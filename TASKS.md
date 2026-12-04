@@ -87,6 +87,26 @@ Rules for every agent:
 - [x] `[claude]` First file operations: New folder, Rename, Delete (Recycle Bin; Shift+Delete asks, then
   deletes permanently), through the Windows shell, with their UI.
 - [ ] `[claude]` Transfer engine, undo, clipboard and drag/drop (COM/OLE), and all their UI.
+- [ ] `[freebuff]` **Name and rename edge cases.** In `tests/test_ops.c` only, add cases for: `COM0` and `LPT0`,
+  the superscript forms `COM¹` `COM²` `COM³` (U+00B9, U+00B2, U+00B3; Windows reserves these too), `CON.tar.gz`,
+  a name of exactly 255 characters made into a real folder, an emoji name made into a folder and renamed back,
+  renaming a folder to a name that differs only in case, renaming to a name taken by a folder, and `ops_free_name`
+  when "New folder" through "New folder (5)" exist. Write fixtures only under `fixture_root`. Never call
+  `ops_delete` with `recycle` true. Leave a failing case in with a `// FAILS:` comment and the output; don't change
+  `src/ops.c`. Done when it builds and the other cases pass.
+- [ ] `[gemini]` **Transfer engine research note.** Write `docs/notes/transfer-engine.md` from Microsoft's docs
+  (cite each page): IFileOperation's progress sink (`IFileOperationProgressSink`: which callbacks fire for copy, move
+  and delete, and how to tell per-item success or failure), collision handling (`FOF_RENAMEONCOLLISION`,
+  `FOFX_KEEPNEWERFILE`, and how to ask the user per conflict without the shell's dialog), cancellation, moves across
+  volumes, long paths, `FOFX_ADDUNDORECORD` and what an app can and can't undo itself, `CopyFile2` with its progress
+  callback as the alternative, and OLE drag and drop plus `CF_HDROP`/`Preferred DropEffect` on the clipboard for
+  Cut/Copy/Paste with Explorer. Mark anything you couldn't confirm. Documents only.
+- [x] `[chatgpt]` **Manual test script for the first file operations.** Write `docs/notes/file-ops-manual-test.md`:
+  numbered steps a person follows in a disposable folder made by `tools/make_fixture.ps1 -Count 50 -Variety` to check
+  New folder (Ctrl+Shift+N), Rename (F2) and Delete (Delete to the Recycle Bin, Shift+Delete permanently) as README.md's
+  "File operations" section describes them, with the expected result of each step, in both appearances. Include a USB
+  drive or other drive without a Recycle Bin for the too-big warning, a file held open by another app, and a
+  read-only file. Documents only.
 - [x] `[chatgpt]` **File operation wording.** Write `docs/notes/file-ops-wording.md`: the exact text of every
   message the file operations show, as a table (where it appears, title, body, buttons). Cover New folder
   and its name rules; Rename (empty name, characters Windows forbids: `\ / : * ? " < > |`, reserved names

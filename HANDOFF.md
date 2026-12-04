@@ -11,6 +11,11 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-04, chatgpt, Manual test script for the first file operations
+- Changed: added `docs/notes/file-ops-manual-test.md` with numbered expected results for New folder, Rename, Recycle Bin and permanent Delete in fresh fixtures for Normal and Liquid; marked the task `[x]` in `TASKS.md`.
+- Checked: compared the script with README's File operations section and `tools/make_fixture.ps1`. Documentation only; no app, build or tests run.
+- Open: a tester still needs to run the script, including the locked/read-only cases and the shell warning on a dedicated no-Bin or size-limited test drive.
+
 ## 2026-12-04, claude, New folder, Rename, Delete
 - Changed: new `src/ops.c`/`ops.h` (name checks, free names, New folder, Rename that never replaces, Delete
   through IFileOperation on a worker: Recycle Bin with the shell's own too-big warning, or permanent) and
