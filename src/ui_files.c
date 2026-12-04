@@ -1,0 +1,545 @@
+/* ui_files.c: what's in the location. Details (sortable, resizable columns)
+ * and tiles (thumbnails through bare_picture, stills only so an idle window
+ * stays idle), Home and This PC, the distinct empty / denied / unavailable /
+ * missing states, and keyboard selection.
+ *
+ * Only the rows on screen are declared (bare_visible), keyed by file
+ * identity, so a recycled row never carries another file's hover or fade. */
+#include "app.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static bool kb_focus;          /* show the focus ring: the keyboard moved it */
+static double pulse_at;
+
+/* ---- shared ------------------------------------------------------------------------------------ */
+
+static BareId row_id(const char *kind, uint64_t id) { return BARE_IDI(kind, (uint32_t)(id ^ (id >> 32))); }
+
+static bool is_picture_ext(const char *ext) {
+    static const char *x[] = { "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "tif", "tiff", "avif",
+                               "jfif", "tga", "ico", "mp4", "mkv", "mov", "webm", "avi", "wmv", "m4v", "mpg",
+                               "mpeg", "ts", "m2ts", "3gp" };
+    for (int i = 0; i < countof(x); i++) if (_stricmp(ext, x[i]) == 0) return true;
+    return false;
+}
+
+static void entry_u8_path(const Tab *t, const FsEntry *e, char *out, int cap) {
+    bool root = t->path_u8[0] && t->path_u8[strlen(t->path_u8) - 1] == '\\';
+    snprintf(out, (size_t)cap, root ? "%s%s" : "%s\\%s", t->path_u8, e->name);
+}
+
+static void click_select(Tab *t, const FsEntry *e, int pos) {
+    bool ctrl = bare_key_down(BARE_KEY_CTRL), shift = bare_key_down(BARE_KEY_SHIFT);
+    kb_focus = false;
+    if (shift) {
+        if (!ctrl) tab_select_none(t);
+        tab_select_range(t, t->anchor, pos);
+    } else if (ctrl) {
+        tab_select(t, e->id, !tab_selected(t, e->id));
+        t->anchor = pos;
+    } else {
+        tab_select_none(t);
+        tab_select(t, e->id, true);
+        t->anchor = pos;
+    }
+    t->focus = e->id;
+    app_end_edit();
+}
+
+/* ---- states -------------------------------------------------------------------------------------- */
+
+static void state_card(uint32_t glyph, const char *title, const char *detail, int *action, const char *a1,
+                       const char *a2) {
+    bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER) {
+        bare_column(.id = BARE_ID("state"), .max_width = 440, .pad = { 28, 32, 26, 32 }, .gap = 10,
+                    .align = BARE_CENTER, .radius = L.liquid ? 26.0f : 8.0f,
+                    .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
+                    .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 10 : 60) : BARE_CLEAR,
+                    .border = L.liquid ? 1.0f : 0, .border_color = L.hairline, .animate = L.ui) {
+            ui_icon(glyph, 34, L.muted);
+            bare_box(.height = 2);
+            bare_text(title, .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text,
+                      .align = BARE_CENTER, .shadow = L.text_shadow);
+            if (detail) bare_text(detail, .font = app.font, .size = L.font, .color = L.muted, .align = BARE_CENTER,
+                                  .shadow = L.text_shadow);
+            if (a1 || a2) {
+                bare_box(.height = 6);
+                bare_row(.gap = 8) {
+                    if (a1 && ui_button(BARE_ID("state_a1"), 0, a1, true, true).clicked) *action = 1;
+                    if (a2 && ui_button(BARE_ID("state_a2"), 0, a2, true, false).clicked) *action = 2;
+                }
+            }
+        }
+    }
+}
+
+/* True when a state was shown instead of the items. */
+static bool folder_state(Tab *t) {
+    FsSnap *s = &t->snap;
+    int action = 0;
+    char detail[600];
+    if (s->status == FS_LOADING && s->count == 0) {
+        /* nothing for a moment (most folders arrive within it), then a quiet pulse */
+        double wait = (double)(now_ms() - t->opened_at) / 1000.0;
+        if (wait < 0.25) { bare_wake_in(0.26f - (float)wait); return true; }
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 12) {
+            double ph = bare_time() - pulse_at;
+            bare_row(.gap = 7) {
+                for (int i = 0; i < 3; i++) {
+                    float k = (float)((int)(ph * 3 + 3 - i) % 3 == 0);
+                    bare_box(.id = BARE_IDI("dot", i), .width = 8, .height = 8, .radius = 4, .color = L.accent,
+                             .opacity = 0.3f + 0.7f * k, .scale = 0.8f + 0.3f * k, .animate = L.ui);
+                }
+            }
+            bare_text("Loading", .font = app.font, .size = L.font, .color = L.muted, .shadow = L.text_shadow);
+        }
+        bare_wake_in(0.33f);
+        return true;
+    }
+    switch (s->status) {
+    case FS_DENIED:
+        state_card(IC_LOCK, "You don't have permission to open this folder",
+                   "Windows denied access. Ask the owner, or open it with an account that has access.", &action,
+                   "Try again", "Go up");
+        break;
+    case FS_NOT_READY:
+        state_card(IC_DRIVE, "This location isn't available",
+                   "The drive has no disc or card, or the network share is disconnected. Reconnect it and try again.",
+                   &action, "Try again", "This PC");
+        break;
+    case FS_NOT_FOUND:
+        state_card(IC_WARN, "This folder doesn't exist", "It may have been moved, renamed or deleted.", &action,
+                   "Go up", "Home");
+        if (action) action += 10;
+        break;
+    case FS_FAILED:
+        snprintf(detail, sizeof detail, "Windows reported error %u while reading it.", s->error);
+        state_card(IC_WARN, "This folder couldn't be read", detail, &action, "Try again", "Go up");
+        break;
+    case FS_READY:
+        if (s->count == 0) {
+            state_card(IC_FOLDER, "This folder is empty", "New files and folders appear here as soon as they're created.",
+                       &action, NULL, NULL);
+            break;
+        }
+        if (tab_count(t) == 0 && t->filter[0]) {
+            snprintf(detail, sizeof detail, "Nothing in %s has \"%s\" in its name.", t->title, t->filter);
+            state_card(IC_SEARCH, "No matches", detail, &action, "Clear search", NULL);
+            if (action == 1) t->filter[0] = 0;
+            return true;
+        }
+        return false;
+    default:
+        return false;
+    }
+    if (action == 1) tab_reload(t, false);
+    else if (action == 2 && s->status == FS_NOT_READY) tab_go(t, LOC_THISPC, NULL, NULL);
+    else if (action == 2 || action == 11) tab_up(t);
+    else if (action == 12) tab_go(t, LOC_HOME, NULL, NULL);
+    return true;
+}
+
+/* ---- details --------------------------------------------------------------------------------------- */
+
+static const char *col_names[4] = { "Name", "Date modified", "Type", "Size" };
+static const FsSort col_sort[4] = { FS_SORT_NAME, FS_SORT_DATE, FS_SORT_TYPE, FS_SORT_SIZE };
+
+static void header(Tab *t) {
+    static int drag_col = -1;
+    static float drag_x, drag_w;
+    bare_row(.id = BARE_ID("header"), .width = BARE_GROW, .height = 30, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER,
+             .clip = true) {
+        for (int c = 0; c < 4; c++) {
+            bool on = t->sort == col_sort[c];
+            bare_row(.id = BARE_IDI("col", c), .width = app.col_w[c], .height = 28, .align = BARE_CENTER,
+                     .pad = { 0, 0, 0, c == 0 ? 38.0f : 8.0f }, .radius = L.liquid ? 8.0f : 0.0f,
+                     .justify = c == 3 ? BARE_END : BARE_START, .hover = { .color = L.hover }, .animate = L.fast) {
+                if (bare_this().clicked && drag_col < 0) tab_set_sort(t, col_sort[c], on ? !t->desc : false);
+                /* Liquid: quiet small capitals, so the names below carry the page */
+                bare_text(col_names[c], .font = app.font, .size = L.liquid ? 10.5f : 12.0f,
+                          .color = on ? L.text : L.liquid ? L.faint : L.muted, .nowrap = true, .ellipsis = true,
+                          .weight = L.liquid ? BARE_SEMIBOLD : BARE_REGULAR,
+                          .transform = L.liquid ? BARE_UPPERCASE : BARE_TRANSFORM_NONE,
+                          .letter_spacing = L.liquid ? 0.7f : 0, .shadow = L.text_shadow);
+                if (on) { bare_box(.width = 6); ui_icon(t->desc ? IC_CHEVRON_D : IC_CHEVRON_U, 8, L.muted); }
+                if (c == 3) bare_box(.width = 10);
+                /* the resize grip on the column's right edge */
+                BareState g = bare_box(.id = BARE_IDI("grip", c), .position = BARE_ABSOLUTE, .anchor = BARE_RIGHT,
+                                       .width = 8, .height = 28, .cursor = BARE_CURSOR_RESIZE_EW);
+                if (g.pressed) {
+                    if (drag_col != c) { drag_col = c; drag_x = bare_mouse().x; drag_w = app.col_w[c]; }
+                    float w = drag_w + bare_mouse().x - drag_x;
+                    app.col_w[c] = w < 60 ? 60 : w > 1200 ? 1200 : w;
+                } else if (drag_col == c) {
+                    drag_col = -1;
+                }
+            }
+        }
+    }
+    if (!L.liquid) bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
+}
+
+static void detail_row(Tab *t, int pos, bool *row_clicked) {
+    const FsEntry *e = tab_at(t, pos);
+    if (!e) return;
+    bool sel = tab_selected(t, e->id), foc = kb_focus && t->focus == e->id;
+    ShellType *ty = shell_type(e);
+    char when[64], size[32];
+    fmt_time(when, sizeof when, e->mtime);
+    if (fs_is_dir(e)) size[0] = 0;
+    else fmt_size(size, sizeof size, e->size);
+    bool hidden = (e->attrs & (FS_ATTR_HIDDEN | FS_ATTR_SYSTEM)) != 0;
+    bool open = false;
+    bare_row(.id = row_id("row", e->id), .width = BARE_GROW, .height = L.row_h, .pad = { 0, 0, 0, 0 },
+             .align = BARE_CENTER, .radius = L.liquid ? 10.0f : 4.0f, .color = sel ? L.sel : BARE_CLEAR, .border = 1,
+             .border_color = sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
+             .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = hidden ? 0.6f : 1.0f, .animate = L.fast) {
+        BareState s = bare_this();
+        if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
+        if (s.right_clicked) {
+            *row_clicked = true;
+            if (!tab_selected(t, e->id)) click_select(t, e, pos);
+        }
+        if (s.double_clicked) open = true;
+        bare_row(.width = app.col_w[0], .gap = 10, .pad = { 0, 8, 0, 10 }, .align = BARE_CENTER) {
+            float is = L.liquid ? 24.0f : 20.0f;
+            if (ty->icon) bare_box(.width = is, .height = is, .image = ty->icon);
+            else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 16, L.muted);
+            bare_text(e->name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
+                      .shadow = L.text_shadow);
+        }
+        bare_row(.width = app.col_w[1], .pad = { 0, 8, 0, 8 }) {
+            bare_text(when, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
+                      .shadow = L.text_shadow);
+        }
+        bare_row(.width = app.col_w[2], .pad = { 0, 8, 0, 8 }) {
+            bare_text(ty->name, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
+                      .shadow = L.text_shadow);
+        }
+        bare_row(.width = app.col_w[3], .pad = { 0, 18, 0, 8 }, .justify = BARE_END) {
+            bare_text(size, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true,
+                      .shadow = L.text_shadow);
+        }
+    }
+    if (open) tab_open(t, e);
+}
+
+static const float list_pad = 4;
+#define DOCK_CLEAR (L.liquid ? 76.0f : 0.0f)   /* Liquid: the last rows scroll up clear of the dock */
+
+static void reveal(Tab *t, float item_y, float item_h) {
+    if (!t->reveal) return;
+    t->reveal = false;
+    if (t->view_h <= 0) return;
+    float top = t->scroll_y, bottom = t->scroll_y + t->view_h;
+    if (item_y < top) bare_scroll_to(tab_list_id(t), -1, item_y - list_pad, false);
+    else if (item_y + item_h > bottom) bare_scroll_to(tab_list_id(t), -1, item_y + item_h - t->view_h + list_pad, false);
+}
+
+static void details(Tab *t) {
+    header(t);
+    int n = tab_count(t);
+    bool row_clicked = false;
+    bare_column(.id = tab_list_id(t), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_BOTH,
+                .pad = { list_pad, 8, list_pad + 4 + DOCK_CLEAR, 8 }) {
+        BareState s = bare_this();
+        t->scroll_y = s.scroll.y;
+        t->view_h = s.rect.h;
+        t->view_w = s.rect.w;
+        bare_visible(i, n, L.row_h) {
+            detail_row(t, i, &row_clicked);
+        }
+        if (s.clicked && !row_clicked) { tab_select_none(t); kb_focus = false; }
+    }
+    if (t->reveal) {
+        int p = tab_find(t, t->focus);
+        if (p >= 0) reveal(t, list_pad + p * L.row_h, L.row_h);
+        else t->reveal = false;
+    }
+}
+
+/* ---- tiles ------------------------------------------------------------------------------------------- */
+
+#define TILE_W 172.0f
+#define TILE_H 196.0f
+#define TILE_GAP 8.0f
+
+static void tile(Tab *t, int pos, bool *row_clicked) {
+    const FsEntry *e = tab_at(t, pos);
+    if (!e) return;
+    bool sel = tab_selected(t, e->id), foc = kb_focus && t->focus == e->id;
+    bool open = false;
+    bare_column(.id = row_id("tile", e->id), .width = TILE_W, .height = TILE_H, .padding = 8, .gap = 8,
+                .align = BARE_CENTER, .radius = L.liquid ? 16.0f : 6.0f, .color = sel ? L.sel : BARE_CLEAR, .border = 1,
+                .border_color = sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
+                .hover = { .color = sel ? L.sel_hover : L.hover }, .press = { .scale = L.liquid ? 0.97f : 0 },
+                .animate = L.fast) {
+        BareState s = bare_this();
+        if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
+        if (s.double_clicked) open = true;
+        BareImage img = 0;
+        bool photo = !fs_is_dir(e) && is_picture_ext(e->name + e->ext);
+        if (photo) {
+            char p[ADDR_MAX * 3];
+            entry_u8_path(t, e, p, sizeof p);
+            float k = bare_pixel_scale();
+            img = bare_picture(p, .width = (int)(156 * k), .height = (int)(124 * k), .still = true);
+        }
+        bare_stack(.width = 156, .height = 124, .align = BARE_CENTER) {
+            if (img) {
+                bare_box(.width = 156, .height = 124, .radius = L.liquid ? 10.0f : 4.0f, .image = img,
+                         .image_fit = BARE_FIT_COVER, .border = 1, .border_color = L.hairline,
+                         .shadow = { 0, 4, 12, 0, BARE_RGBA(0, 0, 0, 70) });
+            } else {
+                BareImage big = shell_big_icon(e);
+                if (big) bare_box(.width = 96, .height = 96, .image = big);
+                else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 56, L.muted);
+            }
+        }
+        bare_text(e->name, .font = app.font, .size = 12.5f, .color = L.text, .max_lines = 2, .ellipsis = true,
+                  .align = BARE_CENTER, .shadow = L.text_shadow);
+    }
+    if (open) tab_open(t, e);
+}
+
+static void tiles(Tab *t) {
+    int n = tab_count(t);
+    float w = t->view_w > 0 ? t->view_w - 24 : app.win.x - 400;
+    int cols = (int)((w + TILE_GAP) / (TILE_W + TILE_GAP));
+    if (cols < 1) cols = 1;
+    t->tile_cols = cols;
+    int rows = (n + cols - 1) / cols;
+    bool row_clicked = false;
+    bare_column(.id = tab_list_id(t), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y,
+                .pad = { 10, 12, 12 + DOCK_CLEAR, 12 }, .gap = TILE_GAP) {
+        BareState s = bare_this();
+        t->scroll_y = s.scroll.y;
+        t->view_h = s.rect.h;
+        t->view_w = s.rect.w;
+        bare_visible(r, rows, TILE_H) {
+            bare_row(.id = BARE_IDI("trow", (uint32_t)r), .height = TILE_H, .gap = TILE_GAP) {
+                for (int c = 0; c < cols && r * cols + c < n; c++) tile(t, r * cols + c, &row_clicked);
+            }
+        }
+        if (s.clicked && !row_clicked) { tab_select_none(t); kb_focus = false; }
+    }
+    if (t->reveal) {
+        int p = tab_find(t, t->focus);
+        if (p >= 0) reveal(t, 10 + (p / cols) * (TILE_H + TILE_GAP), TILE_H);
+        else t->reveal = false;
+    }
+}
+
+void ui_folder(Tab *t);
+void ui_folder(Tab *t) {
+    if (folder_state(t)) return;
+    if (t->mode == VIEW_TILES) tiles(t);
+    else details(t);
+}
+
+/* ---- Home and This PC ------------------------------------------------------------------------------------ */
+
+static void drive_card(Tab *t, const Drive *d, int i, float w) {
+    bare_row(.id = BARE_IDI("drive_card", (uint32_t)i), .width = w, .height = 84, .pad = { 0, 16, 0, 14 }, .gap = 14,
+             .align = BARE_CENTER, .radius = L.liquid ? 20.0f : 6.0f,
+             .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
+             .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
+             .border = 1, .border_color = L.liquid ? L.hairline : BARE_CLEAR,
+             .hover = { .color = L.hover, .offset = { 0, L.liquid ? -2.0f : 0 } },
+             .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui) {
+        if (bare_this().double_clicked || (L.liquid && bare_this().clicked)) {
+            if (d->ready) tab_go(t, LOC_DIR, d->root, NULL);
+            else app_toast("%s isn't ready", d->label);
+        }
+        BareImage img = shell_drive_icon(d->root, true);
+        if (img) bare_box(.width = 44, .height = 44, .image = img);
+        else ui_icon(IC_DRIVE, 30, L.muted);
+        bare_column(.width = BARE_GROW, .gap = 6) {
+            bare_text(d->label, .font = app.font, .size = L.font + 0.5f, .weight = BARE_SEMIBOLD, .color = L.text,
+                      .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
+            if (d->ready && d->total) {
+                float used = 1.0f - (float)((double)d->free / (double)d->total);
+                bool full = used > 0.9f;
+                bare_stack(.width = BARE_GROW, .height = 6, .radius = 3,
+                           .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 30 : 90) : L.field_border) {
+                    bare_box(.id = BARE_IDI("drive_bar", (uint32_t)i), .width = BARE_PERCENT(used * 100), .height = 6,
+                             .radius = 3, .color = full ? L.danger : L.accent, .animate = L.panel_anim);
+                }
+                char a[32], b[32], line[96];
+                fmt_size(a, sizeof a, d->free);
+                fmt_size(b, sizeof b, d->total);
+                snprintf(line, sizeof line, "%s free of %s", a, b);
+                bare_text(line, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true,
+                          .shadow = L.text_shadow);
+            } else {
+                bare_text(d->ready ? "" : "Not ready", .font = app.font, .size = 11.5f, .color = L.faint, .nowrap = true);
+            }
+        }
+    }
+}
+
+static void place_card(Tab *t, const Place *p, int i, float w) {
+    bare_row(.id = BARE_IDI("place_card", (uint32_t)i), .width = w, .height = 64, .pad = { 0, 14, 0, 12 }, .gap = 12,
+             .align = BARE_CENTER, .radius = L.liquid ? 18.0f : 6.0f,
+             .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
+             .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
+             .border = 1, .border_color = L.liquid ? L.hairline : BARE_CLEAR,
+             .hover = { .color = L.hover, .offset = { 0, L.liquid ? -2.0f : 0 } },
+             .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui) {
+        if (bare_this().double_clicked || (L.liquid && bare_this().clicked)) tab_go(t, LOC_DIR, p->path, NULL);
+        BareImage img = shell_path_icon(p->path, true);
+        if (img) bare_box(.width = 36, .height = 36, .image = img);
+        else ui_icon(p->glyph, 24, L.muted);
+        bare_column(.width = BARE_GROW, .gap = 2) {
+            bare_text(p->name, .font = app.font, .size = L.font + 0.5f, .weight = BARE_SEMIBOLD, .color = L.text,
+                      .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
+            char path[MAX_PATH * 3];
+            u8_from_w(path, sizeof path, p->path, -1);
+            bare_text(path, .font = app.font, .size = 11, .color = L.faint, .nowrap = true, .ellipsis = true,
+                      .shadow = L.text_shadow);
+        }
+    }
+}
+
+static void heading(const char *text) {
+    bare_text(text, .font = app.font, .size = 13, .weight = BARE_SEMIBOLD, .color = L.muted, .nowrap = true,
+              .shadow = L.text_shadow);
+}
+
+void ui_places(Tab *t);
+void ui_places(Tab *t) {
+    static Drive d[26];
+    int dn = shell_drives(d, 26);
+    bare_column(.id = BARE_IDI("places", t->uid * 4096u + (t->nav & 4095u)), .width = BARE_GROW, .height = BARE_GROW,
+                .scroll = BARE_SCROLL_Y, .pad = { L.liquid ? 4.0f : 18.0f, 24, 24 + DOCK_CLEAR, 24 }, .gap = 14) {
+        float w = bare_this().rect.w - 48;
+        if (w < 200) w = app.win.x - 400;
+        if (!L.liquid)   /* Liquid's header already names it */
+            bare_text(t->kind == LOC_HOME ? "Home" : "This PC", .font = app.font, .size = L.title,
+                      .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true, .shadow = L.text_shadow);
+        for (int pass = 0; pass < 2; pass++) {
+            bool drives_first = t->kind == LOC_THISPC;
+            bool do_drives = (pass == 0) == drives_first;
+            heading(do_drives ? "Drives" : (t->kind == LOC_HOME ? "Quick access" : "Folders"));
+            /* both sections share one grid, so their cards line up; they grow to fill the row */
+            float gap = 12;
+            int cols = (int)((w + gap) / (280 + gap));
+            if (cols < 1) cols = 1;
+            float cw = (w - gap * (float)(cols - 1)) / (float)cols;
+            int count = do_drives ? dn : app.place_count;
+            for (int r = 0; r * cols < count; r++) {
+                bare_row(.id = BARE_IDI(do_drives ? "drow" : "prow", (uint32_t)r), .gap = gap) {
+                    for (int c = 0; c < cols && r * cols + c < count; c++) {
+                        int i = r * cols + c;
+                        if (do_drives) drive_card(t, &d[i], i, cw);
+                        else place_card(t, &app.places[i], i, cw);
+                    }
+                }
+            }
+            if (do_drives && dn == 0) bare_text("Reading drives", .font = app.font, .size = L.font, .color = L.faint);
+            bare_box(.height = 6);
+        }
+    }
+}
+
+/* ---- keyboard ------------------------------------------------------------------------------------------------ */
+
+static void type_ahead(Tab *t, char c) {
+    double now = bare_time();
+    size_t len = strlen(app.type_ahead);
+    if (now - app.type_ahead_at > 1.0 || len + 1 >= sizeof app.type_ahead) len = 0;
+    app.type_ahead[len] = c;
+    app.type_ahead[len + 1] = 0;
+    app.type_ahead_at = now;
+    int n = tab_count(t), start = tab_find(t, t->focus);
+    if (start < 0) start = 0;
+    else if (len == 0) start++;   /* the same letter again moves on to the next match */
+    for (int k = 0; k < n; k++) {
+        int i = (start + k) % n;
+        const FsEntry *e = tab_at(t, i);
+        if (u8_starts_with_ci(e->name, app.type_ahead)) {
+            tab_select_none(t);
+            tab_select(t, e->id, true);
+            t->focus = e->id;
+            t->anchor = i;
+            t->reveal = true;
+            kb_focus = true;
+            return;
+        }
+    }
+}
+
+void ui_files_keys(void) {
+    Tab *t = active_tab();
+    if (!t || t->kind != LOC_DIR) {
+        if (t && bare_key_pressed(BARE_KEY_BACKSPACE)) tab_back(t);
+        return;
+    }
+    bool ctrl = bare_key_down(BARE_KEY_CTRL), shift = bare_key_down(BARE_KEY_SHIFT), alt = bare_key_down(BARE_KEY_ALT);
+    if (alt) return;
+    if (bare_key_pressed(BARE_KEY_BACKSPACE)) { tab_back(t); return; }
+    int n = tab_count(t);
+    if (n == 0) return;
+    if (ctrl && bare_key_pressed(BARE_KEY_A)) { tab_select_all(t); return; }
+    if (ctrl && shift && bare_key_pressed(BARE_KEY_C)) {   /* Copy as path, as Explorer */
+        static const wchar_t *list[4096];
+        static wchar_t store[64][ADDR_MAX];
+        int k = 0;
+        for (int i = 0; i < n && k < 64; i++) {
+            const FsEntry *e = tab_at(t, i);
+            if (!tab_selected(t, e->id)) continue;
+            tab_entry_path(t, e, store[k], ADDR_MAX);
+            list[k] = store[k];
+            k++;
+        }
+        if (k) { shell_copy_paths(list, k); app_toast(k == 1 ? "Copied the path" : "Copied %d paths", k); }
+        return;
+    }
+    if (bare_key_pressed(BARE_KEY_ENTER)) { tab_open_selection(t); return; }
+    if (bare_key_pressed(BARE_KEY_ESCAPE)) { tab_select_none(t); return; }
+
+    int cur = tab_find(t, t->focus);
+    int page = t->mode == VIEW_TILES ? 1 : (int)(t->view_h / L.row_h) - 1;
+    int cols = t->mode == VIEW_TILES ? (t->tile_cols > 0 ? t->tile_cols : 1) : 1;
+    if (page < 1) page = 1;
+    int to = -2;
+    if (bare_key_pressed(BARE_KEY_DOWN)) to = cur < 0 ? 0 : cur + cols;
+    else if (bare_key_pressed(BARE_KEY_UP)) to = cur < 0 ? 0 : cur - cols;
+    else if (t->mode == VIEW_TILES && bare_key_pressed(BARE_KEY_RIGHT)) to = cur + 1;
+    else if (t->mode == VIEW_TILES && bare_key_pressed(BARE_KEY_LEFT)) to = cur - 1;
+    else if (bare_key_pressed(BARE_KEY_PAGE_DOWN)) to = cur + page * cols;
+    else if (bare_key_pressed(BARE_KEY_PAGE_UP)) to = cur - page * cols;
+    else if (bare_key_pressed(BARE_KEY_HOME)) to = 0;
+    else if (bare_key_pressed(BARE_KEY_END)) to = n - 1;
+    if (to != -2) {
+        if (to < 0) to = cur < 0 ? 0 : (cur % cols);
+        if (to >= n) to = n - 1;
+        const FsEntry *e = tab_at(t, to);
+        if (shift) {
+            if (!ctrl) tab_select_none(t);
+            tab_select_range(t, t->anchor, to);
+        } else if (!ctrl) {
+            tab_select_none(t);
+            tab_select(t, e->id, true);
+            t->anchor = to;
+        }
+        t->focus = e->id;
+        t->reveal = true;
+        kb_focus = true;
+        return;
+    }
+    if (bare_key_pressed(BARE_KEY_SPACE) && cur >= 0) {
+        uint64_t id = tab_at(t, cur)->id;
+        tab_select(t, id, ctrl ? !tab_selected(t, id) : true);
+        kb_focus = true;
+        return;
+    }
+    if (ctrl) return;
+    for (int k = 0; k < 26; k++)
+        if (bare_key_pressed((BareKey)(BARE_KEY_A + k))) { type_ahead(t, (char)('a' + k)); return; }
+    for (int k = 0; k < 10; k++)
+        if (bare_key_pressed((BareKey)(BARE_KEY_0 + k))) { type_ahead(t, (char)('0' + k)); return; }
+    if (bare_key_pressed(BARE_KEY_PERIOD)) type_ahead(t, '.');
+}

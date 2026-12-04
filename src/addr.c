@@ -1,0 +1,382 @@
+/* addr.c: address bar rules (see addr.h). */
+#include "addr.h"
+#include "fs.h"
+#include "util.h"
+
+#include <windows.h>
+#include <shellapi.h>
+#include <stdio.h>
+#include <string.h>
+
+static const wchar_t *skip_space(const wchar_t *s) {
+    while (*s == L' ' || *s == L'\t') s++;
+    return s;
+}
+
+static void trim_copy(wchar_t *out, int cap, const wchar_t *s) {
+    s = skip_space(s);
+    int n = (int)wcslen(s);
+    while (n > 0 && (s[n - 1] == L' ' || s[n - 1] == L'\t' || s[n - 1] == L'\r' || s[n - 1] == L'\n')) n--;
+    if (n >= cap) n = cap - 1;
+    memcpy(out, s, (size_t)n * sizeof(wchar_t));
+    out[n] = 0;
+}
+
+static bool is_absolute(const wchar_t *p) {
+    return (iswalpha(p[0]) && p[1] == L':') || (p[0] == L'\\' && p[1] == L'\\');
+}
+
+/* Has the shape of a path rather than a command name. */
+static bool path_shaped(const wchar_t *p) {
+    if (is_absolute(p)) return true;
+    if (wcschr(p, L'\\') || wcschr(p, L'/')) return true;
+    return wcscmp(p, L".") == 0 || wcscmp(p, L"..") == 0 || (p[0] == L'%' && wcschr(p + 1, L'%'));
+}
+
+/* Expands %VARS% and makes p absolute against cwd. False if it can't be a path. */
+static bool resolve_path(const wchar_t *p, const wchar_t *cwd, wchar_t *out, int cap) {
+    wchar_t expanded[ADDR_MAX];
+    DWORD n = ExpandEnvironmentStringsW(p, expanded, countof(expanded));
+    if (n == 0 || n > countof(expanded)) return false;
+    if (wcschr(expanded, L'%') && wcschr(wcschr(expanded, L'%') + 1, L'%')) return false;   /* unknown variable */
+    if (wcspbrk(expanded, L"<>|\"?*")) return false;
+    wchar_t joined[ADDR_MAX];
+    if (is_absolute(expanded)) {
+        wcsncpy(joined, expanded, countof(joined) - 1);
+        joined[countof(joined) - 1] = 0;
+    } else if (expanded[0] == L'\\' && cwd && iswalpha(cwd[0]) && cwd[1] == L':') {
+        _snwprintf(joined, countof(joined), L"%c:%ls", cwd[0], expanded);   /* "\Windows": the drive's root */
+        joined[countof(joined) - 1] = 0;
+    } else if (cwd) {
+        if (!path_join(joined, countof(joined), cwd, expanded)) return false;
+    } else {
+        return false;
+    }
+    return path_normalize(out, cap, joined);
+}
+
+/* First token (quotes group, as cmd and CreateProcess do), unquoted into tok;
+ * returns where the rest starts (after the token, spaces kept). */
+static const wchar_t *first_token(const wchar_t *s, wchar_t *tok, int cap) {
+    int n = 0;
+    bool q = false;
+    while (*s && (q || (*s != L' ' && *s != L'\t'))) {
+        if (*s == L'"') q = !q;
+        else if (n < cap - 1) tok[n++] = *s;
+        s++;
+    }
+    tok[n] = 0;
+    return s;
+}
+
+static bool has_ext(const wchar_t *name) {
+    const wchar_t *dot = wcsrchr(name, L'.');
+    return dot && dot != name && !wcschr(dot, L'\\');
+}
+
+/* App Paths, as the Run dialog and Explorer's address bar use them. */
+static bool app_path(const wchar_t *name, wchar_t *out, int cap) {
+    wchar_t key[600], exe[300];
+    _snwprintf(exe, countof(exe), has_ext(name) ? L"%ls" : L"%ls.exe", name);
+    exe[countof(exe) - 1] = 0;
+    _snwprintf(key, countof(key), L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\%ls", exe);
+    key[countof(key) - 1] = 0;
+    HKEY roots[2] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+    for (int i = 0; i < 2; i++) {
+        wchar_t raw[ADDR_MAX];
+        DWORD size = sizeof raw;
+        if (RegGetValueW(roots[i], key, NULL, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, raw, &size) !=
+            ERROR_SUCCESS)
+            continue;
+        wchar_t exp[ADDR_MAX], clean[ADDR_MAX];
+        ExpandEnvironmentStringsW(raw, exp, countof(exp));
+        trim_copy(clean, countof(clean), exp);
+        int n = (int)wcslen(clean);
+        if (n >= 2 && clean[0] == L'"' && clean[n - 1] == L'"') { clean[n - 1] = 0; memmove(clean, clean + 1, (size_t)n * sizeof(wchar_t)); }
+        if (fs_kind(clean, NULL) == FS_KIND_FILE) {
+            wcsncpy(out, clean, (size_t)cap - 1);
+            out[cap - 1] = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool executable_ext(const wchar_t *name) {
+    const wchar_t *dot = wcsrchr(name, L'.');
+    if (!dot) return false;
+    wchar_t pathext[512];
+    DWORD n = GetEnvironmentVariableW(L"PATHEXT", pathext, countof(pathext));
+    if (n == 0 || n >= countof(pathext)) wcscpy(pathext, L".COM;.EXE;.BAT;.CMD");
+    for (wchar_t *ctx = NULL, *e = wcstok_s(pathext, L";", &ctx); e; e = wcstok_s(NULL, L";", &ctx))
+        if (_wcsicmp(e, dot) == 0) return true;
+    return false;
+}
+
+/* A bare program name on PATH (never the browsed folder: a misspelled path or
+ * a file someone left in a download folder must not run by being typed). */
+static bool find_program(const wchar_t *name, wchar_t *out, int cap) {
+    if (app_path(name, out, cap)) return true;
+    wchar_t path[32767];
+    DWORD pn = GetEnvironmentVariableW(L"PATH", path, countof(path));
+    if (pn == 0 || pn >= countof(path)) return false;
+    if (has_ext(name)) {
+        if (!executable_ext(name)) return false;
+        return SearchPathW(path, name, NULL, (DWORD)cap, out, NULL) > 0;
+    }
+    wchar_t pathext[512];
+    DWORD n = GetEnvironmentVariableW(L"PATHEXT", pathext, countof(pathext));
+    if (n == 0 || n >= countof(pathext)) wcscpy(pathext, L".COM;.EXE;.BAT;.CMD");
+    for (wchar_t *ctx = NULL, *e = wcstok_s(pathext, L";", &ctx); e; e = wcstok_s(NULL, L";", &ctx))
+        if (SearchPathW(path, name, e, (DWORD)cap, out, NULL) > 0) return true;
+    return false;
+}
+
+static bool is_script(const wchar_t *p) {
+    const wchar_t *dot = wcsrchr(p, L'.');
+    return dot && (_wcsicmp(dot, L".bat") == 0 || _wcsicmp(dot, L".cmd") == 0);
+}
+
+void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *r) {
+    memset(r, 0, sizeof *r);
+    wchar_t t[ADDR_MAX];
+    trim_copy(t, countof(t), text);
+    if (!t[0]) { r->kind = ADDR_EMPTY; return; }
+
+    if (t[0] == L'>') {
+        trim_copy(r->args, countof(r->args), t + 1);
+        r->kind = r->args[0] ? ADDR_CMD_PREFIX : ADDR_CMD;
+        r->needs_folder = !cwd;
+        return;
+    }
+
+    /* 1. An existing path wins over any command name. */
+    wchar_t cand[ADDR_MAX];
+    wcscpy(cand, t);
+    int n = (int)wcslen(cand);
+    if (n >= 2 && cand[0] == L'"' && wcschr(cand + 1, L'"') == cand + n - 1) {   /* one quoted path */
+        cand[n - 1] = 0;
+        memmove(cand, cand + 1, (size_t)n * sizeof(wchar_t));
+    }
+    if (cand[0] != L'"') {
+        wchar_t full[ADDR_MAX];
+        if (resolve_path(cand, cwd, full, countof(full))) {
+            FsKind k = fs_kind(full, NULL);
+            if (k != FS_KIND_NONE) {
+                r->kind = k == FS_KIND_DIR ? ADDR_FOLDER : ADDR_FILE;
+                wcscpy(r->path, full);
+                return;
+            }
+        }
+        if (path_shaped(cand) && !wcschr(cand, L' ')) {
+            r->kind = ADDR_UNRESOLVED;
+            r->looks_like_path = true;
+            return;
+        }
+    }
+
+    /* 2. A protocol or shell target ("ms-settings:display", "shell:Downloads", "https://..."): the
+     * scheme is two or more characters, so "C:" stays a drive. */
+    {
+        int k = 0;
+        while (iswalnum(t[k]) || t[k] == L'+' || t[k] == L'-' || t[k] == L'.') k++;
+        if (k >= 2 && t[k] == L':' && iswalpha(t[0]) && !wcschr(t, 10) && !wcschr(t, 13)) {
+            r->kind = ADDR_SHELL;
+            wcsncpy(r->path, t, countof(r->path) - 1);
+            return;
+        }
+    }
+
+    /* 3. Commands. */
+    wchar_t tok[ADDR_MAX];
+    const wchar_t *rest = first_token(t, tok, countof(tok));
+    const wchar_t *tail = skip_space(rest);
+    if (_wcsicmp(tok, L"cmd") == 0 || _wcsicmp(tok, L"cmd.exe") == 0) {
+        r->needs_folder = !cwd;
+        if (!*tail) { r->kind = ADDR_CMD; return; }
+        r->kind = ADDR_CMD_TAIL;
+        wcsncpy(r->args, tail, countof(r->args) - 1);
+        r->keep_open = !(tail[0] == L'/' && (tail[1] == L'c' || tail[1] == L'C'));
+        return;
+    }
+    wchar_t prog[ADDR_MAX];
+    bool found = false;
+    if (path_shaped(tok)) {
+        wchar_t full[ADDR_MAX];   /* an explicit path to a program, with arguments after it */
+        found = resolve_path(tok, cwd, full, countof(full)) && fs_kind(full, NULL) == FS_KIND_FILE &&
+                executable_ext(full);
+        if (found) wcscpy(prog, full);
+        else if (*tail == 0 || fs_kind(tok, NULL) == FS_KIND_NONE) {
+            r->kind = ADDR_UNRESOLVED;
+            r->looks_like_path = true;
+            return;
+        }
+    } else {
+        found = find_program(tok, prog, countof(prog));
+    }
+    if (found) {
+        r->kind = ADDR_EXEC;
+        wcscpy(r->path, prog);
+        wcsncpy(r->args, tail, countof(r->args) - 1);
+        r->script = is_script(prog);
+        r->needs_folder = !cwd;
+        return;
+    }
+    r->kind = ADDR_UNRESOLVED;
+}
+
+static void system_cmd(wchar_t *out, int cap) {
+    wchar_t sys[MAX_PATH];
+    UINT n = GetSystemDirectoryW(sys, countof(sys));
+    if (n == 0 || n >= countof(sys)) wcscpy(sys, L"C:\\Windows\\System32");
+    _snwprintf(out, (size_t)cap, L"%ls\\cmd.exe", sys);
+    out[cap - 1] = 0;
+}
+
+/* pushd maps the share to a drive letter for the session; if it can't, say so
+ * and stop (exit outside a batch file closes this cmd, so nothing else runs). */
+static int unc_prefix(wchar_t *out, int cap, const wchar_t *unc) {
+    int n = _snwprintf(out, (size_t)cap,
+                       L"pushd \"%ls\" || (echo. & echo BareSplorer could not map \"%ls\" for Command Prompt. & pause & exit)",
+                       unc, unc);
+    return n < 0 ? 0 : n;
+}
+
+bool addr_build(const AddrResult *r, const wchar_t *cwd, AddrLaunch *o) {
+    memset(o, 0, sizeof *o);
+    if (!cwd || r->needs_folder) return false;
+    bool unc = path_is_unc(cwd);
+    wchar_t cmd[1024];
+    system_cmd(cmd, countof(cmd));
+    wcsncpy(o->workdir, cwd, countof(o->workdir) - 1);
+    if (unc) {   /* cmd.exe refuses a UNC working folder: start it in the system folder and pushd */
+        GetSystemDirectoryW(o->workdir, countof(o->workdir));
+    }
+    wchar_t pre[ADDR_MAX * 2 + 200] = L"";
+    if (unc) unc_prefix(pre, countof(pre), cwd);
+    int cap = countof(o->cmdline);
+    switch (r->kind) {
+    case ADDR_CMD:
+        wcscpy(o->app, cmd);
+        if (unc) _snwprintf(o->cmdline, (size_t)cap, L"\"%ls\" /k %ls", cmd, pre);
+        else _snwprintf(o->cmdline, (size_t)cap, L"\"%ls\"", cmd);
+        break;
+    case ADDR_CMD_TAIL:
+        wcscpy(o->app, cmd);
+        if (!unc) {
+            _snwprintf(o->cmdline, (size_t)cap, L"\"%ls\" %ls", cmd, r->args);   /* exactly as typed */
+        } else {
+            /* "/k dir /a" -> /s /k "pushd ... & dir /a": /s strips just the outer quotes, so the
+             * user's own quotes and operators reach cmd unchanged. */
+            const wchar_t *t = r->args;
+            if (t[0] == L'/' && (t[1] == L'c' || t[1] == L'C' || t[1] == L'k' || t[1] == L'K') &&
+                (t[2] == L' ' || t[2] == 0)) {
+                _snwprintf(o->cmdline, (size_t)cap, L"\"%ls\" /s /%lc \"%ls & %ls\"", cmd, (wint_t)towlower(t[1]), pre,
+                           skip_space(t + 2));
+            } else {
+                _snwprintf(o->cmdline, (size_t)cap, L"\"%ls\" /k %ls & \"%ls\" %ls", cmd, pre, cmd, t);
+            }
+        }
+        break;
+    case ADDR_CMD_PREFIX:
+        wcscpy(o->app, cmd);
+        if (unc) _snwprintf(o->cmdline, (size_t)cap, L"\"%ls\" /s /k \"%ls & %ls\"", cmd, pre, r->args);
+        else _snwprintf(o->cmdline, (size_t)cap, L"\"%ls\" /s /k \"%ls\"", cmd, r->args);
+        break;
+    case ADDR_EXEC:
+        if (r->script) {
+            wcscpy(o->app, cmd);
+            if (unc) _snwprintf(o->cmdline, (size_t)cap, L"\"%ls\" /s /k \"%ls & \"%ls\" %ls\"", cmd, pre, r->path, r->args);
+            else _snwprintf(o->cmdline, (size_t)cap, L"\"%ls\" /s /k \"\"%ls\" %ls\"", cmd, r->path, r->args);
+        } else {
+            wcsncpy(o->app, r->path, countof(o->app) - 1);
+            wcsncpy(o->workdir, cwd, countof(o->workdir) - 1);   /* programs take UNC working folders */
+            if (r->args[0]) _snwprintf(o->cmdline, (size_t)cap, L"\"%ls\" %ls", r->path, r->args);
+            else _snwprintf(o->cmdline, (size_t)cap, L"\"%ls\"", r->path);
+        }
+        break;
+    default:
+        return false;
+    }
+    o->cmdline[cap - 1] = 0;
+    return true;
+}
+
+static void win_error(wchar_t *err, int cap, const wchar_t *what, DWORD code) {
+    wchar_t msg[512] = L"";
+    FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, code, 0, msg, countof(msg), NULL);
+    int n = (int)wcslen(msg);
+    while (n > 0 && (msg[n - 1] == L'\n' || msg[n - 1] == L'\r' || msg[n - 1] == L'.')) msg[--n] = 0;
+    _snwprintf(err, (size_t)cap, L"%ls: %ls", what, msg[0] ? msg : L"failed");
+    err[cap - 1] = 0;
+}
+
+bool addr_open(const wchar_t *path, wchar_t *err, int err_cap) {
+    wchar_t dir[ADDR_MAX];
+    bool has_dir = (iswalpha(path[0]) && path[1] == L':') || path_is_unc(path);
+    if (has_dir) has_dir = path_parent(path, dir, countof(dir));
+    SHELLEXECUTEINFOW sei = { sizeof sei };
+    sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    sei.lpFile = path;
+    sei.lpDirectory = has_dir ? dir : NULL;
+    sei.nShow = SW_SHOWNORMAL;
+    if (ShellExecuteExW(&sei)) return true;
+    if (err) win_error(err, err_cap, L"Couldn't open", GetLastError());
+    return false;
+}
+
+bool addr_run(const AddrResult *r, const wchar_t *cwd, wchar_t *err, int err_cap) {
+    if (r->kind == ADDR_FILE || r->kind == ADDR_SHELL) return addr_open(r->path, err, err_cap);
+    AddrLaunch l;
+    if (!addr_build(r, cwd, &l)) {
+        if (err) {
+            _snwprintf(err, (size_t)err_cap, L"%ls",
+                       r->needs_folder ? L"Open a folder first: this location has no working folder"
+                                       : L"Nothing to run");
+            err[err_cap - 1] = 0;
+        }
+        return false;
+    }
+    STARTUPINFOW si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    bool console = _wcsicmp(path_leaf(l.app), L"cmd.exe") == 0;
+    if (!CreateProcessW(l.app, l.cmdline, NULL, NULL, FALSE,
+                        CREATE_UNICODE_ENVIRONMENT | (console ? CREATE_NEW_CONSOLE : 0), NULL, l.workdir, &si, &pi)) {
+        if (err) win_error(err, err_cap, L"Couldn't start", GetLastError());
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+int addr_suggest(const wchar_t *text, const wchar_t *cwd, wchar_t out[][ADDR_MAX], int max) {
+    wchar_t t[ADDR_MAX];
+    trim_copy(t, countof(t), text);
+    if (!t[0] || t[0] == L'>' || t[0] == L'"') return 0;
+    for (wchar_t *p = t; *p; p++) if (*p == L'/') *p = L'\\';
+    wchar_t *slash = wcsrchr(t, L'\\');
+    if (!slash) return 0;   /* a bare word is a command or a name: no folder list */
+    wchar_t prefix[MAX_PATH];
+    wcsncpy(prefix, slash + 1, countof(prefix) - 1);
+    prefix[countof(prefix) - 1] = 0;
+    slash[1] = 0;
+    wchar_t parent[ADDR_MAX];
+    if (!resolve_path(t, cwd, parent, countof(parent))) return 0;
+    if (path_is_unc(parent) && path_is_root(parent) && !wcschr(parent + 2, L'\\')) return 0;   /* "\\server": no shares list */
+    wchar_t pattern[ADDR_MAX + MAX_PATH], api[ADDR_MAX + 8];
+    path_for_api(api, countof(api), parent);
+    if (!path_join(pattern, countof(pattern), api, prefix)) return 0;
+    wcscat(pattern, L"*");
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileExW(pattern, FindExInfoBasic, &fd, FindExSearchLimitToDirectories, NULL, 0);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    int n = 0;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)) continue;
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        if (path_join(out[n], ADDR_MAX, parent, fd.cFileName)) n++;
+    } while (n < max && FindNextFileW(f, &fd));
+    FindClose(f);
+    return n;
+}

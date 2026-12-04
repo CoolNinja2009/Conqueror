@@ -1,0 +1,48 @@
+/* util.h: strings and paths. Filesystem paths are wide (UTF-16) everywhere
+ * below the UI; the UI gets UTF-8, converted here. */
+#ifndef SPLORER_UTIL_H
+#define SPLORER_UTIL_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <wchar.h>
+
+#define countof(a) ((int)(sizeof(a) / sizeof((a)[0])))
+
+/* UTF-16 -> UTF-8 into out (always NUL-terminated). len < 0: up to the NUL. Returns bytes written. */
+int   u8_from_w(char *out, int cap, const wchar_t *w, int len);
+/* UTF-8 -> UTF-16 into out (always NUL-terminated). Returns characters written. */
+int   w_from_u8(wchar_t *out, int cap, const char *s, int len);
+/* Heap copies (free()). */
+char    *u8_dup_w(const wchar_t *w);
+wchar_t *w_dup_u8(const char *s);
+wchar_t *w_dup(const wchar_t *w);
+
+/* Case-insensitive (Unicode, ordinal) comparisons of UTF-8. */
+bool  u8_starts_with_ci(const char *s, const char *prefix);
+bool  u8_contains_ci(const char *s, int s_len, const char *needle, int needle_len);
+
+/* Paths. A "dir path" is absolute, uses backslashes, has no trailing backslash
+ * except for roots ("C:\", "\\server\share\"). */
+bool  path_is_root(const wchar_t *p);
+/* Parent of p into out; false at a root. */
+bool  path_parent(const wchar_t *p, wchar_t *out, int cap);
+/* The last component ("Documents"), or the drive ("C:") for a root. */
+const wchar_t *path_leaf(const wchar_t *p);
+/* dir + "\" + name into out. */
+bool  path_join(wchar_t *out, int cap, const wchar_t *dir, const wchar_t *name);
+/* Normalises: full path, backslashes, no trailing backslash unless a root.
+ * Doesn't touch the disk. */
+bool  path_normalize(wchar_t *out, int cap, const wchar_t *p);
+/* The \\?\ form when needed for Win32 calls on long paths. */
+void  path_for_api(wchar_t *out, int cap, const wchar_t *p);
+bool  path_is_unc(const wchar_t *p);
+
+/* Sizes and times for display. */
+void  fmt_size(char *out, int cap, uint64_t bytes);
+void  fmt_time(char *out, int cap, uint64_t filetime);
+
+uint64_t now_ms(void);
+
+#endif

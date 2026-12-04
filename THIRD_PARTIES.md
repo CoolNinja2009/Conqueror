@@ -1,0 +1,32 @@
+# Third parties
+
+BareSplorer is AGPL-3.0-or-later. It builds on the components below; their licences apply to their code.
+
+## Used now
+
+| Component | What for | Licence | Where |
+|---|---|---|---|
+| [Bare](../Bare) | The UI framework: layout, text, glass, animation, input | MIT | `../Bare` (`BARE_DIR`) |
+| [SDL 3](https://libsdl.org/) | Window, input, GPU (through Bare) | zlib | fetched by Bare's build |
+| [stb](https://github.com/nothings/stb) (stb_image, stb_truetype, ...) | Image decoding, font rasterising (through Bare) | MIT or public domain | in Bare |
+| [Inter](https://rsms.me/inter/), [JetBrains Mono](https://www.jetbrains.com/lp/mono/) | Bare's built-in fonts (JetBrains Mono shows text previews) | SIL Open Font License 1.1 | in Bare |
+
+From the system, not redistributed: Segoe UI and Segoe Fluent Icons (Segoe MDL2 Assets on older
+Windows) are loaded from `%WINDIR%\Fonts` at run time. File icons, type names and thumbnails come from
+the Windows shell.
+
+Build and development only, not shipped: CMake, Ninja, MSVC or MinGW-w64, Python with
+[Pillow](https://python-pillow.org/) (HPND licence) for `tools/make_icon.py`, and FFmpeg for inspecting
+recordings.
+
+## Planned (from PRODUCT_SPEC.md)
+
+These aren't in the code yet. Their notices go here, and into the installer, when they are.
+
+| Component | What for | Licence |
+|---|---|---|
+| [goz](https://github.com/mustafaahci/goz) | Indexed filename search (NTFS metadata and change journal) | see upstream |
+| [ripgrep](https://github.com/BurntSushi/ripgrep) | Text search inside files | MIT or Unlicense |
+| [SQLite](https://sqlite.org/) | Settings, tabs, favourites, fallback index, history | public domain |
+| [7-Zip](https://www.7-zip.org/) engine | Bundled archive manager: browse, extract, compress, test | LGPL-2.1 with BSD parts and the unRAR restriction |
+| [NSIS](https://nsis.sourceforge.io/) | Installer (through CPack) | zlib (installer stub) |

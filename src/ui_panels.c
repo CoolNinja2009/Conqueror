@@ -1,0 +1,563 @@
+/* ui_panels.c: the main panel (Normal: command bar and status line; Liquid:
+ * the folder header and a floating dock), the menus, the preview pane, and the
+ * overlays (address suggestions, toast, the review sheet for pasted commands). Menus stay declared while closed, faded
+ * to nothing and out of the mouse's way, so they can emerge from their button
+ * and retarget smoothly when toggled quickly. */
+#include "app.h"
+
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+
+
+static uint64_t menu_opened_frame, frame_no;
+static uint32_t menu_seq[4];    /* each opening is a fresh menu at its own button (see menu()) */
+static BareRect menu_rect[4];   /* each menu's box, last frame: where it fits, and what's outside it */
+
+/* ---- Normal: the command bar --------------------------------------------------------------------------- */
+
+static void open_menu(Menu m, BareRect at) {
+    if (app.menu == m) { app.menu = MENU_NONE; return; }
+    app.menu = m;
+    app.menu_at = at;
+    menu_opened_frame = frame_no;
+    menu_seq[m]++;
+}
+
+static void sep(void) {
+    bare_box(.width = 1, .height = 22, .color = L.hairline);
+}
+
+static void command_bar(Tab *t) {
+    bool dir = t && t->kind == LOC_DIR;
+    bool any = dir && t->sel.count > 0;
+    bare_row(.id = BARE_ID("commands"), .width = BARE_GROW, .height = 48, .pad = { 0, 10, 0, 10 }, .gap = 2,
+             .align = BARE_CENTER, .color = L.bar) {
+        /* File operations arrive with milestone 3; until then they show, disabled, where they'll be. */
+        ui_button(BARE_ID("cmd_new"), IC_ADD, "New", false, false);
+        sep();
+        ui_icon_button(BARE_ID("cmd_cut"), IC_CUT, false, "Cut");
+        ui_icon_button(BARE_ID("cmd_copy"), IC_COPY, false, "Copy");
+        ui_icon_button(BARE_ID("cmd_paste"), IC_PASTE, false, "Paste");
+        ui_icon_button(BARE_ID("cmd_rename"), IC_RENAME, false, "Rename");
+        ui_icon_button(BARE_ID("cmd_share"), IC_SHARE, false, "Share");
+        ui_icon_button(BARE_ID("cmd_delete"), IC_DELETE, false, "Delete");
+        sep();
+        BareState s = ui_button(BARE_ID("cmd_sort"), IC_SORT, "Sort", dir, false);
+        if (s.clicked) open_menu(MENU_SORT, s.rect);
+        BareState v = ui_button(BARE_ID("cmd_view"), t && t->mode == VIEW_TILES ? IC_TILES : IC_LIST, "View", true, false);
+        if (v.clicked) open_menu(MENU_VIEW, v.rect);
+        bare_box(.width = BARE_GROW);
+        (void)any;
+        BareState p = ui_icon_button(BARE_ID("cmd_preview"), IC_PREVIEW, true, "Preview pane");
+        if (p.clicked) app.preview = !app.preview;
+        BareState m = ui_icon_button(BARE_ID("cmd_more"), IC_MORE, true, "More");
+        if (m.clicked) open_menu(MENU_MORE, m.rect);
+    }
+}
+
+void ui_commandbar(void) {
+    if (!L.liquid) {
+        command_bar(active_tab());
+        bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
+    }
+}
+
+/* ---- counts --------------------------------------------------------------------------------------- */
+
+/* "14 items · 2 selected · 3.1 MB", the status line's text (and Liquid's header trail). */
+void ui_summary(Tab *t, char *out, int cap) {
+    int k = 0;
+    out[0] = 0;
+    if (t->kind == LOC_DIR) {
+        int n = tab_count(t);
+        k += snprintf(out + k, (size_t)(cap - k), n == 1 ? "1 item" : "%d items", n);
+        if (t->filter[0] && k < cap) k += snprintf(out + k, (size_t)(cap - k), " of %d", t->snap.count);
+        if (t->sel.count && k < cap) {
+            char sz[32] = "";
+            if (t->sel_files) fmt_size(sz, sizeof sz, t->sel_bytes);
+            k += snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  %d selected%s%s%s", t->sel.count,
+                          sz[0] ? "  \xC2\xB7  " : "", sz, t->sel_dirs && t->sel_files ? " + folders" : "");
+        }
+        bool loading = t->snap.status == FS_LOADING || (t->snap.status == FS_READY && !t->snap.sorted);
+        if (loading && k < cap) snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  loading\xE2\x80\xA6");
+    } else {
+        Drive d[26];
+        int dn = shell_drives(d, 26);
+        if (t->kind == LOC_HOME) {
+            SYSTEMTIME st;
+            GetLocalTime(&st);
+            wchar_t date[64];
+            char d8[128] = "";
+            if (GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_LONGDATE, &st, NULL, date, 64, NULL))
+                u8_from_w(d8, sizeof d8, date, -1);
+            snprintf(out, (size_t)cap, "%s%s%d places  \xC2\xB7  %d drives", d8, d8[0] ? "  \xC2\xB7  " : "",
+                     app.place_count, dn);
+        } else {
+            snprintf(out, (size_t)cap, dn == 1 ? "1 drive" : "%d drives", dn);
+        }
+    }
+}
+
+/* ---- Normal: the status line ------------------------------------------------------------------------- */
+
+static void status_line(Tab *t) {
+    char text[256];
+    ui_summary(t, text, sizeof text);
+    bare_row(.id = BARE_ID("status"), .width = BARE_GROW, .height = 26, .pad = { 0, 14, 0, 16 }, .gap = 14,
+             .align = BARE_CENTER, .color = L.panel) {
+        bare_text(text, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true);
+        if (t->filter[0]) {
+            char scope[NAME_MAX_U8 + 32];
+            snprintf(scope, sizeof scope, "Filtered in %s", t->title);
+            bare_text(scope, .font = app.font, .size = 12, .color = L.accent, .nowrap = true);
+        }
+        bare_box(.width = BARE_GROW);
+        if (t->kind == LOC_DIR) {
+            for (int m = 0; m < 2; m++) {
+                bool on = (int)t->mode == m;
+                bare_stack(.id = BARE_IDI("mode", m), .width = 26, .height = 22, .radius = 3, .align = BARE_CENTER,
+                           .color = on ? L.hover : BARE_CLEAR, .hover = { .color = L.hover }, .animate = L.fast) {
+                    if (bare_this().clicked) { t->mode = (ViewMode)m; t->reveal = true; }
+                    ui_icon(m ? IC_TILES : IC_LIST, 12, on ? L.text : L.muted);
+                }
+            }
+        }
+    }
+}
+
+/* ---- Liquid: the dock ----------------------------------------------------------------------------------
+ *
+ * Liquid's commands float in a glass dock at the foot of the folder, over the list (which scrolls clear of
+ * it). With a selection it grows a chip that counts it and clears it. */
+
+static BareState dock_button(BareId id, uint32_t glyph, bool enabled, bool on) {
+    BareState st;
+    bare_stack(.id = id, .width = 38, .height = 38, .radius = 19, .align = BARE_CENTER, .focusable = enabled,
+               .color = on ? BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, L.dark ? 90 : 70) : BARE_CLEAR,
+               .hover = { .color = enabled ? (on ? BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, 120) : L.hover) : BARE_CLEAR,
+                          .scale = enabled ? 1.08f : 0 },
+               .press = { .scale = enabled ? 0.88f : 0 }, .focus = { .border_color = L.accent }, .border = 1,
+               .border_color = BARE_CLEAR, .cursor = enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED,
+               .animate = L.ui) {
+        st = bare_this();
+        ui_icon(glyph, 15, !enabled ? L.faint : on ? L.text : L.text);
+    }
+    if (!enabled) st.clicked = false;
+    if (enabled && st.focused && bare_key_pressed(BARE_KEY_ENTER)) st.clicked = true;
+    return st;
+}
+
+static void dock_sep(void) { bare_box(.width = 1, .height = 24, .color = L.hairline); }
+
+static void dock(Tab *t, BareRect panel) {
+    bool dir = t->kind == LOC_DIR;
+    int selected = dir ? t->sel.count : 0;
+    bare_row(.position = BARE_ABSOLUTE, .y = panel.h > 0 ? panel.h - 66 : 0, .width = BARE_GROW, .justify = BARE_CENTER,
+             .passthrough = true, .opacity = panel.h > 0 ? 1.0f : BARE_ZERO) {
+        bare_row(.id = BARE_ID("dock"), .height = 50, .pad = { 0, 6, 0, 6 }, .gap = 2, .align = BARE_CENTER, .radius = 25,
+                 .glass = L.glass_menu, .color = L.dark ? BARE_RGBA(40, 42, 58, 60) : BARE_RGBA(255, 255, 255, 90),
+                 .border = 1, .border_color = L.hairline, .shadow = { 0, 14, 34, -6, BARE_RGBA(0, 0, 0, L.dark ? 140 : 70) },
+                 .animate = L.ui, .animate_layout = L.ui) {
+            /* the selection chip, when there is one */
+            bare_row(.id = BARE_ID("dock_sel"), .width = selected ? BARE_FIT : BARE_ZERO, .height = 38, .clip = true,
+                     .opacity = selected ? 1.0f : BARE_ZERO, .animate = L.ui, .animate_layout = L.ui) {
+                bare_row(.height = 38, .pad = { 0, 6, 0, 14 }, .gap = 8, .align = BARE_CENTER, .radius = 19,
+                         .color = BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, L.dark ? 150 : 200)) {
+                    char n[32];
+                    snprintf(n, sizeof n, "%d selected", selected);
+                    bare_text(n, .font = app.font, .size = 12.5f, .weight = BARE_SEMIBOLD, .color = L.on_accent,
+                              .nowrap = true);
+                    bare_stack(.id = BARE_ID("dock_sel_x"), .width = 26, .height = 26, .radius = 13, .align = BARE_CENTER,
+                               .hover = { .color = BARE_RGBA(255, 255, 255, 50) }, .animate = L.fast) {
+                        if (bare_this().clicked) tab_select_none(t);
+                        ui_icon(IC_CLOSE, 9, L.on_accent);
+                    }
+                }
+                bare_box(.width = 6);
+            }
+            /* File operations arrive with milestone 3; until then they show, disabled, where they'll be. */
+            dock_button(BARE_ID("cmd_new"), IC_ADD, false, false);
+            dock_sep();
+            dock_button(BARE_ID("cmd_cut"), IC_CUT, false, false);
+            dock_button(BARE_ID("cmd_copy"), IC_COPY, false, false);
+            dock_button(BARE_ID("cmd_paste"), IC_PASTE, false, false);
+            dock_button(BARE_ID("cmd_rename"), IC_RENAME, false, false);
+            dock_button(BARE_ID("cmd_share"), IC_SHARE, false, false);
+            dock_button(BARE_ID("cmd_delete"), IC_DELETE, false, false);
+            dock_sep();
+            BareState so = dock_button(BARE_ID("cmd_sort"), IC_SORT, dir, app.menu == MENU_SORT);
+            if (so.clicked) open_menu(MENU_SORT, so.rect);
+            BareState v = dock_button(BARE_ID("cmd_view"), t->mode == VIEW_TILES ? IC_TILES : IC_LIST, true,
+                                      app.menu == MENU_VIEW);
+            if (v.clicked) open_menu(MENU_VIEW, v.rect);
+            dock_sep();
+            if (dock_button(BARE_ID("cmd_preview"), IC_PREVIEW, true, app.preview).clicked) app.preview = !app.preview;
+            BareState m = dock_button(BARE_ID("cmd_more"), IC_MORE, true, app.menu == MENU_MORE);
+            if (m.clicked) open_menu(MENU_MORE, m.rect);
+        }
+    }
+}
+
+/* ---- the main panel --------------------------------------------------------------------------------- */
+
+
+void ui_main(void) {
+    Tab *t = active_tab();
+    if (!t) return;
+    frame_no++;
+    if (!L.liquid) {
+        bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel) {
+            if (t->kind == LOC_DIR) ui_folder(t);
+            else ui_places(t);
+            status_line(t);
+        }
+        return;
+    }
+    bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
+                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.hairline,
+                .shadow = L.float_shadow, .animate = L.panel_anim) {
+        BareRect panel = bare_this().rect;
+        ui_header();
+        if (t->kind == LOC_DIR) ui_folder(t);
+        else ui_places(t);
+        dock(t, panel);
+    }
+}
+
+/* ---- preview ------------------------------------------------------------------------------------------- */
+
+static bool text_ext(const char *ext) {
+    static const char *x[] = { "txt", "md", "log", "ini", "cfg", "json", "xml", "csv", "c", "h", "cpp", "hpp", "cs",
+                               "py", "js", "ts", "tsx", "jsx", "css", "html", "htm", "rs", "go", "java", "kt", "lua",
+                               "sh", "ps1", "bat", "cmd", "yml", "yaml", "toml", "sql", "gitignore", "cmake" };
+    for (int i = 0; i < countof(x); i++) if (_stricmp(ext, x[i]) == 0) return true;
+    return false;
+}
+
+/* The first few KB of a text file, read once per selection. */
+static void read_text(const wchar_t *path, char *out, int cap) {
+    out[0] = 0;
+    wchar_t api[ADDR_MAX];
+    path_for_api(api, ADDR_MAX, path);
+    HANDLE h = CreateFileW(api, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD got = 0;
+    ReadFile(h, out, (DWORD)cap - 1, &got, NULL);
+    CloseHandle(h);
+    out[got] = 0;
+    /* keep it printable: no NULs, cut at a UTF-8 boundary */
+    for (DWORD i = 0; i < got; i++) if (out[i] == 0) out[i] = ' ';
+    int n = (int)got;
+    while (n > 0 && ((unsigned char)out[n - 1] & 0xC0) == 0x80) n--;
+    if (n > 0 && (unsigned char)out[n - 1] >= 0xC0) n--;
+    out[n] = 0;
+    if ((unsigned char)out[0] == 0xEF && (unsigned char)out[1] == 0xBB && (unsigned char)out[2] == 0xBF)
+        memmove(out, out + 3, strlen(out + 3) + 1);
+}
+
+static void meta(const char *k, const char *v) {
+    if (!v || !v[0]) return;
+    bare_column(.width = BARE_GROW, .gap = 1) {
+        bare_text(k, .font = app.font, .size = 11, .color = L.faint, .nowrap = true, .shadow = L.text_shadow);
+        bare_text(v, .font = app.font, .size = L.font, .color = L.text, .shadow = L.text_shadow);
+    }
+}
+
+void ui_preview(void) {
+    Tab *t = active_tab();
+    bool show = app.preview && app.win.x >= 900;
+    float w = 300;
+    const FsEntry *e = NULL;
+    if (t && t->kind == LOC_DIR) {
+        int p = t->focus ? tab_find(t, t->focus) : -1;
+        if (p >= 0) e = tab_at(t, p);
+    }
+    static char text[6144];
+    static uint64_t text_for;
+    if (show && e && !fs_is_dir(e) && text_ext(e->name + e->ext) && e->size < (64u << 20)) {
+        if (text_for != e->id) {
+            wchar_t p[ADDR_MAX];
+            tab_entry_path(t, e, p, ADDR_MAX);
+            read_text(p, text, sizeof text);
+            text_for = e->id;
+        }
+    } else {
+        text_for = 0;
+        text[0] = 0;
+    }
+    if (!L.liquid && show) bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);
+    bare_column(.id = BARE_ID("preview"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
+                .radius = L.radius, .glass = L.liquid && show ? L.glass_panel : (BareGlass){ 0 },
+                .color = L.liquid ? (show ? L.panel : BARE_CLEAR) : L.panel,
+                .border = L.liquid && show ? 1.0f : 0, .border_color = L.hairline,
+                .shadow = L.liquid && show ? L.float_shadow : (BareShadow){ 0 },
+                .animate = L.panel_anim, .animate_layout = L.panel_anim) {
+        bare_column(.width = w, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .padding = 18, .gap = 14) {
+            if (!e) {
+                bare_column(.width = BARE_GROW, .height = 300, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 10) {
+                    ui_icon(IC_PREVIEW, 30, L.faint);
+                    bare_text("Select a file to preview it", .font = app.font, .size = L.font, .color = L.muted,
+                              .align = BARE_CENTER, .shadow = L.text_shadow);
+                }
+            } else {
+                char p[ADDR_MAX * 3];
+                snprintf(p, sizeof p, t->path_u8[strlen(t->path_u8) - 1] == '\\' ? "%s%s" : "%s\\%s", t->path_u8, e->name);
+                float k = bare_pixel_scale();
+                const char *x = e->name + e->ext;
+                bool pic = !fs_is_dir(e) && (_stricmp(x, "jpg") == 0 || _stricmp(x, "jpeg") == 0 || _stricmp(x, "png") == 0 ||
+                                             _stricmp(x, "gif") == 0 || _stricmp(x, "webp") == 0 || _stricmp(x, "bmp") == 0 ||
+                                             _stricmp(x, "heic") == 0 || _stricmp(x, "mp4") == 0 || _stricmp(x, "mkv") == 0 ||
+                                             _stricmp(x, "mov") == 0 || _stricmp(x, "webm") == 0 || _stricmp(x, "avif") == 0);
+                BareImage img = pic ? bare_picture(p, .width = (int)(264 * k), .height = (int)(198 * k), .still = true) : 0;
+                bare_stack(.width = BARE_GROW, .height = 198, .align = BARE_CENTER) {
+                    if (img) bare_box(.width = 264, .height = 198, .radius = L.liquid ? 14.0f : 4.0f, .image = img,
+                                      .image_fit = BARE_FIT_COVER, .shadow = { 0, 8, 22, 0, BARE_RGBA(0, 0, 0, 80) });
+                    else {
+                        BareImage big = shell_big_icon(e);
+                        if (big) bare_box(.width = 128, .height = 128, .image = big);
+                    }
+                }
+                bare_text(e->name, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,
+                          .shadow = L.text_shadow);
+                char when[64], size[32] = "";
+                fmt_time(when, sizeof when, e->mtime);
+                if (!fs_is_dir(e)) fmt_size(size, sizeof size, e->size);
+                meta("Type", shell_type(e)->name);
+                meta("Size", size);
+                meta("Modified", when);
+                meta("Location", t->path_u8);
+                if (text[0]) {
+                    bare_column(.width = BARE_GROW, .padding = 12, .radius = L.liquid ? 12.0f : 4.0f,
+                                .color = L.liquid ? BARE_RGBA(0, 0, 0, L.dark ? 60 : 20) : L.field, .clip = true) {
+                        bare_text(text, .font = BARE_MONO, .size = 11.5f, .color = L.text, .max_lines = 60,
+                                  .ellipsis = true, .line_height = 1.45f);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ---- menus ------------------------------------------------------------------------------------------- */
+
+static bool menu_item(BareId id, const char *label, bool checked, bool enabled) {
+    bool clicked = false;
+    bare_row(.id = id, .width = BARE_GROW, .height = 32, .pad = { 0, 14, 0, 10 }, .gap = 10, .align = BARE_CENTER,
+             .radius = L.liquid ? 10.0f : 4.0f, .hover = { .color = enabled ? L.hover : BARE_CLEAR },
+             .press = { .scale = enabled && L.liquid ? 0.98f : 0 }, .animate = L.fast) {
+        clicked = bare_this().clicked && enabled;
+        bare_box(.width = 16, .height = 16);
+        if (checked) {
+            bare_stack(.position = BARE_ABSOLUTE, .x = 10, .y = 8, .width = 16, .height = 16, .align = BARE_CENTER) {
+                ui_icon(IC_CHECK, 12, L.accent);
+            }
+        }
+        bare_text(label, .font = app.font, .size = L.font, .color = enabled ? L.text : L.faint, .nowrap = true,
+                  .shadow = L.text_shadow);
+    }
+    return clicked;
+}
+
+static void menu_label(const char *label) {
+    bare_row(.width = BARE_GROW, .pad = { 8, 12, 2, 12 }) {
+        bare_text(label, .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = L.faint, .nowrap = true,
+                  .shadow = L.text_shadow);
+    }
+}
+
+static void menu_sep(void) { bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline); }
+
+static void copy_paths(Tab *t) {
+    static const wchar_t *list[64];
+    static wchar_t store[64][ADDR_MAX];
+    int k = 0;
+    for (int i = 0; i < tab_count(t) && k < 64; i++) {
+        const FsEntry *e = tab_at(t, i);
+        if (!tab_selected(t, e->id)) continue;
+        tab_entry_path(t, e, store[k], ADDR_MAX);
+        list[k] = store[k];
+        k++;
+    }
+    if (!k && t->path) { wcsncpy(store[0], t->path, ADDR_MAX - 1); list[0] = store[0]; k = 1; }
+    if (k) { shell_copy_paths(list, k); app_toast(k == 1 ? "Copied the path" : "Copied %d paths", k); }
+}
+
+/* One menu, always declared: open, it springs out of its button; closed, it fades back into it. */
+static void menu(Menu which, float width) {
+    Tab *t = active_tab();
+    bool open = app.menu == which;
+    /* Every opening is a new element placed at its button, shown from the following frame: so it
+     * springs out of the button that opened it rather than flying in from wherever it last was.
+     * Closing keeps the element, so it fades back into its button. */
+    bool shown = open && frame_no != menu_opened_frame;
+    BareRect at = app.menu_at;
+    float x = at.x + at.w - width;
+    if (which == MENU_SORT || which == MENU_VIEW) x = at.x;
+    if (x < 8) x = 8;
+    if (x + width > app.win.x - 8) x = app.win.x - 8 - width;
+    /* below its button, or above it when the button is low (Liquid's dock) */
+    bool up = at.y > app.win.y * 0.5f;
+    float y = up ? at.y - menu_rect[which].h - 10 : at.y + at.h + 6;
+    if (up && x == at.x + at.w - width && which != MENU_MORE) x = at.x;
+    bare_column(.id = BARE_IDI("menu", (uint32_t)which * 4096u + (menu_seq[which] & 4095u)), .position = BARE_ABSOLUTE, .x = x, .y = y,
+                .width = width, .padding = 6, .gap = 1, .radius = L.liquid ? 18.0f : 8.0f,
+                .glass = L.liquid && shown ? L.glass_menu : (BareGlass){ 0 },
+                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO, .scale = shown ? 1.0f : 0.92f,
+                .offset = { 0, shown ? 0.0f : up ? 10.0f : -10.0f }, .passthrough = !open, .animate = L.ui) {
+        menu_rect[which] = bare_this().rect;
+        if (which == MENU_SORT && t) {
+            menu_label("Sort by");
+            for (int c = 0; c < 4; c++) {
+                static const char *names[4] = { "Name", "Date modified", "Type", "Size" };
+                if (menu_item(BARE_IDI("sort_by", c), names[c], t->sort == (FsSort)c, open))
+                    tab_set_sort(t, (FsSort)c, t->desc);
+            }
+            menu_sep();
+            if (menu_item(BARE_ID("sort_asc"), "Ascending", !t->desc, open)) tab_set_sort(t, t->sort, false);
+            if (menu_item(BARE_ID("sort_desc"), "Descending", t->desc, open)) tab_set_sort(t, t->sort, true);
+        } else if (which == MENU_VIEW && t) {
+            menu_label("Layout");
+            if (menu_item(BARE_ID("view_details"), "Details", t->mode == VIEW_DETAILS, open)) { t->mode = VIEW_DETAILS; t->reveal = true; }
+            if (menu_item(BARE_ID("view_tiles"), "Thumbnails", t->mode == VIEW_TILES, open)) { t->mode = VIEW_TILES; t->reveal = true; }
+            menu_sep();
+            menu_label("Show");
+            if (menu_item(BARE_ID("view_side"), "Navigation pane", app.sidebar, open)) app.sidebar = !app.sidebar;
+            if (menu_item(BARE_ID("view_prev"), "Preview pane", app.preview, open)) app.preview = !app.preview;
+            if (menu_item(BARE_ID("view_hidden"), "Hidden items", app.show_hidden, open)) {
+                app.show_hidden = !app.show_hidden;
+                for (int i = 0; i < app.tab_count; i++) tab_reload(app.tabs[i], true);
+            }
+        } else if (which == MENU_MORE && t) {
+            menu_label("Appearance");
+            if (menu_item(BARE_ID("ap_liquid"), "Liquid", app.appear == APPEAR_LIQUID, open)) { app.appear = APPEAR_LIQUID; look_update(); }
+            if (menu_item(BARE_ID("ap_normal"), "Normal", app.appear == APPEAR_NORMAL, open)) { app.appear = APPEAR_NORMAL; look_update(); }
+            menu_sep();
+            menu_label("Theme");
+            if (menu_item(BARE_ID("th_sys"), "Follow Windows", app.follow_system_theme, open)) {
+                app.follow_system_theme = true;
+                app.dark = shell_dark_mode();
+                look_update();
+            }
+            if (menu_item(BARE_ID("th_dark"), "Dark", !app.follow_system_theme && app.dark, open)) {
+                app.follow_system_theme = false; app.dark = true; look_update();
+            }
+            if (menu_item(BARE_ID("th_light"), "Light", !app.follow_system_theme && !app.dark, open)) {
+                app.follow_system_theme = false; app.dark = false; look_update();
+            }
+            if (app.appear == APPEAR_LIQUID) {
+                menu_sep();
+                menu_label("Glass");
+                if (menu_item(BARE_ID("gl_clear"), "Clear", app.clear_glass, open)) { app.clear_glass = true; look_update(); }
+                if (menu_item(BARE_ID("gl_frost"), "Frosted", !app.clear_glass, open)) { app.clear_glass = false; look_update(); }
+            }
+            menu_sep();
+            if (menu_item(BARE_ID("more_copy"), "Copy path", false, open && t->kind == LOC_DIR)) { copy_paths(t); app.menu = MENU_NONE; }
+            if (menu_item(BARE_ID("more_cmd"), "Open Command Prompt here", false, open && t->kind == LOC_DIR)) {
+                AddrResult *r = calloc(1, sizeof *r);
+                if (r) {
+                    r->kind = ADDR_CMD;
+                    static wchar_t err[512];
+                    if (!addr_run(r, t->path, err, 512)) { char m[600]; u8_from_w(m, sizeof m, err, -1); app_toast("%s", m); }
+                    free(r);
+                }
+                app.menu = MENU_NONE;
+            }
+            if (menu_item(BARE_ID("more_all"), "Select all", false, open && t->kind == LOC_DIR)) { tab_select_all(t); app.menu = MENU_NONE; }
+            if (menu_item(BARE_ID("more_none"), "Select none", false, open && t->kind == LOC_DIR)) { tab_select_none(t); app.menu = MENU_NONE; }
+        }
+    }
+}
+
+/* ---- toast and review ---------------------------------------------------------------------------------- */
+
+static void toast(void) {
+    bool shown = app.toast[0] && bare_time() - app.toast_at < 2.4;
+    bare_row(.position = BARE_ABSOLUTE, .y = L.liquid ? 64.0f : 96.0f, .width = BARE_GROW, .justify = BARE_CENTER,
+             .passthrough = true) {
+        bare_row(.id = BARE_ID("toast"), .max_width = 640, .pad = { 10, 18, 10, 16 }, .gap = 10, .align = BARE_CENTER,
+                 .radius = L.liquid ? 20.0f : 8.0f, .glass = L.liquid && shown ? L.glass_menu : (BareGlass){ 0 },
+                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                 .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO,
+                 .offset = { 0, shown ? 0.0f : -12.0f }, .scale = shown ? 1.0f : 0.92f, .passthrough = true,
+                 .animate = L.ui) {
+            ui_icon(IC_INFO, 14, L.accent);
+            bare_text(app.toast, .font = app.font, .size = L.font, .color = L.text, .shadow = L.text_shadow);
+        }
+    }
+}
+
+static void review_sheet(void) {
+    if (!app.review_open) return;
+    Tab *t = active_tab();
+    bare_stack(.id = BARE_ID("review_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
+        bare_column(.id = BARE_ID("review"), .width = 560, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
+                    .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
+                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+            app.suggest_hovered = true;   /* keeps the address bar in edit mode behind the sheet */
+            bare_row(.gap = 10, .align = BARE_CENTER) {
+                ui_icon(IC_CMD, 18, L.accent);
+                bare_text("Run this pasted command?", .font = app.font, .size = 17, .weight = BARE_SEMIBOLD,
+                          .color = L.text, .shadow = L.text_shadow);
+            }
+            char where[ADDR_MAX * 3 + 96];
+            snprintf(where, sizeof where, "It came from the clipboard with more than one line. It runs in %s.",
+                     t && t->kind == LOC_DIR ? t->path_u8 : "no folder");
+            bare_text(where, .font = app.font, .size = L.font, .color = L.muted, .shadow = L.text_shadow);
+            static const BareBox box = { .padding = 10, .radius = 10, .color = { 0, 0, 0, 70 } };
+            bare_input(app.review_text, sizeof app.review_text, .id = BARE_ID("review_text"), .style = &box,
+                       .multiline = true, .lines = 6, .read_only = true, .font = BARE_MONO, .size = 12,
+                       .width = BARE_GROW);
+            bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+                if (ui_button(BARE_ID("review_cancel"), 0, "Cancel", true, false).clicked ||
+                    bare_key_pressed(BARE_KEY_ESCAPE)) {
+                    app.review_open = false;
+                    app.paste_review = false;
+                }
+                if (ui_button(BARE_ID("review_run"), IC_CMD, "Run", true, true).clicked) ui_review_run();
+            }
+        }
+    }
+}
+
+/* ---- the light behind the glass ------------------------------------------------------------------------- */
+
+void ui_backdrop(void) {
+    /* Until the desktop picture arrives (or where there is none): three soft lights in the accent's family. */
+    BareColor a = L.accent;
+    BareColor b = L.dark ? BARE_RGB(236, 72, 153) : BARE_RGB(255, 150, 200);
+    BareColor c = L.dark ? BARE_RGB(45, 212, 191) : BARE_RGB(120, 210, 255);
+    const BareColor col[3] = { a, b, c };
+    const float at[3][2] = { { 0.18f, 0.25f }, { 0.82f, 0.72f }, { 0.55f, 0.05f } };
+    const float size[3] = { 0.55f, 0.48f, 0.36f };
+    BareVec2 w = app.win;
+    float big = w.x > w.y ? w.x : w.y;
+    bare_stack(.position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW, .passthrough = true) {
+        for (int i = 0; i < 3; i++) {
+            float d = size[i] * big;
+            bare_box(.id = BARE_IDI("orb", i), .position = BARE_ABSOLUTE, .x = at[i][0] * w.x - d / 2,
+                     .y = at[i][1] * w.y - d / 2, .width = d, .height = d, .radius = d / 2, .color = col[i],
+                     .opacity = L.dark ? 0.55f : 0.5f, .shadow = { 0, 0, d * 0.45f, d * 0.1f, col[i] },
+                     .passthrough = true);
+        }
+    }
+}
+
+/* ---- overlays ---------------------------------------------------------------------------------------------- */
+
+void ui_overlays(void) {
+    ui_address_popup();
+    /* While a menu is open, a click anywhere else only closes it, as with the system's menus: it
+     * lands on this catcher instead of selecting or opening what's under it. */
+    if (app.menu && frame_no != menu_opened_frame) {
+        if (bare_box(.id = BARE_ID("menu_catcher"), .position = BARE_ABSOLUTE, .width = BARE_GROW,
+                     .height = BARE_GROW).clicked)
+            app.menu = MENU_NONE;
+    }
+    for (int m = MENU_SORT; m <= MENU_MORE; m++) menu((Menu)m, m == MENU_MORE ? 250.0f : 220.0f);
+    toast();
+    review_sheet();
+}

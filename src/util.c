@@ -1,0 +1,232 @@
+/* util.c: strings and paths (see util.h). */
+#include "util.h"
+
+#include <windows.h>
+#include <shlwapi.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int u8_from_w(char *out, int cap, const wchar_t *w, int len) {
+    if (cap <= 0) return 0;
+    out[0] = 0;
+    if (!w) return 0;
+    if (len < 0) len = (int)wcslen(w);
+    if (len == 0) return 0;
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, len, out, cap - 1, NULL, NULL);
+    if (n <= 0) {   /* too small: convert what fits, character by character, never splitting one */
+        n = 0;
+        for (int i = 0; i < len; i++) {
+            int step = (w[i] >= 0xD800 && w[i] <= 0xDBFF && i + 1 < len) ? 2 : 1;
+            char tmp[8];
+            int k = WideCharToMultiByte(CP_UTF8, 0, w + i, step, tmp, sizeof tmp, NULL, NULL);
+            if (k <= 0 || n + k > cap - 1) break;
+            memcpy(out + n, tmp, (size_t)k);
+            n += k;
+            i += step - 1;
+        }
+    }
+    out[n] = 0;
+    return n;
+}
+
+int w_from_u8(wchar_t *out, int cap, const char *s, int len) {
+    if (cap <= 0) return 0;
+    out[0] = 0;
+    if (!s) return 0;
+    if (len < 0) len = (int)strlen(s);
+    if (len == 0) return 0;
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, len, out, cap - 1);
+    if (n <= 0) n = 0;
+    out[n] = 0;
+    return n;
+}
+
+char *u8_dup_w(const wchar_t *w) {
+    int len = w ? (int)wcslen(w) : 0;
+    int need = len ? WideCharToMultiByte(CP_UTF8, 0, w, len, NULL, 0, NULL, NULL) : 0;
+    char *s = malloc((size_t)need + 1);
+    if (!s) return NULL;
+    if (need) WideCharToMultiByte(CP_UTF8, 0, w, len, s, need, NULL, NULL);
+    s[need] = 0;
+    return s;
+}
+
+wchar_t *w_dup_u8(const char *s) {
+    int len = s ? (int)strlen(s) : 0;
+    int need = len ? MultiByteToWideChar(CP_UTF8, 0, s, len, NULL, 0) : 0;
+    wchar_t *w = malloc(((size_t)need + 1) * sizeof(wchar_t));
+    if (!w) return NULL;
+    if (need) MultiByteToWideChar(CP_UTF8, 0, s, len, w, need);
+    w[need] = 0;
+    return w;
+}
+
+wchar_t *w_dup(const wchar_t *w) {
+    size_t n = w ? wcslen(w) : 0;
+    wchar_t *d = malloc((n + 1) * sizeof(wchar_t));
+    if (!d) return NULL;
+    if (n) memcpy(d, w, n * sizeof(wchar_t));
+    d[n] = 0;
+    return d;
+}
+
+/* Case folding through the system (ordinal, ignore case), on short UTF-16 copies. */
+static int fold_cmp(const wchar_t *a, int an, const wchar_t *b, int bn) {
+    return CompareStringOrdinal(a, an, b, bn, TRUE);
+}
+
+bool u8_starts_with_ci(const char *s, const char *prefix) {
+    wchar_t ws[512], wp[512];
+    int pn = w_from_u8(wp, countof(wp), prefix, -1);
+    int sn = w_from_u8(ws, countof(ws), s, -1);
+    if (pn > sn) return false;
+    return fold_cmp(ws, pn, wp, pn) == CSTR_EQUAL;
+}
+
+bool u8_contains_ci(const char *s, int s_len, const char *needle, int needle_len) {
+    if (needle_len <= 0) return true;
+    /* ASCII fast path: most names and queries are ASCII */
+    bool ascii = true;
+    for (int i = 0; i < needle_len && ascii; i++) ascii = (unsigned char)needle[i] < 128;
+    for (int i = 0; i < s_len && ascii; i++) ascii = (unsigned char)s[i] < 128;
+    if (ascii) {
+        for (int i = 0; i + needle_len <= s_len; i++) {
+            int k = 0;
+            while (k < needle_len) {
+                char a = s[i + k], b = needle[k];
+                if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+                if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+                if (a != b) break;
+                k++;
+            }
+            if (k == needle_len) return true;
+        }
+        return false;
+    }
+    wchar_t ws[512], wn[256];
+    int sn = w_from_u8(ws, countof(ws), s, s_len);
+    int nn = w_from_u8(wn, countof(wn), needle, needle_len);
+    for (int i = 0; i + nn <= sn; i++)
+        if (fold_cmp(ws + i, nn, wn, nn) == CSTR_EQUAL) return true;
+    return false;
+}
+
+bool path_is_unc(const wchar_t *p) {
+    return p && p[0] == L'\\' && p[1] == L'\\' && p[2] != L'?' && p[2] != L'.';
+}
+
+/* Length of the root: "C:\" = 3, "\\server\share\" up to and including the share's backslash. */
+static int root_len(const wchar_t *p) {
+    if (!p || !p[0]) return 0;
+    if (iswalpha(p[0]) && p[1] == L':') return p[2] == L'\\' ? 3 : 2;
+    if (path_is_unc(p)) {
+        const wchar_t *s = p + 2;
+        const wchar_t *a = wcschr(s, L'\\');
+        if (!a) return (int)wcslen(p);
+        const wchar_t *b = wcschr(a + 1, L'\\');
+        if (!b) return (int)wcslen(p);
+        return (int)(b - p) + 1;
+    }
+    return 0;
+}
+
+bool path_is_root(const wchar_t *p) {
+    int r = root_len(p);
+    int n = (int)wcslen(p);
+    return r > 0 && n <= r;
+}
+
+bool path_parent(const wchar_t *p, wchar_t *out, int cap) {
+    int r = root_len(p);
+    int n = (int)wcslen(p);
+    if (r == 0 || n <= r) return false;
+    int i = n - 1;
+    while (i >= r && p[i] != L'\\') i--;
+    int keep = i < r ? r : i;
+    if (keep >= cap) return false;
+    memcpy(out, p, (size_t)keep * sizeof(wchar_t));
+    out[keep] = 0;
+    return true;
+}
+
+const wchar_t *path_leaf(const wchar_t *p) {
+    int n = (int)wcslen(p);
+    int r = root_len(p);
+    if (n <= r) return p;
+    const wchar_t *s = wcsrchr(p, L'\\');
+    return s ? s + 1 : p;
+}
+
+bool path_join(wchar_t *out, int cap, const wchar_t *dir, const wchar_t *name) {
+    size_t a = wcslen(dir), b = wcslen(name);
+    bool sep = a > 0 && dir[a - 1] != L'\\';
+    if (a + b + (sep ? 1 : 0) + 1 > (size_t)cap) return false;
+    memcpy(out, dir, a * sizeof(wchar_t));
+    if (sep) out[a++] = L'\\';
+    memcpy(out + a, name, b * sizeof(wchar_t));
+    out[a + b] = 0;
+    return true;
+}
+
+bool path_normalize(wchar_t *out, int cap, const wchar_t *p) {
+    wchar_t tmp[32768];
+    int n = 0;
+    for (const wchar_t *s = p; *s && n < countof(tmp) - 1; s++) tmp[n++] = *s == L'/' ? L'\\' : *s;
+    tmp[n] = 0;
+    if (n == 2 && iswalpha(tmp[0]) && tmp[1] == L':') { tmp[2] = L'\\'; tmp[3] = 0; }   /* "C:" means the root here */
+    DWORD k = GetFullPathNameW(tmp, (DWORD)cap, out, NULL);
+    if (k == 0 || k >= (DWORD)cap) return false;
+    int len = (int)k;
+    int r = root_len(out);
+    while (len > r && out[len - 1] == L'\\') out[--len] = 0;
+    if (r == 2 && len == 2) { if (cap < 4) return false; out[2] = L'\\'; out[3] = 0; }
+    if (iswlower(out[0]) && out[1] == L':') out[0] = (wchar_t)towupper(out[0]);
+    return true;
+}
+
+void path_for_api(wchar_t *out, int cap, const wchar_t *p) {
+    size_t n = wcslen(p);
+    if (n < 240 || wcsncmp(p, L"\\\\?\\", 4) == 0) {
+        wcsncpy(out, p, (size_t)cap - 1);
+        out[cap - 1] = 0;
+        return;
+    }
+    if (path_is_unc(p)) _snwprintf(out, (size_t)cap, L"\\\\?\\UNC\\%ls", p + 2);
+    else _snwprintf(out, (size_t)cap, L"\\\\?\\%ls", p);
+    out[cap - 1] = 0;
+}
+
+void fmt_size(char *out, int cap, uint64_t bytes) {
+    /* Explorer's style: KB for files, rounded up, with thousands separators */
+    static const char *units[] = { "KB", "MB", "GB", "TB", "PB" };
+    if (bytes < 1000ull * 1024) {
+        uint64_t kb = (bytes + 1023) / 1024;
+        if (kb >= 1000) snprintf(out, (size_t)cap, "%llu,%03llu KB", (unsigned long long)(kb / 1000),
+                                 (unsigned long long)(kb % 1000));
+        else snprintf(out, (size_t)cap, "%llu KB", (unsigned long long)kb);
+        return;
+    }
+    double v = (double)bytes / 1024.0;
+    int u = 0;
+    while (v >= 1000.0 && u < 4) { v /= 1024.0; u++; }
+    snprintf(out, (size_t)cap, v < 10 ? "%.2f %s" : v < 100 ? "%.1f %s" : "%.0f %s", v, units[u]);
+}
+
+void fmt_time(char *out, int cap, uint64_t filetime) {
+    FILETIME ft = { (DWORD)filetime, (DWORD)(filetime >> 32) }, local;
+    SYSTEMTIME st;
+    if (!filetime || !FileTimeToLocalFileTime(&ft, &local) || !FileTimeToSystemTime(&local, &st)) {
+        out[0] = 0;
+        return;
+    }
+    wchar_t d[64], t[64];
+    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, NULL, d, countof(d), NULL);
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, NULL, t, countof(t));
+    wchar_t both[140];
+    _snwprintf(both, countof(both), L"%ls %ls", d, t);
+    both[countof(both) - 1] = 0;
+    u8_from_w(out, cap, both, -1);
+}
+
+uint64_t now_ms(void) { return GetTickCount64(); }

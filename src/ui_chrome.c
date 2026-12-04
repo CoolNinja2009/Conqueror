@@ -1,0 +1,595 @@
+/* ui_chrome.c: the tab strip with the window buttons, and the tool bar: Back,
+ * Forward, Up, Refresh, the breadcrumb / editable address bar and search.
+ *
+ * Liquid: tabs float on the desktop with a glass knob that slides to the
+ * active one; the tool bar is one glass capsule. Normal: Explorer's tabs in
+ * the title bar and a flat tool bar. */
+#include "app.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static BareRect tab_rects[MAX_TABS];
+static BareRect addr_rect;          /* the address box, for the suggestion popup */
+static bool field_was_focused;
+
+/* ---- window buttons ------------------------------------------------------------------- */
+
+static void caption_buttons(void) {
+    struct { uint32_t glyph; int what; } b[3] = {
+        { IC_MIN, 0 }, { bare_window_maximized() ? IC_RESTORE : IC_MAX, 1 }, { IC_CLOSE, 2 } };
+    bare_row(.height = L.liquid ? 32.0f : 40.0f, .gap = L.liquid ? 6.0f : 0.0f, .align = BARE_CENTER) {
+        for (int i = 0; i < 3; i++) {
+            bool close = b[i].what == 2;
+            BareState s = { 0 };
+            if (L.liquid) {
+                bare_stack(.id = BARE_IDI("cap", i), .width = 30, .height = 30, .radius = 15, .align = BARE_CENTER,
+                           .glass = L.glass_knob, .border = 1, .border_color = L.hairline,
+                           .hover = { .color = close ? BARE_RGBA(255, 69, 58, 210) : L.hover, .scale = 1.06f },
+                           .press = { .scale = 0.9f }, .animate = L.ui) {
+                    s = bare_this();
+                    ui_icon(b[i].glyph, 10, s.hovered && close ? BARE_WHITE : L.muted);
+                }
+            } else {
+                bare_stack(.id = BARE_IDI("cap", i), .width = 46, .height = 40, .align = BARE_CENTER,
+                           .hover = { .color = close ? BARE_RGB(196, 43, 28) : L.hover },
+                           .press = { .color = close ? BARE_RGBA(196, 43, 28, 200) : L.press }, .animate = L.fast) {
+                    s = bare_this();
+                    ui_icon(b[i].glyph, 10, s.hovered && close ? BARE_WHITE : L.text);
+                }
+            }
+            if (s.clicked) {
+                if (b[i].what == 0) bare_window_minimize();
+                else if (b[i].what == 1) bare_window_maximize();
+                else bare_window_close();
+            }
+        }
+    }
+}
+
+/* ---- tabs ---------------------------------------------------------------------------------- */
+
+static void tab_glyph(const Tab *t, float size, BareColor c) {
+    if (t->kind == LOC_HOME) { ui_icon(IC_HOME, size - 2, c); return; }
+    if (t->kind == LOC_THISPC) { ui_icon(IC_PC, size - 2, c); return; }
+    BareImage img = path_is_root(t->path) ? shell_drive_icon(t->path, false) : shell_folder_type()->icon;
+    if (img) bare_box(.width = size, .height = size, .image = img);
+    else ui_icon(IC_FOLDER, size - 2, c);
+}
+
+void ui_titlebar(void) {
+    int close_i = -1, activate = -1;
+    float avail = app.win.x - (L.liquid ? 200.0f : 230.0f);
+    float tab_w = app.tab_count ? avail / (float)app.tab_count : 200;
+    if (tab_w > 240) tab_w = 240;
+    if (tab_w < 64) tab_w = 64;
+    float h = L.liquid ? 34.0f : 34.0f;
+
+    bare_row(.id = BARE_ID("titlebar"), .width = BARE_GROW, .height = L.liquid ? 36.0f : 40.0f, .align = BARE_END,
+             .pad = { 0, 0, 0, L.liquid ? 2.0f : 8.0f }, .gap = 4, .window_drag = true,
+             .color = L.liquid ? BARE_CLEAR : L.chrome) {
+        bare_row(.id = BARE_ID("tabstrip"), .height = L.liquid ? 36.0f : 40.0f, .align = L.liquid ? BARE_CENTER : BARE_END,
+                 .gap = L.liquid ? 4.0f : 2.0f) {
+            BareRect strip = bare_this().rect;
+            /* The active tab's surface slides between tabs; declared first so labels sit on it. */
+            BareRect r = tab_rects[app.active < MAX_TABS ? app.active : 0];
+            if (r.w > 0) {
+                if (L.liquid) {
+                    bare_box(.id = BARE_ID("tab_knob"), .position = BARE_ABSOLUTE, .x = r.x - strip.x, .y = r.y - strip.y,
+                             .width = r.w, .height = r.h, .radius = r.h / 2, .glass = L.glass_knob,
+                             .color = L.dark ? BARE_RGBA(255, 255, 255, 18) : BARE_RGBA(255, 255, 255, 110),
+                             .border = 1, .border_color = L.hairline, .shadow = { 0, 6, 18, -4, BARE_RGBA(0, 0, 0, 70) },
+                             .passthrough = true, .animate_layout = L.slide, .animate = L.ui);
+                } else {
+                    bare_box(.id = BARE_ID("tab_knob"), .position = BARE_ABSOLUTE, .x = r.x - strip.x, .y = r.y - strip.y,
+                             .width = r.w, .height = r.h + 8, .radius = 8, .color = L.bar, .passthrough = true,
+                             .animate_layout = L.fast);
+                }
+            }
+            for (int i = 0; i < app.tab_count; i++) {
+                Tab *t = app.tabs[i];
+                bool on = i == app.active;
+                bare_row(.id = BARE_IDI("tab", t->uid), .width = tab_w, .height = h, .pad = { 0, 6, 0, 12 }, .gap = 8,
+                         .align = BARE_CENTER, .radius = L.liquid ? h / 2 : 8,
+                         .hover = { .color = on ? BARE_CLEAR : L.hover }, .animate = L.fast,
+                         .animate_layout = L.ui) {
+                    BareState s = bare_this();
+                    if (i < MAX_TABS) tab_rects[i] = s.rect;
+                    if (s.clicked) activate = i;
+                    tab_glyph(t, 16, on ? L.text : L.muted);
+                    bare_text(t->title, .font = app.font, .size = L.font, .color = on ? L.text : L.muted,
+                              .weight = on && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .nowrap = true, .ellipsis = true,
+                              .shadow = L.text_shadow, .animate = L.fast);
+                    bare_box(.width = BARE_GROW);
+                    bool show_x = on || s.hovered;
+                    bare_stack(.id = BARE_IDI("tab_x", t->uid), .width = 22, .height = 22, .radius = L.liquid ? 11.0f : 4.0f,
+                               .align = BARE_CENTER, .opacity = show_x ? 1.0f : BARE_ZERO,
+                               .hover = { .color = L.hover }, .press = { .scale = 0.85f }, .animate = L.fast) {
+                        if (bare_this().clicked) close_i = i;
+                        ui_icon(IC_CLOSE, 9, L.muted);
+                    }
+                }
+            }
+        }
+        BareState plus = ui_icon_button(BARE_ID("newtab"), IC_ADD, true, "New tab");
+        if (plus.clicked) app_new_tab(LOC_HOME, NULL, true);
+        bare_box(.width = BARE_GROW, .height = 1);   /* empty title bar: drags the window */
+        caption_buttons();
+    }
+    if (close_i >= 0) app_close_tab(close_i);
+    else if (activate >= 0 && activate != app.active) { app.active = activate; app_end_edit(); }
+}
+
+/* ---- breadcrumbs ---------------------------------------------------------------------------- */
+
+static bool trail;   /* the Liquid header's trail: smaller crumbs under the title */
+
+static bool crumb(BareId id, const char *label, bool last) {
+    bool clicked = false;
+    bare_row(.id = id, .height = trail ? 22.0f : L.liquid ? 28.0f : 26.0f, .pad = { 0, trail ? 6.0f : 7.0f, 0, trail ? 6.0f : 7.0f },
+             .align = BARE_CENTER, .radius = L.liquid ? 14.0f : 4.0f, .hover = { .color = L.hover },
+             .press = { .color = L.press }, .animate = L.fast) {
+        clicked = bare_this().clicked;
+        bare_text(label, .font = app.font, .size = trail ? 12.0f : L.font, .color = last && !trail ? L.text : L.muted,
+                  .nowrap = true, .ellipsis = true, .weight = last && L.liquid && !trail ? BARE_SEMIBOLD : BARE_REGULAR,
+                  .shadow = L.text_shadow);
+    }
+    return clicked;
+}
+
+static void breadcrumbs(Tab *t) {
+    if (t->kind == LOC_HOME || t->kind == LOC_THISPC) {
+        ui_icon(t->kind == LOC_HOME ? IC_HOME : IC_PC, 14, L.muted);
+        if (t->kind == LOC_THISPC) {
+            if (crumb(BARE_ID("crumb_home"), "Home", false)) tab_go(t, LOC_HOME, NULL, NULL);
+            ui_icon(IC_CHEVRON_R, 8, L.faint);
+        }
+        crumb(BARE_ID("crumb_last"), t->title, true);
+        return;
+    }
+    /* Split the path into (prefix, label) pairs: the root first. */
+    static wchar_t prefix[24][ADDR_MAX];
+    static char label[24][NAME_MAX_U8];
+    int n = 0;
+    wchar_t cur[ADDR_MAX];
+    wcsncpy(cur, t->path, ADDR_MAX - 1);
+    cur[ADDR_MAX - 1] = 0;
+    wchar_t stack[64][MAX_PATH];
+    int depth = 0;
+    for (;;) {
+        if (depth < 64) {
+            wcsncpy(stack[depth], cur, MAX_PATH - 1);
+            stack[depth][MAX_PATH - 1] = 0;
+            depth++;
+        }
+        wchar_t up[ADDR_MAX];
+        if (!path_parent(cur, up, ADDR_MAX)) break;
+        wcscpy(cur, up);
+    }
+    int first = depth > 24 ? depth - 24 : 0;
+    for (int i = depth - 1; i >= first; i--) {
+        wcscpy(prefix[n], stack[i]);
+        if (i == depth - 1 && path_is_root(stack[i])) {
+            label[n][0] = 0;
+            Drive d[26];
+            int dn = shell_drives(d, 26);
+            for (int k = 0; k < dn; k++)
+                if (_wcsicmp(d[k].root, stack[i]) == 0) strcpy(label[n], d[k].label);
+            if (!label[n][0]) u8_from_w(label[n], NAME_MAX_U8, stack[i], -1);
+        } else {
+            u8_from_w(label[n], NAME_MAX_U8, path_leaf(stack[i]), -1);
+        }
+        n++;
+    }
+    /* Long paths: the last few, after an ellipsis that opens the address for editing. */
+    int show_from = n > 5 ? n - 5 : 0;
+    /* the trail under Liquid's title leaves out the folder itself: the title names it */
+    int end = trail ? n - 1 : n;
+    if (show_from == 0) {
+        if (crumb(BARE_ID("crumb_pc"), "This PC", false)) tab_go(t, LOC_THISPC, NULL, NULL);
+        if (end > 0) ui_icon(IC_CHEVRON_R, 8, L.faint);
+    } else {
+        if (crumb(BARE_ID("crumb_more"), "\xE2\x80\xA6", false)) app_begin_edit();
+        ui_icon(IC_CHEVRON_R, 8, L.faint);
+    }
+    for (int i = show_from; i < end; i++) {
+        bool last = i == end - 1;
+        if (crumb(BARE_IDI("crumb", (uint32_t)i), label[i], last) && (!last || trail)) {
+            wchar_t go[ADDR_MAX];
+            wcscpy(go, prefix[i]);
+            tab_go(t, LOC_DIR, go, NULL);
+            return;
+        }
+        if (!last) ui_icon(IC_CHEVRON_R, 8, L.faint);
+    }
+}
+
+/* ---- the address field ----------------------------------------------------------------------- */
+
+static const wchar_t *cwd_of(const Tab *t) { return t && t->kind == LOC_DIR ? t->path : NULL; }
+
+static bool is_command(AddrKind k) {
+    return k == ADDR_CMD || k == ADDR_CMD_TAIL || k == ADDR_CMD_PREFIX || k == ADDR_EXEC;
+}
+
+static void classify_if_changed(Tab *t) {
+    if (strcmp(app.addr, app.addr_seen) == 0) return;
+    strcpy(app.addr_seen, app.addr);
+    static wchar_t w[ADDR_MAX];
+    w_from_u8(w, ADDR_MAX, app.addr, -1);
+    addr_classify(w, cwd_of(t), &app.cls);
+    app.sugg_count = addr_suggest(w, cwd_of(t), app.sugg, 6);
+    for (int i = 0; i < app.sugg_count; i++) u8_from_w(app.sugg_u8[i], ADDR_MAX, app.sugg[i], -1);
+    if (app.sugg_sel >= app.sugg_count) app.sugg_sel = -1;
+}
+
+/* Enter: exactly once per press. */
+static void commit(Tab *t) {
+    static wchar_t w[ADDR_MAX];
+    w_from_u8(w, ADDR_MAX, app.addr, -1);
+    static AddrResult r;
+    addr_classify(w, cwd_of(t), &r);
+    static wchar_t err[512];
+    char msg[600];
+    switch (r.kind) {
+    case ADDR_EMPTY:
+        app_end_edit();
+        break;
+    case ADDR_FOLDER:
+        app_end_edit();
+        tab_go(t, LOC_DIR, r.path, NULL);
+        break;
+    case ADDR_FILE:
+    case ADDR_SHELL:
+        if (addr_run(&r, cwd_of(t), err, 512)) app_end_edit();
+        else { u8_from_w(msg, sizeof msg, err, -1); app_toast("%s", msg); }
+        break;
+    case ADDR_UNRESOLVED:
+        if (r.looks_like_path) app_toast("Windows can't find \"%s\". Check the spelling and try again.", app.addr);
+        break;   /* stays editable: the popup offers Search and Command Prompt */
+    default:
+        if (r.needs_folder) { app_toast("%s has no working folder: open a folder first", t->title); break; }
+        if (app.paste_review) {   /* a multi-line paste is reviewed before it runs */
+            app.review_open = true;
+            snprintf(app.review_text, sizeof app.review_text, "%s", app.addr);
+            break;
+        }
+        if (addr_run(&r, cwd_of(t), err, 512)) app_end_edit();
+        else { u8_from_w(msg, sizeof msg, err, -1); app_toast("%s", msg); }
+        break;
+    }
+}
+
+/* Runs the unresolved text as a ">" command (the popup's Run in Command Prompt). */
+void ui_run_in_cmd(void);
+void ui_run_in_cmd(void) {
+    Tab *t = active_tab();
+    if (!cwd_of(t)) { app_toast("%s has no working folder: open a folder first", t ? t->title : "Here"); return; }
+    static AddrResult r;
+    memset(&r, 0, sizeof r);
+    r.kind = ADDR_CMD_PREFIX;
+    w_from_u8(r.args, ADDR_MAX, app.addr, -1);
+    static wchar_t err[512];
+    if (addr_run(&r, cwd_of(t), err, 512)) app_end_edit();
+    else { char msg[600]; u8_from_w(msg, sizeof msg, err, -1); app_toast("%s", msg); }
+}
+
+void ui_review_run(void);
+void ui_review_run(void) {
+    Tab *t = active_tab();
+    app.paste_review = false;
+    app.review_open = false;
+    static wchar_t w[ADDR_MAX], err[512];
+    static AddrResult r;
+    w_from_u8(w, ADDR_MAX, app.review_text, -1);
+    addr_classify(w, cwd_of(t), &r);
+    if (addr_run(&r, cwd_of(t), err, 512)) app_end_edit();
+    else { char msg[600]; u8_from_w(msg, sizeof msg, err, -1); app_toast("%s", msg); }
+}
+
+static void address_field(Tab *t) {
+    classify_if_changed(t);
+    bool cmd = is_command(app.cls.kind) || app.addr[0] == '>';
+    if (cmd) {   /* the command indicator: Enter will run this */
+        bare_row(.id = BARE_ID("cmd_badge"), .height = 22, .pad = { 0, 8, 0, 6 }, .gap = 5, .align = BARE_CENTER,
+                 .radius = 11, .color = L.liquid ? BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, 150) : L.accent) {
+            ui_icon(IC_CMD, 11, L.on_accent);
+            bare_text(app.cls.kind == ADDR_EXEC ? "Run" : "CMD", .font = app.font, .size = 11, .weight = BARE_SEMIBOLD,
+                      .color = L.on_accent, .nowrap = true);
+        }
+    }
+    BareBox plain = { .pad = { 0, 4, 0, 4 }, .color = { 0, 0, 0, 0 }, .border = 0 };
+    plain.pad.top = plain.pad.bottom = (28 - L.font * 1.3f) / 2;   /* the line centred in 28 px */
+    BareTextStyle ts = { .font = app.font, .size = L.font + (L.liquid ? 0.5f : 0), .color = L.text };
+    BareState s = bare_input(app.addr, sizeof app.addr, .id = BARE_ID("address"), .style = &plain, .text_style = &ts,
+                             .width = BARE_GROW, .caret = L.accent);
+    field_was_focused = s.focused;
+    if (s.changed) {
+        const char *clip = bare_clipboard();
+        if (clip && (strchr(clip, '\n') || strchr(clip, '\r'))) {
+            char first[256];
+            int k = 0;
+            while (clip[k] && clip[k] != '\n' && clip[k] != '\r' && k < 255) { first[k] = clip[k]; k++; }
+            first[k] = 0;
+            if (k > 0 && strstr(app.addr, first)) app.paste_review = true;
+        }
+        app.sugg_sel = -1;
+    }
+    if (s.focused && app.sugg_count) {
+        int move = bare_key_pressed(BARE_KEY_DOWN) ? 1 : bare_key_pressed(BARE_KEY_UP) ? -1 : 0;
+        if (move) {   /* arrows pick a suggestion into the text; they never run anything */
+            app.sugg_sel += move;
+            if (app.sugg_sel < -1) app.sugg_sel = app.sugg_count - 1;
+            if (app.sugg_sel >= app.sugg_count) app.sugg_sel = -1;
+            if (app.sugg_sel >= 0) {
+                snprintf(app.addr, sizeof app.addr, "%s", app.sugg_u8[app.sugg_sel]);
+                strcpy(app.addr_seen, app.addr);
+                static wchar_t w[ADDR_MAX];
+                w_from_u8(w, ADDR_MAX, app.addr, -1);
+                addr_classify(w, cwd_of(t), &app.cls);
+            }
+        }
+    }
+    if (s.submitted) commit(t);
+}
+
+/* ---- the tool bar ------------------------------------------------------------------------------- */
+
+void ui_toolbar(void) {
+    Tab *t = active_tab();
+    if (!t) return;
+    /* Leaving the field (Escape, a click elsewhere) restores the breadcrumbs, unless the click was in its popup. */
+    if (app.editing && bare_focused() != BARE_ID("address") && !app.suggest_hovered && !app.review_open)
+        app_end_edit();
+
+    bool liquid = L.liquid;
+    bare_row(.id = BARE_ID("toolbar"), .width = BARE_GROW, .height = liquid ? 50.0f : 48.0f, .radius = liquid ? 25.0f : 0.0f,
+             .pad = { 0, liquid ? 8.0f : 8.0f, 0, liquid ? 8.0f : 8.0f }, .gap = liquid ? 4.0f : 4.0f, .align = BARE_CENTER,
+             .glass = liquid ? L.glass_bar : (BareGlass){ 0 }, .color = liquid ? L.panel : L.bar,
+             .border = liquid ? 1.0f : 0, .border_color = L.hairline, .shadow = liquid ? L.float_shadow : (BareShadow){ 0 },
+             .animate = L.panel_anim) {
+        if (ui_icon_button(BARE_ID("back"), IC_BACK, t->pos > 0, "Back").clicked) { app_end_edit(); tab_back(t); }
+        if (ui_icon_button(BARE_ID("fwd"), IC_FORWARD, t->pos + 1 < t->hist_count, "Forward").clicked) {
+            app_end_edit();
+            tab_forward(t);
+        }
+        if (ui_icon_button(BARE_ID("up"), IC_UP, t->kind != LOC_HOME, "Up").clicked) { app_end_edit(); tab_up(t); }
+        if (ui_icon_button(BARE_ID("refresh"), IC_REFRESH, true, "Refresh").clicked) tab_reload(t, true);
+        bare_box(.width = 4);
+
+        /* address */
+        bare_row(.id = BARE_ID("addrbox"), .width = BARE_GROW, .height = liquid ? 36.0f : 32.0f, .radius = liquid ? 18.0f : 4.0f,
+                 .pad = { 0, 6, 0, liquid ? 10.0f : 6.0f }, .gap = 2, .align = BARE_CENTER, .clip = true,
+                 .color = L.field, .border = 1,
+                 .border_color = app.editing ? L.accent : L.field_border, .animate = L.fast) {
+            BareState box = bare_this();
+            addr_rect = box.rect;
+            if (app.editing) {
+                address_field(t);
+            } else {
+                breadcrumbs(t);
+                /* a click on the empty end of the bar edits the path */
+                if (bare_box(.id = BARE_ID("addr_empty"), .width = BARE_GROW, .height = 28,
+                             .cursor = BARE_CURSOR_TEXT).clicked)
+                    app_begin_edit();
+            }
+        }
+        bare_box(.width = 4);
+
+        /* search: filters this folder as you type (global search comes with milestone 2) */
+        bare_row(.id = BARE_ID("searchbox"), .width = app.win.x > 1000 ? 280.0f : 200.0f, .height = liquid ? 36.0f : 32.0f,
+                 .radius = liquid ? 18.0f : 4.0f, .pad = { 0, 6, 0, 12 }, .gap = 8, .align = BARE_CENTER, .clip = true,
+                 .color = L.field, .border = 1,
+                 .border_color = bare_focused() == BARE_ID("search") ? L.accent : L.field_border, .animate = L.fast) {
+            ui_icon(IC_SEARCH, 13, L.muted);
+            char ph[NAME_MAX_U8 + 16];
+            snprintf(ph, sizeof ph, "Search %s", t->title);
+            /* no box of its own; the text's line sits centred in the bar's 28 px */
+            BareBox plain = { .color = { 0, 0, 0, 0 }, .border = 0 };
+            plain.pad.top = plain.pad.bottom = (28 - L.font * 1.3f) / 2;
+            BareTextStyle ts = { .font = app.font, .size = L.font, .color = L.text };
+            bare_input(t->filter, sizeof t->filter, .id = BARE_ID("search"), .style = &plain, .text_style = &ts,
+                       .placeholder = ph, .width = BARE_GROW, .caret = L.accent);
+            if (t->filter[0]) {
+                bare_stack(.id = BARE_ID("search_x"), .width = 22, .height = 22, .radius = 11, .align = BARE_CENTER,
+                           .hover = { .color = L.hover }, .animate = L.fast) {
+                    if (bare_this().clicked) t->filter[0] = 0;
+                    ui_icon(IC_CLOSE, 9, L.muted);
+                }
+            }
+        }
+    }
+}
+
+/* ---- the suggestion popup (drawn with the overlays, on top of everything) ------------------------- */
+
+static bool popup_row(BareId id, uint32_t glyph, const char *title, const char *detail, bool highlight) {
+    bool clicked = false;
+    bare_row(.id = id, .width = BARE_GROW, .height = 40, .pad = { 0, 12, 0, 12 }, .gap = 10, .align = BARE_CENTER,
+             .radius = L.liquid ? 12.0f : 4.0f, .color = highlight ? L.sel : BARE_CLEAR, .hover = { .color = L.hover },
+             .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.fast) {
+        clicked = bare_this().clicked;
+        ui_icon(glyph, 14, L.muted);
+        bare_column(.width = BARE_GROW, .gap = 1) {
+            bare_text(title, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
+                      .shadow = L.text_shadow);
+            if (detail && detail[0])
+                bare_text(detail, .font = app.font, .size = 11, .color = L.muted, .nowrap = true, .ellipsis = true,
+                          .shadow = L.text_shadow);
+        }
+    }
+    return clicked;
+}
+
+void ui_address_popup(void);
+void ui_address_popup(void) {
+    Tab *t = active_tab();
+    bool show = app.editing && t && (app.cls.kind != ADDR_EMPTY || app.sugg_count) && !app.review_open;
+    app.suggest_hovered = false;
+    if (!show) return;
+    char line[ADDR_MAX + 128], detail[ADDR_MAX + 128];
+    char p8[ADDR_MAX], a8[ADDR_MAX];
+    u8_from_w(p8, sizeof p8, app.cls.path, -1);
+    u8_from_w(a8, sizeof a8, app.cls.args, -1);
+    const char *where = t->kind == LOC_DIR ? t->path_u8 : "no working folder (open a folder first)";
+    bare_column(.id = BARE_ID("addr_popup"), .position = BARE_ABSOLUTE, .x = addr_rect.x,
+                .y = addr_rect.y + addr_rect.h + 6, .width = addr_rect.w, .padding = 6, .gap = 2,
+                .radius = L.liquid ? 18.0f : 6.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
+                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                .shadow = L.float_shadow, .animate = L.ui) {
+        app.suggest_hovered = bare_this().hovered;
+        switch (app.cls.kind) {
+        case ADDR_FOLDER:
+            snprintf(line, sizeof line, "Open %s", p8);
+            popup_row(BARE_ID("pop_main"), IC_FOLDER, line, "Enter", app.sugg_sel < 0);
+            break;
+        case ADDR_FILE:
+            snprintf(line, sizeof line, "Open %s", p8);
+            popup_row(BARE_ID("pop_main"), IC_OPEN, line, "with its default app", app.sugg_sel < 0);
+            break;
+        case ADDR_SHELL:
+            snprintf(line, sizeof line, "Open %s", p8);
+            popup_row(BARE_ID("pop_main"), IC_OPEN, line, "through Windows", app.sugg_sel < 0);
+            break;
+        case ADDR_CMD:
+            snprintf(detail, sizeof detail, "in %s", where);
+            popup_row(BARE_ID("pop_main"), IC_CMD, "Open Command Prompt", detail, app.sugg_sel < 0);
+            break;
+        case ADDR_CMD_TAIL:
+            snprintf(line, sizeof line, "cmd.exe %s", a8);
+            snprintf(detail, sizeof detail, "%s  \xC2\xB7  in %s", app.cls.keep_open ? "keeps the window open" : "closes when done", where);
+            popup_row(BARE_ID("pop_main"), IC_CMD, line, detail, app.sugg_sel < 0);
+            break;
+        case ADDR_CMD_PREFIX:
+            snprintf(line, sizeof line, "Run in Command Prompt: %s", a8);
+            snprintf(detail, sizeof detail, "in %s", where);
+            popup_row(BARE_ID("pop_main"), IC_CMD, line, detail, app.sugg_sel < 0);
+            break;
+        case ADDR_EXEC:
+            snprintf(line, sizeof line, "Run %s", p8);
+            snprintf(detail, sizeof detail, "%s%s%s  \xC2\xB7  in %s", a8[0] ? "with " : "", a8, a8[0] ? "" : "no arguments", where);
+            popup_row(BARE_ID("pop_main"), IC_CMD, line, detail, app.sugg_sel < 0);
+            break;
+        case ADDR_UNRESOLVED: {
+            snprintf(line, sizeof line, "Search %s for \"%s\"", t->title, app.addr);
+            if (popup_row(BARE_ID("pop_search"), IC_SEARCH, line, "filters this folder", false)) {
+                snprintf(t->filter, sizeof t->filter, "%s", app.addr);
+                app_end_edit();
+            }
+            snprintf(line, sizeof line, "Run in Command Prompt: %s", app.addr);
+            if (popup_row(BARE_ID("pop_cmd"), IC_CMD, line, where, false)) ui_run_in_cmd();
+            break;
+        }
+        default:
+            break;
+        }
+        for (int i = 0; i < app.sugg_count; i++) {
+            if (popup_row(BARE_IDI("pop_sugg", (uint32_t)i), IC_FOLDER, app.sugg_u8[i],
+                          NULL, i == app.sugg_sel)) {
+                app_end_edit();
+                tab_go(t, LOC_DIR, app.sugg[i], NULL);
+                break;
+            }
+        }
+    }
+}
+
+/* ---- Liquid: the folder header -----------------------------------------------------------------------
+ *
+ * Liquid doesn't have a tool bar. The open folder is named at the top of its panel in large type, with
+ * the way back to it as a trail of small crumbs and the counts beside them. Navigation sits in a small
+ * glass capsule to its left, search in a pill to its right. A click on the title, Ctrl+L or Alt+D turns
+ * the title into the address field (the same field, rules and popup as Normal's bar). */
+
+
+static void nav_capsule(Tab *t) {
+    bare_row(.id = BARE_ID("nav"), .height = 40, .pad = { 0, 3, 0, 3 }, .gap = 0, .align = BARE_CENTER, .radius = 20,
+             .glass = L.glass_knob, .color = L.dark ? BARE_RGBA(255, 255, 255, 10) : BARE_RGBA(255, 255, 255, 120),
+             .border = 1, .border_color = L.hairline, .animate = L.ui) {
+        if (ui_icon_button(BARE_ID("back"), IC_BACK, t->pos > 0, "Back").clicked) { app_end_edit(); tab_back(t); }
+        if (ui_icon_button(BARE_ID("fwd"), IC_FORWARD, t->pos + 1 < t->hist_count, "Forward").clicked) {
+            app_end_edit();
+            tab_forward(t);
+        }
+        if (ui_icon_button(BARE_ID("up"), IC_UP, t->kind != LOC_HOME, "Up").clicked) { app_end_edit(); tab_up(t); }
+        if (ui_icon_button(BARE_ID("refresh"), IC_REFRESH, true, "Refresh").clicked) tab_reload(t, true);
+    }
+}
+
+static void search_pill(Tab *t, float w) {
+    bool focused = bare_focused() == BARE_ID("search");
+    bare_row(.id = BARE_ID("searchbox"), .width = focused || t->filter[0] ? w + 60 : w, .height = 40, .radius = 20,
+             .pad = { 0, 8, 0, 14 }, .gap = 8, .align = BARE_CENTER, .clip = true,
+             .color = L.field, .border = 1, .border_color = focused ? L.accent : L.field_border,
+             .animate = L.fast, .animate_layout = L.ui) {
+        ui_icon(IC_SEARCH, 13, focused ? L.accent : L.muted);
+        char ph[NAME_MAX_U8 + 16];
+        snprintf(ph, sizeof ph, "Search %s", t->title);
+        BareBox plain = { .color = { 0, 0, 0, 0 }, .border = 0 };
+        plain.pad.top = plain.pad.bottom = (28 - L.font * 1.3f) / 2;
+        BareTextStyle ts = { .font = app.font, .size = L.font, .color = L.text };
+        bare_input(t->filter, sizeof t->filter, .id = BARE_ID("search"), .style = &plain, .text_style = &ts,
+                   .placeholder = ph, .width = BARE_GROW, .caret = L.accent);
+        if (t->filter[0]) {
+            bare_stack(.id = BARE_ID("search_x"), .width = 24, .height = 24, .radius = 12, .align = BARE_CENTER,
+                       .color = L.hover, .hover = { .color = L.press }, .animate = L.fast) {
+                if (bare_this().clicked) t->filter[0] = 0;
+                ui_icon(IC_CLOSE, 9, L.text);
+            }
+        }
+    }
+}
+
+static const char *greeting(void) {
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    return st.wHour < 5 ? "Good night" : st.wHour < 12 ? "Good morning" : st.wHour < 18 ? "Good afternoon" : "Good evening";
+}
+
+void ui_header(void) {
+    Tab *t = active_tab();
+    if (!t) return;
+    if (app.editing && bare_focused() != BARE_ID("address") && !app.suggest_hovered && !app.review_open)
+        app_end_edit();
+    char summary[256];
+    ui_summary(t, summary, sizeof summary);
+    bare_row(.id = BARE_ID("folder_header"), .width = BARE_GROW, .pad = { 16, 16, 10, 18 }, .gap = 14,
+             .align = BARE_START) {
+        nav_capsule(t);
+        bare_column(.width = BARE_GROW, .gap = 2) {
+            if (app.editing) {
+                bare_row(.id = BARE_ID("addrbox"), .width = BARE_GROW, .height = 40, .radius = 20,
+                         .pad = { 0, 8, 0, 12 }, .gap = 4, .align = BARE_CENTER, .clip = true, .color = L.field,
+                         .border = 1, .border_color = L.accent, .animate = L.fast) {
+                    addr_rect = bare_this().rect;
+                    address_field(t);
+                }
+            } else {
+                /* the title: a click edits the location */
+                bare_row(.id = BARE_ID("title"), .height = 40, .pad = { 0, 10, 0, 4 }, .gap = 10, .align = BARE_CENTER,
+                         .radius = 12, .hover = { .color = L.hover }, .cursor = BARE_CURSOR_TEXT, .animate = L.fast) {
+                    BareState s = bare_this();
+                    addr_rect = s.rect;
+                    tab_glyph(t, 26, L.text);
+                    const char *title = t->kind == LOC_HOME ? greeting() : t->title;
+                    bare_text(title, .font = app.font, .size = 24, .weight = BARE_SEMIBOLD, .color = L.text,
+                              .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
+                    if (s.clicked) app_begin_edit();
+                }
+            }
+            bare_row(.id = BARE_ID("trail"), .width = BARE_GROW, .height = 22, .gap = 0, .align = BARE_CENTER,
+                     .clip = true, .opacity = app.editing ? 0.35f : 1.0f, .animate = L.fast) {
+                if (t->kind == LOC_DIR) {
+                    trail = true;
+                    breadcrumbs(t);
+                    trail = false;
+                    bare_text("\xC2\xB7", .font = app.font, .size = 12, .color = L.faint, .nowrap = true);
+                    bare_box(.width = 6);
+                }
+                bare_text(summary, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true,
+                          .shadow = L.text_shadow);
+            }
+        }
+        search_pill(t, app.win.x > 1100 ? 240.0f : 180.0f);
+    }
+}

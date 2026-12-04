@@ -1,0 +1,87 @@
+/* fs.h: folder listings, loaded and sorted on a worker thread.
+ *
+ * fs_open starts reading a folder at once and returns; the UI takes a
+ * snapshot each frame (fs_snap) and reads entries through it. Entries never
+ * move once published, so the UI reads them without locks while the worker
+ * appends more. Small folders publish once, sorted; big ones publish batches
+ * as they arrive and are sorted when complete. Re-sorting runs on the same
+ * worker and publishes a new order. */
+#ifndef SPLORER_FS_H
+#define SPLORER_FS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <wchar.h>
+
+#define FS_ATTR_READONLY  0x0001u
+#define FS_ATTR_HIDDEN    0x0002u
+#define FS_ATTR_SYSTEM    0x0004u
+#define FS_ATTR_DIR       0x0010u
+#define FS_ATTR_REPARSE   0x0400u
+#define FS_ATTR_OFFLINE   0x1000u   /* cloud placeholders and offline files */
+#define FS_ATTR_RECALL    0x400000u /* FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS */
+
+typedef struct FsEntry {
+    const char *name;       /* UTF-8, NUL-terminated */
+    const uint8_t *key;     /* locale sort key (digits as numbers), NUL-terminated */
+    uint64_t size;          /* bytes; 0 for folders */
+    uint64_t mtime;         /* FILETIME (UTC) */
+    uint64_t id;            /* file identity on its volume (file ID, or a name hash where there is none) */
+    uint32_t attrs;
+    uint16_t name_len;      /* bytes */
+    uint16_t ext;           /* offset of the extension (after the dot) in name; name_len if none */
+} FsEntry;
+
+static inline bool fs_is_dir(const FsEntry *e) { return (e->attrs & FS_ATTR_DIR) != 0; }
+
+typedef enum FsStatus {
+    FS_LOADING = 0,
+    FS_READY,               /* complete (possibly empty) */
+    FS_NOT_FOUND,           /* the folder doesn't exist (any more) */
+    FS_DENIED,
+    FS_NOT_READY,           /* a drive with no disc or card, a disconnected share */
+    FS_FAILED               /* anything else: see the error code */
+} FsStatus;
+
+typedef enum FsSort { FS_SORT_NAME = 0, FS_SORT_DATE, FS_SORT_TYPE, FS_SORT_SIZE } FsSort;
+
+typedef struct FsOptions {
+    bool hidden;            /* include hidden and system items */
+    FsSort sort;
+    bool desc;
+    void (*wake)(void);     /* called (on the worker) when there's something new to show */
+} FsOptions;
+
+typedef struct FsListing FsListing;
+
+/* What the UI reads this frame: entries 0..count-1 through fs_at. */
+typedef struct FsSnap {
+    int count;
+    FsStatus status;
+    uint32_t error;         /* Win32 error for the failure states */
+    bool sorted;            /* count entries are in the requested order */
+    uint64_t version;       /* changes whenever count, order or status change */
+    const int32_t *order;   /* internal */
+} FsSnap;
+
+FsListing     *fs_open(const wchar_t *dir, const FsOptions *options);
+void           fs_release(FsListing *l);           /* cancels if still loading */
+FsSnap         fs_snap(FsListing *l);
+const FsEntry *fs_at(FsListing *l, const FsSnap *s, int i);
+void           fs_sort(FsListing *l, FsSort sort, bool desc);
+uint32_t       fs_volume(FsListing *l);            /* volume serial number (0 until known) */
+/* Milliseconds from fs_open to the first published entries and to completion (-1 until then). */
+void           fs_timing(FsListing *l, double *first_ms, double *done_ms);
+
+/* Change notifications for one folder: fs_watch_changed is true (once) after
+ * something in it was created, deleted, renamed or written. */
+typedef struct FsWatch FsWatch;
+FsWatch *fs_watch_start(const wchar_t *dir, void (*wake)(void));
+bool     fs_watch_changed(FsWatch *w);
+void     fs_watch_stop(FsWatch *w);
+
+/* Quick checks for the address bar and navigation (don't enumerate). */
+typedef enum FsKind { FS_KIND_NONE = 0, FS_KIND_FILE, FS_KIND_DIR } FsKind;
+FsKind fs_kind(const wchar_t *path, uint32_t *error);
+
+#endif

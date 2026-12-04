@@ -1,0 +1,188 @@
+/* look.c: the two appearances and the small widgets they share.
+ *
+ * Liquid: the window is a pane of glass. The live desktop is drawn behind
+ * everything (bare_window_backdrop) and every surface is glass that bends and
+ * frosts it, with only a breath of tint: the colour comes from what's behind.
+ * Filenames sit on the most frosted surface so they stay crisp over any
+ * wallpaper, with a soft shadow under the text.
+ *
+ * Normal: Windows 11 Explorer. System accent, Segoe UI, flat surfaces,
+ * square-ish hover tiles, the usual selection blue.
+ *
+ * Motion is one system: `fast` for feedback (90-140 ms), `ui` for controls,
+ * `panel_anim` for panes (160-240 ms feel), `slide` for indicators. Reduced
+ * motion makes them all instant. */
+#include "app.h"
+
+#include <string.h>
+
+Look L;
+
+static BareColor rgba(int r, int g, int b, int a) { return BARE_RGBA(r, g, b, a); }
+static BareColor with_alpha(BareColor c, int a) { c.a = (uint8_t)a; return c; }
+static BareColor mix(BareColor a, BareColor b, float t) {
+    return BARE_RGBA(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t);
+}
+
+void look_update(void) {
+    Look l;
+    memset(&l, 0, sizeof l);
+    l.liquid = app.appear == APPEAR_LIQUID && !app.high_contrast;
+    l.dark = app.dark;
+    BareColor accent = shell_accent();
+
+    if (l.liquid) {
+        bool d = l.dark;
+        /* Text: white on dark glass, ink on light; a soft shadow carries it over busy wallpapers. */
+        l.text = d ? rgba(255, 255, 255, 250) : rgba(14, 16, 24, 245);
+        l.muted = d ? rgba(255, 255, 255, 178) : rgba(14, 16, 24, 165);
+        l.faint = d ? rgba(255, 255, 255, 110) : rgba(14, 16, 24, 105);
+        l.accent = d ? mix(accent, BARE_WHITE, 0.22f) : accent;
+        l.on_accent = BARE_WHITE;
+        l.window = d ? rgba(16, 18, 28, 255) : rgba(222, 228, 240, 255);
+        l.panel = d ? rgba(8, 10, 18, app.clear_glass ? 34 : 70) : rgba(255, 255, 255, app.clear_glass ? 48 : 96);
+        l.field = d ? rgba(255, 255, 255, 20) : rgba(255, 255, 255, 120);
+        l.field_border = d ? rgba(255, 255, 255, 34) : rgba(255, 255, 255, 200);
+        l.hairline = d ? rgba(255, 255, 255, 38) : rgba(255, 255, 255, 190);
+        l.hover = d ? rgba(255, 255, 255, 24) : rgba(0, 0, 0, 16);
+        l.press = d ? rgba(255, 255, 255, 14) : rgba(0, 0, 0, 24);
+        l.sel = with_alpha(l.accent, d ? 92 : 70);
+        l.sel_hover = with_alpha(l.accent, d ? 118 : 92);
+        l.sel_border = with_alpha(mix(l.accent, BARE_WHITE, 0.35f), d ? 150 : 170);
+        l.danger = rgba(255, 105, 97, 255);
+        l.text_shadow = d ? (BareShadow){ 0, 1, 3, 0, rgba(0, 0, 0, 120) } : (BareShadow){ 0, 1, 2, 0, rgba(255, 255, 255, 120) };
+        l.float_shadow = (BareShadow){ 0, 18, 44, -6, rgba(0, 0, 0, d ? 110 : 55) };
+        float frost = app.clear_glass ? 6.0f : 22.0f;
+        /* Dark glass stays dark enough for white text over anything behind it, a white page included:
+         * the window sheet and the panel tint compound to ~6:1 over pure white (frosted). */
+        l.glass_panel = (BareGlass){ .refraction = 0.75f, .depth = 28, .blur = frost, .dispersion = 0.55f,
+                                     .shine = 1.15f, .light = 20,
+                                     .tint = d ? rgba(20, 22, 34, app.clear_glass ? 60 : 120) : rgba(255, 255, 255, app.clear_glass ? 60 : 105) };
+        /* The window itself is one sheet of glass: the desktop stays recognisable through it, softened
+         * enough that its text doesn't compete with ours in the gaps between panels. */
+        l.glass_window = (BareGlass){ .refraction = 0.5f, .depth = 16, .blur = app.clear_glass ? 6.0f : 14.0f,
+                                      .dispersion = 0.4f, .shine = 0.9f, .light = 20,
+                                      .tint = d ? rgba(12, 14, 22, app.clear_glass ? 70 : 110) : rgba(240, 242, 248, app.clear_glass ? 90 : 150) };
+        l.glass_bar = (BareGlass){ .refraction = 1.0f, .depth = 22, .blur = app.clear_glass ? 3.0f : 12.0f,
+                                   .dispersion = 0.8f, .shine = 1.35f, .light = 20,
+                                   .tint = d ? rgba(30, 32, 48, 22) : rgba(255, 255, 255, 90) };
+        l.glass_knob = (BareGlass){ .refraction = 1.0f, .depth = 12, .blur = 1.5f, .dispersion = 1.0f, .shine = 1.7f,
+                                    .tint = d ? rgba(255, 255, 255, 26) : rgba(255, 255, 255, 90) };
+        l.glass_menu = (BareGlass){ .refraction = 0.7f, .depth = 20, .blur = 28, .dispersion = 0.5f, .shine = 1.2f,
+                                    .tint = d ? rgba(22, 24, 38, 120) : rgba(250, 250, 255, 150) };
+        l.radius = 22;
+        l.row_h = 38;
+        l.side_row_h = 36;
+        l.font = 13.5f;
+        l.caption = 12;
+        l.title = 22;
+    } else {
+        bool d = l.dark && !app.high_contrast;
+        if (app.high_contrast) {
+            /* High contrast: plain system-like black and white with a strong accent. */
+            l.text = BARE_WHITE; l.muted = BARE_WHITE; l.faint = rgba(200, 200, 200, 255);
+            l.window = BARE_BLACK; l.chrome = BARE_BLACK; l.bar = BARE_BLACK; l.panel = BARE_BLACK; l.side = BARE_BLACK;
+            l.field = BARE_BLACK; l.field_border = BARE_WHITE; l.hairline = BARE_WHITE;
+            l.hover = rgba(255, 255, 255, 60); l.press = rgba(255, 255, 255, 90);
+            l.accent = rgba(255, 255, 0, 255); l.on_accent = BARE_BLACK;
+            l.sel = rgba(26, 235, 255, 255); l.sel_hover = rgba(26, 235, 255, 255); l.sel_border = BARE_WHITE;
+        } else {
+            l.text = d ? rgba(255, 255, 255, 255) : rgba(0, 0, 0, 230);
+            l.muted = d ? rgba(255, 255, 255, 200) : rgba(0, 0, 0, 160);
+            l.faint = d ? rgba(255, 255, 255, 120) : rgba(0, 0, 0, 110);
+            l.accent = d ? mix(accent, BARE_WHITE, 0.3f) : accent;
+            l.on_accent = d ? BARE_BLACK : BARE_WHITE;
+            l.window = d ? rgba(32, 32, 32, 255) : rgba(243, 243, 243, 255);
+            l.chrome = d ? rgba(32, 32, 32, 255) : rgba(238, 238, 238, 255);
+            l.bar = d ? rgba(44, 44, 44, 255) : rgba(249, 249, 249, 255);
+            l.panel = d ? rgba(25, 25, 25, 255) : rgba(255, 255, 255, 255);
+            l.side = d ? rgba(25, 25, 25, 255) : rgba(255, 255, 255, 255);
+            l.field = d ? rgba(55, 55, 55, 255) : rgba(255, 255, 255, 255);
+            l.field_border = d ? rgba(70, 70, 70, 255) : rgba(222, 222, 222, 255);
+            l.hairline = d ? rgba(255, 255, 255, 22) : rgba(0, 0, 0, 22);
+            l.hover = d ? rgba(255, 255, 255, 15) : rgba(0, 0, 0, 10);
+            l.press = d ? rgba(255, 255, 255, 10) : rgba(0, 0, 0, 16);
+            /* Explorer's selection: a translucent accent with a lighter border on hover */
+            l.sel = d ? rgba(119, 119, 119, 70) : with_alpha(mix(accent, BARE_WHITE, 0.78f), 255);
+            l.sel_hover = d ? rgba(140, 140, 140, 85) : with_alpha(mix(accent, BARE_WHITE, 0.7f), 255);
+            l.sel_border = BARE_CLEAR;
+        }
+        l.danger = rgba(196, 43, 28, 255);
+        l.float_shadow = (BareShadow){ 0, 8, 24, 0, rgba(0, 0, 0, d ? 120 : 50) };
+        l.radius = 0;
+        l.row_h = 30;
+        l.side_row_h = 32;
+        l.font = 12;
+        l.caption = 12;
+        l.title = 20;
+    }
+    bool calm = app.reduced_motion;
+    l.fast = calm ? BARE_INSTANT : BARE_EASE(0.11f, BARE_EASE_OUT);
+    l.ui = calm ? BARE_INSTANT : BARE_SPRING(0.24f, 0.82f);
+    l.panel_anim = calm ? BARE_INSTANT : BARE_SPRING(0.36f, 0.88f);
+    l.slide = calm ? BARE_INSTANT : BARE_SPRING(0.34f, 0.74f);
+    L = l;
+    bare_background(L.window);
+}
+
+/* ---- widgets ------------------------------------------------------------------------ */
+
+static int utf8(uint32_t cp, char *s) {
+    if (cp < 0x80) { s[0] = (char)cp; s[1] = 0; return 1; }
+    if (cp < 0x800) { s[0] = (char)(0xC0 | cp >> 6); s[1] = (char)(0x80 | (cp & 63)); s[2] = 0; return 2; }
+    s[0] = (char)(0xE0 | cp >> 12);
+    s[1] = (char)(0x80 | ((cp >> 6) & 63));
+    s[2] = (char)(0x80 | (cp & 63));
+    s[3] = 0;
+    return 3;
+}
+
+BareTextStyle ui_text(float size, BareColor color) {
+    return (BareTextStyle){ .font = app.font, .size = size, .color = color, .shadow = L.text_shadow, .nowrap = true };
+}
+
+BareState ui_icon(uint32_t cp, float size, BareColor color) {
+    char s[5];
+    utf8(cp, s);
+    return bare_text(s, .font = app.icons, .size = size, .color = color, .line_height = 1.0f, .nowrap = true,
+                     .shadow = L.liquid ? L.text_shadow : (BareShadow){ 0 });
+}
+
+BareState ui_icon_button(BareId id, uint32_t cp, bool enabled, const char *tip) {
+    (void)tip;
+    float s = L.liquid ? 34.0f : 32.0f;
+    BareState st;
+    bare_stack(.id = id, .width = s, .height = s, .radius = L.liquid ? s / 2 : 4, .align = BARE_CENTER,
+               .cursor = enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .focusable = enabled,
+               .hover = { .color = enabled ? L.hover : BARE_CLEAR },
+               .press = { .color = enabled ? L.press : BARE_CLEAR, .scale = enabled && L.liquid ? 0.9f : 0 },
+               .focus = { .border_color = L.accent }, .border = 1, .border_color = BARE_CLEAR,
+               .animate = L.fast) {
+        st = bare_this();
+        ui_icon(cp, L.liquid ? 15.0f : 14.0f, enabled ? L.text : L.faint);
+    }
+    if (!enabled) st.clicked = false;
+    if (enabled && st.focused && bare_key_pressed(BARE_KEY_ENTER)) st.clicked = true;
+    return st;
+}
+
+BareState ui_button(BareId id, uint32_t cp, const char *label, bool enabled, bool primary) {
+    BareState st;
+    BareColor fg = !enabled ? L.faint : primary ? L.on_accent : L.text;
+    BareColor bg = primary ? (L.liquid ? with_alpha(L.accent, 200) : L.accent) : BARE_CLEAR;
+    bare_row(.id = id, .height = L.liquid ? 34.0f : 32.0f, .pad = { 0, 12, 0, cp ? 10.0f : 12.0f }, .gap = 8,
+             .align = BARE_CENTER, .radius = L.liquid ? 17.0f : 4.0f, .color = bg,
+             .glass = primary && L.liquid ? L.glass_knob : (BareGlass){ 0 },
+             .cursor = enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .focusable = enabled,
+             .hover = { .color = enabled ? (primary ? with_alpha(L.accent, 230) : L.hover) : BARE_CLEAR },
+             .press = { .scale = enabled && L.liquid ? 0.95f : 0, .color = enabled && !primary ? L.press : BARE_CLEAR },
+             .focus = { .border_color = L.accent }, .border = 1, .border_color = BARE_CLEAR, .animate = L.fast) {
+        st = bare_this();
+        if (cp) ui_icon(cp, 14, fg);
+        bare_text(label, .font = app.font, .size = L.font, .color = fg, .nowrap = true,
+                  .shadow = primary ? (BareShadow){ 0 } : L.text_shadow);
+    }
+    if (!enabled) st.clicked = false;
+    if (enabled && st.focused && bare_key_pressed(BARE_KEY_ENTER)) st.clicked = true;
+    return st;
+}

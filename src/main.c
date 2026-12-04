@@ -1,0 +1,320 @@
+/* main.c: BareSplorer's window, frame loop and global shortcuts.
+ *
+ * BareSplorer [folder]: opens the folder (or selects a file in its folder);
+ * without one, Home. */
+#include "app.h"
+
+#include <windows.h>
+#include <shellapi.h>
+#include <objbase.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+App app;
+
+Tab *active_tab(void) { return app.tab_count ? app.tabs[app.active] : NULL; }
+
+void app_wake(void) { bare_wake(); }
+
+void app_toast(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(app.toast, sizeof app.toast, fmt, ap);
+    va_end(ap);
+    app.toast_at = bare_time();
+    bare_wake_in(2.6f);
+}
+
+void app_new_tab(LocKind kind, const wchar_t *path, bool activate) {
+    if (app.tab_count >= MAX_TABS) { app_toast("You have %d tabs open: close one first", MAX_TABS); return; }
+    Tab *t = tab_new(kind, path);
+    if (!t) return;
+    Tab *cur = active_tab();
+    if (cur) { t->mode = cur->mode; t->sort = cur->sort; t->desc = cur->desc; }
+    int at = app.tab_count ? app.active + 1 : 0;
+    memmove(app.tabs + at + 1, app.tabs + at, sizeof(Tab *) * (size_t)(app.tab_count - at));
+    app.tabs[at] = t;
+    app.tab_count++;
+    if (activate) app.active = at;
+    app_end_edit();
+}
+
+void app_close_tab(int i) {
+    if (i < 0 || i >= app.tab_count) return;
+    Tab *t = app.tabs[i];
+    if (app.closed_count == MAX_CLOSED) {
+        free(app.closed[0].path);
+        memmove(app.closed, app.closed + 1, sizeof(Visit) * (MAX_CLOSED - 1));
+        app.closed_count--;
+    }
+    Visit *v = &app.closed[app.closed_count++];
+    memset(v, 0, sizeof *v);
+    v->kind = t->kind;
+    v->path = t->path ? w_dup(t->path) : NULL;
+    tab_free(t);
+    memmove(app.tabs + i, app.tabs + i + 1, sizeof(Tab *) * (size_t)(app.tab_count - i - 1));
+    app.tab_count--;
+    if (app.tab_count == 0) { app_new_tab(LOC_HOME, NULL, true); return; }
+    if (app.active > i || app.active >= app.tab_count) app.active--;
+    if (app.active < 0) app.active = 0;
+    app_end_edit();
+}
+
+void app_reopen_tab(void) {
+    if (!app.closed_count) return;
+    Visit v = app.closed[--app.closed_count];
+    app_new_tab(v.kind, v.path, true);
+    free(v.path);
+}
+
+void app_begin_edit(void) {
+    Tab *t = active_tab();
+    app.editing = true;
+    snprintf(app.addr, sizeof app.addr, "%s", t && t->kind == LOC_DIR ? t->path_u8 : "");
+    app.addr_seen[0] = 1;   /* differs from anything: classify again */
+    app.sugg_count = 0;
+    app.sugg_sel = -1;
+    app.paste_review = false;
+    bare_focus(BARE_ID("address"));
+    bare_edit(BARE_ID("address"), BARE_EDIT_SELECT_ALL);
+}
+
+void app_end_edit(void) {
+    if (!app.editing) return;
+    app.editing = false;
+    app.review_open = false;
+    if (bare_focused() == BARE_ID("address")) bare_focus(0);
+}
+
+/* ---- start-up ------------------------------------------------------------------------------- */
+
+static BareFont load_font(const wchar_t *file) {
+    wchar_t dir[MAX_PATH], path[MAX_PATH];
+    GetWindowsDirectoryW(dir, MAX_PATH);
+    _snwprintf(path, MAX_PATH, L"%ls\\Fonts\\%ls", dir, file);
+    path[MAX_PATH - 1] = 0;
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return 0;
+    char u8[MAX_PATH * 3];
+    u8_from_w(u8, sizeof u8, path, -1);
+    return bare_font_load(u8);
+}
+
+static void load_fonts(void) {
+    app.font = load_font(L"segoeui.ttf");
+    if (app.font) {
+        BareFont semi = load_font(L"seguisb.ttf"), bold = load_font(L"segoeuib.ttf");
+        if (semi) bare_font_add_face(app.font, semi, BARE_SEMIBOLD, false);
+        if (bold) bare_font_add_face(app.font, bold, BARE_BOLD, false);
+    }
+    app.icons = load_font(L"SegoeIcons.ttf");
+    if (!app.icons) app.icons = load_font(L"segmdl2.ttf");
+}
+
+/* The start location from the command line: a folder, or a file's folder with the file selected. */
+static void open_start(void) {
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    bool opened = false;
+    if (argv && argc > 1) {
+        wchar_t cwd[ADDR_MAX], full[ADDR_MAX];
+        GetCurrentDirectoryW(countof(cwd), cwd);
+        AddrResult r;
+        addr_classify(argv[1], cwd, &r);
+        if (r.kind == ADDR_FOLDER) {
+            app_new_tab(LOC_DIR, r.path, true);
+            opened = true;
+        } else if (r.kind == ADDR_FILE && path_parent(r.path, full, countof(full))) {
+            app_new_tab(LOC_DIR, full, true);
+            u8_from_w(active_tab()->pending_focus, NAME_MAX_U8, path_leaf(r.path), -1);
+            opened = true;
+        }
+    }
+    char missing[ADDR_MAX * 3] = "";
+    if (argv && argc > 1 && !opened) u8_from_w(missing, sizeof missing, path_leaf(argv[1]), -1);
+    if (argv) LocalFree(argv);
+    if (!opened) app_new_tab(LOC_HOME, NULL, true);
+    if (missing[0]) app_toast("Couldn't find \"%s\". Opened Home instead.", missing);
+}
+
+/* ---- shortcuts ------------------------------------------------------------------------------------ */
+
+static bool ctrl(void) { return bare_key_down(BARE_KEY_CTRL); }
+static bool shift(void) { return bare_key_down(BARE_KEY_SHIFT); }
+static bool alt(void) { return bare_key_down(BARE_KEY_ALT); }
+
+static void shortcuts(void) {
+    Tab *t = active_tab();
+    BareId f = bare_focused();
+    bool in_field = f == BARE_ID("address") || f == BARE_ID("search");
+
+    if ((ctrl() && bare_key_pressed(BARE_KEY_L)) || (alt() && bare_key_pressed(BARE_KEY_D)) ||
+        (!in_field && bare_key_pressed(BARE_KEY_F4))) {
+        app_begin_edit();
+        return;
+    }
+    if (ctrl() && bare_key_pressed(BARE_KEY_F)) {
+        app_end_edit();
+        bare_focus(BARE_ID("search"));
+        bare_edit(BARE_ID("search"), BARE_EDIT_SELECT_ALL);
+        return;
+    }
+    if (ctrl() && bare_key_pressed(BARE_KEY_T)) {
+        if (shift()) app_reopen_tab();
+        else app_new_tab(t ? t->kind : LOC_HOME, t ? t->path : NULL, true);
+        return;
+    }
+    if (ctrl() && bare_key_pressed(BARE_KEY_W)) { app_close_tab(app.active); return; }
+    if (ctrl() && bare_key_pressed(BARE_KEY_TAB) && app.tab_count > 1) {
+        app.active = (app.active + (shift() ? app.tab_count - 1 : 1)) % app.tab_count;
+        app_end_edit();
+        return;
+    }
+    if (ctrl() && !shift()) {
+        for (int k = 0; k < 9; k++)
+            if (bare_key_pressed((BareKey)(BARE_KEY_1 + k))) {
+                app.active = k == 8 ? app.tab_count - 1 : (k < app.tab_count ? k : app.active);
+                app_end_edit();
+                return;
+            }
+    }
+    if (!t) return;
+    if (alt() && bare_key_pressed(BARE_KEY_LEFT)) { app_end_edit(); tab_back(t); return; }
+    if (alt() && bare_key_pressed(BARE_KEY_RIGHT)) { app_end_edit(); tab_forward(t); return; }
+    if (alt() && bare_key_pressed(BARE_KEY_UP)) { app_end_edit(); tab_up(t); return; }
+    if (alt() && bare_key_pressed(BARE_KEY_P)) { app.preview = !app.preview; return; }
+    if (bare_key_pressed(BARE_KEY_F5) || (ctrl() && bare_key_pressed(BARE_KEY_R))) { tab_reload(t, true); return; }
+    if (bare_key_pressed(BARE_KEY_ESCAPE) && app.menu) { app.menu = MENU_NONE; return; }
+    if (!in_field) ui_files_keys();
+}
+
+/* ---- the frame ---------------------------------------------------------------------------------- */
+
+static void settings_follow_system(void) {
+    /* Cheap registry reads, but not every frame: once a second is plenty for theme changes. */
+    static double next;
+    if (bare_time() < next) return;
+    next = bare_time() + 1.0;
+    bool dark = app.follow_system_theme ? shell_dark_mode() : app.dark;
+    bool rm = shell_reduced_motion(), hc = shell_high_contrast();
+    BareColor acc = shell_accent();
+    static BareColor last_acc;
+    if (dark != app.dark || rm != app.reduced_motion || hc != app.high_contrast ||
+        memcmp(&acc, &last_acc, sizeof acc) != 0) {
+        app.dark = dark;
+        app.reduced_motion = rm;
+        app.high_contrast = hc;
+        last_acc = acc;
+        look_update();
+    }
+}
+
+static void update_title(void) {
+    Tab *t = active_tab();
+    char title[sizeof app.title];
+    snprintf(title, sizeof title, "%s - BareSplorer", t ? t->title : "BareSplorer");
+    if (strcmp(title, app.title) != 0) {
+        strcpy(app.title, title);
+        bare_title(title);
+    }
+}
+
+static void frame(void) {
+    app.win = bare_window_size();
+    settings_follow_system();
+    for (int i = 0; i < app.tab_count; i++) tab_update(app.tabs[i]);
+    shortcuts();
+    update_title();
+    app.backdrop = L.liquid ? bare_window_backdrop() : 0;
+
+    bare_stack(.id = BARE_ID("root"), .width = app.win.x, .height = app.win.y,
+               .image = app.backdrop, .color = L.liquid ? (app.backdrop ? BARE_CLEAR : L.window) : L.window,
+               .text_color = L.text) {
+        if (L.liquid && !app.backdrop) ui_backdrop();
+        if (L.liquid)
+            bare_box(.id = BARE_ID("window_glass"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+                     .glass = L.glass_window, .passthrough = true, .animate = L.panel_anim);
+        if (L.liquid) {
+            /* Liquid: the navigation pane runs the window's height; tabs sit over the folder they show,
+             * whose panel carries its own header and dock. */
+            bare_row(.width = BARE_GROW, .height = BARE_GROW, .padding = 10, .gap = 10) {
+                ui_sidebar();
+                bare_column(.width = BARE_GROW, .height = BARE_GROW, .gap = 8) {
+                    ui_titlebar();
+                    bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = 10) {
+                        ui_main();
+                        ui_preview();
+                    }
+                }
+            }
+        } else {
+            /* Normal: Explorer's arrangement, top to bottom. */
+            bare_column(.width = BARE_GROW, .height = BARE_GROW) {
+                ui_titlebar();
+                ui_toolbar();
+                ui_commandbar();
+                bare_row(.width = BARE_GROW, .height = BARE_GROW) {
+                    ui_sidebar();
+                    ui_main();
+                    ui_preview();
+                }
+            }
+        }
+        ui_overlays();
+    }
+}
+
+static double precise_ms(void) {
+    static LARGE_INTEGER freq;
+    LARGE_INTEGER now;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    return (double)now.QuadPart * 1000.0 / (double)freq.QuadPart;
+}
+
+int main(void) {
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    app.appear = APPEAR_LIQUID;
+    app.follow_system_theme = true;
+    app.dark = shell_dark_mode();
+    app.reduced_motion = shell_reduced_motion();
+    app.high_contrast = shell_high_contrast();
+    app.sidebar = true;
+    app.col_w[0] = 320; app.col_w[1] = 170; app.col_w[2] = 150; app.col_w[3] = 100;
+    const char *appear = getenv("BARESPLORER_APPEARANCE");   /* for captures: liquid | normal | normal-light ... */
+    if (appear && strstr(appear, "normal")) app.appear = APPEAR_NORMAL;
+    if (appear && strstr(appear, "light")) { app.dark = false; app.follow_system_theme = false; }
+    if (appear && strstr(appear, "dark")) { app.dark = true; app.follow_system_theme = false; }
+
+    bare_window_with(.width = 1280, .height = 800, .title = "BareSplorer", .frameless = true, .min_width = 720,
+                     .min_height = 460);
+    load_fonts();
+    /* Up and Down pick address suggestions; single-line fields shouldn't also jump to the ends */
+    bare_edit_bind(BARE_KEY_UP, 0, BARE_EDIT_NONE);
+    bare_edit_bind(BARE_KEY_DOWN, 0, BARE_EDIT_NONE);
+    shell_init();
+    app.place_count = shell_places(app.places, countof(app.places));
+    look_update();
+    open_start();
+
+    /* BARESPLORER_FRAMETIMES=file: one line per frame, "build_ms interval_ms" (the UI pass, and the time
+     * since the previous frame began, presentation included), for measuring on the real clock. */
+    const char *ft_path = getenv("BARESPLORER_FRAMETIMES");
+    FILE *ft = ft_path ? fopen(ft_path, "w") : NULL;
+    double last = precise_ms();
+    while (bare_frame()) {
+        double t0 = precise_ms();
+        frame();
+        if (ft) fprintf(ft, "%.3f %.3f\n", precise_ms() - t0, t0 - last);
+        last = t0;
+    }
+    if (ft) fclose(ft);
+
+    for (int i = 0; i < app.tab_count; i++) tab_free(app.tabs[i]);
+    for (int i = 0; i < app.closed_count; i++) free(app.closed[i].path);
+    shell_quit();
+    bare_quit();
+    CoUninitialize();
+    return 0;
+}

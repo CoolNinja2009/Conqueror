@@ -1,0 +1,9 @@
+build*/
+out/
+captures/
+*.bmp
+*.mp4
+*.png
+!docs/**/*.png
+.vs/
+.vscode/

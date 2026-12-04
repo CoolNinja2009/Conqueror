@@ -1,0 +1,277 @@
+/* app.h: BareSplorer's state, shared by the UI files.
+ *
+ * Everything the UI shows is drawn each frame from this state (Bare is
+ * immediate mode). Folder contents come from fs.c listings, read through a
+ * per-tab view (filter applied) that is rebuilt only when the listing or the
+ * filter changes. */
+#ifndef SPLORER_APP_H
+#define SPLORER_APP_H
+
+#include <windows.h>
+
+#include "bare.h"
+#include "addr.h"
+#include "fs.h"
+#include "util.h"
+
+#define MAX_TABS 24
+#define MAX_CLOSED 16
+#define NAME_MAX_U8 1024
+
+/* ---- looks (look.c) --------------------------------------------------------------- */
+
+typedef enum Appearance { APPEAR_LIQUID = 0, APPEAR_NORMAL } Appearance;
+
+typedef struct Look {
+    bool liquid, dark;
+    BareColor text, muted, faint, accent, on_accent;
+    BareColor window;               /* Normal: the window; Liquid: the fallback behind the glass */
+    BareColor chrome;               /* Normal: tab strip */
+    BareColor bar;                  /* Normal: toolbar and active tab */
+    BareColor panel;                /* Normal: content; Liquid: a faint fill on the glass */
+    BareColor side;                 /* Normal: sidebar */
+    BareColor field;                /* address and search boxes */
+    BareColor field_border;
+    BareColor hairline;
+    BareColor hover, press;
+    BareColor sel, sel_hover, sel_border;
+    BareColor danger;
+    BareShadow text_shadow;         /* Liquid: keeps text legible over any wallpaper */
+    BareShadow float_shadow;        /* floating panels and menus */
+    BareGlass glass_window;         /* Liquid: the whole window, under the panels */
+    BareGlass glass_panel;          /* sidebar, file area, preview */
+    BareGlass glass_bar;            /* tool bar, tabs */
+    BareGlass glass_knob;           /* sliding indicators */
+    BareGlass glass_menu;
+    float radius;                   /* panels */
+    float row_h, side_row_h;
+    float font, caption, title;       /* text sizes */
+    BareAnim fast, ui, panel_anim, slide;
+} Look;
+
+extern Look L;
+void look_update(void);             /* from app.appear, app.dark, accent, motion and contrast settings */
+
+/* Icons: Segoe Fluent Icons code points (MDL2 on older systems). */
+enum {
+    IC_BACK = 0xE72B, IC_FORWARD = 0xE72A, IC_UP = 0xE74A, IC_REFRESH = 0xE72C, IC_SEARCH = 0xE721,
+    IC_HOME = 0xE80F, IC_ADD = 0xE710, IC_CUT = 0xE8C6, IC_COPY = 0xE8C8, IC_PASTE = 0xE77F, IC_RENAME = 0xE8AC,
+    IC_SHARE = 0xE72D, IC_DELETE = 0xE74D, IC_SORT = 0xE8CB, IC_VIEW = 0xE8A9, IC_MORE = 0xE712,
+    IC_CHEVRON_R = 0xE76C, IC_CHEVRON_D = 0xE70D, IC_CHEVRON_U = 0xE70E, IC_CLOSE = 0xE8BB, IC_PIN = 0xE718,
+    IC_FOLDER = 0xE8B7, IC_DOC = 0xE8A5, IC_DRIVE = 0xEDA2, IC_PC = 0xE7F8, IC_NETWORK = 0xE968,
+    IC_LIST = 0xEA37, IC_TILES = 0xECA5, IC_PREVIEW = 0xE8A0, IC_CMD = 0xE756, IC_INFO = 0xE946,
+    IC_WARN = 0xE7BA, IC_LOCK = 0xE72E, IC_CHECK = 0xE73E, IC_MIN = 0xE921, IC_MAX = 0xE922, IC_RESTORE = 0xE923,
+    IC_DESKTOP = 0xE7F4, IC_DOWNLOAD = 0xE896, IC_PICTURES = 0xE8B9, IC_MUSIC = 0xE8D6, IC_VIDEO = 0xE714,
+    IC_DOCUMENTS = 0xE8A5, IC_COLOR = 0xE790, IC_EYE = 0xE7B3, IC_LINK = 0xE71B, IC_OPEN = 0xE8E5,
+    IC_SIDEBAR = 0xE700, IC_STAR = 0xE734, IC_PLAY = 0xE768, IC_COPY_PATH = 0xE8C8
+};
+
+/* An icon glyph as a text element. */
+BareState ui_icon(uint32_t cp, float size, BareColor color);
+/* A round (Liquid) or square (Normal) icon button; tip is its label for later accessibility. */
+BareState ui_icon_button(BareId id, uint32_t cp, bool enabled, const char *tip);
+/* A button with an icon and a label (command bar, empty states). */
+BareState ui_button(BareId id, uint32_t cp, const char *label, bool enabled, bool primary);
+BareTextStyle ui_text(float size, BareColor color);    /* the UI font with the look's shadow */
+
+/* ---- shell (shell.c) ---------------------------------------------------------------- */
+
+typedef struct ShellType {
+    BareImage icon;                 /* 48 px class (SHIL_EXTRALARGE) */
+    BareImage big;                  /* 256 px (SHIL_JUMBO), made on demand */
+    char name[80];                  /* "Text Document" */
+} ShellType;
+
+void        shell_init(void);
+void        shell_quit(void);
+/* By folder / extension, cached. Never touches the file. */
+ShellType  *shell_type(const FsEntry *e);
+ShellType  *shell_folder_type(void);
+BareImage   shell_big_icon(const FsEntry *e);
+BareImage   shell_path_icon(const wchar_t *path, bool big);   /* special folders and drives, cached */
+
+typedef struct Place {
+    wchar_t path[260];             /* MAX_PATH */
+    char name[128];
+    uint32_t glyph;
+} Place;
+int shell_places(Place *out, int max);   /* Desktop, Downloads, Documents, Pictures, Music, Videos */
+
+typedef struct Drive {
+    wchar_t root[8];                /* "C:\" */
+    char label[128];                /* "Local Disk (C:)" */
+    uint64_t total, free;
+    uint32_t type;                  /* DRIVE_FIXED ... */
+    bool ready;
+} Drive;
+int  shell_drives(Drive *out, int max);  /* the latest from the background refresh */
+void shell_refresh_drives(void);         /* asks the worker for fresh numbers */
+BareImage shell_drive_icon(const wchar_t *root, bool big);   /* once the worker has read the drive */
+
+BareImage shell_brand(void);           /* the app icon, embedded (0 if the build has none) */
+bool shell_dark_mode(void);
+BareColor shell_accent(void);
+bool shell_reduced_motion(void);
+bool shell_high_contrast(void);
+void shell_copy_paths(const wchar_t *const *paths, int count);   /* Unicode text, one per line */
+
+/* ---- tabs (tabs.c) ------------------------------------------------------------------ */
+
+typedef enum LocKind { LOC_HOME = 0, LOC_THISPC, LOC_DIR } LocKind;
+typedef enum ViewMode { VIEW_DETAILS = 0, VIEW_TILES } ViewMode;
+
+typedef struct Visit {
+    LocKind kind;
+    wchar_t *path;                  /* LOC_DIR only */
+    char focus[NAME_MAX_U8];        /* the item that had focus when we left */
+    float scroll;
+} Visit;
+
+typedef struct Sel { uint64_t *keys; int cap, count; } Sel;
+
+typedef struct Tab {
+    uint32_t uid;
+    Visit hist[64];
+    int hist_count, pos;
+
+    LocKind kind;
+    wchar_t *path;                  /* LOC_DIR: the folder */
+    char path_u8[ADDR_MAX * 3];
+    char title[NAME_MAX_U8];
+    uint32_t nav;                   /* bumps on every navigation: keys the list's scroll box */
+
+    FsListing *list, *next;         /* next: a refresh loading in the background */
+    FsSnap snap;
+    FsWatch *watch;
+    uint64_t changed_at;            /* a change was reported (debounce) */
+    uint64_t opened_at;
+
+    char filter[256];
+    int *view;                      /* positions in snap order that pass the filter (NULL: all) */
+    int view_count, view_cap;
+    uint64_t view_version;
+    char view_filter[256];
+
+    FsSort sort;
+    bool desc;
+    ViewMode mode;
+
+    Sel sel;
+    uint64_t focus;                 /* focused item's id (0 = none) */
+    int anchor;                     /* range selection start (view position) */
+    uint64_t sel_bytes;
+    int sel_files, sel_dirs;
+    bool sel_dirty;
+
+    char pending_focus[NAME_MAX_U8];/* select this name once it's listed (Up, Back) */
+    float pending_scroll;           /* restore this once complete (< 0: none) */
+    bool reveal;                    /* scroll the focus into view next frame */
+    float scroll_y, view_h, view_w; /* the list box, last frame */
+    int tile_cols;
+} Tab;
+
+Tab  *tab_new(LocKind kind, const wchar_t *path);
+void  tab_free(Tab *t);
+void  tab_go(Tab *t, LocKind kind, const wchar_t *path, const char *focus);   /* a new history entry */
+void  tab_back(Tab *t);
+void  tab_forward(Tab *t);
+void  tab_up(Tab *t);
+void  tab_reload(Tab *t, bool keep_view);
+void  tab_update(Tab *t);
+BareId tab_list_id(const Tab *t);   /* the list's scroll box: new for every navigation */
+void  tab_set_sort(Tab *t, FsSort sort, bool desc);
+int   tab_count(const Tab *t);      /* items in the view */
+const FsEntry *tab_at(Tab *t, int pos);
+int   tab_find(Tab *t, uint64_t id);    /* view position of an id, -1 */
+bool  tab_selected(const Tab *t, uint64_t id);
+void  tab_select(Tab *t, uint64_t id, bool on);
+void  tab_select_none(Tab *t);
+void  tab_select_all(Tab *t);
+void  tab_select_range(Tab *t, int a, int b);
+void  tab_entry_path(const Tab *t, const FsEntry *e, wchar_t *out, int cap);
+void  tab_open(Tab *t, const FsEntry *e);   /* folder: go there; file: its default app */
+void  tab_open_selection(Tab *t);
+
+/* ---- the app ------------------------------------------------------------------------ */
+
+typedef enum Menu { MENU_NONE = 0, MENU_SORT, MENU_VIEW, MENU_MORE } Menu;
+
+typedef struct App {
+    Tab *tabs[MAX_TABS];
+    int tab_count, active;
+    Visit closed[MAX_CLOSED];
+    int closed_count;
+
+    Appearance appear;
+    bool dark, follow_system_theme;
+    bool reduced_motion, high_contrast;
+    bool clear_glass;               /* Liquid: clearer glass, less frost */
+    bool show_hidden;
+    bool preview;
+    bool sidebar;
+    float col_w[4];                 /* details columns: name, modified, type, size */
+
+    BareFont font, font_semibold, icons;
+
+    /* address bar */
+    bool editing;
+    char addr[ADDR_MAX * 3];       /* UTF-8: up to 3 bytes per UTF-16 unit */
+    char addr_seen[ADDR_MAX * 3];       /* what addr_classify last saw */
+    AddrResult cls;
+    wchar_t sugg[8][ADDR_MAX];
+    char sugg_u8[8][ADDR_MAX * 3];
+    int sugg_count, sugg_sel;
+    bool paste_review;              /* a multi-line paste: Enter asks before running */
+    bool review_open;
+    char review_text[ADDR_MAX * 3];
+    bool suggest_hovered;
+
+    Menu menu;
+    BareRect menu_at;               /* the button that opened it */
+
+    char toast[512];
+    double toast_at;
+
+    char type_ahead[64];
+    double type_ahead_at;
+
+    Place places[8];
+    int place_count;
+    char side_sel[64];              /* which sidebar item shows as current */
+
+    BareImage backdrop;
+    BareVec2 win;
+    char title[NAME_MAX_U8 + 32];
+} App;
+
+extern App app;
+
+Tab *active_tab(void);
+void app_toast(const char *fmt, ...);
+void app_new_tab(LocKind kind, const wchar_t *path, bool activate);
+void app_close_tab(int i);
+void app_reopen_tab(void);
+void app_begin_edit(void);           /* the address bar becomes editable with everything selected */
+void app_end_edit(void);
+void app_wake(void);                 /* thread-safe */
+
+/* ---- UI pieces ---------------------------------------------------------------------- */
+
+void ui_titlebar(void);              /* tabs and window buttons */
+void ui_toolbar(void);               /* back, forward, up, refresh, address, search */
+void ui_sidebar(void);
+void ui_main(void);                  /* command bar, the folder, status line */
+void ui_preview(void);
+void ui_overlays(void);              /* menus, address suggestions, toast, review sheet */
+void ui_files_keys(void);            /* keyboard selection in the list */
+void ui_backdrop(void);              /* Liquid's light behind the glass when there's no desktop picture */
+void ui_commandbar(void);            /* Normal: the command bar under the toolbar (Liquid puts it in ui_main) */
+void ui_folder(Tab *t);              /* a folder's state, details or tiles */
+void ui_places(Tab *t);              /* Home and This PC */
+void ui_address_popup(void);         /* suggestions and what Enter will do */
+void ui_run_in_cmd(void);            /* runs the typed text in a Command Prompt */
+void ui_review_run(void);            /* the review sheet's Run */
+void ui_header(void);                /* Liquid: the folder title, trail, navigation and search */
+void ui_summary(Tab *t, char *out, int cap);   /* "14 items  ·  2 selected" */
+
+#endif
