@@ -183,6 +183,8 @@ typedef struct Tab {
     bool sel_dirty;
 
     char pending_focus[NAME_MAX_U8];/* select this name once it's listed (Up, Back) */
+    char soon[NAME_MAX_U8];         /* select this name when a refresh brings it (a new or renamed item) */
+    uint64_t soon_at;
     float pending_scroll;           /* restore this once complete (< 0: none) */
     bool reveal;                    /* scroll the focus into view next frame */
     float scroll_y, view_h, view_w; /* the list box, last frame */
@@ -217,6 +219,7 @@ void  tab_select_range(Tab *t, int a, int b);
 void  tab_entry_path(const Tab *t, const FsEntry *e, wchar_t *out, int cap);
 void  tab_open(Tab *t, const FsEntry *e);   /* folder: go there; file: its default app */
 void  tab_open_selection(Tab *t);
+void  tab_select_soon(Tab *t, const char *name);   /* once it's listed, within a few seconds */
 void  tab_reveal(Tab *t, const FsEntry *e);   /* a search result: open its folder with it selected */
 
 /* ---- the app ------------------------------------------------------------------------ */
@@ -297,6 +300,17 @@ void ui_folder(Tab *t);              /* a folder's state, details or tiles */
 void ui_places(Tab *t);              /* Home and This PC */
 void ui_address_popup(void);         /* suggestions and what Enter will do */
 void ui_search_menu(void);           /* examples under the empty search box */
+
+/* File operations (ui_ops.c): the sheets that ask for a name or confirm, and what follows. */
+bool ui_ops_can_new(const Tab *t);
+bool ui_ops_can_rename(const Tab *t);
+bool ui_ops_can_delete(const Tab *t);
+void ui_ops_new_folder(Tab *t);
+void ui_ops_rename(Tab *t);
+void ui_ops_delete(Tab *t, bool permanent);   /* asks first; permanent skips the Recycle Bin */
+bool ui_ops_sheet_open(void);
+void ui_ops_sheet(void);                      /* with the overlays */
+void ui_ops_update(void);                     /* each frame: a delete that finished */
 void ui_run_in_cmd(void);            /* runs the typed text in a Command Prompt */
 void ui_review_run(void);            /* the review sheet's Run */
 void ui_header(void);                /* Liquid: the folder title, trail, navigation and search */

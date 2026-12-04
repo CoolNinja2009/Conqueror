@@ -571,6 +571,8 @@ void ui_files_keys(void) {
     bool ctrl = bare_key_down(BARE_KEY_CTRL), shift = bare_key_down(BARE_KEY_SHIFT), alt = bare_key_down(BARE_KEY_ALT);
     if (alt) return;
     if (bare_key_pressed(BARE_KEY_BACKSPACE)) { tab_back(t); return; }
+    if (bare_key_pressed(BARE_KEY_F2)) { ui_ops_rename(t); return; }
+    if (bare_key_pressed(BARE_KEY_DELETE)) { ui_ops_delete(t, shift); return; }   /* Shift: permanently, after asking */
     int n = tab_count(t);
     if (n == 0) return;
     if (ctrl && bare_key_pressed(BARE_KEY_A)) { tab_select_all(t); return; }

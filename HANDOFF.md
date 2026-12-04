@@ -11,6 +11,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-04, claude, New folder, Rename, Delete
+- Changed: new `src/ops.c`/`ops.h` (name checks, free names, New folder, Rename that never replaces, Delete
+  through IFileOperation on a worker: Recycle Bin with the shell's own too-big warning, or permanent) and
+  `src/ui_ops.c` (the sheets, toasts, selecting the new or renamed item). Keys F2, Delete, Shift+Delete,
+  Ctrl+Shift+N; command bar and dock buttons enabled. Shortcuts are off while a sheet is open. The selection
+  drops items that are gone once the listing is complete (`update_sel_stats`). New `tests/test_ops.c`.
+- Checked: MSVC and GCC builds clean; ctest 5/5 (ops: 67 checks, permanent delete only, in %TEMP%). Captures
+  of every sheet in Normal and Liquid, driven with real keys and clicks in a fixture: New folder (made and
+  selected, name taken), Rename (extension question, renamed and selected, CON refused), permanent delete of
+  three (Enter doesn't confirm, the click does), and one move to the Recycle Bin, checked in the Bin.
+- Open: Undo, the transfer engine, bulk rename. The Recycle Bin size warning wasn't triggered (needs a drive
+  without a Bin). The permanent-delete button uses the accent colour, not a danger colour.
+
 ## 2026-12-04, claude, search everywhere, examples, Back
 - Changed: `fs_search_roots` in `src/fs.c` (the walker split into `walk_root`, run once per root; results carry
   their folder's full path; a root that can't be read is skipped). Home's search box and Ctrl+Shift+F search

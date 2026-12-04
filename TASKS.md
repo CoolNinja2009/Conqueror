@@ -84,7 +84,7 @@ Rules for every agent:
   requirements in PRODUCT_SPEC.md and write `docs/notes/schema.md`: tables for settings, tabs,
   favorites, saved views (this folder / subfolders / all folders), transfer outcomes and watch history,
   with a migration-version table. A draft only; claude decides the final schema.
-- [ ] `[claude]` First file operations: New folder, Rename, Delete (Recycle Bin; Shift+Delete asks, then
+- [x] `[claude]` First file operations: New folder, Rename, Delete (Recycle Bin; Shift+Delete asks, then
   deletes permanently), through the Windows shell, with their UI.
 - [ ] `[claude]` Transfer engine, undo, clipboard and drag/drop (COM/OLE), and all their UI.
 - [x] `[chatgpt]` **File operation wording.** Write `docs/notes/file-ops-wording.md`: the exact text of every

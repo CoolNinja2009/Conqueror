@@ -33,15 +33,16 @@ static void command_bar(Tab *t) {
     bool any = dir && t->sel.count > 0;
     bare_row(.id = BARE_ID("commands"), .width = BARE_GROW, .height = 48, .pad = { 0, 10, 0, 10 }, .gap = 2,
              .align = BARE_CENTER, .color = L.bar) {
-        /* File operations arrive with milestone 3; until then they show, disabled, where they'll be. */
-        ui_button(BARE_ID("cmd_new"), IC_ADD, "New", false, false);
+        /* Cut, Copy, Paste and Share arrive with the transfer engine; until then they show, disabled. */
+        if (ui_button(BARE_ID("cmd_new"), IC_ADD, "New folder", ui_ops_can_new(t), false).clicked) ui_ops_new_folder(t);
         sep();
         ui_icon_button(BARE_ID("cmd_cut"), IC_CUT, false, "Cut");
         ui_icon_button(BARE_ID("cmd_copy"), IC_COPY, false, "Copy");
         ui_icon_button(BARE_ID("cmd_paste"), IC_PASTE, false, "Paste");
-        ui_icon_button(BARE_ID("cmd_rename"), IC_RENAME, false, "Rename");
+        if (ui_icon_button(BARE_ID("cmd_rename"), IC_RENAME, ui_ops_can_rename(t), "Rename (F2)").clicked) ui_ops_rename(t);
         ui_icon_button(BARE_ID("cmd_share"), IC_SHARE, false, "Share");
-        ui_icon_button(BARE_ID("cmd_delete"), IC_DELETE, false, "Delete");
+        if (ui_icon_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), "Delete (Shift+Delete: permanently)").clicked)
+            ui_ops_delete(t, bare_key_down(BARE_KEY_SHIFT));
         sep();
         BareState s = ui_button(BARE_ID("cmd_sort"), IC_SORT, "Sort", dir, false);
         if (s.clicked) open_menu(MENU_SORT, s.rect);
@@ -205,15 +206,16 @@ static void dock(Tab *t, BareRect panel) {
                 }
                 bare_box(.width = 6);
             }
-            /* File operations arrive with milestone 3; until then they show, disabled, where they'll be. */
-            dock_button(BARE_ID("cmd_new"), IC_ADD, false, false);
+            /* Cut, Copy, Paste and Share arrive with the transfer engine; until then they show, disabled. */
+            if (dock_button(BARE_ID("cmd_new"), IC_ADD, ui_ops_can_new(t), false).clicked) ui_ops_new_folder(t);
             dock_sep();
             dock_button(BARE_ID("cmd_cut"), IC_CUT, false, false);
             dock_button(BARE_ID("cmd_copy"), IC_COPY, false, false);
             dock_button(BARE_ID("cmd_paste"), IC_PASTE, false, false);
-            dock_button(BARE_ID("cmd_rename"), IC_RENAME, false, false);
+            if (dock_button(BARE_ID("cmd_rename"), IC_RENAME, ui_ops_can_rename(t), false).clicked) ui_ops_rename(t);
             dock_button(BARE_ID("cmd_share"), IC_SHARE, false, false);
-            dock_button(BARE_ID("cmd_delete"), IC_DELETE, false, false);
+            if (dock_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), false).clicked)
+                ui_ops_delete(t, bare_key_down(BARE_KEY_SHIFT));
             dock_sep();
             BareState so = dock_button(BARE_ID("cmd_sort"), IC_SORT, dir, app.menu == MENU_SORT);
             if (so.clicked) open_menu(MENU_SORT, so.rect);
@@ -592,6 +594,7 @@ void ui_overlays(void) {
             app.menu = MENU_NONE;
     }
     for (int m = MENU_SORT; m <= MENU_MORE; m++) menu((Menu)m, m == MENU_MORE ? 250.0f : 220.0f);
-    toast();
     review_sheet();
+    ui_ops_sheet();
+    toast();
 }

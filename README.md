@@ -100,8 +100,23 @@ in the folder and below it with [ripgrep](https://github.com/BurntSushi/ripgrep)
 
 Not yet built: the goz index (`docs/notes/goz.md` has its protocol) and a way to include online-only files.
 
-File operations (New, Cut, Copy, Paste, Rename, Share, Delete) are in the dock and command bar, disabled
-until milestone 3.
+## File operations (milestone 3, started)
+
+- **New folder** (Ctrl+Shift+N, or the command bar and dock): asks for a name, offering "New folder" (or
+  "New folder (2)" when that's taken), then selects the folder it made.
+- **Rename** (F2): one item at a time. Asks before changing a file's extension, and a change of case alone works.
+- **Delete** (Delete): moves the selection to the Recycle Bin after asking; Enter confirms. **Shift+Delete**
+  deletes permanently after a confirmation that lists the names and needs a click. Deleting goes through the
+  Windows shell, as Explorer's does: an item too big for the Recycle Bin gets Windows's own warning before
+  anything is deleted for good. A drive itself is never deleted.
+- **Checks:** names Windows refuses (`\ / : * ? " < > |`, CON, NUL, COM1 and the rest, `.`, `..`, a space or
+  period at the end, more than 255 characters) are explained before anything happens. A name that's taken is
+  never replaced. An item open in another app, a read-only drive and a missing permission each say what to do.
+  The wording follows `docs/notes/file-ops-wording.md`.
+- **After:** a toast says what happened, with counts when only some items could be deleted, and the selection
+  drops items that are gone.
+
+Not yet built: Undo, Cut/Copy/Paste and drag and drop (the transfer engine), Share, and bulk rename.
 
 ## Build
 
@@ -207,7 +222,9 @@ typed text, by frame) work here too. `BARESPLORER_APPEARANCE` picks the look for
 | `src/ui_chrome.c` | Tabs, window buttons, tool bar (Normal) and folder header (Liquid), address field |
 | `src/ui_side.c` | Navigation pane |
 | `src/ui_files.c` | Folder states, details, thumbnails, Home and This PC |
+| `src/ops.c` | File operations: name checks, New folder, Rename, Delete through the shell (IFileOperation) |
 | `src/ui_panels.c` | Main panel, dock and command bar, menus, preview, overlays |
+| `src/ui_ops.c` | The New folder, Rename and Delete sheets, and their toasts |
 | `cmake/packaging.cmake`, `cmake/NSIS.template.in` | The installer: what it installs, and its wizard |
 
 Windows paths stay UTF-16 (wide Win32 APIs) and become UTF-8 only at the Bare UI boundary.

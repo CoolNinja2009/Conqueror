@@ -1,0 +1,340 @@
+/* ui_ops.c: New folder, Rename and Delete in the window: the sheet that asks for a name or confirms, then the
+ * operation (ops.c), a toast saying what happened, and the new or renamed item selected once the folder shows it.
+ * The wording follows docs/notes/file-ops-wording.md. Undo arrives with the transfer engine. */
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "app.h"
+#include "addr.h"
+#include "ops.h"
+
+typedef enum SheetKind { SHEET_NONE = 0, SHEET_NEW, SHEET_RENAME, SHEET_DELETE } SheetKind;
+
+#define DELETE_LISTED 8   /* names shown in a permanent delete's confirmation */
+
+static struct {
+    SheetKind kind;
+    bool permanent;            /* delete: for good, not to the Recycle Bin */
+    bool focus;                /* give the name field focus when it's next built */
+    bool is_dir;               /* rename: a folder; delete: the single item is a folder */
+    uint32_t tab;              /* the tab it's for (uid) */
+    char name[NAME_MAX_U8];    /* the field */
+    char original[NAME_MAX_U8];
+    char ext_ok[NAME_MAX_U8];  /* rename: the name whose change of extension was confirmed */
+    char error[400];
+    bool ext_ask;              /* rename: asking about the extension */
+    wchar_t dir[ADDR_MAX];     /* new: where it goes */
+    wchar_t path[ADDR_MAX];    /* rename: the item */
+    wchar_t **paths;           /* delete */
+    int count;
+    char listed[DELETE_LISTED][NAME_MAX_U8];
+} S;
+
+static struct {
+    OpsJob *job;
+    uint32_t tab;
+    bool permanent;
+    char first[NAME_MAX_U8];
+} J;
+
+bool ui_ops_sheet_open(void) { return S.kind != SHEET_NONE; }
+
+static Tab *tab_by_uid(uint32_t uid) {
+    for (int i = 0; i < app.tab_count; i++)
+        if (app.tabs[i]->uid == uid) return app.tabs[i];
+    return NULL;
+}
+
+static void close_sheet(void) {
+    for (int i = 0; i < S.count; i++) free(S.paths[i]);
+    free(S.paths);
+    memset(&S, 0, sizeof S);
+}
+
+/* The items an operation acts on: the selection, or the focused item when nothing is selected. */
+static int targets(Tab *t, const FsEntry **out, int cap) {
+    int n = 0;
+    if (t->sel.count) {
+        for (int i = 0; i < tab_count(t) && n < cap; i++) {
+            const FsEntry *e = tab_at(t, i);
+            if (tab_selected(t, e->id)) out[n++] = e;
+        }
+    } else if (t->focus) {
+        int p = tab_find(t, t->focus);
+        if (p >= 0 && cap > 0) out[n++] = tab_at(t, p);
+    }
+    return n;
+}
+
+bool ui_ops_can_new(const Tab *t) { return t && t->kind == LOC_DIR && t->path && !J.job; }
+bool ui_ops_can_rename(const Tab *t) { return t && tab_lists(t) && t->sel.count <= 1 && (t->sel.count == 1 || t->focus) && !J.job; }
+bool ui_ops_can_delete(const Tab *t) { return t && tab_lists(t) && (t->sel.count > 0 || t->focus) && !J.job; }
+
+void ui_ops_new_folder(Tab *t) {
+    if (!ui_ops_can_new(t)) return;
+    close_sheet();
+    wchar_t name[300];
+    if (!ops_free_name(t->path, L"New folder", name, countof(name))) wcscpy(name, L"New folder");
+    S.kind = SHEET_NEW;
+    S.tab = t->uid;
+    S.focus = true;
+    wcsncpy(S.dir, t->path, ADDR_MAX - 1);
+    u8_from_w(S.name, sizeof S.name, name, -1);
+}
+
+void ui_ops_rename(Tab *t) {
+    if (!ui_ops_can_rename(t)) return;
+    const FsEntry *e = NULL;
+    if (targets(t, &e, 1) != 1) return;
+    close_sheet();
+    S.kind = SHEET_RENAME;
+    S.tab = t->uid;
+    S.focus = true;
+    S.is_dir = fs_is_dir(e);
+    tab_entry_path(t, e, S.path, ADDR_MAX);
+    snprintf(S.name, sizeof S.name, "%s", e->name);
+    snprintf(S.original, sizeof S.original, "%s", e->name);
+    if (!S.path[0]) close_sheet();
+}
+
+void ui_ops_delete(Tab *t, bool permanent) {
+    if (!ui_ops_can_delete(t)) return;
+    int cap = t->sel.count ? t->sel.count : 1;
+    const FsEntry **es = malloc(sizeof *es * (size_t)cap);
+    if (!es) return;
+    int n = targets(t, es, cap);
+    close_sheet();
+    S.paths = calloc((size_t)(n ? n : 1), sizeof *S.paths);
+    for (int i = 0; S.paths && i < n; i++) {
+        wchar_t p[ADDR_MAX];
+        tab_entry_path(t, es[i], p, ADDR_MAX);
+        if (!p[0] || !(S.paths[S.count] = w_dup(p))) continue;
+        if (S.count < DELETE_LISTED) snprintf(S.listed[S.count], NAME_MAX_U8, "%s", es[i]->name);
+        if (S.count == 0) S.is_dir = fs_is_dir(es[i]);
+        S.count++;
+    }
+    free(es);
+    if (!S.count) { close_sheet(); return; }
+    S.kind = SHEET_DELETE;
+    S.permanent = permanent;
+    S.tab = t->uid;
+}
+
+/* ---- doing it ------------------------------------------------------------------------------------------------ */
+
+static const char *name_problem(OpsName k, const char *name, char *buf, int cap) {
+    switch (k) {
+    case OPS_NAME_EMPTY: return S.kind == SHEET_NEW ? "Enter a folder name." : "Enter a new name.";
+    case OPS_NAME_CHARS: return "Names can't contain \\ / : * ? \" < > |. Choose another name.";
+    case OPS_NAME_RESERVED: snprintf(buf, (size_t)cap, "\"%s\" is reserved by Windows. Choose another name.", name); return buf;
+    case OPS_NAME_DOTS: return "Use a name other than . or .., and remove any space or period at the end.";
+    case OPS_NAME_LONG: return "That name is too long. Use 255 characters or fewer.";
+    default: return NULL;
+    }
+}
+
+static const char *ext_of(const char *name) {
+    const char *dot = strrchr(name, '.');
+    return dot && dot != name ? dot : "";
+}
+
+static void win_error(uint32_t e, const char *name) {
+    switch (e) {
+    case ERROR_ALREADY_EXISTS:
+    case ERROR_FILE_EXISTS:
+        snprintf(S.error, sizeof S.error, S.kind == SHEET_NEW ? "A folder named \"%s\" is already here. Choose another name."
+                                                             : "An item named \"%s\" is already here. Choose another name.", name);
+        break;
+    case ERROR_SHARING_VIOLATION:
+    case ERROR_LOCK_VIOLATION:
+        snprintf(S.error, sizeof S.error, "\"%s\" is open in another app. Close it there, then try again.", S.original);
+        break;
+    case ERROR_ACCESS_DENIED:
+        snprintf(S.error, sizeof S.error, "You don't have permission to change this folder. Ask its owner, or choose another location.");
+        break;
+    case ERROR_WRITE_PROTECT:
+        snprintf(S.error, sizeof S.error, "This drive is read-only. Choose a writable location.");
+        break;
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:
+        snprintf(S.error, sizeof S.error, "It changed or was removed. Refresh the folder and try again.");
+        break;
+    case ERROR_FILENAME_EXCED_RANGE:
+        snprintf(S.error, sizeof S.error, "The path would be too long. Use a shorter name.");
+        break;
+    default:
+        snprintf(S.error, sizeof S.error, "Windows reported error %u.", e);
+        break;
+    }
+}
+
+static void submit_name(void) {
+    char buf[300];
+    wchar_t wname[300];
+    S.error[0] = 0;
+    if (S.kind == SHEET_RENAME && !strcmp(S.name, S.original)) { close_sheet(); return; }
+    w_from_u8(wname, countof(wname), S.name, -1);
+    const char *problem = name_problem(ops_check_name(wname), S.name, buf, sizeof buf);
+    if (problem) { snprintf(S.error, sizeof S.error, "%s", problem); return; }
+    if (S.kind == SHEET_RENAME && !S.is_dir && _stricmp(ext_of(S.name), ext_of(S.original)) && strcmp(S.ext_ok, S.name)) {
+        S.ext_ask = true;   /* asked once for this name */
+        return;
+    }
+    Tab *t = tab_by_uid(S.tab);
+    uint32_t e = S.kind == SHEET_NEW ? ops_new_folder(S.dir, wname) : ops_rename(S.path, wname);
+    if (e) { win_error(e, S.name); S.focus = true; return; }
+    char name[NAME_MAX_U8];
+    snprintf(name, sizeof name, "%s", S.name);
+    bool made = S.kind == SHEET_NEW;
+    close_sheet();
+    app_toast(made ? "Created \"%s\"" : "Renamed to \"%s\"", name);
+    if (t) {
+        if (tab_searching(t)) tab_reload(t, true);   /* a search isn't watched: run it again */
+        tab_select_soon(t, name);
+    }
+}
+
+static void start_delete(void) {
+    J.job = ops_delete((const wchar_t *const *)S.paths, S.count, !S.permanent, GetActiveWindow(), app_wake);
+    if (!J.job) { app_toast("Couldn't start deleting. Nothing was changed."); close_sheet(); return; }
+    J.tab = S.tab;
+    J.permanent = S.permanent;
+    snprintf(J.first, sizeof J.first, "%s", S.listed[0]);
+    close_sheet();
+}
+
+void ui_ops_update(void) {
+    OpsResult r;
+    if (!J.job || !ops_finished(J.job, &r)) return;
+    ops_free(J.job);
+    J.job = NULL;
+    if (r.done == 0 && (r.aborted || r.failed == 0)) app_toast("Canceled. No items were changed.");
+    else if (r.failed == 0 && r.count == 1)
+        app_toast(J.permanent ? "Permanently deleted \"%s\"" : "Moved \"%s\" to the Recycle Bin", J.first);
+    else if (r.failed == 0)
+        app_toast(J.permanent ? "Permanently deleted %d items" : "Moved %d items to the Recycle Bin", r.done);
+    else if (r.done == 0)
+        app_toast(r.count == 1 ? "\"%s\" couldn't be deleted. It may be open in another app, or you may not have permission."
+                               : "None of the items could be deleted. They may be open in another app, or you may not have permission.",
+                  J.first);
+    else
+        app_toast("%d of %d items were deleted. %d couldn't be: they may be open in another app.", r.done, r.count, r.failed);
+    Tab *t = tab_by_uid(J.tab);
+    if (t && tab_searching(t)) tab_reload(t, true);
+}
+
+/* ---- the sheet ----------------------------------------------------------------------------------------------- */
+
+static void sheet_title(uint32_t glyph, const char *text, BareColor c) {
+    bare_row(.gap = 10, .align = BARE_CENTER) {
+        ui_icon(glyph, 18, c);
+        bare_text(text, .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text, .shadow = L.text_shadow);
+    }
+}
+
+static void body(const char *text, BareColor c) {
+    bare_text(text, .font = app.font, .size = L.font, .color = c, .shadow = L.text_shadow);
+}
+
+static void name_sheet(void) {
+    char line[NAME_MAX_U8 + 200], where[ADDR_MAX * 3];
+    if (S.kind == SHEET_NEW) {
+        sheet_title(IC_FOLDER, "New folder", L.accent);
+        u8_from_w(where, sizeof where, S.dir, -1);
+        snprintf(line, sizeof line, "Enter a name. It goes in %s.", where);
+    } else {
+        sheet_title(IC_RENAME, "Rename", L.accent);
+        snprintf(line, sizeof line, "Enter a new name for \"%s\".", S.original);
+    }
+    body(line, L.muted);
+    BareBox box = { .padding = 9, .radius = L.liquid ? 12.0f : 4.0f, .color = L.field, .border = 1,
+                    .border_color = S.error[0] ? L.danger : L.accent };
+    if (S.focus) {   /* before the field is built this frame, or the request is dropped */
+        S.focus = false;
+        bare_focus(BARE_ID("sheet_name"));
+        bare_edit(BARE_ID("sheet_name"), BARE_EDIT_SELECT_ALL);
+    }
+    char before[NAME_MAX_U8];
+    memcpy(before, S.name, sizeof before);
+    BareState f = bare_input(S.name, sizeof S.name, .id = BARE_ID("sheet_name"), .style = &box, .width = BARE_GROW,
+                             .caret = L.accent);
+    if (strcmp(before, S.name)) { S.error[0] = 0; S.ext_ask = false; }   /* typing clears the complaint */
+    bool enter = f.submitted;
+    if (S.error[0]) body(S.error, L.danger);
+    if (S.ext_ask) {
+        snprintf(line, sizeof line, "Change the extension from \"%s\" to \"%s\"? The file may not open the same way.",
+                 ext_of(S.original)[0] ? ext_of(S.original) : "none", ext_of(S.name)[0] ? ext_of(S.name) : "none");
+        body(line, L.text);
+    }
+    bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+        bool cancel = ui_button(BARE_ID("sheet_cancel"), 0, S.ext_ask ? "Keep editing" : "Cancel", true, false).clicked;
+        const char *ok = S.ext_ask ? "Change" : S.kind == SHEET_NEW ? "Create" : "Save";
+        bool go = ui_button(BARE_ID("sheet_ok"), 0, ok, true, true).clicked || enter;
+        if (cancel && S.ext_ask) { S.ext_ask = false; S.focus = true; }
+        else if (cancel) close_sheet();
+        else if (go) {
+            if (S.ext_ask) { snprintf(S.ext_ok, sizeof S.ext_ok, "%s", S.name); S.ext_ask = false; }
+            submit_name();
+        }
+    }
+}
+
+static void delete_sheet(void) {
+    char title[96], line[NAME_MAX_U8 + 200];
+    bool one = S.count == 1;
+    if (!S.permanent) {
+        if (one) snprintf(title, sizeof title, S.is_dir ? "Move folder to Recycle Bin?" : "Move to Recycle Bin?");
+        else snprintf(title, sizeof title, "Move %d items to Recycle Bin?", S.count);
+        if (one) snprintf(line, sizeof line, S.is_dir ? "Move \"%s\" and its contents to the Recycle Bin?"
+                                                      : "Move \"%s\" to the Recycle Bin?", S.listed[0]);
+        else snprintf(line, sizeof line, "Move the selected items to the Recycle Bin?");
+        sheet_title(IC_DELETE, title, L.accent);
+        body(line, L.muted);
+    } else {
+        if (one) snprintf(title, sizeof title, S.is_dir ? "Delete folder permanently?" : "Delete permanently?");
+        else snprintf(title, sizeof title, "Delete %d items permanently?", S.count);
+        if (one) snprintf(line, sizeof line, S.is_dir ? "Delete \"%s\" and its contents? This can't be undone."
+                                                      : "Delete \"%s\"? This can't be undone.", S.listed[0]);
+        else snprintf(line, sizeof line, "Delete these items? This can't be undone. They don't go to the Recycle Bin.");
+        sheet_title(IC_WARN, title, L.danger);
+        body(line, L.muted);
+        if (!one) {
+            bare_column(.width = BARE_GROW, .padding = 10, .gap = 3, .radius = L.liquid ? 12.0f : 4.0f,
+                        .color = L.field, .border = 1, .border_color = L.hairline) {
+                for (int i = 0; i < S.count && i < DELETE_LISTED; i++)
+                    bare_text(S.listed[i], .font = app.font, .size = 12.5f, .color = L.text, .nowrap = true, .ellipsis = true);
+                if (S.count > DELETE_LISTED) {
+                    snprintf(line, sizeof line, "and %d more", S.count - DELETE_LISTED);
+                    bare_text(line, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true);
+                }
+            }
+        }
+    }
+    bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+        bool cancel = ui_button(BARE_ID("sheet_cancel"), 0, "Cancel", true, false).clicked;
+        /* Enter confirms a move to the Recycle Bin; a permanent delete takes a click */
+        bool go = ui_button(BARE_ID("sheet_ok"), 0, S.permanent ? "Delete permanently" : "Move", true, true).clicked;
+        if (!S.permanent && bare_key_pressed(BARE_KEY_ENTER)) go = true;
+        if (cancel) close_sheet();   /* no return inside a layout block: it would leave the block open */
+        else if (go) start_delete();
+    }
+}
+
+void ui_ops_sheet(void) {
+    if (S.kind == SHEET_NONE) return;
+    if (!tab_by_uid(S.tab)) { close_sheet(); return; }   /* its tab was closed */
+    if (bare_key_pressed(BARE_KEY_ESCAPE)) {
+        if (S.ext_ask) { S.ext_ask = false; S.focus = true; }
+        else { close_sheet(); return; }
+    }
+    bare_stack(.id = BARE_ID("ops_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
+        bare_column(.id = BARE_ID("ops_sheet"), .width = 480, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
+                    .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
+                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+            if (S.kind == SHEET_DELETE) delete_sheet();
+            else name_sheet();
+        }
+    }
+}

@@ -155,6 +155,21 @@ static void update_sel_stats(Tab *t) {
         if (fs_is_dir(e)) t->sel_dirs++;
         else { t->sel_files++; t->sel_bytes += e->size; }
     }
+    /* items that went away (deleted, renamed, moved) leave the selection once the listing is complete */
+    int present = t->sel_dirs + t->sel_files;
+    if (present < t->sel.count && t->snap.status != FS_LOADING && t->snap.sorted) {
+        uint64_t *keep = present ? malloc(sizeof(uint64_t) * (size_t)present) : NULL;
+        if (present && !keep) return;
+        int k = 0;
+        for (int i = 0; i < n && k < present; i++) {
+            const FsEntry *e = fs_at(t->shown, &t->snap, i);
+            if (tab_selected(t, e->id)) keep[k++] = e->id;
+        }
+        tab_select_none(t);
+        for (int i = 0; i < k; i++) tab_select(t, keep[i], true);
+        free(keep);
+        t->sel_dirty = false;
+    }
 }
 
 /* ---- location ---------------------------------------------------------------------------- */
@@ -508,6 +523,12 @@ void tab_entry_path(const Tab *t, const FsEntry *e, wchar_t *out, int cap) {
     if (!path_join(out, cap, base, name)) out[0] = 0;
 }
 
+void tab_select_soon(Tab *t, const char *name) {
+    snprintf(t->soon, sizeof t->soon, "%s", name);
+    t->soon_at = now_ms();
+    bare_wake_in(0.3f);
+}
+
 void tab_reveal(Tab *t, const FsEntry *e) {
     wchar_t p[ADDR_MAX], parent[ADDR_MAX];
     char name[NAME_MAX_U8];
@@ -579,6 +600,22 @@ void tab_update(Tab *t) {
     }
     if (t->sel_dirty) update_sel_stats(t);
 
+    /* a new or renamed item: select it when the refresh lists it */
+    if (t->soon[0]) {
+        int p = find_name(t, t->soon);
+        if (p >= 0) {
+            tab_select_none(t);
+            t->focus = tab_at(t, p)->id;
+            t->anchor = p;
+            tab_select(t, t->focus, true);
+            t->reveal = true;
+            t->soon[0] = 0;
+        } else if (now_ms() - t->soon_at > 3000) {
+            t->soon[0] = 0;
+        } else {
+            bare_wake_in(0.1f);
+        }
+    }
     /* a search coming back: its focus and scroll are in the results, not the folder shown meanwhile */
     bool waiting = t->filter[0] && !tab_searching(t) && !t->search_err[0];
     if (t->pending_focus[0] && t->snap.count && !waiting) {

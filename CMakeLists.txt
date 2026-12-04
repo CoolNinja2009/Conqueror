@@ -31,6 +31,7 @@ add_library(splorer_core STATIC
     src/fs.c
     src/query.c
     src/addr.c
+    src/ops.c
 )
 target_include_directories(splorer_core PUBLIC src)
 target_compile_options(splorer_core PRIVATE ${SPLORER_WARNINGS})
@@ -45,6 +46,7 @@ add_executable(BareSplorer WIN32
     src/ui_side.c
     src/ui_files.c
     src/ui_panels.c
+    src/ui_ops.c
     src/app.rc
 )
 target_compile_options(BareSplorer PRIVATE ${SPLORER_WARNINGS})
@@ -64,7 +66,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr fs search roots)
+foreach(name addr fs search roots ops)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
