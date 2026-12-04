@@ -156,6 +156,13 @@ static void shortcuts(void) {
     }
     if (ctrl() && bare_key_pressed(BARE_KEY_F)) {
         app_end_edit();
+        if (shift() && t && t->kind != LOC_HOME) {   /* everywhere: Home searches the known folders */
+            char typed[256];
+            snprintf(typed, sizeof typed, "%s", t->filter);
+            tab_go(t, LOC_HOME, NULL, NULL);
+            tab_set_content(t, false);
+            snprintf(t->filter, sizeof t->filter, "%s", typed);
+        }
         bare_focus(BARE_ID("search"));
         bare_edit(BARE_ID("search"), BARE_EDIT_SELECT_ALL);
         return;

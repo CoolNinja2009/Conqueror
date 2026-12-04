@@ -111,13 +111,20 @@ static bool folder_state(Tab *t) {
         searching_dots("Searching inside files");
         return true;
     }
+    if (t->kind == LOC_HOME && !searching) {   /* Home has no folder of its own to show meanwhile */
+        if (tab_search_pending(t)) searching_dots("Searching your folders");
+        else state_card(IC_SEARCH, "Search your folders", "Type part of a name, or use filters like ext:pdf or size:>10mb.",
+                        &action, NULL, NULL);
+        return true;
+    }
     if (tab_count(t) == 0 && t->filter[0] && (s->status == FS_READY || searching)) {
         if (tab_search_pending(t)) { searching_dots(t->content ? "Searching inside files" : "Searching"); return true; }
         int k;
         if (tab_content_shown(t))
             k = snprintf(detail, sizeof detail, "No file in %s or its subfolders contains \"%s\".", t->title, t->filter);
         else
-            k = snprintf(detail, sizeof detail, searching ? "Nothing in %s or its subfolders matches \"%s\"."
+            k = t->kind == LOC_HOME ? snprintf(detail, sizeof detail, "Nothing in your folders matches \"%s\".", t->filter)
+              : snprintf(detail, sizeof detail, searching ? "Nothing in %s or its subfolders matches \"%s\"."
                                                           : "Nothing in %s has \"%s\" in its name.", t->title, t->filter);
         if (tab_content_shown(t) && t->progress.cloud && k > 0 && k < (int)sizeof detail)
             snprintf(detail + k, sizeof detail - (size_t)k,
@@ -557,7 +564,7 @@ static void type_ahead(Tab *t, char c) {
 
 void ui_files_keys(void) {
     Tab *t = active_tab();
-    if (!t || t->kind != LOC_DIR) {
+    if (!t || !tab_lists(t)) {
         if (t && bare_key_pressed(BARE_KEY_BACKSPACE)) tab_back(t);
         return;
     }

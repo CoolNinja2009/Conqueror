@@ -64,7 +64,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr fs search)
+foreach(name addr fs search roots)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
@@ -75,3 +75,7 @@ endforeach()
 add_executable(bench_fs tests/bench_fs.c)
 target_compile_options(bench_fs PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(bench_fs PRIVATE splorer_core)
+
+# The setup wizard (cpack -C Release, or tools/make_installer.ps1).
+include(FetchContent)
+include(cmake/packaging.cmake)

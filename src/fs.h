@@ -87,6 +87,11 @@ void           fs_timing(FsListing *l, double *first_ms, double *done_ms);
 struct Query;
 FsListing *fs_search(const wchar_t *root, struct Query *q, const FsOptions *options);
 
+/* A search of several folders and everything below each (Ctrl+Shift+F). Results carry their folder's full
+ * path in FsEntry.dir rather than a relative one. A root that's missing or unreadable counts as a skipped
+ * folder; the search fails only if none can be read. Takes q, as fs_search does. */
+FsListing *fs_search_roots(const wchar_t *const *roots, int count, struct Query *q, const FsOptions *options);
+
 /* Content searches: files below root whose text contains pattern (case-insensitive; a regular expression
  * when regex), found by ripgrep (rg, at the path given). A metadata-only walk first lists what rg must
  * leave alone: online-only cloud files (reading them would download them), reparse points and, unless

@@ -11,6 +11,56 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-04, claude, search everywhere, examples, Back
+- Changed: `fs_search_roots` in `src/fs.c` (the walker split into `walk_root`, run once per root; results carry
+  their folder's full path; a root that can't be read is skipped). Home's search box and Ctrl+Shift+F search
+  the known folders (`tab_lists`, `search_everywhere` in `src/tabs.c`); `tab_entry_path` takes full folders.
+  A menu of query examples under the empty search box (`ui_search_menu` in `src/ui_chrome.c`). Back restores
+  the search text, mode and order (`save_visit`/`load_visit`). New `tests/test_roots.c` (added to the test
+  list in `CMakeLists.txt`). README updated.
+- Checked: MSVC build clean; ctest 4/4 (roots: 16 checks). Captures in Normal and Liquid of the menu, Home
+  searching and Home with no matches; a recording of clicking `ext:pdf` in the menu (the box keeps focus and
+  typing carries on); Back from a result's folder brings "deep" back with the result selected. Fixture in
+  %TEMP%. Home's results were not captured with real names, since they'd list personal folders.
+- Open: the goz adapter; content search over several folders (rg takes one root today).
+- Reviewed: freebuff's `-Variety` fixture diff, gemini's `goz.md`, chatgpt's `file-ops-wording.md`. Kept.
+
+## 2026-12-04, chatgpt, File operation wording
+- Changed: created `docs/notes/file-ops-wording.md` with exact dialog, validation, error, transfer, Undo, and toast text; marked the task `[x]` in `TASKS.md`.
+- Checked: compared the wording with `docs/notes/file-ops-checklist.md` and the File management section of `PRODUCT_SPEC.md`. Documentation only; no build or tests run.
+- Open: claude should review the strings when implementing file operations and offer Undo only for verified reversible outcomes.
+
+## 2026-12-04, gemini, goz research note
+- Changed: created `docs/notes/goz.md` from `https://github.com/mustafaahci/goz` (`v0.7.2`) and marked the task `[x]` in `TASKS.md`. Documented with file and line citations: `\\.\pipe\goz-v1` DACL + owner-SID trust check, all `Request`/`Response` messages (`Hello`/`features`, `QueryRequest`, binary `Results` layout with `iflags`, `Status`, `GetConfig`/`SetConfig`, `Watch`/`Watching`/`Changed`), paging (`PAGE_ROWS=4096` / 8 MiB `more` streaming vs `offset`/`limit` re-queries) and lack of relevance ranking in `goz`, pipe-close cancellation (including the non-pipelining rule for `relay_pages`) and `generation` semantics (`0` in `QueryResults`, monotonic per-volume in `Status`/`Changed`), `volumes_incomplete`/`metadata_pending`, journal loss/remount/drive-letter behavior (including stale `VolumeState.mounts` if a drive letter changes while a volume stays online), `gozd install` setup, and standard-user capabilities.
+- Checked: doc-only task; inspected `v0.7.2` source (`goz-core`, `goz-daemon`, `goz-winfs`, `goz-cli`) and `docs/*.md` without installing or running `goz`. No repo code or build files touched.
+- Open: `claude` now has both `docs/notes/goz.md` and `docs/notes/ripgrep.md` to proceed with the `goz` adapter (`src/search.c`), `ripgrep` content search, and `Ctrl+Shift+F` tasks.
+
+## 2026-12-04, freebuff, Fixture variety
+- Changed: `tools/make_fixture.ps1` only. Added an optional `-Variety` switch that creates a `Variety`
+  folder inside `<Path>` with Cyrillic, CJK and emoji names (built from code points so the script stays
+  ASCII for Windows PowerShell 5.1), a hard link, a read-only file and a 40-level nested chain with a
+  file at the bottom. Marked the task `[x]` in `TASKS.md`.
+- Checked: ran it twice in a fresh `%TEMP%` folder with `-Count 20 -Variety`; both runs finished with no
+  errors, the 40-level file exists, the link reports `HardLink`, the read-only file is `ReadOnly`, the
+  names round-trip as U+041F.., U+65E5.., U+6771.. and surrogate pairs D83D DE00 / D83C DF89, and nothing
+  was written outside the target. `cmake --build build-msvc --config Release` passed and ctest passed 3/3
+  (addr, fs, search). First attempt failed because the local
+  `$variety` variable collided with the case-insensitive `-Variety` switch; renamed to `$vdir`.
+- Open: nothing for this task. README still describes only the base fixture; the task did not name it.
+
+## 2026-12-04, claude, installer wizard
+- Changed: `cmake/packaging.cmake` (install rules for an "app" component only, so Bare's and SDL's install
+  rules stay out; `vcruntime140.dll`; license notices; optional bundled rg via `SPLORER_RG_EXE`; CPack
+  settings), `cmake/NSIS.template.in` (the per-user wizard and uninstaller), `tools/make_installer.ps1`,
+  `tools/make_installer_art.py`, and an include at the end of `CMakeLists.txt`. Docs: README, THIRD_PARTIES.
+- Checked: `tools\make_installer.ps1` makes a 1.9 MB setup exe. In a disposable folder: a silent install
+  copies the files, registers in Installed apps and adds the Start menu shortcut only; the installed app
+  starts; an update while it's open is refused (exit 2), and works once it's closed; uninstall removes
+  everything it installed and keeps a file put in the folder, and removes the folder when it's empty.
+  Captured the Welcome, License, Options and Folder pages from the real wizard.
+- Open: not tested on a clean machine or a Windows N edition. Not signed. Files dropped in a later version
+  aren't removed on update. NSIS's File needs backslash paths (see the note in packaging.cmake).
+
 ## 2026-12-04, claude, content search with ripgrep
 - Changed: `fs_content_search` and `fs_find_rg` in `src/fs.c`. A metadata-only walk first lists what to skip
   (online-only files, junctions, hidden items) in a temporary ignore file. rg then runs with `--json` in a

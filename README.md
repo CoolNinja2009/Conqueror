@@ -46,7 +46,7 @@ a theme you pick.
   - A pasted multi-line command asks before it runs.
   - Typing and arrow-key suggestions never run anything.
 - **Search box** (Ctrl+F): filters the current folder as you type, then searches it and every folder below it
-  once typing pauses (milestone 2, started; see below).
+  once typing pauses. Ctrl+Shift+F searches all your folders (see below).
 
 ## Search (milestone 2, in progress)
 
@@ -86,8 +86,19 @@ in the folder and below it with [ripgrep](https://github.com/BurntSushi/ripgrep)
 - **Cancelling:** rg runs in a job object, so a new search, a closed tab or quitting stops it at once, and its
   list of files to skip is a temporary file that Windows deletes when it closes.
 
-Not yet built: the goz index (needs the goz source location), Ctrl+Shift+F across configured locations,
-examples in a search menu, keeping the search when you come Back to it, and a way to include online-only files.
+### Everywhere, examples and Back
+
+- **Ctrl+Shift+F** searches all your folders: it goes Home and searches the names of everything in Desktop,
+  Documents, Downloads, Pictures, Music and Videos (each once, even where one sits inside another). Text already
+  in the box comes along. Results show their full folder, and the status line reads "12 results in your
+  folders". A folder that's missing or can't be read is skipped and counted. Typing in Home's box does the same.
+  Searching inside files needs a folder, so the Contents switch isn't offered on Home.
+- **Examples:** while the box is focused and empty, a menu under it lists queries to try (`ext:pdf`,
+  `size:>100mb`, `date:week`, a phrase, an exclusion, `folder:`, `regex:`), or ripgrep patterns in Contents
+  mode. A click puts the example in the box and keeps typing there.
+- **Back** brings a search back: its text, mode and order run again, with the item you had selected.
+
+Not yet built: the goz index (`docs/notes/goz.md` has its protocol) and a way to include online-only files.
 
 File operations (New, Cut, Copy, Paste, Rename, Share, Delete) are in the dock and command bar, disabled
 until milestone 3.
@@ -117,6 +128,33 @@ Save the artwork as `res/icon.png`, then run `python tools/make_icon.py` (needs 
 again. The script cuts the glass tile out of its background and writes `res/BareSplorer.ico` (the .exe,
 window and taskbar icon) and `res/brand.png` (drawn beside the wordmark). Without them the build uses a
 glyph.
+
+### The installer
+
+```powershell
+tools\make_installer.ps1
+```
+
+This builds the Release app with MSVC and packs it with CPack and NSIS 3 into
+`build-msvc\BareSplorer-<version>-setup.exe`, about 2 MB. You need [NSIS](https://nsis.sourceforge.io)
+installed. Pass `-Rg <path to rg.exe>` to ship ripgrep too; its license files must be next to it, as they
+are in ripgrep's release zip.
+
+- **Per user:** no administrator rights. It installs to `%LOCALAPPDATA%\Programs\BareSplorer` and writes
+  registry entries under HKCU only, including an entry in Settings > Apps > Installed apps.
+- **Pages:** Welcome, License (shown, not to accept), Options (Start menu shortcut on, desktop shortcut off),
+  Folder, Install, then Finish with *Open BareSplorer*.
+- **Contents:** the app, `vcruntime140.dll` (a clean Windows lacks it), the license, and the notices for
+  Bare, SDL3, stb, Inter and JetBrains Mono in `licenses\`.
+- **Checks:** it stops on 32-bit Windows, on Windows older than 10, and on "N" editions without the Media
+  Feature Pack. It also won't update or uninstall while BareSplorer is open.
+- **Updates** go into the folder of the last install.
+- **Uninstalling** deletes only the files the installer copied, then the folder if nothing else is in it.
+- **Silent use:** `/S`, and `/D=<folder>` (last) for the folder. The uninstaller takes `/S` too.
+
+The wizard is `cmake/NSIS.template.in`, which replaces CPack's own all-users template. Its pictures are drawn
+from the app icon by `tools/make_installer_art.py` when CMake configures (needs Pillow); without Pillow it
+uses NSIS's own pictures.
 
 ## Tests and measurements
 
@@ -170,6 +208,7 @@ typed text, by frame) work here too. `BARESPLORER_APPEARANCE` picks the look for
 | `src/ui_side.c` | Navigation pane |
 | `src/ui_files.c` | Folder states, details, thumbnails, Home and This PC |
 | `src/ui_panels.c` | Main panel, dock and command bar, menus, preview, overlays |
+| `cmake/packaging.cmake`, `cmake/NSIS.template.in` | The installer: what it installs, and its wizard |
 
 Windows paths stay UTF-16 (wide Win32 APIs) and become UTF-8 only at the Bare UI boundary.
 

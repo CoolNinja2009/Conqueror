@@ -10,13 +10,15 @@ BareSplorer is AGPL-3.0-or-later. It builds on the components below; their licen
 | [SDL 3](https://libsdl.org/) | Window, input, GPU (through Bare) | zlib | fetched by Bare's build |
 | [stb](https://github.com/nothings/stb) (stb_image, stb_truetype, ...) | Image decoding, font rasterising (through Bare) | MIT or public domain | in Bare |
 | [Inter](https://rsms.me/inter/), [JetBrains Mono](https://www.jetbrains.com/lp/mono/) | Bare's built-in fonts (JetBrains Mono shows text previews) | SIL Open Font License 1.1 | in Bare |
+| Visual C++ runtime (`vcruntime140.dll`) | The C runtime the MSVC build imports, shipped next to the .exe by the installer | Microsoft Visual Studio redistributable terms | from the Visual Studio install |
+| [NSIS](https://nsis.sourceforge.io/) | The installer's wizard and its uninstaller (through CPack) | zlib (installer stub) | installed separately to build it |
 
 From the system, not redistributed: Segoe UI and Segoe Fluent Icons (Segoe MDL2 Assets on older
 Windows) are loaded from `%WINDIR%\Fonts` at run time. File icons, type names and thumbnails come from
 the Windows shell.
 
 Build and development only, not shipped: CMake, Ninja, MSVC or MinGW-w64, Python with
-[Pillow](https://python-pillow.org/) (HPND licence) for `tools/make_icon.py`, and FFmpeg for inspecting
+[Pillow](https://python-pillow.org/) (HPND licence) for `tools/make_icon.py` and `tools/make_installer_art.py`, and FFmpeg for inspecting
 recordings.
 
 ## Planned (from PRODUCT_SPEC.md)
@@ -29,4 +31,3 @@ These aren't in the code yet. Their notices go here, and into the installer, whe
 | [ripgrep](https://github.com/BurntSushi/ripgrep) | Text search inside files | MIT or Unlicense |
 | [SQLite](https://sqlite.org/) | Settings, tabs, favourites, fallback index, history | public domain |
 | [7-Zip](https://www.7-zip.org/) engine | Bundled archive manager: browse, extract, compress, test | LGPL-2.1 with BSD parts and the unRAR restriction |
-| [NSIS](https://nsis.sourceforge.io/) | Installer (through CPack) | zlib (installer stub) |

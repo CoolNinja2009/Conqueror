@@ -29,7 +29,7 @@ static void sep(void) {
 }
 
 static void command_bar(Tab *t) {
-    bool dir = t && t->kind == LOC_DIR;
+    bool dir = t && tab_lists(t);
     bool any = dir && t->sel.count > 0;
     bare_row(.id = BARE_ID("commands"), .width = BARE_GROW, .height = 48, .pad = { 0, 10, 0, 10 }, .gap = 2,
              .align = BARE_CENTER, .color = L.bar) {
@@ -69,10 +69,19 @@ void ui_commandbar(void) {
 void ui_summary(Tab *t, char *out, int cap) {
     int k = 0;
     out[0] = 0;
-    if (t->kind == LOC_DIR) {
+    if (tab_lists(t)) {
         int n = tab_count(t);
         bool searching = tab_searching(t);
-        if (searching && tab_content_shown(t)) {
+        if (!searching && t->kind == LOC_HOME) {   /* nothing found yet: how far it has got */
+            int folders = t->search ? fs_search_progress(t->search).folders : 0;
+            if (folders) snprintf(out, (size_t)cap, folders == 1 ? "Searching your folders  \xC2\xB7  1 folder read"
+                                                                 : "Searching your folders  \xC2\xB7  %d folders read", folders);
+            else snprintf(out, (size_t)cap, "Searching your folders\xE2\x80\xA6");
+            return;
+        }
+        if (searching && t->kind == LOC_HOME) {   /* Ctrl+Shift+F: the known folders */
+            k += snprintf(out + k, (size_t)(cap - k), n == 1 ? "1 result in your folders" : "%d results in your folders", n);
+        } else if (searching && tab_content_shown(t)) {
             if (n == 1) k += snprintf(out + k, (size_t)(cap - k), "1 file in %s and its subfolders contains it", t->title);
             else k += snprintf(out + k, (size_t)(cap - k), "%d files in %s and its subfolders contain it", n, t->title);
         } else if (searching) {   /* the scope stays in view with the results */
@@ -133,7 +142,7 @@ static void status_line(Tab *t) {
         if (tab_searching(t))
             bare_text("Ctrl+Enter opens the folder", .font = app.font, .size = 12, .color = L.faint, .nowrap = true);
         bare_box(.width = BARE_GROW);
-        if (t->kind == LOC_DIR) {
+        if (tab_lists(t)) {
             for (int m = 0; m < 2; m++) {
                 bool on = (int)t->mode == m;
                 bare_stack(.id = BARE_IDI("mode", m), .width = 26, .height = 22, .radius = 3, .align = BARE_CENTER,
@@ -228,7 +237,7 @@ void ui_main(void) {
     frame_no++;
     if (!L.liquid) {
         bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel) {
-            if (t->kind == LOC_DIR) ui_folder(t);
+            if (tab_lists(t)) ui_folder(t);
             else ui_places(t);
             status_line(t);
         }
@@ -239,7 +248,7 @@ void ui_main(void) {
                 .shadow = L.float_shadow, .animate = L.panel_anim) {
         BareRect panel = bare_this().rect;
         ui_header();
-        if (t->kind == LOC_DIR) ui_folder(t);
+        if (tab_lists(t)) ui_folder(t);
         else ui_places(t);
         dock(t, panel);
     }
@@ -290,7 +299,7 @@ void ui_preview(void) {
     bool show = app.preview && app.win.x >= 900;
     float w = 300;
     const FsEntry *e = NULL;
-    if (t && t->kind == LOC_DIR) {
+    if (t && tab_lists(t)) {
         int p = t->focus ? tab_find(t, t->focus) : -1;
         if (p >= 0) e = tab_at(t, p);
     }
@@ -574,6 +583,7 @@ void ui_backdrop(void) {
 
 void ui_overlays(void) {
     ui_address_popup();
+    ui_search_menu();
     /* While a menu is open, a click anywhere else only closes it, as with the system's menus: it
      * lands on this catcher instead of selecting or opening what's under it. */
     if (app.menu && frame_no != menu_opened_frame) {

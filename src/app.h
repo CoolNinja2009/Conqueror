@@ -125,6 +125,10 @@ typedef struct Visit {
     wchar_t *path;                  /* LOC_DIR only */
     char focus[NAME_MAX_U8];        /* the item that had focus when we left */
     float scroll;
+    char search[256];               /* the search box's text when we left ("" none): Back runs it again */
+    bool content;                   /* ... searching inside files */
+    FsSort search_sort;             /* ... with the results in this order */
+    bool search_desc;
 } Visit;
 
 typedef struct Sel { uint64_t *keys; int cap, count; } Sel;
@@ -198,6 +202,7 @@ void  tab_set_sort(Tab *t, FsSort sort, bool desc);
 FsSort tab_sort(const Tab *t);      /* the order on screen: the folder's, or the search's */
 bool  tab_desc(const Tab *t);
 bool  tab_searching(const Tab *t);  /* the view shows search results */
+bool  tab_lists(const Tab *t);      /* the view is a list of items: a folder, or Home searching everywhere */
 bool  tab_content_shown(const Tab *t);   /* ... and they're matches inside files, with snippets */
 void  tab_set_content(Tab *t, bool on);  /* search inside files, or names */
 bool  tab_search_pending(const Tab *t);   /* a search is waiting for typing to pause, or still running */
@@ -291,6 +296,7 @@ void ui_commandbar(void);            /* Normal: the command bar under the toolba
 void ui_folder(Tab *t);              /* a folder's state, details or tiles */
 void ui_places(Tab *t);              /* Home and This PC */
 void ui_address_popup(void);         /* suggestions and what Enter will do */
+void ui_search_menu(void);           /* examples under the empty search box */
 void ui_run_in_cmd(void);            /* runs the typed text in a Command Prompt */
 void ui_review_run(void);            /* the review sheet's Run */
 void ui_header(void);                /* Liquid: the folder title, trail, navigation and search */

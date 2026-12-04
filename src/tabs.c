@@ -212,6 +212,29 @@ static uint64_t filetime_now(void) {
     return (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime;
 }
 
+/* True when inner lies inside outer (or is it). */
+static bool path_within(const wchar_t *inner, const wchar_t *outer) {
+    size_t n = wcslen(outer);
+    while (n && outer[n - 1] == L'\\') n--;
+    return wcslen(inner) >= n && _wcsnicmp(inner, outer, n) == 0 && (inner[n] == 0 || inner[n] == L'\\');
+}
+
+/* Home's search (Ctrl+Shift+F): the known folders (Desktop, Documents, Downloads and the rest), each once even
+ * where one sits inside another. */
+static FsListing *search_everywhere(Query *q, const FsOptions *o) {
+    const wchar_t *roots[countof(app.places)];
+    int n = 0;
+    for (int i = 0; i < app.place_count; i++) {
+        bool inside = false;
+        for (int j = 0; j < app.place_count && !inside; j++)
+            if (j != i && path_within(app.places[i].path, app.places[j].path) &&
+                (!path_within(app.places[j].path, app.places[i].path) || j < i))
+                inside = true;
+        if (!inside) roots[n++] = app.places[i].path;
+    }
+    return fs_search_roots(roots, n, q, o);
+}
+
 /* Runs typed as a search, keeping whatever is on screen until the new results arrive. */
 static void start_search(Tab *t) {
     strcpy(t->search_q, t->typed);
@@ -227,6 +250,11 @@ static void start_search(Tab *t) {
         if (pattern[0] && !can_run)
             snprintf(t->search_err, sizeof t->search_err,
                      "Searching inside files needs ripgrep. Put rg.exe next to BareSplorer.exe or in a folder on PATH.");
+        if (pattern[0] && can_run && t->kind == LOC_HOME) {
+            can_run = false;
+            snprintf(t->search_err, sizeof t->search_err,
+                     "Home searches the names of everything in your folders. To search inside files, open a folder first.");
+        }
     } else {
         q = t->search_q[0] ? query_parse(t->search_q, filetime_now(), t->search_err, sizeof t->search_err) : NULL;
         can_run = q && !query_empty(q);
@@ -247,7 +275,8 @@ static void start_search(Tab *t) {
     if (t->search_prev != keep) fs_release(t->search_prev);
     t->search_prev = keep;
     FsOptions o = { .hidden = app.show_hidden, .sort = t->search_sort, .desc = t->search_desc, .wake = app_wake };
-    t->search = t->content ? fs_content_search(t->path, pattern, regex, rg, &o) : fs_search(t->path, q, &o);
+    if (t->kind == LOC_HOME) t->search = search_everywhere(q, &o);
+    else t->search = t->content ? fs_content_search(t->path, pattern, regex, rg, &o) : fs_search(t->path, q, &o);
 }
 
 static void search_update(Tab *t) {
@@ -287,8 +316,10 @@ static void choose_shown(Tab *t) {
 bool tab_searching(const Tab *t) { return t->shown && t->shown != t->list; }
 bool tab_content_shown(const Tab *t) { return tab_searching(t) && fs_is_content(t->shown); }
 
+bool tab_lists(const Tab *t) { return t->kind == LOC_DIR || (t->kind == LOC_HOME && (t->filter[0] || tab_searching(t))); }
+
 bool tab_search_pending(const Tab *t) {
-    if (t->kind != LOC_DIR || !t->filter[0]) return false;
+    if (t->kind == LOC_THISPC || !t->filter[0]) return false;
     if (strcmp(t->filter, t->search_q) != 0 || t->content != t->search_content) return true;
     return t->search && fs_snap(t->search).status == FS_LOADING;
 }
@@ -338,6 +369,11 @@ static void save_visit(Tab *t) {
     v->focus[0] = 0;
     int p = t->focus ? tab_find(t, t->focus) : -1;
     if (p >= 0) strncpy(v->focus, tab_at(t, p)->name, sizeof v->focus - 1);
+    /* the search, so coming Back shows its results again rather than the bare folder */
+    snprintf(v->search, sizeof v->search, "%s", t->filter);
+    v->content = t->content;
+    v->search_sort = t->search_sort;
+    v->search_desc = t->search_desc;
 }
 
 static void load_visit(Tab *t) {
@@ -348,6 +384,14 @@ static void load_visit(Tab *t) {
     enter(t);
     strcpy(t->pending_focus, v->focus);
     t->pending_scroll = v->scroll;
+    if (v->search[0] && t->kind != LOC_THISPC) {
+        snprintf(t->filter, sizeof t->filter, "%s", v->search);
+        t->content = v->content;
+        t->search_sort = v->search_sort;
+        t->search_desc = v->search_desc;
+        strcpy(t->typed, t->filter);
+        t->typed_at = now_ms() - CONTENT_PAUSE_MS;   /* not typing: search at once */
+    }
 }
 
 Tab *tab_new(LocKind kind, const wchar_t *path) {
@@ -419,6 +463,7 @@ void tab_up(Tab *t) {
 }
 
 void tab_reload(Tab *t, bool keep_view) {
+    if (t->kind == LOC_HOME && t->search_q[0]) { start_search(t); return; }
     if (t->kind != LOC_DIR) { shell_refresh_drives(); return; }
     if (!keep_view) {
         save_visit(t);
@@ -451,13 +496,15 @@ void tab_entry_path(const Tab *t, const FsEntry *e, wchar_t *out, int cap) {
     wchar_t name[NAME_MAX_U8], dir[ADDR_MAX], parent[ADDR_MAX];
     w_from_u8(name, countof(name), e->name, e->name_len);
     out[0] = 0;
-    if (!t->path) return;
     const wchar_t *base = t->path;
-    if (e->dir && e->dir[0]) {   /* a search result below the folder */
+    if (e->dir && e->dir[0]) {   /* a search result: its folder below the search's, or (several roots) in full */
         w_from_u8(dir, countof(dir), e->dir, -1);
-        if (!path_join(parent, countof(parent), t->path, dir)) return;
-        base = parent;
+        bool absolute = (dir[0] && dir[1] == L':') || (dir[0] == L'\\' && dir[1] == L'\\');
+        if (absolute) base = dir;
+        else if (!t->path || !path_join(parent, countof(parent), t->path, dir)) return;
+        else base = parent;
     }
+    if (!base) return;
     if (!path_join(out, cap, base, name)) out[0] = 0;
 }
 
@@ -499,7 +546,8 @@ BareId tab_list_id(const Tab *t) { return BARE_IDI("files", t->uid * 4096u + (t-
 /* ---- per frame ---------------------------------------------------------------------------- */
 
 void tab_update(Tab *t) {
-    if (t->kind != LOC_DIR) return;
+    if (t->kind == LOC_THISPC) return;
+    if (t->kind == LOC_HOME && !t->filter[0] && !t->search && !t->search_q[0]) return;   /* the places */
     search_update(t);
     /* a background refresh finished: swap it in, keeping the view */
     if (t->next) {
@@ -531,7 +579,9 @@ void tab_update(Tab *t) {
     }
     if (t->sel_dirty) update_sel_stats(t);
 
-    if (t->pending_focus[0] && t->snap.count) {
+    /* a search coming back: its focus and scroll are in the results, not the folder shown meanwhile */
+    bool waiting = t->filter[0] && !tab_searching(t) && !t->search_err[0];
+    if (t->pending_focus[0] && t->snap.count && !waiting) {
         int p = find_name(t, t->pending_focus);
         if (p >= 0) {
             t->focus = tab_at(t, p)->id;
@@ -543,7 +593,7 @@ void tab_update(Tab *t) {
             t->pending_focus[0] = 0;
         }
     }
-    if (t->pending_scroll >= 0 && t->snap.status != FS_LOADING && t->snap.sorted) {
+    if (t->pending_scroll >= 0 && t->snap.status != FS_LOADING && t->snap.sorted && !waiting) {
         bare_scroll_to(tab_list_id(t), -1, t->pending_scroll, true);
         t->pending_scroll = -1;
     }

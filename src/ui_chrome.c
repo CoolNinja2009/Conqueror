@@ -11,6 +11,7 @@
 
 static BareRect tab_rects[MAX_TABS];
 static BareRect addr_rect;          /* the address box, for the suggestion popup */
+static BareRect search_rect;        /* the search box, for its menu of examples */
 static bool field_was_focused;
 
 /* ---- window buttons ------------------------------------------------------------------- */
@@ -347,7 +348,7 @@ static void search_keys(Tab *t, bool had_focus, BareState field) {
         return;
     }
     bool down = had_focus && bare_key_pressed(BARE_KEY_DOWN);
-    if ((!field.submitted && !down) || t->kind != LOC_DIR || !t->filter[0] || tab_count(t) == 0) return;
+    if ((!field.submitted && !down) || !tab_lists(t) || !t->filter[0] || tab_count(t) == 0) return;
     int p = t->focus ? tab_find(t, t->focus) : -1;
     if (p < 0) {
         p = 0;
@@ -369,6 +370,7 @@ static void search_refocus(void) {
     if (!refocus_search) return;
     refocus_search = false;
     bare_focus(BARE_ID("search"));
+    bare_edit(BARE_ID("search"), BARE_EDIT_TEXT_END);
 }
 
 static void contents_toggle(Tab *t) {
@@ -387,7 +389,8 @@ static void contents_toggle(Tab *t) {
 }
 
 static void search_placeholder(const Tab *t, char *ph, int cap) {
-    snprintf(ph, (size_t)cap, t->content ? "Search inside files in %s" : "Search %s", t->title);
+    if (t->kind == LOC_HOME) snprintf(ph, (size_t)cap, "Search all your folders");
+    else snprintf(ph, (size_t)cap, t->content ? "Search inside files in %s" : "Search %s", t->title);
 }
 
 void ui_toolbar(void) {
@@ -436,6 +439,7 @@ void ui_toolbar(void) {
                  .radius = liquid ? 18.0f : 4.0f, .pad = { 0, 6, 0, 12 }, .gap = 8, .align = BARE_CENTER, .clip = true,
                  .color = L.field, .border = 1,
                  .border_color = bare_focused() == BARE_ID("search") ? L.accent : L.field_border, .animate = L.fast) {
+            search_rect = bare_this().rect;
             ui_icon(IC_SEARCH, 13, L.muted);
             char ph[NAME_MAX_U8 + 32];
             search_placeholder(t, ph, sizeof ph);
@@ -447,7 +451,7 @@ void ui_toolbar(void) {
             bool had = bare_focused() == BARE_ID("search");
             search_keys(t, had, bare_input(t->filter, sizeof t->filter, .id = BARE_ID("search"), .style = &plain,
                                            .text_style = &ts, .placeholder = ph, .width = BARE_GROW, .caret = L.accent));
-            contents_toggle(t);
+            if (t->kind == LOC_DIR) contents_toggle(t);
             if (t->filter[0]) {
                 bare_stack(.id = BARE_ID("search_x"), .width = 22, .height = 22, .radius = 11, .align = BARE_CENTER,
                            .hover = { .color = L.hover }, .animate = L.fast) {
@@ -552,6 +556,74 @@ void ui_address_popup(void) {
     }
 }
 
+/* ---- the search menu: what can be typed, while the box is empty -------------------------------------- */
+
+typedef struct Example { const char *text, *what; } Example;
+
+static const Example name_examples[] = {
+    { "ext:pdf", "PDFs" },
+    { "size:>100mb", "Files over 100 MB" },
+    { "date:week", "Changed in the last 7 days" },
+    { "\"annual report\"", "A phrase, as typed" },
+    { "report -draft", "report, but not draft" },
+    { "folder:", "Only folders (file: for files)" },
+    { "regex:^img_\\d+", "A regular expression" },
+};
+static const Example content_examples[] = {
+    { "TODO", "Files with TODO in their text" },
+    { "regex:TODO|FIXME", "A regular expression, in ripgrep's syntax" },
+};
+
+void ui_search_menu(void);
+void ui_search_menu(void) {
+    static bool hovered;
+    Tab *t = active_tab();
+    bool focused = bare_focused() == BARE_ID("search");
+    bool show = t && t->kind != LOC_THISPC && !t->filter[0] && !app.editing && !app.menu && (focused || hovered) &&
+                search_rect.w > 0;
+    if (!show) { hovered = false; return; }
+    bool content = t->content && t->kind == LOC_DIR;
+    const Example *ex = content ? content_examples : name_examples;
+    int n = content ? (int)countof(content_examples) : (int)countof(name_examples);
+    float w = search_rect.w < 360 ? 360 : search_rect.w;
+    bare_column(.id = BARE_ID("search_menu"), .position = BARE_ABSOLUTE, .x = search_rect.x + search_rect.w - w,
+                .y = search_rect.y + search_rect.h + 6, .width = w, .padding = 6, .gap = 0,
+                .radius = L.liquid ? 18.0f : 6.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
+                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                .shadow = L.float_shadow, .animate = L.ui) {
+        hovered = bare_this().hovered;
+        bare_row(.width = BARE_GROW, .pad = { 4, 10, 4, 10 }) {
+            bare_text(content ? "Search inside files" : t->kind == LOC_HOME ? "Search all your folders" : "Try",
+                      .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = L.faint, .nowrap = true);
+        }
+        for (int i = 0; i < n; i++) {
+            bare_row(.id = BARE_IDI("search_ex", (uint32_t)i), .width = BARE_GROW, .height = 30, .pad = { 0, 10, 0, 10 },
+                     .gap = 12, .align = BARE_CENTER, .radius = L.liquid ? 10.0f : 4.0f, .hover = { .color = L.hover },
+                     .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.fast) {
+                if (bare_this().clicked) {   /* the field lost focus to this press: it gets it back next frame */
+                    snprintf(t->filter, sizeof t->filter, "%s", ex[i].text);
+                    refocus_search = true;
+                    bare_wake_in(0);
+                }
+                bare_row(.width = 140) {
+                    bare_text(ex[i].text, .font = app.font, .size = 12, .weight = BARE_SEMIBOLD, .color = L.text,
+                              .nowrap = true);
+                }
+                bare_row(.width = BARE_GROW) {
+                    bare_text(ex[i].what, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true);
+                }
+            }
+        }
+        bare_row(.width = BARE_GROW, .pad = { 4, 6, 4, 6 }) { bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline); }
+        const char *hint = t->kind == LOC_HOME ? "Searches Desktop, Documents, Downloads, Pictures, Music and Videos"
+                         : content           ? "The page button switches back to names"
+                                             : "Ctrl+Shift+F searches all your folders";
+        bare_row(.width = BARE_GROW, .pad = { 2, 10, 4, 10 }) {
+            bare_text(hint, .font = app.font, .size = 11, .color = L.faint, .nowrap = true, .ellipsis = true);
+        }
+    }
+}
+
 /* ---- Liquid: the folder header -----------------------------------------------------------------------
  *
  * Liquid doesn't have a tool bar. The open folder is named at the top of its panel in large type, with
@@ -580,6 +652,7 @@ static void search_pill(Tab *t, float w) {
              .pad = { 0, 8, 0, 14 }, .gap = 8, .align = BARE_CENTER, .clip = true,
              .color = L.field, .border = 1, .border_color = focused ? L.accent : L.field_border,
              .animate = L.fast, .animate_layout = L.ui) {
+        search_rect = bare_this().rect;
         ui_icon(IC_SEARCH, 13, focused ? L.accent : L.muted);
         char ph[NAME_MAX_U8 + 32];
         search_placeholder(t, ph, sizeof ph);
@@ -590,7 +663,7 @@ static void search_pill(Tab *t, float w) {
         bool had = bare_focused() == BARE_ID("search");
         search_keys(t, had, bare_input(t->filter, sizeof t->filter, .id = BARE_ID("search"), .style = &plain,
                                        .text_style = &ts, .placeholder = ph, .width = BARE_GROW, .caret = L.accent));
-        contents_toggle(t);
+        if (t->kind == LOC_DIR) contents_toggle(t);
         if (t->filter[0]) {
             bare_stack(.id = BARE_ID("search_x"), .width = 24, .height = 24, .radius = 12, .align = BARE_CENTER,
                        .color = L.hover, .hover = { .color = L.press }, .animate = L.fast) {
