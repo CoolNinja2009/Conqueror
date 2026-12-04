@@ -67,7 +67,7 @@ Rules for every agent:
   a way to include online-only files after asking, since reading them downloads them.
 - [x] `[claude]` Ctrl+Shift+F across configured locations, query examples in a search menu, and keeping the
   search when you come Back to it.
-- [ ] `[freebuff]` **Query edge-case tests.** In `tests/test_search.c` only, add query cases for non-Latin
+- [x] `[freebuff]` **Query edge-case tests.** In `tests/test_search.c` only, add query cases for non-Latin
   names, very long names, empty quotes `""`, a lone `-`, `ext:` with spaces and `size:` with decimals
   (`1.5mb`). Leave a failing case in with a `// FAILS:` comment and don't change `src/query.c`.
 - [x] `[gemini]` **Check the search test plan against what shipped.** Read `docs/notes/search-test-plan.md`

@@ -70,7 +70,20 @@ void look_update(void) {
                                     .tint = d ? rgba(255, 255, 255, 26) : rgba(255, 255, 255, 90) };
         l.glass_menu = (BareGlass){ .refraction = 0.7f, .depth = 20, .blur = 28, .dispersion = 0.5f, .shine = 1.2f,
                                     .tint = d ? rgba(22, 24, 38, 120) : rgba(250, 250, 255, 150) };
-        l.radius = 22;
+        l.card = d ? rgba(255, 255, 255, 10) : rgba(255, 255, 255, 120);
+        l.card_hover = d ? rgba(255, 255, 255, 18) : rgba(255, 255, 255, 175);
+        l.card_border = d ? rgba(255, 255, 255, 22) : rgba(255, 255, 255, 200);
+        l.accent_soft = with_alpha(l.accent, d ? 40 : 46);
+        l.rail = d ? mix(l.accent, BARE_WHITE, 0.15f) : l.accent;
+        l.track = d ? rgba(255, 255, 255, 22) : rgba(0, 0, 0, 22);
+        /* selection: a quiet accent tint, its edge marked by the rail (see ui_files.c) */
+        l.sel = with_alpha(l.accent, d ? 44 : 50);
+        l.sel_hover = with_alpha(l.accent, d ? 60 : 66);
+        l.sel_border = with_alpha(l.accent, d ? 70 : 90);
+        l.radius = 20;
+        l.r_card = 14;
+        l.r_control = 10;
+        l.r_chip = 6;
         l.row_h = 38;
         l.side_row_h = 36;
         l.font = 13.5f;
@@ -109,12 +122,32 @@ void look_update(void) {
         }
         l.danger = rgba(196, 43, 28, 255);
         l.float_shadow = (BareShadow){ 0, 8, 24, 0, rgba(0, 0, 0, d ? 120 : 50) };
+        l.card = l.bar;
+        l.card_hover = l.hover;
+        l.card_border = l.hairline;
+        l.accent_soft = with_alpha(l.accent, 40);
+        l.rail = l.accent;
+        l.track = l.field_border;
         l.radius = 0;
+        l.r_card = 6;
+        l.r_control = 4;
+        l.r_chip = 3;
         l.row_h = 30;
         l.side_row_h = 32;
         l.font = 12;
         l.caption = 12;
         l.title = 20;
+    }
+    {   /* the few colours besides the accent; brighter on dark, deeper on light */
+        bool d = l.dark;
+        l.warn = d ? rgba(255, 196, 64, 255) : rgba(196, 128, 0, 255);
+        l.good = d ? rgba(80, 220, 120, 255) : rgba(20, 150, 70, 255);
+        static const int h[6][3] = { { 64, 156, 255 }, { 38, 198, 170 }, { 140, 150, 255 },
+                                     { 56, 190, 255 }, { 255, 112, 98 }, { 176, 110, 255 } };
+        for (int i = 0; i < 6; i++)
+            l.hue[i] = d ? rgba(h[i][0], h[i][1], h[i][2], 255)
+                         : rgba(h[i][0] * 3 / 4, h[i][1] * 3 / 4, h[i][2] * 3 / 4, 255);
+        if (app.high_contrast) { l.warn = l.accent; for (int i = 0; i < 6; i++) l.hue[i] = l.text; }
     }
     bool calm = app.reduced_motion;
     l.fast = calm ? BARE_INSTANT : BARE_EASE(0.11f, BARE_EASE_OUT);
@@ -123,6 +156,20 @@ void look_update(void) {
     l.slide = calm ? BARE_INSTANT : BARE_SPRING(0.34f, 0.74f);
     L = l;
     bare_background(L.window);
+}
+
+void ui_section(const char *index, const char *label) {
+    if (!L.liquid) {
+        bare_text(label, .font = app.font, .size = 13, .weight = BARE_SEMIBOLD, .color = L.muted, .nowrap = true);
+        return;
+    }
+    bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
+        if (index) bare_text(index, .font = app.display, .size = 11, .color = L.accent, .nowrap = true,
+                             .letter_spacing = 0.8f, .shadow = L.text_shadow);
+        bare_text(label, .font = app.display, .size = 11, .color = L.muted, .nowrap = true, .transform = BARE_UPPERCASE,
+                  .letter_spacing = 1.8f, .shadow = L.text_shadow);
+        bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
+    }
 }
 
 /* ---- widgets ------------------------------------------------------------------------ */
@@ -135,6 +182,22 @@ static int utf8(uint32_t cp, char *s) {
     s[2] = (char)(0x80 | (cp & 63));
     s[3] = 0;
     return 3;
+}
+
+BareColor ui_fill_color(float used) {
+    return used > 0.9f ? L.danger : used > 0.85f ? L.warn : L.accent;
+}
+
+BareColor ui_place_hue(uint32_t glyph) {
+    switch (glyph) {
+    case IC_DESKTOP: return L.hue[0];
+    case IC_DOWNLOAD: return L.hue[1];
+    case IC_DOCUMENTS: return L.hue[2];
+    case IC_PICTURES: return L.hue[3];
+    case IC_MUSIC: return L.hue[4];
+    case IC_VIDEO: return L.hue[5];
+    default: return L.accent;
+    }
 }
 
 BareTextStyle ui_text(float size, BareColor color) {

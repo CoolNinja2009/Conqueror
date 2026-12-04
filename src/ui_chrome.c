@@ -24,12 +24,21 @@ static void caption_buttons(void) {
             bool close = b[i].what == 2;
             BareState s = { 0 };
             if (L.liquid) {
+                /* each button has its colour: amber, green, red. At rest a tinted ring and glyph; under the
+                 * mouse it fills, so the colour says what it does before the click */
+                static const BareColor hue[3] = { { 255, 189, 46, 255 }, { 48, 209, 88, 255 }, { 255, 69, 58, 255 } };
+                BareColor c = hue[b[i].what];
+                BareColor ring = c, soft = c;
+                ring.a = L.dark ? 120 : 150;
+                soft.a = L.dark ? 34 : 46;
                 bare_stack(.id = BARE_IDI("cap", i), .width = 30, .height = 30, .radius = 15, .align = BARE_CENTER,
-                           .glass = L.glass_knob, .border = 1, .border_color = L.hairline,
-                           .hover = { .color = close ? BARE_RGBA(255, 69, 58, 210) : L.hover, .scale = 1.06f },
+                           .glass = L.glass_knob, .color = soft, .border = 1, .border_color = ring,
+                           .hover = { .color = BARE_RGBA(c.r, c.g, c.b, 230), .scale = 1.06f },
                            .press = { .scale = 0.9f }, .animate = L.ui) {
                     s = bare_this();
-                    ui_icon(b[i].glyph, 10, s.hovered && close ? BARE_WHITE : L.muted);
+                    BareColor glyph = c;
+                    if (!L.dark) glyph = BARE_RGB(c.r * 0.7f, c.g * 0.7f, c.b * 0.7f);
+                    ui_icon(b[i].glyph, 10, s.hovered ? (close ? BARE_WHITE : BARE_RGB(20, 20, 24)) : glyph);
                 }
             } else {
                 bare_stack(.id = BARE_IDI("cap", i), .width = 46, .height = 40, .align = BARE_CENTER,
@@ -705,8 +714,9 @@ void ui_header(void) {
                     BareState s = bare_this();
                     addr_rect = s.rect;
                     tab_glyph(t, 26, L.text);
-                    const char *title = t->kind == LOC_HOME ? greeting() : t->title;
-                    bare_text(title, .font = app.font, .size = 24, .weight = BARE_SEMIBOLD, .color = L.text,
+                    /* Home's greeting lives in its dashboard; the header names the place */
+                    const char *title = t->kind == LOC_HOME ? (tab_lists(t) ? greeting() : "Home") : t->title;
+                    bare_text(title, .font = app.display, .size = 27, .color = L.text, .letter_spacing = -0.2f,
                               .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
                     if (s.clicked) app_begin_edit();
                 }

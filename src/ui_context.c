@@ -1,0 +1,396 @@
+/* ui_context.c: right-click menus.
+ *
+ * Three menus, opened where the mouse is: the selected items (Open, Open with, Cut, Copy, Rename, Delete,
+ * Copy as path, Properties), one place on Home or in the sidebar, and a folder's empty space (View and Sort
+ * as chips, New folder, Paste, Undo, Terminal, Properties). Each ends with "Show more options", the shell's
+ * own menu with everything extensions add (Send to, 7-Zip, Share, ...), as Windows 11's Explorer does.
+ *
+ * The menu is ours, drawn in the app's glass; the shell's opens after ours has closed, from the next frame,
+ * so the two never show at once. Keys: Up/Down, Enter, Esc. Shift+F10 opens the item menu. */
+#include "app.h"
+
+#include <shellapi.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef enum Kind { CTX_NONE = 0, CTX_ITEMS, CTX_PATH, CTX_SPACE } Kind;
+
+static struct {
+    Kind kind;
+    uint32_t seq;                   /* each opening is a new element, springing out where it opened */
+    BareVec2 at;
+    BareRect box;                   /* last frame's: to keep it inside the window */
+    wchar_t path[ADDR_MAX];         /* CTX_PATH */
+    bool path_dir;
+    uint32_t tab;                   /* the tab it was opened over */
+    int hot, rows;                  /* keyboard: the highlighted row, rows this frame */
+    bool keyed;                     /* the keyboard moved the highlight */
+    uint64_t frame, opened_frame;
+    Kind native;                    /* the shell's menu waits for the next frame */
+    double closed_at;
+} C;
+
+static BareColor alpha(BareColor c, int a) { c.a = (uint8_t)a; return c; }
+
+static Tab *tab_now(void) {
+    Tab *t = active_tab();
+    return t && t->uid == C.tab ? t : NULL;
+}
+
+static void open_at(Kind k) {
+    Tab *t = active_tab();
+    if (!t) return;
+    app.menu = MENU_NONE;
+    app_end_edit();
+    C.kind = k;
+    C.seq++;
+    C.at = bare_mouse();
+    C.tab = t->uid;
+    C.hot = -1;
+    C.keyed = false;
+    C.opened_frame = C.frame;
+}
+
+void ui_ctx_selection(void) { open_at(CTX_ITEMS); }
+void ui_ctx_space(void) { open_at(CTX_SPACE); }
+
+void ui_ctx_path(const wchar_t *path, bool dir) {
+    if (!path || !path[0]) return;
+    wcsncpy(C.path, path, ADDR_MAX - 1);
+    C.path[ADDR_MAX - 1] = 0;
+    C.path_dir = dir;
+    open_at(CTX_PATH);
+}
+
+bool ui_ctx_open(void) { return C.kind != CTX_NONE; }
+
+static int gather(Tab *t);
+static void properties(Tab *t);
+
+/* Alt+Enter: the selection's properties, without the menu. */
+void ui_ctx_properties(void) {
+    Tab *t = active_tab();
+    if (!t) return;
+    Kind k = C.kind;
+    C.kind = CTX_ITEMS;
+    if (gather(t)) properties(t);
+    C.kind = k;
+}
+
+static void close_menu(void) {
+    if (C.kind) C.closed_at = bare_time();
+    C.kind = CTX_NONE;
+}
+
+/* ---- what the items are ------------------------------------------------------------------------------------ */
+
+#define MAX_PATHS 512
+static wchar_t *paths[MAX_PATHS];
+static int path_count;
+static bool any_dir, any_file;
+
+static void free_paths(void) {
+    for (int i = 0; i < path_count; i++) free(paths[i]);
+    path_count = 0;
+    any_dir = any_file = false;
+}
+
+/* The selection's full paths (or the one place). */
+static int gather(Tab *t) {
+    free_paths();
+    if (C.kind == CTX_PATH) {
+        paths[0] = _wcsdup(C.path);
+        if (!paths[0]) return 0;
+        path_count = 1;
+        any_dir = C.path_dir;
+        any_file = !C.path_dir;
+        return 1;
+    }
+    if (!t) return 0;
+    for (int i = 0; i < tab_count(t) && path_count < MAX_PATHS; i++) {
+        const FsEntry *e = tab_at(t, i);
+        if (!tab_selected(t, e->id)) continue;
+        wchar_t *p = malloc(sizeof(wchar_t) * ADDR_MAX);
+        if (!p) break;
+        tab_entry_path(t, e, p, ADDR_MAX);
+        paths[path_count++] = p;
+        if (fs_is_dir(e)) any_dir = true;
+        else any_file = true;
+    }
+    return path_count;
+}
+
+static const FsEntry *first_selected(Tab *t) {
+    for (int i = 0; t && i < tab_count(t); i++) {
+        const FsEntry *e = tab_at(t, i);
+        if (tab_selected(t, e->id)) return e;
+    }
+    return NULL;
+}
+
+/* Paths from one folder only: the shell's menu wants items that share a parent. */
+static int same_folder(void) {
+    if (path_count < 2) return path_count;
+    wchar_t a[ADDR_MAX], b[ADDR_MAX];
+    if (!path_parent(paths[0], a, ADDR_MAX)) return 1;
+    int n = 1;
+    for (int i = 1; i < path_count; i++) {
+        if (!path_parent(paths[i], b, ADDR_MAX) || _wcsicmp(a, b) != 0) continue;
+        if (n != i) { wchar_t *x = paths[n]; paths[n] = paths[i]; paths[i] = x; }
+        n++;
+    }
+    return n;
+}
+
+static void copy_as_path(void) {
+    if (!path_count) return;
+    shell_copy_paths((const wchar_t *const *)paths, path_count);
+    app_toast(path_count == 1 ? "Copied the path" : "Copied %d paths", path_count);
+}
+
+static void properties(Tab *t) {
+    if (C.kind == CTX_SPACE) {
+        if (t && t->path && !shell_properties(t->path)) app_toast("Couldn't show the properties");
+        return;
+    }
+    int n = same_folder();
+    bool ok = n == 1 ? shell_properties(paths[0]) : shell_verb("properties", NULL, (const wchar_t *const *)paths, n);
+    if (!ok) app_toast("Couldn't show the properties");
+}
+
+void ui_open_terminal(const wchar_t *dir) {
+    /* Windows Terminal when it's there, else Command Prompt; both start in the folder */
+    wchar_t args[ADDR_MAX + 16];
+    _snwprintf(args, ADDR_MAX + 16, L"-d \"%ls\"", dir);
+    args[ADDR_MAX + 15] = 0;
+    if ((intptr_t)ShellExecuteW(GetActiveWindow(), NULL, L"wt.exe", args, dir, SW_SHOWNORMAL) > 32) return;
+    if ((intptr_t)ShellExecuteW(GetActiveWindow(), NULL, L"cmd.exe", NULL, dir, SW_SHOWNORMAL) <= 32)
+        app_toast("Couldn't open a terminal here");
+}
+
+/* The shell's own menu, a frame after ours has gone. */
+static void run_native(void) {
+    Kind k = C.native;
+    C.native = CTX_NONE;
+    Tab *t = active_tab();
+    if (!t) return;
+    ShellMenuResult r;
+    if (k == CTX_SPACE) {
+        if (t->kind != LOC_DIR || !t->path) return;
+        r = shell_menu_show(t->path, NULL, 0);
+    } else {
+        if (!path_count) return;
+        r = shell_menu_show(NULL, (const wchar_t *const *)paths, same_folder());
+    }
+    if (r == SHELL_MENU_RENAME && k == CTX_ITEMS) ui_ops_rename(t);
+    else if (r == SHELL_MENU_FAILED) app_toast("The Windows menu isn't available for this item");
+}
+
+/* ---- drawing ----------------------------------------------------------------------------------------------- */
+
+static int row_index;
+static bool mouse_moved;            /* this frame: hovering takes the highlight back from the keyboard */
+
+/* One row: an icon, the label, its shortcut. Returns true when chosen (click, or Enter on it). */
+static bool row(const char *id, uint32_t icon, const char *label, const char *keys, bool enabled) {
+    int me = row_index++;
+    bool hot = C.keyed && C.hot == me;
+    bool chosen = false;
+    bare_row(.id = BARE_IDI(id, C.seq), .width = BARE_GROW, .height = 32, .pad = { 0, 12, 0, 10 }, .gap = 12,
+             .align = BARE_CENTER, .radius = 8, .color = hot && enabled ? L.hover : BARE_CLEAR,
+             .hover = { .color = enabled ? L.hover : BARE_CLEAR }, .press = { .scale = enabled ? 0.98f : 0 },
+             .cursor = enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .animate = L.fast) {
+        BareState s = bare_this();
+        if (s.hovered && mouse_moved) { C.hot = me; C.keyed = false; }
+        chosen = enabled && (s.clicked || (hot && bare_key_pressed(BARE_KEY_ENTER)));
+        bare_stack(.width = 16, .align = BARE_CENTER) {
+            if (icon) ui_icon(icon, 14, enabled ? L.muted : L.faint);
+        }
+        bare_text(label, .font = app.font, .size = 13, .color = enabled ? L.text : L.faint, .nowrap = true,
+                  .shadow = L.text_shadow);
+        bare_box(.width = BARE_GROW);
+        if (keys && keys[0])
+            bare_text(keys, .font = app.display, .size = 11, .color = L.faint, .nowrap = true, .letter_spacing = 0.4f,
+                      .shadow = L.text_shadow);
+    }
+    return chosen;
+}
+
+static void sep(void) {
+    bare_row(.width = BARE_GROW, .pad = { 4, 8, 4, 8 }) {
+        bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
+    }
+}
+
+/* A row of choices (View, Sort): the current one carries the accent. Returns the index clicked, or -1. */
+static int chips(const char *id, const char *label, const char *const *names, int n, int current) {
+    int hit = -1;
+    bare_row(.width = BARE_GROW, .pad = { 4, 8, 4, 12 }, .gap = 4, .align = BARE_CENTER) {
+        bare_text(label, .font = app.display, .size = 10.5f, .color = L.faint, .nowrap = true,
+                  .transform = BARE_UPPERCASE, .letter_spacing = 1.4f, .shadow = L.text_shadow);
+        bare_box(.width = BARE_GROW);
+        for (int i = 0; i < n; i++) {
+            bool on = i == current;
+            bare_stack(.id = BARE_IDI(id, C.seq * 16u + (uint32_t)i), .height = 26, .pad = { 0, 9, 0, 9 },
+                       .align = BARE_CENTER, .radius = L.r_chip, .color = on ? L.accent_soft : BARE_CLEAR,
+                       .border = 1, .border_color = on ? alpha(L.accent, 120) : L.hairline,
+                       .hover = { .color = on ? L.accent_soft : L.hover }, .press = { .scale = 0.95f },
+                       .animate = L.fast) {
+                if (bare_this().clicked) hit = i;
+                bare_text(names[i], .font = app.font, .size = 12, .color = on ? L.text : L.muted, .nowrap = true,
+                          .weight = on ? BARE_SEMIBOLD : BARE_REGULAR, .shadow = L.text_shadow);
+            }
+        }
+    }
+    return hit;
+}
+
+static void items_menu(Tab *t) {
+    int n = path_count;
+    const FsEntry *e = first_selected(t);
+    bool dir_view = t && t->kind == LOC_DIR;
+    bool one_dir = C.kind == CTX_PATH ? (C.path_dir) : (n == 1 && any_dir);
+    bool one_file = n == 1 && any_file;
+    if (row("cx_open", IC_OPEN, n > 1 ? "Open all" : "Open", "Enter", n > 0)) {
+        close_menu();
+        if (C.kind == CTX_PATH) {
+            if (C.path_dir) { if (t) tab_go(t, LOC_DIR, C.path, NULL); }
+            else if ((intptr_t)ShellExecuteW(GetActiveWindow(), NULL, C.path, NULL, NULL, SW_SHOWNORMAL) <= 32)
+                app_toast("Couldn't open it");
+        } else if (t) {
+            tab_open_selection(t);
+        }
+        return;
+    }
+    if (one_dir && row("cx_tab", IC_ADD, "Open in new tab", "", true)) {
+        close_menu();
+        app_new_tab(LOC_DIR, paths[0], false);
+        app_toast("Opened in a new tab");
+        return;
+    }
+    if (C.kind == CTX_ITEMS && t && n == 1 && tab_searching(t) && e &&
+        row("cx_loc", IC_FOLDER, "Open file location", "Ctrl+Enter", true)) {
+        close_menu();
+        tab_reveal(t, e);
+        return;
+    }
+    if (C.kind == CTX_PATH && !C.path_dir && row("cx_loc2", IC_FOLDER, "Open file location", "", true)) {
+        close_menu();
+        wchar_t parent[ADDR_MAX];
+        if (t && path_parent(C.path, parent, ADDR_MAX)) {
+            const wchar_t *base = wcsrchr(C.path, L'\\');
+            char name[NAME_MAX_U8];
+            u8_from_w(name, sizeof name, base ? base + 1 : C.path, -1);
+            tab_go(t, LOC_DIR, parent, name);
+        }
+        return;
+    }
+    if (one_file && row("cx_with", IC_OPEN, "Open with\xE2\x80\xA6", "", true)) {
+        close_menu();
+        if (!shell_verb("openas", NULL, (const wchar_t *const *)paths, 1)) app_toast("Couldn't show the list of apps");
+        return;
+    }
+    if (C.kind == CTX_ITEMS && dir_view) {
+        sep();
+        bool can_copy = ui_xfer_can_copy(t);
+        if (row("cx_cut", IC_CUT, "Cut", "Ctrl+X", can_copy)) { close_menu(); ui_xfer_copy(t, true); return; }
+        if (row("cx_copy", IC_COPY, "Copy", "Ctrl+C", can_copy)) { close_menu(); ui_xfer_copy(t, false); return; }
+        if (row("cx_ren", IC_RENAME, "Rename", "F2", ui_ops_can_rename(t))) { close_menu(); ui_ops_rename(t); return; }
+        if (row("cx_del", IC_DELETE, "Delete", "Del", ui_ops_can_delete(t))) { close_menu(); ui_ops_delete(t, false); return; }
+    }
+    sep();
+    if (row("cx_path", IC_LINK, n > 1 ? "Copy as paths" : "Copy as path", C.kind == CTX_ITEMS ? "Ctrl+Shift+C" : "", n > 0)) {
+        close_menu();
+        copy_as_path();
+        return;
+    }
+    if (one_dir && row("cx_term", IC_CMD, "Open in Terminal", "", true)) { close_menu(); ui_open_terminal(paths[0]); return; }
+    if (row("cx_prop", IC_INFO, "Properties", C.kind == CTX_ITEMS ? "Alt+Enter" : "", n > 0)) {
+        close_menu();
+        properties(t);
+        return;
+    }
+    sep();
+    if (row("cx_more", IC_MORE, "Show more options", C.kind == CTX_ITEMS ? "Shift+F10" : "", n > 0)) {
+        C.native = C.kind;
+        close_menu();
+    }
+}
+
+static void space_menu(Tab *t) {
+    static const char *views[2] = { "Details", "Thumbnails" };
+    static const char *sorts[4] = { "Name", "Date", "Type", "Size" };
+    int v = chips("cx_view", "View", views, 2, t->mode == VIEW_TILES ? 1 : 0);
+    if (v >= 0) { t->mode = v ? VIEW_TILES : VIEW_DETAILS; t->reveal = true; }
+    int cur = t->sort <= FS_SORT_SIZE ? (int)t->sort : -1;
+    int s = chips("cx_sort", "Sort", sorts, 4, cur);
+    if (s >= 0) tab_set_sort(t, (FsSort)s, s == cur ? !t->desc : (s == FS_SORT_DATE || s == FS_SORT_SIZE));
+    sep();
+    if (row("cx_new", IC_ADD, "New folder", "Ctrl+Shift+N", ui_ops_can_new(t))) { close_menu(); ui_ops_new_folder(t); return; }
+    if (row("cx_paste", IC_PASTE, "Paste", "Ctrl+V", ui_xfer_can_paste(t))) { close_menu(); ui_xfer_paste(t); return; }
+    if (row("cx_undo", IC_BACK, "Undo", "Ctrl+Z", ui_undo_available())) { close_menu(); ui_undo(); return; }
+    if (row("cx_all", IC_CHECK, "Select all", "Ctrl+A", tab_count(t) > 0)) { close_menu(); tab_select_all(t); return; }
+    sep();
+    if (row("cx_term", IC_CMD, "Open in Terminal", "", t->path != NULL)) { close_menu(); ui_open_terminal(t->path); return; }
+    if (row("cx_cpath", IC_LINK, "Copy folder path", "", t->path != NULL)) {
+        close_menu();
+        const wchar_t *one[1] = { t->path };
+        shell_copy_paths(one, 1);
+        app_toast("Copied the path");
+        return;
+    }
+    if (row("cx_prop", IC_INFO, "Properties", "", t->path != NULL)) { close_menu(); properties(t); return; }
+    sep();
+    if (row("cx_more", IC_MORE, "Show more options", "", t->path != NULL)) {
+        C.native = CTX_SPACE;
+        close_menu();
+    }
+}
+
+void ui_ctx_overlay(void) {
+    C.frame++;
+    static BareVec2 last;
+    BareVec2 m = bare_mouse();
+    mouse_moved = m.x != last.x || m.y != last.y;
+    last = m;
+    if (C.native) { run_native(); return; }
+    if (!C.kind) return;
+    Tab *t = tab_now();
+    if (!t) { close_menu(); return; }
+    if (C.kind == CTX_SPACE && t->kind != LOC_DIR) { close_menu(); return; }
+    if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_menu(); return; }
+    if (C.kind != CTX_SPACE) gather(t);
+    if (C.kind == CTX_ITEMS && path_count == 0) { close_menu(); return; }
+
+    /* keyboard: Up and Down move the highlight */
+    if (C.rows > 0) {
+        if (bare_key_pressed(BARE_KEY_DOWN)) { C.hot = C.hot < 0 ? 0 : (C.hot + 1) % C.rows; C.keyed = true; }
+        if (bare_key_pressed(BARE_KEY_UP)) { C.hot = C.hot <= 0 ? C.rows - 1 : C.hot - 1; C.keyed = true; }
+    }
+
+    /* a click anywhere else only closes it, as the system's menus do */
+    if (C.frame != C.opened_frame + 1) {
+        BareState catcher = bare_box(.id = BARE_ID("ctx_catcher"), .position = BARE_ABSOLUTE, .width = BARE_GROW,
+                                     .height = BARE_GROW);
+        if (catcher.clicked || catcher.right_clicked) { close_menu(); return; }
+    }
+
+    float w = C.kind == CTX_SPACE ? 300.0f : 272.0f;
+    float x = C.at.x + 2, y = C.at.y + 2;
+    if (C.box.h > 0 && y + C.box.h > app.win.y - 8) y = C.at.y - C.box.h - 2;
+    if (y < 8) y = 8;
+    if (x + w > app.win.x - 8) x = C.at.x - w - 2;
+    if (x < 8) x = 8;
+    bool shown = C.frame != C.opened_frame;
+    row_index = 0;
+    bare_column(.id = BARE_IDI("ctx_menu", C.seq), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = w, .padding = 6,
+                .gap = 1, .radius = 14, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
+                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO, .scale = shown ? 1.0f : 0.94f,
+                .offset = { 0, shown ? 0.0f : -6.0f }, .animate = L.ui) {
+        C.box = bare_this().rect;
+        if (C.kind == CTX_SPACE) space_menu(t);
+        else items_menu(t);
+    }
+    C.rows = row_index;
+}

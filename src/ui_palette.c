@@ -1,0 +1,353 @@
+/* ui_palette.c: the command palette (Ctrl+K).
+ *
+ * One field for everything you'd otherwise hunt for: commands (with their shortcuts, so the palette also
+ * teaches them), your places and drives, the open tabs, a path typed in full, and as the last resort a
+ * search of every folder and drive for the text. Matching ranks a name that starts with what you typed
+ * above one where it starts a word, above one that merely contains it, above the letters in order.
+ *
+ * Keys: Up/Down, Enter, Esc. A click outside closes it. */
+#include "app.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef enum Group { G_GO = 0, G_PLACE, G_DRIVE, G_TAB, G_CMD, G_SEARCH } Group;
+static const char *group_names[] = { "Go to", "Place", "Drive", "Tab", "Command", "Search" };
+
+typedef struct Cand {
+    Group group;
+    uint32_t icon;
+    char label[300];
+    const char *keys;
+    int action;                     /* commands: what to do; places, drives, tabs: an index */
+    int score;
+    BareImage image;
+} Cand;
+
+enum {
+    A_NEW_TAB = 1, A_CLOSE_TAB, A_REOPEN, A_NEW_FOLDER, A_PASTE, A_UNDO, A_SELECT_ALL, A_PREVIEW, A_SIDEBAR,
+    A_HIDDEN, A_DETAILS, A_TILES, A_SORT_NAME, A_SORT_DATE, A_SORT_TYPE, A_SORT_SIZE, A_LIQUID, A_NORMAL,
+    A_DARK, A_LIGHT, A_FOLLOW, A_CLEAR, A_FROST, A_TERMINAL, A_COPY_PATH, A_PROPS, A_HOME, A_THISPC, A_UP,
+    A_BACK, A_FORWARD, A_REFRESH, A_ADDRESS, A_FIND, A_EVERYWHERE, A_CONTENTS
+};
+
+static const struct { int action; uint32_t icon; const char *label; const char *keys; } commands[] = {
+    { A_NEW_TAB, IC_ADD, "New tab", "Ctrl+T" },
+    { A_CLOSE_TAB, IC_CLOSE, "Close tab", "Ctrl+W" },
+    { A_REOPEN, IC_BACK, "Reopen closed tab", "Ctrl+Shift+T" },
+    { A_NEW_FOLDER, IC_FOLDER, "New folder", "Ctrl+Shift+N" },
+    { A_PASTE, IC_PASTE, "Paste", "Ctrl+V" },
+    { A_UNDO, IC_BACK, "Undo", "Ctrl+Z" },
+    { A_SELECT_ALL, IC_CHECK, "Select all", "Ctrl+A" },
+    { A_FIND, IC_SEARCH, "Search this folder", "Ctrl+F" },
+    { A_EVERYWHERE, IC_SEARCH, "Search every folder and drive", "Ctrl+Shift+F" },
+    { A_CONTENTS, IC_DOC, "Search inside files", "" },
+    { A_ADDRESS, IC_RENAME, "Edit the address", "Ctrl+L" },
+    { A_PREVIEW, IC_PREVIEW, "Show or hide the preview pane", "Alt+P" },
+    { A_SIDEBAR, IC_SIDEBAR, "Show or hide the navigation pane", "" },
+    { A_HIDDEN, IC_EYE, "Show or hide hidden items", "" },
+    { A_DETAILS, IC_LIST, "View as details", "" },
+    { A_TILES, IC_TILES, "View as thumbnails", "" },
+    { A_SORT_NAME, IC_SORT, "Sort by name", "" },
+    { A_SORT_DATE, IC_SORT, "Sort by date modified", "" },
+    { A_SORT_TYPE, IC_SORT, "Sort by type", "" },
+    { A_SORT_SIZE, IC_SORT, "Sort by size", "" },
+    { A_LIQUID, IC_COLOR, "Appearance: Liquid", "" },
+    { A_NORMAL, IC_COLOR, "Appearance: Normal (Explorer)", "" },
+    { A_DARK, IC_COLOR, "Theme: dark", "" },
+    { A_LIGHT, IC_COLOR, "Theme: light", "" },
+    { A_FOLLOW, IC_COLOR, "Theme: follow Windows", "" },
+    { A_CLEAR, IC_COLOR, "Glass: clear", "" },
+    { A_FROST, IC_COLOR, "Glass: frosted", "" },
+    { A_TERMINAL, IC_CMD, "Open in Terminal", "" },
+    { A_COPY_PATH, IC_LINK, "Copy folder path", "" },
+    { A_PROPS, IC_INFO, "Folder properties", "" },
+    { A_HOME, IC_HOME, "Go Home", "" },
+    { A_THISPC, IC_PC, "Go to This PC", "" },
+    { A_UP, IC_UP, "Go up", "Alt+Up" },
+    { A_BACK, IC_BACK, "Go back", "Alt+Left" },
+    { A_FORWARD, IC_FORWARD, "Go forward", "Alt+Right" },
+    { A_REFRESH, IC_REFRESH, "Refresh", "F5" },
+};
+
+#define MAX_CANDS 96
+static struct {
+    bool open;
+    char text[256], seen[256];
+    int hot;
+    uint32_t seq;
+    uint64_t frame, opened_frame;
+    Cand cands[MAX_CANDS];
+    int count;
+    Drive drives[26];
+    int drive_count;
+    wchar_t go[ADDR_MAX];           /* the text, as a folder that exists */
+} P;
+
+static BareColor alpha(BareColor c, int a) { c.a = (uint8_t)a; return c; }
+
+bool ui_palette_open(void) { return P.open; }
+
+void ui_palette_toggle(void) {
+    if (P.open) { P.open = false; return; }
+    app.menu = MENU_NONE;
+    app_end_edit();
+    P.open = true;
+    P.text[0] = 0;
+    P.seen[0] = 1;   /* differs from any text: rank on the first frame */
+    P.hot = 0;
+    P.seq++;
+    P.opened_frame = P.frame;
+}
+
+/* ---- matching ---------------------------------------------------------------------------------------------- */
+
+static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c; }
+
+/* Higher is better; 0: no match. */
+static int score(const char *label, const char *q) {
+    if (!q[0]) return 1;
+    size_t n = strlen(q), m = strlen(label);
+    for (size_t i = 0; i + n <= m; i++) {
+        size_t k = 0;
+        while (k < n && lower(label[i + k]) == lower(q[k])) k++;
+        if (k < n) continue;
+        if (i == 0) return 1000 - (int)m;
+        char before = label[i - 1];
+        if (before == ' ' || before == ':' || before == '(' || before == '\\') return 700 - (int)m;
+        return 500 - (int)m;
+    }
+    /* the letters in order */
+    size_t k = 0;
+    for (size_t i = 0; i < m && k < n; i++)
+        if (lower(label[i]) == lower(q[k])) k++;
+    return k == n ? 100 - (int)m / 4 : 0;
+}
+
+static void add(Group g, uint32_t icon, const char *label, const char *keys, int action, BareImage image) {
+    if (P.count >= MAX_CANDS) return;
+    int s = score(label, P.text);
+    if (!s) return;
+    Cand *c = &P.cands[P.count++];
+    c->group = g;
+    c->icon = icon;
+    snprintf(c->label, sizeof c->label, "%s", label);
+    c->keys = keys;
+    c->action = action;
+    c->score = s + (g == G_PLACE ? 40 : g == G_DRIVE ? 30 : g == G_TAB ? 20 : 0);
+    c->image = image;
+}
+
+static int by_score(const void *a, const void *b) {
+    const Cand *x = a, *y = b;
+    if (x->group == G_SEARCH || y->group == G_SEARCH) return (x->group == G_SEARCH) - (y->group == G_SEARCH);
+    if (x->group == G_GO || y->group == G_GO) return (y->group == G_GO) - (x->group == G_GO);
+    return y->score - x->score;
+}
+
+static void rank(void) {
+    P.count = 0;
+    P.go[0] = 0;
+    /* a folder typed in full */
+    if (P.text[0] && (strchr(P.text, '\\') || strchr(P.text, ':'))) {
+        wchar_t w[ADDR_MAX];
+        w_from_u8(w, ADDR_MAX, P.text, -1);
+        DWORD a = GetFileAttributesW(w);
+        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) {
+            wcscpy(P.go, w);
+            Cand *c = &P.cands[P.count++];
+            memset(c, 0, sizeof *c);
+            c->group = G_GO;
+            c->icon = IC_FOLDER;
+            snprintf(c->label, sizeof c->label, "%s", P.text);
+            c->score = 100000;
+        }
+    }
+    for (int i = 0; i < app.place_count; i++)
+        add(G_PLACE, app.places[i].glyph, app.places[i].name, "", i, shell_path_icon(app.places[i].path, false));
+    P.drive_count = shell_drives(P.drives, 26);
+    for (int i = 0; i < P.drive_count; i++)
+        if (P.drives[i].ready) add(G_DRIVE, IC_DRIVE, P.drives[i].label, "", i, shell_drive_icon(P.drives[i].root, false));
+    for (int i = 0; i < app.tab_count; i++)
+        if (i != app.active && app.tabs[i]->title[0]) add(G_TAB, IC_TILES, app.tabs[i]->title, "", i, 0);
+    for (size_t i = 0; i < countof(commands); i++)
+        add(G_CMD, commands[i].icon, commands[i].label, commands[i].keys, commands[i].action, 0);
+    qsort(P.cands, (size_t)P.count, sizeof *P.cands, by_score);
+    if (P.count > 9) P.count = 9;
+    if (P.text[0] && P.count < MAX_CANDS) {   /* always offered last: search everywhere for the text */
+        Cand *c = &P.cands[P.count++];
+        memset(c, 0, sizeof *c);
+        c->group = G_SEARCH;
+        c->icon = IC_SEARCH;
+        snprintf(c->label, sizeof c->label, "Search every folder and drive for \"%s\"", P.text);
+        c->action = A_EVERYWHERE;
+    }
+}
+
+/* ---- doing it ---------------------------------------------------------------------------------------------- */
+
+static void everywhere(Tab *t, const char *text) {
+    if (t->kind != LOC_HOME) tab_go(t, LOC_HOME, NULL, NULL);
+    tab_set_content(t, false);
+    snprintf(t->filter, sizeof t->filter, "%s", text);
+    bare_focus(BARE_ID("search"));
+    bare_edit(BARE_ID("search"), BARE_EDIT_TEXT_END);
+}
+
+static void command(Tab *t, int a) {
+    bool dir = t->kind == LOC_DIR;
+    switch (a) {
+    case A_NEW_TAB: app_new_tab(t->kind, t->path, true); break;
+    case A_CLOSE_TAB: app_close_tab(app.active); break;
+    case A_REOPEN: app_reopen_tab(); break;
+    case A_NEW_FOLDER: if (ui_ops_can_new(t)) ui_ops_new_folder(t); else app_toast("Open a folder first"); break;
+    case A_PASTE: if (ui_xfer_can_paste(t)) ui_xfer_paste(t); else app_toast("Nothing to paste here"); break;
+    case A_UNDO: ui_undo(); break;
+    case A_SELECT_ALL: tab_select_all(t); break;
+    case A_PREVIEW: app.preview = !app.preview; break;
+    case A_SIDEBAR: app.sidebar = !app.sidebar; break;
+    case A_HIDDEN:
+        app.show_hidden = !app.show_hidden;
+        for (int i = 0; i < app.tab_count; i++) tab_reload(app.tabs[i], true);
+        app_toast(app.show_hidden ? "Showing hidden items" : "Hiding hidden items");
+        break;
+    case A_DETAILS: t->mode = VIEW_DETAILS; t->reveal = true; break;
+    case A_TILES: t->mode = VIEW_TILES; t->reveal = true; break;
+    case A_SORT_NAME: tab_set_sort(t, FS_SORT_NAME, false); break;
+    case A_SORT_DATE: tab_set_sort(t, FS_SORT_DATE, true); break;
+    case A_SORT_TYPE: tab_set_sort(t, FS_SORT_TYPE, false); break;
+    case A_SORT_SIZE: tab_set_sort(t, FS_SORT_SIZE, true); break;
+    case A_LIQUID: app.appear = APPEAR_LIQUID; look_update(); break;
+    case A_NORMAL: app.appear = APPEAR_NORMAL; look_update(); break;
+    case A_DARK: app.follow_system_theme = false; app.dark = true; look_update(); break;
+    case A_LIGHT: app.follow_system_theme = false; app.dark = false; look_update(); break;
+    case A_FOLLOW: app.follow_system_theme = true; app.dark = shell_dark_mode(); look_update(); break;
+    case A_CLEAR: app.clear_glass = true; look_update(); break;
+    case A_FROST: app.clear_glass = false; look_update(); break;
+    case A_TERMINAL: if (dir) ui_open_terminal(t->path); else app_toast("Open a folder first"); break;
+    case A_COPY_PATH:
+        if (dir) { const wchar_t *one[1] = { t->path }; shell_copy_paths(one, 1); app_toast("Copied the path"); }
+        else app_toast("Open a folder first");
+        break;
+    case A_PROPS: if (dir) shell_properties(t->path); else app_toast("Open a folder first"); break;
+    case A_HOME: tab_go(t, LOC_HOME, NULL, NULL); break;
+    case A_THISPC: tab_go(t, LOC_THISPC, NULL, NULL); break;
+    case A_UP: tab_up(t); break;
+    case A_BACK: tab_back(t); break;
+    case A_FORWARD: tab_forward(t); break;
+    case A_REFRESH: tab_reload(t, true); break;
+    case A_ADDRESS: app_begin_edit(); break;
+    case A_FIND: bare_focus(BARE_ID("search")); bare_edit(BARE_ID("search"), BARE_EDIT_SELECT_ALL); break;
+    case A_EVERYWHERE: everywhere(t, ""); break;
+    case A_CONTENTS:
+        if (dir) { tab_set_content(t, true); bare_focus(BARE_ID("search")); }
+        else app_toast("Open a folder first");
+        break;
+    default: break;
+    }
+}
+
+static void run(const Cand *c) {
+    Tab *t = active_tab();
+    char text[256];
+    snprintf(text, sizeof text, "%s", P.text);
+    P.open = false;
+    if (!t) return;
+    switch (c->group) {
+    case G_GO: tab_go(t, LOC_DIR, P.go, NULL); break;
+    case G_PLACE: tab_go(t, LOC_DIR, app.places[c->action].path, NULL); break;
+    case G_DRIVE: tab_go(t, LOC_DIR, P.drives[c->action].root, NULL); break;
+    case G_TAB: if (c->action < app.tab_count) app.active = c->action; break;
+    case G_CMD: command(t, c->action); break;
+    case G_SEARCH: everywhere(t, text); break;
+    }
+}
+
+/* ---- drawing ----------------------------------------------------------------------------------------------- */
+
+void ui_palette(void) {
+    P.frame++;
+    if (!P.open) return;
+    static bool esc_was;
+    bool esc = bare_key_down(BARE_KEY_ESCAPE), esc_hit = esc && !esc_was;
+    esc_was = esc;
+    if (esc_hit) { P.open = false; return; }
+    if (strcmp(P.text, P.seen) != 0) {
+        strcpy(P.seen, P.text);
+        rank();
+        P.hot = 0;
+    }
+    if (P.count) {
+        if (bare_key_pressed(BARE_KEY_DOWN)) P.hot = (P.hot + 1) % P.count;
+        if (bare_key_pressed(BARE_KEY_UP)) P.hot = (P.hot + P.count - 1) % P.count;
+    }
+    bool shown = P.frame != P.opened_frame;
+    float w = app.win.x - 80 < 640 ? app.win.x - 80 : 640;
+    const Cand *chosen = NULL;
+    bare_stack(.id = BARE_ID("pal_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .align = BARE_START, .justify = BARE_CENTER,
+               .color = BARE_RGBA(0, 0, 0, L.dark ? 70 : 40), .animate = L.ui) {
+        if (bare_this().clicked && P.frame > P.opened_frame + 1) { P.open = false; }
+        bare_column(.width = BARE_GROW, .align = BARE_CENTER, .pad = { app.win.y * 0.14f, 0, 0, 0 }, .passthrough = true) {
+            bare_column(.id = BARE_IDI("palette", P.seq), .width = w, .padding = 8, .gap = 2, .radius = 18,
+                        .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
+                        .border = 1, .border_color = L.hairline, .shadow = L.float_shadow,
+                        .opacity = shown ? 1.0f : BARE_ZERO, .scale = shown ? 1.0f : 0.96f,
+                        .offset = { 0, shown ? 0.0f : -10.0f }, .animate = L.ui) {
+                /* the field */
+                bare_row(.width = BARE_GROW, .height = 50, .pad = { 0, 12, 0, 14 }, .gap = 12, .align = BARE_CENTER) {
+                    ui_icon(IC_SEARCH, 16, L.accent);
+                    BareBox plain = { .color = { 0, 0, 0, 0 }, .border = 0 };
+                    BareTextStyle ts = { .font = app.font, .size = 17, .color = L.text };
+                    if (P.frame <= P.opened_frame + 1) bare_focus(BARE_ID("pal_field"));
+                    BareState f = bare_input(P.text, sizeof P.text, .id = BARE_ID("pal_field"), .style = &plain,
+                                             .text_style = &ts, .width = BARE_GROW, .caret = L.accent,
+                                             .placeholder = "Type a command, a place, a drive or a path");
+                    if (f.submitted && P.count) chosen = &P.cands[P.hot < P.count ? P.hot : 0];
+                    bare_stack(.height = 22, .pad = { 0, 7, 0, 7 }, .radius = L.r_chip, .align = BARE_CENTER,
+                               .border = 1, .border_color = L.hairline) {
+                        bare_text("Esc", .font = app.display, .size = 11, .color = L.faint, .nowrap = true);
+                    }
+                }
+                bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
+                bare_box(.height = 4);
+                for (int i = 0; i < P.count; i++) {
+                    const Cand *c = &P.cands[i];
+                    bool hot = i == P.hot;
+                    bare_row(.id = BARE_IDI("pal_row", P.seq * 64u + (uint32_t)i), .width = BARE_GROW, .height = 40,
+                             .pad = { 0, 12, 0, 12 }, .gap = 12, .align = BARE_CENTER, .radius = L.r_control,
+                             .color = hot ? L.accent_soft : BARE_CLEAR, .hover = { .color = hot ? L.accent_soft : L.hover },
+                             .animate = L.fast) {
+                        BareState s = bare_this();
+                        if (s.clicked) chosen = c;
+                        if (hot)
+                            bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = 12, .width = 3, .height = 16, .radius = 1.5f,
+                                     .color = L.rail, .passthrough = true);
+                        bare_stack(.width = 20, .align = BARE_CENTER) {
+                            if (c->image) bare_box(.width = 18, .height = 18, .image = c->image);
+                            else ui_icon(c->icon, 14, hot ? L.text : L.muted);
+                        }
+                        bare_text(c->label, .font = app.font, .size = 13.5f, .color = L.text, .nowrap = true,
+                                  .ellipsis = true, .weight = hot ? BARE_SEMIBOLD : BARE_REGULAR, .shadow = L.text_shadow);
+                        bare_box(.width = BARE_GROW);
+                        if (c->keys && c->keys[0])
+                            bare_text(c->keys, .font = app.display, .size = 11, .color = L.faint, .nowrap = true,
+                                      .letter_spacing = 0.4f, .shadow = L.text_shadow);
+                        bare_text(group_names[c->group], .font = app.display, .size = 10, .nowrap = true,
+                                  .color = hot ? alpha(L.accent, 255) : L.faint, .transform = BARE_UPPERCASE,
+                                  .letter_spacing = 1.4f, .shadow = L.text_shadow);
+                    }
+                }
+                if (!P.count)
+                    bare_row(.width = BARE_GROW, .height = 40, .pad = { 0, 14, 0, 14 }, .align = BARE_CENTER) {
+                        bare_text("Nothing matches", .font = app.font, .size = 13, .color = L.faint);
+                    }
+            }
+        }
+    }
+    if (chosen) {
+        Cand c = *chosen;
+        run(&c);
+    }
+}

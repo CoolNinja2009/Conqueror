@@ -42,6 +42,8 @@ add_executable(BareSplorer WIN32
     src/main.c
     src/look.c
     src/shell.c
+    src/shell_menu.c
+    src/shell_recent.c
     src/tabs.c
     src/ui_chrome.c
     src/ui_side.c
@@ -49,6 +51,9 @@ add_executable(BareSplorer WIN32
     src/ui_panels.c
     src/ui_ops.c
     src/ui_transfer.c
+    src/ui_home.c
+    src/ui_context.c
+    src/ui_palette.c
     src/app.rc
 )
 target_compile_options(BareSplorer PRIVATE ${SPLORER_WARNINGS})

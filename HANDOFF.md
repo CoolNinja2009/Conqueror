@@ -11,6 +11,36 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-04, claude, Sidebar fix, drive search, right-click menus, palette, Liquid redesign
+- Fixed: the sidebar's pinned folders often ignored clicks. Closed menus stayed in the layout, invisible, at the
+  top left, and their rows caught the clicks. Closed menus and the toast now leave once faded (`ui_panels.c`).
+- Search: Home's search (Ctrl+Shift+F) walks the known folders and then every ready local, removable and cloud
+  drive. The roots take turns, 64 folders each. A root inside another root is walked once, and the Windows
+  folder is skipped unless hidden items are on (`fs_search_roots_except`, `fs.c`; test in `test_roots.c`).
+- Added: right-click menus (`ui_context.c`) and the shell's own menu with Properties and Open with
+  (`shell_menu.c`), the Ctrl+K palette (`ui_palette.c`), the Home dashboard (`ui_home.c`), and recent files
+  (`shell_recent.c`).
+- Design: Bahnschrift display face, flat content cards, the accent rail for "here" and the selection,
+  radii by role, colour tokens (`warn`, `hue[]`) in `look.c`. Window buttons are amber, green and red.
+- Bare: added `rdown`/`rup` (right button) to `BARE_EVENTS` in `../Bare/src/bare.c`, not committed there.
+- Checked: build and ctest 6/6. Recordings in a `%TEMP%` fixture: sidebar clicks, the item and empty-space
+  menus, the palette, Home in dark and light, and Normal.
+- Not checked: the shell's own menu ("Show more options") and Properties windows, because the recordings
+  can't drive a modal Windows menu. Needs a manual try.
+- Open: pin and unpin, and saving settings (accent choice, a customisable Home), wait for persistence.
+  Drag and drop is not built yet.
+
+## 2026-12-04, freebuff, Query edge-case tests
+- Changed: `tests/test_search.c` only. Added `query_edge_cases` (run after `words_phrases_and_exclusions`)
+  covering Cyrillic case folding and CJK order, a 255-character name with text and wildcard queries, empty
+  quotes `""` (parses as an empty query), a lone `-` as plain text, `ext:` with spaces (`ext: jpg` is a
+  syntax error; spaces inside the quoted value are dropped), and `size:` decimals (`1.5mb`, `>1.5mb`,
+  `1.25kb`). Marked the task `[x]` in `TASKS.md`.
+- Checked: `cmake --build build-msvc --config Release` passed. `test_search.exe` reports 109 checks, 0 failed
+  (content checks skipped without rg). ctest passes 6/6. No `// FAILS:` entries were needed; `src/query.c`
+  was not changed.
+- Open: nothing for this task. Without `BARESPLORER_RG` the ripgrep checks still skip.
+
 ## 2026-12-04, chatgpt, Manual test script for the first file operations
 - Changed: added `docs/notes/file-ops-manual-test.md` with numbered expected results for New folder, Rename, Recycle Bin and permanent Delete in fresh fixtures for Normal and Liquid; marked the task `[x]` in `TASKS.md`.
 - Checked: compared the script with README's File operations section and `tools/make_fixture.ps1`. Documentation only; no app, build or tests run.

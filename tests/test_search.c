@@ -52,6 +52,46 @@ TEST(words_phrases_and_exclusions) {
     query_free(q);
 }
 
+TEST(query_edge_cases) {
+    /* Non-Latin names: Cyrillic folds case, CJK matches exactly. */
+    CHECK(mf("\xD1\x84\xD0\xB0\xD0\xB9\xD0\xBB", L"\x0444\x0430\x0439\x043B.txt"));   /* файл */
+    CHECK(mf("\xD1\x84\xD0\xB0\xD0\xB9\xD0\xBB", L"\x0424\x0410\x0419\x041B.TXT"));   /* upper case */
+    CHECK(!mf("\xD1\x84\xD0\xB0\xD0\xB9\xD0\xBB", L"\x043E\x0442\x0447\x0451\x0442.txt"));
+    CHECK(mf("\xE6\x9D\xB1\xE4\xBA\xAC", L"\x6771\x4EAC.txt"));                          /* CJK */
+    CHECK(!mf("\xE6\x9D\xB1\xE4\xBA\xAC", L"\x4EAC\x6771.txt"));                         /* order matters */
+
+    /* A name at the longest length Windows allows (255 characters). */
+    static wchar_t longrel[260];
+    for (int i = 0; i < 240; i++) longrel[i] = L'x';
+    wcscpy(longrel + 240, L"needle.txt");
+    CHECK(mf("needle", longrel));
+    CHECK(mf("x*needle.txt", longrel));
+    CHECK(mf("*.txt", longrel));
+
+    /* Empty quotes make no term at all. */
+    char err[200];
+    Query *q = query_parse("\"\"", now_ft(), err, sizeof err);
+    CHECK(q && query_empty(q));
+    query_free(q);
+    CHECK(mf("\"\"", L"anything.txt"));
+    CHECK(mf("report \"\"", L"report.txt"));
+
+    /* A lone '-' is plain text, not an exclusion marker. */
+    CHECK(mf("-", L"my-file.txt"));
+    CHECK(!mf("-", L"mydash.txt"));
+
+    /* ext: with spaces: a space splits the term, and spaces inside quotes are dropped. */
+    CHECK(parse_fails("ext: jpg"));
+    CHECK(m("ext:\"foo bar\"", L"x.foobar", 0, 1, now_ft(), NULL));
+    CHECK(!m("ext:\"foo bar\"", L"x.foo bar", 0, 1, now_ft(), NULL));
+
+    /* size: with decimals. */
+    CHECK(m("size:1.5mb", L"x.bin", 0, 1572864, now_ft(), NULL));
+    CHECK(!m("size:1.5mb", L"x.bin", 0, 1572865, now_ft(), NULL));
+    CHECK(m("size:>1.5mb", L"x.bin", 0, 1572865, now_ft(), NULL));
+    CHECK(m("size:1.25kb", L"x.bin", 0, 1280, now_ft(), NULL));
+}
+
 TEST(wildcards_and_paths) {
     CHECK(mf("*.jpg", L"photos\\IMG_001.JPG"));
     CHECK(!mf("*.jpg", L"photos\\IMG_001.jpg.txt"));
@@ -348,6 +388,7 @@ TEST(content_cancels_promptly) {
 int main(void) {
     SetConsoleOutputCP(CP_UTF8);
     RUN(words_phrases_and_exclusions);
+    RUN(query_edge_cases);
     RUN(wildcards_and_paths);
     RUN(filters);
     RUN(regular_expressions);

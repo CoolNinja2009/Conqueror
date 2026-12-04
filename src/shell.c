@@ -260,7 +260,7 @@ BareImage shell_big_icon(const FsEntry *e) {
 }
 
 typedef struct PathIcon { wchar_t path[MAX_PATH]; BareImage normal, big; } PathIcon;
-static PathIcon path_icons[48];
+static PathIcon path_icons[160];
 static int path_icon_count;
 
 static int path_index(const wchar_t *path) {

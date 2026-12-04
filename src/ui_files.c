@@ -278,7 +278,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
     bool hidden = (e->attrs & (FS_ATTR_HIDDEN | FS_ATTR_SYSTEM)) != 0;
     bool open = false;
     bare_column(.id = row_id("row", e->id), .width = BARE_GROW, .height = rh, .justify = BARE_CENTER,
-                .radius = L.liquid ? 10.0f : 4.0f, .color = sel ? L.sel : BARE_CLEAR, .border = 1,
+                .radius = L.liquid ? L.r_control : 4.0f, .color = sel ? L.sel : BARE_CLEAR, .border = 1,
                 .border_color = sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = ui_xfer_is_cut(t, e) ? 0.45f : hidden ? 0.6f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
@@ -286,8 +286,13 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
         if (s.right_clicked) {
             *row_clicked = true;
             if (!tab_selected(t, e->id)) click_select(t, e, pos);
+            ui_ctx_selection();
         }
         if (s.double_clicked) open = true;
+        /* Liquid: the accent rail marks a selected row, as it marks the current place in the sidebar */
+        if (sel && L.liquid)
+            bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = rh / 2 - 8, .width = 3, .height = 16, .radius = 1.5f,
+                     .color = L.rail, .passthrough = true);
         bare_row(.width = BARE_GROW, .height = rh > L.row_h ? L.row_h - 6 : L.row_h, .align = BARE_CENTER) {
             bare_row(.width = app.col_w[0], .gap = 10, .pad = { 0, 8, 0, 10 }, .align = BARE_CENTER) {
                 float is = L.liquid ? 24.0f : 20.0f;
@@ -343,6 +348,7 @@ static void details(Tab *t) {
             detail_row(t, i, &row_clicked);
         }
         if (s.clicked && !row_clicked) { tab_select_none(t); kb_focus = false; }
+        if (s.right_clicked && !row_clicked && t->kind == LOC_DIR) { tab_select_none(t); ui_ctx_space(); }
     }
     if (t->reveal) {
         int p = tab_find(t, t->focus);
@@ -369,6 +375,11 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                 .opacity = ui_xfer_is_cut(t, e) ? 0.45f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
         if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
+        if (s.right_clicked) {
+            *row_clicked = true;
+            if (!tab_selected(t, e->id)) click_select(t, e, pos);
+            ui_ctx_selection();
+        }
         if (s.double_clicked) open = true;
         BareImage img = 0;
         bool photo = !fs_is_dir(e) && is_picture_ext(e->name + e->ext);
@@ -415,6 +426,7 @@ static void tiles(Tab *t) {
             }
         }
         if (s.clicked && !row_clicked) { tab_select_none(t); kb_focus = false; }
+        if (s.right_clicked && !row_clicked && t->kind == LOC_DIR) { tab_select_none(t); ui_ctx_space(); }
     }
     if (t->reveal) {
         int p = tab_find(t, t->focus);
@@ -440,6 +452,7 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
              .border = 1, .border_color = L.liquid ? L.hairline : BARE_CLEAR,
              .hover = { .color = L.hover, .offset = { 0, L.liquid ? -2.0f : 0 } },
              .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui) {
+        if (bare_this().right_clicked && d->ready) ui_ctx_path(d->root, true);
         if (bare_this().double_clicked || (L.liquid && bare_this().clicked)) {
             if (d->ready) tab_go(t, LOC_DIR, d->root, NULL);
             else app_toast("%s isn't ready", d->label);
@@ -480,6 +493,7 @@ static void place_card(Tab *t, const Place *p, int i, float w) {
              .hover = { .color = L.hover, .offset = { 0, L.liquid ? -2.0f : 0 } },
              .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui) {
         if (bare_this().double_clicked || (L.liquid && bare_this().clicked)) tab_go(t, LOC_DIR, p->path, NULL);
+        if (bare_this().right_clicked) ui_ctx_path(p->path, true);
         BareImage img = shell_path_icon(p->path, true);
         if (img) bare_box(.width = 36, .height = 36, .image = img);
         else ui_icon(p->glyph, 24, L.muted);
@@ -569,9 +583,11 @@ void ui_files_keys(void) {
         return;
     }
     bool ctrl = bare_key_down(BARE_KEY_CTRL), shift = bare_key_down(BARE_KEY_SHIFT), alt = bare_key_down(BARE_KEY_ALT);
+    if (alt && bare_key_pressed(BARE_KEY_ENTER) && t->sel.count) { ui_ctx_properties(); return; }
     if (alt) return;
     if (bare_key_pressed(BARE_KEY_BACKSPACE)) { tab_back(t); return; }
     if (bare_key_pressed(BARE_KEY_F2)) { ui_ops_rename(t); return; }
+    if (shift && bare_key_pressed(BARE_KEY_F10) && t->sel.count) { ui_ctx_selection(); return; }
     if (bare_key_pressed(BARE_KEY_DELETE)) { ui_ops_delete(t, shift); return; }   /* Shift: permanently, after asking */
     if (ctrl && !shift && bare_key_pressed(BARE_KEY_V)) { ui_xfer_paste(t); return; }
     if (ctrl && !shift && bare_key_pressed(BARE_KEY_C)) { ui_xfer_copy(t, false); return; }

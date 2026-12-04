@@ -166,15 +166,18 @@ static void status_line(Tab *t) {
 
 static BareState dock_button(BareId id, uint32_t glyph, bool enabled, bool on) {
     BareState st;
+    /* under the mouse a command shows its colour: Delete red, the rest the accent */
+    BareColor tint = glyph == IC_DELETE ? L.danger : L.accent;
     bare_stack(.id = id, .width = 38, .height = 38, .radius = 19, .align = BARE_CENTER, .focusable = enabled,
                .color = on ? BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, L.dark ? 90 : 70) : BARE_CLEAR,
-               .hover = { .color = enabled ? (on ? BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, 120) : L.hover) : BARE_CLEAR,
+               .hover = { .color = enabled ? (on ? BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, 120)
+                                                 : BARE_RGBA(tint.r, tint.g, tint.b, L.dark ? 34 : 40)) : BARE_CLEAR,
                           .scale = enabled ? 1.08f : 0 },
                .press = { .scale = enabled ? 0.88f : 0 }, .focus = { .border_color = L.accent }, .border = 1,
                .border_color = BARE_CLEAR, .cursor = enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED,
                .animate = L.ui) {
         st = bare_this();
-        ui_icon(glyph, 15, !enabled ? L.faint : on ? L.text : L.text);
+        ui_icon(glyph, 15, !enabled ? L.faint : st.hovered || on ? tint : L.text);
     }
     if (!enabled) st.clicked = false;
     if (enabled && st.focused && bare_key_pressed(BARE_KEY_ENTER)) st.clicked = true;
@@ -195,16 +198,21 @@ static void dock(Tab *t, BareRect panel) {
             /* the selection chip, when there is one */
             bare_row(.id = BARE_ID("dock_sel"), .width = selected ? BARE_FIT : BARE_ZERO, .height = 38, .clip = true,
                      .opacity = selected ? 1.0f : BARE_ZERO, .animate = L.ui, .animate_layout = L.ui) {
-                bare_row(.height = 38, .pad = { 0, 6, 0, 14 }, .gap = 8, .align = BARE_CENTER, .radius = 19,
-                         .color = BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, L.dark ? 150 : 200)) {
+                /* the selection count: the figure in the display face, on the quiet accent tint */
+                bare_row(.height = 38, .pad = { 0, 6, 0, 8 }, .gap = 8, .align = BARE_CENTER, .radius = 19,
+                         .color = L.accent_soft, .border = 1, .border_color = BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, 110)) {
                     char n[32];
-                    snprintf(n, sizeof n, "%d selected", selected);
-                    bare_text(n, .font = app.font, .size = 12.5f, .weight = BARE_SEMIBOLD, .color = L.on_accent,
-                              .nowrap = true);
+                    snprintf(n, sizeof n, "%d", selected);
+                    bare_stack(.height = 24, .pad = { 0, 8, 0, 8 }, .radius = 12, .align = BARE_CENTER, .color = L.rail) {
+                        bare_text(n, .font = app.display, .size = 13, .color = L.dark ? BARE_RGB(10, 12, 18) : BARE_WHITE,
+                                  .nowrap = true);
+                    }
+                    bare_text("selected", .font = app.font, .size = 12.5f, .color = L.text, .nowrap = true,
+                              .shadow = L.text_shadow);
                     bare_stack(.id = BARE_ID("dock_sel_x"), .width = 26, .height = 26, .radius = 13, .align = BARE_CENTER,
-                               .hover = { .color = BARE_RGBA(255, 255, 255, 50) }, .animate = L.fast) {
+                               .hover = { .color = L.hover }, .animate = L.fast) {
                         if (bare_this().clicked) tab_select_none(t);
-                        ui_icon(IC_CLOSE, 9, L.on_accent);
+                        ui_icon(IC_CLOSE, 9, L.muted);
                     }
                 }
                 bare_box(.width = 6);
@@ -254,6 +262,7 @@ void ui_main(void) {
         BareRect panel = bare_this().rect;
         ui_header();
         if (tab_lists(t)) ui_folder(t);
+        else if (t->kind == LOC_HOME) ui_home(t);
         else ui_places(t);
         dock(t, panel);
     }
@@ -617,5 +626,7 @@ void ui_overlays(void) {
     review_sheet();
     ui_ops_sheet();
     ui_xfer_overlay();
+    ui_ctx_overlay();
+    ui_palette();
     toast();
 }

@@ -5,11 +5,15 @@ A Windows 11 file manager written in C11 on the [Bare](../Bare) UI framework. Se
 
 It has two appearances, switched from the dock's More menu:
 
-- **Liquid** (the default) is its own design. The window is a sheet of glass over the live desktop. The
-  navigation pane runs its full height, under a wordmark. The open folder is named in large type at the
-  top of its panel, with the trail of folders above it and the counts beside them. Commands float in a
-  glass dock at the panel's foot. Menus spring out of the button that opened them. Glass can be Frosted
-  or Clear.
+- **Liquid** (the default) is its own design. Glass is kept for what floats or navigates: the window sheet,
+  the navigation pane, the command dock, menus and the command palette. Content sits on flat tinted surfaces
+  with a hairline. Headings, section labels and figures are set in Bahnschrift, and body text and file names
+  in Segoe UI. One mark means "here" everywhere: a slim accent rail, which slides between places in the
+  navigation pane and marks selected rows. Colour is used with meaning: the accent, amber for a drive past
+  85%, red past 90%, a colour per known folder, and the window buttons' amber, green and red.
+- **Home** (Liquid) is a dashboard: the date and greeting with what needs attention (a drive running out of
+  room), one storage meter for the whole PC split into each drive's share, the known folders as a strip of
+  tiles, the drives as meters that grow in, and the files you opened lately (from Windows's Recent list).
 - **Normal** reproduces Windows 11 Explorer's layout, as the spec asks.
 
 Both follow the Windows light/dark theme, accent colour, reduced motion and high contrast settings, or
@@ -120,6 +124,20 @@ Not yet built: the goz index (`docs/notes/goz.md` has its protocol) and a way to
   drops items that are gone.
 
 Not yet built: Undo, Cut/Copy/Paste and drag and drop (the transfer engine), Share, and bulk rename.
+
+## Menus and the command palette
+
+- **Right-click** an item, a selection, a folder's empty space, a Home tile, a drive or a sidebar place. You get:
+  - **Items:** Open, Open in new tab, Open file location (search results and recent files), Open with,
+    Cut, Copy, Rename, Delete, Copy as path, Open in Terminal, Properties.
+  - **Empty space:** View and Sort as chips, New folder, Paste, Undo, Select all, Open in Terminal, Copy
+    folder path, Properties.
+  - **Every menu** ends with **Show more options**, the Windows shell's own menu with everything extensions add
+    (Send to, Share, 7-Zip and so on).
+  - **Keys:** Up/Down/Enter/Esc work in the menu. Shift+F10 opens it for the selection, and Alt+Enter shows
+    Properties.
+- **Ctrl+K** opens the command palette. It finds commands (with their shortcuts), places, drives and open
+  tabs. A typed path opens directly, and the last row searches every folder and drive for the text.
 
 ## Build
 

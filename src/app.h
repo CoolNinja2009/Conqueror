@@ -47,6 +47,16 @@ typedef struct Look {
     float row_h, side_row_h;
     float font, caption, title;       /* text sizes */
     BareAnim fast, ui, panel_anim, slide;
+    /* the visual system (Liquid): glass is kept for navigation, the dock, menus and the window; content
+     * surfaces are flat tints with a hairline, and the accent rail marks where you are and what's selected */
+    BareColor card, card_hover, card_border;   /* flat content surfaces (Home cards, widgets) */
+    BareColor accent_soft;          /* the accent as a quiet tint (selection fill, chips) */
+    BareColor rail;                 /* the accent rail */
+    BareColor track;                /* empty part of meters */
+    float r_card, r_control, r_chip;    /* corner radii by role (panels use radius) */
+    BareColor warn;                 /* amber: getting full, needs a look */
+    BareColor good;                 /* green: done, healthy */
+    BareColor hue[6];               /* the places' own colours: Desktop, Downloads, Documents, Pictures, Music, Videos */
 } Look;
 
 extern Look L;
@@ -72,7 +82,9 @@ BareState ui_icon(uint32_t cp, float size, BareColor color);
 BareState ui_icon_button(BareId id, uint32_t cp, bool enabled, const char *tip);
 /* A button with an icon and a label (command bar, empty states). */
 BareState ui_button(BareId id, uint32_t cp, const char *label, bool enabled, bool primary);
-BareTextStyle ui_text(float size, BareColor color);    /* the UI font with the look's shadow */
+BareTextStyle ui_text(float size, BareColor color);
+BareColor ui_fill_color(float used);    /* a meter's colour: the accent, amber past 85%, red past 90% */
+BareColor ui_place_hue(uint32_t glyph); /* a known folder's colour, by its glyph */    /* the UI font with the look's shadow */
 
 /* ---- shell (shell.c) ---------------------------------------------------------------- */
 
@@ -108,12 +120,28 @@ int  shell_drives(Drive *out, int max);  /* the latest from the background refre
 void shell_refresh_drives(void);         /* asks the worker for fresh numbers */
 BareImage shell_drive_icon(const wchar_t *root, bool big);   /* once the worker has read the drive */
 
+typedef struct Recent {
+    wchar_t lnk[MAX_PATH];          /* the shortcut in the Recent folder */
+    wchar_t target[MAX_PATH];
+    char name[256];                 /* the target's name */
+    char folder[MAX_PATH * 3];      /* ... and its folder */
+    uint64_t mtime;                 /* when it was last opened (FILETIME) */
+} Recent;
+int shell_recent(Recent *out, int max);   /* newest first, files only; cached for a few seconds */
+
 BareImage shell_brand(void);           /* the app icon, embedded (0 if the build has none) */
 bool shell_dark_mode(void);
 BareColor shell_accent(void);
 bool shell_reduced_motion(void);
 bool shell_high_contrast(void);
 void shell_copy_paths(const wchar_t *const *paths, int count);   /* Unicode text, one per line */
+
+/* The shell's own context menu, at the mouse (shell_menu.c). paths: items, all in one folder; none: the empty
+ * space of folder. Blocks while the menu is open. Rename comes back for the app to do. */
+typedef enum ShellMenuResult { SHELL_MENU_NONE = 0, SHELL_MENU_RAN, SHELL_MENU_RENAME, SHELL_MENU_FAILED } ShellMenuResult;
+ShellMenuResult shell_menu_show(const wchar_t *folder, const wchar_t *const *paths, int count);
+bool shell_verb(const char *verb, const wchar_t *folder, const wchar_t *const *paths, int count);   /* "properties", "openas" */
+bool shell_properties(const wchar_t *path);
 
 /* ---- tabs (tabs.c) ------------------------------------------------------------------ */
 
@@ -242,6 +270,7 @@ typedef struct App {
     float col_w[4];                 /* details columns: name, modified, type, size */
 
     BareFont font, font_semibold, icons;
+    BareFont display;               /* headings, section labels, figures */
 
     /* address bar */
     bool editing;
@@ -331,6 +360,25 @@ void ui_undo_rename(const wchar_t *now, const wchar_t *old_name);
 void ui_run_in_cmd(void);            /* runs the typed text in a Command Prompt */
 void ui_review_run(void);            /* the review sheet's Run */
 void ui_header(void);                /* Liquid: the folder title, trail, navigation and search */
+void ui_home(Tab *t);                /* Liquid: Home as a dashboard (ui_home.c) */
+/* A section label (Liquid): an index and a name in the display face, with a hairline running on ("01  QUICK
+ * ACCESS ----"). */
+void ui_section(const char *index, const char *label);
+
+/* Right-click menus (ui_context.c), opened at the mouse: the selection, one place (Home, sidebar), or the
+ * folder's empty space. "Show more options" opens the shell's own menu. */
+void ui_ctx_selection(void);
+void ui_ctx_path(const wchar_t *path, bool dir);
+void ui_ctx_space(void);
+bool ui_ctx_open(void);
+void ui_ctx_properties(void);       /* Alt+Enter */
+void ui_ctx_overlay(void);
+void ui_open_terminal(const wchar_t *dir);   /* Windows Terminal, else Command Prompt, in dir */
+
+/* The command palette (ui_palette.c), Ctrl+K. */
+void ui_palette_toggle(void);
+bool ui_palette_open(void);
+void ui_palette(void);
 void ui_summary(Tab *t, char *out, int cap);   /* "14 items  ·  2 selected" */
 
 #endif

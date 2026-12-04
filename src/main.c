@@ -111,6 +111,11 @@ static void load_fonts(void) {
     }
     app.icons = load_font(L"SegoeIcons.ttf");
     if (!app.icons) app.icons = load_font(L"segmdl2.ttf");
+    /* Display type: Bahnschrift (DIN, in Windows since 10) for headings, labels and figures; Segoe UI Light
+     * where it's missing. Body text and file names stay Segoe UI. */
+    app.display = load_font(L"bahnschrift.ttf");
+    if (!app.display) app.display = load_font(L"segoeuil.ttf");
+    if (!app.display) app.display = app.font;
 }
 
 /* The start location from the command line: a folder, or a file's folder with the file selected. */
@@ -147,7 +152,11 @@ static bool alt(void) { return bare_key_down(BARE_KEY_ALT); }
 
 static void shortcuts(void) {
     Tab *t = active_tab();
-    if (ui_ops_sheet_open() || ui_xfer_sheet_open() || app.review_open) return;   /* a sheet takes the keys: Delete typed in its field stays there */
+    if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open()) {
+        ui_palette_toggle();
+        return;
+    }
+    if (ui_ops_sheet_open() || ui_xfer_sheet_open() || app.review_open || ui_ctx_open() || ui_palette_open()) return;   /* a sheet takes the keys: Delete typed in its field stays there */
     BareId f = bare_focused();
     bool in_field = f == BARE_ID("address") || f == BARE_ID("search");
 

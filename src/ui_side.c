@@ -20,39 +20,58 @@ typedef struct Item {
 
 static BareRect item_rects[48];
 
+static BareColor with_alpha_c(BareColor c, int a) { c.a = (uint8_t)a; return c; }
+
 static bool here(const Tab *t, const Item *it) {
     if (!t || t->kind != it->kind) return false;
     if (it->kind != LOC_DIR) return true;
     return t->path && it->path && _wcsicmp(t->path, it->path) == 0;
 }
 
+/* A section label. Liquid: set in the display face, spaced out, with a hairline running to the edge. */
 static void section(const char *label) {
-    bare_row(.width = BARE_GROW, .pad = { L.liquid ? 12.0f : 10.0f, 12, 4, 12 }) {
-        bare_text(label, .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = L.faint, .nowrap = true,
-                  .transform = L.liquid ? BARE_UPPERCASE : BARE_TRANSFORM_NONE, .letter_spacing = L.liquid ? 0.6f : 0,
-                  .shadow = L.text_shadow);
+    if (!L.liquid) {
+        bare_row(.width = BARE_GROW, .pad = { 10, 12, 4, 12 }) {
+            bare_text(label, .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = L.faint, .nowrap = true);
+        }
+        return;
+    }
+    bare_row(.width = BARE_GROW, .pad = { 14, 12, 6, 14 }, .gap = 10, .align = BARE_CENTER) {
+        bare_text(label, .font = app.display, .size = 10.5f, .color = L.faint, .nowrap = true,
+                  .transform = BARE_UPPERCASE, .letter_spacing = 1.6f, .shadow = L.text_shadow);
+        bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
     }
 }
 
 static bool item(const Item *it, int index, bool selected) {
     bool clicked = false;
     bare_row(.id = it->id, .width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 12 + it->indent }, .gap = 10,
-             .align = BARE_CENTER, .radius = L.liquid ? L.side_row_h / 2 : 4,
-             .hover = { .color = selected ? BARE_CLEAR : L.hover }, .press = { .scale = L.liquid ? 0.97f : 0 },
+             .align = BARE_CENTER, .radius = L.liquid ? L.r_control : 4,
+             .hover = { .color = selected ? BARE_CLEAR : L.hover }, .press = { .scale = L.liquid ? 0.98f : 0 },
              .cursor = it->enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .animate = L.fast) {
         BareState s = bare_this();
         if (index < 48) item_rects[index] = s.rect;
         clicked = s.clicked && it->enabled;
+        if (s.right_clicked && it->enabled && it->kind == LOC_DIR && it->path) ui_ctx_path(it->path, true);
         if (it->image) bare_box(.width = 18, .height = 18, .image = it->image);
         else ui_icon(it->glyph, 15, it->enabled ? (selected && L.liquid ? L.text : L.muted) : L.faint);
-        bare_column(.width = BARE_GROW, .gap = 4) {
-            bare_text(it->label, .font = app.font, .size = L.font, .nowrap = true, .ellipsis = true,
-                      .color = it->enabled ? L.text : L.faint, .weight = selected && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR,
-                      .shadow = L.text_shadow);
-            if (L.liquid && it->used >= 0) {   /* how full the drive is, at a glance */
-                BareColor fill = it->used > 0.9f ? L.danger : L.accent;
-                bare_row(.width = BARE_GROW, .height = 3, .radius = 1.5f, .color = L.hover) {
-                    bare_box(.width = BARE_PERCENT(it->used * 100), .height = 3, .radius = 1.5f, .color = fill);
+        bare_column(.width = BARE_GROW, .gap = 5) {
+            bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER) {
+                bare_text(it->label, .font = app.font, .size = L.font, .nowrap = true, .ellipsis = true,
+                          .color = it->enabled ? L.text : L.faint,
+                          .weight = selected && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .shadow = L.text_shadow);
+                bare_box(.width = BARE_GROW);
+                if (L.liquid && it->used >= 0) {   /* the figure, in the display face */
+                    char pct[8];
+                    snprintf(pct, sizeof pct, "%d%%", (int)(it->used * 100 + 0.5f));
+                    bare_text(pct, .font = app.display, .size = 11, .nowrap = true,
+                              .color = it->used > 0.85f ? ui_fill_color(it->used) : L.faint, .shadow = L.text_shadow);
+                }
+            }
+            if (L.liquid && it->used >= 0) {   /* how full the drive is, at a glance: a hairline meter */
+                BareColor fill = ui_fill_color(it->used);
+                bare_row(.width = BARE_GROW, .height = 2, .radius = 1, .color = L.track) {
+                    bare_box(.width = BARE_PERCENT(it->used * 100), .height = 2, .radius = 1, .color = fill);
                 }
             }
         }
@@ -106,7 +125,7 @@ void ui_sidebar(void) {
                            .border = 1, .border_color = L.hairline, .shadow = { 0, 4, 12, -2, BARE_RGBA(0, 0, 0, 60) }) {
                     ui_icon(IC_FOLDER, 14, L.accent);
                 }
-                bare_text("BareSplorer", .font = app.font, .size = 15, .weight = BARE_SEMIBOLD, .color = L.text,
+                bare_text("BareSplorer", .font = app.display, .size = 17, .color = L.text, .letter_spacing = 0.3f,
                           .nowrap = true, .shadow = L.text_shadow);
             }
         }
@@ -117,12 +136,18 @@ void ui_sidebar(void) {
             /* the selection surface, behind the items: it slides when the location changes */
             if (sel >= 0 && item_rects[sel].w > 0) {
                 BareRect r = item_rects[sel];
-                bare_box(.id = BARE_ID("side_knob"), .position = BARE_ABSOLUTE, .x = r.x - col.x,
-                         .y = r.y - col.y + sc.y, .width = r.w, .height = r.h, .radius = L.liquid ? r.h / 2 : 4,
-                         .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
-                         .color = L.liquid ? BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, L.dark ? 70 : 60) : L.sel,
-                         .border = L.liquid ? 1.0f : 0, .border_color = L.sel_border, .passthrough = true,
-                         .animate_layout = L.slide, .animate = L.ui);
+                /* Liquid: a quiet accent tint with the rail at its left edge, the one mark of "here" used across
+                 * the app (selected rows carry it too). It slides when the location changes. */
+                bare_stack(.id = BARE_ID("side_knob"), .position = BARE_ABSOLUTE, .x = r.x - col.x,
+                           .y = r.y - col.y + sc.y, .width = r.w, .height = r.h, .radius = L.liquid ? L.r_control : 4,
+                           .color = L.liquid ? L.accent_soft : L.sel, .border = L.liquid ? 1.0f : 0,
+                           .border_color = with_alpha_c(L.accent, L.dark ? 40 : 60), .passthrough = true,
+                           .animate_layout = L.slide, .animate = L.ui) {
+                    if (L.liquid)
+                        bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = r.h / 2 - 8, .width = 3, .height = 16,
+                                 .radius = 1.5f, .color = L.rail, .passthrough = true,
+                                 .shadow = { 0, 0, 8, 0, with_alpha_c(L.rail, 160) });
+                }
             }
             for (int i = 0; i < n; i++) {
                 if (i == pinned_from) section("Pinned");

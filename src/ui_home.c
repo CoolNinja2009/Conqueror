@@ -1,0 +1,353 @@
+/* ui_home.c: Home, as a dashboard (Liquid).
+ *
+ * Asymmetric on purpose: a hero with the greeting and what deserves attention (a drive running out of room)
+ * beside one storage instrument for the whole PC; the quick-access folders as a strip of compact tiles; then
+ * the drives as a column of meters next to the files you opened lately. Content surfaces are flat tints with
+ * a hairline; glass stays with navigation, the dock and menus. Meters grow in when Home opens (instantly with
+ * reduced motion). Normal keeps Explorer's plain Home (ui_places). */
+#include "app.h"
+
+#include <shellapi.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static BareColor alpha(BareColor c, int a) { c.a = (uint8_t)a; return c; }
+
+/* ---- motion: meters grow in -------------------------------------------------------------------------------- */
+
+static double shown_at;
+static uint32_t shown_nav, shown_uid;
+
+static float grow(float delay) {
+    if (app.reduced_motion) return 1;
+    double k = (bare_time() - shown_at - delay) / 0.9;
+    if (k >= 1) return 1;
+    bare_wake();
+    if (k <= 0) return 0;
+    float x = (float)k;
+    return 1 - (1 - x) * (1 - x) * (1 - x);   /* ease out */
+}
+
+/* ---- pieces ------------------------------------------------------------------------------------------------ */
+
+static const char *greeting(void) {
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    return st.wHour < 5 ? "Good night" : st.wHour < 12 ? "Good morning" : st.wHour < 18 ? "Good afternoon" : "Good evening";
+}
+
+static void eyebrow(char *out, int cap) {
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    static const char *days[7] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+    static const char *months[12] = { "January", "February", "March", "April", "May", "June", "July", "August",
+                                      "September", "October", "November", "December" };
+    snprintf(out, (size_t)cap, "%s  \xC2\xB7  %d %s %d", days[st.wDayOfWeek % 7], st.wDay, months[(st.wMonth + 11) % 12],
+             st.wYear);
+}
+
+static void ago(char *out, int cap, uint64_t ft) {
+    FILETIME f;
+    GetSystemTimeAsFileTime(&f);
+    uint64_t now = (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime;
+    double s = ft && now > ft ? (double)(now - ft) / 1e7 : 0;
+    if (s < 60) snprintf(out, (size_t)cap, "just now");
+    else if (s < 3600) snprintf(out, (size_t)cap, "%d min ago", (int)(s / 60));
+    else if (s < 86400) snprintf(out, (size_t)cap, "%d h ago", (int)(s / 3600));
+    else if (s < 2 * 86400) snprintf(out, (size_t)cap, "yesterday");
+    else if (s < 30 * 86400) snprintf(out, (size_t)cap, "%d days ago", (int)(s / 86400));
+    else fmt_time(out, cap, ft);
+}
+
+static float used_of(const Drive *d) {
+    return d->ready && d->total ? 1.0f - (float)((double)d->free / (double)d->total) : 0;
+}
+
+static bool counted(const Drive *d) { return d->ready && d->total && d->type != DRIVE_REMOTE && d->type != DRIVE_CDROM; }
+
+/* A flat content surface: a tint and a hairline, lifting a little on hover. */
+#define CARD(...) .radius = L.r_card, .color = L.card, .border = 1, .border_color = L.card_border, \
+                  .hover = { .color = L.card_hover, .offset = { 0, -1.5f } }, .press = { .scale = 0.985f }, \
+                  .animate = L.ui, __VA_ARGS__
+
+/* ---- the hero ---------------------------------------------------------------------------------------------- */
+
+static void hero_text(const Drive *d, int dn) {
+    char line[160] = "", date[96];
+    eyebrow(date, sizeof date);
+    int online = 0, worst = -1;
+    for (int i = 0; i < dn; i++) {
+        if (!counted(&d[i])) continue;
+        online++;
+        if (used_of(&d[i]) > 0.9f && (worst < 0 || used_of(&d[i]) > used_of(&d[worst]))) worst = i;
+    }
+    if (worst >= 0) {
+        char f[32];
+        fmt_size(f, sizeof f, d[worst].free);
+        snprintf(line, sizeof line, "%s is %d%% full, %s left. Everything else has room to spare.", d[worst].label,
+                 (int)(used_of(&d[worst]) * 100 + 0.5f), f);
+    } else if (online) {
+        snprintf(line, sizeof line, "%d drive%s online, all with room to spare.", online, online == 1 ? "" : "s");
+    } else {
+        snprintf(line, sizeof line, "Reading your drives.");
+    }
+    bare_column(.width = BARE_GROW, .gap = 6, .pad = { 6, 0, 0, 2 }) {
+        bare_text(date, .font = app.display, .size = 11.5f, .color = L.accent, .nowrap = true,
+                  .transform = BARE_UPPERCASE, .letter_spacing = 1.8f, .shadow = L.text_shadow);
+        bare_text(greeting(), .font = app.display, .size = 46, .color = L.text, .nowrap = true, .letter_spacing = -0.5f,
+                  .line_height = 1.05f, .shadow = L.text_shadow);
+        bare_text(line, .font = app.font, .size = 14, .color = L.muted, .max_lines = 2, .ellipsis = true,
+                  .shadow = L.text_shadow);
+    }
+}
+
+/* One instrument for the whole PC: the figure, and a bar split into each drive's share of the total, each
+ * filled as far as that drive is used. */
+static void storage_card(const Drive *d, int dn, float w) {
+    uint64_t total = 0, free_b = 0;
+    for (int i = 0; i < dn; i++)
+        if (counted(&d[i])) { total += d[i].total; free_b += d[i].free; }
+    float used = total ? 1.0f - (float)((double)free_b / (double)total) : 0;
+    char pct[16], a[32], b[32], c[32], line[128];
+    snprintf(pct, sizeof pct, "%d", (int)(used * grow(0.05f) * 100 + 0.5f));
+    fmt_size(a, sizeof a, total - free_b);
+    fmt_size(b, sizeof b, total);
+    fmt_size(c, sizeof c, free_b);
+    snprintf(line, sizeof line, "%s used of %s  \xC2\xB7  %s free", a, b, c);
+    bare_column(.id = BARE_ID("storage_card"), .width = w, .padding = 18, .gap = 12, .radius = L.r_card,
+                .color = L.card, .border = 1, .border_color = L.card_border) {
+        bare_row(.width = BARE_GROW, .align = BARE_CENTER) {
+            bare_text("Storage", .font = app.display, .size = 10.5f, .color = L.faint, .nowrap = true,
+                      .transform = BARE_UPPERCASE, .letter_spacing = 1.6f, .shadow = L.text_shadow);
+            bare_box(.width = BARE_GROW);
+            bare_text("This PC", .font = app.display, .size = 10.5f, .color = L.faint, .nowrap = true,
+                      .transform = BARE_UPPERCASE, .letter_spacing = 1.6f, .shadow = L.text_shadow);
+        }
+        bare_row(.gap = 4, .align = BARE_END) {
+            bare_text(pct, .font = app.display, .size = 44, .color = L.text, .nowrap = true, .line_height = 1.0f,
+                      .shadow = L.text_shadow);
+            bare_column(.pad = { 0, 0, 6, 0 }) {
+                bare_text("% used", .font = app.display, .size = 15, .color = L.muted, .nowrap = true,
+                          .shadow = L.text_shadow);
+            }
+        }
+        bare_text(line, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
+                  .shadow = L.text_shadow);
+        /* the spectrum: each counted drive gets its share of the width */
+        float inner = w - 36, gap = 3;
+        int k = 0;
+        for (int i = 0; i < dn; i++) if (counted(&d[i])) k++;
+        float avail = inner - gap * (float)(k > 1 ? k - 1 : 0);
+        bare_row(.width = BARE_GROW, .gap = gap) {
+            for (int i = 0; i < dn; i++) {
+                if (!counted(&d[i])) continue;
+                float sw = total ? avail * (float)((double)d[i].total / (double)total) : 0;
+                if (sw < 6) sw = 6;
+                float u = used_of(&d[i]);
+                bare_column(.width = sw, .gap = 5) {
+                    bare_stack(.width = sw, .height = 10, .radius = 2.5f, .color = L.track, .clip = true) {
+                        bare_box(.width = sw * u * grow(0.1f + 0.05f * (float)i), .height = 10, .radius = 2.5f,
+                                 .color = ui_fill_color(u));
+                    }
+                    char letter[4] = { (char)d[i].root[0], 0 };
+                    if (sw >= 14)
+                        bare_text(letter, .font = app.display, .size = 10.5f, .color = u > 0.85f ? ui_fill_color(u) : L.faint,
+                                  .nowrap = true, .shadow = L.text_shadow);
+                }
+            }
+        }
+    }
+}
+
+/* ---- quick access ------------------------------------------------------------------------------------------ */
+
+static void quick_tile(Tab *t, const Place *p, int i, float w) {
+    BareColor hue = ui_place_hue(p->glyph);
+    bare_column(.id = BARE_IDI("quick", (uint32_t)i), .width = w, .height = 104, .pad = { 14, 14, 12, 14 }, .gap = 4,
+                .radius = L.r_card, .color = L.card, .border = 1, .border_color = L.card_border,
+                .hover = { .color = alpha(hue, L.dark ? 26 : 34), .border_color = alpha(hue, 120), .offset = { 0, -1.5f } },
+                .press = { .scale = 0.985f }, .animate = L.ui) {
+        BareState s = bare_this();
+        if (s.clicked) tab_go(t, LOC_DIR, p->path, NULL);
+        if (s.right_clicked) ui_ctx_path(p->path, true);
+        /* the folder's own colour: a short bar on the top edge, and the tile takes it on hover */
+        bare_box(.position = BARE_ABSOLUTE, .x = 14, .y = 0, .width = s.hovered ? 40.0f : 22.0f, .height = 3,
+                 .radius = 1.5f, .color = hue, .passthrough = true, .animate_layout = L.ui);
+        BareImage img = shell_path_icon(p->path, true);
+        bare_stack(.width = 40, .height = 40, .radius = 11, .align = BARE_CENTER, .color = alpha(hue, L.dark ? 30 : 40)) {
+            if (img) bare_box(.width = 28, .height = 28, .image = img);
+            else ui_icon(p->glyph, 20, hue);
+        }
+        bare_box(.height = BARE_GROW);
+        bare_text(p->name, .font = app.font, .size = 13.5f, .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true,
+                  .ellipsis = true, .shadow = L.text_shadow);
+        char path[MAX_PATH * 3];
+        u8_from_w(path, sizeof path, p->path, -1);
+        bare_text(path, .font = app.font, .size = 11, .color = L.faint, .nowrap = true, .ellipsis = true,
+                  .shadow = L.text_shadow);
+    }
+}
+
+/* ---- drives: a column of meters ---------------------------------------------------------------------------- */
+
+static void drive_meter(Tab *t, const Drive *d, int i) {
+    float u = used_of(d);
+    bare_column(.id = BARE_IDI("meter", (uint32_t)i), .width = BARE_GROW, .pad = { 10, 14, 12, 12 }, .gap = 9,
+                .radius = L.r_control, .hover = { .color = L.hover }, .press = { .scale = 0.99f }, .animate = L.fast) {
+        BareState s = bare_this();
+        if (s.clicked) {
+            if (d->ready) tab_go(t, LOC_DIR, d->root, NULL);
+            else app_toast("%s isn't ready", d->label);
+        }
+        if (s.right_clicked && d->ready) ui_ctx_path(d->root, true);
+        bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER) {
+            BareImage img = shell_drive_icon(d->root, true);
+            if (img) bare_box(.width = 30, .height = 30, .image = img);
+            else ui_icon(IC_DRIVE, 20, L.muted);
+            bare_column(.width = BARE_GROW, .gap = 1) {
+                bare_text(d->label, .font = app.font, .size = 13.5f, .weight = BARE_SEMIBOLD, .color = L.text,
+                          .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
+                char a[32], b[32], line[96];
+                if (d->ready && d->total) {
+                    fmt_size(a, sizeof a, d->free);
+                    fmt_size(b, sizeof b, d->total);
+                    snprintf(line, sizeof line, "%s free of %s", a, b);
+                } else {
+                    snprintf(line, sizeof line, d->ready ? "" : "Not ready");
+                }
+                bare_text(line, .font = app.font, .size = 11.5f, .color = L.faint, .nowrap = true,
+                          .shadow = L.text_shadow);
+            }
+            if (d->ready && d->total) {
+                char pct[8];
+                snprintf(pct, sizeof pct, "%d%%", (int)(u * grow(0.15f + 0.06f * (float)i) * 100 + 0.5f));
+                bare_text(pct, .font = app.display, .size = 20, .color = u > 0.85f ? ui_fill_color(u) : L.text, .nowrap = true,
+                          .shadow = L.text_shadow);
+            }
+        }
+        if (d->ready && d->total) {
+            /* the meter, with quarter ticks */
+            bare_stack(.width = BARE_GROW, .height = 4, .radius = 2, .color = L.track) {
+                BareRect r = bare_this().rect;
+                bare_box(.width = r.w > 0 ? r.w * u * grow(0.15f + 0.06f * (float)i) : 0, .height = 4, .radius = 2,
+                         .color = ui_fill_color(u), .shadow = { 0, 0, 8, 0, alpha(ui_fill_color(u), 90) });
+                for (int q = 1; q < 4; q++)
+                    bare_box(.position = BARE_ABSOLUTE, .x = r.w * (float)q / 4 - 0.5f, .y = 0, .width = 1, .height = 4,
+                             .color = alpha(L.dark ? BARE_BLACK : BARE_WHITE, 90), .passthrough = true);
+            }
+        }
+    }
+}
+
+/* ---- recent files ------------------------------------------------------------------------------------------ */
+
+static void recent_row(const Recent *r, int i) {
+    bare_row(.id = BARE_IDI("recent", (uint32_t)i), .width = BARE_GROW, .height = 50, .pad = { 0, 12, 0, 10 }, .gap = 12,
+             .align = BARE_CENTER, .radius = L.r_control, .hover = { .color = L.hover }, .press = { .scale = 0.99f },
+             .animate = L.fast) {
+        BareState s = bare_this();
+        if (s.clicked) {
+            if ((intptr_t)ShellExecuteW(GetActiveWindow(), NULL, r->target, NULL, NULL, SW_SHOWNORMAL) <= 32)
+                app_toast("Couldn't open %s. It may have moved or been deleted.", r->name);
+        }
+        if (s.right_clicked) ui_ctx_path(r->target, false);
+        BareImage img = shell_path_icon(r->lnk, false);
+        bare_stack(.width = 34, .height = 34, .radius = 9, .align = BARE_CENTER, .color = L.card,
+                   .border = 1, .border_color = L.card_border) {
+            if (img) bare_box(.width = 20, .height = 20, .image = img);
+            else ui_icon(IC_DOC, 15, L.muted);
+        }
+        bare_column(.width = BARE_GROW, .gap = 1) {
+            bare_text(r->name, .font = app.font, .size = 13, .color = L.text, .nowrap = true, .ellipsis = true,
+                      .shadow = L.text_shadow);
+            bare_text(r->folder, .font = app.font, .size = 11, .color = L.faint, .nowrap = true, .ellipsis = true,
+                      .shadow = L.text_shadow);
+        }
+        char when[48];
+        ago(when, sizeof when, r->mtime);
+        bare_text(when, .font = app.display, .size = 11.5f, .color = L.faint, .nowrap = true, .shadow = L.text_shadow);
+    }
+}
+
+/* the drives as meters, and the files opened lately: side by side, or one above the other when narrow */
+static void lower(Tab *t, const Drive *d, int dn, const Recent *rec, int rn, float left, float right) {
+    bare_column(.width = left, .gap = 10) {
+        ui_section("02", "Drives");
+        bare_column(.width = BARE_GROW, .padding = 6, .gap = 2, .radius = L.r_card, .color = L.card, .border = 1,
+                    .border_color = L.card_border) {
+            int k = 0;
+            for (int i = 0; i < dn; i++) {
+                if (k++)
+                    bare_row(.width = BARE_GROW, .pad = { 0, 12, 0, 12 }) {
+                        bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
+                    }
+                drive_meter(t, &d[i], i);
+            }
+            if (!dn) bare_text("Reading drives", .font = app.font, .size = 13, .color = L.faint);
+        }
+    }
+    bare_column(.width = right, .gap = 10) {
+        ui_section("03", "Recent");
+        bare_column(.width = BARE_GROW, .padding = 6, .gap = 2, .radius = L.r_card, .color = L.card, .border = 1,
+                    .border_color = L.card_border) {
+            for (int i = 0; i < rn; i++) recent_row(&rec[i], i);
+            if (!rn)
+                bare_column(.width = BARE_GROW, .padding = 16, .gap = 4) {
+                    bare_text("Nothing opened lately", .font = app.font, .size = 13, .weight = BARE_SEMIBOLD,
+                              .color = L.muted, .shadow = L.text_shadow);
+                    bare_text("Files you open show up here.", .font = app.font, .size = 12, .color = L.faint,
+                              .shadow = L.text_shadow);
+                }
+        }
+    }
+}
+
+/* ---- the page ---------------------------------------------------------------------------------------------- */
+
+void ui_home(Tab *t) {
+    if (t->uid != shown_uid || t->nav != shown_nav) {
+        shown_uid = t->uid;
+        shown_nav = t->nav;
+        shown_at = bare_time();
+    }
+    static Drive d[26];
+    int dn = shell_drives(d, 26);
+    static Recent rec[8];
+    int rn = shell_recent(rec, 8);
+    bare_column(.id = BARE_IDI("home", t->uid * 4096u + (t->nav & 4095u)), .width = BARE_GROW, .height = BARE_GROW,
+                .scroll = BARE_SCROLL_Y, .pad = { 2, 26, 26 + 76, 26 }, .gap = 26) {
+        float w = bare_this().rect.w - 52;
+        if (w < 300) w = app.win.x - 420;
+        bool wide = w >= 820;
+
+        /* the hero: the greeting and what needs attention, beside the storage instrument */
+        if (wide) {
+            bare_row(.width = BARE_GROW, .gap = 28, .align = BARE_END) {
+                hero_text(d, dn);
+                storage_card(d, dn, w * 0.40f < 440 ? w * 0.40f : 440);
+            }
+        } else {
+            hero_text(d, dn);
+            storage_card(d, dn, w);
+        }
+
+        /* quick access: one strip of compact tiles, or two rows when narrow */
+        bare_column(.width = BARE_GROW, .gap = 12) {
+            ui_section("01", "Quick access");
+            int cols = w >= 6 * 128 + 5 * 10 ? 6 : 3;
+            float tw = (w - 10 * (float)(cols - 1)) / (float)cols;
+            for (int r = 0; r * cols < app.place_count; r++) {
+                bare_row(.id = BARE_IDI("qrow", (uint32_t)r), .gap = 10) {
+                    for (int c = 0; c < cols && r * cols + c < app.place_count; c++)
+                        quick_tile(t, &app.places[r * cols + c], r * cols + c, tw);
+                }
+            }
+        }
+
+        /* the drives as meters, and the files opened lately */
+        float left = wide ? w * 0.56f : w, right = wide ? w - left - 22 : w;
+        if (wide) bare_row(.width = BARE_GROW, .gap = 22, .align = BARE_START) { lower(t, d, dn, rec, rn, left, right); }
+        else bare_column(.width = BARE_GROW, .gap = 22) { lower(t, d, dn, rec, rn, left, right); }
+    }
+}
