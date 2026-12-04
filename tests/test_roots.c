@@ -66,6 +66,27 @@ TEST(results_from_every_root_with_full_folders) {
     fs_release(l);
 }
 
+/* A drive and a folder on it (Home's search walks both): the folder is searched once, as its own root, and an
+ * excluded folder (the Windows folder, in the app) not at all. */
+TEST(a_root_inside_a_root_is_walked_once) {
+    wchar_t docs[MAX_PATH * 2], deep[MAX_PATH * 2];
+    _snwprintf(docs, MAX_PATH * 2, L"%ls\\docs", root_a);
+    _snwprintf(deep, MAX_PATH * 2, L"%ls\\deep", root_b);
+    const wchar_t *roots[] = { docs, root_a, root_b };
+    const wchar_t *exclude[] = { deep };
+    char err[200];
+    Query *q = query_parse("report", now_ft(), err, sizeof err);
+    FsOptions o = { .sort = FS_SORT_NAME, .wake = wake };
+    FsListing *l = fs_search_roots_except(roots, 3, exclude, 1, q, &o);
+    FsSnap s = wait_done(l);
+    CHECK(s.status == FS_READY);
+    CHECK(s.count == 3);                                  /* report final.txt once; old report.md excluded */
+    CHECK(find(l, &s, "report final.txt", docs) >= 0);
+    CHECK(find(l, &s, "report.txt", root_a) >= 0);
+    CHECK(find(l, &s, "report.txt", root_b) >= 0);
+    fs_release(l);
+}
+
 TEST(a_missing_root_is_skipped) {
     const wchar_t *roots[] = { root_gone, root_a };
     FsListing *l = search_roots(roots, 2, "report");
@@ -118,6 +139,7 @@ int main(void) {
     fx_path(root_b, L"B");
     fx_path(root_gone, L"Gone");
     RUN(results_from_every_root_with_full_folders);
+    RUN(a_root_inside_a_root_is_walked_once);
     RUN(a_missing_root_is_skipped);
     RUN(no_readable_root_fails);
     RUN(filters_apply_across_roots);

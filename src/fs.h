@@ -91,6 +91,10 @@ FsListing *fs_search(const wchar_t *root, struct Query *q, const FsOptions *opti
  * path in FsEntry.dir rather than a relative one. A root that's missing or unreadable counts as a skipped
  * folder; the search fails only if none can be read. Takes q, as fs_search does. */
 FsListing *fs_search_roots(const wchar_t *const *roots, int count, struct Query *q, const FsOptions *options);
+/* The same, never walking into a folder that is one of the roots (it is searched as its own root, so a drive
+ * and a folder on it list nothing twice) or one of the excluded folders (full paths). */
+FsListing *fs_search_roots_except(const wchar_t *const *roots, int count, const wchar_t *const *exclude,
+                                  int exclude_count, struct Query *q, const FsOptions *options);
 
 /* Content searches: files below root whose text contains pattern (case-insensitive; a regular expression
  * when regex), found by ripgrep (rg, at the path given). A metadata-only walk first lists what rg must

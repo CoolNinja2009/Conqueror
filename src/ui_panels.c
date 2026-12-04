@@ -13,6 +13,9 @@
 static uint64_t menu_opened_frame, frame_no;
 static uint32_t menu_seq[4];    /* each opening is a fresh menu at its own button (see menu()) */
 static BareRect menu_rect[4];   /* each menu's box, last frame: where it fits, and what's outside it */
+static double menu_closed_at[4];/* when each menu last closed (0: never opened): it leaves once it has faded */
+static bool menu_was_open[4];
+#define FADE_GONE 0.35          /* seconds: a closed menu or toast is gone from the layout after this */
 
 /* ---- Normal: the command bar --------------------------------------------------------------------------- */
 
@@ -75,13 +78,13 @@ void ui_summary(Tab *t, char *out, int cap) {
         bool searching = tab_searching(t);
         if (!searching && t->kind == LOC_HOME) {   /* nothing found yet: how far it has got */
             int folders = t->search ? fs_search_progress(t->search).folders : 0;
-            if (folders) snprintf(out, (size_t)cap, folders == 1 ? "Searching your folders  \xC2\xB7  1 folder read"
-                                                                 : "Searching your folders  \xC2\xB7  %d folders read", folders);
-            else snprintf(out, (size_t)cap, "Searching your folders\xE2\x80\xA6");
+            if (folders) snprintf(out, (size_t)cap, folders == 1 ? "Searching folders and drives  \xC2\xB7  1 folder read"
+                                                                 : "Searching folders and drives  \xC2\xB7  %d folders read", folders);
+            else snprintf(out, (size_t)cap, "Searching folders and drives\xE2\x80\xA6");
             return;
         }
         if (searching && t->kind == LOC_HOME) {   /* Ctrl+Shift+F: the known folders */
-            k += snprintf(out + k, (size_t)(cap - k), n == 1 ? "1 result in your folders" : "%d results in your folders", n);
+            k += snprintf(out + k, (size_t)(cap - k), n == 1 ? "1 result in your folders and drives" : "%d results in your folders and drives", n);
         } else if (searching && tab_content_shown(t)) {
             if (n == 1) k += snprintf(out + k, (size_t)(cap - k), "1 file in %s and its subfolders contains it", t->title);
             else k += snprintf(out + k, (size_t)(cap - k), "%d files in %s and its subfolders contain it", n, t->title);
@@ -379,13 +382,17 @@ void ui_preview(void) {
 
 static bool menu_item(BareId id, const char *label, bool checked, bool enabled) {
     bool clicked = false;
+    /* Nothing inside a menu item takes the mouse but the row itself, and a closed (fading) menu's rows
+     * not even that: whatever is under them gets the click. */
+    bool live = app.menu != MENU_NONE;
     bare_row(.id = id, .width = BARE_GROW, .height = 32, .pad = { 0, 14, 0, 10 }, .gap = 10, .align = BARE_CENTER,
              .radius = L.liquid ? 10.0f : 4.0f, .hover = { .color = enabled ? L.hover : BARE_CLEAR },
-             .press = { .scale = enabled && L.liquid ? 0.98f : 0 }, .animate = L.fast) {
+             .press = { .scale = enabled && L.liquid ? 0.98f : 0 }, .passthrough = !live, .animate = L.fast) {
         clicked = bare_this().clicked && enabled;
-        bare_box(.width = 16, .height = 16);
+        bare_box(.width = 16, .height = 16, .passthrough = true);
         if (checked) {
-            bare_stack(.position = BARE_ABSOLUTE, .x = 10, .y = 8, .width = 16, .height = 16, .align = BARE_CENTER) {
+            bare_stack(.position = BARE_ABSOLUTE, .x = 10, .y = 8, .width = 16, .height = 16, .align = BARE_CENTER,
+                       .passthrough = true) {
                 ui_icon(IC_CHECK, 12, L.accent);
             }
         }
@@ -396,13 +403,13 @@ static bool menu_item(BareId id, const char *label, bool checked, bool enabled) 
 }
 
 static void menu_label(const char *label) {
-    bare_row(.width = BARE_GROW, .pad = { 8, 12, 2, 12 }) {
+    bare_row(.width = BARE_GROW, .pad = { 8, 12, 2, 12 }, .passthrough = true) {
         bare_text(label, .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = L.faint, .nowrap = true,
                   .shadow = L.text_shadow);
     }
 }
 
-static void menu_sep(void) { bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline); }
+static void menu_sep(void) { bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline, .passthrough = true); }
 
 static void copy_paths(Tab *t) {
     static const wchar_t *list[64];
@@ -427,6 +434,11 @@ static void menu(Menu which, float width) {
      * springs out of the button that opened it rather than flying in from wherever it last was.
      * Closing keeps the element, so it fades back into its button. */
     bool shown = open && frame_no != menu_opened_frame;
+    /* A closed menu stays only while it fades: an invisible one would still be under the mouse. */
+    if (menu_was_open[which] && !open) menu_closed_at[which] = bare_time();
+    menu_was_open[which] = open;
+    if (!open && (menu_closed_at[which] == 0 || bare_time() - menu_closed_at[which] > FADE_GONE)) return;
+    if (!open) bare_wake_in((float)FADE_GONE);   /* one more frame once it has faded, to take it away */
     BareRect at = app.menu_at;
     float x = at.x + at.w - width;
     if (which == MENU_SORT || which == MENU_VIEW) x = at.x;
@@ -509,7 +521,9 @@ static void menu(Menu which, float width) {
 /* ---- toast and review ---------------------------------------------------------------------------------- */
 
 static void toast(void) {
-    bool shown = app.toast[0] && bare_time() - app.toast_at < (app.toast_undo ? 6.0 : 2.4);
+    double life = app.toast_undo ? 6.0 : 2.4;
+    bool shown = app.toast[0] && bare_time() - app.toast_at < life;
+    if (!shown && bare_time() - app.toast_at > life + FADE_GONE) return;   /* faded: gone, so it takes no clicks */
     bare_row(.position = BARE_ABSOLUTE, .y = L.liquid ? 64.0f : 96.0f, .width = BARE_GROW, .justify = BARE_CENTER,
              .passthrough = true) {
         bare_row(.id = BARE_ID("toast"), .max_width = 640, .pad = { 10, 18, 10, 16 }, .gap = 10, .align = BARE_CENTER,

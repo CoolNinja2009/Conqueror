@@ -69,6 +69,8 @@ struct FsListing {
     volatile LONG folders, skipped, truncated;
     wchar_t **roots;                      /* a search of several folders (Ctrl+Shift+F); NULL: dir alone */
     int root_count;
+    wchar_t **skip;                       /* ... folders never walked into: the other roots, and any excluded */
+    int skip_count;
     char *pattern;                        /* content searches */
     wchar_t *rg;
     bool regex;
@@ -338,6 +340,8 @@ static void release(FsListing *l) {
     query_free(l->query);
     for (int i = 0; i < l->root_count; i++) free(l->roots[i]);
     free(l->roots);
+    for (int i = 0; i < l->skip_count; i++) free(l->skip[i]);
+    free(l->skip);
     free(l->pattern);
     free(l->rg);
     if (l->job) CloseHandle(l->job);
@@ -472,22 +476,74 @@ static bool queue_push(DirQueue *q, const wchar_t *rel, int len) {
 typedef struct WalkBufs { wchar_t *full, *api, *pattern, *rel, *dir_abs; } WalkBufs;
 enum { WALK_CAP = 32768 };
 
-/* Walks one root breadth-first, adding what the query matches. Results keep their folder relative to the
- * root, or (absolute, for a search over several roots) as a full path. Returns the root's own error, if it
- * couldn't be read at all; *full_stop is set when the results are full or memory ran out. */
-static DWORD walk_root(FsListing *l, const wchar_t *base, bool absolute, WalkBufs *b, double *last, bool *full_stop) {
-    DirQueue q = { 0 };
-    DWORD root_err = 0;
-    if (!queue_push(&q, L"", 0)) return ERROR_NOT_ENOUGH_MEMORY;
+/* Length without trailing backslashes. */
+static int trimmed_len(const wchar_t *p) {
+    int n = (int)wcslen(p);
+    while (n && p[n - 1] == L'\\') n--;
+    return n;
+}
+
+/* A search of several roots doesn't walk into a folder that is one of the other roots (it is walked as its
+ * own root, so nothing is listed twice) or that the caller excluded. The folder is base\rel. */
+static bool skipped_dir(const FsListing *l, const wchar_t *base, const wchar_t *rel, int rl, wchar_t *buf) {
+    if (!l->skip_count) return false;
+    int bl = trimmed_len(base);
+    int n = bl + 1 + rl;
+    if (n >= WALK_CAP) return false;
+    memcpy(buf, base, sizeof(wchar_t) * (size_t)bl);
+    buf[bl] = L'\\';
+    memcpy(buf + bl + 1, rel, sizeof(wchar_t) * (size_t)rl);
+    buf[n] = 0;
+    for (int i = 0; i < l->skip_count; i++) {
+        int sl = trimmed_len(l->skip[i]);
+        if (sl == n && _wcsnicmp(buf, l->skip[i], (size_t)n) == 0) return true;
+    }
+    return false;
+}
+
+/* One root's breadth-first walk, resumable: a search of several roots takes turns between them, so a big
+ * drive doesn't keep the others waiting and shallow matches on every drive arrive first. */
+typedef struct Walk {
+    const wchar_t *base;
+    int base_len;
+    bool absolute;                  /* results carry full folder paths (several roots) */
+    DirQueue q;
+    bool root;                      /* the next folder read is the root itself */
+    DWORD err;                      /* the root couldn't be read at all */
+} Walk;
+
+static void walk_begin(Walk *w, const wchar_t *base, bool absolute, WalkBufs *b) {
+    memset(w, 0, sizeof *w);
+    w->base = base;
+    w->base_len = (int)wcslen(base);
+    w->absolute = absolute;
+    w->root = true;
+    if (!queue_push(&w->q, L"", 0)) { w->err = ERROR_NOT_ENOUGH_MEMORY; return; }
     path_for_api(b->api, WALK_CAP, base);
     DWORD a = GetFileAttributesW(b->api);
-    if (a == INVALID_FILE_ATTRIBUTES) root_err = GetLastError();
-    else if (!(a & FILE_ATTRIBUTE_DIRECTORY)) root_err = ERROR_DIRECTORY;
-    int base_len = (int)wcslen(base);
-    bool root = true;
-    while (!root_err && !*full_stop && q.head < q.count && !l->stop) {
-        wchar_t *dir_rel = q.items[q.head];
-        q.items[q.head++] = NULL;
+    if (a == INVALID_FILE_ATTRIBUTES) w->err = GetLastError();
+    else if (!(a & FILE_ATTRIBUTE_DIRECTORY)) w->err = ERROR_DIRECTORY;
+}
+
+static bool walk_done(const Walk *w) { return w->err || w->q.head >= w->q.count; }
+
+static void walk_end(Walk *w) {
+    for (int i = w->q.head; i < w->q.count; i++) free(w->q.items[i]);
+    free(w->q.items);
+    w->q = (DirQueue){ 0 };
+}
+
+/* Reads up to max_dirs folders of the walk, adding what the query matches. Results keep their folder relative
+ * to the root, or (absolute) as a full path. *full_stop is set when the results are full or memory ran out. */
+static void walk_step(FsListing *l, Walk *w, int max_dirs, WalkBufs *b, double *last, bool *full_stop) {
+    const wchar_t *base = w->base;
+    const int base_len = w->base_len;
+    const bool absolute = w->absolute;
+    DirQueue *q = &w->q;
+    int dirs = 0;
+    while (!w->err && !*full_stop && q->head < q->count && !l->stop && dirs++ < max_dirs) {
+        wchar_t *dir_rel = q->items[q->head];
+        q->items[q->head++] = NULL;
         int drl = (int)wcslen(dir_rel);
         bool ok = drl ? path_join(b->full, WALK_CAP, base, dir_rel)
                       : (wcsncpy(b->full, base, WALK_CAP - 1), b->full[WALK_CAP - 1] = 0, true);
@@ -502,11 +558,11 @@ static DWORD walk_root(FsListing *l, const wchar_t *base, bool absolute, WalkBuf
         if (f == INVALID_HANDLE_VALUE) {
             DWORD e = ok ? GetLastError() : ERROR_FILENAME_EXCED_RANGE;
             if (e != ERROR_FILE_NOT_FOUND && e != ERROR_NO_MORE_FILES) {
-                if (root) root_err = e;
+                if (w->root) w->err = e;
                 else InterlockedIncrement(&l->skipped);
             }
             free(dir_rel);
-            root = false;
+            w->root = false;
             continue;
         }
         const char *dir_u8 = NULL;
@@ -544,7 +600,7 @@ static DWORD walk_root(FsListing *l, const wchar_t *base, bool absolute, WalkBuf
                 }
             }
             if ((attrs & FILE_ATTRIBUTE_DIRECTORY) && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT) &&
-                !queue_push(&q, b->rel, rl)) {
+                !(absolute && skipped_dir(l, base, b->rel, rl, b->dir_abs)) && !queue_push(q, b->rel, rl)) {
                 *full_stop = true;
                 break;
             }
@@ -553,38 +609,60 @@ static DWORD walk_root(FsListing *l, const wchar_t *base, bool absolute, WalkBuf
         FindClose(f);
         free(dir_rel);
         InterlockedIncrement(&l->folders);
-        root = false;
+        w->root = false;
         search_publish(l, last);
     }
-    for (int i = q.head; i < q.count; i++) free(q.items[i]);
-    free(q.items);
-    return root_err;
+}
+
+/* Walks one root to the end. Returns the root's own error, if it couldn't be read at all. */
+static DWORD walk_root(FsListing *l, const wchar_t *base, bool absolute, WalkBufs *b, double *last, bool *full_stop) {
+    Walk w;
+    walk_begin(&w, base, absolute, b);
+    while (!walk_done(&w) && !*full_stop && !l->stop) walk_step(l, &w, 1 << 30, b, last, full_stop);
+    DWORD err = w.err;
+    walk_end(&w);
+    return err;
 }
 
 static DWORD WINAPI search_worker(void *arg) {
     FsListing *l = arg;
     WalkBufs b = { malloc(sizeof(wchar_t) * WALK_CAP), malloc(sizeof(wchar_t) * WALK_CAP),
-                   malloc(sizeof(wchar_t) * WALK_CAP), malloc(sizeof(wchar_t) * WALK_CAP), NULL };
+                   malloc(sizeof(wchar_t) * WALK_CAP), malloc(sizeof(wchar_t) * WALK_CAP),
+                   malloc(sizeof(wchar_t) * WALK_CAP) };
     DWORD err = 0;
     double last = 0;
     bool full_stop = false;
-    if (!b.full || !b.api || !b.pattern || !b.rel) {
+    if (!b.full || !b.api || !b.pattern || !b.rel || !b.dir_abs) {
         err = ERROR_NOT_ENOUGH_MEMORY;
     } else if (!l->roots) {
         err = walk_root(l, l->dir, false, &b, &last, &full_stop);
     } else {
-        /* several roots: one that's missing or unreadable is skipped, not the whole search */
+        /* several roots: they take turns, 64 folders each, so every drive's shallow matches come early. One
+         * that's missing or unreadable is skipped, not the whole search. */
         int failed = 0;
-        for (int i = 0; i < l->root_count && !full_stop && !l->stop; i++) {
-            DWORD e = walk_root(l, l->roots[i], true, &b, &last, &full_stop);
-            if (e) { failed++; InterlockedIncrement(&l->skipped); if (!err) err = e; }
+        Walk *walks = calloc((size_t)l->root_count, sizeof *walks);
+        if (!walks) err = ERROR_NOT_ENOUGH_MEMORY;
+        for (int i = 0; walks && i < l->root_count; i++) walk_begin(&walks[i], l->roots[i], true, &b);
+        for (bool more = walks != NULL; more && !full_stop && !l->stop;) {
+            more = false;
+            for (int i = 0; i < l->root_count && !full_stop && !l->stop; i++) {
+                if (walk_done(&walks[i])) continue;
+                walk_step(l, &walks[i], 64, &b, &last, &full_stop);
+                more = true;
+            }
         }
-        if (failed < l->root_count) err = 0;
+        for (int i = 0; walks && i < l->root_count; i++) {
+            if (walks[i].err) { failed++; InterlockedIncrement(&l->skipped); if (!err) err = walks[i].err; }
+            walk_end(&walks[i]);
+        }
+        if (walks && failed < l->root_count) err = 0;
+        free(walks);
     }
     free(b.full);
     free(b.api);
     free(b.pattern);
     free(b.rel);
+    free(b.dir_abs);
     if (err && !l->stop) {
         fail(l, err);
         release(l);
@@ -1190,6 +1268,11 @@ FsListing *fs_search(const wchar_t *root, Query *q, const FsOptions *options) {
 }
 
 FsListing *fs_search_roots(const wchar_t *const *roots, int count, Query *q, const FsOptions *options) {
+    return fs_search_roots_except(roots, count, NULL, 0, q, options);
+}
+
+FsListing *fs_search_roots_except(const wchar_t *const *roots, int count, const wchar_t *const *exclude,
+                                  int exclude_count, Query *q, const FsOptions *options) {
     if (count <= 0) { query_free(q); return NULL; }
     FsListing *l = start(roots[0], options, q, NULL);   /* the roots go in before the worker starts */
     if (!l) return NULL;
@@ -1200,6 +1283,14 @@ FsListing *fs_search_roots(const wchar_t *const *roots, int count, Query *q, con
         l->root_count = i + 1;
     }
     if (!l->roots || l->root_count < count) { l->refs = 1; release(l); return NULL; }
+    if (exclude_count < 0) exclude_count = 0;
+    l->skip = calloc((size_t)(count + exclude_count), sizeof *l->skip);
+    if (!l->skip) { l->refs = 1; release(l); return NULL; }
+    for (int i = 0; i < count + exclude_count; i++) {
+        l->skip[i] = w_dup(i < count ? roots[i] : exclude[i - count]);
+        if (!l->skip[i]) { l->refs = 1; release(l); return NULL; }
+        l->skip_count = i + 1;
+    }
     l->thread = CreateThread(NULL, 0, search_worker, l, 0, NULL);
     if (!l->thread) { l->refs = 1; release(l); return NULL; }
     return l;

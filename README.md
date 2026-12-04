@@ -88,11 +88,14 @@ in the folder and below it with [ripgrep](https://github.com/BurntSushi/ripgrep)
 
 ### Everywhere, examples and Back
 
-- **Ctrl+Shift+F** searches all your folders: it goes Home and searches the names of everything in Desktop,
-  Documents, Downloads, Pictures, Music and Videos (each once, even where one sits inside another). Text already
-  in the box comes along. Results show their full folder, and the status line reads "12 results in your
-  folders". A folder that's missing or can't be read is skipped and counted. Typing in Home's box does the same.
-  Searching inside files needs a folder, so the Contents switch isn't offered on Home.
+- **Ctrl+Shift+F** searches all your folders and drives: it goes Home and searches the names of everything in
+  Desktop, Documents, Downloads, Pictures, Music and Videos, then every drive that's ready: local, USB and other
+  removable drives, and cloud drives. Network drives and CD drives are left out. The drives take turns, 64 folders
+  at a time, so a big C: doesn't hold the others back and shallow matches everywhere come first. A known folder
+  on a drive is searched once. The Windows folder is skipped unless *Hidden items* is on. Text already in the box
+  comes along. Results show their full folder, and the status line reads "12 results in your folders and drives".
+  A folder that's missing or can't be read is skipped and counted. Typing in Home's box does the same. Searching
+  inside files needs a folder, so the Contents switch isn't offered on Home.
 - **Examples:** while the box is focused and empty, a menu under it lists queries to try (`ext:pdf`,
   `size:>100mb`, `date:week`, a phrase, an exclusion, `folder:`, `regex:`), or ripgrep patterns in Contents
   mode. A click puts the example in the box and keeps typing there.

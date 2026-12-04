@@ -234,10 +234,14 @@ static bool path_within(const wchar_t *inner, const wchar_t *outer) {
     return wcslen(inner) >= n && _wcsnicmp(inner, outer, n) == 0 && (inner[n] == 0 || inner[n] == L'\\');
 }
 
-/* Home's search (Ctrl+Shift+F): the known folders (Desktop, Documents, Downloads and the rest), each once even
- * where one sits inside another. */
+/* Home's search (Ctrl+Shift+F): the known folders (Desktop, Documents, Downloads and the rest) first, each once
+ * even where one sits inside another, then every drive that's ready: local, removable (USB) and cloud drives.
+ * Network drives are left out (walking a share can take minutes). A known folder on a drive is walked once, as
+ * its own root. The Windows folder is left out unless hidden items are shown: it is hundreds of thousands of
+ * system files. */
 static FsListing *search_everywhere(Query *q, const FsOptions *o) {
-    const wchar_t *roots[countof(app.places)];
+    static Drive drives[26];
+    const wchar_t *roots[countof(app.places) + 26];
     int n = 0;
     for (int i = 0; i < app.place_count; i++) {
         bool inside = false;
@@ -247,7 +251,15 @@ static FsListing *search_everywhere(Query *q, const FsOptions *o) {
                 inside = true;
         if (!inside) roots[n++] = app.places[i].path;
     }
-    return fs_search_roots(roots, n, q, o);
+    int dn = shell_drives(drives, 26);
+    for (int i = 0; i < dn; i++)
+        if (drives[i].ready && drives[i].type != DRIVE_REMOTE && drives[i].type != DRIVE_CDROM)
+            roots[n++] = drives[i].root;
+    static wchar_t windir[MAX_PATH];
+    const wchar_t *exclude[1];
+    int en = 0;
+    if (!app.show_hidden && GetWindowsDirectoryW(windir, MAX_PATH)) exclude[en++] = windir;
+    return fs_search_roots_except(roots, n, exclude, en, q, o);
 }
 
 /* Runs typed as a search, keeping whatever is on screen until the new results arrive. */
@@ -268,7 +280,7 @@ static void start_search(Tab *t) {
         if (pattern[0] && can_run && t->kind == LOC_HOME) {
             can_run = false;
             snprintf(t->search_err, sizeof t->search_err,
-                     "Home searches the names of everything in your folders. To search inside files, open a folder first.");
+                     "Home searches the names of everything in your folders and drives. To search inside files, open a folder first.");
         }
     } else {
         q = t->search_q[0] ? query_parse(t->search_q, filetime_now(), t->search_err, sizeof t->search_err) : NULL;

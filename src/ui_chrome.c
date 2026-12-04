@@ -389,7 +389,7 @@ static void contents_toggle(Tab *t) {
 }
 
 static void search_placeholder(const Tab *t, char *ph, int cap) {
-    if (t->kind == LOC_HOME) snprintf(ph, (size_t)cap, "Search all your folders");
+    if (t->kind == LOC_HOME) snprintf(ph, (size_t)cap, "Search folders and drives");
     else snprintf(ph, (size_t)cap, t->content ? "Search inside files in %s" : "Search %s", t->title);
 }
 
@@ -593,7 +593,7 @@ void ui_search_menu(void) {
                 .shadow = L.float_shadow, .animate = L.ui) {
         hovered = bare_this().hovered;
         bare_row(.width = BARE_GROW, .pad = { 4, 10, 4, 10 }) {
-            bare_text(content ? "Search inside files" : t->kind == LOC_HOME ? "Search all your folders" : "Try",
+            bare_text(content ? "Search inside files" : t->kind == LOC_HOME ? "Search folders and drives" : "Try",
                       .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = L.faint, .nowrap = true);
         }
         for (int i = 0; i < n; i++) {
@@ -617,7 +617,7 @@ void ui_search_menu(void) {
         bare_row(.width = BARE_GROW, .pad = { 4, 6, 4, 6 }) { bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline); }
         const char *hint = t->kind == LOC_HOME ? "Searches Desktop, Documents, Downloads, Pictures, Music and Videos"
                          : content           ? "The page button switches back to names"
-                                             : "Ctrl+Shift+F searches all your folders";
+                                             : "Ctrl+Shift+F searches every folder and drive";
         bare_row(.width = BARE_GROW, .pad = { 2, 10, 4, 10 }) {
             bare_text(hint, .font = app.font, .size = 11, .color = L.faint, .nowrap = true, .ellipsis = true);
         }
