@@ -71,16 +71,39 @@ void ui_summary(Tab *t, char *out, int cap) {
     out[0] = 0;
     if (t->kind == LOC_DIR) {
         int n = tab_count(t);
-        k += snprintf(out + k, (size_t)(cap - k), n == 1 ? "1 item" : "%d items", n);
-        if (t->filter[0] && k < cap) k += snprintf(out + k, (size_t)(cap - k), " of %d", t->snap.count);
+        bool searching = tab_searching(t);
+        if (searching && tab_content_shown(t)) {
+            if (n == 1) k += snprintf(out + k, (size_t)(cap - k), "1 file in %s and its subfolders contains it", t->title);
+            else k += snprintf(out + k, (size_t)(cap - k), "%d files in %s and its subfolders contain it", n, t->title);
+        } else if (searching) {   /* the scope stays in view with the results */
+            if (n == 1) k += snprintf(out + k, (size_t)(cap - k), "1 result in %s and its subfolders", t->title);
+            else k += snprintf(out + k, (size_t)(cap - k), "%d results in %s and its subfolders", n, t->title);
+        } else {
+            k += snprintf(out + k, (size_t)(cap - k), n == 1 ? "1 item" : "%d items", n);
+            if (t->filter[0] && k < cap) k += snprintf(out + k, (size_t)(cap - k), " of %d", t->snap.count);
+        }
         if (t->sel.count && k < cap) {
             char sz[32] = "";
             if (t->sel_files) fmt_size(sz, sizeof sz, t->sel_bytes);
             k += snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  %d selected%s%s%s", t->sel.count,
                           sz[0] ? "  \xC2\xB7  " : "", sz, t->sel_dirs && t->sel_files ? " + folders" : "");
         }
-        bool loading = t->snap.status == FS_LOADING || (t->snap.status == FS_READY && !t->snap.sorted);
-        if (loading && k < cap) snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  loading\xE2\x80\xA6");
+        if (searching && t->progress.skipped && k < cap)
+            k += snprintf(out + k, (size_t)(cap - k), t->progress.skipped == 1 ? "  \xC2\xB7  1 folder skipped"
+                                                                              : "  \xC2\xB7  %d folders skipped",
+                          t->progress.skipped);
+        if (searching && t->progress.cloud && k < cap)
+            k += snprintf(out + k, (size_t)(cap - k), t->progress.cloud == 1 ? "  \xC2\xB7  1 online-only file not searched"
+                                                                            : "  \xC2\xB7  %d online-only files not searched",
+                          t->progress.cloud);
+        if (searching && t->progress.truncated && k < cap)
+            k += snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  first %d shown", FS_SEARCH_MAX);
+        if (tab_search_pending(t) && k < cap) {
+            snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  searching\xE2\x80\xA6");
+        } else {
+            bool loading = t->snap.status == FS_LOADING || (t->snap.status == FS_READY && !t->snap.sorted);
+            if (loading && k < cap) snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  loading\xE2\x80\xA6");
+        }
     } else {
         Drive d[26];
         int dn = shell_drives(d, 26);
@@ -107,11 +130,8 @@ static void status_line(Tab *t) {
     bare_row(.id = BARE_ID("status"), .width = BARE_GROW, .height = 26, .pad = { 0, 14, 0, 16 }, .gap = 14,
              .align = BARE_CENTER, .color = L.panel) {
         bare_text(text, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true);
-        if (t->filter[0]) {
-            char scope[NAME_MAX_U8 + 32];
-            snprintf(scope, sizeof scope, "Filtered in %s", t->title);
-            bare_text(scope, .font = app.font, .size = 12, .color = L.accent, .nowrap = true);
-        }
+        if (tab_searching(t))
+            bare_text("Ctrl+Enter opens the folder", .font = app.font, .size = 12, .color = L.faint, .nowrap = true);
         bare_box(.width = BARE_GROW);
         if (t->kind == LOC_DIR) {
             for (int m = 0; m < 2; m++) {
@@ -302,8 +322,12 @@ void ui_preview(void) {
                               .align = BARE_CENTER, .shadow = L.text_shadow);
                 }
             } else {
-                char p[ADDR_MAX * 3];
-                snprintf(p, sizeof p, t->path_u8[strlen(t->path_u8) - 1] == '\\' ? "%s%s" : "%s\\%s", t->path_u8, e->name);
+                char p[ADDR_MAX * 3], where[ADDR_MAX * 3];
+                wchar_t wp[ADDR_MAX], wparent[ADDR_MAX];
+                tab_entry_path(t, e, wp, countof(wp));
+                u8_from_w(p, sizeof p, wp, -1);
+                if (path_parent(wp, wparent, countof(wparent))) u8_from_w(where, sizeof where, wparent, -1);
+                else snprintf(where, sizeof where, "%s", t->path_u8);
                 float k = bare_pixel_scale();
                 const char *x = e->name + e->ext;
                 bool pic = !fs_is_dir(e) && (_stricmp(x, "jpg") == 0 || _stricmp(x, "jpeg") == 0 || _stricmp(x, "png") == 0 ||
@@ -327,7 +351,7 @@ void ui_preview(void) {
                 meta("Type", shell_type(e)->name);
                 meta("Size", size);
                 meta("Modified", when);
-                meta("Location", t->path_u8);
+                meta("Location", where);
                 if (text[0]) {
                     bare_column(.width = BARE_GROW, .padding = 12, .radius = L.liquid ? 12.0f : 4.0f,
                                 .color = L.liquid ? BARE_RGBA(0, 0, 0, L.dark ? 60 : 20) : L.field, .clip = true) {

@@ -335,6 +335,61 @@ static void address_field(Tab *t) {
 
 /* ---- the tool bar ------------------------------------------------------------------------------- */
 
+/* The search box's keys: Enter opens the selected (or first) result, Ctrl+Enter its folder, Down moves into
+ * the results, Esc clears the box (a second Esc leaves it). The field swallows Enter and Esc, so Enter
+ * arrives as submitted and Esc is seen as the key going down while the field had focus. */
+static void search_keys(Tab *t, bool had_focus, BareState field) {
+    static bool esc_was;
+    bool esc = bare_key_down(BARE_KEY_ESCAPE), esc_hit = esc && !esc_was;
+    esc_was = esc;
+    if (had_focus && esc_hit) {
+        if (t->filter[0]) { t->filter[0] = 0; bare_focus(BARE_ID("search")); }
+        return;
+    }
+    bool down = had_focus && bare_key_pressed(BARE_KEY_DOWN);
+    if ((!field.submitted && !down) || t->kind != LOC_DIR || !t->filter[0] || tab_count(t) == 0) return;
+    int p = t->focus ? tab_find(t, t->focus) : -1;
+    if (p < 0) {
+        p = 0;
+        tab_select_none(t);
+        t->focus = tab_at(t, 0)->id;
+        tab_select(t, t->focus, true);
+        t->anchor = 0;
+        t->reveal = true;
+    }
+    if (down) { bare_focus(0); return; }
+    if (bare_key_down(BARE_KEY_CTRL) && tab_searching(t)) tab_reveal(t, tab_at(t, p));
+    else tab_open_selection(t);
+}
+
+/* Names or the text inside files: a small switch at the end of the search box, labelled while it's on. */
+static bool refocus_search;   /* the toggle's press blurred the field: give it back before it's built */
+
+static void search_refocus(void) {
+    if (!refocus_search) return;
+    refocus_search = false;
+    bare_focus(BARE_ID("search"));
+}
+
+static void contents_toggle(Tab *t) {
+    bool on = t->content;
+    bare_row(.id = BARE_ID("contents"), .height = 24, .radius = L.liquid ? 12.0f : 4.0f,
+             .pad = { 0, on ? 9.0f : 6.0f, 0, on ? 8.0f : 6.0f }, .gap = 5, .align = BARE_CENTER,
+             .color = on ? L.sel : BARE_CLEAR, .border = 1, .border_color = on ? L.sel_border : BARE_CLEAR,
+             .hover = { .color = on ? L.sel_hover : L.hover }, .animate = L.fast) {
+        BareState st = bare_this();
+        if (st.clicked) tab_set_content(t, !on);
+        /* the field was built earlier this frame, so a focus set now would be dropped: next frame, then */
+        if (st.clicked) { refocus_search = true; bare_wake_in(0); }
+        ui_icon(IC_DOC, 12, on ? L.text : L.muted);
+        if (on) bare_text("Contents", .font = app.font, .size = 12, .color = L.text, .nowrap = true);
+    }
+}
+
+static void search_placeholder(const Tab *t, char *ph, int cap) {
+    snprintf(ph, (size_t)cap, t->content ? "Search inside files in %s" : "Search %s", t->title);
+}
+
 void ui_toolbar(void) {
     Tab *t = active_tab();
     if (!t) return;
@@ -376,20 +431,23 @@ void ui_toolbar(void) {
         }
         bare_box(.width = 4);
 
-        /* search: filters this folder as you type (global search comes with milestone 2) */
+        /* search: filters this folder as you type, then searches its subfolders (tabs.c) */
         bare_row(.id = BARE_ID("searchbox"), .width = app.win.x > 1000 ? 280.0f : 200.0f, .height = liquid ? 36.0f : 32.0f,
                  .radius = liquid ? 18.0f : 4.0f, .pad = { 0, 6, 0, 12 }, .gap = 8, .align = BARE_CENTER, .clip = true,
                  .color = L.field, .border = 1,
                  .border_color = bare_focused() == BARE_ID("search") ? L.accent : L.field_border, .animate = L.fast) {
             ui_icon(IC_SEARCH, 13, L.muted);
-            char ph[NAME_MAX_U8 + 16];
-            snprintf(ph, sizeof ph, "Search %s", t->title);
+            char ph[NAME_MAX_U8 + 32];
+            search_placeholder(t, ph, sizeof ph);
             /* no box of its own; the text's line sits centred in the bar's 28 px */
             BareBox plain = { .color = { 0, 0, 0, 0 }, .border = 0 };
             plain.pad.top = plain.pad.bottom = (28 - L.font * 1.3f) / 2;
             BareTextStyle ts = { .font = app.font, .size = L.font, .color = L.text };
-            bare_input(t->filter, sizeof t->filter, .id = BARE_ID("search"), .style = &plain, .text_style = &ts,
-                       .placeholder = ph, .width = BARE_GROW, .caret = L.accent);
+            search_refocus();
+            bool had = bare_focused() == BARE_ID("search");
+            search_keys(t, had, bare_input(t->filter, sizeof t->filter, .id = BARE_ID("search"), .style = &plain,
+                                           .text_style = &ts, .placeholder = ph, .width = BARE_GROW, .caret = L.accent));
+            contents_toggle(t);
             if (t->filter[0]) {
                 bare_stack(.id = BARE_ID("search_x"), .width = 22, .height = 22, .radius = 11, .align = BARE_CENTER,
                            .hover = { .color = L.hover }, .animate = L.fast) {
@@ -523,13 +581,16 @@ static void search_pill(Tab *t, float w) {
              .color = L.field, .border = 1, .border_color = focused ? L.accent : L.field_border,
              .animate = L.fast, .animate_layout = L.ui) {
         ui_icon(IC_SEARCH, 13, focused ? L.accent : L.muted);
-        char ph[NAME_MAX_U8 + 16];
-        snprintf(ph, sizeof ph, "Search %s", t->title);
+        char ph[NAME_MAX_U8 + 32];
+        search_placeholder(t, ph, sizeof ph);
         BareBox plain = { .color = { 0, 0, 0, 0 }, .border = 0 };
         plain.pad.top = plain.pad.bottom = (28 - L.font * 1.3f) / 2;
         BareTextStyle ts = { .font = app.font, .size = L.font, .color = L.text };
-        bare_input(t->filter, sizeof t->filter, .id = BARE_ID("search"), .style = &plain, .text_style = &ts,
-                   .placeholder = ph, .width = BARE_GROW, .caret = L.accent);
+        search_refocus();
+        bool had = bare_focused() == BARE_ID("search");
+        search_keys(t, had, bare_input(t->filter, sizeof t->filter, .id = BARE_ID("search"), .style = &plain,
+                                       .text_style = &ts, .placeholder = ph, .width = BARE_GROW, .caret = L.accent));
+        contents_toggle(t);
         if (t->filter[0]) {
             bare_stack(.id = BARE_ID("search_x"), .width = 24, .height = 24, .radius = 12, .align = BARE_CENTER,
                        .color = L.hover, .hover = { .color = L.press }, .animate = L.fast) {

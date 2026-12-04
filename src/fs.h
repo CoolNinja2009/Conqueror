@@ -30,6 +30,13 @@ typedef struct FsEntry {
     uint32_t attrs;
     uint16_t name_len;      /* bytes */
     uint16_t ext;           /* offset of the extension (after the dot) in name; name_len if none */
+    uint8_t rank;           /* searches: how well the name matches (QUERY_RANK_*, lower is better) */
+    const char *dir;        /* searches: the parent folder below the search root ("" for the root
+                             * itself, "src\ui"); NULL in a folder listing */
+    const char *snippet;    /* content searches: the first matching line, trimmed (UTF-8); NULL otherwise */
+    uint32_t line;          /* its line number */
+    uint16_t hit, hit_len;  /* the match within snippet, in bytes */
+    uint16_t hits;          /* matching lines in the file, at most FS_CONTENT_HITS */
 } FsEntry;
 
 static inline bool fs_is_dir(const FsEntry *e) { return (e->attrs & FS_ATTR_DIR) != 0; }
@@ -43,7 +50,7 @@ typedef enum FsStatus {
     FS_FAILED               /* anything else: see the error code */
 } FsStatus;
 
-typedef enum FsSort { FS_SORT_NAME = 0, FS_SORT_DATE, FS_SORT_TYPE, FS_SORT_SIZE } FsSort;
+typedef enum FsSort { FS_SORT_NAME = 0, FS_SORT_DATE, FS_SORT_TYPE, FS_SORT_SIZE, FS_SORT_RELEVANCE, FS_SORT_FOLDER } FsSort;
 
 typedef struct FsOptions {
     bool hidden;            /* include hidden and system items */
@@ -72,6 +79,37 @@ void           fs_sort(FsListing *l, FsSort sort, bool desc);
 uint32_t       fs_volume(FsListing *l);            /* volume serial number (0 until known) */
 /* Milliseconds from fs_open to the first published entries and to completion (-1 until then). */
 void           fs_timing(FsListing *l, double *first_ms, double *done_ms);
+
+/* Searches: everything below root (root itself excluded) that matches q, as a listing. It walks the
+ * tree breadth first on its own worker, so shallow matches arrive first, and skips folders it can't
+ * read, reparse points (junctions, links) and, unless options->hidden, hidden items. Takes ownership
+ * of q. Release it like a listing; that cancels the walk. */
+struct Query;
+FsListing *fs_search(const wchar_t *root, struct Query *q, const FsOptions *options);
+
+/* Content searches: files below root whose text contains pattern (case-insensitive; a regular expression
+ * when regex), found by ripgrep (rg, at the path given). A metadata-only walk first lists what rg must
+ * leave alone: online-only cloud files (reading them would download them), reparse points and, unless
+ * options->hidden, hidden items. Results carry the first matching line. A pattern rg rejects ends the
+ * search with no results and the reason in FsSearchProgress.error. */
+FsListing *fs_content_search(const wchar_t *root, const char *pattern, bool regex, const wchar_t *rg,
+                             const FsOptions *options);
+#define FS_CONTENT_HITS 100   /* matching lines counted per file */
+bool fs_is_content(const FsListing *l);   /* made by fs_content_search: rows carry snippets */
+
+/* Finds rg.exe: %BARESPLORER_RG%, then beside BareSplorer.exe, then the absolute folders on PATH (never the
+ * current folder). */
+bool fs_find_rg(wchar_t *out, int cap);
+
+typedef struct FsSearchProgress {
+    int folders;            /* folders read so far */
+    int skipped;            /* folders that couldn't be read (denied, gone, not ready) */
+    int cloud;              /* content searches: online-only files left out */
+    bool truncated;         /* stopped at FS_SEARCH_MAX results */
+    char error[200];        /* content searches: why rg refused the pattern */
+} FsSearchProgress;
+#define FS_SEARCH_MAX 250000
+FsSearchProgress fs_search_progress(FsListing *l);
 
 /* Change notifications for one folder: fs_watch_changed is true (once) after
  * something in it was created, deleted, renamed or written. */

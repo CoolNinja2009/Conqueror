@@ -18,6 +18,8 @@ static void setup(void) {
     fx_dir(L"with space");
     fx_dir(L"Ünïcødé ✓");
     fx_file(L"Tom & Jerry.txt", "hi");
+    fx_dir(L"A&B");
+    fx_file(L"A&B\\report&final.txt", "amp");
     fx_file(L"notes.txt", "notes");
     fx_file(L"run me.bat", "@echo hi");
     fx_path(cwd, L"Projects");
@@ -180,6 +182,82 @@ TEST(unc_folders_go_through_pushd) {
     CHECK(wcsstr(l.cmdline, L"& echo \"a&b\"\"") != NULL);
 }
 
+TEST(ampersands_in_names_are_plain_characters) {
+    wchar_t want[MAX_PATH * 2];
+    addr_classify(L"..\\A&B\\report&final.txt", cwd, &r);               /* an ampersand in a name, not a separator */
+    fx_path(want, L"A&B\\report&final.txt");
+    CHECK(r.kind == ADDR_FILE);
+    CHECK_WSTR(r.path, want);
+
+    addr_classify(L"..\\A&B", cwd, &r);
+    fx_path(want, L"A&B");
+    CHECK(r.kind == ADDR_FOLDER);
+    CHECK_WSTR(r.path, want);
+
+    wchar_t quoted[MAX_PATH * 2 + 4];
+    _snwprintf(quoted, countof(quoted), L"\"%ls\"", want);
+    addr_classify(quoted, NULL, &r);
+    CHECK(r.kind == ADDR_FOLDER);
+    CHECK_WSTR(r.path, want);
+}
+
+TEST(quoted_paths_and_trailing_spaces) {
+    wchar_t want[MAX_PATH * 2], typed[MAX_PATH * 2 + 16];
+    fx_path(want, L"with space");
+
+    _snwprintf(typed, countof(typed), L"  \"%ls\"  \t", want);     /* quotes, padding and a trailing tab */
+    addr_classify(typed, NULL, &r);
+    CHECK(r.kind == ADDR_FOLDER);
+    CHECK_WSTR(r.path, want);
+
+    _snwprintf(typed, countof(typed), L"\"%ls\"\r\n", want);      /* line ending after the closing quote */
+    addr_classify(typed, NULL, &r);
+    CHECK(r.kind == ADDR_FOLDER);
+    CHECK_WSTR(r.path, want);
+
+    _snwprintf(typed, countof(typed), L"%ls   ", want);            /* unquoted, padded with spaces */
+    addr_classify(typed, cwd, &r);
+    CHECK(r.kind == ADDR_FOLDER);
+    CHECK_WSTR(r.path, want);
+
+    fx_path(want, L"notes.txt");
+    _snwprintf(typed, countof(typed), L"\"%ls", want);            /* one quote: never silently opens the file */
+    addr_classify(typed, NULL, &r);
+    CHECK(r.kind == ADDR_UNRESOLVED && r.looks_like_path);
+}
+
+TEST(cmd_c_with_ampersands) {
+    AddrLaunch l;
+    addr_classify(L"cmd /c echo a & echo b", cwd, &r);             /* "&" stays with cmd, not the shell */
+    CHECK(r.kind == ADDR_CMD_TAIL && !r.keep_open);
+    CHECK_WSTR(r.args, L"/c echo a & echo b");
+    CHECK(addr_build(&r, cwd, &l));
+    CHECK(wcsstr(l.cmdline, L"cmd.exe\" /c echo a & echo b") != NULL);
+
+    addr_classify(L"cmd /C dir /b & pause", cwd, &r);
+    CHECK(r.kind == ADDR_CMD_TAIL && !r.keep_open);
+    CHECK_WSTR(r.args, L"/C dir /b & pause");
+
+    addr_classify(L"cmd /k dir & cd ..", cwd, &r);
+    CHECK(r.kind == ADDR_CMD_TAIL && r.keep_open);
+    CHECK_WSTR(r.args, L"/k dir & cd ..");
+}
+
+TEST(unc_folder_with_spaces_and_ampersands) {
+    const wchar_t *unc = L"\\\\server\\share\\my dir & more";
+    AddrLaunch l;
+    addr_classify(L"cmd /c echo a & echo b", unc, &r);
+    CHECK(r.kind == ADDR_CMD_TAIL && !r.keep_open);
+    CHECK(addr_build(&r, unc, &l));
+    CHECK(wcsstr(l.cmdline, L"/s /c \"pushd \"\\\\server\\share\\my dir & more\" ||") != NULL);
+    CHECK(wcsstr(l.cmdline, L"& echo a & echo b\"") != NULL);       /* the user's text survives pushd */
+    CHECK(wcsstr(l.workdir, L"\\\\") != l.workdir);               /* never a UNC working folder for cmd */
+
+    addr_classify(L"cmd", unc, &r);
+    CHECK(addr_build(&r, unc, &l));
+    CHECK(wcsstr(l.cmdline, L"pushd \"\\\\server\\share\\my dir & more\"") != NULL);
+}
+
 TEST(folder_suggestions) {
     wchar_t list[8][ADDR_MAX];
     int n = addr_suggest(L"nested\\de", cwd, list, 8);
@@ -188,7 +266,7 @@ TEST(folder_suggestions) {
     wchar_t typed[MAX_PATH * 2];
     _snwprintf(typed, countof(typed), L"%ls\\", fixture_root);
     n = addr_suggest(typed, NULL, list, 8);
-    CHECK(n == 5);                                                    /* every folder, no files */
+    CHECK(n == 6);                                                    /* every folder, no files */
     CHECK(addr_suggest(L"cmd", cwd, list, 8) == 0);
 }
 
@@ -203,6 +281,10 @@ int main(void) {
     RUN(misspelled_paths_and_text_never_run);
     RUN(virtual_locations_have_no_working_folder);
     RUN(unc_folders_go_through_pushd);
+    RUN(ampersands_in_names_are_plain_characters);
+    RUN(quoted_paths_and_trailing_spaces);
+    RUN(cmd_c_with_ampersands);
+    RUN(unc_folder_with_spaces_and_ampersands);
     RUN(folder_suggestions);
     fx_end();
     return TEST_EXIT();

@@ -29,6 +29,7 @@ add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WIN
 add_library(splorer_core STATIC
     src/util.c
     src/fs.c
+    src/query.c
     src/addr.c
 )
 target_include_directories(splorer_core PUBLIC src)
@@ -60,10 +61,10 @@ else()
     target_link_options(BareSplorer PRIVATE -mwindows)
 endif()
 
-# Headless tests (no window, no GPU): address bar rules and directory loading,
+# Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr fs)
+foreach(name addr fs search)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

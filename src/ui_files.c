@@ -26,8 +26,27 @@ static bool is_picture_ext(const char *ext) {
 }
 
 static void entry_u8_path(const Tab *t, const FsEntry *e, char *out, int cap) {
-    bool root = t->path_u8[0] && t->path_u8[strlen(t->path_u8) - 1] == '\\';
-    snprintf(out, (size_t)cap, root ? "%s%s" : "%s\\%s", t->path_u8, e->name);
+    wchar_t p[ADDR_MAX];
+    tab_entry_path(t, e, p, countof(p));
+    u8_from_w(out, cap, p, -1);
+}
+
+/* A search result's folder, as the Folder column shows it: below the searched folder, or its name. */
+static const char *result_folder(const Tab *t, const FsEntry *e) { return e->dir && e->dir[0] ? e->dir : t->title; }
+
+static void searching_dots(const char *label) {
+    bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 12) {
+        double ph = bare_time() - pulse_at;
+        bare_row(.gap = 7) {
+            for (int i = 0; i < 3; i++) {
+                float k = (float)((int)(ph * 3 + 3 - i) % 3 == 0);
+                bare_box(.id = BARE_IDI("dot", i), .width = 8, .height = 8, .radius = 4, .color = L.accent,
+                         .opacity = 0.3f + 0.7f * k, .scale = 0.8f + 0.3f * k, .animate = L.ui);
+            }
+        }
+        bare_text(label, .font = app.font, .size = L.font, .color = L.muted, .shadow = L.text_shadow);
+    }
+    bare_wake_in(0.33f);
 }
 
 static void click_select(Tab *t, const FsEntry *e, int pos) {
@@ -80,22 +99,39 @@ static bool folder_state(Tab *t) {
     FsSnap *s = &t->snap;
     int action = 0;
     char detail[600];
+    /* search: a query that can't run, nothing yet, or nothing at all */
+    if (t->filter[0] && t->search_err[0] && !strcmp(t->filter, t->search_q)) {
+        state_card(IC_SEARCH, "This search can't run", t->search_err, &action, "Clear search", NULL);
+        if (action == 1) t->filter[0] = 0;
+        return true;
+    }
+    bool searching = tab_searching(t);
+    /* inside files: the folder's own rows say nothing about the text, so wait for the results */
+    if (t->content && t->filter[0] && !searching && t->kind == LOC_DIR && tab_search_pending(t)) {
+        searching_dots("Searching inside files");
+        return true;
+    }
+    if (tab_count(t) == 0 && t->filter[0] && (s->status == FS_READY || searching)) {
+        if (tab_search_pending(t)) { searching_dots(t->content ? "Searching inside files" : "Searching"); return true; }
+        int k;
+        if (tab_content_shown(t))
+            k = snprintf(detail, sizeof detail, "No file in %s or its subfolders contains \"%s\".", t->title, t->filter);
+        else
+            k = snprintf(detail, sizeof detail, searching ? "Nothing in %s or its subfolders matches \"%s\"."
+                                                          : "Nothing in %s has \"%s\" in its name.", t->title, t->filter);
+        if (tab_content_shown(t) && t->progress.cloud && k > 0 && k < (int)sizeof detail)
+            snprintf(detail + k, sizeof detail - (size_t)k,
+                     t->progress.cloud == 1 ? " 1 online-only file wasn't searched."
+                                            : " %d online-only files weren't searched.", t->progress.cloud);
+        state_card(IC_SEARCH, "No matches", detail, &action, "Clear search", NULL);
+        if (action == 1) t->filter[0] = 0;
+        return true;
+    }
     if (s->status == FS_LOADING && s->count == 0) {
         /* nothing for a moment (most folders arrive within it), then a quiet pulse */
         double wait = (double)(now_ms() - t->opened_at) / 1000.0;
         if (wait < 0.25) { bare_wake_in(0.26f - (float)wait); return true; }
-        bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 12) {
-            double ph = bare_time() - pulse_at;
-            bare_row(.gap = 7) {
-                for (int i = 0; i < 3; i++) {
-                    float k = (float)((int)(ph * 3 + 3 - i) % 3 == 0);
-                    bare_box(.id = BARE_IDI("dot", i), .width = 8, .height = 8, .radius = 4, .color = L.accent,
-                             .opacity = 0.3f + 0.7f * k, .scale = 0.8f + 0.3f * k, .animate = L.ui);
-                }
-            }
-            bare_text("Loading", .font = app.font, .size = L.font, .color = L.muted, .shadow = L.text_shadow);
-        }
-        bare_wake_in(0.33f);
+        searching_dots(searching ? "Searching" : "Loading");
         return true;
     }
     switch (s->status) {
@@ -124,12 +160,6 @@ static bool folder_state(Tab *t) {
                        &action, NULL, NULL);
             break;
         }
-        if (tab_count(t) == 0 && t->filter[0]) {
-            snprintf(detail, sizeof detail, "Nothing in %s has \"%s\" in its name.", t->title, t->filter);
-            state_card(IC_SEARCH, "No matches", detail, &action, "Clear search", NULL);
-            if (action == 1) t->filter[0] = 0;
-            return true;
-        }
         return false;
     default:
         return false;
@@ -145,6 +175,9 @@ static bool folder_state(Tab *t) {
 
 static const char *col_names[4] = { "Name", "Date modified", "Type", "Size" };
 static const FsSort col_sort[4] = { FS_SORT_NAME, FS_SORT_DATE, FS_SORT_TYPE, FS_SORT_SIZE };
+/* search results show where each one is in place of its type */
+static const char *col_name(const Tab *t, int c) { return c == 2 && tab_searching(t) ? "Folder" : col_names[c]; }
+static FsSort col_order(const Tab *t, int c) { return c == 2 && tab_searching(t) ? FS_SORT_FOLDER : col_sort[c]; }
 
 static void header(Tab *t) {
     static int drag_col = -1;
@@ -152,18 +185,18 @@ static void header(Tab *t) {
     bare_row(.id = BARE_ID("header"), .width = BARE_GROW, .height = 30, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER,
              .clip = true) {
         for (int c = 0; c < 4; c++) {
-            bool on = t->sort == col_sort[c];
+            bool on = tab_sort(t) == col_order(t, c);
             bare_row(.id = BARE_IDI("col", c), .width = app.col_w[c], .height = 28, .align = BARE_CENTER,
                      .pad = { 0, 0, 0, c == 0 ? 38.0f : 8.0f }, .radius = L.liquid ? 8.0f : 0.0f,
                      .justify = c == 3 ? BARE_END : BARE_START, .hover = { .color = L.hover }, .animate = L.fast) {
-                if (bare_this().clicked && drag_col < 0) tab_set_sort(t, col_sort[c], on ? !t->desc : false);
+                if (bare_this().clicked && drag_col < 0) tab_set_sort(t, col_order(t, c), on ? !tab_desc(t) : false);
                 /* Liquid: quiet small capitals, so the names below carry the page */
-                bare_text(col_names[c], .font = app.font, .size = L.liquid ? 10.5f : 12.0f,
+                bare_text(col_name(t, c), .font = app.font, .size = L.liquid ? 10.5f : 12.0f,
                           .color = on ? L.text : L.liquid ? L.faint : L.muted, .nowrap = true, .ellipsis = true,
                           .weight = L.liquid ? BARE_SEMIBOLD : BARE_REGULAR,
                           .transform = L.liquid ? BARE_UPPERCASE : BARE_TRANSFORM_NONE,
                           .letter_spacing = L.liquid ? 0.7f : 0, .shadow = L.text_shadow);
-                if (on) { bare_box(.width = 6); ui_icon(t->desc ? IC_CHEVRON_D : IC_CHEVRON_U, 8, L.muted); }
+                if (on) { bare_box(.width = 6); ui_icon(tab_desc(t) ? IC_CHEVRON_D : IC_CHEVRON_U, 8, L.muted); }
                 if (c == 3) bare_box(.width = 10);
                 /* the resize grip on the column's right edge */
                 BareState g = bare_box(.id = BARE_IDI("grip", c), .position = BARE_ABSOLUTE, .anchor = BARE_RIGHT,
@@ -181,9 +214,54 @@ static void header(Tab *t) {
     if (!L.liquid) bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
 }
 
+#define SNIPPET_H 18.0f
+/* Matches inside files take a second line for the text they matched. */
+static float row_height(const Tab *t) { return tab_content_shown(t) ? L.row_h + SNIPPET_H : L.row_h; }
+
+/* "12  …the budget for 2027", under the name: the line number, then the line with the match marked. */
+/* A piece of the line, with spaces at its ends made no-break so they survive between the pieces. */
+static void snippet_piece(char *out, int cap, const char *s, int n) {
+    int k = 0;
+    for (int i = 0; i < n && k < cap - 3; i++) {
+        bool edge = s[i] == ' ' && (i == 0 || i == n - 1);
+        if (edge) { out[k++] = '\xC2'; out[k++] = '\xA0'; }
+        else out[k++] = s[i];
+    }
+    out[k] = 0;
+}
+
+static void snippet_line(const FsEntry *e) {
+    char ln[24], pre[512], hit[512], post[1024], more[40] = "";
+    const char *s = e->snippet;
+    int n = (int)strlen(s), a = e->hit < n ? e->hit : n, b = a + e->hit_len < n ? a + e->hit_len : n;
+    snprintf(ln, sizeof ln, "%u", e->line);
+    snippet_piece(pre, sizeof pre, s, a);
+    snippet_piece(hit, sizeof hit, s + a, b - a);
+    snippet_piece(post, sizeof post, s + b, n - b);
+    if (e->hits > 1)
+        snprintf(more, sizeof more, e->hits >= FS_CONTENT_HITS ? "+%d or more lines" : e->hits == 2 ? "+1 more line"
+                                                                                         : "+%d more lines",
+                 e->hits - 1);
+    float indent = 10 + (L.liquid ? 24.0f : 20.0f) + 10;   /* under the name, past the icon */
+    bare_row(.width = BARE_GROW, .height = SNIPPET_H, .pad = { 0, 18, 4, indent }, .align = BARE_CENTER, .clip = true) {
+        BareTextStyle st = { .font = app.font, .size = L.font - 1.5f, .color = L.muted, .nowrap = true,
+                             .shadow = L.text_shadow };
+        bare_text(ln, .style = &st, .color = L.faint);
+        bare_box(.width = 10);
+        if (pre[0]) bare_text(pre, .style = &st);
+        if (hit[0]) bare_text(hit, .style = &st, .color = L.text, .weight = BARE_SEMIBOLD, .background = L.sel);
+        if (post[0]) bare_text(post, .style = &st, .ellipsis = true);
+        if (more[0]) {
+            bare_box(.width = 12);
+            bare_text(more, .style = &st, .color = L.faint);
+        }
+    }
+}
+
 static void detail_row(Tab *t, int pos, bool *row_clicked) {
     const FsEntry *e = tab_at(t, pos);
     if (!e) return;
+    float rh = row_height(t);
     bool sel = tab_selected(t, e->id), foc = kb_focus && t->focus == e->id;
     ShellType *ty = shell_type(e);
     char when[64], size[32];
@@ -192,10 +270,10 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
     else fmt_size(size, sizeof size, e->size);
     bool hidden = (e->attrs & (FS_ATTR_HIDDEN | FS_ATTR_SYSTEM)) != 0;
     bool open = false;
-    bare_row(.id = row_id("row", e->id), .width = BARE_GROW, .height = L.row_h, .pad = { 0, 0, 0, 0 },
-             .align = BARE_CENTER, .radius = L.liquid ? 10.0f : 4.0f, .color = sel ? L.sel : BARE_CLEAR, .border = 1,
-             .border_color = sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
-             .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = hidden ? 0.6f : 1.0f, .animate = L.fast) {
+    bare_column(.id = row_id("row", e->id), .width = BARE_GROW, .height = rh, .justify = BARE_CENTER,
+                .radius = L.liquid ? 10.0f : 4.0f, .color = sel ? L.sel : BARE_CLEAR, .border = 1,
+                .border_color = sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
+                .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = hidden ? 0.6f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
         if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
         if (s.right_clicked) {
@@ -203,24 +281,30 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
             if (!tab_selected(t, e->id)) click_select(t, e, pos);
         }
         if (s.double_clicked) open = true;
-        bare_row(.width = app.col_w[0], .gap = 10, .pad = { 0, 8, 0, 10 }, .align = BARE_CENTER) {
-            float is = L.liquid ? 24.0f : 20.0f;
-            if (ty->icon) bare_box(.width = is, .height = is, .image = ty->icon);
-            else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 16, L.muted);
-            bare_text(e->name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
-                      .shadow = L.text_shadow);
+        bare_row(.width = BARE_GROW, .height = rh > L.row_h ? L.row_h - 6 : L.row_h, .align = BARE_CENTER) {
+            bare_row(.width = app.col_w[0], .gap = 10, .pad = { 0, 8, 0, 10 }, .align = BARE_CENTER) {
+                float is = L.liquid ? 24.0f : 20.0f;
+                if (ty->icon) bare_box(.width = is, .height = is, .image = ty->icon);
+                else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 16, L.muted);
+                bare_text(e->name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
+                          .shadow = L.text_shadow);
+            }
+            bare_row(.width = app.col_w[1], .pad = { 0, 8, 0, 8 }) {
+                bare_text(when, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
+                          .shadow = L.text_shadow);
+            }
+            bare_row(.width = app.col_w[2], .pad = { 0, 8, 0, 8 }) {
+                bare_text(e->dir ? result_folder(t, e) : ty->name, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
+                          .shadow = L.text_shadow);
+            }
+            bare_row(.width = app.col_w[3], .pad = { 0, 18, 0, 8 }, .justify = BARE_END) {
+                bare_text(size, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true,
+                          .shadow = L.text_shadow);
+            }
         }
-        bare_row(.width = app.col_w[1], .pad = { 0, 8, 0, 8 }) {
-            bare_text(when, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
-                      .shadow = L.text_shadow);
-        }
-        bare_row(.width = app.col_w[2], .pad = { 0, 8, 0, 8 }) {
-            bare_text(ty->name, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
-                      .shadow = L.text_shadow);
-        }
-        bare_row(.width = app.col_w[3], .pad = { 0, 18, 0, 8 }, .justify = BARE_END) {
-            bare_text(size, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true,
-                      .shadow = L.text_shadow);
+        if (rh > L.row_h) {
+            if (e->snippet) snippet_line(e);
+            else bare_box(.height = SNIPPET_H);
         }
     }
     if (open) tab_open(t, e);
@@ -248,14 +332,14 @@ static void details(Tab *t) {
         t->scroll_y = s.scroll.y;
         t->view_h = s.rect.h;
         t->view_w = s.rect.w;
-        bare_visible(i, n, L.row_h) {
+        bare_visible(i, n, row_height(t)) {
             detail_row(t, i, &row_clicked);
         }
         if (s.clicked && !row_clicked) { tab_select_none(t); kb_focus = false; }
     }
     if (t->reveal) {
         int p = tab_find(t, t->focus);
-        if (p >= 0) reveal(t, list_pad + p * L.row_h, L.row_h);
+        if (p >= 0) reveal(t, list_pad + p * row_height(t), row_height(t));
         else t->reveal = false;
     }
 }
@@ -497,11 +581,19 @@ void ui_files_keys(void) {
         if (k) { shell_copy_paths(list, k); app_toast(k == 1 ? "Copied the path" : "Copied %d paths", k); }
         return;
     }
-    if (bare_key_pressed(BARE_KEY_ENTER)) { tab_open_selection(t); return; }
+    if (bare_key_pressed(BARE_KEY_ENTER)) {
+        if (ctrl && tab_searching(t)) {   /* the result's folder, with it selected */
+            int p = tab_find(t, t->focus);
+            if (p >= 0) tab_reveal(t, tab_at(t, p));
+        } else {
+            tab_open_selection(t);
+        }
+        return;
+    }
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { tab_select_none(t); return; }
 
     int cur = tab_find(t, t->focus);
-    int page = t->mode == VIEW_TILES ? 1 : (int)(t->view_h / L.row_h) - 1;
+    int page = t->mode == VIEW_TILES ? 1 : (int)(t->view_h / row_height(t)) - 1;
     int cols = t->mode == VIEW_TILES ? (t->tile_cols > 0 ? t->tile_cols : 1) : 1;
     if (page < 1) page = 1;
     int to = -2;

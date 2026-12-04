@@ -1,0 +1,517 @@
+/* query.c: search query parsing and matching (see query.h).
+ *
+ * Names are lowercased once per item into the query's scratch buffers, then
+ * every term compares lowercase UTF-16. A Query is used by one thread at a
+ * time (the search worker that owns it). */
+#include "query.h"
+#include "util.h"
+
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wctype.h>
+
+#define MAX_TERMS 32
+#define TOKEN_CAP 1024
+#define NAME_CAP 1024
+#define REL_CAP 32768
+#define DAY 864000000000ull           /* FILETIME units (100 ns) in a day */
+#define NO_END UINT64_MAX
+
+typedef enum TermKind { T_TEXT, T_PATH, T_GLOB, T_REGEX, T_EXT, T_SIZE, T_DATE, T_KIND } TermKind;
+
+typedef struct Term {
+    TermKind kind;
+    bool neg;
+    bool on_path;                     /* T_GLOB: the pattern has a separator, so it matches the path */
+    wchar_t *text;                    /* lowercase (T_REGEX: as typed); T_EXT: a NUL-separated list, "" ends it */
+    int len;
+    uint64_t lo, hi;                  /* T_SIZE, T_DATE: [lo, hi) */
+    bool dirs;                        /* T_KIND */
+} Term;
+
+struct Query {
+    Term t[MAX_TERMS];
+    int count;
+    bool needs_rel;
+    wchar_t name[NAME_CAP];           /* scratch: the item's name, lowercased */
+    wchar_t rel[REL_CAP];             /* scratch: its relative path, lowercased */
+};
+
+static void lower(wchar_t *s, int n) { if (n > 0) CharLowerBuffW(s, (DWORD)n); }
+
+static wchar_t *wdup_n(const wchar_t *s, int n) {
+    wchar_t *d = malloc(sizeof(wchar_t) * (size_t)(n + 2));
+    if (!d) return NULL;
+    memcpy(d, s, sizeof(wchar_t) * (size_t)n);
+    d[n] = d[n + 1] = 0;
+    return d;
+}
+
+static bool is_key(const wchar_t *tok, int kl, const wchar_t *k) {
+    return (int)wcslen(k) == kl && _wcsnicmp(tok, k, (size_t)kl) == 0;
+}
+
+/* ---- ranges (size and date) ----------------------------------------------------------------------- */
+
+/* A point parser turns one value into the interval it names: "10mb" is [10 MB, 10 MB + 1), "today" is
+ * [midnight, next midnight). Comparisons and A..B are built from those intervals. */
+typedef bool (*PointFn)(const wchar_t *s, int n, uint64_t now, uint64_t *lo, uint64_t *hi);
+
+static bool parse_range(const wchar_t *s, int n, uint64_t now, PointFn point, uint64_t *lo, uint64_t *hi) {
+    while (n > 0 && *s == L' ') { s++; n--; }
+    if (n <= 0) return false;
+    uint64_t a, b, c, d;
+    for (int i = 0; i + 1 < n; i++) {
+        if (s[i] == L'.' && s[i + 1] == L'.') {
+            if (!point(s, i, now, &a, &b) || !point(s + i + 2, n - i - 2, now, &c, &d)) return false;
+            *lo = a;
+            *hi = d;
+            return a < d;
+        }
+    }
+    int op = 0;   /* 0 =, 1 >, 2 >=, 3 <, 4 <= */
+    if (n >= 2 && s[0] == L'>' && s[1] == L'=') { op = 2; s += 2; n -= 2; }
+    else if (n >= 2 && s[0] == L'<' && s[1] == L'=') { op = 4; s += 2; n -= 2; }
+    else if (s[0] == L'>') { op = 1; s++; n--; }
+    else if (s[0] == L'<') { op = 3; s++; n--; }
+    else if (s[0] == L'=') { s++; n--; }
+    if (!point(s, n, now, &a, &b)) return false;
+    switch (op) {
+    case 1: *lo = b; *hi = NO_END; break;
+    case 2: *lo = a; *hi = NO_END; break;
+    case 3: *lo = 0; *hi = a; break;
+    case 4: *lo = 0; *hi = b; break;
+    default: *lo = a; *hi = b; break;
+    }
+    return true;
+}
+
+static bool size_point(const wchar_t *s, int n, uint64_t now, uint64_t *lo, uint64_t *hi) {
+    (void)now;
+    static const struct { const wchar_t *name; uint64_t lo, hi; } named[] = {
+        { L"empty", 0, 1 },
+        { L"tiny", 0, 16ull << 10 },
+        { L"small", 16ull << 10, 1ull << 20 },
+        { L"medium", 1ull << 20, 128ull << 20 },
+        { L"large", 128ull << 20, 1ull << 30 },
+        { L"huge", 1ull << 30, NO_END },
+    };
+    for (int i = 0; i < countof(named); i++)
+        if (is_key(s, n, named[i].name)) { *lo = named[i].lo; *hi = named[i].hi; return true; }
+    wchar_t buf[64];
+    if (n <= 0 || n >= countof(buf)) return false;
+    memcpy(buf, s, sizeof(wchar_t) * (size_t)n);
+    buf[n] = 0;
+    wchar_t *end;
+    double v = wcstod(buf, &end);
+    if (end == buf || v < 0) return false;
+    while (*end == L' ') end++;
+    double mult;
+    int un = (int)wcslen(end);
+    if (un == 0 || is_key(end, un, L"b")) mult = 1;
+    else if (is_key(end, un, L"k") || is_key(end, un, L"kb")) mult = 1024.0;
+    else if (is_key(end, un, L"m") || is_key(end, un, L"mb")) mult = 1024.0 * 1024;
+    else if (is_key(end, un, L"g") || is_key(end, un, L"gb")) mult = 1024.0 * 1024 * 1024;
+    else if (is_key(end, un, L"t") || is_key(end, un, L"tb")) mult = 1024.0 * 1024 * 1024 * 1024;
+    else return false;
+    double bytes = v * mult + 0.5;
+    if (bytes >= 1.8e19) return false;
+    *lo = (uint64_t)bytes;
+    *hi = *lo + 1;
+    return true;
+}
+
+/* Local midnight that starts the day containing now, as a UTC FILETIME. */
+static uint64_t local_midnight(uint64_t now) {
+    FILETIME u = { (DWORD)now, (DWORD)(now >> 32) }, l;
+    if (!FileTimeToLocalFileTime(&u, &l)) return now - now % DAY;
+    uint64_t local = (uint64_t)l.dwHighDateTime << 32 | l.dwLowDateTime;
+    int64_t bias = (int64_t)(local - now);
+    return (uint64_t)((int64_t)(local - local % DAY) - bias);
+}
+
+/* A local calendar time as a UTC FILETIME. */
+static bool local_to_utc(int y, int m, int d, uint64_t *out) {
+    SYSTEMTIME st = { 0 }, utc;
+    st.wYear = (WORD)y;
+    st.wMonth = (WORD)m;
+    st.wDay = (WORD)d;
+    FILETIME ft;
+    if (!TzSpecificLocalTimeToSystemTime(NULL, &st, &utc) || !SystemTimeToFileTime(&utc, &ft)) return false;
+    *out = (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+    return true;
+}
+
+static int read_int(const wchar_t **s, const wchar_t *e, int digits) {
+    int v = 0;
+    for (int i = 0; i < digits; i++, (*s)++) {
+        if (*s >= e || **s < L'0' || **s > L'9') return -1;
+        v = v * 10 + (**s - L'0');
+    }
+    return v;
+}
+
+static bool date_point(const wchar_t *s, int n, uint64_t now, uint64_t *lo, uint64_t *hi) {
+    uint64_t m = local_midnight(now);
+    static const struct { const wchar_t *name; int back, len; } spans[] = {
+        { L"today", 0, 1 }, { L"yesterday", 1, 1 }, { L"week", 6, 7 }, { L"month", 29, 30 }, { L"year", 364, 365 },
+    };
+    for (int i = 0; i < countof(spans); i++)
+        if (is_key(s, n, spans[i].name)) {
+            *lo = m - (uint64_t)spans[i].back * DAY;
+            *hi = *lo + (uint64_t)spans[i].len * DAY;
+            return true;
+        }
+    /* YYYY, YYYY-MM or YYYY-MM-DD, local time */
+    const wchar_t *p = s, *e = s + n;
+    int y = read_int(&p, e, 4), mo = 0, d = 0;
+    if (y < 1601) return false;
+    if (p < e) {
+        if (*p++ != L'-' || (mo = read_int(&p, e, 2)) < 1 || mo > 12) return false;
+        if (p < e) {
+            if (*p++ != L'-' || (d = read_int(&p, e, 2)) < 1 || d > 31 || p != e) return false;
+        }
+    }
+    int y2 = y, mo2 = mo ? mo : 1, d2 = d ? d : 1;
+    if (d) {
+        static const int mdays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+        bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+        int last = mdays[mo - 1] + (mo == 2 && leap);
+        if (d > last) return false;
+        if (++d2 > last) { d2 = 1; if (++mo2 > 12) { mo2 = 1; y2++; } }
+    } else if (mo) {
+        if (++mo2 > 12) { mo2 = 1; y2++; }
+    } else {
+        y2++;
+    }
+    return local_to_utc(y, mo ? mo : 1, d ? d : 1, lo) && local_to_utc(y2, mo2, d2, hi);
+}
+
+/* ---- regular expressions ---------------------------------------------------------------------------- */
+
+/* A small backtracking matcher: literals, ., [classes] with ranges and ^, \d \w \s (and \D \W \S),
+ * escapes, * + ? (greedy), ^ and $ anchors, and | between whole alternatives. Case-insensitive. */
+
+static int atom_len(const wchar_t *p, const wchar_t *pe) {
+    if (*p == L'\\') return p + 1 < pe ? 2 : 1;
+    if (*p != L'[') return 1;
+    const wchar_t *s = p + 1;
+    if (s < pe && *s == L'^') s++;
+    if (s < pe && *s == L']') s++;
+    while (s < pe && *s != L']') { if (*s == L'\\' && s + 1 < pe) s++; s++; }
+    return (int)(s - p) + 1;
+}
+
+static bool esc_match(wchar_t e, wchar_t c) {
+    switch (e) {
+    case L'd': return iswdigit(c);
+    case L'D': return !iswdigit(c);
+    case L'w': return iswalnum(c) || c == L'_';
+    case L'W': return !(iswalnum(c) || c == L'_');
+    case L's': return iswspace(c);
+    case L'S': return !iswspace(c);
+    default: return towlower(e) == c;
+    }
+}
+
+static bool class_match(const wchar_t *p, int al, wchar_t c) {
+    const wchar_t *s = p + 1, *e = p + al - 1;   /* e: the closing ']' */
+    bool neg = false, hit = false;
+    if (s < e && *s == L'^') { neg = true; s++; }
+    while (s < e) {
+        if (*s == L'\\' && s + 1 < e) { hit |= esc_match(s[1], c); s += 2; continue; }
+        if (s + 2 < e && s[1] == L'-') {
+            hit |= c >= towlower(s[0]) && c <= towlower(s[2]);
+            s += 3;
+            continue;
+        }
+        hit |= towlower(*s) == c;
+        s++;
+    }
+    return hit != neg;
+}
+
+static bool atom_match(const wchar_t *p, int al, wchar_t c) {
+    if (*p == L'.' && al == 1) return true;
+    if (*p == L'\\' && al == 2) return esc_match(p[1], c);
+    if (*p == L'[') return class_match(p, al, c);
+    return towlower(*p) == c;
+}
+
+static bool re_here(const wchar_t *p, const wchar_t *pe, const wchar_t *s, const wchar_t *se) {
+    if (p == pe) return true;
+    if (*p == L'$' && p + 1 == pe) return s == se;
+    int al = atom_len(p, pe);
+    const wchar_t *q = p + al;
+    if (q < pe && (*q == L'*' || *q == L'+' || *q == L'?')) {
+        int min = *q == L'+', max = *q == L'?' ? 1 : (int)(se - s);
+        int n = 0;
+        while (n < max && s + n < se && atom_match(p, al, s[n])) n++;
+        for (; n >= min; n--)
+            if (re_here(q + 1, pe, s + n, se)) return true;
+        return false;
+    }
+    return s < se && atom_match(p, al, *s) && re_here(q, pe, s + 1, se);
+}
+
+/* The end of the alternative starting at p (the next top-level '|', or pe). */
+static const wchar_t *alt_end(const wchar_t *p, const wchar_t *pe) {
+    while (p < pe && *p != L'|') p += atom_len(p, pe);
+    return p < pe ? p : pe;
+}
+
+static bool re_search(const wchar_t *pat, int pn, const wchar_t *s, int sn) {
+    const wchar_t *pe = pat + pn, *se = s + sn;
+    for (const wchar_t *a = pat;; ) {
+        const wchar_t *b = alt_end(a, pe);
+        if (a < b && *a == L'^') {
+            if (re_here(a + 1, b, s, se)) return true;
+        } else {
+            for (const wchar_t *t = s; t <= se; t++)
+                if (re_here(a, b, t, se)) return true;
+        }
+        if (b >= pe) return false;
+        a = b + 1;
+    }
+}
+
+static bool re_check(const wchar_t *p, int n, char *err, int cap) {
+    const wchar_t *pe = p + n;
+    bool atom = false;
+    for (const wchar_t *s = p; s < pe;) {
+        wchar_t c = *s;
+        if (c == L'(' || c == L')') { snprintf(err, (size_t)cap, "Groups ( ) aren't supported in regex: yet"); return false; }
+        if (c == L'|') { atom = false; s++; continue; }
+        if (c == L'*' || c == L'+' || c == L'?') {
+            if (!atom) { snprintf(err, (size_t)cap, "In regex:, '%lc' has nothing to repeat", c); return false; }
+            atom = false;
+            s++;
+            continue;
+        }
+        if (c == L'\\' && s + 1 >= pe) { snprintf(err, (size_t)cap, "A regex: can't end with \\"); return false; }
+        if (c == L'[') {
+            int al = atom_len(s, pe);
+            if (s + al > pe || s[al - 1] != L']') { snprintf(err, (size_t)cap, "In regex:, a [ has no closing ]"); return false; }
+            s += al;
+            atom = true;
+            continue;
+        }
+        bool anchor = (c == L'^' && (s == p || s[-1] == L'|')) || (c == L'$' && (s + 1 == pe || s[1] == L'|'));
+        s += atom_len(s, pe);
+        atom = !anchor;
+    }
+    return true;
+}
+
+/* ---- wildcards ----------------------------------------------------------------------------------- */
+
+static bool glob(const wchar_t *p, int pn, const wchar_t *s, int sn) {
+    int pi = 0, si = 0, star = -1, mark = 0;
+    while (si < sn) {
+        if (pi < pn && (p[pi] == L'?' || p[pi] == s[si])) { pi++; si++; }
+        else if (pi < pn && p[pi] == L'*') { star = pi++; mark = si; }
+        else if (star >= 0) { pi = star + 1; si = ++mark; }
+        else return false;
+    }
+    while (pi < pn && p[pi] == L'*') pi++;
+    return pi == pn;
+}
+
+/* ---- parsing --------------------------------------------------------------------------------------- */
+
+static bool add_text(Query *q, const wchar_t *s, int n, bool neg, bool quoted) {
+    Term *t = &q->t[q->count];
+    memset(t, 0, sizeof *t);
+    t->neg = neg;
+    bool wild = !quoted && (wcspbrk(s, L"*?") != NULL);
+    bool sep = wcspbrk(s, L"\\/") != NULL;
+    t->kind = wild ? T_GLOB : sep ? T_PATH : T_TEXT;
+    t->on_path = wild && sep;
+    t->text = wdup_n(s, n);
+    if (!t->text) return false;
+    t->len = n;
+    lower(t->text, n);
+    for (int i = 0; i < n; i++) if (t->text[i] == L'/') t->text[i] = L'\\';
+    if (sep) q->needs_rel = true;
+    q->count++;
+    return true;
+}
+
+static bool add_term(Query *q, wchar_t *tok, int n, bool neg, bool quoted, int quote_at, uint64_t now, char *err,
+                     int cap) {
+    if (q->count >= MAX_TERMS - 1) { snprintf(err, (size_t)cap, "Too many terms (at most %d)", MAX_TERMS - 1); return false; }
+    wchar_t *colon = wcschr(tok, L':');
+    if (colon && colon > tok && (quote_at < 0 || colon - tok <= quote_at)) {
+        int kl = (int)(colon - tok);
+        wchar_t *v = colon + 1;
+        int vn = n - kl - 1;
+        Term *t = &q->t[q->count];
+        memset(t, 0, sizeof *t);
+        t->neg = neg;
+        if (is_key(tok, kl, L"ext")) {
+            t->kind = T_EXT;
+            t->text = wdup_n(v, vn);
+            if (!t->text) return false;
+            lower(t->text, vn);
+            int count = 0, w = 0;
+            for (int i = 0; i <= vn; i++) {   /* "jpg;.png" -> "jpg\0png\0\0" */
+                wchar_t c = i < vn ? t->text[i] : 0;
+                if (c == L';' || c == L',' || c == 0) {
+                    if (w > 0 && t->text[w - 1] != 0) { t->text[w++] = 0; count++; }
+                } else if (!(c == L'.' && (w == 0 || t->text[w - 1] == 0)) && c != L' ') {
+                    t->text[w++] = c;
+                }
+            }
+            t->text[w] = 0;
+            if (!count) { free(t->text); snprintf(err, (size_t)cap, "ext: needs an extension, like ext:jpg"); return false; }
+            q->count++;
+            return true;
+        }
+        if (is_key(tok, kl, L"size")) {
+            if (!parse_range(v, vn, now, size_point, &t->lo, &t->hi)) {
+                snprintf(err, (size_t)cap, "size: needs a size like 10mb, >1gb, 1mb..5mb or large");
+                return false;
+            }
+            t->kind = T_SIZE;
+            q->count++;
+            return true;
+        }
+        if (is_key(tok, kl, L"date") || is_key(tok, kl, L"modified") || is_key(tok, kl, L"dm")) {
+            if (!parse_range(v, vn, now, date_point, &t->lo, &t->hi)) {
+                snprintf(err, (size_t)cap, "date: needs today, yesterday, week, month, year or a date like 2026-12-04");
+                return false;
+            }
+            t->kind = T_DATE;
+            q->count++;
+            return true;
+        }
+        if (is_key(tok, kl, L"regex") || is_key(tok, kl, L"re")) {
+            if (vn <= 0) { snprintf(err, (size_t)cap, "regex: needs a pattern, like regex:^img_\\d+"); return false; }
+            if (!re_check(v, vn, err, cap)) return false;
+            t->kind = T_REGEX;
+            t->text = wdup_n(v, vn);
+            if (!t->text) return false;
+            t->len = vn;
+            q->count++;
+            return true;
+        }
+        bool folder = is_key(tok, kl, L"folder"), file = is_key(tok, kl, L"file");
+        if (is_key(tok, kl, L"kind")) {
+            if (is_key(v, vn, L"folder") || is_key(v, vn, L"folders") || is_key(v, vn, L"dir")) folder = true;
+            else if (is_key(v, vn, L"file") || is_key(v, vn, L"files")) file = true;
+            else { snprintf(err, (size_t)cap, "kind: is folder or file"); return false; }
+            vn = 0;
+        }
+        if (folder || file) {
+            t->kind = T_KIND;
+            t->dirs = folder;
+            q->count++;
+            return vn > 0 ? add_text(q, v, vn, neg, quoted) : true;
+        }
+        /* not a key we know ("c:\x", "a:b"): plain text */
+    }
+    if (!add_text(q, tok, n, neg, quoted)) { snprintf(err, (size_t)cap, "Out of memory"); return false; }
+    return true;
+}
+
+Query *query_parse(const char *text, uint64_t now, char *err, int err_cap) {
+    if (err_cap > 0) err[0] = 0;
+    Query *q = calloc(1, sizeof *q);
+    wchar_t *w = w_dup_u8(text ? text : "");
+    if (!q || !w) { free(q); free(w); snprintf(err, (size_t)err_cap, "Out of memory"); return NULL; }
+    const wchar_t *p = w;
+    wchar_t tok[TOKEN_CAP];
+    while (*p) {
+        while (*p == L' ' || *p == L'\t') p++;
+        if (!*p) break;
+        bool neg = false;
+        if (*p == L'-' && p[1] && p[1] != L' ' && p[1] != L'\t') { neg = true; p++; }
+        int n = 0, quote_at = -1;
+        bool in_q = false;
+        while (*p && (in_q || (*p != L' ' && *p != L'\t'))) {
+            if (*p == L'"') {
+                in_q = !in_q;
+                if (quote_at < 0) quote_at = n;
+                p++;
+                continue;
+            }
+            if (n < TOKEN_CAP - 1) tok[n++] = *p;
+            p++;
+        }
+        tok[n] = 0;
+        if (!n) continue;
+        if (!add_term(q, tok, n, neg, quote_at >= 0, quote_at, now, err, err_cap)) {
+            free(w);
+            query_free(q);
+            return NULL;
+        }
+    }
+    free(w);
+    return q;
+}
+
+void query_free(Query *q) {
+    if (!q) return;
+    for (int i = 0; i < q->count; i++) free(q->t[i].text);
+    free(q);
+}
+
+bool query_empty(const Query *q) { return !q || q->count == 0; }
+
+static int rank_of(const wchar_t *name, int nl, const wchar_t *term, int len) {
+    if (wcsncmp(name, term, (size_t)len) == 0) {
+        if (len == nl) return QUERY_RANK_EXACT;
+        if (name[len] == L'.' && !wcschr(name + len + 1, L'.')) return QUERY_RANK_EXACT;   /* "report" ~ report.pdf */
+        return QUERY_RANK_PREFIX;
+    }
+    for (const wchar_t *f = wcsstr(name + 1, term); f; f = wcsstr(f + 1, term))
+        if (!iswalnum(f[-1])) return QUERY_RANK_WORD;
+    return QUERY_RANK_OTHER;
+}
+
+bool query_match(const Query *qc, const QueryItem *it, int *rank) {
+    Query *q = (Query *)qc;   /* the scratch buffers */
+    int nl = it->name_len < NAME_CAP - 1 ? it->name_len : NAME_CAP - 1;
+    memcpy(q->name, it->name, sizeof(wchar_t) * (size_t)nl);
+    q->name[nl] = 0;
+    lower(q->name, nl);
+    int rl = 0;
+    if (q->needs_rel) {
+        rl = it->rel_len < REL_CAP - 1 ? it->rel_len : REL_CAP - 1;
+        memcpy(q->rel, it->rel, sizeof(wchar_t) * (size_t)rl);
+        q->rel[rl] = 0;
+        lower(q->rel, rl);
+    }
+    bool dir = (it->attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    int r = QUERY_RANK_OTHER;
+    bool ranked = false;
+    for (int i = 0; i < q->count; i++) {
+        const Term *t = &q->t[i];
+        bool m = false;
+        switch (t->kind) {
+        case T_TEXT: m = wcsstr(q->name, t->text) != NULL; break;
+        case T_PATH: m = wcsstr(q->rel, t->text) != NULL; break;
+        case T_GLOB: m = t->on_path ? glob(t->text, t->len, q->rel, rl) : glob(t->text, t->len, q->name, nl); break;
+        case T_REGEX: m = re_search(t->text, t->len, q->name, nl); break;
+        case T_EXT:
+            if (!dir) {
+                const wchar_t *dot = wcsrchr(q->name, L'.');
+                if (dot && dot != q->name)
+                    for (const wchar_t *x = t->text; *x && !m; x += wcslen(x) + 1) m = wcscmp(dot + 1, x) == 0;
+            }
+            break;
+        case T_SIZE: m = !dir && it->size >= t->lo && it->size < t->hi; break;
+        case T_DATE: m = it->mtime >= t->lo && it->mtime < t->hi; break;
+        case T_KIND: m = dir == t->dirs; break;
+        }
+        if (m == t->neg) return false;
+        if (!ranked && t->kind == T_TEXT && !t->neg) {
+            ranked = true;
+            r = rank_of(q->name, nl, t->text, t->len);
+        }
+    }
+    if (rank) *rank = r;
+    return true;
+}

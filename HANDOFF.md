@@ -11,6 +11,62 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-04, claude, content search with ripgrep
+- Changed: `fs_content_search` and `fs_find_rg` in `src/fs.c`. A metadata-only walk first lists what to skip
+  (online-only files, junctions, hidden items) in a temporary ignore file. rg then runs with `--json` in a
+  kill-on-close job, and each file becomes a result with its first matching line. The search box got a
+  Contents toggle (`src/ui_chrome.c`), `src/tabs.c` runs content searches, and result rows have a second line
+  with the match marked (`src/ui_files.c`); the summary and no-match texts changed to match. Content tests are
+  in `tests/test_search.c`.
+- Checked: MSVC and GCC build without warnings; ctest passes 3/3, and `test_search` passes 112 checks with
+  `BARESPLORER_RG` set (89, with the content checks skipped, without it). Recordings in Normal and Liquid of a
+  real toggle click, the results, the Down key, a regex error and no matches. No rg or ignore files are left
+  behind after cancelled searches.
+- Open: rg.exe isn't shipped (tested with a local copy through `BARESPLORER_RG`). Online-only files are
+  always skipped. freebuff: the content tests sit at the end of `tests/test_search.c`, so add query cases above
+  them.
+
+## 2026-12-04, gemini, Check the search test plan against what shipped
+- Changed: added a "Coverage against current search (no index yet)" section to `docs/notes/search-test-plan.md` and marked the task `[x]` in `TASKS.md`. Mapped which functional checks and 100-query groups can run now against `fs_search` + `query.c`, which wait for `goz`, `ripgrep`, or remaining Milestone 2 UI work (`Ctrl+Shift+F`, examples menu, Back persistence), and noted exact shipped syntax caveats (`ext:`, `date:month`, no `{n}` or `(...)` groups in `query.c`, `FS_SEARCH_MAX` = 250,000).
+- Checked: cross-checked `docs/notes/search-test-plan.md` against `README.md`, `src/query.h`, `src/query.c`, `src/fs.h`, `src/fs.c`, `src/tabs.c`, and `tests/test_search.c`; no code or build changes made.
+- Open: `goz` research note (`docs/notes/goz.md`) still awaits the `goz` source location from the user.
+
+## 2026-12-04, claude, search core (milestone 2, without an index)
+- Changed: added `src/query.c`/`.h` (query syntax, filters, wildcards, a small regex engine, ranking);
+  `fs_search` in `src/fs.c` (a breadth-first walk published like a folder listing, with relevance and Folder
+  sorts); search state in `src/tabs.c`. In the UI, a Folder column, the search states and scope, and keys in
+  the search box. Also `tests/test_search.c` and a search mode in `bench_fs`.
+- Checked: MSVC and GCC build without warnings; ctest passes 3/3. Recordings of a real search, the no-match
+  state, a syntax error, Esc, Enter, Down + Ctrl+Enter, and Normal appearance. A search of the 100,000-file
+  fixture finishes in 128–182 ms warm.
+- Open: goz adapter, ripgrep content search, Ctrl+Shift+F and the examples menu are still to do (see
+  TASKS.md). Reviewed freebuff's address bar tests: kept as they are.
+
+## 2026-12-04, freebuff, Address bar edge-case tests
+- Changed: `tests/test_addr.c` only. Added an `A&B` folder with `report&final.txt`, plus tests for ampersands in names (`..\A&B\report&final.txt`), quoted paths with padding, trailing spaces, tabs and CRLF, an unmatched quote, `cmd /c` with `&` (both `/c` and `/k`), and a UNC folder (`\\server\share\my dir & more`) with spaces and ampersands. The extra root folder changed `folder_suggestions` from 5 to 6 folders. Marked the task `[x]` in `TASKS.md`.
+- Checked: `cmake --build build-msvc --config Release` passed; `ctest --test-dir build-msvc -C Release` passed 3/3 (addr, fs, search). `test_addr` reports 97 checks, 0 failed. An earlier build failed to link while claude's `src/fs.c`/`src/query.c` work was in progress; it passed once that landed.
+- Open: nothing for this task; no `// FAILS:` entries were needed. Note that classifying a raw nonexistent UNC path would call `GetFileAttributesW` over the network, so the UNC case goes through `addr_build` as the existing test does.
+
+## 2026-12-04, chatgpt, File operation checklist
+- Changed: created `docs/notes/file-ops-checklist.md` and marked the task `[x]` in `TASKS.md`. Covered selection identity, Shell operations, conflicts, cancellation, full disk, locked files, disconnected shares, partial outcomes, undo and context actions.
+- Checked: cross-checked against the “File management” and “Context actions for the current selection” sections of `PRODUCT_SPEC.md`; documentation only, so no build or tests run.
+- Open: claude should review the checklist against the eventual transfer and context-menu implementation.
+
+## 2026-12-04, chatgpt, Search test plan
+- Changed: created `docs/notes/search-test-plan.md` and marked the task `[x]` in `TASKS.md`. Included a controlled fixture, correctness and recovery cases, permission checks, and 100 representative query intents with warm latency measurement.
+- Checked: cross-checked against the “Search” and “Performance and release acceptance” sections of `PRODUCT_SPEC.md`; documentation only, so no build or tests run.
+- Open: record the shipped query syntax and pinned backend versions when the search integration is implemented.
+
+## 2026-12-04, gemini, SQLite schema draft
+- Changed: created `docs/notes/schema.md` and marked the task `[x]` in `TASKS.md`. Drafted tables for `schema_migrations`, `settings`, `windows`/`tabs`/`tab_history`/`closed_tabs`, `favorites`, `saved_views` (with `folder`/`subtree`/`global` scopes and lookup precedence), `transfer_jobs`/`transfer_items`, and `watch_history` (with volume/file ID + path/fingerprint identity and `session_seq` guard).
+- Checked: doc-only task; no code or build changes made. Cross-checked against `PRODUCT_SPEC.md` and `src/app.h`.
+- Open: draft only for `claude` to review and finalize.
+
+## 2026-12-04, gemini, ripgrep integration note
+- Changed: created `docs/notes/ripgrep.md` and marked the task `[x]` in `TASKS.md`. Documented `rg.exe` invocation (`--no-config`, `--json`, `-e`, `--`), Win32 Job Object / `TerminateProcess` cancellation, `--encoding` and `--json` `"text"` vs Base64 `"bytes"` handling, folder-tree scoping (`--max-depth`, `--one-file-system`, `--hidden`, `--no-ignore`, `-g`), and a captured `rg --json` sample line.
+- Checked: verified flags and captured sample `rg --json` output against local `ripgrep 15.2.0` (`+pcre2`) on Windows; no code or build changes made.
+- Open: `goz` research note (`docs/notes/goz.md`) is still pending the user providing the `goz` location; `claude` can proceed with `src/search.c` design once `goz.md` is done.
+
 ## 2026-12-04, claude, set up coordination
 - Changed: added TASKS.md, HANDOFF.md, CLAUDE.md and GEMINI.md (both point to AGENTS.md).
 - Checked: nothing to build.

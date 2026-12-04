@@ -146,11 +146,26 @@ typedef struct Tab {
     uint64_t changed_at;            /* a change was reported (debounce) */
     uint64_t opened_at;
 
-    char filter[256];
+    char filter[256];               /* the search box: filters at once, then searches the subfolders */
     int *view;                      /* positions in snap order that pass the filter (NULL: all) */
     int view_count, view_cap;
     uint64_t view_version;
     char view_filter[256];
+
+    /* Search: the box's text runs, once typing pauses, as a search of this folder and everything below
+     * it. Its results replace the filtered folder as soon as they arrive. */
+    FsListing *shown;               /* what the view reads this frame: list, search or search_prev */
+    FsListing *search;              /* the search for search_q */
+    FsListing *search_prev;         /* the one before it, kept on screen until search has results */
+    char search_q[256];             /* the query search runs ("" none) */
+    char search_err[200];           /* search_q couldn't be parsed: why */
+    char typed[256];                /* filter as last seen, to wait for typing to pause */
+    uint64_t typed_at;
+    FsSort search_sort;             /* relevance until a column is clicked */
+    bool search_desc;
+    FsSearchProgress progress;
+    bool content;                   /* the box searches inside files (ripgrep) instead of names */
+    bool search_content;            /* the mode search_q ran in */
 
     FsSort sort;
     bool desc;
@@ -180,6 +195,12 @@ void  tab_reload(Tab *t, bool keep_view);
 void  tab_update(Tab *t);
 BareId tab_list_id(const Tab *t);   /* the list's scroll box: new for every navigation */
 void  tab_set_sort(Tab *t, FsSort sort, bool desc);
+FsSort tab_sort(const Tab *t);      /* the order on screen: the folder's, or the search's */
+bool  tab_desc(const Tab *t);
+bool  tab_searching(const Tab *t);  /* the view shows search results */
+bool  tab_content_shown(const Tab *t);   /* ... and they're matches inside files, with snippets */
+void  tab_set_content(Tab *t, bool on);  /* search inside files, or names */
+bool  tab_search_pending(const Tab *t);   /* a search is waiting for typing to pause, or still running */
 int   tab_count(const Tab *t);      /* items in the view */
 const FsEntry *tab_at(Tab *t, int pos);
 int   tab_find(Tab *t, uint64_t id);    /* view position of an id, -1 */
@@ -191,6 +212,7 @@ void  tab_select_range(Tab *t, int a, int b);
 void  tab_entry_path(const Tab *t, const FsEntry *e, wchar_t *out, int cap);
 void  tab_open(Tab *t, const FsEntry *e);   /* folder: go there; file: its default app */
 void  tab_open_selection(Tab *t);
+void  tab_reveal(Tab *t, const FsEntry *e);   /* a search result: open its folder with it selected */
 
 /* ---- the app ------------------------------------------------------------------------ */
 

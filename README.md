@@ -45,7 +45,49 @@ a theme you pick.
   - A path that doesn't exist never runs. You get Search and Run in Command Prompt instead.
   - A pasted multi-line command asks before it runs.
   - Typing and arrow-key suggestions never run anything.
-- **Search box** (Ctrl+F): filters the current folder as you type. The indexed search the spec describes (goz, ripgrep) is milestone 2.
+- **Search box** (Ctrl+F): filters the current folder as you type, then searches it and every folder below it
+  once typing pauses (milestone 2, started; see below).
+
+## Search (milestone 2, in progress)
+
+The search box searches the open folder and everything below it, on a worker thread, without an index yet.
+
+- **Results:**
+  - Shallow matches arrive first, and the first rows show within about 150 ms.
+  - Ranking puts exact names first, then names that start with the query, then matches at a word start, then
+    the rest. Ties break the same way on every run.
+  - Click a column to sort all the results instead. The Type column becomes Folder, showing where each result
+    is.
+- **Scope and status:** the scope stays in view ("7 results in Documents and its subfolders"), along with any
+  folders that were skipped because they couldn't be read.
+- **What it skips:** junctions and links, and hidden items unless *Hidden items* is on.
+- **Keys:** Enter opens the selected or first result, and Ctrl+Enter opens its folder with the result
+  selected. Down moves into the results, and Esc clears the box.
+- **Query syntax:** words (all must match), `"quoted phrases"`, `-exclusions`, `*` and `?` wildcards, `src\ui`
+  for paths, `ext:jpg;png`, `size:>10mb` (also `1mb..5mb`, `empty` to `huge`), `date:today` (also `yesterday`,
+  `week`, `month`, `year`, `2026-12-04`, ranges), `folder:`, `file:` and `regex:^img_\d+`. Regular expressions
+  support `.`, `[]`, `\d`, `\w`, `\s`, `*`, `+`, `?`, anchors and `|`, but not groups yet.
+
+### Searching inside files
+
+The page button at the end of the search box (it reads *Contents* while on) searches the text of every file
+in the folder and below it with [ripgrep](https://github.com/BurntSushi/ripgrep).
+
+- **What you type:** the whole text is matched as typed, ignoring case. Start it with `regex:` for a regular
+  expression in ripgrep's syntax. The search starts once typing pauses for 300 ms.
+- **Results:** one row per file, with the first matching line under its name, the match marked, its line
+  number and how many more lines match (counted up to 100). Long lines are cut around the match.
+- **What it skips:** files that are only online (OneDrive and other cloud placeholders, so nothing is
+  downloaded; the count shows in the status line), junctions and links, binary files, and hidden items unless
+  *Hidden items* is on. `.gitignore` files are not applied: every file is searched.
+- **Errors:** a pattern ripgrep refuses shows its reason ("unclosed group"). Without ripgrep the box says so.
+- **Finding rg.exe:** `%BARESPLORER_RG%`, then next to `BareSplorer.exe`, then the folders on `PATH` (never
+  the current folder). ripgrep isn't shipped yet.
+- **Cancelling:** rg runs in a job object, so a new search, a closed tab or quitting stops it at once, and its
+  list of files to skip is a temporary file that Windows deletes when it closes.
+
+Not yet built: the goz index (needs the goz source location), Ctrl+Shift+F across configured locations,
+examples in a search menu, keeping the search when you come Back to it, and a way to include online-only files.
 
 File operations (New, Cut, Copy, Paste, Rename, Share, Delete) are in the dock and command bar, disabled
 until milestone 3.
@@ -86,14 +128,21 @@ ctest --test-dir build-msvc -C Release
   protocols, UNC folders and suggestions.
 - **`test_fs`** checks directory loading: empty and invalid folders, natural order, re-sorting, hidden
   items, identity across renames, change watching, and releasing a listing while it loads.
-- Both run in disposable folders under `%TEMP%`.
+- **`test_search`** checks the query syntax, its errors and ranking, and the search walker: nested results with
+  their folders, filters and paths, hidden items, sorting all results, invalid roots and prompt cancellation.
+  With rg.exe found (set `BARESPLORER_RG`), it also checks content search: snippets and line numbers, hidden
+  and binary files, names with glob characters, UTF-16 text, long lines, regex errors, a pattern that looks
+  like a flag, and stopping rg. Without rg.exe those checks are skipped.
+- All of them run in disposable folders under `%TEMP%`.
 
 `tools\make_fixture.ps1` makes a folder of 100,000 files with mixed names, plus empty and nested folders,
-for trying large listings. `bench_fs <folder>` times loading one.
+for trying large listings. `bench_fs <folder>` times loading one, and `bench_fs <folder> <runs> <query>` times a
+search of it.
 
 Measured on the development PC with a warm cache, 100,000 files on an SSD and a 120 Hz display:
 
 - **Loading:** first rows at 90 ms, everything sorted in 105–119 ms (`bench_fs`).
+- **Searching** the same 100,000 files: complete in 128–182 ms, whether there are no matches, 10,000 or 20,000.
 - **Live frames** (`BARESPLORER_FRAMETIMES=<file>`):
   - The UI pass takes about 1.1 ms typically, at most 1.6 ms while flinging through the list.
   - Selecting all 100,000 items and jumping End and Home stays under 3.4 ms.
@@ -110,11 +159,12 @@ typed text, by frame) work here too. `BARESPLORER_APPEARANCE` picks the look for
 
 | Path | What |
 |---|---|
-| `src/fs.c` | Directory listings: worker thread, batches, sort keys, change watching |
+| `src/fs.c` | Directory listings and searches (names, and contents through rg.exe): worker threads, batches, sort keys, change watching |
+| `src/query.c` | Search queries: parsing, filters, wildcards, regular expressions, ranking |
 | `src/addr.c` | Address bar: classify what was typed, suggest, run or open it |
 | `src/util.c` | UTF-16 and UTF-8 conversion, paths, sizes and dates |
 | `src/shell.c` | Shell icons and type names, known folders, drives, theme settings, clipboard |
-| `src/tabs.c` | Tabs, history, the filtered view, selection |
+| `src/tabs.c` | Tabs, history, the filtered view, search, selection |
 | `src/look.c` | The two appearances' colours, glass and motion; shared buttons |
 | `src/ui_chrome.c` | Tabs, window buttons, tool bar (Normal) and folder header (Liquid), address field |
 | `src/ui_side.c` | Navigation pane |

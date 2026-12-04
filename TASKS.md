@@ -24,7 +24,7 @@ Rules for every agent:
 
 ## Milestone 1: Navigation (finishing)
 
-- [ ] `[freebuff]` **Address bar edge-case tests.** In `tests/test_addr.c` only, add cases for paths
+- [x] `[freebuff]` **Address bar edge-case tests.** In `tests/test_addr.c` only, add cases for paths
   with `&` in the filename, paths with quotes and trailing spaces, `cmd /c` with an ampersand, and a UNC
   folder (`\\server\share\dir`). Follow the existing test style. Done when the new cases compile and
   `test_addr` passes. If a case fails, leave it in, mark it `// FAILS:` with the output, and do not
@@ -42,23 +42,36 @@ Rules for every agent:
   user will provide the location) and write `docs/notes/goz.md`: how to start the service, its
   named-pipe protocol (message formats, query and cancel), how results are paged, and what it does
   on journal loss or remount. Quote file and line references. No code changes.
-- [ ] `[gemini]` **ripgrep integration note.** Write `docs/notes/ripgrep.md`: the flags for
+- [x] `[gemini]` **ripgrep integration note.** Write `docs/notes/ripgrep.md`: the flags for
   JSON output, cancellation by killing the process, encoding handling, and how to limit to one folder
   tree. Include a sample `rg --json` output line.
-- [ ] `[chatgpt]` **Search test plan.** Write a test plan for milestone 2 from the "Search" and
+- [x] `[chatgpt]` **Search test plan.** Write a test plan for milestone 2 from the "Search" and
   "Performance and release acceptance" sections of PRODUCT_SPEC.md (paste those sections into the
   chat). Cover correctness after create, move, rename, delete, journal loss and remount, plus 100
   representative queries for latency. The user saves it as `docs/notes/search-test-plan.md`.
-- [ ] `[claude]` Design the search service client (`src/search.c`), its threading and cancellation,
-  and the search UI. Starts after the two gemini notes exist.
+- [x] `[claude]` Search core without an index: query syntax (`src/query.c`), a breadth-first search walker
+  that reuses folder listings (`fs_search` in `src/fs.c`), ranking, the search UI, and `test_search`.
+- [ ] `[claude]` goz adapter: a persistent async client, 100-row pages, dropping replies to superseded
+  queries. Needs `docs/notes/goz.md` first.
+- [x] `[claude]` Content search with ripgrep (follow `docs/notes/ripgrep.md`), with snippets in the results.
+- [ ] `[claude]` Content search follow-ups: ship or download rg.exe with the app (a decision for the user), and
+  a way to include online-only files after asking, since reading them downloads them.
+- [ ] `[claude]` Ctrl+Shift+F across configured locations, query examples in a search menu, and keeping the
+  search when you come Back to it.
+- [ ] `[freebuff]` **Query edge-case tests.** In `tests/test_search.c` only, add query cases for non-Latin
+  names, very long names, empty quotes `""`, a lone `-`, `ext:` with spaces and `size:` with decimals
+  (`1.5mb`). Leave a failing case in with a `// FAILS:` comment and don't change `src/query.c`.
+- [x] `[gemini]` **Check the search test plan against what shipped.** Read `docs/notes/search-test-plan.md`
+  and the query syntax in README.md, and list in the plan which cases the current search (no index yet)
+  can already be tested on and which wait for goz or ripgrep. No code changes.
 
 ## Milestone 3: Daily file operations (preparation)
 
-- [ ] `[chatgpt]` **File operation checklist.** From the "File management" and "Context actions"
+- [x] `[chatgpt]` **File operation checklist.** From the "File management" and "Context actions"
   sections of PRODUCT_SPEC.md, write a release checklist of every case to test: collisions,
   cancellation, full disk, locked files, disconnected shares, partial failure and undo. The user saves
   it as `docs/notes/file-ops-checklist.md`.
-- [ ] `[gemini]` **SQLite schema draft.** Read the "Persistent state" row and the folder-view
+- [x] `[gemini]` **SQLite schema draft.** Read the "Persistent state" row and the folder-view
   requirements in PRODUCT_SPEC.md and write `docs/notes/schema.md`: tables for settings, tabs,
   favorites, saved views (this folder / subfolders / all folders), transfer outcomes and watch history,
   with a migration-version table. A draft only; claude decides the final schema.
