@@ -280,7 +280,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
     bare_column(.id = row_id("row", e->id), .width = BARE_GROW, .height = rh, .justify = BARE_CENTER,
                 .radius = L.liquid ? 10.0f : 4.0f, .color = sel ? L.sel : BARE_CLEAR, .border = 1,
                 .border_color = sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
-                .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = hidden ? 0.6f : 1.0f, .animate = L.fast) {
+                .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = ui_xfer_is_cut(t, e) ? 0.45f : hidden ? 0.6f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
         if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
         if (s.right_clicked) {
@@ -366,7 +366,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                 .align = BARE_CENTER, .radius = L.liquid ? 16.0f : 6.0f, .color = sel ? L.sel : BARE_CLEAR, .border = 1,
                 .border_color = sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .press = { .scale = L.liquid ? 0.97f : 0 },
-                .animate = L.fast) {
+                .opacity = ui_xfer_is_cut(t, e) ? 0.45f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
         if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
         if (s.double_clicked) open = true;
@@ -573,6 +573,9 @@ void ui_files_keys(void) {
     if (bare_key_pressed(BARE_KEY_BACKSPACE)) { tab_back(t); return; }
     if (bare_key_pressed(BARE_KEY_F2)) { ui_ops_rename(t); return; }
     if (bare_key_pressed(BARE_KEY_DELETE)) { ui_ops_delete(t, shift); return; }   /* Shift: permanently, after asking */
+    if (ctrl && !shift && bare_key_pressed(BARE_KEY_V)) { ui_xfer_paste(t); return; }
+    if (ctrl && !shift && bare_key_pressed(BARE_KEY_C)) { ui_xfer_copy(t, false); return; }
+    if (ctrl && !shift && bare_key_pressed(BARE_KEY_X)) { ui_xfer_copy(t, true); return; }
     int n = tab_count(t);
     if (n == 0) return;
     if (ctrl && bare_key_pressed(BARE_KEY_A)) { tab_select_all(t); return; }

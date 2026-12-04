@@ -24,6 +24,7 @@ void app_toast(const char *fmt, ...) {
     vsnprintf(app.toast, sizeof app.toast, fmt, ap);
     va_end(ap);
     app.toast_at = bare_time();
+    app.toast_undo = false;
     bare_wake_in(2.6f);
 }
 
@@ -146,7 +147,7 @@ static bool alt(void) { return bare_key_down(BARE_KEY_ALT); }
 
 static void shortcuts(void) {
     Tab *t = active_tab();
-    if (ui_ops_sheet_open() || app.review_open) return;   /* a sheet takes the keys: Delete typed in its field stays there */
+    if (ui_ops_sheet_open() || ui_xfer_sheet_open() || app.review_open) return;   /* a sheet takes the keys: Delete typed in its field stays there */
     BareId f = bare_focused();
     bool in_field = f == BARE_ID("address") || f == BARE_ID("search");
 
@@ -195,6 +196,7 @@ static void shortcuts(void) {
     if (bare_key_pressed(BARE_KEY_F5) || (ctrl() && bare_key_pressed(BARE_KEY_R))) { tab_reload(t, true); return; }
     if (bare_key_pressed(BARE_KEY_ESCAPE) && app.menu) { app.menu = MENU_NONE; return; }
     if (ctrl() && shift() && bare_key_pressed(BARE_KEY_N)) { app_end_edit(); ui_ops_new_folder(t); return; }
+    if (!in_field && ctrl() && !shift() && bare_key_pressed(BARE_KEY_Z)) { ui_undo(); return; }
     if (!in_field) ui_files_keys();
 }
 
@@ -234,6 +236,7 @@ static void frame(void) {
     settings_follow_system();
     for (int i = 0; i < app.tab_count; i++) tab_update(app.tabs[i]);
     ui_ops_update();
+    ui_xfer_update();
     shortcuts();
     update_title();
     app.backdrop = L.liquid ? bare_window_backdrop() : 0;

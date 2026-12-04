@@ -1,6 +1,6 @@
 /* ui_ops.c: New folder, Rename and Delete in the window: the sheet that asks for a name or confirms, then the
  * operation (ops.c), a toast saying what happened, and the new or renamed item selected once the folder shows it.
- * The wording follows docs/notes/file-ops-wording.md. Undo arrives with the transfer engine. */
+ * The wording follows docs/notes/file-ops-wording.md. Undo, Copy and Move are in ui_transfer.c. */
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +40,8 @@ static struct {
 
 bool ui_ops_sheet_open(void) { return S.kind != SHEET_NONE; }
 
+static bool busy(void) { return J.job || ui_xfer_busy(); }
+
 static Tab *tab_by_uid(uint32_t uid) {
     for (int i = 0; i < app.tab_count; i++)
         if (app.tabs[i]->uid == uid) return app.tabs[i];
@@ -67,9 +69,9 @@ static int targets(Tab *t, const FsEntry **out, int cap) {
     return n;
 }
 
-bool ui_ops_can_new(const Tab *t) { return t && t->kind == LOC_DIR && t->path && !J.job; }
-bool ui_ops_can_rename(const Tab *t) { return t && tab_lists(t) && t->sel.count <= 1 && (t->sel.count == 1 || t->focus) && !J.job; }
-bool ui_ops_can_delete(const Tab *t) { return t && tab_lists(t) && (t->sel.count > 0 || t->focus) && !J.job; }
+bool ui_ops_can_new(const Tab *t) { return t && t->kind == LOC_DIR && t->path && !busy(); }
+bool ui_ops_can_rename(const Tab *t) { return t && tab_lists(t) && t->sel.count <= 1 && (t->sel.count == 1 || t->focus) && !busy(); }
+bool ui_ops_can_delete(const Tab *t) { return t && tab_lists(t) && (t->sel.count > 0 || t->focus) && !busy(); }
 
 void ui_ops_new_folder(Tab *t) {
     if (!ui_ops_can_new(t)) return;
@@ -187,8 +189,22 @@ static void submit_name(void) {
     char name[NAME_MAX_U8];
     snprintf(name, sizeof name, "%s", S.name);
     bool made = S.kind == SHEET_NEW;
+    wchar_t now[ADDR_MAX], old_name[300];
+    if (made) path_join(now, ADDR_MAX, S.dir, wname);
+    else {
+        wchar_t parent[ADDR_MAX];
+        wcsncpy(old_name, path_leaf(S.path), countof(old_name) - 1);
+        old_name[countof(old_name) - 1] = 0;
+        if (!path_parent(S.path, parent, ADDR_MAX) || !path_join(now, ADDR_MAX, parent, wname)) now[0] = 0;
+    }
     close_sheet();
     app_toast(made ? "Created \"%s\"" : "Renamed to \"%s\"", name);
+    if (now[0]) {
+        if (made) ui_undo_new_folder(now, name);
+        else ui_undo_rename(now, old_name);
+        app.toast_undo = true;
+        bare_wake_in(6.2f);
+    }
     if (t) {
         if (tab_searching(t)) tab_reload(t, true);   /* a search isn't watched: run it again */
         tab_select_soon(t, name);

@@ -33,12 +33,12 @@ static void command_bar(Tab *t) {
     bool any = dir && t->sel.count > 0;
     bare_row(.id = BARE_ID("commands"), .width = BARE_GROW, .height = 48, .pad = { 0, 10, 0, 10 }, .gap = 2,
              .align = BARE_CENTER, .color = L.bar) {
-        /* Cut, Copy, Paste and Share arrive with the transfer engine; until then they show, disabled. */
+        /* Share arrives later; until then it shows, disabled. */
         if (ui_button(BARE_ID("cmd_new"), IC_ADD, "New folder", ui_ops_can_new(t), false).clicked) ui_ops_new_folder(t);
         sep();
-        ui_icon_button(BARE_ID("cmd_cut"), IC_CUT, false, "Cut");
-        ui_icon_button(BARE_ID("cmd_copy"), IC_COPY, false, "Copy");
-        ui_icon_button(BARE_ID("cmd_paste"), IC_PASTE, false, "Paste");
+        if (ui_icon_button(BARE_ID("cmd_cut"), IC_CUT, ui_xfer_can_copy(t), "Cut (Ctrl+X)").clicked) ui_xfer_copy(t, true);
+        if (ui_icon_button(BARE_ID("cmd_copy"), IC_COPY, ui_xfer_can_copy(t), "Copy (Ctrl+C)").clicked) ui_xfer_copy(t, false);
+        if (ui_icon_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), "Paste (Ctrl+V)").clicked) ui_xfer_paste(t);
         if (ui_icon_button(BARE_ID("cmd_rename"), IC_RENAME, ui_ops_can_rename(t), "Rename (F2)").clicked) ui_ops_rename(t);
         ui_icon_button(BARE_ID("cmd_share"), IC_SHARE, false, "Share");
         if (ui_icon_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), "Delete (Shift+Delete: permanently)").clicked)
@@ -206,12 +206,12 @@ static void dock(Tab *t, BareRect panel) {
                 }
                 bare_box(.width = 6);
             }
-            /* Cut, Copy, Paste and Share arrive with the transfer engine; until then they show, disabled. */
+            /* Share arrives later; until then it shows, disabled. */
             if (dock_button(BARE_ID("cmd_new"), IC_ADD, ui_ops_can_new(t), false).clicked) ui_ops_new_folder(t);
             dock_sep();
-            dock_button(BARE_ID("cmd_cut"), IC_CUT, false, false);
-            dock_button(BARE_ID("cmd_copy"), IC_COPY, false, false);
-            dock_button(BARE_ID("cmd_paste"), IC_PASTE, false, false);
+            if (dock_button(BARE_ID("cmd_cut"), IC_CUT, ui_xfer_can_copy(t), false).clicked) ui_xfer_copy(t, true);
+            if (dock_button(BARE_ID("cmd_copy"), IC_COPY, ui_xfer_can_copy(t), false).clicked) ui_xfer_copy(t, false);
+            if (dock_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), false).clicked) ui_xfer_paste(t);
             if (dock_button(BARE_ID("cmd_rename"), IC_RENAME, ui_ops_can_rename(t), false).clicked) ui_ops_rename(t);
             dock_button(BARE_ID("cmd_share"), IC_SHARE, false, false);
             if (dock_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), false).clicked)
@@ -509,17 +509,23 @@ static void menu(Menu which, float width) {
 /* ---- toast and review ---------------------------------------------------------------------------------- */
 
 static void toast(void) {
-    bool shown = app.toast[0] && bare_time() - app.toast_at < 2.4;
+    bool shown = app.toast[0] && bare_time() - app.toast_at < (app.toast_undo ? 6.0 : 2.4);
     bare_row(.position = BARE_ABSOLUTE, .y = L.liquid ? 64.0f : 96.0f, .width = BARE_GROW, .justify = BARE_CENTER,
              .passthrough = true) {
         bare_row(.id = BARE_ID("toast"), .max_width = 640, .pad = { 10, 18, 10, 16 }, .gap = 10, .align = BARE_CENTER,
                  .radius = L.liquid ? 20.0f : 8.0f, .glass = L.liquid && shown ? L.glass_menu : (BareGlass){ 0 },
                  .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
                  .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO,
-                 .offset = { 0, shown ? 0.0f : -12.0f }, .scale = shown ? 1.0f : 0.92f, .passthrough = true,
-                 .animate = L.ui) {
+                 .offset = { 0, shown ? 0.0f : -12.0f }, .scale = shown ? 1.0f : 0.92f,
+                 .passthrough = !(shown && app.toast_undo), .animate = L.ui) {
             ui_icon(IC_INFO, 14, L.accent);
             bare_text(app.toast, .font = app.font, .size = L.font, .color = L.text, .shadow = L.text_shadow);
+            if (app.toast_undo &&
+                ui_button(BARE_ID("toast_undo"), 0, "Undo", shown, false).clicked) {
+                app.toast_undo = false;
+                app.toast_at = 0;
+                ui_undo();
+            }
         }
     }
 }
@@ -596,5 +602,6 @@ void ui_overlays(void) {
     for (int m = MENU_SORT; m <= MENU_MORE; m++) menu((Menu)m, m == MENU_MORE ? 250.0f : 220.0f);
     review_sheet();
     ui_ops_sheet();
+    ui_xfer_overlay();
     toast();
 }

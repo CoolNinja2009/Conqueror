@@ -261,6 +261,7 @@ typedef struct App {
 
     char toast[512];
     double toast_at;
+    bool toast_undo;                /* the toast offers Undo */
 
     char type_ahead[64];
     double type_ahead_at;
@@ -311,6 +312,22 @@ void ui_ops_delete(Tab *t, bool permanent);   /* asks first; permanent skips the
 bool ui_ops_sheet_open(void);
 void ui_ops_sheet(void);                      /* with the overlays */
 void ui_ops_update(void);                     /* each frame: a delete that finished */
+
+/* Cut, Copy, Paste and Undo (ui_transfer.c): files on the Windows clipboard, the question about taken names, the
+ * transfer panel, and Undo for New folder, Rename, Copy and Move. */
+bool ui_xfer_can_copy(const Tab *t);
+bool ui_xfer_can_paste(const Tab *t);
+void ui_xfer_copy(Tab *t, bool cut);
+void ui_xfer_paste(Tab *t);                   /* into the tab's folder */
+bool ui_xfer_is_cut(const Tab *t, const FsEntry *e);   /* cut and not pasted yet: shown dimmed */
+bool ui_xfer_busy(void);
+bool ui_xfer_sheet_open(void);
+void ui_xfer_overlay(void);
+void ui_xfer_update(void);                    /* each frame */
+bool ui_undo_available(void);
+void ui_undo(void);
+void ui_undo_new_folder(const wchar_t *path, const char *name);
+void ui_undo_rename(const wchar_t *now, const wchar_t *old_name);
 void ui_run_in_cmd(void);            /* runs the typed text in a Command Prompt */
 void ui_review_run(void);            /* the review sheet's Run */
 void ui_header(void);                /* Liquid: the folder title, trail, navigation and search */
