@@ -334,6 +334,19 @@ static void items_menu(Tab *t) {
         ui_ops_share(t);
         return;
     }
+    if (C.kind == CTX_ITEMS && t) {
+        WatchSel ws = ui_ops_watch_sel(t);
+        if (ws.videos && ws.watched < ws.videos && row("cx_watched", IC_CHECK, "Mark watched", "", true)) {
+            close_menu();
+            ui_ops_mark_watched(t);
+            return;
+        }
+        if (ws.with_progress && row("cx_unwatch", IC_HISTORY, "Clear progress", "", true)) {
+            close_menu();
+            ui_ops_clear_progress(t);
+            return;
+        }
+    }
     if (row("cx_path", IC_LINK, n > 1 ? "Copy as paths" : "Copy as path", C.kind == CTX_ITEMS ? "Ctrl+Shift+C" : "", n > 0)) {
         close_menu();
         copy_as_path();

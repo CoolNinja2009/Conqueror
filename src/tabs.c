@@ -591,6 +591,20 @@ void tab_entry_path(const Tab *t, const FsEntry *e, wchar_t *out, int cap) {
     if (!path_join(out, cap, base, name)) out[0] = 0;
 }
 
+bool tab_watch_key(const Tab *t, const FsEntry *e, WatchKey *k) {
+    if (!e || fs_is_dir(e) || !watch_is_video(e->name + e->ext, e->name_len - e->ext)) return false;
+    tab_entry_path(t, e, k->path, WATCH_PATH);
+    if (!k->path[0]) return false;
+    k->size = e->size;
+    k->mtime = e->mtime;
+    /* a folder listing's IDs are file IDs on its volume; a search result's are name hashes */
+    uint32_t vol = !e->dir && t->list && t->shown == t->list ? fs_volume(t->list) : 0;
+    k->has_id = vol && e->id;
+    k->volume = vol;
+    k->file_id = k->has_id ? e->id : 0;
+    return true;
+}
+
 void tab_select_soon(Tab *t, const char *name) {
     snprintf(t->soon, sizeof t->soon, "%s", name);
     t->soon_at = now_ms();

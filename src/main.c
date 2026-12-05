@@ -498,6 +498,7 @@ int main(void) {
     pins_load();
     views_load();
     history_load();
+    watch_load();
     look_update();
     open_start();
     if (db_problem()[0]) app_toast("%s", db_problem());
@@ -525,6 +526,7 @@ int main(void) {
     pins_free();
     views_free();
     history_free();
+    watch_free();
 
     db_close();                     /* writes whatever is still queued */
     shell_quit();

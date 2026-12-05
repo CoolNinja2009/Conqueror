@@ -11,6 +11,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, watch history
+- Changed: new `src/watch.c/.h` (in splorer_core) and migration 6 `watch_history` in `db.c`: rows in memory
+  with ID and path maps, identity by volume serial plus file ID (`file_id` is INTEGER, not the BLOB in
+  schema.md), path plus size/mtime fingerprint as the fallback, sessions with `session_seq`, Mark watched, Clear
+  progress, Clear all, private playback (`playback.private`). `tabs.c`: `tab_watch_key` from the listing, no disk
+  access. `ui_files.c`: bars on video rows and tiles. `ui_context.c`, `ui_palette.c`, `ui_ops.c`: Mark watched
+  and Clear progress. `ui_history.c`: Clear playback history. New `tests/test_watch.c`.
+- Checked: build clean, ctest 9/9. In %TEMP%s-watch with seeded rows: bars in details and thumbnails,
+  "12 minutes in" for an unknown length, the Watched chip, Mark watched and Clear progress from the menu, Clear
+  playback history with its count and confirmation.
+- Open: the players (mpv adapter) call watch_begin/watch_checkpoint; Continue watching and sort by last
+  watched come with them. No setting for private playback in the UI yet.
+
 ## 2026-12-05, claude, goz adapter
 - Changed: new `src/goz.c/.h`: a client for goz's pipe `\\.\pipe\goz-v1` (checks the pipe's owner is SYSTEM or
   Administrators, Hello, JSON queries, binary result pages, WTF-8 paths, cancel by closing the pipe, a pool of one

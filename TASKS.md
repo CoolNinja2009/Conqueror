@@ -237,7 +237,7 @@ history (it's SQLite, so it can start now), posters, then the mpv adapter, then 
   private playback, and the Clear playback history button. Then numbered manual test steps for the spec's "Media
   recovery" row and for resuming after a rename and a restart, in both appearances. Use the "Video thumbnails and
   playback" section of PRODUCT_SPEC.md. Sentence case, no exclamation marks. Documents only.
-- [ ] `[claude]` Watch history: the `watch_history` table (identity by volume and file ID, path and fingerprint as the
+- [x] `[claude]` Watch history: the `watch_history` table (identity by volume and file ID, path and fingerprint as the
   fallback, session order), checkpoints, Mark watched, Clear progress, and its Clear button.
 - [ ] `[claude]` Posters and durations: Windows thumbnails for visible tiles, a bounded background queue that drops
   scrolled-away requests, the progress bar on video tiles, and an ffmpeg fallback once `docs/notes/thumbnails.md` is in.

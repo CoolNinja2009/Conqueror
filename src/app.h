@@ -31,6 +31,7 @@ static inline BareState ui_input_(char *buf, int cap, BareInput *in, const char 
 #include "addr.h"
 #include "fs.h"
 #include "util.h"
+#include "watch.h"
 
 #define MAX_TABS 24
 #define MAX_CLOSED 16
@@ -335,6 +336,8 @@ void  tab_select_none(Tab *t);
 void  tab_select_all(Tab *t);
 void  tab_select_range(Tab *t, int a, int b);
 void  tab_entry_path(const Tab *t, const FsEntry *e, wchar_t *out, int cap);
+/* A video's watch-history key from what the listing knows (no disk access); false for anything else. */
+bool  tab_watch_key(const Tab *t, const FsEntry *e, WatchKey *k);
 void  tab_open(Tab *t, const FsEntry *e);   /* folder: go there; file: its default app */
 void  tab_open_selection(Tab *t);
 void  tab_select_soon(Tab *t, const char *name);   /* once it's listed, within a few seconds */
@@ -476,6 +479,11 @@ BareId ui_side_current(void);                   /* the sidebar item of the focus
 
 bool ui_ops_can_share(const Tab *t);
 void ui_ops_share(Tab *t);              /* the Windows share sheet for the selection */
+/* Watch history for the selected videos (or the focused one). */
+typedef struct WatchSel { int videos, with_progress, watched; } WatchSel;
+WatchSel ui_ops_watch_sel(const Tab *t);
+void ui_ops_mark_watched(Tab *t);
+void ui_ops_clear_progress(Tab *t);
 bool ui_ops_can_delete(const Tab *t);
 void ui_ops_new_folder(Tab *t);
 void ui_ops_rename(Tab *t);

@@ -86,6 +86,29 @@ static const Migration migrations[] = {
       "  PRIMARY KEY (kind, norm)"
       ") WITHOUT ROWID;"
       "CREATE INDEX history_recent ON history (kind, used_at DESC);" },
+    { 6, "watch_history",
+      /* How far each video was played (watch.c). volume_id is the volume serial in hex, file_id its 64-bit file
+       * ID; both NULL where there's no ID and norm_path (lower-cased) is the identity. file_size and mtime_utc
+       * (FILETIME) tell a replaced file from the one watched. A write carries session_seq and loses to a row
+       * with a newer one, so an old player closing late can't overwrite a newer session. */
+      "CREATE TABLE watch_history ("
+      "  id              INTEGER PRIMARY KEY,"
+      "  volume_id       TEXT,"
+      "  file_id         INTEGER,"
+      "  norm_path       TEXT    NOT NULL,"
+      "  file_size       INTEGER NOT NULL,"
+      "  mtime_utc       INTEGER NOT NULL,"
+      "  position_ms     INTEGER NOT NULL DEFAULT 0,"
+      "  duration_ms     INTEGER,"
+      "  completed       INTEGER NOT NULL DEFAULT 0,"
+      "  last_player     TEXT    CHECK (last_player IN ('mpv', 'vlc')),"
+      "  session_seq     INTEGER NOT NULL DEFAULT 0,"
+      "  last_watched_at INTEGER NOT NULL,"
+      "  created_at      INTEGER NOT NULL"
+      ");"
+      "CREATE INDEX idx_watch_vol_file ON watch_history (volume_id, file_id);"
+      "CREATE INDEX idx_watch_norm_path ON watch_history (norm_path);"
+      "CREATE INDEX idx_watch_recent ON watch_history (last_watched_at DESC);" },
 };
 
 

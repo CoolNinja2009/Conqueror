@@ -194,10 +194,25 @@ What's saved now:
   Windows's own Recent files on Home are not BareSplorer's and aren't touched.
 - **Clear history** (the dock's More menu, or Ctrl+K) clears recent locations, searches, closed tabs and
   command history, each on its own, after asking. Pinned folders, saved views and open tabs stay. *Remember
-  commands I run* turns command history off without clearing it. Playback history and thumbnails join the
-  sheet when BareSplorer keeps them.
+  commands I run* turns command history off without clearing it. *Clear playback history* removes saved
+  video positions and watched status. Thumbnails join the sheet when BareSplorer keeps them.
 - Tabs are written when they change, at most every 2 seconds, and on exit. A forced-look run
   (`BARESPLORER_APPEARANCE`) neither restores nor saves them.
+
+## Watch history (milestone 4, started)
+
+- **What's kept** (`src/watch.c`, migration 6): how far each video was played, its length when known, and
+  whether it was watched. A video is known by its volume and file ID, so renaming or moving it on the same
+  drive keeps its progress; search results are found by path. A file replaced under the same name or ID (its
+  size or modification time changed) starts again.
+- **The bar:** video rows show a short bar after the name; thumbnails show one along the bottom of the
+  picture, with a *Watched* chip once played through. When the length isn't known, "12 minutes in" shows
+  instead.
+- **Mark watched** and **Clear progress** are in the context menu for selected videos and in the palette.
+- **For the players** (not built yet): `watch_begin` starts a session, `watch_checkpoint` saves position and
+  length, `WATCH_ENDED` marks it watched. A checkpoint from an older session than the newest is ignored, so a
+  player closing late can't overwrite a newer one, and Clear wins over a player still open. Private playback
+  saves nothing. A watched video resumes from the start.
 
 ## Menus and the command palette
 
@@ -286,6 +301,8 @@ ctest --test-dir build-msvc -C Release
   With rg.exe found (set `BARESPLORER_RG`), it also checks content search: snippets and line numbers, hidden
   and binary files, names with glob characters, UTF-16 text, long lines, regex errors, a pattern that looks
   like a flag, and stopping rg. Without rg.exe those checks are skipped.
+- **`test_watch`** checks watch history: checkpoints across a restart, a rename, a replaced file, session
+  order, Mark watched, Clear progress, Clear playback history and private playback.
 - **`test_db`** checks saved state: first open and migrations, settings across a reopen, queued jobs, and
   damaged, read-only and newer files.
 - All of them run in disposable folders under `%TEMP%`.

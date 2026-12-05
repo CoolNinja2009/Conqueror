@@ -86,6 +86,57 @@ bool ui_ops_can_share(const Tab *t) {
     return true;
 }
 
+/* Calls fn for each selected video (or the focused one with nothing selected). */
+static int each_video(const Tab *t, void (*fn)(const WatchKey *k, void *ctx), void *ctx) {
+    if (!t || !tab_lists(t)) return 0;
+    int n = 0, left = t->sel.count;
+    static WatchKey k;
+    for (int i = 0, c = tab_count(t); i < c && (left > 0 || !t->sel.count); i++) {
+        const FsEntry *e = tab_at((Tab *)t, i);
+        bool take = t->sel.count ? tab_selected(t, e->id) : (t->focus && e->id == t->focus);
+        if (!take) continue;
+        if (t->sel.count) left--;
+        if (tab_watch_key(t, e, &k)) { fn(&k, ctx); n++; }
+        if (!t->sel.count) break;
+    }
+    return n;
+}
+
+static void tally(const WatchKey *k, void *ctx) {
+    WatchSel *s = ctx;
+    WatchInfo w;
+    s->videos++;
+    if (watch_find(k, &w) && watch_has_progress(&w)) {
+        s->with_progress++;
+        if (w.completed) s->watched++;
+    }
+}
+
+WatchSel ui_ops_watch_sel(const Tab *t) {
+    WatchSel s = { 0 };
+    each_video(t, tally, &s);
+    return s;
+}
+
+static void mark_one(const WatchKey *k, void *ctx) { (void)ctx; watch_mark(k); }
+static void clear_one(const WatchKey *k, void *ctx) { (void)ctx; watch_clear(k); }
+
+void ui_ops_mark_watched(Tab *t) {
+    int n = each_video(t, mark_one, NULL);
+    if (n == 1) app_toast("Marked as watched");
+    else if (n > 1) app_toast("%d videos marked as watched", n);
+    else app_toast("Select a video first");
+    bare_wake();
+}
+
+void ui_ops_clear_progress(Tab *t) {
+    int n = each_video(t, clear_one, NULL);
+    if (n == 1) app_toast("Progress cleared");
+    else if (n > 1) app_toast("Progress cleared for %d videos", n);
+    else app_toast("Select a video first");
+    bare_wake();
+}
+
 void ui_ops_share(Tab *t) {
     if (!ui_ops_can_share(t)) return;
     wchar_t **list;

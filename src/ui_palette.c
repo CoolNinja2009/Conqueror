@@ -30,7 +30,8 @@ enum {
     A_HIDDEN, A_DETAILS, A_TILES, A_SORT_NAME, A_SORT_DATE, A_SORT_TYPE, A_SORT_SIZE, A_LIQUID, A_NORMAL,
     A_DARK, A_LIGHT, A_FOLLOW, A_CLEAR, A_FROST, A_TERMINAL, A_COPY_PATH, A_PROPS, A_HOME, A_THISPC, A_UP,
     A_BACK, A_FORWARD, A_REFRESH, A_ADDRESS, A_FIND, A_EVERYWHERE, A_CONTENTS, A_RESTORE, A_SAVE_FOLDER,
-    A_SAVE_SUBTREE, A_SAVE_ALL, A_INHERIT, A_CLEAR_HISTORY, A_SPLIT, A_OTHER_PANE, A_COPY_PANE, A_MOVE_PANE, A_SHARE
+    A_SAVE_SUBTREE, A_SAVE_ALL, A_INHERIT, A_CLEAR_HISTORY, A_SPLIT, A_OTHER_PANE, A_COPY_PANE, A_MOVE_PANE, A_SHARE,
+    A_MARK_WATCHED, A_CLEAR_PROGRESS
 };
 
 static const struct { int action; uint32_t icon; const char *label; const char *keys; } commands[] = {
@@ -75,6 +76,8 @@ static const struct { int action; uint32_t icon; const char *label; const char *
     { A_COPY_PATH, IC_LINK, "Copy folder path", "" },
     { A_PROPS, IC_INFO, "Folder properties", "" },
     { A_SHARE, IC_SHARE, "Share the selection", "" },
+    { A_MARK_WATCHED, IC_CHECK, "Mark watched", "" },
+    { A_CLEAR_PROGRESS, IC_HISTORY, "Clear progress", "" },
     { A_HOME, IC_HOME, "Go Home", "" },
     { A_THISPC, IC_PC, "Go to This PC", "" },
     { A_UP, IC_UP, "Go up", "Alt+Up" },
@@ -268,6 +271,8 @@ static void command(Tab *t, int a) {
         else if (t && (t->sel.count || t->focus)) app_toast("Folders can't be shared. Select files instead.");
         else app_toast("Select files to share first");
         break;
+    case A_MARK_WATCHED: ui_ops_mark_watched(t); break;
+    case A_CLEAR_PROGRESS: ui_ops_clear_progress(t); break;
     case A_PROPS: if (dir) shell_properties(t->path); else app_toast("Open a folder first"); break;
     case A_HOME: tab_go(t, LOC_HOME, NULL, NULL); break;
     case A_THISPC: tab_go(t, LOC_THISPC, NULL, NULL); break;

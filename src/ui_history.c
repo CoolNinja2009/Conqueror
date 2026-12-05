@@ -1,6 +1,6 @@
 /* ui_history.c: the Clear history sheet (More > Clear history..., or Ctrl+K). One Clear button per list, each
  * asking first; Cancel changes nothing. The wording follows docs/notes/state-wording.md. Clearing a list never
- * touches pinned folders, saved views or open tabs. Playback history and thumbnails join when the app keeps them. */
+ * touches pinned folders, saved views or open tabs. Thumbnails join when the app keeps them. */
 #include <stdio.h>
 #include <string.h>
 #include "app.h"
@@ -11,7 +11,7 @@ typedef struct Item {
     const char *one, *many;            /* how many are kept */
 } Item;
 
-enum { IT_LOCATIONS, IT_SEARCHES, IT_CLOSED, IT_COMMANDS, IT_COUNT };
+enum { IT_LOCATIONS, IT_SEARCHES, IT_CLOSED, IT_COMMANDS, IT_PLAYBACK, IT_COUNT };
 
 static const Item items[IT_COUNT] = {
     { "Clear recent locations",
@@ -31,6 +31,10 @@ static const Item items[IT_COUNT] = {
       "Remove previously entered commands. Keep folders, tabs, searches, and saved views.",
       "Clear command history?", "Previously entered commands will be removed. Your folders and tabs will stay.",
       "Command history cleared.", "1 command", "%d commands" },
+    { "Clear playback history",
+      "Remove saved video positions and watched status. Keep thumbnails, pins, saved views, and files.",
+      "Clear playback history?", "Saved positions and watched status will be removed. Video files and thumbnails will stay.",
+      "Playback history cleared.", "1 video", "%d videos" },
 };
 
 static bool open_;
@@ -49,6 +53,7 @@ static int kept(int i) {
     case IT_LOCATIONS: return history_count(HIST_LOCATION);
     case IT_SEARCHES: return history_count(HIST_SEARCH);
     case IT_CLOSED: return app.closed_count;
+    case IT_PLAYBACK: return watch_count();
     default: return history_count(HIST_COMMAND);
     }
 }
@@ -58,6 +63,7 @@ static void clear(int i) {
     case IT_LOCATIONS: history_clear(HIST_LOCATION); break;
     case IT_SEARCHES: history_clear(HIST_SEARCH); break;
     case IT_CLOSED: history_clear_closed(); break;
+    case IT_PLAYBACK: watch_clear_all(); break;
     default: history_clear(HIST_COMMAND); break;
     }
     app_toast("%s", items[i].done);

@@ -287,6 +287,22 @@ static void drag_source(Tab *t, const FsEntry *e, int pos, BareState s, BareId i
     }
 }
 
+/* ---- watch progress -------------------------------------------------------------------------------- */
+
+/* What watch history keeps for a video in the list: false for anything else, or nothing to show. */
+static bool watch_of(Tab *t, const FsEntry *e, WatchInfo *w) {
+    static WatchKey k;   /* big: kept off the stack */
+    return tab_watch_key(t, e, &k) && watch_find(&k, w) && watch_has_progress(w);
+}
+
+/* The thin bar: watched position over duration (full once watched). */
+static void watch_bar(const WatchInfo *w, float width, float height) {
+    float f = watch_fraction(w);
+    bare_stack(.width = width, .height = height, .radius = height / 2, .color = app.dark ? BARE_RGBA(255, 255, 255, 46) : BARE_RGBA(0, 0, 0, 38)) {
+        if (f > 0) bare_box(.width = width * f < height ? height : width * f, .height = height, .radius = height / 2, .color = L.accent);
+    }
+}
+
 static void detail_row(Tab *t, int pos, bool *row_clicked) {
     const FsEntry *e = tab_at(t, pos);
     if (!e) return;
@@ -327,6 +343,15 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 16, L.muted);
                 bare_text(e->name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
+                WatchInfo w;
+                if (watch_of(t, e, &w)) {
+                    if (watch_fraction(&w) >= 0) watch_bar(&w, 40, 4);
+                    else {
+                        char label[48];
+                        watch_label(&w, label, sizeof label);
+                        bare_text(label, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true);
+                    }
+                }
             }
             bare_row(.width = t->col_w[1], .pad = { 0, 8, 0, 8 }) {
                 bare_text(when, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
@@ -433,6 +458,21 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                 BareImage big = shell_big_icon(e);
                 if (big) bare_box(.width = 96, .height = 96, .image = big);
                 else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 56, L.muted);
+            }
+            WatchInfo w;
+            if (watch_of(t, e, &w)) {   /* along the bottom, or how far in when the length isn't known */
+                char label[48];
+                watch_label(&w, label, sizeof label);
+                bool chip = w.completed || watch_fraction(&w) < 0, bar = watch_fraction(&w) >= 0;
+                bare_column(.position = BARE_ABSOLUTE, .x = 10, .y = 124 - 10 - (chip && bar ? 26.0f : chip ? 20.0f : 4.0f),
+                            .width = 136, .gap = 4, .passthrough = true) {
+                    if (chip)
+                        bare_row(.pad = { 2, 7, 2, 7 }, .radius = 8, .gap = 4, .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, 150)) {
+                            if (w.completed) ui_icon(IC_CHECK, 10, BARE_RGB(255, 255, 255));
+                            bare_text(label, .font = app.font, .size = 11, .color = BARE_RGB(255, 255, 255), .nowrap = true);
+                        }
+                    if (bar) watch_bar(&w, 136, 4);
+                }
             }
         }
         bare_text(e->name, .font = app.font, .size = 12.5f, .color = L.text, .max_lines = 2, .ellipsis = true,
