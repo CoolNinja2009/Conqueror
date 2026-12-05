@@ -181,7 +181,7 @@ Order: **S1** first, then S2 to S4 in any order. The tasks for other agents can 
   `tools/make_installer.ps1`): shortcuts, Installed apps entry, update and uninstall, license notices.
 - [ ] `[claude]` Installer follow-ups: remove files an older version had but a newer one drops, sign the
   installer and the app, and the opt-in elevated search service for goz (needs the goz adapter first).
-- [~] `[freebuff]` **Installer smoke test script.** Write `tools/test_installer.ps1` only: it runs the setup
+- [x] `[freebuff]` **Installer smoke test script.** Write `tools/test_installer.ps1` only: it runs the setup
   exe given as its argument with `/S /D=%TEMP%\BareSplorer-setup-test\app`, checks the files, the HKCU
   Uninstall key and the Start menu shortcut, then runs the uninstaller with `/S` and checks all of them are
   gone. It must refuse to run if `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\BareSplorer`

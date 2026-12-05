@@ -11,6 +11,26 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, freebuff, Installer smoke test script
+- Changed: new `tools/test_installer.ps1` only, plus the task's checkbox. It takes the setup exe as `-Setup`,
+  refuses to run while `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\BareSplorer` exists, then
+  installs silently to `%TEMP%\BareSplorer-setup-test\app` with `/S /D=...` (one argument string, since NSIS
+  wants `/D` last and unquoted). It checks the setup's exit code; `BareSplorer.exe`, `LICENSE.txt`,
+  `licenses\Bare.txt` and `Uninstall BareSplorer.exe`; the HKCU Uninstall key's DisplayName, DisplayVersion,
+  InstallLocation and QuietUninstallString; and the Start menu shortcut in the current user's Programs folder.
+  It then runs the uninstaller with `/S`, waits up to 30 s (the NSIS uninstaller copies itself to `%TEMP%` and
+  returns before it finishes) and checks the files, the install folder, both HKCU keys and the shortcut are
+  gone. Prints `N checks, M failed` and exits 1 if anything failed. A leftover test folder from an earlier run
+  is removed first; it is never a real install, since the key check refuses those.
+- Checked: ran it against the existing `build-msvc\BareSplorer-0.1.0-setup.exe`: 18 checks, 0 failed, exit 0
+  (install, files, key, shortcut, then silent uninstall and everything gone). Also checked the refusal: with an
+  empty `...\Uninstall\BareSplorer` key created temporarily, the script stopped with the "already installed"
+  message before changing anything, and the key was deleted afterwards. No build or ctest run: this task has
+  no C changes.
+- Open: it does not check optional files (`vcruntime140.dll` can be absent when CMake warns, and `rg.exe` only
+  ships with `-Rg`), and it does not open the installed app. NSIS was not installed locally, so the run used
+  the setup exe already in `build-msvc` rather than a fresh one.
+
 ## 2026-12-05, claude, S4 saved folder views
 - Changed: new `src/views.c` with migration 4 (`saved_views`, keyed by scope and the lower-cased normalised
   path). All views are read into memory at start. Entering a folder (`enter()` in `tabs.c`) applies the folder's
