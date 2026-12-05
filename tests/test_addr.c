@@ -63,7 +63,22 @@ TEST(existing_paths_navigate_or_open) {
     GetEnvironmentVariableW(L"SystemRoot", sysroot, MAX_PATH);
     CHECK(_wcsicmp(r.path, sysroot) == 0);
 
+    addr_classify(L"NESTED\\DEEPER\\", cwd, &r);                     /* typed in other capitals: the disk's names */
+    fx_path(want, L"Projects\\nested\\deeper");
+    CHECK(r.kind == ADDR_FOLDER);
+    CHECK_WSTR(r.path, want);
+
+    addr_classify(L"..\\tom & JERRY.TXT", cwd, &r);
+    fx_path(want, L"Tom & Jerry.txt");
+    CHECK(r.kind == ADDR_FILE);
+    CHECK_WSTR(r.path, want);
+
+    addr_classify(L"c:\\WINDOWS\\system32", NULL, &r);
+    CHECK(r.kind == ADDR_FOLDER);
+    CHECK(wcsncmp(r.path, L"C:\\Windows\\", 11) == 0);
+
     addr_classify(L"c:", NULL, &r);
+
     CHECK(r.kind == ADDR_FOLDER);
     CHECK_WSTR(r.path, L"C:\\");
 

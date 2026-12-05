@@ -165,6 +165,7 @@ void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *r) {
             if (k != FS_KIND_NONE) {
                 r->kind = k == FS_KIND_DIR ? ADDR_FOLDER : ADDR_FILE;
                 wcscpy(r->path, full);
+                path_disk_case(r->path, countof(r->path));   /* typed "c:\USERS": shown and kept as "C:\Users" */
                 return;
             }
         }

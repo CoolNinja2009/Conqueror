@@ -185,7 +185,44 @@ bool path_normalize(wchar_t *out, int cap, const wchar_t *p) {
     return true;
 }
 
+void path_disk_case(wchar_t *p, int cap) {
+    int r = root_len(p);
+    if (!r) return;
+    wchar_t *out = malloc(sizeof(wchar_t) * (size_t)cap), *api = malloc(sizeof(wchar_t) * 32768);
+    if (!out || !api) { free(out); free(api); return; }
+    int n = r;
+    wmemcpy(out, p, (size_t)r);
+    out[n] = 0;
+    if (out[1] == L':') out[0] = towupper(out[0]);
+
+    const wchar_t *s = p + r;
+    bool ok = true;
+    while (*s && ok) {
+        const wchar_t *e = wcschr(s, L'\\');
+        int len = e ? (int)(e - s) : (int)wcslen(s);
+        if (n && out[n - 1] != L'\\') { if (n + 1 >= cap) { ok = false; break; } out[n++] = L'\\'; }
+        if (n + len >= cap) { ok = false; break; }
+        wmemcpy(out + n, s, (size_t)len);
+        out[n + len] = 0;
+        WIN32_FIND_DATAW fd;
+        path_for_api(api, 32768, out);
+        HANDLE f = len && !wcspbrk(out + n, L"*?") ? FindFirstFileW(api, &fd) : INVALID_HANDLE_VALUE;
+        if (f != INVALID_HANDLE_VALUE) {
+            FindClose(f);
+            int fl = (int)wcslen(fd.cFileName);
+            if (n + fl < cap) { wmemcpy(out + n, fd.cFileName, (size_t)fl); len = fl; }   /* its own spelling, long form */
+        }
+        n += len;
+        out[n] = 0;
+        s = e ? e + 1 : s + len;
+    }
+    if (ok) wcscpy(p, out);
+    free(out);
+    free(api);
+}
+
 void path_for_api(wchar_t *out, int cap, const wchar_t *p) {
+
     size_t n = wcslen(p);
     if (n < 240 || wcsncmp(p, L"\\\\?\\", 4) == 0) {
         wcsncpy(out, p, (size_t)cap - 1);

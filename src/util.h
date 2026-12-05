@@ -35,6 +35,9 @@ bool  path_join(wchar_t *out, int cap, const wchar_t *dir, const wchar_t *name);
 /* Normalises: full path, backslashes, no trailing backslash unless a root.
  * Doesn't touch the disk. */
 bool  path_normalize(wchar_t *out, int cap, const wchar_t *p);
+/* Each part of an existing path as the disk spells it ("c:\USERS\me" -> "C:\Users\me", short 8.3 names made
+ * long). Parts that can't be found stay as they are. Touches the disk once per part. */
+void  path_disk_case(wchar_t *p, int cap);
 /* The \\?\ form when needed for Win32 calls on long paths. */
 void  path_for_api(wchar_t *out, int cap, const wchar_t *p);
 bool  path_is_unc(const wchar_t *p);
