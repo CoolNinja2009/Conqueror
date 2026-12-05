@@ -5,6 +5,8 @@
 #include "db.h"
 #include "util.h"
 
+#include <stdint.h>
+
 static wchar_t state_file[MAX_PATH * 2];
 
 static void use_state_dir(const wchar_t *rel) {
@@ -161,6 +163,133 @@ TEST(newer_file_is_left_alone) {
     db_close();
 }
 
+/* One of a thousand jobs: make the table, then add a row. ctx carries the row's number. */
+static bool scratch_job(sqlite3 *db, void *ctx) {
+    char sql[64];
+    snprintf(sql, sizeof sql, "INSERT INTO scratch (n) VALUES (%lld)", (long long)(intptr_t)ctx);
+    if (sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS scratch (n INTEGER)", NULL, NULL, NULL) != SQLITE_OK)
+        return false;
+    return sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK;
+}
+
+TEST(a_thousand_posted_jobs) {
+    use_state_dir(L"manyjobs");
+    CHECK(db_open() == DB_OK);
+    for (int i = 0; i < 1000; i++) CHECK(db_post(scratch_job, (void *)(intptr_t)i, NULL));
+    db_close();                                                 /* drains the queue */
+    CHECK(db_open() == DB_OK);
+    CHECK(scalar("SELECT count(*) FROM scratch") == 1000);
+    CHECK(scalar("SELECT count(DISTINCT n) FROM scratch") == 1000);
+    CHECK(scalar("SELECT min(n) FROM scratch") == 0);
+    CHECK(scalar("SELECT max(n) FROM scratch") == 999);
+    db_close();
+}
+
+TEST(a_thousand_setting_keys) {
+    use_state_dir(L"manykeys");
+    char key[32];
+    CHECK(db_open() == DB_OK);
+    for (int i = 0; i < 1000; i++) {
+        snprintf(key, sizeof key, "key.%04d", i);
+        db_set_int(key, i);
+    }
+    CHECK(db_get_int("key.0999", -1) == 999);                   /* the cache has them all before the disk */
+    db_close();
+
+    CHECK(db_open() == DB_OK);
+    for (int i = 0; i < 1000; i++) {
+        snprintf(key, sizeof key, "key.%04d", i);
+        CHECK(db_get_int(key, -1) == i);
+    }
+    db_close();
+}
+
+TEST(a_call_sees_everything_queued_before_it) {
+    use_state_dir(L"ordering");
+    CHECK(db_open() == DB_OK);
+    CHECK(db_post(scratch_job, (void *)(intptr_t)0, NULL));
+    for (int i = 1; i < 5; i++) CHECK(db_post(scratch_job, (void *)(intptr_t)i, NULL));
+    Q q = { "SELECT count(*) FROM scratch", -1 };
+    CHECK(db_call(query_job, &q));
+    CHECK(q.n == 5);                                            /* not fewer, not later */
+    CHECK(db_post(scratch_job, (void *)(intptr_t)5, NULL));
+    CHECK(db_call(query_job, &q));
+    CHECK(q.n == 6);
+    db_close();
+}
+
+typedef struct Writer { char key[32]; int count; } Writer;
+static DWORD WINAPI write_thread(void *arg) {
+    Writer *w = arg;
+    for (int i = 0; i < w->count; i++) db_set_int(w->key, i);
+    return 0;
+}
+
+TEST(four_threads_set_their_own_keys) {
+    use_state_dir(L"threads");
+    CHECK(db_open() == DB_OK);
+    Writer w[4];
+    HANDLE h[4];
+    for (int i = 0; i < 4; i++) {
+        snprintf(w[i].key, sizeof w[i].key, "thread.%d", i);
+        w[i].count = 250;
+        h[i] = CreateThread(NULL, 0, write_thread, &w[i], 0, NULL);
+        CHECK(h[i] != NULL);
+    }
+    CHECK(WaitForMultipleObjects(4, h, TRUE, 30000) == WAIT_OBJECT_0);
+    for (int i = 0; i < 4; i++) if (h[i]) CloseHandle(h[i]);
+    for (int i = 0; i < 4; i++) CHECK(db_get_int(w[i].key, -1) == 249);
+    db_close();
+
+    char key[32];
+    CHECK(db_open() == DB_OK);
+    for (int i = 0; i < 4; i++) {
+        snprintf(key, sizeof key, "thread.%d", i);
+        CHECK(db_get_int(key, -1) == 249);
+    }
+    db_close();
+}
+
+TEST(non_latin_state_folder) {
+    use_state_dir(L"\u041F\u0440\u0438\u0432\u0435\u0442 \u65E5\u672C\u8A9E \xD83D\xDE00");
+    CHECK(db_open() == DB_OK);
+    CHECK(db_problem()[0] == 0);
+    db_set_text("who", "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82");
+    db_close();
+    CHECK(db_open() == DB_OK);
+    char text[32];
+    CHECK(db_get_text("who", text, sizeof text));
+    CHECK(!strcmp(text, "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82"));
+    db_close();
+}
+
+TEST(empty_file_opens_fresh) {
+    use_state_dir(L"emptyfile");
+    fx_file(L"emptyfile\\state.db", NULL);
+    CHECK(GetFileAttributesW(state_file) != INVALID_FILE_ATTRIBUTES);
+    CHECK(db_open() == DB_OK);                                   /* an empty file is a new database, not damage */
+    CHECK(db_problem()[0] == 0);
+    CHECK(db_schema_version() == db_schema_latest());
+    db_set_text("made", "now");
+    db_close();
+    CHECK(db_open() == DB_OK);
+    CHECK(db_has("made"));
+    db_close();
+}
+
+TEST(state_folder_that_is_a_file) {
+    fx_file(L"not_a_folder", "this file sits where the state folder should be");
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, L"not_a_folder");
+    SetEnvironmentVariableW(L"BARESPLORER_STATE_DIR", p);
+    _snwprintf(state_file, countof(state_file), L"%ls\\state.db", p);
+    CHECK(db_open() == DB_NOT_SAVED);
+    CHECK(db_problem()[0] != 0);
+    db_set_text("kept", "this run only");
+    CHECK(db_has("kept"));
+    db_close();
+}
+
 int main(void) {
     fx_begin(L"db");
     RUN(first_open_and_reopen);
@@ -169,6 +298,13 @@ int main(void) {
     RUN(damaged_file_is_set_aside);
     RUN(read_only_file_runs_in_memory);
     RUN(newer_file_is_left_alone);
+    RUN(a_thousand_posted_jobs);
+    RUN(a_thousand_setting_keys);
+    RUN(a_call_sees_everything_queued_before_it);
+    RUN(four_threads_set_their_own_keys);
+    RUN(non_latin_state_folder);
+    RUN(empty_file_opens_fresh);
+    RUN(state_folder_that_is_a_file);
     fx_end();
     return TEST_EXIT();
 }
