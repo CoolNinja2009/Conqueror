@@ -11,6 +11,17 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, glass backdrop going stale (fixed in Bare)
+- Changed: `Bare/src/backend/backdrop_win32.c` (committed in Bare): at rest the backdrop worker now watches other
+  processes' window events (SetWinEventHook, out of context, on its thread). A window below BareSplorer in the
+  z-order that moves, shows, hides, closes, is renamed or redraws under it causes one fresh look (hidden from
+  capture for 120 ms), then it settles. Windows on top (screenshot overlays, menus) are ignored.
+- Checked: a test window behind BareSplorer changing colour every 2 s: the glass followed each change with
+  BareSplorer untouched, and BareSplorer stayed in screenshots. CPU at rest 0.19 s per 5 s with changes behind, 0
+  with none.
+- Open: a desktop that changes with no window event (video wallpaper, a video playing in a window behind) still
+  updates only on the next event or move.
+
 ## 2026-12-05, claude, watch history
 - Changed: new `src/watch.c/.h` (in splorer_core) and migration 6 `watch_history` in `db.c`: rows in memory
   with ID and path maps, identity by volume serial plus file ID (`file_id` is INTEGER, not the BLOB in
