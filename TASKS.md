@@ -62,8 +62,8 @@ Rules for every agent:
   representative queries for latency. The user saves it as `docs/notes/search-test-plan.md`.
 - [x] `[claude]` Search core without an index: query syntax (`src/query.c`), a breadth-first search walker
   that reuses folder listings (`fs_search` in `src/fs.c`), ranking, the search UI, and `test_search`.
-- [ ] `[claude]` goz adapter: a persistent async client, 100-row pages, dropping replies to superseded
-  queries. `docs/notes/goz.md` is in.
+- [x] `[claude]` goz adapter: a persistent async client, 100-row pages, dropping replies to superseded
+  queries. `docs/notes/goz.md` is in. (Folder searches use it; Ctrl+Shift+F still walks.)
 - [x] `[claude]` Content search with ripgrep (follow `docs/notes/ripgrep.md`), with snippets in the results.
 - [ ] `[claude]` Content search follow-ups: ship or download rg.exe with the app (a decision for the user), and
   a way to include online-only files after asking, since reading them downloads them.

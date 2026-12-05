@@ -452,6 +452,50 @@ Query *query_parse(const char *text, uint64_t now, char *err, int err_cap) {
     return q;
 }
 
+/* goz's query for q: the terms its syntax (Everything's) reads the same way, which find a superset of q's
+ * matches; query_match then decides. Words, phrases and path parts go quoted; whole-name wildcards, ext:,
+ * folder: and file: as they are. Exclusions, size:, date:, regex: and wildcards over the path are left to
+ * query_match, since leaving a term out only widens what goz returns. */
+bool query_goz_text(const Query *q, char *out, int cap) {
+    int n = 0;
+    if (cap < 1) return false;
+    out[0] = 0;
+    for (int i = 0; q && i < q->count; i++) {
+        const Term *t = &q->t[i];
+        if (t->neg) continue;
+        char u8[TOKEN_CAP * 3 + 8];
+        int k = 0;
+        switch (t->kind) {
+        case T_TEXT:
+        case T_PATH:
+        case T_GLOB:
+            if (t->kind == T_GLOB && t->on_path) continue;
+            if (wmemchr(t->text, L'"', (size_t)t->len)) continue;
+            u8[k++] = '"';
+            k += WideCharToMultiByte(CP_UTF8, 0, t->text, t->len, u8 + k, (int)sizeof u8 - k - 2, NULL, NULL);
+            u8[k++] = '"';
+            u8[k] = 0;
+            break;
+        case T_EXT: {
+            k = snprintf(u8, sizeof u8, "ext:");
+            for (const wchar_t *e = t->text; *e && k < (int)sizeof u8 - 4; e += wcslen(e) + 1) {
+                if (e != t->text) u8[k++] = ';';
+                k += WideCharToMultiByte(CP_UTF8, 0, e, -1, u8 + k, (int)sizeof u8 - k - 2, NULL, NULL) - 1;
+            }
+            u8[k] = 0;
+            break;
+        }
+        case T_KIND: k = snprintf(u8, sizeof u8, t->dirs ? "folder:" : "file:"); break;
+        default: continue;
+        }
+        if (n + k + 2 >= cap) return false;
+        if (n) out[n++] = ' ';
+        memcpy(out + n, u8, (size_t)k + 1);
+        n += k;
+    }
+    return true;
+}
+
 void query_free(Query *q) {
     if (!q) return;
     for (int i = 0; i < q->count; i++) free(q->t[i].text);

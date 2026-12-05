@@ -105,7 +105,15 @@ in the folder and below it with [ripgrep](https://github.com/BurntSushi/ripgrep)
   mode. A click puts the example in the box and keeps typing there.
 - **Back** brings a search back: its text, mode and order run again, with the item you had selected.
 
-Not yet built: the goz index (`docs/notes/goz.md` has its protocol) and a way to include online-only files.
+- **The goz index:** when [goz](https://github.com/mustafaahci/goz) is installed (`gozd install`, elevated) and
+  running, a folder search asks its index instead of walking (`src/goz.c`, protocol in `docs/notes/goz.md`). The
+  first 100 rows come at once, the rest in a second page; results are filtered to the folder and checked against
+  the full query, so negatives, sizes, dates and regex still apply. Hidden folders stay out unless hidden items
+  are shown. The status line adds "from the index", or "still indexing" while a volume isn't done. If goz isn't
+  running, isn't owned by SYSTEM or Administrators, or fails mid-query, the walk runs as before. A new search
+  closes the pipe of the old one, which is how goz cancels.
+
+Not yet built: Ctrl+Shift+F across folders and drives still walks, and there's no way to include online-only files.
 
 ## File operations (milestone 3, started)
 

@@ -17,6 +17,7 @@
  * selects results exactly as it does a folder's. */
 #include "fs.h"
 #include "query.h"
+#include "goz.h"
 #include "util.h"
 
 #include <windows.h>
@@ -77,6 +78,8 @@ struct FsListing {
     HANDLE volatile job;                  /* rg's job: terminated on release */
     volatile LONG cloud;
     char message[200];             /* content searches: why it failed */
+    GozConn *goz;                         /* indexed searches: the connection in use (guarded by lock) */
+    volatile LONG indexed, index_incomplete;
 };
 
 static double elapsed_ms(FsListing *l) {
@@ -673,6 +676,173 @@ static DWORD WINAPI search_worker(void *arg) {
 }
 
 static FsListing *start(const wchar_t *dir, const FsOptions *options, Query *query, LPTHREAD_START_ROUTINE fn);
+
+/* ---- indexed searches (goz) ------------------------------------------------------------------------------ */
+
+#define GOZ_FIRST_PAGE 100                /* the first rows come in a page of their own, to show quickly */
+
+/* Folders below the root seen so far: their UTF-8 relative path (shared by their results) and whether they or a
+ * folder above them is hidden, which the walk wouldn't go into. */
+typedef struct DirSeen { uint64_t hash; const char *u8; int8_t hidden; } DirSeen;
+typedef struct DirMap { DirSeen *slots; int cap, used; } DirMap;
+
+static DirSeen *dir_slot(DirMap *m, uint64_t h) {
+    if (m->used * 2 >= m->cap) {
+        int cap = m->cap ? m->cap * 2 : 1024;
+        DirSeen *s = calloc((size_t)cap, sizeof *s);
+        if (!s) return NULL;
+        for (int i = 0; i < m->cap; i++) {
+            if (!m->slots[i].hash) continue;
+            int j = (int)(m->slots[i].hash & (uint64_t)(cap - 1));
+            while (s[j].hash) j = (j + 1) & (cap - 1);
+            s[j] = m->slots[i];
+        }
+        free(m->slots);
+        m->slots = s;
+        m->cap = cap;
+    }
+    int j = (int)(h & (uint64_t)(m->cap - 1));
+    while (m->slots[j].hash && m->slots[j].hash != h) j = (j + 1) & (m->cap - 1);
+    if (!m->slots[j].hash) { m->slots[j].hash = h; m->slots[j].hidden = -1; m->used++; }
+    return &m->slots[j];
+}
+
+/* Whether rel[0..len) (a folder below the root) or a folder above it is hidden or a link the walk wouldn't
+ * follow. Each folder is asked once. */
+static bool dir_hidden(FsListing *l, DirMap *m, const wchar_t *rel, int len, wchar_t *full) {
+    if (len <= 0) return false;
+    DirSeen *d = dir_slot(m, hash_name(rel, len));
+    if (!d) return false;
+    if (d->hidden >= 0) return d->hidden;
+    int up = len;
+    while (up > 0 && rel[up - 1] != L'\\') up--;
+    bool hidden = up > 1 && dir_hidden(l, m, rel, up - 1, full);
+    if (!hidden) {
+        wchar_t r[32768];
+        memcpy(r, rel, sizeof(wchar_t) * (size_t)len);
+        r[len] = 0;
+        if (path_join(full, 32768, l->dir, r)) {
+            wchar_t api[32768];
+            path_for_api(api, 32768, full);
+            DWORD a = GetFileAttributesW(api);
+            hidden = a != INVALID_FILE_ATTRIBUTES &&
+                     ((!l->opt.hidden && (a & FILE_ATTRIBUTE_HIDDEN)) || (a & FILE_ATTRIBUTE_REPARSE_POINT));
+        }
+    }
+    d = dir_slot(m, hash_name(rel, len));   /* the map may have grown while asking about the folders above */
+    if (d) d->hidden = (int8_t)hidden;
+    return hidden;
+}
+
+static const char *dir_u8(FsListing *l, DirMap *m, const wchar_t *rel, int len) {
+    DirSeen *d = dir_slot(m, len ? hash_name(rel, len) : 1);
+    if (!d) return NULL;
+    if (!d->u8) d->u8 = intern_dir(l, rel, len);
+    return d->u8;
+}
+
+/* One page of goz's rows into the listing. False when the listing is full or out of memory. */
+static bool goz_rows(FsListing *l, const GozPage *pg, DirMap *m, int root_len, wchar_t *path, wchar_t *full,
+                     double *last) {
+    for (int i = 0; i < pg->count && !l->stop; i++) {
+        const GozItem *it = &pg->items[i];
+        int n = goz_path(it->path, it->path_len, path, 32768);
+        /* below the root only: goz's scope covers the root and what's under it */
+        if (n <= root_len + 1 || path[root_len] != L'\\' ||
+            CompareStringOrdinal(path, root_len, l->dir, root_len, TRUE) != CSTR_EQUAL)
+            continue;
+        const wchar_t *rel = path + root_len + 1;
+        int rl = n - root_len - 1;
+        const wchar_t *name = wcsrchr(rel, L'\\');
+        name = name ? name + 1 : rel;
+        int nl = (int)(rel + rl - name);
+        int dl = (int)(name - rel) - (name > rel ? 1 : 0);
+        if (dl > 0 && dir_hidden(l, m, rel, dl, full)) continue;
+        uint32_t attrs = it->has_attrib ? it->attrib : it->is_dir ? FILE_ATTRIBUTE_DIRECTORY : 0;
+        if (!it->has_attrib && !l->opt.hidden) {   /* goz without the "columns" feature: ask the disk */
+            wchar_t api[32768];
+            path_for_api(api, 32768, path);
+            DWORD a = GetFileAttributesW(api);
+            if (a != INVALID_FILE_ATTRIBUTES) attrs = a;
+        }
+        if (!l->opt.hidden && (attrs & FILE_ATTRIBUTE_HIDDEN)) continue;
+        uint64_t size = it->has_size && !it->is_dir ? it->size : 0;
+        QueryItem qi = { name, nl, rel, rl, attrs, size, it->mtime };
+        int rank = QUERY_RANK_OTHER;
+        if (!query_match(l->query, &qi, &rank)) continue;
+        if (l->total >= FS_SEARCH_MAX) { InterlockedExchange(&l->truncated, 1); return false; }
+        const char *du = dir_u8(l, m, rel, dl > 0 ? dl : 0);
+        if (!du || !add_entry(l, name, nl, attrs, size, it->mtime, hash_name(rel, rl), du, rank)) return false;
+        if ((i & 255) == 0) search_publish(l, last);
+    }
+    search_publish(l, last);
+    return true;
+}
+
+/* One query to its last page. True when it ended normally, so the connection can serve another; false when it
+ * failed, was cancelled, or the listing filled up and the rest was left unread. */
+static bool goz_run(FsListing *l, GozConn *c, const char *text, uint32_t offset, uint32_t limit, DirMap *m,
+                    int root_len, wchar_t *path, wchar_t *full, double *last, bool *any, bool *room, uint64_t *total) {
+    if (!goz_query(c, text, l->dir, offset, limit)) return false;
+    GozPage pg;
+    char err[200];
+    bool more = true;
+    while (more && !l->stop) {
+        if (goz_next(c, &pg, err, sizeof err) != 1) return false;
+        *any = true;
+        more = pg.more;
+        *total = pg.total;
+        if (pg.incomplete) InterlockedExchange(&l->index_incomplete, 1);
+        if (!goz_rows(l, &pg, m, root_len, path, full, last)) { *room = false; return false; }
+    }
+    return !more;
+}
+
+/* Runs the search on goz. Returns false, having added nothing, when goz can't answer (not running, not ready,
+ * refused the query): the walk takes over. */
+static bool goz_search(FsListing *l, double *last) {
+    char text[4096];
+    if (!query_goz_text(l->query, text, sizeof text)) return false;
+    GozConn *c = goz_take(NULL);
+    if (!c) return false;
+    if (!goz_hello(c)->ready) { goz_give(c, true); return false; }
+    AcquireSRWLockExclusive(&l->lock);
+    l->goz = c;
+    ReleaseSRWLockExclusive(&l->lock);
+    if (l->stop) goz_cancel(c);
+
+    wchar_t *path = malloc(sizeof(wchar_t) * 32768), *full = malloc(sizeof(wchar_t) * 32768);
+    DirMap m = { 0 };
+    int root_len = (int)wcslen(l->dir);
+    while (root_len > 3 && l->dir[root_len - 1] == L'\\') root_len--;
+    bool any = false, room = path && full;
+    uint64_t total = 0;
+    /* the first page alone, so the first rows show quickly; then everything after it, in goz's own pages */
+    bool finished = room && goz_run(l, c, text, 0, GOZ_FIRST_PAGE, &m, root_len, path, full, last, &any, &room, &total);
+    if (finished && room && total > GOZ_FIRST_PAGE)
+        finished = goz_run(l, c, text, GOZ_FIRST_PAGE, 0, &m, root_len, path, full, last, &any, &room, &total);
+    AcquireSRWLockExclusive(&l->lock);
+    l->goz = NULL;
+    ReleaseSRWLockExclusive(&l->lock);
+    goz_give(c, finished);
+    free(path);
+    free(full);
+    free(m.slots);
+    if (!any) return false;
+    InterlockedExchange(&l->indexed, 1);
+    return true;
+}
+
+static DWORD WINAPI indexed_worker(void *arg) {
+    FsListing *l = arg;
+    double last = 0;
+    if (goz_search(l, &last) || l->stop) { finish(l); return 0; }
+    return search_worker(arg);   /* goz couldn't answer: walk the folders */
+}
+
+FsListing *fs_search_indexed(const wchar_t *root, Query *q, const FsOptions *options) {
+    return start(root, options, q, indexed_worker);
+}
 
 /* ---- content searches (ripgrep) ------------------------------------------------------------------ */
 
@@ -1303,6 +1473,8 @@ FsSearchProgress fs_search_progress(FsListing *l) {
     p.skipped = (int)InterlockedCompareExchange(&l->skipped, 0, 0);
     p.cloud = (int)InterlockedCompareExchange(&l->cloud, 0, 0);
     p.truncated = InterlockedCompareExchange(&l->truncated, 0, 0) != 0;
+    p.indexed = InterlockedCompareExchange(&l->indexed, 0, 0) != 0;
+    p.index_incomplete = InterlockedCompareExchange(&l->index_incomplete, 0, 0) != 0;
     if (InterlockedCompareExchange(&l->status, 0, 0) != FS_LOADING) memcpy(p.error, l->message, sizeof p.error);
     return p;
 }
@@ -1314,6 +1486,9 @@ FsListing *fs_open(const wchar_t *dir, const FsOptions *options) {
 void fs_release(FsListing *l) {
     if (!l) return;
     InterlockedExchange(&l->stop, 1);
+    AcquireSRWLockExclusive(&l->lock);
+    if (l->goz) goz_cancel(l->goz);   /* an indexed search: closing the query is how goz cancels it */
+    ReleaseSRWLockExclusive(&l->lock);
     HANDLE job = InterlockedCompareExchangePointer((void *volatile *)&l->job, NULL, NULL);
     if (job) TerminateJobObject(job, 1);   /* a content search: stop rg now */
     SetEvent(l->wake_event);

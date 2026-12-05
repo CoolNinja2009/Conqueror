@@ -11,6 +11,17 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, goz adapter
+- Changed: new `src/goz.c/.h`: a client for goz's pipe `\\.\pipe\goz-v1` (checks the pipe's owner is SYSTEM or
+  Administrators, Hello, JSON queries, binary result pages, WTF-8 paths, cancel by closing the pipe, a pool of one
+  connection). `query.c`: `query_goz_text` turns the positive name terms into goz syntax. `fs.c`:
+  `fs_search_indexed` asks goz (first 100 rows, then the rest), keeps rows under the root that pass the whole
+  query and the hidden rule, and falls back to the walk. `tabs.c` uses it for folder searches; the status line
+  says "from the index". New `tests/test_goz.c` with a fake server.
+- Checked: build clean, ctest 8/8. goz isn't installed on this PC yet, so the real service is untested; the user
+  has the downloaded v0.7.2 and runs `gozd.exe install` elevated themselves.
+- Open: Ctrl+Shift+F (Home) still walks; once goz is installed, search a %TEMP% fixture and compare with the walk.
+
 ## 2026-12-05, claude, keyboard-only use
 - Changed: new `src/ui_nav.c`: items in the sidebar, the Home and This PC pages and the Sort/View/More menus
   register each frame (`ui_nav_item`); the next frame's arrows go to the nearest item that way, Home/End,

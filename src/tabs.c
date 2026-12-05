@@ -303,7 +303,7 @@ static void start_search(Tab *t) {
     t->search_prev = keep;
     FsOptions o = { .hidden = app.show_hidden, .sort = t->search_sort, .desc = t->search_desc, .wake = app_wake };
     if (t->kind == LOC_HOME) t->search = search_everywhere(q, &o);
-    else t->search = t->content ? fs_content_search(t->path, pattern, regex, rg, &o) : fs_search(t->path, q, &o);
+    else t->search = t->content ? fs_content_search(t->path, pattern, regex, rg, &o) : fs_search_indexed(t->path, q, &o);
 }
 
 static void search_update(Tab *t) {

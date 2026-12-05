@@ -111,6 +111,9 @@ void ui_summary(Tab *t, char *out, int cap) {
                           t->progress.cloud);
         if (searching && t->progress.truncated && k < cap)
             k += snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  first %d shown", FS_SEARCH_MAX);
+        if (searching && t->progress.indexed && k < cap)
+            k += snprintf(out + k, (size_t)(cap - k), t->progress.index_incomplete ? "  \xC2\xB7  from the index, still indexing"
+                                                                                  : "  \xC2\xB7  from the index");
         if (tab_search_pending(t) && k < cap) {
             snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  searching\xE2\x80\xA6");
         } else {

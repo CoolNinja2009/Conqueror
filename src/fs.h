@@ -87,6 +87,12 @@ void           fs_timing(FsListing *l, double *first_ms, double *done_ms);
 struct Query;
 FsListing *fs_search(const wchar_t *root, struct Query *q, const FsOptions *options);
 
+/* The same search answered by goz (goz.h) when it's running and has every volume indexed: no walk, so a whole
+ * drive takes as long as a folder. The first 100 matches arrive in a page of their own. Results are filtered
+ * and ranked exactly as the walk's are, hidden folders and links included. If goz isn't there or fails before
+ * any result, the folders are walked instead. */
+FsListing *fs_search_indexed(const wchar_t *root, struct Query *q, const FsOptions *options);
+
 /* A search of several folders and everything below each (Ctrl+Shift+F). Results carry their folder's full
  * path in FsEntry.dir rather than a relative one. A root that's missing or unreadable counts as a skipped
  * folder; the search fails only if none can be read. Takes q, as fs_search does. */
@@ -115,6 +121,8 @@ typedef struct FsSearchProgress {
     int skipped;            /* folders that couldn't be read (denied, gone, not ready) */
     int cloud;              /* content searches: online-only files left out */
     bool truncated;         /* stopped at FS_SEARCH_MAX results */
+    bool indexed;           /* answered by goz's index rather than a walk */
+    bool index_incomplete;  /* ... while goz was still indexing a volume, so some matches may be missing */
     char error[200];        /* content searches: why rg refused the pattern */
 } FsSearchProgress;
 #define FS_SEARCH_MAX 250000
