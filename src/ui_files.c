@@ -15,7 +15,11 @@ static double pulse_at;
 
 /* ---- shared ------------------------------------------------------------------------------------ */
 
-static BareId row_id(const char *kind, uint64_t id) { return BARE_IDI(kind, (uint32_t)(id ^ (id >> 32))); }
+/* Both panes of a split can show the same folder: their element IDs differ by pane (pane 0 keeps the plain ones). */
+static BareId PID(const char *n) { return ui_pane ? bare_id_index(n, 0x5A11u) : bare_id(n); }
+static BareId PIDI(const char *n, uint32_t i) { return bare_id_index(n, ui_pane ? i ^ 0x9E3779B1u : i); }
+
+static BareId row_id(const char *kind, uint64_t id) { return PIDI(kind, (uint32_t)(id ^ (id >> 32))); }
 
 static bool is_picture_ext(const char *ext) {
     static const char *x[] = { "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "tif", "tiff", "avif",
@@ -40,7 +44,7 @@ static void searching_dots(const char *label) {
         bare_row(.gap = 7) {
             for (int i = 0; i < 3; i++) {
                 float k = (float)((int)(ph * 3 + 3 - i) % 3 == 0);
-                bare_box(.id = BARE_IDI("dot", i), .width = 8, .height = 8, .radius = 4, .color = L.accent,
+                bare_box(.id = PIDI("dot", i), .width = 8, .height = 8, .radius = 4, .color = L.accent,
                          .opacity = 0.3f + 0.7f * k, .scale = 0.8f + 0.3f * k, .animate = L.ui);
             }
         }
@@ -72,7 +76,7 @@ static void click_select(Tab *t, const FsEntry *e, int pos) {
 static void state_card(uint32_t glyph, const char *title, const char *detail, int *action, const char *a1,
                        const char *a2) {
     bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER) {
-        bare_column(.id = BARE_ID("state"), .max_width = 440, .pad = { 28, 32, 26, 32 }, .gap = 10,
+        bare_column(.id = PID("state"), .max_width = 440, .pad = { 28, 32, 26, 32 }, .gap = 10,
                     .align = BARE_CENTER, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
                     .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 10 : 60) : BARE_CLEAR,
@@ -86,8 +90,8 @@ static void state_card(uint32_t glyph, const char *title, const char *detail, in
             if (a1 || a2) {
                 bare_box(.height = 6);
                 bare_row(.gap = 8) {
-                    if (a1 && ui_button(BARE_ID("state_a1"), 0, a1, true, true).clicked) *action = 1;
-                    if (a2 && ui_button(BARE_ID("state_a2"), 0, a2, true, false).clicked) *action = 2;
+                    if (a1 && ui_button(PID("state_a1"), 0, a1, true, true).clicked) *action = 1;
+                    if (a2 && ui_button(PID("state_a2"), 0, a2, true, false).clicked) *action = 2;
                 }
             }
         }
@@ -189,11 +193,11 @@ static FsSort col_order(const Tab *t, int c) { return c == 2 && tab_searching(t)
 static void header(Tab *t) {
     static int drag_col = -1;
     static float drag_x, drag_w;
-    bare_row(.id = BARE_ID("header"), .width = BARE_GROW, .height = 30, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER,
+    bare_row(.id = PID("header"), .width = BARE_GROW, .height = 30, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER,
              .clip = true) {
         for (int c = 0; c < 4; c++) {
             bool on = tab_sort(t) == col_order(t, c);
-            bare_row(.id = BARE_IDI("col", c), .width = t->col_w[c], .height = 28, .align = BARE_CENTER,
+            bare_row(.id = PIDI("col", c), .width = t->col_w[c], .height = 28, .align = BARE_CENTER,
                      .pad = { 0, 0, 0, c == 0 ? 38.0f : 8.0f }, .radius = L.liquid ? 8.0f : 0.0f,
                      .justify = c == 3 ? BARE_END : BARE_START, .hover = { .color = L.hover }, .animate = L.fast) {
                 if (bare_this().clicked && drag_col < 0) tab_set_sort(t, col_order(t, c), on ? !tab_desc(t) : false);
@@ -206,7 +210,7 @@ static void header(Tab *t) {
                 if (on) { bare_box(.width = 6); ui_icon(tab_desc(t) ? IC_CHEVRON_D : IC_CHEVRON_U, 8, L.muted); }
                 if (c == 3) bare_box(.width = 10);
                 /* the resize grip on the column's right edge */
-                BareState g = bare_box(.id = BARE_IDI("grip", c), .position = BARE_ABSOLUTE, .anchor = BARE_RIGHT,
+                BareState g = bare_box(.id = PIDI("grip", c), .position = BARE_ABSOLUTE, .anchor = BARE_RIGHT,
                                        .width = 8, .height = 28, .cursor = BARE_CURSOR_RESIZE_EW);
                 if (g.pressed) {
                     if (drag_col != c) { drag_col = c; drag_x = bare_mouse().x; drag_w = t->col_w[c]; }
@@ -270,6 +274,7 @@ static void snippet_line(const FsEntry *e) {
 /* A row or tile: a drag starts once the pointer moves a little with the button down on it (selecting it first
  * when it isn't), and a folder is somewhere to drop. */
 static void drag_source(Tab *t, const FsEntry *e, int pos, BareState s, BareId id) {
+    if ((s.pressed || s.clicked || s.right_clicked) && app.split && app.pane != (int)ui_pane) ui_focus_pane((int)ui_pane);
     if (ui_dnd_press(id, s.pressed, s.rect)) {
         if (!tab_selected(t, e->id)) click_select(t, e, pos);
         ui_dnd_start(t);
@@ -450,7 +455,7 @@ static void tiles(Tab *t) {
         if (t->kind == LOC_DIR && t->path && !tab_searching(t)) ui_dnd_zone(tab_list_id(t), s.rect, t->path);
         ui_dnd_clip(s.rect);
         bare_visible(r, rows, TILE_H) {
-            bare_row(.id = BARE_IDI("trow", (uint32_t)r), .height = TILE_H, .gap = TILE_GAP) {
+            bare_row(.id = PIDI("trow", (uint32_t)r), .height = TILE_H, .gap = TILE_GAP) {
                 for (int c = 0; c < cols && r * cols + c < n; c++) tile(t, r * cols + c, &row_clicked);
             }
         }
@@ -475,7 +480,7 @@ void ui_folder(Tab *t) {
 /* ---- Home and This PC ------------------------------------------------------------------------------------ */
 
 static void drive_card(Tab *t, const Drive *d, int i, float w) {
-    bare_row(.id = BARE_IDI("drive_card", (uint32_t)i), .width = w, .height = 84, .pad = { 0, 16, 0, 14 }, .gap = 14,
+    bare_row(.id = PIDI("drive_card", (uint32_t)i), .width = w, .height = 84, .pad = { 0, 16, 0, 14 }, .gap = 14,
              .align = BARE_CENTER, .radius = L.liquid ? 20.0f : 6.0f,
              .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
              .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
@@ -498,7 +503,7 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
                 bool full = used > 0.9f;
                 bare_stack(.width = BARE_GROW, .height = 6, .radius = 3,
                            .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 30 : 90) : L.field_border) {
-                    bare_box(.id = BARE_IDI("drive_bar", (uint32_t)i), .width = BARE_PERCENT(used * 100), .height = 6,
+                    bare_box(.id = PIDI("drive_bar", (uint32_t)i), .width = BARE_PERCENT(used * 100), .height = 6,
                              .radius = 3, .color = full ? L.danger : L.accent, .animate = L.panel_anim);
                 }
                 char a[32], b[32], line[96];
@@ -515,7 +520,7 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
 }
 
 static void place_card(Tab *t, const Place *p, int i, float w) {
-    bare_row(.id = BARE_IDI("place_card", (uint32_t)i), .width = w, .height = 64, .pad = { 0, 14, 0, 12 }, .gap = 12,
+    bare_row(.id = PIDI("place_card", (uint32_t)i), .width = w, .height = 64, .pad = { 0, 14, 0, 12 }, .gap = 12,
              .align = BARE_CENTER, .radius = L.liquid ? 18.0f : 6.0f,
              .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
              .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
@@ -547,7 +552,7 @@ void ui_places(Tab *t);
 void ui_places(Tab *t) {
     static Drive d[26];
     int dn = shell_drives(d, 26);
-    bare_column(.id = BARE_IDI("places", t->uid * 4096u + (t->nav & 4095u)), .width = BARE_GROW, .height = BARE_GROW,
+    bare_column(.id = PIDI("places", t->uid * 4096u + (t->nav & 4095u)), .width = BARE_GROW, .height = BARE_GROW,
                 .scroll = BARE_SCROLL_Y, .pad = { L.liquid ? 4.0f : 18.0f, 24, 24 + DOCK_CLEAR, 24 }, .gap = 14) {
         float w = bare_this().rect.w - 48;
         if (w < 200) w = app.win.x - 400;
@@ -565,7 +570,7 @@ void ui_places(Tab *t) {
             float cw = (w - gap * (float)(cols - 1)) / (float)cols;
             int count = do_drives ? dn : app.place_count;
             for (int r = 0; r * cols < count; r++) {
-                bare_row(.id = BARE_IDI(do_drives ? "drow" : "prow", (uint32_t)r), .gap = gap) {
+                bare_row(.id = PIDI(do_drives ? "drow" : "prow", (uint32_t)r), .gap = gap) {
                     for (int c = 0; c < cols && r * cols + c < count; c++) {
                         int i = r * cols + c;
                         if (do_drives) drive_card(t, &d[i], i, cw);

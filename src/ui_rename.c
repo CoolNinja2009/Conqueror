@@ -141,8 +141,8 @@ static void apply(void) {
         app.toast_undo = true;
         bare_wake_in(6.2f);
     }
-    for (int i = 0; i < app.tab_count; i++)
-        if (app.tabs[i]->uid == R.tab) tab_reload(app.tabs[i], true);
+    Tab *rt = app_tab_by_uid(R.tab);
+    if (rt) tab_reload(rt, true);
     for (int i = 0; i < R.n; i++) free(now[i]);
     free(now);
     free(names);
@@ -210,8 +210,7 @@ static void preview(void) {
 
 void ui_rename_sheet(void) {
     if (!R.open) return;
-    bool tab_there = false;
-    for (int i = 0; i < app.tab_count; i++) tab_there |= app.tabs[i]->uid == R.tab;
+    bool tab_there = app_tab_by_uid(R.tab) != NULL;
     if (!tab_there || bare_key_pressed(BARE_KEY_ESCAPE)) { close_sheet(); return; }
     if (R.focus) {
         R.focus = false;

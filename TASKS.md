@@ -92,7 +92,7 @@ Rules for every agent:
 - [x] `[claude]` Drag and drop: files from Explorer onto folders, the list, pinned folders and drives; dragging the
   selection inside the window and out to Explorer (`src/ui_dnd.c`).
 - [x] `[claude]` Bulk rename with a before/after preview (core in `src/rename.c`, sheet in `src/ui_rename.c`).
-- [ ] `[claude]` Split view: two panes, each with its own location and history; commands act on the focused pane and
+- [x] `[claude]` Split view: two panes, each with its own location and history; commands act on the focused pane and
   a transfer across panes shows the destination first.
 - [ ] `[claude]` Share through the Windows share sheet where it's supported.
 - [ ] `[freebuff]` **Drop and transfer edge cases.** In `tests/test_transfer.c` only, add cases through `ops_transfer`:

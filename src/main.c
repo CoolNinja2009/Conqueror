@@ -15,7 +15,46 @@
 
 App app;
 
-Tab *active_tab(void) { return app.tab_count ? app.tabs[app.active] : NULL; }
+Tab *active_tab(void) {
+    if (app.split && app.pane == 1 && app.pane2) return app.pane2;
+    return app.tab_count ? app.tabs[app.active] : NULL;
+}
+
+uint32_t ui_pane;
+
+Tab *app_other_pane(void) {
+    if (!app.split || !app.pane2 || !app.tab_count) return NULL;
+    return app.pane == 1 ? app.tabs[app.active] : app.pane2;
+}
+
+Tab *app_tab_by_uid(uint32_t uid) {
+    for (int i = 0; i < app.tab_count; i++)
+        if (app.tabs[i]->uid == uid) return app.tabs[i];
+    if (app.pane2 && app.pane2->uid == uid) return app.pane2;
+    return NULL;
+}
+
+void ui_focus_pane(int pane) {
+    if (app.pane == pane) return;
+    app_end_edit();
+    app.pane = pane;
+}
+
+void app_split(bool on) {
+    app_end_edit();
+    if (on && !app.split) {
+        Tab *cur = active_tab();
+        if (!app.pane2) app.pane2 = tab_new(cur ? cur->kind : LOC_HOME, cur ? cur->path : NULL);
+        if (!app.pane2) return;
+        if (cur && app.pane2->view_from == VIEW_FROM_NONE) app.pane2->mode = cur->mode;
+        app.split = true;
+        app.pane = 1;   /* the new pane has focus, ready to go somewhere else */
+    } else if (!on && app.split) {
+        app.split = false;
+        app.pane = 0;
+        if (app.pane2) { tab_free(app.pane2); app.pane2 = NULL; }
+    }
+}
 
 void app_wake(void) { bare_wake(); }
 
@@ -35,7 +74,7 @@ static void insert_tab(Tab *t, bool activate) {
     memmove(app.tabs + at + 1, app.tabs + at, sizeof(Tab *) * (size_t)(app.tab_count - at));
     app.tabs[at] = t;
     app.tab_count++;
-    if (activate) app.active = at;
+    if (activate) { app.active = at; app.pane = 0; }
     app_end_edit();
 }
 
@@ -202,9 +241,15 @@ static void shortcuts(void) {
         else app_new_tab(t ? t->kind : LOC_HOME, t ? t->path : NULL, true);
         return;
     }
-    if (ctrl() && bare_key_pressed(BARE_KEY_W)) { app_close_tab(app.active); return; }
+    if (ctrl() && bare_key_pressed(BARE_KEY_W)) {
+        if (app.split && app.pane == 1) app_split(false);   /* the second pane closes like a tab */
+        else app_close_tab(app.active);
+        return;
+    }
+    if (bare_key_pressed(BARE_KEY_F6) && app.split) { app_end_edit(); app.pane = !app.pane; return; }
     if (ctrl() && bare_key_pressed(BARE_KEY_TAB) && app.tab_count > 1) {
         app.active = (app.active + (shift() ? app.tab_count - 1 : 1)) % app.tab_count;
+        app.pane = 0;
         app_end_edit();
         return;
     }
@@ -212,6 +257,7 @@ static void shortcuts(void) {
         for (int k = 0; k < 9; k++)
             if (bare_key_pressed((BareKey)(BARE_KEY_1 + k))) {
                 app.active = k == 8 ? app.tab_count - 1 : (k < app.tab_count ? k : app.active);
+                app.pane = 0;
                 app_end_edit();
                 return;
             }
@@ -323,6 +369,7 @@ static void frame(void) {
     app.win = bare_window_size();
     settings_follow_system();
     for (int i = 0; i < app.tab_count; i++) tab_update(app.tabs[i]);
+    if (app.pane2) tab_update(app.pane2);
     ui_dnd_frame();
     ui_ops_update();
     ui_xfer_update();
@@ -428,6 +475,7 @@ int main(void) {
 
     session_save(true);             /* with the latest scroll and focus */
     for (int i = 0; i < app.tab_count; i++) tab_free(app.tabs[i]);
+    if (app.pane2) tab_free(app.pane2);
     for (int i = 0; i < app.closed_count; i++) tabstate_free(&app.closed[i]);
 
     settings_save();

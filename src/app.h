@@ -327,6 +327,12 @@ typedef enum Menu { MENU_NONE = 0, MENU_SORT, MENU_VIEW, MENU_MORE } Menu;
 typedef struct App {
     Tab *tabs[MAX_TABS];
     int tab_count, active;
+    /* Split view: a second pane beside the active tab, with its own location and history. pane says which one
+     * has focus (0: the active tab, 1: the second pane); active_tab() is the focused one, so every command,
+     * the address bar and the sidebar act on it. */
+    bool split;
+    Tab *pane2;
+    int pane;
     TabState closed[MAX_CLOSED];    /* newest last: Ctrl+Shift+T */
     int closed_count;
 
@@ -380,6 +386,11 @@ typedef struct App {
 } App;
 
 extern App app;
+extern uint32_t ui_pane;            /* the pane being drawn (0 or 1): keeps the two panes' element IDs apart */
+void app_split(bool on);            /* opens the second pane on the focused tab's folder, or closes it */
+void ui_focus_pane(int pane);       /* split view: the pane the keys and commands act on */
+Tab *app_other_pane(void);          /* the pane without focus, when split */
+Tab *app_tab_by_uid(uint32_t uid);  /* a tab in the strip or the second pane */
 
 Tab *active_tab(void);
 void app_toast(const char *fmt, ...);
@@ -438,7 +449,8 @@ void ui_xfer_copy(Tab *t, bool cut);
 void ui_xfer_paste(Tab *t);                   /* into the tab's folder */
 /* Dropped items: copies or moves them into dest, asking first when names there are taken (copies the list). */
 void ui_xfer_drop(const wchar_t *const *paths, int n, bool move, const wchar_t *dest);
-int  ui_xfer_selection(Tab *t, wchar_t ***out);   /* full paths of the selection (or the focused item); free each */
+int  ui_xfer_selection(Tab *t, wchar_t ***out);
+void ui_xfer_to_pane(bool move);    /* the focused pane's selection into the other pane's folder, after asking */   /* full paths of the selection (or the focused item); free each */
 bool ui_xfer_is_cut(const Tab *t, const FsEntry *e);   /* cut and not pasted yet: shown dimmed */
 bool ui_xfer_busy(void);
 bool ui_xfer_sheet_open(void);

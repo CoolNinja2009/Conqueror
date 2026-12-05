@@ -30,7 +30,7 @@ enum {
     A_HIDDEN, A_DETAILS, A_TILES, A_SORT_NAME, A_SORT_DATE, A_SORT_TYPE, A_SORT_SIZE, A_LIQUID, A_NORMAL,
     A_DARK, A_LIGHT, A_FOLLOW, A_CLEAR, A_FROST, A_TERMINAL, A_COPY_PATH, A_PROPS, A_HOME, A_THISPC, A_UP,
     A_BACK, A_FORWARD, A_REFRESH, A_ADDRESS, A_FIND, A_EVERYWHERE, A_CONTENTS, A_RESTORE, A_SAVE_FOLDER,
-    A_SAVE_SUBTREE, A_SAVE_ALL, A_INHERIT, A_CLEAR_HISTORY
+    A_SAVE_SUBTREE, A_SAVE_ALL, A_INHERIT, A_CLEAR_HISTORY, A_SPLIT, A_OTHER_PANE, A_COPY_PANE, A_MOVE_PANE
 };
 
 static const struct { int action; uint32_t icon; const char *label; const char *keys; } commands[] = {
@@ -53,6 +53,10 @@ static const struct { int action; uint32_t icon; const char *label; const char *
     { A_SAVE_SUBTREE, IC_VIEW, "Save view for this folder and subfolders", "" },
     { A_SAVE_ALL, IC_VIEW, "Save view for all folders", "" },
     { A_INHERIT, IC_VIEW, "Use inherited view", "" },
+    { A_SPLIT, IC_SIDEBAR, "Split view: open or close the second pane", "" },
+    { A_OTHER_PANE, IC_SIDEBAR, "Switch to the other pane", "F6" },
+    { A_COPY_PANE, IC_COPY, "Copy the selection to the other pane", "" },
+    { A_MOVE_PANE, IC_CUT, "Move the selection to the other pane", "" },
     { A_CLEAR_HISTORY, IC_HISTORY, "Clear history: recent locations, searches, closed tabs, commands", "" },
     { A_DETAILS, IC_LIST, "View as details", "" },
     { A_TILES, IC_TILES, "View as thumbnails", "" },
@@ -217,6 +221,7 @@ static void command(Tab *t, int a) {
     case A_HIDDEN:
         app.show_hidden = !app.show_hidden;
         for (int i = 0; i < app.tab_count; i++) tab_reload(app.tabs[i], true);
+        if (app.pane2) tab_reload(app.pane2, true);
         app_toast(app.show_hidden ? "Showing hidden items" : "Hiding hidden items");
         break;
     case A_RESTORE:
@@ -232,6 +237,10 @@ static void command(Tab *t, int a) {
         else app_toast("This folder has no view of its own");
         break;
     case A_CLEAR_HISTORY: ui_history_open(); break;
+    case A_SPLIT: app_split(!app.split); break;
+    case A_OTHER_PANE: if (app.split) app.pane = !app.pane; else app_toast("Open split view first"); break;
+    case A_COPY_PANE: ui_xfer_to_pane(false); break;
+    case A_MOVE_PANE: ui_xfer_to_pane(true); break;
     case A_DETAILS: t->mode = VIEW_DETAILS; t->reveal = true; break;
 
 
@@ -280,7 +289,7 @@ static void run(const Cand *c) {
     case G_GO: tab_go(t, LOC_DIR, P.go, NULL); break;
     case G_PLACE: tab_go(t, LOC_DIR, app.places[c->action].path, NULL); break;
     case G_DRIVE: tab_go(t, LOC_DIR, P.drives[c->action].root, NULL); break;
-    case G_TAB: if (c->action < app.tab_count) app.active = c->action; break;
+    case G_TAB: if (c->action < app.tab_count) { app.active = c->action; app.pane = 0; } break;
     case G_CMD: command(t, c->action); break;
     case G_SEARCH: everywhere(t, text); break;
     }

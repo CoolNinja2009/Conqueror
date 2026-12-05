@@ -14,9 +14,7 @@
 #define LISTED 8   /* names shown in the conflict sheet and in a report of what failed */
 
 static Tab *tab_by_uid(uint32_t uid) {
-    for (int i = 0; i < app.tab_count; i++)
-        if (app.tabs[i]->uid == uid) return app.tabs[i];
-    return NULL;
+    return app_tab_by_uid(uid);
 }
 
 static void free_list(wchar_t **list, int n) {
@@ -279,7 +277,7 @@ static struct {
     int taken_count;
 } Q;
 
-bool ui_xfer_sheet_open(void) { return Q.open; }
+bool ui_xfer_sheet_open(void);
 
 static void question_close(void) {
     free_list(Q.paths, Q.count);
@@ -366,6 +364,81 @@ void ui_xfer_drop(const wchar_t *const *paths, int n, bool move, const wchar_t *
     if (!k) { free(list); return; }
     Tab *t = active_tab();
     transfer_into(list, k, move, false, 0, dest, t ? t->uid : 0);
+}
+
+/* ---- to the other pane: says where first ------------------------------------------------------------------ */
+
+static struct {
+    bool open, move;
+    uint32_t tab;
+    wchar_t **paths;
+    int count;
+    wchar_t dest[ADDR_MAX];
+    char dest_u8[ADDR_MAX * 3];
+    char first[NAME_MAX_U8];
+} T;
+
+static void pane_close(void) {
+    free_list(T.paths, T.count);
+    memset(&T, 0, sizeof T);
+}
+
+bool ui_xfer_sheet_open(void) { return Q.open || T.open; }
+
+static void title_row(uint32_t glyph, const char *text, BareColor c);
+static void body(const char *text, BareColor c);
+
+void ui_xfer_to_pane(bool move) {
+    Tab *t = active_tab(), *o = app_other_pane();
+    if (!o) { app_toast("Open split view first. The other pane is where the items go."); return; }
+    if (o->kind != LOC_DIR || !o->path || tab_searching(o)) { app_toast("Open a folder in the other pane first."); return; }
+    if (X.job) { app_toast("Wait for the current transfer to finish."); return; }
+    if (!ui_xfer_can_copy(t)) { app_toast("Select something to %s first.", move ? "move" : "copy"); return; }
+    pane_close();
+    T.count = ui_xfer_selection(t, &T.paths);
+    if (!T.count) return;
+    T.open = true;
+    T.move = move;
+    T.tab = o->uid;
+    wcsncpy(T.dest, o->path, ADDR_MAX - 1);
+    u8_from_w(T.dest_u8, sizeof T.dest_u8, T.dest, -1);
+    leaf_u8(T.first, sizeof T.first, T.paths[0]);
+    app.menu = MENU_NONE;
+}
+
+static void pane_sheet(void) {
+    if (bare_key_pressed(BARE_KEY_ESCAPE)) { pane_close(); return; }
+    char title[NAME_MAX_U8 + 64], line[ADDR_MAX * 3 + 64];
+    const char *verb = T.move ? "Move" : "Copy";
+    if (T.count == 1) snprintf(title, sizeof title, "%s \"%s\" to the other pane?", verb, T.first);
+    else snprintf(title, sizeof title, "%s %d items to the other pane?", verb, T.count);
+    snprintf(line, sizeof line, "%s into %s", T.count == 1 ? "It goes" : "They go", T.dest_u8);
+    bare_stack(.id = BARE_ID("pane_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
+        bare_column(.id = BARE_ID("pane_sheet"), .width = 520, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
+                    .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
+                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+            title_row(T.move ? IC_CUT : IC_COPY, title, L.accent);
+            body(line, L.muted);
+            bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+                bool cancel = ui_button(BARE_ID("pane_cancel"), 0, "Cancel", true, false).clicked;
+                bool go = ui_button(BARE_ID("pane_go"), 0, verb, true, true).clicked || bare_key_pressed(BARE_KEY_ENTER);
+                if (cancel) pane_close();
+                else if (go) {
+                    wchar_t **list = T.paths;
+                    int n = T.count;
+                    bool move = T.move;
+                    wchar_t dest[ADDR_MAX];
+                    wcscpy(dest, T.dest);
+                    uint32_t tab = T.tab;
+                    T.paths = NULL;
+                    T.count = 0;
+                    pane_close();
+                    transfer_into(list, n, move, false, 0, dest, tab);
+                }
+            }
+        }
+    }
 }
 
 static void question_answer(OpsConflict how) {
@@ -733,4 +806,5 @@ static void transfer_panel(void) {
 void ui_xfer_overlay(void) {
     transfer_panel();
     if (Q.open) question_sheet();
+    if (T.open) pane_sheet();
 }

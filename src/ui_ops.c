@@ -43,9 +43,7 @@ bool ui_ops_sheet_open(void) { return S.kind != SHEET_NONE; }
 static bool busy(void) { return J.job || ui_xfer_busy(); }
 
 static Tab *tab_by_uid(uint32_t uid) {
-    for (int i = 0; i < app.tab_count; i++)
-        if (app.tabs[i]->uid == uid) return app.tabs[i];
-    return NULL;
+    return app_tab_by_uid(uid);
 }
 
 static void close_sheet(void) {

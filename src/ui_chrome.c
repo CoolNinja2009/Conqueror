@@ -127,7 +127,7 @@ void ui_titlebar(void) {
         caption_buttons();
     }
     if (close_i >= 0) app_close_tab(close_i);
-    else if (activate >= 0 && activate != app.active) { app.active = activate; app_end_edit(); }
+    else if (activate >= 0 && (activate != app.active || app.pane)) { app.active = activate; app.pane = 0; app_end_edit(); }
 }
 
 /* ---- breadcrumbs ---------------------------------------------------------------------------- */

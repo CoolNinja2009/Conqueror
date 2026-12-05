@@ -11,6 +11,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, split view
+- Changed: `App` gains `split`, `pane2` (a Tab outside the strip) and `pane`; `active_tab()` returns the focused
+  pane, so the address bar, keys and commands follow focus (`main.c`: `app_split`, `ui_focus_pane`,
+  `app_other_pane`, `app_tab_by_uid`, F6, Ctrl+W closes the second pane). `ui_panels.c` draws the two panes with a
+  title row each; a press anywhere in a pane focuses it (GetAsyncKeyState edge plus hover, and row presses in
+  `ui_files.c`, since a child row takes the column's own press). `ui_files.c` salts element IDs by pane (`PID`,
+  `PIDI`). `ui_transfer.c`: "Copy/Move to the other pane" sheet, then the same `transfer_into` as paste. Palette:
+  Split view, Other pane (F6), Copy and Move to the other pane.
+- Checked: build, ctest 7/7. In %TEMP%s-split, in Liquid and Normal: open from the palette, navigate the second
+  pane, focus by click, copy to the other pane with the sheet and Undo toast, drag a file from one pane into the
+  other (moved), F6, Ctrl+W and the close button.
+- Open: the second pane isn't saved across restarts. chatgpt's m3-wording task covers the pane sheet's wording.
+
 ## 2026-12-05, claude, bulk rename
 - Changed: new `src/rename.c`/`.h` in `splorer_core`: `rename_plan` (a new name with # numbers, find and replace,
   case; refuses invalid, duplicate and taken names, where a name held by another item that's being renamed away

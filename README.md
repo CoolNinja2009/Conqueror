@@ -137,6 +137,11 @@ Not yet built: the goz index (`docs/notes/goz.md` has its protocol) and a way to
   be renamed say why (the name is taken, two would get the same name, Windows refuses it). Names other items in the
   batch have now work too (a chain, or a swap), through a temporary name. Nothing is ever replaced. Undo renames
   them all back.
+- **Split view** (View menu, or "Split view" in the palette): a second pane beside the first, each with its own
+  folder and history. A click anywhere in a pane, or F6, gives it focus; the address bar, keys and commands act on
+  the focused pane. "Copy to the other pane" and "Move to the other pane" in the palette show where the items go
+  and ask first; dragging from one pane into the other works like any drop. Ctrl+W in the second pane, or its close
+  button, closes it.
 
 Not yet built: Share.
 

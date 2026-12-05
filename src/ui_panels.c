@@ -244,13 +244,69 @@ static void dock(Tab *t, BareRect panel) {
 /* ---- the main panel --------------------------------------------------------------------------------- */
 
 
+/* One pane's content: the folder, or Home and This PC (the second pane shows Home as cards too, since Home's own
+ * page exists once). */
+static void pane_content(Tab *t, int pane) {
+    if (tab_lists(t)) ui_folder(t);
+    else if (t->kind == LOC_HOME && L.liquid && pane == 0) ui_home(t);
+    else ui_places(t);
+}
+
+/* Split view: the pane's name over it, marked when it has focus; the second one can be closed. */
+static void pane_title(Tab *t, int pane) {
+    bool focus = app.pane == pane;
+    bare_row(.id = BARE_IDI("pane_title", (uint32_t)pane), .width = BARE_GROW, .height = 30, .pad = { 0, 6, 0, 12 },
+             .gap = 8, .align = BARE_CENTER) {
+        ui_icon(t->kind == LOC_DIR ? IC_FOLDER : t->kind == LOC_HOME ? IC_HOME : IC_PC, 13, focus ? L.accent : L.faint);
+        bare_text(t->title, .font = app.font, .size = L.font - 0.5f, .nowrap = true, .ellipsis = true,
+                  .weight = focus ? BARE_SEMIBOLD : BARE_REGULAR, .color = focus ? L.text : L.muted,
+                  .shadow = L.text_shadow);
+        bare_box(.width = BARE_GROW);
+        if (pane == 1 && ui_icon_button(BARE_ID("pane_close"), IC_CLOSE, true, "Close the second pane (Ctrl+W)").clicked)
+            app_split(false);
+    }
+    bare_box(.width = BARE_GROW, .height = focus ? 2.0f : 1.0f, .color = focus ? L.accent : L.hairline);
+}
+
+/* A press anywhere in a pane focuses it, the rows and buttons inside included, so the column's own pressed state
+ * isn't enough: watch the buttons going down and test the mouse against each pane's rect. */
+static bool mouse_went_down(void) {
+    static bool was;
+    bool down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000);
+    bool went = down && !was;
+    was = down;
+    return went;
+}
+
+static void panes(void) {
+    Tab *left = app.tabs[app.active], *right = app.pane2;
+    bool went = mouse_went_down();
+    bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = L.liquid ? 8.0f : 0) {
+        for (int p = 0; p < 2; p++) {
+            Tab *t = p ? right : left;
+            ui_pane = (uint32_t)p;
+            bare_column(.id = BARE_IDI("pane", (uint32_t)p), .width = BARE_GROW, .height = BARE_GROW, .clip = true,
+                        .radius = L.liquid ? L.r_card : 0) {
+                BareState st = bare_this();
+                if ((st.pressed || (went && st.hovered)) && app.pane != p) ui_focus_pane(p);
+                pane_title(t, p);
+                pane_content(t, p);
+            }
+            if (p == 0 && !L.liquid) bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);
+        }
+        ui_pane = 0;
+    }
+}
+
 void ui_main(void) {
     Tab *t = active_tab();
     if (!t) return;
     frame_no++;
+    bool split = app.split && app.pane2;
     if (!L.liquid) {
         bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel) {
-            if (tab_lists(t)) ui_folder(t);
+            if (split) panes();
+            else if (tab_lists(t)) ui_folder(t);
             else ui_places(t);
             status_line(t);
         }
@@ -261,9 +317,8 @@ void ui_main(void) {
                 .shadow = L.float_shadow, .animate = L.panel_anim) {
         BareRect panel = bare_this().rect;
         ui_header();
-        if (tab_lists(t)) ui_folder(t);
-        else if (t->kind == LOC_HOME) ui_home(t);
-        else ui_places(t);
+        if (split) panes();
+        else pane_content(t, 0);
         dock(t, panel);
     }
 }
@@ -482,9 +537,11 @@ static void menu(Menu which, float width) {
             menu_label("Show");
             if (menu_item(BARE_ID("view_side"), "Navigation pane", app.sidebar, open)) app.sidebar = !app.sidebar;
             if (menu_item(BARE_ID("view_prev"), "Preview pane", app.preview, open)) app.preview = !app.preview;
+            if (menu_item(BARE_ID("view_split"), "Split view", app.split, open)) { app_split(!app.split); app.menu = MENU_NONE; }
             if (menu_item(BARE_ID("view_hidden"), "Hidden items", app.show_hidden, open)) {
                 app.show_hidden = !app.show_hidden;
                 for (int i = 0; i < app.tab_count; i++) tab_reload(app.tabs[i], true);
+                if (app.pane2) tab_reload(app.pane2, true);
             }
             if (t->kind == LOC_DIR) {
                 /* the order, layout and column widths, kept for this folder, it and below, or everywhere; the
