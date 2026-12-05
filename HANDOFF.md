@@ -11,6 +11,17 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, Inter instead of Segoe UI
+- Changed: the user asked to drop the Explorer font. `main.c` loads no Segoe UI or Bahnschrift; the UI, headings
+  and names use Bare's built-in Inter. `app.h` wraps `bare_text` and `bare_input` so every string goes through
+  `ui_text_font` (`look.c`): text with characters outside Inter's subset uses Segoe UI (Cyrillic, Greek, Arabic...),
+  Microsoft YaHei (CJK, kana) or Malgun Gothic (Hangul), loaded on first need. PRODUCT_SPEC still says Segoe UI
+  for Normal; the user's request overrides it.
+- Checked: build, ctest 7/7; %TEMP%s-font with Latin, accented, Cyrillic, Greek, Chinese, Japanese and Korean
+  names in Liquid and Normal, and Home.
+- Open: Bare's Inter is a Latin-1 subset, so Cyrillic and Greek names fall back to Segoe UI. Shipping Inter's full
+  faces with the app would draw those in Inter too.
+
 ## 2026-12-05, claude, split view
 - Changed: `App` gains `split`, `pane2` (a Tab outside the strip) and `pane`; `active_tab()` returns the focused
   pane, so the address bar, keys and commands follow focus (`main.c`: `app_split`, `ui_focus_pane`,

@@ -7,8 +7,8 @@ It has two appearances, switched from the dock's More menu:
 
 - **Liquid** (the default) is its own design. Glass is kept for what floats or navigates: the window sheet,
   the navigation pane, the command dock, menus and the command palette. Content sits on flat tinted surfaces
-  with a hairline. Headings, section labels and figures are set in Bahnschrift, and body text and file names
-  in Segoe UI. One mark means "here" everywhere: a slim accent rail, which slides between places in the
+  with a hairline. Everything is set in Inter (built into Bare); a name with characters Inter
+  lacks (Cyrillic, Greek, CJK, Korean...) is drawn in Segoe UI, Microsoft YaHei or Malgun Gothic. One mark means "here" everywhere: a slim accent rail, which slides between places in the
   navigation pane and marks selected rows. Colour is used with meaning: the accent, amber for a drive past
   85%, red past 90%, a colour per known folder, and the window buttons' amber, green and red.
 - **Home** (Liquid) is a dashboard: the date and greeting with what needs attention (a drive running out of

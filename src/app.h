@@ -10,6 +10,24 @@
 #include <windows.h>
 
 #include "bare.h"
+
+/* Text goes through ui_text_font (look.c): the UI font is Bare's built-in Inter, which has Latin only, so a string
+ * with characters it lacks (Cyrillic, Greek, CJK, Arabic...) is drawn in a Windows font that has them. Every
+ * bare_text and bare_input in the app passes through here. */
+BareFont ui_text_font(BareFont font, const char *text);
+static inline BareState ui_text_(const char *text, BareTextStyle *s, const char *file, int line) {
+    s->font = ui_text_font(s->font, text);
+    return bare_text_(text, s, file, line);
+}
+static inline BareState ui_input_(char *buf, int cap, BareInput *in, const char *file, int line) {
+    in->font = ui_text_font(in->font, buf);
+    return bare_input_(buf, cap, in, file, line);
+}
+#undef bare_text
+#define bare_text(str, ...) ui_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+#undef bare_input
+#define bare_input(buf, cap, ...) ui_input_((buf), (int)(cap), &(BareInput){ __VA_ARGS__ }, __FILE__, __LINE__)
+
 #include "addr.h"
 #include "fs.h"
 #include "util.h"
@@ -348,6 +366,7 @@ typedef struct App {
 
     BareFont font, font_semibold, icons;
     BareFont display;               /* headings, section labels, figures */
+    BareFont wide, cjk, hangul;     /* fallbacks for text Inter can't draw (0: not loaded yet; see ui_text_font) */
 
     /* address bar */
     bool editing;
@@ -387,6 +406,7 @@ typedef struct App {
 
 extern App app;
 extern uint32_t ui_pane;            /* the pane being drawn (0 or 1): keeps the two panes' element IDs apart */
+BareFont app_load_system_font(const wchar_t *regular, const wchar_t *semibold, const wchar_t *bold);   /* Windows\Fonts; 0 if missing */
 void app_split(bool on);            /* opens the second pane on the focused tab's folder, or closes it */
 void ui_focus_pane(int pane);       /* split view: the pane the keys and commands act on */
 Tab *app_other_pane(void);          /* the pane without focus, when split */

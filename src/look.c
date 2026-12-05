@@ -6,7 +6,7 @@
  * Filenames sit on the most frosted surface so they stay crisp over any
  * wallpaper, with a soft shadow under the text.
  *
- * Normal: Windows 11 Explorer. System accent, Segoe UI, flat surfaces,
+ * Normal: Windows 11 Explorer's layout. System accent, Inter, flat surfaces,
  * square-ish hover tiles, the usual selection blue.
  *
  * Motion is one system: `fast` for feedback (90-140 ms), `ui` for controls,
@@ -15,6 +15,55 @@
 #include "app.h"
 
 #include <string.h>
+
+/* ---- text fallback ----------------------------------------------------------------------------------------- */
+
+/* What Bare's built-in Inter covers (its subset: Latin-1 and common punctuation and symbols). */
+static bool inter_has(uint32_t c) {
+    return c < 0x100 || c == 0x131 || c == 0x152 || c == 0x153 || c == 0x2BB || c == 0x2BC || c == 0x2C6 ||
+           c == 0x2DA || c == 0x2DC || (c >= 0x2000 && c <= 0x206F) || c == 0x2074 || c == 0x20AC || c == 0x2122 ||
+           (c >= 0x2190 && c <= 0x2193) || c == 0x2212 || c == 0x2215 || c == 0x2713 || c == 0x2715 || c == 0xFEFF ||
+           c == 0xFFFD;
+}
+
+static bool is_hangul(uint32_t c) { return (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F) || (c >= 0xAC00 && c <= 0xD7AF); }
+static bool is_cjk(uint32_t c) {
+    return (c >= 0x2E80 && c <= 0x2FFF) || (c >= 0x3000 && c <= 0x312F) || (c >= 0x3190 && c <= 0x9FFF) ||
+           (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFFEF) || (c >= 0x20000 && c <= 0x3FFFF);
+}
+
+/* Fallback fonts load the first time a string needs them; a missing one counts as tried (-1). */
+static BareFont fallback(BareFont *slot, const wchar_t *r, const wchar_t *s, const wchar_t *b) {
+    if (*slot == 0) {
+        BareFont f = app_load_system_font(r, s, b);
+        *slot = f ? f : (BareFont)-1;
+    }
+    return *slot == (BareFont)-1 ? 0 : *slot;
+}
+
+BareFont ui_text_font(BareFont font, const char *text) {
+    if (font != app.font && font != app.display) return font;   /* icons, mono, or a font chosen on purpose */
+    if (!text) return font;
+    bool other = false, cjk = false, hangul = false;
+    for (const unsigned char *p = (const unsigned char *)text; *p;) {
+        uint32_t c = *p;
+        int n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        if (n > 1) {
+            c &= 0x3F >> (n - 1);
+            for (int i = 1; i < n && (p[i] & 0xC0) == 0x80; i++) c = (c << 6) | (p[i] & 0x3F);
+        }
+        for (int i = 0; i < n && *p; i++) p++;
+        if (inter_has(c)) continue;
+        if (is_hangul(c)) hangul = true;
+        else if (is_cjk(c)) cjk = true;
+        else other = true;
+    }
+    BareFont f = 0;
+    if (hangul) f = fallback(&app.hangul, L"malgun.ttf", NULL, L"malgunbd.ttf");
+    else if (cjk) f = fallback(&app.cjk, L"msyh.ttc", NULL, L"msyhbd.ttc");
+    else if (other) f = fallback(&app.wide, L"segoeui.ttf", L"seguisb.ttf", L"segoeuib.ttf");
+    return f ? f : font;
+}
 
 Look L;
 

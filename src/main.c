@@ -153,19 +153,21 @@ static BareFont load_font(const wchar_t *file) {
 }
 
 static void load_fonts(void) {
-    app.font = load_font(L"segoeui.ttf");
-    if (app.font) {
-        BareFont semi = load_font(L"seguisb.ttf"), bold = load_font(L"segoeuib.ttf");
-        if (semi) bare_font_add_face(app.font, semi, BARE_SEMIBOLD, false);
-        if (bold) bare_font_add_face(app.font, bold, BARE_BOLD, false);
-    }
+    /* Inter, built into Bare (regular, semibold, bold), for the UI, headings and names; ui_text_font picks a Windows
+     * font for text it can't draw. */
+    app.font = 0;
+    app.display = 0;
     app.icons = load_font(L"SegoeIcons.ttf");
     if (!app.icons) app.icons = load_font(L"segmdl2.ttf");
-    /* Display type: Bahnschrift (DIN, in Windows since 10) for headings, labels and figures; Segoe UI Light
-     * where it's missing. Body text and file names stay Segoe UI. */
-    app.display = load_font(L"bahnschrift.ttf");
-    if (!app.display) app.display = load_font(L"segoeuil.ttf");
-    if (!app.display) app.display = app.font;
+}
+
+BareFont app_load_system_font(const wchar_t *regular, const wchar_t *semibold, const wchar_t *bold) {
+    BareFont f = load_font(regular);
+    if (!f) return 0;
+    BareFont semi = semibold ? load_font(semibold) : 0, b = bold ? load_font(bold) : 0;
+    if (semi) bare_font_add_face(f, semi, BARE_SEMIBOLD, false);
+    if (b) bare_font_add_face(f, b, BARE_BOLD, false);
+    return f;
 }
 
 static bool saving;                 /* settings_load: off for a run whose look was forced (see below) */
