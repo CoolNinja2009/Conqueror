@@ -17,6 +17,19 @@ static const Migration migrations[] = {
       "  value      TEXT    NOT NULL,"
       "  updated_at INTEGER NOT NULL"
       ") WITHOUT ROWID;" },
+    { 2, "favorites",
+      /* pinned folders now, pinned searches later (kind 'search' with query_json) */
+      "CREATE TABLE favorites ("
+      "  id           INTEGER PRIMARY KEY,"
+      "  kind         TEXT    NOT NULL CHECK (kind IN ('folder', 'search')),"
+      "  label        TEXT    NOT NULL,"
+      "  norm_path    TEXT,"
+      "  display_path TEXT,"
+      "  query_json   TEXT,"
+      "  position     INTEGER NOT NULL,"
+      "  created_at   INTEGER NOT NULL"
+      ");"
+      "CREATE INDEX idx_favorites_kind_pos ON favorites(kind, position);" },
 };
 #define LATEST (migrations[countof(migrations) - 1].version)
 

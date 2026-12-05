@@ -210,6 +210,64 @@ static void shortcuts(void) {
     if (!in_field) ui_files_keys();
 }
 
+/* ---- saved settings ----------------------------------------------------------------------------- */
+
+/* What the user chose, as last written. Reduced motion and high contrast aren't here: they follow Windows. */
+typedef struct Saved {
+    Appearance appear;
+    bool follow, dark, clear_glass, show_hidden, preview, sidebar;
+    float col_w[4];
+} Saved;
+static Saved saved;
+static bool saving;                 /* off for a run whose look was forced by BARESPLORER_APPEARANCE */
+static const char *col_keys[4] = { "columns.name", "columns.modified", "columns.type", "columns.size" };
+
+static Saved now_chosen(void) {
+    Saved s = { app.appear, app.follow_system_theme, app.dark, app.clear_glass, app.show_hidden, app.preview,
+                app.sidebar, { 0 } };
+    memcpy(s.col_w, app.col_w, sizeof s.col_w);
+    return s;
+}
+
+void settings_load(void) {
+    char v[32];
+    if (db_get_text("appearance", v, sizeof v)) app.appear = !strcmp(v, "normal") ? APPEAR_NORMAL : APPEAR_LIQUID;
+    if (db_get_text("theme", v, sizeof v)) {
+        app.follow_system_theme = strcmp(v, "dark") != 0 && strcmp(v, "light") != 0;
+        app.dark = app.follow_system_theme ? shell_dark_mode() : !strcmp(v, "dark");
+    }
+    if (db_get_text("glass", v, sizeof v)) app.clear_glass = !strcmp(v, "clear");
+    app.show_hidden = db_get_bool("hidden_items", app.show_hidden);
+    app.preview = db_get_bool("preview_pane", app.preview);
+    app.sidebar = db_get_bool("navigation_pane", app.sidebar);
+    for (int i = 0; i < 4; i++) {
+        double w = db_get_float(col_keys[i], app.col_w[i]);
+        if (w >= 60 && w <= 1200) app.col_w[i] = (float)w;    /* the same bounds as dragging a column */
+    }
+    saved = now_chosen();
+    saving = true;
+}
+
+void settings_save(void) {
+    if (!saving) return;
+    Saved s = now_chosen();
+    bool same = s.appear == saved.appear && s.follow == saved.follow && s.dark == saved.dark &&
+                s.clear_glass == saved.clear_glass && s.show_hidden == saved.show_hidden &&
+                s.preview == saved.preview && s.sidebar == saved.sidebar;
+    for (int i = 0; i < 4 && same; i++) same = s.col_w[i] == saved.col_w[i];
+    if (same) return;
+    if (s.appear != saved.appear) db_set_text("appearance", s.appear == APPEAR_NORMAL ? "normal" : "liquid");
+    if (s.follow != saved.follow || (!s.follow && s.dark != saved.dark))
+        db_set_text("theme", s.follow ? "system" : s.dark ? "dark" : "light");
+    if (s.clear_glass != saved.clear_glass) db_set_text("glass", s.clear_glass ? "clear" : "frosted");
+    if (s.show_hidden != saved.show_hidden) db_set_bool("hidden_items", s.show_hidden);
+    if (s.preview != saved.preview) db_set_bool("preview_pane", s.preview);
+    if (s.sidebar != saved.sidebar) db_set_bool("navigation_pane", s.sidebar);
+    for (int i = 0; i < 4; i++)
+        if (s.col_w[i] != saved.col_w[i]) db_set_float(col_keys[i], s.col_w[i]);   /* a drag: batched by db.c */
+    saved = s;
+}
+
 /* ---- the frame ---------------------------------------------------------------------------------- */
 
 static void settings_follow_system(void) {
@@ -249,6 +307,7 @@ static void frame(void) {
     ui_xfer_update();
     shortcuts();
     update_title();
+    settings_save();
     app.backdrop = L.liquid ? bare_window_backdrop() : 0;
 
     bare_stack(.id = BARE_ID("root"), .width = app.win.x, .height = app.win.y,
@@ -306,10 +365,14 @@ int main(void) {
     app.high_contrast = shell_high_contrast();
     app.sidebar = true;
     app.col_w[0] = 320; app.col_w[1] = 170; app.col_w[2] = 150; app.col_w[3] = 100;
+    settings_load();
     const char *appear = getenv("BARESPLORER_APPEARANCE");   /* for captures: liquid | normal | normal-light ... */
-    if (appear && strstr(appear, "normal")) app.appear = APPEAR_NORMAL;
-    if (appear && strstr(appear, "light")) { app.dark = false; app.follow_system_theme = false; }
-    if (appear && strstr(appear, "dark")) { app.dark = true; app.follow_system_theme = false; }
+    if (appear && appear[0]) {
+        saving = false;             /* a forced look is for this run only, never saved over the user's choice */
+        app.appear = strstr(appear, "normal") ? APPEAR_NORMAL : APPEAR_LIQUID;
+        if (strstr(appear, "light")) { app.dark = false; app.follow_system_theme = false; }
+        if (strstr(appear, "dark")) { app.dark = true; app.follow_system_theme = false; }
+    }
 
     bare_window_with(.width = 1280, .height = 800, .title = "BareSplorer", .frameless = true, .min_width = 720,
                      .min_height = 460);
@@ -319,6 +382,7 @@ int main(void) {
     bare_edit_bind(BARE_KEY_DOWN, 0, BARE_EDIT_NONE);
     shell_init();
     app.place_count = shell_places(app.places, countof(app.places));
+    pins_load();
     look_update();
     open_start();
     if (db_problem()[0]) app_toast("%s", db_problem());
@@ -338,6 +402,8 @@ int main(void) {
 
     for (int i = 0; i < app.tab_count; i++) tab_free(app.tabs[i]);
     for (int i = 0; i < app.closed_count; i++) free(app.closed[i].path);
+    settings_save();
+    pins_free();
     db_close();                     /* writes whatever is still queued */
     shell_quit();
     bare_quit();

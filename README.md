@@ -127,7 +127,7 @@ Not yet built: Undo, Cut/Copy/Paste and drag and drop (the transfer engine), Sha
 
 ## Saved state
 
-Settings and, as they arrive, pins, tabs, folder views and history are kept per Windows user in
+Settings, pinned folders and, as they arrive, tabs, folder views and history are kept per Windows user in
 `%LOCALAPPDATA%\BareSplorer\state.db` ([SQLite](https://sqlite.org/)). `BARESPLORER_STATE_DIR=<folder>` uses another
 folder for a run, which tests and fixtures do.
 
@@ -138,6 +138,16 @@ folder for a run, which tests and fixtures do.
 - **Problems:** a damaged file is kept as `state.db.damaged-<time>` and a fresh one is started. A read-only
   file, or one from a newer version, is read but not written that run. Either way BareSplorer says so once.
 - **Network folders** (a redirected `%LOCALAPPDATA%`) use a rollback journal instead of WAL.
+
+What's saved now:
+
+- **Settings:** Liquid or Normal, the theme (following Windows, dark or light), clear or frosted glass,
+  hidden items, the preview and navigation panes, and the details columns' widths. Reduced motion and high
+  contrast follow Windows. A run with `BARESPLORER_APPEARANCE` set saves none of them, so a capture never
+  changes your choices.
+- **Pinned folders:** right-click a folder (in the list, the sidebar or Home), or a folder's empty space, and
+  choose Pin to sidebar or Unpin from sidebar. A pin's own menu in the sidebar also has Move up and Move
+  down. Up to 32 pins. Until you change the list, it is the known folders (Desktop, Downloads, and so on).
 
 ## Menus and the command palette
 

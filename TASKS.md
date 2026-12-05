@@ -89,7 +89,7 @@ Rules for every agent:
 - [x] `[claude]` First file operations: New folder, Rename, Delete (Recycle Bin; Shift+Delete asks, then
   deletes permanently), through the Windows shell, with their UI.
 - [ ] `[claude]` Transfer engine, undo, clipboard and drag/drop (COM/OLE), and all their UI.
-- [ ] `[freebuff]` **Name and rename edge cases.** In `tests/test_ops.c` only, add cases for: `COM0` and `LPT0`,
+- [x] `[freebuff]` **Name and rename edge cases.** In `tests/test_ops.c` only, add cases for: `COM0` and `LPT0`,
   the superscript forms `COM¹` `COM²` `COM³` (U+00B9, U+00B2, U+00B3; Windows reserves these too), `CON.tar.gz`,
   a name of exactly 255 characters made into a real folder, an emoji name made into a folder and renamed back,
   renaming a folder to a name that differs only in case, renaming to a name taken by a folder, and `ops_free_name`
@@ -134,7 +134,7 @@ Order: **S1** first, then S2 to S4 in any order. The tasks for other agents can 
   writer thread drains a queue, and the UI thread never waits on the disk. Writes are flushed on a clean exit. A
   file that won't open or is corrupt is moved aside, a fresh database is started, and the user is told once.
   Settings are typed key/value (`db_get_*`, `db_set_*`). Add a THIRD_PARTIES.md entry and the installer notice.
-- [ ] `[claude]` **S2. Settings and pins.** Load and save what `App` keeps now: appearance, theme, contrast and
+- [x] `[claude]` **S2. Settings and pins.** Load and save what `App` keeps now: appearance, theme, contrast and
   motion choices, clear glass, hidden items, preview, sidebar, column widths. Add pin and unpin for folders in the
   sidebar and in right-click menus, with reordering, into `favorites`. Known folders stay as defaults until
   the user changes the list.

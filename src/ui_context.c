@@ -1,8 +1,9 @@
 /* ui_context.c: right-click menus.
  *
- * Three menus, opened where the mouse is: the selected items (Open, Open with, Cut, Copy, Rename, Delete,
- * Copy as path, Properties), one place on Home or in the sidebar, and a folder's empty space (View and Sort
- * as chips, New folder, Paste, Undo, Terminal, Properties). Each ends with "Show more options", the shell's
+ * Three menus, opened where the mouse is: the selected items (Open, Open with, Pin or Unpin, Cut, Copy, Rename,
+ * Delete, Copy as path, Properties), one place on Home or in the sidebar (a pinned one can also move up or
+ * down), and a folder's empty space (View and Sort as chips, New folder, Paste, Undo, Terminal, Pin,
+ * Properties). Each ends with "Show more options", the shell's
  * own menu with everything extensions add (Send to, 7-Zip, Share, ...), as Windows 11's Explorer does.
  *
  * The menu is ours, drawn in the app's glass; the shell's opens after ours has closed, from the next frame,
@@ -22,6 +23,7 @@ static struct {
     BareRect box;                   /* last frame's: to keep it inside the window */
     wchar_t path[ADDR_MAX];         /* CTX_PATH */
     bool path_dir;
+    bool from_pins;                 /* CTX_PATH opened on a pinned folder in the sidebar: it can be moved */
     uint32_t tab;                   /* the tab it was opened over */
     int hot, rows;                  /* keyboard: the highlighted row, rows this frame */
     bool keyed;                     /* the keyboard moved the highlight */
@@ -59,7 +61,13 @@ void ui_ctx_path(const wchar_t *path, bool dir) {
     wcsncpy(C.path, path, ADDR_MAX - 1);
     C.path[ADDR_MAX - 1] = 0;
     C.path_dir = dir;
+    C.from_pins = false;
     open_at(CTX_PATH);
+}
+
+void ui_ctx_pin(const wchar_t *path) {
+    ui_ctx_path(path, true);
+    C.from_pins = C.kind == CTX_PATH;
 }
 
 bool ui_ctx_open(void) { return C.kind != CTX_NONE; }
@@ -268,6 +276,22 @@ static void items_menu(Tab *t) {
         app_toast("Opened in a new tab");
         return;
     }
+    if (one_dir && n == 1) {
+        int pin = pins_find(paths[0]);
+        if (pin < 0) {
+            if (row("cx_pin", IC_PIN, "Pin to sidebar", "", true)) { close_menu(); pins_add(paths[0]); return; }
+        } else {
+            if (row("cx_unpin", IC_UNPIN, "Unpin from sidebar", "", true)) { close_menu(); pins_remove(pin); return; }
+            if (C.from_pins) {
+                if (row("cx_pin_up", IC_CHEVRON_U, "Move up", "", pin > 0)) { close_menu(); pins_move(pin, -1); return; }
+                if (row("cx_pin_dn", IC_CHEVRON_D, "Move down", "", pin < app.pin_count - 1)) {
+                    close_menu();
+                    pins_move(pin, +1);
+                    return;
+                }
+            }
+        }
+    }
     if (C.kind == CTX_ITEMS && t && n == 1 && tab_searching(t) && e &&
         row("cx_loc", IC_FOLDER, "Open file location", "Ctrl+Enter", true)) {
         close_menu();
@@ -338,6 +362,16 @@ static void space_menu(Tab *t) {
         shell_copy_paths(one, 1);
         app_toast("Copied the path");
         return;
+    }
+    if (t->path) {
+        int pin = pins_find(t->path);
+        if (pin < 0 ? row("cx_pin", IC_PIN, "Pin to sidebar", "", true)
+                    : row("cx_unpin", IC_UNPIN, "Unpin from sidebar", "", true)) {
+            close_menu();
+            if (pin < 0) pins_add(t->path);
+            else pins_remove(pin);
+            return;
+        }
     }
     if (row("cx_prop", IC_INFO, "Properties", "", t->path != NULL)) { close_menu(); properties(t); return; }
     sep();

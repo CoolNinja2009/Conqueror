@@ -1,5 +1,5 @@
-/* ui_side.c: the navigation pane. Home, pinned folders (the known folders
- * until pinning arrives with persistence), This PC and its drives, Network.
+/* ui_side.c: the navigation pane. Home, pinned folders (pins.c: the known folders until the user changes
+ * the list), This PC and its drives, Network.
  * A selection surface slides to the current location (glass in Liquid). */
 #include "app.h"
 
@@ -16,9 +16,10 @@ typedef struct Item {
     float indent;
     bool enabled;
     float used;                     /* drives: 0..1 full (-1: not a drive, or unknown) */
+    bool pinned;
 } Item;
 
-static BareRect item_rects[48];
+static BareRect item_rects[64];
 
 static BareColor with_alpha_c(BareColor c, int a) { c.a = (uint8_t)a; return c; }
 
@@ -50,9 +51,12 @@ static bool item(const Item *it, int index, bool selected) {
              .hover = { .color = selected ? BARE_CLEAR : L.hover }, .press = { .scale = L.liquid ? 0.98f : 0 },
              .cursor = it->enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .animate = L.fast) {
         BareState s = bare_this();
-        if (index < 48) item_rects[index] = s.rect;
+        if (index < 64) item_rects[index] = s.rect;
         clicked = s.clicked && it->enabled;
-        if (s.right_clicked && it->enabled && it->kind == LOC_DIR && it->path) ui_ctx_path(it->path, true);
+        if (s.right_clicked && it->enabled && it->kind == LOC_DIR && it->path) {
+            if (it->pinned) ui_ctx_pin(it->path);
+            else ui_ctx_path(it->path, true);
+        }
         if (it->image) bare_box(.width = 18, .height = 18, .image = it->image);
         else ui_icon(it->glyph, 15, it->enabled ? (selected && L.liquid ? L.text : L.muted) : L.faint);
         bare_column(.width = BARE_GROW, .gap = 5) {
@@ -86,16 +90,16 @@ void ui_sidebar(void) {
     static Drive drives[26];
     int dn = shell_drives(drives, 26);
 
-    Item items[48];
+    Item items[64];   /* Home, 32 pins, This PC, 26 drives, Network */
     int n = 0;
     items[n++] = (Item){ BARE_ID("side_home"), LOC_HOME, NULL, "Home", IC_HOME, 0, 0, true, -1 };
     int pinned_from = n;
-    for (int i = 0; i < app.place_count && n < 40; i++)
-        items[n++] = (Item){ BARE_IDI("side_place", (uint32_t)i), LOC_DIR, app.places[i].path, app.places[i].name,
-                             app.places[i].glyph, shell_path_icon(app.places[i].path, false), 0, true, -1 };
+    for (int i = 0; i < app.pin_count && n < 40; i++)
+        items[n++] = (Item){ BARE_IDI("side_place", (uint32_t)i), LOC_DIR, app.pins[i].path, app.pins[i].name,
+                             app.pins[i].glyph, shell_path_icon(app.pins[i].path, false), 0, true, -1, true };
     int pc_from = n;
     items[n++] = (Item){ BARE_ID("side_pc"), LOC_THISPC, NULL, "This PC", IC_PC, 0, 0, true, -1 };
-    for (int i = 0; i < dn && n < 46; i++)
+    for (int i = 0; i < dn && n < 62; i++)
         items[n++] = (Item){ BARE_IDI("side_drive", (uint32_t)i), LOC_DIR, drives[i].root, drives[i].label, IC_DRIVE,
                              shell_drive_icon(drives[i].root, false), 14, drives[i].ready || drives[i].type == 4,
                              drives[i].total ? 1.0f - (float)((double)drives[i].free / (double)drives[i].total) : -1.0f };
@@ -150,7 +154,7 @@ void ui_sidebar(void) {
                 }
             }
             for (int i = 0; i < n; i++) {
-                if (i == pinned_from) section("Pinned");
+                if (i == pinned_from && app.pin_count) section("Pinned");
                 if (i == pc_from) section("Devices");
                 if (i == net_from) bare_box(.height = 6);
                 if (item(&items[i], i, i == sel)) {

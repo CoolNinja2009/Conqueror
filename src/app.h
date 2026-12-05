@@ -67,7 +67,7 @@ enum {
     IC_BACK = 0xE72B, IC_FORWARD = 0xE72A, IC_UP = 0xE74A, IC_REFRESH = 0xE72C, IC_SEARCH = 0xE721,
     IC_HOME = 0xE80F, IC_ADD = 0xE710, IC_CUT = 0xE8C6, IC_COPY = 0xE8C8, IC_PASTE = 0xE77F, IC_RENAME = 0xE8AC,
     IC_SHARE = 0xE72D, IC_DELETE = 0xE74D, IC_SORT = 0xE8CB, IC_VIEW = 0xE8A9, IC_MORE = 0xE712,
-    IC_CHEVRON_R = 0xE76C, IC_CHEVRON_D = 0xE70D, IC_CHEVRON_U = 0xE70E, IC_CLOSE = 0xE8BB, IC_PIN = 0xE718,
+    IC_CHEVRON_R = 0xE76C, IC_CHEVRON_D = 0xE70D, IC_CHEVRON_U = 0xE70E, IC_CLOSE = 0xE8BB, IC_PIN = 0xE718, IC_UNPIN = 0xE77A,
     IC_FOLDER = 0xE8B7, IC_DOC = 0xE8A5, IC_DRIVE = 0xEDA2, IC_PC = 0xE7F8, IC_NETWORK = 0xE968,
     IC_LIST = 0xEA37, IC_TILES = 0xECA5, IC_PREVIEW = 0xE8A0, IC_CMD = 0xE756, IC_INFO = 0xE946,
     IC_WARN = 0xE7BA, IC_LOCK = 0xE72E, IC_CHECK = 0xE73E, IC_MIN = 0xE921, IC_MAX = 0xE922, IC_RESTORE = 0xE923,
@@ -108,6 +108,24 @@ typedef struct Place {
     uint32_t glyph;
 } Place;
 int shell_places(Place *out, int max);   /* Desktop, Downloads, Documents, Pictures, Music, Videos */
+
+/* A folder pinned to the sidebar. Until the user changes the list, it is the known folders. */
+#define MAX_PINS 32
+typedef struct Pin {
+    wchar_t *path;                  /* heap; normalised */
+    char name[128];
+    uint32_t glyph;
+} Pin;
+void pins_load(void);               /* after db_open and shell_places */
+void pins_free(void);
+int  pins_find(const wchar_t *path);   /* -1 when not pinned */
+bool pins_add(const wchar_t *path);
+void pins_remove(int i);
+void pins_move(int i, int delta);   /* -1 up, +1 down */
+
+/* Saved settings (main.c): read once at start, written when they change. */
+void settings_load(void);
+void settings_save(void);           /* every frame: writes only what changed */
 
 typedef struct Drive {
     wchar_t root[8];                /* "C:\" */
@@ -295,8 +313,10 @@ typedef struct App {
     char type_ahead[64];
     double type_ahead_at;
 
-    Place places[8];
+    Place places[8];                /* the known folders (Home's tiles) */
     int place_count;
+    Pin pins[MAX_PINS];             /* the sidebar's Pinned section, saved (pins.c) */
+    int pin_count;
     char side_sel[64];              /* which sidebar item shows as current */
 
     BareImage backdrop;
@@ -369,6 +389,7 @@ void ui_section(const char *index, const char *label);
  * folder's empty space. "Show more options" opens the shell's own menu. */
 void ui_ctx_selection(void);
 void ui_ctx_path(const wchar_t *path, bool dir);
+void ui_ctx_pin(const wchar_t *path);   /* a pinned folder in the sidebar: adds Move up and Move down */
 void ui_ctx_space(void);
 bool ui_ctx_open(void);
 void ui_ctx_properties(void);       /* Alt+Enter */

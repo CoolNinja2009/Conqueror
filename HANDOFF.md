@@ -11,6 +11,35 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, S2 settings and pins
+- Changed: `main.c` loads the user's choices at start (`settings_load`) and writes only what changed each frame
+  (`settings_save`): appearance, theme, glass, hidden items, preview and navigation panes, column widths. With
+  `BARESPLORER_APPEARANCE` set nothing is saved. New `src/pins.c` keeps the sidebar's pins in `favorites`
+  (migration 2 in `db.c`). They are the known folders until the first change, then the stored list, which is
+  read without touching the folders. Pin and Unpin are in the item, place and empty-space menus, and Move up
+  and Move down on a pin in the sidebar (`ui_context.c`, `ui_side.c`). Toasts use chatgpt's wording.
+- Checked: Release build, ctest 6/7. The failing suite is `ops`, freebuff's 3 intended `// FAILS:` cases. In a
+  `%TEMP%` fixture and state folder, recordings did: pin Folder A and B, unpin Desktop from the sidebar,
+  Alt+P, then a restart showed all of it. Then Move down, a column drag and Ctrl+K "Normal", and the next
+  start was Normal with the preview open. `state.db` held exactly those rows, migration 2 upgraded the older
+  file, and a run with `BARESPLORER_APPEARANCE=liquid-light` left the settings untouched.
+- Open: reordering is by menu only. Dragging pins in the sidebar can come with drag and drop. Pinned searches
+  (`kind = 'search'`) wait for the search work.
+
+## 2026-12-05, freebuff, Name and rename edge cases
+- Changed: `tests/test_ops.c` only. `is_dir` and `there` now go through `path_for_api`, so a full path whose
+  255-character name makes it too long for a plain Win32 call works. New cases: `COM0` and `LPT0` are not
+  reserved (like `COM10`), `CON.tar.gz` is, and the superscript forms `COM¹`, `COM²` and `LPT³.tar.gz` are. A
+  255-character name made into a folder and renamed; an emoji name (U+1F600 surrogate pair) made into a folder,
+  renamed and renamed back; a folder renamed to a name differing only in case, and a folder renamed to a name a
+  folder already has; `ops_free_name` gives "New folder (6)" while "New folder" through "New folder (5)" exist.
+  Marked the task `[x]` in `TASKS.md`.
+- Checked: `cmake --build build-msvc --config Release` passed. ctest 6/7; the `ops` test reports 93 checks,
+  3 failed, all three the superscript cases (left in with `// FAILS:` as the task asks). Every other new case
+  passes, including the 255-character folder and the emoji round trip.
+- Open: `src/ops.c`'s reserved check only accepts ASCII `1`-`9`, so Windows-reserved `COM¹`/`COM²`/`LPT³` slip
+  through. Claude can widen it to the superscript digits if the app should refuse them.
+
 ## 2026-12-05, claude, S1 database core
 - Changed: SQLite 3.54.1 is fetched by CMake (`CMakeLists.txt`, pinned to sqlite.org's SHA3-256) and built as a
   `sqlite3` static library. New `src/db.c`/`src/db.h` in `splorer_core`: per-user `state.db` (or
