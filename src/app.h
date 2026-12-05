@@ -353,6 +353,7 @@ typedef struct App {
     bool split;
     Tab *pane2;
     int pane;
+    bool nav_side;                  /* the keys are in the sidebar (F6) */
     TabState closed[MAX_CLOSED];    /* newest last: Ctrl+Shift+T */
     int closed_count;
 
@@ -455,6 +456,24 @@ void ui_search_menu(void);           /* examples under the empty search box */
 /* File operations (ui_ops.c): the sheets that ask for a name or confirm, and what follows. */
 bool ui_ops_can_new(const Tab *t);
 bool ui_ops_can_rename(const Tab *t);
+/* Keys where there's no file list (ui_nav.c): the sidebar, Home and This PC, and the menus. */
+enum { NAV_SIDE = 0, NAV_PAGE = 1 /* + the pane */, NAV_MENU = 3, NAV_REGIONS = 4 };
+typedef struct NavState { bool ring, activate, menu; } NavState;
+void ui_nav_frame(void);                        /* first thing each frame */
+bool ui_nav_keys(int region);                   /* arrows, Home, End, Enter, Space, Shift+F10; true if one was used */
+void ui_nav_enter(int region, BareId prefer);   /* the keys move to this region, at prefer if it's there */
+bool ui_nav_ring(int region, BareId id);        /* id is the region's current item and the keys are in use */
+NavState ui_nav_item(int region, BareId id, BareRect r);   /* registers an item; activate/menu: Enter/Shift+F10 on it */
+bool ui_mouse_went_down(void);                  /* a mouse button went down this frame */
+bool ui_menu_key(void);                         /* the keyboard's Menu key went down this frame */
+void ui_ctx_place(float x, float y);            /* the next context menu opens here, keyed, not at the mouse */
+void ui_nav_reveal(int region, BareId scroller);   /* inside a scroll column: keep the keys' item in view */
+static inline bool ui_nav_page_ring(BareId id) {
+    return !app.nav_side && app.pane == (int)ui_pane && ui_nav_ring(NAV_PAGE + (int)ui_pane, id);
+}
+static inline NavState ui_nav_page(BareId id, BareRect r) { return ui_nav_item(NAV_PAGE + (int)ui_pane, id, r); }
+BareId ui_side_current(void);                   /* the sidebar item of the focused tab's location, 0 if none */
+
 bool ui_ops_can_share(const Tab *t);
 void ui_ops_share(Tab *t);              /* the Windows share sheet for the selection */
 bool ui_ops_can_delete(const Tab *t);

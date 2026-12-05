@@ -81,6 +81,7 @@ add_executable(BareSplorer WIN32
     src/ui_ops.c
     src/ui_transfer.c
     src/ui_dnd.c
+    src/ui_nav.c
     src/ui_rename.c
     src/ui_home.c
     src/ui_context.c

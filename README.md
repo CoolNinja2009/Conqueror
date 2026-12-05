@@ -200,8 +200,13 @@ What's saved now:
     folder path, Properties.
   - **Every menu** ends with **Show more options**, the Windows shell's own menu with everything extensions add
     (Send to, Share, 7-Zip and so on).
-  - **Keys:** Up/Down/Enter/Esc work in the menu. Shift+F10 opens it for the selection, and Alt+Enter shows
-    Properties.
+  - **Keys:** Up/Down/Enter/Esc work in the menu. Shift+F10 or the Menu key opens it at the focused item (the
+    folder's own menu when nothing is selected), and Alt+Enter shows Properties.
+- **Without a mouse:** F6 (Shift+F6 back) moves the keys between the sidebar, the folder and the second pane.
+  In the sidebar, on Home and This PC, and in the Sort, View and More menus, the arrows move to the nearest item
+  that way, Home and End to the first and last, Enter or Space opens it, and Shift+F10 its menu; Esc leaves the
+  sidebar. A ring marks where the keys are until the mouse is used. Tab walks the buttons; Enter or Space
+  presses the one with focus, and an arrow hands the keys back to the files.
 - **Ctrl+K** opens the command palette. It finds commands (with their shortcuts), places, drives and open
   tabs. A typed path opens directly, and the last row searches every folder and drive for the text.
 

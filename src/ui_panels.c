@@ -267,19 +267,11 @@ static void pane_title(Tab *t, int pane) {
     bare_box(.width = BARE_GROW, .height = focus ? 2.0f : 1.0f, .color = focus ? L.accent : L.hairline);
 }
 
-/* A press anywhere in a pane focuses it, the rows and buttons inside included, so the column's own pressed state
- * isn't enough: watch the buttons going down and test the mouse against each pane's rect. */
-static bool mouse_went_down(void) {
-    static bool was;
-    bool down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000);
-    bool went = down && !was;
-    was = down;
-    return went;
-}
-
 static void panes(void) {
     Tab *left = app.tabs[app.active], *right = app.pane2;
-    bool went = mouse_went_down();
+    /* A press anywhere in a pane focuses it, the rows and buttons inside included, so the column's own pressed
+     * state isn't enough: a button going down while the mouse is over the pane counts too. */
+    bool went = ui_mouse_went_down();
     bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = L.liquid ? 8.0f : 0) {
         for (int p = 0; p < 2; p++) {
             Tab *t = p ? right : left;
@@ -448,10 +440,13 @@ static bool menu_item(BareId id, const char *label, bool checked, bool enabled) 
     /* Nothing inside a menu item takes the mouse but the row itself, and a closed (fading) menu's rows
      * not even that: whatever is under them gets the click. */
     bool live = app.menu != MENU_NONE;
+    bool ring = live && ui_nav_ring(NAV_MENU, id);
     bare_row(.id = id, .width = BARE_GROW, .height = 32, .pad = { 0, 14, 0, 10 }, .gap = 10, .align = BARE_CENTER,
-             .radius = L.liquid ? 10.0f : 4.0f, .hover = { .color = enabled ? L.hover : BARE_CLEAR },
+             .radius = L.liquid ? 10.0f : 4.0f, .color = ring ? L.hover : BARE_CLEAR,
+             .hover = { .color = enabled ? L.hover : BARE_CLEAR },
              .press = { .scale = enabled && L.liquid ? 0.98f : 0 }, .passthrough = !live, .animate = L.fast) {
-        clicked = bare_this().clicked && enabled;
+        NavState ns = live && enabled ? ui_nav_item(NAV_MENU, id, bare_this().rect) : (NavState){ 0 };
+        clicked = (bare_this().clicked || ns.activate) && enabled;
         bare_box(.width = 16, .height = 16, .passthrough = true);
         if (checked) {
             bare_stack(.position = BARE_ABSOLUTE, .x = 10, .y = 8, .width = 16, .height = 16, .align = BARE_CENTER,

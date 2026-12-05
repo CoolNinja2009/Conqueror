@@ -39,18 +39,24 @@ static Tab *tab_now(void) {
     return t && t->uid == C.tab ? t : NULL;
 }
 
+static bool place_set;
+static BareVec2 place_at;
+
+void ui_ctx_place(float x, float y) { place_set = true; place_at = (BareVec2){ x, y }; }
+
 static void open_at(Kind k) {
     Tab *t = active_tab();
-    if (!t) return;
+    if (!t) { place_set = false; return; }
     app.menu = MENU_NONE;
     app_end_edit();
     C.kind = k;
     C.seq++;
-    C.at = bare_mouse();
+    C.at = place_set ? place_at : bare_mouse();
     C.tab = t->uid;
-    C.hot = -1;
-    C.keyed = false;
+    C.hot = place_set ? 0 : -1;   /* opened from the keys: the first item is ready for Enter */
+    C.keyed = place_set;
     C.opened_frame = C.frame;
+    place_set = false;
 }
 
 void ui_ctx_selection(void) { open_at(CTX_ITEMS); }

@@ -11,6 +11,20 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, keyboard-only use
+- Changed: new `src/ui_nav.c`: items in the sidebar, the Home and This PC pages and the Sort/View/More menus
+  register each frame (`ui_nav_item`); the next frame's arrows go to the nearest item that way, Home/End,
+  Enter/Space activate, Shift+F10 or the Menu key open its context menu at the item (`ui_ctx_place`). Scroll
+  columns keep the current item in view (`ui_nav_reveal`). `main.c`: F6/Shift+F6 cycle sidebar, pane, second
+  pane (`cycle_focus`); an open menu takes the arrows; with a Tab-focused button Enter/Space press only it and an
+  arrow returns the keys to the files. `ui_files.c`: Shift+F10/Menu key open the menu at the focused row, or the
+  folder's menu with nothing selected. The pane focus press check moved to `ui_mouse_went_down`. Share is
+  disabled when the selection has a folder.
+- Checked: build, ctest 7/7. In %TEMP%s-font: F6 into the sidebar, arrows, Home/Enter; F6 into Home's cards
+  (starts top left, scrolls with the keys, clears the dock); Shift+F10 at a row and with nothing selected; Tab to
+  Refresh and Enter (no folder opened), Down back to the list; arrows in the Sort menu.
+- Open: the Menu key couldn't be sent by the test tool, so it's untested (same path as Shift+F10).
+
 ## 2026-12-05, claude, Share
 - Changed: `shell_menu.c`: `shell_share` finds the `Windows.ModernShare` verb in the items' shell menu and runs it,
   with a small site (IOleWindow plus IServiceProvider) set on the menu, since the handler asks its site for the

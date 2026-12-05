@@ -71,8 +71,19 @@ bool ui_ops_can_new(const Tab *t) { return t && t->kind == LOC_DIR && t->path &&
 bool ui_ops_can_rename(const Tab *t) { return t && tab_lists(t) && (t->sel.count >= 1 || t->focus) && !busy(); }
 bool ui_ops_can_delete(const Tab *t) { return t && tab_lists(t) && (t->sel.count > 0 || t->focus) && !busy(); }
 
+/* Files only: Windows' share sheet doesn't take folders. */
 bool ui_ops_can_share(const Tab *t) {
-    return t && t->kind == LOC_DIR && (t->sel.count > 0 || t->focus) && shell_can_share();
+    if (!t || t->kind != LOC_DIR || !(t->sel.count > 0 || t->focus) || !shell_can_share()) return false;
+    int left = t->sel.count;
+    for (int i = 0, n = tab_count(t); i < n && (left > 0 || !t->sel.count); i++) {
+        const FsEntry *e = tab_at((Tab *)t, i);
+        bool take = t->sel.count ? tab_selected(t, e->id) : e->id == t->focus;
+        if (!take) continue;
+        if (fs_is_dir(e)) return false;
+        if (!t->sel.count) break;
+        left--;
+    }
+    return true;
 }
 
 void ui_ops_share(Tab *t) {
@@ -86,7 +97,7 @@ void ui_ops_share(Tab *t) {
         any_dir |= a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
     }
     if (!shell_share((const wchar_t *const *)list, n))
-        app_toast(any_dir ? "Folders can't be shared. Share the files inside instead" : "Couldn't open Share");
+        app_toast(any_dir ? "Folders can't be shared. Share the files inside instead." : "Couldn't open Share");
     for (int i = 0; i < n; i++) free(list[i]);
     free(list);
 }

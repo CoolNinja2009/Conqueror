@@ -207,6 +207,28 @@ static bool ctrl(void) { return bare_key_down(BARE_KEY_CTRL); }
 static bool shift(void) { return bare_key_down(BARE_KEY_SHIFT); }
 static bool alt(void) { return bare_key_down(BARE_KEY_ALT); }
 
+/* F6 (Shift+F6 back): the sidebar, the first pane, the second pane when split, and round again. */
+static void cycle_focus(bool back) {
+    app_end_edit();
+    int stops[3], n = 0, at = 0;
+    if (app.sidebar) stops[n++] = -1;
+    stops[n++] = 0;
+    if (app.split && app.pane2) stops[n++] = 1;
+    int here = app.nav_side ? -1 : app.pane;
+    for (int i = 0; i < n; i++)
+        if (stops[i] == here) at = i;
+    int next = stops[(at + (back ? n - 1 : 1)) % n];
+    if (next < 0) {
+        app.nav_side = true;
+        ui_nav_enter(NAV_SIDE, ui_side_current());
+    } else {
+        app.nav_side = false;
+        ui_focus_pane(next);
+        Tab *t = active_tab();
+        if (t && !tab_lists(t)) ui_nav_enter(NAV_PAGE + next, 0);
+    }
+}
+
 static void shortcuts(void) {
     Tab *t = active_tab();
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
@@ -217,6 +239,11 @@ static void shortcuts(void) {
     if (ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_history_sheet_open() || ui_rename_open_now() || app.review_open || ui_ctx_open() ||
         ui_palette_open())
         return;   /* a sheet takes the keys: Delete typed in its field stays there */
+    if (app.menu) {   /* an open menu takes the arrows and Enter; Esc closes it */
+        if (bare_key_pressed(BARE_KEY_ESCAPE)) app.menu = MENU_NONE;
+        else ui_nav_keys(NAV_MENU);
+        return;
+    }
     BareId f = bare_focused();
     bool in_field = f == BARE_ID("address") || f == BARE_ID("search");
 
@@ -248,7 +275,7 @@ static void shortcuts(void) {
         else app_close_tab(app.active);
         return;
     }
-    if (bare_key_pressed(BARE_KEY_F6) && app.split) { app_end_edit(); app.pane = !app.pane; return; }
+    if (bare_key_pressed(BARE_KEY_F6)) { cycle_focus(shift()); return; }
     if (ctrl() && bare_key_pressed(BARE_KEY_TAB) && app.tab_count > 1) {
         app.active = (app.active + (shift() ? app.tab_count - 1 : 1)) % app.tab_count;
         app.pane = 0;
@@ -273,7 +300,20 @@ static void shortcuts(void) {
     if (bare_key_pressed(BARE_KEY_ESCAPE) && app.menu) { app.menu = MENU_NONE; return; }
     if (ctrl() && shift() && bare_key_pressed(BARE_KEY_N)) { app_end_edit(); ui_ops_new_folder(t); return; }
     if (!in_field && ctrl() && !shift() && bare_key_pressed(BARE_KEY_Z)) { ui_undo(); return; }
-    if (!in_field) ui_files_keys();
+    if (in_field) return;
+    if (f) {   /* a button Tab reached: Enter and Space press it; an arrow hands the keys back to the files */
+        if (bare_key_pressed(BARE_KEY_ENTER) || bare_key_pressed(BARE_KEY_SPACE)) return;
+        if (bare_key_pressed(BARE_KEY_UP) || bare_key_pressed(BARE_KEY_DOWN) || bare_key_pressed(BARE_KEY_LEFT) ||
+            bare_key_pressed(BARE_KEY_RIGHT))
+            bare_focus(0);
+    }
+    if (app.nav_side) {   /* the sidebar has the keys: Esc goes back to the files */
+        if (bare_key_pressed(BARE_KEY_ESCAPE)) app.nav_side = false;
+        else ui_nav_keys(NAV_SIDE);
+        return;
+    }
+    if (!tab_lists(t) && ui_nav_keys(NAV_PAGE + app.pane)) return;   /* Home and This PC */
+    ui_files_keys();
 }
 
 /* ---- saved settings ----------------------------------------------------------------------------- */
@@ -369,6 +409,7 @@ static void update_title(void) {
 
 static void frame(void) {
     app.win = bare_window_size();
+    ui_nav_frame();
     settings_follow_system();
     for (int i = 0; i < app.tab_count; i++) tab_update(app.tabs[i]);
     if (app.pane2) tab_update(app.pane2);

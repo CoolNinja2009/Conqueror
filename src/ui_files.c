@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
+static BareRect focus_rect;    /* where the focused item was last drawn: a menu from the keys opens there */
 static bool kb_focus;          /* show the focus ring: the keyboard moved it */
 static double pulse_at;
 
@@ -305,6 +306,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = ui_xfer_is_cut(t, e) ? 0.45f : hidden ? 0.6f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
+        if (e->id == t->focus) focus_rect = s.rect;
         drag_source(t, e, pos, s, rid);
         if (s.clicked && ui_dnd_swallow()) *row_clicked = true;
         else if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
@@ -404,6 +406,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .press = { .scale = L.liquid ? 0.97f : 0 },
                 .opacity = ui_xfer_is_cut(t, e) ? 0.45f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
+        if (e->id == t->focus) focus_rect = s.rect;
         drag_source(t, e, pos, s, rid);
         if (s.clicked && ui_dnd_swallow()) *row_clicked = true;
         else if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
@@ -480,15 +483,18 @@ void ui_folder(Tab *t) {
 /* ---- Home and This PC ------------------------------------------------------------------------------------ */
 
 static void drive_card(Tab *t, const Drive *d, int i, float w) {
-    bare_row(.id = PIDI("drive_card", (uint32_t)i), .width = w, .height = 84, .pad = { 0, 16, 0, 14 }, .gap = 14,
+    BareId id = PIDI("drive_card", (uint32_t)i);
+    bool ring = ui_nav_page_ring(id);
+    bare_row(.id = id, .width = w, .height = 84, .pad = { 0, 16, 0, 14 }, .gap = 14,
              .align = BARE_CENTER, .radius = L.liquid ? 20.0f : 6.0f,
              .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
              .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
-             .border = 1, .border_color = L.liquid ? L.hairline : BARE_CLEAR,
+             .border = ring ? 2.0f : 1.0f, .border_color = ring ? L.accent : L.liquid ? L.hairline : BARE_CLEAR,
              .hover = { .color = L.hover, .offset = { 0, L.liquid ? -2.0f : 0 } },
              .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui) {
-        if (bare_this().right_clicked && d->ready) ui_ctx_path(d->root, true);
-        if (bare_this().double_clicked || (L.liquid && bare_this().clicked)) {
+        NavState ns = ui_nav_page(id, bare_this().rect);
+        if ((bare_this().right_clicked || ns.menu) && d->ready) ui_ctx_path(d->root, true);
+        if (bare_this().double_clicked || (L.liquid && bare_this().clicked) || ns.activate) {
             if (d->ready) tab_go(t, LOC_DIR, d->root, NULL);
             else app_toast("%s isn't ready", d->label);
         }
@@ -520,15 +526,18 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
 }
 
 static void place_card(Tab *t, const Place *p, int i, float w) {
-    bare_row(.id = PIDI("place_card", (uint32_t)i), .width = w, .height = 64, .pad = { 0, 14, 0, 12 }, .gap = 12,
+    BareId id = PIDI("place_card", (uint32_t)i);
+    bool ring = ui_nav_page_ring(id);
+    bare_row(.id = id, .width = w, .height = 64, .pad = { 0, 14, 0, 12 }, .gap = 12,
              .align = BARE_CENTER, .radius = L.liquid ? 18.0f : 6.0f,
              .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
              .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
-             .border = 1, .border_color = L.liquid ? L.hairline : BARE_CLEAR,
+             .border = ring ? 2.0f : 1.0f, .border_color = ring ? L.accent : L.liquid ? L.hairline : BARE_CLEAR,
              .hover = { .color = L.hover, .offset = { 0, L.liquid ? -2.0f : 0 } },
              .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui) {
-        if (bare_this().double_clicked || (L.liquid && bare_this().clicked)) tab_go(t, LOC_DIR, p->path, NULL);
-        if (bare_this().right_clicked) ui_ctx_path(p->path, true);
+        NavState ns = ui_nav_page(id, bare_this().rect);
+        if (bare_this().double_clicked || (L.liquid && bare_this().clicked) || ns.activate) tab_go(t, LOC_DIR, p->path, NULL);
+        if (bare_this().right_clicked || ns.menu) ui_ctx_path(p->path, true);
         BareImage img = shell_path_icon(p->path, true);
         if (img) bare_box(.width = 36, .height = 36, .image = img);
         else ui_icon(p->glyph, 24, L.muted);
@@ -552,8 +561,10 @@ void ui_places(Tab *t);
 void ui_places(Tab *t) {
     static Drive d[26];
     int dn = shell_drives(d, 26);
-    bare_column(.id = PIDI("places", t->uid * 4096u + (t->nav & 4095u)), .width = BARE_GROW, .height = BARE_GROW,
+    BareId places_id = PIDI("places", t->uid * 4096u + (t->nav & 4095u));
+    bare_column(.id = places_id, .width = BARE_GROW, .height = BARE_GROW,
                 .scroll = BARE_SCROLL_Y, .pad = { L.liquid ? 4.0f : 18.0f, 24, 24 + DOCK_CLEAR, 24 }, .gap = 14) {
+        ui_nav_reveal(NAV_PAGE + (int)ui_pane, places_id);
         float w = bare_this().rect.w - 48;
         if (w < 200) w = app.win.x - 400;
         if (!L.liquid)   /* Liquid's header already names it */
@@ -623,7 +634,16 @@ void ui_files_keys(void) {
     if (alt) return;
     if (bare_key_pressed(BARE_KEY_BACKSPACE)) { tab_back(t); return; }
     if (bare_key_pressed(BARE_KEY_F2)) { ui_ops_rename(t); return; }
-    if (shift && bare_key_pressed(BARE_KEY_F10) && t->sel.count) { ui_ctx_selection(); return; }
+    if ((shift && bare_key_pressed(BARE_KEY_F10)) || ui_menu_key()) {   /* at the focused item, or the folder's own */
+        if (t->sel.count) {
+            if (focus_rect.w > 0) ui_ctx_place(focus_rect.x + 32, focus_rect.y + focus_rect.h - 4);
+            ui_ctx_selection();
+        } else if (t->kind == LOC_DIR) {
+            if (focus_rect.w > 0) ui_ctx_place(focus_rect.x + 32, focus_rect.y + focus_rect.h - 4);
+            ui_ctx_space();
+        }
+        return;
+    }
     if (bare_key_pressed(BARE_KEY_DELETE)) { ui_ops_delete(t, shift); return; }   /* Shift: permanently, after asking */
     if (ctrl && !shift && bare_key_pressed(BARE_KEY_V)) { ui_xfer_paste(t); return; }
     if (ctrl && !shift && bare_key_pressed(BARE_KEY_C)) { ui_xfer_copy(t, false); return; }

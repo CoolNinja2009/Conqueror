@@ -44,18 +44,26 @@ static void section(const char *label) {
     }
 }
 
+static BareId side_current;
+
+BareId ui_side_current(void) { return side_current; }
+
 static bool item(const Item *it, int index, bool selected) {
     bool clicked = false;
+    bool ring = app.nav_side && ui_nav_ring(NAV_SIDE, it->id);
+    if (selected) side_current = it->id;
     bare_row(.id = it->id, .width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 12 + it->indent }, .gap = 10,
              .align = BARE_CENTER, .radius = L.liquid ? L.r_control : 4,
-             .color = ui_dnd_hot(it->id) ? L.accent_soft : BARE_CLEAR, .border = ui_dnd_hot(it->id) ? 1.0f : 0,
+             .color = ui_dnd_hot(it->id) ? L.accent_soft : BARE_CLEAR,
+             .border = ring ? 2.0f : ui_dnd_hot(it->id) ? 1.0f : 0,
              .border_color = L.accent, .hover = { .color = selected ? BARE_CLEAR : L.hover }, .press = { .scale = L.liquid ? 0.98f : 0 },
              .cursor = it->enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .animate = L.fast) {
         BareState s = bare_this();
         if (index < 64) item_rects[index] = s.rect;
         if (it->enabled && it->kind == LOC_DIR && it->path) ui_dnd_zone(it->id, s.rect, it->path);
-        clicked = s.clicked && it->enabled;
-        if (s.right_clicked && it->enabled && it->kind == LOC_DIR && it->path) {
+        NavState ns = ui_nav_item(NAV_SIDE, it->id, s.rect);
+        clicked = (s.clicked || ns.activate) && it->enabled;
+        if ((s.right_clicked || ns.menu) && it->enabled && it->kind == LOC_DIR && it->path) {
             if (it->pinned) ui_ctx_pin(it->path);
             else ui_ctx_path(it->path, true);
         }
@@ -139,6 +147,7 @@ void ui_sidebar(void) {
                     .pad = { L.liquid ? 0.0f : 6.0f, 8, 10, 8 }, .gap = L.liquid ? 2.0f : 1.0f) {
             BareRect col = bare_this().rect;
             BareVec2 sc = bare_this().scroll;
+            ui_nav_reveal(NAV_SIDE, BARE_ID("side_scroll"));
             ui_dnd_clip(col);
             /* the selection surface, behind the items: it slides when the location changes */
             if (sel >= 0 && item_rects[sel].w > 0) {
@@ -156,6 +165,7 @@ void ui_sidebar(void) {
                                  .shadow = { 0, 0, 8, 0, with_alpha_c(L.rail, 160) });
                 }
             }
+            side_current = 0;
             for (int i = 0; i < n; i++) {
                 if (i == pinned_from && app.pin_count) section("Pinned");
                 if (i == pc_from) section("Devices");

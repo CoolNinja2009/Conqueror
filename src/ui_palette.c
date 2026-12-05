@@ -264,7 +264,9 @@ static void command(Tab *t, int a) {
         break;
     case A_SHARE:
         if (ui_ops_can_share(t)) ui_ops_share(t);
-        else app_toast(shell_can_share() ? "Select something to share first" : "Share isn't available on this Windows");
+        else if (!shell_can_share()) app_toast("Share isn't available on this Windows");
+        else if (t && (t->sel.count || t->focus)) app_toast("Folders can't be shared. Select files instead.");
+        else app_toast("Select files to share first");
         break;
     case A_PROPS: if (dir) shell_properties(t->path); else app_toast("Open a folder first"); break;
     case A_HOME: tab_go(t, LOC_HOME, NULL, NULL); break;

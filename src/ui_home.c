@@ -164,13 +164,16 @@ static void storage_card(const Drive *d, int dn, float w) {
 
 static void quick_tile(Tab *t, const Place *p, int i, float w) {
     BareColor hue = ui_place_hue(p->glyph);
-    bare_column(.id = BARE_IDI("quick", (uint32_t)i), .width = w, .height = 104, .pad = { 14, 14, 12, 14 }, .gap = 4,
-                .radius = L.r_card, .color = L.card, .border = 1, .border_color = L.card_border,
+    BareId id = BARE_IDI("quick", (uint32_t)i);
+    bool ring = ui_nav_page_ring(id);
+    bare_column(.id = id, .width = w, .height = 104, .pad = { 14, 14, 12, 14 }, .gap = 4,
+                .radius = L.r_card, .color = L.card, .border = ring ? 2.0f : 1.0f, .border_color = ring ? L.accent : L.card_border,
                 .hover = { .color = alpha(hue, L.dark ? 26 : 34), .border_color = alpha(hue, 120), .offset = { 0, -1.5f } },
                 .press = { .scale = 0.985f }, .animate = L.ui) {
         BareState s = bare_this();
-        if (s.clicked) tab_go(t, LOC_DIR, p->path, NULL);
-        if (s.right_clicked) ui_ctx_path(p->path, true);
+        NavState ns = ui_nav_page(id, s.rect);
+        if (s.clicked || ns.activate) tab_go(t, LOC_DIR, p->path, NULL);
+        if (s.right_clicked || ns.menu) ui_ctx_path(p->path, true);
         /* the folder's own colour: a short bar on the top edge, and the tile takes it on hover */
         bare_box(.position = BARE_ABSOLUTE, .x = 14, .y = 0, .width = s.hovered ? 40.0f : 22.0f, .height = 3,
                  .radius = 1.5f, .color = hue, .passthrough = true, .animate_layout = L.ui);
@@ -193,14 +196,18 @@ static void quick_tile(Tab *t, const Place *p, int i, float w) {
 
 static void drive_meter(Tab *t, const Drive *d, int i) {
     float u = used_of(d);
-    bare_column(.id = BARE_IDI("meter", (uint32_t)i), .width = BARE_GROW, .pad = { 10, 14, 12, 12 }, .gap = 9,
-                .radius = L.r_control, .hover = { .color = L.hover }, .press = { .scale = 0.99f }, .animate = L.fast) {
+    BareId id = BARE_IDI("meter", (uint32_t)i);
+    bool ring = ui_nav_page_ring(id);
+    bare_column(.id = id, .width = BARE_GROW, .pad = { 10, 14, 12, 12 }, .gap = 9,
+                .radius = L.r_control, .border = ring ? 2.0f : 0, .border_color = L.accent,
+                .hover = { .color = L.hover }, .press = { .scale = 0.99f }, .animate = L.fast) {
         BareState s = bare_this();
-        if (s.clicked) {
+        NavState ns = ui_nav_page(id, s.rect);
+        if (s.clicked || ns.activate) {
             if (d->ready) tab_go(t, LOC_DIR, d->root, NULL);
             else app_toast("%s isn't ready", d->label);
         }
-        if (s.right_clicked && d->ready) ui_ctx_path(d->root, true);
+        if ((s.right_clicked || ns.menu) && d->ready) ui_ctx_path(d->root, true);
         bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER) {
             BareImage img = shell_drive_icon(d->root, true);
             if (img) bare_box(.width = 30, .height = 30, .image = img);
@@ -243,15 +250,18 @@ static void drive_meter(Tab *t, const Drive *d, int i) {
 /* ---- recent files ------------------------------------------------------------------------------------------ */
 
 static void recent_row(const Recent *r, int i) {
-    bare_row(.id = BARE_IDI("recent", (uint32_t)i), .width = BARE_GROW, .height = 50, .pad = { 0, 12, 0, 10 }, .gap = 12,
-             .align = BARE_CENTER, .radius = L.r_control, .hover = { .color = L.hover }, .press = { .scale = 0.99f },
-             .animate = L.fast) {
+    BareId id = BARE_IDI("recent", (uint32_t)i);
+    bool ring = ui_nav_page_ring(id);
+    bare_row(.id = id, .width = BARE_GROW, .height = 50, .pad = { 0, 12, 0, 10 }, .gap = 12,
+             .align = BARE_CENTER, .radius = L.r_control, .border = ring ? 2.0f : 0, .border_color = L.accent,
+             .hover = { .color = L.hover }, .press = { .scale = 0.99f }, .animate = L.fast) {
         BareState s = bare_this();
-        if (s.clicked) {
+        NavState ns = ui_nav_page(id, s.rect);
+        if (s.clicked || ns.activate) {
             if ((intptr_t)ShellExecuteW(GetActiveWindow(), NULL, r->target, NULL, NULL, SW_SHOWNORMAL) <= 32)
                 app_toast("Couldn't open %s. It may have moved or been deleted.", r->name);
         }
-        if (s.right_clicked) ui_ctx_path(r->target, false);
+        if (s.right_clicked || ns.menu) ui_ctx_path(r->target, false);
         BareImage img = shell_path_icon(r->lnk, false);
         bare_stack(.width = 34, .height = 34, .radius = 9, .align = BARE_CENTER, .color = L.card,
                    .border = 1, .border_color = L.card_border) {
@@ -315,8 +325,10 @@ void ui_home(Tab *t) {
     int dn = shell_drives(d, 26);
     static Recent rec[8];
     int rn = shell_recent(rec, 8);
-    bare_column(.id = BARE_IDI("home", t->uid * 4096u + (t->nav & 4095u)), .width = BARE_GROW, .height = BARE_GROW,
+    BareId home_id = BARE_IDI("home", t->uid * 4096u + (t->nav & 4095u));
+    bare_column(.id = home_id, .width = BARE_GROW, .height = BARE_GROW,
                 .scroll = BARE_SCROLL_Y, .pad = { 2, 26, 26 + 76, 26 }, .gap = 26) {
+        ui_nav_reveal(NAV_PAGE + (int)ui_pane, home_id);
         float w = bare_this().rect.w - 52;
         if (w < 300) w = app.win.x - 420;
         bool wide = w >= 820;
