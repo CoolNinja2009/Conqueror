@@ -8,4 +8,4 @@ Build the BareSplorer target after changes. For visual changes, inspect a Bare c
 
 ## Working with other assistants
 
-Several assistants share this repository. Take tasks only from TASKS.md, stay inside the files your task names, and log what you did in HANDOFF.md. UI work and complex Windows or file-handling work belong to claude.
+Several assistants share this repository. Take tasks only from TASKS.md, stay inside the files your task names, and log what you did in HANDOFF.md. UI work and complex Windows or file-handling work belong to claude. Each assistant's full instructions are in `docs/agents/` (`gemini.md`, `freebuff.md`, `chatgpt.md`).

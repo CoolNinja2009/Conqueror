@@ -12,6 +12,8 @@ then HANDOFF.md.
 | **gemini** (Antigravity) | Reading and research over large amounts of code or docs. Writes notes under `docs/notes/`. May write new tests when the task says so. | UI files, existing `src/` files |
 | **chatgpt** (app) | Writing that needs no repo access: test plans, checklists, research summaries, wording. Output is pasted into the file the task names. | The repo directly |
 
+Each agent's full instructions, and where to paste them, are in `docs/agents/`.
+
 Rules for every agent:
 
 - Do only the task you claimed. Touch only the files it names.
