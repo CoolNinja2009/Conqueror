@@ -9,6 +9,7 @@
 #include "addr.h"
 #include "clip.h"
 #include "ops.h"
+#include "rename.h"
 
 #define LISTED 8   /* names shown in the conflict sheet and in a report of what failed */
 
@@ -41,7 +42,7 @@ static void *owner(void) { return GetActiveWindow(); }
 
 /* ---- Undo ------------------------------------------------------------------------------------------------- */
 
-typedef enum UndoKind { UNDO_NEW, UNDO_RENAME, UNDO_COPY, UNDO_MOVE } UndoKind;
+typedef enum UndoKind { UNDO_NEW, UNDO_RENAME, UNDO_RENAMES, UNDO_COPY, UNDO_MOVE } UndoKind;
 
 typedef struct Undo {
     UndoKind kind;
@@ -94,6 +95,20 @@ void ui_undo_new_folder(const wchar_t *path, const char *name) {
     u->now[0] = w_dup(path);
     u->ids[0] = id;
     snprintf(u->what, sizeof u->what, "%s", name);
+}
+
+void ui_undo_renames(const wchar_t *const *now, const wchar_t *const *old_names, int n) {
+    if (n <= 0) return;
+    Undo *u = undo_push(UNDO_RENAMES, n);
+    if (!u) return;
+    for (int i = 0; i < n; i++) {
+        if (!now[i] || !ops_identity(now[i], &u->ids[i])) continue;
+        u->now[u->count] = w_dup(now[i]);
+        u->back_name[u->count] = w_dup(old_names[i]);
+        u->ids[u->count] = u->ids[i];
+        u->count++;
+    }
+    snprintf(u->what, sizeof u->what, "%d items", u->count);
 }
 
 void ui_undo_rename(const wchar_t *now, const wchar_t *old_name) {
@@ -530,6 +545,24 @@ void ui_undo(void) {
         } else {
             app_toast("\"%s\" was moved or changed since, so it was left as it is.", u->what);
         }
+        break;
+    }
+    case UNDO_RENAMES: {
+        /* the ones still where the rename left them, back to their old names, in an order that frees names first */
+        const wchar_t **names = calloc((size_t)u->count, sizeof *names);
+        uint32_t *errs = calloc((size_t)u->count, sizeof *errs);
+        int back = 0;
+        if (names && errs) {
+            for (int i = 0; i < u->count; i++) names[i] = ok[i] ? u->back_name[i] : NULL;
+            back = rename_apply((const wchar_t *const *)u->now, names, u->count, errs, NULL);
+        }
+        int left = u->count - back;
+        if (back && !left) app_toast("Renamed %d back", back);
+        else if (back) app_toast("Renamed %d back. %d changed since or couldn't be, so they were left as they are.", back, left);
+        else app_toast("Nothing could be renamed back. The items were changed since.");
+        free(names);
+        free(errs);
+        if (t) tab_reload(t, true);
         break;
     }
     case UNDO_COPY:

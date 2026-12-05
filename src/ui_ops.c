@@ -70,7 +70,7 @@ static int targets(Tab *t, const FsEntry **out, int cap) {
 }
 
 bool ui_ops_can_new(const Tab *t) { return t && t->kind == LOC_DIR && t->path && !busy(); }
-bool ui_ops_can_rename(const Tab *t) { return t && tab_lists(t) && t->sel.count <= 1 && (t->sel.count == 1 || t->focus) && !busy(); }
+bool ui_ops_can_rename(const Tab *t) { return t && tab_lists(t) && (t->sel.count >= 1 || t->focus) && !busy(); }
 bool ui_ops_can_delete(const Tab *t) { return t && tab_lists(t) && (t->sel.count > 0 || t->focus) && !busy(); }
 
 void ui_ops_new_folder(Tab *t) {
@@ -87,6 +87,7 @@ void ui_ops_new_folder(Tab *t) {
 
 void ui_ops_rename(Tab *t) {
     if (!ui_ops_can_rename(t)) return;
+    if (t->sel.count > 1) { close_sheet(); ui_rename_open(t); return; }   /* several: the bulk rename sheet */
     const FsEntry *e = NULL;
     if (targets(t, &e, 1) != 1) return;
     close_sheet();

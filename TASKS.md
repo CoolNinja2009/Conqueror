@@ -91,7 +91,7 @@ Rules for every agent:
 - [x] `[claude]` Transfer engine, undo and clipboard (COM/OLE), and their UI.
 - [x] `[claude]` Drag and drop: files from Explorer onto folders, the list, pinned folders and drives; dragging the
   selection inside the window and out to Explorer (`src/ui_dnd.c`).
-- [ ] `[claude]` Bulk rename with a before/after preview (core in `src/rename.c`, sheet in `src/ui_rename.c`).
+- [x] `[claude]` Bulk rename with a before/after preview (core in `src/rename.c`, sheet in `src/ui_rename.c`).
 - [ ] `[claude]` Split view: two panes, each with its own location and history; commands act on the focused pane and
   a transfer across panes shows the destination first.
 - [ ] `[claude]` Share through the Windows share sheet where it's supported.
@@ -101,7 +101,7 @@ Rules for every agent:
   (skipped, untouched); five files from three different folders moved into one folder in one job, two of them with
   a taken name and `OPS_KEEP_BOTH`; the same with `OPS_SKIP`; Cyrillic, CJK and emoji names moved and moved back.
   Fixtures only under `fixture_root`. Leave a failing case in with `// FAILS:` and the output; don't change `src/ops.c`.
-- [ ] `[freebuff]` **Bulk rename tests.** Waits for claude's `src/rename.h` (this file will say when it's in). Then
+- [ ] `[freebuff]` **Bulk rename tests.** `src/rename.h` is in (`rename_plan`, `rename_apply`). Write
   `tests/test_rename.c` only, plus its line in the test list in `CMakeLists.txt`: the cases listed at the top of
   `src/rename.h`.
 - [ ] `[chatgpt]` **Wording for drag and drop, bulk rename and split view.** Write `docs/notes/m3-wording.md`: the

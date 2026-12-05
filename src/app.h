@@ -448,6 +448,11 @@ bool ui_undo_available(void);
 void ui_undo(void);
 void ui_undo_new_folder(const wchar_t *path, const char *name);
 void ui_undo_rename(const wchar_t *now, const wchar_t *old_name);
+void ui_undo_renames(const wchar_t *const *now, const wchar_t *const *old_names, int n);   /* bulk rename */
+/* Bulk rename (ui_rename.c): the sheet with a before and after preview, for a selection of more than one. */
+void ui_rename_open(Tab *t);
+bool ui_rename_open_now(void);
+void ui_rename_sheet(void);
 void ui_run_in_cmd(void);            /* runs the typed text in a Command Prompt */
 void ui_review_run(void);            /* the review sheet's Run */
 void ui_header(void);                /* Liquid: the folder title, trail, navigation and search */

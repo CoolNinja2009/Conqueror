@@ -11,6 +11,23 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, bulk rename
+- Changed: new `src/rename.c`/`.h` in `splorer_core`: `rename_plan` (a new name with # numbers, find and replace,
+  case; refuses invalid, duplicate and taken names, where a name held by another item that's being renamed away
+  isn't taken) and `rename_apply` (straight renames first, items whose name another batch item has now through a
+  `~bsrn-<pid>-<i>.tmp` name, and back to the old name if the final step fails). New `src/ui_rename.c`: the sheet
+  with the live before/after preview; F2 with more than one selected opens it (`ui_ops.c`). `ui_transfer.c`:
+  `UNDO_RENAMES` renames a batch back through `rename_apply`. The test cases freebuff should write are listed at
+  the top of `rename.h`.
+- Checked: Release build, ctest 7/7. A scratch program (not committed) against `rename.c` passed a swap, a chain,
+  numbering, find/replace with and without match case, taken, duplicate, invalid, Title case, a case-only rename,
+  and a swap with one file locked (error 32 reported, the other rolled back, no temporary name left). In the app,
+  in `%TEMP%s-ren`: six files to "Trip ###" (one was already "Trip 002", a chain) and Undo, in Liquid; find
+  "img_" replace "Photo " with Enter, in Normal.
+- Open: plans are O(n^2) for duplicates and taken names, fine for hundreds, slow for many thousands. The rename
+  runs on the UI thread. While testing I launched the app once without `BARESPLORER_STATE_DIR` by mistake; it
+  opened on the real Downloads and I cancelled a Rename sheet before anything changed (`twitch.zip` is intact).
+
 ## 2026-12-05, claude, drag and drop, and tasks for milestones 2 to 4
 - Changed: new `src/ui_dnd.c`. It replaces SDL's drop target on the window with an OLE one that reads CF_HDROP,
   finds the folder under the pointer among zones the UI registers each frame (folder rows and tiles, the list's

@@ -55,6 +55,7 @@ add_library(splorer_core STATIC
     src/query.c
     src/addr.c
     src/ops.c
+    src/rename.c
     src/clip.c
     src/db.c
 )
@@ -80,6 +81,7 @@ add_executable(BareSplorer WIN32
     src/ui_ops.c
     src/ui_transfer.c
     src/ui_dnd.c
+    src/ui_rename.c
     src/ui_home.c
     src/ui_context.c
     src/ui_palette.c

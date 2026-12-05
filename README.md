@@ -131,7 +131,14 @@ Not yet built: the goz index (`docs/notes/goz.md` has its protocol) and a way to
   about taken names, the transfer panel and Undo as Paste. Shortcuts (Alt) aren't made.
   `BARESPLORER_DND_LOG=<file>` logs what the drag code decides.
 
-Not yet built: Share and bulk rename.
+- **Bulk rename** (F2 with more than one selected): a new name with `#` for a number ("Trip ###" makes Trip 001,
+  Trip 002...; without `#`, " (1)", " (2)" are added), find and replace (match case, and whether the extension is
+  included), and lower, UPPER or Title case. Every item shows before and after as you type, and the ones that can't
+  be renamed say why (the name is taken, two would get the same name, Windows refuses it). Names other items in the
+  batch have now work too (a chain, or a swap), through a temporary name. Nothing is ever replaced. Undo renames
+  them all back.
+
+Not yet built: Share.
 
 ## Saved state
 
