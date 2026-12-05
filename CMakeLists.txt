@@ -71,6 +71,7 @@ add_executable(BareSplorer WIN32
     src/pins.c
     src/session.c
     src/views.c
+    src/history.c
     src/tabs.c
     src/ui_chrome.c
     src/ui_side.c
@@ -81,6 +82,7 @@ add_executable(BareSplorer WIN32
     src/ui_home.c
     src/ui_context.c
     src/ui_palette.c
+    src/ui_history.c
     src/app.rc
 )
 target_compile_options(BareSplorer PRIVATE ${SPLORER_WARNINGS})

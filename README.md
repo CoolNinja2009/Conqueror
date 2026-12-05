@@ -127,7 +127,7 @@ Not yet built: Undo, Cut/Copy/Paste and drag and drop (the transfer engine), Sha
 
 ## Saved state
 
-Settings, pinned folders, tabs, folder views and, as it arrives, history are kept per Windows user in
+Settings, pinned folders, tabs, folder views and history are kept per Windows user in
 `%LOCALAPPDATA%\BareSplorer\state.db` ([SQLite](https://sqlite.org/)). `BARESPLORER_STATE_DIR=<folder>` uses another
 folder for a run, which tests and fixtures do.
 
@@ -159,6 +159,15 @@ What's saved now:
   folders. The tick and the section's heading show which one applies. *Use inherited view* drops the folder's
   own. Folders match whatever way they are opened (Home, a typed path in any case, a restored tab). With
   nothing saved, a folder keeps the tab's current view, as before. Column widths now belong to each tab.
+- **History:** the last 100 folders opened, searches run (Enter, or leaving the box with text in it) and
+  commands run from the address bar. Typing in the address bar suggests recent folders whose path contains
+  the text, marked *Recent*, and, for a command, commands run before that start with it, marked *Run
+  before*; picking one of those only fills the field. Recent searches are listed under the empty search box.
+  Windows's own Recent files on Home are not BareSplorer's and aren't touched.
+- **Clear history** (the dock's More menu, or Ctrl+K) clears recent locations, searches, closed tabs and
+  command history, each on its own, after asking. Pinned folders, saved views and open tabs stay. *Remember
+  commands I run* turns command history off without clearing it. Playback history and thumbnails join the
+  sheet when BareSplorer keeps them.
 - Tabs are written when they change, at most every 2 seconds, and on exit. A forced-look run
   (`BARESPLORER_APPEARANCE`) neither restores nor saves them.
 

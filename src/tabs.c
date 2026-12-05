@@ -384,6 +384,7 @@ static void enter(Tab *t) {
     t->scroll_y = 0;
     if (t->kind == LOC_DIR) {
         views_apply(t);             /* before listing: the saved order is the one it loads in */
+        history_add_w(HIST_LOCATION, t->path);
         t->list = open_listing(t);
         t->watch = fs_watch_start(t->path, app_wake);
     }

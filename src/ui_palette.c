@@ -30,7 +30,7 @@ enum {
     A_HIDDEN, A_DETAILS, A_TILES, A_SORT_NAME, A_SORT_DATE, A_SORT_TYPE, A_SORT_SIZE, A_LIQUID, A_NORMAL,
     A_DARK, A_LIGHT, A_FOLLOW, A_CLEAR, A_FROST, A_TERMINAL, A_COPY_PATH, A_PROPS, A_HOME, A_THISPC, A_UP,
     A_BACK, A_FORWARD, A_REFRESH, A_ADDRESS, A_FIND, A_EVERYWHERE, A_CONTENTS, A_RESTORE, A_SAVE_FOLDER,
-    A_SAVE_SUBTREE, A_SAVE_ALL, A_INHERIT
+    A_SAVE_SUBTREE, A_SAVE_ALL, A_INHERIT, A_CLEAR_HISTORY
 };
 
 static const struct { int action; uint32_t icon; const char *label; const char *keys; } commands[] = {
@@ -53,6 +53,7 @@ static const struct { int action; uint32_t icon; const char *label; const char *
     { A_SAVE_SUBTREE, IC_VIEW, "Save view for this folder and subfolders", "" },
     { A_SAVE_ALL, IC_VIEW, "Save view for all folders", "" },
     { A_INHERIT, IC_VIEW, "Use inherited view", "" },
+    { A_CLEAR_HISTORY, IC_HISTORY, "Clear history: recent locations, searches, closed tabs, commands", "" },
     { A_DETAILS, IC_LIST, "View as details", "" },
     { A_TILES, IC_TILES, "View as thumbnails", "" },
     { A_SORT_NAME, IC_SORT, "Sort by name", "" },
@@ -230,6 +231,7 @@ static void command(Tab *t, int a) {
         if (dir && views_has_own(t)) views_forget(t);
         else app_toast("This folder has no view of its own");
         break;
+    case A_CLEAR_HISTORY: ui_history_open(); break;
     case A_DETAILS: t->mode = VIEW_DETAILS; t->reveal = true; break;
 
 

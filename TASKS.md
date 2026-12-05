@@ -145,9 +145,9 @@ Order: **S1** first, then S2 to S4 in any order. The tasks for other agents can 
 - [x] `[claude]` **S4. Saved folder views.** Remember sort, columns, widths and view mode per folder, with
   "This folder", "This folder and subfolders" and "All folders", using the lookup order in `schema.md`.
   Downloads must look the same opened from Home, from a drive path and from a restored tab.
-- [ ] `[claude]` **S5. Clear history controls.** Separate Clear buttons for recent locations, searches,
+- [x] `[claude]` **S5. Clear history controls.** Separate Clear buttons for recent locations, searches,
   closed tabs and (later) playback history and thumbnails. Clearing a cache never touches pins or watch
-  history.
+  history. Done with command history too; playback history and thumbnails join when they exist.
 - [x] `[gemini]` **SQLite on Windows research note.** Write `docs/notes/sqlite.md` from sqlite.org (cite each
   page): the current stable release and how its amalgamation zip and SHA3-256 hash are published, the
   compile-time options recommended for an embedded app (`SQLITE_THREADSAFE`, `SQLITE_DQS=0`,

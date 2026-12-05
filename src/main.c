@@ -168,11 +168,14 @@ static bool alt(void) { return bare_key_down(BARE_KEY_ALT); }
 
 static void shortcuts(void) {
     Tab *t = active_tab();
-    if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open()) {
+    if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
+        !ui_history_sheet_open()) {
         ui_palette_toggle();
         return;
     }
-    if (ui_ops_sheet_open() || ui_xfer_sheet_open() || app.review_open || ui_ctx_open() || ui_palette_open()) return;   /* a sheet takes the keys: Delete typed in its field stays there */
+    if (ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_history_sheet_open() || app.review_open || ui_ctx_open() ||
+        ui_palette_open())
+        return;   /* a sheet takes the keys: Delete typed in its field stays there */
     BareId f = bare_focused();
     bool in_field = f == BARE_ID("address") || f == BARE_ID("search");
 
@@ -403,6 +406,7 @@ int main(void) {
     app.place_count = shell_places(app.places, countof(app.places));
     pins_load();
     views_load();
+    history_load();
     look_update();
     open_start();
     if (db_problem()[0]) app_toast("%s", db_problem());
@@ -427,6 +431,7 @@ int main(void) {
     settings_save();
     pins_free();
     views_free();
+    history_free();
 
     db_close();                     /* writes whatever is still queued */
     shell_quit();

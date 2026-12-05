@@ -11,6 +11,22 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, S5 clear history controls, and typed-path casing
+- Changed: new `src/history.c` (migration 5, `history`: kind, norm, value, used_at, uses; newest 100 per kind)
+  records folders entered (`enter()` in `tabs.c`), searches (Enter or leaving the box with text) and commands
+  run from the address bar (`commit` and Run in Command Prompt in `ui_chrome.c`). Recent folders and earlier
+  commands are added to the address suggestions ("Recent", "Run before"; a command only fills the field), and
+  recent searches show under the empty search box. New `src/ui_history.c`: the Clear history sheet (More menu
+  and Ctrl+K) with one Clear per list (recent locations, searches, closed tabs, commands), each confirmed with
+  ChatGPT's wording and followed by its toast, plus "Remember commands I run" (`history.commands`).
+  Separately, `path_disk_case` in `util.c`: a typed path in other capitals opens with the disk's names.
+- Checked: Debug and Release build, ctest 7/7 (test_addr has the casing cases). Scripted runs in TEMP
+  fixtures: history written and read back after a restart, the suggestions and search menu, each Clear
+  confirmed, Cancel keeps the list, Ctrl+Shift+T does nothing after clearing closed tabs, the toggle saved;
+  state.db read with sqlite3 after each. Sheet checked in Liquid and Normal.
+- Open: playback history and thumbnails aren't kept yet, so the sheet doesn't list them. history.c is in the
+  app target only, so it has no unit test; a core split would let freebuff test it.
+
 ## 2026-12-05, freebuff, Installer smoke test script
 - Changed: new `tools/test_installer.ps1` only, plus the task's checkbox. It takes the setup exe as `-Setup`,
   refuses to run while `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\BareSplorer` exists, then

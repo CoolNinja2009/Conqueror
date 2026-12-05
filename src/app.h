@@ -73,7 +73,7 @@ enum {
     IC_WARN = 0xE7BA, IC_LOCK = 0xE72E, IC_CHECK = 0xE73E, IC_MIN = 0xE921, IC_MAX = 0xE922, IC_RESTORE = 0xE923,
     IC_DESKTOP = 0xE7F4, IC_DOWNLOAD = 0xE896, IC_PICTURES = 0xE8B9, IC_MUSIC = 0xE8D6, IC_VIDEO = 0xE714,
     IC_DOCUMENTS = 0xE8A5, IC_COLOR = 0xE790, IC_EYE = 0xE7B3, IC_LINK = 0xE71B, IC_OPEN = 0xE8E5,
-    IC_SIDEBAR = 0xE700, IC_STAR = 0xE734, IC_PLAY = 0xE768, IC_COPY_PATH = 0xE8C8
+    IC_SIDEBAR = 0xE700, IC_STAR = 0xE734, IC_PLAY = 0xE768, IC_COPY_PATH = 0xE8C8, IC_HISTORY = 0xE81C
 };
 
 /* An icon glyph as a text element. */
@@ -257,6 +257,26 @@ bool views_has_own(const Tab *t);   /* a view saved at t's folder itself (this f
 void views_forget(Tab *t);          /* drops those, and t takes what it inherits */
 const char *views_source(const Tab *t, char *buf, int cap);   /* "Saved for this folder", ... ("" none) */
 
+/* What was used lately (history.c): folders opened, searches run, commands run from the address bar. Newest
+ * first, at most 100 each, kept between runs. Restoring an entry only fills a field; nothing runs. */
+typedef enum HistKind { HIST_LOCATION = 0, HIST_SEARCH, HIST_COMMAND, HIST_KINDS } HistKind;
+void history_load(void);
+void history_free(void);
+void history_add(HistKind k, const char *value);       /* UTF-8 */
+void history_add_w(HistKind k, const wchar_t *value);
+int  history_count(HistKind k);
+const char *history_at(HistKind k, int i);             /* 0 is the newest */
+int  history_match(HistKind k, const char *text, bool prefix, const char **out, int max);
+void history_clear(HistKind k);
+void history_clear_closed(void);                       /* the Ctrl+Shift+T list */
+bool history_keeps_commands(void);
+void history_keep_commands(bool on);                   /* off: new commands aren't remembered */
+
+/* The Clear history sheet (ui_history.c). */
+void ui_history_open(void);
+bool ui_history_sheet_open(void);
+void ui_history_sheet(void);
+
 typedef struct TabState {
 
     Visit *hist;                    /* heap, with heap paths */
@@ -330,6 +350,8 @@ typedef struct App {
     AddrResult cls;
     wchar_t sugg[8][ADDR_MAX];
     char sugg_u8[8][ADDR_MAX * 3];
+    bool sugg_cmd[8];               /* a command run before: picking it fills the field, it doesn't run */
+    int sugg_recent;                /* sugg[sugg_recent..] come from history */
     int sugg_count, sugg_sel;
     bool paste_review;              /* a multi-line paste: Enter asks before running */
     bool review_open;

@@ -222,6 +222,30 @@ static bool is_command(AddrKind k) {
     return k == ADDR_CMD || k == ADDR_CMD_TAIL || k == ADDR_CMD_PREFIX || k == ADDR_EXEC;
 }
 
+/* After the folders that complete the text: folders opened lately whose path contains it, or, for a command,
+ * commands run before that start with it. */
+static void add_recent(Tab *t) {
+    app.sugg_recent = app.sugg_count;
+    memset(app.sugg_cmd, 0, sizeof app.sugg_cmd);
+    if (!app.addr[0]) return;
+    bool cmd = is_command(app.cls.kind) || app.addr[0] == '>';
+    const char *m[8];
+    int n = history_match(cmd ? HIST_COMMAND : HIST_LOCATION, app.addr, cmd, m, 8);
+    static wchar_t w[ADDR_MAX];
+    for (int i = 0; i < n && app.sugg_count < 6; i++) {
+        if (cmd ? !strcmp(m[i], app.addr) : !_stricmp(m[i], app.addr)) continue;   /* what's typed already */
+        w_from_u8(w, ADDR_MAX, m[i], -1);
+        if (!cmd && t && t->kind == LOC_DIR && t->path && !_wcsicmp(w, t->path)) continue;   /* here */
+        bool dup = false;
+        for (int j = 0; j < app.sugg_count && !dup; j++) dup = !_wcsicmp(app.sugg[j], w);
+        if (dup) continue;
+        wcscpy(app.sugg[app.sugg_count], w);
+        snprintf(app.sugg_u8[app.sugg_count], sizeof app.sugg_u8[0], "%s", m[i]);
+        app.sugg_cmd[app.sugg_count] = cmd;
+        app.sugg_count++;
+    }
+}
+
 static void classify_if_changed(Tab *t) {
     if (strcmp(app.addr, app.addr_seen) == 0) return;
     strcpy(app.addr_seen, app.addr);
@@ -230,6 +254,7 @@ static void classify_if_changed(Tab *t) {
     addr_classify(w, cwd_of(t), &app.cls);
     app.sugg_count = addr_suggest(w, cwd_of(t), app.sugg, 6);
     for (int i = 0; i < app.sugg_count; i++) u8_from_w(app.sugg_u8[i], ADDR_MAX, app.sugg[i], -1);
+    add_recent(t);
     if (app.sugg_sel >= app.sugg_count) app.sugg_sel = -1;
 }
 
@@ -264,7 +289,7 @@ static void commit(Tab *t) {
             snprintf(app.review_text, sizeof app.review_text, "%s", app.addr);
             break;
         }
-        if (addr_run(&r, cwd_of(t), err, 512)) app_end_edit();
+        if (addr_run(&r, cwd_of(t), err, 512)) { history_add(HIST_COMMAND, app.addr); app_end_edit(); }
         else { u8_from_w(msg, sizeof msg, err, -1); app_toast("%s", msg); }
         break;
     }
@@ -280,7 +305,12 @@ void ui_run_in_cmd(void) {
     r.kind = ADDR_CMD_PREFIX;
     w_from_u8(r.args, ADDR_MAX, app.addr, -1);
     static wchar_t err[512];
-    if (addr_run(&r, cwd_of(t), err, 512)) app_end_edit();
+    if (addr_run(&r, cwd_of(t), err, 512)) {
+        char again[ADDR_MAX * 3 + 2];
+        snprintf(again, sizeof again, ">%s", app.addr);   /* as it would be typed to run the same way */
+        history_add(HIST_COMMAND, again);
+        app_end_edit();
+    }
     else { char msg[600]; u8_from_w(msg, sizeof msg, err, -1); app_toast("%s", msg); }
 }
 
@@ -356,6 +386,8 @@ static void search_keys(Tab *t, bool had_focus, BareState field) {
         if (t->filter[0]) { t->filter[0] = 0; bare_focus(BARE_ID("search")); }
         return;
     }
+    /* a search counts as used once it's run with Enter or left with text in it (a result opened, say) */
+    if (had_focus && t->filter[0] && (field.submitted || !field.focused)) history_add(HIST_SEARCH, t->filter);
     bool down = had_focus && bare_key_pressed(BARE_KEY_DOWN);
     if ((!field.submitted && !down) || !tab_lists(t) || !t->filter[0] || tab_count(t) == 0) return;
     int p = t->focus ? tab_find(t, t->focus) : -1;
@@ -555,10 +587,17 @@ void ui_address_popup(void) {
             break;
         }
         for (int i = 0; i < app.sugg_count; i++) {
-            if (popup_row(BARE_IDI("pop_sugg", (uint32_t)i), IC_FOLDER, app.sugg_u8[i],
-                          NULL, i == app.sugg_sel)) {
-                app_end_edit();
-                tab_go(t, LOC_DIR, app.sugg[i], NULL);
+            const char *note = i < app.sugg_recent ? NULL : app.sugg_cmd[i] ? "Run before" : "Recent";
+            if (popup_row(BARE_IDI("pop_sugg", (uint32_t)i), app.sugg_cmd[i] ? IC_CMD : IC_FOLDER, app.sugg_u8[i],
+                          note, i == app.sugg_sel)) {
+                if (app.sugg_cmd[i]) {   /* into the field, to run with Enter: history never runs by itself */
+                    snprintf(app.addr, sizeof app.addr, "%s", app.sugg_u8[i]);
+                    bare_focus(BARE_ID("address"));
+                    bare_edit(BARE_ID("address"), BARE_EDIT_TEXT_END);
+                } else {
+                    app_end_edit();
+                    tab_go(t, LOC_DIR, app.sugg[i], NULL);
+                }
                 break;
             }
         }
@@ -601,6 +640,28 @@ void ui_search_menu(void) {
                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
                 .shadow = L.float_shadow, .animate = L.ui) {
         hovered = bare_this().hovered;
+        const char *recent[4];
+        int rn = history_match(HIST_SEARCH, NULL, false, recent, 4);
+        if (rn) {
+            bare_row(.width = BARE_GROW, .pad = { 4, 10, 4, 10 }) {
+                bare_text("Recent searches", .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = L.faint,
+                          .nowrap = true);
+            }
+            for (int i = 0; i < rn; i++) {
+                bare_row(.id = BARE_IDI("search_recent", (uint32_t)i), .width = BARE_GROW, .height = 30,
+                         .pad = { 0, 10, 0, 10 }, .gap = 10, .align = BARE_CENTER, .radius = L.liquid ? 10.0f : 4.0f,
+                         .hover = { .color = L.hover }, .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.fast) {
+                    if (bare_this().clicked) {
+                        snprintf(t->filter, sizeof t->filter, "%s", recent[i]);
+                        refocus_search = true;
+                        bare_wake_in(0);
+                    }
+                    ui_icon(IC_HISTORY, 12, L.muted);
+                    bare_text(recent[i], .font = app.font, .size = 12, .color = L.text, .nowrap = true, .ellipsis = true);
+                }
+            }
+            bare_row(.width = BARE_GROW, .pad = { 4, 6, 4, 6 }) { bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline); }
+        }
         bare_row(.width = BARE_GROW, .pad = { 4, 10, 4, 10 }) {
             bare_text(content ? "Search inside files" : t->kind == LOC_HOME ? "Search folders and drives" : "Try",
                       .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = L.faint, .nowrap = true);

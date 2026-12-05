@@ -533,6 +533,7 @@ static void menu(Menu which, float width) {
             menu_label("Start-up");
             if (menu_item(BARE_ID("restore"), "Restore previous session", app.restore_session, open))
                 app.restore_session = !app.restore_session;
+            if (menu_item(BARE_ID("clear_hist"), "Clear history\xE2\x80\xA6", false, open)) ui_history_open();
             menu_sep();
 
             if (menu_item(BARE_ID("more_copy"), "Copy path", false, open && t->kind == LOC_DIR)) { copy_paths(t); app.menu = MENU_NONE; }
@@ -651,6 +652,7 @@ void ui_overlays(void) {
     review_sheet();
     ui_ops_sheet();
     ui_xfer_overlay();
+    ui_history_sheet();
     ui_ctx_overlay();
     ui_palette();
     toast();

@@ -74,6 +74,18 @@ static const Migration migrations[] = {
       "  updated_at   INTEGER NOT NULL,"
       "  UNIQUE (scope, norm_path)"
       ");" },
+    { 5, "history",
+      /* Recent locations, searches and commands, newest by used_at (Unix ms). norm is what makes two entries the
+       * same: the lower-cased path or search, the command as typed. Each kind keeps its newest 100. */
+      "CREATE TABLE history ("
+      "  kind    TEXT    NOT NULL CHECK (kind IN ('location', 'search', 'command')),"
+      "  norm    TEXT    NOT NULL,"
+      "  value   TEXT    NOT NULL,"
+      "  used_at INTEGER NOT NULL,"
+      "  uses    INTEGER NOT NULL DEFAULT 1,"
+      "  PRIMARY KEY (kind, norm)"
+      ") WITHOUT ROWID;"
+      "CREATE INDEX history_recent ON history (kind, used_at DESC);" },
 };
 
 
