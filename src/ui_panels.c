@@ -510,6 +510,11 @@ static void menu(Menu which, float width) {
                 if (menu_item(BARE_ID("gl_frost"), "Frosted", !app.clear_glass, open)) { app.clear_glass = false; look_update(); }
             }
             menu_sep();
+            menu_label("Start-up");
+            if (menu_item(BARE_ID("restore"), "Restore previous session", app.restore_session, open))
+                app.restore_session = !app.restore_session;
+            menu_sep();
+
             if (menu_item(BARE_ID("more_copy"), "Copy path", false, open && t->kind == LOC_DIR)) { copy_paths(t); app.menu = MENU_NONE; }
             if (menu_item(BARE_ID("more_cmd"), "Open Command Prompt here", false, open && t->kind == LOC_DIR)) {
                 AddrResult *r = calloc(1, sizeof *r);

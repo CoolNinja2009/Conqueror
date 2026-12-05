@@ -127,7 +127,7 @@ Not yet built: Undo, Cut/Copy/Paste and drag and drop (the transfer engine), Sha
 
 ## Saved state
 
-Settings, pinned folders and, as they arrive, tabs, folder views and history are kept per Windows user in
+Settings, pinned folders, tabs and, as they arrive, folder views and history are kept per Windows user in
 `%LOCALAPPDATA%\BareSplorer\state.db` ([SQLite](https://sqlite.org/)). `BARESPLORER_STATE_DIR=<folder>` uses another
 folder for a run, which tests and fixtures do.
 
@@ -148,6 +148,13 @@ What's saved now:
 - **Pinned folders:** right-click a folder (in the list, the sidebar or Home), or a folder's empty space, and
   choose Pin to sidebar or Unpin from sidebar. A pin's own menu in the sidebar also has Move up and Move
   down. Up to 32 pins. Until you change the list, it is the known folders (Desktop, Downloads, and so on).
+- **Tabs:** the open tabs come back at the next start, each with its Back and Forward history, the focused
+  item and the scroll position, and the same tab active. A folder given on the command line opens as one more
+  tab. Turn this off with *Restore previous session* in the dock's More menu, or from Ctrl+K. A tab whose
+  folder has gone opens on "This folder doesn't exist", and the others open as usual.
+- **Closed tabs:** Ctrl+Shift+T reopens the last 16, with their history, across restarts too.
+- Tabs are written when they change, at most every 2 seconds, and on exit. A forced-look run
+  (`BARESPLORER_APPEARANCE`) neither restores nor saves them.
 
 ## Menus and the command palette
 

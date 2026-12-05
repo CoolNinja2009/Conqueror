@@ -441,7 +441,58 @@ void tab_free(Tab *t) {
     free(t);
 }
 
+void tab_capture(Tab *t, TabState *out) {
+    memset(out, 0, sizeof *out);
+    if (!t || !t->hist_count) return;
+    save_visit(t);                  /* the scroll, focus and search as they are now */
+    out->hist = calloc((size_t)t->hist_count, sizeof *out->hist);
+    if (!out->hist) return;
+    for (int i = 0; i < t->hist_count; i++) {
+        out->hist[i] = t->hist[i];
+        out->hist[i].path = t->hist[i].path ? w_dup(t->hist[i].path) : NULL;
+    }
+    out->count = t->hist_count;
+    out->pos = t->pos;
+    out->sort = t->sort;
+    out->desc = t->desc;
+    out->mode = t->mode;
+}
+
+void tabstate_free(TabState *s) {
+    for (int i = 0; s->hist && i < s->count; i++) free(s->hist[i].path);
+    free(s->hist);
+    memset(s, 0, sizeof *s);
+}
+
+/* A tab that picks up where s left off: the same history, and the current visit's focus and scroll. A folder
+ * that has gone shows its "not found" state, like any missing folder. */
+Tab *tab_restore(const TabState *s) {
+    if (!s || !s->hist || s->count <= 0) return NULL;
+    Tab *t = calloc(1, sizeof *t);
+    if (!t) return NULL;
+    t->uid = next_uid++;
+    t->pending_scroll = -1;
+    t->view_version = (uint64_t)-1;
+    int skip = s->count > countof(t->hist) ? s->count - countof(t->hist) : 0;   /* the newest 64 */
+    for (int i = skip; i < s->count; i++) {
+        Visit v = s->hist[i];
+        if (v.kind == LOC_DIR && !v.path) continue;
+        v.path = v.kind == LOC_DIR ? w_dup(v.path) : NULL;
+        if (v.kind == LOC_DIR && !v.path) continue;
+        if (i == s->pos) t->pos = t->hist_count;
+        t->hist[t->hist_count++] = v;
+    }
+    if (!t->hist_count) { free(t); return NULL; }
+    if (t->pos >= t->hist_count) t->pos = t->hist_count - 1;
+    t->sort = s->sort;
+    t->desc = s->desc;
+    t->mode = s->mode;
+    load_visit(t);
+    return t;
+}
+
 void tab_go(Tab *t, LocKind kind, const wchar_t *path, const char *focus) {
+
     if (kind == LOC_DIR && !path) return;
     save_visit(t);
     /* drop forward history; keep at most 64 visits */
@@ -642,7 +693,9 @@ void tab_update(Tab *t) {
             t->pending_focus[0] = 0;
         }
     }
-    if (t->pending_scroll >= 0 && t->snap.status != FS_LOADING && t->snap.sorted && !waiting) {
+    /* only on screen: a background tab's list isn't laid out, so the scroll would be lost (a restored session) */
+    if (t->pending_scroll >= 0 && t->snap.status != FS_LOADING && t->snap.sorted && !waiting && t == active_tab()) {
+
         bare_scroll_to(tab_list_id(t), -1, t->pending_scroll, true);
         t->pending_scroll = -1;
     }

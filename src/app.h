@@ -123,7 +123,12 @@ bool pins_add(const wchar_t *path);
 void pins_remove(int i);
 void pins_move(int i, int delta);   /* -1 up, +1 down */
 
-/* Saved settings (main.c): read once at start, written when they change. */
+/* The session (session.c): the open and closed tabs, kept as they change and restored at start. */
+int  session_load(void);            /* restores open tabs if app.restore_session, and the closed list; returns tabs opened */
+void session_save(bool now);        /* every frame: writes when tabs changed (at most every 2 s, or now) */
+
+/* Saved settings (main.c)
+: read once at start, written when they change. */
 void settings_load(void);
 void settings_save(void);           /* every frame: writes only what changed */
 
@@ -237,6 +242,18 @@ typedef struct Tab {
     int tile_cols;
 } Tab;
 
+/* A tab as it can be kept: its history and how it was showing. Closed tabs and the saved session use it. */
+typedef struct TabState {
+    Visit *hist;                    /* heap, with heap paths */
+    int count, pos;
+    FsSort sort;
+    bool desc;
+    ViewMode mode;
+} TabState;
+void  tab_capture(Tab *t, TabState *out);       /* a copy, with the current scroll and focus */
+Tab  *tab_restore(const TabState *s);           /* NULL if s is empty */
+void  tabstate_free(TabState *s);
+
 Tab  *tab_new(LocKind kind, const wchar_t *path);
 void  tab_free(Tab *t);
 void  tab_go(Tab *t, LocKind kind, const wchar_t *path, const char *focus);   /* a new history entry */
@@ -275,7 +292,7 @@ typedef enum Menu { MENU_NONE = 0, MENU_SORT, MENU_VIEW, MENU_MORE } Menu;
 typedef struct App {
     Tab *tabs[MAX_TABS];
     int tab_count, active;
-    Visit closed[MAX_CLOSED];
+    TabState closed[MAX_CLOSED];    /* newest last: Ctrl+Shift+T */
     int closed_count;
 
     Appearance appear;
@@ -285,6 +302,7 @@ typedef struct App {
     bool show_hidden;
     bool preview;
     bool sidebar;
+    bool restore_session;           /* reopen last run's tabs at start */
     float col_w[4];                 /* details columns: name, modified, type, size */
 
     BareFont font, font_semibold, icons;

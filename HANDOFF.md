@@ -11,6 +11,50 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, S3 session restore and closed tabs
+- Changed: new `src/session.c` with migration 3 (`session_tabs`, `session_visits`). It writes the open and closed
+  tabs with their full history when they change (at most every 2 s, `bare_wake_in` so an idle window still
+  writes) and on exit, and restores them at start when `restore_session` is on (default on). A command-line
+  folder opens as one more tab. `tabs.c` gained `TabState`, `tab_capture` and `tab_restore`, and closed tabs
+  keep their whole history now (`main.c`). Saved scroll is applied only once the tab is on screen, since a
+  background tab's list isn't laid out. The preference is in the More menu ("Start-up") and Ctrl+K. A
+  forced-look run neither restores nor saves tabs.
+- Reviewed: freebuff's "More database tests" are kept unchanged.
+- Checked: Release build, ctest 7/7. In a `%TEMP%` fixture and state folder: built history in two tabs and
+  closed a third, and `session_*` held each visit with focus and scroll. A restart brought both tabs back, the
+  same one active, Deeper focused and scrolled to file 30, with Back and Ctrl+Shift+T working. With Deeper
+  renamed away, its tab opened on "This folder doesn't exist" and the other tab normally. Turning restore off
+  from Ctrl+K saved `restore_session = 0`, and the next start opened only the command-line folder.
+- Open: one window only. Window size, position and split view wait for split panes and multiple windows.
+
+## 2026-12-05, freebuff, More database tests
+- Changed: `tests/test_db.c` only, plus the task's checkbox. Added seven cases, each with its own state
+  folder (except the last, which must not be a folder):
+  - `a_thousand_posted_jobs`: 1,000 `db_post` jobs each run `CREATE TABLE IF NOT EXISTS scratch (n
+    INTEGER)` and insert one row; after `db_close`, a reopen counts 1,000 rows, all distinct, 0 to 999.
+  - `a_thousand_setting_keys`: 1,000 different keys set, then all 1,000 read back after a reopen.
+  - `a_call_sees_everything_queued_before_it`: five posted rows then `db_call` counts 5, then one more and
+    a second call counts 6.
+  - `four_threads_set_their_own_keys`: four threads each call `db_set_int` 250 times on their own key;
+    the last value is right in memory and after a reopen.
+  - `non_latin_state_folder`: a state folder named with Cyrillic, CJK and an emoji (surrogate pair) opens
+    `DB_OK`, `db_problem()` is empty, and a Cyrillic setting survives a reopen.
+  - `empty_file_opens_fresh`: a 0-byte `state.db` opens `DB_OK`, gets the current schema, and a setting
+    written to it survives a reopen.
+  - `state_folder_that_is_a_file`: `BARESPLORER_STATE_DIR` naming a plain file gives `DB_NOT_SAVED` and a
+    non-empty `db_problem()`, while the in-memory database still answers this run.
+  Fixtures stay under `%TEMP%` through `fx_begin`/`fx_dir`/`fx_file`; the real `%LOCALAPPDATA%` is never
+  used. No `// FAILS:` cases were needed and `src/db.c` was not changed.
+- Checked: `test_db.exe` builds and reports 2,098 checks, 0 failed. ctest 7/7 (addr, fs, search, roots,
+  ops, transfer, db all passed). The full `cmake --build build-msvc --config Release` does not finish: it
+  fails in `src/main.c` (lines 54, 69 and 404) on a `TabState`/`Visit` type mismatch and a missing
+  `TabState.path`. That is claude's uncommitted S3 session work (`src/session.c` is untracked and
+  `src/app.h`, `src/tabs.c`, `src/main.c`, `src/db.c` are modified), not this task's files; the `test_db`
+  target itself built cleanly and all test targets built.
+- Open: the state-folder-that-is-a-file case cannot use `use_state_dir`, because that helper creates the
+  folder first; it sets `BARESPLORER_STATE_DIR` directly to a file made with `fx_file`. claude should
+  review `src/main.c`/`src/app.h` so the app target builds again before the next full build.
+
 ## 2026-12-05, claude, Review of freebuff's name and rename tests
 - Reviewed: freebuff's `tests/test_ops.c` change is kept as it is, apart from removing the `// FAILS:` markers.
 - Fixed: `ops_check_name` now also refuses `COM¹`-`COM³` and `LPT¹`-`LPT³` (U+00B9, U+00B2, U+00B3), which

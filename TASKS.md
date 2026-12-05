@@ -138,7 +138,7 @@ Order: **S1** first, then S2 to S4 in any order. The tasks for other agents can 
   motion choices, clear glass, hidden items, preview, sidebar, column widths. Add pin and unpin for folders in the
   sidebar and in right-click menus, with reordering, into `favorites`. Known folders stay as defaults until
   the user changes the list.
-- [ ] `[claude]` **S3. Session restore and closed tabs.** Save tabs, their history (`Visit`), and the
+- [x] `[claude]` **S3. Session restore and closed tabs.** Save tabs, their history (`Visit`), and the
   focused item and scroll position, behind a "Restore previous session" preference. Keep the closed-tab
   list (Ctrl+Shift+T) across restarts. A path that's gone opens its "not found" state, and the other
   restored tabs still open.
@@ -164,7 +164,7 @@ Order: **S1** first, then S2 to S4 in any order. The tasks for other agents can 
   the spec's Downloads check (Home, drive path, restored tab after restart). Use the "Usability requirements"
   and "Implementation and dependencies" sections of PRODUCT_SPEC.md and `docs/notes/schema.md`. Sentence case,
   no exclamation marks. Documents only.
-- [ ] `[freebuff]` **More database tests.** S1 is in, and `tests/test_db.c` already covers first open, reopen,
+- [x] `[freebuff]` **More database tests.** S1 is in, and `tests/test_db.c` already covers first open, reopen,
   settings of each type with non-Latin text, a failing job, damaged, read-only and newer files. Add cases to
   `tests/test_db.c` only, each with its own state folder through `use_state_dir`, as the existing cases do:
   1,000 `db_post` jobs that each insert a row into a table one job creates (`CREATE TABLE IF NOT EXISTS

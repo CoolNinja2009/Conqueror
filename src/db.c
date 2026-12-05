@@ -30,7 +30,34 @@ static const Migration migrations[] = {
       "  created_at   INTEGER NOT NULL"
       ");"
       "CREATE INDEX idx_favorites_kind_pos ON favorites(kind, position);" },
+    { 3, "session",
+      /* the open tabs (list 'open', one 'active') and the closed ones (list 'closed', newest last), each with
+       * its history. sort, view_mode and search_sort hold FsSort and ViewMode values: keep those append-only. */
+      "CREATE TABLE session_tabs ("
+      "  id         INTEGER PRIMARY KEY,"
+      "  list       TEXT    NOT NULL CHECK (list IN ('open', 'closed')),"
+      "  position   INTEGER NOT NULL,"
+      "  active     INTEGER NOT NULL DEFAULT 0,"
+      "  hist_pos   INTEGER NOT NULL,"
+      "  sort       INTEGER NOT NULL,"
+      "  sort_desc  INTEGER NOT NULL,"
+      "  view_mode  INTEGER NOT NULL"
+      ");"
+      "CREATE TABLE session_visits ("
+      "  tab_id      INTEGER NOT NULL REFERENCES session_tabs(id) ON DELETE CASCADE,"
+      "  seq         INTEGER NOT NULL,"
+      "  kind        TEXT    NOT NULL CHECK (kind IN ('home', 'thispc', 'dir')),"
+      "  path        TEXT,"
+      "  focus       TEXT    NOT NULL DEFAULT '',"
+      "  scroll      REAL    NOT NULL DEFAULT -1,"
+      "  search      TEXT    NOT NULL DEFAULT '',"
+      "  content     INTEGER NOT NULL DEFAULT 0,"
+      "  search_sort INTEGER NOT NULL DEFAULT 0,"
+      "  search_desc INTEGER NOT NULL DEFAULT 0,"
+      "  PRIMARY KEY (tab_id, seq)"
+      ") WITHOUT ROWID;" },
 };
+
 #define LATEST (migrations[countof(migrations) - 1].version)
 
 typedef struct Job {

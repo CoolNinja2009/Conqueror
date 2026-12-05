@@ -29,12 +29,8 @@ void app_toast(const char *fmt, ...) {
     bare_wake_in(2.6f);
 }
 
-void app_new_tab(LocKind kind, const wchar_t *path, bool activate) {
-    if (app.tab_count >= MAX_TABS) { app_toast("You have %d tabs open: close one first", MAX_TABS); return; }
-    Tab *t = tab_new(kind, path);
-    if (!t) return;
-    Tab *cur = active_tab();
-    if (cur) { t->mode = cur->mode; t->sort = cur->sort; t->desc = cur->desc; }
+/* Puts t after the active tab. */
+static void insert_tab(Tab *t, bool activate) {
     int at = app.tab_count ? app.active + 1 : 0;
     memmove(app.tabs + at + 1, app.tabs + at, sizeof(Tab *) * (size_t)(app.tab_count - at));
     app.tabs[at] = t;
@@ -43,18 +39,25 @@ void app_new_tab(LocKind kind, const wchar_t *path, bool activate) {
     app_end_edit();
 }
 
+void app_new_tab(LocKind kind, const wchar_t *path, bool activate) {
+    if (app.tab_count >= MAX_TABS) { app_toast("You have %d tabs open: close one first", MAX_TABS); return; }
+    Tab *t = tab_new(kind, path);
+    if (!t) return;
+    Tab *cur = active_tab();
+    if (cur) { t->mode = cur->mode; t->sort = cur->sort; t->desc = cur->desc; }
+    insert_tab(t, activate);
+}
+
 void app_close_tab(int i) {
     if (i < 0 || i >= app.tab_count) return;
     Tab *t = app.tabs[i];
     if (app.closed_count == MAX_CLOSED) {
-        free(app.closed[0].path);
-        memmove(app.closed, app.closed + 1, sizeof(Visit) * (MAX_CLOSED - 1));
+        tabstate_free(&app.closed[0]);
+        memmove(app.closed, app.closed + 1, sizeof(TabState) * (MAX_CLOSED - 1));
         app.closed_count--;
     }
-    Visit *v = &app.closed[app.closed_count++];
-    memset(v, 0, sizeof *v);
-    v->kind = t->kind;
-    v->path = t->path ? w_dup(t->path) : NULL;
+    tab_capture(t, &app.closed[app.closed_count]);   /* its history too, so Back works after reopening */
+    if (app.closed[app.closed_count].count) app.closed_count++;
     tab_free(t);
     memmove(app.tabs + i, app.tabs + i + 1, sizeof(Tab *) * (size_t)(app.tab_count - i - 1));
     app.tab_count--;
@@ -66,9 +69,11 @@ void app_close_tab(int i) {
 
 void app_reopen_tab(void) {
     if (!app.closed_count) return;
-    Visit v = app.closed[--app.closed_count];
-    app_new_tab(v.kind, v.path, true);
-    free(v.path);
+    if (app.tab_count >= MAX_TABS) { app_toast("You have %d tabs open: close one first", MAX_TABS); return; }
+    TabState s = app.closed[--app.closed_count];
+    Tab *t = tab_restore(&s);
+    tabstate_free(&s);
+    if (t) insert_tab(t, true);
 }
 
 void app_begin_edit(void) {
@@ -119,8 +124,13 @@ static void load_fonts(void) {
     if (!app.display) app.display = app.font;
 }
 
-/* The start location from the command line: a folder, or a file's folder with the file selected. */
+static bool saving;                 /* settings_load: off for a run whose look was forced (see below) */
+
+/* The last session's tabs (when that's on), then the start location from the command line as the active tab: a
+ * folder, or a file's folder with the file selected. Home when there's neither. */
 static void open_start(void) {
+    int restored = saving ? session_load() : 0;   /* a forced-look capture run neither restores nor saves tabs */
+
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool opened = false;
@@ -141,7 +151,7 @@ static void open_start(void) {
     char missing[ADDR_MAX * 3] = "";
     if (argv && argc > 1 && !opened) u8_from_w(missing, sizeof missing, path_leaf(argv[1]), -1);
     if (argv) LocalFree(argv);
-    if (!opened) app_new_tab(LOC_HOME, NULL, true);
+    if (!opened && !restored) app_new_tab(LOC_HOME, NULL, true);
     if (missing[0]) app_toast("Couldn't find \"%s\". Opened Home instead.", missing);
 }
 
@@ -215,16 +225,16 @@ static void shortcuts(void) {
 /* What the user chose, as last written. Reduced motion and high contrast aren't here: they follow Windows. */
 typedef struct Saved {
     Appearance appear;
-    bool follow, dark, clear_glass, show_hidden, preview, sidebar;
+    bool follow, dark, clear_glass, show_hidden, preview, sidebar, restore;
     float col_w[4];
 } Saved;
 static Saved saved;
-static bool saving;                 /* off for a run whose look was forced by BARESPLORER_APPEARANCE */
+
 static const char *col_keys[4] = { "columns.name", "columns.modified", "columns.type", "columns.size" };
 
 static Saved now_chosen(void) {
     Saved s = { app.appear, app.follow_system_theme, app.dark, app.clear_glass, app.show_hidden, app.preview,
-                app.sidebar, { 0 } };
+                app.sidebar, app.restore_session, { 0 } };
     memcpy(s.col_w, app.col_w, sizeof s.col_w);
     return s;
 }
@@ -240,6 +250,7 @@ void settings_load(void) {
     app.show_hidden = db_get_bool("hidden_items", app.show_hidden);
     app.preview = db_get_bool("preview_pane", app.preview);
     app.sidebar = db_get_bool("navigation_pane", app.sidebar);
+    app.restore_session = db_get_bool("restore_session", app.restore_session);
     for (int i = 0; i < 4; i++) {
         double w = db_get_float(col_keys[i], app.col_w[i]);
         if (w >= 60 && w <= 1200) app.col_w[i] = (float)w;    /* the same bounds as dragging a column */
@@ -253,7 +264,7 @@ void settings_save(void) {
     Saved s = now_chosen();
     bool same = s.appear == saved.appear && s.follow == saved.follow && s.dark == saved.dark &&
                 s.clear_glass == saved.clear_glass && s.show_hidden == saved.show_hidden &&
-                s.preview == saved.preview && s.sidebar == saved.sidebar;
+                s.preview == saved.preview && s.sidebar == saved.sidebar && s.restore == saved.restore;
     for (int i = 0; i < 4 && same; i++) same = s.col_w[i] == saved.col_w[i];
     if (same) return;
     if (s.appear != saved.appear) db_set_text("appearance", s.appear == APPEAR_NORMAL ? "normal" : "liquid");
@@ -263,6 +274,7 @@ void settings_save(void) {
     if (s.show_hidden != saved.show_hidden) db_set_bool("hidden_items", s.show_hidden);
     if (s.preview != saved.preview) db_set_bool("preview_pane", s.preview);
     if (s.sidebar != saved.sidebar) db_set_bool("navigation_pane", s.sidebar);
+    if (s.restore != saved.restore) db_set_bool("restore_session", s.restore);
     for (int i = 0; i < 4; i++)
         if (s.col_w[i] != saved.col_w[i]) db_set_float(col_keys[i], s.col_w[i]);   /* a drag: batched by db.c */
     saved = s;
@@ -308,6 +320,7 @@ static void frame(void) {
     shortcuts();
     update_title();
     settings_save();
+    session_save(false);
     app.backdrop = L.liquid ? bare_window_backdrop() : 0;
 
     bare_stack(.id = BARE_ID("root"), .width = app.win.x, .height = app.win.y,
@@ -364,6 +377,7 @@ int main(void) {
     app.reduced_motion = shell_reduced_motion();
     app.high_contrast = shell_high_contrast();
     app.sidebar = true;
+    app.restore_session = true;
     app.col_w[0] = 320; app.col_w[1] = 170; app.col_w[2] = 150; app.col_w[3] = 100;
     settings_load();
     const char *appear = getenv("BARESPLORER_APPEARANCE");   /* for captures: liquid | normal | normal-light ... */
@@ -400,8 +414,10 @@ int main(void) {
     }
     if (ft) fclose(ft);
 
+    session_save(true);             /* with the latest scroll and focus */
     for (int i = 0; i < app.tab_count; i++) tab_free(app.tabs[i]);
-    for (int i = 0; i < app.closed_count; i++) free(app.closed[i].path);
+    for (int i = 0; i < app.closed_count; i++) tabstate_free(&app.closed[i]);
+
     settings_save();
     pins_free();
     db_close();                     /* writes whatever is still queued */

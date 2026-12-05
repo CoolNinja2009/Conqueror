@@ -29,7 +29,7 @@ enum {
     A_NEW_TAB = 1, A_CLOSE_TAB, A_REOPEN, A_NEW_FOLDER, A_PASTE, A_UNDO, A_SELECT_ALL, A_PREVIEW, A_SIDEBAR,
     A_HIDDEN, A_DETAILS, A_TILES, A_SORT_NAME, A_SORT_DATE, A_SORT_TYPE, A_SORT_SIZE, A_LIQUID, A_NORMAL,
     A_DARK, A_LIGHT, A_FOLLOW, A_CLEAR, A_FROST, A_TERMINAL, A_COPY_PATH, A_PROPS, A_HOME, A_THISPC, A_UP,
-    A_BACK, A_FORWARD, A_REFRESH, A_ADDRESS, A_FIND, A_EVERYWHERE, A_CONTENTS
+    A_BACK, A_FORWARD, A_REFRESH, A_ADDRESS, A_FIND, A_EVERYWHERE, A_CONTENTS, A_RESTORE
 };
 
 static const struct { int action; uint32_t icon; const char *label; const char *keys; } commands[] = {
@@ -47,6 +47,7 @@ static const struct { int action; uint32_t icon; const char *label; const char *
     { A_PREVIEW, IC_PREVIEW, "Show or hide the preview pane", "Alt+P" },
     { A_SIDEBAR, IC_SIDEBAR, "Show or hide the navigation pane", "" },
     { A_HIDDEN, IC_EYE, "Show or hide hidden items", "" },
+    { A_RESTORE, IC_REFRESH, "Restore previous session at start: on or off", "" },
     { A_DETAILS, IC_LIST, "View as details", "" },
     { A_TILES, IC_TILES, "View as thumbnails", "" },
     { A_SORT_NAME, IC_SORT, "Sort by name", "" },
@@ -212,7 +213,13 @@ static void command(Tab *t, int a) {
         for (int i = 0; i < app.tab_count; i++) tab_reload(app.tabs[i], true);
         app_toast(app.show_hidden ? "Showing hidden items" : "Hiding hidden items");
         break;
+    case A_RESTORE:
+        app.restore_session = !app.restore_session;
+        app_toast(app.restore_session ? "Your tabs will reopen when BareSplorer starts."
+                                      : "BareSplorer will start with a new tab.");
+        break;
     case A_DETAILS: t->mode = VIEW_DETAILS; t->reveal = true; break;
+
     case A_TILES: t->mode = VIEW_TILES; t->reveal = true; break;
     case A_SORT_NAME: tab_set_sort(t, FS_SORT_NAME, false); break;
     case A_SORT_DATE: tab_set_sort(t, FS_SORT_DATE, true); break;
