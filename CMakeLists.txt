@@ -24,6 +24,29 @@ else()
 endif()
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 
+# SQLite for saved state (settings, pins, tabs, views, history), fetched at configure time and checked
+# against the SHA3-256 that sqlite.org publishes. To update: take the new zip's path and hash from the
+# CSV at the bottom of https://sqlite.org/download.html, and keep the version in THIRD_PARTIES.md in step.
+include(FetchContent)
+FetchContent_Declare(sqlite
+    URL https://sqlite.org/2026/sqlite-amalgamation-3540100.zip
+    URL_HASH SHA3_256=92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+FetchContent_MakeAvailable(sqlite)
+add_library(sqlite3 STATIC ${sqlite_SOURCE_DIR}/sqlite3.c)
+target_include_directories(sqlite3 SYSTEM PUBLIC ${sqlite_SOURCE_DIR})
+# One connection, used only by db.c's writer thread. The rest follows sqlite.org's recommended options.
+target_compile_definitions(sqlite3 PRIVATE
+    SQLITE_THREADSAFE=2 SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0 SQLITE_DEFAULT_WAL_SYNCHRONOUS=1
+    SQLITE_DEFAULT_FOREIGN_KEYS=1 SQLITE_LIKE_DOESNT_MATCH_BLOBS SQLITE_MAX_EXPR_DEPTH=0
+    SQLITE_OMIT_DEPRECATED SQLITE_OMIT_SHARED_CACHE SQLITE_OMIT_LOAD_EXTENSION
+    SQLITE_USE_ALLOCA SQLITE_WIN32_MALLOC)
+if(MSVC)
+    target_compile_options(sqlite3 PRIVATE /W0 /utf-8)
+else()
+    target_compile_options(sqlite3 PRIVATE -w)
+endif()
+
 # Everything below the UI: filesystem, shell, address bar. No Bare, so the
 # headless tests link it without a window.
 add_library(splorer_core STATIC
@@ -33,10 +56,11 @@ add_library(splorer_core STATIC
     src/addr.c
     src/ops.c
     src/clip.c
+    src/db.c
 )
 target_include_directories(splorer_core PUBLIC src)
 target_compile_options(splorer_core PRIVATE ${SPLORER_WARNINGS})
-target_link_libraries(splorer_core PUBLIC shlwapi shell32 ole32)
+target_link_libraries(splorer_core PUBLIC shlwapi shell32 ole32 sqlite3)
 
 add_executable(BareSplorer WIN32
     src/main.c
@@ -73,7 +97,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr fs search roots ops transfer)
+foreach(name addr fs search roots ops transfer db)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
@@ -86,5 +110,4 @@ target_compile_options(bench_fs PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(bench_fs PRIVATE splorer_core)
 
 # The setup wizard (cpack -C Release, or tools/make_installer.ps1).
-include(FetchContent)
 include(cmake/packaging.cmake)

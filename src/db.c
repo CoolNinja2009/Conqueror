@@ -1,0 +1,561 @@
+/* db.c: saved state in SQLite. See db.h for the rules callers rely on. */
+#include <windows.h>
+#include <shlobj.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "db.h"
+#include "util.h"
+
+/* Forward-only. Append; never edit a migration that has shipped. */
+typedef struct Migration { int version; const char *name; const char *sql; } Migration;
+static const Migration migrations[] = {
+    { 1, "settings",
+      "CREATE TABLE settings ("
+      "  key        TEXT    PRIMARY KEY,"
+      "  value      TEXT    NOT NULL,"
+      "  updated_at INTEGER NOT NULL"
+      ") WITHOUT ROWID;" },
+};
+#define LATEST (migrations[countof(migrations) - 1].version)
+
+typedef struct Job {
+    struct Job *next;
+    DbJob fn;
+    void *ctx;
+    void (*done)(void *ctx);
+    bool ok;
+    bool *result, *finished;        /* db_call's, NULL for db_post */
+} Job;
+
+typedef struct Setting { char *key, *val; bool dirty; } Setting;   /* val NULL: unset, to be deleted */
+
+static struct {
+    DbStatus status;
+    sqlite3 *db;
+    wchar_t file[1024];
+    char problem[512];
+    int version;
+
+    HANDLE thread;
+    SRWLOCK lock;                   /* the queue, quit and finished flags */
+    CONDITION_VARIABLE wake;        /* work queued, or quit */
+    CONDITION_VARIABLE idle;        /* a batch finished */
+    Job *head, *tail;
+    bool quit;
+
+    SRWLOCK slock;                  /* the settings cache */
+    Setting *set;
+    int set_count, set_cap;
+    bool settings_queued;           /* a settings job is waiting to run */
+} D = { .lock = SRWLOCK_INIT, .slock = SRWLOCK_INIT, .wake = CONDITION_VARIABLE_INIT,
+        .idle = CONDITION_VARIABLE_INIT };
+
+int64_t db_now(void) {
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    uint64_t t = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+    return (int64_t)((t - 116444736000000000ull) / 10000);
+}
+
+DbStatus       db_status(void) { return D.status; }
+const char    *db_problem(void) { return D.problem; }
+const wchar_t *db_file(void) { return D.file; }
+int            db_schema_version(void) { return D.version; }
+int            db_schema_latest(void) { return LATEST; }
+
+/* ---- opening ---- */
+
+static bool is_damage(int rc) { rc &= 0xff; return rc == SQLITE_CORRUPT || rc == SQLITE_NOTADB; }
+
+/* The first column of the first row, as text. */
+static int query_text(sqlite3 *db, const char *sql, char *out, size_t cap) {
+    sqlite3_stmt *st;
+    out[0] = 0;
+    int rc = sqlite3_prepare_v2(db, sql, -1, &st, NULL);
+    if (rc != SQLITE_OK) return rc;
+    rc = sqlite3_step(st);
+    if (rc == SQLITE_ROW) {
+        const unsigned char *t = sqlite3_column_text(st, 0);
+        if (t) snprintf(out, cap, "%s", (const char *)t);
+        rc = SQLITE_OK;
+    } else if (rc == SQLITE_DONE) {
+        rc = SQLITE_OK;
+    }
+    sqlite3_finalize(st);
+    return rc;
+}
+
+static int read_version(sqlite3 *db, int *version) {
+    *version = 0;
+    int rc = sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS schema_migrations ("
+                              "  version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)",
+                          NULL, NULL, NULL);
+    if (rc != SQLITE_OK && sqlite3_db_readonly(db, "main") != 1) return rc;
+    char v[32];
+    rc = query_text(db, "SELECT max(version) FROM schema_migrations", v, sizeof v);
+    if (rc != SQLITE_OK) return sqlite3_db_readonly(db, "main") == 1 ? SQLITE_OK : rc;   /* read-only, no table yet */
+    *version = atoi(v);
+    return SQLITE_OK;
+}
+
+/* Applies what's missing, all or nothing. A newer file than this build knows is left as it is. */
+static int migrate(sqlite3 *db, int *version) {
+    if (*version >= LATEST) return SQLITE_OK;
+    int rc = sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL);
+    if (rc != SQLITE_OK) return rc;
+    for (int i = 0; i < countof(migrations) && rc == SQLITE_OK; i++) {
+        const Migration *m = &migrations[i];
+        if (m->version <= *version) continue;
+        rc = sqlite3_exec(db, m->sql, NULL, NULL, NULL);
+        if (rc != SQLITE_OK) break;
+        sqlite3_stmt *st;
+        rc = sqlite3_prepare_v2(db, "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+                                -1, &st, NULL);
+        if (rc != SQLITE_OK) break;
+        sqlite3_bind_int(st, 1, m->version);
+        sqlite3_bind_text(st, 2, m->name, -1, SQLITE_STATIC);
+        sqlite3_bind_int64(st, 3, db_now());
+        rc = sqlite3_step(st) == SQLITE_DONE ? SQLITE_OK : sqlite3_errcode(db);
+        sqlite3_finalize(st);
+    }
+    if (rc == SQLITE_OK) rc = sqlite3_exec(db, "COMMIT", NULL, NULL, NULL);
+    if (rc != SQLITE_OK) { sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL); return rc; }
+    *version = LATEST;
+    return SQLITE_OK;
+}
+
+static bool on_network(const wchar_t *file) {
+    if (path_is_unc(file)) return true;
+    wchar_t root[4] = { file[0], L':', L'\\', 0 };
+    return file[0] && file[1] == L':' && GetDriveTypeW(root) == DRIVE_REMOTE;
+}
+
+typedef enum Opened { OPENED, DAMAGED, READ_ONLY, NEWER, FAILED } Opened;
+
+/* Opens and checks the file. *db is set whenever there is a connection, so READ_ONLY and NEWER can still
+ * be copied from, and every outcome but OPENED leaves the caller to close it. */
+static Opened open_file(const wchar_t *file, sqlite3 **db, int *rc_out) {
+    char u8[sizeof D.file * 3 / sizeof(wchar_t)];
+    u8_from_w(u8, sizeof u8, file, -1);
+    *db = NULL;
+    int rc = sqlite3_open_v2(u8, db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_EXRESCODE, NULL);
+    *rc_out = rc;
+    if (rc != SQLITE_OK) return is_damage(rc) ? DAMAGED : FAILED;
+    sqlite3_busy_timeout(*db, 5000);      /* a second BareSplorer window writing at the same moment */
+    bool ro = sqlite3_db_readonly(*db, "main") == 1;
+
+    char out[64];
+    if (!ro) {
+        /* WAL shares memory through a -shm file, which a network folder can't do safely (sqlite.org/wal.html):
+         * a redirected %LOCALAPPDATA% or a state folder on a share gets an ordinary rollback journal. */
+        const char *mode = on_network(file) ? "PRAGMA journal_mode=DELETE" : "PRAGMA journal_mode=WAL";
+        rc = query_text(*db, mode, out, sizeof out);   /* also the first read of the file */
+        if (rc != SQLITE_OK) { *rc_out = rc; return is_damage(rc) ? DAMAGED : FAILED; }
+    }
+    rc = query_text(*db, "PRAGMA quick_check", out, sizeof out);
+    if (rc != SQLITE_OK) { *rc_out = rc; return is_damage(rc) ? DAMAGED : FAILED; }
+    if (strcmp(out, "ok") != 0) { *rc_out = SQLITE_CORRUPT; return DAMAGED; }
+    sqlite3_exec(*db, "PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON", NULL, NULL, NULL);
+
+    int version;
+    rc = read_version(*db, &version);
+    if (rc != SQLITE_OK) { *rc_out = rc; return is_damage(rc) ? DAMAGED : FAILED; }
+    D.version = version;
+    if (version > LATEST) return NEWER;
+    if (ro) return READ_ONLY;
+    rc = migrate(*db, &version);
+    D.version = version;
+    *rc_out = rc;
+    if (rc != SQLITE_OK) return is_damage(rc) ? DAMAGED : (sqlite3_db_readonly(*db, "main") == 1 ? READ_ONLY : FAILED);
+    return OPENED;
+}
+
+/* state.db -> state.db.damaged-20261205-142233, with its WAL; the shared-memory index is only a cache. */
+static bool set_aside(const wchar_t *file, wchar_t *moved, int cap) {
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    _snwprintf(moved, cap, L"%ls.damaged-%04u%02u%02u-%02u%02u%02u", file, st.wYear, st.wMonth, st.wDay, st.wHour,
+               st.wMinute, st.wSecond);
+    moved[cap - 1] = 0;
+    if (!MoveFileExW(file, moved, 0)) return false;
+    wchar_t a[1100], b[1100];
+    _snwprintf(a, countof(a), L"%ls-wal", file);
+    _snwprintf(b, countof(b), L"%ls-wal", moved);
+    MoveFileExW(a, b, 0);
+    _snwprintf(a, countof(a), L"%ls-shm", file);
+    DeleteFileW(a);
+    return true;
+}
+
+/* A database in memory, with a copy of src's contents when there is one. */
+static sqlite3 *open_memory(sqlite3 *src) {
+    sqlite3 *mem = NULL;
+    if (sqlite3_open_v2(":memory:", &mem, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) != SQLITE_OK) {
+        sqlite3_close(mem);
+        return NULL;
+    }
+    if (src) {
+        sqlite3_backup *b = sqlite3_backup_init(mem, "main", src, "main");
+        if (b) { sqlite3_backup_step(b, -1); sqlite3_backup_finish(b); }
+    }
+    sqlite3_exec(mem, "PRAGMA foreign_keys=ON", NULL, NULL, NULL);
+    int version;
+    if (read_version(mem, &version) == SQLITE_OK) {
+        migrate(mem, &version);
+        D.version = version;
+    }
+    return mem;
+}
+
+static void state_dir(wchar_t *out, int cap) {
+    out[0] = 0;
+    DWORD n = GetEnvironmentVariableW(L"BARESPLORER_STATE_DIR", out, (DWORD)cap);
+    if (n && n < (DWORD)cap) return;
+    out[0] = 0;
+    PWSTR local = NULL;
+    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, NULL, &local)))
+        _snwprintf(out, cap, L"%ls\\BareSplorer", local);
+    out[cap - 1] = 0;
+    CoTaskMemFree(local);
+}
+
+/* ---- settings cache ---- */
+
+static Setting *find(const char *key) {
+    for (int i = 0; i < D.set_count; i++)
+        if (!strcmp(D.set[i].key, key)) return &D.set[i];
+    return NULL;
+}
+
+static Setting *add(const char *key) {
+    if (D.set_count == D.set_cap) {
+        int cap = D.set_cap ? D.set_cap * 2 : 32;
+        Setting *s = realloc(D.set, sizeof *s * (size_t)cap);
+        if (!s) return NULL;
+        D.set = s;
+        D.set_cap = cap;
+    }
+    Setting *s = &D.set[D.set_count];
+    s->key = _strdup(key);
+    if (!s->key) return NULL;
+    s->val = NULL;
+    s->dirty = false;
+    D.set_count++;
+    return s;
+}
+
+static void load_settings(sqlite3 *db) {
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(db, "SELECT key, value FROM settings", -1, &st, NULL) != SQLITE_OK) return;
+    AcquireSRWLockExclusive(&D.slock);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        const char *k = (const char *)sqlite3_column_text(st, 0), *v = (const char *)sqlite3_column_text(st, 1);
+        if (!k || !v) continue;
+        Setting *s = find(k);
+        if (!s) s = add(k);
+        if (s) { free(s->val); s->val = _strdup(v); }
+    }
+    ReleaseSRWLockExclusive(&D.slock);
+    sqlite3_finalize(st);
+}
+
+/* On the writer thread: everything set since the last run of this job. */
+static bool settings_job(sqlite3 *db, void *ctx) {
+    (void)ctx;
+    typedef struct { char *key, *val; } Pending;
+    Pending *p = NULL;
+    int n = 0;
+    AcquireSRWLockExclusive(&D.slock);
+    D.settings_queued = false;
+    for (int i = 0; i < D.set_count; i++) if (D.set[i].dirty) n++;
+    if (n) p = calloc((size_t)n, sizeof *p);
+    n = 0;
+    for (int i = 0; p && i < D.set_count; i++) {
+        Setting *s = &D.set[i];
+        if (!s->dirty) continue;
+        p[n].key = _strdup(s->key);
+        p[n].val = s->val ? _strdup(s->val) : NULL;
+        s->dirty = false;
+        n++;
+    }
+    ReleaseSRWLockExclusive(&D.slock);
+
+    bool ok = true;
+    sqlite3_stmt *up = NULL, *del = NULL;
+    sqlite3_prepare_v2(db, "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
+                           "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                       -1, &up, NULL);
+    sqlite3_prepare_v2(db, "DELETE FROM settings WHERE key = ?", -1, &del, NULL);
+    for (int i = 0; i < n; i++) {
+        sqlite3_stmt *st = p[i].val ? up : del;
+        if (!st || !p[i].key) { ok = false; continue; }
+        sqlite3_reset(st);
+        sqlite3_bind_text(st, 1, p[i].key, -1, SQLITE_TRANSIENT);
+        if (p[i].val) {
+            sqlite3_bind_text(st, 2, p[i].val, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int64(st, 3, db_now());
+        }
+        if (sqlite3_step(st) != SQLITE_DONE) ok = false;
+    }
+    sqlite3_finalize(up);
+    sqlite3_finalize(del);
+    for (int i = 0; i < n; i++) { free(p[i].key); free(p[i].val); }
+    free(p);
+    return ok;
+}
+
+static void put(const char *key, const char *val) {
+    if (!key || !key[0]) return;
+    bool post = false;
+    AcquireSRWLockExclusive(&D.slock);
+    Setting *s = find(key);
+    if (!s && val) s = add(key);
+    if (s && !((s->val == NULL && val == NULL) || (s->val && val && !strcmp(s->val, val)))) {
+        free(s->val);
+        s->val = val ? _strdup(val) : NULL;
+        s->dirty = true;
+        if (!D.settings_queued) { D.settings_queued = post = true; }
+    }
+    ReleaseSRWLockExclusive(&D.slock);
+    if (post && !db_post(settings_job, NULL, NULL)) {
+        AcquireSRWLockExclusive(&D.slock);
+        D.settings_queued = false;        /* closed: the cache still answers for this run */
+        ReleaseSRWLockExclusive(&D.slock);
+    }
+}
+
+/* The stored text for key into out; false when unset. */
+static bool get(const char *key, char *out, size_t cap) {
+    bool found = false;
+    AcquireSRWLockShared(&D.slock);
+    Setting *s = key ? find(key) : NULL;
+    if (s && s->val) { snprintf(out, cap, "%s", s->val); found = true; }
+    ReleaseSRWLockShared(&D.slock);
+    return found;
+}
+
+bool db_has(const char *key) { char v[2]; return get(key, v, sizeof v); }
+
+bool db_get_text(const char *key, char *out, size_t cap) {
+    if (!out || !cap) return false;
+    AcquireSRWLockShared(&D.slock);
+    Setting *s = key ? find(key) : NULL;
+    bool found = s && s->val;
+    if (found) snprintf(out, cap, "%s", s->val);
+    ReleaseSRWLockShared(&D.slock);
+    return found;
+}
+
+bool db_get_bool(const char *key, bool def) {
+    char v[16];
+    if (!get(key, v, sizeof v)) return def;
+    if (!strcmp(v, "1") || !_stricmp(v, "true")) return true;
+    if (!strcmp(v, "0") || !_stricmp(v, "false")) return false;
+    return def;
+}
+
+int64_t db_get_int(const char *key, int64_t def) {
+    char v[32], *end;
+    if (!get(key, v, sizeof v)) return def;
+    long long n = strtoll(v, &end, 10);
+    return end != v && !*end ? (int64_t)n : def;
+}
+
+double db_get_float(const char *key, double def) {
+    char v[64], *end;
+    if (!get(key, v, sizeof v)) return def;
+    double d = strtod(v, &end);
+    return end != v && !*end ? d : def;
+}
+
+void db_set_text(const char *key, const char *v) { put(key, v ? v : ""); }
+void db_set_bool(const char *key, bool v) { put(key, v ? "1" : "0"); }
+void db_set_int(const char *key, int64_t v) { char b[32]; snprintf(b, sizeof b, "%lld", (long long)v); put(key, b); }
+void db_set_float(const char *key, double v) { char b[64]; snprintf(b, sizeof b, "%.17g", v); put(key, b); }
+void db_unset(const char *key) { put(key, NULL); }
+
+/* ---- the writer ---- */
+
+static void run_batch(Job *list) {
+    bool tx = sqlite3_exec(D.db, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK;
+    for (Job *j = list; j; j = j->next) {
+        if (tx) sqlite3_exec(D.db, "SAVEPOINT job", NULL, NULL, NULL);
+        j->ok = j->fn ? j->fn(D.db, j->ctx) : true;
+        if (tx) {
+            if (!j->ok) sqlite3_exec(D.db, "ROLLBACK TO job", NULL, NULL, NULL);
+            sqlite3_exec(D.db, "RELEASE job", NULL, NULL, NULL);
+        }
+    }
+    if (tx && sqlite3_exec(D.db, "COMMIT", NULL, NULL, NULL) != SQLITE_OK) {
+        sqlite3_exec(D.db, "ROLLBACK", NULL, NULL, NULL);
+        for (Job *j = list; j; j = j->next) j->ok = false;
+    }
+    if (!tx) for (Job *j = list; j; j = j->next) j->ok = false;   /* ran outside a transaction: not trusted */
+}
+
+static DWORD WINAPI writer(void *arg) {
+    (void)arg;
+    for (;;) {
+        AcquireSRWLockExclusive(&D.lock);
+        while (!D.head && !D.quit) SleepConditionVariableSRW(&D.wake, &D.lock, INFINITE, 0);
+        Job *list = D.head;
+        D.head = D.tail = NULL;
+        bool quit = D.quit;
+        ReleaseSRWLockExclusive(&D.lock);
+        if (!list) { if (quit) break; continue; }
+
+        run_batch(list);
+
+        AcquireSRWLockExclusive(&D.lock);
+        for (Job *j = list; j; j = j->next) {
+            if (j->result) *j->result = j->ok;
+            if (j->finished) *j->finished = true;
+        }
+        ReleaseSRWLockExclusive(&D.lock);
+        WakeAllConditionVariable(&D.idle);
+        for (Job *j = list, *next; j; j = next) {
+            next = j->next;
+            if (j->done) j->done(j->ctx);
+            free(j);
+        }
+    }
+    return 0;
+}
+
+static bool enqueue(DbJob fn, void *ctx, void (*done)(void *), bool *result, bool *finished) {
+    Job *j = calloc(1, sizeof *j);
+    if (!j) return false;
+    j->fn = fn; j->ctx = ctx; j->done = done; j->result = result; j->finished = finished;
+    AcquireSRWLockExclusive(&D.lock);
+    bool open = D.thread && !D.quit;
+    if (open) {
+        if (D.tail) D.tail->next = j; else D.head = j;
+        D.tail = j;
+    }
+    ReleaseSRWLockExclusive(&D.lock);
+    if (!open) { free(j); return false; }
+    WakeConditionVariable(&D.wake);
+    return true;
+}
+
+bool db_post(DbJob job, void *ctx, void (*done)(void *ctx)) {
+    if (enqueue(job, ctx, done, NULL, NULL)) return true;
+    if (done) done(ctx);
+    return false;
+}
+
+bool db_call(DbJob job, void *ctx) {
+    bool result = false, finished = false;
+    if (!enqueue(job, ctx, NULL, &result, &finished)) return false;
+    AcquireSRWLockExclusive(&D.lock);
+    while (!finished) SleepConditionVariableSRW(&D.idle, &D.lock, INFINITE, 0);
+    ReleaseSRWLockExclusive(&D.lock);
+    return result;
+}
+
+void db_flush(void) { db_call(NULL, NULL); }
+
+/* ---- open and close ---- */
+
+DbStatus db_open(void) {
+    if (D.status != DB_CLOSED) return D.status;
+    D.problem[0] = 0;
+    D.version = 0;
+    wchar_t dir[900];
+    state_dir(dir, countof(dir));
+    _snwprintf(D.file, countof(D.file), L"%ls\\state.db", dir);
+    D.file[countof(D.file) - 1] = 0;
+
+    sqlite3 *db = NULL;
+    int rc = SQLITE_CANTOPEN;
+    Opened how = FAILED;
+    if (dir[0]) {
+        int e = SHCreateDirectoryExW(NULL, dir, NULL);
+        if (e == ERROR_SUCCESS || e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS)
+            how = open_file(D.file, &db, &rc);
+    }
+
+    if (how == DAMAGED) {
+        sqlite3_close_v2(db);
+        db = NULL;
+        wchar_t moved[1100];
+        if (set_aside(D.file, moved, countof(moved))) {
+            how = open_file(D.file, &db, &rc);
+            if (how == OPENED) {
+                char leaf[600];
+                u8_from_w(leaf, sizeof leaf, path_leaf(moved), -1);
+                snprintf(D.problem, sizeof D.problem,
+                         "BareSplorer could not read its saved settings and started a fresh settings file. Your "
+                         "files were not changed. The old settings file is kept as %s.", leaf);
+                D.status = DB_FRESH;
+            }
+        } else {
+            how = FAILED;
+            rc = SQLITE_CORRUPT;
+        }
+    }
+
+    if (how == OPENED) {
+        if (D.status == DB_CLOSED) D.status = DB_OK;
+    } else {
+        /* Keep going in memory, with whatever could be read. */
+        switch (how) {
+        case READ_ONLY:
+            snprintf(D.problem, sizeof D.problem,
+                     "Your settings file is read-only, so changes you make now won't be saved.");
+            break;
+        case NEWER:
+            snprintf(D.problem, sizeof D.problem,
+                     "Your settings were saved by a newer BareSplorer, so changes you make now won't be saved.");
+            break;
+        default:
+            snprintf(D.problem, sizeof D.problem,
+                     "BareSplorer couldn't open its settings file (%s), so changes you make now won't be saved.",
+                     sqlite3_errstr(rc));
+            break;
+        }
+        sqlite3 *mem = open_memory(how == READ_ONLY || how == NEWER ? db : NULL);
+        sqlite3_close_v2(db);
+        db = mem;
+        D.status = DB_NOT_SAVED;
+        if (!db) { D.status = DB_CLOSED; return DB_NOT_SAVED; }   /* no memory: settings stay as defaults */
+    }
+
+    D.db = db;
+    load_settings(db);
+    D.quit = false;
+    D.thread = CreateThread(NULL, 0, writer, NULL, 0, NULL);
+    if (!D.thread) {
+        sqlite3_close_v2(D.db);
+        D.db = NULL;
+        D.status = DB_NOT_SAVED;
+        snprintf(D.problem, sizeof D.problem, "BareSplorer couldn't start saving settings, so changes you make now "
+                                              "won't be saved.");
+    }
+    return D.status;
+}
+
+void db_close(void) {
+    if (D.thread) {
+        AcquireSRWLockExclusive(&D.lock);
+        D.quit = true;
+        ReleaseSRWLockExclusive(&D.lock);
+        WakeConditionVariable(&D.wake);
+        WaitForSingleObject(D.thread, INFINITE);   /* the writer drains the queue before it leaves */
+        CloseHandle(D.thread);
+        D.thread = NULL;
+    }
+    if (D.db) { sqlite3_close_v2(D.db); D.db = NULL; }
+    AcquireSRWLockExclusive(&D.slock);
+    for (int i = 0; i < D.set_count; i++) { free(D.set[i].key); free(D.set[i].val); }
+    free(D.set);
+    D.set = NULL;
+    D.set_count = D.set_cap = 0;
+    D.settings_queued = false;
+    ReleaseSRWLockExclusive(&D.slock);
+    D.status = DB_CLOSED;
+    D.problem[0] = 0;
+    D.version = 0;
+}

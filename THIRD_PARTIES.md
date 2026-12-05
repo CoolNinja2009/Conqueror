@@ -12,6 +12,7 @@ BareSplorer is AGPL-3.0-or-later. It builds on the components below; their licen
 | [Inter](https://rsms.me/inter/), [JetBrains Mono](https://www.jetbrains.com/lp/mono/) | Bare's built-in fonts (JetBrains Mono shows text previews) | SIL Open Font License 1.1 | in Bare |
 | Visual C++ runtime (`vcruntime140.dll`) | The C runtime the MSVC build imports, shipped next to the .exe by the installer | Microsoft Visual Studio redistributable terms | from the Visual Studio install |
 | [NSIS](https://nsis.sourceforge.io/) | The installer's wizard and its uninstaller (through CPack) | zlib (installer stub) | installed separately to build it |
+| [SQLite](https://sqlite.org/) 3.54.1 | Saved state: settings now; pins, tabs, views and history next | Public domain (no notice required) | fetched by CMake, checked against sqlite.org's SHA3-256 |
 
 From the system, not redistributed: Segoe UI and Segoe Fluent Icons (Segoe MDL2 Assets on older
 Windows) are loaded from `%WINDIR%\Fonts` at run time. File icons, type names and thumbnails come from
@@ -29,5 +30,4 @@ These aren't in the code yet. Their notices go here, and into the installer, whe
 |---|---|---|
 | [goz](https://github.com/mustafaahci/goz) | Indexed filename search (NTFS metadata and change journal) | see upstream |
 | [ripgrep](https://github.com/BurntSushi/ripgrep) | Text search inside files | MIT or Unlicense |
-| [SQLite](https://sqlite.org/) | Settings, tabs, favourites, fallback index, history | public domain |
 | [7-Zip](https://www.7-zip.org/) engine | Bundled archive manager: browse, extract, compress, test | LGPL-2.1 with BSD parts and the unRAR restriction |

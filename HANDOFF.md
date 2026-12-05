@@ -11,6 +11,42 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, S1 database core
+- Changed: SQLite 3.54.1 is fetched by CMake (`CMakeLists.txt`, pinned to sqlite.org's SHA3-256) and built as a
+  `sqlite3` static library. New `src/db.c`/`src/db.h` in `splorer_core`: per-user `state.db` (or
+  `BARESPLORER_STATE_DIR`), WAL (a rollback journal on network folders), `quick_check` at open, migrations in
+  one transaction, one writer thread with batched jobs and a savepoint per job, settings cached in memory.
+  A damaged file is set aside, and a read-only or newer file is read into memory and not written. `main.c` opens
+  it at start, shows `db_problem()` once as a toast, and closes it on exit. New `tests/test_db.c` (6 cases).
+  THIRD_PARTIES.md and README.md updated.
+- Reviewed: chatgpt's `docs/notes/state-wording.md`, saved from the user's paste and ticked, with the
+  damaged-settings text used in `db.c`. gemini's `docs/notes/sqlite.md` agrees with S1, and its network-folder
+  point is now handled. Its two open questions are settled: CMake 3.24+ accepts `SHA3_256`, and sqlite3.c builds
+  at `/W0`.
+- Checked: Release build, ctest 7/7 (test_db 49 checks). The app launched on a `%TEMP%` state folder, created
+  `state.db`, and exited with code 0, with the WAL checkpointed away.
+- Note: `build-msvc` has `FETCHCONTENT_FULLY_DISCONNECTED=ON`. It was turned off for one configure to fetch
+  SQLite and then turned back on. A fresh build folder fetches it normally.
+- Open: nothing calls `db_set_*` yet. S2 wires settings and pins. freebuff's "More database tests" is ready.
+
+## 2026-12-05, gemini, Transfer engine research note
+- Changed: created `docs/notes/transfer-engine.md` and marked the task `[x]` in `TASKS.md`. Documented with Microsoft Learn citations and Windows SDK `10.0.26100.0` header constants/signatures: `IFileOperation` & `IFileOperationProgressSink` callbacks (lifecycle, per-item `Pre*`/`Post*`, recursive child notifications, `hr*` + `psiNewlyCreated` + `GetAnyOperationsAborted`), collision flags (`FOF_RENAMEONCOLLISION`, `FOFX_PRESERVEFILEEXTENSIONS`, `FOFX_KEEPNEWERFILE`, `FOF_NOCONFIRMATION`) and prompting without Shell dialogs via preflight + split batches or `CopyFile2`, sink/dialog cancellation, cross-volume moves (`FOFX_MOVEACLSACROSSVOLUMES`, partial-failure folder merges), long-path caveats (`MAX_PATH`, `\\?\`, `LongPathsEnabled` + `longPathAware`), `FOFX_ADDUNDORECORD` vs app-managed undo limits, `CopyFile2` + `CopyFile2ProgressRoutine` trade-offs, and OLE drag/drop + clipboard (`CF_HDROP`, `CFSTR_SHELLIDLIST`, `CFSTR_PREFERREDDROPEFFECT`, `CFSTR_PERFORMEDDROPEFFECT`, `CFSTR_PASTESUCCEEDED`, `CFSTR_FILEDESCRIPTORW`/`CFSTR_FILECONTENTS`, `OleSetClipboard`/`OleFlushClipboard`, Delete-on-Paste & optimized vs unoptimized moves), with unconfirmed behaviors called out explicitly.
+- Checked: doc-only task; verified exact symbols/constants against Windows SDK `10.0.26100.0` headers and Microsoft Learn docs. No code or build changes made.
+- Open: `claude` can review `docs/notes/transfer-engine.md` alongside the transfer/clipboard/drag-drop work.
+
+## 2026-12-05, gemini, SQLite on Windows research note
+- Changed: created `docs/notes/sqlite.md` and marked the task `[x]` in `TASKS.md`. Documented from sqlite.org (with direct page citations): stable release (`3.54.1`), amalgamation ZIP (`https://sqlite.org/2026/sqlite-amalgamation-3540100.zip`, `2,990,966` bytes) and SHA3-256 (`92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30`) + CSV product data verification, recommended embedded compile-time options (noting `SQLITE_THREADSAFE=0` must not be used for writer+reader connections), threading modes (`0`/`2`/`1` and per-connection mutex overrides), UTF-8 path requirements for `sqlite3_open_v2` (`sqlite3_open16` vs UTF-8), WAL behavior on network/redirected folders and `locking_mode=EXCLUSIVE`, `PRAGMA integrity_check` ($O(N \log N)$) vs `PRAGMA quick_check` ($O(N)$), and corruption detection/recovery (`.recover`, `sqlite3recover.c`, keeping `state.db` together with `-wal`/`-shm`/`-journal`).
+- Checked: doc-only task; verified directly against sqlite.org documentation pages; no code or build files touched.
+- Open: marked unconfirmed/runtime-only items in `docs/notes/sqlite.md` (live Windows Offline Files / OneDrive KFM interaction with WAL `-shm`, exact `sqlite3recover.c` source inclusion vs CLI `.recover`, and `SQLITE_THREADSAFE=2` vs `1` choice if background checkpoint/state workers ever share a handle) for `claude` when integrating SQLite.
+
+## 2026-12-05, claude, Saved state planning
+- Changed: `TASKS.md` only. Added "Saved state (SQLite), next up": claude S1 to S5 (database core, settings and
+  pins, session restore, saved folder views, clear controls), a SQLite research note for gemini, wording and a
+  manual test for chatgpt, and `tests/test_db.c` for freebuff once S1 is in.
+- Checked: nothing to build, documents only.
+- Open: S1 waits on one decision from the user: fetch the SQLite amalgamation in CMake (pinned URL and hash),
+  or commit it under `third_party/`. freebuff's task waits for S1's `db.h`.
+
 ## 2026-12-04, claude, Sidebar fix, drive search, right-click menus, palette, Liquid redesign
 - Fixed: the sidebar's pinned folders often ignored clicks. Closed menus stayed in the layout, invisible, at the
   top left, and their rows caught the clicks. Closed menus and the toast now leave once faded (`ui_panels.c`).

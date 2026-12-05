@@ -94,7 +94,7 @@ Rules for every agent:
   when "New folder" through "New folder (5)" exist. Write fixtures only under `fixture_root`. Never call
   `ops_delete` with `recycle` true. Leave a failing case in with a `// FAILS:` comment and the output; don't change
   `src/ops.c`. Done when it builds and the other cases pass.
-- [ ] `[gemini]` **Transfer engine research note.** Write `docs/notes/transfer-engine.md` from Microsoft's docs
+- [x] `[gemini]` **Transfer engine research note.** Write `docs/notes/transfer-engine.md` from Microsoft's docs
   (cite each page): IFileOperation's progress sink (`IFileOperationProgressSink`: which callbacks fire for copy, move
   and delete, and how to tell per-item success or failure), collision handling (`FOF_RENAMEONCOLLISION`,
   `FOFX_KEEPNEWERFILE`, and how to ask the user per conflict without the shell's dialog), cancellation, moves across
@@ -116,6 +116,62 @@ Rules for every agent:
   after each one ("Moved 3 items to the Recycle Bin", with Undo where Windows allows it). Keep it plain and
   short, sentence case, no exclamation marks, and say what to do next when something fails. Use
   `docs/notes/file-ops-checklist.md` and the "File management" section of PRODUCT_SPEC.md. Documents only.
+
+## Saved state (SQLite), next up
+
+Nothing persists between runs yet. Settings, pins, saved folder views, session restore and later watch history
+all need this. `docs/notes/schema.md` is the draft. claude builds the core first. Every other task here waits
+for it, except the two research and writing tasks.
+
+Order: **S1** first, then S2 to S4 in any order. The tasks for other agents can start now or as soon as S1 is in.
+
+- [x] `[claude]` **S1. Database core.** Bring in the SQLite amalgamation pinned by version and hash (how is the
+  user's call: fetched by CMake or committed under `third_party/`). Add `src/db.c`/`src/db.h` in `splorer_core`.
+  It opens `%LOCALAPPDATA%\BareSplorer\state.db`, or the folder `BARESPLORER_STATE_DIR` names (tests and fixtures
+  use that). It sets WAL and the pragmas, and applies migrations from `schema_migrations` in a transaction. One
+  writer thread drains a queue, and the UI thread never waits on the disk. Writes are flushed on a clean exit. A
+  file that won't open or is corrupt is moved aside, a fresh database is started, and the user is told once.
+  Settings are typed key/value (`db_get_*`, `db_set_*`). Add a THIRD_PARTIES.md entry and the installer notice.
+- [ ] `[claude]` **S2. Settings and pins.** Load and save what `App` keeps now: appearance, theme, contrast and
+  motion choices, clear glass, hidden items, preview, sidebar, column widths. Add pin and unpin for folders in the
+  sidebar and in right-click menus, with reordering, into `favorites`. Known folders stay as defaults until
+  the user changes the list.
+- [ ] `[claude]` **S3. Session restore and closed tabs.** Save tabs, their history (`Visit`), and the
+  focused item and scroll position, behind a "Restore previous session" preference. Keep the closed-tab
+  list (Ctrl+Shift+T) across restarts. A path that's gone opens its "not found" state, and the other
+  restored tabs still open.
+- [ ] `[claude]` **S4. Saved folder views.** Remember sort, columns, widths and view mode per folder, with
+  "This folder", "This folder and subfolders" and "All folders", using the lookup order in `schema.md`.
+  Downloads must look the same opened from Home, from a drive path and from a restored tab.
+- [ ] `[claude]` **S5. Clear history controls.** Separate Clear buttons for recent locations, searches,
+  closed tabs and (later) playback history and thumbnails. Clearing a cache never touches pins or watch
+  history.
+- [x] `[gemini]` **SQLite on Windows research note.** Write `docs/notes/sqlite.md` from sqlite.org (cite each
+  page): the current stable release and how its amalgamation zip and SHA3-256 hash are published, the
+  compile-time options recommended for an embedded app (`SQLITE_THREADSAFE`, `SQLITE_DQS=0`,
+  `SQLITE_DEFAULT_WAL_SYNCHRONOUS`, `SQLITE_OMIT_DEPRECATED`, `SQLITE_DEFAULT_FOREIGN_KEYS` and others they
+  list), threading modes and one writer with a separate read connection under WAL, opening a database whose
+  path has non-Latin characters (UTF-8 to `sqlite3_open_v2`), what happens with WAL on network or redirected
+  folders, `PRAGMA integrity_check` and `quick_check` cost, and how to detect and recover a corrupt file.
+  Mark anything you couldn't confirm. Documents only.
+- [x] `[chatgpt]` **Saved state wording and manual test.** Write `docs/notes/state-wording.md`. It needs the exact
+  text for: the "Restore previous session" preference; the scope menu when saving a view ("This folder",
+  "This folder and subfolders", "All folders", and resetting a folder to inherit); Pin and Unpin; each Clear
+  button and what it says it keeps; the one-time notice when the settings file was damaged and a fresh one
+  started; and a restored tab whose folder is gone. Then add numbered manual test steps for S2 to S4, including
+  the spec's Downloads check (Home, drive path, restored tab after restart). Use the "Usability requirements"
+  and "Implementation and dependencies" sections of PRODUCT_SPEC.md and `docs/notes/schema.md`. Sentence case,
+  no exclamation marks. Documents only.
+- [ ] `[freebuff]` **More database tests.** S1 is in, and `tests/test_db.c` already covers first open, reopen,
+  settings of each type with non-Latin text, a failing job, damaged, read-only and newer files. Add cases to
+  `tests/test_db.c` only, each with its own state folder through `use_state_dir`, as the existing cases do:
+  1,000 `db_post` jobs that each insert a row into a table one job creates (`CREATE TABLE IF NOT EXISTS
+  scratch (n INTEGER)`), then `db_close`, reopen, and count 1,000 rows. 1,000 different setting keys
+  survive a reopen. A `db_call` sees every `db_post` queued before it. Four threads calling `db_set_int` on
+  their own keys 250 times each, then all 1,000 values are right after a reopen. A state folder name with
+  Cyrillic, CJK and emoji opens with `DB_OK`. An empty (0-byte) `state.db` opens with `DB_OK`. A state folder
+  path that is actually a file gives `DB_NOT_SAVED` and a non-empty `db_problem()`. Never point it at the real
+  `%LOCALAPPDATA%`. Leave a failing case in with a `// FAILS:` comment and don't change `src/db.c`.
 
 ## Distribution
 

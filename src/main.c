@@ -3,6 +3,7 @@
  * BareSplorer [folder]: opens the folder (or selects a file in its folder);
  * without one, Home. */
 #include "app.h"
+#include "db.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -297,6 +298,7 @@ static double precise_ms(void) {
 
 int main(void) {
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    db_open();                      /* saved state; problems are told once the window is up */
     app.appear = APPEAR_LIQUID;
     app.follow_system_theme = true;
     app.dark = shell_dark_mode();
@@ -319,6 +321,7 @@ int main(void) {
     app.place_count = shell_places(app.places, countof(app.places));
     look_update();
     open_start();
+    if (db_problem()[0]) app_toast("%s", db_problem());
 
     /* BARESPLORER_FRAMETIMES=file: one line per frame, "build_ms interval_ms" (the UI pass, and the time
      * since the previous frame began, presentation included), for measuring on the real clock. */
@@ -335,6 +338,7 @@ int main(void) {
 
     for (int i = 0; i < app.tab_count; i++) tab_free(app.tabs[i]);
     for (int i = 0; i < app.closed_count; i++) free(app.closed[i].path);
+    db_close();                     /* writes whatever is still queued */
     shell_quit();
     bare_quit();
     CoUninitialize();

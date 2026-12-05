@@ -125,6 +125,20 @@ Not yet built: the goz index (`docs/notes/goz.md` has its protocol) and a way to
 
 Not yet built: Undo, Cut/Copy/Paste and drag and drop (the transfer engine), Share, and bulk rename.
 
+## Saved state
+
+Settings and, as they arrive, pins, tabs, folder views and history are kept per Windows user in
+`%LOCALAPPDATA%\BareSplorer\state.db` ([SQLite](https://sqlite.org/)). `BARESPLORER_STATE_DIR=<folder>` uses another
+folder for a run, which tests and fixtures do.
+
+- **Writing:** one background thread writes, in batches, so the window never waits on the disk. Whatever is
+  queued is written on a clean exit.
+- **Upgrades:** numbered migrations in `src/db.c`, applied in one transaction. A file from a newer
+  BareSplorer is left untouched.
+- **Problems:** a damaged file is kept as `state.db.damaged-<time>` and a fresh one is started. A read-only
+  file, or one from a newer version, is read but not written that run. Either way BareSplorer says so once.
+- **Network folders** (a redirected `%LOCALAPPDATA%`) use a rollback journal instead of WAL.
+
 ## Menus and the command palette
 
 - **Right-click** an item, a selection, a folder's empty space, a Home tile, a drive or a sidebar place. You get:
@@ -207,6 +221,8 @@ ctest --test-dir build-msvc -C Release
   With rg.exe found (set `BARESPLORER_RG`), it also checks content search: snippets and line numbers, hidden
   and binary files, names with glob characters, UTF-16 text, long lines, regex errors, a pattern that looks
   like a flag, and stopping rg. Without rg.exe those checks are skipped.
+- **`test_db`** checks saved state: first open and migrations, settings across a reopen, queued jobs, and
+  damaged, read-only and newer files.
 - All of them run in disposable folders under `%TEMP%`.
 
 `tools\make_fixture.ps1` makes a folder of 100,000 files with mixed names, plus empty and nested folders,
