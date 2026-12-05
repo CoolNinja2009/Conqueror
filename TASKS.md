@@ -142,7 +142,7 @@ Order: **S1** first, then S2 to S4 in any order. The tasks for other agents can 
   focused item and scroll position, behind a "Restore previous session" preference. Keep the closed-tab
   list (Ctrl+Shift+T) across restarts. A path that's gone opens its "not found" state, and the other
   restored tabs still open.
-- [ ] `[claude]` **S4. Saved folder views.** Remember sort, columns, widths and view mode per folder, with
+- [x] `[claude]` **S4. Saved folder views.** Remember sort, columns, widths and view mode per folder, with
   "This folder", "This folder and subfolders" and "All folders", using the lookup order in `schema.md`.
   Downloads must look the same opened from Home, from a drive path and from a restored tab.
 - [ ] `[claude]` **S5. Clear history controls.** Separate Clear buttons for recent locations, searches,
@@ -181,7 +181,7 @@ Order: **S1** first, then S2 to S4 in any order. The tasks for other agents can 
   `tools/make_installer.ps1`): shortcuts, Installed apps entry, update and uninstall, license notices.
 - [ ] `[claude]` Installer follow-ups: remove files an older version had but a newer one drops, sign the
   installer and the app, and the opt-in elevated search service for goz (needs the goz adapter first).
-- [ ] `[freebuff]` **Installer smoke test script.** Write `tools/test_installer.ps1` only: it runs the setup
+- [~] `[freebuff]` **Installer smoke test script.** Write `tools/test_installer.ps1` only: it runs the setup
   exe given as its argument with `/S /D=%TEMP%\BareSplorer-setup-test\app`, checks the files, the HKCU
   Uninstall key and the Start menu shortcut, then runs the uninstaller with `/S` and checks all of them are
   gone. It must refuse to run if `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\BareSplorer`

@@ -383,6 +383,7 @@ static void enter(Tab *t) {
     t->opened_at = now_ms();
     t->scroll_y = 0;
     if (t->kind == LOC_DIR) {
+        views_apply(t);             /* before listing: the saved order is the one it loads in */
         t->list = open_listing(t);
         t->watch = fs_watch_start(t->path, app_wake);
     }
@@ -425,6 +426,7 @@ Tab *tab_new(LocKind kind, const wchar_t *path) {
     Tab *t = calloc(1, sizeof *t);
     if (!t) return NULL;
     t->uid = next_uid++;
+    memcpy(t->col_w, app.col_w, sizeof t->col_w);
     t->pending_scroll = -1;
     t->view_version = (uint64_t)-1;
     tab_go(t, kind, path, NULL);
@@ -471,9 +473,11 @@ Tab *tab_restore(const TabState *s) {
     Tab *t = calloc(1, sizeof *t);
     if (!t) return NULL;
     t->uid = next_uid++;
+    memcpy(t->col_w, app.col_w, sizeof t->col_w);
     t->pending_scroll = -1;
     t->view_version = (uint64_t)-1;
-    int skip = s->count > countof(t->hist) ? s->count - countof(t->hist) : 0;   /* the newest 64 */
+    int skip
+ = s->count > countof(t->hist) ? s->count - countof(t->hist) : 0;   /* the newest 64 */
     for (int i = skip; i < s->count; i++) {
         Visit v = s->hist[i];
         if (v.kind == LOC_DIR && !v.path) continue;

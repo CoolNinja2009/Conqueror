@@ -29,7 +29,8 @@ enum {
     A_NEW_TAB = 1, A_CLOSE_TAB, A_REOPEN, A_NEW_FOLDER, A_PASTE, A_UNDO, A_SELECT_ALL, A_PREVIEW, A_SIDEBAR,
     A_HIDDEN, A_DETAILS, A_TILES, A_SORT_NAME, A_SORT_DATE, A_SORT_TYPE, A_SORT_SIZE, A_LIQUID, A_NORMAL,
     A_DARK, A_LIGHT, A_FOLLOW, A_CLEAR, A_FROST, A_TERMINAL, A_COPY_PATH, A_PROPS, A_HOME, A_THISPC, A_UP,
-    A_BACK, A_FORWARD, A_REFRESH, A_ADDRESS, A_FIND, A_EVERYWHERE, A_CONTENTS, A_RESTORE
+    A_BACK, A_FORWARD, A_REFRESH, A_ADDRESS, A_FIND, A_EVERYWHERE, A_CONTENTS, A_RESTORE, A_SAVE_FOLDER,
+    A_SAVE_SUBTREE, A_SAVE_ALL, A_INHERIT
 };
 
 static const struct { int action; uint32_t icon; const char *label; const char *keys; } commands[] = {
@@ -48,6 +49,10 @@ static const struct { int action; uint32_t icon; const char *label; const char *
     { A_SIDEBAR, IC_SIDEBAR, "Show or hide the navigation pane", "" },
     { A_HIDDEN, IC_EYE, "Show or hide hidden items", "" },
     { A_RESTORE, IC_REFRESH, "Restore previous session at start: on or off", "" },
+    { A_SAVE_FOLDER, IC_VIEW, "Save view for this folder", "" },
+    { A_SAVE_SUBTREE, IC_VIEW, "Save view for this folder and subfolders", "" },
+    { A_SAVE_ALL, IC_VIEW, "Save view for all folders", "" },
+    { A_INHERIT, IC_VIEW, "Use inherited view", "" },
     { A_DETAILS, IC_LIST, "View as details", "" },
     { A_TILES, IC_TILES, "View as thumbnails", "" },
     { A_SORT_NAME, IC_SORT, "Sort by name", "" },
@@ -218,7 +223,15 @@ static void command(Tab *t, int a) {
         app_toast(app.restore_session ? "Your tabs will reopen when BareSplorer starts."
                                       : "BareSplorer will start with a new tab.");
         break;
+    case A_SAVE_FOLDER: if (dir) views_save(t, VIEW_FROM_FOLDER); else app_toast("Open a folder first"); break;
+    case A_SAVE_SUBTREE: if (dir) views_save(t, VIEW_FROM_SUBTREE); else app_toast("Open a folder first"); break;
+    case A_SAVE_ALL: if (dir) views_save(t, VIEW_FROM_ALL); else app_toast("Open a folder first"); break;
+    case A_INHERIT:
+        if (dir && views_has_own(t)) views_forget(t);
+        else app_toast("This folder has no view of its own");
+        break;
     case A_DETAILS: t->mode = VIEW_DETAILS; t->reveal = true; break;
+
 
     case A_TILES: t->mode = VIEW_TILES; t->reveal = true; break;
     case A_SORT_NAME: tab_set_sort(t, FS_SORT_NAME, false); break;

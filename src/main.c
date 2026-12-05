@@ -44,8 +44,13 @@ void app_new_tab(LocKind kind, const wchar_t *path, bool activate) {
     Tab *t = tab_new(kind, path);
     if (!t) return;
     Tab *cur = active_tab();
-    if (cur) { t->mode = cur->mode; t->sort = cur->sort; t->desc = cur->desc; }
+    if (cur && t->view_from == VIEW_FROM_NONE) {   /* nothing saved for where it opens: look like the tab it came from */
+        t->mode = cur->mode;
+        memcpy(t->col_w, cur->col_w, sizeof t->col_w);
+        if (t->sort != cur->sort || t->desc != cur->desc) tab_set_sort(t, cur->sort, cur->desc);
+    }
     insert_tab(t, activate);
+
 }
 
 void app_close_tab(int i) {
@@ -397,6 +402,7 @@ int main(void) {
     shell_init();
     app.place_count = shell_places(app.places, countof(app.places));
     pins_load();
+    views_load();
     look_update();
     open_start();
     if (db_problem()[0]) app_toast("%s", db_problem());
@@ -420,6 +426,8 @@ int main(void) {
 
     settings_save();
     pins_free();
+    views_free();
+
     db_close();                     /* writes whatever is still queued */
     shell_quit();
     bare_quit();

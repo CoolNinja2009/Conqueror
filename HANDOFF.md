@@ -11,6 +11,25 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, S4 saved folder views
+- Changed: new `src/views.c` with migration 4 (`saved_views`, keyed by scope and the lower-cased normalised
+  path). All views are read into memory at start. Entering a folder (`enter()` in `tabs.c`) applies the folder's
+  own view, else the closest subtree view above it, else the all-folders view, else keeps the tab's look.
+  Saving or "Use inherited view" updates every open tab and writes one row in the background. The View menu
+  gets a section whose heading says where the current view comes from ("Saved for Nested and its
+  subfolders"), with This folder, This folder and subfolders, All folders and Use inherited view. Ctrl+K has
+  the same four. Column widths moved from `App` to each `Tab` (`ui_files.c`), and `app.col_w` is what new
+  tabs start with (and the saved setting). A new tab copies the current one only when nothing is saved for
+  its folder.
+- Checked: Release build, ctest 7/7. In a `%TEMP%` fixture and state folder, recorded saving all folders (date),
+  Nested and subfolders (thumbnails), and Deeper itself (details by size). Deeper inherited thumbnails before
+  its own save, and the root used the all-folders view. After a restart, Deeper typed as `...\NESTED\DEEPER\`
+  got its own view, and the View menu showed "Saved for this folder" with This folder ticked. Use inherited
+  view brought back Nested's thumbnails, a restart kept it, and the folder row was gone from the database.
+- Open: group by and density don't exist in the app yet; the table has columns for them. Found, not
+  fixed: a path typed in another case shows in that case in the title and breadcrumb ("DEEPER") instead of
+  the name on disk. That's the address bar, from before S4.
+
 ## 2026-12-05, claude, S3 session restore and closed tabs
 - Changed: new `src/session.c` with migration 3 (`session_tabs`, `session_visits`). It writes the open and closed
   tabs with their full history when they change (at most every 2 s, `bare_wake_in` so an idle window still

@@ -486,6 +486,26 @@ static void menu(Menu which, float width) {
                 app.show_hidden = !app.show_hidden;
                 for (int i = 0; i < app.tab_count; i++) tab_reload(app.tabs[i], true);
             }
+            if (t->kind == LOC_DIR) {
+                /* the order, layout and column widths, kept for this folder, it and below, or everywhere; the
+                 * tick shows where the view on screen comes from */
+                menu_sep();
+                char from[160];
+                menu_label(views_source(t, from, sizeof from)[0] ? from : "Save view for");
+                if (menu_item(BARE_ID("sv_folder"), "This folder", t->view_from == VIEW_FROM_FOLDER, open)) {
+                    views_save(t, VIEW_FROM_FOLDER); app.menu = MENU_NONE;
+                }
+                if (menu_item(BARE_ID("sv_subtree"), "This folder and subfolders", t->view_from == VIEW_FROM_SUBTREE, open)) {
+                    views_save(t, VIEW_FROM_SUBTREE); app.menu = MENU_NONE;
+                }
+                if (menu_item(BARE_ID("sv_all"), "All folders", t->view_from == VIEW_FROM_ALL, open)) {
+                    views_save(t, VIEW_FROM_ALL); app.menu = MENU_NONE;
+                }
+                if (menu_item(BARE_ID("sv_inherit"), "Use inherited view", false, open && views_has_own(t))) {
+                    views_forget(t); app.menu = MENU_NONE;
+                }
+            }
+
         } else if (which == MENU_MORE && t) {
             menu_label("Appearance");
             if (menu_item(BARE_ID("ap_liquid"), "Liquid", app.appear == APPEAR_LIQUID, open)) { app.appear = APPEAR_LIQUID; look_update(); }

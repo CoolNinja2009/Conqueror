@@ -127,7 +127,7 @@ Not yet built: Undo, Cut/Copy/Paste and drag and drop (the transfer engine), Sha
 
 ## Saved state
 
-Settings, pinned folders, tabs and, as they arrive, folder views and history are kept per Windows user in
+Settings, pinned folders, tabs, folder views and, as it arrives, history are kept per Windows user in
 `%LOCALAPPDATA%\BareSplorer\state.db` ([SQLite](https://sqlite.org/)). `BARESPLORER_STATE_DIR=<folder>` uses another
 folder for a run, which tests and fixtures do.
 
@@ -153,6 +153,12 @@ What's saved now:
   tab. Turn this off with *Restore previous session* in the dock's More menu, or from Ctrl+K. A tab whose
   folder has gone opens on "This folder doesn't exist", and the others open as usual.
 - **Closed tabs:** Ctrl+Shift+T reopens the last 16, with their history, across restarts too.
+- **Folder views:** the View menu's last section saves the order, layout (details or thumbnails) and column
+  widths for *This folder*, *This folder and subfolders* or *All folders* (also in Ctrl+K). Opening a
+  folder uses the nearest: its own, then the closest folder above it saved with its subfolders, then all
+  folders. The tick and the section's heading show which one applies. *Use inherited view* drops the folder's
+  own. Folders match whatever way they are opened (Home, a typed path in any case, a restored tab). With
+  nothing saved, a folder keeps the tab's current view, as before. Column widths now belong to each tab.
 - Tabs are written when they change, at most every 2 seconds, and on exit. A forced-look run
   (`BARESPLORER_APPEARANCE`) neither restores nor saves them.
 

@@ -56,7 +56,26 @@ static const Migration migrations[] = {
       "  search_desc INTEGER NOT NULL DEFAULT 0,"
       "  PRIMARY KEY (tab_id, seq)"
       ") WITHOUT ROWID;" },
+    { 4, "saved_views",
+      /* norm_path: the folder, normalised and lower-cased ('' for all folders). sort and view_mode hold FsSort
+       * and ViewMode values. group_by and density are kept for when the app has them. */
+      "CREATE TABLE saved_views ("
+      "  id           INTEGER PRIMARY KEY,"
+      "  scope        TEXT    NOT NULL CHECK (scope IN ('folder', 'subtree', 'global')),"
+      "  norm_path    TEXT    NOT NULL DEFAULT '',"
+      "  display_path TEXT    NOT NULL DEFAULT '',"
+      "  view_mode    INTEGER NOT NULL,"
+
+      "  sort         INTEGER NOT NULL,"
+      "  sort_desc    INTEGER NOT NULL,"
+      "  group_by     TEXT    NOT NULL DEFAULT 'none',"
+      "  density      TEXT    NOT NULL DEFAULT 'standard',"
+      "  columns_json TEXT    NOT NULL,"
+      "  updated_at   INTEGER NOT NULL,"
+      "  UNIQUE (scope, norm_path)"
+      ");" },
 };
+
 
 #define LATEST (migrations[countof(migrations) - 1].version)
 

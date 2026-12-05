@@ -193,7 +193,7 @@ static void header(Tab *t) {
              .clip = true) {
         for (int c = 0; c < 4; c++) {
             bool on = tab_sort(t) == col_order(t, c);
-            bare_row(.id = BARE_IDI("col", c), .width = app.col_w[c], .height = 28, .align = BARE_CENTER,
+            bare_row(.id = BARE_IDI("col", c), .width = t->col_w[c], .height = 28, .align = BARE_CENTER,
                      .pad = { 0, 0, 0, c == 0 ? 38.0f : 8.0f }, .radius = L.liquid ? 8.0f : 0.0f,
                      .justify = c == 3 ? BARE_END : BARE_START, .hover = { .color = L.hover }, .animate = L.fast) {
                 if (bare_this().clicked && drag_col < 0) tab_set_sort(t, col_order(t, c), on ? !tab_desc(t) : false);
@@ -209,9 +209,11 @@ static void header(Tab *t) {
                 BareState g = bare_box(.id = BARE_IDI("grip", c), .position = BARE_ABSOLUTE, .anchor = BARE_RIGHT,
                                        .width = 8, .height = 28, .cursor = BARE_CURSOR_RESIZE_EW);
                 if (g.pressed) {
-                    if (drag_col != c) { drag_col = c; drag_x = bare_mouse().x; drag_w = app.col_w[c]; }
+                    if (drag_col != c) { drag_col = c; drag_x = bare_mouse().x; drag_w = t->col_w[c]; }
                     float w = drag_w + bare_mouse().x - drag_x;
-                    app.col_w[c] = w < 60 ? 60 : w > 1200 ? 1200 : w;
+                    t->col_w[c] = w < 60 ? 60 : w > 1200 ? 1200 : w;
+                    app.col_w[c] = t->col_w[c];   /* what new tabs start with */
+
                 } else if (drag_col == c) {
                     drag_col = -1;
                 }
@@ -294,22 +296,22 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
             bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = rh / 2 - 8, .width = 3, .height = 16, .radius = 1.5f,
                      .color = L.rail, .passthrough = true);
         bare_row(.width = BARE_GROW, .height = rh > L.row_h ? L.row_h - 6 : L.row_h, .align = BARE_CENTER) {
-            bare_row(.width = app.col_w[0], .gap = 10, .pad = { 0, 8, 0, 10 }, .align = BARE_CENTER) {
+            bare_row(.width = t->col_w[0], .gap = 10, .pad = { 0, 8, 0, 10 }, .align = BARE_CENTER) {
                 float is = L.liquid ? 24.0f : 20.0f;
                 if (ty->icon) bare_box(.width = is, .height = is, .image = ty->icon);
                 else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 16, L.muted);
                 bare_text(e->name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
             }
-            bare_row(.width = app.col_w[1], .pad = { 0, 8, 0, 8 }) {
+            bare_row(.width = t->col_w[1], .pad = { 0, 8, 0, 8 }) {
                 bare_text(when, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
             }
-            bare_row(.width = app.col_w[2], .pad = { 0, 8, 0, 8 }) {
+            bare_row(.width = t->col_w[2], .pad = { 0, 8, 0, 8 }) {
                 bare_text(e->dir ? result_folder(t, e) : ty->name, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
             }
-            bare_row(.width = app.col_w[3], .pad = { 0, 18, 0, 8 }, .justify = BARE_END) {
+            bare_row(.width = t->col_w[3], .pad = { 0, 18, 0, 8 }, .justify = BARE_END) {
                 bare_text(size, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true,
                           .shadow = L.text_shadow);
             }

@@ -70,6 +70,7 @@ add_executable(BareSplorer WIN32
     src/shell_recent.c
     src/pins.c
     src/session.c
+    src/views.c
     src/tabs.c
     src/ui_chrome.c
     src/ui_side.c

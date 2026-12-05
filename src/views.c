@@ -1,0 +1,279 @@
+/* views.c: saved folder views.
+ *
+ * A view is a sort order, a layout (details or thumbnails) and the details columns' widths, saved for one
+ * folder, for a folder and everything below it, or for all folders. Entering a folder applies the nearest:
+ * the folder's own view wins, then the subtree view saved closest above it, then the all-folders view. With
+ * nothing saved, a tab keeps what it was showing, as before.
+ *
+ * Folders are matched by their normalised, lower-cased path, so Downloads opened from Home, typed as a path
+ * or restored from the last session finds the same view. All views are read into memory at start, so
+ * entering a folder never waits on the disk; changes are written in the background. */
+#include "app.h"
+#include "db.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct SavedView {
+    int scope;                      /* VIEW_FROM_FOLDER, _SUBTREE or _ALL */
+    wchar_t *key;                   /* lower-cased normalised path; L"" for all folders */
+    wchar_t *disp;                  /* the path as it was shown */
+    FsSort sort;
+    bool desc;
+    ViewMode mode;
+    float col_w[4];
+} SavedView;
+
+static SavedView *V;
+static int vn, vcap;
+
+static const char *scope_name(int s) { return s == VIEW_FROM_FOLDER ? "folder" : s == VIEW_FROM_SUBTREE ? "subtree" : "global"; }
+static int scope_of(const char *s) {
+    return !s ? 0 : !strcmp(s, "folder") ? VIEW_FROM_FOLDER : !strcmp(s, "subtree") ? VIEW_FROM_SUBTREE
+                  : !strcmp(s, "global") ? VIEW_FROM_ALL : 0;
+}
+
+static bool make_key(const wchar_t *path, wchar_t *out, int cap) {
+    if (!path || !path_normalize(out, cap, path)) return false;
+    CharLowerBuffW(out, (DWORD)wcslen(out));
+    return true;
+}
+
+/* key is sub itself or one of its ancestors. */
+static bool covers(const wchar_t *key, const wchar_t *sub) {
+    size_t n = wcslen(key);
+    if (wcsncmp(key, sub, n) != 0) return false;
+    return sub[n] == 0 || sub[n] == L'\\' || (n && key[n - 1] == L'\\');   /* "c:\" covers "c:\x" */
+}
+
+static SavedView *find(int scope, const wchar_t *key) {
+    for (int i = 0; i < vn; i++)
+        if (V[i].scope == scope && !wcscmp(V[i].key, key)) return &V[i];
+    return NULL;
+}
+
+/* The view that applies to the folder key, and where it comes from. */
+static const SavedView *resolve(const wchar_t *key, int *from) {
+    const SavedView *v = find(VIEW_FROM_FOLDER, key);
+    if (v) { *from = VIEW_FROM_FOLDER; return v; }
+    const SavedView *best = NULL;
+    for (int i = 0; i < vn; i++)
+        if (V[i].scope == VIEW_FROM_SUBTREE && covers(V[i].key, key) &&
+            (!best || wcslen(V[i].key) > wcslen(best->key)))
+            best = &V[i];
+    if (best) { *from = VIEW_FROM_SUBTREE; return best; }
+    v = find(VIEW_FROM_ALL, L"");
+    *from = v ? VIEW_FROM_ALL : VIEW_FROM_NONE;
+    return v;
+}
+
+static void free_view(SavedView *v) { free(v->key); free(v->disp); }
+
+void views_free(void) {
+    for (int i = 0; i < vn; i++) free_view(&V[i]);
+    free(V);
+    V = NULL;
+    vn = vcap = 0;
+}
+
+static SavedView *add(int scope, const wchar_t *key, const wchar_t *disp) {
+    if (vn == vcap) {
+        int cap = vcap ? vcap * 2 : 16;
+        SavedView *nv = realloc(V, sizeof *nv * (size_t)cap);
+        if (!nv) return NULL;
+        V = nv;
+        vcap = cap;
+    }
+    SavedView *v = &V[vn];
+    memset(v, 0, sizeof *v);
+    v->scope = scope;
+    v->key = w_dup(key);
+    v->disp = w_dup(disp ? disp : L"");
+    if (!v->key || !v->disp) { free_view(v); return NULL; }
+    vn++;
+    return v;
+}
+
+/* ---- the database ---- */
+
+static bool load_job(sqlite3 *db, void *ctx) {
+    (void)ctx;
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(db, "SELECT scope, norm_path, display_path, view_mode, sort, sort_desc, columns_json "
+                               "FROM saved_views", -1, &st, NULL) != SQLITE_OK)
+        return false;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        int scope = scope_of((const char *)sqlite3_column_text(st, 0));
+        const char *k = (const char *)sqlite3_column_text(st, 1), *d = (const char *)sqlite3_column_text(st, 2);
+        if (!scope || !k || (scope != VIEW_FROM_ALL && !k[0])) continue;
+        wchar_t *wk = w_dup_u8(k), *wd = w_dup_u8(d ? d : "");
+        SavedView *v = wk && wd ? add(scope, wk, wd) : NULL;
+        free(wk);
+        free(wd);
+        if (!v) continue;
+        v->mode = sqlite3_column_int(st, 3) == VIEW_TILES ? VIEW_TILES : VIEW_DETAILS;
+        v->sort = (FsSort)sqlite3_column_int(st, 4);
+        v->desc = sqlite3_column_int(st, 5) != 0;
+        float w[4] = { 320, 170, 150, 100 };
+        const char *cols = (const char *)sqlite3_column_text(st, 6);
+        if (cols) sscanf(cols, "[%f,%f,%f,%f]", &w[0], &w[1], &w[2], &w[3]);
+        for (int i = 0; i < 4; i++) v->col_w[i] = w[i] < 60 ? 60 : w[i] > 1200 ? 1200 : w[i];
+    }
+    sqlite3_finalize(st);
+    return true;
+}
+
+void views_load(void) {
+    views_free();
+    db_call(load_job, NULL);
+}
+
+typedef struct Row {
+    char scope[8], *key, *disp, cols[96];
+    int mode, sort, desc;
+    bool remove;
+} Row;
+
+static bool row_job(sqlite3 *db, void *ctx) {
+    Row *r = ctx;
+    sqlite3_stmt *st;
+    const char *sql = r->remove
+        ? "DELETE FROM saved_views WHERE scope = ? AND norm_path = ?"
+        : "INSERT INTO saved_views (scope, norm_path, display_path, view_mode, sort, sort_desc, columns_json, updated_at) "
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (scope, norm_path) DO UPDATE SET display_path = excluded.display_path, "
+          "view_mode = excluded.view_mode, sort = excluded.sort, sort_desc = excluded.sort_desc, "
+          "columns_json = excluded.columns_json, updated_at = excluded.updated_at";
+    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) return false;
+    sqlite3_bind_text(st, 1, r->scope, -1, SQLITE_STATIC);
+    sqlite3_bind_text(st, 2, r->key, -1, SQLITE_STATIC);
+    if (!r->remove) {
+        sqlite3_bind_text(st, 3, r->disp, -1, SQLITE_STATIC);
+        sqlite3_bind_int(st, 4, r->mode);
+        sqlite3_bind_int(st, 5, r->sort);
+        sqlite3_bind_int(st, 6, r->desc);
+        sqlite3_bind_text(st, 7, r->cols, -1, SQLITE_STATIC);
+        sqlite3_bind_int64(st, 8, db_now());
+    }
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    return ok;
+}
+
+static void row_free(void *ctx) {
+    Row *r = ctx;
+    free(r->key);
+    free(r->disp);
+    free(r);
+}
+
+static void write_row(const SavedView *v, bool remove) {
+    Row *r = calloc(1, sizeof *r);
+    if (!r) return;
+    snprintf(r->scope, sizeof r->scope, "%s", scope_name(v->scope));
+    r->key = u8_dup_w(v->key);
+    r->disp = u8_dup_w(v->disp);
+    if (!r->key || !r->disp) { row_free(r); return; }
+    r->remove = remove;
+    r->mode = (int)v->mode;
+    r->sort = (int)v->sort;
+    r->desc = v->desc;
+    snprintf(r->cols, sizeof r->cols, "[%.0f,%.0f,%.0f,%.0f]", v->col_w[0], v->col_w[1], v->col_w[2], v->col_w[3]);
+    db_post(row_job, r, row_free);
+}
+
+/* ---- tabs ---- */
+
+static void show_view(Tab *t, const SavedView *v, bool live) {
+    t->mode = v->mode;
+    memcpy(t->col_w, v->col_w, sizeof t->col_w);
+    if (live) {
+        if (!tab_searching(t) && (t->sort != v->sort || t->desc != v->desc)) tab_set_sort(t, v->sort, v->desc);
+        t->reveal = true;
+    } else {
+        t->sort = v->sort;
+        t->desc = v->desc;
+    }
+}
+
+void views_apply(Tab *t) {
+    t->view_from = VIEW_FROM_NONE;
+    wchar_t key[ADDR_MAX];
+    if (t->kind != LOC_DIR || !make_key(t->path, key, ADDR_MAX)) return;
+    int from;
+    const SavedView *v = resolve(key, &from);
+    t->view_from = from;
+    if (v) show_view(t, v, false);
+}
+
+/* After a save or a removal: every open folder shows what now applies to it. One that inherits nothing keeps
+ * what it shows. */
+static void refresh_tabs(void) {
+    for (int i = 0; i < app.tab_count; i++) {
+        Tab *t = app.tabs[i];
+        wchar_t key[ADDR_MAX];
+        if (t->kind != LOC_DIR || !make_key(t->path, key, ADDR_MAX)) continue;
+        int from;
+        const SavedView *v = resolve(key, &from);
+        t->view_from = from;
+        if (v) show_view(t, v, true);
+    }
+}
+
+void views_save(Tab *t, int scope) {
+    wchar_t key[ADDR_MAX];
+    if (scope != VIEW_FROM_ALL && (t->kind != LOC_DIR || !make_key(t->path, key, ADDR_MAX))) return;
+    if (scope == VIEW_FROM_ALL) key[0] = 0;
+    SavedView *v = find(scope, key);
+    if (!v) v = add(scope, key, scope == VIEW_FROM_ALL ? L"" : t->path);
+    if (!v) return;
+    v->sort = t->sort;
+    v->desc = t->desc;
+    v->mode = t->mode;
+    memcpy(v->col_w, t->col_w, sizeof v->col_w);
+    write_row(v, false);
+    refresh_tabs();
+    char name[NAME_MAX_U8];
+    snprintf(name, sizeof name, "%s", t->title);
+    if (scope == VIEW_FROM_FOLDER) app_toast("Saved this view for %s.", name);
+    else if (scope == VIEW_FROM_SUBTREE) app_toast("Saved this view for %s and its subfolders.", name);
+    else app_toast("Saved this view for all folders.");
+}
+
+bool views_has_own(const Tab *t) {
+    wchar_t key[ADDR_MAX];
+    if (t->kind != LOC_DIR || !make_key(t->path, key, ADDR_MAX)) return false;
+    return find(VIEW_FROM_FOLDER, key) || find(VIEW_FROM_SUBTREE, key);
+}
+
+void views_forget(Tab *t) {
+    wchar_t key[ADDR_MAX];
+    if (t->kind != LOC_DIR || !make_key(t->path, key, ADDR_MAX)) return;
+    for (int s = VIEW_FROM_FOLDER; s <= VIEW_FROM_SUBTREE; s++) {
+        SavedView *v = find(s, key);
+        if (!v) continue;
+        write_row(v, true);
+        free_view(v);
+        *v = V[--vn];
+    }
+    refresh_tabs();
+    app_toast("%s now uses the view it inherits.", t->title);
+}
+
+const char *views_source(const Tab *t, char *buf, int cap) {
+    buf[0] = 0;
+    wchar_t key[ADDR_MAX];
+    if (t->kind != LOC_DIR || !make_key(t->path, key, ADDR_MAX)) return buf;
+    int from;
+    const SavedView *v = resolve(key, &from);
+    if (!v) return buf;
+    if (from == VIEW_FROM_FOLDER) snprintf(buf, cap, "Saved for this folder");
+    else if (from == VIEW_FROM_ALL) snprintf(buf, cap, "Saved for all folders");
+    else {
+        char leaf[NAME_MAX_U8];
+        u8_from_w(leaf, sizeof leaf, path_leaf(v->disp), -1);
+        if (!wcscmp(v->key, key)) snprintf(buf, cap, "Saved for this folder and its subfolders");
+        else snprintf(buf, cap, "Saved for %s and its subfolders", leaf);
+    }
+    return buf;
+}
