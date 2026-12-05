@@ -71,6 +71,26 @@ bool ui_ops_can_new(const Tab *t) { return t && t->kind == LOC_DIR && t->path &&
 bool ui_ops_can_rename(const Tab *t) { return t && tab_lists(t) && (t->sel.count >= 1 || t->focus) && !busy(); }
 bool ui_ops_can_delete(const Tab *t) { return t && tab_lists(t) && (t->sel.count > 0 || t->focus) && !busy(); }
 
+bool ui_ops_can_share(const Tab *t) {
+    return t && t->kind == LOC_DIR && (t->sel.count > 0 || t->focus) && shell_can_share();
+}
+
+void ui_ops_share(Tab *t) {
+    if (!ui_ops_can_share(t)) return;
+    wchar_t **list;
+    int n = ui_xfer_selection(t, &list);
+    if (!n) return;
+    bool any_dir = false;
+    for (int i = 0; i < n; i++) {
+        DWORD a = GetFileAttributesW(list[i]);
+        any_dir |= a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+    }
+    if (!shell_share((const wchar_t *const *)list, n))
+        app_toast(any_dir ? "Folders can't be shared. Share the files inside instead" : "Couldn't open Share");
+    for (int i = 0; i < n; i++) free(list[i]);
+    free(list);
+}
+
 void ui_ops_new_folder(Tab *t) {
     if (!ui_ops_can_new(t)) return;
     close_sheet();

@@ -30,7 +30,7 @@ enum {
     A_HIDDEN, A_DETAILS, A_TILES, A_SORT_NAME, A_SORT_DATE, A_SORT_TYPE, A_SORT_SIZE, A_LIQUID, A_NORMAL,
     A_DARK, A_LIGHT, A_FOLLOW, A_CLEAR, A_FROST, A_TERMINAL, A_COPY_PATH, A_PROPS, A_HOME, A_THISPC, A_UP,
     A_BACK, A_FORWARD, A_REFRESH, A_ADDRESS, A_FIND, A_EVERYWHERE, A_CONTENTS, A_RESTORE, A_SAVE_FOLDER,
-    A_SAVE_SUBTREE, A_SAVE_ALL, A_INHERIT, A_CLEAR_HISTORY, A_SPLIT, A_OTHER_PANE, A_COPY_PANE, A_MOVE_PANE
+    A_SAVE_SUBTREE, A_SAVE_ALL, A_INHERIT, A_CLEAR_HISTORY, A_SPLIT, A_OTHER_PANE, A_COPY_PANE, A_MOVE_PANE, A_SHARE
 };
 
 static const struct { int action; uint32_t icon; const char *label; const char *keys; } commands[] = {
@@ -74,6 +74,7 @@ static const struct { int action; uint32_t icon; const char *label; const char *
     { A_TERMINAL, IC_CMD, "Open in Terminal", "" },
     { A_COPY_PATH, IC_LINK, "Copy folder path", "" },
     { A_PROPS, IC_INFO, "Folder properties", "" },
+    { A_SHARE, IC_SHARE, "Share the selection", "" },
     { A_HOME, IC_HOME, "Go Home", "" },
     { A_THISPC, IC_PC, "Go to This PC", "" },
     { A_UP, IC_UP, "Go up", "Alt+Up" },
@@ -260,6 +261,10 @@ static void command(Tab *t, int a) {
     case A_COPY_PATH:
         if (dir) { const wchar_t *one[1] = { t->path }; shell_copy_paths(one, 1); app_toast("Copied the path"); }
         else app_toast("Open a folder first");
+        break;
+    case A_SHARE:
+        if (ui_ops_can_share(t)) ui_ops_share(t);
+        else app_toast(shell_can_share() ? "Select something to share first" : "Share isn't available on this Windows");
         break;
     case A_PROPS: if (dir) shell_properties(t->path); else app_toast("Open a folder first"); break;
     case A_HOME: tab_go(t, LOC_HOME, NULL, NULL); break;

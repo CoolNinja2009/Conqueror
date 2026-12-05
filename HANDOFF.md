@@ -11,6 +11,16 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, Share
+- Changed: `shell_menu.c`: `shell_share` finds the `Windows.ModernShare` verb in the items' shell menu and runs it,
+  with a small site (IOleWindow plus IServiceProvider) set on the menu, since the handler asks its site for the
+  window and fails with ERROR_INVALID_WINDOW_HANDLE without one. `shell_can_share` checks the ModernSharing handler
+  is registered. `ui_ops.c`: `ui_ops_can_share`, `ui_ops_share`. Share in the Normal command bar, the Liquid dock,
+  the context menu and the palette ("Share the selection").
+- Checked: build, ctest 7/7; in %TEMP%s-font the sheet opens for a file from the palette and the command bar
+  (closed without sharing).
+- Open: nothing.
+
 ## 2026-12-05, claude, Inter instead of Segoe UI
 - Changed: the user asked to drop the Explorer font. `main.c` loads no Segoe UI or Bahnschrift; the UI, headings
   and names use Bare's built-in Inter. `app.h` wraps `bare_text` and `bare_input` so every string goes through

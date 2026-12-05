@@ -183,6 +183,8 @@ typedef enum ShellMenuResult { SHELL_MENU_NONE = 0, SHELL_MENU_RAN, SHELL_MENU_R
 ShellMenuResult shell_menu_show(const wchar_t *folder, const wchar_t *const *paths, int count);
 bool shell_verb(const char *verb, const wchar_t *folder, const wchar_t *const *paths, int count);   /* "properties", "openas" */
 bool shell_properties(const wchar_t *path);
+bool shell_share(const wchar_t *const *paths, int count);   /* the share sheet; false if the items' menu lacks it */
+bool shell_can_share(void);                                  /* this Windows has the share sheet */
 
 /* ---- tabs (tabs.c) ------------------------------------------------------------------ */
 
@@ -453,6 +455,8 @@ void ui_search_menu(void);           /* examples under the empty search box */
 /* File operations (ui_ops.c): the sheets that ask for a name or confirm, and what follows. */
 bool ui_ops_can_new(const Tab *t);
 bool ui_ops_can_rename(const Tab *t);
+bool ui_ops_can_share(const Tab *t);
+void ui_ops_share(Tab *t);              /* the Windows share sheet for the selection */
 bool ui_ops_can_delete(const Tab *t);
 void ui_ops_new_folder(Tab *t);
 void ui_ops_rename(Tab *t);

@@ -14,6 +14,7 @@
 #include <shobjidl.h>
 #include <commctrl.h>
 #include <string.h>
+#include <stddef.h>
 
 #define CMD_FIRST 1
 #define CMD_LAST 0x7FFF
@@ -135,6 +136,114 @@ bool shell_verb(const char *verb, const wchar_t *folder, const wchar_t *const *p
     if (pop) DestroyMenu(pop);
     IContextMenu_Release(cm);
     return ok;
+}
+
+/* The id of the menu item whose verb is `verb`, searching submenus too; 0 if none. */
+static UINT find_verb(IContextMenu *cm, HMENU m, const char *verb) {
+    int n = GetMenuItemCount(m);
+    for (int i = 0; i < n; i++) {
+        MENUITEMINFOW mi = { sizeof mi };
+        mi.fMask = MIIM_ID | MIIM_SUBMENU;
+        if (!GetMenuItemInfoW(m, (UINT)i, TRUE, &mi)) continue;
+        if (mi.hSubMenu) {
+            UINT id = find_verb(cm, mi.hSubMenu, verb);
+            if (id) return id;
+            continue;
+        }
+        if (mi.wID < CMD_FIRST || mi.wID > CMD_LAST) continue;
+        char v[96] = "";
+        if (SUCCEEDED(IContextMenu_GetCommandString(cm, mi.wID - CMD_FIRST, GCS_VERBA, NULL, v, sizeof v)) &&
+            !_stricmp(v, verb))
+            return mi.wID;
+    }
+    return 0;
+}
+
+/* Windows' share sheet (Windows.ModernShare) for the items, when their menu offers it. */
+/* A site for the share handler: it asks its site, through IServiceProvider, for the window to anchor the sheet to
+ * (IOleWindow), and fails with ERROR_INVALID_WINDOW_HANDLE without one; ci.hwnd alone isn't enough. */
+typedef struct Site { IOleWindow win; IServiceProvider sp; LONG refs; HWND hwnd; } Site;
+#define SITE_OF_SP(p) ((Site *)((char *)(p) - offsetof(Site, sp)))
+static ULONG site_addref(Site *s) { return (ULONG)InterlockedIncrement(&s->refs); }
+static ULONG site_unref(Site *s) {
+    LONG n = InterlockedDecrement(&s->refs);
+    if (!n) free(s);
+    return (ULONG)n;
+}
+static HRESULT site_query(Site *s, REFIID riid, void **out) {
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IOleWindow)) *out = &s->win;
+    else if (IsEqualIID(riid, &IID_IServiceProvider)) *out = &s->sp;
+    else { *out = NULL; return E_NOINTERFACE; }
+    site_addref(s);
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE win_qi(IOleWindow *me, REFIID riid, void **out) { return site_query((Site *)me, riid, out); }
+static ULONG STDMETHODCALLTYPE win_add(IOleWindow *me) { return site_addref((Site *)me); }
+static ULONG STDMETHODCALLTYPE win_release(IOleWindow *me) { return site_unref((Site *)me); }
+static HRESULT STDMETHODCALLTYPE win_window(IOleWindow *me, HWND *out) { *out = ((Site *)me)->hwnd; return S_OK; }
+static HRESULT STDMETHODCALLTYPE win_help(IOleWindow *me, BOOL on) { (void)me; (void)on; return E_NOTIMPL; }
+static IOleWindowVtbl win_vtbl = { win_qi, win_add, win_release, win_window, win_help };
+
+static HRESULT STDMETHODCALLTYPE sp_qi(IServiceProvider *me, REFIID riid, void **out) { return site_query(SITE_OF_SP(me), riid, out); }
+static ULONG STDMETHODCALLTYPE sp_add(IServiceProvider *me) { return site_addref(SITE_OF_SP(me)); }
+static ULONG STDMETHODCALLTYPE sp_release(IServiceProvider *me) { return site_unref(SITE_OF_SP(me)); }
+/* The window is all this site has to give, whichever service it's asked for. */
+static HRESULT STDMETHODCALLTYPE sp_service(IServiceProvider *me, REFGUID service, REFIID riid, void **out) {
+    (void)service;
+    if (!IsEqualIID(riid, &IID_IOleWindow)) { *out = NULL; return E_NOINTERFACE; }
+    return site_query(SITE_OF_SP(me), riid, out);
+}
+static IServiceProviderVtbl sp_vtbl = { sp_qi, sp_add, sp_release, sp_service };
+
+static Site *site_new(HWND hwnd) {
+    Site *s = calloc(1, sizeof *s);
+    if (!s) return NULL;
+    s->win.lpVtbl = &win_vtbl;
+    s->sp.lpVtbl = &sp_vtbl;
+    s->refs = 1;
+    s->hwnd = hwnd;
+    return s;
+}
+
+bool shell_share(const wchar_t *const *paths, int count) {
+    HWND hwnd = GetActiveWindow();
+    IContextMenu *cm = items_menu(hwnd, paths, count);
+    if (!cm) return false;
+    bool ok = false;
+    HMENU pop = CreatePopupMenu();
+    if (pop && SUCCEEDED(IContextMenu_QueryContextMenu(cm, pop, 0, CMD_FIRST, CMD_LAST, CMF_NORMAL | CMF_EXPLORE))) {
+        UINT id = find_verb(cm, pop, "Windows.ModernShare");
+        if (id) {
+            IObjectWithSite *ows = NULL;
+            Site *site = site_new(hwnd);
+            if (site && SUCCEEDED(IContextMenu_QueryInterface(cm, &IID_IObjectWithSite, (void **)&ows)))
+                IObjectWithSite_SetSite(ows, (IUnknown *)&site->win);
+            CMINVOKECOMMANDINFOEX ci = { sizeof ci };
+            ci.fMask = CMIC_MASK_UNICODE;
+            ci.hwnd = hwnd;
+            ci.lpVerb = MAKEINTRESOURCEA(id - CMD_FIRST);
+            ci.lpVerbW = MAKEINTRESOURCEW(id - CMD_FIRST);
+            ci.nShow = SW_SHOWNORMAL;
+            ok = SUCCEEDED(IContextMenu_InvokeCommand(cm, (CMINVOKECOMMANDINFO *)&ci));
+            if (ows) { IObjectWithSite_SetSite(ows, NULL); IObjectWithSite_Release(ows); }
+            if (site) site_unref(site);
+        }
+    }
+    if (pop) DestroyMenu(pop);
+    IContextMenu_Release(cm);
+    return ok;
+}
+
+/* Whether this Windows has the share sheet's menu handler at all (Windows 10 1803 and later). */
+bool shell_can_share(void) {
+    static int known = -1;
+    if (known < 0) {
+        HKEY k;
+        known = RegOpenKeyExW(HKEY_CLASSES_ROOT, L"AllFilesystemObjects\\shellex\\ContextMenuHandlers\\ModernSharing", 0,
+                              KEY_READ, &k) == ERROR_SUCCESS;
+        if (known) RegCloseKey(k);
+    }
+    return known == 1;
 }
 
 bool shell_properties(const wchar_t *path) {

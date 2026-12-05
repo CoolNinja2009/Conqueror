@@ -142,8 +142,8 @@ Not yet built: the goz index (`docs/notes/goz.md` has its protocol) and a way to
   the focused pane. "Copy to the other pane" and "Move to the other pane" in the palette show where the items go
   and ask first; dragging from one pane into the other works like any drop. Ctrl+W in the second pane, or its close
   button, closes it.
-
-Not yet built: Share.
+- **Share** (command bar, dock, context menu, palette): Windows' share sheet for the selected files, where this
+  Windows has it. Folders can't be shared; the toast says to share the files inside.
 
 ## Saved state
 

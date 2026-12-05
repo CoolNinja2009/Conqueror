@@ -323,6 +323,11 @@ static void items_menu(Tab *t) {
         if (row("cx_del", IC_DELETE, "Delete", "Del", ui_ops_can_delete(t))) { close_menu(); ui_ops_delete(t, false); return; }
     }
     sep();
+    if (C.kind == CTX_ITEMS && dir_view && shell_can_share() && row("cx_share", IC_SHARE, "Share", "", ui_ops_can_share(t))) {
+        close_menu();
+        ui_ops_share(t);
+        return;
+    }
     if (row("cx_path", IC_LINK, n > 1 ? "Copy as paths" : "Copy as path", C.kind == CTX_ITEMS ? "Ctrl+Shift+C" : "", n > 0)) {
         close_menu();
         copy_as_path();
