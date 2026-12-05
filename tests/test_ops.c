@@ -5,16 +5,20 @@
 #include "ops.h"
 #include "util.h"
 
+/* A full fixture path goes through path_for_api, since a 255-character name makes it too long for a
+ * plain Win32 call. */
 static bool is_dir(const wchar_t *rel) {
-    wchar_t p[MAX_PATH * 2];
+    wchar_t p[MAX_PATH * 2], api[32768];
     fx_path(p, rel);
-    DWORD a = GetFileAttributesW(p);
+    path_for_api(api, countof(api), p);
+    DWORD a = GetFileAttributesW(api);
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
 static bool there(const wchar_t *rel) {
-    wchar_t p[MAX_PATH * 2];
+    wchar_t p[MAX_PATH * 2], api[32768];
     fx_path(p, rel);
-    return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
+    path_for_api(api, countof(api), p);
+    return GetFileAttributesW(api) != INVALID_FILE_ATTRIBUTES;
 }
 /* The name as stored on disk (to see a change of case). */
 static void disk_name(const wchar_t *rel, wchar_t *out) {
@@ -42,7 +46,15 @@ TEST(names) {
     CHECK(ops_check_name(L"nul.txt") == OPS_NAME_RESERVED);
     CHECK(ops_check_name(L"Com1") == OPS_NAME_RESERVED);
     CHECK(ops_check_name(L"LPT9.tar.gz") == OPS_NAME_RESERVED);
+    CHECK(ops_check_name(L"CON.tar.gz") == OPS_NAME_RESERVED);
     CHECK(ops_check_name(L"aux .txt") == OPS_NAME_RESERVED);
+    CHECK(ops_check_name(L"COM0") == OPS_NAME_OK);              /* not reserved, like COM10 */
+    CHECK(ops_check_name(L"LPT0") == OPS_NAME_OK);
+    /* Windows counts the superscript digits U+00B9, U+00B2 and U+00B3 as digits too, so these are
+     * reserved names. */
+    CHECK(ops_check_name(L"COM\x00B9") == OPS_NAME_RESERVED);
+    CHECK(ops_check_name(L"COM\x00B2") == OPS_NAME_RESERVED);
+    CHECK(ops_check_name(L"LPT\x00B3.tar.gz") == OPS_NAME_RESERVED);
     CHECK(ops_check_name(L".") == OPS_NAME_DOTS);
     CHECK(ops_check_name(L"..") == OPS_NAME_DOTS);
     CHECK(ops_check_name(L"trailing.") == OPS_NAME_DOTS);
@@ -101,6 +113,16 @@ TEST(renames) {
     fx_path(p, L"Folder");
     CHECK(ops_rename(p, L"Renamed folder") == 0);
     CHECK(there(L"Renamed folder\\inside.txt"));
+    fx_dir(L"Case only");
+    fx_path(p, L"Case only");
+    CHECK(ops_rename(p, L"case only") == 0);                     /* only the case */
+    disk_name(L"Case only", got);
+    CHECK_WSTR(got, L"case only");
+    fx_dir(L"taken folder");
+    fx_dir(L"mine");
+    fx_path(p, L"mine");
+    CHECK(ops_rename(p, L"taken folder") == ERROR_ALREADY_EXISTS);   /* never replaces a folder */
+    CHECK(there(L"mine") && there(L"taken folder"));
     /* open elsewhere without sharing delete: the rename is refused, the file stays */
     fx_file(L"locked.txt", "l");
     fx_path(p, L"locked.txt");
@@ -109,6 +131,45 @@ TEST(renames) {
     CHECK(ops_rename(p, L"unlocked.txt") == ERROR_SHARING_VIOLATION);
     CloseHandle(h);
     CHECK(there(L"locked.txt"));
+}
+
+TEST(long_name_folder) {
+    wchar_t name[300], p[MAX_PATH * 2];
+    for (int i = 0; i < 255; i++) name[i] = L'a';
+    name[255] = 0;
+    CHECK(ops_check_name(name) == OPS_NAME_OK);
+    CHECK(ops_new_folder(fixture_root, name) == 0);
+    CHECK(is_dir(name));
+    fx_path(p, name);
+    CHECK(ops_rename(p, L"was-long") == 0);
+    CHECK(!there(name) && is_dir(L"was-long"));
+}
+
+TEST(emoji_folder) {
+    wchar_t p[MAX_PATH * 2], got[MAX_PATH];
+    const wchar_t *emoji = L"\xD83D\xDE00";   /* U+1F600, a surrogate pair */
+    CHECK(ops_check_name(emoji) == OPS_NAME_OK);
+    CHECK(ops_new_folder(fixture_root, emoji) == 0);
+    CHECK(is_dir(emoji));
+    fx_path(p, emoji);
+    CHECK(ops_rename(p, L"emoji renamed") == 0);
+    CHECK(there(L"emoji renamed") && !there(emoji));
+    fx_path(p, L"emoji renamed");
+    CHECK(ops_rename(p, emoji) == 0);
+    disk_name(emoji, got);
+    CHECK_WSTR(got, emoji);
+}
+
+TEST(free_names_after_six) {
+    wchar_t name[300], n[64];
+    for (int i = 1; i <= 5; i++) {
+        if (i == 1) fx_dir(L"New folder");
+        else { _snwprintf(n, countof(n), L"New folder (%d)", i); fx_dir(n); }
+    }
+    CHECK(ops_free_name(fixture_root, L"New folder", name, countof(name)));
+    CHECK_WSTR(name, L"New folder (6)");
+    CHECK(ops_new_folder(fixture_root, name) == 0);
+    CHECK(is_dir(L"New folder (6)"));
 }
 
 static OpsResult wait_job(OpsJob *j) {
@@ -154,6 +215,9 @@ int main(void) {
     RUN(new_folder_and_free_names);
     RUN(renames);
     RUN(delete_permanently);
+    RUN(long_name_folder);
+    RUN(emoji_folder);
+    RUN(free_names_after_six);
     fx_end();
     return TEST_EXIT();
 }

@@ -19,8 +19,10 @@ static bool reserved_stem(const wchar_t *name) {
     while (n && name[n - 1] == L' ') n--;   /* "CON .txt" is CON too */
     for (int i = 0; i < 4; i++)
         if (n == 3 && !_wcsnicmp(name, fixed[i], 3)) return true;
-    if (n == 4 && (!_wcsnicmp(name, L"COM", 3) || !_wcsnicmp(name, L"LPT", 3)) && name[3] >= L'1' && name[3] <= L'9')
-        return true;
+    /* COM1-COM9 and LPT1-LPT9, and the superscript ¹ ² ³, which Windows reserves as well */
+    wchar_t d = n == 4 ? name[3] : 0;
+    bool digit = (d >= L'1' && d <= L'9') || d == 0x00B9 || d == 0x00B2 || d == 0x00B3;
+    if (digit && (!_wcsnicmp(name, L"COM", 3) || !_wcsnicmp(name, L"LPT", 3))) return true;
     return false;
 }
 

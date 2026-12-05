@@ -11,6 +11,12 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, Review of freebuff's name and rename tests
+- Reviewed: freebuff's `tests/test_ops.c` change is kept as it is, apart from removing the `// FAILS:` markers.
+- Fixed: `ops_check_name` now also refuses `COM¹`-`COM³` and `LPT¹`-`LPT³` (U+00B9, U+00B2, U+00B3), which
+  Windows reserves (`src/ops.c`).
+- Checked: Release build, ctest 7/7.
+
 ## 2026-12-05, claude, S2 settings and pins
 - Changed: `main.c` loads the user's choices at start (`settings_load`) and writes only what changed each frame
   (`settings_save`): appearance, theme, glass, hidden items, preview and navigation panes, column widths. With
