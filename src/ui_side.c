@@ -48,10 +48,12 @@ static bool item(const Item *it, int index, bool selected) {
     bool clicked = false;
     bare_row(.id = it->id, .width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 12 + it->indent }, .gap = 10,
              .align = BARE_CENTER, .radius = L.liquid ? L.r_control : 4,
-             .hover = { .color = selected ? BARE_CLEAR : L.hover }, .press = { .scale = L.liquid ? 0.98f : 0 },
+             .color = ui_dnd_hot(it->id) ? L.accent_soft : BARE_CLEAR, .border = ui_dnd_hot(it->id) ? 1.0f : 0,
+             .border_color = L.accent, .hover = { .color = selected ? BARE_CLEAR : L.hover }, .press = { .scale = L.liquid ? 0.98f : 0 },
              .cursor = it->enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .animate = L.fast) {
         BareState s = bare_this();
         if (index < 64) item_rects[index] = s.rect;
+        if (it->enabled && it->kind == LOC_DIR && it->path) ui_dnd_zone(it->id, s.rect, it->path);
         clicked = s.clicked && it->enabled;
         if (s.right_clicked && it->enabled && it->kind == LOC_DIR && it->path) {
             if (it->pinned) ui_ctx_pin(it->path);
@@ -137,6 +139,7 @@ void ui_sidebar(void) {
                     .pad = { L.liquid ? 0.0f : 6.0f, 8, 10, 8 }, .gap = L.liquid ? 2.0f : 1.0f) {
             BareRect col = bare_this().rect;
             BareVec2 sc = bare_this().scroll;
+            ui_dnd_clip(col);
             /* the selection surface, behind the items: it slides when the location changes */
             if (sel >= 0 && item_rects[sel].w > 0) {
                 BareRect r = item_rects[sel];
@@ -162,6 +165,7 @@ void ui_sidebar(void) {
                     if (t) tab_go(t, items[i].kind, items[i].path, NULL);
                 }
             }
+            ui_dnd_unclip();
         }
     }
     if (show && !L.liquid) bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);

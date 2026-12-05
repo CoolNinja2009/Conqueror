@@ -203,7 +203,7 @@ bool ui_xfer_is_cut(const Tab *t, const FsEntry *e) {
     return false;
 }
 
-static int selection(Tab *t, wchar_t ***out) {
+int ui_xfer_selection(Tab *t, wchar_t ***out) {
     *out = NULL;
     int cap = t->sel.count ? t->sel.count : 1, n = 0;
     wchar_t **list = calloc((size_t)cap, sizeof *list);
@@ -227,7 +227,7 @@ bool ui_xfer_can_paste(const Tab *t) { return t && t->kind == LOC_DIR && t->path
 void ui_xfer_copy(Tab *t, bool cut) {
     if (!ui_xfer_can_copy(t)) return;
     wchar_t **list;
-    int n = selection(t, &list);
+    int n = ui_xfer_selection(t, &list);
     if (!n) return;
     if (!clip_put_files((const wchar_t *const *)list, n, cut, owner())) {
         app_toast("Couldn't use the clipboard. Another app may be holding it; try again.");
@@ -254,7 +254,7 @@ void ui_xfer_copy(Tab *t, bool cut) {
 
 static struct {
     bool open;
-    bool move;
+    bool move, from_cut;
     uint32_t tab, seq;
     wchar_t **paths;
     int count;
@@ -271,66 +271,93 @@ static void question_close(void) {
     memset(&Q, 0, sizeof Q);
 }
 
-static void paste_start(wchar_t **paths, int n, bool move, uint32_t seq, Tab *t, OpsConflict how) {
+static void paste_start(wchar_t **paths, int n, bool move, bool from_cut, uint32_t seq, const wchar_t *dest,
+                        uint32_t tab, OpsConflict how) {
     const wchar_t **dirs = malloc(sizeof *dirs * (size_t)n);
     if (!dirs) return;
-    for (int i = 0; i < n; i++) dirs[i] = t->path;
-    if (job_start(move ? DO_MOVE : DO_COPY, paths, dirs, NULL, n, how, t->uid)) {
-        X.from_cut = move;
+    for (int i = 0; i < n; i++) dirs[i] = dest;
+    if (job_start(move ? DO_MOVE : DO_COPY, paths, dirs, NULL, n, how, tab)) {
+        X.from_cut = from_cut;
         X.seq = seq;
     }
     free(dirs);
 }
 
+/* Copies or moves list into dest: refuses a folder into itself, asks when names are taken there, then starts.
+ * Takes the list over. from_cut: it came off the clipboard as a cut (seq: the clipboard then). */
+static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint32_t seq, const wchar_t *dest,
+                          uint32_t tab) {
+    int here = 0, taken = 0;
+    for (int i = 0; i < n; i++) {
+        DWORD a = GetFileAttributesW(list[i]);
+        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && ops_inside(dest, list[i])) {
+            char name[NAME_MAX_U8];
+            leaf_u8(name, sizeof name, list[i]);
+            app_toast("\"%s\" can't go inside itself. Choose another folder.", name);
+            free_list(list, n);
+            return;
+        }
+        if (parent_is(list[i], dest)) here++;
+        else if (ops_taken(dest, path_leaf(list[i]))) {
+            if (taken < LISTED) leaf_u8(Q.taken[taken], NAME_MAX_U8, list[i]);
+            taken++;
+        }
+    }
+    if (move && here == n) {
+        app_toast(n == 1 ? "It's already in this folder." : "They're already in this folder.");
+        free_list(list, n);
+        return;
+    }
+    if (!taken) {   /* a copy into its own folder gets "name - Copy", as in Explorer */
+        paste_start(list, n, move, from_cut, seq, dest, tab, OPS_KEEP_BOTH);
+        free_list(list, n);
+        return;
+    }
+    Q.open = true;
+    Q.move = move;
+    Q.from_cut = from_cut;
+    Q.tab = tab;
+    Q.seq = seq;
+    Q.paths = list;
+    Q.count = n;
+    Q.taken_count = taken;
+    wcsncpy(Q.dest, dest, ADDR_MAX - 1);
+    if (path_is_root(Q.dest)) u8_from_w(Q.dest_u8, sizeof Q.dest_u8, Q.dest, -1);
+    else leaf_u8(Q.dest_u8, sizeof Q.dest_u8, Q.dest);
+}
+
 void ui_xfer_paste(Tab *t) {
     if (!t || t->kind != LOC_DIR || !t->path) return;
     if (X.job) { app_toast("Wait for the current transfer to finish, then paste."); return; }
+    if (Q.open) return;
     wchar_t **list;
     bool cut = false;
     uint32_t seq = clip_seq();
     int n = clip_get_files(&list, &cut, owner());
     if (!n) { app_toast("There are no files on the clipboard. Copy or cut some first."); return; }
-    int here = 0, taken = 0;
-    for (int i = 0; i < n; i++) {
-        DWORD a = GetFileAttributesW(list[i]);
-        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && ops_inside(t->path, list[i])) {
-            char name[NAME_MAX_U8];
-            leaf_u8(name, sizeof name, list[i]);
-            app_toast("\"%s\" can't go inside itself. Choose another folder.", name);
-            clip_free_list(list, n);
-            return;
-        }
-        if (parent_is(list[i], t->path)) here++;
-        else if (ops_taken(t->path, path_leaf(list[i]))) {
-            if (taken < LISTED) leaf_u8(Q.taken[taken], NAME_MAX_U8, list[i]);
-            taken++;
-        }
-    }
-    if (cut && here == n) {
-        app_toast(n == 1 ? "It's already in this folder." : "They're already in this folder.");
-        clip_free_list(list, n);
-        return;
-    }
-    if (!taken) {   /* a copy into its own folder gets "name - Copy", as in Explorer */
-        paste_start(list, n, cut, seq, t, OPS_KEEP_BOTH);
-        clip_free_list(list, n);
-        return;
-    }
-    Q.open = true;
-    Q.move = cut;
-    Q.tab = t->uid;
-    Q.seq = seq;
-    Q.paths = list;
-    Q.count = n;
-    Q.taken_count = taken;
-    wcsncpy(Q.dest, t->path, ADDR_MAX - 1);
-    snprintf(Q.dest_u8, sizeof Q.dest_u8, "%s", t->title);
+    /* clip_get_files' list is freed the same way (malloc'd names in a calloc'd array) */
+    transfer_into(list, n, cut, cut, seq, t->path, t->uid);
+}
+
+void ui_xfer_drop(const wchar_t *const *paths, int n, bool move, const wchar_t *dest) {
+    if (n <= 0 || !dest || !dest[0]) return;
+    if (X.job) { app_toast("Wait for the current transfer to finish, then drop."); return; }
+    if (Q.open) return;
+    wchar_t **list = calloc((size_t)n, sizeof *list);
+    if (!list) return;
+    int k = 0;
+    for (int i = 0; i < n; i++)
+        if (paths[i] && (list[k] = w_dup(paths[i]))) k++;
+    if (!k) { free(list); return; }
+    Tab *t = active_tab();
+    transfer_into(list, k, move, false, 0, dest, t ? t->uid : 0);
 }
 
 static void question_answer(OpsConflict how) {
-    Tab *t = tab_by_uid(Q.tab);
-    if (t && t->kind == LOC_DIR && t->path && same_dir(t->path, Q.dest)) paste_start(Q.paths, Q.count, Q.move, Q.seq, t, how);
-    else app_toast("That folder isn't open anymore. Nothing was pasted.");
+    DWORD a = GetFileAttributesW(Q.dest);
+    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
+        paste_start(Q.paths, Q.count, Q.move, Q.from_cut, Q.seq, Q.dest, Q.tab, how);
+    else app_toast("That folder isn't there anymore. Nothing was changed.");
     question_close();
 }
 

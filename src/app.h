@@ -397,7 +397,20 @@ void ui_toolbar(void);               /* back, forward, up, refresh, address, sea
 void ui_sidebar(void);
 void ui_main(void);                  /* command bar, the folder, status line */
 void ui_preview(void);
-void ui_overlays(void);              /* menus, address suggestions, toast, review sheet */
+void ui_overlays(void);
+/* Drag and drop (ui_dnd.c). Files from Explorer or the desktop drop on folders, the list's own folder, pinned
+ * folders and drives; selected items drag to those, and out to Explorer and other apps. */
+void ui_dnd_frame(void);                    /* each frame, before the UI */
+void ui_dnd_after_frame(void);              /* after it: a drag that left the window goes on in Windows's own loop */
+void ui_dnd_zone(BareId id, BareRect r, const wchar_t *dir);   /* a folder things can be dropped into, where it was drawn */
+void ui_dnd_clip(BareRect r);               /* zones after this are cut to r (a scrolled list) ... */
+void ui_dnd_unclip(void);                   /* ... until this */
+bool ui_dnd_hot(BareId id);                 /* a drag is over this zone and would drop there */
+bool ui_dnd_active(void);                   /* one of ours is under way: clicks and keys wait */
+bool ui_dnd_swallow(void);                  /* the click that ended a drag: ignore it */
+bool ui_dnd_press(BareId id, bool pressed, BareRect r);   /* each frame per draggable item: true when its drag starts */
+void ui_dnd_start(Tab *t);                  /* drags t's selection */
+void ui_dnd_overlay(void);                  /* what's being dragged, at the pointer */              /* menus, address suggestions, toast, review sheet */
 void ui_files_keys(void);            /* keyboard selection in the list */
 void ui_backdrop(void);              /* Liquid's light behind the glass when there's no desktop picture */
 void ui_commandbar(void);            /* Normal: the command bar under the toolbar (Liquid puts it in ui_main) */
@@ -423,6 +436,9 @@ bool ui_xfer_can_copy(const Tab *t);
 bool ui_xfer_can_paste(const Tab *t);
 void ui_xfer_copy(Tab *t, bool cut);
 void ui_xfer_paste(Tab *t);                   /* into the tab's folder */
+/* Dropped items: copies or moves them into dest, asking first when names there are taken (copies the list). */
+void ui_xfer_drop(const wchar_t *const *paths, int n, bool move, const wchar_t *dest);
+int  ui_xfer_selection(Tab *t, wchar_t ***out);   /* full paths of the selection (or the focused item); free each */
 bool ui_xfer_is_cut(const Tab *t, const FsEntry *e);   /* cut and not pasted yet: shown dimmed */
 bool ui_xfer_busy(void);
 bool ui_xfer_sheet_open(void);

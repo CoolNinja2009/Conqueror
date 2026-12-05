@@ -267,6 +267,20 @@ static void snippet_line(const FsEntry *e) {
     }
 }
 
+/* A row or tile: a drag starts once the pointer moves a little with the button down on it (selecting it first
+ * when it isn't), and a folder is somewhere to drop. */
+static void drag_source(Tab *t, const FsEntry *e, int pos, BareState s, BareId id) {
+    if (ui_dnd_press(id, s.pressed, s.rect)) {
+        if (!tab_selected(t, e->id)) click_select(t, e, pos);
+        ui_dnd_start(t);
+    }
+    if (fs_is_dir(e)) {
+        wchar_t p[ADDR_MAX];
+        tab_entry_path(t, e, p, ADDR_MAX);
+        ui_dnd_zone(id, s.rect, p);
+    }
+}
+
 static void detail_row(Tab *t, int pos, bool *row_clicked) {
     const FsEntry *e = tab_at(t, pos);
     if (!e) return;
@@ -279,12 +293,16 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
     else fmt_size(size, sizeof size, e->size);
     bool hidden = (e->attrs & (FS_ATTR_HIDDEN | FS_ATTR_SYSTEM)) != 0;
     bool open = false;
-    bare_column(.id = row_id("row", e->id), .width = BARE_GROW, .height = rh, .justify = BARE_CENTER,
-                .radius = L.liquid ? L.r_control : 4.0f, .color = sel ? L.sel : BARE_CLEAR, .border = 1,
-                .border_color = sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
+    BareId rid = row_id("row", e->id);
+    bool hot = ui_dnd_hot(rid);
+    bare_column(.id = rid, .width = BARE_GROW, .height = rh, .justify = BARE_CENTER,
+                .radius = L.liquid ? L.r_control : 4.0f, .color = hot ? L.accent_soft : sel ? L.sel : BARE_CLEAR, .border = 1,
+                .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = ui_xfer_is_cut(t, e) ? 0.45f : hidden ? 0.6f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
-        if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
+        drag_source(t, e, pos, s, rid);
+        if (s.clicked && ui_dnd_swallow()) *row_clicked = true;
+        else if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
         if (s.right_clicked) {
             *row_clicked = true;
             if (!tab_selected(t, e->id)) click_select(t, e, pos);
@@ -346,10 +364,13 @@ static void details(Tab *t) {
         t->scroll_y = s.scroll.y;
         t->view_h = s.rect.h;
         t->view_w = s.rect.w;
+        if (t->kind == LOC_DIR && t->path && !tab_searching(t)) ui_dnd_zone(tab_list_id(t), s.rect, t->path);
+        ui_dnd_clip(s.rect);
         bare_visible(i, n, row_height(t)) {
             detail_row(t, i, &row_clicked);
         }
-        if (s.clicked && !row_clicked) { tab_select_none(t); kb_focus = false; }
+        ui_dnd_unclip();
+        if (s.clicked && !row_clicked && !ui_dnd_swallow()) { tab_select_none(t); kb_focus = false; }
         if (s.right_clicked && !row_clicked && t->kind == LOC_DIR) { tab_select_none(t); ui_ctx_space(); }
     }
     if (t->reveal) {
@@ -370,13 +391,17 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
     if (!e) return;
     bool sel = tab_selected(t, e->id), foc = kb_focus && t->focus == e->id;
     bool open = false;
-    bare_column(.id = row_id("tile", e->id), .width = TILE_W, .height = TILE_H, .padding = 8, .gap = 8,
-                .align = BARE_CENTER, .radius = L.liquid ? 16.0f : 6.0f, .color = sel ? L.sel : BARE_CLEAR, .border = 1,
-                .border_color = sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
+    BareId rid = row_id("tile", e->id);
+    bool hot = ui_dnd_hot(rid);
+    bare_column(.id = rid, .width = TILE_W, .height = TILE_H, .padding = 8, .gap = 8,
+                .align = BARE_CENTER, .radius = L.liquid ? 16.0f : 6.0f, .color = hot ? L.accent_soft : sel ? L.sel : BARE_CLEAR, .border = 1,
+                .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .press = { .scale = L.liquid ? 0.97f : 0 },
                 .opacity = ui_xfer_is_cut(t, e) ? 0.45f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
-        if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
+        drag_source(t, e, pos, s, rid);
+        if (s.clicked && ui_dnd_swallow()) *row_clicked = true;
+        else if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
         if (s.right_clicked) {
             *row_clicked = true;
             if (!tab_selected(t, e->id)) click_select(t, e, pos);
@@ -422,12 +447,15 @@ static void tiles(Tab *t) {
         t->scroll_y = s.scroll.y;
         t->view_h = s.rect.h;
         t->view_w = s.rect.w;
+        if (t->kind == LOC_DIR && t->path && !tab_searching(t)) ui_dnd_zone(tab_list_id(t), s.rect, t->path);
+        ui_dnd_clip(s.rect);
         bare_visible(r, rows, TILE_H) {
             bare_row(.id = BARE_IDI("trow", (uint32_t)r), .height = TILE_H, .gap = TILE_GAP) {
                 for (int c = 0; c < cols && r * cols + c < n; c++) tile(t, r * cols + c, &row_clicked);
             }
         }
-        if (s.clicked && !row_clicked) { tab_select_none(t); kb_focus = false; }
+        ui_dnd_unclip();
+        if (s.clicked && !row_clicked && !ui_dnd_swallow()) { tab_select_none(t); kb_focus = false; }
         if (s.right_clicked && !row_clicked && t->kind == LOC_DIR) { tab_select_none(t); ui_ctx_space(); }
     }
     if (t->reveal) {
@@ -579,6 +607,7 @@ static void type_ahead(Tab *t, char c) {
 }
 
 void ui_files_keys(void) {
+    if (ui_dnd_active()) return;   /* Esc ends the drag, nothing else */
     Tab *t = active_tab();
     if (!t || !tab_lists(t)) {
         if (t && bare_key_pressed(BARE_KEY_BACKSPACE)) tab_back(t);

@@ -88,7 +88,34 @@ Rules for every agent:
   with a migration-version table. A draft only; claude decides the final schema.
 - [x] `[claude]` First file operations: New folder, Rename, Delete (Recycle Bin; Shift+Delete asks, then
   deletes permanently), through the Windows shell, with their UI.
-- [ ] `[claude]` Transfer engine, undo, clipboard and drag/drop (COM/OLE), and all their UI.
+- [x] `[claude]` Transfer engine, undo and clipboard (COM/OLE), and their UI.
+- [x] `[claude]` Drag and drop: files from Explorer onto folders, the list, pinned folders and drives; dragging the
+  selection inside the window and out to Explorer (`src/ui_dnd.c`).
+- [ ] `[claude]` Bulk rename with a before/after preview (core in `src/rename.c`, sheet in `src/ui_rename.c`).
+- [ ] `[claude]` Split view: two panes, each with its own location and history; commands act on the focused pane and
+  a transfer across panes shows the destination first.
+- [ ] `[claude]` Share through the Windows share sheet where it's supported.
+- [ ] `[freebuff]` **Drop and transfer edge cases.** In `tests/test_transfer.c` only, add cases through `ops_transfer`:
+  a folder moved into its own subfolder (`OPS_ITEM_INTO_ITSELF`, nothing changed on disk); a copy into the folder
+  it's already in (the copy gets a free name, the original is untouched); a move into the folder it's already in
+  (skipped, untouched); five files from three different folders moved into one folder in one job, two of them with
+  a taken name and `OPS_KEEP_BOTH`; the same with `OPS_SKIP`; Cyrillic, CJK and emoji names moved and moved back.
+  Fixtures only under `fixture_root`. Leave a failing case in with `// FAILS:` and the output; don't change `src/ops.c`.
+- [ ] `[freebuff]` **Bulk rename tests.** Waits for claude's `src/rename.h` (this file will say when it's in). Then
+  `tests/test_rename.c` only, plus its line in the test list in `CMakeLists.txt`: the cases listed at the top of
+  `src/rename.h`.
+- [ ] `[chatgpt]` **Wording for drag and drop, bulk rename and split view.** Write `docs/notes/m3-wording.md`: the
+  drag label at the pointer ("Move to Documents", "Copy to D:", "Can't go inside itself"), each drop refusal, the
+  bulk rename sheet (find and replace, numbering, case, extension kept or changed, the preview's columns, a name
+  that's taken or refused, and the toast after), and split view (opening and closing the second pane, the
+  question before a transfer across panes, and which pane commands act on). Use the "File management" section of
+  PRODUCT_SPEC.md and `docs/notes/file-ops-wording.md` for tone. Sentence case, no exclamation marks. Documents only.
+- [ ] `[chatgpt]` **Manual test script for drag and drop and bulk rename.** Write `docs/notes/m3-manual-test.md`:
+  numbered steps in a folder made by `tools/make_fixture.ps1 -Count 50 -Variety`, with the expected result of each,
+  in both appearances: drag from Explorer onto a folder row, the list, a pinned folder and a drive (same drive
+  moves, another drive copies, Ctrl copies, Shift moves); drag out to Explorer and the desktop; drag a folder onto
+  itself; a drop with taken names; Esc during a drag; then bulk rename of 20 files with numbering and a taken name,
+  and Undo. Documents only.
 - [x] `[freebuff]` **Name and rename edge cases.** In `tests/test_ops.c` only, add cases for: `COM0` and `LPT0`,
   the superscript forms `COM¹` `COM²` `COM³` (U+00B9, U+00B2, U+00B3; Windows reserves these too), `CON.tar.gz`,
   a name of exactly 255 characters made into a real folder, an emoji name made into a folder and renamed back,
@@ -174,6 +201,48 @@ Order: **S1** first, then S2 to S4 in any order. The tasks for other agents can 
   Cyrillic, CJK and emoji opens with `DB_OK`. An empty (0-byte) `state.db` opens with `DB_OK`. A state folder
   path that is actually a file gives `DB_NOT_SAVED` and a non-empty `db_problem()`. Never point it at the real
   `%LOCALAPPDATA%`. Leave a failing case in with a `// FAILS:` comment and don't change `src/db.c`.
+
+## Milestone 4: Media
+
+The spec's "Video thumbnails and playback" section. Order: research and fixtures first, then claude builds watch
+history (it's SQLite, so it can start now), posters, then the mpv adapter, then the VLC helper.
+
+- [ ] `[gemini]` **mpv IPC research note.** Write `docs/notes/mpv.md` from mpv's own manual (cite each page and
+  section): starting mpv with `--input-ipc-server` on a named pipe on Windows and choosing a private pipe name; the
+  JSON IPC protocol (commands, `request_id`, replies, async events); `observe_property` for `path`, `time-pos`,
+  `duration`, `pause`, `eof-reached`; the `file-loaded`, `seek`, `playback-restart` and `end-file` events with every
+  `reason`; how to seek only after the right file has loaded (`--start` versus a `seek` command); what happens to
+  the pipe when mpv crashes or is killed; and which mpv build to ship (where Windows builds come from, their license,
+  and the files needed). Mark anything you couldn't confirm. Documents only.
+- [ ] `[gemini]` **LibVLC research note.** Write `docs/notes/libvlc.md` from videolan.org and the LibVLC API docs:
+  the current stable LibVLC major version and how its Windows SDK and runtime are published, the files and plugin
+  folder a helper needs (and `plugins.dat`), the events for media changes, time changes and the end of playback,
+  setting the start time, audio and subtitle track lists, fullscreen with an app's own window, and the LGPL
+  obligations for shipping it. Mark anything you couldn't confirm. Documents only.
+- [ ] `[gemini]` **Thumbnail and poster research note.** Write `docs/notes/thumbnails.md` from Microsoft's docs and
+  ffmpeg.org: `IShellItemImageFactory::GetImage` and `IThumbnailCache` flags, especially how to never download an
+  online-only file (`SIIGBF_INCACHEONLY`, `WTS_INCACHEONLY` and the placeholder attributes); how long they can block;
+  reading a video's duration from the property system (`System.Media.Duration`) without opening the file; and as the
+  fallback, ffmpeg and ffprobe command lines for one poster frame and the duration, with timeouts, plus which FFmpeg
+  build (LGPL or GPL) fits an AGPL app. Mark anything you couldn't confirm. Documents only.
+- [ ] `[freebuff]` **Media fixture script.** Write `tools/make_media_fixture.ps1` only. It takes `-Path` and an ffmpeg
+  path (`-Ffmpeg`, or stops with a clear message when there's none) and makes, inside that folder only: short test
+  videos made with ffmpeg's `testsrc` and `sine` sources of 5 s, 61 s and 5 min 30 s in mp4, mkv and webm; one with
+  a Cyrillic and one with an emoji name; a 0-byte `.mp4`; a file of random bytes named `.mkv`; and a video in a
+  10-level nested folder. It writes `expected.json` with each file's name and duration in seconds. Running it twice
+  works. Done when it runs clean in a fresh `%TEMP%` folder.
+- [ ] `[chatgpt]` **Media wording and manual test.** Write `docs/notes/media-wording.md`: the text for Play, Resume
+  and Start over, the progress label ("24 of 90 minutes", unknown duration, watched), Mark watched and Clear
+  progress, Continue watching (heading and empty state), choosing mpv or VLC, a player that's missing or crashed,
+  private playback, and the Clear playback history button. Then numbered manual test steps for the spec's "Media
+  recovery" row and for resuming after a rename and a restart, in both appearances. Use the "Video thumbnails and
+  playback" section of PRODUCT_SPEC.md. Sentence case, no exclamation marks. Documents only.
+- [ ] `[claude]` Watch history: the `watch_history` table (identity by volume and file ID, path and fingerprint as the
+  fallback, session order), checkpoints, Mark watched, Clear progress, and its Clear button.
+- [ ] `[claude]` Posters and durations: Windows thumbnails for visible tiles, a bounded background queue that drops
+  scrolled-away requests, the progress bar on video tiles, and an ffmpeg fallback once `docs/notes/thumbnails.md` is in.
+- [ ] `[claude]` mpv adapter (needs `docs/notes/mpv.md`), then the VLC helper (needs `docs/notes/libvlc.md`); Play,
+  Resume and Start over; Continue watching and sort by last watched.
 
 ## Distribution
 

@@ -123,7 +123,15 @@ Not yet built: the goz index (`docs/notes/goz.md` has its protocol) and a way to
 - **After:** a toast says what happened, with counts when only some items could be deleted, and the selection
   drops items that are gone.
 
-Not yet built: Undo, Cut/Copy/Paste and drag and drop (the transfer engine), Share, and bulk rename.
+- **Drag and drop:** files dragged from Explorer, the desktop or another app drop on a folder row or tile, on the
+  list (into the folder it shows), and on pinned folders and drives in the sidebar. As in Explorer, it moves on the
+  same drive and copies to another; Ctrl copies and Shift moves. Selected items drag the same way inside the
+  window, with a label at the pointer saying what a drop would do, and Esc cancels. Past the window's edge the drag
+  continues as Windows's own, so Explorer and other apps take the items. Drops get the same checks, the question
+  about taken names, the transfer panel and Undo as Paste. Shortcuts (Alt) aren't made.
+  `BARESPLORER_DND_LOG=<file>` logs what the drag code decides.
+
+Not yet built: Share and bulk rename.
 
 ## Saved state
 

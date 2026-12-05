@@ -665,6 +665,9 @@ void tab_update(Tab *t) {
     if (t->snap.version != t->view_version || strcmp(t->filter, t->view_filter) != 0) {
         rebuild_view(t);
         t->sel_dirty = true;
+        /* Bare hit-tests against where things were drawn last frame: one more frame after the rows move, so a
+         * press right after (with the pointer still) lands on the row now under it, not the one there before */
+        bare_wake_in(0.03f);
     }
     if (t->sel_dirty) update_sel_stats(t);
 

@@ -11,6 +11,26 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-05, claude, drag and drop, and tasks for milestones 2 to 4
+- Changed: new `src/ui_dnd.c`. It replaces SDL's drop target on the window with an OLE one that reads CF_HDROP,
+  finds the folder under the pointer among zones the UI registers each frame (folder rows and tiles, the list's
+  own folder when not searching, pinned folders and drives), picks Explorer's effect (same drive moves, another
+  copies, Ctrl/Shift), labels the drag image through IDropTargetHelper and DROPDESCRIPTION, and does the drop next
+  frame through `ui_xfer_drop`. A move is reported back as an optimized move (performed NONE, logical MOVE), so the
+  source never deletes. Our own drags are drawn by Bare inside the window; past the edge they go to SHDoDragDrop
+  with the shell's data object. `ui_transfer.c`: paste and drop share `transfer_into` (any destination folder).
+  `ui_files.c`/`ui_side.c`: zones, the drop highlight, drag start. `tabs.c`: one more frame after a view rebuild,
+  because Bare hit-tests against last frame's layout and a press right after a refresh landed on the row that was
+  there before (found while testing: a drag picked up the wrong item). TASKS.md: work for all agents for
+  milestones 3 and 4.
+- Checked: Release build, ctest 7/7. In `%TEMP%s-dnd`: dragged a file and folders onto folder rows, onto a pinned
+  fixture folder in the sidebar, a folder onto itself ("Can't go inside itself"), a drag started right after a drop,
+  Ctrl+Z after a drop, in Liquid and Normal; the disk matched each time.
+- Open: not tested with the test tool (it can't drag over Explorer): a drop from Explorer or the desktop, and a drag
+  out of the window to Explorer and back. The first press on an inactive window doesn't start a drag. No autoscroll
+  near the list's edges, no spring-loaded folders, no drops on tabs or the breadcrumb. Bare's one-frame-old hit
+  test is worth fixing in Bare itself.
+
 ## 2026-12-05, claude, S5 clear history controls, and typed-path casing
 - Changed: new `src/history.c` (migration 5, `history`: kind, norm, value, used_at, uses; newest 100 per kind)
   records folders entered (`enter()` in `tabs.c`), searches (Enter or leaving the box with text) and commands

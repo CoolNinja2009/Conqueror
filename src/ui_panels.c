@@ -655,5 +655,6 @@ void ui_overlays(void) {
     ui_history_sheet();
     ui_ctx_overlay();
     ui_palette();
+    ui_dnd_overlay();
     toast();
 }

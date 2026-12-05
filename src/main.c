@@ -323,6 +323,7 @@ static void frame(void) {
     app.win = bare_window_size();
     settings_follow_system();
     for (int i = 0; i < app.tab_count; i++) tab_update(app.tabs[i]);
+    ui_dnd_frame();
     ui_ops_update();
     ui_xfer_update();
     shortcuts();
@@ -419,6 +420,7 @@ int main(void) {
     while (bare_frame()) {
         double t0 = precise_ms();
         frame();
+        ui_dnd_after_frame();
         if (ft) fprintf(ft, "%.3f %.3f\n", precise_ms() - t0, t0 - last);
         last = t0;
     }
