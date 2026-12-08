@@ -56,7 +56,21 @@ bool player_find_mpv(wchar_t *out, int cap) {
             if (path_join(out, cap, dir, beside[i]) && is_file(out)) return true;
     }
     n = SearchPathW(NULL, L"mpv.exe", NULL, (DWORD)cap, out, NULL);
-    return n > 0 && n < (DWORD)cap && is_file(out);
+    if (n > 0 && n < (DWORD)cap && is_file(out)) return true;
+    /* mpv's installer registers it under App Paths (what Run and ShellExecute use) without touching PATH */
+    static const HKEY roots[] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+    for (int i = 0; i < countof(roots); i++) {
+        wchar_t v[WATCH_PATH];
+        DWORD size = sizeof v;
+        if (RegGetValueW(roots[i], L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\mpv.exe", NULL,
+                         RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL, v, &size) != ERROR_SUCCESS)
+            continue;
+        wchar_t *p = v;
+        size_t vlen = wcslen(p);
+        if (vlen >= 2 && p[0] == L'"' && p[vlen - 1] == L'"') { p[vlen - 1] = 0; p++; }
+        if (ExpandEnvironmentStringsW(p, out, (DWORD)cap) - 1 < (DWORD)cap && is_file(out)) return true;
+    }
+    return false;
 }
 
 /* ---- JSON: just enough to read mpv's messages (one object per line) ---- */
@@ -433,6 +447,13 @@ int player_running(void) {
         if (x->thread && WaitForSingleObject(x->thread, 0) == WAIT_TIMEOUT) n++;
     ReleaseSRWLockShared(&P.lock);
     return n;
+}
+
+void player_kill(void) {
+    AcquireSRWLockShared(&P.lock);
+    for (Player *x = P.list; x; x = x->next)
+        if (x->process) TerminateProcess(x->process, 1);
+    ReleaseSRWLockShared(&P.lock);
 }
 
 bool player_wait(int ms) {

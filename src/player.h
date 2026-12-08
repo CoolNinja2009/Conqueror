@@ -11,7 +11,7 @@
  * mpv's own watch-later positions out of it.
  *
  * mpv is found from, in order: the player.mpv setting, BARESPLORER_MPV, mpv.exe next to BareSplorer.exe (or in its
- * mpv folder), then PATH. */
+ * mpv folder), PATH, then Windows' App Paths entry for mpv.exe (where mpv's own installer registers it). */
 #ifndef SPLORER_PLAYER_H
 #define SPLORER_PLAYER_H
 
@@ -43,5 +43,7 @@ void player_quit(void);
 bool player_follow_pipe(const wchar_t *pipe, const wchar_t *file);
 /* Tests: waits up to ms for every player to finish. */
 bool player_wait(int ms);
+/* Tests: ends every mpv this run started, as a crash would. */
+void player_kill(void);
 
 #endif

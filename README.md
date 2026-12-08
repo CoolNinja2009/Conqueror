@@ -215,7 +215,8 @@ What's saved now:
   `--input-ipc-server` on a pipe with a random name, talks to it only if that pipe belongs to the mpv it started,
   and saves the position every 5 s while playing, on pause, after a seek, when the file ends (watched), when a
   playlist moves on, and when mpv quits or crashes. mpv is found from the `player.mpv` setting, `BARESPLORER_MPV`,
-  next to BareSplorer.exe (or in an `mpv` folder there), then PATH. Closing BareSplorer saves each player's place
+  next to BareSplorer.exe (or in an `mpv` folder there), PATH, then Windows' App Paths entry (where mpv's
+  installer registers it). Closing BareSplorer saves each player's place
   and leaves mpv playing, untracked from then on.
 - **For the players:** `watch_begin` starts a session, `watch_checkpoint` saves position and
   length, `WATCH_ENDED` marks it watched. A checkpoint from an older session than the newest is ignored, so a

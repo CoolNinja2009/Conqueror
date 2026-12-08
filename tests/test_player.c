@@ -296,6 +296,43 @@ TEST(finding_mpv) {
     SetEnvironmentVariableW(L"BARESPLORER_MPV", NULL);
 }
 
+/* Only with BARESPLORER_TEST_VIDEO (a video of 30 s to a few minutes) and mpv installed: real playback. The end
+ * marks it watched; a start position is honoured and a killed mpv keeps its latest position. */
+TEST(real_mpv) {
+    wchar_t video[MAX_PATH * 2], mpv[MAX_PATH * 2];
+    if (!GetEnvironmentVariableW(L"BARESPLORER_TEST_VIDEO", video, MAX_PATH * 2) || !player_find_mpv(mpv, MAX_PATH * 2)) {
+        printf("  skipped (set BARESPLORER_TEST_VIDEO and install mpv)\n");
+        return;
+    }
+    printf("  mpv: %ls\n", mpv);
+    WatchKey k;
+    CHECK(watch_identify(video, &k));
+    watch_clear(&k);
+    WatchInfo w = { 0 };
+    CHECK(player_play(video, 0) == PLAYER_STARTED);
+    for (int i = 0; i < 100 && !(watch_find(&k, &w) && w.duration_ms > 0); i++) Sleep(100);   /* a pause or 5 s */
+    int64_t length = w.duration_ms;
+    printf("  length %lld ms\n", (long long)length);
+    player_kill();
+    CHECK(player_wait(5000));
+    CHECK(length > 0);
+    /* to the end from 8 s before it */
+    CHECK(player_play(video, length - 8000) == PLAYER_STARTED);
+    for (int i = 0; i < 300 && !(watch_find(&k, &w) && w.completed); i++) Sleep(100);
+    printf("  after the end: position %lld, completed %d\n", (long long)w.position_ms, w.completed);
+    CHECK(watch_find(&k, &w) && w.completed);
+    player_kill();   /* in case its config keeps it open at the end */
+    CHECK(player_wait(5000));
+    /* from 20 s, killed after about 4 s */
+    CHECK(player_play(video, 20000) == PLAYER_STARTED);
+    Sleep(5000);
+    player_kill();
+    CHECK(player_wait(5000));
+    CHECK(watch_find(&k, &w));
+    printf("  after a kill: position %lld, completed %d\n", (long long)w.position_ms, w.completed);
+    CHECK(w.position_ms >= 20000 && w.position_ms < 27000 && !w.completed);
+}
+
 int main(void) {
     fx_begin(L"player");
     fx_dir(L"state");
@@ -311,6 +348,7 @@ int main(void) {
     RUN(private_playback_saves_nothing);
     RUN(quitting_saves_and_returns);
     RUN(finding_mpv);
+    RUN(real_mpv);
     player_quit();
     db_close();
     watch_free();
