@@ -239,8 +239,10 @@ history (it's SQLite, so it can start now), posters, then the mpv adapter, then 
   playback" section of PRODUCT_SPEC.md. Sentence case, no exclamation marks. Documents only.
 - [x] `[claude]` Watch history: the `watch_history` table (identity by volume and file ID, path and fingerprint as the
   fallback, session order), checkpoints, Mark watched, Clear progress, and its Clear button.
-- [ ] `[claude]` Posters and durations: Windows thumbnails for visible tiles, a bounded background queue that drops
-  scrolled-away requests, the progress bar on video tiles, and an ffmpeg fallback once `docs/notes/thumbnails.md` is in.
+- [x] `[claude]` Posters and durations: Windows thumbnails for visible tiles, a bounded background queue that drops
+  scrolled-away requests, the progress bar on video tiles.
+- [ ] `[claude]` Poster follow-ups: the ffmpeg fallback once `docs/notes/thumbnails.md` is in, decoding in a worker
+  process with a timeout, and an optional Length column in Details.
 - [ ] `[claude]` mpv adapter (needs `docs/notes/mpv.md`), then the VLC helper (needs `docs/notes/libvlc.md`); Play,
   Resume and Start over; Continue watching and sort by last watched.
 

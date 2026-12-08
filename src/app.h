@@ -30,6 +30,7 @@ static inline BareState ui_input_(char *buf, int cap, BareInput *in, const char 
 
 #include "addr.h"
 #include "fs.h"
+#include "media.h"
 #include "util.h"
 #include "watch.h"
 

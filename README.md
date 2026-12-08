@@ -195,7 +195,8 @@ What's saved now:
 - **Clear history** (the dock's More menu, or Ctrl+K) clears recent locations, searches, closed tabs and
   command history, each on its own, after asking. Pinned folders, saved views and open tabs stay. *Remember
   commands I run* turns command history off without clearing it. *Clear playback history* removes saved
-  video positions and watched status. Thumbnails join the sheet when BareSplorer keeps them.
+  video positions and watched status. *Clear thumbnails* removes the saved video lengths (the posters are
+  Windows' own thumbnail cache, shared with Explorer, so they stay).
 - Tabs are written when they change, at most every 2 seconds, and on exit. A forced-look run
   (`BARESPLORER_APPEARANCE`) neither restores nor saves them.
 
@@ -213,6 +214,20 @@ What's saved now:
   length, `WATCH_ENDED` marks it watched. A checkpoint from an older session than the newest is ignored, so a
   player closing late can't overwrite a newer one, and Clear wins over a player still open. Private playback
   saves nothing. A watched video resumes from the start.
+
+## Posters and lengths (milestone 4)
+
+- **Posters:** a video tile shows the picture Windows' thumbnail providers make for it (what Explorer shows, kept
+  in Windows' thumbnail cache), and decodes a frame itself only when there's none. Pictures load newest first on
+  Bare's workers, and one scrolled away before its turn isn't read. An online-only file (OneDrive and other cloud
+  placeholders) is never opened, so nothing downloads: it shows a thumbnail only if Windows already has one.
+- **Lengths** (`src/media.c`, migration 7 `media_cache`): read from each visible video's properties
+  (System.Media.Duration, Explorer's Length) on one background thread, at most 64 waiting, newest first; a row
+  scrolled away is dropped from the queue. They're kept on disk (up to 20,000, matched by size and modification
+  time) and show at the bottom right of a tile. The progress bar uses them until a player reports its own. A
+  property handler that takes over 10 s is given up on and the file shows no length.
+- Not yet: an ffmpeg fallback for videos Windows can't read, a Length column in Details, and decoding in a
+  separate process.
 
 ## Menus and the command palette
 

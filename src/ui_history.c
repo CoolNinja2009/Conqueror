@@ -1,6 +1,7 @@
 /* ui_history.c: the Clear history sheet (More > Clear history..., or Ctrl+K). One Clear button per list, each
  * asking first; Cancel changes nothing. The wording follows docs/notes/state-wording.md. Clearing a list never
- * touches pinned folders, saved views or open tabs. Thumbnails join when the app keeps them. */
+ * touches pinned folders, saved views or open tabs. Clear thumbnails empties BareSplorer's own cache of video lengths;
+ * the posters themselves are Windows' thumbnail cache, which Explorer shares, so it stays. */
 #include <stdio.h>
 #include <string.h>
 #include "app.h"
@@ -11,7 +12,7 @@ typedef struct Item {
     const char *one, *many;            /* how many are kept */
 } Item;
 
-enum { IT_LOCATIONS, IT_SEARCHES, IT_CLOSED, IT_COMMANDS, IT_PLAYBACK, IT_COUNT };
+enum { IT_LOCATIONS, IT_SEARCHES, IT_CLOSED, IT_COMMANDS, IT_PLAYBACK, IT_THUMBNAILS, IT_COUNT };
 
 static const Item items[IT_COUNT] = {
     { "Clear recent locations",
@@ -35,6 +36,10 @@ static const Item items[IT_COUNT] = {
       "Remove saved video positions and watched status. Keep thumbnails, pins, saved views, and files.",
       "Clear playback history?", "Saved positions and watched status will be removed. Video files and thumbnails will stay.",
       "Playback history cleared.", "1 video", "%d videos" },
+    { "Clear thumbnails",
+      "Remove the video lengths BareSplorer saved for thumbnails. Keep playback history, pins, saved views, and files.",
+      "Clear thumbnails?", "Saved video lengths will be removed and read again when shown. Playback history will stay.",
+      "Thumbnails cleared.", "1 video length", "%d video lengths" },
 };
 
 static bool open_;
@@ -54,6 +59,7 @@ static int kept(int i) {
     case IT_SEARCHES: return history_count(HIST_SEARCH);
     case IT_CLOSED: return app.closed_count;
     case IT_PLAYBACK: return watch_count();
+    case IT_THUMBNAILS: return media_count();
     default: return history_count(HIST_COMMAND);
     }
 }
@@ -64,6 +70,7 @@ static void clear(int i) {
     case IT_SEARCHES: history_clear(HIST_SEARCH); break;
     case IT_CLOSED: history_clear_closed(); break;
     case IT_PLAYBACK: watch_clear_all(); break;
+    case IT_THUMBNAILS: media_clear(); break;
     default: history_clear(HIST_COMMAND); break;
     }
     app_toast("%s", items[i].done);

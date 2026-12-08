@@ -289,16 +289,38 @@ static void drag_source(Tab *t, const FsEntry *e, int pos, BareState s, BareId i
 
 /* ---- watch progress -------------------------------------------------------------------------------- */
 
-/* What watch history keeps for a video in the list: false for anything else, or nothing to show. */
-static bool watch_of(Tab *t, const FsEntry *e, WatchInfo *w) {
-    static WatchKey k;   /* big: kept off the stack */
-    return tab_watch_key(t, e, &k) && watch_find(&k, w) && watch_has_progress(w);
+static bool is_video(const FsEntry *e) { return !fs_is_dir(e) && watch_is_video(e->name + e->ext, e->name_len - e->ext); }
+
+/* A video's length from its properties (media.c), read in the background: false while it's read or if it has none. */
+static bool video_length(Tab *t, const FsEntry *e, int64_t *ms) {
+    if (!is_video(e)) return false;
+    wchar_t p[ADDR_MAX];
+    tab_entry_path(t, e, p, countof(p));
+    return p[0] && media_duration(p, e->size, e->mtime, e->attrs, ms);
 }
 
-/* The thin bar: watched position over duration (full once watched). */
-static void watch_bar(const WatchInfo *w, float width, float height) {
+/* What watch history keeps for a video in the list: false for anything else, or nothing to show. A length the
+ * players haven't told comes from the file's properties. */
+static bool watch_of(Tab *t, const FsEntry *e, WatchInfo *w, int64_t length_ms) {
+    static WatchKey k;   /* big: kept off the stack */
+    if (!tab_watch_key(t, e, &k) || !watch_find(&k, w) || !watch_has_progress(w)) return false;
+    if (w->duration_ms <= 0 && length_ms > 0) w->duration_ms = length_ms;
+    return true;
+}
+
+/* "4:05", "1:30:00" */
+static void fmt_length(char *out, int cap, int64_t ms) {
+    int64_t s = (ms + 500) / 1000;
+    if (s >= 3600) snprintf(out, (size_t)cap, "%d:%02d:%02d", (int)(s / 3600), (int)(s / 60 % 60), (int)(s % 60));
+    else snprintf(out, (size_t)cap, "%d:%02d", (int)(s / 60), (int)(s % 60));
+}
+
+/* The thin bar: watched position over duration (full once watched). On a picture its track is dark in either
+ * appearance, so it reads over a bright poster. */
+static void watch_bar(const WatchInfo *w, float width, float height, bool on_picture) {
     float f = watch_fraction(w);
-    bare_stack(.width = width, .height = height, .radius = height / 2, .color = app.dark ? BARE_RGBA(255, 255, 255, 46) : BARE_RGBA(0, 0, 0, 38)) {
+    BareColor track = on_picture ? BARE_RGBA(0, 0, 0, 120) : app.dark ? BARE_RGBA(255, 255, 255, 46) : BARE_RGBA(0, 0, 0, 38);
+    bare_stack(.width = width, .height = height, .radius = height / 2, .color = track) {
         if (f > 0) bare_box(.width = width * f < height ? height : width * f, .height = height, .radius = height / 2, .color = L.accent);
     }
 }
@@ -344,8 +366,10 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 bare_text(e->name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
                 WatchInfo w;
-                if (watch_of(t, e, &w)) {
-                    if (watch_fraction(&w) >= 0) watch_bar(&w, 40, 4);
+                int64_t len = -1;
+                if (is_video(e)) video_length(t, e, &len);
+                if (watch_of(t, e, &w, len)) {
+                    if (watch_fraction(&w) >= 0) watch_bar(&w, 40, 4, false);
                     else {
                         char label[48];
                         watch_label(&w, label, sizeof label);
@@ -442,13 +466,19 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         }
         if (s.double_clicked) open = true;
         BareImage img = 0;
-        bool photo = !fs_is_dir(e) && is_picture_ext(e->name + e->ext);
+        bool video = is_video(e), photo = video || (!fs_is_dir(e) && is_picture_ext(e->name + e->ext));
         if (photo) {
             char p[ADDR_MAX * 3];
             entry_u8_path(t, e, p, sizeof p);
             float k = bare_pixel_scale();
-            img = bare_picture(p, .width = (int)(156 * k), .height = (int)(124 * k), .still = true);
+            /* a video's poster is the system's thumbnail (decoded only when it has none); an online-only file is
+             * never read, which would download it: only a thumbnail the system already keeps */
+            bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | FILE_ATTRIBUTE_RECALL_ON_OPEN)) != 0;
+            img = bare_picture(p, .width = (int)(156 * k), .height = (int)(124 * k), .still = true, .poster = video,
+                               .cached_only = cloud);
         }
+        int64_t len = -1;
+        if (video) video_length(t, e, &len);
         bare_stack(.width = 156, .height = 124, .align = BARE_CENTER) {
             if (img) {
                 bare_box(.width = 156, .height = 124, .radius = L.liquid ? 10.0f : 4.0f, .image = img,
@@ -460,7 +490,19 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                 else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 56, L.muted);
             }
             WatchInfo w;
-            if (watch_of(t, e, &w)) {   /* along the bottom, or how far in when the length isn't known */
+            bool watched = watch_of(t, e, &w, len);
+            if (len > 0 && !(watched && w.completed)) {   /* the length, bottom right (above the bar) */
+                char l[24];
+                fmt_length(l, sizeof l, len);
+                bool bar = watched && watch_fraction(&w) >= 0;
+                bare_row(.position = BARE_ABSOLUTE, .x = 156 - 10 - 52, .y = 124 - 10 - (bar ? 26.0f : 20.0f), .width = 52,
+                         .justify = BARE_END, .passthrough = true) {
+                    bare_row(.pad = { 2, 6, 2, 6 }, .radius = 8, .color = BARE_RGBA(0, 0, 0, 150)) {
+                        bare_text(l, .font = app.font, .size = 11, .color = BARE_RGB(255, 255, 255), .nowrap = true);
+                    }
+                }
+            }
+            if (watched) {   /* along the bottom, or how far in when the length isn't known */
                 char label[48];
                 watch_label(&w, label, sizeof label);
                 bool chip = w.completed || watch_fraction(&w) < 0, bar = watch_fraction(&w) >= 0;
@@ -471,7 +513,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                             if (w.completed) ui_icon(IC_CHECK, 10, BARE_RGB(255, 255, 255));
                             bare_text(label, .font = app.font, .size = 11, .color = BARE_RGB(255, 255, 255), .nowrap = true);
                         }
-                    if (bar) watch_bar(&w, 136, 4);
+                    if (bar) watch_bar(&w, 136, 4, img != 0);
                 }
             }
         }

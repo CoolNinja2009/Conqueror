@@ -11,6 +11,31 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-08, claude, posters and durations (milestone 4)
+- Changed in Bare (committed there, only these hunks): `BarePictureOptions` gets `.poster` (the system's thumbnail
+  providers make the picture and Windows caches it; the file is decoded only when they have none) and
+  `.cached_only` (only a thumbnail Windows already keeps, the file is never opened). `bare__media_thumb` takes
+  `cached_only`. Waiting picture jobs not drawn in the last frame that drew pictures are dropped at the start of a
+  frame (`forget_unwanted` in `src/picture.c`), so scrolled-away rows don't use the workers.
+- Changed here: new `src/media.c/.h` (in splorer_core): video lengths from System.Media.Duration on one reader
+  thread, at most 64 queued and newest first, dropped when not asked for since the last frame (`media_frame` in
+  main.c). Online-only files use GPS_FASTPROPERTIESONLY. A read over 10 s is given up on and a new reader carries
+  on (after 4 hung readers it stops for the run). Migration 7 `media_cache`, pruned to 20,000 rows on load, and
+  matched by size and mtime. `ui_files.c`: video tiles use `.poster`, online-only files use `.cached_only`; a length
+  chip at the bottom right; the bar uses the property length when watch history has none; on a picture the bar's
+  track is dark. `ui_history.c`: Clear thumbnails (the saved lengths). New `tests/test_media.c` (WAV fixtures).
+- Checked: MSVC and GCC build (GCC's only warnings are the old ones in `ui_transfer.c` and `backdrop_win32.c`);
+  ctest passes 10/10 with both. In %TEMP%s-media (ffmpeg-made 5 s, 12 s, 61 s, 5:30 and 1:02:05 videos in mp4,
+  mkv and webm, a Cyrillic name, a 0-byte mp4, random bytes as mkv): recordings in Liquid dark and Normal light
+  show posters and lengths for each real video and icons for the broken two. A seeded 24-minute position with no
+  length shows a 39% bar in Details and on the tile.
+- Open: the ffmpeg fallback still waits for `docs/notes/thumbnails.md`. No real online-only file was tested (none
+  that's safe to use here). Decoding is still in-process (the spec asks for worker processes with timeouts). Details
+  has no Length column (saved views store 4 widths). The WAV property handler rounds down to whole seconds, so the
+  tests use whole-second files. `build-gcc` had FETCHCONTENT_FULLY_DISCONNECTED and no SQLite: I reconfigured it
+  with FETCHCONTENT_SOURCE_DIR_SQLITE pointing at build-msvc's copy. An emoji in a file name draws as a box
+  (font fallback).
+
 ## 2026-12-05, claude, glass backdrop going stale (fixed in Bare)
 - Changed: `Bare/src/backend/backdrop_win32.c` (committed in Bare): at rest the backdrop worker now watches other
   processes' window events (SetWinEventHook, out of context, on its thread). A window below BareSplorer in the

@@ -499,6 +499,8 @@ int main(void) {
     views_load();
     history_load();
     watch_load();
+    media_load();
+    media_set_wake(bare_wake);
     look_update();
     open_start();
     if (db_problem()[0]) app_toast("%s", db_problem());
@@ -510,6 +512,7 @@ int main(void) {
     double last = precise_ms();
     while (bare_frame()) {
         double t0 = precise_ms();
+        media_frame();
         frame();
         ui_dnd_after_frame();
         if (ft) fprintf(ft, "%.3f %.3f\n", precise_ms() - t0, t0 - last);
@@ -527,6 +530,7 @@ int main(void) {
     views_free();
     history_free();
     watch_free();
+    media_free();
 
     db_close();                     /* writes whatever is still queued */
     shell_quit();

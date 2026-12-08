@@ -109,6 +109,18 @@ static const Migration migrations[] = {
       "CREATE INDEX idx_watch_vol_file ON watch_history (volume_id, file_id);"
       "CREATE INDEX idx_watch_norm_path ON watch_history (norm_path);"
       "CREATE INDEX idx_watch_recent ON watch_history (last_watched_at DESC);" },
+    { 7, "media_cache",
+      /* Video durations read from the property system (media.c): a disposable cache, separate from watch_history,
+       * emptied by Clear thumbnails. A row is used only while file_size and mtime_utc still match; duration_ms
+       * NULL means the file had none to give, so it isn't asked again until it changes. */
+      "CREATE TABLE media_cache ("
+      "  norm_path   TEXT    PRIMARY KEY,"
+      "  file_size   INTEGER NOT NULL,"
+      "  mtime_utc   INTEGER NOT NULL,"
+      "  duration_ms INTEGER,"
+      "  read_at     INTEGER NOT NULL"
+      ") WITHOUT ROWID;"
+      "CREATE INDEX idx_media_read ON media_cache (read_at);" },
 };
 
 
