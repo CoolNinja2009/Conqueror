@@ -13,6 +13,5 @@ bool opts_open(void);
 void opts_panel(BareVec2 size);
 bool opts_typing(void);            /* a text field in the panel has the keyboard */
 bool opts_hovered(void);           /* the mouse is over the panel */
-bool opts_rect(BareRect *r);       /* where the open panel was last frame */
 
 #endif

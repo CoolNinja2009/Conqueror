@@ -11,6 +11,22 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-08, claude, BareSplorer Player: anti-aliased controls over the video
+- Changed: the window region (all or nothing per pixel, so jagged edges) is gone. `src/play/play.c` now has three
+  windows: Bare's SDL window at the bottom takes all input; the video window (mpv) and a "face" window sit over it,
+  both layered, mouse-transparent, no-activate tool windows owned by it, kept to its client rect. The face shows
+  Bare's frames through the new Bare call `bare_window_frames` (premultiplied BGRA) with `UpdateLayeredWindow`.
+  Bare redraws on every wake, so mpv's time and cache are read once per frame (`read_clock`) instead of observed,
+  and the UI wakes at 4 Hz while the controls show (2 Hz in PiP). PiP keeps the SDL window topmost (SDL resets it
+  to not-topmost as it moves its window). `ui.c` takes clicks, the wheel and double-clicks in Bare again;
+  `opts_rect` and the region code are removed.
+- Checked: MSVC and GCC builds; all 11 test suites pass, the player test with the real 61 s video. Scripted checks
+  on the player's own windows: hit-testing reaches Bare's window through the two above it; the windows follow
+  moves, minimise, restore and maximise (client rect, not the maximised frame); PiP is topmost on all three and
+  Esc restores; F and a double-click go fullscreen. An on-screen capture shows smooth corners and translucent panels.
+- Open: a hand check of the edges and of dragging and resizing with a real mouse. Esc doesn't leave fullscreen
+  with this machine's mpv config, because a user script (online_cover) forces an ESC binding; mpv.exe does the same.
+
 ## 2026-12-08, claude, BareSplorer Player (libmpv), tile scrubbing, the get-a-player sheet
 - Changed: `src/play/` builds `BareSplorerPlayer.exe`: `mpvlib.c` loads libmpv-2.dll at run time (API 2.x,
   `third_party/mpv/client.h`); `play.c` the two windows, mpv's command line, keys forwarded to mpv as keypresses;

@@ -221,10 +221,11 @@ What's saved now:
 - **BareSplorer Player** (`src/play`): BareSplorerPlayer.exe is mpv as a library (libmpv-2.dll, loaded at run
   time) in a window of BareSplorer's own, with its controls drawn by Bare. It takes mpv's command line and
   serves mpv's IPC, so BareSplorer follows it exactly as it follows mpv.exe (and saves it as `mpv`), and it reads
-  mpv's own `mpv.conf`, `input.conf` and scripts. Two windows: mpv draws into a video window, and Bare's window
-  sits on it with the same rectangle, cut by a window region to the controls showing (Windows can't make a GPU
-  swapchain window see-through, but it clips one to a region). The video window takes clicks, drags, edge
-  resizes, the wheel and dropped files everywhere else. Controls:
+  mpv's own `mpv.conf`, `input.conf` and scripts. Three windows, from the bottom: Bare's window, which takes all
+  input; mpv's video window over it; and a layered "face" window on top that shows each frame Bare draws
+  (`bare_window_frames`) with per-pixel alpha, so the controls' edges, corners and shadows blend smoothly with
+  the video. Windows can't make a GPU swapchain window see-through, so Bare's own picture stays hidden. The two
+  upper windows are owned by Bare's window and transparent to the mouse. Controls:
   - a seek bar with the buffered part, chapters, an A-B loop, and a frame from where the mouse is (a second,
     hidden mpv grabs it, `src/play/thumbs.c`);
   - play, previous and next in the folder's playlist (mpv's `autocreate-playlist`), the time (click for the time

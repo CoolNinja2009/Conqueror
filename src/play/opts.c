@@ -28,7 +28,6 @@ typedef struct Binding { char key[48], cmd[256], comment[128]; } Binding;
 
 static struct {
     bool open, typing, hovered;
-    BareRect rect;
     Tab tab;
     char search[128], seen_search[128];
     char **names; int nnames;            /* every option */
@@ -286,7 +285,6 @@ void opts_toggle(void) {
 bool opts_open(void) { return O.open; }
 bool opts_typing(void) { return O.open && O.typing; }
 bool opts_hovered(void) { return O.open && O.hovered; }
-bool opts_rect(BareRect *r) { *r = O.rect; return O.open && O.rect.w > 0; }
 
 static bool chip(BareId id, const char *label, bool on) {
     bool clicked = false;
@@ -442,7 +440,6 @@ void opts_panel(BareVec2 size) {
                 .height = size.y - 76 - 100, .padding = 14, .gap = 10, .radius = 18, .color = BARE_RGBA(20, 20, 26, 245),
                 .border = 1, .border_color = BARE_RGBA(255, 255, 255, 18), .shadow = { 0, 12, 40, 0, BARE_RGBA(0, 0, 0, 140) }) {
         O.hovered = bare_this().hovered;
-        O.rect = bare_this().rect;
         bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER) {
             bare_text("mpv", .size = 16, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
             bare_box(.width = 6);

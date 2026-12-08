@@ -250,6 +250,8 @@ history (it's SQLite, so it can start now), posters, then the mpv adapter, then 
   frames, chapters, A-B loop, tracks, speed, playlist, Up next, picture in picture, every mpv option, command and
   key), mpv's command line and IPC so BareSplorer follows it like mpv.exe; scrubbing video tiles; the get-a-player
   sheet (default app, one-click winget mpv or VLC, Don't show again); the installer's BareSplorer Player option.
+- [x] `[claude]` BareSplorer Player: anti-aliased controls over the video (a layered face window showing Bare's
+  frames, `bare_window_frames`, in place of the jagged window region).
 - [ ] `[claude]` BareSplorer Player follow-ups: check by hand with a real mouse the seek-bar frames, the options
   panel, the playlist menu, Up next, dragging and edge-resizing the window, dropping files, and scrubbing tiles
   (posted messages don't reach SDL, so captures only covered what my own window code handles); the installer with

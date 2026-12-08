@@ -68,12 +68,7 @@ void win_fit_video(void);
 void win_fullscreen(bool on);
 void win_pip(bool on);
 void win_minimize(void);
-/* The controls window shows only these rounded rectangles (logical pixels); the video takes the clicks everywhere else. */
-void win_region(const BareRect *rects, const float *radii, int n);
 
-/* Clicks on the video, from the video window (client pixels). */
-enum { VIDEO_CLICK, VIDEO_DOUBLE, VIDEO_RIGHT };
-void ui_video_input(int kind, int x, int y);
 void ui_open_path(const char *path, int index);   /* dropped or chosen: a video, or subtitles for the one playing */
 
 void ui_frame(void);

@@ -161,10 +161,20 @@ static void on_property(const mpv_event *e) {
 
 static void video_children(void);
 
+/* The position and the buffered time are read here, once a frame, not observed: mpv reports them on every video
+ * frame, and each wake is a frame that Bare draws and reads back (ui_frame wakes a few times a second while they show). */
+static void read_clock(void) {
+    double d;
+    P.pos = P.idle || M.mpv_get_property(P.mpv, "time-pos", MPV_FORMAT_DOUBLE, &d) < 0 ? -1 : d;
+    P.cache = P.idle || M.mpv_get_property(P.mpv, "demuxer-cache-time", MPV_FORMAT_DOUBLE, &d) < 0 ? -1 : d;
+}
+
 static void pump(void) {
+    read_clock();
     for (;;) {
         mpv_event *e = M.mpv_wait_event(P.mpv, 0);
         if (e->event_id == MPV_EVENT_NONE) break;
+        if (e->event_id == MPV_EVENT_PLAYBACK_RESTART || e->event_id == MPV_EVENT_SEEK) read_clock();
         if (e->event_id == MPV_EVENT_PROPERTY_CHANGE) on_property(e);
         else if (e->event_id == MPV_EVENT_SHUTDOWN) P.quit = true;
         else if (e->event_id == MPV_EVENT_FILE_LOADED) { P.loaded_at = bare_time(); P.fitted = false; ui_file_loaded(); }
@@ -175,7 +185,7 @@ static void pump(void) {
 
 static void observe(void) {
     static const struct { int id; const char *name; mpv_format f; } obs[] = {
-        { OB_PAUSE, "pause", MPV_FORMAT_FLAG }, { OB_TIME, "time-pos", MPV_FORMAT_DOUBLE },
+        { OB_PAUSE, "pause", MPV_FORMAT_FLAG },
         { OB_DURATION, "duration", MPV_FORMAT_DOUBLE }, { OB_VOLUME, "volume", MPV_FORMAT_DOUBLE },
         { OB_MUTE, "mute", MPV_FORMAT_FLAG }, { OB_TITLE, "media-title", MPV_FORMAT_STRING },
         { OB_PATH, "path", MPV_FORMAT_STRING }, { OB_FULLSCREEN, "fullscreen", MPV_FORMAT_FLAG },
@@ -183,7 +193,7 @@ static void observe(void) {
         { OB_PLAYLIST, "playlist", MPV_FORMAT_NODE }, { OB_PLPOS, "playlist-pos", MPV_FORMAT_INT64 },
         { OB_PLCOUNT, "playlist-count", MPV_FORMAT_INT64 }, { OB_EOF, "eof-reached", MPV_FORMAT_FLAG },
         { OB_IDLE, "idle-active", MPV_FORMAT_FLAG }, { OB_SPEED, "speed", MPV_FORMAT_DOUBLE },
-        { OB_CACHE, "demuxer-cache-time", MPV_FORMAT_DOUBLE }, { OB_DW, "dwidth", MPV_FORMAT_INT64 },
+        { OB_DW, "dwidth", MPV_FORMAT_INT64 },
         { OB_DH, "dheight", MPV_FORMAT_INT64 }, { OB_AB_A, "ab-loop-a", MPV_FORMAT_DOUBLE },
         { OB_AB_B, "ab-loop-b", MPV_FORMAT_DOUBLE }, { OB_CHAPTER, "chapter", MPV_FORMAT_INT64 },
         { OB_LOOP_FILE, "loop-file", MPV_FORMAT_STRING },
@@ -328,70 +338,92 @@ static void key_char(WPARAM ch) {
     keypress("", name);
 }
 
-/* ---- the two windows ----
+/* ---- the three windows ----
  *
- * mpv draws into the video window. Bare's window (the controls) sits right above it
- * with the same rectangle, cut down by a window region to the controls showing
- * (win_region): Windows can't make a GPU swapchain window see-through, but it
- * clips one to a region. The video window takes the clicks, drags and edge
- * resizes everywhere else and forwards them; each window follows the other's moves.
- * The controls window is the app's window: taskbar, Alt+Tab, keys. */
+ * Windows ignores the alpha of a GPU swapchain window, and a window region is all
+ * or nothing per pixel, so the controls can't be a see-through window over the
+ * video. Instead, from the bottom up:
+ *   - Bare's window (P.overlay): the app's window. It takes every click, key, drag,
+ *     resize and drop, and draws as usual, but its own picture is hidden behind:
+ *   - the video window (P.video), where mpv draws, and
+ *   - the face window (face), which shows Bare's frames (bare_window_frames,
+ *     premultiplied alpha) with UpdateLayeredWindow, so the controls blend with the
+ *     video pixel by pixel, soft edges and shadows included.
+ * Both are owned by Bare's window, so they stay above it and move, minimise and
+ * come to the front with it, and both are layered and transparent to the mouse, so
+ * the mouse always reaches Bare's window under them. */
 
 static WNDPROC bare_proc;
+static HWND face;
 static RECT before_fullscreen, before_pip;
-static bool syncing;          /* one window is moving the other */
+
+/* The SDL window's client area on screen: where the video and face windows go. A maximised window's frame hangs past
+   the screen, so the window rect is not it. False while minimised. */
+static bool overlay_rect(RECT *r) {
+    POINT o = { 0, 0 };
+    if (!P.overlay || IsIconic(P.overlay) || !GetClientRect(P.overlay, r) || r->right <= 0 || r->bottom <= 0) return false;
+    if (!ClientToScreen(P.overlay, &o)) return false;
+    OffsetRect(r, o.x, o.y);
+    return true;
+}
 
 static void follow_overlay(void) {
     RECT r;
-    if (syncing || !P.overlay || IsIconic(P.overlay) || !GetWindowRect(P.overlay, &r)) return;
-    syncing = true;
-    SetWindowPos(P.video, P.overlay, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-    syncing = false;
+    if (!overlay_rect(&r)) return;
+    UINT f = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    if (P.video) SetWindowPos(P.video, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, f);
+    if (face) SetWindowPos(face, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, f);
 }
 
-static void follow_video(void) {
-    RECT r, o;
-    if (syncing || !P.overlay || IsIconic(P.video) || !GetWindowRect(P.video, &r) || !GetWindowRect(P.overlay, &o)) return;
-    if (EqualRect(&r, &o)) return;
-    syncing = true;
-    SetWindowPos(P.overlay, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
-    syncing = false;
-}
+/* Each frame Bare draws, onto the face window. */
+static struct {
+    HDC dc;
+    HBITMAP bmp, old;
+    void *bits;
+    int w, h;
+} L;
 
-void win_region(const BareRect *rects, const float *radii, int n) {
-    static uint32_t last = 1;   /* a hash of what was set; 1: nothing set yet */
-    float sc = bare_pixel_scale();
-    uint32_t h = 2166136261u;
-    for (int i = 0; i < n; i++) {
-        int v[5] = { (int)(rects[i].x * sc), (int)(rects[i].y * sc), (int)(rects[i].w * sc), (int)(rects[i].h * sc), (int)(radii[i] * sc) };
-        for (int k = 0; k < 5; k++) h = (h ^ (uint32_t)v[k]) * 16777619u;
+static void on_frame(void *user, const void *pixels, int w, int h, int pitch, bool bgra) {
+    (void)user;
+    RECT r;
+    if (!face || !pixels || w <= 0 || h <= 0 || !overlay_rect(&r)) return;
+    if (r.right - r.left != w || r.bottom - r.top != h) return;   /* mid-resize: the next frame has the new size */
+    if (w != L.w || h != L.h || !L.dc) {
+        if (L.dc) { SelectObject(L.dc, L.old); DeleteObject(L.bmp); DeleteDC(L.dc); }
+        BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB, 0, 0, 0, 0, 0 }, { { 0, 0, 0, 0 } } };   /* top-down */
+        L.dc = CreateCompatibleDC(NULL);
+        L.bmp = L.dc ? CreateDIBSection(L.dc, &bi, DIB_RGB_COLORS, &L.bits, NULL, 0) : NULL;
+        if (!L.bmp) { if (L.dc) DeleteDC(L.dc); L.dc = NULL; L.w = L.h = 0; return; }
+        L.old = SelectObject(L.dc, L.bmp);
+        L.w = w;
+        L.h = h;
     }
-    if (n == 0) h = 0;
-    if (h == last || !P.overlay) return;
-    last = h;
-    HRGN all = CreateRectRgn(0, 0, 0, 0);
-    for (int i = 0; i < n; i++) {
-        int x = (int)floorf(rects[i].x * sc), y = (int)floorf(rects[i].y * sc);
-        int x2 = (int)ceilf((rects[i].x + rects[i].w) * sc), y2 = (int)ceilf((rects[i].y + rects[i].h) * sc), d = (int)(radii[i] * 2 * sc);
-        HRGN one = d > 0 ? CreateRoundRectRgn(x, y, x2 + 1, y2 + 1, d, d) : CreateRectRgn(x, y, x2, y2);
-        CombineRgn(all, all, one, RGN_OR);
-        DeleteObject(one);
+    for (int y = 0; y < h; y++) {
+        const unsigned char *src = (const unsigned char *)pixels + (size_t)y * (size_t)pitch;
+        unsigned char *dst = (unsigned char *)L.bits + (size_t)y * (size_t)w * 4;
+        if (bgra) memcpy(dst, src, (size_t)w * 4);
+        else for (int x = 0; x < w; x++, src += 4, dst += 4) { dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = src[3]; }
     }
-    SetWindowRgn(P.overlay, all, TRUE);   /* the window owns it now */
-    bare_wake();                          /* rects lag a frame behind layout: draw once more */
+    GdiFlush();
+    SIZE size = { w, h };
+    POINT zero = { 0, 0 }, at = { r.left, r.top };
+    BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };   /* premultiplied, as Bare draws */
+    UpdateLayeredWindow(face, NULL, &at, &size, L.dc, &zero, 0, &blend, ULW_ALPHA);
 }
 
 static LRESULT CALLBACK overlay_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+    case WM_WINDOWPOSCHANGING: {   /* SDL places its window HWND_NOTOPMOST as it moves it: keep picture in picture on top */
+        LRESULT r = CallWindowProcW(bare_proc, w, msg, wp, lp);
+        WINDOWPOS *pos = (WINDOWPOS *)lp;
+        if (P.pip && !(pos->flags & SWP_NOZORDER)) pos->hwndInsertAfter = HWND_TOPMOST;
+        return r;
+    }
     case WM_WINDOWPOSCHANGED: {
         LRESULT r = CallWindowProcW(bare_proc, w, msg, wp, lp);
         follow_overlay();
         return r;
     }
-    case WM_SIZE:
-        if (wp == SIZE_MINIMIZED) ShowWindow(P.video, SW_HIDE);
-        else if (!IsWindowVisible(P.video)) { ShowWindow(P.video, SW_SHOWNOACTIVATE); follow_overlay(); }
-        break;
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT && P.hide_cursor) { SetCursor(NULL); return TRUE; }
         break;
@@ -410,7 +442,7 @@ static LRESULT CALLBACK overlay_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     return CallWindowProcW(bare_proc, w, msg, wp, lp);
 }
 
-/* mpv draws in a child window of its own; disabled, it leaves the mouse to the video window. */
+/* mpv draws in a child window of its own; disabled, it never takes the mouse. */
 static BOOL CALLBACK disable_child(HWND w, LPARAM lp) {
     (void)lp;
     if (IsWindowEnabled(w)) EnableWindow(w, FALSE);
@@ -419,116 +451,19 @@ static BOOL CALLBACK disable_child(HWND w, LPARAM lp) {
 
 static void video_children(void) { EnumChildWindows(P.video, disable_child, 0); }
 
-static LRESULT video_hit(HWND w, LPARAM lp) {
-    if (P.fullscreen || IsZoomed(P.overlay)) return HTCLIENT;
-    RECT r;
-    GetWindowRect(w, &r);
-    int x = (short)LOWORD(lp), y = (short)HIWORD(lp), e = (int)(7 * bare_pixel_scale());
-    bool l = x < r.left + e, rt = x >= r.right - e, t = y < r.top + e, b = y >= r.bottom - e;
-    if (t && l) return HTTOPLEFT;
-    if (t && rt) return HTTOPRIGHT;
-    if (b && l) return HTBOTTOMLEFT;
-    if (b && rt) return HTBOTTOMRIGHT;
-    if (l) return HTLEFT;
-    if (rt) return HTRIGHT;
-    if (t) return HTTOP;
-    if (b) return HTBOTTOM;
-    return HTCLIENT;
-}
-
-static void video_drop(HDROP drop) {
-    UINT n = DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0);
-    for (UINT i = 0; i < n && i < 64; i++) {
-        wchar_t w[2048];
-        char u8[6144];
-        if (!DragQueryFileW(drop, i, w, 2048)) continue;
-        if (!WideCharToMultiByte(CP_UTF8, 0, w, -1, u8, sizeof u8, NULL, NULL)) continue;
-        ui_open_path(u8, (int)i);
-    }
-    DragFinish(drop);
-    SetForegroundWindow(P.overlay);
-}
-
-static LRESULT CALLBACK video_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
-    static POINT down;            /* where the left button went down (screen) */
-    static bool press;            /* it's still a click: it hasn't moved far */
+static LRESULT CALLBACK picture_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
-    case WM_NCCALCSIZE:
-        if (wp) return 0;         /* the resize frame has no border: the client is the whole window */
-        break;
-    case WM_NCHITTEST:
-        return video_hit(w, lp);
     case WM_ERASEBKGND: {
+        if (w != P.video) return 1;
         RECT r;
         GetClientRect(w, &r);
         FillRect((HDC)wp, &r, GetStockObject(BLACK_BRUSH));
         return 1;
     }
+    case WM_NCHITTEST:
+        return HTTRANSPARENT;
     case WM_MOUSEACTIVATE:
-        SetForegroundWindow(P.overlay);   /* the controls window is the app's window */
         return MA_NOACTIVATE;
-    case WM_ACTIVATE:
-        if (LOWORD(wp) != WA_INACTIVE && P.overlay) SetForegroundWindow(P.overlay);
-        return 0;
-    case WM_WINDOWPOSCHANGED:
-        follow_video();
-        break;
-    case WM_GETMINMAXINFO: {
-        MINMAXINFO *mm = (MINMAXINFO *)lp;
-        mm->ptMinTrackSize.x = (LONG)(240 * bare_pixel_scale());
-        mm->ptMinTrackSize.y = (LONG)(135 * bare_pixel_scale());
-        return 0;
-    }
-    case WM_SETCURSOR:
-        if (LOWORD(lp) == HTCLIENT) { SetCursor(P.hide_cursor ? NULL : LoadCursorW(NULL, IDC_ARROW)); return TRUE; }
-        break;
-    case WM_MOUSEMOVE: {
-        P.last_input = bare_time();
-        bare_wake();
-        if (press && (wp & MK_LBUTTON)) {
-            POINT p;
-            GetCursorPos(&p);
-            int e = GetSystemMetrics(SM_CXDRAG);
-            if ((abs(p.x - down.x) > e || abs(p.y - down.y) > e) && !P.fullscreen && !IsZoomed(P.overlay)) {
-                press = false;
-                ReleaseCapture();
-                SendMessageW(w, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(p.x, p.y));   /* dragging the video moves the window */
-            }
-        }
-        return 0;
-    }
-    case WM_LBUTTONDOWN:
-        GetCursorPos(&down);
-        press = true;
-        SetCapture(w);
-        return 0;
-    case WM_LBUTTONUP:
-        if (GetCapture() == w) ReleaseCapture();
-        if (press) ui_video_input(VIDEO_CLICK, (short)LOWORD(lp), (short)HIWORD(lp));
-        press = false;
-        return 0;
-    case WM_LBUTTONDBLCLK:
-        press = false;
-        ui_video_input(VIDEO_DOUBLE, (short)LOWORD(lp), (short)HIWORD(lp));
-        return 0;
-    case WM_RBUTTONUP:
-        ui_video_input(VIDEO_RIGHT, (short)LOWORD(lp), (short)HIWORD(lp));
-        return 0;
-    case WM_MBUTTONUP:
-        mpv_cmd("keypress", "MBTN_MID", NULL);
-        return 0;
-    case WM_XBUTTONUP:
-        mpv_cmd("keypress", HIWORD(wp) == XBUTTON1 ? "MBTN_BACK" : "MBTN_FORWARD", NULL);
-        return TRUE;
-    case WM_MOUSEWHEEL:
-        mpv_cmd("keypress", (short)HIWORD(wp) > 0 ? "WHEEL_UP" : "WHEEL_DOWN", NULL);
-        return 0;
-    case WM_MOUSEHWHEEL:
-        mpv_cmd("keypress", (short)HIWORD(wp) > 0 ? "WHEEL_RIGHT" : "WHEEL_LEFT", NULL);
-        return 0;
-    case WM_DROPFILES:
-        video_drop((HDROP)wp);
-        return 0;
     case WM_CLOSE:
         P.quit = true;
         bare_wake();
@@ -547,45 +482,42 @@ static BOOL CALLBACK find_overlay(HWND w, LPARAM lp) {
     return TRUE;
 }
 
-static bool make_video_window(void) {
+/* A window over Bare's, that the mouse goes through. */
+static HWND make_picture_window(const wchar_t *cls) {
     WNDCLASSEXW wc = { sizeof wc };
-    wc.style = CS_DBLCLKS;
-    wc.lpfnWndProc = video_proc;
+    wc.lpfnWndProc = picture_proc;
     wc.hInstance = GetModuleHandleW(NULL);
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-    wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
-    if (!wc.hIcon) wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
-    wc.lpszClassName = L"BareSplorerPlayerVideo";
+    wc.lpszClassName = cls;
     RegisterClassExW(&wc);
-    /* A tool window: the controls window has the taskbar button. */
-    P.video = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_ACCEPTFILES, wc.lpszClassName, L"BareSplorer Player",
-                              WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN, 0, 0, 640, 360, NULL, NULL, wc.hInstance, NULL);
-    if (!P.video) return false;
-    DWORD round = 2;   /* DWMWCP_ROUND: the same corners as the controls window */
-    DwmSetWindowAttribute(P.video, 33, &round, sizeof round);
-    return true;
+    RECT r;
+    GetWindowRect(P.overlay, &r);
+    return CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, cls, L"BareSplorer Player",
+                           WS_POPUP | WS_CLIPCHILDREN, r.left, r.top, r.right - r.left, r.bottom - r.top, P.overlay, NULL,
+                           wc.hInstance, NULL);
 }
 
-static void attach_overlay(void) {
+static bool attach_windows(void) {
     EnumThreadWindows(GetCurrentThreadId(), find_overlay, (LPARAM)&P.overlay);
-    if (!P.overlay) return;
+    if (!P.overlay) return false;
     bare_proc = (WNDPROC)SetWindowLongPtrW(P.overlay, GWLP_WNDPROC, (LONG_PTR)overlay_proc);
-    HICON big = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1));
-    if (big) {
-        SendMessageW(P.overlay, WM_SETICON, ICON_BIG, (LPARAM)big);
-        SendMessageW(P.overlay, WM_SETICON, ICON_SMALL, (LPARAM)big);
-    }
-    SetWindowRgn(P.overlay, CreateRectRgn(0, 0, 0, 0), FALSE);   /* nothing until the controls lay out */
-    follow_overlay();
+    P.video = make_picture_window(L"BareSplorerPlayerVideo");
+    face = make_picture_window(L"BareSplorerPlayerFace");
+    if (!P.video || !face) return false;
+    SetLayeredWindowAttributes(P.video, 0, 255, LWA_ALPHA);   /* opaque; layered only so the mouse goes through */
+    SetWindowPos(P.video, face, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   /* the face on top */
+    DWORD round = 2;   /* DWMWCP_ROUND, like Bare's frameless window */
+    DwmSetWindowAttribute(P.video, 33, &round, sizeof round);
+    bare_window_frames(on_frame, NULL);
     ShowWindow(P.video, SW_SHOWNOACTIVATE);
+    ShowWindow(face, SW_SHOWNOACTIVATE);
     follow_overlay();
-    SetForegroundWindow(P.overlay);
+    return true;
 }
 
 void win_title(const char *title) {
     wchar_t w[512];
     if (!title || !title[0] || !MultiByteToWideChar(CP_UTF8, 0, title, -1, w, 512)) wcscpy(w, L"BareSplorer Player");
-    SetWindowTextW(P.video, w);
     bare_title(title && title[0] ? title : "BareSplorer Player");
 }
 
@@ -646,12 +578,10 @@ void win_pip(bool on) {
         double scale = bare_pixel_scale(), aspect = P.dw > 0 && P.dh > 0 ? (double)P.dw / P.dh : 16.0 / 9.0;
         int w = (int)(400 * scale), h = (int)(w / aspect), m = (int)(24 * scale);
         P.pip = true;
-        SetWindowPos(P.video, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         SetWindowPos(P.overlay, HWND_TOPMOST, wa.right - w - m, wa.bottom - h - m, w, h, SWP_NOACTIVATE);
     } else {
         P.pip = false;
         RECT r = before_pip;
-        SetWindowPos(P.video, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         SetWindowPos(P.overlay, HWND_NOTOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
     }
     bare_wake();
@@ -686,11 +616,10 @@ int main(int argc, char **argv) {
                     L"BareSplorer Player", MB_OK | MB_ICONWARNING);
         return 2;
     }
-    if (!make_video_window()) return 2;
     if (!bare_window_with(.width = 960, .height = 540, .title = "BareSplorer Player", .frameless = true,
                           .min_width = 240, .min_height = 135, .no_snapshot = true))
         return 2;
-    attach_overlay();
+    if (!attach_windows()) return 2;
     P.icons = load_system_font(L"SegoeIcons.ttf");
     if (!P.icons) P.icons = load_system_font(L"segmdl2.ttf");
     if (!start_mpv()) {
@@ -698,7 +627,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     apply_args();
-    bare_background(BARE_RGB(0, 0, 0));   /* only seen through the controls' own translucency */
+    bare_background(BARE_RGBA(0, 0, 0, 0));   /* clear: the video shows wherever there are no controls */
     while (!P.quit && bare_frame()) {
         pump();
         if (P.quit) break;
@@ -707,6 +636,7 @@ int main(int argc, char **argv) {
     thumbs_close();
     M.mpv_terminate_destroy(P.mpv);   /* tells IPC clients (BareSplorer) it ended */
     P.mpv = NULL;
+    DestroyWindow(face);
     DestroyWindow(P.video);
     bare_quit();
     return 0;
