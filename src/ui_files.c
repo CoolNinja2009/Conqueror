@@ -315,12 +315,10 @@ static void fmt_length(char *out, int cap, int64_t ms) {
     else snprintf(out, (size_t)cap, "%d:%02d", (int)(s / 60), (int)(s % 60));
 }
 
-/* The thin bar: watched position over duration (full once watched). On a picture its track is dark in either
- * appearance, so it reads over a bright poster. */
-static void watch_bar(const WatchInfo *w, float width, float height, bool on_picture) {
-    float f = watch_fraction(w);
-    BareColor track = on_picture ? BARE_RGBA(0, 0, 0, 120) : app.dark ? BARE_RGBA(255, 255, 255, 46) : BARE_RGBA(0, 0, 0, 38);
-    bare_stack(.width = width, .height = height, .radius = height / 2, .color = track) {
+/* The thin bar: watched position over duration (full once watched; NULL or an unknown duration: the empty track). */
+static void watch_bar(const WatchInfo *w, float width, float height) {
+    float f = w ? watch_fraction(w) : 0;
+    bare_stack(.width = width, .height = height, .radius = height / 2, .color = app.dark ? BARE_RGBA(255, 255, 255, 46) : BARE_RGBA(0, 0, 0, 38)) {
         if (f > 0) bare_box(.width = width * f < height ? height : width * f, .height = height, .radius = height / 2, .color = L.accent);
     }
 }
@@ -369,7 +367,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 int64_t len = -1;
                 if (is_video(e)) video_length(t, e, &len);
                 if (watch_of(t, e, &w, len)) {
-                    if (watch_fraction(&w) >= 0) watch_bar(&w, 40, 4, false);
+                    if (watch_fraction(&w) >= 0) watch_bar(&w, 40, 4);
                     else {
                         char label[48];
                         watch_label(&w, label, sizeof label);
@@ -479,6 +477,8 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         }
         int64_t len = -1;
         if (video) video_length(t, e, &len);
+        WatchInfo w;
+        bool watched = watch_of(t, e, &w, len);
         bare_stack(.width = 156, .height = 124, .align = BARE_CENTER) {
             if (img) {
                 bare_box(.width = 156, .height = 124, .radius = L.liquid ? 10.0f : 4.0f, .image = img,
@@ -489,34 +489,30 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                 if (big) bare_box(.width = 96, .height = 96, .image = big);
                 else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 56, L.muted);
             }
-            WatchInfo w;
-            bool watched = watch_of(t, e, &w, len);
-            if (len > 0 && !(watched && w.completed)) {   /* the length, bottom right (above the bar) */
+            if (len > 0 && !(watched && w.completed)) {   /* the length, bottom right */
                 char l[24];
                 fmt_length(l, sizeof l, len);
-                bool bar = watched && watch_fraction(&w) >= 0;
-                bare_row(.position = BARE_ABSOLUTE, .x = 156 - 10 - 52, .y = 124 - 10 - (bar ? 26.0f : 20.0f), .width = 52,
+                bare_row(.position = BARE_ABSOLUTE, .x = 156 - 10 - 52, .y = 124 - 10 - 20.0f, .width = 52,
                          .justify = BARE_END, .passthrough = true) {
                     bare_row(.pad = { 2, 6, 2, 6 }, .radius = 8, .color = BARE_RGBA(0, 0, 0, 150)) {
                         bare_text(l, .font = app.font, .size = 11, .color = BARE_RGB(255, 255, 255), .nowrap = true);
                     }
                 }
             }
-            if (watched) {   /* along the bottom, or how far in when the length isn't known */
+            if (watched && (w.completed || watch_fraction(&w) < 0)) {   /* Watched, or how far in when the length isn't known */
                 char label[48];
                 watch_label(&w, label, sizeof label);
-                bool chip = w.completed || watch_fraction(&w) < 0, bar = watch_fraction(&w) >= 0;
-                bare_column(.position = BARE_ABSOLUTE, .x = 10, .y = 124 - 10 - (chip && bar ? 26.0f : chip ? 20.0f : 4.0f),
-                            .width = 136, .gap = 4, .passthrough = true) {
-                    if (chip)
-                        bare_row(.pad = { 2, 7, 2, 7 }, .radius = 8, .gap = 4, .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, 150)) {
-                            if (w.completed) ui_icon(IC_CHECK, 10, BARE_RGB(255, 255, 255));
-                            bare_text(label, .font = app.font, .size = 11, .color = BARE_RGB(255, 255, 255), .nowrap = true);
-                        }
-                    if (bar) watch_bar(&w, 136, 4, img != 0);
+                bare_row(.position = BARE_ABSOLUTE, .x = 10, .y = 124 - 10 - 20.0f, .pad = { 2, 7, 2, 7 }, .radius = 8, .gap = 4,
+                         .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, 150), .passthrough = true) {
+                    if (w.completed) ui_icon(IC_CHECK, 10, BARE_RGB(255, 255, 255));
+                    bare_text(label, .font = app.font, .size = 11, .color = BARE_RGB(255, 255, 255), .nowrap = true);
                 }
             }
         }
+        /* under the picture: every video has its bar (the empty track until it's played); other tiles keep the space so
+         * names line up */
+        if (video) watch_bar(watched ? &w : NULL, 156, 4);
+        else bare_box(.width = 156, .height = 4);
         bare_text(e->name, .font = app.font, .size = 12.5f, .color = L.text, .max_lines = 2, .ellipsis = true,
                   .align = BARE_CENTER, .shadow = L.text_shadow);
     }

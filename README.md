@@ -224,7 +224,8 @@ What's saved now:
 - **Lengths** (`src/media.c`, migration 7 `media_cache`): read from each visible video's properties
   (System.Media.Duration, Explorer's Length) on one background thread, at most 64 waiting, newest first; a row
   scrolled away is dropped from the queue. They're kept on disk (up to 20,000, matched by size and modification
-  time) and show at the bottom right of a tile. The progress bar uses them until a player reports its own. A
+  time) and show at the bottom right of a tile. Every video tile has its progress bar under the picture: an empty track
+  until it's played. The progress bar uses them until a player reports its own. A
   property handler that takes over 10 s is given up on and the file shows no length.
 - Not yet: an ffmpeg fallback for videos Windows can't read, a Length column in Details, and decoding in a
   separate process.
