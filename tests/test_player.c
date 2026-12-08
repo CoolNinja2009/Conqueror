@@ -296,20 +296,23 @@ TEST(finding_mpv) {
     SetEnvironmentVariableW(L"BARESPLORER_MPV", NULL);
 }
 
-/* Only with BARESPLORER_TEST_VIDEO (a video of 30 s to a few minutes) and mpv installed: real playback. The end
- * marks it watched; a start position is honoured and a killed mpv keeps its latest position. */
-TEST(real_mpv) {
-    wchar_t video[MAX_PATH * 2], mpv[MAX_PATH * 2];
-    if (!GetEnvironmentVariableW(L"BARESPLORER_TEST_VIDEO", video, MAX_PATH * 2) || !player_find_mpv(mpv, MAX_PATH * 2)) {
-        printf("  skipped (set BARESPLORER_TEST_VIDEO and install mpv)\n");
+/* Only with BARESPLORER_TEST_VIDEO (a video of 30 s to a few minutes) and the player installed: real playback. The
+ * end marks it watched; a start position is honoured; a killed player keeps its latest position, and so does
+ * closing its window. */
+static void real_player(PlayerKind kind) {
+    const char *name = kind == PLAYER_VLC ? "VLC" : "mpv";
+    wchar_t video[MAX_PATH * 2], exe[MAX_PATH * 2], dir[MAX_PATH * 2];
+    bool have = kind == PLAYER_VLC ? player_find_vlc(exe, MAX_PATH * 2, dir, MAX_PATH * 2) : player_find_mpv(exe, MAX_PATH * 2);
+    if (!GetEnvironmentVariableW(L"BARESPLORER_TEST_VIDEO", video, MAX_PATH * 2) || !have) {
+        printf("  skipped (set BARESPLORER_TEST_VIDEO and install %s)\n", name);
         return;
     }
-    printf("  mpv: %ls\n", mpv);
+    printf("  %s: %ls\n", name, exe);
     WatchKey k;
     CHECK(watch_identify(video, &k));
     watch_clear(&k);
     WatchInfo w = { 0 };
-    CHECK(player_play(video, 0) == PLAYER_STARTED);
+    CHECK(player_play(video, 0, kind) == PLAYER_STARTED);
     for (int i = 0; i < 100 && !(watch_find(&k, &w) && w.duration_ms > 0); i++) Sleep(100);   /* a pause or 5 s */
     int64_t length = w.duration_ms;
     printf("  length %lld ms\n", (long long)length);
@@ -317,20 +320,50 @@ TEST(real_mpv) {
     CHECK(player_wait(5000));
     CHECK(length > 0);
     /* to the end from 8 s before it */
-    CHECK(player_play(video, length - 8000) == PLAYER_STARTED);
+    CHECK(player_play(video, length - 8000, kind) == PLAYER_STARTED);
     for (int i = 0; i < 300 && !(watch_find(&k, &w) && w.completed); i++) Sleep(100);
     printf("  after the end: position %lld, completed %d\n", (long long)w.position_ms, w.completed);
     CHECK(watch_find(&k, &w) && w.completed);
-    player_kill();   /* in case its config keeps it open at the end */
+    player_kill();   /* in case it stays open at the end */
     CHECK(player_wait(5000));
     /* from 20 s, killed after about 4 s */
-    CHECK(player_play(video, 20000) == PLAYER_STARTED);
+    CHECK(player_play(video, 20000, kind) == PLAYER_STARTED);
     Sleep(5000);
     player_kill();
     CHECK(player_wait(5000));
     CHECK(watch_find(&k, &w));
     printf("  after a kill: position %lld, completed %d\n", (long long)w.position_ms, w.completed);
     CHECK(w.position_ms >= 20000 && w.position_ms < 27000 && !w.completed);
+    /* from 10 s, its window closed after about 3 s: the position when it closed */
+    CHECK(player_play(video, 10000, kind) == PLAYER_STARTED);
+    Sleep(3500);
+    player_close();
+    CHECK(player_wait(8000));
+    CHECK(watch_find(&k, &w));
+    printf("  after closing: position %lld, completed %d\n", (long long)w.position_ms, w.completed);
+    CHECK(w.position_ms >= 11000 && w.position_ms < 15000 && !w.completed);
+}
+
+TEST(real_mpv) { real_player(PLAYER_MPV); }
+TEST(real_vlc) { real_player(PLAYER_VLC); }
+
+TEST(finding_vlc) {
+    /* the helper is built next to the tests; an empty vlc folder doesn't count, BARESPLORER_VLC_DIR does */
+    wchar_t helper[MAX_PATH * 2], dir[MAX_PATH * 2], fake[MAX_PATH * 2];
+    fx_dir(L"fake-vlc");
+    fx_file(L"fake-vlc\\libvlc.dll", "MZ");
+    fx_path(fake, L"fake-vlc");
+    wchar_t old[MAX_PATH * 2] = L"";
+    DWORD had = GetEnvironmentVariableW(L"BARESPLORER_VLC_DIR", old, MAX_PATH * 2);
+    SetEnvironmentVariableW(L"BARESPLORER_VLC_DIR", fake);
+    bool found = player_find_vlc(helper, MAX_PATH * 2, dir, MAX_PATH * 2);
+    CHECK(found);
+    if (found) {
+        CHECK(wcsstr(helper, L"BareSplorerVLC.exe") != NULL);
+        /* a vlc folder next to the exe would win; in the build folder there's one only with SPLORER_VLC_RUNTIME */
+        if (!wcsstr(dir, L"\\vlc")) CHECK_WSTR(dir, fake);
+    }
+    SetEnvironmentVariableW(L"BARESPLORER_VLC_DIR", had ? old : NULL);
 }
 
 int main(void) {
@@ -348,7 +381,9 @@ int main(void) {
     RUN(private_playback_saves_nothing);
     RUN(quitting_saves_and_returns);
     RUN(finding_mpv);
+    RUN(finding_vlc);
     RUN(real_mpv);
+    RUN(real_vlc);
     player_quit();
     db_close();
     watch_free();

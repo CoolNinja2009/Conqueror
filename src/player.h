@@ -1,4 +1,4 @@
-/* player.h: tracked playback in mpv (PRODUCT_SPEC "Video thumbnails and playback").
+/* player.h: tracked playback in mpv or VLC (PRODUCT_SPEC "Video thumbnails and playback").
  *
  * player_play starts mpv as a child with a JSON IPC server on a named pipe whose name is random for each launch, and
  * talks to it only once the pipe's server is that mpv process. It observes path, time-pos, duration, pause and
@@ -11,7 +11,12 @@
  * mpv's own watch-later positions out of it.
  *
  * mpv is found from, in order: the player.mpv setting, BARESPLORER_MPV, mpv.exe next to BareSplorer.exe (or in its
- * mpv folder), PATH, then Windows' App Paths entry for mpv.exe (where mpv's own installer registers it). */
+ * mpv folder), PATH, then Windows' App Paths entry for mpv.exe (where mpv's own installer registers it).
+ *
+ * VLC plays in BareSplorerVLC.exe (src/vlc_helper.c), a LibVLC 3 window next to BareSplorer.exe that serves the
+ * same IPC events on a pipe it creates, so both are followed the same way and saved as "mpv" or "vlc". LibVLC is
+ * found in the vlc folder next to BareSplorer.exe, then BARESPLORER_VLC_DIR, then an installed VLC (VideoLAN's
+ * InstallDir key). The "player" setting ("mpv" or "vlc") picks one; when it isn't there, the other plays. */
 #ifndef SPLORER_PLAYER_H
 #define SPLORER_PLAYER_H
 
@@ -23,27 +28,40 @@
 
 typedef enum PlayerResult {
     PLAYER_STARTED,
-    PLAYER_NO_MPV,          /* no mpv.exe found */
-    PLAYER_FAILED,          /* mpv couldn't be started */
+    PLAYER_MISSING,         /* neither player (or not the one asked for) is installed */
+    PLAYER_FAILED,          /* it couldn't be started */
 } PlayerResult;
+
+typedef enum PlayerKind {
+    PLAYER_PREFERRED,       /* the "player" setting, else whichever is installed */
+    PLAYER_MPV,
+    PLAYER_VLC,
+} PlayerKind;
 
 /* The mpv.exe to use, or false. */
 bool player_find_mpv(wchar_t *out, int cap);
+/* BareSplorerVLC.exe and the folder with libvlc.dll, or false. */
+bool player_find_vlc(wchar_t *helper, int hcap, wchar_t *vlc_dir, int dcap);
+bool player_available(PlayerKind k);        /* PLAYER_MPV or PLAYER_VLC; cheap enough to ask every frame */
+PlayerKind player_preferred(void);          /* PLAYER_MPV or PLAYER_VLC */
+void player_set_preferred(PlayerKind k);
 
-/* Plays path from start_ms (0: the beginning). */
-PlayerResult player_play(const wchar_t *path, int64_t start_ms);
+/* Plays path from start_ms (0: the beginning) in the player asked for. */
+PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind);
 
 void player_set_wake(void (*wake)(void));   /* called after each saved checkpoint, from the player's thread */
 int  player_running(void);                  /* players being followed */
 
-/* Stops following every player (each saves where it was first); mpv itself keeps playing. Before db_close. */
+/* Stops following every player (each saves where it was first); the players keep playing. Before db_close. */
 void player_quit(void);
 
 /* Tests: follow an mpv-like IPC server already listening on pipe, for file (no process, no owner check). */
 bool player_follow_pipe(const wchar_t *pipe, const wchar_t *file);
 /* Tests: waits up to ms for every player to finish. */
 bool player_wait(int ms);
-/* Tests: ends every mpv this run started, as a crash would. */
+/* Tests: ends every player this run started, as a crash would. */
 void player_kill(void);
+/* Tests: closes every player's window, as its close button would. */
+void player_close(void);
 
 #endif

@@ -218,6 +218,18 @@ What's saved now:
   next to BareSplorer.exe (or in an `mpv` folder there), PATH, then Windows' App Paths entry (where mpv's
   installer registers it). Closing BareSplorer saves each player's place
   and leaves mpv playing, untracked from then on.
+- **Playing in VLC** (`src/vlc_helper.c`): BareSplorerVLC.exe, built next to BareSplorer.exe, is a small
+  player window around LibVLC 3.0. It has a control strip (play/pause, time, a bar to click or drag), fullscreen,
+  audio and subtitle track menus on right-click, and keys: Space or K, Left/Right 5 s (Ctrl 30 s), J/L 10 s, Home,
+  Up/Down and the wheel for volume, M, A for the next audio track, S or V for subtitles, F, Enter or a double-click
+  for fullscreen, Esc, Q. It loads LibVLC at run time from a `vlc` folder next to BareSplorer.exe, then
+  `BARESPLORER_VLC_DIR`, then an installed VLC, and refuses anything but 3.x. It creates its own pipe (first
+  instance only) and sends the same events mpv does, so watch history treats both the same, saved as `mpv` or
+  `vlc`. **Play videos in mpv** and **Play videos in VLC** in the palette set the `player` setting. When the
+  chosen player isn't installed, the other one plays. With both installed, the context menu also has
+  **Play in VLC** (or **Play in mpv**). To ship LibVLC with the app, configure with
+  `-DSPLORER_VLC_RUNTIME=<the folder from vlc-3.0.x-win64.zip>`: its DLLs, plugins and license go to `bin/vlc`,
+  `plugins.dat` is made there, and the installer takes them along.
 - **For the players:** `watch_begin` starts a session, `watch_checkpoint` saves position and
   length, `WATCH_ENDED` marks it watched. A checkpoint from an older session than the newest is ignored, so a
   player closing late can't overwrite a newer one, and Clear wins over a player still open. Private playback

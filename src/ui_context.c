@@ -338,11 +338,18 @@ static void items_menu(Tab *t) {
         WatchSel ws = ui_ops_watch_sel(t);
         const FsEntry *pv = ws.videos == 1 ? ui_ops_play_target(t) : NULL;
         if (pv && ui_ops_can_resume(t, pv)) {
-            if (row("cx_resume", IC_PLAY, "Resume", "", true)) { close_menu(); ui_ops_play(t, pv, true); return; }
-            if (row("cx_over", IC_START_OVER, "Start over", "", true)) { close_menu(); ui_ops_play(t, pv, false); return; }
+            if (row("cx_resume", IC_PLAY, "Resume", "", true)) { close_menu(); ui_ops_play(t, pv, true, PLAYER_PREFERRED); return; }
+            if (row("cx_over", IC_START_OVER, "Start over", "", true)) { close_menu(); ui_ops_play(t, pv, false, PLAYER_PREFERRED); return; }
         } else if (pv && row("cx_play", IC_PLAY, "Play", "", true)) {
             close_menu();
-            ui_ops_play(t, pv, true);
+            ui_ops_play(t, pv, true, PLAYER_PREFERRED);
+            return;
+        }
+        PlayerKind other = pv ? ui_ops_other_player() : PLAYER_PREFERRED;
+        if (other != PLAYER_PREFERRED &&
+            row("cx_other", IC_PLAY, other == PLAYER_VLC ? "Play in VLC" : "Play in mpv", "", true)) {
+            close_menu();
+            ui_ops_play(t, pv, true, other);
             return;
         }
         if (ws.videos && ws.watched < ws.videos && row("cx_watched", IC_CHECK, "Mark watched", "", true)) {

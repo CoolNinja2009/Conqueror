@@ -13,6 +13,8 @@ BareSplorer is AGPL-3.0-or-later. It builds on the components below; their licen
 | Visual C++ runtime (`vcruntime140.dll`) | The C runtime the MSVC build imports, shipped next to the .exe by the installer | Microsoft Visual Studio redistributable terms | from the Visual Studio install |
 | [NSIS](https://nsis.sourceforge.io/) | The installer's wizard and its uninstaller (through CPack) | zlib (installer stub) | installed separately to build it |
 | [SQLite](https://sqlite.org/) 3.54.1 | Saved state: settings now; pins, tabs, views and history next | Public domain (no notice required) | fetched by CMake, checked against sqlite.org's SHA3-256 |
+| [LibVLC](https://www.videolan.org/vlc/libvlc.html) 3.0 (tested with 3.0.24) | Playback in BareSplorerVLC.exe | LGPL-2.1-or-later (VLC's plugins: mostly LGPL, some GPL) | loaded at run time from an installed VLC; shipped in `vlc/`, unchanged with its `COPYING.txt`, only when built with `SPLORER_VLC_RUNTIME` |
+| [mpv](https://mpv.io/) | Tracked playback, started as a separate program | GPL-2.0-or-later or LGPL-2.1-or-later, depending on the build | installed by the user, not shipped |
 
 From the system, not redistributed: Segoe UI and Segoe Fluent Icons (Segoe MDL2 Assets on older
 Windows) are loaded from `%WINDIR%\Fonts` at run time. File icons, type names and thumbnails come from

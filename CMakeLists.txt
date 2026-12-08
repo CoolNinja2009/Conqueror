@@ -107,6 +107,34 @@ else()
     target_link_options(BareSplorer PRIVATE -mwindows)
 endif()
 
+# The VLC playback helper (src/vlc_helper.c). It loads LibVLC 3 at run time, so it builds without VLC. It finds
+# LibVLC in a vlc folder next to it, else in an installed VLC. To ship one: -DSPLORER_VLC_RUNTIME=<a VLC 3.0
+# folder, such as the one in vlc-3.0.x-win64.zip>. Its libvlc.dll, libvlccore.dll, plugins and license notice are
+# copied to bin/vlc, and plugins.dat is made there with vlc-cache-gen.
+add_executable(BareSplorerVLC WIN32 src/vlc_helper.c)
+target_compile_options(BareSplorerVLC PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(BareSplorerVLC PRIVATE user32 gdi32 shell32 advapi32)
+if(NOT MSVC)
+    target_link_options(BareSplorerVLC PRIVATE -municode -mwindows)
+endif()
+add_dependencies(BareSplorer BareSplorerVLC)
+set(SPLORER_VLC_RUNTIME "" CACHE PATH "VLC 3.0 folder to ship as bin/vlc (empty: use an installed VLC)")
+if(SPLORER_VLC_RUNTIME)
+    foreach(f libvlc.dll libvlccore.dll plugins COPYING.txt vlc-cache-gen.exe)
+        if(NOT EXISTS "${SPLORER_VLC_RUNTIME}/${f}")
+            message(FATAL_ERROR "SPLORER_VLC_RUNTIME: ${f} isn't in ${SPLORER_VLC_RUNTIME}")
+        endif()
+    endforeach()
+    set(vlc_out ${CMAKE_BINARY_DIR}/bin/vlc)
+    add_custom_command(OUTPUT ${vlc_out}/plugins/plugins.dat
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SPLORER_VLC_RUNTIME}/libvlc.dll"
+                "${SPLORER_VLC_RUNTIME}/libvlccore.dll" "${SPLORER_VLC_RUNTIME}/COPYING.txt" ${vlc_out}
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${SPLORER_VLC_RUNTIME}/plugins" ${vlc_out}/plugins
+        COMMAND "${SPLORER_VLC_RUNTIME}/vlc-cache-gen.exe" ${vlc_out}/plugins
+        COMMENT "Copying the VLC runtime to bin/vlc" VERBATIM)
+    add_custom_target(vlc_runtime ALL DEPENDS ${vlc_out}/plugins/plugins.dat)
+endif()
+
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()

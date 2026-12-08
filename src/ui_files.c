@@ -532,7 +532,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         }
         if (play) {
             *row_clicked = true;
-            ui_ops_play(t, e, play == 1);
+            ui_ops_play(t, e, play == 1, PLAYER_PREFERRED);
         } else {   /* the tile's own click, once its buttons have had theirs (a click reaches both) */
             if (s.clicked && ui_dnd_swallow()) *row_clicked = true;
             else if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }

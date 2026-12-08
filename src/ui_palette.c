@@ -31,7 +31,7 @@ enum {
     A_DARK, A_LIGHT, A_FOLLOW, A_CLEAR, A_FROST, A_TERMINAL, A_COPY_PATH, A_PROPS, A_HOME, A_THISPC, A_UP,
     A_BACK, A_FORWARD, A_REFRESH, A_ADDRESS, A_FIND, A_EVERYWHERE, A_CONTENTS, A_RESTORE, A_SAVE_FOLDER,
     A_SAVE_SUBTREE, A_SAVE_ALL, A_INHERIT, A_CLEAR_HISTORY, A_SPLIT, A_OTHER_PANE, A_COPY_PANE, A_MOVE_PANE, A_SHARE,
-    A_MARK_WATCHED, A_CLEAR_PROGRESS, A_PLAY, A_START_OVER
+    A_MARK_WATCHED, A_CLEAR_PROGRESS, A_PLAY, A_START_OVER, A_USE_MPV, A_USE_VLC
 };
 
 static const struct { int action; uint32_t icon; const char *label; const char *keys; } commands[] = {
@@ -76,8 +76,10 @@ static const struct { int action; uint32_t icon; const char *label; const char *
     { A_COPY_PATH, IC_LINK, "Copy folder path", "" },
     { A_PROPS, IC_INFO, "Folder properties", "" },
     { A_SHARE, IC_SHARE, "Share the selection", "" },
-    { A_PLAY, IC_PLAY, "Play or resume the video in mpv", "" },
-    { A_START_OVER, IC_START_OVER, "Start the video over in mpv", "" },
+    { A_PLAY, IC_PLAY, "Play or resume the video", "" },
+    { A_START_OVER, IC_START_OVER, "Start the video over", "" },
+    { A_USE_MPV, IC_PLAY, "Play videos in mpv", "" },
+    { A_USE_VLC, IC_PLAY, "Play videos in VLC", "" },
     { A_MARK_WATCHED, IC_CHECK, "Mark watched", "" },
     { A_CLEAR_PROGRESS, IC_HISTORY, "Clear progress", "" },
     { A_HOME, IC_HOME, "Go Home", "" },
@@ -273,8 +275,15 @@ static void command(Tab *t, int a) {
         else if (t && (t->sel.count || t->focus)) app_toast("Folders can't be shared. Select files instead.");
         else app_toast("Select files to share first");
         break;
-    case A_PLAY: ui_ops_play(t, ui_ops_play_target(t), true); break;
-    case A_START_OVER: ui_ops_play(t, ui_ops_play_target(t), false); break;
+    case A_PLAY: ui_ops_play(t, ui_ops_play_target(t), true, PLAYER_PREFERRED); break;
+    case A_START_OVER: ui_ops_play(t, ui_ops_play_target(t), false, PLAYER_PREFERRED); break;
+    case A_USE_MPV: case A_USE_VLC: {
+        PlayerKind k = a == A_USE_VLC ? PLAYER_VLC : PLAYER_MPV;
+        player_set_preferred(k);
+        app_toast(player_available(k) ? (k == PLAYER_VLC ? "Videos play in VLC" : "Videos play in mpv")
+                                      : (k == PLAYER_VLC ? "Videos play in VLC once it's installed" : "Videos play in mpv once it's installed"));
+        break;
+    }
     case A_MARK_WATCHED: ui_ops_mark_watched(t); break;
     case A_CLEAR_PROGRESS: ui_ops_clear_progress(t); break;
     case A_PROPS: if (dir) shell_properties(t->path); else app_toast("Open a folder first"); break;

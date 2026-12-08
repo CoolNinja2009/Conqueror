@@ -1,4 +1,4 @@
-/* player.c: mpv, followed over its JSON IPC (player.h). One thread per player: it connects to the pipe, asks mpv to
+/* player.c: mpv or the VLC helper, followed over mpv's JSON IPC (player.h). One thread per player: it connects to the pipe, asks mpv to
  * observe the properties it needs, then reads newline-separated JSON messages with overlapped I/O, waiting on the
  * quit event too so player_quit never hangs on a quiet player. */
 #include <windows.h>
@@ -18,6 +18,7 @@
 
 typedef struct Player {
     HANDLE process;            /* NULL in tests */
+    const char *name;          /* "mpv" or "vlc", for watch history */
     wchar_t pipe[96];
     wchar_t file[WATCH_PATH];
     HANDLE thread;
@@ -71,6 +72,59 @@ bool player_find_mpv(wchar_t *out, int cap) {
         if (ExpandEnvironmentStringsW(p, out, (DWORD)cap) - 1 < (DWORD)cap && is_file(out)) return true;
     }
     return false;
+}
+
+static bool app_dir(wchar_t *dir, int cap) {
+    wchar_t exe[MAX_PATH * 2];
+    DWORD len = GetModuleFileNameW(NULL, exe, countof(exe));
+    return len > 0 && len < countof(exe) && path_parent(exe, dir, cap);
+}
+
+static bool has_libvlc(const wchar_t *dir) {
+    wchar_t dll[WATCH_PATH];
+    return dir[0] && path_join(dll, WATCH_PATH, dir, L"libvlc.dll") && is_file(dll);
+}
+
+bool player_find_vlc(wchar_t *helper, int hcap, wchar_t *vlc_dir, int dcap) {
+    wchar_t dir[WATCH_PATH];
+    if (!app_dir(dir, WATCH_PATH)) return false;
+    DWORD n = GetEnvironmentVariableW(L"BARESPLORER_VLC_HELPER", helper, (DWORD)hcap);
+    if (!(n > 0 && n < (DWORD)hcap && is_file(helper)) &&
+        !(path_join(helper, hcap, dir, L"BareSplorerVLC.exe") && is_file(helper)))
+        return false;
+    /* LibVLC: the copy shipped in our vlc folder, BARESPLORER_VLC_DIR, then an installed VLC */
+    if (path_join(vlc_dir, dcap, dir, L"vlc") && has_libvlc(vlc_dir)) return true;
+    n = GetEnvironmentVariableW(L"BARESPLORER_VLC_DIR", vlc_dir, (DWORD)dcap);
+    if (n > 0 && n < (DWORD)dcap && has_libvlc(vlc_dir)) return true;
+    static const HKEY roots[] = { HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER };
+    for (int i = 0; i < countof(roots); i++) {
+        DWORD size = (DWORD)dcap * sizeof(wchar_t);
+        if (RegGetValueW(roots[i], L"SOFTWARE\\VideoLAN\\VLC", L"InstallDir", RRF_RT_REG_SZ, NULL, vlc_dir, &size) == ERROR_SUCCESS &&
+            has_libvlc(vlc_dir))
+            return true;
+    }
+    return false;
+}
+
+PlayerKind player_preferred(void) {
+    char v[16];
+    return db_get_text("player", v, sizeof v) && !strcmp(v, "vlc") ? PLAYER_VLC : PLAYER_MPV;
+}
+
+void player_set_preferred(PlayerKind k) { db_set_text("player", k == PLAYER_VLC ? "vlc" : "mpv"); }
+
+bool player_available(PlayerKind k) {
+    /* asked while menus draw: look again at most every 2 s */
+    static uint64_t at[2];
+    static bool have[2];
+    int i = k == PLAYER_VLC;
+    uint64_t now = GetTickCount64();
+    if (!at[i] || now - at[i] > 2000) {
+        wchar_t a[WATCH_PATH], b[WATCH_PATH];
+        have[i] = i ? player_find_vlc(a, WATCH_PATH, b, WATCH_PATH) : player_find_mpv(a, WATCH_PATH);
+        at[i] = now;
+    }
+    return have[i];
 }
 
 /* ---- JSON: just enough to read mpv's messages (one object per line) ---- */
@@ -177,6 +231,7 @@ static bool jnum(const char *v, double *out) {
 /* ---- following one player ---- */
 
 typedef struct Track {
+    const char *name;          /* the player */
     WatchKey key;              /* the file playing */
     bool have_key;
     int64_t session;           /* 0: private or unknown file */
@@ -193,10 +248,12 @@ static void save(Track *t, WatchEvent ev) {
 }
 
 static void begin(Track *t, const wchar_t *path) {
+    const char *name = t->name;
     memset(t, 0, sizeof *t);
+    t->name = name;
     t->pos = t->dur = -1;
     t->have_key = watch_identify(path, &t->key);
-    t->session = t->have_key ? watch_begin(&t->key, "mpv") : 0;
+    t->session = t->have_key ? watch_begin(&t->key, name) : 0;
 }
 
 static bool same_path(const Track *t, const wchar_t *p) {
@@ -293,6 +350,7 @@ static DWORD WINAPI follow(void *arg) {
     char *buf = malloc(LINE_MAX_BYTES + 1);
     Track *t = calloc(1, sizeof *t);
     if (h == INVALID_HANDLE_VALUE || !io || !buf || !t) goto done;
+    t->name = pl->name;
     begin(t, pl->file);
     static const char *const observe =
         "{\"command\":[\"observe_property\",1,\"path\"]}\n"
@@ -373,6 +431,7 @@ static bool start_following(Player *pl) {
 bool player_follow_pipe(const wchar_t *pipe, const wchar_t *file) {
     Player *pl = calloc(1, sizeof *pl);
     if (!pl) return false;
+    pl->name = "mpv";
     wcsncpy(pl->pipe, pipe, countof(pl->pipe) - 1);
     wcsncpy(pl->file, file, WATCH_PATH - 1);
     if (start_following(pl)) return true;
@@ -398,25 +457,40 @@ static void arg_put(wchar_t *cmd, size_t cap, const wchar_t *a) {
     cmd[n] = 0;
 }
 
-PlayerResult player_play(const wchar_t *path, int64_t start_ms) {
-    wchar_t mpv[WATCH_PATH];
-    if (!player_find_mpv(mpv, WATCH_PATH)) return PLAYER_NO_MPV;
+PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind) {
+    wchar_t exe[WATCH_PATH], vlc_dir[WATCH_PATH];
+    if (kind == PLAYER_PREFERRED) {
+        kind = player_preferred();
+        bool vlc = kind == PLAYER_VLC;   /* the other one, if the chosen one isn't there */
+        if (!(vlc ? player_find_vlc(exe, WATCH_PATH, vlc_dir, WATCH_PATH) : player_find_mpv(exe, WATCH_PATH)))
+            kind = vlc ? PLAYER_MPV : PLAYER_VLC;
+    }
+    bool vlc = kind == PLAYER_VLC;
+    if (!(vlc ? player_find_vlc(exe, WATCH_PATH, vlc_dir, WATCH_PATH) : player_find_mpv(exe, WATCH_PATH)))
+        return PLAYER_MISSING;
     Player *pl = calloc(1, sizeof *pl);
     if (!pl) return PLAYER_FAILED;
+    pl->name = vlc ? "vlc" : "mpv";
     uint8_t r[16];
     if (BCryptGenRandom(NULL, r, sizeof r, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) { free(pl); return PLAYER_FAILED; }
-    int n = swprintf(pl->pipe, countof(pl->pipe), L"\\\\.\\pipe\\baresplorer-mpv-");
+    int n = swprintf(pl->pipe, countof(pl->pipe), L"\\\\.\\pipe\\baresplorer-%hs-", pl->name);
     for (int i = 0; i < 16; i++) n += swprintf(pl->pipe + n, countof(pl->pipe) - (size_t)n, L"%02x", r[i]);
     wcsncpy(pl->file, path, WATCH_PATH - 1);
 
-    size_t cap = WATCH_PATH * 2 + 512;
-    wchar_t *cmd = calloc(cap, sizeof *cmd), a[256];
+    size_t cap = WATCH_PATH * 3 + 512;
+    wchar_t *cmd = calloc(cap, sizeof *cmd), a[WATCH_PATH + 32];
     if (!cmd) { free(pl); return PLAYER_FAILED; }
-    arg_put(cmd, cap, mpv);
+    arg_put(cmd, cap, exe);
+    if (vlc) {
+        swprintf(a, countof(a), L"--vlc-dir=%ls", vlc_dir);
+        arg_put(cmd, cap, a);
+    }
     swprintf(a, countof(a), L"--input-ipc-server=%ls", pl->pipe);
     arg_put(cmd, cap, a);
-    arg_put(cmd, cap, L"--force-window=immediate");
-    arg_put(cmd, cap, L"--resume-playback=no");
+    if (!vlc) {
+        arg_put(cmd, cap, L"--force-window=immediate");
+        arg_put(cmd, cap, L"--resume-playback=no");
+    }
     if (start_ms > 0) {
         swprintf(a, countof(a), L"--start=%lld.%03lld", (long long)(start_ms / 1000), (long long)(start_ms % 1000));
         arg_put(cmd, cap, a);
@@ -428,11 +502,13 @@ PlayerResult player_play(const wchar_t *path, int64_t start_ms) {
     PROCESS_INFORMATION pi = { 0 };
     wchar_t dir[WATCH_PATH] = L"";
     path_parent(path, dir, WATCH_PATH);
-    BOOL ok = CreateProcessW(mpv, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, dir[0] ? dir : NULL, &si, &pi);
+    BOOL ok = CreateProcessW(exe, cmd, NULL, NULL, FALSE, vlc ? 0 : CREATE_NO_WINDOW, NULL, dir[0] ? dir : NULL, &si, &pi);
     free(cmd);
     if (!ok) { free(pl); return PLAYER_FAILED; }
     CloseHandle(pi.hThread);
     pl->process = pi.hProcess;
+    /* our window is in front, so Windows lets us hand the foreground to the player */
+    AllowSetForegroundWindow(pi.dwProcessId);
     if (!start_following(pl)) {   /* it plays, just untracked */
         CloseHandle(pl->process);
         free(pl);
@@ -453,6 +529,20 @@ void player_kill(void) {
     AcquireSRWLockShared(&P.lock);
     for (Player *x = P.list; x; x = x->next)
         if (x->process) TerminateProcess(x->process, 1);
+    ReleaseSRWLockShared(&P.lock);
+}
+
+static BOOL CALLBACK close_window(HWND w, LPARAM pid) {
+    DWORD owner = 0;
+    GetWindowThreadProcessId(w, &owner);
+    if (owner == (DWORD)pid && IsWindowVisible(w) && !GetWindow(w, GW_OWNER)) PostMessageW(w, WM_CLOSE, 0, 0);
+    return TRUE;
+}
+
+void player_close(void) {
+    AcquireSRWLockShared(&P.lock);
+    for (Player *x = P.list; x; x = x->next)
+        if (x->process) EnumWindows(close_window, (LPARAM)GetProcessId(x->process));
     ReleaseSRWLockShared(&P.lock);
 }
 

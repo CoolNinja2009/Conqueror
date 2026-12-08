@@ -156,16 +156,24 @@ bool ui_ops_can_resume(const Tab *t, const FsEntry *e) {
     return e && tab_watch_key(t, e, &k) && watch_find(&k, &w) && !w.completed && w.position_ms > 0;
 }
 
-void ui_ops_play(Tab *t, const FsEntry *e, bool resume) {
+void ui_ops_play(Tab *t, const FsEntry *e, bool resume, PlayerKind kind) {
     static WatchKey k;
     if (!e || !tab_watch_key(t, e, &k)) { app_toast("Select a video first"); return; }
     WatchInfo w;
     int64_t start = resume && watch_find(&k, &w) ? watch_resume_ms(&w) : 0;
-    switch (player_play(k.path, start)) {
+    switch (player_play(k.path, start, kind)) {
     case PLAYER_STARTED: break;
-    case PLAYER_NO_MPV: app_toast("Play needs mpv. Install it, or put mpv.exe next to BareSplorer."); break;
-    default: app_toast("mpv couldn't start"); break;
+    case PLAYER_MISSING:
+        app_toast(kind == PLAYER_VLC ? "VLC isn't installed" : kind == PLAYER_MPV ? "mpv isn't installed"
+                                     : "Play needs mpv or VLC. Install one, or put mpv.exe next to BareSplorer.");
+        break;
+    default: app_toast("The player couldn't start"); break;
     }
+}
+
+PlayerKind ui_ops_other_player(void) {
+    PlayerKind other = player_preferred() == PLAYER_VLC ? PLAYER_MPV : PLAYER_VLC;
+    return player_available(other) && player_available(player_preferred()) ? other : PLAYER_PREFERRED;
 }
 
 void ui_ops_share(Tab *t) {

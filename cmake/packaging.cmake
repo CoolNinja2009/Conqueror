@@ -64,6 +64,13 @@ if(SPLORER_RG_EXE)
     install(FILES ${rg_licenses} DESTINATION licenses/ripgrep COMPONENT app)
 endif()
 
+# The VLC helper always; LibVLC (LGPL 2.1) only when SPLORER_VLC_RUNTIME names one to ship. Its plugins are
+# installed unchanged, with VLC's license next to them and plugins.dat made at build time.
+install(TARGETS BareSplorerVLC RUNTIME DESTINATION . COMPONENT app)
+if(SPLORER_VLC_RUNTIME)
+    install(DIRECTORY ${CMAKE_BINARY_DIR}/bin/vlc/ DESTINATION vlc COMPONENT app)
+endif()
+
 # The wizard's pictures, drawn from the app icon (needs Python with Pillow; else NSIS's own).
 # NSIS's File doesn't find paths with forward slashes, and CPack copies these strings into
 # CPackConfig.cmake unescaped: so native paths, with the backslashes doubled, in single quotes.

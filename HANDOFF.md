@@ -11,6 +11,31 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-08, claude, VLC helper and choosing the player
+- Changed: new `src/vlc_helper.c` builds `BareSplorerVLC.exe` (its own target, no splorer_core). It loads libvlc.dll
+  at run time (prototypes, the event struct and event numbers are copied from LibVLC 3.0.24's headers; it refuses a
+  version that isn't 3.x). It plays in its own window with a GDI control strip, an overlay strip in fullscreen, track
+  menus, and keys. It creates the pipe given by `--input-ipc-server` (first instance, one instance, no remote
+  clients) and writes mpv-style events: path, file-loaded, duration, pause, time-pos (at most 4 a second),
+  playback-restart once the clock reaches `--start` and after each seek, end-file eof/error/quit, and shutdown.
+  `player.c`: `player_find_vlc` (helper beside the exe, LibVLC from `vlc\` beside it, `BARESPLORER_VLC_DIR`, or
+  VideoLAN's InstallDir), `PlayerKind`, the `player` setting (`player_preferred`/`player_set_preferred`), the
+  cached `player_available`, `player_play(path, start, kind)` (the other player if the chosen one is missing;
+  `PLAYER_NO_MPV` became `PLAYER_MISSING`), watch sessions saved as `"mpv"` or `"vlc"`, and `player_close` for tests.
+  UI: palette "Play videos in mpv/VLC", the context menu's "Play in VLC/mpv" when both are installed, and new
+  toasts. CMake: `SPLORER_VLC_RUNTIME` copies a VLC 3 folder to `bin/vlc` and runs vlc-cache-gen; packaging
+  installs the helper and that folder.
+- Checked: MSVC and GCC builds are clean (apart from the earlier warnings in look.c, ui_panels.c, ui_transfer.c and
+  backdrop_win32.c). ctest passes 11/11. `test_player` with `BARESPLORER_TEST_VIDEO` set to the fixture's 61 s
+  mkv: mpv and VLC both give a length of 61000, mark the end watched, keep 24.4-24.8 s after a kill at about 24 s,
+  and 13.1-13.3 s after closing the window at about 13 s. The helper's pipe events were read directly (Space gives
+  pause true; closing sends time-pos, end-file quit and shutdown). Window captures, taken with PrintWindow: playing,
+  seeked and paused, the track status, fullscreen, and a Cyrillic and emoji file name. A Bare capture shows "Play in
+  VLC" in the context menu, and clicking it started the helper and saved `last_player = 'vlc'`.
+- Open: the gemini `docs/notes/libvlc.md` note isn't written; the helper was built from the 3.0.24 headers
+  (VideoLAN's GitHub mirror, since the 3.0.24 win64 zip has no `sdk` folder). The overlay strip in fullscreen
+  wasn't checked by eye. VLC 3.0.24 was installed from winget for testing.
+
 ## 2026-12-08, claude, mpv adapter
 - Changed: new `src/player.c/.h` (splorer_core, links bcrypt): finds mpv (setting `player.mpv`, `BARESPLORER_MPV`, beside
   the exe, PATH), starts it with `--input-ipc-server=\\.\pipe\baresplorer-mpv-<128 random bits>`,
@@ -24,7 +49,8 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked: MSVC and GCC build; ctest 11/11 on both (`test_player` 30 checks: pause, seek, end, crash, 0:00 before
   the start seek, playlist with a \u-escaped name, nested replies, private playback, quit, finding mpv). A recording
   in %TEMP%\bs-media shows the pills on hover and the missing-mpv toast on a real click.
-- Open: mpv isn't installed on this PC, so no real mpv has been driven yet. Written without `docs/notes/mpv.md`
+- Open: when this was written, mpv hadn't been found yet. Since then, App Paths finds it and `real_mpv` drives
+  a real mpv (see the VLC helper entry). Written without `docs/notes/mpv.md`
   (gemini's note is still to do): review the event handling against it. The 5 s timer isn't tested (it would need a
   5 s wait). No UI to choose mpv's path. Continue watching and sort by last watched are next.
 

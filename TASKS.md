@@ -244,8 +244,12 @@ history (it's SQLite, so it can start now), posters, then the mpv adapter, then 
 - [ ] `[claude]` Poster follow-ups: the ffmpeg fallback once `docs/notes/thumbnails.md` is in, decoding in a worker
   process with a timeout, and an optional Length column in Details.
 - [x] `[claude]` mpv adapter; Play, Resume and Start over (tile hover, context menu, palette).
-- [ ] `[claude]` The VLC helper (needs `docs/notes/libvlc.md`); Continue watching and sort by last watched; a way to
-  choose mpv's path in the UI; check the mpv adapter against `docs/notes/mpv.md` once it's written.
+- [x] `[claude]` The VLC helper: BareSplorerVLC.exe on LibVLC 3.0 with its own window, track menus, fullscreen and
+  keys, sending mpv's IPC events; choosing mpv or VLC (palette, and the other player in the context menu).
+- [ ] `[claude]` Continue watching and sort by last watched; a way to choose mpv's path in the UI; check the mpv
+  adapter against `docs/notes/mpv.md` and the VLC helper against `docs/notes/libvlc.md` once they're written
+  (especially the LGPL notes for shipping `vlc/`, and whether a GPL plugin should be left out of it); the overlay
+  strip in the helper's fullscreen wasn't checked by eye.
 
 ## Distribution
 
