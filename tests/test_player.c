@@ -1,0 +1,319 @@
+/* The mpv adapter against a fake mpv: a pipe server that plays scripted JSON IPC messages. Pause, a committed seek
+ * and the natural end; a crash keeping the latest position; a 0:00 before the start seek not wiping progress; a
+ * playlist moving to another file (with a \u-escaped name); replies with nested data; private playback; quitting
+ * while a player is quiet; and finding mpv. Fixtures and state.db live under %TEMP%. */
+#include "test.h"
+#include <stdint.h>
+#include <stdlib.h>
+#include "db.h"
+#include "player.h"
+#include "watch.h"
+
+typedef struct Fake {
+    wchar_t name[96];
+    const char **lines;        /* "WAIT": wait for go; "CLOSE": hang up */
+    HANDLE ready, go, thread;
+    char got[4096];            /* what the client sent first */
+} Fake;
+
+static DWORD WINAPI fake_mpv(void *arg) {
+    Fake *f = arg;
+    HANDLE h = CreateNamedPipeW(f->name, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0, NULL);
+    SetEvent(f->ready);
+    if (h == INVALID_HANDLE_VALUE) return 1;
+    ConnectNamedPipe(h, NULL);
+    DWORD n = 0, total = 0;
+    while (total < sizeof f->got - 1) {   /* the five observe_property commands */
+        if (!ReadFile(h, f->got + total, (DWORD)(sizeof f->got - 1 - total), &n, NULL) || !n) break;
+        total += n;
+        f->got[total] = 0;
+        int lines = 0;
+        for (char *p = f->got; *p; p++) lines += *p == '\n';
+        if (lines >= 5) break;
+    }
+    for (const char **l = f->lines; *l; l++) {
+        if (!strcmp(*l, "WAIT")) { WaitForSingleObject(f->go, 5000); continue; }
+        if (!strcmp(*l, "CLOSE")) break;
+        DWORD w;
+        WriteFile(h, *l, (DWORD)strlen(*l), &w, NULL);
+        WriteFile(h, "\n", 1, &w, NULL);
+    }
+    FlushFileBuffers(h);
+    DisconnectNamedPipe(h);
+    CloseHandle(h);
+    return 0;
+}
+
+static int fake_no;
+
+static void fake_start(Fake *f, const char **lines) {
+    memset(f, 0, sizeof *f);
+    _snwprintf(f->name, 96, L"\\\\.\\pipe\\baresplorer-test-mpv-%lu-%d", GetCurrentProcessId(), ++fake_no);
+    f->lines = lines;
+    f->ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+    f->go = CreateEventW(NULL, FALSE, FALSE, NULL);
+    f->thread = CreateThread(NULL, 0, fake_mpv, f, 0, NULL);
+    WaitForSingleObject(f->ready, 2000);
+}
+
+static void fake_end(Fake *f) {
+    SetEvent(f->go);
+    WaitForSingleObject(f->thread, 5000);
+    CloseHandle(f->thread);
+    CloseHandle(f->ready);
+    CloseHandle(f->go);
+}
+
+/* A fixture path as JSON string content (backslashes doubled), UTF-8. */
+static void json_path(const wchar_t *rel, char *out, int cap) {
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, rel);
+    char u8[MAX_PATH * 6];
+    WideCharToMultiByte(CP_UTF8, 0, p, -1, u8, sizeof u8, NULL, NULL);
+    int n = 0;
+    for (char *s = u8; *s && n < cap - 2; s++) {
+        if (*s == '\\') out[n++] = '\\';
+        out[n++] = *s;
+    }
+    out[n] = 0;
+}
+
+static char *line(const char *fmt, const char *arg) {
+    char *s = malloc(8192);
+    snprintf(s, 8192, fmt, arg);
+    return s;
+}
+
+static bool info(const wchar_t *rel, WatchInfo *w) {
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, rel);
+    WatchKey k;
+    return watch_identify(p, &k) && watch_find(&k, w);
+}
+
+/* Waits up to 3 s for the file's saved position to be ms. */
+static bool position_is(const wchar_t *rel, int64_t ms) {
+    for (int i = 0; i < 300; i++) {
+        WatchInfo w;
+        if (info(rel, &w) && w.position_ms == ms) return true;
+        Sleep(10);
+    }
+    return false;
+}
+
+static void follow(Fake *f, const wchar_t *rel) {
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, rel);
+    CHECK(player_follow_pipe(f->name, p));
+}
+
+TEST(pause_seek_and_end) {
+    fx_file(L"film.mp4", "film");
+    char jp[MAX_PATH * 6];
+    json_path(L"film.mp4", jp, sizeof jp);
+    char *path = line("{\"event\":\"property-change\",\"id\":1,\"name\":\"path\",\"data\":\"%s\"}", jp);
+    const char *script[] = {
+        "{\"request_id\":0,\"error\":\"success\",\"data\":{\"x\":[\"}\",1,{\"y\":\"\\\"\"}]}}",
+        path,
+        "{\"event\":\"property-change\",\"id\":2,\"name\":\"time-pos\",\"data\":0}",
+        "{\"event\":\"file-loaded\"}",
+        "{\"event\":\"property-change\",\"id\":3,\"name\":\"duration\",\"data\":100.0}",
+        "{\"event\":\"playback-restart\"}",
+        "{\"event\":\"property-change\",\"id\":2,\"name\":\"time-pos\",\"data\":10.0}",
+        "{\"event\":\"property-change\",\"id\":4,\"name\":\"pause\",\"data\":true}",
+        "WAIT",
+        "{\"event\":\"property-change\",\"id\":4,\"name\":\"pause\",\"data\":false}",
+        "{\"event\":\"seek\"}",
+        "{\"event\":\"property-change\",\"id\":2,\"name\":\"time-pos\",\"data\":50.5}",
+        "{\"event\":\"playback-restart\"}",
+        "WAIT",
+        "{\"event\":\"property-change\",\"id\":2,\"name\":\"time-pos\",\"data\":99.9}",
+        "{\"event\":\"end-file\",\"reason\":\"eof\",\"playlist_entry_id\":1}",
+        "WAIT",
+        "{\"event\":\"idle\"}",
+        "CLOSE",
+        NULL,
+    };
+    Fake f;
+    fake_start(&f, script);
+    follow(&f, L"film.mp4");
+    CHECK(position_is(L"film.mp4", 10000));   /* saved on pause */
+    WatchInfo w;
+    CHECK(info(L"film.mp4", &w) && w.duration_ms == 100000 && !w.completed);
+    SetEvent(f.go);
+    CHECK(position_is(L"film.mp4", 50500));   /* saved after the seek landed */
+    SetEvent(f.go);
+    for (int i = 0; i < 300 && !(info(L"film.mp4", &w) && w.completed); i++) Sleep(10);
+    CHECK(info(L"film.mp4", &w) && w.completed && w.position_ms == 100000);
+    fake_end(&f);
+    CHECK(player_wait(3000));
+    CHECK(info(L"film.mp4", &w) && w.completed);   /* the hang-up after the end didn't undo it */
+    CHECK(strstr(f.got, "\"observe_property\",2,\"time-pos\"") != NULL);
+    CHECK(strstr(f.got, "\"observe_property\",5,\"eof-reached\"") != NULL);
+    free(path);
+}
+
+TEST(a_crash_keeps_the_latest_position) {
+    fx_file(L"crash.mkv", "crash");
+    char jp[MAX_PATH * 6];
+    json_path(L"crash.mkv", jp, sizeof jp);
+    char *path = line("{\"event\":\"property-change\",\"id\":1,\"name\":\"path\",\"data\":\"%s\"}", jp);
+    const char *script[] = {
+        path,
+        "{\"event\":\"file-loaded\"}",
+        "{\"event\":\"property-change\",\"id\":3,\"name\":\"duration\",\"data\":200}",
+        "{\"event\":\"playback-restart\"}",
+        "{\"event\":\"property-change\",\"id\":2,\"name\":\"time-pos\",\"data\":30.0}",
+        "CLOSE",
+        NULL,
+    };
+    Fake f;
+    fake_start(&f, script);
+    follow(&f, L"crash.mkv");
+    fake_end(&f);
+    CHECK(player_wait(3000));
+    CHECK(position_is(L"crash.mkv", 30000));
+    free(path);
+}
+
+TEST(zero_before_the_start_seek_keeps_progress) {
+    char jp[MAX_PATH * 6];
+    json_path(L"crash.mkv", jp, sizeof jp);
+    char *path = line("{\"event\":\"property-change\",\"id\":1,\"name\":\"path\",\"data\":\"%s\"}", jp);
+    const char *script[] = {
+        path,
+        "{\"event\":\"property-change\",\"id\":2,\"name\":\"time-pos\",\"data\":0}",
+        "{\"event\":\"file-loaded\"}",
+        "{\"event\":\"property-change\",\"id\":2,\"name\":\"time-pos\",\"data\":null}",
+        "CLOSE",
+        NULL,
+    };
+    Fake f;
+    fake_start(&f, script);
+    follow(&f, L"crash.mkv");
+    fake_end(&f);
+    CHECK(player_wait(3000));
+    WatchInfo w;
+    CHECK(info(L"crash.mkv", &w) && w.position_ms == 30000);
+    free(path);
+}
+
+TEST(a_playlist_moves_to_another_file) {
+    fx_file(L"one.mp4", "one");
+    fx_file(L"\x0414\x0432\x0430.mp4", "two");   /* "Два" */
+    char ja[MAX_PATH * 6], jdir[MAX_PATH * 6];
+    json_path(L"one.mp4", ja, sizeof ja);
+    json_path(L"", jdir, sizeof jdir);   /* the folder, with a trailing (doubled) backslash */
+    char *pa = line("{\"event\":\"property-change\",\"id\":1,\"name\":\"path\",\"data\":\"%s\"}", ja);
+    char *pb = line("{\"event\":\"property-change\",\"id\":1,\"name\":\"path\",\"data\":\"%s\\u0414\\u0432\\u0430.mp4\"}", jdir);
+    const char *script[] = {
+        pa,
+        "{\"event\":\"file-loaded\"}",
+        "{\"event\":\"property-change\",\"id\":3,\"name\":\"duration\",\"data\":60}",
+        "{\"event\":\"playback-restart\"}",
+        "{\"event\":\"property-change\",\"id\":2,\"name\":\"time-pos\",\"data\":20}",
+        "{\"event\":\"end-file\",\"reason\":\"stop\"}",
+        pb,
+        "{\"event\":\"file-loaded\"}",
+        "{\"event\":\"property-change\",\"id\":3,\"name\":\"duration\",\"data\":90}",
+        "{\"event\":\"playback-restart\"}",
+        "{\"event\":\"property-change\",\"id\":2,\"name\":\"time-pos\",\"data\":5.25}",
+        "{\"event\":\"shutdown\"}",
+        NULL,
+    };
+    Fake f;
+    fake_start(&f, script);
+    follow(&f, L"one.mp4");
+    fake_end(&f);
+    CHECK(player_wait(3000));
+    WatchInfo w;
+    CHECK(info(L"one.mp4", &w) && w.position_ms == 20000 && w.duration_ms == 60000 && !w.completed);
+    CHECK(info(L"\x0414\x0432\x0430.mp4", &w) && w.position_ms == 5250 && w.duration_ms == 90000);
+    free(pa);
+    free(pb);
+}
+
+TEST(private_playback_saves_nothing) {
+    fx_file(L"private.webm", "p");
+    char jp[MAX_PATH * 6];
+    json_path(L"private.webm", jp, sizeof jp);
+    char *path = line("{\"event\":\"property-change\",\"id\":1,\"name\":\"path\",\"data\":\"%s\"}", jp);
+    const char *script[] = {
+        path,
+        "{\"event\":\"file-loaded\"}",
+        "{\"event\":\"playback-restart\"}",
+        "{\"event\":\"property-change\",\"id\":2,\"name\":\"time-pos\",\"data\":42}",
+        "{\"event\":\"property-change\",\"id\":4,\"name\":\"pause\",\"data\":true}",
+        "CLOSE",
+        NULL,
+    };
+    watch_set_private(true);
+    Fake f;
+    fake_start(&f, script);
+    follow(&f, L"private.webm");
+    fake_end(&f);
+    CHECK(player_wait(3000));
+    watch_set_private(false);
+    WatchInfo w;
+    CHECK(!info(L"private.webm", &w));
+    free(path);
+}
+
+TEST(quitting_saves_and_returns) {
+    fx_file(L"quiet.mp4", "q");
+    char jp[MAX_PATH * 6];
+    json_path(L"quiet.mp4", jp, sizeof jp);
+    char *path = line("{\"event\":\"property-change\",\"id\":1,\"name\":\"path\",\"data\":\"%s\"}", jp);
+    const char *script[] = {
+        path,
+        "{\"event\":\"file-loaded\"}",
+        "{\"event\":\"playback-restart\"}",
+        "{\"event\":\"property-change\",\"id\":2,\"name\":\"time-pos\",\"data\":7}",
+        "WAIT",
+        NULL,
+    };
+    Fake f;
+    fake_start(&f, script);
+    follow(&f, L"quiet.mp4");
+    Sleep(200);
+    CHECK(player_running() == 1);
+    uint64_t t0 = GetTickCount64();
+    player_quit();
+    CHECK(GetTickCount64() - t0 < 1500);
+    CHECK(player_running() == 0);
+    CHECK(position_is(L"quiet.mp4", 7000));
+    fake_end(&f);
+    free(path);
+}
+
+TEST(finding_mpv) {
+    fx_file(L"fake-mpv.exe", "MZ");
+    wchar_t p[MAX_PATH * 2], found[MAX_PATH * 2];
+    fx_path(p, L"fake-mpv.exe");
+    SetEnvironmentVariableW(L"BARESPLORER_MPV", p);
+    CHECK(player_find_mpv(found, MAX_PATH * 2));
+    CHECK_WSTR(found, p);
+    SetEnvironmentVariableW(L"BARESPLORER_MPV", NULL);
+}
+
+int main(void) {
+    fx_begin(L"player");
+    fx_dir(L"state");
+    wchar_t dir[MAX_PATH * 2];
+    fx_path(dir, L"state");
+    SetEnvironmentVariableW(L"BARESPLORER_STATE_DIR", dir);
+    CHECK(db_open() == DB_OK);
+    watch_load();
+    RUN(pause_seek_and_end);
+    RUN(a_crash_keeps_the_latest_position);
+    RUN(zero_before_the_start_seek_keeps_progress);
+    RUN(a_playlist_moves_to_another_file);
+    RUN(private_playback_saves_nothing);
+    RUN(quitting_saves_and_returns);
+    RUN(finding_mpv);
+    player_quit();
+    db_close();
+    watch_free();
+    fx_end();
+    return TEST_EXIT();
+}

@@ -336,6 +336,15 @@ static void items_menu(Tab *t) {
     }
     if (C.kind == CTX_ITEMS && t) {
         WatchSel ws = ui_ops_watch_sel(t);
+        const FsEntry *pv = ws.videos == 1 ? ui_ops_play_target(t) : NULL;
+        if (pv && ui_ops_can_resume(t, pv)) {
+            if (row("cx_resume", IC_PLAY, "Resume", "", true)) { close_menu(); ui_ops_play(t, pv, true); return; }
+            if (row("cx_over", IC_START_OVER, "Start over", "", true)) { close_menu(); ui_ops_play(t, pv, false); return; }
+        } else if (pv && row("cx_play", IC_PLAY, "Play", "", true)) {
+            close_menu();
+            ui_ops_play(t, pv, true);
+            return;
+        }
         if (ws.videos && ws.watched < ws.videos && row("cx_watched", IC_CHECK, "Mark watched", "", true)) {
             close_menu();
             ui_ops_mark_watched(t);

@@ -501,6 +501,7 @@ int main(void) {
     watch_load();
     media_load();
     media_set_wake(bare_wake);
+    player_set_wake(bare_wake);
     look_update();
     open_start();
     if (db_problem()[0]) app_toast("%s", db_problem());
@@ -529,6 +530,7 @@ int main(void) {
     pins_free();
     views_free();
     history_free();
+    player_quit();                  /* each player saves where it was; mpv keeps playing */
     watch_free();
     media_free();
 

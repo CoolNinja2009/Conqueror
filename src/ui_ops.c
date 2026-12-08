@@ -137,6 +137,37 @@ void ui_ops_clear_progress(Tab *t) {
     bare_wake();
 }
 
+const FsEntry *ui_ops_play_target(const Tab *t) {
+    static WatchKey k;
+    if (!t) return NULL;
+    int f = t->focus ? tab_find((Tab *)t, t->focus) : -1;
+    const FsEntry *e = f >= 0 ? tab_at((Tab *)t, f) : NULL;
+    if (e && (!t->sel.count || tab_selected(t, e->id)) && tab_watch_key(t, e, &k)) return e;
+    for (int i = 0, n = tab_count(t); i < n && t->sel.count; i++) {
+        e = tab_at((Tab *)t, i);
+        if (tab_selected(t, e->id) && tab_watch_key(t, e, &k)) return e;
+    }
+    return NULL;
+}
+
+bool ui_ops_can_resume(const Tab *t, const FsEntry *e) {
+    static WatchKey k;
+    WatchInfo w;
+    return e && tab_watch_key(t, e, &k) && watch_find(&k, &w) && !w.completed && w.position_ms > 0;
+}
+
+void ui_ops_play(Tab *t, const FsEntry *e, bool resume) {
+    static WatchKey k;
+    if (!e || !tab_watch_key(t, e, &k)) { app_toast("Select a video first"); return; }
+    WatchInfo w;
+    int64_t start = resume && watch_find(&k, &w) ? watch_resume_ms(&w) : 0;
+    switch (player_play(k.path, start)) {
+    case PLAYER_STARTED: break;
+    case PLAYER_NO_MPV: app_toast("Play needs mpv. Install it, or put mpv.exe next to BareSplorer."); break;
+    default: app_toast("mpv couldn't start"); break;
+    }
+}
+
 void ui_ops_share(Tab *t) {
     if (!ui_ops_can_share(t)) return;
     wchar_t **list;

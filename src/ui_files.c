@@ -440,6 +440,33 @@ static void details(Tab *t) {
 #define TILE_H 196.0f
 #define TILE_GAP 8.0f
 
+/* One button on a poster: icon and label on a dark pill, the accent on hover. True when clicked. */
+static bool poster_button(BareId id, uint32_t icon, const char *label) {
+    bool clicked = false;
+    bare_row(.id = id, .pad = { 5, 11, 5, 9 }, .radius = 14, .gap = 6, .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, 175),
+             .hover = { .color = L.accent }, .press = { .scale = 0.94f }, .animate = L.fast) {
+        clicked = bare_this().clicked;
+        ui_icon(icon, 11, BARE_RGB(255, 255, 255));
+        bare_text(label, .font = app.font, .size = 12, .weight = BARE_SEMIBOLD, .color = BARE_RGB(255, 255, 255), .nowrap = true);
+    }
+    return clicked;
+}
+
+/* Hovering or focusing a video's tile shows Play, or Resume with Start over (top left). 1 Play/Resume, 2 Start over. */
+static int play_buttons(Tab *t, const FsEntry *e) {
+    int hit = 0;
+    bool resume = ui_ops_can_resume(t, e);
+    bare_row(.position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = 156, .height = 124, .align = BARE_CENTER, .justify = BARE_CENTER) {
+        if (poster_button(row_id("tplay", e->id), IC_PLAY, resume ? "Resume" : "Play")) hit = 1;
+    }
+    if (resume) {
+        bare_row(.position = BARE_ABSOLUTE, .x = 8, .y = 8) {
+            if (poster_button(row_id("tover", e->id), IC_START_OVER, "Start over")) hit = 2;
+        }
+    }
+    return hit;
+}
+
 static void tile(Tab *t, int pos, bool *row_clicked) {
     const FsEntry *e = tab_at(t, pos);
     if (!e) return;
@@ -455,14 +482,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         BareState s = bare_this();
         if (e->id == t->focus) focus_rect = s.rect;
         drag_source(t, e, pos, s, rid);
-        if (s.clicked && ui_dnd_swallow()) *row_clicked = true;
-        else if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
-        if (s.right_clicked) {
-            *row_clicked = true;
-            if (!tab_selected(t, e->id)) click_select(t, e, pos);
-            ui_ctx_selection();
-        }
-        if (s.double_clicked) open = true;
+        int play = 0;   /* 1 Play or Resume, 2 Start over: a button on the picture took the click */
         BareImage img = 0;
         bool video = is_video(e), photo = video || (!fs_is_dir(e) && is_picture_ext(e->name + e->ext));
         if (photo) {
@@ -508,6 +528,20 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                     bare_text(label, .font = app.font, .size = 11, .color = BARE_RGB(255, 255, 255), .nowrap = true);
                 }
             }
+            if (video && (s.hovered || foc)) play = play_buttons(t, e);
+        }
+        if (play) {
+            *row_clicked = true;
+            ui_ops_play(t, e, play == 1);
+        } else {   /* the tile's own click, once its buttons have had theirs (a click reaches both) */
+            if (s.clicked && ui_dnd_swallow()) *row_clicked = true;
+            else if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
+            if (s.right_clicked) {
+                *row_clicked = true;
+                if (!tab_selected(t, e->id)) click_select(t, e, pos);
+                ui_ctx_selection();
+            }
+            if (s.double_clicked) open = true;
         }
         /* under the picture: every video has its bar (the empty track until it's played); other tiles keep the space so
          * names line up */

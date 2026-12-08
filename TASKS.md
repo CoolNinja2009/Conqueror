@@ -243,8 +243,9 @@ history (it's SQLite, so it can start now), posters, then the mpv adapter, then 
   scrolled-away requests, the progress bar on video tiles.
 - [ ] `[claude]` Poster follow-ups: the ffmpeg fallback once `docs/notes/thumbnails.md` is in, decoding in a worker
   process with a timeout, and an optional Length column in Details.
-- [ ] `[claude]` mpv adapter (needs `docs/notes/mpv.md`), then the VLC helper (needs `docs/notes/libvlc.md`); Play,
-  Resume and Start over; Continue watching and sort by last watched.
+- [x] `[claude]` mpv adapter; Play, Resume and Start over (tile hover, context menu, palette).
+- [ ] `[claude]` The VLC helper (needs `docs/notes/libvlc.md`); Continue watching and sort by last watched; a way to
+  choose mpv's path in the UI; check the mpv adapter against `docs/notes/mpv.md` once it's written.
 
 ## Distribution
 

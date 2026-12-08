@@ -11,6 +11,23 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-08, claude, mpv adapter
+- Changed: new `src/player.c/.h` (splorer_core, links bcrypt): finds mpv (setting `player.mpv`, `BARESPLORER_MPV`, beside
+  the exe, PATH), starts it with `--input-ipc-server=\\.\pipe\baresplorer-mpv-<128 random bits>`,
+  `--resume-playback=no`, `--start` and `--force-window=immediate`, and follows it on its own thread: checks the pipe's
+  server process is that mpv, observes path, time-pos, duration, pause and eof-reached, and checkpoints watch history
+  every 5 s while playing, on pause, after a seek's playback-restart, on end-file (eof: watched), on a path change, on
+  shutdown or a broken pipe. Nothing is saved before the first playback-restart of a file. `ui_files.c`: Play /
+  Resume / Start over pills on a hovered or focused video tile (the tile's own click is now handled after them).
+  `ui_context.c`, `ui_palette.c`, `ui_ops.c` (`ui_ops_play`, `ui_ops_play_target`, `ui_ops_can_resume`), `main.c`
+  (`player_quit` before `watch_free`). New `tests/test_player.c` with a fake mpv pipe server.
+- Checked: MSVC and GCC build; ctest 11/11 on both (`test_player` 30 checks: pause, seek, end, crash, 0:00 before
+  the start seek, playlist with a \u-escaped name, nested replies, private playback, quit, finding mpv). A recording
+  in %TEMP%\bs-media shows the pills on hover and the missing-mpv toast on a real click.
+- Open: mpv isn't installed on this PC, so no real mpv has been driven yet. Written without `docs/notes/mpv.md`
+  (gemini's note is still to do): review the event handling against it. The 5 s timer isn't tested (it would need a
+  5 s wait). No UI to choose mpv's path. Continue watching and sort by last watched are next.
+
 ## 2026-12-08, claude, posters and durations (milestone 4)
 - Changed in Bare (committed there, only these hunks): `BarePictureOptions` gets `.poster` (the system's thumbnail
   providers make the picture and Windows caches it; the file is decoded only when they have none) and

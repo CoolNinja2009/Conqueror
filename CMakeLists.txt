@@ -61,10 +61,11 @@ add_library(splorer_core STATIC
     src/goz.c
     src/watch.c
     src/media.c
+    src/player.c
 )
 target_include_directories(splorer_core PUBLIC src)
 target_compile_options(splorer_core PRIVATE ${SPLORER_WARNINGS})
-target_link_libraries(splorer_core PUBLIC shlwapi shell32 ole32 uuid advapi32 sqlite3)
+target_link_libraries(splorer_core PUBLIC shlwapi shell32 ole32 uuid advapi32 bcrypt sqlite3)
 
 add_executable(BareSplorer WIN32
     src/main.c
@@ -109,7 +110,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr fs search roots ops transfer db goz watch media)
+foreach(name addr fs search roots ops transfer db goz watch media player)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

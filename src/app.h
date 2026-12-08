@@ -31,6 +31,7 @@ static inline BareState ui_input_(char *buf, int cap, BareInput *in, const char 
 #include "addr.h"
 #include "fs.h"
 #include "media.h"
+#include "player.h"
 #include "util.h"
 #include "watch.h"
 
@@ -93,7 +94,8 @@ enum {
     IC_WARN = 0xE7BA, IC_LOCK = 0xE72E, IC_CHECK = 0xE73E, IC_MIN = 0xE921, IC_MAX = 0xE922, IC_RESTORE = 0xE923,
     IC_DESKTOP = 0xE7F4, IC_DOWNLOAD = 0xE896, IC_PICTURES = 0xE8B9, IC_MUSIC = 0xE8D6, IC_VIDEO = 0xE714,
     IC_DOCUMENTS = 0xE8A5, IC_COLOR = 0xE790, IC_EYE = 0xE7B3, IC_LINK = 0xE71B, IC_OPEN = 0xE8E5,
-    IC_SIDEBAR = 0xE700, IC_STAR = 0xE734, IC_PLAY = 0xE768, IC_COPY_PATH = 0xE8C8, IC_HISTORY = 0xE81C
+    IC_SIDEBAR = 0xE700, IC_STAR = 0xE734, IC_PLAY = 0xE768, IC_COPY_PATH = 0xE8C8, IC_HISTORY = 0xE81C,
+    IC_START_OVER = 0xE8EE
 };
 
 /* An icon glyph as a text element. */
@@ -485,6 +487,11 @@ typedef struct WatchSel { int videos, with_progress, watched; } WatchSel;
 WatchSel ui_ops_watch_sel(const Tab *t);
 void ui_ops_mark_watched(Tab *t);
 void ui_ops_clear_progress(Tab *t);
+/* Play: the focused item if it's a video, else the first selected one (NULL: none). resume: from where it was left
+ * (the start once watched); otherwise from the beginning. */
+const FsEntry *ui_ops_play_target(const Tab *t);
+bool ui_ops_can_resume(const Tab *t, const FsEntry *e);   /* some progress, not watched to the end */
+void ui_ops_play(Tab *t, const FsEntry *e, bool resume);
 bool ui_ops_can_delete(const Tab *t);
 void ui_ops_new_folder(Tab *t);
 void ui_ops_rename(Tab *t);

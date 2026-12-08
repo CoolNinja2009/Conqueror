@@ -210,7 +210,14 @@ What's saved now:
   picture, with a *Watched* chip once played through. When the length isn't known, "12 minutes in" shows
   instead.
 - **Mark watched** and **Clear progress** are in the context menu for selected videos and in the palette.
-- **For the players** (not built yet): `watch_begin` starts a session, `watch_checkpoint` saves position and
+- **Playing in mpv** (`src/player.c`): hover or focus a video's tile for **Play**, or **Resume** and **Start over**
+  once it has progress; the same are in the context menu and the palette. BareSplorer starts mpv with
+  `--input-ipc-server` on a pipe with a random name, talks to it only if that pipe belongs to the mpv it started,
+  and saves the position every 5 s while playing, on pause, after a seek, when the file ends (watched), when a
+  playlist moves on, and when mpv quits or crashes. mpv is found from the `player.mpv` setting, `BARESPLORER_MPV`,
+  next to BareSplorer.exe (or in an `mpv` folder there), then PATH. Closing BareSplorer saves each player's place
+  and leaves mpv playing, untracked from then on.
+- **For the players:** `watch_begin` starts a session, `watch_checkpoint` saves position and
   length, `WATCH_ENDED` marks it watched. A checkpoint from an older session than the newest is ignored, so a
   player closing late can't overwrite a newer one, and Clear wins over a player still open. Private playback
   saves nothing. A watched video resumes from the start.
