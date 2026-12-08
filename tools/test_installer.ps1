@@ -41,6 +41,12 @@ Check 'BareSplorer.exe is installed' (Test-Path -LiteralPath (Join-Path $app 'Ba
 Check 'LICENSE.txt is installed' (Test-Path -LiteralPath (Join-Path $app 'LICENSE.txt'))
 Check 'notices are installed (licenses\Bare.txt)' (Test-Path -LiteralPath (Join-Path $app 'licenses\Bare.txt'))
 Check 'uninstaller is installed' (Test-Path -LiteralPath $uninstaller)
+# BareSplorer Player is on by default (when the build had libmpv): next to the app, not in a folder of its own
+if (Test-Path -LiteralPath (Join-Path $app 'BareSplorerPlayer.exe')) {
+    Check 'libmpv-2.dll is next to BareSplorerPlayer.exe' (Test-Path -LiteralPath (Join-Path $app 'libmpv-2.dll'))
+    Check "mpv's license is installed" (Test-Path -LiteralPath (Join-Path $app 'licenses\mpv\LICENSE.GPL'))
+} else { "     (no BareSplorer Player in this installer)" }
+Check 'no staging folder is left (player)' (-not (Test-Path -LiteralPath (Join-Path $app 'player')))
 Check 'HKCU Uninstall key exists' (Test-Path $uninstKey)
 Check 'Start menu shortcut exists' (Test-Path -LiteralPath $shortcut)
 

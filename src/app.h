@@ -452,6 +452,11 @@ bool ui_dnd_press(BareId id, bool pressed, BareRect r);   /* each frame per drag
 void ui_dnd_start(Tab *t);                  /* drags t's selection */
 void ui_dnd_overlay(void);                  /* what's being dragged, at the pointer */              /* menus, address suggestions, toast, review sheet */
 void ui_files_keys(void);            /* keyboard selection in the list */
+void ui_files_quit(void);            /* the tiles' scrubbing mpv lets go and stops */
+/* No player for Play (ui_getplayer.c): the default app plays it, and a sheet offers mpv or VLC in one click. */
+void ui_getplayer_offer(const wchar_t *video);
+bool ui_getplayer_open(void);
+void ui_getplayer_sheet(void);
 void ui_backdrop(void);              /* Liquid's light behind the glass when there's no desktop picture */
 void ui_commandbar(void);            /* Normal: the command bar under the toolbar (Liquid puts it in ui_main) */
 void ui_folder(Tab *t);              /* a folder's state, details or tiles */

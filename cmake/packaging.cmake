@@ -71,6 +71,22 @@ if(SPLORER_VLC_RUNTIME)
     install(DIRECTORY ${CMAKE_BINARY_DIR}/bin/vlc/ DESTINATION vlc COMPONENT app)
 endif()
 
+# BareSplorer Player (src/play) with libmpv (GPL-2.0-or-later), when SPLORER_LIBMPV_DIR has one. Staged in a
+# player folder that the wizard's "BareSplorer Player" option (on by default) installs next to BareSplorer.exe;
+# without it, Play uses mpv or VLC if there's one, else Windows' default player (ui_getplayer.c).
+if(EXISTS "${SPLORER_LIBMPV_DIR}/libmpv-2.dll")
+    install(TARGETS BareSplorerPlayer RUNTIME DESTINATION player COMPONENT app)
+    install(FILES "${SPLORER_LIBMPV_DIR}/libmpv-2.dll" DESTINATION player COMPONENT app)
+    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/LICENSE.GPL ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/Copyright
+                  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/SOURCE.txt
+            DESTINATION player/licenses/mpv COMPONENT app)
+    set(splorer_nsis_player "!define SPLORER_PLAYER
+")
+else()
+    message(STATUS "No libmpv-2.dll in SPLORER_LIBMPV_DIR: the installer has no BareSplorer Player")
+    set(splorer_nsis_player "")
+endif()
+
 # The wizard's pictures, drawn from the app icon (needs Python with Pillow; else NSIS's own).
 # NSIS's File doesn't find paths with forward slashes, and CPack copies these strings into
 # CPackConfig.cmake unescaped: so native paths, with the backslashes doubled, in single quotes.
@@ -105,6 +121,6 @@ set(CPACK_PACKAGE_INSTALL_DIRECTORY BareSplorer)
 set(CPACK_PACKAGE_FILE_NAME "BareSplorer-${PROJECT_VERSION}-setup")
 set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};BareSplorer;app;/")
 set(CPACK_NSIS_COMPRESSOR "/SOLID lzma")
-set(CPACK_NSIS_DEFINES "${splorer_nsis_defines}")
+set(CPACK_NSIS_DEFINES "${splorer_nsis_defines}${splorer_nsis_player}")
 list(PREPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)   # our NSIS.template.in
 include(CPack)

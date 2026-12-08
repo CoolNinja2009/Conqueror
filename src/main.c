@@ -232,11 +232,11 @@ static void cycle_focus(bool back) {
 static void shortcuts(void) {
     Tab *t = active_tab();
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
-        !ui_history_sheet_open() && !ui_rename_open_now()) {
+        !ui_history_sheet_open() && !ui_getplayer_open() && !ui_rename_open_now()) {
         ui_palette_toggle();
         return;
     }
-    if (ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_history_sheet_open() || ui_rename_open_now() || app.review_open || ui_ctx_open() ||
+    if (ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_history_sheet_open() || ui_getplayer_open() || ui_rename_open_now() || app.review_open || ui_ctx_open() ||
         ui_palette_open())
         return;   /* a sheet takes the keys: Delete typed in its field stays there */
     if (app.menu) {   /* an open menu takes the arrows and Enter; Esc closes it */
@@ -530,6 +530,7 @@ int main(void) {
     pins_free();
     views_free();
     history_free();
+    ui_files_quit();
     player_quit();                  /* each player saves where it was; mpv keeps playing */
     watch_free();
     media_free();

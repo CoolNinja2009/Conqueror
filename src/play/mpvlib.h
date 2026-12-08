@@ -1,0 +1,40 @@
+/* mpvlib.h: libmpv-2.dll, loaded at run time (third_party/mpv/client.h for the types). Every call goes through M. */
+#ifndef PLAY_MPVLIB_H
+#define PLAY_MPVLIB_H
+
+#include <stdbool.h>
+#include <wchar.h>
+
+#include "../../third_party/mpv/client.h"
+
+#define MPVLIB_FUNCS(X) \
+    X(unsigned long, mpv_client_api_version, (void)) \
+    X(const char *, mpv_error_string, (int)) \
+    X(void, mpv_free, (void *)) \
+    X(mpv_handle *, mpv_create, (void)) \
+    X(int, mpv_initialize, (mpv_handle *)) \
+    X(void, mpv_terminate_destroy, (mpv_handle *)) \
+    X(void, mpv_free_node_contents, (mpv_node *)) \
+    X(int, mpv_set_option_string, (mpv_handle *, const char *, const char *)) \
+    X(int, mpv_command, (mpv_handle *, const char **)) \
+    X(int, mpv_command_node, (mpv_handle *, mpv_node *, mpv_node *)) \
+    X(int, mpv_command_ret, (mpv_handle *, const char **, mpv_node *)) \
+    X(int, mpv_command_string, (mpv_handle *, const char *)) \
+    X(int, mpv_command_async, (mpv_handle *, uint64_t, const char **)) \
+    X(int, mpv_set_property, (mpv_handle *, const char *, mpv_format, void *)) \
+    X(int, mpv_set_property_string, (mpv_handle *, const char *, const char *)) \
+    X(int, mpv_get_property, (mpv_handle *, const char *, mpv_format, void *)) \
+    X(char *, mpv_get_property_string, (mpv_handle *, const char *)) \
+    X(int, mpv_observe_property, (mpv_handle *, uint64_t, const char *, mpv_format)) \
+    X(mpv_event *, mpv_wait_event, (mpv_handle *, double)) \
+    X(void, mpv_wakeup, (mpv_handle *)) \
+    X(void, mpv_set_wakeup_callback, (mpv_handle *, void (*)(void *), void *))
+
+#define MPVLIB_DECLARE(r, n, a) r (*n) a;
+typedef struct MpvLib { MPVLIB_FUNCS(MPVLIB_DECLARE) } MpvLib;
+extern MpvLib M;
+
+/* Loads libmpv-2.dll from dir (NULL: next to this exe, then its mpv folder). False if it isn't there or too old. */
+bool mpvlib_load(const wchar_t *dir);
+
+#endif

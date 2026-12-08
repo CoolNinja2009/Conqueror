@@ -11,6 +11,30 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-08, claude, BareSplorer Player (libmpv), tile scrubbing, the get-a-player sheet
+- Changed: `src/play/` builds `BareSplorerPlayer.exe`: `mpvlib.c` loads libmpv-2.dll at run time (API 2.x,
+  `third_party/mpv/client.h`); `play.c` the two windows, mpv's command line, keys forwarded to mpv as keypresses;
+  `ui.c` the controls; `thumbs.c` frames from a hidden second mpv (now `thumbs_at(fraction)`, and an empty path lets
+  go of the file); `opts.c` every mpv option, command and binding. The see-through overlay didn't work (Windows
+  ignores alpha on a D3D12 flip swapchain, and owning the controls window from the video window left it
+  invisible), so the controls window is unowned and cut by `SetWindowRgn` to the rects the controls drew last
+  frame; the video window (a tool window with a resize frame and no border) takes the rest of the mouse, drags and
+  edge resizes, and each window follows the other. mpv's child window is disabled so the mouse reaches ours.
+  `player.c` finds BareSplorerPlayer.exe (with its libmpv) first, then also winget's Links folder. `ui_files.c`
+  scrubs video tiles; `ui_getplayer.c` is the sheet when no player is found (`ui_ops_play`). CMake: the player
+  target, libmpv copied from `SPLORER_LIBMPV_DIR`, BareSplorer links mpvlib.c and thumbs.c. Packaging: the player
+  staged in `player/`, the wizard's BareSplorer Player section (on by default), mpv's GPL, Copyright and
+  `SOURCE.txt` in `licenses/mpv`. `tools/test_installer.ps1` checks the player files. Bare is unchanged: a DWM
+  blur-behind branch for `.transparent` windows was tried and dropped, since it doesn't work with D3D12.
+- Checked: MSVC and GCC builds clean apart from the earlier warnings. All test suites pass; `test_player` with
+  `BARESPLORER_TEST_VIDEO` (61 s mkv) runs the real-player test against BareSplorerPlayer.exe: length 61000, end
+  watched, 24.7 s after a kill at about 24 s, 13.2 s after closing its window at about 13.5 s (63 checks, 0
+  failed). On-screen captures of the player's own windows (only when unobscured): video with the controls over it,
+  the context menu, picture in picture. A Bare capture of the get-a-player sheet. The Release installer (36.4 MB)
+  passes `tools/test_installer.ps1` (21 checks).
+- Open: see the follow-ups in TASKS.md (hand checks with a real mouse, the unticked installer option, a real winget
+  install).
+
 ## 2026-12-08, claude, VLC helper and choosing the player
 - Changed: new `src/vlc_helper.c` builds `BareSplorerVLC.exe` (its own target, no splorer_core). It loads libvlc.dll
   at run time (prototypes, the event struct and event numbers are copied from LibVLC 3.0.24's headers; it refuses a

@@ -52,12 +52,26 @@ bool player_find_mpv(wchar_t *out, int cap) {
     wchar_t exe[MAX_PATH * 2], dir[MAX_PATH * 2];
     DWORD len = GetModuleFileNameW(NULL, exe, countof(exe));
     if (len > 0 && len < countof(exe) && path_parent(exe, dir, countof(dir))) {
+        /* our own player (libmpv in a BareSplorer window), when it was installed with its libmpv */
+        wchar_t dll[MAX_PATH * 2];
+        if (path_join(out, cap, dir, L"BareSplorerPlayer.exe") && is_file(out) &&
+            ((path_join(dll, countof(dll), dir, L"libmpv-2.dll") && is_file(dll)) ||
+             (path_join(dll, countof(dll), dir, L"mpv\\libmpv-2.dll") && is_file(dll))))
+            return true;
         static const wchar_t *const beside[] = { L"mpv.exe", L"mpv\\mpv.exe" };
         for (int i = 0; i < countof(beside); i++)
             if (path_join(out, cap, dir, beside[i]) && is_file(out)) return true;
     }
     n = SearchPathW(NULL, L"mpv.exe", NULL, (DWORD)cap, out, NULL);
     if (n > 0 && n < (DWORD)cap && is_file(out)) return true;
+    /* winget installs mpv as a portable app with a link in its Links folder, which joins PATH only for programs
+     * started after it */
+    static const wchar_t *const links[] = { L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\mpv.exe",
+                                            L"%ProgramFiles%\\WinGet\\Links\\mpv.exe" };
+    for (int i = 0; i < countof(links); i++) {
+        DWORD m = ExpandEnvironmentStringsW(links[i], out, (DWORD)cap);
+        if (m > 0 && m <= (DWORD)cap && is_file(out)) return true;
+    }
     /* mpv's installer registers it under App Paths (what Run and ShellExecute use) without touching PATH */
     static const HKEY roots[] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
     for (int i = 0; i < countof(roots); i++) {

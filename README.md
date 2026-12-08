@@ -215,9 +215,37 @@ What's saved now:
   `--input-ipc-server` on a pipe with a random name, talks to it only if that pipe belongs to the mpv it started,
   and saves the position every 5 s while playing, on pause, after a seek, when the file ends (watched), when a
   playlist moves on, and when mpv quits or crashes. mpv is found from the `player.mpv` setting, `BARESPLORER_MPV`,
-  next to BareSplorer.exe (or in an `mpv` folder there), PATH, then Windows' App Paths entry (where mpv's
-  installer registers it). Closing BareSplorer saves each player's place
-  and leaves mpv playing, untracked from then on.
+  BareSplorer Player (below) when it's installed, mpv.exe next to BareSplorer.exe (or in an `mpv` folder there),
+  PATH, winget's Links folder, then Windows' App Paths entry (where mpv's installer registers it). Closing
+  BareSplorer saves each player's place and leaves mpv playing, untracked from then on.
+- **BareSplorer Player** (`src/play`): BareSplorerPlayer.exe is mpv as a library (libmpv-2.dll, loaded at run
+  time) in a window of BareSplorer's own, with its controls drawn by Bare. It takes mpv's command line and
+  serves mpv's IPC, so BareSplorer follows it exactly as it follows mpv.exe (and saves it as `mpv`), and it reads
+  mpv's own `mpv.conf`, `input.conf` and scripts. Two windows: mpv draws into a video window, and Bare's window
+  sits on it with the same rectangle, cut by a window region to the controls showing (Windows can't make a GPU
+  swapchain window see-through, but it clips one to a region). The video window takes clicks, drags, edge
+  resizes, the wheel and dropped files everywhere else. Controls:
+  - a seek bar with the buffered part, chapters, an A-B loop, and a frame from where the mouse is (a second,
+    hidden mpv grabs it, `src/play/thumbs.c`);
+  - play, previous and next in the folder's playlist (mpv's `autocreate-playlist`), the time (click for the time
+    left), speed, playlist, audio and subtitle tracks (and loading subtitles), volume, fullscreen;
+  - **Up next**: near the end, the next video plays after 8 s unless cancelled;
+  - **picture in picture** (Alt+P or the button at the top): a small window above everything in a corner;
+  - right-click for everything, including screenshots, statistics and **All mpv options, commands and keys**
+    (Ctrl+,): every option mpv has, with its choices and default, changed live and kept in
+    `%APPDATA%\BareSplorer\player.conf`; any mpv command; every key binding.
+  Every other key goes to mpv as a keypress, so mpv's own bindings, console and scripts work. Double-click or
+  Enter-with-Alt for fullscreen; a single click pauses. The controls hide after 2 s of stillness while playing.
+  The build copies libmpv-2.dll from `SPLORER_LIBMPV_DIR` (default `../libmpv`, the shinchiro build); without
+  it the player isn't installed.
+- **Scrubbing video tiles** (`src/ui_files.c`): rest the mouse on a video's picture and moving across it shows a
+  frame from that far into the film, with the time, through the same hidden mpv as the player's seek bar (only
+  when BareSplorer Player is installed; never for an online-only file). The file is let go of 1.5 s after the
+  mouse leaves, so it can be renamed or deleted.
+- **No player at all** (`src/ui_getplayer.c`): Play opens the video in Windows' default player and a sheet offers
+  **Install mpv** or **Install VLC** (winget, `shinchiro.mpv` or `VideoLAN.VLC`, in a console window of its own)
+  and **Don't show this again** (the `player.offer` setting). When winget is done, the player is chosen and the
+  next Play uses it. Without winget the button opens the player's download page.
 - **Playing in VLC** (`src/vlc_helper.c`): BareSplorerVLC.exe, built next to BareSplorer.exe, is a small
   player window around LibVLC 3.0. It has a control strip (play/pause, time, a bar to click or drag), fullscreen,
   audio and subtitle track menus on right-click, and keys: Space or K, Left/Right 5 s (Ctrl 30 s), J/L 10 s, Home,
@@ -230,6 +258,9 @@ What's saved now:
   **Play in VLC** (or **Play in mpv**). To ship LibVLC with the app, configure with
   `-DSPLORER_VLC_RUNTIME=<the folder from vlc-3.0.x-win64.zip>`: its DLLs, plugins and license go to `bin/vlc`,
   `plugins.dat` is made there, and the installer takes them along.
+- **The installer** has a **BareSplorer Player** option, on by default, that puts BareSplorerPlayer.exe and
+  libmpv-2.dll (with mpv's license and where its source is) next to BareSplorer.exe. Without it, Play uses mpv
+  or VLC if there is one, else the sheet above.
 - **For the players:** `watch_begin` starts a session, `watch_checkpoint` saves position and
   length, `WATCH_ENDED` marks it watched. A checkpoint from an older session than the newest is ignored, so a
   player closing late can't overwrite a newer one, and Clear wins over a player still open. Private playback

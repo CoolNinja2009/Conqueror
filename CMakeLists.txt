@@ -91,6 +91,9 @@ add_executable(BareSplorer WIN32
     src/ui_context.c
     src/ui_palette.c
     src/ui_history.c
+    src/ui_getplayer.c
+    src/play/mpvlib.c
+    src/play/thumbs.c
     src/app.rc
 )
 target_compile_options(BareSplorer PRIVATE ${SPLORER_WARNINGS})
@@ -105,6 +108,28 @@ if(MSVC)
     target_link_options(BareSplorer PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO)   # app.rc carries ours
 else()
     target_link_options(BareSplorer PRIVATE -mwindows)
+endif()
+
+# BareSplorer Player (src/play): libmpv with controls drawn by Bare. It loads libmpv-2.dll at run time from next to
+# itself, so it builds without it; SPLORER_LIBMPV_DIR (a folder with libmpv-2.dll, such as shinchiro's
+# mpv-dev-x86_64 build) is copied next to it, and the installer ships it.
+add_executable(BareSplorerPlayer WIN32 src/play/play.c src/play/ui.c src/play/mpvlib.c src/play/thumbs.c src/play/opts.c src/app.rc)
+target_compile_options(BareSplorerPlayer PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(BareSplorerPlayer PRIVATE bare dwmapi shell32 user32 gdi32)
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/res/BareSplorer.ico AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/res/brand.png)
+    target_compile_definitions(BareSplorerPlayer PRIVATE SPLORER_HAS_ICON)
+endif()
+if(MSVC)
+    target_link_options(BareSplorerPlayer PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO)
+else()
+    target_link_options(BareSplorerPlayer PRIVATE -mwindows)
+endif()
+add_dependencies(BareSplorer BareSplorerPlayer)
+set(SPLORER_LIBMPV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../libmpv" CACHE PATH "Folder with libmpv-2.dll to ship with the player")
+if(EXISTS "${SPLORER_LIBMPV_DIR}/libmpv-2.dll")
+    add_custom_command(TARGET BareSplorerPlayer POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SPLORER_LIBMPV_DIR}/libmpv-2.dll" $<TARGET_FILE_DIR:BareSplorerPlayer>
+        VERBATIM)
 endif()
 
 # The VLC playback helper (src/vlc_helper.c). It loads LibVLC 3 at run time, so it builds without VLC. It finds

@@ -164,8 +164,8 @@ void ui_ops_play(Tab *t, const FsEntry *e, bool resume, PlayerKind kind) {
     switch (player_play(k.path, start, kind)) {
     case PLAYER_STARTED: break;
     case PLAYER_MISSING:
-        app_toast(kind == PLAYER_VLC ? "VLC isn't installed" : kind == PLAYER_MPV ? "mpv isn't installed"
-                                     : "Play needs mpv or VLC. Install one, or put mpv.exe next to BareSplorer.");
+        if (kind == PLAYER_PREFERRED) ui_getplayer_offer(k.path);   /* neither: the default app, and an offer */
+        else app_toast(kind == PLAYER_VLC ? "VLC isn't installed" : "mpv isn't installed");
         break;
     default: app_toast("The player couldn't start"); break;
     }

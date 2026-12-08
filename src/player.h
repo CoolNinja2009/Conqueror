@@ -10,8 +10,10 @@
  * playback-restart for a file, so a 0:00 before that seek can't wipe saved progress. --resume-playback=no keeps
  * mpv's own watch-later positions out of it.
  *
- * mpv is found from, in order: the player.mpv setting, BARESPLORER_MPV, mpv.exe next to BareSplorer.exe (or in its
- * mpv folder), PATH, then Windows' App Paths entry for mpv.exe (where mpv's own installer registers it).
+ * mpv is found from, in order: the player.mpv setting, BARESPLORER_MPV, BareSplorerPlayer.exe next to BareSplorer.exe
+ * with its libmpv-2.dll (our own player, src/play: libmpv with mpv's command line and IPC), mpv.exe next to
+ * BareSplorer.exe (or in its mpv folder), PATH, winget's Links folder (its mpv package is a portable one), then
+ * Windows' App Paths entry for mpv.exe (where mpv's own installer registers it).
  *
  * VLC plays in BareSplorerVLC.exe (src/vlc_helper.c), a LibVLC 3 window next to BareSplorer.exe that serves the
  * same IPC events on a pipe it creates, so both are followed the same way and saved as "mpv" or "vlc". LibVLC is

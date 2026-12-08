@@ -82,7 +82,7 @@ VIAddVersionKey "LegalCopyright" "AGPL-3.0-or-later"
 !insertmacro MUI_PAGE_LICENSE "${INST_DIR}\LICENSE.txt"
 
 !define MUI_PAGE_HEADER_TEXT "Choose options"
-!define MUI_PAGE_HEADER_SUBTEXT "Pick the shortcuts you want."
+!define MUI_PAGE_HEADER_SUBTEXT "Pick the options you want."
 !define MUI_COMPONENTSPAGE_TEXT_TOP "${APP} itself is always installed."
 !insertmacro MUI_PAGE_COMPONENTS
 
@@ -144,6 +144,17 @@ Function ${prefix}WaitForClose
     ${EndIf}
     FileClose $0
   ${EndIf}
+  ; and the player, which keeps going after BareSplorer closes
+  ${If} ${FileExists} "$INSTDIR\BareSplorerPlayer.exe"
+    ClearErrors
+    FileOpen $0 "$INSTDIR\BareSplorerPlayer.exe" a
+    ${If} ${Errors}
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "A video is playing in BareSplorer Player. Close the player, then click Retry." /SD IDCANCEL IDRETRY retry
+      SetErrors
+      Return
+    ${EndIf}
+    FileClose $0
+  ${EndIf}
   ClearErrors
 FunctionEnd
 !macroend
@@ -168,7 +179,11 @@ Section "${APP}" SecApp
   ${EndIf}
 
   SetOutPath "$INSTDIR"
-  @CPACK_NSIS_FULL_INSTALL@
+  ; the player is the option below: an earlier one goes, and comes back only if it's still chosen
+  Delete "$INSTDIR\BareSplorerPlayer.exe"
+  Delete "$INSTDIR\libmpv-2.dll"
+  RMDir /r "$INSTDIR\licenses\mpv"
+  File /r /x player "${INST_DIR}\*.*"
   WriteUninstaller "$INSTDIR\${UNINSTALLER}"
 
   ; shortcuts from an earlier install: the options below make them again if they're still wanted
@@ -192,6 +207,17 @@ Section "${APP}" SecApp
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" "$0"
 SectionEnd
 
+!ifdef SPLORER_PLAYER
+Section "BareSplorer Player" SecPlayer
+  SetOutPath "$INSTDIR"
+  File "${INST_DIR}\player\BareSplorerPlayer.exe"
+  File "${INST_DIR}\player\libmpv-2.dll"
+  SetOutPath "$INSTDIR\licenses\mpv"
+  File /r "${INST_DIR}\player\licenses\mpv\*.*"
+  SetOutPath "$INSTDIR"
+SectionEnd
+!endif
+
 Section "Start menu shortcut" SecStartMenu
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "${APP} file manager"
 SectionEnd
@@ -202,6 +228,9 @@ SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecApp} "The app, the runtime it needs and its license notices."
+!ifdef SPLORER_PLAYER
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecPlayer} "Play videos in ${APP}'s own player, with mpv inside: previews on the seek bar and on video tiles, Up next, picture in picture and every mpv option. Without it, Play uses mpv or VLC if you have one, else Windows' player."
+!endif
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "Find ${APP} in the Start menu and its search."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "An icon on your desktop."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
@@ -217,6 +246,9 @@ Section "Uninstall"
 
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "$DESKTOP\${APP}.lnk"
+  Delete "$INSTDIR\BareSplorerPlayer.exe"
+  Delete "$INSTDIR\libmpv-2.dll"
+  RMDir /r "$INSTDIR\licenses\mpv"
 
   ; only what this installer copied (CPack's list), never the whole folder
 @CPACK_NSIS_DELETE_FILES@

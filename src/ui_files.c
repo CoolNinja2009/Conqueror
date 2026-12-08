@@ -4,8 +4,14 @@
  * missing states, and keyboard selection.
  *
  * Only the rows on screen are declared (bare_visible), keyed by file
- * identity, so a recycled row never carries another file's hover or fade. */
+ * identity, so a recycled row never carries another file's hover or fade.
+ *
+ * Resting the mouse on a video's tile scrubs it: across the picture, a frame
+ * from that far into the film (play/thumbs.c, libmpv from the player that
+ * ships with BareSplorer; nothing without it, and never an online-only file). */
 #include "app.h"
+#include "play/mpvlib.h"
+#include "play/thumbs.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -440,6 +446,48 @@ static void details(Tab *t) {
 #define TILE_H 196.0f
 #define TILE_GAP 8.0f
 
+#define SCRUB_AFTER 0.35   /* resting this long on a video's picture starts scrubbing */
+#define SCRUB_KEEP 1.5     /* the file is let go of this long after the mouse leaves */
+
+static struct {
+    uint64_t id;           /* the tile being rested on */
+    double since, last;    /* when the rest began; when a tile was last scrubbed */
+    bool open;             /* the preview mpv has a file */
+    int lib;               /* libmpv: 0 not tried, 1 loaded, -1 missing */
+} scrub;
+
+/* The frame under the mouse on a hovered video's picture (rect: the picture), or 0. */
+static BareImage scrub_frame(Tab *t, const FsEntry *e, BareRect rect, float *frac) {
+    double now = bare_time();
+    BareVec2 m = bare_mouse();
+    if (rect.w <= 0 || m.x < rect.x || m.x >= rect.x + rect.w || m.y < rect.y || m.y >= rect.y + rect.h) return 0;
+    if (scrub.id != e->id) { scrub.id = e->id; scrub.since = now; }
+    scrub.last = now;
+    if (now - scrub.since < SCRUB_AFTER) { bare_wake_in((float)(SCRUB_AFTER - (now - scrub.since)) + 0.02f); return 0; }
+    if (!scrub.lib) scrub.lib = mpvlib_load(NULL) ? 1 : -1;
+    if (scrub.lib < 0) return 0;
+    char p[ADDR_MAX * 3];
+    entry_u8_path(t, e, p, sizeof p);
+    thumbs_open(p);
+    scrub.open = true;
+    *frac = (m.x - rect.x) / rect.w;
+    return thumbs_at(*frac);
+}
+
+/* Once a frame: let go of the file when no tile has been scrubbed for a while. */
+static void scrub_idle(void) {
+    if (!scrub.open) return;
+    double idle = bare_time() - scrub.last;
+    if (idle < SCRUB_KEEP) { bare_wake_in((float)(SCRUB_KEEP - idle) + 0.05f); return; }
+    thumbs_open("");
+    scrub.open = false;
+    scrub.id = 0;
+}
+
+void ui_files_quit(void) {
+    if (scrub.lib > 0) thumbs_close();
+}
+
 /* One button on a poster: icon and label on a dark pill, the accent on hover. True when clicked. */
 static bool poster_button(BareId id, uint32_t icon, const char *label) {
     bool clicked = false;
@@ -500,16 +548,26 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         WatchInfo w;
         bool watched = watch_of(t, e, &w, len);
         bare_stack(.width = 156, .height = 124, .align = BARE_CENTER) {
+            bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | FILE_ATTRIBUTE_RECALL_ON_OPEN)) != 0;
+            float frac = 0;
+            BareImage frame = video && !cloud && s.hovered ? scrub_frame(t, e, bare_this().rect, &frac) : 0;
+            if (frame) img = frame;
             if (img) {
                 bare_box(.width = 156, .height = 124, .radius = L.liquid ? 10.0f : 4.0f, .image = img,
                          .image_fit = BARE_FIT_COVER, .border = 1, .border_color = L.hairline,
                          .shadow = { 0, 4, 12, 0, BARE_RGBA(0, 0, 0, 70) });
+                if (frame) {   /* where in the film: a line across the bottom of the picture */
+                    bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = 124 - 3, .width = 156, .height = 3, .color = BARE_RGBA(0, 0, 0, 120),
+                             .passthrough = true);
+                    bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = 124 - 3, .width = 156 * frac, .height = 3, .color = L.accent,
+                             .passthrough = true);
+                }
             } else {
                 BareImage big = shell_big_icon(e);
                 if (big) bare_box(.width = 96, .height = 96, .image = big);
                 else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 56, L.muted);
             }
-            if (len > 0 && !(watched && w.completed)) {   /* the length, bottom right */
+            if (len > 0 && !(watched && w.completed) && !frame) {   /* the length, bottom right */
                 char l[24];
                 fmt_length(l, sizeof l, len);
                 bare_row(.position = BARE_ABSOLUTE, .x = 156 - 10 - 52, .y = 124 - 10 - 20.0f, .width = 52,
@@ -519,13 +577,22 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                     }
                 }
             }
-            if (watched && (w.completed || watch_fraction(&w) < 0)) {   /* Watched, or how far in when the length isn't known */
+            if (watched && (w.completed || watch_fraction(&w) < 0) && !frame) {   /* Watched, or how far in when the length isn't known */
                 char label[48];
                 watch_label(&w, label, sizeof label);
                 bare_row(.position = BARE_ABSOLUTE, .x = 10, .y = 124 - 10 - 20.0f, .pad = { 2, 7, 2, 7 }, .radius = 8, .gap = 4,
                          .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, 150), .passthrough = true) {
                     if (w.completed) ui_icon(IC_CHECK, 10, BARE_RGB(255, 255, 255));
                     bare_text(label, .font = app.font, .size = 11, .color = BARE_RGB(255, 255, 255), .nowrap = true);
+                }
+            }
+            if (frame) {   /* the time there, where the length was */
+                char at[24];
+                double secs = thumbs_length() * frac;
+                fmt_length(at, sizeof at, (int64_t)(secs * 1000));
+                bare_row(.position = BARE_ABSOLUTE, .x = 10, .y = 124 - 10 - 22.0f, .pad = { 2, 7, 2, 7 }, .radius = 8,
+                         .color = BARE_RGBA(0, 0, 0, 160), .passthrough = true) {
+                    bare_text(at, .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = BARE_RGB(255, 255, 255), .nowrap = true);
                 }
             }
             if (video && (s.hovered || foc)) play = play_buttons(t, e);
@@ -554,6 +621,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
 }
 
 static void tiles(Tab *t) {
+    scrub_idle();
     int n = tab_count(t);
     float w = t->view_w > 0 ? t->view_w - 24 : app.win.x - 400;
     int cols = (int)((w + TILE_GAP) / (TILE_W + TILE_GAP));

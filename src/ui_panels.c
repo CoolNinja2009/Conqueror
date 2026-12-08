@@ -707,6 +707,7 @@ void ui_overlays(void) {
     ui_ops_sheet();
     ui_xfer_overlay();
     ui_history_sheet();
+    ui_getplayer_sheet();
     ui_rename_sheet();
     ui_ctx_overlay();
     ui_palette();

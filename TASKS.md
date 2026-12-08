@@ -246,6 +246,14 @@ history (it's SQLite, so it can start now), posters, then the mpv adapter, then 
 - [x] `[claude]` mpv adapter; Play, Resume and Start over (tile hover, context menu, palette).
 - [x] `[claude]` The VLC helper: BareSplorerVLC.exe on LibVLC 3.0 with its own window, track menus, fullscreen and
   keys, sending mpv's IPC events; choosing mpv or VLC (palette, and the other player in the context menu).
+- [x] `[claude]` BareSplorer Player (`src/play`): libmpv in a window of our own with Bare's controls (seek-bar
+  frames, chapters, A-B loop, tracks, speed, playlist, Up next, picture in picture, every mpv option, command and
+  key), mpv's command line and IPC so BareSplorer follows it like mpv.exe; scrubbing video tiles; the get-a-player
+  sheet (default app, one-click winget mpv or VLC, Don't show again); the installer's BareSplorer Player option.
+- [ ] `[claude]` BareSplorer Player follow-ups: check by hand with a real mouse the seek-bar frames, the options
+  panel, the playlist menu, Up next, dragging and edge-resizing the window, dropping files, and scrubbing tiles
+  (posted messages don't reach SDL, so captures only covered what my own window code handles); the installer with
+  the player option unticked; a real winget install from the sheet.
 - [ ] `[claude]` Continue watching and sort by last watched; a way to choose mpv's path in the UI; check the mpv
   adapter against `docs/notes/mpv.md` and the VLC helper against `docs/notes/libvlc.md` once they're written
   (especially the LGPL notes for shipping `vlc/`, and whether a GPL plugin should be left out of it); the overlay
