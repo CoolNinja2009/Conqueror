@@ -220,3 +220,72 @@ bool ui_sizes_selection(Tab *t, char *out, int cap) {
     else snprintf(out, (size_t)cap, "Selected: %s", size);
     return true;
 }
+
+/* ---- tooltip ---- */
+
+/* The file list reports the size cell under the pointer (or the focused folder row) each frame; the overlay shows
+ * the tooltip after the pointer rests for 500 ms, or after the keyboard focus rests for 800 ms. Esc, a key, a click
+ * or the wheel closes it until the target changes. */
+static struct {
+    uint64_t id, last_id;
+    bool keyboard, mouse_seen, dismissed;
+    BareRect at;
+    double since;
+    int reported, frame, shown_frame;
+    BareRect box;
+    char text[1024];
+} TT;
+
+void ui_sizes_tip(uint64_t id, BareState s, bool keyboard, const char *text) {
+    if (!text || !text[0]) return;
+    if (!keyboard && !s.hovered) return;
+    if (keyboard && TT.reported == TT.frame && TT.mouse_seen) return;   /* the pointer wins */
+    TT.reported = TT.frame;
+    TT.mouse_seen = !keyboard;
+    if (id != TT.last_id || keyboard != TT.keyboard) {
+        TT.last_id = id;
+        TT.since = bare_time();
+        TT.dismissed = false;
+        TT.shown_frame = -1;
+    }
+    TT.id = id;
+    TT.keyboard = keyboard;
+    TT.at = s.rect;
+    if (s.pressed) TT.dismissed = true;
+    snprintf(TT.text, sizeof TT.text, "%s", text);
+}
+
+void ui_sizes_overlay(void) {
+    int frame = TT.frame++;
+    if (TT.reported != frame) { TT.last_id = 0; TT.mouse_seen = false; return; }
+    TT.mouse_seen = false;
+    BareVec2 wheel = bare_wheel();
+    if (wheel.x != 0 || wheel.y != 0) TT.dismissed = true;
+    for (int k = 1; k < BARE_KEY_COUNT_ && !TT.dismissed; k++)
+        if (bare_key_pressed((BareKey)k)) {
+            TT.dismissed = true;
+            if (TT.keyboard) TT.since = bare_time();   /* the focus rests again from now */
+        }
+    if (TT.dismissed && !TT.keyboard) return;
+    if (TT.dismissed) TT.dismissed = false;
+    double wait = (TT.keyboard ? 0.8 : 0.5) - (bare_time() - TT.since);
+    if (wait > 0) { bare_wake_in((float)wait + 0.01f); return; }
+    if (TT.shown_frame < 0) TT.shown_frame = frame;
+    bool shown = frame != TT.shown_frame;
+    if (!shown) bare_wake_in(0.0f);
+    float w = 360.0f, x = TT.at.x, y = TT.at.y + TT.at.h + 4;
+    if (TT.keyboard) x = TT.at.x + 40;
+    if (TT.box.h > 0 && y + TT.box.h > app.win.y - 8) y = TT.at.y - TT.box.h - 4;
+    if (x + w > app.win.x - 8) x = app.win.x - 8 - w;
+    if (x < 8) x = 8;
+    if (y < 8) y = 8;
+    bare_column(.id = BARE_ID("size_tip"), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = w, .padding = 10,
+                .a11y = { .role = BARE_ROLE_TOOLTIP, .label = TT.text }, .passthrough = true,
+                .radius = L.liquid ? 12.0f : 6.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
+                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO, .offset = { 0, shown ? 0.0f : -4.0f },
+                .animate = L.fast) {
+        TT.box = bare_this().rect;
+        bare_text(TT.text, .font = app.font, .size = 12.0f, .color = L.text, .shadow = L.text_shadow);
+    }
+}

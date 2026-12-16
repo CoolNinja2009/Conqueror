@@ -369,12 +369,12 @@ work); claude starts with accessibility and motion, which need nothing from them
 - [ ] `[claude]` Liquid motion: one motion system for every interaction (feedback 90–140 ms, panels 160–240 ms,
   retargeting from the current position, menus emerging from their control, no animation inherited by recycled
   rows), opaque surfaces and a manual motion setting, redraw only while something moves; measured frame times.
-- [ ] `[claude]` Folder sizes (after deepseek's scanner): the bounded background queue for visible local folders,
+- [x] `[claude]` Folder sizes (after deepseek's scanner): the bounded background queue for visible local folders,
   the SQLite cache by volume and folder ID, invalidation from the folder watcher (both parents of a move), the Size
   column and tile line, the states and tooltip, Calculate now and Recalculate, the setting, selection totals with
-  overlapping roots counted once. Done (2026-12-16): the engine, cache, watcher, Size cell, List and tile lines,
-  states, spoken text, actions, setting and selection totals. Left: sort by Size for folders, a hover tooltip panel,
-  the More menu entry, frame-time and first-row measurements, and the owner's network, removable and OneDrive checks.
+  overlapping roots counted once. Done 2026-12-16. The owner must still do these checks at the machine: Narrator
+  reads the size states and the tooltip; a real network share, a removable drive and a OneDrive folder stay empty
+  until Calculate now, and a drive removed during a calculation gives Unavailable.
 - [ ] `[claude]` Archive engine (after the 7-Zip note): pinned 7-Zip source built into `7z.dll` by CMake, a worker
   process with a small C++ adapter and a narrow C ABI, passwords over the private pipe only; list, test and extract
   with `arc_path_check`/`arc_path_inside` before and during writes and a byte limit; create and update through a

@@ -180,8 +180,11 @@ and the folder ID, so a rename or a move on the same volume keeps the size.
 - A folder with an unreadable subfolder shows `At least {size} ({count} folder skipped)`. Only a complete, empty
   folder shows `0 KB`.
 - Network, removable and cloud folders are calculated only when you choose Calculate now.
-- Calculate now and Recalculate are in the context menu and the command palette. The setting "Calculate folder sizes
-  automatically" is in Settings > Files and in the palette.
+- Calculate now and Recalculate are in the context menu, the More menu and the command palette. The setting
+  "Calculate folder sizes automatically" is in Settings > Files, the More menu and the palette.
+- Sort by Size puts folders in order of their totals. Folders with no total come after the others.
+- Stop the pointer on a size for 500 ms, or the keyboard focus on a folder for 800 ms, to see the exact bytes, the
+  counts, the calculation time and whether the total is cached.
 - A watcher marks a folder as changed when something below it changes, and Conqueror calculates it again.
 - Limits: a volume without file IDs keeps sizes for this run only. An external USB disk that Windows reports as a
   fixed drive is calculated automatically. ReFS file IDs are cut to 64 bits.

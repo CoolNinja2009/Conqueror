@@ -240,6 +240,7 @@ typedef struct Tab {
     int view_count, view_cap;
     uint64_t view_version;
     uint64_t view_watch_revision;
+    uint64_t view_sizes_revision, view_sizes_at;   /* sort by Size: folder totals (sizes.c) of the last order */
     char view_filter[256];
     bool continue_watching, last_watched;
 
@@ -611,6 +612,7 @@ void ui_palette_toggle(void);
 bool ui_palette_open(void);
 void ui_palette(void);
 void ui_summary(Tab *t, char *out, int cap);   /* "14 items  ·  2 selected" */
+float ui_files_row_step(const Tab *t);         /* the height of one row in Details and List; 0 for tiles */
 
 /* Folder sizes (ui_sizes.c; the engine is sizes.c). */
 struct SizeInfo;
@@ -624,5 +626,7 @@ const char *ui_sizes_action(Tab *t);    /* "Calculate now", "Recalculate" or NUL
 void ui_sizes_calculate(Tab *t);
 void ui_sizes_toggle_auto(void);
 bool ui_sizes_selection(Tab *t, char *out, int cap);
+void ui_sizes_tip(uint64_t id, BareState s, bool keyboard, const char *text);   /* the list reports the cell */
+void ui_sizes_overlay(void);                                                     /* draws the tooltip */
 
 #endif

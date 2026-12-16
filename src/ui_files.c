@@ -277,6 +277,8 @@ static void header(Tab *t) {
 /* Matches inside files take a second line for the text they matched. */
 static float row_height(const Tab *t) { return tab_content_shown(t) ? L.row_h + SNIPPET_H : L.row_h; }
 
+float ui_files_row_step(const Tab *t) { return t->mode == VIEW_TILES ? 0 : row_height(t); }
+
 /* "12  …the budget for 2027", under the name: the line number, then the line with the match marked. */
 /* A piece of the line, with spaces at its ends made no-break so they survive between the pieces. */
 static void snippet_piece(char *out, int cap, const char *s, int n) {
@@ -431,6 +433,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = ui_xfer_is_cut(t, e) ? 0.45f : hidden ? 0.6f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
         if (e->id == t->focus) focus_rect = s.rect;
+        if (size_help[0] && item_has_focus(t, e)) ui_sizes_tip(e->id, s, true, size_help);
         if (s.hovered) { band_under = true; band_under_name = !details || bare_mouse().x < s.rect.x + t->col_w[COL_NAME]; }
         drag_source(t, e, pos, s, rid);
         if (s.clicked && (band_busy(t) || ui_dnd_swallow())) *row_clicked = true;
@@ -454,8 +457,11 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 bare_text(e->name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
                 if (!details && size[0])
-                    bare_text(size, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
-                              .shadow = L.text_shadow);
+                    bare_row() {
+                        bare_text(size, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true,
+                                  .ellipsis = true, .shadow = L.text_shadow);
+                        ui_sizes_tip(e->id, bare_this(), false, size_help);
+                    }
                 if (played) {
                     if (watch_fraction(&w) >= 0) watch_bar(&w, 40, 4);
                     else {
@@ -478,6 +484,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                          .a11y = { BARE_ROLE_CELL }) {
                     bare_text(size, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
                               .shadow = L.text_shadow);
+                    if (size_help[0]) ui_sizes_tip(e->id, bare_this(), false, size_help);
                 }
                 if (app.show_length) {
                     bare_row(.width = t->col_w[COL_LENGTH], .pad = { 0, 18, 0, 8 }, .justify = BARE_END,
@@ -855,15 +862,22 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         if (video) watch_bar(watched ? &w : NULL, 156, 4);
         else bare_box(.width = 156, .height = 4);
         /* Keep captions inside their tile and cut at word boundaries when possible. */
-        char tile_size[96] = "";
-        if (fs_is_dir(e)) ui_sizes_cell(t, e, tile_size, sizeof tile_size);   /* folder sizes (ui_sizes.c) */
+        char tile_size[96] = "", tile_help[768] = "";
+        if (fs_is_dir(e)) {   /* folder sizes (ui_sizes.c) */
+            ui_sizes_cell(t, e, tile_size, sizeof tile_size);
+            ui_sizes_help(t, e, tile_help, sizeof tile_help);
+            if (item_has_focus(t, e)) ui_sizes_tip(e->id, s, true, tile_help);
+        }
         bare_column(.width = 148, .height = 68, .clip = true, .align = BARE_CENTER) {
             bare_text(e->name, .font = app.font, .size = 12.5f, .color = L.text, .max_lines = tile_size[0] ? 3 : 4,
                       .ellipsis = true, .word_ellipsis = true,
                       .align = BARE_CENTER, .shadow = L.text_shadow);
             if (tile_size[0])
-                bare_text(tile_size, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
-                          .align = BARE_CENTER, .shadow = L.text_shadow);
+                bare_row(.width = 148, .justify = BARE_CENTER) {
+                    bare_text(tile_size, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true,
+                              .ellipsis = true, .align = BARE_CENTER, .shadow = L.text_shadow);
+                    ui_sizes_tip(e->id, bare_this(), false, tile_help);
+                }
         }
     }
     if (open) tab_open(t, e);

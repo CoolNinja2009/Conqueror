@@ -11,6 +11,25 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-16, claude, folder sizes complete (milestone 5)
+- Changed: sort by Size puts folders in order of their totals (`src/tabs.c`: `by_folder_size`,
+  `order_folders_by_size`; the order changes at most each 500 ms, and the focused row stays at the same place on the
+  screen; folders with no total come last). A tooltip panel (`ui_sizes_tip`, `ui_sizes_overlay` in
+  `src/ui_sizes.c`) shows 500 ms after the pointer stops on a Size cell, List size or tile line, and 800 ms after the
+  keyboard focus stops on a folder; Esc, a key, a click or the wheel closes it. The More menu has Calculate now or
+  Recalculate and the setting (`src/ui_panels.c`). `ui_files_row_step` (`src/ui_files.c`), new `Tab` fields
+  `view_sizes_revision` and `view_sizes_at` (`src/app.h`).
+- Checked: MSVC Release with no warnings; ctest 15 of 15. Recordings: sort by Size up and down (D, B, C, A and A, C,
+  B, D for 0, 1, 3 and 5 MB), the tooltip by pointer and by keyboard in Normal, by pointer in Liquid, and the More
+  menu. Live frame times (`CONQUEROR_FRAMETIMES`, Normal, 200 folders, no cache): each frame after the first builds
+  in 0.2 to 0.4 ms while totals arrive; after 0.76 s there are no more frames (no redraw at rest). The first frame is
+  about 42 ms with and without folders (warm). `bench_fs` on 100,000 files: first rows at 90 ms alone, and 90 ms
+  with Conqueror open on the parent with automatic sizes on or off; complete and sorted is about 113 ms alone and
+  about 155 ms with Conqueror open, the same for on and off. Limit: the scan of that folder ended before the
+  benchmark started, so the benchmark did not overlap the scan.
+- Open: the owner's checks (Narrator, a network share, a removable drive, OneDrive). The text of the tooltip is
+  plain text: no bold title line.
+
 ## 2026-12-16, claude, folder sizes (milestone 5)
 - Changed: new `src/sizes.c` (engine) and `src/sizes.h`, new `src/ui_sizes.c` (interface), new
   `tests/test_sizes.c`, migration 11 `folder_sizes` in `src/db.c`. The engine has a cache keyed by volume serial

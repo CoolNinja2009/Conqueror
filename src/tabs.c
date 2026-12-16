@@ -6,6 +6,7 @@
 #include "app.h"
 #include "db.h"
 #include "query.h"
+#include "sizes.h"
 
 #include <windows.h>
 #include <stdio.h>
@@ -130,13 +131,55 @@ static int compare_watched(const void *left, const void *right) {
     return a->position - b->position;
 }
 
+/* Sort by Size in a folder listing: fs.c sorts folders as 0 bytes, so the view puts them in order of their totals
+ * (sizes.c). */
+static bool by_folder_size(const Tab *t) {
+    return t->sort == FS_SORT_SIZE && t->kind == LOC_DIR && t->shown && t->shown == t->list;
+}
+
+typedef struct SizedPosition {
+    int position, order;
+    bool has;
+    uint64_t bytes;
+    bool desc;
+} SizedPosition;
+
+static int compare_sized(const void *left, const void *right) {
+    const SizedPosition *a = left, *b = right;
+    if (a->has != b->has) return a->has ? -1 : 1;   /* folders without a total come last, either way */
+    if (a->has && a->bytes != b->bytes) return (a->bytes < b->bytes) != a->desc ? -1 : 1;
+    return a->order - b->order;
+}
+
+/* The folders at the start of the view (folders come first in every sort), in order of their totals. */
+static void order_folders_by_size(Tab *t) {
+    uint32_t vol = fs_volume(t->list);
+    int folders = 0;
+    while (folders < t->view_count && fs_is_dir(fs_at(t->shown, &t->snap, t->view[folders]))) folders++;
+    if (folders < 2 || !vol) return;
+    SizedPosition *s = malloc(sizeof *s * (size_t)folders);
+    if (!s) return;
+    for (int i = 0; i < folders; i++) {
+        SizeInfo info = sizes_get(vol, fs_at(t->shown, &t->snap, t->view[i])->id);
+        s[i] = (SizedPosition){ t->view[i], i, info.has_total, info.bytes, t->desc };
+    }
+    qsort(s, (size_t)folders, sizeof *s, compare_sized);
+    for (int i = 0; i < folders; i++) t->view[i] = s[i].position;
+    free(s);
+}
+
 static void rebuild_view(Tab *t, uint64_t watch_revision) {
     t->view_version = t->snap.version;
     t->view_watch_revision = watch_revision;
     strcpy(t->view_filter, t->filter);
+    bool by_size = by_folder_size(t);
+    if (by_size) {
+        t->view_sizes_revision = sizes_revision();
+        t->view_sizes_at = now_ms();
+    }
     /* search results are already the matches, and text inside files says nothing about names */
     bool filter_names = t->filter[0] && t->shown == t->list && !t->content;
-    if (!filter_names && !t->continue_watching && !t->last_watched) {
+    if (!filter_names && !t->continue_watching && !t->last_watched && !by_size) {
         free(t->view);
         t->view = NULL;
         t->view_count = t->view_cap = 0;
@@ -169,6 +212,7 @@ static void rebuild_view(Tab *t, uint64_t watch_revision) {
         free(order);
     }
     t->view_count = n;
+    if (by_size && !order) order_folders_by_size(t);
 }
 
 static void update_sel_stats(Tab *t) {
@@ -772,9 +816,27 @@ void tab_update(Tab *t) {
     if (t->search && t->shown == t->search && t->progress.error[0] && !t->search_err[0])
         snprintf(t->search_err, sizeof t->search_err, "%s", t->progress.error);   /* rg refused the pattern */
     uint64_t revision = t->continue_watching || t->last_watched ? watch_revision() : 0;
+    /* Sort by Size: new folder totals give a new order, at most each 500 ms. */
+    bool sizes_moved = false;
+    if (by_folder_size(t) && sizes_revision() != t->view_sizes_revision) {
+        uint64_t since = now_ms() - t->view_sizes_at;
+        if (since >= 500) sizes_moved = true;
+        else bare_wake_in((float)(500 - since) / 1000.0f);
+    }
     if (t->snap.version != t->view_version || strcmp(t->filter, t->view_filter) != 0 ||
-        revision != t->view_watch_revision) {
+        revision != t->view_watch_revision || sizes_moved) {
+        int before = sizes_moved && t->focus ? tab_find(t, t->focus) : -1;
         rebuild_view(t, revision);
+        if (before >= 0) {
+            /* Keep the focused row where it is on the screen: scroll by how far it moved in the list. */
+            int after = tab_find(t, t->focus);
+            float step = ui_files_row_step(t);
+            if (after >= 0) t->anchor = after;
+            if (after >= 0 && after != before && step > 0) {
+                float y = t->scroll_y + (float)(after - before) * step;
+                bare_scroll_to(tab_list_id(t), -1, y < 0 ? 0 : y, true);
+            }
+        }
         if (t->continue_watching || t->last_watched) {
             int p = t->focus ? tab_find(t, t->focus) : -1;
             t->anchor = p >= 0 ? p : 0;

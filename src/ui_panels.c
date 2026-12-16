@@ -4,6 +4,7 @@
  * to nothing and out of the mouse's way, so they can emerge from their button
  * and retarget smoothly when toggled quickly. */
 #include "app.h"
+#include "sizes.h"
 
 #include <windows.h>
 #include <stdio.h>
@@ -608,6 +609,15 @@ static void menu(Menu which, float width) {
             }
             if (menu_item(BARE_ID("more_all"), "Select all", false, open && t->kind == LOC_DIR)) { tab_select_all(t); app.menu = MENU_NONE; }
             if (menu_item(BARE_ID("more_none"), "Select none", false, open && t->kind == LOC_DIR)) { tab_select_none(t); app.menu = MENU_NONE; }
+            menu_sep();
+            /* folder sizes (ui_sizes.c) */
+            const char *size_action = ui_sizes_action(t);
+            if (menu_item(BARE_ID("more_size_calc"), size_action ? size_action : "Calculate now", false, open && size_action)) {
+                ui_sizes_calculate(t);
+                app.menu = MENU_NONE;
+            }
+            if (menu_item(BARE_ID("more_size_auto"), "Calculate folder sizes automatically", sizes_auto(), open))
+                ui_sizes_toggle_auto();
         }
     }
 }
@@ -717,6 +727,7 @@ void ui_overlays(void) {
     ui_getplayer_sheet();
     ui_rename_sheet();
     ui_ctx_overlay();
+    ui_sizes_overlay();
     ui_palette();
     ui_dnd_overlay();
     toast();
