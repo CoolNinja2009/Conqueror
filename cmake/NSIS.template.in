@@ -4,7 +4,8 @@
 ;
 ; Per-user, as PRODUCT_SPEC asks: no administrator rights, files in %LOCALAPPDATA%\Programs,
 ; registry entries under HKCU only. Pages: Welcome, License, Options, Folder, Install, Finish.
-; The uninstaller deletes exactly the files this installer copied, then the folder if it's empty.
+; The uninstaller deletes exactly the files this installer copied, then the folder if it's empty. An update
+; runs the earlier version's uninstaller first, so files that only the earlier version shipped go too.
 
 Unicode true
 ManifestDPIAware true
@@ -22,6 +23,13 @@ SetCompressor @CPACK_NSIS_COMPRESSOR@
 !define ARC_PROGID "Conqueror.Archive"
 !define CLASSES "Software\Classes"
 @CPACK_NSIS_DEFINES@
+
+; With SPLORER_SIGN_SHA1 (cmake/packaging.cmake), the setup and its uninstaller are signed as NSIS writes them.
+!ifdef SPLORER_SIGN_SHA1
+  !define SIGN_CMD '"${SPLORER_SIGNTOOL}" sign /sha1 ${SPLORER_SIGN_SHA1} /fd sha256 /tr ${SPLORER_SIGN_TIMESTAMP} /td sha256'
+  !finalize '${SIGN_CMD} "%1"' = 0
+  !uninstfinalize '${SIGN_CMD} "%1"' = 0
+!endif
 
 Name "${APP}"
 OutFile "@CPACK_TOPLEVEL_DIRECTORY@/@CPACK_OUTPUT_FILE_NAME@"
@@ -218,6 +226,14 @@ Section "${APP}" SecApp
   Call WaitForClose
   ${If} ${Errors}
     Abort "${APP} is still open, so it couldn't be updated."
+  ${EndIf}
+
+  ; An earlier install: its own uninstaller has the list of the files it copied, so files that this version
+  ; doesn't ship go too. It runs in place (_? keeps it from copying itself to %TEMP%, so ExecWait waits for
+  ; it) and silently. It keeps the files the user put in the folder. This section writes the registry entries,
+  ; the uninstaller and the chosen shortcuts again below.
+  ${If} ${FileExists} "$INSTDIR\${UNINSTALLER}"
+    ExecWait '"$INSTDIR\${UNINSTALLER}" /S _?=$INSTDIR'
   ${EndIf}
 
   SetOutPath "$INSTDIR"

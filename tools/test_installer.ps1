@@ -6,8 +6,7 @@
 # HKCU Uninstall key and the Start menu shortcut, then checks that an update and uninstall preserve a
 # user-created file. With -Older, it also installs the older setup into its own test folder, puts a user file
 # there, installs the newer setup over it, and checks DisplayVersion, the user file, and that files only the
-# older install shipped are gone (that last check is expected to fail until the installer follow-up lands and
-# is printed as KNOWN FAIL without affecting the exit code). Refuses to run while
+# older install shipped are gone (the newer setup runs the older uninstaller first). Refuses to run while
 # HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Conqueror exists, so a real install is never
 # touched. Exits 0 when every hard check passes.
 param(
@@ -43,10 +42,6 @@ $newerInventory = @()
 function Check([string]$what, [bool]$ok) {
     $script:checks++
     if ($ok) { "OK   $what" } else { $script:failed++; "FAIL $what" }
-}
-function KnownFail([string]$what, [bool]$ok) {
-    $script:checks++
-    if ($ok) { "OK   $what" } else { "KNOWN FAIL $what" }
 }
 function Wait-Gone([string]$uninstallerPath) {
     # NSIS's uninstaller copies itself to %TEMP% and returns, so wait for that copy to finish.
@@ -165,10 +160,10 @@ if ($Older) {
     $stale = @($olderInventory | Where-Object { $newerInventory -notcontains $_ })
     $leftover = @($stale | Where-Object { Test-Path -LiteralPath (Join-Path $appOlder $_) })
     if ($leftover.Count -gt 0) {
-        KnownFail ("files only the older install shipped are gone ($($leftover.Count) of $($stale.Count) left, " +
+        Check ("files only the older install shipped are gone ($($leftover.Count) of $($stale.Count) left, " +
             "for example $($leftover[0]))") $false
     } else {
-        KnownFail "files only the older install shipped are gone ($($stale.Count) checked)" $true
+        Check "files only the older install shipped are gone ($($stale.Count) checked)" $true
     }
 
     if (Test-Path -LiteralPath $uninstallerOlder) {

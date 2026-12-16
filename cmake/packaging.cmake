@@ -121,6 +121,37 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/res/Conqueror.ico)
     endif()
 endif()
 
+# Code signing, opt-in: SPLORER_SIGN_SHA1 is the thumbprint of a code-signing certificate in the Windows
+# certificate store, so no password goes on a command line. CPack signs Conqueror's own programs after it stages
+# them (cmake/sign_staged.cmake); NSIS signs the setup and its uninstaller when it writes them. Programs from
+# others (rg.exe, 7z.dll, libmpv, LibVLC, the Visual C++ runtime) keep their own signatures.
+set(SPLORER_SIGN_SHA1 "" CACHE STRING "Thumbprint of a code-signing certificate in the certificate store; empty: no signing")
+set(SPLORER_SIGN_TIMESTAMP "http://timestamp.digicert.com" CACHE STRING "RFC 3161 time-stamp server used when signing")
+if(SPLORER_SIGN_SHA1)
+    if(NOT SPLORER_SIGN_SHA1 MATCHES "^[0-9A-Fa-f]+$" OR NOT SPLORER_SIGN_TIMESTAMP MATCHES "^https?://[^ \"']+$")
+        message(FATAL_ERROR "SPLORER_SIGN_SHA1 must be a thumbprint (hex digits) and SPLORER_SIGN_TIMESTAMP a URL")
+    endif()
+    file(GLOB splorer_signtools "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/bin/*/x64/signtool.exe")
+    list(SORT splorer_signtools COMPARE NATURAL ORDER DESCENDING)   # the newest Windows SDK first
+    set(splorer_signtool_dir "")
+    if(splorer_signtools)
+        list(GET splorer_signtools 0 splorer_signtool)
+        get_filename_component(splorer_signtool_dir "${splorer_signtool}" DIRECTORY)
+    endif()
+    find_program(SPLORER_SIGNTOOL signtool HINTS "${splorer_signtool_dir}" DOC "signtool.exe from the Windows SDK")
+    if(NOT SPLORER_SIGNTOOL)
+        message(FATAL_ERROR "SPLORER_SIGN_SHA1 is set, but signtool.exe wasn't found. Install the Windows SDK.")
+    endif()
+    set(CPACK_SPLORER_SIGNTOOL "${SPLORER_SIGNTOOL}")
+    set(CPACK_SPLORER_SIGN_SHA1 "${SPLORER_SIGN_SHA1}")
+    set(CPACK_SPLORER_SIGN_TIMESTAMP "${SPLORER_SIGN_TIMESTAMP}")
+    set(CPACK_PRE_BUILD_SCRIPTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sign_staged.cmake")
+    splorer_nsis_define(SPLORER_SIGNTOOL "${SPLORER_SIGNTOOL}")
+    set(splorer_nsis_defines "${splorer_nsis_defines}!define SPLORER_SIGN_SHA1 ${SPLORER_SIGN_SHA1}\n")
+    set(splorer_nsis_defines "${splorer_nsis_defines}!define SPLORER_SIGN_TIMESTAMP ${SPLORER_SIGN_TIMESTAMP}\n")
+    message(STATUS "The installer and Conqueror's programs are signed with certificate ${SPLORER_SIGN_SHA1}")
+endif()
+
 set(CPACK_GENERATOR NSIS)
 set(CPACK_PACKAGE_NAME Conqueror)
 set(CPACK_PACKAGE_VENDOR Conqueror)

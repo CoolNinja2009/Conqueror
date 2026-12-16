@@ -394,8 +394,15 @@ work); claude starts with accessibility and motion, which need nothing from them
 - [x] `[claude]` Archive follow-ups: drag out of an archive (a data object with delayed rendering, so the drop
   target gets the files when it asks for them); Method, Dictionary and Save preset… in the Compress… sheet (the
   engine needs fields for them first); the Some items changed check before compression. Done 2026-12-17.
-- [ ] `[claude]` Installer follow-ups: remove files an older version had but a newer one drops, sign the installer
-  and the app, and the opt-in elevated search service for goz.
+- [x] `[claude]` Installer follow-ups: remove files an older version had but a newer one drops, and sign the
+  installer and the app. Done 2026-12-17: an update runs the earlier uninstaller in place; signing is opt-in with
+  `SPLORER_SIGN_SHA1`.
+- [ ] `[owner]` Installer, owner items: run `tools/test_installer.ps1 -Setup <new> -Older <old>` on a clean account
+  (it refuses to run where Conqueror is installed, as on the development PC); sign a release with the real
+  certificate (`-DSPLORER_SIGN_SHA1`) and check the signatures in the files' Properties.
+- [ ] `[claude]` Installer: the opt-in elevated search service for goz (`gozd install`, see `docs/notes/goz.md`
+  section 6). Not started: it installs a LocalSystem service, so it needs an administrator prompt, and it ships
+  gozd.exe from goz's release. Neither can be checked on the development PC without the owner.
 - [x] `[claude]` Release pass: feature parity between appearances (same folder, selection and window size captured
   in both, light and dark, 100/150/200%) and the spec's performance table measured and written down. Results and
   the list of owner items are in `docs/notes/m5-release-pass.md`.

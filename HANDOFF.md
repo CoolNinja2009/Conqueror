@@ -11,6 +11,20 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Installer follow-ups (milestone 5)
+- Changed: `cmake/NSIS.template.in`: an update runs the earlier version's uninstaller in place
+  (`/S _?=$INSTDIR`) before it copies, so files that only the earlier version shipped go. Opt-in signing:
+  `-DSPLORER_SIGN_SHA1=<thumbprint>` in `cmake/packaging.cmake`; new `cmake/sign_staged.cmake` signs
+  Conqueror's own programs in CPack's staging folder; `!finalize` and `!uninstfinalize` sign the setup and its
+  uninstaller. `tools/test_installer.ps1`: the stale-file check is now a hard check. README, TASKS updated.
+- Checked: two small NSIS setups in %TEMP% (no registry): v1, then a user file, then v2 over it: the v1-only file
+  is gone, the user file stays, the shared file is the v2 copy. `cpack -C Release` in build-rel makes the setup.
+  With a made-up thumbprint, signtool runs at both points and the package stops ("No certificates were found").
+- Open: `tools/test_installer.ps1` refuses to run on this PC because Conqueror is installed here, so the real
+  setup wasn't installed (owner item in TASKS). Real signing needs the owner's certificate. The goz service part
+  is a new open item: it needs an administrator prompt and gozd.exe. CPack doesn't stop when
+  `sign_staged.cmake` fails, but NSIS's signing with the same certificate stops the package.
+
 ## 2026-12-17, claude, Archive follow-ups (milestone 5)
 - Changed: drag out of an archive. `src/ui_dnd.c` wraps the shell data object: CF_HDROP is made only when the drop
   target asks for it, by `ui_arc_drag_files()` in `src/ui_arc.c` (extracts to `%TEMP%\Conqueror-open\drag-*`). An

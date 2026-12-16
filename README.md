@@ -456,9 +456,14 @@ ripgrep's release zip, or configure with `-DSPLORER_SHIP_RG=OFF` to leave it out
   Bare, SDL3, stb, Inter and JetBrains Mono in `licenses\`.
 - **Checks:** it stops on 32-bit Windows, on Windows older than 10, and on "N" editions without the Media
   Feature Pack. It also won't update or uninstall while Conqueror is open.
-- **Updates** go into the folder of the last install.
+- **Updates** go into the folder of the last install. An update first runs the earlier version's uninstaller in
+  place, so files that only the earlier version shipped go too. Files you put in the folder stay.
 - **Uninstalling** deletes only the files the installer copied, then the folder if nothing else is in it.
 - **Silent use:** `/S`, and `/D=<folder>` (last) for the folder. The uninstaller takes `/S` too.
+- **Signing**, opt-in: configure with `-DSPLORER_SIGN_SHA1=<thumbprint>`, the thumbprint of a code-signing
+  certificate in the Windows certificate store. CPack then signs Conqueror's own programs, and NSIS signs the
+  setup and its uninstaller, with `signtool` from the Windows SDK. `-DSPLORER_SIGN_TIMESTAMP=<url>` sets the time
+  stamp server (default `http://timestamp.digicert.com`). No password goes on a command line.
 
 The wizard is `cmake/NSIS.template.in`, which replaces CPack's own all-users template. Its pictures are drawn
 from the app icon by `tools/make_installer_art.py` when CMake configures (needs Pillow); without Pillow it
