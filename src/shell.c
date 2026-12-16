@@ -546,10 +546,14 @@ bool shell_reduced_motion(void) {
     return !on;
 }
 
+/* Through Bare, so that BARE_CONTRAST can replace the system answer for captures. */
+static BareContrast last_contrast;
+
 bool shell_high_contrast(void) {
-    HIGHCONTRASTW hc = { sizeof hc };
-    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON);
+    return bare_system_contrast(&last_contrast);
 }
+
+const BareContrast *shell_contrast(void) { return &last_contrast; }
 
 void shell_copy_paths(const wchar_t *const *paths, int count) {
     size_t chars = 1;

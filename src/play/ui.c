@@ -261,9 +261,15 @@ static void timeline(void) {
     fmt_time(at_b, sizeof at_b, dur);
     snprintf(at_text, sizeof at_text, "%s of %s", at_a, at_b);
     bare_stack(.id = BARE_ID("seek"), .width = BARE_GROW, .height = 22, .align = BARE_CENTER, .cursor = dur > 0 ? BARE_CURSOR_HAND : 0,
-               .a11y = { .role = BARE_ROLE_SLIDER, .label = "Position", .value = at_text, .read_only = true,
+               .a11y = { .role = BARE_ROLE_SLIDER, .label = "Position", .value = at_text, .read_only = dur <= 0,
                          .now = (float)(P.pos > 0 ? P.pos : 0), .max = (float)dur }) {
         BareState st = bare_this();
+        float said;
+        if (dur > 0 && bare_a11y_value(0, &said)) {   /* a screen reader set the position */
+            char t[32];
+            snprintf(t, sizeof t, "%.3f", (double)said);
+            mpv_cmd("seek", t, "absolute+exact");
+        }
         float w = st.rect.w > 0 ? st.rect.w : 1;
         float mx = bare_mouse().x - st.rect.x;
         double hover_t = dur * fmin(fmax(mx / w, 0), 1);
@@ -557,7 +563,38 @@ void ui_open_path(const char *d, int index) {
     else mpv_cmd("loadfile", d, index == 0 ? "replace" : "append");
 }
 
+/* High contrast: Bare's widgets take the system colours, and the focus ring always shows. The rest of the
+ * Player's colours are fixed (dark panels with white text). */
+static void follow_contrast(void) {
+    static double next;
+    static BareContrast last;
+    static BareTheme normal;
+    static bool have_normal;
+    if (now() < next) return;
+    next = now() + 1.0;
+    bool first = !have_normal;
+    if (first) { normal = *bare_theme(); have_normal = true; }
+    BareContrast c;
+    bare_system_contrast(&c);
+    if (!first && !memcmp(&c, &last, sizeof c)) return;
+    last = c;
+    if (c.on) {
+        BareTheme t = normal;
+        t.background = t.surface = c.window;
+        t.text = t.muted = c.text;
+        t.accent = c.hot;
+        t.border = c.text;
+        t.selection = c.highlight;
+        bare_set_theme(&t);
+        bare_set_focus_ring((BareFocusRing){ c.text, 2, 1, true });
+    } else {
+        bare_set_theme(&normal);
+        bare_set_focus_ring((BareFocusRing){ ACCENT, 2, 1, false });
+    }
+}
+
 void ui_frame(void) {
+    follow_contrast();
     open_chosen();
     BareVec2 size = bare_window_size(), m = bare_mouse();
     POINT cp;

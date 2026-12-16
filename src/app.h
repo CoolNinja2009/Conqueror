@@ -183,6 +183,7 @@ bool shell_dark_mode(void);
 BareColor shell_accent(void);
 bool shell_reduced_motion(void);
 bool shell_high_contrast(void);
+const BareContrast *shell_contrast(void);   /* the colours from the last shell_high_contrast call */
 void shell_copy_paths(const wchar_t *const *paths, int count);   /* Unicode text, one per line */
 
 /* The shell's own context menu, at the mouse (shell_menu.c). paths: items, all in one folder; none: the empty

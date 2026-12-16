@@ -11,6 +11,25 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-16, claude, accessibility part 3 (milestone 5)
+- Changed in Bare: `bare_a11y_value` and `bare_ctx_a11y_set_value` (a screen reader sets a slider: UIA
+  `RangeValue.SetValue` in `src/backend/uia_win32.c`, which refuses a disabled, read-only or out-of-range request;
+  `bare_slider` takes the value). `bare_system_contrast` (`src/backend/contrast_win32.c`, presets for
+  `BARE_CONTRAST` in `src/bare.c`). `bare_set_focus_ring` (`src/core/emit.c`). A dialog keeps Tab inside it
+  (`src/core/focus.c`, `src/core/hit.c`). Scripted keys know `comma`, `period` and `slash`. `docs/GUIDE.md`.
+- Changed in Conqueror: `look.c` draws high contrast from the system colours (selection at 7:1 or more, switch track
+  visible, focus ring). `shell.c` reads contrast through Bare (`shell_contrast`), and `main.c` redraws when the
+  contrast theme changes. In `main.c`, an open menu takes Bare's focus, so that Esc closes it and the focus goes back
+  to its button. The Player: the Position slider takes a value from a screen reader, and the Bare theme and the ring
+  follow high contrast. New `tools/a11y_keys.ps1` and `docs/notes/m5-a11y-keyboard-pass.md`.
+- Checked: Bare MSVC Release with no warnings, ctest 23 of 23 (new: `a_screen_reader_sets_a_slider`,
+  `a_focus_ring_for_the_keyboard`, `a_dialog_keeps_tab_inside`). Conqueror with no warnings, ctest 15 of 15. The
+  keyboard pass: 9 cases in 6 runs (Normal and Liquid; off, aquatic, desert), all pass after three corrections.
+  Captures with high contrast off are the same as before, but for the keyboard ring.
+- Open: the owner's Narrator run (also: set the Volume and Position sliders from Narrator), the FastPass, a real
+  contrast theme with a live change, and the Player in high contrast (a capture cannot show its controls). The
+  Player's own colours stay fixed in high contrast; only Bare's widgets and the ring follow it.
+
 ## 2026-12-16, claude, folder sizes complete (milestone 5)
 - Changed: sort by Size puts folders in order of their totals (`src/tabs.c`: `by_folder_size`,
   `order_folders_by_size`; the order changes at most each 500 ms, and the focused row stays at the same place on the

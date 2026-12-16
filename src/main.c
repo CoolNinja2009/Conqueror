@@ -392,9 +392,21 @@ static void shortcuts(void) {
     if (ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_history_sheet_open() || ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || app.review_open || ui_ctx_open() ||
         ui_palette_open())
         return;   /* a sheet takes the keys: Delete typed in its field stays there */
+    static BareId menu_opener;   /* the button that had Bare's focus when the menu opened */
+    static bool menu_was_open;
+    if (app.menu && !menu_was_open) menu_opener = 0;
+    menu_was_open = app.menu != MENU_NONE;
     if (app.menu) {   /* an open menu takes the arrows and Enter; Esc closes it */
-        if (bare_key_pressed(BARE_KEY_ESCAPE)) app.menu = MENU_NONE;
-        else ui_nav_keys(NAV_MENU);
+        /* Bare uses Esc to remove its focus: the menu takes the focus, so that Esc comes here. */
+        BareId held = bare_focused();
+        if (held) { menu_opener = held; bare_focus(0); }
+        if (bare_key_pressed(BARE_KEY_ESCAPE)) {
+            app.menu = MENU_NONE;
+            menu_was_open = false;
+            if (menu_opener) bare_focus(menu_opener);   /* back to the button that opened it */
+        } else {
+            ui_nav_keys(NAV_MENU);
+        }
         return;
     }
     BareId f = bare_focused();
@@ -550,8 +562,11 @@ static void settings_follow_system(void) {
     bool rm = shell_reduced_motion(), hc = shell_high_contrast();
     BareColor acc = shell_accent();
     static BareColor last_acc;
+    static BareContrast last_hc;   /* a change from one contrast theme to another */
+    BareContrast now_hc = *shell_contrast();
     if (dark != app.dark || rm != app.reduced_motion || hc != app.high_contrast ||
-        memcmp(&acc, &last_acc, sizeof acc) != 0) {
+        memcmp(&acc, &last_acc, sizeof acc) != 0 || memcmp(&now_hc, &last_hc, sizeof now_hc) != 0) {
+        last_hc = now_hc;
         app.dark = dark;
         app.reduced_motion = rm;
         app.high_contrast = hc;

@@ -1,8 +1,10 @@
 # Accessibility design (milestone 5)
 
-Status: parts 1 and 2 are built (Bare `src/core/a11y.c`, `src/backend/uia_win32.c`, `tests/test_a11y.c`; every
-Conqueror screen and Conqueror Player). Not yet: high-contrast colours, setting a slider's value, and the passes by
-hand. Those are in TASKS.md, "Accessibility, part 3".
+Status: parts 1, 2 and 3 are built (Bare `src/core/a11y.c`, `src/backend/uia_win32.c`,
+`src/backend/contrast_win32.c`, `tests/test_a11y.c`; every Conqueror screen and Conqueror Player). Part 3 added the
+high-contrast colours, the focus ring, Tab that stays inside a dialog, and setting a slider's value. The scripted
+keyboard pass is in `docs/notes/m5-a11y-keyboard-pass.md`. The Narrator run, the FastPass and a real contrast theme
+need the owner at the machine (TASKS.md, "Accessibility, part 3").
 
 Rows not declared: a list or table whose items come from `bare_visible` in the box that has the role, with `.index`
 and `.count` on each item, has `virt` set. Its ItemContainer hands out a placeholder for a position not declared
@@ -53,8 +55,11 @@ but its text becomes part of the name of the nearest ancestor that has a role an
   `ItemContainerPattern` plus `VirtualizedItemPattern` so Narrator can ask for a row that isn't declared, which Bare
   answers by scrolling it into view and declaring it next frame).
 - Hit testing (`ElementProviderFromPoint`) and `GetFocus` read the snapshot.
-- High contrast: Bare reads `SPI_GETHIGHCONTRAST` and the system colours and exposes them to the app; focus rings are
-  always drawn when focus came from the keyboard.
+- High contrast: `bare_system_contrast` reads `SPI_GETHIGHCONTRAST` and the system colours (`GetSysColor`).
+  Conqueror draws both appearances flat and opaque from them (no glass in high contrast; the saved appearance does
+  not change). A selected row is a mix of the window and highlight colours that keeps 7:1 for the text, with a
+  highlight border. The focus ring (`bare_set_focus_ring`) is the text colour and always shows in high contrast; at
+  other times it is the accent colour and shows for the keyboard only.
 
 ## Conqueror: what it supplies
 

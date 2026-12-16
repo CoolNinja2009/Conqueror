@@ -14,6 +14,7 @@
  * motion makes them all instant. */
 #include "app.h"
 
+#include <math.h>
 #include <string.h>
 
 /* ---- text fallback ----------------------------------------------------------------------------------------- */
@@ -71,6 +72,14 @@ static BareColor rgba(int r, int g, int b, int a) { return BARE_RGBA(r, g, b, a)
 static BareColor with_alpha(BareColor c, int a) { c.a = (uint8_t)a; return c; }
 static BareColor mix(BareColor a, BareColor b, float t) {
     return BARE_RGBA(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t);
+}
+
+/* WCAG relative luminance and contrast ratio, for the high-contrast selection. */
+static double channel(int v) { double c = v / 255.0; return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+static double luminance(BareColor c) { return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b); }
+static double contrast(BareColor a, BareColor b) {
+    double x = luminance(a) + 0.05, y = luminance(b) + 0.05;
+    return x > y ? x / y : y / x;
 }
 
 void look_update(void) {
@@ -141,13 +150,19 @@ void look_update(void) {
     } else {
         bool d = l.dark && !app.high_contrast;
         if (app.high_contrast) {
-            /* High contrast: plain system-like black and white with a strong accent. */
-            l.text = BARE_WHITE; l.muted = BARE_WHITE; l.faint = rgba(200, 200, 200, 255);
-            l.window = BARE_BLACK; l.chrome = BARE_BLACK; l.bar = BARE_BLACK; l.panel = BARE_BLACK; l.side = BARE_BLACK;
-            l.field = BARE_BLACK; l.field_border = BARE_WHITE; l.hairline = BARE_WHITE;
-            l.hover = rgba(255, 255, 255, 60); l.press = rgba(255, 255, 255, 90);
-            l.accent = rgba(255, 255, 0, 255); l.on_accent = BARE_BLACK;
-            l.sel = rgba(26, 235, 255, 255); l.sel_hover = rgba(26, 235, 255, 255); l.sel_border = BARE_WHITE;
+            /* High contrast: the colours of the system's contrast theme, flat and opaque. */
+            const BareContrast *c = shell_contrast();
+            l.dark = luminance(c->window) < 0.5;
+            l.text = c->text; l.muted = c->text; l.faint = c->gray;
+            l.window = l.chrome = l.bar = l.panel = l.side = l.field = c->window;
+            l.field_border = l.hairline = c->text;
+            l.hover = with_alpha(c->highlight, 70); l.press = with_alpha(c->highlight, 110);
+            l.accent = c->hot; l.on_accent = c->window;
+            /* The rows draw L.text on L.sel: an opaque mix toward the highlight that keeps 7:1 for the text. */
+            float t = 0.5f;
+            while (t > 0.05f && contrast(c->text, mix(c->window, c->highlight, t)) < 7.0) t -= 0.05f;
+            l.sel = l.sel_hover = mix(c->window, c->highlight, t);
+            l.sel_border = c->highlight;
         } else {
             l.text = d ? rgba(255, 255, 255, 255) : rgba(0, 0, 0, 230);
             l.muted = d ? rgba(255, 255, 255, 200) : rgba(0, 0, 0, 160);
@@ -196,7 +211,14 @@ void look_update(void) {
         for (int i = 0; i < 6; i++)
             l.hue[i] = d ? rgba(h[i][0], h[i][1], h[i][2], 255)
                          : rgba(h[i][0] * 3 / 4, h[i][1] * 3 / 4, h[i][2] * 3 / 4, 255);
-        if (app.high_contrast) { l.warn = l.accent; for (int i = 0; i < 6; i++) l.hue[i] = l.text; }
+        if (app.high_contrast) {
+            l.warn = l.good = l.danger = l.rail = l.accent;
+            for (int i = 0; i < 6; i++) l.hue[i] = l.text;
+            l.float_shadow = (BareShadow){ 0 };
+            l.accent_soft = with_alpha(shell_contrast()->highlight, 70);
+            /* Not the text colour: the knob of an off switch is the text colour, and must show on the track. */
+            l.track = mix(shell_contrast()->window, l.text, 0.25f);
+        }
     }
     bool calm = app.reduced_motion;
     l.fast = calm ? BARE_INSTANT : BARE_EASE(0.11f, BARE_EASE_OUT);
@@ -205,6 +227,9 @@ void look_update(void) {
     l.slide = calm ? BARE_INSTANT : BARE_SPRING(0.34f, 0.74f);
     L = l;
     bare_background(L.window);
+    /* The focus ring: always in high contrast, else for the keyboard only. */
+    bare_set_focus_ring(app.high_contrast ? (BareFocusRing){ L.text, 2, 1, true }
+                                          : (BareFocusRing){ L.accent, 2, 1, false });
 }
 
 void ui_section(const char *index, const char *label) {

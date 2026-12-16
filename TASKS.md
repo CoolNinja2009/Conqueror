@@ -365,7 +365,9 @@ work); claude starts with accessibility and motion, which need nothing from them
   Conqueror draws both appearances from them, with focus rings that always show); setting a slider's value from a
   screen reader; then the keyboard-only, Narrator and high-contrast passes in both appearances
   (`docs/notes/m5-manual-test.md`) and an Accessibility Insights FastPass on every screen. The Narrator and
-  FastPass runs need the owner at the machine.
+  FastPass runs need the owner at the machine. Done 2026-12-16: high contrast, the focus ring, Tab inside dialogs,
+  the slider value and the scripted keyboard pass (`docs/notes/m5-a11y-keyboard-pass.md`). Left for the owner:
+  Narrator (with a slider value set by Narrator), the FastPass, a real contrast theme and the Player in it.
 - [ ] `[claude]` Liquid motion: one motion system for every interaction (feedback 90–140 ms, panels 160–240 ms,
   retargeting from the current position, menus emerging from their control, no animation inherited by recycled
   rows), opaque surfaces and a manual motion setting, redraw only while something moves; measured frame times.
