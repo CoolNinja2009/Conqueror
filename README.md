@@ -316,7 +316,8 @@ What's saved now:
     hidden mpv grabs it, `src/play/thumbs.c`);
   - play, previous and next in the folder's playlist (mpv's `autocreate-playlist`), the time (click for the time
     left), speed, playlist, audio and subtitle tracks (and loading subtitles), volume, fullscreen;
-  - **Up next**: near the end, the next video plays after 8 s unless cancelled;
+  - **Up next**: at the end of a video, a card counts down 8 s, then the next video in the folder plays unless
+    cancelled (mpv's `keep-open=always` keeps each file on its last frame);
   - **picture in picture** (Alt+P or the button at the top): a small window above everything in a corner;
   - right-click for everything, including screenshots, statistics and **All mpv options, commands and keys**
     (Ctrl+,): every option mpv has, with its choices and default, changed live and kept in

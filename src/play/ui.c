@@ -560,7 +560,7 @@ bool ui_over_controls(void) { return U.over_ui || U.menu != MENU_NONE || opts_op
 
 static void open_chosen(void) {
     const char *f = bare_file_chosen(BARE_ID("openfile"));
-    if (f && f[0]) mpv_cmd("loadfile", f, "replace");
+    if (f && f[0]) { mpv_cmd("loadfile", f, "replace"); mpv_set_flag("pause", false); }
     f = bare_file_chosen(BARE_ID("subfile"));
     if (f && f[0]) mpv_cmd("sub-add", f, "select");
     for (int i = 0; i < 64; i++) {
@@ -575,7 +575,11 @@ void ui_open_path(const char *d, int index) {
     bool sub = dot && (!_stricmp(dot, ".srt") || !_stricmp(dot, ".ass") || !_stricmp(dot, ".vtt") || !_stricmp(dot, ".ssa") ||
                        !_stricmp(dot, ".sub"));
     if (sub && P.path[0]) mpv_cmd("sub-add", d, "select");
-    else mpv_cmd("loadfile", d, index == 0 ? "replace" : "append");
+    else {
+        mpv_cmd("loadfile", d, index == 0 ? "replace" : "append");
+        /* a new file plays, also when the one before ended or was paused */
+        if (index == 0) mpv_set_flag("pause", false);
+    }
 }
 
 /* High contrast: Bare's widgets take the system colours, and the focus ring always shows. The rest of the

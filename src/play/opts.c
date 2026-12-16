@@ -170,8 +170,17 @@ static void load_lists(void) {
             O.names = calloc((size_t)n.u.list->num + 1, sizeof *O.names);
             O.infos = calloc((size_t)n.u.list->num + 1, sizeof *O.infos);
             O.shown = calloc((size_t)n.u.list->num + 1, sizeof *O.shown);
-            for (int i = 0; O.names && O.infos && O.shown && i < n.u.list->num; i++)
-                if (n.u.list->values[i].format == MPV_FORMAT_STRING) O.names[O.nnames++] = dup(n.u.list->values[i].u.string);
+            for (int i = 0; O.names && O.infos && O.shown && i < n.u.list->num; i++) {
+                if (n.u.list->values[i].format != MPV_FORMAT_STRING) continue;
+                /* only what "options/<name>" reads, as the panel does: command-line-only entries ("{", "v",
+                 * "include", "profile", "list-options") have no value to show or set */
+                char prop[160];
+                mpv_node v;
+                snprintf(prop, sizeof prop, "options/%s", n.u.list->values[i].u.string);
+                if (M.mpv_get_property(P.mpv, prop, MPV_FORMAT_NODE, &v) < 0) continue;
+                M.mpv_free_node_contents(&v);
+                O.names[O.nnames++] = dup(n.u.list->values[i].u.string);
+            }
         }
         M.mpv_free_node_contents(&n);
     }
@@ -293,7 +302,8 @@ void opts_toggle(void) {
 
 bool opts_open(void) { return O.open; }
 bool opts_typing(void) { return O.open && O.typing; }
-bool opts_hovered(void) { return O.open && O.hovered; }
+/* From the panel's last frame: the frame where Close shuts it still owns that click, so the video doesn't pause. */
+bool opts_hovered(void) { return O.hovered; }
 
 static bool chip_as(BareId id, const char *label, bool on, BareRole role) {
     bool clicked = false;
@@ -457,7 +467,7 @@ static void keys_tab(void) {
 }
 
 void opts_panel(BareVec2 size) {
-    if (!O.open) return;
+    if (!O.open) { O.hovered = false; return; }
     O.typing = false;
     float w = size.x - 32 < 560 ? size.x - 32 : 560;
     bare_column(.id = BARE_ID("opts"), .position = BARE_ABSOLUTE, .anchor = BARE_TOP_RIGHT, .x = -16, .y = 60, .width = w,

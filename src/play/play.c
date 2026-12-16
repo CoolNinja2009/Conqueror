@@ -308,7 +308,9 @@ static bool start_mpv(void) {
     M.mpv_set_option_string(P.mpv, "input-default-bindings", "yes");
     M.mpv_set_option_string(P.mpv, "input-vo-keyboard", "no");   /* keys come to us and go to mpv as keypresses */
     M.mpv_set_option_string(P.mpv, "input-cursor", "no");        /* the mouse is ours */
-    M.mpv_set_option_string(P.mpv, "keep-open", "yes");          /* stay on the last frame: replay, up next */
+    /* stay on the last frame of every file: replay, and Up next counts down before the next one ("yes" moves on by
+     * itself before the last file, so Up next never showed) */
+    M.mpv_set_option_string(P.mpv, "keep-open", "always");
     M.mpv_set_option_string(P.mpv, "idle", "yes");
     M.mpv_set_option_string(P.mpv, "force-window", "yes");
     M.mpv_set_option_string(P.mpv, "hwdec", "auto-safe");

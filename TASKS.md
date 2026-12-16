@@ -253,10 +253,13 @@ history (it's SQLite, so it can start now), posters, then the mpv adapter, then 
   sheet (default app, one-click winget mpv or VLC, Don't show again); the installer's Conqueror Player option.
 - [x] `[claude]` Conqueror Player: anti-aliased controls over the video (a layered face window showing Bare's
   frames, `bare_window_frames`, in place of the jagged window region).
-- [ ] `[claude]` Conqueror Player follow-ups: check by hand with a real mouse the seek-bar frames, the options
+- [x] `[claude]` Conqueror Player follow-ups: check by hand with a real mouse the seek-bar frames, the options
   panel, the playlist menu, Up next, dragging and edge-resizing the window, dropping files, and scrubbing tiles
-  (posted messages don't reach SDL, so captures only covered what my own window code handles); the installer with
-  the player option unticked; a real winget install from the sheet.
+  (posted messages don't reach SDL, so captures only covered what my own window code handles). Done 2026-12-17:
+  all of them checked with the real mouse; five faults found and fixed (see HANDOFF).
+- [ ] `[owner]` Conqueror Player, owner items: the installer with the player option unticked, and a real winget
+  install from the get-a-player sheet. Both change the installed programs of the PC, so they weren't run on the
+  development PC.
 - [x] `[claude]` Continue watching and sort by last watched; a way to choose mpv's path in the UI; check the mpv
   adapter against `docs/notes/mpv.md` and the VLC helper against `docs/notes/libvlc.md` once they're written
   (especially the LGPL notes for shipping `vlc/`, and whether a GPL plugin should be left out of it); the overlay
@@ -406,9 +409,8 @@ work); claude starts with accessibility and motion, which need nothing from them
 - [x] `[claude]` Release pass: feature parity between appearances (same folder, selection and window size captured
   in both, light and dark, 100/150/200%) and the spec's performance table measured and written down. Results and
   the list of owner items are in `docs/notes/m5-release-pass.md`.
-- [ ] `[owner]` Release pass, owner items: the clean-machine run from `docs/notes/m5-manual-test.md`, the Conqueror
-  Player follow-ups from milestone 4 with a real mouse, media recovery, the goz one-million-name search, Narrator
-  and FastPass, and the measurements again on the 16 GB reference computer.
+- [ ] `[owner]` Release pass, owner items: the clean-machine run from `docs/notes/m5-manual-test.md`, media
+  recovery, the goz one-million-name search, Narrator and FastPass, and the measurements again on the 16 GB reference computer.
 - [x] `[claude]` Start time: a warm start took 301–339 ms to the first frame, just over the 300 ms aim. It is now
   242–272 ms (see `docs/notes/m5-release-pass.md`).
 

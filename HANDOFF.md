@@ -11,6 +11,22 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Conqueror Player follow-ups (milestone 5)
+- Changed: Bare `src/backend/sdl3/platform_sdl3.c` sets `SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH` to "1". SDL's default
+  drops the click that activates a window, so a control in an inactive Bare window needed a second click. This
+  applies to every Bare window, Conqueror's too. `src/play/opts.c`: the options list keeps only the options that
+  `options/<name>` can read (890 became 861; "{", "v", "include", "profile" and "list-options" went). The panel's
+  Close no longer also pauses the video. `src/play/play.c`: `keep-open=always`, because with "yes" mpv moved to the
+  next file at once and Up next never showed. `src/play/ui.c`: a dropped or opened file plays, also after the file
+  before it ended. README, TASKS, `docs/notes/m5-release-pass.md` updated.
+- Checked: with the real mouse: seek-bar frames, options panel and its search, playlist menu, Up next (the card
+  counts down from 8, then the next file plays), moving and edge-resizing the window, a file dropped from another
+  program, and scrubbing a video tile in Conqueror's thumbnail view. The first-click fix: with my own window in
+  front, one click on the playlist button opened the menu 6 of 6 times; without the hint, 0 of 6. Debug and
+  Release build, ctest 17/17 in both.
+- Open: owner items in TASKS: the installer with the Player option unticked, and a real winget install. Up next
+  shows only at the end of the file now, not near the end.
+
 ## 2026-12-17, claude, Installer follow-ups (milestone 5)
 - Changed: `cmake/NSIS.template.in`: an update runs the earlier version's uninstaller in place
   (`/S _?=$INSTDIR`) before it copies, so files that only the earlier version shipped go. Opt-in signing:

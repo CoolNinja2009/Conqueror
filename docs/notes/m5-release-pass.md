@@ -93,7 +93,8 @@ Notes:
 These items need a person, other hardware or a change to this computer:
 
 1. Do the clean-computer run in docs/notes/m5-manual-test.md.
-2. Do the Conqueror Player follow-ups from milestone 4 with a real mouse.
+2. Install with the Conqueror Player option unticked, and do a real winget install from the get-a-player sheet.
+   (Claude did the real-mouse Player checks on 2026-12-17.)
 3. Measure media recovery in both players.
 4. Install goz, and measure the one-million-name search with at least 100 queries.
 5. Check Narrator, Accessibility Insights FastPass and a real contrast theme.
