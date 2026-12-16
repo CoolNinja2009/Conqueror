@@ -3,6 +3,7 @@
  * Conqueror [folder]: opens the folder (or selects a file in its folder);
  * without one, Home. */
 #include "app.h"
+#include "arcview.h"
 #include "sizes.h"
 #include "catalog.h"
 #include "clip.h"
@@ -334,8 +335,8 @@ static void open_start(void) {
         GetCurrentDirectoryW(countof(cwd), cwd);
         AddrResult r;
         addr_classify(argv[1], cwd, &r);
-        if (r.kind == ADDR_FOLDER) {
-            app_new_tab(LOC_DIR, r.path, true);
+        if (r.kind == ADDR_FOLDER || (r.kind == ADDR_FILE && arcview_is_archive_name(r.path))) {
+            app_new_tab(LOC_DIR, r.path, true);   /* an archive opens as a folder (the opt-in association) */
             opened = true;
         } else if (r.kind == ADDR_FILE && path_parent(r.path, full, countof(full))) {
             app_new_tab(LOC_DIR, full, true);
@@ -381,7 +382,8 @@ static void cycle_focus(bool back) {
 static void shortcuts(void) {
     Tab *t = active_tab();
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
-        !ui_history_sheet_open() && !ui_settings_open_now() && !ui_getplayer_open() && !ui_rename_open_now()) {
+        !ui_history_sheet_open() && !ui_settings_open_now() && !ui_getplayer_open() && !ui_rename_open_now() &&
+        !ui_arc_sheet_open()) {
         ui_palette_toggle();
         return;
     }
@@ -389,7 +391,7 @@ static void shortcuts(void) {
         ui_settings_open();
         return;
     }
-    if (ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_history_sheet_open() || ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || app.review_open || ui_ctx_open() ||
+    if (ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_arc_sheet_open() || ui_history_sheet_open() || ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || app.review_open || ui_ctx_open() ||
         ui_palette_open())
         return;   /* a sheet takes the keys: Delete typed in its field stays there */
     static BareId menu_opener;   /* the button that had Bare's focus when the menu opened */
@@ -596,6 +598,7 @@ static void frame(void) {
     app.win = bare_window_size();
     ui_nav_frame();
     settings_follow_system();
+    ui_arc_update();                /* before the tabs: a list that ended shows this frame */
     for (int i = 0; i < app.tab_count; i++) tab_update(app.tabs[i]);
     if (app.pane2) tab_update(app.pane2);
     ui_dnd_frame();
@@ -693,6 +696,7 @@ int main(void) {
     history_load();
     watch_load();
     sizes_load(app_wake);
+    ui_arc_init();                  /* before a restored tab lists an archive */
     media_load();
     media_set_wake(bare_wake);
     posters_start(bare_wake);
@@ -735,6 +739,7 @@ int main(void) {
     views_free();
     history_free();
     ui_files_quit();
+    ui_arc_quit();                  /* stops archive jobs; their temporary files go */
     player_quit();                  /* each player saves where it was; mpv keeps playing */
     sizes_free();   /* before db_close */
     watch_free();

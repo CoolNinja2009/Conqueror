@@ -278,6 +278,35 @@ TEST(round_trips) {
     }
 }
 
+/* A base folder: the items under it are written without its part of the path; the others are skipped. */
+TEST(base_folder) {
+    T t = { 0 };
+    CHECK(create(L"b.zip", ARC_KIND_ZIP, &t, NULL).status == ARC_OK);
+    wchar_t arc[MAX_PATH * 2], dest[MAX_PATH * 2];
+    fx_path(arc, L"b.zip");
+    fx_path(dest, L"out-base");
+    CreateDirectoryW(dest, NULL);
+    T x = { 0 };
+    ArcRequest r = req(ARC_OP_EXTRACT, arc);
+    r.dest = dest;
+    r.base = L"tree";
+    ArcResult res = run(&r, &x);
+    CHECK(res.status == ARC_OK);
+    check_tree(L"out-base");
+    CHECK(!there(L"out-base\\tree"));
+    fx_path(dest, L"out-base2");   /* a deeper base: only deep.txt, and b (the base itself) counts as done */
+    CreateDirectoryW(dest, NULL);
+    T y = { 0 };
+    r.base = L"tree/a/b";
+    res = run(&r, &y);
+    CHECK(res.status == ARC_OK);
+    CHECK(res.skipped == 8 && res.done == 2);
+    CHECK(there(L"out-base2\\deep.txt"));
+    T z = { 0 };
+    r.base = L"..\\x";   /* refused before anything is written */
+    CHECK(run(&r, &z).status == ARC_REFUSED);
+}
+
 TEST(passwords) {
     T t = { .password = L"s3cret \x00e9" };
     CHECK(create(L"p.7z", ARC_KIND_7Z, &t, NULL).status == ARC_OK);
@@ -659,6 +688,7 @@ int main(int argc, char **argv) {
     fx_path(journal, L"journal");
     make_source();
     RUN(round_trips);
+    RUN(base_folder);
     RUN(passwords);
     RUN(volumes);
     RUN(conflicts);

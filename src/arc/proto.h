@@ -174,6 +174,7 @@ static inline void proto_put_request(PBuf *b, const ArcRequest *r) {
     pb_u64(b, r->expect_mtime);
     pb_str(b, r->archive);
     pb_str(b, r->dest);
+    pb_str(b, r->base);
     pb_str(b, r->journal_dir);
     uint32_t ni = r->indices ? r->index_count : 0;
     pb_u32(b, r->indices ? ni : PROTO_NO_STRING);
@@ -196,6 +197,7 @@ static inline void proto_put_request(PBuf *b, const ArcRequest *r) {
 static inline void proto_free_request(ArcRequest *r) {
     free((void *)r->archive);
     free((void *)r->dest);
+    free((void *)r->base);
     free((void *)r->journal_dir);
     free((void *)r->indices);
     for (int i = 0; r->sources && i < r->source_count; i++) {
@@ -230,6 +232,7 @@ static inline bool proto_get_request(PRd *d, ArcRequest *r) {
     r->expect_mtime = pr_u64(d);
     r->archive = pr_str(d);
     r->dest = pr_str(d);
+    r->base = pr_str(d);
     r->journal_dir = pr_str(d);
     uint32_t ni = pr_u32(d);
     if (!d->bad && ni != PROTO_NO_STRING) {

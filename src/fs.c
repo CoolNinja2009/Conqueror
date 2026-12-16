@@ -1522,6 +1522,30 @@ static FsListing *start(const wchar_t *dir, const FsOptions *options, Query *que
     return l;
 }
 
+static DWORD WINAPI items_worker(void *arg) {
+    finish(arg);
+    return 0;
+}
+
+FsListing *fs_items(const wchar_t *dir, const FsItem *items, int n, uint32_t error, const FsOptions *options) {
+    FsListing *l = start(dir, options, NULL, NULL);
+    if (!l) return NULL;
+    if (error || n < 0) {
+        if (error) fail(l, error);
+        release(l);   /* the worker's reference: this listing has no worker */
+        return l;
+    }
+    for (int i = 0; i < n; i++)
+        if (!add(l, items[i].name, items[i].len, items[i].attrs, items[i].size, items[i].mtime, items[i].id)) break;
+    l->thread = CreateThread(NULL, 0, items_worker, l, 0, NULL);
+    if (!l->thread) {   /* shown in the order given */
+        InterlockedExchange(&l->status, FS_READY);
+        publish(l);
+        release(l);
+    }
+    return l;
+}
+
 FsListing *fs_search(const wchar_t *root, Query *q, const FsOptions *options) {
     return start(root, options, q, search_worker);
 }

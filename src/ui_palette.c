@@ -33,7 +33,8 @@ enum {
     A_SAVE_SUBTREE, A_SAVE_ALL, A_INHERIT, A_CLEAR_HISTORY, A_SPLIT, A_OTHER_PANE, A_COPY_PANE, A_MOVE_PANE, A_SHARE,
     A_MARK_WATCHED, A_CLEAR_PROGRESS, A_PLAY, A_START_OVER, A_USE_MPV, A_USE_VLC, A_LOCATE_MPV, A_CONTINUE_WATCHING, A_SORT_WATCHED,
     A_GROUP, A_LIST, A_LENGTH, A_SIZE_CALC, A_SIZE_RECALC, A_SIZE_AUTO, A_SIZE_DEC, A_SIZE_BIN, A_PRIVATE_PLAYBACK, A_MOVE_TO, A_COPY_TO, A_MOVE_TAB, A_ADD_SEARCH_ROOT, A_LOCATE_CODE, A_OPEN_CODE,
-    A_PAUSE_INDEX, A_REBUILD_INDEX, A_SETTINGS, A_REMOVE_INDEX, A_SEARCH_CLOUD, A_REMOVE_SEARCH_ROOT = 1000
+    A_PAUSE_INDEX, A_REBUILD_INDEX, A_SETTINGS, A_REMOVE_INDEX, A_SEARCH_CLOUD, A_QUICK_ZIP, A_QUICK_7Z,
+    A_EXTRACT_ALL, A_EXTRACT_SEL, A_TEST_ARC, A_REMOVE_SEARCH_ROOT = 1000
 };
 
 static const struct { int action; uint32_t icon; const char *label; const char *keys; } commands[] = {
@@ -43,6 +44,11 @@ static const struct { int action; uint32_t icon; const char *label; const char *
     { A_REOPEN, IC_BACK, "Reopen closed tab", "Ctrl+Shift+T" },
     { A_NEW_FOLDER, IC_FOLDER, "New folder", "Ctrl+Shift+N" },
     { A_GROUP, IC_FOLDER, "Add to New Folder", "" },
+    { A_QUICK_ZIP, IC_ZIP, "Quick ZIP", "" },
+    { A_QUICK_7Z, IC_ZIP, "Quick 7z", "" },
+    { A_EXTRACT_ALL, IC_DOWNLOAD, "Extract all\xE2\x80\xA6", "" },
+    { A_EXTRACT_SEL, IC_DOWNLOAD, "Extract selected\xE2\x80\xA6", "" },
+    { A_TEST_ARC, IC_CHECK, "Test integrity", "" },
     { A_MOVE_TO, IC_CUT, "Move to Folder", "" },
     { A_COPY_TO, IC_COPY, "Copy to Folder", "" },
     { A_PASTE, IC_PASTE, "Paste", "Ctrl+V" },
@@ -254,7 +260,23 @@ static void command(Tab *t, int a) {
         if (root) search_root_toggle(root);
         return;
     }
+    /* in an archive, the actions for files on disk aren't available */
+    static const int disk_only[] = { A_GROUP, A_MOVE_TO, A_COPY_TO, A_COPY_PANE, A_MOVE_PANE, A_SHARE, A_TERMINAL,
+                                     A_OPEN_CODE, A_PROPS, A_PASTE, A_NEW_FOLDER, A_SIZE_CALC, A_SIZE_RECALC,
+                                     A_ADD_SEARCH_ROOT, A_CONTENTS, A_MARK_WATCHED, A_CLEAR_PROGRESS, A_PLAY, A_START_OVER };
+    for (int i = 0; t->arc && i < countof(disk_only); i++)
+        if (a == disk_only[i]) { app_toast("This action isn't available in archives. Extract the files first."); return; }
     switch (a) {
+    case A_QUICK_ZIP: case A_QUICK_7Z:
+        if (ui_arc_can_compress(t)) ui_arc_quick(t, a == A_QUICK_7Z);
+        else app_toast("Select the items to compress first.");
+        break;
+    case A_EXTRACT_ALL: if (ui_arc_can_extract(t, false)) ui_arc_extract(t, false); else app_toast("Open an archive first."); break;
+    case A_EXTRACT_SEL:
+        if (ui_arc_can_extract(t, true)) ui_arc_extract(t, true);
+        else app_toast(t->arc ? "Select an entry to extract, rename or delete." : "Open an archive first.");
+        break;
+    case A_TEST_ARC: if (ui_arc_can_test(t)) ui_arc_test(t); else app_toast("Open an archive first."); break;
     case A_PAUSE_INDEX: {
         bool pause = !search_index_paused();
         search_index_pause(pause);

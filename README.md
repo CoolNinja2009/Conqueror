@@ -168,6 +168,25 @@ Ctrl+K offers **Pause or resume local indexing**, **Rebuild local search index**
 - **Share** (command bar, dock, context menu, palette): Windows' share sheet for the selected files, where this
   Windows has it. Folders can't be shared; the toast says to share the files inside.
 
+## Archives (milestone 5, started)
+
+An archive opens as a tab: double-click a `.zip`, `.7z`, `.tar`, `.tar.gz`, `.rar` or other archive, or give its path
+on the command line. Folders in the archive open like other folders, and Back, Up and the breadcrumb work. The
+search box filters the current archive folder. Double-click a file to extract it to a temporary folder and open it.
+
+- **Extract all…** and **Extract selected…** ask for a destination (the archive's folder plus its name). Names that
+  are already there get the `Name already in use` question: Replace, Skip, Keep both, or Cancel, with "Apply to
+  all".
+- **Test integrity** reads every entry and shows a toast when the archive is intact.
+- **Quick ZIP** and **Quick 7z** (command bar, context menu, palette) compress the selection next to it after a
+  short review.
+- An encrypted archive asks for its password. A 7z with encrypted names shows no names until the password is
+  correct. The password stays only in memory, and Conqueror forgets it 30 seconds after no tab shows the archive.
+- Jobs show in the transfer panel with progress, Cancel and their outcome.
+
+Add, rename and delete in archives, the Compress… sheet, preview of entries, and drag in and out come in the next
+part.
+
 ## Folder sizes (milestone 5)
 
 Conqueror shows the size of each folder in the Size column, beside the name in List, and below the name on a tile.
@@ -487,6 +506,9 @@ typed text, by frame) work here too. `CONQUEROR_APPEARANCE` picks the look for a
 | `src/ops.c` | File operations: name checks, New folder, Rename, Delete through the shell (IFileOperation) |
 | `src/ui_panels.c` | Main panel, dock and command bar, menus, preview, overlays |
 | `src/ui_ops.c` | The New folder, Rename and Delete sheets, and their toasts |
+| `src/arc.c`, `src/arc/` | Archive jobs: the host API, and the ConquerorArc.exe worker with 7z.dll |
+| `src/arcview.c` | Archives as folders: one listing for each archive, shared by its tabs, and the paths inside it |
+| `src/ui_arc.c` | Archive sheets (extract, password, conflict, Quick ZIP and Quick 7z) and archive jobs in the transfer panel |
 | `cmake/packaging.cmake`, `cmake/NSIS.template.in` | The installer: what it installs, and its wizard |
 
 Windows paths stay UTF-16 (wide Win32 APIs) and become UTF-8 only at the Bare UI boundary.

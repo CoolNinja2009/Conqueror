@@ -73,6 +73,8 @@ typedef struct ArcRequest {
     ArcOp op;
     const wchar_t *archive;      /* the archive; for create, the final path */
     const wchar_t *dest;         /* extract: the destination folder */
+    const wchar_t *base;         /* extract: a folder in the archive ("a\\b"; NULL or "" = the root). Items are
+                                  * written without this part of their path; items outside it are skipped. */
     const uint32_t *indices;     /* extract and test: NULL = all */
     uint32_t index_count;
     ArcRule rule;                /* extract; create: REPLACE allows replacing an existing output */

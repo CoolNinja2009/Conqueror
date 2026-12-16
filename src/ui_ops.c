@@ -77,13 +77,13 @@ static int targets(Tab *t, const FsEntry **out, int cap) {
     return n;
 }
 
-bool ui_ops_can_new(const Tab *t) { return t && t->kind == LOC_DIR && t->path && !busy(); }
-bool ui_ops_can_rename(const Tab *t) { return t && tab_lists(t) && (t->sel.count >= 1 || t->focus) && !busy(); }
-bool ui_ops_can_delete(const Tab *t) { return t && tab_lists(t) && (t->sel.count > 0 || t->focus) && !busy(); }
+bool ui_ops_can_new(const Tab *t) { return t && t->kind == LOC_DIR && t->path && !t->arc && !busy(); }
+bool ui_ops_can_rename(const Tab *t) { return t && tab_lists(t) && !t->arc && (t->sel.count >= 1 || t->focus) && !busy(); }
+bool ui_ops_can_delete(const Tab *t) { return t && tab_lists(t) && !t->arc && (t->sel.count > 0 || t->focus) && !busy(); }
 
 /* Files only: Windows' share sheet doesn't take folders. */
 bool ui_ops_can_share(const Tab *t) {
-    if (!t || t->kind != LOC_DIR || !(t->sel.count > 0 || t->focus) || !shell_can_share()) return false;
+    if (!t || t->kind != LOC_DIR || t->arc || !(t->sel.count > 0 || t->focus) || !shell_can_share()) return false;
     int left = t->sel.count;
     for (int i = 0, n = tab_count(t); i < n && (left > 0 || !t->sel.count); i++) {
         const FsEntry *e = tab_at((Tab *)t, i);

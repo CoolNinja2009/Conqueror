@@ -95,13 +95,15 @@ enum {
     IC_DESKTOP = 0xE7F4, IC_DOWNLOAD = 0xE896, IC_PICTURES = 0xE8B9, IC_MUSIC = 0xE8D6, IC_VIDEO = 0xE714,
     IC_DOCUMENTS = 0xE8A5, IC_COLOR = 0xE790, IC_EYE = 0xE7B3, IC_LINK = 0xE71B, IC_OPEN = 0xE8E5,
     IC_SIDEBAR = 0xE700, IC_STAR = 0xE734, IC_PLAY = 0xE768, IC_COPY_PATH = 0xE8C8, IC_HISTORY = 0xE81C,
-    IC_START_OVER = 0xE8EE, IC_SETTINGS = 0xE713
+    IC_START_OVER = 0xE8EE, IC_SETTINGS = 0xE713, IC_ZIP = 0xF012
 };
 
 /* An icon glyph as a text element. */
 BareState ui_icon(uint32_t cp, float size, BareColor color);
 /* A round (Liquid) or square (Normal) icon button; tip is its name for screen readers. */
 BareState ui_icon_button(BareId id, uint32_t cp, bool enabled, const char *tip);
+/* ... with help: a longer description for screen readers (why it is disabled, say). */
+BareState ui_icon_button_help(BareId id, uint32_t cp, bool enabled, const char *tip, const char *help);
 /* A button with an icon and a label (command bar, empty states). */
 BareState ui_button(BareId id, uint32_t cp, const char *label, bool enabled, bool primary);
 BareTextStyle ui_text(float size, BareColor color);
@@ -226,6 +228,8 @@ typedef struct Tab {
 
     LocKind kind;
     wchar_t *path;                  /* LOC_DIR: the folder */
+    bool arc;                       /* path is an archive, or a folder in one (arcview.h) */
+    uint64_t arc_gen;               /* the archive view's gen the listing was made from */
     char path_u8[ADDR_MAX * 3];
     char title[NAME_MAX_U8];
     uint32_t nav;                   /* bumps on every navigation: keys the list's scroll box */
@@ -614,6 +618,28 @@ bool ui_palette_open(void);
 void ui_palette(void);
 void ui_summary(Tab *t, char *out, int cap);   /* "14 items  ·  2 selected" */
 float ui_files_row_step(const Tab *t);         /* the height of one row in Details and List; 0 for tiles */
+
+/* Archives (ui_arc.c; a folder in an archive is listed by arcview.c). */
+enum { UI_ARC_CHANGE = 1, UI_ARC_SELECT };
+void ui_arc_init(void);                         /* at start: cleans up after interrupted archive jobs */
+void ui_arc_quit(void);
+void ui_arc_update(void);                       /* each frame */
+bool ui_arc_sheet_open(void);
+void ui_arc_sheet(void);                        /* with the overlays */
+bool ui_arc_panel_wanted(void);
+void ui_arc_panel(void);                        /* the archive jobs, in the transfer panel */
+bool ui_arc_ready(const Tab *t);                /* t shows a folder of an archive that was listed */
+bool ui_arc_can_extract(const Tab *t, bool selected);
+void ui_arc_extract(Tab *t, bool selected);     /* Extract all… or Extract selected…: asks for the destination */
+bool ui_arc_can_test(const Tab *t);
+void ui_arc_test(Tab *t);
+bool ui_arc_can_compress(const Tab *t);
+void ui_arc_quick(Tab *t, bool seven);          /* Quick ZIP or Quick 7z of the selection, after a review */
+void ui_arc_open_entry(Tab *t, const FsEntry *e);   /* extracted to a temporary folder, then opened */
+void ui_arc_enter_password(Tab *t);             /* the locked archive's Enter password */
+const char *ui_arc_why_not(const Tab *t, int action);   /* UI_ARC_*: why it is disabled here, or NULL */
+/* A tooltip for a control drawn this frame (shown after a moment of hovering); text NULL: none. */
+void ui_arc_tip(BareId id, BareState s, const char *text);
 
 /* Folder sizes (ui_sizes.c; the engine is sizes.c). */
 struct SizeInfo;

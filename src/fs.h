@@ -82,6 +82,17 @@ uint32_t       fs_volume(FsListing *l);            /* volume serial number (0 un
 /* Milliseconds from fs_open to the first published entries and to completion (-1 until then). */
 void           fs_timing(FsListing *l, double *first_ms, double *done_ms);
 
+/* A listing of given items, such as the items of a folder in an archive. The names are copied; the listing is
+ * sorted and re-sorted on its own thread, like a folder. error != 0: a failed listing with that Windows error.
+ * n < 0: a listing that stays FS_LOADING (until the caller replaces it). id 0: made from the name. */
+typedef struct FsItem {
+    const wchar_t *name;
+    int len;
+    uint32_t attrs;
+    uint64_t size, mtime, id;
+} FsItem;
+FsListing *fs_items(const wchar_t *dir, const FsItem *items, int n, uint32_t error, const FsOptions *options);
+
 /* Searches: everything below root (root itself excluded) that matches q, as a listing. It walks the
  * tree breadth first on its own worker, so shallow matches arrive first, and skips folders it can't
  * read, reparse points (junctions, links) and, unless options->hidden, hidden items. Takes ownership

@@ -4,6 +4,7 @@
  * filtering and refreshes. Back and Forward restore the item that had focus
  * and the scroll position; Up selects the folder we came out of. */
 #include "app.h"
+#include "arcview.h"
 #include "db.h"
 #include "query.h"
 #include "sizes.h"
@@ -406,6 +407,7 @@ static void search_update(Tab *t) {
         strcpy(t->typed, t->filter);
         t->typed_at = now_ms();
     }
+    if (t->arc) return;   /* an archive: the box filters the folder shown, and doesn't search below it */
     if (strcmp(t->typed, t->search_q) == 0 && t->content == t->search_content) return;
     if (!t->typed[0]) { stop_search(t); t->search_content = t->content; return; }   /* cleared: the folder at once */
     uint64_t waited = now_ms() - t->typed_at, pause = t->content ? CONTENT_PAUSE_MS : SEARCH_PAUSE_MS;
@@ -473,6 +475,11 @@ static void close_listing(Tab *t) {
 
 static FsListing *open_listing(Tab *t) {
     FsOptions o = { .hidden = app.show_hidden, .sort = t->sort, .desc = t->desc, .wake = app_wake };
+    if (t->arc) {   /* a folder in an archive: from the archive's list */
+        FsListing *l = arcview_listing(t->path, &o);
+        t->arc_gen = arcview_touch(t->path);
+        return l;
+    }
     return fs_open(t->path, &o);
 }
 
@@ -491,9 +498,13 @@ static void enter(Tab *t) {
     if (t->kind == LOC_DIR) {
         views_apply(t);             /* before listing: the saved order is the one it loads in */
         history_add_w(HIST_LOCATION, t->path);
+        wchar_t archive[MAX_PATH * 4], inner[ADDR_MAX];
+        t->arc = arcview_split(t->path, archive, countof(archive), inner, countof(inner));
         t->list = open_listing(t);
-        t->watch = fs_watch_start(t->path, app_wake);
-        ui_sizes_watch(t, t->path);   /* folder sizes: the subtree, for the totals of its folders */
+        if (!t->arc) {   /* an archive is checked for changes by arcview */
+            t->watch = fs_watch_start(t->path, app_wake);
+            ui_sizes_watch(t, t->path);   /* folder sizes: the subtree, for the totals of its folders */
+        }
     }
     set_title(t);
 }
@@ -756,6 +767,14 @@ void tab_open(Tab *t, const FsEntry *e) {
         tab_go(t, LOC_DIR, p, NULL);
         return;
     }
+    if (t->arc) {   /* an entry in an archive: extracted to a temporary folder, then opened */
+        ui_arc_open_entry(t, e);
+        return;
+    }
+    if (arcview_is_archive_name(p)) {   /* an archive opens here, as a folder */
+        tab_go(t, LOC_DIR, p, NULL);
+        return;
+    }
     /* A video plays where its progress is kept: in VLC or mpv if that's Windows' app for it, else in our player
        (or mpv, or VLC; with none, the default app and an offer of one). Another app's VLC or mpv can't be followed. */
     WatchKey k;
@@ -800,6 +819,14 @@ void tab_update(Tab *t) {
             t->list = t->next;
             t->next = NULL;
             t->view_version = (uint64_t)-1;   /* versions are per listing */
+        }
+    }
+    /* an archive: its list changed (listed, a password given, changed on disk or here) */
+    if (t->arc && t->kind == LOC_DIR) {
+        uint64_t gen = arcview_touch(t->path);
+        if (gen != t->arc_gen) {
+            fs_release(t->next);
+            t->next = open_listing(t);
         }
     }
     /* changes in the folder: refresh after they settle (a burst of writes is one refresh) */

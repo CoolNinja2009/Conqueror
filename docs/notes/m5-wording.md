@@ -114,6 +114,30 @@ Passwords are never saved in presets. A saved preset stores the format, preset, 
 solid mode, split-volume size, encryption choice and file-name encryption choice; Password and Confirm password
 are blank each time a preset is loaded.
 
+### Extract sheet
+
+| Where it appears | Title | Body | Field and buttons |
+| --- | --- | --- | --- |
+| Extract all… | `Extract all` | `Extract all {count} entries from {archive}.` | `Destination` (the archive's folder plus its name without the extension); Change folder…, Extract, Cancel |
+| Extract selected… | `Extract selected` | `Extract {count} selected items from {archive}.` (`Extract 1 selected item from {archive}.`) | The same |
+| Help under the field | | `Entries are extracted into this folder. It is made if it doesn't exist. You choose what happens to names that are already there.` | |
+| The destination can't be used | | `{destination} isn't available or you can't write there. Pick another folder, then try again.` | |
+
+Extract selected writes the selected items without the folders above them in the archive. Selecting `docs` in
+`sample.zip\src` makes `{destination}\docs`, not `{destination}\src\docs`.
+
+### Archive tab states and unavailable commands
+
+| When | Title | Body | Buttons |
+| --- | --- | --- | --- |
+| ConquerorArc.exe or 7z.dll is missing | `Archive engine missing` | `The 7-Zip engine isn't installed with this copy of Conqueror. Install Conqueror again, then try again.` | Retry, Close |
+| The worker stopped while it listed the archive | `Can't open this archive` | `7-Zip stopped while reading {archive}. Try again.` | Retry, Close |
+| The address goes to a folder that the archive doesn't have | `This folder isn't in the archive` | `It may have been renamed or deleted in {archive}.` | Go up, Close |
+| A disk-only command from the palette in an archive tab | (toast) | `This action isn't available in archives. Extract the files first.` | |
+
+Close goes to the archive's folder and selects the archive. The per-entry reason for a link entry is
+`skipped because links aren't extracted`.
+
 ### Password prompt and wrong password
 
 | Where it appears | Title | Body | Field and buttons |

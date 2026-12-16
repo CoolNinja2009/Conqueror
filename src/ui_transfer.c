@@ -281,9 +281,9 @@ int ui_xfer_selection(Tab *t, wchar_t ***out) {
     return n;
 }
 
-bool ui_xfer_can_copy(const Tab *t) { return t && tab_lists(t) && (t->sel.count > 0 || t->focus); }
+bool ui_xfer_can_copy(const Tab *t) { return t && tab_lists(t) && !t->arc && (t->sel.count > 0 || t->focus); }
 bool ui_xfer_can_paste(const Tab *t) {
-    return t && t->kind == LOC_DIR && t->path && !ui_xfer_busy() &&
+    return t && t->kind == LOC_DIR && t->path && !t->arc && !ui_xfer_busy() &&
            (clip_has_files() || clipboard_has_virtual_files() || clip_has_image() || clip_has_text());
 }
 
@@ -1005,7 +1005,11 @@ static void question_sheet(void) {
 
 static void transfer_panel(void) {
     bool running = X.job && (bare_time() - X.started > 0.4 || X.cancelling);
-    if (!running && !R.open) return;
+    bool archives = ui_arc_panel_wanted();
+    if (!running && !R.open && !archives) {
+        ui_arc_panel();   /* draws nothing yet; keeps the wake for a job that shows soon */
+        return;
+    }
     OpsProgress p = { 0 };
     char title[NAME_MAX_U8 + 64], sub[NAME_MAX_U8 + 64];
     if (running) {
@@ -1020,7 +1024,9 @@ static void transfer_panel(void) {
         else snprintf(sub, sizeof sub, "To %s", X.dest_u8);
     }
     bare_column(.position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW, .justify = BARE_END,
-                .align = BARE_END, .padding = 18, .passthrough = true) {
+                .align = BARE_END, .padding = 18, .gap = 10, .passthrough = true) {
+        ui_arc_panel();   /* archive jobs share the panel, above a file transfer */
+        if (running || R.open)
         bare_column(.id = BARE_ID("xfer_panel"), .width = 380, .padding = 16, .gap = 9, .radius = L.liquid ? 20.0f : 8.0f,
                     .a11y = { .role = BARE_ROLE_GROUP, .label = running ? title : R.title },
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,

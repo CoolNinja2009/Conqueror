@@ -16,7 +16,7 @@ static bool in_listing(const Tab *t, const FsEntry *e) {
 }
 
 bool ui_sizes_info(Tab *t, const FsEntry *e, SizeInfo *out) {
-    if (!e || !fs_is_dir(e)) return false;
+    if (!e || !fs_is_dir(e) || (t && t->arc)) return false;   /* a folder in an archive has no size here */
     wchar_t p[ADDR_MAX];
     tab_entry_path(t, e, p, countof(p));
     if (!p[0]) return false;
@@ -93,6 +93,7 @@ void ui_sizes_after_ops(void) {
 /* "Calculate now" when a selected folder has no total, "Recalculate" when they all have one, NULL when no
  * folder is selected. */
 const char *ui_sizes_action(Tab *t) {
+    if (t->arc) return NULL;
     bool any = false, missing = false;
     int n = tab_count(t);
     for (int i = 0; i < n; i++) {
@@ -137,6 +138,7 @@ static void calculate_one(Tab *t, const FsEntry *e, const wchar_t *p) {
 }
 
 void ui_sizes_calculate(Tab *t) {
+    if (t->arc) return;
     int n = tab_count(t), done = 0;
     for (int i = 0; i < n; i++) {
         const FsEntry *e = tab_at(t, i);
@@ -172,7 +174,7 @@ void ui_sizes_toggle_auto(void) {
  * 4.2 GB (1 folder skipped)", "Calculating selected size…", "Selected: size unavailable". False when no folder is
  * selected or no selected folder has a total or a calculation in progress (the summary keeps its own text). */
 bool ui_sizes_selection(Tab *t, char *out, int cap) {
-    if (!t->sel.count || !t->sel_dirs) return false;
+    if (t->arc || !t->sel.count || !t->sel_dirs) return false;
     int n = tab_count(t);
     /* Paths of the selected items, for overlapping roots (search results can hold a folder and its content). */
     wchar_t **paths = calloc((size_t)t->sel.count, sizeof *paths);

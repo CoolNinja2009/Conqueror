@@ -32,21 +32,43 @@ static void sep(void) {
     bare_box(.width = 1, .height = 22, .color = L.hairline);
 }
 
+/* An archive's commands (Normal). Adding, renaming and deleting entries show, disabled, with the reason. */
+static void archive_commands(Tab *t) {
+    const char *change = ui_arc_why_not(t, UI_ARC_CHANGE);
+    if (ui_button(BARE_ID("cmd_arc_all"), IC_DOWNLOAD, "Extract all\xE2\x80\xA6", ui_arc_can_extract(t, false), false).clicked)
+        ui_arc_extract(t, false);
+    BareState s = ui_button(BARE_ID("cmd_arc_sel"), 0, "Extract selected\xE2\x80\xA6", ui_arc_can_extract(t, true), false);
+    if (s.clicked) ui_arc_extract(t, true);
+    ui_arc_tip(BARE_ID("cmd_arc_sel"), s, ui_arc_why_not(t, UI_ARC_SELECT));
+    if (ui_button(BARE_ID("cmd_arc_test"), IC_CHECK, "Test integrity", ui_arc_can_test(t), false).clicked) ui_arc_test(t);
+    sep();
+    BareState a = ui_icon_button_help(BARE_ID("cmd_arc_add"), IC_ADD, false, "Add files\xE2\x80\xA6", change);
+    ui_arc_tip(BARE_ID("cmd_arc_add"), a, change);
+    BareState r = ui_icon_button_help(BARE_ID("cmd_arc_ren"), IC_RENAME, false, "Rename", change);
+    ui_arc_tip(BARE_ID("cmd_arc_ren"), r, change);
+    BareState d = ui_icon_button_help(BARE_ID("cmd_arc_del"), IC_DELETE, false, "Delete", change);
+    ui_arc_tip(BARE_ID("cmd_arc_del"), d, change);
+}
+
 static void command_bar(Tab *t) {
     bool dir = t && tab_lists(t);
     bool any = dir && t->sel.count > 0;
     bare_row(.id = BARE_ID("commands"), .width = BARE_GROW, .height = 48, .pad = { 0, 10, 0, 10 }, .gap = 2,
              .align = BARE_CENTER, .color = L.bar) {
-        /* Share arrives later; until then it shows, disabled. */
-        if (ui_button(BARE_ID("cmd_new"), IC_ADD, "New folder", ui_ops_can_new(t), false).clicked) ui_ops_new_folder(t);
-        sep();
-        if (ui_icon_button(BARE_ID("cmd_cut"), IC_CUT, ui_xfer_can_copy(t), "Cut (Ctrl+X)").clicked) ui_xfer_copy(t, true);
-        if (ui_icon_button(BARE_ID("cmd_copy"), IC_COPY, ui_xfer_can_copy(t), "Copy (Ctrl+C)").clicked) ui_xfer_copy(t, false);
-        if (ui_icon_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), "Paste (Ctrl+V)").clicked) ui_xfer_paste(t);
-        if (ui_icon_button(BARE_ID("cmd_rename"), IC_RENAME, ui_ops_can_rename(t), "Rename (F2)").clicked) ui_ops_rename(t);
-        if (ui_icon_button(BARE_ID("cmd_share"), IC_SHARE, ui_ops_can_share(t), "Share").clicked) ui_ops_share(t);
-        if (ui_icon_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), "Delete (Shift+Delete: permanently)").clicked)
-            ui_ops_delete(t, bare_key_down(BARE_KEY_SHIFT));
+        if (t && t->arc) archive_commands(t);
+        else {
+            if (ui_button(BARE_ID("cmd_new"), IC_ADD, "New folder", ui_ops_can_new(t), false).clicked) ui_ops_new_folder(t);
+            sep();
+            if (ui_icon_button(BARE_ID("cmd_cut"), IC_CUT, ui_xfer_can_copy(t), "Cut (Ctrl+X)").clicked) ui_xfer_copy(t, true);
+            if (ui_icon_button(BARE_ID("cmd_copy"), IC_COPY, ui_xfer_can_copy(t), "Copy (Ctrl+C)").clicked) ui_xfer_copy(t, false);
+            if (ui_icon_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), "Paste (Ctrl+V)").clicked) ui_xfer_paste(t);
+            if (ui_icon_button(BARE_ID("cmd_rename"), IC_RENAME, ui_ops_can_rename(t), "Rename (F2)").clicked) ui_ops_rename(t);
+            if (ui_icon_button(BARE_ID("cmd_share"), IC_SHARE, ui_ops_can_share(t), "Share").clicked) ui_ops_share(t);
+            if (ui_icon_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), "Delete (Shift+Delete: permanently)").clicked)
+                ui_ops_delete(t, bare_key_down(BARE_KEY_SHIFT));
+            sep();
+            if (ui_icon_button(BARE_ID("cmd_qzip"), IC_ZIP, ui_arc_can_compress(t), "Quick ZIP").clicked) ui_arc_quick(t, false);
+        }
         sep();
         BareState s = ui_button(BARE_ID("cmd_sort"), IC_SORT, "Sort", dir, false);
         if (s.clicked) open_menu(MENU_SORT, s.rect);
@@ -182,12 +204,17 @@ static void status_line(Tab *t) {
  * Liquid's commands float in a glass dock at the foot of the folder, over the list (which scrolls clear of
  * it). With a selection it grows a chip that counts it and clears it. */
 
+static BareState dock_button_help(BareId id, uint32_t glyph, bool enabled, bool on, const char *name, const char *help);
 static BareState dock_button(BareId id, uint32_t glyph, bool enabled, bool on, const char *name) {
-    BareState st;
+    return dock_button_help(id, glyph, enabled, on, name, NULL);
+}
+
+static BareState dock_button_help(BareId id, uint32_t glyph, bool enabled, bool on, const char *name, const char *help) {
+    BareState st = { 0 };
     /* under the mouse a command shows its colour: Delete red, the rest the accent */
     BareColor tint = glyph == IC_DELETE ? L.danger : L.accent;
     bare_stack(.id = id, .width = 38, .height = 38, .radius = 19, .align = BARE_CENTER, .focusable = enabled,
-               .a11y = { .role = BARE_ROLE_BUTTON, .label = name, .disabled = !enabled },
+               .a11y = { .role = BARE_ROLE_BUTTON, .label = name, .disabled = !enabled, .help = help },
                .color = on ? BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, L.dark ? 90 : 70) : BARE_CLEAR,
                .hover = { .color = enabled ? (on ? BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, 120)
                                                  : BARE_RGBA(tint.r, tint.g, tint.b, L.dark ? 34 : 40)) : BARE_CLEAR,
@@ -236,15 +263,37 @@ static void dock(Tab *t, BareRect panel) {
                 }
                 bare_box(.width = 6);
             }
-            if (dock_button(BARE_ID("cmd_new"), IC_ADD, ui_ops_can_new(t), false, "New folder").clicked) ui_ops_new_folder(t);
-            dock_sep();
-            if (dock_button(BARE_ID("cmd_cut"), IC_CUT, ui_xfer_can_copy(t), false, "Cut").clicked) ui_xfer_copy(t, true);
-            if (dock_button(BARE_ID("cmd_copy"), IC_COPY, ui_xfer_can_copy(t), false, "Copy").clicked) ui_xfer_copy(t, false);
-            if (dock_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), false, "Paste").clicked) ui_xfer_paste(t);
-            if (dock_button(BARE_ID("cmd_rename"), IC_RENAME, ui_ops_can_rename(t), false, "Rename").clicked) ui_ops_rename(t);
-            if (dock_button(BARE_ID("cmd_share"), IC_SHARE, ui_ops_can_share(t), false, "Share").clicked) ui_ops_share(t);
-            if (dock_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), false, "Delete").clicked)
-                ui_ops_delete(t, bare_key_down(BARE_KEY_SHIFT));
+            if (t->arc) {   /* an archive: extract and test; changes show, disabled, with the reason */
+                const char *change = ui_arc_why_not(t, UI_ARC_CHANGE);
+                if (dock_button(BARE_ID("cmd_arc_all"), IC_DOWNLOAD, ui_arc_can_extract(t, false), false,
+                                "Extract all\xE2\x80\xA6").clicked)
+                    ui_arc_extract(t, false);
+                BareState xs = dock_button(BARE_ID("cmd_arc_sel"), IC_OPEN, ui_arc_can_extract(t, true), false,
+                                           "Extract selected\xE2\x80\xA6");
+                if (xs.clicked) ui_arc_extract(t, true);
+                ui_arc_tip(BARE_ID("cmd_arc_sel"), xs, ui_arc_why_not(t, UI_ARC_SELECT));
+                if (dock_button(BARE_ID("cmd_arc_test"), IC_CHECK, ui_arc_can_test(t), false, "Test integrity").clicked)
+                    ui_arc_test(t);
+                dock_sep();
+                ui_arc_tip(BARE_ID("cmd_arc_add"), dock_button_help(BARE_ID("cmd_arc_add"), IC_ADD, false, false,
+                                                                    "Add files\xE2\x80\xA6", change), change);
+                ui_arc_tip(BARE_ID("cmd_arc_ren"), dock_button_help(BARE_ID("cmd_arc_ren"), IC_RENAME, false, false, "Rename", change),
+                           change);
+                ui_arc_tip(BARE_ID("cmd_arc_del"), dock_button_help(BARE_ID("cmd_arc_del"), IC_DELETE, false, false, "Delete", change),
+                           change);
+            } else {
+                if (dock_button(BARE_ID("cmd_new"), IC_ADD, ui_ops_can_new(t), false, "New folder").clicked) ui_ops_new_folder(t);
+                dock_sep();
+                if (dock_button(BARE_ID("cmd_cut"), IC_CUT, ui_xfer_can_copy(t), false, "Cut").clicked) ui_xfer_copy(t, true);
+                if (dock_button(BARE_ID("cmd_copy"), IC_COPY, ui_xfer_can_copy(t), false, "Copy").clicked) ui_xfer_copy(t, false);
+                if (dock_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), false, "Paste").clicked) ui_xfer_paste(t);
+                if (dock_button(BARE_ID("cmd_rename"), IC_RENAME, ui_ops_can_rename(t), false, "Rename").clicked) ui_ops_rename(t);
+                if (dock_button(BARE_ID("cmd_share"), IC_SHARE, ui_ops_can_share(t), false, "Share").clicked) ui_ops_share(t);
+                if (dock_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), false, "Delete").clicked)
+                    ui_ops_delete(t, bare_key_down(BARE_KEY_SHIFT));
+                if (dock_button(BARE_ID("cmd_qzip"), IC_ZIP, ui_arc_can_compress(t), false, "Quick ZIP").clicked)
+                    ui_arc_quick(t, false);
+            }
             dock_sep();
             BareState so = dock_button(BARE_ID("cmd_sort"), IC_SORT, dir, app.menu == MENU_SORT, "Sort");
             if (so.clicked) open_menu(MENU_SORT, so.rect);
@@ -722,6 +771,7 @@ void ui_overlays(void) {
     review_sheet();
     ui_ops_sheet();
     ui_xfer_overlay();
+    ui_arc_sheet();
     ui_history_sheet();
     ui_settings_sheet();
     ui_getplayer_sheet();

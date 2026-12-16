@@ -85,7 +85,7 @@ static void properties(Tab *t);
 /* Alt+Enter: the selection's properties, without the menu. */
 void ui_ctx_properties(void) {
     Tab *t = active_tab();
-    if (!t) return;
+    if (!t || t->arc) return;   /* an archive's entries have no Windows properties */
     Kind k = C.kind;
     C.kind = CTX_ITEMS;
     if (gather(t)) properties(t);
@@ -262,7 +262,27 @@ static int chips(const char *id, const char *label, const char *const *names, in
     return hit;
 }
 
+/* An archive's folder: its entries can be opened and extracted; nothing else is a file on disk. */
+static void archive_menu(Tab *t) {
+    bool items = C.kind == CTX_ITEMS;
+    if (items && row("cx_open", IC_OPEN, "Open", "Enter", path_count > 0)) { close_menu(); tab_open_selection(t); return; }
+    if (items && row("cx_arc_sel", IC_OPEN, "Extract selected\xE2\x80\xA6", "", ui_arc_can_extract(t, true))) {
+        close_menu();
+        ui_arc_extract(t, true);
+        return;
+    }
+    if (items) sep();
+    if (row("cx_arc_all", IC_DOWNLOAD, "Extract all\xE2\x80\xA6", "", ui_arc_can_extract(t, false))) {
+        close_menu();
+        ui_arc_extract(t, false);
+        return;
+    }
+    if (row("cx_arc_test", IC_CHECK, "Test integrity", "", ui_arc_can_test(t))) { close_menu(); ui_arc_test(t); return; }
+    if (row("cx_all", IC_CHECK, "Select all", "Ctrl+A", tab_count(t) > 0)) { close_menu(); tab_select_all(t); return; }
+}
+
 static void items_menu(Tab *t) {
+    if (t && t->arc && C.kind == CTX_ITEMS) { archive_menu(t); return; }
     int n = path_count;
     const FsEntry *e = first_selected(t);
     bool dir_view = t && t->kind == LOC_DIR;
@@ -354,6 +374,10 @@ static void items_menu(Tab *t) {
             return;
         }
     }
+    if (C.kind == CTX_ITEMS && dir_view && ui_arc_can_compress(t)) {
+        if (row("cx_qzip", IC_ZIP, "Quick ZIP", "", true)) { close_menu(); ui_arc_quick(t, false); return; }
+        if (row("cx_q7z", IC_ZIP, "Quick 7z", "", true)) { close_menu(); ui_arc_quick(t, true); return; }
+    }
     if (C.kind == CTX_ITEMS && dir_view && shell_can_share() && row("cx_share", IC_SHARE, "Share", "", ui_ops_can_share(t))) {
         close_menu();
         ui_ops_share(t);
@@ -409,6 +433,7 @@ static void items_menu(Tab *t) {
 }
 
 static void space_menu(Tab *t) {
+    if (t->arc) { archive_menu(t); return; }
     static const char *views[] = { "Details", "List", "Thumbnails" };
     static const ViewMode modes[] = { VIEW_DETAILS, VIEW_LIST, VIEW_TILES };
     static const char *sorts[4] = { "Name", "Date", "Type", "Size" };

@@ -635,7 +635,9 @@ static ArcStatus open_archive(Job *j, const wchar_t *const *paths, int n, const 
         if (j->refused_pw) return ARC_NO_PASSWORD;
         if (j->have_pw) return ARC_WRONG_PASSWORD;   /* encrypted headers: the password did not open them */
     }
-    if (!o->outer) return ARC_BROKEN;   /* a format matched its name or signature, and none opened it */
+    /* none opened it: damaged when its content starts like an archive, else not an archive at all (a text file
+     * named .zip) */
+    if (!o->outer) return ns ? ARC_BROKEN : ARC_NOT_ARCHIVE;
     if (is_stream_format(o->format)) {
         Arc7Item it;
         arc7_item(o->outer, 0, &it);
@@ -773,6 +775,8 @@ typedef struct Ex {
     Job *j;
     Opened *o;
     const wchar_t *dest;
+    wchar_t base[LONGP];   /* the request's base folder, checked; base_len 0: none */
+    size_t base_len;
     ArcRule rule;
     uint64_t limit, used, check_at;
     /* the current item */
@@ -869,6 +873,17 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
         report(j, index, p, ARC_ITEM_REFUSED, why, detail);
         arc7_item_free(&it);
         return false;
+    }
+    if (x->base_len) {   /* written without the base folder's part */
+        size_t n = wcslen(x->rel);
+        bool in = n > x->base_len && x->rel[x->base_len] == L'\\' && !_wcsnicmp(x->rel, x->base, x->base_len);
+        if (!in) {   /* the base folder itself, or an item outside it */
+            bool self = n == x->base_len && !_wcsnicmp(x->rel, x->base, n);
+            report(j, index, p, self ? ARC_ITEM_DONE : ARC_ITEM_SKIPPED, ARC_WHY_NONE, 0);
+            arc7_item_free(&it);
+            return false;
+        }
+        memmove(x->rel, x->rel + x->base_len + 1, (n - x->base_len) * sizeof(wchar_t));
     }
     if (it.is_dir) {
         if (make_folders(x, x->rel, true, &why, &detail)) report(j, index, p, ARC_ITEM_DONE, ARC_WHY_NONE, 0);
@@ -1024,6 +1039,14 @@ static ArcStatus op_extract(Job *j, Opened *o) {
     x->j = j;
     x->o = o;
     x->dest = r->dest;
+    if (r->base && r->base[0]) {
+        if (arc_path_check(r->base, x->base, LONGP, NULL) != ARC_PATH_OK) {
+            free(x);
+            j->res->refusal = ARC_REFUSE_DEST;
+            return ARC_REFUSED;
+        }
+        x->base_len = wcslen(x->base);
+    }
     x->rule = r->rule;
     x->h = INVALID_HANDLE_VALUE;
     x->limit = r->byte_limit;

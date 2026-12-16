@@ -5,6 +5,7 @@
  * engine), the test checks that a job ends with "not available". */
 #include "test.h"
 #include "arc.h"
+#include "arcview.h"
 
 #include <stdlib.h>
 
@@ -222,6 +223,85 @@ TEST(passwords_and_command_line) {
     arc_free(j);
 }
 
+/* ---- archives as folders (arcview.c) ------------------------------------------------------------------ */
+
+static ArcView *wait_view(const wchar_t *archive, const wchar_t *password) {
+    ArcView *v = arcview_find(archive, true);
+    for (int t = 0; v && t < WAIT_MS; t += 2) {
+        arcview_update();
+        if (v->asking) arcview_answer(v, password);   /* NULL cancels */
+        if (v->state != AV_LISTING && !v->job) break;
+        Sleep(2);
+    }
+    return v;
+}
+
+/* The names of a listing, sorted, joined with commas; its status. */
+static FsStatus names_of(FsListing *l, char *out, int cap) {
+    FsSnap s;
+    memset(&s, 0, sizeof s);
+    for (int t = 0; t < WAIT_MS; t += 2) {
+        s = fs_snap(l);
+        if (s.status != FS_LOADING && (s.sorted || s.status != FS_READY)) break;
+        Sleep(2);
+    }
+    int k = 0;
+    out[0] = 0;
+    for (int i = 0; i < s.count && k < cap; i++)
+        k += snprintf(out + k, (size_t)(cap - k), i ? ",%s" : "%s", fs_at(l, &s, i)->name);
+    fs_release(l);
+    return s.status;
+}
+
+TEST(views) {
+    CHECK(arcview_is_archive_name(L"x.TAR.GZ") && arcview_is_archive_name(L"a.zip.001") && arcview_is_archive_name(L"b.7z"));
+    CHECK(!arcview_is_archive_name(L"a.gz") && !arcview_is_archive_name(L"zip"));
+    wchar_t arc[MAX_PATH * 2], path[MAX_PATH * 3], a[MAX_PATH * 3], in[MAX_PATH];
+    fx_path(arc, L"t.zip");
+    _snwprintf(path, countof(path), L"%ls\\tree\\a\\", arc);
+    CHECK(arcview_split(path, a, countof(a), in, countof(in)) && !_wcsicmp(a, arc) && !wcscmp(in, L"tree\\a"));
+    CHECK(arcview_split(arc, a, countof(a), in, countof(in)) && in[0] == 0);
+    fx_path(path, L"src\\tree\\a");
+    CHECK(!arcview_split(path, a, countof(a), in, countof(in)));   /* a real folder */
+
+    ArcView *v = wait_view(arc, NULL);
+    CHECK(v && v->state == AV_READY && v->count == 7 && v->format == AV_ZIP);
+    if (!v || v->state != AV_READY) return;
+    FsOptions o = { .sort = FS_SORT_NAME };
+    char got[512];
+    CHECK(names_of(arcview_listing(arc, &o), got, sizeof got) == FS_READY && !strcmp(got, "tree"));
+    _snwprintf(path, countof(path), L"%ls\\tree", arc);
+    CHECK(names_of(arcview_listing(path, &o), got, sizeof got) == FS_READY && !strcmp(got, "a,hello.txt,mid.bin,zero.bin"));
+    _snwprintf(path, countof(path), L"%ls\\tree\\a\\b", arc);
+    CHECK(names_of(arcview_listing(path, &o), got, sizeof got) == FS_READY && !strcmp(got, "deep.txt"));
+    _snwprintf(path, countof(path), L"%ls\\nope", arc);
+    CHECK(names_of(arcview_listing(path, &o), got, sizeof got) == FS_NOT_FOUND);
+
+    /* rows to archive indices: a folder takes everything below it, a file is found by its row id */
+    const char *dirs[] = { "a" };
+    uint32_t *idx = NULL;
+    CHECK(arcview_indices(v, L"tree", NULL, 0, dirs, 1, &idx) == 3);   /* a, a\b, deep.txt */
+    free(idx);
+    uint64_t ids[2] = { 0, 0 };
+    for (int i = 0; i < v->count; i++) {
+        if (!wcscmp(v->ents[i].path, L"tree\\hello.txt")) ids[0] = v->ents[i].id;
+        if (!wcscmp(v->ents[i].path, L"tree\\zero.bin")) ids[1] = v->ents[i].id;
+    }
+    CHECK(arcview_indices(v, L"tree", ids, 2, NULL, 0, &idx) == 2);
+    free(idx);
+    CHECK(arcview_dir_id(L"TREE\\A") == arcview_dir_id(L"tree\\a"));   /* the row id of a folder ignores case */
+
+    /* encrypted names: canceled gives a locked view, the right password opens it and is kept */
+    fx_path(arc, L"p.7z");
+    v = wait_view(arc, NULL);
+    CHECK(v && v->state == AV_LOCKED && v->error == ERROR_INVALID_PASSWORD && v->count == 0);
+    CHECK(names_of(arcview_listing(arc, &o), got, sizeof got) == FS_FAILED);
+    arcview_retry(v);
+    v = wait_view(arc, L"right pw");
+    CHECK(v && v->state == AV_READY && v->count == 7 && v->password && !wcscmp(v->password, L"right pw"));
+    arcview_quit();
+}
+
 TEST(conflicts) {
     wchar_t arc[MAX_PATH * 2], dest[MAX_PATH * 2];
     fx_path(arc, L"t.zip");
@@ -355,6 +435,7 @@ int main(void) {
         make_source();
         RUN(round_trip);
         RUN(passwords_and_command_line);
+        RUN(views);
         RUN(conflicts);
         RUN(update);
         RUN(cancel_and_stopped_worker);

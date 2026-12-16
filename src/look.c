@@ -286,10 +286,14 @@ BareState ui_icon(uint32_t cp, float size, BareColor color) {
 }
 
 BareState ui_icon_button(BareId id, uint32_t cp, bool enabled, const char *tip) {
+    return ui_icon_button_help(id, cp, enabled, tip, NULL);
+}
+
+BareState ui_icon_button_help(BareId id, uint32_t cp, bool enabled, const char *tip, const char *help) {
     float s = L.liquid ? 34.0f : 32.0f;
-    BareState st;
+    BareState st = { 0 };
     bare_stack(.id = id, .width = s, .height = s, .radius = L.liquid ? s / 2 : 4, .align = BARE_CENTER,
-               .a11y = { .role = BARE_ROLE_BUTTON, .label = tip, .disabled = !enabled },
+               .a11y = { .role = BARE_ROLE_BUTTON, .label = tip, .disabled = !enabled, .help = help },
                .cursor = enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .focusable = enabled,
                .hover = { .color = enabled ? L.hover : BARE_CLEAR },
                .press = { .color = enabled ? L.press : BARE_CLEAR, .scale = enabled && L.liquid ? 0.9f : 0 },
@@ -304,7 +308,7 @@ BareState ui_icon_button(BareId id, uint32_t cp, bool enabled, const char *tip) 
 }
 
 BareState ui_button(BareId id, uint32_t cp, const char *label, bool enabled, bool primary) {
-    BareState st;
+    BareState st = { 0 };
     BareColor fg = !enabled ? L.faint : primary ? L.on_accent : L.text;
     BareColor bg = primary ? (L.liquid ? with_alpha(L.accent, 200) : L.accent) : BARE_CLEAR;
     bare_row(.id = id, .height = L.liquid ? 34.0f : 32.0f, .pad = { 0, 12, 0, cp ? 10.0f : 12.0f }, .gap = 8,

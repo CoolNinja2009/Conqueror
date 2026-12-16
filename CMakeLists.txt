@@ -59,6 +59,7 @@ add_library(splorer_core STATIC
     src/rename.c
     src/arcpath.c
     src/arc.c
+    src/arcview.c
     src/arc/journal.c
     src/dirsize.c
     src/sizes.c
@@ -96,6 +97,7 @@ add_executable(Conqueror WIN32
     src/ui_dnd.c
     src/ui_nav.c
     src/ui_rename.c
+    src/ui_arc.c
     src/ui_home.c
     src/ui_context.c
     src/ui_palette.c

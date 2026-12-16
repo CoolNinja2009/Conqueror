@@ -386,6 +386,10 @@ work); claude starts with accessibility and motion, which need nothing from them
 - [ ] `[claude]` Archive UI: an archive opens as a tab (browse, filter, preview, extract selected or all, add by paste
   or drop, rename, delete where the format allows), Quick ZIP / Quick 7z / Compress…, the password prompt, conflicts,
   jobs in the transfer panel; opt-in archive associations in the installer; the capability table in README.
+  Part 1 done (2026-12-16): archive tabs (browse, filter, open an entry), Extract all and Extract selected, Test
+  integrity, Quick ZIP and Quick 7z, the password prompt, conflicts, jobs in the transfer panel. Part 2 is open:
+  Compress… sheet, add by paste or drop, rename, delete, preview of entries, drag out, installer associations,
+  README capability table.
 - [ ] `[claude]` Installer follow-ups: remove files an older version had but a newer one drops, sign the installer
   and the app, and the opt-in elevated search service for goz.
 - [ ] `[claude]` Release pass: feature parity between appearances (same folder, selection and window size captured

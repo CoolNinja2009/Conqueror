@@ -11,6 +11,27 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-16, claude, archive UI part 1 (milestone 5)
+- Changed: new `src/arcview.c` (core): a path such as `C:\a\b.zip\docs` is a folder in an archive. Each archive
+  is listed once by a worker job and shared by its tabs; `fs_items` (new in `fs.c`) makes the FsListing. Row ids
+  are a hash of the inner path, so the selection stays when the archive changes. The view checks the file every
+  2 s and frees itself, with its password, 30 s after no tab uses it. New `src/ui_arc.c`: the extract, password,
+  conflict and Quick ZIP/7z sheets, job rows in the transfer panel, the recovery journal in `archive-jobs` next
+  to the database, and entries opened through `%TEMP%\Conqueror-open` (cleaned at the next start). Engine: a new
+  `base` field in ArcRequest strips a folder from extracted paths (Extract selected), and a file with no matching
+  signature is now ARC_NOT_ARCHIVE. Archive tabs have their own command bar, dock, context menu, palette
+  actions and state cards; disk commands (copy, paste, rename, delete, sizes, properties, drag) are off in them.
+  Wording: new extract sheet and tab state rows in `docs/notes/m5-wording.md`.
+- Checked: MSVC Debug with no new warnings; `arcview.c`, `fs.c` and `engine.c` compile with GCC and the warning
+  flags. ctest 17 of 17. `arc` has a new `views` test (split, listings, folders, indices, a locked 7z and its
+  password); `arcengine` has a new `base_folder` test (229 checks with the fixture). Bare captures in a
+  `%TEMP%` fixture: the root and a nested folder, Up and Back, a fake and a broken archive, the password prompt,
+  a wrong password, Esc on the prompt, extract all with the conflict sheet and Keep both with Apply to all,
+  Extract on an encrypted 7z, Test integrity, Quick ZIP, an entry opened in Notepad, and Liquid dark. A BARE_RECORD
+  recording of open folder, Up, Extract all and the toast.
+- Open: part 2 (Compress… sheet, add, rename and delete in archives, preview of entries, drag in and out,
+  installer associations, README capability table). The owner can check Narrator on the new sheets.
+
 ## 2026-12-16, claude, archive engine (milestone 5)
 - Changed: `CMakeLists.txt` builds 7-Zip 26.06 with its own makefiles (`sevenzip_dll`, and `sevenzip_console` for
   the fixture script only). The source and the nmake output stay in `.deps/7zip-26.06` (`SPLORER_DEPS_CACHE`,

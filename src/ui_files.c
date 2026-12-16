@@ -12,6 +12,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include "app.h"
+#include "arcview.h"
 #include "posters.h"
 #include "play/mpvlib.h"
 #include "play/thumbs.h"
@@ -130,6 +131,58 @@ static void state_card(uint32_t glyph, const char *title, const char *detail, in
     }
 }
 
+/* An archive that couldn't be listed: why, and what to do. False for the states a folder has too. */
+static bool archive_state(Tab *t, const FsSnap *s) {
+    wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
+    if (!arcview_split(t->path, archive, ADDR_MAX, inner, ADDR_MAX)) return false;
+    char name[NAME_MAX_U8], detail[NAME_MAX_U8 + 300];
+    u8_from_w(name, sizeof name, path_leaf(archive), -1);
+    int action = 0;
+    bool retry = true;
+    switch (s->error) {
+    case ERROR_INVALID_PASSWORD:
+        snprintf(detail, sizeof detail, "Enter the password to see the files in \"%s\".", name);
+        state_card(IC_LOCK, "Encrypted archive", detail, &action, "Enter password", NULL);
+        break;
+    case ERROR_BAD_FORMAT:
+        snprintf(detail, sizeof detail, "\"%s\" isn't a ZIP, 7z, tar.gz or other archive Conqueror can open. Check the "
+                 "file type, or open it with another app.", name);
+        state_card(IC_WARN, "This isn't an archive", detail, &action, NULL, "Close");
+        retry = false;
+        break;
+    case ERROR_FILE_CORRUPT:
+        snprintf(detail, sizeof detail, "\"%s\" is damaged, incomplete or not a supported archive. Copy or download it "
+                 "again, or open it with a newer 7-Zip.", name);
+        state_card(IC_WARN, "Can't open this archive", detail, &action, "Retry", "Close");
+        break;
+    case ERROR_MOD_NOT_FOUND:
+        state_card(IC_WARN, "Archive engine missing", "The 7-Zip engine isn't installed with this copy of Conqueror. "
+                   "Install Conqueror again, then try again.", &action, "Retry", "Close");
+        break;
+    case ERROR_PROCESS_ABORTED:
+        snprintf(detail, sizeof detail, "7-Zip stopped while reading \"%s\". Try again.", name);
+        state_card(IC_WARN, "Can't open this archive", detail, &action, "Retry", "Close");
+        break;
+    case ERROR_PATH_NOT_FOUND:
+        snprintf(detail, sizeof detail, "It may have been renamed or deleted in \"%s\".", name);
+        state_card(IC_WARN, "This folder isn't in the archive", detail, &action, "Go up", "Close");
+        if (action == 1) tab_up(t);
+        if (action != 2) return true;
+        retry = false;
+        break;
+    default:
+        return false;
+    }
+    if (action == 1 && retry) ui_arc_enter_password(t);
+    else if (action == 2) {   /* Close: the folder with the archive, the archive selected */
+        wchar_t parent[ADDR_MAX];
+        char leaf[NAME_MAX_U8];
+        u8_from_w(leaf, sizeof leaf, path_leaf(archive), -1);
+        if (path_parent(archive, parent, ADDR_MAX)) tab_go(t, LOC_DIR, parent, leaf);
+    }
+    return true;
+}
+
 /* True when a state was shown instead of the items. */
 static bool folder_state(Tab *t) {
     FsSnap *s = &t->snap;
@@ -186,6 +239,7 @@ static bool folder_state(Tab *t) {
         searching_dots(searching ? "Searching" : "Loading");
         return true;
     }
+    if (t->arc && s->status != FS_READY && archive_state(t, s)) return true;
     switch (s->status) {
     case FS_DENIED:
         state_card(IC_LOCK, "You don't have permission to open this folder",
@@ -323,6 +377,7 @@ static void snippet_line(const FsEntry *e) {
  * when it isn't), and a folder is somewhere to drop. */
 static void drag_source(Tab *t, const FsEntry *e, int pos, BareState s, BareId id) {
     if ((s.pressed || s.clicked || s.right_clicked) && app.split && app.pane != (int)ui_pane) ui_focus_pane((int)ui_pane);
+    if (t->arc) return;   /* entries in an archive aren't files on disk: no drag in or out yet */
     if (ui_dnd_press(id, s.pressed && !(band_mine(t) && band.armed), s.rect)) {
         if (!tab_selected(t, e->id)) click_select(t, e, pos);
         ui_dnd_start(t);
@@ -652,7 +707,7 @@ static void details(Tab *t) {
         t->scroll_y = s.scroll.y;
         t->view_h = s.rect.h;
         t->view_w = s.rect.w;
-        if (t->kind == LOC_DIR && t->path && !tab_searching(t)) ui_dnd_zone(tab_list_id(t), s.rect, t->path);
+        if (t->kind == LOC_DIR && t->path && !t->arc && !tab_searching(t)) ui_dnd_zone(tab_list_id(t), s.rect, t->path);
         ui_dnd_clip(s.rect);
         band_under = band_under_name = false;
         bare_visible(i, n, row_height(t)) {
@@ -899,7 +954,7 @@ static void tiles(Tab *t) {
         t->scroll_y = s.scroll.y;
         t->view_h = s.rect.h;
         t->view_w = s.rect.w;
-        if (t->kind == LOC_DIR && t->path && !tab_searching(t)) ui_dnd_zone(tab_list_id(t), s.rect, t->path);
+        if (t->kind == LOC_DIR && t->path && !t->arc && !tab_searching(t)) ui_dnd_zone(tab_list_id(t), s.rect, t->path);
         ui_dnd_clip(s.rect);
         band_under = band_under_name = false;
         bare_visible(r, rows, TILE_H) {
