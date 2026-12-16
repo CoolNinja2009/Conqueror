@@ -485,10 +485,11 @@ static void shortcuts(void) {
 
 /* ---- saved settings ----------------------------------------------------------------------------- */
 
-/* What the user chose, as last written. Reduced motion and high contrast aren't here: they follow Windows. */
+/* What the user chose, as last written. High contrast isn't here: it follows Windows. */
 typedef struct Saved {
     Appearance appear;
-    bool follow, dark, clear_glass, show_hidden, preview, sidebar, restore;
+    bool follow, dark, clear_glass, opaque_glass, show_hidden, preview, sidebar, restore;
+    int motion;
     bool show_length, size_binary, live_glass;
     float col_w[COL_COUNT];
 } Saved;
@@ -497,8 +498,9 @@ static Saved saved;
 static const char *col_keys[COL_COUNT] = { "columns.name", "columns.modified", "columns.type", "columns.size", "columns.length" };
 
 static Saved now_chosen(void) {
-    Saved s = { app.appear, app.follow_system_theme, app.dark, app.clear_glass, app.show_hidden, app.preview,
-                app.sidebar, app.restore_session, app.show_length, app.size_binary, app.live_glass, { 0 } };
+    Saved s = { app.appear, app.follow_system_theme, app.dark, app.clear_glass, app.opaque_glass, app.show_hidden,
+                app.preview, app.sidebar, app.restore_session, app.motion, app.show_length, app.size_binary,
+                app.live_glass, { 0 } };
     memcpy(s.col_w, app.col_w, sizeof s.col_w);
     return s;
 }
@@ -510,7 +512,13 @@ void settings_load(void) {
         app.follow_system_theme = strcmp(v, "dark") != 0 && strcmp(v, "light") != 0;
         app.dark = app.follow_system_theme ? shell_dark_mode() : !strcmp(v, "dark");
     }
-    if (db_get_text("glass", v, sizeof v)) app.clear_glass = !strcmp(v, "clear");
+    if (db_get_text("glass", v, sizeof v)) {
+        app.clear_glass = !strcmp(v, "clear");
+        app.opaque_glass = !strcmp(v, "opaque");
+    }
+    if (db_get_text("motion", v, sizeof v))
+        app.motion = !strcmp(v, "full") ? MOTION_FULL : !strcmp(v, "reduced") ? MOTION_REDUCED : MOTION_SYSTEM;
+    app.reduced_motion = app_reduced_motion();
     app.show_hidden = db_get_bool("hidden_items", app.show_hidden);
     app.preview = db_get_bool("preview_pane", app.preview);
     app.sidebar = db_get_bool("navigation_pane", app.sidebar);
@@ -531,7 +539,8 @@ void settings_save(void) {
     if (!saving) return;
     Saved s = now_chosen();
     bool same = s.appear == saved.appear && s.follow == saved.follow && s.dark == saved.dark &&
-                s.clear_glass == saved.clear_glass && s.show_hidden == saved.show_hidden &&
+                s.clear_glass == saved.clear_glass && s.opaque_glass == saved.opaque_glass &&
+                s.motion == saved.motion && s.show_hidden == saved.show_hidden &&
                 s.preview == saved.preview && s.sidebar == saved.sidebar && s.restore == saved.restore &&
                 s.show_length == saved.show_length && s.size_binary == saved.size_binary &&
                 s.live_glass == saved.live_glass;
@@ -540,7 +549,10 @@ void settings_save(void) {
     if (s.appear != saved.appear) db_set_text("appearance", s.appear == APPEAR_NORMAL ? "normal" : "liquid");
     if (s.follow != saved.follow || (!s.follow && s.dark != saved.dark))
         db_set_text("theme", s.follow ? "system" : s.dark ? "dark" : "light");
-    if (s.clear_glass != saved.clear_glass) db_set_text("glass", s.clear_glass ? "clear" : "frosted");
+    if (s.clear_glass != saved.clear_glass || s.opaque_glass != saved.opaque_glass)
+        db_set_text("glass", s.opaque_glass ? "opaque" : s.clear_glass ? "clear" : "frosted");
+    if (s.motion != saved.motion)
+        db_set_text("motion", s.motion == MOTION_FULL ? "full" : s.motion == MOTION_REDUCED ? "reduced" : "system");
     if (s.show_hidden != saved.show_hidden) db_set_bool("hidden_items", s.show_hidden);
     if (s.preview != saved.preview) db_set_bool("preview_pane", s.preview);
     if (s.sidebar != saved.sidebar) db_set_bool("navigation_pane", s.sidebar);
@@ -555,13 +567,17 @@ void settings_save(void) {
 
 /* ---- the frame ---------------------------------------------------------------------------------- */
 
+bool app_reduced_motion(void) {
+    return app.motion == MOTION_SYSTEM ? shell_reduced_motion() : app.motion == MOTION_REDUCED;
+}
+
 static void settings_follow_system(void) {
     /* Cheap registry reads, but not every frame: once a second is plenty for theme changes. */
     static double next;
     if (bare_time() < next) return;
     next = bare_time() + 1.0;
     bool dark = app.follow_system_theme ? shell_dark_mode() : app.dark;
-    bool rm = shell_reduced_motion(), hc = shell_high_contrast();
+    bool rm = app_reduced_motion(), hc = shell_high_contrast();
     BareColor acc = shell_accent();
     static BareColor last_acc;
     static BareContrast last_hc;   /* a change from one contrast theme to another */
@@ -611,14 +627,15 @@ static void frame(void) {
     pins_follow_places();
     /* Liquid's glass: live (out of screenshots, follows everything behind at once) or resting (in screenshots,
      * a quick look every 2 s and when windows behind move). Normal captures nothing at all. */
-    bare_window_backdrop_mode(!L.liquid ? BARE_BACKDROP_OFF : app.live_glass ? BARE_BACKDROP_LIVE : BARE_BACKDROP_RESTING,
+    bool behind = L.liquid && !app.opaque_glass;   /* opaque surfaces: the desktop isn't read at all */
+    bare_window_backdrop_mode(!behind ? BARE_BACKDROP_OFF : app.live_glass ? BARE_BACKDROP_LIVE : BARE_BACKDROP_RESTING,
                               2.0f);
-    app.backdrop = L.liquid ? bare_window_backdrop() : 0;
+    app.backdrop = behind ? bare_window_backdrop() : 0;
 
     bare_stack(.id = BARE_ID("root"), .width = app.win.x, .height = app.win.y,
                .image = app.backdrop, .color = L.liquid ? (app.backdrop ? BARE_CLEAR : L.window) : L.window,
                .text_color = L.text) {
-        if (L.liquid && !app.backdrop) ui_backdrop();
+        if (behind && !app.backdrop) ui_backdrop();
         if (L.liquid)
             bare_box(.id = BARE_ID("window_glass"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
                      .glass = L.glass_window, .passthrough = true, .animate = L.panel_anim);

@@ -521,7 +521,8 @@ void ui_ctx_overlay(void) {
         if (catcher.clicked || catcher.right_clicked) { close_menu(); return; }
     }
 
-    float w = C.kind == CTX_SPACE ? 300.0f : 272.0f;
+    float min_w = C.kind == CTX_SPACE ? 300.0f : 272.0f, w = min_w;
+    if (C.box.w > w && C.frame != C.opened_frame) w = C.box.w;   /* wider when a label needs it (see ui_panels.c) */
     float x = C.at.x + 2, y = C.at.y + 2;
     if (C.box.h > 0 && y + C.box.h > app.win.y - 8) y = C.at.y - C.box.h - 2;
     if (y < 8) y = 8;
@@ -529,12 +530,15 @@ void ui_ctx_overlay(void) {
     if (x < 8) x = 8;
     bool shown = C.frame != C.opened_frame;
     row_index = 0;
-    bare_column(.id = BARE_IDI("ctx_menu", C.seq), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = w, .padding = 6,
+    bare_column(.id = BARE_IDI("ctx_menu", C.seq), .position = BARE_ABSOLUTE, .x = x, .y = y, .min_width = min_w,
+                .max_width = app.win.x - 16, .padding = 6,
                 .a11y = { .role = BARE_ROLE_MENU, .label = "Actions" },
                 .gap = 1, .radius = 14, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
                 .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO, .scale = shown ? 1.0f : 0.94f,
-                .offset = { 0, shown ? 0.0f : -6.0f }, .animate = L.ui) {
+                /* it grows out of the pointer: above it when the menu opened upwards */
+                .pivot = { ui_pivot(C.at.x, x, w), y < C.at.y ? 1.0f : BARE_ZERO },
+                .offset = { 0, shown ? 0.0f : y < C.at.y ? 6.0f : -6.0f }, .animate = L.ui) {
         C.box = bare_this().rect;
         if (C.kind == CTX_SPACE) space_menu(t);
         else items_menu(t);

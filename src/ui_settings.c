@@ -139,14 +139,28 @@ static void appearance(void) {
         int th = choice("set_theme", "Theme", NULL, themes, 3, cur);
         if (th == 0) { app.follow_system_theme = true; app.dark = shell_dark_mode(); look_update(); }
         else if (th > 0) { app.follow_system_theme = false; app.dark = th == 1; look_update(); }
+        divider();
+        static const char *const motions[] = { "Follow Windows", "Full", "Reduced" };
+        int mo = choice("set_motion", "Motion",
+                        app.motion == MOTION_SYSTEM
+                            ? "Follow Windows uses Animation effects in Windows Settings > Accessibility > Visual effects."
+                            : app.motion == MOTION_REDUCED
+                                  ? "Reduced: panels, menus and indicators change at once, without movement."
+                                  : "Full: panels, menus and indicators move, whatever Windows' setting is.",
+                        motions, 3, app.motion);
+        if (mo >= 0) { app.motion = mo; app.reduced_motion = app_reduced_motion(); look_update(); }
     }
     group_label("Liquid glass");
     CARD() {
         bool liquid = app.appear == APPEAR_LIQUID;
-        static const char *const glass[] = { "Frosted", "Clear" };
-        int g = choice("set_glass", "Glass", liquid ? NULL : "Only used by the Liquid style.", glass, 2,
-                       app.clear_glass);
-        if (g >= 0) { app.clear_glass = g == 1; look_update(); }
+        static const char *const glass[] = { "Frosted", "Clear", "Opaque" };
+        int g = choice("set_glass", "Glass",
+                       !liquid ? "Only used by the Liquid style."
+                       : app.opaque_glass ? "Opaque: solid surfaces. The desktop doesn't show through, and Conqueror "
+                                            "doesn't read it."
+                                          : NULL,
+                       glass, 3, app.opaque_glass ? 2 : app.clear_glass);
+        if (g >= 0) { app.clear_glass = g == 1; app.opaque_glass = g == 2; look_update(); }
         divider();
         static const char *const modes[] = { "Screenshots work", "Live" };
         int lv = choice("set_live_glass", "Background updates",
@@ -156,7 +170,7 @@ static void appearance(void) {
                             : "Screenshots work: Conqueror shows in screenshots and screen sharing, and what's behind "
                               "catches up every 2 seconds, or at once when a window moves.",
                         modes, 2, app.live_glass);
-        if (lv >= 0 && liquid) app.live_glass = lv == 1;
+        if (lv >= 0 && liquid && !app.opaque_glass) app.live_glass = lv == 1;
     }
 }
 

@@ -340,6 +340,17 @@ If the user cancels during verification or saving, preserve the original archive
 not changed.` If publication is interrupted, keep the sibling temporary file long enough to offer `Try again` or
 `Dismiss`; never leave a half-written file under the archive's final name.
 
+## Motion and glass settings
+
+Settings > Appearance:
+
+| Control | Choices | Help text |
+| --- | --- | --- |
+| `Motion` | `Follow Windows`, `Full`, `Reduced` | Follow Windows: `Follow Windows uses Animation effects in Windows Settings > Accessibility > Visual effects.` Full: `Full: panels, menus and indicators move, whatever Windows' setting is.` Reduced: `Reduced: panels, menus and indicators change at once, without movement.` |
+| `Glass` (Liquid glass group) | `Frosted`, `Clear`, `Opaque` | Opaque: `Opaque: solid surfaces. The desktop doesn't show through, and Conqueror doesn't read it.` In Normal: `Only used by the Liquid style.` |
+
+The saved values are `motion` = `system`, `full` or `reduced`, and `glass` = `frosted`, `clear` or `opaque`.
+
 ## Folder sizes at a glance
 
 ### Size column and tile states

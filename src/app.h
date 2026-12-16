@@ -81,6 +81,7 @@ typedef struct Look {
 } Look;
 
 extern Look L;
+float ui_pivot(float at, float from, float size);   /* .pivot: where `at` is in a box from `from`, 0 to 1 */
 void look_update(void);             /* from app.appear, app.dark, accent, motion and contrast settings */
 
 /* Icons: Segoe Fluent Icons code points (MDL2 on older systems). */
@@ -184,6 +185,8 @@ BareImage shell_brand(void);           /* the app icon, embedded (0 if the build
 bool shell_dark_mode(void);
 BareColor shell_accent(void);
 bool shell_reduced_motion(void);
+enum { MOTION_SYSTEM, MOTION_FULL, MOTION_REDUCED };
+bool app_reduced_motion(void);       /* what app.motion says now: Windows' setting, or the user's choice */
 bool shell_high_contrast(void);
 const BareContrast *shell_contrast(void);   /* the colours from the last shell_high_contrast call */
 void shell_copy_paths(const wchar_t *const *paths, int count);   /* Unicode text, one per line */
@@ -413,6 +416,8 @@ typedef struct App {
     bool dark, follow_system_theme;
     bool reduced_motion, high_contrast;
     bool clear_glass;               /* Liquid: clearer glass, less frost */
+    bool opaque_glass;              /* Liquid: solid surfaces, no desktop behind (wins over clear_glass) */
+    int motion;                     /* MOTION_*: follow Windows' Animation effects, or the user's own choice */
     bool show_hidden;
     bool preview;
     bool sidebar;

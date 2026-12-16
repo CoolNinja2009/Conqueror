@@ -17,7 +17,8 @@ It has two appearances, switched from the dock's More menu:
 - **Normal** reproduces Windows 11 Explorer's layout, as the spec asks.
 
 Both follow the Windows light/dark theme, accent colour, reduced motion and high contrast settings, or
-a theme you pick.
+a theme you pick. Settings > Appearance > Motion can also be set to Full or Reduced, and Liquid's glass can be
+Frosted, Clear or Opaque (solid surfaces, with no desktop behind them).
 
 ## What works (milestone 1, Navigation)
 
@@ -243,9 +244,9 @@ folder for a run, which tests and fixtures do.
 
 What's saved now:
 
-- **Settings:** Liquid or Normal, the theme (following Windows, dark or light), clear or frosted glass,
-  hidden items, the preview and navigation panes, and the details columns' widths. Reduced motion and high
-  contrast follow Windows. A run with `CONQUEROR_APPEARANCE` set saves none of them, so a capture never
+- **Settings:** Liquid or Normal, the theme (following Windows, dark or light), the motion (following
+  Windows, full or reduced), frosted, clear or opaque glass, hidden items, the preview and navigation panes,
+  and the details columns' widths. High contrast follows Windows. A run with `CONQUEROR_APPEARANCE` set saves none of them, so a capture never
   changes your choices.
 - **Pinned folders:** right-click a folder (in the list, the sidebar or Home), or a folder's empty space, and
   choose Pin to sidebar or Unpin from sidebar. A pin's own menu in the sidebar also has Move up and Move

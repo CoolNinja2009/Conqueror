@@ -16,8 +16,23 @@
 #define DIM BARE_RGBA(255, 255, 255, 165)
 #define HOVER BARE_RGBA(255, 255, 255, 34)
 #define SHADOW ((BareShadow){ 0, 8, 32, 0, BARE_RGBA(0, 0, 0, 120) })
-#define FADE BARE_EASE(0.18f, BARE_EASE_OUT)
+#define FADE play_fade()
 #define HIDE_AFTER 2.2
+
+/* The player's one animation: Conqueror's feedback timing (look.c), and instant when Windows' Animation effects
+ * are off. The player has no Motion setting of its own; it reads Windows' setting again once a second. */
+static BareAnim play_fade(void) {
+    static ULONGLONG next;
+    static bool calm;
+    ULONGLONG now = GetTickCount64();
+    if (now >= next) {
+        BOOL on = TRUE;
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0);
+        calm = !on;
+        next = now + 1000;
+    }
+    return calm ? BARE_INSTANT : BARE_EASE(0.14f, BARE_EASE_OUT);
+}
 
 enum { IC_PLAY = 0xE768, IC_PAUSE = 0xE769, IC_PREV = 0xE892, IC_NEXT = 0xE893, IC_VOLUME = 0xE767, IC_MUTE = 0xE74F,
        IC_FULL = 0xE740, IC_UNFULL = 0xE73F, IC_SUBS = 0xE7F0, IC_AUDIO = 0xE8D6, IC_SPEED = 0xEC4A, IC_PIP = 0xE8A7,

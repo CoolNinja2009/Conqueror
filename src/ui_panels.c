@@ -590,6 +590,10 @@ static void menu(Menu which, float width) {
     if (!open && (menu_closed_at[which] == 0 || bare_time() - menu_closed_at[which] > FADE_GONE)) return;
     if (!open) bare_wake_in((float)FADE_GONE);   /* one more frame once it has faded, to take it away */
     BareRect at = app.menu_at;
+    /* At least `width`, wider when a label needs it: labels don't wrap, so a fixed width would let a long one
+     * run out of the menu. Placed by the width it had last frame (the first, hidden frame measures it). */
+    float min_width = width;
+    if (menu_rect[which].w > width) width = menu_rect[which].w;
     float x = at.x + at.w - width;
     if (which == MENU_SORT || which == MENU_VIEW) x = at.x;
     if (x < 8) x = 8;
@@ -601,10 +605,13 @@ static void menu(Menu which, float width) {
     bare_column(.id = BARE_IDI("menu", (uint32_t)which * 4096u + (menu_seq[which] & 4095u)), .position = BARE_ABSOLUTE, .x = x, .y = y,
                 .a11y = { .role = open ? BARE_ROLE_MENU : BARE_ROLE_NONE,
                           .label = which == MENU_SORT ? "Sort" : which == MENU_VIEW ? "View" : "More" },
-                .width = width, .padding = 6, .gap = 1, .radius = L.liquid ? 18.0f : 8.0f,
+                .min_width = min_width, .max_width = app.win.x - 16, .padding = 6, .gap = 1,
+                .radius = L.liquid ? 18.0f : 8.0f,
                 .glass = L.liquid && shown ? L.glass_menu : (BareGlass){ 0 },
                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
                 .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO, .scale = shown ? 1.0f : 0.92f,
+                /* it grows out of its button: the pivot is the button's centre, on the menu's near edge */
+                .pivot = { ui_pivot(at.x + at.w * 0.5f, x, width), up ? 1.0f : BARE_ZERO },
                 .offset = { 0, shown ? 0.0f : up ? 10.0f : -10.0f }, .passthrough = !open, .animate = L.ui) {
         menu_rect[which] = bare_this().rect;
         if (which == MENU_SORT && t) {

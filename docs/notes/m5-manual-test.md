@@ -144,9 +144,10 @@ Part B. Record if a tool is unavailable instead of substituting personal files.
    - Turn on Windows Settings > Accessibility > Visual effects > Animation effects **Off**. Launch Liquid with a
      fresh state. Open tabs, switch folders with Back and Up, open and close the sidebar and preview pane, open
      menus from their buttons, open a dialog and a toast, select rows, open the archive manager and transfer panel.
-   - Turn Windows reduced motion off in Settings. In Conqueror open More and turn the manual motion setting on;
-     check Liquid transitions and panel movement stop while Liquid surfaces remain. Open and close a dialog, a
-     menu, a tab and a toast. Turn the manual setting off and repeat.
+   - Turn Windows reduced motion off in Settings. In Conqueror open Settings > Appearance and set Motion to
+     Reduced; check Liquid transitions and panel movement stop while Liquid surfaces remain. Open and close a
+     dialog, a menu, a tab and a toast. Set Motion to Follow Windows and repeat. Set Motion to Full with Windows
+     reduced motion on, and check that everything moves again.
 
    **Expected:** with Windows reduced motion on, or with the manual motion setting on, every change is immediate:
    no sliding tab indicator, no springing panes, no menu emergence animation, no compression or fade; keyboard

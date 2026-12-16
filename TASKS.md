@@ -368,9 +368,10 @@ work); claude starts with accessibility and motion, which need nothing from them
   FastPass runs need the owner at the machine. Done 2026-12-16: high contrast, the focus ring, Tab inside dialogs,
   the slider value and the scripted keyboard pass (`docs/notes/m5-a11y-keyboard-pass.md`). Left for the owner:
   Narrator (with a slider value set by Narrator), the FastPass, a real contrast theme and the Player in it.
-- [ ] `[claude]` Liquid motion: one motion system for every interaction (feedback 90–140 ms, panels 160–240 ms,
+- [x] `[claude]` Liquid motion: one motion system for every interaction (feedback 90–140 ms, panels 160–240 ms,
   retargeting from the current position, menus emerging from their control, no animation inherited by recycled
   rows), opaque surfaces and a manual motion setting, redraw only while something moves; measured frame times.
+  Done 2026-12-16 (`docs/notes/m5-motion.md`). The release pass measures a Release build at 150% and 200%.
 - [x] `[claude]` Folder sizes (after deepseek's scanner): the bounded background queue for visible local folders,
   the SQLite cache by volume and folder ID, invalidation from the folder watcher (both parents of a move), the Size
   column and tile line, the states and tooltip, Calculate now and Recalculate, the setting, selection totals with

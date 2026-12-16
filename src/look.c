@@ -9,9 +9,15 @@
  * Normal: Windows 11 Explorer's layout. System accent, Inter, flat surfaces,
  * square-ish hover tiles, the usual selection blue.
  *
- * Motion is one system: `fast` for feedback (90-140 ms), `ui` for controls,
- * `panel_anim` for panes (160-240 ms feel), `slide` for indicators. Reduced
- * motion makes them all instant. */
+ * Motion is one system (PRODUCT_SPEC: feedback 90-140 ms, panels 160-240 ms):
+ *   fast        feedback: hover, press, focus, colours        ease-out 120 ms
+ *   ui          controls that change shape, menus, sheets     spring, settles in ~180 ms
+ *   panel_anim  panes and panels that open, close or resize   spring, settles in ~220 ms
+ *   slide       indicators that travel (tab, selection rail)  spring, settles in ~200 ms, a little bounce
+ * Every animation starts from where the element is now, so a reversed input retargets without a jump, and
+ * rows are keyed by file ID, so a row never inherits another file's animation. Reduced motion (Windows'
+ * Animation effects, or Settings > Appearance > Motion) makes them all instant. Liquid's opaque glass keeps
+ * the shapes and drops the desktop behind them. */
 #include "app.h"
 
 #include <math.h>
@@ -128,6 +134,19 @@ void look_update(void) {
                                     .tint = d ? rgba(255, 255, 255, 26) : rgba(255, 255, 255, 90) };
         l.glass_menu = (BareGlass){ .refraction = 0.7f, .depth = 20, .blur = 28, .dispersion = 0.5f, .shine = 1.2f,
                                     .tint = d ? rgba(22, 24, 38, 120) : rgba(250, 250, 255, 150) };
+        if (app.opaque_glass) {   /* solid surfaces: the same shapes and edges, nothing shows through */
+            BareGlass *all[] = { &l.glass_panel, &l.glass_window, &l.glass_bar, &l.glass_menu };
+            BareColor solid[] = { d ? rgba(30, 33, 46, 255) : rgba(246, 247, 251, 255),
+                                  d ? rgba(18, 20, 30, 255) : rgba(226, 230, 240, 255),
+                                  d ? rgba(40, 43, 58, 255) : rgba(255, 255, 255, 255),
+                                  d ? rgba(36, 39, 54, 255) : rgba(252, 252, 255, 255) };
+            for (int i = 0; i < 4; i++) {
+                all[i]->tint = solid[i];
+                all[i]->refraction = all[i]->dispersion = all[i]->blur = BARE_ZERO;
+            }
+            l.panel = BARE_CLEAR;
+            l.text_shadow = (BareShadow){ 0 };
+        }
         l.card = d ? rgba(255, 255, 255, 10) : rgba(255, 255, 255, 120);
         l.card_hover = d ? rgba(255, 255, 255, 18) : rgba(255, 255, 255, 175);
         l.card_border = d ? rgba(255, 255, 255, 22) : rgba(255, 255, 255, 200);
@@ -202,6 +221,16 @@ void look_update(void) {
         l.caption = 12;
         l.title = 20;
     }
+    if (l.liquid && app.opaque_glass && !l.dark) {
+        /* Light glass draws its edges and fields in white, which shows only against the desktop behind it.
+         * On a solid white surface they need ink instead. */
+        l.hairline = rgba(0, 0, 0, 26);
+        l.field = rgba(0, 0, 0, 8);
+        l.field_border = rgba(0, 0, 0, 44);
+        l.card = rgba(0, 0, 0, 4);
+        l.card_hover = rgba(0, 0, 0, 10);
+        l.card_border = rgba(0, 0, 0, 22);
+    }
     {   /* the few colours besides the accent; brighter on dark, deeper on light */
         bool d = l.dark;
         l.warn = d ? rgba(255, 196, 64, 255) : rgba(196, 128, 0, 255);
@@ -221,15 +250,22 @@ void look_update(void) {
         }
     }
     bool calm = app.reduced_motion;
-    l.fast = calm ? BARE_INSTANT : BARE_EASE(0.11f, BARE_EASE_OUT);
-    l.ui = calm ? BARE_INSTANT : BARE_SPRING(0.24f, 0.82f);
-    l.panel_anim = calm ? BARE_INSTANT : BARE_SPRING(0.36f, 0.88f);
-    l.slide = calm ? BARE_INSTANT : BARE_SPRING(0.34f, 0.74f);
+    l.fast = calm ? BARE_INSTANT : BARE_EASE(0.12f, BARE_EASE_OUT);
+    l.ui = calm ? BARE_INSTANT : BARE_SPRING(0.18f, 0.86f);
+    l.panel_anim = calm ? BARE_INSTANT : BARE_SPRING(0.22f, 0.9f);
+    l.slide = calm ? BARE_INSTANT : BARE_SPRING(0.2f, 0.78f);
     L = l;
     bare_background(L.window);
     /* The focus ring: always in high contrast, else for the keyboard only. */
     bare_set_focus_ring(app.high_contrast ? (BareFocusRing){ L.text, 2, 1, true }
                                           : (BareFocusRing){ L.accent, 2, 1, false });
+}
+
+/* A fraction for .pivot. Bare reads 0 as "the centre", so the left or top edge is BARE_ZERO. */
+float ui_pivot(float at, float from, float size) {
+    float f = size > 0 ? (at - from) / size : 0.5f;
+    if (f <= 0) return BARE_ZERO;
+    return f > 1 ? 1.0f : f;
 }
 
 void ui_section(const char *index, const char *label) {

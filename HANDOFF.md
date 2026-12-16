@@ -11,6 +11,25 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-16, claude, Liquid motion (milestone 5)
+- Changed: `src/look.c`: new timings for the one motion system (fast 120 ms ease; ui, panel and slide springs
+  that settle to the eye in 180 to 220 ms), opaque Liquid surfaces (solid glass tints, ink borders on light),
+  and `ui_pivot`. Settings > Appearance: Motion (Follow Windows, Full, Reduced) and Glass > Opaque, saved as
+  `motion` and `glass` (`main.c`, `ui_settings.c`, `app.h`). Opaque glass turns the desktop backdrop off.
+  Menus and the context menu grow out of their button or the pointer, and grow to fit their widest label (the
+  More menu's "Calculate folder sizes automatically" ran out of it). The player's fade is 140 ms and follows
+  Windows' Animation effects. Bare: `BareBox.pivot`; settle thresholds of 0.25 px (and matching colour, opacity
+  and scale steps), so redraws stop when the motion looks done; `BARE_EVENTS` keeps frames running until its last
+  frame, so scripts work on the real clock. New `docs/notes/m5-motion.md` with the measurements; wording in
+  `docs/notes/m5-wording.md`; README and the manual test updated.
+- Checked: MSVC Debug with no new warnings; Bare ctest 23 of 23; Conqueror ctest 17 of 17. Frame times on the real
+  clock: menus 110 to 299 ms of drawing, panes 335 ms (440 ms before), UI build under 1 ms at p99, no frames when
+  idle in Normal, one each 2 s in Liquid. Captures: Settings with the new choices, opaque dark and light, the More
+  menu in Liquid dark (the label fits), the View menu in opaque light. A recording showed that the open View menu
+  stands still.
+- Open: Release build, 150% and 200% and 60 Hz measurements in the release pass. The owner can check the motion
+  feel and the opaque look on the real desktop.
+
 ## 2026-12-16, claude, archive UI part 2 (milestone 5)
 - Changed: `src/ui_arc.c`: the Compress… sheet (name, destination, format, preset, thread limit, solid mode,
   split volumes with Other…, AES-256 with password and confirm, encrypted file names, a summary with estimated
