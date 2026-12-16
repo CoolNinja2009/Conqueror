@@ -11,6 +11,29 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-16, claude, archive UI part 2 (milestone 5)
+- Changed: `src/ui_arc.c`: the Compress… sheet (name, destination, format, preset, thread limit, solid mode,
+  split volumes with Other…, AES-256 with password and confirm, encrypted file names, a summary with estimated
+  memory, and the validation messages); Add files…, paste and drop into an archive folder with the Name already
+  in use question (Replace, Skip, Cancel); the Rename and Delete sheets; update jobs that reload the view and
+  select the changed entry; preview copies of small entries for the preview pane. Disabled options have their
+  reason as a tooltip and an accessible description. Engine: an update of an archive whose names are encrypted
+  keeps them encrypted (`he` for 7z), and the update test covers it. `src/shell.c`: `shell_pick_files`.
+  Routing in `ui_ops.c`, `ui_transfer.c`, `ui_dnd.c`, `ui_files.c`, `ui_panels.c`, `ui_context.c` and
+  `ui_palette.c`. Bare: `BareInput.help` (the accessible description of a field). Installer: the option
+  *Open archives with Conqueror*, off by default (OpenWithProgids under HKCU; an update without it and the
+  uninstaller remove the keys). README: the Archives section, the capability table and the installer option.
+  Wording: new Changing an archive and Preview of entries sections in `docs/notes/m5-wording.md`.
+- Checked: MSVC Debug with no new warnings; `engine.c` compiles with GCC. ctest 17 of 17; `arcengine` 177 checks
+  without the fixture. The NSIS template compiles with makensis and no warnings (dummy payload; the installer was
+  not run on this PC). Bare captures in the `%TEMP%` fixture: rename, delete, paste with the Replace question,
+  the Compress… sheet for ZIP, 7z with AES-256 and encrypted names (the result asks for the password, and a
+  rename in it keeps the names hidden), tar.gz with its note and a disabled-option tooltip, the Name required
+  error, text and picture previews, the tar.gz refusal tooltip, and the Liquid dark dock. A BARE_RECORD
+  recording of rename and delete in a 7z. The user's clipboard was saved and restored around the paste check.
+- Open: the Archive follow-ups item in TASKS.md (drag out, Method, Dictionary, Save preset…, Some items changed).
+  The owner can check Narrator on the new sheets and run a Release installer with the archive option.
+
 ## 2026-12-16, claude, archive UI part 1 (milestone 5)
 - Changed: new `src/arcview.c` (core): a path such as `C:\a\b.zip\docs` is a folder in an archive. Each archive
   is listed once by a worker job and shared by its tabs; `fs_items` (new in `fs.c`) makes the FsListing. Row ids

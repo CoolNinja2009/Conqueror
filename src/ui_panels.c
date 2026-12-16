@@ -32,9 +32,10 @@ static void sep(void) {
     bare_box(.width = 1, .height = 22, .color = L.hairline);
 }
 
-/* An archive's commands (Normal). Adding, renaming and deleting entries show, disabled, with the reason. */
+/* An archive's commands (Normal). A command that isn't available shows, disabled, with the reason as its tooltip. */
 static void archive_commands(Tab *t) {
     const char *change = ui_arc_why_not(t, UI_ARC_CHANGE);
+    const char *ren = ui_arc_why_not(t, UI_ARC_RENAME), *del = ui_arc_why_not(t, UI_ARC_DELETE);
     if (ui_button(BARE_ID("cmd_arc_all"), IC_DOWNLOAD, "Extract all\xE2\x80\xA6", ui_arc_can_extract(t, false), false).clicked)
         ui_arc_extract(t, false);
     BareState s = ui_button(BARE_ID("cmd_arc_sel"), 0, "Extract selected\xE2\x80\xA6", ui_arc_can_extract(t, true), false);
@@ -42,12 +43,16 @@ static void archive_commands(Tab *t) {
     ui_arc_tip(BARE_ID("cmd_arc_sel"), s, ui_arc_why_not(t, UI_ARC_SELECT));
     if (ui_button(BARE_ID("cmd_arc_test"), IC_CHECK, "Test integrity", ui_arc_can_test(t), false).clicked) ui_arc_test(t);
     sep();
-    BareState a = ui_icon_button_help(BARE_ID("cmd_arc_add"), IC_ADD, false, "Add files\xE2\x80\xA6", change);
+    BareState a = ui_button(BARE_ID("cmd_arc_add"), IC_ADD, "Add files\xE2\x80\xA6", ui_arc_can_change(t), false);
+    if (a.clicked) ui_arc_add_files(t);
     ui_arc_tip(BARE_ID("cmd_arc_add"), a, change);
-    BareState r = ui_icon_button_help(BARE_ID("cmd_arc_ren"), IC_RENAME, false, "Rename", change);
-    ui_arc_tip(BARE_ID("cmd_arc_ren"), r, change);
-    BareState d = ui_icon_button_help(BARE_ID("cmd_arc_del"), IC_DELETE, false, "Delete", change);
-    ui_arc_tip(BARE_ID("cmd_arc_del"), d, change);
+    if (ui_icon_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), "Paste (Ctrl+V)").clicked) ui_xfer_paste(t);
+    BareState r = ui_icon_button_help(BARE_ID("cmd_arc_ren"), IC_RENAME, ui_arc_can_rename(t), "Rename (F2)", ren);
+    if (r.clicked) ui_arc_rename(t);
+    ui_arc_tip(BARE_ID("cmd_arc_ren"), r, ren);
+    BareState d = ui_icon_button_help(BARE_ID("cmd_arc_del"), IC_DELETE, ui_arc_can_delete(t), "Delete", del);
+    if (d.clicked) ui_arc_delete(t);
+    ui_arc_tip(BARE_ID("cmd_arc_del"), d, del);
 }
 
 static void command_bar(Tab *t) {
@@ -68,6 +73,8 @@ static void command_bar(Tab *t) {
                 ui_ops_delete(t, bare_key_down(BARE_KEY_SHIFT));
             sep();
             if (ui_icon_button(BARE_ID("cmd_qzip"), IC_ZIP, ui_arc_can_compress(t), "Quick ZIP").clicked) ui_arc_quick(t, false);
+            if (ui_button(BARE_ID("cmd_compress"), 0, "Compress\xE2\x80\xA6", ui_arc_can_compress(t), false).clicked)
+                ui_arc_compress(t);
         }
         sep();
         BareState s = ui_button(BARE_ID("cmd_sort"), IC_SORT, "Sort", dir, false);
@@ -265,6 +272,7 @@ static void dock(Tab *t, BareRect panel) {
             }
             if (t->arc) {   /* an archive: extract and test; changes show, disabled, with the reason */
                 const char *change = ui_arc_why_not(t, UI_ARC_CHANGE);
+                const char *ren = ui_arc_why_not(t, UI_ARC_RENAME), *del = ui_arc_why_not(t, UI_ARC_DELETE);
                 if (dock_button(BARE_ID("cmd_arc_all"), IC_DOWNLOAD, ui_arc_can_extract(t, false), false,
                                 "Extract all\xE2\x80\xA6").clicked)
                     ui_arc_extract(t, false);
@@ -275,12 +283,17 @@ static void dock(Tab *t, BareRect panel) {
                 if (dock_button(BARE_ID("cmd_arc_test"), IC_CHECK, ui_arc_can_test(t), false, "Test integrity").clicked)
                     ui_arc_test(t);
                 dock_sep();
-                ui_arc_tip(BARE_ID("cmd_arc_add"), dock_button_help(BARE_ID("cmd_arc_add"), IC_ADD, false, false,
-                                                                    "Add files\xE2\x80\xA6", change), change);
-                ui_arc_tip(BARE_ID("cmd_arc_ren"), dock_button_help(BARE_ID("cmd_arc_ren"), IC_RENAME, false, false, "Rename", change),
-                           change);
-                ui_arc_tip(BARE_ID("cmd_arc_del"), dock_button_help(BARE_ID("cmd_arc_del"), IC_DELETE, false, false, "Delete", change),
-                           change);
+                BareState da = dock_button_help(BARE_ID("cmd_arc_add"), IC_ADD, ui_arc_can_change(t), false,
+                                                "Add files\xE2\x80\xA6", change);
+                if (da.clicked) ui_arc_add_files(t);
+                ui_arc_tip(BARE_ID("cmd_arc_add"), da, change);
+                if (dock_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), false, "Paste").clicked) ui_xfer_paste(t);
+                BareState dr = dock_button_help(BARE_ID("cmd_arc_ren"), IC_RENAME, ui_arc_can_rename(t), false, "Rename", ren);
+                if (dr.clicked) ui_arc_rename(t);
+                ui_arc_tip(BARE_ID("cmd_arc_ren"), dr, ren);
+                BareState dd = dock_button_help(BARE_ID("cmd_arc_del"), IC_DELETE, ui_arc_can_delete(t), false, "Delete", del);
+                if (dd.clicked) ui_arc_delete(t);
+                ui_arc_tip(BARE_ID("cmd_arc_del"), dd, del);
             } else {
                 if (dock_button(BARE_ID("cmd_new"), IC_ADD, ui_ops_can_new(t), false, "New folder").clicked) ui_ops_new_folder(t);
                 dock_sep();
@@ -433,10 +446,13 @@ void ui_preview(void) {
     }
     static char text[6144];
     static uint64_t text_for;
-    if (show && e && !fs_is_dir(e) && text_ext(e->name + e->ext) && e->size < (64u << 20)) {
+    /* an entry in an archive: from a copy, once it is extracted */
+    const wchar_t *copy = show && e && t->arc ? ui_arc_preview_path(t, e) : NULL;
+    if (show && e && !fs_is_dir(e) && text_ext(e->name + e->ext) && e->size < (64u << 20) && (!t->arc || copy)) {
         if (text_for != e->id) {
             wchar_t p[ADDR_MAX];
-            tab_entry_path(t, e, p, ADDR_MAX);
+            if (copy) wcsncpy(p, copy, ADDR_MAX - 1), p[ADDR_MAX - 1] = 0;
+            else tab_entry_path(t, e, p, ADDR_MAX);
             read_text(p, text, sizeof text);
             text_for = e->id;
         }
@@ -472,7 +488,12 @@ void ui_preview(void) {
                                              _stricmp(x, "gif") == 0 || _stricmp(x, "webp") == 0 || _stricmp(x, "bmp") == 0 ||
                                              _stricmp(x, "heic") == 0 || _stricmp(x, "mp4") == 0 || _stricmp(x, "mkv") == 0 ||
                                              _stricmp(x, "mov") == 0 || _stricmp(x, "webm") == 0 || _stricmp(x, "avif") == 0);
-                BareImage img = pic ? bare_picture(p, .width = (int)(264 * k), .height = (int)(198 * k), .still = true) : 0;
+                char copy8[ADDR_MAX * 3];
+                if (t->arc) {   /* no picture until the copy is there */
+                    if (copy) u8_from_w(copy8, sizeof copy8, copy, -1);
+                    pic = pic && copy;
+                }
+                BareImage img = pic ? bare_picture(t->arc ? copy8 : p, .width = (int)(264 * k), .height = (int)(198 * k), .still = true) : 0;
                 bare_stack(.width = BARE_GROW, .height = 198, .align = BARE_CENTER) {
                     if (img) bare_box(.width = 264, .height = 198, .radius = L.liquid ? 14.0f : 4.0f, .image = img,
                                       .image_fit = BARE_FIT_COVER, .shadow = { 0, 8, 22, 0, BARE_RGBA(0, 0, 0, 80) });

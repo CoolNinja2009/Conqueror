@@ -523,6 +523,30 @@ TEST(update) {
     res = run(&r, &ch);
     CHECK(res.status == ARC_REFUSED && res.refusal == ARC_REFUSE_CHANGED);
 
+    /* a 7z with encrypted names keeps them encrypted after an update, and the new item is encrypted too */
+    T pt = { .password = L"names" };
+    CHECK(create(L"uh.7z", ARC_KIND_7Z, &pt, NULL).status == ARC_OK);
+    wchar_t uh[MAX_PATH * 2];
+    fx_path(uh, L"uh.7z");
+    ArcRequest h = req(ARC_OP_UPDATE, uh);
+    h.edits = ops;   /* add new.txt, without asking for encryption */
+    h.edit_count = 1;
+    T hu = { .password = L"names" };
+    CHECK(run(&h, &hu).status == ARC_OK);
+    T hn = { 0 };
+    CHECK(list(L"uh.7z", &hn).status == ARC_NO_PASSWORD);
+    T hr = { .password = L"names" };
+    CHECK(list(L"uh.7z", &hr).status == ARC_OK && hr.entries == 11);
+    T hw = { .password = L"wrong" };
+    CHECK(extract(L"uh.7z", L"uhout", ARC_RULE_ASK, &hw).status == ARC_WRONG_PASSWORD);
+    T hx = { .password = L"names" };
+    CHECK(extract(L"uh.7z", L"uhout", ARC_RULE_ASK, &hx).status == ARC_OK);
+    CHECK(there(L"uhout\\tree\\new.txt"));
+    /* a wrong password for the update leaves the archive as it was */
+    T hb = { .password = L"bad" };
+    CHECK(run(&h, &hb).status == ARC_WRONG_PASSWORD);
+    CHECK(!has_temp(fixture_root));
+
     /* a .tgz is one compressed stream: no update */
     wchar_t tgz[MAX_PATH * 2];
     fx_path(tgz, L"t.tgz");

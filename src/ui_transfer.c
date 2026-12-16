@@ -283,7 +283,8 @@ int ui_xfer_selection(Tab *t, wchar_t ***out) {
 
 bool ui_xfer_can_copy(const Tab *t) { return t && tab_lists(t) && !t->arc && (t->sel.count > 0 || t->focus); }
 bool ui_xfer_can_paste(const Tab *t) {
-    return t && t->kind == LOC_DIR && t->path && !t->arc && !ui_xfer_busy() &&
+    if (t && t->arc) return ui_arc_can_change(t) && clip_has_files();   /* files are added to the archive */
+    return t && t->kind == LOC_DIR && t->path && !ui_xfer_busy() &&
            (clip_has_files() || clipboard_has_virtual_files() || clip_has_image() || clip_has_text());
 }
 
@@ -413,6 +414,7 @@ static void stage_started(ClipboardFiles *job) {
 }
 
 void ui_xfer_drop_virtual(struct IDataObject *data, const wchar_t *dest) {
+    if (ui_arc_in_archive(dest)) { app_toast("Save the files to a folder first, then add them to the archive."); return; }
     Tab *t = active_tab();
     if (stage_destination(dest, t ? t->uid : 0)) stage_started(clipboard_stage_files(data, app_wake));
     else app_toast("Choose an available folder and wait for other transfers to finish.");
@@ -420,6 +422,16 @@ void ui_xfer_drop_virtual(struct IDataObject *data, const wchar_t *dest) {
 
 void ui_xfer_paste(Tab *t) {
     if (!t || t->kind != LOC_DIR || !t->path) return;
+    if (t->arc) {   /* the files are added to the archive; a cut leaves them where they are */
+        wchar_t **files;
+        bool was_cut = false;
+        int k = clip_get_files(&files, &was_cut, owner());
+        if (!k) { app_toast("The clipboard has no files to add to the archive."); return; }
+        ui_arc_add(t->path, (const wchar_t *const *)files, k);
+        for (int i = 0; i < k; i++) free(files[i]);
+        free(files);
+        return;
+    }
     if (ui_xfer_busy()) { app_toast("Wait for the current transfer to finish, then paste."); return; }
     if (Q.open) return;
     wchar_t **list;
@@ -446,6 +458,7 @@ void ui_xfer_paste(Tab *t) {
 
 void ui_xfer_drop(const wchar_t *const *paths, int n, bool move, const wchar_t *dest) {
     if (n <= 0 || !dest || !dest[0]) return;
+    if (ui_arc_in_archive(dest)) { ui_arc_add(dest, paths, n); return; }   /* a copy into the archive */
     if (ui_xfer_busy()) { app_toast("Wait for the current transfer to finish, then drop."); return; }
     if (Q.open) return;
     wchar_t **list = calloc((size_t)n, sizeof *list);

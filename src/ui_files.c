@@ -707,7 +707,8 @@ static void details(Tab *t) {
         t->scroll_y = s.scroll.y;
         t->view_h = s.rect.h;
         t->view_w = s.rect.w;
-        if (t->kind == LOC_DIR && t->path && !t->arc && !tab_searching(t)) ui_dnd_zone(tab_list_id(t), s.rect, t->path);
+        if (t->kind == LOC_DIR && t->path && (!t->arc || ui_arc_can_change(t)) && !tab_searching(t))
+            ui_dnd_zone(tab_list_id(t), s.rect, t->path);
         ui_dnd_clip(s.rect);
         band_under = band_under_name = false;
         bare_visible(i, n, row_height(t)) {
@@ -954,7 +955,8 @@ static void tiles(Tab *t) {
         t->scroll_y = s.scroll.y;
         t->view_h = s.rect.h;
         t->view_w = s.rect.w;
-        if (t->kind == LOC_DIR && t->path && !t->arc && !tab_searching(t)) ui_dnd_zone(tab_list_id(t), s.rect, t->path);
+        if (t->kind == LOC_DIR && t->path && (!t->arc || ui_arc_can_change(t)) && !tab_searching(t))
+            ui_dnd_zone(tab_list_id(t), s.rect, t->path);
         ui_dnd_clip(s.rect);
         band_under = band_under_name = false;
         bare_visible(r, rows, TILE_H) {

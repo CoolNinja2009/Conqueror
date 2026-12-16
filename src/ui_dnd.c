@@ -179,6 +179,7 @@ static DWORD decide(const wchar_t *dir, bool ctrl, bool shift, bool alt) {
     if (alt || (ctrl && shift)) { D.refusal = REFUSE_LINK; return DROPEFFECT_NONE; }
     for (int i = 0; i < D.count; i++)
         if (ops_inside(dir, D.paths[i])) { D.refusal = REFUSE_ITSELF; return DROPEFFECT_NONE; }
+    if (ui_arc_in_archive(dir)) return D.allowed & DROPEFFECT_COPY;   /* adding to an archive copies */
     DWORD e = ctrl ? DROPEFFECT_COPY : shift ? DROPEFFECT_MOVE
             : same_volume(D.paths[0], dir) ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
     if (!(D.allowed & e)) e = (D.allowed & DROPEFFECT_COPY) ? DROPEFFECT_COPY

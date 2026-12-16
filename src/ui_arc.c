@@ -1,6 +1,6 @@
 /* ui_arc.c: archives in the UI. An archive opens as a folder in its tab (arcview.c lists it); this file has the
- * archive actions (Extract all…, Extract selected…, Test integrity, Quick ZIP, Quick 7z, opening an entry), the
- * password and conflict sheets, and the archive jobs in the transfer panel. The jobs run in ConquerorArc.exe
+ * archive actions (Extract all…, Extract selected…, Test integrity, Add files…, Rename, Delete, Quick ZIP, Quick 7z,
+ * Compress…, opening an entry), their sheets, and the archive jobs in the transfer panel. The jobs run in ConquerorArc.exe
  * (arc.h). The words come from docs/notes/m5-wording.md. */
 #include <windows.h>
 #include <stdio.h>
@@ -21,7 +21,7 @@
 #define LISTED 8
 #define ELLIPSIS "\xE2\x80\xA6"
 
-typedef enum JobKind { J_EXTRACT = 1, J_TEST, J_CREATE, J_OPEN } JobKind;
+typedef enum JobKind { J_EXTRACT = 1, J_TEST, J_CREATE, J_OPEN, J_UPDATE, J_PREVIEW } JobKind;
 
 typedef struct AJob {
     bool used;
@@ -32,11 +32,13 @@ typedef struct AJob {
     wchar_t dest[ADDR_MAX];             /* extract: the folder; create: the folder of the new archive */
     char dest_u8[ADDR_MAX * 3];
     wchar_t open[ADDR_MAX];             /* J_OPEN: the extracted file to open */
+    wchar_t select_in[ADDR_MAX];        /* J_UPDATE: the folder (in the archive) whose item is selected after */
+    char select[NAME_MAX_U8];           /* J_UPDATE: that item */
     int count;                          /* entries or source items asked for (0: all) */
     char first[NAME_MAX_U8];            /* the only one, when count is 1 */
     uint64_t started;                   /* ms */
     bool cancelling, tried_saved, asked_apply;
-    wchar_t *trying;                    /* a password typed for this job */
+    wchar_t *trying;                    /* a password typed for this job; J_CREATE: the new archive's password */
     bool ended;
     ArcResult res;
     ArcProgress prog;
@@ -46,6 +48,11 @@ typedef struct AJob {
 } AJob;
 
 static AJob jobs[MAX_JOBS];
+static void quick_close(void);
+static void delete_close(void);
+static void add_close(void);
+static void free_paths(wchar_t ***list, int *n);
+static void preview_forget(void);
 static wchar_t journal_dir[MAX_PATH];
 static uint32_t next_job_id;
 static bool escape;                 /* Esc went down this frame */
@@ -77,16 +84,49 @@ static struct {
     int count;
 } E;
 
-/* the Quick ZIP / Quick 7z sheet */
+/* the Quick ZIP / Quick 7z review, and the Compress… sheet (custom) */
 static struct {
-    bool open, replace_ask;
+    bool open, replace_ask, custom, focus;
     uint32_t tab;
     ArcKind kind;
-    wchar_t dir[ADDR_MAX];
+    wchar_t dir[ADDR_MAX];              /* the destination and the output name, once they are checked */
     wchar_t out[NAME_MAX_U8];
     wchar_t **paths;
     int count;
+    /* Compress… */
+    char name[NAME_MAX_U8], dest[ADDR_MAX * 3], vol_text[32];
+    int preset, threads, vol;           /* preset: Store, Fast, Normal, Ultra; threads: 0 = Auto; vol: an index */
+    bool solid, encrypt, hide_names;
+    char pw[256], pw2[256];
+    const char *error_title;
+    char error[ADDR_MAX * 3 + 200];
 } K;
+
+/* the Rename sheet (one entry) */
+static struct {
+    bool open, focus;
+    wchar_t path[ADDR_MAX];             /* the folder in the archive */
+    char old[NAME_MAX_U8], name[NAME_MAX_U8], error[300];
+} R;
+
+/* the Delete question */
+static struct {
+    bool open, first_dir;
+    wchar_t path[ADDR_MAX];
+    wchar_t **items;                    /* paths in the archive */
+    int count;
+    char first[NAME_MAX_U8];
+} DL;
+
+/* items to add, when some names are taken: the Replace question */
+static struct {
+    bool open;
+    wchar_t path[ADDR_MAX];             /* the folder in the archive */
+    wchar_t **paths;
+    bool *taken;
+    int count, ntaken;
+    char first_taken[NAME_MAX_U8];
+} AD;
 
 /* ---- small things ------------------------------------------------------------------------------------------ */
 
@@ -167,7 +207,10 @@ void ui_arc_init(void) {
 void ui_arc_quit(void) {
     for (int i = 0; i < MAX_JOBS; i++)
         if (jobs[i].used) job_drop(&jobs[i]);
-    free(K.paths);
+    quick_close();
+    delete_close();
+    add_close();
+    preview_forget();
     arcview_quit();
 }
 
@@ -220,20 +263,65 @@ bool ui_arc_can_compress(const Tab *t) {
            free_slot() >= 0;
 }
 
+/* Why entries of this archive can't be added, renamed or deleted, or NULL. The engine changes ZIP, 7z and tar
+ * archives in one file; a compressed tar, a split archive and RAR stay as they are. */
+static const char *change_refusal(const ArcView *v) {
+    static char other[160];
+    size_t n = wcslen(v->archive);
+    switch (v->format) {
+    case AV_RAR:
+        return "Can't change a RAR archive. RAR archives are read-only here. Extract the files, then compress them "
+               "into a new 7z or ZIP archive.";
+    case AV_TGZ:
+        return "tar.gz archives are created and extracted, not edited in place. Extract the files, change them, then "
+               "compress them again.";
+    case AV_OTHER: {
+        const wchar_t *dot = wcsrchr(path_leaf(v->archive), L'.');
+        char ext[32] = "these";
+        if (dot && dot[1]) {
+            u8_from_w(ext, sizeof ext, dot + 1, -1);
+            for (char *c = ext; *c; c++)
+                if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');
+        }
+        snprintf(other, sizeof other, "This action isn't available for %s archives.", ext);
+        return other;
+    }
+    default:
+        break;
+    }
+    if (n > 4 && !_wcsicmp(v->archive + n - 4, L".001"))
+        return "Can't change a split archive. Extract the files, then compress them into a new archive.";
+    return NULL;
+}
+
+/* An update of this archive is running: one at a time, since each one starts from the archive as it is. */
+static bool updating(const wchar_t *archive) {
+    for (int i = 0; i < MAX_JOBS; i++)
+        if (jobs[i].used && !jobs[i].ended && jobs[i].kind == J_UPDATE && !_wcsicmp(jobs[i].archive, archive)) return true;
+    return false;
+}
+
+bool ui_arc_can_change(const Tab *t) {
+    wchar_t a[ADDR_MAX], in[ADDR_MAX];
+    ArcView *v = view_of(t, a, ADDR_MAX, in, ADDR_MAX);
+    return v && v->state == AV_READY && !change_refusal(v) && !updating(v->archive) && free_slot() >= 0;
+}
+
+bool ui_arc_can_rename(const Tab *t) { return ui_arc_can_change(t) && selected_rows(t) == 1; }
+bool ui_arc_can_delete(const Tab *t) { return ui_arc_can_change(t) && selected_rows(t) > 0; }
+
 /* Why an action in an archive tab can't be done here (the disabled control's tooltip), or NULL. */
 const char *ui_arc_why_not(const Tab *t, int action) {
     wchar_t a[ADDR_MAX], in[ADDR_MAX];
     ArcView *v = view_of(t, a, ADDR_MAX, in, ADDR_MAX);
     if (!v) return NULL;
-    if (action == UI_ARC_CHANGE) {
-        if (v->format == AV_RAR)
-            return "Can't change a RAR archive. RAR archives are read-only here. Extract the files, then compress them "
-                   "into a new 7z or ZIP archive.";
-        if (v->format == AV_TGZ || v->format == AV_TAR || v->format == AV_OTHER)
-            return "tar.gz archives are created and extracted, not edited in place. Extract the files, change them, "
-                   "then compress them again.";
-        return "Adding, renaming and deleting entries comes in a later version. Extract the files, change them, then "
-               "compress them again.";
+    if (action == UI_ARC_CHANGE || action == UI_ARC_RENAME || action == UI_ARC_DELETE) {
+        const char *why = change_refusal(v);
+        if (why) return why;
+        if (updating(v->archive)) return "Wait for the archive to finish updating, then try again.";
+        if (action == UI_ARC_RENAME && selected_rows(t) > 1) return "Select one entry to rename.";
+        if (action != UI_ARC_CHANGE && !selected_rows(t)) return "Select an entry to extract, rename or delete.";
+        return NULL;
     }
     if (action == UI_ARC_SELECT && !selected_rows(t)) return "Select an entry to extract, rename or delete.";
     return NULL;
@@ -335,6 +423,66 @@ void ui_arc_open_entry(Tab *t, const FsEntry *e) {
     free(idx);
 }
 
+/* ---- preview copies ---------------------------------------------------------------------------------------- */
+
+/* The preview pane shows an entry from a copy: one small entry at a time, extracted to a folder of its own (a
+ * picture is cached by its path), removed when the focus moves on. A preview never asks for a password. */
+static struct {
+    wchar_t archive[ADDR_MAX];
+    uint64_t id, gen;
+    int job;
+    wchar_t dir[ADDR_MAX], path[ADDR_MAX];
+    bool ready;
+} PV = { .job = -1 };
+
+static void preview_forget(void) {
+    if (PV.job >= 0 && jobs[PV.job].used && jobs[PV.job].kind == J_PREVIEW && jobs[PV.job].job) {
+        jobs[PV.job].cancelling = true;
+        arc_cancel(jobs[PV.job].job);
+    }
+    if (PV.path[0]) DeleteFileW(PV.path);
+    if (PV.dir[0]) RemoveDirectoryW(PV.dir);
+    memset(&PV, 0, sizeof PV);
+    PV.job = -1;
+}
+
+const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e) {
+    wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
+    ArcView *v = view_of(t, archive, ADDR_MAX, inner, ADDR_MAX);
+    if (!v || v->state != AV_READY || !e || fs_is_dir(e) || e->size > (16u << 20)) return NULL;
+    if (PV.id == e->id && PV.gen == v->gen && !_wcsicmp(PV.archive, archive)) return PV.ready ? PV.path : NULL;
+    preview_forget();
+    PV.id = e->id;
+    PV.gen = v->gen;
+    wcsncpy(PV.archive, archive, ADDR_MAX - 1);
+    if ((v->any_encrypted && !v->password) || free_slot() < 0) return NULL;
+    uint64_t id = e->id;
+    uint32_t *idx = NULL;
+    if (arcview_indices(v, inner, &id, 1, NULL, 0, &idx) != 1) { free(idx); return NULL; }
+    wchar_t tmp[MAX_PATH], leaf[NAME_MAX_U8];
+    GetTempPathW(MAX_PATH, tmp);
+    _snwprintf(PV.dir, ADDR_MAX, L"%lsConqueror-open\\preview-%08x", tmp, next_job_id++);
+    PV.dir[ADDR_MAX - 1] = 0;
+    w_from_u8(leaf, countof(leaf), e->name, -1);
+    AJob *j = make_dest(PV.dir) && path_join(PV.path, ADDR_MAX, PV.dir, leaf) ? new_job(J_PREVIEW, archive) : NULL;
+    if (!j) { free(idx); PV.path[0] = 0; return NULL; }
+    PV.job = (int)(j - jobs);
+    wcsncpy(j->dest, PV.dir, ADDR_MAX - 1);
+    ArcRequest r;
+    memset(&r, 0, sizeof r);
+    r.op = ARC_OP_EXTRACT;
+    r.archive = archive;
+    r.dest = PV.dir;
+    r.base = inner;
+    r.indices = idx;
+    r.index_count = 1;
+    r.rule = ARC_RULE_REPLACE;
+    start_job(j, &r);
+    free(idx);
+    if (!jobs[PV.job].used) PV.job = -1;
+    return NULL;
+}
+
 /* Removes the folders entries were opened from in an earlier run. */
 static void clean_open_folders(void) {
     wchar_t tmp[MAX_PATH], root[MAX_PATH + 32];
@@ -397,7 +545,7 @@ static void job_ended(AJob *j) {
     take_results(j);
     bool ok = j->res.status == ARC_OK || j->res.status == ARC_PARTIAL;
     ArcView *v = arcview_find(j->archive, false);
-    if (ok && j->trying && v) {   /* the password that worked is kept with the archive's view */
+    if (ok && j->trying && v && j->kind != J_CREATE) {   /* the password that worked is kept with the archive's view */
         wipe(&v->password);
         v->password = j->trying;
         j->trying = NULL;
@@ -406,6 +554,15 @@ static void job_ended(AJob *j) {
     arc_free(j->job);
     j->job = NULL;
     j->ended = true;
+    if (j->kind == J_PREVIEW) {
+        if (PV.job == (int)(j - jobs)) {
+            PV.job = -1;
+            PV.ready = j->res.status == ARC_OK;
+        }
+        job_drop(j);
+        app_wake();
+        return;
+    }
     if (j->kind == J_OPEN) {
         if (j->res.status == ARC_OK) {
             wchar_t err[512];
@@ -426,8 +583,21 @@ static void job_ended(AJob *j) {
         job_drop(j);
         return;
     }
+    if (j->kind == J_UPDATE) {
+        if (v) arcview_reload(v);   /* the new list now, not at the next check of the file */
+        if (j->res.status == ARC_REFUSED && j->res.refusal == ARC_REFUSE_CHANGED) return;   /* the panel says so */
+        if (ok) {
+            Tab *t = active_tab();
+            if (j->select[0] && t && t->kind == LOC_DIR && t->path && !_wcsicmp(t->path, j->select_in))
+                tab_select_soon(t, j->select);
+            app_toast("Archive updated. Updated \"%s\" in %s.", j->name, j->dest_u8);
+            job_drop(j);
+            return;
+        }
+    }
     if ((j->res.status == ARC_CANCELLED || j->res.status == ARC_NO_PASSWORD) && j->res.done == 0) {
-        if (j->kind == J_CREATE) app_toast("Compression canceled. The incomplete archive was removed.");
+        if (j->kind == J_UPDATE) app_toast("Update canceled. The original archive was not changed.");
+        else if (j->kind == J_CREATE) app_toast("Compression canceled. The incomplete archive was removed.");
         else if (j->kind == J_EXTRACT) app_toast("Extraction canceled. No entries were extracted.");
         job_drop(j);
         return;
@@ -450,7 +620,16 @@ void ui_arc_update(void) {
         if (!asking && arc_question(j->job, &q)) {
             if (q.kind == ARC_ASK_PASSWORD) {
                 ArcView *v = arcview_find(j->archive, false);
-                if (v && v->password && !q.wrong && !j->tried_saved) {   /* the one that opened the archive */
+                if (j->kind == J_PREVIEW) {   /* only the password that opened the archive; never a question */
+                    bool saved = v && v->password && !q.wrong && !j->tried_saved;
+                    j->tried_saved = true;
+                    arc_answer_password(j->job, saved ? v->password : NULL);
+                } else if (j->kind == J_CREATE && j->trying && !j->tried_saved) {   /* the password typed in Compress… */
+                    j->tried_saved = true;
+                    arc_answer_password(j->job, j->trying);
+                } else if (j->kind == J_CREATE) {
+                    arc_answer_password(j->job, NULL);
+                } else if (v && v->password && !q.wrong && !j->tried_saved) {   /* the one that opened the archive */
                     j->tried_saved = true;
                     arc_answer_password(j->job, v->password);
                 } else if (!P.open) {
@@ -506,31 +685,98 @@ void ui_arc_extract(Tab *t, bool selected) {
     default_dest(archive, E.dest, sizeof E.dest);
 }
 
-void ui_arc_quick(Tab *t, bool seven) {
-    ArcKind kind = seven ? ARC_KIND_7Z : ARC_KIND_ZIP;
-    if (!ui_arc_can_compress(t)) return;
+static const wchar_t *ext_of_kind(ArcKind k) { return k == ARC_KIND_ZIP ? L".zip" : k == ARC_KIND_7Z ? L".7z" : L".tar.gz"; }
+static const char *kind_name(ArcKind k) { return k == ARC_KIND_ZIP ? "ZIP" : k == ARC_KIND_7Z ? "7z" : "tar.gz"; }
+
+static void quick_close(void) {
+    free_paths(&K.paths, &K.count);
+    SecureZeroMemory(K.pw, sizeof K.pw);
+    SecureZeroMemory(K.pw2, sizeof K.pw2);
+    K.open = false;
+}
+
+/* K for the selection of t: the sources, the destination (t's folder) and the name without an extension: the
+ * selected item's name, or the folder's when several are selected. */
+static bool compress_begin(Tab *t, ArcKind kind, wchar_t *base, int cap) {
+    if (!ui_arc_can_compress(t)) return false;
     wchar_t **paths = NULL;
     int n = ui_xfer_selection(t, &paths);
-    if (n <= 0) return;
-    free(K.paths);
+    if (n <= 0) return false;
+    quick_close();
     memset(&K, 0, sizeof K);
-    K.open = true;
     K.tab = t->uid;
     K.kind = kind;
     K.paths = paths;
     K.count = n;
     wcsncpy(K.dir, t->path, ADDR_MAX - 1);
-    wchar_t base[NAME_MAX_U8];
-    if (n == 1) stem_of(path_leaf(paths[0]), base, countof(base));
-    else wcsncpy(base, path_leaf(t->path), countof(base) - 1);
-    if (n == 1 && !base[0]) wcsncpy(base, path_leaf(paths[0]), countof(base) - 1);
+    if (n == 1) stem_of(path_leaf(paths[0]), base, cap);
+    else wcsncpy(base, path_leaf(t->path), (size_t)cap - 1);
+    if (n == 1 && !base[0]) wcsncpy(base, path_leaf(paths[0]), (size_t)cap - 1);
     if (n == 1) {   /* a file's own extension goes: "report.pdf" gives "report.zip" */
         DWORD a = GetFileAttributesW(paths[0]);
         wchar_t *dot = wcsrchr(base, L'.');
         if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY) && dot && dot != base) *dot = 0;
     }
-    wcscat(base, kind == ARC_KIND_ZIP ? L".zip" : L".7z");
+    if (!base[0]) wcscpy(base, L"Archive");
+    return true;
+}
+
+void ui_arc_quick(Tab *t, bool seven) {
+    ArcKind kind = seven ? ARC_KIND_7Z : ARC_KIND_ZIP;
+    wchar_t base[NAME_MAX_U8] = L"";
+    if (!compress_begin(t, kind, base, countof(base) - 8)) return;
+    K.open = true;
+    K.preset = 2;
+    K.solid = seven;
+    wcscat(base, ext_of_kind(kind));
     if (!ops_free_name(K.dir, base, K.out, countof(K.out))) wcsncpy(K.out, base, countof(K.out) - 1);
+}
+
+void ui_arc_compress(Tab *t) {
+    wchar_t base[NAME_MAX_U8] = L"", free_name[NAME_MAX_U8], with[NAME_MAX_U8];
+    if (!compress_begin(t, ARC_KIND_ZIP, base, countof(base) - 8)) return;
+    K.open = K.custom = K.focus = true;
+    K.preset = 2;
+    K.solid = true;
+    _snwprintf(with, countof(with), L"%ls.zip", base);   /* the suggested name is free for ZIP, the first format */
+    with[countof(with) - 1] = 0;
+    if (ops_free_name(K.dir, with, free_name, countof(free_name))) {
+        size_t n = wcslen(free_name);
+        if (n > 4) free_name[n - 4] = 0;
+        u8_from_w(K.name, sizeof K.name, free_name, -1);
+    } else u8_from_w(K.name, sizeof K.name, base, -1);
+    u8_from_w(K.dest, sizeof K.dest, K.dir, -1);
+}
+
+/* What compression is expected to use at this preset: Deflate needs little for each thread; LZMA2 about 11.5
+ * times its dictionary for each pair of threads; gzip one small window. */
+static uint64_t memory_for(ArcKind kind, int preset, int threads) {
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    uint64_t cpus = si.dwNumberOfProcessors ? si.dwNumberOfProcessors : 1;
+    uint64_t th = threads > 0 ? (uint64_t)threads : cpus;
+    if (preset == 0 || kind == ARC_KIND_TAR || kind == ARC_KIND_TGZ) return 1000000;
+    if (kind == ARC_KIND_ZIP) return th * (preset == 3 ? 4000000u : 2000000u);
+    static const uint64_t dict[4] = { 0, 1u << 20, 16u << 20, 64u << 20 };
+    return (th + 1) / 2 * (dict[preset] * 23 / 2 + 6000000u);
+}
+
+static const uint64_t volumes[] = { 0, 5000000, 10000000, 25000000, 50000000, 100000000 };
+#define VOL_OTHER ((int)countof(volumes))
+
+/* "20 MB", "1.5 GB", "700 KB" or a number of bytes; 0 when it can't be read. */
+static uint64_t parse_size(const char *text) {
+    char *end;
+    double v = strtod(text, &end);
+    if (end == text || v <= 0) return 0;
+    while (*end == ' ') end++;
+    double unit = 1;
+    if (!_strnicmp(end, "KB", 2) || ((*end == 'k' || *end == 'K') && !end[1])) unit = 1e3;
+    else if (!_strnicmp(end, "MB", 2) || ((*end == 'm' || *end == 'M') && !end[1])) unit = 1e6;
+    else if (!_strnicmp(end, "GB", 2) || ((*end == 'g' || *end == 'G') && !end[1])) unit = 1e9;
+    else if (*end && _stricmp(end, "B") && _stricmp(end, "bytes")) return 0;
+    double b = v * unit;
+    return b >= 65536 && b < 1e15 ? (uint64_t)b : 0;
 }
 
 static void start_create(bool replace) {
@@ -539,6 +785,13 @@ static void start_create(bool replace) {
     if (!path_join(archive, ADDR_MAX, K.dir, K.out)) return;
     AJob *j = new_job(J_CREATE, archive);
     if (!j) return;
+    bool seven = K.kind == ARC_KIND_7Z, tgz = K.kind == ARC_KIND_TGZ;
+    if (K.custom && K.encrypt && !tgz) {   /* answered when the worker asks; wiped when the job ends */
+        wchar_t w[256];
+        w_from_u8(w, countof(w), K.pw, -1);
+        j->trying = w_dup(w);
+        SecureZeroMemory(w, sizeof w);
+    }
     wcsncpy(j->dest, K.dir, ADDR_MAX - 1);
     u8_from_w(j->dest_u8, sizeof j->dest_u8, K.dir, -1);
     j->count = K.count;
@@ -553,9 +806,16 @@ static void start_create(bool replace) {
     memset(&r, 0, sizeof r);
     r.op = ARC_OP_CREATE;
     r.archive = archive;
+    static const int levels[4] = { 0, 1, 5, 9 };
     r.kind = K.kind;
-    r.level = 5;
-    r.solid = K.kind == ARC_KIND_7Z;
+    r.level = levels[K.preset & 3];
+    r.solid = seven && K.solid;
+    if (K.custom) {
+        r.threads = K.threads;
+        r.volume_size = tgz ? 0 : K.vol == VOL_OTHER ? parse_size(K.vol_text) : volumes[K.vol];
+        r.password = K.encrypt && !tgz;
+        r.encrypt_headers = r.password && seven && K.hide_names;
+    }
     r.rule = replace ? ARC_RULE_REPLACE : ARC_RULE_ASK;
     r.journal_dir = journal_dir[0] ? journal_dir : NULL;
     r.job_id = next_job_id++;
@@ -572,9 +832,236 @@ void ui_arc_enter_password(Tab *t) {
     if (v) arcview_retry(v);
 }
 
+bool ui_arc_in_archive(const wchar_t *path) {
+    wchar_t a[ADDR_MAX], in[ADDR_MAX];
+    return path && arcview_split(path, a, ADDR_MAX, in, ADDR_MAX);
+}
+
+/* ---- changes: add, rename and delete, as one update job ---------------------------------------------------- */
+
+static void free_paths(wchar_t ***list, int *n) {
+    for (int i = 0; *list && i < *n; i++) free((*list)[i]);
+    free(*list);
+    *list = NULL;
+    *n = 0;
+}
+
+/* inner\leaf, or leaf at the archive's root */
+static bool inner_join(wchar_t *out, int cap, const wchar_t *inner, const wchar_t *leaf) {
+    int n = inner[0] ? _snwprintf(out, (size_t)cap, L"%ls\\%ls", inner, leaf) : _snwprintf(out, (size_t)cap, L"%ls", leaf);
+    if (n < 0 || n >= cap) { out[0] = 0; return false; }
+    return true;
+}
+
+/* An entry is at path, or a folder is (folders may only be implied by the paths below them). */
+static bool taken_in(const ArcView *v, const wchar_t *path) {
+    size_t n = wcslen(path);
+    for (int i = 0; i < v->count; i++) {
+        const wchar_t *p = v->ents[i].path;
+        if (!_wcsnicmp(p, path, n) && (p[n] == 0 || p[n] == L'\\')) return true;
+    }
+    return false;
+}
+
+static const char *name_problem(OpsName k, const char *name, char *buf, int cap) {
+    switch (k) {
+    case OPS_NAME_EMPTY: return "Enter a name.";
+    case OPS_NAME_CHARS: return "Names can't contain \\ / : * ? \" < > |. Choose another name.";
+    case OPS_NAME_RESERVED: snprintf(buf, (size_t)cap, "\"%s\" is reserved by Windows. Choose another name.", name); return buf;
+    case OPS_NAME_DOTS: return "Use a name other than . or .., and remove any space or period at the end.";
+    case OPS_NAME_LONG: return "That name is too long. Use 255 characters or fewer.";
+    default: return NULL;
+    }
+}
+
+/* One update of v's archive: the engine writes a temporary sibling, checks it, then puts it in place. The archive
+ * must be as it was listed (size and time); encrypted entries keep their password, and hidden names stay hidden. */
+static void start_update(ArcView *v, const ArcUpdateOp *ops, int n, const wchar_t *folder, const char *select) {
+    AJob *j = new_job(J_UPDATE, v->archive);
+    if (!j) return;
+    if (!path_parent(v->archive, j->dest, ADDR_MAX)) j->dest[0] = 0;
+    u8_from_w(j->dest_u8, sizeof j->dest_u8, j->dest, -1);
+    j->count = n;
+    if (folder) wcsncpy(j->select_in, folder, ADDR_MAX - 1);
+    if (select) snprintf(j->select, sizeof j->select, "%s", select);
+    ArcRequest r;
+    memset(&r, 0, sizeof r);
+    r.op = ARC_OP_UPDATE;
+    r.archive = v->archive;
+    r.edits = ops;
+    r.edit_count = n;
+    r.journal_dir = journal_dir[0] ? journal_dir : NULL;
+    r.job_id = next_job_id++;
+    r.expect_size = v->size;
+    r.expect_mtime = v->mtime;
+    r.password = v->any_encrypted || v->names_hidden;   /* new entries get the archive's password */
+    r.encrypt_headers = v->names_hidden;
+    start_job(j, &r);
+}
+
+/* The one row the action is for: the selected one, or the focused one with nothing selected. */
+static const FsEntry *one_row(Tab *t) {
+    if (t->sel.count > 1) return NULL;
+    for (int i = 0, n = tab_count(t); i < n; i++) {
+        const FsEntry *e = tab_at(t, i);
+        if (t->sel.count ? tab_selected(t, e->id) : e->id == t->focus) return e;
+    }
+    return NULL;
+}
+
+void ui_arc_rename(Tab *t) {
+    if (!ui_arc_can_rename(t)) {
+        if (ui_arc_ready(t) && selected_rows(t) > 1) app_toast("Select one entry to rename.");
+        return;
+    }
+    const FsEntry *e = one_row(t);
+    if (!e) return;
+    memset(&R, 0, sizeof R);
+    R.open = R.focus = true;
+    wcsncpy(R.path, t->path, ADDR_MAX - 1);
+    snprintf(R.old, sizeof R.old, "%s", e->name);
+    snprintf(R.name, sizeof R.name, "%s", e->name);
+}
+
+static void rename_submit(void) {
+    wchar_t archive[ADDR_MAX], inner[ADDR_MAX], wn[NAME_MAX_U8], wo[NAME_MAX_U8], from[ADDR_MAX], to[ADDR_MAX];
+    ArcView *v = arcview_split(R.path, archive, ADDR_MAX, inner, ADDR_MAX) ? arcview_find(archive, false) : NULL;
+    if (!v || v->state != AV_READY) { R.open = false; return; }
+    w_from_u8(wn, countof(wn), R.name, -1);
+    w_from_u8(wo, countof(wo), R.old, -1);
+    char buf[300];
+    const char *problem = name_problem(ops_check_name(wn), R.name, buf, sizeof buf);
+    if (problem) { snprintf(R.error, sizeof R.error, "%s", problem); return; }
+    if (!wcscmp(wn, wo)) { R.open = false; return; }
+    if (!inner_join(from, ADDR_MAX, inner, wo) || !inner_join(to, ADDR_MAX, inner, wn)) {
+        snprintf(R.error, sizeof R.error, "That name is too long. Use 255 characters or fewer.");
+        return;
+    }
+    if (_wcsicmp(wn, wo) && taken_in(v, to)) {   /* a change of case only is a rename of the same entry */
+        snprintf(R.error, sizeof R.error, "An item named \"%s\" is already here. Choose another name.", R.name);
+        return;
+    }
+    ArcUpdateOp op = { ARC_EDIT_RENAME, from, NULL, to };
+    R.open = false;
+    start_update(v, &op, 1, R.path, R.name);
+}
+
+static void delete_close(void) {
+    free_paths(&DL.items, &DL.count);
+    DL.open = false;
+}
+
+void ui_arc_delete(Tab *t) {
+    if (!ui_arc_can_delete(t)) return;
+    wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
+    if (!view_of(t, archive, ADDR_MAX, inner, ADDR_MAX)) return;
+    delete_close();
+    memset(&DL, 0, sizeof DL);
+    int n = tab_count(t);
+    DL.items = calloc((size_t)n + 1, sizeof *DL.items);
+    if (!DL.items) return;
+    for (int i = 0; i < n; i++) {
+        const FsEntry *e = tab_at(t, i);
+        if (!(t->sel.count ? tab_selected(t, e->id) : e->id == t->focus)) continue;
+        wchar_t leaf[NAME_MAX_U8], full[ADDR_MAX];
+        w_from_u8(leaf, countof(leaf), e->name, -1);
+        if (!inner_join(full, ADDR_MAX, inner, leaf) || !(DL.items[DL.count] = w_dup(full))) continue;
+        if (!DL.count) { snprintf(DL.first, sizeof DL.first, "%s", e->name); DL.first_dir = fs_is_dir(e); }
+        DL.count++;
+    }
+    if (!DL.count) { delete_close(); return; }
+    wcsncpy(DL.path, t->path, ADDR_MAX - 1);
+    DL.open = true;
+}
+
+static void delete_submit(void) {
+    wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
+    ArcView *v = arcview_split(DL.path, archive, ADDR_MAX, inner, ADDR_MAX) ? arcview_find(archive, false) : NULL;
+    ArcUpdateOp *ops = v && v->state == AV_READY ? calloc((size_t)DL.count, sizeof *ops) : NULL;
+    for (int i = 0; ops && i < DL.count; i++) {
+        ops[i].edit = ARC_EDIT_DELETE;
+        ops[i].path = DL.items[i];
+    }
+    if (ops) start_update(v, ops, DL.count, NULL, NULL);
+    free(ops);
+    delete_close();
+}
+
+static void add_close(void) {
+    free_paths(&AD.paths, &AD.count);
+    free(AD.taken);
+    AD.taken = NULL;
+    AD.open = false;
+}
+
+/* replace: items whose names are taken replace those entries (a folder is merged); otherwise they are left out */
+static void add_start(bool replace) {
+    wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
+    ArcView *v = arcview_split(AD.path, archive, ADDR_MAX, inner, ADDR_MAX) ? arcview_find(archive, false) : NULL;
+    if (!v || v->state != AV_READY) { add_close(); return; }
+    ArcUpdateOp *ops = calloc((size_t)AD.count, sizeof *ops);
+    wchar_t (*names)[ADDR_MAX] = calloc((size_t)AD.count, sizeof *names);
+    int k = 0;
+    char first[NAME_MAX_U8] = "";
+    for (int i = 0; ops && names && i < AD.count; i++) {
+        if (AD.taken[i] && !replace) continue;
+        if (!inner_join(names[k], ADDR_MAX, inner, path_leaf(AD.paths[i]))) continue;
+        ops[k].edit = ARC_EDIT_ADD;
+        ops[k].path = names[k];
+        ops[k].disk = AD.paths[i];
+        if (!k) u8_from_w(first, sizeof first, path_leaf(AD.paths[i]), -1);
+        k++;
+    }
+    if (k) start_update(v, ops, k, AD.path, first);
+    free(ops);
+    free(names);
+    add_close();
+}
+
+void ui_arc_add(const wchar_t *dest, const wchar_t *const *paths, int n) {
+    wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
+    if (n <= 0 || !arcview_split(dest, archive, ADDR_MAX, inner, ADDR_MAX)) return;
+    ArcView *v = arcview_find(archive, false);
+    if (!v || v->state != AV_READY) { app_toast("Wait for the archive to open, then try again."); return; }
+    const char *why = change_refusal(v);
+    if (why) { app_toast("%s", why); return; }
+    if (updating(v->archive)) { app_toast("Wait for the archive to finish updating, then try again."); return; }
+    if (free_slot() < 0) { app_toast("Wait for an archive job to finish, then try again."); return; }
+    for (int i = 0; i < n; i++)
+        if (paths[i] && ops_inside(v->archive, paths[i])) { app_toast("Can't add an archive to itself."); return; }
+    add_close();
+    memset(&AD, 0, sizeof AD);
+    AD.paths = calloc((size_t)n, sizeof *AD.paths);
+    AD.taken = calloc((size_t)n, sizeof *AD.taken);
+    if (!AD.paths || !AD.taken) { add_close(); return; }
+    for (int i = 0; i < n; i++) {
+        if (!paths[i] || !(AD.paths[AD.count] = w_dup(paths[i]))) continue;
+        wchar_t full[ADDR_MAX];
+        if (inner_join(full, ADDR_MAX, inner, path_leaf(paths[i])) && taken_in(v, full)) {
+            AD.taken[AD.count] = true;
+            if (!AD.ntaken++) u8_from_w(AD.first_taken, sizeof AD.first_taken, path_leaf(paths[i]), -1);
+        }
+        AD.count++;
+    }
+    wcsncpy(AD.path, dest, ADDR_MAX - 1);
+    if (!AD.count) add_close();
+    else if (AD.ntaken) AD.open = true;   /* asks: replace them, or skip them */
+    else add_start(false);
+}
+
+void ui_arc_add_files(Tab *t) {
+    wchar_t archive[ADDR_MAX], inner[ADDR_MAX], dir[ADDR_MAX];
+    if (!ui_arc_can_change(t) || !view_of(t, archive, ADDR_MAX, inner, ADDR_MAX)) return;
+    if (!path_parent(archive, dir, ADDR_MAX)) dir[0] = 0;
+    wchar_t **list = NULL;
+    int n = shell_pick_files(dir, L"Add files", &list);
+    if (n > 0) ui_arc_add(t->path, (const wchar_t *const *)list, n);
+    free_paths(&list, &n);
+}
+
 /* ---- sheets ------------------------------------------------------------------------------------------------------ */
 
-bool ui_arc_sheet_open(void) { return P.open || Q.open || E.open || K.open; }
+bool ui_arc_sheet_open(void) { return P.open || Q.open || E.open || K.open || R.open || DL.open || AD.open; }
 
 static void title_row(uint32_t glyph, const char *text, BareColor c) {
     bare_row(.gap = 10, .align = BARE_CENTER) {
@@ -793,11 +1280,323 @@ static void info_row(const char *label, const char *value) {
     }
 }
 
-static void quick_close(void) {
-    for (int i = 0; i < K.count; i++) free(K.paths[i]);
-    free(K.paths);
-    K.paths = NULL;
-    K.open = false;
+/* ---- Rename, Delete, and the Replace question for added items ---------------------------------------------- */
+
+static void rename_sheet(void) {
+    wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
+    if (escape || !arcview_split(R.path, archive, ADDR_MAX, inner, ADDR_MAX)) { R.open = false; return; }
+    char an[NAME_MAX_U8], line[NAME_MAX_U8 * 2 + 40];
+    u8_from_w(an, sizeof an, path_leaf(archive), -1);
+    snprintf(line, sizeof line, "Rename \"%s\" in \"%s\".", R.old, an);
+    SHEET("arc_rn", "Rename", 480) {
+        title_row(IC_RENAME, "Rename", L.accent);
+        body(line, L.muted);
+        BareBox box = field_box(R.error[0] != 0);
+        if (R.focus) { R.focus = false; bare_focus(BARE_ID("arc_rn_field")); bare_edit(BARE_ID("arc_rn_field"), BARE_EDIT_SELECT_ALL); }
+        char before[sizeof R.name];
+        memcpy(before, R.name, sizeof before);
+        BareState f = bare_input(R.name, sizeof R.name, .id = BARE_ID("arc_rn_field"), .style = &box, .width = BARE_GROW,
+                                 .caret = L.accent, .label = "Name");
+        if (strcmp(before, R.name)) R.error[0] = 0;
+        if (R.error[0]) note(R.error, L.danger);
+        bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+            bool cancel = ui_button(BARE_ID("arc_rn_cancel"), 0, "Cancel", true, false).clicked;
+            bool go = ui_button(BARE_ID("arc_rn_ok"), IC_RENAME, "Rename", R.name[0] != 0, true).clicked ||
+                      (f.submitted && R.name[0]);
+            if (cancel) R.open = false;
+            else if (go) rename_submit();
+        }
+    }
+}
+
+static void delete_sheet(void) {
+    wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
+    if (escape || !arcview_split(DL.path, archive, ADDR_MAX, inner, ADDR_MAX)) { delete_close(); return; }
+    char an[NAME_MAX_U8], title[NAME_MAX_U8 + 32], line[NAME_MAX_U8 * 2 + 120];
+    u8_from_w(an, sizeof an, path_leaf(archive), -1);
+    if (DL.count == 1) {
+        snprintf(title, sizeof title, "Delete \"%s\"?", DL.first);
+        snprintf(line, sizeof line, DL.first_dir ? "This removes the folder \"%s\" and everything in it from \"%s\"."
+                                                 : "This removes \"%s\" from \"%s\".", DL.first, an);
+    } else {
+        snprintf(title, sizeof title, "Delete %d entries?", DL.count);
+        snprintf(line, sizeof line, "This removes %d entries from \"%s\". A folder is removed with everything in it.",
+                 DL.count, an);
+    }
+    SHEET("arc_dl", title, 480) {
+        title_row(IC_DELETE, title, L.danger);
+        body(line, L.muted);
+        note("Entries deleted from an archive don't go to the Recycle Bin. You can't undo this.", L.muted);
+        bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+            bool cancel = ui_button(BARE_ID("arc_dl_cancel"), 0, "Cancel", true, false).clicked;
+            bool go = ui_button(BARE_ID("arc_dl_ok"), IC_DELETE, "Delete", true, true).clicked ||
+                      bare_key_pressed(BARE_KEY_ENTER);
+            if (cancel) delete_close();
+            else if (go) delete_submit();
+        }
+    }
+}
+
+static void add_sheet(void) {
+    wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
+    if (escape || !arcview_split(AD.path, archive, ADDR_MAX, inner, ADDR_MAX)) { add_close(); return; }
+    char an[NAME_MAX_U8], line[NAME_MAX_U8 * 2 + 120];
+    u8_from_w(an, sizeof an, path_leaf(archive), -1);
+    if (AD.ntaken == 1) snprintf(line, sizeof line, "\"%s\" already has \"%s\" in this folder.", an, AD.first_taken);
+    else snprintf(line, sizeof line, "\"%s\" already has %d of these names in this folder.", an, AD.ntaken);
+    SHEET("arc_ad", "Name already in use", 520) {
+        title_row(IC_WARN, "Name already in use", L.accent);
+        body(line, L.muted);
+        note("Replace puts the new item in place of the entry. A folder is merged: entries that aren't in the new folder "
+             "stay.", L.muted);
+        bool some_free = AD.ntaken < AD.count;
+        if (some_free) note("Skip adds only the items whose names are free.", L.muted);
+        bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+            bool cancel = ui_button(BARE_ID("arc_ad_cancel"), 0, "Cancel", true, false).clicked;
+            bool skip = some_free && ui_button(BARE_ID("arc_ad_skip"), 0, "Skip", true, false).clicked;
+            bool replace = ui_button(BARE_ID("arc_ad_replace"), 0, "Replace", true, true).clicked ||
+                           bare_key_pressed(BARE_KEY_ENTER);
+            if (cancel) add_close();
+            else if (skip) add_start(false);
+            else if (replace) add_start(true);
+        }
+    }
+}
+
+/* ---- Compress… ------------------------------------------------------------------------------------------------ */
+
+static void option_label(const char *label) {
+    bare_row(.width = 130, .pad = { 6, 0, 0, 0 }) {
+        bare_text(label, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true, .shadow = L.text_shadow);
+    }
+}
+
+/* One option as a row of chips, the label on the left; the chip clicked, or -1. why: when the option isn't
+ * available for the chosen format, the chips are dimmed and why is their tooltip and accessible description. */
+static int chips(const char *id, const char *label, const char *const *names, int n, int current, const char *why) {
+    int picked = -1;
+    bare_row(.width = BARE_GROW, .gap = 12) {
+        option_label(label);
+        bare_row(.id = BARE_IDI(id, 99), .width = BARE_GROW, .gap = 6, .opacity = why ? 0.5f : 1.0f,
+                 .a11y = { .role = BARE_ROLE_GROUP, .label = label, .help = why }) {
+            for (int i = 0; i < n; i++) {
+                bool on = i == current;
+                bare_row(.id = BARE_IDI(id, (uint32_t)i), .pad = { 5, 11, 5, 11 }, .gap = 5, .align = BARE_CENTER,
+                         .radius = L.liquid ? 999.0f : 4.0f, .color = on ? L.accent_soft : BARE_CLEAR, .border = 1,
+                         .border_color = on ? L.accent : L.field_border,
+                         .hover = { .color = why ? BARE_CLEAR : on ? L.accent_soft : L.hover },
+                         .a11y = { .role = BARE_ROLE_RADIO, .label = names[i], .help = why, .checked = on,
+                                   .disabled = why != NULL, .index = i + 1, .count = n },
+                         .focusable = !why, .animate = L.fast) {
+                    BareState s = bare_this();
+                    ui_arc_tip(BARE_IDI(id, (uint32_t)i), s, why);
+                    if (!why && (s.clicked || (s.focused && (bare_key_pressed(BARE_KEY_SPACE) || bare_key_pressed(BARE_KEY_ENTER)))))
+                        picked = i;
+                    if (on) ui_icon(IC_CHECK, 10, L.accent);
+                    bare_text(names[i], .font = app.font, .size = 12.5f, .color = L.text, .nowrap = true);
+                }
+            }
+        }
+    }
+    return picked;
+}
+
+/* The output name with the format's extension added when it was left off. */
+static void compress_output(wchar_t *out, int cap) {
+    wchar_t name[NAME_MAX_U8];
+    w_from_u8(name, countof(name), K.name, -1);
+    const wchar_t *ext = ext_of_kind(K.kind);
+    size_t n = wcslen(name), e = wcslen(ext);
+    bool has = n > e && !_wcsicmp(name + n - e, ext);
+    if (K.kind == ARC_KIND_TGZ && n > 4 && !_wcsicmp(name + n - 4, L".tgz")) has = true;
+    _snwprintf(out, (size_t)cap, has ? L"%ls" : L"%ls%ls", name, ext);
+    out[cap - 1] = 0;
+}
+
+static void compress_fail(const char *title, const char *text) {
+    K.error_title = title;
+    snprintf(K.error, sizeof K.error, "%s", text);
+}
+
+static void compress_submit(void) {
+    bool tgz = K.kind == ARC_KIND_TGZ;
+    wchar_t name[NAME_MAX_U8], out[NAME_MAX_U8], raw[ADDR_MAX], dest[ADDR_MAX], a[ADDR_MAX], in[ADDR_MAX];
+    char buf[400], out8[NAME_MAX_U8];
+    K.error_title = NULL;
+    K.error[0] = 0;
+    w_from_u8(name, countof(name), K.name, -1);
+    if (ops_check_name(name) == OPS_NAME_EMPTY) { compress_fail("Name required", "Enter a name for the archive."); return; }
+    compress_output(out, countof(out));
+    u8_from_w(out8, sizeof out8, out, -1);
+    OpsName k = ops_check_name(out);
+    if (k != OPS_NAME_OK) { compress_fail("Name not allowed", name_problem(k, out8, buf, sizeof buf)); return; }
+    w_from_u8(raw, ADDR_MAX, K.dest, -1);
+    bool absolute = (raw[0] && raw[1] == L':' && (raw[2] == L'\\' || raw[2] == L'/')) || (raw[0] == L'\\' && raw[1] == L'\\');
+    DWORD at = absolute && path_normalize(dest, ADDR_MAX, raw) ? GetFileAttributesW(dest) : INVALID_FILE_ATTRIBUTES;
+    if (at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY) || arcview_split(dest, a, ADDR_MAX, in, ADDR_MAX)) {
+        snprintf(buf, sizeof buf, "%s isn't available or you can't write there. Pick another folder, then try again.",
+                 K.dest[0] ? K.dest : "This destination");
+        compress_fail("Choose another destination", buf);
+        return;
+    }
+    for (int i = 0; i < K.count; i++)
+        if (ops_inside(dest, K.paths[i])) {
+            compress_fail("Choose another destination", "The new archive can't be saved inside a folder it compresses. "
+                                                         "Pick another folder, then try again.");
+            return;
+        }
+    if (K.encrypt && !tgz && !K.pw[0]) { compress_fail("Password required", "Turn off Encryption or enter a password."); return; }
+    if (K.encrypt && !tgz && strcmp(K.pw, K.pw2)) {
+        compress_fail("Passwords don't match", "Enter the same password in both fields.");
+        return;
+    }
+    if (!tgz && K.vol == VOL_OTHER && !parse_size(K.vol_text)) {
+        compress_fail("Option not available", "Split volumes needs a size of 64 KB or more. Enter a size such as 20 MB.");
+        return;
+    }
+    wcsncpy(K.dir, dest, ADDR_MAX - 1);
+    wcsncpy(K.out, out, countof(K.out) - 1);
+    wchar_t full[ADDR_MAX];
+    if (path_join(full, ADDR_MAX, K.dir, K.out) && GetFileAttributesW(full) != INVALID_FILE_ATTRIBUTES) {
+        K.replace_ask = true;   /* asks: replace it, or go back and choose another name */
+        return;
+    }
+    start_create(false);
+    quick_close();
+}
+
+static void compress_sheet(void) {
+    bool zip = K.kind == ARC_KIND_ZIP, seven = K.kind == ARC_KIND_7Z, tgz = K.kind == ARC_KIND_TGZ;
+    char title[64], out8[NAME_MAX_U8], items[32], mem[32];
+    wchar_t out[NAME_MAX_U8];
+    compress_output(out, countof(out));
+    u8_from_w(out8, sizeof out8, out, -1);
+    snprintf(title, sizeof title, K.count == 1 ? "Compress 1 item" : "Compress %d items", K.count);
+    snprintf(items, sizeof items, K.count == 1 ? "1 item" : "%d items", K.count);
+    fmt_size(mem, sizeof mem, memory_for(K.kind, K.preset, K.threads));
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    int cpus = si.dwNumberOfProcessors ? (int)si.dwNumberOfProcessors : 1;
+    float fields_h = app.win.y - 360;
+    if (fields_h < 160) fields_h = 160;
+    BareState nf = { 0 };
+    SHEET("arc_cz", title, 660) {
+        title_row(IC_ZIP, title, L.accent);
+        body("Choose how to compress the selected items.", L.muted);
+        bare_column(.id = BARE_ID("arc_cz_fields"), .width = BARE_GROW, .gap = 9, .max_height = fields_h,
+                    .scroll = BARE_SCROLL_Y, .pad = { 0, 8, 0, 0 }) {
+            bool name_bad = K.error_title && (!strcmp(K.error_title, "Name required") || !strcmp(K.error_title, "Name not allowed"));
+            bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER) {
+                option_label("Output name");
+                BareBox box = field_box(name_bad);
+                if (K.focus) { K.focus = false; bare_focus(BARE_ID("arc_cz_name")); bare_edit(BARE_ID("arc_cz_name"), BARE_EDIT_SELECT_ALL); }
+                nf = bare_input(K.name, sizeof K.name, .id = BARE_ID("arc_cz_name"), .style = &box, .width = BARE_GROW,
+                                .caret = L.accent, .label = "Output name",
+                                .help = "The file name for the new archive. The extension is added from the chosen format "
+                                        "if you leave it off.");
+            }
+            bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER) {
+                option_label("Destination");
+                BareBox box = field_box(K.error_title && !strcmp(K.error_title, "Choose another destination"));
+                bare_input(K.dest, sizeof K.dest, .id = BARE_ID("arc_cz_dest"), .style = &box, .width = BARE_GROW,
+                           .caret = L.accent, .label = "Destination", .help = "Where the new archive is saved.");
+                if (ui_button(BARE_ID("arc_cz_pick"), IC_FOLDER, "Change folder" ELLIPSIS, true, false).clicked) {
+                    wchar_t init[ADDR_MAX], picked[ADDR_MAX];
+                    w_from_u8(init, ADDR_MAX, K.dest, -1);
+                    if (shell_pick_folder(init, picked, ADDR_MAX)) u8_from_w(K.dest, sizeof K.dest, picked, -1);
+                }
+            }
+            static const char *const formats[] = { "ZIP", "7z", "tar.gz" };
+            int f = chips("arc_cz_fmt", "Format", formats, 3, zip ? 0 : seven ? 1 : 2, NULL);
+            if (f >= 0) K.kind = f == 0 ? ARC_KIND_ZIP : f == 1 ? ARC_KIND_7Z : ARC_KIND_TGZ;
+            if (tgz)
+                note("tar.gz archives can be created and extracted here. They can't be edited in place or encrypted. "
+                     "Choose 7z or ZIP if you need those options.", L.muted);
+            static const char *const presets[] = { "Store", "Fast", "Normal", "Ultra" };
+            int p = chips("arc_cz_pre", "Preset", presets, 4, K.preset, NULL);
+            if (p >= 0) K.preset = p;
+            const char *thread_names[7] = { "Auto" };
+            static const char *const counts[] = { "1", "2", "4", "8", "16", "32" };
+            static const int count_v[] = { 1, 2, 4, 8, 16, 32 };
+            int nt = 1, cur_t = 0;
+            for (int i = 0; i < 6 && count_v[i] <= cpus; i++) {
+                if (K.threads == count_v[i]) cur_t = nt;
+                thread_names[nt++] = counts[i];
+            }
+            int th = chips("arc_cz_thr", "Thread limit", thread_names, nt, cur_t, NULL);
+            if (th >= 0) K.threads = th == 0 ? 0 : atoi(thread_names[th]);
+            static const char *const on_off[] = { "On", "Off" };
+            const char *solid_why = seven ? NULL : tgz ? "Solid mode isn't available for tar.gz. Choose 7z to compress files together."
+                                                       : "Solid mode isn't available for ZIP. Choose another option or format.";
+            int so = chips("arc_cz_solid", "Solid mode", on_off, 2, seven && K.solid ? 0 : 1, solid_why);
+            if (so >= 0) K.solid = so == 0;
+            static const char *const vols[] = { "None", "5 MB", "10 MB", "25 MB", "50 MB", "100 MB", "Other" ELLIPSIS };
+            const char *vol_why = tgz ? "tar.gz doesn't support split volumes. Choose 7z instead." : NULL;
+            int vo = chips("arc_cz_vol", "Split volumes", vols, 7, tgz ? 0 : K.vol, vol_why);
+            if (vo >= 0) K.vol = vo;
+            if (!tgz && K.vol == VOL_OTHER) {
+                bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER) {
+                    option_label("Volume size");
+                    BareBox box = field_box(K.error_title && !strcmp(K.error_title, "Option not available"));
+                    bare_input(K.vol_text, sizeof K.vol_text, .id = BARE_ID("arc_cz_volsize"), .style = &box, .width = 160,
+                               .caret = L.accent, .label = "Volume size", .help = "Enter a size such as 20 MB.");
+                    note("Enter a size such as 20 MB.", L.muted);
+                }
+            }
+            static const char *const encs[] = { "None", "AES-256" };
+            const char *enc_why = tgz ? "tar.gz doesn't support encryption. Choose 7z or ZIP to add a password." : NULL;
+            int en = chips("arc_cz_enc", "Encryption", encs, 2, K.encrypt && !tgz ? 1 : 0, enc_why);
+            if (en >= 0) K.encrypt = en == 1;
+            if (K.encrypt && !tgz) {
+                bool pw_bad = K.error_title && (!strcmp(K.error_title, "Password required") || !strcmp(K.error_title, "Passwords don't match"));
+                bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER) {
+                    option_label("Password");
+                    BareBox box = field_box(pw_bad);
+                    bare_input(K.pw, sizeof K.pw, .id = BARE_ID("arc_cz_pw"), .style = &box, .width = BARE_GROW,
+                               .caret = L.accent, .password = true, .label = "Password",
+                               .help = "Enter the password used to open the archive.");
+                }
+                bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER) {
+                    option_label("Confirm password");
+                    BareBox box = field_box(pw_bad);
+                    bare_input(K.pw2, sizeof K.pw2, .id = BARE_ID("arc_cz_pw2"), .style = &box, .width = BARE_GROW,
+                               .caret = L.accent, .password = true, .label = "Confirm password",
+                               .help = "Enter the same password again.");
+                }
+                static const char *const off_on[] = { "Off", "On" };
+                const char *hide_why = zip ? "File names in ZIP archives stay visible. Choose 7z to encrypt file names." : NULL;
+                int hn = chips("arc_cz_hide", "Encrypt file names", off_on, 2, seven && K.hide_names ? 1 : 0, hide_why);
+                if (hn >= 0) K.hide_names = hn == 1;
+                if (zip) {
+                    bare_text("Compatibility", .font = app.font, .size = 12.5f, .weight = BARE_SEMIBOLD, .color = L.text,
+                              .shadow = L.text_shadow);
+                    note("Encrypted ZIP files need a tool that supports AES-256, such as 7-Zip or WinZip. Windows' built-in "
+                         "zip support may not open them. Choose 7z if the recipient may not have a compatible tool.", L.muted);
+                }
+            }
+        }
+        char dest_line[ADDR_MAX * 3];
+        snprintf(dest_line, sizeof dest_line, "%s", K.dest);
+        bare_column(.width = BARE_GROW, .padding = 12, .gap = 6, .radius = L.liquid ? 12.0f : 4.0f, .color = L.field,
+                    .border = 1, .border_color = L.hairline) {
+            info_row("Destination", dest_line);
+            info_row("Output name", out8);
+            info_row("Format", kind_name(K.kind));
+            info_row("Source items", items);
+            info_row("Estimated memory", mem);
+        }
+        if (K.error_title) {
+            bare_text(K.error_title, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.danger,
+                      .shadow = L.text_shadow);
+            note(K.error, L.danger);
+        }
+        bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+            bool cancel = ui_button(BARE_ID("arc_cz_cancel"), 0, "Cancel", true, false).clicked;
+            bool go = ui_button(BARE_ID("arc_cz_ok"), IC_ZIP, "Compress", true, true).clicked || nf.submitted;
+            if (cancel) quick_close();
+            else if (go) compress_submit();
+        }
+    }
 }
 
 static void quick_sheet(void) {
@@ -808,11 +1607,7 @@ static void quick_sheet(void) {
     u8_from_w(dest, sizeof dest, K.dir, -1);
     u8_from_w(out, sizeof out, K.out, -1);
     snprintf(items, sizeof items, K.count == 1 ? "1 item" : "%d items", K.count);
-    SYSTEM_INFO si;
-    GetSystemInfo(&si);
-    unsigned cpus = si.dwNumberOfProcessors ? si.dwNumberOfProcessors : 1;
-    /* Normal preset: Deflate needs little per thread; LZMA2 with its 16 MB dictionary about 190 MB per two */
-    fmt_size(mem, sizeof mem, zip ? (uint64_t)cpus * 2000000u : (uint64_t)((cpus + 1) / 2) * 190000000u);
+    fmt_size(mem, sizeof mem, memory_for(K.kind, K.preset, K.threads));
     const char *title = zip ? "Quick ZIP" : "Quick 7z";
     if (K.replace_ask) {
         snprintf(line, sizeof line, "%s already has \"%s\". Choose another name, or replace it. The new archive is "
@@ -829,6 +1624,7 @@ static void quick_sheet(void) {
         }
         return;
     }
+    if (K.custom) { compress_sheet(); return; }
     if (K.count == 1) snprintf(line, sizeof line, "Compress 1 item into \"%s\" in %s.", out, dest);
     else snprintf(line, sizeof line, "Compress %d items into \"%s\" in %s.", K.count, out, dest);
     SHEET("arc_qk", title, 520) {
@@ -892,25 +1688,57 @@ void ui_arc_sheet(void) {
     escape = escape_down && !escape_was_down;
     escape_was_down = escape_down;
     frame_count++;
-    tip_overlay();
     if (P.open) password_sheet();
     else if (Q.open) conflict_sheet();
     else if (E.open) extract_sheet();
     else if (K.open) quick_sheet();
+    else if (R.open) rename_sheet();
+    else if (DL.open) delete_sheet();
+    else if (AD.open) add_sheet();
+    tip_overlay();   /* last: over the sheets, whose options have tooltips too */
 }
 
 /* ---- the transfer panel ---------------------------------------------------------------------------------------- */
 
 bool ui_arc_panel_wanted(void) {
     for (int i = 0; i < MAX_JOBS; i++)
-        if (jobs[i].used && (jobs[i].ended || now_ms() - jobs[i].started > 400 || jobs[i].cancelling)) return true;
+        if (jobs[i].used && jobs[i].kind != J_PREVIEW && (jobs[i].ended || now_ms() - jobs[i].started > 400 || jobs[i].cancelling)) return true;
     return false;
 }
 
 static void outcome(const AJob *j, const char **title, char *text, int cap, bool *problem) {
     const ArcResult *r = &j->res;
     *problem = true;
-    bool create = j->kind == J_CREATE;
+    bool update = j->kind == J_UPDATE, create = j->kind == J_CREATE || update;
+    if (update && r->status == ARC_REFUSED) {
+        switch (r->refusal) {
+        case ARC_REFUSE_CHANGED:
+            *title = "The archive changed";
+            snprintf(text, (size_t)cap, "\"%s\" changed after Conqueror read it, so nothing was changed. Conqueror read it "
+                                        "again. Try again.", j->name);
+            return;
+        case ARC_REFUSE_ERRORS:
+            *title = "Can't change this archive";
+            snprintf(text, (size_t)cap, "\"%s\" has errors, so it can't be changed safely. Extract the files, then "
+                                        "compress them into a new archive.", j->name);
+            return;
+        case ARC_REFUSE_DEST:
+            *title = "Name not allowed";
+            snprintf(text, (size_t)cap, "A name isn't allowed in an archive. The archive was not changed. Choose another "
+                                        "name.");
+            return;
+        default:
+            *title = "Can't change this archive";
+            snprintf(text, (size_t)cap, "This action isn't available for this archive. \"%s\" was not changed.", j->name);
+            return;
+        }
+    }
+    if (update && r->status == ARC_EXISTS) {
+        *title = "Name already in use";
+        snprintf(text, (size_t)cap, "\"%s\" already has an item with that name in this folder. The archive was not "
+                                    "changed. Choose another name.", j->name);
+        return;
+    }
     switch (r->status) {
     case ARC_OK:
         *problem = false;
@@ -949,7 +1777,8 @@ static void outcome(const AJob *j, const char **title, char *text, int cap, bool
         return;
     case ARC_CANCELLED: case ARC_NO_PASSWORD:
         *problem = false;
-        if (create) { *title = "Compression canceled"; snprintf(text, (size_t)cap, "The incomplete archive was removed."); }
+        if (update) { *title = "Update canceled"; snprintf(text, (size_t)cap, "The original archive was not changed."); }
+        else if (create) { *title = "Compression canceled"; snprintf(text, (size_t)cap, "The incomplete archive was removed."); }
         else if (j->kind == J_TEST) { *title = "Test canceled"; snprintf(text, (size_t)cap, "The archive was not changed."); }
         else {
             *title = "Extraction canceled";
@@ -984,8 +1813,9 @@ static void outcome(const AJob *j, const char **title, char *text, int cap, bool
     case ARC_WORKER_STOPPED: case ARC_PROTOCOL:
         *title = create ? "Compression stopped unexpectedly" : "7-Zip stopped unexpectedly";
         if (create)
-            snprintf(text, (size_t)cap, "7-Zip stopped while compressing \"%s\". The original archive was kept and "
-                                        "incomplete files were removed. Try again.", j->name);
+            snprintf(text, (size_t)cap, "7-Zip stopped while %s \"%s\". The original archive was kept and "
+                                        "incomplete files were removed. Try again.", update ? "updating" : "compressing",
+                     j->name);
         else
             snprintf(text, (size_t)cap, "7-Zip stopped while reading \"%s\". Entries already extracted are listed in "
                                         "the transfer panel. Try again.", j->name);
@@ -1019,16 +1849,18 @@ static void running_row(AJob *j, int i) {
     ArcProgress p;
     arc_progress(j->job, &p);
     char title[NAME_MAX_U8 + 64], sub[200], a[32], b[32], el[32];
-    const char *verb = j->kind == J_TEST ? "Testing" : j->kind == J_CREATE ? "Compressing" : "Extracting";
-    if (j->kind == J_CREATE && p.phase == ARC_PHASE_VERIFY) verb = "Verifying";
-    if (j->kind == J_CREATE && p.phase == ARC_PHASE_PUBLISH) verb = "Saving";
+    bool writes = j->kind == J_CREATE || j->kind == J_UPDATE;
+    const char *verb = j->kind == J_TEST ? "Testing" : j->kind == J_CREATE ? "Compressing"
+                     : j->kind == J_UPDATE ? "Updating" : "Extracting";
+    if (writes && p.phase == ARC_PHASE_VERIFY) verb = "Verifying";
+    if (writes && p.phase == ARC_PHASE_PUBLISH) verb = "Saving";
     snprintf(title, sizeof title, "%s \"%s\"", verb, j->name);
     duration(el, sizeof el, now_ms() - j->started);
     fmt_size(a, sizeof a, p.done);
     fmt_size(b, sizeof b, p.total);
     if (j->cancelling) snprintf(sub, sizeof sub, "Stopping");
     else if (p.total) snprintf(sub, sizeof sub, "%s %s of %s  \xC2\xB7  Elapsed %s",
-                               j->kind == J_CREATE ? "Input" : j->kind == J_TEST ? "Tested" : "Extracted", a, b, el);
+                               writes ? "Input" : j->kind == J_TEST ? "Tested" : "Extracted", a, b, el);
     else snprintf(sub, sizeof sub, "Elapsed %s", el);
     double f = p.total ? (double)p.done / (double)p.total : 0;
     if (f > 1) f = 1;
@@ -1102,7 +1934,7 @@ static void ended_row(AJob *j, int i) {
 void ui_arc_panel(void) {
     for (int i = 0; i < MAX_JOBS; i++) {
         AJob *j = &jobs[i];
-        if (!j->used) continue;
+        if (!j->used || j->kind == J_PREVIEW) continue;
         if (!j->ended && now_ms() - j->started <= 400 && !j->cancelling) { bare_wake_in(0.45f); continue; }
         char label[NAME_MAX_U8 + 32];
         snprintf(label, sizeof label, "Archive job: %s", j->name);

@@ -78,8 +78,14 @@ static int targets(Tab *t, const FsEntry **out, int cap) {
 }
 
 bool ui_ops_can_new(const Tab *t) { return t && t->kind == LOC_DIR && t->path && !t->arc && !busy(); }
-bool ui_ops_can_rename(const Tab *t) { return t && tab_lists(t) && !t->arc && (t->sel.count >= 1 || t->focus) && !busy(); }
-bool ui_ops_can_delete(const Tab *t) { return t && tab_lists(t) && !t->arc && (t->sel.count > 0 || t->focus) && !busy(); }
+bool ui_ops_can_rename(const Tab *t) {
+    if (t && t->arc) return ui_arc_can_rename(t);   /* an entry in an archive: an update of the archive */
+    return t && tab_lists(t) && (t->sel.count >= 1 || t->focus) && !busy();
+}
+bool ui_ops_can_delete(const Tab *t) {
+    if (t && t->arc) return ui_arc_can_delete(t);
+    return t && tab_lists(t) && (t->sel.count > 0 || t->focus) && !busy();
+}
 
 /* Files only: Windows' share sheet doesn't take folders. */
 bool ui_ops_can_share(const Tab *t) {
@@ -268,6 +274,7 @@ void ui_ops_group(Tab *t, const wchar_t *const *paths, int n) {
 }
 
 void ui_ops_rename(Tab *t) {
+    if (t && t->arc) { ui_arc_rename(t); return; }
     if (!ui_ops_can_rename(t)) return;
     if (t->sel.count > 1) { close_sheet(); ui_rename_open(t); return; }   /* several: the bulk rename sheet */
     const FsEntry *e = NULL;
@@ -297,6 +304,7 @@ void ui_ops_search_cloud(Tab *t) {
 }
 
 void ui_ops_delete(Tab *t, bool permanent) {
+    if (t && t->arc) { ui_arc_delete(t); return; }   /* always permanent: an archive has no Recycle Bin */
     if (!ui_ops_can_delete(t)) return;
     int cap = t->sel.count ? t->sel.count : 1;
     const FsEntry **es = malloc(sizeof *es * (size_t)cap);

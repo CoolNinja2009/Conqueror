@@ -110,6 +110,10 @@ Sheet validation and failure messages:
 | Not enough free space | `Not enough space` | `There isn't enough free space in {destination} for {output}. Free some space or choose another folder, then try again.` | Retry, Cancel |
 | A selected item moved or changed before compression started | `Some items changed` | `{name} moved or changed before compression started. Refresh the folder and select the items again.` | Refresh, Cancel |
 
+Method, Dictionary and Save preset… aren't in the sheet yet: the archive engine has no fields for them. Not enough
+space comes from the job in the transfer panel, not from the sheet. The Some items changed check isn't built yet: a
+source that is gone fails the job with the engine's error.
+
 Passwords are never saved in presets. A saved preset stores the format, preset, method, dictionary, thread limit,
 solid mode, split-volume size, encryption choice and file-name encryption choice; Password and Confirm password
 are blank each time a preset is loaded.
@@ -221,6 +225,52 @@ Explain the conflict choices in the sheet, next to the buttons:
 Never replace a folder's unrelated files. If an archive has two entries that map to the same path after path
 cleanup or differ only in case on Windows, apply the same `Name already in use` question to the second entry; it
 must not silently overwrite the first.
+
+### Changing an archive
+
+These texts are for Add files…, paste, drop, Rename and Delete in an archive tab. Each change makes a new archive
+next to the old one, tests it with the same password, and then replaces the old archive.
+
+| When | Title | Body | Field and buttons |
+| --- | --- | --- | --- |
+| Rename (F2) | `Rename` | `Rename "{entry}" in "{archive}".` | `Name` (the old name, selected); Rename, Cancel |
+| The new name is taken | | `An item named "{name}" is already here. Choose another name.` | Under the field |
+| Delete one entry (Del) | `Delete "{entry}"?` | `This removes "{entry}" from "{archive}".` (a folder: `This removes the folder "{entry}" and everything in it from "{archive}".`) | Delete, Cancel |
+| Delete several entries | `Delete {count} entries?` | `This removes {count} entries from "{archive}". A folder is removed with everything in it.` | Delete, Cancel |
+| Under each Delete question | | `Entries deleted from an archive don't go to the Recycle Bin. You can't undo this.` | |
+| Added items have names that are taken | `Name already in use` | `"{archive}" already has "{name}" in this folder.` (several: `"{archive}" already has {count} of these names in this folder.`) | Replace, Skip, Cancel |
+| Notes under that question | | `Replace puts the new item in place of the entry. A folder is merged: entries that aren't in the new folder stay.` and, when some names are free, `Skip adds only the items whose names are free.` | |
+
+Toasts and transfer panel outcomes:
+
+| When | Title | Text |
+| --- | --- | --- |
+| The change is done (toast) | | `Archive updated. Updated "{archive}" in {folder}.` |
+| The change is canceled | `Update canceled` | `The original archive was not changed.` |
+| The archive changed on disk after Conqueror read it | `The archive changed` | `"{archive}" changed after Conqueror read it, so nothing was changed. Conqueror read it again. Try again.` |
+| The archive has errors | `Can't change this archive` | `"{archive}" has errors, so it can't be changed safely. Extract the files, then compress them into a new archive.` |
+| A new name isn't allowed in the archive | `Name not allowed` | `A name isn't allowed in an archive. The archive was not changed. Choose another name.` |
+| A rename goes onto a name that is taken | `Name already in use` | `"{archive}" already has an item with that name in this folder. The archive was not changed. Choose another name.` |
+| Any other refusal | `Can't change this archive` | `This action isn't available for this archive. "{archive}" was not changed.` |
+| The archive is in the selection to add (toast) | | `Can't add an archive to itself.` |
+| Paste with no files on the clipboard (toast) | | `The clipboard has no files to add to the archive.` |
+| A drop of virtual files, for example from an email (toast) | | `Save the files to a folder first, then add them to the archive.` |
+
+Tooltips of unavailable change commands, after the format rows in the capability table below:
+
+| When | Explanation |
+| --- | --- |
+| A split archive (`.001`) | `Can't change a split archive. Extract the files, then compress them into a new archive.` |
+| Another change of the same archive runs | `Wait for the archive to finish updating, then try again.` |
+| Rename with more than one entry selected | `Select one entry to rename.` |
+
+Cut and paste into an archive copies the files. Conqueror doesn't delete the source files after an add.
+
+### Preview of entries
+
+The preview pane shows a text or picture entry of 16 MB or smaller from a temporary copy. The copy is made when
+the entry gets the focus and is deleted when the focus moves. A preview never asks for a password: in an
+encrypted archive that is still locked, the pane shows only the icon and the details.
 
 ### Capability table and unavailable actions
 

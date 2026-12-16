@@ -383,13 +383,16 @@ work); claude starts with accessibility and motion, which need nothing from them
   sibling temporary archive that is verified before it replaces the original; split volumes staged together.
   Done (2026-12-16): `src/arc/` (adapter, engine, journal, worker, protocol), `src/arc.h` host API,
   `ConquerorArc.exe`, tests `arcengine` and `arc`. The call to `arc_recover` at start is for the archive UI task.
-- [ ] `[claude]` Archive UI: an archive opens as a tab (browse, filter, preview, extract selected or all, add by paste
+- [x] `[claude]` Archive UI: an archive opens as a tab (browse, filter, preview, extract selected or all, add by paste
   or drop, rename, delete where the format allows), Quick ZIP / Quick 7z / Compress…, the password prompt, conflicts,
   jobs in the transfer panel; opt-in archive associations in the installer; the capability table in README.
   Part 1 done (2026-12-16): archive tabs (browse, filter, open an entry), Extract all and Extract selected, Test
-  integrity, Quick ZIP and Quick 7z, the password prompt, conflicts, jobs in the transfer panel. Part 2 is open:
-  Compress… sheet, add by paste or drop, rename, delete, preview of entries, drag out, installer associations,
-  README capability table.
+  integrity, Quick ZIP and Quick 7z, the password prompt, conflicts, jobs in the transfer panel. Part 2 done
+  (2026-12-16): Compress… sheet, add by Add files…, paste or drop, rename, delete, preview of entries, installer
+  associations, README capability table. Drag out of an archive moved to the item below.
+- [ ] `[claude]` Archive follow-ups: drag out of an archive (a data object with delayed rendering, so the drop
+  target gets the files when it asks for them); Method, Dictionary and Save preset… in the Compress… sheet (the
+  engine needs fields for them first); the Some items changed check before compression.
 - [ ] `[claude]` Installer follow-ups: remove files an older version had but a newer one drops, sign the installer
   and the app, and the opt-in elevated search service for goz.
 - [ ] `[claude]` Release pass: feature parity between appearances (same folder, selection and window size captured

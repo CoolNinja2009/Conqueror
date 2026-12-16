@@ -1450,6 +1450,7 @@ static ArcStatus op_update(Job *j) {
     bool split = false;
     ArcStatus st = open_request(j, &o, &split);
     if (st != ARC_OK) return st;
+    bool hidden = j->have_pw;   /* the password opened the archive: its names are encrypted, and they stay so */
     const Arc7Format *f = arc7_format(o.format);
     if (split) { j->res->refusal = ARC_REFUSE_SPLIT; st = ARC_REFUSED; }
     else if (o.arc != o.outer || o.single) { j->res->refusal = ARC_REFUSE_STREAM; st = ARC_REFUSED; }
@@ -1555,10 +1556,12 @@ static ArcStatus op_update(Job *j) {
     VolOut vo;
     memset(&vo, 0, sizeof vo);
     if (st == ARC_OK) {
-        j->encrypt_new = r->password;
+        j->encrypt_new = r->password || hidden;
         Arc7Prop props[2];
         int np = 0;
-        if (r->password && !_wcsicmp(f->name, L"zip")) np = add_prop(props, np, L"em", 1, 0, L"AES256", false);
+        if (j->encrypt_new && !_wcsicmp(f->name, L"zip")) np = add_prop(props, np, L"em", 1, 0, L"AES256", false);
+        if (j->encrypt_new && !_wcsicmp(f->name, L"7z") && (hidden || r->encrypt_headers))
+            np = add_prop(props, np, L"he", 2, 0, NULL, true);
         st = write_archive(j, o.arc, o.format, props, np, &l, r->archive, 0, &vo);
     }
     close_opened(&o);   /* the archive must be closed before it is replaced */

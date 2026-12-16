@@ -168,7 +168,7 @@ Ctrl+K offers **Pause or resume local indexing**, **Rebuild local search index**
 - **Share** (command bar, dock, context menu, palette): Windows' share sheet for the selected files, where this
   Windows has it. Folders can't be shared; the toast says to share the files inside.
 
-## Archives (milestone 5, started)
+## Archives (milestone 5)
 
 An archive opens as a tab: double-click a `.zip`, `.7z`, `.tar`, `.tar.gz`, `.rar` or other archive, or give its path
 on the command line. Folders in the archive open like other folders, and Back, Up and the breadcrumb work. The
@@ -179,13 +179,32 @@ search box filters the current archive folder. Double-click a file to extract it
   all".
 - **Test integrity** reads every entry and shows a toast when the archive is intact.
 - **Quick ZIP** and **Quick 7z** (command bar, context menu, palette) compress the selection next to it after a
-  short review.
+  short review. **Compress…** opens a sheet with the output name, destination, format, preset, thread limit,
+  solid mode, split volumes, AES-256 encryption and encrypted file names, and a summary with the estimated memory.
+- **Add files…**, paste (Ctrl+V) and drop add files to the archive folder. **Rename** (F2) and **Delete** (Del)
+  change entries. Each change writes a new archive, tests it with the same password, and only then replaces the
+  old archive. If the archive changed on disk after Conqueror read it, nothing is changed.
+- The preview pane shows text and picture entries from a temporary copy.
 - An encrypted archive asks for its password. A 7z with encrypted names shows no names until the password is
-  correct. The password stays only in memory, and Conqueror forgets it 30 seconds after no tab shows the archive.
+  correct, and its names stay encrypted after a change. The password stays only in memory, and Conqueror forgets
+  it 30 seconds after no tab shows the archive.
 - Jobs show in the transfer panel with progress, Cancel and their outcome.
+- The installer has an option, off by default, that adds Conqueror to Open with for archive types. It doesn't
+  change your default apps.
 
-Add, rename and delete in archives, the Compress… sheet, preview of entries, and drag in and out come in the next
-part.
+| Format | Open and extract | Create | Add, rename and delete | AES-256 encryption | Hide file names | Split volumes |
+| --- | --- | --- | --- | --- | --- | --- |
+| ZIP | Yes | Yes | Yes | Yes | No | Yes |
+| 7z | Yes | Yes | Yes | Yes | Yes | Yes |
+| tar.gz | Yes | Yes | No | No | No | No |
+| RAR | Yes | No | No | No | No | No |
+
+A plain `.tar` can also be changed. Other formats that 7-Zip reads (for example `.cab`, `.iso`, `.xz`) open and
+extract only. A split archive (`.001`) can't be changed. Unavailable commands are disabled, and their tooltip
+gives the reason.
+
+Not built yet: drag out of an archive (use Extract selected…), and the Method, Dictionary and Save preset…
+options of the Compress… sheet.
 
 ## Folder sizes (milestone 5)
 
@@ -424,8 +443,12 @@ ripgrep's release zip, or configure with `-DSPLORER_SHIP_RG=OFF` to leave it out
 
 - **Per user:** no administrator rights. It installs to `%LOCALAPPDATA%\Programs\Conqueror` and writes
   registry entries under HKCU only, including an entry in Settings > Apps > Installed apps.
-- **Pages:** Welcome, License (shown, not to accept), Options (Start menu shortcut on, desktop shortcut off),
-  Folder, Install, then Finish with *Open Conqueror*.
+- **Pages:** Welcome, License (shown, not to accept), Options (Start menu shortcut on, desktop shortcut off,
+  *Open archives with Conqueror* off), Folder, Install, then Finish with *Open Conqueror*.
+- **Archive associations:** *Open archives with Conqueror* adds the `Conqueror.Archive` type to
+  `OpenWithProgids` of `.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.tgz`, `.bz2`, `.xz`, `.zst` and `.cab` under
+  `HKCU\Software\Classes`. Your default apps don't change. An update without the option, and the uninstaller,
+  remove these entries.
 - **Contents:** the app, `vcruntime140.dll` (a clean Windows lacks it), the license, and the notices for
   Bare, SDL3, stb, Inter and JetBrains Mono in `licenses\`.
 - **Checks:** it stops on 32-bit Windows, on Windows older than 10, and on "N" editions without the Media

@@ -278,6 +278,13 @@ static void archive_menu(Tab *t) {
         return;
     }
     if (row("cx_arc_test", IC_CHECK, "Test integrity", "", ui_arc_can_test(t))) { close_menu(); ui_arc_test(t); return; }
+    if (ui_arc_can_change(t)) {
+        sep();
+        if (!items && row("cx_arc_add", IC_ADD, "Add files\xE2\x80\xA6", "", true)) { close_menu(); ui_arc_add_files(t); return; }
+        if (!items && row("cx_paste", IC_PASTE, "Paste", "Ctrl+V", ui_xfer_can_paste(t))) { close_menu(); ui_xfer_paste(t); return; }
+        if (items && row("cx_rename", IC_RENAME, "Rename", "F2", ui_arc_can_rename(t))) { close_menu(); ui_arc_rename(t); return; }
+        if (items && row("cx_delete", IC_DELETE, "Delete", "Del", ui_arc_can_delete(t))) { close_menu(); ui_arc_delete(t); return; }
+    }
     if (row("cx_all", IC_CHECK, "Select all", "Ctrl+A", tab_count(t) > 0)) { close_menu(); tab_select_all(t); return; }
 }
 
@@ -377,6 +384,7 @@ static void items_menu(Tab *t) {
     if (C.kind == CTX_ITEMS && dir_view && ui_arc_can_compress(t)) {
         if (row("cx_qzip", IC_ZIP, "Quick ZIP", "", true)) { close_menu(); ui_arc_quick(t, false); return; }
         if (row("cx_q7z", IC_ZIP, "Quick 7z", "", true)) { close_menu(); ui_arc_quick(t, true); return; }
+        if (row("cx_compress", IC_ZIP, "Compress\xE2\x80\xA6", "", true)) { close_menu(); ui_arc_compress(t); return; }
     }
     if (C.kind == CTX_ITEMS && dir_view && shell_can_share() && row("cx_share", IC_SHARE, "Share", "", ui_ops_can_share(t))) {
         close_menu();

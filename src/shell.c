@@ -64,6 +64,47 @@ bool shell_pick_folder(const wchar_t *initial, wchar_t *path, int cap) {
     return pick_path(initial, path, cap, true, NULL, NULL, 0);
 }
 
+/* Several files (and only files): their full paths in *out, a malloc'd array of malloc'd strings. */
+int shell_pick_files(const wchar_t *initial, const wchar_t *title, wchar_t ***out) {
+    *out = NULL;
+    IFileOpenDialog *dialog = NULL;
+    if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog,
+                                (void **)&dialog))) return 0;
+    FILEOPENDIALOGOPTIONS options;
+    HRESULT hr = IFileOpenDialog_GetOptions(dialog, &options);
+    if (SUCCEEDED(hr)) hr = IFileOpenDialog_SetOptions(dialog, options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
+                                                       FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT);
+    if (SUCCEEDED(hr) && title) IFileOpenDialog_SetTitle(dialog, title);
+    if (SUCCEEDED(hr) && initial && initial[0]) {
+        IShellItem *folder = NULL;
+        if (SUCCEEDED(SHCreateItemFromParsingName(initial, NULL, &IID_IShellItem, (void **)&folder))) {
+            IFileOpenDialog_SetFolder(dialog, folder);
+            IShellItem_Release(folder);
+        }
+    }
+    if (SUCCEEDED(hr)) hr = IFileOpenDialog_Show(dialog, GetActiveWindow());
+    IShellItemArray *items = NULL;
+    if (SUCCEEDED(hr)) hr = IFileOpenDialog_GetResults(dialog, &items);
+    DWORD n = 0;
+    if (SUCCEEDED(hr)) hr = IShellItemArray_GetCount(items, &n);
+    int got = 0;
+    wchar_t **list = SUCCEEDED(hr) && n ? calloc(n, sizeof *list) : NULL;
+    for (DWORD i = 0; list && i < n; i++) {
+        IShellItem *it = NULL;
+        PWSTR name = NULL;
+        if (SUCCEEDED(IShellItemArray_GetItemAt(items, i, &it)) &&
+            SUCCEEDED(IShellItem_GetDisplayName(it, SIGDN_FILESYSPATH, &name)) && name)
+            if ((list[got] = w_dup(name)) != NULL) got++;
+        CoTaskMemFree(name);
+        if (it) IShellItem_Release(it);
+    }
+    if (items) IShellItemArray_Release(items);
+    IFileOpenDialog_Release(dialog);
+    if (!got) { free(list); return 0; }
+    *out = list;
+    return got;
+}
+
 static bool code_executable(const wchar_t *path) {
     DWORD type;
     return _wcsicmp(path_leaf(path), L"Code.exe") == 0 && GetBinaryTypeW(path, &type);

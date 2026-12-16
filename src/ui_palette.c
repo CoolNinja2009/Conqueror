@@ -34,7 +34,7 @@ enum {
     A_MARK_WATCHED, A_CLEAR_PROGRESS, A_PLAY, A_START_OVER, A_USE_MPV, A_USE_VLC, A_LOCATE_MPV, A_CONTINUE_WATCHING, A_SORT_WATCHED,
     A_GROUP, A_LIST, A_LENGTH, A_SIZE_CALC, A_SIZE_RECALC, A_SIZE_AUTO, A_SIZE_DEC, A_SIZE_BIN, A_PRIVATE_PLAYBACK, A_MOVE_TO, A_COPY_TO, A_MOVE_TAB, A_ADD_SEARCH_ROOT, A_LOCATE_CODE, A_OPEN_CODE,
     A_PAUSE_INDEX, A_REBUILD_INDEX, A_SETTINGS, A_REMOVE_INDEX, A_SEARCH_CLOUD, A_QUICK_ZIP, A_QUICK_7Z,
-    A_EXTRACT_ALL, A_EXTRACT_SEL, A_TEST_ARC, A_REMOVE_SEARCH_ROOT = 1000
+    A_EXTRACT_ALL, A_EXTRACT_SEL, A_TEST_ARC, A_COMPRESS, A_ADD_FILES, A_REMOVE_SEARCH_ROOT = 1000
 };
 
 static const struct { int action; uint32_t icon; const char *label; const char *keys; } commands[] = {
@@ -46,6 +46,8 @@ static const struct { int action; uint32_t icon; const char *label; const char *
     { A_GROUP, IC_FOLDER, "Add to New Folder", "" },
     { A_QUICK_ZIP, IC_ZIP, "Quick ZIP", "" },
     { A_QUICK_7Z, IC_ZIP, "Quick 7z", "" },
+    { A_COMPRESS, IC_ZIP, "Compress\xE2\x80\xA6", "" },
+    { A_ADD_FILES, IC_ADD, "Add files\xE2\x80\xA6", "" },
     { A_EXTRACT_ALL, IC_DOWNLOAD, "Extract all\xE2\x80\xA6", "" },
     { A_EXTRACT_SEL, IC_DOWNLOAD, "Extract selected\xE2\x80\xA6", "" },
     { A_TEST_ARC, IC_CHECK, "Test integrity", "" },
@@ -262,7 +264,7 @@ static void command(Tab *t, int a) {
     }
     /* in an archive, the actions for files on disk aren't available */
     static const int disk_only[] = { A_GROUP, A_MOVE_TO, A_COPY_TO, A_COPY_PANE, A_MOVE_PANE, A_SHARE, A_TERMINAL,
-                                     A_OPEN_CODE, A_PROPS, A_PASTE, A_NEW_FOLDER, A_SIZE_CALC, A_SIZE_RECALC,
+                                     A_OPEN_CODE, A_PROPS, A_NEW_FOLDER, A_SIZE_CALC, A_SIZE_RECALC,
                                      A_ADD_SEARCH_ROOT, A_CONTENTS, A_MARK_WATCHED, A_CLEAR_PROGRESS, A_PLAY, A_START_OVER };
     for (int i = 0; t->arc && i < countof(disk_only); i++)
         if (a == disk_only[i]) { app_toast("This action isn't available in archives. Extract the files first."); return; }
@@ -277,6 +279,15 @@ static void command(Tab *t, int a) {
         else app_toast(t->arc ? "Select an entry to extract, rename or delete." : "Open an archive first.");
         break;
     case A_TEST_ARC: if (ui_arc_can_test(t)) ui_arc_test(t); else app_toast("Open an archive first."); break;
+    case A_COMPRESS:
+        if (ui_arc_can_compress(t)) ui_arc_compress(t);
+        else app_toast("Select the items to compress first.");
+        break;
+    case A_ADD_FILES:
+        if (ui_arc_can_change(t)) ui_arc_add_files(t);
+        else app_toast("%s", t->arc && ui_arc_why_not(t, UI_ARC_CHANGE) ? ui_arc_why_not(t, UI_ARC_CHANGE)
+                                                                        : "Open a ZIP or 7z archive first.");
+        break;
     case A_PAUSE_INDEX: {
         bool pause = !search_index_paused();
         search_index_pause(pause);

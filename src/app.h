@@ -196,6 +196,7 @@ bool shell_verb(const char *verb, const wchar_t *folder, const wchar_t *const *p
 bool shell_properties(const wchar_t *path);
 bool shell_share(const wchar_t *const *paths, int count);   /* the share sheet; false if the items' menu lacks it */
 bool shell_pick_folder(const wchar_t *initial, wchar_t *path, int cap);
+int shell_pick_files(const wchar_t *initial, const wchar_t *title, wchar_t ***out);   /* several files; 0: none */
 void ui_open_code(const wchar_t *const *paths, int n);
 void ui_locate_code(void);
 void ui_locate_mpv(void);
@@ -620,7 +621,7 @@ void ui_summary(Tab *t, char *out, int cap);   /* "14 items  ·  2 selected" */
 float ui_files_row_step(const Tab *t);         /* the height of one row in Details and List; 0 for tiles */
 
 /* Archives (ui_arc.c; a folder in an archive is listed by arcview.c). */
-enum { UI_ARC_CHANGE = 1, UI_ARC_SELECT };
+enum { UI_ARC_CHANGE = 1, UI_ARC_SELECT, UI_ARC_RENAME, UI_ARC_DELETE };
 void ui_arc_init(void);                         /* at start: cleans up after interrupted archive jobs */
 void ui_arc_quit(void);
 void ui_arc_update(void);                       /* each frame */
@@ -637,6 +638,16 @@ bool ui_arc_can_compress(const Tab *t);
 void ui_arc_quick(Tab *t, bool seven);          /* Quick ZIP or Quick 7z of the selection, after a review */
 void ui_arc_open_entry(Tab *t, const FsEntry *e);   /* extracted to a temporary folder, then opened */
 void ui_arc_enter_password(Tab *t);             /* the locked archive's Enter password */
+bool ui_arc_can_change(const Tab *t);           /* entries can be added, renamed and deleted (ZIP, 7z, tar) */
+bool ui_arc_can_rename(const Tab *t);
+bool ui_arc_can_delete(const Tab *t);
+void ui_arc_rename(Tab *t);                     /* the one selected entry: asks for the new name */
+void ui_arc_delete(Tab *t);                     /* the selected entries: asks first */
+void ui_arc_add_files(Tab *t);                  /* Add files…: picks files, then adds them to t's folder */
+void ui_arc_add(const wchar_t *dest, const wchar_t *const *paths, int n);   /* dest: a folder in an archive */
+bool ui_arc_in_archive(const wchar_t *path);    /* path is an archive, or a folder in one */
+void ui_arc_compress(Tab *t);                   /* Compress…: the sheet with every option */
+const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e);   /* a copy of a small entry, or NULL while it is made */
 const char *ui_arc_why_not(const Tab *t, int action);   /* UI_ARC_*: why it is disabled here, or NULL */
 /* A tooltip for a control drawn this frame (shown after a moment of hovering); text NULL: none. */
 void ui_arc_tip(BareId id, BareState s, const char *text);

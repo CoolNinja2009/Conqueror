@@ -19,6 +19,8 @@ SetCompressor @CPACK_NSIS_COMPRESSOR@
 !define UNINSTALLER "Uninstall Conqueror.exe"
 !define APP_KEY "Software\Conqueror"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Conqueror"
+!define ARC_PROGID "Conqueror.Archive"
+!define CLASSES "Software\Classes"
 @CPACK_NSIS_DEFINES@
 
 Name "${APP}"
@@ -180,6 +182,37 @@ FunctionEnd
 ;--------------------------------
 ; Install
 
+; Archive associations, opt-in (PRODUCT_SPEC: "Archive associations are opt-in"). Conqueror goes in the
+; Open with list of each archive type through OpenWithProgids. It doesn't take the default app: Windows lets
+; only the user choose that, in Settings > Apps > Default apps or in Open with > Always.
+!macro ARC_TYPES op
+  !insertmacro ${op} ".zip"
+  !insertmacro ${op} ".7z"
+  !insertmacro ${op} ".rar"
+  !insertmacro ${op} ".tar"
+  !insertmacro ${op} ".gz"
+  !insertmacro ${op} ".tgz"
+  !insertmacro ${op} ".bz2"
+  !insertmacro ${op} ".xz"
+  !insertmacro ${op} ".zst"
+  !insertmacro ${op} ".cab"
+!macroend
+!macro ARC_ADD ext
+  WriteRegStr HKCU "${CLASSES}\${ext}\OpenWithProgids" "${ARC_PROGID}" ""
+  WriteRegStr HKCU "${CLASSES}\Applications\${APP_EXE}\SupportedTypes" "${ext}" ""
+!macroend
+!macro ARC_REMOVE ext
+  DeleteRegValue HKCU "${CLASSES}\${ext}\OpenWithProgids" "${ARC_PROGID}"
+  DeleteRegKey /ifempty HKCU "${CLASSES}\${ext}\OpenWithProgids"
+  DeleteRegKey /ifempty HKCU "${CLASSES}\${ext}"
+!macroend
+!macro ARC_FORGET
+  !insertmacro ARC_TYPES ARC_REMOVE
+  DeleteRegKey HKCU "${CLASSES}\${ARC_PROGID}"
+  DeleteRegKey HKCU "${CLASSES}\Applications\${APP_EXE}"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'   ; SHCNE_ASSOCCHANGED
+!macroend
+
 Section "${APP}" SecApp
   SectionIn RO
   Call WaitForClose
@@ -193,9 +226,11 @@ Section "${APP}" SecApp
   File /r /x player "${INST_DIR}\*.*"
   WriteUninstaller "$INSTDIR\${UNINSTALLER}"
 
-  ; shortcuts from an earlier install: the options below make them again if they're still wanted
+  ; shortcuts and archive associations from an earlier install: the options below make them again if they're
+  ; still wanted
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "$DESKTOP\${APP}.lnk"
+  !insertmacro ARC_FORGET
 
   WriteRegStr HKCU "${APP_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${APP_KEY}" "Version" "${VERSION}"
@@ -225,6 +260,18 @@ Section "Conqueror Player" SecPlayer
 SectionEnd
 !endif
 
+Section /o "Open archives with Conqueror" SecArchives
+  WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}" "" "Archive"
+  WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}" "FriendlyTypeName" "Archive"
+  WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}\DefaultIcon" "" "$INSTDIR\${APP_EXE},0"
+  WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}\shell\open" "" "Open in ${APP}"
+  WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
+  WriteRegStr HKCU "${CLASSES}\Applications\${APP_EXE}" "FriendlyAppName" "${APP}"
+  WriteRegStr HKCU "${CLASSES}\Applications\${APP_EXE}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
+  !insertmacro ARC_TYPES ARC_ADD
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'   ; SHCNE_ASSOCCHANGED
+SectionEnd
+
 Section "Start menu shortcut" SecStartMenu
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "${APP} file manager"
 SectionEnd
@@ -238,6 +285,7 @@ SectionEnd
 !ifdef SPLORER_PLAYER
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPlayer} "Play videos in ${APP}'s own player, with mpv inside: previews on the seek bar and on video tiles, Up next, picture in picture and every mpv option. Without it, Play uses mpv or VLC if you have one, else Windows' player."
 !endif
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecArchives} "Add ${APP} to Open with for ZIP, 7z, RAR, tar and other archives. Your default apps don't change."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "Find ${APP} in the Start menu and its search."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "An icon on your desktop."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
@@ -254,6 +302,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "$DESKTOP\${APP}.lnk"
   !insertmacro REMOVE_BUNDLED_PLAYER
+  !insertmacro ARC_FORGET
 
   ; only what this installer copied (CPack's list), never the whole folder
 @CPACK_NSIS_DELETE_FILES@
