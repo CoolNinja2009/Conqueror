@@ -699,8 +699,13 @@ int main(void) {
         if (strstr(appear, "dark")) { app.dark = true; app.follow_system_theme = false; }
     }
 
-    bare_window_with(.width = 1280, .height = 800, .title = "Conqueror", .frameless = true, .min_width = 720,
-                     .min_height = 460);
+    /* For captures: CONQUEROR_ZOOM=1.5 draws as a 150% display would, and CONQUEROR_WINDOW=1200x700 sets the
+     * window's size in logical pixels (1280 x 800 at 200% is taller than many screens). */
+    const char *zoom = getenv("CONQUEROR_ZOOM"), *win = getenv("CONQUEROR_WINDOW");
+    int ww = 1280, wh = 800;
+    if (win && sscanf(win, "%dx%d", &ww, &wh) != 2) ww = 1280, wh = 800;
+    bare_window_with(.width = ww, .height = wh, .title = "Conqueror", .frameless = true, .min_width = 720,
+                     .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0);
     load_fonts();
     /* Up and Down pick address suggestions; single-line fields shouldn't also jump to the ends */
     bare_edit_bind(BARE_KEY_UP, 0, BARE_EDIT_NONE);
@@ -723,12 +728,23 @@ int main(void) {
     if (db_problem()[0]) app_toast("%s", db_problem());
 
     /* CONQUEROR_FRAMETIMES=file: one line per frame, "build_ms interval_ms" (the UI pass, and the time
-     * since the previous frame began, presentation included), for measuring on the real clock. */
+     * since the previous frame began, presentation included), for measuring on the real clock. Its first line,
+     * "# start ms", is the time from process creation to the start of the second frame: the first frame is on the
+     * screen by then. */
     const char *ft_path = getenv("CONQUEROR_FRAMETIMES");
     FILE *ft = ft_path ? fopen(ft_path, "w") : NULL;
     double last = precise_ms();
+    long frame_no = 0;
     while (bare_frame()) {
         double t0 = precise_ms();
+        if (ft && ++frame_no == 2) {
+            FILETIME created, x1, x2, x3, now;
+            GetProcessTimes(GetCurrentProcess(), &created, &x1, &x2, &x3);
+            GetSystemTimePreciseAsFileTime(&now);
+            ULARGE_INTEGER a = { .LowPart = created.dwLowDateTime, .HighPart = created.dwHighDateTime },
+                           b = { .LowPart = now.dwLowDateTime, .HighPart = now.dwHighDateTime };
+            fprintf(ft, "# start %.1f\n", (double)(b.QuadPart - a.QuadPart) / 10000.0);
+        }
         media_frame();
         posters_frame();
         frame();

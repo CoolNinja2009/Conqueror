@@ -256,6 +256,13 @@ void look_update(void) {
     l.slide = calm ? BARE_INSTANT : BARE_SPRING(0.2f, 0.78f);
     L = l;
     bare_background(L.window);
+    {   /* Text fields take the theme's body text: Conqueror's font and size, not Bare's 16 px default, so a field's
+         * text matches the labels around it. The selection in a field is the accent. */
+        BareTheme th = *bare_theme_dark();
+        th.body = (BareTextStyle){ .font = app.font, .size = L.font, .color = L.text };
+        th.selection = with_alpha(L.accent, L.dark ? 110 : 80);
+        bare_set_theme(&th);
+    }
     /* The focus ring: always in high contrast, else for the keyboard only. */
     bare_set_focus_ring(app.high_contrast ? (BareFocusRing){ L.text, 2, 1, true }
                                           : (BareFocusRing){ L.accent, 2, 1, false });

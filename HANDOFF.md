@@ -11,6 +11,17 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-16, claude, Release pass (milestone 5)
+- Changed: `src/look.c`: input fields take the theme's body text (Conqueror's font and size, not Bare's 16 px)
+  and an accent selection. `src/ui_side.c`: the Liquid wordmark is "CONQUEROR" in Bahnschrift capitals (Inter if
+  missing) on a plate, aligned with the nav icons and labels; a hairline above Settings while the list continues
+  below. `src/main.c`: `CONQUEROR_ZOOM` and `CONQUEROR_WINDOW` for captures, and a "# start" line in the
+  `CONQUEROR_FRAMETIMES` log. New `docs/notes/m5-release-pass.md` with the results. TASKS updated.
+- Checked: Debug and Release build (the Release folder needs `FETCHCONTENT_SOURCE_DIR_STB` when it is
+  disconnected); ctest 17/17 in both. Parity sweep of 8 screens, 4 looks, 3 scales. bench_fs and frame-time runs
+  on Release: all frame targets pass; the start time is a near miss.
+- Open: owner items in the note; the start-time task in TASKS.
+
 ## 2026-12-16, claude, Liquid motion (milestone 5)
 - Changed: `src/look.c`: new timings for the one motion system (fast 120 ms ease; ui, panel and slide springs
   that settle to the eye in 180 to 220 ms), opaque Liquid surfaces (solid glass tints, ink borders on light),

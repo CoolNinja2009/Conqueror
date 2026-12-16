@@ -396,9 +396,14 @@ work); claude starts with accessibility and motion, which need nothing from them
   engine needs fields for them first); the Some items changed check before compression.
 - [ ] `[claude]` Installer follow-ups: remove files an older version had but a newer one drops, sign the installer
   and the app, and the opt-in elevated search service for goz.
-- [ ] `[claude]` Release pass: feature parity between appearances (same folder, selection and window size captured
-  in both, light and dark, 100/150/200%), the spec's performance table measured and written down, the clean-machine
-  run from `docs/notes/m5-manual-test.md`, and the Conqueror Player follow-ups from milestone 4.
+- [x] `[claude]` Release pass: feature parity between appearances (same folder, selection and window size captured
+  in both, light and dark, 100/150/200%) and the spec's performance table measured and written down. Results and
+  the list of owner items are in `docs/notes/m5-release-pass.md`.
+- [ ] `[owner]` Release pass, owner items: the clean-machine run from `docs/notes/m5-manual-test.md`, the Conqueror
+  Player follow-ups from milestone 4 with a real mouse, media recovery, the goz one-million-name search, Narrator
+  and FastPass, and the measurements again on the 16 GB reference computer.
+- [ ] `[claude]` Start time: a warm start takes 301–339 ms to the first frame, just over the 300 ms aim. Find where
+  the time before the first frame goes (window, graphics, database, fonts) and make it shorter.
 
 ## Milestones 6 to 16 (after milestone 5)
 

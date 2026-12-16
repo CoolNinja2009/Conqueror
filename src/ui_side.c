@@ -121,6 +121,7 @@ void ui_sidebar(void) {
     for (int i = 0; i < n && sel < 0; i++)
         if (i != net_from && here(t, &items[i])) sel = i;
 
+    bool more_below = false;   /* the list runs past the foot of the pane */
     bare_column(.id = BARE_ID("sidebar"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
                 .radius = L.radius, .glass = L.liquid && show ? L.glass_panel : (BareGlass){ 0 },
                 .color = L.liquid ? (show ? L.panel : BARE_CLEAR) : L.side,
@@ -128,20 +129,40 @@ void ui_sidebar(void) {
                 .shadow = L.liquid && show ? L.float_shadow : (BareShadow){ 0 },
                 .animate = L.panel_anim, .animate_layout = L.panel_anim) {
         if (L.liquid) {
-            /* the wordmark; like the tab strip beside it, it drags the window */
-            bare_row(.id = BARE_ID("brand"), .width = w, .height = 54, .pad = { 0, 14, 0, 16 }, .gap = 10,
-                     .align = BARE_CENTER, .window_drag = true) {
-                BareImage brand = shell_brand();
-                /* radius: the tile's own rounding, so its shadow is rounded too and not a square */
-                if (brand) bare_box(.width = 30, .height = 30, .radius = 8, .image = brand,
-                                    .shadow = { 0, 3, 10, -3, BARE_RGBA(0, 0, 0, L.dark ? 90 : 45) });
-                else bare_stack(.width = 30, .height = 30, .radius = 10, .align = BARE_CENTER, .glass = L.glass_knob,
-                           .color = L.dark ? BARE_RGBA(255, 255, 255, 16) : BARE_RGBA(255, 255, 255, 140),
-                           .border = 1, .border_color = L.hairline, .shadow = { 0, 4, 12, -2, BARE_RGBA(0, 0, 0, 60) }) {
-                    ui_icon(IC_FOLDER, 14, L.accent);
+            /* The wordmark: the tile and the name in capitals on a plate, the same width as the selection pills
+             * below. The tile's centre lines up with the nav icons, and the name with their labels, so the header
+             * and the list share one grid. Like the tab strip beside it, it drags the window. */
+            static BareFont brand_font;
+            static bool brand_font_tried;
+            if (!brand_font_tried) {   /* Bahnschrift ships with Windows 10 and 11; Inter is the fallback */
+                brand_font_tried = true;
+                brand_font = app_load_system_font(L"bahnschrift.ttf", NULL, NULL);
+            }
+            bare_row(.width = w, .height = 58, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER, .window_drag = true) {
+                bare_row(.id = BARE_ID("brand"), .width = BARE_GROW, .height = 40, .pad = { 0, 10, 0, 7 }, .gap = 6,
+                         .align = BARE_CENTER, .window_drag = true, .radius = L.r_control + 2,
+                         .color = L.dark ? BARE_RGBA(255, 255, 255, 12) : BARE_RGBA(255, 255, 255, 150),
+                         .border = 1, .border_color = L.dark ? BARE_RGBA(255, 255, 255, 22) : BARE_RGBA(255, 255, 255, 210),
+                         .shadow = { 0, 1, 3, 0, BARE_RGBA(0, 0, 0, L.dark ? 70 : 18) },
+                         .a11y = { .role = BARE_ROLE_TEXT, .label = "Conqueror" }) {
+                    BareImage brand = shell_brand();
+                    /* radius: the tile's own rounding, so its shadow is rounded too and not a square. The thin
+                     * light edge is the same highlight the glass panels have. */
+                    if (brand) bare_box(.width = 24, .height = 24, .radius = 6, .image = brand, .border = 1,
+                                        .border_color = BARE_RGBA(255, 255, 255, L.dark ? 36 : 90),
+                                        .shadow = { 0, 2, 6, -2, BARE_RGBA(0, 0, 0, L.dark ? 110 : 55) });
+                    else bare_stack(.width = 24, .height = 24, .radius = 6, .align = BARE_CENTER, .glass = L.glass_knob,
+                               .color = L.dark ? BARE_RGBA(255, 255, 255, 16) : BARE_RGBA(255, 255, 255, 140),
+                               .border = 1, .border_color = L.hairline, .shadow = { 0, 4, 12, -2, BARE_RGBA(0, 0, 0, 60) }) {
+                        ui_icon(IC_FOLDER, 14, L.accent);
+                    }
+                    if (brand_font)
+                        bare_text("CONQUEROR", .font = brand_font, .size = 15, .color = L.text, .letter_spacing = 2.4f,
+                                  .nowrap = true, .shadow = L.text_shadow);
+                    else
+                        bare_text("CONQUEROR", .font = app.font, .size = 13, .weight = BARE_SEMIBOLD, .color = L.text,
+                                  .letter_spacing = 2.0f, .nowrap = true, .shadow = L.text_shadow);
                 }
-                bare_text("Conqueror", .font = app.display, .size = 17, .color = L.text, .letter_spacing = 0.3f,
-                          .nowrap = true, .shadow = L.text_shadow);
             }
         }
         bare_column(.id = BARE_ID("side_scroll"), .width = w, .height = BARE_GROW, .scroll = BARE_SCROLL_Y,
@@ -149,6 +170,8 @@ void ui_sidebar(void) {
                     .pad = { L.liquid ? 0.0f : 6.0f, 8, 10, 8 }, .gap = L.liquid ? 2.0f : 1.0f) {
             BareRect col = bare_this().rect;
             BareVec2 sc = bare_this().scroll;
+            int last = n < 64 ? n - 1 : 63;
+            more_below = item_rects[last].h > 0 && item_rects[last].y + item_rects[last].h > col.y + col.h + 1;
             ui_nav_reveal(NAV_SIDE, BARE_ID("side_scroll"));
             ui_dnd_clip(col);
             /* the selection surface, behind the items: it slides when the location changes */
@@ -179,7 +202,11 @@ void ui_sidebar(void) {
             }
             ui_dnd_unclip();
         }
-        /* Settings, at the foot of the pane: always in reach, never scrolled away */
+        /* Settings, at the foot of the pane: always in reach, never scrolled away. A hairline above it while the
+         * list goes on below, so the cut-off row reads as the edge of a scrolled list. */
+        bare_row(.width = w, .pad = { 0, 14, 0, 14 }) {
+            bare_box(.width = BARE_GROW, .height = 1, .color = more_below ? L.hairline : BARE_CLEAR, .animate = L.fast);
+        }
         bare_row(.width = w, .pad = { 4, 8, 8, 8 }) {
             bare_row(.id = BARE_ID("side_settings"), .width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 10 },
                      .gap = 10, .align = BARE_CENTER, .radius = L.liquid ? L.r_control : 4.0f,
