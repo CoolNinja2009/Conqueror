@@ -558,6 +558,85 @@ TEST(update) {
     CHECK(res.status == ARC_REFUSED && res.refusal == ARC_REFUSE_STREAM);
 }
 
+/* Method and dictionary: ZIP writes the chosen method in each local header (offset 8); 7z round-trips; methods
+ * of another format and sizes a method can't take are refused. */
+static int zip_method_of(const wchar_t *rel) {
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, rel);
+    FILE *f = _wfopen(p, L"rb");
+    unsigned char h[10] = { 0 };
+    size_t n = f ? fread(h, 1, sizeof h, f) : 0;
+    if (f) fclose(f);
+    return n == sizeof h && h[0] == 'P' && h[1] == 'K' ? h[8] | h[9] << 8 : -1;
+}
+
+static ArcStatus create_with(const wchar_t *rel, ArcKind kind, ArcMethod m, int dict_log) {
+    wchar_t arc[MAX_PATH * 2], src[MAX_PATH * 2];
+    fx_path(arc, rel);
+    fx_path(src, L"msrc\\data.bin");
+    ArcSource s = { src, L"data.bin" };
+    ArcRequest r = req(ARC_OP_CREATE, arc);
+    r.kind = kind;
+    r.level = 5;
+    r.method = m;
+    r.dict_log = dict_log;
+    r.sources = &s;
+    r.source_count = 1;
+    T t = { 0 };
+    return run(&r, &t).status;
+}
+
+TEST(methods) {
+    fx_dir(L"msrc");
+    {   /* text that compresses, so no method falls back to Store */
+        wchar_t p[MAX_PATH * 2];
+        fx_path(p, L"msrc\\data.bin");
+        FILE *f = _wfopen(p, L"wb");
+        for (int i = 0; f && i < 12000; i++) fprintf(f, "line %d of the method test, value %d\r\n", i, i * 7 % 13);
+        if (f) fclose(f);
+    }
+    static const struct { ArcMethod m; int dict, id; } zip[] = {
+        { ARC_METHOD_DEFLATE, 0, 8 }, { ARC_METHOD_DEFLATE64, 0, 9 }, { ARC_METHOD_BZIP2, 0, 12 },
+        { ARC_METHOD_LZMA, 22, 14 }, { ARC_METHOD_PPMD, 24, 98 },
+    };
+    for (int i = 0; i < countof(zip); i++) {
+        wchar_t name[32], out[32];
+        _snwprintf(name, 32, L"m%d.zip", i);
+        _snwprintf(out, 32, L"mout%d", i);
+        CHECK(create_with(name, ARC_KIND_ZIP, zip[i].m, zip[i].dict) == ARC_OK);
+        CHECK(zip_method_of(name) == zip[i].id);
+        T x = { 0 };
+        CHECK(extract(name, out, ARC_RULE_ASK, &x).status == ARC_OK);
+        wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2], rb[64];
+        _snwprintf(rb, 64, L"%ls\\data.bin", out);
+        fx_path(a, L"msrc\\data.bin");
+        fx_path(b, rb);
+        CHECK(same_file(a, b));
+    }
+    static const struct { ArcMethod m; int dict; } seven[] = {
+        { ARC_METHOD_LZMA2, 24 }, { ARC_METHOD_LZMA, 20 }, { ARC_METHOD_PPMD, 26 }, { ARC_METHOD_BZIP2, 0 },
+    };
+    for (int i = 0; i < countof(seven); i++) {
+        wchar_t name[32], out[32];
+        _snwprintf(name, 32, L"m%d.7z", i);
+        _snwprintf(out, 32, L"sout%d", i);
+        CHECK(create_with(name, ARC_KIND_7Z, seven[i].m, seven[i].dict) == ARC_OK);
+        T x = { 0 };
+        CHECK(extract(name, out, ARC_RULE_ASK, &x).status == ARC_OK);
+        wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2], rb[64];
+        _snwprintf(rb, 64, L"%ls\\data.bin", out);
+        fx_path(a, L"msrc\\data.bin");
+        fx_path(b, rb);
+        CHECK(same_file(a, b));
+    }
+    CHECK(create_with(L"bad1.zip", ARC_KIND_ZIP, ARC_METHOD_LZMA2, 0) == ARC_REFUSED);
+    CHECK(create_with(L"bad2.7z", ARC_KIND_7Z, ARC_METHOD_DEFLATE, 0) == ARC_REFUSED);
+    CHECK(create_with(L"bad3.zip", ARC_KIND_ZIP, ARC_METHOD_DEFLATE, 22) == ARC_REFUSED);   /* Deflate has no size */
+    CHECK(create_with(L"bad4.zip", ARC_KIND_ZIP, ARC_METHOD_PPMD, 29) == ARC_REFUSED);     /* over 256 MB */
+    CHECK(create_with(L"bad5.tgz", ARC_KIND_TGZ, ARC_METHOD_LZMA, 0) == ARC_REFUSED);
+    CHECK(!there(L"bad1.zip") && !there(L"bad4.zip"));
+}
+
 TEST(create_refusals) {
     T t = { 0 };
     ArcResult r = create(L"t.zip", ARC_KIND_ZIP, &t, NULL);
@@ -721,6 +800,7 @@ int main(int argc, char **argv) {
     RUN(cancel);
     RUN(update);
     RUN(create_refusals);
+    RUN(methods);
     RUN(recovery);
     DWORD n = GetEnvironmentVariableW(L"CONQ_ARC_FIXTURE", fixture, MAX_PATH);
     bool skipped = !n || n >= MAX_PATH;

@@ -97,6 +97,11 @@ static struct {
     char name[NAME_MAX_U8], dest[ADDR_MAX * 3], vol_text[32];
     int preset, threads, vol;           /* preset: Store, Fast, Normal, Ultra; threads: 0 = Auto; vol: an index */
     bool solid, encrypt, hide_names;
+    struct { uint64_t size, mtime; DWORD attr; } *stamps;   /* each source when the sheet opened */
+    char changed[NAME_MAX_U8];          /* the first source that moved or changed: Some items changed */
+    ArcMethod method;                   /* AUTO, or one of the format's methods */
+    int dict;                           /* the dictionary as a power of two; 0 = Auto */
+    bool save_ask;                      /* Save preset… asks before it saves */
     char pw[256], pw2[256];
     const char *error_title;
     char error[ADDR_MAX * 3 + 200];
@@ -374,6 +379,114 @@ static void extract_to(Tab *t, bool selected, const wchar_t *dest) {
     r.rule = ARC_RULE_ASK;
     start_job(j, &r);
     free(idx);
+}
+
+void ui_arc_extract_selected_to(Tab *t, const wchar_t *dest) {
+    if (ui_arc_in_archive(dest)) { app_toast("Extract the entries to a folder first, then add them to the archive."); return; }
+    extract_to(t, true, dest);
+}
+
+/* ---- dragging entries out ------------------------------------------------------------------------------------- */
+
+struct ArcDrag {
+    wchar_t archive[ADDR_MAX], base[ADDR_MAX], dir[ADDR_MAX];
+    uint32_t *idx;
+    int n;
+    wchar_t **names;                    /* the selected rows, as they are named under base */
+    int name_count;
+    wchar_t *password;                  /* the one that opened the archive, if any */
+    bool done;
+    wchar_t **paths;                    /* after files: dir\name for each name that was written */
+    int got;
+};
+
+void ui_arc_drag_end(ArcDrag *d) {
+    if (!d) return;
+    free(d->idx);
+    for (int i = 0; i < d->name_count; i++) free(d->names[i]);
+    free(d->names);
+    for (int i = 0; i < d->got; i++) free(d->paths[i]);
+    free(d->paths);
+    if (d->password) { SecureZeroMemory(d->password, wcslen(d->password) * sizeof(wchar_t)); free(d->password); }
+    free(d);
+}
+
+ArcDrag *ui_arc_drag_begin(Tab *t) {
+    wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
+    ArcView *v = view_of(t, archive, ADDR_MAX, inner, ADDR_MAX);
+    if (!v || v->state != AV_READY) return NULL;
+    if (v->any_encrypted && !v->password) {
+        app_toast("These entries need the archive's password. Use Extract selected, then drag the files.");
+        return NULL;
+    }
+    ArcDrag *d = calloc(1, sizeof *d);
+    int rows = selected_rows(t);
+    if (!d || !rows || !(d->names = calloc((size_t)rows, sizeof *d->names))) { free(d); return NULL; }
+    char first[NAME_MAX_U8];
+    d->n = selected_indices(t, v, inner, &d->idx, first, sizeof first);
+    for (int i = 0; i < tab_count(t) && d->name_count < rows; i++) {
+        const FsEntry *e = tab_at(t, i);
+        if (!(t->sel.count ? tab_selected(t, e->id) : e->id == t->focus)) continue;
+        wchar_t w[NAME_MAX_U8];
+        w_from_u8(w, countof(w), e->name, -1);
+        if ((d->names[d->name_count] = w_dup(w))) d->name_count++;
+    }
+    if (!d->n || !d->name_count) { ui_arc_drag_end(d); return NULL; }
+    wcsncpy(d->archive, archive, ADDR_MAX - 1);
+    wcsncpy(d->base, inner, ADDR_MAX - 1);
+    if (v->password) d->password = w_dup(v->password);
+    return d;
+}
+
+/* Runs inside Windows's drag loop, when the drop target asks for the files: the UI waits until the entries are
+ * out. A wrong or missing password ends the job, and the target gets no files. */
+int ui_arc_drag_files(ArcDrag *d, const wchar_t *const **paths) {
+    *paths = NULL;
+    if (!d) return 0;
+    if (!d->done) {
+        d->done = true;
+        wchar_t tmp[MAX_PATH];
+        GetTempPathW(MAX_PATH, tmp);
+        _snwprintf(d->dir, ADDR_MAX, L"%lsConqueror-open\\drag-%08x", tmp, next_job_id++);
+        d->dir[ADDR_MAX - 1] = 0;
+        if (!make_dest(d->dir) || !(d->paths = calloc((size_t)d->name_count, sizeof *d->paths))) return 0;
+        ArcRequest r;
+        memset(&r, 0, sizeof r);
+        r.op = ARC_OP_EXTRACT;
+        r.archive = d->archive;
+        r.dest = d->dir;
+        r.base = d->base;
+        r.indices = d->idx;
+        r.index_count = (uint32_t)d->n;
+        r.rule = ARC_RULE_REPLACE;
+        ArcJob *j = arc_start(&r, NULL, NULL);
+        if (!j) return 0;
+        ArcResult res;
+        bool asked = false;
+        while (!arc_finished(j, &res)) {
+            ArcQuestion q;
+            if (arc_question(j, &q)) {
+                if (q.kind == ARC_ASK_PASSWORD) {
+                    arc_answer_password(j, asked ? NULL : d->password);   /* once: a second ask means it was wrong */
+                    asked = true;
+                } else {
+                    arc_answer_conflict(j, ARC_RULE_REPLACE, true);
+                }
+            }
+            Sleep(10);
+        }
+        arc_free(j);
+        ui_dnd_log("drag out of %ls: status %d, %u done", d->archive, (int)res.status, res.done);
+        if (res.status != ARC_OK && res.status != ARC_PARTIAL) return 0;
+        for (int i = 0; i < d->name_count; i++) {
+            wchar_t p[ADDR_MAX];
+            if (path_join(p, ADDR_MAX, d->dir, d->names[i]) && GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES &&
+                (d->paths[d->got] = w_dup(p)))
+                d->got++;
+        }
+    }
+    *paths = (const wchar_t *const *)d->paths;
+    return d->got;
 }
 
 void ui_arc_test(Tab *t) {
@@ -690,6 +803,8 @@ static const char *kind_name(ArcKind k) { return k == ARC_KIND_ZIP ? "ZIP" : k =
 
 static void quick_close(void) {
     free_paths(&K.paths, &K.count);
+    free(K.stamps);
+    K.stamps = NULL;
     SecureZeroMemory(K.pw, sizeof K.pw);
     SecureZeroMemory(K.pw2, sizeof K.pw2);
     K.open = false;
@@ -708,6 +823,14 @@ static bool compress_begin(Tab *t, ArcKind kind, wchar_t *base, int cap) {
     K.kind = kind;
     K.paths = paths;
     K.count = n;
+    K.stamps = calloc((size_t)n, sizeof *K.stamps);
+    for (int i = 0; K.stamps && i < n; i++) {
+        WIN32_FILE_ATTRIBUTE_DATA a;
+        if (!GetFileAttributesExW(paths[i], GetFileExInfoStandard, &a)) continue;   /* attr 0: gone already */
+        K.stamps[i].attr = a.dwFileAttributes;
+        K.stamps[i].size = (uint64_t)a.nFileSizeHigh << 32 | a.nFileSizeLow;
+        K.stamps[i].mtime = (uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime;
+    }
     wcsncpy(K.dir, t->path, ADDR_MAX - 1);
     if (n == 1) stem_of(path_leaf(paths[0]), base, cap);
     else wcsncpy(base, path_leaf(t->path), (size_t)cap - 1);
@@ -732,12 +855,15 @@ void ui_arc_quick(Tab *t, bool seven) {
     if (!ops_free_name(K.dir, base, K.out, countof(K.out))) wcsncpy(K.out, base, countof(K.out) - 1);
 }
 
+static void preset_load(void);
+
 void ui_arc_compress(Tab *t) {
     wchar_t base[NAME_MAX_U8] = L"", free_name[NAME_MAX_U8], with[NAME_MAX_U8];
     if (!compress_begin(t, ARC_KIND_ZIP, base, countof(base) - 8)) return;
     K.open = K.custom = K.focus = true;
     K.preset = 2;
     K.solid = true;
+    preset_load();
     _snwprintf(with, countof(with), L"%ls.zip", base);   /* the suggested name is free for ZIP, the first format */
     with[countof(with) - 1] = 0;
     if (ops_free_name(K.dir, with, free_name, countof(free_name))) {
@@ -748,21 +874,105 @@ void ui_arc_compress(Tab *t) {
     u8_from_w(K.dest, sizeof K.dest, K.dir, -1);
 }
 
-/* What compression is expected to use at this preset: Deflate needs little for each thread; LZMA2 about 11.5
- * times its dictionary for each pair of threads; gzip one small window. */
-static uint64_t memory_for(ArcKind kind, int preset, int threads) {
+/* The methods of a format in the order of the Method chips, Auto first; 0 for a format with no choice. */
+static const ArcMethod zip_methods[] = { ARC_METHOD_AUTO, ARC_METHOD_DEFLATE, ARC_METHOD_DEFLATE64, ARC_METHOD_BZIP2,
+                                         ARC_METHOD_LZMA, ARC_METHOD_PPMD };
+static const ArcMethod seven_methods[] = { ARC_METHOD_AUTO, ARC_METHOD_LZMA2, ARC_METHOD_LZMA, ARC_METHOD_PPMD,
+                                           ARC_METHOD_BZIP2 };
+
+static int methods_of(ArcKind k, const ArcMethod **out) {
+    *out = k == ARC_KIND_ZIP ? zip_methods : k == ARC_KIND_7Z ? seven_methods : NULL;
+    return k == ARC_KIND_ZIP ? (int)countof(zip_methods) : k == ARC_KIND_7Z ? (int)countof(seven_methods) : 0;
+}
+
+static const char *method_name(ArcMethod m) {
+    static const char *const names[] = { "Auto", "LZMA2", "LZMA", "PPMd", "BZip2", "Deflate", "Deflate64" };
+    return m >= ARC_METHOD_AUTO && m <= ARC_METHOD_DEFLATE64 ? names[m] : "Auto";
+}
+
+static bool method_ok(ArcKind k, ArcMethod m) {
+    const ArcMethod *ms;
+    int n = methods_of(k, &ms);
+    for (int i = 0; i < n; i++)
+        if (ms[i] == m) return true;
+    return m == ARC_METHOD_AUTO;
+}
+
+/* Auto is LZMA2 for 7z and Deflate for ZIP and tar.gz. */
+static ArcMethod method_used(ArcKind k, ArcMethod m) {
+    return m != ARC_METHOD_AUTO ? m : k == ARC_KIND_7Z ? ARC_METHOD_LZMA2 : ARC_METHOD_DEFLATE;
+}
+
+/* The Dictionary chips: Auto and the sizes, as powers of two. */
+static const int dict_logs[] = { 0, 20, 24, 26, 28, 29 };
+static const char *const dict_names[] = { "Auto", "1 MB", "16 MB", "64 MB", "256 MB", "512 MB" };
+
+/* The largest dictionary of the method as a power of two; 0 when it has none (Deflate, BZip2). */
+static int dict_max(ArcKind k, ArcMethod m) {
+    m = method_used(k, m);
+    if (k == ARC_KIND_TGZ || k == ARC_KIND_TAR) return 0;
+    if (m == ARC_METHOD_PPMD) return k == ARC_KIND_ZIP ? 28 : 29;   /* ZIP's PPMd takes 256 MB at most */
+    return m == ARC_METHOD_LZMA2 || m == ARC_METHOD_LZMA ? 29 : 0;
+}
+
+/* What compression is expected to use: Deflate little for each thread; BZip2 about 10 MB for each thread; LZMA
+ * about 11.5 times its dictionary (LZMA2 for each pair of threads); PPMd its model memory. ZIP compresses one
+ * file on each thread; gzip uses one small window. */
+static uint64_t memory_for(ArcKind kind, int preset, int threads, ArcMethod method, int dict_log) {
     SYSTEM_INFO si;
     GetSystemInfo(&si);
     uint64_t cpus = si.dwNumberOfProcessors ? si.dwNumberOfProcessors : 1;
     uint64_t th = threads > 0 ? (uint64_t)threads : cpus;
     if (preset == 0 || kind == ARC_KIND_TAR || kind == ARC_KIND_TGZ) return 1000000;
-    if (kind == ARC_KIND_ZIP) return th * (preset == 3 ? 4000000u : 2000000u);
+    ArcMethod m = method_used(kind, method);
+    if (m == ARC_METHOD_DEFLATE || m == ARC_METHOD_DEFLATE64) return th * (preset == 3 ? 4000000u : 2000000u);
+    if (m == ARC_METHOD_BZIP2) return th * 10000000u;
+    uint64_t encoders = kind == ARC_KIND_ZIP ? th : m == ARC_METHOD_LZMA2 ? (th + 1) / 2 : 1;
+    if (m == ARC_METHOD_PPMD) {
+        static const uint64_t mem[4] = { 0, 4u << 20, 16u << 20, 192u << 20 };
+        return encoders * ((dict_log ? 1ull << dict_log : mem[preset]) + 2000000u);
+    }
     static const uint64_t dict[4] = { 0, 1u << 20, 16u << 20, 64u << 20 };
-    return (th + 1) / 2 * (dict[preset] * 23 / 2 + 6000000u);
+    return encoders * ((dict_log ? 1ull << dict_log : dict[preset]) * 23 / 2 + 6000000u);
+}
+
+/* Save preset…: one saved set of options, without passwords, that Compress… opens with. */
+#define PRESET_KEY "archive.compress_preset"
+
+static void preset_save(void) {
+    char v[96];
+    snprintf(v, sizeof v, "1 %d %d %d %d %d %d %d %d %d %s", (int)K.kind, K.preset, (int)K.method, K.dict, K.threads,
+             K.solid, K.vol, K.encrypt, K.hide_names, K.vol_text);
+    db_set_text(PRESET_KEY, v);
 }
 
 static const uint64_t volumes[] = { 0, 5000000, 10000000, 25000000, 50000000, 100000000 };
 #define VOL_OTHER ((int)countof(volumes))
+
+/* The saved preset into K, when there is one and each value is one the sheet can show. */
+static void preset_load(void) {
+    char v[96];
+    int f[9], used = 0;
+    if (!db_get_text(PRESET_KEY, v, sizeof v)) return;
+    if (sscanf(v, "1 %d %d %d %d %d %d %d %d %d %n", &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7], &f[8],
+               &used) != 9) return;
+    ArcKind kind = (ArcKind)f[0];
+    bool dict_ok = false;
+    for (int i = 0; i < (int)countof(dict_logs); i++) dict_ok |= dict_logs[i] == f[3];
+    if ((kind != ARC_KIND_ZIP && kind != ARC_KIND_7Z && kind != ARC_KIND_TGZ) || f[1] < 0 || f[1] > 3 ||
+        !method_ok(kind, (ArcMethod)f[2]) || !dict_ok || f[4] < 0 || f[4] > 64 || f[6] < 0 || f[6] > VOL_OTHER)
+        return;
+    K.kind = kind;
+    K.preset = f[1];
+    K.method = (ArcMethod)f[2];
+    K.dict = f[3];
+    K.threads = f[4];
+    K.solid = f[5] != 0;
+    K.vol = f[6];
+    K.encrypt = f[7] != 0;
+    K.hide_names = f[8] != 0;
+    snprintf(K.vol_text, sizeof K.vol_text, "%s", v + used);
+}
 
 /* "20 MB", "1.5 GB", "700 KB" or a number of bytes; 0 when it can't be read. */
 static uint64_t parse_size(const char *text) {
@@ -777,6 +987,38 @@ static uint64_t parse_size(const char *text) {
     else if (*end && _stricmp(end, "B") && _stricmp(end, "bytes")) return 0;
     double b = v * unit;
     return b >= 65536 && b < 1e15 ? (uint64_t)b : 0;
+}
+
+/* True, with K.changed set, when a source is gone, is now a file instead of a folder (or the reverse), or is a
+ * file with another size or time than when the sheet opened. A folder's own time changes with its items, so
+ * folders are only checked for existence. */
+static bool sources_changed(void) {
+    for (int i = 0; K.stamps && i < K.count; i++) {
+        WIN32_FILE_ATTRIBUTE_DATA a;
+        bool ok = GetFileAttributesExW(K.paths[i], GetFileExInfoStandard, &a) != 0;
+        bool dir = ok && (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+        bool was_dir = (K.stamps[i].attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        bool same = ok && K.stamps[i].attr && dir == was_dir;
+        if (same && !dir) {
+            uint64_t size = (uint64_t)a.nFileSizeHigh << 32 | a.nFileSizeLow;
+            uint64_t mtime = (uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime;
+            same = size == K.stamps[i].size && mtime == K.stamps[i].mtime;
+        }
+        if (!same) {
+            u8_from_w(K.changed, sizeof K.changed, path_leaf(K.paths[i]), -1);
+            return true;
+        }
+    }
+    return false;
+}
+
+static void start_create(bool replace);
+
+/* Starts the job unless a source changed since the sheet opened; then Some items changed asks instead. */
+static bool start_checked(bool replace) {
+    if (sources_changed()) return false;
+    start_create(replace);
+    return true;
 }
 
 static void start_create(bool replace) {
@@ -812,6 +1054,8 @@ static void start_create(bool replace) {
     r.solid = seven && K.solid;
     if (K.custom) {
         r.threads = K.threads;
+        r.method = method_ok(K.kind, K.method) ? K.method : ARC_METHOD_AUTO;
+        r.dict_log = dict_max(K.kind, r.method) >= K.dict ? K.dict : 0;
         r.volume_size = tgz ? 0 : K.vol == VOL_OTHER ? parse_size(K.vol_text) : volumes[K.vol];
         r.password = K.encrypt && !tgz;
         r.encrypt_headers = r.password && seven && K.hide_names;
@@ -1373,7 +1617,8 @@ static void option_label(const char *label) {
 
 /* One option as a row of chips, the label on the left; the chip clicked, or -1. why: when the option isn't
  * available for the chosen format, the chips are dimmed and why is their tooltip and accessible description. */
-static int chips(const char *id, const char *label, const char *const *names, int n, int current, const char *why) {
+static int chips_with(const char *id, const char *label, const char *const *names, int n, int current, const char *why,
+                      const char *button, bool *button_clicked) {
     int picked = -1;
     bare_row(.width = BARE_GROW, .gap = 12) {
         option_label(label);
@@ -1397,8 +1642,13 @@ static int chips(const char *id, const char *label, const char *const *names, in
                 }
             }
         }
+        if (button) *button_clicked = ui_button(BARE_IDI(id, 98), 0, button, true, false).clicked;
     }
     return picked;
+}
+
+static int chips(const char *id, const char *label, const char *const *names, int n, int current, const char *why) {
+    return chips_with(id, label, names, n, current, why, NULL, NULL);
 }
 
 /* The output name with the format's extension added when it was left off. */
@@ -1461,8 +1711,7 @@ static void compress_submit(void) {
         K.replace_ask = true;   /* asks: replace it, or go back and choose another name */
         return;
     }
-    start_create(false);
-    quick_close();
+    if (start_checked(false)) quick_close();
 }
 
 static void compress_sheet(void) {
@@ -1473,7 +1722,7 @@ static void compress_sheet(void) {
     u8_from_w(out8, sizeof out8, out, -1);
     snprintf(title, sizeof title, K.count == 1 ? "Compress 1 item" : "Compress %d items", K.count);
     snprintf(items, sizeof items, K.count == 1 ? "1 item" : "%d items", K.count);
-    fmt_size(mem, sizeof mem, memory_for(K.kind, K.preset, K.threads));
+    fmt_size(mem, sizeof mem, memory_for(K.kind, K.preset, K.threads, K.custom ? K.method : ARC_METHOD_AUTO, K.custom ? K.dict : 0));
     SYSTEM_INFO si;
     GetSystemInfo(&si);
     int cpus = si.dwNumberOfProcessors ? (int)si.dwNumberOfProcessors : 1;
@@ -1513,8 +1762,57 @@ static void compress_sheet(void) {
                 note("tar.gz archives can be created and extracted here. They can't be edited in place or encrypted. "
                      "Choose 7z or ZIP if you need those options.", L.muted);
             static const char *const presets[] = { "Store", "Fast", "Normal", "Ultra" };
-            int p = chips("arc_cz_pre", "Preset", presets, 4, K.preset, NULL);
+            bool save = false;
+            int p = chips_with("arc_cz_pre", "Preset", presets, 4, K.preset, NULL, "Save preset" ELLIPSIS, &save);
             if (p >= 0) K.preset = p;
+            if (save) K.save_ask = true;
+            if (K.save_ask) {
+                bare_row(.width = BARE_GROW, .gap = 12) {
+                    option_label("");
+                    bare_column(.width = BARE_GROW, .gap = 8) {
+                        note(db_has(PRESET_KEY) ? "Save these options as a preset for next time. They replace the saved "
+                                                  "preset. Passwords aren't saved in presets."
+                                                : "Save these options as a preset for next time. Passwords aren't saved "
+                                                  "in presets.", L.muted);
+                        bare_row(.gap = 8) {
+                            if (ui_button(BARE_ID("arc_cz_psave"), 0, "Save preset", true, false).clicked) {
+                                preset_save();
+                                K.save_ask = false;
+                                app_toast("Preset saved. Compress" ELLIPSIS " opens with these options next time.");
+                            }
+                            if (ui_button(BARE_ID("arc_cz_pcancel"), 0, "Cancel", true, false).clicked) K.save_ask = false;
+                        }
+                    }
+                }
+            }
+            if (!method_ok(K.kind, K.method)) K.method = ARC_METHOD_AUTO;
+            const ArcMethod *ms;
+            int nm = methods_of(K.kind, &ms);
+            if (nm) {
+                const char *mnames[8];
+                int cur_m = 0;
+                for (int i = 0; i < nm; i++) {
+                    mnames[i] = method_name(ms[i]);
+                    if (ms[i] == K.method) cur_m = i;
+                }
+                const char *m_why = K.preset == 0 ? "Store doesn't compress, so it uses no method. Choose another preset "
+                                                    "to pick a method." : NULL;
+                int mp = chips("arc_cz_meth", "Method", mnames, nm, m_why ? 0 : cur_m, m_why);
+                if (mp >= 0) K.method = ms[mp];
+            }
+            int dmax = dict_max(K.kind, K.method);
+            if (dmax) {
+                if (K.dict > dmax) K.dict = 0;
+                int nd = 0, cur_d = 0;
+                while (nd < (int)countof(dict_logs) && dict_logs[nd] <= dmax) {
+                    if (dict_logs[nd] == K.dict) cur_d = nd;
+                    nd++;
+                }
+                const char *d_why = K.preset == 0 ? "Store doesn't compress, so it uses no dictionary. Choose another "
+                                                    "preset to set one." : NULL;
+                int dp = chips("arc_cz_dict", "Dictionary", dict_names, nd, d_why ? 0 : cur_d, d_why);
+                if (dp >= 0) K.dict = dict_logs[dp];
+            }
             const char *thread_names[7] = { "Auto" };
             static const char *const counts[] = { "1", "2", "4", "8", "16", "32" };
             static const int count_v[] = { 1, 2, 4, 8, 16, 32 };
@@ -1607,8 +1905,24 @@ static void quick_sheet(void) {
     u8_from_w(dest, sizeof dest, K.dir, -1);
     u8_from_w(out, sizeof out, K.out, -1);
     snprintf(items, sizeof items, K.count == 1 ? "1 item" : "%d items", K.count);
-    fmt_size(mem, sizeof mem, memory_for(K.kind, K.preset, K.threads));
+    fmt_size(mem, sizeof mem, memory_for(K.kind, K.preset, K.threads, K.custom ? K.method : ARC_METHOD_AUTO, K.custom ? K.dict : 0));
     const char *title = zip ? "Quick ZIP" : "Quick 7z";
+    if (K.changed[0]) {
+        snprintf(line, sizeof line, "%s moved or changed before compression started. Refresh the folder and select the "
+                                    "items again.", K.changed);
+        SHEET("arc_chg", "Some items changed", 500) {
+            title_row(IC_WARN, "Some items changed", L.accent);
+            body(line, L.muted);
+            bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+                bool cancel = ui_button(BARE_ID("arc_chg_cancel"), 0, "Cancel", true, false).clicked;
+                bool refresh = ui_button(BARE_ID("arc_chg_refresh"), 0, "Refresh", true, true).clicked;
+                Tab *t = app_tab_by_uid(K.tab);
+                if (refresh && t) tab_reload(t, true);
+                if (cancel || refresh) quick_close();
+            }
+        }
+        return;
+    }
     if (K.replace_ask) {
         snprintf(line, sizeof line, "%s already has \"%s\". Choose another name, or replace it. The new archive is "
                                     "checked before the old one is replaced.", dest, out);
@@ -1619,7 +1933,7 @@ static void quick_sheet(void) {
                 bool cancel = ui_button(BARE_ID("arc_qk2_cancel"), 0, "Cancel", true, true).clicked;
                 bool replace = ui_button(BARE_ID("arc_qk2_replace"), 0, "Replace", true, false).clicked;
                 if (cancel) K.replace_ask = false;
-                else if (replace) { start_create(true); quick_close(); }
+                else if (replace && start_checked(true)) quick_close();
             }
         }
         return;
@@ -1647,7 +1961,7 @@ static void quick_sheet(void) {
                 wchar_t full[ADDR_MAX];
                 if (path_join(full, ADDR_MAX, K.dir, K.out) && GetFileAttributesW(full) != INVALID_FILE_ATTRIBUTES)
                     K.replace_ask = true;   /* taken since the sheet opened */
-                else { start_create(false); quick_close(); }
+                else if (start_checked(false)) quick_close();
             }
         }
     }

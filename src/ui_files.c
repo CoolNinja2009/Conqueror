@@ -262,8 +262,13 @@ static bool folder_state(Tab *t) {
         break;
     case FS_READY:
         if (s->count == 0) {
-            state_card(IC_FOLDER, "This folder is empty", "New files and folders appear here as soon as they're created.",
-                       &action, NULL, NULL);
+            /* the whole empty view takes drops, as the list does when it has items */
+            bare_stack(.id = PID("empty_drop"), .width = BARE_GROW, .height = BARE_GROW) {
+                if (t->kind == LOC_DIR && t->path && (!t->arc || ui_arc_can_change(t)) && !tab_searching(t))
+                    ui_dnd_zone(tab_list_id(t), bare_this().rect, t->path);
+                state_card(IC_FOLDER, "This folder is empty",
+                           "New files and folders appear here as soon as they're created.", &action, NULL, NULL);
+            }
             break;
         }
         return false;
@@ -377,11 +382,11 @@ static void snippet_line(const FsEntry *e) {
  * when it isn't), and a folder is somewhere to drop. */
 static void drag_source(Tab *t, const FsEntry *e, int pos, BareState s, BareId id) {
     if ((s.pressed || s.clicked || s.right_clicked) && app.split && app.pane != (int)ui_pane) ui_focus_pane((int)ui_pane);
-    if (t->arc) return;   /* entries in an archive aren't files on disk: no drag in or out yet */
     if (ui_dnd_press(id, s.pressed && !(band_mine(t) && band.armed), s.rect)) {
         if (!tab_selected(t, e->id)) click_select(t, e, pos);
-        ui_dnd_start(t);
+        ui_dnd_start(t);   /* archive entries: copied out, extracted when they are dropped */
     }
+    if (t->arc) return;   /* a folder in an archive isn't a drop target on its own */
     if (fs_is_dir(e)) {
         wchar_t p[ADDR_MAX];
         tab_entry_path(t, e, p, ADDR_MAX);

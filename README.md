@@ -204,8 +204,10 @@ A plain `.tar` can also be changed. Other formats that 7-Zip reads (for example 
 extract only. A split archive (`.001`) can't be changed. Unavailable commands are disabled, and their tooltip
 gives the reason.
 
-Not built yet: drag out of an archive (use Extract selected…), and the Method, Dictionary and Save preset…
-options of the Compress… sheet.
+Selected entries drag out of an archive tab: a drop on a folder extracts them there, and a drop on another app
+extracts them to a temporary folder when that app asks for the files. The Compress… sheet has Method, Dictionary
+and Save preset… (passwords are never saved). Before it starts, it checks that the selected items didn't move or
+change since the sheet opened.
 
 ## Folder sizes (milestone 5)
 

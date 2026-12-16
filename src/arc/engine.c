@@ -1359,16 +1359,43 @@ static ArcStatus op_create(Job *j) {
     if (st == ARC_OK && !l.n) { j->res->refusal = ARC_REFUSE_DEST; st = ARC_REFUSED; }   /* all refused */
     if (st != ARC_OK) { list_free(&l); return st; }
 
-    j->encrypt_new = r->password;
-    Arc7Prop props[8];
-    int np = 0;
     uint32_t level = (uint32_t)(r->level < 0 ? 5 : r->level > 9 ? 9 : r->level);
+    /* the method: one of the format's own, and a size only where the method has one */
+    static const wchar_t *const method_names[] = { NULL, L"LZMA2", L"LZMA", L"PPMd", L"BZip2", L"Deflate", L"Deflate64" };
+    const wchar_t *method = NULL;
+    bool has_dict = false;
+    if (r->method != ARC_METHOD_AUTO && level > 0) {
+        bool ok = r->method > ARC_METHOD_AUTO && r->method <= ARC_METHOD_DEFLATE64 &&
+                  (r->kind == ARC_KIND_7Z ? r->method <= ARC_METHOD_BZIP2
+                                          : r->kind == ARC_KIND_ZIP && r->method != ARC_METHOD_LZMA2);
+        if (!ok) { list_free(&l); j->res->refusal = ARC_REFUSE_FORMAT; return ARC_REFUSED; }
+        method = method_names[r->method];
+    }
+    if (r->dict_log && level > 0) {
+        ArcMethod m = r->method != ARC_METHOD_AUTO ? r->method : r->kind == ARC_KIND_7Z ? ARC_METHOD_LZMA2 : ARC_METHOD_DEFLATE;
+        int hi = m == ARC_METHOD_PPMD && r->kind == ARC_KIND_ZIP ? 28 : 29;   /* ZIP's PPMd takes 1 to 256 MB */
+        has_dict = m == ARC_METHOD_LZMA2 || m == ARC_METHOD_LZMA || m == ARC_METHOD_PPMD;
+        if (!has_dict || r->dict_log < 20 || r->dict_log > hi) {
+            list_free(&l);
+            j->res->refusal = ARC_REFUSE_FORMAT;
+            return ARC_REFUSED;
+        }
+    }
+
+    j->encrypt_new = r->password;
+    Arc7Prop props[10];
+    int np = 0;
     VolOut vo;
     memset(&vo, 0, sizeof vo);
     uint32_t expect = (uint32_t)l.n;
     if (r->kind == ARC_KIND_ZIP || r->kind == ARC_KIND_7Z) {
         int format = fmt(r->kind == ARC_KIND_ZIP ? L"zip" : L"7z");
         np = add_prop(props, np, L"x", 0, level, NULL, false);
+        if (method) np = add_prop(props, np, L"m", 1, 0, method, false);   /* the method before its size */
+        if (has_dict) {
+            bool ppmd = r->method == ARC_METHOD_PPMD;
+            np = add_prop(props, np, ppmd ? L"mem" : L"d", 0, (uint32_t)r->dict_log, NULL, false);   /* a power of two */
+        }
         if (r->threads > 0) np = add_prop(props, np, L"mt", 0, (uint32_t)r->threads, NULL, false);
         if (r->kind == ARC_KIND_7Z) {
             np = add_prop(props, np, L"s", 2, 0, NULL, r->solid);

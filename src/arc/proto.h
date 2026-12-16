@@ -167,6 +167,8 @@ static inline void proto_put_request(PBuf *b, const ArcRequest *r) {
     pb_u32(b, (uint32_t)r->level);
     pb_u32(b, (r->solid ? 1u : 0u) | (r->encrypt_headers ? 2u : 0u) | (r->password ? 4u : 0u));
     pb_u32(b, (uint32_t)r->threads);
+    pb_u32(b, (uint32_t)r->method);
+    pb_u32(b, (uint32_t)r->dict_log);
     pb_u32(b, r->job_id);
     pb_u64(b, r->byte_limit);
     pb_u64(b, r->volume_size);
@@ -225,6 +227,8 @@ static inline bool proto_get_request(PRd *d, ArcRequest *r) {
     r->encrypt_headers = (flags & 2) != 0;
     r->password = (flags & 4) != 0;
     r->threads = (int)pr_u32(d);
+    r->method = (ArcMethod)pr_u32(d);
+    r->dict_log = (int)pr_u32(d);
     r->job_id = pr_u32(d);
     r->byte_limit = pr_u64(d);
     r->volume_size = pr_u64(d);

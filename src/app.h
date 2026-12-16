@@ -510,6 +510,7 @@ bool ui_dnd_active(void);                   /* one of ours is under way: clicks 
 bool ui_dnd_swallow(void);                  /* the click that ended a drag: ignore it */
 bool ui_dnd_press(BareId id, bool pressed, BareRect r);   /* each frame per draggable item: true when its drag starts */
 void ui_dnd_start(Tab *t);                  /* drags t's selection */
+void ui_dnd_log(const char *fmt, ...);     /* CONQUEROR_DND_LOG=file: what the drag code decides */
 void ui_dnd_overlay(void);                  /* what's being dragged, at the pointer */              /* menus, address suggestions, toast, review sheet */
 void ui_files_keys(void);            /* keyboard selection in the list */
 void ui_files_quit(void);            /* the tiles' scrubbing mpv lets go and stops */
@@ -657,6 +658,15 @@ const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e);   /* a copy of a s
 const char *ui_arc_why_not(const Tab *t, int action);   /* UI_ARC_*: why it is disabled here, or NULL */
 /* A tooltip for a control drawn this frame (shown after a moment of hovering); text NULL: none. */
 void ui_arc_tip(BareId id, BareState s, const char *text);
+/* Dragging entries out of an archive tab. begin takes the selected entries (NULL, with a message, when they can't be
+ * dragged); files extracts them once into a temporary folder, waiting for the end, and gives the extracted
+ * top-level paths (the drag keeps them); end frees the drag. */
+typedef struct ArcDrag ArcDrag;
+ArcDrag *ui_arc_drag_begin(Tab *t);
+int ui_arc_drag_files(ArcDrag *d, const wchar_t *const **paths);
+void ui_arc_drag_end(ArcDrag *d);
+/* A drop of the selected entries on a folder: the same extract job as Extract selected, without the sheet. */
+void ui_arc_extract_selected_to(Tab *t, const wchar_t *dest);
 
 /* Folder sizes (ui_sizes.c; the engine is sizes.c). */
 struct SizeInfo;

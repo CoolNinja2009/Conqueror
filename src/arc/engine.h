@@ -12,6 +12,11 @@ typedef enum ArcOp { ARC_OP_LIST = 1, ARC_OP_TEST, ARC_OP_EXTRACT, ARC_OP_CREATE
 typedef enum ArcRule { ARC_RULE_ASK = 0, ARC_RULE_REPLACE, ARC_RULE_SKIP, ARC_RULE_KEEP_BOTH } ArcRule;
 
 typedef enum ArcKind { ARC_KIND_ZIP = 1, ARC_KIND_7Z, ARC_KIND_TAR, ARC_KIND_TGZ } ArcKind;
+/* The compression method. 7z: LZMA2, LZMA, PPMd, BZip2. ZIP: Deflate, Deflate64, BZip2, LZMA, PPMd. */
+typedef enum ArcMethod {
+    ARC_METHOD_AUTO = 0, ARC_METHOD_LZMA2, ARC_METHOD_LZMA, ARC_METHOD_PPMD, ARC_METHOD_BZIP2, ARC_METHOD_DEFLATE,
+    ARC_METHOD_DEFLATE64
+} ArcMethod;
 
 typedef enum ArcStatus {
     ARC_OK = 0,
@@ -86,6 +91,9 @@ typedef struct ArcRequest {
     int level;                   /* 0, 1, 5, 9 (Store, Fast, Normal, Ultra) */
     bool solid, encrypt_headers, password;   /* password: ask for one with the password callback */
     int threads;                 /* 0: 7-Zip's choice */
+    ArcMethod method;            /* AUTO: the format's own choice for the level; not used at level 0 */
+    int dict_log;                /* LZMA and LZMA2: the dictionary; PPMd: the model memory. A power of two (20 =
+                                  * 1 MB); 0: the method's choice for the level */
     uint64_t volume_size;        /* 0: one file */
     const ArcSource *sources;
     int source_count;

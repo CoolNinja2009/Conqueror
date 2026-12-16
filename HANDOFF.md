@@ -11,6 +11,21 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Archive follow-ups (milestone 5)
+- Changed: drag out of an archive. `src/ui_dnd.c` wraps the shell data object: CF_HDROP is made only when the drop
+  target asks for it, by `ui_arc_drag_files()` in `src/ui_arc.c` (extracts to `%TEMP%\Conqueror-open\drag-*`). An
+  internal drop extracts through `ui_arc_extract_selected_to()`. `src/ui_files.c`: archive rows start a drag, and
+  an empty folder takes drops on its whole view. Engine: `ArcRequest.method` and `dict_log` (`src/arc/engine.h`,
+  `proto.h`, `engine.c`); 7-Zip gets "m", then "d" or "mem". Compress… sheet: Method, Dictionary, Save preset…
+  (`archive.compress_preset` in state.db, no passwords), and Some items changed. New test `methods` in
+  `tests/test_arcengine.c`. Wording, README, TASKS updated.
+- Checked: Debug and Release build; ctest 17/17 in both. Real mouse: an archive entry dropped into the second pane
+  (a %TEMP% folder) is extracted there; a folder dropped on a WinForms drop target arrives as files that exist.
+  Captures of the sheet in Normal and Liquid; a saved preset (7z, PPMd, 64 MB) comes back after a restart; a file
+  changed while the sheet is open gives Some items changed, and no archive; with no change the archive is made.
+- Open: a drag-out test dropped a copy of a fixture folder on the desktop once (the drop point was outside the drop
+  target). It was moved to the Recycle Bin. The test script now checks the window under the drop point first.
+
 ## 2026-12-16, claude, Start time (milestone 5)
 - Changed: Bare `bare_prepare()` (include/bare.h, src/bare.c) starts the GPU device thread early. `src/main.c`
   calls it first, runs the window-free setup before `bare_window_with`, and writes "# mark" start phases to the

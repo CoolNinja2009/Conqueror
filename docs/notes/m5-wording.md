@@ -68,7 +68,7 @@ Fields:
 | Format | `Format` | `ZIP`, `7z`, `tar.gz` | `ZIP opens in Windows and most apps. 7z is smaller and can hide file names. tar.gz is for Unix-style archives and can be created and extracted, not edited in place.` |
 | Preset | `Preset` | `Store`, `Fast`, `Normal`, `Ultra` | `Store doesn't compress. Fast is quicker; Ultra takes longer and can use more memory.` |
 | Method | `Method` | `Auto` and the methods the chosen format supports | `Auto uses the best method for the format and preset. Choose a method only when you need a particular one.` Shown when the format has a choice. |
-| Dictionary | `Dictionary` | `Auto` and sizes such as `1 MB`, `8 MB`, `32 MB`, `64 MB`, `128 MB`, `256 MB`, `512 MB` | `How much data the compressor looks at while compressing. Larger sizes can give smaller archives and use more memory.` Shown when the format and method support it. |
+| Dictionary | `Dictionary` | `Auto`, `1 MB`, `16 MB`, `64 MB`, `256 MB`, `512 MB` (ZIP with PPMd stops at `256 MB`) | `How much data the compressor looks at while compressing. Larger sizes can give smaller archives and use more memory.` Shown when the format and method support it. |
 | Thread limit | `Thread limit` | `Auto` | `How many processor threads compression may use. Auto uses the available processors.` |
 | Solid mode | `Solid mode` | `On`, `Off`; default `On` for 7z | `Solid mode compresses files together for a smaller archive. Extracting one file then takes longer. 7z only.` |
 | Split volumes | `Split volumes` | `None`, `5 MB`, `10 MB`, `25 MB`, `50 MB`, `100 MB`, `Other…` | `Splits the archive into parts named {name}.001, {name}.002 and so on. Choose a size or None.` With Other… show the field `Volume size` and the helper `Enter a size such as 20 MB.` |
@@ -110,9 +110,20 @@ Sheet validation and failure messages:
 | Not enough free space | `Not enough space` | `There isn't enough free space in {destination} for {output}. Free some space or choose another folder, then try again.` | Retry, Cancel |
 | A selected item moved or changed before compression started | `Some items changed` | `{name} moved or changed before compression started. Refresh the folder and select the items again.` | Refresh, Cancel |
 
-Method, Dictionary and Save preset… aren't in the sheet yet: the archive engine has no fields for them. Not enough
-space comes from the job in the transfer panel, not from the sheet. The Some items changed check isn't built yet: a
-source that is gone fails the job with the engine's error.
+Method choices: ZIP has `Deflate`, `Deflate64`, `BZip2`, `LZMA` and `PPMd`; 7z has `LZMA2`, `LZMA`, `PPMd` and
+`BZip2`; tar.gz has no Method row. Dictionary shows for LZMA2, LZMA and PPMd (for PPMd it sets the model memory),
+and for 7z with Auto. With Preset `Store`, the Method chips are dimmed with the tooltip `Store doesn't compress, so
+it uses no method. Choose another preset to pick a method.`, and the Dictionary chips with `Store doesn't compress,
+so it uses no dictionary. Choose another preset to set one.`
+
+`Save preset…` asks first, below the Preset row: `Save these options as a preset for next time. Passwords aren't
+saved in presets.` When a preset is saved already, the text adds `They replace the saved preset.` after the first
+sentence. The buttons are `Save preset` and `Cancel`. After a save, the toast says `Preset saved. Compress… opens
+with these options next time.` Compress… opens with the saved preset; Quick ZIP and Quick 7z don't use it.
+
+Not enough space comes from the job in the transfer panel, not from the sheet. Some items changed compares each
+selected item with its state when the sheet opened: a file that is gone or has another size or time, and a folder
+that is gone. Refresh reloads the folder and closes the sheet.
 
 Passwords are never saved in presets. A saved preset stores the format, preset, method, dictionary, thread limit,
 solid mode, split-volume size, encryption choice and file-name encryption choice; Password and Confirm password
@@ -129,6 +140,18 @@ are blank each time a preset is loaded.
 
 Extract selected writes the selected items without the folders above them in the archive. Selecting `docs` in
 `sample.zip\src` makes `{destination}\docs`, not `{destination}\src\docs`.
+
+### Drag out of an archive
+
+Selected entries drag out of an archive tab like files. A drop on a folder in Conqueror extracts them there, the
+same as Extract selected. A drop on another app or Explorer extracts them to a temporary folder when that app asks
+for the files, then gives it those files. The drag always copies.
+
+| When | Text |
+| --- | --- |
+| The pointer is over the archive tab itself, or over another archive | Drop label: `Extract the entries first` |
+| A drop on a folder inside an archive | Toast: `Extract the entries to a folder first, then add them to the archive.` |
+| Encrypted entries and no password given yet | Toast: `These entries need the archive's password. Use Extract selected, then drag the files.` |
 
 ### Archive tab states and unavailable commands
 

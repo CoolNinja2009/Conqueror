@@ -391,9 +391,9 @@ work); claude starts with accessibility and motion, which need nothing from them
   integrity, Quick ZIP and Quick 7z, the password prompt, conflicts, jobs in the transfer panel. Part 2 done
   (2026-12-16): Compress… sheet, add by Add files…, paste or drop, rename, delete, preview of entries, installer
   associations, README capability table. Drag out of an archive moved to the item below.
-- [ ] `[claude]` Archive follow-ups: drag out of an archive (a data object with delayed rendering, so the drop
+- [x] `[claude]` Archive follow-ups: drag out of an archive (a data object with delayed rendering, so the drop
   target gets the files when it asks for them); Method, Dictionary and Save preset… in the Compress… sheet (the
-  engine needs fields for them first); the Some items changed check before compression.
+  engine needs fields for them first); the Some items changed check before compression. Done 2026-12-17.
 - [ ] `[claude]` Installer follow-ups: remove files an older version had but a newer one drops, sign the installer
   and the app, and the opt-in elevated search service for goz.
 - [x] `[claude]` Release pass: feature parity between appearances (same folder, selection and window size captured
