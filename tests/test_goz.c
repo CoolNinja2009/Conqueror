@@ -7,6 +7,7 @@
 #include "fs.h"
 #include "query.h"
 
+#include <aclapi.h>
 #include <stdlib.h>
 
 /* ---- the fake goz ---------------------------------------------------------------------------------------- */
@@ -222,6 +223,8 @@ TEST(filtered_to_root_and_query) {
     serve_path(L"notes.txt");   /* goz's superset: the query must still decide */
     serve_path(L"sub\\report2.txt");
     serve_path(L"secret\\report3.txt");
+    serve_path(L"stale report.txt");
+    serve_path(L"sub\\..\\report.txt");
     serve_path(L"!C:\\Elsewhere\\report.txt");   /* outside the root */
     LONG before = queries;
     FsListing *l = search("report -draft", false);
@@ -244,6 +247,50 @@ TEST(filtered_to_root_and_query) {
     CHECK(s.count == 4);
     CHECK(has_name(l, &s, "report3.txt", "secret"));
     fs_release(l);
+}
+
+TEST(denied_directory_does_not_publish_indexed_names) {
+    InterlockedExchange(&mode, SERVE);
+    item_count = 0;
+    fx_dir(L"denied");
+    fx_file(L"denied\\restricted.txt", "x");
+    serve_path(L"denied\\restricted.txt");
+    wchar_t path[MAX_PATH * 2];
+    fx_path(path, L"denied");
+
+    PACL original = NULL, restricted = NULL;
+    PSECURITY_DESCRIPTOR descriptor = NULL;
+    DWORD error = GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
+                                        &original, NULL, &descriptor);
+    CHECK(!error);
+    if (error) return;
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    DWORD bytes = sizeof sid;
+    bool have_sid = CreateWellKnownSid(WinWorldSid, NULL, sid, &bytes) != FALSE;
+    CHECK(have_sid);
+    if (have_sid) {
+        EXPLICIT_ACCESSW entry = { 0 };
+        entry.grfAccessPermissions = FILE_LIST_DIRECTORY;
+        entry.grfAccessMode = DENY_ACCESS;
+        BuildTrusteeWithSidW(&entry.Trustee, sid);
+        error = SetEntriesInAclW(1, &entry, original, &restricted);
+        CHECK(!error);
+        if (!error) {
+            error = SetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, restricted, NULL);
+            CHECK(!error);
+            if (!error) {
+                FsListing *l = search("restricted", true);
+                FsSnap s = wait_done(l);
+                FsSearchProgress p = fs_search_progress(l);
+                CHECK(s.status == FS_READY && s.count == 0);
+                CHECK(p.indexed && p.skipped == 1);
+                fs_release(l);
+                CHECK(SetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, original, NULL) == ERROR_SUCCESS);
+            }
+        }
+    }
+    LocalFree(restricted);
+    LocalFree(descriptor);
 }
 
 TEST(pages_of_100) {
@@ -316,7 +363,7 @@ TEST(wtf8_paths) {
 
 int main(void) {
     fx_begin(L"goz");
-    _snwprintf(pipe_name, 128, L"\\\\.\\pipe\\baresplorer-goz-test-%lu", GetCurrentProcessId());
+    _snwprintf(pipe_name, 128, L"\\\\.\\pipe\\conqueror-goz-test-%lu", GetCurrentProcessId());
     goz_set_pipe(pipe_name);
     HANDLE t = CreateThread(NULL, 0, listen_loop, NULL, 0, NULL);
     Sleep(50);
@@ -327,6 +374,7 @@ int main(void) {
     RUN(pooled_connection);
     RUN(cancel_closes_the_pipe);
     RUN(falls_back_to_walking);
+    RUN(denied_directory_does_not_publish_indexed_names);
     RUN(wtf8_paths);
     (void)t;
     fx_end();

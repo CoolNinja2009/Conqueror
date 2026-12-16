@@ -1,6 +1,6 @@
 # Third parties
 
-BareSplorer is AGPL-3.0-or-later. It builds on the components below; their licences apply to their code.
+Conqueror is AGPL-3.0-or-later. It builds on the components below; their licences apply to their code.
 
 ## Used now
 
@@ -13,9 +13,10 @@ BareSplorer is AGPL-3.0-or-later. It builds on the components below; their licen
 | Visual C++ runtime (`vcruntime140.dll`) | The C runtime the MSVC build imports, shipped next to the .exe by the installer | Microsoft Visual Studio redistributable terms | from the Visual Studio install |
 | [NSIS](https://nsis.sourceforge.io/) | The installer's wizard and its uninstaller (through CPack) | zlib (installer stub) | installed separately to build it |
 | [SQLite](https://sqlite.org/) 3.54.1 | Saved state: settings now; pins, tabs, views and history next | Public domain (no notice required) | fetched by CMake, checked against sqlite.org's SHA3-256 |
-| [LibVLC](https://www.videolan.org/vlc/libvlc.html) 3.0 (tested with 3.0.24) | Playback in BareSplorerVLC.exe | LGPL-2.1-or-later (VLC's plugins: mostly LGPL, some GPL) | loaded at run time from an installed VLC; shipped in `vlc/`, unchanged with its `COPYING.txt`, only when built with `SPLORER_VLC_RUNTIME` |
-| [mpv](https://mpv.io/) (libmpv 2, the shinchiro build `mpv-dev-x86_64-20261208-git-afd386480c`) | Playback in BareSplorer Player (`src/play`) and the frames for scrubbing video tiles; loaded at run time | GPL-2.0-or-later (this build) | `libmpv-2.dll` shipped unchanged next to BareSplorerPlayer.exe by the installer's BareSplorer Player option (on by default), with `licenses/mpv/` (`LICENSE.GPL`, `Copyright`, `SOURCE.txt`: where its source is); built from `SPLORER_LIBMPV_DIR` |
-| mpv's `client.h` | The libmpv API BareSplorer compiles against | ISC | `third_party/mpv/client.h` |
+| [LibVLC](https://www.videolan.org/vlc/libvlc.html) 3.0 (tested with 3.0.24) | Playback in ConquerorVLC.exe | LGPL-2.1-or-later (VLC's plugins: mostly LGPL, some GPL) | loaded at run time from an installed VLC; shipped in `vlc/`, unchanged with its `COPYING.txt`, only when built with `SPLORER_VLC_RUNTIME` |
+| [mpv](https://mpv.io/) (libmpv 2, the shinchiro build `mpv-dev-x86_64-20261208-git-afd386480c`) | Playback in Conqueror Player (`src/play`) and the frames for scrubbing video tiles; loaded at run time | GPL-2.0-or-later (this build) | `libmpv-2.dll` shipped unchanged next to ConquerorPlayer.exe by the installer's Conqueror Player option (on by default), with `licenses/mpv/` (`LICENSE.GPL`, `Copyright`, `SOURCE.txt`: where its source is); built from `SPLORER_LIBMPV_DIR` |
+| [ripgrep](https://github.com/BurntSushi/ripgrep) 16.0.0 | Searching inside files (`rg.exe`, run as a child process) | MIT or Unlicense | fetched by CMake (official Windows release, checked against its published SHA-256), shipped unchanged next to Conqueror.exe with `licenses/ripgrep/` (`COPYING`, `LICENSE-MIT`, `UNLICENSE`) |
+| mpv's `client.h` | The libmpv API Conqueror compiles against | ISC | `third_party/mpv/client.h` |
 | [mpv](https://mpv.io/) (mpv.exe) | Tracked playback in an mpv the user installed (or winget installed from the get-a-player sheet) | GPL-2.0-or-later or LGPL-2.1-or-later, depending on the build | installed by the user, not shipped |
 
 From the system, not redistributed: Segoe UI and Segoe Fluent Icons (Segoe MDL2 Assets on older
@@ -33,5 +34,4 @@ These aren't in the code yet. Their notices go here, and into the installer, whe
 | Component | What for | Licence |
 |---|---|---|
 | [goz](https://github.com/mustafaahci/goz) | Indexed filename search (NTFS metadata and change journal) | see upstream |
-| [ripgrep](https://github.com/BurntSushi/ripgrep) | Text search inside files | MIT or Unlicense |
 | [7-Zip](https://www.7-zip.org/) engine | Bundled archive manager: browse, extract, compress, test | LGPL-2.1 with BSD parts and the unRAR restriction |

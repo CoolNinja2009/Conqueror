@@ -107,6 +107,32 @@ TEST(an_older_session_loses) {
     CHECK(later > now);   /* session numbers keep rising across a restart */
 }
 
+TEST(new_identity_with_same_fingerprint) {
+    fx_file(L"replace by identity.mp4", "same length");
+    fx_file(L"replacement.mp4", "new content");
+    WatchKey original, replacement;
+    key_of(L"replace by identity.mp4", &original);
+    CHECK(original.has_id);
+    int64_t s = watch_begin(&original, "mpv");
+    uint64_t revision = watch_revision();
+    watch_checkpoint(s, &original, 1400, 5000, WATCH_PROGRESS);
+    CHECK(watch_revision() != revision);
+    wchar_t source[MAX_PATH * 2], target[MAX_PATH * 2];
+    fx_path(source, L"replacement.mp4");
+    fx_path(target, L"replace by identity.mp4");
+    HANDLE h = CreateFileW(source, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h == INVALID_HANDLE_VALUE) return;
+    FILETIME stamp = { (DWORD)original.mtime, (DWORD)(original.mtime >> 32) };
+    CHECK(SetFileTime(h, NULL, NULL, &stamp));
+    CloseHandle(h);
+    CHECK(MoveFileExW(source, target, MOVEFILE_REPLACE_EXISTING));
+    key_of(L"replace by identity.mp4", &replacement);
+    CHECK(replacement.has_id && replacement.file_id != original.file_id);
+    CHECK(replacement.size == original.size && replacement.mtime == original.mtime);
+    CHECK(!watch_find(&replacement, NULL));
+}
+
 TEST(end_mark_and_clear) {
     fx_file(L"done.mp4", "123");
     WatchKey k;
@@ -160,13 +186,14 @@ int main(void) {
     fx_dir(L"state");
     wchar_t dir[MAX_PATH * 2];
     fx_path(dir, L"state");
-    SetEnvironmentVariableW(L"BARESPLORER_STATE_DIR", dir);
+    SetEnvironmentVariableW(L"CONQUEROR_STATE_DIR", dir);
     CHECK(db_open() == DB_OK);
     watch_load();
     RUN(videos_by_extension);
     RUN(checkpoints_survive_a_restart);
     RUN(a_rename_keeps_progress);
     RUN(a_replaced_file_starts_again);
+    RUN(new_identity_with_same_fingerprint);
     RUN(an_older_session_loses);
     RUN(end_mark_and_clear);
     RUN(clear_all_and_private);

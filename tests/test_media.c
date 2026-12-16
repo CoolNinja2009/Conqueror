@@ -5,6 +5,9 @@
 #include <objbase.h>
 #include "db.h"
 #include "media.h"
+#include "posters.h"
+#include "fs.h"
+#include "util.h"
 
 /* A silent 16-bit mono WAV of ms milliseconds at 8 kHz. */
 static void fx_wav(const wchar_t *rel, int ms) {
@@ -149,13 +152,46 @@ TEST(clear_thumbnails) {
     CHECK(ask(L"clip.wav", &ms) && ms >= 2990);
 }
 
+TEST(ffmpeg_poster) {
+    wchar_t source[2048], program[2048], poster[2048];
+    DWORD n = GetEnvironmentVariableW(L"CONQUEROR_TEST_VIDEO", source, countof(source));
+    if (!n || n >= (DWORD)countof(source) || !fs_find_tool(L"CONQUEROR_FFMPEG", L"ffmpeg.exe", program, countof(program))) {
+        puts("  skipped (set CONQUEROR_TEST_VIDEO and install ffmpeg)");
+        return;
+    }
+    uint64_t size, mtime;
+    uint32_t attrs;
+    stat_of(source, &size, &mtime, &attrs);
+    posters_start(NULL);
+    CHECK(!posters_request(source, size, mtime, attrs | FILE_ATTRIBUTE_OFFLINE, poster, countof(poster)));
+    bool ready = false;
+    for (int i = 0; i < 120 && !ready; i++) {
+        posters_frame();
+        ready = posters_request(source, size, mtime, attrs, poster, countof(poster));
+        if (!ready) Sleep(50);
+    }
+    CHECK(ready);
+    if (ready) {
+        HANDLE h = CreateFileW(poster, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        CHECK(h != INVALID_HANDLE_VALUE);
+        if (h != INVALID_HANDLE_VALUE) {
+            char signature[8];
+            DWORD read = 0;
+            CHECK(ReadFile(h, signature, sizeof signature, &read, NULL) && read == sizeof signature &&
+                  !memcmp(signature, "\x89PNG\r\n\x1A\n", sizeof signature));
+            CloseHandle(h);
+        }
+    }
+    posters_stop();
+}
+
 int main(void) {
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     fx_begin(L"media");
     fx_dir(L"state");
     wchar_t dir[MAX_PATH * 2];
     fx_path(dir, L"state");
-    SetEnvironmentVariableW(L"BARESPLORER_STATE_DIR", dir);
+    SetEnvironmentVariableW(L"CONQUEROR_STATE_DIR", dir);
     CHECK(db_open() == DB_OK);
     media_load();
     RUN(reads_and_keeps_a_length);
@@ -163,6 +199,7 @@ int main(void) {
     RUN(files_with_none);
     RUN(scrolled_away_requests_go);
     RUN(clear_thumbnails);
+    RUN(ffmpeg_poster);
     media_free();
     db_close();
     fx_end();

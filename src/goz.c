@@ -205,7 +205,7 @@ GozConn *goz_open(GozHello *hello, uint32_t *err) {
     c->io_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     c->cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!c->io_event || !c->cancel) { goz_close(c); if (err) *err = ERROR_NOT_ENOUGH_MEMORY; return NULL; }
-    if (!send_json(c, "{\"t\":\"Hello\",\"proto_min\":1,\"proto_max\":1,\"client\":\"BareSplorer\"}") ||
+    if (!send_json(c, "{\"t\":\"Hello\",\"proto_min\":1,\"proto_max\":1,\"client\":\"Conqueror\"}") ||
         read_reply(c) < 2 || c->buf[0] != 0 || !is_type((char *)c->buf + 1, "Hello")) {
         goz_close(c);
         if (err) *err = ERROR_BAD_PIPE;

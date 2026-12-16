@@ -1,0 +1,320 @@
+/* ui_settings.c: the Settings panel (More > Settings..., Ctrl+comma, the sidebar's gear, or Ctrl+K). Every saved
+ * preference is here, in sections down the left: Appearance, Layout, Files, Search, Playback, Privacy and
+ * Start-up. Each change takes effect at once and is saved by its own owner (settings_save in main.c for the App
+ * fields, history.c, watch.c, tabs.c, player.c, search_roots.c and db for the rest), so there is no Apply. The
+ * View menu keeps its quick toggles for panes and hidden items; both change the same setting. */
+#include <stdio.h>
+#include <string.h>
+#include "app.h"
+#include "sizes.h"
+#include "db.h"
+#include "player.h"
+#include "watch.h"
+
+typedef enum Section { S_APPEARANCE, S_LAYOUT, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_COUNT } Section;
+
+static const struct { const char *name; uint32_t icon; } sections[S_COUNT] = {
+    { "Appearance", IC_COLOR }, { "Layout", IC_SIDEBAR }, { "Files", IC_FOLDER }, { "Search", IC_SEARCH },
+    { "Playback", IC_PLAY }, { "Privacy", IC_LOCK }, { "Start-up", IC_REFRESH },
+};
+
+static bool open_;
+static Section at;
+
+void ui_settings_open(void) {
+    open_ = true;
+    app.menu = MENU_NONE;
+    app_end_edit();
+}
+
+bool ui_settings_open_now(void) { return open_; }
+
+/* ---- controls ---------------------------------------------------------------------------------------------- */
+
+static void heading(const char *text) {
+    bare_text(text, .font = app.display ? app.display : app.font, .size = 20, .weight = BARE_SEMIBOLD,
+              .color = L.text, .shadow = L.text_shadow);
+}
+
+static void group_label(const char *text) {
+    bare_row(.width = BARE_GROW, .pad = { 10, 0, 0, 0 }) {
+        bare_text(text, .font = app.font, .size = 11.5f, .weight = BARE_SEMIBOLD, .color = L.faint, .nowrap = true,
+                  .shadow = L.text_shadow);
+    }
+}
+
+/* A card that holds one setting's rows. */
+#define CARD() bare_column(.width = BARE_GROW, .padding = 4, .gap = 0, .radius = L.liquid ? 14.0f : 6.0f, \
+                           .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 10 : 60) : L.panel, .border = 1, \
+                           .border_color = L.hairline)
+
+static void row_text(const char *title, const char *help) {
+    bare_column(.width = BARE_GROW, .gap = 3, .passthrough = true) {
+        bare_text(title, .font = app.font, .size = L.font, .color = L.text, .shadow = L.text_shadow);
+        if (help && help[0]) bare_text(help, .font = app.font, .size = 12, .color = L.muted, .shadow = L.text_shadow);
+    }
+}
+
+/* An on/off setting: its name and what it does on the left, a switch on the right; the whole row toggles it. */
+static bool toggle(BareId id, const char *title, const char *help, bool on, bool enabled) {
+    bool clicked = false;
+    bare_row(.id = id, .width = BARE_GROW, .pad = { 10, 12, 10, 12 }, .gap = 16, .align = BARE_CENTER,
+             .radius = L.liquid ? 10.0f : 4.0f, .hover = { .color = enabled ? L.hover : BARE_CLEAR },
+             .a11y = { .role = BARE_ROLE_CHECKBOX, .label = title, .help = help, .checked = on, .disabled = !enabled },
+             .focusable = enabled, .opacity = enabled ? 1.0f : 0.5f, .animate = L.fast) {
+        BareState s = bare_this();
+        clicked = enabled && (s.clicked || (s.focused && (bare_key_pressed(BARE_KEY_SPACE) || bare_key_pressed(BARE_KEY_ENTER))));
+        row_text(title, help);
+        bare_stack(.width = 40, .height = 22, .radius = 11, .color = on ? L.accent : L.track, .border = on ? 0.0f : 1.0f,
+                   .border_color = L.field_border, .passthrough = true, .animate = L.fast) {
+            bare_box(.position = BARE_ABSOLUTE, .x = on ? 21.0f : 3.0f, .y = 3, .width = 16, .height = 16, .radius = 8,
+                     .color = on ? L.on_accent : L.muted, .passthrough = true, .animate = L.fast);
+        }
+    }
+    return clicked && enabled;
+}
+
+/* One of a few choices, as a row of chips; returns the one clicked, or -1. */
+static int choice(const char *id, const char *title, const char *help, const char *const *names, int n, int current) {
+    int picked = -1;
+    bare_column(.width = BARE_GROW, .pad = { 10, 12, 12, 12 }, .gap = 10,
+                .a11y = { .role = BARE_ROLE_GROUP, .label = title }) {
+        row_text(title, help);
+        bare_row(.gap = 6) {
+            for (int i = 0; i < n; i++) {
+                bool on = i == current;
+                bare_row(.id = BARE_IDI(id, (uint32_t)i), .pad = { 6, 14, 6, 14 }, .gap = 6, .align = BARE_CENTER,
+                         .radius = L.liquid ? 999.0f : 4.0f, .color = on ? L.accent_soft : BARE_CLEAR, .border = 1,
+                         .border_color = on ? L.accent : L.field_border, .hover = { .color = on ? L.accent_soft : L.hover },
+                         .a11y = { .role = BARE_ROLE_RADIO, .label = names[i], .checked = on, .index = i + 1, .count = n },
+                         .focusable = true, .animate = L.fast) {
+                    BareState s = bare_this();
+                    if (s.clicked || (s.focused && (bare_key_pressed(BARE_KEY_SPACE) || bare_key_pressed(BARE_KEY_ENTER))))
+                        picked = i;
+                    if (on) ui_icon(IC_CHECK, 11, L.accent);
+                    bare_text(names[i], .font = app.font, .size = 12.5f, .color = L.text, .nowrap = true);
+                }
+            }
+        }
+    }
+    return picked;
+}
+
+static void divider(void) {
+    bare_row(.width = BARE_GROW, .pad = { 0, 12, 0, 12 }) { bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline); }
+}
+
+/* A row with a button on the right. */
+static bool action(BareId id, const char *title, const char *help, const char *button) {
+    bool clicked = false;
+    bare_row(.width = BARE_GROW, .pad = { 10, 12, 10, 12 }, .gap = 16, .align = BARE_CENTER) {
+        row_text(title, help);
+        clicked = ui_button(id, 0, button, true, false).clicked;
+    }
+    return clicked;
+}
+
+static void reload_all(void) {
+    for (int i = 0; i < app.tab_count; i++) tab_reload(app.tabs[i], true);
+    if (app.pane2) tab_reload(app.pane2, true);
+}
+
+static bool player_offer_on(void) {
+    char v[8];
+    return !(db_get_text("player.offer", v, sizeof v) && !strcmp(v, "off"));
+}
+
+/* ---- sections ---------------------------------------------------------------------------------------------- */
+
+static void appearance(void) {
+    heading("Appearance");
+    CARD() {
+        static const char *const styles[] = { "Liquid", "Normal" };
+        int s = choice("set_style", "Style", "Liquid is glass over your desktop. Normal looks like File Explorer.",
+                       styles, 2, app.appear == APPEAR_NORMAL);
+        if (s >= 0) { app.appear = s ? APPEAR_NORMAL : APPEAR_LIQUID; look_update(); }
+        divider();
+        static const char *const themes[] = { "Follow Windows", "Dark", "Light" };
+        int cur = app.follow_system_theme ? 0 : app.dark ? 1 : 2;
+        int th = choice("set_theme", "Theme", NULL, themes, 3, cur);
+        if (th == 0) { app.follow_system_theme = true; app.dark = shell_dark_mode(); look_update(); }
+        else if (th > 0) { app.follow_system_theme = false; app.dark = th == 1; look_update(); }
+    }
+    group_label("Liquid glass");
+    CARD() {
+        bool liquid = app.appear == APPEAR_LIQUID;
+        static const char *const glass[] = { "Frosted", "Clear" };
+        int g = choice("set_glass", "Glass", liquid ? NULL : "Only used by the Liquid style.", glass, 2,
+                       app.clear_glass);
+        if (g >= 0) { app.clear_glass = g == 1; look_update(); }
+        divider();
+        static const char *const modes[] = { "Screenshots work", "Live" };
+        int lv = choice("set_live_glass", "Background updates",
+                        app.live_glass
+                            ? "Live: what's behind shows through the moment it changes, but Conqueror is left out of "
+                              "screenshots and screen sharing."
+                            : "Screenshots work: Conqueror shows in screenshots and screen sharing, and what's behind "
+                              "catches up every 2 seconds, or at once when a window moves.",
+                        modes, 2, app.live_glass);
+        if (lv >= 0 && liquid) app.live_glass = lv == 1;
+    }
+}
+
+static void layout(void) {
+    heading("Layout");
+    CARD() {
+        if (toggle(BARE_ID("set_side"), "Navigation pane", "Pinned folders, places and drives on the left.", app.sidebar, true))
+            app.sidebar = !app.sidebar;
+        divider();
+        if (toggle(BARE_ID("set_prev"), "Preview pane", "A preview of the selected file on the right. Alt+P.", app.preview, true))
+            app.preview = !app.preview;
+        divider();
+        if (toggle(BARE_ID("set_length"), "Video Length column", "How long each video is, in Details.", app.show_length, true))
+            app.show_length = !app.show_length;
+    }
+}
+
+static void files(void) {
+    heading("Files");
+    CARD() {
+        if (toggle(BARE_ID("set_hidden"), "Show hidden items", "Files and folders marked hidden.", app.show_hidden, true)) {
+            app.show_hidden = !app.show_hidden;
+            reload_all();
+        }
+        divider();
+        if (toggle(BARE_ID("set_sizes"), "Calculate folder sizes automatically",
+                   "Measure folders in the background while you browse so their sizes appear in the Size column and on "
+                   "tiles. Turn this off to calculate only when you choose Calculate now. Network, removable and cloud "
+                   "folders are never scanned automatically.", sizes_auto(), true))
+            sizes_set_auto(!sizes_auto());
+        divider();
+        static const char *const units[] = { "1 KB = 1,000 bytes", "1 KB = 1,024 bytes, as Explorer" };
+        int u = choice("set_units", "Sizes", "Decimal reads 2 TB for a 2 TB drive. Explorer counts in 1,024s.",
+                       units, 2, app.size_binary);
+        if (u >= 0) app_size_units(u == 1);
+    }
+}
+
+static void search(void) {
+    heading("Search");
+    CARD() {
+        bool goz = tabs_use_goz();
+        if (toggle(BARE_ID("set_goz"), "Use the goz whole-drive index",
+                   "Folder search asks goz when it's installed, instead of walking your folders.", goz, true))
+            tabs_set_goz(!goz);
+        divider();
+        bool paused = search_index_paused();
+        if (toggle(BARE_ID("set_index"), "Keep the local search index up to date",
+                   "Conqueror indexes the folders you search everywhere. Turn off to pause it.", !paused, true))
+            search_index_pause(!paused);
+    }
+}
+
+static void playback(void) {
+    heading("Playback");
+    CARD() {
+        static const char *const players[] = { "mpv", "VLC" };
+        int p = choice("set_player", "Play videos in", "The other player is used when this one is missing.",
+                       players, 2, player_preferred() == PLAYER_VLC);
+        if (p >= 0) player_set_preferred(p ? PLAYER_VLC : PLAYER_MPV);
+        divider();
+        bool offer = player_offer_on();
+        if (toggle(BARE_ID("set_offer"), "Offer to install a player",
+                   "When no player is found, offer mpv or VLC in one click.", offer, true))
+            db_set_text("player.offer", offer ? "off" : "on");
+    }
+}
+
+static void privacy(void) {
+    heading("Privacy");
+    CARD() {
+        bool priv = watch_private();
+        if (toggle(BARE_ID("set_private"), "Private playback",
+                   "New videos don't remember where you stopped or that you watched them.", priv, true))
+            watch_set_private(!priv);
+        divider();
+        if (toggle(BARE_ID("set_cmds"), "Remember commands I run",
+                   "Commands typed in the address bar come back as suggestions.", history_keeps_commands(), true))
+            history_keep_commands(!history_keeps_commands());
+        divider();
+        if (action(BARE_ID("set_clear_hist"), "Clear history",
+                   "Recent locations, searches, closed tabs, commands, playback and thumbnails.", "Clear\xE2\x80\xA6")) {
+            open_ = false;
+            ui_history_open();
+        }
+    }
+}
+
+static void startup(void) {
+    heading("Start-up");
+    CARD() {
+        if (toggle(BARE_ID("set_restore"), "Restore previous session",
+                   "Reopen last time's tabs when Conqueror starts.", app.restore_session, true))
+            app.restore_session = !app.restore_session;
+    }
+}
+
+/* ---- the panel ---------------------------------------------------------------------------------------------- */
+
+static void nav(void) {
+    bare_column(.width = 190, .height = BARE_GROW, .gap = 2, .pad = { 4, 10, 4, 0 },
+                .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Settings sections" }) {
+        bare_row(.gap = 10, .align = BARE_CENTER, .pad = { 0, 8, 12, 8 }) {
+            ui_icon(IC_SETTINGS, 18, L.accent);
+            bare_text("Settings", .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text,
+                      .shadow = L.text_shadow);
+        }
+        for (int i = 0; i < S_COUNT; i++) {
+            bool on = at == (Section)i;
+            bare_row(.id = BARE_IDI("set_sec", (uint32_t)i), .width = BARE_GROW, .height = 34, .pad = { 0, 10, 0, 10 },
+                     .gap = 10, .align = BARE_CENTER, .radius = L.liquid ? 10.0f : 4.0f,
+                     .color = on ? L.sel : BARE_CLEAR, .hover = { .color = on ? L.sel_hover : L.hover },
+                     .a11y = { .role = BARE_ROLE_TAB, .label = sections[i].name, .selected = on, .index = i + 1,
+                               .count = S_COUNT },
+                     .focusable = true, .animate = L.fast) {
+                BareState s = bare_this();
+                if (s.clicked || (s.focused && bare_key_pressed(BARE_KEY_ENTER))) at = (Section)i;
+                if (on) bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = 9, .width = 3, .height = 16, .radius = 2,
+                                 .color = L.accent, .passthrough = true);
+                ui_icon(sections[i].icon, 14, on ? L.accent : L.muted);
+                bare_text(sections[i].name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true);
+            }
+        }
+    }
+}
+
+void ui_settings_sheet(void) {
+    if (!open_) return;
+    if (bare_key_pressed(BARE_KEY_ESCAPE)) { open_ = false; return; }
+    if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_TAB))
+        at = (Section)((at + (bare_key_down(BARE_KEY_SHIFT) ? S_COUNT - 1 : 1)) % S_COUNT);
+    float w = app.win.x - 80 < 860 ? app.win.x - 80 : 860, h = app.win.y - 80 < 600 ? app.win.y - 80 : 600;
+    bare_stack(.id = BARE_ID("set_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .a11y = { .role = BARE_ROLE_DIALOG, .label = "Settings" },
+               .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
+        bare_row(.id = BARE_ID("set_sheet"), .width = w, .height = h, .padding = 14, .gap = 6,
+                 .radius = L.liquid ? 26.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
+                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                 .shadow = L.float_shadow, .animate = L.ui) {
+            nav();
+            bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);
+            bare_column(.width = BARE_GROW, .height = BARE_GROW, .gap = 0) {
+                bare_row(.width = BARE_GROW, .justify = BARE_END) {
+                    if (ui_icon_button(BARE_ID("set_close"), IC_CLOSE, true, "Close (Esc)").clicked) open_ = false;
+                }
+                bare_column(.id = BARE_IDI("set_body", (uint32_t)at), .width = BARE_GROW, .height = BARE_GROW,
+                            .scroll = BARE_SCROLL_Y, .pad = { 0, 18, 18, 14 }, .gap = 10) {
+                    switch (at) {
+                    case S_APPEARANCE: appearance(); break;
+                    case S_LAYOUT: layout(); break;
+                    case S_FILES: files(); break;
+                    case S_SEARCH: search(); break;
+                    case S_PLAYBACK: playback(); break;
+                    case S_PRIVACY: privacy(); break;
+                    default: startup(); break;
+                    }
+                }
+            }
+        }
+    }
+}

@@ -53,6 +53,7 @@ static bool item(const Item *it, int index, bool selected) {
     bool ring = app.nav_side && ui_nav_ring(NAV_SIDE, it->id);
     if (selected) side_current = it->id;
     bare_row(.id = it->id, .width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 12 + it->indent }, .gap = 10,
+             .a11y = { .role = BARE_ROLE_LIST_ITEM, .selected = selected, .disabled = !it->enabled, .focused = ring },
              .align = BARE_CENTER, .radius = L.liquid ? L.r_control : 4,
              .color = ui_dnd_hot(it->id) ? L.accent_soft : BARE_CLEAR,
              .border = ring ? 2.0f : ui_dnd_hot(it->id) ? 1.0f : 0,
@@ -139,11 +140,12 @@ void ui_sidebar(void) {
                            .border = 1, .border_color = L.hairline, .shadow = { 0, 4, 12, -2, BARE_RGBA(0, 0, 0, 60) }) {
                     ui_icon(IC_FOLDER, 14, L.accent);
                 }
-                bare_text("BareSplorer", .font = app.display, .size = 17, .color = L.text, .letter_spacing = 0.3f,
+                bare_text("Conqueror", .font = app.display, .size = 17, .color = L.text, .letter_spacing = 0.3f,
                           .nowrap = true, .shadow = L.text_shadow);
             }
         }
         bare_column(.id = BARE_ID("side_scroll"), .width = w, .height = BARE_GROW, .scroll = BARE_SCROLL_Y,
+                    .a11y = { .role = BARE_ROLE_LIST, .label = "Navigation" },
                     .pad = { L.liquid ? 0.0f : 6.0f, 8, 10, 8 }, .gap = L.liquid ? 2.0f : 1.0f) {
             BareRect col = bare_this().rect;
             BareVec2 sc = bare_this().scroll;
@@ -176,6 +178,18 @@ void ui_sidebar(void) {
                 }
             }
             ui_dnd_unclip();
+        }
+        /* Settings, at the foot of the pane: always in reach, never scrolled away */
+        bare_row(.width = w, .pad = { 4, 8, 8, 8 }) {
+            bare_row(.id = BARE_ID("side_settings"), .width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 10 },
+                     .gap = 10, .align = BARE_CENTER, .radius = L.liquid ? L.r_control : 4.0f,
+                     .hover = { .color = L.hover }, .a11y = { .role = BARE_ROLE_BUTTON, .label = "Settings", .keys = "Ctrl+," },
+                     .animate = L.fast) {
+                if (bare_this().clicked) ui_settings_open();
+                ui_icon(IC_SETTINGS, 14, L.muted);
+                bare_text("Settings", .font = app.font, .size = L.font, .color = L.text, .nowrap = true,
+                          .shadow = L.text_shadow);
+            }
         }
     }
     if (show && !L.liquid) bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);

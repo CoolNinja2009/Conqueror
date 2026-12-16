@@ -1,4 +1,4 @@
-/* app.h: BareSplorer's state, shared by the UI files.
+/* app.h: Conqueror's state, shared by the UI files.
  *
  * Everything the UI shows is drawn each frame from this state (Bare is
  * immediate mode). Folder contents come from fs.c listings, read through a
@@ -95,12 +95,12 @@ enum {
     IC_DESKTOP = 0xE7F4, IC_DOWNLOAD = 0xE896, IC_PICTURES = 0xE8B9, IC_MUSIC = 0xE8D6, IC_VIDEO = 0xE714,
     IC_DOCUMENTS = 0xE8A5, IC_COLOR = 0xE790, IC_EYE = 0xE7B3, IC_LINK = 0xE71B, IC_OPEN = 0xE8E5,
     IC_SIDEBAR = 0xE700, IC_STAR = 0xE734, IC_PLAY = 0xE768, IC_COPY_PATH = 0xE8C8, IC_HISTORY = 0xE81C,
-    IC_START_OVER = 0xE8EE
+    IC_START_OVER = 0xE8EE, IC_SETTINGS = 0xE713
 };
 
 /* An icon glyph as a text element. */
 BareState ui_icon(uint32_t cp, float size, BareColor color);
-/* A round (Liquid) or square (Normal) icon button; tip is its label for later accessibility. */
+/* A round (Liquid) or square (Normal) icon button; tip is its name for screen readers. */
 BareState ui_icon_button(BareId id, uint32_t cp, bool enabled, const char *tip);
 /* A button with an icon and a label (command bar, empty states). */
 BareState ui_button(BareId id, uint32_t cp, const char *label, bool enabled, bool primary);
@@ -125,7 +125,9 @@ BareImage   shell_big_icon(const FsEntry *e);
 BareImage   shell_path_icon(const wchar_t *path, bool big);   /* special folders and drives, cached */
 
 typedef struct Place {
-    wchar_t path[260];             /* MAX_PATH */
+    wchar_t path[260];             /* MAX_PATH; where Windows (and Explorer) has the folder now */
+    wchar_t def[260];              /* its default place (C:\Users\<name>\Music), "" if unknown */
+    const char *key;               /* "music": what a pinned known folder is stored as, so it follows a move */
     char name[128];
     uint32_t glyph;
 } Place;
@@ -137,8 +139,10 @@ typedef struct Pin {
     wchar_t *path;                  /* heap; normalised */
     char name[128];
     uint32_t glyph;
+    int place;                      /* the known folder (app.places) it is, which it follows when moved; -1 */
 } Pin;
 void pins_load(void);               /* after db_open and shell_places */
+void pins_follow_places(void);      /* every frame: known folders moved in Windows move here too (checks every 3 s) */
 void pins_free(void);
 int  pins_find(const wchar_t *path);   /* -1 when not pinned */
 bool pins_add(const wchar_t *path);
@@ -188,12 +192,17 @@ ShellMenuResult shell_menu_show(const wchar_t *folder, const wchar_t *const *pat
 bool shell_verb(const char *verb, const wchar_t *folder, const wchar_t *const *paths, int count);   /* "properties", "openas" */
 bool shell_properties(const wchar_t *path);
 bool shell_share(const wchar_t *const *paths, int count);   /* the share sheet; false if the items' menu lacks it */
+bool shell_pick_folder(const wchar_t *initial, wchar_t *path, int cap);
+void ui_open_code(const wchar_t *const *paths, int n);
+void ui_locate_code(void);
+void ui_locate_mpv(void);
 bool shell_can_share(void);                                  /* this Windows has the share sheet */
 
 /* ---- tabs (tabs.c) ------------------------------------------------------------------ */
 
 typedef enum LocKind { LOC_HOME = 0, LOC_THISPC, LOC_DIR } LocKind;
-typedef enum ViewMode { VIEW_DETAILS = 0, VIEW_TILES } ViewMode;
+typedef enum ViewMode { VIEW_DETAILS = 0, VIEW_TILES, VIEW_LIST } ViewMode;
+enum { COL_NAME, COL_MODIFIED, COL_TYPE, COL_SIZE, COL_LENGTH, COL_COUNT };
 
 typedef struct Visit {
     LocKind kind;
@@ -204,6 +213,7 @@ typedef struct Visit {
     bool content;                   /* ... searching inside files */
     FsSort search_sort;             /* ... with the results in this order */
     bool search_desc;
+    bool continue_watching, last_watched;
 } Visit;
 
 typedef struct Sel { uint64_t *keys; int cap, count; } Sel;
@@ -229,7 +239,9 @@ typedef struct Tab {
     int *view;                      /* positions in snap order that pass the filter (NULL: all) */
     int view_count, view_cap;
     uint64_t view_version;
+    uint64_t view_watch_revision;
     char view_filter[256];
+    bool continue_watching, last_watched;
 
     /* Search: the box's text runs, once typing pauses, as a search of this folder and everything below
      * it. Its results replace the filtered folder as soon as they arrive. */
@@ -245,11 +257,13 @@ typedef struct Tab {
     FsSearchProgress progress;
     bool content;                   /* the box searches inside files (ripgrep) instead of names */
     bool search_content;            /* the mode search_q ran in */
+    bool content_cloud;             /* the user agreed to read online-only files for cloud_q (downloads them) */
+    char cloud_q[256];
 
     FsSort sort;
     bool desc;
     ViewMode mode;
-    float col_w[4];                 /* details columns: name, modified, type, size (a saved view may set them) */
+    float col_w[COL_COUNT];
     int view_from;                  /* the saved view in use: VIEW_FROM_* */
 
     Sel sel;
@@ -301,6 +315,11 @@ void ui_history_open(void);
 bool ui_history_sheet_open(void);
 void ui_history_sheet(void);
 
+/* The Settings panel (ui_settings.c): every saved preference, in sections. */
+void ui_settings_open(void);
+bool ui_settings_open_now(void);
+void ui_settings_sheet(void);
+
 typedef struct TabState {
 
     Visit *hist;                    /* heap, with heap paths */
@@ -308,7 +327,11 @@ typedef struct TabState {
     FsSort sort;
     bool desc;
     ViewMode mode;
+    float col_w[COL_COUNT];
 } TabState;
+bool session_stage_tab(Tab *t, const char *token);
+Tab *session_take_tab(const char *token);
+void session_drop_staged_tab(const char *token);
 void  tab_capture(Tab *t, TabState *out);       /* a copy, with the current scroll and focus */
 Tab  *tab_restore(const TabState *s);           /* NULL if s is empty */
 void  tabstate_free(TabState *s);
@@ -324,11 +347,27 @@ void  tab_update(Tab *t);
 BareId tab_list_id(const Tab *t);   /* the list's scroll box: new for every navigation */
 void  tab_set_sort(Tab *t, FsSort sort, bool desc);
 FsSort tab_sort(const Tab *t);      /* the order on screen: the folder's, or the search's */
+bool tabs_use_goz(void);
+void tabs_set_goz(bool on);
+void tabs_refresh_global_search(void);
+void tabs_catalog_updated(void);
+void search_roots_load(void);
+void search_roots_free(void);
+int search_root_count(void);
+const wchar_t *search_root_at(int index);
+bool search_root_contains(const wchar_t *path);
+void search_root_toggle(const wchar_t *path);
+bool search_index_paused(void);
+void search_index_pause(bool paused);
+void search_index_reset(bool remove);
+void tab_watch_filter(Tab *t, bool enabled);
+void tab_watch_sort(Tab *t, bool enabled);
 bool  tab_desc(const Tab *t);
 bool  tab_searching(const Tab *t);  /* the view shows search results */
 bool  tab_lists(const Tab *t);      /* the view is a list of items: a folder, or Home searching everywhere */
 bool  tab_content_shown(const Tab *t);   /* ... and they're matches inside files, with snippets */
 void  tab_set_content(Tab *t, bool on);  /* search inside files, or names */
+void  tab_search_cloud(Tab *t);          /* runs this content search again with online-only files (after asking) */
 bool  tab_search_pending(const Tab *t);   /* a search is waiting for typing to pause, or still running */
 int   tab_count(const Tab *t);      /* items in the view */
 const FsEntry *tab_at(Tab *t, int pos);
@@ -371,7 +410,10 @@ typedef struct App {
     bool preview;
     bool sidebar;
     bool restore_session;           /* reopen last run's tabs at start */
-    float col_w[4];                 /* details columns: name, modified, type, size */
+    float col_w[COL_COUNT];
+    bool show_length;
+    bool size_binary;               /* sizes in 1,024s, as Explorer; default 1,000s (fmt_size_units) */
+    bool live_glass;                /* Liquid: the backdrop follows every change behind (bare_window_backdrop_live) */
 
     BareFont font, font_semibold, icons;
     BareFont display;               /* headings, section labels, figures */
@@ -379,7 +421,9 @@ typedef struct App {
 
     /* address bar */
     bool editing;
+    bool addr_focus_pending;         /* a click creates the field in the next frame */
     char addr[ADDR_MAX * 3];       /* UTF-8: up to 3 bytes per UTF-16 unit */
+    wchar_t addr_workdir[ADDR_MAX];/* folder shown in the command preview, captured when editing starts */
     char addr_seen[ADDR_MAX * 3];       /* what addr_classify last saw */
     AddrResult cls;
     wchar_t sugg[8][ADDR_MAX];
@@ -416,6 +460,7 @@ typedef struct App {
 extern App app;
 extern uint32_t ui_pane;            /* the pane being drawn (0 or 1): keeps the two panes' element IDs apart */
 BareFont app_load_system_font(const wchar_t *regular, const wchar_t *semibold, const wchar_t *bold);   /* Windows\Fonts; 0 if missing */
+void app_size_units(bool binary);   /* 1 KB is 1,024 bytes (binary) or 1,000; saved, every size redrawn */
 void app_split(bool on);            /* opens the second pane on the focused tab's folder, or closes it */
 void ui_focus_pane(int pane);       /* split view: the pane the keys and commands act on */
 Tab *app_other_pane(void);          /* the pane without focus, when split */
@@ -425,6 +470,7 @@ Tab *active_tab(void);
 void app_toast(const char *fmt, ...);
 void app_new_tab(LocKind kind, const wchar_t *path, bool activate);
 void app_close_tab(int i);
+void app_move_tab_to_window(void);
 void app_reopen_tab(void);
 void app_begin_edit(void);           /* the address bar becomes editable with everything selected */
 void app_end_edit(void);
@@ -443,6 +489,7 @@ void ui_overlays(void);
 void ui_dnd_frame(void);                    /* each frame, before the UI */
 void ui_dnd_after_frame(void);              /* after it: a drag that left the window goes on in Windows's own loop */
 void ui_dnd_zone(BareId id, BareRect r, const wchar_t *dir);   /* a folder things can be dropped into, where it was drawn */
+void ui_dnd_exec_zone(BareId id, BareRect r, const wchar_t *path); /* a program that accepts dragged files */
 void ui_dnd_clip(BareRect r);               /* zones after this are cut to r (a scrolled list) ... */
 void ui_dnd_unclip(void);                   /* ... until this */
 bool ui_dnd_hot(BareId id);                 /* a drag is over this zone and would drop there */
@@ -500,8 +547,12 @@ void ui_ops_play(Tab *t, const FsEntry *e, bool resume, PlayerKind kind);
 PlayerKind ui_ops_other_player(void);       /* the player that isn't the chosen one, if installed; else PLAYER_PREFERRED */
 bool ui_ops_can_delete(const Tab *t);
 void ui_ops_new_folder(Tab *t);
+void ui_ops_paste_text(Tab *t, wchar_t *text);
+void ui_ops_paste_png(Tab *t, void *data, uint32_t count);
+void ui_ops_group(Tab *t, const wchar_t *const *paths, int n);
 void ui_ops_rename(Tab *t);
 void ui_ops_delete(Tab *t, bool permanent);   /* asks first; permanent skips the Recycle Bin */
+void ui_ops_search_cloud(Tab *t);             /* asks, then searches inside online-only files too */
 bool ui_ops_sheet_open(void);
 void ui_ops_sheet(void);                      /* with the overlays */
 void ui_ops_update(void);                     /* each frame: a delete that finished */
@@ -514,8 +565,13 @@ void ui_xfer_copy(Tab *t, bool cut);
 void ui_xfer_paste(Tab *t);                   /* into the tab's folder */
 /* Dropped items: copies or moves them into dest, asking first when names there are taken (copies the list). */
 void ui_xfer_drop(const wchar_t *const *paths, int n, bool move, const wchar_t *dest);
+struct IDataObject;
+void ui_xfer_drop_virtual(struct IDataObject *data, const wchar_t *dest);
 int  ui_xfer_selection(Tab *t, wchar_t ***out);
+struct OpsId;
+uint32_t ui_xfer_group(Tab *t, wchar_t **paths, const struct OpsId *ids, int n, const wchar_t *parent, const wchar_t *name);
 void ui_xfer_to_pane(bool move);    /* the focused pane's selection into the other pane's folder, after asking */   /* full paths of the selection (or the focused item); free each */
+void ui_xfer_to_folder(Tab *t, const wchar_t *const *paths, int n, bool move);
 bool ui_xfer_is_cut(const Tab *t, const FsEntry *e);   /* cut and not pasted yet: shown dimmed */
 bool ui_xfer_busy(void);
 bool ui_xfer_sheet_open(void);
@@ -524,6 +580,7 @@ void ui_xfer_update(void);                    /* each frame */
 bool ui_undo_available(void);
 void ui_undo(void);
 void ui_undo_new_folder(const wchar_t *path, const char *name);
+void ui_undo_new_file(const wchar_t *path, const char *name);
 void ui_undo_rename(const wchar_t *now, const wchar_t *old_name);
 void ui_undo_renames(const wchar_t *const *now, const wchar_t *const *old_names, int n);   /* bulk rename */
 /* Bulk rename (ui_rename.c): the sheet with a before and after preview, for a selection of more than one. */
@@ -554,5 +611,18 @@ void ui_palette_toggle(void);
 bool ui_palette_open(void);
 void ui_palette(void);
 void ui_summary(Tab *t, char *out, int cap);   /* "14 items  ·  2 selected" */
+
+/* Folder sizes (ui_sizes.c; the engine is sizes.c). */
+struct SizeInfo;
+bool ui_sizes_info(Tab *t, const FsEntry *e, struct SizeInfo *out);   /* false for a file */
+void ui_sizes_cell(Tab *t, const FsEntry *e, char *out, int cap);      /* "12.4 GB", "Calculating…", "" */
+void ui_sizes_spoken(Tab *t, const FsEntry *e, char *out, int cap);    /* ", 12.4 GB" after "Folder" */
+void ui_sizes_help(Tab *t, const FsEntry *e, char *out, int cap);      /* the tooltip text */
+void ui_sizes_watch(const Tab *t, const wchar_t *dir);                 /* NULL: stop watching for t */
+void ui_sizes_after_ops(void);                                         /* a file operation ended */
+const char *ui_sizes_action(Tab *t);    /* "Calculate now", "Recalculate" or NULL (no folder selected) */
+void ui_sizes_calculate(Tab *t);
+void ui_sizes_toggle_auto(void);
+bool ui_sizes_selection(Tab *t, char *out, int cap);
 
 #endif

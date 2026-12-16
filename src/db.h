@@ -1,6 +1,6 @@
 /* db.h: saved state in SQLite, per Windows user.
  *
- * The database is %LOCALAPPDATA%\BareSplorer\state.db, or state.db in the folder BARESPLORER_STATE_DIR names
+ * The database is %LOCALAPPDATA%\Conqueror\state.db, or state.db in the folder CONQUEROR_STATE_DIR names
  * (tests and fixtures set it). One writer thread owns the connection. The UI thread never waits on the disk
  * except through db_call, which is meant for loading at startup.
  *
@@ -12,9 +12,9 @@
  * the job. A job runs inside the writer's transaction, under its own savepoint. Returning false rolls back
  * that job only.
  *
- * If the file can't be used, BareSplorer still runs, on a database in memory:
+ * If the file can't be used, Conqueror still runs, on a database in memory:
  * - damaged: the file is renamed to state.db.damaged-<time> and a fresh one is started (DB_FRESH);
- * - read-only, made by a newer BareSplorer, or the folder can't be written: the file is left alone, its
+ * - read-only, made by a newer Conqueror, or the folder can't be written: the file is left alone, its
  *   settings are read if possible, and nothing is saved this run (DB_NOT_SAVED).
  * db_problem() then gives a sentence to show the user once. */
 #ifndef SPLORER_DB_H
@@ -59,7 +59,7 @@ typedef bool (*DbJob)(sqlite3 *db, void *ctx);
 bool db_post(DbJob job, void *ctx, void (*done)(void *ctx));
 /* Runs a job and waits for it (and everything queued before it) to be committed. Returns the job's result. */
 bool db_call(DbJob job, void *ctx);
-/* Waits until everything queued so far is on disk. */
+/* Waits for pending writes to commit and their cleanup callbacks to finish. */
 void db_flush(void);
 
 /* Milliseconds since 1970 (UTC), for updated_at columns. */

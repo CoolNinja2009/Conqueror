@@ -56,6 +56,8 @@ typedef struct FsOptions {
     bool hidden;            /* include hidden and system items */
     FsSort sort;
     bool desc;
+    bool local_index;       /* for configured global roots, try the per-user index */
+    bool include_cloud;     /* content searches: read online-only files too, which downloads them */
     void (*wake)(void);     /* called (on the worker) when there's something new to show */
 } FsOptions;
 
@@ -112,9 +114,10 @@ FsListing *fs_content_search(const wchar_t *root, const char *pattern, bool rege
 #define FS_CONTENT_HITS 100   /* matching lines counted per file */
 bool fs_is_content(const FsListing *l);   /* made by fs_content_search: rows carry snippets */
 
-/* Finds rg.exe: %BARESPLORER_RG%, then beside BareSplorer.exe, then the absolute folders on PATH (never the
+/* Finds rg.exe: %CONQUEROR_RG%, then beside Conqueror.exe, then the absolute folders on PATH (never the
  * current folder). */
 bool fs_find_rg(wchar_t *out, int cap);
+bool fs_find_tool(const wchar_t *setting, const wchar_t *name, wchar_t *out, int cap);
 
 typedef struct FsSearchProgress {
     int folders;            /* folders read so far */

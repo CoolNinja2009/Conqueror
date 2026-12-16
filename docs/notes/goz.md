@@ -19,7 +19,7 @@ Source: `https://github.com/mustafaahci/goz` at tag `v0.7.2` (MIT, Rust). Resear
   - Result: any authenticated local user can connect, send queries, and read metadata, but unelevated users cannot create a competing pipe instance once `gozd` holds the name (`docs/SECURITY.md:9`).
 - **Client-side owner verification (squatter defense)**:
   - Before sending any request, `goz-cli` opens `\\.\pipe\goz-v1` with `SECURITY_SQOS_PRESENT` (anonymous impersonation by default, preventing a rogue server from impersonating the client) or `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION` when sending `SetConfig` (`crates/goz-cli/src/client.rs:19-24, 68-77`).
-  - It calls `GetSecurityInfo(..., SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, ...)` and requires the pipe's owner SID to match `WinLocalSystemSid` or `WinBuiltinAdministratorsSid`, failing closed on any error (`crates/goz-winfs/src/pipe_trust.rs:35, 50-94, 125-145`, `crates/goz-cli/src/client.rs:106-111`, `docs/SECURITY.md:11`). BareSplorer's client should perform this same check.
+  - It calls `GetSecurityInfo(..., SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, ...)` and requires the pipe's owner SID to match `WinLocalSystemSid` or `WinBuiltinAdministratorsSid`, failing closed on any error (`crates/goz-winfs/src/pipe_trust.rs:35, 50-94, 125-145`, `crates/goz-cli/src/client.rs:106-111`, `docs/SECURITY.md:11`). Conqueror's client should perform this same check.
 - **Privilege check on `SetConfig`**:
   - `gozd` checks `pipe_client_is_elevated_admin` on the pipe connection's token (requiring `SECURITY_IDENTIFICATION`) and refuses `SetConfig` from non-elevated callers with `ProtoError::Unsupported` (`"needs administrator..."`) (`crates/goz-daemon/src/server.rs:479-488, 1134-1147`, `docs/USAGE.md:181`).
 
@@ -41,7 +41,7 @@ Source: `https://github.com/mustafaahci/goz` at tag `v0.7.2` (MIT, Rust). Resear
 
 ### `Hello` and `features` handshake
 
-- **Request**: `{"t":"Hello","proto_min":1,"proto_max":1,"client":"BareSplorer ..."}` (`crates/goz-core/src/proto/types.rs:48-55`).
+- **Request**: `{"t":"Hello","proto_min":1,"proto_max":1,"client":"Conqueror ..."}` (`crates/goz-core/src/proto/types.rs:48-55`).
   - `Hello` is optional for lockstep CLI builds, but external clients should send it first (`types.rs:42-47`, `docs/USAGE.md:176`).
   - `gozd` speaks exactly `PROTO_VERSION = 1` (`types.rs:18`); if `1` is outside `proto_min..=proto_max`, it replies `Response::Error { code: ProtoError::Unsupported, ... }` (`crates/goz-daemon/src/server.rs:1256-1264`).
 - **Reply**: `Response::Hello { proto: u16, server: String, ready: bool, features: Vec<String> }` (`types.rs:320-332`, `server.rs:1265-1270`):
@@ -132,7 +132,7 @@ Note on path encoding: `path` travels as raw WTF-8 bytes (`binary.rs:25, 42-45, 
 
 - **How paging works**:
   1. **Within one `Query` (`more`)**: `stream_query_binary` streams pages sequentially over the pipe. Each binary `Results` frame holds up to `PAGE_ROWS = 4096` rows (`types.rs:36`) **or** stops once the frame reaches `PAGE_BYTE_BUDGET = MAX_SERVER_FRAME / 2 = 8 MiB` (`server.rs:118, 846`). All pages except the last set `more = true` (`page_flags & 1`); the last page sets `more = false` (even for `total == 0`, one empty `more: false` frame is sent, `server.rs:631-633`). There is no "next page" request frame; the client simply loops reading frames until `!more` (`crates/goz-cli/src/reply.rs:121-143`).
-  2. **Asking for the next 100-row page (`offset` / `limit`)**: A client such as BareSplorer requesting 100 rows at a time sends `offset: 0, limit: Some(100)` for page 1, then a new `Request::Query` with `offset: 100, limit: Some(100)` for page 2 (`types.rs:285-288`, `server.rs:676, 805-809, 860-862`).
+  2. **Asking for the next 100-row page (`offset` / `limit`)**: A client such as Conqueror requesting 100 rows at a time sends `offset: 0, limit: Some(100)` for page 1, then a new `Request::Query` with `offset: 100, limit: Some(100)` for page 2 (`types.rs:285-288`, `server.rs:676, 805-809, 860-862`).
      - **Important**: `gozd` holds no server-side query cursor between `Query` requests. Each `offset` request re-runs the query against the live index at that moment, so concurrent USN updates between page requests can shift offsets. (Alternatively, fetching `limit: Some(N)` or streaming `4096`-row chunks into an in-memory buffer avoids drift within a query.)
 - **How sorting works across pages and volumes**:
   - Within each volume, `run_query_refs` produces up to `per_vol_limit = offset + limit` hits in global sort order (`server.rs:676, 711-721`; `crates/goz-core/src/query/engine.rs:700-760`), using either the pre-sorted name-order fast path (for name-only `SortKey::Name` queries), bounded top-k selection, or full sort before slicing.
@@ -140,7 +140,7 @@ Note on path encoding: `path` travels as raw WTF-8 bytes (`binary.rs:25, 42-45, 
   - Stale-row check at page build time: before encoding a row, `next_head` checks `entry_if_frn(h.idx, h.frn)` and `row_path` checks `PathStatus::Ok`; deleted/unpresentable entries are skipped (while still counting toward `consumed` and leaving `total` from the scan) (`server.rs:858-875, 1583-1591`).
 - **Missing behavior — relevance ranking**:
   - `goz` has **no** exact/prefix/word-start relevance ranking (`SortKey` only supports `Name`, `Path`, `Size`, `DateModified`, `Extension`, `DateCreated`, `DateAccessed`, `Attributes`, `DateRecentlyChanged`, defaulting to `Name Asc`, `types.rs:58-113`).
-  - Per `PRODUCT_SPEC.md`, BareSplorer's adapter (`src/search.c`) must implement default exact/prefix/word ranking itself (e.g., querying `goz` or merging/ranking the result set in the adapter when relevance order is selected).
+  - Per `PRODUCT_SPEC.md`, Conqueror's adapter (`src/search.c`) must implement default exact/prefix/word ranking itself (e.g., querying `goz` or merging/ranking the result set in the adapter when relevance order is selected).
 
 ---
 
@@ -150,7 +150,7 @@ Note on path encoding: `path` travels as raw WTF-8 bytes (`binary.rs:25, 42-45, 
   - There is **no** `Cancel` message in `Request` (`types.rs:41-84`).
   - Closing the named pipe cancels the active query (`docs/USAGE.md:159`, `docs/SECURITY.md:10`, `server.rs:451-456, 555-591`).
   - While `relay_pages` streams pages, it concurrently polls `server.read(...)` via `tokio::select!` **only when `decoder.is_empty()`** (`server.rs:572, 585-591`). On pipe close (`Ok(0) | Err(_)`), `relay_pages` returns `RelayEnd::Gone`, sets `cancel.store(true, Relaxed)` (`server.rs:455`), and drops `rx`, aborting `stream_query_binary` at the next `Budget` check (`SEARCH_BUDGET = 10 s` per volume, `server.rs:130, 700, 770-786`) or next page emit.
-  - **Crucial client rule**: if a client pipelines a second request on the same pipe while a query is still running, `relay_pages` buffers it into `decoder`, sets `watching = false`, and **stops watching for pipe close** (`server.rs:557-562, 585-590`)! For reliable, instant cancellation on superseding keystrokes, BareSplorer must **never pipeline queries**: either open one pipe per active query and `CloseHandle` it to cancel, or wait for `more == false` before reusing a connection.
+  - **Crucial client rule**: if a client pipelines a second request on the same pipe while a query is still running, `relay_pages` buffers it into `decoder`, sets `watching = false`, and **stops watching for pipe close** (`server.rs:557-562, 585-590`)! For reliable, instant cancellation on superseding keystrokes, Conqueror must **never pipeline queries**: either open one pipe per active query and `CloseHandle` it to cancel, or wait for `more == false` before reusing a connection.
 - **`generation`**:
   - In `QueryResults` (binary or `--json`), `generation` is **always `0`** (`types.rs:385-388`, `server.rs:831`, `docs/USAGE.md:60`), kept only for wire compatibility because queries span multiple volumes.
   - Each `VolumeIndex` maintains its own monotonic `u64` `generation` (`crates/goz-core/src/index/volume.rs:376, 501-527, 876`), bumped on every USN batch, live stat update, link reconcile, compaction, and carried across MFT rebuilds via `continue_generation(before)` (`tail.rs:1173`). Per-volume generations are exposed in `DaemonStatus.volumes[].generation` (`types.rs:488`, `server.rs:1318`) and `Response::Changed` (`types.rs:363-368`).
@@ -194,11 +194,11 @@ Note on path encoding: `path` travels as raw WTF-8 bytes (`binary.rs:25, 42-45, 
   7. Logs and index options live in `%SystemRoot%\Logs\goz\gozd.log` and `gozd.ini`, readable by everyone and writable only by SYSTEM/Administrators (`service.rs:588-600`, `config.rs:1-65`).
 - **What a standard (unelevated) user can do without `gozd install`**:
   - **If the service is already installed and running** (set up by an admin): a standard user can connect to `\\.\pipe\goz-v1`, run `Hello`, `Query`, `Status`, `GetConfig`, and `Watch` (`pipe_sd.rs:66-67`, `docs/SECURITY.md:9`), and inspect SCM service state (`crates/goz-winfs/src/service.rs:4-5, 130-149`). They **cannot** run `SetConfig` (`server.rs:479-488, 1134-1147`), nor install/start/stop/uninstall the service.
-  - **Without the service installed/running and without elevation**: a standard user **cannot** run `gozd run` or `gozd scan` against real volumes (`open_volume` fails with `ERROR_ACCESS_DENIED` without raw-volume privileges, `bootstrap.rs:131-136`, `main.rs:138-141`, `run.rs:95-97`, `winfs/volume.rs:208-229`). `goz` itself has no non-elevated user-space indexer (the CLI only queries SCM state and prints instructions via `crates/goz-cli/src/not_running.rs:19-79`). Per `PRODUCT_SPEC.md`, BareSplorer must use its own user-token Win32 + SQLite fallback when `goz` is not installed/running or for removable/non-NTFS/network roots.
+  - **Without the service installed/running and without elevation**: a standard user **cannot** run `gozd run` or `gozd scan` against real volumes (`open_volume` fails with `ERROR_ACCESS_DENIED` without raw-volume privileges, `bootstrap.rs:131-136`, `main.rs:138-141`, `run.rs:95-97`, `winfs/volume.rs:208-229`). `goz` itself has no non-elevated user-space indexer (the CLI only queries SCM state and prints instructions via `crates/goz-cli/src/not_running.rs:19-79`). Per `PRODUCT_SPEC.md`, Conqueror must use its own user-token Win32 + SQLite fallback when `goz` is not installed/running or for removable/non-NTFS/network roots.
 
 ---
 
 ## Unconfirmed / runtime-only items
 
 - No binaries were installed, built, or executed (`gozd` and `goz` were not run live); all protocol, timing, and error behaviors above are verified by reading `v0.7.2` source and unit tests on GitHub.
-- Exact runtime interaction with BareSplorer's planned `src/search.c` C client (such as latency of `offset`+`limit: Some(100)` re-queries vs streaming into an adapter buffer, or WTF-8 surrogate handling over Win32 `CreateFileW` on `\\.\pipe\goz-v1`) remains to be verified when `claude` builds and tests the adapter.
+- Exact runtime interaction with Conqueror's planned `src/search.c` C client (such as latency of `offset`+`limit: Some(100)` re-queries vs streaming into an adapter buffer, or WTF-8 surrogate handling over Win32 `CreateFileW` on `\\.\pipe\goz-v1`) remains to be verified when `claude` builds and tests the adapter.

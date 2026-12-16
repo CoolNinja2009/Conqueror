@@ -1,10 +1,10 @@
-/* vlc_helper.c: BareSplorerVLC.exe, the VLC playback helper (PRODUCT_SPEC "Video thumbnails and playback").
+/* vlc_helper.c: ConquerorVLC.exe, the VLC playback helper (PRODUCT_SPEC "Video thumbnails and playback").
  *
- * A small player window around LibVLC 3.0. BareSplorer starts it the way it starts mpv:
+ * A small player window around LibVLC 3.0. Conqueror starts it the way it starts mpv:
  *
- *     BareSplorerVLC.exe --vlc-dir=DIR --input-ipc-server=\\.\pipe\NAME [--start=SECONDS] -- FILE
+ *     ConquerorVLC.exe --vlc-dir=DIR --input-ipc-server=\\.\pipe\NAME [--start=SECONDS] -- FILE
  *
- * DIR holds libvlc.dll, libvlccore.dll and plugins\ (the copy shipped next to BareSplorer, or an installed VLC).
+ * DIR holds libvlc.dll, libvlccore.dll and plugins\ (the copy shipped next to Conqueror, or an installed VLC).
  * The helper creates the named pipe itself (one instance, first instance only, so nothing can have taken the name
  * first) and writes the same newline-separated JSON events mpv's IPC does, so player.c follows both the same way:
  * property-change for path, time-pos, duration and pause; file-loaded, seek, playback-restart, end-file with a
@@ -120,7 +120,7 @@ static bool load_vlc(const wchar_t *dir) {
     return v && v[0] == '3' && v[1] == '.';   /* the ABI above is 3.0's */
 }
 
-/* ---- the pipe: events out, queued until BareSplorer connects ---- */
+/* ---- the pipe: events out, queued until Conqueror connects ---- */
 
 static struct {
     SRWLOCK lock;
@@ -316,7 +316,7 @@ static void set_status(const wchar_t *fmt, ...) {
     if (S.overlay) InvalidateRect(S.overlay, NULL, FALSE);
 }
 
-/* Starts (or restarts) the file at start_ms, as a new load for BareSplorer. */
+/* Starts (or restarts) the file at start_ms, as a new load for Conqueror. */
 static bool open_at(int64_t start_ms) {
     libvlc_media_t *m = V.libvlc_media_new_path(S.vlc, S.path);
     if (!m) return false;
@@ -852,7 +852,7 @@ static bool vlc_dir_from_registry(wchar_t *out, DWORD cap) {
 }
 
 static void fail(const wchar_t *text) {
-    MessageBoxW(NULL, text, L"BareSplorer player", MB_OK | MB_ICONWARNING);
+    MessageBoxW(NULL, text, L"Conqueror player", MB_OK | MB_ICONWARNING);
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
@@ -872,7 +872,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
         else if (!wcsncmp(a, L"--start=", 8)) start = wcstod(a + 8, NULL);
         else if (wcsncmp(a, L"--", 2)) { file = a; break; }   /* other --options (mpv's) are ignored */
     }
-    if (!file) { fail(L"Usage: BareSplorerVLC.exe [--vlc-dir=DIR] [--input-ipc-server=PIPE] [--start=SECONDS] -- FILE"); return 2; }
+    if (!file) { fail(L"Usage: ConquerorVLC.exe [--vlc-dir=DIR] [--input-ipc-server=PIPE] [--start=SECONDS] -- FILE"); return 2; }
     if (!dir[0] && !vlc_dir_from_registry(dir, MAX_PATH)) { fail(L"VLC isn't installed."); return 2; }
     if (pipe && !pipe_open(pipe)) { fail(L"Couldn't open the player's pipe."); return 2; }
     if (!load_vlc(dir)) { fail(L"Couldn't load VLC 3 (libvlc.dll)."); pipe_close(); return 2; }
@@ -895,19 +895,19 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     wc.hInstance = inst;
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
     wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
-    wc.lpszClassName = L"BareSplorerVLC";
+    wc.lpszClassName = L"ConquerorVLC";
     RegisterClassExW(&wc);
     WNDCLASSEXW vc = { sizeof vc };
     vc.lpfnWndProc = DefWindowProcW;
     vc.hInstance = inst;
     vc.hbrBackground = GetStockObject(BLACK_BRUSH);
-    vc.lpszClassName = L"BareSplorerVLCVideo";
+    vc.lpszClassName = L"ConquerorVLCVideo";
     RegisterClassExW(&vc);
     WNDCLASSEXW oc = { sizeof oc };
     oc.lpfnWndProc = overlay_proc;
     oc.hInstance = inst;
     oc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-    oc.lpszClassName = L"BareSplorerVLCStrip";
+    oc.lpszClassName = L"ConquerorVLCStrip";
     RegisterClassExW(&oc);
 
     wchar_t title[MAX_PATH + 32];

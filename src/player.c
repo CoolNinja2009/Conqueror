@@ -3,6 +3,7 @@
  * quit event too so player_quit never hangs on a quiet player. */
 #include <windows.h>
 #include <bcrypt.h>
+#include <shlwapi.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +33,10 @@ static struct {
     void (*wake)(void);
 } P = { .lock = SRWLOCK_INIT };
 
+/* player_available's reminder: a changed choice is looked up again at once. */
+static uint64_t avail_at[2];
+static bool avail_have[2];
+
 void player_set_wake(void (*wake)(void)) { P.wake = wake; }
 
 /* ---- finding mpv ---- */
@@ -47,14 +52,14 @@ bool player_find_mpv(wchar_t *out, int cap) {
         w_from_u8(out, cap, set, -1);
         if (is_file(out)) return true;
     }
-    DWORD n = GetEnvironmentVariableW(L"BARESPLORER_MPV", out, (DWORD)cap);
+    DWORD n = GetEnvironmentVariableW(L"CONQUEROR_MPV", out, (DWORD)cap);
     if (n > 0 && n < (DWORD)cap && is_file(out)) return true;
     wchar_t exe[MAX_PATH * 2], dir[MAX_PATH * 2];
     DWORD len = GetModuleFileNameW(NULL, exe, countof(exe));
     if (len > 0 && len < countof(exe) && path_parent(exe, dir, countof(dir))) {
-        /* our own player (libmpv in a BareSplorer window), when it was installed with its libmpv */
+        /* our own player (libmpv in a Conqueror window), when it was installed with its libmpv */
         wchar_t dll[MAX_PATH * 2];
-        if (path_join(out, cap, dir, L"BareSplorerPlayer.exe") && is_file(out) &&
+        if (path_join(out, cap, dir, L"ConquerorPlayer.exe") && is_file(out) &&
             ((path_join(dll, countof(dll), dir, L"libmpv-2.dll") && is_file(dll)) ||
              (path_join(dll, countof(dll), dir, L"mpv\\libmpv-2.dll") && is_file(dll))))
             return true;
@@ -88,6 +93,17 @@ bool player_find_mpv(wchar_t *out, int cap) {
     return false;
 }
 
+bool player_set_mpv(const wchar_t *path) {
+    if (!path || !path[0] || wcslen(path) >= WATCH_PATH || !is_file(path)) return false;
+    DWORD type;
+    if (!GetBinaryTypeW(path, &type) || (type != SCS_32BIT_BINARY && type != SCS_64BIT_BINARY)) return false;
+    char u8[WATCH_PATH * 3];
+    u8_from_w(u8, sizeof u8, path, -1);
+    db_set_text("player.mpv", u8);
+    avail_at[0] = 0;
+    return true;
+}
+
 static bool app_dir(wchar_t *dir, int cap) {
     wchar_t exe[MAX_PATH * 2];
     DWORD len = GetModuleFileNameW(NULL, exe, countof(exe));
@@ -102,13 +118,13 @@ static bool has_libvlc(const wchar_t *dir) {
 bool player_find_vlc(wchar_t *helper, int hcap, wchar_t *vlc_dir, int dcap) {
     wchar_t dir[WATCH_PATH];
     if (!app_dir(dir, WATCH_PATH)) return false;
-    DWORD n = GetEnvironmentVariableW(L"BARESPLORER_VLC_HELPER", helper, (DWORD)hcap);
+    DWORD n = GetEnvironmentVariableW(L"CONQUEROR_VLC_HELPER", helper, (DWORD)hcap);
     if (!(n > 0 && n < (DWORD)hcap && is_file(helper)) &&
-        !(path_join(helper, hcap, dir, L"BareSplorerVLC.exe") && is_file(helper)))
+        !(path_join(helper, hcap, dir, L"ConquerorVLC.exe") && is_file(helper)))
         return false;
-    /* LibVLC: the copy shipped in our vlc folder, BARESPLORER_VLC_DIR, then an installed VLC */
+    /* LibVLC: the copy shipped in our vlc folder, CONQUEROR_VLC_DIR, then an installed VLC */
     if (path_join(vlc_dir, dcap, dir, L"vlc") && has_libvlc(vlc_dir)) return true;
-    n = GetEnvironmentVariableW(L"BARESPLORER_VLC_DIR", vlc_dir, (DWORD)dcap);
+    n = GetEnvironmentVariableW(L"CONQUEROR_VLC_DIR", vlc_dir, (DWORD)dcap);
     if (n > 0 && n < (DWORD)dcap && has_libvlc(vlc_dir)) return true;
     static const HKEY roots[] = { HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER };
     for (int i = 0; i < countof(roots); i++) {
@@ -125,20 +141,31 @@ PlayerKind player_preferred(void) {
     return db_get_text("player", v, sizeof v) && !strcmp(v, "vlc") ? PLAYER_VLC : PLAYER_MPV;
 }
 
+PlayerKind player_default_app(const wchar_t *path) {
+    const wchar_t *ext = path ? wcsrchr(path, L'.') : NULL;
+    if (!ext || wcschr(ext, L'\\')) return PLAYER_PREFERRED;
+    wchar_t exe[MAX_PATH];
+    DWORD n = MAX_PATH;
+    if (FAILED(AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_EXECUTABLE, ext, L"open", exe, &n))) return PLAYER_PREFERRED;
+    const wchar_t *leaf = wcsrchr(exe, L'\\');
+    leaf = leaf ? leaf + 1 : exe;
+    if (!_wcsicmp(leaf, L"vlc.exe") || !_wcsicmp(leaf, L"ConquerorVLC.exe")) return PLAYER_VLC;
+    if (!_wcsicmp(leaf, L"mpv.exe") || !_wcsicmp(leaf, L"mpv.com") || !_wcsicmp(leaf, L"ConquerorPlayer.exe")) return PLAYER_MPV;
+    return PLAYER_PREFERRED;
+}
+
 void player_set_preferred(PlayerKind k) { db_set_text("player", k == PLAYER_VLC ? "vlc" : "mpv"); }
 
 bool player_available(PlayerKind k) {
     /* asked while menus draw: look again at most every 2 s */
-    static uint64_t at[2];
-    static bool have[2];
     int i = k == PLAYER_VLC;
     uint64_t now = GetTickCount64();
-    if (!at[i] || now - at[i] > 2000) {
+    if (!avail_at[i] || now - avail_at[i] > 2000) {
         wchar_t a[WATCH_PATH], b[WATCH_PATH];
-        have[i] = i ? player_find_vlc(a, WATCH_PATH, b, WATCH_PATH) : player_find_mpv(a, WATCH_PATH);
-        at[i] = now;
+        avail_have[i] = i ? player_find_vlc(a, WATCH_PATH, b, WATCH_PATH) : player_find_mpv(a, WATCH_PATH);
+        avail_at[i] = now;
     }
-    return have[i];
+    return avail_have[i];
 }
 
 /* ---- JSON: just enough to read mpv's messages (one object per line) ---- */
@@ -487,7 +514,7 @@ PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind)
     pl->name = vlc ? "vlc" : "mpv";
     uint8_t r[16];
     if (BCryptGenRandom(NULL, r, sizeof r, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) { free(pl); return PLAYER_FAILED; }
-    int n = swprintf(pl->pipe, countof(pl->pipe), L"\\\\.\\pipe\\baresplorer-%hs-", pl->name);
+    int n = swprintf(pl->pipe, countof(pl->pipe), L"\\\\.\\pipe\\conqueror-%hs-", pl->name);
     for (int i = 0; i < 16; i++) n += swprintf(pl->pipe + n, countof(pl->pipe) - (size_t)n, L"%02x", r[i]);
     wcsncpy(pl->file, path, WATCH_PATH - 1);
 

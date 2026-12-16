@@ -8,8 +8,11 @@
  *
  * Resting the mouse on a video's tile scrubs it: across the picture, a frame
  * from that far into the film (play/thumbs.c, libmpv from the player that
- * ships with BareSplorer; nothing without it, and never an online-only file). */
+ * ships with Conqueror; nothing without it, and never an online-only file). */
+#include <math.h>
+#include <stdlib.h>
 #include "app.h"
+#include "posters.h"
 #include "play/mpvlib.h"
 #include "play/thumbs.h"
 
@@ -17,7 +20,29 @@
 #include <string.h>
 
 static BareRect focus_rect;    /* where the focused item was last drawn: a menu from the keys opens there */
+#define TILE_W 172.0f
+#define TILE_H 228.0f
+#define TILE_GAP_X 16.0f
+#define TILE_GAP_Y 14.0f
+
 static bool kb_focus;          /* show the focus ring: the keyboard moved it */
+
+/* Drag to select (see band_update) */
+static struct {
+    bool down;            /* a press on this list is going on */
+    bool armed;           /* it began where a band may start */
+    bool active;          /* it moved far enough: the band shows and selects */
+    const Tab *tab;       /* the list it belongs to (compared, never read) */
+    uint32_t pane;
+    BareVec2 from;        /* content coordinates */
+    bool ctrl, shift;
+    uint64_t *base;       /* what was selected when it began (Ctrl/Shift) */
+    int base_n, base_cap;
+} band;
+static bool band_under, band_under_name;   /* this frame: the pointer is over an item; in Details, over its name */
+
+static bool band_mine(const Tab *t) { return band.tab == t && band.pane == ui_pane; }
+static bool band_busy(const Tab *t) { return band_mine(t) && band.active; }
 static double pulse_at;
 
 /* ---- shared ------------------------------------------------------------------------------------ */
@@ -123,9 +148,16 @@ static bool folder_state(Tab *t) {
         return true;
     }
     if (t->kind == LOC_HOME && !searching) {   /* Home has no folder of its own to show meanwhile */
-        if (tab_search_pending(t)) searching_dots("Searching folders and drives");
-        else state_card(IC_SEARCH, "Search folders and drives", "Type part of a name, or use filters like ext:pdf or size:>10mb.",
+        if (tab_search_pending(t)) searching_dots("Searching selected folders");
+        else state_card(IC_SEARCH, "Search selected folders", "Type part of a name, or use filters like ext:pdf or size:>10mb.",
                         &action, NULL, NULL);
+        return true;
+    }
+    if (tab_count(t) == 0 && t->continue_watching && (s->status == FS_READY || searching)) {
+        if (tab_search_pending(t)) { searching_dots(t->content ? "Searching inside files" : "Searching"); return true; }
+        state_card(IC_PLAY, "No videos to continue", "Videos you started and haven't finished appear here.",
+                   &action, "Show all items", NULL);
+        if (action == 1) tab_watch_filter(t, false);
         return true;
     }
     if (tab_count(t) == 0 && t->filter[0] && (s->status == FS_READY || searching)) {
@@ -134,15 +166,17 @@ static bool folder_state(Tab *t) {
         if (tab_content_shown(t))
             k = snprintf(detail, sizeof detail, "No file in %s or its subfolders contains \"%s\".", t->title, t->filter);
         else
-            k = t->kind == LOC_HOME ? snprintf(detail, sizeof detail, "Nothing in your folders or drives matches \"%s\".", t->filter)
+            k = t->kind == LOC_HOME ? snprintf(detail, sizeof detail, "Nothing in your selected folders matches \"%s\".", t->filter)
               : snprintf(detail, sizeof detail, searching ? "Nothing in %s or its subfolders matches \"%s\"."
                                                           : "Nothing in %s has \"%s\" in its name.", t->title, t->filter);
         if (tab_content_shown(t) && t->progress.cloud && k > 0 && k < (int)sizeof detail)
             snprintf(detail + k, sizeof detail - (size_t)k,
                      t->progress.cloud == 1 ? " 1 online-only file wasn't searched."
                                             : " %d online-only files weren't searched.", t->progress.cloud);
-        state_card(IC_SEARCH, "No matches", detail, &action, "Clear search", NULL);
+        bool cloud = tab_content_shown(t) && t->progress.cloud;
+        state_card(IC_SEARCH, "No matches", detail, &action, "Clear search", cloud ? "Search online-only files" : NULL);
         if (action == 1) t->filter[0] = 0;
+        else if (action == 2) ui_ops_search_cloud(t);
         return true;
     }
     if (s->status == FS_LOADING && s->count == 0) {
@@ -191,7 +225,7 @@ static bool folder_state(Tab *t) {
 
 /* ---- details --------------------------------------------------------------------------------------- */
 
-static const char *col_names[4] = { "Name", "Date modified", "Type", "Size" };
+static const char *col_names[COL_COUNT] = { "Name", "Date modified", "Type", "Size", "Length" };
 static const FsSort col_sort[4] = { FS_SORT_NAME, FS_SORT_DATE, FS_SORT_TYPE, FS_SORT_SIZE };
 /* search results show where each one is in place of its type */
 static const char *col_name(const Tab *t, int c) { return c == 2 && tab_searching(t) ? "Folder" : col_names[c]; }
@@ -201,13 +235,18 @@ static void header(Tab *t) {
     static int drag_col = -1;
     static float drag_x, drag_w;
     bare_row(.id = PID("header"), .width = BARE_GROW, .height = 30, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER,
-             .clip = true) {
-        for (int c = 0; c < 4; c++) {
-            bool on = tab_sort(t) == col_order(t, c);
+             .clip = true, .a11y = { .role = BARE_ROLE_HEADER, .label = "Columns" }) {
+        int columns = app.show_length ? COL_COUNT : COL_LENGTH;
+        for (int c = 0; c < columns; c++) {
+            bool sortable = c != COL_LENGTH;
+            bool on = sortable && !t->last_watched && tab_sort(t) == col_order(t, c);
             bare_row(.id = PIDI("col", c), .width = t->col_w[c], .height = 28, .align = BARE_CENTER,
+                     .a11y = { .role = BARE_ROLE_HEADER_ITEM, .label = col_name(t, c), .disabled = !sortable,
+                               .status = on ? (tab_desc(t) ? "Sorted descending" : "Sorted ascending") : NULL },
                      .pad = { 0, 0, 0, c == 0 ? 38.0f : 8.0f }, .radius = L.liquid ? 8.0f : 0.0f,
-                     .justify = c == 3 ? BARE_END : BARE_START, .hover = { .color = L.hover }, .animate = L.fast) {
-                if (bare_this().clicked && drag_col < 0) tab_set_sort(t, col_order(t, c), on ? !tab_desc(t) : false);
+                     .justify = c >= COL_SIZE ? BARE_END : BARE_START,
+                     .hover = { .color = sortable ? L.hover : BARE_CLEAR }, .animate = L.fast) {
+                if (sortable && bare_this().clicked && drag_col < 0) tab_set_sort(t, col_order(t, c), on ? !tab_desc(t) : false);
                 /* Liquid: quiet small capitals, so the names below carry the page */
                 bare_text(col_name(t, c), .font = app.font, .size = L.liquid ? 10.5f : 12.0f,
                           .color = on ? L.text : L.liquid ? L.faint : L.muted, .nowrap = true, .ellipsis = true,
@@ -215,7 +254,7 @@ static void header(Tab *t) {
                           .transform = L.liquid ? BARE_UPPERCASE : BARE_TRANSFORM_NONE,
                           .letter_spacing = L.liquid ? 0.7f : 0, .shadow = L.text_shadow);
                 if (on) { bare_box(.width = 6); ui_icon(tab_desc(t) ? IC_CHEVRON_D : IC_CHEVRON_U, 8, L.muted); }
-                if (c == 3) bare_box(.width = 10);
+                if (c >= COL_SIZE) bare_box(.width = 10);
                 /* the resize grip on the column's right edge */
                 BareState g = bare_box(.id = PIDI("grip", c), .position = BARE_ABSOLUTE, .anchor = BARE_RIGHT,
                                        .width = 8, .height = 28, .cursor = BARE_CURSOR_RESIZE_EW);
@@ -282,7 +321,7 @@ static void snippet_line(const FsEntry *e) {
  * when it isn't), and a folder is somewhere to drop. */
 static void drag_source(Tab *t, const FsEntry *e, int pos, BareState s, BareId id) {
     if ((s.pressed || s.clicked || s.right_clicked) && app.split && app.pane != (int)ui_pane) ui_focus_pane((int)ui_pane);
-    if (ui_dnd_press(id, s.pressed, s.rect)) {
+    if (ui_dnd_press(id, s.pressed && !(band_mine(t) && band.armed), s.rect)) {
         if (!tab_selected(t, e->id)) click_select(t, e, pos);
         ui_dnd_start(t);
     }
@@ -290,6 +329,14 @@ static void drag_source(Tab *t, const FsEntry *e, int pos, BareState s, BareId i
         wchar_t p[ADDR_MAX];
         tab_entry_path(t, e, p, ADDR_MAX);
         ui_dnd_zone(id, s.rect, p);
+    } else {
+        const char *ext = e->name + e->ext;
+        if (!_stricmp(ext, "exe") || !_stricmp(ext, "com") ||
+            !_stricmp(ext, "bat") || !_stricmp(ext, "cmd")) {
+            wchar_t p[ADDR_MAX];
+            tab_entry_path(t, e, p, ADDR_MAX);
+            ui_dnd_exec_zone(id, s.rect, p);
+        }
     }
 }
 
@@ -329,28 +376,64 @@ static void watch_bar(const WatchInfo *w, float width, float height) {
     }
 }
 
+/* What a screen reader says after an item's name: its kind, size, date, length and progress. */
+static void spoken_details(Tab *t, const FsEntry *e, const WatchInfo *w, bool played, char *out, int cap) {
+    char when[64], size[96] = "", watched[64] = "";
+    fmt_time(when, sizeof when, e->mtime);
+    if (!fs_is_dir(e)) fmt_size(size, sizeof size, e->size);
+    else ui_sizes_spoken(t, e, size, sizeof size);   /* ", 12.4 GB" */
+    if (played) watch_label(w, watched, sizeof watched);
+    snprintf(out, (size_t)cap, "%s%s%s, modified %s%s%s", fs_is_dir(e) ? "Folder" : shell_type(e)->name,
+             size[0] && !fs_is_dir(e) ? ", " : "", size, when, watched[0] ? ", " : "", watched);
+    if (tab_searching(t) && e->dir && e->dir[0]) {
+        size_t n = strlen(out);
+        snprintf(out + n, (size_t)cap - n, ", in %s", result_folder(t, e));
+    }
+}
+
+/* The list's own keyboard focus: the current item, when no field or button has Bare's focus. */
+static bool item_has_focus(const Tab *t, const FsEntry *e) { return t->focus == e->id && !bare_focused(); }
+
 static void detail_row(Tab *t, int pos, bool *row_clicked) {
     const FsEntry *e = tab_at(t, pos);
     if (!e) return;
     float rh = row_height(t);
+    bool details = t->mode == VIEW_DETAILS;
     bool sel = tab_selected(t, e->id), foc = kb_focus && t->focus == e->id;
     ShellType *ty = shell_type(e);
-    char when[64], size[32];
-    fmt_time(when, sizeof when, e->mtime);
-    if (fs_is_dir(e)) size[0] = 0;
-    else fmt_size(size, sizeof size, e->size);
+    char when[64], size[96] = "", length[32] = "", size_help[768] = "";
+    if (details) {
+        fmt_time(when, sizeof when, e->mtime);
+        if (!fs_is_dir(e)) fmt_size(size, sizeof size, e->size);
+    }
+    if (fs_is_dir(e)) {   /* folder sizes (ui_sizes.c): the Size cell in Details, beside the name in List */
+        ui_sizes_cell(t, e, size, sizeof size);
+        ui_sizes_help(t, e, size_help, sizeof size_help);
+    }
+    int64_t len = -1;
+    if (is_video(e)) video_length(t, e, &len);
+    WatchInfo w;
+    bool played = watch_of(t, e, &w, len);
+    if (details && app.show_length && (len > 0 || (played && w.duration_ms > 0)))
+        fmt_length(length, sizeof length, played && w.duration_ms > 0 ? w.duration_ms : len);
     bool hidden = (e->attrs & (FS_ATTR_HIDDEN | FS_ATTR_SYSTEM)) != 0;
     bool open = false;
     BareId rid = row_id("row", e->id);
     bool hot = ui_dnd_hot(rid);
+    char spoken[512];
+    spoken_details(t, e, &w, played, spoken, sizeof spoken);
     bare_column(.id = rid, .width = BARE_GROW, .height = rh, .justify = BARE_CENTER,
+                .a11y = { .role = details ? BARE_ROLE_ROW : BARE_ROLE_LIST_ITEM, .label = e->name, .value = spoken,
+                          .help = size_help[0] ? size_help : NULL,
+                          .selected = sel, .focused = item_has_focus(t, e), .index = pos + 1, .count = tab_count(t) },
                 .radius = L.liquid ? L.r_control : 4.0f, .color = hot ? L.accent_soft : sel ? L.sel : BARE_CLEAR, .border = 1,
                 .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = ui_xfer_is_cut(t, e) ? 0.45f : hidden ? 0.6f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
         if (e->id == t->focus) focus_rect = s.rect;
+        if (s.hovered) { band_under = true; band_under_name = !details || bare_mouse().x < s.rect.x + t->col_w[COL_NAME]; }
         drag_source(t, e, pos, s, rid);
-        if (s.clicked && ui_dnd_swallow()) *row_clicked = true;
+        if (s.clicked && (band_busy(t) || ui_dnd_swallow())) *row_clicked = true;
         else if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
         if (s.right_clicked) {
             *row_clicked = true;
@@ -363,16 +446,17 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
             bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = rh / 2 - 8, .width = 3, .height = 16, .radius = 1.5f,
                      .color = L.rail, .passthrough = true);
         bare_row(.width = BARE_GROW, .height = rh > L.row_h ? L.row_h - 6 : L.row_h, .align = BARE_CENTER) {
-            bare_row(.width = t->col_w[0], .gap = 10, .pad = { 0, 8, 0, 10 }, .align = BARE_CENTER) {
+            bare_row(.width = details ? t->col_w[COL_NAME] : BARE_GROW, .gap = 10,
+                     .pad = { 0, 8, 0, 10 }, .align = BARE_CENTER, .a11y = { .role = details ? BARE_ROLE_CELL : 0 }) {
                 float is = L.liquid ? 24.0f : 20.0f;
                 if (ty->icon) bare_box(.width = is, .height = is, .image = ty->icon);
                 else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 16, L.muted);
                 bare_text(e->name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
-                WatchInfo w;
-                int64_t len = -1;
-                if (is_video(e)) video_length(t, e, &len);
-                if (watch_of(t, e, &w, len)) {
+                if (!details && size[0])
+                    bare_text(size, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
+                              .shadow = L.text_shadow);
+                if (played) {
                     if (watch_fraction(&w) >= 0) watch_bar(&w, 40, 4);
                     else {
                         char label[48];
@@ -381,17 +465,27 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                     }
                 }
             }
-            bare_row(.width = t->col_w[1], .pad = { 0, 8, 0, 8 }) {
-                bare_text(when, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
-                          .shadow = L.text_shadow);
-            }
-            bare_row(.width = t->col_w[2], .pad = { 0, 8, 0, 8 }) {
-                bare_text(e->dir ? result_folder(t, e) : ty->name, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
-                          .shadow = L.text_shadow);
-            }
-            bare_row(.width = t->col_w[3], .pad = { 0, 18, 0, 8 }, .justify = BARE_END) {
-                bare_text(size, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true,
-                          .shadow = L.text_shadow);
+            if (details) {
+                bare_row(.width = t->col_w[COL_MODIFIED], .pad = { 0, 8, 0, 8 }, .a11y = { BARE_ROLE_CELL }) {
+                    bare_text(when, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
+                              .shadow = L.text_shadow);
+                }
+                bare_row(.width = t->col_w[COL_TYPE], .pad = { 0, 8, 0, 8 }, .a11y = { BARE_ROLE_CELL }) {
+                    bare_text(e->dir ? result_folder(t, e) : ty->name, .font = app.font, .size = L.font, .color = L.muted,
+                              .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
+                }
+                bare_row(.width = t->col_w[COL_SIZE], .pad = { 0, 18, 0, 8 }, .justify = BARE_END,
+                         .a11y = { BARE_ROLE_CELL }) {
+                    bare_text(size, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
+                              .shadow = L.text_shadow);
+                }
+                if (app.show_length) {
+                    bare_row(.width = t->col_w[COL_LENGTH], .pad = { 0, 18, 0, 8 }, .justify = BARE_END,
+                             .a11y = { BARE_ROLE_CELL }) {
+                        bare_text(length, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true,
+                                  .shadow = L.text_shadow);
+                    }
+                }
             }
         }
         if (rh > L.row_h) {
@@ -414,11 +508,138 @@ static void reveal(Tab *t, float item_y, float item_h) {
     else if (item_y + item_h > bottom) bare_scroll_to(tab_list_id(t), -1, item_y + item_h - t->view_h + list_pad, false);
 }
 
+
+/* ---- drag to select ------------------------------------------------------------------------------- */
+
+/* A press on the list's empty space (in Details, also on a row outside its name, as in Explorer) and a drag draws
+ * a band; whatever it touches is selected. Ctrl toggles against what was selected, Shift adds to it. Near the
+ * list's top or bottom edge it scrolls. The band is kept in content coordinates, so scrolling keeps its start. */
+
+/* Each item touched by the content rectangle r: first..last item positions (Details and List), or a grid (tiles). */
+static void band_hits(Tab *t, BareRect r, int n, int cols, int *first, int *last) {
+    *first = n, *last = -1;
+    {
+        if (t->mode == VIEW_TILES) {
+            int r0 = (int)floorf((r.y - 10) / (TILE_H + TILE_GAP_Y)), r1 = (int)floorf((r.y + r.h - 10) / (TILE_H + TILE_GAP_Y));
+            if (r0 < 0) r0 = 0;
+            for (int row = r0; row <= r1; row++) {
+                float ty = 10 + row * (TILE_H + TILE_GAP_Y);
+                if (ty >= r.y + r.h || ty + TILE_H <= r.y) continue;
+                for (int c = 0; c < cols; c++) {
+                    int i = row * cols + c;
+                    if (i >= n) break;
+                    float tx = 12 + c * (TILE_W + TILE_GAP_X);
+                    if (tx >= r.x + r.w || tx + TILE_W <= r.x) continue;
+                    const FsEntry *e = tab_at(t, i);
+                    if (!e) continue;
+                    tab_select(t, e->id, band.ctrl ? !tab_selected(t, e->id) : true);
+                    if (i < *first) *first = i;
+                    if (i > *last) *last = i;
+                }
+            }
+        } else {
+            float rh = row_height(t);
+            int a = (int)floorf((r.y - list_pad) / rh), b = (int)floorf((r.y + r.h - list_pad) / rh);
+            if (a < 0) a = 0;
+            if (b > n - 1) b = n - 1;
+            for (int i = a; i <= b; i++) {
+                const FsEntry *e = tab_at(t, i);
+                if (!e) continue;
+                tab_select(t, e->id, band.ctrl ? !tab_selected(t, e->id) : true);
+                if (i < *first) *first = i;
+                if (i > *last) *last = i;
+            }
+        }
+    }
+}
+
+/* Once a frame at the end of the list's block, with the list's state: starts, follows and ends the band.
+ * content_h: the height of what the list holds. The band never reaches past it (it's drawn inside the scroll box,
+ * so a band past the end would make the content taller, scroll further and grow again), nor past the visible
+ * width, and the edge scrolling stops at the end. */
+static void band_update(Tab *t, BareState s, int n, int cols, float content_h) {
+    BareVec2 m = bare_mouse();
+    if (!s.pressed) {
+        if (band_mine(t) && band.down) band.down = band.armed = band.active = false;
+        return;
+    }
+    if (band.down && !band_mine(t)) return;   /* the other pane's press */
+    float right = s.scroll.x + s.rect.w - 1, bottom_c = content_h > s.rect.h ? content_h : s.rect.h;
+    BareVec2 at = { m.x - s.rect.x + s.scroll.x, m.y - s.rect.y + s.scroll.y };
+    at.x = at.x < 0 ? 0 : at.x > right ? right : at.x;
+    at.y = at.y < 0 ? 0 : at.y > bottom_c - 1 ? bottom_c - 1 : at.y;
+    if (!band.down) {   /* the press begins */
+        band.down = true;
+        band.tab = t;
+        band.pane = ui_pane;
+        bool inside = m.x >= s.rect.x && m.y >= s.rect.y && m.x < s.rect.x + s.rect.w - 14 &&
+                      m.y < s.rect.y + s.rect.h - (t->mode == VIEW_DETAILS ? 14.0f : 0.0f);   /* not on a scroll bar */
+        band.armed = inside && !ui_dnd_active() && (!band_under || (t->mode == VIEW_DETAILS && !band_under_name));
+        band.active = false;
+        band.from = at;
+        band.ctrl = bare_key_down(BARE_KEY_CTRL);
+        band.shift = bare_key_down(BARE_KEY_SHIFT);
+        band.base_n = 0;
+        if (band.armed && (band.ctrl || band.shift)) {
+            for (int i = 0; i < tab_count(t); i++) {
+                const FsEntry *e = tab_at(t, i);
+                if (!e || !tab_selected(t, e->id)) continue;
+                if (band.base_n == band.base_cap) {
+                    int cap = band.base_cap ? band.base_cap * 2 : 256;
+                    uint64_t *grown = realloc(band.base, sizeof *grown * (size_t)cap);
+                    if (!grown) break;
+                    band.base = grown, band.base_cap = cap;
+                }
+                band.base[band.base_n++] = e->id;
+            }
+        }
+        return;
+    }
+    if (!band.armed) return;
+    float dx = at.x - band.from.x, dy = at.y - band.from.y;
+    if (!band.active) {
+        if (dx * dx + dy * dy < 25.0f) return;
+        band.active = true;
+        kb_focus = false;
+        app_end_edit();
+        if (app.split && app.pane != (int)ui_pane) ui_focus_pane((int)ui_pane);
+    }
+    /* near an edge: scroll that way, faster the further out */
+    float top = s.rect.y + 28, bottom = s.rect.y + s.rect.h - 28 - DOCK_CLEAR * 0.5f, step = 0;
+    if (m.y < top) step = -(top - m.y) * 0.4f - 4;
+    else if (m.y > bottom) step = (m.y - bottom) * 0.4f + 4;
+    if (step != 0) {
+        float most = content_h - s.rect.h > 0 ? content_h - s.rect.h : 0, to = s.scroll.y + step;
+        to = to < 0 ? 0 : to > most ? most : to;
+        if (to != s.scroll.y) {
+            bare_scroll_to(tab_list_id(t), -1, to, true);
+            bare_wake_in(1.0f / 60.0f);
+        }
+    }
+    BareRect r = { band.from.x < at.x ? band.from.x : at.x, band.from.y < at.y ? band.from.y : at.y,
+                   fabsf(dx), fabsf(dy) };
+    tab_select_none(t);
+    for (int i = 0; i < band.base_n; i++) tab_select(t, band.base[i], true);
+    int first, last;
+    band_hits(t, r, n, cols, &first, &last);
+    if (last >= 0) {
+        const FsEntry *e = tab_at(t, at.y < band.from.y ? first : last);
+        if (e) t->focus = e->id;
+        t->anchor = at.y < band.from.y ? last : first;
+    }
+    bare_box(.id = PID("band"), .position = BARE_ABSOLUTE, .x = r.x, .y = r.y, .width = r.w, .height = r.h,
+             .radius = L.liquid ? 4.0f : 0.0f, .color = BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, 46), .border = 1,
+             .border_color = L.accent, .passthrough = true);
+}
+
 static void details(Tab *t) {
-    header(t);
+    bool columns = t->mode == VIEW_DETAILS;
+    if (columns) header(t);
     int n = tab_count(t);
     bool row_clicked = false;
-    bare_column(.id = tab_list_id(t), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_BOTH,
+    bare_column(.id = tab_list_id(t), .width = BARE_GROW, .height = BARE_GROW,
+                .a11y = { .role = columns ? BARE_ROLE_TABLE : BARE_ROLE_LIST, .label = t->title, .multiple = true },
+                .scroll = columns ? BARE_SCROLL_BOTH : BARE_SCROLL_Y,
                 .pad = { list_pad, 8, list_pad + 4 + DOCK_CLEAR, 8 }) {
         BareState s = bare_this();
         t->scroll_y = s.scroll.y;
@@ -426,11 +647,14 @@ static void details(Tab *t) {
         t->view_w = s.rect.w;
         if (t->kind == LOC_DIR && t->path && !tab_searching(t)) ui_dnd_zone(tab_list_id(t), s.rect, t->path);
         ui_dnd_clip(s.rect);
+        band_under = band_under_name = false;
         bare_visible(i, n, row_height(t)) {
             detail_row(t, i, &row_clicked);
         }
         ui_dnd_unclip();
-        if (s.clicked && !row_clicked && !ui_dnd_swallow()) { tab_select_none(t); kb_focus = false; }
+        bool banded = band_busy(t);
+        band_update(t, s, n, 1, list_pad + n * row_height(t) + list_pad + 4 + DOCK_CLEAR);
+        if (s.clicked && !row_clicked && !banded && !ui_dnd_swallow()) { tab_select_none(t); kb_focus = false; }
         if (s.right_clicked && !row_clicked && t->kind == LOC_DIR) { tab_select_none(t); ui_ctx_space(); }
     }
     if (t->reveal) {
@@ -442,9 +666,6 @@ static void details(Tab *t) {
 
 /* ---- tiles ------------------------------------------------------------------------------------------- */
 
-#define TILE_W 172.0f
-#define TILE_H 196.0f
-#define TILE_GAP 8.0f
 
 #define SCRUB_AFTER 0.35   /* resting this long on a video's picture starts scrubbing */
 #define SCRUB_KEEP 1.5     /* the file is let go of this long after the mouse leaves */
@@ -522,13 +743,21 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
     bool open = false;
     BareId rid = row_id("tile", e->id);
     bool hot = ui_dnd_hot(rid);
+    WatchInfo spoken_w;
+    int64_t spoken_len = -1;
+    if (is_video(e)) video_length(t, e, &spoken_len);
+    char spoken[512];
+    spoken_details(t, e, &spoken_w, watch_of(t, e, &spoken_w, spoken_len), spoken, sizeof spoken);
     bare_column(.id = rid, .width = TILE_W, .height = TILE_H, .padding = 8, .gap = 8,
+                .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = e->name, .value = spoken, .selected = sel,
+                          .focused = item_has_focus(t, e), .index = pos + 1, .count = tab_count(t) },
                 .align = BARE_CENTER, .radius = L.liquid ? 16.0f : 6.0f, .color = hot ? L.accent_soft : sel ? L.sel : BARE_CLEAR, .border = 1,
                 .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .press = { .scale = L.liquid ? 0.97f : 0 },
                 .opacity = ui_xfer_is_cut(t, e) ? 0.45f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
         if (e->id == t->focus) focus_rect = s.rect;
+        if (s.hovered) band_under = band_under_name = true;
         drag_source(t, e, pos, s, rid);
         int play = 0;   /* 1 Play or Resume, 2 Start over: a button on the picture took the click */
         BareImage img = 0;
@@ -540,8 +769,18 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
             /* a video's poster is the system's thumbnail (decoded only when it has none); an online-only file is
              * never read, which would download it: only a thumbnail the system already keeps */
             bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | FILE_ATTRIBUTE_RECALL_ON_OPEN)) != 0;
-            img = bare_picture(p, .width = (int)(156 * k), .height = (int)(124 * k), .still = true, .poster = video,
-                               .cached_only = cloud);
+            BarePictureOptions options = { .width = (int)(156 * k), .height = (int)(124 * k), .still = true,
+                                           .poster = video, .cached_only = cloud };
+            img = bare_picture_(p, options);
+            if (!img && video && !cloud && bare_picture_failed(p, options)) {
+                wchar_t source[ADDR_MAX], poster[2048];
+                tab_entry_path(t, e, source, countof(source));
+                if (posters_request(source, e->size, e->mtime, e->attrs, poster, countof(poster))) {
+                    char decoded[3 * countof(poster)];
+                    u8_from_w(decoded, sizeof decoded, poster, -1);
+                    img = bare_picture(decoded, .width = options.width, .height = options.height, .still = true);
+                }
+            }
         }
         int64_t len = -1;
         if (video) video_length(t, e, &len);
@@ -597,11 +836,12 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
             }
             if (video && (s.hovered || foc)) play = play_buttons(t, e);
         }
+        if (play && band_busy(t)) play = 0;   /* the end of a band, not a click on Play */
         if (play) {
             *row_clicked = true;
             ui_ops_play(t, e, play == 1, PLAYER_PREFERRED);
         } else {   /* the tile's own click, once its buttons have had theirs (a click reaches both) */
-            if (s.clicked && ui_dnd_swallow()) *row_clicked = true;
+            if (s.clicked && (band_busy(t) || ui_dnd_swallow())) *row_clicked = true;
             else if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
             if (s.right_clicked) {
                 *row_clicked = true;
@@ -614,8 +854,17 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
          * names line up */
         if (video) watch_bar(watched ? &w : NULL, 156, 4);
         else bare_box(.width = 156, .height = 4);
-        bare_text(e->name, .font = app.font, .size = 12.5f, .color = L.text, .max_lines = 2, .ellipsis = true,
-                  .align = BARE_CENTER, .shadow = L.text_shadow);
+        /* Keep captions inside their tile and cut at word boundaries when possible. */
+        char tile_size[96] = "";
+        if (fs_is_dir(e)) ui_sizes_cell(t, e, tile_size, sizeof tile_size);   /* folder sizes (ui_sizes.c) */
+        bare_column(.width = 148, .height = 68, .clip = true, .align = BARE_CENTER) {
+            bare_text(e->name, .font = app.font, .size = 12.5f, .color = L.text, .max_lines = tile_size[0] ? 3 : 4,
+                      .ellipsis = true, .word_ellipsis = true,
+                      .align = BARE_CENTER, .shadow = L.text_shadow);
+            if (tile_size[0])
+                bare_text(tile_size, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
+                          .align = BARE_CENTER, .shadow = L.text_shadow);
+        }
     }
     if (open) tab_open(t, e);
 }
@@ -624,31 +873,35 @@ static void tiles(Tab *t) {
     scrub_idle();
     int n = tab_count(t);
     float w = t->view_w > 0 ? t->view_w - 24 : app.win.x - 400;
-    int cols = (int)((w + TILE_GAP) / (TILE_W + TILE_GAP));
+    int cols = (int)((w + TILE_GAP_X) / (TILE_W + TILE_GAP_X));
     if (cols < 1) cols = 1;
     t->tile_cols = cols;
     int rows = (n + cols - 1) / cols;
     bool row_clicked = false;
     bare_column(.id = tab_list_id(t), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y,
-                .pad = { 10, 12, 12 + DOCK_CLEAR, 12 }, .gap = TILE_GAP) {
+                .a11y = { .role = BARE_ROLE_LIST, .label = t->title, .multiple = true },
+                .pad = { 10, 12, 12 + DOCK_CLEAR, 12 }, .gap = TILE_GAP_Y) {
         BareState s = bare_this();
         t->scroll_y = s.scroll.y;
         t->view_h = s.rect.h;
         t->view_w = s.rect.w;
         if (t->kind == LOC_DIR && t->path && !tab_searching(t)) ui_dnd_zone(tab_list_id(t), s.rect, t->path);
         ui_dnd_clip(s.rect);
+        band_under = band_under_name = false;
         bare_visible(r, rows, TILE_H) {
-            bare_row(.id = PIDI("trow", (uint32_t)r), .height = TILE_H, .gap = TILE_GAP) {
+            bare_row(.id = PIDI("trow", (uint32_t)r), .height = TILE_H, .gap = TILE_GAP_X) {
                 for (int c = 0; c < cols && r * cols + c < n; c++) tile(t, r * cols + c, &row_clicked);
             }
         }
         ui_dnd_unclip();
-        if (s.clicked && !row_clicked && !ui_dnd_swallow()) { tab_select_none(t); kb_focus = false; }
+        bool banded = band_busy(t);
+        band_update(t, s, n, cols, 10 + rows * TILE_H + (rows > 1 ? rows - 1 : 0) * TILE_GAP_Y + 12 + DOCK_CLEAR);
+        if (s.clicked && !row_clicked && !banded && !ui_dnd_swallow()) { tab_select_none(t); kb_focus = false; }
         if (s.right_clicked && !row_clicked && t->kind == LOC_DIR) { tab_select_none(t); ui_ctx_space(); }
     }
     if (t->reveal) {
         int p = tab_find(t, t->focus);
-        if (p >= 0) reveal(t, 10 + (p / cols) * (TILE_H + TILE_GAP), TILE_H);
+        if (p >= 0) reveal(t, 10 + (p / cols) * (TILE_H + TILE_GAP_Y), TILE_H);
         else t->reveal = false;
     }
 }
@@ -665,7 +918,15 @@ void ui_folder(Tab *t) {
 static void drive_card(Tab *t, const Drive *d, int i, float w) {
     BareId id = PIDI("drive_card", (uint32_t)i);
     bool ring = ui_nav_page_ring(id);
+    char spoken[128] = "Not ready";
+    if (d->ready && d->total) {
+        char fa[32], fb[32];
+        fmt_size(fa, sizeof fa, d->free);
+        fmt_size(fb, sizeof fb, d->total);
+        snprintf(spoken, sizeof spoken, "%s free of %s", fa, fb);
+    } else if (d->ready) spoken[0] = 0;
     bare_row(.id = id, .width = w, .height = 84, .pad = { 0, 16, 0, 14 }, .gap = 14,
+             .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = d->label, .value = spoken, .focused = ring },
              .align = BARE_CENTER, .radius = L.liquid ? 20.0f : 6.0f,
              .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
              .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
@@ -708,7 +969,10 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
 static void place_card(Tab *t, const Place *p, int i, float w) {
     BareId id = PIDI("place_card", (uint32_t)i);
     bool ring = ui_nav_page_ring(id);
+    char spoken_path[MAX_PATH * 3];
+    u8_from_w(spoken_path, sizeof spoken_path, p->path, -1);
     bare_row(.id = id, .width = w, .height = 64, .pad = { 0, 14, 0, 12 }, .gap = 12,
+             .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = p->name, .value = spoken_path, .focused = ring },
              .align = BARE_CENTER, .radius = L.liquid ? 18.0f : 6.0f,
              .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
              .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,

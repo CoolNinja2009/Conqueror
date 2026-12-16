@@ -10,14 +10,14 @@
  * playback-restart for a file, so a 0:00 before that seek can't wipe saved progress. --resume-playback=no keeps
  * mpv's own watch-later positions out of it.
  *
- * mpv is found from, in order: the player.mpv setting, BARESPLORER_MPV, BareSplorerPlayer.exe next to BareSplorer.exe
+ * mpv is found from, in order: the player.mpv setting, CONQUEROR_MPV, ConquerorPlayer.exe next to Conqueror.exe
  * with its libmpv-2.dll (our own player, src/play: libmpv with mpv's command line and IPC), mpv.exe next to
- * BareSplorer.exe (or in its mpv folder), PATH, winget's Links folder (its mpv package is a portable one), then
+ * Conqueror.exe (or in its mpv folder), PATH, winget's Links folder (its mpv package is a portable one), then
  * Windows' App Paths entry for mpv.exe (where mpv's own installer registers it).
  *
- * VLC plays in BareSplorerVLC.exe (src/vlc_helper.c), a LibVLC 3 window next to BareSplorer.exe that serves the
+ * VLC plays in ConquerorVLC.exe (src/vlc_helper.c), a LibVLC 3 window next to Conqueror.exe that serves the
  * same IPC events on a pipe it creates, so both are followed the same way and saved as "mpv" or "vlc". LibVLC is
- * found in the vlc folder next to BareSplorer.exe, then BARESPLORER_VLC_DIR, then an installed VLC (VideoLAN's
+ * found in the vlc folder next to Conqueror.exe, then CONQUEROR_VLC_DIR, then an installed VLC (VideoLAN's
  * InstallDir key). The "player" setting ("mpv" or "vlc") picks one; when it isn't there, the other plays. */
 #ifndef SPLORER_PLAYER_H
 #define SPLORER_PLAYER_H
@@ -42,10 +42,15 @@ typedef enum PlayerKind {
 
 /* The mpv.exe to use, or false. */
 bool player_find_mpv(wchar_t *out, int cap);
-/* BareSplorerVLC.exe and the folder with libvlc.dll, or false. */
+/* Saves path as the mpv executable to use (player.mpv). False if it isn't a Windows executable. */
+bool player_set_mpv(const wchar_t *path);
+/* ConquerorVLC.exe and the folder with libvlc.dll, or false. */
 bool player_find_vlc(wchar_t *helper, int hcap, wchar_t *vlc_dir, int dcap);
 bool player_available(PlayerKind k);        /* PLAYER_MPV or PLAYER_VLC; cheap enough to ask every frame */
 PlayerKind player_preferred(void);          /* PLAYER_MPV or PLAYER_VLC */
+/* The player Windows opens this file's type with: PLAYER_VLC for vlc.exe, PLAYER_MPV for mpv (or our player),
+   PLAYER_PREFERRED for any other app or none. */
+PlayerKind player_default_app(const wchar_t *path);
 void player_set_preferred(PlayerKind k);
 
 /* Plays path from start_ms (0: the beginning) in the player asked for. */

@@ -62,7 +62,7 @@ Pass the milestone search gate when all correctness, permission and recovery che
 
 ## Coverage against current search (no index yet)
 
-Checked against `README.md` ("Search (milestone 2, in progress)"), `src/query.c`, `src/fs.c`, and `src/tabs.c`. Currently, BareSplorer ships an unindexed breadth-first walker (`fs_search`) for `Ctrl+F` in the active folder and its subfolders, while `goz`, `ripgrep`, `Ctrl+Shift+F`, the query-examples menu, and restoring searches on `Back` are not built yet.
+Checked against `README.md` ("Search (milestone 2, in progress)"), `src/query.c`, `src/fs.c`, and `src/tabs.c`. Currently, Conqueror ships an unindexed breadth-first walker (`fs_search`) for `Ctrl+F` in the active folder and its subfolders, while `goz`, `ripgrep`, `Ctrl+Shift+F`, the query-examples menu, and restoring searches on `Back` are not built yet.
 
 ### Testable now (with current `fs_search` + `query.c`)
 

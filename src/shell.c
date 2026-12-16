@@ -5,7 +5,9 @@
  * never touched, and cached per extension as Bare images. Drives are read on
  * a background thread: a disconnected share or an empty card reader can block
  * for seconds, and the UI must not. */
+#define COBJMACROS
 #include "app.h"
+#include "db.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -24,6 +26,118 @@
 
 static const GUID iid_image_list = { 0x46EB5926, 0x582E, 0x4017, { 0x9F, 0xDF, 0xE8, 0x99, 0x8D, 0xAA, 0x09, 0x50 } };
 static HIMAGELIST list48, list256;
+
+static bool pick_path(const wchar_t *initial, wchar_t *path, int cap, bool folders_only,
+                      const wchar_t *title, const COMDLG_FILTERSPEC *types, UINT type_count) {
+    IFileOpenDialog *dialog = NULL;
+    if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog,
+                                (void **)&dialog))) return false;
+    FILEOPENDIALOGOPTIONS options;
+    HRESULT hr = IFileOpenDialog_GetOptions(dialog, &options);
+    if (SUCCEEDED(hr)) hr = IFileOpenDialog_SetOptions(dialog, options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
+                                                       (folders_only ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
+    if (SUCCEEDED(hr) && !folders_only) {
+        if (types && type_count) IFileOpenDialog_SetFileTypes(dialog, type_count, types);
+        if (title) IFileOpenDialog_SetTitle(dialog, title);
+    }
+    if (SUCCEEDED(hr) && initial && initial[0]) {
+        IShellItem *folder = NULL;
+        if (SUCCEEDED(SHCreateItemFromParsingName(initial, NULL, &IID_IShellItem, (void **)&folder))) {
+            IFileOpenDialog_SetFolder(dialog, folder);
+            IShellItem_Release(folder);
+        }
+    }
+    if (SUCCEEDED(hr)) hr = IFileOpenDialog_Show(dialog, GetActiveWindow());
+    IShellItem *picked = NULL;
+    if (SUCCEEDED(hr)) hr = IFileOpenDialog_GetResult(dialog, &picked);
+    PWSTR name = NULL;
+    if (SUCCEEDED(hr)) hr = IShellItem_GetDisplayName(picked, SIGDN_FILESYSPATH, &name);
+    bool ok = SUCCEEDED(hr) && name && (int)wcslen(name) < cap;
+    if (ok) wcscpy(path, name);
+    CoTaskMemFree(name);
+    if (picked) IShellItem_Release(picked);
+    IFileOpenDialog_Release(dialog);
+    return ok;
+}
+
+bool shell_pick_folder(const wchar_t *initial, wchar_t *path, int cap) {
+    return pick_path(initial, path, cap, true, NULL, NULL, 0);
+}
+
+static bool code_executable(const wchar_t *path) {
+    DWORD type;
+    return _wcsicmp(path_leaf(path), L"Code.exe") == 0 && GetBinaryTypeW(path, &type);
+}
+
+static bool code_path(wchar_t *out, int cap) {
+    char setting[ADDR_MAX * 3];
+    if (db_get_text("integrations.code", setting, sizeof setting)) {
+        w_from_u8(out, cap, setting, -1);
+        return code_executable(out);
+    }
+    static const struct { const GUID *base; const wchar_t *leaf; } installs[] = {
+        { &FOLDERID_LocalAppData, L"Programs\\Microsoft VS Code\\Code.exe" },
+        { &FOLDERID_ProgramFiles, L"Microsoft VS Code\\Code.exe" },
+    };
+    for (int i = 0; i < countof(installs); i++) {
+        PWSTR base = NULL;
+        if (FAILED(SHGetKnownFolderPath(installs[i].base, KF_FLAG_DONT_VERIFY, NULL, &base))) continue;
+        bool found = path_join(out, cap, base, installs[i].leaf) && code_executable(out);
+        CoTaskMemFree(base);
+        if (found) return true;
+    }
+    return fs_find_tool(L"CONQUEROR_CODE", L"Code.exe", out, cap) && code_executable(out);
+}
+
+void ui_locate_code(void) {
+    static const COMDLG_FILTERSPEC types[] = { { L"VS Code executable", L"Code.exe" } };
+    wchar_t exe[ADDR_MAX];
+    if (!pick_path(NULL, exe, ADDR_MAX, false, L"Locate Code.exe", types, 1)) return;
+    if (!code_executable(exe)) { app_toast("Select the Code.exe from your VS Code installation."); return; }
+    char path[ADDR_MAX * 3];
+    u8_from_w(path, sizeof path, exe, -1);
+    db_set_text("integrations.code", path);
+    app_toast("Saved the VS Code location.");
+}
+
+void ui_locate_mpv(void) {
+    static const COMDLG_FILTERSPEC types[] = { { L"mpv executable", L"mpv.exe;mpv.com;ConquerorPlayer.exe" } };
+    wchar_t exe[ADDR_MAX];
+    if (!pick_path(NULL, exe, ADDR_MAX, false, L"Locate mpv.exe", types, 1)) return;
+    if (!player_set_mpv(exe)) { app_toast("Select an executable file, such as mpv.exe."); return; }
+    app_toast("Saved the mpv location.");
+}
+
+void ui_open_code(const wchar_t *const *paths, int n) {
+    if (!paths || n <= 0) { app_toast("Select files or open a folder first."); return; }
+    wchar_t exe[ADDR_MAX], workdir[ADDR_MAX];
+    if (!code_path(exe, ADDR_MAX) || !path_parent(exe, workdir, ADDR_MAX)) {
+        app_toast("VS Code is unavailable. Use Locate Code in Ctrl+K to choose its executable.");
+        return;
+    }
+    wchar_t cmd[32767];
+    int at = 0;
+    bool ok = win_arg_append(cmd, countof(cmd), &at, exe) && win_arg_append(cmd, countof(cmd), &at, L"--new-window");
+    for (int i = 0; i < n && ok; i++) {
+        wchar_t api[ADDR_MAX + 16];
+        if (!paths[i] || !paths[i][0]) return;
+        path_for_api(api, countof(api), paths[i]);
+        if (GetFileAttributesW(api) == INVALID_FILE_ATTRIBUTES) {
+            app_toast("A selected path is unavailable. Refresh and try again.");
+            return;
+        }
+        ok = win_arg_append(cmd, countof(cmd), &at, paths[i]);
+    }
+    if (!ok) { app_toast("Select fewer paths to open in VS Code at once."); return; }
+    STARTUPINFOW si = { sizeof si };
+    PROCESS_INFORMATION pi = { 0 };
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, workdir, &si, &pi)) {
+        app_toast("Couldn't open VS Code (Windows error %lu).", GetLastError());
+        return;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
 
 /* ---- icons ------------------------------------------------------------------------------ */
 
@@ -289,17 +403,23 @@ BareImage shell_path_icon(const wchar_t *path, bool big) {
 /* ---- places ------------------------------------------------------------------------------- */
 
 int shell_places(Place *out, int max) {
-    static const struct { const GUID *id; uint32_t glyph; } known[] = {
-        { &FOLDERID_Desktop, IC_DESKTOP },   { &FOLDERID_Downloads, IC_DOWNLOAD }, { &FOLDERID_Documents, IC_DOCUMENTS },
-        { &FOLDERID_Pictures, IC_PICTURES }, { &FOLDERID_Music, IC_MUSIC },        { &FOLDERID_Videos, IC_VIDEO },
+    static const struct { const GUID *id; uint32_t glyph; const char *key; } known[] = {
+        { &FOLDERID_Desktop, IC_DESKTOP, "desktop" },     { &FOLDERID_Downloads, IC_DOWNLOAD, "downloads" },
+        { &FOLDERID_Documents, IC_DOCUMENTS, "documents" }, { &FOLDERID_Pictures, IC_PICTURES, "pictures" },
+        { &FOLDERID_Music, IC_MUSIC, "music" },           { &FOLDERID_Videos, IC_VIDEO, "videos" },
     };
     int n = 0;
     for (int i = 0; i < countof(known) && n < max; i++) {
-        PWSTR path = NULL;
+        PWSTR path = NULL, def = NULL;
         if (SUCCEEDED(SHGetKnownFolderPath(known[i].id, 0, NULL, &path)) && path) {
             Place *p = &out[n];
+            memset(p, 0, sizeof *p);
             wcsncpy(p->path, path, MAX_PATH - 1);
             p->path[MAX_PATH - 1] = 0;
+            if (SUCCEEDED(SHGetKnownFolderPath(known[i].id, KF_FLAG_DEFAULT_PATH | KF_FLAG_DONT_VERIFY, NULL, &def)) && def)
+                wcsncpy(p->def, def, MAX_PATH - 1);
+            CoTaskMemFree(def);
+            p->key = known[i].key;
             SHFILEINFOW fi;
             memset(&fi, 0, sizeof fi);
             if (SHGetFileInfoW(path, 0, &fi, sizeof fi, SHGFI_DISPLAYNAME) && fi.szDisplayName[0])

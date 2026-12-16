@@ -7,7 +7,7 @@ Writes, at twice the size NSIS lays out at 96 DPI so they stay sharp on high-DPI
     welcome.bmp   328 x 628   the Welcome and Finish pages' left panel
     header.bmp    300 x 114   the top right of the other pages
 
-Reads res/BareSplorer.ico (make it with tools/make_icon.py). Needs Pillow. CMake runs this when it
+Reads res/Conqueror.ico (make it with tools/make_icon.py). Needs Pillow. CMake runs this when it
 configures; without Pillow the wizard uses NSIS's own pictures.
 """
 import os
@@ -19,7 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def icon(size):
-    ico = Image.open(os.path.join(ROOT, "res", "BareSplorer.ico"))
+    ico = Image.open(os.path.join(ROOT, "res", "Conqueror.ico"))
     ico.size = max(ico.info["sizes"])   # the 256 px image
     return ico.convert("RGBA").resize((size, size), Image.LANCZOS)
 
@@ -59,7 +59,7 @@ def welcome(path):
 
     d = ImageDraw.Draw(img)
     f = font(38, True)
-    text = "BareSplorer"
+    text = "Conqueror"
     tw = d.textlength(text, font=f)
     d.text(((w - tw) / 2, 404), text, font=f, fill=(244, 247, 252))
     f2 = font(22, False)

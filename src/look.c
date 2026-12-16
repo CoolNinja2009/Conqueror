@@ -261,10 +261,10 @@ BareState ui_icon(uint32_t cp, float size, BareColor color) {
 }
 
 BareState ui_icon_button(BareId id, uint32_t cp, bool enabled, const char *tip) {
-    (void)tip;
     float s = L.liquid ? 34.0f : 32.0f;
     BareState st;
     bare_stack(.id = id, .width = s, .height = s, .radius = L.liquid ? s / 2 : 4, .align = BARE_CENTER,
+               .a11y = { .role = BARE_ROLE_BUTTON, .label = tip, .disabled = !enabled },
                .cursor = enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .focusable = enabled,
                .hover = { .color = enabled ? L.hover : BARE_CLEAR },
                .press = { .color = enabled ? L.press : BARE_CLEAR, .scale = enabled && L.liquid ? 0.9f : 0 },
@@ -283,6 +283,7 @@ BareState ui_button(BareId id, uint32_t cp, const char *label, bool enabled, boo
     BareColor fg = !enabled ? L.faint : primary ? L.on_accent : L.text;
     BareColor bg = primary ? (L.liquid ? with_alpha(L.accent, 200) : L.accent) : BARE_CLEAR;
     bare_row(.id = id, .height = L.liquid ? 34.0f : 32.0f, .pad = { 0, 12, 0, cp ? 10.0f : 12.0f }, .gap = 8,
+             .a11y = { .role = BARE_ROLE_BUTTON, .label = label, .disabled = !enabled },
              .align = BARE_CENTER, .radius = L.liquid ? 17.0f : 4.0f, .color = bg,
              .glass = primary && L.liquid ? L.glass_knob : (BareGlass){ 0 },
              .cursor = enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .focusable = enabled,

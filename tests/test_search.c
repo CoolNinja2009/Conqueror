@@ -2,7 +2,7 @@
  * phrases, exclusions, wildcards, paths, ext/size/date/kind filters, regular
  * expressions, syntax errors, ranking, hidden items, skipped folders,
  * cancellation and an invalid root. Content searches with ripgrep run when
- * rg.exe is found (BARESPLORER_RG, next to the test, or on PATH) and are
+ * rg.exe is found (CONQUEROR_RG, next to the test, or on PATH) and are
  * skipped otherwise. */
 #include "test.h"
 #include "fs.h"
@@ -321,7 +321,7 @@ TEST(content_finds_lines_with_snippets) {
     CHECK(i >= 0);
     CHECK(find(l, &s, "secret.txt", NULL) < 0 && find(l, &s, "blob.bin", NULL) < 0);
     FsSearchProgress p = fs_search_progress(l);
-    CHECK(!p.error[0] && p.cloud == 0);
+    CHECK(!p.error[0] && p.cloud == 1);   /* offline.txt, an online-only file */
     fs_release(l);
 
     l = grep("budget", false, true);   /* with hidden items */
@@ -338,6 +338,23 @@ TEST(content_finds_lines_with_snippets) {
     s = wait_done(l);
     p = fs_search_progress(l);
     CHECK(s.status == FS_READY && s.count == 0 && !p.error[0]);
+    fs_release(l);
+}
+
+/* An online-only file (FILE_ATTRIBUTE_OFFLINE stands in for a cloud placeholder) is counted and left out, unless
+ * the search was told to include it after asking. */
+TEST(content_online_only_files_only_when_asked) {
+    FsListing *l = grep("cloudword", false, false);
+    FsSnap s = wait_done(l);
+    FsSearchProgress p = fs_search_progress(l);
+    CHECK(s.status == FS_READY && s.count == 0 && p.cloud == 1);
+    fs_release(l);
+
+    FsOptions o = { .sort = FS_SORT_NAME, .wake = wake, .include_cloud = true };
+    l = fs_content_search(fixture_root, "cloudword", false, rg, &o);
+    s = wait_done(l);
+    p = fs_search_progress(l);
+    CHECK(s.status == FS_READY && s.count == 1 && p.cloud == 0 && find(l, &s, "offline.txt", "") >= 0);
     fs_release(l);
 }
 
@@ -420,7 +437,7 @@ int main(void) {
     fx_end();
 
     if (!fs_find_rg(rg, countof(rg))) {
-        printf("content search: skipped, no rg.exe (set BARESPLORER_RG)\n");
+        printf("content search: skipped, no rg.exe (set CONQUEROR_RG)\n");
         return TEST_EXIT();
     }
     fx_begin(L"content");
@@ -438,6 +455,12 @@ int main(void) {
         SetFileAttributesW(p, FILE_ATTRIBUTE_HIDDEN);
     }
     fx_bytes(L"blob.bin", "budget\0\0\0binary", 16);
+    fx_file(L"offline.txt", "cloudword here\n");
+    {
+        wchar_t p[MAX_PATH * 2];
+        fx_path(p, L"offline.txt");
+        SetFileAttributesW(p, FILE_ATTRIBUTE_OFFLINE);
+    }
     fx_bytes(L"utf16.txt", "\xFF\xFE" "c\0a\0f\0\xE9\0", 10);
     {
         static char longline[3000];
@@ -446,6 +469,7 @@ int main(void) {
         fx_file(L"long.txt", longline);
     }
     RUN(content_finds_lines_with_snippets);
+    RUN(content_online_only_files_only_when_asked);
     RUN(content_long_lines_are_cut_around_the_match);
     RUN(content_regex_and_its_errors);
     {

@@ -26,6 +26,8 @@ bool ops_free_name(const wchar_t *dir, const wchar_t *base, wchar_t *out, int ca
 /* Both return 0 or a Win32 error: ERROR_ALREADY_EXISTS when the name is taken, ERROR_INVALID_NAME when
  * ops_check_name refuses it, ERROR_SHARING_VIOLATION when another program has the item open. */
 uint32_t ops_new_folder(const wchar_t *dir, const wchar_t *name);
+uint32_t ops_new_text(const wchar_t *dir, const wchar_t *name, const wchar_t *text);
+uint32_t ops_new_data(const wchar_t *dir, const wchar_t *name, const void *data, uint32_t count);
 uint32_t ops_rename(const wchar_t *path, const wchar_t *new_name);   /* in its own folder; a change of case works */
 
 /* Deleting runs on its own worker. owner is the window the shell's own warnings belong to (the one that says an
@@ -68,6 +70,10 @@ void ops_progress(OpsJob *j, OpsProgress *p);
 typedef struct OpsId { uint64_t volume, file; } OpsId;
 bool ops_identity(const wchar_t *path, OpsId *id);
 bool ops_same(OpsId a, OpsId b);
+/* Nonzero expected IDs pin the sources and, for a single destination, the destination directory. */
+OpsJob *ops_transfer_checked(const wchar_t *const *paths, const wchar_t *const *dirs, const wchar_t *const *names,
+                             int count, bool move, OpsConflict how, void *owner, void (*wake)(void),
+                             const OpsId *expected, OpsId destination);
 
 typedef enum OpsItemState {
     OPS_ITEM_PENDING = 0, /* not reached: the job was cancelled first */

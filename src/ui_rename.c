@@ -167,7 +167,7 @@ static bool field(const char *id_label, BareId id, char *buf, int cap, const cha
         label(id_label);
         BareBox box = field_box();
         enter = bare_input(buf, cap, .id = id, .style = &box, .width = BARE_GROW, .caret = L.accent,
-                           .placeholder = placeholder).submitted;
+                           .placeholder = placeholder, .label = id_label).submitted;
     }
     return enter;
 }
@@ -181,6 +181,7 @@ static void preview(void) {
     float h = R.n * rh + 12;
     if (h > 260) h = 260;
     bare_column(.id = BARE_ID("ren_preview"), .width = BARE_GROW, .height = h, .scroll = BARE_SCROLL_Y, .padding = 6,
+                .a11y = { .role = BARE_ROLE_LIST, .label = "New names" },
                 .radius = L.liquid ? 12.0f : 4.0f, .color = L.field, .border = 1, .border_color = L.hairline) {
         bare_visible(i, R.n, rh) {
             char before[NAME_MAX_U8], after[NAME_MAX_U8];
@@ -189,8 +190,12 @@ static void preview(void) {
             else after[0] = 0;
             RenameIssue k = R.issue ? R.issue[i] : RENAME_SAME;
             bool bad = k != RENAME_OK && k != RENAME_SAME;
+            char spoken[NAME_MAX_U8 * 2 + 64];
+            snprintf(spoken, sizeof spoken, "%s, %s%s%s", before, k == RENAME_SAME ? "stays the same" : after,
+                     k != RENAME_OK && k != RENAME_SAME ? ", " : "", k != RENAME_OK && k != RENAME_SAME ? issue_text(k) : "");
             bare_row(.id = BARE_IDI("ren_row", (uint32_t)i), .width = BARE_GROW, .height = rh, .gap = 8,
-                     .align = BARE_CENTER, .pad = { 0, 6, 0, 6 }) {
+                     .align = BARE_CENTER, .pad = { 0, 6, 0, 6 },
+                     .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = spoken, .index = i + 1, .count = R.n }) {
                 bare_row(.width = BARE_PERCENT(42), .clip = true) {
                     bare_text(before, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true, .ellipsis = true);
                 }
@@ -226,6 +231,7 @@ void ui_rename_sheet(void) {
                   R.bad ? " Some can't be, as marked." : "");
 
     bare_stack(.id = BARE_ID("ren_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .a11y = { .role = BARE_ROLE_DIALOG, .label = "Rename items" },
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("ren_sheet"), .width = 600, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar,
@@ -235,6 +241,8 @@ void ui_rename_sheet(void) {
                 bare_text(title, .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text,
                           .shadow = L.text_shadow);
             }
+            bare_text("Review the old and new names before saving.", .font = app.font, .size = L.font, .color = L.muted,
+                      .shadow = L.text_shadow);
             bool enter = false;
             bare_row(.width = BARE_GROW, .gap = 10) {
                 enter |= field("New name (# for a number)", BARE_ID("ren_name"), R.name, sizeof R.name, "Keep each name", 0);

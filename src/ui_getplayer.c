@@ -1,6 +1,6 @@
 /* ui_getplayer.c: when Play finds no player. The video opens in Windows' default app at once, and a sheet offers mpv
  * or VLC in one click (winget, in a console window of its own so its progress and any question stay visible).
- * BareSplorer finds either one once it's installed (player.c: App Paths, winget's Links folder, VLC's InstallDir), so
+ * Conqueror finds either one once it's installed (player.c: App Paths, winget's Links folder, VLC's InstallDir), so
  * the next Play uses it. "Don't show this again" keeps the sheet away (the player.offer setting); the default app
  * still plays. Without winget, the button opens the player's download page. */
 #include "app.h"
@@ -89,11 +89,11 @@ static void para(const char *text, BareColor c) {
 static void offer_view(void) {
     bare_row(.gap = 10, .align = BARE_CENTER) {
         ui_icon(IC_VIDEO, 18, L.accent);
-        bare_text("Play videos with BareSplorer", .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text,
+        bare_text("Play videos with Conqueror", .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text,
                   .shadow = L.text_shadow);
     }
-    para("This video opened in Windows' default player. With mpv or VLC, BareSplorer remembers where you stopped, marks "
-         "what you've watched and resumes with one click. Install one and BareSplorer connects to it by itself.",
+    para("This video opened in Windows' default player. With mpv or VLC, Conqueror remembers where you stopped, marks "
+         "what you've watched and resumes with one click. Install one and Conqueror connects to it by itself.",
          L.muted);
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
         bare_row(.id = BARE_ID("gp_never"), .gap = 8, .align = BARE_CENTER, .pad = { 2, 6, 2, 2 }, .radius = L.liquid ? 8.0f : 3.0f,
@@ -123,10 +123,10 @@ static void status_view(void) {
     if (G.stage == INSTALLING) {
         snprintf(head, sizeof head, "Installing %s", name_of(G.kind));
         snprintf(body, sizeof body, "winget is installing %s in its own window. Answer it there if it asks anything; "
-                 "BareSplorer picks %s up when it's done.", name_of(G.kind), name_of(G.kind));
+                 "Conqueror picks %s up when it's done.", name_of(G.kind), name_of(G.kind));
     } else if (G.stage == DONE) {
         snprintf(head, sizeof head, "%s is ready", name_of(G.kind));
-        snprintf(body, sizeof body, "Play now opens videos in %s, and BareSplorer keeps track of what you watch.", name_of(G.kind));
+        snprintf(body, sizeof body, "Play now opens videos in %s, and Conqueror keeps track of what you watch.", name_of(G.kind));
     } else {
         snprintf(head, sizeof head, "%s didn't install", name_of(G.kind));
         snprintf(body, sizeof body, "winget stopped before %s was installed (code %lu). Its window said why.", name_of(G.kind),
@@ -155,6 +155,7 @@ void ui_getplayer_sheet(void) {
         return;
     }
     bare_stack(.id = BARE_ID("gp_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER,
+               .a11y = { .role = BARE_ROLE_DIALOG, .label = "Get a player" },
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("gp_sheet"), .width = 520, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1,

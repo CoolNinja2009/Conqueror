@@ -31,6 +31,7 @@ static struct {
     int *by_id, *by_path;       /* open addressing, -1 empty; size map_cap */
     int map_cap;
     int64_t next_id, seq, floor;   /* floor: sessions up to it began before Clear playback history */
+    uint64_t revision;
     bool private_;
 } W = { .lock = SRWLOCK_INIT };
 
@@ -203,7 +204,8 @@ static int find_row(const WatchKey *k, bool *stale) {
     if (i < 0) { i = lookup_path(norm); by_path = true; }
     if (i < 0) { free(norm); return -1; }
     Row *r = &W.rows[i];
-    if (!same_print(r, k)) {
+    if (!same_print(r, k) || (by_path && r->has_id && k->has_id &&
+                              (r->volume != k->volume || r->file_id != k->file_id))) {
         *stale = true;
         free(norm);
         return i;
@@ -297,6 +299,13 @@ bool watch_find(const WatchKey *k, WatchInfo *out) {
     return ok;
 }
 
+uint64_t watch_revision(void) {
+    AcquireSRWLockShared(&W.lock);
+    uint64_t value = W.revision;
+    ReleaseSRWLockShared(&W.lock);
+    return value;
+}
+
 bool watch_has_progress(const WatchInfo *w) { return w->completed || w->position_ms > 0; }
 
 int64_t watch_resume_ms(const WatchInfo *w) { return w->completed ? 0 : w->position_ms; }
@@ -338,6 +347,7 @@ int64_t watch_begin(const WatchKey *k, const char *player) {
         r->seq = s;
         snprintf(r->player, sizeof r->player, "%s", player && (!strcmp(player, "mpv") || !strcmp(player, "vlc")) ? player : "");
         r->watched_at = db_now();
+        W.revision++;
         save(r);
     }
     ReleaseSRWLockExclusive(&W.lock);
@@ -359,6 +369,7 @@ void watch_checkpoint(int64_t session, const WatchKey *k, int64_t position_ms, i
             r->completed = ev == WATCH_ENDED;
             r->seq = session;
             r->watched_at = db_now();
+            W.revision++;
             save(r);
         }
     }
@@ -373,6 +384,7 @@ void watch_mark(const WatchKey *k) {
         r->completed = true;
         if (r->duration > 0) r->position = r->duration;
         r->watched_at = db_now();
+        W.revision++;
         save(r);
     }
     ReleaseSRWLockExclusive(&W.lock);
@@ -387,6 +399,7 @@ void watch_clear(const WatchKey *k) {
         r->seq = ++W.seq;   /* a player still running can't bring it back */
         r->position = 0;
         r->completed = false;
+        W.revision++;
         save(r);
     }
     ReleaseSRWLockExclusive(&W.lock);
@@ -397,6 +410,7 @@ void watch_clear_all(void) {
     for (int i = 0; i < W.count; i++) free(W.rows[i].norm);
     W.count = 0;
     W.floor = W.seq;
+    W.revision++;
     rebuild();
     Put *p = calloc(1, sizeof *p);
     if (p) {
@@ -416,11 +430,18 @@ int watch_count(void) {
 }
 
 void watch_set_private(bool on) {
+    AcquireSRWLockExclusive(&W.lock);
     W.private_ = on;
     db_set_bool("playback.private", on);
+    ReleaseSRWLockExclusive(&W.lock);
 }
 
-bool watch_private(void) { return W.private_; }
+bool watch_private(void) {
+    AcquireSRWLockShared(&W.lock);
+    bool value = W.private_;
+    ReleaseSRWLockShared(&W.lock);
+    return value;
+}
 
 /* ---- loading ---- */
 

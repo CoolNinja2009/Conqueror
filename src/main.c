@@ -1,13 +1,18 @@
-/* main.c: BareSplorer's window, frame loop and global shortcuts.
+/* main.c: Conqueror's window, frame loop and global shortcuts.
  *
- * BareSplorer [folder]: opens the folder (or selects a file in its folder);
+ * Conqueror [folder]: opens the folder (or selects a file in its folder);
  * without one, Home. */
 #include "app.h"
+#include "sizes.h"
+#include "catalog.h"
+#include "clip.h"
 #include "db.h"
+#include "posters.h"
 
 #include <windows.h>
 #include <shellapi.h>
 #include <objbase.h>
+#include <ole2.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +45,12 @@ void ui_focus_pane(int pane) {
     app.pane = pane;
 }
 
+void app_size_units(bool binary) {
+    app.size_binary = binary;
+    fmt_size_units(binary);
+    bare_wake();
+}
+
 void app_split(bool on) {
     app_end_edit();
     if (on && !app.split) {
@@ -49,10 +60,12 @@ void app_split(bool on) {
         if (cur && app.pane2->view_from == VIEW_FROM_NONE) app.pane2->mode = cur->mode;
         app.split = true;
         app.pane = 1;   /* the new pane has focus, ready to go somewhere else */
+        app_toast("Split view opened. The second pane has focus.");
     } else if (!on && app.split) {
         app.split = false;
         app.pane = 0;
         if (app.pane2) { tab_free(app.pane2); app.pane2 = NULL; }
+        app_toast("Split view closed. The first pane has focus.");
     }
 }
 
@@ -63,6 +76,7 @@ void app_toast(const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(app.toast, sizeof app.toast, fmt, ap);
     va_end(ap);
+    bare_announce(app.toast, false);   /* screen readers say it without moving focus */
     app.toast_at = bare_time();
     app.toast_undo = false;
     bare_wake_in(2.6f);
@@ -92,6 +106,16 @@ void app_new_tab(LocKind kind, const wchar_t *path, bool activate) {
 
 }
 
+static void remove_tab(int i) {
+    tab_free(app.tabs[i]);
+    memmove(app.tabs + i, app.tabs + i + 1, sizeof(Tab *) * (size_t)(app.tab_count - i - 1));
+    app.tab_count--;
+    if (app.tab_count == 0) { app_new_tab(LOC_HOME, NULL, true); return; }
+    if (app.active > i || app.active >= app.tab_count) app.active--;
+    if (app.active < 0) app.active = 0;
+    app_end_edit();
+}
+
 void app_close_tab(int i) {
     if (i < 0 || i >= app.tab_count) return;
     Tab *t = app.tabs[i];
@@ -102,13 +126,108 @@ void app_close_tab(int i) {
     }
     tab_capture(t, &app.closed[app.closed_count]);   /* its history too, so Back works after reopening */
     if (app.closed[app.closed_count].count) app.closed_count++;
-    tab_free(t);
-    memmove(app.tabs + i, app.tabs + i + 1, sizeof(Tab *) * (size_t)(app.tab_count - i - 1));
-    app.tab_count--;
-    if (app.tab_count == 0) { app_new_tab(LOC_HOME, NULL, true); return; }
-    if (app.active > i || app.active >= app.tab_count) app.active--;
-    if (app.active < 0) app.active = 0;
-    app_end_edit();
+    remove_tab(i);
+}
+
+static struct {
+    HANDLE event, process;
+    uint32_t uid, nav;
+    uint64_t started, focus;
+    ViewMode mode;
+    FsSort sort;
+    bool desc;
+    char token[40], filter[256];
+} moving_tab;
+static HANDLE tab_arrival_event;
+
+static void event_name(const wchar_t *token, wchar_t *name, int cap) {
+    swprintf(name, (size_t)cap, L"Local\\Conqueror.MoveTab.%ls", token);
+}
+
+static wchar_t *window_environment(void) {
+    wchar_t *env = GetEnvironmentStringsW();
+    if (!env) return NULL;
+    const wchar_t *end = env;
+    while (*end) end += wcslen(end) + 1;
+    wchar_t *copy = calloc((size_t)(end - env) + 2, sizeof *copy);
+    if (copy) {
+        wchar_t *out = copy;
+        for (const wchar_t *p = env; *p; p += wcslen(p) + 1) {
+            if (!_wcsnicmp(p, L"BARE_CAPTURE", 12) || !_wcsnicmp(p, L"BARE_RECORD", 11) ||
+                !_wcsnicmp(p, L"BARE_EVENTS=", 12) || !_wcsnicmp(p, L"BARE_FIXED_DT=", 14) ||
+                !_wcsnicmp(p, L"CONQUEROR_FRAMETIMES=", 21)) continue;
+            wcscpy(out, p);
+            out += wcslen(p) + 1;
+        }
+    }
+    FreeEnvironmentStringsW(env);
+    return copy;
+}
+
+void app_move_tab_to_window(void) {
+    if (moving_tab.event || !app.tab_count) return;
+    if (db_status() == DB_NOT_SAVED) { app_toast("Moving a tab to a new window needs writable saved state."); return; }
+    wchar_t exe[32768], args[32860], token[40], name[70];
+    DWORD n = GetModuleFileNameW(NULL, exe, countof(exe));
+    GUID guid;
+    if (!n || n >= countof(exe) || FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(&guid, token, countof(token))) {
+        app_toast("Couldn't prepare a new window.");
+        return;
+    }
+    wchar_t *env = window_environment();
+    if (!env) return;
+    event_name(token, name, countof(name));
+    HANDLE done = CreateEventW(NULL, FALSE, FALSE, name);
+    Tab *t = app.tabs[app.active];
+    u8_from_w(moving_tab.token, sizeof moving_tab.token, token, -1);
+    bool staged = done && session_stage_tab(t, moving_tab.token);
+    STARTUPINFOW si = { sizeof si };
+    PROCESS_INFORMATION pi = { 0 };
+    bool launched = staged && swprintf(args, countof(args), L"\"%ls\" --take-tab %ls", exe, token) >= 0 &&
+                    CreateProcessW(exe, args, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT, env, NULL, &si, &pi);
+    free(env);
+    if (!launched) {
+        if (staged) session_drop_staged_tab(moving_tab.token);
+        if (done) CloseHandle(done);
+        app_toast("Couldn't open a new window. The tab is still here.");
+        return;
+    }
+    CloseHandle(pi.hThread);
+    moving_tab.event = done;
+    moving_tab.process = pi.hProcess;
+    moving_tab.uid = t->uid;
+    moving_tab.nav = t->nav;
+    moving_tab.mode = t->mode;
+    moving_tab.focus = t->focus;
+    moving_tab.sort = t->sort;
+    moving_tab.desc = t->desc;
+    strcpy(moving_tab.filter, t->filter);
+    moving_tab.started = GetTickCount64();
+    bare_wake_in(0.1f);
+}
+
+static void move_tab_update(void) {
+    if (!moving_tab.event) return;
+    bool arrived = WaitForSingleObject(moving_tab.event, 0) == WAIT_OBJECT_0;
+    bool exited = WaitForSingleObject(moving_tab.process, 0) == WAIT_OBJECT_0;
+    if (!arrived && !exited && GetTickCount64() - moving_tab.started < 10000) { bare_wake_in(0.1f); return; }
+    CloseHandle(moving_tab.event);
+    CloseHandle(moving_tab.process);
+    moving_tab.event = NULL;
+    if (!arrived) {
+        session_drop_staged_tab(moving_tab.token);
+        app_toast("The new window didn't open in time. The tab is still here.");
+        return;
+    }
+    for (int i = 0; i < app.tab_count; i++) {
+        Tab *t = app.tabs[i];
+        if (t->uid != moving_tab.uid) continue;
+        if (t->nav == moving_tab.nav && t->mode == moving_tab.mode && t->sort == moving_tab.sort &&
+            t->desc == moving_tab.desc && t->focus == moving_tab.focus && !strcmp(t->filter, moving_tab.filter))
+            remove_tab(i);
+        else app_toast("Opened the saved view in a new window and kept your current tab.");
+        break;
+    }
 }
 
 void app_reopen_tab(void) {
@@ -122,19 +241,31 @@ void app_reopen_tab(void) {
 
 void app_begin_edit(void) {
     Tab *t = active_tab();
+    app.addr_workdir[0] = 0;
+    if (t && tab_searching(t)) {
+        int pos = t->focus && tab_selected(t, t->focus) ? tab_find(t, t->focus) : -1;
+        const FsEntry *entry = pos >= 0 ? tab_at(t, pos) : NULL;
+        if (entry) {
+            wchar_t path[ADDR_MAX];
+            tab_entry_path(t, entry, path, ADDR_MAX);
+            if (path[0]) path_parent(path, app.addr_workdir, ADDR_MAX);
+        }
+    } else if (t && t->kind == LOC_DIR && t->path) {
+        if (wcslen(t->path) < countof(app.addr_workdir)) wcscpy(app.addr_workdir, t->path);
+    }
     app.editing = true;
     snprintf(app.addr, sizeof app.addr, "%s", t && t->kind == LOC_DIR ? t->path_u8 : "");
     app.addr_seen[0] = 1;   /* differs from anything: classify again */
     app.sugg_count = 0;
     app.sugg_sel = -1;
     app.paste_review = false;
-    bare_focus(BARE_ID("address"));
-    bare_edit(BARE_ID("address"), BARE_EDIT_SELECT_ALL);
+    app.addr_focus_pending = true;
 }
 
 void app_end_edit(void) {
     if (!app.editing) return;
     app.editing = false;
+    app.addr_focus_pending = false;
     app.review_open = false;
     if (bare_focused() == BARE_ID("address")) bare_focus(0);
 }
@@ -175,10 +306,28 @@ static bool saving;                 /* settings_load: off for a run whose look w
 /* The last session's tabs (when that's on), then the start location from the command line as the active tab: a
  * folder, or a file's folder with the file selected. Home when there's neither. */
 static void open_start(void) {
-    int restored = saving ? session_load() : 0;   /* a forced-look capture run neither restores nor saves tabs */
-
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv && argc == 3 && !wcscmp(argv[1], L"--take-tab")) {
+        GUID guid;
+        wchar_t id[40], name[70];
+        Tab *tab = NULL;
+        if (SUCCEEDED(CLSIDFromString(argv[2], &guid)) && StringFromGUID2(&guid, id, countof(id))) {
+            char token[40];
+            u8_from_w(token, sizeof token, id, -1);
+            event_name(id, name, countof(name));
+            HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+            if (event) {
+                tab = session_take_tab(token);
+                if (tab) { insert_tab(tab, true); tab_arrival_event = event; }
+                else CloseHandle(event);
+            }
+        }
+        LocalFree(argv);
+        if (!tab) { app_new_tab(LOC_HOME, NULL, true); app_toast("The tab couldn't be restored in this window."); }
+        return;   /* the other window still owns the shared startup session */
+    }
+    int restored = saving ? session_load() : 0;   /* a forced-look capture run neither restores nor saves tabs */
     bool opened = false;
     if (argv && argc > 1) {
         wchar_t cwd[ADDR_MAX], full[ADDR_MAX];
@@ -232,11 +381,15 @@ static void cycle_focus(bool back) {
 static void shortcuts(void) {
     Tab *t = active_tab();
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
-        !ui_history_sheet_open() && !ui_getplayer_open() && !ui_rename_open_now()) {
+        !ui_history_sheet_open() && !ui_settings_open_now() && !ui_getplayer_open() && !ui_rename_open_now()) {
         ui_palette_toggle();
         return;
     }
-    if (ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_history_sheet_open() || ui_getplayer_open() || ui_rename_open_now() || app.review_open || ui_ctx_open() ||
+    if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_COMMA) && !ui_settings_open_now()) {
+        ui_settings_open();
+        return;
+    }
+    if (ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_history_sheet_open() || ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || app.review_open || ui_ctx_open() ||
         ui_palette_open())
         return;   /* a sheet takes the keys: Delete typed in its field stays there */
     if (app.menu) {   /* an open menu takes the arrows and Enter; Esc closes it */
@@ -254,7 +407,7 @@ static void shortcuts(void) {
     }
     if (ctrl() && bare_key_pressed(BARE_KEY_F)) {
         app_end_edit();
-        if (shift() && t && t->kind != LOC_HOME) {   /* everywhere: Home searches the known folders */
+        if (shift() && t && t->kind != LOC_HOME) {   /* global search opens on Home */
             char typed[256];
             snprintf(typed, sizeof typed, "%s", t->filter);
             tab_go(t, LOC_HOME, NULL, NULL);
@@ -322,15 +475,16 @@ static void shortcuts(void) {
 typedef struct Saved {
     Appearance appear;
     bool follow, dark, clear_glass, show_hidden, preview, sidebar, restore;
-    float col_w[4];
+    bool show_length, size_binary, live_glass;
+    float col_w[COL_COUNT];
 } Saved;
 static Saved saved;
 
-static const char *col_keys[4] = { "columns.name", "columns.modified", "columns.type", "columns.size" };
+static const char *col_keys[COL_COUNT] = { "columns.name", "columns.modified", "columns.type", "columns.size", "columns.length" };
 
 static Saved now_chosen(void) {
     Saved s = { app.appear, app.follow_system_theme, app.dark, app.clear_glass, app.show_hidden, app.preview,
-                app.sidebar, app.restore_session, { 0 } };
+                app.sidebar, app.restore_session, app.show_length, app.size_binary, app.live_glass, { 0 } };
     memcpy(s.col_w, app.col_w, sizeof s.col_w);
     return s;
 }
@@ -347,7 +501,11 @@ void settings_load(void) {
     app.preview = db_get_bool("preview_pane", app.preview);
     app.sidebar = db_get_bool("navigation_pane", app.sidebar);
     app.restore_session = db_get_bool("restore_session", app.restore_session);
-    for (int i = 0; i < 4; i++) {
+    app.show_length = db_get_bool("columns.show_length", false);
+    app.size_binary = db_get_bool("sizes.binary", false);
+    app.live_glass = db_get_bool("glass.live", false);
+    fmt_size_units(app.size_binary);
+    for (int i = 0; i < COL_COUNT; i++) {
         double w = db_get_float(col_keys[i], app.col_w[i]);
         if (w >= 60 && w <= 1200) app.col_w[i] = (float)w;    /* the same bounds as dragging a column */
     }
@@ -360,8 +518,10 @@ void settings_save(void) {
     Saved s = now_chosen();
     bool same = s.appear == saved.appear && s.follow == saved.follow && s.dark == saved.dark &&
                 s.clear_glass == saved.clear_glass && s.show_hidden == saved.show_hidden &&
-                s.preview == saved.preview && s.sidebar == saved.sidebar && s.restore == saved.restore;
-    for (int i = 0; i < 4 && same; i++) same = s.col_w[i] == saved.col_w[i];
+                s.preview == saved.preview && s.sidebar == saved.sidebar && s.restore == saved.restore &&
+                s.show_length == saved.show_length && s.size_binary == saved.size_binary &&
+                s.live_glass == saved.live_glass;
+    for (int i = 0; i < COL_COUNT && same; i++) same = s.col_w[i] == saved.col_w[i];
     if (same) return;
     if (s.appear != saved.appear) db_set_text("appearance", s.appear == APPEAR_NORMAL ? "normal" : "liquid");
     if (s.follow != saved.follow || (!s.follow && s.dark != saved.dark))
@@ -371,7 +531,10 @@ void settings_save(void) {
     if (s.preview != saved.preview) db_set_bool("preview_pane", s.preview);
     if (s.sidebar != saved.sidebar) db_set_bool("navigation_pane", s.sidebar);
     if (s.restore != saved.restore) db_set_bool("restore_session", s.restore);
-    for (int i = 0; i < 4; i++)
+    if (s.show_length != saved.show_length) db_set_bool("columns.show_length", s.show_length);
+    if (s.size_binary != saved.size_binary) db_set_bool("sizes.binary", s.size_binary);
+    if (s.live_glass != saved.live_glass) db_set_bool("glass.live", s.live_glass);
+    for (int i = 0; i < COL_COUNT; i++)
         if (s.col_w[i] != saved.col_w[i]) db_set_float(col_keys[i], s.col_w[i]);   /* a drag: batched by db.c */
     saved = s;
 }
@@ -400,7 +563,7 @@ static void settings_follow_system(void) {
 static void update_title(void) {
     Tab *t = active_tab();
     char title[sizeof app.title];
-    snprintf(title, sizeof title, "%s - BareSplorer", t ? t->title : "BareSplorer");
+    snprintf(title, sizeof title, "%s - Conqueror", t ? t->title : "Conqueror");
     if (strcmp(title, app.title) != 0) {
         strcpy(app.title, title);
         bare_title(title);
@@ -408,6 +571,13 @@ static void update_title(void) {
 }
 
 static void frame(void) {
+    move_tab_update();
+    static uint32_t index_revision;
+    uint32_t current_index = catalog_revision();
+    if (current_index != index_revision) {
+        index_revision = current_index;
+        tabs_catalog_updated();
+    }
     app.win = bare_window_size();
     ui_nav_frame();
     settings_follow_system();
@@ -420,6 +590,11 @@ static void frame(void) {
     update_title();
     settings_save();
     session_save(false);
+    pins_follow_places();
+    /* Liquid's glass: live (out of screenshots, follows everything behind at once) or resting (in screenshots,
+     * a quick look every 2 s and when windows behind move). Normal captures nothing at all. */
+    bare_window_backdrop_mode(!L.liquid ? BARE_BACKDROP_OFF : app.live_glass ? BARE_BACKDROP_LIVE : BARE_BACKDROP_RESTING,
+                              2.0f);
     app.backdrop = L.liquid ? bare_window_backdrop() : 0;
 
     bare_stack(.id = BARE_ID("root"), .width = app.win.x, .height = app.win.y,
@@ -469,6 +644,7 @@ static double precise_ms(void) {
 
 int main(void) {
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    HRESULT ole = OleInitialize(NULL);
     db_open();                      /* saved state; problems are told once the window is up */
     app.appear = APPEAR_LIQUID;
     app.follow_system_theme = true;
@@ -477,9 +653,10 @@ int main(void) {
     app.high_contrast = shell_high_contrast();
     app.sidebar = true;
     app.restore_session = true;
-    app.col_w[0] = 320; app.col_w[1] = 170; app.col_w[2] = 150; app.col_w[3] = 100;
+    app.col_w[COL_NAME] = 320; app.col_w[COL_MODIFIED] = 170; app.col_w[COL_TYPE] = 150;
+    app.col_w[COL_SIZE] = 100; app.col_w[COL_LENGTH] = 90;
     settings_load();
-    const char *appear = getenv("BARESPLORER_APPEARANCE");   /* for captures: liquid | normal | normal-light ... */
+    const char *appear = getenv("CONQUEROR_APPEARANCE");   /* for captures: liquid | normal | normal-light ... */
     if (appear && appear[0]) {
         saving = false;             /* a forced look is for this run only, never saved over the user's choice */
         app.appear = strstr(appear, "normal") ? APPEAR_NORMAL : APPEAR_LIQUID;
@@ -487,7 +664,7 @@ int main(void) {
         if (strstr(appear, "dark")) { app.dark = true; app.follow_system_theme = false; }
     }
 
-    bare_window_with(.width = 1280, .height = 800, .title = "BareSplorer", .frameless = true, .min_width = 720,
+    bare_window_with(.width = 1280, .height = 800, .title = "Conqueror", .frameless = true, .min_width = 720,
                      .min_height = 460);
     load_fonts();
     /* Up and Down pick address suggestions; single-line fields shouldn't also jump to the ends */
@@ -496,48 +673,64 @@ int main(void) {
     shell_init();
     app.place_count = shell_places(app.places, countof(app.places));
     pins_load();
+    search_roots_load();
     views_load();
     history_load();
     watch_load();
+    sizes_load(app_wake);
     media_load();
     media_set_wake(bare_wake);
+    posters_start(bare_wake);
     player_set_wake(bare_wake);
     look_update();
     open_start();
     if (db_problem()[0]) app_toast("%s", db_problem());
 
-    /* BARESPLORER_FRAMETIMES=file: one line per frame, "build_ms interval_ms" (the UI pass, and the time
+    /* CONQUEROR_FRAMETIMES=file: one line per frame, "build_ms interval_ms" (the UI pass, and the time
      * since the previous frame began, presentation included), for measuring on the real clock. */
-    const char *ft_path = getenv("BARESPLORER_FRAMETIMES");
+    const char *ft_path = getenv("CONQUEROR_FRAMETIMES");
     FILE *ft = ft_path ? fopen(ft_path, "w") : NULL;
     double last = precise_ms();
     while (bare_frame()) {
         double t0 = precise_ms();
         media_frame();
+        posters_frame();
         frame();
         ui_dnd_after_frame();
+        if (tab_arrival_event) {
+            SetEvent(tab_arrival_event);
+            CloseHandle(tab_arrival_event);
+            tab_arrival_event = NULL;
+        }
         if (ft) fprintf(ft, "%.3f %.3f\n", precise_ms() - t0, t0 - last);
         last = t0;
     }
     if (ft) fclose(ft);
 
     session_save(true);             /* with the latest scroll and focus */
+    if (tab_arrival_event) CloseHandle(tab_arrival_event);
     for (int i = 0; i < app.tab_count; i++) tab_free(app.tabs[i]);
     if (app.pane2) tab_free(app.pane2);
     for (int i = 0; i < app.closed_count; i++) tabstate_free(&app.closed[i]);
 
     settings_save();
     pins_free();
+    catalog_stop();
+    search_roots_free();
     views_free();
     history_free();
     ui_files_quit();
     player_quit();                  /* each player saves where it was; mpv keeps playing */
+    sizes_free();   /* before db_close */
     watch_free();
     media_free();
+    posters_stop();
 
     db_close();                     /* writes whatever is still queued */
     shell_quit();
+    clip_flush();
     bare_quit();
+    if (SUCCEEDED(ole)) OleUninitialize();
     CoUninitialize();
     return 0;
 }

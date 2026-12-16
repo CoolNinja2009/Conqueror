@@ -3,6 +3,7 @@
  * search, the same relative name under two roots stays two results, and the search fails only when no
  * root can be read. */
 #include "test.h"
+#include "catalog.h"
 #include "fs.h"
 #include "query.h"
 #include "util.h"
@@ -123,6 +124,50 @@ TEST(release_while_running) {
     CHECK(true);
 }
 
+static bool indexed_search(const wchar_t *const *roots, int n, const char *text, int want) {
+    for (int attempt = 0; attempt < 100; attempt++) {
+        char error[120];
+        Query *q = query_parse(text, now_ft(), error, sizeof error);
+        FsOptions o = { .sort = FS_SORT_NAME, .local_index = true };
+        FsListing *l = fs_search_roots(roots, n, q, &o);
+        FsSnap s = wait_done(l);
+        bool ok = fs_search_progress(l).indexed && s.status == FS_READY && s.count == want;
+        fs_release(l);
+        if (ok) return true;
+        Sleep(35);
+    }
+    return false;
+}
+
+TEST(local_index_reconciles_changes) {
+    wchar_t state[MAX_PATH * 2], docs[MAX_PATH * 2];
+    fx_dir(L"index-state");
+    fx_path(state, L"index-state\\state.db");
+    fx_path(docs, L"A\\docs");
+    const wchar_t *roots[] = { root_a, docs, root_b };
+    catalog_start(state, NULL);
+    catalog_roots(roots, countof(roots), false);
+    CHECK(indexed_search(roots, countof(roots), "report", 4));
+    CHECK(indexed_search(roots, countof(roots), "new fixture", 0));
+    fx_file(L"A\\docs\\new fixture.txt", "added");
+    CHECK(indexed_search(roots, countof(roots), "new fixture", 1));
+
+    char bytes[1400];
+    memset(bytes, 'a', sizeof bytes - 1);
+    bytes[sizeof bytes - 1] = 0;
+    fx_file(L"A\\docs\\new fixture.txt", bytes);
+    CHECK(indexed_search(roots, countof(roots), "new fixture size:>1kb", 1));
+    wchar_t file[MAX_PATH * 2], renamed[MAX_PATH * 2];
+    fx_path(file, L"A\\docs\\new fixture.txt");
+    fx_path(renamed, L"A\\docs\\moved fixture.txt");
+    CHECK(MoveFileW(file, renamed));
+    CHECK(indexed_search(roots, countof(roots), "new fixture", 0));
+    CHECK(indexed_search(roots, countof(roots), "moved fixture", 1));
+    catalog_roots(roots, countof(roots), true);
+    catalog_reset(true);
+    catalog_stop();
+}
+
 int main(void) {
     fx_begin(L"roots");
     fx_dir(L"A");
@@ -144,6 +189,7 @@ int main(void) {
     RUN(no_readable_root_fails);
     RUN(filters_apply_across_roots);
     RUN(release_while_running);
+    RUN(local_index_reconciles_changes);
     fx_end();
     return TEST_EXIT();
 }

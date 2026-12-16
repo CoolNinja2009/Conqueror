@@ -2,7 +2,10 @@
  * a folder into itself, an item already where it's going, a file another program holds, cancelling, identities
  * across a move, undoing New folder, and the clipboard's file list (built and read back, never put on the real
  * clipboard). Nothing here touches the Recycle Bin or the clipboard. */
+#define COBJMACROS
 #include "test.h"
+#include <ole2.h>
+#include <shlobj.h>
 #include "ops.h"
 #include "util.h"
 #include "clip.h"
@@ -17,6 +20,16 @@ static bool has(const wchar_t *rel, const char *want) {
     wchar_t p[MAX_PATH * 2];
     fx_path(p, rel);
     HANDLE h = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    char buf[256] = { 0 };
+    DWORD got = 0;
+    ReadFile(h, buf, sizeof buf - 1, &got, NULL);
+    CloseHandle(h);
+    return !strcmp(buf, want);
+}
+
+static bool has_abs(const wchar_t *full, const char *want) {
+    HANDLE h = CreateFileW(full, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) return false;
     char buf[256] = { 0 };
     DWORD got = 0;
@@ -266,6 +279,260 @@ TEST(hdrop_lists) {
     CHECK(clip_hdrop_read(NULL, &list) == 0 && list == NULL);
 }
 
+TEST(checked_move_leaves_a_replacement_in_place) {
+    fx_dir(L"checked destination");
+    fx_file(L"checked source.txt", "original");
+    fx_file(L"checked replacement.txt", "replace me");
+    fx_file(L"checked other.txt", "move me");
+    wchar_t src[MAX_PATH * 2], alternate[MAX_PATH * 2], other[MAX_PATH * 2], dest[MAX_PATH * 2];
+    fx_path(src, L"checked source.txt");
+    fx_path(alternate, L"checked replacement.txt");
+    fx_path(other, L"checked other.txt");
+    fx_path(dest, L"checked destination");
+    OpsId expected[2], group;
+    CHECK(ops_identity(src, &expected[0]));
+    CHECK(ops_identity(other, &expected[1]));
+    CHECK(ops_identity(dest, &group));
+    CHECK(MoveFileExW(alternate, src, MOVEFILE_REPLACE_EXISTING));
+
+    const wchar_t *paths[] = { src, other }, *dirs[] = { dest, dest };
+    OpsJob *j = ops_transfer_checked(paths, dirs, NULL, 2, true, OPS_KEEP_BOTH, NULL, NULL, expected, group);
+    CHECK(j != NULL);
+    if (!j) return;
+    OpsResult result = wait(j);
+    CHECK(result.done == 1 && result.failed == 1);
+    CHECK(ops_item(j, 0, NULL, NULL, NULL) == OPS_ITEM_FAILED);
+    CHECK(has(L"checked source.txt", "replace me"));
+    CHECK(has(L"checked destination\\checked other.txt", "move me"));
+    CHECK(!there(L"checked destination\\checked source.txt"));
+    ops_free(j);
+}
+
+TEST(clipboard_text_creates_utf8_and_keeps_existing_file) {
+    fx_dir(L"text paste");
+    wchar_t folder[MAX_PATH * 2];
+    fx_path(folder, L"text paste");
+    CHECK(ops_new_text(folder, L"Pasted.txt", L"caf\x00E9\r\n\x6771\x4EAC") == 0);
+    CHECK(has(L"text paste\\Pasted.txt", "caf\xC3\xA9\r\n\xE6\x9D\xB1\xE4\xBA\xAC"));
+    DWORD conflict = ops_new_text(folder, L"Pasted.txt", L"replacement");
+    CHECK(conflict == ERROR_ALREADY_EXISTS || conflict == ERROR_FILE_EXISTS);
+    CHECK(has(L"text paste\\Pasted.txt", "caf\xC3\xA9\r\n\xE6\x9D\xB1\xE4\xBA\xAC"));
+    CHECK(ops_new_text(folder, L"..\\unsafe.txt", L"x") == ERROR_INVALID_NAME);
+}
+
+TEST(shell_file_data_object) {
+    HRESULT ole = OleInitialize(NULL);
+    CHECK(SUCCEEDED(ole));
+    if (FAILED(ole)) return;
+    fx_dir(L"second folder");
+    fx_file(L"a.txt", "first");
+    fx_file(L"second folder\\\x00E9.txt", "second");
+    wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2];
+    fx_path(a, L"a.txt");
+    fx_path(b, L"second folder\\\x00E9.txt");
+    const wchar_t *paths[] = { a, b };
+    IDataObject *obj = clip_shell_data(paths, 2);
+    CHECK(obj != NULL);
+    if (obj) {
+        CHECK(clip_data_effect(obj, CFSTR_PREFERREDDROPEFFECT, DROPEFFECT_MOVE));
+        FORMATETC format = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+        STGMEDIUM medium;
+        HRESULT hr = IDataObject_GetData(obj, &format, &medium);
+        CHECK(SUCCEEDED(hr));
+        if (SUCCEEDED(hr)) {
+            wchar_t **received = NULL;
+            int n = clip_hdrop_read(medium.hGlobal, &received);
+            CHECK(n == 2);
+            if (n == 2) CHECK((!_wcsicmp(received[0], a) && !_wcsicmp(received[1], b)) ||
+                              (!_wcsicmp(received[0], b) && !_wcsicmp(received[1], a)));
+            clip_free_list(received, n);
+            ReleaseStgMedium(&medium);
+        }
+        format.cfFormat = (CLIPFORMAT)RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT);
+        hr = IDataObject_GetData(obj, &format, &medium);
+        CHECK(SUCCEEDED(hr));
+        if (SUCCEEDED(hr)) {
+            DWORD *effect = GlobalLock(medium.hGlobal);
+            CHECK(effect && *effect == DROPEFFECT_MOVE);
+            if (effect) GlobalUnlock(medium.hGlobal);
+            ReleaseStgMedium(&medium);
+        }
+        IDataObject_Release(obj);
+    }
+    OleUninitialize();
+}
+
+TEST(clipboard_screenshot_encodes_a_png) {
+    HRESULT ole = OleInitialize(NULL);
+    CHECK(SUCCEEDED(ole));
+    if (FAILED(ole)) return;
+    BITMAPINFO info = { 0 };
+    info.bmiHeader.biSize = sizeof info.bmiHeader;
+    info.bmiHeader.biWidth = 3;
+    info.bmiHeader.biHeight = -2;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void *pixels = NULL;
+    HBITMAP bitmap = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, &pixels, NULL, 0);
+    CHECK(bitmap != NULL);
+    if (bitmap) {
+        memset(pixels, 0x73, 3 * 2 * 4);
+        uint32_t count;
+        unsigned char *png = clip_encode_png(bitmap, &count);
+        CHECK(png && count >= 24);
+        if (png && count >= 24) {
+            CHECK(!memcmp(png, "\x89PNG\r\n\x1A\n", 8));
+            CHECK(!memcmp(png + 16, "\0\0\0\3\0\0\0\2", 8));
+            CHECK(ops_new_data(fixture_root, L"Screenshot.png", png, count) == 0);
+            CHECK(there(L"Screenshot.png"));
+        }
+        free(png);
+        DeleteObject(bitmap);
+    }
+    OleUninitialize();
+}
+
+TEST(into_itself_and_onto_itself) {
+    /* a folder moved into a folder inside it: refused, and nothing on disk changes */
+    fx_dir(L"self");
+    fx_dir(L"self\\folder");
+    fx_dir(L"self\\folder\\sub");
+    fx_file(L"self\\folder\\sub\\keep.txt", "keep");
+    const wchar_t *into[] = { L"self\\folder" };
+    OpsJob *j = run(into, 1, L"self\\folder\\sub", true, OPS_KEEP_BOTH);
+    OpsResult r;
+    CHECK(ops_finished(j, &r));
+    CHECK(ops_item(j, 0, NULL, NULL, NULL) == OPS_ITEM_INTO_ITSELF);
+    CHECK(r.done == 0 && r.failed == 0 && r.skipped == 1);
+    CHECK(there(L"self\\folder") && there(L"self\\folder\\sub"));
+    CHECK(has(L"self\\folder\\sub\\keep.txt", "keep"));
+    CHECK(!there(L"self\\folder\\sub\\folder"));
+    ops_free(j);
+
+    /* a copy into the folder it's already in: a free name beside it, the original untouched */
+    fx_dir(L"onto copy");
+    fx_file(L"onto copy\\same.txt", "same");
+    const wchar_t *copy_self[] = { L"onto copy\\same.txt" };
+    j = run(copy_self, 1, L"onto copy", false, OPS_KEEP_BOTH);
+    CHECK(ops_finished(j, &r) && r.done == 1 && r.failed == 0 && r.skipped == 0);
+    const wchar_t *now = NULL;
+    CHECK(ops_item(j, 0, &now, NULL, NULL) == OPS_ITEM_DONE);
+    CHECK(now && has_abs(now, "same"));
+    CHECK(now && wcscmp(path_leaf(now), L"same.txt") != 0);
+    CHECK(has(L"onto copy\\same.txt", "same"));
+    ops_free(j);
+
+    /* a move into the folder it's already in: skipped, untouched */
+    fx_dir(L"onto move");
+    fx_file(L"onto move\\stay.txt", "stay");
+    const wchar_t *move_self[] = { L"onto move\\stay.txt" };
+    j = run(move_self, 1, L"onto move", true, OPS_KEEP_BOTH);
+    CHECK(ops_finished(j, &r) && r.done == 0 && r.failed == 0 && r.skipped == 1);
+    CHECK(ops_item(j, 0, NULL, NULL, NULL) == OPS_ITEM_SKIPPED);
+    CHECK(has(L"onto move\\stay.txt", "stay"));
+    ops_free(j);
+}
+
+TEST(multi_folder_move) {
+    /* five files from three folders into one folder in one job: two clash with names there, Keep both */
+    fx_dir(L"multi");
+    fx_dir(L"multi\\s1");
+    fx_dir(L"multi\\s2");
+    fx_dir(L"multi\\s3");
+    fx_dir(L"multi\\keep_dst");
+    fx_file(L"multi\\s1\\a.txt", "a");
+    fx_file(L"multi\\s1\\taken1.txt", "new1");
+    fx_file(L"multi\\s2\\b.txt", "b");
+    fx_file(L"multi\\s2\\taken2.txt", "new2");
+    fx_file(L"multi\\s3\\c.txt", "c");
+    fx_file(L"multi\\keep_dst\\taken1.txt", "old1");
+    fx_file(L"multi\\keep_dst\\taken2.txt", "old2");
+    const wchar_t *items[] = { L"multi\\s1\\a.txt", L"multi\\s1\\taken1.txt", L"multi\\s2\\b.txt",
+                               L"multi\\s2\\taken2.txt", L"multi\\s3\\c.txt" };
+    OpsJob *j = run(items, 5, L"multi\\keep_dst", true, OPS_KEEP_BOTH);
+    OpsResult r;
+    CHECK(ops_finished(j, &r));
+    CHECK(r.count == 5 && r.done == 5 && r.failed == 0 && r.skipped == 0);
+    CHECK(!there(L"multi\\s1\\a.txt") && !there(L"multi\\s1\\taken1.txt"));
+    CHECK(!there(L"multi\\s2\\b.txt") && !there(L"multi\\s2\\taken2.txt") && !there(L"multi\\s3\\c.txt"));
+    CHECK(has(L"multi\\keep_dst\\a.txt", "a") && has(L"multi\\keep_dst\\b.txt", "b") &&
+          has(L"multi\\keep_dst\\c.txt", "c"));
+    CHECK(has(L"multi\\keep_dst\\taken1.txt", "old1") && has(L"multi\\keep_dst\\taken2.txt", "old2"));
+    const wchar_t *n1 = NULL, *n2 = NULL;
+    CHECK(ops_item(j, 1, &n1, NULL, NULL) == OPS_ITEM_DONE && n1 && has_abs(n1, "new1"));
+    CHECK(ops_item(j, 3, &n2, NULL, NULL) == OPS_ITEM_DONE && n2 && has_abs(n2, "new2"));
+    CHECK(n1 && wcscmp(path_leaf(n1), L"taken1.txt") != 0);
+    CHECK(n2 && wcscmp(path_leaf(n2), L"taken2.txt") != 0);
+    wchar_t dst[MAX_PATH * 2], parent[MAX_PATH * 2];
+    fx_path(dst, L"multi\\keep_dst");
+    CHECK(n1 && path_parent(n1, parent, countof(parent)) && !_wcsicmp(parent, dst));
+    CHECK(n2 && path_parent(n2, parent, countof(parent)) && !_wcsicmp(parent, dst));
+    ops_free(j);
+
+    /* the same with Skip: the clashing ones stay where they are, the others move */
+    fx_dir(L"multi2");
+    fx_dir(L"multi2\\s1");
+    fx_dir(L"multi2\\s2");
+    fx_dir(L"multi2\\s3");
+    fx_dir(L"multi2\\dst");
+    fx_file(L"multi2\\s1\\a.txt", "a");
+    fx_file(L"multi2\\s1\\taken1.txt", "new1");
+    fx_file(L"multi2\\s2\\b.txt", "b");
+    fx_file(L"multi2\\s2\\taken2.txt", "new2");
+    fx_file(L"multi2\\s3\\c.txt", "c");
+    fx_file(L"multi2\\dst\\taken1.txt", "old1");
+    fx_file(L"multi2\\dst\\taken2.txt", "old2");
+    const wchar_t *items2[] = { L"multi2\\s1\\a.txt", L"multi2\\s1\\taken1.txt", L"multi2\\s2\\b.txt",
+                                L"multi2\\s2\\taken2.txt", L"multi2\\s3\\c.txt" };
+    j = run(items2, 5, L"multi2\\dst", true, OPS_SKIP);
+    CHECK(ops_finished(j, &r));
+    CHECK(r.count == 5 && r.done == 3 && r.failed == 0 && r.skipped == 2);
+    CHECK(ops_item(j, 0, NULL, NULL, NULL) == OPS_ITEM_DONE && ops_item(j, 1, NULL, NULL, NULL) == OPS_ITEM_SKIPPED);
+    CHECK(ops_item(j, 2, NULL, NULL, NULL) == OPS_ITEM_DONE && ops_item(j, 3, NULL, NULL, NULL) == OPS_ITEM_SKIPPED);
+    CHECK(ops_item(j, 4, NULL, NULL, NULL) == OPS_ITEM_DONE);
+    CHECK(has(L"multi2\\s1\\taken1.txt", "new1") && has(L"multi2\\s2\\taken2.txt", "new2"));
+    CHECK(has(L"multi2\\dst\\taken1.txt", "old1") && has(L"multi2\\dst\\taken2.txt", "old2"));
+    CHECK(!there(L"multi2\\s1\\a.txt") && !there(L"multi2\\s2\\b.txt") && !there(L"multi2\\s3\\c.txt"));
+    CHECK(has(L"multi2\\dst\\a.txt", "a") && has(L"multi2\\dst\\b.txt", "b") && has(L"multi2\\dst\\c.txt", "c"));
+    ops_free(j);
+}
+
+TEST(non_latin_move_and_back) {
+    fx_dir(L"unicode");
+    fx_dir(L"unicode\\from");
+    fx_dir(L"unicode\\to");
+    const wchar_t *names[] = { L"\x0444\x0430\x0439\x043B.txt", L"\x6587\x4EF6.txt", L"\xD83D\xDE00.txt" };
+    const char *data[] = { "cyrillic", "cjk", "emoji" };
+    wchar_t rel[3][128], in_to[3][128];
+    const wchar_t *items[3], *back[3];
+    for (int i = 0; i < 3; i++) {
+        _snwprintf(rel[i], countof(rel[i]), L"unicode\\from\\%ls", names[i]);
+        fx_file(rel[i], data[i]);
+        items[i] = rel[i];
+    }
+    OpsJob *j = run(items, 3, L"unicode\\to", true, OPS_KEEP_BOTH);
+    OpsResult r;
+    CHECK(ops_finished(j, &r) && r.done == 3 && r.failed == 0 && r.skipped == 0);
+    for (int i = 0; i < 3; i++) {
+        CHECK(!there(rel[i]));
+        CHECK(ops_item(j, i, NULL, NULL, NULL) == OPS_ITEM_DONE);
+        _snwprintf(in_to[i], countof(in_to[i]), L"unicode\\to\\%ls", names[i]);
+        back[i] = in_to[i];
+        CHECK(has(in_to[i], data[i]));
+    }
+    ops_free(j);
+
+    /* and back where they came from */
+    j = run(back, 3, L"unicode\\from", true, OPS_KEEP_BOTH);
+    CHECK(ops_finished(j, &r) && r.done == 3 && r.failed == 0 && r.skipped == 0);
+    for (int i = 0; i < 3; i++) {
+        CHECK(ops_item(j, i, NULL, NULL, NULL) == OPS_ITEM_DONE);
+        CHECK(has(rel[i], data[i]));
+        CHECK(!there(in_to[i]));
+    }
+    ops_free(j);
+}
+
 int main(void) {
     fx_begin(L"transfer");
     RUN(copies);
@@ -273,7 +540,14 @@ int main(void) {
     RUN(refusals_and_failures);
     RUN(cancelling);
     RUN(undo_new_folder);
+    RUN(checked_move_leaves_a_replacement_in_place);
     RUN(hdrop_lists);
+    RUN(shell_file_data_object);
+    RUN(clipboard_text_creates_utf8_and_keeps_existing_file);
+    RUN(clipboard_screenshot_encodes_a_png);
+    RUN(into_itself_and_onto_itself);
+    RUN(multi_folder_move);
+    RUN(non_latin_move_and_back);
     fx_end();
     return TEST_EXIT();
 }

@@ -1,4 +1,4 @@
-/* play.c: BareSplorerPlayer.exe, BareSplorer's own video player: mpv's engine (libmpv) with controls drawn by Bare.
+/* play.c: ConquerorPlayer.exe, Conqueror's own video player: mpv's engine (libmpv) with controls drawn by Bare.
  *
  * Two windows make one player. The video window (plain Win32, the one in the taskbar) is where libmpv draws, through
  * its "wid" option. Over it, owned by it so it always stays on top, is a frameless, see-through Bare window the same
@@ -6,7 +6,7 @@
  * video window follows within the same message.
  *
  * Everything else is mpv's. The command line takes mpv's options (--name=value, --name, --no-name) and files, so
- * BareSplorer starts it exactly like mpv.exe (--input-ipc-server, --start, --) and follows it over mpv's own IPC.
+ * Conqueror starts it exactly like mpv.exe (--input-ipc-server, --start, --) and follows it over mpv's own IPC.
  * mpv's config folder, input.conf and scripts load as usual, and keys go to mpv as keypresses, so every default
  * binding works; mpv's "fullscreen" property and its quit drive this window. */
 #include <windows.h>
@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wctype.h>
 
 #include "bare.h"
 #include "mpvlib.h"
@@ -227,6 +228,74 @@ static int apply_args(void) {
     return files;
 }
 
+/* Our changes to mpv's built-in bindings, in a section of default (weak) bindings on top of mpv's: they replace
+ * mpv's built-in ones for the same keys, and the user's input.conf still replaces them.
+ *   - The zoom keys zoom toward the cursor, as Ctrl+wheel does (mpv's own zoom keys grow from the middle).
+ *   - The unshifted "+" key (= on US and many other layouts) does what "+" does with Alt and Ctrl, so Alt with the
+ *     plus key zooms in without Shift. */
+static void default_bindings(void) {
+    static const char section[] =
+        "Alt++ script-binding positioning/cursor-centric-zoom 0.1\n"
+        "Alt+= script-binding positioning/cursor-centric-zoom 0.1\n"
+        "Alt+- script-binding positioning/cursor-centric-zoom -0.1\n"
+        "Alt+KP_ADD script-binding positioning/cursor-centric-zoom 0.1\n"
+        "Alt+KP_SUBTRACT script-binding positioning/cursor-centric-zoom -0.1\n"
+        "ZOOMIN script-binding positioning/cursor-centric-zoom 0.1\n"
+        "ZOOMOUT script-binding positioning/cursor-centric-zoom -0.1\n"
+        "Ctrl+= add audio-delay 0.1\n";
+    int defaults = 1;   /* --no-input-default-bindings turns ours off too */
+    if (M.mpv_get_property(P.mpv, "input-default-bindings", MPV_FORMAT_FLAG, &defaults) >= 0 && !defaults) return;
+    mpv_cmd4("define-section", "conqueror", section, "default");
+    mpv_cmd("enable-section", "conqueror", NULL);
+}
+
+/* The user's scripts, except those that replace mpv's on-screen controls (uosc, ModernX, ModernZ, mfpbar, a copy of
+ * osc.lua...): they would draw a second set of controls, and take keys and clicks, over ours. mpv's own loading is
+ * off (load-scripts=no before mpv_initialize), and each script in the config folder's scripts folder is loaded
+ * here, by name, as mpv would have: a .lua/.js/.run/.dll file or a folder with a main script in it. */
+static bool replaces_controls(const wchar_t *name) {
+    wchar_t low[MAX_PATH];
+    size_t n = 0;
+    for (; name[n] && n + 1 < MAX_PATH; n++) low[n] = (wchar_t)towlower(name[n]);
+    low[n] = 0;
+    static const wchar_t *const words[] = { L"osc", L"modernx", L"modernz", L"mordenx", L"mfpbar", L"tethys" };
+    for (size_t i = 0; i < sizeof words / sizeof *words; i++)
+        if (wcsstr(low, words[i])) return true;
+    return false;
+}
+
+static bool script_file(const wchar_t *name) {
+    const wchar_t *dot = wcsrchr(name, L'.');
+    return dot && (!_wcsicmp(dot, L".lua") || !_wcsicmp(dot, L".js") || !_wcsicmp(dot, L".run") || !_wcsicmp(dot, L".dll"));
+}
+
+static void load_user_scripts(void) {
+    int loaded = 0;   /* an mpv.conf that says load-scripts=yes has had mpv load them all already */
+    if (M.mpv_get_property(P.mpv, "load-scripts", MPV_FORMAT_FLAG, &loaded) >= 0 && loaded) return;
+    const char *args[] = { "expand-path", "~~/scripts", NULL };
+    mpv_node out;
+    if (M.mpv_command_ret(P.mpv, args, &out) < 0) return;
+    wchar_t dir[MAX_PATH], pattern[MAX_PATH + 4];
+    bool ok = out.format == MPV_FORMAT_STRING && MultiByteToWideChar(CP_UTF8, 0, out.u.string, -1, dir, MAX_PATH);
+    M.mpv_free_node_contents(&out);
+    if (!ok || _snwprintf(pattern, MAX_PATH + 4, L"%ls\\*", dir) < 0) return;
+    pattern[MAX_PATH + 3] = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (fd.cFileName[0] == L'.' || replaces_controls(fd.cFileName)) continue;
+        bool folder = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if (!folder && !script_file(fd.cFileName)) continue;
+        wchar_t path[MAX_PATH * 2];
+        char u8[MAX_PATH * 6];
+        if (_snwprintf(path, MAX_PATH * 2, L"%ls\\%ls", dir, fd.cFileName) < 0) continue;
+        path[MAX_PATH * 2 - 1] = 0;
+        if (WideCharToMultiByte(CP_UTF8, 0, path, -1, u8, sizeof u8, NULL, NULL)) mpv_cmd("load-script", u8, NULL);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
 static bool start_mpv(void) {
     P.mpv = M.mpv_create();
     if (!P.mpv) return false;
@@ -235,6 +304,7 @@ static bool start_mpv(void) {
     M.mpv_set_option_string(P.mpv, "wid", wid);
     M.mpv_set_option_string(P.mpv, "config", "yes");             /* the user's mpv.conf, input.conf and scripts */
     M.mpv_set_option_string(P.mpv, "osc", "no");                 /* our controls instead of mpv's */
+    M.mpv_set_option_string(P.mpv, "load-scripts", "no");        /* load_user_scripts: all but other controls */
     M.mpv_set_option_string(P.mpv, "input-default-bindings", "yes");
     M.mpv_set_option_string(P.mpv, "input-vo-keyboard", "no");   /* keys come to us and go to mpv as keypresses */
     M.mpv_set_option_string(P.mpv, "input-cursor", "no");        /* the mouse is ours */
@@ -256,86 +326,264 @@ static bool start_mpv(void) {
     M.mpv_set_property_string(P.mpv, "input-cursor", "no");
     M.mpv_set_wakeup_callback(P.mpv, on_wake, NULL);
     observe();
+    load_user_scripts();
+    default_bindings();
     return true;
 }
 
-/* ---- keys: Windows messages to mpv key names ---- */
+/* ---- keys: Windows messages to mpv key names ----
+ *
+ * Mirrors mpv's own Windows keyboard handling (osdep/w32_keyboard.c, video/out/w32_common.c): special keys use
+ * mpv's symbolic names and the keypad is told from the navigation keys by the extended-key bit; every other key
+ * is the Unicode text the current layout produces for it, with Shift and Caps Lock applied, and with mpv's
+ * modifier state (Left Ctrl + Right Alt is AltGr, a character, not a chord). mpv parses these names with the
+ * input.conf naming scheme, so its default bindings and the user's input.conf bindings all work. */
 
-static const char *special_key(WPARAM vk) {
+enum { KEYMOD_SHIFT = 1, KEYMOD_CTRL = 2, KEYMOD_ALT = 4 };
+
+static bool key_state(int vk) { return (GetKeyState(vk) & 0x8000) != 0; }
+
+static int held_mods(void) {
+    bool alt_gr = key_state(VK_RMENU) && key_state(VK_LCONTROL);
+    int mods = 0;
+    /* The generic VK_CONTROL and VK_MENU too: keys sent by other programs (remappers, remote desktops, on-screen
+       keyboards) may not say which side they are */
+    if (key_state(VK_RCONTROL) || (key_state(VK_CONTROL) && !alt_gr)) mods |= KEYMOD_CTRL;
+    if (key_state(VK_SHIFT)) mods |= KEYMOD_SHIFT;
+    if (key_state(VK_LMENU) || (key_state(VK_MENU) && !alt_gr)) mods |= KEYMOD_ALT;
+    return mods;
+}
+
+/* ---- the mouse, for mpv ----
+ *
+ * mpv's window never sees the mouse (input-cursor=no, and it is disabled under ours), so mpv's mouse-pos would stay
+ * at 0,0 and its cursor-centric zoom (Ctrl+wheel) would grow the picture from the top-left corner. Its position is
+ * sent with mpv's "mouse" command, in the video window's pixels, which are the Bare window's client pixels: on every
+ * move, and before every key, so zoom keys zoom toward the cursor too. Outside the window, the middle stands in. */
+static int mouse_sent_x = -1, mouse_sent_y = -1;
+
+static void sync_mouse(void) {
+    RECT c;
+    POINT pt;
+    if (!P.mpv || !P.overlay || !GetClientRect(P.overlay, &c) || !GetCursorPos(&pt) || !ScreenToClient(P.overlay, &pt)) return;
+    if (!PtInRect(&c, pt) && GetCapture() != P.overlay) { pt.x = c.right / 2; pt.y = c.bottom / 2; }
+    if (pt.x == mouse_sent_x && pt.y == mouse_sent_y) return;
+    mouse_sent_x = pt.x;
+    mouse_sent_y = pt.y;
+    char x[16], y[16];
+    snprintf(x, sizeof x, "%ld", (long)pt.x);
+    snprintf(y, sizeof y, "%ld", (long)pt.y);
+    mpv_cmd("mouse", x, y);   /* async commands run in order: mpv has the position before the key that follows */
+}
+
+static void key_name(int mods, const char *name, char *k, size_t cap) {
+    int n = 0;
+    if (mods & KEYMOD_SHIFT) n += snprintf(k + n, cap - (size_t)n, "Shift+");
+    if (mods & KEYMOD_CTRL) n += snprintf(k + n, cap - (size_t)n, "Ctrl+");
+    if (mods & KEYMOD_ALT) n += snprintf(k + n, cap - (size_t)n, "Alt+");
+    snprintf(k + n, cap - (size_t)n, "%s", name);
+}
+
+static void send_key_scaled(int mods, const char *name, const char *scale) {
+    char k[64];
+    key_name(mods, name, k, sizeof k);
+    sync_mouse();
+    mpv_cmd("keypress", k, scale);
+}
+
+static void send_key(int mods, const char *name) { send_key_scaled(mods, name, NULL); }
+
+/* A wheel message, as mpv's own window sends it: one keypress per message, scaled by the notches turned (precise
+ * wheels and touchpads send less than a notch), with the modifiers held when it came. Not over our controls, which
+ * scroll in Bare. */
+static void wheel(UINT msg, WPARAM wp) {
+    if (ui_over_controls()) return;
+    int d = GET_WHEEL_DELTA_WPARAM(wp);
+    if (!d) return;
+    const char *name = msg == WM_MOUSEHWHEEL ? (d > 0 ? "WHEEL_RIGHT" : "WHEEL_LEFT") : (d > 0 ? "WHEEL_UP" : "WHEEL_DOWN");
+    char scale[32];
+    snprintf(scale, sizeof scale, "%f", fabs(d / (double)WHEEL_DELTA));
+    int mods = held_mods();
+    if (GET_KEYSTATE_WPARAM(wp) & MK_CONTROL) mods |= KEYMOD_CTRL;
+    if (GET_KEYSTATE_WPARAM(wp) & MK_SHIFT) mods |= KEYMOD_SHIFT;
+    send_key_scaled(mods, name, scale);
+}
+
+
+static const char *special_key(UINT vk, bool extended, char *buf, size_t cap) {
+    if (extended) {   /* the navigation block and arrow keys; keypad Enter has this bit too */
+        switch (vk) {
+        case VK_LEFT: return "LEFT";
+        case VK_UP: return "UP";
+        case VK_RIGHT: return "RIGHT";
+        case VK_DOWN: return "DOWN";
+        case VK_INSERT: return "INS";
+        case VK_DELETE: return "DEL";
+        case VK_HOME: return "HOME";
+        case VK_END: return "END";
+        case VK_PRIOR: return "PGUP";
+        case VK_NEXT: return "PGDWN";
+        case VK_RETURN: return "KP_ENTER";
+        }
+    }
     switch (vk) {
-    case VK_SPACE: return "SPACE";
-    case VK_RETURN: return "ENTER";
     case VK_ESCAPE: return "ESC";
-    case VK_LEFT: return "LEFT";
-    case VK_RIGHT: return "RIGHT";
-    case VK_UP: return "UP";
-    case VK_DOWN: return "DOWN";
     case VK_BACK: return "BS";
     case VK_TAB: return "TAB";
-    case VK_DELETE: return "DEL";
-    case VK_INSERT: return "INS";
-    case VK_HOME: return "HOME";
-    case VK_END: return "END";
-    case VK_PRIOR: return "PGUP";
-    case VK_NEXT: return "PGDWN";
+    case VK_RETURN: return "ENTER";
+    case VK_PAUSE: return "PAUSE";
+    case VK_SLEEP: return "SLEEP";
+    case VK_SNAPSHOT: return "PRINT";
+    case VK_APPS: return "MENU";
+    case VK_CANCEL: return "CANCEL";
+    case VK_SUBTRACT: return "KP_SUBTRACT";
+    case VK_ADD: return "KP_ADD";
+    case VK_MULTIPLY: return "KP_MULTIPLY";
+    case VK_DIVIDE: return "KP_DIVIDE";
+    case VK_DECIMAL: return "KP_DEC";
+    case VK_CLEAR: return "KP_BEGIN";
+    case VK_NUMPAD0: return "KP0";
+    case VK_NUMPAD1: return "KP1";
+    case VK_NUMPAD2: return "KP2";
+    case VK_NUMPAD3: return "KP3";
+    case VK_NUMPAD4: return "KP4";
+    case VK_NUMPAD5: return "KP5";
+    case VK_NUMPAD6: return "KP6";
+    case VK_NUMPAD7: return "KP7";
+    case VK_NUMPAD8: return "KP8";
+    case VK_NUMPAD9: return "KP9";
+    /* keypad without Num Lock (these have no extended bit); with it they are the navigation keys above */
+    case VK_INSERT: return "KP_INS";
+    case VK_DELETE: return "KP_DEL";
+    case VK_END: return "KP_END";
+    case VK_NEXT: return "KP_PGDWN";
+    case VK_HOME: return "KP_HOME";
+    case VK_PRIOR: return "KP_PGUP";
+    case VK_LEFT: return "KP_LEFT";
+    case VK_RIGHT: return "KP_RIGHT";
+    case VK_UP: return "KP_UP";
+    case VK_DOWN: return "KP_DOWN";
     case VK_MEDIA_PLAY_PAUSE: return "PLAYPAUSE";
     case VK_MEDIA_NEXT_TRACK: return "NEXT";
     case VK_MEDIA_PREV_TRACK: return "PREV";
     case VK_MEDIA_STOP: return "STOP";
+    case VK_BROWSER_BACK: return "GO_BACK";
+    case VK_BROWSER_FORWARD: return "GO_FORWARD";
+    case VK_BROWSER_SEARCH: return "SEARCH";
+    case VK_BROWSER_FAVORITES: return "FAVORITES";
+    case VK_BROWSER_HOME: return "HOMEPAGE";
+    case VK_LAUNCH_MAIL: return "MAIL";
     }
-    if (vk >= VK_F1 && vk <= VK_F12) {
-        static char f[8];
-        snprintf(f, sizeof f, "F%d", (int)(vk - VK_F1 + 1));
-        return f;
+    if (vk >= VK_F1 && vk <= VK_F24) {
+        snprintf(buf, cap, "F%u", (unsigned)(vk - VK_F1 + 1));
+        return buf;
     }
     return NULL;
 }
 
-static void keypress(const char *mods, const char *name) {
-    char k[64];
-    snprintf(k, sizeof k, "%s%s", mods, name);
-    mpv_cmd("keypress", k, NULL);
+static bool surrogate_high(wchar_t c) { return c >= 0xD800 && c <= 0xDBFF; }
+static bool surrogate_low(wchar_t c) { return c >= 0xDC00 && c <= 0xDFFF; }
+
+static int join_surrogates(wchar_t high, wchar_t low) {
+    return 0x10000 + ((((int)high & 0x3ff) << 10) | ((int)low & 0x3ff));
 }
 
-static void mods_of(char *out, size_t cap, bool shift) {
-    out[0] = 0;
-    bool ctrl = GetKeyState(VK_CONTROL) < 0, alt = GetKeyState(VK_MENU) < 0;
-    if (ctrl && alt) return;   /* AltGr: the character itself */
-    snprintf(out, cap, "%s%s%s", ctrl ? "Ctrl+" : "", alt ? "Alt+" : "", shift && GetKeyState(VK_SHIFT) < 0 ? "Shift+" : "");
+/* Clear a pending dead key, as mpv does, so the next ToUnicode returns the key's own character. */
+static void clear_dead_keys(void) {
+    static const BYTE none[256] = { 0 };
+    wchar_t buf[10];
+    UINT scan = MapVirtualKeyW(VK_DECIMAL, MAPVK_VK_TO_VSC);
+    int r;
+    do { r = ToUnicode(VK_DECIMAL, scan, none, buf, (int)(sizeof buf / sizeof *buf), 0); } while (r < 0);
 }
 
-/* True when the key was taken (no WM_CHAR wanted). */
-static bool key_down(WPARAM vk) {
+static int to_unicode(UINT vk, UINT scan, const BYTE keys[256]) {
+    wchar_t buf[10] = { 0 };
+    clear_dead_keys();
+    int len = ToUnicode(vk, scan, keys, buf, (int)(sizeof buf / sizeof *buf), 0);
+    if (len < 0) len = -len;   /* a dead key: still has a combining/non-combining character in buf */
+    if (len >= 2 && surrogate_high(buf[len - 2]) && surrogate_low(buf[len - 1]))
+        return join_surrogates(buf[len - 2], buf[len - 1]);
+    return len >= 1 ? buf[len - 1] : 0;
+}
+
+/* The Unicode text the key produces in the current layout. Ctrl and Alt turn it into control characters in
+ * ToUnicode, so they are removed and retried; their modifiers are added back to the key name. */
+static int key_text(UINT vk, UINT scan) {
+    BYTE keys[256];
+    if (!GetKeyboardState(keys)) return 0;
+    int c = to_unicode(vk, scan, keys);
+    if (c < 0x20 && (keys[VK_MENU] & 0x80)) {
+        keys[VK_LMENU] = keys[VK_RMENU] = keys[VK_MENU] = 0;
+        c = to_unicode(vk, scan, keys);
+    }
+    if (c < 0x20 && (keys[VK_CONTROL] & 0x80)) {
+        keys[VK_LCONTROL] = keys[VK_RCONTROL] = keys[VK_CONTROL] = 0;
+        c = to_unicode(vk, scan, keys);
+    }
+    return c >= 0x20 ? c : 0;
+}
+
+static void text_key_name(int cp, char *out, size_t cap) {
+    if (cp == ' ') { snprintf(out, cap, "SPACE"); return; }
+    if (cp == '#') { snprintf(out, cap, "SHARP"); return; }   /* '#' starts a comment in mpv's key syntax */
+    size_t n = 0;
+    if (cp < 0x80) out[n++] = (char)cp;
+    else if (cp < 0x800) {
+        out[n++] = (char)(0xC0 | (cp >> 6));
+        out[n++] = (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        out[n++] = (char)(0xE0 | (cp >> 12));
+        out[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[n++] = (char)(0x80 | (cp & 0x3F));
+    } else {
+        out[n++] = (char)(0xF0 | (cp >> 18));
+        out[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        out[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[n++] = (char)(0x80 | (cp & 0x3F));
+    }
+    out[n < cap ? n : cap - 1] = 0;
+}
+
+static bool char_consumed;   /* a WM_CHAR follows a key-down already sent to mpv */
+
+/* True when the key was taken (nothing more from this message). */
+static bool key_down(WPARAM vk, LPARAM lp) {
     if (ui_key(vk)) return true;
-    char mods[32];
-    const char *name = special_key(vk);
+    char_consumed = false;
+    UINT scan = (UINT)((lp >> 16) & 0xff);
+    bool extended = ((lp >> 24) & 1) != 0;
+    int mods = held_mods();
+    if (vk == VK_RETURN && (mods & KEYMOD_ALT) && !(mods & KEYMOD_CTRL)) {   /* Enter-with-Alt: fullscreen */
+        mpv_cmd("cycle", "fullscreen", NULL);
+        return true;
+    }
+    char name_buf[16];
+    const char *name = special_key((UINT)vk, extended, name_buf, sizeof name_buf);
     if (name) {
-        if (vk == VK_RETURN && GetKeyState(VK_MENU) < 0) { mpv_cmd("cycle", "fullscreen", NULL); return true; }
-        mods_of(mods, sizeof mods, true);
-        keypress(mods, name);
+        send_key(mods, name);
         return true;
     }
-    bool ctrl = GetKeyState(VK_CONTROL) < 0, alt = GetKeyState(VK_MENU) < 0;
-    if ((ctrl != alt) && ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9'))) {   /* Ctrl+x, Alt+x */
-        char ch[2] = { (char)(vk >= 'A' && vk <= 'Z' && GetKeyState(VK_SHIFT) >= 0 ? vk + 32 : vk), 0 };
-        mods_of(mods, sizeof mods, false);
-        keypress(mods, ch);
-        return true;
-    }
-    return false;
+    int cp = key_text((UINT)vk, scan);
+    if (!cp) return true;   /* a modifier, a dead key, or nothing this layout types */
+    char tname[16];
+    text_key_name(cp, tname, sizeof tname);
+    send_key(mods & (KEYMOD_CTRL | KEYMOD_ALT), tname);   /* Shift and Caps Lock are already in the character */
+    char_consumed = true;
+    return true;
 }
 
 static void key_char(WPARAM ch) {
-    if (ch < 0x20 || ch == 0x7f || ch == ' ') return;
+    if (char_consumed) { char_consumed = false; return; }
     static wchar_t high;
-    wchar_t w[3] = { 0 };
-    if (IS_HIGH_SURROGATE(ch)) { high = (wchar_t)ch; return; }
-    if (IS_LOW_SURROGATE(ch) && high) { w[0] = high; w[1] = (wchar_t)ch; high = 0; }
-    else w[0] = (wchar_t)ch;
-    char u8[16];
-    if (!WideCharToMultiByte(CP_UTF8, 0, w, -1, u8, sizeof u8, NULL, NULL)) return;
-    const char *name = !strcmp(u8, "#") ? "SHARP" : u8;   /* '#' starts a comment in mpv's key syntax */
-    keypress("", name);
+    int cp;
+    if (surrogate_high((wchar_t)ch)) { high = (wchar_t)ch; return; }
+    if (surrogate_low((wchar_t)ch) && high) { cp = join_surrogates(high, (wchar_t)ch); high = 0; }
+    else { high = 0; cp = (int)ch; }
+    if (cp < 0x20) return;
+    char tname[16];
+    text_key_name(cp, tname, sizeof tname);
+    send_key(held_mods() & (KEYMOD_CTRL | KEYMOD_ALT), tname);
 }
 
 /* ---- the three windows ----
@@ -411,6 +659,8 @@ static void on_frame(void *user, const void *pixels, int w, int h, int pitch, bo
     UpdateLayeredWindow(face, NULL, &at, &size, L.dc, &zero, 0, &blend, ULW_ALPHA);
 }
 
+static char drag_key[64];   /* the mouse key held down in mpv during a Ctrl+drag, "" otherwise */
+
 static LRESULT CALLBACK overlay_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_WINDOWPOSCHANGING: {   /* SDL places its window HWND_NOTOPMOST as it moves it: keep picture in picture on top */
@@ -430,12 +680,40 @@ static LRESULT CALLBACK overlay_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
         P.last_input = bare_time();
         if (opts_typing() && !(wp == VK_ESCAPE || (wp == VK_OEM_COMMA && GetKeyState(VK_CONTROL) < 0))) break;   /* typing in a field */
-        if (key_down(wp)) return 0;
+        if (key_down(wp, lp)) return 0;
         break;
     case WM_CHAR:
         if (opts_typing()) break;
         key_char(wp);
         return 0;
+    case WM_MOUSEMOVE:
+        sync_mouse();
+        break;
+    case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
+        P.last_input = bare_time();
+        wheel(msg, wp);
+        break;   /* Bare still scrolls its panels and menus */
+    case WM_LBUTTONDOWN:   /* Ctrl+drag on the picture: mpv's Ctrl+MBTN_LEFT (drag-to-pan), held while the button is */
+        if (!drag_key[0] && (wp & MK_CONTROL) && !P.pip && !opts_typing() && !ui_over_controls()) {
+            key_name(held_mods(), "MBTN_LEFT", drag_key, sizeof drag_key);
+            sync_mouse();
+            mpv_cmd("keydown", drag_key, NULL);
+            SetCapture(w);
+            return 0;
+        }
+        break;
+    case WM_LBUTTONUP:
+        if (drag_key[0]) { ReleaseCapture(); return 0; }   /* WM_CAPTURECHANGED lets the key go */
+        break;
+    case WM_CAPTURECHANGED:
+        if (drag_key[0]) {
+            mpv_cmd("keyup", drag_key, NULL);
+            drag_key[0] = 0;
+        }
+        break;
+    case WM_XBUTTONDOWN:   /* the mouse's Back and Forward buttons: mpv's MBTN_BACK and MBTN_FORWARD */
+        send_key(held_mods(), HIWORD(wp) == XBUTTON1 ? "MBTN_BACK" : "MBTN_FORWARD");
+        return TRUE;
     case WM_SYSCHAR:
         return 0;   /* no menu beep for Alt+key */
     }
@@ -492,7 +770,7 @@ static HWND make_picture_window(const wchar_t *cls) {
     RegisterClassExW(&wc);
     RECT r;
     GetWindowRect(P.overlay, &r);
-    return CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, cls, L"BareSplorer Player",
+    return CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, cls, L"Conqueror Player",
                            WS_POPUP | WS_CLIPCHILDREN, r.left, r.top, r.right - r.left, r.bottom - r.top, P.overlay, NULL,
                            wc.hInstance, NULL);
 }
@@ -501,8 +779,8 @@ static bool attach_windows(void) {
     EnumThreadWindows(GetCurrentThreadId(), find_overlay, (LPARAM)&P.overlay);
     if (!P.overlay) return false;
     bare_proc = (WNDPROC)SetWindowLongPtrW(P.overlay, GWLP_WNDPROC, (LONG_PTR)overlay_proc);
-    P.video = make_picture_window(L"BareSplorerPlayerVideo");
-    face = make_picture_window(L"BareSplorerPlayerFace");
+    P.video = make_picture_window(L"ConquerorPlayerVideo");
+    face = make_picture_window(L"ConquerorPlayerFace");
     if (!P.video || !face) return false;
     SetLayeredWindowAttributes(P.video, 0, 255, LWA_ALPHA);   /* opaque; layered only so the mouse goes through */
     SetWindowPos(P.video, face, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   /* the face on top */
@@ -517,8 +795,8 @@ static bool attach_windows(void) {
 
 void win_title(const char *title) {
     wchar_t w[512];
-    if (!title || !title[0] || !MultiByteToWideChar(CP_UTF8, 0, title, -1, w, 512)) wcscpy(w, L"BareSplorer Player");
-    bare_title(title && title[0] ? title : "BareSplorer Player");
+    if (!title || !title[0] || !MultiByteToWideChar(CP_UTF8, 0, title, -1, w, 512)) wcscpy(w, L"Conqueror Player");
+    bare_title(title && title[0] ? title : "Conqueror Player");
 }
 
 static RECT work_area(void) {
@@ -612,18 +890,18 @@ int main(int argc, char **argv) {
     P.plpos = -1;
     P.chapter = -1;
     if (!mpvlib_load(NULL)) {
-        MessageBoxW(NULL, L"libmpv-2.dll is missing next to BareSplorerPlayer.exe. Reinstall BareSplorer with its player.",
-                    L"BareSplorer Player", MB_OK | MB_ICONWARNING);
+        MessageBoxW(NULL, L"libmpv-2.dll is missing next to ConquerorPlayer.exe. Reinstall Conqueror with its player.",
+                    L"Conqueror Player", MB_OK | MB_ICONWARNING);
         return 2;
     }
-    if (!bare_window_with(.width = 960, .height = 540, .title = "BareSplorer Player", .frameless = true,
+    if (!bare_window_with(.width = 960, .height = 540, .title = "Conqueror Player", .frameless = true,
                           .min_width = 240, .min_height = 135, .no_snapshot = true))
         return 2;
     if (!attach_windows()) return 2;
     P.icons = load_system_font(L"SegoeIcons.ttf");
     if (!P.icons) P.icons = load_system_font(L"segmdl2.ttf");
     if (!start_mpv()) {
-        MessageBoxW(NULL, L"mpv couldn't start.", L"BareSplorer Player", MB_OK | MB_ICONWARNING);
+        MessageBoxW(NULL, L"mpv couldn't start.", L"Conqueror Player", MB_OK | MB_ICONWARNING);
         return 2;
     }
     apply_args();
@@ -634,7 +912,7 @@ int main(int argc, char **argv) {
         ui_frame();
     }
     thumbs_close();
-    M.mpv_terminate_destroy(P.mpv);   /* tells IPC clients (BareSplorer) it ended */
+    M.mpv_terminate_destroy(P.mpv);   /* tells IPC clients (Conqueror) it ended */
     P.mpv = NULL;
     DestroyWindow(face);
     DestroyWindow(P.video);

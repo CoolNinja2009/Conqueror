@@ -45,7 +45,7 @@ In `PostCopyItem`, `PostMoveItem`, `PostDeleteItem`, and `PostRenameItem`:
    - **Delete**: In `PostDeleteItem`, if the item was moved to the Recycle Bin, `psiNewlyCreated` points to the new `IShellItem` inside the Recycle Bin; if the item was **permanently deleted**, `psiNewlyCreated` is `NULL` ([PostDeleteItem](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperationprogresssink-postdeleteitem)).
 3. **Check `GetAnyOperationsAborted` and `FinishOperations` / `PerformOperations`**:
    - `PerformOperations()` can return `S_OK` even when the user or sink aborted part of the batch ([PerformOperations](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-performoperations), [GetAnyOperationsAborted](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-getanyoperationsaborted)). Always call `GetAnyOperationsAborted(&aborted)` after `PerformOperations()`.
-   - Because folder merges can leave a source folder partially intact even when `hrMove` is `S_OK` or after cancellation, BareSplorer's pattern of verifying on-disk existence + file identity after `PerformOperations` returns is sound.
+   - Because folder merges can leave a source folder partially intact even when `hrMove` is `S_OK` or after cancellation, Conqueror's pattern of verifying on-disk existence + file identity after `PerformOperations` returns is sound.
 
 ---
 
@@ -65,9 +65,9 @@ Flags passed to `IFileOperation::SetOperationFlags` ([SetOperationFlags](https:/
 ### Asking the user per conflict without the Shell's dialog
 
 - **Limitation in `IFileOperation`**: `IFileOperationProgressSink` has **no** conflict-resolution or overwrite-prompt callback—only `Pre*` (before) and `Post*` (after). (`ITransferAdviseSink::ConfirmOverwrite` exists on `ITransferSource`/`ITransferDestination` for Shell namespace extensions, not as a sink for callers of `IFileOperation` — [ITransferAdviseSink::ConfirmOverwrite](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-itransferadvisesink-confirmoverwrite).)
-- **Consequence**: If you omit `FOF_NOCONFIRMATION` (and don't set `FOF_RENAMEONCOLLISION` or `FOFX_KEEPNEWERFILE`), `IFileOperation` displays Windows Explorer's own modal *Replace or Skip Files* dialog, which does not match BareSplorer's Bare UI (Normal/Liquid).
-- **How to ask the user in BareSplorer's own UI**:
-  1. **Preflight conflict scan + per-item / grouped dispatch**: Before calling `IFileOperation`, scan each destination path (including inside colliding folders recursively if offering per-file choices inside folder merges) and present BareSplorer's conflict sheet (*Replace*, *Skip*, *Keep both*, *Keep newer*, with *Apply to remaining* / preview).
+- **Consequence**: If you omit `FOF_NOCONFIRMATION` (and don't set `FOF_RENAMEONCOLLISION` or `FOFX_KEEPNEWERFILE`), `IFileOperation` displays Windows Explorer's own modal *Replace or Skip Files* dialog, which does not match Conqueror's Bare UI (Normal/Liquid).
+- **How to ask the user in Conqueror's own UI**:
+  1. **Preflight conflict scan + per-item / grouped dispatch**: Before calling `IFileOperation`, scan each destination path (including inside colliding folders recursively if offering per-file choices inside folder merges) and present Conqueror's conflict sheet (*Replace*, *Skip*, *Keep both*, *Keep newer*, with *Apply to remaining* / preview).
   2. **Execute according to policy**:
      - Items marked **Skip**: omit from the batch (record `OPS_ITEM_SKIPPED`).
      - Items marked **Keep both**: pass `FOF_RENAMEONCOLLISION | FOFX_PRESERVEFILEEXTENSIONS` (or compute a free name beforehand with `ops_free_name` and pass `pszNewName`, checking TOCTOU).
@@ -108,8 +108,8 @@ Flags passed to `IFileOperation::SetOperationFlags` ([SetOperationFlags](https:/
 - **Windows Shell / `IFileOperation` caveats**:
   - Microsoft Learn explicitly warns that **File Explorer / the Windows Shell** has separate architectural constraints and is not covered uniformly by the Win32 `MAX_PATH` removal ([Maximum Path Length Limitation](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation)).
   - `sherrors.h:73-74,103` explicitly defines `COPYENGINE_E_PATH_TOO_DEEP_SRC` (`0x8027001D`), `COPYENGINE_E_PATH_TOO_DEEP_DEST` (`0x8027001E`), and `COPYENGINE_E_RECYCLE_PATH_TOO_LONG` (`0x80270038`) for paths exceeding `MAX_PATH` inside `IFileOperation`.
-  - **Unconfirmed**: Microsoft's docs for `SHCreateItemFromParsingName` and `IFileOperation` do not promise reliable support for `\\?\` prefixes or paths `> MAX_PATH` across copy/move/recycle operations (and `LongPathsEnabled` is `0` by default on user machines). In practice, `IFileOperation` frequently rejects or fails on paths `> 260` characters, and BareSplorer does not currently manifest `longPathAware`.
-- **Implication for BareSplorer**: Keep `IFileOperation` for normal paths, Recycle Bin, and shell/virtual items, and fall back to Win32 `\\?\` APIs (`CopyFile2` + `CreateDirectoryW` / `MoveFileExW` / `DeleteFileW`) when source or destination paths exceed `MAX_PATH` (or add `<ws2:longPathAware>true</ws2:longPathAware>` to the manifest and still use `\\?\` so it works even when `LongPathsEnabled` is `0`).
+  - **Unconfirmed**: Microsoft's docs for `SHCreateItemFromParsingName` and `IFileOperation` do not promise reliable support for `\\?\` prefixes or paths `> MAX_PATH` across copy/move/recycle operations (and `LongPathsEnabled` is `0` by default on user machines). In practice, `IFileOperation` frequently rejects or fails on paths `> 260` characters, and Conqueror does not currently manifest `longPathAware`.
+- **Implication for Conqueror**: Keep `IFileOperation` for normal paths, Recycle Bin, and shell/virtual items, and fall back to Win32 `\\?\` APIs (`CopyFile2` + `CreateDirectoryW` / `MoveFileExW` / `DeleteFileW`) when source or destination paths exceed `MAX_PATH` (or add `<ws2:longPathAware>true</ws2:longPathAware>` to the manifest and still use `\\?\` so it works even when `LongPathsEnabled` is `0`).
 
 ---
 
@@ -118,19 +118,19 @@ Flags passed to `IFileOperation::SetOperationFlags` ([SetOperationFlags](https:/
 ### What `FOFX_ADDUNDORECORD` does
 
 - `FOFX_ADDUNDORECORD` (`0x20000000`, Windows 8+) tells `IFileOperation` that the operation was user-invoked and should be pushed onto **Windows Explorer's session undo stack** (`Explorer.exe` global `Ctrl+Z` / Edit -> Undo), provided fully qualified paths are used ([SetOperationFlags](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-setoperationflags)). Microsoft designates `FOFX_ADDUNDORECORD` as preferred over `FOF_ALLOWUNDO` (`0x0040`) for undo registration in `IFileOperation` (note: for Recycle Bin deletion, `FOF_ALLOWUNDO` or `FOFX_RECYCLEONDELETE` is still used to route items to the Recycle Bin).
-- **Key limitation**: Explorer's undo stack is private to `Explorer.exe`. There is **no** documented public Win32/COM API on `IFileOperation` to query, inspect, pop, or invoke Explorer's undo stack from BareSplorer itself.
+- **Key limitation**: Explorer's undo stack is private to `Explorer.exe`. There is **no** documented public Win32/COM API on `IFileOperation` to query, inspect, pop, or invoke Explorer's undo stack from Conqueror itself.
 
-### What BareSplorer CAN and CANNOT undo itself
+### What Conqueror CAN and CANNOT undo itself
 
-| Operation | Can BareSplorer undo it itself? | Requirements & caveats |
+| Operation | Can Conqueror undo it itself? | Requirements & caveats |
 | --- | --- | --- |
 | **New folder** | **Yes** | Record path + `OpsId` (volume + file ID). Undo verifies identity (`ops_same`) and removes only if still empty (`RemoveDirectoryW`). |
 | **Rename** | **Yes** | Record old path, new path, and `OpsId`. Undo rechecks identity at new path and checks for collision at old path before renaming back (prompts on collision). |
 | **Move (same or cross-volume)** | **Yes (completed items only)** | Record per-item `(orig_dir, orig_name, dest_path, OpsId)` for items that finished. Undo rechecks `OpsId` at `dest_path`, rechecks `orig_dir` availability and collisions, and moves back. |
 | **Copy** | **Yes (with safety check)** | Record `(dest_path, OpsId)` of newly created copies (not replaced files). Undo verifies `OpsId` (plus timestamp/hash if desired) before recycling/deleting the copy—if the user modified it since, warn or refuse. |
-| **Delete to Recycle Bin** | **Partially / Shell-mediated** | BareSplorer gets the Recycle Bin `IShellItem` (`psiNewlyCreated`) in `PostDeleteItem` (or can enumerate `FOLDERID_RecycleBinFolder` and match `ITimeDeleted` / original path). **Unconfirmed**: whether invoking the `"undelete"` verb on `psiNewlyCreated`'s context menu (or moving `$R*` back using `$I*` metadata) is officially documented as a stable API—Microsoft does not document a dedicated `IFileOperation::RestoreFromRecycleBin` method. |
+| **Delete to Recycle Bin** | **Partially / Shell-mediated** | Conqueror gets the Recycle Bin `IShellItem` (`psiNewlyCreated`) in `PostDeleteItem` (or can enumerate `FOLDERID_RecycleBinFolder` and match `ITimeDeleted` / original path). **Unconfirmed**: whether invoking the `"undelete"` verb on `psiNewlyCreated`'s context menu (or moving `$R*` back using `$I*` metadata) is officially documented as a stable API—Microsoft does not document a dedicated `IFileOperation::RestoreFromRecycleBin` method. |
 | **Permanent delete** (`Shift+Delete` or `Recycle Bin` skipped/too-big) | **No** | Data is destroyed; never offer Undo. |
-| **Overwritten target on `Replace`** | **No (unless staged/recycled first)** | A direct overwrite destroys the prior destination file's bytes. To make `Replace` undoable, BareSplorer would have to move/recycle the displaced file before replacing, or mark the job non-undoable. |
+| **Overwritten target on `Replace`** | **No (unless staged/recycled first)** | A direct overwrite destroys the prior destination file's bytes. To make `Replace` undoable, Conqueror would have to move/recycle the displaced file before replacing, or mark the job non-undoable. |
 | **Partial failure / merged folder** | **Partial** | Only verified `OPS_ITEM_DONE` items can be reversed; newly created parent folders are removed only if still empty and matching `OpsId`. |
 
 ---
@@ -216,12 +216,12 @@ Registered formats use `RegisterClipboardFormatW(...)` (`ShlObj_core.h:1769-1790
 - **Win32 `SetClipboardData` (`CF_HDROP` + `Preferred DropEffect`)** vs **OLE `OleSetClipboard(pDataObject)`**:
   - `OleSetClipboard` places a live `IDataObject` on the clipboard (supporting delayed rendering, `CFSTR_FILECONTENTS`, and `IDataObject::SetData` notifications).
   - **When the source window closes**: Call `OleFlushClipboard()` before `OleUninitialize()` so Windows copies `HGLOBAL` formats (`CF_HDROP`, `CFSTR_PREFERREDDROPEFFECT`) onto the clipboard and releases the `IDataObject` pointer ([OleFlushClipboard](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-oleflushclipboard)). Note: `OleFlushClipboard` drops delayed-rendered streams unless eagerly rendered into `HGLOBAL`, and after flushing the closed app can no longer receive `SetData` callbacks (so an app should flush `CF_HDROP` Copy selections, and be cautious with Cut/virtual streams).
-  - **Copy**: Placing `CF_HDROP` + `CFSTR_PREFERREDDROPEFFECT = DROPEFFECT_COPY` (via `OleSetClipboard` + `OleFlushClipboard` or `SetClipboardData`) lets Explorer paste anywhere even after BareSplorer closes.
+  - **Copy**: Placing `CF_HDROP` + `CFSTR_PREFERREDDROPEFFECT = DROPEFFECT_COPY` (via `OleSetClipboard` + `OleFlushClipboard` or `SetClipboardData`) lets Explorer paste anywhere even after Conqueror closes.
   - **Cut (Delete-on-Paste) & Optimized vs Unoptimized Move**:
     - Explorer reads `CFSTR_PREFERREDDROPEFFECT == DROPEFFECT_MOVE`.
     - **Optimized move** (the normal case for local `CF_HDROP` files): Explorer moves the files itself on disk (`IFileOperation::MoveItem`) and calls `IDataObject::SetData` with `CFSTR_PASTESUCCEEDED = DROPEFFECT_MOVE` (and **not** `CFSTR_PERFORMEDDROPEFFECT = DROPEFFECT_MOVE`, or sets `CFSTR_PERFORMEDDROPEFFECT` to `DROPEFFECT_NONE`/`COPY`). **The source must NOT delete the files** (they were already moved). Explorer also clears/updates clipboard state after a Cut paste.
     - **Unoptimized move** (e.g., virtual items or target that only copies bytes): Target sets **both** `CFSTR_PERFORMEDDROPEFFECT = DROPEFFECT_MOVE` and `CFSTR_PASTESUCCEEDED = DROPEFFECT_MOVE` via `IDataObject::SetData`. Only when **both** report `DROPEFFECT_MOVE` (and only if the source did not already lose the file) does the source delete the originals.
-    - **Unconfirmed**: Exact `IDataObject::SetData` behavior of `SHCreateDataObject` when passed to `OleSetClipboard` for `Cut` (i.e., whether `SHCreateDataObject` exposes a hook or if BareSplorer should wrap `IDataObject` to observe `CFSTR_PASTESUCCEEDED` / `CFSTR_PERFORMEDDROPEFFECT` to un-dim/remove cut state in BareSplorer's UI). Wrapping `IDataObject` (or delegating to an inner `SHCreateDataObject` and intercepting `SetData`) gives full control.
+    - **Unconfirmed**: Exact `IDataObject::SetData` behavior of `SHCreateDataObject` when passed to `OleSetClipboard` for `Cut` (i.e., whether `SHCreateDataObject` exposes a hook or if Conqueror should wrap `IDataObject` to observe `CFSTR_PASTESUCCEEDED` / `CFSTR_PERFORMEDDROPEFFECT` to un-dim/remove cut state in Conqueror's UI). Wrapping `IDataObject` (or delegating to an inner `SHCreateDataObject` and intercepting `SetData`) gives full control.
 
 #### Pasting files from Explorer (Target)
 
@@ -231,8 +231,8 @@ Registered formats use `RegisterClipboardFormatW(...)` (`ShlObj_core.h:1769-1790
    - `CF_HDROP` (or `CFSTR_SHELLIDLIST` for shell items if supported);
    - Otherwise `CFSTR_FILEDESCRIPTORW` + `CFSTR_FILECONTENTS` (virtual files: stream each `lindex` into destination via `IStream`).
 4. Report back to `pDataObj->SetData`:
-   - If BareSplorer moved local `CF_HDROP` files directly on disk (**optimized move**): call `SetData` with `CFSTR_PASTESUCCEEDED = DROPEFFECT_MOVE` (and `CFSTR_LOGICALPERFORMEDDROPEFFECT = DROPEFFECT_MOVE`), **not** `CFSTR_PERFORMEDDROPEFFECT = DROPEFFECT_MOVE`, so the source does not double-delete; then clear/refresh the clipboard if the move succeeded (as Explorer does for Cut) so pasting a second time cannot re-run on missing paths.
-   - If BareSplorer copied bytes from virtual streams (`CFSTR_FILECONTENTS`) for a Cut: call `SetData` with `CFSTR_PERFORMEDDROPEFFECT = DROPEFFECT_MOVE` and `CFSTR_PASTESUCCEEDED = DROPEFFECT_MOVE` so the source deletes its cut virtual items.
+   - If Conqueror moved local `CF_HDROP` files directly on disk (**optimized move**): call `SetData` with `CFSTR_PASTESUCCEEDED = DROPEFFECT_MOVE` (and `CFSTR_LOGICALPERFORMEDDROPEFFECT = DROPEFFECT_MOVE`), **not** `CFSTR_PERFORMEDDROPEFFECT = DROPEFFECT_MOVE`, so the source does not double-delete; then clear/refresh the clipboard if the move succeeded (as Explorer does for Cut) so pasting a second time cannot re-run on missing paths.
+   - If Conqueror copied bytes from virtual streams (`CFSTR_FILECONTENTS`) for a Cut: call `SetData` with `CFSTR_PERFORMEDDROPEFFECT = DROPEFFECT_MOVE` and `CFSTR_PASTESUCCEEDED = DROPEFFECT_MOVE` so the source deletes its cut virtual items.
    - If the paste was **canceled or failed**, do **not** report `DROPEFFECT_MOVE` / `CFSTR_PASTESUCCEEDED` (leave source intact).
 
 ### 8.3 OLE Drag and Drop (`DoDragDrop`, `IDropSource`, `IDropTarget`)

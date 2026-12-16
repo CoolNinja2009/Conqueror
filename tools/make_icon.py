@@ -11,7 +11,7 @@ The artwork is a glass tile on black. This cuts the tile out along its own
 outline (the black around it becomes transparent; the dark inside stays), and
 writes:
 
-    res/BareSplorer.ico   16-256 px, for the .exe, the window and the taskbar
+    res/Conqueror.ico   16-256 px, for the .exe, the window and the taskbar
     res/brand.png         128 px, embedded and drawn next to the wordmark
 
 Needs Pillow. Run it again whenever the artwork changes, then rebuild.
@@ -81,9 +81,9 @@ def main():
     tile = cut_out(art.convert("RGB"))
     sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
     big = tile.resize((256, 256), Image.LANCZOS)
-    big.save(os.path.join(ROOT, "res", "BareSplorer.ico"), sizes=[(s, s) for s in sizes])
+    big.save(os.path.join(ROOT, "res", "Conqueror.ico"), sizes=[(s, s) for s in sizes])
     tile.resize((128, 128), Image.LANCZOS).save(os.path.join(ROOT, "res", "brand.png"))
-    print("make_icon: wrote res/BareSplorer.ico and res/brand.png from", src)
+    print("make_icon: wrote res/Conqueror.ico and res/brand.png from", src)
 
 
 if __name__ == "__main__":

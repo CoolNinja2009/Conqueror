@@ -51,11 +51,11 @@ static void fx_remove_tree(const wchar_t *dir) {
     RemoveDirectoryW(dir);
 }
 
-/* A fresh fixture folder for this run: %TEMP%\BareSplorer-<name>-<pid>. */
+/* A fresh fixture folder for this run: %TEMP%\Conqueror-<name>-<pid>. */
 static void fx_begin(const wchar_t *name) {
     wchar_t tmp[MAX_PATH];
     GetTempPathW(MAX_PATH, tmp);
-    _snwprintf(fixture_root, MAX_PATH, L"%lsBareSplorer-%ls-%lu", tmp, name, GetCurrentProcessId());
+    _snwprintf(fixture_root, MAX_PATH, L"%lsConqueror-%ls-%lu", tmp, name, GetCurrentProcessId());
     fx_remove_tree(fixture_root);
     CreateDirectoryW(fixture_root, NULL);
     wchar_t full[MAX_PATH];

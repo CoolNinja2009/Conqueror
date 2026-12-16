@@ -78,13 +78,16 @@ void ui_summary(Tab *t, char *out, int cap) {
         bool searching = tab_searching(t);
         if (!searching && t->kind == LOC_HOME) {   /* nothing found yet: how far it has got */
             int folders = t->search ? fs_search_progress(t->search).folders : 0;
-            if (folders) snprintf(out, (size_t)cap, folders == 1 ? "Searching folders and drives  \xC2\xB7  1 folder read"
-                                                                 : "Searching folders and drives  \xC2\xB7  %d folders read", folders);
-            else snprintf(out, (size_t)cap, "Searching folders and drives\xE2\x80\xA6");
+            if (!search_root_count()) snprintf(out, (size_t)cap, "No folders included in global search");
+            else if (folders) snprintf(out, (size_t)cap, folders == 1 ? "Global search  \xC2\xB7  1 folder read"
+                                                                      : "Global search  \xC2\xB7  %d folders read", folders);
+            else snprintf(out, (size_t)cap, "Searching selected folders\xE2\x80\xA6");
             return;
         }
-        if (searching && t->kind == LOC_HOME) {   /* Ctrl+Shift+F: the known folders */
-            k += snprintf(out + k, (size_t)(cap - k), n == 1 ? "1 result in your folders and drives" : "%d results in your folders and drives", n);
+        if (searching && t->kind == LOC_HOME) {
+            int roots = search_root_count();
+            k += snprintf(out + k, (size_t)(cap - k), "%d %s across %d selected %s", n, n == 1 ? "result" : "results",
+                          roots, roots == 1 ? "folder" : "folders");
         } else if (searching && tab_content_shown(t)) {
             if (n == 1) k += snprintf(out + k, (size_t)(cap - k), "1 file in %s and its subfolders contains it", t->title);
             else k += snprintf(out + k, (size_t)(cap - k), "%d files in %s and its subfolders contain it", n, t->title);
@@ -95,7 +98,14 @@ void ui_summary(Tab *t, char *out, int cap) {
             k += snprintf(out + k, (size_t)(cap - k), n == 1 ? "1 item" : "%d items", n);
             if (t->filter[0] && k < cap) k += snprintf(out + k, (size_t)(cap - k), " of %d", t->snap.count);
         }
-        if (t->sel.count && k < cap) {
+        if (t->continue_watching && k < cap)
+            k += snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  Continue watching");
+        char folders[160];
+        if (t->sel.count && k < cap && ui_sizes_selection(t, folders, sizeof folders))
+            k += folders[0] >= '0' && folders[0] <= '9'   /* "2 folders selected: 12.4 GB" has the count already */
+                     ? snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  %s", folders)
+                     : snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  %d selected  \xC2\xB7  %s", t->sel.count, folders);
+        else if (t->sel.count && k < cap) {
             char sz[32] = "";
             if (t->sel_files) fmt_size(sz, sizeof sz, t->sel_bytes);
             k += snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  %d selected%s%s%s", t->sel.count,
@@ -114,6 +124,10 @@ void ui_summary(Tab *t, char *out, int cap) {
         if (searching && t->progress.indexed && k < cap)
             k += snprintf(out + k, (size_t)(cap - k), t->progress.index_incomplete ? "  \xC2\xB7  from the index, still indexing"
                                                                                   : "  \xC2\xB7  from the index");
+        /* in split view, the focused pane says so while it has nothing else to report */
+        if (app.split && t == active_tab() && !searching && !t->sel.count && k < cap)
+            k += snprintf(out + k, (size_t)(cap - k),
+                          "  \xC2\xB7  Commands act on the focused pane. Click a pane or press F6 to switch.");
         if (tab_search_pending(t) && k < cap) {
             snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  searching\xE2\x80\xA6");
         } else {
@@ -167,11 +181,12 @@ static void status_line(Tab *t) {
  * Liquid's commands float in a glass dock at the foot of the folder, over the list (which scrolls clear of
  * it). With a selection it grows a chip that counts it and clears it. */
 
-static BareState dock_button(BareId id, uint32_t glyph, bool enabled, bool on) {
+static BareState dock_button(BareId id, uint32_t glyph, bool enabled, bool on, const char *name) {
     BareState st;
     /* under the mouse a command shows its colour: Delete red, the rest the accent */
     BareColor tint = glyph == IC_DELETE ? L.danger : L.accent;
     bare_stack(.id = id, .width = 38, .height = 38, .radius = 19, .align = BARE_CENTER, .focusable = enabled,
+               .a11y = { .role = BARE_ROLE_BUTTON, .label = name, .disabled = !enabled },
                .color = on ? BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, L.dark ? 90 : 70) : BARE_CLEAR,
                .hover = { .color = enabled ? (on ? BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, 120)
                                                  : BARE_RGBA(tint.r, tint.g, tint.b, L.dark ? 34 : 40)) : BARE_CLEAR,
@@ -220,24 +235,24 @@ static void dock(Tab *t, BareRect panel) {
                 }
                 bare_box(.width = 6);
             }
-            if (dock_button(BARE_ID("cmd_new"), IC_ADD, ui_ops_can_new(t), false).clicked) ui_ops_new_folder(t);
+            if (dock_button(BARE_ID("cmd_new"), IC_ADD, ui_ops_can_new(t), false, "New folder").clicked) ui_ops_new_folder(t);
             dock_sep();
-            if (dock_button(BARE_ID("cmd_cut"), IC_CUT, ui_xfer_can_copy(t), false).clicked) ui_xfer_copy(t, true);
-            if (dock_button(BARE_ID("cmd_copy"), IC_COPY, ui_xfer_can_copy(t), false).clicked) ui_xfer_copy(t, false);
-            if (dock_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), false).clicked) ui_xfer_paste(t);
-            if (dock_button(BARE_ID("cmd_rename"), IC_RENAME, ui_ops_can_rename(t), false).clicked) ui_ops_rename(t);
-            if (dock_button(BARE_ID("cmd_share"), IC_SHARE, ui_ops_can_share(t), false).clicked) ui_ops_share(t);
-            if (dock_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), false).clicked)
+            if (dock_button(BARE_ID("cmd_cut"), IC_CUT, ui_xfer_can_copy(t), false, "Cut").clicked) ui_xfer_copy(t, true);
+            if (dock_button(BARE_ID("cmd_copy"), IC_COPY, ui_xfer_can_copy(t), false, "Copy").clicked) ui_xfer_copy(t, false);
+            if (dock_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), false, "Paste").clicked) ui_xfer_paste(t);
+            if (dock_button(BARE_ID("cmd_rename"), IC_RENAME, ui_ops_can_rename(t), false, "Rename").clicked) ui_ops_rename(t);
+            if (dock_button(BARE_ID("cmd_share"), IC_SHARE, ui_ops_can_share(t), false, "Share").clicked) ui_ops_share(t);
+            if (dock_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), false, "Delete").clicked)
                 ui_ops_delete(t, bare_key_down(BARE_KEY_SHIFT));
             dock_sep();
-            BareState so = dock_button(BARE_ID("cmd_sort"), IC_SORT, dir, app.menu == MENU_SORT);
+            BareState so = dock_button(BARE_ID("cmd_sort"), IC_SORT, dir, app.menu == MENU_SORT, "Sort");
             if (so.clicked) open_menu(MENU_SORT, so.rect);
             BareState v = dock_button(BARE_ID("cmd_view"), t->mode == VIEW_TILES ? IC_TILES : IC_LIST, true,
-                                      app.menu == MENU_VIEW);
+                                      app.menu == MENU_VIEW, "View");
             if (v.clicked) open_menu(MENU_VIEW, v.rect);
             dock_sep();
-            if (dock_button(BARE_ID("cmd_preview"), IC_PREVIEW, true, app.preview).clicked) app.preview = !app.preview;
-            BareState m = dock_button(BARE_ID("cmd_more"), IC_MORE, true, app.menu == MENU_MORE);
+            if (dock_button(BARE_ID("cmd_preview"), IC_PREVIEW, true, app.preview, "Preview pane").clicked) app.preview = !app.preview;
+            BareState m = dock_button(BARE_ID("cmd_more"), IC_MORE, true, app.menu == MENU_MORE, "More");
             if (m.clicked) open_menu(MENU_MORE, m.rect);
         }
     }
@@ -381,6 +396,7 @@ void ui_preview(void) {
     }
     if (!L.liquid && show) bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);
     bare_column(.id = BARE_ID("preview"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
+                .a11y = { .role = show ? BARE_ROLE_PANE : BARE_ROLE_NONE, .label = "Preview" },
                 .radius = L.radius, .glass = L.liquid && show ? L.glass_panel : (BareGlass){ 0 },
                 .color = L.liquid ? (show ? L.panel : BARE_CLEAR) : L.panel,
                 .border = L.liquid && show ? 1.0f : 0, .border_color = L.hairline,
@@ -445,6 +461,8 @@ static bool menu_item(BareId id, const char *label, bool checked, bool enabled) 
     bool live = app.menu != MENU_NONE;
     bool ring = live && ui_nav_ring(NAV_MENU, id);
     bare_row(.id = id, .width = BARE_GROW, .height = 32, .pad = { 0, 14, 0, 10 }, .gap = 10, .align = BARE_CENTER,
+             .a11y = { .role = live ? BARE_ROLE_MENU_ITEM : BARE_ROLE_NONE, .label = label, .checked = checked,
+                       .disabled = !enabled, .focused = ring },
              .radius = L.liquid ? 10.0f : 4.0f, .color = ring ? L.hover : BARE_CLEAR,
              .hover = { .color = enabled ? L.hover : BARE_CLEAR },
              .press = { .scale = enabled && L.liquid ? 0.98f : 0 }, .passthrough = !live, .animate = L.fast) {
@@ -510,6 +528,8 @@ static void menu(Menu which, float width) {
     float y = up ? at.y - menu_rect[which].h - 10 : at.y + at.h + 6;
     if (up && x == at.x + at.w - width && which != MENU_MORE) x = at.x;
     bare_column(.id = BARE_IDI("menu", (uint32_t)which * 4096u + (menu_seq[which] & 4095u)), .position = BARE_ABSOLUTE, .x = x, .y = y,
+                .a11y = { .role = open ? BARE_ROLE_MENU : BARE_ROLE_NONE,
+                          .label = which == MENU_SORT ? "Sort" : which == MENU_VIEW ? "View" : "More" },
                 .width = width, .padding = 6, .gap = 1, .radius = L.liquid ? 18.0f : 8.0f,
                 .glass = L.liquid && shown ? L.glass_menu : (BareGlass){ 0 },
                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
@@ -520,21 +540,31 @@ static void menu(Menu which, float width) {
             menu_label("Sort by");
             for (int c = 0; c < 4; c++) {
                 static const char *names[4] = { "Name", "Date modified", "Type", "Size" };
-                if (menu_item(BARE_IDI("sort_by", c), names[c], t->sort == (FsSort)c, open))
-                    tab_set_sort(t, (FsSort)c, t->desc);
+                if (menu_item(BARE_IDI("sort_by", c), names[c], !t->last_watched && tab_sort(t) == (FsSort)c, open))
+                    tab_set_sort(t, (FsSort)c, tab_desc(t));
             }
+            if (tab_lists(t) && menu_item(BARE_ID("sort_watched"), "Last watched", t->last_watched, open))
+                tab_watch_sort(t, true);
             menu_sep();
-            if (menu_item(BARE_ID("sort_asc"), "Ascending", !t->desc, open)) tab_set_sort(t, t->sort, false);
-            if (menu_item(BARE_ID("sort_desc"), "Descending", t->desc, open)) tab_set_sort(t, t->sort, true);
+            if (menu_item(BARE_ID("sort_asc"), "Ascending", !t->last_watched && !tab_desc(t), open && !t->last_watched))
+                tab_set_sort(t, tab_sort(t), false);
+            if (menu_item(BARE_ID("sort_desc"), "Descending", t->last_watched || tab_desc(t), open && !t->last_watched))
+                tab_set_sort(t, tab_sort(t), true);
         } else if (which == MENU_VIEW && t) {
             menu_label("Layout");
             if (menu_item(BARE_ID("view_details"), "Details", t->mode == VIEW_DETAILS, open)) { t->mode = VIEW_DETAILS; t->reveal = true; }
+            if (menu_item(BARE_ID("view_list"), "List", t->mode == VIEW_LIST, open)) { t->mode = VIEW_LIST; t->reveal = true; }
             if (menu_item(BARE_ID("view_tiles"), "Thumbnails", t->mode == VIEW_TILES, open)) { t->mode = VIEW_TILES; t->reveal = true; }
             menu_sep();
             menu_label("Show");
+            if (menu_item(BARE_ID("view_length"), "Video Length column", app.show_length, open)) app.show_length = !app.show_length;
             if (menu_item(BARE_ID("view_side"), "Navigation pane", app.sidebar, open)) app.sidebar = !app.sidebar;
             if (menu_item(BARE_ID("view_prev"), "Preview pane", app.preview, open)) app.preview = !app.preview;
             if (menu_item(BARE_ID("view_split"), "Split view", app.split, open)) { app_split(!app.split); app.menu = MENU_NONE; }
+            if (tab_lists(t) && menu_item(BARE_ID("view_unfinished"), "Continue watching", t->continue_watching, open)) {
+                tab_watch_filter(t, !t->continue_watching);
+                app.menu = MENU_NONE;
+            }
             if (menu_item(BARE_ID("view_hidden"), "Hidden items", app.show_hidden, open)) {
                 app.show_hidden = !app.show_hidden;
                 for (int i = 0; i < app.tab_count; i++) tab_reload(app.tabs[i], true);
@@ -561,32 +591,7 @@ static void menu(Menu which, float width) {
             }
 
         } else if (which == MENU_MORE && t) {
-            menu_label("Appearance");
-            if (menu_item(BARE_ID("ap_liquid"), "Liquid", app.appear == APPEAR_LIQUID, open)) { app.appear = APPEAR_LIQUID; look_update(); }
-            if (menu_item(BARE_ID("ap_normal"), "Normal", app.appear == APPEAR_NORMAL, open)) { app.appear = APPEAR_NORMAL; look_update(); }
-            menu_sep();
-            menu_label("Theme");
-            if (menu_item(BARE_ID("th_sys"), "Follow Windows", app.follow_system_theme, open)) {
-                app.follow_system_theme = true;
-                app.dark = shell_dark_mode();
-                look_update();
-            }
-            if (menu_item(BARE_ID("th_dark"), "Dark", !app.follow_system_theme && app.dark, open)) {
-                app.follow_system_theme = false; app.dark = true; look_update();
-            }
-            if (menu_item(BARE_ID("th_light"), "Light", !app.follow_system_theme && !app.dark, open)) {
-                app.follow_system_theme = false; app.dark = false; look_update();
-            }
-            if (app.appear == APPEAR_LIQUID) {
-                menu_sep();
-                menu_label("Glass");
-                if (menu_item(BARE_ID("gl_clear"), "Clear", app.clear_glass, open)) { app.clear_glass = true; look_update(); }
-                if (menu_item(BARE_ID("gl_frost"), "Frosted", !app.clear_glass, open)) { app.clear_glass = false; look_update(); }
-            }
-            menu_sep();
-            menu_label("Start-up");
-            if (menu_item(BARE_ID("restore"), "Restore previous session", app.restore_session, open))
-                app.restore_session = !app.restore_session;
+            if (menu_item(BARE_ID("more_settings"), "Settings\xE2\x80\xA6", false, open)) ui_settings_open();
             if (menu_item(BARE_ID("clear_hist"), "Clear history\xE2\x80\xA6", false, open)) ui_history_open();
             menu_sep();
 
@@ -637,6 +642,7 @@ static void review_sheet(void) {
     if (!app.review_open) return;
     Tab *t = active_tab();
     bare_stack(.id = BARE_ID("review_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .a11y = { .role = BARE_ROLE_DIALOG, .label = "Review commands" },
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("review"), .width = 560, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
@@ -707,6 +713,7 @@ void ui_overlays(void) {
     ui_ops_sheet();
     ui_xfer_overlay();
     ui_history_sheet();
+    ui_settings_sheet();
     ui_getplayer_sheet();
     ui_rename_sheet();
     ui_ctx_overlay();

@@ -40,10 +40,13 @@ bool  path_normalize(wchar_t *out, int cap, const wchar_t *p);
 void  path_disk_case(wchar_t *p, int cap);
 /* The \\?\ form when needed for Win32 calls on long paths. */
 void  path_for_api(wchar_t *out, int cap, const wchar_t *p);
+bool  win_arg_append(wchar_t *cmd, int cap, int *n, const wchar_t *arg);
 bool  path_is_unc(const wchar_t *p);
 
 /* Sizes and times for display. */
-void  fmt_size(char *out, int cap, uint64_t bytes);
+void  fmt_size(char *out, int cap, uint64_t bytes);   /* "12.4 GB"; decimal unless fmt_size_units(true) */
+void  fmt_size_units(bool binary);                      /* true: 1 KB is 1,024 bytes, as Explorer */
+bool  fmt_size_is_binary(void);
 void  fmt_time(char *out, int cap, uint64_t filetime);
 
 uint64_t now_ms(void);

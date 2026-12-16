@@ -1,4 +1,4 @@
-/* history.c: what BareSplorer remembers having been used: recent locations (folders opened), searches (queries
+/* history.c: what Conqueror remembers having been used: recent locations (folders opened), searches (queries
  * that were run) and commands (run from the address bar), plus clearing them and the closed-tab list.
  *
  * Each list is kept newest first, at most HIST_KEEP entries, read into memory at start and written in the

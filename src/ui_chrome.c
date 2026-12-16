@@ -17,6 +17,7 @@ static bool field_was_focused;
 /* ---- window buttons ------------------------------------------------------------------- */
 
 static void caption_buttons(void) {
+    const char *names[3] = { "Minimize", bare_window_maximized() ? "Restore" : "Maximize", "Close" };
     struct { uint32_t glyph; int what; } b[3] = {
         { IC_MIN, 0 }, { bare_window_maximized() ? IC_RESTORE : IC_MAX, 1 }, { IC_CLOSE, 2 } };
     bare_row(.height = L.liquid ? 32.0f : 40.0f, .gap = L.liquid ? 6.0f : 0.0f, .align = BARE_CENTER) {
@@ -32,6 +33,7 @@ static void caption_buttons(void) {
                 ring.a = L.dark ? 120 : 150;
                 soft.a = L.dark ? 34 : 46;
                 bare_stack(.id = BARE_IDI("cap", i), .width = 30, .height = 30, .radius = 15, .align = BARE_CENTER,
+                           .a11y = { .role = BARE_ROLE_BUTTON, .label = names[b[i].what] },
                            .glass = L.glass_knob, .color = soft, .border = 1, .border_color = ring,
                            .hover = { .color = BARE_RGBA(c.r, c.g, c.b, 230), .scale = 1.06f },
                            .press = { .scale = 0.9f }, .animate = L.ui) {
@@ -42,6 +44,7 @@ static void caption_buttons(void) {
                 }
             } else {
                 bare_stack(.id = BARE_IDI("cap", i), .width = 46, .height = 40, .align = BARE_CENTER,
+                           .a11y = { .role = BARE_ROLE_BUTTON, .label = names[b[i].what] },
                            .hover = { .color = close ? BARE_RGB(196, 43, 28) : L.hover },
                            .press = { .color = close ? BARE_RGBA(196, 43, 28, 200) : L.press }, .animate = L.fast) {
                     s = bare_this();
@@ -79,6 +82,7 @@ void ui_titlebar(void) {
              .pad = { 0, 0, 0, L.liquid ? 2.0f : 8.0f }, .gap = 4, .window_drag = true,
              .color = L.liquid ? BARE_CLEAR : L.chrome) {
         bare_row(.id = BARE_ID("tabstrip"), .height = L.liquid ? 36.0f : 40.0f, .align = L.liquid ? BARE_CENTER : BARE_END,
+                 .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Tabs" },
                  .gap = L.liquid ? 4.0f : 2.0f) {
             BareRect strip = bare_this().rect;
             /* The active tab's surface slides between tabs; declared first so labels sit on it. */
@@ -100,6 +104,8 @@ void ui_titlebar(void) {
                 Tab *t = app.tabs[i];
                 bool on = i == app.active;
                 bare_row(.id = BARE_IDI("tab", t->uid), .width = tab_w, .height = h, .pad = { 0, 6, 0, 12 }, .gap = 8,
+                         .a11y = { .role = BARE_ROLE_TAB, .label = t->title, .selected = on, .index = i + 1,
+                                   .count = app.tab_count },
                          .align = BARE_CENTER, .radius = L.liquid ? h / 2 : 8,
                          .hover = { .color = on ? BARE_CLEAR : L.hover }, .animate = L.fast,
                          .animate_layout = L.ui) {
@@ -113,6 +119,7 @@ void ui_titlebar(void) {
                     bare_box(.width = BARE_GROW);
                     bool show_x = on || s.hovered;
                     bare_stack(.id = BARE_IDI("tab_x", t->uid), .width = 22, .height = 22, .radius = L.liquid ? 11.0f : 4.0f,
+                               .a11y = { .role = BARE_ROLE_BUTTON, .label = "Close tab", .keys = on ? "Ctrl+W" : NULL },
                                .align = BARE_CENTER, .opacity = show_x ? 1.0f : BARE_ZERO,
                                .hover = { .color = L.hover }, .press = { .scale = 0.85f }, .animate = L.fast) {
                         if (bare_this().clicked) close_i = i;
@@ -137,6 +144,7 @@ static bool trail;   /* the Liquid header's trail: smaller crumbs under the titl
 static bool crumb(BareId id, const char *label, bool last) {
     bool clicked = false;
     bare_row(.id = id, .height = trail ? 22.0f : L.liquid ? 28.0f : 26.0f, .pad = { 0, trail ? 6.0f : 7.0f, 0, trail ? 6.0f : 7.0f },
+             .a11y = { .role = BARE_ROLE_BUTTON, .help = last ? "Edit the address" : "Go to this folder" },
              .align = BARE_CENTER, .radius = L.liquid ? 14.0f : 4.0f, .hover = { .color = L.hover },
              .press = { .color = L.press }, .animate = L.fast) {
         clicked = bare_this().clicked;
@@ -154,7 +162,7 @@ static void breadcrumbs(Tab *t) {
             if (crumb(BARE_ID("crumb_home"), "Home", false)) tab_go(t, LOC_HOME, NULL, NULL);
             ui_icon(IC_CHEVRON_R, 8, L.faint);
         }
-        crumb(BARE_ID("crumb_last"), t->title, true);
+        if (crumb(BARE_ID("crumb_last"), t->title, true)) app_begin_edit();
         return;
     }
     /* Split the path into (prefix, label) pairs: the root first. */
@@ -204,7 +212,8 @@ static void breadcrumbs(Tab *t) {
     }
     for (int i = show_from; i < end; i++) {
         bool last = i == end - 1;
-        if (crumb(BARE_IDI("crumb", (uint32_t)i), label[i], last) && (!last || trail)) {
+        if (crumb(BARE_IDI("crumb", (uint32_t)i), label[i], last)) {
+            if (last && !trail) { app_begin_edit(); return; }
             wchar_t go[ADDR_MAX];
             wcscpy(go, prefix[i]);
             tab_go(t, LOC_DIR, go, NULL);
@@ -216,7 +225,7 @@ static void breadcrumbs(Tab *t) {
 
 /* ---- the address field ----------------------------------------------------------------------- */
 
-static const wchar_t *cwd_of(const Tab *t) { return t && t->kind == LOC_DIR ? t->path : NULL; }
+static const wchar_t *address_workdir(void) { return app.addr_workdir[0] ? app.addr_workdir : NULL; }
 
 static bool is_command(AddrKind k) {
     return k == ADDR_CMD || k == ADDR_CMD_TAIL || k == ADDR_CMD_PREFIX || k == ADDR_EXEC;
@@ -251,8 +260,8 @@ static void classify_if_changed(Tab *t) {
     strcpy(app.addr_seen, app.addr);
     static wchar_t w[ADDR_MAX];
     w_from_u8(w, ADDR_MAX, app.addr, -1);
-    addr_classify(w, cwd_of(t), &app.cls);
-    app.sugg_count = addr_suggest(w, cwd_of(t), app.sugg, 6);
+    addr_classify(w, address_workdir(), &app.cls);
+    app.sugg_count = addr_suggest(w, address_workdir(), app.sugg, 6);
     for (int i = 0; i < app.sugg_count; i++) u8_from_w(app.sugg_u8[i], ADDR_MAX, app.sugg[i], -1);
     add_recent(t);
     if (app.sugg_sel >= app.sugg_count) app.sugg_sel = -1;
@@ -263,7 +272,8 @@ static void commit(Tab *t) {
     static wchar_t w[ADDR_MAX];
     w_from_u8(w, ADDR_MAX, app.addr, -1);
     static AddrResult r;
-    addr_classify(w, cwd_of(t), &r);
+    const wchar_t *cwd = address_workdir();
+    addr_classify(w, cwd, &r);
     static wchar_t err[512];
     char msg[600];
     switch (r.kind) {
@@ -276,20 +286,20 @@ static void commit(Tab *t) {
         break;
     case ADDR_FILE:
     case ADDR_SHELL:
-        if (addr_run(&r, cwd_of(t), err, 512)) app_end_edit();
+        if (addr_run(&r, cwd, err, 512)) app_end_edit();
         else { u8_from_w(msg, sizeof msg, err, -1); app_toast("%s", msg); }
         break;
     case ADDR_UNRESOLVED:
         if (r.looks_like_path) app_toast("Windows can't find \"%s\". Check the spelling and try again.", app.addr);
         break;   /* stays editable: the popup offers Search and Command Prompt */
     default:
-        if (r.needs_folder) { app_toast("%s has no working folder: open a folder first", t->title); break; }
+        if (r.needs_folder) { app_toast("Select a search result or open a working folder first."); break; }
         if (app.paste_review) {   /* a multi-line paste is reviewed before it runs */
             app.review_open = true;
             snprintf(app.review_text, sizeof app.review_text, "%s", app.addr);
             break;
         }
-        if (addr_run(&r, cwd_of(t), err, 512)) { history_add(HIST_COMMAND, app.addr); app_end_edit(); }
+        if (addr_run(&r, cwd, err, 512)) { history_add(HIST_COMMAND, app.addr); app_end_edit(); }
         else { u8_from_w(msg, sizeof msg, err, -1); app_toast("%s", msg); }
         break;
     }
@@ -298,14 +308,19 @@ static void commit(Tab *t) {
 /* Runs the unresolved text as a ">" command (the popup's Run in Command Prompt). */
 void ui_run_in_cmd(void);
 void ui_run_in_cmd(void) {
-    Tab *t = active_tab();
-    if (!cwd_of(t)) { app_toast("%s has no working folder: open a folder first", t ? t->title : "Here"); return; }
+    const wchar_t *cwd = address_workdir();
+    if (!cwd) { app_toast("Select a search result or open a working folder first."); return; }
+    if (app.paste_review) {
+        app.review_open = true;
+        snprintf(app.review_text, sizeof app.review_text, ">%s", app.addr);
+        return;
+    }
     static AddrResult r;
     memset(&r, 0, sizeof r);
     r.kind = ADDR_CMD_PREFIX;
     w_from_u8(r.args, ADDR_MAX, app.addr, -1);
     static wchar_t err[512];
-    if (addr_run(&r, cwd_of(t), err, 512)) {
+    if (addr_run(&r, cwd, err, 512)) {
         char again[ADDR_MAX * 3 + 2];
         snprintf(again, sizeof again, ">%s", app.addr);   /* as it would be typed to run the same way */
         history_add(HIST_COMMAND, again);
@@ -316,14 +331,13 @@ void ui_run_in_cmd(void) {
 
 void ui_review_run(void);
 void ui_review_run(void) {
-    Tab *t = active_tab();
     app.paste_review = false;
     app.review_open = false;
     static wchar_t w[ADDR_MAX], err[512];
     static AddrResult r;
     w_from_u8(w, ADDR_MAX, app.review_text, -1);
-    addr_classify(w, cwd_of(t), &r);
-    if (addr_run(&r, cwd_of(t), err, 512)) app_end_edit();
+    addr_classify(w, address_workdir(), &r);
+    if (addr_run(&r, address_workdir(), err, 512)) { history_add(HIST_COMMAND, app.review_text); app_end_edit(); }
     else { char msg[600]; u8_from_w(msg, sizeof msg, err, -1); app_toast("%s", msg); }
 }
 
@@ -341,7 +355,7 @@ static void address_field(Tab *t) {
     BareBox plain = { .pad = { 0, 4, 0, 4 }, .color = { 0, 0, 0, 0 }, .border = 0 };
     plain.pad.top = plain.pad.bottom = (28 - L.font * 1.3f) / 2;   /* the line centred in 28 px */
     BareTextStyle ts = { .font = app.font, .size = L.font + (L.liquid ? 0.5f : 0), .color = L.text };
-    BareState s = bare_input(app.addr, sizeof app.addr, .id = BARE_ID("address"), .style = &plain, .text_style = &ts,
+    BareState s = bare_input(app.addr, sizeof app.addr, .id = BARE_ID("address"), .label = "Address", .style = &plain, .text_style = &ts,
                              .width = BARE_GROW, .caret = L.accent);
     field_was_focused = s.focused;
     if (s.changed) {
@@ -366,7 +380,7 @@ static void address_field(Tab *t) {
                 strcpy(app.addr_seen, app.addr);
                 static wchar_t w[ADDR_MAX];
                 w_from_u8(w, ADDR_MAX, app.addr, -1);
-                addr_classify(w, cwd_of(t), &app.cls);
+                addr_classify(w, address_workdir(), &app.cls);
             }
         }
     }
@@ -417,6 +431,7 @@ static void search_refocus(void) {
 static void contents_toggle(Tab *t) {
     bool on = t->content;
     bare_row(.id = BARE_ID("contents"), .height = 24, .radius = L.liquid ? 12.0f : 4.0f,
+             .a11y = { .role = BARE_ROLE_CHECKBOX, .label = "Search file contents", .checked = on },
              .pad = { 0, on ? 9.0f : 6.0f, 0, on ? 8.0f : 6.0f }, .gap = 5, .align = BARE_CENTER,
              .color = on ? L.sel : BARE_CLEAR, .border = 1, .border_color = on ? L.sel_border : BARE_CLEAR,
              .hover = { .color = on ? L.sel_hover : L.hover }, .animate = L.fast) {
@@ -430,13 +445,18 @@ static void contents_toggle(Tab *t) {
 }
 
 static void search_placeholder(const Tab *t, char *ph, int cap) {
-    if (t->kind == LOC_HOME) snprintf(ph, (size_t)cap, "Search folders and drives");
+    if (t->kind == LOC_HOME) snprintf(ph, (size_t)cap, "Search selected folders");
     else snprintf(ph, (size_t)cap, t->content ? "Search inside files in %s" : "Search %s", t->title);
 }
 
 void ui_toolbar(void) {
     Tab *t = active_tab();
     if (!t) return;
+    if (app.addr_focus_pending) {
+        bare_focus(BARE_ID("address"));
+        bare_edit(BARE_ID("address"), BARE_EDIT_SELECT_ALL);
+        app.addr_focus_pending = false;
+    }
     /* Leaving the field (Escape, a click elsewhere) restores the breadcrumbs, unless the click was in its popup. */
     if (app.editing && bare_focused() != BARE_ID("address") && !app.suggest_hovered && !app.review_open)
         app_end_edit();
@@ -495,6 +515,7 @@ void ui_toolbar(void) {
             if (t->kind == LOC_DIR) contents_toggle(t);
             if (t->filter[0]) {
                 bare_stack(.id = BARE_ID("search_x"), .width = 22, .height = 22, .radius = 11, .align = BARE_CENTER,
+                           .a11y = { .role = BARE_ROLE_BUTTON, .label = "Clear search" },
                            .hover = { .color = L.hover }, .animate = L.fast) {
                     if (bare_this().clicked) t->filter[0] = 0;
                     ui_icon(IC_CLOSE, 9, L.muted);
@@ -534,7 +555,9 @@ void ui_address_popup(void) {
     char p8[ADDR_MAX], a8[ADDR_MAX];
     u8_from_w(p8, sizeof p8, app.cls.path, -1);
     u8_from_w(a8, sizeof a8, app.cls.args, -1);
-    const char *where = t->kind == LOC_DIR ? t->path_u8 : "no working folder (open a folder first)";
+    char where[ADDR_MAX * 3];
+    if (address_workdir()) u8_from_w(where, sizeof where, address_workdir(), -1);
+    else snprintf(where, sizeof where, "no working folder (select a result or open a folder)");
     bare_column(.id = BARE_ID("addr_popup"), .position = BARE_ABSOLUTE, .x = addr_rect.x,
                 .y = addr_rect.y + addr_rect.h + 6, .width = addr_rect.w, .padding = 6, .gap = 2,
                 .radius = L.liquid ? 18.0f : 6.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
@@ -663,7 +686,7 @@ void ui_search_menu(void) {
             bare_row(.width = BARE_GROW, .pad = { 4, 6, 4, 6 }) { bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline); }
         }
         bare_row(.width = BARE_GROW, .pad = { 4, 10, 4, 10 }) {
-            bare_text(content ? "Search inside files" : t->kind == LOC_HOME ? "Search folders and drives" : "Try",
+            bare_text(content ? "Search inside files" : t->kind == LOC_HOME ? "Search selected folders" : "Try",
                       .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = L.faint, .nowrap = true);
         }
         for (int i = 0; i < n; i++) {
@@ -685,9 +708,9 @@ void ui_search_menu(void) {
             }
         }
         bare_row(.width = BARE_GROW, .pad = { 4, 6, 4, 6 }) { bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline); }
-        const char *hint = t->kind == LOC_HOME ? "Searches Desktop, Documents, Downloads, Pictures, Music and Videos"
+        const char *hint = t->kind == LOC_HOME ? "Folder background menu: Include in global search"
                          : content           ? "The page button switches back to names"
-                                             : "Ctrl+Shift+F searches every folder and drive";
+                                             : "Ctrl+Shift+F searches the folders you included";
         bare_row(.width = BARE_GROW, .pad = { 2, 10, 4, 10 }) {
             bare_text(hint, .font = app.font, .size = 11, .color = L.faint, .nowrap = true, .ellipsis = true);
         }
@@ -736,6 +759,7 @@ static void search_pill(Tab *t, float w) {
         if (t->kind == LOC_DIR) contents_toggle(t);
         if (t->filter[0]) {
             bare_stack(.id = BARE_ID("search_x"), .width = 24, .height = 24, .radius = 12, .align = BARE_CENTER,
+                       .a11y = { .role = BARE_ROLE_BUTTON, .label = "Clear search" },
                        .color = L.hover, .hover = { .color = L.press }, .animate = L.fast) {
                 if (bare_this().clicked) t->filter[0] = 0;
                 ui_icon(IC_CLOSE, 9, L.text);
@@ -753,6 +777,11 @@ static const char *greeting(void) {
 void ui_header(void) {
     Tab *t = active_tab();
     if (!t) return;
+    if (app.addr_focus_pending) {
+        bare_focus(BARE_ID("address"));
+        bare_edit(BARE_ID("address"), BARE_EDIT_SELECT_ALL);
+        app.addr_focus_pending = false;
+    }
     if (app.editing && bare_focused() != BARE_ID("address") && !app.suggest_hovered && !app.review_open)
         app_end_edit();
     char summary[256];

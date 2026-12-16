@@ -234,20 +234,57 @@ void path_for_api(wchar_t *out, int cap, const wchar_t *p) {
     out[cap - 1] = 0;
 }
 
+/* Append a distinct argument in the form read by the Windows C runtime and CommandLineToArgvW. */
+bool win_arg_append(wchar_t *cmd, int cap, int *n, const wchar_t *arg) {
+    int k = *n;
+    bool quote = !*arg || wcspbrk(arg, L" \t\"") != NULL;
+    if (k && k < cap) cmd[k++] = L' ';
+    if (quote && k < cap) cmd[k++] = L'"';
+    for (const wchar_t *p = arg;; p++) {
+        int slashes = 0;
+        while (*p == L'\\') { p++; slashes++; }
+        int times = !*p ? (quote ? slashes * 2 : slashes) : *p == L'"' ? slashes * 2 + 1 : slashes;
+        for (int i = 0; i < times && k < cap; i++) cmd[k++] = L'\\';
+        if (!*p) break;
+        if (k < cap) cmd[k++] = *p;
+    }
+    if (quote && k < cap) cmd[k++] = L'"';
+    if (k >= cap) return false;
+    cmd[k] = 0;
+    *n = k;
+    return true;
+}
+
+static bool size_binary;
+void fmt_size_units(bool binary) { size_binary = binary; }
+bool fmt_size_is_binary(void) { return size_binary; }
+
 void fmt_size(char *out, int cap, uint64_t bytes) {
-    /* Explorer's style: KB for files, rounded up, with thousands separators */
+    /* Small sizes in whole KB, rounded up, as Explorer does. Decimal (the default): 1 KB is 1,000 bytes, so a
+     * 2 TB drive reads 2 TB, with trailing zeros dropped (1.5 MB, 12.4 GB). Binary: Explorer's 1,024, exactly. */
     static const char *units[] = { "KB", "MB", "GB", "TB", "PB" };
-    if (bytes < 1000ull * 1024) {
-        uint64_t kb = (bytes + 1023) / 1024;
+    uint64_t base = size_binary ? 1024 : 1000;
+    if (bytes < 1000ull * base) {
+        uint64_t kb = (bytes + base - 1) / base;
         if (kb >= 1000) snprintf(out, (size_t)cap, "%llu,%03llu KB", (unsigned long long)(kb / 1000),
                                  (unsigned long long)(kb % 1000));
         else snprintf(out, (size_t)cap, "%llu KB", (unsigned long long)kb);
         return;
     }
-    double v = (double)bytes / 1024.0;
+    double v = (double)bytes / (double)base;
     int u = 0;
-    while (v >= 1000.0 && u < 4) { v /= 1024.0; u++; }
-    snprintf(out, (size_t)cap, v < 10 ? "%.2f %s" : v < 100 ? "%.1f %s" : "%.0f %s", v, units[u]);
+    /* three figures: move up a unit before rounding would show 1000 */
+    while (v >= 999.5 && u < 4) { v /= (double)base; u++; }
+    int places = v < 9.995 ? 2 : v < 99.95 ? 1 : 0;
+    snprintf(out, (size_t)cap, "%.*f %s", places, v, units[u]);
+    if (size_binary || !places) return;
+    /* decimal: 2.00 TB -> 2 TB, 1.50 MB -> 1.5 MB */
+    char *sp = strchr(out, ' '), *dot = strchr(out, '.');
+    if (!sp || !dot || dot > sp) return;
+    char *end = sp;
+    while (end > dot + 1 && end[-1] == '0') end--;
+    if (end == dot + 1) end = dot;
+    memmove(end, sp, strlen(sp) + 1);
 }
 
 void fmt_time(char *out, int cap, uint64_t filetime) {

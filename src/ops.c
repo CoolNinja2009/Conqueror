@@ -71,6 +71,53 @@ uint32_t ops_new_folder(const wchar_t *dir, const wchar_t *name) {
     return CreateDirectoryW(api, NULL) ? 0 : GetLastError();
 }
 
+uint32_t ops_new_data(const wchar_t *dir, const wchar_t *name, const void *data, uint32_t count) {
+    if (ops_check_name(name) != OPS_NAME_OK) return ERROR_INVALID_NAME;
+    wchar_t dest[32768], api[32768], temp[32768];
+    if (!path_join(dest, countof(dest), dir, name)) return ERROR_FILENAME_EXCED_RANGE;
+    GUID guid;
+    wchar_t id[40], leaf[64];
+    if (FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(&guid, id, countof(id))) return ERROR_GEN_FAILURE;
+    swprintf(leaf, countof(leaf), L".Conqueror-%ls.tmp", id);
+    if (!path_join(temp, countof(temp), dir, leaf)) return ERROR_FILENAME_EXCED_RANGE;
+    path_for_api(api, countof(api), dest);
+    size_t path_bytes = wcslen(api) * sizeof(wchar_t);
+    FILE_RENAME_INFO *rename = calloc(1, sizeof *rename + path_bytes + sizeof(wchar_t));
+    if (!rename) return ERROR_NOT_ENOUGH_MEMORY;
+    rename->FileNameLength = (DWORD)path_bytes;
+    memcpy(rename->FileName, api, path_bytes);
+    path_for_api(api, countof(api), temp);
+    HANDLE h = CreateFileW(api, GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD error = 0;
+    if (h == INVALID_HANDLE_VALUE) error = GetLastError();
+    else {
+        DWORD written = 0;
+        if (!WriteFile(h, data, count, &written, NULL)) error = GetLastError();
+        else if (written != count) error = ERROR_WRITE_FAULT;
+        else if (!FlushFileBuffers(h) || !SetFileInformationByHandle(h, FileRenameInfo, rename,
+                                                                     (DWORD)(sizeof *rename + path_bytes)))
+            error = GetLastError();
+        if (error) {
+            FILE_DISPOSITION_INFO disposition = { TRUE };
+            SetFileInformationByHandle(h, FileDispositionInfo, &disposition, sizeof disposition);
+        }
+        CloseHandle(h);
+    }
+    free(rename);
+    return error;
+}
+
+uint32_t ops_new_text(const wchar_t *dir, const wchar_t *name, const wchar_t *text) {
+    int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, NULL, 0, NULL, NULL);
+    if (!count) return GetLastError();
+    char *utf8 = malloc((size_t)count);
+    if (!utf8) return ERROR_NOT_ENOUGH_MEMORY;
+    int converted = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, utf8, count, NULL, NULL);
+    uint32_t error = converted ? ops_new_data(dir, name, utf8, (uint32_t)converted - 1) : GetLastError();
+    free(utf8);
+    return error;
+}
+
 uint32_t ops_rename(const wchar_t *path, const wchar_t *new_name) {
     if (ops_check_name(new_name) != OPS_NAME_OK) return ERROR_INVALID_NAME;
     wchar_t parent[32768], to[32768], from_api[32768], to_api[32768];
@@ -86,6 +133,10 @@ uint32_t ops_rename(const wchar_t *path, const wchar_t *new_name) {
 
 /* ---- identity, and folders inside folders --------------------------------------------------------------------- */
 
+static OpsId identity_of(const BY_HANDLE_FILE_INFORMATION *fi) {
+    return (OpsId){ fi->dwVolumeSerialNumber, (uint64_t)fi->nFileIndexHigh << 32 | fi->nFileIndexLow };
+}
+
 bool ops_identity(const wchar_t *path, OpsId *id) {
     wchar_t api[32768];
     path_for_api(api, countof(api), path);
@@ -96,8 +147,7 @@ bool ops_identity(const wchar_t *path, OpsId *id) {
     bool ok = GetFileInformationByHandle(h, &fi) != 0;
     CloseHandle(h);
     if (!ok) return false;
-    id->volume = fi.dwVolumeSerialNumber;
-    id->file = ((uint64_t)fi.nFileIndexHigh << 32) | fi.nFileIndexLow;
+    *id = identity_of(&fi);
     return true;
 }
 
@@ -117,11 +167,22 @@ bool ops_inside(const wchar_t *dir, const wchar_t *path) {
 }
 
 uint32_t ops_remove_new_folder(const wchar_t *path, OpsId id) {
-    OpsId now;
-    if (!ops_identity(path, &now) || !ops_same(now, id)) return ERROR_FILE_NOT_FOUND;
     wchar_t api[32768];
     path_for_api(api, countof(api), path);
-    return RemoveDirectoryW(api) ? 0 : GetLastError();   /* fails, and keeps it, once anything is inside */
+    HANDLE h = CreateFileW(api, DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError();
+    BY_HANDLE_FILE_INFORMATION fi;
+    uint32_t result;
+    if (!GetFileInformationByHandle(h, &fi)) result = GetLastError();
+    else if (!(fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+             !ops_same(identity_of(&fi), id)) result = ERROR_FILE_NOT_FOUND;
+    else {
+        FILE_DISPOSITION_INFO disposition = { TRUE };
+        result = SetFileInformationByHandle(h, FileDispositionInfo, &disposition, sizeof disposition) ? 0 : GetLastError();
+    }
+    CloseHandle(h);
+    return result;
 }
 
 /* ---- jobs: Delete, Copy and Move through the shell --------------------------------------------------------------- */
@@ -133,7 +194,7 @@ typedef struct JobItem {
     wchar_t *now;                 /* done: where it is now */
     OpsItemState state;
     uint32_t error;
-    OpsId id;
+    OpsId id, expected;
     bool queued, reported;        /* handed to the shell; the shell said how it went */
 } JobItem;
 
@@ -143,6 +204,7 @@ struct OpsJob {
     int count;
     bool recycle;
     OpsConflict how;
+    OpsId expected_destination;
     HWND owner;
     void (*wake)(void);
     HANDLE thread;
@@ -178,9 +240,21 @@ static HRESULT keep_going(OpsJob *j) {
     return InterlockedCompareExchange(&j->cancel, 0, 0) ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : S_OK;
 }
 
+static bool item_matches(const JobItem *it, OpsId destination) {
+    OpsId id;
+    if ((it->expected.volume || it->expected.file) &&
+        (!ops_identity(it->path, &id) || !ops_same(id, it->expected))) return false;
+    return !(destination.volume || destination.file) ||
+           (ops_identity(it->dir, &id) && ops_same(id, destination));
+}
+
 static HRESULT before(Sink *s, IShellItem *si) {
     int i = item_of(s->job, si);
-    if (i >= 0) InterlockedExchange(&s->job->current, i);
+    if (i >= 0) {
+        InterlockedExchange(&s->job->current, i);
+        JobItem *it = &s->job->items[i];
+        if (!item_matches(it, s->job->expected_destination)) return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    }
     return keep_going(s->job);
 }
 
@@ -280,6 +354,11 @@ static void precheck(OpsJob *j, JobItem *it) {
     wchar_t target[32768], api[32768];
     const wchar_t *leaf = it->name ? it->name : path_leaf(it->path);
     if (path_is_root(it->path)) { it->state = OPS_ITEM_FAILED; it->error = ERROR_ACCESS_DENIED; return; }
+    if (!item_matches(it, j->expected_destination)) {
+        it->state = OPS_ITEM_FAILED;
+        it->error = ERROR_FILE_NOT_FOUND;
+        return;
+    }
     if (!path_join(target, countof(target), it->dir, leaf)) {
         it->state = OPS_ITEM_FAILED;
         it->error = ERROR_FILENAME_EXCED_RANGE;
@@ -437,22 +516,30 @@ OpsJob *ops_delete(const wchar_t *const *paths, int count, bool recycle, void *o
     return job_start(j);
 }
 
-OpsJob *ops_transfer(const wchar_t *const *paths, const wchar_t *const *dirs, const wchar_t *const *names, int count,
-                     bool move, OpsConflict how, void *owner, void (*wake)(void)) {
+OpsJob *ops_transfer_checked(const wchar_t *const *paths, const wchar_t *const *dirs, const wchar_t *const *names,
+                             int count, bool move, OpsConflict how, void *owner, void (*wake)(void),
+                             const OpsId *expected, OpsId destination) {
     if (count <= 0 || !paths || !dirs) return NULL;
     for (int i = 0; i < count; i++)
         if (!paths[i] || !paths[i][0] || !dirs[i] || !dirs[i][0]) return NULL;
     OpsJob *j = job_new(move ? JOB_MOVE : JOB_COPY, count, owner, wake);
     if (!j) return NULL;
     j->how = how;
+    j->expected_destination = destination;
     for (int i = 0; i < count; i++) {
         JobItem *it = &j->items[i];
         it->path = w_dup(paths[i]);
         it->dir = w_dup(dirs[i]);
+        if (expected) it->expected = expected[i];
         if (names && names[i]) it->name = w_dup(names[i]);
         if (!it->path || !it->dir || (names && names[i] && !it->name)) { job_free(j); return NULL; }
     }
     return job_start(j);
+}
+
+OpsJob *ops_transfer(const wchar_t *const *paths, const wchar_t *const *dirs, const wchar_t *const *names, int count,
+                     bool move, OpsConflict how, void *owner, void (*wake)(void)) {
+    return ops_transfer_checked(paths, dirs, names, count, move, how, owner, wake, NULL, (OpsId){ 0 });
 }
 
 void ops_cancel(OpsJob *j) {

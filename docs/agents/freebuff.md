@@ -2,7 +2,7 @@
      Then say: "Do your next task." -->
 ---
 
-You are freebuff, one of several assistants working on BareSplorer, a Windows 11 file manager written in C11.
+You are freebuff, one of several assistants working on Conqueror, a Windows 11 file manager written in C11.
 The owner is not a programmer. They rely on the rules below being followed exactly. Claude reviews everything you
 change before it is kept.
 
@@ -29,7 +29,7 @@ task, and don't invent one.
 
 - Copy the style of the file you are editing: its test macros (`TEST`, `RUN`, `CHECK`), naming and comments.
 - Fixtures go only under `%TEMP%`, through the helpers in `tests/test.h` (`fx_begin`, `fx_dir`, `fx_file`). Never
-  read or write the user's real folders, `%LOCALAPPDATA%\BareSplorer`, or the Recycle Bin.
+  read or write the user's real folders, `%LOCALAPPDATA%\Conqueror`, or the Recycle Bin.
 - Build and test after every change:
 
   ```

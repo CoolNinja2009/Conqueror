@@ -8,6 +8,7 @@
 #include "app.h"
 #include "addr.h"
 #include "clip.h"
+#include "clipboard_files.h"
 #include "ops.h"
 #include "rename.h"
 
@@ -49,6 +50,8 @@ typedef struct Undo {
     wchar_t **back_dir;   /* move: the folder it came from */
     wchar_t **back_name;  /* move: its name there; rename: the old name */
     OpsId *ids;           /* each item's identity when it got there: Undo leaves alone what has changed since */
+    wchar_t *group_path;
+    OpsId group_id;
     char what[NAME_MAX_U8 + 64];
 } Undo;
 
@@ -61,6 +64,7 @@ static void undo_free(Undo *u) {
     free_list(u->back_dir, u->count);
     free_list(u->back_name, u->count);
     free(u->ids);
+    free(u->group_path);
     memset(u, 0, sizeof *u);
 }
 
@@ -84,16 +88,19 @@ static Undo *undo_push(UndoKind kind, int count) {
 
 bool ui_undo_available(void) { return undo_count > 0; }
 
-void ui_undo_new_folder(const wchar_t *path, const char *name) {
+static void undo_new(const wchar_t *path, const char *name, UndoKind kind) {
     OpsId id;
     if (!ops_identity(path, &id)) return;
-    Undo *u = undo_push(UNDO_NEW, 1);
+    Undo *u = undo_push(kind, 1);
     if (!u) return;
     u->count = 1;
     u->now[0] = w_dup(path);
     u->ids[0] = id;
     snprintf(u->what, sizeof u->what, "%s", name);
 }
+
+void ui_undo_new_folder(const wchar_t *path, const char *name) { undo_new(path, name, UNDO_NEW); }
+void ui_undo_new_file(const wchar_t *path, const char *name) { undo_new(path, name, UNDO_COPY); }
 
 void ui_undo_renames(const wchar_t *const *now, const wchar_t *const *old_names, int n) {
     if (n <= 0) return;
@@ -141,6 +148,8 @@ static struct {
     double started;
     bool cancelling;
     int left_alone;            /* undo: items that changed since and were left */
+    wchar_t *group_path;       /* Add to New Folder: remove it only by identity and only when empty */
+    OpsId group_id;
 } X;
 
 /* What failed, kept on screen until it's closed. */
@@ -151,19 +160,29 @@ static struct {
     int lines, more;
 } R;
 
-bool ui_xfer_busy(void) { return X.job != NULL; }
+static struct {
+    ClipboardFiles *job;
+    bool preparing, cancelled;
+    uint32_t tab;
+    wchar_t dest[ADDR_MAX];
+    OpsId destination;
+} V;
+
+bool ui_xfer_busy(void) { return X.job != NULL || V.preparing; }
 
 static void job_clear(void) {
     free_list(X.from_dir, X.count);
     free_list(X.from_name, X.count);
+    free(X.group_path);
     memset(&X, 0, sizeof X);
 }
 
 /* Moves or copies paths into one folder, or, for an undo, each back into its own (dirs and names per item). */
-static bool job_start(JobWhat what, wchar_t **paths, const wchar_t *const *dirs, const wchar_t *const *names, int n,
-                      OpsConflict how, uint32_t tab) {
+static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *const *dirs, const wchar_t *const *names,
+                              int n, OpsConflict how, uint32_t tab, const OpsId *expected, OpsId destination) {
     bool move = what == DO_MOVE || what == DO_UNDO_MOVE;
-    OpsJob *j = ops_transfer((const wchar_t *const *)paths, dirs, names, n, move, how, owner(), app_wake);
+    OpsJob *j = ops_transfer_checked((const wchar_t *const *)paths, dirs, names, n, move, how, owner(), app_wake,
+                                     expected, destination);
     if (!j) { app_toast("Couldn't start. Nothing was changed."); return false; }
     job_clear();
     X.job = j;
@@ -185,6 +204,34 @@ static bool job_start(JobWhat what, wchar_t **paths, const wchar_t *const *dirs,
     else leaf_u8(X.dest_u8, sizeof X.dest_u8, X.dest);
     bare_wake_in(0.35f);
     return true;
+}
+
+uint32_t ui_xfer_group(Tab *t, wchar_t **paths, const OpsId *ids, int n, const wchar_t *parent, const wchar_t *name) {
+    if (X.job) return ERROR_BUSY;
+    wchar_t dest[ADDR_MAX];
+    if (!path_join(dest, ADDR_MAX, parent, name)) return ERROR_FILENAME_EXCED_RANGE;
+    for (int i = 0; i < n; i++)
+        if (ops_inside(dest, paths[i])) return ERROR_CIRCULAR_DEPENDENCY;
+    const wchar_t **dirs = malloc(sizeof *dirs * (size_t)n);
+    wchar_t *record = w_dup(dest);
+    if (!dirs || !record) { free(dirs); free(record); return ERROR_NOT_ENOUGH_MEMORY; }
+    for (int i = 0; i < n; i++) dirs[i] = dest;
+    uint32_t result = ops_new_folder(parent, name);
+    if (!result) {
+        OpsId group;
+        if (!ops_identity(dest, &group)) result = ERROR_FILE_NOT_FOUND;
+        else if (!job_start_checked(DO_MOVE, paths, dirs, NULL, n, OPS_KEEP_BOTH, t->uid, ids, group)) {
+            ops_remove_new_folder(dest, group);
+            result = ERROR_NOT_ENOUGH_MEMORY;
+        } else {
+            X.group_path = record;
+            X.group_id = group;
+            record = NULL;
+        }
+    }
+    free(record);
+    free(dirs);
+    return result;
 }
 
 /* ---- Cut, Copy ------------------------------------------------------------------------------------------------ */
@@ -235,7 +282,10 @@ int ui_xfer_selection(Tab *t, wchar_t ***out) {
 }
 
 bool ui_xfer_can_copy(const Tab *t) { return t && tab_lists(t) && (t->sel.count > 0 || t->focus); }
-bool ui_xfer_can_paste(const Tab *t) { return t && t->kind == LOC_DIR && t->path && !X.job && clip_has_files(); }
+bool ui_xfer_can_paste(const Tab *t) {
+    return t && t->kind == LOC_DIR && t->path && !ui_xfer_busy() &&
+           (clip_has_files() || clipboard_has_virtual_files() || clip_has_image() || clip_has_text());
+}
 
 void ui_xfer_copy(Tab *t, bool cut) {
     if (!ui_xfer_can_copy(t)) return;
@@ -270,6 +320,8 @@ static struct {
     bool move, from_cut;
     uint32_t tab, seq;
     wchar_t **paths;
+    OpsId *ids;
+    OpsId destination;
     int count;
     wchar_t dest[ADDR_MAX];
     char dest_u8[NAME_MAX_U8];
@@ -281,15 +333,16 @@ bool ui_xfer_sheet_open(void);
 
 static void question_close(void) {
     free_list(Q.paths, Q.count);
+    free(Q.ids);
     memset(&Q, 0, sizeof Q);
 }
 
 static void paste_start(wchar_t **paths, int n, bool move, bool from_cut, uint32_t seq, const wchar_t *dest,
-                        uint32_t tab, OpsConflict how) {
+                        uint32_t tab, OpsConflict how, const OpsId *ids, OpsId destination) {
     const wchar_t **dirs = malloc(sizeof *dirs * (size_t)n);
     if (!dirs) return;
     for (int i = 0; i < n; i++) dirs[i] = dest;
-    if (job_start(move ? DO_MOVE : DO_COPY, paths, dirs, NULL, n, how, tab)) {
+    if (job_start_checked(move ? DO_MOVE : DO_COPY, paths, dirs, NULL, n, how, tab, ids, destination)) {
         X.from_cut = from_cut;
         X.seq = seq;
     }
@@ -299,7 +352,7 @@ static void paste_start(wchar_t **paths, int n, bool move, bool from_cut, uint32
 /* Copies or moves list into dest: refuses a folder into itself, asks when names are taken there, then starts.
  * Takes the list over. from_cut: it came off the clipboard as a cut (seq: the clipboard then). */
 static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint32_t seq, const wchar_t *dest,
-                          uint32_t tab) {
+                          uint32_t tab, OpsId *ids, OpsId destination) {
     int here = 0, taken = 0;
     for (int i = 0; i < n; i++) {
         DWORD a = GetFileAttributesW(list[i]);
@@ -308,6 +361,7 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
             leaf_u8(name, sizeof name, list[i]);
             app_toast("\"%s\" can't go inside itself. Choose another folder.", name);
             free_list(list, n);
+            free(ids);
             return;
         }
         if (parent_is(list[i], dest)) here++;
@@ -319,11 +373,13 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
     if (move && here == n) {
         app_toast(n == 1 ? "It's already in this folder." : "They're already in this folder.");
         free_list(list, n);
+        free(ids);
         return;
     }
     if (!taken) {   /* a copy into its own folder gets "name - Copy", as in Explorer */
-        paste_start(list, n, move, from_cut, seq, dest, tab, OPS_KEEP_BOTH);
+        paste_start(list, n, move, from_cut, seq, dest, tab, OPS_KEEP_BOTH, ids, destination);
         free_list(list, n);
+        free(ids);
         return;
     }
     Q.open = true;
@@ -332,6 +388,8 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
     Q.tab = tab;
     Q.seq = seq;
     Q.paths = list;
+    Q.ids = ids;
+    Q.destination = destination;
     Q.count = n;
     Q.taken_count = taken;
     wcsncpy(Q.dest, dest, ADDR_MAX - 1);
@@ -339,22 +397,56 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
     else leaf_u8(Q.dest_u8, sizeof Q.dest_u8, Q.dest);
 }
 
+static bool stage_destination(const wchar_t *dest, uint32_t tab) {
+    if (ui_xfer_busy() || Q.open || V.job || !dest || wcslen(dest) >= ADDR_MAX) return false;
+    if (!ops_identity(dest, &V.destination)) return false;
+    wcscpy(V.dest, dest);
+    V.tab = tab;
+    return true;
+}
+
+static void stage_started(ClipboardFiles *job) {
+    V.job = job;
+    V.preparing = job != NULL;
+    if (job) bare_wake_in(0.1f);
+    else app_toast("Couldn't read the files provided by the other app.");
+}
+
+void ui_xfer_drop_virtual(struct IDataObject *data, const wchar_t *dest) {
+    Tab *t = active_tab();
+    if (stage_destination(dest, t ? t->uid : 0)) stage_started(clipboard_stage_files(data, app_wake));
+    else app_toast("Choose an available folder and wait for other transfers to finish.");
+}
+
 void ui_xfer_paste(Tab *t) {
     if (!t || t->kind != LOC_DIR || !t->path) return;
-    if (X.job) { app_toast("Wait for the current transfer to finish, then paste."); return; }
+    if (ui_xfer_busy()) { app_toast("Wait for the current transfer to finish, then paste."); return; }
     if (Q.open) return;
     wchar_t **list;
     bool cut = false;
     uint32_t seq = clip_seq();
     int n = clip_get_files(&list, &cut, owner());
-    if (!n) { app_toast("There are no files on the clipboard. Copy or cut some first."); return; }
+    if (!n) {
+        if (clipboard_has_virtual_files()) {
+            if (stage_destination(t->path, t->uid)) stage_started(clipboard_stage_paste(app_wake));
+            else app_toast("The destination folder is unavailable.");
+            return;
+        }
+        uint32_t count;
+        void *png = clip_png_copy(owner(), &count);
+        if (png) { ui_ops_paste_png(t, png, count); return; }
+        wchar_t *text = clip_text_copy(owner());
+        if (text) ui_ops_paste_text(t, text);
+        else app_toast("The clipboard has no readable files, screenshot or text.");
+        return;
+    }
     /* clip_get_files' list is freed the same way (malloc'd names in a calloc'd array) */
-    transfer_into(list, n, cut, cut, seq, t->path, t->uid);
+    transfer_into(list, n, cut, cut, seq, t->path, t->uid, NULL, (OpsId){ 0 });
 }
 
 void ui_xfer_drop(const wchar_t *const *paths, int n, bool move, const wchar_t *dest) {
     if (n <= 0 || !dest || !dest[0]) return;
-    if (X.job) { app_toast("Wait for the current transfer to finish, then drop."); return; }
+    if (ui_xfer_busy()) { app_toast("Wait for the current transfer to finish, then drop."); return; }
     if (Q.open) return;
     wchar_t **list = calloc((size_t)n, sizeof *list);
     if (!list) return;
@@ -363,79 +455,170 @@ void ui_xfer_drop(const wchar_t *const *paths, int n, bool move, const wchar_t *
         if (paths[i] && (list[k] = w_dup(paths[i]))) k++;
     if (!k) { free(list); return; }
     Tab *t = active_tab();
-    transfer_into(list, k, move, false, 0, dest, t ? t->uid : 0);
+    transfer_into(list, k, move, false, 0, dest, t ? t->uid : 0, NULL, (OpsId){ 0 });
 }
 
 /* ---- to the other pane: says where first ------------------------------------------------------------------ */
 
 static struct {
-    bool open, move;
+    bool open, move, choose, focus;
     uint32_t tab;
     wchar_t **paths;
+    OpsId *ids;
     int count;
-    wchar_t dest[ADDR_MAX];
     char dest_u8[ADDR_MAX * 3];
     char first[NAME_MAX_U8];
+    char error[160];
 } T;
 
 static void pane_close(void) {
     free_list(T.paths, T.count);
+    free(T.ids);
     memset(&T, 0, sizeof T);
 }
 
-bool ui_xfer_sheet_open(void) { return Q.open || T.open; }
+bool ui_xfer_sheet_open(void) { return Q.open || T.open || V.preparing; }
 
 static void title_row(uint32_t glyph, const char *text, BareColor c);
 static void body(const char *text, BareColor c);
 
-void ui_xfer_to_pane(bool move) {
-    Tab *t = active_tab(), *o = app_other_pane();
-    if (!o) { app_toast("Open split view first. The other pane is where the items go."); return; }
-    if (o->kind != LOC_DIR || !o->path || tab_searching(o)) { app_toast("Open a folder in the other pane first."); return; }
+static void select_destination(const wchar_t *path) {
+    u8_from_w(T.dest_u8, sizeof T.dest_u8, path, -1);
+    T.error[0] = 0;
+}
+
+static void destination_sheet(Tab *t, const wchar_t *const *paths, int n, bool move, Tab *o) {
+    if (!t) return;
     if (X.job) { app_toast("Wait for the current transfer to finish."); return; }
-    if (!ui_xfer_can_copy(t)) { app_toast("Select something to %s first.", move ? "move" : "copy"); return; }
     pane_close();
-    T.count = ui_xfer_selection(t, &T.paths);
-    if (!T.count) return;
+    if (paths && n > 0) {
+        T.paths = calloc((size_t)n, sizeof *T.paths);
+        for (int i = 0; T.paths && i < n; i++) {
+            if (!(T.paths[i] = w_dup(paths[i]))) break;
+            T.count++;
+        }
+        if (T.count != n) { pane_close(); app_toast("Couldn't gather the selection."); return; }
+    } else T.count = ui_xfer_selection(t, &T.paths);
+    if (!T.count) { pane_close(); app_toast("Select something to %s first.", move ? "move" : "copy"); return; }
+    T.ids = calloc((size_t)T.count, sizeof *T.ids);
+    if (!T.ids) { pane_close(); return; }
+    for (int i = 0; i < T.count; i++) {
+        if (!ops_identity(T.paths[i], &T.ids[i])) {
+            pane_close();
+            app_toast("A selected item is unavailable. Refresh and try again.");
+            return;
+        }
+    }
     T.open = true;
     T.move = move;
-    T.tab = o->uid;
-    wcsncpy(T.dest, o->path, ADDR_MAX - 1);
-    u8_from_w(T.dest_u8, sizeof T.dest_u8, T.dest, -1);
+    T.choose = o == NULL;
+    T.focus = T.choose;
+    T.tab = o ? o->uid : t->uid;
+    if (o) select_destination(o->path);
     leaf_u8(T.first, sizeof T.first, T.paths[0]);
     app.menu = MENU_NONE;
 }
 
+void ui_xfer_to_folder(Tab *t, const wchar_t *const *paths, int n, bool move) {
+    destination_sheet(t, paths, n, move, NULL);
+}
+
+void ui_xfer_to_pane(bool move) {
+    Tab *o = app_other_pane();
+    if (!o || o->kind != LOC_DIR || !o->path || tab_searching(o)) {
+        app_toast("Open a folder in the other pane first.");
+        return;
+    }
+    destination_sheet(active_tab(), NULL, 0, move, o);
+}
+
+static void destination_confirm(void) {
+    wchar_t input[ADDR_MAX], dest[ADDR_MAX], api[ADDR_MAX + 16];
+    w_from_u8(input, ADDR_MAX, T.dest_u8, -1);
+    bool absolute = path_is_unc(input) || (input[0] && input[1] == L':' && (input[2] == L'\\' || input[2] == L'/'));
+    if (!absolute || !path_normalize(dest, ADDR_MAX, input)) {
+        snprintf(T.error, sizeof T.error, "Enter a full folder path or choose Browse.");
+        return;
+    }
+    path_for_api(api, countof(api), dest);
+    DWORD attrs = GetFileAttributesW(api);
+    OpsId destination;
+    if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) || !ops_identity(dest, &destination)) {
+        snprintf(T.error, sizeof T.error, "Choose an available destination folder.");
+        return;
+    }
+    wchar_t **list = T.paths;
+    OpsId *ids = T.ids;
+    int count = T.count;
+    bool move = T.move;
+    uint32_t tab = T.tab;
+    T.paths = NULL;
+    T.ids = NULL;
+    T.count = 0;
+    pane_close();
+    transfer_into(list, count, move, false, 0, dest, tab, ids, destination);
+}
+
+static void destination_presets(void) {
+    Tab *other = app_other_pane();
+    if (other && other->kind == LOC_DIR && other->path && !tab_searching(other) &&
+        ui_button(BARE_ID("dest_other"), IC_SIDEBAR, "Other pane", true, false).clicked) select_destination(other->path);
+    if (app.pin_count) body("Pinned folders", L.muted);
+    for (int i = 0; i < app.pin_count; i++) {
+        if (ui_button(BARE_IDI("dest_pin", i), IC_PIN, app.pins[i].name, true, false).clicked) select_destination(app.pins[i].path);
+    }
+    int recent = history_count(HIST_LOCATION);
+    if (recent) body("Recent folders", L.muted);
+    for (int i = 0; i < recent && i < 8; i++) {
+        const char *path = history_at(HIST_LOCATION, i);
+        if (!path) continue;
+        wchar_t folder[ADDR_MAX];
+        w_from_u8(folder, ADDR_MAX, path, -1);
+        char name[NAME_MAX_U8];
+        leaf_u8(name, sizeof name, folder);
+        if (ui_button(BARE_IDI("dest_recent", i), IC_HISTORY, name, true, false).clicked) select_destination(folder);
+    }
+}
+
 static void pane_sheet(void) {
-    if (bare_key_pressed(BARE_KEY_ESCAPE)) { pane_close(); return; }
+    if (bare_key_down(BARE_KEY_ESCAPE)) { pane_close(); return; }
     char title[NAME_MAX_U8 + 64], line[ADDR_MAX * 3 + 64];
     const char *verb = T.move ? "Move" : "Copy";
-    if (T.count == 1) snprintf(title, sizeof title, "%s \"%s\" to the other pane?", verb, T.first);
-    else snprintf(title, sizeof title, "%s %d items to the other pane?", verb, T.count);
+    const char *target = T.choose ? "to Folder" : "to the other pane";
+    if (T.count == 1) snprintf(title, sizeof title, "%s \"%s\" %s", verb, T.first, target);
+    else snprintf(title, sizeof title, "%s %d items %s", verb, T.count, target);
     snprintf(line, sizeof line, "%s into %s", T.count == 1 ? "It goes" : "They go", T.dest_u8);
     bare_stack(.id = BARE_ID("pane_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .a11y = { .role = BARE_ROLE_DIALOG, .label = title },
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("pane_sheet"), .width = 520, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
                     .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
             title_row(T.move ? IC_CUT : IC_COPY, title, L.accent);
-            body(line, L.muted);
+            bool submitted = false;
+            if (T.choose) {
+                BareBox field = { .padding = 8, .color = L.field, .border = 1, .border_color = L.field_border };
+                bare_row(.width = BARE_GROW, .gap = 8) {
+                    if (T.focus) { T.focus = false; bare_focus(BARE_ID("dest_path")); }
+                    BareState s = bare_input(T.dest_u8, sizeof T.dest_u8, .id = BARE_ID("dest_path"), .style = &field,
+                                             .placeholder = "Destination folder", .width = BARE_GROW);
+                    if (s.changed) T.error[0] = 0;
+                    submitted = s.submitted;
+                    if (ui_button(BARE_ID("dest_browse"), IC_FOLDER, "Browse…", true, false).clicked) {
+                        wchar_t path[ADDR_MAX], initial[ADDR_MAX];
+                        w_from_u8(initial, ADDR_MAX, T.dest_u8, -1);
+                        if (shell_pick_folder(initial, path, ADDR_MAX)) select_destination(path);
+                    }
+                }
+                bare_column(.width = BARE_GROW, .height = 184, .scroll = BARE_SCROLL_Y, .gap = 4) { destination_presets(); }
+            } else body(line, L.muted);
+            if (T.error[0]) body(T.error, L.danger);
             bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
                 bool cancel = ui_button(BARE_ID("pane_cancel"), 0, "Cancel", true, false).clicked;
-                bool go = ui_button(BARE_ID("pane_go"), 0, verb, true, true).clicked || bare_key_pressed(BARE_KEY_ENTER);
+                bool go = ui_button(BARE_ID("pane_go"), 0, verb, true, true).clicked || submitted ||
+                          (!T.choose && bare_key_pressed(BARE_KEY_ENTER));
                 if (cancel) pane_close();
-                else if (go) {
-                    wchar_t **list = T.paths;
-                    int n = T.count;
-                    bool move = T.move;
-                    wchar_t dest[ADDR_MAX];
-                    wcscpy(dest, T.dest);
-                    uint32_t tab = T.tab;
-                    T.paths = NULL;
-                    T.count = 0;
-                    pane_close();
-                    transfer_into(list, n, move, false, 0, dest, tab);
-                }
+                else if (go) destination_confirm();
             }
         }
     }
@@ -444,7 +627,7 @@ static void pane_sheet(void) {
 static void question_answer(OpsConflict how) {
     DWORD a = GetFileAttributesW(Q.dest);
     if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
-        paste_start(Q.paths, Q.count, Q.move, Q.from_cut, Q.seq, Q.dest, Q.tab, how);
+        paste_start(Q.paths, Q.count, Q.move, Q.from_cut, Q.seq, Q.dest, Q.tab, how, Q.ids, Q.destination);
     else app_toast("That folder isn't there anymore. Nothing was changed.");
     question_close();
 }
@@ -495,6 +678,10 @@ static void record_undo(void) {
     if (!done) return;
     Undo *u = undo_push(X.what == DO_MOVE ? UNDO_MOVE : UNDO_COPY, done);
     if (!u) return;
+    if (X.group_path) {
+        u->group_path = w_dup(X.group_path);
+        u->group_id = X.group_id;
+    }
     for (int i = 0; i < X.count; i++) {
         const wchar_t *now = NULL;
         OpsId id;
@@ -512,6 +699,16 @@ static void record_undo(void) {
 static void select_result(void) {
     Tab *t = tab_by_uid(X.tab);
     if (!t) return;
+    if (X.group_path) {
+        if (t->kind == LOC_DIR && t->path && parent_is(X.group_path, t->path) && !tab_searching(t)) {
+            tab_select_soon(t, X.dest_u8);
+            tab_reload(t, true);
+        } else if (tab_searching(t)) {
+            wchar_t parent[ADDR_MAX];
+            if (path_parent(X.group_path, parent, ADDR_MAX)) tab_go(t, LOC_DIR, parent, X.dest_u8);
+        }
+        return;
+    }
     if (tab_searching(t)) { tab_reload(t, true); return; }
     for (int i = 0; i < X.count; i++) {
         const wchar_t *now = NULL;
@@ -530,11 +727,56 @@ static void toast_undo(void) {
     if (app.toast_undo) bare_wake_in(6.2f);
 }
 
+static void stage_release(void) {
+    clipboard_stage_free(V.job);
+    memset(&V, 0, sizeof V);
+}
+
+static void stage_update(void) {
+    if (!V.job) return;
+    if (!V.preparing) {
+        if (!X.job && !Q.open) stage_release();
+        return;
+    }
+    uint32_t error;
+    if (!clipboard_stage_done(V.job, &error)) { bare_wake_in(0.1f); return; }
+    V.preparing = false;
+    if (V.cancelled || error || !tab_by_uid(V.tab)) {
+        if (V.cancelled || error == ERROR_CANCELLED) app_toast("Paste cancelled.");
+        else if (error) app_toast("Couldn't read the files from the other app (Windows error 0x%08X).", error);
+        stage_release();
+        return;
+    }
+    int n;
+    const wchar_t *const *items = clipboard_stage_paths(V.job, &n);
+    wchar_t **list = n > 0 ? calloc((size_t)n, sizeof *list) : NULL;
+    OpsId current;
+    if (!ops_identity(V.dest, &current) || !ops_same(current, V.destination)) {
+        free(list);
+        app_toast("The destination folder changed. Paste again to choose it.");
+        stage_release();
+        return;
+    }
+    int copied = 0;
+    for (int i = 0; list && i < n; i++) {
+        if (!(list[i] = w_dup(items[i]))) break;
+        copied++;
+    }
+    if (copied == n && n > 0) transfer_into(list, n, false, false, 0, V.dest, V.tab, NULL, V.destination);
+    else {
+        free_list(list, n);
+        app_toast("Couldn't prepare the files to paste.");
+    }
+    if (!X.job && !Q.open) stage_release();
+}
+
 void ui_xfer_update(void) {
     if (C.count && clip_seq() != C.seq) cut_clear();   /* something else went on the clipboard */
+    stage_update();
     if (!X.job) return;
     OpsResult r;
     if (!ops_finished(X.job, &r)) { bare_wake_in(0.1f); return; }
+    ui_sizes_after_ops();
     bool copy = X.what == DO_COPY, move = X.what == DO_MOVE;
     const char *verb = copy ? "copied" : X.what == DO_UNDO_COPY ? "removed" : "moved";
     char title[200];
@@ -550,6 +792,11 @@ void ui_xfer_update(void) {
             size_t n = strlen(title);
             snprintf(title + n, sizeof title - n, ". %d changed since or couldn't be, so they were left as they are.",
                      r.failed + r.skipped + X.left_alone);
+        }
+        if (X.group_path && !r.aborted && !r.failed && !r.skipped && !X.left_alone) {
+            uint32_t error = ops_remove_new_folder(X.group_path, X.group_id);
+            if (error == ERROR_DIR_NOT_EMPTY)
+                snprintf(title + strlen(title), sizeof title - strlen(title), ". The folder still contains other items.");
         }
         app_toast("%s", title);
     } else if (r.aborted && r.done == 0) {
@@ -572,13 +819,15 @@ void ui_xfer_update(void) {
         else app_toast(copy ? "Copied %d items to %s" : "Moved %d items to %s", r.done, X.dest_u8);
         toast_undo();
     }
-    if (copy || move) select_result();
+    if (move && X.group_path && !r.done) ops_remove_new_folder(X.group_path, X.group_id);
+    else if (copy || move) select_result();
     else {
         Tab *t = tab_by_uid(X.tab);
         if (t && tab_searching(t)) tab_reload(t, true);
     }
     ops_free(X.job);
     job_clear();
+    if (V.job && !V.preparing) stage_release();
 }
 
 /* ---- Undo ------------------------------------------------------------------------------------------------- */
@@ -630,8 +879,9 @@ void ui_undo(void) {
             back = rename_apply((const wchar_t *const *)u->now, names, u->count, errs, NULL);
         }
         int left = u->count - back;
-        if (back && !left) app_toast("Renamed %d back", back);
-        else if (back) app_toast("Renamed %d back. %d changed since or couldn't be, so they were left as they are.", back, left);
+        if (back && !left) app_toast(back == 1 ? "Restored 1 item." : "Restored %d items.", back);
+        else if (back) app_toast("Restored %d of %d items. %d changed since or couldn't be, so they were left as they are.",
+                                 back, back + left, left);
         else app_toast("Nothing could be renamed back. The items were changed since.");
         free(names);
         free(errs);
@@ -643,17 +893,24 @@ void ui_undo(void) {
         if (!same) { app_toast("Those items were moved, renamed or removed since, so nothing was undone."); break; }
         wchar_t **paths = calloc((size_t)same, sizeof *paths);
         const wchar_t **dirs = calloc((size_t)same, sizeof *dirs), **names = calloc((size_t)same, sizeof *names);
+        OpsId *expected = calloc((size_t)same, sizeof *expected);
         int k = 0;
-        for (int i = 0; paths && dirs && names && i < u->count; i++) {
+        for (int i = 0; paths && dirs && names && expected && i < u->count; i++) {
             if (!ok[i] || (u->kind == UNDO_MOVE && !u->back_dir[i])) continue;
             paths[k] = u->now[i];
             dirs[k] = u->back_dir[i];
             names[k] = u->back_name[i];
+            expected[k] = u->ids[i];
             k++;
         }
         bool started = false;
         if (k && u->kind == UNDO_MOVE) {
-            started = job_start(DO_UNDO_MOVE, paths, dirs, names, k, OPS_SKIP, tab);
+            started = job_start_checked(DO_UNDO_MOVE, paths, dirs, names, k, OPS_SKIP, tab, expected, (OpsId){ 0 });
+            if (started && u->group_path) {
+                X.group_path = u->group_path;
+                u->group_path = NULL;
+                X.group_id = u->group_id;
+            }
         } else if (k) {
             /* a copy's undo removes the copies, to the Recycle Bin as Explorer's does */
             OpsJob *j = ops_delete((const wchar_t *const *)paths, k, true, owner(), app_wake);
@@ -672,6 +929,7 @@ void ui_undo(void) {
         free(paths);
         free(dirs);
         free(names);
+        free(expected);
         if (!started) { free(ok); return; }   /* keep the record: it may work on a second try */
         break;
     }
@@ -714,6 +972,7 @@ static void question_sheet(void) {
     if (Q.taken_count == 1) snprintf(title, sizeof title, "\"%s\" is already in %s", Q.taken[0], Q.dest_u8);
     else snprintf(title, sizeof title, "%d names are already in %s", Q.taken_count, Q.dest_u8);
     bare_stack(.id = BARE_ID("xfer_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .a11y = { .role = BARE_ROLE_DIALOG, .label = title },
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("xfer_sheet"), .width = 520, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
@@ -763,6 +1022,7 @@ static void transfer_panel(void) {
     bare_column(.position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW, .justify = BARE_END,
                 .align = BARE_END, .padding = 18, .passthrough = true) {
         bare_column(.id = BARE_ID("xfer_panel"), .width = 380, .padding = 16, .gap = 9, .radius = L.liquid ? 20.0f : 8.0f,
+                    .a11y = { .role = BARE_ROLE_GROUP, .label = running ? title : R.title },
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
                     .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
             if (running) {
@@ -770,7 +1030,11 @@ static void transfer_panel(void) {
                           .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
                 bare_text(sub, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
-                bare_row(.width = BARE_GROW, .height = 4, .radius = 2, .color = L.hairline) {
+                char pct[16];
+                snprintf(pct, sizeof pct, "%d%%", (int)(p.fraction * 100 + 0.5));
+                bare_row(.width = BARE_GROW, .height = 4, .radius = 2, .color = L.hairline,
+                         .a11y = { .role = BARE_ROLE_PROGRESS, .label = title, .value = pct,
+                                   .now = (float)(p.fraction * 100), .max = 100 }) {
                     bare_box(.width = 348.0f * (float)p.fraction, .height = 4, .radius = 2, .color = L.accent,
                              .animate = L.fast);
                 }
@@ -807,4 +1071,18 @@ void ui_xfer_overlay(void) {
     transfer_panel();
     if (Q.open) question_sheet();
     if (T.open) pane_sheet();
+    if (V.preparing) {
+        bare_stack(.id = BARE_ID("attachment_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+                   .a11y = { .role = BARE_ROLE_DIALOG, .label = "Attachments" },
+                   .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, 94)) {
+            bare_column(.width = 440, .padding = 22, .gap = 10, .radius = 10, .color = L.bar, .shadow = L.float_shadow) {
+                title_row(IC_PASTE, "Preparing files from the other app", L.accent);
+                if (ui_button(BARE_ID("attachment_cancel"), 0, V.cancelled ? "Stopping" : "Cancel", !V.cancelled, false).clicked ||
+                    bare_key_down(BARE_KEY_ESCAPE)) {
+                    V.cancelled = true;
+                    clipboard_stage_cancel(V.job);
+                }
+            }
+        }
+    }
 }

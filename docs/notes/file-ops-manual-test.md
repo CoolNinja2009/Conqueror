@@ -5,7 +5,7 @@ Run the numbered steps **twice**, once in Normal and once in Liquid, with a fres
 1. **Prepare the fixture.** From the repository root, run the following in PowerShell. Keep this PowerShell window open; later steps use `$fixture` and `$tag`.
 
    ```powershell
-   $fixture = Join-Path $env:TEMP ('BareSplorer-file-ops-' + [guid]::NewGuid().ToString('N'))
+   $fixture = Join-Path $env:TEMP ('Conqueror-file-ops-' + [guid]::NewGuid().ToString('N'))
    $tag = Split-Path $fixture -Leaf
    powershell -ExecutionPolicy Bypass -File .\tools\make_fixture.ps1 -Path $fixture -Count 50 -Variety
    Set-Content -LiteralPath (Join-Path $fixture "recycle-$tag.txt") -Value 'recycle test'
@@ -15,7 +15,7 @@ Run the numbered steps **twice**, once in Normal and once in Liquid, with a fres
 
    **Expected:** `big` contains 50 files; `Empty folder`, `Nested`, and `Variety` exist; `Variety\read only.txt` has the ReadOnly attribute. The three uniquely named test files exist at the fixture root. Stop if the path is outside `%TEMP%`.
 
-2. **Open the fixture in the first appearance.** Launch the built BareSplorer executable with `$fixture` as its folder argument (for example, `& .\build-msvc\bin\Release\BareSplorer.exe $fixture`). Choose **Normal** from the dock's More menu for the first run and **Liquid** for the second. Return to the fixture root before each root-level action below.
+2. **Open the fixture in the first appearance.** Launch the built Conqueror executable with `$fixture` as its folder argument (for example, `& .\build-msvc\bin\Release\Conqueror.exe $fixture`). Choose **Normal** from the dock's More menu for the first run and **Liquid** for the second. Return to the fixture root before each root-level action below.
 
    **Expected:** the address/location shows this fixture and its items. The selected appearance is visible; the same shortcuts and commands are available in both.
 
@@ -74,23 +74,23 @@ Run the numbered steps **twice**, once in Normal and once in Liquid, with a fres
 
 15. **Check a read-only file.** Open `Variety` and inspect the ReadOnly attribute of `read only.txt` in Windows. Select it and try F2 rename to `read only renamed.txt`; note the outcome. Select whichever name remains, press Delete, and confirm the ordinary Recycle Bin request. Cancel if Windows instead offers permanent deletion.
 
-    **Expected:** BareSplorer reports the actual rename outcome and never replaces another item. If the shell permits the Recycle Bin move, the file appears in the Bin; if it refuses, an actionable error identifies the item and the file remains intact. Canceling a permanent-delete offer also leaves it intact. Record which behavior Windows supplied. No silent permanent deletion counts as a pass.
+    **Expected:** Conqueror reports the actual rename outcome and never replaces another item. If the shell permits the Recycle Bin move, the file appears in the Bin; if it refuses, an actionable error identifies the item and the file remains intact. Canceling a permanent-delete offer also leaves it intact. Record which behavior Windows supplied. No silent permanent deletion counts as a pass.
 
 16. **Check a file held open elsewhere.** At the fixture root, keep the following PowerShell handle open while trying F2 rename of `locked-$tag.txt` to `locked-renamed-$tag.txt`, then Delete on whichever name remains. Confirm the ordinary Recycle Bin request, but cancel any offer to delete permanently. Release the handle afterward.
 
     ```powershell
     $held = [IO.File]::Open((Join-Path $fixture "locked-$tag.txt"), [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-    # After the BareSplorer attempts:
+    # After the Conqueror attempts:
     $held.Dispose()
     ```
 
     **Expected:** an operation blocked by the exclusive handle identifies the file and tells the tester to close it and retry; the file stays intact. If Windows permits an operation, the UI outcome must match the on-disk name and contents, and a recycled file must appear in the Bin. After releasing the handle, retry a previously blocked rename on the still-present file and expect it to succeed.
 
-17. **Check the shell's cannot-recycle warning on a separate test drive.** Use a dedicated USB drive, or another disposable drive confirmed to have no Recycle Bin or a Bin capacity below the test item's size. Make a new uniquely named **test subfolder** on that drive and put one disposable test file inside it. Open that subfolder in BareSplorer, select only that file, and press Delete. Read the Windows shell warning that the item cannot be recycled or is too large; choose **Cancel**. Do not choose permanent deletion for this check.
+17. **Check the shell's cannot-recycle warning on a separate test drive.** Use a dedicated USB drive, or another disposable drive confirmed to have no Recycle Bin or a Bin capacity below the test item's size. Make a new uniquely named **test subfolder** on that drive and put one disposable test file inside it. Open that subfolder in Conqueror, select only that file, and press Delete. Read the Windows shell warning that the item cannot be recycled or is too large; choose **Cancel**. Do not choose permanent deletion for this check.
 
     **Expected:** a Windows warning appears before any permanent deletion. Cancel leaves the file byte-for-byte intact in the test subfolder and absent from the Recycle Bin. Record the warning text and whether the drive lacked a Bin or the item exceeded its limit. If no such warning appears, record this case as untested on that drive; do not infer a pass from a regular Recycle Bin confirmation.
 
-18. **Finish the appearance run.** Check the fixture root and `Variety` in BareSplorer and PowerShell against the outcomes above. Repeat steps 1–17 in the other appearance with a new `$fixture`. Leave the first run's fixture and Recycle Bin items alone until results are recorded; then remove only the uniquely identified disposable test data if desired.
+18. **Finish the appearance run.** Check the fixture root and `Variety` in Conqueror and PowerShell against the outcomes above. Repeat steps 1–17 in the other appearance with a new `$fixture`. Leave the first run's fixture and Recycle Bin items alone until results are recorded; then remove only the uniquely identified disposable test data if desired.
 
     **Expected:** Normal and Liquid give the same operation results, confirmations, selection updates, and error handling. Any failure is logged with the appearance, step number, visible message, and actual filesystem state.
 

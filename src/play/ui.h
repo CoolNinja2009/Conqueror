@@ -74,5 +74,6 @@ void ui_open_path(const char *path, int index);   /* dropped or chosen: a video,
 void ui_frame(void);
 void ui_file_loaded(void);
 bool ui_key(WPARAM vk);       /* keys the controls take before mpv (Esc closes a menu) */
+bool ui_over_controls(void);  /* the mouse is on a control, a menu or the options panel: its clicks aren't mpv's */
 
 #endif

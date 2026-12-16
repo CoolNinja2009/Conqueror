@@ -31,19 +31,28 @@ enum {
     A_DARK, A_LIGHT, A_FOLLOW, A_CLEAR, A_FROST, A_TERMINAL, A_COPY_PATH, A_PROPS, A_HOME, A_THISPC, A_UP,
     A_BACK, A_FORWARD, A_REFRESH, A_ADDRESS, A_FIND, A_EVERYWHERE, A_CONTENTS, A_RESTORE, A_SAVE_FOLDER,
     A_SAVE_SUBTREE, A_SAVE_ALL, A_INHERIT, A_CLEAR_HISTORY, A_SPLIT, A_OTHER_PANE, A_COPY_PANE, A_MOVE_PANE, A_SHARE,
-    A_MARK_WATCHED, A_CLEAR_PROGRESS, A_PLAY, A_START_OVER, A_USE_MPV, A_USE_VLC
+    A_MARK_WATCHED, A_CLEAR_PROGRESS, A_PLAY, A_START_OVER, A_USE_MPV, A_USE_VLC, A_LOCATE_MPV, A_CONTINUE_WATCHING, A_SORT_WATCHED,
+    A_GROUP, A_LIST, A_LENGTH, A_SIZE_CALC, A_SIZE_RECALC, A_SIZE_AUTO, A_SIZE_DEC, A_SIZE_BIN, A_PRIVATE_PLAYBACK, A_MOVE_TO, A_COPY_TO, A_MOVE_TAB, A_ADD_SEARCH_ROOT, A_LOCATE_CODE, A_OPEN_CODE,
+    A_PAUSE_INDEX, A_REBUILD_INDEX, A_SETTINGS, A_REMOVE_INDEX, A_SEARCH_CLOUD, A_REMOVE_SEARCH_ROOT = 1000
 };
 
 static const struct { int action; uint32_t icon; const char *label; const char *keys; } commands[] = {
     { A_NEW_TAB, IC_ADD, "New tab", "Ctrl+T" },
     { A_CLOSE_TAB, IC_CLOSE, "Close tab", "Ctrl+W" },
+    { A_MOVE_TAB, IC_OPEN, "Move tab to a new window", "" },
     { A_REOPEN, IC_BACK, "Reopen closed tab", "Ctrl+Shift+T" },
     { A_NEW_FOLDER, IC_FOLDER, "New folder", "Ctrl+Shift+N" },
+    { A_GROUP, IC_FOLDER, "Add to New Folder", "" },
+    { A_MOVE_TO, IC_CUT, "Move to Folder", "" },
+    { A_COPY_TO, IC_COPY, "Copy to Folder", "" },
     { A_PASTE, IC_PASTE, "Paste", "Ctrl+V" },
     { A_UNDO, IC_BACK, "Undo", "Ctrl+Z" },
     { A_SELECT_ALL, IC_CHECK, "Select all", "Ctrl+A" },
     { A_FIND, IC_SEARCH, "Search this folder", "Ctrl+F" },
-    { A_EVERYWHERE, IC_SEARCH, "Search every folder and drive", "Ctrl+Shift+F" },
+    { A_EVERYWHERE, IC_SEARCH, "Search selected folders globally", "Ctrl+Shift+F" },
+    { A_PAUSE_INDEX, IC_SEARCH, "Pause or resume local indexing", "" },
+    { A_REBUILD_INDEX, IC_REFRESH, "Rebuild local search index", "" },
+    { A_REMOVE_INDEX, IC_DELETE, "Remove local search index", "" },
     { A_CONTENTS, IC_DOC, "Search inside files", "" },
     { A_ADDRESS, IC_RENAME, "Edit the address", "Ctrl+L" },
     { A_PREVIEW, IC_PREVIEW, "Show or hide the preview pane", "Alt+P" },
@@ -58,13 +67,22 @@ static const struct { int action; uint32_t icon; const char *label; const char *
     { A_OTHER_PANE, IC_SIDEBAR, "Switch to the other pane", "F6" },
     { A_COPY_PANE, IC_COPY, "Copy the selection to the other pane", "" },
     { A_MOVE_PANE, IC_CUT, "Move the selection to the other pane", "" },
+    { A_SETTINGS, IC_SETTINGS, "Settings", "Ctrl+," },
     { A_CLEAR_HISTORY, IC_HISTORY, "Clear history: recent locations, searches, closed tabs, commands", "" },
     { A_DETAILS, IC_LIST, "View as details", "" },
+    { A_LIST, IC_LIST, "View as list", "" },
     { A_TILES, IC_TILES, "View as thumbnails", "" },
+    { A_LENGTH, IC_VIEW, "Show or hide the video Length column", "" },
+    { A_SIZE_CALC, IC_REFRESH, "Calculate now", "" },
+    { A_SIZE_RECALC, IC_REFRESH, "Recalculate", "" },
+    { A_SIZE_AUTO, IC_FOLDER, "Calculate folder sizes automatically: on or off", "" },
+    { A_SIZE_DEC, IC_VIEW, "Sizes: 1 KB = 1,000 bytes", "" },
+    { A_SIZE_BIN, IC_VIEW, "Sizes: 1 KB = 1,024 bytes, as Explorer", "" },
     { A_SORT_NAME, IC_SORT, "Sort by name", "" },
     { A_SORT_DATE, IC_SORT, "Sort by date modified", "" },
     { A_SORT_TYPE, IC_SORT, "Sort by type", "" },
     { A_SORT_SIZE, IC_SORT, "Sort by size", "" },
+    { A_SORT_WATCHED, IC_SORT, "Sort by last watched", "" },
     { A_LIQUID, IC_COLOR, "Appearance: Liquid", "" },
     { A_NORMAL, IC_COLOR, "Appearance: Normal (Explorer)", "" },
     { A_DARK, IC_COLOR, "Theme: dark", "" },
@@ -73,13 +91,19 @@ static const struct { int action; uint32_t icon; const char *label; const char *
     { A_CLEAR, IC_COLOR, "Glass: clear", "" },
     { A_FROST, IC_COLOR, "Glass: frosted", "" },
     { A_TERMINAL, IC_CMD, "Open in Terminal", "" },
+    { A_OPEN_CODE, IC_OPEN, "Open with Code", "" },
+    { A_LOCATE_CODE, IC_OPEN, "Locate Code", "" },
     { A_COPY_PATH, IC_LINK, "Copy folder path", "" },
     { A_PROPS, IC_INFO, "Folder properties", "" },
     { A_SHARE, IC_SHARE, "Share the selection", "" },
     { A_PLAY, IC_PLAY, "Play or resume the video", "" },
+    { A_PRIVATE_PLAYBACK, IC_PLAY, "Private playback: on or off", "" },
+    { A_CONTINUE_WATCHING, IC_PLAY, "Continue watching: show or hide unfinished videos", "" },
     { A_START_OVER, IC_START_OVER, "Start the video over", "" },
     { A_USE_MPV, IC_PLAY, "Play videos in mpv", "" },
     { A_USE_VLC, IC_PLAY, "Play videos in VLC", "" },
+    { A_LOCATE_MPV, IC_PLAY, "Locate mpv", "" },
+    { A_SEARCH_CLOUD, IC_SEARCH, "Search online-only files too", "" },
     { A_MARK_WATCHED, IC_CHECK, "Mark watched", "" },
     { A_CLEAR_PROGRESS, IC_HISTORY, "Clear progress", "" },
     { A_HOME, IC_HOME, "Go Home", "" },
@@ -192,6 +216,15 @@ static void rank(void) {
         if (i != app.active && app.tabs[i]->title[0]) add(G_TAB, IC_TILES, app.tabs[i]->title, "", i, 0);
     for (size_t i = 0; i < countof(commands); i++)
         add(G_CMD, commands[i].icon, commands[i].label, commands[i].keys, commands[i].action, 0);
+    Tab *t = active_tab();
+    if (t && t->kind == LOC_DIR && !search_root_contains(t->path))
+        add(G_CMD, IC_SEARCH, "Include this folder in global search", "", A_ADD_SEARCH_ROOT, 0);
+    for (int i = 0; i < search_root_count(); i++) {
+        char path[ADDR_MAX * 3], label[ADDR_MAX * 3 + 48];
+        u8_from_w(path, sizeof path, search_root_at(i), -1);
+        snprintf(label, sizeof label, "Remove global search folder: %s", path);
+        add(G_CMD, IC_SEARCH, label, "", A_REMOVE_SEARCH_ROOT + i, 0);
+    }
     qsort(P.cands, (size_t)P.count, sizeof *P.cands, by_score);
     if (P.count > 9) P.count = 9;
     if (P.text[0] && P.count < MAX_CANDS) {   /* always offered last: search everywhere for the text */
@@ -199,7 +232,7 @@ static void rank(void) {
         memset(c, 0, sizeof *c);
         c->group = G_SEARCH;
         c->icon = IC_SEARCH;
-        snprintf(c->label, sizeof c->label, "Search every folder and drive for \"%s\"", P.text);
+        snprintf(c->label, sizeof c->label, "Search selected folders for \"%s\"", P.text);
         c->action = A_EVERYWHERE;
     }
 }
@@ -216,11 +249,44 @@ static void everywhere(Tab *t, const char *text) {
 
 static void command(Tab *t, int a) {
     bool dir = t->kind == LOC_DIR;
+    if (a >= A_REMOVE_SEARCH_ROOT) {
+        const wchar_t *root = search_root_at(a - A_REMOVE_SEARCH_ROOT);
+        if (root) search_root_toggle(root);
+        return;
+    }
     switch (a) {
+    case A_PAUSE_INDEX: {
+        bool pause = !search_index_paused();
+        search_index_pause(pause);
+        app_toast(pause ? "Local indexing paused." : "Local indexing resumed.");
+        break;
+    }
+    case A_REBUILD_INDEX: search_index_reset(false); app_toast("Rebuilding the local search index."); break;
+    case A_REMOVE_INDEX: search_index_reset(true); app_toast("Removing the local index and pausing indexing."); break;
+    case A_LOCATE_CODE: ui_locate_code(); break;
+    case A_LOCATE_MPV: ui_locate_mpv(); break;
+    case A_OPEN_CODE: {
+        wchar_t **paths = NULL;
+        int n = ui_xfer_selection(t, &paths);
+        if (n) ui_open_code((const wchar_t *const *)paths, n);
+        else if (dir) {
+            const wchar_t *one[] = { t->path };
+            ui_open_code(one, 1);
+        }
+        else app_toast("Select files or open a folder first.");
+        for (int i = 0; i < n; i++) free(paths[i]);
+        free(paths);
+        break;
+    }
+    case A_ADD_SEARCH_ROOT: if (dir) search_root_toggle(t->path); break;
     case A_NEW_TAB: app_new_tab(t->kind, t->path, true); break;
     case A_CLOSE_TAB: app_close_tab(app.active); break;
+    case A_MOVE_TAB: app_move_tab_to_window(); break;
     case A_REOPEN: app_reopen_tab(); break;
     case A_NEW_FOLDER: if (ui_ops_can_new(t)) ui_ops_new_folder(t); else app_toast("Open a folder first"); break;
+    case A_GROUP: ui_ops_group(t, NULL, 0); break;
+    case A_MOVE_TO: ui_xfer_to_folder(t, NULL, 0, true); break;
+    case A_COPY_TO: ui_xfer_to_folder(t, NULL, 0, false); break;
     case A_PASTE: if (ui_xfer_can_paste(t)) ui_xfer_paste(t); else app_toast("Nothing to paste here"); break;
     case A_UNDO: ui_undo(); break;
     case A_SELECT_ALL: tab_select_all(t); break;
@@ -234,8 +300,8 @@ static void command(Tab *t, int a) {
         break;
     case A_RESTORE:
         app.restore_session = !app.restore_session;
-        app_toast(app.restore_session ? "Your tabs will reopen when BareSplorer starts."
-                                      : "BareSplorer will start with a new tab.");
+        app_toast(app.restore_session ? "Your tabs will reopen when Conqueror starts."
+                                      : "Conqueror will start with a new tab.");
         break;
     case A_SAVE_FOLDER: if (dir) views_save(t, VIEW_FROM_FOLDER); else app_toast("Open a folder first"); break;
     case A_SAVE_SUBTREE: if (dir) views_save(t, VIEW_FROM_SUBTREE); else app_toast("Open a folder first"); break;
@@ -244,12 +310,25 @@ static void command(Tab *t, int a) {
         if (dir && views_has_own(t)) views_forget(t);
         else app_toast("This folder has no view of its own");
         break;
+    case A_SETTINGS: ui_settings_open(); break;
     case A_CLEAR_HISTORY: ui_history_open(); break;
     case A_SPLIT: app_split(!app.split); break;
     case A_OTHER_PANE: if (app.split) app.pane = !app.pane; else app_toast("Open split view first"); break;
     case A_COPY_PANE: ui_xfer_to_pane(false); break;
     case A_MOVE_PANE: ui_xfer_to_pane(true); break;
     case A_DETAILS: t->mode = VIEW_DETAILS; t->reveal = true; break;
+    case A_LIST: t->mode = VIEW_LIST; t->reveal = true; break;
+    case A_LENGTH: app.show_length = !app.show_length; break;
+    case A_SIZE_CALC: case A_SIZE_RECALC: ui_sizes_calculate(t); break;
+    case A_SIZE_AUTO: ui_sizes_toggle_auto(); break;
+    case A_SIZE_DEC: app_size_units(false); break;
+    case A_SIZE_BIN: app_size_units(true); break;
+    case A_PRIVATE_PLAYBACK: {
+        bool on = !watch_private();
+        watch_set_private(on);
+        app_toast(on ? "Private playback on for new videos." : "Private playback off for new videos.");
+        break;
+    }
 
 
     case A_TILES: t->mode = VIEW_TILES; t->reveal = true; break;
@@ -276,6 +355,14 @@ static void command(Tab *t, int a) {
         else app_toast("Select files to share first");
         break;
     case A_PLAY: ui_ops_play(t, ui_ops_play_target(t), true, PLAYER_PREFERRED); break;
+    case A_CONTINUE_WATCHING:
+        if (tab_lists(t)) tab_watch_filter(t, !t->continue_watching);
+        else app_toast("Open a folder first.");
+        break;
+    case A_SORT_WATCHED:
+        if (tab_lists(t)) tab_watch_sort(t, true);
+        else app_toast("Open a folder first.");
+        break;
     case A_START_OVER: ui_ops_play(t, ui_ops_play_target(t), false, PLAYER_PREFERRED); break;
     case A_USE_MPV: case A_USE_VLC: {
         PlayerKind k = a == A_USE_VLC ? PLAYER_VLC : PLAYER_MPV;
@@ -286,6 +373,7 @@ static void command(Tab *t, int a) {
     }
     case A_MARK_WATCHED: ui_ops_mark_watched(t); break;
     case A_CLEAR_PROGRESS: ui_ops_clear_progress(t); break;
+    case A_SEARCH_CLOUD: ui_ops_search_cloud(t); break;
     case A_PROPS: if (dir) shell_properties(t->path); else app_toast("Open a folder first"); break;
     case A_HOME: tab_go(t, LOC_HOME, NULL, NULL); break;
     case A_THISPC: tab_go(t, LOC_THISPC, NULL, NULL); break;
@@ -342,6 +430,7 @@ void ui_palette(void) {
     float w = app.win.x - 80 < 640 ? app.win.x - 80 : 640;
     const Cand *chosen = NULL;
     bare_stack(.id = BARE_ID("pal_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .a11y = { .role = BARE_ROLE_DIALOG, .label = "Command palette" },
                .align = BARE_START, .justify = BARE_CENTER,
                .color = BARE_RGBA(0, 0, 0, L.dark ? 70 : 40), .animate = L.ui) {
         if (bare_this().clicked && P.frame > P.opened_frame + 1) { P.open = false; }
@@ -359,7 +448,8 @@ void ui_palette(void) {
                     if (P.frame <= P.opened_frame + 1) bare_focus(BARE_ID("pal_field"));
                     BareState f = bare_input(P.text, sizeof P.text, .id = BARE_ID("pal_field"), .style = &plain,
                                              .text_style = &ts, .width = BARE_GROW, .caret = L.accent,
-                                             .placeholder = "Type a command, a place, a drive or a path");
+                                             .placeholder = "Type a command, a place, a drive or a path",
+                                             .label = "Command or place");
                     if (f.submitted && P.count) chosen = &P.cands[P.hot < P.count ? P.hot : 0];
                     bare_stack(.height = 22, .pad = { 0, 7, 0, 7 }, .radius = L.r_chip, .align = BARE_CENTER,
                                .border = 1, .border_color = L.hairline) {
@@ -368,12 +458,15 @@ void ui_palette(void) {
                 }
                 bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
                 bare_box(.height = 4);
+                bare_column(.width = BARE_GROW, .gap = 2, .a11y = { .role = BARE_ROLE_LIST, .label = "Results" })
                 for (int i = 0; i < P.count; i++) {
                     const Cand *c = &P.cands[i];
                     bool hot = i == P.hot;
                     bare_row(.id = BARE_IDI("pal_row", P.seq * 64u + (uint32_t)i), .width = BARE_GROW, .height = 40,
                              .pad = { 0, 12, 0, 12 }, .gap = 12, .align = BARE_CENTER, .radius = L.r_control,
                              .color = hot ? L.accent_soft : BARE_CLEAR, .hover = { .color = hot ? L.accent_soft : L.hover },
+                             .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = c->label, .value = group_names[c->group],
+                                       .keys = c->keys, .selected = hot, .index = i + 1, .count = P.count },
                              .animate = L.fast) {
                         BareState s = bare_this();
                         if (s.clicked) chosen = c;

@@ -238,7 +238,7 @@ static void system_cmd(wchar_t *out, int cap) {
  * and stop (exit outside a batch file closes this cmd, so nothing else runs). */
 static int unc_prefix(wchar_t *out, int cap, const wchar_t *unc) {
     int n = _snwprintf(out, (size_t)cap,
-                       L"pushd \"%ls\" || (echo. & echo BareSplorer could not map \"%ls\" for Command Prompt. & pause & exit)",
+                       L"pushd \"%ls\" || (echo. & echo Conqueror could not map \"%ls\" for Command Prompt. & pause & exit)",
                        unc, unc);
     return n < 0 ? 0 : n;
 }

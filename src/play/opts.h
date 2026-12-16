@@ -1,5 +1,5 @@
 /* opts.h: every mpv option, command and key binding, from mpv itself, in one searchable panel. Options changed here
- * apply at once and are kept in %APPDATA%\BareSplorer\player.conf (mpv's config syntax), loaded at every start. */
+ * apply at once and are kept in %APPDATA%\Conqueror\player.conf (mpv's config syntax), loaded at every start. */
 #ifndef PLAY_OPTS_H
 #define PLAY_OPTS_H
 

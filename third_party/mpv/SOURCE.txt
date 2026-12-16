@@ -1,11 +1,11 @@
-BareSplorer Player plays video with libmpv-2.dll, mpv's library, unchanged.
+Conqueror Player plays video with libmpv-2.dll, mpv's library, unchanged.
 
 mpv is free software under the GNU General Public License, version 2 or later (LICENSE.GPL); Copyright lists
-which parts are under which license. The copy shipped with BareSplorer is the libmpv development build
+which parts are under which license. The copy shipped with Conqueror is the libmpv development build
 mpv-dev-x86_64-20261208-git-afd386480c made by shinchiro's mpv-winbuild-cmake.
 
 Source code:
   mpv, at the commit this build was made from:  https://github.com/mpv-player/mpv/tree/afd386480c
   the build recipe and the libraries in it:      https://github.com/shinchiro/mpv-winbuild-cmake
 
-client.h, the header BareSplorer compiles against, is mpv's own (ISC license, at its top).
+client.h, the header Conqueror compiles against, is mpv's own (ISC license, at its top).

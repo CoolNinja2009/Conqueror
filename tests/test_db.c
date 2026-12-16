@@ -1,6 +1,6 @@
 /* Saved state: first open and migrations, settings across a reopen, queued jobs, and the fallbacks for a
- * damaged, read-only or newer file. Every case uses its own BARESPLORER_STATE_DIR under %TEMP%, so the real
- * %LOCALAPPDATA%\BareSplorer is never touched. */
+ * damaged, read-only or newer file. Every case uses its own CONQUEROR_STATE_DIR under %TEMP%, so the real
+ * %LOCALAPPDATA%\Conqueror is never touched. */
 #include "test.h"
 #include "db.h"
 #include "util.h"
@@ -13,7 +13,7 @@ static void use_state_dir(const wchar_t *rel) {
     wchar_t dir[MAX_PATH * 2];
     fx_dir(rel);
     fx_path(dir, rel);
-    SetEnvironmentVariableW(L"BARESPLORER_STATE_DIR", dir);
+    SetEnvironmentVariableW(L"CONQUEROR_STATE_DIR", dir);
     _snwprintf(state_file, countof(state_file), L"%ls\\state.db", dir);
 }
 
@@ -281,7 +281,7 @@ TEST(state_folder_that_is_a_file) {
     fx_file(L"not_a_folder", "this file sits where the state folder should be");
     wchar_t p[MAX_PATH * 2];
     fx_path(p, L"not_a_folder");
-    SetEnvironmentVariableW(L"BARESPLORER_STATE_DIR", p);
+    SetEnvironmentVariableW(L"CONQUEROR_STATE_DIR", p);
     _snwprintf(state_file, countof(state_file), L"%ls\\state.db", p);
     CHECK(db_open() == DB_NOT_SAVED);
     CHECK(db_problem()[0] != 0);

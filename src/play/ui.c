@@ -52,9 +52,11 @@ static void icon(uint32_t cp, float size, BareColor color) {
     bare_text(u8, .font = P.icons, .size = size, .color = color, .nowrap = true);
 }
 
-static bool icon_button(BareId id, uint32_t cp, float size, float box, bool on) {
+/* name: what a screen reader calls it */
+static bool icon_button(BareId id, const char *name, uint32_t cp, float size, float box, bool on) {
     bool clicked = false;
     bare_row(.id = id, .width = box, .height = box, .radius = box * 0.3f, .align = BARE_CENTER, .justify = BARE_CENTER,
+             .a11y = { .role = BARE_ROLE_BUTTON, .label = name },
              .color = on ? BARE_RGBA(72, 160, 255, 70) : BARE_CLEAR, .hover = { .color = HOVER },
              .press = { .scale = 0.9f }, .cursor = BARE_CURSOR_HAND, .animate = FADE) {
         clicked = bare_this().clicked;
@@ -83,6 +85,7 @@ static double now(void) { return bare_time(); }
 static bool menu_row(BareId id, const char *label, const char *detail, bool checked) {
     bool clicked = false;
     bare_row(.id = id, .width = BARE_GROW, .pad = { 7, 12, 7, 8 }, .gap = 8, .radius = 8, .align = BARE_CENTER,
+             .a11y = { .role = BARE_ROLE_MENU_ITEM, .label = label, .help = detail, .checked = checked },
              .hover = { .color = HOVER }, .cursor = BARE_CURSOR_HAND, .animate = FADE) {
         clicked = bare_this().clicked;
         bare_row(.width = 16, .justify = BARE_CENTER) {
@@ -223,7 +226,10 @@ static void menu_panel(BareVec2 size) {
     bare_column(.id = BARE_ID("menu"), .position = BARE_ABSOLUTE, .anchor = y < 0 ? BARE_BOTTOM_LEFT : BARE_TOP_LEFT,
                 .x = x, .y = y < 0 ? -112 : fminf(y, size.y - 40), .width = w, .max_height = size.y - 140,
                 .scroll = BARE_SCROLL_Y, .padding = 6, .gap = 1, .radius = 14, .color = BARE_RGBA(22, 22, 28, 240),
-                .border = 1, .border_color = BARE_RGBA(255, 255, 255, 18), .shadow = SHADOW) {
+                .border = 1, .border_color = BARE_RGBA(255, 255, 255, 18), .shadow = SHADOW,
+                .a11y = { .role = BARE_ROLE_MENU, .label = U.menu == MENU_AUDIO ? "Audio" : U.menu == MENU_SUBS ? "Subtitles" :
+                                                           U.menu == MENU_SPEED ? "Speed" : U.menu == MENU_PLAYLIST ? "Playlist" :
+                                                           "Player" }) {
         MARK();
         switch (U.menu) {
         case MENU_AUDIO: menu_heading("AUDIO"); tracks_menu("audio", "aid"); break;
@@ -250,7 +256,13 @@ static void timeline(void) {
     double dur = P.dur > 0 ? P.dur : 0;
     BareState s = bare_box(.id = BARE_ID("seek_probe"), .width = BARE_GROW, .height = 0);
     (void)s;
-    bare_stack(.id = BARE_ID("seek"), .width = BARE_GROW, .height = 22, .align = BARE_CENTER, .cursor = dur > 0 ? BARE_CURSOR_HAND : 0) {
+    char at_text[64], at_a[24], at_b[24];
+    fmt_time(at_a, sizeof at_a, U.dragging ? U.drag_t : P.pos);
+    fmt_time(at_b, sizeof at_b, dur);
+    snprintf(at_text, sizeof at_text, "%s of %s", at_a, at_b);
+    bare_stack(.id = BARE_ID("seek"), .width = BARE_GROW, .height = 22, .align = BARE_CENTER, .cursor = dur > 0 ? BARE_CURSOR_HAND : 0,
+               .a11y = { .role = BARE_ROLE_SLIDER, .label = "Position", .value = at_text, .read_only = true,
+                         .now = (float)(P.pos > 0 ? P.pos : 0), .max = (float)dur }) {
         BareState st = bare_this();
         float w = st.rect.w > 0 ? st.rect.w : 1;
         float mx = bare_mouse().x - st.rect.x;
@@ -326,29 +338,29 @@ static void top_bar(BareVec2 size, bool show) {
              .window_drag = !P.fullscreen) {
         bare_row(.pad = { 7, 14, 7, 14 }, .radius = 12, .color = PANEL, .max_width = size.x * 0.6f, .passthrough = true) {
             MARK();
-            bare_text(P.title[0] ? P.title : "BareSplorer Player", .size = 13, .weight = BARE_SEMIBOLD, .color = BARE_WHITE,
+            bare_text(P.title[0] ? P.title : "Conqueror Player", .size = 13, .weight = BARE_SEMIBOLD, .color = BARE_WHITE,
                       .nowrap = true, .ellipsis = true, .max_lines = 1);
         }
         bare_box(.width = BARE_GROW, .height = 1, .passthrough = true);
         bare_row(.radius = 12, .color = PANEL, .padding = 2, .gap = 2) {
             MARK();
-            if (icon_button(BARE_ID("w_pip"), IC_PIP, 13, 34, P.pip)) win_pip(!P.pip);
-            if (!P.fullscreen && icon_button(BARE_ID("w_min"), IC_MIN, 11, 34, false)) win_minimize();
+            if (icon_button(BARE_ID("w_pip"), "Picture in picture", IC_PIP, 13, 34, P.pip)) win_pip(!P.pip);
+            if (!P.fullscreen && icon_button(BARE_ID("w_min"), "Minimize", IC_MIN, 11, 34, false)) win_minimize();
             if (P.fullscreen) {
-                if (icon_button(BARE_ID("w_unfull"), IC_UNFULL, 12, 34, false)) mpv_set_flag("fullscreen", false);
-            } else if (icon_button(BARE_ID("w_max"), IsZoomed(P.overlay) ? IC_RESTORE : IC_MAX, 11, 34, false)) {
+                if (icon_button(BARE_ID("w_unfull"), "Exit full screen", IC_UNFULL, 12, 34, false)) mpv_set_flag("fullscreen", false);
+            } else if (icon_button(BARE_ID("w_max"), IsZoomed(P.overlay) ? "Restore" : "Maximize", IsZoomed(P.overlay) ? IC_RESTORE : IC_MAX, 11, 34, false)) {
                 bare_window_maximize();
             }
-            if (icon_button(BARE_ID("w_close"), IC_CLOSE, 11, 34, false)) mpv_cmd("quit", NULL, NULL);
+            if (icon_button(BARE_ID("w_close"), "Close", IC_CLOSE, 11, 34, false)) mpv_cmd("quit", NULL, NULL);
         }
     }
 }
 
 static void volume_control(void) {
-    if (icon_button(BARE_ID("mute"), P.mute || P.volume <= 0 ? IC_MUTE : IC_VOLUME, 15, 36, false)) mpv_cmd("cycle", "mute", NULL);
+    if (icon_button(BARE_ID("mute"), P.mute || P.volume <= 0 ? "Unmute" : "Mute", P.mute || P.volume <= 0 ? IC_MUTE : IC_VOLUME, 15, 36, false)) mpv_cmd("cycle", "mute", NULL);
     if (!U.volume_drag) U.volume = (float)P.volume;
     float v = U.volume;
-    if (bare_slider(&v, 0, 100, .id = BARE_ID("volume"), .width = 84)) {
+    if (bare_slider(&v, 0, 100, .id = BARE_ID("volume"), .width = 84, .a11y = { .label = "Volume" })) {
         U.volume = v;
         mpv_set_double("volume", v);
         if (P.mute) mpv_set_flag("mute", false);
@@ -366,18 +378,20 @@ static void bottom_panel(BareVec2 size, bool show) {
             MARK();
             timeline();
             bare_row(.width = BARE_GROW, .gap = 2, .align = BARE_CENTER) {
-                if (P.plcount > 1 && icon_button(BARE_ID("prev"), IC_PREV, 14, 36, false)) mpv_cmd("playlist-prev", NULL, NULL);
-                if (icon_button(BARE_ID("play"), P.pause || P.eof ? IC_PLAY : IC_PAUSE, 18, 40, false)) {
+                if (P.plcount > 1 && icon_button(BARE_ID("prev"), "Previous", IC_PREV, 14, 36, false)) mpv_cmd("playlist-prev", NULL, NULL);
+                if (icon_button(BARE_ID("play"), P.pause || P.eof ? "Play" : "Pause", P.pause || P.eof ? IC_PLAY : IC_PAUSE, 18, 40, false)) {
                     if (P.eof) mpv_cmd("seek", "0", "absolute");
                     mpv_set_flag("pause", !(P.pause && !P.eof) ? true : false);
                     if (P.eof) mpv_set_flag("pause", false);
                 }
-                if (P.plcount > 1 && icon_button(BARE_ID("next"), IC_NEXT, 14, 36, false)) mpv_cmd("playlist-next", NULL, NULL);
+                if (P.plcount > 1 && icon_button(BARE_ID("next"), "Next", IC_NEXT, 14, 36, false)) mpv_cmd("playlist-next", NULL, NULL);
                 char a[24], b[24], t[64];
                 fmt_time(a, sizeof a, U.dragging ? U.drag_t : P.pos);
                 fmt_time(b, sizeof b, U.remaining && P.dur > 0 ? P.dur - (P.pos > 0 ? P.pos : 0) : P.dur);
                 snprintf(t, sizeof t, P.dur > 0 ? (U.remaining ? "%s / -%s" : "%s / %s") : "%s", a, b);
-                bare_row(.pad = { 4, 8, 4, 8 }, .radius = 8, .hover = { .color = HOVER }, .cursor = BARE_CURSOR_HAND) {
+                bare_row(.pad = { 4, 8, 4, 8 }, .radius = 8, .hover = { .color = HOVER }, .cursor = BARE_CURSOR_HAND,
+                         .a11y = { .role = BARE_ROLE_BUTTON, .label = t,
+                                   .help = U.remaining ? "Show the length" : "Show the time left" }) {
                     if (bare_this().clicked) U.remaining = !U.remaining;
                     bare_text(t, .size = 13, .color = BARE_WHITE, .nowrap = true);
                 }
@@ -388,20 +402,23 @@ static void bottom_panel(BareVec2 size, bool show) {
                 if (!compact) {
                     char sp[16];
                     snprintf(sp, sizeof sp, "%gx", P.speed > 0 ? P.speed : 1.0);
+                    char sp_name[32];
+                    snprintf(sp_name, sizeof sp_name, "Speed %s", sp);
                     bare_row(.id = BARE_ID("speed_btn"), .height = 32, .pad = { 0, 8, 0, 8 }, .radius = 9, .align = BARE_CENTER,
+                             .a11y = { .role = BARE_ROLE_BUTTON, .label = sp_name },
                              .color = fabs(P.speed - 1) > 0.001 ? BARE_RGBA(72, 160, 255, 70) : BARE_CLEAR,
                              .hover = { .color = HOVER }, .cursor = BARE_CURSOR_HAND) {
                         if (bare_this().clicked) U.menu = U.menu == MENU_SPEED ? MENU_NONE : MENU_SPEED;
                         bare_text(sp, .size = 12, .weight = BARE_SEMIBOLD, .color = BARE_WHITE, .nowrap = true);
                     }
-                    if (P.plcount > 1 && icon_button(BARE_ID("list"), IC_LIST, 14, 36, U.menu == MENU_PLAYLIST))
+                    if (P.plcount > 1 && icon_button(BARE_ID("list"), "Playlist", IC_LIST, 14, 36, U.menu == MENU_PLAYLIST))
                         U.menu = U.menu == MENU_PLAYLIST ? MENU_NONE : MENU_PLAYLIST;
                 }
-                if (icon_button(BARE_ID("audio"), IC_AUDIO, 14, 36, U.menu == MENU_AUDIO)) U.menu = U.menu == MENU_AUDIO ? MENU_NONE : MENU_AUDIO;
-                if (icon_button(BARE_ID("subs"), IC_SUBS, 15, 36, U.menu == MENU_SUBS)) U.menu = U.menu == MENU_SUBS ? MENU_NONE : MENU_SUBS;
+                if (icon_button(BARE_ID("audio"), "Audio track", IC_AUDIO, 14, 36, U.menu == MENU_AUDIO)) U.menu = U.menu == MENU_AUDIO ? MENU_NONE : MENU_AUDIO;
+                if (icon_button(BARE_ID("subs"), "Subtitles", IC_SUBS, 15, 36, U.menu == MENU_SUBS)) U.menu = U.menu == MENU_SUBS ? MENU_NONE : MENU_SUBS;
                 if (!compact) volume_control();
-                if (icon_button(BARE_ID("settings"), IC_SETTINGS, 15, 36, opts_open())) opts_toggle();
-                if (icon_button(BARE_ID("full"), P.fullscreen ? IC_UNFULL : IC_FULL, 14, 36, false)) mpv_cmd("cycle", "fullscreen", NULL);
+                if (icon_button(BARE_ID("settings"), "Options", IC_SETTINGS, 15, 36, opts_open())) opts_toggle();
+                if (icon_button(BARE_ID("full"), P.fullscreen ? "Exit full screen" : "Full screen", P.fullscreen ? IC_UNFULL : IC_FULL, 14, 36, false)) mpv_cmd("cycle", "fullscreen", NULL);
             }
         }
     }
@@ -422,7 +439,8 @@ static void up_next(BareVec2 size) {
     bare_wake_in(0.25f);
     const PlaylistEntry *e = &P.playlist[P.plpos + 1];
     bare_column(.position = BARE_ABSOLUTE, .anchor = BARE_BOTTOM_RIGHT, .x = -24, .y = -120, .width = fminf(320, size.x - 48), .padding = 14,
-                .gap = 8, .radius = 16, .color = BARE_RGBA(22, 22, 28, 235), .shadow = SHADOW) {
+                .gap = 8, .radius = 16, .color = BARE_RGBA(22, 22, 28, 235), .shadow = SHADOW,
+                .a11y = { .role = BARE_ROLE_GROUP, .label = "Up next" }) {
         MARK();
         char head[48];
         snprintf(head, sizeof head, "UP NEXT IN %d", (int)ceil(left));
@@ -431,12 +449,13 @@ static void up_next(BareVec2 size) {
                   .ellipsis = true);
         bare_row(.gap = 8) {
             bare_row(.pad = { 7, 14, 7, 12 }, .gap = 6, .radius = 10, .color = ACCENT, .align = BARE_CENTER, .press = { .scale = 0.95f },
-                     .cursor = BARE_CURSOR_HAND) {
+                     .cursor = BARE_CURSOR_HAND, .a11y = { BARE_ROLE_BUTTON }) {
                 if (bare_this().clicked) { U.upnext_at = 0; mpv_cmd("playlist-next", NULL, NULL); mpv_set_flag("pause", false); }
                 icon(IC_PLAY, 11, BARE_WHITE);
                 bare_text("Play now", .size = 13, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
             }
-            bare_row(.pad = { 7, 14, 7, 14 }, .radius = 10, .color = HOVER, .press = { .scale = 0.95f }, .cursor = BARE_CURSOR_HAND) {
+            bare_row(.pad = { 7, 14, 7, 14 }, .radius = 10, .color = HOVER, .press = { .scale = 0.95f }, .cursor = BARE_CURSOR_HAND,
+                     .a11y = { BARE_ROLE_BUTTON }) {
                 if (bare_this().clicked) U.upnext_cancelled = true;
                 bare_text("Cancel", .size = 13, .color = BARE_WHITE);
             }
@@ -451,7 +470,8 @@ static void centre(BareVec2 size, bool show) {
             MARK();
             icon(IC_OPEN, 34, DIM);
             bare_text("Drop a video here", .size = 18, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
-            bare_row(.pad = { 9, 18, 9, 18 }, .radius = 12, .color = ACCENT, .press = { .scale = 0.95f }, .cursor = BARE_CURSOR_HAND) {
+            bare_row(.pad = { 9, 18, 9, 18 }, .radius = 12, .color = ACCENT, .press = { .scale = 0.95f }, .cursor = BARE_CURSOR_HAND,
+                     .a11y = { BARE_ROLE_BUTTON }) {
                 if (bare_this().clicked) bare_file_dialog(BARE_ID("openfile"), BARE_FILE_OPEN, NULL, NULL);
                 bare_text("Open a file", .size = 14, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
             }
@@ -464,7 +484,7 @@ static void centre(BareVec2 size, bool show) {
     bare_row(.id = BARE_ID("big"), .position = BARE_ABSOLUTE, .anchor = BARE_MIDDLE, .x = 0, .y = 0, .width = d, .height = d, .radius = d / 2,
              .align = BARE_CENTER, .justify = BARE_CENTER, .color = BARE_RGBA(10, 10, 14, 150), .hover = { .color = BARE_RGBA(72, 160, 255, 200) },
              .press = { .scale = 0.92f }, .opacity = show || P.pause ? 1 : BARE_ZERO, .cursor = BARE_CURSOR_HAND, .animate = FADE,
-             .shadow = SHADOW) {
+             .shadow = SHADOW, .a11y = { .role = BARE_ROLE_BUTTON, .label = replay ? "Play again" : "Play" }) {
         MARK();
         if (bare_this().clicked) {
             if (replay) mpv_cmd("seek", "0", "absolute");
@@ -479,13 +499,13 @@ static void pip_controls(BareVec2 size, bool show) {
     bare_row(.position = BARE_ABSOLUTE, .anchor = BARE_TOP_RIGHT, .x = -6, .y = 6, .gap = 2, .radius = 10, .color = PANEL, .padding = 2,
              .opacity = show ? 1 : BARE_ZERO, .passthrough = !show, .animate = FADE) {
         MARK();
-        if (icon_button(BARE_ID("pip_back"), IC_BACK, 12, 30, false)) win_pip(false);
-        if (icon_button(BARE_ID("pip_close"), IC_CLOSE, 10, 30, false)) mpv_cmd("quit", NULL, NULL);
+        if (icon_button(BARE_ID("pip_back"), "Back to the full window", IC_BACK, 12, 30, false)) win_pip(false);
+        if (icon_button(BARE_ID("pip_close"), "Close", IC_CLOSE, 10, 30, false)) mpv_cmd("quit", NULL, NULL);
     }
     bare_row(.position = BARE_ABSOLUTE, .anchor = BARE_MIDDLE, .x = 0, .y = 0, .opacity = show ? 1 : BARE_ZERO, .passthrough = !show,
              .animate = FADE, .radius = 24, .color = PANEL, .padding = 2) {
         MARK();
-        if (icon_button(BARE_ID("pip_play"), P.pause ? IC_PLAY : IC_PAUSE, 18, 44, false)) mpv_cmd("cycle", "pause", NULL);
+        if (icon_button(BARE_ID("pip_play"), P.pause ? "Play" : "Pause", P.pause ? IC_PLAY : IC_PAUSE, 18, 44, false)) mpv_cmd("cycle", "pause", NULL);
     }
     float f = P.dur > 0 && P.pos >= 0 ? (float)fmin(P.pos / P.dur, 1) : 0;
     bare_box(.position = BARE_ABSOLUTE, .anchor = BARE_BOTTOM_LEFT, .x = 0, .y = 0, .width = BARE_PERCENT(f * 100), .height = 3, .color = ACCENT,
@@ -498,7 +518,7 @@ static void pip_controls(BareVec2 size, bool show) {
 void ui_file_loaded(void) {
     U.upnext_at = 0;
     U.upnext_cancelled = false;
-    if (P.start[0]) {   /* --start was for the file BareSplorer asked for, not the rest of the folder */
+    if (P.start[0]) {   /* --start was for the file Conqueror asked for, not the rest of the folder */
         P.start[0] = 0;
         M.mpv_set_property_string(P.mpv, "start", "none");
     }
@@ -514,6 +534,8 @@ bool ui_key(WPARAM vk) {
     if (vk == 'P' && GetKeyState(VK_MENU) < 0 && GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_SHIFT) >= 0) { win_pip(!P.pip); return true; }
     return false;
 }
+
+bool ui_over_controls(void) { return U.over_ui || U.menu != MENU_NONE || opts_open(); }
 
 static void open_chosen(void) {
     const char *f = bare_file_chosen(BARE_ID("openfile"));
@@ -587,8 +609,7 @@ void ui_frame(void) {
                 else if (!P.idle && !P.pip) U.click_at = now();
             }
             if (root.right_clicked) { U.menu = MENU_CONTEXT; U.menu_at = m; }
-            BareVec2 wheel = bare_wheel();
-            if (root.hovered && wheel.y != 0 && U.menu == MENU_NONE) mpv_cmd("keypress", wheel.y < 0 ? "WHEEL_UP" : "WHEEL_DOWN", NULL);
+            /* the wheel over the video goes to mpv from the window's messages (play.c) */
         }
     }
 }

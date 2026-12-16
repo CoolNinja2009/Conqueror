@@ -1,13 +1,13 @@
-# make_fixture.ps1: a disposable folder for trying BareSplorer on large and awkward listings.
+# make_fixture.ps1: a disposable folder for trying Conqueror on large and awkward listings.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\make_fixture.ps1 [-Count 100000] [-Path <folder>] [-Variety]
 #
-# Makes <Path> (default %TEMP%\BareSplorer-fixture) with -Count empty files whose names mix numbers
+# Makes <Path> (default %TEMP%\Conqueror-fixture) with -Count empty files whose names mix numbers
 # (natural order: "file 2" before "file 10"), case, spaces, non-Latin text and many extensions, plus a
 # few folders: empty, nested, and one per letter. Nothing outside <Path> is touched. Delete the folder
 # when done. -Variety also adds a "Variety" folder with Cyrillic, CJK and emoji names, a hard link, a
 # read-only file and a 40-level nested chain. Safe to run twice in the same folder.
-param([int]$Count = 100000, [string]$Path = (Join-Path $env:TEMP 'BareSplorer-fixture'), [switch]$Variety)
+param([int]$Count = 100000, [string]$Path = (Join-Path $env:TEMP 'Conqueror-fixture'), [switch]$Variety)
 
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path $Path | Out-Null

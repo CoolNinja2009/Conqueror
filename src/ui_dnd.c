@@ -24,13 +24,13 @@
 #include "clip.h"
 #include "ops.h"
 
-/* BARESPLORER_DND_LOG=file: what the drag code decides, for finding out why a drag went wrong. */
+/* CONQUEROR_DND_LOG=file: what the drag code decides, for finding out why a drag went wrong. */
 void ui_dnd_log(const char *fmt, ...) {
     static FILE *f;
     static bool tried;
     if (!tried) {
         tried = true;
-        const char *p = getenv("BARESPLORER_DND_LOG");
+        const char *p = getenv("CONQUEROR_DND_LOG");
         if (p && p[0]) f = fopen(p, "w");
     }
     if (!f) return;
@@ -49,7 +49,8 @@ void ui_dnd_log(const char *fmt, ...) {
 typedef struct Zone {
     BareId id;
     BareRect r;
-    wchar_t *dir;
+    wchar_t *dir;                 /* folder, or executable when execute is true */
+    bool execute;
 } Zone;
 
 static Zone zones[2][ZONES];
@@ -71,7 +72,7 @@ static void zones_publish(void) {
 void ui_dnd_clip(BareRect r) { clip_r = r; clipping = true; }
 void ui_dnd_unclip(void) { clipping = false; }
 
-void ui_dnd_zone(BareId id, BareRect r, const wchar_t *dir) {
+static void add_zone(BareId id, BareRect r, const wchar_t *dir, bool execute) {
     if (!dir || !dir[0] || r.w <= 0 || r.h <= 0) return;
     if (clipping) {
         float x0 = r.x > clip_r.x ? r.x : clip_r.x, y0 = r.y > clip_r.y ? r.y : clip_r.y;
@@ -89,8 +90,11 @@ void ui_dnd_zone(BareId id, BareRect r, const wchar_t *dir) {
     if (zone_n[w] >= ZONES) return;
     wchar_t *d = w_dup(dir);
     if (!d) return;
-    zones[w][zone_n[w]++] = (Zone){ id, r, d };
+    zones[w][zone_n[w]++] = (Zone){ id, r, d, execute };
 }
+
+void ui_dnd_zone(BareId id, BareRect r, const wchar_t *dir) { add_zone(id, r, dir, false); }
+void ui_dnd_exec_zone(BareId id, BareRect r, const wchar_t *path) { add_zone(id, r, path, true); }
 
 /* The last zone registered that holds the point: rows come after the list behind them. */
 static const Zone *zone_at(float x, float y) {
@@ -114,6 +118,7 @@ static struct {
     DWORD allowed;              /* what the source allows */
     BareId hot;
     wchar_t hot_dir[ADDR_MAX];
+    bool hot_execute;
     DWORD effect;               /* what a drop now would do */
     int refusal;                /* why nothing would: 0, or REFUSE_* */
     BareVec2 at;                /* the pointer, logical window coordinates */
@@ -127,6 +132,7 @@ static struct {
     wchar_t **paths;
     int count;
     bool move;
+    bool execute;
     wchar_t dir[ADDR_MAX];
 } P;
 
@@ -165,7 +171,7 @@ static bool parent_is(const wchar_t *path, const wchar_t *dir) {
     return na == nb && !_wcsnicmp(parent, dir, na);
 }
 
-/* Explorer's rule: Ctrl copies, Shift moves, Alt (or Ctrl+Shift) would make shortcuts, which BareSplorer doesn't;
+/* Explorer's rule: Ctrl copies, Shift moves, Alt (or Ctrl+Shift) would make shortcuts, which Conqueror doesn't;
  * otherwise a move on the same drive and a copy to another. Only what the source allows. */
 static DWORD decide(const wchar_t *dir, bool ctrl, bool shift, bool alt) {
     D.refusal = REFUSE_NONE;
@@ -190,6 +196,42 @@ static void dir_name(const wchar_t *dir, char *out, int cap) {
     else u8_from_w(out, cap, path_leaf(dir), -1);
 }
 
+/* ShellExecuteEx gives .exe, .com, .bat and .cmd their ordinary Windows launch behavior.
+ * Quote each source as one command-line argument; a trailing slash needs doubling. */
+static void open_with_drop(const wchar_t *program, wchar_t *const *paths, int count) {
+    enum { LIMIT = 32767 };
+    wchar_t *args = calloc(LIMIT, sizeof *args);
+    if (!args) { app_toast("Couldn't prepare the files for this program."); return; }
+    size_t at = 0;
+    for (int i = 0; i < count; i++) {
+        const wchar_t *p = paths[i];
+        size_t n = wcslen(p), trailing = 0;
+        while (trailing < n && p[n - trailing - 1] == L'\\') trailing++;
+        if (at + n + trailing + 4 >= LIMIT) {
+            free(args);
+            app_toast("Too many paths for one program launch.");
+            return;
+        }
+        if (i) args[at++] = L' ';
+        args[at++] = L'"';
+        memcpy(args + at, p, n * sizeof *p);
+        at += n;
+        for (size_t k = 0; k < trailing; k++) args[at++] = L'\\';
+        args[at++] = L'"';
+    }
+    wchar_t workdir[ADDR_MAX];
+    bool has_dir = path_parent(program, workdir, countof(workdir));
+    SHELLEXECUTEINFOW sei = { sizeof sei };
+    sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    sei.lpVerb = L"open";
+    sei.lpFile = program;
+    sei.lpParameters = args;
+    sei.lpDirectory = has_dir ? workdir : NULL;
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei)) app_toast("Couldn't open these files with the program (Windows error %lu).", GetLastError());
+    free(args);
+}
+
 /* Where the pointer is over the window now, in logical pixels. */
 static BareVec2 pointer_at(POINT screen) {
     POINT p = screen;
@@ -207,10 +249,16 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
     if (z) {
         D.hot = z->id;
         wcsncpy(D.hot_dir, z->dir, ADDR_MAX - 1);
-        D.effect = decide(D.hot_dir, ctrl, shift, alt);
+        D.hot_dir[ADDR_MAX - 1] = 0;
+        D.hot_execute = z->execute;
+        D.refusal = REFUSE_NONE;
+        D.effect = z->execute ? ((D.allowed & DROPEFFECT_LINK) ? DROPEFFECT_LINK :
+                                (D.allowed & DROPEFFECT_COPY) ? DROPEFFECT_COPY : DROPEFFECT_NONE)
+                              : decide(D.hot_dir, ctrl, shift, alt);
     } else {
         D.hot = 0;
         D.hot_dir[0] = 0;
+        D.hot_execute = false;
         D.effect = DROPEFFECT_NONE;
         D.refusal = REFUSE_NONE;
     }
@@ -224,9 +272,9 @@ static void describe(IDataObject *data) {
     HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPDESCRIPTION));
     if (!mem) return;
     DROPDESCRIPTION *d = GlobalLock(mem);
-    if (D.effect == DROPEFFECT_MOVE || D.effect == DROPEFFECT_COPY) {
-        d->type = D.effect == DROPEFFECT_MOVE ? DROPIMAGE_MOVE : DROPIMAGE_COPY;
-        wcscpy(d->szMessage, D.effect == DROPEFFECT_MOVE ? L"Move to %1" : L"Copy to %1");
+    if (D.effect != DROPEFFECT_NONE) {
+        d->type = D.hot_execute ? DROPIMAGE_LINK : D.effect == DROPEFFECT_MOVE ? DROPIMAGE_MOVE : DROPIMAGE_COPY;
+        wcscpy(d->szMessage, D.hot_execute ? L"Open with %1" : D.effect == DROPEFFECT_MOVE ? L"Move to %1" : L"Copy to %1");
         const wchar_t *name = path_is_root(D.hot_dir) ? D.hot_dir : path_leaf(D.hot_dir);
         wcsncpy(d->szInsert, name, MAX_PATH - 1);
     } else if (D.refusal == REFUSE_ITSELF) {
@@ -345,12 +393,14 @@ static HRESULT STDMETHODCALLTYPE dt_drop(IDropTarget *self, IDataObject *data, D
         P.paths = D.paths;      /* taken over */
         P.count = D.count;
         P.move = e == DROPEFFECT_MOVE;
+        P.execute = D.hot_execute;
         wcsncpy(P.dir, D.hot_dir, ADDR_MAX - 1);
+        P.dir[ADDR_MAX - 1] = 0;
         D.paths = NULL;
         D.count = 0;
     }
     if (e == DROPEFFECT_MOVE) {
-        /* BareSplorer moves the items itself: the source must not delete anything afterwards */
+        /* Conqueror moves the items itself: the source must not delete anything afterwards */
         set_dword(data, CFSTR_PERFORMEDDROPEFFECT, DROPEFFECT_NONE);
         set_dword(data, CFSTR_LOGICALPERFORMEDDROPEFFECT, DROPEFFECT_MOVE);
         e = DROPEFFECT_NONE;
@@ -391,29 +441,8 @@ static void register_target(void) {
 /* ---- dragging out ------------------------------------------------------------------------------------------------- */
 
 /* The shell's data object for the items, as Explorer makes for its own: files, shell IDs and the drag image. */
-static IDataObject *shell_data(wchar_t **paths, int n) {
-    PIDLIST_ABSOLUTE *ids = calloc((size_t)n, sizeof *ids);
-    if (!ids) return NULL;
-    int k = 0;
-    for (int i = 0; i < n; i++)
-        if (SUCCEEDED(SHParseDisplayName(paths[i], NULL, &ids[k], 0, NULL))) k++;
-    IDataObject *obj = NULL;
-    if (k) {
-        IShellItemArray *arr = NULL;
-        if (SUCCEEDED(SHCreateShellItemArrayFromIDLists((UINT)k, (PCIDLIST_ABSOLUTE_ARRAY)ids, &arr))) {
-            IShellItemArray_BindToHandler(arr, NULL, &BHID_DataObject, &IID_IDataObject, (void **)&obj);
-            IShellItemArray_Release(arr);
-        }
-        if (!obj)   /* items from different folders: relative to the desktop */
-            SHCreateDataObject(NULL, (UINT)k, (PCUITEMID_CHILD_ARRAY)ids, NULL, &IID_IDataObject, (void **)&obj);
-    }
-    for (int i = 0; i < k; i++) CoTaskMemFree(ids[i]);
-    free(ids);
-    return obj;
-}
-
 static void drag_out(void) {
-    IDataObject *obj = shell_data(D.paths, D.count);
+    IDataObject *obj = clip_shell_data((const wchar_t *const *)D.paths, D.count);
     if (!obj) { drag_clear(); app_toast("Couldn't start dragging these items."); return; }
     D.internal = false;
     D.ours = true;
@@ -474,7 +503,7 @@ void ui_dnd_start(Tab *t) {
     drag_clear();
     D.paths = list;
     D.count = n;
-    D.allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+    D.allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
     D.active = true;
     D.internal = true;
     app.menu = MENU_NONE;
@@ -492,7 +521,8 @@ void ui_dnd_frame(void) {
     if (swallow > 0) swallow--;
     if (P.waiting) {
         P.waiting = false;
-        ui_xfer_drop((const wchar_t *const *)P.paths, P.count, P.move, P.dir);
+        if (P.execute) open_with_drop(P.dir, P.paths, P.count);
+        else ui_xfer_drop((const wchar_t *const *)P.paths, P.count, P.move, P.dir);
         free_paths(P.paths, P.count);
         P.paths = NULL;
         P.count = 0;
@@ -507,8 +537,10 @@ void ui_dnd_frame(void) {
         retarget(at, ctrl, shift, alt);
         ui_dnd_log("release at %.0f,%.0f effect %lu into %ls", at.x, at.y, D.effect, D.hot_dir);
         DWORD e = D.effect;
-        if (e != DROPEFFECT_NONE)
-            ui_xfer_drop((const wchar_t *const *)D.paths, D.count, e == DROPEFFECT_MOVE, D.hot_dir);
+        if (e != DROPEFFECT_NONE) {
+            if (D.hot_execute) open_with_drop(D.hot_dir, D.paths, D.count);
+            else ui_xfer_drop((const wchar_t *const *)D.paths, D.count, e == DROPEFFECT_MOVE, D.hot_dir);
+        }
         drag_clear();
         swallow = 2;
         return;
@@ -546,8 +578,9 @@ void ui_dnd_overlay(void) {
     BareColor tint = L.accent;
     if (D.effect != DROPEFFECT_NONE) {
         dir_name(D.hot_dir, where, sizeof where);
-        snprintf(label, sizeof label, "%s to %s", D.effect == DROPEFFECT_MOVE ? "Move" : "Copy", where);
-        glyph = D.effect == DROPEFFECT_MOVE ? IC_CUT : IC_COPY;
+        if (D.hot_execute) snprintf(label, sizeof label, "Open with %s", where);
+        else snprintf(label, sizeof label, "%s to %s", D.effect == DROPEFFECT_MOVE ? "Move" : "Copy", where);
+        glyph = D.hot_execute ? IC_DOC : D.effect == DROPEFFECT_MOVE ? IC_CUT : IC_COPY;
     } else if (D.refusal == REFUSE_ITSELF) {
         snprintf(label, sizeof label, "Can't go inside itself");
         glyph = IC_WARN;

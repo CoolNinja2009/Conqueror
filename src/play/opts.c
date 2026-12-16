@@ -48,11 +48,20 @@ static struct {
 
 static bool conf_path(void) {
     if (O.conf[0]) return true;
-    wchar_t app[MAX_PATH];
-    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, app))) return false;
-    _snwprintf(O.conf, MAX_PATH, L"%ls\\BareSplorer", app);
-    CreateDirectoryW(O.conf, NULL);
-    wcsncat(O.conf, L"\\player.conf", MAX_PATH - wcslen(O.conf) - 1);
+    wchar_t folder[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"CONQUEROR_STATE_DIR", folder, MAX_PATH);
+    if (n >= MAX_PATH) return false;
+    if (!n) {
+        wchar_t app[MAX_PATH];
+        if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, app))) return false;
+        if (swprintf(folder, MAX_PATH, L"%ls\\Conqueror", app) < 0) return false;
+        wchar_t old[MAX_PATH];
+        if (swprintf(old, MAX_PATH, L"%ls\\BareSplorer", app) >= 0 &&
+            GetFileAttributesW(folder) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(old) != INVALID_FILE_ATTRIBUTES)
+            MoveFileW(old, folder);
+    }
+    if (swprintf(O.conf, MAX_PATH, L"%ls\\player.conf", folder) < 0) { O.conf[0] = 0; return false; }
+    SHCreateDirectoryExW(NULL, folder, NULL);
     return true;
 }
 
@@ -78,7 +87,7 @@ static void write_saved(void) {
     if (!conf_path()) return;
     FILE *f = _wfopen(O.conf, L"wb");
     if (!f) return;
-    fputs("# BareSplorer Player: options changed in its settings panel (mpv's config syntax).\n", f);
+    fputs("# Conqueror Player: options changed in its settings panel (mpv's config syntax).\n", f);
     for (int i = 0; i < O.nsaved; i++) fprintf(f, "%s=%s\n", O.saved_names[i], O.saved_values[i]);
     fclose(f);
 }
@@ -286,18 +295,21 @@ bool opts_open(void) { return O.open; }
 bool opts_typing(void) { return O.open && O.typing; }
 bool opts_hovered(void) { return O.open && O.hovered; }
 
-static bool chip(BareId id, const char *label, bool on) {
+static bool chip_as(BareId id, const char *label, bool on, BareRole role) {
     bool clicked = false;
     bare_row(.id = id, .pad = { 4, 10, 4, 10 }, .radius = 8, .color = on ? ACCENT : BARE_RGBA(255, 255, 255, 18),
+             .a11y = { .role = role, .label = label, .selected = role == BARE_ROLE_TAB && on,
+                       .checked = role == BARE_ROLE_RADIO && on },
              .hover = { .color = on ? ACCENT : BARE_RGBA(255, 255, 255, 40) }, .cursor = BARE_CURSOR_HAND) {
         clicked = bare_this().clicked;
         bare_text(label, .size = 12, .color = BARE_WHITE, .nowrap = true);
     }
     return clicked;
 }
+static bool chip(BareId id, const char *label, bool on) { return chip_as(id, label, on, BARE_ROLE_BUTTON); }
 
 static void tab_button(Tab t, const char *label) {
-    if (chip(BARE_IDI("opt_tab", t), label, O.tab == t)) { O.tab = t; O.editing = -1; }
+    if (chip_as(BARE_IDI("opt_tab", t), label, O.tab == t, BARE_ROLE_TAB)) { O.tab = t; O.editing = -1; }
 }
 
 static void option_row(int k) {
@@ -308,7 +320,11 @@ static void option_row(int k) {
     bool editing = O.editing == i, saved = saved_index(name) >= 0;
     bare_column(.id = BARE_IDI("opt", i), .width = BARE_GROW, .height = editing ? BARE_FIT : 36, .pad = { 0, 10, 0, 10 }, .radius = 8,
                 .color = editing ? BARE_RGBA(255, 255, 255, 14) : BARE_CLEAR, .hover = { .color = HOVER }, .justify = BARE_CENTER) {
-        bare_row(.width = BARE_GROW, .height = 36, .gap = 10, .align = BARE_CENTER, .cursor = BARE_CURSOR_HAND) {
+        bare_row(.id = BARE_IDI("opt_head", i), .width = BARE_GROW, .height = 36, .gap = 10, .align = BARE_CENTER,
+                 .cursor = BARE_CURSOR_HAND,
+                 .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = name, .value = value[0] ? value : "empty",
+                           .help = saved ? "Kept for next time" : NULL, .expand = editing ? BARE_EXPANDED : BARE_COLLAPSED,
+                           .index = k + 1, .count = O.nshown }) {
             if (bare_this().clicked) {
                 O.editing = editing ? -1 : i;
                 if (!editing) snprintf(O.edit, sizeof O.edit, "%s", value);
@@ -335,7 +351,8 @@ static void option_row(int k) {
                             int len = (int)strcspn(p, " ");
                             if (!len) break;
                             snprintf(word, sizeof word, "%.*s", len, p);
-                            if (chip(BARE_IDI("opt_choice", n++), word, !strcmp(word, value))) set_option(name, word);
+                            if (chip_as(BARE_IDI("opt_choice", n++), word, !strcmp(word, value), BARE_ROLE_RADIO))
+                                set_option(name, word);
                             p += len;
                         }
                     }
@@ -370,7 +387,8 @@ static void options_tab(void) {
     char count[64];
     snprintf(count, sizeof count, "%d of %d options", O.nshown, O.nnames);
     bare_text(count, .size = 11, .color = DIM);
-    bare_column(.id = BARE_ID("opt_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .gap = 0) {
+    bare_column(.id = BARE_ID("opt_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .gap = 0,
+                .a11y = { .role = BARE_ROLE_LIST, .label = "Options" }) {
         if (O.editing >= 0) {   /* a row that grows can't be in a fixed-height list: draw them all */
             for (int k = 0; k < O.nshown; k++) option_row(k);
         } else {
@@ -395,11 +413,14 @@ static void commands_tab(void) {
     static int idx[1024];
     for (int i = 0; i < O.ncommands && shown < 1024; i++)
         if (contains(O.commands[i], O.search)) idx[shown++] = i;
-    bare_column(.id = BARE_ID("cmd_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y) {
+    bare_column(.id = BARE_ID("cmd_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y,
+                .a11y = { .role = BARE_ROLE_LIST, .label = "Commands" }) {
         bare_visible(k, shown, 32) {
             int i = idx[k];
             bare_row(.id = BARE_IDI("cmd", i), .width = BARE_GROW, .height = 32, .pad = { 0, 10, 0, 10 }, .gap = 8, .radius = 8,
-                     .align = BARE_CENTER, .hover = { .color = HOVER }, .cursor = BARE_CURSOR_HAND) {
+                     .align = BARE_CENTER, .hover = { .color = HOVER }, .cursor = BARE_CURSOR_HAND,
+                     .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = O.commands[i], .value = O.command_args[i],
+                               .index = k + 1, .count = shown }) {
                 if (bare_this().clicked) { snprintf(O.command, sizeof O.command, "%s ", O.commands[i]); bare_focus(BARE_ID("cmd_input")); }
                 bare_text(O.commands[i], .size = 13, .font = BARE_MONO, .color = BARE_WHITE, .nowrap = true);
                 bare_text(O.command_args[i], .size = 12, .color = DIM, .nowrap = true, .ellipsis = true, .max_lines = 1);
@@ -415,11 +436,14 @@ static void keys_tab(void) {
         if (contains(O.bindings[i].key, O.search) || contains(O.bindings[i].cmd, O.search) || contains(O.bindings[i].comment, O.search))
             idx[shown++] = i;
     bare_text("Keys come from mpv's defaults, your input.conf and scripts. Change them in input.conf.", .size = 11, .color = DIM);
-    bare_column(.id = BARE_ID("key_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y) {
+    bare_column(.id = BARE_ID("key_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y,
+                .a11y = { .role = BARE_ROLE_LIST, .label = "Keys" }) {
         bare_visible(k, shown, 32) {
             const Binding *b = &O.bindings[idx[k]];
             bare_row(.id = BARE_IDI("key", idx[k]), .width = BARE_GROW, .height = 32, .pad = { 0, 10, 0, 10 }, .gap = 10, .radius = 8,
-                     .align = BARE_CENTER, .hover = { .color = HOVER }) {
+                     .align = BARE_CENTER, .hover = { .color = HOVER },
+                     .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = b->key, .value = b->comment[0] ? b->comment : b->cmd,
+                               .index = k + 1, .count = shown }) {
                 bare_row(.width = 130) {
                     bare_row(.pad = { 2, 7, 2, 7 }, .radius = 6, .color = BARE_RGBA(255, 255, 255, 22)) {
                         bare_text(b->key, .size = 12, .font = BARE_MONO, .color = BARE_WHITE, .nowrap = true);
@@ -438,9 +462,10 @@ void opts_panel(BareVec2 size) {
     float w = size.x - 32 < 560 ? size.x - 32 : 560;
     bare_column(.id = BARE_ID("opts"), .position = BARE_ABSOLUTE, .anchor = BARE_TOP_RIGHT, .x = -16, .y = 60, .width = w,
                 .height = size.y - 76 - 100, .padding = 14, .gap = 10, .radius = 18, .color = BARE_RGBA(20, 20, 26, 245),
-                .border = 1, .border_color = BARE_RGBA(255, 255, 255, 18), .shadow = { 0, 12, 40, 0, BARE_RGBA(0, 0, 0, 140) }) {
+                .border = 1, .border_color = BARE_RGBA(255, 255, 255, 18), .shadow = { 0, 12, 40, 0, BARE_RGBA(0, 0, 0, 140) },
+                .a11y = { .role = BARE_ROLE_PANE, .label = "mpv options" }) {
         O.hovered = bare_this().hovered;
-        bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER) {
+        bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Sections" }) {
             bare_text("mpv", .size = 16, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
             bare_box(.width = 6);
             tab_button(TAB_OPTIONS, "Options");

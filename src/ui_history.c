@@ -1,10 +1,11 @@
 /* ui_history.c: the Clear history sheet (More > Clear history..., or Ctrl+K). One Clear button per list, each
  * asking first; Cancel changes nothing. The wording follows docs/notes/state-wording.md. Clearing a list never
- * touches pinned folders, saved views or open tabs. Clear thumbnails empties BareSplorer's own cache of video lengths;
+ * touches pinned folders, saved views or open tabs. Clear thumbnails empties Conqueror's own cache of video lengths;
  * the posters themselves are Windows' thumbnail cache, which Explorer shares, so it stays. */
 #include <stdio.h>
 #include <string.h>
 #include "app.h"
+#include "posters.h"
 
 typedef struct Item {
     const char *title, *help;
@@ -16,9 +17,9 @@ enum { IT_LOCATIONS, IT_SEARCHES, IT_CLOSED, IT_COMMANDS, IT_PLAYBACK, IT_THUMBN
 
 static const Item items[IT_COUNT] = {
     { "Clear recent locations",
-      "Remove BareSplorer's recent locations. Keep pinned folders, saved views, open tabs, and playback history.",
+      "Remove Conqueror's recent locations. Keep pinned folders, saved views, open tabs, and playback history.",
       "Clear recent locations?",
-      "BareSplorer's recent locations will be removed. Pinned folders and open tabs will stay.",
+      "Conqueror's recent locations will be removed. Pinned folders and open tabs will stay.",
       "Recent locations cleared.", "1 location", "%d locations" },
     { "Clear searches",
       "Remove recent search queries. Keep pinned searches, pinned folders, saved views, and playback history.",
@@ -37,8 +38,8 @@ static const Item items[IT_COUNT] = {
       "Clear playback history?", "Saved positions and watched status will be removed. Video files and thumbnails will stay.",
       "Playback history cleared.", "1 video", "%d videos" },
     { "Clear thumbnails",
-      "Remove the video lengths BareSplorer saved for thumbnails. Keep playback history, pins, saved views, and files.",
-      "Clear thumbnails?", "Saved video lengths will be removed and read again when shown. Playback history will stay.",
+      "Remove the video lengths Conqueror saved for thumbnails. Keep playback history, pins, saved views, and files.",
+      "Clear thumbnails?", "Remove saved video lengths and Conqueror's fallback posters. They will be read again when shown.",
       "Thumbnails cleared.", "1 video length", "%d video lengths" },
 };
 
@@ -70,7 +71,7 @@ static void clear(int i) {
     case IT_SEARCHES: history_clear(HIST_SEARCH); break;
     case IT_CLOSED: history_clear_closed(); break;
     case IT_PLAYBACK: watch_clear_all(); break;
-    case IT_THUMBNAILS: media_clear(); break;
+    case IT_THUMBNAILS: media_clear(); posters_clear(); break;
     default: history_clear(HIST_COMMAND); break;
     }
     app_toast("%s", items[i].done);
@@ -155,6 +156,7 @@ void ui_history_sheet(void) {
         else { open_ = false; return; }
     }
     bare_stack(.id = BARE_ID("hist_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .a11y = { .role = BARE_ROLE_DIALOG, .label = "Playback history" },
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("hist_sheet"), .width = asking >= 0 ? 440.0f : 540.0f, .padding = 22, .gap = 12,
                     .radius = L.liquid ? 26.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },

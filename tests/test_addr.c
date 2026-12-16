@@ -2,6 +2,7 @@
  * built-ins, executable arguments, UNC folders, virtual locations). Only
  * classifies and builds command lines: nothing is launched. */
 #include "test.h"
+#include <shellapi.h>
 #include "addr.h"
 #include "util.h"
 
@@ -285,6 +286,21 @@ TEST(folder_suggestions) {
     CHECK(addr_suggest(L"cmd", cwd, list, 8) == 0);
 }
 
+TEST(literal_program_arguments) {
+    const wchar_t *args[] = {L"C:\\Program Files\\Editor\\Code.exe", L"--new-window", L"C:\\project & notes\\",
+                             L"\\\\server\\share\\\x6771\x4EAC %notes%.txt"};
+    wchar_t command[512];
+    int at = 0;
+    for (int i = 0; i < countof(args); i++) CHECK(win_arg_append(command, countof(command), &at, args[i]));
+    int n = 0;
+    wchar_t **parsed = CommandLineToArgvW(command, &n);
+    CHECK(parsed && n == countof(args));
+    if (parsed) {
+        for (int i = 0; i < n && i < countof(args); i++) CHECK_WSTR(parsed[i], args[i]);
+        LocalFree(parsed);
+    }
+}
+
 int main(void) {
     SetConsoleOutputCP(CP_UTF8);
     setup();
@@ -301,6 +317,7 @@ int main(void) {
     RUN(cmd_c_with_ampersands);
     RUN(unc_folder_with_spaces_and_ampersands);
     RUN(folder_suggestions);
+    RUN(literal_program_arguments);
     fx_end();
     return TEST_EXIT();
 }

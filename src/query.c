@@ -515,7 +515,7 @@ static int rank_of(const wchar_t *name, int nl, const wchar_t *term, int len) {
     return QUERY_RANK_OTHER;
 }
 
-bool query_match(const Query *qc, const QueryItem *it, int *rank) {
+static bool match(const Query *qc, const QueryItem *it, int *rank, bool path_only) {
     Query *q = (Query *)qc;   /* the scratch buffers */
     int nl = it->name_len < NAME_CAP - 1 ? it->name_len : NAME_CAP - 1;
     memcpy(q->name, it->name, sizeof(wchar_t) * (size_t)nl);
@@ -533,6 +533,7 @@ bool query_match(const Query *qc, const QueryItem *it, int *rank) {
     bool ranked = false;
     for (int i = 0; i < q->count; i++) {
         const Term *t = &q->t[i];
+        if (path_only && t->kind >= T_EXT) continue;
         bool m = false;
         switch (t->kind) {
         case T_TEXT: m = wcsstr(q->name, t->text) != NULL; break;
@@ -559,3 +560,7 @@ bool query_match(const Query *qc, const QueryItem *it, int *rank) {
     if (rank) *rank = r;
     return true;
 }
+
+bool query_match(const Query *q, const QueryItem *it, int *rank) { return match(q, it, rank, false); }
+
+bool query_path_candidate(const Query *q, const QueryItem *it) { return match(q, it, NULL, true); }

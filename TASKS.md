@@ -1,6 +1,6 @@
 # Tasks
 
-Shared task list for every assistant working on BareSplorer. Read AGENTS.md first, then this file,
+Shared task list for every assistant working on Conqueror. Read AGENTS.md first, then this file,
 then HANDOFF.md.
 
 ## Who does what
@@ -10,9 +10,10 @@ then HANDOFF.md.
 | **claude** (Claude Code) | All UI: `src/ui_*.c`, `src/look.c`, layout, motion, Liquid/Normal appearance. Complex work: threading, Win32/COM, search integration, file operations, anything that can lose user data. Reviews every other agent's diff before it is kept. | — |
 | **freebuff** (CLI) | Small, fully specified non-UI edits: test cases, fixture scripts, tools. One task at a time. | UI files, `src/fs.c`, `src/shell.c`, `CMakeLists.txt` |
 | **gemini** (Antigravity) | Reading and research over large amounts of code or docs. Writes notes under `docs/notes/`. May write new tests when the task says so. | UI files, existing `src/` files |
+| **deepseek** | Real engineering tasks: tests, core (non-UI) code with its tests, tools, and the documents that go with them. Claude reviews its diff. | UI files, `src/main.c`, `src/play/`, `cmake/`, the installer, unless the task names them |
 | **chatgpt** (app) | Writing that needs no repo access: test plans, checklists, research summaries, wording. Output is pasted into the file the task names. | The repo directly |
 
-Each agent's full instructions, and where to paste them, are in `docs/agents/`.
+Each agent's full instructions, and where to paste them, are in `docs/agents/` (`deepseek.md` for DeepSeek).
 
 Rules for every agent:
 
@@ -35,7 +36,7 @@ Rules for every agent:
   `-Variety` switch that also creates non-Latin names (Cyrillic, CJK, emoji), a hard link, a deeply
   nested chain (40 levels) and a read-only file. It must only write inside the target folder it is
   given. Done when running it twice in a fresh `%TEMP%` folder works without errors.
-- [ ] `[claude]` Check the navigation states against AGENTS.md: empty folder, nested folder, invalid
+- [x] `[claude]` Check the navigation states against AGENTS.md: empty folder, nested folder, invalid
   path, Back and Up, with a capture and a short recording in both appearances.
 
 ## Milestone 2: Search (preparation)
@@ -65,8 +66,8 @@ Rules for every agent:
 - [x] `[claude]` goz adapter: a persistent async client, 100-row pages, dropping replies to superseded
   queries. `docs/notes/goz.md` is in. (Folder searches use it; Ctrl+Shift+F still walks.)
 - [x] `[claude]` Content search with ripgrep (follow `docs/notes/ripgrep.md`), with snippets in the results.
-- [ ] `[claude]` Content search follow-ups: ship or download rg.exe with the app (a decision for the user), and
-  a way to include online-only files after asking, since reading them downloads them.
+- [x] `[claude]` Content search: a way to include online-only files after asking, since reading them downloads them.
+- [x] `[claude]` Ship rg.exe with the app: a pinned ripgrep release fetched by CMake, beside Conqueror.exe and in the installer.
 - [x] `[claude]` Ctrl+Shift+F across configured locations, query examples in a search menu, and keeping the
   search when you come Back to it.
 - [x] `[freebuff]` **Query edge-case tests.** In `tests/test_search.c` only, add query cases for non-Latin
@@ -95,22 +96,22 @@ Rules for every agent:
 - [x] `[claude]` Split view: two panes, each with its own location and history; commands act on the focused pane and
   a transfer across panes shows the destination first.
 - [x] `[claude]` Share through the Windows share sheet where it's supported.
-- [ ] `[freebuff]` **Drop and transfer edge cases.** In `tests/test_transfer.c` only, add cases through `ops_transfer`:
+- [x] `[deepseek]` **Drop and transfer edge cases.** In `tests/test_transfer.c` only, add cases through `ops_transfer`:
   a folder moved into its own subfolder (`OPS_ITEM_INTO_ITSELF`, nothing changed on disk); a copy into the folder
   it's already in (the copy gets a free name, the original is untouched); a move into the folder it's already in
   (skipped, untouched); five files from three different folders moved into one folder in one job, two of them with
   a taken name and `OPS_KEEP_BOTH`; the same with `OPS_SKIP`; Cyrillic, CJK and emoji names moved and moved back.
   Fixtures only under `fixture_root`. Leave a failing case in with `// FAILS:` and the output; don't change `src/ops.c`.
-- [ ] `[freebuff]` **Bulk rename tests.** `src/rename.h` is in (`rename_plan`, `rename_apply`). Write
+- [x] `[deepseek]` **Bulk rename tests.** `src/rename.h` is in (`rename_plan`, `rename_apply`). Write
   `tests/test_rename.c` only, plus its line in the test list in `CMakeLists.txt`: the cases listed at the top of
   `src/rename.h`.
-- [ ] `[chatgpt]` **Wording for drag and drop, bulk rename and split view.** Write `docs/notes/m3-wording.md`: the
+- [x] `[deepseek]` **Wording for drag and drop, bulk rename and split view.** Write `docs/notes/m3-wording.md`: the
   drag label at the pointer ("Move to Documents", "Copy to D:", "Can't go inside itself"), each drop refusal, the
   bulk rename sheet (find and replace, numbering, case, extension kept or changed, the preview's columns, a name
   that's taken or refused, and the toast after), and split view (opening and closing the second pane, the
   question before a transfer across panes, and which pane commands act on). Use the "File management" section of
   PRODUCT_SPEC.md and `docs/notes/file-ops-wording.md` for tone. Sentence case, no exclamation marks. Documents only.
-- [ ] `[chatgpt]` **Manual test script for drag and drop and bulk rename.** Write `docs/notes/m3-manual-test.md`:
+- [x] `[deepseek]` **Manual test script for drag and drop and bulk rename.** Write `docs/notes/m3-manual-test.md`:
   numbered steps in a folder made by `tools/make_fixture.ps1 -Count 50 -Variety`, with the expected result of each,
   in both appearances: drag from Explorer onto a folder row, the list, a pinned folder and a drive (same drive
   moves, another drive copies, Ctrl copies, Shift moves); drag out to Explorer and the desktop; drag a folder onto
@@ -156,7 +157,7 @@ Order: **S1** first, then S2 to S4 in any order. The tasks for other agents can 
 
 - [x] `[claude]` **S1. Database core.** Bring in the SQLite amalgamation pinned by version and hash (how is the
   user's call: fetched by CMake or committed under `third_party/`). Add `src/db.c`/`src/db.h` in `splorer_core`.
-  It opens `%LOCALAPPDATA%\BareSplorer\state.db`, or the folder `BARESPLORER_STATE_DIR` names (tests and fixtures
+  It opens `%LOCALAPPDATA%\Conqueror\state.db`, or the folder `CONQUEROR_STATE_DIR` names (tests and fixtures
   use that). It sets WAL and the pragmas, and applies migrations from `schema_migrations` in a transaction. One
   writer thread drains a queue, and the UI thread never waits on the disk. Writes are flushed on a clean exit. A
   file that won't open or is corrupt is moved aside, a fresh database is started, and the user is told once.
@@ -207,31 +208,31 @@ Order: **S1** first, then S2 to S4 in any order. The tasks for other agents can 
 The spec's "Video thumbnails and playback" section. Order: research and fixtures first, then claude builds watch
 history (it's SQLite, so it can start now), posters, then the mpv adapter, then the VLC helper.
 
-- [ ] `[gemini]` **mpv IPC research note.** Write `docs/notes/mpv.md` from mpv's own manual (cite each page and
+- [x] `[gemini]` **mpv IPC research note.** Write `docs/notes/mpv.md` from mpv's own manual (cite each page and
   section): starting mpv with `--input-ipc-server` on a named pipe on Windows and choosing a private pipe name; the
   JSON IPC protocol (commands, `request_id`, replies, async events); `observe_property` for `path`, `time-pos`,
   `duration`, `pause`, `eof-reached`; the `file-loaded`, `seek`, `playback-restart` and `end-file` events with every
   `reason`; how to seek only after the right file has loaded (`--start` versus a `seek` command); what happens to
   the pipe when mpv crashes or is killed; and which mpv build to ship (where Windows builds come from, their license,
   and the files needed). Mark anything you couldn't confirm. Documents only.
-- [ ] `[gemini]` **LibVLC research note.** Write `docs/notes/libvlc.md` from videolan.org and the LibVLC API docs:
+- [x] `[gemini]` **LibVLC research note.** Write `docs/notes/libvlc.md` from videolan.org and the LibVLC API docs:
   the current stable LibVLC major version and how its Windows SDK and runtime are published, the files and plugin
   folder a helper needs (and `plugins.dat`), the events for media changes, time changes and the end of playback,
   setting the start time, audio and subtitle track lists, fullscreen with an app's own window, and the LGPL
   obligations for shipping it. Mark anything you couldn't confirm. Documents only.
-- [ ] `[gemini]` **Thumbnail and poster research note.** Write `docs/notes/thumbnails.md` from Microsoft's docs and
+- [x] `[gemini]` **Thumbnail and poster research note.** Write `docs/notes/thumbnails.md` from Microsoft's docs and
   ffmpeg.org: `IShellItemImageFactory::GetImage` and `IThumbnailCache` flags, especially how to never download an
   online-only file (`SIIGBF_INCACHEONLY`, `WTS_INCACHEONLY` and the placeholder attributes); how long they can block;
   reading a video's duration from the property system (`System.Media.Duration`) without opening the file; and as the
   fallback, ffmpeg and ffprobe command lines for one poster frame and the duration, with timeouts, plus which FFmpeg
   build (LGPL or GPL) fits an AGPL app. Mark anything you couldn't confirm. Documents only.
-- [ ] `[freebuff]` **Media fixture script.** Write `tools/make_media_fixture.ps1` only. It takes `-Path` and an ffmpeg
+- [x] `[freebuff]` **Media fixture script.** Write `tools/make_media_fixture.ps1` only. It takes `-Path` and an ffmpeg
   path (`-Ffmpeg`, or stops with a clear message when there's none) and makes, inside that folder only: short test
   videos made with ffmpeg's `testsrc` and `sine` sources of 5 s, 61 s and 5 min 30 s in mp4, mkv and webm; one with
   a Cyrillic and one with an emoji name; a 0-byte `.mp4`; a file of random bytes named `.mkv`; and a video in a
   10-level nested folder. It writes `expected.json` with each file's name and duration in seconds. Running it twice
   works. Done when it runs clean in a fresh `%TEMP%` folder.
-- [ ] `[chatgpt]` **Media wording and manual test.** Write `docs/notes/media-wording.md`: the text for Play, Resume
+- [x] `[chatgpt]` **Media wording and manual test.** Write `docs/notes/media-wording.md`: the text for Play, Resume
   and Start over, the progress label ("24 of 90 minutes", unknown duration, watched), Mark watched and Clear
   progress, Continue watching (heading and empty state), choosing mpv or VLC, a player that's missing or crashed,
   private playback, and the Clear playback history button. Then numbered manual test steps for the spec's "Media
@@ -241,36 +242,335 @@ history (it's SQLite, so it can start now), posters, then the mpv adapter, then 
   fallback, session order), checkpoints, Mark watched, Clear progress, and its Clear button.
 - [x] `[claude]` Posters and durations: Windows thumbnails for visible tiles, a bounded background queue that drops
   scrolled-away requests, the progress bar on video tiles.
-- [ ] `[claude]` Poster follow-ups: the ffmpeg fallback once `docs/notes/thumbnails.md` is in, decoding in a worker
+- [x] `[claude]` Poster follow-ups: the ffmpeg fallback once `docs/notes/thumbnails.md` is in, decoding in a worker
   process with a timeout, and an optional Length column in Details.
 - [x] `[claude]` mpv adapter; Play, Resume and Start over (tile hover, context menu, palette).
-- [x] `[claude]` The VLC helper: BareSplorerVLC.exe on LibVLC 3.0 with its own window, track menus, fullscreen and
+- [x] `[claude]` The VLC helper: ConquerorVLC.exe on LibVLC 3.0 with its own window, track menus, fullscreen and
   keys, sending mpv's IPC events; choosing mpv or VLC (palette, and the other player in the context menu).
-- [x] `[claude]` BareSplorer Player (`src/play`): libmpv in a window of our own with Bare's controls (seek-bar
+- [x] `[claude]` Conqueror Player (`src/play`): libmpv in a window of our own with Bare's controls (seek-bar
   frames, chapters, A-B loop, tracks, speed, playlist, Up next, picture in picture, every mpv option, command and
-  key), mpv's command line and IPC so BareSplorer follows it like mpv.exe; scrubbing video tiles; the get-a-player
-  sheet (default app, one-click winget mpv or VLC, Don't show again); the installer's BareSplorer Player option.
-- [x] `[claude]` BareSplorer Player: anti-aliased controls over the video (a layered face window showing Bare's
+  key), mpv's command line and IPC so Conqueror follows it like mpv.exe; scrubbing video tiles; the get-a-player
+  sheet (default app, one-click winget mpv or VLC, Don't show again); the installer's Conqueror Player option.
+- [x] `[claude]` Conqueror Player: anti-aliased controls over the video (a layered face window showing Bare's
   frames, `bare_window_frames`, in place of the jagged window region).
-- [ ] `[claude]` BareSplorer Player follow-ups: check by hand with a real mouse the seek-bar frames, the options
+- [ ] `[claude]` Conqueror Player follow-ups: check by hand with a real mouse the seek-bar frames, the options
   panel, the playlist menu, Up next, dragging and edge-resizing the window, dropping files, and scrubbing tiles
   (posted messages don't reach SDL, so captures only covered what my own window code handles); the installer with
   the player option unticked; a real winget install from the sheet.
-- [ ] `[claude]` Continue watching and sort by last watched; a way to choose mpv's path in the UI; check the mpv
+- [x] `[claude]` Continue watching and sort by last watched; a way to choose mpv's path in the UI; check the mpv
   adapter against `docs/notes/mpv.md` and the VLC helper against `docs/notes/libvlc.md` once they're written
   (especially the LGPL notes for shipping `vlc/`, and whether a GPL plugin should be left out of it); the overlay
-  strip in the helper's fullscreen wasn't checked by eye.
+  strip in the helper's fullscreen was checked with a capture.
+- [x] `[claude]` Conqueror Player: forward every key to mpv with mpv's Windows key names and modifiers (special
+  keys, keypad with Num Lock on and off, punctuation, Ctrl/Alt/Shift, AltGr, media/browser keys, wheel modifiers
+  and the mouse's Back/Forward buttons), so all default bindings and the user's `input.conf` bindings work.
+
+## Milestone 5: Final product
+
+The spec's delivery step 5: Liquid motion, accessibility, archives, folder sizes, installer, upgrade and uninstall,
+then parity between appearances and a clean-machine test. Spec sections: "Bundled archive manager", "Folder sizes at a
+glance", "Liquid and Normal appearance", "Performance and release acceptance", "Distribution" in "Implementation and
+dependencies". Order: deepseek's research note and core pieces first (they unblock claude's archive and folder-size
+work); claude starts with accessibility and motion, which need nothing from them.
+
+- [x] `[deepseek]` **7-Zip research note.** Write `docs/notes/7zip.md` from 7-zip.org, the 7-Zip source package's own
+  `DOC/` files and headers (cite each file): the current stable version and its source package; building `7z.dll`
+  with MSVC x64 (which makefile, which formats it includes, and how `7z.dll` differs from `7za.dll` and `7zxa.dll`);
+  the interfaces a host uses (`CreateObject`, `GetNumberOfFormats`, `IInArchive`, `IOutArchive`,
+  `IArchiveOpenCallback`, `IArchiveExtractCallback`, `IArchiveUpdateCallback`, `ICryptoGetTextPassword` and
+  `ICryptoGetTextPassword2`, `ISequentialOutStream`, `IArchiveOpenVolumeCallback` for split archives) with the order
+  calls arrive in; how to read an entry's path, size, attributes, time, `kpidIsDir`, `kpidSymLink`/`kpidHardLink` and
+  encrypted flag; how to cancel (`E_ABORT`); which update operations each format supports (add, rename, delete) for
+  ZIP, 7z and tar; AES-256 for ZIP and 7z and 7z header encryption; what 7-Zip itself does about `..`, absolute paths
+  and links when extracting; the license (LGPL parts, BSD parts, the unRAR restriction) and the files and notices to
+  ship. Mark anything you couldn't confirm. Documents only.
+- [x] `[deepseek]` **Archive path safety.** New `src/arcpath.h` and `src/arcpath.c`, new `tests/test_arcpath.c`;
+  add `src/arcpath.c` to the `splorer_core` list and `arcpath` to the test list in `CMakeLists.txt` (those two lines
+  only). Two functions:
+  - `ArcPath arc_path_check(const wchar_t *entry, wchar_t *out, size_t cap)` turns an archive entry name into a
+    safe relative path in `out` or refuses it. Accept `/` and `\` as separators and write `\`; drop empty and `.`
+    components (`a//./b` becomes `a\b`). Refuse, each with its own `ArcPath` value: empty after that
+    (`ARC_PATH_EMPTY`); a drive (`C:x`, `C:\x`), a leading separator, UNC or `\\?\`/`\\.\` (`ARC_PATH_ABSOLUTE`);
+    any `..` component, even one that would stay inside (`ARC_PATH_TRAVERSAL`); any component that
+    `ops_check_name` from `src/ops.h` refuses, which covers `:` streams, reserved device names, trailing dots and
+    spaces and control characters (`ARC_PATH_BAD_NAME`, and put the `OpsName` reason in an optional out-parameter);
+    a result longer than 32,000 characters or a `cap` too small (`ARC_PATH_TOO_LONG`). Don't call `ops.c` anything
+    else and don't change it.
+  - `bool arc_path_inside(const wchar_t *root, const wchar_t *rel)` checks, on disk, that `root\rel` stays inside
+    `root`: open the deepest part of it that exists with `CreateFileW` and `FILE_FLAG_BACKUP_SEMANTICS`, take
+    `GetFinalPathNameByHandleW` of it and of `root`, and compare them case-insensitively with a separator after the
+    root (so `C:\out` doesn't contain `C:\outside`). This catches a junction an earlier entry planted.
+  Tests, fixtures only under `fixture_root`: every refusal above with two or three spellings each (`..\x`, `a/../x`,
+  `a\..`, `/x`, `\\server\s\x`, `C:x`, `con`, `CON.txt`, `com1 .zip`, `LPT¹`, `a:b`, `name.`, `name `, a tab);
+  accepted names with Cyrillic, CJK, emoji, `...name`, `a..b`, a 250-character component; a junction inside the
+  root pointing outside it (make it with `cmd /c mklink /J`, which needs no admin) gives `false` for a path through
+  it and `true` for a sibling; a root given with and without a trailing `\`, and in different case.
+- [x] `[deepseek]` **Folder size scanner.** New `src/dirsize.h` and `src/dirsize.c`, new `tests/test_dirsize.c`; add
+  `src/dirsize.c` to `splorer_core` and `dirsize` to the test list in `CMakeLists.txt` (those two lines only). One
+  function: `DirSizeStatus dirsize_scan(const wchar_t *root, volatile LONG *cancel, void (*progress)(const DirSize *,
+  void *), void *ctx, DirSize *out)`, where `DirSize` holds `bytes`, `files`, `folders`, `skipped` (folders it couldn't
+  read) and `complete` (true only when nothing was skipped or cancelled). Rules from the spec's "Folder sizes at a
+  glance": logical size, the sum of each file's size from `FindFirstFileExW` (`FindExInfoBasic`,
+  `FIND_FIRST_EX_LARGE_FETCH`) with no file ever opened, so online-only files are never downloaded; every named file
+  counts, hard links included; never descend into a folder that is a reparse point (junctions, directory symlinks,
+  mount points), and don't count it; an explicit stack rather than recursion, and `\\?\` paths so depth and length
+  don't matter; a folder that gives access denied adds one to `skipped` and the scan goes on; `*cancel` checked at
+  least every 1,000 entries; `progress` called at most every 100 ms with the running totals. Status values: OK,
+  CANCELLED, NOT_FOUND, NOT_A_FOLDER, DENIED (the root itself). Tests, fixtures only under `fixture_root`: an empty
+  folder (0 bytes, complete); a nested tree with known sizes including a 0-byte file; a junction cycle (`mklink /J`
+  to an ancestor) finishes and isn't counted; a hard link (`CreateHardLinkW`) counted twice; a subfolder with a deny
+  ACE for the current user (set with `SetNamedSecurityInfoW`, removed again before cleanup) gives `skipped == 1` and
+  `complete == false` with the rest counted; cancel from inside `progress` gives CANCELLED; a path over 260
+  characters; a missing root and a file as the root. Leave a failing case in with `// FAILS:`.
+- [x] `[deepseek]` **Archive fixture script.** Write `tools/make_archive_fixture.ps1` only. It takes `-Path` and
+  `-SevenZip` (path to `7z.exe`, or it stops with a clear message saying where to get 7-Zip) and makes, inside that
+  folder only: a source tree (Cyrillic, CJK and emoji names, an empty folder, a 0-byte file, a 20 MB random file, a
+  folder 10 levels deep); from it a ZIP, a 7z, a solid 7z, a tar.gz, a 7z with AES-256 and
+  encrypted names and a ZIP with AES-256 (password `fixture-pass`), and a 7z split into 5 MB volumes; broken ones: a
+  7z cut to half its length, the split 7z with its second volume missing, random bytes named `.zip`; unsafe ones,
+  written with .NET's `System.IO.Compression.ZipArchive` so the entry names are exactly these: `..\evil.txt`,
+  `a/../../evil.txt`, `C:\evil.txt`, `/evil.txt`, `CON.txt`, `a:stream.txt`, `name.` and two entries that differ
+  only in case; and a tar with a symlink entry pointing to `../../outside` (its one header written by the script,
+  no symlink privilege needed; 7-Zip makes everything else). It writes `expected.json` with each source file's relative path and SHA-256, and for
+  each archive what should happen (opens, needs a password, broken, or which entries must be refused). Running it
+  twice works. Done when it runs clean in a fresh `%TEMP%` folder.
+- [x] `[deepseek]` **Installer upgrade checks.** In `tools/test_installer.ps1` only: check `rg.exe` and
+  `licenses\ripgrep\` are installed and gone after uninstall; then an optional `-Older <setup.exe>`: install the
+  older setup into the same test folder, put a user file in it, install the newer one over it, and check the
+  Uninstall key's `DisplayVersion` is the newer one, the user file is kept, and any file the older install had that
+  the newer one doesn't ship is gone (this one is expected to fail until claude's installer follow-up lands: print
+  it as `KNOWN FAIL` and don't count it in the exit code). Keep the refusal to run when a real Conqueror install
+  exists. Say in HANDOFF.md which two setups you ran it with.
+- [x] `[deepseek]` **Milestone 5 wording and manual test.** Write `docs/notes/m5-wording.md`: the archive manager's
+  text (Quick ZIP, Quick 7z, Compress… sheet with its fields and the encrypted-ZIP compatibility note, the password
+  prompt and a wrong password, a broken or incomplete archive, entries refused as unsafe, extract conflicts, the
+  capability table's "can't do this with a RAR" style explanations, the job in the transfer panel) and folder sizes
+  (Calculating, cached, "At least 4.2 GB" with the skipped count, unavailable, the tooltip, Calculate now,
+  Recalculate, the setting). Then `docs/notes/m5-manual-test.md`: numbered steps with expected results, in both
+  appearances, for keyboard-only use, Narrator (selection, renames, dialogs, the transfer panel), high contrast,
+  100/150/200% scaling and a DPI change while open, reduced motion and the manual motion setting; switching
+  appearance during playback and during a copy; and a clean-machine run in Windows Sandbox as a standard user and
+  as a second account on a shared PC: install, archive round trip, upgrade from 0.2.0, uninstall. Use the spec
+  sections named at the top of this milestone. Sentence case, no exclamation marks. Documents only.
+- [x] `[claude]` Accessibility, part 1: the UI Automation provider in Bare (`.a11y` roles, names and states,
+  `bare_announce`, Invoke/Value/Toggle/SelectionItem/Selection/ExpandCollapse/RangeValue, focus and change events,
+  screen-reader actions as next-frame clicks), and Conqueror's window buttons, tabs, navigation, breadcrumbs, address
+  and search fields, sidebar, file rows and tiles, dock, menus, sheets and toasts.
+- [x] `[claude]` Accessibility, part 2: Details column headers with sort state and Grid/Table patterns, cells;
+  `ItemContainer`/`VirtualizedItem` so a screen reader reaches rows that aren't declared; ScrollItem; dialogs named
+  by their title; Home (both appearances), the palette's results, the preview pane, the transfer panel and its
+  progress bar, the sheets' fields, the rename preview; Conqueror Player's controls, menus, seek bar, volume and its
+  mpv options panel.
+- [ ] `[claude]` Accessibility, part 3: high contrast (Bare reports the system's high-contrast mode and colours;
+  Conqueror draws both appearances from them, with focus rings that always show); setting a slider's value from a
+  screen reader; then the keyboard-only, Narrator and high-contrast passes in both appearances
+  (`docs/notes/m5-manual-test.md`) and an Accessibility Insights FastPass on every screen. The Narrator and
+  FastPass runs need the owner at the machine.
+- [ ] `[claude]` Liquid motion: one motion system for every interaction (feedback 90–140 ms, panels 160–240 ms,
+  retargeting from the current position, menus emerging from their control, no animation inherited by recycled
+  rows), opaque surfaces and a manual motion setting, redraw only while something moves; measured frame times.
+- [ ] `[claude]` Folder sizes (after deepseek's scanner): the bounded background queue for visible local folders,
+  the SQLite cache by volume and folder ID, invalidation from the folder watcher (both parents of a move), the Size
+  column and tile line, the states and tooltip, Calculate now and Recalculate, the setting, selection totals with
+  overlapping roots counted once. Done (2026-12-16): the engine, cache, watcher, Size cell, List and tile lines,
+  states, spoken text, actions, setting and selection totals. Left: sort by Size for folders, a hover tooltip panel,
+  the More menu entry, frame-time and first-row measurements, and the owner's network, removable and OneDrive checks.
+- [ ] `[claude]` Archive engine (after the 7-Zip note): pinned 7-Zip source built into `7z.dll` by CMake, a worker
+  process with a small C++ adapter and a narrow C ABI, passwords over the private pipe only; list, test and extract
+  with `arc_path_check`/`arc_path_inside` before and during writes and a byte limit; create and update through a
+  sibling temporary archive that is verified before it replaces the original; split volumes staged together.
+- [ ] `[claude]` Archive UI: an archive opens as a tab (browse, filter, preview, extract selected or all, add by paste
+  or drop, rename, delete where the format allows), Quick ZIP / Quick 7z / Compress…, the password prompt, conflicts,
+  jobs in the transfer panel; opt-in archive associations in the installer; the capability table in README.
+- [ ] `[claude]` Installer follow-ups: remove files an older version had but a newer one drops, sign the installer
+  and the app, and the opt-in elevated search service for goz.
+- [ ] `[claude]` Release pass: feature parity between appearances (same folder, selection and window size captured
+  in both, light and dark, 100/150/200%), the spec's performance table measured and written down, the clean-machine
+  run from `docs/notes/m5-manual-test.md`, and the Conqueror Player follow-ups from milestone 4.
+
+## Milestones 6 to 16 (after milestone 5)
+
+The spec's sections "Cross-platform (macOS last)", from "Bare commands in the address bar" to "Theme switcher and Theme SDK", and its delivery sequence. Don't claim
+any task here until milestones 1 to 5 have met their exit criteria. Research tasks may be claimed earlier only if the
+user says so.
+
+### Milestone 6: Platform layer
+
+Conqueror keeps all Windows code behind one platform interface, so that later milestones write portable code and
+the macOS port (milestone 16) adds a second implementation only. Spec section: "Cross-platform (macOS last)". This
+milestone adds no features and changes no behaviour on Windows.
+
+- [ ] `[gemini]` **macOS port note.** Write `docs/notes/macos-port.md`. List each Win32, COM and Shell call in `src/`
+  by subsystem (enumeration, file identity, the folder watcher, file operations, Recycle Bin, clipboard, drag and
+  drop, shell menus, thumbnails, search, players, the installer). For each one, give the macOS equivalent (for
+  example `getattrlistbulk`, `FSEvents`, `copyfile`/`clonefile`, `NSFileManager trashItemAtURL`, `NSPasteboard`,
+  `QLThumbnailGenerator`, Launch Services, `NSAccessibility`) and the features that have no equivalent. Include the
+  privacy rules (TCC, Full Disk Access) and security-scoped bookmarks. Cite Apple's documentation. Documents only.
+- [ ] `[claude]` **Platform layer.** Put each Windows call of Conqueror behind a small C interface in `src/plat/`
+  (paths, enumeration, file identity, the folder watcher, file operations, trash, clipboard, drag and drop, shell
+  actions, thumbnails, process and pipe IPC). Paths stay UTF-16 on Windows; the interface must also permit UTF-8
+  paths. Windows is the only implementation in this milestone. Move one subsystem at a time, and pass ctest after
+  each one.
+- [ ] `[deepseek]` **Platform layer tests.** New `tests/test_plat.c`: each interface function against fixtures under
+  `fixture_root` (Unicode names, long paths, junctions, hard links, a denied folder, a missing path). The tests use
+  only the interface, so they can run on macOS later. Leave failing cases in with `// FAILS:`.
+- [ ] `[claude]` **Use the layer in new code.** Add a rule to AGENTS.md: code outside `src/plat/` must not call
+  Win32, COM or Shell APIs directly. Add a check to the build that finds such calls outside `src/plat/`.
+
+Exit when no file outside `src/plat/` calls Win32, COM or Shell APIs, the build check passes, and the Windows build,
+the tests and the milestone 1 to 5 checks give the same results as before.
+
+### Milestone 7: Commands
+
+- [ ] `[claude]` The command registry (name, subcommands, typed arguments, help, whether it changes files) and moving
+  every existing menu and palette action onto it.
+- [ ] `[claude]` The `:` dropdown in the address bar: commands, subcommands, argument hints, completion from the
+  folder, peers and clipboard, `:help`, Ctrl+R history, `{sel}` `{dir}` `{clip}` placeholders and multi-command review.
+- [ ] `[freebuff]` **Command parser tests.** In a new `tests/test_commands.c`: `:` commands next to existing paths
+  and programs with the same name (an `edit.exe` on PATH, a folder named `:edit`), quoting, placeholders, and text
+  that must never execute on completion. Leave failing cases in with `// FAILS:`.
+
+### Milestone 8: Remote locations
+
+Remote locations and the network are Rust, in `ConquerorRemote.exe` (see the spec's Implementation and
+dependencies). No `unsafe` outside its Windows-API module.
+
+- [ ] `[gemini]` **Remote backends research note.** Write `docs/notes/remote.md` on the Rust crates: `russh` and
+  `russh-sftp` (resume, permissions, host-key checks), `suppaftp`, WebDAV over `reqwest` with `rustls`, `object_store`
+  versus the AWS SDK for S3-compatible storage, Windows Portable Devices through the `windows` crate, and what `adb`
+  offers over MTP. Maintenance state, `unsafe` use and license of each. Documents only.
+- [ ] `[claude]` The Rust remote process and its pipe protocol: versioned, length-prefixed messages, start on first
+  use, restart after a crash with remote tabs shown offline; the C client side in the app; `cargo audit`, `cargo
+  deny` and the Rust build in CMake.
+- [ ] `[claude]` Backend interface in the file-operation layer, then SFTP, FTP, WebDAV, S3, unmapped SMB, MTP and ADB
+  backends in the Rust process; Credential Manager; offline listings; `:connect` and the sidebar's Network section.
+- [ ] `[freebuff]` **Remote fixture script.** `tools/make_remote_fixture.ps1` only: starts local test servers (SFTP,
+  FTP, WebDAV, an S3-compatible one) on loopback with throwaway credentials and a copy of the media fixture.
+
+### Milestone 9: Conqueror network
+
+- [ ] `[gemini]` **Network research note.** Write `docs/notes/network.md`: the LocalSend protocol v2, Noise XX with
+  `snow`, the RustCrypto crates the spec names and whether they are audited, CPace and `spake2` crates, Windows DNS-SD
+  APIs and Windows Hello for unlocking a key through the `windows` crate. Documents only.
+- [ ] `[chatgpt]` **Network wording and threat model.** Write `docs/notes/network-wording.md`: setup screens
+  (username, password, visibility, the no-recovery warning), pairing, key-change warnings, accept and decline, and a
+  threat model listing each attacker on the same network and what stops them. Documents only.
+- [ ] `[claude]` Setup: username, password, Argon2id-encrypted identity key per Windows user, Windows Hello unlock,
+  password re-check for sensitive changes, recovery file. Nothing listens or announces before setup.
+- [ ] `[claude]` Discovery, pairing with matching emoji or digits, key-change warnings, Noise XX sessions, encrypted
+  and resumable chunked quick send, `:send`, Mark-of-the-Web, firewall rule in the installer.
+- [ ] `[claude]` Shared folders as tabs with per-peer permissions; guest codes with a PAKE; clipboard and
+  watch-progress sync; streaming a peer's video.
+- [ ] `[claude]` Commands on peers with an allowlist, automation across machines, peer remotes without credentials,
+  LocalSend compatibility switch. Internet relay last and optional.
+- [ ] `[freebuff]` **Protocol fuzz harness.** `cargo fuzz` targets for the network message parser, the pipe
+  protocol and each backend's listing parser once they exist, plus a C fuzz test for the app's side of the pipe.
+
+### Milestone 10: Code editor
+
+- [ ] `[claude]` Bare text editor in the preview pane and `:coder`: tree-sitter highlighting, PCRE2 find and replace
+  in the file and the folder, go to line and symbol, undo, wrap, indentation, brackets, minimap, tabs, hex view.
+- [ ] `[claude]` Safe saving: preserved encoding, BOM and line endings, `ReplaceFileW` atomic save, external-change
+  detection, large-file mode.
+- [ ] `[freebuff]` **Encoding fixtures.** `tools/make_text_fixture.ps1` only: UTF-8 with and without BOM, UTF-16 LE and
+  BE, ANSI, mixed line endings, a 500 MB file, a binary file named `.txt`, non-Latin names.
+
+### Milestone 11: Automation
+
+- [ ] `[chatgpt]` **Automation examples.** Write `docs/notes/automation-examples.md`: 20 rules people would actually
+  use, in the spec's YAML format, with what each does. Documents only.
+- [ ] `[claude]` Rules engine: libyaml rules, triggers (folder, schedule, hotkey, context menu, download finished,
+  received transfer, peer online), conditions, actions as registry commands, dry run, journal and run log, pause.
+- [ ] `[claude]` Lua 5.4 scripts on the registry with a time limit; rules from downloads, archives or peers stay
+  disabled until reviewed.
+
+### Milestone 12: Download manager
+
+- [ ] `[gemini]` **Downloader research note.** Write `docs/notes/downloads.md`: aria2 JSON-RPC (methods, notifications,
+  the stats the graphs need), yt-dlp's options and progress output, winget package names, and licenses. Documents only.
+- [ ] `[claude]` `:download` with aria2 and yt-dlp as child processes, page scanning for other links, Mark-of-the-Web,
+  automation and peer hooks.
+- [ ] `[claude]` The download window (`:download ui show`): list, detail pane with files, trackers and peers, speed
+  graphs, limits, queue and schedule.
+
+### Milestone 13: Video editor
+
+- [ ] `[claude]` `:edit` with a timeline on the player's seek-bar frames: trim, split, cut and paste on one track,
+  join, filters, compression presets, stream copy on keyframes or frame-accurate re-encode.
+- [ ] `[claude]` Background export with progress and cancel, never overwriting the original, no partial file on
+  failure; the ffmpeg build's notices.
+
+### Milestone 14: Explorer replacement and power tools
+
+- [ ] `[gemini]` **Default file manager research note.** Write `docs/notes/default-fm.md`: the HKCU keys that make
+  folder, drive and Win+E opens go to another app on Windows 10 and 11 (`Directory`, `Drive`, `Folder` shell verbs, the
+  Home and This PC CLSIDs), which shell namespaces must still go to Explorer, what Windows updates have reset, how
+  `SHOpenFolderAndSelectItems` and `explorer.exe /select,` behave, and what Files, Directory Opus and XYplorer do (cite
+  their docs and issues). Mark anything you couldn't confirm. Documents only.
+- [ ] `[claude]` Default file manager: the launcher with Explorer fallback, the opt-in setting (per user, or every
+  user when elevated) and its one-click undo, catching new Explorer windows through `ShellWindows` (measure how long
+  the Explorer window flashes), uninstaller cleanup, detecting a reset association, the tray option, and the dialog-jump hotkey.
+- [ ] `[claude]` Folder compare and sync with a preview, through the transfer engine and undo; the duplicate finder;
+  the disk space map on the folder-size scanner.
+- [ ] `[claude]` Tags and color labels by file ID, the `tag:` filter, smart folders in the sidebar, filter-in-folder
+  and column quick filters.
+- [ ] `[claude]` Quick look (Space) with preview handlers, images, PDF, fonts, audio and archives; EXIF/ID3 editing;
+  batch image convert and resize.
+- [ ] `[claude]` Git status column and branch in the address bar; the ConPTY terminal pane; hashes in Properties.
+- [ ] `[claude]` Locked-file processes through the Restart Manager, Previous Versions, the Recycle Bin view,
+  per-operation elevation, cloud file states.
+- [ ] `[claude]` Workspaces, the plugin API on the command registry, portable mode.
+- [ ] `[freebuff]` **Compare and duplicate fixtures.** `tools/make_compare_fixture.ps1` only: two folder trees under
+  the given path with known differences (added, removed, newer, same size different content, renamed, hard links,
+  non-Latin names) and duplicate sets, plus `expected.json`. Running it twice works.
+
+### Milestone 15: Theme switcher and Theme SDK
+
+- [ ] `[claude]` The Appearance page (preview, import, apply, export, named variants, live switching that keeps tabs,
+  selection, focus and jobs), the versioned theme package format with its schema, validation and last-working
+  fallback, and the Theme SDK's component and command reference with starter themes.
+- [ ] `[claude]` **Nexus, the third built-in theme** (the user's reference: `docs/design/nexus-reference.webp`).
+  Dark neon glass over a deep navy-to-teal backdrop. Tabs read as workspaces with an icon each; the breadcrumb is a
+  line of glowing nodes; a large rounded search field with a violet outline. Left: a "Storage orbit" card (a ring
+  gauge of the current drive, a read/write sparkline, other drives as small rings) above dynamic filter tag chips,
+  and a slim icon rail (home, workspaces, pins, cloud, git, history). Centre: "Folders & Collections" as large
+  colour-coded glowing folder tiles with a symbol per kind (design, code, media, 3D, audio, docs) and item counts,
+  then "Files & Documents" as cards with live previews (code, image, JSON, Markdown, waveform, archive). Right: a
+  tilted "Inspect" panel with a code preview, size, lines, last edit, git branch, an activity sparkline, tags, and
+  Launch in VS Code, Diff changes and Share. Bottom: a floating command dock (Add, Cut, Copy, Delete, Sort, Matrix
+  view, Terminal, Settings) over a status strip (items, selection, free space, git sync). Built on the Theme SDK
+  as a complete theme, so it starts after the task above and needs the code preview (milestone 10), tags, git
+  status and the terminal pane (milestone 14) and the Conqueror network for Share (milestone 9). Where one of those
+  isn't there, the theme hides that control rather than showing a dead one.
+
+### Milestone 16: macOS port
+
+Conqueror runs on macOS 14 and later, on Apple silicon and Intel, with the same features where macOS permits them.
+Linux comes after macOS. This milestone adds the macOS implementation of the milestone 6 platform layer. It needs
+a Mac or a macOS CI runner, and the owner's Apple Developer account for signing.
+
+"Cross-platform (macOS last)". Do the work in this order: the research note, Bare on macOS, the platform layer on
+Windows (with no change in behaviour), then the macOS backends. The Windows build must stay as it is at each step.
+- [ ] `[deepseek]` **Core tests on macOS.** Make the tests in `tests/` run on macOS: POSIX fixture helpers (symbolic
+  links, hard links, `chmod 000` folders), and case-sensitive and case-insensitive APFS volumes from `hdiutil` disk
+  images. Leave failing cases in with `// FAILS:`.
+- [ ] `[claude]` **Search, media and archives on macOS.** The fallback walk and a Spotlight (`mdfind`) adapter in
+  place of goz, ripgrep as a universal binary, mpv IPC over a Unix socket, the VLC helper with libVLC for macOS,
+  and 7-Zip (`7zz`) built for arm64 and x86_64.
+- [ ] `[claude]` **macOS packaging.** A universal `.app` bundle in a DMG, Developer ID signing and notarization, and
+  the update check. Signing needs the owner's Apple developer account.
+
+Exit when the macOS build passes the core tests on Apple silicon and on Intel, the checks of each earlier milestone
+that apply to macOS pass on macOS 14 or later, and the Windows build and tests did not change in behaviour.
 
 ## Distribution
 
 - [x] `[claude]` Per-user setup wizard with CPack and NSIS (`cmake/packaging.cmake`, `cmake/NSIS.template.in`,
   `tools/make_installer.ps1`): shortcuts, Installed apps entry, update and uninstall, license notices.
-- [ ] `[claude]` Installer follow-ups: remove files an older version had but a newer one drops, sign the
-  installer and the app, and the opt-in elevated search service for goz (needs the goz adapter first).
 - [x] `[freebuff]` **Installer smoke test script.** Write `tools/test_installer.ps1` only: it runs the setup
-  exe given as its argument with `/S /D=%TEMP%\BareSplorer-setup-test\app`, checks the files, the HKCU
+  exe given as its argument with `/S /D=%TEMP%\Conqueror-setup-test\app`, checks the files, the HKCU
   Uninstall key and the Start menu shortcut, then runs the uninstaller with `/S` and checks all of them are
-  gone. It must refuse to run if `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\BareSplorer`
+  gone. It must refuse to run if `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Conqueror`
   already exists, so a real install is never touched.
 
 ## Done

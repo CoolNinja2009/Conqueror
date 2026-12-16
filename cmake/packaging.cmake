@@ -1,10 +1,10 @@
-# The installer: `cpack -C Release` in an MSVC build folder makes BareSplorer-<version>-setup.exe with
+# The installer: `cpack -C Release` in an MSVC build folder makes Conqueror-<version>-setup.exe with
 # NSIS (cmake/NSIS.template.in is the wizard). tools/make_installer.ps1 does the whole build.
 #
 # Everything here installs as the "app" component, and CPack packages only that, so Bare's and SDL's
 # own install rules (headers, static libraries) stay out of the installer.
 
-install(TARGETS BareSplorer RUNTIME DESTINATION . COMPONENT app)
+install(TARGETS Conqueror RUNTIME DESTINATION . COMPONENT app)
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE DESTINATION . RENAME LICENSE.txt COMPONENT app)
 
 # The Visual C++ runtime the .exe imports, next to it (a clean Windows has the UCRT, not this).
@@ -45,11 +45,10 @@ foreach(entry IN LISTS splorer_notices)
     endif()
 endforeach()
 
-# ripgrep for searching inside files, if you choose to ship it: -DSPLORER_RG_EXE=<path to rg.exe>.
+# ripgrep for searching inside files (splorer_rg, set in CMakeLists.txt: the fetched release or SPLORER_RG_EXE).
 # Its license files must be next to it (they are in ripgrep's release zip).
-set(SPLORER_RG_EXE "" CACHE FILEPATH "rg.exe to install next to BareSplorer.exe (empty: none)")
-if(SPLORER_RG_EXE)
-    get_filename_component(rg_dir "${SPLORER_RG_EXE}" DIRECTORY)
+if(splorer_rg)
+    get_filename_component(rg_dir "${splorer_rg}" DIRECTORY)
     set(rg_licenses "")
     foreach(name COPYING LICENSE-MIT UNLICENSE)
         if(EXISTS "${rg_dir}/${name}")
@@ -57,25 +56,25 @@ if(SPLORER_RG_EXE)
         endif()
     endforeach()
     if(NOT rg_licenses)
-        message(FATAL_ERROR "SPLORER_RG_EXE: ripgrep's license files (COPYING, LICENSE-MIT, UNLICENSE) aren't next to "
-                            "${SPLORER_RG_EXE}. Use the folder from ripgrep's release zip.")
+        message(FATAL_ERROR "ripgrep's license files (COPYING, LICENSE-MIT, UNLICENSE) aren't next to "
+                            "${splorer_rg}. Use the folder from ripgrep's release zip.")
     endif()
-    install(PROGRAMS "${SPLORER_RG_EXE}" DESTINATION . COMPONENT app)
+    install(PROGRAMS "${splorer_rg}" DESTINATION . COMPONENT app)
     install(FILES ${rg_licenses} DESTINATION licenses/ripgrep COMPONENT app)
 endif()
 
 # The VLC helper always; LibVLC (LGPL 2.1) only when SPLORER_VLC_RUNTIME names one to ship. Its plugins are
 # installed unchanged, with VLC's license next to them and plugins.dat made at build time.
-install(TARGETS BareSplorerVLC RUNTIME DESTINATION . COMPONENT app)
+install(TARGETS ConquerorVLC RUNTIME DESTINATION . COMPONENT app)
 if(SPLORER_VLC_RUNTIME)
     install(DIRECTORY ${CMAKE_BINARY_DIR}/bin/vlc/ DESTINATION vlc COMPONENT app)
 endif()
 
-# BareSplorer Player (src/play) with libmpv (GPL-2.0-or-later), when SPLORER_LIBMPV_DIR has one. Staged in a
-# player folder that the wizard's "BareSplorer Player" option (on by default) installs next to BareSplorer.exe;
+# Conqueror Player (src/play) with libmpv (GPL-2.0-or-later), when SPLORER_LIBMPV_DIR has one. Staged in a
+# player folder that the wizard's "Conqueror Player" option (on by default) installs next to Conqueror.exe;
 # without it, Play uses mpv or VLC if there's one, else Windows' default player (ui_getplayer.c).
 if(EXISTS "${SPLORER_LIBMPV_DIR}/libmpv-2.dll")
-    install(TARGETS BareSplorerPlayer RUNTIME DESTINATION player COMPONENT app)
+    install(TARGETS ConquerorPlayer RUNTIME DESTINATION player COMPONENT app)
     install(FILES "${SPLORER_LIBMPV_DIR}/libmpv-2.dll" DESTINATION player COMPONENT app)
     install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/LICENSE.GPL ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/Copyright
                   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/SOURCE.txt
@@ -83,7 +82,7 @@ if(EXISTS "${SPLORER_LIBMPV_DIR}/libmpv-2.dll")
     set(splorer_nsis_player "!define SPLORER_PLAYER
 ")
 else()
-    message(STATUS "No libmpv-2.dll in SPLORER_LIBMPV_DIR: the installer has no BareSplorer Player")
+    message(STATUS "No libmpv-2.dll in SPLORER_LIBMPV_DIR: the installer has no Conqueror Player")
     set(splorer_nsis_player "")
 endif()
 
@@ -96,8 +95,8 @@ function(splorer_nsis_define name path)
     set(splorer_nsis_defines "${splorer_nsis_defines}!define ${name} '${native}'\n" PARENT_SCOPE)
 endfunction()
 set(splorer_nsis_defines "")
-if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/res/BareSplorer.ico)
-    splorer_nsis_define(SPLORER_ICON ${CMAKE_CURRENT_SOURCE_DIR}/res/BareSplorer.ico)
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/res/Conqueror.ico)
+    splorer_nsis_define(SPLORER_ICON ${CMAKE_CURRENT_SOURCE_DIR}/res/Conqueror.ico)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_FOUND)
         execute_process(COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_installer_art.py
@@ -113,13 +112,13 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/res/BareSplorer.ico)
 endif()
 
 set(CPACK_GENERATOR NSIS)
-set(CPACK_PACKAGE_NAME BareSplorer)
-set(CPACK_PACKAGE_VENDOR BareSplorer)
+set(CPACK_PACKAGE_NAME Conqueror)
+set(CPACK_PACKAGE_VENDOR Conqueror)
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "A fast file manager for Windows")
-set(CPACK_PACKAGE_INSTALL_DIRECTORY BareSplorer)
-set(CPACK_PACKAGE_FILE_NAME "BareSplorer-${PROJECT_VERSION}-setup")
-set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};BareSplorer;app;/")
+set(CPACK_PACKAGE_INSTALL_DIRECTORY Conqueror)
+set(CPACK_PACKAGE_FILE_NAME "Conqueror-${PROJECT_VERSION}-setup")
+set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};Conqueror;app;/")
 set(CPACK_NSIS_COMPRESSOR "/SOLID lzma")
 set(CPACK_NSIS_DEFINES "${splorer_nsis_defines}${splorer_nsis_player}")
 list(PREPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)   # our NSIS.template.in

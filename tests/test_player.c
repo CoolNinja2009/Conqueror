@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include "db.h"
 #include "player.h"
+#include "util.h"
 #include "watch.h"
 
 typedef struct Fake {
@@ -48,7 +49,7 @@ static int fake_no;
 
 static void fake_start(Fake *f, const char **lines) {
     memset(f, 0, sizeof *f);
-    _snwprintf(f->name, 96, L"\\\\.\\pipe\\baresplorer-test-mpv-%lu-%d", GetCurrentProcessId(), ++fake_no);
+    _snwprintf(f->name, 96, L"\\\\.\\pipe\\conqueror-test-mpv-%lu-%d", GetCurrentProcessId(), ++fake_no);
     f->lines = lines;
     f->ready = CreateEventW(NULL, FALSE, FALSE, NULL);
     f->go = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -290,21 +291,33 @@ TEST(finding_mpv) {
     fx_file(L"fake-mpv.exe", "MZ");
     wchar_t p[MAX_PATH * 2], found[MAX_PATH * 2];
     fx_path(p, L"fake-mpv.exe");
-    SetEnvironmentVariableW(L"BARESPLORER_MPV", p);
+    SetEnvironmentVariableW(L"CONQUEROR_MPV", p);
     CHECK(player_find_mpv(found, MAX_PATH * 2));
     CHECK_WSTR(found, p);
-    SetEnvironmentVariableW(L"BARESPLORER_MPV", NULL);
+    SetEnvironmentVariableW(L"CONQUEROR_MPV", NULL);
+    /* Locate mpv saves an executable in player.mpv, which wins over the other places */
+    wchar_t self[MAX_PATH * 2];
+    DWORD len = GetModuleFileNameW(NULL, self, countof(self));
+    CHECK(len > 0 && len < countof(self));
+    if (len > 0 && len < countof(self)) {
+        CHECK(player_set_mpv(self));
+        CHECK(player_find_mpv(found, MAX_PATH * 2));
+        CHECK_WSTR(found, self);
+    }
+    CHECK(!player_set_mpv(p));   /* "MZ" is not an executable */
+    CHECK(!player_set_mpv(L"Z:\\Conqueror\\missing\\mpv.exe"));
+    db_set_text("player.mpv", "");
 }
 
-/* Only with BARESPLORER_TEST_VIDEO (a video of 30 s to a few minutes) and the player installed: real playback. The
+/* Only with CONQUEROR_TEST_VIDEO (a video of 30 s to a few minutes) and the player installed: real playback. The
  * end marks it watched; a start position is honoured; a killed player keeps its latest position, and so does
  * closing its window. */
 static void real_player(PlayerKind kind) {
     const char *name = kind == PLAYER_VLC ? "VLC" : "mpv";
     wchar_t video[MAX_PATH * 2], exe[MAX_PATH * 2], dir[MAX_PATH * 2];
     bool have = kind == PLAYER_VLC ? player_find_vlc(exe, MAX_PATH * 2, dir, MAX_PATH * 2) : player_find_mpv(exe, MAX_PATH * 2);
-    if (!GetEnvironmentVariableW(L"BARESPLORER_TEST_VIDEO", video, MAX_PATH * 2) || !have) {
-        printf("  skipped (set BARESPLORER_TEST_VIDEO and install %s)\n", name);
+    if (!GetEnvironmentVariableW(L"CONQUEROR_TEST_VIDEO", video, MAX_PATH * 2) || !have) {
+        printf("  skipped (set CONQUEROR_TEST_VIDEO and install %s)\n", name);
         return;
     }
     printf("  %s: %ls\n", name, exe);
@@ -347,23 +360,58 @@ static void real_player(PlayerKind kind) {
 TEST(real_mpv) { real_player(PLAYER_MPV); }
 TEST(real_vlc) { real_player(PLAYER_VLC); }
 
+TEST(real_resume_after_rename_and_restart) {
+    wchar_t fixture[MAX_PATH * 2], source[MAX_PATH * 2], renamed[MAX_PATH * 2];
+    DWORD n = GetEnvironmentVariableW(L"CONQUEROR_TEST_VIDEO", fixture, countof(fixture));
+    if (!n || n >= (DWORD)countof(fixture) || !player_available(PLAYER_MPV) || !player_available(PLAYER_VLC)) {
+        puts("  skipped (set CONQUEROR_TEST_VIDEO and install both players)");
+        return;
+    }
+    fx_path(source, L"before rename.mp4");
+    fx_path(renamed, L"after rename.mp4");
+    bool copied = CopyFileW(fixture, source, TRUE) != FALSE;
+    CHECK(copied);
+    if (!copied) return;
+    WatchKey key;
+    CHECK(watch_identify(source, &key));
+    CHECK(player_play(source, 5000, PLAYER_MPV) == PLAYER_STARTED);
+    WatchInfo info = { 0 };
+    for (int i = 0; i < 120 && !(watch_find(&key, &info) && info.position_ms >= 5000); i++) Sleep(100);
+    player_close();
+    CHECK(player_wait(8000));
+    CHECK(watch_find(&key, &info) && info.position_ms >= 5000 && !info.completed);
+    int64_t resume = watch_resume_ms(&info);
+    CHECK(MoveFileW(source, renamed));
+    db_close();
+    watch_free();
+    CHECK(db_open() == DB_OK);
+    watch_load();
+    CHECK(watch_identify(renamed, &key));
+    CHECK(watch_find(&key, &info) && watch_resume_ms(&info) == resume);
+    CHECK(player_play(renamed, resume, PLAYER_VLC) == PLAYER_STARTED);
+    Sleep(3500);
+    player_close();
+    CHECK(player_wait(8000));
+    CHECK(watch_find(&key, &info) && info.position_ms >= resume + 1000 && info.position_ms < resume + 6000 && !info.completed);
+}
+
 TEST(finding_vlc) {
-    /* the helper is built next to the tests; an empty vlc folder doesn't count, BARESPLORER_VLC_DIR does */
+    /* the helper is built next to the tests; an empty vlc folder doesn't count, CONQUEROR_VLC_DIR does */
     wchar_t helper[MAX_PATH * 2], dir[MAX_PATH * 2], fake[MAX_PATH * 2];
     fx_dir(L"fake-vlc");
     fx_file(L"fake-vlc\\libvlc.dll", "MZ");
     fx_path(fake, L"fake-vlc");
     wchar_t old[MAX_PATH * 2] = L"";
-    DWORD had = GetEnvironmentVariableW(L"BARESPLORER_VLC_DIR", old, MAX_PATH * 2);
-    SetEnvironmentVariableW(L"BARESPLORER_VLC_DIR", fake);
+    DWORD had = GetEnvironmentVariableW(L"CONQUEROR_VLC_DIR", old, MAX_PATH * 2);
+    SetEnvironmentVariableW(L"CONQUEROR_VLC_DIR", fake);
     bool found = player_find_vlc(helper, MAX_PATH * 2, dir, MAX_PATH * 2);
     CHECK(found);
     if (found) {
-        CHECK(wcsstr(helper, L"BareSplorerVLC.exe") != NULL);
+        CHECK(wcsstr(helper, L"ConquerorVLC.exe") != NULL);
         /* a vlc folder next to the exe would win; in the build folder there's one only with SPLORER_VLC_RUNTIME */
         if (!wcsstr(dir, L"\\vlc")) CHECK_WSTR(dir, fake);
     }
-    SetEnvironmentVariableW(L"BARESPLORER_VLC_DIR", had ? old : NULL);
+    SetEnvironmentVariableW(L"CONQUEROR_VLC_DIR", had ? old : NULL);
 }
 
 int main(void) {
@@ -371,7 +419,7 @@ int main(void) {
     fx_dir(L"state");
     wchar_t dir[MAX_PATH * 2];
     fx_path(dir, L"state");
-    SetEnvironmentVariableW(L"BARESPLORER_STATE_DIR", dir);
+    SetEnvironmentVariableW(L"CONQUEROR_STATE_DIR", dir);
     CHECK(db_open() == DB_OK);
     watch_load();
     RUN(pause_seek_and_end);
@@ -384,6 +432,7 @@ int main(void) {
     RUN(finding_vlc);
     RUN(real_mpv);
     RUN(real_vlc);
+    RUN(real_resume_after_rename_and_restart);
     player_quit();
     db_close();
     watch_free();

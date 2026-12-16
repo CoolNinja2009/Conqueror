@@ -9,7 +9,7 @@
 #include "addr.h"
 #include "ops.h"
 
-typedef enum SheetKind { SHEET_NONE = 0, SHEET_NEW, SHEET_RENAME, SHEET_DELETE } SheetKind;
+typedef enum SheetKind { SHEET_NONE = 0, SHEET_NEW, SHEET_RENAME, SHEET_DELETE, SHEET_GROUP, SHEET_TEXT, SHEET_PNG, SHEET_CLOUD } SheetKind;
 
 #define DELETE_LISTED 8   /* names shown in a permanent delete's confirmation */
 
@@ -27,7 +27,14 @@ static struct {
     wchar_t dir[ADDR_MAX];     /* new: where it goes */
     wchar_t path[ADDR_MAX];    /* rename: the item */
     wchar_t **paths;           /* delete */
+    OpsId *ids;                /* Add to New Folder: the selected identities */
+    wchar_t *text;             /* Paste as text file: the clipboard at the time Paste was invoked */
+    void *png;
+    uint32_t png_size;
+    bool choose_parent;
+    char parent[ADDR_MAX * 3];
     int count;
+    int cloud;                 /* online-only files the content search left out */
     char listed[DELETE_LISTED][NAME_MAX_U8];
 } S;
 
@@ -49,6 +56,9 @@ static Tab *tab_by_uid(uint32_t uid) {
 static void close_sheet(void) {
     for (int i = 0; i < S.count; i++) free(S.paths[i]);
     free(S.paths);
+    free(S.ids);
+    free(S.text);
+    free(S.png);
     memset(&S, 0, sizeof S);
 }
 
@@ -204,6 +214,59 @@ void ui_ops_new_folder(Tab *t) {
     u8_from_w(S.name, sizeof S.name, name, -1);
 }
 
+static bool paste_name_sheet(Tab *t, SheetKind kind, const char *name) {
+    if (!ui_ops_can_new(t)) return false;
+    close_sheet();
+    S.kind = kind;
+    S.tab = t->uid;
+    S.focus = true;
+    wcsncpy(S.dir, t->path, ADDR_MAX - 1);
+    snprintf(S.name, sizeof S.name, "%s", name);
+    return true;
+}
+
+void ui_ops_paste_text(Tab *t, wchar_t *text) {
+    if (paste_name_sheet(t, SHEET_TEXT, "Pasted text.txt")) S.text = text;
+    else free(text);
+}
+
+void ui_ops_paste_png(Tab *t, void *data, uint32_t count) {
+    if (paste_name_sheet(t, SHEET_PNG, "Screenshot.png")) { S.png = data; S.png_size = count; }
+    else free(data);
+}
+
+void ui_ops_group(Tab *t, const wchar_t *const *paths, int n) {
+    if (!t || busy()) return;
+    close_sheet();
+    if (paths && n > 0) {
+        S.paths = calloc((size_t)n, sizeof *S.paths);
+        for (int i = 0; S.paths && i < n; i++) {
+            if (!(S.paths[i] = w_dup(paths[i]))) break;
+            S.count++;
+        }
+        if (S.count != n) { close_sheet(); app_toast("Couldn't gather the selection."); return; }
+    } else S.count = ui_xfer_selection(t, &S.paths);
+    if (!S.count) { close_sheet(); app_toast("Select files or folders to group first."); return; }
+    S.ids = calloc((size_t)S.count, sizeof *S.ids);
+    if (!S.ids) { close_sheet(); app_toast("Couldn't gather the selection."); return; }
+    for (int i = 0; i < S.count; i++) {
+        wchar_t parent[ADDR_MAX];
+        if (!ops_identity(S.paths[i], &S.ids[i]) || !path_parent(S.paths[i], parent, ADDR_MAX)) {
+            app_toast("A selected item is unavailable. Refresh the view and try again.");
+            close_sheet();
+            return;
+        }
+        if (i == 0) wcscpy(S.dir, parent);
+        else if (_wcsicmp(S.dir, parent)) S.choose_parent = true;
+    }
+    wchar_t name[300] = L"New folder";
+    if (!S.choose_parent) ops_free_name(S.dir, L"New folder", name, countof(name));
+    S.kind = SHEET_GROUP;
+    S.tab = t->uid;
+    S.focus = true;
+    u8_from_w(S.name, sizeof S.name, name, -1);
+}
+
 void ui_ops_rename(Tab *t) {
     if (!ui_ops_can_rename(t)) return;
     if (t->sel.count > 1) { close_sheet(); ui_rename_open(t); return; }   /* several: the bulk rename sheet */
@@ -218,6 +281,19 @@ void ui_ops_rename(Tab *t) {
     snprintf(S.name, sizeof S.name, "%s", e->name);
     snprintf(S.original, sizeof S.original, "%s", e->name);
     if (!S.path[0]) close_sheet();
+}
+
+/* Content search: online-only files are left out, since reading them downloads them. This asks before including them. */
+void ui_ops_search_cloud(Tab *t) {
+    if (!t || t->kind != LOC_DIR || !tab_content_shown(t) || !t->search_q[0]) {
+        app_toast("Search inside files in a folder first.");
+        return;
+    }
+    if (!t->progress.cloud) { app_toast("This search left out no online-only files."); return; }
+    close_sheet();
+    S.kind = SHEET_CLOUD;
+    S.cloud = t->progress.cloud;
+    S.tab = t->uid;
 }
 
 void ui_ops_delete(Tab *t, bool permanent) {
@@ -247,7 +323,7 @@ void ui_ops_delete(Tab *t, bool permanent) {
 
 static const char *name_problem(OpsName k, const char *name, char *buf, int cap) {
     switch (k) {
-    case OPS_NAME_EMPTY: return S.kind == SHEET_NEW ? "Enter a folder name." : "Enter a new name.";
+    case OPS_NAME_EMPTY: return S.kind == SHEET_NEW || S.kind == SHEET_GROUP ? "Enter a folder name." : "Enter a name.";
     case OPS_NAME_CHARS: return "Names can't contain \\ / : * ? \" < > |. Choose another name.";
     case OPS_NAME_RESERVED: snprintf(buf, (size_t)cap, "\"%s\" is reserved by Windows. Choose another name.", name); return buf;
     case OPS_NAME_DOTS: return "Use a name other than . or .., and remove any space or period at the end.";
@@ -265,8 +341,7 @@ static void win_error(uint32_t e, const char *name) {
     switch (e) {
     case ERROR_ALREADY_EXISTS:
     case ERROR_FILE_EXISTS:
-        snprintf(S.error, sizeof S.error, S.kind == SHEET_NEW ? "A folder named \"%s\" is already here. Choose another name."
-                                                             : "An item named \"%s\" is already here. Choose another name.", name);
+        snprintf(S.error, sizeof S.error, "An item named \"%s\" is already here. Choose another name.", name);
         break;
     case ERROR_SHARING_VIOLATION:
     case ERROR_LOCK_VIOLATION:
@@ -285,10 +360,39 @@ static void win_error(uint32_t e, const char *name) {
     case ERROR_FILENAME_EXCED_RANGE:
         snprintf(S.error, sizeof S.error, "The path would be too long. Use a shorter name.");
         break;
+    case ERROR_BUSY:
+        snprintf(S.error, sizeof S.error, "Wait for the current transfer to finish.");
+        break;
+    case ERROR_CIRCULAR_DEPENDENCY:
+        snprintf(S.error, sizeof S.error, "Choose a parent folder outside the selected items.");
+        break;
     default:
         snprintf(S.error, sizeof S.error, "Windows reported error %u.", e);
         break;
     }
+}
+
+static void submit_group(Tab *t, const wchar_t *name) {
+    if (!t) { close_sheet(); return; }
+    if (S.choose_parent) {
+        wchar_t input[ADDR_MAX];
+        w_from_u8(input, ADDR_MAX, S.parent, -1);
+        bool absolute = path_is_unc(input) || (input[0] && input[1] == L':' && (input[2] == L'\\' || input[2] == L'/'));
+        if (!absolute || !path_normalize(S.dir, ADDR_MAX, input)) {
+            snprintf(S.error, sizeof S.error, "Enter the full path to an existing destination folder.");
+            return;
+        }
+        wchar_t api[ADDR_MAX + 16];
+        path_for_api(api, countof(api), S.dir);
+        DWORD attrs = GetFileAttributesW(api);
+        if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+            snprintf(S.error, sizeof S.error, "The destination folder is unavailable. Choose another folder.");
+            return;
+        }
+    }
+    uint32_t error = ui_xfer_group(t, S.paths, S.ids, S.count, S.dir, name);
+    if (error) { win_error(error, S.name); S.focus = true; return; }
+    close_sheet();
 }
 
 static void submit_name(void) {
@@ -304,6 +408,24 @@ static void submit_name(void) {
         return;
     }
     Tab *t = tab_by_uid(S.tab);
+    if (S.kind == SHEET_GROUP) { submit_group(t, wname); return; }
+    if (S.kind == SHEET_TEXT || S.kind == SHEET_PNG) {
+        if (S.kind == SHEET_PNG && _stricmp(ext_of(S.name), ".png")) {
+            snprintf(S.error, sizeof S.error, "Use a .png extension for the screenshot.");
+            return;
+        }
+        uint32_t error = S.kind == SHEET_TEXT ? ops_new_text(S.dir, wname, S.text)
+                                             : ops_new_data(S.dir, wname, S.png, S.png_size);
+        if (error) { win_error(error, S.name); S.focus = true; return; }
+        wchar_t path[ADDR_MAX];
+        if (path_join(path, ADDR_MAX, S.dir, wname)) ui_undo_new_file(path, S.name);
+        app_toast("Created \"%s\"", S.name);
+        app.toast_undo = ui_undo_available();
+        if (app.toast_undo) bare_wake_in(6.2f);
+        if (t) { tab_select_soon(t, S.name); tab_reload(t, true); }
+        close_sheet();
+        return;
+    }
     uint32_t e = S.kind == SHEET_NEW ? ops_new_folder(S.dir, wname) : ops_rename(S.path, wname);
     if (e) { win_error(e, S.name); S.focus = true; return; }
     char name[NAME_MAX_U8];
@@ -345,6 +467,7 @@ void ui_ops_update(void) {
     if (!J.job || !ops_finished(J.job, &r)) return;
     ops_free(J.job);
     J.job = NULL;
+    ui_sizes_after_ops();
     if (r.done == 0 && (r.aborted || r.failed == 0)) app_toast("Canceled. No items were changed.");
     else if (r.failed == 0 && r.count == 1)
         app_toast(J.permanent ? "Permanently deleted \"%s\"" : "Moved \"%s\" to the Recycle Bin", J.first);
@@ -374,8 +497,21 @@ static void body(const char *text, BareColor c) {
 }
 
 static void name_sheet(void) {
-    char line[NAME_MAX_U8 + 200], where[ADDR_MAX * 3];
-    if (S.kind == SHEET_NEW) {
+    char line[ADDR_MAX * 3 + 80], where[ADDR_MAX * 3];
+    bool group = S.kind == SHEET_GROUP;
+    if (group) {
+        sheet_title(IC_FOLDER, "Add to New Folder", L.accent);
+        if (S.choose_parent) snprintf(line, sizeof line, "Move %d items. Enter the destination parent folder.", S.count);
+        else {
+            u8_from_w(where, sizeof where, S.dir, -1);
+            if (S.count == 1) snprintf(line, sizeof line, "Move 1 item into a new folder in %s.", where);
+            else snprintf(line, sizeof line, "Move %d items into a new folder in %s.", S.count, where);
+        }
+    } else if (S.kind == SHEET_TEXT || S.kind == SHEET_PNG) {
+        sheet_title(IC_DOC, S.kind == SHEET_TEXT ? "Paste as text file" : "Paste screenshot", L.accent);
+        u8_from_w(where, sizeof where, S.dir, -1);
+        snprintf(line, sizeof line, S.kind == SHEET_TEXT ? "Save the clipboard text in %s." : "Save the screenshot in %s.", where);
+    } else if (S.kind == SHEET_NEW) {
         sheet_title(IC_FOLDER, "New folder", L.accent);
         u8_from_w(where, sizeof where, S.dir, -1);
         snprintf(line, sizeof line, "Enter a name. It goes in %s.", where);
@@ -386,17 +522,26 @@ static void name_sheet(void) {
     body(line, L.muted);
     BareBox box = { .padding = 9, .radius = L.liquid ? 12.0f : 4.0f, .color = L.field, .border = 1,
                     .border_color = S.error[0] ? L.danger : L.accent };
+    BareId focus = group && S.choose_parent ? BARE_ID("group_parent") : BARE_ID("sheet_name");
     if (S.focus) {   /* before the field is built this frame, or the request is dropped */
         S.focus = false;
-        bare_focus(BARE_ID("sheet_name"));
-        bare_edit(BARE_ID("sheet_name"), BARE_EDIT_SELECT_ALL);
+        bare_focus(focus);
+        bare_edit(focus, BARE_EDIT_SELECT_ALL);
+    }
+    bool parent_enter = false;
+    if (group && S.choose_parent) {
+        body("Destination parent", L.muted);
+        BareState parent = bare_input(S.parent, sizeof S.parent, .id = BARE_ID("group_parent"), .style = &box,
+                                      .width = BARE_GROW, .caret = L.accent, .label = "Destination parent");
+        parent_enter = parent.submitted;
+        body("New folder name", L.muted);
     }
     char before[NAME_MAX_U8];
     memcpy(before, S.name, sizeof before);
     BareState f = bare_input(S.name, sizeof S.name, .id = BARE_ID("sheet_name"), .style = &box, .width = BARE_GROW,
-                             .caret = L.accent);
+                             .caret = L.accent, .label = group ? "New folder name" : "Name");
     if (strcmp(before, S.name)) { S.error[0] = 0; S.ext_ask = false; }   /* typing clears the complaint */
-    bool enter = f.submitted;
+    bool enter = f.submitted || parent_enter;
     if (S.error[0]) body(S.error, L.danger);
     if (S.ext_ask) {
         snprintf(line, sizeof line, "Change the extension from \"%s\" to \"%s\"? The file may not open the same way.",
@@ -405,7 +550,7 @@ static void name_sheet(void) {
     }
     bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
         bool cancel = ui_button(BARE_ID("sheet_cancel"), 0, S.ext_ask ? "Keep editing" : "Cancel", true, false).clicked;
-        const char *ok = S.ext_ask ? "Change" : S.kind == SHEET_NEW ? "Create" : "Save";
+        const char *ok = group ? "Create and move" : S.ext_ask ? "Change" : S.kind == SHEET_NEW ? "Create" : "Save";
         bool go = ui_button(BARE_ID("sheet_ok"), 0, ok, true, true).clicked || enter;
         if (cancel && S.ext_ask) { S.ext_ask = false; S.focus = true; }
         else if (cancel) close_sheet();
@@ -457,19 +602,48 @@ static void delete_sheet(void) {
     }
 }
 
+static void cloud_sheet(void) {
+    char line[300];
+    sheet_title(IC_SEARCH, "Search online-only files too?", L.accent);
+    snprintf(line, sizeof line, S.cloud == 1
+             ? "1 file in this folder is only online. Searching inside it downloads it from your cloud service first."
+             : "%d files in this folder are only online. Searching inside them downloads them from your cloud service "
+               "first, which can take a while and use disk space.", S.cloud);
+    body(line, L.muted);
+    body(S.cloud == 1 ? "It stays downloaded afterwards. Choose Free up space in Explorer to make it online-only again."
+                      : "They stay downloaded afterwards. Choose Free up space in Explorer to make them online-only again.",
+         L.muted);
+    bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+        bool cancel = ui_button(BARE_ID("sheet_cancel"), 0, "Cancel", true, false).clicked;
+        bool go = ui_button(BARE_ID("sheet_ok"), 0, "Download and search", true, true).clicked;
+        if (cancel) close_sheet();
+        else if (go) {
+            Tab *t = tab_by_uid(S.tab);
+            close_sheet();
+            tab_search_cloud(t);
+        }
+    }
+}
+
 void ui_ops_sheet(void) {
+    static bool escape_was_down;
+    bool escape_down = bare_key_down(BARE_KEY_ESCAPE);
+    bool escape = escape_down && !escape_was_down;
+    escape_was_down = escape_down;
     if (S.kind == SHEET_NONE) return;
     if (!tab_by_uid(S.tab)) { close_sheet(); return; }   /* its tab was closed */
-    if (bare_key_pressed(BARE_KEY_ESCAPE)) {
+    if (escape) {
         if (S.ext_ask) { S.ext_ask = false; S.focus = true; }
         else { close_sheet(); return; }
     }
     bare_stack(.id = BARE_ID("ops_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .a11y = { .role = BARE_ROLE_DIALOG, .label = NULL },
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("ops_sheet"), .width = 480, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
                     .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
             if (S.kind == SHEET_DELETE) delete_sheet();
+            else if (S.kind == SHEET_CLOUD) cloud_sheet();
             else name_sheet();
         }
     }

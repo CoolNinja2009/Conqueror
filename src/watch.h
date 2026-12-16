@@ -50,6 +50,7 @@ void watch_free(void);
 /* What's kept for the video, from memory. False: nothing, or the file was replaced since. A rename the key
  * reveals (same ID, new path) is remembered. */
 bool watch_find(const WatchKey *k, WatchInfo *out);
+uint64_t watch_revision(void);                          /* changes to playback history during this run */
 bool watch_has_progress(const WatchInfo *w);           /* a bar to draw: some position, or watched */
 int64_t watch_resume_ms(const WatchInfo *w);           /* where Resume starts: 0 once watched */
 float watch_fraction(const WatchInfo *w);              /* 0..1, or -1 when the duration is unknown */

@@ -1,4 +1,4 @@
-# BareSplorer
+# Conqueror
 
 A Windows 11 file manager written in C11 on the [Bare](../Bare) UI framework. See
 [PRODUCT_SPEC.md](PRODUCT_SPEC.md) for what it is meant to become.
@@ -31,6 +31,7 @@ a theme you pick.
 - **Tabs and history**
   - New, close and reopen closed tabs (Ctrl+T, Ctrl+W, Ctrl+Shift+T).
   - Ctrl+Tab and Ctrl+1–9.
+  - **Move tab to a new window** in Ctrl+K carries the tab's history, layout and current view to a second window.
   - Back, Forward and Up (Alt+Left, Alt+Right, Alt+Up, Backspace). Up lands on the folder you came from; Back restores the focus and scroll position.
 - **Selection**
   - Click, Ctrl and Shift clicks.
@@ -38,10 +39,10 @@ a theme you pick.
   - Space, Ctrl+A and Esc.
   - Type-ahead.
   - Ctrl+Shift+C copies paths.
-- **Views:** details with resizable, sortable columns, or thumbnails (pictures and videos are decoded by Windows).
+- **Views:** Details with resizable, sortable columns, List, and Thumbnails. Details can show a Length column for videos.
 - **Preview pane** (Alt+P): a picture or the big icon, metadata, and the start of text files.
 - **Home and This PC:** known folders and drives with capacity bars.
-- **Address bar** (Ctrl+L, Alt+D, F4, or a click on the title) works like Explorer's:
+- **Address bar** (Ctrl+L, Alt+D, F4, or a click on the Liquid title or current folder breadcrumb) works like Explorer's:
   - A folder or file path opens it.
   - `cmd`, `cmd /k …`, `cmd /c …` and `>command` run in the current folder.
   - Programs with arguments are found via App Paths, then PATH (never the browsed folder).
@@ -50,7 +51,7 @@ a theme you pick.
   - A pasted multi-line command asks before it runs.
   - Typing and arrow-key suggestions never run anything.
 - **Search box** (Ctrl+F): filters the current folder as you type, then searches it and every folder below it
-  once typing pauses. Ctrl+Shift+F searches all your folders (see below).
+  once typing pauses. Ctrl+Shift+F searches the folders you include in global search.
 
 ## Search (milestone 2, in progress)
 
@@ -84,36 +85,38 @@ in the folder and below it with [ripgrep](https://github.com/BurntSushi/ripgrep)
 - **What it skips:** files that are only online (OneDrive and other cloud placeholders, so nothing is
   downloaded; the count shows in the status line), junctions and links, binary files, and hidden items unless
   *Hidden items* is on. `.gitignore` files are not applied: every file is searched.
+- **Online-only files, after asking:** *Search online-only files* on the No matches card, or **Search online-only
+  files too** in Ctrl+K, asks first (reading them downloads them, and they stay downloaded), then runs the same
+  search again with them included. The choice covers that one search: new text or another folder leaves them out
+  again.
 - **Errors:** a pattern ripgrep refuses shows its reason ("unclosed group"). Without ripgrep the box says so.
-- **Finding rg.exe:** `%BARESPLORER_RG%`, then next to `BareSplorer.exe`, then the folders on `PATH` (never
-  the current folder). ripgrep isn't shipped yet.
+- **Finding rg.exe:** `%CONQUEROR_RG%`, then next to `Conqueror.exe`, then the folders on `PATH` (never
+  the current folder). The build and the installer put ripgrep 16.0.0 next to `Conqueror.exe`.
 - **Cancelling:** rg runs in a job object, so a new search, a closed tab or quitting stops it at once, and its
   list of files to skip is a temporary file that Windows deletes when it closes.
 
 ### Everywhere, examples and Back
 
-- **Ctrl+Shift+F** searches all your folders and drives: it goes Home and searches the names of everything in
-  Desktop, Documents, Downloads, Pictures, Music and Videos, then every drive that's ready: local, USB and other
-  removable drives, and cloud drives. Network drives and CD drives are left out. The drives take turns, 64 folders
-  at a time, so a big C: doesn't hold the others back and shallow matches everywhere come first. A known folder
-  on a drive is searched once. The Windows folder is skipped unless *Hidden items* is on. Text already in the box
-  comes along. Results show their full folder, and the status line reads "12 results in your folders and drives".
-  A folder that's missing or can't be read is skipped and counted. Typing in Home's box does the same. Searching
-  inside files needs a folder, so the Contents switch isn't offered on Home.
+- **Ctrl+Shift+F** searches the folders you include. Open a folder and choose **Include in global search** from
+  its background menu or from Ctrl+K. The selection is saved per user. From Ctrl+K, search for **Remove global
+  search folder** to drop a location, including one that's offline. Searching from Home uses the same scope and
+  shows the number of selected folders. Each root takes a turn, so shallow matches across roots arrive early.
+  Results show their containing folder, and missing or unreadable folders are counted as skipped. The Contents
+  switch is available when a filesystem folder is open.
 - **Examples:** while the box is focused and empty, a menu under it lists queries to try (`ext:pdf`,
   `size:>100mb`, `date:week`, a phrase, an exclusion, `folder:`, `regex:`), or ripgrep patterns in Contents
   mode. A click puts the example in the box and keeps typing there.
 - **Back** brings a search back: its text, mode and order run again, with the item you had selected.
 
-- **The goz index:** when [goz](https://github.com/mustafaahci/goz) is installed (`gozd install`, elevated) and
-  running, a folder search asks its index instead of walking (`src/goz.c`, protocol in `docs/notes/goz.md`). The
-  first 100 rows come at once, the rest in a second page; results are filtered to the folder and checked against
-  the full query, so negatives, sizes, dates and regex still apply. Hidden folders stay out unless hidden items
-  are shown. The status line adds "from the index", or "still indexing" while a volume isn't done. If goz isn't
-  running, isn't owned by SYSTEM or Administrators, or fails mid-query, the walk runs as before. A new search
-  closes the pipe of the old one, which is how goz cancels.
+- **The goz index:** choose **Use goz whole-drive index** in More to use an installed and running
+  [goz](https://github.com/mustafaahci/goz) service for folder searches. Conqueror starts with this option
+  disabled. It requests up to 100 candidates first, validates each candidate against the current user's access
+  to its containing folders, and applies the full query to live metadata. An unavailable service falls back to
+  a walk. Interrupted indexed results are marked incomplete, and replacing the query cancels the old one.
 
-Not yet built: Ctrl+Shift+F across folders and drives still walks, and there's no way to include online-only files.
+Global search maintains a per-user SQLite filename index of the selected roots. It walks the roots while the index
+is being built, refreshed, or paused, and checks current permissions and metadata before showing indexed results.
+Ctrl+K offers **Pause or resume local indexing**, **Rebuild local search index**, and **Remove local search index**.
 
 ## File operations (milestone 3, started)
 
@@ -137,7 +140,19 @@ Not yet built: Ctrl+Shift+F across folders and drives still walks, and there's n
   window, with a label at the pointer saying what a drop would do, and Esc cancels. Past the window's edge the drag
   continues as Windows's own, so Explorer and other apps take the items. Drops get the same checks, the question
   about taken names, the transfer panel and Undo as Paste. Shortcuts (Alt) aren't made.
-  `BARESPLORER_DND_LOG=<file>` logs what the drag code decides.
+  Dropping files on an `.exe`, `.com`, `.bat` or `.cmd` opens that program with the file paths as arguments;
+  the source files stay in place.
+  `CONQUEROR_DND_LOG=<file>` logs what the drag code decides.
+- **Copy, cut and paste:** filesystem selections use the Windows Shell OLE data object, with Unicode paths and
+  Shell identities where available. Conqueror flushes its clipboard data at exit so copied files stay pasteable.
+  In a folder, Paste also offers to save clipboard text as a UTF-8 file or a screenshot as a PNG, with an editable name.
+- **Add to New Folder** moves the selection into a folder you name. Search results from multiple parents ask for
+  an explicit destination parent. Undo restores the moved items and removes the created folder if it is still
+  the original folder and empty.
+- **Move to Folder** and **Copy to Folder** let you choose a pinned folder, recent folder, the other pane, a
+  typed path or the Windows folder picker. The sheet shows the selection and destination before the transfer.
+- **Open with Code** opens the current folder or selection in a single VS Code invocation. Choose **Locate Code**
+  in Ctrl+K to configure a different installation.
 
 - **Bulk rename** (F2 with more than one selected): a new name with `#` for a number ("Trip ###" makes Trip 001,
   Trip 002...; without `#`, " (1)", " (2)" are added), find and replace (match case, and whether the extension is
@@ -153,29 +168,49 @@ Not yet built: Ctrl+Shift+F across folders and drives still walks, and there's n
 - **Share** (command bar, dock, context menu, palette): Windows' share sheet for the selected files, where this
   Windows has it. Folders can't be shared; the toast says to share the files inside.
 
+## Folder sizes (milestone 5)
+
+Conqueror shows the size of each folder in the Size column, beside the name in List, and below the name on a tile.
+It calculates the sizes of the visible folders in the background and keeps them in `state.db`, keyed by the volume
+and the folder ID, so a rename or a move on the same volume keeps the size.
+
+- The size is the logical size: the sum of the file sizes, read from the folder listings. Conqueror opens no file,
+  so online-only files are not downloaded. Each hard link counts once for each name. Junctions and symbolic links to
+  folders are not followed and not counted.
+- A folder with an unreadable subfolder shows `At least {size} ({count} folder skipped)`. Only a complete, empty
+  folder shows `0 KB`.
+- Network, removable and cloud folders are calculated only when you choose Calculate now.
+- Calculate now and Recalculate are in the context menu and the command palette. The setting "Calculate folder sizes
+  automatically" is in Settings > Files and in the palette.
+- A watcher marks a folder as changed when something below it changes, and Conqueror calculates it again.
+- Limits: a volume without file IDs keeps sizes for this run only. An external USB disk that Windows reports as a
+  fixed drive is calculated automatically. ReFS file IDs are cut to 64 bits.
+
 ## Saved state
 
 Settings, pinned folders, tabs, folder views and history are kept per Windows user in
-`%LOCALAPPDATA%\BareSplorer\state.db` ([SQLite](https://sqlite.org/)). `BARESPLORER_STATE_DIR=<folder>` uses another
+`%LOCALAPPDATA%\Conqueror\state.db` ([SQLite](https://sqlite.org/)). `CONQUEROR_STATE_DIR=<folder>` uses another
 folder for a run, which tests and fixtures do.
 
 - **Writing:** one background thread writes, in batches, so the window never waits on the disk. Whatever is
   queued is written on a clean exit.
 - **Upgrades:** numbered migrations in `src/db.c`, applied in one transaction. A file from a newer
-  BareSplorer is left untouched.
+  Conqueror is left untouched.
 - **Problems:** a damaged file is kept as `state.db.damaged-<time>` and a fresh one is started. A read-only
-  file, or one from a newer version, is read but not written that run. Either way BareSplorer says so once.
+  file, or one from a newer version, is read but not written that run. Either way Conqueror says so once.
 - **Network folders** (a redirected `%LOCALAPPDATA%`) use a rollback journal instead of WAL.
 
 What's saved now:
 
 - **Settings:** Liquid or Normal, the theme (following Windows, dark or light), clear or frosted glass,
   hidden items, the preview and navigation panes, and the details columns' widths. Reduced motion and high
-  contrast follow Windows. A run with `BARESPLORER_APPEARANCE` set saves none of them, so a capture never
+  contrast follow Windows. A run with `CONQUEROR_APPEARANCE` set saves none of them, so a capture never
   changes your choices.
 - **Pinned folders:** right-click a folder (in the list, the sidebar or Home), or a folder's empty space, and
   choose Pin to sidebar or Unpin from sidebar. A pin's own menu in the sidebar also has Move up and Move
   down. Up to 32 pins. Until you change the list, it is the known folders (Desktop, Downloads, and so on).
+  A pinned known folder is kept as that folder (`known:music`), not a path, so it opens wherever Windows and
+  Explorer have it, even after it's moved (Properties > Location), and a pin saved with its old place follows too.
 - **Tabs:** the open tabs come back at the next start, each with its Back and Forward history, the focused
   item and the scroll position, and the same tab active. A folder given on the command line opens as one more
   tab. Turn this off with *Restore previous session* in the dock's More menu, or from Ctrl+K. A tab whose
@@ -191,16 +226,16 @@ What's saved now:
   commands run from the address bar. Typing in the address bar suggests recent folders whose path contains
   the text, marked *Recent*, and, for a command, commands run before that start with it, marked *Run
   before*; picking one of those only fills the field. Recent searches are listed under the empty search box.
-  Windows's own Recent files on Home are not BareSplorer's and aren't touched.
+  Windows's own Recent files on Home are not Conqueror's and aren't touched.
 - **Clear history** (the dock's More menu, or Ctrl+K) clears recent locations, searches, closed tabs and
   command history, each on its own, after asking. Pinned folders, saved views and open tabs stay. *Remember
   commands I run* turns command history off without clearing it. *Clear playback history* removes saved
-  video positions and watched status. *Clear thumbnails* removes the saved video lengths (the posters are
-  Windows' own thumbnail cache, shared with Explorer, so they stay).
+  video positions and watched status. *Clear thumbnails* removes the saved video lengths and the fallback posters
+  Conqueror made (the posters Windows keeps in its own thumbnail cache, shared with Explorer, stay).
 - Tabs are written when they change, at most every 2 seconds, and on exit. A forced-look run
-  (`BARESPLORER_APPEARANCE`) neither restores nor saves them.
+  (`CONQUEROR_APPEARANCE`) neither restores nor saves them.
 
-## Watch history (milestone 4, started)
+## Watch history (milestone 4)
 
 - **What's kept** (`src/watch.c`, migration 6): how far each video was played, its length when known, and
   whether it was watched. A video is known by its volume and file ID, so renaming or moving it on the same
@@ -209,19 +244,26 @@ What's saved now:
 - **The bar:** video rows show a short bar after the name; thumbnails show one along the bottom of the
   picture, with a *Watched* chip once played through. When the length isn't known, "12 minutes in" shows
   instead.
+- **Continue watching** in View or Ctrl+K shows videos with unfinished playback. **Last watched** in Sort orders
+  videos by recent playback. **Private playback** in Ctrl+K switches history recording for new playback sessions.
 - **Mark watched** and **Clear progress** are in the context menu for selected videos and in the palette.
 - **Playing in mpv** (`src/player.c`): hover or focus a video's tile for **Play**, or **Resume** and **Start over**
-  once it has progress; the same are in the context menu and the palette. BareSplorer starts mpv with
+  once it has progress; the same are in the context menu and the palette. Double-click or Enter on a video
+  resumes it too: in VLC when that's Windows' app for the type, in mpv when that's mpv, otherwise in the
+  preferred player (with none, Windows' app and the offer of one). A player started outside Conqueror (from
+  Explorer, say) can't be followed, so it saves no progress. Conqueror starts mpv with
   `--input-ipc-server` on a pipe with a random name, talks to it only if that pipe belongs to the mpv it started,
   and saves the position every 5 s while playing, on pause, after a seek, when the file ends (watched), when a
-  playlist moves on, and when mpv quits or crashes. mpv is found from the `player.mpv` setting, `BARESPLORER_MPV`,
-  BareSplorer Player (below) when it's installed, mpv.exe next to BareSplorer.exe (or in an `mpv` folder there),
+  playlist moves on, and when mpv quits or crashes. mpv is found from the `player.mpv` setting, `CONQUEROR_MPV`,
+  Conqueror Player (below) when it's installed, mpv.exe next to Conqueror.exe (or in an `mpv` folder there),
   PATH, winget's Links folder, then Windows' App Paths entry (where mpv's installer registers it). Closing
-  BareSplorer saves each player's place and leaves mpv playing, untracked from then on.
-- **BareSplorer Player** (`src/play`): BareSplorerPlayer.exe is mpv as a library (libmpv-2.dll, loaded at run
-  time) in a window of BareSplorer's own, with its controls drawn by Bare. It takes mpv's command line and
-  serves mpv's IPC, so BareSplorer follows it exactly as it follows mpv.exe (and saves it as `mpv`), and it reads
-  mpv's own `mpv.conf`, `input.conf` and scripts. Three windows, from the bottom: Bare's window, which takes all
+  Conqueror saves each player's place and leaves mpv playing, untracked from then on. **Locate mpv** in Ctrl+K picks
+  `mpv.exe` (or `ConquerorPlayer.exe`) to use and saves it in the `player.mpv` setting.
+- **Conqueror Player** (`src/play`): ConquerorPlayer.exe is mpv as a library (libmpv-2.dll, loaded at run
+  time) in a window of Conqueror's own, with its controls drawn by Bare. It takes mpv's command line and
+  serves mpv's IPC, so Conqueror follows it exactly as it follows mpv.exe (and saves it as `mpv`), and it reads
+  mpv's own `mpv.conf`, `input.conf` and scripts (all but those that replace mpv's on-screen controls, such as uosc
+  or ModernX, which would draw a second set over ours). Three windows, from the bottom: Bare's window, which takes all
   input; mpv's video window over it; and a layered "face" window on top that shows each frame Bare draws
   (`bare_window_frames`) with per-pixel alpha, so the controls' edges, corners and shadows blend smoothly with
   the video. Windows can't make a GPU swapchain window see-through, so Bare's own picture stays hidden. The two
@@ -234,33 +276,44 @@ What's saved now:
   - **picture in picture** (Alt+P or the button at the top): a small window above everything in a corner;
   - right-click for everything, including screenshots, statistics and **All mpv options, commands and keys**
     (Ctrl+,): every option mpv has, with its choices and default, changed live and kept in
-    `%APPDATA%\BareSplorer\player.conf`; any mpv command; every key binding.
-  Every other key goes to mpv as a keypress, so mpv's own bindings, console and scripts work. Double-click or
-  Enter-with-Alt for fullscreen; a single click pauses. The controls hide after 2 s of stillness while playing.
+    `%APPDATA%\Conqueror\player.conf`; any mpv command; every key binding.
+  Every key goes to mpv as a keypress using mpv's own Windows key names: special keys and the keypad (both with
+  Num Lock on and off, told apart from the navigation keys by the extended-key bit) by their mpv names, all other
+  keys by the text the current layout produces with Shift and Caps Lock applied, and mpv's modifier state (Left
+  Ctrl + Right Alt is AltGr, a character rather than a chord). So mpv's default bindings and any bindings in the
+  user's `input.conf` all work: Ctrl++ / Ctrl+KP_ADD adjust audio delay, Alt+arrows pan, Ctrl+arrows jump between
+  subtitles, KP1–KP9 and Ctrl/Alt+KPn scale, pan and rotate, `[` `]` change speed, and the mouse's Back/Forward
+  buttons are MBTN_BACK/MBTN_FORWARD. The pointer's position goes to mpv (its `mouse` command) on every move and
+  before every key, so Ctrl+wheel zooms around the pointer, and Ctrl+drag on the picture is mpv's drag-to-pan. Each
+  wheel message is one keypress scaled by the notches turned, with the modifiers held when it came. A section of
+  weak bindings (`conqueror`) sits over mpv's built-in ones, below `input.conf`: Alt++ / Alt+- / Alt+KP_ADD /
+  Alt+KP_SUBTRACT / ZOOMIN / ZOOMOUT zoom toward the pointer too (toward the middle when the pointer is outside),
+  and the unshifted plus key works as plus: Alt+= zooms in, Ctrl+= adds audio delay. Double-click or Enter-with-Alt for
+  fullscreen; a single click pauses. The controls hide after 2 s of stillness while playing.
   The build copies libmpv-2.dll from `SPLORER_LIBMPV_DIR` (default `../libmpv`, the shinchiro build); without
   it the player isn't installed.
 - **Scrubbing video tiles** (`src/ui_files.c`): rest the mouse on a video's picture and moving across it shows a
   frame from that far into the film, with the time, through the same hidden mpv as the player's seek bar (only
-  when BareSplorer Player is installed; never for an online-only file). The file is let go of 1.5 s after the
+  when Conqueror Player is installed; never for an online-only file). The file is let go of 1.5 s after the
   mouse leaves, so it can be renamed or deleted.
 - **No player at all** (`src/ui_getplayer.c`): Play opens the video in Windows' default player and a sheet offers
   **Install mpv** or **Install VLC** (winget, `shinchiro.mpv` or `VideoLAN.VLC`, in a console window of its own)
   and **Don't show this again** (the `player.offer` setting). When winget is done, the player is chosen and the
   next Play uses it. Without winget the button opens the player's download page.
-- **Playing in VLC** (`src/vlc_helper.c`): BareSplorerVLC.exe, built next to BareSplorer.exe, is a small
+- **Playing in VLC** (`src/vlc_helper.c`): ConquerorVLC.exe, built next to Conqueror.exe, is a small
   player window around LibVLC 3.0. It has a control strip (play/pause, time, a bar to click or drag), fullscreen,
   audio and subtitle track menus on right-click, and keys: Space or K, Left/Right 5 s (Ctrl 30 s), J/L 10 s, Home,
   Up/Down and the wheel for volume, M, A for the next audio track, S or V for subtitles, F, Enter or a double-click
-  for fullscreen, Esc, Q. It loads LibVLC at run time from a `vlc` folder next to BareSplorer.exe, then
-  `BARESPLORER_VLC_DIR`, then an installed VLC, and refuses anything but 3.x. It creates its own pipe (first
+  for fullscreen, Esc, Q. It loads LibVLC at run time from a `vlc` folder next to Conqueror.exe, then
+  `CONQUEROR_VLC_DIR`, then an installed VLC, and refuses anything but 3.x. It creates its own pipe (first
   instance only) and sends the same events mpv does, so watch history treats both the same, saved as `mpv` or
   `vlc`. **Play videos in mpv** and **Play videos in VLC** in the palette set the `player` setting. When the
   chosen player isn't installed, the other one plays. With both installed, the context menu also has
   **Play in VLC** (or **Play in mpv**). To ship LibVLC with the app, configure with
   `-DSPLORER_VLC_RUNTIME=<the folder from vlc-3.0.x-win64.zip>`: its DLLs, plugins and license go to `bin/vlc`,
   `plugins.dat` is made there, and the installer takes them along.
-- **The installer** has a **BareSplorer Player** option, on by default, that puts BareSplorerPlayer.exe and
-  libmpv-2.dll (with mpv's license and where its source is) next to BareSplorer.exe. Without it, Play uses mpv
+- **The installer** has a **Conqueror Player** option, on by default, that puts ConquerorPlayer.exe and
+  libmpv-2.dll (with mpv's license and where its source is) next to Conqueror.exe. Without it, Play uses mpv
   or VLC if there is one, else the sheet above.
 - **For the players:** `watch_begin` starts a session, `watch_checkpoint` saves position and
   length, `WATCH_ENDED` marks it watched. A checkpoint from an older session than the newest is ignored, so a
@@ -279,8 +332,10 @@ What's saved now:
   time) and show at the bottom right of a tile. Every video tile has its progress bar under the picture: an empty track
   until it's played. The progress bar uses them until a player reports its own. A
   property handler that takes over 10 s is given up on and the file shows no length.
-- Not yet: an ffmpeg fallback for videos Windows can't read, a Length column in Details, and decoding in a
-  separate process.
+- **Fallback posters:** when the thumbnail providers and Bare find no image, an available `ffmpeg.exe` runs in a
+  separate process for that tile. It is found through `CONQUEROR_FFMPEG`, next to Conqueror, or on `PATH`. One
+  decode runs at a time, scrolled-away requests are dropped, and cached posters are bounded. **Clear thumbnails**
+  also clears these fallback posters. Online-only videos use the Windows thumbnail cache.
 
 ## Menus and the command palette
 
@@ -309,13 +364,13 @@ expected next to this folder; otherwise pass `-DBARE_DIR=<path>`. SDL3 is fetche
 ```powershell
 cmake -S . -B build-msvc -G "Visual Studio 17 2022" -A x64
 cmake --build build-msvc --config Release
-build-msvc\bin\Release\BareSplorer.exe [folder or file]
+build-msvc\bin\Release\Conqueror.exe [folder or file]
 ```
 
 ```powershell
 cmake -S . -B build-gcc -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-gcc
-build-gcc\bin\BareSplorer.exe
+build-gcc\bin\Conqueror.exe
 ```
 
 Both compilers build warning-free at `/W4` and `-Wall -Wextra -Wpedantic -Wshadow`.
@@ -323,9 +378,9 @@ Both compilers build warning-free at `/W4` and `-Wall -Wextra -Wpedantic -Wshado
 ### The icon
 
 Save the artwork as `res/icon.png`, then run `python tools/make_icon.py` (needs Pillow) and configure
-again. The script cuts the glass tile out of its background and writes `res/BareSplorer.ico` (the .exe,
-window and taskbar icon) and `res/brand.png` (drawn beside the wordmark). Without them the build uses a
-glyph.
+again. The script cuts the glass tile out of its background and writes `res/Conqueror.ico` (the .exe,
+window and taskbar icon) and `res/brand.png` (drawn beside the wordmark). The checked-in `.ico` is used
+in a clean checkout, and the wordmark uses a glyph until `res/brand.png` is generated.
 
 ### The installer
 
@@ -334,18 +389,19 @@ tools\make_installer.ps1
 ```
 
 This builds the Release app with MSVC and packs it with CPack and NSIS 3 into
-`build-msvc\BareSplorer-<version>-setup.exe`, about 2 MB. You need [NSIS](https://nsis.sourceforge.io)
-installed. Pass `-Rg <path to rg.exe>` to ship ripgrep too; its license files must be next to it, as they
-are in ripgrep's release zip.
+`build-msvc\Conqueror-<version>-setup.exe`, about 2 MB. You need [NSIS](https://nsis.sourceforge.io)
+installed. It ships ripgrep: CMake fetches ripgrep's pinned Windows release and checks its SHA-256 (see
+`CMakeLists.txt`). Pass `-Rg <path to rg.exe>` to ship another one, with its license files next to it as in
+ripgrep's release zip, or configure with `-DSPLORER_SHIP_RG=OFF` to leave it out.
 
-- **Per user:** no administrator rights. It installs to `%LOCALAPPDATA%\Programs\BareSplorer` and writes
+- **Per user:** no administrator rights. It installs to `%LOCALAPPDATA%\Programs\Conqueror` and writes
   registry entries under HKCU only, including an entry in Settings > Apps > Installed apps.
 - **Pages:** Welcome, License (shown, not to accept), Options (Start menu shortcut on, desktop shortcut off),
-  Folder, Install, then Finish with *Open BareSplorer*.
+  Folder, Install, then Finish with *Open Conqueror*.
 - **Contents:** the app, `vcruntime140.dll` (a clean Windows lacks it), the license, and the notices for
   Bare, SDL3, stb, Inter and JetBrains Mono in `licenses\`.
 - **Checks:** it stops on 32-bit Windows, on Windows older than 10, and on "N" editions without the Media
-  Feature Pack. It also won't update or uninstall while BareSplorer is open.
+  Feature Pack. It also won't update or uninstall while Conqueror is open.
 - **Updates** go into the folder of the last install.
 - **Uninstalling** deletes only the files the installer copied, then the folder if nothing else is in it.
 - **Silent use:** `/S`, and `/D=<folder>` (last) for the folder. The uninstaller takes `/S` too.
@@ -366,24 +422,34 @@ ctest --test-dir build-msvc -C Release
   items, identity across renames, change watching, and releasing a listing while it loads.
 - **`test_search`** checks the query syntax, its errors and ranking, and the search walker: nested results with
   their folders, filters and paths, hidden items, sorting all results, invalid roots and prompt cancellation.
-  With rg.exe found (set `BARESPLORER_RG`), it also checks content search: snippets and line numbers, hidden
-  and binary files, names with glob characters, UTF-16 text, long lines, regex errors, a pattern that looks
-  like a flag, and stopping rg. Without rg.exe those checks are skipped.
+  With rg.exe found (the build puts it beside the tests; `CONQUEROR_RG` names another), it also checks content
+  search: snippets and line numbers, hidden and binary files, names with glob characters, UTF-16 text, online-only
+  files left out until asked, long lines, regex errors, a pattern that looks like a flag, and stopping rg.
+  Without rg.exe (`-DSPLORER_SHIP_RG=OFF`) those checks are skipped.
 - **`test_watch`** checks watch history: checkpoints across a restart, a rename, a replaced file, session
   order, Mark watched, Clear progress, Clear playback history and private playback.
+- **`test_media`** checks video lengths read from the property system, caching and invalidation, dropped
+  scrolled-away requests, Clear thumbnails, and (with `CONQUEROR_TEST_VIDEO` set and ffmpeg available) an FFmpeg
+  fallback poster.
+- **`test_player`** follows a fake mpv pipe: checkpoints on pause, seek, end, crash and quit, playlists, private
+  playback and finding mpv/VLC. With `CONQUEROR_TEST_VIDEO` and the players installed it also plays for real in
+  mpv and VLC (Conqueror Player and the VLC helper), kills and closes them, and checks resume after a rename and
+  a restart.
 - **`test_db`** checks saved state: first open and migrations, settings across a reopen, queued jobs, and
   damaged, read-only and newer files.
 - All of them run in disposable folders under `%TEMP%`.
 
 `tools\make_fixture.ps1` makes a folder of 100,000 files with mixed names, plus empty and nested folders,
 for trying large listings. `bench_fs <folder>` times loading one, and `bench_fs <folder> <runs> <query>` times a
-search of it.
+search of it. `tools\make_media_fixture.ps1 -Path <folder> [-Ffmpeg <ffmpeg.exe>]` makes the video fixture
+(5 s, 61 s and 5 min 30 s clips in mp4, mkv and webm, non-Latin names, broken files, a 10-level nested clip and
+`expected.json`) for the media tests.
 
 Measured on the development PC with a warm cache, 100,000 files on an SSD and a 120 Hz display:
 
 - **Loading:** first rows at 90 ms, everything sorted in 105–119 ms (`bench_fs`).
 - **Searching** the same 100,000 files: complete in 128–182 ms, whether there are no matches, 10,000 or 20,000.
-- **Live frames** (`BARESPLORER_FRAMETIMES=<file>`):
+- **Live frames** (`CONQUEROR_FRAMETIMES=<file>`):
   - The UI pass takes about 1.1 ms typically, at most 1.6 ms while flinging through the list.
   - Selecting all 100,000 items and jumping End and Home stays under 3.4 ms.
   - Frames keep pace with the display. The worst interval after startup was one 24 ms frame while reloading the 100,000 files on Back.
@@ -392,7 +458,7 @@ Measured on the development PC with a warm cache, 100,000 files on an SSD and a 
 These are development numbers, not the spec's reference-PC results.
 
 For checking visuals, Bare's `BARE_CAPTURE`, `BARE_RECORD` and `BARE_EVENTS` (mouse, wheel, keys and
-typed text, by frame) work here too. `BARESPLORER_APPEARANCE` picks the look for a run: `liquid` or
+typed text, by frame) work here too. `CONQUEROR_APPEARANCE` picks the look for a run: `liquid` or
 `normal`, plus `dark` or `light`.
 
 ## Layout

@@ -116,6 +116,7 @@ static void storage_card(const Drive *d, int dn, float w) {
     fmt_size(c, sizeof c, free_b);
     snprintf(line, sizeof line, "%s used of %s  \xC2\xB7  %s free", a, b, c);
     bare_column(.id = BARE_ID("storage_card"), .width = w, .padding = 18, .gap = 12, .radius = L.r_card,
+                .a11y = { .role = BARE_ROLE_GROUP, .label = "Storage, this PC" },
                 .color = L.card, .border = 1, .border_color = L.card_border) {
         bare_row(.width = BARE_GROW, .align = BARE_CENTER) {
             bare_text("Storage", .font = app.display, .size = 10.5f, .color = L.faint, .nowrap = true,
@@ -166,7 +167,11 @@ static void quick_tile(Tab *t, const Place *p, int i, float w) {
     BareColor hue = ui_place_hue(p->glyph);
     BareId id = BARE_IDI("quick", (uint32_t)i);
     bool ring = ui_nav_page_ring(id);
+    char spoken_path[MAX_PATH * 3];
+    u8_from_w(spoken_path, sizeof spoken_path, p->path, -1);
     bare_column(.id = id, .width = w, .height = 104, .pad = { 14, 14, 12, 14 }, .gap = 4,
+                .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = p->name, .value = spoken_path, .index = i + 1,
+                          .count = app.place_count, .focused = ring },
                 .radius = L.r_card, .color = L.card, .border = ring ? 2.0f : 1.0f, .border_color = ring ? L.accent : L.card_border,
                 .hover = { .color = alpha(hue, L.dark ? 26 : 34), .border_color = alpha(hue, 120), .offset = { 0, -1.5f } },
                 .press = { .scale = 0.985f }, .animate = L.ui) {
@@ -198,7 +203,15 @@ static void drive_meter(Tab *t, const Drive *d, int i) {
     float u = used_of(d);
     BareId id = BARE_IDI("meter", (uint32_t)i);
     bool ring = ui_nav_page_ring(id);
+    char spoken[128] = "Not ready";
+    if (d->ready && d->total) {
+        char fa[32], fb[32];
+        fmt_size(fa, sizeof fa, d->free);
+        fmt_size(fb, sizeof fb, d->total);
+        snprintf(spoken, sizeof spoken, "%s free of %s, %d%% used", fa, fb, (int)(u * 100 + 0.5f));
+    } else if (d->ready) spoken[0] = 0;
     bare_column(.id = id, .width = BARE_GROW, .pad = { 10, 14, 12, 12 }, .gap = 9,
+                .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = d->label, .value = spoken, .focused = ring },
                 .radius = L.r_control, .border = ring ? 2.0f : 0, .border_color = L.accent,
                 .hover = { .color = L.hover }, .press = { .scale = 0.99f }, .animate = L.fast) {
         BareState s = bare_this();
@@ -253,6 +266,7 @@ static void recent_row(const Recent *r, int i) {
     BareId id = BARE_IDI("recent", (uint32_t)i);
     bool ring = ui_nav_page_ring(id);
     bare_row(.id = id, .width = BARE_GROW, .height = 50, .pad = { 0, 12, 0, 10 }, .gap = 12,
+             .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = r->name, .value = r->folder, .focused = ring },
              .align = BARE_CENTER, .radius = L.r_control, .border = ring ? 2.0f : 0, .border_color = L.accent,
              .hover = { .color = L.hover }, .press = { .scale = 0.99f }, .animate = L.fast) {
         BareState s = bare_this();
@@ -285,7 +299,7 @@ static void lower(Tab *t, const Drive *d, int dn, const Recent *rec, int rn, flo
     bare_column(.width = left, .gap = 10) {
         ui_section("02", "Drives");
         bare_column(.width = BARE_GROW, .padding = 6, .gap = 2, .radius = L.r_card, .color = L.card, .border = 1,
-                    .border_color = L.card_border) {
+                    .border_color = L.card_border, .a11y = { .role = BARE_ROLE_LIST, .label = "Drives" }) {
             int k = 0;
             for (int i = 0; i < dn; i++) {
                 if (k++)
@@ -300,7 +314,7 @@ static void lower(Tab *t, const Drive *d, int dn, const Recent *rec, int rn, flo
     bare_column(.width = right, .gap = 10) {
         ui_section("03", "Recent");
         bare_column(.width = BARE_GROW, .padding = 6, .gap = 2, .radius = L.r_card, .color = L.card, .border = 1,
-                    .border_color = L.card_border) {
+                    .border_color = L.card_border, .a11y = { .role = BARE_ROLE_LIST, .label = "Recent" }) {
             for (int i = 0; i < rn; i++) recent_row(&rec[i], i);
             if (!rn)
                 bare_column(.width = BARE_GROW, .padding = 16, .gap = 4) {
@@ -345,7 +359,7 @@ void ui_home(Tab *t) {
         }
 
         /* quick access: one strip of compact tiles, or two rows when narrow */
-        bare_column(.width = BARE_GROW, .gap = 12) {
+        bare_column(.width = BARE_GROW, .gap = 12, .a11y = { .role = BARE_ROLE_LIST, .label = "Quick access" }) {
             ui_section("01", "Quick access");
             int cols = w >= 6 * 128 + 5 * 10 ? 6 : 3;
             float tw = (w - 10 * (float)(cols - 1)) / (float)cols;

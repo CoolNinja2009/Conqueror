@@ -1,4 +1,4 @@
-; BareSplorer's setup wizard. CPack fills in the @...@ values and the file lists: run
+; Conqueror's setup wizard. CPack fills in the @...@ values and the file lists: run
 ; `cpack -C Release` in the build folder (or tools\make_installer.ps1). It replaces CPack's own
 ; NSIS template, which installs for all users and needs administrator rights.
 ;
@@ -12,13 +12,13 @@ RequestExecutionLevel user
 SetCompressor @CPACK_NSIS_COMPRESSOR@
 
 !define INST_DIR "@CPACK_TEMPORARY_DIRECTORY@"
-!define APP "BareSplorer"
-!define APP_EXE "BareSplorer.exe"
+!define APP "Conqueror"
+!define APP_EXE "Conqueror.exe"
 !define VERSION "@CPACK_PACKAGE_VERSION@"
 !define PUBLISHER "@CPACK_PACKAGE_VENDOR@"
-!define UNINSTALLER "Uninstall BareSplorer.exe"
-!define APP_KEY "Software\BareSplorer"
-!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BareSplorer"
+!define UNINSTALLER "Uninstall Conqueror.exe"
+!define APP_KEY "Software\Conqueror"
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Conqueror"
 @CPACK_NSIS_DEFINES@
 
 Name "${APP}"
@@ -120,7 +120,7 @@ Function .onInit
     MessageBox MB_OK|MB_ICONSTOP "${APP} needs 64-bit Windows 10 or Windows 11." /SD IDOK
     Abort
   ${EndIf}
-  ; Windows "N" editions leave out Media Foundation, and BareSplorer doesn't start without it.
+  ; Windows "N" editions leave out Media Foundation, and Conqueror doesn't start without it.
   ${DisableX64FSRedirection}
   ${IfNot} ${FileExists} "$WINDIR\System32\mfplat.dll"
     ${EnableX64FSRedirection}
@@ -130,7 +130,7 @@ Function .onInit
   ${EnableX64FSRedirection}
 FunctionEnd
 
-; A running BareSplorer holds its .exe open, so its files can't be replaced or removed yet.
+; A running Conqueror holds its .exe open, so its files can't be replaced or removed yet.
 !macro WAIT_FOR_CLOSE prefix
 Function ${prefix}WaitForClose
   retry:
@@ -144,12 +144,12 @@ Function ${prefix}WaitForClose
     ${EndIf}
     FileClose $0
   ${EndIf}
-  ; and the player, which keeps going after BareSplorer closes
-  ${If} ${FileExists} "$INSTDIR\BareSplorerPlayer.exe"
+  ; and the player, which keeps going after Conqueror closes
+  ${If} ${FileExists} "$INSTDIR\ConquerorPlayer.exe"
     ClearErrors
-    FileOpen $0 "$INSTDIR\BareSplorerPlayer.exe" a
+    FileOpen $0 "$INSTDIR\ConquerorPlayer.exe" a
     ${If} ${Errors}
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "A video is playing in BareSplorer Player. Close the player, then click Retry." /SD IDCANCEL IDRETRY retry
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "A video is playing in Conqueror Player. Close the player, then click Retry." /SD IDCANCEL IDRETRY retry
       SetErrors
       Return
     ${EndIf}
@@ -160,6 +160,15 @@ FunctionEnd
 !macroend
 !insertmacro WAIT_FOR_CLOSE ""
 !insertmacro WAIT_FOR_CLOSE "un."
+
+!macro REMOVE_BUNDLED_PLAYER
+  Delete "$INSTDIR\ConquerorPlayer.exe"
+  Delete "$INSTDIR\libmpv-2.dll"
+  Delete "$INSTDIR\licenses\mpv\LICENSE.GPL"
+  Delete "$INSTDIR\licenses\mpv\Copyright"
+  Delete "$INSTDIR\licenses\mpv\SOURCE.txt"
+  RMDir "$INSTDIR\licenses\mpv"
+!macroend
 
 Function DirectoryLeave
   Call WaitForClose
@@ -180,9 +189,7 @@ Section "${APP}" SecApp
 
   SetOutPath "$INSTDIR"
   ; the player is the option below: an earlier one goes, and comes back only if it's still chosen
-  Delete "$INSTDIR\BareSplorerPlayer.exe"
-  Delete "$INSTDIR\libmpv-2.dll"
-  RMDir /r "$INSTDIR\licenses\mpv"
+  !insertmacro REMOVE_BUNDLED_PLAYER
   File /r /x player "${INST_DIR}\*.*"
   WriteUninstaller "$INSTDIR\${UNINSTALLER}"
 
@@ -208,9 +215,9 @@ Section "${APP}" SecApp
 SectionEnd
 
 !ifdef SPLORER_PLAYER
-Section "BareSplorer Player" SecPlayer
+Section "Conqueror Player" SecPlayer
   SetOutPath "$INSTDIR"
-  File "${INST_DIR}\player\BareSplorerPlayer.exe"
+  File "${INST_DIR}\player\ConquerorPlayer.exe"
   File "${INST_DIR}\player\libmpv-2.dll"
   SetOutPath "$INSTDIR\licenses\mpv"
   File /r "${INST_DIR}\player\licenses\mpv\*.*"
@@ -246,9 +253,7 @@ Section "Uninstall"
 
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "$DESKTOP\${APP}.lnk"
-  Delete "$INSTDIR\BareSplorerPlayer.exe"
-  Delete "$INSTDIR\libmpv-2.dll"
-  RMDir /r "$INSTDIR\licenses\mpv"
+  !insertmacro REMOVE_BUNDLED_PLAYER
 
   ; only what this installer copied (CPack's list), never the whole folder
 @CPACK_NSIS_DELETE_FILES@

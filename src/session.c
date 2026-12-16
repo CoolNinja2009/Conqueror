@@ -35,8 +35,8 @@ static LocKind kind_of(const char *s) {
 
 static bool insert_tab(sqlite3 *db, const TabState *s, const char *list, int position, bool active) {
     sqlite3_stmt *st;
-    if (sqlite3_prepare_v2(db, "INSERT INTO session_tabs (list, position, active, hist_pos, sort, sort_desc, view_mode) "
-                               "VALUES (?, ?, ?, ?, ?, ?, ?)", -1, &st, NULL) != SQLITE_OK)
+    if (sqlite3_prepare_v2(db, "INSERT INTO session_tabs (list, position, active, hist_pos, sort, sort_desc, view_mode, view_widths) "
+                               "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", -1, &st, NULL) != SQLITE_OK)
         return false;
     sqlite3_bind_text(st, 1, list, -1, SQLITE_STATIC);
     sqlite3_bind_int(st, 2, position);
@@ -45,13 +45,17 @@ static bool insert_tab(sqlite3 *db, const TabState *s, const char *list, int pos
     sqlite3_bind_int(st, 5, (int)s->sort);
     sqlite3_bind_int(st, 6, s->desc);
     sqlite3_bind_int(st, 7, (int)s->mode);
+    char widths[64];
+    snprintf(widths, sizeof widths, "%.0f,%.0f,%.0f,%.0f,%.0f", s->col_w[0], s->col_w[1], s->col_w[2], s->col_w[3], s->col_w[4]);
+    sqlite3_bind_text(st, 8, widths, -1, SQLITE_STATIC);
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     sqlite3_finalize(st);
     if (!ok) return false;
     sqlite3_int64 id = sqlite3_last_insert_rowid(db);
 
     if (sqlite3_prepare_v2(db, "INSERT INTO session_visits (tab_id, seq, kind, path, focus, scroll, search, content, "
-                               "search_sort, search_desc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", -1, &st, NULL)
+                               "search_sort, search_desc, continue_watching, last_watched) "
+                               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", -1, &st, NULL)
         != SQLITE_OK)
         return false;
     for (int i = 0; i < s->count && ok; i++) {
@@ -69,6 +73,8 @@ static bool insert_tab(sqlite3 *db, const TabState *s, const char *list, int pos
         sqlite3_bind_int(st, 8, v->content);
         sqlite3_bind_int(st, 9, (int)v->search_sort);
         sqlite3_bind_int(st, 10, v->search_desc);
+        sqlite3_bind_int(st, 11, v->continue_watching);
+        sqlite3_bind_int(st, 12, v->last_watched);
         ok = sqlite3_step(st) == SQLITE_DONE;
         free(path);
     }
@@ -78,7 +84,8 @@ static bool insert_tab(sqlite3 *db, const TabState *s, const char *list, int pos
 
 static bool save_job(sqlite3 *db, void *ctx) {
     Snapshot *s = ctx;
-    if (sqlite3_exec(db, "DELETE FROM session_visits; DELETE FROM session_tabs", NULL, NULL, NULL) != SQLITE_OK)
+    if (sqlite3_exec(db, "DELETE FROM session_tabs WHERE move_token IS NULL OR move_started < "
+                         "(unixepoch() - 86400) * 1000", NULL, NULL, NULL) != SQLITE_OK)
         return false;
     int open_pos = 0, closed_pos = 0;
     for (int i = 0; i < s->n; i++) {
@@ -87,6 +94,46 @@ static bool save_job(sqlite3 *db, void *ctx) {
         if (!insert_tab(db, &s->st[i], c ? "closed" : "open", c ? closed_pos++ : open_pos++, s->active[i])) return false;
     }
     return true;
+}
+
+typedef struct MoveTab { const char *token; TabState state; } MoveTab;
+
+static bool stage_job(sqlite3 *db, void *ctx) {
+    MoveTab *move = ctx;
+    if (!insert_tab(db, &move->state, "closed", -1, false)) return false;
+    sqlite3_int64 id = sqlite3_last_insert_rowid(db);
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(db, "UPDATE session_tabs SET move_token = ?, move_started = ? WHERE id = ?",
+                           -1, &st, NULL) != SQLITE_OK) return false;
+    sqlite3_bind_text(st, 1, move->token, -1, SQLITE_STATIC);
+    sqlite3_bind_int64(st, 2, db_now());
+    sqlite3_bind_int64(st, 3, id);
+    bool ok = sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(db) == 1;
+    sqlite3_finalize(st);
+    return ok;
+}
+
+bool session_stage_tab(Tab *t, const char *token) {
+    MoveTab move = { .token = token };
+    tab_capture(t, &move.state);
+    bool ok = move.state.count > 0 && db_call(stage_job, &move);
+    tabstate_free(&move.state);
+    return ok;
+}
+
+static bool delete_move(sqlite3 *db, void *ctx) {
+    const char *token = ctx;
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(db, "DELETE FROM session_tabs WHERE move_token = ?", -1, &st, NULL) != SQLITE_OK) return false;
+    sqlite3_bind_text(st, 1, token, -1, SQLITE_STATIC);
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    return ok;
+}
+
+void session_drop_staged_tab(const char *token) {
+    char *copy = _strdup(token);
+    if (copy) db_post(delete_move, copy, free);
 }
 
 static void snapshot_free(void *ctx) {
@@ -118,6 +165,8 @@ static uint64_t signature(void) {
     for (int i = 0; i < app.tab_count; i++) {
         const Tab *t = app.tabs[i];
         MIX(t->uid); MIX(t->nav); MIX(t->pos); MIX(t->hist_count); MIX(t->sort); MIX(t->desc); MIX(t->mode);
+        MIX(t->continue_watching); MIX(t->last_watched);
+        for (int c = 0; c < COL_COUNT; c++) MIX(t->col_w[c]);
     }
     for (int i = 0; i < app.closed_count; i++) { MIX(app.closed[i].count); MIX(app.closed[i].pos); }
 #undef MIX
@@ -160,7 +209,7 @@ typedef struct Loaded {
 
 static bool read_visits(sqlite3 *db, sqlite3_int64 id, TabState *out) {
     sqlite3_stmt *st;
-    if (sqlite3_prepare_v2(db, "SELECT kind, path, focus, scroll, search, content, search_sort, search_desc "
+    if (sqlite3_prepare_v2(db, "SELECT kind, path, focus, scroll, search, content, search_sort, search_desc, continue_watching, last_watched "
                                "FROM session_visits WHERE tab_id = ? ORDER BY seq", -1, &st, NULL) != SQLITE_OK)
         return false;
     sqlite3_bind_int64(st, 1, id);
@@ -186,31 +235,59 @@ static bool read_visits(sqlite3 *db, sqlite3_int64 id, TabState *out) {
         v->content = sqlite3_column_int(st, 5) != 0;
         v->search_sort = (FsSort)sqlite3_column_int(st, 6);
         v->search_desc = sqlite3_column_int(st, 7) != 0;
+        v->continue_watching = sqlite3_column_int(st, 8) != 0;
+        v->last_watched = sqlite3_column_int(st, 9) != 0;
         out->count++;
     }
     sqlite3_finalize(st);
     return true;
 }
 
+static void read_state(sqlite3 *db, sqlite3_stmt *st, TabState *s) {
+    memset(s, 0, sizeof *s);
+    s->pos = sqlite3_column_int(st, 3);
+    s->sort = (FsSort)sqlite3_column_int(st, 4);
+    s->desc = sqlite3_column_int(st, 5) != 0;
+    int mode = sqlite3_column_int(st, 6);
+    s->mode = mode >= VIEW_DETAILS && mode <= VIEW_LIST ? (ViewMode)mode : VIEW_DETAILS;
+    const char *widths = (const char *)sqlite3_column_text(st, 7);
+    if (widths) sscanf(widths, "%f,%f,%f,%f,%f", &s->col_w[0], &s->col_w[1], &s->col_w[2], &s->col_w[3], &s->col_w[4]);
+    read_visits(db, sqlite3_column_int64(st, 0), s);
+    if (!s->count) tabstate_free(s);
+    else if (s->pos < 0 || s->pos >= s->count) s->pos = s->count - 1;
+}
+
+static bool take_job(sqlite3 *db, void *ctx) {
+    MoveTab *move = ctx;
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(db, "SELECT id, list, active, hist_pos, sort, sort_desc, view_mode, view_widths FROM session_tabs "
+                               "WHERE move_token = ?", -1, &st, NULL) != SQLITE_OK) return false;
+    sqlite3_bind_text(st, 1, move->token, -1, SQLITE_STATIC);
+    if (sqlite3_step(st) == SQLITE_ROW) read_state(db, st, &move->state);
+    sqlite3_finalize(st);
+    return move->state.count && delete_move(db, (void *)move->token);
+}
+
+Tab *session_take_tab(const char *token) {
+    MoveTab move = { .token = token };
+    Tab *t = db_call(take_job, &move) ? tab_restore(&move.state) : NULL;
+    tabstate_free(&move.state);
+    return t;
+}
+
 static bool load_job(sqlite3 *db, void *ctx) {
     Loaded *L_ = ctx;
     sqlite3_stmt *st;
-    if (sqlite3_prepare_v2(db, "SELECT id, list, active, hist_pos, sort, sort_desc, view_mode FROM session_tabs "
-                               "ORDER BY list, position", -1, &st, NULL) != SQLITE_OK)
+    if (sqlite3_prepare_v2(db, "SELECT id, list, active, hist_pos, sort, sort_desc, view_mode, view_widths FROM session_tabs "
+                               "WHERE move_token IS NULL ORDER BY list, position", -1, &st, NULL) != SQLITE_OK)
         return false;
     while (sqlite3_step(st) == SQLITE_ROW) {
         bool closed = !strcmp((const char *)sqlite3_column_text(st, 1), "closed");
         TabState *s = closed ? (L_->closed_n < MAX_CLOSED ? &L_->closed[L_->closed_n] : NULL)
                              : (L_->open_n < MAX_TABS ? &L_->open[L_->open_n] : NULL);
         if (!s) continue;
-        memset(s, 0, sizeof *s);
-        s->pos = sqlite3_column_int(st, 3);
-        s->sort = (FsSort)sqlite3_column_int(st, 4);
-        s->desc = sqlite3_column_int(st, 5) != 0;
-        s->mode = sqlite3_column_int(st, 6) == VIEW_TILES ? VIEW_TILES : VIEW_DETAILS;
-        read_visits(db, sqlite3_column_int64(st, 0), s);
-        if (!s->count) { tabstate_free(s); continue; }
-        if (s->pos < 0 || s->pos >= s->count) s->pos = s->count - 1;
+        read_state(db, st, s);
+        if (!s->count) continue;
         if (closed) L_->closed_n++;
         else {
             if (sqlite3_column_int(st, 2)) L_->active = L_->open_n;

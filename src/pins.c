@@ -12,17 +12,35 @@
 #include <stdlib.h>
 #include <string.h>
 
-static uint32_t glyph_for(const wchar_t *path) {
+/* The known folder a path is: where Windows has it now, or its default place (a pin made before the folder was
+   moved, as Explorer's own pins follow it). -1 for any other folder. */
+static int place_of(const wchar_t *path) {
     for (int i = 0; i < app.place_count; i++)
-        if (!_wcsicmp(app.places[i].path, path)) return app.places[i].glyph;
-    return path_is_root(path) ? IC_DRIVE : IC_FOLDER;
+        if (!_wcsicmp(app.places[i].path, path)) return i;
+    for (int i = 0; i < app.place_count; i++)
+        if (app.places[i].def[0] && !_wcsicmp(app.places[i].def, path)) return i;
+    return -1;
 }
 
-static bool set_pin(Pin *p, const wchar_t *path, const char *name) {
-    p->path = w_dup(path);
+static int place_by_key(const char *key) {
+    for (int i = 0; i < app.place_count; i++)
+        if (app.places[i].key && !strcmp(app.places[i].key, key)) return i;
+    return -1;
+}
+
+static int place_now(const wchar_t *path) {
+    for (int i = 0; i < app.place_count; i++)
+        if (!_wcsicmp(app.places[i].path, path)) return i;
+    return -1;
+}
+
+/* `place`: the known folder it is, or -1. A known folder takes the path Windows has for it now. */
+static bool set_pin(Pin *p, const wchar_t *path, const char *name, int place) {
+    p->place = place;
+    p->path = w_dup(place >= 0 ? app.places[place].path : path);
     if (!p->path) return false;
     snprintf(p->name, sizeof p->name, "%s", name);
-    p->glyph = glyph_for(path);
+    p->glyph = place >= 0 ? app.places[place].glyph : path_is_root(path) ? IC_DRIVE : IC_FOLDER;
     return true;
 }
 
@@ -34,7 +52,7 @@ void pins_free(void) {
 static void use_known_folders(void) {
     pins_free();
     for (int i = 0; i < app.place_count && app.pin_count < MAX_PINS; i++)
-        if (set_pin(&app.pins[app.pin_count], app.places[i].path, app.places[i].name)) app.pin_count++;
+        if (set_pin(&app.pins[app.pin_count], app.places[i].path, app.places[i].name, i)) app.pin_count++;
 }
 
 /* ---- reading and writing ---- */
@@ -42,15 +60,19 @@ static void use_known_folders(void) {
 static bool load_job(sqlite3 *db, void *ctx) {
     (void)ctx;
     sqlite3_stmt *st;
-    if (sqlite3_prepare_v2(db, "SELECT display_path, label FROM favorites WHERE kind = 'folder' ORDER BY position",
+    if (sqlite3_prepare_v2(db, "SELECT display_path, label, norm_path FROM favorites WHERE kind = 'folder' ORDER BY position",
                            -1, &st, NULL) != SQLITE_OK)
         return false;
     while (sqlite3_step(st) == SQLITE_ROW && app.pin_count < MAX_PINS) {
         const char *path = (const char *)sqlite3_column_text(st, 0), *label = (const char *)sqlite3_column_text(st, 1);
+        const char *norm = (const char *)sqlite3_column_text(st, 2);
         if (!path || !path[0]) continue;
+        /* a known folder is stored as "known:music": it's wherever Windows has Music now */
+        int place = norm && !strncmp(norm, "known:", 6) ? place_by_key(norm + 6) : -1;
         wchar_t *w = w_dup_u8(path);
         if (!w) continue;
-        if (set_pin(&app.pins[app.pin_count], w, label ? label : "")) app.pin_count++;
+        if (place < 0) place = place_of(w);   /* stored before "known:": its path, or the folder's default place */
+        if (set_pin(&app.pins[app.pin_count], w, label ? label : "", place)) app.pin_count++;
         free(w);
     }
     sqlite3_finalize(st);
@@ -105,8 +127,11 @@ static void save(void) {
         wcsncpy(low, app.pins[i].path, ADDR_MAX - 1);
         low[ADDR_MAX - 1] = 0;
         CharLowerBuffW(low, (DWORD)wcslen(low));     /* norm_path: one row whatever the casing it was pinned in */
+        int place = app.pins[i].place;
+        char known[64];
+        snprintf(known, sizeof known, "known:%s", place >= 0 && app.places[place].key ? app.places[place].key : "");
         s->path[s->n] = u8_dup_w(app.pins[i].path);
-        s->norm[s->n] = u8_dup_w(low);
+        s->norm[s->n] = place >= 0 && app.places[place].key ? _strdup(known) : u8_dup_w(low);
         s->label[s->n] = _strdup(app.pins[i].name);
         s->n++;
         if (!s->path[s->n - 1] || !s->norm[s->n - 1] || !s->label[s->n - 1]) { saved_free(s); return; }
@@ -143,7 +168,7 @@ bool pins_add(const wchar_t *path) {
         else
             u8_from_w(name, sizeof name, path_leaf(norm), -1);
     }
-    if (!set_pin(&app.pins[app.pin_count], norm, name)) return false;
+    if (!set_pin(&app.pins[app.pin_count], norm, name, place_now(norm))) return false;
     app.pin_count++;
     save();
     app_toast("Added %s to the sidebar.", name);
@@ -159,6 +184,32 @@ void pins_remove(int i) {
     app.pin_count--;
     save();
     app_toast("Removed %s from the sidebar. The folder was not changed.", name);
+}
+
+/* Windows' known folders can be moved while Conqueror runs (Properties > Location): read them again now and
+   then, and move their pins along. A few registry reads, so every 3 s is nothing. */
+void pins_follow_places(void) {
+    static uint64_t last;
+    uint64_t now = GetTickCount64();
+    if (now - last < 3000) return;
+    last = now;
+    Place fresh[countof(app.places)];
+    int n = shell_places(fresh, countof(fresh));
+    if (n != app.place_count) return;   /* one couldn't be read just now: try again later */
+    bool moved = false;
+    for (int i = 0; i < n; i++) {
+        if (!_wcsicmp(fresh[i].path, app.places[i].path)) continue;
+        app.places[i] = fresh[i];
+        moved = true;
+        for (int k = 0; k < app.pin_count; k++) {
+            if (app.pins[k].place != i) continue;
+            wchar_t *w = w_dup(fresh[i].path);
+            if (!w) continue;
+            free(app.pins[k].path);
+            app.pins[k].path = w;
+        }
+    }
+    if (moved) bare_wake();
 }
 
 void pins_move(int i, int delta) {

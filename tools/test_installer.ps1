@@ -1,78 +1,190 @@
-# test_installer.ps1: smoke-tests a BareSplorer setup exe, then removes it again.
+# test_installer.ps1: smoke-tests a Conqueror setup exe, then removes it again.
 #
-#   powershell -ExecutionPolicy Bypass -File tools\test_installer.ps1 -Setup <setup.exe>
+#   powershell -ExecutionPolicy Bypass -File tools\test_installer.ps1 -Setup <newer setup.exe> [-Older <older setup.exe>]
 #
-# Installs silently into %TEMP%\BareSplorer-setup-test\app (/S /D=...), checks the app files, the
-# HKCU Uninstall key and the Start menu shortcut, then uninstalls silently (/S) and checks they are
-# all gone. Refuses to run while HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\BareSplorer
-# exists, so a real install is never touched. Exits 0 when every check passes.
-param([Parameter(Mandatory = $true)][string]$Setup)
+# Installs silently into a unique temp folder, checks the app files (including rg.exe and its licenses), the
+# HKCU Uninstall key and the Start menu shortcut, then checks that an update and uninstall preserve a
+# user-created file. With -Older, it also installs the older setup into its own test folder, puts a user file
+# there, installs the newer setup over it, and checks DisplayVersion, the user file, and that files only the
+# older install shipped are gone (that last check is expected to fail until the installer follow-up lands and
+# is printed as KNOWN FAIL without affecting the exit code). Refuses to run while
+# HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Conqueror exists, so a real install is never
+# touched. Exits 0 when every hard check passes.
+param(
+    [Parameter(Mandatory = $true)][string]$Setup,
+    [string]$Older = ''
+)
 
 $ErrorActionPreference = 'Stop'
 
-$uninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BareSplorer'
-$appKey = 'HKCU:\Software\BareSplorer'
-$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'BareSplorer.lnk'
-$root = Join-Path $env:TEMP 'BareSplorer-setup-test'
+$uninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Conqueror'
+$appKey = 'HKCU:\Software\Conqueror'
+$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Conqueror.lnk'
+$desktopShortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Conqueror.lnk'
+$root = Join-Path $env:TEMP "Conqueror-setup-test-$([guid]::NewGuid())"
 $app = Join-Path $root 'app'
-$uninstaller = Join-Path $app 'Uninstall BareSplorer.exe'
+$uninstaller = Join-Path $app 'Uninstall Conqueror.exe'
 
 if (-not (Test-Path -LiteralPath $Setup -PathType Leaf)) { throw "Setup exe not found: $Setup" }
 $Setup = (Resolve-Path -LiteralPath $Setup).Path
-if (Test-Path $uninstKey) {
-    throw "BareSplorer is already installed for this account ($uninstKey). Refusing to run, since the test would remove it."
+if ($Older) {
+    if (-not (Test-Path -LiteralPath $Older -PathType Leaf)) { throw "Older setup exe not found: $Older" }
+    $Older = (Resolve-Path -LiteralPath $Older).Path
+}
+if ((Test-Path $uninstKey) -or (Test-Path $appKey) -or
+    (Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath $desktopShortcut)) {
+    throw 'Conqueror installation entries already exist for this account. Use a clean account for this test.'
 }
 
 $checks = 0
 $failed = 0
+$newerVersion = $null
+$newerInventory = @()
 function Check([string]$what, [bool]$ok) {
     $script:checks++
     if ($ok) { "OK   $what" } else { $script:failed++; "FAIL $what" }
 }
-
-# A leftover from an earlier run is ours to remove; a real install is refused above.
-if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+function KnownFail([string]$what, [bool]$ok) {
+    $script:checks++
+    if ($ok) { "OK   $what" } else { "KNOWN FAIL $what" }
+}
+function Wait-Gone([string]$uninstallerPath) {
+    # NSIS's uninstaller copies itself to %TEMP% and returns, so wait for that copy to finish.
+    $until = (Get-Date).AddSeconds(30)
+    while (((Test-Path -LiteralPath $uninstallerPath) -or (Test-Path $uninstKey)) -and (Get-Date) -lt $until) {
+        Start-Sleep -Milliseconds 200
+    }
+}
 
 "Installing $Setup silently into $app"
 # NSIS wants /D last and unquoted, so the arguments go as one string.
 $p = Start-Process -FilePath $Setup -ArgumentList "/S /D=$app" -PassThru -Wait
 Check 'setup exits 0' ($p.ExitCode -eq 0)
-Check 'BareSplorer.exe is installed' (Test-Path -LiteralPath (Join-Path $app 'BareSplorer.exe'))
+Check 'Conqueror.exe is installed' (Test-Path -LiteralPath (Join-Path $app 'Conqueror.exe'))
+Check 'ConquerorVLC.exe is installed' (Test-Path -LiteralPath (Join-Path $app 'ConquerorVLC.exe'))
 Check 'LICENSE.txt is installed' (Test-Path -LiteralPath (Join-Path $app 'LICENSE.txt'))
 Check 'notices are installed (licenses\Bare.txt)' (Test-Path -LiteralPath (Join-Path $app 'licenses\Bare.txt'))
+Check 'rg.exe is installed' (Test-Path -LiteralPath (Join-Path $app 'rg.exe'))
+Check 'ripgrep licenses are installed (licenses\ripgrep)' (Test-Path -LiteralPath (Join-Path $app 'licenses\ripgrep') -PathType Container)
+Check 'ripgrep COPYING is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ripgrep\COPYING'))
+Check 'ripgrep LICENSE-MIT is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ripgrep\LICENSE-MIT'))
+Check 'ripgrep UNLICENSE is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ripgrep\UNLICENSE'))
 Check 'uninstaller is installed' (Test-Path -LiteralPath $uninstaller)
-# BareSplorer Player is on by default (when the build had libmpv): next to the app, not in a folder of its own
-if (Test-Path -LiteralPath (Join-Path $app 'BareSplorerPlayer.exe')) {
-    Check 'libmpv-2.dll is next to BareSplorerPlayer.exe' (Test-Path -LiteralPath (Join-Path $app 'libmpv-2.dll'))
+# Conqueror Player is on by default (when the build had libmpv): next to the app, not in a folder of its own
+if (Test-Path -LiteralPath (Join-Path $app 'ConquerorPlayer.exe')) {
+    Check 'libmpv-2.dll is next to ConquerorPlayer.exe' (Test-Path -LiteralPath (Join-Path $app 'libmpv-2.dll'))
     Check "mpv's license is installed" (Test-Path -LiteralPath (Join-Path $app 'licenses\mpv\LICENSE.GPL'))
-} else { "     (no BareSplorer Player in this installer)" }
+} else { "     (no Conqueror Player in this installer)" }
 Check 'no staging folder is left (player)' (-not (Test-Path -LiteralPath (Join-Path $app 'player')))
 Check 'HKCU Uninstall key exists' (Test-Path $uninstKey)
 Check 'Start menu shortcut exists' (Test-Path -LiteralPath $shortcut)
 
 if (Test-Path $uninstKey) {
     $entry = Get-ItemProperty $uninstKey
-    Check 'DisplayName is BareSplorer' ($entry.DisplayName -eq 'BareSplorer')
+    $newerVersion = $entry.DisplayVersion
+    Check 'DisplayName is Conqueror' ($entry.DisplayName -eq 'Conqueror')
     Check 'DisplayVersion is set' ([bool]$entry.DisplayVersion)
     Check 'InstallLocation is the test folder' ($entry.InstallLocation -eq $app)
     Check 'QuietUninstallString ends with /S' ($entry.QuietUninstallString -like '*/S')
 }
+if (Test-Path -LiteralPath $app) {
+    $newerInventory = @(Get-ChildItem -LiteralPath $app -Recurse -File -Force |
+        ForEach-Object { $_.FullName.Substring($app.Length + 1) })
+}
 
 if (Test-Path -LiteralPath $uninstaller) {
+    $mpvNotices = Join-Path $app 'licenses\mpv'
+    $userFile = Join-Path $mpvNotices 'user-notes.txt'
+    $contents = 'Keep this file across updates and uninstall.'
+    [void][IO.Directory]::CreateDirectory($mpvNotices)
+    [IO.File]::WriteAllText($userFile, $contents)
+
+    'Updating the test installation silently'
+    $p = Start-Process -FilePath $Setup -ArgumentList "/S /D=$app" -PassThru -Wait
+    Check 'update exits 0' ($p.ExitCode -eq 0)
+    Check 'update preserves user file' ((Test-Path -LiteralPath $userFile) -and [IO.File]::ReadAllText($userFile) -eq $contents)
+
     "Uninstalling $uninstaller silently"
     $p = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru -Wait
     Check 'uninstaller exits 0' ($p.ExitCode -eq 0)
-    # NSIS's uninstaller copies itself to %TEMP% and returns, so wait for that copy to finish.
-    $until = (Get-Date).AddSeconds(30)
-    while (((Test-Path -LiteralPath $app) -or (Test-Path $uninstKey)) -and (Get-Date) -lt $until) {
-        Start-Sleep -Milliseconds 200
-    }
-    Check 'app files are gone' (-not (Test-Path -LiteralPath (Join-Path $app 'BareSplorer.exe')))
+    Wait-Gone $uninstaller
+    Check 'app files are gone' (-not (Test-Path -LiteralPath (Join-Path $app 'Conqueror.exe')))
     Check 'uninstaller is gone' (-not (Test-Path -LiteralPath $uninstaller))
-    Check 'install folder is gone' (-not (Test-Path -LiteralPath $app))
+    Check 'VLC helper is gone' (-not (Test-Path -LiteralPath (Join-Path $app 'ConquerorVLC.exe')))
+    Check 'mpv license is gone' (-not (Test-Path -LiteralPath (Join-Path $mpvNotices 'LICENSE.GPL')))
+    Check 'rg.exe is gone' (-not (Test-Path -LiteralPath (Join-Path $app 'rg.exe')))
+    Check 'ripgrep licenses are gone' (-not (Test-Path -LiteralPath (Join-Path $app 'licenses\ripgrep')))
+    Check 'user file is preserved' ((Test-Path -LiteralPath $userFile) -and [IO.File]::ReadAllText($userFile) -eq $contents)
     Check 'HKCU Uninstall key is gone' (-not (Test-Path $uninstKey))
     Check 'HKCU app key is gone' (-not (Test-Path $appKey))
     Check 'Start menu shortcut is gone' (-not (Test-Path -LiteralPath $shortcut))
+    if (!$failed) {
+        Remove-Item -LiteralPath $userFile
+        foreach ($folder in @($mpvNotices, (Join-Path $app 'licenses'), $app, $root)) {
+            if (Test-Path -LiteralPath $folder) { [IO.Directory]::Delete($folder) }
+        }
+    }
+}
+
+if ($Older) {
+    if ((Test-Path $uninstKey) -or (Test-Path $appKey) -or
+        (Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath $desktopShortcut)) {
+        throw 'Conqueror installation entries still exist before the older-setup upgrade test.'
+    }
+    $rootOlder = Join-Path $env:TEMP "Conqueror-upgrade-test-$([guid]::NewGuid())"
+    $appOlder = Join-Path $rootOlder 'app'
+    $uninstallerOlder = Join-Path $appOlder 'Uninstall Conqueror.exe'
+
+    "Installing older setup $Older silently into $appOlder"
+    $p = Start-Process -FilePath $Older -ArgumentList "/S /D=$appOlder" -PassThru -Wait
+    Check 'older setup exits 0' ($p.ExitCode -eq 0)
+    $olderInventory = @()
+    if (Test-Path -LiteralPath $appOlder) {
+        $olderInventory = @(Get-ChildItem -LiteralPath $appOlder -Recurse -File -Force |
+            ForEach-Object { $_.FullName.Substring($appOlder.Length + 1) })
+    }
+    $mpvNoticesOlder = Join-Path $appOlder 'licenses\mpv'
+    $userFileOlder = Join-Path $mpvNoticesOlder 'upgrade-notes.txt'
+    $contentsOlder = 'Keep this file across an upgrade from the older setup.'
+    [void][IO.Directory]::CreateDirectory($mpvNoticesOlder)
+    [IO.File]::WriteAllText($userFileOlder, $contentsOlder)
+
+    "Updating the older installation with $Setup silently"
+    $p = Start-Process -FilePath $Setup -ArgumentList "/S /D=$appOlder" -PassThru -Wait
+    Check 'newer setup over the older install exits 0' ($p.ExitCode -eq 0)
+    if (Test-Path $uninstKey) {
+        $entry = Get-ItemProperty $uninstKey
+        Check 'DisplayVersion after the upgrade is the newer version' ($entry.DisplayVersion -eq $newerVersion)
+        Check 'InstallLocation after the upgrade is the test folder' ($entry.InstallLocation -eq $appOlder)
+    } else {
+        Check 'HKCU Uninstall key exists after the upgrade' $false
+    }
+    Check 'upgrade preserves the user file' ((Test-Path -LiteralPath $userFileOlder) -and
+        [IO.File]::ReadAllText($userFileOlder) -eq $contentsOlder)
+
+    $stale = @($olderInventory | Where-Object { $newerInventory -notcontains $_ })
+    $leftover = @($stale | Where-Object { Test-Path -LiteralPath (Join-Path $appOlder $_) })
+    if ($leftover.Count -gt 0) {
+        KnownFail ("files only the older install shipped are gone ($($leftover.Count) of $($stale.Count) left, " +
+            "for example $($leftover[0]))") $false
+    } else {
+        KnownFail "files only the older install shipped are gone ($($stale.Count) checked)" $true
+    }
+
+    if (Test-Path -LiteralPath $uninstallerOlder) {
+        "Uninstalling the upgraded test installation silently"
+        $p = Start-Process -FilePath $uninstallerOlder -ArgumentList '/S' -PassThru -Wait
+        Check 'uninstall after the upgrade exits 0' ($p.ExitCode -eq 0)
+        Wait-Gone $uninstallerOlder
+        Check 'after the upgrade, rg.exe is gone' (-not (Test-Path -LiteralPath (Join-Path $appOlder 'rg.exe')))
+        Check 'after the upgrade, ripgrep licenses are gone' (-not (Test-Path -LiteralPath (Join-Path $appOlder 'licenses\ripgrep')))
+        Check 'after the upgrade, Uninstall key is gone' (-not (Test-Path $uninstKey))
+        Check 'after the upgrade, user file is preserved' ((Test-Path -LiteralPath $userFileOlder) -and
+            [IO.File]::ReadAllText($userFileOlder) -eq $contentsOlder)
+    } else {
+        Check 'uninstaller exists after the upgrade' $false
+    }
+    if (!$failed) { Remove-Item -LiteralPath $rootOlder -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 "$checks checks, $failed failed"

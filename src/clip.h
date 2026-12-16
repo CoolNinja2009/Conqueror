@@ -1,12 +1,15 @@
-/* clip.h: files on the Windows clipboard, the way Explorer puts them there and takes them off: a Unicode
- * CF_HDROP list plus "Preferred DropEffect" saying copy or move. The list belongs to the system once it's there,
- * so it can still be pasted after BareSplorer closes. Cut only marks; nothing moves until a paste. */
+/* clip.h: OLE clipboard and Shell file data objects. Cut marks the source until a paste actually moves it. */
 #ifndef SPLORER_CLIP_H
 #define SPLORER_CLIP_H
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <wchar.h>
+
+struct IDataObject;
+struct IDataObject *clip_shell_data(const wchar_t *const *paths, int count);
+bool clip_data_effect(struct IDataObject *obj, const wchar_t *format, uint32_t effect);
+void clip_flush(void);  /* keep published data available when Conqueror exits */
 
 /* owner is the window the clipboard is opened for (an HWND), or NULL. */
 bool clip_put_files(const wchar_t *const *paths, int count, bool cut, void *owner);
@@ -16,6 +19,11 @@ bool clip_put_files(const wchar_t *const *paths, int count, bool cut, void *owne
 int clip_get_files(wchar_t ***out, bool *cut, void *owner);
 void clip_free_list(wchar_t **list, int count);
 bool clip_has_files(void);
+bool clip_has_text(void);
+wchar_t *clip_text_copy(void *owner);                 /* Unicode snapshot, free with free() */
+bool clip_has_image(void);
+void *clip_png_copy(void *owner, uint32_t *count);     /* PNG snapshot, free with free() */
+void *clip_encode_png(void *bitmap, uint32_t *count); /* encode a Win32 HBITMAP without taking ownership */
 
 /* Changes each time anything is put on the clipboard, by any program. */
 uint32_t clip_seq(void);

@@ -41,6 +41,7 @@ static Tab *tab_now(void) {
 
 static bool place_set;
 static BareVec2 place_at;
+static int gather(Tab *t);
 
 void ui_ctx_place(float x, float y) { place_set = true; place_at = (BareVec2){ x, y }; }
 
@@ -56,6 +57,7 @@ static void open_at(Kind k) {
     C.hot = place_set ? 0 : -1;   /* opened from the keys: the first item is ready for Enter */
     C.keyed = place_set;
     C.opened_frame = C.frame;
+    if (k != CTX_SPACE) gather(t);
     place_set = false;
 }
 
@@ -78,7 +80,6 @@ void ui_ctx_pin(const wchar_t *path) {
 
 bool ui_ctx_open(void) { return C.kind != CTX_NONE; }
 
-static int gather(Tab *t);
 static void properties(Tab *t);
 
 /* Alt+Enter: the selection's properties, without the menu. */
@@ -211,6 +212,8 @@ static bool row(const char *id, uint32_t icon, const char *label, const char *ke
     bool hot = C.keyed && C.hot == me;
     bool chosen = false;
     bare_row(.id = BARE_IDI(id, C.seq), .width = BARE_GROW, .height = 32, .pad = { 0, 12, 0, 10 }, .gap = 12,
+             .a11y = { .role = BARE_ROLE_MENU_ITEM, .label = label, .keys = keys && keys[0] ? keys : NULL,
+                       .disabled = !enabled, .focused = hot },
              .align = BARE_CENTER, .radius = 8, .color = hot && enabled ? L.hover : BARE_CLEAR,
              .hover = { .color = enabled ? L.hover : BARE_CLEAR }, .press = { .scale = enabled ? 0.98f : 0 },
              .cursor = enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .animate = L.fast) {
@@ -329,6 +332,28 @@ static void items_menu(Tab *t) {
         if (row("cx_del", IC_DELETE, "Delete", "Del", ui_ops_can_delete(t))) { close_menu(); ui_ops_delete(t, false); return; }
     }
     sep();
+    if (C.kind == CTX_ITEMS && t && n > 0 && n == t->sel.count) {
+        if (row("cx_code", IC_OPEN, "Open with Code", "", true)) {
+            close_menu();
+            ui_open_code((const wchar_t *const *)paths, n);
+            return;
+        }
+        if (row("cx_group", IC_FOLDER, "Add to New Folder\xE2\x80\xA6", "", true)) {
+            close_menu();
+            ui_ops_group(t, (const wchar_t *const *)paths, n);
+            return;
+        }
+        if (row("cx_move_to", IC_CUT, "Move to Folder\xE2\x80\xA6", "", true)) {
+            close_menu();
+            ui_xfer_to_folder(t, (const wchar_t *const *)paths, n, true);
+            return;
+        }
+        if (row("cx_copy_to", IC_COPY, "Copy to Folder\xE2\x80\xA6", "", true)) {
+            close_menu();
+            ui_xfer_to_folder(t, (const wchar_t *const *)paths, n, false);
+            return;
+        }
+    }
     if (C.kind == CTX_ITEMS && dir_view && shell_can_share() && row("cx_share", IC_SHARE, "Share", "", ui_ops_can_share(t))) {
         close_menu();
         ui_ops_share(t);
@@ -369,6 +394,8 @@ static void items_menu(Tab *t) {
         return;
     }
     if (one_dir && row("cx_term", IC_CMD, "Open in Terminal", "", true)) { close_menu(); ui_open_terminal(paths[0]); return; }
+    const char *size_action = C.kind == CTX_ITEMS ? ui_sizes_action(t) : NULL;   /* folder sizes */
+    if (size_action && row("cx_size", IC_REFRESH, size_action, "", true)) { close_menu(); ui_sizes_calculate(t); return; }
     if (row("cx_prop", IC_INFO, "Properties", C.kind == CTX_ITEMS ? "Alt+Enter" : "", n > 0)) {
         close_menu();
         properties(t);
@@ -382,10 +409,11 @@ static void items_menu(Tab *t) {
 }
 
 static void space_menu(Tab *t) {
-    static const char *views[2] = { "Details", "Thumbnails" };
+    static const char *views[] = { "Details", "List", "Thumbnails" };
+    static const ViewMode modes[] = { VIEW_DETAILS, VIEW_LIST, VIEW_TILES };
     static const char *sorts[4] = { "Name", "Date", "Type", "Size" };
-    int v = chips("cx_view", "View", views, 2, t->mode == VIEW_TILES ? 1 : 0);
-    if (v >= 0) { t->mode = v ? VIEW_TILES : VIEW_DETAILS; t->reveal = true; }
+    int v = chips("cx_view", "View", views, countof(views), t->mode == VIEW_DETAILS ? 0 : t->mode == VIEW_LIST ? 1 : 2);
+    if (v >= 0) { t->mode = modes[v]; t->reveal = true; }
     int cur = t->sort <= FS_SORT_SIZE ? (int)t->sort : -1;
     int s = chips("cx_sort", "Sort", sorts, 4, cur);
     if (s >= 0) tab_set_sort(t, (FsSort)s, s == cur ? !t->desc : (s == FS_SORT_DATE || s == FS_SORT_SIZE));
@@ -396,6 +424,12 @@ static void space_menu(Tab *t) {
     if (row("cx_all", IC_CHECK, "Select all", "Ctrl+A", tab_count(t) > 0)) { close_menu(); tab_select_all(t); return; }
     sep();
     if (row("cx_term", IC_CMD, "Open in Terminal", "", t->path != NULL)) { close_menu(); ui_open_terminal(t->path); return; }
+    if (row("cx_code_here", IC_OPEN, "Open with Code", "", t->path != NULL)) {
+        const wchar_t *one[] = { t->path };
+        close_menu();
+        ui_open_code(one, 1);
+        return;
+    }
     if (row("cx_cpath", IC_LINK, "Copy folder path", "", t->path != NULL)) {
         close_menu();
         const wchar_t *one[1] = { t->path };
@@ -404,6 +438,12 @@ static void space_menu(Tab *t) {
         return;
     }
     if (t->path) {
+        bool indexed = search_root_contains(t->path);
+        if (row("cx_global", IC_SEARCH, indexed ? "Remove from global search" : "Include in global search", "", true)) {
+            close_menu();
+            search_root_toggle(t->path);
+            return;
+        }
         int pin = pins_find(t->path);
         if (pin < 0 ? row("cx_pin", IC_PIN, "Pin to sidebar", "", true)
                     : row("cx_unpin", IC_UNPIN, "Unpin from sidebar", "", true)) {
@@ -428,12 +468,11 @@ void ui_ctx_overlay(void) {
     mouse_moved = m.x != last.x || m.y != last.y;
     last = m;
     if (C.native) { run_native(); return; }
-    if (!C.kind) return;
+    if (!C.kind) { free_paths(); return; }
     Tab *t = tab_now();
     if (!t) { close_menu(); return; }
     if (C.kind == CTX_SPACE && t->kind != LOC_DIR) { close_menu(); return; }
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_menu(); return; }
-    if (C.kind != CTX_SPACE) gather(t);
     if (C.kind == CTX_ITEMS && path_count == 0) { close_menu(); return; }
 
     /* keyboard: Up and Down move the highlight */
@@ -458,6 +497,7 @@ void ui_ctx_overlay(void) {
     bool shown = C.frame != C.opened_frame;
     row_index = 0;
     bare_column(.id = BARE_IDI("ctx_menu", C.seq), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = w, .padding = 6,
+                .a11y = { .role = BARE_ROLE_MENU, .label = "Actions" },
                 .gap = 1, .radius = 14, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
                 .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO, .scale = shown ? 1.0f : 0.94f,

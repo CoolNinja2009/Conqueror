@@ -4,6 +4,7 @@
  * filtering and refreshes. Back and Forward restore the item that had focus
  * and the scroll position; Up selects the folder we came out of. */
 #include "app.h"
+#include "db.h"
 #include "query.h"
 
 #include <windows.h>
@@ -118,11 +119,24 @@ static int find_name(Tab *t, const char *name) {
     return -1;
 }
 
-static void rebuild_view(Tab *t) {
+typedef struct WatchedPosition {
+    int position;
+    int64_t last_watched;
+} WatchedPosition;
+
+static int compare_watched(const void *left, const void *right) {
+    const WatchedPosition *a = left, *b = right;
+    if (a->last_watched != b->last_watched) return a->last_watched > b->last_watched ? -1 : 1;
+    return a->position - b->position;
+}
+
+static void rebuild_view(Tab *t, uint64_t watch_revision) {
     t->view_version = t->snap.version;
+    t->view_watch_revision = watch_revision;
     strcpy(t->view_filter, t->filter);
     /* search results are already the matches, and text inside files says nothing about names */
-    if (!t->filter[0] || t->shown != t->list || t->content) {
+    bool filter_names = t->filter[0] && t->shown == t->list && !t->content;
+    if (!filter_names && !t->continue_watching && !t->last_watched) {
         free(t->view);
         t->view = NULL;
         t->view_count = t->view_cap = 0;
@@ -135,10 +149,24 @@ static void rebuild_view(Tab *t) {
         t->view = v;
         t->view_cap = cap;
     }
+    WatchedPosition *order = t->last_watched && t->snap.count > 0
+        ? malloc(sizeof *order * (size_t)t->snap.count) : NULL;
     int fl = (int)strlen(t->filter), n = 0;
     for (int i = 0; i < t->snap.count; i++) {
         const FsEntry *e = fs_at(t->shown, &t->snap, i);
-        if (u8_contains_ci(e->name, e->name_len, t->filter, fl)) t->view[n++] = i;
+        if (filter_names && !u8_contains_ci(e->name, e->name_len, t->filter, fl)) continue;
+        WatchInfo w = { 0 };
+        WatchKey key;
+        bool played = (t->continue_watching || order) && tab_watch_key(t, e, &key) &&
+                      watch_find(&key, &w) && watch_has_progress(&w);
+        if (t->continue_watching && (!played || w.completed)) continue;
+        if (order) order[n] = (WatchedPosition){ i, played ? w.watched_at : 0 };
+        t->view[n++] = i;
+    }
+    if (order) {
+        qsort(order, (size_t)n, sizeof *order, compare_watched);
+        for (int i = 0; i < n; i++) t->view[i] = order[i].position;
+        free(order);
     }
     t->view_count = n;
 }
@@ -148,9 +176,9 @@ static void update_sel_stats(Tab *t) {
     t->sel_bytes = 0;
     t->sel_files = t->sel_dirs = 0;
     if (!t->sel.count) return;
-    int n = t->snap.count;
+    int n = t->continue_watching ? tab_count(t) : t->snap.count;
     for (int i = 0; i < n; i++) {
-        const FsEntry *e = fs_at(t->shown, &t->snap, i);
+        const FsEntry *e = t->continue_watching ? tab_at(t, i) : fs_at(t->shown, &t->snap, i);
         if (!tab_selected(t, e->id)) continue;
         if (fs_is_dir(e)) t->sel_dirs++;
         else { t->sel_files++; t->sel_bytes += e->size; }
@@ -162,7 +190,7 @@ static void update_sel_stats(Tab *t) {
         if (present && !keep) return;
         int k = 0;
         for (int i = 0; i < n && k < present; i++) {
-            const FsEntry *e = fs_at(t->shown, &t->snap, i);
+            const FsEntry *e = t->continue_watching ? tab_at(t, i) : fs_at(t->shown, &t->snap, i);
             if (tab_selected(t, e->id)) keep[k++] = e->id;
         }
         tab_select_none(t);
@@ -227,45 +255,24 @@ static uint64_t filetime_now(void) {
     return (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime;
 }
 
-/* True when inner lies inside outer (or is it). */
-static bool path_within(const wchar_t *inner, const wchar_t *outer) {
-    size_t n = wcslen(outer);
-    while (n && outer[n - 1] == L'\\') n--;
-    return wcslen(inner) >= n && _wcsnicmp(inner, outer, n) == 0 && (inner[n] == 0 || inner[n] == L'\\');
-}
-
-/* Home's search (Ctrl+Shift+F): the known folders (Desktop, Documents, Downloads and the rest) first, each once
- * even where one sits inside another, then every drive that's ready: local, removable (USB) and cloud drives.
- * Network drives are left out (walking a share can take minutes). A known folder on a drive is walked once, as
- * its own root. The Windows folder is left out unless hidden items are shown: it is hundreds of thousands of
- * system files. */
 static FsListing *search_everywhere(Query *q, const FsOptions *o) {
-    static Drive drives[26];
-    const wchar_t *roots[countof(app.places) + 26];
-    int n = 0;
-    for (int i = 0; i < app.place_count; i++) {
-        bool inside = false;
-        for (int j = 0; j < app.place_count && !inside; j++)
-            if (j != i && path_within(app.places[i].path, app.places[j].path) &&
-                (!path_within(app.places[j].path, app.places[i].path) || j < i))
-                inside = true;
-        if (!inside) roots[n++] = app.places[i].path;
-    }
-    int dn = shell_drives(drives, 26);
-    for (int i = 0; i < dn; i++)
-        if (drives[i].ready && drives[i].type != DRIVE_REMOTE && drives[i].type != DRIVE_CDROM)
-            roots[n++] = drives[i].root;
-    static wchar_t windir[MAX_PATH];
-    const wchar_t *exclude[1];
-    int en = 0;
-    if (!app.show_hidden && GetWindowsDirectoryW(windir, MAX_PATH)) exclude[en++] = windir;
-    return fs_search_roots_except(roots, n, exclude, en, q, o);
+    int n = search_root_count();
+    const wchar_t **roots = malloc(sizeof *roots * (size_t)n);
+    if (!roots) { query_free(q); return NULL; }
+    for (int i = 0; i < n; i++) roots[i] = search_root_at(i);
+    FsOptions options = *o;
+    options.local_index = !search_index_paused();
+    FsListing *listing = fs_search_roots(roots, n, q, &options);
+    free(roots);
+    return listing;
 }
 
 /* Runs typed as a search, keeping whatever is on screen until the new results arrive. */
 static void start_search(Tab *t) {
     strcpy(t->search_q, t->typed);
     t->search_content = t->content;
+    /* the agreement to download online-only files covers one query in one folder only */
+    if (t->content_cloud && (!t->content || strcmp(t->cloud_q, t->search_q))) t->content_cloud = false;
     t->search_err[0] = 0;
     Query *q = NULL;
     wchar_t rg[32768];
@@ -276,15 +283,20 @@ static void start_search(Tab *t) {
         can_run = pattern[0] && fs_find_rg(rg, countof(rg));
         if (pattern[0] && !can_run)
             snprintf(t->search_err, sizeof t->search_err,
-                     "Searching inside files needs ripgrep. Put rg.exe next to BareSplorer.exe or in a folder on PATH.");
+                     "Searching inside files needs ripgrep. Put rg.exe next to Conqueror.exe or in a folder on PATH.");
         if (pattern[0] && can_run && t->kind == LOC_HOME) {
             can_run = false;
             snprintf(t->search_err, sizeof t->search_err,
-                     "Home searches the names of everything in your folders and drives. To search inside files, open a folder first.");
+                     "Open a folder to search inside its files.");
         }
     } else {
         q = t->search_q[0] ? query_parse(t->search_q, filetime_now(), t->search_err, sizeof t->search_err) : NULL;
         can_run = q && !query_empty(q);
+        if (can_run && t->kind == LOC_HOME && !search_root_count()) {
+            can_run = false;
+            snprintf(t->search_err, sizeof t->search_err,
+                     "Open a folder and choose Include in global search from its background menu.");
+        }
     }
     if (!can_run) {
         query_free(q);
@@ -301,9 +313,48 @@ static void start_search(Tab *t) {
     if (t->search != keep) fs_release(t->search);
     if (t->search_prev != keep) fs_release(t->search_prev);
     t->search_prev = keep;
-    FsOptions o = { .hidden = app.show_hidden, .sort = t->search_sort, .desc = t->search_desc, .wake = app_wake };
+    FsOptions o = { .hidden = app.show_hidden, .sort = t->search_sort, .desc = t->search_desc, .wake = app_wake,
+                    .include_cloud = t->content && t->content_cloud };
     if (t->kind == LOC_HOME) t->search = search_everywhere(q, &o);
-    else t->search = t->content ? fs_content_search(t->path, pattern, regex, rg, &o) : fs_search_indexed(t->path, q, &o);
+    else if (t->content) t->search = fs_content_search(t->path, pattern, regex, rg, &o);
+    else if (tabs_use_goz()) t->search = fs_search_indexed(t->path, q, &o);
+    else t->search = fs_search(t->path, q, &o);
+}
+
+bool tabs_use_goz(void) { return db_get_bool("search.use_goz", false); }
+
+static void restart_name_search(Tab *t) {
+    if (t && t->kind == LOC_DIR && t->search && !t->content) {
+        stop_search(t);
+        start_search(t);
+    }
+}
+
+void tabs_set_goz(bool on) {
+    db_set_bool("search.use_goz", on);
+    for (int i = 0; i < app.tab_count; i++) restart_name_search(app.tabs[i]);
+    restart_name_search(app.pane2);
+}
+
+static void refresh_global(Tab *t) {
+    if (!t || t->kind != LOC_HOME || !t->filter[0]) return;
+    stop_search(t);
+    strcpy(t->typed, t->filter);
+    start_search(t);
+}
+
+void tabs_refresh_global_search(void) {
+    for (int i = 0; i < app.tab_count; i++) refresh_global(app.tabs[i]);
+    refresh_global(app.pane2);
+}
+
+static void refresh_indexed_query(Tab *t) {
+    if (t && t->kind == LOC_HOME && t->filter[0] && !strcmp(t->typed, t->filter) && !tab_search_pending(t)) start_search(t);
+}
+
+void tabs_catalog_updated(void) {
+    for (int i = 0; i < app.tab_count; i++) refresh_indexed_query(app.tabs[i]);
+    refresh_indexed_query(app.pane2);
 }
 
 static void search_update(Tab *t) {
@@ -316,6 +367,14 @@ static void search_update(Tab *t) {
     uint64_t waited = now_ms() - t->typed_at, pause = t->content ? CONTENT_PAUSE_MS : SEARCH_PAUSE_MS;
     if (waited < pause) bare_wake_in((float)(pause - waited) / 1000.0f + 0.01f);
     else start_search(t);
+}
+
+void tab_search_cloud(Tab *t) {
+    if (!t || t->kind != LOC_DIR || !t->content || !t->search_q[0]) return;
+    strcpy(t->cloud_q, t->search_q);
+    t->content_cloud = true;
+    stop_search(t);
+    start_search(t);
 }
 
 void tab_set_content(Tab *t, bool on) {
@@ -361,6 +420,7 @@ static void close_listing(Tab *t) {
     fs_release(t->list);
     fs_release(t->next);
     fs_watch_stop(t->watch);
+    ui_sizes_watch(t, NULL);
     t->list = t->next = NULL;
     t->watch = NULL;
     memset(&t->snap, 0, sizeof t->snap);
@@ -379,6 +439,8 @@ static void enter(Tab *t) {
     t->focus = 0;
     t->anchor = 0;
     t->filter[0] = 0;
+    t->content_cloud = false;
+    t->continue_watching = t->last_watched = false;
     t->nav++;
     t->opened_at = now_ms();
     t->scroll_y = 0;
@@ -387,6 +449,7 @@ static void enter(Tab *t) {
         history_add_w(HIST_LOCATION, t->path);
         t->list = open_listing(t);
         t->watch = fs_watch_start(t->path, app_wake);
+        ui_sizes_watch(t, t->path);   /* folder sizes: the subtree, for the totals of its folders */
     }
     set_title(t);
 }
@@ -403,6 +466,8 @@ static void save_visit(Tab *t) {
     v->content = t->content;
     v->search_sort = t->search_sort;
     v->search_desc = t->search_desc;
+    v->continue_watching = t->continue_watching;
+    v->last_watched = t->last_watched;
 }
 
 static void load_visit(Tab *t) {
@@ -411,6 +476,8 @@ static void load_visit(Tab *t) {
     free(t->path);
     t->path = v->path ? w_dup(v->path) : NULL;
     enter(t);
+    t->continue_watching = v->continue_watching;
+    t->last_watched = v->last_watched;
     strcpy(t->pending_focus, v->focus);
     t->pending_scroll = v->scroll;
     if (v->search[0] && t->kind != LOC_THISPC) {
@@ -459,6 +526,7 @@ void tab_capture(Tab *t, TabState *out) {
     out->sort = t->sort;
     out->desc = t->desc;
     out->mode = t->mode;
+    memcpy(out->col_w, t->col_w, sizeof out->col_w);
 }
 
 void tabstate_free(TabState *s) {
@@ -493,6 +561,8 @@ Tab *tab_restore(const TabState *s) {
     t->desc = s->desc;
     t->mode = s->mode;
     load_visit(t);
+    for (int c = 0; c < COL_COUNT; c++)
+        if (s->col_w[c] >= 60 && s->col_w[c] <= 1200) t->col_w[c] = s->col_w[c];
     return t;
 }
 
@@ -561,6 +631,7 @@ void tab_reload(Tab *t, bool keep_view) {
 }
 
 void tab_set_sort(Tab *t, FsSort sort, bool desc) {
+    tab_watch_sort(t, false);
     if (tab_searching(t)) {   /* an explicit order across all the results */
         t->search_sort = sort;
         t->search_desc = desc;
@@ -572,6 +643,20 @@ void tab_set_sort(Tab *t, FsSort sort, bool desc) {
     t->sort = sort;
     t->desc = desc;
     if (t->list) fs_sort(t->list, sort, desc);
+    t->reveal = true;
+}
+
+void tab_watch_filter(Tab *t, bool enabled) {
+    if (t->continue_watching == enabled) return;
+    t->continue_watching = enabled;
+    t->view_version = (uint64_t)-1;
+    t->reveal = true;
+}
+
+void tab_watch_sort(Tab *t, bool enabled) {
+    if (t->last_watched == enabled) return;
+    t->last_watched = enabled;
+    t->view_version = (uint64_t)-1;
     t->reveal = true;
 }
 
@@ -627,6 +712,16 @@ void tab_open(Tab *t, const FsEntry *e) {
         tab_go(t, LOC_DIR, p, NULL);
         return;
     }
+    /* A video plays where its progress is kept: in VLC or mpv if that's Windows' app for it, else in our player
+       (or mpv, or VLC; with none, the default app and an offer of one). Another app's VLC or mpv can't be followed. */
+    WatchKey k;
+    if (tab_watch_key(t, e, &k)) {
+        PlayerKind kind = player_default_app(p);
+        if (kind == PLAYER_PREFERRED || player_available(kind)) {
+            ui_ops_play(t, e, true, kind);
+            return;
+        }
+    }
     wchar_t err[512];
     if (!addr_open(p, err, countof(err))) {
         char msg[600];
@@ -676,8 +771,15 @@ void tab_update(Tab *t) {
     if (tab_searching(t)) t->progress = fs_search_progress(t->shown);
     if (t->search && t->shown == t->search && t->progress.error[0] && !t->search_err[0])
         snprintf(t->search_err, sizeof t->search_err, "%s", t->progress.error);   /* rg refused the pattern */
-    if (t->snap.version != t->view_version || strcmp(t->filter, t->view_filter) != 0) {
-        rebuild_view(t);
+    uint64_t revision = t->continue_watching || t->last_watched ? watch_revision() : 0;
+    if (t->snap.version != t->view_version || strcmp(t->filter, t->view_filter) != 0 ||
+        revision != t->view_watch_revision) {
+        rebuild_view(t, revision);
+        if (t->continue_watching || t->last_watched) {
+            int p = t->focus ? tab_find(t, t->focus) : -1;
+            t->anchor = p >= 0 ? p : 0;
+            t->reveal = p >= 0;
+        }
         t->sel_dirty = true;
         /* Bare hit-tests against where things were drawn last frame: one more frame after the rows move, so a
          * press right after (with the pointer still) lands on the row now under it, not the one there before */

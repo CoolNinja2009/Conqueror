@@ -1,6 +1,6 @@
-# BareSplorer product specification
+# Conqueror product specification
 
-BareSplorer is a standalone Windows 11 file manager for people who work across large drives, project folders and video libraries. A user can find a file while typing, open its containing folder in a second pane, move a selection with the keyboard, and resume a video from its thumbnail. The same workflows work in two appearances, Liquid and Normal. Windows continues to provide file associations, shell actions and permission prompts.
+Conqueror is a standalone file manager for Windows 11, and from milestone 16 for macOS, for people who work across large drives, project folders and video libraries. A user can find a file while typing, open its containing folder in a second pane, move a selection with the keyboard, and resume a video from its thumbnail. The same workflows work in two appearances, Liquid and Normal. Windows continues to provide file associations, shell actions and permission prompts.
 
 ## The main window
 
@@ -29,7 +29,7 @@ Typing, selecting a suggestion with arrows, pasting and restoring history never 
 
 Ctrl+F searches the current folder and descendants. Ctrl+Shift+F opens a global search across configured locations. Show the scope in the field and keep it visible in results. Filename and path queries start on typing. Support quoted phrases, extension, date and size filters, exclusions, wildcard and explicit regex, with examples available in the search menu. A separate content option searches readable text inside files and shows matching snippets. Report inaccessible and unsupported content as skipped. Enter opens the selected result. Open containing folder restores selection there.
 
-Use goz as the initial open source search backend. Its service builds an index from NTFS metadata and follows the change journal, so filename queries can use an existing index. It provides a named pipe for applications, query filters and volume status. Keep a persistent asynchronous client in BareSplorer. Cap the first page at 100 rows, request additional pages as needed and discard replies for superseded queries. Rank exact names and prefixes first by default, with deterministic ties. Apply explicit user sorting across all matches before paging. Verify provider support for paging, ranking and cancellation against the pinned release and implement missing behavior in the adapter. [goz](https://github.com/mustafaahci/goz) · [Everything indexing model](https://www.voidtools.com/support/everything/indexes/)
+Use goz as the initial open source search backend. Its service builds an index from NTFS metadata and follows the change journal, so filename queries can use an existing index. It provides a named pipe for applications, query filters and volume status. Keep a persistent asynchronous client in Conqueror. Cap the first page at 100 rows, request additional pages as needed and discard replies for superseded queries. Rank exact names and prefixes first by default, with deterministic ties. Apply explicit user sorting across all matches before paging. Verify provider support for paging, ranking and cancellation against the pinned release and implement missing behavior in the adapter. [goz](https://github.com/mustafaahci/goz) · [Everything indexing model](https://www.voidtools.com/support/everything/indexes/)
 
 The UI always runs as the current user. Make whole-volume indexing opt-in during setup. Upstream goz uses an elevated service and exposes indexed names and metadata to local clients across ordinary filesystem permission boundaries. A shared-PC installation defaults to indexing user-selected, readable roots under the user account. Shipping whole-volume mode for multiple users requires enforcing caller visibility before returning names, paths, counts or suggestions. Disclose indexing scope and provide pause, rebuild and remove-index controls. [goz security model](https://github.com/mustafaahci/goz#security)
 
@@ -61,11 +61,11 @@ Use the system OLE clipboard in both directions. Offer existing filesystem selec
 
 Publish preferred copy or move intent and honor the receiver’s performed-effect and paste-success notifications. Cut marks pending items and preserves the originals until a successful move. A receiver that copies, cancels or fails must leave the source intact. Prevent double deletion when the receiver already performed the move. Copying a new selection clears obsolete cut highlighting. Ordinary copied file lists must remain pasteable after the source window closes. Retain a bounded clipboard owner for outstanding virtual streams until ownership changes or materialization finishes. Recheck names, access and conflicts at paste time.
 
-Release tests exercise Explorer ↔ BareSplorer copy and cut, BareSplorer ↔ a second instance, bulk Unicode paths on a network share, folder trees, copy into a file-accepting mail composer, incoming virtual attachments, screenshot paste and Copy paths into a text editor. Repeat with the source window closed, the destination read-only, a collision canceled and clipboard ownership replaced during preparation. Check resulting bytes, source retention and cleanup.
+Release tests exercise Explorer ↔ Conqueror copy and cut, Conqueror ↔ a second instance, bulk Unicode paths on a network share, folder trees, copy into a file-accepting mail composer, incoming virtual attachments, screenshot paste and Copy paths into a text editor. Repeat with the source window closed, the destination read-only, a collision canceled and clipboard ownership replaced during preparation. Check resulting bytes, source retention and cleanup.
 
 ## Bundled archive manager
 
-Ship an archive manager powered by a pinned 7-Zip engine inside the BareSplorer installer. Open an archive as a tab or a dedicated BareSplorer window. The browser, creation sheet, password prompt, conflict dialogs and job history use the same Bare controls, shortcuts, focus rules and active Liquid or Normal appearance as the file manager. A clean machine must support the entire workflow after a single installation. Archive associations are opt-in.
+Ship an archive manager powered by a pinned 7-Zip engine inside the Conqueror installer. Open an archive as a tab or a dedicated Conqueror window. The browser, creation sheet, password prompt, conflict dialogs and job history use the same Bare controls, shortcuts, focus rules and active Liquid or Normal appearance as the file manager. A clean machine must support the entire workflow after a single installation. Archive associations are opt-in.
 
 | Action | Behavior |
 | --- | --- |
@@ -80,7 +80,7 @@ Before extraction validate destinations, absolute paths, parent traversal, links
 
 ## Folder sizes at a glance
 
-Show a folder’s recursive logical size in the same Size column as files, and beside or below its name in list and tile views. For example, Projects can show **12.4 GB** while an adjacent folder shows **860 MB**. Use adaptive decimal units by default, with preferences for fixed GB or binary units. The tooltip gives exact bytes, item count, calculation time and coverage. Sort by underlying bytes. Keep the selected row anchored as results arrive.
+Show a folder’s recursive logical size in the same Size column as files, and beside or below its name in list and tile views. For example, Projects can show **12.4 GB** while an adjacent folder shows **860 MB**. Use adaptive decimal units by default (1 KB = 1,000 bytes, so a 2 TB drive reads 2 TB), with preferences for fixed GB or binary units; files, folders and drives always use the same units. The tooltip gives exact bytes, item count, calculation time and coverage. Sort by underlying bytes. Keep the selected row anchored as results arrive.
 
 Use cached totals immediately. Populate missing totals for visible local folders on a bounded background queue and invalidate ancestor totals on changes, including both parents of a move. Key cached totals by volume, folder identity and user scope. Offer Calculate now, Recalculate and a setting to disable automatic scans. Network, removable and cloud locations default to on-demand calculation. Query metadata without downloading placeholders. Skip junction targets and directory symlinks. For logical totals count each named file entry, including hard links, and explain that the figure measures the listed contents. Deduplicate overlapping selected roots in the selection total.
 
@@ -101,11 +101,117 @@ Release checks cover one file, one directory, a mixed selection, multiple parent
 
 ## Usability requirements from public reports
 
-| Reported friction | BareSplorer requirement and acceptance check |
+| Reported friction | Conqueror requirement and acceptance check |
 | --- | --- |
 | Users repeatedly disable date grouping or rebuild columns after reopening Downloads. [Microsoft Q&A discussion](https://learn.microsoft.com/en-us/answers/questions/3840386/completely-disable-file-grouping-always-everywhere?page=28) · [User reports about folder columns](https://www.reddit.com/r/Windows11/comments/1u7yvif/thirty_years_later_file_explorer_still_forgets/) | Offer “This folder”, “This folder and subfolders” and “All folders” when saving a view. An explicit folder override wins over inherited settings. Persist Group by None, columns, widths, density and sort order. Open Downloads through Home, a drive path and a restored tab after restart and verify the same view. |
 | Frequently used tools are buried in a second context menu, and users report delays opening the first one. [Windows 11 context menu discussion](https://www.reddit.com/r/Windows11/comments/1vr5hbd/improving_file_explorer_context_menu_faster/) | Pinned actions appear on the first menu. Draw built-in actions immediately. Resolve slow optional providers outside the interaction path, reserve their positions while loading and keep keyboard focus stable. Inject a delayed provider and verify Copy and Rename remain usable. |
 | Organizing a selection requires creating a folder and manually transferring the same items. [PowerToys feature request](https://github.com/microsoft/PowerToys/issues/3569) · [Independent duplicate request](https://github.com/microsoft/PowerToys/issues/28226) | Make Add to New Folder a built-in selection action with a configurable shortcut. From a keyboard selection, complete grouping with the shortcut, folder name and Enter. Undo restores the original locations. |
+
+## Bare commands in the address bar
+
+The address bar is also Conqueror's own command line. Bare commands start with `:` so they never collide with a path or a program: Windows 11 ships its own `edit.exe`, and the rules in the table above keep working unchanged, including `>` for CMD. Typing, completing, selecting a suggestion and restoring history never execute anything.
+
+Every command is defined once in a command registry: its name, subcommands, typed arguments (path, URL, number, duration, peer, choice), help text and whether it changes files. The registry drives every surface that offers commands:
+
+- **Dropdown.** Typing `:` lists commands. After a command, the dropdown shows its subcommands and the next argument's hint. Path arguments complete from the active folder, peer arguments from paired peers and URL arguments from the clipboard. Tab completes, arrows select and the resolved action is shown before Enter.
+- **Command line features.** `:help` and `:help <command>`, history search with Ctrl+R, inline validation that keeps an invalid command editable, placeholders `{sel}`, `{dir}` and `{clip}` shown expanded before Enter, and an `@peer` suffix that runs a command on a paired Conqueror (see Conqueror network). Several commands in one entry or a multiline paste require review before execution.
+- **Automation, the palette and menus** call the same registry entries, so a command behaves identically wherever it starts.
+
+| Command | Result |
+| --- | --- |
+| `:edit <video>` | Open the video in the video editor. |
+| `:coder [file]` | Open the code editor, with the file if given. |
+| `:download <link> [@peer]` | Queue a download, on a paired peer if given. |
+| `:download ui show` | Show the download manager window. |
+| `:connect <url>` | Open a remote location in a new tab, such as `sftp://host/path`. |
+| `:send <peer> [paths]` | Send files to a paired peer. Defaults to the selection. |
+| `:copy`, `:move`, `:rename`, `:delete` | The file operations from Daily file operations, with the same conflict handling and Undo. |
+| `:run <rule>` | Run an automation rule, with a dry run first when it changes files. |
+
+More commands will be added. A command that changes files shows what it will do and records its operations in the file-operation journal, so Undo works as it does for the same operation started from a menu.
+
+## Remote locations
+
+Remote storage opens in ordinary tabs and supports the same browsing, search, preview, drag and drop, file operations and commands as a local folder. Supported locations: SFTP/SSH, FTP and FTPS, WebDAV, S3-compatible storage, SMB shares that are not mapped, phones over MTP with ADB as an optional faster path, and paired Conqueror peers. Open them from the address bar (`sftp://host/path`), `:connect`, or the sidebar's Network section, and pin them like folders.
+
+Each location type is a backend of the file-operation layer from Daily file operations, not a separate interface. The backends run in the Rust remote process described under Implementation and dependencies. A backend declares what it supports; unsupported operations are hidden or read-only instead of failing midway. Store credentials in Windows Credential Manager per Windows user, never in settings or history. Transfers resume after a dropped connection. A move deletes the source only after the destination is verified. Conflicts, cancellation and partial failures follow the same rules as local operations. Remote thumbnails and previews are fetched only for visible items below a size limit, into the cache, and not at all on metered connections unless allowed. A disconnected location shows its last listing as offline instead of an error page.
+
+## Conqueror network
+
+Conqueror installs on a network can find each other and share files, folders, clipboard, playback and commands, with every transfer end-to-end encrypted. A paired peer is one more remote location.
+
+**Setup is mandatory.** Network features are unavailable until the user completes setup with a username, which other people see, and a password of at least 12 characters. Before setup, Conqueror opens no listening socket and sends no discovery packets. Setup also asks who can see the user (everyone on this network, paired contacts only, or hidden) and defaults to private networks only. Setup creates an identity key pair per Windows user; the password, stretched with Argon2id, encrypts the private key locally and is never sent over the network. The identity unlocks with the password at startup or through Windows Hello. Sharing a folder, pairing a device, allowing remote commands and changing the trust list ask for the password again. A forgotten password cannot be recovered because no server holds a copy: a reset creates a new identity and contacts pair again. Setup says this plainly and offers to export a recovery file.
+
+**Identity and pairing.** Each peer shows its username with an avatar and color derived from its key, so two people with the same name stay distinguishable. Pairing shows the same six emoji or digits on both screens for the users to compare. A paired peer that appears with a different key or a new name gets a visible warning. Guest access to a single share uses a one-time code checked with a PAKE (CPace or SPAKE2), so the code never crosses the network and cannot be cracked offline.
+
+**Encryption.** Connections use a Noise XX handshake with ephemeral X25519 keys and mutual proof of identity keys, so every session has fresh keys. File chunks are encrypted individually with XChaCha20-Poly1305 and hashed so transfers resume and verify. A relay, if added, carries only ciphertext.
+
+**Capabilities**, delivered in this order:
+
+1. Discovery (DNS-SD through `DnsServiceRegister` and `DnsServiceBrowse`, with UDP multicast as fallback), pairing and quick send: drop files on a peer's avatar or use `:send`; the receiver accepts or declines.
+2. Shared folders as tabs, with read-only or read-write permission per folder and per peer.
+3. Clipboard sync and watch-progress sync, so Continue watching resumes on whichever machine opens next, and streaming a peer's video to the local player.
+4. Commands on peers (`:download <link> @desktop`), automation across machines, and using a peer's remote locations through that peer without receiving its credentials.
+5. Optional internet relay. Until then, peers on Tailscale or ZeroTier networks work by address.
+
+**Defaults that keep it safe.** Remote commands are off and, when turned on per peer, limited to an allowlist of Bare commands. Received files get Mark-of-the-Web. Requests are rate-limited and logged per peer. The installer adds a firewall rule for private networks only. The protocol parser is fuzzed before release.
+
+**LocalSend compatibility** is a separate opt-in switch available only after setup. LocalSend has no accounts and does not verify the other side, so those peers are labeled "LocalSend, not verified" and every incoming transfer needs acceptance.
+
+## Code editor
+
+Selecting a text or source file shows it in an editor inside the preview pane, editable in place, like an editable file link in a chat. `:coder [file]` opens the same editor in its own tab or window. The editor is drawn with Bare so it matches both appearances.
+
+Version one includes syntax highlighting through tree-sitter, find and replace with regular expressions (PCRE2) in the file and across the folder, go to line and symbol, undo and redo, line numbers, word wrap, indentation detection, bracket matching, a minimap and multiple tabs. It opens remote and peer files through their backends. Later: multiple cursors, folding, LSP for completion and diagnostics.
+
+The editor must never damage a file. Detect and preserve encoding, BOM and line endings. Save atomically by writing a temporary file and replacing the original with `ReplaceFileW`. Notice when another program changes the file and offer to reload or compare. Open very large files without freezing, read-only past a size limit, and show binary files in a hex view instead of decoding them.
+
+## Automation
+
+Users automate Conqueror with rules files and, when rules are not enough, Lua scripts. Rules live per Windows user as YAML files. Each rule has triggers, conditions and actions, and every action is a registry command, so anything typed in the address bar can be automated:
+
+```yaml
+name: Sort downloaded invoices
+on:
+  - folder: "%USERPROFILE%\\Downloads"
+    event: created
+if:
+  name: "*invoice*.pdf"
+do:
+  - ":move {file} D:\\Documents\\Invoices\\{year}"
+```
+
+Triggers include a folder change (`ReadDirectoryChangesW`), a schedule, a hotkey, a context-menu entry, a finished download, a received transfer and a peer coming online. Conditions match name, type, size, dates, tags and the source peer. Lua scripts call the same registry and are run with a time limit.
+
+A rule that changes files shows a dry run the first time and whenever it is edited. Its operations go into the file-operation journal for Undo, and every run is logged with its outcome. Rules can be paused individually or all at once. A rule or script that arrives from a download, an archive or a peer never runs until the user reviews and enables it.
+
+## Download manager
+
+`:download <link>` downloads anything it can: direct HTTP, HTTPS and FTP links with multiple connections, BitTorrent files and magnet links through aria2, and video and audio pages on the sites yt-dlp supports. For other HTML pages, Conqueror lists the media and links found and lets the user choose. `:download ui show` opens a download window in the style of a torrent client: a list of downloads with progress, speed, ETA, peers and seeds; a detail pane with files, trackers and peers; live speed graphs; and global and per-download speed limits, queueing, pausing and scheduling.
+
+aria2 runs as a child process controlled through its JSON-RPC interface, which also supplies the graph data. aria2 and yt-dlp are installed on demand through winget, as for mpv. Finished downloads get Mark-of-the-Web, can trigger automation and can be sent to a peer. Downloads continue while the main window is closed if the user allows it.
+
+## Video editor
+
+`:edit <video>` opens a lightweight editor built on the ffmpeg executable, run as a worker process. The timeline reuses the player's seek-bar frames. Version one includes trim, split, cut and paste of segments on one track, joining clips, filters (crop, rotate, speed, color, audio gain and fades) and compression presets for size or quality. Cuts use stream copy when they fall on keyframes, which is instant and lossless, with an option to re-encode for frame-accurate cuts.
+
+The editor never overwrites the original: it writes a new file next to it unless the user chooses Replace, which still goes through the file-operation journal. Export runs in the background with progress and cancellation, and a failed export leaves no partial file. Multiple tracks and transitions are out of scope for version one. Choose an LGPL or GPL ffmpeg build and ship its notices as for mpv.
+
+## Explorer replacement and power tools
+
+**Default file manager.** An opt-in setting, off by default, makes Conqueror open folders for the current Windows user: the default verb on `Directory`, `Drive` and `Folder` under `HKCU\Software\Classes`, and Win+E through the Home and This PC shell entries. Locations Conqueror cannot show (Control Panel, Settings pages, printers and other shell namespaces it does not render) are handed to Explorer with the original arguments, so nothing stops opening. A small launcher forwards each request to the running instance over a pipe and starts the app if none is running, keeping the warm window under the startup target. If the app is missing or fails to answer within a second, the launcher opens Explorer instead. The setting reverts with one click, the uninstaller removes every key it wrote, and Conqueror detects a Windows update that reset the association and offers to restore it without doing so silently. An optional tray presence keeps a hidden window ready. Run elevated once, the same setting can apply to every user on the PC through `HKLM\Software\Classes`, and per-user choices still win. Apps that call `SHOpenFolderAndSelectItems` or start `explorer.exe /select,` (Show in folder in browsers and other apps) reach Explorer whatever the registry says, so while the setting is on Conqueror listens for new Explorer windows through `ShellWindows` events, reads the new window's folder and selection, closes it and shows the same folder and selection itself. Windows that were already open, or that the user opened from Explorer, are left alone, and an exclusion list keeps chosen locations in Explorer. Conqueror never injects code into other processes, replaces the shell or edits Image File Execution Options. Open and Save dialogs in other apps are not replaced; a configurable hotkey switches a focused dialog to the active Conqueror folder.
+
+**Compare, sync and cleanup.** Compare two folders, usually the two panes, by name, size, date or content hash, with filters and a tree of differences. Sync left to right, right to left or both ways from a preview of every copy, overwrite and deletion; it runs through the transfer engine, its journal and undo, and deletions go to the Recycle Bin. A duplicate finder groups files by size, then a partial hash, then a full hash, never reads online-only files without asking, treats hard links as one file and lets the user choose which copies to recycle. A disk space map shows a folder as a treemap from the folder-size scanner, with drill-down and the same partial and denied states.
+
+**Tags and smart folders.** Color labels and free-text tags are stored in the state database against the file's volume and file ID, with path and fingerprint as the fallback as for watch history, so they follow renames and moves. They show as a column, filter with `tag:` in search and are optionally mirrored to the Windows property system where the format supports it. A saved search appears in the sidebar as a smart folder that reruns when opened. Typing in a folder filters it in place, separately from search, and column headers offer quick filters.
+
+**Quick look and media tools.** Space opens a quick look over the selection with arrow keys to move through it: images including HEIC, AVIF and camera RAW where codecs exist, PDF, Office and other registered preview handlers, fonts, audio with a waveform, archive listings and text through the code editor's highlighting. The Properties pane reads and edits EXIF, IPTC and ID3 tags. Batch convert and resize images with a preview of names and sizes, writing new files unless the user chooses Replace.
+
+**Developer tools.** In a git working tree, show each item's status and the branch and ahead or behind counts in the address bar, read through libgit2 or `git status --porcelain` off the UI thread. A terminal pane on ConPTY follows the active folder and uses the user's chosen shell. Properties computes SHA-256 and other hashes on demand and verifies against a hash on the clipboard.
+
+**Safety and recovery.** When a file is in use, name the processes holding it through the Restart Manager and offer to switch to or close them. Show Previous Versions from volume shadow copies and restore points, and a Recycle Bin view with restore to the original folder. When access is denied, offer to retry that one operation through an elevated helper instead of restarting the app as administrator. Show OneDrive and other cloud files' sync state and offer Always keep on this device and Free up space.
+
+**Workspaces, plugins and portable mode.** A workspace saves named sets of tabs, split layouts and pane locations, and switching restores them. Plugins add commands, columns, previewers and sidebar sections through the command registry and Lua, signed or explicitly trusted, and run with the same review rules as automation. A portable mode keeps state next to the executable and writes nothing to the registry or `%LOCALAPPDATA%`.
 
 ## Liquid and Normal appearance
 
@@ -113,9 +219,25 @@ Liquid uses Bare’s backdrop refraction on navigation, active tab, selection co
 
 Normal reproduces the Windows 11 Explorer layout shown in the reference, using system colors, Segoe UI, compact command bar, familiar breadcrumb spacing, standard selection highlights and conventional menus. Match light and dark reference captures at 100%, 150% and 200% scaling. Both appearances share commands, sorting, shortcuts and persisted state. Switching appearance during playback or a copy preserves the operation. Follow system reduced-motion and high-contrast preferences in both modes. Offer opaque surfaces and a manual motion setting. Animate only while the scene changes.
 
+## Theme switcher and Theme SDK
+
+Add an Appearance page that previews, imports, applies and exports themes. Ship Liquid and Normal as built-in choices, and later Nexus, a third built-in theme made with the Theme SDK: dark neon glass, workspace tabs, a glowing breadcrumb, colour-coded folder tiles, live file previews, a storage and tag sidebar, an inspect panel with git details and a floating command dock (reference in `docs/design/nexus-reference.webp`). Nexus depends on the code editor, tags, git status, the terminal pane and the network, and hides any control whose feature is missing. Users can start from either appearance, change individual settings, save a named variant and switch themes live. Keep open tabs, pane locations, selection, focus and active jobs when applying or reverting a theme. Provide a way to restore the default before loading a custom theme at startup.
+
+The Theme SDK supports redesigning the entire Conqueror-owned interface. Authors can replace component templates and rearrange interface regions across the file manager and companion windows, including tabs, toolbars, breadcrumbs, navigation, file views, previews, dialogs, menus, editors, transfers and player controls. Themes can define responsive layouts, typography, icons, colors, materials, spacing, density, animation and the appearance of interaction states. Bind controls to Conqueror's commands and view state so custom layouts retain keyboard navigation, accessible names, focus order and operation confirmations.
+
+Publish a versioned package format with a schema, a component and command reference, starter themes and a preview and validation tool. Support partial overrides and complete themes, with light, dark, high-contrast and reduced-motion variants. Show validation and compatibility errors before applying a package, and reopen with the last working appearance if a saved theme fails to load.
+
+## Cross-platform (macOS last)
+
+Conqueror starts as a Windows 11 application. Milestone 6 puts all Windows code behind a platform interface, so later milestones stay portable. Milestone 16, the last milestone, brings Conqueror to macOS 14 and later, on Apple silicon and Intel. Linux comes after macOS. The same features, settings and saved state work on each platform, where the platform permits them.
+
+Keep platform code behind a small C interface in the application: paths, enumeration, file identity, the folder watcher, file operations, trash, clipboard, drag and drop, shell actions and thumbnails. Bare supplies the window, rendering, input, the Liquid backdrop and accessibility on each platform. On macOS, use `getattrlistbulk` for enumeration, device and inode numbers for file identity, FSEvents for the watcher, `copyfile` and APFS clones for copies, the Trash for deletion, `NSPasteboard` and file promises for the clipboard and drag and drop, Quick Look for posters and Launch Services for "Open with". Use Spotlight and the fallback walk for search where goz is not available. Liquid looks the same on each platform. On macOS, Normal follows Finder conventions: the menu bar, Command shortcuts and the Finder sidebar. Ship a universal, signed and notarized app bundle in a disk image.
+
 ## Implementation and dependencies
 
 Use C11 for the application and Bare UI, with MSVC, the Windows SDK, CMake and Ninja for the reference x64 build. Keep Windows-specific shell integration in the application. Add general capabilities such as accessible virtual lists, keyboard menus and multiple windows to Bare where needed. Use a narrow C ABI for any small C++ Windows bridge. Rust search binaries run separately and can be built with stable Rust/Cargo at the revision required by their lockfile.
+
+Remote locations and Conqueror network are written in Rust for memory safety, because they parse data from other machines. They run as a separate per-user process, `ConquerorRemote.exe`, which Conqueror starts on first use. It speaks to the app over a private named pipe with a small, versioned, length-prefixed protocol, as the goz client does. The Rust process alone opens sockets, parses network data, holds credentials and holds the identity key. The C application never parses remote data and receives only listings, progress and file contents through the pipe. A crash in the Rust process marks remote tabs offline and restarts it without affecting local browsing. The Rust code forbids `unsafe` outside a single Windows-API module, pins dependencies in its lockfile, checks them with `cargo audit` and `cargo deny` in the build, and fuzzes every parser with `cargo fuzz`.
 
 | Component | Dependency and integration |
 | --- | --- |
@@ -125,6 +247,11 @@ Use C11 for the application and Bare UI, with MSVC, the Windows SDK, CMake and N
 | Persistent state | SQLite amalgamation for settings, tabs, favorites, fallback index, transfer outcomes and watch history. Use schema migrations, transactions and a single write queue. [SQLite](https://sqlite.org/) |
 | Media | mpv executable and JSON IPC for tracked external playback, LibVLC and matching plugins for the VLC helper, FFmpeg libraries or packaged executable for poster fallback. [VLC developers](https://www.videolan.org/developers/vlc/) · [FFmpeg](https://ffmpeg.org/) |
 | Archives | Bundle the pinned 7-Zip engine and its matching native interface headers. Use its reader, writer and test operations behind the Bare archive UI. Include applicable LGPL/BSD notices, corresponding source distribution arrangements and the unRAR restriction for relevant components. [7-Zip distribution terms](https://www.7-zip.org/license.txt) |
+| Remote locations (Rust) | `russh` and `russh-sftp` for SFTP, `suppaftp` for FTP and FTPS, `reqwest` with `rustls` for WebDAV, `object_store` or the AWS SDK for S3-compatible storage, the `windows` crate for Windows Portable Devices (MTP), unmapped SMB through `WNetAddConnection2`, and Credential Manager; an optional `adb` executable. |
+| Conqueror network (Rust) | `snow` for the Noise XX handshake; RustCrypto `argon2`, `chacha20poly1305`, `x25519-dalek` and `ed25519-dalek`; a CPace or `spake2` crate for guest codes; the `windows` crate for DNS-SD discovery and Windows Hello; `quinn` later for QUIC transport on poor networks. |
+| Code editor | tree-sitter and its grammars for highlighting, PCRE2 for find and replace. |
+| Automation | libyaml for rules files, Lua 5.4 for scripts. |
+| Downloads and video editing | aria2 and yt-dlp executables installed on demand, the ffmpeg executable for the video editor. |
 | Distribution | Per-user installer with optional elevated search-service setup. Build with CPack and an open source installer backend such as NSIS. Package matching runtime DLLs, notices, source offers where applicable and a manifest of pinned versions, hashes, build flags and enabled codecs. [NSIS](https://nsis.sourceforge.io/) |
 
 Keep preferences and history per Windows user. Provide controls to clear thumbnails, searches, recent locations and playback history independently. Cache evictions must preserve bookmarks and watch history. Use the current user token for previews and opens. Treat untrusted media and shell previews as fallible worker processes with timeouts. A worker crash produces a generic tile or error and leaves navigation usable.
@@ -138,7 +265,7 @@ These are product targets to measure on a documented Windows 11 x64 reference PC
 | Filename search across one million indexed names | Warm p95 under 50 ms from keystroke to first visible page across at least 100 representative queries, including broad matches and no matches. Check expected results as well as latency. |
 | Browse a local folder with 100,000 entries | Show first useful rows within 200 ms warm. Keep input responsive while sorting and reading metadata. Render only visible rows plus overscan. |
 | Scroll and animate at 60 Hz | Target p95 frame time at or below 16.7 ms in both appearances. Measure with and without thumbnail workers. |
-| Idle and startup | Aim for an interactive warm window within 300 ms. After settling, no continuous UI redraw. Report indexer memory, CPU and cold indexing time separately. |
+| Idle and startup | Aim for an interactive warm window within 300 ms. After settling, no continuous UI redraw. Report indexer memory, CPU and cold indexing time separately. The editors, download manager, automation and network load on first use, so these targets hold with them installed but unused. |
 | Media recovery | Pause at a known point in both players, close, reopen and resume within two seconds subject to seek precision. Kill a player and recover within one checkpoint. |
 
 Test search updates after create, move, rename, deletion, journal loss and remount. Compare counts and paths against a controlled fixture with hard links, inaccessible directories and non-Latin names. Verify the address bar with quoted paths, ampersands in filenames, CMD built-ins, executable arguments, UNC folders and virtual locations. Test file operations across volumes with collisions, cancellation, full disk, locked files and disconnected shares. Verify keyboard-only navigation, Narrator selection announcements, visible focus, high contrast, DPI transitions and reduced motion. Run screenshots in both themes against the same folder, selection and window size.
@@ -150,3 +277,17 @@ Test search updates after create, move, rename, deletion, journal loss and remou
 3. **Daily file operations** adds shell actions, cross-app clipboard and drag/drop, split panes, bulk rename, transfers, conflicts and recovery. Exit when partial failures preserve user data.
 4. **Media** adds poster caching, both player adapters, durable watch progress and Continue watching. Exit when the same file resumes across players, renames and app restarts.
 5. **Final product** completes Liquid motion, accessibility, archives, installer, upgrade and uninstall. Verify feature parity between appearances and test on a clean machine with standard-user and shared-PC accounts.
+
+Milestones 6 to 16 start only after milestones 1 to 5 have met their exit criteria.
+
+6. **Platform layer** puts every Win32, COM and Shell call behind a small C interface in `src/plat/`, with Windows as the only implementation. Exit when no code outside `src/plat/` calls those APIs and Windows behaviour has not changed.
+7. **Commands** adds the command registry, the `:` command dropdown, help, history and placeholders. Exit when every existing menu and palette action is reachable as a command and typing or completing never executes.
+8. **Remote locations** adds the SFTP, FTP, WebDAV, S3, SMB and phone backends behind the file-operation layer. Exit when the file-operation tests pass against each backend, including a connection dropped mid-transfer.
+9. **Conqueror network** adds mandatory setup, pairing, end-to-end encrypted transfers, shared folders, clipboard and watch-progress sync. Exit when nothing listens before setup, a fuzzed parser and a captured session reveal no file contents, and an interrupted transfer resumes and verifies.
+10. **Code editor** adds the preview-pane editor and `:coder`. Exit when encoding, BOM and line endings survive a round trip on a fixture set and a crash during save leaves the original intact.
+11. **Automation** adds YAML rules, triggers, Lua scripts, dry run and the run log. Exit when every action of a rule can be undone and an unreviewed rule never runs.
+12. **Download manager** adds `:download`, aria2 and yt-dlp, and the download window with graphs. Exit when HTTP, torrent, magnet and video-site downloads complete, resume after a restart and carry Mark-of-the-Web.
+13. **Video editor** adds `:edit` with trim, split, join, filters and compression. Exit when lossless cuts match their source streams and a cancelled export leaves no partial file.
+14. **Explorer replacement and power tools** adds the opt-in default file manager, folder compare and sync, duplicates, the disk space map, tags and smart folders, quick look, git status, the terminal pane, hashes, locked-file and recovery tools, cloud file states, workspaces, plugins and portable mode. Exit when every folder-open path either reaches Conqueror or falls back to Explorer, turning the default off or uninstalling restores Explorer completely, and a sync of a fixture pair matches its preview and undoes cleanly.
+15. **Theme switcher and Theme SDK** ships live theme switching, full interface customization and tools for creating and sharing themes. Exit when a third-party author can build and share a comprehensive theme using the published SDK, a second user can preview and apply it during an active transfer, and the themed interface passes keyboard, Narrator, high-contrast, reduced-motion, DPI and large-folder performance checks. Verify that an invalid package leaves a usable appearance available.
+16. **macOS port** adds Bare on macOS and the macOS implementation of the platform layer for files, search, media and archives, and a signed, notarized app bundle. Exit when the macOS build passes the core tests on Apple silicon and Intel, the earlier milestone checks that apply pass on macOS 14 or later, and Windows behaviour has not changed.

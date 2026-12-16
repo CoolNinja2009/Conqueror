@@ -1,12 +1,12 @@
 # SQLite schema draft
 
-Draft relational schema for BareSplorer's per-user persistent state, derived from `PRODUCT_SPEC.md` ("Persistent state", "The main window", "Video thumbnails and playback", "File management", "Usability requirements from public reports") and current runtime types in `src/app.h` / `src/fs.h`.
+Draft relational schema for Conqueror's per-user persistent state, derived from `PRODUCT_SPEC.md` ("Persistent state", "The main window", "Video thumbnails and playback", "File management", "Usability requirements from public reports") and current runtime types in `src/app.h` / `src/fs.h`.
 
 This is a design draft for `claude` to refine when implementing persistence.
 
 ## Storage conventions and pragmas
 
-- **Database file**: per-Windows-user path such as `%LOCALAPPDATA%\BareSplorer\state.db`.
+- **Database file**: per-Windows-user path such as `%LOCALAPPDATA%\Conqueror\state.db`.
   - Keep disposable caches (poster thumbnails, folder-size cache, fallback filename index) in a separate `cache.db` (or clearly isolated tables) so cache eviction or rebuilding never risks losing settings, favorites, or watch history (`PRODUCT_SPEC.md`: *"Cache evictions must preserve bookmarks and watch history."*).
 - **Write model** (`PRODUCT_SPEC.md`): SQLite amalgamation, single dedicated write queue/thread, explicit transactions (`BEGIN IMMEDIATE ... COMMIT`), and startup pragmas:
 

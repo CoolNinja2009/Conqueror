@@ -18,6 +18,7 @@
 #include "fs.h"
 #include "query.h"
 #include "goz.h"
+#include "catalog.h"
 #include "util.h"
 
 #include <windows.h>
@@ -681,12 +682,11 @@ static FsListing *start(const wchar_t *dir, const FsOptions *options, Query *que
 
 #define GOZ_FIRST_PAGE 100                /* the first rows come in a page of their own, to show quickly */
 
-/* Folders below the root seen so far: their UTF-8 relative path (shared by their results) and whether they or a
- * folder above them is hidden, which the walk wouldn't go into. */
-typedef struct DirSeen { uint64_t hash; const char *u8; int8_t hidden; } DirSeen;
+/* Cache directory access checks per query. The exact path is part of the key, including on case-sensitive NTFS. */
+typedef struct DirSeen { uint64_t hash; wchar_t *rel; int len; const char *u8; int8_t excluded; } DirSeen;
 typedef struct DirMap { DirSeen *slots; int cap, used; } DirMap;
 
-static DirSeen *dir_slot(DirMap *m, uint64_t h) {
+static DirSeen *dir_slot(DirMap *m, const wchar_t *rel, int len) {
     if (m->used * 2 >= m->cap) {
         int cap = m->cap ? m->cap * 2 : 1024;
         DirSeen *s = calloc((size_t)cap, sizeof *s);
@@ -701,44 +701,122 @@ static DirSeen *dir_slot(DirMap *m, uint64_t h) {
         m->slots = s;
         m->cap = cap;
     }
+    uint64_t h = len ? hash_name(rel, len) : 1;
     int j = (int)(h & (uint64_t)(m->cap - 1));
-    while (m->slots[j].hash && m->slots[j].hash != h) j = (j + 1) & (m->cap - 1);
-    if (!m->slots[j].hash) { m->slots[j].hash = h; m->slots[j].hidden = -1; m->used++; }
+    while (m->slots[j].hash) {
+        DirSeen *d = &m->slots[j];
+        if (d->hash == h && d->len == len && wmemcmp(d->rel, rel, (size_t)len) == 0) return d;
+        j = (j + 1) & (m->cap - 1);
+    }
+    wchar_t *key = malloc(sizeof *key * (size_t)(len + 1));
+    if (!key) return NULL;
+    wmemcpy(key, rel, (size_t)len);
+    key[len] = 0;
+    m->slots[j] = (DirSeen){ .hash = h, .rel = key, .len = len, .excluded = -1 };
+    m->used++;
     return &m->slots[j];
 }
 
-/* Whether rel[0..len) (a folder below the root) or a folder above it is hidden or a link the walk wouldn't
- * follow. Each folder is asked once. */
-static bool dir_hidden(FsListing *l, DirMap *m, const wchar_t *rel, int len, wchar_t *full) {
-    if (len <= 0) return false;
-    DirSeen *d = dir_slot(m, hash_name(rel, len));
-    if (!d) return false;
-    if (d->hidden >= 0) return d->hidden;
-    int up = len;
-    while (up > 0 && rel[up - 1] != L'\\') up--;
-    bool hidden = up > 1 && dir_hidden(l, m, rel, up - 1, full);
-    if (!hidden) {
-        wchar_t r[32768];
-        memcpy(r, rel, sizeof(wchar_t) * (size_t)len);
-        r[len] = 0;
-        if (path_join(full, 32768, l->dir, r)) {
-            wchar_t api[32768];
-            path_for_api(api, 32768, full);
-            DWORD a = GetFileAttributesW(api);
-            hidden = a != INVALID_FILE_ATTRIBUTES &&
-                     ((!l->opt.hidden && (a & FILE_ATTRIBUTE_HIDDEN)) || (a & FILE_ATTRIBUTE_REPARSE_POINT));
+static bool listable(const wchar_t *api, DWORD *attrs) {
+    HANDLE h = CreateFileW(api, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    FILE_ATTRIBUTE_TAG_INFO info;
+    bool ok = GetFileInformationByHandleEx(h, FileAttributeTagInfo, &info, sizeof info) &&
+              (info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+    if (ok) *attrs = info.FileAttributes;
+    CloseHandle(h);
+    return ok;
+}
+
+/* Check every ancestor using the same user token as the folder walk. A stale or inaccessible directory and
+ * a descendant reached through a reparse point cannot authorize publishing an elevated index result. */
+static bool indexed_dir_allowed(FsListing *l, DirMap *m, wchar_t *path, int root_len, int len, wchar_t *api) {
+    wchar_t *rel = path + root_len + 1;
+    if (len == 0) return true;
+    DirSeen *parent = dir_slot(m, rel, len);
+    if (!parent) return false;
+    if (parent->excluded >= 0) return !parent->excluded;
+    for (int end = 1; end <= len; end++) {
+        if (end < len && rel[end] != L'\\') continue;
+        DirSeen *d = dir_slot(m, rel, end);
+        if (!d) return false;
+        if (d->excluded < 0) {
+            wchar_t saved = rel[end];
+            rel[end] = 0;
+            path_for_api(api, WALK_CAP, path);
+            rel[end] = saved;
+            DWORD attrs;
+            bool allowed = listable(api, &attrs);
+            if (!allowed) InterlockedIncrement(&l->skipped);
+            d->excluded = !allowed || (!l->opt.hidden && (attrs & FILE_ATTRIBUTE_HIDDEN));
+        }
+        if (d->excluded) {
+            parent = dir_slot(m, rel, len);
+            if (parent) parent->excluded = 1;
+            return false;
         }
     }
-    d = dir_slot(m, hash_name(rel, len));   /* the map may have grown while asking about the folders above */
-    if (d) d->hidden = (int8_t)hidden;
-    return hidden;
+    return true;
 }
 
 static const char *dir_u8(FsListing *l, DirMap *m, const wchar_t *rel, int len) {
-    DirSeen *d = dir_slot(m, len ? hash_name(rel, len) : 1);
+    DirSeen *d = dir_slot(m, rel, len);
     if (!d) return NULL;
     if (!d->u8) d->u8 = intern_dir(l, rel, len);
     return d->u8;
+}
+
+static bool indexed_relative_path(const wchar_t *rel, int len) {
+    int component = 0;
+    for (int end = 0; end <= len; end++) {
+        wchar_t c = rel[end];
+        if (end < len && (c < L' ' || wcschr(L"/:*?\"<>|", c))) return false;
+        if (end < len && c != L'\\') continue;
+        int n = end - component;
+        if (!n || (n == 1 && rel[component] == L'.') ||
+            (n == 2 && rel[component] == L'.' && rel[component + 1] == L'.')) return false;
+        component = end + 1;
+    }
+    return true;
+}
+
+/* The index supplies candidates. Publish only a current entry the user could see in a normal walk. */
+static bool indexed_result(FsListing *l, const wchar_t *root, int root_len, DirMap *m, bool absolute,
+                           wchar_t *path, int n, wchar_t *full) {
+    if (n <= root_len + 1 || path[root_len] != L'\\' ||
+        CompareStringOrdinal(path, root_len, root, root_len, TRUE) != CSTR_EQUAL) return true;
+    const wchar_t *rel = path + root_len + 1;
+    int rl = n - root_len - 1;
+    if (!indexed_relative_path(rel, rl)) return true;
+    const wchar_t *name = wcsrchr(rel, L'\\');
+    name = name ? name + 1 : rel;
+    int nl = (int)(rel + rl - name);
+    int dl = (int)(name - rel) - (name > rel ? 1 : 0);
+    if (absolute && dl > 0) {
+        for (int i = 0; i < l->skip_count; i++) {
+            int prefix = trimmed_len(l->skip[i]);
+            if (prefix > root_len && prefix <= n - nl - 1 && path[prefix] == L'\\' &&
+                CompareStringOrdinal(path, prefix, l->skip[i], prefix, TRUE) == CSTR_EQUAL) return true;
+        }
+    }
+    if (!indexed_dir_allowed(l, m, path, root_len, dl, full)) return true;
+    path_for_api(full, WALK_CAP, path);
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    if (!GetFileAttributesExW(full, GetFileExInfoStandard, &info)) return true;
+    uint32_t attrs = info.dwFileAttributes;
+    if (!l->opt.hidden && (attrs & FILE_ATTRIBUTE_HIDDEN)) return true;
+    uint64_t size = (attrs & FILE_ATTRIBUTE_DIRECTORY) ? 0 : (uint64_t)info.nFileSizeHigh << 32 | info.nFileSizeLow;
+    uint64_t mtime = (uint64_t)info.ftLastWriteTime.dwHighDateTime << 32 | info.ftLastWriteTime.dwLowDateTime;
+    QueryItem qi = { name, nl, rel, rl, attrs, size, mtime };
+    int rank = QUERY_RANK_OTHER;
+    if (!query_match(l->query, &qi, &rank)) return true;
+    if (l->total >= FS_SEARCH_MAX) { InterlockedExchange(&l->truncated, 1); return false; }
+    int full_parent = dl ? root_len + 1 + dl : root_len + (root_len == 2 && root[1] == L':');
+    const char *du = absolute ? dir_u8(l, m, path, full_parent) : dir_u8(l, m, rel, dl);
+    uint64_t id = absolute ? hash_name(path, n) : hash_name(rel, rl);
+    return du && add_entry(l, name, nl, attrs, size, mtime, id, du, rank);
 }
 
 /* One page of goz's rows into the listing. False when the listing is full or out of memory. */
@@ -746,37 +824,62 @@ static bool goz_rows(FsListing *l, const GozPage *pg, DirMap *m, int root_len, w
                      double *last) {
     for (int i = 0; i < pg->count && !l->stop; i++) {
         const GozItem *it = &pg->items[i];
-        int n = goz_path(it->path, it->path_len, path, 32768);
-        /* below the root only: goz's scope covers the root and what's under it */
-        if (n <= root_len + 1 || path[root_len] != L'\\' ||
-            CompareStringOrdinal(path, root_len, l->dir, root_len, TRUE) != CSTR_EQUAL)
-            continue;
-        const wchar_t *rel = path + root_len + 1;
-        int rl = n - root_len - 1;
-        const wchar_t *name = wcsrchr(rel, L'\\');
-        name = name ? name + 1 : rel;
-        int nl = (int)(rel + rl - name);
-        int dl = (int)(name - rel) - (name > rel ? 1 : 0);
-        if (dl > 0 && dir_hidden(l, m, rel, dl, full)) continue;
-        uint32_t attrs = it->has_attrib ? it->attrib : it->is_dir ? FILE_ATTRIBUTE_DIRECTORY : 0;
-        if (!it->has_attrib && !l->opt.hidden) {   /* goz without the "columns" feature: ask the disk */
-            wchar_t api[32768];
-            path_for_api(api, 32768, path);
-            DWORD a = GetFileAttributesW(api);
-            if (a != INVALID_FILE_ATTRIBUTES) attrs = a;
-        }
-        if (!l->opt.hidden && (attrs & FILE_ATTRIBUTE_HIDDEN)) continue;
-        uint64_t size = it->has_size && !it->is_dir ? it->size : 0;
-        QueryItem qi = { name, nl, rel, rl, attrs, size, it->mtime };
-        int rank = QUERY_RANK_OTHER;
-        if (!query_match(l->query, &qi, &rank)) continue;
-        if (l->total >= FS_SEARCH_MAX) { InterlockedExchange(&l->truncated, 1); return false; }
-        const char *du = dir_u8(l, m, rel, dl > 0 ? dl : 0);
-        if (!du || !add_entry(l, name, nl, attrs, size, it->mtime, hash_name(rel, rl), du, rank)) return false;
+        int n = goz_path(it->path, it->path_len, path, WALK_CAP);
+        if (!indexed_result(l, l->dir, root_len, m, false, path, n, full)) return false;
         if ((i & 255) == 0) search_publish(l, last);
     }
     search_publish(l, last);
     return true;
+}
+
+static bool cache_candidate(FsListing *l, const wchar_t *path, int n, int root_len) {
+    if (n <= root_len + 1) return false;
+    const wchar_t *rel = path + root_len + 1;
+    const wchar_t *name = wcsrchr(rel, L'\\');
+    name = name ? name + 1 : rel;
+    QueryItem candidate = { .name = name, .name_len = (int)wcslen(name), .rel = rel, .rel_len = n - root_len - 1 };
+    return query_path_candidate(l->query, &candidate);
+}
+
+static DWORD WINAPI local_index_worker(void *arg) {
+    FsListing *l = arg;
+    sqlite3 *db = catalog_reader();
+    sqlite3_stmt **rows = db ? calloc((size_t)l->root_count, sizeof *rows) : NULL;
+    bool usable = rows && sqlite3_exec(db, "BEGIN", NULL, NULL, NULL) == SQLITE_OK;
+    int skipped = 0;
+    for (int i = 0; i < l->root_count && usable && !l->stop; i++) {
+        rows[i] = catalog_paths(db, l->roots[i], &skipped);
+        usable = rows[i] != NULL;
+    }
+    if (usable && !l->stop) {
+        InterlockedExchange(&l->skipped, skipped);
+        wchar_t full[WALK_CAP], path[WALK_CAP];
+        double last = 0;
+        bool room = true;
+        for (int i = 0; i < l->root_count && room && !l->stop; i++) {
+            DirMap map = { 0 };
+            int root_len = trimmed_len(l->roots[i]);
+            int step = SQLITE_DONE, visited = 0;
+            while (!l->stop && (step = sqlite3_step(rows[i])) == SQLITE_ROW) {
+                const char *text = (const char *)sqlite3_column_text(rows[i], 0);
+                if (!text) continue;
+                int n = w_from_u8(path, WALK_CAP, text, -1);
+                if (cache_candidate(l, path, n, root_len) &&
+                    !indexed_result(l, l->roots[i], root_len, &map, true, path, n, full)) { room = false; break; }
+                if ((++visited & 255) == 0) search_publish(l, &last);
+            }
+            if (step != SQLITE_DONE && room && !l->stop) InterlockedExchange(&l->index_incomplete, 1);
+            for (int k = 0; k < map.cap; k++) free(map.slots[k].rel);
+            free(map.slots);
+        }
+        InterlockedExchange(&l->indexed, 1);
+    }
+    if (rows) for (int i = 0; i < l->root_count; i++) sqlite3_finalize(rows[i]);
+    free(rows);
+    sqlite3_close(db);
+    if (!usable && !l->stop) return search_worker(arg);
+    finish(l);
+    return 0;
 }
 
 /* One query to its last page. True when it ended normally, so the connection can serve another; false when it
@@ -803,6 +906,10 @@ static bool goz_run(FsListing *l, GozConn *c, const char *text, uint32_t offset,
 static bool goz_search(FsListing *l, double *last) {
     char text[4096];
     if (!query_goz_text(l->query, text, sizeof text)) return false;
+    wchar_t root[WALK_CAP];
+    path_for_api(root, WALK_CAP, l->dir);
+    DWORD attrs;
+    if (!listable(root, &attrs)) return false;
     GozConn *c = goz_take(NULL);
     if (!c) return false;
     if (!goz_hello(c)->ready) { goz_give(c, true); return false; }
@@ -813,8 +920,7 @@ static bool goz_search(FsListing *l, double *last) {
 
     wchar_t *path = malloc(sizeof(wchar_t) * 32768), *full = malloc(sizeof(wchar_t) * 32768);
     DirMap m = { 0 };
-    int root_len = (int)wcslen(l->dir);
-    while (root_len > 3 && l->dir[root_len - 1] == L'\\') root_len--;
+    int root_len = trimmed_len(l->dir);
     bool any = false, room = path && full;
     uint64_t total = 0;
     /* the first page alone, so the first rows show quickly; then everything after it, in goz's own pages */
@@ -827,8 +933,10 @@ static bool goz_search(FsListing *l, double *last) {
     goz_give(c, finished);
     free(path);
     free(full);
+    for (int i = 0; i < m.cap; i++) free(m.slots[i].rel);
     free(m.slots);
     if (!any) return false;
+    if (!finished && !l->stop && !l->truncated) InterlockedExchange(&l->index_incomplete, 1);
     InterlockedExchange(&l->indexed, 1);
     return true;
 }
@@ -934,7 +1042,7 @@ static bool content_prewalk(FsListing *l, Buf *ignore, DWORD *err) {
                 ignore_line(ignore, rel, rl, dir);
                 continue;
             }
-            if (!dir && (a & CLOUD_ATTRS)) {
+            if (!dir && (a & CLOUD_ATTRS) && !l->opt.include_cloud) {
                 ignore_line(ignore, rel, rl, false);
                 InterlockedIncrement(&l->cloud);
                 continue;
@@ -954,27 +1062,6 @@ static bool content_prewalk(FsListing *l, Buf *ignore, DWORD *err) {
     free(rel);
     if (ignore->failed && !*err) *err = ERROR_NOT_ENOUGH_MEMORY;
     return *err == 0;
-}
-
-/* Appends one argument, quoted as CommandLineToArgvW and the C runtime read it back. */
-static bool arg_append(wchar_t *cmd, int cap, int *n, const wchar_t *a) {
-    int k = *n;
-    bool quote = !*a || wcspbrk(a, L" \t\"") != NULL;
-    if (k && k < cap) cmd[k++] = L' ';
-    if (quote && k < cap) cmd[k++] = L'"';
-    for (const wchar_t *p = a;; p++) {
-        int slashes = 0;
-        while (*p == L'\\') { p++; slashes++; }
-        int times = !*p ? (quote ? slashes * 2 : slashes) : *p == L'"' ? slashes * 2 + 1 : slashes;
-        for (int i = 0; i < times && k < cap; i++) cmd[k++] = L'\\';
-        if (!*p) break;
-        if (k < cap) cmd[k++] = *p;
-    }
-    if (quote && k < cap) cmd[k++] = L'"';
-    if (k >= cap) return false;
-    cmd[k] = 0;
-    *n = k;
-    return true;
 }
 
 /* Reads a JSON string at p (its opening quote) into out as UTF-8. Returns the position after it, or NULL. */
@@ -1199,7 +1286,7 @@ static DWORD WINAPI content_worker(void *arg) {
     if (ignore.n) {
         wchar_t dir[MAX_PATH];
         GetTempPathW(MAX_PATH, dir);
-        _snwprintf(tmp, countof(tmp), L"%lsBareSplorer-rg-%lu-%p.ignore", dir, GetCurrentProcessId(), (void *)l);
+        _snwprintf(tmp, countof(tmp), L"%lsConqueror-rg-%lu-%p.ignore", dir, GetCurrentProcessId(), (void *)l);
         ign = CreateFileW(tmp, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, CREATE_ALWAYS,
                           FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
         DWORD w = 0;
@@ -1221,14 +1308,14 @@ static DWORD WINAPI content_worker(void *arg) {
     w_from_u8(pat, countof(pat), l->pattern, -1);
     const wchar_t *base[] = { L"--json", L"--no-config", L"--no-messages", L"--no-ignore", L"--hidden", L"--ignore-case",
                               L"--max-count", L"100" };
-    if (ok) ok = arg_append(cl, 32768, &n, l->rg);
-    for (int i = 0; ok && i < countof(base); i++) ok = arg_append(cl, 32768, &n, base[i]);
-    if (ok && !l->regex) ok = arg_append(cl, 32768, &n, L"--fixed-strings");
+    if (ok) ok = win_arg_append(cl, 32768, &n, l->rg);
+    for (int i = 0; ok && i < countof(base); i++) ok = win_arg_append(cl, 32768, &n, base[i]);
+    if (ok && !l->regex) ok = win_arg_append(cl, 32768, &n, L"--fixed-strings");
     if (ok && ign != INVALID_HANDLE_VALUE)
-        ok = arg_append(cl, 32768, &n, L"--ignore-file") && arg_append(cl, 32768, &n, tmp) &&
-             arg_append(cl, 32768, &n, L"--ignore-file-case-insensitive");
-    if (ok) ok = arg_append(cl, 32768, &n, L"--regexp") && arg_append(cl, 32768, &n, pat) &&
-                 arg_append(cl, 32768, &n, L"--") && arg_append(cl, 32768, &n, L".");
+        ok = win_arg_append(cl, 32768, &n, L"--ignore-file") && win_arg_append(cl, 32768, &n, tmp) &&
+             win_arg_append(cl, 32768, &n, L"--ignore-file-case-insensitive");
+    if (ok) ok = win_arg_append(cl, 32768, &n, L"--regexp") && win_arg_append(cl, 32768, &n, pat) &&
+                 win_arg_append(cl, 32768, &n, L"--") && win_arg_append(cl, 32768, &n, L".");
 
     SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
     HANDLE out_r = NULL, out_w = NULL, err_r = NULL, err_w = NULL, nul = INVALID_HANDLE_VALUE;
@@ -1374,16 +1461,17 @@ static bool is_file(const wchar_t *p) {
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-bool fs_find_rg(wchar_t *out, int cap) {
+bool fs_find_tool(const wchar_t *setting, const wchar_t *name, wchar_t *out, int cap) {
     wchar_t p[32768];
-    DWORD n = GetEnvironmentVariableW(L"BARESPLORER_RG", p, countof(p));
-    if (n && n < countof(p) && is_file(p)) { wcsncpy(out, p, (size_t)cap - 1); out[cap - 1] = 0; return true; }
+    if (cap < 1) return false;
+    DWORD n = GetEnvironmentVariableW(setting, p, countof(p));
+    if (n && n < (DWORD)cap && n < countof(p) && is_file(p)) { wcscpy(out, p); return true; }
     n = GetModuleFileNameW(NULL, p, countof(p));
     if (n && n < countof(p)) {
         wchar_t *slash = wcsrchr(p, L'\\');
-        if (slash && (size_t)(slash - p) + 8 < countof(p)) {
-            wcscpy(slash + 1, L"rg.exe");
-            if (is_file(p)) { wcsncpy(out, p, (size_t)cap - 1); out[cap - 1] = 0; return true; }
+        if (slash && (size_t)(slash - p) + 1 + wcslen(name) < countof(p)) {
+            wcscpy(slash + 1, name);
+            if (wcslen(p) < (size_t)cap && is_file(p)) { wcscpy(out, p); return true; }
         }
     }
     enum { PATH_CAP = 32768 };
@@ -1395,9 +1483,8 @@ bool fs_find_rg(wchar_t *out, int cap) {
         if (dl >= 2 && d[0] == L'"' && d[dl - 1] == L'"') { d[dl - 1] = 0; d++; }
         bool absolute = (d[0] && d[1] == L':' && (d[2] == L'\\' || d[2] == L'/')) || (d[0] == L'\\' && d[1] == L'\\');
         if (!absolute) continue;   /* never the current folder, or one relative to it */
-        if (path_join(p, countof(p), d, L"rg.exe") && is_file(p)) {
-            wcsncpy(out, p, (size_t)cap - 1);
-            out[cap - 1] = 0;
+        if (path_join(p, countof(p), d, name) && wcslen(p) < (size_t)cap && is_file(p)) {
+            wcscpy(out, p);
             free(path);
             return true;
         }
@@ -1405,6 +1492,8 @@ bool fs_find_rg(wchar_t *out, int cap) {
     free(path);
     return false;
 }
+
+bool fs_find_rg(wchar_t *out, int cap) { return fs_find_tool(L"CONQUEROR_RG", L"rg.exe", out, cap); }
 
 static FsListing *start(const wchar_t *dir, const FsOptions *options, Query *query, LPTHREAD_START_ROUTINE fn) {
     FsListing *l = calloc(1, sizeof *l);
@@ -1461,7 +1550,7 @@ FsListing *fs_search_roots_except(const wchar_t *const *roots, int count, const 
         if (!l->skip[i]) { l->refs = 1; release(l); return NULL; }
         l->skip_count = i + 1;
     }
-    l->thread = CreateThread(NULL, 0, search_worker, l, 0, NULL);
+    l->thread = CreateThread(NULL, 0, options->local_index ? local_index_worker : search_worker, l, 0, NULL);
     if (!l->thread) { l->refs = 1; release(l); return NULL; }
     return l;
 }

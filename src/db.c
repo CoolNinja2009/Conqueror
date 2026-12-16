@@ -121,6 +121,28 @@ static const Migration migrations[] = {
       "  read_at     INTEGER NOT NULL"
       ") WITHOUT ROWID;"
       "CREATE INDEX idx_media_read ON media_cache (read_at);" },
+    { 8, "global search folders",
+      "CREATE TABLE search_roots ("
+      "  norm_path TEXT PRIMARY KEY,"
+      "  display_path TEXT NOT NULL"
+      ") WITHOUT ROWID;" },
+    { 9, "session view state",
+      "ALTER TABLE session_tabs ADD COLUMN view_widths TEXT;"
+      "ALTER TABLE session_visits ADD COLUMN continue_watching INTEGER NOT NULL DEFAULT 0;"
+      "ALTER TABLE session_visits ADD COLUMN last_watched INTEGER NOT NULL DEFAULT 0;" },
+    { 10, "tabs in transit",
+      "ALTER TABLE session_tabs ADD COLUMN move_token TEXT;"
+      "ALTER TABLE session_tabs ADD COLUMN move_started INTEGER;"
+      "CREATE UNIQUE INDEX idx_session_move ON session_tabs(move_token) WHERE move_token IS NOT NULL;" },
+    { 11, "folder sizes",
+      /* Folder totals (sizes.c): a disposable cache. The key is the volume serial number and the file ID of
+       * the folder. Only complete and partial totals are written. */
+      "CREATE TABLE folder_sizes ("
+      "  volume INTEGER NOT NULL, folder_id INTEGER NOT NULL, path TEXT NOT NULL,"
+      "  bytes INTEGER NOT NULL, files INTEGER NOT NULL, folders INTEGER NOT NULL, skipped INTEGER NOT NULL,"
+      "  duration_ms INTEGER NOT NULL, calculated_at INTEGER NOT NULL, stale INTEGER NOT NULL DEFAULT 0,"
+      "  PRIMARY KEY (volume, folder_id)) WITHOUT ROWID;"
+      "CREATE INDEX idx_folder_sizes_when ON folder_sizes (calculated_at);" },
 };
 
 
@@ -249,7 +271,7 @@ static Opened open_file(const wchar_t *file, sqlite3 **db, int *rc_out) {
     int rc = sqlite3_open_v2(u8, db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_EXRESCODE, NULL);
     *rc_out = rc;
     if (rc != SQLITE_OK) return is_damage(rc) ? DAMAGED : FAILED;
-    sqlite3_busy_timeout(*db, 5000);      /* a second BareSplorer window writing at the same moment */
+    sqlite3_busy_timeout(*db, 5000);      /* a second Conqueror window writing at the same moment */
     bool ro = sqlite3_db_readonly(*db, "main") == 1;
 
     char out[64];
@@ -317,12 +339,19 @@ static sqlite3 *open_memory(sqlite3 *src) {
 
 static void state_dir(wchar_t *out, int cap) {
     out[0] = 0;
-    DWORD n = GetEnvironmentVariableW(L"BARESPLORER_STATE_DIR", out, (DWORD)cap);
+    DWORD n = GetEnvironmentVariableW(L"CONQUEROR_STATE_DIR", out, (DWORD)cap);
     if (n && n < (DWORD)cap) return;
     out[0] = 0;
     PWSTR local = NULL;
-    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, NULL, &local)))
-        _snwprintf(out, cap, L"%ls\\BareSplorer", local);
+    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, NULL, &local))) {
+        _snwprintf(out, cap, L"%ls\\Conqueror", local);
+        /* the app was called BareSplorer: its folder moves over once, while there's no Conqueror folder yet */
+        wchar_t old[MAX_PATH];
+        _snwprintf(old, MAX_PATH, L"%ls\\BareSplorer", local);
+        old[MAX_PATH - 1] = 0;
+        if (GetFileAttributesW(out) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(old) != INVALID_FILE_ATTRIBUTES)
+            MoveFileW(old, out);
+    }
     out[cap - 1] = 0;
     CoTaskMemFree(local);
 }
@@ -514,6 +543,9 @@ static DWORD WINAPI writer(void *arg) {
 
         run_batch(list);
 
+        for (Job *j = list; j; j = j->next)
+            if (j->done) j->done(j->ctx);
+
         AcquireSRWLockExclusive(&D.lock);
         for (Job *j = list; j; j = j->next) {
             if (j->result) *j->result = j->ok;
@@ -523,7 +555,6 @@ static DWORD WINAPI writer(void *arg) {
         WakeAllConditionVariable(&D.idle);
         for (Job *j = list, *next; j; j = next) {
             next = j->next;
-            if (j->done) j->done(j->ctx);
             free(j);
         }
     }
@@ -593,7 +624,7 @@ DbStatus db_open(void) {
                 char leaf[600];
                 u8_from_w(leaf, sizeof leaf, path_leaf(moved), -1);
                 snprintf(D.problem, sizeof D.problem,
-                         "BareSplorer could not read its saved settings and started a fresh settings file. Your "
+                         "Conqueror could not read its saved settings and started a fresh settings file. Your "
                          "files were not changed. The old settings file is kept as %s.", leaf);
                 D.status = DB_FRESH;
             }
@@ -614,11 +645,11 @@ DbStatus db_open(void) {
             break;
         case NEWER:
             snprintf(D.problem, sizeof D.problem,
-                     "Your settings were saved by a newer BareSplorer, so changes you make now won't be saved.");
+                     "Your settings were saved by a newer Conqueror, so changes you make now won't be saved.");
             break;
         default:
             snprintf(D.problem, sizeof D.problem,
-                     "BareSplorer couldn't open its settings file (%s), so changes you make now won't be saved.",
+                     "Conqueror couldn't open its settings file (%s), so changes you make now won't be saved.",
                      sqlite3_errstr(rc));
             break;
         }
@@ -637,7 +668,7 @@ DbStatus db_open(void) {
         sqlite3_close_v2(D.db);
         D.db = NULL;
         D.status = DB_NOT_SAVED;
-        snprintf(D.problem, sizeof D.problem, "BareSplorer couldn't start saving settings, so changes you make now "
+        snprintf(D.problem, sizeof D.problem, "Conqueror couldn't start saving settings, so changes you make now "
                                               "won't be saved.");
     }
     return D.status;

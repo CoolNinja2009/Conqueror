@@ -1,0 +1,71 @@
+# Accessibility design (milestone 5)
+
+Status: parts 1 and 2 are built (Bare `src/core/a11y.c`, `src/backend/uia_win32.c`, `tests/test_a11y.c`; every
+Conqueror screen and Conqueror Player). Not yet: high-contrast colours, setting a slider's value, and the passes by
+hand. Those are in TASKS.md, "Accessibility, part 3".
+
+Rows not declared: a list or table whose items come from `bare_visible` in the box that has the role, with `.index`
+and `.count` on each item, has `virt` set. Its ItemContainer hands out a placeholder for a position not declared
+(its list's id and the position; offscreen, no name, VirtualizedItem and ScrollItem only). Realize or
+ScrollIntoView queues `bare_ctx_a11y_show_item`, which scrolls the box so that position is declared in the next
+frame; it finds which run element holds which items from one that is declared, so a row of four tiles works.
+From then on the placeholder answers as the declared item. Finding by name or selection only sees declared items.
+
+How Conqueror becomes usable with Narrator, keyboard only and high contrast. The UI Automation work goes into Bare,
+because the spec asks for "accessible virtual lists" as a general Bare capability; Conqueror only supplies names,
+roles and states.
+
+## Bare: what an app declares
+
+Bare is immediate mode: every frame redeclares the tree, and each element has a stable `BareId`. Two new optional
+`BareBox` fields, 0 meaning "none" as with every Bare option:
+
+- `.a11y`, a `BareA11y`, whose `.role` is a `BareRole` (button, text, edit, check box, list, list item, table, row, cell, tab list, tab, menu, menu
+  item, tool bar, status bar, group, dialog, progress bar, slider, image, link, tree, tree item).
+- `.label`: the accessible name, copied into the frame arena like text.
+
+and a small state set (`.selected`, `.checked`, `.expanded`, `.disabled`) that only matters when a role is set.
+
+Bare's widgets fill these themselves: `bare_button` is a button named by its text, `bare_text_field` an edit with its
+placeholder as the name when there's no label, `bare_list_item` a list item with its selected state, a scroll box
+that holds a `bare_visible` run a list whose item count is the run's total. An element with no role is not exposed,
+but its text becomes part of the name of the nearest ancestor that has a role and no label.
+
+## Bare: the provider
+
+- After layout each frame, Bare builds a snapshot of the elements that have a role: id, parent, role, name, screen
+  rectangle, states, value. It costs nothing when no client is listening (`UiaClientsAreListening` false and no
+  `WM_GETOBJECT` seen): the snapshot isn't built.
+- The Win32 backend subclasses the window and answers `WM_GETOBJECT` with `UiaRootObjectId` through
+  `UiaReturnRawElementProvider`. Provider objects are C COM objects (vtables by hand; Bare stays C11): one root
+  (`IRawElementProviderSimple`, `IRawElementProviderFragmentRoot`) and one fragment per `BareId`, cached, which look
+  their element up in the newest snapshot and return `UIA_E_ELEMENTNOTAVAILABLE` once it is gone. Runtime IDs come
+  from the `BareId`, so an element keeps its identity across frames.
+- Patterns: Invoke (buttons, menu items, links), Value (edits: read and set), Toggle (check boxes), SelectionItem and
+  Selection (list items, tabs), ExpandCollapse (menus, tree items), ScrollItem (scrolls the element into view),
+  Grid and Table (lists with columns), RangeValue (sliders, progress). Actions don't run inside the UIA call: they
+  are queued and the element sees them on its next declaration as a click, a toggle or a text change, the same path
+  keyboard activation takes.
+- Events, from the difference between this snapshot and the last: focus changed, selection changed, property
+  changed (name, value, toggle, expand), structure changed for a list whose items changed. `bare_announce(text,
+  important)` raises a UIA notification for toasts and progress, which Narrator reads without moving focus.
+- Virtual lists: only declared rows exist as elements; the list reports the full count (Grid row count, and
+  `ItemContainerPattern` plus `VirtualizedItemPattern` so Narrator can ask for a row that isn't declared, which Bare
+  answers by scrolling it into view and declaring it next frame).
+- Hit testing (`ElementProviderFromPoint`) and `GetFocus` read the snapshot.
+- High contrast: Bare reads `SPI_GETHIGHCONTRAST` and the system colours and exposes them to the app; focus rings are
+  always drawn when focus came from the keyboard.
+
+## Conqueror: what it supplies
+
+- Names for icon-only buttons (Back, Forward, Up, Refresh, view switches, sidebar toggles, the player's controls).
+- The file list as a list (or a table in Details) of rows named by file name, with type, size and date as the
+  cells' values, and the selection state; the address bar as an edit; tabs as a tab list; menus and the palette as
+  menus; the transfer panel's jobs as progress bars with their text; sheets and prompts as dialogs.
+- Announcements: selection counts after a range selection, toasts, a finished or failed transfer, search results.
+
+## Checks
+
+Accessibility Insights for Windows (FastPass) on every screen in both appearances, Narrator walk-throughs from
+`docs/notes/m5-manual-test.md`, and an automated test in Bare that builds a tree, queries it through the UIA client
+API in the same process and checks names, roles, patterns and focus events.

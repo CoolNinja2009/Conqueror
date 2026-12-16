@@ -27,14 +27,14 @@ From [Compile-time Options](https://sqlite.org/compile.html):
 
 SQLite documents a tested reduced-overhead configuration (~3% smaller, ~5% fewer CPU cycles), noting that **not every option fits every app** (especially `SQLITE_THREADSAFE=0` and `SQLITE_OMIT_*`):
 
-| Option | Effect & BareSplorer fit |
+| Option | Effect & Conqueror fit |
 | --- | --- |
 | `SQLITE_DQS=0` | Disables double-quoted string literals (catches SQL bugs where `"..."` is used instead of `'...'`). Safe and recommended. |
-| `SQLITE_THREADSAFE=0` | Omits all mutexes and locks SQLite to **one thread at a time globally** (cannot be raised at runtime). **Do NOT use `=0` for BareSplorer** if a background writer thread and a separate reader/UI connection run concurrently — use `SQLITE_THREADSAFE=2` (multi-thread) or `SQLITE_THREADSAFE=1` (serialized default). |
+| `SQLITE_THREADSAFE=0` | Omits all mutexes and locks SQLite to **one thread at a time globally** (cannot be raised at runtime). **Do NOT use `=0` for Conqueror** if a background writer thread and a separate reader/UI connection run concurrently — use `SQLITE_THREADSAFE=2` (multi-thread) or `SQLITE_THREADSAFE=1` (serialized default). |
 | `SQLITE_DEFAULT_MEMSTATUS=0` | Disables `sqlite3_status()` memory accounting inside `sqlite3_malloc()`, speeding up allocations. Safe unless tracking SQLite heap stats. |
 | `SQLITE_DEFAULT_WAL_SYNCHRONOUS=1` | Sets `PRAGMA synchronous=NORMAL` (1) by default in WAL mode instead of `FULL` (2). Database integrity is still guaranteed against power loss in WAL mode (`NORMAL` may roll back recent transactions on power loss, whereas `FULL` syncs every commit); commits are much faster. |
 | `SQLITE_LIKE_DOESNT_MATCH_BLOBS` | `LIKE` and `GLOB` return `FALSE` on BLOB operands, simplifying and speeding up `LIKE` optimization. |
-| `SQLITE_MAX_EXPR_DEPTH=0` | Disables parse-tree depth checks (faster/smaller; safe when SQL comes only from BareSplorer itself). |
+| `SQLITE_MAX_EXPR_DEPTH=0` | Disables parse-tree depth checks (faster/smaller; safe when SQL comes only from Conqueror itself). |
 | `SQLITE_OMIT_DECLTYPE` | Omits `sqlite3_column_decltype()` to shrink prepared statements. |
 | `SQLITE_OMIT_DEPRECATED` | Omits deprecated C interfaces and pragmas (`count_changes`, `case_sensitive_like`, etc.). |
 | `SQLITE_OMIT_PROGRESS_CALLBACK` | Removes `sqlite3_progress_handler()` check from the bytecode inner loop. |
@@ -74,8 +74,8 @@ From [Using SQLite In Multi-Threaded Applications](https://sqlite.org/threadsafe
 From [Opening A New Database Connection](https://sqlite.org/c3ref/open.html):
 
 - **Explicit Windows rule**: *"Note to Windows users: The encoding used for the filename argument of `sqlite3_open()` and `sqlite3_open_v2()` must be UTF-8, not whatever codepage is currently defined. Filenames containing international characters must be converted to UTF-8 prior to passing them into `sqlite3_open()` or `sqlite3_open_v2()`."*
-- **BareSplorer integration**:
-  - Convert the UTF-16 Windows path (`%LOCALAPPDATA%\BareSplorer\state.db` or `BARESPLORER_STATE_DIR`) via `u8_from_w` and pass it to `sqlite3_open_v2(path_u8, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_EXRESCODE, NULL)`.
+- **Conqueror integration**:
+  - Convert the UTF-16 Windows path (`%LOCALAPPDATA%\Conqueror\state.db` or `CONQUEROR_STATE_DIR`) via `u8_from_w` and pass it to `sqlite3_open_v2(path_u8, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_EXRESCODE, NULL)`.
   - Prefer `sqlite3_open_v2` (UTF-8) over `sqlite3_open16` (UTF-16), because `sqlite3_open16` sets a newly created database's internal text encoding to UTF-16 instead of UTF-8.
   - `SQLITE_OPEN_EXRESCODE` enables extended result codes immediately (including on the `sqlite3_open_v2()` return value itself).
 
@@ -89,8 +89,8 @@ From [Write-Ahead Logging](https://sqlite.org/wal.html) and [How To Corrupt An S
 - **Read-only / permission failure**: opening a WAL database requires write access to `-shm` (or to the containing directory to create `-shm`/`-wal`), unless opened with `immutable=1` on truly static media (`wal.html` §1, §5).
 - **Redirected folders (e.g., Windows Folder Redirection onto a UNC share)**:
   - If `state.db` lives on a local drive (`%LOCALAPPDATA%` on local NTFS), normal WAL works normally.
-  - If `%LOCALAPPDATA%` or `BARESPLORER_STATE_DIR` resolves to a network/UNC path:
-    1. `wal.html` §8 documents **WAL without shared memory**: setting `PRAGMA locking_mode=EXCLUSIVE` *before* the first WAL-mode access avoids creating `-shm` / calling `xShm*` methods (using heap memory instead), though **no other process or separate connection** can access the DB while held in `EXCLUSIVE` mode (note: BareSplorer's separate read connection would get `SQLITE_BUSY` if the writer holds `EXCLUSIVE`!).
+  - If `%LOCALAPPDATA%` or `CONQUEROR_STATE_DIR` resolves to a network/UNC path:
+    1. `wal.html` §8 documents **WAL without shared memory**: setting `PRAGMA locking_mode=EXCLUSIVE` *before* the first WAL-mode access avoids creating `-shm` / calling `xShm*` methods (using heap memory instead), though **no other process or separate connection** can access the DB while held in `EXCLUSIVE` mode (note: Conqueror's separate read connection would get `SQLITE_BUSY` if the writer holds `EXCLUSIVE`!).
     2. Otherwise, falling back to `PRAGMA journal_mode=DELETE` (or `TRUNCATE`) when the target path is a network share avoids `-shm` entirely while allowing multiple connections.
 
 ---
@@ -128,6 +128,6 @@ From [How To Corrupt An SQLite Database File](https://sqlite.org/howtocorrupt.ht
 
 ## Unconfirmed / runtime-only items
 
-- **SQLite inside BareSplorer's MSVC + MinGW-w64 builds**: compiling `sqlite3.c` warning-free under `/W4` and `-Wall -Wextra -Wpedantic -Wshadow` (project rules in `README.md`) usually requires suppressing third-party warnings on `sqlite3.c` in CMake; exact warnings emitted by `3.54.1` under those flags were not tested.
+- **SQLite inside Conqueror's MSVC + MinGW-w64 builds**: compiling `sqlite3.c` warning-free under `/W4` and `-Wall -Wextra -Wpedantic -Wshadow` (project rules in `README.md`) usually requires suppressing third-party warnings on `sqlite3.c` in CMake; exact warnings emitted by `3.54.1` under those flags were not tested.
 - **CMake hash verification for SHA3-256**: `sqlite.org/download.html` publishes **SHA3-256**, so if fetched by CMake (`FetchContent` / `file(DOWNLOAD)`), verify whether the pinned CMake version (3.24+) accepts `SHA3_256=...` cleanly on this build environment.
 - **Windows Folder Redirection / Offline Files (CSC) on `%LOCALAPPDATA%`**: `sqlite.org/wal.html` covers network filesystems generally; exact behavior of Windows Offline Files / redirected UNC `%LOCALAPPDATA%` with WAL under a single process was not tested live.

@@ -1,6 +1,6 @@
 # ripgrep integration note
 
-Reference for integrating `rg.exe` as BareSplorer's on-demand text content search backend (`src/search.c`). Checked against `ripgrep 15.2.0` (`+pcre2`) on Windows 11 x64.
+Reference for integrating `rg.exe` as Conqueror's on-demand text content search backend (`src/search.c`). Checked against `ripgrep 15.2.0` (`+pcre2`) on Windows 11 x64.
 
 ## Process launch and isolation
 
@@ -58,7 +58,7 @@ Note on offsets and keys:
 When the user edits the query, switches tabs, closes search, or clicks Cancel:
 
 1. Bump the search generation counter in `src/search.c` so any already-parsed results from the old run are discarded before reaching the UI.
-2. Assign the child process to a Win32 Job Object (`CreateJobObjectW` + `SetInformationJobObject` with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) at launch, or call `TerminateProcess(hProcess, 1)` directly on cancel (Job Object also guarantees cleanup if BareSplorer exits or crashes).
+2. Assign the child process to a Win32 Job Object (`CreateJobObjectW` + `SetInformationJobObject` with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) at launch, or call `TerminateProcess(hProcess, 1)` directly on cancel (Job Object also guarantees cleanup if Conqueror exits or crashes).
 3. Wait briefly (`WaitForSingleObject`) on the process/reader thread to drain or see `ERROR_BROKEN_PIPE` from `ReadFile` on stdout, then close `hProcess`, `hThread`, and the pipe read handles.
 4. Keep the JSON line reader buffer bounded per line (a file with a single huge minified line can produce a multi-megabyte `match` JSON line); if a line exceeds the snippet buffer, skip/truncate safely rather than blocking or OOM-ing.
 
@@ -81,7 +81,7 @@ Note: do not rely on closing stdout alone to make `rg` exit promptly during a di
 ## Limiting to one folder tree
 
 - **Single root**: pass the active folder as the single `PATH` argument after `--` (`rg --json --no-config -e <pattern> -- <folder>`).
-  - Keep paths in canonical Win32 form; if passing a `\\?\` extended-length path when `MAX_PATH` is exceeded, strip `\\?\` (or `\\?\UNC\`) when displaying/matching against BareSplorer's normal paths if `rg` echoes the prefix back in `path.text`.
+  - Keep paths in canonical Win32 form; if passing a `\\?\` extended-length path when `MAX_PATH` is exceeded, strip `\\?\` (or `\\?\UNC\`) when displaying/matching against Conqueror's normal paths if `rg` echoes the prefix back in `path.text`.
 - **Depth limit**:
   - Omit `--max-depth` for `Ctrl+F` ("current folder and descendants").
   - Pass `--max-depth=1` (`-d 1`) if searching only direct children of the folder.
@@ -89,8 +89,8 @@ Note: do not rely on closing stdout alone to make `rg` exit promptly during a di
   - Symlinks/junctions are **not** followed by default (`-L` / `--follow` is off), preventing directory cycles and escaping the target folder tree.
   - Pass `--one-file-system` if traversal should not cross into mounted sub-volumes or reparse-point mount targets inside the tree.
 - **Hidden items and ignore files** (per `PRODUCT_SPEC.md` scope/exclusions/hidden preferences):
-  - Hidden files/folders (`.`-prefixed or Windows `FILE_ATTRIBUTE_HIDDEN`) are skipped by default; pass `--hidden` (`-.`) when BareSplorer's hidden-items preference is enabled. Note that `--hidden` also enters `.git` unless excluded with `-g '!.git/'`.
+  - Hidden files/folders (`.`-prefixed or Windows `FILE_ATTRIBUTE_HIDDEN`) are skipped by default; pass `--hidden` (`-.`) when Conqueror's hidden-items preference is enabled. Note that `--hidden` also enters `.git` unless excluded with `-g '!.git/'`.
   - `.gitignore`, `.ignore`, and `.rgignore` are respected by default; pass `--no-ignore` when the user disables ignore-file filtering for general file-manager search.
   - User exclusions and extension filters map to `-g` / `--glob` (e.g. `-g '*.txt'`, `-g '!build/'`). Later `-g` flags override earlier ones.
 - **Inaccessible files and cloud placeholders**:
-  - `rg` silently skips unreadable files under `--json` (implied `--no-messages`); BareSplorer cannot get a per-file "skipped" list directly from `rg --json` stderr. If reporting skipped/inaccessible/unsupported counts or enforcing cloud-placeholder consent (`FILE_ATTRIBUTE_OFFLINE` / `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`), pre-walk or filter candidate files via Win32 metadata (or pass `-g '!<relative_path>'` / explicit file list) so `rg` does not trigger cloud-file hydration without user consent.
+  - `rg` silently skips unreadable files under `--json` (implied `--no-messages`); Conqueror cannot get a per-file "skipped" list directly from `rg --json` stderr. If reporting skipped/inaccessible/unsupported counts or enforcing cloud-placeholder consent (`FILE_ATTRIBUTE_OFFLINE` / `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`), pre-walk or filter candidate files via Win32 metadata (or pass `-g '!<relative_path>'` / explicit file list) so `rg` does not trigger cloud-file hydration without user consent.

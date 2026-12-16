@@ -52,6 +52,8 @@ static struct {
     bool reading, quit, gave_up;
     Req busy;                   /* what the reader has now (valid while reading) */
     uint64_t busy_since;
+    uint64_t cache_epoch;
+    uint64_t busy_epoch;
     int stuck;
     void (*wake)(void);
 } M = { .lock = SRWLOCK_INIT, .cond = CONDITION_VARIABLE_INIT };
@@ -229,16 +231,20 @@ static DWORD WINAPI reader(void *arg) {
         M.busy = r;
         M.reading = true;
         M.busy_since = GetTickCount64();
+        uint64_t epoch = M.busy_epoch = M.cache_epoch;
         ReleaseSRWLockExclusive(&M.lock);
         int64_t ms = media_read_duration(r.path, r.online);
         AcquireSRWLockExclusive(&M.lock);
-        if (gen != M.gen) break;   /* given up on while it read (M.busy, and r with it, was taken), or quitting */
+        if (gen != M.gen) { req_free(&r); break; }
         M.reading = false;
         M.busy = (Req){ 0 };
         bool keep = ms >= 0 || !r.online;   /* an online-only file's none may change once it's downloaded */
-        if (keep) save(r.norm, r.size, r.mtime, ms);
-        remember(r.norm, r.hash, r.size, r.mtime, ms);   /* this run, either way */
-        free(r.path);
+        if (epoch == M.cache_epoch) {
+            if (keep) save(r.norm, r.size, r.mtime, ms);
+            remember(r.norm, r.hash, r.size, r.mtime, ms);   /* this run, either way */
+            r.norm = NULL;
+        }
+        req_free(&r);
         void (*wake)(void) = M.wake;
         ReleaseSRWLockExclusive(&M.lock);
         if (wake) wake();
@@ -284,9 +290,11 @@ void media_frame(void) {
         Req r = M.busy;
         M.busy = (Req){ 0 };
         M.reading = false;
-        if (!r.online) save(r.norm, r.size, r.mtime, -1);
-        remember(r.norm, r.hash, r.size, r.mtime, -1);
-        free(r.path);
+        wchar_t *norm = M.busy_epoch == M.cache_epoch ? w_dup(r.norm) : NULL;
+        if (norm) {
+            if (!r.online) save(norm, r.size, r.mtime, -1);
+            remember(norm, r.hash, r.size, r.mtime, -1);
+        }
         M.gen++;
         CloseHandle(M.thread);
         M.thread = NULL;
@@ -347,6 +355,9 @@ int media_waiting(void) {
 
 void media_clear(void) {
     AcquireSRWLockExclusive(&M.lock);
+    M.cache_epoch++;
+    for (int i = 0; i < M.queued; i++) req_free(&M.queue[i]);
+    M.queued = 0;
     forget_all();
     Put *p = calloc(1, sizeof *p);
     if (p) db_post(put_job, p, put_done);
@@ -361,16 +372,15 @@ void media_free(void) {
     HANDLE t = M.thread;
     M.thread = NULL;
     bool stuck = M.reading;
+    M.reading = false;
+    M.busy = (Req){ 0 };
+    for (int i = 0; i < M.queued; i++) req_free(&M.queue[i]);
+    M.queued = 0;
+    forget_all();
     ReleaseSRWLockExclusive(&M.lock);
     if (t) {
         /* a reader inside a property handler may not come back soon: wait a little, then leave it */
-        if (WaitForSingleObject(t, stuck ? 500 : 2000) == WAIT_OBJECT_0) {
-            AcquireSRWLockExclusive(&M.lock);
-            for (int i = 0; i < M.queued; i++) req_free(&M.queue[i]);
-            M.queued = 0;
-            forget_all();
-            ReleaseSRWLockExclusive(&M.lock);
-        }
+        WaitForSingleObject(t, stuck ? 500 : 2000);
         CloseHandle(t);
     }
 }
