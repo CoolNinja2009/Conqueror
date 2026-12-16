@@ -414,7 +414,8 @@ BareImage shell_big_icon(const FsEntry *e) {
     return s->type.big;
 }
 
-typedef struct PathIcon { wchar_t path[MAX_PATH]; BareImage normal, big; } PathIcon;
+/* pending: the small icon's pixels from shell_path_icon_prefetch, made into a picture on first use */
+typedef struct PathIcon { wchar_t path[MAX_PATH]; BareImage normal, big; int index; unsigned char *pending; } PathIcon;
 static PathIcon path_icons[160];
 static int path_icon_count;
 
@@ -424,20 +425,36 @@ static int path_index(const wchar_t *path) {
     return SHGetFileInfoW(path, 0, &fi, sizeof fi, SHGFI_SYSICONINDEX) ? fi.iIcon : -1;
 }
 
-BareImage shell_path_icon(const wchar_t *path, bool big) {
-    for (int i = 0; i < path_icon_count; i++) {
-        PathIcon *p = &path_icons[i];
-        if (_wcsicmp(p->path, path) == 0) {
-            if (big && !p->big) p->big = image_from_index(path_index(path), true);
-            return big ? p->big : p->normal;
-        }
-    }
-    if (path_icon_count >= countof(path_icons)) return 0;
+static PathIcon *path_icon_find(const wchar_t *path) {
+    for (int i = 0; i < path_icon_count; i++)
+        if (_wcsicmp(path_icons[i].path, path) == 0) return &path_icons[i];
+    return NULL;
+}
+
+/* SHGetFileInfoW takes about 5 ms for each special folder the first time. Pinned folders are looked up here,
+ * while the GPU device is made, so the first frame only turns their pixels into pictures. No Bare calls: there
+ * is no window yet. */
+void shell_path_icon_prefetch(const wchar_t *path) {
+    if (path_icon_find(path) || path_icon_count >= countof(path_icons)) return;
     PathIcon *p = &path_icons[path_icon_count++];
     wcsncpy(p->path, path, MAX_PATH - 1);
-    int idx = path_index(path);
-    p->normal = image_from_index(idx, false);
-    if (big) p->big = image_from_index(idx, true);
+    p->index = path_index(path);
+    p->pending = pixels_from_index(p->index, false);
+}
+
+BareImage shell_path_icon(const wchar_t *path, bool big) {
+    PathIcon *p = path_icon_find(path);
+    if (!p) {
+        if (path_icon_count >= countof(path_icons)) return 0;
+        p = &path_icons[path_icon_count++];
+        wcsncpy(p->path, path, MAX_PATH - 1);
+        p->index = path_index(path);
+        p->normal = image_from_index(p->index, false);
+    } else if (p->pending) {
+        p->normal = image_from_pixels(p->pending, 48);   /* frees the pixels */
+        p->pending = NULL;
+    }
+    if (big && !p->big) p->big = image_from_index(p->index, true);
     return big ? p->big : p->normal;
 }
 

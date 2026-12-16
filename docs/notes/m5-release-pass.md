@@ -55,7 +55,7 @@ presentation included.
 | Scroll the 100,000-file list, Liquid dark | p95 ≤ 16.7 ms | interval p95 6.2 ms, build p95 0.61 ms | Pass |
 | Scroll 3,000 pictures as thumbnails, Normal light | p95 ≤ 16.7 ms | interval p95 5.9 ms, build p95 0.27 ms | Pass |
 | Scroll 3,000 pictures as thumbnails, Liquid dark | p95 ≤ 16.7 ms | interval p95 6.2 ms, build p95 0.24 ms | Pass |
-| Warm start to the first frame on the screen | About 300 ms | 301–339 ms (6 runs; one colder run 476 ms) | Near miss |
+| Warm start to the first frame on the screen | About 300 ms | 242–272 ms, median 250 ms (10 runs) | Pass |
 | No redraw after the window settles, Normal | None | No frames after the scroll bar fades | Pass |
 | No redraw after the window settles, Liquid | None | 1 frame each 2 s, to update the backdrop | Intentional |
 | Search of one million names in the goz index | p95 under 50 ms | Not measured: goz is not installed here | Owner |
@@ -63,8 +63,14 @@ presentation included.
 
 Notes:
 
-- The first frame takes 42–45 ms to build. The rest of the start time is window and graphics setup before the
-  first frame. Find where that time goes before you try to make the start faster.
+- The start was 301–339 ms in the first measurement. Three changes made it shorter:
+  1. `bare_prepare()` starts the GPU device on a thread at the top of `main`.
+  2. The setup that needs no window (shell, places, saved state, archive and media setup) runs before
+     `bare_window_with`, while the driver makes the device.
+  3. The icons of the pinned folders are looked up during that setup. Before, `SHGetFileInfoW` took about 5 ms
+     for each one in the first frame. The first frame now takes about 15 ms to build, not 42 ms.
+- The floor is now the D3D12 device, about 165 ms in the driver. The frame log has a "# mark" line for each start
+  phase, so you can see where the time goes.
 - The scroll runs sent 300 wheel steps of 120 units, one each two frames, and measured frames 100 to 700.
 - The thumbnail run switched to thumbnails with the command palette, so the thumbnail workers were active
   while the list scrolled.

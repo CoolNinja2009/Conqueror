@@ -677,10 +677,31 @@ static double precise_ms(void) {
     return (double)now.QuadPart * 1000.0 / (double)freq.QuadPart;
 }
 
+/* Start marks for the CONQUEROR_FRAMETIMES log: the time from process creation to each start-up phase. */
+static struct { const char *name; double ms; } marks[24];
+static int mark_count;
+
+static double since_created(void) {
+    FILETIME created, x1, x2, x3, now;
+    GetProcessTimes(GetCurrentProcess(), &created, &x1, &x2, &x3);
+    GetSystemTimePreciseAsFileTime(&now);
+    ULARGE_INTEGER a = { .LowPart = created.dwLowDateTime, .HighPart = created.dwHighDateTime },
+                   b = { .LowPart = now.dwLowDateTime, .HighPart = now.dwHighDateTime };
+    return (double)(b.QuadPart - a.QuadPart) / 10000.0;
+}
+
+static void mark(const char *name) {
+    if (mark_count < (int)countof(marks)) marks[mark_count].name = name, marks[mark_count++].ms = since_created();
+}
+
 int main(void) {
+    mark("main");
+    bare_prepare();                 /* the GPU device is made on a thread while the setup below runs */
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     HRESULT ole = OleInitialize(NULL);
+    mark("ole");
     db_open();                      /* saved state; problems are told once the window is up */
+    mark("db");
     app.appear = APPEAR_LIQUID;
     app.follow_system_theme = true;
     app.dark = shell_dark_mode();
@@ -691,6 +712,28 @@ int main(void) {
     app.col_w[COL_NAME] = 320; app.col_w[COL_MODIFIED] = 170; app.col_w[COL_TYPE] = 150;
     app.col_w[COL_SIZE] = 100; app.col_w[COL_LENGTH] = 90;
     settings_load();
+    mark("settings");
+    /* Setup that needs no window, before it: it runs while the GPU device is made. */
+    shell_init();
+    mark("shell");
+    app.place_count = shell_places(app.places, countof(app.places));
+    mark("places");
+    pins_load();
+    for (int i = 0; i < app.pin_count; i++) shell_path_icon_prefetch(app.pins[i].path);
+    mark("pin icons");
+    search_roots_load();
+    views_load();
+    history_load();
+    watch_load();
+    sizes_load(app_wake);
+    mark("loads");
+    ui_arc_init();                  /* before a restored tab lists an archive */
+    mark("arc");
+    media_load();
+    media_set_wake(bare_wake);
+    posters_start(bare_wake);
+    player_set_wake(bare_wake);
+    mark("media");
     const char *appear = getenv("CONQUEROR_APPEARANCE");   /* for captures: liquid | normal | normal-light ... */
     if (appear && appear[0]) {
         saving = false;             /* a forced look is for this run only, never saved over the user's choice */
@@ -706,25 +749,16 @@ int main(void) {
     if (win && sscanf(win, "%dx%d", &ww, &wh) != 2) ww = 1280, wh = 800;
     bare_window_with(.width = ww, .height = wh, .title = "Conqueror", .frameless = true, .min_width = 720,
                      .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0);
+    mark("window");
     load_fonts();
+    mark("fonts");
     /* Up and Down pick address suggestions; single-line fields shouldn't also jump to the ends */
     bare_edit_bind(BARE_KEY_UP, 0, BARE_EDIT_NONE);
     bare_edit_bind(BARE_KEY_DOWN, 0, BARE_EDIT_NONE);
-    shell_init();
-    app.place_count = shell_places(app.places, countof(app.places));
-    pins_load();
-    search_roots_load();
-    views_load();
-    history_load();
-    watch_load();
-    sizes_load(app_wake);
-    ui_arc_init();                  /* before a restored tab lists an archive */
-    media_load();
-    media_set_wake(bare_wake);
-    posters_start(bare_wake);
-    player_set_wake(bare_wake);
     look_update();
+    mark("look");
     open_start();
+    mark("open");
     if (db_problem()[0]) app_toast("%s", db_problem());
 
     /* CONQUEROR_FRAMETIMES=file: one line per frame, "build_ms interval_ms" (the UI pass, and the time
@@ -737,13 +771,10 @@ int main(void) {
     long frame_no = 0;
     while (bare_frame()) {
         double t0 = precise_ms();
-        if (ft && ++frame_no == 2) {
-            FILETIME created, x1, x2, x3, now;
-            GetProcessTimes(GetCurrentProcess(), &created, &x1, &x2, &x3);
-            GetSystemTimePreciseAsFileTime(&now);
-            ULARGE_INTEGER a = { .LowPart = created.dwLowDateTime, .HighPart = created.dwHighDateTime },
-                           b = { .LowPart = now.dwLowDateTime, .HighPart = now.dwHighDateTime };
-            fprintf(ft, "# start %.1f\n", (double)(b.QuadPart - a.QuadPart) / 10000.0);
+        if (++frame_no == 1) mark("frame 1 begins");
+        if (ft && frame_no == 2) {
+            fprintf(ft, "# start %.1f\n", since_created());
+            for (int i = 0; i < mark_count; i++) fprintf(ft, "# mark %s %.1f\n", marks[i].name, marks[i].ms);
         }
         media_frame();
         posters_frame();
@@ -754,6 +785,7 @@ int main(void) {
             CloseHandle(tab_arrival_event);
             tab_arrival_event = NULL;
         }
+        if (frame_no == 1) mark("frame 1 built");
         if (ft) fprintf(ft, "%.3f %.3f\n", precise_ms() - t0, t0 - last);
         last = t0;
     }

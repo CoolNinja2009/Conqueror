@@ -11,6 +11,16 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-16, claude, Start time (milestone 5)
+- Changed: Bare `bare_prepare()` (include/bare.h, src/bare.c) starts the GPU device thread early. `src/main.c`
+  calls it first, runs the window-free setup before `bare_window_with`, and writes "# mark" start phases to the
+  `CONQUEROR_FRAMETIMES` log. `src/shell.c` and `src/app.h`: `shell_path_icon_prefetch()` looks up the pinned
+  folder icons before the window. Docs, TASKS updated.
+- Checked: Debug and Release build; ctest 17/17 in both. 10 Release starts: 242–272 ms (before: 301–339 ms).
+  Capture of a folder in four looks: pinned icons show. Normal draws no frames when idle.
+- Open: the floor is the D3D12 device (about 165 ms). The drive icons (4 ms) and the first frame's updates
+  (5 ms) are still in the first frame.
+
 ## 2026-12-16, claude, Release pass (milestone 5)
 - Changed: `src/look.c`: input fields take the theme's body text (Conqueror's font and size, not Bare's 16 px)
   and an accent selection. `src/ui_side.c`: the Liquid wordmark is "CONQUEROR" in Bahnschrift capitals (Inter if

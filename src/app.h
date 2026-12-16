@@ -126,6 +126,7 @@ ShellType  *shell_type(const FsEntry *e);
 ShellType  *shell_folder_type(void);
 BareImage   shell_big_icon(const FsEntry *e);
 BareImage   shell_path_icon(const wchar_t *path, bool big);   /* special folders and drives, cached */
+void        shell_path_icon_prefetch(const wchar_t *path);   /* the slow shell lookup now, before the window */
 
 typedef struct Place {
     wchar_t path[260];             /* MAX_PATH; where Windows (and Explorer) has the folder now */
