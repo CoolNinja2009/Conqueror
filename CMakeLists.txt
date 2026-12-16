@@ -58,6 +58,8 @@ add_library(splorer_core STATIC
     src/ops.c
     src/rename.c
     src/arcpath.c
+    src/arc.c
+    src/arc/journal.c
     src/dirsize.c
     src/sizes.c
     src/clip.c
@@ -169,6 +171,78 @@ if(splorer_rg)
         VERBATIM)
 endif()
 
+# 7-Zip 26.06 (LGPL 2.1 or later, with the unRAR restriction and BSD parts) for archives: 7z.dll, loaded only by
+# the archive worker ConquerorArc.exe. CMake fetches the 7-Zip source package, checked against the SHA-256 in
+# docs/notes/7zip.md, and builds the Format7zF bundle unchanged with 7-Zip's own nmake makefiles (the Visual Studio
+# C++ tools give nmake and ml64). The first build takes some minutes. sevenzip_console (not in ALL) builds the
+# console 7z.exe into tools/7z/ for tools/make_archive_fixture.ps1 only; it is never installed.
+# SPLORER_ARCHIVES=OFF (the default with GCC) leaves the archive engine out: no fetch, and arc_start ends with
+# "not available".
+if(MSVC)
+    set(sz_default ON)
+else()
+    set(sz_default OFF)
+endif()
+option(SPLORER_ARCHIVES "Build the 7-Zip archive engine" ${sz_default})
+set(splorer_7z_dll "")
+if(SPLORER_ARCHIVES)
+    if(NOT MSVC)
+        message(FATAL_ERROR "7-Zip: the archive engine builds with MSVC only. Use -DSPLORER_ARCHIVES=OFF.")
+    endif()
+    # One shared copy for all build folders: the source and nmake's output (x64 folders) stay in
+    # SPLORER_DEPS_CACHE. A new build folder then downloads nothing and builds 7-Zip only if its x64 output is
+    # missing. Remove the cache folder to start again from the download.
+    set(SPLORER_DEPS_CACHE "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH "Shared download and build cache for 7-Zip")
+    set(sz_cache "${SPLORER_DEPS_CACHE}/7zip-26.06")
+    if(EXISTS "${sz_cache}/CPP/7zip/Archive/IArchive.h")
+        set(FETCHCONTENT_SOURCE_DIR_SEVENZIP "${sz_cache}" CACHE PATH "7-Zip source (the shared cache)" FORCE)
+    elseif(FETCHCONTENT_SOURCE_DIR_SEVENZIP STREQUAL sz_cache)
+        unset(FETCHCONTENT_SOURCE_DIR_SEVENZIP CACHE)   # the cache folder was removed: download again
+    endif()
+    FetchContent_Declare(sevenzip
+        SOURCE_DIR "${sz_cache}"
+        URL https://github.com/ip7z/7zip/releases/download/26.06/7z2606-src.tar.xz
+        URL_HASH SHA256=a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4
+        DOWNLOAD_EXTRACT_TIMESTAMP ON)
+    FetchContent_MakeAvailable(sevenzip)
+    # nmake needs the MSVC environment: vcvars64.bat from the compiler's path
+    # (VC/Tools/MSVC/<v>/bin/Hostx64/x64/cl.exe -> VC/Auxiliary/Build/vcvars64.bat).
+    get_filename_component(sz_cl_dir "${CMAKE_C_COMPILER}" DIRECTORY)
+    get_filename_component(sz_vcvars "${sz_cl_dir}/../../../../../../Auxiliary/Build/vcvars64.bat" ABSOLUTE)
+    if(NOT EXISTS "${sz_vcvars}")
+        message(FATAL_ERROR "7-Zip: vcvars64.bat is not at ${sz_vcvars}. Build from a Visual Studio x64 setup, "
+                            "or use -DSPLORER_ARCHIVES=OFF.")
+    endif()
+    file(TO_NATIVE_PATH "${sz_vcvars}" sz_vcvars_native)
+    file(TO_NATIVE_PATH "${sevenzip_SOURCE_DIR}/CPP/7zip" sz_root_native)
+    set(sz_script "${CMAKE_BINARY_DIR}/sevenzip_build.cmd")
+    file(WRITE "${sz_script}" "@echo off\r\ncall \"${sz_vcvars_native}\" >nul || exit /b 1\r\n"
+                              "cd /d \"${sz_root_native}\\%1\" || exit /b 1\r\n"
+                              "nmake /nologo PLATFORM=x64 || exit /b 1\r\n")
+    set(sz_dll_built "${sevenzip_SOURCE_DIR}/CPP/7zip/Bundles/Format7zF/x64/7z.dll")
+    add_custom_command(OUTPUT "${sz_dll_built}"
+        COMMAND cmd /c "${sz_script}" Bundles\\Format7zF
+        COMMENT "Building 7z.dll (7-Zip 26.06, Format7zF)"
+        VERBATIM)
+    add_custom_target(sevenzip_dll ALL DEPENDS "${sz_dll_built}")
+    add_custom_command(TARGET sevenzip_dll POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sz_dll_built}" ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>
+        VERBATIM)
+    add_dependencies(Conqueror sevenzip_dll)
+    set(splorer_7z_dll "${sz_dll_built}")
+    set(sz_exe_built "${sevenzip_SOURCE_DIR}/CPP/7zip/UI/Console/x64/7z.exe")
+    add_custom_command(OUTPUT "${sz_exe_built}"
+        COMMAND cmd /c "${sz_script}" UI\\Console
+        COMMENT "Building the console 7z.exe (7-Zip 26.06), for the fixture script only"
+        VERBATIM)
+    add_custom_target(sevenzip_console DEPENDS "${sz_exe_built}" "${sz_dll_built}")
+    add_custom_command(TARGET sevenzip_console POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/tools/7z
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sz_exe_built}" "${sz_dll_built}" ${CMAKE_BINARY_DIR}/tools/7z
+        VERBATIM)
+endif()
+
 # The VLC playback helper (src/vlc_helper.c). It loads LibVLC 3 at run time, so it builds without VLC. It finds
 # LibVLC in a vlc folder next to it, else in an installed VLC. To ship one: -DSPLORER_VLC_RUNTIME=<a VLC 3.0
 # folder, such as the one in vlc-3.0.x-win64.zip>. Its libvlc.dll, libvlccore.dll, plugins and license notice are
@@ -202,12 +276,41 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr fs search roots ops transfer rename arcpath dirsize sizes db goz watch media player)
+foreach(name addr fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
     add_test(NAME ${name} COMMAND test_${name})
 endforeach()
+
+# The archive engine (src/arc): adapter.cpp is the only C++ file and the only one that sees 7-Zip's headers.
+# test_arcengine runs the engine in process. Its fixture part needs CONQ_ARC_FIXTURE (a folder made by
+# tools/make_archive_fixture.ps1); without it that part is skipped (exit code 77).
+if(SPLORER_ARCHIVES)
+    enable_language(CXX)
+    add_library(conq_arcengine STATIC src/arc/adapter.cpp src/arc/engine.c)
+    target_compile_options(conq_arcengine PRIVATE ${SPLORER_WARNINGS})
+    set_source_files_properties(src/arc/adapter.cpp PROPERTIES
+        INCLUDE_DIRECTORIES "${sevenzip_SOURCE_DIR}/CPP" COMPILE_OPTIONS "/EHsc")
+    target_link_libraries(conq_arcengine PUBLIC splorer_core oleaut32 bcrypt)
+
+    add_executable(test_arcengine tests/test_arcengine.c)
+    target_compile_options(test_arcengine PRIVATE ${SPLORER_WARNINGS})
+    target_link_libraries(test_arcengine PRIVATE conq_arcengine)
+    target_link_options(test_arcengine PRIVATE /STACK:8388608)
+    add_dependencies(test_arcengine sevenzip_dll)
+    add_test(NAME arcengine COMMAND test_arcengine "${sz_dll_built}")
+    set_tests_properties(arcengine PROPERTIES SKIP_RETURN_CODE 77)
+
+    # ConquerorArc.exe: the worker process for archive jobs (src/arc/worker.c), next to Conqueror.exe and 7z.dll.
+    add_executable(ConquerorArc WIN32 src/arc/worker.c)
+    target_compile_options(ConquerorArc PRIVATE ${SPLORER_WARNINGS})
+    target_link_libraries(ConquerorArc PRIVATE conq_arcengine shell32)
+    target_link_options(ConquerorArc PRIVATE /STACK:8388608)
+    add_dependencies(ConquerorArc sevenzip_dll)
+    add_dependencies(Conqueror ConquerorArc)
+    add_dependencies(test_arc ConquerorArc)
+endif()
 
 # Large-folder benchmark: bench_fs <folder> (make one with tools/make_fixture.ps1).
 add_executable(bench_fs tests/bench_fs.c)

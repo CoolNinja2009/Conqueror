@@ -11,6 +11,31 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-16, claude, archive engine (milestone 5)
+- Changed: `CMakeLists.txt` builds 7-Zip 26.06 with its own makefiles (`sevenzip_dll`, and `sevenzip_console` for
+  the fixture script only). The source and the nmake output stay in `.deps/7zip-26.06` (`SPLORER_DEPS_CACHE`,
+  ignored by git), which all build folders share: a new build folder does not download or build 7-Zip again.
+  New `src/arc/`: `arc7.h` and `adapter.cpp` (the only C++ file: 7z.dll's COM interfaces behind a C interface, no
+  policy), `engine.h` and `engine.c` (all policy: format choice, path checks, links, alternate streams and anti
+  items refused, conflicts, byte limit and free space, `.part` temporary files, create and update through a
+  temporary sibling that is opened again and tested before it gets its name, volumes, tar.gz), `journal.h` and
+  `journal.c` (the recovery journal, in `splorer_core`, with `arc_recover` and `arc_recover_job`), `proto.h` (frames
+  of at most 1 MiB), `worker.c` (`ConquerorArc.exe`). New host API `src/arc.h` and `src/arc.c` (ops.h style: start,
+  questions for password and conflict, cancel, progress, items, finished). Packaging installs `ConquerorArc.exe`
+  and `7z.dll` with `licenses/7-zip`. THIRD_PARTIES.md and README.md have 7-Zip.
+- Checked: MSVC Release with no new warnings; `src/arc.c` and `src/arc/journal.c` also compile with GCC and the
+  project's warning flags. ctest 17 of 17 with `CONQ_ARC_FIXTURE=%TEMP%\conq-arc-fixture`: `arcengine` (216 checks:
+  round trips for ZIP, 7z, tar and tar.gz; passwords with encrypted names; volumes; conflicts; byte limit; a junction
+  made between two items; cancel; update; recovery; every fixture archive, the broken ones and the unsafe ones) and
+  `arc` (46 checks through the worker: questions, the command line has only `--pipe` and two numbers, cancel during
+  an update and a stopped worker keep the original unchanged and leave no temporary file, a frame over 1 MiB ends
+  the job with a protocol error). Archives that the engine made pass `7z t`; its ZIP opens with `Expand-Archive`.
+- Open: the archive UI task calls `arc_recover` at start (not done here: no change to `main.c` or `ui_*.c`). 7-Zip
+  frees the password copy that it gets as a BSTR; the engine cannot clear that copy. `arc_items` gives the list only
+  after the job ends (enough for the UI task to start; a list that grows while it is read needs a change). The owner
+  must review the LGPL source arrangement and the unRAR restriction before a release. The old `build-gcc` folder
+  belongs to the former project name and does not build; make a new GCC folder for a full GCC check.
+
 ## 2026-12-16, claude, accessibility part 3 (milestone 5)
 - Changed in Bare: `bare_a11y_value` and `bare_ctx_a11y_set_value` (a screen reader sets a slider: UIA
   `RangeValue.SetValue` in `src/backend/uia_win32.c`, which refuses a disabled, read-only or out-of-range request;

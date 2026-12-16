@@ -378,6 +378,12 @@ build-gcc\bin\Conqueror.exe
 
 Both compilers build warning-free at `/W4` and `-Wall -Wextra -Wpedantic -Wshadow`.
 
+The MSVC build also fetches the 7-Zip 26.06 source and builds `7z.dll` with 7-Zip's own makefiles. The Visual
+Studio C++ tools give `nmake` and `ml64` for this. The first build of `7z.dll` takes some minutes. The source and
+the built `7z.dll` stay in `.deps\7zip-26.06` (`SPLORER_DEPS_CACHE`), which all build folders share, so a new build
+folder downloads and builds 7-Zip again only when you remove that folder. Use `-DSPLORER_ARCHIVES=OFF` to build
+without the archive engine (the default with GCC).
+
 ### The icon
 
 Save the artwork as `res/icon.png`, then run `python tools/make_icon.py` (needs Pillow) and configure

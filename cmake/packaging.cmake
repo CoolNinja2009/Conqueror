@@ -63,6 +63,16 @@ if(splorer_rg)
     install(FILES ${rg_licenses} DESTINATION licenses/ripgrep COMPONENT app)
 endif()
 
+# 7-Zip (splorer_7z_dll, set in CMakeLists.txt): 7z.dll next to Conqueror.exe, unchanged, with the license files
+# from the source package's DOC folder.
+if(splorer_7z_dll)
+    install(FILES "${splorer_7z_dll}" DESTINATION . COMPONENT app)
+    install(TARGETS ConquerorArc RUNTIME DESTINATION . COMPONENT app)   # the archive worker (src/arc/worker.c)
+    foreach(name License.txt copying.txt unRarLicense.txt readme.txt)
+        install(FILES "${sevenzip_SOURCE_DIR}/DOC/${name}" DESTINATION licenses/7-zip COMPONENT app)
+    endforeach()
+endif()
+
 # The VLC helper always; LibVLC (LGPL 2.1) only when SPLORER_VLC_RUNTIME names one to ship. Its plugins are
 # installed unchanged, with VLC's license next to them and plugins.dat made at build time.
 install(TARGETS ConquerorVLC RUNTIME DESTINATION . COMPONENT app)

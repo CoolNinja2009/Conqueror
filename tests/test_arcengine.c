@@ -1,0 +1,684 @@
+/* The archive engine in process (src/arc/engine.c with 7z.dll). Part 1 makes its own archives in a disposable
+ * fixture: round trips for ZIP, 7z, tar and tar.gz, passwords, volumes, conflicts, the byte limit, a junction
+ * planted between items, cancel, update, create refusals and the recovery journal. Part 2 reads the folder that
+ * tools/make_archive_fixture.ps1 made (CONQ_ARC_FIXTURE); without it, part 2 is skipped.
+ * Usage: test_arcengine <path of 7z.dll>. Exit 77 (skipped) when 7z.dll is not there. */
+#include "test.h"
+#include "arc/engine.h"
+
+#include <stdlib.h>
+
+#define countof(a) ((int)(sizeof(a) / sizeof((a)[0])))
+#define BIG 300000
+
+/* ---- the IO callbacks ---------------------------------------------------------------------------------- */
+
+typedef struct T {
+    const wchar_t *password;   /* NULL: no password */
+    int asked, entries, refused_link, refused_path, refused_outside;
+    bool saw_wrong;
+    ArcRule answer;            /* for conflicts */
+    int conflicts;
+    int cancel_after;          /* progress calls before cancel; 0 = never */
+    int progress_calls;
+    const wchar_t *junction, *junction_to;   /* made after the first extracted item */
+    bool junction_made;
+    wchar_t names[64][96];
+    int name_count;
+} T;
+
+static bool t_password(void *u, bool wrong, wchar_t *buf, int cap) {
+    T *t = u;
+    t->asked++;
+    t->saw_wrong |= wrong;
+    if (!t->password) return false;
+    wcsncpy_s(buf, (size_t)cap, t->password, _TRUNCATE);
+    return true;
+}
+
+static ArcRule t_conflict(void *u, const wchar_t *rel, uint64_t ns, uint64_t nm, uint64_t os, uint64_t om, bool *all) {
+    (void)rel; (void)ns; (void)nm; (void)os; (void)om;
+    T *t = u;
+    t->conflicts++;
+    *all = false;
+    return t->answer;
+}
+
+static void t_progress(void *u, ArcPhase ph, uint64_t done, uint64_t total) {
+    (void)ph; (void)done; (void)total;
+    T *t = u;
+    t->progress_calls++;
+}
+
+static bool t_cancelled(void *u) {
+    T *t = u;
+    return t->cancel_after && t->progress_calls >= t->cancel_after;
+}
+
+static void t_entry(void *u, const ArcEntry *e) {
+    T *t = u;
+    if (t->name_count < 64) wcsncpy_s(t->names[t->name_count++], 96, e->path, _TRUNCATE);
+    t->entries++;
+}
+
+static void t_item(void *u, uint32_t index, const wchar_t *path, ArcItemState st, ArcWhy why, uint32_t detail) {
+    (void)index; (void)path; (void)detail;
+    T *t = u;
+    if (st == ARC_ITEM_REFUSED) {
+        if (why == ARC_WHY_LINK) t->refused_link++;
+        if (why == ARC_WHY_PATH) t->refused_path++;
+        if (why == ARC_WHY_OUTSIDE) t->refused_outside++;
+    }
+}
+
+static void t_after(void *u, uint32_t index) {
+    (void)index;
+    T *t = u;
+    if (t->junction && !t->junction_made) {
+        wchar_t cmd[MAX_PATH * 6];
+        _snwprintf(cmd, countof(cmd), L"cmd.exe /d /c mklink /J \"%ls\" \"%ls\" >nul 2>nul", t->junction, t->junction_to);
+        t->junction_made = _wsystem(cmd) == 0;
+    }
+}
+
+static ArcIO io_of(T *t) {
+    ArcIO io;
+    memset(&io, 0, sizeof io);
+    io.user = t;
+    io.password = t_password;
+    io.conflict = t_conflict;
+    io.progress = t_progress;
+    io.entry = t_entry;
+    io.item = t_item;
+    io.cancelled = t_cancelled;
+    io.after_item = t_after;
+    return io;
+}
+
+/* ---- helpers ------------------------------------------------------------------------------------------- */
+
+static wchar_t journal[MAX_PATH * 2];
+
+static ArcResult run(const ArcRequest *r, T *t) {
+    ArcIO io = io_of(t);
+    ArcResult res;
+    arc_engine_run(r, &io, false, &res);
+    return res;
+}
+
+static ArcRequest req(ArcOp op, const wchar_t *archive) {
+    ArcRequest r;
+    memset(&r, 0, sizeof r);
+    r.op = op;
+    r.archive = archive;
+    r.journal_dir = journal;
+    r.level = 5;
+    return r;
+}
+
+static void fx_data(const wchar_t *rel, size_t n, unsigned seed) {
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, rel);
+    unsigned char *b = malloc(n);
+    for (size_t i = 0; i < n; i++) { seed = seed * 1103515245u + 12345u; b[i] = (unsigned char)(seed >> 16); }
+    HANDLE h = CreateFileW(p, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD w;
+    if (h != INVALID_HANDLE_VALUE) { WriteFile(h, b, (DWORD)n, &w, NULL); CloseHandle(h); }
+    free(b);
+}
+
+static char *slurp(const wchar_t *path, size_t *n) {
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    LARGE_INTEGER sz;
+    GetFileSizeEx(h, &sz);
+    char *b = malloc((size_t)sz.QuadPart + 1);
+    DWORD got = 0;
+    ReadFile(h, b, (DWORD)sz.QuadPart, &got, NULL);
+    CloseHandle(h);
+    b[got] = 0;
+    *n = got;
+    return b;
+}
+
+static bool same_file(const wchar_t *a, const wchar_t *b) {
+    size_t na = 0, nb = 0;
+    char *x = slurp(a, &na), *y = slurp(b, &nb);
+    bool same = x && y && na == nb && !memcmp(x, y, na);
+    free(x);
+    free(y);
+    return same;
+}
+
+static bool there(const wchar_t *rel) {
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, rel);
+    return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
+}
+
+/* Whether the folder (and its subfolders) has a file whose name has ".conq-" in it. */
+static bool has_temp(const wchar_t *dir) {
+    wchar_t pat[MAX_PATH * 2];
+    _snwprintf(pat, countof(pat), L"%ls\\*", dir);
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileW(pat, &fd);
+    bool found = false;
+    if (f == INVALID_HANDLE_VALUE) return false;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        if (wcsstr(fd.cFileName, L".conq-")) found = true;
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            wchar_t sub[MAX_PATH * 2];
+            _snwprintf(sub, countof(sub), L"%ls\\%ls", dir, fd.cFileName);
+            found |= has_temp(sub);
+        }
+    } while (!found && FindNextFileW(f, &fd));
+    FindClose(f);
+    return found;
+}
+
+/* The source tree: Unicode names, an empty folder, a 0-byte file, nesting and a 300 KB random file. */
+static void make_source(void) {
+    fx_dir(L"src");
+    fx_dir(L"src\\tree");
+    fx_file(L"src\\tree\\hello.txt", "hello from the archive engine\r\n");
+    fx_file(L"src\\tree\\zero.bin", NULL);
+    fx_dir(L"src\\tree\\empty");
+    fx_dir(L"src\\tree\\a");
+    fx_dir(L"src\\tree\\a\\b");
+    fx_file(L"src\\tree\\a\\b\\deep.txt", "deep");
+    fx_dir(L"src\\tree\\\x041f\x0430\x043f\x043a\x0430");
+    fx_file(L"src\\tree\\\x041f\x0430\x043f\x043a\x0430\\\x0444.txt", "cyrillic");
+    fx_data(L"src\\tree\\big.bin", BIG, 7);
+}
+
+static const wchar_t *tree_files[] = {
+    L"hello.txt", L"zero.bin", L"a\\b\\deep.txt", L"\x041f\x0430\x043f\x043a\x0430\\\x0444.txt", L"big.bin",
+};
+
+static void check_tree(const wchar_t *out_rel) {
+    for (int i = 0; i < countof(tree_files); i++) {
+        wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2], ra[MAX_PATH], rb[MAX_PATH];
+        _snwprintf(ra, MAX_PATH, L"src\\tree\\%ls", tree_files[i]);
+        _snwprintf(rb, MAX_PATH, L"%ls\\%ls", out_rel, tree_files[i]);
+        fx_path(a, ra);
+        fx_path(b, rb);
+        CHECK(same_file(a, b));
+    }
+    wchar_t e[MAX_PATH];
+    _snwprintf(e, MAX_PATH, L"%ls\\empty", out_rel);
+    CHECK(there(e));
+}
+
+static ArcResult create(const wchar_t *rel, ArcKind kind, T *t, const wchar_t *src_rel) {
+    wchar_t arc[MAX_PATH * 2], src[MAX_PATH * 2];
+    fx_path(arc, rel);
+    fx_path(src, src_rel ? src_rel : L"src\\tree");
+    ArcSource s = { src, L"tree" };
+    ArcRequest r = req(ARC_OP_CREATE, arc);
+    r.kind = kind;
+    r.sources = &s;
+    r.source_count = 1;
+    r.password = t->password != NULL;
+    r.encrypt_headers = true;
+    return run(&r, t);
+}
+
+static ArcResult extract(const wchar_t *rel, const wchar_t *dest_rel, ArcRule rule, T *t) {
+    wchar_t arc[MAX_PATH * 2], dest[MAX_PATH * 2];
+    fx_path(arc, rel);
+    fx_path(dest, dest_rel);
+    CreateDirectoryW(dest, NULL);
+    ArcRequest r = req(ARC_OP_EXTRACT, arc);
+    r.dest = dest;
+    r.rule = rule;
+    return run(&r, t);
+}
+
+static ArcResult list(const wchar_t *rel, T *t) {
+    wchar_t arc[MAX_PATH * 2];
+    fx_path(arc, rel);
+    ArcRequest r = req(ARC_OP_LIST, arc);
+    return run(&r, t);
+}
+
+/* ---- part 1 -------------------------------------------------------------------------------------------- */
+
+TEST(round_trips) {
+    static const struct { const wchar_t *name; ArcKind kind; } k[] = {
+        { L"t.zip", ARC_KIND_ZIP }, { L"t.7z", ARC_KIND_7Z }, { L"t.tar", ARC_KIND_TAR }, { L"t.tgz", ARC_KIND_TGZ },
+    };
+    for (int i = 0; i < countof(k); i++) {
+        T t = { 0 };
+        ArcResult r = create(k[i].name, k[i].kind, &t, NULL);
+        CHECK(r.status == ARC_OK);
+        if (r.status != ARC_OK) printf("  %ls: create status %d, error %u\n", k[i].name, r.status, r.error);
+        CHECK(r.done == 10);   /* tree, 5 files, 4 folders below tree */
+        T l = { 0 };
+        CHECK(list(k[i].name, &l).status == ARC_OK);
+        CHECK(l.entries == 10);
+        wchar_t out[MAX_PATH];
+        _snwprintf(out, MAX_PATH, L"out-%d", i);
+        T x = { 0 };
+        r = extract(k[i].name, out, ARC_RULE_ASK, &x);
+        CHECK(r.status == ARC_OK);
+        CHECK(r.failed == 0 && r.refused == 0);
+        wchar_t tree[MAX_PATH];
+        _snwprintf(tree, MAX_PATH, L"%ls\\tree", out);
+        check_tree(tree);
+        wchar_t full[MAX_PATH * 2], keep[MAX_PATH], to[MAX_PATH * 2];
+        if (GetEnvironmentVariableW(L"CONQ_ARC_KEEP", keep, MAX_PATH)) {   /* for checks with other tools */
+            fx_path(full, k[i].name);
+            _snwprintf(to, countof(to), L"%ls\\%ls", keep, k[i].name);
+            CopyFileW(full, to, FALSE);
+        }
+        fx_path(full, out);
+        CHECK(!has_temp(full));
+        CHECK(!has_temp(fixture_root));
+    }
+}
+
+TEST(passwords) {
+    T t = { .password = L"s3cret \x00e9" };
+    CHECK(create(L"p.7z", ARC_KIND_7Z, &t, NULL).status == ARC_OK);
+    T none = { 0 };
+    CHECK(list(L"p.7z", &none).status == ARC_NO_PASSWORD);   /* the names are encrypted too */
+    T wrong = { .password = L"nope" };
+    CHECK(list(L"p.7z", &wrong).status == ARC_WRONG_PASSWORD);
+    T right = { .password = L"s3cret \x00e9" };
+    CHECK(list(L"p.7z", &right).status == ARC_OK);
+    CHECK(right.asked == 1);
+    T x = { .password = L"s3cret \x00e9" };
+    CHECK(extract(L"p.7z", L"pout", ARC_RULE_ASK, &x).status == ARC_OK);
+    check_tree(L"pout\\tree");
+
+    T z = { .password = L"zip-pass" };
+    CHECK(create(L"p.zip", ARC_KIND_ZIP, &z, NULL).status == ARC_OK);
+    T zl = { 0 };
+    CHECK(list(L"p.zip", &zl).status == ARC_OK);   /* zip names are not encrypted */
+    CHECK(zl.entries == 10);
+    T zw = { .password = L"bad" };
+    ArcResult r = extract(L"p.zip", L"pzw", ARC_RULE_ASK, &zw);
+    CHECK(r.status == ARC_WRONG_PASSWORD);
+    CHECK(!has_temp(fixture_root));
+    T zr = { .password = L"zip-pass" };
+    CHECK(extract(L"p.zip", L"pzr", ARC_RULE_ASK, &zr).status == ARC_OK);
+    check_tree(L"pzr\\tree");
+
+    /* a wrong password ends the run; the second run says so to the password callback */
+    wchar_t arc[MAX_PATH * 2];
+    fx_path(arc, L"p.7z");
+    ArcRequest q = req(ARC_OP_LIST, arc);
+    T again = { .password = L"s3cret \x00e9" };
+    ArcIO io = io_of(&again);
+    ArcResult res;
+    arc_engine_run(&q, &io, true, &res);
+    CHECK(res.status == ARC_OK);
+    CHECK(again.saw_wrong);
+
+    T tar = { .password = L"x" };
+    ArcResult tr = create(L"p.tar", ARC_KIND_TAR, &tar, NULL);
+    CHECK(tr.status == ARC_REFUSED && tr.refusal == ARC_REFUSE_FORMAT);
+}
+
+TEST(volumes) {
+    wchar_t arc[MAX_PATH * 2], src[MAX_PATH * 2];
+    fx_path(arc, L"v.7z");
+    fx_path(src, L"src\\tree");
+    ArcSource s = { src, L"tree" };
+    ArcRequest r = req(ARC_OP_CREATE, arc);
+    r.kind = ARC_KIND_7Z;
+    r.level = 0;   /* store: the random file keeps its size, so there are several volumes */
+    r.volume_size = 100000;
+    r.sources = &s;
+    r.source_count = 1;
+    T t = { 0 };
+    CHECK(run(&r, &t).status == ARC_OK);
+    CHECK(there(L"v.7z.001") && there(L"v.7z.002") && there(L"v.7z.003") && there(L"v.7z.004"));
+    CHECK(!there(L"v.7z"));
+    T l = { 0 };
+    CHECK(list(L"v.7z.001", &l).status == ARC_OK);
+    CHECK(l.entries == 10);
+    T x = { 0 };
+    CHECK(extract(L"v.7z.001", L"vout", ARC_RULE_ASK, &x).status == ARC_OK);
+    check_tree(L"vout\\tree");
+
+    wchar_t first[MAX_PATH * 2];
+    fx_path(first, L"v.7z.001");
+    ArcRequest u = req(ARC_OP_UPDATE, first);
+    ArcUpdateOp del = { ARC_EDIT_DELETE, L"tree\\hello.txt", NULL, NULL };
+    u.edits = &del;
+    u.edit_count = 1;
+    T ut = { 0 };
+    ArcResult ur = run(&u, &ut);
+    CHECK(ur.status == ARC_REFUSED && ur.refusal == ARC_REFUSE_SPLIT);
+}
+
+TEST(conflicts) {
+    T a = { 0 };
+    CHECK(extract(L"t.zip", L"conf", ARC_RULE_ASK, &a).status == ARC_OK);
+    fx_file(L"conf\\tree\\hello.txt", "mine");
+
+    T skip = { 0 };
+    ArcResult r = extract(L"t.zip", L"conf", ARC_RULE_SKIP, &skip);
+    CHECK(r.status == ARC_OK);
+    CHECK(r.skipped == 5);
+    size_t n = 0;
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, L"conf\\tree\\hello.txt");
+    char *b = slurp(p, &n);
+    CHECK(b && !strcmp(b, "mine"));
+    free(b);
+
+    T both = { 0 };
+    r = extract(L"t.zip", L"conf", ARC_RULE_KEEP_BOTH, &both);
+    CHECK(r.status == ARC_OK);
+    CHECK(there(L"conf\\tree\\hello (2).txt"));
+
+    T ask = { .answer = ARC_RULE_REPLACE };
+    r = extract(L"t.zip", L"conf", ARC_RULE_ASK, &ask);
+    CHECK(r.status == ARC_OK);
+    CHECK(ask.conflicts == 5);
+    wchar_t orig[MAX_PATH * 2];
+    fx_path(orig, L"src\\tree\\hello.txt");
+    CHECK(same_file(orig, p));
+
+    T stop = { .answer = ARC_RULE_ASK };   /* ASK as the answer means cancel */
+    r = extract(L"t.zip", L"conf", ARC_RULE_ASK, &stop);
+    CHECK(r.status == ARC_CANCELLED);
+    CHECK(stop.conflicts == 1);
+    CHECK(!has_temp(fixture_root));
+}
+
+TEST(byte_limit) {
+    wchar_t arc[MAX_PATH * 2], dest[MAX_PATH * 2];
+    fx_path(arc, L"t.7z");
+    fx_path(dest, L"limit");
+    CreateDirectoryW(dest, NULL);
+    ArcRequest r = req(ARC_OP_EXTRACT, arc);
+    r.dest = dest;
+    r.byte_limit = 100000;   /* less than big.bin */
+    T t = { 0 };
+    ArcResult res = run(&r, &t);
+    CHECK(res.status == ARC_LIMIT);
+    CHECK(res.bytes_out <= 100000);
+    CHECK(!there(L"limit\\tree\\big.bin"));
+    CHECK(!has_temp(dest));
+}
+
+TEST(junction_between_items) {
+    /* a.txt first, then b\c.txt; after a.txt the test makes dest\b a junction to a folder outside dest */
+    fx_dir(L"jsrc");
+    fx_file(L"jsrc\\a.txt", "a");
+    fx_dir(L"jsrc\\b");
+    fx_file(L"jsrc\\b\\c.txt", "c");
+    fx_dir(L"outside");
+    wchar_t arc[MAX_PATH * 2], s1[MAX_PATH * 2], s2[MAX_PATH * 2];
+    fx_path(arc, L"j.zip");
+    fx_path(s1, L"jsrc\\a.txt");
+    fx_path(s2, L"jsrc\\b\\c.txt");
+    ArcSource s[2] = { { s1, L"a.txt" }, { s2, L"b\\c.txt" } };
+    ArcRequest r = req(ARC_OP_CREATE, arc);
+    r.kind = ARC_KIND_ZIP;
+    r.sources = s;
+    r.source_count = 2;
+    T t = { 0 };
+    CHECK(run(&r, &t).status == ARC_OK);
+
+    wchar_t link[MAX_PATH * 2], to[MAX_PATH * 2];
+    fx_path(link, L"jout\\b");
+    fx_path(to, L"outside");
+    T x = { .junction = link, .junction_to = to };
+    ArcResult res = extract(L"j.zip", L"jout", ARC_RULE_ASK, &x);
+    CHECK(x.junction_made);
+    CHECK(res.status == ARC_PARTIAL);
+    CHECK(x.refused_outside == 1);
+    CHECK(there(L"jout\\a.txt"));
+    CHECK(!there(L"outside\\c.txt"));
+    RemoveDirectoryW(link);
+}
+
+TEST(cancel) {
+    T t = { .cancel_after = 2 };
+    ArcResult r = extract(L"t.7z", L"cancel", ARC_RULE_ASK, &t);
+    CHECK(r.status == ARC_CANCELLED);
+    CHECK(!has_temp(fixture_root));
+    T c = { .cancel_after = 1 };
+    r = create(L"cancelled.7z", ARC_KIND_7Z, &c, NULL);
+    CHECK(r.status == ARC_CANCELLED);
+    CHECK(!there(L"cancelled.7z"));
+    CHECK(!has_temp(fixture_root));
+}
+
+TEST(update) {
+    T t = { 0 };
+    CHECK(create(L"u.zip", ARC_KIND_ZIP, &t, NULL).status == ARC_OK);
+    fx_file(L"src\\new.txt", "new file");
+    wchar_t arc[MAX_PATH * 2], add[MAX_PATH * 2];
+    fx_path(arc, L"u.zip");
+    fx_path(add, L"src\\new.txt");
+    ArcUpdateOp ops[3] = {
+        { ARC_EDIT_ADD, L"tree/new.txt", add, NULL },
+        { ARC_EDIT_RENAME, L"tree\\a", NULL, L"tree\\renamed" },
+        { ARC_EDIT_DELETE, L"tree\\zero.bin", NULL, NULL },
+    };
+    ArcRequest r = req(ARC_OP_UPDATE, arc);
+    r.edits = ops;
+    r.edit_count = 3;
+    T u = { 0 };
+    ArcResult res = run(&r, &u);
+    CHECK(res.status == ARC_OK);
+    CHECK(res.done == 1);
+    T l = { 0 };
+    CHECK(list(L"u.zip", &l).status == ARC_OK);
+    CHECK(l.entries == 10);   /* +new.txt, -zero.bin */
+    T x = { 0 };
+    CHECK(extract(L"u.zip", L"uout", ARC_RULE_ASK, &x).status == ARC_OK);
+    CHECK(there(L"uout\\tree\\new.txt"));
+    CHECK(there(L"uout\\tree\\renamed\\b\\deep.txt"));
+    CHECK(!there(L"uout\\tree\\a"));
+    CHECK(!there(L"uout\\tree\\zero.bin"));
+    CHECK(!has_temp(fixture_root));
+
+    /* a rename onto a name that is there */
+    ArcUpdateOp clash = { ARC_EDIT_RENAME, L"tree\\hello.txt", NULL, L"tree\\big.bin" };
+    r.edits = &clash;
+    r.edit_count = 1;
+    T c = { 0 };
+    CHECK(run(&r, &c).status == ARC_EXISTS);
+
+    /* the archive changed since it was read */
+    r.edits = ops + 2;
+    r.expect_size = 1;
+    T ch = { 0 };
+    res = run(&r, &ch);
+    CHECK(res.status == ARC_REFUSED && res.refusal == ARC_REFUSE_CHANGED);
+
+    /* a .tgz is one compressed stream: no update */
+    wchar_t tgz[MAX_PATH * 2];
+    fx_path(tgz, L"t.tgz");
+    ArcRequest g = req(ARC_OP_UPDATE, tgz);
+    g.edits = ops + 2;
+    g.edit_count = 1;
+    T gt = { 0 };
+    res = run(&g, &gt);
+    CHECK(res.status == ARC_REFUSED && res.refusal == ARC_REFUSE_STREAM);
+}
+
+TEST(create_refusals) {
+    T t = { 0 };
+    ArcResult r = create(L"t.zip", ARC_KIND_ZIP, &t, NULL);
+    CHECK(r.status == ARC_EXISTS);
+
+    wchar_t arc[MAX_PATH * 2], src[MAX_PATH * 2];
+    fx_path(arc, L"t.zip");
+    fx_path(src, L"src\\tree\\hello.txt");
+    ArcSource s = { src, L"only.txt" };
+    ArcRequest q = req(ARC_OP_CREATE, arc);
+    q.kind = ARC_KIND_ZIP;
+    q.sources = &s;
+    q.source_count = 1;
+    q.rule = ARC_RULE_REPLACE;
+    T rep = { 0 };
+    CHECK(run(&q, &rep).status == ARC_OK);
+    T l = { 0 };
+    CHECK(list(L"t.zip", &l).status == ARC_OK);
+    CHECK(l.entries == 1);
+
+    ArcSource bad = { src, L"..\\escape.txt" };
+    q.sources = &bad;
+    T b = { 0 };
+    r = run(&q, &b);
+    CHECK(r.status == ARC_REFUSED);
+
+    /* a junction in the sources is refused, not followed */
+    fx_dir(L"lsrc");
+    fx_file(L"lsrc\\real.txt", "real");
+    wchar_t link[MAX_PATH * 2], to[MAX_PATH * 2], cmd[MAX_PATH * 6];
+    fx_path(link, L"lsrc\\jump");
+    fx_path(to, L"src");
+    _snwprintf(cmd, countof(cmd), L"cmd.exe /d /c mklink /J \"%ls\" \"%ls\" >nul 2>nul", link, to);
+    CHECK(_wsystem(cmd) == 0);
+    T lt = { 0 };
+    r = create(L"l.zip", ARC_KIND_ZIP, &lt, L"lsrc");
+    CHECK(r.status == ARC_PARTIAL);
+    CHECK(lt.refused_link == 1);
+    T ll = { 0 };
+    CHECK(list(L"l.zip", &ll).status == ARC_OK);
+    CHECK(ll.entries == 2);   /* tree and tree\real.txt */
+    RemoveDirectoryW(link);
+
+    T na = { 0 };
+    fx_data(L"noise.txt", 4000, 3);
+    CHECK(list(L"noise.txt", &na).status == ARC_NOT_ARCHIVE);
+}
+
+TEST(recovery) {
+    wchar_t temp[MAX_PATH * 2], final[MAX_PATH * 2];
+    fx_file(L"r1.tmp", "writing");
+    fx_path(temp, L"r1.tmp");
+    fx_path(final, L"r1.final");
+    const wchar_t *tt[1] = { temp }, *ff[1] = { final };
+    CHECK(arc_journal_write(journal, 1, false, tt, ff, 1));
+    CHECK(arc_recover(journal) == 1);
+    CHECK(!there(L"r1.tmp") && !there(L"r1.final"));
+
+    fx_file(L"r2.tmp", "publishing");
+    fx_path(temp, L"r2.tmp");
+    fx_path(final, L"r2.final");
+    CHECK(arc_journal_write(journal, 2, true, tt, ff, 1));
+    CHECK(arc_recover(journal) == 1);
+    CHECK(!there(L"r2.tmp") && there(L"r2.final"));
+    CHECK(arc_recover(journal) == 0);
+}
+
+/* ---- part 2: the fixture of tools/make_archive_fixture.ps1 --------------------------------------------- */
+
+static wchar_t fixture[MAX_PATH];
+
+static ArcResult fx_run(ArcOp op, const wchar_t *rel, const wchar_t *dest_rel, T *t) {
+    wchar_t arc[MAX_PATH * 2], dest[MAX_PATH * 2];
+    _snwprintf(arc, countof(arc), L"%ls\\%ls", fixture, rel);
+    ArcRequest r = req(op, arc);
+    if (dest_rel) {
+        fx_path(dest, dest_rel);
+        CreateDirectoryW(dest, NULL);
+        r.dest = dest;
+        r.rule = ARC_RULE_SKIP;
+    }
+    return run(&r, t);
+}
+
+static void check_fixture_tree(const wchar_t *out_rel) {
+    static const wchar_t *files[] = {
+        L"hello.txt", L"zero.bin", L"random-20mb.bin", L"nested\\d01\\d02\\d03\\d04\\d05\\d06\\d07\\d08\\d09\\d10\\deep.txt",
+        L"\x041f\x0430\x043f\x043a\x0430\\\x0444\x0430\x0439\x043b.txt",
+    };
+    for (int i = 0; i < countof(files); i++) {
+        wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2];
+        _snwprintf(a, countof(a), L"%ls\\source\\%ls", fixture, files[i]);
+        _snwprintf(b, countof(b), L"%ls\\%ls\\%ls", fixture_root, out_rel, files[i]);
+        CHECK(same_file(a, b));
+    }
+}
+
+TEST(fixture_archives) {
+    static const struct { const wchar_t *rel; bool pw; } good[] = {
+        { L"archives\\fixture.zip", false }, { L"archives\\fixture.7z", false }, { L"archives\\solid.7z", false },
+        { L"archives\\fixture.tar.gz", false }, { L"archives\\encrypted.7z", true }, { L"archives\\encrypted.zip", true },
+        { L"archives\\split.7z.001", false },
+    };
+    for (int i = 0; i < countof(good); i++) {
+        T t = { .password = good[i].pw ? L"fixture-pass" : NULL };
+        CHECK(fx_run(ARC_OP_TEST, good[i].rel, NULL, &t).status == ARC_OK);
+        wchar_t out[MAX_PATH];
+        _snwprintf(out, MAX_PATH, L"fx-%d", i);
+        T x = { .password = good[i].pw ? L"fixture-pass" : NULL };
+        ArcResult r = fx_run(ARC_OP_EXTRACT, good[i].rel, out, &x);
+        CHECK(r.status == ARC_OK);
+        if (r.status != ARC_OK) printf("  %ls: status %d, error %u\n", good[i].rel, r.status, r.error);
+        check_fixture_tree(out);
+        fx_remove_tree(fixture_root);   /* the 20 MB files add up */
+        CreateDirectoryW(fixture_root, NULL);
+    }
+    T np = { 0 };
+    CHECK(fx_run(ARC_OP_LIST, L"archives\\encrypted.7z", NULL, &np).status == ARC_NO_PASSWORD);
+
+    static const wchar_t *broken[] = { L"broken\\truncated.7z", L"broken\\split-missing.7z.001", L"broken\\random.zip" };
+    for (int i = 0; i < countof(broken); i++) {
+        T t = { 0 };
+        ArcResult r = fx_run(ARC_OP_TEST, broken[i], NULL, &t);
+        CHECK(r.status == ARC_BROKEN || r.status == ARC_NOT_ARCHIVE || r.status == ARC_PARTIAL);
+        if (r.status == ARC_OK) printf("  %ls opened as good\n", broken[i]);
+    }
+}
+
+TEST(fixture_unsafe) {
+    T t = { 0 };
+    ArcResult r = fx_run(ARC_OP_EXTRACT, L"unsafe\\unsafe.zip", L"zout", &t);
+    CHECK(r.status == ARC_PARTIAL);
+    CHECK(r.refused == 7);
+    CHECK(t.refused_path == 7);
+    CHECK(r.done == 1 && r.skipped == 1);   /* Case.txt and case.txt are one name on Windows */
+    CHECK(!there(L"evil.txt") && !there(L"zout\\evil.txt"));
+
+    T l = { 0 };
+    r = fx_run(ARC_OP_EXTRACT, L"unsafe\\link.tar", L"lout", &l);
+    CHECK(r.status == ARC_PARTIAL);
+    CHECK(l.refused_link == 1);
+    CHECK(!there(L"lout\\link.txt"));
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) { printf("usage: test_arcengine <7z.dll>\n"); return 77; }
+    wchar_t dll[MAX_PATH];
+    MultiByteToWideChar(CP_UTF8, 0, argv[1], -1, dll, MAX_PATH);
+    for (wchar_t *s = dll; *s; s++) if (*s == L'/') *s = L'\\';
+    if (!arc_engine_load(dll)) { printf("7z.dll did not load: %ls\n", dll); return 77; }
+    fx_begin(L"arcengine");
+    fx_path(journal, L"journal");
+    make_source();
+    RUN(round_trips);
+    RUN(passwords);
+    RUN(volumes);
+    RUN(conflicts);
+    RUN(byte_limit);
+    RUN(junction_between_items);
+    RUN(cancel);
+    RUN(update);
+    RUN(create_refusals);
+    RUN(recovery);
+    DWORD n = GetEnvironmentVariableW(L"CONQ_ARC_FIXTURE", fixture, MAX_PATH);
+    bool skipped = !n || n >= MAX_PATH;
+    if (!skipped) {
+        fx_end();
+        fx_begin(L"arcengine-fx");
+        RUN(fixture_archives);
+        RUN(fixture_unsafe);
+    } else {
+        printf("fixture part skipped: set CONQ_ARC_FIXTURE\n");
+    }
+    fx_end();
+    int rc = TEST_EXIT();
+    return rc ? rc : 0;
+}

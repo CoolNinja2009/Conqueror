@@ -377,10 +377,12 @@ work); claude starts with accessibility and motion, which need nothing from them
   overlapping roots counted once. Done 2026-12-16. The owner must still do these checks at the machine: Narrator
   reads the size states and the tooltip; a real network share, a removable drive and a OneDrive folder stay empty
   until Calculate now, and a drive removed during a calculation gives Unavailable.
-- [ ] `[claude]` Archive engine (after the 7-Zip note): pinned 7-Zip source built into `7z.dll` by CMake, a worker
+- [x] `[claude]` Archive engine (after the 7-Zip note): pinned 7-Zip source built into `7z.dll` by CMake, a worker
   process with a small C++ adapter and a narrow C ABI, passwords over the private pipe only; list, test and extract
   with `arc_path_check`/`arc_path_inside` before and during writes and a byte limit; create and update through a
   sibling temporary archive that is verified before it replaces the original; split volumes staged together.
+  Done (2026-12-16): `src/arc/` (adapter, engine, journal, worker, protocol), `src/arc.h` host API,
+  `ConquerorArc.exe`, tests `arcengine` and `arc`. The call to `arc_recover` at start is for the archive UI task.
 - [ ] `[claude]` Archive UI: an archive opens as a tab (browse, filter, preview, extract selected or all, add by paste
   or drop, rename, delete where the format allows), Quick ZIP / Quick 7z / Compress…, the password prompt, conflicts,
   jobs in the transfer panel; opt-in archive associations in the installer; the capability table in README.
