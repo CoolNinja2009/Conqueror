@@ -81,5 +81,17 @@ set_tests_properties(net PROPERTIES TIMEOUT 120)
 # The installer ships the process beside Conqueror.exe. CONQUEROR_REMOTE tells cmake/NSIS.template.in to offer the
 # "Allow Conqueror network through the firewall" option (cmake/packaging.cmake adds this define).
 install(PROGRAMS "${remote_built}" DESTINATION . COMPONENT app)
+# The license notices of the Rust crates in the process (tools/rust_notices.ps1), made again when Cargo.lock changes.
+find_program(CONQUEROR_POWERSHELL NAMES powershell pwsh)
+set(remote_notices "${CMAKE_BINARY_DIR}/notices/ConquerorRemote-crates.txt")
+add_custom_command(
+    OUTPUT "${remote_notices}"
+    COMMAND "${CONQUEROR_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/rust_notices.ps1"
+            -Manifest "${CONQUEROR_REMOTE_DIR}/Cargo.toml" -Out "${remote_notices}" -Cargo "${CARGO}"
+    DEPENDS "${CONQUEROR_REMOTE_DIR}/Cargo.lock" "${CMAKE_CURRENT_SOURCE_DIR}/tools/rust_notices.ps1"
+    COMMENT "Collecting the license notices of the Rust crates"
+    VERBATIM)
+add_custom_target(remote_notices ALL DEPENDS "${remote_notices}")
+install(FILES "${remote_notices}" DESTINATION licenses RENAME "Rust crates (ConquerorRemote).txt" COMPONENT app)
 set(conqueror_nsis_remote "!define CONQUEROR_REMOTE
 ")
