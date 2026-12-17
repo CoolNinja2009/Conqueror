@@ -50,6 +50,8 @@ typedef struct Stream {
     bool valid;
     char type[16], codec[32], pix[32], tb[24];
     int  width, height, num, den, rate, channels, rotation;
+    int64_t dur_us;   /* the duration of the stream, when it has one */
+    bool have_dur;
 } Stream;
 
 #define MAX_STREAMS 32
@@ -66,7 +68,10 @@ static void apply_stream_field(Stream *st, const char *field, const char *val) {
     else if (!strcmp(field, "codec_name")) copy_text(st->codec, sizeof st->codec, val);
     else if (!strcmp(field, "pix_fmt")) copy_text(st->pix, sizeof st->pix, val);
     else if (!strcmp(field, "time_base")) copy_text(st->tb, sizeof st->tb, val);
-    else if (!strcmp(field, "width")) st->width = atoi(val);
+    else if (!strcmp(field, "duration")) {
+        int64_t v;
+        if (vedit_parse_time_us(val, &v)) { st->dur_us = v; st->have_dur = true; }
+    } else if (!strcmp(field, "width")) st->width = atoi(val);
     else if (!strcmp(field, "height")) st->height = atoi(val);
     else if (!strcmp(field, "sample_rate")) st->rate = atoi(val);
     else if (!strcmp(field, "channels")) st->channels = atoi(val);
@@ -139,7 +144,8 @@ bool vedit_parse_source(const char *text, VeditSource *out) {
     memset(out, 0, sizeof *out);
     copy_text(out->container, sizeof out->container, format);
     out->start_us = start;
-    out->duration_us = have_duration ? duration : 0;
+    /* A file from a browser recorder has no duration for the format ("N/A"): use the one of the video stream. */
+    out->duration_us = have_duration ? duration : (v->have_dur ? v->dur_us : 0);
     out->width = v->width;
     out->height = v->height;
     out->rotation = v->rotation;

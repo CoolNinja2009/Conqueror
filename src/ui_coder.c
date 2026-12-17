@@ -821,7 +821,8 @@ void ui_coder_window_close(void) {
 static const char *const TOO_DIFFERENT = "The texts are too different to compare here.";
 
 static bool same_disk(const PlatFileInfo *a, const PlatFileInfo *b) {
-    return plat_same_file(a, b) && a->size == b->size && a->written == b->written;
+    return plat_same_file(a, b) && a->size == b->size && a->written == b->written && a->attrs == b->attrs &&
+           a->links == b->links;
 }
 
 /* The watch gets the key of a document with a path after its first load (not archive copies, not Compare). */
@@ -1135,6 +1136,9 @@ static void on_check(EdDoc *d, EdLoad *r, int want) {
     bool same = r->info.kind == d->info.kind && r->info.hash == d->info.hash && r->info.disk.size == d->info.disk.size;
     if (same) {   /* the editor's own save, or a write of the same bytes: the identity and the time can be new */
         d->info.disk = r->info.disk;
+        /* The attribute and the link count can change with the same bytes (attrib -r): read them again. */
+        d->info.read_only = (d->info.read_only & ~(uint32_t)(ED_RO_ATTR | ED_RO_LINKS)) |
+                            (r->info.read_only & (ED_RO_ATTR | ED_RO_LINKS));
         if (d->bar == BAR_CHANGED) {
             edload_free(d->disk);
             d->disk = NULL;

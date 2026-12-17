@@ -249,6 +249,11 @@ static void apply(const Row *r) {
     bare_edit(BARE_ID("address"), BARE_EDIT_TEXT_END);
 }
 
+/* The review sheet text that came from the expansion of placeholders. Run it as it is: a second expansion would
+ * change a file name like "{dir}x.txt". The sheet text is editable: an edited text expands again when it runs. */
+static char reviewed_expanded[ADDR_MAX * 3];
+
+
 /* Enter. */
 static void commit(Tab *t) {
     if (M.hist) {
@@ -266,13 +271,15 @@ static void commit(Tab *t) {
     if (M.parse.review || app.paste_review) {   /* more than one command: review first */
         app.review_open = true;
         snprintf(app.review_text, sizeof app.review_text, "%s", text);
+        snprintf(reviewed_expanded, sizeof reviewed_expanded, "%s", M.has_placeholders ? text : "");
         return;
     }
     char err[300];
     char typed[ADDR_MAX * 3];
     snprintf(typed, sizeof typed, "%s", app.addr);
     app_end_edit();
-    if (ui_cmd_run_text(text, t, err, (int)sizeof err)) history_add(HIST_COMMAND, typed);
+    bool ran = M.has_placeholders ? ui_cmd_run_expanded(text, t, err, (int)sizeof err) : ui_cmd_run_text(text, t, err, (int)sizeof err);
+    if (ran) history_add(HIST_COMMAND, typed);
     else if (err[0]) app_toast("%s", err);
 }
 
@@ -281,7 +288,10 @@ bool ui_cmdline_review_run(Tab *t, const char *text) {
     if (skip_spaces(text)[0] != ':') return false;
     char err[300];
     app_end_edit();
-    if (ui_cmd_run_text(text, t, err, (int)sizeof err)) history_add(HIST_COMMAND, text);
+    bool done = reviewed_expanded[0] && !strcmp(text, reviewed_expanded);
+    reviewed_expanded[0] = 0;
+    bool ran = done ? ui_cmd_run_expanded(text, t, err, (int)sizeof err) : ui_cmd_run_text(text, t, err, (int)sizeof err);
+    if (ran) history_add(HIST_COMMAND, text);
     else if (err[0]) app_toast("%s", err);
     return true;
 }

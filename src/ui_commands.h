@@ -75,6 +75,8 @@ void ui_cmd_context(Tab *t, CmdContext *ctx);
 /* Runs every command of a ":" text, in order (placeholders put in first). Stops at the first command that is not
  * valid or that can't run, with the reason in err. */
 bool ui_cmd_run_text(const char *text, Tab *t, char *err, int cap);
+/* The same for a text with the placeholders already put in: it is not expanded again. */
+bool ui_cmd_run_expanded(const char *expanded, Tab *t, char *err, int cap);
 
 /* The unattended mode, for a rule run (ui_rules.c). Between begin and end, ui_cmd_run is the same code path as the
  * menus and the ":" line, but no question opens: a transfer uses `how` when a name is taken, and Delete starts with

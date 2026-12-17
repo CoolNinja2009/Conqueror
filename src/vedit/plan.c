@@ -372,6 +372,14 @@ static bool build_copy(const VeditList *l, VeditPlan *p, const wchar_t *ext, cha
     wchar_t name[64];
     int list_at = -1;
 
+    /* The journal accepts only a dot and 1 to 10 ASCII letters or digits. For another extension, use ".mkv". */
+    {
+        bool safe = ext[0] == L'.' && ext[1] && wcslen(ext) <= 11;
+        for (const wchar_t *e = ext + 1; safe && *e; e++)
+            if (!((*e >= L'0' && *e <= L'9') || (*e >= L'a' && *e <= L'z') || (*e >= L'A' && *e <= L'Z'))) safe = false;
+        if (!safe) ext = L".mkv";
+    }
+
     if (multi) {
         list_at = 0;
         if (!add_temp(p, L"list.ffconcat")) return false;

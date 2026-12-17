@@ -89,7 +89,7 @@ bool vedit_probe_source(const wchar_t *ffprobe, const wchar_t *path, VeditSource
     const wchar_t *argv[] = {
         L"-v", L"error", L"-protocol_whitelist", L"file",
         L"-show_entries",
-        L"format=format_name,start_time,duration:stream=index,codec_type,codec_name,width,height,pix_fmt,"
+        L"format=format_name,start_time,duration:stream=index,codec_type,codec_name,duration,width,height,pix_fmt,"
         L"r_frame_rate,time_base,sample_rate,channels:stream_side_data=rotation",
         L"-of", L"flat", api
     };

@@ -204,7 +204,7 @@ void ui_remote_update(void) {
             continue;
         }
         if (strncmp(url, "adb://", 6) != 0 &&
-            strncmp(url, "mtp://", 6) != 0 && (!recent_count || strcmp(recent[0], url) != 0)) {
+            strncmp(url, "mtp://", 6) != 0 && strncmp(url, "peer://", 7) != 0 && (!recent_count || strcmp(recent[0], url) != 0)) {
             bool known = false;
             for (int k = 0; k < recent_count && !known; k++) known = strcmp(recent[k], url) == 0;
             if (!known) remember(url);

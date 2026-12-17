@@ -1456,9 +1456,26 @@ static ArcStatus op_create(Job *j) {
 /* Whether p is path, or an item under it. rest: what follows path in p ("" or "\x"). */
 static bool under(const wchar_t *p, const wchar_t *path, const wchar_t **rest) {
     size_t n = wcslen(path);
-    if (wcsncmp(p, path, n) || (p[n] && p[n] != L'\\')) return false;
+    /* The view merges folder names without case, so the edit does the same. */
+    if (_wcsnicmp(p, path, n) || (p[n] && p[n] != L'\\')) return false;
     if (rest) *rest = p + n;
     return true;
+}
+
+/* Checks that the archive on disk is as it was listed (size and time), when the request says so. The entry
+ * indices of the request are valid only for that state of the archive. */
+static ArcStatus check_expected(Job *j) {
+    const ArcRequest *r = j->r;
+    if (!r->expect_size && !r->expect_mtime) return ARC_OK;
+    PlatStat d;
+    wchar_t lp[LONGP];
+    long_path(lp, LONGP, r->archive);
+    if (!plat_stat(lp, &d)) { j->res->error = plat_last_error(); return ARC_IO; }
+    if ((r->expect_size && d.size != r->expect_size) || (r->expect_mtime && d.written != r->expect_mtime)) {
+        j->res->refusal = ARC_REFUSE_CHANGED;
+        return ARC_REFUSED;
+    }
+    return ARC_OK;
 }
 
 #define EDIT_CAP 4096
@@ -1552,7 +1569,7 @@ static ArcStatus op_update(Job *j) {
     for (int a2 = 0; st == ARC_OK && a2 < l.n; a2++)
         if (l.v[a2].props)
             for (int b2 = 0; b2 < l.n; b2++)
-                if (b2 != a2 && !wcscmp(l.v[a2].path, l.v[b2].path)) { st = ARC_EXISTS; break; }
+                if (b2 != a2 && !_wcsicmp(l.v[a2].path, l.v[b2].path)) { st = ARC_EXISTS; break; }
     /* the added items replace old items with the same path */
     int first_new = l.n;
     for (int e = 0; st == ARC_OK && e < ne; e++)
@@ -1624,7 +1641,8 @@ void arc_engine_run(const ArcRequest *r, const ArcIO *io, bool wrong_password, A
             } else if (r->op == ARC_OP_TEST) {
                 st = test_items(j, &o, r->indices, r->indices ? r->index_count : 0);
             } else if (r->op == ARC_OP_EXTRACT) {
-                st = op_extract(j, &o);
+                st = check_expected(j);
+                if (st == ARC_OK) st = op_extract(j, &o);
             } else st = ARC_PROTOCOL;
             close_opened(&o);
         }

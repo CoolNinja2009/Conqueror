@@ -146,6 +146,8 @@ TEST(protocols_and_shell_targets_go_to_the_shell) {
     CHECK_WSTR(r.path, L"ms-settings:display");
     addr_classify(L"shell:Downloads", NULL, &r);
     CHECK(r.kind == ADDR_SHELL);
+    addr_classify(L"https://example.com", NULL, &r);                 /* no space: still a URL, not a path */
+    CHECK(r.kind == ADDR_SHELL);
     addr_classify(L"https://example.com/a b", NULL, &r);
     CHECK(r.kind == ADDR_SHELL);
     addr_classify(L"C:", NULL, &r);                                   /* a drive is not a scheme */

@@ -767,6 +767,7 @@ static uint32_t copy_tree(OpsJob *j, const Side *src, const Side *dst, const Met
     wchar_t **names = NULL;
     Meta *metas = NULL;
     int n = 0, cap = 0;
+    bool skipped = false;   /* an entry that this copy does not copy */
     if (src->loc) {
         RemoteListing l;
         int rc = remote_list(src->loc, src->inner, &l, NULL);
@@ -776,7 +777,7 @@ static uint32_t copy_tree(OpsJob *j, const Side *src, const Side *dst, const Met
         metas = calloc((size_t)cap + 1, sizeof *metas);
         for (int i = 0; names && metas && i < l.count; i++) {
             wchar_t w[1024];
-            if (w_from_u8(w, countof(w), l.items[i].name, -1) <= 0 || l.items[i].kind == REMOTE_LINK) continue;
+            if (w_from_u8(w, countof(w), l.items[i].name, -1) <= 0 || l.items[i].kind == REMOTE_LINK) { skipped = true; continue; }
             names[n] = w_dup(w);
             metas[n] = (Meta){ l.items[i].kind == REMOTE_DIR, l.items[i].size };
             if (names[n]) n++;
@@ -790,7 +791,7 @@ static uint32_t copy_tree(OpsJob *j, const Side *src, const Side *dst, const Met
         PlatDirEntry e;
         while (plat_dir_next(d, &e)) {
             if (!wcscmp(e.name, L".") || !wcscmp(e.name, L"..")) continue;
-            if (e.attrs & PLAT_ATTR_REPARSE_POINT) continue;   /* links and junctions stay here */
+            if (e.attrs & PLAT_ATTR_REPARSE_POINT) { skipped = true; continue; }   /* links and junctions stay here */
             if (n == cap) {
                 cap = cap ? cap * 2 : 64;
                 wchar_t **nn = realloc(names, sizeof *nn * (size_t)cap);
@@ -814,6 +815,8 @@ static uint32_t copy_tree(OpsJob *j, const Side *src, const Side *dst, const Met
             !side_of(&s2, src->loc, sp) || !side_of(&d2, dst->loc, dp)) { err = PLAT_ERR_FILENAME_EXCED_RANGE; break; }
         err = copy_tree(j, &s2, &d2, &metas[i]);
     }
+    /* A move must not delete the source when an entry stayed there. */
+    if (!err && skipped && j->kind == JOB_MOVE) err = PLAT_ERR_NOT_SUPPORTED;
     for (int i = 0; i < n; i++) free(names[i]);
     free(names);
     free(metas);

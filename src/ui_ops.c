@@ -379,7 +379,7 @@ void ui_ops_delete(Tab *t, bool permanent) {
     free(es);
     if (!S.count) { close_sheet(); return; }
     S.kind = SHEET_DELETE;
-    S.permanent = permanent;
+    S.permanent = permanent || rpath_is_remote(S.paths[0]);   /* a remote location has no Recycle Bin */
     S.tab = t->uid;
 }
 
@@ -412,7 +412,7 @@ void ui_ops_delete_paths(const wchar_t *const *paths, int n, bool permanent) {
         S.count++;
     }
     if (!S.count) { close_sheet(); return; }
-    S.permanent = permanent;
+    S.permanent = permanent || rpath_is_remote(S.paths[0]);   /* a remote location has no Recycle Bin */
     S.tab = t->uid;
     S.kind = SHEET_DELETE;
     if (unattended) start_delete();   /* the accepted dry run was the confirmation */

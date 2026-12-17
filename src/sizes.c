@@ -363,7 +363,15 @@ static Entry *dequeue(void) {
 static void progress(const DirSize *d, void *ctx) {
     (void)d;
     Entry *e = ctx;
-    if (!e->forced && now_ms() - (uint64_t)e->wanted_at > DROP_RUN_MS) plat_atomic_set(&e->cancel, 1);
+    if (e->forced) return;
+    uint64_t now = now_ms();
+    uint64_t idle = now - (uint64_t)e->wanted_at;
+    if (idle > DROP_RUN_MS) plat_atomic_set(&e->cancel, 1);
+    else if (idle > DROP_RUN_MS / 3 && S.wake) {
+        /* Wake the UI: a frame that still shows the folder calls sizes_want again. Not more than once a second. */
+        static volatile uint64_t last_wake;
+        if (now - last_wake >= 1000) { last_wake = now; S.wake(); }
+    }
 }
 
 static SizeWhy why_of_error(uint32_t err) {
@@ -859,7 +867,7 @@ void sizes_want(uint32_t volume, uint64_t id, const wchar_t *path, SizePlace pla
                 uint64_t again = e->duration_ms * 10ull;
                 if (again < MIN_AGAIN_MS) again = MIN_AGAIN_MS;
                 if (now - e->last_change >= QUIET_MS && now - e->last_end >= again) enqueue(e, PRIO_STALE, false);
-            } else if (!e->verified && !e->last_end) enqueue(e, PRIO_UNVERIFIED, false);
+            } else if (!e->verified && now - e->last_end >= MIN_AGAIN_MS) enqueue(e, PRIO_UNVERIFIED, false);
         }
     }
     plat_unlock(&S.lock);

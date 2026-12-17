@@ -1075,7 +1075,16 @@ void ui_rules_update(void) {
         }
         if (R.answer == 1) {
             /* only the version that the sheet showed (R.ver), and only when the rule set still has it */
-            if (same_version()) rules_accept(R.file, R.name, R.ver);
+            if (!same_version()) {
+                app_toast("The rule changed. Run it again.");
+                R.answer = 0;
+                rules_run_done(&R.run, RULE_OUT_DECLINED, 0, 0, "Not run: the rule changed after the check", NULL, 0);
+                log_gen++;
+                R.have = false;
+                run_reset();
+                break;
+            }
+            rules_accept(R.file, R.name, R.ver);
             R.answer = 0;
             R.stage = ST_RUN;
             run_steps();

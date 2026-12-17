@@ -30,7 +30,9 @@ typedef struct Cand {
 /* Commands come from the registry (ui_commands.c). The search folders are added one entry each: */
 enum { A_ADD_SEARCH_ROOT = 10000, A_REMOVE_SEARCH_ROOT = 10001 };   /* + the index of the folder */
 
-#define MAX_CANDS 96
+/* Every candidate is kept until the sort: with one letter typed, most of the 175 commands match, and a limit
+   before the sort drops the best matches that come late. */
+#define MAX_CANDS 512
 static struct {
     bool open;
     char text[256], seen[256];
@@ -132,7 +134,13 @@ static void rank(void) {
         if (i != app.active && app.tabs[i]->title[0]) add(G_TAB, IC_TILES, app.tabs[i]->title, "", i, 0);
     for (int i = 0; i < cmd_count(); i++) {
         const CmdDef *d = cmd_at(i);
-        if (!(d->flags & CMD_NO_PALETTE)) add(G_CMD, d->icon, d->label, d->keys, d->id, 0);
+        if (d->flags & CMD_NO_PALETTE) continue;
+        /* A subcommand of the video editor or the code editor acts on what that editor has open. With nothing open,
+           it can only say so, and "split" put the editor's Split above "Split view". */
+        bool edit = !strcmp(d->name, "edit") && d->sub && d->id != UC_EDIT_ADD;
+        bool coder = !strcmp(d->name, "coder") && d->sub && d->id != UC_CODER_FOLDER;
+        if ((edit && !ui_vedit_tab_wanted()) || (coder && !ui_coder_tab_wanted())) continue;
+        add(G_CMD, d->icon, d->label, d->keys, d->id, 0);
     }
     Tab *t = active_tab();
     if (t && t->kind == LOC_DIR && !search_root_contains(t->path))

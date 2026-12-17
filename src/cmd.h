@@ -102,6 +102,7 @@ typedef struct CmdContext {
     const char *dir;                /* the folder of the active tab, or NULL */
     const char *const *sel;         /* the full paths of the selection */
     int sel_count;
+    bool sel_over;                  /* the selection had more items than sel holds: {sel} fails */
     const char *clip;               /* the clipboard text, or NULL */
     bool syntax_only;               /* check names, words and types only: no disk check for PATH and FOLDER words, and
                                        a word with a {placeholder} passes its type check (rules.c) */

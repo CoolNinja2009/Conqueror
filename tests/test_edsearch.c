@@ -280,6 +280,27 @@ TEST(folder_search_counts) {
     RemoveDirectoryW(p);
 }
 
+TEST(folder_search_lone_cr) {
+    fx_dir(L"crtree");
+    CHECK(write_bytes(L"crtree\\cr.txt", "aa\rhello\rbb\r\nhello\n", 19));
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, L"crtree");
+    EdFindSpec spec = { p, "hello", 0, false };
+    char err[256];
+    EdFind *f = edfind_start(&spec, NULL, NULL, err, (int)sizeof err);
+    CHECK(f && edfind_wait(f, 20000));
+    if (!f) return;
+    const EdFindFile *file = edfind_file(f, 0);
+    CHECK(file && file->count == 2 && file->total == 2);
+    if (file) {
+        const EdFindMatch *m0 = edfind_match(f, file->first);
+        const EdFindMatch *m1 = edfind_match(f, file->first + 1);
+        CHECK(m0 && m0->line == 1 && m0->col == 0);
+        CHECK(m1 && m1->line == 3 && m1->col == 0);
+    }
+    edfind_free(f);
+}
+
 TEST(folder_search_cancel) {
     fx_dir(L"slow");
     char *line = malloc(1101);
@@ -715,6 +736,7 @@ int main(void) {
     RUN(invalid_pattern);
     RUN(slow_pattern_stops);
     RUN(folder_search_counts);
+    RUN(folder_search_lone_cr);
     RUN(folder_search_cancel);
     RUN(folder_replace);
     RUN(folder_replace_literal);

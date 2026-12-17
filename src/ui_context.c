@@ -184,8 +184,12 @@ static int same_folder(void) {
 void ui_open_terminal(const wchar_t *dir) {
     /* Windows Terminal when it's there, else Command Prompt; both start in the folder */
     wchar_t args[ADDR_MAX + 16];
-    _snwprintf(args, ADDR_MAX + 16, L"-d \"%ls\"", dir);
-    args[ADDR_MAX + 15] = 0;
+    int n = 0;   /* Windows quoting: a path that ends in a backslash ("C:\") keeps its closing quote */
+    args[0] = 0;
+    if (!win_arg_append(args, ADDR_MAX + 16, &n, L"-d") || !win_arg_append(args, ADDR_MAX + 16, &n, dir)) {
+        app_toast("Couldn't open a terminal here");
+        return;
+    }
     if (plat_ui_shell_open(NULL, L"wt.exe", args, dir, true)) return;
     if (!plat_ui_shell_open(NULL, L"cmd.exe", NULL, dir, true))
         app_toast("Couldn't open a terminal here");

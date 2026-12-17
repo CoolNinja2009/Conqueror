@@ -348,9 +348,14 @@ static void probe_frame(void) {
     if (p->caps_ok) { V.caps = p->caps; V.caps_ok = true; }
     if (p->ok && V.list) {
         bool first = V.list->nsources == 0;
+        int before = V.list->nsources;
         int i = vedit_add_source(V.list, &p->src);
         if (i < 0) {
             app_toast("%s", V.list->why == VEDIT_WHY_FULL ? T_FULL_VIDEOS : "Conqueror could not read this video.");
+        } else if (i < before) {
+            /* The same file again: the list added a clip of the source that it has. The scan runs already. */
+            if (p->src.keys) vedit_keys_free(p->src.keys);
+            after_change();
         } else {
             u8_from_w(V.names[i], sizeof V.names[i], path_leaf(V.list->sources[i].path), -1);
             if (vx_holding(V.list->sources[i].path)) {   /* Replace holds the file: the scan starts after it */
@@ -1552,11 +1557,27 @@ void ui_vedit_workspace(void) {
 
 bool ui_vedit_sheet_open(void) { return V.sheet != SHEET_NONE; }
 
-static bool bad_name(const char *s) {
-    if (!s[0]) return true;
+/* NULL when the name is good. Otherwise the message for the sheet. */
+static const char *bad_name(const char *s) {
+    static const char *const reserved[] = { "con", "prn", "aux", "nul" };
+    if (!s[0]) return "A name can not have these characters: \\ / : * ? \" < > |";
     for (const char *p = s; *p; p++)
-        if (strchr("\\/:*?\"<>|", *p)) return true;
-    return false;
+        if (strchr("\\/:*?\"<>|", *p)) return "A name can not have these characters: \\ / : * ? \" < > |";
+    /* The stem is the text before the first dot. Windows does not allow a device name as a stem. */
+    size_t stem = strcspn(s, ".");
+    while (stem > 0 && s[stem - 1] == ' ') stem--;
+    for (size_t i = 0; i < sizeof reserved / sizeof *reserved; i++)
+        if (stem == 3 && !_strnicmp(s, reserved[i], 3)) return "Windows does not allow this name. Use another name.";
+    if (stem == 4 && (!_strnicmp(s, "com", 3) || !_strnicmp(s, "lpt", 3)) && s[3] >= '1' && s[3] <= '9')
+        return "Windows does not allow this name. Use another name.";
+    /* The extension and a number can go after the name: keep room for them in the 255 units of a leaf. */
+    int units = 0;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if ((*p & 0xC0) == 0x80) continue;
+        units += *p >= 0xF0 ? 2 : 1;
+    }
+    if (units > 240) return "The name is too long. Use 240 characters or fewer.";
+    return NULL;
 }
 
 /* The source of all clips (Replace needs one source). */
@@ -1652,8 +1673,9 @@ static void sheet_estimate(void) {
 
 /* Export: the plan goes to the queue (ui_vedit_export.c) and the sheet closes at once. */
 static void export_start(void) {
-    if (!X.replace && bad_name(X.name)) {
-        snprintf(X.err, sizeof X.err, "A name can not have these characters: \\ / : * ? \" < > |");
+    const char *name_err = X.replace ? NULL : bad_name(X.name);
+    if (name_err) {
+        snprintf(X.err, sizeof X.err, "%s", name_err);
         return;
     }
     wchar_t name[512], folder[VEDIT_PATH];

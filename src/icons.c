@@ -254,7 +254,25 @@ static uint32_t hash_key(const char *key, int level) {
     return h;
 }
 
+/* Pictures taken out of the table. A frame can still draw them, so they are freed at the next eviction. */
+static BareImage retired[countof(made)];
+static int retired_count;
+
+static void made_evict(void) {
+    for (int i = 0; i < retired_count; i++) bare_image_free(retired[i]);
+    retired_count = 0;
+    for (int i = 0; i < countof(made); i++) {
+        if (!made[i].key) continue;
+        if (made[i].img) retired[retired_count++] = made[i].img;
+        free(made[i].key);
+        made[i].key = NULL;
+        made[i].img = 0;
+    }
+    made_count = 0;
+}
+
 static Made *made_find(const char *key, int level, bool add) {
+    if (add && made_count >= countof(made) * 3 / 4) made_evict();
     uint32_t h = hash_key(key, level);
     for (int k = 0; k < countof(made); k++) {
         Made *m = &made[(h + (uint32_t)k) & (countof(made) - 1)];
@@ -493,7 +511,7 @@ static bool store(const wchar_t *n, const char *spec) {
 
     SetJob *j = calloc(1, sizeof *j);
     if (!j) return true;
-    char u[PLAT_PATH_MAX * 3];
+    char u[ADDR_MAX * 3];
     u8_from_w(u, sizeof u, n, -1);
     j->path = _strdup(u);
     j->spec = clear ? NULL : _strdup(spec);
@@ -503,7 +521,7 @@ static bool store(const wchar_t *n, const char *spec) {
 }
 
 bool icons_set(const wchar_t *path, const char *spec) {
-    wchar_t n[PLAT_PATH_MAX];
+    wchar_t n[ADDR_MAX];
     norm(path, n, countof(n));
     char stored[PLAT_PATH_MAX * 3 + 8];
     if (spec && !strncmp(spec, "file:", 5)) {
@@ -520,7 +538,7 @@ bool icons_set(const wchar_t *path, const char *spec) {
 
 void icons_moved(const wchar_t *from, const wchar_t *to) {
     if (!own_count || !from || !to) return;
-    wchar_t a[PLAT_PATH_MAX], b[PLAT_PATH_MAX];
+    wchar_t a[ADDR_MAX], b[ADDR_MAX];
     norm(from, a, countof(a));
     norm(to, b, countof(b));
     size_t len = wcslen(a);
@@ -529,7 +547,7 @@ void icons_moved(const wchar_t *from, const wchar_t *to) {
         if (i >= own_count) continue;
         const wchar_t *p = own[i].path;
         if (_wcsnicmp(p, a, len) || (p[len] && p[len] != L'\\')) continue;
-        wchar_t moved[PLAT_PATH_MAX];
+        wchar_t moved[ADDR_MAX];
         _snwprintf(moved, countof(moved), L"%ls%ls", b, p + len);
         moved[countof(moved) - 1] = 0;
         char *spec = _strdup(own[i].spec);
@@ -545,7 +563,7 @@ void icons_moved(const wchar_t *from, const wchar_t *to) {
 
 bool icons_get(const wchar_t *path, char *spec, size_t cap) {
     if (!own_count) return false;
-    wchar_t n[PLAT_PATH_MAX];
+    wchar_t n[ADDR_MAX];
     norm(path, n, countof(n));
     int i = own_find(n);
     if (i < 0) return false;
@@ -599,13 +617,13 @@ static bool place_spec(const wchar_t *n, char *spec, size_t cap) {
 }
 
 bool icons_place_spec(const wchar_t *path, char *spec, size_t cap) {
-    wchar_t n[PLAT_PATH_MAX];
+    wchar_t n[ADDR_MAX];
     norm(path, n, countof(n));
     return place_spec(n, spec, cap);
 }
 
 BareImage icons_for_folder(const wchar_t *path, float px) {
-    wchar_t n[PLAT_PATH_MAX];
+    wchar_t n[ADDR_MAX];
     norm(path, n, countof(n));
     BareImage img = own_icon(n, px);
     if (img) return img;
@@ -616,7 +634,7 @@ BareImage icons_for_folder(const wchar_t *path, float px) {
 static wchar_t system_drive = 0;
 
 BareImage icons_for_drive(const wchar_t *root, int type, float px) {
-    wchar_t n[PLAT_PATH_MAX];
+    wchar_t n[ADDR_MAX];
     norm(root, n, countof(n));
     BareImage img = own_icon(n, px);
     if (img) return img;
@@ -652,7 +670,7 @@ BareImage icons_for_location(const wchar_t *path, float px) {
 BareImage icons_for_entry(const Tab *t, const FsEntry *e, float px) {
     if (!fs_is_dir(e)) return 0;
     if (!t->arc && (tab_searching(t) || icons_dir_special(t->path))) {
-        wchar_t p[PLAT_PATH_MAX];
+        wchar_t p[ADDR_MAX];
         tab_entry_path(t, e, p, countof(p));
         return icons_for_folder(p, px);
     }

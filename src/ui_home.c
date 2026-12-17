@@ -75,17 +75,22 @@ static bool counted(const Drive *d) { return d->ready && d->total && d->type != 
 static void hero_text(const Drive *d, int dn) {
     char line[160] = "", date[96];
     eyebrow(date, sizeof date);
-    int online = 0, worst = -1;
+    int online = 0, worst = -1, over = 0;
     for (int i = 0; i < dn; i++) {
         if (!counted(&d[i])) continue;
         online++;
+        if (used_of(&d[i]) > 0.9f) over++;
         if (used_of(&d[i]) > 0.9f && (worst < 0 || used_of(&d[i]) > used_of(&d[worst]))) worst = i;
     }
     if (worst >= 0) {
         char f[32];
         fmt_size(f, sizeof f, d[worst].free);
-        snprintf(line, sizeof line, "%s is %d%% full, %s left. Everything else has room to spare.", d[worst].label,
-                 (int)(used_of(&d[worst]) * 100 + 0.5f), f);
+        if (over > 1)
+            snprintf(line, sizeof line, "%s is %d%% full, %s left. %d more drive%s over 90%% full.", d[worst].label,
+                     (int)(used_of(&d[worst]) * 100 + 0.5f), f, over - 1, over == 2 ? " is" : "s are");
+        else
+            snprintf(line, sizeof line, "%s is %d%% full, %s left. Everything else has room to spare.", d[worst].label,
+                     (int)(used_of(&d[worst]) * 100 + 0.5f), f);
     } else if (online) {
         snprintf(line, sizeof line, "%d drive%s online, all with room to spare.", online, online == 1 ? "" : "s");
     } else {

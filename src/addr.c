@@ -180,7 +180,7 @@ void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *r) {
                 return;
             }
         }
-        if (path_shaped(cand) && !wcschr(cand, L' ')) {
+        if (path_shaped(cand) && !wcschr(cand, L' ') && !wcsstr(cand, L"://")) {   /* a URL is not a path */
             r->kind = ADDR_UNRESOLVED;
             r->looks_like_path = true;
             return;

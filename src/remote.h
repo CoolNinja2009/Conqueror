@@ -196,7 +196,7 @@ typedef struct RemoteNetEvent {
     char device[40];              /* 32 hex digits */
     char name[160];
     char text[1024];
-    char extra[160];
+    char extra[512];
     uint32_t flags;               /* REMOTE_PF_* */
     uint64_t a, b;
 } RemoteNetEvent;

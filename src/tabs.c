@@ -522,6 +522,9 @@ static void enter(Tab *t) {
     t->nav++;
     t->opened_at = now_ms();
     t->scroll_y = 0;
+    /* Home and This PC are not an archive or a remote place: the values of the folder before must not stay, or
+       Home shows the commands of an archive. */
+    t->remote = t->arc = t->remote_home = false;
     if (t->kind == LOC_DIR) {
         views_apply(t);             /* before listing: the saved order is the one it loads in */
         history_add_w(HIST_LOCATION, t->path);
@@ -569,6 +572,9 @@ static void load_visit(Tab *t) {
     t->last_watched = v->last_watched;
     strcpy(t->pending_focus, v->focus);
     t->pending_scroll = v->scroll;
+    /* Only a folder searches inside files, and only a folder shows the Contents switch: elsewhere it must be off,
+       or a name search on Home says "Open a folder to search inside its files". */
+    if (t->kind != LOC_DIR) t->content = false;
     if (v->search[0] && t->kind != LOC_THISPC) {
         snprintf(t->filter, sizeof t->filter, "%s", v->search);
         t->content = v->content;
@@ -794,6 +800,20 @@ void tab_reveal(Tab *t, const FsEntry *e) {
     if (p[0] && path_parent(p, parent, countof(parent))) tab_go(t, LOC_DIR, parent, name);
 }
 
+/* True unless the path is a ".ts" file that is not an MPEG transport stream. A transport stream has the sync byte
+   0x47 at the start of each 188-byte packet. TypeScript source has the same extension and opens in its own app. */
+static bool media_ts(const wchar_t *path) {
+    const wchar_t *ext = wcsrchr(path, L'.');
+    if (!ext || _wcsicmp(ext, L".ts")) return true;
+    PlatFile *f = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL);
+    if (!f) return false;
+    unsigned char b[189];
+    uint32_t got = 0;
+    bool ok = plat_file_read(f, b, sizeof b, &got) && got == sizeof b && b[0] == 0x47 && b[188] == 0x47;
+    plat_file_close(f);
+    return ok;
+}
+
 void tab_open(Tab *t, const FsEntry *e) {
     wchar_t p[ADDR_MAX];
     tab_entry_path(t, e, p, countof(p));
@@ -818,7 +838,7 @@ void tab_open(Tab *t, const FsEntry *e) {
        default app for the type is (owner request, 2026-12-17). A video resumes where its progress is kept; with no
        player, the default app opens it and Conqueror offers a player. */
     WatchKey k;
-    if (tab_watch_key(t, e, &k)) {
+    if (tab_watch_key(t, e, &k) && media_ts(p)) {
         ui_ops_play(t, e, true, PLAYER_PREFERRED);
         return;
     }

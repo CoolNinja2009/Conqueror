@@ -389,6 +389,8 @@ static void extract_to(Tab *t, bool selected, const wchar_t *dest) {
     r.indices = idx;
     r.index_count = (uint32_t)n;
     r.rule = ARC_RULE_ASK;
+    r.expect_size = v->size;     /* the indices are valid for the archive as it was listed */
+    r.expect_mtime = v->mtime;
     /* Files from an archive in the rules folder need review, also when they replace a reviewed file. Each reload
      * from here to the end of the job (job_ended) marks them. */
     bool arrival = reaches_rules(dest);
@@ -415,6 +417,7 @@ struct ArcDrag {
     wchar_t **names;                    /* the selected rows, as they are named under base */
     int name_count;
     wchar_t *password;                  /* the one that opened the archive, if any */
+    uint64_t size, mtime;               /* the archive as it was listed */
     bool done;
     wchar_t **paths;                    /* after files: dir\name for each name that was written */
     int got;
@@ -465,6 +468,8 @@ ArcDrag *ui_arc_drag_begin(Tab *t) {
     wcsncpy(d->archive, archive, ADDR_MAX - 1);
     wcsncpy(d->base, inner, ADDR_MAX - 1);
     if (v->password) d->password = w_dup(v->password);
+    d->size = v->size;
+    d->mtime = v->mtime;
     return d;
 }
 
@@ -489,11 +494,20 @@ int ui_arc_drag_files(ArcDrag *d, const wchar_t *const **paths) {
         r.indices = d->idx;
         r.index_count = (uint32_t)d->n;
         r.rule = ARC_RULE_REPLACE;
+        r.expect_size = d->size;
+        r.expect_mtime = d->mtime;
         ArcJob *j = arc_start(&r, NULL, NULL);
         if (!j) return 0;
         ArcResult res;
         bool asked = false;
+        bool cancelled = false;
+        uint64_t t0 = plat_ticks_ms();
         while (!arc_finished(j, &res)) {
+            if (!cancelled && plat_ticks_ms() - t0 > 30000) {   /* too long: stop, and the target gets no files */
+                cancelled = true;
+                arc_cancel(j);
+                app_toast("The extraction took too long. Try again.");
+            }
             ArcQuestion q;
             if (arc_question(j, &q)) {
                 if (q.kind == ARC_ASK_PASSWORD) {
@@ -562,6 +576,8 @@ void ui_arc_open_entry(Tab *t, const FsEntry *e) {
     r.indices = idx;
     r.index_count = 1;
     r.rule = ARC_RULE_REPLACE;
+    r.expect_size = v->size;
+    r.expect_mtime = v->mtime;
     start_job(j, &r);
     free(idx);
 }
@@ -620,6 +636,8 @@ const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e) {
     r.indices = idx;
     r.index_count = 1;
     r.rule = ARC_RULE_REPLACE;
+    r.expect_size = v->size;
+    r.expect_mtime = v->mtime;
     start_job(j, &r);
     free(idx);
     if (!jobs[PV.job].used) PV.job = -1;

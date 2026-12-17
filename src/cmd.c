@@ -526,27 +526,31 @@ static bool quotable(const char *s, const char *name, char *err, int err_cap) {
     return false;
 }
 
-static int put_quoted(char *out, int n, int cap, const char *s) {
-    bool q = strpbrk(s, " \t;") != NULL;
+/* inside: the placeholder is already inside quotes of the user, so it gets none. */
+static int put_quoted(char *out, int n, int cap, const char *s, bool inside) {
+    bool q = !inside && strpbrk(s, " \t;") != NULL;
     return n + snprintf(out + n, (size_t)(cap > n ? cap - n : 0), q ? "\"%s\"" : "%s", s);
 }
 
 bool cmd_expand(const char *line, const CmdContext *ctx, char *out, int cap, char *err, int err_cap) {
     int n = 0;
     if (err_cap > 0) err[0] = 0;
-    for (const char *p = line; *p && n < cap - 1;) {
+    bool inq = false;   /* the text so far has an open quote */
+    const char *p = line;
+    for (; *p && n < cap - 1;) {
         if (!strncmp(p, "{sel}", 5)) {
             if (!ctx || ctx->sel_count <= 0) { snprintf(err, (size_t)err_cap, "{sel} has no value: select items first."); return false; }
+            if (ctx->sel_over) { snprintf(err, (size_t)err_cap, "{sel} has more than 256 items."); return false; }
             for (int i = 0; i < ctx->sel_count; i++) {
                 if (!quotable(ctx->sel[i], "{sel}", err, err_cap)) return false;
                 if (i) n += snprintf(out + n, (size_t)(cap > n ? cap - n : 0), " ");
-                n = put_quoted(out, n, cap, ctx->sel[i]);
+                n = put_quoted(out, n, cap, ctx->sel[i], inq);
             }
             p += 5;
         } else if (!strncmp(p, "{dir}", 5)) {
             if (!ctx || !ctx->dir || !ctx->dir[0]) { snprintf(err, (size_t)err_cap, "{dir} has no value: open a folder first."); return false; }
             if (!quotable(ctx->dir, "{dir}", err, err_cap)) return false;
-            n = put_quoted(out, n, cap, ctx->dir);
+            n = put_quoted(out, n, cap, ctx->dir, inq);
             p += 5;
         } else if (!strncmp(p, "{clip}", 6)) {
             if (!ctx || !ctx->clip || !ctx->clip[0]) { snprintf(err, (size_t)err_cap, "{clip} has no value: the clipboard has no text."); return false; }
@@ -556,13 +560,16 @@ bool cmd_expand(const char *line, const CmdContext *ctx, char *out, int cap, cha
             first[k] = 0;
             if (ctx->clip[k]) { snprintf(err, (size_t)err_cap, "{clip} has more than one line. Copy one line."); return false; }
             if (!quotable(first, "{clip}", err, err_cap)) return false;
-            n = put_quoted(out, n, cap, first);
+            n = put_quoted(out, n, cap, first, inq);
             p += 6;
         } else {
+            if (*p == '"') inq = !inq;
+            else if (*p == '\n' || *p == '\r') inq = false;
             out[n++] = *p++;
         }
     }
-    if (n >= cap) { snprintf(err, (size_t)err_cap, "The command is too long."); out[cap - 1] = 0; return false; }
+    /* The loop also stops at a full buffer with input left: that text would be cut. */
+    if (*p || n >= cap) { snprintf(err, (size_t)err_cap, "The command is too long."); out[cap - 1] = 0; return false; }
     out[n] = 0;
     return true;
 }

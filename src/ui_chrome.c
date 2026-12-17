@@ -225,12 +225,12 @@ static void breadcrumbs(Tab *t) {
     wchar_t cur[ADDR_MAX];
     wcsncpy(cur, t->path, ADDR_MAX - 1);
     cur[ADDR_MAX - 1] = 0;
-    wchar_t stack[64][PLAT_PATH_MAX];
+    static wchar_t stack[64][ADDR_MAX];   /* a path can pass 260 characters: a cut copy names and opens a wrong folder */
     int depth = 0;
     for (;;) {
         if (depth < 64) {
-            wcsncpy(stack[depth], cur, PLAT_PATH_MAX - 1);
-            stack[depth][PLAT_PATH_MAX - 1] = 0;
+            wcsncpy(stack[depth], cur, ADDR_MAX - 1);
+            stack[depth][ADDR_MAX - 1] = 0;
             depth++;
         }
         wchar_t up[ADDR_MAX];

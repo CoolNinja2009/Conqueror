@@ -198,6 +198,18 @@ TEST(t_parse_source) {
     CHECK(s.start_us == 5479000 && s.duration_us == 12500000 && s.rotation == 0);
     CHECK(!strcmp(s.container, "matroska,webm"));
 
+    /* The format has no duration (N/A): the duration of the video stream is used. */
+    static const char FLAT_NA[] =
+        "streams.stream.0.codec_name=\"vp8\"\n"
+        "streams.stream.0.codec_type=\"video\"\n"
+        "streams.stream.0.width=640\n"
+        "streams.stream.0.height=480\n"
+        "streams.stream.0.duration=\"3.500000\"\n"
+        "format.format_name=\"matroska,webm\"\n"
+        "format.duration=\"N/A\"\n";
+    CHECK(vedit_parse_source(FLAT_NA, &s) && s.duration_us == 3500000);
+    CHECK(vedit_parse_source(FLAT_NA + 0, &s) && s.width == 640);
+
     CHECK(!vedit_parse_source(FLAT_AUDIO_ONLY, &s));
     CHECK(!vedit_parse_source("", &s));
 }

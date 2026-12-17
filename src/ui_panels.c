@@ -332,6 +332,8 @@ static void pane_content(Tab *t, int pane) {
     else ui_places(t);
 }
 
+static bool close_second;   /* the second pane's close button was clicked: close it before the next frame */
+
 /* Split view: the pane's name over it, marked when it has focus; the second one can be closed. */
 static void pane_title(Tab *t, int pane) {
     bool focus = app.pane == pane;
@@ -342,8 +344,11 @@ static void pane_title(Tab *t, int pane) {
                   .weight = focus ? BARE_SEMIBOLD : BARE_REGULAR, .color = focus ? L.text : L.muted,
                   .shadow = L.text_shadow);
         bare_box(.width = BARE_GROW);
-        if (pane == 1 && ui_icon_button(BARE_ID("pane_close"), IC_CLOSE, true, "Close the second pane (Ctrl+W)").clicked)
-            app_split(false);
+        /* Close at the next frame: app_split frees the second tab, and this frame still draws it after this row. */
+        if (pane == 1 && ui_icon_button(BARE_ID("pane_close"), IC_CLOSE, true, "Close the second pane (Ctrl+W)").clicked) {
+            close_second = true;
+            app_wake();
+        }
     }
     bare_box(.width = BARE_GROW, .height = focus ? 2.0f : 1.0f, .color = focus ? L.accent : L.hairline);
 }
@@ -374,6 +379,10 @@ static void panes(void) {
 }
 
 void ui_main(void) {
+    if (close_second) {
+        close_second = false;
+        app_split(false);
+    }
     Tab *t = active_tab();
     if (!t) return;
     frame_no++;

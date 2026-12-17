@@ -173,7 +173,9 @@ static void appearance(void) {
         divider();
         static const char *const modes[] = { "Screenshots work", "Live" };
         int lv = choice("set_live_glass", "Background updates",
-                        app.live_glass
+                        !liquid || app.opaque_glass
+                            ? "Only the Liquid style with Frosted or Clear glass uses this."
+                            : app.live_glass
                             ? "Live: what's behind shows through the moment it changes, but Conqueror is left out of "
                               "screenshots and screen sharing."
                             : "Screenshots work: Conqueror shows in screenshots and screen sharing, and what's behind "
@@ -237,7 +239,7 @@ static void playback(void) {
     heading("Playback");
     CARD() {
         static const char *const players[] = { "mpv", "VLC" };
-        int p = choice("set_player", "Play videos in", "The other player is used when this one is missing.",
+        int p = choice("set_player", "Play videos and music in", "The other player is used when this one is missing.",
                        players, 2, player_preferred() == PLAYER_VLC);
         if (p >= 0) player_set_preferred(p ? PLAYER_VLC : PLAYER_MPV);
         divider();

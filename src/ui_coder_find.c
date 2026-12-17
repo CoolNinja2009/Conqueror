@@ -563,7 +563,7 @@ static void review_row(int i, bool *focus) {
         char name[ADDR_MAX * 3] = "", c[32] = "";
         if (f) {
             rel_path(f->path, name, sizeof name);
-            count_text(c, sizeof c, f->count, "%d match", "%d matches");
+            count_text(c, sizeof c, f->total, "%d match", "%d matches");
         }
         bool on = R.sel[r->file];
         bare_row(.id = BARE_IDI("rv_row", (uint32_t)i), .width = BARE_GROW, .height = SHEET_ROW_H, .gap = 8,
@@ -727,7 +727,7 @@ static void review_sheet(bool top) {
         if (!R.sel[i]) continue;
         const EdFindFile *f = edfind_file(K.find, i);
         nf++;
-        nm += f ? f->count : 0;
+        nm += f ? f->total : 0;   /* the replace changes all matches, also those that the search did not keep */
     }
     char title[160], mt[48], ft[48], find[320], with[320];
     count_text(mt, sizeof mt, nm, "%d match", "%d matches");

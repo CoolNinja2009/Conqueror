@@ -59,7 +59,8 @@ typedef struct EdFindFile {
     PlatChar *path;
     uint64_t size, written, hash;      /* as the search read the file */
     int first;                         /* index of its first match */
-    int count;                         /* its matches */
+    int count;                         /* its matches that the search keeps (5000 at most) */
+    int total;                         /* all its matches; a replace changes all of them */
 } EdFindFile;
 
 typedef struct EdFindMatch {

@@ -444,6 +444,7 @@ static int reply(Frame *f, Rd *r, uint16_t *kind, RemoteError *err) {
 static int simple(Buf *b, RemoteError *err) {
     Call c;
     int rc = call_begin(&c, b);
+    plat_secure_zero(b->p, b->cap);   /* a password can be in it */
     free(b->p);
     if (rc == REMOTE_OK) {
         Frame *f = call_next(&c);
@@ -453,6 +454,7 @@ static int simple(Buf *b, RemoteError *err) {
             uint16_t kind;
             rc = reply(f, &r, &kind, err);
             if (rc == REMOTE_OK && kind != R_OK) rc = REMOTE_E_PROTOCOL;
+            plat_secure_zero(f->body, f->n);
             free(f);
         }
     }

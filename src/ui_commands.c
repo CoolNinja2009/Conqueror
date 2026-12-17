@@ -419,6 +419,21 @@ static void join_words(const char *const *argv, int argc, char *out, int cap) {
     for (int i = 0; i < argc && k < cap; i++) k += snprintf(out + k, (size_t)(cap - k), "%s%s", i ? " " : "", argv[i]);
 }
 
+/* The words after the command for a paired computer: a word with a space, a tab or a ";" gets quotes, so the peer
+ * splits the text into the same words. False when a word has a quote (the words have no escapes). */
+static bool join_quoted(const char *const *argv, int argc, char *out, int cap) {
+    int k = 0;
+    out[0] = 0;
+    for (int i = 0; i < argc; i++) {
+        if (strchr(argv[i], '"')) return false;
+        bool q = !argv[i][0] || strpbrk(argv[i], " \t;") != NULL;
+        int w = snprintf(out + k, (size_t)(cap - k), q ? "%s\"%s\"" : "%s%s", i ? " " : "", argv[i]);
+        if (w < 0 || w >= cap - k) return false;   /* too long */
+        k += w;
+    }
+    return true;
+}
+
 static bool open_folder_first(Tab *t) {
     if (t->kind == LOC_DIR) return true;
     app_toast("Open a folder first");
@@ -563,8 +578,12 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_NET_ADD: ok = ui_net_add_address(argc > 0 ? argv[0] : NULL); break;
     case UC_ON: {
         char text[CMD_LINE_MAX];
-        join_words(argv + 1, argc - 1, text, (int)sizeof text);
-        ok = argc >= 2 && ui_net_command(argv[0], text);
+        ok = argc >= 2;
+        if (ok && !join_quoted(argv + 1, argc - 1, text, (int)sizeof text)) {
+            app_toast("A word of the command has a quote (\"), or the command is too long.");
+            ok = false;
+        }
+        if (ok) ok = ui_net_command(argv[0], text);
         break;
     }
     case UC_SEND: {
@@ -1006,6 +1025,7 @@ void ui_cmd_context(Tab *t, CmdContext *ctx) {
     static char dir[ADDR_MAX * 3];
     static char *sel[256];
     static int sel_n;
+    bool over = false;
     for (int i = 0; i < sel_n; i++) free(sel[i]);
     sel_n = 0;
     memset(ctx, 0, sizeof *ctx);
@@ -1015,9 +1035,10 @@ void ui_cmd_context(Tab *t, CmdContext *ctx) {
     }
     if (t) {
         wchar_t path[ADDR_MAX];
-        for (int i = 0; i < tab_count(t) && sel_n < 256; i++) {
+        for (int i = 0; i < tab_count(t); i++) {
             const FsEntry *e = tab_at(t, i);
             if (!tab_selected(t, e->id)) continue;
+            if (sel_n >= 256) { over = true; break; }   /* {sel} fails: it would miss items */
             tab_entry_path(t, e, path, ADDR_MAX);
             char *u = malloc(ADDR_MAX * 3);
             if (!u) break;
@@ -1027,17 +1048,22 @@ void ui_cmd_context(Tab *t, CmdContext *ctx) {
     }
     ctx->sel = (const char *const *)sel;
     ctx->sel_count = sel_n;
+    ctx->sel_over = over;
     ctx->clip = bare_clipboard();
 }
 
-bool ui_cmd_run_text(const char *text, Tab *t, char *err, int cap) {
+/* Runs the commands of a text with the placeholders already put in (expanded once: a second expansion would change
+ * a file name like "{dir}x.txt"). */
+bool ui_cmd_run_expanded(const char *expanded, Tab *t, char *err, int cap) {
     if (err && cap) err[0] = 0;
     CmdContext ctx;
     ui_cmd_context(t, &ctx);
-    static char expanded[CMD_LINE_MAX];
-    if (!cmd_expand(text, &ctx, expanded, sizeof expanded, err, cap)) return false;
     int starts[64], lens[64];
     int count = cmd_split(expanded, starts, lens, 64);
+    if (count > 64) {
+        if (err && cap) snprintf(err, (size_t)cap, "Too many commands (64 at most).");
+        return false;
+    }
     static char one[CMD_LINE_MAX];
     static CmdParse p;
     for (int i = 0; i < count; i++) {
@@ -1052,8 +1078,12 @@ bool ui_cmd_run_text(const char *text, Tab *t, char *err, int cap) {
         double told = app.toast_at;
         if (p.peer[0]) {
             /* "command @computer": the words before the "@" go to the paired computer. */
-            char *at = strrchr(one, '@');
-            if (at) *at = 0;
+            /* The peer is the last word, typed without quotes: it has no space, so it starts after the last space. */
+            int e = (int)strlen(one);
+            while (e > 0 && (one[e - 1] == ' ' || one[e - 1] == '\t')) e--;
+            int a = e;
+            while (a > 0 && one[a - 1] != ' ' && one[a - 1] != '\t') a--;
+            one[a] = 0;
             if (!ui_net_command(p.peer, one)) {
                 if (err && app.toast_at == told) snprintf(err, (size_t)cap, "Couldn't send the command to %s.", p.peer);
                 return false;
@@ -1071,4 +1101,13 @@ bool ui_cmd_run_text(const char *text, Tab *t, char *err, int cap) {
         ui_cmd_context(t, &ctx);
     }
     return true;
+}
+
+bool ui_cmd_run_text(const char *text, Tab *t, char *err, int cap) {
+    if (err && cap) err[0] = 0;
+    CmdContext ctx;
+    ui_cmd_context(t, &ctx);
+    static char expanded[CMD_LINE_MAX];
+    if (!cmd_expand(text, &ctx, expanded, sizeof expanded, err, cap)) return false;
+    return ui_cmd_run_expanded(expanded, t, err, cap);
 }

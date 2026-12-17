@@ -58,6 +58,16 @@ bool rpath_normalize(const wchar_t *p, wchar_t *out, int cap) {
     int server = n;
     while (*s && !is_sep(*s)) PUT(*s++);
     if (n == server) return false;
+    /* user info: remove ":password" of "user:password@host", so a password does not go to a tab, a list or a setting */
+    {
+        int at = -1, colon = -1;
+        for (int i = server; i < n; i++) if (out[i] == L'@') at = i;
+        for (int i = server; at >= 0 && i < at; i++) if (out[i] == L':') { colon = i; break; }
+        if (colon >= 0) {
+            memmove(out + colon, out + at, (size_t)(n - at) * sizeof *out);
+            n -= at - colon;
+        }
+    }
     bool first = has_first(p, sn);
     int parts = 0;
     while (*s) {

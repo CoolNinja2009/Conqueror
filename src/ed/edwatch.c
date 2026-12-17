@@ -219,7 +219,8 @@ static void read_key(EdWatch *w, TKey *k) {
     bool exists = opened && !(now.attrs & PLAT_ATTR_DIRECTORY);   /* a folder with the name is not the file */
     bool changed = !k->known || exists != k->exists ||
                    (exists && (!plat_same_file(&now, &k->last) || now.size != k->last.size ||
-                               now.written != k->last.written));
+                               now.written != k->last.written || now.attrs != k->last.attrs ||
+                               now.links != k->last.links));
     k->known = true;
     if (!changed) return;
     k->exists = exists;

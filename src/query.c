@@ -339,7 +339,10 @@ static bool add_term(Query *q, wchar_t *tok, int n, bool neg, bool quoted, int q
                      int cap) {
     if (q->count >= MAX_TERMS - 1) { snprintf(err, (size_t)cap, "Too many terms (at most %d)", MAX_TERMS - 1); return false; }
     wchar_t *colon = wcschr(tok, L':');
-    if (colon && colon > tok && (quote_at < 0 || colon - tok <= quote_at)) {
+    /* "Re: meeting" and "dm:" with no value are words, not the aliases re: and dm: */
+    bool empty_alias = colon && colon > tok && n - (int)(colon - tok) - 1 <= 0 &&
+                       (is_key(tok, (int)(colon - tok), L"re") || is_key(tok, (int)(colon - tok), L"dm"));
+    if (colon && colon > tok && !empty_alias && (quote_at < 0 || colon - tok <= quote_at)) {
         int kl = (int)(colon - tok);
         wchar_t *v = colon + 1;
         int vn = n - kl - 1;
@@ -399,6 +402,11 @@ static bool add_term(Query *q, wchar_t *tok, int n, bool neg, bool quoted, int q
             else if (is_key(v, vn, L"file") || is_key(v, vn, L"files")) file = true;
             else { snprintf(err, (size_t)cap, "kind: is folder or file"); return false; }
             vn = 0;
+        }
+        if ((folder || file) && neg && vn > 0) {
+            /* one negation cannot cover the kind and the text; the name test alone is clear */
+            snprintf(err, (size_t)cap, "Use -folder: or -file: with no name. Write -name to leave out a name");
+            return false;
         }
         if (folder || file) {
             t->kind = T_KIND;
@@ -473,6 +481,9 @@ bool query_goz_text(const Query *q, char *out, int cap) {
             u8[k] = 0;
             break;
         case T_EXT: {
+            bool dotted = false;   /* goz compares the last extension only: query_match decides these */
+            for (const wchar_t *e = t->text; *e; e += wcslen(e) + 1) if (wcschr(e, L'.')) dotted = true;
+            if (dotted) continue;
             k = snprintf(u8, sizeof u8, "ext:");
             for (const wchar_t *e = t->text; *e && k < (int)sizeof u8 - 4; e += wcslen(e) + 1) {
                 if (e != t->text) u8[k++] = ';';
@@ -540,8 +551,14 @@ static bool match(const Query *qc, const QueryItem *it, int *rank, bool path_onl
         case T_EXT:
             if (!dir) {
                 const wchar_t *dot = wcsrchr(q->name, L'.');
-                if (dot && dot != q->name)
-                    for (const wchar_t *x = t->text; *x && !m; x += wcslen(x) + 1) m = wcscmp(dot + 1, x) == 0;
+                for (const wchar_t *x = t->text; *x && !m; x += wcslen(x) + 1) {
+                    int xl = (int)wcslen(x);
+                    if (wcschr(x, L'.')) {   /* "tar.gz": the end of the name is ".tar.gz" */
+                        m = nl > xl + 1 && q->name[nl - xl - 1] == L'.' && wcscmp(q->name + nl - xl, x) == 0;
+                    } else if (dot && dot != q->name) {
+                        m = wcscmp(dot + 1, x) == 0;
+                    }
+                }
             }
             break;
         case T_SIZE: m = !dir && it->size >= t->lo && it->size < t->hi; break;

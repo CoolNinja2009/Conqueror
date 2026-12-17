@@ -177,6 +177,8 @@ static void classify(const uint8_t *b, size_t n, uint32_t cp, EdEncoding force, 
     if (enc == ED_ENC_UNKNOWN) info->read_only |= ED_RO_ENCODING;
     const uint8_t *t = b + skip;
     size_t tn = n - skip;
+    /* The editor widget removes a leading BOM from the text. A second BOM would be lost on save: keep the file. */
+    if (enc == ED_ENC_UTF8 && tn >= 3 && t[0] == 0xEF && t[1] == 0xBB && t[2] == 0xBF) info->read_only |= ED_RO_ENCODING;
     bool wide = enc == ED_ENC_UTF16LE || enc == ED_ENC_UTF16BE;
     if (!wide && tn && memchr(t, 0, tn)) { info->kind = ED_KIND_HEX; return; }   /* U+0000 */
 

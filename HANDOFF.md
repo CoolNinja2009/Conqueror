@@ -74,6 +74,64 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Full UI check and bug fixes (owner request, not in TASKS.md)
+- Method: I used the UI with real clicks and keys on fixtures in a scratch folder, with a test state folder. Ten
+  read-only reviewers read the code of each area. I examined each finding, and Sonnet agents fixed the real ones.
+- Crash: the X of the second pane in split view freed the second tab while the frame still drew it (use after
+  free in `tab_lists`). `src/ui_panels.c` now closes the pane at the start of the next frame.
+- UI bugs found by hand:
+  - `src/tabs.c` `enter`: `arc`, `remote` and `remote_home` kept the values of the folder before. Home after an
+    archive showed the commands of the archive (Normal bar and Liquid dock).
+  - `src/ui_palette.c`: "split" put the Split of the video editor first, and Enter said "Open a video with :edit
+    first". Subcommands of `:edit` and `:coder` now show only when their editor tab shows (`:edit add` and
+    Find in folder always show). The candidate limit before the sort is now 512, not 96.
+  - `src/tabs.c` `tab_open`: a `.ts` file goes to the player only when it is an MPEG transport stream (sync byte
+    0x47 at bytes 0 and 188). TypeScript source opens in its own app.
+  - `src/ui_settings.c`: "Play videos in" is now "Play videos and music in".
+- Fixes from the reviews (all examined before the fix):
+  - Navigation: a URL without a space (`https://example.com`) opens again (`src/addr.c`, test added). The Contents
+    switch goes off when you leave a folder (`load_visit`). F6 skips the hidden sidebar in a narrow window
+    (`src/main.c`). Breadcrumbs keep paths longer than 260 characters (`src/ui_chrome.c`).
+  - Commands (`src/cmd.c`, `src/ui_commands.c`, `src/ui_cmdline.c`): placeholders expand once; a placeholder in
+    quotes gets no second quotes; text over 4095 bytes and `{sel}` over 256 items fail with a message, not a cut;
+    65 or more commands fail, not overrun; `:on` quotes its words. `src/ui_rules.c`: a rule that changed while
+    its dry run showed does not run.
+  - File operations: a remote delete uses the permanent wording and confirmation; a Move that skipped a link
+    keeps its source; the delete toast is not replaced; Undo of a Copy with Replace does not remove the folder
+    that was there; paste, drop, Undo and Add to New Folder wait for a delete job; Open in Terminal works in `C:\`;
+    an empty rename undo record is not kept.
+  - Archives: extract, open, drag and preview check the archive size and time; folder delete and rename ignore
+    case as the view does; a drag-out extraction stops after 30 s. Search: `Re: x` is text, `ext:tar.gz`
+    matches, `-folder:name` gives a clear error.
+  - Settings and panels: folder sizes recalculate after a watch ends and do not stop at 10 s with no input; the
+    icon caches evict and keep paths over 260; a failed settings write is tried again; Home names every full drive;
+    the Background updates row explains when it has no effect.
+  - Network: the share sheet keys permissions by device ID; a new share cannot reuse a name; a pairing request
+    waits for the recovery code and password sheets; a URL password is removed; duplicate names are refused;
+    credential buffers are wiped; `peer://` tabs are not remembered; the allowlist holds 512 characters.
+  - Code editor: Find in folder counts a lone CR as a line end (test added); `\K` replace works; the review
+    counts all matches; a read-only change on disk is seen; a second BOM makes the document read-only.
+  - Video editor: a source with an odd extension exports; reserved names and long names are refused before the
+    encode; the same file added again is one source; a stream duration is used when the container has none (test
+    added); the command line estimate does not count characters twice.
+- Checked: `cmake --build build-audio --config Release` with no warnings; `ctest`: 38 of 38 pass. In the UI: split
+  view open and close, palette, preview pane, archive preview and Extract all, Home, Settings (all pages, Light
+  theme, Normal style), Clear history, code editor save and find, `.ts` routing, `:` dropdown, Tab, placeholders,
+  review sheet, video editor (`:edit`, `:edit add`, Export name check, Close), context menu, This PC.
+- Open:
+  - `docs/notes/automation-examples.md` example 13 uses `":tab new \"@Desktop\\Exchange\""`. No `@name\folder`
+    path exists, so the rule check reports it. I kept the old `@` handling in `cmd_parse` so that the example
+    stays a soft issue. A quoted `"@name"` is still read as a peer.
+  - `src/ui_ops.c` `ui_ops_update`: the fix of the delete toast chain (a success or cancel toast was replaced) is
+    in the working tree only. It changes code of the uncommitted "Undo of a delete" work; commit it with that work.
+  - Not fixed (redesign needed): `.part` files of an extract that stops; a wrong-password retry runs the whole
+    extract again; two Conqueror instances clean the same archive-jobs folder; a window that took a moved tab
+    does not save the session; two quick tab moves can leave a tab in both windows; an encode of many clips
+    can pass the 32767-character command line; ConquerorVLC cannot open a URL; a player started through a
+    launcher shim gives no progress; hover thumbnails can lag one step.
+  - Type-ahead ignores text input that has no key code (IME, Cyrillic, CJK). This needs a typed-text API in Bare.
+  - An emoji in a name (the folder `🎉`) draws as a box: the font of Bare has no emoji fallback.
+
 ## 2026-12-18, claude, Remote locations finished (Milestone 8, task 2)
 - Changed:
   - `remote/src/backend/adb.rs` (new): `adb://SERIAL/path` through `adb.exe`. Each path goes to the device shell

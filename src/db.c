@@ -451,6 +451,8 @@ static bool settings_job(sqlite3 *db, void *ctx) {
     plat_unlock(&D.slock);
 
     bool ok = true;
+    bool *failed = calloc(n ? (size_t)n : 1, sizeof *failed);
+    if (!failed) ok = false;
     sqlite3_stmt *up = NULL, *del = NULL;
     sqlite3_prepare_v2(db, "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
                            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
@@ -459,18 +461,30 @@ static bool settings_job(sqlite3 *db, void *ctx) {
     for (int i = 0; i < n; i++) {
         sqlite3_stmt *st = p[i].val ? up : del;
         if (!st || !p[i].key) { ok = false; continue; }
+        if (failed) failed[i] = true;
         sqlite3_reset(st);
         sqlite3_bind_text(st, 1, p[i].key, -1, SQLITE_TRANSIENT);
         if (p[i].val) {
             sqlite3_bind_text(st, 2, p[i].val, -1, SQLITE_TRANSIENT);
             sqlite3_bind_int64(st, 3, db_now());
         }
-        if (sqlite3_step(st) != SQLITE_DONE) ok = false;
+        if (sqlite3_step(st) == SQLITE_DONE) { if (failed) failed[i] = false; }
+        else ok = false;
     }
     sqlite3_finalize(up);
     sqlite3_finalize(del);
+    /* A key that was not written is dirty again, so that the next job writes it. */
+    if (!ok && p) {
+        plat_lock(&D.slock);
+        for (int i = 0; i < n; i++) {
+            Setting *s = p[i].key ? find(p[i].key) : NULL;
+            if (s && (!failed || failed[i])) s->dirty = true;
+        }
+        plat_unlock(&D.slock);
+    }
     for (int i = 0; i < n; i++) { free(p[i].key); free(p[i].val); }
     free(p);
+    free(failed);
     return ok;
 }
 

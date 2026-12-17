@@ -268,7 +268,7 @@ typedef struct PathIcon {
     unsigned char *pending;
 } PathIcon;
 static PathIcon path_icons[160];
-static int path_icon_count;
+static int path_icon_count, path_icon_next;   /* path_icon_next: the oldest entry, replaced when full */
 
 static int path_index(const wchar_t *path) {
     int index = -1;
@@ -296,8 +296,22 @@ void shell_path_icon_prefetch(const wchar_t *path) {
 BareImage shell_path_icon(const wchar_t *path, bool big) {
     PathIcon *p = path_icon_find(path);
     if (!p) {
-        if (path_icon_count >= countof(path_icons)) return 0;
-        p = &path_icons[path_icon_count++];
+        if (path_icon_count < countof(path_icons)) {
+            p = &path_icons[path_icon_count++];
+        } else {
+            /* Full: replace the oldest entry. A frame can still draw its pictures, so they are freed
+               only after a whole round of replacements. */
+            static BareImage retired[2][countof(path_icons)];
+            p = &path_icons[path_icon_next];
+            for (int k = 0; k < 2; k++) {
+                if (retired[k][path_icon_next]) bare_image_free(retired[k][path_icon_next]);
+                retired[k][path_icon_next] = k ? p->big : p->normal;
+            }
+            free(p->pending);
+            memset(p, 0, sizeof *p);
+            path_icon_next = (path_icon_next + 1) % countof(path_icons);
+        }
+        memset(p->path, 0, sizeof p->path);
         wcsncpy(p->path, path, PLAT_PATH_MAX - 1);
         p->index = path_index(path);
         p->normal = image_from_index(p->index, false);

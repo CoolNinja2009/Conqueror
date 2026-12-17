@@ -119,6 +119,7 @@ void ui_undo_renames(const wchar_t *const *now, const wchar_t *const *old_names,
         u->ids[u->count] = u->ids[i];
         u->count++;
     }
+    if (!u->count) { undo_free(u); undo_count--; return; }
     snprintf(u->what, sizeof u->what, "%d items", u->count);
 }
 
@@ -169,6 +170,7 @@ static struct {
     int left_alone;            /* undo: items that changed since and were left */
     wchar_t *group_path;       /* Add to New Folder: remove it only by identity and only when empty */
     OpsId group_id;
+    bool *pre;                 /* copy: the destination was there before the job, so Undo must not remove it */
 } X;
 
 /* What failed, kept on screen until it's closed. */
@@ -193,6 +195,7 @@ static void job_clear(void) {
     free_list(X.from_dir, X.count);
     free_list(X.from_name, X.count);
     free(X.group_path);
+    free(X.pre);
     memset(&X, 0, sizeof X);
 }
 
@@ -215,7 +218,13 @@ static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *cons
     X.started = bare_time();
     X.from_dir = calloc((size_t)n, sizeof *X.from_dir);
     X.from_name = calloc((size_t)n, sizeof *X.from_name);
+    X.pre = calloc((size_t)n, sizeof *X.pre);
     for (int i = 0; i < n; i++) {
+        /* Replace merges into a folder that is there. Undo must not send the old contents to the Recycle Bin. */
+        wchar_t target[ADDR_MAX];
+        if (X.pre && what == DO_COPY && how == OPS_REPLACE && path_join(target, ADDR_MAX, dirs[i], path_leaf(paths[i])) &&
+            plat_attrs(target) != PLAT_ATTR_INVALID)
+            X.pre[i] = true;
         wchar_t parent[ADDR_MAX];
         if (X.from_dir && path_parent(paths[i], parent, ADDR_MAX)) X.from_dir[i] = w_dup(parent);
         if (X.from_name) X.from_name[i] = w_dup(path_leaf(paths[i]));
@@ -230,7 +239,7 @@ static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *cons
 }
 
 uint32_t ui_xfer_group(Tab *t, wchar_t **paths, const OpsId *ids, int n, const wchar_t *parent, const wchar_t *name) {
-    if (X.job) return PLAT_ERR_BUSY;
+    if (X.job || ui_ops_busy()) return PLAT_ERR_BUSY;
     wchar_t dest[ADDR_MAX];
     if (!path_join(dest, ADDR_MAX, parent, name)) return PLAT_ERR_FILENAME_EXCED_RANGE;
     for (int i = 0; i < n; i++)
@@ -307,7 +316,7 @@ int ui_xfer_selection(Tab *t, wchar_t ***out) {
 bool ui_xfer_can_copy(const Tab *t) { return t && tab_lists(t) && !t->arc && (t->sel.count > 0 || t->focus); }
 bool ui_xfer_can_paste(const Tab *t) {
     if (t && t->arc) return ui_arc_can_change(t) && clip_has_files();   /* files are added to the archive */
-    return t && t->kind == LOC_DIR && t->path && !ui_xfer_busy() &&
+    return t && t->kind == LOC_DIR && t->path && !ui_xfer_busy() && !ui_ops_busy() &&
            (clip_has_files() || clipboard_has_virtual_files() || clip_has_image() || clip_has_text());
 }
 
@@ -428,7 +437,7 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
 }
 
 static bool stage_destination(const wchar_t *dest, uint32_t tab) {
-    if (ui_xfer_busy() || Q.open || V.job || !dest || wcslen(dest) >= ADDR_MAX) return false;
+    if (ui_xfer_busy() || ui_ops_busy() || Q.open || V.job || !dest || wcslen(dest) >= ADDR_MAX) return false;
     if (!ops_identity(dest, &V.destination)) return false;
     wcscpy(V.dest, dest);
     V.tab = tab;
@@ -461,7 +470,7 @@ void ui_xfer_paste(Tab *t) {
         free(files);
         return;
     }
-    if (ui_xfer_busy()) { app_toast("Wait for the current transfer to finish, then paste."); return; }
+    if (ui_xfer_busy() || ui_ops_busy()) { app_toast("Wait for the current transfer to finish, then paste."); return; }
     if (Q.open) return;
     wchar_t **list;
     bool cut = false;
@@ -495,7 +504,7 @@ void ui_xfer_drop(const wchar_t *const *paths, int n, bool move, const wchar_t *
         ui_arc_add(dest, paths, n);
         return;
     }
-    if (ui_xfer_busy()) {
+    if (ui_xfer_busy() || ui_ops_busy()) {
         app_toast("Wait for the current transfer to finish, then drop.");
         ui_cmd_unattended_note(UI_NOTE_REFUSED, "Another transfer runs.");
         return;
@@ -730,7 +739,7 @@ static void report_failures(const char *title) {
 static void record_undo(void) {
     int done = 0;
     for (int i = 0; i < X.count; i++)
-        if (ops_item(X.job, i, NULL, NULL, NULL) == OPS_ITEM_DONE) done++;
+        if (ops_item(X.job, i, NULL, NULL, NULL) == OPS_ITEM_DONE && !(X.pre && X.pre[i])) done++;
     if (!done) return;
     Undo *u = undo_push(X.what == DO_MOVE ? UNDO_MOVE : UNDO_COPY, done);
     if (!u) return;
@@ -742,6 +751,7 @@ static void record_undo(void) {
         const wchar_t *now = NULL;
         OpsId id;
         if (ops_item(X.job, i, &now, NULL, &id) != OPS_ITEM_DONE || !now) continue;
+        if (X.pre && X.pre[i]) continue;
         int k = u->count++;
         u->now[k] = w_dup(now);
         u->ids[k] = id;
@@ -932,7 +942,7 @@ void ui_xfer_update(void) {
 /* ---- Undo ------------------------------------------------------------------------------------------------- */
 
 void ui_undo(void) {
-    if (X.job) { app_toast("Wait for the current transfer to finish, then undo."); return; }
+    if (X.job || ui_ops_busy()) { app_toast("Wait for the current transfer to finish, then undo."); return; }
     if (!undo_count) { app_toast("There's nothing to undo."); return; }
     Undo *u = &undo[undo_count - 1];
     Tab *t = active_tab();

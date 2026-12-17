@@ -48,7 +48,9 @@ static uint32_t drain(PlatFile *pipe, char *buf, VeditOutFn out, void *user, cha
 static wchar_t *make_cmdline(const wchar_t *exe, const wchar_t *const *argv, int argc, int *cap_out) {
     size_t need = wcslen(exe) * 2 + 8;
     for (int i = 0; i < argc; i++) need += wcslen(argv[i] ? argv[i] : L"") * 2 + 4;
-    if (need > 32767) return NULL;   /* the limit of a command line on Windows */
+    /* The estimate is the worst case (each character escaped). The limit of a command line on Windows is 32767
+     * characters: win_arg_append fails when the real line is longer than the buffer. */
+    if (need > 32768) need = 32768;
     int cap = (int)need;
     wchar_t *cl = malloc(sizeof(wchar_t) * (size_t)cap);
     if (!cl) return NULL;

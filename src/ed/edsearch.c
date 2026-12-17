@@ -161,8 +161,23 @@ bool edregex_match(EdRegex *re, const char *s, int len, int from, int *start, in
 int edregex_substitute(EdRegex *re, const char *s, int len, int start, const char *with, char *out, int cap) {
     if (re) re->sub_err = 0;
     if (!re || !s || start < 0 || start > len) return -1;
-    if (!run(re, s, len, start, PCRE2_NOTEMPTY | PCRE2_ANCHORED)) return -1;
+    uint32_t anchored = PCRE2_ANCHORED;
+    int sfrom = start;
     PCRE2_SIZE *ov = pcre2_get_ovector_pointer(re->md);
+    if (!run(re, s, len, start, PCRE2_NOTEMPTY | PCRE2_ANCHORED)) {
+        /* A pattern with \K gives a match start after the real start of the match. Search from the start of the
+         * line, as edregex_match does, and find the search offset that gives this match start. */
+        if (re->literal) return -1;
+        int from = 0;
+        bool found = false;
+        while (from <= len && run(re, s, len, from, PCRE2_NOTEMPTY)) {
+            if (ov[0] == (PCRE2_SIZE)start && ov[1] > ov[0]) { found = true; break; }
+            from = (int)(ov[1] > ov[0] ? ov[1] : ov[0]) + 1;
+        }
+        if (!found) return -1;
+        anchored = 0;
+        sfrom = from;
+    }
     if (ov[1] <= ov[0]) return -1;
     if (re->literal) {
         /* Literal mode: "$" and "\\" in the replacement are text, as in the replace bar of the document. */
@@ -173,10 +188,10 @@ int edregex_substitute(EdRegex *re, const char *s, int len, int start, const cha
     }
     PCRE2_UCHAR dummy[1];
     PCRE2_SIZE outlen = cap > 0 ? (PCRE2_SIZE)cap : 0;
-    int rc = pcre2_substitute(re->code, (PCRE2_SPTR)s, (PCRE2_SIZE)len, (PCRE2_SIZE)start,
+    int rc = pcre2_substitute(re->code, (PCRE2_SPTR)s, (PCRE2_SIZE)len, (PCRE2_SIZE)sfrom,
                               PCRE2_SUBSTITUTE_MATCHED | PCRE2_SUBSTITUTE_REPLACEMENT_ONLY |
                                   PCRE2_SUBSTITUTE_EXTENDED | PCRE2_SUBSTITUTE_OVERFLOW_LENGTH |
-                                  PCRE2_NOTEMPTY | PCRE2_ANCHORED,   /* the options of the match */
+                                  PCRE2_NOTEMPTY | anchored,   /* the options of the match */
                               re->md, re->mctx, (PCRE2_SPTR)(with ? with : ""), PCRE2_ZERO_TERMINATED,
                               cap > 0 ? (PCRE2_UCHAR *)out : dummy, &outlen);
     if (rc == PCRE2_ERROR_NOMEMORY) return (int)outlen;   /* the room that the text and its 0 byte need */
@@ -327,12 +342,20 @@ static bool search_bytes(EdFind *f, const PlatChar *path, const uint8_t *b, size
     EdFindFile *rec = NULL;
     bool go_on = true;
     for (;;) {
-        const uint8_t *nl = memchr(b + i, '\n', n - i);
-        size_t end = nl ? (size_t)(nl - b) : n, content = end;
-        if (content > i && b[content - 1] == '\r') content--;
+        /* A line ends at LF, CR or CRLF, as in ed_split_next. */
+        size_t end = i;
+        while (end < n && b[end] != '\n' && b[end] != '\r') end++;
+        bool has_eol = end < n;
+        size_t next = end;
+        if (has_eol) next = (b[end] == '\r' && end + 1 < n && b[end + 1] == '\n') ? end + 2 : end + 1;
         const char *s = (const char *)b + i;
-        int len = (int)(content - i), from = 0, ms, me;
-        while (count < ED_FIND_FILE_MATCHES && edregex_match(f->re, s, len, from, &ms, &me)) {
+        int len = (int)(end - i), from = 0, ms, me;
+        while (edregex_match(f->re, s, len, from, &ms, &me)) {
+            if (count >= ED_FIND_FILE_MATCHES) {   /* keep no record, but count the match for the replace */
+                rec->total++;
+                from = me;
+                continue;
+            }
             EdFindMatch *m = new_match(f);
             if (!m) { f->work.limit = f->work.matches >= ED_FIND_MAX_MATCHES; go_on = false; break; }
             if (!rec) {
@@ -357,11 +380,12 @@ static bool search_bytes(EdFind *f, const PlatChar *path, const uint8_t *b, size
             m->text_col = t0;
             f->work.matches++;
             rec->count = ++count;
+            rec->total = count;
             from = me;
         }
         if (edregex_stopped(f->re)) { f->work.slow_lines++; edregex_clear_stopped(f->re); }
-        if (!go_on || !nl) break;
-        i = end + 1;
+        if (!go_on || !has_eol) break;
+        i = next;
         line++;
         if (plat_atomic_get(&f->cancel)) break;
     }

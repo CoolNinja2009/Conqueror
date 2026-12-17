@@ -405,7 +405,7 @@ static bool alt(void) { return bare_key_down(BARE_KEY_ALT); }
 static void cycle_focus(bool back) {
     app_end_edit();
     int stops[5], n = 0, at = 0;
-    if (app.sidebar) stops[n++] = -1;
+    if (app.sidebar && app.win.x >= 820) stops[n++] = -1;   /* ui_sidebar hides it in a narrower window */
     stops[n++] = 0;
     if (app.split && app.pane2) stops[n++] = 1;
     if (ui_coder_focus_stop()) stops[n++] = 2;
@@ -551,6 +551,7 @@ static void shortcuts(void) {
             bare_key_pressed(BARE_KEY_RIGHT))
             bare_focus(0);
     }
+    if (app.nav_side && (!app.sidebar || app.win.x < 820)) app.nav_side = false;   /* the sidebar is hidden now */
     if (app.nav_side) {   /* the sidebar has the keys: Esc goes back to the files */
         if (bare_key_pressed(BARE_KEY_ESCAPE)) app.nav_side = false;
         else ui_nav_keys(NAV_SIDE);
