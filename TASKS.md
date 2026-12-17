@@ -257,9 +257,14 @@ history (it's SQLite, so it can start now), posters, then the mpv adapter, then 
   panel, the playlist menu, Up next, dragging and edge-resizing the window, dropping files, and scrubbing tiles
   (posted messages don't reach SDL, so captures only covered what my own window code handles). Done 2026-12-17:
   all of them checked with the real mouse; five faults found and fixed (see HANDOFF).
-- [ ] `[owner]` Conqueror Player, owner items: the installer with the player option unticked, and a real winget
-  install from the get-a-player sheet. Both change the installed programs of the PC, so they weren't run on the
-  development PC.
+- [x] `[owner]` Conqueror Player: the installer with the player option unticked. Done 2026-12-17 by claude, with
+  the owner's consent and the real install's entries moved aside and put back: no Player files, 11.2 MB in place
+  of 132.6 MB.
+- [ ] `[owner]` Get-a-player sheet: decide what its mpv button installs. winget's `shinchiro.mpv` (0.42.0) is now
+  a third-party Inno Setup repackage (github.com/0GMou/mpv2winget). It needs an administrator, installs to
+  Program Files, and adds mpv to Open with for every audio and video type in HKLM. It registers no App Paths,
+  PATH entry or winget link, so `player_find_mpv` doesn't find it after the install. The real winget install
+  wasn't run for this reason. Then `[claude]` changes the sheet and its lookup to match.
 - [x] `[claude]` Continue watching and sort by last watched; a way to choose mpv's path in the UI; check the mpv
   adapter against `docs/notes/mpv.md` and the VLC helper against `docs/notes/libvlc.md` once they're written
   (especially the LGPL notes for shipping `vlc/`, and whether a GPL plugin should be left out of it); the overlay
@@ -369,8 +374,11 @@ work); claude starts with accessibility and motion, which need nothing from them
   screen reader; then the keyboard-only, Narrator and high-contrast passes in both appearances
   (`docs/notes/m5-manual-test.md`) and an Accessibility Insights FastPass on every screen. The Narrator and
   FastPass runs need the owner at the machine. Done 2026-12-16: high contrast, the focus ring, Tab inside dialogs,
-  the slider value and the scripted keyboard pass (`docs/notes/m5-a11y-keyboard-pass.md`). Left for the owner:
-  Narrator (with a slider value set by Narrator), the FastPass, a real contrast theme and the Player in it.
+  the slider value and the scripted keyboard pass (`docs/notes/m5-a11y-keyboard-pass.md`). Done 2026-12-17: the
+  FastPass automated checks (Axe.Windows) on 15 screens with 0 errors, after three fixes (the Text pattern for
+  edits, "selection required" on tab lists, distinct names for the Clear history buttons; see
+  `docs/notes/accessibility.md`). Left: the Narrator run (with a slider value set by Narrator) needs the PC to
+  itself for a few minutes; a real contrast theme and the Player in it stay with the owner.
 - [x] `[claude]` Liquid motion: one motion system for every interaction (feedback 90–140 ms, panels 160–240 ms,
   retargeting from the current position, menus emerging from their control, no animation inherited by recycled
   rows), opaque surfaces and a manual motion setting, redraw only while something moves; measured frame times.
@@ -400,17 +408,20 @@ work); claude starts with accessibility and motion, which need nothing from them
 - [x] `[claude]` Installer follow-ups: remove files an older version had but a newer one drops, and sign the
   installer and the app. Done 2026-12-17: an update runs the earlier uninstaller in place; signing is opt-in with
   `SPLORER_SIGN_SHA1`.
-- [ ] `[owner]` Installer, owner items: run `tools/test_installer.ps1 -Setup <new> -Older <old>` on a clean account
-  (it refuses to run where Conqueror is installed, as on the development PC); sign a release with the real
-  certificate (`-DSPLORER_SIGN_SHA1`) and check the signatures in the files' Properties.
-- [ ] `[claude]` Installer: the opt-in elevated search service for goz (`gozd install`, see `docs/notes/goz.md`
-  section 6). Not started: it installs a LocalSystem service, so it needs an administrator prompt, and it ships
-  gozd.exe from goz's release. Neither can be checked on the development PC without the owner.
+- [ ] `[owner]` Installer, owner items: sign a release with the real certificate (`-DSPLORER_SIGN_SHA1`) and check
+  the signatures in the files' Properties. Done 2026-12-17 by claude: `tools/test_installer.ps1` on the new setup,
+  34 checks, 0 failed (the real install's entries moved aside and put back). `-Older` wasn't run: there is no
+  older setup with a different file list.
+- [x] `[claude]` Installer: the opt-in elevated search service for goz (`gozd install`, see `docs/notes/goz.md`
+  section 6). Done 2026-12-17: the wizard's *Fast search service (goz)* option (off by default) and the
+  uninstaller's question; Conqueror uses goz while the setting is unchanged and the service is installed.
+  Checked on this PC with the owner's consent: install, the prompt, a search "from the index", uninstall.
 - [x] `[claude]` Release pass: feature parity between appearances (same folder, selection and window size captured
   in both, light and dark, 100/150/200%) and the spec's performance table measured and written down. Results and
   the list of owner items are in `docs/notes/m5-release-pass.md`.
 - [ ] `[owner]` Release pass, owner items: the clean-machine run from `docs/notes/m5-manual-test.md`, media
-  recovery, the goz one-million-name search, Narrator and FastPass, and the measurements again on the 16 GB reference computer.
+  recovery, the goz one-million-name search, Narrator, and the measurements again on the 16 GB reference
+  computer. (FastPass's automated checks: done 2026-12-17.)
 - [x] `[claude]` Start time: a warm start took 301–339 ms to the first frame, just over the 300 ms aim. It is now
   242–272 ms (see `docs/notes/m5-release-pass.md`).
 

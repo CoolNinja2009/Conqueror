@@ -110,9 +110,10 @@ in the folder and below it with [ripgrep](https://github.com/BurntSushi/ripgrep)
 - **Back** brings a search back: its text, mode and order run again, with the item you had selected.
 
 - **The goz index:** choose **Use goz whole-drive index** in More to use an installed and running
-  [goz](https://github.com/mustafaahci/goz) service for folder searches. Conqueror starts with this option
-  disabled. It requests up to 100 candidates first, validates each candidate against the current user's access
-  to its containing folders, and applies the full query to live metadata. An unavailable service falls back to
+  [goz](https://github.com/mustafaahci/goz) service for folder searches. Until you change this option, it is on
+  when the goz service is installed (for example by the setup's *Fast search service (goz)* option), else off.
+  It requests up to 100 candidates first, validates each candidate against the current user's access to its
+  containing folders, and applies the full query to live metadata. An unavailable service falls back to
   a walk. Interrupted indexed results are marked incomplete, and replacing the query cancels the old one.
 
 Global search maintains a per-user SQLite filename index of the selected roots. It walks the roots while the index
@@ -445,10 +446,18 @@ installed. It ships ripgrep: CMake fetches ripgrep's pinned Windows release and 
 `CMakeLists.txt`). Pass `-Rg <path to rg.exe>` to ship another one, with its license files next to it as in
 ripgrep's release zip, or configure with `-DSPLORER_SHIP_RG=OFF` to leave it out.
 
-- **Per user:** no administrator rights. It installs to `%LOCALAPPDATA%\Programs\Conqueror` and writes
-  registry entries under HKCU only, including an entry in Settings > Apps > Installed apps.
-- **Pages:** Welcome, License (shown, not to accept), Options (Start menu shortcut on, desktop shortcut off,
-  *Open archives with Conqueror* off), Folder, Install, then Finish with *Open Conqueror*.
+- **Per user:** no administrator rights (only the opt-in goz service asks for one). It installs to
+  `%LOCALAPPDATA%\Programs\Conqueror` and writes registry entries under HKCU only, including an entry in
+  Settings > Apps > Installed apps.
+- **Pages:** Welcome, License (shown, not to accept), Options (Conqueror Player on, *Fast search service (goz)*
+  off, *Open archives with Conqueror* off, Start menu shortcut on, desktop shortcut off), Folder, Install, then
+  Finish with *Open Conqueror*.
+- **Fast search service (goz)**, opt-in: setup puts goz's `gozd.exe` in `goz\` and runs `gozd install`, which
+  asks for an administrator, copies itself to `C:\Program Files\goz` and registers the `goz` service. If you
+  say no, Conqueror walks folders as before. An update keeps the option on while the service is installed, and
+  doesn't ask again for the same goz version. A silent setup never asks. The uninstaller asks whether to remove
+  the service too (silent: it keeps it). CMake downloads goz's pinned release and checks its SHA-256
+  (`cmake/packaging.cmake`, cached in `.deps`); `-DSPLORER_GOZ=OFF` leaves the option out.
 - **Archive associations:** *Open archives with Conqueror* adds the `Conqueror.Archive` type to
   `OpenWithProgids` of `.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.tgz`, `.bz2`, `.xz`, `.zst` and `.cab` under
   `HKCU\Software\Classes`. Your default apps don't change. An update without the option, and the uninstaller,

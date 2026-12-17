@@ -11,6 +11,28 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Owner items: installer, goz service, FastPass (milestone 5)
+- Changed: `cmake/NSIS.template.in`: a *Fast search service (goz)* option (off by default) puts `gozd.exe` in
+  `goz\` and runs `gozd install` elevated (ExecShellWait "runas"); it is chosen at start while the service is
+  installed, skips the prompt for the same goz version, and never asks in a silent setup. The uninstaller asks
+  whether to remove the service (silent: keeps it). `cmake/packaging.cmake`: goz 0.7.2's zip, SHA-256 checked,
+  cached in `.deps` (`-DSPLORER_GOZ=OFF` leaves it out). `src/goz.c` `goz_service_installed()`; `src/tabs.c`: the
+  goz setting, while not changed, follows whether the service is installed. `tools/test_installer.ps1`: checks
+  that no goz folder appears by default. Bare: the Text pattern for edits (`uia_win32.c`, with `caret` and
+  `anchor` in `BareA11yNode`, `BARE_A11Y_CARET`, `bare_ctx_a11y_select_text`), and tab lists report "selection
+  required". `src/look.c` `ui_button_named`; Clear history's buttons are "Clear <list>". README, TASKS,
+  `docs/notes/accessibility.md`, `docs/notes/m5-release-pass.md` updated.
+- Checked: with the owner's consent, the real install's HKCU keys and Start menu shortcut were exported, moved
+  aside and put back after each run. `tools/test_installer.ps1`: 34 checks, 0 failed. The wizard with the Player
+  unticked into a %TEMP% folder: no Player files. The wizard with goz chosen: the owner approved the prompt, the
+  service ran, a search in the installed copy said "from the index", the uninstaller's question removed the
+  service and `Program Files\goz`. Axe.Windows 2.4.2 (Microsoft-signed): 15 screens, 0 errors. A UIA client
+  read a search field's text, caret and words and moved its selection. Bare tests: a11y 16/16 (a new caret
+  test), edit 32/32, widgets 6/6, input 19/19. Conqueror Debug and Release build, ctest 17/17 in both.
+- Open: the Narrator run (the owner chose "later"). The real winget install wasn't run: `shinchiro.mpv` is now a
+  third-party admin installer that Conqueror can't find afterwards (owner decision in TASKS). Signing with the
+  real certificate stays with the owner.
+
 ## 2026-12-17, claude, Conqueror Player follow-ups (milestone 5)
 - Changed: Bare `src/backend/sdl3/platform_sdl3.c` sets `SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH` to "1". SDL's default
   drops the click that activates a window, so a control in an inactive Bare window needed a second click. This

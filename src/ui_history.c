@@ -123,7 +123,9 @@ static void list_view(void) {
                                                   history_keeps_commands()))
                     history_keep_commands(!history_keeps_commands());
             }
-            if (ui_button(BARE_IDI("hist_clear", (uint32_t)i), 0, "Clear", n > 0, false).clicked) asking = i;
+            char name[96];
+            snprintf(name, sizeof name, "Clear %s", items[i].title);
+            if (ui_button_named(BARE_IDI("hist_clear", (uint32_t)i), 0, "Clear", name, n > 0, false).clicked) asking = i;
         }
     }
     bare_row(.width = BARE_GROW, .justify = BARE_END, .pad = { 6, 0, 0, 0 }) {

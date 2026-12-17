@@ -93,11 +93,14 @@ Notes:
 These items need a person, other hardware or a change to this computer:
 
 1. Do the clean-computer run in docs/notes/m5-manual-test.md.
-2. Install with the Conqueror Player option unticked, and do a real winget install from the get-a-player sheet.
-   (Claude did the real-mouse Player checks on 2026-12-17.)
+2. Decide what the get-a-player sheet's mpv button installs (TASKS.md), then do a real winget install from it.
+   (Done on 2026-12-17: the real-mouse Player checks, the setup with the Player option unticked, and
+   `tools/test_installer.ps1`.)
 3. Measure media recovery in both players.
-4. Install goz, and measure the one-million-name search with at least 100 queries.
-5. Check Narrator, Accessibility Insights FastPass and a real contrast theme.
+4. Install goz (now the setup's *Fast search service (goz)* option), and measure the one-million-name search with
+   at least 100 queries.
+5. Check Narrator and a real contrast theme. (The FastPass automated checks pass on 15 screens, 2026-12-17: see
+   docs/notes/accessibility.md.)
 6. Try the installer option "Open archives with Conqueror" on a test computer, because it changes the Open with
    lists.
 7. Review the LGPL and unRAR licence terms before a public release.

@@ -107,6 +107,9 @@ BareState ui_icon_button(BareId id, uint32_t cp, bool enabled, const char *tip);
 BareState ui_icon_button_help(BareId id, uint32_t cp, bool enabled, const char *tip, const char *help);
 /* A button with an icon and a label (command bar, empty states). */
 BareState ui_button(BareId id, uint32_t cp, const char *label, bool enabled, bool primary);
+/* The same button with another name for screen readers: rows that each have a "Clear" button name it "Clear
+ * <the row>", so the buttons can be told apart. */
+BareState ui_button_named(BareId id, uint32_t cp, const char *label, const char *name, bool enabled, bool primary);
 BareTextStyle ui_text(float size, BareColor color);
 BareColor ui_fill_color(float used);    /* a meter's colour: the accent, amber past 85%, red past 90% */
 BareColor ui_place_hue(uint32_t glyph); /* a known folder's colour, by its glyph */    /* the UI font with the look's shadow */

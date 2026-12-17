@@ -51,6 +51,7 @@ VIAddVersionKey "LegalCopyright" "AGPL-3.0-or-later"
 !include "x64.nsh"
 !include "WinVer.nsh"
 !include "FileFunc.nsh"
+!include "Sections.nsh"
 
 ;--------------------------------
 ; Look
@@ -138,6 +139,9 @@ Function .onInit
     Abort
   ${EndIf}
   ${EnableX64FSRedirection}
+!ifdef SPLORER_GOZ
+  Call PreselectGoz
+!endif
 FunctionEnd
 
 ; A running Conqueror holds its .exe open, so its files can't be replaced or removed yet.
@@ -170,6 +174,24 @@ FunctionEnd
 !macroend
 !insertmacro WAIT_FOR_CLOSE ""
 !insertmacro WAIT_FOR_CLOSE "un."
+
+; $R0 = 1 when the "goz" Windows service is registered, else 0. Asks the service manager only: no rights needed.
+!macro GOZ_SERVICE_INSTALLED prefix
+Function ${prefix}GozServiceInstalled
+  StrCpy $R0 0
+  System::Call 'advapi32::OpenSCManagerW(p 0, p 0, i 1) p.r0'   ; SC_MANAGER_CONNECT
+  ${If} $0 P<> 0
+    System::Call 'advapi32::OpenServiceW(p r0, w "goz", i 4) p.r1'   ; SERVICE_QUERY_STATUS
+    ${If} $1 P<> 0
+      StrCpy $R0 1
+      System::Call 'advapi32::CloseServiceHandle(p r1)'
+    ${EndIf}
+    System::Call 'advapi32::CloseServiceHandle(p r0)'
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro GOZ_SERVICE_INSTALLED ""
+!insertmacro GOZ_SERVICE_INSTALLED "un."
 
 !macro REMOVE_BUNDLED_PLAYER
   Delete "$INSTDIR\ConquerorPlayer.exe"
@@ -239,7 +261,7 @@ Section "${APP}" SecApp
   SetOutPath "$INSTDIR"
   ; the player is the option below: an earlier one goes, and comes back only if it's still chosen
   !insertmacro REMOVE_BUNDLED_PLAYER
-  File /r /x player "${INST_DIR}\*.*"
+  File /r /x player /x goz "${INST_DIR}\*.*"
   WriteUninstaller "$INSTDIR\${UNINSTALLER}"
 
   ; shortcuts and archive associations from an earlier install: the options below make them again if they're
@@ -276,6 +298,46 @@ Section "Conqueror Player" SecPlayer
 SectionEnd
 !endif
 
+!ifdef SPLORER_GOZ
+; goz (MIT), the NTFS index service, opt-in. gozd copies itself to Program Files\goz and registers a LocalSystem
+; service, so it needs an administrator: Windows asks, and setup itself stays per-user. The copy in $INSTDIR\goz
+; is what the uninstaller runs to remove the service again.
+Section /o "Fast search service (goz)" SecGoz
+  SetOutPath "$INSTDIR\goz"
+  File "${INST_DIR}\goz\gozd.exe"
+  File "${INST_DIR}\goz\LICENSE"
+  SetOutPath "$INSTDIR"
+  nsExec::ExecToStack '"$INSTDIR\goz\gozd.exe" --version'
+  Pop $0
+  Pop $1
+  nsExec::ExecToStack '"$PROGRAMFILES64\goz\gozd.exe" --version'
+  Pop $0
+  Pop $2
+  Call GozServiceInstalled
+  ${If} $R0 == 1
+  ${AndIf} $1 == $2
+    DetailPrint "The goz service is already installed ($1)."
+  ${ElseIf} ${Silent}
+    DetailPrint "The goz service needs an administrator, so a silent setup doesn't install it."
+  ${Else}
+    DetailPrint "Installing the goz service. Windows asks for an administrator."
+    ExecShellWait "runas" "$INSTDIR\goz\gozd.exe" "install" SW_HIDE
+    Call GozServiceInstalled
+    ${If} $R0 != 1
+      MessageBox MB_OK|MB_ICONINFORMATION "The goz search service wasn't installed, so ${APP} searches by walking your folders.$\r$\n$\r$\nTo add it later, run setup again and choose Fast search service." /SD IDOK
+    ${EndIf}
+  ${EndIf}
+SectionEnd
+
+; An installed service keeps its option chosen, so an update doesn't leave it without the copy that removes it.
+Function PreselectGoz
+  Call GozServiceInstalled
+  ${If} $R0 == 1
+    !insertmacro SelectSection ${SecGoz}
+  ${EndIf}
+FunctionEnd
+!endif
+
 Section /o "Open archives with Conqueror" SecArchives
   WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}" "" "Archive"
   WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}" "FriendlyTypeName" "Archive"
@@ -301,6 +363,9 @@ SectionEnd
 !ifdef SPLORER_PLAYER
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPlayer} "Play videos in ${APP}'s own player, with mpv inside: previews on the seek bar and on video tiles, Up next, picture in picture and every mpv option. Without it, Play uses mpv or VLC if you have one, else Windows' player."
 !endif
+!ifdef SPLORER_GOZ
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecGoz} "Search whole drives at once: goz keeps an index of your NTFS drives as a Windows service. Windows asks for an administrator. Without it, search walks your folders."
+!endif
   !insertmacro MUI_DESCRIPTION_TEXT ${SecArchives} "Add ${APP} to Open with for ZIP, 7z, RAR, tar and other archives. Your default apps don't change."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "Find ${APP} in the Start menu and its search."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "An icon on your desktop."
@@ -314,6 +379,18 @@ Section "Uninstall"
   ${If} ${Errors}
     Abort "${APP} is still open, so it wasn't removed."
   ${EndIf}
+
+!ifdef SPLORER_GOZ
+  ; the goz service stays unless the user says so: other programs can use it, and removing it needs an
+  ; administrator (a silent uninstall, as in an update, keeps it)
+  Call un.GozServiceInstalled
+  ${If} $R0 == 1
+  ${AndIf} ${FileExists} "$INSTDIR\goz\gozd.exe"
+    MessageBox MB_YESNO|MB_ICONQUESTION "Also remove the goz search service? Windows asks for an administrator.$\r$\n$\r$\nKeep it if another program uses goz." /SD IDNO IDNO goz_kept
+    ExecShellWait "runas" "$INSTDIR\goz\gozd.exe" "uninstall" SW_HIDE
+    goz_kept:
+  ${EndIf}
+!endif
 
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "$DESKTOP\${APP}.lnk"

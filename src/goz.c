@@ -29,6 +29,15 @@ struct GozConn {
 static wchar_t pipe_name[256] = GOZ_PIPE;
 static bool test_pipe;
 
+bool goz_service_installed(void) {
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    if (!scm) return false;
+    SC_HANDLE svc = OpenServiceW(scm, L"goz", SERVICE_QUERY_STATUS);
+    if (svc) CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
+    return svc != NULL;
+}
+
 void goz_set_pipe(const wchar_t *name) {
     test_pipe = name != NULL;
     wcsncpy(pipe_name, name ? name : GOZ_PIPE, 255);

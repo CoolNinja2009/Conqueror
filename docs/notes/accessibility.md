@@ -3,8 +3,8 @@
 Status: parts 1, 2 and 3 are built (Bare `src/core/a11y.c`, `src/backend/uia_win32.c`,
 `src/backend/contrast_win32.c`, `tests/test_a11y.c`; every Conqueror screen and Conqueror Player). Part 3 added the
 high-contrast colours, the focus ring, Tab that stays inside a dialog, and setting a slider's value. The scripted
-keyboard pass is in `docs/notes/m5-a11y-keyboard-pass.md`. The Narrator run, the FastPass and a real contrast theme
-need the owner at the machine (TASKS.md, "Accessibility, part 3").
+keyboard pass is in `docs/notes/m5-a11y-keyboard-pass.md`. The automated FastPass checks pass on every screen (see
+"Checks"). The Narrator run and a real contrast theme are still open (TASKS.md, "Accessibility, part 3").
 
 Rows not declared: a list or table whose items come from `bare_visible` in the box that has the role, with `.index`
 and `.count` on each item, has `virt` set. Its ItemContainer hands out a placeholder for a position not declared
@@ -43,9 +43,16 @@ but its text becomes part of the name of the nearest ancestor that has a role an
   (`IRawElementProviderSimple`, `IRawElementProviderFragmentRoot`) and one fragment per `BareId`, cached, which look
   their element up in the newest snapshot and return `UIA_E_ELEMENTNOTAVAILABLE` once it is gone. Runtime IDs come
   from the `BareId`, so an element keeps its identity across frames.
-- Patterns: Invoke (buttons, menu items, links), Value (edits: read and set), Toggle (check boxes), SelectionItem and
-  Selection (list items, tabs), ExpandCollapse (menus, tree items), ScrollItem (scrolls the element into view),
-  Grid and Table (lists with columns), RangeValue (sliders, progress). Actions don't run inside the UIA call: they
+- Patterns: Invoke (buttons, menu items, links), Value (edits: read and set), Text (edits: below), Toggle (check
+  boxes), SelectionItem and Selection (list items, tabs; a tab list reports that a selection is required),
+  ExpandCollapse (menus, tree items), ScrollItem (scrolls the element into view), Grid and Table (lists with
+  columns), RangeValue (sliders, progress).
+- Text pattern (edits): a screen reader reads a field by character, word and line, and reads the caret and the
+  selection as a range. The node of a focused field has `caret` and `anchor` (byte offsets into its value; -1 when
+  it has no focus or is a password), and a moved caret raises TextSelectionChanged. A range keeps UTF-16 offsets
+  and reads the text again on each call. `Select` on a range queues `bare_ctx_a11y_select_text`, which moves the
+  field's selection next frame. Bare has no glyph positions here, so a range with text is bounded by the field's
+  box. Actions don't run inside the UIA call: they
   are queued and the element sees them on its next declaration as a click, a toggle or a text change, the same path
   keyboard activation takes.
 - Events, from the difference between this snapshot and the last: focus changed, selection changed, property
@@ -74,3 +81,11 @@ but its text becomes part of the name of the nearest ancestor that has a role an
 Accessibility Insights for Windows (FastPass) on every screen in both appearances, Narrator walk-throughs from
 `docs/notes/m5-manual-test.md`, and an automated test in Bare that builds a tree, queries it through the UIA client
 API in the same process and checks names, roles, patterns and focus events.
+
+FastPass, automated checks, 2026-12-17: Axe.Windows 2.4.2 (`AxeWindowsCLI`, the rule engine of FastPass), one
+scan for each screen, with 0 errors on each: the main window (Normal light and dark, Liquid), the home view,
+Settings, the command palette, the thumbnail view, a search, split view, the Compress and Rename sheets, an open
+archive, Clear history (Normal and Liquid), and Conqueror Player. The first scans found three faults, which are
+fixed: the tab lists didn't report "selection required", the edits had no Text pattern, and the six "Clear"
+buttons of Clear history had the same name (each now reads "Clear <list>"). FastPass's Tab stops step is the
+keyboard pass.

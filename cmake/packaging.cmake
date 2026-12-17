@@ -96,6 +96,35 @@ else()
     set(splorer_nsis_player "")
 endif()
 
+# goz (MIT, https://github.com/mustafaahci/goz), the NTFS index service: the wizard's "Fast search service (goz)"
+# option, off by default, runs "gozd install" with an administrator prompt (cmake/NSIS.template.in). The release
+# zip is checked against its SHA-256 and kept in SPLORER_DEPS_CACHE, so a new build folder downloads nothing.
+option(SPLORER_GOZ "Offer goz's search service in the installer" ON)
+set(splorer_nsis_goz "")
+if(SPLORER_GOZ)
+    set(SPLORER_DEPS_CACHE "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH "Shared download and build cache")
+    set(goz_version 0.7.2)
+    set(goz_dir "${SPLORER_DEPS_CACHE}/goz-${goz_version}")
+    if(NOT EXISTS "${goz_dir}/gozd.exe")
+        set(goz_zip "${SPLORER_DEPS_CACHE}/goz-v${goz_version}-windows-x86_64.zip")
+        file(DOWNLOAD "https://github.com/mustafaahci/goz/releases/download/v${goz_version}/goz-v${goz_version}-windows-x86_64.zip"
+             "${goz_zip}" EXPECTED_HASH SHA256=fa48e6d3e0e23e077c22e68d6ee2f260783ff544b46c73e359302f07b458516a
+             STATUS goz_status)
+        list(GET goz_status 0 goz_code)
+        if(goz_code EQUAL 0)
+            file(ARCHIVE_EXTRACT INPUT "${goz_zip}" DESTINATION "${goz_dir}")
+        else()
+            message(WARNING "goz: the download failed (${goz_status}), so the installer has no goz option")
+        endif()
+    endif()
+    if(EXISTS "${goz_dir}/gozd.exe")
+        install(PROGRAMS "${goz_dir}/gozd.exe" DESTINATION goz COMPONENT app)
+        install(FILES "${goz_dir}/LICENSE" DESTINATION goz COMPONENT app)
+        set(splorer_nsis_goz "!define SPLORER_GOZ
+")
+    endif()
+endif()
+
 # The wizard's pictures, drawn from the app icon (needs Python with Pillow; else NSIS's own).
 # NSIS's File doesn't find paths with forward slashes, and CPack copies these strings into
 # CPackConfig.cmake unescaped: so native paths, with the backslashes doubled, in single quotes.
@@ -161,6 +190,6 @@ set(CPACK_PACKAGE_INSTALL_DIRECTORY Conqueror)
 set(CPACK_PACKAGE_FILE_NAME "Conqueror-${PROJECT_VERSION}-setup")
 set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};Conqueror;app;/")
 set(CPACK_NSIS_COMPRESSOR "/SOLID lzma")
-set(CPACK_NSIS_DEFINES "${splorer_nsis_defines}${splorer_nsis_player}")
+set(CPACK_NSIS_DEFINES "${splorer_nsis_defines}${splorer_nsis_player}${splorer_nsis_goz}")
 list(PREPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)   # our NSIS.template.in
 include(CPack)

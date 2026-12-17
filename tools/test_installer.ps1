@@ -71,6 +71,8 @@ if (Test-Path -LiteralPath (Join-Path $app 'ConquerorPlayer.exe')) {
     Check "mpv's license is installed" (Test-Path -LiteralPath (Join-Path $app 'licenses\mpv\LICENSE.GPL'))
 } else { "     (no Conqueror Player in this installer)" }
 Check 'no staging folder is left (player)' (-not (Test-Path -LiteralPath (Join-Path $app 'player')))
+# the goz service option is off by default, and a silent setup never asks for an administrator
+Check 'no goz folder (its option is off by default)' (-not (Test-Path -LiteralPath (Join-Path $app 'goz')))
 Check 'HKCU Uninstall key exists' (Test-Path $uninstKey)
 Check 'Start menu shortcut exists' (Test-Path -LiteralPath $shortcut)
 

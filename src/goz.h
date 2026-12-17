@@ -39,6 +39,10 @@ typedef struct GozPage {
     GozItem *items;         /* valid until the next goz_next or goz_close */
 } GozPage;
 
+/* True when the "goz" Windows service is registered (running or not). Asks the service manager only, so it's quick
+ * and needs no rights. */
+bool goz_service_installed(void);
+
 /* Tests: another pipe name, owned by the current user rather than SYSTEM or Administrators. NULL: goz's own. */
 void goz_set_pipe(const wchar_t *name);
 

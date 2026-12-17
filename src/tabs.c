@@ -6,6 +6,7 @@
 #include "app.h"
 #include "arcview.h"
 #include "db.h"
+#include "goz.h"
 #include "query.h"
 #include "sizes.h"
 
@@ -366,7 +367,14 @@ static void start_search(Tab *t) {
     else t->search = fs_search(t->path, q, &o);
 }
 
-bool tabs_use_goz(void) { return db_get_bool("search.use_goz", false); }
+/* Until the setting is changed, goz is used when its service is installed (for example by Conqueror's setup). The
+ * service check is made once a run. */
+bool tabs_use_goz(void) {
+    static int installed = -1;
+    if (db_has("search.use_goz")) return db_get_bool("search.use_goz", false);
+    if (installed < 0) installed = goz_service_installed();
+    return installed == 1;
+}
 
 static void restart_name_search(Tab *t) {
     if (t && t->kind == LOC_DIR && t->search && !t->content) {
