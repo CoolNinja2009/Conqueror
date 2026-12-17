@@ -7,13 +7,20 @@
  *    placeholders put in, word by word (rules_expand), so a file name never becomes a new word or a new command.
  *    When {file} is the only item placeholder of a move, copy or delete, one step gets all items of the run: one
  *    rule run is then one job and one Undo entry. Otherwise there is one step for each item. notify and tab new
- *    always have one step: their placeholders get the first item.
- * 3. ASK: the dry run sheet, when the rule changes files and the user did not accept this version of it, or the
- *    run has many items. Run saves the hash as accepted. Don't run pauses the rule.
- * 4. RUN and WAIT: each step runs in the unattended mode of ui_commands.h, and the run waits until the job ends.
- * 5. The end: the run log (rules_run_done) and a toast with Undo.
+ *    always have one step: their placeholders get the first item. A script action is one script step.
+ * 3. DRY: when the run needs the dry run and has a script step, each script runs with dry_run true (script.h). Each
+ *    command call of the script becomes a temporary step, with the same command lookup and checks as a real call. Its
+ *    dry run lines are added, and the script gets "done" with no change to a file.
+ * 4. ASK: the dry run sheet, when the rule changes files and the user did not accept this version of it, or the
+ *    run has many items. Run saves the version that the sheet showed as accepted. Don't run pauses the rule.
+ * 5. RUN and WAIT: each step runs in the unattended mode of ui_commands.h, and the run waits until the job ends. A
+ *    script step starts the script from the reviewed bytes (rules_script_read). Each command call of the script runs
+ *    as a temporary step through the same code, and the script gets the counts. A script that stops with an error, or
+ *    that does not stop in time (the watchdog), stops the run: the steps after it do not run.
+ * 6. The end: the run log (rules_run_done) and a toast with Undo.
  *
- * The full Rules sheet, the review sheet and the item-menu rows come in step 5 of the plan. */
+ * A script thread never calls Bare, the command registry or the database: the UI thread does the command calls. See
+ * docs/plans/m11-lua-scripts.md, section 2.5. */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +29,7 @@
 #include "ui_rules.h"
 #include "ui_commands.h"
 #include "rules_engine.h"
+#include "script.h"
 #include "plat/plat_file.h"
 #include "plat/plat_hotkey.h"
 #include "plat/plat_sync.h"
@@ -33,22 +41,28 @@
 #define JOIN_DELAY 0.4          /* a run waits this long in the queue */
 #define LOG_CAP RULES_LOG_ITEMS
 #define VIEW_LINES 400          /* lines of the Rules sheet */
+#define RETRY_DELAY 2.0         /* a reload that could not read a file runs again after this time ... */
+#define RETRY_MAX 5             /* ... this many times in a row at most */
+#define STEP_SCRIPT (-1)        /* Step.id of a script step */
+#define MADE_MAX 16             /* the dry run: folders with a "Make the folder" line */
+#define STALE_TEXT "Conqueror can't read this file now. It uses the last version that it read."
 
 typedef enum Role { ROLE_TEXT, ROLE_DEST, ROLE_ITEM } Role;
 
-/* One ui_cmd_run call. */
+/* One ui_cmd_run call, or one script (id STEP_SCRIPT). */
 typedef struct Step {
-    int id;                     /* UiCmd */
+    int id;                     /* UiCmd, or STEP_SCRIPT */
     const char *verb;           /* the action in the run log */
     int argc;
     char *argv[CMD_MAX_ARGS];   /* the words that are not items, with the placeholders put in */
     int n;
     wchar_t **paths;            /* the items */
     wchar_t *make;              /* a destination folder that does not exist yet, or NULL */
+    char *script;               /* STEP_SCRIPT: the script name, such as sort.lua */
     char fail[256];             /* the step can't run: the reason */
 } Step;
 
-typedef enum Stage { ST_IDLE, ST_ASK, ST_RUN, ST_WAIT } Stage;
+typedef enum Stage { ST_IDLE, ST_DRY, ST_ASK, ST_RUN, ST_WAIT } Stage;
 
 static struct {
     bool started, start_failed;
@@ -71,6 +85,19 @@ static struct {
     char lines[SHOWN][700];
     int nlines, more;
     bool caution;
+    wchar_t *made[MADE_MAX];    /* the dry run: the folders that have a "Make the folder" line */
+    int nmade;
+    char why[300];              /* the first reason that a step did not run (ui_cmd_unattended_last) */
+    uint8_t ver[32];            /* rules_version of the run when the plan was made: the version that the dry run shows */
+    bool has_script;            /* the plan has a script step */
+    Script *script;             /* the script that runs now (in the dry run or in the real run), or NULL */
+    Step call;                  /* the temporary step of a command call of the script */
+    bool call_job;              /* `call` waits for its job */
+    int call_done, call_failed, call_skipped;   /* the counts before the call */
+    bool last_refused;          /* the last step_run changed nothing: it was refused or it could not run */
+    char last_why[300];         /* and the reason */
+    char stop[600];             /* a script stopped the run: the toast */
+    int retries;                /* reloads in a row that could not read all files */
 } R;
 
 /* The Rules sheet. */
@@ -92,6 +119,7 @@ static struct {
     bool open;
     char file[260];
     RuleSource source;
+    bool script;                /* a .lua file */
     char *text;                 /* the file text, read only */
     bool text_cut;
     char hash[65];              /* rules_bytes_hash of the bytes that the sheet read: Turn on approves only these */
@@ -130,10 +158,20 @@ static void wake(void *ctx) { (void)ctx; app_wake(); }
 static void hk_sync(void);
 static void hk_take(void);
 
-/* Reads the rules folder again. The hotkeys are made again after it. */
+/* Reads the rules folder again. The hotkeys are made again after it. When Conqueror can't read a file now (-1), the
+ * engine keeps the last version of the file, and the reload runs again after RETRY_DELAY, RETRY_MAX times in a row
+ * at most. */
 static int reload(void) {
     H.dirty = true;
-    return rules_reload();
+    int n = rules_reload();
+    if (n >= 0) {
+        R.retries = 0;
+    } else if (R.retries < RETRY_MAX) {
+        R.retries++;
+        R.reload_at = bare_time() + RETRY_DELAY;
+        bare_wake_in((float)RETRY_DELAY);
+    }
+    return n;
 }
 
 static bool ensure_started(void) {
@@ -206,6 +244,7 @@ static void step_free(Step *s) {
     for (int i = 0; i < s->n; i++) free(s->paths[i]);
     free(s->paths);
     free(s->make);
+    free(s->script);
     memset(s, 0, sizeof *s);
 }
 
@@ -323,13 +362,78 @@ static void plan_build(void) {
         case RULE_ACT_COMMAND:
             plan_command(r, a);
             break;
-        case RULE_ACT_SCRIPT: {   /* the Lua task runs these through the script runner */
-            Step *s = step_add(0, "script");
-            if (s) snprintf(s->fail, sizeof s->fail, "Lua scripts come in a later version.");
+        case RULE_ACT_SCRIPT: {   /* one step: the script decides what to do when it runs */
+            Step *s = step_add(STEP_SCRIPT, "script");
+            if (!s) break;
+            R.has_script = true;
+            if (!a->script || !(s->script = _strdup(a->script))) snprintf(s->fail, sizeof s->fail, "There is no script name.");
             break;
         }
         }
     }
+}
+
+/* ---- the command calls of a script ------------------------------------------------------------------------------- */
+
+/* A drive path (C:\...) or a UNC path (\\server\...). path_normalize alone accepts a relative path. */
+static bool full_u8(const char *p) {
+    bool drive = ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && (p[2] == '\\' || p[2] == '/');
+    bool unc = (p[0] == '\\' || p[0] == '/') && (p[1] == '\\' || p[1] == '/');
+    return drive || unc;
+}
+
+static void call_fail(Step *s, const char *fmt, const char *word) {
+    if (!s->fail[0]) snprintf(s->fail, sizeof s->fail, fmt, word);
+}
+
+/* A command call of a script as a temporary step: the same command lookup and the same checks as an action of a
+ * rule. Each word stays one word. The items and the path words must be full paths. A step with `fail` set does not
+ * run, and the script gets false and the reason. */
+static void call_build(const ScriptCall *c, Step *s) {
+    memset(s, 0, sizeof *s);
+    char name[64];
+    snprintf(name, sizeof name, "%s", c->command);
+    char *sub = strchr(name, ' ');
+    if (sub) {
+        *sub++ = 0;
+        while (*sub == ' ') sub++;
+    }
+    const CmdDef *d = name[0] ? cmd_find(name, sub && *sub ? sub : NULL) : NULL;
+    s->id = d ? d->id : UC_NONE;
+    s->verb = d ? verb_of(d->id) : "command";
+    bool can = d && (d->flags & CMD_IN_RULES);
+    if (!can) call_fail(s, "%s", "This command can't run in a script.");
+    for (int i = 0; i < c->npaths; i++)   /* the items, also for the run log of a refused call */
+        if (!full_u8(c->paths[i]) || !step_path(s, c->paths[i])) call_fail(s, "\"%s\" isn't a full path.", c->paths[i]);
+    if (!can) return;
+    for (int i = 0; i < c->argc; i++) {
+        const char *w = c->argv[i] ? c->argv[i] : "";
+        if (!_stricmp(w, "permanent")) {
+            call_fail(s, "%s", "A script can't delete items permanently. They go to the Recycle Bin.");
+            continue;
+        }
+        Role ro = role_of(d->id, i, false);
+        if (ro == ROLE_TEXT) {
+            if (s->argc < CMD_MAX_ARGS) s->argv[s->argc++] = _strdup(w);
+            continue;
+        }
+        if (!full_u8(w)) { call_fail(s, "\"%s\" must be a full path, such as C:\\Data.", w); continue; }
+        if (ro == ROLE_ITEM) {
+            if (!step_path(s, w)) call_fail(s, "\"%s\" isn't a full path.", w);
+            continue;
+        }
+        wchar_t wb[ADDR_MAX], full[ADDR_MAX];   /* the destination folder: made when it does not exist, as for a rule */
+        char u8[ADDR_MAX * 3];
+        w_from_u8(wb, ADDR_MAX, w, -1);
+        if (!path_normalize(full, ADDR_MAX, wb) || u8_from_w(u8, sizeof u8, full, -1) <= 0) {
+            call_fail(s, "\"%s\" isn't a full path.", w);
+            continue;
+        }
+        if (!s->make && plat_attrs(full) == PLAT_ATTR_INVALID) s->make = w_dup(full);
+        if (s->argc < CMD_MAX_ARGS) s->argv[s->argc++] = _strdup(u8);
+    }
+    if (is_xfer(d->id) && !s->argc) call_fail(s, "%s", "Name the destination folder.");
+    if (changes(d->id) && !s->n) call_fail(s, "%s", "The command has no items.");
 }
 
 /* ---- the dry run ------------------------------------------------------------------------------------------------- */
@@ -342,54 +446,66 @@ static void dry_line(const char *fmt, ...) {
     va_end(ap);
 }
 
-static bool made_before(int i) {
-    for (int k = 0; k < i; k++)
-        if (R.steps[k].make && !_wcsicmp(R.steps[k].make, R.steps[i].make)) return true;
+static void dry_reset(void) {
+    R.nlines = R.more = 0;
+    R.caution = false;
+    for (int i = 0; i < R.nmade; i++) free(R.made[i]);
+    R.nmade = 0;
+}
+
+/* True when the dry run has a "Make the folder" line for this folder already. Else it keeps the folder. */
+static bool made_before(const wchar_t *dir) {
+    for (int k = 0; k < R.nmade; k++)
+        if (!_wcsicmp(R.made[k], dir)) return true;
+    if (R.nmade < MADE_MAX && (R.made[R.nmade] = w_dup(dir))) R.nmade++;
     return false;
 }
 
-static void dry_build(void) {
-    R.nlines = R.more = 0;
-    R.caution = false;
-    for (int i = 0; i < R.nsteps; i++) {
-        const Step *s = &R.steps[i];
-        char a[ADDR_MAX * 3], b[ADDR_MAX * 3];
-        if (s->fail[0]) { dry_line("Can't %s: %s", s->verb, s->fail); continue; }
-        if (s->make && !made_before(i)) {
-            u8_from_w(a, sizeof a, s->make, -1);
-            dry_line("Make the folder %s", a);
-        }
-        switch (s->id) {
-        case UC_MOVE_TO: case UC_COPY_TO:
-            if (R.run.rule->conflict == RULE_CONFLICT_REPLACE) R.caution = true;
-            for (int k = 0; k < s->n; k++) {
-                u8_from_w(a, sizeof a, path_leaf(s->paths[k]), -1);
-                dry_line("%s %s to %s", s->id == UC_MOVE_TO ? "Move" : "Copy", a, s->argc ? s->argv[0] : "");
-            }
-            break;
-        case UC_DELETE:
-            for (int k = 0; k < s->n; k++) {
-                u8_from_w(a, sizeof a, path_leaf(s->paths[k]), -1);
-                dry_line("Put %s in the Recycle Bin", a);
-            }
-            break;
-        case UC_TAB_NEW:
-            if (!s->n) dry_line("Open a new tab");
-            for (int k = 0; k < s->n; k++) {
-                u8_from_w(a, sizeof a, s->paths[k], -1);
-                dry_line("Open %s in a new tab", a);
-            }
-            break;
-        default: {
-            int n = 0;
-            b[0] = 0;
-            for (int k = 0; k < s->argc && n < (int)sizeof b; k++) n += snprintf(b + n, sizeof b - (size_t)n, "%s%s", k ? " " : "", s->argv[k]);
-            if (s->id == UC_NOTIFY) dry_line("Show the message \"%s\"", b);
-            else dry_line("Run %s %s", s->verb, b);
-            break;
-        }
-        }
+/* The dry run lines of one step (a step of the plan, or a command call of a script). */
+static void dry_step(const Step *s) {
+    char a[ADDR_MAX * 3], b[ADDR_MAX * 3];
+    if (s->id == STEP_SCRIPT) { dry_line("Run the script %s", s->script ? s->script : ""); return; }
+    if (s->fail[0]) { dry_line("Can't %s: %s", s->verb, s->fail); return; }
+    if (s->make && !made_before(s->make)) {
+        u8_from_w(a, sizeof a, s->make, -1);
+        dry_line("Make the folder %s", a);
     }
+    switch (s->id) {
+    case UC_MOVE_TO: case UC_COPY_TO:
+        if (R.run.rule->conflict == RULE_CONFLICT_REPLACE) R.caution = true;
+        for (int k = 0; k < s->n; k++) {
+            u8_from_w(a, sizeof a, path_leaf(s->paths[k]), -1);
+            dry_line("%s %s to %s", s->id == UC_MOVE_TO ? "Move" : "Copy", a, s->argc ? s->argv[0] : "");
+        }
+        break;
+    case UC_DELETE:
+        for (int k = 0; k < s->n; k++) {
+            u8_from_w(a, sizeof a, path_leaf(s->paths[k]), -1);
+            dry_line("Put %s in the Recycle Bin", a);
+        }
+        break;
+    case UC_TAB_NEW:
+        if (!s->n) dry_line("Open a new tab");
+        for (int k = 0; k < s->n; k++) {
+            u8_from_w(a, sizeof a, s->paths[k], -1);
+            dry_line("Open %s in a new tab", a);
+        }
+        break;
+    default: {
+        int n = 0;
+        b[0] = 0;
+        for (int k = 0; k < s->argc && n < (int)sizeof b; k++) n += snprintf(b + n, sizeof b - (size_t)n, "%s%s", k ? " " : "", s->argv[k]);
+        if (s->id == UC_NOTIFY) dry_line("Show the message \"%s\"", b);
+        else dry_line("Run %s %s", s->verb, b);
+        break;
+    }
+    }
+}
+
+/* The dry run lines of the plan, for a plan with no script step (a script step runs in ST_DRY). */
+static void dry_build(void) {
+    dry_reset();
+    for (int i = 0; i < R.nsteps; i++) dry_step(&R.steps[i]);
 }
 
 /* ---- the run log ------------------------------------------------------------------------------------------------- */
@@ -470,14 +586,23 @@ static void take_outcome(const Step *s, const UiJobOutcome *o) {
 static const char *items_word(int n) { return n == 1 ? "item" : "items"; }
 
 static void run_reset(void) {
+    if (R.script) {   /* cancels it; a script that does not stop is abandoned (script_free) */
+        script_free(R.script);
+        R.script = NULL;
+    }
+    step_free(&R.call);
+    R.call_job = false;
     for (int i = 0; i < R.nsteps; i++) step_free(&R.steps[i]);
     free(R.steps);
     for (int i = 0; i < R.nstrs; i++) free(R.strs[i]);
     R.steps = NULL;
     R.nsteps = R.cap = R.cur = R.nstrs = R.nitems = 0;
-    R.ran = R.checked = R.have = false;
+    R.ran = R.checked = R.have = R.has_script = false;
     R.done = R.failed = R.skipped = R.moved = R.copied = R.deleted = R.file_steps = 0;
     R.answer = 0;
+    R.why[0] = R.stop[0] = R.last_why[0] = 0;
+    R.last_refused = false;
+    dry_reset();
     R.stage = ST_IDLE;
 }
 
@@ -496,6 +621,7 @@ static void finish(void) {
     else if (R.done) oc = RULE_OUT_PARTIAL;
     else oc = RULE_OUT_FAILED;
     if (!R.ran) snprintf(msg, sizeof msg, "No items match.");
+    else if (R.failed && R.why[0]) snprintf(msg, sizeof msg, "%d of %d failed: %s", R.failed, total, R.why);
     else if (R.failed) snprintf(msg, sizeof msg, "%d of %d failed", R.failed, total);
     else {
         int n = 0;
@@ -511,7 +637,13 @@ static void finish(void) {
     log_gen++;
     R.have = false;
 
-    if (R.file_steps) {   /* notify and tab new show their own message */
+    if (R.stop[0]) {   /* a script stopped the run */
+        app_toast("%s", R.stop);
+        if (R.moved + R.copied > 0 && ui_undo_available()) {
+            app.toast_undo = true;
+            bare_wake_in(6.2f);
+        }
+    } else if (R.file_steps) {   /* notify and tab new show their own message */
         char t[600];
         int n = snprintf(t, sizeof t, "Rule \"%s\" ", R.name), parts = 0;
         if (R.moved) n += snprintf(t + n, sizeof t - (size_t)n, "%smoved %d %s", parts++ ? " and " : "", R.moved, items_word(R.moved));
@@ -552,14 +684,90 @@ static OpsConflict conflict_of(const Rule *r) {
     }
 }
 
-/* Runs one step. True when it waits for a job. */
+/* True when the rule set now has the version of the rule that the plan has (R.ver, rules_version): a reload can come
+ * while the dry run sheet is open or while the run waits. */
+static bool same_version(void) {
+    const RuleSet *set = rules_acquire();
+    bool same = false, found = false;
+    for (int i = 0; set && i < set->count && !found; i++) {
+        const Rule *r = &set->rules[i];
+        if (strcmp(r->file, R.file) || strcmp(r->name, R.name)) continue;
+        found = true;
+        uint8_t v[32];
+        rules_version(set, i, v);
+        same = !memcmp(v, R.ver, sizeof v);
+    }
+    if (set) rules_release(set);
+    return same;
+}
+
+/* Starts the script of a script step from the reviewed bytes (rules_script_read), only when the rule set has the
+ * version of the plan. NULL when it can't start: why gets the reason. */
+static Script *script_begin(const Step *s, bool dry, char *why, int cap) {
+    if (s->fail[0]) { snprintf(why, (size_t)cap, "%s", s->fail); return NULL; }
+    if (!same_version()) {
+        snprintf(why, (size_t)cap, "The rule or the script %s changed after the check. Run the rule again.", s->script);
+        return NULL;
+    }
+    size_t len = 0;
+    char *text = rules_script_read(s->script, &len);
+    if (!text) {
+        snprintf(why, (size_t)cap, "Conqueror can't read the script %s now, or it changed after the review.", s->script);
+        return NULL;
+    }
+    ScriptStart ss;
+    memset(&ss, 0, sizeof ss);
+    ss.name = s->script;
+    ss.text = text;
+    ss.len = len;
+    ss.rule = R.name;
+    ss.trigger = rules_trigger_name(R.run.trigger);
+    ss.peer = R.run.peer;
+    ss.url = R.run.url;
+    ss.paths = (const char *const *)R.run.paths;
+    ss.npaths = R.run.npaths;
+    ss.dry_run = dry;
+    ss.wake = wake;   /* the limits: the defaults of script.h */
+    Script *sc = script_start(&ss);
+    free(text);       /* script_start copies the bytes */
+    if (!sc) snprintf(why, (size_t)cap, "The script %s can't start.", s->script);
+    return sc;
+}
+
+/* The last step did not change anything: it was refused or it could not run. The first reason of the run goes in
+ * the run message. */
+static void refuse(const char *why) {
+    R.last_refused = true;
+    snprintf(R.last_why, sizeof R.last_why, "%s", why);
+    if (!R.why[0]) snprintf(R.why, sizeof R.why, "%s", why);
+}
+
+/* A script stopped the run: one failed "script" item, and the steps after it do not run (run_steps looks at
+ * R.stop). why is a full sentence. */
+static void script_stopped(const char *name, const char *why) {
+    log_item("script", name, NULL, RULE_ITEM_FAILED, 0);
+    R.failed++;
+    snprintf(R.why, sizeof R.why, "%s", why);
+    snprintf(R.stop, sizeof R.stop, "Rule \"%s\" stopped. %s", R.name, why);
+}
+
+/* Runs one step. True when it waits: for a job, or for its script (R.script). For a step that does not wait,
+ * R.last_refused and R.last_why tell what happened. */
 static bool step_run(const Step *s) {
     R.ran = true;
+    R.last_refused = false;
+    R.last_why[0] = 0;
+    if (s->id == STEP_SCRIPT) {
+        char why[300];
+        if ((R.script = script_begin(s, false, why, sizeof why))) return true;
+        script_stopped(s->script ? s->script : "", why);
+        return false;
+    }
     if (changes(s->id)) R.file_steps++;
-    if (s->fail[0]) { step_all(s, RULE_ITEM_FAILED, 0); return false; }
+    if (s->fail[0]) { refuse(s->fail); step_all(s, RULE_ITEM_FAILED, 0); return false; }
     if (s->make && plat_attrs(s->make) == PLAT_ATTR_INVALID) {
         PlatErr e = plat_make_dirs(s->make);
-        if (e) { step_all(s, RULE_ITEM_FAILED, e); return false; }
+        if (e) { refuse("Couldn't make the destination folder."); step_all(s, RULE_ITEM_FAILED, e); return false; }
         char made[ADDR_MAX * 3];
         u8_from_w(made, sizeof made, s->make, -1);
         rules_loop_guard_add(made);   /* a new folder in a watched folder is not an event for a rule */
@@ -575,8 +783,14 @@ static bool step_run(const Step *s) {
     if (is_xfer(s->id) && ui_xfer_busy()) { R.wait_ops = false; R.seq_before = xseq; return true; }
     if (s->id == UC_DELETE && ui_ops_busy()) { R.wait_ops = true; R.seq_before = oseq; return true; }
     /* no job: a move or copy changed nothing (the items are in that folder already), or the command refused */
-    if (changes(s->id)) step_all(s, ok ? RULE_ITEM_SKIPPED : RULE_ITEM_FAILED, 0);
-    else {
+    char why[160];
+    UiNote note = ui_cmd_unattended_last(why, sizeof why);
+    if (changes(s->id)) {
+        bool skipped = ok && note == UI_NOTE_NOTHING_TO_DO;
+        if (!skipped) refuse(why[0] ? why : "The command did not run.");
+        step_all(s, skipped ? RULE_ITEM_SKIPPED : RULE_ITEM_FAILED, 0);
+    } else {
+        if (!ok) refuse(why[0] ? why : "The command did not run.");
         log_item_w(s->verb, s->n ? s->paths[0] : NULL, NULL, ok ? RULE_ITEM_DONE : RULE_ITEM_FAILED, 0);
         count(s->id, ok ? RULE_ITEM_DONE : RULE_ITEM_FAILED);
     }
@@ -588,7 +802,7 @@ static void run_steps(void) {
         if (!still_allowed()) { drop_run(); return; }
         R.checked = true;
     }
-    while (R.cur < R.nsteps) {
+    while (R.cur < R.nsteps && !R.stop[0]) {   /* a script that stopped stops the steps after it */
         if (blocked()) { bare_wake_in(0.25f); return; }
         if (step_run(&R.steps[R.cur])) { R.stage = ST_WAIT; return; }
         R.cur++;
@@ -596,36 +810,206 @@ static void run_steps(void) {
     finish();
 }
 
+/* ---- scripts ----------------------------------------------------------------------------------------------------- */
+
+/* A command call of the script gets the counts of its temporary step. A call that was refused or could not run
+ * gets false and the reason. */
+static void call_answer(void) {
+    ScriptAnswer a;
+    memset(&a, 0, sizeof a);
+    a.done = R.done - R.call_done;
+    a.failed = R.failed - R.call_failed;
+    a.skipped = R.skipped - R.call_skipped;
+    a.ok = !R.last_refused;
+    if (R.last_why[0] && (a.failed || !a.ok)) snprintf(a.message, sizeof a.message, "%s", R.last_why);
+    step_free(&R.call);
+    R.call_job = false;
+    if (R.script) script_answer(R.script, &a);
+}
+
+/* The log lines of the script (print, conqueror.log, warnings) as run log items. */
+static void script_log_items(void) {
+    const char *lines[SCRIPT_LOG_LINES];
+    int n = R.script ? script_log(R.script, lines, SCRIPT_LOG_LINES) : 0;
+    for (int i = 0; i < n; i++) log_item("log", lines[i], NULL, RULE_ITEM_DONE, 0);
+}
+
+/* The script step of the real run, in ST_WAIT. Each command call runs as a temporary step with the code of step_run
+ * (the same ui_cmd_run path in the unattended mode) and waits for its job, as a step of the plan. True when the
+ * script step ended. */
+static bool script_tick(void) {
+    const char *name = R.steps[R.cur].script ? R.steps[R.cur].script : "";
+    if (R.call_job) {   /* a command call waits for its job */
+        UiJobOutcome o;
+        bool got = R.wait_ops ? ui_ops_last(&o) : ui_xfer_last(&o);
+        if (!got || o.seq == R.seq_before) {
+            if (R.wait_ops ? ui_ops_busy() : ui_xfer_busy()) return false;   /* the job runs: its end wakes the UI */
+            step_all(&R.call, RULE_ITEM_FAILED, 0);   /* it ended with no outcome: should not happen */
+        } else {
+            take_outcome(&R.call, &o);
+        }
+        call_answer();
+    }
+    if (!R.script) return true;
+    bool answered = false;
+    uint64_t t0 = 0;
+    for (;;) {
+        const ScriptCall *c = NULL;
+        ScriptState st = script_poll(R.script, &c);
+        if (st == SCRIPT_RUNNING) {
+            if (script_overdue(R.script)) {   /* the watchdog: the script is in a long C call */
+                char why[300];
+                snprintf(why, sizeof why, "The script %s did not stop in time.", name);
+                script_log_items();
+                script_free(R.script);   /* abandons the thread: it frees the run when the C call ends */
+                R.script = NULL;
+                script_stopped(name, why);
+                return true;
+            }
+            /* A script that runs one call after the other: wait a short time for the next call, not one frame */
+            if (answered && plat_ticks_ms() - t0 < 4) { plat_sleep(0); continue; }
+            bare_wake_in(0.25f);   /* the watchdog looks again; a call or the end wakes the UI before */
+            return false;
+        }
+        if (st == SCRIPT_CALL) {
+            if (!c) return false;
+            if (blocked()) { bare_wake_in(0.25f); return false; }
+            call_build(c, &R.call);
+            R.call_done = R.done;
+            R.call_failed = R.failed;
+            R.call_skipped = R.skipped;
+            if (step_run(&R.call)) { R.call_job = true; return false; }
+            call_answer();
+            answered = true;
+            t0 = plat_ticks_ms();
+            continue;
+        }
+        script_log_items();
+        if (st == SCRIPT_DONE) {
+            script_free(R.script);
+            R.script = NULL;
+            return true;
+        }
+        char why[600];
+        snprintf(why, sizeof why, "The script %s stopped: %s", name, script_error(R.script));
+        script_free(R.script);
+        R.script = NULL;
+        script_stopped(name, why);
+        return true;
+    }
+}
+
+/* A script failed in the dry run: the run is logged "failed", the sheet does not open, and a toast tells why. why
+ * is a full sentence. */
+static void dry_failed(const char *name, const char *why) {
+    char script[260], msg[600];
+    snprintf(script, sizeof script, "%s", name);   /* name can be in R.steps, and run_reset frees them */
+    snprintf(msg, sizeof msg, "%s", why);
+    RuleLogItem li;
+    memset(&li, 0, sizeof li);
+    li.action = "script";
+    li.src = script;
+    li.outcome = RULE_ITEM_FAILED;
+    rules_run_done(&R.run, RULE_OUT_FAILED, 0, 1, msg, &li, 1);
+    log_gen++;
+    R.have = false;
+    app_toast("Rule \"%s\" did not run. %s", R.name, msg);
+    run_reset();
+}
+
+/* ST_DRY: the dry run lines of each step, in order. A script step runs its script with dry_run true. Each command
+ * call becomes a temporary step with the same lookup and checks as a real call; its lines are added, and the script
+ * gets "done" with the number of items. Nothing changes on the disk. Then the dry run sheet opens (ST_ASK). */
+static void dry_tick(void) {
+    bool answered = false;
+    uint64_t t0 = 0;
+    while (R.cur < R.nsteps) {
+        Step *s = &R.steps[R.cur];
+        if (s->id != STEP_SCRIPT) { dry_step(s); R.cur++; continue; }
+        const char *name = s->script ? s->script : "";
+        if (!R.script) {
+            char why[300];
+            if (!(R.script = script_begin(s, true, why, sizeof why))) { dry_failed(name, why); return; }
+            R.call_done = 0;   /* the command calls of this script */
+            dry_line("Run the script %s:", name);
+        }
+        const ScriptCall *c = NULL;
+        ScriptState st = script_poll(R.script, &c);
+        if (st == SCRIPT_RUNNING) {
+            if (script_overdue(R.script)) {
+                char why[300];
+                snprintf(why, sizeof why, "The script %s did not stop in time.", name);
+                script_free(R.script);
+                R.script = NULL;
+                dry_failed(name, why);
+                return;
+            }
+            if (answered && plat_ticks_ms() - t0 < 4) { plat_sleep(0); continue; }
+            bare_wake_in(0.25f);
+            return;
+        }
+        if (st == SCRIPT_CALL) {
+            if (!c) return;
+            Step t;
+            call_build(c, &t);
+            dry_step(&t);
+            ScriptAnswer a;
+            memset(&a, 0, sizeof a);
+            a.ok = !t.fail[0];
+            if (t.fail[0]) snprintf(a.message, sizeof a.message, "%s", t.fail);
+            else a.done = t.n ? t.n : 1;
+            step_free(&t);
+            script_answer(R.script, &a);
+            R.call_done++;
+            answered = true;
+            t0 = plat_ticks_ms();
+            continue;
+        }
+        if (st == SCRIPT_FAILED) {
+            char why[600];
+            snprintf(why, sizeof why, "The script %s stopped: %s", name, script_error(R.script));
+            script_free(R.script);
+            R.script = NULL;
+            dry_failed(name, why);
+            return;
+        }
+        script_free(R.script);   /* SCRIPT_DONE */
+        R.script = NULL;
+        if (!R.call_done) dry_line("The script did not run a command in the check.");
+        R.cur++;
+    }
+    R.cur = 0;
+    R.call_done = 0;
+    R.answer = 0;
+    R.stage = ST_ASK;
+    bare_wake_in(0.0f);
+}
+
 static void take_run(void) {
     if (!rules_next_run(&R.run)) return;
     R.have = true;
     snprintf(R.file, sizeof R.file, "%s", R.run.rule->file);
     snprintf(R.name, sizeof R.name, "%s", R.run.rule->name);
+    rules_version(R.run.set, R.run.rule_index, R.ver);   /* the version that the dry run shows and Run accepts */
     if (!still_allowed()) { drop_run(); return; }
     plan_build();
     if (!R.nsteps) { finish(); return; }
     bool ask = R.run.needs_dry_run || rules_needs_dry_run(R.run.set, R.run.rule_index);
     if (ask) {
-        dry_build();
         R.answer = 0;
+        if (R.has_script) {   /* the scripts run in the dry run first */
+            dry_reset();
+            R.cur = 0;
+            R.stage = ST_DRY;
+            dry_tick();
+            return;
+        }
+        dry_build();
         R.stage = ST_ASK;
         return;
     }
     R.stage = ST_RUN;
     run_steps();
-}
-
-/* True when the rule set now has the same version of the rule as the run (a reload can come while the dry run
- * sheet is open). */
-static bool same_version(void) {
-    const RuleSet *set = rules_acquire();
-    bool same = false;
-    for (int i = 0; set && i < set->count && !same; i++) {
-        const Rule *r = &set->rules[i];
-        same = !strcmp(r->file, R.file) && !strcmp(r->name, R.name) && !memcmp(r->hash, R.run.rule->hash, sizeof r->hash);
-    }
-    if (set) rules_release(set);
-    return same;
 }
 
 static void notices(double now) {
@@ -637,7 +1021,7 @@ static void notices(double now) {
             bare_wake_in((float)RELOAD_DELAY);
             break;
         case RULE_NOTICE_NEEDS_REVIEW:
-            app_toast("A new rule file needs review.");
+            app_toast("A new rule file or script needs review.");
             app.toast_review = true;
             break;
         case RULE_NOTICE_RATE_PAUSED:
@@ -674,9 +1058,24 @@ void ui_rules_update(void) {
         R.take_at = 0;
         take_run();
         break;
+    case ST_DRY:
+        dry_tick();
+        break;
     case ST_ASK:
+        /* more events of the same rule can come while the sheet is open: they join this run, and the sheet shows them.
+         * A rule with a script does not join: its dry run would run the script again (the engine refuses it too). */
+        if (!R.answer && R.have && !R.has_script && rules_queue_count()) {
+            int missed = 0;
+            if (rules_join_queued(&R.run, RULES_DRY_RUN_ITEMS, &missed) > 0) {
+                for (int i = 0; i < R.nsteps; i++) step_free(&R.steps[i]);
+                R.nsteps = 0;
+                plan_build();
+                dry_build();
+            }
+        }
         if (R.answer == 1) {
-            if (same_version()) rules_accept(R.file, R.name);   /* only the version that the user saw */
+            /* only the version that the sheet showed (R.ver), and only when the rule set still has it */
+            if (same_version()) rules_accept(R.file, R.name, R.ver);
             R.answer = 0;
             R.stage = ST_RUN;
             run_steps();
@@ -694,6 +1093,14 @@ void ui_rules_update(void) {
         run_steps();
         break;
     case ST_WAIT: {
+        if (R.steps[R.cur].id == STEP_SCRIPT) {   /* a script step: its calls, its end and the watchdog */
+            if (script_tick()) {
+                R.cur++;
+                R.stage = ST_RUN;
+                run_steps();
+            }
+            return;
+        }
         UiJobOutcome o;
         bool got = R.wait_ops ? ui_ops_last(&o) : ui_xfer_last(&o);
         if (!got || o.seq == R.seq_before) {
@@ -731,7 +1138,7 @@ static void ctx_free(void) {
 }
 
 void ui_rules_shutdown(void) {
-    drop_run();
+    drop_run();   /* run_reset frees a script that runs (script_free) before rules_engine_stop */
     view_free();
     ctx_free();
     if (H.h) plat_hotkeys_stop(H.h);   /* it removes the hotkeys; the hotkey thread ends before the rules thread */
@@ -763,6 +1170,33 @@ static int selection_u8(Tab *t, char ***out) {
 static void selection_free(char **sel, int n) {
     for (int i = 0; i < n; i++) free(sel[i]);
     free(sel);
+}
+
+static bool has_ci(const char *s, const char *sub) {
+    size_t n = strlen(sub);
+    for (; *s; s++)
+        if (!_strnicmp(s, sub, n)) return true;
+    return false;
+}
+
+int ui_rules_names(const char *prefix, UiRuleName *out, int cap) {
+    if (!prefix) prefix = "";
+    const RuleSet *set = R.started ? rules_acquire() : NULL;
+    int n = 0;
+    for (int pass = 0; set && pass < 2; pass++)   /* pass 0: starts with the prefix; pass 1: only contains it */
+        for (int i = 0; i < set->count && n < cap; i++) {
+            const Rule *r = &set->rules[i];
+            bool starts = !_strnicmp(r->name, prefix, strlen(prefix));
+            if (pass == 0 ? !starts : (starts || !has_ci(r->name, prefix))) continue;
+            static const char *const words[] = { "on", "paused", "off", "needs review", "waits" };
+            RuleStatus st = rules_status(set, i, NULL, 0);
+            UiRuleName *o = &out[n++];
+            snprintf(o->name, sizeof o->name, "%s", r->name);
+            snprintf(o->file, sizeof o->file, "%s", r->file);
+            snprintf(o->state, sizeof o->state, "%s", (unsigned)st < 5 ? words[st] : "");
+        }
+    if (set) rules_release(set);
+    return n;
 }
 
 bool ui_rules_run_now(const char *name, Tab *t) {
@@ -808,11 +1242,12 @@ void ui_rules_pause_all(bool paused) {
 
 bool ui_rules_reload_now(void) {
     if (!ensure_started()) { app_toast("Rules can't run now."); return false; }
-    int n = reload();
+    int got = reload(), n = got;
     const RuleSet *set = rules_acquire();
     int errors = set ? rules_error_count(set) : 0;
     if (set) rules_release(set);
-    if (errors) app_toast("Read %d %s. %d %s: type :rules show.", n, n == 1 ? "rule" : "rules", errors, errors == 1 ? "error" : "errors");
+    if (got < 0) app_toast("Conqueror can't read all rules files now. It uses the last version that it read, and tries again.");
+    else if (errors) app_toast("Read %d %s. %d %s: type :rules show.", n, n == 1 ? "rule" : "rules", errors, errors == 1 ? "error" : "errors");
     else app_toast("Read %d %s.", n, n == 1 ? "rule" : "rules");
     return true;
 }
@@ -1113,6 +1548,42 @@ static void log_items_read(int64_t id) {
     V.nitems = V.items ? rules_log_items(id, V.items, 100) : 0;
 }
 
+/* Makes each byte of t (n bytes, a NUL after them) visible on the review sheet, so the sheet never hides a part of
+ * the text that Lua or YAML reads. bare_text stops at a NUL byte: it becomes the mark <NUL>. bare_text shows a CR
+ * as a space, but Lua and YAML start a new line at a CR without a LF: it becomes a LF. A CR LF or LF CR pair stays
+ * (one line end, as Lua reads it). YAML also starts a new line at NEL (U+0085), LS (U+2028) and PS (U+2029): each
+ * becomes a LF. Gives t, or a new buffer (and frees t). */
+static char *review_visible(char *t, size_t n) {
+    static const char mark[] = "<NUL>";
+    char *v = malloc(n * (sizeof mark - 1) + 1);
+    if (!v) {   /* no memory: one byte for each byte */
+        for (size_t i = 0; i < n; i++) if (!t[i]) t[i] = '?'; else if (t[i] == '\r') t[i] = '\n';
+        return t;
+    }
+    const unsigned char *u = (const unsigned char *)t;
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = u[i];
+        if (!c) {
+            memcpy(v + k, mark, sizeof mark - 1);
+            k += sizeof mark - 1;
+        } else if (c == '\n' || c == '\r') {
+            v[k++] = (char)c;
+            if (i + 1 < n && (u[i + 1] == '\n' || u[i + 1] == '\r') && u[i + 1] != c) v[k++] = (char)u[++i];
+            else v[k - 1] = '\n';
+        } else if (c == 0xC2 && i + 1 < n && u[i + 1] == 0x85) {
+            v[k++] = '\n';
+            i++;
+        } else if (c == 0xE2 && i + 2 < n && u[i + 1] == 0x80 && (u[i + 2] == 0xA8 || u[i + 2] == 0xA9)) {
+            v[k++] = '\n';
+            i += 2;
+        } else v[k++] = (char)c;
+    }
+    v[k] = 0;
+    free(t);
+    return v;
+}
+
 /* Opens the review sheet: it reads the text of the file in the rules folder. */
 static bool review_open(const char *file) {
     RuleFileInfo fi;
@@ -1135,12 +1606,14 @@ static bool review_open(const char *file) {
         rules_bytes_hash(Rv.text, got, Rv.hash);
         Rv.text_cut = size > RULES_MAX_FILE_BYTES;
         Rv.text[got > RULES_MAX_FILE_BYTES ? RULES_MAX_FILE_BYTES : got] = 0;
+        Rv.text = review_visible(Rv.text, got > RULES_MAX_FILE_BYTES ? RULES_MAX_FILE_BYTES : got);
         plat_file_close(f);
     } else {
         snprintf(Rv.text, 200, "Conqueror can't read this file.");
     }
     snprintf(Rv.file, sizeof Rv.file, "%s", file);
     Rv.source = fi.source;
+    Rv.script = fi.script;
     Rv.open = true;
     app.menu = MENU_NONE;
     return true;
@@ -1230,6 +1703,9 @@ static void rule_card(const RuleSet *set, int i) {
             }
         }
         if (hk) bare_text(hk, .font = app.font, .size = 12, .color = L.danger, .shadow = L.text_shadow);
+        RuleFileInfo fi;
+        if (rules_file_info(r->file, &fi) && fi.stale)
+            bare_text(STALE_TEXT, .font = app.font, .size = 12, .color = L.warn, .shadow = L.text_shadow);
         if (msg[0]) bare_text(msg, .font = app.font, .size = 12, .color = L.danger, .shadow = L.text_shadow);
         for (int k = 0; k < set->issue_count; k++) {
             const RuleIssue *is = &set->issues[k];
@@ -1274,17 +1750,51 @@ static void issue_cards(const RuleSet *set) {
     }
 }
 
+/* A script (.lua file) in the Scripts group: its state, the rules that use it, and Review when it needs review. */
+static void script_card(const RuleSet *set, const RuleFileInfo *fi, int f) {
+    const char *state = fi->needs_review ? "Needs review" : fi->stale ? "Can't read it now" : "On";
+    BareColor c = fi->needs_review ? L.warn : fi->stale ? L.danger : L.good;
+    char used[400] = "", label[600], b[400];
+    int n = 0, users = 0;
+    for (int i = 0; set && i < set->count; i++) {
+        const Rule *r = &set->rules[i];
+        bool uses = false;
+        for (int k = 0; k < r->nact && !uses; k++) uses = r->act[k].kind == RULE_ACT_SCRIPT && r->act[k].script && !strcmp(r->act[k].script, fi->name);
+        if (!uses || n >= (int)sizeof used - 1) continue;
+        n += snprintf(used + n, sizeof used - (size_t)n, "%s%s", users++ ? ", " : "Used by: ", r->name);
+    }
+    if (!users) snprintf(used, sizeof used, "No rule uses this script.");
+    snprintf(label, sizeof label, "Script %s, %s. %s", fi->name, state, used);
+    snprintf(b, sizeof b, "Review script %s", fi->name);
+    bare_column(.id = BARE_IDI("rules_script", (uint32_t)f), .width = BARE_GROW, .padding = 10, .gap = 4, .radius = L.r_card,
+                .color = L.card, .border = 1, .border_color = L.card_border,
+                .a11y = { .role = BARE_ROLE_GROUP, .label = label }) {
+        bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
+            chip(state, c);
+            bare_column(.width = BARE_GROW, .gap = 1) {
+                bare_text(fi->name, .font = app.font, .size = L.font + 0.5f, .weight = BARE_SEMIBOLD, .color = L.text,
+                          .shadow = L.text_shadow);
+                bare_text(used, .font = app.font, .size = 12, .color = L.muted, .shadow = L.text_shadow);
+            }
+            if (fi->needs_review && ui_button_named(BARE_IDI("rules_script_review", (uint32_t)f), 0, "Review", b, true, true).clicked)
+                review_open(fi->name);
+        }
+        if (fi->stale) bare_text(STALE_TEXT, .font = app.font, .size = 12, .color = L.warn, .shadow = L.text_shadow);
+    }
+}
+
 static void rules_tab(void) {
     const RuleSet *set = rules_acquire();
     RuleFileInfo files[64];
-    int nf = rules_files(files, countof(files));
+    int nf = rules_files(files, countof(files)), nscripts = 0;
+    for (int f = 0; f < nf; f++) nscripts += files[f].script;
     bare_column(.id = BARE_ID("rules_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .gap = 6,
                 .a11y = { .role = BARE_ROLE_LIST, .label = "Rules" }) {
         if (rules_paused_all()) body("All rules are paused.", L.warn);
         for (int i = 0; set && i < set->count; i++) rule_card(set, i);
         if (set) issue_cards(set);
-        for (int f = 0; f < nf; f++) {   /* a file that needs review and has no rule that loaded */
-            if (!files[f].needs_review) continue;
+        for (int f = 0; f < nf; f++) {   /* a rules file that needs review and has no rule that loaded */
+            if (!files[f].needs_review || files[f].script) continue;
             bool has = false;
             for (int i = 0; set && i < set->count && !has; i++) has = !strcmp(set->rules[i].file, files[f].name);
             if (has) continue;
@@ -1300,6 +1810,15 @@ static void rules_tab(void) {
                 bare_box(.width = BARE_GROW);
                 if (ui_button_named(BARE_IDI("rules_file_review", (uint32_t)f), 0, "Review", b, true, true).clicked)
                     review_open(files[f].name);
+            }
+        }
+        if (nscripts) {   /* the Scripts group, after the rules */
+            bare_column(.id = BARE_ID("rules_scripts"), .width = BARE_GROW, .gap = 6, .pad = { 8, 0, 0, 0 },
+                        .a11y = { .role = BARE_ROLE_GROUP, .label = "Scripts" }) {
+                bare_text("Scripts", .font = app.font, .size = 13, .weight = BARE_SEMIBOLD, .color = L.muted,
+                          .shadow = L.text_shadow);
+                for (int f = 0; f < nf; f++)
+                    if (files[f].script) script_card(set, &files[f], f);
             }
         }
         if ((!set || !set->count) && !(set && set->issue_count) && nf == 0)
@@ -1437,7 +1956,8 @@ static const char *origin_text(RuleSource s) {
 
 static void review_sheet(void) {
     if (esc_now) Rv.answer = 2;   /* Esc: Keep off */
-    const char *title = "Review this rule file";
+    const bool sc = Rv.script;   /* a .lua file: the sheet lists the rules that use it */
+    const char *title = sc ? "Review this script" : "Review this rule file";
     char head[400];
     snprintf(head, sizeof head, "%s File: %s", origin_text(Rv.source), Rv.file);
     const RuleSet *set = rules_acquire();
@@ -1450,14 +1970,18 @@ static void review_sheet(void) {
                     .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
             title_row(IC_LOCK, title, L.warn);
             body(head, L.text);
-            body("The rules in this file:", L.muted);
+            body(sc ? "The rules that use this script:" : "The rules in this file:", L.muted);
             bare_column(.id = BARE_ID("rules_review_rules"), .width = BARE_GROW, .height = 120, .scroll = BARE_SCROLL_Y,
                         .padding = 10, .gap = 6, .radius = L.liquid ? 12.0f : 4.0f, .color = L.field, .border = 1,
-                        .border_color = L.hairline, .a11y = { .role = BARE_ROLE_LIST, .label = "Rules in this file" }) {
+                        .border_color = L.hairline,
+                        .a11y = { .role = BARE_ROLE_LIST, .label = sc ? "Rules that use this script" : "Rules in this file" }) {
                 int shown = 0;
                 for (int i = 0; set && i < set->count; i++) {
                     const Rule *r = &set->rules[i];
-                    if (strcmp(r->file, Rv.file)) continue;
+                    bool uses = false;
+                    for (int k = 0; sc && k < r->nact && !uses; k++)
+                        uses = r->act[k].kind == RULE_ACT_SCRIPT && r->act[k].script && !strcmp(r->act[k].script, Rv.file);
+                    if (sc ? !uses : strcmp(r->file, Rv.file) != 0) continue;
                     shown++;
                     char trig[300] = "";
                     if (r->ntrig) rules_describe(&r->trig[0], trig, sizeof trig);
@@ -1466,34 +1990,43 @@ static void review_sheet(void) {
                         bare_text(trig, .font = app.font, .size = 12, .color = L.muted);
                         for (int a = 0; a < r->nact; a++) {
                             char line[700];
-                            snprintf(line, sizeof line, "Then: %s", r->act[a].text ? r->act[a].text : "(script)");
+                            if (r->act[a].kind == RULE_ACT_SCRIPT)
+                                snprintf(line, sizeof line, "Then: run the script %s", r->act[a].script ? r->act[a].script : "");
+                            else snprintf(line, sizeof line, "Then: %s", r->act[a].text ? r->act[a].text : "");
                             bare_text(line, .font = app.font, .size = 12, .color = L.text);
                         }
                     }
                 }
-                if (!shown) body("No rule of this file loaded. Look at the errors in the Rules sheet.", L.muted);
+                if (!shown && sc) body("No rule uses this script now.", L.muted);
+                else if (!shown) body("No rule of this file loaded. Look at the errors in the Rules sheet.", L.muted);
             }
-            body(Rv.text_cut ? "The text of the file (the first 256 KB):" : "The text of the file:", L.muted);
+            if (sc) body(Rv.text_cut ? "The text of the script (the first 256 KB):" : "The text of the script:", L.muted);
+            else body(Rv.text_cut ? "The text of the file (the first 256 KB):" : "The text of the file:", L.muted);
             /* Plain text in a scroll area, not a field: a field takes the first Esc to leave itself, and Esc must
              * always mean "Keep off". */
             bare_column(.id = BARE_ID("rules_review_text"), .width = BARE_GROW, .height = 190, .scroll = BARE_SCROLL_Y,
                         .padding = 10, .radius = 10, .color = L.field, .border = 1, .border_color = L.hairline,
-                        .a11y = { .role = BARE_ROLE_GROUP, .label = "Text of the rule file" }) {
+                        .a11y = { .role = BARE_ROLE_GROUP, .label = sc ? "Text of the script" : "Text of the rule file" }) {
                 bare_text(Rv.text, .font = BARE_MONO, .size = 12, .color = L.text);
             }
             bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
-                if (ui_button_named(BARE_ID("rules_review_off"), 0, "Keep off", "Keep this rule file off", true, false).clicked) Rv.answer = 2;
-                if (ui_button_named(BARE_ID("rules_review_on"), IC_CHECK, "Turn on", "Turn on this rule file", true, true).clicked)
+                if (ui_button_named(BARE_ID("rules_review_off"), 0, "Keep off", sc ? "Keep this script off" : "Keep this rule file off",
+                                    true, false).clicked)
+                    Rv.answer = 2;
+                if (ui_button_named(BARE_ID("rules_review_on"), IC_CHECK, "Turn on", sc ? "Turn on this script" : "Turn on this rule file",
+                                    true, true).clicked)
                     Rv.answer = 1;
             }
-            body("If you choose Keep off, the rules of this file do not run.", L.muted);
+            if (sc) body("A script is a program. Turn it on only when you know what it does. If you choose Keep off, the rules "
+                         "that use this script do not run.", L.muted);
+            else body("If you choose Keep off, the rules of this file do not run.", L.muted);
         }
     }
     if (set) rules_release(set);
     if (Rv.answer == 1) {
         if (rules_review(Rv.file, Rv.hash, true)) {
             reload();
-            app_toast("Turned on the rules of %s.", Rv.file);
+            app_toast(Rv.script ? "Turned on the script %s." : "Turned on the rules of %s.", Rv.file);
         } else {   /* the file changed after the sheet read it: show the new text, and keep the file in review */
             char file[260];
             snprintf(file, sizeof file, "%s", Rv.file);
@@ -1537,6 +2070,7 @@ static void dry_sheet(void) {
                     bare_text(more, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true);
                 }
             }
+            if (R.has_script) body("The script decides what to do when it runs. Its run can be different from this list.", L.muted);
             if (R.caution) body("Items with the same name in the destination will be replaced.", L.danger);
             bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
                 bool no = ui_button_named(BARE_ID("rules_dry_no"), 0, "Don't run", "Don't run the rule", true, false).clicked;

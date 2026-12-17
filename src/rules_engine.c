@@ -1,4 +1,5 @@
-/* rules_engine.c: the rules engine. See rules_engine.h and docs/plans/m11-rules-engine.md, sections 2.6 to 2.10.
+/* rules_engine.c: the rules engine. See rules_engine.h, docs/plans/m11-rules-engine.md, sections 2.6 to 2.10, and
+ * docs/plans/m11-lua-scripts.md, sections 2.2, 2.3 and 2.6 (scripts, versions, stale files, give-up and join).
  *
  * Locks: S.lock keeps the shared state (the rule set, the file and rule state tables, the queue, the requests, the
  * notices and the loop guard). Do not call the wake function, db_call or a file function while S.lock is held.
@@ -25,6 +26,7 @@
 #define MAX_RECENT 512
 #define RETRY_MS 30000u
 #define GIVE_UP_MS (10u * 60u * 1000u)   /* a file that does not settle in 10 minutes is dropped */
+#define ARRIVED_WINDOW_MS 60000u         /* rules_arrived: the changes of the reloads in this time before and after it */
 #define LIST_LIMIT 100000                /* items to look at when a run lists an `in` folder */
 
 /* ---- names ----------------------------------------------------------------------------------------------------- */
@@ -57,6 +59,11 @@ typedef struct FileState {
     bool is_new;
     bool needs_review;
     bool notified;                  /* a NEEDS_REVIEW notice was given for this state */
+    bool script;                    /* a .lua file */
+    bool stale;                     /* in the listing, but the last read failed: `text` is the last bytes read */
+    char *text;                     /* the bytes of the last read that worked (malloc), or NULL */
+    size_t len;
+    uint64_t changed_tick;          /* the tick of the reload that saw new bytes of a known file, or 0 */
 } FileState;
 
 typedef struct RuleState {
@@ -73,6 +80,7 @@ typedef struct EngSet {
     RuleSet rs;
     PlatAtomic refs;
     int *state;                     /* per rule: the index in S.states */
+    uint8_t (*ver)[32];             /* per rule: rules_version (NULL: Rule.hash) */
 } EngSet;
 
 typedef struct RunNode { struct RunNode *next; RuleRun run; } RunNode;
@@ -103,6 +111,11 @@ static struct {
     bool folder_notice;
     Recent recent[MAX_RECENT];
     int nrecent;
+    bool arrived;                   /* the next reload marks new and changed files (arrival_end, rules_arrived) */
+    RuleSource arrived_src;
+    uint64_t arrived_tick;          /* rules_arrived: when; 0 after rules_arrival_end */
+    int arriving;                   /* rules_arrival_begin calls without their rules_arrival_end */
+    uint64_t arrived_until;         /* rules_arrived: each reload before this tick marks new and changed files */
 
     PlatThread *thread;
     PlatEvent *wake_ev;
@@ -111,6 +124,14 @@ static struct {
 } S = { .lock = PLAT_LOCK_INIT };
 
 static volatile RulesClock clock_fn;
+static volatile uint32_t give_up_ms;
+
+void rules_engine_set_give_up_ms(uint32_t ms) { give_up_ms = ms; }
+static uint64_t give_up(void) { uint32_t g = give_up_ms; return g ? g : GIVE_UP_MS; }
+
+static volatile uint32_t arrival_ms;
+void rules_engine_set_arrival_ms(uint32_t ms) { arrival_ms = ms; }
+static uint64_t arrival_window(void) { uint32_t a = arrival_ms; return a ? a : ARRIVED_WINDOW_MS; }
 
 void rules_engine_set_clock(RulesClock now) { clock_fn = now; }
 static uint64_t clock_now(void) { RulesClock f = clock_fn; return f ? f() : plat_time_now(); }
@@ -151,6 +172,7 @@ static void set_unref(EngSet *es) {
     if (!es || plat_atomic_dec(&es->refs) != 0) return;
     rules_free(&es->rs);
     free(es->state);
+    free(es->ver);
     free(es);
 }
 
@@ -215,12 +237,47 @@ static RuleState *state_of(const EngSet *es, int i) {
 
 static bool all_paused(void) { return db_get_bool("rules.paused", false); }
 
+/* The state of the scripts of a rule. */
+typedef enum ScriptsState { SCRIPTS_OK, SCRIPTS_REVIEW, SCRIPTS_MISSING, SCRIPTS_UNREAD } ScriptsState;
+
+/* S.lock held. The worst state of the scripts of rule r. *which gets the name of that script (or NULL). */
+static ScriptsState scripts_state(const Rule *r, const char **which) {
+    ScriptsState worst = SCRIPTS_OK;
+    if (which) *which = NULL;
+    for (int a = 0; a < r->nact; a++) {
+        if (r->act[a].kind != RULE_ACT_SCRIPT || !r->act[a].script) continue;
+        const FileState *f = file_find(r->act[a].script);
+        ScriptsState s = SCRIPTS_OK;
+        if (!f || !f->script || !f->present) s = SCRIPTS_MISSING;
+        else if (!f->bytes_hash[0]) s = SCRIPTS_UNREAD;
+        else if (f->needs_review) s = SCRIPTS_REVIEW;
+        /* The order of importance: missing, then unread, then review. */
+        static const int rank[] = { 0, 1, 3, 2 };
+        if (rank[s] > rank[worst]) {
+            worst = s;
+            if (which) *which = r->act[a].script;
+        }
+    }
+    return worst;
+}
+
+static bool has_script(const Rule *r) {
+    for (int a = 0; a < r->nact; a++) if (r->act[a].kind == RULE_ACT_SCRIPT) return true;
+    return false;
+}
+
+/* The version of rule i (rules_version). The set does not change, so no lock is necessary. */
+static const uint8_t *version_of(const EngSet *es, int i) {
+    return es->ver ? es->ver[i] : es->rs.rules[i].hash;
+}
+
 /* S.lock held. Can a rule of this set start a run now? */
 static bool can_run(const EngSet *es, int i, bool manual) {
     const Rule *r = &es->rs.rules[i];
     const FileState *f = file_find(r->file);
     const RuleState *st = state_of(es, i);
     if (!r->enabled || !f || f->needs_review || !st) return false;
+    if (scripts_state(r, NULL) != SCRIPTS_OK) return false;
     if (manual) return true;
     return !st->paused && !all_paused();
 }
@@ -576,7 +633,7 @@ static bool push_run(EngSet *es, int ri, int trigger, const char *const *paths, 
     return pushed;
 }
 
-static void hex_of(const Rule *r, char out[65]) { rules_hash_hex(r->hash, out); }
+static void hex_of(const EngSet *es, int i, char out[65]) { rules_hash_hex(version_of(es, i), out); }
 
 bool rules_next_run(RuleRun *out) {
     memset(out, 0, sizeof *out);
@@ -594,7 +651,7 @@ bool rules_next_run(RuleRun *out) {
             const Rule *r = &es->rs.rules[ri];
             const RuleState *st = state_of(es, ri);
             char h[65];
-            hex_of(r, h);
+            hex_of(es, ri, h);
             node->run.needs_dry_run = r->changes_files &&
                                       (!st || strcmp(st->accepted, h) != 0 || node->run.npaths > RULES_DRY_RUN_ITEMS);
         }
@@ -615,6 +672,79 @@ int rules_queue_count(void) {
     int n = S.qcount;
     plat_unlock(&S.lock);
     return n;
+}
+
+static bool same_text(const char *a, const char *b) { return (!a && !b) || (a && b && !strcmp(a, b)); }
+
+static bool joins(int trigger) {
+    return trigger == RULE_TRIG_FOLDER || trigger == RULE_TRIG_SCHEDULE || trigger == RULE_TRIG_DOWNLOAD ||
+           trigger == RULE_TRIG_TRANSFER;
+}
+
+/* True when run->paths has path (case is not important). */
+static bool run_has_path(const RuleRun *run, const char *path) {
+    wchar_t a[PATH_CAP], b[PATH_CAP];
+    w_from_u8(a, PATH_CAP, path, -1);
+    for (int i = 0; i < run->npaths; i++) {
+        w_from_u8(b, PATH_CAP, run->paths[i], -1);
+        if (plat_equal_ci(a, -1, b, -1)) return true;
+    }
+    return false;
+}
+
+int rules_join_queued(RuleRun *run, int max_items, int *missed) {
+    if (missed) *missed = 0;
+    if (!run || !run->rule || !run->set) return 0;
+    const EngSet *mine = (const EngSet *)run->set;
+    const Rule *r = run->rule;
+    if (has_script(r)) return 0;   /* the dry run of a script would run it again: these runs wait */
+    const uint8_t *ver = version_of(mine, run->rule_index);
+    int added = 0, lost = 0, lost_trigger = run->trigger;
+    RunNode *taken = NULL;
+
+    plat_lock(&S.lock);
+    for (RunNode **pp = &S.qhead; *pp;) {
+        RunNode *q = *pp;
+        const EngSet *es = (const EngSet *)q->run.set;
+        int ri = q->run.rule_index;
+        const Rule *qr = q->run.rule;
+        bool same = joins(q->run.trigger) && !_stricmp(qr->file, r->file) && !strcmp(qr->name, r->name) &&
+                    !memcmp(version_of(es, ri), ver, 32) && same_text(q->run.peer, run->peer) &&
+                    same_text(q->run.url, run->url) && can_run(es, ri, false);
+        if (!same) { pp = &q->next; continue; }
+        /* Take the node out of the queue. */
+        *pp = q->next;
+        if (S.qtail == q) {
+            S.qtail = NULL;
+            for (RunNode *t = S.qhead; t; t = t->next) S.qtail = t;
+        }
+        S.qcount--;
+        for (int i = 0; i < q->run.npaths; i++) {
+            const char *p = q->run.paths[i];
+            if (run_has_path(run, p)) continue;
+            if (run->npaths >= max_items) { lost++; lost_trigger = q->run.trigger; continue; }
+            char **np = realloc(run->paths, sizeof *np * (size_t)(run->npaths + 1));
+            if (!np) { lost++; continue; }
+            run->paths = np;
+            run->paths[run->npaths++] = q->run.paths[i];   /* the path moves from the joined run */
+            q->run.paths[i] = NULL;
+            added++;
+        }
+        q->next = taken;
+        taken = q;
+    }
+    if (run->npaths > RULES_DRY_RUN_ITEMS) run->needs_dry_run = true;
+    plat_unlock(&S.lock);
+
+    while (taken) {   /* free the joined runs and release their set references */
+        RunNode *n = taken->next;
+        rules_run_free(&taken->run);
+        free(taken);
+        taken = n;
+    }
+    if (lost) log_post(log_new(r->file, r->name, lost_trigger, RULE_OUT_MISSED, lost, missed_text, clock_now()));
+    if (missed) *missed = lost;
+    return added;
 }
 
 void rules_run_free(RuleRun *run) {
@@ -702,6 +832,7 @@ typedef struct Pending {
     int rule, trig;
     bool deleted;
     bool ready_now;                 /* set by process_pending */
+    bool gave_up;                   /* set by process_pending: it changed for too long */
     uint64_t ready, first;          /* ticks */
     uint64_t size, written;
     PlatFileInfo fi;
@@ -774,7 +905,7 @@ static void rebuild(Thread *t, EngSet *es, uint64_t version) {
         RuleState *st = state_of(es, i);
         if (st) st->msg[0] = 0;
         const FileState *f = file_find(r->file);
-        if (!r->enabled || !f || f->needs_review) continue;
+        if (!r->enabled || !f || f->needs_review || scripts_state(r, NULL) != SCRIPTS_OK) continue;
         for (int j = 0; j < r->ntrig; j++) {
             const RuleTrigger *tr = &r->trig[j];
             if (tr->kind == RULE_TRIG_SCHEDULE && t->sched) {
@@ -963,11 +1094,22 @@ static int settle_of(const Thread *t, const Pending *p) {
     return s;
 }
 
+static const char *const gave_up_text = "Missed: the item changed for 10 minutes.";
+
 static void process_pending(Thread *t) {
     uint64_t now = plat_ticks_ms();
+    uint64_t limit = give_up();
     for (int i = 0; i < t->npend; i++) {
         Pending *p = &t->pend[i];
         p->ready_now = false;
+        p->gave_up = false;
+        /* Before the ready check: each new event of the item moves `ready` forward, so an item that changes all the
+         * time never gets past that check. */
+        if (now - p->first > limit) {
+            p->ready = UINT64_MAX;   /* dropped below */
+            p->gave_up = true;
+            continue;
+        }
         if (p->ready > now) continue;
         int settle = settle_of(t, p);
         int again = settle > 200 ? settle : 200;
@@ -987,10 +1129,10 @@ static void process_pending(Thread *t) {
                 PlatFile *f = plat_file_open(api, PLAT_OPEN_READ | PLAT_SHARE_READ | PLAT_SHARE_DELETE);
                 if (!f) {
                     PlatErr e = plat_last_error();
-                    if (e == PLAT_ERR_FILE_NOT_FOUND || e == PLAT_ERR_PATH_NOT_FOUND || now - p->first > GIVE_UP_MS)
+                    if (e == PLAT_ERR_FILE_NOT_FOUND || e == PLAT_ERR_PATH_NOT_FOUND)
                         p->ready = UINT64_MAX;
                     else
-                        p->ready = now + (uint64_t)again;
+                        p->ready = now + (uint64_t)again;   /* the give-up check above ends this */
                     continue;
                 }
                 plat_file_close(f);
@@ -999,6 +1141,17 @@ static void process_pending(Thread *t) {
         }
         if (guard_has(p->path)) { p->ready = UINT64_MAX; continue; }
         p->ready_now = true;
+    }
+
+    /* One "missed" row for each rule, with the count of its items that changed for too long. */
+    for (int i = 0; i < t->npend; i++) {
+        if (!t->pend[i].gave_up) continue;
+        int rule = t->pend[i].rule, n = 0;
+        for (int j = i; j < t->npend; j++)
+            if (t->pend[j].gave_up && t->pend[j].rule == rule) { t->pend[j].gave_up = false; n++; }
+        const Rule *r = &t->set->rs.rules[rule];
+        const char *text = limit == GIVE_UP_MS ? gave_up_text : "Missed: the item changed for too long.";   /* tests */
+        log_post(log_new(r->file, r->name, RULE_TRIG_FOLDER, RULE_OUT_MISSED, n, text, clock_now()));
     }
 
     /* One run for each rule, with all its items that are ready. */
@@ -1128,8 +1281,12 @@ static void process_schedules(Thread *t) {
 static uint32_t next_wait(const Thread *t) {
     uint64_t wait = 60000;
     uint64_t tick = plat_ticks_ms();
+    uint64_t limit = give_up();
     for (int i = 0; i < t->npend; i++) {
         uint64_t d = t->pend[i].ready > tick ? t->pend[i].ready - tick : 0;
+        if (d < wait) wait = d;
+        uint64_t end = t->pend[i].first + limit + 1;   /* the give-up check */
+        d = end > tick ? end - tick : 0;
         if (d < wait) wait = d;
     }
     for (int k = 0; k < t->nw; k++) {
@@ -1343,9 +1500,13 @@ void rules_engine_stop(void) {
     free(S.states);
     S.states = NULL;
     S.nstates = S.states_cap = 0;
+    for (int i = 0; i < S.nfiles; i++) free(S.files[i].text);
     free(S.files);
     S.files = NULL;
     S.nfiles = S.files_cap = 0;
+    S.arrived = false;
+    S.arriving = 0;
+    S.arrived_until = 0;
     for (int i = 0; i < S.nrecent; i++) free(S.recent[i].path);
     S.nrecent = 0;
     S.nnotices = 0;
@@ -1379,17 +1540,23 @@ static bool is_rules_name(const wchar_t *name) {
     return (n > 5 && plat_equal_ci(name + n - 5, 5, L".yaml", 5)) || (n > 4 && plat_equal_ci(name + n - 4, 4, L".yml", 4));
 }
 
-/* Reads at most cap bytes. NULL when the file can't be read. */
-static char *read_bytes(const wchar_t *path, size_t cap, size_t *len, uint64_t *full_size) {
+static bool is_script_name(const wchar_t *name) {
+    int n = (int)wcslen(name);
+    return n > 4 && plat_equal_ci(name + n - 4, 4, L".lua", 4);
+}
+
+/* Reads at most cap bytes. NULL when the file can't be read: *err (can be NULL) gets the error. */
+static char *read_bytes(const wchar_t *path, size_t cap, size_t *len, uint64_t *full_size, PlatErr *err) {
+    if (err) *err = 0;
     wchar_t api[PATH_CAP + 8];
     path_for_api(api, countof(api), path);
     PlatFile *f = plat_file_open(api, PLAT_OPEN_READ | PLAT_SHARE_ALL);
-    if (!f) return NULL;
+    if (!f) { if (err) *err = plat_last_error(); return NULL; }
     uint64_t size = 0;
-    if (!plat_file_size(f, &size)) { plat_file_close(f); return NULL; }
+    if (!plat_file_size(f, &size)) { if (err) *err = plat_last_error(); plat_file_close(f); return NULL; }
     size_t n = size < cap ? (size_t)size : cap;
     char *b = malloc(n + 1);
-    if (b && n && !plat_file_read_all(f, b, n)) { free(b); b = NULL; }
+    if (b && n && !plat_file_read_all(f, b, n)) { if (err) *err = plat_last_error(); free(b); b = NULL; }
     plat_file_close(f);
     if (!b) return NULL;
     b[n] = 0;
@@ -1406,48 +1573,117 @@ static void sha_hex(const void *data, size_t n, char out[65]) {
 
 void rules_bytes_hash(const void *data, size_t n, char out[65]) { sha_hex(data, n, out); }
 
-typedef struct Loaded { char name[260]; char *text; size_t len; char hash[65]; int zone; } Loaded;
+/* S.lock held. The version of a rule (plan 2.3): Rule.hash, or for a rule with scripts the SHA-256 of Rule.hash
+ * and the bytes hash of each script in the order of the actions. */
+static void version_make(const Rule *r, uint8_t out[32]) {
+    if (!has_script(r)) { memcpy(out, r->hash, 32); return; }
+    char *buf = malloc(32 + 64 * (size_t)r->nact);
+    if (!buf) { memset(out, 0, 32); return; }   /* never the accepted value: the dry run shows */
+    memcpy(buf, r->hash, 32);
+    size_t n = 32;
+    for (int a = 0; a < r->nact; a++) {
+        if (r->act[a].kind != RULE_ACT_SCRIPT || !r->act[a].script) continue;
+        const FileState *f = file_find(r->act[a].script);
+        if (f && f->script && f->present) { memcpy(buf + n, f->bytes_hash, 64); n += 64; }
+    }
+    if (!plat_sha256(buf, n, out)) memset(out, 0, 32);
+    free(buf);
+}
+
+typedef struct Loaded {
+    char name[260];
+    char *text;                     /* the bytes to parse, or NULL */
+    size_t len;
+    char hash[65];
+    int zone;
+    bool script;
+    bool stale;                     /* the read failed, but the file is in the listing */
+} Loaded;
+
+static char *bytes_dup(const char *b, size_t n) {
+    char *c = malloc(n + 1);
+    if (c) { memcpy(c, b, n); c[n] = 0; }
+    return c;
+}
 
 int rules_reload(void) {
     if (!S.running) return 0;
-    Loaded *files = calloc(MAX_FILES, sizeof *files);
-    if (!files) return 0;
-    int nfiles = 0;
     wchar_t api[PATH_CAP + 8];
     path_for_api(api, countof(api), S.folder);
     PlatDir *d = plat_dir_open(api, 0);
-    if (d) {
-        PlatDirEntry e;
-        while (plat_dir_next(d, &e) && nfiles < MAX_FILES) {
-            if ((e.attrs & PLAT_ATTR_DIRECTORY) || !is_rules_name(e.name)) continue;
-            wchar_t full[PATH_CAP];
-            if (!path_join(full, PATH_CAP, S.folder, e.name)) continue;
-            Loaded *l = &files[nfiles];
-            u8_from_w(l->name, sizeof l->name, e.name, -1);
-            l->text = read_bytes(full, RULES_MAX_FILE_BYTES + 1, &l->len, NULL);
-            if (!l->text) continue;
+    if (!d) return -1;   /* the listing failed: no file goes away, and the set stays */
+    Loaded *files = calloc(MAX_FILES, sizeof *files);
+    if (!files) { plat_dir_close(d); return -1; }
+    int nfiles = 0;
+    PlatDirEntry e;
+    while (plat_dir_next(d, &e) && nfiles < MAX_FILES) {
+        if (e.attrs & PLAT_ATTR_DIRECTORY) continue;
+        bool script = is_script_name(e.name);
+        if (!script && !is_rules_name(e.name)) continue;
+        wchar_t full[PATH_CAP];
+        if (!path_join(full, PATH_CAP, S.folder, e.name)) continue;
+        Loaded *l = &files[nfiles];
+        u8_from_w(l->name, sizeof l->name, e.name, -1);
+        l->script = script;
+        PlatErr err = 0;
+        l->text = read_bytes(full, RULES_MAX_FILE_BYTES + 1, &l->len, NULL, &err);
+        if (!l->text) {
+            if (err == PLAT_ERR_FILE_NOT_FOUND || err == PLAT_ERR_PATH_NOT_FOUND) continue;   /* it went away */
+            l->stale = true;   /* a lock, a sharing violation or no access: for a moment, we hope */
+        } else {
             sha_hex(l->text, l->len, l->hash);
             path_for_api(api, countof(api), full);
             l->zone = plat_zone_id(api);
-            nfiles++;
         }
-        plat_dir_close(d);
+        nfiles++;
     }
+    plat_dir_close(d);
 
-    /* The review state of each file (plan 2.6). */
-    bool review_notice = false;
+    /* The review state of each file (plan m11-rules-engine 2.6, m11-lua-scripts 2.2 and 2.6 b). */
+    bool review_notice = false, any_stale = false;
+    uint64_t tick = plat_ticks_ms();
     plat_lock(&S.lock);
+    /* Files arrive while an extraction runs (rules_arrival_begin) or in the time after a drop (rules_arrived). Each
+     * reload in that time marks the new and changed files, so a reload in the middle does not use up the mark. */
+    bool arrived = S.arrived || S.arriving > 0 || (S.arrived_until && tick < S.arrived_until);
+    RuleSource arrived_src = S.arrived_src;
+    uint64_t arrived_tick = S.arrived_tick;
+    S.arrived = false;
     for (int i = 0; i < S.nfiles; i++) S.files[i].present = false;
     for (int i = 0; i < nfiles; i++) {
         Loaded *l = &files[i];
         FileState *f = file_add(l->name);
         if (!f) continue;
         f->present = true;
+        f->script = l->script;
+        if (l->stale) {
+            any_stale = true;
+            f->stale = true;
+            if (f->text) {
+                /* Use the bytes of the last read, with the same hash and review state. */
+                if (!l->script) {
+                    l->text = bytes_dup(f->text, f->len);
+                    l->len = l->text ? f->len : 0;
+                }
+            } else {
+                /* Not read before: present, with no rules and no new row yet. */
+                f->is_new = !f->has_row;
+                f->needs_review = !f->has_row || !f->reviewed[0];
+            }
+            continue;
+        }
+        f->stale = false;
+        bool new_now = !f->has_row;
+        bool changed_now = f->bytes_hash[0] && strcmp(f->bytes_hash, l->hash) != 0;
+        if (changed_now) f->changed_tick = tick;
         f->zone = l->zone;
         snprintf(f->bytes_hash, sizeof f->bytes_hash, "%s", l->hash);
-        f->is_new = !f->has_row;
+        free(f->text);
+        f->text = bytes_dup(l->text, l->len);
+        f->len = f->text ? l->len : 0;
+        f->is_new = new_now;
         bool changed_row = false;
-        if (!f->has_row) {   /* new, and Conqueror did not make it */
+        if (new_now) {   /* new, and Conqueror did not make it */
             f->has_row = true;
             f->source = l->zone >= 3 ? RULE_SRC_INTERNET : RULE_SRC_LOCAL;
             f->reviewed[0] = 0;
@@ -1455,6 +1691,15 @@ int rules_reload(void) {
         } else if (l->zone >= 3 && (f->source == RULE_SRC_LOCAL || f->source == RULE_SRC_CREATED)) {
             f->source = RULE_SRC_INTERNET;   /* it got a Mark of the Web: review it again */
             f->reviewed[0] = 0;
+            changed_row = true;
+        }
+        /* Files that came from somewhere else (rules_arrived): a reviewed local file must not keep its trust when an
+         * extraction replaces it. */
+        bool recent = f->changed_tick && arrived_tick >= f->changed_tick && arrived_tick - f->changed_tick <= arrival_window();
+        if (arrived && (new_now || changed_now || recent)) {
+            f->source = arrived_src;
+            f->reviewed[0] = 0;
+            f->changed_tick = 0;
             changed_row = true;
         }
         bool trusted = f->source == RULE_SRC_LOCAL || f->source == RULE_SRC_CREATED;
@@ -1467,29 +1712,37 @@ int rules_reload(void) {
         if (!f->needs_review) f->notified = false;
         if (changed_row) post_file_row(f, false);
     }
+    if (arrived && any_stale) S.arrived = true;   /* mark the stale files when they can be read */
     int k = 0;
     for (int i = 0; i < S.nfiles; i++) {
-        if (S.files[i].present) S.files[k++] = S.files[i];
-        else post_file_row(&S.files[i], true);   /* the file went away */
+        if (S.files[i].present) { S.files[k++] = S.files[i]; continue; }
+        post_file_row(&S.files[i], true);   /* the listing does not have the file: it went away */
+        free(S.files[i].text);
     }
     S.nfiles = k;
     plat_unlock(&S.lock);
 
-    /* Parse on this thread (the command parser uses static buffers). */
+    /* Parse on this thread (the command parser uses static buffers). A script is not parsed. */
     EngSet *es = calloc(1, sizeof *es);
     if (es) {
         es->refs = 1;
-        for (int i = 0; i < nfiles; i++) rules_parse_file(files[i].text, files[i].len, files[i].name, &es->rs);
-        if (es->rs.count) es->state = calloc((size_t)es->rs.count, sizeof *es->state);
+        for (int i = 0; i < nfiles; i++)
+            if (!files[i].script && files[i].text) rules_parse_file(files[i].text, files[i].len, files[i].name, &es->rs);
+        if (es->rs.count) {
+            es->state = calloc((size_t)es->rs.count, sizeof *es->state);
+            es->ver = calloc((size_t)es->rs.count, sizeof *es->ver);
+        }
     }
     for (int i = 0; i < nfiles; i++) free(files[i].text);
     free(files);
-    if (!es) return 0;
+    if (!es) return -1;
 
     plat_lock(&S.lock);
-    for (int i = 0; es->state && i < es->rs.count; i++)
+    if ((!es->state || !es->ver) && es->rs.count) es->rs.count = 0;   /* no memory: no rules this time */
+    for (int i = 0; i < es->rs.count; i++) {
         es->state[i] = state_add(es->rs.rules[i].file, es->rs.rules[i].name);
-    if (!es->state && es->rs.count) es->rs.count = 0;   /* no memory: no rules this time */
+        version_make(&es->rs.rules[i], es->ver[i]);
+    }
     EngSet *old = S.set;
     S.set = es;
     S.version++;
@@ -1498,7 +1751,7 @@ int rules_reload(void) {
     plat_unlock(&S.lock);
     set_unref(old);
     if (review_notice) call_wake();
-    return count;
+    return any_stale ? -1 : count;
 }
 
 bool rules_mark_created(const char *file) {
@@ -1507,7 +1760,7 @@ bool rules_mark_created(const char *file) {
     w_from_u8(w, PATH_CAP, file, -1);
     if (!path_join(full, PATH_CAP, S.folder, w)) return false;
     size_t len = 0;
-    char *b = read_bytes(full, RULES_MAX_FILE_BYTES + 1, &len, NULL);
+    char *b = read_bytes(full, RULES_MAX_FILE_BYTES + 1, &len, NULL, NULL);
     if (!b) return false;
     char h[65];
     sha_hex(b, len, h);
@@ -1530,10 +1783,11 @@ bool rules_import(const wchar_t *path, RuleSource source, char *name_out, int ca
     if (name_out && cap > 0) name_out[0] = 0;
     if (!S.running || !path || source == RULE_SRC_LOCAL || source == RULE_SRC_CREATED) return false;
     const wchar_t *leaf = leaf_w(path);
-    if (!is_rules_name(leaf)) return false;
+    bool script = is_script_name(leaf);
+    if (!script && !is_rules_name(leaf)) return false;
     size_t len = 0;
     uint64_t size = 0;
-    char *b = read_bytes(path, RULES_MAX_FILE_BYTES, &len, &size);
+    char *b = read_bytes(path, RULES_MAX_FILE_BYTES, &len, &size, NULL);
     if (!b) return false;
     if (size > RULES_MAX_FILE_BYTES) { free(b); return false; }
 
@@ -1571,6 +1825,7 @@ bool rules_import(const wchar_t *path, RuleSource source, char *name_out, int ca
         if (f) {
             f->has_row = true;
             f->source = source;
+            f->script = script;
             f->reviewed[0] = 0;
             snprintf(f->bytes_hash, sizeof f->bytes_hash, "%s", h);
             f->needs_review = true;
@@ -1603,6 +1858,87 @@ bool rules_review(const char *file, const char *hash, bool on) {
     return ok;
 }
 
+static bool arrival_source_ok(RuleSource source) {
+    return source != RULE_SRC_LOCAL && source != RULE_SRC_CREATED && (unsigned)source <= RULE_SRC_PEER;
+}
+
+/* Asks for a reload now (under S.lock), so that the arrival marks the files at once. */
+static void arrival_reload(void) {
+    notice_add(RULE_NOTICE_FOLDER_CHANGED, NULL, NULL);
+}
+
+void rules_arrival_begin(RuleSource source) {
+    if (!arrival_source_ok(source)) return;
+    plat_lock(&S.lock);
+    S.arriving++;
+    S.arrived_src = source;
+    plat_unlock(&S.lock);
+}
+
+void rules_arrival_end(void) {
+    plat_lock(&S.lock);
+    bool ok = S.arriving > 0;
+    if (ok) {
+        S.arriving--;
+        S.arrived = true;   /* the next reload marks the last files too */
+        S.arrived_tick = 0;
+        arrival_reload();
+    }
+    plat_unlock(&S.lock);
+    if (ok) call_wake();
+}
+
+void rules_arrived(RuleSource source) {
+    if (!arrival_source_ok(source)) return;
+    plat_lock(&S.lock);
+    S.arrived = true;
+    S.arrived_src = source;
+    S.arrived_tick = plat_ticks_ms();
+    S.arrived_until = S.arrived_tick + arrival_window();
+    arrival_reload();
+    plat_unlock(&S.lock);
+    call_wake();
+}
+
+bool rules_in_folder(const wchar_t *path) {
+    if (!path || !S.folder[0]) return false;
+    wchar_t n[PATH_CAP];
+    if (!path_normalize(n, PATH_CAP, path)) return false;
+    int fl = (int)wcslen(S.folder), nl = (int)wcslen(n);
+    if (nl < fl || !plat_equal_ci(n, fl, S.folder, fl)) return false;
+    return nl == fl || n[fl] == L'\\' || (fl > 0 && S.folder[fl - 1] == L'\\');
+}
+
+char *rules_script_read(const char *name, size_t *len) {
+    if (len) *len = 0;
+    if (!S.running || !rules_script_name_ok(name)) return NULL;
+    char want[65] = "";
+    plat_lock(&S.lock);
+    const FileState *f = file_find(name);
+    if (f && f->script && f->present && !f->needs_review) snprintf(want, sizeof want, "%s", f->bytes_hash);
+    plat_unlock(&S.lock);
+    if (!want[0]) return NULL;   /* not in the folder, not read, or not reviewed */
+    wchar_t w[PATH_CAP], full[PATH_CAP];
+    w_from_u8(w, PATH_CAP, name, -1);
+    char *b = NULL;
+    size_t n = 0;
+    uint64_t size = 0;
+    if (path_join(full, PATH_CAP, S.folder, w)) b = read_bytes(full, RULES_MAX_FILE_BYTES + 1, &n, &size, NULL);
+    char h[65] = "";
+    if (b) sha_hex(b, n, h);
+    if (b && !strcmp(h, want)) {
+        if (len) *len = n;
+        return b;
+    }
+    free(b);
+    /* The file changed after the last reload, or Conqueror can't read it: read the folder again. */
+    plat_lock(&S.lock);
+    notice_add(RULE_NOTICE_FOLDER_CHANGED, NULL, NULL);
+    plat_unlock(&S.lock);
+    call_wake();
+    return NULL;
+}
+
 int rules_files(RuleFileInfo *out, int cap) {
     plat_lock(&S.lock);
     int n = 0;
@@ -1615,6 +1951,8 @@ int rules_files(RuleFileInfo *out, int cap) {
         o->needs_review = f->needs_review;
         o->is_new = f->is_new;
         o->zone = f->zone;
+        o->script = f->script;
+        o->stale = f->stale;
     }
     plat_unlock(&S.lock);
     return n;
@@ -1630,6 +1968,8 @@ bool rules_file_info(const char *file, RuleFileInfo *out) {
         out->needs_review = f->needs_review;
         out->is_new = f->is_new;
         out->zone = f->zone;
+        out->script = f->script;
+        out->stale = f->stale;
     }
     plat_unlock(&S.lock);
     return f != NULL;
@@ -1645,9 +1985,19 @@ RuleStatus rules_status(const RuleSet *set, int i, char *msg, int cap) {
     plat_lock(&S.lock);
     const FileState *f = file_find(r->file);
     const RuleState *st = state_of(es, i);
+    const char *script = NULL;
+    ScriptsState ss = scripts_state(r, &script);
+    char smsg[200] = "";
     RuleStatus s;
     if (!f || f->needs_review) s = RULE_STATUS_NEEDS_REVIEW;
     else if (!r->enabled) s = RULE_STATUS_OFF;
+    else if (ss == SCRIPTS_MISSING) {
+        s = RULE_STATUS_OFF;
+        snprintf(smsg, sizeof smsg, "The script %s is not in the rules folder.", script);
+    } else if (ss == SCRIPTS_UNREAD) {
+        s = RULE_STATUS_OFF;
+        snprintf(smsg, sizeof smsg, "Conqueror can't read the script %s now.", script);
+    } else if (ss == SCRIPTS_REVIEW) s = RULE_STATUS_NEEDS_REVIEW;
     else if ((st && st->paused) || all_paused()) s = RULE_STATUS_PAUSED;
     else {
         bool fires = false;
@@ -1656,9 +2006,18 @@ RuleStatus rules_status(const RuleSet *set, int i, char *msg, int cap) {
                 r->trig[j].kind != RULE_TRIG_PEER) fires = true;
         s = fires ? RULE_STATUS_ON : RULE_STATUS_WAITS;
     }
-    if (st && msg && cap > 0) snprintf(msg, (size_t)cap, "%s", st->msg);
+    if (msg && cap > 0) {
+        if (smsg[0]) snprintf(msg, (size_t)cap, "%s", smsg);
+        else if (st) snprintf(msg, (size_t)cap, "%s", st->msg);
+    }
     plat_unlock(&S.lock);
     return s;
+}
+
+void rules_version(const RuleSet *set, int i, uint8_t out[32]) {
+    const EngSet *es = (const EngSet *)set;
+    if (!es || i < 0 || i >= set->count) { memset(out, 0, 32); return; }
+    memcpy(out, version_of(es, i), 32);
 }
 
 bool rules_needs_dry_run(const RuleSet *set, int i) {
@@ -1667,7 +2026,7 @@ bool rules_needs_dry_run(const RuleSet *set, int i) {
     const Rule *r = &set->rules[i];
     if (!r->changes_files) return false;
     char h[65];
-    hex_of(r, h);
+    hex_of(es, i, h);
     plat_lock(&S.lock);
     const RuleState *st = state_of(es, i);
     bool need = !st || strcmp(st->accepted, h) != 0;
@@ -1690,12 +2049,15 @@ bool rules_pause(const char *file, const char *name, bool paused) {
 void rules_pause_all(bool paused) { db_set_bool("rules.paused", paused); }
 bool rules_paused_all(void) { return all_paused(); }
 
-bool rules_accept(const char *file, const char *name) {
+bool rules_accept(const char *file, const char *name, const uint8_t version[32]) {
+    if (!file || !name || !version) return false;
     plat_lock(&S.lock);
-    int ri = file && name ? rule_index(S.set, file, name) : -1;
+    int ri = rule_index(S.set, file, name);
     RuleState *st = ri >= 0 ? state_of(S.set, ri) : NULL;
+    /* Only the version that the dry run showed: the rule or a script can change while the sheet is open. */
+    if (st && memcmp(version_of(S.set, ri), version, 32) != 0) st = NULL;
     if (st) {
-        hex_of(&S.set->rs.rules[ri], st->accepted);
+        hex_of(S.set, ri, st->accepted);
         post_state_row(st);
     }
     plat_unlock(&S.lock);

@@ -72,5 +72,12 @@ void ui_cmd_unattended_begin(OpsConflict how);
 void ui_cmd_unattended_end(void);
 /* True in the unattended mode. how (can be NULL) gets the answer for taken names. */
 bool ui_cmd_unattended(OpsConflict *how);
+/* The note of the last ui_cmd_run in the unattended mode. NOTHING_TO_DO: the command was right and had nothing to
+ * change (a rule logs "skipped"). REFUSED: the command did not run (a rule logs "failed", with the reason). The
+ * first note of a run stays. ui_cmd_unattended_begin clears it. ui_cmd_unattended_note does nothing outside the
+ * unattended mode. why can be NULL. */
+typedef enum UiNote { UI_NOTE_NONE, UI_NOTE_NOTHING_TO_DO, UI_NOTE_REFUSED } UiNote;
+void   ui_cmd_unattended_note(UiNote note, const char *why);
+UiNote ui_cmd_unattended_last(char *why, int cap);
 
 #endif

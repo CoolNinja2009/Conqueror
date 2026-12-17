@@ -441,7 +441,10 @@ choose a row in the item menu. A rule is a few lines of YAML in `%LOCALAPPDATA%\
   Recycle Bin. It cannot delete permanently or run a program. A rule that runs too often is paused.
 - **Hotkeys and the item menu.** A `hotkey` trigger sets a global hotkey for a rule that is on. A `context`
   trigger adds a row to the item menu when the conditions match all selected items.
-- **Libyaml** (MIT) reads the rules files. `THIRD_PARTIES.md` has its entry.
+- **Lua scripts.** A rule can run `script: sort.lua`, a Lua 5.4 file in the rules folder. A script needs review,
+  runs in a sandbox with time and memory limits, and changes files only through rule commands. See
+  `docs/notes/rules.md`.
+- **Lua** (MIT) runs the scripts. **Libyaml** (MIT) reads the rules files. `THIRD_PARTIES.md` has their entries.
 
 ## Code editor (milestone 10)
 

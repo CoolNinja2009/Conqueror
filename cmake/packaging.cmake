@@ -25,7 +25,7 @@ if(MSVC)
     install(PROGRAMS ${splorer_runtime} DESTINATION . COMPONENT app)
 endif()
 
-# Notices for what's built into the .exe: Bare, SDL3, stb, libyaml, and the Inter and JetBrains Mono fonts.
+# Notices for what's built into the .exe: Bare, SDL3, stb, libyaml, Lua, and the Inter and JetBrains Mono fonts.
 FetchContent_GetProperties(sdl3)
 FetchContent_GetProperties(stb)
 set(splorer_notices
@@ -33,6 +33,7 @@ set(splorer_notices
     "${sdl3_SOURCE_DIR}/LICENSE.txt|SDL3.txt"
     "${stb_SOURCE_DIR}/LICENSE|stb.txt"
     "${libyaml_SOURCE_DIR}/License|libyaml.txt"
+    "${CMAKE_BINARY_DIR}/notices/lua.txt|Lua.txt"
     "${BARE_DIR}/assets/fonts/OFL.txt|Inter (OFL).txt"
     "${BARE_DIR}/assets/fonts/OFL-JetBrainsMono.txt|JetBrains Mono (OFL).txt")
 list(APPEND splorer_notices ${conq_editor_notices})   # tree-sitter, its grammars and PCRE2 (cmake/editor.cmake)

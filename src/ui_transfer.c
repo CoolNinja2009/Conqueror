@@ -184,7 +184,11 @@ static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *cons
     bool move = what == DO_MOVE || what == DO_UNDO_MOVE;
     OpsJob *j = ops_transfer_checked((const wchar_t *const *)paths, dirs, names, n, move, how, owner(), app_wake,
                                      expected, destination);
-    if (!j) { app_toast("Couldn't start. Nothing was changed."); return false; }
+    if (!j) {
+        app_toast("Couldn't start. Nothing was changed.");
+        ui_cmd_unattended_note(UI_NOTE_REFUSED, "Couldn't start. Nothing was changed.");
+        return false;
+    }
     job_clear();
     X.job = j;
     X.what = what;
@@ -362,6 +366,7 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
             char name[NAME_MAX_U8];
             leaf_u8(name, sizeof name, list[i]);
             app_toast("\"%s\" can't go inside itself. Choose another folder.", name);
+            ui_cmd_unattended_note(UI_NOTE_REFUSED, "A folder can't go inside itself.");
             free_list(list, n);
             free(ids);
             return;
@@ -374,6 +379,7 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
     }
     if (move && here == n) {
         app_toast(n == 1 ? "It's already in this folder." : "They're already in this folder.");
+        ui_cmd_unattended_note(UI_NOTE_NOTHING_TO_DO, "It's already in this folder.");
         free_list(list, n);
         free(ids);
         return;
@@ -463,9 +469,23 @@ void ui_xfer_paste(Tab *t) {
 
 void ui_xfer_drop(const wchar_t *const *paths, int n, bool move, const wchar_t *dest) {
     if (n <= 0 || !dest || !dest[0]) return;
-    if (ui_arc_in_archive(dest)) { ui_arc_add(dest, paths, n); return; }   /* a copy into the archive */
-    if (ui_xfer_busy()) { app_toast("Wait for the current transfer to finish, then drop."); return; }
-    if (Q.open) return;
+    if (ui_arc_in_archive(dest)) {   /* a copy into the archive */
+        if (ui_cmd_unattended(NULL)) {
+            ui_cmd_unattended_note(UI_NOTE_REFUSED, "A rule can't put items into an archive.");
+            return;
+        }
+        ui_arc_add(dest, paths, n);
+        return;
+    }
+    if (ui_xfer_busy()) {
+        app_toast("Wait for the current transfer to finish, then drop.");
+        ui_cmd_unattended_note(UI_NOTE_REFUSED, "Another transfer runs.");
+        return;
+    }
+    if (Q.open) {
+        ui_cmd_unattended_note(UI_NOTE_REFUSED, "Another transfer runs.");
+        return;
+    }
     wchar_t **list = calloc((size_t)n, sizeof *list);
     if (!list) return;
     int k = 0;

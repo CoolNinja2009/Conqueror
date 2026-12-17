@@ -77,6 +77,44 @@ else()
     target_compile_options(yaml PRIVATE -w)
 endif()
 
+# Lua 5.4.9 (MIT) runs the scripts of rules. CMake fetches the official release and checks it against the SHA-256
+# on https://www.lua.org/ftp/. SOURCE_SUBDIR names a folder that is not in the archive. We build the core, lauxlib
+# and the base, coroutine, math, string, table and utf8 libraries only. lua.c, luac.c, linit.c and the io, os,
+# package and debug libraries (liolib.c, loslib.c, loadlib.c, ldblib.c) are not in the program.
+# To update: take the newest 5.4.x from https://www.lua.org/ftp/, compare its SHA-256 with the value on that page,
+# and keep the version here and in THIRD_PARTIES.md in step.
+FetchContent_Declare(lua
+    URL https://www.lua.org/ftp/lua-5.4.9.tar.gz
+    URL_HASH SHA256=2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    SOURCE_SUBDIR no-cmake-build)
+FetchContent_MakeAvailable(lua)
+set(lua_src ${lua_SOURCE_DIR}/src)
+add_library(lua54 STATIC
+    ${lua_src}/lapi.c ${lua_src}/lcode.c ${lua_src}/lctype.c ${lua_src}/ldebug.c ${lua_src}/ldo.c
+    ${lua_src}/ldump.c ${lua_src}/lfunc.c ${lua_src}/lgc.c ${lua_src}/llex.c ${lua_src}/lmem.c
+    ${lua_src}/lobject.c ${lua_src}/lopcodes.c ${lua_src}/lparser.c ${lua_src}/lstate.c ${lua_src}/lstring.c
+    ${lua_src}/ltable.c ${lua_src}/ltm.c ${lua_src}/lundump.c ${lua_src}/lvm.c ${lua_src}/lzio.c
+    ${lua_src}/lauxlib.c ${lua_src}/lbaselib.c ${lua_src}/lcorolib.c ${lua_src}/lmathlib.c ${lua_src}/lstrlib.c
+    ${lua_src}/ltablib.c ${lua_src}/lutf8lib.c)
+target_include_directories(lua54 SYSTEM PUBLIC ${lua_src})
+if(MSVC)
+    target_compile_options(lua54 PRIVATE /W0 /utf-8)
+else()
+    target_compile_options(lua54 PRIVATE -w)
+endif()
+# The archive has no license file. The MIT notice is the comment at the end of lua.h: write it to
+# notices/lua.txt for the installer (cmake/packaging.cmake), without the "* " at the start of each line.
+file(READ ${lua_src}/lua.h lua_header)
+string(REPLACE "\r" "" lua_header "${lua_header}")
+string(REGEX MATCH "Copyright \\(C\\) [^\n]*Lua\\.org, PUC-Rio\\.(\n\\*( [^\n]*)?)*" lua_notice "${lua_header}")
+if(NOT lua_notice MATCHES "Permission is hereby granted")
+    message(FATAL_ERROR "The MIT notice at the end of ${lua_src}/lua.h was not found.")
+endif()
+string(REGEX REPLACE "\n\\* ?" "\n" lua_notice "${lua_notice}")
+string(STRIP "${lua_notice}" lua_notice)
+file(WRITE ${CMAKE_BINARY_DIR}/notices/lua.txt "${lua_notice}\n")
+
 # The platform layer (src/plat/): every Win32, COM and Shell call of Conqueror, behind small C interfaces. Each
 # subsystem adds its Windows file to src/plat/win/; the glob takes it in. tools/check_plat.cmake fails the build
 # when a file outside src/plat/ includes a Windows header.
@@ -114,10 +152,11 @@ add_library(splorer_core STATIC
     src/player.c
     src/rules.c
     src/rules_engine.c
+    src/script.c
 )
 target_include_directories(splorer_core PUBLIC src)
 target_compile_options(splorer_core PRIVATE ${SPLORER_WARNINGS})
-target_link_libraries(splorer_core PUBLIC conqueror_plat sqlite3 yaml)
+target_link_libraries(splorer_core PUBLIC conqueror_plat sqlite3 yaml lua54)
 
 add_executable(Conqueror WIN32
     src/main.c
@@ -327,7 +366,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules edlibs edfile edsearch edsyntax)
+foreach(name addr fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

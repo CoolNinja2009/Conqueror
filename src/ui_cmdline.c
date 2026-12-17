@@ -8,6 +8,7 @@
  * a line break) goes to the review sheet first. {sel}, {dir} and {clip} are shown as they will be put in. */
 #include "app.h"
 #include "ui_commands.h"
+#include "ui_rules.h"
 #include "plat/plat_file.h"
 
 #include <stdio.h>
@@ -107,6 +108,43 @@ static void name_rows(const char *word) {
     }
 }
 
+/* Where the argument of the last command starts: after its name (and subcommand), so the argument can hold many words. */
+static int arg_start(const char *line) {
+    int base = 0;
+    bool quote = false;
+    for (int i = 0; line[i]; i++) {
+        if (line[i] == '"') quote = !quote;
+        else if ((line[i] == ';' && !quote) || line[i] == '\n' || line[i] == '\r') { base = i + 1; quote = false; }
+    }
+    const char *p = line + base;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p == ':') p++;
+    while (*p == ' ' || *p == '\t') p++;
+    while (*p && *p != ' ' && *p != '\t') p++;
+    while (*p == ' ' || *p == '\t') p++;
+    return (int)(p - line);
+}
+
+/* ":run <rule>": the rules whose name starts with, or has, the text after ":run ". Completion only puts the name in
+ * the field; Enter runs it. */
+static void run_rows(void) {
+    int start = arg_start(app.addr);
+    char prefix[256];
+    snprintf(prefix, sizeof prefix, "%s", app.addr + start);
+    char *q = prefix;
+    if (*q == '"') q++;
+    size_t len = strlen(q);
+    if (len && q[len - 1] == '"') q[len - 1] = 0;
+    M.cur.word_start = start;   /* the name replaces all the words of the argument */
+    UiRuleName names[MAX_ROWS];
+    int n = ui_rules_names(q, names, MAX_ROWS);
+    for (int i = 0; i < n; i++) {
+        char detail[320];
+        snprintf(detail, sizeof detail, "%s - %s", names[i].file, names[i].state);
+        add_row(ROW_CHOICE, IC_PLAY, names[i].name, detail, names[i].name, false);
+    }
+}
+
 static void sub_rows(const char *name, const char *word) {
     const CmdDef *defs[MAX_ROWS];
     int n = cmd_match_subs(name, word, defs, MAX_ROWS);
@@ -164,6 +202,7 @@ static void update(Tab *t) {
         const CmdArg *a = M.cur.arg;
         if (!a) break;
         if (M.cur.def && M.cur.def->id == UC_HELP) { name_rows(M.cur.word); break; }
+        if (M.cur.def && M.cur.def->id == UC_RUN) { run_rows(); break; }
         switch (a->type) {
         case CMD_ARG_CHOICE: {
             const char *c[MAX_ROWS];

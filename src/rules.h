@@ -1,4 +1,5 @@
-/* rules.h: the rule model (PRODUCT_SPEC "Automation"; docs/plans/m11-rules-engine.md, sections 2.3 to 2.6).
+/* rules.h: the rule model (PRODUCT_SPEC "Automation"; docs/plans/m11-rules-engine.md, sections 2.3 to 2.6, and
+ * docs/plans/m11-lua-scripts.md, section 2.2, for `script:` actions).
  *
  * This file reads rules files (YAML, through libyaml), checks them, and gives the pure functions that a rule
  * needs: the match of an item against the conditions, the expansion of placeholders, the next time of a schedule,
@@ -92,7 +93,7 @@ typedef struct RuleAction {
     bool ph[CMD_MAX_ARGS];      /* the word has a placeholder */
     int batch_word;             /* the index of the word to replace with all items of the run, or -1 */
     bool items_first;           /* ":move {file} <folder>": word 0 is the item and word 1 is the destination */
-    char *script;              /* RULE_ACT_SCRIPT: the file name */
+    char *script;               /* RULE_ACT_SCRIPT: the file name in the rules folder (rules_script_name_ok) */
     char *text;                 /* the command as text, with the words in quotes: for the dry run and the log */
 } RuleAction;
 
@@ -109,7 +110,7 @@ typedef struct Rule {
     RuleAction *act;
     int nact;
     RuleConflict conflict;
-    bool changes_files;         /* an action has CMD_CHANGES_FILES */
+    bool changes_files;         /* an action has CMD_CHANGES_FILES, or an action is a script */
     uint8_t hash[32];           /* SHA-256 of `canon` */
     char *canon;                /* the canonical text */
 } Rule;
@@ -163,9 +164,10 @@ bool rules_match(const Rule *r, const RuleItem *item, uint64_t now);
 /* A rule that uses tags asks this function for the tags of an item. It gives true when the item has the tag. */
 typedef bool (*RulesTagReader)(const char *path, const char *tag);
 void rules_set_tag_reader(RulesTagReader fn);
-/* The Lua task sets a runner for `script:` actions. While none is set, a `script:` action is an error. */
-typedef bool (*RulesScriptRunner)(const char *file, const RuleItem *item, char *err, int err_cap);
-void rules_set_script_runner(RulesScriptRunner fn);
+/* True when `name` is a correct script name for `- script: name`: it ends in .lua, it has no \, /, : or .., and it
+ * has 1 to 100 characters. The script is a file directly in the rules folder (rules_engine.h runs nothing: the UI
+ * reads the reviewed bytes with rules_script_read and gives them to script.h). */
+bool rules_script_name_ok(const char *name);
 
 /* The arguments of an action with the placeholders in. One word stays one argument. */
 typedef struct RuleArgv {

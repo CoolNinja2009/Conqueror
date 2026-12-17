@@ -344,9 +344,17 @@ static void start_delete(void);
 
 void ui_ops_delete_paths(const wchar_t *const *paths, int n, bool permanent) {
     bool unattended = ui_cmd_unattended(NULL);
-    if (unattended && permanent) { app_toast("A rule can't delete items permanently."); return; }   /* a second guard */
+    if (unattended && permanent) {
+        app_toast("A rule can't delete items permanently.");
+        ui_cmd_unattended_note(UI_NOTE_REFUSED, "A rule can't delete items permanently.");
+        return;
+    }   /* a second guard */
     if (n <= 0 || !paths) return;
-    if (busy()) { app_toast("Wait for the current operation to finish, then delete."); return; }
+    if (busy()) {
+        app_toast("Wait for the current operation to finish, then delete.");
+        ui_cmd_unattended_note(UI_NOTE_REFUSED, "Another operation runs.");
+        return;
+    }
     Tab *t = active_tab();
     if (!t) return;
     close_sheet();
@@ -503,7 +511,12 @@ static void submit_name(void) {
 
 static void start_delete(void) {
     J.job = ops_delete((const wchar_t *const *)S.paths, S.count, !S.permanent, plat_ui_owner(), app_wake);
-    if (!J.job) { app_toast("Couldn't start deleting. Nothing was changed."); close_sheet(); return; }
+    if (!J.job) {
+        app_toast("Couldn't start deleting. Nothing was changed.");
+        ui_cmd_unattended_note(UI_NOTE_REFUSED, "Couldn't start deleting. Nothing was changed.");
+        close_sheet();
+        return;
+    }
     J.tab = S.tab;
     J.permanent = S.permanent;
     snprintf(J.first, sizeof J.first, "%s", S.listed[0]);

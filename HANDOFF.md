@@ -11,6 +11,81 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Lua scripts review fixes (milestone 11)
+- Changed (not committed):
+  - `src/script.c`: a script with a NUL byte or a CR without LF does not run. The error is "The script has a NUL
+    byte or a CR without LF. Save it with CR LF or LF line ends only." Lua reads these bytes in a different way
+    from the review sheet, so the sheet could hide code.
+  - `src/ui_rules.c`: `review_visible` changes the text before the review sheet shows it. A NUL byte shows as
+    `<NUL>`. A CR without LF, NEL, LS and PS show as a new line (Lua or YAML starts a new line there).
+  - `src/script.c`: a stop in a coroutine also sets the hook of the main thread to 1 instruction. `conqueror.run`,
+    `conqueror.info` and `conqueror.list` raise the stop again when it is set. Thus a script that catches the stop
+    with `coroutine.resume` runs no more commands.
+  - `src/rules_engine.c` and `src/rules_engine.h`: the new `rules_arrival_begin` and `rules_arrival_end`. Between
+    them, each reload marks new and changed files with the source (they need review). The end asks for one more
+    reload. `rules_arrived` (a drop) now asks for a reload at once and marks the changes of each reload in the next
+    60 seconds. The new `rules_engine_set_arrival_ms` is for tests.
+  - `src/ui_arc.c`: an extraction into the rules folder calls `rules_arrival_begin` before the job starts and
+    `rules_arrival_end` when the job ends, fails to start or is dropped.
+  - `tests/test_script.c` and `tests/test_rules.c`: tests for all three fixes.
+- Checked: `cmake --build build-m11-lua --config Release` passes. `ctest -C Release` passes 29 of 29 tests. Live
+  check with `CONQUEROR_STATE_DIR` and `CONQUEROR_RULES_DIR` in `%TEMP%\conq-m11-fix\rv` and a Bare capture: the
+  review sheet of a `sort.lua` with a NUL byte and a lone CR shows `<NUL>` and all lines. The test windows closed
+  by themselves (capture mode). The real `%LOCALAPPDATA%\Conqueror` was not used.
+- Open:
+  - The arrival state is in memory only. If Conqueror closes in the middle of an extraction into the rules folder,
+    or less than 60 seconds after a drop, the next start does not mark the files that changed. A changed file that
+    was trusted (local) then keeps its review.
+  - A drop target that writes the files more than 60 seconds after the drag ends is not marked.
+
+## 2026-12-17, claude, Lua scripts and rules engine leftovers (milestone 11)
+- Changed (not committed):
+  - Lua 5.4.9 is in the build (`CMakeLists.txt`, FetchContent with `URL_HASH`) and its license notice is in the
+    installer (`cmake/packaging.cmake`, `THIRD_PARTIES.md`). Only the safe libraries are compiled.
+  - `src/script.c` and `src/script.h` run one script on its own thread, with limits for instructions, time, memory,
+    commands, pattern text and the log. A watchdog gives up a thread that does not stop.
+  - `src/rules.c` and `src/rules_engine.c` read `.lua` files, give them review and a version, and keep the last
+    bytes of a locked file (stale). `src/ui_rules.c` runs a script in the dry run and in the real run. It adds the
+    Scripts group and the review sheet of a script. `src/ui_arc.c` marks a rules file that an extraction brought.
+  - Leftovers: (a) a failed step is "failed" and not "skipped" (`ui_commands.c`, `ui_transfer.c`, `ui_ops.c`);
+    (b) a locked file stays loaded; (c) the give-up check is before the wait; (d) `:run` completes rule names
+    (`ui_cmdline.c`); (e) runs join an open dry run sheet.
+  - Documents: `docs/notes/rules.md` (section "Lua scripts"), `README.md`, `THIRD_PARTIES.md`.
+- Checked: `cmake --build build-m11-lua --config Release` passes. `ctest -C Release` passes 27 of 28 tests. The
+  failed test is `edfile` (1 check, the code editor task of another session; this task does not touch it). Live
+  checks used `build-m11-lua`, with `CONQUEROR_STATE_DIR` and `CONQUEROR_RULES_DIR` in `%TEMP%`, scripted input
+  (`BARE_EVENTS`) and Bare captures. All checks pass:
+  - Hotkey rule with no `in` folder (a real `keybd_event` of Ctrl+Alt+Shift+F24): the dry run lists two files, Run
+    moves them, Ctrl+Z moves them back.
+  - Folder rule with `:move {file} ...\sorted\{ext}` and `:tab new {dir}`: three files that arrived one at a
+    time while the dry run sheet was open joined into one sheet. One run, one run log row, 3 items, one new tab.
+  - A folder moved into itself: the run log says "1 of 1 failed: A folder can't go inside itself."
+  - A rules file that another program locks stays On with "Conqueror can't read this file now ...", and the text
+    goes away after the lock ends and the rules reload.
+  - `:run so` shows the rule name, Tab completes it, and nothing runs before Enter.
+  - A rules file with ZoneId=3 changed while its review sheet was open: the toast "The file changed. Review it
+    again." shows and the file stays off.
+  - A Lua script on a context rule: the review sheet, the dry run, Run (the files moved), the run log with the
+    script log lines, and the dry run again after an edit of the script.
+  - `while true do end`: the window stayed live (3045 frames, longest frame interval 32 ms, longest UI pass 12 ms)
+    and the run log says "The script sort.lua stopped: The script ran too long." The dry run found this.
+  - A script with the Mark of the Web: the review sheet says "It came from the internet."
+  - Navigation: an empty folder, a nested folder, an invalid path, Back and Up work.
+  - The recording `%TEMP%\conq-m11-live\rec\script-review-dry-run-log.mp4` shows the review, the dry run and the
+    run log. The captures are in `%TEMP%\conq-m11-live\*\caps`. Neither is in the repository. No test window
+    stays open. The real `%LOCALAPPDATA%\Conqueror` was not used.
+- Open:
+  - `src/script.c` does not skip a UTF-8 BOM. A `.lua` file that an editor saved with a BOM gives a syntax error.
+  - A pattern call of 1 MB or less can run long in C. The watchdog gives up the thread, but the thread uses a CPU
+    until the call ends. The live check did not test an overdue C call.
+  - A refused script call (for example a relative path) is logged as a failed item, also when the script handles
+    the `false` result.
+  - The Mark of the Web for files that an extraction makes is not set (out of scope).
+  - A hotkey or a menu use in the first second after the start can happen before the rules load. The item menu
+    then has no rule row.
+  - Narrator has not read the Rules sheet, the script review sheet and the dry run sheet. This needs the owner.
+  - The `edfile` test fails in the build of the editor task (not this task).
+
 ## 2026-12-17, claude, Code editor review fixes (milestone 10)
 - Changed (not committed): `src/plat/win/file.c`: `plat_replace_file` now also handles
   `ERROR_UNABLE_TO_MOVE_REPLACEMENT` (1176). Without a backup name, this error means that the target is gone. The

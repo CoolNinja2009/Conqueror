@@ -13,6 +13,7 @@
 #include "clip.h"
 #include "db.h"
 #include "ops.h"
+#include "rules_engine.h"
 
 
 #define MAX_JOBS 6
@@ -38,6 +39,7 @@ typedef struct AJob {
     bool cancelling, tried_saved, asked_apply;
     wchar_t *trying;                    /* a password typed for this job; J_CREATE: the new archive's password */
     bool ended;
+    bool arrival;                       /* J_EXTRACT into the rules folder: rules_arrival_begin, before its end */
     ArcResult res;
     ArcProgress prog;
     bool details;
@@ -188,6 +190,7 @@ static AJob *new_job(JobKind kind, const wchar_t *archive) {
 }
 
 static void job_drop(AJob *j) {
+    if (j->arrival) rules_arrival_end();
     arc_free(j->job);
     wipe(&j->trying);
     memset(j, 0, sizeof *j);
@@ -342,6 +345,17 @@ static bool make_dest(const wchar_t *dest) {
     return e == PLAT_ERR_SUCCESS || e == PLAT_ERR_ALREADY_EXISTS || e == PLAT_ERR_FILE_EXISTS;
 }
 
+/* True when an extraction to dest can write into the rules folder: dest is the rules folder, a folder in it, or a
+ * folder that has the rules folder in it. */
+static bool reaches_rules(const wchar_t *dest) {
+    const wchar_t *rf = rules_folder();
+    if (!dest || !dest[0] || !rf || !rf[0]) return false;
+    if (rules_in_folder(dest)) return true;
+    size_t n = wcslen(dest);
+    while (n > 0 && dest[n - 1] == L'\\') n--;
+    return n > 0 && wcslen(rf) > n && !_wcsnicmp(rf, dest, n) && rf[n] == L'\\';
+}
+
 static void extract_to(Tab *t, bool selected, const wchar_t *dest) {
     wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
     ArcView *v = view_of(t, archive, ADDR_MAX, inner, ADDR_MAX);
@@ -375,7 +389,15 @@ static void extract_to(Tab *t, bool selected, const wchar_t *dest) {
     r.indices = idx;
     r.index_count = (uint32_t)n;
     r.rule = ARC_RULE_ASK;
+    /* Files from an archive in the rules folder need review, also when they replace a reviewed file. Each reload
+     * from here to the end of the job (job_ended) marks them. */
+    bool arrival = reaches_rules(dest);
+    if (arrival) rules_arrival_begin(RULE_SRC_ARCHIVE);
     start_job(j, &r);
+    if (arrival) {
+        if (j->job) j->arrival = true;
+        else rules_arrival_end();   /* 7-Zip did not start: start_job dropped the job */
+    }
     free(idx);
 }
 
@@ -400,6 +422,16 @@ struct ArcDrag {
 
 void ui_arc_drag_end(ArcDrag *d) {
     if (!d) return;
+    /* The drop is done (or a transfer of Conqueror copies the files now). The drop target is not known here. When a
+     * dragged name is a file of the rules folder, the drop can replace it, also after this call: rules_arrived marks
+     * the changes of each reload in the next 60 seconds. A new name needs review anyway. */
+    const wchar_t *rf = rules_folder();
+    bool rules = false;
+    for (int i = 0; d->got > 0 && rf && rf[0] && i < d->name_count && !rules; i++) {
+        wchar_t p[ADDR_MAX];
+        rules = path_join(p, ADDR_MAX, rf, d->names[i]) && plat_attrs(p) != PLAT_ATTR_INVALID;
+    }
+    if (rules) rules_arrived(RULE_SRC_ARCHIVE);
     free(d->idx);
     for (int i = 0; i < d->name_count; i++) free(d->names[i]);
     free(d->names);
@@ -659,6 +691,10 @@ static void job_ended(AJob *j) {
     arc_free(j->job);
     j->job = NULL;
     j->ended = true;
+    if (j->arrival) {   /* see extract_to */
+        j->arrival = false;
+        rules_arrival_end();
+    }
     if (j->kind == J_PREVIEW) {
         if (PV.job == (int)(j - jobs)) {
             PV.job = -1;

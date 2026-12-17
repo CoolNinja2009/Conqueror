@@ -407,7 +407,33 @@ TEST(error_messages) {
     expect_error("unknown command", BASE_HEAD "do:\n  - \":frobnicate\"\n", "no command :frobnicate", RULE_ISSUE_COMMAND, 0);
     expect_error("peer suffix", BASE_HEAD "do:\n  - \":notify hi @laptop\"\n", "paired", RULE_ISSUE_COMMAND, 0);
     expect_error("relative action path", BASE_HEAD "do:\n  - \":move out\\\\x C:\\\\a.txt\"\n", "must be a full path", RULE_ISSUE_FORMAT, 0);
-    expect_error("script", BASE_HEAD "do:\n  - script: sort.lua\n", "Lua scripts come in a later version", RULE_ISSUE_COMMAND, 0);
+    {   /* a script action parses, and its rule changes files (the dry run applies) */
+        RuleSet s = parse(BASE_HEAD "do:\n  - script: sort.lua\n");
+        CHECK(s.count == 1 && s.issue_count == 0);
+        if (s.count == 1) {
+            CHECK(s.rules[0].nact == 1 && s.rules[0].act[0].kind == RULE_ACT_SCRIPT);
+            CHECK(s.rules[0].act[0].script && !strcmp(s.rules[0].act[0].script, "sort.lua"));
+            CHECK(s.rules[0].changes_files);
+        }
+        rules_free(&s);
+    }
+    static const char *const script_err = "A script must be a .lua file in the rules folder, such as sort.lua.";
+    expect_error("script up", BASE_HEAD "do:\n  - script: ..\\x.lua\n", script_err, RULE_ISSUE_FORMAT, 0);
+    expect_error("script folder", BASE_HEAD "do:\n  - script: a\\b.lua\n", script_err, RULE_ISSUE_FORMAT, 0);
+    expect_error("script slash", BASE_HEAD "do:\n  - script: a/b.lua\n", script_err, RULE_ISSUE_FORMAT, 0);
+    expect_error("script drive", BASE_HEAD "do:\n  - script: 'C:x.lua'\n", script_err, RULE_ISSUE_FORMAT, 0);
+    expect_error("script ext", BASE_HEAD "do:\n  - script: x.txt\n", script_err, RULE_ISSUE_FORMAT, 0);
+    expect_error("script only ext", BASE_HEAD "do:\n  - script: .lua\n", script_err, RULE_ISSUE_FORMAT, 0);
+    CHECK(rules_script_name_ok("sort.lua") && rules_script_name_ok("Sort (2).LUA") && rules_script_name_ok("\xd0\x9f.lua"));
+    {
+        char longname[128];
+        memset(longname, 'a', 96);
+        memcpy(longname + 96, ".lua", 5);   /* 100 characters */
+        CHECK(rules_script_name_ok(longname));
+        memset(longname, 'a', 97);
+        memcpy(longname + 97, ".lua", 5);   /* 101 characters */
+        CHECK(!rules_script_name_ok(longname));
+    }
     expect_error("relative folder", "name: r\non:\n  - folder: Downloads\n" BASE_DO, "must be a full path", RULE_ISSUE_FORMAT, 0);
     expect_error("bad event", "name: r\non:\n  - folder: C:\\W\n    event: sometimes\n" BASE_DO, "\"event\" must be", RULE_ISSUE_FORMAT, 0);
     expect_error("bad settle", "name: r\non:\n  - folder: C:\\W\n    settle: 11m\n" BASE_DO, "\"settle\"", RULE_ISSUE_FORMAT, 0);
@@ -1057,7 +1083,10 @@ TEST(engine_edit_and_dry_run) {
     if (run.rule) {
         CHECK(run.needs_dry_run && run.trigger == RULE_TRIG_DOWNLOAD);
         CHECK(run.url && !strcmp(run.url, "https://example.com/edit-1.txt"));
-        CHECK(rules_accept("edit.yaml", "edit"));   /* the user chose Run */
+        uint8_t ver[32];
+        rules_version(run.set, run.rule_index, ver);
+        CHECK(!memcmp(ver, run.rule->hash, 32));   /* a rule with no script: its version is its hash */
+        CHECK(rules_accept("edit.yaml", "edit", ver));   /* the user chose Run */
         rules_run_done(&run, RULE_OUT_DONE, 1, 0, NULL, NULL, 0);
     }
     CHECK(!needs_dry("edit.yaml", "edit"));
@@ -1278,6 +1307,380 @@ TEST(engine_run_log) {
     free(rows);
 }
 
+/* ---- scripts, versions and the leftovers of the review (plan m11-lua-scripts 2.2, 2.3, 2.6 b, c, e) -------------- */
+
+typedef struct RowQ { const char *file; int n; } RowQ;
+
+static bool row_count_job(sqlite3 *db, void *ctx) {
+    RowQ *q = ctx;
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM rule_files WHERE file = ?", -1, &st, NULL) != SQLITE_OK) return true;
+    sqlite3_bind_text(st, 1, q->file, -1, SQLITE_STATIC);
+    if (sqlite3_step(st) == SQLITE_ROW) q->n = sqlite3_column_int(st, 0);
+    sqlite3_finalize(st);
+    return true;
+}
+
+/* The number of rule_files rows of a file in the database. */
+static int file_rows(const char *file) {
+    db_flush();
+    RowQ q = { file, -1 };
+    db_call(row_count_job, &q);
+    return q.n;
+}
+
+static void version_of_rule(const char *file, const char *name, uint8_t out[32]) {
+    memset(out, 0, 32);
+    const RuleSet *s = rules_acquire();
+    int i = rule_at(s, file, name);
+    if (i >= 0) rules_version(s, i, out);
+    if (s) rules_release(s);
+}
+
+static RuleStatus status_msg(const char *file, const char *name, char *msg, int cap) {
+    const RuleSet *s = rules_acquire();
+    int i = rule_at(s, file, name);
+    RuleStatus st = i >= 0 ? rules_status(s, i, msg, cap) : (RuleStatus)-1;
+    if (s) rules_release(s);
+    return st;
+}
+
+static bool folder_notice_waits(void) {
+    RuleNotice nt;
+    bool got = false;
+    while (rules_take_notice(&nt)) if (nt.kind == RULE_NOTICE_FOLDER_CHANGED) got = true;
+    return got;
+}
+
+TEST(engine_scripts) {
+    RuleNotice nt;
+    static const char *const lua1 = "conqueror.log('one')\n";
+    static const char *const lua2 = "conqueror.log('two')\n";
+    rules_write("sort.lua", lua1);
+    rules_write("scr.yaml", "name: scr\non:\n  - download: finished\ndo:\n  - script: sort.lua\n");
+    reload_ready();
+    RuleFileInfo fi;
+    CHECK(rules_file_info("sort.lua", &fi) && fi.script && fi.needs_review && fi.is_new && fi.source == RULE_SRC_LOCAL);
+    CHECK(rules_file_info("scr.yaml", &fi) && !fi.script);
+    bool lua_notice = false;
+    while (rules_take_notice(&nt)) if (nt.kind == RULE_NOTICE_NEEDS_REVIEW && !strcmp(nt.file, "sort.lua")) lua_notice = true;
+    CHECK(lua_notice);
+    const RuleSet *set = rules_acquire();
+    CHECK(set && rule_at(set, "scr.yaml", "scr") >= 0 && rules_error_count(set) == 0);   /* a .lua file is not YAML */
+    if (set) rules_release(set);
+
+    /* The rules file is on, but its script needs review: the rule does not run. */
+    CHECK(review_on("scr.yaml"));
+    CHECK(status_of("scr.yaml", "scr") == RULE_STATUS_NEEDS_REVIEW);
+    size_t len = 0;
+    CHECK(rules_script_read("sort.lua", &len) == NULL);
+    fx_dir(L"src");
+    fx_file(L"src\\s.txt", "x");
+    wchar_t dl[MAX_PATH * 2];
+    fx_path(dl, L"src\\s.txt");
+    drain();   /* runs of the tests before this one */
+    rules_on_download_finished(dl, NULL);
+    CHECK(rules_queue_count() == 0);
+    CHECK(review_on("sort.lua"));
+    CHECK(status_of("scr.yaml", "scr") == RULE_STATUS_WAITS);
+    char *b = rules_script_read("sort.lua", &len);
+    CHECK(b && len == strlen(lua1) && !memcmp(b, lua1, len));
+    free(b);
+    CHECK(rules_script_read("..\\sort.lua", &len) == NULL);
+
+    /* The version: a script rule has its own version, and the dry run applies. */
+    uint8_t v1[32], v2[32];
+    version_of_rule("scr.yaml", "scr", v1);
+    set = rules_acquire();
+    int ri = rule_at(set, "scr.yaml", "scr");
+    CHECK(ri >= 0 && memcmp(v1, set->rules[ri].hash, 32) != 0);
+    if (set) rules_release(set);
+    CHECK(needs_dry("scr.yaml", "scr"));
+    CHECK(rules_accept("scr.yaml", "scr", v1));
+    CHECK(!needs_dry("scr.yaml", "scr"));
+
+    /* An edit of the script: rules_script_read refuses the new bytes until the reload. */
+    while (rules_take_notice(&nt)) {}
+    rules_write("sort.lua", lua2);
+    CHECK(rules_script_read("sort.lua", &len) == NULL);
+    CHECK(folder_notice_waits());   /* it asks for a reload */
+    reload_ready();
+    CHECK(rules_file_info("sort.lua", &fi) && !fi.needs_review);   /* a local file stays on after an edit */
+    CHECK(status_of("scr.yaml", "scr") == RULE_STATUS_WAITS);
+    version_of_rule("scr.yaml", "scr", v2);
+    CHECK(memcmp(v1, v2, 32) != 0);
+    CHECK(needs_dry("scr.yaml", "scr"));   /* the dry run shows again */
+    CHECK(!rules_accept("scr.yaml", "scr", v1));   /* the old version */
+    CHECK(needs_dry("scr.yaml", "scr"));
+    CHECK(rules_accept("scr.yaml", "scr", v2));
+    CHECK(!needs_dry("scr.yaml", "scr"));
+    b = rules_script_read("sort.lua", &len);
+    CHECK(b && len == strlen(lua2) && !memcmp(b, lua2, len));
+    free(b);
+
+    /* A rule with a script does not join waiting runs (its dry run would run the script again). */
+    rules_on_download_finished(dl, NULL);
+    RuleRun run;
+    CHECK(rules_next_run(&run));
+    if (run.rule) {
+        rules_on_download_finished(dl, NULL);
+        int missed = -1;
+        CHECK(rules_join_queued(&run, RULES_DRY_RUN_ITEMS, &missed) == 0 && missed == 0);
+        CHECK(rules_queue_count() == 1);
+        rules_run_done(&run, RULE_OUT_DONE, 0, 0, NULL, NULL, 0);
+    }
+    drain();
+
+    /* A script with a Mark of the Web, and an imported script, need review. */
+    rules_write("web.lua", "return 1\n");
+    wchar_t p[MAX_PATH * 2];
+    _snwprintf(p, MAX_PATH * 2, L"%ls\\web.lua", rules_dir);
+    zone_write(p, 3);
+    fx_file(L"src\\imp.lua", "return 2\n");
+    wchar_t src[MAX_PATH * 2];
+    fx_path(src, L"src\\imp.lua");
+    char name[260];
+    CHECK(rules_import(src, RULE_SRC_PEER, name, sizeof name) && !strcmp(name, "imp.lua"));
+    reload_ready();
+    CHECK(rules_file_info("web.lua", &fi) && fi.script && fi.needs_review && fi.source == RULE_SRC_INTERNET && fi.zone == 3);
+    CHECK(rules_file_info("imp.lua", &fi) && fi.script && fi.needs_review && fi.source == RULE_SRC_PEER);
+
+    /* A rule with a script that is not in the folder: off, with a message. */
+    rules_write("miss.yaml", "name: miss\non:\n  - download: finished\ndo:\n  - script: gone.lua\n");
+    reload_ready();
+    CHECK(review_on("miss.yaml"));
+    char msg[200] = "";
+    CHECK(status_msg("miss.yaml", "miss", msg, sizeof msg) == RULE_STATUS_OFF);
+    CHECK(!strcmp(msg, "The script gone.lua is not in the rules folder."));
+    CHECK(!rules_fire("miss.yaml", "miss", RULE_RUN_MANUAL, NULL, 0));
+    /* When the script comes (and is reviewed), the rule runs. */
+    rules_write("gone.lua", "return 3\n");
+    reload_ready();
+    CHECK(status_of("miss.yaml", "miss") == RULE_STATUS_NEEDS_REVIEW);
+    CHECK(review_on("gone.lua"));
+    CHECK(status_msg("miss.yaml", "miss", msg, sizeof msg) == RULE_STATUS_WAITS && !msg[0]);
+
+    /* rules_arrival_begin and rules_arrival_end: an extraction that replaces a reviewed local script takes its trust
+     * away, also when a reload in the middle of the extraction read the first files. */
+    rules_write("keep.lua", "return 4\n");
+    rules_write("own.lua", "return 0\n");
+    reload_ready();
+    CHECK(review_on("keep.lua"));
+    CHECK(review_on("own.lua"));
+    while (rules_take_notice(&nt)) {}
+    rules_arrival_begin(RULE_SRC_ARCHIVE);
+    rules_write("sort.lua", "conqueror.log('from an archive')\n");
+    reload_ready();   /* a reload in the middle of the extraction */
+    CHECK(rules_file_info("sort.lua", &fi) && fi.needs_review && fi.source == RULE_SRC_ARCHIVE);
+    CHECK(rules_file_info("keep.lua", &fi) && !fi.needs_review && fi.source == RULE_SRC_LOCAL);   /* not changed */
+    CHECK(status_of("scr.yaml", "scr") == RULE_STATUS_NEEDS_REVIEW);
+    CHECK(rules_script_read("sort.lua", &len) == NULL);
+    rules_write("keep.lua", "return 5\n");   /* the extraction replaces it after that reload */
+    reload_ready();
+    CHECK(rules_file_info("keep.lua", &fi) && fi.needs_review && fi.source == RULE_SRC_ARCHIVE);
+    CHECK(review_on("keep.lua"));
+    rules_write("own.lua", "return 1\n");    /* the last file: no reload reads it before the end */
+    rules_arrival_end();
+    bool asked = false;
+    while (rules_take_notice(&nt)) asked = asked || nt.kind == RULE_NOTICE_FOLDER_CHANGED;
+    CHECK(asked);   /* the end asks for one more reload */
+    reload_ready();
+    CHECK(rules_file_info("own.lua", &fi) && fi.needs_review && fi.source == RULE_SRC_ARCHIVE);
+    CHECK(rules_script_read("own.lua", &len) == NULL);
+    rules_arrival_end();   /* one end too many: does nothing */
+    rules_arrival_begin(RULE_SRC_LOCAL);   /* does nothing */
+    /* After the end, a change of a local file keeps its review. */
+    rules_write("loc.lua", "return 2\n");
+    reload_ready();
+    CHECK(review_on("loc.lua"));
+    rules_write("loc.lua", "return 3\n");
+    reload_ready();
+    CHECK(rules_file_info("loc.lua", &fi) && !fi.needs_review && fi.source == RULE_SRC_LOCAL);
+
+    /* rules_arrived (a drop): each reload in the time after the call marks the changes, and a change that a reload
+     * read in the time before the call is marked too. A short time for the test. */
+    rules_engine_set_arrival_ms(3000);
+    rules_write("loc.lua", "return 4\n");
+    reload_ready();
+    CHECK(rules_file_info("loc.lua", &fi) && !fi.needs_review);
+    rules_arrived(RULE_SRC_ARCHIVE);
+    asked = false;
+    while (rules_take_notice(&nt)) asked = asked || nt.kind == RULE_NOTICE_FOLDER_CHANGED;
+    CHECK(asked);
+    reload_ready();
+    CHECK(rules_file_info("loc.lua", &fi) && fi.needs_review && fi.source == RULE_SRC_ARCHIVE);
+    rules_write("drop.lua", "return 5\n");
+    reload_ready();   /* uses up nothing */
+    CHECK(rules_file_info("drop.lua", &fi) && fi.needs_review && fi.source == RULE_SRC_ARCHIVE);
+    CHECK(review_on("drop.lua"));
+    rules_write("own2.lua", "return 6\n");
+    reload_ready();
+    CHECK(review_on("own2.lua"));
+    rules_write("own2.lua", "return 7\n");   /* the drop target writes it later */
+    reload_ready();
+    CHECK(rules_file_info("own2.lua", &fi) && fi.needs_review && fi.source == RULE_SRC_ARCHIVE);
+    Sleep(3300);   /* after the time, a change of a local file keeps its review */
+    rules_write("loc2.lua", "return 8\n");
+    reload_ready();
+    CHECK(rules_file_info("loc2.lua", &fi) && fi.source == RULE_SRC_LOCAL);
+    CHECK(review_on("loc2.lua"));
+    rules_write("loc2.lua", "return 9\n");
+    reload_ready();
+    CHECK(rules_file_info("loc2.lua", &fi) && !fi.needs_review && fi.source == RULE_SRC_LOCAL);
+    rules_engine_set_arrival_ms(0);
+    rules_arrived(RULE_SRC_LOCAL);   /* does nothing */
+
+    /* rules_in_folder */
+    wchar_t q[MAX_PATH * 2];
+    CHECK(rules_in_folder(rules_dir));
+    _snwprintf(q, MAX_PATH * 2, L"%ls\\sub\\x.lua", rules_dir);
+    CHECK(rules_in_folder(q));
+    _snwprintf(q, MAX_PATH * 2, L"%ls2", rules_dir);
+    CHECK(!rules_in_folder(q));
+    CHECK(!rules_in_folder(fixture_root));
+
+    while (rules_take_notice(&nt)) {}
+    static const char *const files[] = { "sort.lua", "scr.yaml", "web.lua", "imp.lua", "miss.yaml", "gone.lua", "keep.lua",
+                                         "own.lua", "loc.lua", "drop.lua", "own2.lua", "loc2.lua" };
+    for (size_t i = 0; i < sizeof files / sizeof *files; i++) rules_remove(files[i]);
+    reload_ready();
+}
+
+TEST(engine_stale_file) {
+    rules_write("stale.yaml", "name: stale\non:\n  - download: finished\ndo:\n  - \":notify {name}\"\n");
+    reload_ready();
+    CHECK(review_on("stale.yaml"));
+    CHECK(status_of("stale.yaml", "stale") == RULE_STATUS_WAITS);
+    CHECK(file_rows("stale.yaml") == 1);
+
+    /* Another program has the file open with no sharing: the rules and the row stay. */
+    wchar_t p[MAX_PATH * 2];
+    _snwprintf(p, MAX_PATH * 2, L"%ls\\stale.yaml", rules_dir);
+    HANDLE h = CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    CHECK(rules_reload() == -1);
+    CHECK(rules_engine_wait_ready(5000));
+    RuleFileInfo fi;
+    CHECK(rules_file_info("stale.yaml", &fi) && fi.stale && !fi.needs_review);
+    CHECK(status_of("stale.yaml", "stale") == RULE_STATUS_WAITS);
+    CHECK(file_rows("stale.yaml") == 1);
+    CHECK(rules_reload() == -1);   /* still */
+    CHECK(status_of("stale.yaml", "stale") == RULE_STATUS_WAITS);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+
+    /* The handle is closed: the file can be read again. */
+    CHECK(rules_reload() >= 0);
+    CHECK(rules_engine_wait_ready(5000));
+    CHECK(rules_file_info("stale.yaml", &fi) && !fi.stale && !fi.needs_review);
+    CHECK(status_of("stale.yaml", "stale") == RULE_STATUS_WAITS);
+
+    /* A file that the listing does not have loses its row. */
+    rules_remove("stale.yaml");
+    CHECK(rules_reload() >= 0);
+    CHECK(!rules_file_info("stale.yaml", &fi));
+    CHECK(file_rows("stale.yaml") == 0);
+    reload_ready();
+}
+
+TEST(engine_give_up) {
+    rules_engine_set_give_up_ms(500);
+    fx_dir(L"in5");
+    write_rule("busy.yaml", FOLDER_RULE("busy", "in5", "1s"));
+    reload_ready();
+    CHECK(review_on("busy.yaml"));
+    CHECK(rules_engine_wait_ready(5000));
+    /* The item changes each 100 ms for 2 s: it never settles. */
+    for (int i = 0; i < 20; i++) {
+        char text[32];
+        snprintf(text, sizeof text, "change %d", i);
+        fx_file(L"in5\\busy.txt", text);
+        Sleep(100);
+    }
+    Sleep(1500);
+    CHECK(rules_queue_count() == 0);
+    db_flush();
+    RuleLogRow rows[32];
+    int n = rules_log_read(rows, 32), missed = 0, other = 0;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(rows[i].name, "busy")) continue;
+        if (!strcmp(rows[i].outcome, "missed") && rows[i].items == 1 && !strncmp(rows[i].message, "Missed: the item changed", 24))
+            missed++;
+        else
+            other++;
+    }
+    CHECK(missed == 1 && other == 0);
+    rules_engine_set_give_up_ms(0);
+    rules_remove("busy.yaml");
+    reload_ready();
+    drain();
+}
+
+TEST(engine_join) {
+    rules_write("join.yaml", "name: join\non:\n  - download: finished\n  - transfer: received\ndo:\n  - \":notify {name}\"\n");
+    reload_ready();
+    CHECK(review_on("join.yaml"));
+    fx_dir(L"src");
+    fx_file(L"src\\j1.txt", "1");
+    fx_file(L"src\\j2.txt", "2");
+    fx_file(L"src\\j3.txt", "3");
+    wchar_t j1[MAX_PATH * 2], j2[MAX_PATH * 2], j3[MAX_PATH * 2], j1u[MAX_PATH * 2];
+    fx_path(j1, L"src\\j1.txt");
+    fx_path(j2, L"src\\j2.txt");
+    fx_path(j3, L"src\\j3.txt");
+    fx_path(j1u, L"src\\J1.TXT");
+    char j2u8[MAX_PATH * 3];
+    fx_path8(j2u8, sizeof j2u8, "src\\j2.txt");
+    drain();
+
+    /* The run that waits for the answer of the dry run takes the new runs of the same rule. */
+    rules_on_download_finished(j1, NULL);
+    RuleRun run;
+    CHECK(rules_next_run(&run));
+    if (run.rule) {
+        rules_on_download_finished(j2, NULL);
+        rules_on_download_finished(j1u, NULL);   /* the same item: no duplicate */
+        const wchar_t *two[] = { j3, j2 };
+        rules_on_transfer_received(two, 2, NULL);
+        const char *hk[] = { j2u8 };
+        CHECK(rules_fire("join.yaml", "join", RULE_TRIG_HOTKEY, hk, 1));   /* a person asked: stays a run */
+        CHECK(rules_queue_count() == 4);
+        int missed = -1;
+        CHECK(rules_join_queued(&run, RULES_DRY_RUN_ITEMS, &missed) == 2 && missed == 0);
+        CHECK(run.npaths == 3);
+        CHECK(run.npaths == 3 && ends_with(run.paths[0], "\\j1.txt") && ends_with(run.paths[1], "\\j2.txt") &&
+              ends_with(run.paths[2], "\\j3.txt"));
+        CHECK(rules_queue_count() == 1);
+        rules_run_done(&run, RULE_OUT_DONE, run.npaths, 0, NULL, NULL, 0);
+        RuleRun hot;
+        CHECK(rules_next_run(&hot));
+        if (hot.rule) {
+            CHECK(hot.trigger == RULE_TRIG_HOTKEY && hot.npaths == 1);
+            rules_run_done(&hot, RULE_OUT_DONE, 1, 0, NULL, NULL, 0);
+        }
+    }
+
+    /* More items than max_items: the rest are "missed". */
+    rules_on_download_finished(j1, NULL);
+    CHECK(rules_next_run(&run));
+    if (run.rule) {
+        rules_on_download_finished(j2, NULL);
+        rules_on_download_finished(j3, NULL);
+        int missed = -1;
+        CHECK(rules_join_queued(&run, 2, &missed) == 1 && missed == 1);
+        CHECK(run.npaths == 2 && rules_queue_count() == 0);
+        rules_run_done(&run, RULE_OUT_DONE, run.npaths, 0, NULL, NULL, 0);
+    }
+    db_flush();
+    RuleLogRow rows[16];
+    int n = rules_log_read(rows, 16);
+    bool missed_row = false;
+    for (int i = 0; i < n; i++)
+        if (!strcmp(rows[i].name, "join") && !strcmp(rows[i].outcome, "missed") && rows[i].items == 1) missed_row = true;
+    CHECK(missed_row);
+    rules_remove("join.yaml");
+    reload_ready();
+}
+
 static bool thread_ended(uint32_t id) {
     HANDLE h = OpenThread(SYNCHRONIZE, FALSE, id);
     if (!h) return true;
@@ -1345,6 +1748,10 @@ static void engine_tests(void) {
     RUN(engine_loop_guard);
     RUN(engine_hooks);
     RUN(engine_schedule_clock);
+    RUN(engine_scripts);
+    RUN(engine_stale_file);
+    RUN(engine_give_up);
+    RUN(engine_join);
     RUN(engine_run_log);
     RUN(engine_start_stop);
     rules_engine_stop();   /* before db_close */

@@ -145,9 +145,27 @@ int rules_error_count(const RuleSet *set) {
 /* ---- hooks ----------------------------------------------------------------------------------------------------- */
 
 static RulesTagReader tag_reader;
-static RulesScriptRunner script_runner;
 void rules_set_tag_reader(RulesTagReader fn) { tag_reader = fn; }
-void rules_set_script_runner(RulesScriptRunner fn) { script_runner = fn; }
+
+/* ---- script names ---------------------------------------------------------------------------------------------- */
+
+bool rules_script_name_ok(const char *name) {
+    if (!name) return false;
+    size_t n = strlen(name), chars = 0;
+    if (n < 5 || name[n - 4] != '.' || tolower((unsigned char)name[n - 3]) != 'l' ||
+        tolower((unsigned char)name[n - 2]) != 'u' || tolower((unsigned char)name[n - 1]) != 'a')
+        return false;
+    if (strstr(name, "..")) return false;
+    for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
+        /* \ / : and the other characters that a Windows file name can't have. */
+        if (*p < 0x20 || strchr("\\/:*?\"<>|", *p)) return false;
+        if ((*p & 0xC0) != 0x80) chars++;   /* count UTF-8 characters, not bytes */
+    }
+    if (chars > 100) return false;
+    /* Windows removes a space or a dot at the end of a name, and a name that starts with a space is a trap. */
+    if (name[0] == ' ' || name[0] == '.') return false;
+    return true;
+}
 
 /* ---- paths ----------------------------------------------------------------------------------------------------- */
 
@@ -941,7 +959,10 @@ static bool parse_action(Ctx *c, const YNode *n, RuleAction *a, Buf *canon) {
         const YNode *v = map_get(n, "script");
         const char *f = sval(v);
         if (!f || !*f) { ERR_AT(c, n, RULE_ISSUE_FORMAT, "\"script\" needs a file name, such as sort.lua."); return false; }
-        if (!script_runner) { ERR_AT(c, v, RULE_ISSUE_COMMAND, "Lua scripts come in a later version."); return false; }
+        if (!rules_script_name_ok(f)) {
+            ERR_AT(c, v, RULE_ISSUE_FORMAT, "A script must be a .lua file in the rules folder, such as sort.lua.");
+            return false;
+        }
         a->kind = RULE_ACT_SCRIPT;
         a->script = sdup(f);
         bput(canon, "S");
@@ -1306,7 +1327,8 @@ static void convert_rule(Ctx *c, FileState *fs, const YNode *m) {
             if (!na) { action_free(&a); continue; }
             r.act = na;
             r.act[r.nact++] = a;
-            if (a.kind == RULE_ACT_COMMAND && (a.def->flags & CMD_CHANGES_FILES)) r.changes_files = true;
+            /* A script can change files through its commands, so its rule gets the dry run too. */
+            if (a.kind == RULE_ACT_SCRIPT || (a.def->flags & CMD_CHANGES_FILES)) r.changes_files = true;
             bput(&canon, "\n");
         }
     }

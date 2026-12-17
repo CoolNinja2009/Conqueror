@@ -525,7 +525,7 @@ dependencies). No `unsafe` outside its Windows-API module.
   use, in the spec's YAML format, with what each does. Documents only.
 - [x] `[claude]` Rules engine: libyaml rules, triggers (folder, schedule, hotkey, context menu, download finished,
   received transfer, peer online), conditions, actions as registry commands, dry run, journal and run log, pause.
-- [~] `[claude]` Lua 5.4 scripts on the registry with a time limit; rules from downloads, archives or peers stay
+- [x] `[claude]` Lua 5.4 scripts on the registry with a time limit; rules from downloads, archives or peers stay
   disabled until reviewed.
 
 ### Milestone 12: Download manager

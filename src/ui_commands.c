@@ -349,9 +349,25 @@ static bool disk_only(int id) {
 static struct {
     bool on;
     OpsConflict how;
+    UiNote note;
+    char why[160];
 } U;
 
-void ui_cmd_unattended_begin(OpsConflict how) { U.on = true; U.how = how; }
+void ui_cmd_unattended_begin(OpsConflict how) {
+    U.on = true;
+    U.how = how;
+    U.note = UI_NOTE_NONE;
+    U.why[0] = 0;
+}
+void ui_cmd_unattended_note(UiNote note, const char *why) {
+    if (!U.on || U.note != UI_NOTE_NONE || note == UI_NOTE_NONE) return;
+    U.note = note;
+    snprintf(U.why, sizeof U.why, "%s", why ? why : "");
+}
+UiNote ui_cmd_unattended_last(char *why, int cap) {
+    if (why && cap > 0) snprintf(why, (size_t)cap, "%s", U.why);
+    return U.note;
+}
 void ui_cmd_unattended_end(void) { U.on = false; }
 bool ui_cmd_unattended(OpsConflict *how) {
     if (U.on && how) *how = U.how;
@@ -377,6 +393,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     if (!t) return false;
     if (U.on && unattended_refuses(id, argv, argc, paths, n)) {
         app_toast("This command can't run in a rule.");
+        ui_cmd_unattended_note(UI_NOTE_REFUSED, "This command can't run in a rule.");
         return false;
     }
     bool dir = t->kind == LOC_DIR;

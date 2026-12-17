@@ -3,7 +3,11 @@
  * The UI thread takes the runs of the rules engine (rules_engine.h) one at a time. For each run it makes a plan
  * (the actions with their placeholders put in, and the folders to make), shows the dry run when the rule needs one,
  * runs each action through ui_cmd_run in the unattended mode of ui_commands.h, waits for the job to end, writes the
- * run log and shows a toast. A run never starts an action while a sheet is open or a job runs. */
+ * run log and shows a toast. A run never starts an action while a sheet is open or a job runs.
+ *
+ * A script action (docs/plans/m11-lua-scripts.md, 2.5) runs a reviewed Lua script on its own thread (script.h). The
+ * UI thread answers each command call of the script through the same code as an action. ui_rules_shutdown frees a
+ * script that runs before it stops the engine. */
 #ifndef CONQUEROR_UI_RULES_H
 #define CONQUEROR_UI_RULES_H
 
@@ -26,6 +30,12 @@ void ui_rules_pause_all(bool paused);              /* :rules pause, :rules resum
 bool ui_rules_reload_now(void);                    /* :rules reload */
 bool ui_rules_open_folder(void);                   /* :rules folder */
 bool ui_rules_new(void);                           /* :rules new */
+
+/* Completion for ":run" (ui_cmdline.c). Gives the names of the rules that start with prefix, then the names that
+ * contain it (case is not important). Gives at most cap names. It never runs a rule. file is the rules file and
+ * state is a short word, such as "on" or "paused". Returns the number of names. */
+typedef struct UiRuleName { char name[128], file[260], state[24]; } UiRuleName;
+int ui_rules_names(const char *prefix, UiRuleName *out, int cap);
 
 /* The item menu (ui_context.c). prepare finds the context rules that match all items, one time when the menu opens.
  * prepare(NULL, 0) frees them. run starts rule i with the items of prepare. */

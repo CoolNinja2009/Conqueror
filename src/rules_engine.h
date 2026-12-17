@@ -1,5 +1,5 @@
 /* rules_engine.h: the rules engine (PRODUCT_SPEC "Automation"; docs/plans/m11-rules-engine.md, sections 2.6 to
- * 2.10).
+ * 2.10, and docs/plans/m11-lua-scripts.md, sections 2.2, 2.3 and 2.6).
  *
  * The engine holds the rules folder, the review state of each rules file, the pause state of each rule, the
  * rules thread (folder watches and the schedule timer), the queue of runs, the rate limit, the loop guard and the
@@ -7,7 +7,8 @@
  * actions through the command registry, and gives the result back (rules_run_done).
  *
  * Threads:
- * - rules_engine_start, rules_engine_stop, rules_reload, rules_mark_created and the log queries: the UI thread.
+ * - rules_engine_start, rules_engine_stop, rules_reload, rules_mark_created, rules_script_read and the log queries:
+ *   the UI thread.
  *   rules_reload parses the files, and the command parser uses static buffers.
  * - The rules thread: the folder watches, settle, the schedules, and the listing of `in` folders.
  * - The hooks, rules_fire, the pause and review functions, rules_next_run and rules_run_done: any thread.
@@ -79,17 +80,31 @@ void rules_engine_poke(void);
 bool rules_engine_wait_ready(uint32_t ms);
 /* For tests: the id of the rules thread (the last one that started). */
 uint32_t rules_engine_thread_id(void);
+/* For tests: a folder item that changes for this time is dropped with a "missed" row. 0 gives the default (10
+ * minutes). */
+void rules_engine_set_give_up_ms(uint32_t ms);
+/* For tests: the time of rules_arrived before and after the call. 0 gives the default (60 seconds). */
+void rules_engine_set_arrival_ms(uint32_t ms);
 
 /* ---- the rules files ------------------------------------------------------------------------------------------- */
 
-/* Reads each *.yaml and *.yml file of the rules folder, finds its review state, parses it, and gives the new rule
- * set to the rules thread. UI thread. Returns the number of rules. */
+/* Reads each *.yaml, *.yml and *.lua file of the rules folder, finds its review state, parses the rules files, and
+ * gives the new rule set to the rules thread. A .lua file is a script: it gets a review state and a row, but it is
+ * not parsed. UI thread.
+ *
+ * A file that is in the folder listing but that Conqueror can't read now (a lock or a sharing violation) is
+ * "stale": the engine keeps the bytes that it read last time, with the same review state, and parses them again.
+ * The engine removes a file and its row only when the folder listing does not have the file. When the listing of
+ * the folder fails, nothing changes.
+ *
+ * Returns the number of rules, or -1 when the listing failed or a file is stale (reload again later). */
 int  rules_reload(void);
 /* Marks a file that Conqueror made (:rules new) as made here and reviewed. Call it after the file is written and
  * before rules_reload. */
 bool rules_mark_created(const char *file);
-/* Copies a rules file into the rules folder with a free name. It never replaces a file. The copy needs review
- * (source: download, archive or peer). The name of the copy goes in name_out (can be NULL). */
+/* Copies a rules file (.yaml, .yml) or a script (.lua) into the rules folder with a free name. It never replaces a
+ * file. The copy needs review (source: download, archive or peer). The name of the copy goes in name_out (can be
+ * NULL). */
 bool rules_import(const wchar_t *path, RuleSource source, char *name_out, int cap);
 /* Turns a file that needs review on, or keeps it off. hash is rules_bytes_hash of the text that the review sheet
  * showed. With on, the file is reviewed only when hash is the hash of its bytes at the last reload; else the
@@ -97,6 +112,26 @@ bool rules_import(const wchar_t *path, RuleSource source, char *name_out, int ca
 bool rules_review(const char *file, const char *hash, bool on);
 /* The SHA-256 of bytes, as 64 hex digits: the hash that rules_review compares. */
 void rules_bytes_hash(const void *data, size_t n, char out[65]);
+/* Tells the engine that files come into the rules folder from somewhere else (for example, an extraction from an
+ * archive). Call rules_arrival_end one time for each call when the files are in the folder (also when the job
+ * failed). Between the two calls, each reload gives this source to each rules file or script that is new, or whose
+ * bytes changed since the last reload, and the file needs review. rules_arrival_end asks for one more reload (a
+ * RULE_NOTICE_FOLDER_CHANGED notice and a wake), which marks the last files. RULE_SRC_LOCAL and RULE_SRC_CREATED
+ * do nothing. Any thread. */
+void rules_arrival_begin(RuleSource source);
+void rules_arrival_end(void);
+/* As rules_arrival_begin and rules_arrival_end, for a time: for a drop out of an archive, whose target can write
+ * the files after the drag ends. It asks for a reload now. Each reload in the 60 seconds after the call marks new
+ * and changed files, and a file whose bytes changed at a reload in the 60 seconds before the call is marked too.
+ * RULE_SRC_LOCAL and RULE_SRC_CREATED do nothing. Any thread. */
+void rules_arrived(RuleSource source);
+/* True when path (UTF-16, a full path) is the rules folder or is inside it. */
+bool rules_in_folder(const wchar_t *path);
+/* Reads the script `name` (a .lua file of the rules folder) for a run. It gives the bytes (malloc, with a NUL after
+ * them; free them) only when the script is reviewed and the SHA-256 of the bytes is the hash of the last reload.
+ * Else it gives NULL and, when the file changed or can't be read, a RULE_NOTICE_FOLDER_CHANGED notice (reload).
+ * Run the script from these bytes, so a change after this check does not run. UI thread. */
+char *rules_script_read(const char *name, size_t *len);
 
 typedef struct RuleFileInfo {
     char name[260];
@@ -104,6 +139,8 @@ typedef struct RuleFileInfo {
     bool needs_review;
     bool is_new;                    /* no row in rule_files before this reload */
     int zone;                       /* the ZoneId, -1 when there is no Zone.Identifier stream */
+    bool script;                    /* a .lua file */
+    bool stale;                     /* Conqueror can't read the file now: it uses the bytes that it read last */
 } RuleFileInfo;
 /* The files of the last reload. Returns the count (up to cap). */
 int  rules_files(RuleFileInfo *out, int cap);
@@ -123,8 +160,14 @@ typedef enum RuleStatus {
     RULE_STATUS_WAITS,              /* only triggers that do not fire yet (download, transfer, peer) */
 } RuleStatus;
 /* The state of rule i of a set from rules_acquire. msg (can be NULL) gets a problem of the engine for this rule
- * ("Conqueror can watch 60 folders at most."), or "". */
+ * ("Conqueror can watch 60 folders at most."), or "". A rule with a script action that needs review is
+ * RULE_STATUS_NEEDS_REVIEW. A rule with a script that is not in the rules folder is RULE_STATUS_OFF with the
+ * message "The script sort.lua is not in the rules folder.". */
 RuleStatus rules_status(const RuleSet *set, int i, char *msg, int cap);
+/* The version of rule i of a set from rules_acquire. For a rule with no script action it is Rule.hash. For a rule
+ * with script actions it is the SHA-256 of Rule.hash followed by the bytes hash (64 hex digits) of each script, in
+ * the order of the actions, at the reload that made the set. An edit of a script gives a new version. */
+void rules_version(const RuleSet *set, int i, uint8_t out[32]);
 /* True when a run of this rule shows the dry run first: the rule changes files and the user did not accept this
  * version of it. */
 bool rules_needs_dry_run(const RuleSet *set, int i);
@@ -132,8 +175,10 @@ bool rules_needs_dry_run(const RuleSet *set, int i);
 bool rules_pause(const char *file, const char *name, bool paused);
 void rules_pause_all(bool paused);
 bool rules_paused_all(void);
-/* Saves the hash of the rule now as accepted (the user chose Run in the dry run). */
-bool rules_accept(const char *file, const char *name);
+/* Saves `version` (rules_version of the run that the dry run showed) as accepted: the user chose Run in the dry
+ * run. It saves the version only when it is the version of the rule in the rule set now. Else (the rule or a script
+ * changed while the dry run sheet was open) it saves nothing and returns false. */
+bool rules_accept(const char *file, const char *name, const uint8_t version[32]);
 
 /* ---- runs ------------------------------------------------------------------------------------------------------ */
 
@@ -154,6 +199,13 @@ typedef struct RuleRun {
 /* Takes the next run from the queue. Runs of rules that were paused, turned off or marked for review after the
  * event are dropped here. False when the queue is empty. */
 bool rules_next_run(RuleRun *out);
+/* Joins runs that wait in the queue into `run` (a run from rules_next_run that waits for the dry run answer). It
+ * takes each queued run of the same file, name and version, with the same peer and link, whose trigger is folder,
+ * schedule, download or transfer. Hotkey, context, peer and manual runs stay in the queue. It adds their paths to
+ * run->paths with no duplicates (case is not important), up to max_items in all. The items that do not fit go in
+ * *missed (can be NULL), with one "missed" row in the run log. A rule with a script action does not join (its dry
+ * run would run the script again). Returns the number of items that it added. Any thread. */
+int  rules_join_queued(RuleRun *run, int max_items, int *missed);
 /* The number of runs in the queue. */
 int  rules_queue_count(void);
 
@@ -197,7 +249,7 @@ bool rules_take_notice(RuleNotice *out);
 void rules_on_download_finished(const wchar_t *path, const char *url);            /* milestone 12 */
 void rules_on_transfer_received(const wchar_t *const *paths, int n, const char *peer);   /* milestone 9 */
 void rules_on_peer_online(const char *peer);                                      /* milestone 9 */
-/* rules_set_tag_reader and rules_set_script_runner are in rules.h. */
+/* rules_set_tag_reader is in rules.h. */
 
 /* ---- the run log (UI thread, db_call) -------------------------------------------------------------------------- */
 
