@@ -11,6 +11,15 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Narrator run (milestone 5)
+- Checked: Narrator with real keys on a test Conqueror (Release, fresh state, the media fixture) and a test Player,
+  with the owner away from the PC. The palette, search, Settings tabs, the file table and Rename read correctly
+  (`docs/notes/accessibility.md` has the words). Narrator was turned off at the end, and no key stayed down.
+- Found, not fixed: file rows say "read-only"; the Player's controls can't take the keyboard focus, and a narrow
+  Player hides Volume. A TASKS item has both.
+- Note: Narrator kept the release of Alt from Narrator+Alt+X, so Windows held Alt down. Release the modifiers
+  after each Narrator command in a scripted run.
+
 ## 2026-12-17, claude, Owner items: installer, goz service, FastPass (milestone 5)
 - Changed: `cmake/NSIS.template.in`: a *Fast search service (goz)* option (off by default) puts `gozd.exe` in
   `goz\` and runs `gozd install` elevated (ExecShellWait "runas"); it is chosen at start while the service is

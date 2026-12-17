@@ -4,7 +4,8 @@ Status: parts 1, 2 and 3 are built (Bare `src/core/a11y.c`, `src/backend/uia_win
 `src/backend/contrast_win32.c`, `tests/test_a11y.c`; every Conqueror screen and Conqueror Player). Part 3 added the
 high-contrast colours, the focus ring, Tab that stays inside a dialog, and setting a slider's value. The scripted
 keyboard pass is in `docs/notes/m5-a11y-keyboard-pass.md`. The automated FastPass checks pass on every screen (see
-"Checks"). The Narrator run and a real contrast theme are still open (TASKS.md, "Accessibility, part 3").
+"Checks"). The first Narrator run is done, with two findings. A real contrast theme is still open (TASKS.md,
+"Accessibility, part 3").
 
 Rows not declared: a list or table whose items come from `bare_visible` in the box that has the role, with `.index`
 and `.count` on each item, has `virt` set. Its ItemContainer hands out a placeholder for a position not declared
@@ -89,3 +90,26 @@ archive, Clear history (Normal and Liquid), and Conqueror Player. The first scan
 fixed: the tab lists didn't report "selection required", the edits had no Text pattern, and the six "Clear"
 buttons of Clear history had the same name (each now reads "Clear <list>"). FastPass's Tab stops step is the
 keyboard pass.
+
+Narrator, 2026-12-17 (Release build, Liquid, a fresh state, the media fixture; real keys; the words are from
+Narrator's speech recap):
+
+- Command palette: "Command palette window, Command or place, edit, Esc", the typed characters, then each result
+  ("Downloads, 1 of 9, selected").
+- Search: "Search Conqueror-media-fixture, edit", and the typed characters.
+- Settings: "Settings sections tab, Appearance tab item, 1 of 7, selected", then "Layout tab item, 2 of 7".
+- File list: "Enter Table Conqueror-media-fixture, 15 by 4, nested, selected, read-only, Folder, size 54 KB,
+  modified 17-12-2026 12:16 AM, 1 of 15", then each row the same way.
+- Rename (F2 with two items): "Rename items window, New name (# for a number), edit, Rename 2 items". Esc goes back
+  to the table and its row.
+
+Findings, not fixed yet:
+
+1. Each file row says "read-only". The row has a value (its type), so it has a Value pattern, and that value can't
+   be set. Windows Explorer's rows don't say this.
+2. Conqueror Player: Tab doesn't reach its controls (`icon_button` and the Volume slider aren't focusable), and
+   under 560 pixels wide the window hides Volume. So a slider value set through Narrator wasn't checked.
+
+For the next run: Narrator keeps the release of Alt from its own commands (Narrator+Alt+X for the recap) when the
+keys are sent by SendInput. Windows then holds Alt down, and later keys become Alt+Tab or Alt+letter. Release
+the modifiers after each Narrator command. The test helpers are not in the repository.

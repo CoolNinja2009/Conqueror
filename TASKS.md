@@ -377,8 +377,12 @@ work); claude starts with accessibility and motion, which need nothing from them
   the slider value and the scripted keyboard pass (`docs/notes/m5-a11y-keyboard-pass.md`). Done 2026-12-17: the
   FastPass automated checks (Axe.Windows) on 15 screens with 0 errors, after three fixes (the Text pattern for
   edits, "selection required" on tab lists, distinct names for the Clear history buttons; see
-  `docs/notes/accessibility.md`). Left: the Narrator run (with a slider value set by Narrator) needs the PC to
-  itself for a few minutes; a real contrast theme and the Player in it stay with the owner.
+  `docs/notes/accessibility.md`). The Narrator run, 2026-12-17: the palette, search, Settings, the file table and
+  Rename read correctly (`docs/notes/accessibility.md`). Left: the two Narrator findings below; a slider value
+  set by Narrator; a real contrast theme and the Player in it stay with the owner.
+- [ ] `[claude]` Narrator findings: (1) file rows say "read-only" (their Value pattern); (2) Conqueror Player:
+  Tab doesn't reach the controls and Volume, and a window under 560 pixels hides Volume. Then set Volume
+  through Narrator.
 - [x] `[claude]` Liquid motion: one motion system for every interaction (feedback 90–140 ms, panels 160–240 ms,
   retargeting from the current position, menus emerging from their control, no animation inherited by recycled
   rows), opaque surfaces and a manual motion setting, redraw only while something moves; measured frame times.
