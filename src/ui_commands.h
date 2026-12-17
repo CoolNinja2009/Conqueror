@@ -35,6 +35,12 @@ typedef enum UiCmd {
     /* video */
     UC_PLAY, UC_PLAY_OVER, UC_PRIVATE, UC_PLAYER_MPV, UC_PLAYER_VLC, UC_PLAYER_LOCATE, UC_WATCHED, UC_UNWATCH,
     UC_HELP,
+    /* rules (ui_rules.c) */
+    UC_DELETE_PERMANENT, UC_RUN, UC_RULES_SHOW, UC_RULES_LOG, UC_RULES_PAUSE, UC_RULES_RESUME, UC_RULES_RELOAD,
+    UC_RULES_FOLDER, UC_RULES_NEW, UC_NOTIFY,
+    /* the code editor (ui_coder.c) */
+    UC_CODER, UC_CODER_SAVE, UC_CODER_CLOSE, UC_CODER_NEXT, UC_CODER_PREVIOUS, UC_CODER_FIND, UC_CODER_REPLACE,
+    UC_CODER_GOTO, UC_CODER_SYMBOL, UC_CODER_FOLDER, UC_CODER_WRAP, UC_CODER_MINIMAP, UC_CODER_HEX,
     UC_COUNT
 } UiCmd;
 
@@ -57,5 +63,14 @@ void ui_cmd_context(Tab *t, CmdContext *ctx);
 /* Runs every command of a ":" text, in order (placeholders put in first). Stops at the first command that is not
  * valid or that can't run, with the reason in err. */
 bool ui_cmd_run_text(const char *text, Tab *t, char *err, int cap);
+
+/* The unattended mode, for a rule run (ui_rules.c). Between begin and end, ui_cmd_run is the same code path as the
+ * menus and the ":" line, but no question opens: a transfer uses `how` when a name is taken, and Delete starts with
+ * no sheet, because the accepted dry run of the rule was the confirmation. In this mode ui_cmd_run refuses commands
+ * without CMD_IN_RULES, a file-changing command with no `paths`, and a permanent delete. */
+void ui_cmd_unattended_begin(OpsConflict how);
+void ui_cmd_unattended_end(void);
+/* True in the unattended mode. how (can be NULL) gets the answer for taken names. */
+bool ui_cmd_unattended(OpsConflict *how);
 
 #endif

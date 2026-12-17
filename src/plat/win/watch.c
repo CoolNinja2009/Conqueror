@@ -102,10 +102,23 @@ PlatWatchResult plat_watch_result(PlatWatch *w) {
 }
 
 bool plat_watch_item(PlatWatch *w, size_t *pos, const PlatChar **name, int *len) {
+    return plat_watch_item_ex(w, pos, name, len, NULL);
+}
+
+_Static_assert(PLAT_WATCH_ADDED == FILE_ACTION_ADDED && PLAT_WATCH_REMOVED == FILE_ACTION_REMOVED &&
+               PLAT_WATCH_MODIFIED == FILE_ACTION_MODIFIED && PLAT_WATCH_RENAMED_OLD == FILE_ACTION_RENAMED_OLD_NAME &&
+               PLAT_WATCH_RENAMED_NEW == FILE_ACTION_RENAMED_NEW_NAME,
+               "PLAT_WATCH_ actions are the FILE_ACTION_ values");
+
+bool plat_watch_item_ex(PlatWatch *w, size_t *pos, const PlatChar **name, int *len, PlatWatchAction *action) {
     if (!w || !w->bytes || *pos == SIZE_MAX || *pos >= w->bytes) return false;
     const FILE_NOTIFY_INFORMATION *r = (const FILE_NOTIFY_INFORMATION *)((const char *)w->buf + *pos);
     *name = r->FileName;
     *len = (int)(r->FileNameLength / sizeof(WCHAR));
+    if (action) {
+        DWORD a = r->Action;
+        *action = a >= FILE_ACTION_ADDED && a <= FILE_ACTION_RENAMED_NEW_NAME ? (PlatWatchAction)a : PLAT_WATCH_MODIFIED;
+    }
     *pos = r->NextEntryOffset ? *pos + r->NextEntryOffset : SIZE_MAX;
     return true;
 }

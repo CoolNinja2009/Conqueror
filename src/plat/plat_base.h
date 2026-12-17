@@ -104,6 +104,7 @@ typedef uint32_t PlatErr;
 #define PLAT_ERR_PRIVILEGE_NOT_HELD      1314u
 #define PLAT_ERR_FILE_CORRUPT            1392u
 #define PLAT_ERR_INVALID_WINDOW_HANDLE   1400u
+#define PLAT_ERR_HOTKEY_ALREADY_REGISTERED 1409u   /* another program has the hotkey */
 #define PLAT_ERR_TIMEOUT                 1460u
 
 PlatErr plat_last_error(void);
@@ -125,6 +126,8 @@ typedef int32_t PlatResult;
 void plat_secure_zero(void *p, size_t n);
 /* n bytes from the system's secure random source. */
 bool plat_random(void *out, size_t n);
+/* The SHA-256 of n bytes of data into out. False when the system cannot make the hash. */
+bool plat_sha256(const void *data, size_t n, uint8_t out[32]);
 /* A new GUID as text in braces: "{8C5C...}" (38 characters and the NUL). */
 bool plat_guid_text(PlatChar out[39]);
 /* Checks that text is a GUID in braces, and writes it again in the standard form. */

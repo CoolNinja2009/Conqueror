@@ -512,20 +512,20 @@ dependencies). No `unsafe` outside its Windows-API module.
 
 ### Milestone 10: Code editor
 
-- [ ] `[claude]` Bare text editor in the preview pane and `:coder`: tree-sitter highlighting, PCRE2 find and replace
+- [~] `[claude]` Bare text editor in the preview pane and `:coder`: tree-sitter highlighting, PCRE2 find and replace
   in the file and the folder, go to line and symbol, undo, wrap, indentation, brackets, minimap, tabs, hex view.
 - [ ] `[claude]` Safe saving: preserved encoding, BOM and line endings, `ReplaceFileW` atomic save, external-change
   detection, large-file mode.
-- [ ] `[freebuff]` **Encoding fixtures.** `tools/make_text_fixture.ps1` only: UTF-8 with and without BOM, UTF-16 LE and
+- [x] `[claude]` **Encoding fixtures.** (freebuff's task; the owner gave it to claude) `tools/make_text_fixture.ps1` only: UTF-8 with and without BOM, UTF-16 LE and
   BE, ANSI, mixed line endings, a 500 MB file, a binary file named `.txt`, non-Latin names.
 
 ### Milestone 11: Automation
 
-- [ ] `[chatgpt]` **Automation examples.** Write `docs/notes/automation-examples.md`: 20 rules people would actually
+- [x] `[claude]` **Automation examples.** (chatgpt's task; the owner gave it to claude) Write `docs/notes/automation-examples.md`: 20 rules people would actually
   use, in the spec's YAML format, with what each does. Documents only.
-- [ ] `[claude]` Rules engine: libyaml rules, triggers (folder, schedule, hotkey, context menu, download finished,
+- [x] `[claude]` Rules engine: libyaml rules, triggers (folder, schedule, hotkey, context menu, download finished,
   received transfer, peer online), conditions, actions as registry commands, dry run, journal and run log, pause.
-- [ ] `[claude]` Lua 5.4 scripts on the registry with a time limit; rules from downloads, archives or peers stay
+- [~] `[claude]` Lua 5.4 scripts on the registry with a time limit; rules from downloads, archives or peers stay
   disabled until reviewed.
 
 ### Milestone 12: Download manager

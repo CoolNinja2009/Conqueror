@@ -10,6 +10,7 @@
 #include "plat/plat.h"
 #include "plat/plat_paths.h"
 #include "plat/plat_shell.h"
+#include "plat/plat_hotkey.h"
 #include "plat/plat_watch.h"
 
 #include <stdio.h>
@@ -303,6 +304,154 @@ static void watcher(void) {
     CHECK(plat_watch_start(p, false, PLAT_WATCH_FILE_NAME) == NULL);
 }
 
+/* Reads the changes of w until it saw name1 with action a1, and name2 with a2 when name2 is not NULL. */
+static bool saw_actions(PlatWatch *w, const wchar_t *name1, PlatWatchAction a1, const wchar_t *name2, PlatWatchAction a2) {
+    bool seen1 = false, seen2 = name2 == NULL;
+    for (int batch = 0; batch < 50 && !(seen1 && seen2); batch++) {
+        if (!plat_wait(w, 5000)) return false;
+        if (plat_watch_result(w) == PLAT_WATCH_ITEMS) {
+            size_t pos = 0;
+            const PlatChar *name;
+            int len;
+            PlatWatchAction act;
+            while (plat_watch_item_ex(w, &pos, &name, &len, &act)) {
+                if (act == a1 && len == (int)wcslen(name1) && !wcsncmp(name, name1, (size_t)len)) seen1 = true;
+                if (name2 && act == a2 && len == (int)wcslen(name2) && !wcsncmp(name, name2, (size_t)len)) seen2 = true;
+            }
+        }
+        if (!plat_watch_next(w)) return false;
+    }
+    return seen1 && seen2;
+}
+
+static void watch_actions(void) {
+    wchar_t dir[PLAT_LONG_PATH_MAX], p[PLAT_LONG_PATH_MAX], q[PLAT_LONG_PATH_MAX];
+    fx(dir, L"watched actions");
+    CHECK(plat_make_dir(dir));
+    PlatWatch *w = plat_watch_items_start(dir, false, PLAT_WATCH_FILE_NAME | PLAT_WATCH_DIR_NAME | PLAT_WATCH_SIZE |
+                                          PLAT_WATCH_WRITE, 64 * 1024);
+    CHECK(w != NULL);
+    if (!w) return;
+    fx(p, L"watched actions\\a.txt");
+    CHECK(write_file(p, "first"));
+    CHECK(saw_actions(w, L"a.txt", PLAT_WATCH_ADDED, NULL, PLAT_WATCH_ADDED));
+    PlatFile *f = plat_file_open(p, PLAT_OPEN_WRITE | PLAT_OPEN_ALWAYS);
+    CHECK(f != NULL);
+    if (f) {
+        CHECK(plat_file_seek(f, 0, PLAT_SEEK_END, NULL));
+        CHECK(plat_file_write_all(f, " and more", 9));
+        plat_file_close(f);
+    }
+    CHECK(saw_actions(w, L"a.txt", PLAT_WATCH_MODIFIED, NULL, PLAT_WATCH_MODIFIED));
+    fx(q, L"watched actions\\b.txt");
+    CHECK(plat_move(p, q, 0));
+    CHECK(saw_actions(w, L"a.txt", PLAT_WATCH_RENAMED_OLD, L"b.txt", PLAT_WATCH_RENAMED_NEW));
+    CHECK(plat_delete_file(q));
+    CHECK(saw_actions(w, L"b.txt", PLAT_WATCH_REMOVED, NULL, PLAT_WATCH_REMOVED));
+    plat_watch_close(w);
+}
+
+/* ---- the Mark of the Web, SHA-256 and hotkeys ------------------------------------------------------------------ */
+
+static void zone_identifier(void) {
+    wchar_t p[PLAT_LONG_PATH_MAX], s[PLAT_LONG_PATH_MAX];
+    fx(p, L"downloaded.txt");
+    CHECK(write_file(p, "from the internet"));
+    CHECK(plat_zone_id(p) == -1);                     /* no stream yet */
+    _snwprintf(s, PLAT_LONG_PATH_MAX, L"%ls:Zone.Identifier", p);
+    CHECK(write_file(s, "[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=https://example.com/\r\n"));
+    CHECK(plat_zone_id(p) == 3);
+    CHECK(write_file(s, "[ZoneTransfer]\r\n  zoneid = 2\r\n"));
+    CHECK(plat_zone_id(p) == 2);
+    CHECK(write_file(s, "[ZoneTransfer]\r\n"));   /* a stream with no ZoneId counts as the Internet */
+    CHECK(plat_zone_id(p) == 3);
+    fx(p, L"local.txt");
+    CHECK(write_file(p, "made here"));
+    CHECK(plat_zone_id(p) == -1);
+    fx(p, L"missing.txt");
+    CHECK(plat_zone_id(p) == -1);
+}
+
+static void replace_file(void) {
+    wchar_t t[PLAT_LONG_PATH_MAX], r[PLAT_LONG_PATH_MAX], s[PLAT_LONG_PATH_MAX];
+    fx(t, L"replace target.txt");
+    fx(r, L"replace target.txt.new");
+    CHECK(write_file(t, "old text"));
+    const uint64_t created = 132000000000000000ull;   /* 2019: not the time of this run */
+    PlatFile *f = plat_file_open(t, PLAT_OPEN_WRITE | PLAT_SHARE_ALL);
+    CHECK(f && plat_file_set_times(f, created, 0, 0));
+    plat_file_close(f);
+    _snwprintf(s, PLAT_LONG_PATH_MAX, L"%ls:Zone.Identifier", t);
+    CHECK(write_file(s, "[ZoneTransfer]\r\nZoneId=3\r\n"));
+    PlatFileInfo before, after;
+    CHECK(plat_path_info(t, false, &before) && before.created == created);
+    CHECK(write_file(r, "new text, longer"));
+    CHECK(plat_replace_file(t, r) == PLAT_ERR_SUCCESS);
+    CHECK(plat_attrs(r) == PLAT_ATTR_INVALID);
+    CHECK(plat_path_info(t, false, &after) && after.size == 16 && after.created == created);
+    CHECK(plat_zone_id(t) == 3);
+    char buf[32] = { 0 };
+    f = plat_file_open(t, PLAT_OPEN_READ | PLAT_SHARE_ALL);
+    CHECK(f && plat_file_read_all(f, buf, 16) && !memcmp(buf, "new text, longer", 16));
+    plat_file_close(f);
+    /* no target: an error, and the replacement stays */
+    wchar_t m[PLAT_LONG_PATH_MAX];
+    fx(m, L"replace missing.txt");
+    CHECK(write_file(r, "x"));
+    CHECK(plat_replace_file(m, r) != PLAT_ERR_SUCCESS);
+    CHECK(plat_attrs(r) != PLAT_ATTR_INVALID && plat_attrs(m) == PLAT_ATTR_INVALID);
+    CHECK(plat_delete_file(r) && plat_delete_file(t));
+}
+
+static bool same_hex(const uint8_t d[32], const char *hex) {
+    char t[65];
+    for (int i = 0; i < 32; i++) snprintf(t + 2 * i, 3, "%02x", d[i]);
+    return strcmp(t, hex) == 0;
+}
+
+static void sha256(void) {
+    uint8_t d[32];
+    CHECK(plat_sha256("abc", 3, d));
+    CHECK(same_hex(d, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    CHECK(plat_sha256("", 0, d));
+    CHECK(same_hex(d, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    CHECK(plat_sha256(NULL, 0, d));
+    CHECK(same_hex(d, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+}
+
+static PlatAtomic hotkey_fired;
+static void on_hotkey(int id, void *ctx) {
+    (void)id; (void)ctx;
+    plat_atomic_inc(&hotkey_fired);
+}
+
+static void hotkeys(void) {
+    PlatHotkeys *h = plat_hotkeys_start(on_hotkey, NULL);
+    CHECK(h != NULL);
+    if (!h) return;
+    const uint32_t mods = PLAT_MOD_CTRL | PLAT_MOD_ALT | PLAT_MOD_SHIFT;
+    PlatErr err = plat_hotkey_add(h, 1, mods, PLAT_KEY_F24);
+    if (err == PLAT_ERR_HOTKEY_ALREADY_REGISTERED) printf("  Ctrl+Alt+Shift+F24 is in use by another program\n");
+    CHECK(err == PLAT_ERR_SUCCESS);
+    /* the same keys a second time: this process has them now */
+    CHECK(plat_hotkey_add(h, 2, mods, PLAT_KEY_F24) == PLAT_ERR_HOTKEY_ALREADY_REGISTERED);
+    CHECK(plat_hotkey_add(h, 1, mods, PLAT_KEY_F23) == PLAT_ERR_ALREADY_EXISTS);   /* the id is in use */
+    CHECK(plat_hotkey_add(h, 3, mods, 0x7777) == PLAT_ERR_INVALID_PARAMETER);    /* not a key */
+    CHECK(plat_hotkey_add(h, 0xC000, mods, PLAT_KEY_F24) == PLAT_ERR_INVALID_PARAMETER);
+    CHECK(plat_hotkey_remove(h, 1) == PLAT_ERR_SUCCESS);
+    CHECK(plat_hotkey_remove(h, 1) != PLAT_ERR_SUCCESS);
+    /* after the remove, the keys are free again */
+    CHECK(plat_hotkey_add(h, 2, mods, PLAT_KEY_F24) == PLAT_ERR_SUCCESS);
+    plat_hotkeys_stop(h);                              /* removes id 2 */
+    h = plat_hotkeys_start(on_hotkey, NULL);
+    CHECK(h != NULL);
+    if (h) {
+        CHECK(plat_hotkey_add(h, 5, mods, PLAT_KEY_F24) == PLAT_ERR_SUCCESS);
+        plat_hotkeys_stop(h);
+    }
+    CHECK(plat_atomic_get(&hotkey_fired) == 0);       /* the test sends no key presses */
+}
+
 /* ---- threads, events, processes and pipes ---------------------------------------------------------------------- */
 
 static PlatAtomic counter;
@@ -421,6 +570,11 @@ int main(void) {
     RUN(junctions);
     RUN(denied_folder);
     RUN(watcher);
+    RUN(watch_actions);
+    RUN(zone_identifier);
+    RUN(replace_file);
+    RUN(sha256);
+    RUN(hotkeys);
     RUN(threads);
     RUN(process_and_pipe);
     RUN(environment);

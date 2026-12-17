@@ -37,6 +37,7 @@ SAME(PLAT_ERR_DEVICE_NOT_CONNECTED, ERROR_DEVICE_NOT_CONNECTED); SAME(PLAT_ERR_N
 SAME(PLAT_ERR_NO_NET_OR_BAD_PATH, ERROR_NO_NET_OR_BAD_PATH); SAME(PLAT_ERR_CANCELLED, ERROR_CANCELLED);
 SAME(PLAT_ERR_NETWORK_UNREACHABLE, ERROR_NETWORK_UNREACHABLE); SAME(PLAT_ERR_PRIVILEGE_NOT_HELD, ERROR_PRIVILEGE_NOT_HELD);
 SAME(PLAT_ERR_FILE_CORRUPT, ERROR_FILE_CORRUPT); SAME(PLAT_ERR_INVALID_WINDOW_HANDLE, ERROR_INVALID_WINDOW_HANDLE);
+SAME(PLAT_ERR_HOTKEY_ALREADY_REGISTERED, ERROR_HOTKEY_ALREADY_REGISTERED);
 SAME(PLAT_ERR_TIMEOUT, ERROR_TIMEOUT);
 
 SAME(PLAT_ATTR_READONLY, FILE_ATTRIBUTE_READONLY); SAME(PLAT_ATTR_HIDDEN, FILE_ATTRIBUTE_HIDDEN);
@@ -75,6 +76,22 @@ void plat_secure_zero(void *p, size_t n) { SecureZeroMemory(p, n); }
 
 bool plat_random(void *out, size_t n) {
     return BCryptGenRandom(NULL, (PUCHAR)out, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
+}
+
+bool plat_sha256(const void *data, size_t n, uint8_t out[32]) {
+    BCRYPT_HASH_HANDLE h = NULL;
+    if (!BCRYPT_SUCCESS(BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &h, NULL, 0, NULL, 0, 0))) return false;
+    const UCHAR *p = data;
+    bool ok = true;
+    while (ok && n) {                 /* BCryptHashData takes a ULONG length: give large data in parts */
+        ULONG part = n > 0x40000000u ? 0x40000000u : (ULONG)n;
+        ok = BCRYPT_SUCCESS(BCryptHashData(h, (PUCHAR)p, part, 0));
+        p += part;
+        n -= part;
+    }
+    ok = ok && BCRYPT_SUCCESS(BCryptFinishHash(h, out, 32, 0));
+    BCryptDestroyHash(h);
+    return ok;
 }
 
 bool plat_guid_text(PlatChar out[39]) {

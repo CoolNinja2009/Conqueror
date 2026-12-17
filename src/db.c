@@ -145,6 +145,33 @@ static const Migration migrations[] = {
       "  duration_ms INTEGER NOT NULL, calculated_at INTEGER NOT NULL, stale INTEGER NOT NULL DEFAULT 0,"
       "  PRIMARY KEY (volume, folder_id)) WITHOUT ROWID;"
       "CREATE INDEX idx_folder_sizes_when ON folder_sizes (calculated_at);" },
+    { 12, "rules",
+      /* The rules engine (rules_engine.c). rule_files: where each rules file came from and the SHA-256 of its
+       * bytes when the user turned it on (NULL: it needs review). rule_state: pause and the accepted hash of
+       * each rule. rule_runs and rule_run_items: the run log, the newest 1000 runs and 200 items of each run. */
+      "CREATE TABLE rule_files ("
+      "  file TEXT PRIMARY KEY,"
+      "  source TEXT NOT NULL CHECK (source IN ('local','created','internet','download','archive','peer')),"
+      "  reviewed_hash TEXT,"
+      "  added_at INTEGER NOT NULL);"
+      "CREATE TABLE rule_state ("
+      "  file TEXT NOT NULL, name TEXT NOT NULL,"
+      "  paused INTEGER NOT NULL DEFAULT 0,"
+      "  accepted_hash TEXT,"
+      "  updated_at INTEGER NOT NULL,"
+      "  PRIMARY KEY (file, name));"
+      "CREATE TABLE rule_runs ("
+      "  id INTEGER PRIMARY KEY, file TEXT NOT NULL, name TEXT NOT NULL,"
+      "  trigger TEXT NOT NULL,"
+      "  outcome TEXT NOT NULL CHECK (outcome IN ('done','partial','failed','declined','paused','missed','nothing')),"
+      "  items INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,"
+      "  message TEXT, started_at INTEGER NOT NULL, finished_at INTEGER);"
+      "CREATE INDEX idx_rule_runs_started ON rule_runs(started_at DESC);"
+      "CREATE TABLE rule_run_items ("
+      "  run_id INTEGER NOT NULL REFERENCES rule_runs(id) ON DELETE CASCADE,"
+      "  action TEXT NOT NULL, src_path TEXT, dst_path TEXT,"
+      "  outcome TEXT NOT NULL CHECK (outcome IN ('done','skipped','failed')), error_code INTEGER);"
+      "CREATE INDEX idx_rule_run_items_run ON rule_run_items(run_id);" },
 };
 
 

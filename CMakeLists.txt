@@ -48,6 +48,35 @@ else()
     target_compile_options(sqlite3 PRIVATE -w)
 endif()
 
+# The code editor's third parties (tree-sitter, its grammars, PCRE2) and the editor core library conq_editor.
+include(cmake/editor.cmake)
+
+# libyaml 0.2.5 (MIT) reads the rules files. CMake fetches the official release and checks it against the SHA-256
+# that packagers publish. SOURCE_SUBDIR names a folder that is not in the archive, so libyaml's own CMakeLists.txt
+# (tests, install rules) does not run. We build only the event parser: no loader, emitter, dumper or writer.
+# To update: take the new release from https://github.com/yaml/libyaml/releases, compare its SHA-256 with a
+# published value, and keep the version here and in THIRD_PARTIES.md in step.
+FetchContent_Declare(libyaml
+    URL https://github.com/yaml/libyaml/releases/download/0.2.5/yaml-0.2.5.tar.gz
+    URL_HASH SHA256=c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    SOURCE_SUBDIR no-cmake-build)
+FetchContent_MakeAvailable(libyaml)
+add_library(yaml STATIC
+    ${libyaml_SOURCE_DIR}/src/api.c
+    ${libyaml_SOURCE_DIR}/src/reader.c
+    ${libyaml_SOURCE_DIR}/src/scanner.c
+    ${libyaml_SOURCE_DIR}/src/parser.c)
+target_include_directories(yaml SYSTEM PUBLIC ${libyaml_SOURCE_DIR}/include)
+target_compile_definitions(yaml PUBLIC YAML_DECLARE_STATIC)
+target_compile_definitions(yaml PRIVATE
+    YAML_VERSION_MAJOR=0 YAML_VERSION_MINOR=2 YAML_VERSION_PATCH=5 YAML_VERSION_STRING="0.2.5")
+if(MSVC)
+    target_compile_options(yaml PRIVATE /W0 /utf-8)
+else()
+    target_compile_options(yaml PRIVATE -w)
+endif()
+
 # The platform layer (src/plat/): every Win32, COM and Shell call of Conqueror, behind small C interfaces. Each
 # subsystem adds its Windows file to src/plat/win/; the glob takes it in. tools/check_plat.cmake fails the build
 # when a file outside src/plat/ includes a Windows header.
@@ -83,10 +112,12 @@ add_library(splorer_core STATIC
     src/media.c
     src/posters.c
     src/player.c
+    src/rules.c
+    src/rules_engine.c
 )
 target_include_directories(splorer_core PUBLIC src)
 target_compile_options(splorer_core PRIVATE ${SPLORER_WARNINGS})
-target_link_libraries(splorer_core PUBLIC conqueror_plat sqlite3)
+target_link_libraries(splorer_core PUBLIC conqueror_plat sqlite3 yaml)
 
 add_executable(Conqueror WIN32
     src/main.c
@@ -119,12 +150,16 @@ add_executable(Conqueror WIN32
     src/ui_settings.c
     src/ui_sizes.c
     src/ui_getplayer.c
+    src/ui_rules.c
+    src/ui_coder.c
+    src/ui_coder_find.c
+    src/ui_hex.c
     src/play/mpvlib.c
     src/play/thumbs.c
     src/app.rc
 )
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
-target_link_libraries(Conqueror PRIVATE splorer_core bare)
+target_link_libraries(Conqueror PRIVATE splorer_core bare conq_editor)
 if(MSVC)
     target_link_options(Conqueror PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO)   # app.rc carries ours
 else()
@@ -292,7 +327,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands)
+foreach(name addr fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules edlibs edfile edsearch edsyntax)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

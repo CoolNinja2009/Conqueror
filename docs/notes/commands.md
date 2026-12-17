@@ -77,7 +77,8 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:undo` | Undoes the last change to files. | Ctrl+Z | changes files |
 | `:new folder` | Makes a new folder here and lets you name it. | Ctrl+Shift+N | changes files |
 | `:rename` | Lets you type a new name for the selection. | F2 | changes files |
-| `:delete [how] (permanent)` | Moves the selection to the Recycle Bin, after it asks you. | Del | changes files |
+| `:delete [items...]` | Moves the selection, or the items you name, to the Recycle Bin, after it asks you. | Del | changes files, can run in a rule |
+| `:delete permanent [items...]` | Deletes the selection, or the items you name, permanently, after it asks you. | Shift+Del | changes files, not in Ctrl+K, never in a rule |
 | `:group [items...]` | Moves the selection into a new folder. |  | changes files |
 | `:move [destination] [items...]` | Moves the selection, or the items you name, to a folder. |  | changes files |
 | `:copy [destination] [items...]` | Copies the selection, or the items you name, to a folder. |  | changes files |
@@ -156,4 +157,20 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:player locate` | Lets you choose where mpv is. |  |  |
 | `:watched mark` | Marks the selected videos as watched. |  |  |
 | `:watched clear` | Removes the progress of the selected videos. |  |  |
+| `:run <rule>` | Runs the rule that you name now. It shows the dry run first when the rule needs it. |  | changes files, not in Ctrl+K |
+| `:rules show` | Opens the Rules sheet. |  |  |
+| `:rules log` | Opens the Rules sheet on the Run log. |  |  |
+| `:rules pause` | Pauses all rules. Their events are not kept. |  |  |
+| `:rules resume` | Lets the rules run again. |  |  |
+| `:rules reload` | Reads the rules folder again. |  |  |
+| `:rules folder` | Opens the rules folder in a new tab. |  |  |
+| `:rules new` | Makes `new-rule.yaml` from a short example and opens its folder. |  | changes files |
+| `:notify <text>` | Shows the text as a message. |  | can run in a rule, not in Ctrl+K |
 | `:help [command]` | Shows the commands, or the help of one command. |  | not in Ctrl+K |
+
+## Commands in rules
+
+A rule (see `docs/notes/rules.md`) can run only the commands that have the flag `CMD_IN_RULES`: `move`, `copy`,
+`delete` (to the Recycle Bin only), `tab new` and `notify`. A rule never runs `delete permanent`. The rule file is
+checked when Conqueror reads it, and the command is checked again when the rule runs. When a rule runs, a
+command gets its items from the rule and never from the selection.

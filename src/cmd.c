@@ -188,6 +188,10 @@ static const char *type_word(CmdArgType t) {
 /* Checks one word. On failure writes the reason. */
 static bool check_arg(const CmdArg *a, const char *v, const CmdContext *ctx, char *why, int cap) {
     double secs;
+    if (ctx && ctx->syntax_only) {
+        if (strchr(v, '{') && strchr(v, '}')) return true;   /* a placeholder: the value comes at run time */
+        if (a->type == CMD_ARG_PATH || a->type == CMD_ARG_FOLDER) return true;   /* no disk check */
+    }
     switch (a->type) {
     case CMD_ARG_TEXT: return true;
     case CMD_ARG_NAME:

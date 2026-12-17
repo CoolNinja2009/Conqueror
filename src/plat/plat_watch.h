@@ -43,4 +43,15 @@ PlatWatchResult plat_watch_result(PlatWatch *w);
  * characters). Set *pos to 0 first. False after the last item. */
 bool plat_watch_item(PlatWatch *w, size_t *pos, const PlatChar **name, int *len);
 
+/* What happened to an item. On Windows the values are the FILE_ACTION_ values. */
+typedef enum PlatWatchAction {
+    PLAT_WATCH_ADDED       = 1,       /* the item was made, or moved into the folder */
+    PLAT_WATCH_REMOVED     = 2,       /* the item was deleted, or moved out of the folder */
+    PLAT_WATCH_MODIFIED    = 3,       /* the data, the size, the time or the attributes changed */
+    PLAT_WATCH_RENAMED_OLD = 4,       /* a rename: the old name */
+    PLAT_WATCH_RENAMED_NEW = 5,       /* a rename: the new name */
+} PlatWatchAction;
+/* The same as plat_watch_item, and also gives what happened to the item. action can be NULL. */
+bool plat_watch_item_ex(PlatWatch *w, size_t *pos, const PlatChar **name, int *len, PlatWatchAction *action);
+
 #endif

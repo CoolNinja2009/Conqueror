@@ -11,6 +11,111 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Rules engine review fixes (milestone 11)
+- Changed (not committed): `src/rules.c` and `src/rules.h`: a new `RuleAction.items_first`. rules.c sets it when
+  the file is read: when word 0 of `move` or `copy` is only `{file}` and word 1 is not `{file}`, word 0 is the item
+  and word 1 is the destination, also when the destination has `{ext}` or `{dir}`. `batch_word` is 0 for this form
+  when `{file}` is the only item placeholder. `src/ui_rules.c` uses this field. Before, `:move {file} D:\X\{ext}`
+  had the item and the destination in the wrong order. `src/ui_rules.c`: `notify` and `tab new` always have one
+  step for each run, and their placeholders get the first item (plan 2.8). The hotkey thread now only puts the
+  fired hotkey in `H.pend` and wakes the UI. `hk_take` on the UI thread starts the run with the `in` folder, or
+  else with the selection of the active tab (plan 2.4), with the conditions of the rule. `:run` and `hk_take` use
+  the new `selection_u8`. `src/rules_engine.c` and `src/rules_engine.h`: `rules_review(file, hash, on)` turns a
+  file on only when `hash` is the hash of its bytes at the last reload. The new `rules_bytes_hash` gives that hash.
+  The review sheet hashes the bytes that it reads (the same bytes as `rules_reload`). When Turn on fails, the sheet
+  reloads, shows the new text and gives the toast "The file changed. Review it again." `tests/test_rules.c`: a new
+  `items_first` test, the spec example now expects `batch_word == 0`, `review_on` reads the file and gives its
+  hash, and `engine_review` checks that an old hash and a NULL hash do not turn on changed bytes.
+  `docs/notes/rules.md`: the two orders of `move` and `copy`, one run of `notify` and `tab new`, and the review
+  hash.
+- Checked: the Release build of `build-m11-rules` passes. The first two builds failed at link time in
+  `ui_coder.obj` (`ui_coder_find_*`, `ui_hex_*`) while the m10 editor session added these files to
+  `CMakeLists.txt`. The build after one minute passed. ctest passes 25 of 25 (`rules`: 434 checks).
+- Open: these fixes were not checked live in the app. Check a hotkey rule with no `in` folder on a selection, a
+  folder rule with `:move {file} <folder>\{ext}` and `:tab new {dir}`, and an edit of an internet rules file while
+  the review sheet is open. A hotkey that fires again before the UI thread takes it starts two runs, and more than
+  8 waiting hotkeys are dropped.
+
+## 2026-12-17, claude, Rules engine step 5: sheets, item menu, hotkeys, documents (milestone 11)
+- Changed (not committed): `src/ui_rules.c` now has the Rules sheet (the Rules and Run log tabs, states, row
+  buttons, header buttons, errors under each rule), the review sheet and the dry run sheet, in Liquid and Normal,
+  with `.a11y` names. Esc is Keep off in the review sheet and Don't run in the dry run sheet. The sheets use
+  `esc_update`: Bare uses the first Esc to remove the focus from a button, so `bare_key_pressed` does not show it.
+  `ui_rules.c` also sets the global hotkeys (`plat_hotkey_add`) for the rules that are on, and removes them
+  on pause, pause all, reload and shutdown (`hk_sync`). A failure gives "Another program uses this hotkey." in a
+  toast and under the rule. `src/ui_context.c`: the `context` rules that match all selected items show before
+  "Show more options". More than 5 rules go into one "Rules" row that opens the list inside the menu. `src/app.h`,
+  `src/main.c` and `src/ui_panels.c`: the toast has a "Review" button (`toast_review`) for "A new rule file needs
+  review." New `docs/notes/rules.md`; a short Automation section in `README.md`; the new commands in
+  `docs/notes/commands.md`.
+- Checked: the Release build passes, and ctest passes 25 of 25. Bare captures of each sheet in Liquid dark and
+  Normal light, and a recording with real clicks (`:rules show`, Pause and Resume, the Run log, a review of a file
+  with a Zone.Identifier stream made with `Set-Content -Stream`, a dry run and Run). A script sent
+  Ctrl+Alt+Shift+F24 with `keybd_event`: the toast "Hotkey rule ran" showed. While the rules were on, the script
+  could not register the same hotkey. After `:rules pause` it could, and after `:rules resume` it could not again.
+  The item menu shows the rule for `a.txt` and does not show it for `b.log`. UI Automation scans of the three
+  sheets found 0 controls with no name. Navigation: an empty folder, a nested folder, an invalid path, Up and Back.
+- Open: Axe.Windows was not on this computer, so the scan used a UI Automation script and not Axe. A Narrator
+  check by ear and a schedule rule across a real sleep need the owner. The "Rules" list of the item menu opens
+  inside the menu, and a tall menu in a short window can reach below the window edge. The review sheet shows the
+  file as plain text in a scroll area (not a field), so the text cannot be selected. The review sheet says
+  "another computer" for a peer file because the database does not keep the peer name.
+
+## 2026-12-17, claude, Code editor step 2: tree-sitter, grammars, PCRE2, notices (milestone 10)
+- Changed (not committed): new `cmake/editor.cmake`. It fetches tree-sitter 0.27.3, 11 grammars (C, C++, JSON,
+  Markdown block and inline, Python, JavaScript, Rust, Bash, YAML, Lua) and PCRE2 10.50, each with `URL_HASH
+  SHA256` and `SOURCE_SUBDIR conq-no-cmake`. It defines `conq_treesitter`, `pcre2-8-static` (PCRE2's own
+  CMakeLists.txt with `EXCLUDE_FROM_ALL`: 8-bit, Unicode on, JIT off, no pcre2grep, no tests) and `conq_editor`
+  (only the generated `gen/ed_queries.c` now). New `tools/embed_queries.cmake`: it writes `gen/ed_queries.h` and
+  `gen/ed_queries.c` (`EdGrammar ed_grammars[]`, `ed_grammar(name)`, byte arrays). The highlight files come from
+  each grammar's `tree-sitter.json` (C++: the C query, then the C++ query). New own symbol queries in
+  `src/ed/queries/` for Markdown, JSON, YAML and Bash. Lua uses its own `queries/tags.scm`. New
+  `tests/test_edlibs.c`. `CMakeLists.txt`: one `include(cmake/editor.cmake)` line after SQLite, and `edlibs` in the
+  test list. `cmake/packaging.cmake`: one `list(APPEND splorer_notices ...)` line. `THIRD_PARTIES.md`: three rows.
+- Checked: a new configure of `build-m10-editor` downloaded each archive and accepted each hash. A scratch project
+  with one wrong hash failed ("Hash mismatch"). The build passes, and all 22 tests pass (`edlibs`: 202 checks).
+  `cmake --install` to `%TEMP%\conq-m10-install`: `licenses` has `tree-sitter.txt`, one `tree-sitter-<name>.txt`
+  for each grammar and `PCRE2.txt`. No PCRE2 or tree-sitter header, library or CMake file is in the tree. The
+  folder is deleted. Bare's `include/` and `lib/` were in the tree before this step; `cpack` packages only `app`.
+- Size: `Conqueror.exe` was 5,776,384 bytes before and 5,777,920 bytes after (the other session's code). It does
+  not link `conq_editor` yet. `test_edlibs.exe` is 8.4 MB, so expect about 7 MB more when step 4 links the editor.
+- Open: the tree-sitter-cpp release asset has `./src/` entries that CMake cannot extract, so C++ uses the tag
+  archive (its `src/` and `queries/` are the same as the asset). tree-sitter, C++ and JSON have no published
+  digest; their hashes come from the first fetch and certutil.
+
+## 2026-12-17, claude, Code editor step 1: Bare hooks for the editor (milestone 10)
+- Changed (all in `..\Bare`, not committed): `include/bare.h`, `src/core/doc.h`, `doc.c`, `doc_view.c`, `src/bare.c`,
+  `tests/test_doc.c`, `docs/ARCHITECTURE.md`, `docs/GUIDE.md`. New API: `bare_doc_bom`, `bare_doc_set_bom`,
+  `bare_doc_mark_saved`; `BareDocChange` and `bare_doc_watch` (called after each raw insert and delete, also undo
+  and redo, and with `reset` from `set_text`); `BareEditor` fields `.spans`, `.spans_user`, `.spans_version`
+  (wins over `.highlight`), `.finder` (`BareFinder`, `BARE_FIND_REGEX = 4`, a third toggle `.*`, the error text
+  from `prepare` in the bar), `.minimap`, `.minimap_width` (default 80; a picture made again only on a change, a
+  rectangle for the visible lines, click or drag scrolls), `.label` (the text area has `BARE_ROLE_EDIT` and the
+  caret line as its value); `bare_editor_open(doc, BARE_EDITOR_BAR_*)`, `bare_editor_focused(doc)`;
+  `bare_window_guard_close`, `bare_window_close_asked`. The find passes are `bare__doc_find_all`,
+  `bare__doc_replace_one` and `bare__doc_replace_all` in `doc.c`; a test calls them without a frame.
+- Checked: Bare `build-m10-editor` (VS 2022, x64, Release): all 23 test suites pass; 7 new tests in `test_doc.c`
+  (watcher values, mark_saved and BOM, stub finder, spans, find bar toggle and error text, `bare_editor_open`,
+  minimap width and click). GCC `-Wall -Wextra -Wpedantic -Wshadow` shows no warnings for the changed core files.
+  Conqueror `build-m10-editor`: build passes, all 21 tests pass. A capture of a scratch app (find bar with `.*`,
+  2142 matches, the error text, the minimap after a click) looks correct.
+- Open: `bare.c` has no test harness, so the close guard has no headless test. Check it in step 4 with a real
+  close of the window. The SDL backend also sends `SDL_EVENT_QUIT` (for example at log off) as the same event, so
+  the guard holds that too. The ignored local example `examples/reel` does not compile (`BareTextStyle.width`);
+  this is not from this step.
+
+## 2026-12-17, claude, Encoding fixtures and automation examples (milestones 10 and 11)
+- Changed: new `tools/make_text_fixture.ps1` (freebuff's task; the owner gave it to claude): UTF-8 with and without
+  a BOM, UTF-16 LE and BE, UTF-16 LE without a BOM, ANSI 1252, ASCII, an empty file, CRLF, LF, CR, mixed line
+  endings, no final line break, a NUL byte, random bytes named `.txt`, a PNG named `.c`, Cyrillic, CJK and emoji
+  names, a read-only file, a 1 MB line and a large file (`-LargeMB`, default 500; 0 skips it). It writes
+  `expected.json` (size, SHA-256, encoding, BOM, line endings, hex view). New `docs/notes/automation-examples.md`
+  (chatgpt's task; the owner gave it to claude): 20 rules in the spec's YAML format.
+- Checked: the script ran two times in a fresh `%TEMP%` folder: 23 files, 9 s for the first run with 500 MB and
+  0.4 s for the second run (the large file is kept). The BOMs are correct. The 20 YAML blocks parse.
+- Open: the YAML key `on` is the value true in YAML 1.1 tools such as PyYAML; libyaml gives the text, so the rules
+  engine must read it as a key (see the note).
+
 ## 2026-12-17, claude, Commands: registry, `:` dropdown, tests (milestone 7)
 - Changed: new `src/cmd.c`, `cmd.h` (in `splorer_core`): the registry, parse, completion, typed arguments, help,
   `{sel}` `{dir}` `{clip}`, `;` and line breaks, `@peer` (refused until milestone 9). It runs nothing. New

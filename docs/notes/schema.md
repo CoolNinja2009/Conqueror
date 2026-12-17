@@ -294,6 +294,49 @@ Notes:
 
 ---
 
+## 8. Rules (`rule_files`, `rule_state`, `rule_runs`, `rule_run_items`)
+
+Migration 12 ("rules") makes these tables. The rules engine (`src/rules_engine.c`) uses them. The plan is `docs/plans/m11-rules-engine.md`, sections 2.6 and 2.10. Each write goes through `db_post`. The engine reads `rule_files` and `rule_state` one time, when it starts (`db_call`). After that, the tables in memory are the source of truth, and each change goes to the database.
+
+```sql
+CREATE TABLE rule_files (
+  file TEXT PRIMARY KEY,                 -- the file name in the rules folder
+  source TEXT NOT NULL CHECK (source IN ('local','created','internet','download','archive','peer')),
+  reviewed_hash TEXT,                    -- SHA-256 of the bytes when the user turned it on; NULL: needs review
+  added_at INTEGER NOT NULL);            -- Unix ms
+CREATE TABLE rule_state (
+  file TEXT NOT NULL, name TEXT NOT NULL,
+  paused INTEGER NOT NULL DEFAULT 0,
+  accepted_hash TEXT,                    -- the hash of the rule when the user accepted its dry run
+  updated_at INTEGER NOT NULL,           -- Unix ms
+  PRIMARY KEY (file, name));
+CREATE TABLE rule_runs (
+  id INTEGER PRIMARY KEY, file TEXT NOT NULL, name TEXT NOT NULL,
+  trigger TEXT NOT NULL,                 -- folder | schedule | hotkey | context | download | transfer | peer | manual
+  outcome TEXT NOT NULL CHECK (outcome IN ('done','partial','failed','declined','paused','missed','nothing')),
+  items INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+  message TEXT, started_at INTEGER NOT NULL, finished_at INTEGER);   -- Unix ms
+CREATE INDEX idx_rule_runs_started ON rule_runs(started_at DESC);
+CREATE TABLE rule_run_items (
+  run_id INTEGER NOT NULL REFERENCES rule_runs(id) ON DELETE CASCADE,
+  action TEXT NOT NULL, src_path TEXT, dst_path TEXT,
+  outcome TEXT NOT NULL CHECK (outcome IN ('done','skipped','failed')), error_code INTEGER);
+CREATE INDEX idx_rule_run_items_run ON rule_run_items(run_id);
+```
+
+Notes:
+- **Review**: a file needs review when one of these is true:
+  - it has no row and `:rules new` did not make it;
+  - it has a `Zone.Identifier` stream with `ZoneId` 3 or more (then `source` is `internet`);
+  - it came through `rules_import` (`download`, `archive` or `peer`);
+  - its `source` is not `local` or `created`, and its bytes are not the same as `reviewed_hash`.
+- **Edits**: a `local` or `created` file stays on after an edit. The dry run comes again for each rule whose hash is not `accepted_hash`. The hash of a rule comes from the parsed rule, so a change to a comment or to spaces does not change it.
+- **Removed files**: when a file is not in the rules folder at a reload, the engine deletes its `rule_files` row. The `rule_state` rows stay.
+- **Pause**: `rule_state.paused` pauses one rule. The setting `rules.paused` (table `settings`) pauses all rules. The rate limit (more than 30 runs in 60 seconds) sets `paused` to 1 and writes a `paused` run with the message "Paused: it ran too often."
+- **Run log**: each run writes one `rule_runs` row and up to 200 `rule_run_items` rows. The same job deletes the runs that are older than the newest 1000. Their items go with them (`ON DELETE CASCADE`, with `foreign_keys = ON`). A run that did not get into the queue (more than 100 runs, or more than 1000 items) writes a `missed` row.
+
+---
+
 ## Scope note: other SQLite tables in `PRODUCT_SPEC.md`
 
 `PRODUCT_SPEC.md` also calls for a per-user fallback filename index (`search_roots` / `fallback_entries`) and cached recursive folder sizes (`folder_sizes`). Keeping those rebuildable tables in a separate `cache.db` (with its own `schema_migrations`) is recommended so users or low-disk cleanup can purge caches independently of `state.db`.

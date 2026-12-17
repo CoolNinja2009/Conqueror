@@ -1,0 +1,37 @@
+/* ui_rules.h: rules in the app (PRODUCT_SPEC "Automation"; docs/plans/m11-rules-engine.md, sections 2.8 and 2.11).
+ *
+ * The UI thread takes the runs of the rules engine (rules_engine.h) one at a time. For each run it makes a plan
+ * (the actions with their placeholders put in, and the folders to make), shows the dry run when the rule needs one,
+ * runs each action through ui_cmd_run in the unattended mode of ui_commands.h, waits for the job to end, writes the
+ * run log and shows a toast. A run never starts an action while a sheet is open or a job runs. */
+#ifndef CONQUEROR_UI_RULES_H
+#define CONQUEROR_UI_RULES_H
+
+#include "app.h"
+
+#define IC_AUTOMATION 0xE945u       /* the icon of rules (a lightning bolt in the icon font) */
+
+void ui_rules_init(void);           /* after ui_commands_init; the rules load 1 second after the first frame */
+void ui_rules_update(void);         /* each frame, after ui_xfer_update */
+void ui_rules_shutdown(void);       /* before db_close */
+
+bool ui_rules_sheet_open(void);     /* the dry run sheet, the Rules sheet or the review sheet */
+void ui_rules_review_first(void);   /* the toast button: the review sheet of the first file that needs review */
+void ui_rules_sheet(void);          /* after the overlays */
+
+/* The commands of section 2.11. */
+bool ui_rules_run_now(const char *name, Tab *t);   /* :run <rule> */
+void ui_rules_show(bool log);                      /* :rules show, :rules log */
+void ui_rules_pause_all(bool paused);              /* :rules pause, :rules resume */
+bool ui_rules_reload_now(void);                    /* :rules reload */
+bool ui_rules_open_folder(void);                   /* :rules folder */
+bool ui_rules_new(void);                           /* :rules new */
+
+/* The item menu (ui_context.c). prepare finds the context rules that match all items, one time when the menu opens.
+ * prepare(NULL, 0) frees them. run starts rule i with the items of prepare. */
+void ui_rules_context_prepare(const wchar_t *const *paths, int n);
+int  ui_rules_context_count(void);
+const char *ui_rules_context_label(int i);
+bool ui_rules_context_run(int i);
+
+#endif

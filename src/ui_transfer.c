@@ -11,6 +11,7 @@
 #include "clipboard_files.h"
 #include "ops.h"
 #include "rename.h"
+#include "ui_commands.h"
 
 #define LISTED 8   /* names shown in the conflict sheet and in a report of what failed */
 
@@ -377,10 +378,14 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
         free(ids);
         return;
     }
-    if (!taken) {   /* a copy into its own folder gets "name - Copy", as in Explorer */
-        paste_start(list, n, move, from_cut, seq, dest, tab, OPS_KEEP_BOTH, ids, destination);
+    OpsConflict rule_how;
+    bool unattended = ui_cmd_unattended(&rule_how);
+    if (!taken || unattended) {   /* a copy into its own folder gets "name - Copy", as in Explorer */
+        /* a rule gives its own answer (conflict:) and no sheet opens */
+        paste_start(list, n, move, from_cut, seq, dest, tab, taken ? rule_how : OPS_KEEP_BOTH, ids, destination);
         free_list(list, n);
         free(ids);
+        memset(Q.taken, 0, sizeof Q.taken);
         return;
     }
     Q.open = true;
@@ -783,6 +788,47 @@ static void stage_update(void) {
     if (!X.job && !Q.open) stage_release();
 }
 
+/* The outcome of the last job that ended (ui_xfer_last). */
+static struct {
+    uint64_t seq;
+    UiJobKind kind;
+    OpsResult result;
+    int pairs;
+    UiJobPair pair[UI_JOB_PAIRS];
+} Last;
+
+static void keep_outcome(const OpsResult *r) {
+    for (int i = 0; i < Last.pairs; i++) {
+        free((void *)Last.pair[i].from);
+        free((void *)Last.pair[i].to);
+    }
+    memset(Last.pair, 0, sizeof Last.pair);
+    Last.seq++;
+    Last.kind = X.what == DO_COPY ? UI_JOB_COPY : X.what == DO_MOVE ? UI_JOB_MOVE : UI_JOB_UNDO;
+    Last.result = *r;
+    Last.pairs = 0;
+    for (int i = 0; i < X.count && Last.pairs < UI_JOB_PAIRS; i++) {
+        UiJobPair *p = &Last.pair[Last.pairs++];
+        const wchar_t *now = NULL;
+        p->state = ops_item(X.job, i, &now, &p->error, NULL);
+        wchar_t from[ADDR_MAX];
+        if (X.from_dir && X.from_dir[i] && X.from_name && X.from_name[i] &&
+            path_join(from, ADDR_MAX, X.from_dir[i], X.from_name[i]))
+            p->from = w_dup(from);
+        p->to = now ? w_dup(now) : NULL;
+    }
+}
+
+bool ui_xfer_last(UiJobOutcome *out) {
+    if (!Last.seq) return false;
+    out->seq = Last.seq;
+    out->kind = Last.kind;
+    out->result = Last.result;
+    out->pairs = Last.pairs;
+    out->pair = Last.pair;
+    return true;
+}
+
 void ui_xfer_update(void) {
     if (C.count && clip_seq() != C.seq) cut_clear();   /* something else went on the clipboard */
     stage_update();
@@ -838,6 +884,7 @@ void ui_xfer_update(void) {
         Tab *t = tab_by_uid(X.tab);
         if (t && tab_searching(t)) tab_reload(t, true);
     }
+    keep_outcome(&r);
     ops_free(X.job);
     job_clear();
     if (V.job && !V.preparing) stage_release();

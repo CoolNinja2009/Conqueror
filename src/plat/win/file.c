@@ -204,6 +204,56 @@ bool plat_same_file(const PlatFileInfo *a, const PlatFileInfo *b) {
     return a->volume == b->volume && !memcmp(a->id, b->id, sizeof a->id);
 }
 
+int plat_zone_id(const PlatChar *path) {
+    static const wchar_t suffix[] = L":Zone.Identifier";
+    size_t n = path ? wcslen(path) : 0;
+    if (!n) { SetLastError(ERROR_INVALID_PARAMETER); return -1; }
+    wchar_t *stream = malloc((n + sizeof suffix / sizeof suffix[0]) * sizeof(wchar_t));
+    if (!stream) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return -1; }
+    memcpy(stream, path, n * sizeof(wchar_t));
+    memcpy(stream + n, suffix, sizeof suffix);
+    HANDLE h = CreateFileW(stream, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD err = GetLastError();
+    free(stream);
+    if (h == INVALID_HANDLE_VALUE) { SetLastError(err); return -1; }
+    unsigned char buf[4096];
+    DWORD got = 0;
+    BOOL ok = ReadFile(h, buf, sizeof buf, &got, NULL);
+    CloseHandle(h);
+    if (!ok) got = 0;
+    /* The stream is ANSI or UTF-8 text, or UTF-16 text from some tools: keep the low byte of each UTF-16 unit. */
+    size_t len = got, start = 0;
+    if (len >= 2 && buf[0] == 0xFF && buf[1] == 0xFE) {
+        size_t k = 0;
+        for (size_t i = 2; i + 1 < len; i += 2) buf[k++] = buf[i + 1] ? '?' : buf[i];
+        len = k;
+    } else if (len >= 3 && buf[0] == 0xEF && buf[1] == 0xBB && buf[2] == 0xBF) {
+        start = 3;
+    }
+    /* Find a line "ZoneId=<number>" (the key in any case, spaces allowed around '='). */
+    for (size_t i = start; i < len;) {
+        size_t end = i;
+        while (end < len && buf[end] != '\n' && buf[end] != '\r') end++;
+        size_t p = i;
+        while (p < end && (buf[p] == ' ' || buf[p] == '\t')) p++;
+        if (end - p >= 6 && _strnicmp((const char *)buf + p, "ZoneId", 6) == 0) {
+            p += 6;
+            while (p < end && (buf[p] == ' ' || buf[p] == '\t')) p++;
+            if (p < end && buf[p] == '=') {
+                p++;
+                while (p < end && (buf[p] == ' ' || buf[p] == '\t')) p++;
+                int v = 0, digits = 0;
+                while (p < end && buf[p] >= '0' && buf[p] <= '9' && digits < 6) v = v * 10 + (buf[p++] - '0'), digits++;
+                if (digits) return v;
+            }
+        }
+        i = end;
+        while (i < len && (buf[i] == '\n' || buf[i] == '\r')) i++;
+    }
+    return 3;
+}
+
 /* ---- items by path ------------------------------------------------------------------------------------------- */
 
 bool plat_delete_file(const PlatChar *path) { return DeleteFileW(path) != 0; }
@@ -216,6 +266,18 @@ bool plat_move(const PlatChar *from, const PlatChar *to, uint32_t flags) {
     if (flags & PLAT_MOVE_COPY_ALLOWED) f |= MOVEFILE_COPY_ALLOWED;
     if (flags & PLAT_MOVE_WRITE_THROUGH) f |= MOVEFILE_WRITE_THROUGH;
     return MoveFileExW(from, to, f) != 0;
+}
+
+PlatErr plat_replace_file(const PlatChar *target, const PlatChar *replacement) {
+    if (ReplaceFileW(target, replacement, NULL, 0, NULL, NULL)) return PLAT_ERR_SUCCESS;
+    DWORD err = GetLastError();
+    /* ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the target went away, and the replacement still has its own name. Give
+     * the replacement the target's name, so that the file is not lost. */
+    if (err == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 && GetFileAttributesW(target) == INVALID_FILE_ATTRIBUTES &&
+        MoveFileExW(replacement, target, MOVEFILE_WRITE_THROUGH))
+        return PLAT_ERR_SUCCESS;
+    SetLastError(err);
+    return (PlatErr)err;
 }
 
 PlatErr plat_make_dirs(const PlatChar *path) { return (PlatErr)SHCreateDirectoryExW(NULL, path, NULL); }

@@ -41,6 +41,7 @@ enum {
     CMD_SELECTION     = 1 << 1,     /* without path arguments it uses the selection */
     CMD_NO_PALETTE    = 1 << 2,     /* not in the palette (an address-bar-only command, such as help) */
     CMD_NO_LINE       = 1 << 3,     /* not on the ":" line (it needs a menu's target) */
+    CMD_IN_RULES      = 1 << 4,     /* a rule (rules.h) can run it: it has a path that needs no person */
 };
 
 typedef struct CmdDef {
@@ -100,6 +101,8 @@ typedef struct CmdContext {
     const char *const *sel;         /* the full paths of the selection */
     int sel_count;
     const char *clip;               /* the clipboard text, or NULL */
+    bool syntax_only;               /* check names, words and types only: no disk check for PATH and FOLDER words, and
+                                       a word with a {placeholder} passes its type check (rules.c) */
 } CmdContext;
 
 /* Parses the first command of `line` (with or without the ":"). ctx may be NULL (no path checks against a folder;

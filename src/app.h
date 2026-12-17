@@ -34,6 +34,7 @@ static inline BareState ui_input_(char *buf, int cap, BareInput *in, const char 
 #include "player.h"
 #include "util.h"
 #include "watch.h"
+#include "ops.h"
 
 #define MAX_TABS 24
 #define MAX_CLOSED 16
@@ -458,6 +459,7 @@ typedef struct App {
     char toast[512];
     double toast_at;
     bool toast_undo;                /* the toast offers Undo */
+    bool toast_review;              /* the toast offers Review (a new rule file) */
 
     char type_ahead[64];
     double type_ahead_at;
@@ -574,6 +576,10 @@ void ui_ops_paste_png(Tab *t, void *data, uint32_t count);
 void ui_ops_group(Tab *t, const wchar_t *const *paths, int n);
 void ui_ops_rename(Tab *t);
 void ui_ops_delete(Tab *t, bool permanent);   /* asks first; permanent skips the Recycle Bin */
+/* Deletes these items (copies the list). It asks first, but in the unattended mode of ui_commands.h it starts at
+ * once, because the accepted dry run of the rule was the confirmation. It refuses permanent in that mode. */
+void ui_ops_delete_paths(const wchar_t *const *paths, int n, bool permanent);
+bool ui_ops_busy(void);                       /* a delete job runs */
 void ui_ops_search_cloud(Tab *t);             /* asks, then searches inside online-only files too */
 bool ui_ops_sheet_open(void);
 void ui_ops_sheet(void);                      /* with the overlays */
@@ -599,6 +605,29 @@ bool ui_xfer_busy(void);
 bool ui_xfer_sheet_open(void);
 void ui_xfer_overlay(void);
 void ui_xfer_update(void);                    /* each frame */
+
+/* The result of the last job that ended, for a rule run (ui_rules.c): the OpsResult, a sequence number that changes
+ * with each job, and the first UI_JOB_PAIRS items with where each was and where it is now. The strings stay valid
+ * until the next job of the same file ends. False when no job ended yet. */
+#define UI_JOB_PAIRS 200
+typedef enum UiJobKind { UI_JOB_COPY, UI_JOB_MOVE, UI_JOB_UNDO, UI_JOB_DELETE, UI_JOB_DELETE_PERMANENT } UiJobKind;
+typedef struct UiJobPair {
+    const wchar_t *from, *to;               /* to: NULL when the item did not arrive (and for a delete) */
+    OpsItemState state;
+    uint32_t error;
+} UiJobPair;
+typedef struct UiJobOutcome {
+    uint64_t seq;
+    UiJobKind kind;
+    OpsResult result;
+    int pairs;
+    const UiJobPair *pair;
+} UiJobOutcome;
+bool ui_xfer_last(UiJobOutcome *out);         /* copy, move and their undo */
+bool ui_ops_last(UiJobOutcome *out);          /* delete */
+
+/* A sheet, a menu or the palette is open (main.c): the keys go there, and rules wait. */
+bool app_sheet_open(void);
 bool ui_undo_available(void);
 void ui_undo(void);
 void ui_undo_new_folder(const wchar_t *path, const char *name);
@@ -691,5 +720,51 @@ void ui_sizes_toggle_auto(void);
 bool ui_sizes_selection(Tab *t, char *out, int cap);
 void ui_sizes_tip(uint64_t id, BareState s, bool keyboard, const char *text);   /* the list reports the cell */
 void ui_sizes_overlay(void);                                                     /* draws the tooltip */
+
+/* The code editor (ui_coder.c): the preview editor, the Editor tab (the workspace) and its documents. The workspace
+ * is a flag, not a Tab: when it is shown, ui_main draws it in place of the folder and ui_preview draws nothing. */
+void ui_coder_init(void);                       /* at start: the loader thread and the saved settings */
+void ui_coder_quit(void);                       /* at the end: frees the documents and stops the loader */
+void ui_coder_frame(void);                      /* each frame, before the keys: finished loads and the parse */
+bool ui_coder_shown(void);                      /* the workspace is shown */
+void ui_coder_show(bool on);
+bool ui_coder_tab_wanted(void);                 /* the tab strip shows the Editor tab */
+bool ui_coder_open(const wchar_t *path);        /* opens a file in the workspace and shows it */
+int  ui_coder_unsaved(void);                    /* documents with changes that are not saved */
+void ui_coder_window_close(void);               /* closes the window, or asks about the changes first */
+bool ui_coder_owns_keys(void);                  /* the workspace is shown or an editor has the focus */
+bool ui_coder_keys(void);                       /* the editor's keys (Ctrl+S, Ctrl+W, ...); true when one was used */
+bool ui_coder_focus_stop(void);                 /* F6: an editor is on the screen */
+bool ui_coder_focused(void);
+void ui_coder_focus(void);
+/* The preview pane: true when the editor draws the pane for this entry (call it each frame). text_type: the
+ * extension is a known text type. copy: the copy of an archive entry, or NULL. */
+bool ui_coder_preview_wants(Tab *t, const FsEntry *e, bool show, const wchar_t *copy, bool text_type);
+void ui_coder_preview_draw(void);
+void ui_coder_workspace(void);                  /* in place of the folder (ui_main) */
+bool ui_coder_sheet_open(void);
+void ui_coder_sheet(void);                      /* with the overlays */
+bool ui_coder_run(int id, const char *const *argv, int argc);   /* the coder commands but UC_CODER (ui_commands.c) */
+/* For the folder search (ui_coder_find.c): opens the file in the workspace and selects the bytes [col, col + len)
+ * of the line (from 0) when it has loaded. */
+bool ui_coder_open_at(const wchar_t *path, int line, int col, int len);
+int  ui_coder_unsaved_paths(const wchar_t **out, int cap);   /* the files of the documents with changes */
+void ui_coder_reload(const wchar_t *path);      /* loads the file again in each open document without changes */
+
+/* The folder search panel of the workspace, its review sheet and its result sheet (ui_coder_find.c). */
+bool ui_coder_find_open(const wchar_t *folder); /* shows the panel; folder NULL: the folder of the tab */
+bool ui_coder_find_shown(void);
+void ui_coder_find_panel(void);                 /* in the body of the workspace, at the left */
+void ui_coder_find_frame(void);                 /* each frame: the published results, the end of a replace */
+bool ui_coder_find_sheet_open(void);
+void ui_coder_find_sheet(bool top);             /* top: no other sheet is above it, so it takes the keys */
+void ui_coder_find_quit(void);                  /* cancels the workers and joins them */
+
+/* The hex view of a document (ui_hex.c): a window of 4 MB of the file, read-only. */
+typedef struct UiHex UiHex;
+UiHex   *ui_hex_open(const wchar_t *path, uint32_t uid);   /* NULL and the last error when the file cannot be read */
+void     ui_hex_free(UiHex *h);
+uint64_t ui_hex_size(const UiHex *h);
+bool     ui_hex_draw(UiHex *h);                 /* true: Escape asks to leave the hex view */
 
 #endif

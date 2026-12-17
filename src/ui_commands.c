@@ -4,6 +4,7 @@
  * command gets its items from a menu (the item that was clicked), from the words typed after it (paths, relative
  * to the folder of the tab) or from the selection, in that order. */
 #include "ui_commands.h"
+#include "ui_rules.h"
 #include "plat/plat_ui.h"
 
 #include <stdio.h>
@@ -12,7 +13,6 @@
 
 static const char *const order_choices[] = { "ascending", "descending", NULL };
 static const char *const player_choices[] = { "mpv", "vlc", NULL };
-static const char *const delete_choices[] = { "permanent", NULL };
 
 #define PATHS(name) { name, CMD_ARG_PATH, false, true, NULL }
 #define FOLDER_OPT(name) { name, CMD_ARG_FOLDER, true, false, NULL }
@@ -22,7 +22,7 @@ static const char *const delete_choices[] = { "permanent", NULL };
 
 static const CmdDef table[] = {
     /* tabs and places */
-    { UC_TAB_NEW, "tab", "new", "New tab", "Opens a new tab here, or a tab for each folder you name.", "Ctrl+T", IC_ADD, 0,
+    { UC_TAB_NEW, "tab", "new", "New tab", "Opens a new tab here, or a tab for each folder you name.", "Ctrl+T", IC_ADD, CMD_IN_RULES,
       { { "folders", CMD_ARG_FOLDER, true, true, NULL } }, 1 },
     { UC_TAB_CLOSE, "tab", "close", "Close tab", "Closes the active tab.", "Ctrl+W", IC_CLOSE, 0, { { 0 } }, 0 },
     { UC_TAB_WINDOW, "tab", "window", "Move tab to a new window", "Moves the active tab into a new window.", "", IC_OPEN, 0, { { 0 } }, 0 },
@@ -56,13 +56,15 @@ static const CmdDef table[] = {
     { UC_UNDO, "undo", NULL, "Undo", "Undoes the last change to files.", "Ctrl+Z", IC_BACK, CHG, { { 0 } }, 0 },
     { UC_NEW_FOLDER, "new", "folder", "New folder", "Makes a new folder here and lets you name it.", "Ctrl+Shift+N", IC_FOLDER, CHG, { { 0 } }, 0 },
     { UC_RENAME, "rename", NULL, "Rename", "Lets you type a new name for the selection.", "F2", IC_RENAME, CHG | SEL, { { 0 } }, 0 },
-    { UC_DELETE, "delete", NULL, "Delete", "Moves the selection to the Recycle Bin, after it asks you.", "Del", IC_DELETE, CHG | SEL,
-      { { "how", CMD_ARG_CHOICE, true, false, delete_choices } }, 1 },
+    { UC_DELETE, "delete", NULL, "Delete", "Moves the selection, or the items you name, to the Recycle Bin, after it asks you.", "Del",
+      IC_DELETE, CHG | SEL | CMD_IN_RULES, { PATHS("items") }, 1 },
+    { UC_DELETE_PERMANENT, "delete", "permanent", "Delete permanently", "Deletes the selection, or the items you name, permanently, after it asks you.",
+      "Shift+Del", IC_DELETE, CHG | SEL | CMD_NO_PALETTE, { PATHS("items") }, 1 },
     { UC_GROUP, "group", NULL, "Add to New Folder\xE2\x80\xA6", "Moves the selection into a new folder.", "", IC_FOLDER, CHG | SEL, { PATHS("items") }, 1 },
-    { UC_MOVE_TO, "move", NULL, "Move to Folder\xE2\x80\xA6", "Moves the selection, or the items you name, to a folder.", "", IC_CUT, CHG | SEL,
-      { FOLDER_OPT("destination"), PATHS("items") }, 2 },
-    { UC_COPY_TO, "copy", NULL, "Copy to Folder\xE2\x80\xA6", "Copies the selection, or the items you name, to a folder.", "", IC_COPY, CHG | SEL,
-      { FOLDER_OPT("destination"), PATHS("items") }, 2 },
+    { UC_MOVE_TO, "move", NULL, "Move to Folder\xE2\x80\xA6", "Moves the selection, or the items you name, to a folder.", "", IC_CUT,
+      CHG | SEL | CMD_IN_RULES, { FOLDER_OPT("destination"), PATHS("items") }, 2 },
+    { UC_COPY_TO, "copy", NULL, "Copy to Folder\xE2\x80\xA6", "Copies the selection, or the items you name, to a folder.", "", IC_COPY,
+      CHG | SEL | CMD_IN_RULES, { FOLDER_OPT("destination"), PATHS("items") }, 2 },
     { UC_PANE_COPY, "pane", "copy", "Copy the selection to the other pane", "Copies the selection into the folder of the other pane.", "", IC_COPY, CHG, { { 0 } }, 0 },
     { UC_PANE_MOVE, "pane", "move", "Move the selection to the other pane", "Moves the selection into the folder of the other pane.", "", IC_CUT, CHG, { { 0 } }, 0 },
     { UC_PANE_OTHER, "pane", "other", "Switch to the other pane", "Moves the focus to the other pane of split view.", "F6", IC_SIDEBAR, 0, { { 0 } }, 0 },
@@ -170,6 +172,43 @@ static const CmdDef table[] = {
 
     { UC_HELP, "help", NULL, "Help", "Shows the commands, or the help of one command.", "", IC_INFO, CMD_NO_PALETTE,
       { { "command", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+
+    /* rules (ui_rules.c) */
+    { UC_RUN, "run", NULL, "Run a rule now", "Runs the rule you name now, after its dry run when it needs one.", "", IC_PLAY,
+      CHG | CMD_NO_PALETTE, { { "rule", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_RULES_SHOW, "rules", "show", "Show rules", "Shows the rules and their state.", "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_RULES_LOG, "rules", "log", "Show the run log of rules", "Shows what the rules did.", "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_RULES_PAUSE, "rules", "pause", "Pause all rules", "Pauses all rules. Their events are not kept.", "", IC_PLAY, 0, { { 0 } }, 0 },
+    { UC_RULES_RESUME, "rules", "resume", "Resume all rules", "Lets the rules run again.", "", IC_PLAY, 0, { { 0 } }, 0 },
+    { UC_RULES_RELOAD, "rules", "reload", "Reload rules", "Reads the rules folder again.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_RULES_FOLDER, "rules", "folder", "Open the rules folder", "Opens the rules folder in a new tab.", "", IC_FOLDER, 0, { { 0 } }, 0 },
+    { UC_RULES_NEW, "rules", "new", "New rule", "Makes a new rules file from a short example and opens its folder.", "", IC_ADD, CHG,
+      { { 0 } }, 0 },
+    { UC_NOTIFY, "notify", NULL, "Show a message", "Shows the text as a message.", "", IC_INFO, CMD_IN_RULES | CMD_NO_PALETTE,
+      { { "text", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+
+    /* the code editor (ui_coder.c); the keys act only while the workspace is shown or an editor has the focus */
+    { UC_CODER, "coder", NULL, "Open the editor", "Opens the editor, or opens the file that you name in it.", "", IC_DOC, 0,
+      { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_CODER_SAVE, "coder", "save", "Save", "Saves the document.", "Ctrl+S", IC_DOC, 0, { { 0 } }, 0 },
+    { UC_CODER_CLOSE, "coder", "close", "Close document", "Closes the document. It asks first when the document has changes.",
+      "Ctrl+W", IC_CLOSE, 0, { { 0 } }, 0 },
+    { UC_CODER_NEXT, "coder", "next", "Next document", "Shows the next document.", "Ctrl+PgDn", IC_FORWARD, 0, { { 0 } }, 0 },
+    { UC_CODER_PREVIOUS, "coder", "previous", "Previous document", "Shows the previous document.", "Ctrl+PgUp", IC_BACK, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_FIND, "coder", "find", "Find in document", "Opens the find bar of the document.", "Ctrl+F", IC_SEARCH, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_REPLACE, "coder", "replace", "Replace in document", "Opens the replace bar of the document.", "Ctrl+H",
+      IC_SEARCH, 0, { { 0 } }, 0 },
+    { UC_CODER_GOTO, "coder", "goto", "Go to line", "Moves to the line that you name, or opens the bar for a line number.",
+      "Ctrl+G", IC_DOC, 0, { { "line", CMD_ARG_NUMBER, true, false, NULL } }, 1 },
+    { UC_CODER_SYMBOL, "coder", "symbol", "Go to symbol", "Shows the symbols of the document.", "Ctrl+Shift+O", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_FOLDER, "coder", "folder", "Find in folder", "Searches the text of the files in a folder.", "Ctrl+Shift+F",
+      IC_SEARCH, 0, { FOLDER_OPT("folder") }, 1 },
+    { UC_CODER_WRAP, "coder", "wrap", "Word wrap", "Turns word wrap on or off.", "Alt+Z", IC_DOC, 0, { { 0 } }, 0 },
+    { UC_CODER_MINIMAP, "coder", "minimap", "Minimap", "Shows or hides the minimap.", "", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_CODER_HEX, "coder", "hex", "Hex view", "Shows the bytes of the file.", "", IC_DOC, 0, { { 0 } }, 0 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -305,10 +344,41 @@ static bool disk_only(int id) {
     }
 }
 
+/* ---- the unattended mode (rules) ------------------------------------------------------------------------------- */
+
+static struct {
+    bool on;
+    OpsConflict how;
+} U;
+
+void ui_cmd_unattended_begin(OpsConflict how) { U.on = true; U.how = how; }
+void ui_cmd_unattended_end(void) { U.on = false; }
+bool ui_cmd_unattended(OpsConflict *how) {
+    if (U.on && how) *how = U.how;
+    return U.on;
+}
+
+/* In the unattended mode: a rule can run only commands with CMD_IN_RULES. A command that changes files works only
+ * on the items it gets (never on the selection), and never deletes permanently. */
+static bool unattended_refuses(int id, const char *const *argv, int argc, const wchar_t *const *paths, int n) {
+    const CmdDef *d = cmd_by_id(id);
+    if (!d || !(d->flags & CMD_IN_RULES)) return true;
+    if (id == UC_DELETE_PERMANENT) return true;
+    for (int i = 0; i < argc; i++)
+        if (argv[i] && !_stricmp(argv[i], "permanent") && id == UC_DELETE) return true;
+    if ((d->flags & CMD_CHANGES_FILES) && !(paths && n > 0)) return true;
+    if ((id == UC_MOVE_TO || id == UC_COPY_TO) && argc < 1) return true;   /* no destination: it would ask */
+    return false;
+}
+
 /* ---- running --------------------------------------------------------------------------------------------------- */
 
 bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t *const *paths, int n) {
     if (!t) return false;
+    if (U.on && unattended_refuses(id, argv, argc, paths, n)) {
+        app_toast("This command can't run in a rule.");
+        return false;
+    }
     bool dir = t->kind == LOC_DIR;
     if (t->arc && !(paths && n) && disk_only(id)) {
         app_toast("This action isn't available in archives. Extract the files first.");
@@ -431,11 +501,19 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         else if (ui_ops_can_rename(t)) ui_ops_rename(t);
         else { app_toast("Select one item first"); ok = false; }
         break;
-    case UC_DELETE:
-        if (t->arc) { if (ui_arc_can_delete(t)) ui_arc_delete(t); else { app_toast("Select the entries first"); ok = false; } }
-        else if (ui_ops_can_delete(t)) ui_ops_delete(t, argc > 0 && !_stricmp(argv[0], "permanent"));
+    case UC_DELETE: case UC_DELETE_PERMANENT: {
+        bool permanent = id == UC_DELETE_PERMANENT;
+        if ((paths && n) || (argc && !t->arc)) {
+            /* the items of a menu, a rule or the words: in the unattended mode, no sheet opens */
+            if (paths && n) ui_ops_delete_paths(paths, n, permanent);
+            else if (items_from_words(&it, t, argv, argc, 0)) ui_ops_delete_paths(it.list, it.n, permanent);
+            else { app_toast("Can't find these items."); ok = false; }
+        }
+        else if (t->arc) { if (ui_arc_can_delete(t)) ui_arc_delete(t); else { app_toast("Select the entries first"); ok = false; } }
+        else if (ui_ops_can_delete(t)) ui_ops_delete(t, permanent);
         else { app_toast("Select the items first"); ok = false; }
         break;
+    }
     case UC_GROUP:
         if ((paths && n) || argc) { items_get(&it, t, paths, n, argv, argc, 0); ui_ops_group(t, it.list, it.n); }
         else ui_ops_group(t, NULL, 0);
@@ -680,6 +758,52 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_UNWATCH: ui_ops_clear_progress(t); break;
 
     case UC_HELP: break;   /* the address bar shows the help while you type */
+
+    /* ---- rules ---- */
+    case UC_RUN: {
+        char name[256];
+        join_words(argv, argc, name, (int)sizeof name);
+        ok = ui_rules_run_now(name, t);
+        break;
+    }
+    case UC_RULES_SHOW: ui_rules_show(false); break;
+    case UC_RULES_LOG: ui_rules_show(true); break;
+    case UC_RULES_PAUSE: case UC_RULES_RESUME: ui_rules_pause_all(id == UC_RULES_PAUSE); break;
+    case UC_RULES_RELOAD: ok = ui_rules_reload_now(); break;
+    case UC_RULES_FOLDER: ok = ui_rules_open_folder(); break;
+    case UC_RULES_NEW: ok = ui_rules_new(); break;
+    case UC_NOTIFY: {
+        char text[512];
+        join_words(argv, argc, text, (int)sizeof text);
+        if (text[0]) app_toast("%s", text);
+        else { app_toast("Type the text to show."); ok = false; }
+        break;
+    }
+
+    /* ---- the code editor (ui_coder.c) ---- */
+    case UC_CODER:
+        if (paths && n) {
+            for (int i = 0; i < n; i++) ok = ui_coder_open(paths[i]) && ok;
+        } else if (argc) {
+            if (full_path(t, argv[0], folder, ADDR_MAX)) ok = ui_coder_open(folder);
+            else { app_toast("Name a file to open it in the editor."); ok = false; }
+        } else {
+            ui_coder_show(true);
+        }
+        break;
+    case UC_CODER_SAVE: case UC_CODER_CLOSE: case UC_CODER_NEXT: case UC_CODER_PREVIOUS: case UC_CODER_FIND:
+    case UC_CODER_REPLACE: case UC_CODER_GOTO: case UC_CODER_SYMBOL: case UC_CODER_WRAP:
+    case UC_CODER_MINIMAP: case UC_CODER_HEX:
+        ok = ui_coder_run(id, argv, argc);
+        break;
+    case UC_CODER_FOLDER:   /* the folder search panel (ui_coder_find.c): the named folder, else the tab's */
+        if ((paths && n) || argc) {
+            if (one_folder(t, paths, n, argv, argc, folder)) ok = ui_coder_find_open(folder);
+            else { app_toast("Name a folder to search."); ok = false; }
+        } else {
+            ok = ui_coder_find_open(NULL);
+        }
+        break;
     default: ok = false; break;
     }
     items_free(&it);
@@ -735,8 +859,11 @@ bool ui_cmd_run_text(const char *text, Tab *t, char *err, int cap) {
             if (err) snprintf(err, (size_t)cap, "%s", p.error);
             return false;
         }
+        double told = app.toast_at;
         if (!ui_cmd_run(p.def->id, t, p.argv, p.argc, NULL, 0)) {
-            if (err) snprintf(err, (size_t)cap, "%s%s%s didn't run.", p.def->name, p.def->sub ? " " : "", p.def->sub ? p.def->sub : "");
+            /* a command that said why in a toast keeps its message */
+            if (err && app.toast_at == told)
+                snprintf(err, (size_t)cap, "%s%s%s didn't run.", p.def->name, p.def->sub ? " " : "", p.def->sub ? p.def->sub : "");
             return false;
         }
         t = active_tab();   /* a command can change the active tab */

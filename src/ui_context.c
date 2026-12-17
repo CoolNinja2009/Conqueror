@@ -11,6 +11,7 @@
 #include "app.h"
 #include "plat/plat_ui.h"
 #include "ui_commands.h"
+#include "ui_rules.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -32,6 +33,9 @@ static struct {
     Kind native;                    /* the shell's menu waits for the next frame */
     double closed_at;
 } C;
+
+static int row_indent;               /* extra left space of a row in the Rules list */
+static bool rules_open;              /* the Rules list of the item menu is open (more than 5 rules) */
 
 static BareColor alpha(BareColor c, int a) { c.a = (uint8_t)a; return c; }
 
@@ -62,6 +66,7 @@ static void open_at(Kind k) {
     C.hot = place_set ? 0 : -1;   /* opened from the keys: the first item is ready for Enter */
     C.keyed = place_set;
     C.opened_frame = C.frame;
+    rules_open = false;
     if (k != CTX_SPACE) gather(t);
     place_set = false;
 }
@@ -121,6 +126,7 @@ static void close_menu(void) {
 static bool any_dir, any_file;
 
 static void free_paths(void) {
+    ui_rules_context_prepare(NULL, 0);
     for (int i = 0; i < path_count; i++) free(paths[i]);
     path_count = 0;
     any_dir = any_file = false;
@@ -135,6 +141,7 @@ static int gather(Tab *t) {
         path_count = 1;
         any_dir = C.path_dir;
         any_file = !C.path_dir;
+        ui_rules_context_prepare((const wchar_t *const *)paths, 1);
         return 1;
     }
     if (!t) return 0;
@@ -148,6 +155,7 @@ static int gather(Tab *t) {
         if (fs_is_dir(e)) any_dir = true;
         else any_file = true;
     }
+    ui_rules_context_prepare((const wchar_t *const *)paths, path_count);   /* the rules for these items */
     return path_count;
 }
 
@@ -211,7 +219,7 @@ static bool row(const char *id, uint32_t icon, const char *label, const char *ke
     int me = row_index++;
     bool hot = C.keyed && C.hot == me;
     bool chosen = false;
-    bare_row(.id = BARE_IDI(id, C.seq), .width = BARE_GROW, .height = 32, .pad = { 0, 12, 0, 10 }, .gap = 12,
+    bare_row(.id = BARE_IDI(id, C.seq), .width = BARE_GROW, .height = 32, .pad = { 0, 12, 0, 10.0f + (float)row_indent }, .gap = 12,
              .a11y = { .role = BARE_ROLE_MENU_ITEM, .label = label, .keys = keys && keys[0] ? keys : NULL,
                        .disabled = !enabled, .focused = hot },
              .align = BARE_CENTER, .radius = 8, .color = hot && enabled ? L.hover : BARE_CLEAR,
@@ -353,6 +361,11 @@ static void items_menu(Tab *t) {
             ui_cmd_on(UC_CODE, t, (const wchar_t *const *)paths, n);
             return;
         }
+        if (any_file && !any_dir && row("cx_coder", IC_DOC, "Open in editor", "", true)) {
+            close_menu();
+            ui_cmd_on(UC_CODER, t, (const wchar_t *const *)paths, n);
+            return;
+        }
         if (row("cx_group", IC_FOLDER, "Add to New Folder\xE2\x80\xA6", "", true)) {
             close_menu();
             ui_cmd_on(UC_GROUP, t, (const wchar_t *const *)paths, n);
@@ -421,6 +434,26 @@ static void items_menu(Tab *t) {
         close_menu();
         ui_cmd_on(UC_PROPERTIES, t, (const wchar_t *const *)paths, n);
         return;
+    }
+    int nr = ui_rules_context_count();   /* context rules that match all the items: before "Show more options" */
+    if (nr > 0) {
+        sep();
+        bool group = nr > 5;   /* more than 5 rows go into a "Rules" list */
+        if (group && row("cx_rules", rules_open ? IC_CHEVRON_U : IC_CHEVRON_D, "Rules", "", true)) rules_open = !rules_open;
+        if (!group || rules_open) {
+            row_indent = group ? 18 : 0;
+            for (int i = 0; i < nr; i++) {
+                char id[24];
+                snprintf(id, sizeof id, "cx_rule_%d", i);
+                if (row(id, IC_AUTOMATION, ui_rules_context_label(i), "", true)) {
+                    close_menu();
+                    row_indent = 0;
+                    ui_rules_context_run(i);
+                    return;
+                }
+            }
+            row_indent = 0;
+        }
     }
     sep();
     if (row("cx_more", IC_MORE, "Show more options", C.kind == CTX_ITEMS ? "Shift+F10" : "", n > 0)) {

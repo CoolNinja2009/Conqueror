@@ -5,6 +5,7 @@
  * and retarget smoothly when toggled quickly. */
 #include "app.h"
 #include "ui_commands.h"
+#include "ui_rules.h"
 #include "sizes.h"
 
 #include <stdio.h>
@@ -372,6 +373,7 @@ void ui_main(void) {
     Tab *t = active_tab();
     if (!t) return;
     frame_no++;
+    if (ui_coder_shown()) { ui_coder_workspace(); return; }   /* the Editor tab, in place of the folder */
     bool split = app.split && app.pane2;
     if (!L.liquid) {
         bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel) {
@@ -398,7 +400,9 @@ void ui_main(void) {
 static bool text_ext(const char *ext) {
     static const char *x[] = { "txt", "md", "log", "ini", "cfg", "json", "xml", "csv", "c", "h", "cpp", "hpp", "cs",
                                "py", "js", "ts", "tsx", "jsx", "css", "html", "htm", "rs", "go", "java", "kt", "lua",
-                               "sh", "ps1", "bat", "cmd", "yml", "yaml", "toml", "sql", "gitignore", "cmake" };
+                               "sh", "ps1", "bat", "cmd", "yml", "yaml", "toml", "sql", "gitignore", "cmake",
+                               /* the editor's languages (src/ed/edsyntax.c) */
+                               "cc", "cxx", "hh", "hxx", "markdown", "pyw", "mjs", "cjs", "bash" };
     for (int i = 0; i < countof(x); i++) if (_stricmp(ext, x[i]) == 0) return true;
     return false;
 }
@@ -434,7 +438,7 @@ static void meta(const char *k, const char *v) {
 
 void ui_preview(void) {
     Tab *t = active_tab();
-    bool show = app.preview && app.win.x >= 900;
+    bool show = app.preview && app.win.x >= 900 && !ui_coder_shown();   /* the Editor tab shows no preview */
     float w = 300;
     const FsEntry *e = NULL;
     if (t && tab_lists(t)) {
@@ -445,7 +449,9 @@ void ui_preview(void) {
     static uint64_t text_for;
     /* an entry in an archive: from a copy, once it is extracted */
     const wchar_t *copy = show && e && t->arc ? ui_arc_preview_path(t, e) : NULL;
-    if (show && e && !fs_is_dir(e) && text_ext(e->name + e->ext) && e->size < (64u << 20) && (!t->arc || copy)) {
+    /* a text file: the editor draws the pane (ui_coder.c) */
+    bool coder = ui_coder_preview_wants(t, e, show, copy, e && text_ext(e->name + e->ext));
+    if (!coder && show && e && !fs_is_dir(e) && text_ext(e->name + e->ext) && e->size < (64u << 20) && (!t->arc || copy)) {
         if (text_for != e->id) {
             wchar_t p[ADDR_MAX];
             if (copy) wcsncpy(p, copy, ADDR_MAX - 1), p[ADDR_MAX - 1] = 0;
@@ -465,7 +471,8 @@ void ui_preview(void) {
                 .border = L.liquid && show ? 1.0f : 0, .border_color = L.hairline,
                 .shadow = L.liquid && show ? L.float_shadow : (BareShadow){ 0 },
                 .animate = L.panel_anim, .animate_layout = L.panel_anim) {
-        bare_column(.width = w, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .padding = 18, .gap = 14) {
+        if (coder) ui_coder_preview_draw();
+        else bare_column(.width = w, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .padding = 18, .gap = 14) {
             if (!e) {
                 bare_column(.width = BARE_GROW, .height = 300, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 10) {
                     ui_icon(IC_PREVIEW, 30, L.faint);
@@ -676,7 +683,7 @@ static void menu(Menu which, float width) {
 /* ---- toast and review ---------------------------------------------------------------------------------- */
 
 static void toast(void) {
-    double life = app.toast_undo ? 6.0 : 2.4;
+    double life = app.toast_undo || app.toast_review ? 6.0 : 2.4;
     bool shown = app.toast[0] && bare_time() - app.toast_at < life;
     if (!shown && bare_time() - app.toast_at > life + FADE_GONE) return;   /* faded: gone, so it takes no clicks */
     bare_row(.position = BARE_ABSOLUTE, .y = L.liquid ? 64.0f : 96.0f, .width = BARE_GROW, .justify = BARE_CENTER,
@@ -686,7 +693,7 @@ static void toast(void) {
                  .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
                  .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO,
                  .offset = { 0, shown ? 0.0f : -12.0f }, .scale = shown ? 1.0f : 0.92f,
-                 .passthrough = !(shown && app.toast_undo), .animate = L.ui) {
+                 .passthrough = !(shown && (app.toast_undo || app.toast_review)), .animate = L.ui) {
             ui_icon(IC_INFO, 14, L.accent);
             bare_text(app.toast, .font = app.font, .size = L.font, .color = L.text, .shadow = L.text_shadow);
             if (app.toast_undo &&
@@ -694,6 +701,11 @@ static void toast(void) {
                 app.toast_undo = false;
                 app.toast_at = 0;
                 ui_undo();
+            }
+            if (app.toast_review && ui_button(BARE_ID("toast_review"), 0, "Review", shown, false).clicked) {
+                app.toast_review = false;
+                app.toast_at = 0;
+                ui_rules_review_first();
             }
         }
     }
@@ -782,6 +794,7 @@ void ui_overlays(void) {
     ui_settings_sheet();
     ui_getplayer_sheet();
     ui_rename_sheet();
+    ui_coder_sheet();
     ui_ctx_overlay();
     ui_sizes_overlay();
     ui_palette();

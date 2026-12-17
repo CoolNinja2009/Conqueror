@@ -1,0 +1,1563 @@
+/* ui_rules.c: rule runs on the UI thread, the dry run sheet and a simple Rules sheet (see ui_rules.h).
+ *
+ * A run goes through these stages:
+ * 1. IDLE: a run waits in the queue of the engine. It waits JOIN_DELAY more, so that events that come at the same
+ *    time join it, and it waits while a sheet is open or a job runs.
+ * 2. The plan: each action of the rule becomes one or more steps. A step is one ui_cmd_run call with the
+ *    placeholders put in, word by word (rules_expand), so a file name never becomes a new word or a new command.
+ *    When {file} is the only item placeholder of a move, copy or delete, one step gets all items of the run: one
+ *    rule run is then one job and one Undo entry. Otherwise there is one step for each item. notify and tab new
+ *    always have one step: their placeholders get the first item.
+ * 3. ASK: the dry run sheet, when the rule changes files and the user did not accept this version of it, or the
+ *    run has many items. Run saves the hash as accepted. Don't run pauses the rule.
+ * 4. RUN and WAIT: each step runs in the unattended mode of ui_commands.h, and the run waits until the job ends.
+ * 5. The end: the run log (rules_run_done) and a toast with Undo.
+ *
+ * The full Rules sheet, the review sheet and the item-menu rows come in step 5 of the plan. */
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ui_rules.h"
+#include "ui_commands.h"
+#include "rules_engine.h"
+#include "plat/plat_file.h"
+#include "plat/plat_hotkey.h"
+#include "plat/plat_sync.h"
+#include "plat/plat_time.h"
+
+#define SHOWN 8                 /* lines of the dry run */
+#define LOAD_DELAY 1.0          /* the rules load this long after the first frame */
+#define RELOAD_DELAY 0.5        /* after a change in the rules folder */
+#define JOIN_DELAY 0.4          /* a run waits this long in the queue */
+#define LOG_CAP RULES_LOG_ITEMS
+#define VIEW_LINES 400          /* lines of the Rules sheet */
+
+typedef enum Role { ROLE_TEXT, ROLE_DEST, ROLE_ITEM } Role;
+
+/* One ui_cmd_run call. */
+typedef struct Step {
+    int id;                     /* UiCmd */
+    const char *verb;           /* the action in the run log */
+    int argc;
+    char *argv[CMD_MAX_ARGS];   /* the words that are not items, with the placeholders put in */
+    int n;
+    wchar_t **paths;            /* the items */
+    wchar_t *make;              /* a destination folder that does not exist yet, or NULL */
+    char fail[256];             /* the step can't run: the reason */
+} Step;
+
+typedef enum Stage { ST_IDLE, ST_ASK, ST_RUN, ST_WAIT } Stage;
+
+static struct {
+    bool started, start_failed;
+    double load_at, reload_at, take_at;
+    Stage stage;
+    bool have;                  /* `run` holds a run of the engine */
+    RuleRun run;
+    char file[260], name[128];
+    Step *steps;
+    int nsteps, cap, cur;
+    bool checked;               /* pause and review were checked again before the first step */
+    bool wait_ops;              /* the step waits for a delete job (ui_ops_last), else for a transfer job */
+    uint64_t seq_before;
+    RuleLogItem items[LOG_CAP];
+    char *strs[LOG_CAP * 2];
+    int nitems, nstrs;
+    bool ran;                   /* a step ran */
+    int done, failed, skipped, moved, copied, deleted, file_steps;
+    int answer;                 /* the dry run: 1 Run, 2 Don't run */
+    char lines[SHOWN][700];
+    int nlines, more;
+    bool caution;
+} R;
+
+/* The Rules sheet. */
+enum { TAB_RULES = 0, TAB_LOG = 1 };
+static struct {
+    bool open;
+    int tab;
+    RuleLogRow *rows;           /* the run log, newest first */
+    int nrows;
+    uint64_t log_gen;           /* the generation of `rows` (R.log_gen when they were read) */
+    int64_t shown_run;          /* the run whose items show, 0: none */
+    RuleLogItemRow *items;
+    int nitems;
+    bool close_after;           /* close the sheet at the end of the frame */
+} V;
+
+/* The review sheet. */
+static struct {
+    bool open;
+    char file[260];
+    RuleSource source;
+    char *text;                 /* the file text, read only */
+    bool text_cut;
+    char hash[65];              /* rules_bytes_hash of the bytes that the sheet read: Turn on approves only these */
+    int answer;                 /* 1 Turn on, 2 Keep off */
+} Rv;
+
+/* Hotkeys of the rules that are on. */
+#define HK_MAX 64
+typedef struct HkEntry { int id; char file[260], name[128]; } HkEntry;
+typedef struct HkFail { char file[260], name[128], text[96]; } HkFail;
+static struct {
+    PlatHotkeys *h;
+    PlatLock lock;              /* keeps `e`, `n`, `pend` and `npend`: the hotkey thread reads and writes them */
+    HkEntry e[HK_MAX];
+    int n, next_id;
+    HkEntry pend[8];            /* hotkeys that fired: the UI thread starts their runs with the selection */
+    int npend;
+    HkFail fail[HK_MAX];
+    int nfail;
+    bool dirty;
+} H;
+
+/* The rules of the item menu. */
+#define CTX_MAX 32
+static struct {
+    struct { char file[260], name[128], label[128]; } rule[CTX_MAX];
+    int n;
+    char **paths;
+    int npaths;
+} X;
+
+static uint64_t log_gen;        /* counts the runs that ended: the run log is read again */
+
+static void wake(void *ctx) { (void)ctx; app_wake(); }
+
+static void hk_sync(void);
+static void hk_take(void);
+
+/* Reads the rules folder again. The hotkeys are made again after it. */
+static int reload(void) {
+    H.dirty = true;
+    return rules_reload();
+}
+
+static bool ensure_started(void) {
+    if (R.started) return true;
+    if (R.start_failed) return false;
+    R.started = rules_engine_start(wake, NULL);
+    if (!R.started) { R.start_failed = true; return false; }
+    reload();
+    return true;
+}
+
+void ui_rules_init(void) {
+    memset(&R, 0, sizeof R);
+    R.load_at = -1;   /* the first update plans the load */
+    memset(&H, 0, sizeof H);
+    plat_lock_init(&H.lock);
+    H.next_id = 1;
+}
+
+/* ---- the plan ---------------------------------------------------------------------------------------------------- */
+
+static bool is_xfer(int id) { return id == UC_MOVE_TO || id == UC_COPY_TO; }
+static bool changes(int id) { return is_xfer(id) || id == UC_DELETE; }
+
+static bool has_item_ph(const char *w) {
+    static const char *const ph[] = { "{file}", "{name}", "{stem}", "{ext}", "{dir}" };
+    for (int i = 0; i < countof(ph); i++)
+        if (strstr(w, ph[i])) return true;
+    return false;
+}
+
+/* ":move {file} <folder>", the form of the PRODUCT_SPEC example: the item first, then the destination. rules.c finds
+ * this form when it reads the file (RuleAction.items_first), also when the destination has {ext} or {dir}. */
+static bool items_first(const RuleAction *a) { return a->def && is_xfer(a->def->id) && a->items_first; }
+
+static Role role_of(int id, int i, bool swap) {
+    if (is_xfer(id)) return ((i == 0) != swap) ? ROLE_DEST : ROLE_ITEM;
+    if (id == UC_DELETE || id == UC_TAB_NEW) return ROLE_ITEM;
+    return ROLE_TEXT;
+}
+
+static const char *verb_of(int id) {
+    switch (id) {
+    case UC_MOVE_TO: return "move";
+    case UC_COPY_TO: return "copy";
+    case UC_DELETE: return "delete";
+    case UC_TAB_NEW: return "tab new";
+    case UC_NOTIFY: return "notify";
+    default: return "command";
+    }
+}
+
+static Step *step_add(int id, const char *verb) {
+    if (R.nsteps == R.cap) {
+        int c = R.cap ? R.cap * 2 : 8;
+        Step *s = realloc(R.steps, sizeof *s * (size_t)c);
+        if (!s) return NULL;
+        R.steps = s;
+        R.cap = c;
+    }
+    Step *s = &R.steps[R.nsteps++];
+    memset(s, 0, sizeof *s);
+    s->id = id;
+    s->verb = verb ? verb : verb_of(id);
+    return s;
+}
+
+static void step_free(Step *s) {
+    for (int i = 0; i < s->argc; i++) free(s->argv[i]);
+    for (int i = 0; i < s->n; i++) free(s->paths[i]);
+    free(s->paths);
+    free(s->make);
+    memset(s, 0, sizeof *s);
+}
+
+static bool step_path(Step *s, const char *u8) {
+    wchar_t w[ADDR_MAX], full[ADDR_MAX];
+    w_from_u8(w, ADDR_MAX, u8, -1);
+    if (!path_normalize(full, ADDR_MAX, w)) return false;
+    wchar_t **p = realloc(s->paths, sizeof *p * (size_t)(s->n + 1));
+    if (!p) return false;
+    s->paths = p;
+    if (!(p[s->n] = w_dup(full))) return false;
+    s->n++;
+    return true;
+}
+
+static void add_run_items(Step *s) {
+    for (int j = 0; j < R.run.npaths; j++) step_path(s, R.run.paths[j]);
+}
+
+static void item_of(RuleItem *it, const char *path) {
+    memset(it, 0, sizeof *it);
+    it->path = path;
+    it->peer = R.run.peer;
+    it->url = R.run.url;
+}
+
+/* The expanded words into the step: items into paths, the rest into argv. skip: a word that is left out. */
+static void step_fill(Step *s, const RuleArgv *v, int id, bool swap, int skip) {
+    for (int i = 0; i < v->argc; i++) {
+        if (i == skip) continue;
+        Role ro = role_of(id, i, swap);
+        if (ro == ROLE_ITEM) {
+            if (!step_path(s, v->argv[i]) && !s->fail[0]) snprintf(s->fail, sizeof s->fail, "\"%s\" isn't a full path.", v->argv[i]);
+            continue;
+        }
+        if (ro == ROLE_DEST && !s->make) {
+            wchar_t w[ADDR_MAX], full[ADDR_MAX];
+            w_from_u8(w, ADDR_MAX, v->argv[i], -1);
+            if (path_normalize(full, ADDR_MAX, w) && plat_attrs(full) == PLAT_ATTR_INVALID) s->make = w_dup(full);
+        }
+        if (s->argc < CMD_MAX_ARGS) s->argv[s->argc++] = _strdup(v->argv[i]);
+    }
+}
+
+static void plan_command(const Rule *r, const RuleAction *a) {
+    const CmdDef *d = a->def;
+    if (!d) return;
+    bool swap = items_first(a);
+    int b = a->batch_word;
+    bool per_item = false;
+    for (int i = 0; i < a->argc; i++)
+        if (i != b && has_item_ph(a->argv[i])) per_item = true;
+    int nrun = R.run.npaths;
+    char err[256];
+    RuleItem it;
+    RuleArgv v;
+    if ((b >= 0 || per_item) && !nrun) return;   /* the action needs the items of the run, and it has none */
+    /* notify and tab new run at most one time for each run (plan 2.8): the placeholders get the first item */
+    if (d->id == UC_NOTIFY || d->id == UC_TAB_NEW) per_item = false;
+
+    if (b >= 0 && !per_item) {   /* batched: one step with all items */
+        Step *s = step_add(d->id, NULL);
+        if (!s) return;
+        item_of(&it, R.run.paths[0]);
+        if (!rules_expand(r, a, &it, R.run.time, &v, err, sizeof err)) {
+            snprintf(s->fail, sizeof s->fail, "%s", err);
+            add_run_items(s);
+            return;
+        }
+        step_fill(s, &v, d->id, swap, b);
+        add_run_items(s);
+        rules_argv_free(&v);
+        return;
+    }
+    if (per_item) {   /* one step for each item */
+        for (int j = 0; j < nrun; j++) {
+            Step *s = step_add(d->id, NULL);
+            if (!s) return;
+            item_of(&it, R.run.paths[j]);
+            if (!rules_expand(r, a, &it, R.run.time, &v, err, sizeof err)) {
+                snprintf(s->fail, sizeof s->fail, "%s", err);
+                step_path(s, R.run.paths[j]);
+                continue;
+            }
+            step_fill(s, &v, d->id, swap, -1);
+            if (!s->n && changes(d->id)) step_path(s, R.run.paths[j]);
+            rules_argv_free(&v);
+        }
+        return;
+    }
+    /* no item placeholder, or notify and tab new: one step for the run (not one step for each item) */
+    Step *s = step_add(d->id, NULL);
+    if (!s) return;
+    if (nrun) item_of(&it, R.run.paths[0]);
+    else item_of(&it, NULL);
+    if (!rules_expand(r, a, &it, R.run.time, &v, err, sizeof err)) {
+        snprintf(s->fail, sizeof s->fail, "%s", err);
+        add_run_items(s);
+        return;
+    }
+    step_fill(s, &v, d->id, swap, -1);
+    rules_argv_free(&v);
+    if (!s->n && changes(d->id)) {
+        /* ":move <folder>" and ":delete" with no items: as the selection on the ":" line, the items of the run */
+        if (nrun) add_run_items(s);
+        else { step_free(s); R.nsteps--; }
+    }
+}
+
+static void plan_build(void) {
+    const Rule *r = R.run.rule;
+    for (int k = 0; k < r->nact; k++) {
+        const RuleAction *a = &r->act[k];
+        switch (a->kind) {
+        case RULE_ACT_COMMAND:
+            plan_command(r, a);
+            break;
+        case RULE_ACT_SCRIPT: {   /* the Lua task runs these through the script runner */
+            Step *s = step_add(0, "script");
+            if (s) snprintf(s->fail, sizeof s->fail, "Lua scripts come in a later version.");
+            break;
+        }
+        }
+    }
+}
+
+/* ---- the dry run ------------------------------------------------------------------------------------------------- */
+
+static void dry_line(const char *fmt, ...) {
+    if (R.nlines == SHOWN) { R.more++; return; }
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(R.lines[R.nlines++], sizeof R.lines[0], fmt, ap);
+    va_end(ap);
+}
+
+static bool made_before(int i) {
+    for (int k = 0; k < i; k++)
+        if (R.steps[k].make && !_wcsicmp(R.steps[k].make, R.steps[i].make)) return true;
+    return false;
+}
+
+static void dry_build(void) {
+    R.nlines = R.more = 0;
+    R.caution = false;
+    for (int i = 0; i < R.nsteps; i++) {
+        const Step *s = &R.steps[i];
+        char a[ADDR_MAX * 3], b[ADDR_MAX * 3];
+        if (s->fail[0]) { dry_line("Can't %s: %s", s->verb, s->fail); continue; }
+        if (s->make && !made_before(i)) {
+            u8_from_w(a, sizeof a, s->make, -1);
+            dry_line("Make the folder %s", a);
+        }
+        switch (s->id) {
+        case UC_MOVE_TO: case UC_COPY_TO:
+            if (R.run.rule->conflict == RULE_CONFLICT_REPLACE) R.caution = true;
+            for (int k = 0; k < s->n; k++) {
+                u8_from_w(a, sizeof a, path_leaf(s->paths[k]), -1);
+                dry_line("%s %s to %s", s->id == UC_MOVE_TO ? "Move" : "Copy", a, s->argc ? s->argv[0] : "");
+            }
+            break;
+        case UC_DELETE:
+            for (int k = 0; k < s->n; k++) {
+                u8_from_w(a, sizeof a, path_leaf(s->paths[k]), -1);
+                dry_line("Put %s in the Recycle Bin", a);
+            }
+            break;
+        case UC_TAB_NEW:
+            if (!s->n) dry_line("Open a new tab");
+            for (int k = 0; k < s->n; k++) {
+                u8_from_w(a, sizeof a, s->paths[k], -1);
+                dry_line("Open %s in a new tab", a);
+            }
+            break;
+        default: {
+            int n = 0;
+            b[0] = 0;
+            for (int k = 0; k < s->argc && n < (int)sizeof b; k++) n += snprintf(b + n, sizeof b - (size_t)n, "%s%s", k ? " " : "", s->argv[k]);
+            if (s->id == UC_NOTIFY) dry_line("Show the message \"%s\"", b);
+            else dry_line("Run %s %s", s->verb, b);
+            break;
+        }
+        }
+    }
+}
+
+/* ---- the run log ------------------------------------------------------------------------------------------------- */
+
+static const char *keep(char *owned) {
+    if (!owned) return NULL;
+    if (R.nstrs == countof(R.strs)) { free(owned); return NULL; }
+    R.strs[R.nstrs++] = owned;
+    return owned;
+}
+
+static void log_item(const char *action, const char *src, const char *dst, RuleItemOutcome o, uint32_t err) {
+    if (R.nitems == LOG_CAP) return;
+    RuleLogItem *li = &R.items[R.nitems++];
+    li->action = action;
+    li->src = src ? keep(_strdup(src)) : NULL;
+    li->dst = dst ? keep(_strdup(dst)) : NULL;
+    li->outcome = o;
+    li->error = err;
+}
+
+static void log_item_w(const char *action, const wchar_t *src, const wchar_t *dst, RuleItemOutcome o, uint32_t err) {
+    if (R.nitems == LOG_CAP) return;
+    RuleLogItem *li = &R.items[R.nitems++];
+    li->action = action;
+    li->src = src ? keep(u8_dup_w(src)) : NULL;
+    li->dst = dst ? keep(u8_dup_w(dst)) : NULL;
+    li->outcome = o;
+    li->error = err;
+}
+
+static void count(int id, RuleItemOutcome o) {
+    if (o == RULE_ITEM_DONE) {
+        R.done++;
+        if (id == UC_MOVE_TO) R.moved++;
+        else if (id == UC_COPY_TO) R.copied++;
+        else if (id == UC_DELETE) R.deleted++;
+    } else if (o == RULE_ITEM_SKIPPED) {
+        R.skipped++;
+    } else {
+        R.failed++;
+    }
+}
+
+/* Each item of the step with one outcome (the step did not start a job). */
+static void step_all(const Step *s, RuleItemOutcome o, uint32_t err) {
+    if (!s->n) { log_item(s->verb, NULL, NULL, o, err); count(s->id, o); return; }
+    for (int i = 0; i < s->n; i++) {
+        log_item_w(s->verb, s->paths[i], NULL, o, err);
+        count(s->id, o);
+    }
+}
+
+static void take_outcome(const Step *s, const UiJobOutcome *o) {
+    for (int i = 0; i < o->pairs; i++) {
+        const UiJobPair *p = &o->pair[i];
+        RuleItemOutcome io = p->state == OPS_ITEM_DONE ? RULE_ITEM_DONE : p->state == OPS_ITEM_SKIPPED ? RULE_ITEM_SKIPPED
+                                                                                                         : RULE_ITEM_FAILED;
+        log_item_w(s->verb, p->from, p->to, io, p->error);
+        if (io == RULE_ITEM_DONE && s->id == UC_MOVE_TO && p->from) {
+            /* Undo puts the item back where it was: that is not a new event for the rule (in 10 seconds) */
+            char *from = u8_dup_w(p->from);
+            if (from) rules_loop_guard_add(from);
+            free(from);
+        }
+    }
+    const OpsResult *r = &o->result;
+    int left = r->count - r->done - r->failed - r->skipped;   /* not reached: the job was stopped */
+    if (left < 0) left = 0;
+    R.done += r->done;
+    R.failed += r->failed + left;
+    R.skipped += r->skipped;
+    if (s->id == UC_MOVE_TO) R.moved += r->done;
+    else if (s->id == UC_COPY_TO) R.copied += r->done;
+    else if (s->id == UC_DELETE) R.deleted += r->done;
+}
+
+static const char *items_word(int n) { return n == 1 ? "item" : "items"; }
+
+static void run_reset(void) {
+    for (int i = 0; i < R.nsteps; i++) step_free(&R.steps[i]);
+    free(R.steps);
+    for (int i = 0; i < R.nstrs; i++) free(R.strs[i]);
+    R.steps = NULL;
+    R.nsteps = R.cap = R.cur = R.nstrs = R.nitems = 0;
+    R.ran = R.checked = R.have = false;
+    R.done = R.failed = R.skipped = R.moved = R.copied = R.deleted = R.file_steps = 0;
+    R.answer = 0;
+    R.stage = ST_IDLE;
+}
+
+static void drop_run(void) {
+    if (R.have) rules_run_free(&R.run);
+    R.have = false;
+    run_reset();
+}
+
+static void finish(void) {
+    RuleOutcome oc;
+    char msg[256];
+    int total = R.done + R.failed + R.skipped;
+    if (!R.ran) oc = RULE_OUT_NOTHING;
+    else if (!R.failed) oc = RULE_OUT_DONE;
+    else if (R.done) oc = RULE_OUT_PARTIAL;
+    else oc = RULE_OUT_FAILED;
+    if (!R.ran) snprintf(msg, sizeof msg, "No items match.");
+    else if (R.failed) snprintf(msg, sizeof msg, "%d of %d failed", R.failed, total);
+    else {
+        int n = 0;
+        msg[0] = 0;
+        if (R.moved) n += snprintf(msg + n, sizeof msg - (size_t)n, "%sMoved %d %s", n ? ". " : "", R.moved, items_word(R.moved));
+        if (R.copied) n += snprintf(msg + n, sizeof msg - (size_t)n, "%sCopied %d %s", n ? ". " : "", R.copied, items_word(R.copied));
+        if (R.deleted)
+            n += snprintf(msg + n, sizeof msg - (size_t)n, "%sPut %d %s in the Recycle Bin", n ? ". " : "", R.deleted, items_word(R.deleted));
+        if (R.skipped) n += snprintf(msg + n, sizeof msg - (size_t)n, "%sSkipped %d %s", n ? ". " : "", R.skipped, items_word(R.skipped));
+        if (!n) snprintf(msg, sizeof msg, "Done");
+    }
+    rules_run_done(&R.run, oc, R.done, R.failed, msg, R.items, R.nitems);
+    log_gen++;
+    R.have = false;
+
+    if (R.file_steps) {   /* notify and tab new show their own message */
+        char t[600];
+        int n = snprintf(t, sizeof t, "Rule \"%s\" ", R.name), parts = 0;
+        if (R.moved) n += snprintf(t + n, sizeof t - (size_t)n, "%smoved %d %s", parts++ ? " and " : "", R.moved, items_word(R.moved));
+        if (R.copied) n += snprintf(t + n, sizeof t - (size_t)n, "%scopied %d %s", parts++ ? " and " : "", R.copied, items_word(R.copied));
+        if (R.deleted)
+            n += snprintf(t + n, sizeof t - (size_t)n, "%sput %d %s in the Recycle Bin", parts++ ? " and " : "", R.deleted, items_word(R.deleted));
+        if (!parts) n += snprintf(t + n, sizeof t - (size_t)n, "changed no items");
+        n += snprintf(t + n, sizeof t - (size_t)n, ".");
+        if (R.skipped) n += snprintf(t + n, sizeof t - (size_t)n, " %d skipped.", R.skipped);
+        if (R.failed) snprintf(t + n, sizeof t - (size_t)n, " %d failed.", R.failed);
+        app_toast("%s", t);
+        if (R.moved + R.copied > 0 && ui_undo_available()) {
+            app.toast_undo = true;
+            bare_wake_in(6.2f);
+        }
+    }
+    run_reset();
+}
+
+/* ---- running ----------------------------------------------------------------------------------------------------- */
+
+/* Rules wait while a sheet, a menu or the palette is open, while a job runs, and during a drag. */
+static bool blocked(void) { return app_sheet_open() || ui_xfer_busy() || ui_ops_busy() || ui_dnd_active(); }
+
+/* Pause and review, again: the state can change after the event. A manual run (:run) does not look at the pause. */
+static bool still_allowed(void) {
+    RuleStatus s = rules_status(R.run.set, R.run.rule_index, NULL, 0);
+    if (s == RULE_STATUS_NEEDS_REVIEW || s == RULE_STATUS_OFF) return false;
+    if (s == RULE_STATUS_PAUSED && R.run.trigger != RULE_RUN_MANUAL) return false;
+    return true;
+}
+
+static OpsConflict conflict_of(const Rule *r) {
+    switch (r->conflict) {
+    case RULE_CONFLICT_SKIP: return OPS_SKIP;
+    case RULE_CONFLICT_REPLACE: return OPS_REPLACE;
+    default: return OPS_KEEP_BOTH;
+    }
+}
+
+/* Runs one step. True when it waits for a job. */
+static bool step_run(const Step *s) {
+    R.ran = true;
+    if (changes(s->id)) R.file_steps++;
+    if (s->fail[0]) { step_all(s, RULE_ITEM_FAILED, 0); return false; }
+    if (s->make && plat_attrs(s->make) == PLAT_ATTR_INVALID) {
+        PlatErr e = plat_make_dirs(s->make);
+        if (e) { step_all(s, RULE_ITEM_FAILED, e); return false; }
+        char made[ADDR_MAX * 3];
+        u8_from_w(made, sizeof made, s->make, -1);
+        rules_loop_guard_add(made);   /* a new folder in a watched folder is not an event for a rule */
+    }
+    Tab *t = active_tab();
+    const char *argv[CMD_MAX_ARGS];
+    for (int i = 0; i < s->argc; i++) argv[i] = s->argv[i];
+    UiJobOutcome o;
+    uint64_t xseq = ui_xfer_last(&o) ? o.seq : 0, oseq = ui_ops_last(&o) ? o.seq : 0;
+    ui_cmd_unattended_begin(conflict_of(R.run.rule));
+    bool ok = t && ui_cmd_run(s->id, t, argv, s->argc, (const wchar_t *const *)s->paths, s->n);
+    ui_cmd_unattended_end();
+    if (is_xfer(s->id) && ui_xfer_busy()) { R.wait_ops = false; R.seq_before = xseq; return true; }
+    if (s->id == UC_DELETE && ui_ops_busy()) { R.wait_ops = true; R.seq_before = oseq; return true; }
+    /* no job: a move or copy changed nothing (the items are in that folder already), or the command refused */
+    if (changes(s->id)) step_all(s, ok ? RULE_ITEM_SKIPPED : RULE_ITEM_FAILED, 0);
+    else {
+        log_item_w(s->verb, s->n ? s->paths[0] : NULL, NULL, ok ? RULE_ITEM_DONE : RULE_ITEM_FAILED, 0);
+        count(s->id, ok ? RULE_ITEM_DONE : RULE_ITEM_FAILED);
+    }
+    return false;
+}
+
+static void run_steps(void) {
+    if (!R.checked) {
+        if (!still_allowed()) { drop_run(); return; }
+        R.checked = true;
+    }
+    while (R.cur < R.nsteps) {
+        if (blocked()) { bare_wake_in(0.25f); return; }
+        if (step_run(&R.steps[R.cur])) { R.stage = ST_WAIT; return; }
+        R.cur++;
+    }
+    finish();
+}
+
+static void take_run(void) {
+    if (!rules_next_run(&R.run)) return;
+    R.have = true;
+    snprintf(R.file, sizeof R.file, "%s", R.run.rule->file);
+    snprintf(R.name, sizeof R.name, "%s", R.run.rule->name);
+    if (!still_allowed()) { drop_run(); return; }
+    plan_build();
+    if (!R.nsteps) { finish(); return; }
+    bool ask = R.run.needs_dry_run || rules_needs_dry_run(R.run.set, R.run.rule_index);
+    if (ask) {
+        dry_build();
+        R.answer = 0;
+        R.stage = ST_ASK;
+        return;
+    }
+    R.stage = ST_RUN;
+    run_steps();
+}
+
+/* True when the rule set now has the same version of the rule as the run (a reload can come while the dry run
+ * sheet is open). */
+static bool same_version(void) {
+    const RuleSet *set = rules_acquire();
+    bool same = false;
+    for (int i = 0; set && i < set->count && !same; i++) {
+        const Rule *r = &set->rules[i];
+        same = !strcmp(r->file, R.file) && !strcmp(r->name, R.name) && !memcmp(r->hash, R.run.rule->hash, sizeof r->hash);
+    }
+    if (set) rules_release(set);
+    return same;
+}
+
+static void notices(double now) {
+    RuleNotice nt;
+    while (rules_take_notice(&nt)) {
+        switch (nt.kind) {
+        case RULE_NOTICE_FOLDER_CHANGED:
+            R.reload_at = now + RELOAD_DELAY;
+            bare_wake_in((float)RELOAD_DELAY);
+            break;
+        case RULE_NOTICE_NEEDS_REVIEW:
+            app_toast("A new rule file needs review.");
+            app.toast_review = true;
+            break;
+        case RULE_NOTICE_RATE_PAUSED:
+            app_toast("Rule \"%s\" is paused. It ran too often.", nt.name);
+            H.dirty = true;
+            break;
+        }
+    }
+    if (R.reload_at > 0 && now >= R.reload_at) {
+        R.reload_at = 0;
+        reload();
+    } else if (R.reload_at > 0) {
+        bare_wake_in((float)(R.reload_at - now));
+    }
+}
+
+void ui_rules_update(void) {
+    double now = bare_time();
+    if (!R.started) {
+        if (R.start_failed) return;
+        if (R.load_at < 0) { R.load_at = now + LOAD_DELAY; bare_wake_in((float)LOAD_DELAY); return; }
+        if (now < R.load_at) { bare_wake_in((float)(R.load_at - now)); return; }
+        if (!ensure_started()) return;
+    }
+    notices(now);
+    if (H.dirty) hk_sync();
+    hk_take();
+    switch (R.stage) {
+    case ST_IDLE:
+        if (!rules_queue_count()) { R.take_at = 0; return; }
+        if (R.take_at <= 0) { R.take_at = now + JOIN_DELAY; bare_wake_in((float)JOIN_DELAY); return; }
+        if (now < R.take_at) { bare_wake_in((float)(R.take_at - now)); return; }
+        if (blocked()) { bare_wake_in(0.25f); return; }
+        R.take_at = 0;
+        take_run();
+        break;
+    case ST_ASK:
+        if (R.answer == 1) {
+            if (same_version()) rules_accept(R.file, R.name);   /* only the version that the user saw */
+            R.answer = 0;
+            R.stage = ST_RUN;
+            run_steps();
+        } else if (R.answer == 2) {
+            rules_pause(R.file, R.name, true);
+            H.dirty = true;
+            rules_run_done(&R.run, RULE_OUT_DECLINED, 0, 0, "Not run: you chose Don't run", NULL, 0);
+            log_gen++;
+            R.have = false;
+            app_toast("Rule \"%s\" is paused. Nothing was changed.", R.name);
+            run_reset();
+        }
+        break;
+    case ST_RUN:
+        run_steps();
+        break;
+    case ST_WAIT: {
+        UiJobOutcome o;
+        bool got = R.wait_ops ? ui_ops_last(&o) : ui_xfer_last(&o);
+        if (!got || o.seq == R.seq_before) {
+            /* the job runs: its end wakes the UI */
+            if (!(R.wait_ops ? ui_ops_busy() : ui_xfer_busy())) {   /* it ended with no outcome: should not happen */
+                step_all(&R.steps[R.cur], RULE_ITEM_FAILED, 0);
+                R.cur++;
+                R.stage = ST_RUN;
+                run_steps();
+            }
+            return;
+        }
+        take_outcome(&R.steps[R.cur], &o);
+        R.cur++;
+        R.stage = ST_RUN;
+        run_steps();
+        break;
+    }
+    }
+}
+
+static void view_free(void) {
+    free(V.rows);
+    free(V.items);
+    memset(&V, 0, sizeof V);
+    free(Rv.text);
+    memset(&Rv, 0, sizeof Rv);
+}
+
+static void ctx_free(void) {
+    for (int i = 0; i < X.npaths; i++) free(X.paths[i]);
+    free(X.paths);
+    X.paths = NULL;
+    X.npaths = X.n = 0;
+}
+
+void ui_rules_shutdown(void) {
+    drop_run();
+    view_free();
+    ctx_free();
+    if (H.h) plat_hotkeys_stop(H.h);   /* it removes the hotkeys; the hotkey thread ends before the rules thread */
+    H.h = NULL;
+    H.n = 0;
+    if (R.started) rules_engine_stop();
+    R.started = false;
+    R.start_failed = true;   /* no start after this */
+}
+
+/* ---- commands ---------------------------------------------------------------------------------------------------- */
+
+/* The selected items of a tab that lists a folder, as UTF-8 full paths. Returns the count. */
+static int selection_u8(Tab *t, char ***out) {
+    *out = NULL;
+    if (!t || !tab_lists(t)) return 0;
+    wchar_t **w = NULL;
+    int k = ui_xfer_selection(t, &w), n = 0;
+    char **sel = k ? calloc((size_t)k, sizeof *sel) : NULL;
+    for (int i = 0; i < k; i++) {
+        if (sel && (sel[n] = u8_dup_w(w[i]))) n++;
+        free(w[i]);
+    }
+    free(w);
+    *out = sel;
+    return n;
+}
+
+static void selection_free(char **sel, int n) {
+    for (int i = 0; i < n; i++) free(sel[i]);
+    free(sel);
+}
+
+bool ui_rules_run_now(const char *name, Tab *t) {
+    if (!name || !name[0]) { app_toast("Type the name of a rule."); return false; }
+    if (!ensure_started()) { app_toast("Rules can't run now."); return false; }
+    const RuleSet *set = rules_acquire();
+    int found = -1;
+    for (int i = 0; set && i < set->count && found < 0; i++)
+        if (!_stricmp(set->rules[i].name, name)) found = i;
+    if (found < 0) {
+        if (set) rules_release(set);
+        app_toast("There is no rule \"%s\". Type :rules show to see the rules.", name);
+        return false;
+    }
+    const Rule *r = &set->rules[found];
+    RuleStatus st = rules_status(set, found, NULL, 0);
+    if (st == RULE_STATUS_NEEDS_REVIEW || st == RULE_STATUS_OFF) {
+        rules_release(set);
+        app_toast(st == RULE_STATUS_OFF ? "This rule is off. Set enabled: true in its file." : "Review the rules file first.");
+        return false;
+    }
+    bool listed = false;   /* a schedule or hotkey trigger with an `in` folder: the rules thread lists it */
+    for (int j = 0; j < r->ntrig; j++)
+        if ((r->trig[j].kind == RULE_TRIG_SCHEDULE || r->trig[j].kind == RULE_TRIG_HOTKEY) && r->trig[j].path) listed = true;
+    char file[260], rname[128];
+    snprintf(file, sizeof file, "%s", r->file);
+    snprintf(rname, sizeof rname, "%s", r->name);
+    rules_release(set);
+    char **sel = NULL;
+    int n = listed ? 0 : selection_u8(t, &sel);   /* else the selection of the tab */
+    bool ok = rules_fire(file, rname, RULE_RUN_MANUAL, (const char *const *)sel, n);
+    selection_free(sel, n);
+    if (!ok) app_toast(n ? "The selected items don't match the rule." : "Rule \"%s\" can't run now.", rname);
+    return ok;
+}
+
+void ui_rules_pause_all(bool paused) {
+    if (!ensure_started()) { app_toast("Rules can't run now."); return; }
+    rules_pause_all(paused);
+    H.dirty = true;
+    app_toast(paused ? "All rules are paused." : "All rules can run again.");
+}
+
+bool ui_rules_reload_now(void) {
+    if (!ensure_started()) { app_toast("Rules can't run now."); return false; }
+    int n = reload();
+    const RuleSet *set = rules_acquire();
+    int errors = set ? rules_error_count(set) : 0;
+    if (set) rules_release(set);
+    if (errors) app_toast("Read %d %s. %d %s: type :rules show.", n, n == 1 ? "rule" : "rules", errors, errors == 1 ? "error" : "errors");
+    else app_toast("Read %d %s.", n, n == 1 ? "rule" : "rules");
+    return true;
+}
+
+bool ui_rules_open_folder(void) {
+    if (!ensure_started() || !rules_folder()) { app_toast("Rules can't run now."); return false; }
+    app_new_tab(LOC_DIR, rules_folder(), true);
+    return true;
+}
+
+static const wchar_t new_rule_text[] =
+    L"# A rule for Conqueror. Change it, then set enabled: true and save the file.\r\n"
+    L"name: My new rule\r\n"
+    L"enabled: false\r\n"
+    L"on:\r\n"
+    L"  - context: My new rule\r\n"
+    L"do:\r\n"
+    L"  - \":notify Hello from a rule\"\r\n";
+
+bool ui_rules_new(void) {
+    if (!ensure_started() || !rules_folder()) { app_toast("Rules can't run now."); return false; }
+    const wchar_t *dir = rules_folder();
+    wchar_t name[64], full[ADDR_MAX];
+    bool free_name = false;
+    for (int i = 1; i < 100 && !free_name; i++) {
+        if (i == 1) _snwprintf(name, countof(name), L"new-rule.yaml");
+        else _snwprintf(name, countof(name), L"new-rule-%d.yaml", i);
+        name[countof(name) - 1] = 0;
+        free_name = path_join(full, ADDR_MAX, dir, name) && plat_attrs(full) == PLAT_ATTR_INVALID;
+    }
+    if (!free_name) { app_toast("Couldn't find a free name in the rules folder."); return false; }
+    uint32_t e = ops_new_text(dir, name, new_rule_text);
+    if (e) { app_toast("Couldn't make the rules file (Windows error 0x%08X).", e); return false; }
+    char u8[64];
+    u8_from_w(u8, sizeof u8, name, -1);
+    rules_mark_created(u8);
+    reload();
+    app_new_tab(LOC_DIR, dir, true);
+    Tab *t = active_tab();
+    if (t) tab_select_soon(t, u8);
+    app_toast("Made %s. Change it in a text editor, then save it.", u8);
+    return true;
+}
+
+
+/* ---- hotkeys ----------------------------------------------------------------------------------------------------- */
+
+/* The hotkey thread calls this. It takes the lock for a short time only: the UI thread never waits for the hotkey
+ * thread while it holds the lock. The items of a hotkey run can be the selection of the active tab (plan 2.4), and
+ * only the UI thread can read it: hk_take starts the run. */
+static void hk_fired(int id, void *ctx) {
+    (void)ctx;
+    bool found = false;
+    plat_lock(&H.lock);
+    for (int i = 0; i < H.n && !found; i++) {
+        if (H.e[i].id != id) continue;
+        found = true;
+        if (H.npend < countof(H.pend)) H.pend[H.npend++] = H.e[i];   /* more are dropped, as a flood guard */
+    }
+    plat_unlock(&H.lock);
+    if (found) app_wake();
+}
+
+/* Starts the runs of the hotkeys that fired. UI thread. The items: the `in` folder of the hotkey trigger (the rules
+ * thread lists it), or else the selection of the active tab, with the conditions of the rule. */
+static void hk_take(void) {
+    HkEntry pend[countof(H.pend)];
+    plat_lock(&H.lock);
+    int np = H.npend;
+    memcpy(pend, H.pend, sizeof pend[0] * (size_t)np);
+    H.npend = 0;
+    plat_unlock(&H.lock);
+    for (int k = 0; k < np; k++) {
+        const RuleSet *set = rules_acquire();
+        bool found = false, listed = false;
+        for (int i = 0; set && i < set->count && !found; i++) {
+            const Rule *r = &set->rules[i];
+            if (strcmp(r->file, pend[k].file) || strcmp(r->name, pend[k].name)) continue;
+            found = true;
+            for (int j = 0; j < r->ntrig; j++)
+                if (r->trig[j].kind == RULE_TRIG_HOTKEY && r->trig[j].path) listed = true;
+        }
+        if (set) rules_release(set);
+        if (!found) continue;
+        char **sel = NULL;
+        int n = listed ? 0 : selection_u8(active_tab(), &sel);
+        bool ok = rules_fire(pend[k].file, pend[k].name, RULE_TRIG_HOTKEY, (const char *const *)sel, n);
+        selection_free(sel, n);
+        if (!ok && n) app_toast("The selected items don't match rule \"%s\".", pend[k].name);
+    }
+}
+
+static void hk_remove_all(void) {
+    if (!H.h) return;
+    int ids[HK_MAX], n;
+    plat_lock(&H.lock);
+    n = H.n;
+    for (int i = 0; i < n; i++) ids[i] = H.e[i].id;
+    H.n = 0;
+    plat_unlock(&H.lock);
+    for (int i = 0; i < n; i++) plat_hotkey_remove(H.h, ids[i]);
+}
+
+static const char *hk_error_text(PlatErr e) {
+    if (e == PLAT_ERR_HOTKEY_ALREADY_REGISTERED) return "Another program uses this hotkey.";
+    if (e == PLAT_ERR_INVALID_PARAMETER) return "Windows can't use this hotkey.";
+    return "Windows can't set this hotkey.";
+}
+
+static bool hk_in(const HkFail *list, int n, const char *file, const char *name) {
+    for (int i = 0; i < n; i++)
+        if (!strcmp(list[i].file, file) && !strcmp(list[i].name, name)) return true;
+    return false;
+}
+
+/* Removes all hotkeys and makes them again for the rules that are on (reviewed, enabled and not paused). */
+static void hk_sync(void) {
+    static HkFail old[HK_MAX];
+    H.dirty = false;
+    hk_remove_all();
+    int nold = H.nfail;
+    memcpy(old, H.fail, sizeof(HkFail) * (size_t)nold);
+    H.nfail = 0;
+    const RuleSet *set = rules_acquire();
+    char toast[300] = "";
+    for (int i = 0; set && i < set->count; i++) {
+        const Rule *r = &set->rules[i];
+        bool has = false;
+        for (int j = 0; j < r->ntrig; j++)
+            if (r->trig[j].kind == RULE_TRIG_HOTKEY && r->trig[j].key) has = true;
+        if (!has || rules_status(set, i, NULL, 0) != RULE_STATUS_ON) continue;
+        for (int j = 0; j < r->ntrig; j++) {
+            const RuleTrigger *t = &r->trig[j];
+            if (t->kind != RULE_TRIG_HOTKEY || !t->key) continue;
+            const char *why = NULL;
+            if (!H.h) H.h = plat_hotkeys_start(hk_fired, NULL);
+            if (!H.h) {
+                why = "Windows can't set hotkeys now.";
+            } else if (H.n >= HK_MAX) {
+                why = "Conqueror can set 64 hotkeys at most.";
+            } else {
+                int id = H.next_id;
+                H.next_id = id >= 0xBFFF ? 1 : id + 1;
+                plat_lock(&H.lock);   /* the entry is there before the key can fire */
+                HkEntry *e = &H.e[H.n++];
+                e->id = id;
+                snprintf(e->file, sizeof e->file, "%s", r->file);
+                snprintf(e->name, sizeof e->name, "%s", r->name);
+                plat_unlock(&H.lock);
+                PlatErr err = plat_hotkey_add(H.h, id, t->mods, t->key);
+                if (err) {
+                    plat_lock(&H.lock);
+                    for (int k = 0; k < H.n; k++)
+                        if (H.e[k].id == id) { H.e[k] = H.e[--H.n]; break; }
+                    plat_unlock(&H.lock);
+                    why = hk_error_text(err);
+                }
+            }
+            if (why && !hk_in(H.fail, H.nfail, r->file, r->name) && H.nfail < HK_MAX) {
+                HkFail *f = &H.fail[H.nfail++];
+                snprintf(f->file, sizeof f->file, "%s", r->file);
+                snprintf(f->name, sizeof f->name, "%s", r->name);
+                snprintf(f->text, sizeof f->text, "%s", why);
+                if (!toast[0] && !hk_in(old, nold, r->file, r->name)) snprintf(toast, sizeof toast, "Rule \"%s\": %s", r->name, why);
+            }
+        }
+    }
+    if (set) rules_release(set);
+    if (toast[0]) app_toast("%s", toast);
+}
+
+static const char *hk_fail_text(const char *file, const char *name) {
+    for (int i = 0; i < H.nfail; i++)
+        if (!strcmp(H.fail[i].file, file) && !strcmp(H.fail[i].name, name)) return H.fail[i].text;
+    return NULL;
+}
+
+/* ---- the item menu ----------------------------------------------------------------------------------------------- */
+
+/* Finds the rules that the item menu shows: rules that are on, with a `context` trigger, whose conditions match all
+ * of the items. ui_context.c calls this when the menu opens (the files are read one time, not each frame). */
+void ui_rules_context_prepare(const wchar_t *const *paths, int n) {
+    ctx_free();
+    if (!paths || n <= 0 || !R.started) return;
+    const RuleSet *set = rules_acquire();
+    if (!set) return;
+    bool any = false;
+    for (int i = 0; i < set->count && !any; i++) {
+        bool ctx = false;
+        for (int j = 0; j < set->rules[i].ntrig; j++)
+            if (set->rules[i].trig[j].kind == RULE_TRIG_CONTEXT) ctx = true;
+        any = ctx && rules_status(set, i, NULL, 0) == RULE_STATUS_ON;
+    }
+    if (!any) { rules_release(set); return; }
+    X.paths = calloc((size_t)n, sizeof *X.paths);
+    RuleItem *items = calloc((size_t)n, sizeof *items);
+    if (!X.paths || !items) { free(items); rules_release(set); ctx_free(); return; }
+    for (int k = 0; k < n; k++) {
+        char *u8 = u8_dup_w(paths[k]);
+        if (!u8) continue;
+        X.paths[X.npaths++] = u8;
+        RuleItem *it = &items[X.npaths - 1];
+        it->path = u8;
+        wchar_t api[ADDR_MAX + 8];
+        PlatFileInfo fi;
+        path_for_api(api, countof(api), paths[k]);
+        if (plat_path_info(api, true, &fi)) {
+            it->is_dir = (fi.attrs & PLAT_ATTR_DIRECTORY) != 0;
+            it->size = fi.size;
+            it->modified = fi.written;
+            it->created = fi.created;
+        }
+    }
+    uint64_t now = plat_time_now();
+    for (int i = 0; i < set->count && X.n < CTX_MAX; i++) {
+        const Rule *r = &set->rules[i];
+        const char *label = NULL;
+        for (int j = 0; j < r->ntrig && !label; j++)
+            if (r->trig[j].kind == RULE_TRIG_CONTEXT) label = r->trig[j].label ? r->trig[j].label : r->name;
+        if (!label || rules_status(set, i, NULL, 0) != RULE_STATUS_ON) continue;
+        bool all = X.npaths > 0;
+        for (int k = 0; k < X.npaths && all; k++) all = rules_match(r, &items[k], now);
+        if (!all) continue;
+        snprintf(X.rule[X.n].file, sizeof X.rule[0].file, "%s", r->file);
+        snprintf(X.rule[X.n].name, sizeof X.rule[0].name, "%s", r->name);
+        snprintf(X.rule[X.n].label, sizeof X.rule[0].label, "%s", label);
+        X.n++;
+    }
+    free(items);
+    rules_release(set);
+}
+
+int ui_rules_context_count(void) { return X.n; }
+const char *ui_rules_context_label(int i) { return i >= 0 && i < X.n ? X.rule[i].label : ""; }
+
+bool ui_rules_context_run(int i) {
+    if (i < 0 || i >= X.n) return false;
+    bool ok = rules_fire(X.rule[i].file, X.rule[i].name, RULE_TRIG_CONTEXT, (const char *const *)X.paths, X.npaths);
+    if (!ok) app_toast("Rule \"%s\" can't run now.", X.rule[i].name);
+    return ok;
+}
+
+/* ---- the Rules sheet --------------------------------------------------------------------------------------------- */
+
+static BareColor tint(BareColor c, int a) { c.a = (uint8_t)a; return c; }
+
+static void title_row(uint32_t glyph, const char *text, BareColor c) {
+    bare_row(.gap = 10, .align = BARE_CENTER) {
+        ui_icon(glyph, 18, c);
+        bare_text(text, .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text, .shadow = L.text_shadow);
+    }
+}
+
+static void body(const char *text, BareColor c) {
+    bare_text(text, .font = app.font, .size = L.font, .color = c, .shadow = L.text_shadow);
+}
+
+static void chip(const char *text, BareColor c) {
+    bare_stack(.height = 22, .pad = { 0, 9, 0, 9 }, .align = BARE_CENTER, .radius = L.r_chip, .color = tint(c, 46),
+               .border = 1, .border_color = tint(c, 130)) {
+        bare_text(text, .font = app.font, .size = 11.5f, .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true);
+    }
+}
+
+static const char *status_text(RuleStatus s, const Rule *r) {
+    switch (s) {
+    case RULE_STATUS_ON: return "On";
+    case RULE_STATUS_PAUSED: return "Paused";
+    case RULE_STATUS_OFF: return "Off";
+    case RULE_STATUS_NEEDS_REVIEW: return "Needs review";
+    case RULE_STATUS_WAITS:
+        return r && r->ntrig && r->trig[0].kind == RULE_TRIG_DOWNLOAD ? "Waits for downloads" : "Waits for the network";
+    }
+    return "";
+}
+
+static BareColor status_color(RuleStatus s) {
+    switch (s) {
+    case RULE_STATUS_ON: return L.good;
+    case RULE_STATUS_PAUSED: case RULE_STATUS_NEEDS_REVIEW: return L.warn;
+    default: return L.faint;
+    }
+}
+
+static void log_read(void) {
+    if (!V.rows) V.rows = calloc(50, sizeof *V.rows);
+    V.nrows = V.rows ? rules_log_read(V.rows, 50) : 0;
+    V.log_gen = log_gen;
+    if (V.shown_run) {   /* keep the run that is open, when it is still in the log */
+        bool there = false;
+        for (int i = 0; i < V.nrows; i++) there = there || V.rows[i].id == V.shown_run;
+        if (!there) V.shown_run = 0;
+    }
+}
+
+static void log_items_read(int64_t id) {
+    if (!V.items) V.items = calloc(100, sizeof *V.items);
+    V.nitems = V.items ? rules_log_items(id, V.items, 100) : 0;
+}
+
+/* Opens the review sheet: it reads the text of the file in the rules folder. */
+static bool review_open(const char *file) {
+    RuleFileInfo fi;
+    if (!rules_file_info(file, &fi) || !rules_folder()) return false;
+    free(Rv.text);
+    memset(&Rv, 0, sizeof Rv);
+    Rv.text = calloc((size_t)RULES_MAX_FILE_BYTES + 2, 1);
+    if (!Rv.text) return false;
+    wchar_t w[300], full[ADDR_MAX], api[ADDR_MAX + 8];
+    w_from_u8(w, countof(w), file, -1);
+    if (!path_join(full, ADDR_MAX, rules_folder(), w)) return false;
+    path_for_api(api, countof(api), full);
+    PlatFile *f = plat_file_open(api, PLAT_OPEN_READ | PLAT_SHARE_ALL);
+    if (f) {
+        uint64_t size = 0;
+        plat_file_size(f, &size);
+        uint32_t got = 0;
+        /* the same bytes as rules_reload: at most RULES_MAX_FILE_BYTES + 1 (a longer file is an error) */
+        plat_file_read(f, Rv.text, (uint32_t)(size > RULES_MAX_FILE_BYTES ? RULES_MAX_FILE_BYTES + 1 : size), &got);
+        rules_bytes_hash(Rv.text, got, Rv.hash);
+        Rv.text_cut = size > RULES_MAX_FILE_BYTES;
+        Rv.text[got > RULES_MAX_FILE_BYTES ? RULES_MAX_FILE_BYTES : got] = 0;
+        plat_file_close(f);
+    } else {
+        snprintf(Rv.text, 200, "Conqueror can't read this file.");
+    }
+    snprintf(Rv.file, sizeof Rv.file, "%s", file);
+    Rv.source = fi.source;
+    Rv.open = true;
+    app.menu = MENU_NONE;
+    return true;
+}
+
+void ui_rules_show(bool log) {
+    if (!ensure_started()) { app_toast("Rules can't run now."); return; }
+    V.open = true;
+    V.tab = log ? TAB_LOG : TAB_RULES;
+    V.shown_run = 0;
+    if (log) log_read();
+    app.menu = MENU_NONE;
+}
+
+/* The toast "A new rule file needs review." has a Review button. */
+void ui_rules_review_first(void) {
+    RuleFileInfo files[64];
+    int n = ensure_started() ? rules_files(files, countof(files)) : 0;
+    for (int i = 0; i < n; i++)
+        if (files[i].needs_review) { review_open(files[i].name); return; }
+    ui_rules_show(false);
+}
+
+bool ui_rules_sheet_open(void) { return R.stage == ST_ASK || V.open || Rv.open; }
+
+static void tab_button(int i, const char *name) {
+    bool on = V.tab == i;
+    bare_row(.id = BARE_IDI("rules_tab", (uint32_t)i), .height = 30, .pad = { 0, 14, 0, 14 }, .align = BARE_CENTER,
+             .radius = L.r_chip, .color = on ? L.accent_soft : BARE_CLEAR, .border = 1,
+             .border_color = on ? tint(L.accent, 120) : L.hairline, .hover = { .color = on ? L.accent_soft : L.hover },
+             .a11y = { .role = BARE_ROLE_TAB, .label = name, .selected = on, .index = i + 1, .count = 2 },
+             .focusable = true, .focus = { .border_color = L.accent }, .animate = L.fast) {
+        BareState s = bare_this();
+        if (s.clicked || (s.focused && bare_key_pressed(BARE_KEY_ENTER))) {
+            if (V.tab != i) {
+                V.tab = i;
+                V.shown_run = 0;
+                if (i == TAB_LOG) log_read();
+            }
+        }
+        bare_text(name, .font = app.font, .size = 12.5f, .color = on ? L.text : L.muted, .nowrap = true,
+                  .weight = on ? BARE_SEMIBOLD : BARE_REGULAR, .shadow = L.text_shadow);
+    }
+}
+
+/* A rule in the Rules tab: its state, its buttons and its errors. */
+static void rule_card(const RuleSet *set, int i) {
+    const Rule *r = &set->rules[i];
+    char msg[200] = "", trig[300] = "", label[400], sub[700];
+    RuleStatus st = rules_status(set, i, msg, sizeof msg);
+    bool all = rules_paused_all();
+    if (r->ntrig) rules_describe(&r->trig[0], trig, sizeof trig);
+    if (r->ntrig > 1) {
+        size_t n = strlen(trig);
+        snprintf(trig + n, sizeof trig - n, " (and %d more)", r->ntrig - 1);
+    }
+    snprintf(label, sizeof label, "Rule %s, %s", r->name, status_text(st, r));
+    snprintf(sub, sizeof sub, "%s. File: %s", trig, r->file);
+    const char *hk = hk_fail_text(r->file, r->name);
+    char b_pause[200], b_run[200], b_review[200];
+    snprintf(b_pause, sizeof b_pause, "%s rule %s", st == RULE_STATUS_PAUSED && !all ? "Resume" : "Pause", r->name);
+    snprintf(b_run, sizeof b_run, "Run rule %s now", r->name);
+    snprintf(b_review, sizeof b_review, "Review rule file %s", r->file);
+    bare_column(.id = BARE_IDI("rules_card", (uint32_t)i), .width = BARE_GROW, .padding = 10, .gap = 4, .radius = L.r_card,
+                .color = L.card, .border = 1, .border_color = L.card_border,
+                .a11y = { .role = BARE_ROLE_GROUP, .label = label }) {
+        bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
+            chip(status_text(st, r), status_color(st));
+            bare_column(.width = BARE_GROW, .gap = 1) {
+                bare_text(r->name, .font = app.font, .size = L.font + 0.5f, .weight = BARE_SEMIBOLD, .color = L.text,
+                          .shadow = L.text_shadow);
+                bare_text(sub, .font = app.font, .size = 12, .color = L.muted, .shadow = L.text_shadow);
+            }
+            if (st == RULE_STATUS_NEEDS_REVIEW) {
+                if (ui_button_named(BARE_IDI("rules_review", (uint32_t)i), 0, "Review", b_review, true, true).clicked)
+                    review_open(r->file);
+            }
+            if (st == RULE_STATUS_ON || st == RULE_STATUS_PAUSED) {
+                bool resume = st == RULE_STATUS_PAUSED && !all;
+                if (ui_button_named(BARE_IDI("rules_pause", (uint32_t)i), 0, resume ? "Resume" : "Pause", b_pause, !all, false).clicked) {
+                    rules_pause(r->file, r->name, !resume);
+                    H.dirty = true;
+                }
+                if (ui_button_named(BARE_IDI("rules_runnow", (uint32_t)i), IC_PLAY, "Run now", b_run, true, false).clicked) {
+                    if (ui_rules_run_now(r->name, active_tab())) V.close_after = true;
+                }
+            }
+        }
+        if (hk) bare_text(hk, .font = app.font, .size = 12, .color = L.danger, .shadow = L.text_shadow);
+        if (msg[0]) bare_text(msg, .font = app.font, .size = 12, .color = L.danger, .shadow = L.text_shadow);
+        for (int k = 0; k < set->issue_count; k++) {
+            const RuleIssue *is = &set->issues[k];
+            if (strcmp(is->file, r->file) || strcmp(is->rule, r->name)) continue;
+            char line[400];
+            snprintf(line, sizeof line, "%s, line %d: %s", is->file, is->line, is->text);
+            bare_text(line, .font = app.font, .size = 12, .color = is->warning ? L.muted : L.danger, .shadow = L.text_shadow);
+        }
+    }
+}
+
+/* Errors of a rule that did not load, grouped by file and rule name. */
+static void issue_cards(const RuleSet *set) {
+    for (int k = 0; k < set->issue_count; k++) {
+        const RuleIssue *is = &set->issues[k];
+        bool loaded = false;
+        for (int i = 0; i < set->count && !loaded; i++)
+            loaded = !strcmp(set->rules[i].file, is->file) && !strcmp(set->rules[i].name, is->rule);
+        if (loaded) continue;
+        bool first = true;   /* the first issue of this file and rule */
+        for (int m = 0; m < k && first; m++)
+            first = strcmp(set->issues[m].file, is->file) || strcmp(set->issues[m].rule, is->rule);
+        if (!first) continue;
+        char label[400];
+        snprintf(label, sizeof label, "Rule %s in %s, has errors", is->rule[0] ? is->rule : "with no name", is->file);
+        bare_column(.id = BARE_IDI("rules_bad", (uint32_t)k), .width = BARE_GROW, .padding = 10, .gap = 4, .radius = L.r_card,
+                    .color = L.card, .border = 1, .border_color = tint(L.danger, 130),
+                    .a11y = { .role = BARE_ROLE_GROUP, .label = label }) {
+            bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
+                chip("Has errors", L.danger);
+                bare_text(is->rule[0] ? is->rule : is->file, .font = app.font, .size = L.font + 0.5f, .weight = BARE_SEMIBOLD,
+                          .color = L.text, .shadow = L.text_shadow);
+            }
+            for (int m = k; m < set->issue_count; m++) {
+                const RuleIssue *o = &set->issues[m];
+                if (strcmp(o->file, is->file) || strcmp(o->rule, is->rule)) continue;
+                char line[400];
+                snprintf(line, sizeof line, "%s, line %d: %s", o->file, o->line, o->text);
+                bare_text(line, .font = app.font, .size = 12, .color = o->warning ? L.muted : L.danger, .shadow = L.text_shadow);
+            }
+        }
+    }
+}
+
+static void rules_tab(void) {
+    const RuleSet *set = rules_acquire();
+    RuleFileInfo files[64];
+    int nf = rules_files(files, countof(files));
+    bare_column(.id = BARE_ID("rules_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .gap = 6,
+                .a11y = { .role = BARE_ROLE_LIST, .label = "Rules" }) {
+        if (rules_paused_all()) body("All rules are paused.", L.warn);
+        for (int i = 0; set && i < set->count; i++) rule_card(set, i);
+        if (set) issue_cards(set);
+        for (int f = 0; f < nf; f++) {   /* a file that needs review and has no rule that loaded */
+            if (!files[f].needs_review) continue;
+            bool has = false;
+            for (int i = 0; set && i < set->count && !has; i++) has = !strcmp(set->rules[i].file, files[f].name);
+            if (has) continue;
+            char label[400], b[400];
+            snprintf(label, sizeof label, "Rule file %s, needs review", files[f].name);
+            snprintf(b, sizeof b, "Review rule file %s", files[f].name);
+            bare_row(.id = BARE_IDI("rules_file", (uint32_t)f), .width = BARE_GROW, .padding = 10, .gap = 10, .radius = L.r_card,
+                     .align = BARE_CENTER, .color = L.card, .border = 1, .border_color = L.card_border,
+                     .a11y = { .role = BARE_ROLE_GROUP, .label = label }) {
+                chip("Needs review", L.warn);
+                bare_text(files[f].name, .font = app.font, .size = L.font + 0.5f, .weight = BARE_SEMIBOLD, .color = L.text,
+                          .shadow = L.text_shadow);
+                bare_box(.width = BARE_GROW);
+                if (ui_button_named(BARE_IDI("rules_file_review", (uint32_t)f), 0, "Review", b, true, true).clicked)
+                    review_open(files[f].name);
+            }
+        }
+        if ((!set || !set->count) && !(set && set->issue_count) && nf == 0)
+            body("There are no rules. Type :rules new to make one.", L.muted);
+    }
+    if (set) rules_release(set);
+}
+
+static void time_text(char *out, int cap, int64_t ms) {
+    PlatDate d = { 0 };
+    uint64_t ft = (uint64_t)ms * 10000ull + 116444736000000000ull;   /* ms since 1970 to a file time */
+    plat_time_to_local(ft, &d);
+    snprintf(out, (size_t)cap, "%04d-%02d-%02d %02d:%02d", d.year, d.month, d.day, d.hour, d.minute);
+}
+
+static void log_tab(void) {
+    if (V.log_gen != log_gen) log_read();
+    bare_column(.id = BARE_ID("rules_log"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .gap = 4,
+                .a11y = { .role = BARE_ROLE_LIST, .label = "Run log" }) {
+        if (!V.nrows) body("The rules did not run yet.", L.muted);
+        for (int i = 0; i < V.nrows; i++) {
+            const RuleLogRow *row = &V.rows[i];
+            char when[32], label[700];
+            const char *what = row->message[0] ? row->message : row->outcome;
+            time_text(when, sizeof when, row->started_at);
+            snprintf(label, sizeof label, "%s, rule %s, %s: %s", when, row->name, row->trigger, what);
+            bool open = V.shown_run == row->id;
+            bare_column(.width = BARE_GROW, .gap = 2) {
+                bare_row(.id = BARE_IDI("rules_logrow", (uint32_t)i), .width = BARE_GROW, .padding = 8, .gap = 10,
+                         .align = BARE_CENTER, .radius = L.r_control, .color = open ? L.sel : L.card, .border = 1,
+                         .border_color = L.card_border, .hover = { .color = open ? L.sel_hover : L.card_hover },
+                         .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = label, .selected = open, .index = i + 1,
+                                   .count = V.nrows },
+                         .focusable = true, .focus = { .border_color = L.accent }, .animate = L.fast) {
+                    BareState s = bare_this();
+                    if (s.clicked || (s.focused && bare_key_pressed(BARE_KEY_ENTER))) {
+                        V.shown_run = open ? 0 : row->id;
+                        if (!open) log_items_read(row->id);
+                    }
+                    ui_icon(open ? IC_CHEVRON_D : IC_CHEVRON_R, 12, L.muted);
+                    bare_text(when, .font = app.font, .size = 12, .color = L.muted, .nowrap = true);
+                    bare_text(row->name, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text,
+                              .nowrap = true);
+                    bare_text(row->trigger, .font = app.font, .size = 12, .color = L.muted, .nowrap = true);
+                    bare_box(.width = BARE_GROW);
+                    bare_text(what, .font = app.font, .size = 12.5f, .color = L.text, .nowrap = true);
+                }
+                if (open) {
+                    bare_column(.width = BARE_GROW, .pad = { 2, 10, 6, 28 }, .gap = 2) {
+                        if (!V.nitems) body("No items were saved for this run.", L.muted);
+                        for (int k = 0; k < V.nitems; k++) {
+                            const RuleLogItemRow *it = &V.items[k];
+                            char line[2200];
+                            snprintf(line, sizeof line, "%s: %s %s%s%s", it->outcome, it->action, it->src,
+                                     it->dst[0] ? " to " : "", it->dst);
+                            bare_text(line, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* Esc for the sheets. Bare uses the first Esc to remove the focus from a button, and then bare_key_pressed does not
+ * show it. A sheet must close at the first Esc (Esc means Don't run or Keep off), so this also looks at the key
+ * state: a key that went down since the last frame. ui_rules_sheet calls it one time for each frame. */
+static bool esc_now;
+static void esc_update(void) {
+    static bool prev;
+    bool down = bare_key_down(BARE_KEY_ESCAPE);
+    esc_now = bare_key_pressed(BARE_KEY_ESCAPE) || (down && !prev);
+    prev = down;
+}
+
+static void rules_sheet(bool top) {
+    if (top && esc_now) { V.open = false; return; }
+    float w = app.win.x - 60 < 780 ? app.win.x - 60 : 780, h = app.win.y - 80 < 600 ? app.win.y - 80 : 600;
+    char folder[ADDR_MAX * 3] = "";
+    if (rules_folder()) u8_from_w(folder, sizeof folder, rules_folder(), -1);
+    bool all = rules_paused_all();
+    bare_stack(.id = BARE_ID("rules_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .a11y = { .role = BARE_ROLE_DIALOG, .label = "Rules" },
+               .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
+        bare_column(.id = BARE_ID("rules_sheet"), .width = w, .height = h, .padding = 22, .gap = 12,
+                    .radius = L.liquid ? 26.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                    .shadow = L.float_shadow, .animate = L.ui) {
+            bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER) {
+                title_row(IC_AUTOMATION, "Rules", L.accent);
+                bare_box(.width = BARE_GROW);
+                bare_row(.gap = 6, .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Rules sections" }) {
+                    tab_button(TAB_RULES, "Rules");
+                    tab_button(TAB_LOG, "Run log");
+                }
+            }
+            bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
+                if (V.tab == TAB_RULES) {
+                    if (ui_button(BARE_ID("rules_pause_all"), 0, all ? "Resume all" : "Pause all", true, false).clicked) {
+                        rules_pause_all(!all);
+                        H.dirty = true;
+                        app_toast(all ? "All rules can run again." : "All rules are paused.");
+                    }
+                    if (ui_button(BARE_ID("rules_folder"), IC_FOLDER, "Open folder", true, false).clicked) {
+                        ui_rules_open_folder();
+                        V.close_after = true;
+                    }
+                    if (ui_button(BARE_ID("rules_reload"), IC_REFRESH, "Reload", true, false).clicked) ui_rules_reload_now();
+                } else if (ui_button(BARE_ID("rules_log_refresh"), IC_REFRESH, "Refresh", true, false).clicked) {
+                    log_read();
+                }
+                bare_text(folder, .font = app.font, .size = 11.5f, .color = L.faint, .nowrap = true, .ellipsis = true);
+            }
+            if (V.tab == TAB_RULES) rules_tab();
+            else log_tab();
+            bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+                if (ui_button(BARE_ID("rules_close"), 0, "Close", true, true).clicked) V.open = false;
+            }
+        }
+    }
+    if (V.close_after) { V.open = false; V.close_after = false; }
+}
+
+/* ---- the review sheet -------------------------------------------------------------------------------------------- */
+
+static const char *origin_text(RuleSource s) {
+    switch (s) {
+    case RULE_SRC_INTERNET: return "It came from the internet.";
+    case RULE_SRC_DOWNLOAD: return "It came from a download.";
+    case RULE_SRC_ARCHIVE: return "It came from an archive.";
+    case RULE_SRC_PEER: return "It came from another computer.";
+    default: return "Conqueror didn't make it.";
+    }
+}
+
+static void review_sheet(void) {
+    if (esc_now) Rv.answer = 2;   /* Esc: Keep off */
+    const char *title = "Review this rule file";
+    char head[400];
+    snprintf(head, sizeof head, "%s File: %s", origin_text(Rv.source), Rv.file);
+    const RuleSet *set = rules_acquire();
+    float w = app.win.x - 60 < 680 ? app.win.x - 60 : 680;
+    bare_stack(.id = BARE_ID("rules_review_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .a11y = { .role = BARE_ROLE_DIALOG, .label = title },
+               .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
+        bare_column(.id = BARE_ID("rules_review_sheet"), .width = w, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
+                    .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
+                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+            title_row(IC_LOCK, title, L.warn);
+            body(head, L.text);
+            body("The rules in this file:", L.muted);
+            bare_column(.id = BARE_ID("rules_review_rules"), .width = BARE_GROW, .height = 120, .scroll = BARE_SCROLL_Y,
+                        .padding = 10, .gap = 6, .radius = L.liquid ? 12.0f : 4.0f, .color = L.field, .border = 1,
+                        .border_color = L.hairline, .a11y = { .role = BARE_ROLE_LIST, .label = "Rules in this file" }) {
+                int shown = 0;
+                for (int i = 0; set && i < set->count; i++) {
+                    const Rule *r = &set->rules[i];
+                    if (strcmp(r->file, Rv.file)) continue;
+                    shown++;
+                    char trig[300] = "";
+                    if (r->ntrig) rules_describe(&r->trig[0], trig, sizeof trig);
+                    bare_column(.width = BARE_GROW, .gap = 1) {
+                        bare_text(r->name, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text);
+                        bare_text(trig, .font = app.font, .size = 12, .color = L.muted);
+                        for (int a = 0; a < r->nact; a++) {
+                            char line[700];
+                            snprintf(line, sizeof line, "Then: %s", r->act[a].text ? r->act[a].text : "(script)");
+                            bare_text(line, .font = app.font, .size = 12, .color = L.text);
+                        }
+                    }
+                }
+                if (!shown) body("No rule of this file loaded. Look at the errors in the Rules sheet.", L.muted);
+            }
+            body(Rv.text_cut ? "The text of the file (the first 256 KB):" : "The text of the file:", L.muted);
+            /* Plain text in a scroll area, not a field: a field takes the first Esc to leave itself, and Esc must
+             * always mean "Keep off". */
+            bare_column(.id = BARE_ID("rules_review_text"), .width = BARE_GROW, .height = 190, .scroll = BARE_SCROLL_Y,
+                        .padding = 10, .radius = 10, .color = L.field, .border = 1, .border_color = L.hairline,
+                        .a11y = { .role = BARE_ROLE_GROUP, .label = "Text of the rule file" }) {
+                bare_text(Rv.text, .font = BARE_MONO, .size = 12, .color = L.text);
+            }
+            bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+                if (ui_button_named(BARE_ID("rules_review_off"), 0, "Keep off", "Keep this rule file off", true, false).clicked) Rv.answer = 2;
+                if (ui_button_named(BARE_ID("rules_review_on"), IC_CHECK, "Turn on", "Turn on this rule file", true, true).clicked)
+                    Rv.answer = 1;
+            }
+            body("If you choose Keep off, the rules of this file do not run.", L.muted);
+        }
+    }
+    if (set) rules_release(set);
+    if (Rv.answer == 1) {
+        if (rules_review(Rv.file, Rv.hash, true)) {
+            reload();
+            app_toast("Turned on the rules of %s.", Rv.file);
+        } else {   /* the file changed after the sheet read it: show the new text, and keep the file in review */
+            char file[260];
+            snprintf(file, sizeof file, "%s", Rv.file);
+            reload();
+            if (review_open(file)) {
+                app_toast("The file changed. Review it again.");
+                bare_wake_in(0.0f);
+                return;
+            }
+        }
+    }
+    if (Rv.answer) {
+        free(Rv.text);
+        memset(&Rv, 0, sizeof Rv);
+        bare_wake_in(0.0f);
+    }
+}
+
+/* ---- the dry run sheet ------------------------------------------------------------------------------------------- */
+
+static void dry_sheet(void) {
+    if (esc_now) { R.answer = 2; bare_wake_in(0.0f); return; }   /* Esc: Don't run */
+    const char *title = "Check what this rule does";
+    char head[200], more[64];
+    snprintf(head, sizeof head, "Rule \"%s\" will:", R.name);
+    bare_stack(.id = BARE_ID("rules_dry_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .a11y = { .role = BARE_ROLE_DIALOG, .label = title },
+               .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
+        bare_column(.id = BARE_ID("rules_dry_sheet"), .width = 560, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
+                    .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
+                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+            title_row(IC_PLAY, title, L.accent);
+            body(head, L.text);
+            bare_column(.width = BARE_GROW, .padding = 10, .gap = 3, .radius = L.liquid ? 12.0f : 4.0f, .color = L.field,
+                        .border = 1, .border_color = L.hairline,
+                        .a11y = { .role = BARE_ROLE_LIST, .label = "What the rule will do" }) {
+                for (int i = 0; i < R.nlines; i++)
+                    bare_text(R.lines[i], .font = app.font, .size = 12.5f, .color = L.text, .nowrap = true, .ellipsis = true);
+                if (R.more) {
+                    snprintf(more, sizeof more, "and %d more", R.more);
+                    bare_text(more, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true);
+                }
+            }
+            if (R.caution) body("Items with the same name in the destination will be replaced.", L.danger);
+            bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+                bool no = ui_button_named(BARE_ID("rules_dry_no"), 0, "Don't run", "Don't run the rule", true, false).clicked;
+                bool go = ui_button_named(BARE_ID("rules_dry_run"), IC_PLAY, "Run", "Run the rule", true, true).clicked;
+                if (no) R.answer = 2;
+                else if (go) R.answer = 1;
+            }
+            body("If you choose Don't run, the rule is paused.", L.muted);
+        }
+    }
+    if (R.answer) bare_wake_in(0.0f);
+}
+
+void ui_rules_sheet(void) {
+    esc_update();
+    if (R.stage == ST_ASK) {
+        dry_sheet();
+    } else if (Rv.open) {
+        if (V.open) rules_sheet(false);   /* under the review sheet: it does not take Esc */
+        review_sheet();
+    } else if (V.open) {
+        rules_sheet(true);
+    }
+}

@@ -8,6 +8,7 @@
 #include "plat/plat_ui.h"
 #include "addr.h"
 #include "ops.h"
+#include "ui_commands.h"
 
 typedef enum SheetKind { SHEET_NONE = 0, SHEET_NEW, SHEET_RENAME, SHEET_DELETE, SHEET_GROUP, SHEET_TEXT, SHEET_PNG, SHEET_CLOUD } SheetKind;
 
@@ -43,9 +44,21 @@ static struct {
     uint32_t tab;
     bool permanent;
     char first[NAME_MAX_U8];
+    wchar_t **paths;           /* the items of the job, for the outcome */
+    int count;
 } J;
 
+/* The outcome of the last delete job (ui_ops_last). */
+static struct {
+    uint64_t seq;
+    UiJobKind kind;
+    OpsResult result;
+    int pairs;
+    UiJobPair pair[UI_JOB_PAIRS];
+} Last;
+
 bool ui_ops_sheet_open(void) { return S.kind != SHEET_NONE; }
+bool ui_ops_busy(void) { return J.job != NULL; }
 
 static bool busy(void) { return J.job || ui_xfer_busy(); }
 
@@ -327,6 +340,33 @@ void ui_ops_delete(Tab *t, bool permanent) {
     S.tab = t->uid;
 }
 
+static void start_delete(void);
+
+void ui_ops_delete_paths(const wchar_t *const *paths, int n, bool permanent) {
+    bool unattended = ui_cmd_unattended(NULL);
+    if (unattended && permanent) { app_toast("A rule can't delete items permanently."); return; }   /* a second guard */
+    if (n <= 0 || !paths) return;
+    if (busy()) { app_toast("Wait for the current operation to finish, then delete."); return; }
+    Tab *t = active_tab();
+    if (!t) return;
+    close_sheet();
+    S.paths = calloc((size_t)n, sizeof *S.paths);
+    for (int i = 0; S.paths && i < n; i++) {
+        if (!paths[i] || !paths[i][0] || !(S.paths[S.count] = w_dup(paths[i]))) continue;
+        if (S.count < DELETE_LISTED) u8_from_w(S.listed[S.count], NAME_MAX_U8, path_leaf(paths[i]), -1);
+        if (S.count == 0) {
+            uint32_t a = plat_attrs(paths[i]);
+            S.is_dir = a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY);
+        }
+        S.count++;
+    }
+    if (!S.count) { close_sheet(); return; }
+    S.permanent = permanent;
+    S.tab = t->uid;
+    S.kind = SHEET_DELETE;
+    if (unattended) start_delete();   /* the accepted dry run was the confirmation */
+}
+
 /* ---- doing it ------------------------------------------------------------------------------------------------ */
 
 static const char *name_problem(OpsName k, const char *name, char *buf, int cap) {
@@ -467,12 +507,49 @@ static void start_delete(void) {
     J.tab = S.tab;
     J.permanent = S.permanent;
     snprintf(J.first, sizeof J.first, "%s", S.listed[0]);
+    J.paths = S.paths;   /* the job keeps the list for the outcome */
+    J.count = S.count;
+    S.paths = NULL;
+    S.count = 0;
     close_sheet();
+}
+
+/* Keeps the outcome of the job that ended (ui_ops_last), then frees the list of the job. */
+static void keep_outcome(const OpsResult *r) {
+    for (int i = 0; i < Last.pairs; i++) free((void *)Last.pair[i].from);
+    memset(Last.pair, 0, sizeof Last.pair);
+    Last.seq++;
+    Last.kind = J.permanent ? UI_JOB_DELETE_PERMANENT : UI_JOB_DELETE;
+    Last.result = *r;
+    Last.pairs = 0;
+    for (int i = 0; i < J.count; i++) {
+        if (Last.pairs < UI_JOB_PAIRS) {
+            UiJobPair *p = &Last.pair[Last.pairs++];
+            p->state = ops_item(J.job, i, NULL, &p->error, NULL);
+            p->from = J.paths[i];   /* the outcome takes the string */
+            J.paths[i] = NULL;
+        }
+        free(J.paths[i]);
+    }
+    free(J.paths);
+    J.paths = NULL;
+    J.count = 0;
+}
+
+bool ui_ops_last(UiJobOutcome *out) {
+    if (!Last.seq) return false;
+    out->seq = Last.seq;
+    out->kind = Last.kind;
+    out->result = Last.result;
+    out->pairs = Last.pairs;
+    out->pair = Last.pair;
+    return true;
 }
 
 void ui_ops_update(void) {
     OpsResult r;
     if (!J.job || !ops_finished(J.job, &r)) return;
+    keep_outcome(&r);
     ops_free(J.job);
     J.job = NULL;
     ui_sizes_after_ops();

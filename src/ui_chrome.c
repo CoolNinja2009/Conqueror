@@ -10,6 +10,7 @@
 #include <string.h>
 
 static BareRect tab_rects[MAX_TABS];
+static BareRect coder_rect;         /* the Editor tab (ui_coder.c), after the folder tabs */
 static BareRect addr_rect;          /* the address box, for the suggestion popup */
 static BareRect search_rect;        /* the search box, for its menu of examples */
 static bool field_was_focused;
@@ -54,7 +55,7 @@ static void caption_buttons(void) {
             if (s.clicked) {
                 if (b[i].what == 0) bare_window_minimize();
                 else if (b[i].what == 1) bare_window_maximize();
-                else bare_window_close();
+                else ui_coder_window_close();   /* asks first when a document has changes */
             }
         }
     }
@@ -72,8 +73,10 @@ static void tab_glyph(const Tab *t, float size, BareColor c) {
 
 void ui_titlebar(void) {
     int close_i = -1, activate = -1;
+    bool coder_tab = ui_coder_tab_wanted(), coder_on = ui_coder_shown(), coder_click = false;
+    int slots = app.tab_count + (coder_tab ? 1 : 0);
     float avail = app.win.x - (L.liquid ? 200.0f : 230.0f);
-    float tab_w = app.tab_count ? avail / (float)app.tab_count : 200;
+    float tab_w = slots ? avail / (float)slots : 200;
     if (tab_w > 240) tab_w = 240;
     if (tab_w < 64) tab_w = 64;
     float h = L.liquid ? 34.0f : 34.0f;
@@ -86,7 +89,7 @@ void ui_titlebar(void) {
                  .gap = L.liquid ? 4.0f : 2.0f) {
             BareRect strip = bare_this().rect;
             /* The active tab's surface slides between tabs; declared first so labels sit on it. */
-            BareRect r = tab_rects[app.active < MAX_TABS ? app.active : 0];
+            BareRect r = coder_on ? coder_rect : tab_rects[app.active < MAX_TABS ? app.active : 0];
             if (r.w > 0) {
                 if (L.liquid) {
                     bare_box(.id = BARE_ID("tab_knob"), .position = BARE_ABSOLUTE, .x = r.x - strip.x, .y = r.y - strip.y,
@@ -102,10 +105,10 @@ void ui_titlebar(void) {
             }
             for (int i = 0; i < app.tab_count; i++) {
                 Tab *t = app.tabs[i];
-                bool on = i == app.active;
+                bool on = i == app.active && !coder_on;
                 bare_row(.id = BARE_IDI("tab", t->uid), .width = tab_w, .height = h, .pad = { 0, 6, 0, 12 }, .gap = 8,
                          .a11y = { .role = BARE_ROLE_TAB, .label = t->title, .selected = on, .index = i + 1,
-                                   .count = app.tab_count },
+                                   .count = slots },
                          .align = BARE_CENTER, .radius = L.liquid ? h / 2 : 8,
                          .hover = { .color = on ? BARE_CLEAR : L.hover }, .animate = L.fast,
                          .animate_layout = L.ui) {
@@ -127,6 +130,24 @@ void ui_titlebar(void) {
                     }
                 }
             }
+            if (coder_tab) {   /* the Editor tab (ui_coder.c): the open documents, after the folder tabs */
+                bool dot = ui_coder_unsaved() > 0;
+                bare_row(.id = BARE_ID("tab_coder"), .width = tab_w, .height = h, .pad = { 0, 12, 0, 12 }, .gap = 8,
+                         .a11y = { .role = BARE_ROLE_TAB, .label = "Editor", .selected = coder_on,
+                                   .index = app.tab_count + 1, .count = slots },
+                         .align = BARE_CENTER, .radius = L.liquid ? h / 2 : 8,
+                         .hover = { .color = coder_on ? BARE_CLEAR : L.hover }, .animate = L.fast, .animate_layout = L.ui) {
+                    BareState s = bare_this();
+                    coder_rect = s.rect;
+                    if (s.clicked) coder_click = true;
+                    ui_icon(IC_DOC, 14, coder_on ? L.text : L.muted);
+                    bare_text("Editor", .font = app.font, .size = L.font, .color = coder_on ? L.text : L.muted,
+                              .weight = coder_on && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .nowrap = true,
+                              .ellipsis = true, .shadow = L.text_shadow, .animate = L.fast);
+                    bare_box(.width = BARE_GROW);
+                    if (dot) bare_box(.width = 8, .height = 8, .radius = 4, .color = L.accent);   /* changes not saved */
+                }
+            }
         }
         BareState plus = ui_icon_button(BARE_ID("newtab"), IC_ADD, true, "New tab");
         if (plus.clicked) app_new_tab(LOC_HOME, NULL, true);
@@ -134,7 +155,11 @@ void ui_titlebar(void) {
         caption_buttons();
     }
     if (close_i >= 0) app_close_tab(close_i);
-    else if (activate >= 0 && (activate != app.active || app.pane)) { app.active = activate; app.pane = 0; app_end_edit(); }
+    else if (coder_click) ui_coder_show(true);
+    else if (activate >= 0) {
+        if (coder_on) ui_coder_show(false);   /* a folder tab hides the Editor tab */
+        if (activate != app.active || app.pane) { app.active = activate; app.pane = 0; app_end_edit(); }
+    }
 }
 
 /* ---- breadcrumbs ---------------------------------------------------------------------------- */

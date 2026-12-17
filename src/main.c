@@ -5,6 +5,7 @@
 #include "app.h"
 #include "plat/plat_ui.h"
 #include "ui_commands.h"
+#include "ui_rules.h"
 #include "arcview.h"
 #include "sizes.h"
 #include "catalog.h"
@@ -78,6 +79,7 @@ void app_toast(const char *fmt, ...) {
     bare_announce(app.toast, false);   /* screen readers say it without moving focus */
     app.toast_at = bare_time();
     app.toast_undo = false;
+    app.toast_review = false;
     bare_wake_in(2.6f);
 }
 
@@ -353,18 +355,24 @@ static bool ctrl(void) { return bare_key_down(BARE_KEY_CTRL); }
 static bool shift(void) { return bare_key_down(BARE_KEY_SHIFT); }
 static bool alt(void) { return bare_key_down(BARE_KEY_ALT); }
 
-/* F6 (Shift+F6 back): the sidebar, the first pane, the second pane when split, and round again. */
+/* F6 (Shift+F6 back): the sidebar, the first pane, the second pane when split, the editor (2) when one is on the
+ * screen, and round again. */
 static void cycle_focus(bool back) {
     app_end_edit();
-    int stops[3], n = 0, at = 0;
+    int stops[4], n = 0, at = 0;
     if (app.sidebar) stops[n++] = -1;
     stops[n++] = 0;
     if (app.split && app.pane2) stops[n++] = 1;
-    int here = app.nav_side ? -1 : app.pane;
+    if (ui_coder_focus_stop()) stops[n++] = 2;
+    int here = ui_coder_focused() ? 2 : app.nav_side ? -1 : app.pane;
     for (int i = 0; i < n; i++)
         if (stops[i] == here) at = i;
     int next = stops[(at + (back ? n - 1 : 1)) % n];
-    if (next < 0) {
+    if (here == 2 && next != 2) bare_focus(0);
+    if (next == 2) {
+        app.nav_side = false;
+        ui_coder_focus();
+    } else if (next < 0) {
         app.nav_side = true;
         ui_nav_enter(NAV_SIDE, ui_side_current());
     } else {
@@ -375,11 +383,17 @@ static void cycle_focus(bool back) {
     }
 }
 
+bool app_sheet_open(void) {
+    return ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_arc_sheet_open() || ui_history_sheet_open() ||
+           ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || app.review_open || ui_ctx_open() ||
+           ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open();
+}
+
 static void shortcuts(void) {
     Tab *t = active_tab();
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
         !ui_history_sheet_open() && !ui_settings_open_now() && !ui_getplayer_open() && !ui_rename_open_now() &&
-        !ui_arc_sheet_open()) {
+        !ui_arc_sheet_open() && !ui_rules_sheet_open() && !ui_coder_sheet_open()) {
         ui_palette_toggle();
         return;
     }
@@ -387,8 +401,7 @@ static void shortcuts(void) {
         ui_settings_open();
         return;
     }
-    if (ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_arc_sheet_open() || ui_history_sheet_open() || ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || app.review_open || ui_ctx_open() ||
-        ui_palette_open())
+    if (app_sheet_open())
         return;   /* a sheet takes the keys: Delete typed in its field stays there */
     static BareId menu_opener;   /* the button that had Bare's focus when the menu opened */
     static bool menu_was_open;
@@ -409,6 +422,10 @@ static void shortcuts(void) {
     }
     BareId f = bare_focused();
     bool in_field = f == BARE_ID("address") || f == BARE_ID("search");
+    /* The editor has the keys (the workspace is shown, or an editor has the focus): its own keys first (Ctrl+S,
+     * Ctrl+W, Ctrl+F, ...), and below the file-list keys do nothing (Delete, F2, type-to-select, Ctrl+Z). */
+    bool coder = !in_field && ui_coder_owns_keys();
+    if (coder && ui_coder_keys()) return;
 
     if ((ctrl() && bare_key_pressed(BARE_KEY_L)) || (alt() && bare_key_pressed(BARE_KEY_D)) ||
         (!in_field && bare_key_pressed(BARE_KEY_F4))) {
@@ -439,8 +456,13 @@ static void shortcuts(void) {
         return;
     }
     if (bare_key_pressed(BARE_KEY_F6)) { cycle_focus(shift()); return; }
-    if (ctrl() && bare_key_pressed(BARE_KEY_TAB) && app.tab_count > 1) {
-        app.active = (app.active + (shift() ? app.tab_count - 1 : 1)) % app.tab_count;
+    if (ctrl() && bare_key_pressed(BARE_KEY_TAB) && (app.tab_count > 1 || ui_coder_tab_wanted())) {
+        /* the Editor tab is in the cycle, after the folder tabs */
+        int slots = app.tab_count + (ui_coder_tab_wanted() ? 1 : 0);
+        int here = ui_coder_shown() ? app.tab_count : app.active;
+        int next = (here + (shift() ? slots - 1 : 1)) % slots;
+        ui_coder_show(next == app.tab_count);
+        if (next < app.tab_count) app.active = next;
         app.pane = 0;
         app_end_edit();
         return;
@@ -448,6 +470,7 @@ static void shortcuts(void) {
     if (ctrl() && !shift()) {
         for (int k = 0; k < 9; k++)
             if (bare_key_pressed((BareKey)(BARE_KEY_1 + k))) {
+                ui_coder_show(false);
                 app.active = k == 8 ? app.tab_count - 1 : (k < app.tab_count ? k : app.active);
                 app.pane = 0;
                 app_end_edit();
@@ -455,6 +478,7 @@ static void shortcuts(void) {
             }
     }
     if (!t) return;
+    if (coder) return;   /* no folder keys while the editor has the keys */
     if (alt() && bare_key_pressed(BARE_KEY_LEFT)) { app_end_edit(); tab_back(t); return; }
     if (alt() && bare_key_pressed(BARE_KEY_RIGHT)) { app_end_edit(); tab_forward(t); return; }
     if (alt() && bare_key_pressed(BARE_KEY_UP)) { app_end_edit(); tab_up(t); return; }
@@ -616,6 +640,10 @@ static void frame(void) {
     ui_dnd_frame();
     ui_ops_update();
     ui_xfer_update();
+    ui_rules_update();              /* after the jobs: a rule run reads the outcome of a job that ended */
+    ui_coder_frame();               /* the editor's loads and parse, before the keys */
+    bare_window_guard_close(ui_coder_unsaved() > 0);   /* the close of the window asks first (ui_coder.c) */
+    if (bare_window_close_asked()) ui_coder_window_close();
     shortcuts();
     update_title();
     settings_save();
@@ -662,6 +690,7 @@ static void frame(void) {
             }
         }
         ui_overlays();
+        ui_rules_sheet();           /* the dry run of a rule, above the other sheets */
     }
 }
 
@@ -716,6 +745,8 @@ int main(void) {
     sizes_load(app_wake);
     mark("loads");
     ui_commands_init();
+    ui_rules_init();                /* the rules load 1 second after the first frame */
+    ui_coder_init();                /* the editor's loader thread */
     ui_arc_init();                  /* before a restored tab lists an archive */
     mark("arc");
     media_load();
@@ -795,6 +826,8 @@ int main(void) {
     ui_files_quit();
     ui_arc_quit();                  /* stops archive jobs; their temporary files go */
     player_quit();                  /* each player saves where it was; mpv keeps playing */
+    ui_rules_shutdown();            /* the rules thread and the queue, before db_close */
+    ui_coder_quit();                /* the documents and the loader thread; changes were asked about */
     sizes_free();   /* before db_close */
     watch_free();
     media_free();

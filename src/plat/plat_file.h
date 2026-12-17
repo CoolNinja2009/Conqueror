@@ -119,6 +119,10 @@ bool plat_file_info(PlatFile *f, PlatFileInfo *out);
 /* Opens path with attribute access (folders too, links not followed when no_follow) and reads its info. */
 bool plat_path_info(const PlatChar *path, bool no_follow, PlatFileInfo *out);
 bool plat_same_file(const PlatFileInfo *a, const PlatFileInfo *b);
+/* The Mark of the Web of a file: the ZoneId in the stream path:Zone.Identifier (3 is the Internet). It reads 4 KB
+ * of the stream at most. -1 when the file has no such stream (or it cannot be opened). A stream with no ZoneId
+ * line gives 3, because something marked the file. */
+int  plat_zone_id(const PlatChar *path);
 
 /* ---- items by path --------------------------------------------------------------------------------------------- */
 
@@ -127,6 +131,11 @@ bool plat_make_dir(const PlatChar *path);
 bool plat_remove_dir(const PlatChar *path);        /* an empty folder */
 enum { PLAT_MOVE_REPLACE = 1, PLAT_MOVE_COPY_ALLOWED = 2, PLAT_MOVE_WRITE_THROUGH = 4 };
 bool plat_move(const PlatChar *from, const PlatChar *to, uint32_t flags);
+/* Replaces the file target with the file replacement, and makes no backup (Windows: ReplaceFileW). The target
+ * keeps its identity data: the ACL, the attributes, the creation time and the alternate data streams (the Mark of
+ * the Web). The replacement no longer exists after success. Returns PLAT_ERR_SUCCESS or the error. On failure the
+ * target does not change. PLAT_ERR_INVALID_FUNCTION or PLAT_ERR_NOT_SUPPORTED: the volume cannot do this. */
+PlatErr plat_replace_file(const PlatChar *target, const PlatChar *replacement);
 /* Makes a folder and the missing folders above it (SHCreateDirectoryExW). Returns PLAT_ERR_SUCCESS, or the error
  * (PLAT_ERR_ALREADY_EXISTS when it is there). */
 PlatErr plat_make_dirs(const PlatChar *path);

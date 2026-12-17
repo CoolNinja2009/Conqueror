@@ -428,6 +428,21 @@ the same commands. `docs/notes/commands.md` lists them all.
 - **More than one command** (separated by `;`, or a paste with line breaks) opens a review sheet first. The
   commands run one after another and stop at the first error. Each one that changes files still asks first.
 
+## Automation (milestone 11)
+
+Rules run commands when something happens: a file appears in a folder, a time comes, you press a hotkey, or you
+choose a row in the item menu. A rule is a few lines of YAML in `%LOCALAPPDATA%\Conqueror\rules`.
+`docs/notes/rules.md` gives the format and the limits, and `docs/notes/automation-examples.md` has 20 examples.
+
+- **`:rules show`** opens the Rules sheet: each rule with its state (On, Paused, Off, Needs review, Has errors),
+  Pause, Resume, Review and Run now, and the Run log tab. `:rules new` makes a rule file from an example.
+- **Safe by design.** A rules file that you did not make, or that came from the internet, needs your review
+  before it runs. A rule that changes files shows a dry run first. A rule can move, copy and put items in the
+  Recycle Bin. It cannot delete permanently or run a program. A rule that runs too often is paused.
+- **Hotkeys and the item menu.** A `hotkey` trigger sets a global hotkey for a rule that is on. A `context`
+  trigger adds a row to the item menu when the conditions match all selected items.
+- **Libyaml** (MIT) reads the rules files. `THIRD_PARTIES.md` has its entry.
+
 ## Build
 
 You need CMake 3.24 or later, and either Visual Studio 2022 (MSVC) or MinGW-w64 GCC with Ninja. Bare is
