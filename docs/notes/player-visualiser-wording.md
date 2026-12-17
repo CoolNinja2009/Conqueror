@@ -1,0 +1,85 @@
+# Player visualiser wording and manual test
+
+Wording is sentence case, no exclamation marks, and matches the strings in the app (`src/play/vis_ui.c`,
+`src/play/vis.c`). The plan is `docs/plans/m4-audio-visualiser.md` (section 2.7). The design note is
+`docs/notes/player-visualiser.md`.
+
+## Wording
+
+### The tab "Visualiser" of the options panel
+
+| Where it appears | Text |
+| --- | --- |
+| Tab button in the options panel (Ctrl+,) | Visualiser |
+| Heading of the tab | Visualiser |
+| Help line under the heading | Shows for files with no video. |
+| Button at the end of the tab | Reset to defaults |
+| Line under the row Mirror, when the layout is Ring (the chips are disabled) | Not available with the layout Ring. |
+| Accessible name of the scroll area of the tab | Visualiser |
+| Accessible name of the picture of the visualiser (role image) | Visualiser |
+
+The tab shows the row Style, then only the rows of the chosen style, then "Reset to defaults". The style Off shows
+only the row Style. Each row is a label above a group of chips. The chips have the role radio. Tab and Shift+Tab
+move between the chips, and Enter or Space selects one.
+
+### Status lines
+
+A status line shows under the help line only when it applies.
+
+| State | Text |
+| --- | --- |
+| No ffmpeg was found (`vis_find_ffmpeg`) | ffmpeg was not found. The visualiser cannot follow the sound. |
+| The source is not a local file (a network stream, an archive, an EDL), or ffmpeg cannot read it | The visualiser cannot follow this source. |
+| The device cannot make the canvases or the shaders of the style Particles (the picture uses the ASCII style with no glow) | Particles is not available on this device. |
+
+### The options
+
+The file is `player-visualiser.conf` in the state folder of the player (`%LOCALAPPDATA%\Conqueror`, or
+`CONQUEROR_STATE_DIR`). The first value is the default. The tab shows the choices in the order of the last column.
+
+| Key | Values | Label in the tab | Choices in the tab |
+| --- | --- | --- | --- |
+| `style` | `ascii`, `particles`, `off` | Style | ASCII spectrum, Particles, Off |
+| `sensitivity` | `auto`, `low`, `normal`, `high` | Sensitivity | Auto, Low, Normal, High |
+| `idle` | `yes`, `no` | Idle animation on pause | On, Off |
+| `ascii-layout` | `symmetric`, `linear`, `ring` | Layout | Symmetric, Left to right, Ring |
+| `ascii-chars` | `dense`, `blocks`, `dots`, `simple` | Characters | Dense, Blocks, Dots, Simple |
+| `ascii-colour` | `spectrum`, `white`, `green`, `amber`, `aurora`, `cover` | Colour | Spectrum, White, Green, Amber, Aurora, Cover art |
+| `ascii-mirror` | `yes`, `no` | Mirror | On, Off |
+| `ascii-density` | `normal`, `fine`, `large` | Density | Fine, Normal, Large |
+| `ascii-fall` | `normal`, `fast`, `slow` | Fall speed | Fast, Normal, Slow |
+| `ascii-peaks` | `yes`, `no` | Peak hold | On, Off |
+| `ascii-glow` | `yes`, `no` | Glow | On, Off |
+| `particles-colour` | `cover`, `blue`, `violet`, `pink`, `amber`, `green`, `white` | Colour | Cover art, Blue, Violet, Pink, Amber, Green, White |
+| `particles-count` | `normal`, `few`, `many` | Particles | Few, Normal, Many |
+| `particles-ring` | `line`, `bars`, `dots` | Ring | Bars, Line, Dots |
+| `particles-bass` | `normal`, `low`, `high` | Bass sensitivity | Low, Normal, High |
+| `particles-shake` | `yes`, `no` | Camera shake | On, Off |
+
+The chips Blocks and Dots show only when a font with these characters is available (JetBrains Mono, else
+Cascadia Mono). The style Particles shows no logo and no name.
+
+### Script messages
+
+A script or the IPC pipe can set an option: `script-message conqueror-vis <key> <value>`, for example
+`script-message conqueror-vis ascii-layout ring`. `script-message conqueror-vis reset` sets the defaults. The
+player keeps the change in `player-visualiser.conf`.
+
+## Manual test
+
+Use a disposable folder under `%TEMP%`. Set `CONQUEROR_STATE_DIR` to a temporary folder.
+
+1. Open an audio file with no cover (for example a FLAC file). Make sure that the visualiser shows behind the
+   controls.
+2. Move the mouse over the controls. Make sure that the controls show and take clicks.
+3. Pause. Make sure that the bars fall. After 1 s, make sure that the idle animation shows (when Windows
+   animations are on).
+4. Seek with the arrow keys and with the seek bar. Make sure that the picture follows the sound.
+5. Open a video file. Make sure that the normal picture shows, with no visualiser.
+6. Open an audio file with a cover picture. Make sure that the visualiser shows. Set the style Off. Make sure that
+   the cover picture shows.
+7. Open the options panel (Ctrl+,) and the tab Visualiser. Change options with Tab and Space. Close and open the
+   player again. Make sure that the options stay.
+8. Set the layout Ring. Make sure that the row Mirror is disabled and shows "Not available with the layout Ring."
+9. Move, resize, maximize and minimize the window, use full screen and picture in picture. Make sure that no stale
+   picture shows.

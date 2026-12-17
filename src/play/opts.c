@@ -7,6 +7,7 @@
 
 #include "opts.h"
 #include "ui.h"
+#include "vis.h"
 #include "../plat/plat.h"
 #include "../plat/plat_media.h"
 
@@ -15,7 +16,7 @@
 #define HOVER BARE_RGBA(255, 255, 255, 30)
 #define MAX_SAVED 512
 
-typedef enum Tab { TAB_OPTIONS, TAB_COMMANDS, TAB_KEYS } Tab;
+typedef enum Tab { TAB_OPTIONS, TAB_COMMANDS, TAB_KEYS, TAB_VISUALISER } Tab;
 
 typedef struct Info {
     bool have;
@@ -45,9 +46,8 @@ static struct {
 
 /* ---- the config file ---- */
 
-static bool conf_path(void) {
-    if (O.conf[0]) return true;
-    wchar_t folder[PLAT_PATH_MAX];
+/* The folder of player.conf: CONQUEROR_STATE_DIR, or %APPDATA%\Conqueror. It is made when it is not there. */
+static bool state_folder(wchar_t folder[PLAT_PATH_MAX]) {
     /* the whole value, so that one too long for the folder is told from none */
     wchar_t *value = malloc(sizeof(wchar_t) * PLAT_LONG_PATH_MAX);
     int n = value ? plat_env_get(L"CONQUEROR_STATE_DIR", value, PLAT_LONG_PATH_MAX) : 0;
@@ -63,9 +63,21 @@ static bool conf_path(void) {
             plat_attrs(folder) == PLAT_ATTR_INVALID && plat_attrs(old) != PLAT_ATTR_INVALID)
             plat_move(old, folder, PLAT_MOVE_COPY_ALLOWED);   /* as MoveFileW */
     }
-    if (swprintf(O.conf, PLAT_PATH_MAX, L"%ls\\player.conf", folder) < 0) { O.conf[0] = 0; return false; }
     plat_make_dirs(folder);
     return true;
+}
+
+bool opts_state_file(const wchar_t *name, wchar_t *out) {
+    wchar_t folder[PLAT_PATH_MAX];
+    if (!state_folder(folder)) return false;
+    int n = swprintf(out, PLAT_PATH_MAX, L"%ls\\%ls", folder, name);
+    if (n < 0 || n >= PLAT_PATH_MAX) { out[0] = 0; return false; }
+    return true;
+}
+
+static bool conf_path(void) {
+    if (O.conf[0]) return true;
+    return opts_state_file(L"player.conf", O.conf);
 }
 
 static void read_saved(void) {
@@ -308,21 +320,23 @@ bool opts_typing(void) { return O.open && O.typing; }
 /* From the panel's last frame: the frame where Close shuts it still owns that click, so the video doesn't pause. */
 bool opts_hovered(void) { return O.hovered; }
 
-static bool chip_as(BareId id, const char *label, bool on, BareRole role) {
+bool opts_chip(BareId id, const char *label, bool on, BareRole role) {
     bool clicked = false;
     bare_row(.id = id, .pad = { 4, 10, 4, 10 }, .radius = 8, .color = on ? ACCENT : BARE_RGBA(255, 255, 255, 18),
              .a11y = { .role = role, .label = label, .selected = role == BARE_ROLE_TAB && on,
                        .checked = role == BARE_ROLE_RADIO && on },
-             .hover = { .color = on ? ACCENT : BARE_RGBA(255, 255, 255, 40) }, .cursor = BARE_CURSOR_HAND) {
-        clicked = bare_this().clicked;
+             .hover = { .color = on ? ACCENT : BARE_RGBA(255, 255, 255, 40) }, .cursor = BARE_CURSOR_HAND,
+             .focusable = true) {
+        BareState st = bare_this();
+        clicked = st.clicked || (st.focused && (bare_key_pressed(BARE_KEY_ENTER) || bare_key_pressed(BARE_KEY_SPACE)));
         bare_text(label, .size = 12, .color = BARE_WHITE, .nowrap = true);
     }
     return clicked;
 }
-static bool chip(BareId id, const char *label, bool on) { return chip_as(id, label, on, BARE_ROLE_BUTTON); }
+static bool chip(BareId id, const char *label, bool on) { return opts_chip(id, label, on, BARE_ROLE_BUTTON); }
 
 static void tab_button(Tab t, const char *label) {
-    if (chip_as(BARE_IDI("opt_tab", t), label, O.tab == t, BARE_ROLE_TAB)) { O.tab = t; O.editing = -1; }
+    if (opts_chip(BARE_IDI("opt_tab", t), label, O.tab == t, BARE_ROLE_TAB)) { O.tab = t; O.editing = -1; }
 }
 
 static void option_row(int k) {
@@ -364,7 +378,7 @@ static void option_row(int k) {
                             int len = (int)strcspn(p, " ");
                             if (!len) break;
                             snprintf(word, sizeof word, "%.*s", len, p);
-                            if (chip_as(BARE_IDI("opt_choice", n++), word, !strcmp(word, value), BARE_ROLE_RADIO))
+                            if (opts_chip(BARE_IDI("opt_choice", n++), word, !strcmp(word, value), BARE_ROLE_RADIO))
                                 set_option(name, word);
                             p += len;
                         }
@@ -484,17 +498,21 @@ void opts_panel(BareVec2 size) {
             tab_button(TAB_OPTIONS, "Options");
             tab_button(TAB_COMMANDS, "Commands");
             tab_button(TAB_KEYS, "Keys");
+            tab_button(TAB_VISUALISER, "Visualiser");
             bare_box(.width = BARE_GROW);
             if (chip(BARE_ID("opt_close"), "Close", false)) opts_toggle();
         }
-        BareState s = bare_input(O.search, sizeof O.search, .id = BARE_ID("opt_search"), .width = BARE_GROW, .size = 13,
-                                 .placeholder = O.tab == TAB_OPTIONS ? "Search every mpv option" : O.tab == TAB_COMMANDS ? "Search commands"
-                                                                                                                         : "Search keys");
-        if (s.focused) O.typing = true;
+        if (O.tab != TAB_VISUALISER) {   /* the tab Visualiser has no search field */
+            BareState s = bare_input(O.search, sizeof O.search, .id = BARE_ID("opt_search"), .width = BARE_GROW, .size = 13,
+                                     .placeholder = O.tab == TAB_OPTIONS ? "Search every mpv option" : O.tab == TAB_COMMANDS ? "Search commands"
+                                                                                                                             : "Search keys");
+            if (s.focused) O.typing = true;
+        }
         switch (O.tab) {
         case TAB_OPTIONS: options_tab(); break;
         case TAB_COMMANDS: commands_tab(); break;
         case TAB_KEYS: keys_tab(); break;
+        case TAB_VISUALISER: vis_options_tab(); break;
         }
         if (O.result[0]) bare_text(O.result, .size = 11, .color = DIM, .max_lines = 2, .ellipsis = true);
     }

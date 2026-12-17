@@ -241,6 +241,8 @@ if(EXISTS "${SPLORER_LIBMPV_DIR}/libmpv-2.dll")
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SPLORER_LIBMPV_DIR}/libmpv-2.dll" $<TARGET_FILE_DIR:ConquerorPlayer>
         VERBATIM)
 endif()
+# The visualiser of the player for audio-only files (src/play/vis_*.c) and its tests.
+include(cmake/vis.cmake)
 
 # ripgrep (MIT or Unlicense) for searching inside files: Conqueror runs rg.exe from beside Conqueror.exe, and the
 # installer ships it with its license files. By default CMake fetches ripgrep's official Windows release, checked

@@ -20,6 +20,7 @@
 #include "opts.h"
 #include "thumbs.h"
 #include "ui.h"
+#include "vis.h"
 #include "../plat/plat.h"
 #include "../plat/plat_player_window.h"
 
@@ -85,7 +86,7 @@ static void read_tracks(const mpv_node *n) {
     for (int i = 0; i < n->u.list->num && P.ntracks < MAX_TRACKS; i++) {
         const mpv_node *t = &n->u.list->values[i];
         Track *k = &P.tracks[P.ntracks];
-        double id = 0, sel = 0, ext = 0;
+        double id = 0, sel = 0, ext = 0, art = 0, img = 0;
         if (!node_num(t, "id", &id)) continue;
         k->id = (int64_t)id;
         copy(k->type, sizeof k->type, node_str(t, "type"));
@@ -96,6 +97,10 @@ static void read_tracks(const mpv_node *n) {
         node_num(t, "external", &ext);
         k->selected = sel != 0;
         k->external = ext != 0;
+        node_num(t, "albumart", &art);
+        node_num(t, "image", &img);
+        k->albumart = art != 0;
+        k->image = img != 0;
         P.ntracks++;
     }
 }
@@ -125,6 +130,8 @@ static void read_playlist(const mpv_node *n) {
     }
 }
 
+static bool refit;   /* the size of the picture changed: fit after all events, when the width and the height both came */
+
 static void on_property(const mpv_event *e) {
     const mpv_event_property *p = e->data;
     bool none = p->format == MPV_FORMAT_NONE;
@@ -140,7 +147,7 @@ static void on_property(const mpv_event *e) {
     case OB_TITLE: copy(P.title, sizeof P.title, s); win_title(P.title); break;
     case OB_PATH: copy(P.path, sizeof P.path, s); break;
     case OB_FULLSCREEN: win_fullscreen(flag); break;
-    case OB_TRACKS: if (!none) read_tracks(p->data); else P.ntracks = 0; break;
+    case OB_TRACKS: if (!none) read_tracks(p->data); else P.ntracks = 0; vis_tracks_changed(); break;
     case OB_CHAPTERS: if (!none) read_chapters(p->data); else P.nchapters = 0; break;
     case OB_PLAYLIST: if (!none) read_playlist(p->data); else P.nplaylist = 0; break;
     case OB_PLPOS: P.plpos = none ? -1 : (int64_t)d; break;
@@ -149,8 +156,8 @@ static void on_property(const mpv_event *e) {
     case OB_IDLE: P.idle = flag; break;
     case OB_SPEED: P.speed = d; break;
     case OB_CACHE: P.cache = none ? -1 : d; break;
-    case OB_DW: P.dw = none ? 0 : (int)d; win_fit_video(); break;
-    case OB_DH: P.dh = none ? 0 : (int)d; win_fit_video(); break;
+    case OB_DW: P.dw = none ? 0 : (int)d; refit = true; break;
+    case OB_DH: P.dh = none ? 0 : (int)d; refit = true; break;
     case OB_AB_A: P.ab_a = p->format == MPV_FORMAT_DOUBLE ? d : -1; break;
     case OB_AB_B: P.ab_b = p->format == MPV_FORMAT_DOUBLE ? d : -1; break;
     case OB_CHAPTER: P.chapter = none ? -1 : (int)d; break;
@@ -173,12 +180,25 @@ static void pump(void) {
     for (;;) {
         mpv_event *e = M.mpv_wait_event(P.mpv, 0);
         if (e->event_id == MPV_EVENT_NONE) break;
-        if (e->event_id == MPV_EVENT_PLAYBACK_RESTART || e->event_id == MPV_EVENT_SEEK) read_clock();
+        if (e->event_id == MPV_EVENT_PLAYBACK_RESTART || e->event_id == MPV_EVENT_SEEK) { read_clock(); vis_seeked(); }
         if (e->event_id == MPV_EVENT_PROPERTY_CHANGE) on_property(e);
         else if (e->event_id == MPV_EVENT_SHUTDOWN) P.quit = true;
-        else if (e->event_id == MPV_EVENT_FILE_LOADED) { P.loaded_at = bare_time(); P.fitted = false; ui_file_loaded(); }
+        else if (e->event_id == MPV_EVENT_FILE_LOADED) {
+            P.loaded_at = bare_time();
+            P.fitted = false;
+            ui_file_loaded();
+            vis_file_loaded();
+        }
         else if (e->event_id == MPV_EVENT_START_FILE) P.ab_a = P.ab_b = -1;
         else if (e->event_id == MPV_EVENT_VIDEO_RECONFIG) video_children();
+        else if (e->event_id == MPV_EVENT_CLIENT_MESSAGE) {
+            const mpv_event_client_message *m = e->data;
+            if (m && m->num_args >= 1 && !strcmp(m->args[0], "conqueror-vis")) vis_message(m->num_args - 1, m->args + 1);
+        }
+    }
+    if (refit) {
+        refit = false;
+        win_fit_video();
     }
 }
 
@@ -383,6 +403,7 @@ void win_title(const char *title) { bare_title(title && title[0] ? title : "Conq
 void win_fit_video(void) {
     if (P.fitted || P.fullscreen || P.pip || P.dw <= 0 || P.dh <= 0 || !plat_playwin_ready() || plat_playwin_maximized())
         return;
+    if (vis_active()) return;   /* the visualiser keeps the window's shape: no fit to the cover art */
     P.fitted = true;
     PlatPlayRect wa = plat_playwin_monitor(true), cur;
     plat_playwin_rect(&cur);
@@ -423,7 +444,7 @@ void win_pip(bool on) {
         if (P.fullscreen) mpv_set_flag("fullscreen", false);
         plat_playwin_rect(&before_pip);
         PlatPlayRect wa = plat_playwin_monitor(true);
-        double scale = bare_pixel_scale(), aspect = P.dw > 0 && P.dh > 0 ? (double)P.dw / P.dh : 16.0 / 9.0;
+        double scale = bare_pixel_scale(), aspect = P.dw > 0 && P.dh > 0 && !vis_active() ? (double)P.dw / P.dh : 16.0 / 9.0;
         int w = (int)(400 * scale), h = (int)(w / aspect), m = (int)(24 * scale);
         P.pip = true;
         plat_playwin_set_pip(true);
@@ -438,6 +459,13 @@ void win_pip(bool on) {
 }
 
 void win_minimize(void) { plat_playwin_minimize(); }
+
+void win_direct(bool on) {
+    bare_window_frames(on ? NULL : on_frame, NULL);
+    bare_background(on ? BARE_RGBA(0, 0, 0, 255) : BARE_RGBA(0, 0, 0, 0));   /* clear: the video shows */
+    plat_playwin_set_direct(on);
+    bare_wake();
+}
 
 /* ---- main ---- */
 
@@ -475,6 +503,7 @@ int main(int argc, char **argv) {
         plat_playwin_warn(L"mpv couldn't start.");
         return 2;
     }
+    vis_init();
     apply_args();
     bare_background(BARE_RGBA(0, 0, 0, 0));   /* clear: the video shows wherever there are no controls */
     while (!P.quit && bare_frame()) {
@@ -483,6 +512,7 @@ int main(int argc, char **argv) {
         ui_frame();
     }
     thumbs_close();
+    vis_shutdown();
     M.mpv_terminate_destroy(P.mpv);   /* tells IPC clients (Conqueror) it ended */
     P.mpv = NULL;
     plat_playwin_destroy();

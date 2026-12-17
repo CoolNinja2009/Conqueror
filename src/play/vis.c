@@ -1,0 +1,510 @@
+/* vis.c: see vis.h. The controller of the visualiser (docs/plans/m4-audio-visualiser.md, decisions 1 to 8 and 12,
+ * section 2.4).
+ *
+ * Each frame of an active visualiser:
+ *   1. The clock: mpv's audio-pts (time-pos when it is not available) through VisClock (vis_dsp.h).
+ *   2. The feed (vis_feed.h) gets the position and gives the window of samples around it.
+ *   3. vis_analyse with the number of bands of the style, then the renderer (vis_draw.h).
+ *   4. bare_continuous only while the window shows and the picture moves. */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "opts.h"
+#include "ui.h"
+#include "vis.h"
+#include "vis_draw.h"
+#include "vis_dsp.h"
+#include "vis_feed.h"
+#include "../plat/plat.h"
+
+#define FILE_CAP 4096          /* characters of a media path */
+#define COVER_MAX 512          /* the long side of the cover picture */
+#define IDLE_AFTER 1.0         /* seconds of pause before the idle animation */
+
+static struct {
+    VisOpts opt;
+    PlatChar conf[PLAT_PATH_MAX];
+    bool have_conf;
+    VisFeed *feed;
+    bool ffmpeg_found;
+
+    bool audio_only;           /* from the last track list that was not empty */
+    bool active;               /* the visualiser shows: direct mode */
+    int load_id;               /* MPV_EVENT_FILE_LOADED count */
+    bool feed_open;            /* the feed has a source (or was told that there is none) */
+    int feed_id;               /* the load_id of the file in the feed */
+    int64_t feed_aid;          /* the audio track in the feed */
+    bool feed_local;           /* the feed has a local file */
+
+    VisClock clock;
+    VisAnalyser an;
+    VisAudio audio;
+    float samples[VIS_FFT_N];
+    int real;                  /* real samples in the last window */
+    double paused_at;          /* when the pause started (0: playing) */
+    bool animations;
+    double animations_at;
+
+    int cover_id, cover_tries; /* for which load, and how many times screenshot-raw was tried */
+    BareImage cover;
+    VisCoverColours colours;
+    bool cover_failed;         /* no picture from mpv: bare_picture of the file */
+
+    bool fit_pending;          /* the visualiser ended: fit the window to the video when its size is known */
+    int fit_dw, fit_dh;        /* the size of the picture when it ended (it can be the old file's) */
+    double fit_at;
+
+    /* statistics (CONQUEROR_VIS_STATS) */
+    FILE *stats;
+    double stats_at;
+    float dts[1024];
+    int frames;
+    double ana_ms, draw_ms, clock_err;
+    double seek_at, full_after;
+} V;
+
+static double now(void) { return bare_time(); }
+
+static double ms_since(uint64_t t0) {
+    return (double)(plat_perf_counter() - t0) * 1000.0 / (double)plat_perf_frequency();
+}
+
+/* ---- the options ----------------------------------------------------------------------------------------------- */
+
+static void save_options(void) {
+    if (V.have_conf) vis_opts_save(&V.opt, V.conf);
+}
+
+const VisOpts *vis_options(void) { return &V.opt; }
+
+static void update(void);
+
+bool vis_set_option(const char *key, const char *value) {
+    if (!key || !value) return false;
+    VisOpts o = V.opt;
+    if (!vis_opts_set(&o, key, value)) return false;
+    V.opt = o;
+    save_options();
+    update();
+    bare_wake();
+    return true;
+}
+
+void vis_reset_options(void) {
+    vis_opts_defaults(&V.opt);
+    save_options();
+    update();
+    bare_wake();
+}
+
+void vis_message(int argc, const char **argv) {
+    if (argc >= 2) vis_set_option(argv[0], argv[1]);
+    else if (argc == 1 && !strcmp(argv[0], "reset")) vis_reset_options();
+}
+
+bool vis_chars_available(VisChars chars) { return vis_ascii_chars_available(chars); }
+
+const char *vis_feed_state_text(void) {
+    if (!V.ffmpeg_found) return "ffmpeg was not found. The visualiser cannot follow the sound.";
+    if (V.active && V.feed_open && (!V.feed_local || vis_feed_info(V.feed).state == VIS_FEED_FAILED))
+        return "The visualiser cannot follow this source.";
+    return NULL;
+}
+
+/* ---- mpv ------------------------------------------------------------------------------------------------------- */
+
+static const mpv_node *node_get(const mpv_node *map, const char *key) {
+    if (map->format != MPV_FORMAT_NODE_MAP) return NULL;
+    for (int i = 0; i < map->u.list->num; i++)
+        if (!strcmp(map->u.list->keys[i], key)) return &map->u.list->values[i];
+    return NULL;
+}
+
+static int64_t node_int(const mpv_node *map, const char *key) {
+    const mpv_node *v = node_get(map, key);
+    if (!v) return 0;
+    if (v->format == MPV_FORMAT_INT64) return v->u.int64;
+    if (v->format == MPV_FORMAT_DOUBLE) return (int64_t)v->u.double_;
+    return 0;
+}
+
+/* audio-pts (it includes the delay of the audio device), or time-pos. -1 when mpv has neither. */
+static double mpv_position(void) {
+    double d;
+    if (!P.mpv || P.idle) return -1;
+    if (M.mpv_get_property(P.mpv, "audio-pts", MPV_FORMAT_DOUBLE, &d) >= 0 && isfinite(d) && d >= 0) return d;
+    return P.pos;   /* also at the start of a file, where audio-pts can be below 0 (the delay of the device) */
+}
+
+static int64_t selected_audio(void) {
+    for (int i = 0; i < P.ntracks; i++)
+        if (P.tracks[i].selected && !strcmp(P.tracks[i].type, "audio")) return P.tracks[i].id;
+    return -1;
+}
+
+static bool cover_track(void) {
+    for (int i = 0; i < P.ntracks; i++)
+        if (P.tracks[i].selected && P.tracks[i].albumart && !strcmp(P.tracks[i].type, "video")) return true;
+    return false;
+}
+
+/* ---- the feed -------------------------------------------------------------------------------------------------- */
+
+static bool is_url(const char *s) { return strstr(s, "://") != NULL; }
+
+/* The UTF-8 path of mpv as an absolute local path (relative paths are in working-directory). */
+static bool local_file(const char *path, PlatChar *out, int cap) {
+    if (!path || !path[0] || is_url(path)) return false;
+    PlatChar *w = malloc(sizeof(PlatChar) * FILE_CAP);
+    if (!w) return false;
+    bool ok = plat_utf8_to_utf16(path, -1, w, FILE_CAP) > 0;
+    bool absolute = ok && ((w[0] && w[1] == L':' && (w[2] == L'\\' || w[2] == L'/')) ||
+                           ((w[0] == L'\\' || w[0] == L'/') && (w[1] == L'\\' || w[1] == L'/')));
+    if (ok && absolute) ok = (int)wcslen(w) < cap && swprintf(out, (size_t)cap, L"%ls", w) >= 0;
+    else if (ok) {
+        char *wd = M.mpv_get_property_string(P.mpv, "working-directory");
+        PlatChar *dir = malloc(sizeof(PlatChar) * FILE_CAP);
+        ok = wd && dir && plat_utf8_to_utf16(wd, -1, dir, FILE_CAP) > 0;
+        if (ok && (w[0] == L'\\' || w[0] == L'/')) dir[2] = 0;   /* \x: the root of the drive of the folder */
+        if (ok) {
+            size_t n = wcslen(dir);
+            bool slash = n && (dir[n - 1] == L'\\' || dir[n - 1] == L'/');
+            int r = swprintf(out, (size_t)cap, slash || w[0] == L'\\' || w[0] == L'/' ? L"%ls%ls" : L"%ls\\%ls", dir, w);
+            ok = r > 0 && r < cap;
+        }
+        if (wd) M.mpv_free(wd);
+        free(dir);
+    }
+    free(w);
+    if (!ok) return false;
+    uint32_t a = plat_attrs(out);
+    return a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY);
+}
+
+static void close_feed(void) {
+    if (V.feed_open) vis_feed_open(V.feed, (VisSource){ 0 });
+    V.feed_open = false;
+    V.feed_local = false;
+}
+
+/* A new source for the file and the audio track that mpv plays now. */
+static void open_feed(void) {
+    V.feed_open = true;
+    V.feed_id = V.load_id;
+    V.feed_aid = selected_audio();
+    V.feed_local = false;
+    PlatChar *file = malloc(sizeof(PlatChar) * FILE_CAP);
+    char *path = M.mpv_get_property_string(P.mpv, "path");
+    char *ext = M.mpv_get_property_string(P.mpv, "current-tracks/audio/external-filename");
+    int64_t index = -1;
+    bool ok = false;
+    if (file && ext && ext[0]) ok = local_file(ext, file, FILE_CAP);   /* an external audio file: its first stream */
+    else if (file && path) {
+        ok = local_file(path, file, FILE_CAP);
+        if (M.mpv_get_property(P.mpv, "current-tracks/audio/ff-index", MPV_FORMAT_INT64, &index) < 0) index = -1;
+    }
+    VisSource src = { 0 };
+    if (ok && vis_ffmpeg_source(file, (int)index, VIS_RATE, &src)) {
+        vis_feed_set_time(V.feed, V.clock.valid ? V.clock.pos : fmax(mpv_position(), 0));
+        vis_feed_open(V.feed, src);
+        V.feed_local = true;
+    } else {
+        vis_feed_open(V.feed, (VisSource){ 0 });
+    }
+    if (path) M.mpv_free(path);
+    if (ext) M.mpv_free(ext);
+    free(file);
+}
+
+static void on_ffmpeg(void *user, uint32_t pid) {
+    (void)user;
+    if (V.stats) {
+        fprintf(V.stats, "ffmpeg_pid=%u\n", (unsigned)pid);
+        fflush(V.stats);
+    }
+}
+
+/* ---- the cover art --------------------------------------------------------------------------------------------- */
+
+static void free_cover(void) {
+    if (V.cover) bare_image_free(V.cover);
+    V.cover = 0;
+    memset(&V.colours, 0, sizeof V.colours);
+    V.cover_failed = false;
+}
+
+/* One "screenshot-raw video": the picture of the cover track, reduced to COVER_MAX pixels on its long side. */
+static bool grab_cover(void) {
+    const char *args[] = { "screenshot-raw", "video", NULL };
+    mpv_node out;
+    if (M.mpv_command_ret(P.mpv, args, &out) < 0) return false;
+    bool ok = false;
+    int64_t w = node_int(&out, "w"), h = node_int(&out, "h"), stride = node_int(&out, "stride");
+    const mpv_node *fmt = node_get(&out, "format"), *data = node_get(&out, "data");
+    const char *f = fmt && fmt->format == MPV_FORMAT_STRING ? fmt->u.string : "";
+    bool bgr = !strcmp(f, "bgr0") || !strcmp(f, "bgra"), rgb = !strcmp(f, "rgb0") || !strcmp(f, "rgba");
+    if (w > 0 && h > 0 && w < 65536 && h < 65536 && stride >= w * 4 && (bgr || rgb) && data &&
+        data->format == MPV_FORMAT_BYTE_ARRAY && data->u.ba->size >= (size_t)(stride * (h - 1) + w * 4)) {
+        const unsigned char *src = data->u.ba->data;
+        double s = (double)(w > h ? w : h) > COVER_MAX ? COVER_MAX / (double)(w > h ? w : h) : 1.0;
+        int nw = (int)(w * s + 0.5), nh = (int)(h * s + 0.5);
+        if (nw < 1) nw = 1;
+        if (nh < 1) nh = 1;
+        unsigned char *rgba = malloc((size_t)nw * (size_t)nh * 4);
+        if (rgba) {
+            for (int y = 0; y < nh; y++) {   /* the mean of the source pixels under each pixel */
+                int y0 = (int)(y * h / nh), y1 = (int)((y + 1) * h / nh);
+                if (y1 <= y0) y1 = y0 + 1;
+                for (int x = 0; x < nw; x++) {
+                    int x0 = (int)(x * w / nw), x1 = (int)((x + 1) * w / nw);
+                    if (x1 <= x0) x1 = x0 + 1;
+                    unsigned sum[3] = { 0, 0, 0 }, n = 0;
+                    for (int yy = y0; yy < y1 && yy < h; yy++) {
+                        const unsigned char *p = src + (size_t)yy * (size_t)stride + (size_t)x0 * 4;
+                        for (int xx = x0; xx < x1 && xx < w; xx++, p += 4) sum[0] += p[0], sum[1] += p[1], sum[2] += p[2], n++;
+                    }
+                    unsigned char *d = rgba + ((size_t)y * (size_t)nw + (size_t)x) * 4;
+                    if (!n) n = 1;
+                    d[0] = (unsigned char)(sum[bgr ? 2 : 0] / n);
+                    d[1] = (unsigned char)(sum[1] / n);
+                    d[2] = (unsigned char)(sum[bgr ? 0 : 2] / n);
+                    d[3] = 255;
+                }
+            }
+            free_cover();
+            V.cover = bare_image_from_pixels(nw, nh, rgba);
+            vis_cover_colours(rgba, nw, nh, &V.colours);
+            free(rgba);
+            ok = true;
+        }
+    }
+    M.mpv_free_node_contents(&out);
+    return ok;
+}
+
+/* After a new file: try screenshot-raw in 3 frames. */
+static void cover_step(void) {
+    if (V.cover_id != V.load_id) {
+        free_cover();
+        V.cover_id = V.load_id;
+        V.cover_tries = 0;
+    }
+    if (V.cover_tries >= 3 || !cover_track() || P.dw <= 0) return;
+    if (grab_cover()) V.cover_tries = 3;
+    else if (++V.cover_tries >= 3) V.cover_failed = true;
+    else bare_wake();
+}
+
+/* ---- the active state ------------------------------------------------------------------------------------------ */
+
+/* Decision 1 and section 2.4: audio-only by the streams of the file, the style is not Off, mpv is not idle. */
+static void update(void) {
+    if (P.idle) V.audio_only = false;
+    bool want = V.audio_only && V.opt.style != VIS_STYLE_OFF && !P.idle;
+    if (want == V.active) return;
+    V.active = want;
+    if (want) {
+        vis_analyser_reset(&V.an);
+        memset(&V.audio, 0, sizeof V.audio);
+        V.clock.valid = false;
+    } else {
+        close_feed();
+        bare_continuous(false);
+    }
+    win_direct(want);
+    if (!want) {   /* a video that came while the visualiser showed: fit to it when its size comes */
+        V.fit_pending = true;
+        V.fit_dw = P.dw;
+        V.fit_dh = P.dh;
+        V.fit_at = now();
+    }
+}
+
+void vis_tracks_changed(void) {
+    if (P.ntracks > 0) {   /* an empty list comes between two files: keep the old state until the new list */
+        int audio = 0, video = 0;
+        for (int i = 0; i < P.ntracks; i++) {
+            if (!strcmp(P.tracks[i].type, "audio")) audio++;
+            else if (!strcmp(P.tracks[i].type, "video") && !P.tracks[i].albumart) video++;   /* a real video */
+        }
+        V.audio_only = audio > 0 && video == 0;
+    }
+    update();
+}
+
+void vis_file_loaded(void) {
+    V.load_id++;
+    V.clock.valid = false;
+    V.seek_at = now();   /* the statistics: the time to the first full window */
+    V.full_after = -1;
+    update();
+}
+
+void vis_seeked(void) {
+    if (!V.active) return;
+    double pos = mpv_position();
+    if (pos >= 0) vis_clock_jump(&V.clock, pos);
+    V.seek_at = now();
+    V.full_after = -1;
+}
+
+bool vis_active(void) { return V.active; }
+
+/* ---- statistics ------------------------------------------------------------------------------------------------ */
+
+static int cmp_float(const void *a, const void *b) {
+    float x = *(const float *)a, y = *(const float *)b;
+    return x < y ? -1 : x > y;
+}
+
+static const char *state_name(VisFeedState s) {
+    static const char *const names[] = { "none", "starting", "running", "ended", "failed" };
+    return (unsigned)s < 5 ? names[s] : "?";
+}
+
+static void stats_frame(float dt, double ana, double draw, bool shown) {
+    if (!V.stats) return;
+    if (V.frames < (int)(sizeof V.dts / sizeof *V.dts)) V.dts[V.frames] = dt * 1000.0f;
+    V.frames++;
+    V.ana_ms += ana;
+    V.draw_ms += draw;
+    double t = now();
+    if (V.stats_at == 0) V.stats_at = t;
+    if (t - V.stats_at < 1.0) return;
+    int n = V.frames < (int)(sizeof V.dts / sizeof *V.dts) ? V.frames : (int)(sizeof V.dts / sizeof *V.dts);
+    double sum = 0;
+    for (int i = 0; i < n; i++) sum += V.dts[i];
+    qsort(V.dts, (size_t)n, sizeof *V.dts, cmp_float);
+    VisFeedInfo fi = vis_feed_info(V.feed);
+    fprintf(V.stats,
+            "t=%.2f active=%d shown=%d frames=%d dt_mean_ms=%.2f dt_p95_ms=%.2f dt_max_ms=%.2f ana_ms=%.3f draw_ms=%.3f "
+            "state=%s real=%d clock_err_ms=%.1f restarts=%d opens=%d closes=%d full_after_seek_ms=%.0f pos=%.3f "
+            "paused=%d speed=%.2f\n",
+            t, V.active, shown, V.frames, n ? sum / n : 0.0, n ? V.dts[(int)(n * 0.95) < n ? (int)(n * 0.95) : n - 1] : 0.0,
+            n ? V.dts[n - 1] : 0.0, V.frames ? V.ana_ms / V.frames : 0.0, V.frames ? V.draw_ms / V.frames : 0.0,
+            state_name(fi.state), V.real, V.clock_err * 1000.0, fi.restarts, fi.opens, fi.closes,
+            V.full_after >= 0 ? V.full_after * 1000.0 : -1.0, V.clock.pos, P.pause, P.speed);
+    fflush(V.stats);
+    V.stats_at = t;
+    V.frames = 0;
+    V.ana_ms = V.draw_ms = V.clock_err = 0;
+}
+
+/* ---- init, each frame ------------------------------------------------------------------------------------------ */
+
+void vis_init(void) {
+    vis_opts_defaults(&V.opt);
+    V.have_conf = opts_state_file(L"player-visualiser.conf", V.conf);
+    if (V.have_conf) vis_opts_load(&V.opt, V.conf);
+    PlatChar *buf = malloc(sizeof(PlatChar) * FILE_CAP);
+    if (buf) {
+        V.ffmpeg_found = vis_find_ffmpeg(buf, FILE_CAP);
+        if (plat_env_get(L"CONQUEROR_VIS_STATS", buf, FILE_CAP) > 0) V.stats = _wfopen(buf, L"ab");
+        free(buf);
+    }
+    vis_ffmpeg_on_start(on_ffmpeg, NULL);
+    V.feed = vis_feed_new(VIS_RATE);
+    V.full_after = -1;
+    vis_analyser_reset(&V.an);
+}
+
+void vis_shutdown(void) {
+    vis_feed_free(V.feed);   /* ends the worker and its ffmpeg */
+    V.feed = NULL;
+    free_cover();
+    vis_draw_free();
+    if (V.stats) fclose(V.stats);
+    V.stats = NULL;
+}
+
+/* The size of the picture changes after the track list of the new file, or it stays (the same size, or no video). */
+static void fit_step(void) {
+    if (!V.fit_pending) return;
+    if (P.dw != V.fit_dw || P.dh != V.fit_dh) {   /* a new size: wait until the width and the height both came */
+        V.fit_dw = P.dw;
+        V.fit_dh = P.dh;
+        V.fit_at = now() - 0.3;
+    }
+    if (now() - V.fit_at < 0.5) {   /* 0.2 s after a new size, 0.5 s when the size stays */
+        bare_wake_in(0.1f);
+        return;
+    }
+    V.fit_pending = false;
+    win_fit_video();
+}
+
+void vis_view(BareVec2 size) {
+    update();
+    if (V.active) V.fit_pending = false;
+    else fit_step();
+    if (!V.active) return;
+    double t = now();
+    float dt = bare_dt();
+    if (dt < 0) dt = 0;
+    if (dt > 0.25f) dt = 0.25f;
+    if (t >= V.animations_at) {   /* the system setting, read again once a second */
+        V.animations = plat_playwin_animations();
+        V.animations_at = t + 1.0;
+    }
+    bool shown = plat_playwin_shown();
+    vis_feed_pause(V.feed, !shown);
+    if (V.load_id > 0 && (!V.feed_open || V.feed_id != V.load_id || V.feed_aid != selected_audio())) open_feed();
+    cover_step();
+
+    /* 1. the clock */
+    bool paused = P.pause || P.eof;
+    double reading = mpv_position();
+    double pos = vis_clock_step(&V.clock, reading, paused, P.speed > 0 ? P.speed : 1.0, dt);
+    if (reading >= 0 && fabs(pos - reading) > V.clock_err) V.clock_err = fabs(pos - reading);
+    if (paused) { if (V.paused_at == 0) V.paused_at = t; }
+    else V.paused_at = 0;
+
+    /* 2. the samples and 3. the analysis (not when the window does not show) */
+    uint64_t t0 = plat_perf_counter();
+    if (shown) {
+        vis_feed_set_time(V.feed, pos);
+        V.real = vis_feed_window(V.feed, pos, V.samples, VIS_FFT_N);
+        if (V.full_after < 0 && V.seek_at > 0 && V.real == VIS_FFT_N) V.full_after = t - V.seek_at;
+        int nbands = vis_draw_bands(&V.opt, size);
+        vis_analyse(&V.an, V.real > 0 ? V.samples : NULL, VIS_RATE, nbands, dt, &V.opt, !paused, &V.audio);
+    }
+    double ana = ms_since(t0);
+
+    VisFeedState st = vis_feed_info(V.feed).state;
+    bool no_source = !V.feed_local || st == VIS_FEED_FAILED;
+    bool idle = V.opt.idle && V.animations && ((paused && t - V.paused_at > IDLE_AFTER) || (!paused && no_source));
+    float top = 0;
+    for (int i = 0; i < V.audio.nbands; i++) top = fmaxf(top, fmaxf(V.audio.level[i], V.audio.peak[i]));
+
+    t0 = plat_perf_counter();
+    bare_stack(.position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = size.x, .height = size.y, .passthrough = true,
+               .clip = true, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Visualiser" }) {
+        VisFrame f = {
+            .audio = &V.audio, .opt = &V.opt, .size = size, .scale = bare_pixel_scale(), .time = t, .dt = dt,
+            .idle = idle, .cover = &V.colours, .cover_image = V.cover, .animations = V.animations,
+            .paused = paused,
+        };
+        if (!shown) {
+            /* Nothing shows: draw nothing, so that no element changes and asks for more frames. */
+        } else if (V.opt.style == VIS_STYLE_PARTICLES) {
+            if (!f.cover_image && V.cover_failed && P.path[0]) f.cover_image = bare_picture(P.path, .poster = true);
+            vis_particles_draw(&f);
+        } else {
+            vis_ascii_draw(&f);
+        }
+    }
+    double draw = ms_since(t0);
+
+    /* 4. frames only while the picture moves and the window shows */
+    if (!shown) bare_continuous(false);
+    else if (!paused) bare_continuous(true);
+    else if (idle) { bare_continuous(false); bare_wake_in(1.0f / 30.0f); }
+    else if (top > 0.002f) bare_continuous(true);
+    else {
+        bare_continuous(false);
+        if (V.opt.idle && V.animations && t - V.paused_at <= IDLE_AFTER) bare_wake_in((float)(IDLE_AFTER - (t - V.paused_at)) + 0.02f);
+    }
+    stats_frame(dt, ana, draw, shown);
+}

@@ -1,0 +1,104 @@
+/* vis_demo.c: the visualiser of Conqueror Player for one file, in a Bare window, with no mpv
+ * (docs/plans/m4-audio-visualiser.md, step 2).
+ *
+ *     vis_demo <file> [key=value ...]
+ *
+ * The keys are the keys of player-visualiser.conf (style=ascii, ascii-layout=ring, ...), and also:
+ *     at=<seconds>       the time of the file at the first frame (default 0)
+ *     size=<w>x<h>       the window (default 960x540)
+ *     demo-idle=yes      the idle animation (as on pause)
+ *     cover=<rrggbb>,<rrggbb>   the two cover colours (for the colour "Cover art")
+ *     cover-image=<file>        a picture for the disc of the style Particles (PNG, JPEG, ...)
+ *
+ * The clock is Bare's: the time of the file is at + bare_time(). Each frame waits (vis_feed_wait) until the samples
+ * of that time are in the ring, so that BARE_CAPTURE, BARE_FIXED_DT and BARE_RECORD give the same picture on each
+ * run. A tool for the checks: not built by default, not installed. */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "bare.h"
+#include "vis_draw.h"
+#include "vis_dsp.h"
+#include "vis_feed.h"
+#include "vis_opts.h"
+#include "../src/plat/plat.h"
+
+static bool hex_colour(const char *s, uint8_t out[3]) {
+    unsigned v;
+    if (strlen(s) < 6 || sscanf(s, "%6x", &v) != 1) return false;
+    out[0] = (uint8_t)(v >> 16), out[1] = (uint8_t)(v >> 8), out[2] = (uint8_t)v;
+    return true;
+}
+
+int main(int argc, char **argv) {
+    int wargc = 0;
+    PlatChar **wargv = plat_args(&wargc);
+    if (argc < 2 || !wargv || wargc < 2) {
+        fprintf(stderr, "usage: vis_demo <file> [key=value ...]\n");
+        return 2;
+    }
+    VisOpts opt;
+    vis_opts_defaults(&opt);
+    double at = 0;
+    int width = 960, height = 540;
+    bool idle = false;
+    VisCoverColours cover = { 0 };
+    const char *cover_file = NULL;
+    for (int i = 2; i < argc; i++) {
+        char key[64];
+        const char *eq = strchr(argv[i], '=');
+        if (!eq || eq - argv[i] >= (int)sizeof key) { fprintf(stderr, "vis_demo: not key=value: %s\n", argv[i]); continue; }
+        snprintf(key, sizeof key, "%.*s", (int)(eq - argv[i]), argv[i]);
+        const char *value = eq + 1;
+        if (!strcmp(key, "at")) at = atof(value);
+        else if (!strcmp(key, "size")) sscanf(value, "%dx%d", &width, &height);
+        else if (!strcmp(key, "demo-idle")) idle = !strcmp(value, "yes");
+        else if (!strcmp(key, "cover")) {
+            const char *comma = strchr(value, ',');
+            cover.found = hex_colour(value, cover.primary) && comma && hex_colour(comma + 1, cover.secondary);
+        } else if (!strcmp(key, "cover-image")) cover_file = value;
+        else if (!vis_opts_set(&opt, key, value)) fprintf(stderr, "vis_demo: unknown option: %s\n", argv[i]);
+    }
+
+    if (!bare_window_with(.width = width, .height = height, .title = "vis_demo")) return 1;
+    bare_background(BARE_RGBA(0, 0, 0, 255));
+    BareImage cover_image = cover_file ? bare_image_load(cover_file) : 0;
+    VisFeed *feed = vis_feed_new(VIS_RATE);
+    VisSource src;
+    if (!feed || !vis_ffmpeg_source(wargv[1], -1, VIS_RATE, &src)) {
+        fprintf(stderr, "vis_demo: no ffmpeg, or no memory\n");
+        bare_quit();
+        return 1;
+    }
+    plat_args_free(wargv);
+    vis_feed_set_time(feed, at);
+    vis_feed_open(feed, src);
+
+    static VisAnalyser an;
+    static VisAudio audio;
+    static float samples[VIS_FFT_N];
+    vis_analyser_reset(&an);
+    while (bare_frame()) {
+        double t = at + bare_time();
+        float dt = bare_dt();
+        BareVec2 size = bare_window_size();
+        vis_feed_set_time(feed, t);
+        vis_feed_wait(feed, t, 5000);
+        int real = vis_feed_window(feed, t, samples, VIS_FFT_N);
+        vis_analyse(&an, real > 0 ? samples : NULL, VIS_RATE, vis_draw_bands(&opt, size), dt, &opt, !idle, &audio);
+        bare_stack(.width = BARE_GROW, .height = BARE_GROW, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Visualiser" }) {
+            VisFrame f = { .audio = &audio, .opt = &opt, .size = size, .scale = bare_pixel_scale(), .time = t, .dt = dt,
+                           .idle = idle, .cover = &cover, .cover_image = cover_image, .animations = true };
+            if (opt.style == VIS_STYLE_PARTICLES) vis_particles_draw(&f);
+            else vis_ascii_draw(&f);
+        }
+        bare_continuous(true);
+    }
+    vis_feed_free(feed);
+    if (cover_image) bare_image_free(cover_image);
+    vis_draw_free();
+    bare_quit();
+    return 0;
+}

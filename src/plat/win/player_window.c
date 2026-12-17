@@ -17,6 +17,8 @@
 static const PlatPlayHooks *H;
 static HWND overlay, video, face;
 static bool pip, hide_cursor;
+static bool direct;      /* plat_playwin_set_direct: the video and face windows stay hidden */
+static bool face_wait;   /* the face window shows again after the next frame */
 
 static PlatPlayKey play_key(WPARAM vk) {
     switch (vk) {
@@ -330,6 +332,11 @@ static void follow_overlay(void) {
     UINT f = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
     if (video) SetWindowPos(video, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, f);
     if (face) SetWindowPos(face, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, f);
+    /* Direct mode: the two windows stay hidden, also when the system shows them again with Bare's window. After
+     * direct mode: the windows that it hid show again when Bare's window is restored. */
+    if (video && (IsWindowVisible(video) != 0) == direct) ShowWindow(video, direct ? SW_HIDE : SW_SHOWNOACTIVATE);
+    bool face_hidden = direct || face_wait;
+    if (face && (IsWindowVisible(face) != 0) == face_hidden) ShowWindow(face, face_hidden ? SW_HIDE : SW_SHOWNOACTIVATE);
 }
 
 /* Each frame Bare draws, onto the face window. */
@@ -365,6 +372,10 @@ void plat_playwin_show_frame(const void *pixels, int w, int h, int pitch, bool b
     POINT zero = { 0, 0 }, at = { r.left, r.top };
     BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };   /* premultiplied, as Bare draws */
     UpdateLayeredWindow(face, NULL, &at, &size, L.dc, &zero, 0, &blend, ULW_ALPHA);
+    if (face_wait && !direct) {   /* the end of direct mode: the face has a new frame now */
+        face_wait = false;
+        ShowWindow(face, SW_SHOWNOACTIVATE);
+    }
 }
 
 static char drag_key[64];   /* the mouse key held down in mpv during a Ctrl+drag, "" otherwise */
@@ -449,6 +460,9 @@ static LRESULT CALLBACK picture_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         FillRect((HDC)wp, &r, GetStockObject(BLACK_BRUSH));
         return 1;
     }
+    case WM_WINDOWPOSCHANGING:   /* in direct mode, a restore of Bare's window must not show its owned windows */
+        if (direct || (w == face && face_wait)) ((WINDOWPOS *)lp)->flags &= ~(UINT)SWP_SHOWWINDOW;
+        break;
     case WM_NCHITTEST:
         return HTTRANSPARENT;
     case WM_MOUSEACTIVATE:
@@ -558,7 +572,27 @@ bool plat_playwin_mouse_inside(void) {
     RECT wr;
     GetWindowRect(overlay, &wr);
     HWND at = GetAncestor(WindowFromPoint(cp), GA_ROOT);
-    return PtInRect(&wr, cp) && (at == overlay || at == video);
+    return PtInRect(&wr, cp) && (at == overlay || at == video);   /* in direct mode the video window is hidden */
+}
+
+void plat_playwin_set_direct(bool on) {
+    if (!overlay || on == direct) return;
+    direct = on;
+    if (on) {
+        face_wait = false;
+        if (face) ShowWindow(face, SW_HIDE);
+        if (video) ShowWindow(video, SW_HIDE);
+    } else {
+        face_wait = true;   /* plat_playwin_show_frame shows the face with the next frame */
+        follow_overlay();   /* shows the video window (when Bare's window is minimized: when it is restored) */
+    }
+}
+
+bool plat_playwin_shown(void) {
+    if (!overlay || IsIconic(overlay) || !IsWindowVisible(overlay)) return false;
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(overlay, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked) return false;
+    return true;
 }
 
 /* ---- other system calls of the player ---- */

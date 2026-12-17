@@ -1,0 +1,37 @@
+/* vis.h: the visualiser of Conqueror Player for audio-only files (docs/plans/m4-audio-visualiser.md, section 2.4).
+ *
+ * The controller: when the visualiser is active, direct mode, the clock, the sample feed, the analysis, the cover
+ * art, the options and the statistics. All functions run on the thread of the player (Bare's thread). */
+#ifndef PLAY_VIS_H
+#define PLAY_VIS_H
+
+#include <stdbool.h>
+
+#include "bare.h"
+#include "vis_opts.h"
+
+void vis_init(void);                 /* after start_mpv: loads the options, starts the feed */
+void vis_shutdown(void);             /* before mpv_terminate_destroy: stops the feed and its ffmpeg */
+void vis_tracks_changed(void);       /* P.tracks has the new track list */
+void vis_file_loaded(void);          /* MPV_EVENT_FILE_LOADED */
+void vis_seeked(void);               /* MPV_EVENT_SEEK and MPV_EVENT_PLAYBACK_RESTART */
+/* "script-message conqueror-vis <key> <value>": argv has the arguments after "conqueror-vis". */
+void vis_message(int argc, const char **argv);
+
+bool vis_active(void);               /* the visualiser shows (and the window is in direct mode) */
+/* The visualiser, the full size of the window. Call it first in the root stack, below all controls. */
+void vis_view(BareVec2 size);
+
+/* Sets one option (a key and a value of the file) and saves the file at once. The tab and the client message use
+ * it. False for an unknown key or value. */
+bool vis_set_option(const char *key, const char *value);
+void vis_reset_options(void);        /* the defaults, saved at once */
+const VisOpts *vis_options(void);
+/* A status line for the tab, or NULL: no ffmpeg, or a source that the visualiser cannot follow. */
+const char *vis_feed_state_text(void);
+/* False when the font has no glyphs for the character set (the tab does not show it). */
+bool vis_chars_available(VisChars chars);
+
+void vis_options_tab(void);          /* vis_ui.c: the tab "Visualiser" of the options panel */
+
+#endif

@@ -70,6 +70,14 @@ void plat_playwin_set_pip(bool on);
 void plat_playwin_hide_cursor(bool hide);
 /* True when the mouse pointer is on the window or on the video, and no other window covers it there. */
 bool plat_playwin_mouse_inside(void);
+/* Direct mode (the visualiser): on hides the video window and the face window, so that Bare's window shows its own
+ * frames. Off shows the video window at once, and the face window after the next frame from
+ * plat_playwin_show_frame, so that the face never shows an old frame. The two windows follow Bare's window in the
+ * two modes. */
+void plat_playwin_set_direct(bool on);
+/* False when Bare's window is minimized, not visible, or cloaked (for example on another virtual desktop). A window
+ * that other windows fully cover is not detected. */
+bool plat_playwin_shown(void);
 
 /* ---- other system calls of the player ---- */
 

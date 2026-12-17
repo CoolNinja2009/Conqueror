@@ -257,10 +257,14 @@ history (it's SQLite, so it can start now), posters, then the mpv adapter, then 
   panel, the playlist menu, Up next, dragging and edge-resizing the window, dropping files, and scrubbing tiles
   (posted messages don't reach SDL, so captures only covered what my own window code handles). Done 2026-12-17:
   all of them checked with the real mouse; five faults found and fixed (see HANDOFF).
-- [~] `[claude]` Conqueror Player: audio-only files show a visualiser, in step with mpv (owner request, 2026-12-17).
+- [x] `[claude]` Conqueror Player: audio-only files show a visualiser, in step with mpv (owner request, 2026-12-17).
   Two styles: the ASCII spectrum of `..\Bare\examples\ascii.c`, more premium and with more options (a symmetric
   shape that starts and ends at zero, not lows on one side only), and a 3D particle visualiser in the NCS style
   (a ring spectrum with particles), ported from open-source code with a compatible license. No NCS logo.
+  Done 2026-12-17: ASCII and Particles styles, a Visualiser tab, 3-hour file seeks in 45 to 62 ms; the measured numbers are in
+  `docs/notes/player-visualiser.md`. Review fixes 2026-12-17: minimized 0.39% (ASCII) and 0.42% (Particles) of one
+  core, pause with idle Off stops for the two styles, four 3-hour Particles runs kept a band of 6.0 MB or less (the
+  rise is a one-time growth when the cursor first shows the seek-bar controls, not a growth from seeks).
 - [x] `[owner]` Conqueror Player: the installer with the player option unticked. Done 2026-12-17 by claude, with
   the owner's consent and the real install's entries moved aside and put back: no Player files, 11.2 MB in place
   of 132.6 MB.

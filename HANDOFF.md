@@ -3,6 +3,69 @@
 Newest entry first. After each task, add an entry so the next agent can carry on without asking.
 
 ```
+## 2026-12-17, claude, Conqueror Player: audio visualiser, review fixes (m4-audio-visualiser)
+- Changed: `docs/notes/player-visualiser.md` (the new section "Processor use after the knob fix", new rows and
+  text in "A file of 3 hours"), `TASKS.md` (the result line of the item). No source change: the cause of the
+  frames while minimized was already fixed in `src/play/ui.c` after step 4 (the seek-bar knob has
+  `.animate_layout = BARE_INSTANT`). A test build with a count of mpv wake-ups, mpv events and loop turns found it.
+  The count was removed after the measurement.
+- Checked (`build-m4-audiovis`, Release, `CONQUEROR_STATE_DIR` under `%TEMP%`):
+  - The build passes, and ctest passes (38 of 38).
+  - Minimized for 60 s: the player uses 0.39% (ASCII) and 0.42% (Particles) of one core, and ffmpeg uses 0.00%.
+    While minimized there are 0 mpv wake-ups and 0 loop turns. The test build without the knob fix used 6.48% with
+    200 turns each second and 0 mpv wake-ups, so mpv was not the cause.
+  - Paused with the idle animation Off: 0.05% (ASCII) and 0.03% (Particles). The two styles draw for about 3 s
+    while the levels fall, then stop. The ASCII value of 4.39% in step 4 came from an outside input: play started
+    again during that run. After a restore the visualiser draws again at once.
+  - Four 3-hour Particles runs with the six seeks: the working set bands are 6.0, 0.9, 1.0 and 0.7 MB (limit 10 MB).
+    No seek moved the working set by more than 0.4 MB. The only rise came when the mouse cursor went into the window.
+    A script that moved the cursor found a one-time rise of 3.6 MB to 3.7 MB in two of three Particles runs at the
+    first pass over the seek bar, and none with ASCII or Off.
+- Open:
+  - The exact allocation of the one-time rise was not found with a heap tool. The note names the two probable
+    sources: the Bare renderer buffers, which never become smaller, and the hidden thumbnail mpv.
+  - The open items of the step 4 entry about the frame rate during play (150 to 200 frames each second) stay.
+
+## 2026-12-17, claude, Conqueror Player: audio visualiser (steps 1 to 4 of m4-audio-visualiser)
+- Changed:
+  - New library `conq_vis` (`src/play/vis_dsp.*`, `vis_feed.*`, `vis_opts.*`, `cmake/vis.cmake`): the spectrum, the
+    bands and layouts, the beat, the ffmpeg sample feed (a ring of 524,288 samples, one worker thread) and the options file.
+  - The player: `src/play/vis.c`, `vis.h`, `vis_ui.c`, `vis_ascii.c` (port of `..\Bare\examples\ascii.c`),
+    `vis_particles.c` and 8 shaders in `src/play/shaders/` (generated header `src/play/generated/vis_shaders.h`: commit it),
+    the tab Visualiser in `src/play/opts.c`, direct mode in `src/play/play.c`, `src/plat/plat_player_window.h` and
+    `src/plat/win/player_window.c`, `tools/vis_demo.c` (also a `cover-image=<file>` option), `tests/test_vis.c`,
+    `tests/test_vis_ffmpeg.c`.
+  - Documents: `docs/notes/player-visualiser.md` (design, test results and the section "Measurements"),
+    `docs/notes/player-visualiser-wording.md`, README.md (one bullet), THIRD_PARTIES.md (one sentence).
+  - No new third party: no code was copied or ported except `ascii.c`, which is the owner's code. The four projects
+    that were studied are in the design note.
+- Checked (step 4, `build-m4-audiovis`, Release, real player, `CONQUEROR_STATE_DIR` under `%TEMP%`):
+  - ctest passes (35 of 35). Recordings of 30 s for each style, with play, pause, seek, speed, audio track change,
+    playlist next and a style change in the tab, were looked at. They are under `%TEMP%\conq-vis-m4`, not in the repository.
+  - Frame time over 60 s (mean, 95th percentile as the mean of the per-second values, maximum): ASCII 1080p 5.94, 11.79,
+    44.68 ms; ASCII full screen 6.74, 15.46, 72.26 ms; Particles 1080p 5.00, 5.27, 8.80 ms; Particles full screen
+    6.21, 13.53, 47.16 ms. The player draws 150 to 200 frames each second.
+  - Processor use of the player (one core = 100%): ASCII 27.79% (1080p) and 34.24% (full screen); Particles 11.11% and
+    9.46%; paused with the idle animation On 2.67% (ASCII) and 1.79% (Particles); Off 4.39% and 0.10%; minimized 5.59% and
+    6.69%. ffmpeg stays at 0.00% to 0.31%. A video: 12.17 to 17.15% (3 runs) against 15.48 to 19.95% (2 runs, old build).
+  - A file of 3 hours (Opus), 180 s, 6 seeks between 5 s and 2 h 50 min: each seek gave a full window in 45 to 62 ms.
+    The working set was flat with ASCII (0.6 MB band) and with Off (0.2 MB). With Particles it rose in one step: 13.0 MB
+    in the first run and 4.8 MB in the second.
+  - The ffmpeg child never stayed after a run. All the numbers are in the design note.
+- Open:
+  - FAILED CHECK: the band of 10 MB for the working set was not kept in one of two Particles runs (13.0 MB). The cause
+    is not known (the GPU driver for the Particles canvases is one idea). Nobody changed source code in step 4.
+  - The ASCII style used 27.79% of one core at 1080p, and the loop runs at 150 to 200 frames each second in all
+    styles. The 1% limit for the visualiser was not met. Nobody found the reason. A minimized player also uses 5 to 7%.
+  - A network stream, an archive entry and an EDL have no feed: the visualiser shows the idle animation. A window
+    that other windows cover is not detected, so it continues to draw. The Particles fallback to ASCII (a device
+    with no RGBA16F canvas) was not tested.
+  - Owner: listen and look on real speakers and on a Bluetooth device (the checks measure the clock and the samples,
+    not the sound in the room); a Narrator pass over the tab Visualiser; the owner's opinion of the look and of the
+    defaults (the default style and colours, the white bulge of the bass on a beat).
+  - Found in the player before this task: dragging the window in video mode does not move it; a `cover.png` next to a
+    video makes mpv show black.
+
 ## YYYY-MM-DD, <agent>, <task name>
 - Changed: files touched and what changed
 - Checked: build and tests run, and their result

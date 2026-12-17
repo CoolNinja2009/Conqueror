@@ -7,6 +7,7 @@
 #include "opts.h"
 #include "thumbs.h"
 #include "ui.h"
+#include "vis.h"
 #include "../plat/plat_text.h"
 #include "../plat/plat_time.h"
 
@@ -342,9 +343,11 @@ static void timeline(void) {
                          .height = BARE_GROW, .color = BARE_RGBA(10, 10, 14, 220));
             }
         }
-        /* the knob */
+        /* the knob. Its position is instant: it moves with the clock in each frame, and an animated position never
+         * settles, so each frame asked for one more frame (about 200 frames each second, also while minimized). */
         bare_box(.position = BARE_ABSOLUTE, .x = f * w - 7, .y = 4, .width = 14, .height = 14, .radius = 7, .color = BARE_WHITE,
-                 .scale = big ? 1.0f : BARE_ZERO, .shadow = { 0, 1, 4, 0, BARE_RGBA(0, 0, 0, 120) }, .animate = FADE, .passthrough = true);
+                 .scale = big ? 1.0f : BARE_ZERO, .shadow = { 0, 1, 4, 0, BARE_RGBA(0, 0, 0, 120) }, .animate = FADE,
+                 .animate_layout = BARE_INSTANT, .passthrough = true);
         /* hovering: the time there, its chapter and a picture from it */
         if ((st.hovered || U.dragging) && dur > 0) {
             double t = U.dragging ? U.drag_t : hover_t;
@@ -678,6 +681,7 @@ void ui_frame(void) {
 
     U.over_ui = false;
     bare_stack(.id = BARE_ID("root"), .width = BARE_GROW, .height = BARE_GROW, .window_drag = P.pip) {
+        vis_view(size);   /* the visualiser of an audio-only file: below all controls */
         if (P.pip) {
             pip_controls(size, show);
         } else {

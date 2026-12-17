@@ -18,6 +18,7 @@ typedef struct Track {
     char type[8];               /* video, audio, sub */
     char title[128], lang[16], codec[32];
     bool selected, external;
+    bool albumart, image;       /* a video track: cover art (not a real video), a still picture */
 } Track;
 
 typedef struct Chapter {
@@ -66,6 +67,9 @@ void win_fit_video(void);
 void win_fullscreen(bool on);
 void win_pip(bool on);
 void win_minimize(void);
+/* Direct mode for the visualiser (vis.c): Bare's window shows its frames itself on an opaque black background, and
+ * the video and face windows are hidden. Off: the frames go to the face window over the video again. */
+void win_direct(bool on);
 
 void ui_open_path(const char *path, int index);   /* dropped or chosen: a video, or subtitles for the one playing */
 

@@ -4,6 +4,7 @@
 #define PLAY_OPTS_H
 
 #include <stdbool.h>
+#include <wchar.h>
 
 #include "bare.h"
 
@@ -13,5 +14,10 @@ bool opts_open(void);
 void opts_panel(BareVec2 size);
 bool opts_typing(void);            /* a text field in the panel has the keyboard */
 bool opts_hovered(void);           /* the mouse is over the panel */
+/* A file of the player's state next to player.conf (CONQUEROR_STATE_DIR, or %APPDATA%\Conqueror). out holds
+ * PLAT_PATH_MAX characters. The folder is made when it is not there. */
+bool opts_state_file(const wchar_t *name, wchar_t *out);
+/* A chip of the panel: a tab, a radio choice or a button. Enter and Space press a focused chip. */
+bool opts_chip(BareId id, const char *label, bool on, BareRole role);
 
 #endif
