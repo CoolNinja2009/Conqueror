@@ -1,0 +1,33 @@
+# cargo deny's policy for ConquerorRemote's dependencies. The build runs "cargo deny check" (cmake/remote.cmake).
+
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+version = 2
+# Every RustSec advisory fails the check, unmaintained crates included. Add an ignore only with a reason.
+ignore = []
+
+[licenses]
+version = 2
+# Permissive licenses only: Conqueror's own license is MIT, and the process ships beside it.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# aws-lc is a second TLS crypto library with a long C build: the process uses ring only.
+deny = [{ crate = "aws-lc-rs" }, { crate = "aws-lc-sys" }, { crate = "openssl-sys" }, { crate = "native-tls" }]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

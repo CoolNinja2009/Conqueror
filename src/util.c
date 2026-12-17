@@ -1,5 +1,6 @@
 /* util.c: strings and paths (see util.h). */
 #include "util.h"
+#include "rpath.h"
 
 #include "plat/plat.h"
 
@@ -117,9 +118,12 @@ bool path_is_unc(const wchar_t *p) {
     return p && p[0] == L'\\' && p[1] == L'\\' && p[2] != L'?' && p[2] != L'.';
 }
 
-/* Length of the root: "C:\" = 3, "\\server\share\" up to and including the share's backslash. */
+/* Length of the root: "C:\" = 3, "\\server\share\" up to and including the share's backslash, a remote
+ * location's "sftp://host/" (rpath.h). */
 static int root_len(const wchar_t *p) {
     if (!p || !p[0]) return 0;
+    int remote = rpath_root_len(p);
+    if (remote) return remote;
     if (iswalpha(p[0]) && p[1] == L':') return p[2] == L'\\' ? 3 : 2;
     if (path_is_unc(p)) {
         const wchar_t *s = p + 2;
@@ -142,8 +146,9 @@ bool path_parent(const wchar_t *p, wchar_t *out, int cap) {
     int r = root_len(p);
     int n = (int)wcslen(p);
     if (r == 0 || n <= r) return false;
+    wchar_t sep = rpath_is_remote(p) ? L'/' : L'\\';   /* remote folders: "/" between the parts */
     int i = n - 1;
-    while (i >= r && p[i] != L'\\') i--;
+    while (i >= r && p[i] != sep) i--;
     int keep = i < r ? r : i;
     if (keep >= cap) return false;
     memcpy(out, p, (size_t)keep * sizeof(wchar_t));
@@ -155,16 +160,17 @@ const wchar_t *path_leaf(const wchar_t *p) {
     int n = (int)wcslen(p);
     int r = root_len(p);
     if (n <= r) return p;
-    const wchar_t *s = wcsrchr(p, L'\\');
+    const wchar_t *s = wcsrchr(p, rpath_is_remote(p) ? L'/' : L'\\');
     return s ? s + 1 : p;
 }
 
 bool path_join(wchar_t *out, int cap, const wchar_t *dir, const wchar_t *name) {
     size_t a = wcslen(dir), b = wcslen(name);
-    bool sep = a > 0 && dir[a - 1] != L'\\';
+    wchar_t sc = rpath_is_remote(dir) ? L'/' : L'\\';
+    bool sep = a > 0 && dir[a - 1] != sc;
     if (a + b + (sep ? 1 : 0) + 1 > (size_t)cap) return false;
     memcpy(out, dir, a * sizeof(wchar_t));
-    if (sep) out[a++] = L'\\';
+    if (sep) out[a++] = sc;
     memcpy(out + a, name, b * sizeof(wchar_t));
     out[a + b] = 0;
     return true;

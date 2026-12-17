@@ -5,6 +5,8 @@
  * active one; the tool bar is one glass capsule. Normal: Explorer's tabs in
  * the title bar and a flat tool bar. */
 #include "app.h"
+#include "remoteview.h"
+#include "rpath.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -234,7 +236,22 @@ static void breadcrumbs(Tab *t) {
     int first = depth > 24 ? depth - 24 : 0;
     for (int i = depth - 1; i >= first; i--) {
         wcscpy(prefix[n], stack[i]);
-        if (i == depth - 1 && path_is_root(stack[i])) {
+        if (i == depth - 1 && rpath_is_remote(stack[i])) {
+            /* the root of a remote location: the name of the server ("me@host"), as the location gives it */
+            RemoteView *v = remoteview_of(stack[i], false);
+            if (v && v->display[0]) snprintf(label[n], NAME_MAX_U8, "%s", v->display);
+            else {
+                wchar_t root[ADDR_MAX];
+                int r = rpath_root_len(stack[i]);
+                const wchar_t *s = wcsstr(stack[i], L"://");
+                int from = s ? (int)(s - stack[i]) + 3 : 0;
+                int len = r - from;
+                if (len > 0 && stack[i][from + len - 1] == L'/') len--;
+                wcsncpy(root, stack[i] + from, (size_t)len);
+                root[len] = 0;
+                u8_from_w(label[n], NAME_MAX_U8, root, -1);
+            }
+        } else if (i == depth - 1 && path_is_root(stack[i])) {
             label[n][0] = 0;
             Drive d[26];
             int dn = shell_drives(d, 26);
@@ -250,7 +267,10 @@ static void breadcrumbs(Tab *t) {
     int show_from = n > 5 ? n - 5 : 0;
     /* the trail under Liquid's title leaves out the folder itself: the title names it */
     int end = trail ? n - 1 : n;
-    if (show_from == 0) {
+    if (show_from == 0 && t->remote) {
+        crumb(BARE_ID("crumb_net"), "Network", false);   /* remote locations have no page of their own yet */
+        if (end > 0) ui_icon(IC_CHEVRON_R, 8, L.faint);
+    } else if (show_from == 0) {
         if (crumb(BARE_ID("crumb_pc"), "This PC", false)) tab_go(t, LOC_THISPC, NULL, NULL);
         if (end > 0) ui_icon(IC_CHEVRON_R, 8, L.faint);
     } else {

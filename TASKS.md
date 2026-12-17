@@ -487,11 +487,14 @@ dependencies). No `unsafe` outside its Windows-API module.
   `russh-sftp` (resume, permissions, host-key checks), `suppaftp`, WebDAV over `reqwest` with `rustls`, `object_store`
   versus the AWS SDK for S3-compatible storage, Windows Portable Devices through the `windows` crate, and what `adb`
   offers over MTP. Maintenance state, `unsafe` use and license of each. Documents only.
-- [ ] `[claude]` The Rust remote process and its pipe protocol: versioned, length-prefixed messages, start on first
+- [x] `[claude]` The Rust remote process and its pipe protocol: versioned, length-prefixed messages, start on first
   use, restart after a crash with remote tabs shown offline; the C client side in the app; `cargo audit`, `cargo
   deny` and the Rust build in CMake.
-- [ ] `[claude]` Backend interface in the file-operation layer, then SFTP, FTP, WebDAV, S3, unmapped SMB, MTP and ADB
+- [~] `[claude]` Backend interface in the file-operation layer, then SFTP, FTP, WebDAV, S3, unmapped SMB, MTP and ADB
   backends in the Rust process; Credential Manager; offline listings; `:connect` and the sidebar's Network section.
+  Done: all of it except the MTP and ADB backends. Not done: MTP, ADB, search in remote folders, S3 uploads over
+  5 GB. The SFTP, FTP, WebDAV and S3 backends have only unit tests: they need the remote fixture script to test
+  against real servers. See `docs/notes/remote-protocol.md`.
 - [ ] `[freebuff]` **Remote fixture script.** `tools/make_remote_fixture.ps1` only: starts local test servers (SFTP,
   FTP, WebDAV, an S3-compatible one) on loopback with throwaway credentials and a copy of the media fixture.
 

@@ -239,6 +239,9 @@ typedef struct Tab {
     wchar_t *path;                  /* LOC_DIR: the folder */
     bool arc;                       /* path is an archive, or a folder in one (arcview.h) */
     uint64_t arc_gen;               /* the archive view's gen the listing was made from */
+    bool remote;                    /* path is a remote folder: "sftp://host/a" (rpath.h, remoteview.h) */
+    bool remote_home;               /* go to the location's home folder when it connects */
+    uint64_t remote_gen;            /* remoteview_touch when the listing was made */
     char path_u8[ADDR_MAX * 3];
     char title[NAME_MAX_U8];
     uint32_t nav;                   /* bumps on every navigation: keys the list's scroll box */
@@ -674,6 +677,16 @@ float ui_files_row_step(const Tab *t);         /* the height of one row in Detai
 
 /* Archives (ui_arc.c; a folder in an archive is listed by arcview.c). */
 enum { UI_ARC_CHANGE = 1, UI_ARC_SELECT, UI_ARC_RENAME, UI_ARC_DELETE };
+/* ui_remote.c: remote locations (sftp://, ftp://, dav://, s3://, smb://): the sign-in and key sheets, :connect,
+ * the sidebar's Network section, and opening remote files. */
+void ui_remote_init(void);
+void ui_remote_quit(void);
+void ui_remote_update(void);                    /* each frame */
+bool ui_remote_sheet_open(void);
+void ui_remote_sheet(void);                     /* with the overlays */
+void ui_remote_open_entry(Tab *t, const FsEntry *e);   /* downloaded to a temporary folder, then opened */
+void ui_remote_connect(const char *args);       /* :connect [url]: opens the location in a new tab */
+void ui_remote_side(void);                      /* the sidebar's Network section */
 void ui_arc_init(void);                         /* at start: cleans up after interrupted archive jobs */
 void ui_arc_quit(void);
 void ui_arc_update(void);                       /* each frame */

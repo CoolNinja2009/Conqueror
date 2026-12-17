@@ -273,6 +273,11 @@ static const CmdDef table[] = {
     { UC_EDIT_STOP, "edit", "stop", "Stop export",
       "Stops the export that runs and removes its temporary files. With \"all\", the exports that wait also stop.", "",
       IC_CLOSE, 0, { { "all", CMD_ARG_CHOICE, true, false, stop_choices } }, 1 },
+
+    /* remote locations (ui_remote.c) */
+    { UC_CONNECT, "connect", NULL, "Connect to a server",
+      "Opens a server (SFTP, FTP, FTPS, WebDAV, S3 or SMB) in a new tab. Without an address, it asks for one.", "",
+      IC_NETWORK, 0, { { "address", CMD_ARG_URL, true, false, NULL } }, 1 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -493,6 +498,12 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     case UC_REFRESH: tab_reload(t, true); break;
     case UC_ADDRESS: app_begin_edit(); break;
+    case UC_CONNECT: {
+        char text[1024];
+        join_words(argv, argc, text, (int)sizeof text);
+        ui_remote_connect(text);
+        break;
+    }
 
     /* ---- items ---- */
     case UC_OPEN:

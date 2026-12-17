@@ -26,6 +26,9 @@ bool plat_pipe_client_io(PlatPipeClient *c, void *data, uint32_t n, bool write, 
 /* Any thread: the I/O that waits now, and each later I/O, fails. */
 void plat_pipe_client_cancel(PlatPipeClient *c);
 bool plat_pipe_client_cancelled(PlatPipeClient *c);
+/* The process id of the server end of the pipe. A client that started the server checks that the pipe is its
+ * child's, not a pipe that another process made with the same name. */
+bool plat_pipe_client_server_pid(PlatPipeClient *c, uint32_t *pid);
 /* True when the pipe is still open and has no bytes to read (a connection that the server did not close). */
 bool plat_pipe_client_idle(PlatPipeClient *c);
 

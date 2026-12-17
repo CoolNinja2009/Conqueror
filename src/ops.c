@@ -3,6 +3,10 @@
 #include <stdio.h>
 #include <string.h>
 #include "ops.h"
+#include "remote.h"
+#include "remoteview.h"
+#include "addr.h"
+#include "rpath.h"
 #include "util.h"
 
 #include "plat/plat.h"
@@ -37,7 +41,10 @@ OpsName ops_check_name(const wchar_t *name) {
     return OPS_NAME_OK;
 }
 
+static bool remote_exists(const wchar_t *path);
+
 static bool exists(const wchar_t *path) {
+    if (rpath_is_remote(path)) return remote_exists(path);
     wchar_t api[32768];
     path_for_api(api, countof(api), path);
     return plat_attrs(api) != PLAT_ATTR_INVALID || plat_last_error() == PLAT_ERR_SHARING_VIOLATION;
@@ -61,10 +68,15 @@ bool ops_free_name(const wchar_t *dir, const wchar_t *base, wchar_t *out, int ca
 
 /* ---- New folder and Rename --------------------------------------------------------------------------------- */
 
+static uint32_t remote_new_folder(const wchar_t *full);
+static uint32_t remote_new_data(const wchar_t *full, const void *data, uint32_t count);
+static uint32_t rq_rename(const wchar_t *path, const wchar_t *to);
+
 uint32_t ops_new_folder(const wchar_t *dir, const wchar_t *name) {
     if (ops_check_name(name) != OPS_NAME_OK) return PLAT_ERR_INVALID_NAME;
     wchar_t full[32768], api[32768];
     if (!path_join(full, countof(full), dir, name)) return PLAT_ERR_FILENAME_EXCED_RANGE;
+    if (rpath_is_remote(full)) return remote_new_folder(full);
     path_for_api(api, countof(api), full);
     return plat_make_dir(api) ? 0 : plat_last_error();
 }
@@ -73,6 +85,7 @@ uint32_t ops_new_data(const wchar_t *dir, const wchar_t *name, const void *data,
     if (ops_check_name(name) != OPS_NAME_OK) return PLAT_ERR_INVALID_NAME;
     wchar_t dest[32768], api[32768], temp[32768];
     if (!path_join(dest, countof(dest), dir, name)) return PLAT_ERR_FILENAME_EXCED_RANGE;
+    if (rpath_is_remote(dest)) return remote_new_data(dest, data, count);
     wchar_t id[39], leaf[64];
     if (!plat_guid_text(id)) return PLAT_ERR_GEN_FAILURE;
     swprintf(leaf, countof(leaf), L".Conqueror-%ls.tmp", id);
@@ -115,6 +128,7 @@ uint32_t ops_rename(const wchar_t *path, const wchar_t *new_name) {
     if (path_is_root(path) || !path_parent(path, parent, countof(parent))) return PLAT_ERR_ACCESS_DENIED;
     if (!path_join(to, countof(to), parent, new_name)) return PLAT_ERR_FILENAME_EXCED_RANGE;
     if (!wcscmp(path_leaf(path), new_name)) return 0;   /* unchanged */
+    if (rpath_is_remote(path)) return rq_rename(path, to);
     path_for_api(from_api, countof(from_api), path);
     path_for_api(to_api, countof(to_api), to);
     /* never replaces: a move without PLAT_MOVE_REPLACE fails on a taken name, and a change of case alone (the same
@@ -179,6 +193,7 @@ typedef struct JobItem {
     uint32_t error;
     OpsId id, expected;
     bool queued, reported;        /* handed to the shell; the shell said how it went */
+    uint32_t src_loc, dst_loc;    /* remote jobs: the location ids of the source and the destination (0: local) */
 } JobItem;
 
 struct OpsJob {
@@ -194,7 +209,10 @@ struct OpsJob {
     PlatThread *thread;
     PlatAtomic finished, cancel, current, items_done, work_total, work_done;
     OpsResult result;
+    bool remote;                  /* a source or the destination is a remote location: remote_worker does it */
 };
+
+static unsigned remote_worker(void *arg);
 
 /* The progress sink: which top-level item is being worked on, how each one ended, and a way to stop. The shell
  * also reports the items inside a folder it copies; those aren't ours and are passed over. */
@@ -377,7 +395,18 @@ static OpsJob *job_start(OpsJob *j) {
         JobItem *it = &j->items[i];
         j->ops[i] = (PlatFileOpItem){ it->path, it->dir, it->name, false };
     }
-    j->thread = plat_thread_start(job_worker, j);
+    /* Remote items: their locations must be connected now (the UI thread knows them); the worker uses the ids. */
+    for (int i = 0; i < j->count; i++) {
+        JobItem *it = &j->items[i];
+        char inner[8];
+        uint32_t caps;
+        bool src = rpath_is_remote(it->path), dst = it->dir && rpath_is_remote(it->dir);
+        if (!src && !dst) continue;
+        j->remote = true;
+        if (src && !remoteview_target(it->path, &it->src_loc, &caps, inner, 0)) it->src_loc = 0;
+        if (dst && !remoteview_target(it->dir, &it->dst_loc, &caps, inner, 0)) it->dst_loc = 0;
+    }
+    j->thread = plat_thread_start(j->remote ? remote_worker : job_worker, j);
     if (!j->thread) { job_free(j); return NULL; }
     return j;
 }
@@ -470,4 +499,420 @@ void ops_free(OpsJob *j) {
     plat_thread_join(j->thread, PLAT_FOREVER);
     plat_thread_free(j->thread);
     job_free(j);
+}
+
+/* ---- remote locations ---------------------------------------------------------------------------------------------
+ * Items in remote locations (remoteview.h) go through ConquerorRemote.exe (remote.h). The quick calls (New folder,
+ * Rename, a name check) run on the UI thread and wait for one answer from the location. Delete, Copy and Move run
+ * on remote_worker. A move deletes its source only after the copy is complete and its size is checked. A transfer
+ * that the network breaks continues from where it stopped, up to three times. */
+
+/* The connected location and the path in it, for the quick calls (UI thread). */
+static bool remote_at(const wchar_t *path, uint32_t *loc, char *inner, int cap) {
+    uint32_t caps;
+    return remoteview_target(path, loc, &caps, inner, cap);
+}
+
+static bool remote_exists(const wchar_t *path) {
+    uint32_t loc;
+    char inner[ADDR_MAX * 3], name[512];
+    RemoteEntry e;
+    if (!remote_at(path, &loc, inner, sizeof inner)) return true;   /* not known: never say that a name is free */
+    return remote_stat(loc, inner, &e, name, sizeof name, NULL) != REMOTE_E_NOT_FOUND;
+}
+
+static uint32_t remote_new_folder(const wchar_t *full) {
+    uint32_t loc;
+    char inner[ADDR_MAX * 3];
+    if (!remote_at(full, &loc, inner, sizeof inner)) return PLAT_ERR_NETWORK_UNREACHABLE;
+    int rc = remote_mkdir(loc, inner, NULL);
+    return rc == REMOTE_OK ? 0 : rc == REMOTE_E_EXISTS ? PLAT_ERR_ALREADY_EXISTS : remoteview_error(rc);
+}
+
+static uint32_t remote_new_data(const wchar_t *full, const void *data, uint32_t count) {
+    uint32_t loc;
+    char inner[ADDR_MAX * 3];
+    if (!remote_at(full, &loc, inner, sizeof inner)) return PLAT_ERR_NETWORK_UNREACHABLE;
+    if (remote_exists(full)) return PLAT_ERR_ALREADY_EXISTS;
+    uint64_t size = 0;
+    uint32_t at = 0;
+    do {
+        uint32_t n = count - at > REMOTE_CHUNK ? REMOTE_CHUNK : count - at;
+        uint8_t flags = (at == 0 ? REMOTE_W_BEGIN : 0) | (at + n == count ? REMOTE_W_END : 0);
+        int rc = remote_write(loc, inner, at, flags, (const uint8_t *)data + at, n, &size, NULL);
+        if (rc != REMOTE_OK) return remoteview_error(rc);
+        if (size != (uint64_t)at + n) return PLAT_ERR_GEN_FAILURE;
+        at += n;
+    } while (at < count);
+    return 0;
+}
+
+static uint32_t rq_rename(const wchar_t *path, const wchar_t *to) {
+    uint32_t loc, loc2;
+    char from_in[ADDR_MAX * 3], to_in[ADDR_MAX * 3];
+    if (!remote_at(path, &loc, from_in, sizeof from_in) || !remote_at(to, &loc2, to_in, sizeof to_in))
+        return PLAT_ERR_NETWORK_UNREACHABLE;
+    int rc = remote_rename(loc, from_in, to_in, NULL);
+    return rc == REMOTE_OK ? 0 : rc == REMOTE_E_EXISTS ? PLAT_ERR_ALREADY_EXISTS : remoteview_error(rc);
+}
+
+/* One side of a transfer: a local path, or a location id and the path in it. */
+typedef struct Side {
+    uint32_t loc;                 /* 0: local */
+    wchar_t *path;                /* the full path (a remote one is "sftp://host/a/b") */
+    char inner[ADDR_MAX * 3];     /* remote: "/a/b" */
+} Side;
+
+static bool side_of(Side *s, uint32_t loc, const wchar_t *path) {
+    s->loc = rpath_is_remote(path) ? loc : 0;
+    s->path = (wchar_t *)path;
+    s->inner[0] = 0;
+    if (!s->loc) return !rpath_is_remote(path);
+    char url[1024];
+    return rpath_split(path, url, sizeof url, s->inner, sizeof s->inner);
+}
+
+typedef struct Meta {
+    bool dir;
+    uint64_t size;
+} Meta;
+
+/* 0, PLAT_ERR_FILE_NOT_FOUND, or another error. */
+static uint32_t side_stat(const Side *s, Meta *m) {
+    if (s->loc) {
+        RemoteEntry e;
+        char name[512];
+        int rc = remote_stat(s->loc, s->inner, &e, name, sizeof name, NULL);
+        if (rc != REMOTE_OK) return rc == REMOTE_E_NOT_FOUND ? PLAT_ERR_FILE_NOT_FOUND : remoteview_error(rc);
+        m->dir = e.kind == REMOTE_DIR;
+        m->size = e.size;
+        return 0;
+    }
+    wchar_t api[32768];
+    PlatStat st;
+    path_for_api(api, countof(api), s->path);
+    if (!plat_stat(api, &st)) return plat_last_error() == PLAT_ERR_PATH_NOT_FOUND ? PLAT_ERR_FILE_NOT_FOUND : plat_last_error();
+    m->dir = (st.attrs & PLAT_ATTR_DIRECTORY) != 0;
+    m->size = st.size;
+    return 0;
+}
+
+static uint32_t side_mkdir(const Side *s) {
+    if (s->loc) {
+        int rc = remote_mkdir(s->loc, s->inner, NULL);
+        return rc == REMOTE_OK || rc == REMOTE_E_EXISTS ? 0 : remoteview_error(rc);
+    }
+    wchar_t api[32768];
+    path_for_api(api, countof(api), s->path);
+    return plat_make_dir(api) || plat_last_error() == PLAT_ERR_ALREADY_EXISTS ? 0 : plat_last_error();
+}
+
+static uint32_t side_delete(const Side *s, bool dir) {
+    if (s->loc) {
+        int rc = remote_delete(s->loc, s->inner, true, NULL);
+        return rc == REMOTE_OK ? 0 : remoteview_error(rc);
+    }
+    wchar_t api[32768];
+    path_for_api(api, countof(api), s->path);
+    if (dir) { plat_delete_tree_quiet(api); return plat_attrs(api) == PLAT_ATTR_INVALID ? 0 : PLAT_ERR_ACCESS_DENIED; }
+    return plat_delete_file(api) ? 0 : plat_last_error();
+}
+
+static void add_done(OpsJob *j, uint64_t bytes) {
+    plat_atomic_add(&j->work_done, (long)(bytes >> 10));   /* KiB: the counters are 32 bits */
+}
+
+/* ---- copying one file -------------------------------------------------------------------------------------- */
+
+typedef struct Copy {
+    OpsJob *j;
+    PlatFile *local;              /* download: the file being written */
+    const Side *dst;              /* remote to remote: the destination */
+    uint64_t sent;                /* remote to remote: bytes the destination has */
+    uint8_t *buf;                 /* remote to remote: one chunk to send with the next */
+    uint32_t buf_n;
+    int rc;
+    uint64_t total;
+} Copy;
+
+static bool write_local(const void *data, uint32_t n, uint64_t offset, void *user) {
+    (void)offset;
+    Copy *c = user;
+    if (plat_atomic_get(&c->j->cancel)) return false;
+    if (!plat_file_write_all(c->local, data, n)) { c->rc = REMOTE_E_INTERNAL; return false; }
+    add_done(c->j, n);
+    return true;
+}
+
+/* Remote to remote: each chunk goes to the destination when the next arrives, so the last one carries
+ * REMOTE_W_END. */
+static bool relay(const void *data, uint32_t n, uint64_t offset, void *user) {
+    (void)offset;
+    Copy *c = user;
+    if (plat_atomic_get(&c->j->cancel)) return false;
+    if (c->buf_n) {
+        uint64_t size;
+        int rc = remote_write(c->dst->loc, c->dst->inner, c->sent, c->sent == 0 ? REMOTE_W_BEGIN : 0, c->buf, c->buf_n,
+                              &size, NULL);
+        if (rc != REMOTE_OK || size != c->sent + c->buf_n) { c->rc = rc != REMOTE_OK ? rc : REMOTE_E_INTERNAL; return false; }
+        c->sent = size;
+        add_done(c->j, c->buf_n);
+    }
+    memcpy(c->buf, data, n);
+    c->buf_n = n;
+    return true;
+}
+
+static bool retry(int rc) { return rc == REMOTE_E_OFFLINE || rc == REMOTE_E_GONE; }
+
+/* Copies the file src to dst (replacing a file there). Returns 0 or an error; PLAT_ERR_CANCELLED-like
+ * cancellation gives PLAT_ERR_OPERATION_ABORTED. */
+static uint32_t copy_file(OpsJob *j, const Side *src, const Side *dst, uint64_t size) {
+    Copy c = { .j = j, .total = size };
+    if (src->loc && !dst->loc) {   /* download: to "<name>.conqpart", then into place */
+        wchar_t part[32768], api[32768], dapi[32768];
+        _snwprintf(part, countof(part), L"%ls.conqpart", dst->path);
+        part[countof(part) - 1] = 0;
+        path_for_api(api, countof(api), part);
+        path_for_api(dapi, countof(dapi), dst->path);
+        c.local = plat_file_open(api, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS | PLAT_OPEN_SEQUENTIAL);
+        if (!c.local) return plat_last_error();
+        uint64_t at = 0;
+        int rc = REMOTE_OK;
+        for (int tries = 0; tries < 4; tries++) {
+            uint64_t before;
+            plat_file_size(c.local, &before);
+            at = before;
+            rc = remote_read(src->loc, src->inner, at, UINT64_MAX, write_local, &c, NULL);
+            if (c.rc) rc = c.rc;
+            if (!retry(rc)) break;
+            plat_sleep(1000u << tries);   /* the network: wait, then continue from the bytes we have */
+        }
+        uint64_t got = 0;
+        plat_file_size(c.local, &got);
+        plat_file_close(c.local);
+        if (rc == REMOTE_OK && got != size) rc = REMOTE_E_INTERNAL;
+        if (rc != REMOTE_OK) {
+            plat_delete_file(api);
+            return rc == REMOTE_E_CANCELLED ? PLAT_ERR_OPERATION_ABORTED : remoteview_error(rc);
+        }
+        return plat_move(api, dapi, PLAT_MOVE_REPLACE) ? 0 : plat_last_error();
+    }
+    if (!src->loc && dst->loc) {   /* upload: chunks; the process puts the file in place after the last one */
+        wchar_t api[32768];
+        path_for_api(api, countof(api), src->path);
+        PlatFile *f = plat_file_open(api, PLAT_OPEN_READ | PLAT_SHARE_READ | PLAT_OPEN_SEQUENTIAL);
+        if (!f) return plat_last_error();
+        uint8_t *buf = malloc(REMOTE_CHUNK);
+        if (!buf) { plat_file_close(f); return PLAT_ERR_NOT_ENOUGH_MEMORY; }
+        uint64_t at = 0, has = 0;
+        int rc = REMOTE_OK, tries = 0;
+        bool begun = false;
+        for (;;) {
+            if (plat_atomic_get(&j->cancel)) { rc = REMOTE_E_CANCELLED; break; }
+            uint32_t n = 0;
+            plat_file_seek(f, (int64_t)at, PLAT_SEEK_SET, NULL);
+            if (size - at > 0 && !plat_file_read(f, buf, (uint32_t)(size - at > REMOTE_CHUNK ? REMOTE_CHUNK : size - at), &n)) {
+                rc = REMOTE_E_INTERNAL;
+                break;
+            }
+            bool last = at + n >= size;
+            uint8_t flags = (begun ? 0 : REMOTE_W_BEGIN) | (last ? REMOTE_W_END : 0);
+            rc = remote_write(dst->loc, dst->inner, at, flags, buf, n, &has, NULL);
+            if (retry(rc) && tries < 3) {
+                plat_sleep(1000u << tries++);
+                /* The process kept the chunks it has: an empty chunk at the size it reports asks for that size. */
+                if (rc == REMOTE_E_GONE) {   /* a new process has nothing: start again */
+                    begun = false;
+                    at = 0;
+                } else if (remote_write(dst->loc, dst->inner, at, 0, buf, 0, &has, NULL) == REMOTE_OK) at = has;
+                continue;
+            }
+            if (rc != REMOTE_OK) break;
+            begun = true;
+            if (has != at + n) { at = has; continue; }   /* the process has another size: continue from it */
+            add_done(j, n);
+            at += n;
+            if (last) break;
+        }
+        free(buf);
+        plat_file_close(f);
+        return rc == REMOTE_OK ? 0 : rc == REMOTE_E_CANCELLED ? PLAT_ERR_OPERATION_ABORTED : remoteview_error(rc);
+    }
+    if (src->loc && dst->loc) {   /* remote to remote, through this process */
+        c.dst = dst;
+        c.buf = malloc(REMOTE_CHUNK);
+        if (!c.buf) return PLAT_ERR_NOT_ENOUGH_MEMORY;
+        int rc = remote_read(src->loc, src->inner, 0, UINT64_MAX, relay, &c, NULL);
+        if (c.rc) rc = c.rc;
+        if (rc == REMOTE_OK) {
+            uint64_t has;
+            rc = remote_write(dst->loc, dst->inner, c.sent, (c.sent == 0 ? REMOTE_W_BEGIN : 0) | REMOTE_W_END, c.buf,
+                              c.buf_n, &has, NULL);
+            if (rc == REMOTE_OK && has != size) rc = REMOTE_E_INTERNAL;
+            add_done(j, c.buf_n);
+        }
+        free(c.buf);
+        return rc == REMOTE_OK ? 0 : rc == REMOTE_E_CANCELLED ? PLAT_ERR_OPERATION_ABORTED : remoteview_error(rc);
+    }
+    return PLAT_ERR_NOT_SUPPORTED;   /* local to local is the shell's work */
+}
+
+/* Copies src (a file, or a folder and everything in it) to dst, merging with a folder there. */
+static uint32_t copy_tree(OpsJob *j, const Side *src, const Side *dst, const Meta *m) {
+    if (!m->dir) return copy_file(j, src, dst, m->size);
+    uint32_t err = side_mkdir(dst);
+    if (err) return err;
+    /* the names in src: from the location, or from the disk */
+    wchar_t **names = NULL;
+    Meta *metas = NULL;
+    int n = 0, cap = 0;
+    if (src->loc) {
+        RemoteListing l;
+        int rc = remote_list(src->loc, src->inner, &l, NULL);
+        if (rc != REMOTE_OK) return remoteview_error(rc);
+        cap = l.count;
+        names = calloc((size_t)cap + 1, sizeof *names);
+        metas = calloc((size_t)cap + 1, sizeof *metas);
+        for (int i = 0; names && metas && i < l.count; i++) {
+            wchar_t w[1024];
+            if (w_from_u8(w, countof(w), l.items[i].name, -1) <= 0 || l.items[i].kind == REMOTE_LINK) continue;
+            names[n] = w_dup(w);
+            metas[n] = (Meta){ l.items[i].kind == REMOTE_DIR, l.items[i].size };
+            if (names[n]) n++;
+        }
+        remote_listing_free(&l);
+    } else {
+        wchar_t api[32768];
+        path_for_api(api, countof(api), src->path);
+        PlatDir *d = plat_dir_open(api, 0);
+        if (!d) return plat_last_error();
+        PlatDirEntry e;
+        while (plat_dir_next(d, &e)) {
+            if (!wcscmp(e.name, L".") || !wcscmp(e.name, L"..")) continue;
+            if (e.attrs & PLAT_ATTR_REPARSE_POINT) continue;   /* links and junctions stay here */
+            if (n == cap) {
+                cap = cap ? cap * 2 : 64;
+                wchar_t **nn = realloc(names, sizeof *nn * (size_t)cap);
+                Meta *nm = realloc(metas, sizeof *nm * (size_t)cap);
+                if (nn) names = nn;
+                if (nm) metas = nm;
+                if (!nn || !nm) break;
+            }
+            names[n] = w_dup(e.name);
+            metas[n] = (Meta){ (e.attrs & PLAT_ATTR_DIRECTORY) != 0, e.size };
+            if (names[n]) n++;
+        }
+        plat_dir_close(d);
+    }
+    if (!names || !metas) { free(names); free(metas); return PLAT_ERR_NOT_ENOUGH_MEMORY; }
+    for (int i = 0; i < n && !err; i++) {
+        if (plat_atomic_get(&j->cancel)) { err = PLAT_ERR_OPERATION_ABORTED; break; }
+        wchar_t sp[32768], dp[32768];
+        Side s2, d2;
+        if (!path_join(sp, countof(sp), src->path, names[i]) || !path_join(dp, countof(dp), dst->path, names[i]) ||
+            !side_of(&s2, src->loc, sp) || !side_of(&d2, dst->loc, dp)) { err = PLAT_ERR_FILENAME_EXCED_RANGE; break; }
+        err = copy_tree(j, &s2, &d2, &metas[i]);
+    }
+    for (int i = 0; i < n; i++) free(names[i]);
+    free(names);
+    free(metas);
+    return err;
+}
+
+/* "name (2).ext" for keep-both. */
+static void numbered(const wchar_t *name, int k, wchar_t *out, int cap) {
+    const wchar_t *dot = wcsrchr(name, L'.');
+    if (!dot || dot == name) { _snwprintf(out, (size_t)cap, L"%ls (%d)", name, k); }
+    else _snwprintf(out, (size_t)cap, L"%.*ls (%d)%ls", (int)(dot - name), name, k, dot);
+    out[cap - 1] = 0;
+}
+
+static void remote_item(OpsJob *j, JobItem *it) {
+    Side src, dst;
+    if (!side_of(&src, it->src_loc, it->path)) { it->state = OPS_ITEM_FAILED; it->error = PLAT_ERR_NETWORK_UNREACHABLE; return; }
+    if ((rpath_is_remote(it->path) && !it->src_loc)) { it->state = OPS_ITEM_FAILED; it->error = PLAT_ERR_NETWORK_UNREACHABLE; return; }
+    Meta m;
+    uint32_t err = side_stat(&src, &m);
+    if (err) { it->state = OPS_ITEM_FAILED; it->error = err; return; }
+
+    if (j->kind == JOB_DELETE) {
+        err = side_delete(&src, m.dir);
+        it->state = err ? OPS_ITEM_FAILED : OPS_ITEM_DONE;
+        it->error = err;
+        return;
+    }
+    if (rpath_is_remote(it->dir) && !it->dst_loc) { it->state = OPS_ITEM_FAILED; it->error = PLAT_ERR_NETWORK_UNREACHABLE; return; }
+    const wchar_t *name = it->name ? it->name : path_leaf(it->path);
+    wchar_t target[32768], alt[600];
+    if (!path_join(target, countof(target), it->dir, name) || !side_of(&dst, it->dst_loc, target)) {
+        it->state = OPS_ITEM_FAILED;
+        it->error = PLAT_ERR_FILENAME_EXCED_RANGE;
+        return;
+    }
+    if (ops_inside(it->dir, it->path)) { it->state = OPS_ITEM_INTO_ITSELF; return; }
+    bool same_place = !wcscmp(target, it->path);
+    if (same_place && j->kind == JOB_MOVE) { it->state = OPS_ITEM_SKIPPED; return; }
+    Meta there;
+    uint32_t taken = side_stat(&dst, &there);
+    if (taken == 0 || same_place) {
+        if (j->how == OPS_SKIP) { it->state = OPS_ITEM_SKIPPED; return; }
+        if (j->how == OPS_KEEP_BOTH || same_place) {
+            for (int k = 2; k < 1000 && taken == 0; k++) {
+                numbered(name, k, alt, countof(alt));
+                if (!path_join(target, countof(target), it->dir, alt) || !side_of(&dst, it->dst_loc, target)) break;
+                taken = side_stat(&dst, &there);
+            }
+            if (taken == 0) { it->state = OPS_ITEM_FAILED; it->error = PLAT_ERR_ALREADY_EXISTS; return; }
+        }
+    } else if (taken != PLAT_ERR_FILE_NOT_FOUND) {
+        it->state = OPS_ITEM_FAILED;
+        it->error = taken;
+        return;
+    }
+    /* A move in one location is a rename there. */
+    if (j->kind == JOB_MOVE && src.loc && src.loc == dst.loc && taken == PLAT_ERR_FILE_NOT_FOUND) {
+        int rc = remote_rename(src.loc, src.inner, dst.inner, NULL);
+        if (rc == REMOTE_OK) {
+            it->state = OPS_ITEM_DONE;
+            it->now = w_dup(target);
+            add_done(j, m.size);
+            return;
+        }
+        if (rc != REMOTE_E_UNSUPPORTED) { it->state = OPS_ITEM_FAILED; it->error = remoteview_error(rc); return; }
+    }
+    err = copy_tree(j, &src, &dst, &m);
+    if (!err) {
+        /* the copy counts when the destination is there with the size of the source */
+        Meta got;
+        err = side_stat(&dst, &got);
+        if (!err && (got.dir != m.dir || (!m.dir && got.size != m.size))) err = PLAT_ERR_GEN_FAILURE;
+    }
+    if (!err && j->kind == JOB_MOVE) err = side_delete(&src, m.dir);
+    if (err == PLAT_ERR_OPERATION_ABORTED) { it->state = OPS_ITEM_PENDING; j->result.aborted = true; return; }
+    it->state = err ? OPS_ITEM_FAILED : OPS_ITEM_DONE;
+    it->error = err;
+    if (!err) it->now = w_dup(target);
+}
+
+static unsigned remote_worker(void *arg) {
+    OpsJob *j = arg;
+    /* the size of the work, in KiB: the files at the top level (a folder counts when it is done) */
+    long total = 0;
+    for (int i = 0; i < j->count; i++) {
+        Side s;
+        Meta m;
+        if (side_of(&s, j->items[i].src_loc, j->items[i].path) && !side_stat(&s, &m) && !m.dir) total += (long)(m.size >> 10);
+    }
+    plat_atomic_set(&j->work_total, total);
+    for (int i = 0; i < j->count && !j->result.aborted; i++) {
+        if (plat_atomic_get(&j->cancel)) { j->result.aborted = true; break; }
+        plat_atomic_set(&j->current, i);
+        remote_item(j, &j->items[i]);
+        plat_atomic_inc(&j->items_done);
+    }
+    tally(j);
+    plat_atomic_set(&j->finished, 1);
+    if (j->wake) j->wake();
+    return 0;
 }

@@ -11,6 +11,42 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Remote locations (milestone 8, group C)
+- Changed:
+  - New Rust process `remote/` (`ConquerorRemote.exe`): `Cargo.toml`, `Cargo.lock`, `deny.toml`, `src/main.rs`,
+    `lib.rs`, `proto.rs` (protocol v1), `server.rs`, `open.rs` (addresses, Credential Manager, known_hosts, the
+    offline cache), `win.rs` (the only `unsafe` module: the pipe, Credential Manager, SMB), `backend/` (`local`,
+    `sftp`, `ftp`, `dav`, `s3`). The S3 backend signs with its own SigV4 code, because `object_store` needs
+    `aws-lc-rs`. `cmake/remote.cmake`: the Cargo build, the `remote_audit` target (`cargo deny`, `cargo audit`),
+    and the tests `remote_rust` and `remote`.
+  - C side: `src/remote.c`/`.h` (the client: a reader thread, a restart after a crash), `src/rpath.c`/`.h`
+    (remote paths in tabs), `src/remoteview.c`/`.h` (connections, listings, sign-in and trust states),
+    `src/ui_remote.c` (the sign-in sheet, the key sheet, the Connect to a server sheet, the open of a remote file
+    from a temporary copy, the sidebar's Network section). `src/plat/plat_pipe_client.h` and
+    `src/plat/win/pipe_client.c`: `plat_pipe_client_server_pid`, and separate events for read and write.
+  - Small edits in shared files: `src/ops.c` (copy, move, delete, rename, New folder on remote paths),
+    `src/tabs.c` (remote listings, the home folder of a location, the tab title), `src/util.c`, `src/addr.c`,
+    `src/app.h`, `src/main.c`, `src/ui_panels.c`, `src/ui_side.c`, `src/ui_chrome.c` (the breadcrumb shows
+    "Network" and the server), `src/icons.c` (the network icon for a remote root), `src/ui_commands.c`/`.h`
+    (`:connect`, `UC_CONNECT`), `CMakeLists.txt`, `.gitignore` (`remote/target/`).
+  - Tests: `tests/test_remote.c` (the client against the real process with `test://`, and rpath checks), and Rust
+    unit tests (protocol, addresses, the WebDAV and S3 parsers, the AWS SigV4 example).
+  - Docs: `docs/notes/remote-protocol.md`, `TASKS.md`.
+- Checked: the Release build of all targets has no errors. ctest: 37 of 37 pass (`remote`: 98 checks,
+  `remote_rust`, `check_plat`). `cargo deny check` and `cargo audit` are clean. Captures (Liquid, with
+  `CONQUEROR_REMOTE_TEST_ROOT`): a `test://` folder with Unicode names, a subfolder with the breadcrumb, the
+  sidebar's Network section, and the Connect to a server sheet from `:connect`.
+- Open:
+  - MTP and ADB backends are not done. Search in remote folders, thumbnails of remote files, and S3 uploads over
+    5 GB are not done.
+  - The sign-in sheet and the key sheet are not checked in a capture: they need a real server. The SFTP, FTP,
+    WebDAV and S3 backends are not tested against real servers. They need `tools/make_remote_fixture.ps1`
+    (freebuff task).
+  - Quick remote operations (rename, New folder) run on the UI thread and wait for the network.
+  - The Credential Manager key has no user name, so two users on one server share one saved password.
+  - The sidebar lists the locations of this session only; it does not keep them after a restart.
+  - Milestone 9 (Conqueror network) is not started.
+
 ## 2026-12-17, claude, Background export: review fix (task m13-export)
 - Changed (not committed):
   - `src/vedit/export.c`: Replace does not delete the only copy of the new video now. Before this fix, when the

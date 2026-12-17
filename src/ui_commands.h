@@ -48,6 +48,8 @@ typedef enum UiCmd {
     UC_EDIT_CROP, UC_EDIT_ROTATE, UC_EDIT_SPEED, UC_EDIT_COLOR, UC_EDIT_GAIN, UC_EDIT_FADE, UC_EDIT_RESET,
     UC_EDIT_EXPORT, UC_EDIT_CLOSE,
     UC_EDIT_STOP,
+    /* remote locations (ui_remote.c) */
+    UC_CONNECT,
     UC_COUNT
 } UiCmd;
 

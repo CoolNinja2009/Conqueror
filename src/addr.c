@@ -1,5 +1,6 @@
 /* addr.c: address bar rules (see addr.h). */
 #include "addr.h"
+#include "rpath.h"
 #include "fs.h"
 #include "util.h"
 #include "plat/plat.h"
@@ -149,6 +150,14 @@ void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *r) {
         trim_copy(r->args, countof(r->args), t + 1);
         r->kind = r->args[0] ? ADDR_CMD_PREFIX : ADDR_CMD;
         r->needs_folder = !cwd;
+        return;
+    }
+
+    /* A remote location (sftp://, ftp://, dav://, s3://, smb://...) opens in the tab, as a folder. Nothing is
+       checked here: the tab connects when it shows the folder. */
+    if (rpath_is_remote(t)) {
+        if (rpath_normalize(t, r->path, countof(r->path))) r->kind = ADDR_FOLDER;
+        else { r->kind = ADDR_UNRESOLVED; r->looks_like_path = true; }
         return;
     }
 

@@ -200,6 +200,7 @@ void ui_sidebar(void) {
                     if (t) tab_go(t, items[i].kind, items[i].path, NULL);
                 }
             }
+            ui_remote_side();
             ui_dnd_unclip();
         }
         /* Settings, at the foot of the pane: always in reach, never scrolled away. A hairline above it while the

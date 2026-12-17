@@ -5,6 +5,8 @@
  * and the scroll position; Up selects the folder we came out of. */
 #include "app.h"
 #include "arcview.h"
+#include "remoteview.h"
+#include "rpath.h"
 #include "db.h"
 #include "goz.h"
 #include "query.h"
@@ -251,6 +253,13 @@ static void set_title(Tab *t) {
     if (t->kind == LOC_HOME) { strcpy(t->title, "Home"); t->path_u8[0] = 0; return; }
     if (t->kind == LOC_THISPC) { strcpy(t->title, "This PC"); t->path_u8[0] = 0; return; }
     u8_from_w(t->path_u8, sizeof t->path_u8, t->path, -1);
+    if (rpath_is_remote(t->path) && path_is_root(t->path)) {   /* "sftp://me@host/": "me@host" */
+        const char *s = strstr(t->path_u8, "://");
+        snprintf(t->title, sizeof t->title, "%s", s ? s + 3 : t->path_u8);
+        size_t n = strlen(t->title);
+        if (n > 1 && t->title[n - 1] == '/') t->title[n - 1] = 0;
+        return;
+    }
     if (path_is_root(t->path)) {
         Drive d[26];
         int n = shell_drives(d, 26);
@@ -480,6 +489,11 @@ static void close_listing(Tab *t) {
 
 static FsListing *open_listing(Tab *t) {
     FsOptions o = { .hidden = app.show_hidden, .sort = t->sort, .desc = t->desc, .wake = app_wake };
+    if (t->remote) {   /* a remote folder: from the remote location's view */
+        FsListing *l = remoteview_listing(t->path, &o);
+        t->remote_gen = remoteview_touch(t->path);
+        return l;
+    }
     if (t->arc) {   /* a folder in an archive: from the archive's list */
         FsListing *l = arcview_listing(t->path, &o);
         t->arc_gen = arcview_touch(t->path);
@@ -504,9 +518,16 @@ static void enter(Tab *t) {
         views_apply(t);             /* before listing: the saved order is the one it loads in */
         history_add_w(HIST_LOCATION, t->path);
         wchar_t archive[PLAT_PATH_MAX * 4], inner[ADDR_MAX];
-        t->arc = arcview_split(t->path, archive, countof(archive), inner, countof(inner));
+        t->remote = rpath_is_remote(t->path);
+        t->arc = !t->remote && arcview_split(t->path, archive, countof(archive), inner, countof(inner));
+        /* A location typed without a folder opens at its home folder (SFTP), unless Up or Back came to its root
+           from inside it. */
+        const Visit *before = t->pos > 0 ? &t->hist[t->pos - 1] : NULL;
+        t->remote_home = t->remote && path_is_root(t->path) &&
+                         !(before && before->path && rpath_root_len(before->path) == rpath_root_len(t->path) &&
+                           wcsncmp(before->path, t->path, (size_t)rpath_root_len(t->path)) == 0);
         t->list = open_listing(t);
-        if (!t->arc) {   /* an archive is checked for changes by arcview */
+        if (!t->arc && !t->remote) {   /* an archive is checked for changes by arcview, a remote folder on Refresh */
             t->watch = fs_watch_start(t->path, app_wake);
             ui_sizes_watch(t, t->path);   /* folder sizes: the subtree, for the totals of its folders */
         }
@@ -678,6 +699,7 @@ void tab_up(Tab *t) {
 void tab_reload(Tab *t, bool keep_view) {
     if (t->kind == LOC_HOME && t->search_q[0]) { start_search(t); return; }
     if (t->kind != LOC_DIR) { shell_refresh_drives(); return; }
+    if (t->remote) remoteview_refresh(t->path);   /* the location lists the folder again */
     if (!keep_view) {
         save_visit(t);
         load_visit(t);
@@ -772,6 +794,10 @@ void tab_open(Tab *t, const FsEntry *e) {
         tab_go(t, LOC_DIR, p, NULL);
         return;
     }
+    if (t->remote) {   /* a remote file: downloaded to a temporary folder, then opened */
+        ui_remote_open_entry(t, e);
+        return;
+    }
     if (t->arc) {   /* an entry in an archive: extracted to a temporary folder, then opened */
         ui_arc_open_entry(t, e);
         return;
@@ -832,6 +858,20 @@ void tab_update(Tab *t) {
         if (gen != t->arc_gen) {
             fs_release(t->next);
             t->next = open_listing(t);
+        }
+    }
+    /* a remote folder: its listing arrived, or its location connected, asked or failed */
+    if (t->remote && t->kind == LOC_DIR) {
+        uint64_t gen = remoteview_touch(t->path);
+        if (gen != t->remote_gen) {
+            fs_release(t->next);
+            t->next = open_listing(t);
+        }
+        wchar_t home[ADDR_MAX];
+        if (t->remote_home && remoteview_home(t->path, home, countof(home))) {
+            t->remote_home = false;
+            tab_go(t, LOC_DIR, home, NULL);
+            return;
         }
     }
     /* changes in the folder: refresh after they settle (a burst of writes is one refresh) */

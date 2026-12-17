@@ -10,3 +10,4 @@ captures/
 .deps/
 
 agent_tasks
+remote/target/

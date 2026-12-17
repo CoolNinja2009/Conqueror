@@ -146,6 +146,9 @@ add_library(splorer_core STATIC
     src/clipboard_files.c
     src/db.c
     src/goz.c
+    src/remote.c
+    src/rpath.c
+    src/remoteview.c
     src/watch.c
     src/media.c
     src/posters.c
@@ -180,6 +183,7 @@ add_executable(Conqueror WIN32
     src/ui_nav.c
     src/ui_rename.c
     src/ui_arc.c
+    src/ui_remote.c
     src/ui_home.c
     src/ui_context.c
     src/ui_palette.c
@@ -373,6 +377,9 @@ foreach(name addr fs search roots ops transfer rename arcpath arc dirsize sizes 
     target_link_libraries(test_${name} PRIVATE splorer_core)
     add_test(NAME ${name} COMMAND test_${name})
 endforeach()
+
+# The remote locations process (remote/, Rust) and its tests.
+include(cmake/remote.cmake)
 
 # The platform rule (AGENTS.md): only src/plat/ may include Windows headers. Every build checks it, and so does ctest.
 # Calls to Windows functions without their headers already fail the build (/we4013).

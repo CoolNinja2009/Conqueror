@@ -388,7 +388,7 @@ static void cycle_focus(bool back) {
 }
 
 bool app_sheet_open(void) {
-    return ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_arc_sheet_open() || ui_history_sheet_open() ||
+    return ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_arc_sheet_open() || ui_remote_sheet_open() || ui_history_sheet_open() ||
            ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || app.review_open || ui_ctx_open() ||
            ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open() || ui_vedit_sheet_open();
 }
@@ -397,7 +397,7 @@ static void shortcuts(void) {
     Tab *t = active_tab();
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
         !ui_history_sheet_open() && !ui_settings_open_now() && !ui_getplayer_open() && !ui_rename_open_now() &&
-        !ui_arc_sheet_open() && !ui_rules_sheet_open() && !ui_coder_sheet_open() && !ui_vedit_sheet_open()) {
+        !ui_arc_sheet_open() && !ui_remote_sheet_open() && !ui_rules_sheet_open() && !ui_coder_sheet_open() && !ui_vedit_sheet_open()) {
         ui_palette_toggle();
         return;
     }
@@ -647,6 +647,7 @@ static void frame(void) {
     ui_nav_frame();
     settings_follow_system();
     ui_arc_update();                /* before the tabs: a list that ended shows this frame */
+    ui_remote_update();             /* before the tabs too: remote listings and sign-ins */
     for (int i = 0; i < app.tab_count; i++) tab_update(app.tabs[i]);
     if (app.pane2) tab_update(app.pane2);
     ui_dnd_frame();
@@ -763,6 +764,7 @@ int main(void) {
     ui_coder_init();                /* the editor's loader thread */
     ui_vedit_init();                /* the video editor (no thread until an edit opens) */
     ui_arc_init();                  /* before a restored tab lists an archive */
+    ui_remote_init();               /* before a restored tab lists a remote folder */
     mark("arc");
     media_load();
     media_set_wake(bare_wake);
@@ -841,6 +843,7 @@ int main(void) {
     ui_vedit_quit();                /* the export, the probes, the scans and the preview stop; before ui_files_quit */
     ui_files_quit();
     ui_arc_quit();                  /* stops archive jobs; their temporary files go */
+    ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */
     player_quit();                  /* each player saves where it was; mpv keeps playing */
     ui_rules_shutdown();            /* the rules thread and the queue, before db_close */
     ui_coder_quit();                /* the documents and the loader thread; changes were asked about */

@@ -9,7 +9,8 @@
 
 struct PlatPipeClient {
     HANDLE pipe;
-    HANDLE io_event, cancel;
+    HANDLE io_event, write_event, cancel;   /* reads and writes have their own events: one thread may read while
+                                               another writes */
 };
 
 bool plat_service_installed(const PlatChar *name) {
@@ -58,6 +59,7 @@ void plat_pipe_client_close(PlatPipeClient *c) {
     if (!c) return;
     if (c->pipe != INVALID_HANDLE_VALUE) CloseHandle(c->pipe);
     if (c->io_event) CloseHandle(c->io_event);
+    if (c->write_event) CloseHandle(c->write_event);
     if (c->cancel) CloseHandle(c->cancel);
     free(c);
 }
@@ -80,8 +82,9 @@ PlatPipeClient *plat_pipe_client_open(const PlatChar *name, uint32_t wait_ms, bo
     if (!c) { CloseHandle(h); *err = ERROR_NOT_ENOUGH_MEMORY; return NULL; }
     c->pipe = h;
     c->io_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    c->write_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     c->cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!c->io_event || !c->cancel) { plat_pipe_client_close(c); *err = ERROR_NOT_ENOUGH_MEMORY; return NULL; }
+    if (!c->io_event || !c->write_event || !c->cancel) { plat_pipe_client_close(c); *err = ERROR_NOT_ENOUGH_MEMORY; return NULL; }
     return c;
 }
 
@@ -89,13 +92,14 @@ PlatPipeClient *plat_pipe_client_open(const PlatChar *name, uint32_t wait_ms, bo
 
 bool plat_pipe_client_io(PlatPipeClient *c, void *data, uint32_t n, bool write, bool *broken) {
     uint8_t *p = data;
+    HANDLE event = write ? c->write_event : c->io_event;
     while (n && !*broken) {
         OVERLAPPED ov = { 0 };
-        ov.hEvent = c->io_event;
+        ov.hEvent = event;
         DWORD got = 0;
         BOOL ok = write ? WriteFile(c->pipe, p, n, NULL, &ov) : ReadFile(c->pipe, p, n, NULL, &ov);
         if (!ok && GetLastError() != ERROR_IO_PENDING && GetLastError() != ERROR_MORE_DATA) { *broken = true; break; }
-        HANDLE wait[2] = { c->io_event, c->cancel };
+        HANDLE wait[2] = { event, c->cancel };
         if (WaitForMultipleObjects(2, wait, FALSE, INFINITE) != WAIT_OBJECT_0) {
             CancelIoEx(c->pipe, &ov);
             GetOverlappedResult(c->pipe, &ov, &got, TRUE);
@@ -122,4 +126,11 @@ bool plat_pipe_client_cancelled(PlatPipeClient *c) { return WaitForSingleObject(
 bool plat_pipe_client_idle(PlatPipeClient *c) {
     DWORD avail = 0;
     return PeekNamedPipe(c->pipe, NULL, 0, NULL, &avail, NULL) && !avail;
+}
+
+bool plat_pipe_client_server_pid(PlatPipeClient *c, uint32_t *pid) {
+    ULONG id = 0;
+    if (!GetNamedPipeServerProcessId(c->pipe, &id)) return false;
+    *pid = id;
+    return true;
 }

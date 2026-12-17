@@ -741,6 +741,7 @@ void ui_overlays(void) {
     ui_ops_sheet();
     ui_xfer_overlay();
     ui_arc_sheet();
+    ui_remote_sheet();
     ui_history_sheet();
     ui_settings_sheet();
     ui_getplayer_sheet();

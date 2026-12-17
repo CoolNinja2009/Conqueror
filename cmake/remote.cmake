@@ -1,0 +1,70 @@
+# The remote locations process, ConquerorRemote.exe (remote/, Rust), and its C client (src/remote.c, in
+# splorer_core). Included from CMakeLists.txt.
+#
+# Cargo builds the process into remote/target (one target folder for all build folders, so the dependencies compile
+# one time), and the build copies it beside Conqueror.exe. The lockfile pins every dependency (--locked).
+# cargo deny and cargo audit check the dependencies each time Cargo.lock or deny.toml changes. Install them with
+# "cargo install --locked cargo-audit cargo-deny". Without them the build gives a warning and skips the check.
+
+set(CONQUEROR_REMOTE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/remote")
+set(CONQUEROR_REMOTE_TARGET_DIR "${CONQUEROR_REMOTE_DIR}/target" CACHE PATH "Cargo's target folder for ConquerorRemote")
+option(CONQUEROR_REMOTE_AUDIT "Check the remote process's dependencies with cargo deny and cargo audit" ON)
+
+find_program(CARGO cargo HINTS "$ENV{USERPROFILE}/.cargo/bin" "$ENV{CARGO_HOME}/bin")
+if(NOT CARGO)
+    message(WARNING "cargo was not found: ConquerorRemote.exe (remote locations) is not built")
+    return()
+endif()
+
+set(remote_built "${CONQUEROR_REMOTE_TARGET_DIR}/release/ConquerorRemote.exe")
+# Beside Conqueror.exe: bin/ (Ninja), or bin/<config>/ with a multi-config generator (Visual Studio).
+get_property(remote_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(remote_multi_config)
+    set(remote_exe "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/ConquerorRemote.exe")
+else()
+    set(remote_exe "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ConquerorRemote.exe")
+endif()
+file(GLOB_RECURSE remote_sources CONFIGURE_DEPENDS "${CONQUEROR_REMOTE_DIR}/src/*.rs")
+add_custom_command(
+    OUTPUT "${remote_exe}"
+    COMMAND "${CARGO}" build --release --locked --quiet
+            --manifest-path "${CONQUEROR_REMOTE_DIR}/Cargo.toml" --target-dir "${CONQUEROR_REMOTE_TARGET_DIR}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${remote_built}" "${remote_exe}"
+    DEPENDS ${remote_sources} "${CONQUEROR_REMOTE_DIR}/Cargo.toml" "${CONQUEROR_REMOTE_DIR}/Cargo.lock"
+    COMMENT "Building ConquerorRemote.exe (cargo)"
+    USES_TERMINAL VERBATIM)
+add_custom_target(ConquerorRemote ALL DEPENDS "${remote_exe}")
+
+# The dependency check: runs when the lockfile or the policy changes, and stops the build when it fails.
+find_program(CARGO_DENY cargo-deny HINTS "$ENV{USERPROFILE}/.cargo/bin")
+find_program(CARGO_AUDIT cargo-audit HINTS "$ENV{USERPROFILE}/.cargo/bin")
+if(CONQUEROR_REMOTE_AUDIT AND CARGO_DENY AND CARGO_AUDIT)
+    set(remote_audit_stamp "${CMAKE_BINARY_DIR}/remote-audit.stamp")
+    add_custom_command(
+        OUTPUT "${remote_audit_stamp}"
+        COMMAND "${CARGO_DENY}" --manifest-path "${CONQUEROR_REMOTE_DIR}/Cargo.toml" check
+        COMMAND "${CARGO_AUDIT}" audit --file "${CONQUEROR_REMOTE_DIR}/Cargo.lock"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${remote_audit_stamp}"
+        DEPENDS "${CONQUEROR_REMOTE_DIR}/Cargo.lock" "${CONQUEROR_REMOTE_DIR}/deny.toml"
+        WORKING_DIRECTORY "${CONQUEROR_REMOTE_DIR}"
+        COMMENT "Checking the remote process's dependencies (cargo deny, cargo audit)"
+        USES_TERMINAL VERBATIM)
+    add_custom_target(remote_audit ALL DEPENDS "${remote_audit_stamp}")
+elseif(CONQUEROR_REMOTE_AUDIT)
+    message(WARNING "cargo-deny or cargo-audit was not found: the remote process's dependencies are not checked. "
+                    "Install them with: cargo install --locked cargo-audit cargo-deny")
+endif()
+
+# The Rust unit tests (the protocol parser, paths, the WebDAV and S3 parsers, request signing).
+add_test(NAME remote_rust
+         COMMAND "${CARGO}" test --release --locked --quiet
+                 --manifest-path "${CONQUEROR_REMOTE_DIR}/Cargo.toml" --target-dir "${CONQUEROR_REMOTE_TARGET_DIR}")
+set_tests_properties(remote_rust PROPERTIES TIMEOUT 1200)
+
+# The C client against the real process, with test:// locations in a fixture folder.
+add_executable(test_remote tests/test_remote.c)
+target_compile_options(test_remote PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(test_remote PRIVATE splorer_core)
+add_dependencies(test_remote ConquerorRemote)
+add_test(NAME remote COMMAND test_remote "${remote_exe}")
+set_tests_properties(remote PROPERTIES TIMEOUT 120)
