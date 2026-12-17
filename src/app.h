@@ -492,6 +492,35 @@ void app_toast(const char *fmt, ...);
 void app_new_tab(LocKind kind, const wchar_t *path, bool activate);
 void app_close_tab(int i);
 void app_move_tab_to_window(void);
+void app_move_tab_to_window_at(int i, bool at, int sx, int sy);   /* at: opens under the screen point */
+void app_await_tab_move(PlatEvent *done, const char *token, int i);  /* another window takes tab i */
+void app_adopt_tab(Tab *t, int at);         /* a tab from another window, at position at */
+
+/* Tab drag (ui_tabdock.c): a tab dragged in the tab bar changes its place; dragged out of the bar it opens in a new
+ * window where it is released, or docks in the tab bar of another Conqueror window. */
+void ui_tabdock_tab(int i, BareState s);    /* each frame per folder tab, after the tab's row */
+float ui_tabdock_mark(void);                /* a tab from a drag goes in at this x (window), or -1 */
+void ui_tabdock_overlay(void);              /* the dragged tab at the pointer, and a tab that arrived */
+void ui_tabdock_after_frame(void);          /* a drag that left the window goes on in the system's loop */
+/* the drop target (ui_dnd.c) passes tab drags here: x, y logical window pixels */
+uint32_t ui_tabdock_over(BareVec2 at);
+void ui_tabdock_leave(void);
+uint32_t ui_tabdock_drop(const char *token, BareVec2 at);
+
+/* Panel edges (ui_edges.c): the user drags them to change a panel's width, and a double-click resets the width.
+ * The widths are kept in the settings. */
+typedef enum UiEdge {
+    UI_EDGE_SIDEBAR,      /* the navigation pane: its right edge */
+    UI_EDGE_PREVIEW,      /* the preview pane: its left edge */
+    UI_EDGE_CODER_FIND,   /* the editor's Find in folder panel: its right edge */
+    UI_EDGE_VEDIT,        /* the video editor's Filters panel: its left edge */
+    UI_EDGE_SPLIT,        /* the two panes: the left pane's right edge (a share of the row, not a width) */
+    UI_EDGE_COUNT
+} UiEdge;
+float ui_edge_w(UiEdge e);                  /* the width now (UI_EDGE_SPLIT: the left pane's share, 0..1) */
+BareAnim ui_edge_anim(UiEdge e, BareAnim normal);   /* no layout animation while the edge is dragged */
+void ui_edge_panel(UiEdge e, BareRect panel, float gap);   /* the panel this frame (gap: the space beside the edge) */
+void ui_edges_overlay(void);                /* the grips, over the panels */
 void app_reopen_tab(void);
 void app_begin_edit(void);           /* the address bar becomes editable with everything selected */
 void app_end_edit(void);

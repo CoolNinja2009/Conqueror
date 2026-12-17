@@ -55,6 +55,7 @@ Expected initial keys (matching `App` in `src/app.h` and `PRODUCT_SPEC.md`):
 - Startup & navigation: `restore_session` (`0` | `1`), `command_history_enabled`, `units_mode` (`adaptive_decimal` | `fixed_gb` | `binary`), `auto_folder_sizes`.
 - Search & integrations: `whole_volume_search_opt_in`, `search_roots` (JSON array), `vscode_path`, `hidden_context_actions` (JSON), `pinned_context_actions` (JSON).
 - Media: `hover_video_preview`, `private_playback`, `preferred_player` (`mpv` | `vlc`).
+- Panel widths (`src/ui_edges.c`): `edges.sidebar`, `edges.preview`, `edges.coder_find`, `edges.vedit` (logical pixels) and `edges.split` (the share of the left pane, 0.2 to 0.8). The user drags a panel edge to set them. The value 0, or no key, means the default width. A double-click on the edge writes 0.
 
 ---
 

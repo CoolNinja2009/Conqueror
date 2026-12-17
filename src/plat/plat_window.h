@@ -1,0 +1,21 @@
+/* plat_window.h: the place of the main window on the screen (see plat_base.h).
+ *
+ * The tab bar uses these functions when a tab moves to a new window or to another Conqueror window: the new
+ * window opens where the user released the tab. Screen pixels are physical pixels. Logical pixels are the
+ * window's own pixels before the display scale. All functions run on the window's thread. */
+#ifndef CONQUEROR_PLAT_WINDOW_H
+#define CONQUEROR_PLAT_WINDOW_H
+
+#include "plat_base.h"
+
+/* The pointer on the screen, in screen pixels. */
+void plat_window_cursor(int *sx, int *sy);
+
+/* Moves the main window so that its point (lx, ly), in logical pixels, is at the screen point (sx, sy). A
+ * maximized window is restored first. The window stays on the monitor that holds the point. */
+void plat_window_place(int sx, int sy, float lx, float ly);
+
+/* Puts the main window in front of the other windows. */
+void plat_window_front(void);
+
+#endif

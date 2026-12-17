@@ -115,10 +115,12 @@ void ui_titlebar(void) {
                                    .count = slots },
                          .align = BARE_CENTER, .radius = L.liquid ? h / 2 : 8,
                          .hover = { .color = on ? BARE_CLEAR : L.hover }, .animate = L.fast,
-                         .animate_layout = L.ui) {
+                         .animate_layout = L.ui,
+                         .cursor = BARE_CURSOR_ARROW) {   /* takes the press, also when active: not a window drag */
                     BareState s = bare_this();
                     if (i < MAX_TABS) tab_rects[i] = s.rect;
                     if (s.clicked) activate = i;
+                    ui_tabdock_tab(i, s);   /* drag: a new place, a new window, or another window */
                     tab_glyph(t, 16, on ? L.text : L.muted);
                     bare_text(t->title, .font = app.font, .size = L.font, .color = on ? L.text : L.muted,
                               .weight = on && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .nowrap = true, .ellipsis = true,

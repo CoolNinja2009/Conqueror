@@ -77,4 +77,13 @@ void plat_dnd_cursor(int *x, int *y);
 /* True while the primary mouse button is down (the left one, or the right one when the buttons are swapped). */
 bool plat_dnd_button_down(void);
 
+/* Tabs between windows. The data of a tab drag: the token under which the source saved the tab, and a drag image
+ * with the tab's title (dark: the dark theme). NULL on failure. */
+PlatDragData *plat_dnd_tab_data(const char *token, const PlatChar *title, bool dark);
+/* The token of a tab drag, in out. False when the data is not a tab. */
+bool plat_dnd_tab_token(PlatDragData *data, char *out, int cap);
+/* Drags a tab in the system's loop, as plat_dnd_drag_out. Releases data. *cancelled: the user stopped the drag (Esc,
+ * or the other button). Returns the effect that the target reports (PLAT_DROP_MOVE: a window took the tab). */
+uint32_t plat_dnd_drag_tab(PlatDragData *data, bool *cancelled);
+
 #endif

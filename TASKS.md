@@ -638,6 +638,17 @@ that apply to macOS pass on macOS 14 or later, and the Windows build and tests d
   gone. It must refuse to run if `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Conqueror`
   already exists, so a real install is never touched.
 
+## Window basics (owner request)
+
+- [x] `[claude]` **Tab docking.** Drag a tab in the tab bar to change its place. Drag it out of the bar and release it
+  in the window or over the desktop to open it in a new window at the pointer. Release it on the tab bar of another
+  Conqueror window to dock it there. A window that gives away its last tab closes. Esc stops the drag.
+  (`src/ui_tabdock.c`, `src/plat/win/dnd.c`, `src/plat/win/window.c`)
+- [x] `[claude]` **Resizable panel edges.** Drag the edge of the navigation pane, the preview pane, the Find in folder
+  panel of the editor, the Filters panel of the video editor and the edge between the two panes. The pointer shows
+  the resize cursor, an accent line shows the edge, a double-click puts back the default width, and the settings
+  keep the width. (`src/ui_edges.c`)
+
 ## Done
 
 - [x] `[claude]` Milestone 1 core: enumeration, tabs and history, selection, views, preview pane,

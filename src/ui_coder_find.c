@@ -23,7 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define PANEL_W  320.0f
+#define PANEL_W  ui_edge_w(UI_EDGE_CODER_FIND)   /* the user drags its right edge (ui_edges.c) */
 #define ROW_H    24.0f
 #define SHEET_ROW_H 24.0f
 #define PREVIEWS 2                  /* the review sheet shows before and after text for this many matches a file */
@@ -387,6 +387,7 @@ void ui_coder_find_panel(void) {
     BareBox box = field_box();
     bare_column(.id = BARE_ID("cf_panel"), .width = PANEL_W, .height = BARE_GROW, .gap = 8, .pad = { 2, 4, 6, 0 },
                 .a11y = { .role = BARE_ROLE_PANE, .label = "Find in folder" }) {
+        ui_edge_panel(UI_EDGE_CODER_FIND, bare_this().rect, 8);
         bare_row(.width = BARE_GROW, .height = 28, .gap = 6, .align = BARE_CENTER) {
             bare_text("Find in folder", .font = app.font, .size = 13.5f, .weight = BARE_SEMIBOLD, .color = L.text,
                       .nowrap = true, .shadow = L.text_shadow);

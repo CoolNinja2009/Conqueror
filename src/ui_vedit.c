@@ -22,7 +22,7 @@
 #include <string.h>
 
 #define TIMELINE_H 96.0f
-#define PANEL_W 280.0f
+#define PANEL_W ui_edge_w(UI_EDGE_VEDIT)   /* the user drags its left edge (ui_edges.c) */
 #define TRACK_PAD 8.0f      /* the space before the first clip and after the last one */
 #define EDGE_PX 6.0f        /* a press this near to a clip edge trims the clip */
 #define MAX_QUEUE 16
@@ -1163,6 +1163,7 @@ static void filter_panel(void) {
     bare_column(.id = BARE_ID("vedit_panel"), .width = PANEL_W, .height = BARE_GROW, .scroll = BARE_SCROLL_Y,
                 .padding = 14, .gap = 10, .radius = L.liquid ? 10.0f : 2.0f, .color = L.card,
                 .border = 1, .border_color = L.hairline, .a11y = { .role = BARE_ROLE_GROUP, .label = "Filters" }) {
+        ui_edge_panel(UI_EDGE_VEDIT, bare_this().rect, 8);
         section("Crop");
         bare_row(.gap = 8) {
             if (field(F_CW, "Width", half)) submit[G_CROP] = true;

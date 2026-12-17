@@ -4,6 +4,7 @@
  * without one, Home. */
 #include "app.h"
 #include "plat/plat_ui.h"
+#include "plat/plat_window.h"
 #include "ui_commands.h"
 #include "ui_rules.h"
 #include "arcview.h"
@@ -139,6 +140,7 @@ static struct {
     FsSort sort;
     bool desc;
     char token[40], filter[256];
+    bool close_after;               /* a tab docked in another window was the last one: this window closes */
 } moving_tab;
 static PlatEvent *tab_arrival_event;
 
@@ -166,8 +168,11 @@ static wchar_t *window_environment(void) {
     return copy;
 }
 
-void app_move_tab_to_window(void) {
-    if (moving_tab.event || !app.tab_count) return;
+void app_move_tab_to_window(void) { app_move_tab_to_window_at(app.active, false, 0, 0); }
+
+/* Moves tab i to a new window. at: the new window opens with its first tab under the screen point (sx, sy). */
+void app_move_tab_to_window_at(int i, bool at, int sx, int sy) {
+    if (moving_tab.event || i < 0 || i >= app.tab_count) return;
     if (db_status() == DB_NOT_SAVED) { app_toast("Moving a tab to a new window needs writable saved state."); return; }
     wchar_t exe[32768], args[32860], token[40], name[70];
     int n = plat_exe_path(exe, countof(exe));
@@ -179,12 +184,13 @@ void app_move_tab_to_window(void) {
     if (!env) return;
     event_name(token, name, countof(name));
     PlatEvent *done = plat_event_new_named(name, false, false);
-    Tab *t = app.tabs[app.active];
+    Tab *t = app.tabs[i];
     u8_from_w(moving_tab.token, sizeof moving_tab.token, token, -1);
     bool staged = done && session_stage_tab(t, moving_tab.token);
     PlatProcSpec spec = { .exe = exe, .cmdline = args, .env = env, .flags = PLAT_PROC_UNICODE_ENV };
-    PlatProc *proc = staged && swprintf(args, countof(args), L"\"%ls\" --take-tab %ls", exe, token) >= 0
-                   ? plat_proc_start(&spec) : NULL;
+    int made = at ? swprintf(args, countof(args), L"\"%ls\" --take-tab %ls --at %d %d", exe, token, sx, sy)
+                  : swprintf(args, countof(args), L"\"%ls\" --take-tab %ls", exe, token);
+    PlatProc *proc = staged && made >= 0 ? plat_proc_start(&spec) : NULL;
     bool launched = proc != NULL;
     free(env);
     if (!launched) {
@@ -195,6 +201,7 @@ void app_move_tab_to_window(void) {
     }
     moving_tab.event = done;
     moving_tab.process = proc;
+    moving_tab.close_after = false;
     moving_tab.uid = t->uid;
     moving_tab.nav = t->nav;
     moving_tab.mode = t->mode;
@@ -209,7 +216,7 @@ void app_move_tab_to_window(void) {
 static void move_tab_update(void) {
     if (!moving_tab.event) return;
     bool arrived = plat_wait(moving_tab.event, 0);
-    bool exited = plat_wait(moving_tab.process, 0);
+    bool exited = moving_tab.process && plat_wait(moving_tab.process, 0);
     if (!arrived && !exited && plat_ticks_ms() - moving_tab.started < 10000) { bare_wake_in(0.1f); return; }
     plat_event_free(moving_tab.event);
     plat_proc_free(moving_tab.process);
@@ -223,11 +230,46 @@ static void move_tab_update(void) {
         Tab *t = app.tabs[i];
         if (t->uid != moving_tab.uid) continue;
         if (t->nav == moving_tab.nav && t->mode == moving_tab.mode && t->sort == moving_tab.sort &&
-            t->desc == moving_tab.desc && t->focus == moving_tab.focus && !strcmp(t->filter, moving_tab.filter))
+            t->desc == moving_tab.desc && t->focus == moving_tab.focus && !strcmp(t->filter, moving_tab.filter)) {
             remove_tab(i);
+            if (moving_tab.close_after) bare_window_close();
+        }
         else app_toast("Opened the saved view in a new window and kept your current tab.");
         break;
     }
+}
+
+/* Another window takes tab i (a tab dragged to its tab bar): done is set when the tab is there, and then the tab
+ * goes from here. The window closes when that was its last tab. Takes done. */
+void app_await_tab_move(PlatEvent *done, const char *token, int i) {
+    if (moving_tab.event || i < 0 || i >= app.tab_count) { plat_event_free(done); return; }
+    Tab *t = app.tabs[i];
+    snprintf(moving_tab.token, sizeof moving_tab.token, "%s", token);
+    moving_tab.event = done;
+    moving_tab.process = NULL;
+    moving_tab.close_after = app.tab_count == 1 && !ui_coder_tab_wanted() && !ui_vedit_tab_wanted();
+    moving_tab.uid = t->uid;
+    moving_tab.nav = t->nav;
+    moving_tab.mode = t->mode;
+    moving_tab.focus = t->focus;
+    moving_tab.sort = t->sort;
+    moving_tab.desc = t->desc;
+    strcpy(moving_tab.filter, t->filter);
+    moving_tab.started = plat_ticks_ms();
+    bare_wake_in(0.05f);
+}
+
+/* A tab from another window, at position at of the tab bar (active). */
+void app_adopt_tab(Tab *t, int at) {
+    if (!t) return;
+    if (app.tab_count >= MAX_TABS) { tab_free(t); app_toast("You have %d tabs open: close one first", MAX_TABS); return; }
+    if (at < 0 || at > app.tab_count) at = app.tab_count;
+    memmove(app.tabs + at + 1, app.tabs + at, sizeof(Tab *) * (size_t)(app.tab_count - at));
+    app.tabs[at] = t;
+    app.tab_count++;
+    app.active = at;
+    app.pane = 0;
+    app_end_edit();
 }
 
 void app_reopen_tab(void) {
@@ -308,7 +350,8 @@ static bool saving;                 /* settings_load: off for a run whose look w
 static void open_start(void) {
     int argc = 0;
     wchar_t **argv = plat_args(&argc);
-    if (argv && argc == 3 && !wcscmp(argv[1], L"--take-tab")) {
+    bool place = argv && argc == 6 && !wcscmp(argv[3], L"--at");   /* where the user released the tab */
+    if (argv && (argc == 3 || place) && !wcscmp(argv[1], L"--take-tab")) {
         wchar_t id[40], name[70];
         Tab *tab = NULL;
         if (plat_guid_normalize(argv[2], id)) {
@@ -322,6 +365,7 @@ static void open_start(void) {
                 else plat_event_free(event);
             }
         }
+        if (place) plat_window_place((int)wcstol(argv[4], NULL, 10), (int)wcstol(argv[5], NULL, 10), 110.0f, 18.0f);   /* the tab under the pointer */
         plat_args_free(argv);
         if (!tab) { app_new_tab(LOC_HOME, NULL, true); app_toast("The tab couldn't be restored in this window."); }
         return;   /* the other window still owns the shared startup session */
@@ -704,8 +748,10 @@ static void frame(void) {
                 }
             }
         }
+        ui_edges_overlay();         /* the grips on the panel edges, under the menus and sheets */
         ui_overlays();
         ui_rules_sheet();           /* the dry run of a rule, above the other sheets */
+        ui_tabdock_overlay();       /* a dragged tab, above everything */
     }
 }
 
@@ -817,6 +863,7 @@ int main(void) {
         posters_frame();
         frame();
         ui_dnd_after_frame();
+        ui_tabdock_after_frame();   /* a tab dragged out of the window: the system's drag loop */
         if (tab_arrival_event) {
             plat_event_set(tab_arrival_event);
             plat_event_free(tab_arrival_event);

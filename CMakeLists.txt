@@ -180,6 +180,8 @@ add_executable(Conqueror WIN32
     src/ui_ops.c
     src/ui_transfer.c
     src/ui_dnd.c
+    src/ui_edges.c
+    src/ui_tabdock.c
     src/ui_nav.c
     src/ui_rename.c
     src/ui_arc.c

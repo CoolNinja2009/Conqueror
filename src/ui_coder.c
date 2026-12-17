@@ -50,7 +50,7 @@
 #define PREVIEW_BLANK 0.15          /* seconds: an unknown name shows the blank pane at most this long during its sniff */
 #define PREVIEW_OPENING 0.3         /* seconds after the focus change: then "Opening" shows on the empty editor */
 #define PREFETCH_MAX 2              /* sniffs of the neighbours of the focus entry in work, at most */
-#define PREVIEW_W 300.0f            /* the width of the preview pane (ui_panels.c) */
+#define PREVIEW_W ui_edge_w(UI_EDGE_PREVIEW)   /* the width of the preview pane (ui_panels.c, ui_edges.c) */
 
 /* The part of EdFileInfo that the user can change in the status line. */
 typedef struct EdFormat {

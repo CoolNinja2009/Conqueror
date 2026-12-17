@@ -325,3 +325,139 @@ bool plat_dnd_button_down(void) {
     int vk = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
     return (GetAsyncKeyState(vk) & 0x8000) != 0;
 }
+
+/* ---- tabs between windows ------------------------------------------------------------------------------------- */
+
+/* A tab travels as a token in the "Conqueror.Tab" format: the source puts the tab in the saved session under the
+ * token, and the window that takes the drop loads it from there. The drag image is a small card with the tab's
+ * title, drawn here with GDI. */
+
+static CLIPFORMAT tab_format(void) {
+    static CLIPFORMAT f;
+    if (!f) f = (CLIPFORMAT)RegisterClipboardFormatW(L"Conqueror.Tab");
+    return f;
+}
+
+/* A card of w x h pixels: a rounded surface with a hairline, and the title. Premultiplied BGRA, top row first. */
+static HBITMAP tab_card(const wchar_t *title, bool dark, float k, int *w_out, int *h_out) {
+    int w = (int)(220 * k), h = (int)(36 * k), rad = (int)(8 * k);
+    BITMAPINFO bi = { .bmiHeader = { sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB } };
+    void *bits = NULL;
+    HDC dc = CreateCompatibleDC(NULL);
+    HBITMAP bmp = dc ? CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0) : NULL;
+    if (!bmp) { if (dc) DeleteDC(dc); return NULL; }
+    HGDIOBJ old = SelectObject(dc, bmp);
+    COLORREF bg = dark ? RGB(43, 43, 46) : RGB(250, 250, 250), fg = dark ? RGB(240, 240, 240) : RGB(26, 26, 26);
+    COLORREF line = dark ? RGB(80, 80, 86) : RGB(205, 205, 210);
+    HBRUSH b = CreateSolidBrush(bg);
+    HPEN pen = CreatePen(PS_SOLID, 1, line);
+    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, pen);
+    RoundRect(dc, 0, 0, w, h, rad * 2, rad * 2);
+    SelectObject(dc, ob);
+    SelectObject(dc, op);
+    DeleteObject(b);
+    DeleteObject(pen);
+    HFONT font = CreateFontW(-(int)(13 * k), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY,
+                             0, L"Segoe UI");
+    HGDIOBJ of = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, fg);
+    RECT tr = { (int)(14 * k), 0, w - (int)(12 * k), h };
+    DrawTextW(dc, title, -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SelectObject(dc, of);
+    DeleteObject(font);
+    GdiFlush();
+    /* GDI leaves alpha at 0: the card is opaque, the corners outside it stay clear */
+    uint32_t *px = bits;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int cx = x < rad ? rad - x : x >= w - rad ? x - (w - rad - 1) : 0;
+            int cy = y < rad ? rad - y : y >= h - rad ? y - (h - rad - 1) : 0;
+            bool inside = cx * cx + cy * cy <= rad * rad;
+            uint32_t *p = &px[y * w + x];
+            *p = inside ? *p | 0xFF000000u : 0;
+        }
+    SelectObject(dc, old);
+    DeleteDC(dc);
+    *w_out = w;
+    *h_out = h;
+    return bmp;
+}
+
+PlatDragData *plat_dnd_tab_data(const char *token, const PlatChar *title, bool dark) {
+    IDataObject *obj = NULL;
+    if (FAILED(SHCreateDataObject(NULL, 0, NULL, NULL, &IID_IDataObject, (void **)&obj))) return NULL;
+    size_t n = strlen(token) + 1;
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, n);
+    if (!mem) { IDataObject_Release(obj); return NULL; }
+    memcpy(GlobalLock(mem), token, n);
+    GlobalUnlock(mem);
+    FORMATETC fe = { tab_format(), NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+    STGMEDIUM sm = { .tymed = TYMED_HGLOBAL, .hGlobal = mem };
+    if (FAILED(IDataObject_SetData(obj, &fe, &sm, TRUE))) { GlobalFree(mem); IDataObject_Release(obj); return NULL; }
+    set_dword(obj, CFSTR_PREFERREDDROPEFFECT, DROPEFFECT_MOVE);
+    IDragSourceHelper *src = NULL;
+    if (SUCCEEDED(CoCreateInstance(&CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &IID_IDragSourceHelper,
+                                   (void **)&src))) {
+        float k = main_hwnd ? (float)GetDpiForWindow(main_hwnd) / 96.0f : 1.0f;
+        int w = 0, h = 0;
+        HBITMAP bmp = tab_card(title ? title : L"", dark, k > 0 ? k : 1.0f, &w, &h);
+        if (bmp) {
+            SHDRAGIMAGE img = { { w, h }, { (LONG)(24 * k), h / 2 }, bmp, CLR_NONE };
+            if (FAILED(IDragSourceHelper_InitializeFromBitmap(src, &img, obj))) DeleteObject(bmp);   /* else it owns it */
+        }
+        IDragSourceHelper_Release(src);
+    }
+    return (PlatDragData *)obj;
+}
+
+bool plat_dnd_tab_token(PlatDragData *data, char *out, int cap) {
+    out[0] = 0;
+    FORMATETC fe = { tab_format(), NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+    STGMEDIUM sm;
+    if (FAILED(IDataObject_GetData((IDataObject *)data, &fe, &sm))) return false;
+    const char *p = GlobalLock(sm.hGlobal);
+    SIZE_T size = GlobalSize(sm.hGlobal);
+    if (p && size > 0) {
+        int n = 0;
+        while (n < cap - 1 && (SIZE_T)n < size && p[n]) { out[n] = p[n]; n++; }
+        out[n] = 0;
+    }
+    if (p) GlobalUnlock(sm.hGlobal);
+    ReleaseStgMedium(&sm);
+    return out[0] != 0;
+}
+
+/* The drop source: as the system's default, but it records whether the user stopped the drag (Esc), so a release
+ * over nothing and a stop are not the same. */
+static bool tab_cancelled;
+static HRESULT STDMETHODCALLTYPE ds_query(IDropSource *self, REFIID riid, void **out) {
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDropSource)) { *out = self; return S_OK; }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE ds_addref(IDropSource *self) { (void)self; return 2; }
+static ULONG STDMETHODCALLTYPE ds_release(IDropSource *self) { (void)self; return 1; }
+static HRESULT STDMETHODCALLTYPE ds_continue(IDropSource *self, BOOL escape, DWORD ks) {
+    (void)self;
+    DWORD button = GetSystemMetrics(SM_SWAPBUTTON) ? MK_RBUTTON : MK_LBUTTON;
+    if (escape || (ks & (button == MK_LBUTTON ? MK_RBUTTON : MK_LBUTTON))) { tab_cancelled = true; return DRAGDROP_S_CANCEL; }
+    if (!(ks & button)) return DRAGDROP_S_DROP;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE ds_feedback(IDropSource *self, DWORD effect) {
+    (void)self; (void)effect;
+    return DRAGDROP_S_USEDEFAULTCURSORS;
+}
+static IDropSourceVtbl ds_vtbl = { ds_query, ds_addref, ds_release, ds_continue, ds_feedback };
+static IDropSource tab_source = { &ds_vtbl };
+
+uint32_t plat_dnd_drag_tab(PlatDragData *data, bool *cancelled) {
+    IDataObject *obj = (IDataObject *)data;
+    DWORD done = DROPEFFECT_NONE;
+    tab_cancelled = false;
+    SHDoDragDrop(main_hwnd, obj, &tab_source, DROPEFFECT_MOVE, &done);
+    IDataObject_Release(obj);
+    *cancelled = tab_cancelled;
+    return done;
+}

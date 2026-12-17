@@ -97,7 +97,7 @@ static bool item(const Item *it, int index, bool selected) {
 void ui_sidebar(void) {
     Tab *t = active_tab();
     bool show = app.sidebar && app.win.x >= 820;
-    float w = L.liquid ? 236.0f : 224.0f;
+    float w = ui_edge_w(UI_EDGE_SIDEBAR);   /* the user drags its right edge (ui_edges.c) */
     static Drive drives[26];
     int dn = shell_drives(drives, 26);
 
@@ -127,7 +127,8 @@ void ui_sidebar(void) {
                 .color = L.liquid ? (show ? L.panel : BARE_CLEAR) : L.side,
                 .border = L.liquid && show ? 1.0f : 0, .border_color = L.hairline,
                 .shadow = L.liquid && show ? L.float_shadow : (BareShadow){ 0 },
-                .animate = L.panel_anim, .animate_layout = L.panel_anim) {
+                .animate = L.panel_anim, .animate_layout = ui_edge_anim(UI_EDGE_SIDEBAR, L.panel_anim)) {
+        if (show) ui_edge_panel(UI_EDGE_SIDEBAR, bare_this().rect, L.liquid ? 10.0f : 0);
         if (L.liquid) {
             /* The wordmark: the tile and the name in capitals on a plate, the same width as the selection pills
              * below. The tile's centre lines up with the nav icons, and the name with their labels, so the header

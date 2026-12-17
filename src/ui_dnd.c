@@ -292,7 +292,26 @@ static void keys_of(uint32_t ks, bool *ctrl, bool *shift, bool *alt) {
     *alt = (ks & PLAT_DRAG_ALT) != 0;
 }
 
+/* A tab from a Conqueror window (ui_tabdock.c): it goes to the tab bar, not to a folder. */
+static struct { bool on; char token[40]; PlatDragData *data; uint32_t effect; BareVec2 at; } TabDrag;
+
+static uint32_t tab_over(BareVec2 at) {
+    uint32_t e = ui_tabdock_over(at);
+    TabDrag.at = at;
+    if (e != TabDrag.effect && TabDrag.data)
+        plat_dnd_describe(TabDrag.data, e ? PLAT_DROP_IMAGE_MOVE : PLAT_DROP_IMAGE_NONE,
+                          e ? L"Move to this window" : L"Open in a new window", NULL);
+    TabDrag.effect = e;
+    return e;
+}
+
 static uint32_t dt_enter(PlatDragData *data, uint32_t ks, int x, int y, uint32_t allowed) {
+    TabDrag.on = !D.ours && plat_dnd_tab_token(data, TabDrag.token, (int)sizeof TabDrag.token);
+    if (TabDrag.on) {
+        TabDrag.data = data;
+        TabDrag.effect = 0xFFFFFFFFu;   /* describe it the first time */
+        return tab_over(pointer_at(x, y));
+    }
     if (!D.ours) {
         drag_clear();
         D.count = plat_dnd_files(data, &D.paths);
@@ -308,6 +327,7 @@ static uint32_t dt_enter(PlatDragData *data, uint32_t ks, int x, int y, uint32_t
 }
 
 static uint32_t dt_over(uint32_t ks, int x, int y, uint32_t allowed) {
+    if (TabDrag.on) return tab_over(pointer_at(x, y));
     if (!D.active) return PLAT_DROP_NONE;
     D.allowed = allowed;
     bool c, s, a;
@@ -317,6 +337,12 @@ static uint32_t dt_over(uint32_t ks, int x, int y, uint32_t allowed) {
 }
 
 static void dt_leave(void) {
+    if (TabDrag.on) {
+        TabDrag.on = false;
+        TabDrag.data = NULL;
+        ui_tabdock_leave();
+        return;
+    }
     if (D.ours) {               /* ours went back out: keep the list for when it returns */
         D.active = true;
         D.hot = 0;
@@ -328,6 +354,7 @@ static void dt_leave(void) {
 }
 
 static uint32_t dt_drop_at(uint32_t ks, int x, int y, uint32_t allowed) {
+    if (TabDrag.on) return tab_over(pointer_at(x, y));
     uint32_t e = PLAT_DROP_NONE;
     if (D.active) {
         D.allowed = allowed;
@@ -340,6 +367,11 @@ static uint32_t dt_drop_at(uint32_t ks, int x, int y, uint32_t allowed) {
 }
 
 static uint32_t dt_drop(PlatDragData *data, uint32_t e) {
+    if (TabDrag.on) {
+        TabDrag.on = false;
+        TabDrag.data = NULL;
+        return e != PLAT_DROP_NONE ? ui_tabdock_drop(TabDrag.token, TabDrag.at) : PLAT_DROP_NONE;
+    }
     if (e != PLAT_DROP_NONE && !P.waiting) {
         P.waiting = true;
         P.paths = D.paths;      /* taken over */

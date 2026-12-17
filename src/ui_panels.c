@@ -352,11 +352,14 @@ static void panes(void) {
     /* A press anywhere in a pane focuses it, the rows and buttons inside included, so the column's own pressed
      * state isn't enough: a button going down while the mouse is over the pane counts too. */
     bool went = ui_mouse_went_down();
+    float share = ui_edge_w(UI_EDGE_SPLIT);   /* the user drags the edge between the panes (ui_edges.c) */
     bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = L.liquid ? 8.0f : 0) {
+        ui_edge_panel(UI_EDGE_SPLIT, bare_this().rect, L.liquid ? 8.0f : 1.0f);
         for (int p = 0; p < 2; p++) {
             Tab *t = p ? right : left;
             ui_pane = (uint32_t)p;
-            bare_column(.id = BARE_IDI("pane", (uint32_t)p), .width = BARE_GROW, .height = BARE_GROW, .clip = true,
+            bare_column(.id = BARE_IDI("pane", (uint32_t)p), .width = BARE_GROW, .grow = p ? 1 - share : share,
+                        .height = BARE_GROW, .clip = true,
                         .radius = L.liquid ? L.r_card : 0) {
                 BareState st = bare_this();
                 if ((st.pressed || (went && st.hovered)) && app.pane != p) ui_focus_pane(p);
@@ -410,7 +413,7 @@ void ui_preview(void) {
     Tab *t = active_tab();
     bool show = app.preview && app.win.x >= 900 && !ui_coder_shown();   /* the Editor tab shows no preview */
     if (ui_vedit_shown()) show = false;                                   /* nor does the Video editor tab */
-    float w = 300;
+    float w = ui_edge_w(UI_EDGE_PREVIEW);   /* the user drags its left edge (ui_edges.c) */
     const FsEntry *e = NULL;
     if (t && tab_lists(t)) {
         int p = t->focus ? tab_find(t, t->focus) : -1;
@@ -428,7 +431,8 @@ void ui_preview(void) {
                 .color = L.liquid ? (show ? L.panel : BARE_CLEAR) : L.panel,
                 .border = L.liquid && show ? 1.0f : 0, .border_color = L.hairline,
                 .shadow = L.liquid && show ? L.float_shadow : (BareShadow){ 0 },
-                .animate = L.panel_anim, .animate_layout = L.panel_anim) {
+                .animate = L.panel_anim, .animate_layout = ui_edge_anim(UI_EDGE_PREVIEW, L.panel_anim)) {
+        if (show) ui_edge_panel(UI_EDGE_PREVIEW, bare_this().rect, L.liquid ? 10.0f : 0);
         if (coder) ui_coder_preview_draw();
         else bare_column(.width = w, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .padding = 18, .gap = 14) {
             if (!e) {
@@ -455,9 +459,13 @@ void ui_preview(void) {
                     if (copy) u8_from_w(copy8, sizeof copy8, copy, -1);
                     pic = pic && copy;
                 }
-                BareImage img = pic ? bare_picture(t->arc ? copy8 : p, .width = (int)(264 * k), .height = (int)(198 * k), .still = true) : 0;
-                bare_stack(.width = BARE_GROW, .height = 198, .align = BARE_CENTER) {
-                    if (img) bare_box(.width = 264, .height = 198, .radius = L.liquid ? 14.0f : 4.0f, .image = img,
+                /* the picture fills the pane's width (4:3); it decodes in steps of 64 pixels, so a drag of the
+                 * pane's edge does not decode it again for each pixel */
+                float pw = w - 36, ph = pw * 0.75f;
+                int dw = ((int)(pw * k) + 63) / 64 * 64;
+                BareImage img = pic ? bare_picture(t->arc ? copy8 : p, .width = dw, .height = dw * 3 / 4, .still = true) : 0;
+                bare_stack(.width = BARE_GROW, .height = ph, .align = BARE_CENTER) {
+                    if (img) bare_box(.width = pw, .height = ph, .radius = L.liquid ? 14.0f : 4.0f, .image = img,
                                       .image_fit = BARE_FIT_COVER, .shadow = { 0, 8, 22, 0, BARE_RGBA(0, 0, 0, 80) });
                     else {
                         BareImage big = shell_big_icon(e);

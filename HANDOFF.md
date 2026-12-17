@@ -11,6 +11,43 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Tab docking and resizable panel edges (owner request)
+- Changed:
+  - `src/ui_tabdock.c` (new): a tab drag in the bar changes the place of the tab. Out of the bar, a card shows the
+    tab at the pointer. A release in the window opens the tab in a new window at the pointer. When the pointer
+    leaves the window, the drag goes on in the system's drag loop with a "Conqueror.Tab" token. Another Conqueror
+    window takes the drop on its tab bar, shows an accent mark where the tab goes, and loads the tab from the saved
+    session (`session_take_tab`). The source removes its tab when the tab arrived, and closes when that was its last
+    tab. A release over the desktop opens a new window there. When the window has only one tab, the window moves
+    there. Esc stops the drag.
+  - `src/plat/win/dnd.c`, `src/plat/plat_dnd.h`: the tab data format, a drag image (a card with the tab title,
+    drawn with GDI), and a drop source that tells a stop (Esc) from a release over nothing.
+  - `src/plat/win/window.c`, `src/plat/plat_window.h` (new): the pointer on the screen, the place of the window
+    (`--take-tab <token> --at <x> <y>` opens the new window with its tab under the pointer), and the window to front.
+  - `src/main.c`: `app_move_tab_to_window_at`, `app_await_tab_move`, `app_adopt_tab`, the `--at` argument, and the
+    two overlays. `src/ui_dnd.c`: the drop target sends tab drags to `ui_tabdock.c`. `src/ui_chrome.c`: folder tabs
+    have `.cursor = BARE_CURSOR_ARROW`. Before, the active tab had no hover colour, so Bare took it as a part of the
+    window drag area of the title bar, and a press on it moved the window. The empty title bar still moves the window.
+  - `src/ui_edges.c` (new): grips on the panel edges, above the panels. The navigation pane (`ui_side.c`), the
+    preview pane (`ui_panels.c`, also the editor preview through `PREVIEW_W` in `ui_coder.c`), the Find in folder
+    panel (`ui_coder_find.c`), the Filters panel of the video editor (`ui_vedit.c`) and the edge between the two
+    panes (`ui_panels.c`) use them. The preview picture follows the width of the pane. The keys are in
+    `docs/notes/schema.md`.
+- Checked (`build-dock`, Release): the build passes with no warnings, and ctest passes (38 of 38).
+  - Recordings with BARE_EVENTS, Normal and Liquid: drags of the navigation pane edge, the preview edge and the edge
+    between the two panes, and a double-click on each edge that puts back the default width.
+  - A recording with BARE_EVENTS: a tab drag in the bar changes the order, and a drag of a tab into the content
+    opens it in a new window and removes it from the first window.
+  - Real mouse input (SendInput) with two windows and a desktop recording: the only tab of window A goes to the tab
+    bar of window B (the accent mark and the drag image show), and window A closes. Then a tab of window B goes to
+    the desktop and opens in a new window at the pointer.
+- Open:
+  - The Find in folder panel and the Filters panel use the same code, but I did not record a drag of their edges.
+  - The test runs used the real state folder. The double-clicks at the end of the runs put the panel widths back to
+    0 (the default). Use `CONQUEROR_STATE_DIR` for the next test runs.
+  - While a tab is in the system's drag loop, the own window does not draw, so the accent mark does not show on the
+    own bar (the drag image does).
+
 ## 2026-12-17, claude, Conqueror network: setup, pairing and quick send (Milestone 9, tasks 1 and 2)
 - Changed:
   - The Rust process: new `remote/src/net/` (`identity.rs`, `peers.rs`, `wire.rs`, `runtime.rs`, `mod.rs`), new
