@@ -11,6 +11,41 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Conqueror network: setup, pairing and quick send (Milestone 9, tasks 1 and 2)
+- Changed:
+  - The Rust process: new `remote/src/net/` (`identity.rs`, `peers.rs`, `wire.rs`, `runtime.rs`, `mod.rs`), new
+    requests and replies in `remote/src/proto.rs` (kinds 40 to 56 and 120 to 123), dispatch in `remote/src/server.rs`,
+    Windows Hello, private-network check, Downloads folder and Mark-of-the-Web in `remote/src/win.rs`. New crates:
+    `snow`, `argon2`, `chacha20poly1305`, `zeroize`, `getrandom`, `socket2`, and more `windows` features.
+  - The app: new `src/ui_net.c` and `src/ui_net.h` (the sheets, the sidebar rows, the event watch), the C client in
+    `src/remote.c` and `src/remote.h`, the hooks in `src/ui_remote.c`, the commands `:net`, `:net lock`,
+    `:net recovery`, `:net restore`, `:net reset`, `:net forget` and `:send` in `src/ui_commands.c` and
+    `src/ui_commands.h`, one line in `CMakeLists.txt`.
+  - The installer: `ConquerorRemote.exe` is now installed (`cmake/remote.cmake`). The new option "Allow Conqueror
+    network through the firewall" (off by default) adds an inbound rule for the private profile
+    (`cmake/NSIS.template.in`, `cmake/packaging.cmake`).
+  - Tests: Rust unit tests in each new module, with a pairing and a send between two runtimes on loopback.
+    `tests/test_net.c` (ctest `net`) runs the real process in a fixture folder.
+  - Documents: new `docs/notes/network-protocol.md`, pointers in `docs/notes/remote-protocol.md`, the new
+    commands in `docs/notes/commands.md`.
+  - The unlock sheet has "Do not ask when Conqueror starts" (setting `net.ask_unlock_at_start`). The owner asked
+    for it.
+  - Pairing follows the owner's choice: pair one time with six digits, and each user types their own password. No
+    password goes over the network.
+- Checked (`build-claude`, Release):
+  - The build passes with no new warnings. ctest passes (38 of 38). `cargo test` passes (24). `cargo deny check`
+    and `cargo audit` are clean. `cpack` makes the installer with the new option.
+  - Captures of all the sheets (setup, unlock, password check, network, recovery offer, recovery code, restore,
+    reset, pairing, incoming offer) and of the sidebar rows, in the Liquid and Normal appearances, were looked at.
+    `CONQUEROR_NET_SHEET` opens each sheet with sample data.
+- Open:
+  - Owner checks: Windows Hello unlock with a real user, discovery and sends between two real computers, the
+    firewall option in a real install. The Windows Hello prompt can open behind the Conqueror window.
+  - Not done: DNS-SD (discovery is UDP multicast only), folders in a quick send, a drop of files on a computer in the
+    sidebar, color emoji (Bare does not draw them, so the pairing code is digits).
+  - The installer ships `ConquerorRemote.exe` without the license notices of its Rust crates. Add them before a
+    release.
+
 ## 2026-12-17, claude, Remote locations (milestone 8, group C)
 - Changed:
   - New Rust process `remote/` (`ConquerorRemote.exe`): `Cargo.toml`, `Cargo.lock`, `deny.toml`, `src/main.rs`,

@@ -30,6 +30,9 @@ enum {
     REMOTE_E_BAD_URL = 10,
     REMOTE_E_NO_LOCATION = 11,
     REMOTE_E_HOST_KEY = 12,
+    REMOTE_E_NEEDS_PASSWORD = 13, /* network: type the password again (remote_net_confirm), then repeat the call */
+    REMOTE_E_LOCKED = 14,      /* network: the identity is locked, or there is no setup */
+    REMOTE_E_INVALID = 15,     /* network: input that the call can not use; the message says why */
     REMOTE_E_GONE = 100,       /* the process ended or could not start */
     REMOTE_E_NO_MEMORY = 101,
     REMOTE_E_NEEDS_AUTH = 102, /* remote_open: the location asks for a user name and password */
@@ -117,6 +120,86 @@ int remote_rename(uint32_t loc, const char *from, const char *to, RemoteError *e
 int remote_set_credential(const char *url, const char *user, const char *secret, bool save, RemoteError *err);
 int remote_forget_credential(const char *url, RemoteError *err);
 int remote_trust_host_key(const char *url, const char *fingerprint, RemoteError *err);
+
+/* ---- the Conqueror network (docs/notes/network-protocol.md) ------------------------------------------------------
+ * Setup makes an identity key for this Windows user. The process keeps the key sealed with the password (Argon2id)
+ * and, when the user selects it, with Windows Hello. Before setup and while the identity is locked, the process
+ * does not listen and does not announce. Changes that need the password again return REMOTE_E_NEEDS_PASSWORD. */
+enum { REMOTE_VIS_EVERYONE = 0, REMOTE_VIS_CONTACTS = 1, REMOTE_VIS_HIDDEN = 2 };
+
+typedef struct RemoteNetState {
+    bool setup;                /* an identity exists */
+    bool unlocked;
+    bool hello;                /* the identity unlocks with Windows Hello too */
+    bool hello_available;      /* Windows Hello is set up on this computer */
+    bool listening;
+    uint8_t visibility;        /* REMOTE_VIS_* */
+    bool private_only;         /* only on networks that Windows calls private */
+    char user[160];
+    char fingerprint[64];      /* "ABCDE-FGHJK-..." */
+    char avatar[16];           /* one emoji (UTF-8) */
+    uint32_t color;            /* 0xRRGGBB */
+} RemoteNetState;
+
+/* True when this Windows user has a network identity (a file check: it does not start the process). */
+bool remote_net_identity_exists(void);
+int remote_net_status(RemoteNetState *out, RemoteError *err);
+int remote_net_setup(const char *user, const char *password, int visibility, bool private_only, bool hello,
+                     RemoteNetState *out, RemoteError *err);
+/* password NULL or "": Windows Hello. A wrong password gives REMOTE_E_AUTH. */
+int remote_net_unlock(const char *password, RemoteNetState *out, RemoteError *err);
+int remote_net_lock(RemoteError *err);
+/* Checks the password again; the changes that need it are allowed for 2 minutes. */
+int remote_net_confirm(const char *password, RemoteError *err);
+int remote_net_set(int visibility, bool private_only, bool hello, RemoteNetState *out, RemoteError *err);
+/* Writes a recovery file to path (UTF-8). code gets the recovery code that opens it ("ABCDE-..."). */
+int remote_net_recovery(const char *path, char *code, int code_cap, RemoteError *err);
+int remote_net_restore(const char *path, const char *code, const char *password, RemoteNetState *out,
+                       RemoteError *err);
+/* Removes the identity. A new setup makes a new key, and the contacts pair again. */
+int remote_net_reset(RemoteError *err);
+
+/* ---- the network runtime: discovery, pairing and quick send ---------------------------------------------------- */
+enum {
+    REMOTE_EV_PEER = 1,           /* a peer is new or changed: device, name, text (fingerprint), extra (the old
+                                     name with REMOTE_PF_NAME_CHANGED), flags, a (color 0xRRGGBB) */
+    REMOTE_EV_PEER_GONE = 2,      /* device */
+    REMOTE_EV_PAIR_CODE = 3,      /* id, device, name, text (the six digits "123 456"), extra (fingerprint) */
+    REMOTE_EV_PAIR_DONE = 4,      /* id, device, name, text (why it failed), REMOTE_PF_OK */
+    REMOTE_EV_OFFER = 5,          /* id, device, name, text (the first file name), a (bytes), b (files) */
+    REMOTE_EV_PROGRESS = 6,       /* id, name, text (the file), a (bytes done), b (bytes in all) */
+    REMOTE_EV_TRANSFER_DONE = 7,  /* id, device, name, text (the folder, or why it failed), REMOTE_PF_OK */
+    REMOTE_EV_STATE = 8           /* the identity or the listener changed: ask remote_net_status again */
+};
+enum {
+    REMOTE_PF_PAIRED = 1, REMOTE_PF_ONLINE = 2, REMOTE_PF_KEY_CHANGED = 4, REMOTE_PF_NAME_CHANGED = 8,
+    REMOTE_PF_MINE = 16,          /* this side started the pairing, or sends */
+    REMOTE_PF_OK = 32
+};
+
+typedef struct RemoteNetEvent {
+    uint8_t kind;                 /* REMOTE_EV_* */
+    uint32_t id;
+    char device[40];              /* 32 hex digits */
+    char name[160];
+    char text[1024];
+    char extra[160];
+    uint32_t flags;               /* REMOTE_PF_* */
+    uint64_t a, b;
+} RemoteNetEvent;
+
+/* Calls fn for each event until fn returns false (then it cancels the watch) or the process ends. Blocks: run
+ * it on a thread of its own. The first events describe each known peer. */
+typedef bool (*RemoteNetEventFn)(const RemoteNetEvent *e, void *user);
+int remote_net_watch(RemoteNetEventFn fn, void *user, RemoteError *err);
+/* Pairing and forgetting need the password check (REMOTE_E_NEEDS_PASSWORD); a yes to a pairing too. */
+int remote_net_pair(const char *device, RemoteError *err);
+int remote_net_pair_answer(uint32_t id, bool ok, RemoteError *err);
+/* Sends files (UTF-8 paths) to a paired peer; *id gets the transfer id of the events. */
+int remote_net_send(const char *device, const char *const *paths, int count, uint32_t *id, RemoteError *err);
+int remote_net_offer_answer(uint32_t id, bool ok, RemoteError *err);
+int remote_net_forget(const char *device, RemoteError *err);
+int remote_net_transfer_cancel(uint32_t id, RemoteError *err);
 
 /* A short message for an error code, for the UI when err has no message. */
 const char *remote_error_text(int code);

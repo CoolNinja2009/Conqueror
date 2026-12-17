@@ -142,6 +142,9 @@ Function .onInit
 !ifdef SPLORER_GOZ
   Call PreselectGoz
 !endif
+!ifdef CONQUEROR_REMOTE
+  Call PreselectFirewall
+!endif
 FunctionEnd
 
 ; A running Conqueror holds its .exe open, so its files can't be replaced or removed yet.
@@ -338,6 +341,48 @@ Function PreselectGoz
 FunctionEnd
 !endif
 
+!ifdef CONQUEROR_REMOTE
+; The Conqueror network: ConquerorRemote.exe receives files and pairing requests. This rule lets it through the
+; Windows firewall on private networks only. Firewall rules need an administrator, so Windows asks. Without the
+; rule, Windows asks the first time that the network starts. The rule is for the program, not for a port, because
+; the process uses another port when port 43217 is in use.
+!define FIREWALL_RULE "Conqueror network"
+!macro FIREWALL_RULE_EXISTS prefix
+; $R0 = 1 when the rule exists, else 0. Reading the rules needs no administrator.
+Function ${prefix}FirewallRuleExists
+  nsExec::ExecToStack '"$SYSDIR\netsh.exe" advfirewall firewall show rule name="${FIREWALL_RULE}"'
+  Pop $0
+  Pop $1
+  StrCpy $R0 0
+  ${If} $0 == 0
+    StrCpy $R0 1
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro FIREWALL_RULE_EXISTS ""
+!insertmacro FIREWALL_RULE_EXISTS "un."
+
+Section /o "Allow Conqueror network through the firewall" SecFirewall
+  Call FirewallRuleExists
+  ${If} $R0 == 1
+    DetailPrint "The firewall rule for ${APP} network is already there."
+  ${ElseIf} ${Silent}
+    DetailPrint "The firewall rule needs an administrator, so a silent setup doesn't add it."
+  ${Else}
+    DetailPrint "Adding the firewall rule for ${APP} network. Windows asks for an administrator."
+    ExecShellWait "runas" "$SYSDIR\netsh.exe" 'advfirewall firewall add rule name="${FIREWALL_RULE}" dir=in action=allow program="$INSTDIR\ConquerorRemote.exe" profile=private enable=yes' SW_HIDE
+  ${EndIf}
+SectionEnd
+
+; An existing rule keeps its option chosen.
+Function PreselectFirewall
+  Call FirewallRuleExists
+  ${If} $R0 == 1
+    !insertmacro SelectSection ${SecFirewall}
+  ${EndIf}
+FunctionEnd
+!endif
+
 Section /o "Open archives with Conqueror" SecArchives
   WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}" "" "Archive"
   WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}" "FriendlyTypeName" "Archive"
@@ -366,6 +411,9 @@ SectionEnd
 !ifdef SPLORER_GOZ
   !insertmacro MUI_DESCRIPTION_TEXT ${SecGoz} "Search whole drives at once: goz keeps an index of your NTFS drives as a Windows service. Windows asks for an administrator. Without it, search walks your folders."
 !endif
+!ifdef CONQUEROR_REMOTE
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "Let other computers on your private networks find this computer and send files to it with Conqueror network. Windows asks for an administrator. Without it, Windows asks the first time you use Conqueror network."
+!endif
   !insertmacro MUI_DESCRIPTION_TEXT ${SecArchives} "Add ${APP} to Open with for ZIP, 7z, RAR, tar and other archives. Your default apps don't change."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "Find ${APP} in the Start menu and its search."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "An icon on your desktop."
@@ -389,6 +437,16 @@ Section "Uninstall"
     MessageBox MB_YESNO|MB_ICONQUESTION "Also remove the goz search service? Windows asks for an administrator.$\r$\n$\r$\nKeep it if another program uses goz." /SD IDNO IDNO goz_kept
     ExecShellWait "runas" "$INSTDIR\goz\gozd.exe" "uninstall" SW_HIDE
     goz_kept:
+  ${EndIf}
+!endif
+
+!ifdef CONQUEROR_REMOTE
+  ; The firewall rule goes with an uninstall that the user starts. A silent uninstall (as in an update) keeps it,
+  ; because removing it needs an administrator.
+  Call un.FirewallRuleExists
+  ${If} $R0 == 1
+  ${AndIfNot} ${Silent}
+    ExecShellWait "runas" "$SYSDIR\netsh.exe" 'advfirewall firewall delete rule name="${FIREWALL_RULE}"' SW_HIDE
   ${EndIf}
 !endif
 

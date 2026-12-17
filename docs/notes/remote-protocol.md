@@ -65,6 +65,8 @@ A frame that does not parse stops the connection. The process never trusts a len
 | 20 | `FORGET_CREDENTIAL` | URL string |
 | 21 | `TRUST_HOST_KEY` | URL string, fingerprint string |
 
+Kinds 40 to 56 are the Conqueror network requests. See `docs/notes/network-protocol.md`.
+
 A path in a location is `/` or `/a/b`. The process refuses an empty part, `.`, `..` and `\`. It refuses `DELETE`
 and `RENAME` of `/`.
 
@@ -88,6 +90,8 @@ staging file, so that the next `WRITE` can continue from its size.
 | 109 | `HOST_KEY` | fingerprint string, changed `bool` |
 | 110 | `WRITTEN` | size `u64` |
 
+Kinds 120 to 123 are the Conqueror network replies (`docs/notes/network-protocol.md`).
+
 An entry is: name string, kind `u8` (0 file, 1 folder, 2 link), size `u64`, modification time `i64` (milliseconds
 since 1970, UTC, 0 when not known), flags `u32` (1 read-only, 2 hidden).
 
@@ -95,7 +99,8 @@ Capabilities: `READ` 1, `WRITE` 2, `MKDIR` 4, `DELETE` 8, `RENAME` 16, `READ_RAN
 from an offset), `MTIME` 64, `OFFLINE` 1<<30 (the location shows its cached listings only).
 
 Error codes: `E_PROTOCOL` 1, `E_NOT_FOUND` 2, `E_DENIED` 3, `E_AUTH` 4, `E_OFFLINE` 5, `E_UNSUPPORTED` 6,
-`E_EXISTS` 7, `E_CANCELLED` 8, `E_INTERNAL` 9, `E_BAD_URL` 10, `E_NO_LOCATION` 11, `E_HOST_KEY` 12.
+`E_EXISTS` 7, `E_CANCELLED` 8, `E_INTERNAL` 9, `E_BAD_URL` 10, `E_NO_LOCATION` 11, `E_HOST_KEY` 12,
+`E_NEEDS_PASSWORD` 13, `E_LOCKED` 14, `E_INVALID` 15.
 
 ## Addresses and backends
 

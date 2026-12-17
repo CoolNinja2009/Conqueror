@@ -4,6 +4,7 @@
 #![deny(unsafe_code)]
 
 pub mod backend;
+pub mod net;
 pub mod open;
 pub mod proto;
 pub mod server;

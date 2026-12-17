@@ -12,6 +12,7 @@
 #include "remoteview.h"
 #include "rpath.h"
 #include "ui_commands.h"
+#include "ui_net.h"
 
 #define MAX_RECENT 8
 #define MAX_OPENS 8
@@ -71,6 +72,7 @@ void ui_remote_init(void) {
         rpath_allow_test(true);
     }
     remoteview_init(app_wake);
+    ui_net_init();
 }
 
 void ui_remote_quit(void) {
@@ -83,6 +85,7 @@ void ui_remote_quit(void) {
     plat_secure_zero(S.pw, sizeof S.pw);
     remoteview_quit();
     remote_quit();
+    ui_net_quit();
 }
 
 static void finish_opens(void) {
@@ -106,6 +109,7 @@ static void finish_opens(void) {
 
 void ui_remote_update(void) {
     remoteview_update();
+    ui_net_update();
     finish_opens();
     /* The sidebar lists each location that a tab showed in this session. */
     for (int i = 0; i < app.tab_count; i++) {
@@ -133,7 +137,7 @@ void ui_remote_update(void) {
     }
 }
 
-bool ui_remote_sheet_open(void) { return C.open || remoteview_asking() != NULL; }
+bool ui_remote_sheet_open(void) { return C.open || remoteview_asking() != NULL || ui_net_sheet_open(); }
 
 /* ---- connect --------------------------------------------------------------------------------------------------- */
 
@@ -349,7 +353,8 @@ void ui_remote_sheet(void) {
     escape = escape_down && !escape_was_down;
     escape_was_down = escape_down;
     RemoteView *v = remoteview_asking();
-    if (v && v->state == RV_ASK_AUTH && S.view == v) sign_in_sheet(v);
+    if (ui_net_sheet_open()) ui_net_sheet();
+    else if (v && v->state == RV_ASK_AUTH && S.view == v) sign_in_sheet(v);
     else if (v && v->state == RV_ASK_TRUST) trust_sheet(v);
     else if (C.open) connect_sheet();
 }
@@ -357,6 +362,7 @@ void ui_remote_sheet(void) {
 /* ---- the sidebar ----------------------------------------------------------------------------------------------- */
 
 void ui_remote_side(void) {
+    ui_net_side();
     Tab *t = active_tab();
     char here[1024] = "", inner[ADDR_MAX];
     if (t && t->remote && t->path) rpath_split(t->path, here, sizeof here, inner, sizeof inner);

@@ -11,6 +11,7 @@
 
 #include "plat.h"
 #include "plat/plat_pipe_client.h"
+#include "plat/plat_paths.h"
 #include "util.h"
 
 #define PROTO_VERSION 1
@@ -23,8 +24,12 @@ enum {
     K_HELLO = 1, K_PING = 2, K_CANCEL = 3, K_OPEN = 10, K_CLOSE = 11, K_LIST = 12, K_STAT = 13, K_READ = 14,
     K_WRITE = 15, K_MKDIR = 16, K_DELETE = 17, K_RENAME = 18, K_SET_CREDENTIAL = 19, K_FORGET_CREDENTIAL = 20,
     K_TRUST_HOST_KEY = 21,
+    K_NET_STATUS = 40, K_NET_SETUP = 41, K_NET_UNLOCK = 42, K_NET_LOCK = 43, K_NET_CONFIRM = 44, K_NET_SET = 45,
+    K_NET_RECOVERY = 46, K_NET_RESTORE = 47, K_NET_RESET = 48, K_NET_WATCH = 50, K_NET_PAIR = 51,
+    K_NET_PAIR_ANSWER = 52, K_NET_SEND = 53, K_NET_OFFER_ANSWER = 54, K_NET_FORGET = 55, K_NET_TRANSFER_CANCEL = 56,
     R_HELLO_OK = 101, R_OK = 102, R_ERROR = 103, R_OPENED = 104, R_ENTRIES = 105, R_DATA = 106, R_STAT_OK = 107,
-    R_AUTH_NEEDED = 108, R_HOST_KEY = 109, R_WRITTEN = 110
+    R_AUTH_NEEDED = 108, R_HOST_KEY = 109, R_WRITTEN = 110, R_NET_STATE = 120, R_NET_RECOVERY_CODE = 121,
+    R_NET_EVENT = 122, R_NET_STARTED = 123
 };
 
 typedef struct Frame {
@@ -755,6 +760,256 @@ int remote_trust_host_key(const char *url, const char *fingerprint, RemoteError 
     return simple(&b, err);
 }
 
+/* ---- the Conqueror network ------------------------------------------------------------------------------------- */
+
+bool remote_net_identity_exists(void) {
+    wchar_t path[PLAT_PATH_MAX];
+    const wchar_t *dir = _wgetenv(L"CONQUEROR_NET_DIR");
+    if (dir && dir[0]) {
+        if (!path_join(path, PLAT_PATH_MAX, dir, L"identity.cnid")) return false;
+    } else {
+        wchar_t *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, PLAT_KNOWN_DONT_VERIFY);
+        if (!local) return false;
+        int n = swprintf(path, PLAT_PATH_MAX, L"%ls\\Conqueror\\net\\identity.cnid", local);
+        free(local);
+        if (n <= 0) return false;
+    }
+    return plat_attrs(path) != PLAT_ATTR_INVALID;
+}
+
+/* A request whose reply is NET_STATE (out may be NULL), OK, or NET_RECOVERY_CODE (code). */
+static int net_call(Buf *b, RemoteNetState *out, char *code, int code_cap, RemoteError *err) {
+    if (out) memset(out, 0, sizeof *out);
+    Call c;
+    int rc = call_begin(&c, b);
+    plat_secure_zero(b->p, b->cap);   /* passwords */
+    free(b->p);
+    if (rc == REMOTE_OK) {
+        Frame *f = call_next(&c);
+        if (!f) rc = REMOTE_E_GONE;
+        else {
+            Rd r;
+            uint16_t kind;
+            rc = reply(f, &r, &kind, err);
+            if (rc == REMOTE_OK) {
+                if (kind == R_NET_STATE) {
+                    RemoteNetState st = { 0 };
+                    st.setup = get_bool(&r);
+                    st.unlocked = get_bool(&r);
+                    st.hello = get_bool(&r);
+                    st.hello_available = get_bool(&r);
+                    st.listening = get_bool(&r);
+                    st.visibility = get_u8(&r);
+                    st.private_only = get_bool(&r);
+                    get_str_to(&r, st.user, sizeof st.user);
+                    get_str_to(&r, st.fingerprint, sizeof st.fingerprint);
+                    get_str_to(&r, st.avatar, sizeof st.avatar);
+                    st.color = get_u32(&r);
+                    if (st.visibility > REMOTE_VIS_HIDDEN) r.bad = true;
+                    if (out) *out = st;
+                } else if (kind == R_NET_RECOVERY_CODE && code) {
+                    get_str_to(&r, code, code_cap);
+                } else if (kind != R_OK) {
+                    rc = REMOTE_E_PROTOCOL;
+                }
+                if (r.bad || r.at != r.n) rc = REMOTE_E_PROTOCOL;
+            }
+            plat_secure_zero(f->body, f->n);
+            free(f);
+        }
+    }
+    call_end(&c);
+    if (rc != REMOTE_OK && (!err || err->code != rc)) set_err(err, rc, NULL);
+    return rc;
+}
+
+int remote_net_status(RemoteNetState *out, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_STATUS, 0);
+    return net_call(&b, out, NULL, 0, err);
+}
+
+int remote_net_setup(const char *user, const char *password, int visibility, bool private_only, bool hello,
+                     RemoteNetState *out, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_SETUP, 0);
+    put_str(&b, user);
+    put_str(&b, password);
+    put_u8(&b, (uint8_t)visibility);
+    put_u8(&b, private_only);
+    put_u8(&b, hello);
+    return net_call(&b, out, NULL, 0, err);
+}
+
+int remote_net_unlock(const char *password, RemoteNetState *out, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_UNLOCK, 0);
+    put_str(&b, password ? password : "");
+    return net_call(&b, out, NULL, 0, err);
+}
+
+int remote_net_lock(RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_LOCK, 0);
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_net_confirm(const char *password, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_CONFIRM, 0);
+    put_str(&b, password);
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_net_set(int visibility, bool private_only, bool hello, RemoteNetState *out, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_SET, 0);
+    put_u8(&b, (uint8_t)visibility);
+    put_u8(&b, private_only);
+    put_u8(&b, hello);
+    return net_call(&b, out, NULL, 0, err);
+}
+
+int remote_net_recovery(const char *path, char *code, int code_cap, RemoteError *err) {
+    if (code_cap) code[0] = 0;
+    Buf b = { 0 };
+    begin(&b, K_NET_RECOVERY, 0);
+    put_str(&b, path);
+    int rc = net_call(&b, NULL, code, code_cap, err);
+    if (rc == REMOTE_OK && (!code_cap || !code[0])) {
+        rc = REMOTE_E_PROTOCOL;
+        set_err(err, rc, NULL);
+    }
+    return rc;
+}
+
+int remote_net_restore(const char *path, const char *code, const char *password, RemoteNetState *out,
+                       RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_RESTORE, 0);
+    put_str(&b, path);
+    put_str(&b, code);
+    put_str(&b, password);
+    return net_call(&b, out, NULL, 0, err);
+}
+
+int remote_net_reset(RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_RESET, 0);
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_net_watch(RemoteNetEventFn fn, void *user, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_WATCH, 0);
+    Call c;
+    int rc = call_begin(&c, &b);
+    free(b.p);
+    while (rc == REMOTE_OK) {
+        Frame *f = call_next(&c);
+        if (!f) { rc = REMOTE_E_GONE; break; }
+        Rd r;
+        uint16_t kind;
+        rc = reply(f, &r, &kind, err);
+        if (rc == REMOTE_OK && kind != R_NET_EVENT) rc = REMOTE_E_PROTOCOL;
+        bool go = true;
+        if (rc == REMOTE_OK) {
+            RemoteNetEvent e;
+            memset(&e, 0, sizeof e);
+            e.kind = get_u8(&r);
+            e.id = get_u32(&r);
+            get_str_to(&r, e.device, sizeof e.device);
+            get_str_to(&r, e.name, sizeof e.name);
+            get_str_to(&r, e.text, sizeof e.text);
+            get_str_to(&r, e.extra, sizeof e.extra);
+            e.flags = get_u32(&r);
+            e.a = get_u64(&r);
+            e.b = get_u64(&r);
+            if (r.bad || r.at != r.n) rc = REMOTE_E_PROTOCOL;
+            else go = fn(&e, user);
+        }
+        free(f);
+        if (rc == REMOTE_OK && !go) {
+            Buf cb = { 0 };
+            begin(&cb, K_CANCEL, 0);
+            put_u32(&cb, c.id);
+            write_frame(&cb);
+            free(cb.p);
+            rc = REMOTE_E_CANCELLED;
+        }
+    }
+    call_end(&c);
+    if (rc != REMOTE_OK && (!err || err->code != rc)) set_err(err, rc, NULL);
+    return rc;
+}
+
+int remote_net_pair(const char *device, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_PAIR, 0);
+    put_str(&b, device);
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_net_pair_answer(uint32_t id, bool ok, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_PAIR_ANSWER, 0);
+    put_u32(&b, id);
+    put_u8(&b, ok);
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_net_send(const char *device, const char *const *paths, int count, uint32_t *id, RemoteError *err) {
+    *id = 0;
+    Buf b = { 0 };
+    begin(&b, K_NET_SEND, 0);
+    put_str(&b, device);
+    put_u32(&b, (uint32_t)count);
+    for (int i = 0; i < count; i++) put_str(&b, paths[i]);
+    Call c;
+    int rc = call_begin(&c, &b);
+    free(b.p);
+    if (rc == REMOTE_OK) {
+        Frame *f = call_next(&c);
+        if (!f) rc = REMOTE_E_GONE;
+        else {
+            Rd r;
+            uint16_t kind;
+            rc = reply(f, &r, &kind, err);
+            if (rc == REMOTE_OK && kind != R_NET_STARTED) rc = REMOTE_E_PROTOCOL;
+            if (rc == REMOTE_OK) {
+                *id = get_u32(&r);
+                if (r.bad || r.at != r.n) rc = REMOTE_E_PROTOCOL;
+            }
+            free(f);
+        }
+    }
+    call_end(&c);
+    if (rc != REMOTE_OK && (!err || err->code != rc)) set_err(err, rc, NULL);
+    return rc;
+}
+
+int remote_net_offer_answer(uint32_t id, bool ok, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_OFFER_ANSWER, 0);
+    put_u32(&b, id);
+    put_u8(&b, ok);
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_net_forget(const char *device, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_FORGET, 0);
+    put_str(&b, device);
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_net_transfer_cancel(uint32_t id, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_TRANSFER_CANCEL, 0);
+    put_u32(&b, id);
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
 const char *remote_error_text(int code) {
     switch (code) {
     case REMOTE_E_NOT_FOUND: return "The item does not exist.";
@@ -767,6 +1022,9 @@ const char *remote_error_text(int code) {
     case REMOTE_E_BAD_URL: return "The address is not valid.";
     case REMOTE_E_NO_LOCATION: return "The location is not open.";
     case REMOTE_E_HOST_KEY: return "The server's key is not the trusted key.";
+    case REMOTE_E_NEEDS_PASSWORD: return "Type your password again to make this change.";
+    case REMOTE_E_LOCKED: return "The Conqueror network is locked.";
+    case REMOTE_E_INVALID: return "The value is not valid.";
     case REMOTE_E_GONE: return "The remote locations process stopped.";
     case REMOTE_E_NO_MEMORY: return "There is not enough memory.";
     case REMOTE_E_NEEDS_AUTH: return "The location asks for a user name and a password.";

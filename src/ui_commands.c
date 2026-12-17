@@ -5,6 +5,7 @@
  * to the folder of the tab) or from the selection, in that order. */
 #include "ui_commands.h"
 #include "ui_rules.h"
+#include "ui_net.h"
 #include "plat/plat_ui.h"
 
 #include <stdio.h>
@@ -278,6 +279,26 @@ static const CmdDef table[] = {
     { UC_CONNECT, "connect", NULL, "Connect to a server",
       "Opens a server (SFTP, FTP, FTPS, WebDAV, S3 or SMB) in a new tab. Without an address, it asks for one.", "",
       IC_NETWORK, 0, { { "address", CMD_ARG_URL, true, false, NULL } }, 1 },
+    /* the Conqueror network (ui_net.c) */
+    { UC_NET, "net", NULL, "Conqueror network",
+      "Shows your network identity and who can see you. Before the setup, it sets up the network.", "", IC_NETWORK, 0,
+      { { 0 } }, 0 },
+    { UC_NET_LOCK, "net", "lock", "Lock the network", "Locks your network identity until you type the password.", "",
+      IC_LOCK, 0, { { 0 } }, 0 },
+    { UC_NET_RECOVERY, "net", "recovery", "Save a network recovery file",
+      "Saves a recovery file for your network identity in Documents, after it asks for the password.", "", IC_LOCK, 0,
+      { { 0 } }, 0 },
+    { UC_NET_RESTORE, "net", "restore", "Restore the network identity",
+      "Restores your network identity from a recovery file and its code, with a new password.", "", IC_RESTORE, 0,
+      { { 0 } }, 0 },
+    { UC_NET_RESET, "net", "reset", "Reset the network identity",
+      "Removes your network identity, after it asks you. Your contacts must pair again.", "", IC_WARN, 0, { { 0 } }, 0 },
+    { UC_NET_FORGET, "net", "forget", "Forget a paired computer",
+      "Removes a computer from your contacts, after it asks for the password. To send again, pair again.", "", IC_DELETE, 0,
+      { { "computer", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_SEND, "send", NULL, "Send to a paired computer",
+      "Sends the selection, or the files you name, to a paired computer of the Conqueror network. It accepts or declines.",
+      "", IC_SHARE, SEL, { { "computer", CMD_ARG_TEXT, false, false, NULL }, PATHS("files") }, 2 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -502,6 +523,24 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         char text[1024];
         join_words(argv, argc, text, (int)sizeof text);
         ui_remote_connect(text);
+        break;
+    }
+    case UC_NET: ui_net_open(NULL); break;
+    case UC_NET_LOCK: ui_net_open("lock"); break;
+    case UC_NET_RECOVERY: ui_net_open("recovery"); break;
+    case UC_NET_RESTORE: ui_net_open("restore"); break;
+    case UC_NET_RESET: ui_net_open("reset"); break;
+    case UC_NET_FORGET: {
+        char text[256];
+        join_words(argv, argc, text, (int)sizeof text);
+        ok = ui_net_forget(text);
+        break;
+    }
+    case UC_SEND: {
+        if (argc < 1) { app_toast("Type the name of a paired computer: :send NAME"); ok = false; break; }
+        items_get(&it, t, paths, n, argv, argc, 1);
+        if (!it.n) { app_toast("Select the files to send first."); ok = false; break; }
+        ok = ui_net_send(argv[0], it.list, it.n);
         break;
     }
 

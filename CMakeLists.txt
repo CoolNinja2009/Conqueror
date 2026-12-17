@@ -184,6 +184,7 @@ add_executable(Conqueror WIN32
     src/ui_rename.c
     src/ui_arc.c
     src/ui_remote.c
+    src/ui_net.c
     src/ui_home.c
     src/ui_context.c
     src/ui_palette.c

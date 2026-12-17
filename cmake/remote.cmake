@@ -68,3 +68,18 @@ target_link_libraries(test_remote PRIVATE splorer_core)
 add_dependencies(test_remote ConquerorRemote)
 add_test(NAME remote COMMAND test_remote "${remote_exe}")
 set_tests_properties(remote PROPERTIES TIMEOUT 120)
+
+# The Conqueror network setup (identity, unlock, password check, recovery file) against the real process, in a
+# fixture folder (CONQUEROR_NET_DIR).
+add_executable(test_net tests/test_net.c)
+target_compile_options(test_net PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(test_net PRIVATE splorer_core)
+add_dependencies(test_net ConquerorRemote)
+add_test(NAME net COMMAND test_net "${remote_exe}")
+set_tests_properties(net PROPERTIES TIMEOUT 120)
+
+# The installer ships the process beside Conqueror.exe. CONQUEROR_REMOTE tells cmake/NSIS.template.in to offer the
+# "Allow Conqueror network through the firewall" option (cmake/packaging.cmake adds this define).
+install(PROGRAMS "${remote_built}" DESTINATION . COMPONENT app)
+set(conqueror_nsis_remote "!define CONQUEROR_REMOTE
+")

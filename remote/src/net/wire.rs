@@ -1,0 +1,485 @@
+//! What goes over the network (docs/notes/network-protocol.md, "On the network"): the discovery packets, the
+//! Noise XX handshake and the messages of a session. Every parser checks every length: the data comes from other
+//! computers.
+
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+use super::identity::NOISE;
+use crate::proto::{BadMessage, Reader, Writer};
+
+pub const PROLOGUE: &[u8] = b"conqueror-net-1";
+pub const MAGIC: &[u8; 4] = b"CQN1";
+/// The discovery group and port, and the default session port (TCP).
+pub const GROUP: std::net::Ipv4Addr = std::net::Ipv4Addr::new(239, 255, 43, 217);
+pub const PORT: u16 = 43217;
+/// A Noise message is at most 65535 bytes; the AEAD tag takes 16.
+pub const MAX_NOISE: usize = 65535;
+pub const MAX_PLAIN: usize = MAX_NOISE - 16;
+/// The data in one chunk message.
+pub const CHUNK: usize = 60 * 1024;
+pub const MAX_FILES: usize = 200;
+pub const MAX_NAME: usize = 64;
+
+// Discovery packets.
+pub const D_ANNOUNCE: u8 = 1;
+pub const D_QUERY: u8 = 2;
+
+// Purposes of a session (in the initiator's Hello).
+pub const P_PAIR: u8 = 1;
+pub const P_SEND: u8 = 2;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Packet {
+    pub kind: u8,
+    pub device: [u8; 16],
+    pub public: [u8; 32],
+    pub port: u16,
+    pub name: String,
+}
+
+fn arr<const N: usize>(r: &mut Reader) -> Result<[u8; N], BadMessage> {
+    let mut a = [0u8; N];
+    for b in a.iter_mut() {
+        *b = r.u8()?;
+    }
+    Ok(a)
+}
+
+pub fn write_packet(p: &Packet) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.buf.extend_from_slice(MAGIC);
+    w.u8(p.kind);
+    w.buf.extend_from_slice(&p.device);
+    w.buf.extend_from_slice(&p.public);
+    w.u16(p.port);
+    let name = clip_name(&p.name);
+    w.u8(name.len() as u8);
+    w.buf.extend_from_slice(name.as_bytes());
+    w.buf
+}
+
+pub fn parse_packet(b: &[u8]) -> Result<Packet, BadMessage> {
+    if b.len() > 512 || !b.starts_with(MAGIC) {
+        return Err(BadMessage);
+    }
+    let mut r = Reader::new(&b[4..]);
+    let kind = r.u8()?;
+    if kind != D_ANNOUNCE && kind != D_QUERY {
+        return Err(BadMessage);
+    }
+    let device = arr::<16>(&mut r)?;
+    let public = arr::<32>(&mut r)?;
+    let port = r.u16()?;
+    let n = r.u8()? as usize;
+    let mut name = Vec::with_capacity(n);
+    for _ in 0..n {
+        name.push(r.u8()?);
+    }
+    r.end()?;
+    let name = String::from_utf8(name).map_err(|_| BadMessage)?;
+    if name.chars().any(|c| c.is_control()) || port == 0 {
+        return Err(BadMessage);
+    }
+    Ok(Packet { kind, device, public, port, name })
+}
+
+/// A user name cut to MAX_NAME bytes at a character boundary.
+pub fn clip_name(s: &str) -> &str {
+    let mut n = s.len().min(MAX_NAME);
+    while !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    &s[..n]
+}
+
+// ---- session messages ----------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Msg {
+    /// The handshake payloads: the responder's in message 2, the initiator's (with a purpose) in message 3.
+    Hello { device: [u8; 16], name: String, purpose: u8 },
+    /// Pairing: this side's user says that the codes match (or not).
+    Confirm { ok: bool },
+    Offer { tid: [u8; 16], files: Vec<(String, u64)> },
+    /// The receiver accepts: where each file continues (the size of its partial file).
+    Accept { offsets: Vec<u64> },
+    Decline,
+    Chunk { file: u32, data: Vec<u8> },
+    FileEnd { file: u32, sha: [u8; 32] },
+    FileResult { file: u32, ok: bool },
+    Done,
+    Error { text: String },
+}
+
+const M_HELLO: u8 = 1;
+const M_CONFIRM: u8 = 2;
+const M_OFFER: u8 = 3;
+const M_ACCEPT: u8 = 4;
+const M_DECLINE: u8 = 5;
+const M_CHUNK: u8 = 6;
+const M_FILE_END: u8 = 7;
+const M_FILE_RESULT: u8 = 8;
+const M_DONE: u8 = 9;
+const M_ERROR: u8 = 10;
+
+pub fn write_msg(m: &Msg) -> Vec<u8> {
+    let mut w = Writer::default();
+    match m {
+        Msg::Hello { device, name, purpose } => {
+            w.u8(M_HELLO);
+            w.buf.extend_from_slice(device);
+            w.str(clip_name(name)).u8(*purpose);
+        }
+        Msg::Confirm { ok } => {
+            w.u8(M_CONFIRM).bool(*ok);
+        }
+        Msg::Offer { tid, files } => {
+            w.u8(M_OFFER);
+            w.buf.extend_from_slice(tid);
+            w.u32(files.len() as u32);
+            for (n, s) in files {
+                w.str(n).u64(*s);
+            }
+        }
+        Msg::Accept { offsets } => {
+            w.u8(M_ACCEPT).u32(offsets.len() as u32);
+            for o in offsets {
+                w.u64(*o);
+            }
+        }
+        Msg::Decline => {
+            w.u8(M_DECLINE);
+        }
+        Msg::Chunk { file, data } => {
+            w.u8(M_CHUNK).u32(*file).bytes(data);
+        }
+        Msg::FileEnd { file, sha } => {
+            w.u8(M_FILE_END).u32(*file);
+            w.buf.extend_from_slice(sha);
+        }
+        Msg::FileResult { file, ok } => {
+            w.u8(M_FILE_RESULT).u32(*file).bool(*ok);
+        }
+        Msg::Done => {
+            w.u8(M_DONE);
+        }
+        Msg::Error { text } => {
+            w.u8(M_ERROR).str(text);
+        }
+    }
+    w.buf
+}
+
+pub fn parse_msg(b: &[u8]) -> Result<Msg, BadMessage> {
+    let mut r = Reader::new(b);
+    let m = match r.u8()? {
+        M_HELLO => {
+            let device = arr::<16>(&mut r)?;
+            let name = r.str()?;
+            if name.len() > MAX_NAME || name.chars().any(|c| c.is_control()) {
+                return Err(BadMessage);
+            }
+            Msg::Hello { device, name, purpose: r.u8()? }
+        }
+        M_CONFIRM => Msg::Confirm { ok: r.bool()? },
+        M_OFFER => {
+            let tid = arr::<16>(&mut r)?;
+            let n = r.u32()? as usize;
+            if n == 0 || n > MAX_FILES {
+                return Err(BadMessage);
+            }
+            let mut files = Vec::with_capacity(n);
+            for _ in 0..n {
+                files.push((r.str()?, r.u64()?));
+            }
+            Msg::Offer { tid, files }
+        }
+        M_ACCEPT => {
+            let n = r.u32()? as usize;
+            if n > MAX_FILES {
+                return Err(BadMessage);
+            }
+            let mut offsets = Vec::with_capacity(n);
+            for _ in 0..n {
+                offsets.push(r.u64()?);
+            }
+            Msg::Accept { offsets }
+        }
+        M_DECLINE => Msg::Decline,
+        M_CHUNK => Msg::Chunk { file: r.u32()?, data: r.bytes(CHUNK)? },
+        M_FILE_END => Msg::FileEnd { file: r.u32()?, sha: arr::<32>(&mut r)? },
+        M_FILE_RESULT => Msg::FileResult { file: r.u32()?, ok: r.bool()? },
+        M_DONE => Msg::Done,
+        M_ERROR => Msg::Error { text: r.str()? },
+        _ => return Err(BadMessage),
+    };
+    r.end()?;
+    Ok(m)
+}
+
+/// A file name from another computer, checked: one name, no folder, nothing that Windows treats in a special way.
+pub fn safe_name(n: &str) -> Option<&str> {
+    if n.is_empty() || n.len() > 255 || n == "." || n == ".." {
+        return None;
+    }
+    if n.chars().any(|c| c.is_control() || "<>:\"/\\|?*".contains(c)) || n.ends_with('.') || n.ends_with(' ') || n.starts_with(' ') {
+        return None;
+    }
+    let stem = n.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let reserved = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+    let numbered = (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit();
+    if reserved.contains(&stem.as_str()) || numbered {
+        return None;
+    }
+    Some(n)
+}
+
+/// The six digits that both users compare at pairing: from the hash of the handshake, which an attacker in the
+/// middle can not make the same on both sides.
+pub fn sas(handshake_hash: &[u8]) -> String {
+    let d = Sha256::digest([b"conqueror-sas".as_slice(), handshake_hash].concat());
+    let v = u32::from_le_bytes([d[0], d[1], d[2], d[3]]) % 1_000_000;
+    format!("{:03} {:03}", v / 1000, v % 1000)
+}
+
+// ---- the Noise link ------------------------------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub enum LinkError {
+    Io(std::io::Error),
+    Noise,
+    Bad,
+    Timeout,
+}
+
+impl From<std::io::Error> for LinkError {
+    fn from(e: std::io::Error) -> Self {
+        LinkError::Io(e)
+    }
+}
+
+impl std::fmt::Display for LinkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LinkError::Io(e) => write!(f, "{e}"),
+            LinkError::Noise => write!(f, "The encrypted connection failed."),
+            LinkError::Bad => write!(f, "The other computer sent a message that is not valid."),
+            LinkError::Timeout => write!(f, "The other computer did not answer in time."),
+        }
+    }
+}
+
+const IO_TIMEOUT: Duration = Duration::from_secs(30);
+
+async fn read_frame<S: AsyncRead + Unpin>(io: &mut S, buf: &mut Vec<u8>) -> Result<(), LinkError> {
+    let mut len = [0u8; 2];
+    io.read_exact(&mut len).await?;
+    let n = u16::from_be_bytes(len) as usize;
+    buf.resize(n, 0);
+    io.read_exact(buf).await?;
+    Ok(())
+}
+
+async fn write_frame<S: AsyncWrite + Unpin>(io: &mut S, data: &[u8]) -> Result<(), LinkError> {
+    let mut f = Vec::with_capacity(data.len() + 2);
+    f.extend_from_slice(&(data.len() as u16).to_be_bytes());
+    f.extend_from_slice(data);
+    io.write_all(&f).await?;
+    io.flush().await?;
+    Ok(())
+}
+
+pub struct Link<S> {
+    io: S,
+    noise: snow::TransportState,
+    buf: Vec<u8>,
+    plain: Vec<u8>,
+}
+
+pub struct Shook<S> {
+    pub link: Link<S>,
+    pub remote_key: [u8; 32],
+    pub remote: Msg,
+    pub hash: Vec<u8>,
+}
+
+fn builder(key: &[u8; 32]) -> Result<snow::Builder<'_>, LinkError> {
+    snow::Builder::new(NOISE.parse().map_err(|_| LinkError::Noise)?)
+        .local_private_key(key)
+        .map_err(|_| LinkError::Noise)?
+        .prologue(PROLOGUE)
+        .map_err(|_| LinkError::Noise)
+}
+
+fn finish<S>(hs: snow::HandshakeState, io: S, remote: Msg) -> Result<Shook<S>, LinkError> {
+    let remote_key: [u8; 32] = hs.get_remote_static().and_then(|k| k.try_into().ok()).ok_or(LinkError::Noise)?;
+    let hash = hs.get_handshake_hash().to_vec();
+    let noise = hs.into_transport_mode().map_err(|_| LinkError::Noise)?;
+    Ok(Shook { link: Link { io, noise, buf: Vec::new(), plain: vec![0; MAX_NOISE] }, remote_key, remote, hash })
+}
+
+async fn timed<T>(f: impl std::future::Future<Output = Result<T, LinkError>>) -> Result<T, LinkError> {
+    tokio::time::timeout(IO_TIMEOUT, f).await.map_err(|_| LinkError::Timeout)?
+}
+
+/// Noise XX as the initiator: -> e; <- e, ee, s, es (the responder's Hello); -> s, se (our Hello).
+pub async fn initiate<S: AsyncRead + AsyncWrite + Unpin>(mut io: S, key: &[u8; 32], hello: &Msg) -> Result<Shook<S>, LinkError> {
+    let mut hs = builder(key)?.build_initiator().map_err(|_| LinkError::Noise)?;
+    let mut out = vec![0u8; MAX_NOISE];
+    let mut payload = vec![0u8; MAX_NOISE];
+    let mut buf = Vec::new();
+    let n = hs.write_message(&[], &mut out).map_err(|_| LinkError::Noise)?;
+    timed(write_frame(&mut io, &out[..n])).await?;
+    timed(read_frame(&mut io, &mut buf)).await?;
+    let n = hs.read_message(&buf, &mut payload).map_err(|_| LinkError::Noise)?;
+    let remote = parse_msg(&payload[..n]).map_err(|_| LinkError::Bad)?;
+    if !matches!(remote, Msg::Hello { .. }) {
+        return Err(LinkError::Bad);
+    }
+    let n = hs.write_message(&write_msg(hello), &mut out).map_err(|_| LinkError::Noise)?;
+    timed(write_frame(&mut io, &out[..n])).await?;
+    finish(hs, io, remote)
+}
+
+pub async fn respond<S: AsyncRead + AsyncWrite + Unpin>(mut io: S, key: &[u8; 32], hello: &Msg) -> Result<Shook<S>, LinkError> {
+    let mut hs = builder(key)?.build_responder().map_err(|_| LinkError::Noise)?;
+    let mut out = vec![0u8; MAX_NOISE];
+    let mut payload = vec![0u8; MAX_NOISE];
+    let mut buf = Vec::new();
+    timed(read_frame(&mut io, &mut buf)).await?;
+    hs.read_message(&buf, &mut payload).map_err(|_| LinkError::Noise)?;
+    let n = hs.write_message(&write_msg(hello), &mut out).map_err(|_| LinkError::Noise)?;
+    timed(write_frame(&mut io, &out[..n])).await?;
+    timed(read_frame(&mut io, &mut buf)).await?;
+    let n = hs.read_message(&buf, &mut payload).map_err(|_| LinkError::Noise)?;
+    let remote = parse_msg(&payload[..n]).map_err(|_| LinkError::Bad)?;
+    if !matches!(remote, Msg::Hello { .. }) {
+        return Err(LinkError::Bad);
+    }
+    finish(hs, io, remote)
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
+    pub async fn send(&mut self, m: &Msg) -> Result<(), LinkError> {
+        let plain = write_msg(m);
+        if plain.len() > MAX_PLAIN {
+            return Err(LinkError::Bad);
+        }
+        let mut out = vec![0u8; plain.len() + 16];
+        let n = self.noise.write_message(&plain, &mut out).map_err(|_| LinkError::Noise)?;
+        timed(write_frame(&mut self.io, &out[..n])).await
+    }
+
+    /// The next message; `wait` is how long the other side may take (a user who decides takes long).
+    pub async fn recv_within(&mut self, wait: Duration) -> Result<Msg, LinkError> {
+        tokio::time::timeout(wait, read_frame(&mut self.io, &mut self.buf)).await.map_err(|_| LinkError::Timeout)??;
+        let n = self.noise.read_message(&self.buf, &mut self.plain).map_err(|_| LinkError::Noise)?;
+        parse_msg(&self.plain[..n]).map_err(|_| LinkError::Bad)
+    }
+
+    pub async fn recv(&mut self) -> Result<Msg, LinkError> {
+        self.recv_within(IO_TIMEOUT).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::identity::{public_of, random};
+
+    #[test]
+    fn packets() {
+        let p = Packet { kind: D_ANNOUNCE, device: [7; 16], public: [9; 32], port: 43217, name: "Ana ä".into() };
+        let b = write_packet(&p);
+        assert_eq!(parse_packet(&b), Ok(p.clone()));
+        for n in 0..b.len() {
+            assert!(parse_packet(&b[..n]).is_err());
+        }
+        let mut long = b.clone();
+        long.push(0);
+        assert!(parse_packet(&long).is_err());
+        let mut bad = b.clone();
+        bad[4] = 9;
+        assert!(parse_packet(&bad).is_err());
+        // A name longer than MAX_NAME is cut at a character boundary.
+        let q = Packet { name: "ä".repeat(100), ..p };
+        assert_eq!(parse_packet(&write_packet(&q)).unwrap().name.len(), 64);
+    }
+
+    #[test]
+    fn messages() {
+        let all = vec![
+            Msg::Hello { device: [1; 16], name: "Bo".into(), purpose: P_SEND },
+            Msg::Confirm { ok: true },
+            Msg::Offer { tid: [2; 16], files: vec![("a.txt".into(), 5), ("b".into(), 0)] },
+            Msg::Accept { offsets: vec![0, 7] },
+            Msg::Decline,
+            Msg::Chunk { file: 1, data: vec![3; 100] },
+            Msg::FileEnd { file: 1, sha: [4; 32] },
+            Msg::FileResult { file: 1, ok: false },
+            Msg::Done,
+            Msg::Error { text: "no".into() },
+        ];
+        for m in all {
+            let b = write_msg(&m);
+            assert_eq!(parse_msg(&b), Ok(m.clone()));
+            for n in 0..b.len() {
+                assert!(parse_msg(&b[..n]).is_err());
+            }
+        }
+        assert!(parse_msg(&write_msg(&Msg::Offer { tid: [0; 16], files: vec![] })).is_err());
+        assert!(parse_msg(&[0xEE]).is_err());
+    }
+
+    #[test]
+    fn names() {
+        for ok in ["a.txt", "ä 日.txt", ".hidden", "COM10.txt", "console.log"] {
+            assert!(safe_name(ok).is_some(), "{ok}");
+        }
+        for bad in ["", ".", "..", "a/b", "a\\b", "c:x", "a?", "nul", "NUL.txt", "com1", "LPT9.log", "a.", "a ", " a", "x\u{1}"] {
+            assert!(safe_name(bad).is_none(), "{bad}");
+        }
+        assert!(safe_name(&"x".repeat(256)).is_none());
+    }
+
+    #[test]
+    fn sas_is_six_digits() {
+        let s = sas(b"abc");
+        assert_eq!(s.len(), 7);
+        assert_eq!(s, sas(b"abc"));
+        assert_ne!(s, sas(b"abd"));
+    }
+
+    #[tokio::test]
+    async fn handshake_and_messages() {
+        let (a, b) = tokio::io::duplex(1 << 20);
+        let (ka, kb): ([u8; 32], [u8; 32]) = (random(), random());
+        let ha = Msg::Hello { device: [1; 16], name: "A".into(), purpose: P_PAIR };
+        let hb = Msg::Hello { device: [2; 16], name: "B".into(), purpose: 0 };
+        let (ra, rb) = tokio::join!(initiate(a, &ka, &ha), respond(b, &kb, &hb));
+        let (mut sa, mut sb) = (ra.unwrap(), rb.unwrap());
+        assert_eq!(sa.remote_key, public_of(&kb));
+        assert_eq!(sb.remote_key, public_of(&ka));
+        assert_eq!(sa.remote, hb);
+        assert_eq!(sb.remote, ha);
+        assert_eq!(sas(&sa.hash), sas(&sb.hash));
+        let big = Msg::Chunk { file: 0, data: vec![5; CHUNK] };
+        sa.link.send(&big).await.unwrap();
+        assert_eq!(sb.link.recv().await.unwrap(), big);
+        sb.link.send(&Msg::Done).await.unwrap();
+        assert_eq!(sa.link.recv().await.unwrap(), Msg::Done);
+    }
+
+    #[tokio::test]
+    async fn handshake_with_garbage_fails() {
+        let (a, mut b) = tokio::io::duplex(1 << 16);
+        let k: [u8; 32] = random();
+        let t = tokio::spawn(async move { respond(a, &k, &Msg::Done).await.map(|_| ()) });
+        b.write_all(&[0, 5, 1, 2, 3, 4, 5]).await.unwrap();
+        drop(b);
+        assert!(t.await.unwrap().is_err());
+    }
+}

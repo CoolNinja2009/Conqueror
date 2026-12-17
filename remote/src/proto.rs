@@ -30,6 +30,23 @@ pub const RENAME: u16 = 18;
 pub const SET_CREDENTIAL: u16 = 19;
 pub const FORGET_CREDENTIAL: u16 = 20;
 pub const TRUST_HOST_KEY: u16 = 21;
+// The Conqueror network (docs/notes/network-protocol.md). An older process answers these with E_PROTOCOL.
+pub const NET_STATUS: u16 = 40;
+pub const NET_SETUP: u16 = 41;
+pub const NET_UNLOCK: u16 = 42;
+pub const NET_LOCK: u16 = 43;
+pub const NET_CONFIRM: u16 = 44;
+pub const NET_SET: u16 = 45;
+pub const NET_RECOVERY: u16 = 46;
+pub const NET_RESTORE: u16 = 47;
+pub const NET_RESET: u16 = 48;
+pub const NET_WATCH: u16 = 50;
+pub const NET_PAIR: u16 = 51;
+pub const NET_PAIR_ANSWER: u16 = 52;
+pub const NET_SEND: u16 = 53;
+pub const NET_OFFER_ANSWER: u16 = 54;
+pub const NET_FORGET: u16 = 55;
+pub const NET_TRANSFER_CANCEL: u16 = 56;
 
 // Replies (process -> app).
 pub const HELLO_OK: u16 = 101;
@@ -42,6 +59,30 @@ pub const STAT_OK: u16 = 107;
 pub const AUTH_NEEDED: u16 = 108;
 pub const HOST_KEY: u16 = 109;
 pub const WRITTEN: u16 = 110;
+pub const NET_STATE: u16 = 120;
+pub const NET_RECOVERY_CODE: u16 = 121;
+pub const NET_EVENT: u16 = 122;
+pub const NET_STARTED: u16 = 123;
+
+// NET_EVENT kinds.
+pub const EV_PEER: u8 = 1;
+pub const EV_PEER_GONE: u8 = 2;
+pub const EV_PAIR_CODE: u8 = 3;
+pub const EV_PAIR_DONE: u8 = 4;
+pub const EV_OFFER: u8 = 5;
+pub const EV_PROGRESS: u8 = 6;
+pub const EV_TRANSFER_DONE: u8 = 7;
+pub const EV_STATE: u8 = 8;
+
+// NET_EVENT flags.
+pub const PF_PAIRED: u32 = 1;
+pub const PF_ONLINE: u32 = 2;
+pub const PF_KEY_CHANGED: u32 = 4;
+pub const PF_NAME_CHANGED: u32 = 8;
+/// EV_PAIR_CODE: this side started the pairing. EV_PROGRESS, EV_TRANSFER_DONE: this side sends.
+pub const PF_MINE: u32 = 16;
+/// EV_PAIR_DONE, EV_TRANSFER_DONE: it worked.
+pub const PF_OK: u32 = 32;
 
 // Error codes in ERROR.
 pub const E_PROTOCOL: u16 = 1;
@@ -56,6 +97,12 @@ pub const E_INTERNAL: u16 = 9;
 pub const E_BAD_URL: u16 = 10;
 pub const E_NO_LOCATION: u16 = 11;
 pub const E_HOST_KEY: u16 = 12;
+/// A change that needs the password again: send NET_CONFIRM, then the request again.
+pub const E_NEEDS_PASSWORD: u16 = 13;
+/// The network identity is locked, or there is no identity (no setup).
+pub const E_LOCKED: u16 = 14;
+/// Input that the request can not use (a short password, an empty user name). The message says why.
+pub const E_INVALID: u16 = 15;
 
 // Capabilities in OPENED: what a location supports. The app hides or disables the rest.
 pub const CAP_READ: u32 = 1;
@@ -108,6 +155,57 @@ pub enum Request {
     SetCredential { url: String, user: String, secret: String, save: bool },
     ForgetCredential { url: String },
     TrustHostKey { url: String, fingerprint: String },
+    NetStatus,
+    NetSetup { user: String, password: String, visibility: u8, private_only: bool, hello: bool },
+    /// An empty password: unlock with Windows Hello.
+    NetUnlock { password: String },
+    NetLock,
+    NetConfirm { password: String },
+    NetSet { visibility: u8, private_only: bool, hello: bool },
+    NetRecovery { path: String },
+    NetRestore { path: String, code: String, password: String },
+    NetReset,
+    /// Replies NET_EVENT until CANCEL: first one EV_PEER for each known peer, then each change.
+    NetWatch,
+    NetPair { device: String },
+    NetPairAnswer { id: u32, ok: bool },
+    NetSend { device: String, paths: Vec<String> },
+    NetOfferAnswer { id: u32, ok: bool },
+    NetForget { device: String },
+    NetTransferCancel { id: u32 },
+}
+
+/// One NET_EVENT. The fields that a kind does not use are empty or 0 (docs/notes/network-protocol.md).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NetEvent {
+    pub kind: u8,
+    pub id: u32,
+    pub device: String,
+    pub name: String,
+    pub text: String,
+    pub extra: String,
+    pub flags: u32,
+    pub a: u64,
+    pub b: u64,
+}
+
+/// The state of the network identity (NET_STATE).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NetState {
+    pub setup: bool,
+    pub unlocked: bool,
+    /// The identity has a Windows Hello copy.
+    pub hello: bool,
+    /// Windows Hello is set up on this computer.
+    pub hello_available: bool,
+    /// The process listens and announces (only when unlocked).
+    pub listening: bool,
+    pub visibility: u8,
+    pub private_only: bool,
+    pub user: String,
+    pub fingerprint: String,
+    pub avatar: String,
+    pub color: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +220,10 @@ pub enum Reply {
     AuthNeeded { user: String, display: String },
     HostKey { fingerprint: String, changed: bool },
     Written { size: u64 },
+    NetState(NetState),
+    NetRecoveryCode { code: String },
+    NetEvent(NetEvent),
+    NetStarted { id: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,6 +375,33 @@ pub fn parse_request(body: &[u8]) -> Result<(u32, Request), BadMessage> {
         SET_CREDENTIAL => Request::SetCredential { url: r.str()?, user: r.str()?, secret: r.str()?, save: r.bool()? },
         FORGET_CREDENTIAL => Request::ForgetCredential { url: r.str()? },
         TRUST_HOST_KEY => Request::TrustHostKey { url: r.str()?, fingerprint: r.str()? },
+        NET_STATUS => Request::NetStatus,
+        NET_SETUP => Request::NetSetup { user: r.str()?, password: r.str()?, visibility: r.u8()?, private_only: r.bool()?, hello: r.bool()? },
+        NET_UNLOCK => Request::NetUnlock { password: r.str()? },
+        NET_LOCK => Request::NetLock,
+        NET_CONFIRM => Request::NetConfirm { password: r.str()? },
+        NET_SET => Request::NetSet { visibility: r.u8()?, private_only: r.bool()?, hello: r.bool()? },
+        NET_RECOVERY => Request::NetRecovery { path: r.str()? },
+        NET_RESTORE => Request::NetRestore { path: r.str()?, code: r.str()?, password: r.str()? },
+        NET_RESET => Request::NetReset,
+        NET_WATCH => Request::NetWatch,
+        NET_PAIR => Request::NetPair { device: r.str()? },
+        NET_PAIR_ANSWER => Request::NetPairAnswer { id: r.u32()?, ok: r.bool()? },
+        NET_SEND => {
+            let device = r.str()?;
+            let n = r.u32()? as usize;
+            if n > 1000 {
+                return Err(BadMessage);
+            }
+            let mut paths = Vec::with_capacity(n);
+            for _ in 0..n {
+                paths.push(r.str()?);
+            }
+            Request::NetSend { device, paths }
+        }
+        NET_OFFER_ANSWER => Request::NetOfferAnswer { id: r.u32()?, ok: r.bool()? },
+        NET_FORGET => Request::NetForget { device: r.str()? },
+        NET_TRANSFER_CANCEL => Request::NetTransferCancel { id: r.u32()? },
         _ => return Err(BadMessage),
     };
     r.end()?;
@@ -298,6 +427,22 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         Request::SetCredential { .. } => SET_CREDENTIAL,
         Request::ForgetCredential { .. } => FORGET_CREDENTIAL,
         Request::TrustHostKey { .. } => TRUST_HOST_KEY,
+        Request::NetStatus => NET_STATUS,
+        Request::NetSetup { .. } => NET_SETUP,
+        Request::NetUnlock { .. } => NET_UNLOCK,
+        Request::NetLock => NET_LOCK,
+        Request::NetConfirm { .. } => NET_CONFIRM,
+        Request::NetSet { .. } => NET_SET,
+        Request::NetRecovery { .. } => NET_RECOVERY,
+        Request::NetRestore { .. } => NET_RESTORE,
+        Request::NetReset => NET_RESET,
+        Request::NetWatch => NET_WATCH,
+        Request::NetPair { .. } => NET_PAIR,
+        Request::NetPairAnswer { .. } => NET_PAIR_ANSWER,
+        Request::NetSend { .. } => NET_SEND,
+        Request::NetOfferAnswer { .. } => NET_OFFER_ANSWER,
+        Request::NetForget { .. } => NET_FORGET,
+        Request::NetTransferCancel { .. } => NET_TRANSFER_CANCEL,
     };
     w.u16(kind).u32(id);
     match req {
@@ -337,6 +482,37 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         }
         Request::TrustHostKey { url, fingerprint } => {
             w.str(url).str(fingerprint);
+        }
+        Request::NetStatus | Request::NetLock | Request::NetReset | Request::NetWatch => {}
+        Request::NetPair { device } | Request::NetForget { device } => {
+            w.str(device);
+        }
+        Request::NetPairAnswer { id, ok } | Request::NetOfferAnswer { id, ok } => {
+            w.u32(*id).bool(*ok);
+        }
+        Request::NetSend { device, paths } => {
+            w.str(device).u32(paths.len() as u32);
+            for p in paths {
+                w.str(p);
+            }
+        }
+        Request::NetTransferCancel { id } => {
+            w.u32(*id);
+        }
+        Request::NetSetup { user, password, visibility, private_only, hello } => {
+            w.str(user).str(password).u8(*visibility).bool(*private_only).bool(*hello);
+        }
+        Request::NetUnlock { password } | Request::NetConfirm { password } => {
+            w.str(password);
+        }
+        Request::NetSet { visibility, private_only, hello } => {
+            w.u8(*visibility).bool(*private_only).bool(*hello);
+        }
+        Request::NetRecovery { path } => {
+            w.str(path);
+        }
+        Request::NetRestore { path, code, password } => {
+            w.str(path).str(code).str(password);
         }
     }
     w.buf
@@ -380,6 +556,21 @@ pub fn write_reply(id: u32, reply: &Reply) -> Vec<u8> {
         Reply::Written { size } => {
             w.u16(WRITTEN).u32(id).u64(*size);
         }
+        Reply::NetState(n) => {
+            w.u16(NET_STATE).u32(id);
+            w.bool(n.setup).bool(n.unlocked).bool(n.hello).bool(n.hello_available).bool(n.listening);
+            w.u8(n.visibility).bool(n.private_only).str(&n.user).str(&n.fingerprint).str(&n.avatar).u32(n.color);
+        }
+        Reply::NetRecoveryCode { code } => {
+            w.u16(NET_RECOVERY_CODE).u32(id).str(code);
+        }
+        Reply::NetEvent(e) => {
+            w.u16(NET_EVENT).u32(id).u8(e.kind).u32(e.id).str(&e.device).str(&e.name).str(&e.text).str(&e.extra);
+            w.u32(e.flags).u64(e.a).u64(e.b);
+        }
+        Reply::NetStarted { id: t } => {
+            w.u16(NET_STARTED).u32(id).u32(*t);
+        }
     }
     w.buf
 }
@@ -411,6 +602,32 @@ pub fn parse_reply(body: &[u8]) -> Result<(u32, Reply), BadMessage> {
         AUTH_NEEDED => Reply::AuthNeeded { user: r.str()?, display: r.str()? },
         HOST_KEY => Reply::HostKey { fingerprint: r.str()?, changed: r.bool()? },
         WRITTEN => Reply::Written { size: r.u64()? },
+        NET_STATE => Reply::NetState(NetState {
+            setup: r.bool()?,
+            unlocked: r.bool()?,
+            hello: r.bool()?,
+            hello_available: r.bool()?,
+            listening: r.bool()?,
+            visibility: r.u8()?,
+            private_only: r.bool()?,
+            user: r.str()?,
+            fingerprint: r.str()?,
+            avatar: r.str()?,
+            color: r.u32()?,
+        }),
+        NET_RECOVERY_CODE => Reply::NetRecoveryCode { code: r.str()? },
+        NET_EVENT => Reply::NetEvent(NetEvent {
+            kind: r.u8()?,
+            id: r.u32()?,
+            device: r.str()?,
+            name: r.str()?,
+            text: r.str()?,
+            extra: r.str()?,
+            flags: r.u32()?,
+            a: r.u64()?,
+            b: r.u64()?,
+        }),
+        NET_STARTED => Reply::NetStarted { id: r.u32()? },
         _ => return Err(BadMessage),
     };
     r.end()?;
@@ -459,6 +676,21 @@ mod tests {
             Request::Delete { loc: 3, path: "/z".into(), recursive: true },
             Request::Rename { loc: 3, from: "/a".into(), to: "/b".into() },
             Request::SetCredential { url: "ftp://h".into(), user: "u".into(), secret: "p".into(), save: false },
+            Request::NetStatus,
+            Request::NetSetup { user: "Ana".into(), password: "correct horse".into(), visibility: 1, private_only: true, hello: false },
+            Request::NetUnlock { password: String::new() },
+            Request::NetConfirm { password: "pw".into() },
+            Request::NetSet { visibility: 2, private_only: false, hello: true },
+            Request::NetRecovery { path: r"C:\x\a.cnrec".into() },
+            Request::NetRestore { path: "p".into(), code: "c".into(), password: "w".into() },
+            Request::NetReset,
+            Request::NetWatch,
+            Request::NetPair { device: "00ff".into() },
+            Request::NetPairAnswer { id: 3, ok: true },
+            Request::NetSend { device: "ab".into(), paths: vec!["C:\\a.txt".into(), "C:\\b".into()] },
+            Request::NetOfferAnswer { id: 4, ok: false },
+            Request::NetForget { device: "ab".into() },
+            Request::NetTransferCancel { id: 9 },
         ];
         for (i, r) in all.iter().enumerate() {
             let body = write_request(i as u32, r);
@@ -483,6 +715,10 @@ mod tests {
             Reply::Data { offset: 9, eof: true, data: vec![0; 10] },
             Reply::StatOk(e),
             Reply::HostKey { fingerprint: "SHA256:abc".into(), changed: true },
+            Reply::NetState(NetState { setup: true, user: "Ana".into(), color: 0x123456, ..Default::default() }),
+            Reply::NetRecoveryCode { code: "AAAAA-BBBBB".into() },
+            Reply::NetEvent(NetEvent { kind: EV_OFFER, id: 2, device: "ab".into(), name: "Bo".into(), text: "a.txt".into(), flags: PF_OK, a: 5, b: 1, ..Default::default() }),
+            Reply::NetStarted { id: 7 },
         ];
         for (i, r) in all.iter().enumerate() {
             let body = write_reply(i as u32, r);

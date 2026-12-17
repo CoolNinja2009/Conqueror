@@ -209,6 +209,13 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:edit export` | Shows the export options and makes a new video file. The export runs in the background, and up to 8 exports wait. The original file does not change, except with "Replace the original": then the original goes to the Recycle Bin, and Undo puts it back. | Ctrl+E | video editor keys, changes files |
 | `:edit close` | Closes the edit. It asks first when the edit has changes. | Ctrl+W | video editor keys |
 | `:edit stop [all]` | Stops the export that runs and removes its temporary files. With "all", the exports that wait also stop. Without an export, it shows "No export runs.". |  |  |
+| `:net` | Shows your network identity and who can see you. Before the setup, it sets up the network. |  |  |
+| `:net lock` | Locks your network identity until you type the password. |  |  |
+| `:net recovery` | Saves a recovery file for your network identity in Documents, after it asks for the password. |  |  |
+| `:net restore` | Restores your network identity from a recovery file and its code, with a new password. |  |  |
+| `:net reset` | Removes your network identity, after it asks you. Your contacts must pair again. |  |  |
+| `:net forget <computer>` | Removes a computer from your contacts, after it asks for the password. To send again, pair again. |  |  |
+| `:send <computer> [files...]` | Sends the selection, or the files you name, to a paired computer of the Conqueror network. It accepts or declines. |  | `docs/notes/network-protocol.md` |
 | `:help [command]` | Shows the commands, or the help of one command. |  | not in Ctrl+K |
 
 "Editor keys": the key acts only while the Editor tab is shown or an editor has the focus. In all other states,

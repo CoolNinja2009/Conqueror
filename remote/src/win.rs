@@ -207,3 +207,121 @@ pub fn smb_disconnect(unc: &str) {
         WNetCancelConnection2W(w.as_ptr(), 0, 0);
     }
 }
+
+/// Windows Hello: a key that the TPM keeps for this Windows user, used through `KeyCredentialManager`. Hello signs a
+/// fixed challenge with RSASSA-PKCS1-v1_5, which gives the same signature each time, so the hash of the signature
+/// can unseal a copy of the identity key. Each function blocks while Hello asks for the PIN, the face or the
+/// finger: call them on a blocking thread.
+pub mod hello {
+    use windows::core::{Array, HSTRING};
+    use windows::Security::Credentials::{KeyCredential, KeyCredentialCreationOption, KeyCredentialManager, KeyCredentialStatus};
+    use windows::Security::Cryptography::CryptographicBuffer;
+
+    const NAME: &str = "Conqueror network";
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum HelloError {
+        /// The user cancelled the prompt.
+        Cancelled,
+        /// Hello is not set up on this computer, or the key is not there.
+        NotAvailable,
+        Failed(String),
+    }
+
+    fn fail(e: windows::core::Error) -> HelloError {
+        HelloError::Failed(e.message().to_string())
+    }
+
+    fn status(s: KeyCredentialStatus) -> Result<(), HelloError> {
+        match s {
+            KeyCredentialStatus::Success => Ok(()),
+            KeyCredentialStatus::UserCanceled => Err(HelloError::Cancelled),
+            KeyCredentialStatus::NotFound | KeyCredentialStatus::UserPrefersPassword => Err(HelloError::NotAvailable),
+            _ => Err(HelloError::Failed("Windows Hello did not sign.".into())),
+        }
+    }
+
+    /// True when Windows Hello is set up for this user.
+    pub fn available() -> bool {
+        KeyCredentialManager::IsSupportedAsync().and_then(|op| op.join()).unwrap_or(false)
+    }
+
+    fn sign_with(cred: &KeyCredential, challenge: &[u8]) -> Result<Vec<u8>, HelloError> {
+        let buf = CryptographicBuffer::CreateFromByteArray(challenge).map_err(fail)?;
+        let r = cred.RequestSignAsync(&buf).and_then(|op| op.join()).map_err(fail)?;
+        status(r.Status().map_err(fail)?)?;
+        let mut out = Array::<u8>::new();
+        CryptographicBuffer::CopyToByteArray(&r.Result().map_err(fail)?, &mut out).map_err(fail)?;
+        Ok(out.to_vec())
+    }
+
+    /// Makes a new Hello key (it replaces an old one) and signs the challenge with it.
+    pub fn create_and_sign(challenge: &[u8]) -> Result<Vec<u8>, HelloError> {
+        let r = KeyCredentialManager::RequestCreateAsync(&HSTRING::from(NAME), KeyCredentialCreationOption::ReplaceExisting)
+            .and_then(|op| op.join())
+            .map_err(fail)?;
+        status(r.Status().map_err(fail)?)?;
+        sign_with(&r.Credential().map_err(fail)?, challenge)
+    }
+
+    /// Signs the challenge with the Hello key that exists.
+    pub fn sign(challenge: &[u8]) -> Result<Vec<u8>, HelloError> {
+        let r = KeyCredentialManager::OpenAsync(&HSTRING::from(NAME)).and_then(|op| op.join()).map_err(fail)?;
+        status(r.Status().map_err(fail)?)?;
+        sign_with(&r.Credential().map_err(fail)?, challenge)
+    }
+
+    pub fn delete() {
+        let _ = KeyCredentialManager::DeleteAsync(&HSTRING::from(NAME)).and_then(|op| op.join());
+    }
+}
+
+/// True when a connected network is one that Windows calls public (a café, an airport). The Conqueror network
+/// with "only on private networks" does not listen or announce then. False when Windows can not tell.
+pub fn on_public_network() -> bool {
+    use windows::Win32::Networking::NetworkListManager::{
+        INetwork, INetworkListManager, NetworkListManager, NLM_ENUM_NETWORK_CONNECTED, NLM_NETWORK_CATEGORY_PUBLIC,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    // SAFETY: COM calls on this thread, after CoInitializeEx; each interface is a counted reference that the
+    // `windows` crate releases. `Next` gets a slice of one element and a pointer to a local count.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(nlm) = CoCreateInstance::<_, INetworkListManager>(&NetworkListManager, None, CLSCTX_ALL) else { return false };
+        let Ok(nets) = nlm.GetNetworks(NLM_ENUM_NETWORK_CONNECTED) else { return false };
+        loop {
+            let mut one: [Option<INetwork>; 1] = [None];
+            let mut fetched = 0u32;
+            if nets.Next(&mut one, Some(&mut fetched)).is_err() || fetched == 0 {
+                return false;
+            }
+            if let Some(n) = one[0].take() {
+                if n.GetCategory().is_ok_and(|c| c == NLM_NETWORK_CATEGORY_PUBLIC) {
+                    return true;
+                }
+            }
+        }
+    }
+}
+
+/// The user's Downloads folder (also when the user moved it).
+pub fn downloads_dir() -> Option<std::path::PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
+    // SAFETY: SHGetKnownFolderPath gives a NUL-terminated string that the caller frees with CoTaskMemFree.
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KNOWN_FOLDER_FLAG(0), None).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const c_void));
+        s.map(std::path::PathBuf::from)
+    }
+}
+
+/// Marks a received file as from the internet (Mark-of-the-Web: the Zone.Identifier stream), so Windows and
+/// Office open it with the same care as a download.
+pub fn mark_of_the_web(path: &std::path::Path, from: &str) -> io::Result<()> {
+    let mut ads = path.as_os_str().to_owned();
+    ads.push(":Zone.Identifier");
+    let from: String = from.chars().filter(|c| !c.is_control()).take(200).collect();
+    std::fs::write(ads, format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=about:internet\r\nReferrerUrl=conqueror-peer:{from}\r\n"))
+}

@@ -209,6 +209,6 @@ set(CPACK_PACKAGE_INSTALL_DIRECTORY Conqueror)
 set(CPACK_PACKAGE_FILE_NAME "Conqueror-${PROJECT_VERSION}-setup")
 set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};Conqueror;app;/")
 set(CPACK_NSIS_COMPRESSOR "/SOLID lzma")
-set(CPACK_NSIS_DEFINES "${splorer_nsis_defines}${splorer_nsis_player}${splorer_nsis_goz}")
+set(CPACK_NSIS_DEFINES "${splorer_nsis_defines}${splorer_nsis_player}${splorer_nsis_goz}${conqueror_nsis_remote}")
 list(PREPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)   # our NSIS.template.in
 include(CPack)

@@ -1,0 +1,1013 @@
+//! The running network part: discovery (UDP multicast), the session listener (TCP with Noise XX), pairing and
+//! quick send. It exists only while the identity is unlocked (net/mod.rs starts and stops it).
+
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::sync::{broadcast, oneshot};
+
+use super::identity::{self, Secret};
+use super::peers::{now_secs, Book, Peer};
+use super::wire::{self, LinkError, Msg, Packet};
+use crate::proto::{self, NetEvent};
+
+/// A peer is online while its announcements come at least this often.
+const SEEN_FOR: Duration = Duration::from_secs(20);
+const ANNOUNCE_EVERY: Duration = Duration::from_secs(5);
+/// How long a user has to answer a pairing or an offer.
+const ANSWER_WAIT: Duration = Duration::from_secs(600);
+const PAIR_WAIT: Duration = Duration::from_secs(180);
+const MAX_SESSIONS: usize = 16;
+const MAX_PER_ADDRESS: usize = 4;
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub udp_port: u16,
+    pub tcp_port: u16,
+    pub discovery: bool,
+    /// The address of the listener: all interfaces, or 127.0.0.1 in the tests (no firewall prompt).
+    pub bind: Ipv4Addr,
+    /// Where received files go; None: the Downloads folder.
+    pub receive_dir: Option<PathBuf>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let port = std::env::var("CONQUEROR_NET_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(wire::PORT);
+        Config {
+            udp_port: port,
+            tcp_port: port,
+            discovery: std::env::var_os("CONQUEROR_NET_NO_DISCOVERY").is_none(),
+            bind: Ipv4Addr::UNSPECIFIED,
+            receive_dir: std::env::var_os("CONQUEROR_NET_RECEIVE").map(PathBuf::from),
+        }
+    }
+}
+
+pub struct Me {
+    pub key: Secret,
+    pub public: [u8; 32],
+    pub device: [u8; 16],
+    pub user: String,
+    pub visibility: u8,
+    pub private_only: bool,
+}
+
+#[derive(Clone)]
+struct Seen {
+    public: [u8; 32],
+    name: String,
+    addr: SocketAddr,
+    at: Instant,
+}
+
+pub struct Shared {
+    me: Me,
+    dir: PathBuf,
+    cfg: Config,
+    pub book: Mutex<Book>,
+    seen: Mutex<HashMap<[u8; 16], Seen>>,
+    events: broadcast::Sender<NetEvent>,
+    waits: Mutex<HashMap<u32, oneshot::Sender<bool>>>,
+    transfers: Mutex<HashMap<u32, tokio::task::AbortHandle>>,
+    next: AtomicU32,
+    port: AtomicU16,
+    pub listening: AtomicBool,
+    per_address: Mutex<HashMap<IpAddr, usize>>,
+    sessions: Arc<tokio::sync::Semaphore>,
+}
+
+pub struct Runtime {
+    pub shared: Arc<Shared>,
+    task: tokio::task::AbortHandle,
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        self.task.abort();
+        for (_, h) in self.shared.transfers.lock().unwrap().drain() {
+            h.abort();
+        }
+        self.shared.waits.lock().unwrap().clear();
+        self.shared.listening.store(false, Ordering::Relaxed);
+    }
+}
+
+fn dev_hex(d: &[u8; 16]) -> String {
+    hex::encode(d)
+}
+
+pub fn parse_device(s: &str) -> Option<[u8; 16]> {
+    hex::decode(s).ok().and_then(|b| <[u8; 16]>::try_from(b).ok())
+}
+
+impl Runtime {
+    pub fn start(me: Me, dir: PathBuf, cfg: Config, events: broadcast::Sender<NetEvent>) -> Runtime {
+        let book = Book::load(&dir.join("peers.txt"));
+        let shared = Arc::new(Shared {
+            me,
+            dir,
+            cfg,
+            book: Mutex::new(book),
+            seen: Mutex::new(HashMap::new()),
+            events,
+            waits: Mutex::new(HashMap::new()),
+            transfers: Mutex::new(HashMap::new()),
+            next: AtomicU32::new(1),
+            port: AtomicU16::new(0),
+            listening: AtomicBool::new(false),
+            per_address: Mutex::new(HashMap::new()),
+            sessions: Arc::new(tokio::sync::Semaphore::new(MAX_SESSIONS)),
+        });
+        // A watch that started before this runtime (a lock and an unlock) learns the paired peers again.
+        for e in shared.snapshot() {
+            shared.emit(e);
+        }
+        let task = tokio::spawn(supervise(shared.clone())).abort_handle();
+        Runtime { shared, task }
+    }
+}
+
+// ---- events ---------------------------------------------------------------------------------------------------------
+
+impl Shared {
+    fn emit(&self, e: NetEvent) {
+        let _ = self.events.send(e);
+    }
+
+    fn id(&self) -> u32 {
+        self.next.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port.load(Ordering::Relaxed)
+    }
+
+    /// The event that describes one peer now (paired, seen or both). None: the peer is not known any more.
+    fn peer_event(&self, device: &[u8; 16]) -> Option<NetEvent> {
+        let book = self.book.lock().unwrap();
+        let seen = self.seen.lock().unwrap();
+        let p = book.by_device(device);
+        let s = seen.get(device).filter(|s| s.at.elapsed() < SEEN_FOR);
+        let (public, name) = match (p, s) {
+            (_, Some(s)) => (s.public, s.name.clone()),
+            (Some(p), None) => (p.public, p.name.clone()),
+            (None, None) => return None,
+        };
+        let mut flags = 0;
+        let mut extra = String::new();
+        if let Some(p) = p {
+            flags |= proto::PF_PAIRED;
+            if p.public != public {
+                flags |= proto::PF_KEY_CHANGED;
+            }
+            if p.name != name {
+                flags |= proto::PF_NAME_CHANGED;
+                extra = p.name.clone();
+            }
+        }
+        if s.is_some() {
+            flags |= proto::PF_ONLINE;
+        }
+        let (_, color) = identity::avatar(&public);
+        Some(NetEvent {
+            kind: proto::EV_PEER,
+            device: dev_hex(device),
+            name,
+            text: identity::fingerprint(&public),
+            extra,
+            flags,
+            a: color as u64,
+            ..Default::default()
+        })
+    }
+
+    fn emit_peer(&self, device: &[u8; 16]) {
+        match self.peer_event(device) {
+            Some(e) => self.emit(e),
+            None => self.emit(NetEvent { kind: proto::EV_PEER_GONE, device: dev_hex(device), ..Default::default() }),
+        }
+    }
+
+    /// One EV_PEER for each paired or seen peer (the start of NET_WATCH).
+    pub fn snapshot(&self) -> Vec<NetEvent> {
+        let mut devices: Vec<[u8; 16]> = self.book.lock().unwrap().peers.iter().map(|p| p.device).collect();
+        for d in self.seen.lock().unwrap().keys() {
+            if !devices.contains(d) {
+                devices.push(*d);
+            }
+        }
+        devices.iter().filter_map(|d| self.peer_event(d)).collect()
+    }
+
+    fn save_book(&self) {
+        let b = self.book.lock().unwrap().clone();
+        let _ = b.save(&self.dir.join("peers.txt"));
+    }
+
+    /// One line in net.log for each session from another computer ("logged per peer").
+    fn log(&self, addr: SocketAddr, what: &str) {
+        use std::io::Write;
+        let path = self.dir.join("net.log");
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1 << 20) {
+            let _ = std::fs::rename(&path, self.dir.join("net.old.log"));
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{} {} {}", now_secs(), addr.ip(), what.replace('\n', " "));
+        }
+    }
+
+    /// The user's answer to a pairing or an offer.
+    pub fn answer(&self, id: u32, ok: bool) -> bool {
+        match self.waits.lock().unwrap().remove(&id) {
+            Some(tx) => tx.send(ok).is_ok(),
+            None => false,
+        }
+    }
+
+    fn wait_for(&self, id: u32) -> oneshot::Receiver<bool> {
+        let (tx, rx) = oneshot::channel();
+        self.waits.lock().unwrap().insert(id, tx);
+        rx
+    }
+
+    pub fn forget(&self, device: &[u8; 16]) -> bool {
+        let gone = self.book.lock().unwrap().remove(device);
+        if gone {
+            self.save_book();
+            self.emit_peer(device);
+        }
+        gone
+    }
+
+    pub fn cancel_transfer(&self, id: u32) -> bool {
+        if let Some(h) = self.transfers.lock().unwrap().remove(&id) {
+            h.abort();
+            self.emit(NetEvent { kind: proto::EV_TRANSFER_DONE, id, text: "Cancelled.".into(), ..Default::default() });
+            return true;
+        }
+        self.answer(id, false)
+    }
+
+    fn address_of(&self, device: &[u8; 16]) -> Option<(SocketAddr, String)> {
+        let seen = self.seen.lock().unwrap();
+        seen.get(device).filter(|s| s.at.elapsed() < SEEN_FOR).map(|s| (s.addr, s.name.clone()))
+    }
+
+    /// Adds a peer that is not found by discovery (tests, and peers on Tailscale or ZeroTier by address).
+    pub fn add_address(&self, device: [u8; 16], public: [u8; 32], name: &str, addr: SocketAddr) {
+        self.seen.lock().unwrap().insert(device, Seen { public, name: name.to_string(), addr, at: Instant::now() + SEEN_FOR * 1000 });
+        self.emit_peer(&device);
+    }
+}
+
+// ---- the supervisor: runs discovery and the listener while the network is allowed ------------------------------------
+
+async fn allowed(sh: &Shared) -> bool {
+    !sh.me.private_only || !tokio::task::spawn_blocking(crate::win::on_public_network).await.unwrap_or(true)
+}
+
+async fn supervise(sh: Arc<Shared>) {
+    let mut running: Option<(tokio::task::AbortHandle, Option<tokio::task::AbortHandle>)> = None;
+    let sweep = tokio::spawn(expire(sh.clone()));
+    loop {
+        let ok = allowed(&sh).await;
+        match (ok, running.is_some()) {
+            (true, false) => {
+                if let Some(listener) = bind(&sh).await {
+                    let l = tokio::spawn(listen(sh.clone(), listener)).abort_handle();
+                    let d = sh.cfg.discovery.then(|| tokio::spawn(discover(sh.clone())).abort_handle());
+                    sh.listening.store(true, Ordering::Relaxed);
+                    sh.emit(NetEvent { kind: proto::EV_STATE, ..Default::default() });
+                    running = Some((l, d));
+                }
+            }
+            (false, true) => {
+                if let Some((l, d)) = running.take() {
+                    l.abort();
+                    if let Some(d) = d {
+                        d.abort();
+                    }
+                }
+                sh.listening.store(false, Ordering::Relaxed);
+                sh.emit(NetEvent { kind: proto::EV_STATE, ..Default::default() });
+            }
+            _ => {}
+        }
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        if sweep.is_finished() {
+            break;
+        }
+    }
+}
+
+/// Removes peers that did not announce for SEEN_FOR.
+async fn expire(sh: Arc<Shared>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let old: Vec<[u8; 16]> = {
+            let mut seen = sh.seen.lock().unwrap();
+            let old: Vec<_> = seen.iter().filter(|(_, s)| s.at.elapsed() >= SEEN_FOR).map(|(d, _)| *d).collect();
+            for d in &old {
+                seen.remove(d);
+            }
+            old
+        };
+        for d in old {
+            sh.emit_peer(&d);
+        }
+    }
+}
+
+async fn bind(sh: &Shared) -> Option<TcpListener> {
+    let l = match TcpListener::bind((sh.cfg.bind, sh.cfg.tcp_port)).await {
+        Ok(l) => l,
+        // The port is in use (another Windows user on this computer): any free port, announced.
+        Err(_) => TcpListener::bind((sh.cfg.bind, 0)).await.ok()?,
+    };
+    sh.port.store(l.local_addr().ok()?.port(), Ordering::Relaxed);
+    Some(l)
+}
+
+// ---- discovery ------------------------------------------------------------------------------------------------------
+
+fn udp_socket(port: u16) -> std::io::Result<UdpSocket> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    s.set_reuse_address(true)?;
+    s.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)).into())?;
+    s.join_multicast_v4(&wire::GROUP, &Ipv4Addr::UNSPECIFIED)?;
+    s.set_multicast_loop_v4(true)?;
+    s.set_nonblocking(true)?;
+    UdpSocket::from_std(s.into())
+}
+
+fn my_packet(sh: &Shared, kind: u8) -> Packet {
+    // A query from "only my contacts" has only the device id: it does not tell everyone who is here.
+    let quiet = kind == wire::D_QUERY && sh.me.visibility != identity::VIS_EVERYONE;
+    Packet {
+        kind,
+        device: sh.me.device,
+        public: if quiet { [0; 32] } else { sh.me.public },
+        port: sh.port().max(1),
+        name: if quiet { String::new() } else { sh.me.user.clone() },
+    }
+}
+
+async fn discover(sh: Arc<Shared>) {
+    let Ok(sock) = udp_socket(sh.cfg.udp_port) else { return };
+    let group = SocketAddr::from((wire::GROUP, sh.cfg.udp_port));
+    if sh.me.visibility != identity::VIS_HIDDEN {
+        let _ = sock.send_to(&wire::write_packet(&my_packet(&sh, wire::D_QUERY)), group).await;
+    }
+    let mut tick = tokio::time::interval(ANNOUNCE_EVERY);
+    let mut buf = [0u8; 600];
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                if sh.me.visibility == identity::VIS_EVERYONE {
+                    let _ = sock.send_to(&wire::write_packet(&my_packet(&sh, wire::D_ANNOUNCE)), group).await;
+                }
+            }
+            r = sock.recv_from(&mut buf) => {
+                let Ok((n, from)) = r else { continue };
+                let Ok(p) = wire::parse_packet(&buf[..n]) else { continue };
+                if p.device == sh.me.device {
+                    continue;
+                }
+                if p.kind == wire::D_QUERY {
+                    let contact = sh.book.lock().unwrap().by_device(&p.device).is_some();
+                    let answer = match sh.me.visibility {
+                        identity::VIS_EVERYONE => true,
+                        identity::VIS_CONTACTS => contact,
+                        _ => false,
+                    };
+                    if answer {
+                        let _ = sock.send_to(&wire::write_packet(&my_packet(&sh, wire::D_ANNOUNCE)), from).await;
+                    }
+                }
+                if p.public == [0; 32] {
+                    continue;
+                }
+                let addr = SocketAddr::new(from.ip(), p.port);
+                let changed = {
+                    let mut seen = sh.seen.lock().unwrap();
+                    let old = seen.insert(p.device, Seen { public: p.public, name: p.name.clone(), addr, at: Instant::now() });
+                    old.is_none_or(|o| o.public != p.public || o.name != p.name || o.addr != addr || o.at.elapsed() >= SEEN_FOR)
+                };
+                if changed {
+                    sh.emit_peer(&p.device);
+                }
+            }
+        }
+    }
+}
+
+// ---- sessions -------------------------------------------------------------------------------------------------------
+
+struct AddressSlot {
+    sh: Arc<Shared>,
+    ip: IpAddr,
+}
+
+impl Drop for AddressSlot {
+    fn drop(&mut self) {
+        let mut m = self.sh.per_address.lock().unwrap();
+        if let Some(n) = m.get_mut(&self.ip) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.ip);
+            }
+        }
+    }
+}
+
+async fn listen(sh: Arc<Shared>, l: TcpListener) {
+    loop {
+        let Ok((stream, addr)) = l.accept().await else { continue };
+        // Rate limits: a few sessions from each address, and a small number in all.
+        let Ok(permit) = sh.sessions.clone().try_acquire_owned() else { continue };
+        {
+            let mut m = sh.per_address.lock().unwrap();
+            let n = m.entry(addr.ip()).or_insert(0);
+            if *n >= MAX_PER_ADDRESS {
+                continue;
+            }
+            *n += 1;
+        }
+        let slot = AddressSlot { sh: sh.clone(), ip: addr.ip() };
+        let s = sh.clone();
+        tokio::spawn(async move {
+            let _permit = permit;
+            let _slot = slot;
+            incoming(s, stream, addr).await;
+        });
+    }
+}
+
+fn hello(sh: &Shared, purpose: u8) -> Msg {
+    Msg::Hello { device: sh.me.device, name: sh.me.user.clone(), purpose }
+}
+
+async fn incoming(sh: Arc<Shared>, stream: TcpStream, addr: SocketAddr) {
+    let _ = stream.set_nodelay(true);
+    let shook = match wire::respond(stream, &sh.me.key, &hello(&sh, 0)).await {
+        Ok(s) => s,
+        Err(e) => return sh.log(addr, &format!("handshake failed: {e}")),
+    };
+    let Msg::Hello { device, name, purpose } = shook.remote.clone() else { return };
+    sh.log(addr, &format!("{} {} purpose {}", hex::encode(&shook.remote_key[..8]), name, purpose));
+    match purpose {
+        wire::P_PAIR => {
+            if sh.me.visibility == identity::VIS_HIDDEN && sh.book.lock().unwrap().by_key(&shook.remote_key).is_none() {
+                let mut link = shook.link;
+                let _ = link.send(&Msg::Error { text: "This computer does not accept pairing now.".into() }).await;
+                return;
+            }
+            pair(sh, shook, device, name, false).await
+        }
+        wire::P_SEND => receive(sh, shook, addr).await,
+        _ => {}
+    }
+}
+
+// ---- pairing --------------------------------------------------------------------------------------------------------
+
+/// Starts a pairing with a peer that discovery found. Its result comes as EV_PAIR_CODE and EV_PAIR_DONE.
+pub fn start_pair(sh: &Arc<Shared>, device: [u8; 16]) -> Result<(), String> {
+    let (addr, _) = sh.address_of(&device).ok_or("This computer is not on the network now.")?;
+    let s = sh.clone();
+    tokio::spawn(async move {
+        let fail = |text: String| NetEvent { kind: proto::EV_PAIR_DONE, device: dev_hex(&device), text, flags: proto::PF_MINE, ..Default::default() };
+        let stream = match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr)).await {
+            Ok(Ok(st)) => st,
+            _ => return s.emit(fail("Couldn't connect to the other computer.".into())),
+        };
+        let _ = stream.set_nodelay(true);
+        match wire::initiate(stream, &s.me.key, &hello(&s, wire::P_PAIR)).await {
+            Ok(shook) => {
+                let Msg::Hello { device: d, name, .. } = shook.remote.clone() else { return };
+                if d != device {
+                    return s.emit(fail("The other computer is not the computer that you selected.".into()));
+                }
+                pair(s, shook, d, name, true).await
+            }
+            Err(e) => s.emit(fail(e.to_string())),
+        }
+    });
+    Ok(())
+}
+
+async fn pair(sh: Arc<Shared>, mut shook: wire::Shook<TcpStream>, device: [u8; 16], name: String, mine: bool) {
+    let id = sh.id();
+    let mine_flag = if mine { proto::PF_MINE } else { 0 };
+    let rx = sh.wait_for(id);
+    sh.emit(NetEvent {
+        kind: proto::EV_PAIR_CODE,
+        id,
+        device: dev_hex(&device),
+        name: name.clone(),
+        text: wire::sas(&shook.hash),
+        extra: identity::fingerprint(&shook.remote_key),
+        flags: mine_flag,
+        ..Default::default()
+    });
+    let done = |ok: bool, text: &str| NetEvent {
+        kind: proto::EV_PAIR_DONE,
+        id,
+        device: dev_hex(&device),
+        name: name.clone(),
+        text: text.into(),
+        flags: mine_flag | if ok { proto::PF_OK } else { 0 },
+        ..Default::default()
+    };
+    // Our user's answer first, then the other user's answer.
+    let local = matches!(tokio::time::timeout(PAIR_WAIT, rx).await, Ok(Ok(true)));
+    sh.waits.lock().unwrap().remove(&id);
+    if shook.link.send(&Msg::Confirm { ok: local }).await.is_err() {
+        return sh.emit(done(false, "The other computer stopped the pairing."));
+    }
+    if !local {
+        return sh.emit(done(false, "You stopped the pairing."));
+    }
+    let remote = match shook.link.recv_within(PAIR_WAIT).await {
+        Ok(Msg::Confirm { ok }) => ok,
+        Ok(Msg::Error { text }) => return sh.emit(done(false, &text)),
+        _ => false,
+    };
+    if !remote {
+        return sh.emit(done(false, "The other person said that the numbers are not the same, or stopped the pairing."));
+    }
+    sh.book.lock().unwrap().upsert(Peer { device, public: shook.remote_key, name: name.clone(), since: now_secs() });
+    sh.save_book();
+    sh.emit(done(true, ""));
+    sh.emit_peer(&device);
+}
+
+// ---- quick send -----------------------------------------------------------------------------------------------------
+
+struct Outgoing {
+    path: PathBuf,
+    name: String,
+    size: u64,
+}
+
+/// The id of a transfer: the same files to the same peer give the same id, so a send again continues.
+fn transfer_id(to: &[u8; 32], files: &[Outgoing]) -> [u8; 16] {
+    let mut h = Sha256::new();
+    h.update(to);
+    for f in files {
+        h.update(f.name.as_bytes());
+        h.update([0]);
+        h.update(f.size.to_le_bytes());
+        let mtime = std::fs::metadata(&f.path).and_then(|m| m.modified()).ok();
+        let ms = mtime.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
+        h.update(ms.to_le_bytes());
+    }
+    let mut t = [0u8; 16];
+    t.copy_from_slice(&h.finalize()[..16]);
+    t
+}
+
+/// Starts a send to a paired peer. Returns the transfer id of the events.
+pub fn start_send(sh: &Arc<Shared>, device: [u8; 16], paths: &[String]) -> Result<u32, String> {
+    let peer = sh.book.lock().unwrap().by_device(&device).cloned().ok_or("Pair with this computer first.")?;
+    if paths.is_empty() {
+        return Err("Select the files to send.".into());
+    }
+    if paths.len() > wire::MAX_FILES {
+        return Err(format!("Send {} files or fewer at a time.", wire::MAX_FILES));
+    }
+    let mut files = Vec::new();
+    for p in paths {
+        let path = PathBuf::from(p);
+        let m = std::fs::metadata(&path).map_err(|_| format!("Couldn't read \"{p}\"."))?;
+        if !m.is_file() {
+            return Err("Send files only. Folders can not be sent yet.".into());
+        }
+        let name = path.file_name().and_then(|n| n.to_str()).ok_or("A file name is not valid.")?.to_string();
+        files.push(Outgoing { path, name, size: m.len() });
+    }
+    let (addr, _) = sh.address_of(&device).ok_or_else(|| format!("{} is not on the network now.", peer.name))?;
+    let id = sh.id();
+    let s = sh.clone();
+    let task = tokio::spawn(async move {
+        let r = send(&s, id, &peer, addr, &files).await;
+        s.transfers.lock().unwrap().remove(&id);
+        let (ok, text) = match r {
+            Ok(()) => (true, String::new()),
+            Err(t) => (false, t),
+        };
+        s.emit(NetEvent {
+            kind: proto::EV_TRANSFER_DONE,
+            id,
+            device: dev_hex(&peer.device),
+            name: peer.name.clone(),
+            text,
+            flags: proto::PF_MINE | if ok { proto::PF_OK } else { 0 },
+            ..Default::default()
+        });
+    });
+    sh.transfers.lock().unwrap().insert(id, task.abort_handle());
+    Ok(id)
+}
+
+fn link_err(e: LinkError) -> String {
+    e.to_string()
+}
+
+async fn send(sh: &Shared, id: u32, peer: &Peer, addr: SocketAddr, files: &[Outgoing]) -> Result<(), String> {
+    let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr))
+        .await
+        .map_err(|_| "Couldn't connect to the other computer.".to_string())?
+        .map_err(|e| e.to_string())?;
+    let _ = stream.set_nodelay(true);
+    let mut shook = wire::initiate(stream, &sh.me.key, &hello(sh, wire::P_SEND)).await.map_err(link_err)?;
+    if shook.remote_key != peer.public {
+        return Err(format!(
+            "The key of {} changed. Another computer can pretend to be {}. Do not send until you know why. \
+             If {} reset the network, forget the computer and pair again.",
+            peer.name, peer.name, peer.name
+        ));
+    }
+    let link = &mut shook.link;
+    let tid = transfer_id(&peer.public, files);
+    link.send(&Msg::Offer { tid, files: files.iter().map(|f| (f.name.clone(), f.size)).collect() }).await.map_err(link_err)?;
+    let offsets = match link.recv_within(ANSWER_WAIT).await.map_err(link_err)? {
+        Msg::Accept { offsets } if offsets.len() == files.len() && offsets.iter().zip(files).all(|(o, f)| *o <= f.size) => offsets,
+        Msg::Decline => return Err(format!("{} declined the files.", peer.name)),
+        Msg::Error { text } => return Err(text),
+        _ => return Err("The other computer sent a message that is not valid.".into()),
+    };
+    let total: u64 = files.iter().map(|f| f.size).sum();
+    let mut done: u64 = offsets.iter().sum();
+    let mut last = Instant::now();
+    let mut buf = vec![0u8; wire::CHUNK];
+    for (i, (f, &off)) in files.iter().zip(&offsets).enumerate() {
+        let mut file = tokio::fs::File::open(&f.path).await.map_err(|e| format!("{}: {e}", f.name))?;
+        let mut hash = Sha256::new();
+        // The part that the receiver has counts in the hash too: read it here.
+        let mut left = off;
+        while left > 0 {
+            let n = file.read(&mut buf[..(left.min(wire::CHUNK as u64) as usize)]).await.map_err(|e| e.to_string())?;
+            if n == 0 {
+                return Err(format!("\"{}\" changed while it was sent.", f.name));
+            }
+            hash.update(&buf[..n]);
+            left -= n as u64;
+        }
+        let mut sent = off;
+        while sent < f.size {
+            let want = ((f.size - sent).min(wire::CHUNK as u64)) as usize;
+            let n = file.read(&mut buf[..want]).await.map_err(|e| e.to_string())?;
+            if n == 0 {
+                return Err(format!("\"{}\" changed while it was sent.", f.name));
+            }
+            hash.update(&buf[..n]);
+            link.send(&Msg::Chunk { file: i as u32, data: buf[..n].to_vec() }).await.map_err(link_err)?;
+            sent += n as u64;
+            done += n as u64;
+            if last.elapsed() > Duration::from_millis(250) {
+                last = Instant::now();
+                sh.emit(progress(id, peer, proto::PF_MINE, done, total, &f.name));
+            }
+        }
+        link.send(&Msg::FileEnd { file: i as u32, sha: hash.finalize().into() }).await.map_err(link_err)?;
+        match link.recv_within(Duration::from_secs(120)).await.map_err(link_err)? {
+            Msg::FileResult { file, ok: true } if file == i as u32 => {}
+            Msg::FileResult { .. } => return Err(format!("\"{}\" arrived damaged. Send it again.", f.name)),
+            Msg::Error { text } => return Err(text),
+            _ => return Err("The other computer sent a message that is not valid.".into()),
+        }
+    }
+    sh.emit(progress(id, peer, proto::PF_MINE, total, total, ""));
+    link.send(&Msg::Done).await.map_err(link_err)?;
+    Ok(())
+}
+
+fn progress(id: u32, peer: &Peer, flags: u32, done: u64, total: u64, file: &str) -> NetEvent {
+    NetEvent {
+        kind: proto::EV_PROGRESS,
+        id,
+        device: dev_hex(&peer.device),
+        name: peer.name.clone(),
+        text: file.into(),
+        flags,
+        a: done,
+        b: total,
+        ..Default::default()
+    }
+}
+
+/// The receiving side of a send.
+async fn receive(sh: Arc<Shared>, mut shook: wire::Shook<TcpStream>, addr: SocketAddr) {
+    let link = &mut shook.link;
+    // The offer is read before a refusal: a socket that closes with data that it did not read resets the
+    // connection, and the other side would not see the reason.
+    let (tid, files) = match link.recv().await {
+        Ok(Msg::Offer { tid, files }) => (tid, files),
+        _ => return,
+    };
+    let Some(peer) = sh.book.lock().unwrap().by_key(&shook.remote_key).cloned() else {
+        let _ = link.send(&Msg::Error { text: "Pair with this computer first.".into() }).await;
+        return sh.log(addr, "send refused: not paired");
+    };
+    if files.iter().any(|(n, _)| wire::safe_name(n).is_none()) {
+        let _ = link.send(&Msg::Error { text: "A file name is not valid on Windows.".into() }).await;
+        return sh.log(addr, "send refused: a bad file name");
+    }
+    let id = sh.id();
+    let total: u64 = files.iter().map(|f| f.1).sum();
+    let rx = sh.wait_for(id);
+    sh.emit(NetEvent {
+        kind: proto::EV_OFFER,
+        id,
+        device: dev_hex(&peer.device),
+        name: peer.name.clone(),
+        text: files[0].0.clone(),
+        a: total,
+        b: files.len() as u64,
+        ..Default::default()
+    });
+    let ok = matches!(tokio::time::timeout(ANSWER_WAIT, rx).await, Ok(Ok(true)));
+    sh.waits.lock().unwrap().remove(&id);
+    if !ok {
+        let _ = link.send(&Msg::Decline).await;
+        return;
+    }
+    let result = receive_files(&sh, id, &peer, link, tid, &files).await;
+    let (ok, text) = match result {
+        Ok(dir) => (true, dir.to_string_lossy().into_owned()),
+        Err(t) => (false, t),
+    };
+    sh.log(addr, &format!("received {} files: {}", files.len(), if ok { "ok" } else { &text }));
+    sh.emit(NetEvent {
+        kind: proto::EV_TRANSFER_DONE,
+        id,
+        device: dev_hex(&peer.device),
+        name: peer.name.clone(),
+        text,
+        flags: if ok { proto::PF_OK } else { 0 },
+        ..Default::default()
+    });
+}
+
+fn part_path(dir: &Path, name: &str, tid: &[u8; 16]) -> PathBuf {
+    dir.join(format!("{name}.{}.conqpart", hex::encode(&tid[..4])))
+}
+
+/// A name that is free in dir: "a.txt", then "a (2).txt", "a (3).txt", ...
+fn free_name(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    if !p.exists() {
+        return p;
+    }
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    (2..10000).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).unwrap_or(p)
+}
+
+async fn receive_files(
+    sh: &Shared,
+    id: u32,
+    peer: &Peer,
+    link: &mut wire::Link<TcpStream>,
+    tid: [u8; 16],
+    files: &[(String, u64)],
+) -> Result<PathBuf, String> {
+    let dir = sh.cfg.receive_dir.clone().or_else(crate::win::downloads_dir).ok_or("Couldn't find the Downloads folder.")?;
+    tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
+    // A part from an earlier try of the same transfer continues at its size.
+    let mut offsets = Vec::with_capacity(files.len());
+    for (name, size) in files {
+        let part = part_path(&dir, name, &tid);
+        let have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
+        offsets.push(if have <= *size { have } else { 0 });
+    }
+    link.send(&Msg::Accept { offsets: offsets.clone() }).await.map_err(link_err)?;
+    let total: u64 = files.iter().map(|f| f.1).sum();
+    let mut done: u64 = offsets.iter().sum();
+    let mut last = Instant::now();
+    for (i, ((name, size), &off)) in files.iter().zip(&offsets).enumerate() {
+        let part = part_path(&dir, name, &tid);
+        let mut f = tokio::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(&part).await.map_err(|e| e.to_string())?;
+        f.set_len(off).await.map_err(|e| e.to_string())?;
+        let mut hash = Sha256::new();
+        let mut buf = vec![0u8; wire::CHUNK];
+        let mut left = off;
+        while left > 0 {
+            let n = f.read(&mut buf[..(left.min(wire::CHUNK as u64) as usize)]).await.map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buf[..n]);
+            left -= n as u64;
+        }
+        f.seek(std::io::SeekFrom::Start(off)).await.map_err(|e| e.to_string())?;
+        let mut have = off;
+        loop {
+            match link.recv().await.map_err(link_err)? {
+                Msg::Chunk { file, data } if file == i as u32 && have + data.len() as u64 <= *size => {
+                    f.write_all(&data).await.map_err(|e| e.to_string())?;
+                    hash.update(&data);
+                    have += data.len() as u64;
+                    done += data.len() as u64;
+                    if last.elapsed() > Duration::from_millis(250) {
+                        last = Instant::now();
+                        sh.emit(progress(id, peer, 0, done, total, name));
+                    }
+                }
+                Msg::FileEnd { file, sha } if file == i as u32 => {
+                    f.flush().await.map_err(|e| e.to_string())?;
+                    drop(f);
+                    let good = have == *size && sha == <[u8; 32]>::from(hash.finalize());
+                    if !good {
+                        let _ = tokio::fs::remove_file(&part).await;
+                        let _ = link.send(&Msg::FileResult { file, ok: false }).await;
+                        return Err(format!("\"{name}\" arrived damaged. Ask {} to send it again.", peer.name));
+                    }
+                    let to = free_name(&dir, name);
+                    tokio::fs::rename(&part, &to).await.map_err(|e| e.to_string())?;
+                    let _ = crate::win::mark_of_the_web(&to, &peer.name);
+                    link.send(&Msg::FileResult { file, ok: true }).await.map_err(link_err)?;
+                    break;
+                }
+                Msg::Error { text } => return Err(text),
+                _ => return Err("The other computer sent a message that is not valid.".into()),
+            }
+        }
+    }
+    sh.emit(progress(id, peer, 0, total, total, ""));
+    match link.recv().await {
+        Ok(Msg::Done) => Ok(dir),
+        _ => Ok(dir),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::identity::{public_of, random};
+    use zeroize::Zeroizing;
+
+    fn me(name: &str) -> Me {
+        let key: Secret = Zeroizing::new(random());
+        let public = public_of(&key);
+        Me { key, public, device: random(), user: name.into(), visibility: identity::VIS_EVERYONE, private_only: false }
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("conqueror-net-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    async fn next(rx: &mut broadcast::Receiver<NetEvent>, kind: u8) -> NetEvent {
+        loop {
+            let e = tokio::time::timeout(Duration::from_secs(20), rx.recv()).await.expect("an event in time").unwrap();
+            if e.kind == kind {
+                return e;
+            }
+        }
+    }
+
+    async fn wait_port(sh: &Shared) -> u16 {
+        for _ in 0..200 {
+            if sh.port() != 0 {
+                return sh.port();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the listener did not start");
+    }
+
+    /// Two runtimes on this computer (by address, without discovery): pairing, a send, a send again of the same
+    /// files (a new name), a send after the receiver forgot the sender, and a declined offer.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pair_and_send() {
+        let base = tmp("pair");
+        let cfg = |d: &str| Config { udp_port: 0, tcp_port: 0, discovery: false, bind: Ipv4Addr::LOCALHOST, receive_dir: Some(base.join(d).join("in")) };
+        let (ea, _) = broadcast::channel(256);
+        let (eb, _) = broadcast::channel(256);
+        let (a_me, b_me) = (me("Ana"), me("Bo"));
+        let (a_dev, b_dev, a_pub, b_pub) = (a_me.device, b_me.device, a_me.public, b_me.public);
+        std::fs::create_dir_all(base.join("a")).unwrap();
+        std::fs::create_dir_all(base.join("b")).unwrap();
+        let ra = Runtime::start(a_me, base.join("a"), cfg("a"), ea.clone());
+        let rb = Runtime::start(b_me, base.join("b"), cfg("b"), eb.clone());
+        let (pa, pb) = (wait_port(&ra.shared).await, wait_port(&rb.shared).await);
+        ra.shared.add_address(b_dev, b_pub, "Bo", SocketAddr::from((Ipv4Addr::LOCALHOST, pb)));
+        rb.shared.add_address(a_dev, a_pub, "Ana", SocketAddr::from((Ipv4Addr::LOCALHOST, pa)));
+        let (mut xa, mut xb) = (ea.subscribe(), eb.subscribe());
+
+        // Not paired: a send is refused at once.
+        assert!(start_send(&ra.shared, b_dev, &["x".into()]).is_err());
+
+        start_pair(&ra.shared, b_dev).unwrap();
+        let ca = next(&mut xa, proto::EV_PAIR_CODE).await;
+        let cb = next(&mut xb, proto::EV_PAIR_CODE).await;
+        assert_eq!(ca.text, cb.text);
+        assert_eq!(ca.flags & proto::PF_MINE, proto::PF_MINE);
+        assert_eq!(cb.name, "Ana");
+        assert_eq!(cb.extra, identity::fingerprint(&a_pub));
+        assert!(ra.shared.answer(ca.id, true));
+        assert!(rb.shared.answer(cb.id, true));
+        assert_ne!(next(&mut xa, proto::EV_PAIR_DONE).await.flags & proto::PF_OK, 0);
+        assert_ne!(next(&mut xb, proto::EV_PAIR_DONE).await.flags & proto::PF_OK, 0);
+        assert!(Book::load(&base.join("a").join("peers.txt")).by_key(&b_pub).is_some());
+
+        // A send of two files, one of them larger than a chunk.
+        let src = base.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let big: Vec<u8> = (0..200_000u32).map(|i| (i * 7) as u8).collect();
+        std::fs::write(src.join("big.bin"), &big).unwrap();
+        std::fs::write(src.join("ä.txt"), b"hello").unwrap();
+        let paths = vec![src.join("big.bin").to_string_lossy().into_owned(), src.join("ä.txt").to_string_lossy().into_owned()];
+        let id = start_send(&ra.shared, b_dev, &paths).unwrap();
+        let offer = next(&mut xb, proto::EV_OFFER).await;
+        assert_eq!((offer.a, offer.b, offer.name.as_str()), (200_005, 2, "Ana"));
+        assert!(rb.shared.answer(offer.id, true));
+        let d = next(&mut xa, proto::EV_TRANSFER_DONE).await;
+        assert_eq!(d.id, id);
+        assert_ne!(d.flags & proto::PF_OK, 0, "{}", d.text);
+        assert_ne!(next(&mut xb, proto::EV_TRANSFER_DONE).await.flags & proto::PF_OK, 0);
+        let inbox = base.join("b").join("in");
+        assert_eq!(std::fs::read(inbox.join("big.bin")).unwrap(), big);
+        assert_eq!(std::fs::read(inbox.join("ä.txt")).unwrap(), b"hello");
+        let motw = std::fs::read_to_string(format!("{}:Zone.Identifier", inbox.join("ä.txt").display())).unwrap();
+        assert!(motw.contains("ZoneId=3"));
+
+        // A resume: a part of the first file is there from an earlier try.
+        let tid = transfer_id(&b_pub, &[Outgoing { path: src.join("big.bin"), name: "big.bin".into(), size: 200_000 }]);
+        std::fs::write(part_path(&inbox, "big.bin", &tid), &big[..70_000]).unwrap();
+        start_send(&ra.shared, b_dev, &paths[..1]).unwrap();
+        let offer = next(&mut xb, proto::EV_OFFER).await;
+        rb.shared.answer(offer.id, true);
+        assert_ne!(next(&mut xa, proto::EV_TRANSFER_DONE).await.flags & proto::PF_OK, 0);
+        assert_eq!(std::fs::read(inbox.join("big (2).bin")).unwrap(), big);
+
+        // A declined offer.
+        start_send(&ra.shared, b_dev, &paths[1..]).unwrap();
+        let offer = next(&mut xb, proto::EV_OFFER).await;
+        rb.shared.answer(offer.id, false);
+        let d = next(&mut xa, proto::EV_TRANSFER_DONE).await;
+        assert_eq!(d.flags & proto::PF_OK, 0);
+        assert!(d.text.contains("declined"));
+
+        // The receiver forgets the sender: the send is refused.
+        assert!(rb.shared.forget(&a_dev));
+        start_send(&ra.shared, b_dev, &paths[1..]).unwrap();
+        let d = next(&mut xa, proto::EV_TRANSFER_DONE).await;
+        assert!(d.text.contains("Pair"), "{}", d.text);
+
+        // A pairing that the other user refuses.
+        start_pair(&ra.shared, b_dev).unwrap();
+        let ca = next(&mut xa, proto::EV_PAIR_CODE).await;
+        let cb = next(&mut xb, proto::EV_PAIR_CODE).await;
+        ra.shared.answer(ca.id, true);
+        rb.shared.answer(cb.id, false);
+        assert_eq!(next(&mut xa, proto::EV_PAIR_DONE).await.flags & proto::PF_OK, 0);
+        drop((ra, rb));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A peer that answers with another key than the paired key: the send stops with the key-change warning.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn key_change_stops_a_send() {
+        let base = tmp("key");
+        let cfg = Config { udp_port: 0, tcp_port: 0, discovery: false, bind: Ipv4Addr::LOCALHOST, receive_dir: Some(base.join("in")) };
+        let (ea, _) = broadcast::channel(64);
+        let (eb, _) = broadcast::channel(64);
+        let (a_me, b_me) = (me("Ana"), me("Bo"));
+        let b_dev = b_me.device;
+        std::fs::create_dir_all(base.join("a")).unwrap();
+        std::fs::create_dir_all(base.join("b")).unwrap();
+        // Ana paired with "Bo" at another key.
+        let mut book = Book::default();
+        book.upsert(Peer { device: b_dev, public: [5; 32], name: "Bo".into(), since: 1 });
+        book.save(&base.join("a").join("peers.txt")).unwrap();
+        let ra = Runtime::start(a_me, base.join("a"), cfg.clone(), ea.clone());
+        let rb = Runtime::start(b_me, base.join("b"), cfg, eb);
+        let pb = wait_port(&rb.shared).await;
+        let mut xa = ea.subscribe();
+        ra.shared.add_address(b_dev, rb.shared.me.public, "Bo", SocketAddr::from((Ipv4Addr::LOCALHOST, pb)));
+        let e = next(&mut xa, proto::EV_PEER).await;
+        assert_ne!(e.flags & proto::PF_KEY_CHANGED, 0);
+        std::fs::write(base.join("f.txt"), b"x").unwrap();
+        start_send(&ra.shared, b_dev, &[base.join("f.txt").to_string_lossy().into_owned()]).unwrap();
+        let d = next(&mut xa, proto::EV_TRANSFER_DONE).await;
+        assert!(d.text.contains("key"), "{}", d.text);
+        drop((ra, rb));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

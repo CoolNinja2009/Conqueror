@@ -32,6 +32,7 @@ pub struct Server {
     uploads: tokio::sync::Mutex<HashMap<(u32, String), Upload>>,
     out: mpsc::Sender<Vec<u8>>,
     test_root: Option<PathBuf>,
+    net: Arc<crate::net::Net>,
 }
 
 type Out = mpsc::Sender<Vec<u8>>;
@@ -225,6 +226,27 @@ impl Server {
                 Ok(t) => open::trust_key(&t, &fingerprint).map(|_| Reply::Ok).unwrap_or_else(error),
                 Err(e) => error(e),
             },
+            Request::NetStatus => self.net.status().await,
+            Request::NetSetup { user, password, visibility, private_only, hello } => {
+                self.net.setup(user, password, visibility, private_only, hello).await
+            }
+            Request::NetUnlock { password } => self.net.unlock(password).await,
+            Request::NetLock => self.net.lock().await,
+            Request::NetConfirm { password } => self.net.confirm(password).await,
+            Request::NetSet { visibility, private_only, hello } => self.net.set(visibility, private_only, hello).await,
+            Request::NetRecovery { path } => self.net.recovery(path).await,
+            Request::NetRestore { path, code, password } => self.net.restore(path, code, password).await,
+            Request::NetReset => self.net.reset().await,
+            Request::NetWatch => {
+                self.net.watch(id, &out).await;
+                return;
+            }
+            Request::NetPair { device } => self.net.pair(device).await,
+            Request::NetPairAnswer { id: n, ok } => self.net.pair_answer(n, ok).await,
+            Request::NetSend { device, paths } => self.net.send(device, paths).await,
+            Request::NetOfferAnswer { id: n, ok } => self.net.offer_answer(n, ok).await,
+            Request::NetForget { device } => self.net.forget(device).await,
+            Request::NetTransferCancel { id: n } => self.net.transfer_cancel(n).await,
             Request::Hello { .. } | Request::Ping | Request::Cancel { .. } => Reply::Ok,
         };
         send(&out, id, reply).await;
@@ -288,6 +310,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(stream: S, test_r
         uploads: tokio::sync::Mutex::new(HashMap::new()),
         out: out.clone(),
         test_root,
+        net: Arc::new(crate::net::Net::new(crate::net::default_dir())),
     });
 
     while let Some(body) = read_frame(&mut rd).await {

@@ -506,10 +506,14 @@ dependencies). No `unsafe` outside its Windows-API module.
 - [ ] `[chatgpt]` **Network wording and threat model.** Write `docs/notes/network-wording.md`: setup screens
   (username, password, visibility, the no-recovery warning), pairing, key-change warnings, accept and decline, and a
   threat model listing each attacker on the same network and what stops them. Documents only.
-- [ ] `[claude]` Setup: username, password, Argon2id-encrypted identity key per Windows user, Windows Hello unlock,
-  password re-check for sensitive changes, recovery file. Nothing listens or announces before setup.
-- [ ] `[claude]` Discovery, pairing with matching emoji or digits, key-change warnings, Noise XX sessions, encrypted
+- [x] `[claude]` Setup: username, password, Argon2id-encrypted identity key per Windows user, Windows Hello unlock,
+  password re-check for sensitive changes, recovery file. Nothing listens or announces before setup. An owner check
+  is open: Windows Hello was not tested with a real user. See `docs/notes/network-protocol.md`.
+- [~] `[claude]` Discovery, pairing with matching emoji or digits, key-change warnings, Noise XX sessions, encrypted
   and resumable chunked quick send, `:send`, Mark-of-the-Web, firewall rule in the installer.
+  Done: all of it, with UDP multicast discovery and six digits for pairing. Not done: DNS-SD, folders in a quick
+  send, a drop of files on a computer in the sidebar, and the license notices of the Rust crates in the installer.
+  Not tested: discovery and sends between two real computers.
 - [ ] `[claude]` Shared folders as tabs with per-peer permissions; guest codes with a PAKE; clipboard and
   watch-progress sync; streaming a peer's video.
 - [ ] `[claude]` Commands on peers with an allowlist, automation across machines, peer remotes without credentials,
