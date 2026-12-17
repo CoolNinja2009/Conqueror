@@ -221,8 +221,9 @@ static void keep_end_space(char *s, int cap) {
     }
 }
 
-/* The preview of a match in three parts: the text before it, the match, the text after it. */
-static void split_match(const EdFindMatch *m, char *pre, int pre_cap, char *hit, int hit_cap, char *post, int post_cap) {
+/* The preview of a match in three parts: the text before it (before bytes at most), the match, the text after it. */
+static void split_match(const EdFindMatch *m, int before, char *pre, int pre_cap, char *hit, int hit_cap, char *post,
+                        int post_cap) {
     const char *s = m->text;
     int n = m->text_len, a = m->col - m->text_col, b;
     if (a < 0) a = 0;
@@ -230,8 +231,8 @@ static void split_match(const EdFindMatch *m, char *pre, int pre_cap, char *hit,
     b = a + m->len > n ? n : a + m->len;
     int k = 0;
     while (k < a && (s[k] == ' ' || s[k] == '\t')) k++;
-    if (a - k > 40) {   /* keep the 40 bytes before the match */
-        k = a - 40;
+    if (a - k > before) {   /* keep some bytes before the match */
+        k = a - before;
         while (k < a && ((unsigned char)s[k] & 0xC0) == 0x80) k++;
     }
     copy_clean(pre, pre_cap, s + k, a - k);
@@ -305,7 +306,7 @@ static void result_row(int i, int *open) {
         snprintf(spoken, sizeof spoken, "%s, %s", name, c);
         snprintf(num, sizeof num, "%d", f->count);
     } else if (m) {
-        split_match(m, pre, sizeof pre, hit, sizeof hit, post, sizeof post);
+        split_match(m, 20, pre, sizeof pre, hit, sizeof hit, post, sizeof post);
         snprintf(num, sizeof num, "%d", m->line + 1);
         snprintf(spoken, sizeof spoken, "Line %d: %s%s%s", m->line + 1, pre, hit, post);
     }
@@ -522,9 +523,11 @@ static void make_after(RvRow *r) {
     if (!out) return;
     if (n < (int)sizeof small) {
         memcpy(out, small, (size_t)n);
-    } else if (edregex_substitute(R.re, m->text, m->text_len, s, R.with, out, n + 1) != n) {
-        free(out);
-        return;
+    } else {
+        /* n was the room with the 0 byte. The second call gives the length of the text. */
+        int k = edregex_substitute(R.re, m->text, m->text_len, s, R.with, out, n + 1);
+        if (k < 0 || k > n) { free(out); return; }
+        n = k;
     }
     out[n] = 0;
     r->after = out;
@@ -564,7 +567,7 @@ static void review_row(int i, bool *focus) {
     const EdFindMatch *m = edfind_match(K.find, r->match);
     char pre[160] = "", hit[ED_FIND_PREVIEW + 8] = "", post[ED_FIND_PREVIEW + 8] = "", num[24] = "";
     if (m) {
-        split_match(m, pre, sizeof pre, hit, sizeof hit, post, sizeof post);
+        split_match(m, 40, pre, sizeof pre, hit, sizeof hit, post, sizeof post);
         snprintf(num, sizeof num, "%d", m->line + 1);
     }
     bool after = r->kind == RV_AFTER;
@@ -708,6 +711,9 @@ static void review_sheet(bool top) {
 static const char *fail_reason(const EdReplaceResult *r) {
     if (r->save == ED_SAVE_READ_ONLY) return "the file is read-only";
     if (r->save == ED_SAVE_TOO_LARGE) return "the text is larger than 16 MB";
+    if (r->save == ED_SAVE_KEPT)
+        return "the file is no longer on the disk. The new text is in a \".~conq-<numbers>.tmp\" file in the same "
+               "folder";
     switch (r->err) {
     case PLAT_ERR_SHARING_VIOLATION: case PLAT_ERR_LOCK_VIOLATION: return "another app has the file open";
     case PLAT_ERR_ACCESS_DENIED: return "you do not have permission";

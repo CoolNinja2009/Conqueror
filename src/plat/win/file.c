@@ -271,9 +271,11 @@ bool plat_move(const PlatChar *from, const PlatChar *to, uint32_t flags) {
 PlatErr plat_replace_file(const PlatChar *target, const PlatChar *replacement) {
     if (ReplaceFileW(target, replacement, NULL, 0, NULL, NULL)) return PLAT_ERR_SUCCESS;
     DWORD err = GetLastError();
-    /* ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the target went away, and the replacement still has its own name. Give
-     * the replacement the target's name, so that the file is not lost. */
-    if (err == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 && GetFileAttributesW(target) == INVALID_FILE_ATTRIBUTES &&
+    /* ERROR_UNABLE_TO_MOVE_REPLACEMENT (without a backup name) and ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the target
+     * went away, and the replacement still has its own name. Give the replacement the target's name, so that the
+     * file is not lost. */
+    if ((err == ERROR_UNABLE_TO_MOVE_REPLACEMENT || err == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) &&
+        GetFileAttributesW(target) == INVALID_FILE_ATTRIBUTES &&
         MoveFileExW(replacement, target, MOVEFILE_WRITE_THROUGH))
         return PLAT_ERR_SUCCESS;
     SetLastError(err);

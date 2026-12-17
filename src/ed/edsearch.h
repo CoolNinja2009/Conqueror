@@ -29,9 +29,10 @@ EdRegex *edregex_compile(const char *query, int flags, char *err, int cap);
 void     edregex_free(EdRegex *re);
 /* The first match in s[0..len) that starts at or after from. A match of 0 bytes is not a match. */
 bool     edregex_match(EdRegex *re, const char *s, int len, int from, int *start, int *end);
-/* The replacement text for the match that starts at start (the groups put in: $1, ${name}, \n). Returns the
- * length; when it is more than cap, out has no text, and the caller can call again with that much room. Returns
- * -1 when there is no match at start. */
+/* The replacement text for the match that starts at start (the groups put in: $1, ${name}, \n). Without
+ * ED_FIND_REGEX at the compile, with is literal text: "$" and "\" are not special. Returns the length; when the
+ * text and its 0 byte do not fit in cap, out has no text, the return is the room that they need, and the caller
+ * can call again with that much room. Returns -1 when there is no match at start. */
 int      edregex_substitute(EdRegex *re, const char *s, int len, int start, const char *with, char *out, int cap);
 /* True when a match got to a limit (match, depth, heap or time) after the last edregex_clear_stopped. */
 bool     edregex_stopped(const EdRegex *re);
@@ -127,7 +128,7 @@ typedef struct EdReplaceResult {
 typedef struct EdReplaceSpec {
     const char *query;
     int flags;
-    const char *with;                  /* the replacement ($1, ${name}) */
+    const char *with;                  /* the replacement ($1, ${name} only with ED_FIND_REGEX) */
     const EdReplaceFile *files;        /* the files that the user selected (copied by edreplace_start) */
     int file_count;
     const PlatChar *const *open_paths; /* files open with changes that are not saved (copied) */

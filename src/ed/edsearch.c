@@ -17,6 +17,7 @@ struct EdRegex {
     pcre2_match_data *md;
     pcre2_match_context *mctx;
     bool stopped, slow;
+    bool literal;                      /* compiled without ED_FIND_REGEX: the replacement is literal text too */
     uint64_t deadline;                 /* plat_perf_counter value; 0: no time limit */
 };
 
@@ -92,6 +93,7 @@ EdRegex *edregex_compile(const char *query, int flags, char *err, int cap) {
     EdRegex *r = calloc(1, sizeof *r);
     if (r) {
         r->code = re;
+        r->literal = !(flags & ED_FIND_REGEX);
         r->md = pcre2_match_data_create_from_pattern(re, NULL);
         r->mctx = pcre2_match_context_create(NULL);
     }
@@ -160,6 +162,13 @@ int edregex_substitute(EdRegex *re, const char *s, int len, int start, const cha
     if (!run(re, s, len, start, PCRE2_NOTEMPTY | PCRE2_ANCHORED)) return -1;
     PCRE2_SIZE *ov = pcre2_get_ovector_pointer(re->md);
     if (ov[1] <= ov[0]) return -1;
+    if (re->literal) {
+        /* Literal mode: "$" and "\\" in the replacement are text, as in the replace bar of the document. */
+        size_t wl = with ? strlen(with) : 0;
+        if (wl > (size_t)0x7FFFFFFE) return -1;
+        if ((size_t)cap > wl) { memcpy(out, with, wl); out[wl] = 0; return (int)wl; }
+        return (int)wl + 1;                                  /* the room that the text and its 0 byte need */
+    }
     PCRE2_UCHAR dummy[1];
     PCRE2_SIZE outlen = cap > 0 ? (PCRE2_SIZE)cap : 0;
     int rc = pcre2_substitute(re->code, (PCRE2_SPTR)s, (PCRE2_SIZE)len, (PCRE2_SIZE)start,

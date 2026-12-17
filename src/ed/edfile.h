@@ -11,7 +11,8 @@
  *     Flush it, close it and check its size.
  *  5. Replace the target with plat_replace_file. The target keeps its ACL, attributes, creation time and streams.
  *  6. On a failure, delete the temporary file. The original file does not change. There is never a write into
- *     the original file. */
+ *     the original file. When a failed replace removed the original file, give the temporary file the original
+ *     name. If that also fails, keep the temporary file and return ED_SAVE_KEPT. */
 #ifndef CONQUEROR_EDFILE_H
 #define CONQUEROR_EDFILE_H
 
@@ -41,7 +42,8 @@ typedef struct EdFileInfo {
     bool bom;
     EdEol eol;
     bool final_newline;
-    int longest_line;                  /* bytes, without the line ending */
+    int longest_line;                  /* UTF-8 bytes, without the line ending, as Bare splits the text (at LF only;
+                                        * a lone CR stays inside the line) */
     uint32_t read_only;                /* ED_RO_* bits; 0: the document can be saved */
     EdKind kind;
 } EdFileInfo;
@@ -107,6 +109,8 @@ typedef enum EdSave {
     ED_SAVE_CHANGED,                   /* the file changed on disk after the read */
     ED_SAVE_TOO_LARGE,                 /* more than ED_TEXT_MAX bytes */
     ED_SAVE_FAILED,                    /* see the PlatErr */
+    ED_SAVE_KEPT,                      /* the replace failed and the file is gone from the disk: the text stays in
+                                        * the temporary file "<name>.~conq-<numbers>.tmp" in the same folder */
 } EdSave;
 
 /* Saves the lines of t to path, with the BOM of info->bom and the line ending of info->eol (CRLF gives "\r\n",

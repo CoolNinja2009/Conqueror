@@ -11,6 +11,75 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Code editor review fixes (milestone 10)
+- Changed (not committed): `src/plat/win/file.c`: `plat_replace_file` now also handles
+  `ERROR_UNABLE_TO_MOVE_REPLACEMENT` (1176). Without a backup name, this error means that the target is gone. The
+  function then gives the replacement the target's name. `src/ed/edfile.c` and `src/ed/edfile.h`: after a failed
+  replace, `save_with` checks the target. When the target is gone, it moves the temporary file to the target name.
+  If that also fails, it keeps the temporary file and returns the new `ED_SAVE_KEPT`. It never deletes the only
+  copy of the text. `src/ui_coder.c` and `src/ui_coder_find.c` tell the user the name pattern of the kept file.
+  `src/ed/edsearch.c` and `src/ed/edsearch.h`: an `EdRegex` that was compiled without `ED_FIND_REGEX` copies the
+  replacement as literal text and does not call `pcre2_substitute`. Thus the folder replace and the text after
+  in the review sheet keep "$" and the backslash, as the replace bar of the document does. `make_after` in
+  `src/ui_coder_find.c` now also works for a text after of 512 bytes or more. `src/ed/edfile.c`:
+  `edfile_classify` counts `longest_line` as Bare splits the text: at LF only, a lone CR stays in the line, and
+  UTF-16 counts the UTF-8 length. A CR-only file with more than `ED_LINE_MAX` bytes now opens in the hex view.
+  `tests/test_edsearch.c`: literal replacement checks and the new `folder_replace_literal`.
+  `tests/test_edfile.c`: CR-only and mixed long lines, and UTF-16 lengths.
+- Checked: the Release build of `build-m10-editor` has no warnings, and ctest passes 25 of 25.
+- Open: no test makes `ReplaceFileW` fail with 1176 or 1177, so the path that keeps the temporary file has no
+  automatic test. In regular expression mode, a replacement that is not valid (for example `$5` with no group 5)
+  still leaves each match as it is without a message, and the review sheet shows the replacement text as the
+  text after. A check of the replacement before Run is a possible next step.
+
+## 2026-12-17, claude, Code editor steps 3 to 5: core, UI, folder search, symbols, hex view, documents (milestone 10)
+- Changed (not committed): step 3 added the editor core in `src/ed/` (library `conq_editor`): `edfile` (the
+  classification, the loader thread, the save through a temporary file and the new `plat_replace_file`, which
+  calls `ReplaceFileW`), `edsearch` (PCRE2 with limits, the folder search worker and the folder replace worker),
+  `edsyntax` (tree-sitter with a 4 ms budget, the span cache, the symbols) and `edhex` (64 KB blocks, no open
+  handle). Its tests are `test_edfile`, `test_edsearch` and `test_edsyntax`. Step 4 added `src/ui_coder.c`: the
+  preview editor, the Editor tab, the three save guards and sheets, the syntax colours and 13 `coder` commands.
+  Step 5 added `src/ui_coder_find.c` (the folder search panel, the review sheet with a check box for each file
+  and the text before and after, and the result sheet; only Run starts the job) and `src/ui_hex.c` (a 4 MB
+  window, Previous and Next, a hexadecimal offset field, virtual rows). `src/ui_coder.c` got the symbol picker
+  (in the style of `ui_palette.c`), the hex view in the workspace (by itself for a file with a very long line),
+  `ui_coder_open_at`, `ui_coder_unsaved_paths` and `ui_coder_reload`, and Escape through the edge of the key in
+  all its sheets. `src/ui_commands.c`: `:coder folder` takes the named folder, else the folder of the tab.
+  `src/app.h` (declarations), `CMakeLists.txt` (two sources), new `docs/notes/code-editor.md`, the `coder`
+  commands in `docs/notes/commands.md`, and a "Code editor" section, the notices and the new tests in
+  `README.md`.
+- Checked: the Release build of `build-m10-editor` has no warnings, and ctest passes 25 of 25. In a copy of the
+  fixture of `tools\make_text_fixture.ps1`: the regular expression `(\w+) (\d+)` found 12 matches in 6 files,
+  the same as `rg --pcre2 -i --count-matches` for the files that both read (ripgrep also reads the UTF-16 and
+  ANSI files, which the editor skips). Replace with `$2 $1` gave the expected bytes in each changed file (the
+  BOM, CRLF and lone CR stay). A file that was saved between the search and Run was skipped ("changed after the
+  search"). An open document with changes was skipped and kept its changes. An open document without changes
+  loaded again with the new text. Stop of a search in `build-m10-editor` ended the worker ("The search
+  stopped."), and a quit during a search closed the app in about 1 s. The hex view opened the 1 MB-line file
+  and the binary file. With `-LargeMB 500`, the hex view of the 524 MB file showed in the next frame (about
+  22 ms after the click), and the offset `1f3fffff` moved the window to `1f000000` and marked the last row.
+  Captures in Liquid dark and Normal light of the panel, the review sheet, the result sheet, the picker and the
+  hex view, and one recording (12 s) with real input of the picker, the panel, the review sheet and the hex
+  view. Keyboard only: Tab reaches each control of the panel from the Find field (the two other fields,
+  the three toggles, Search, Replace all, the result list), of the review sheet (Cancel, Run, each file) and of the
+  workspace; Escape closes the panel, the review sheet, the result sheet, the picker and the hex view.
+- Frame times (Release, 1280 x 800): step 4 measured the editor on the real clock. A 1.99 MB C file with syntax
+  colours: build median 4.25 ms, p95 6.81 ms, worst 8.65 ms, interval median 9.0 ms. A 2 MB file without
+  colours: build median 0.25 ms, p95 0.36 ms, worst 4.49 ms. Step 5: the result list with 50,000 matches while
+  the wheel scrolled it: build median 0.19 ms, p95 0.27 ms, worst 0.54 ms (capture run, after frame 60).
+- Open: not in this task (plan section 5): editable UTF-16, ANSI and mixed line endings, the crash test of the
+  save, external-change reload and compare, the large-file mode (task "Safe saving"); remote and peer files;
+  Save as and a new file; the Editor tab in a window of its own and the open documents in the saved session; a
+  match across line breaks; highlighting in Markdown code fences; a PowerShell grammar; multiple cursors from
+  commands, folding, LSP; a full UI Automation text pattern; an undo for a folder replace; recovery files; a
+  pane that the user can resize. Also open: non-Latin text is blank in the editor (JetBrains Mono has no glyph
+  fallback in Bare), and comments have no italics. In Liquid, Ctrl+L in the Editor tab shows the address field
+  over the tool row. In Normal, the address bar and the command bar stay above the workspace. Middle click does
+  not close a document tab (Bare has no middle button). The review sheet makes the text after from the 200 bytes
+  that the search kept. The panel compares open documents by path only. The installer size in README.md ("about
+  2 MB") was not measured again; `Conqueror.exe` is now 14.2 MB. The owner must do a Narrator run over the
+  editor, the panel and the sheets, an installer run on a clean machine, and a review of the syntax colours.
+
 ## 2026-12-17, claude, Rules engine review fixes (milestone 11)
 - Changed (not committed): `src/rules.c` and `src/rules.h`: a new `RuleAction.items_first`. rules.c sets it when
   the file is read: when word 0 of `move` or `copy` is only `{file}` and word 1 is not `{file}`, word 0 is the item

@@ -173,7 +173,21 @@ TEST(classification_table) {
     CHECK(i.kind == ED_KIND_HEX && i.longest_line == 40000);
     i = classify(longline + 40000 - ED_LINE_MAX, ED_LINE_MAX, PLAT_ATTR_ARCHIVE, 1);
     CHECK(i.kind == ED_KIND_TEXT);     /* exactly the limit */
+    /* Bare splits only at LF: lone CRs do not end a line, so many short CR lines make one long line. */
+    for (int k = 0; k < 2000; k++) memcpy(longline + k * 20, "xxxxxxxxxxxxxxxxxxx\r", 20);
+    i = classify(longline, 40000, PLAT_ATTR_ARCHIVE, 1);
+    CHECK(i.eol == ED_EOL_CR && i.kind == ED_KIND_HEX && i.longest_line == 40000);
+    memcpy(longline + 20001, "\n", 1);
+    i = classify(longline, 40000, PLAT_ATTR_ARCHIVE, 1);
+    CHECK(i.eol == ED_EOL_MIXED && i.kind == ED_KIND_TEXT && i.longest_line == 20001);
     free(longline);
+    i = classify("a\rb\r\nc\r", 7, PLAT_ATTR_ARCHIVE, 1);
+    CHECK(i.longest_line == 3);        /* "a\rb"; the CR before the LF is not counted */
+    /* UTF-16: the length is in UTF-8 bytes, as Bare gets the text */
+    i = classify("\xFF\xFE" "\xE9\0" "\x20\x20" "\x3D\xD8\x00\xDE" "\r\0\n\0" "a\0", 16, PLAT_ATTR_ARCHIVE, 1);
+    CHECK(i.encoding == ED_ENC_UTF16LE && i.longest_line == 9);   /* 2 + 3 + 4 bytes */
+    i = classify("\xFF\xFE" "a\0\r\0b\0", 8, PLAT_ATTR_ARCHIVE, 1);
+    CHECK(i.eol == ED_EOL_CR && i.longest_line == 3);
 
     i = classify("a\n", 2, PLAT_ATTR_READONLY | PLAT_ATTR_ARCHIVE, 1);
     CHECK(i.kind == ED_KIND_TEXT && i.read_only == ED_RO_ATTR);

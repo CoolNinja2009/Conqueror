@@ -166,7 +166,24 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:rules folder` | Opens the rules folder in a new tab. |  |  |
 | `:rules new` | Makes `new-rule.yaml` from a short example and opens its folder. |  | changes files |
 | `:notify <text>` | Shows the text as a message. |  | can run in a rule, not in Ctrl+K |
+| `:coder [file]` | Opens the editor, or opens the file that you name in it. |  |  |
+| `:coder save` | Saves the document. | Ctrl+S | editor keys |
+| `:coder close` | Closes the document. It asks first when the document has changes. | Ctrl+W | editor keys |
+| `:coder next` | Shows the next document. | Ctrl+PgDn | editor keys |
+| `:coder previous` | Shows the previous document. | Ctrl+PgUp | editor keys |
+| `:coder find` | Opens the find bar of the document. | Ctrl+F | editor keys |
+| `:coder replace` | Opens the replace bar of the document. | Ctrl+H | editor keys |
+| `:coder goto [line]` | Moves to the line that you name, or opens the bar for a line number. | Ctrl+G | editor keys |
+| `:coder symbol` | Shows the symbols of the document. | Ctrl+Shift+O | editor keys |
+| `:coder folder [folder]` | Searches the text of the files in a folder (the panel). Its Replace all goes through a review sheet. | Ctrl+Shift+F | editor keys |
+| `:coder wrap` | Turns word wrap on or off. | Alt+Z | editor keys |
+| `:coder minimap` | Shows or hides the minimap. |  |  |
+| `:coder hex` | Shows the bytes of the file. |  |  |
 | `:help [command]` | Shows the commands, or the help of one command. |  | not in Ctrl+K |
+
+"Editor keys": the key acts only while the Editor tab is shown or an editor has the focus. In all other states,
+the key keeps its other meaning (for example, Ctrl+W closes a tab). `docs/notes/code-editor.md` tells how the
+editor works.
 
 ## Commands in rules
 

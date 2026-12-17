@@ -92,10 +92,18 @@ TEST(groups_in_replacement) {
     n = edregex_substitute(re, "me@host", 7, 0, "<${user}>", out, (int)sizeof out);
     CHECK(n == 4 && !memcmp(out, "<me>", 4));
     edregex_free(re);
-    /* literal text with a "$" in the replacement needs "$$" */
+    /* Without ED_FIND_REGEX the replacement is literal text: "$" and the backslash are not special. */
     re = edregex_compile("a", 0, err, (int)sizeof err);
+    CHECK(re != NULL);
     n = edregex_substitute(re, "a", 1, 0, "$$5", out, (int)sizeof out);
-    CHECK(n == 2 && !memcmp(out, "$5", 2));
+    CHECK(n == 3 && !memcmp(out, "$$5", 3));
+    n = edregex_substitute(re, "a", 1, 0, "C:\\Users\\new $1 ${x} $x", out, (int)sizeof out);
+    CHECK(n == 23 && !memcmp(out, "C:\\Users\\new $1 ${x} $x", 23));
+    /* too small: the needed room (with the 0 byte) comes back, and a call with that room works */
+    n = edregex_substitute(re, "a", 1, 0, "C:\\Users\\new", out, 4);
+    CHECK(n == 13);
+    CHECK(edregex_substitute(re, "a", 1, 0, "C:\\Users\\new", out, n) == 12 && !memcmp(out, "C:\\Users\\new", 12));
+    CHECK(edregex_substitute(re, "ba", 2, 0, "x", out, (int)sizeof out) == -1);   /* no match at 0 */
     edregex_free(re);
 }
 
@@ -369,6 +377,38 @@ TEST(folder_replace) {
     if (fh != INVALID_HANDLE_VALUE) FindClose(fh);
 }
 
+/* A folder replace without ED_FIND_REGEX writes the replacement as literal text. */
+TEST(folder_replace_literal) {
+    fx_dir(L"lit");
+    CHECK(write_bytes(L"lit\\a.txt", "home=C:\\old\n", 12));
+    wchar_t dir[MAX_PATH * 2];
+    fx_path(dir, L"lit");
+    EdFindSpec spec = { dir, "C:\\old", 0, false };
+    char err[256];
+    EdFind *f = edfind_start(&spec, NULL, NULL, err, (int)sizeof err);
+    CHECK(f && edfind_wait(f, 20000));
+    if (!f) return;
+    EdFindProgress pr;
+    edfind_progress(f, &pr);
+    CHECK(pr.files_with_matches == 1 && pr.matches == 1);
+    const EdFindFile *file = edfind_file(f, 0);
+    CHECK(file != NULL);
+    if (!file) { edfind_free(f); return; }
+    EdReplaceFile files[1] = { { file->path, file->size, file->written, file->hash } };
+    EdReplaceSpec rs = { "C:\\old", 0, "C:\\Users\\new $1 $$", files, 1, NULL, 0 };
+    EdReplace *r = edreplace_start(&rs, NULL, NULL, err, (int)sizeof err);
+    CHECK(r != NULL);
+    if (r) {
+        CHECK(edreplace_wait(r, 20000) && edreplace_finished(r));
+        EdReplaceResult res = edreplace_result(r, 0);
+        CHECK(res.outcome == ED_REPL_REPLACED && res.count == 1);
+    }
+    edreplace_free(r);
+    edfind_free(f);
+    const char want[] = "home=C:\\Users\\new $1 $$\n";
+    CHECK(same_bytes(L"lit\\a.txt", want, sizeof want - 1));
+}
+
 int main(void) {
     fx_begin(L"edsearch");
     RUN(literal_queries);
@@ -380,6 +420,7 @@ int main(void) {
     RUN(folder_search_counts);
     RUN(folder_search_cancel);
     RUN(folder_replace);
+    RUN(folder_replace_literal);
     fx_end();
     return TEST_EXIT();
 }

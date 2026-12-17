@@ -63,6 +63,8 @@ void edfile_classify(const uint8_t *b, size_t n, EdFileInfo *info) {
     info->hash = ed_hash(ED_HASH_START, b, n);
     info->kind = ED_KIND_TEXT;
 
+    /* longest: the longest line as Bare gets it. Bare splits the UTF-8 text only at LF and removes a CR just before
+     * the LF. A lone CR stays inside the line. */
     size_t lf = 0, crlf = 0, cr = 0, line = 0, longest = 0;
     bool nul = false, valid = true;
     if (n >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF))) {
@@ -77,9 +79,10 @@ void edfile_classify(const uint8_t *b, size_t n, EdFileInfo *info) {
             if (i + 3 < n) next = le ? (unsigned)(b[i + 2] | b[i + 3] << 8) : (unsigned)(b[i + 2] << 8 | b[i + 3]);
             if (u == 0) nul = true;
             if (u == '\r' && next == '\n') { crlf++; i += 2; if (line > longest) longest = line; line = 0; }
-            else if (u == '\r') { cr++; if (line > longest) longest = line; line = 0; }
+            else if (u == '\r') { cr++; line++; }
             else if (u == '\n') { lf++; if (line > longest) longest = line; line = 0; }
-            else line += 2;
+            else if (u >= 0xD800 && u <= 0xDBFF && next >= 0xDC00 && next <= 0xDFFF) { line += 4; i += 2; }
+            else line += u < 0x80 ? 1 : u < 0x800 ? 2 : 3;   /* the UTF-8 length (a lone surrogate gives U+FFFD) */
         }
         unsigned last = n >= 4 ? (le ? b[n - 2] : b[n - 1]) : 0;
         info->final_newline = n >= 4 && (last == '\n' || last == '\r');
@@ -90,10 +93,8 @@ void edfile_classify(const uint8_t *b, size_t n, EdFileInfo *info) {
             uint8_t c = b[i];
             if (c == '\n') { lf++; if (line > longest) longest = line; line = 0; i++; continue; }
             if (c == '\r') {
-                if (i + 1 < n && b[i + 1] == '\n') { crlf++; i += 2; }
-                else { cr++; i++; }
-                if (line > longest) longest = line;
-                line = 0;
+                if (i + 1 < n && b[i + 1] == '\n') { crlf++; i += 2; if (line > longest) longest = line; line = 0; }
+                else { cr++; i++; line++; }
                 continue;
             }
             if (c == 0) nul = true;
@@ -544,6 +545,7 @@ static EdSave save_with(const PlatChar *path, EdFileInfo *info, Produce produce,
     free(w.buf);
 
     /* 6. Replace the target. */
+    bool keep = false;
     if (ok) {
         PlatErr e;
         if (exists) {
@@ -551,17 +553,25 @@ static EdSave save_with(const PlatChar *path, EdFileInfo *info, Produce produce,
             if (e == PLAT_ERR_INVALID_FUNCTION || e == PLAT_ERR_NOT_SUPPORTED)
                 e = plat_move(tmp, final, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH) ? PLAT_ERR_SUCCESS
                                                                                      : plat_last_error();
+            /* A failed replace can remove the target. Then the temporary file is the only copy of the text: give
+             * it the target's name, or keep it. */
+            PlatFileInfo gone;
+            if (e != PLAT_ERR_SUCCESS && !plat_path_info(final, false, &gone)) {
+                if (plat_move(tmp, final, PLAT_MOVE_WRITE_THROUGH)) e = PLAT_ERR_SUCCESS;
+                else keep = true;
+            }
         } else {
             e = plat_move(tmp, final, PLAT_MOVE_WRITE_THROUGH) ? PLAT_ERR_SUCCESS : plat_last_error();
         }
         if (e != PLAT_ERR_SUCCESS) { ok = false; w.err = e; }
     }
 
-    /* 7. A failure: the temporary file goes, the original stays. */
+    /* 7. A failure: the temporary file goes, the original stays. When the original is gone, the temporary file
+     * stays (ED_SAVE_KEPT). */
     if (!ok) {
-        plat_delete_file(tmp);
+        if (!keep) plat_delete_file(tmp);
         *err = w.err;
-        result = w.too_large ? ED_SAVE_TOO_LARGE : ED_SAVE_FAILED;
+        result = keep ? ED_SAVE_KEPT : w.too_large ? ED_SAVE_TOO_LARGE : ED_SAVE_FAILED;
         goto out;
     }
 

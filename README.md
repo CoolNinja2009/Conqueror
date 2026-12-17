@@ -443,6 +443,34 @@ choose a row in the item menu. A rule is a few lines of YAML in `%LOCALAPPDATA%\
   trigger adds a row to the item menu when the conditions match all selected items.
 - **Libyaml** (MIT) reads the rules files. `THIRD_PARTIES.md` has its entry.
 
+## Code editor (milestone 10)
+
+Text files open in an editor in the preview pane, and in the Editor tab. `docs/notes/code-editor.md` gives the
+limits, the read-only rules, the save sequence and the limits of regular expressions.
+
+- **Preview pane.** Select a text file: after 120 ms the pane shows it in the editor, with wrap on. You can edit
+  and save it there. When you move to another file, a document with changes stays open in the Editor tab, and a
+  toast says so. A binary file, a file larger than 16 MB and an online-only file show a notice.
+- **Editor tab.** "Open in editor" (in the pane and in the item menu) or `:coder <file>` opens the Editor tab
+  after the folder tabs. It has document tabs, a tool row, the editor (line numbers, minimap, word wrap,
+  automatic indentation, brackets, undo) and a status line (line and column, language, encoding, line endings,
+  indentation, the read-only reason). Ctrl+S saves, Ctrl+W closes a document and asks first when it has
+  changes, and the close of the window asks about all documents with changes.
+- **Syntax colours** come from tree-sitter for C, C++, JSON, Markdown, Python, JavaScript, Rust, Bash, YAML and
+  Lua, in a document of 2 MB or less.
+- **Find and replace** in the document (Ctrl+F, Ctrl+H) take plain text or a regular expression (PCRE2), with
+  match case and whole word. Ctrl+G goes to a line, and Ctrl+Shift+O opens "Go to symbol".
+- **Find in folder** (Ctrl+Shift+F, `:coder folder [folder]`) searches the text files of a folder and its
+  subfolders. The results are grouped by file, and Enter opens the file at the match. "Replace all" opens a
+  review sheet with a check box for each file and the text before and after. Only its Run button changes the
+  files. It skips a file that changed after the search and a file that is open with changes, and there is no undo.
+- **Hex view** (`:coder hex`) shows the bytes of a file of any size, 4 MB at a time, with an offset field.
+- **Safe saves.** A save writes a temporary file in the same folder and puts it in place with `ReplaceFileW`, so
+  the file keeps its ACL, its streams (the mark of the web) and its links. A file that is not UTF-8, or that has
+  mixed line endings, is read-only in this version.
+- **Tree-sitter** (MIT) with its grammars (MIT) and **PCRE2** (BSD) are built in. `THIRD_PARTIES.md` has their
+  entries.
+
 ## Build
 
 You need CMake 3.24 or later, and either Visual Studio 2022 (MSVC) or MinGW-w64 GCC with Ninja. Bare is
@@ -504,7 +532,7 @@ ripgrep's release zip, or configure with `-DSPLORER_SHIP_RG=OFF` to leave it out
   `HKCU\Software\Classes`. Your default apps don't change. An update without the option, and the uninstaller,
   remove these entries.
 - **Contents:** the app, `vcruntime140.dll` (a clean Windows lacks it), the license, and the notices for
-  Bare, SDL3, stb, Inter and JetBrains Mono in `licenses\`.
+  Bare, SDL3, stb, Inter, JetBrains Mono, tree-sitter, each tree-sitter grammar and PCRE2 in `licenses\`.
 - **Checks:** it stops on 32-bit Windows, on Windows older than 10, and on "N" editions without the Media
   Feature Pack. It also won't update or uninstall while Conqueror is open.
 - **Updates** go into the folder of the last install. An update first runs the earlier version's uninstaller in
@@ -553,6 +581,15 @@ ctest --test-dir build-msvc -C Release
 - **`test_commands`** checks the `:` commands: `:edit` next to a folder named `edit` and an `edit.exe` on PATH,
   subcommands and typed arguments, quoting, `;` and line breaks, placeholders and their errors, completion, and
   dangerous text that typing and completion must never run.
+- **`test_edlibs`** checks that each tree-sitter grammar loads, that each query compiles, that a sample of each
+  language parses, and PCRE2 with UTF-8.
+- **`test_edfile`** checks the classification of text files, load and save without a change, the save after an
+  edit, a failed save, the mark of the web, a symbolic link, "changed on disk", the loader and the hex reader.
+  With `CONQUEROR_TEXT_FIXTURE` set to a folder of `tools\make_text_fixture.ps1`, it also loads each fixture file.
+- **`test_edsearch`** checks regular expressions (literal text, case, whole word, groups, limits), the folder
+  search counts and its skip reasons, cancel, and the folder replace (the bytes outside the matches stay).
+- **`test_edsyntax`** checks the syntax tokens of each language, edits against a new parse, the time budget and
+  the symbols.
 - **`check_plat`** fails when a file outside `src/plat/` includes a Windows header.
 - All of them run in disposable folders under `%TEMP%`.
 

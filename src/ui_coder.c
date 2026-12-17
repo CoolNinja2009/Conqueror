@@ -524,6 +524,10 @@ static int save_doc(EdDoc *d, bool force, int then) {
         return SAVE_ASKED;
     case ED_SAVE_READ_ONLY: save_failed(d, "the file is read-only"); return SAVE_FAILED;
     case ED_SAVE_TOO_LARGE: save_failed(d, "the text is larger than 16 MB"); return SAVE_FAILED;
+    case ED_SAVE_KEPT:
+        app_toast("\"%s\" was not saved: %s. The file is no longer on the disk. The new text is in the file "
+                  "\"%s.~conq-<numbers>.tmp\" in the same folder.", d->name, err_reason(err, true), d->name);
+        return SAVE_FAILED;
     default: save_failed(d, err_reason(err, true)); return SAVE_FAILED;
     }
 }
@@ -859,7 +863,14 @@ static bool picker_open(EdDoc *d) {
     if (!Y.all) Y.all = malloc(sizeof *Y.all * SYM_MAX);
     if (!Y.hits) Y.hits = malloc(sizeof *Y.hits * SYM_MAX);
     if (!Y.all || !Y.hits) return false;
-    Y.count = edsyntax_symbols(d->syn, &d->text, Y.all, SYM_MAX);
+    int n = edsyntax_symbols(d->syn, &d->text, Y.all, SYM_MAX);
+    Y.count = 0;
+    for (int i = 0; i < n; i++) {   /* one row for a name on a line ("typedef enum Group {...} Group;" gives two) */
+        bool twice = false;
+        for (int k = Y.count - 1; k >= 0 && Y.all[k].line == Y.all[i].line && !twice; k--)
+            twice = !strcmp(Y.all[k].name, Y.all[i].name);
+        if (!twice) Y.all[Y.count++] = Y.all[i];
+    }
     if (Y.count <= 0) { app_toast("This document has no symbols."); return false; }
     Y.open = true;
     Y.doc = d->uid;
