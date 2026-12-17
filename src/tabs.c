@@ -341,6 +341,11 @@ static void start_search(Tab *t) {
             snprintf(t->search_err, sizeof t->search_err,
                      "Open a folder to search inside its files.");
         }
+        if (pattern[0] && can_run && t->remote) {
+            can_run = false;
+            snprintf(t->search_err, sizeof t->search_err,
+                     "Searching inside files works only in folders on this PC. Search by name here.");
+        }
     } else {
         q = t->search_q[0] ? query_parse(t->search_q, filetime_now(), t->search_err, sizeof t->search_err) : NULL;
         can_run = q && !query_empty(q);
@@ -368,7 +373,10 @@ static void start_search(Tab *t) {
     FsOptions o = { .hidden = app.show_hidden, .sort = t->search_sort, .desc = t->search_desc, .wake = app_wake,
                     .include_cloud = t->content && t->content_cloud };
     if (t->kind == LOC_HOME) t->search = search_everywhere(q, &o);
-    else if (t->content) t->search = fs_content_search(t->path, pattern, regex, rg, &o);
+    else if (t->remote) {
+        t->search = remoteview_search(t->path, q, &o);
+        if (!t->search) snprintf(t->search_err, sizeof t->search_err, "Connect to the server to search it.");
+    } else if (t->content) t->search = fs_content_search(t->path, pattern, regex, rg, &o);
     else if (tabs_use_goz()) t->search = fs_search_indexed(t->path, q, &o);
     else t->search = fs_search(t->path, q, &o);
 }

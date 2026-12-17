@@ -115,6 +115,19 @@ FsListing *fs_search_roots(const wchar_t *const *roots, int count, struct Query 
 FsListing *fs_search_roots_except(const wchar_t *const *roots, int count, const wchar_t *const *exclude,
                                   int exclude_count, struct Query *q, const FsOptions *options);
 
+/* A search that the caller walks (remote locations). fn runs on the listing's worker. For each folder below root
+ * (root itself first, as ""), it calls fs_walk_folder with the folder's path below root ("a\\b"), then
+ * fs_walk_item for each item in it; both return false when the walk must stop (released, or the result limit).
+ * fn returns 0, or the error when root itself could not be read. mtime is a FILETIME. ctx_free(ctx) runs when the
+ * listing is freed. Takes q, as fs_search does. */
+typedef uint32_t (*FsWalkFn)(FsListing *l, void *ctx);
+FsListing *fs_search_walk(const wchar_t *root, struct Query *q, const FsOptions *options, FsWalkFn fn, void *ctx,
+                          void (*ctx_free)(void *ctx));
+bool fs_walk_folder(FsListing *l, const wchar_t *rel);
+bool fs_walk_item(FsListing *l, const wchar_t *name, uint32_t attrs, uint64_t size, uint64_t mtime);
+bool fs_walk_stopped(FsListing *l);
+void fs_walk_skipped(FsListing *l);   /* a folder below root that could not be read */
+
 /* Content searches: files below root whose text contains pattern (case-insensitive; a regular expression
  * when regex), found by ripgrep (rg, at the path given). A metadata-only walk first lists what rg must
  * leave alone: online-only cloud files (reading them would download them), reparse points and, unless

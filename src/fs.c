@@ -78,6 +78,13 @@ struct FsListing {
     int skip_count;
     char *pattern;                        /* content searches */
     wchar_t *rg;
+    FsWalkFn walk_fn;                     /* fs_search_walk: the caller's walk */
+    void *walk_ctx;
+    void (*walk_free)(void *ctx);
+    const char *walk_dir;                 /* ... the folder that fs_walk_item adds to (UTF-8, interned) */
+    wchar_t *walk_rel;                    /* ... the path below the root: the folder, then the item (WALK_CAP) */
+    int walk_drl;
+    double walk_last;
     bool regex;
     PlatProc *volatile proc;              /* rg, in a job: terminated on release */
     PlatAtomic cloud;
@@ -344,6 +351,8 @@ static void release(FsListing *l) {
     free(l->skip);
     free(l->pattern);
     free(l->rg);
+    if (l->walk_free) l->walk_free(l->walk_ctx);
+    free(l->walk_rel);
     if (l->proc) plat_proc_free(l->proc);   /* kill on close: this ends rg if it still runs */
     if (l->wake_event) plat_event_free(l->wake_event);
     if (l->thread) plat_thread_free(l->thread);
@@ -609,6 +618,74 @@ static void walk_step(FsListing *l, Walk *w, int max_dirs, WalkBufs *b, double *
         w->root = false;
         search_publish(l, last);
     }
+}
+
+/* ---- searches that the caller walks (remote locations) ---- */
+
+static FsListing *start(const wchar_t *dir, const FsOptions *options, Query *query, PlatThreadFn fn);
+
+static unsigned walk_worker(void *arg) {
+    FsListing *l = arg;
+    uint32_t err = l->walk_rel ? l->walk_fn(l, l->walk_ctx) : PLAT_ERR_NOT_ENOUGH_MEMORY;
+    if (err && !l->stop) {
+        fail(l, err);
+        release(l);
+        return 0;
+    }
+    finish(l);
+    return 0;
+}
+
+bool fs_walk_stopped(FsListing *l) { return l->stop || plat_atomic_get(&l->truncated); }
+void fs_walk_skipped(FsListing *l) { plat_atomic_inc(&l->skipped); }
+
+bool fs_walk_folder(FsListing *l, const wchar_t *rel) {
+    if (fs_walk_stopped(l)) return false;
+    if (l->walk_dir) {   /* the folder before this one is complete */
+        plat_atomic_inc(&l->folders);
+        search_publish(l, &l->walk_last);
+    }
+    int n = (int)wcslen(rel);
+    if (n >= WALK_CAP - 2) { plat_atomic_inc(&l->skipped); l->walk_dir = NULL; l->walk_drl = -1; return true; }
+    l->walk_dir = intern_dir(l, rel, n);
+    if (!l->walk_dir) return false;
+    wmemcpy(l->walk_rel, rel, (size_t)n + 1);
+    l->walk_drl = n;
+    return true;
+}
+
+bool fs_walk_item(FsListing *l, const wchar_t *name, uint32_t attrs, uint64_t size, uint64_t mtime) {
+    if (fs_walk_stopped(l)) return false;
+    if (!l->walk_dir || l->walk_drl < 0) return true;   /* no folder, or a path too long */
+    int nl = (int)wcslen(name), drl = l->walk_drl;
+    if (!l->opt.hidden && (attrs & PLAT_ATTR_HIDDEN)) return true;
+    int rl = drl + (drl ? 1 : 0) + nl;
+    if (rl >= WALK_CAP) { plat_atomic_inc(&l->skipped); return true; }
+    if (drl) l->walk_rel[drl] = L'\\';
+    wmemcpy(l->walk_rel + rl - nl, name, (size_t)nl + 1);
+    QueryItem it = { name, nl, l->walk_rel, rl, attrs, (attrs & PLAT_ATTR_DIRECTORY) ? 0 : size, mtime };
+    int rank = QUERY_RANK_OTHER;
+    bool ok = true;
+    if (query_match(l->query, &it, &rank)) {
+        if (l->total >= FS_SEARCH_MAX) { plat_atomic_set(&l->truncated, 1); ok = false; }
+        else ok = add_entry(l, name, nl, attrs, size, mtime, hash_name(l->walk_rel, rl), l->walk_dir, rank);
+    }
+    l->walk_rel[drl] = 0;   /* the folder again, for the next item */
+    return ok;
+}
+
+FsListing *fs_search_walk(const wchar_t *root, Query *q, const FsOptions *options, FsWalkFn fn, void *ctx,
+                          void (*ctx_free)(void *ctx)) {
+    FsListing *l = start(root, options, q, NULL);
+    if (!l) { if (ctx_free) ctx_free(ctx); return NULL; }
+    l->walk_fn = fn;
+    l->walk_ctx = ctx;
+    l->walk_free = ctx_free;
+    l->walk_rel = malloc(sizeof(wchar_t) * WALK_CAP);
+    l->walk_drl = -1;
+    l->thread = plat_thread_start(walk_worker, l);
+    if (!l->thread) { l->refs = 1; release(l); return NULL; }
+    return l;
 }
 
 /* Walks one root to the end. Returns the root's own error, if it couldn't be read at all. */

@@ -63,6 +63,10 @@ void remoteview_retry(RemoteView *v);
 /* For operations: the connected location of a path and the folder or item in it. False when the location is not
  * ready (connecting, asking, failed or offline). */
 bool remoteview_target(const wchar_t *path, uint32_t *loc, uint32_t *caps, char *inner, int inner_cap);
+/* A name search below a folder of a connected location (UI thread), as fs_search. The walk lists the folders
+ * through the process, breadth first, on the listing's worker. NULL when the location is not connected. */
+struct Query;
+FsListing *remoteview_search(const wchar_t *path, struct Query *q, const FsOptions *o);
 
 /* The Win32-style error that a folder of a failed view shows (fs_items), for a remote error code. */
 uint32_t remoteview_error(int code);

@@ -11,6 +11,7 @@
 
 #include "plat.h"
 #include "addr.h"
+#include "query.h"
 #include "rpath.h"
 #include "util.h"
 
@@ -485,4 +486,91 @@ void remoteview_quit(void) {
         free(views[i]);
     }
     view_count = 0;
+}
+
+/* ---- search -------------------------------------------------------------------------------------------------- */
+
+#define SEARCH_MAX_FOLDERS 20000   /* a walk of a large server ends here: each folder is one request */
+
+typedef struct SearchCtx {
+    uint32_t loc;
+    uint64_t epoch;
+    char root[ADDR_MAX * 3];       /* the folder in the location, "/" or "/a/b" */
+} SearchCtx;
+
+/* One folder to walk: its path in the location (UTF-8) and below the search root (UTF-16, "a\\b"). */
+typedef struct SearchDir {
+    char *inner;
+    wchar_t *rel;
+} SearchDir;
+
+static uint32_t search_walk(FsListing *l, void *arg) {
+    SearchCtx *c = arg;
+    SearchDir *q = malloc(sizeof *q * 64);
+    int head = 0, tail = 0, cap = 64, walked = 0;
+    uint32_t err = 0;
+    if (!q) return PLAT_ERR_NOT_ENOUGH_MEMORY;
+    q[tail++] = (SearchDir){ _strdup(c->root), _wcsdup(L"") };
+    while (head < tail && !fs_walk_stopped(l)) {
+        SearchDir d = q[head++];
+        RemoteListing rl = { 0 };
+        int rc = d.inner && d.rel && remote_epoch() == c->epoch ? remote_list(c->loc, d.inner, &rl, NULL) : REMOTE_E_GONE;
+        if (rc != REMOTE_OK) {
+            if (walked == 0) err = remoteview_error(rc);   /* the root itself */
+            else fs_walk_skipped(l);
+        } else {
+            bool go = fs_walk_folder(l, d.rel);
+            for (int i = 0; go && i < rl.count; i++) {
+                const RemoteEntry *e = &rl.items[i];
+                wchar_t name[1024];
+                if (w_from_u8(name, countof(name), e->name, -1) <= 0) continue;
+                uint32_t attrs = (e->kind == REMOTE_DIR ? FS_ATTR_DIR : 0) |
+                                 (e->flags & REMOTE_F_HIDDEN ? FS_ATTR_HIDDEN : 0) |
+                                 (e->flags & REMOTE_F_READONLY ? FS_ATTR_READONLY : 0);
+                uint64_t mtime = e->mtime_ms > 0 ? (uint64_t)e->mtime_ms * 10000u + 116444736000000000ull : 0;
+                go = fs_walk_item(l, name, attrs, e->kind == REMOTE_DIR ? 0 : e->size, mtime);
+                if (!go || e->kind != REMOTE_DIR || walked + (tail - head) >= SEARCH_MAX_FOLDERS) continue;
+                if (e->flags & REMOTE_F_HIDDEN) continue;   /* as on this PC: no walk into hidden folders */
+                if (tail == cap) {
+                    if (head > 0) {   /* move the queue to the front before it grows */
+                        memmove(q, q + head, sizeof *q * (size_t)(tail - head));
+                        tail -= head;
+                        head = 0;
+                    }
+                    if (tail == cap) {
+                        SearchDir *bigger = realloc(q, sizeof *q * (size_t)cap * 2);
+                        if (!bigger) continue;
+                        q = bigger;
+                        cap *= 2;
+                    }
+                }
+                size_t il = strlen(d.inner) + strlen(e->name) + 2, wl = wcslen(d.rel) + wcslen(name) + 2;
+                SearchDir n = { malloc(il), malloc(sizeof(wchar_t) * wl) };
+                if (!n.inner || !n.rel) { free(n.inner); free(n.rel); continue; }
+                snprintf(n.inner, il, "%s%s%s", d.inner, strcmp(d.inner, "/") ? "/" : "", e->name);
+                _snwprintf(n.rel, wl, L"%ls%ls%ls", d.rel, d.rel[0] ? L"\\" : L"", name);
+                n.rel[wl - 1] = 0;
+                q[tail++] = n;
+            }
+            remote_listing_free(&rl);
+        }
+        walked++;
+        free(d.inner);
+        free(d.rel);
+    }
+    while (head < tail) { free(q[head].inner); free(q[head].rel); head++; }
+    free(q);
+    return err;
+}
+
+FsListing *remoteview_search(const wchar_t *path, struct Query *q, const FsOptions *o) {
+    SearchCtx *c = calloc(1, sizeof *c);
+    uint32_t caps;
+    if (!c || !remoteview_target(path, &c->loc, &caps, c->root, sizeof c->root)) {
+        free(c);
+        query_free(q);
+        return NULL;
+    }
+    c->epoch = remote_epoch();
+    return fs_search_walk(path, q, o, search_walk, c, free);
 }
