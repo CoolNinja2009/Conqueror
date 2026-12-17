@@ -54,7 +54,21 @@ static struct {
     float volume;
     bool volume_drag;
     bool over_ui;                /* the mouse is on a control: clicks there aren't the video's */
+    /* The keyboard: Tab walks the controls (kbd), and the focused control takes Enter and Space. */
+    bool kbd;                    /* the last focus move was Tab; a mouse move ends it */
+    BareId focus;                /* Bare's focus at the last frame */
+    BareId opener;               /* the control that opened the menu from the keyboard */
+    BareId refocus;              /* focus this next frame (0: none) */
+    bool blur, focus_menu;       /* blur next frame; focus the first row of the menu that opens */
+    Menu last_menu;
 } U;
+
+static void volume_control(void);
+
+/* Enter or Space on a focused control: the same as a click. */
+static bool key_pressed(BareState st) {
+    return st.focused && (bare_key_pressed(BARE_KEY_ENTER) || bare_key_pressed(BARE_KEY_SPACE));
+}
 
 #define MARK() do { if (bare_this().hovered) U.over_ui = true; } while (0)
 
@@ -71,10 +85,10 @@ static void icon(uint32_t cp, float size, BareColor color) {
 static bool icon_button(BareId id, const char *name, uint32_t cp, float size, float box, bool on) {
     bool clicked = false;
     bare_row(.id = id, .width = box, .height = box, .radius = box * 0.3f, .align = BARE_CENTER, .justify = BARE_CENTER,
-             .a11y = { .role = BARE_ROLE_BUTTON, .label = name },
+             .a11y = { .role = BARE_ROLE_BUTTON, .label = name }, .focusable = true,
              .color = on ? BARE_RGBA(72, 160, 255, 70) : BARE_CLEAR, .hover = { .color = HOVER },
              .press = { .scale = 0.9f }, .cursor = BARE_CURSOR_HAND, .animate = FADE) {
-        clicked = bare_this().clicked;
+        clicked = bare_this().clicked || key_pressed(bare_this());
         icon(cp, size, BARE_WHITE);
     }
     return clicked;
@@ -100,9 +114,10 @@ static double now(void) { return bare_time(); }
 static bool menu_row(BareId id, const char *label, const char *detail, bool checked) {
     bool clicked = false;
     bare_row(.id = id, .width = BARE_GROW, .pad = { 7, 12, 7, 8 }, .gap = 8, .radius = 8, .align = BARE_CENTER,
-             .a11y = { .role = BARE_ROLE_MENU_ITEM, .label = label, .help = detail, .checked = checked },
+             .a11y = { .role = BARE_ROLE_MENU_ITEM, .label = label, .help = detail, .checked = checked }, .focusable = true,
              .hover = { .color = HOVER }, .cursor = BARE_CURSOR_HAND, .animate = FADE) {
-        clicked = bare_this().clicked;
+        clicked = bare_this().clicked || key_pressed(bare_this());
+        if (U.focus_menu) { bare_focus(id); U.focus_menu = false; }   /* a menu opened from the keyboard */
         bare_row(.width = 16, .justify = BARE_CENTER) {
             if (checked) icon(IC_CHECK, 12, ACCENT);
         }
@@ -247,7 +262,15 @@ static void menu_panel(BareVec2 size) {
                                                            "Player" }) {
         MARK();
         switch (U.menu) {
-        case MENU_AUDIO: menu_heading("AUDIO"); tracks_menu("audio", "aid"); break;
+        case MENU_AUDIO:
+            if (size.x < 560) {   /* a narrow window has no room for Volume in the controls */
+                menu_heading("VOLUME");
+                if (U.focus_menu) { bare_focus(BARE_ID("mute")); U.focus_menu = false; }   /* the menu's first control */
+                bare_row(.width = BARE_GROW, .pad = { 0, 8, 4, 4 }, .gap = 4, .align = BARE_CENTER) { volume_control(); }
+            }
+            menu_heading("AUDIO");
+            tracks_menu("audio", "aid");
+            break;
         case MENU_SUBS: menu_heading("SUBTITLES"); tracks_menu("sub", "sid"); break;
         case MENU_SPEED: menu_heading("SPEED"); speed_menu(); break;
         case MENU_PLAYLIST: playlist_menu(); break;
@@ -276,6 +299,7 @@ static void timeline(void) {
     fmt_time(at_b, sizeof at_b, dur);
     snprintf(at_text, sizeof at_text, "%s of %s", at_a, at_b);
     bare_stack(.id = BARE_ID("seek"), .width = BARE_GROW, .height = 22, .align = BARE_CENTER, .cursor = dur > 0 ? BARE_CURSOR_HAND : 0,
+               .focusable = dur > 0,   /* the arrow keys seek (mpv's keys) */
                .a11y = { .role = BARE_ROLE_SLIDER, .label = "Position", .value = at_text, .read_only = dur <= 0,
                          .now = (float)(P.pos > 0 ? P.pos : 0), .max = (float)dur }) {
         BareState st = bare_this();
@@ -410,10 +434,11 @@ static void bottom_panel(BareVec2 size, bool show) {
                 fmt_time(a, sizeof a, U.dragging ? U.drag_t : P.pos);
                 fmt_time(b, sizeof b, U.remaining && P.dur > 0 ? P.dur - (P.pos > 0 ? P.pos : 0) : P.dur);
                 snprintf(t, sizeof t, P.dur > 0 ? (U.remaining ? "%s / -%s" : "%s / %s") : "%s", a, b);
-                bare_row(.pad = { 4, 8, 4, 8 }, .radius = 8, .hover = { .color = HOVER }, .cursor = BARE_CURSOR_HAND,
+                bare_row(.id = BARE_ID("time"), .pad = { 4, 8, 4, 8 }, .radius = 8, .hover = { .color = HOVER },
+                         .cursor = BARE_CURSOR_HAND, .focusable = true,
                          .a11y = { .role = BARE_ROLE_BUTTON, .label = t,
                                    .help = U.remaining ? "Show the length" : "Show the time left" }) {
-                    if (bare_this().clicked) U.remaining = !U.remaining;
+                    if (bare_this().clicked || key_pressed(bare_this())) U.remaining = !U.remaining;
                     bare_text(t, .size = 13, .color = BARE_WHITE, .nowrap = true);
                 }
                 const char *chap;
@@ -428,8 +453,8 @@ static void bottom_panel(BareVec2 size, bool show) {
                     bare_row(.id = BARE_ID("speed_btn"), .height = 32, .pad = { 0, 8, 0, 8 }, .radius = 9, .align = BARE_CENTER,
                              .a11y = { .role = BARE_ROLE_BUTTON, .label = sp_name },
                              .color = fabs(P.speed - 1) > 0.001 ? BARE_RGBA(72, 160, 255, 70) : BARE_CLEAR,
-                             .hover = { .color = HOVER }, .cursor = BARE_CURSOR_HAND) {
-                        if (bare_this().clicked) U.menu = U.menu == MENU_SPEED ? MENU_NONE : MENU_SPEED;
+                             .hover = { .color = HOVER }, .cursor = BARE_CURSOR_HAND, .focusable = true) {
+                        if (bare_this().clicked || key_pressed(bare_this())) U.menu = U.menu == MENU_SPEED ? MENU_NONE : MENU_SPEED;
                         bare_text(sp, .size = 12, .weight = BARE_SEMIBOLD, .color = BARE_WHITE, .nowrap = true);
                     }
                     if (P.plcount > 1 && icon_button(BARE_ID("list"), "Playlist", IC_LIST, 14, 36, U.menu == MENU_PLAYLIST))
@@ -470,14 +495,14 @@ static void up_next(BareVec2 size) {
                   .ellipsis = true);
         bare_row(.gap = 8) {
             bare_row(.pad = { 7, 14, 7, 12 }, .gap = 6, .radius = 10, .color = ACCENT, .align = BARE_CENTER, .press = { .scale = 0.95f },
-                     .cursor = BARE_CURSOR_HAND, .a11y = { BARE_ROLE_BUTTON }) {
-                if (bare_this().clicked) { U.upnext_at = 0; mpv_cmd("playlist-next", NULL, NULL); mpv_set_flag("pause", false); }
+                     .cursor = BARE_CURSOR_HAND, .a11y = { BARE_ROLE_BUTTON }, .focusable = true) {
+                if (bare_this().clicked || key_pressed(bare_this())) { U.upnext_at = 0; mpv_cmd("playlist-next", NULL, NULL); mpv_set_flag("pause", false); }
                 icon(IC_PLAY, 11, BARE_WHITE);
                 bare_text("Play now", .size = 13, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
             }
             bare_row(.pad = { 7, 14, 7, 14 }, .radius = 10, .color = HOVER, .press = { .scale = 0.95f }, .cursor = BARE_CURSOR_HAND,
-                     .a11y = { BARE_ROLE_BUTTON }) {
-                if (bare_this().clicked) U.upnext_cancelled = true;
+                     .a11y = { BARE_ROLE_BUTTON }, .focusable = true) {
+                if (bare_this().clicked || key_pressed(bare_this())) U.upnext_cancelled = true;
                 bare_text("Cancel", .size = 13, .color = BARE_WHITE);
             }
         }
@@ -492,8 +517,8 @@ static void centre(BareVec2 size, bool show) {
             icon(IC_OPEN, 34, DIM);
             bare_text("Drop a video here", .size = 18, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
             bare_row(.pad = { 9, 18, 9, 18 }, .radius = 12, .color = ACCENT, .press = { .scale = 0.95f }, .cursor = BARE_CURSOR_HAND,
-                     .a11y = { BARE_ROLE_BUTTON }) {
-                if (bare_this().clicked) bare_file_dialog(BARE_ID("openfile"), BARE_FILE_OPEN, NULL, NULL);
+                     .a11y = { BARE_ROLE_BUTTON }, .focusable = true) {
+                if (bare_this().clicked || key_pressed(bare_this())) bare_file_dialog(BARE_ID("openfile"), BARE_FILE_OPEN, NULL, NULL);
                 bare_text("Open a file", .size = 14, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
             }
         }
@@ -550,10 +575,20 @@ bool ui_key(WPARAM vk) {
     if (vk == VK_OEM_COMMA && GetKeyState(VK_CONTROL) < 0) { opts_toggle(); return true; }
     if (vk == VK_ESCAPE && opts_open()) { opts_toggle(); return true; }
     if (vk == VK_ESCAPE && U.menu != MENU_NONE) { U.menu = MENU_NONE; bare_wake(); return true; }
+    if (vk == VK_ESCAPE && U.kbd && U.focus) { U.blur = true; bare_wake(); return true; }   /* back to the video's keys */
     if (vk == VK_ESCAPE && P.pip) { win_pip(false); return true; }
     /* Alt+P: mpv keeps P (pause) and Shift+P */
     if (vk == 'P' && GetKeyState(VK_MENU) < 0 && GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_SHIFT) >= 0) { win_pip(!P.pip); return true; }
     return false;
+}
+
+bool ui_wants_key(WPARAM vk) {
+    if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0) return false;
+    if (vk == VK_TAB) { U.kbd = true; bare_wake(); return true; }
+    if (!U.kbd || !U.focus) return false;
+    if (vk == VK_RETURN || vk == VK_SPACE) return true;
+    bool arrow = vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN || vk == VK_HOME || vk == VK_END;
+    return arrow && U.focus == BARE_ID("volume");
 }
 
 bool ui_over_controls(void) { return U.over_ui || U.menu != MENU_NONE || opts_open(); }
@@ -622,10 +657,18 @@ void ui_frame(void) {
     GetWindowRect(P.overlay, &wr);
     HWND at = GetAncestor(WindowFromPoint(cp), GA_ROOT);
     bool inside = PtInRect(&wr, cp) && (at == P.overlay || at == P.video);
-    if (m.x != U.mouse.x || m.y != U.mouse.y) { U.mouse = m; if (inside) P.last_input = now(); }
+    if (m.x != U.mouse.x || m.y != U.mouse.y) { U.mouse = m; U.kbd = false; if (inside) P.last_input = now(); }
+    if (U.blur) { bare_focus(0); U.blur = false; U.kbd = false; }
+    if (U.refocus) { bare_focus(U.refocus); U.refocus = 0; }
+    U.focus = bare_focused();
+    if (U.menu != U.last_menu) {   /* a menu opened or closed from the keyboard: focus moves into it and back */
+        if (U.kbd && U.menu != MENU_NONE && U.last_menu == MENU_NONE) { U.opener = U.focus; U.focus_menu = true; }
+        if (U.kbd && U.menu == MENU_NONE && U.opener) { U.refocus = U.opener; U.opener = 0; bare_wake(); }
+        U.last_menu = U.menu;
+    }
     double idle_for = now() - P.last_input;
     bool show = (inside && idle_for < HIDE_AFTER) || P.pause || P.eof || P.idle || U.menu != MENU_NONE || U.dragging ||
-                U.panel_hover || U.volume_drag || opts_open();
+                U.panel_hover || U.volume_drag || opts_open() || (U.kbd && U.focus);
     if (inside && !show) P.hide_cursor = true;
     else P.hide_cursor = false;
     if (show && !P.pause && !P.eof && U.menu == MENU_NONE) bare_wake_in((float)(HIDE_AFTER - idle_for + 0.05));

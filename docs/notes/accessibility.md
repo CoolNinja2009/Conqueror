@@ -4,8 +4,8 @@ Status: parts 1, 2 and 3 are built (Bare `src/core/a11y.c`, `src/backend/uia_win
 `src/backend/contrast_win32.c`, `tests/test_a11y.c`; every Conqueror screen and Conqueror Player). Part 3 added the
 high-contrast colours, the focus ring, Tab that stays inside a dialog, and setting a slider's value. The scripted
 keyboard pass is in `docs/notes/m5-a11y-keyboard-pass.md`. The automated FastPass checks pass on every screen (see
-"Checks"). The first Narrator run is done, with two findings. A real contrast theme is still open (TASKS.md,
-"Accessibility, part 3").
+"Checks"). The first Narrator run is done, and its two findings are fixed. A Narrator check of the fixes and a
+real contrast theme are still open (TASKS.md, "Accessibility, part 3").
 
 Rows not declared: a list or table whose items come from `bare_visible` in the box that has the role, with `.index`
 and `.count` on each item, has `virt` set. Its ItemContainer hands out a placeholder for a position not declared
@@ -103,12 +103,15 @@ Narrator's speech recap):
 - Rename (F2 with two items): "Rename items window, New name (# for a number), edit, Rename 2 items". Esc goes back
   to the table and its row.
 
-Findings, not fixed yet:
+Findings, fixed on 2026-12-17 (checked through UI Automation and Axe.Windows; not yet with Narrator):
 
-1. Each file row says "read-only". The row has a value (its type), so it has a Value pattern, and that value can't
-   be set. Windows Explorer's rows don't say this.
-2. Conqueror Player: Tab doesn't reach its controls (`icon_button` and the Volume slider aren't focusable), and
-   under 560 pixels wide the window hides Volume. So a slider value set through Narrator wasn't checked.
+1. Each file row said "read-only": the row's details were a Value pattern that can't be set. Now an item (list
+   item, row, tree item) has no Value pattern, and its details come first in its item status (Bare
+   `uia_win32.c`). Fields and combo boxes keep the Value pattern.
+2. Conqueror Player: Tab didn't reach the controls, and under 560 pixels wide the window hid Volume. Now the
+   buttons, the menu rows, Position and Volume take the focus (`src/play/ui.c` `ui_wants_key`), and the Audio
+   track menu has Mute and Volume in a narrow window. With keys posted to a test Player: Tab walked every control,
+   Enter on Audio track opened the menu on Mute, and Left twice on Volume gave 98 from 100.
 
 For the next run: Narrator keeps the release of Alt from its own commands (Narrator+Alt+X for the recap) when the
 keys are sent by SendInput. Windows then holds Alt down, and later keys become Alt+Tab or Alt+letter. Release

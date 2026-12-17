@@ -11,6 +11,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Narrator findings fixed (milestone 5)
+- Changed: Bare `src/backend/uia_win32.c`: an item (list item, row, tree item) has no Value pattern; its details,
+  then its status, are its item status, and a change raises ItemStatus. `include/bare.h` comment. Conqueror
+  `src/play/ui.c`, `ui.h`, `play.c`: the Player's buttons, menu rows, Position and Volume take the focus;
+  `ui_wants_key` gives Tab, and Enter, Space and Volume's arrows on a focused control, to Bare; Esc gives the keys
+  back to mpv; a menu opened from the keyboard takes the focus and gives it back; in a narrow window the Audio
+  track menu has Mute and Volume. README and `docs/notes/accessibility.md` updated.
+- Checked: UI Automation on a test Conqueror (rows: no Value pattern, item status "Folder, size 54 KB, ..."; the
+  search field keeps its Value pattern). Keys posted to a test Player: Tab walked every control, Enter opened Audio
+  track on Mute, Volume went 100 to 98 to 99. Axe.Windows: main light and Liquid, thumbnails, home, Player: 0
+  errors. Bare a11y 16/16; Conqueror Debug and Release ctest 17/17.
+- Open: the owner chose to skip the Narrator check of the fixes (TASKS item).
+
 ## 2026-12-17, claude, Narrator run (milestone 5)
 - Checked: Narrator with real keys on a test Conqueror (Release, fresh state, the media fixture) and a test Player,
   with the owner away from the PC. The palette, search, Settings tabs, the file table and Rename read correctly

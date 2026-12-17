@@ -380,9 +380,12 @@ work); claude starts with accessibility and motion, which need nothing from them
   `docs/notes/accessibility.md`). The Narrator run, 2026-12-17: the palette, search, Settings, the file table and
   Rename read correctly (`docs/notes/accessibility.md`). Left: the two Narrator findings below; a slider value
   set by Narrator; a real contrast theme and the Player in it stay with the owner.
-- [ ] `[claude]` Narrator findings: (1) file rows say "read-only" (their Value pattern); (2) Conqueror Player:
-  Tab doesn't reach the controls and Volume, and a window under 560 pixels hides Volume. Then set Volume
-  through Narrator.
+- [x] `[claude]` Narrator findings: (1) file rows say "read-only" (their Value pattern); (2) Conqueror Player:
+  Tab doesn't reach the controls and Volume, and a window under 560 pixels hides Volume. Done 2026-12-17: rows
+  give their details as item status; the Player's controls take the focus, and a narrow Player has Volume in the
+  Audio track menu. Checked through UI Automation, posted keys and Axe.Windows.
+- [ ] `[owner]` Narrator check of these fixes: a file row without "read-only", and the Player's Volume set with
+  Tab and the arrow keys while Narrator runs. It needs the PC for about 5 minutes.
 - [x] `[claude]` Liquid motion: one motion system for every interaction (feedback 90–140 ms, panels 160–240 ms,
   retargeting from the current position, menus emerging from their control, no animation inherited by recycled
   rows), opaque surfaces and a manual motion setting, redraw only while something moves; measured frame times.

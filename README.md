@@ -322,8 +322,12 @@ What's saved now:
   - **picture in picture** (Alt+P or the button at the top): a small window above everything in a corner;
   - right-click for everything, including screenshots, statistics and **All mpv options, commands and keys**
     (Ctrl+,): every option mpv has, with its choices and default, changed live and kept in
-    `%APPDATA%\Conqueror\player.conf`; any mpv command; every key binding.
-  Every key goes to mpv as a keypress using mpv's own Windows key names: special keys and the keypad (both with
+    `%APPDATA%\Conqueror\player.conf`; any mpv command; every key binding;
+  - **the keyboard**: Tab and Shift+Tab move through the controls (they stay on screen while one has the focus),
+    Enter or Space presses the focused control, the arrow keys move a focused Volume, and Esc gives the keys back
+    to mpv. A menu opened from the keyboard takes the focus, and the focus goes back to its button when it closes.
+    In a window narrower than 560 pixels, Volume and Mute are in the Audio track menu.
+  Every other key goes to mpv as a keypress using mpv's own Windows key names: special keys and the keypad (both with
   Num Lock on and off, told apart from the navigation keys by the extended-key bit) by their mpv names, all other
   keys by the text the current layout produces with Shift and Caps Lock applied, and mpv's modifier state (Left
   Ctrl + Right Alt is AltGr, a character rather than a chord). So mpv's default bindings and any bindings in the

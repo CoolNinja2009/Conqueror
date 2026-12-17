@@ -548,6 +548,7 @@ static void text_key_name(int cp, char *out, size_t cap) {
 }
 
 static bool char_consumed;   /* a WM_CHAR follows a key-down already sent to mpv */
+static bool bare_took_key;   /* the last key-down went to the controls: so does its WM_CHAR */
 
 /* True when the key was taken (nothing more from this message). */
 static bool key_down(WPARAM vk, LPARAM lp) {
@@ -682,10 +683,13 @@ static LRESULT CALLBACK overlay_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
         P.last_input = bare_time();
         if (opts_typing() && !(wp == VK_ESCAPE || (wp == VK_OEM_COMMA && GetKeyState(VK_CONTROL) < 0))) break;   /* typing in a field */
+        bare_took_key = ui_wants_key(wp);
+        if (bare_took_key) break;
         if (key_down(wp, lp)) return 0;
         break;
     case WM_CHAR:
         if (opts_typing()) break;
+        if (bare_took_key) { bare_took_key = false; break; }
         key_char(wp);
         return 0;
     case WM_MOUSEMOVE:
