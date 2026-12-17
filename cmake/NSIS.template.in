@@ -21,6 +21,11 @@ SetCompressor @CPACK_NSIS_COMPRESSOR@
 !define APP_KEY "Software\Conqueror"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Conqueror"
 !define ARC_PROGID "Conqueror.Archive"
+!define AUD_PROGID "Conqueror.Audio"
+!define PLAYER_EXE "ConquerorPlayer.exe"
+!define PLAYER_APP "Conqueror Player"
+!define PLAYER_CAPS "Software\Conqueror\Player\Capabilities"
+!define AUD_PREV "Conqueror.Previous"   ; the value that keeps the earlier default of an audio type
 !define CLASSES "Software\Classes"
 @CPACK_NSIS_DEFINES@
 
@@ -246,6 +251,76 @@ FunctionEnd
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'   ; SHCNE_ASSOCCHANGED
 !macroend
 
+; Audio associations, on by default with the player (owner request). For each audio type, Conqueror Player:
+;   - goes in Open with (OpenWithProgids) and in Settings > Default apps (Capabilities, RegisteredApplications);
+;   - becomes the default when the user hasn't picked one in Windows (the default value of the type's key; the
+;     earlier value is kept in ${AUD_PREV} and comes back on uninstall).
+; Windows doesn't let a program replace a default that the user picked (UserChoice). For those types, setup offers
+; to open Conqueror Player's page in Default apps, where one click sets them all.
+!macro AUD_TYPES op
+  !insertmacro ${op} ".mp3"
+  !insertmacro ${op} ".flac"
+  !insertmacro ${op} ".wav"
+  !insertmacro ${op} ".ogg"
+  !insertmacro ${op} ".oga"
+  !insertmacro ${op} ".opus"
+  !insertmacro ${op} ".m4a"
+  !insertmacro ${op} ".aac"
+  !insertmacro ${op} ".wma"
+  !insertmacro ${op} ".aif"
+  !insertmacro ${op} ".aiff"
+  !insertmacro ${op} ".caf"
+  !insertmacro ${op} ".ape"
+  !insertmacro ${op} ".wv"
+  !insertmacro ${op} ".mka"
+  !insertmacro ${op} ".ac3"
+  !insertmacro ${op} ".dts"
+  !insertmacro ${op} ".mpc"
+!macroend
+; $R9 = 1 after this when a type has a default that the user picked in Windows and that isn't Conqueror Player
+!macro AUD_ADD ext
+  WriteRegStr HKCU "${CLASSES}\${ext}\OpenWithProgids" "${AUD_PROGID}" ""
+  WriteRegStr HKCU "${CLASSES}\Applications\${PLAYER_EXE}\SupportedTypes" "${ext}" ""
+  WriteRegStr HKCU "${PLAYER_CAPS}\FileAssociations" "${ext}" "${AUD_PROGID}"
+  ReadRegStr $0 HKCU "${CLASSES}\${ext}" ""
+  ${If} $0 != "${AUD_PROGID}"
+    WriteRegStr HKCU "${CLASSES}\${ext}" "${AUD_PREV}" "$0"
+    WriteRegStr HKCU "${CLASSES}\${ext}" "" "${AUD_PROGID}"
+  ${EndIf}
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\${ext}\UserChoice" "ProgId"
+  ${If} $0 == ""
+    ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\${ext}\UserChoiceLatest\ProgId" "ProgId"
+  ${EndIf}
+  ${If} $0 != ""
+  ${AndIf} $0 != "${AUD_PROGID}"
+  ${AndIf} $0 != "Applications\${PLAYER_EXE}"
+    StrCpy $R9 1
+  ${EndIf}
+!macroend
+!macro AUD_REMOVE ext
+  DeleteRegValue HKCU "${CLASSES}\${ext}\OpenWithProgids" "${AUD_PROGID}"
+  DeleteRegKey /ifempty HKCU "${CLASSES}\${ext}\OpenWithProgids"
+  ReadRegStr $0 HKCU "${CLASSES}\${ext}" ""
+  ${If} $0 == "${AUD_PROGID}"
+    ReadRegStr $1 HKCU "${CLASSES}\${ext}" "${AUD_PREV}"
+    ${If} $1 == ""
+      DeleteRegValue HKCU "${CLASSES}\${ext}" ""
+    ${Else}
+      WriteRegStr HKCU "${CLASSES}\${ext}" "" "$1"
+    ${EndIf}
+  ${EndIf}
+  DeleteRegValue HKCU "${CLASSES}\${ext}" "${AUD_PREV}"
+  DeleteRegKey /ifempty HKCU "${CLASSES}\${ext}"
+!macroend
+!macro AUD_FORGET
+  !insertmacro AUD_TYPES AUD_REMOVE
+  DeleteRegKey HKCU "${CLASSES}\${AUD_PROGID}"
+  DeleteRegKey HKCU "${CLASSES}\Applications\${PLAYER_EXE}"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "${PLAYER_APP}"
+  DeleteRegKey HKCU "Software\Conqueror\Player"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'   ; SHCNE_ASSOCCHANGED
+!macroend
+
 Section "${APP}" SecApp
   SectionIn RO
   Call WaitForClose
@@ -272,6 +347,7 @@ Section "${APP}" SecApp
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "$DESKTOP\${APP}.lnk"
   !insertmacro ARC_FORGET
+  !insertmacro AUD_FORGET
 
   WriteRegStr HKCU "${APP_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${APP_KEY}" "Version" "${VERSION}"
@@ -298,6 +374,32 @@ Section "Conqueror Player" SecPlayer
   SetOutPath "$INSTDIR\licenses\mpv"
   File /r "${INST_DIR}\player\licenses\mpv\*.*"
   SetOutPath "$INSTDIR"
+SectionEnd
+
+Section "Play audio files in Conqueror Player" SecAudio
+  ${IfNot} ${FileExists} "$INSTDIR\${PLAYER_EXE}"
+    Return   ; the player option isn't chosen
+  ${EndIf}
+  WriteRegStr HKCU "${CLASSES}\${AUD_PROGID}" "" "Audio file"
+  WriteRegStr HKCU "${CLASSES}\${AUD_PROGID}" "FriendlyTypeName" "Audio file"
+  WriteRegStr HKCU "${CLASSES}\${AUD_PROGID}\DefaultIcon" "" "$INSTDIR\${PLAYER_EXE},0"
+  WriteRegStr HKCU "${CLASSES}\${AUD_PROGID}\shell\open" "" "Play in ${PLAYER_APP}"
+  WriteRegStr HKCU "${CLASSES}\${AUD_PROGID}\shell\open\command" "" '"$INSTDIR\${PLAYER_EXE}" -- "%1"'
+  WriteRegStr HKCU "${CLASSES}\Applications\${PLAYER_EXE}" "FriendlyAppName" "${PLAYER_APP}"
+  WriteRegStr HKCU "${CLASSES}\Applications\${PLAYER_EXE}\shell\open\command" "" '"$INSTDIR\${PLAYER_EXE}" -- "%1"'
+  WriteRegStr HKCU "${PLAYER_CAPS}" "ApplicationName" "${PLAYER_APP}"
+  WriteRegStr HKCU "${PLAYER_CAPS}" "ApplicationDescription" "Plays audio and video files, with a visualiser for audio."
+  WriteRegStr HKCU "${PLAYER_CAPS}" "ApplicationIcon" "$INSTDIR\${PLAYER_EXE},0"
+  WriteRegStr HKCU "Software\RegisteredApplications" "${PLAYER_APP}" "${PLAYER_CAPS}"
+  StrCpy $R9 0
+  !insertmacro AUD_TYPES AUD_ADD
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'   ; SHCNE_ASSOCCHANGED
+  ${If} $R9 == 1
+  ${AndIfNot} ${Silent}
+    MessageBox MB_YESNO|MB_ICONQUESTION "You picked another app for some audio types in Windows, and only you can change that.$\r$\n$\r$\nOpen Default apps to set ${PLAYER_APP} for all audio types?" IDNO aud_kept
+    ExecShell "open" "ms-settings:defaultapps?registeredAppUser=Conqueror%20Player"
+    aud_kept:
+  ${EndIf}
 SectionEnd
 !endif
 
@@ -407,6 +509,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecApp} "The app, the runtime it needs and its license notices."
 !ifdef SPLORER_PLAYER
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPlayer} "Play videos in ${APP}'s own player, with mpv inside: previews on the seek bar and on video tiles, Up next, picture in picture and every mpv option. Without it, Play uses mpv or VLC if you have one, else Windows' player."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecAudio} "Open MP3, FLAC, WAV, Ogg, M4A and other audio files in ${PLAYER_APP}, with its visualiser. Needs ${PLAYER_APP}. If you picked another app for a type, setup offers to open Default apps."
 !endif
 !ifdef SPLORER_GOZ
   !insertmacro MUI_DESCRIPTION_TEXT ${SecGoz} "Search whole drives at once: goz keeps an index of your NTFS drives as a Windows service. Windows asks for an administrator. Without it, search walks your folders."
@@ -454,6 +557,7 @@ Section "Uninstall"
   Delete "$DESKTOP\${APP}.lnk"
   !insertmacro REMOVE_BUNDLED_PLAYER
   !insertmacro ARC_FORGET
+  !insertmacro AUD_FORGET
 
   ; only what this installer copied (CPack's list), never the whole folder
 @CPACK_NSIS_DELETE_FILES@
