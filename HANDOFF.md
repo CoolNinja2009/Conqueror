@@ -11,6 +11,70 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Video editor review fixes (milestone 13, task m13-video-edit)
+- Changed (not committed):
+  - `src/vedit/plan.c`, `vedit_video_filters`: the color filters no longer use `eq`, because the bundled LGPL
+    ffmpeg has no `eq` (it is GPL only). Brightness and contrast use
+    `lutyuv=y=clip((val-(minval+maxval)/2)*<C>+(minval+maxval)/2+<B>*(maxval-minval)\,minval\,maxval)`, and
+    saturation uses `hue=s=<S>`. Each part shows only when its value is not the default. The export and the
+    mpv preview use the same text.
+  - `src/vedit/plan.c`, `vedit_plan_build`: an encode plan with `caps` NULL now fails with "ffmpeg has no encoder
+    for this video." Before, `build_encode` read `caps->libx264` and Conqueror crashed when `ffmpeg -encoders`
+    failed (export sheet estimate, Export, "Encode again"). `src/vedit/vedit.h`: the comment tells that caps
+    can be NULL.
+  - `tests/test_vedit.c`: the expected graphs for the color filters, and a test for an encode plan and a copy plan
+    with `caps` NULL.
+  - `docs/notes/video-editor.md`: the limit line about `eq` now tells which filters replace it.
+- Checked:
+  - `cmake --build build-m13-edit --config Release`: no errors, no warnings.
+  - `ctest -R vedit -V`: `test_vedit_cut` uses the bundled ffmpeg (`build-m13-edit\bin\Release\ffmpeg.exe`, the
+    same SHA256 as `.deps\ffmpeg-n8.1.3-lgpl\bin\ffmpeg.exe`, which has `lutyuv` and `hue` and no `eq`).
+    vedit: 532 checks, 0 failed. vedit_cut: 306 checks, 0 failed (`test_encode_filters` passes).
+  - `ctest --test-dir build-m13-edit -C Release`: 32 of 32 tests pass.
+  - The preview text with the bundled `libmpv-2.dll` (a small ctypes script, a `%TEMP%` fixture video):
+    `lavfi=[lutyuv=...\,minval\,maxval),hue=s=1.5,scale=w=640:h=-2]` plays with no warning. The same text
+    without `\,` fails with "No such filter", so the escape is necessary.
+- Open:
+  - The color result of `lutyuv` and `hue` is near to `eq`, but not the same. The owner can compare the look.
+  - The other open items of the entry below stay (no libx264 in the bundled build, the license notices of the
+    static libraries, the installer test, the owner checks). The notices are in the next task of milestone 13.
+
+## 2026-12-17, claude, Video editor (milestone 13, task m13-video-edit)
+- Changed (not committed):
+  - Core: `src/vedit/` (edit list, keyframe index, parsers, copy check, plan builder, `run.c`, `probe.c`, the
+    minimal `export.c`), `cmake/vedit.cmake`, `tests/test_vedit.c`, `tests/test_vedit_cut.c`.
+  - Bundled LGPL ffmpeg: fetch in `cmake/vedit.cmake`, install rules in `cmake/packaging.cmake`,
+    `third_party/ffmpeg/`, `THIRD_PARTIES.md`, `tools/test_installer.ps1`, `README.md`.
+  - UI: `src/ui_vedit.c`, `src/ui_vedit.h`, `src/ui_vedit_preview.c`, and small edits in `src/main.c`,
+    `src/ui_chrome.c`, `src/ui_panels.c`, `src/ui_context.c`, `src/app.h`, `src/play/mpvlib.c`,
+    `src/play/thumbs.c`. 24 commands in `src/ui_commands.c`, `src/ui_commands.h` and `docs/notes/commands.md`.
+  - Notes: `docs/notes/video-editor.md` (the recipe, the plan interface, the limits, the export task),
+    `docs/notes/m13-wording.md`, `docs/plans/m13-video-edit.md`.
+- Checked:
+  - Bare captures of the workspace at 1280 x 800 and 1100 x 700, in Liquid dark and Normal light, with a fixture
+    video of 20 s, three clips, one selected and the filter panel open. The tab with the unsaved dot, the header,
+    the preview, the tools and the timeline with frames and the playhead show, with no cut text. The filter
+    panel scrolls when the window is low.
+  - Recording (20 fps, 14 s, Liquid dark, 1100 x 700): open, scrub, split (1 clip to 2), scrub, delete (1 clip,
+    8 s), undo (2 clips) and the export sheet. The playhead and the clip count change after each step. I found
+    nothing to correct, so I changed no UI file in this step.
+  - Step 4 checks (see the step 4 report): copy export keeps the source packets, Stop leaves no file, no libmpv
+    and no ffmpeg cases show a clear message, quit joins the threads.
+  - Captures and the recording stay under `%TEMP%`, not in the repository.
+- Open:
+  - The bundled LGPL ffmpeg has no `eq` filter. `src/vedit/plan.c` uses `eq` for brightness, contrast and
+    saturation, so `vedit_cut` fails 5 checks (`test_encode_filters`) and an Encode export with these filters
+    fails with "Filter not found". The tested fix is `hue=s=<S>,lutyuv=y=clip((val-maxval/2)*<C>+maxval/2+<B>*maxval\,minval\,maxval)`.
+    It needs changes in `plan.c` and in the expected graphs of `tests/test_vedit.c`.
+  - The bundled build has no libx264. The encode uses `libopenh264`, `h264_mf` or a hardware encoder.
+  - The build links many libraries in statically. Their license notices are not collected in `licenses\ffmpeg`.
+  - The installer is about 120 MB with ffmpeg. `tools/test_installer.ps1` did not run, because a real install
+    exists on this account.
+  - In the Liquid look, the `:` address bar is hidden while the workspace shows. Ctrl+K works.
+  - The owner must check: Narrator on the workspace, an install on a clean machine, the license of the pinned
+    build, and real camera and phone videos (variable frame rate, rotation, HEVC).
+  - TASKS.md: the main session sets the task to done after the review.
+
 ## 2026-12-17, claude, Safe saving review fixes (milestone 10, task m10-safe-saving)
 - Changed (not committed):
   - `src/ui_coder.c`, deleted bar: `Close` no longer frees the document inside the bar. It sets `close_req`, and

@@ -184,11 +184,40 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:coder eol [eol]` | Sets the line endings that the next save uses: crlf, lf or cr. Without a word, it opens the menu. |  |  |
 | `:coder reload` | Shows the text of the file on disk. It is one undo step: Ctrl+Z gives back your text. |  |  |
 | `:coder compare` | Opens a read-only "Compare: {name}" document with the differences between the file on disk (`-` lines) and the editor (`+` lines). |  |  |
+| `:edit [video]` | Opens the video in the video editor. Without a video, it opens the selected video, or shows the editor. |  |  |
+| `:edit add [videos...]` | Adds the videos (or the selection) at the end of the timeline. |  |  |
+| `:edit split` | Splits the clip at the playhead. | S | video editor keys |
+| `:edit start` | Removes the part of the clip before the playhead. | I | video editor keys |
+| `:edit end` | Removes the part of the clip after the playhead. | O | video editor keys |
+| `:edit cut` | Removes the selected clip and keeps it for Paste. | Ctrl+X | video editor keys |
+| `:edit copy` | Keeps a copy of the selected clip for Paste. | Ctrl+C | video editor keys |
+| `:edit paste` | Puts the kept clip at the playhead. | Ctrl+V | video editor keys |
+| `:edit delete` | Removes the selected clip from the timeline. The file does not change. | Delete | video editor keys |
+| `:edit undo` | Undoes the last change to the timeline. | Ctrl+Z | video editor keys |
+| `:edit redo` | Does the undone change again. | Ctrl+Y | video editor keys |
+| `:edit play` | Plays the edit from the playhead, or pauses it. | Space | video editor keys |
+| `:edit keyframes` | Sets whether each cut moves to a keyframe. | K | video editor keys |
+| `:edit zoom <in / out / fit>` | Shows more or less time in the timeline. | +, -, 0 | video editor keys |
+| `:edit filters` | Shows or hides the filters. | F | video editor keys |
+| `:edit crop [width height left top]` | Keeps a rectangle of the picture. Without numbers, it removes the crop. |  |  |
+| `:edit rotate [0 / 90 / 180 / 270]` | Turns the picture clockwise. Without a value, it shows the filters. |  |  |
+| `:edit speed [number]` | Sets the speed, from 0.25 to 4. Without a value, it shows the filters. |  |  |
+| `:edit color [brightness contrast saturation]` | Sets the brightness (-1 to 1), the contrast (0.5 to 2) and the saturation (0 to 3). Without values, it shows the filters. |  |  |
+| `:edit gain [dB]` | Makes the sound louder or quieter, from -30 to 30 dB. Without a value, it shows the filters. |  |  |
+| `:edit fade [in out]` | Sets the seconds of the fade at the start and at the end, from 0 to 10. Without values, it shows the filters. |  |  |
+| `:edit reset` | Removes all filters. |  |  |
+| `:edit export` | Shows the export options and makes a new video file. The original file does not change. | Ctrl+E | video editor keys, changes files |
+| `:edit close` | Closes the edit. It asks first when the edit has changes. | Ctrl+W | video editor keys |
 | `:help [command]` | Shows the commands, or the help of one command. |  | not in Ctrl+K |
 
 "Editor keys": the key acts only while the Editor tab is shown or an editor has the focus. In all other states,
 the key keeps its other meaning (for example, Ctrl+W closes a tab). `docs/notes/code-editor.md` tells how the
 editor works.
+
+"Video editor keys": the key acts only while the Video editor tab shows and no text field has the focus. In all
+other states, the key keeps its other meaning. The keys Left and Right (one frame, or one keyframe when "Cut on
+keyframes" is on), Shift+Left and Shift+Right (one second), Home, End, Ctrl+Left and Ctrl+Right (the clip before or
+after) move the playhead only. `docs/plans/m13-video-edit.md` (section 2.9) tells how the video editor works.
 
 ## Commands in rules
 

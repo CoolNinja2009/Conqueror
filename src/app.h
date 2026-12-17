@@ -760,6 +760,28 @@ bool ui_coder_find_sheet_open(void);
 void ui_coder_find_sheet(bool top);             /* top: no other sheet is above it, so it takes the keys */
 void ui_coder_find_quit(void);                  /* cancels the workers and joins them */
 
+/* The video editor (ui_vedit.c, docs/plans/m13-video-edit.md): the "Video editor" tab (the workspace) and one edit.
+ * The workspace is a flag, not a Tab: when it shows, ui_main draws it in place of the folder and ui_preview draws
+ * nothing. The Editor tab of the code editor and the workspace never show together. */
+void ui_vedit_init(void);
+void ui_vedit_quit(void);                       /* at the end: stops the export, the probes, the scans, the preview */
+void ui_vedit_frame(void);                      /* each frame, before the keys: probes, the export, the play */
+bool ui_vedit_shown(void);
+void ui_vedit_show(bool on);                    /* on: hides the Editor tab of the code editor */
+bool ui_vedit_tab_wanted(void);                 /* the tab strip shows the "Video editor" tab */
+bool ui_vedit_open(const wchar_t *video);       /* a new edit; asks first when an edit has changes */
+bool ui_vedit_dirty(void);                      /* the edit has changes (the edit is not saved) */
+void ui_vedit_window_close(void);               /* asks about the edit first, then ui_coder_window_close */
+bool ui_vedit_owns_keys(void);                  /* the workspace shows */
+bool ui_vedit_keys(void);                       /* the keys of the workspace; true when one was used */
+bool ui_vedit_focused(void);                    /* F6: the timeline has the focus */
+void ui_vedit_focus(void);
+void ui_vedit_workspace(void);                  /* in place of the folder (ui_main) */
+bool ui_vedit_sheet_open(void);
+void ui_vedit_sheet(void);                      /* with the overlays */
+/* All UC_EDIT commands (ui_commands.c). paths: full paths for UC_EDIT and UC_EDIT_ADD, or NULL. */
+bool ui_vedit_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t *const *paths, int n);
+
 /* The hex view of a document (ui_hex.c): a window of 4 MB of the file, read-only. */
 typedef struct UiHex UiHex;
 UiHex   *ui_hex_open(const wchar_t *path, uint32_t uid);   /* NULL and the last error when the file cannot be read */

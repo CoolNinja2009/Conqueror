@@ -222,16 +222,18 @@ BareImage thumbs_at(double frac) {
     return best;
 }
 
+/* It does nothing when the thread never started, and a second call does nothing (the tiles of ui_files.c and the
+ * video editor both call it at quit). */
 void thumbs_close(void) {
+    if (!T.thread) return;
     plat_lock(&T.lock);
     T.stop = true;
     plat_cond_wake(&T.cv);
     plat_unlock(&T.lock);
-    if (T.thread) {
-        if (T.mpv) M.mpv_wakeup(T.mpv);
-        plat_thread_join(T.thread, 3000);
-        plat_thread_free(T.thread);
-    }
-    if (T.mpv) M.mpv_terminate_destroy(T.mpv);
+    if (T.mpv) M.mpv_wakeup(T.mpv);
+    bool ended = plat_thread_join(T.thread, 3000);
+    plat_thread_free(T.thread);
+    T.thread = NULL;
+    if (ended && T.mpv) M.mpv_terminate_destroy(T.mpv);   /* a thread that did not end can still use it */
     T.mpv = NULL;
 }

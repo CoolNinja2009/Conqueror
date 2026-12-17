@@ -1,0 +1,80 @@
+# The video editor core (docs/plans/m13-video-edit.md), included from CMakeLists.txt.
+#
+# conq_vedit: the edit list, the keyframe index, the parsers and the plan builder (src/vedit/). It has no Bare code
+# and no Windows headers. The tests link it. The test vedit needs no ffmpeg.
+# run.c, probe.c and export.c start ffmpeg and ffprobe through the plat_ layer. The test vedit_cut makes its
+# fixtures with the ffmpeg that it finds, and returns 77 (skipped) when it finds no ffmpeg or ffprobe.
+
+add_library(conq_vedit STATIC
+    src/vedit/edl.c
+    src/vedit/keys.c
+    src/vedit/parse.c
+    src/vedit/plan.c
+    src/vedit/run.c
+    src/vedit/probe.c
+    src/vedit/export.c
+)
+target_include_directories(conq_vedit PUBLIC src/vedit)
+target_compile_options(conq_vedit PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(conq_vedit PUBLIC splorer_core)
+
+# The UI of the editor (section 2.9): the workspace and the preview, in the Conqueror program.
+target_sources(Conqueror PRIVATE src/ui_vedit.c src/ui_vedit_preview.c)
+target_link_libraries(Conqueror PRIVATE conq_vedit)
+
+add_executable(test_vedit tests/test_vedit.c)
+target_compile_options(test_vedit PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(test_vedit PRIVATE conq_vedit)
+add_test(NAME vedit COMMAND test_vedit)
+
+add_executable(test_vedit_cut tests/test_vedit_cut.c)
+target_compile_options(test_vedit_cut PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(test_vedit_cut PRIVATE conq_vedit)
+add_test(NAME vedit_cut COMMAND test_vedit_cut)
+set_tests_properties(vedit_cut PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# The bundled ffmpeg (docs/plans/m13-video-edit.md, section 2.8): ffmpeg.exe and ffprobe.exe of an LGPL build by
+# BtbN FFmpeg-Builds (the download page of ffmpeg.org links to it). CMake fetches one fixed dated release, checked
+# against the SHA-256 in the release's checksums.sha256, and copies the two programs unchanged next to
+# Conqueror.exe. The installer ships them with the license file of the zip and third_party/ffmpeg/SOURCE.txt.
+# Conqueror never downloads a program at run time. When no ffmpeg is next to it, fs_find_tool looks for one on PATH.
+# To update: take a new lgpl zip and its line in checksums.sha256 from https://github.com/BtbN/FFmpeg-Builds/releases
+# (a dated autobuild tag, never "latest"). Then update the cache folder name, THIRD_PARTIES.md and SOURCE.txt.
+# SPLORER_FFMPEG_DIR names another folder with bin/ffmpeg.exe, bin/ffprobe.exe and LICENSE.txt.
+# SPLORER_SHIP_FFMPEG=OFF leaves ffmpeg out (no download).
+option(SPLORER_SHIP_FFMPEG "Fetch the LGPL ffmpeg build and ship it with Conqueror" ON)
+set(SPLORER_FFMPEG_DIR "" CACHE PATH "Folder with ffmpeg.exe, ffprobe.exe and their license file (empty: the fetched build)")
+set(splorer_ffmpeg_dir "")
+if(SPLORER_FFMPEG_DIR)
+    set(splorer_ffmpeg_dir "${SPLORER_FFMPEG_DIR}")
+elseif(SPLORER_SHIP_FFMPEG)
+    # One shared copy for all build folders (the 7-Zip pattern in CMakeLists.txt): the zip is 171 MB. Remove the
+    # cache folder to download it again.
+    set(SPLORER_DEPS_CACHE "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH "Shared download and build cache for 7-Zip")
+    set(ffmpeg_cache "${SPLORER_DEPS_CACHE}/ffmpeg-n8.1.3-lgpl")
+    if(EXISTS "${ffmpeg_cache}/bin/ffmpeg.exe")
+        set(FETCHCONTENT_SOURCE_DIR_FFMPEG_BUILD "${ffmpeg_cache}" CACHE PATH "ffmpeg build (the shared cache)" FORCE)
+    elseif(FETCHCONTENT_SOURCE_DIR_FFMPEG_BUILD STREQUAL ffmpeg_cache)
+        unset(FETCHCONTENT_SOURCE_DIR_FFMPEG_BUILD CACHE)   # the cache folder was removed: download again
+    endif()
+    FetchContent_Declare(ffmpeg_build
+        SOURCE_DIR "${ffmpeg_cache}"
+        URL https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-8.1.zip
+        URL_HASH SHA256=a38f0e8a61686838186ac51e7b81afe3e23a5950b5e9346b38114689da8e02bc
+        DOWNLOAD_EXTRACT_TIMESTAMP ON
+        SOURCE_SUBDIR no-cmake-build)
+    FetchContent_MakeAvailable(ffmpeg_build)
+    set(splorer_ffmpeg_dir "${ffmpeg_build_SOURCE_DIR}")
+endif()
+if(splorer_ffmpeg_dir)
+    foreach(name bin/ffmpeg.exe bin/ffprobe.exe LICENSE.txt)
+        if(NOT EXISTS "${splorer_ffmpeg_dir}/${name}")
+            message(FATAL_ERROR "ffmpeg: ${splorer_ffmpeg_dir}/${name} is not there. Use the folder of an LGPL "
+                                "FFmpeg-Builds zip, or -DSPLORER_SHIP_FFMPEG=OFF.")
+        endif()
+    endforeach()
+    add_custom_command(TARGET Conqueror POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${splorer_ffmpeg_dir}/bin/ffmpeg.exe"
+                "${splorer_ffmpeg_dir}/bin/ffprobe.exe" $<TARGET_FILE_DIR:Conqueror>
+        VERBATIM)
+endif()

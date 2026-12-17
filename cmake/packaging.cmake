@@ -66,6 +66,18 @@ if(splorer_rg)
     install(FILES ${rg_licenses} DESTINATION licenses/ripgrep COMPONENT app)
 endif()
 
+# ffmpeg for the video editor (splorer_ffmpeg_dir, set in cmake/vedit.cmake: the fetched LGPL build or
+# SPLORER_FFMPEG_DIR). ffmpeg.exe and ffprobe.exe go next to Conqueror.exe, unchanged. The license file of the zip
+# (LGPL 3), the GPL 3 text that the LGPL 3 refers to and SOURCE.txt (where the source is) go to licenses/ffmpeg.
+# ffplay.exe is not installed.
+if(splorer_ffmpeg_dir)
+    install(PROGRAMS "${splorer_ffmpeg_dir}/bin/ffmpeg.exe" "${splorer_ffmpeg_dir}/bin/ffprobe.exe"
+            DESTINATION . COMPONENT app)
+    install(FILES "${splorer_ffmpeg_dir}/LICENSE.txt" ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffmpeg/COPYING.GPLv3
+                  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffmpeg/SOURCE.txt
+            DESTINATION licenses/ffmpeg COMPONENT app)
+endif()
+
 # 7-Zip (splorer_7z_dll, set in CMakeLists.txt): 7z.dll next to Conqueror.exe, unchanged, with the license files
 # from the source package's DOC folder.
 if(splorer_7z_dll)

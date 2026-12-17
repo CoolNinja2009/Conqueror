@@ -14,7 +14,7 @@ static PlatLib *try_dir(const wchar_t *dir) {
     return plat_lib_open(dll, PLAT_LIB_DLL_DIR | PLAT_LIB_DEFAULT);
 }
 
-bool mpvlib_load(const wchar_t *dir) {
+static bool load_dir(const wchar_t *dir) {
     PlatLib *lib = NULL;
     if (dir) lib = try_dir(dir);
     else {
@@ -35,4 +35,13 @@ bool mpvlib_load(const wchar_t *dir) {
     MPVLIB_FUNCS(LOAD)
 #undef LOAD
     return M.mpv_client_api_version() >= MPV_MAKE_VERSION(2, 0);
+}
+
+/* The default folders are tried one time only. Each later call gives the first result, so M is written one time
+ * while the threads of thumbs.c and the video editor preview use it. Call it on the UI thread. */
+bool mpvlib_load(const wchar_t *dir) {
+    static int first;   /* 0: not tried, 1: loaded, -1: not there */
+    if (dir) return load_dir(dir);
+    if (!first) first = load_dir(NULL) ? 1 : -1;
+    return first > 0;
 }

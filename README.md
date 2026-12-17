@@ -510,6 +510,14 @@ the built `7z.dll` stay in `.deps\7zip-26.06` (`SPLORER_DEPS_CACHE`), which all 
 folder downloads and builds 7-Zip again only when you remove that folder. Use `-DSPLORER_ARCHIVES=OFF` to build
 without the archive engine (the default with GCC).
 
+The video editor (`:edit`) runs `ffmpeg.exe` and `ffprobe.exe`. The first configure downloads one LGPL ffmpeg
+build by BtbN FFmpeg-Builds (a 171 MB zip, about 390 MB when extracted), at a fixed release, checked against its
+SHA-256 (see `cmake/vedit.cmake`). The files stay in `.deps\ffmpeg-n8.1.3-lgpl` (`SPLORER_DEPS_CACHE`), which all
+build folders share. The build copies the two programs (about 128 MB each) next to `Conqueror.exe`. Use
+`-DSPLORER_FFMPEG_DIR=<folder>` to use a different build (a folder with `bin\ffmpeg.exe`, `bin\ffprobe.exe` and
+`LICENSE.txt`). Use `-DSPLORER_SHIP_FFMPEG=OFF` to download nothing and ship no ffmpeg. Without the bundled
+programs, Conqueror uses `CONQUEROR_FFMPEG`, or else an ffmpeg on PATH.
+
 ### The icon
 
 Save the artwork as `res/icon.png`, then run `python tools/make_icon.py` (needs Pillow) and configure
@@ -524,10 +532,12 @@ tools\make_installer.ps1
 ```
 
 This builds the Release app with MSVC and packs it with CPack and NSIS 3 into
-`build-msvc\Conqueror-<version>-setup.exe`, about 2 MB. You need [NSIS](https://nsis.sourceforge.io)
+`build-msvc\Conqueror-<version>-setup.exe`. You need [NSIS](https://nsis.sourceforge.io)
 installed. It ships ripgrep: CMake fetches ripgrep's pinned Windows release and checks its SHA-256 (see
 `CMakeLists.txt`). Pass `-Rg <path to rg.exe>` to ship another one, with its license files next to it as in
-ripgrep's release zip, or configure with `-DSPLORER_SHIP_RG=OFF` to leave it out.
+ripgrep's release zip, or configure with `-DSPLORER_SHIP_RG=OFF` to leave it out. It also ships `ffmpeg.exe` and
+`ffprobe.exe` with `licenses\ffmpeg` (see the build section above). With ffmpeg and libmpv, the setup is about
+120 MB.
 
 - **Per user:** no administrator rights (only the opt-in goz service asks for one). It installs to
   `%LOCALAPPDATA%\Programs\Conqueror` and writes registry entries under HKCU only, including an entry in

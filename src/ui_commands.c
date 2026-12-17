@@ -15,6 +15,8 @@ static const char *const order_choices[] = { "ascending", "descending", NULL };
 static const char *const player_choices[] = { "mpv", "vlc", NULL };
 static const char *const encoding_choices[] = { "utf-8", "utf-8-bom", "utf-16le", "utf-16be", "ansi", NULL };
 static const char *const eol_choices[] = { "crlf", "lf", "cr", NULL };
+static const char *const zoom_choices[] = { "in", "out", "fit", NULL };
+static const char *const rotate_choices[] = { "0", "90", "180", "270", NULL };
 
 #define PATHS(name) { name, CMD_ARG_PATH, false, true, NULL }
 #define FOLDER_OPT(name) { name, CMD_ARG_FOLDER, true, false, NULL }
@@ -221,6 +223,52 @@ static const CmdDef table[] = {
       "", IC_REFRESH, 0, { { 0 } }, 0 },
     { UC_CODER_COMPARE, "coder", "compare", "Compare with the file on disk",
       "Shows the differences between the file on disk and the editor.", "", IC_DOC, 0, { { 0 } }, 0 },
+
+    /* the video editor (ui_vedit.c); the keys act only while the workspace shows */
+    { UC_EDIT, "edit", NULL, "Edit video", "Opens the video in the video editor. Without a video, it shows the editor.", "",
+      IC_VIDEO, SEL, { { "video", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_EDIT_ADD, "edit", "add", "Add clip", "Adds the videos at the end of the timeline.", "", IC_ADD, SEL,
+      { PATHS("videos") }, 1 },
+    { UC_EDIT_SPLIT, "edit", "split", "Split", "Splits the clip at the playhead.", "S", IC_CUT, 0, { { 0 } }, 0 },
+    { UC_EDIT_START, "edit", "start", "Set start", "Removes the part of the clip before the playhead.", "I", IC_BACK, 0,
+      { { 0 } }, 0 },
+    { UC_EDIT_END, "edit", "end", "Set end", "Removes the part of the clip after the playhead.", "O", IC_FORWARD, 0,
+      { { 0 } }, 0 },
+    { UC_EDIT_CUT, "edit", "cut", "Cut clip", "Removes the selected clip and keeps it for Paste.", "Ctrl+X", IC_CUT, 0,
+      { { 0 } }, 0 },
+    { UC_EDIT_COPY, "edit", "copy", "Copy clip", "Keeps a copy of the selected clip for Paste.", "Ctrl+C", IC_COPY, 0,
+      { { 0 } }, 0 },
+    { UC_EDIT_PASTE, "edit", "paste", "Paste clip", "Puts the kept clip at the playhead.", "Ctrl+V", IC_PASTE, 0, { { 0 } }, 0 },
+    { UC_EDIT_DELETE, "edit", "delete", "Delete clip", "Removes the selected clip from the timeline. The file does not change.",
+      "Delete", IC_DELETE, 0, { { 0 } }, 0 },
+    { UC_EDIT_UNDO, "edit", "undo", "Undo edit", "Undoes the last change to the timeline.", "Ctrl+Z", IC_BACK, 0, { { 0 } }, 0 },
+    { UC_EDIT_REDO, "edit", "redo", "Redo edit", "Does the undone change again.", "Ctrl+Y", IC_FORWARD, 0, { { 0 } }, 0 },
+    { UC_EDIT_PLAY, "edit", "play", "Play or pause", "Plays the edit from the playhead, or pauses it.", "Space", IC_PLAY, 0,
+      { { 0 } }, 0 },
+    { UC_EDIT_KEYFRAMES, "edit", "keyframes", "Cut on keyframes", "Sets whether each cut moves to a keyframe.", "K", IC_CHECK, 0,
+      { { 0 } }, 0 },
+    { UC_EDIT_ZOOM, "edit", "zoom", "Zoom the timeline", "Shows more or less time in the timeline.", "", IC_SEARCH, 0,
+      { { "zoom", CMD_ARG_CHOICE, false, false, zoom_choices } }, 1 },
+    { UC_EDIT_FILTERS, "edit", "filters", "Filters", "Shows or hides the filters.", "F", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_EDIT_CROP, "edit", "crop", "Crop", "Keeps a rectangle of the picture. Without numbers, it removes the crop.", "",
+      IC_VIEW, 0, { { "width", CMD_ARG_NUMBER, true, false, NULL }, { "height", CMD_ARG_NUMBER, true, false, NULL },
+                    { "left", CMD_ARG_NUMBER, true, false, NULL }, { "top", CMD_ARG_NUMBER, true, false, NULL } }, 4 },
+    { UC_EDIT_ROTATE, "edit", "rotate", "Rotate", "Turns the picture clockwise.", "", IC_REFRESH, 0,
+      { { "degrees", CMD_ARG_CHOICE, true, false, rotate_choices } }, 1 },
+    { UC_EDIT_SPEED, "edit", "speed", "Speed", "Sets the speed, from 0.25 to 4.", "", IC_PLAY, 0,
+      { { "number", CMD_ARG_NUMBER, true, false, NULL } }, 1 },
+    { UC_EDIT_COLOR, "edit", "color", "Color", "Sets the brightness, the contrast and the saturation.", "", IC_COLOR, 0,
+      { { "brightness", CMD_ARG_NUMBER, true, false, NULL }, { "contrast", CMD_ARG_NUMBER, true, false, NULL },
+        { "saturation", CMD_ARG_NUMBER, true, false, NULL } }, 3 },
+    { UC_EDIT_GAIN, "edit", "gain", "Sound gain", "Makes the sound louder or quieter, from -30 to 30 dB.", "", IC_MUSIC, 0,
+      { { "dB", CMD_ARG_NUMBER, true, false, NULL } }, 1 },
+    { UC_EDIT_FADE, "edit", "fade", "Fades", "Sets the seconds of the fade at the start and at the end.", "", IC_MUSIC, 0,
+      { { "in", CMD_ARG_NUMBER, true, false, NULL }, { "out", CMD_ARG_NUMBER, true, false, NULL } }, 2 },
+    { UC_EDIT_RESET, "edit", "reset", "Reset filters", "Removes all filters.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_EDIT_EXPORT, "edit", "export", "Export video", "Shows the export options and makes a new video file.", "Ctrl+E",
+      IC_DOWNLOAD, CHG, { { 0 } }, 0 },
+    { UC_EDIT_CLOSE, "edit", "close", "Close the video editor", "Closes the edit. It asks first when the edit has changes.",
+      "Ctrl+W", IC_CLOSE, 0, { { 0 } }, 0 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -833,6 +881,18 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         } else {
             ok = ui_coder_find_open(NULL);
         }
+        break;
+
+    /* ---- the video editor (ui_vedit.c) ---- */
+    case UC_EDIT: case UC_EDIT_ADD:   /* the menu's items or the typed words as full paths; :edit add: the selection */
+        if ((paths && n) || argc || id == UC_EDIT_ADD) items_get(&it, t, paths, n, argv, argc, 0);
+        ok = ui_vedit_run(id, t, argv, argc, it.list, it.n);
+        break;
+    case UC_EDIT_SPLIT: case UC_EDIT_START: case UC_EDIT_END: case UC_EDIT_CUT: case UC_EDIT_COPY: case UC_EDIT_PASTE:
+    case UC_EDIT_DELETE: case UC_EDIT_UNDO: case UC_EDIT_REDO: case UC_EDIT_PLAY: case UC_EDIT_KEYFRAMES:
+    case UC_EDIT_ZOOM: case UC_EDIT_FILTERS: case UC_EDIT_CROP: case UC_EDIT_ROTATE: case UC_EDIT_SPEED:
+    case UC_EDIT_COLOR: case UC_EDIT_GAIN: case UC_EDIT_FADE: case UC_EDIT_RESET: case UC_EDIT_EXPORT: case UC_EDIT_CLOSE:
+        ok = ui_vedit_run(id, t, argv, argc, NULL, 0);
         break;
     default: ok = false; break;
     }

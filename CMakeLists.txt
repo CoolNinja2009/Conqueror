@@ -417,5 +417,8 @@ add_executable(bench_fs tests/bench_fs.c)
 target_compile_options(bench_fs PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(bench_fs PRIVATE splorer_core)
 
+# The video editor core (src/vedit/) and its tests.
+include(cmake/vedit.cmake)
+
 # The setup wizard (cpack -C Release, or tools/make_installer.ps1).
 include(cmake/packaging.cmake)

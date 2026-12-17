@@ -2,7 +2,8 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\test_installer.ps1 -Setup <newer setup.exe> [-Older <older setup.exe>]
 #
-# Installs silently into a unique temp folder, checks the app files (including rg.exe and its licenses), the
+# Installs silently into a unique temp folder, checks the app files (including rg.exe, ffmpeg.exe, ffprobe.exe and
+# their licenses), the
 # HKCU Uninstall key and the Start menu shortcut, then checks that an update and uninstall preserve a
 # user-created file. With -Older, it also installs the older setup into its own test folder, puts a user file
 # there, installs the newer setup over it, and checks DisplayVersion, the user file, and that files only the
@@ -64,6 +65,13 @@ Check 'ripgrep licenses are installed (licenses\ripgrep)' (Test-Path -LiteralPat
 Check 'ripgrep COPYING is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ripgrep\COPYING'))
 Check 'ripgrep LICENSE-MIT is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ripgrep\LICENSE-MIT'))
 Check 'ripgrep UNLICENSE is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ripgrep\UNLICENSE'))
+Check 'ffmpeg.exe is installed' (Test-Path -LiteralPath (Join-Path $app 'ffmpeg.exe'))
+Check 'ffprobe.exe is installed' (Test-Path -LiteralPath (Join-Path $app 'ffprobe.exe'))
+Check 'ffplay.exe is not installed' (-not (Test-Path -LiteralPath (Join-Path $app 'ffplay.exe')))
+Check 'ffmpeg licenses are installed (licenses\ffmpeg)' (Test-Path -LiteralPath (Join-Path $app 'licenses\ffmpeg') -PathType Container)
+Check 'ffmpeg LICENSE.txt is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ffmpeg\LICENSE.txt'))
+Check 'ffmpeg COPYING.GPLv3 is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ffmpeg\COPYING.GPLv3'))
+Check 'ffmpeg SOURCE.txt is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ffmpeg\SOURCE.txt'))
 Check 'uninstaller is installed' (Test-Path -LiteralPath $uninstaller)
 # Conqueror Player is on by default (when the build had libmpv): next to the app, not in a folder of its own
 if (Test-Path -LiteralPath (Join-Path $app 'ConquerorPlayer.exe')) {
@@ -111,6 +119,9 @@ if (Test-Path -LiteralPath $uninstaller) {
     Check 'mpv license is gone' (-not (Test-Path -LiteralPath (Join-Path $mpvNotices 'LICENSE.GPL')))
     Check 'rg.exe is gone' (-not (Test-Path -LiteralPath (Join-Path $app 'rg.exe')))
     Check 'ripgrep licenses are gone' (-not (Test-Path -LiteralPath (Join-Path $app 'licenses\ripgrep')))
+    Check 'ffmpeg.exe is gone' (-not (Test-Path -LiteralPath (Join-Path $app 'ffmpeg.exe')))
+    Check 'ffprobe.exe is gone' (-not (Test-Path -LiteralPath (Join-Path $app 'ffprobe.exe')))
+    Check 'ffmpeg licenses are gone' (-not (Test-Path -LiteralPath (Join-Path $app 'licenses\ffmpeg')))
     Check 'user file is preserved' ((Test-Path -LiteralPath $userFile) -and [IO.File]::ReadAllText($userFile) -eq $contents)
     Check 'HKCU Uninstall key is gone' (-not (Test-Path $uninstKey))
     Check 'HKCU app key is gone' (-not (Test-Path $appKey))
@@ -175,6 +186,9 @@ if ($Older) {
         Wait-Gone $uninstallerOlder
         Check 'after the upgrade, rg.exe is gone' (-not (Test-Path -LiteralPath (Join-Path $appOlder 'rg.exe')))
         Check 'after the upgrade, ripgrep licenses are gone' (-not (Test-Path -LiteralPath (Join-Path $appOlder 'licenses\ripgrep')))
+        Check 'after the upgrade, ffmpeg.exe is gone' (-not (Test-Path -LiteralPath (Join-Path $appOlder 'ffmpeg.exe')))
+        Check 'after the upgrade, ffprobe.exe is gone' (-not (Test-Path -LiteralPath (Join-Path $appOlder 'ffprobe.exe')))
+        Check 'after the upgrade, ffmpeg licenses are gone' (-not (Test-Path -LiteralPath (Join-Path $appOlder 'licenses\ffmpeg')))
         Check 'after the upgrade, Uninstall key is gone' (-not (Test-Path $uninstKey))
         Check 'after the upgrade, user file is preserved' ((Test-Path -LiteralPath $userFileOlder) -and
             [IO.File]::ReadAllText($userFileOlder) -eq $contentsOlder)

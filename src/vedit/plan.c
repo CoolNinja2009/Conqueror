@@ -1,0 +1,681 @@
+/* plan.c: the copy check and the plan builder (docs/plans/m13-video-edit.md, sections 2.4, 2.5 and 2.7).
+ *
+ * The builder makes the list of ffmpeg runs (the argument lists), the text of the concat list and the names of
+ * the temporary files. It writes no file. It reads a folder only to find a free output name. */
+#include "vedit.h"
+#include "util.h"
+#include "plat_base.h"
+#include "plat_file.h"
+
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ---- small helpers --------------------------------------------------------------------------------------------- */
+
+typedef struct Buf { char *p; size_t n, cap; bool bad; } Buf;
+
+static void b_add(Buf *b, const char *s) {
+    size_t l = strlen(s);
+    if (b->n + l + 1 > b->cap) {
+        size_t nc = b->cap ? b->cap * 2 : 256;
+        while (nc < b->n + l + 1) nc *= 2;
+        char *p = realloc(b->p, nc);
+        if (!p) { b->bad = true; return; }
+        b->p = p;
+        b->cap = nc;
+    }
+    memcpy(b->p + b->n, s, l + 1);
+    b->n += l;
+}
+
+static void b_fmt(Buf *b, const char *fmt, ...) {
+    char t[2600];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(t, sizeof t, fmt, ap);
+    va_end(ap);
+    b_add(b, t);
+}
+
+/* Seconds with 6 decimals, exact. */
+static void fmt_s(char *out, size_t cap, int64_t us) {
+    const char *sign = us < 0 ? "-" : "";
+    if (us < 0) us = -us;
+    snprintf(out, cap, "%s%lld.%06lld", sign, (long long)(us / 1000000), (long long)(us % 1000000));
+}
+
+/* A number with at most 4 decimals and no trailing zeros: "2", "0.5", "-0.25". */
+static void fmt_num(char *out, size_t cap, double v) {
+    char t[64];
+    snprintf(t, sizeof t, "%.4f", v);
+    size_t n = strlen(t);
+    if (strchr(t, '.')) {
+        while (n > 0 && t[n - 1] == '0') n--;
+        if (n > 0 && t[n - 1] == '.') n--;
+    }
+    t[n] = 0;
+    if (!strcmp(t, "-0")) strcpy(t, "0");
+    snprintf(out, cap, "%s", t);
+}
+
+typedef struct Args { wchar_t **v; int n, cap; bool bad; } Args;
+
+static void a_wide(Args *a, wchar_t *dup) {
+    if (!dup) { a->bad = true; return; }
+    if (a->n == a->cap) {
+        int nc = a->cap ? a->cap * 2 : 48;
+        wchar_t **p = realloc(a->v, (size_t)nc * sizeof *p);
+        if (!p) { free(dup); a->bad = true; return; }
+        a->v = p;
+        a->cap = nc;
+    }
+    a->v[a->n++] = dup;
+}
+static void a_str(Args *a, const char *s) { a_wide(a, w_dup_u8(s)); }
+static void a_fmt(Args *a, const char *fmt, ...) {
+    char t[2600];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(t, sizeof t, fmt, ap);
+    va_end(ap);
+    a_str(a, t);
+}
+static void a_path(Args *a, const wchar_t *p) {
+    wchar_t t[VEDIT_PATH + 8];
+    path_for_api(t, (int)(sizeof t / sizeof t[0]), p);
+    a_wide(a, w_dup(t));
+}
+static void a_free(Args *a) {
+    for (int i = 0; i < a->n; i++) free(a->v[i]);
+    free(a->v);
+    memset(a, 0, sizeof *a);
+}
+/* The arguments that all runs begin with. */
+static void a_common(Args *a) {
+    a_str(a, "-nostdin"); a_str(a, "-v"); a_str(a, "error"); a_str(a, "-nostats");
+    a_str(a, "-progress"); a_str(a, "pipe:1"); a_str(a, "-n");
+}
+
+static void set_err(char *err, int cap, const char *text) {
+    if (err && cap > 0) snprintf(err, (size_t)cap, "%s", text);
+}
+
+static int64_t half_frame(const VeditSource *s) { return vedit_min_clip_us(s) / 2; }
+
+/* ---- filters --------------------------------------------------------------------------------------------------- */
+
+static void cat(char *out, int cap, const char *sep, const char *s) {
+    size_t n = strlen(out);
+    if (n && sep) snprintf(out + n, (size_t)cap - n, "%s", sep), n = strlen(out);
+    snprintf(out + n, (size_t)cap - n, "%s", s);
+}
+
+int vedit_video_filters(const VeditFilters *f, char *out, int cap) {
+    char t[160];
+    if (cap <= 0) return 0;
+    out[0] = 0;
+    if (f->crop_w > 0 && f->crop_h > 0) {
+        snprintf(t, sizeof t, "crop=%d:%d:%d:%d", f->crop_w, f->crop_h, f->crop_x, f->crop_y);
+        cat(out, cap, ",", t);
+    }
+    if (f->rotate == 90) cat(out, cap, ",", "transpose=1");
+    else if (f->rotate == 180) cat(out, cap, ",", "hflip,vflip");
+    else if (f->rotate == 270) cat(out, cap, ",", "transpose=2");
+    /* The color filters. The bundled LGPL ffmpeg has no `eq` filter (it is GPL only), so lutyuv changes the
+     * brightness and the contrast of the luma, and hue changes the saturation. The contrast turns the luma around the
+     * middle of the range. The brightness adds a part of the range. "\," is a comma in the filter text. */
+    if (f->brightness != 0.0 || f->contrast != 1.0) {
+        char lut[160] = "lutyuv=y=clip(", num[32];
+        if (f->contrast != 1.0) {
+            fmt_num(num, sizeof num, f->contrast);
+            strcat(lut, "(val-(minval+maxval)/2)*"); strcat(lut, num); strcat(lut, "+(minval+maxval)/2");
+        } else {
+            strcat(lut, "val");
+        }
+        if (f->brightness != 0.0) {
+            fmt_num(num, sizeof num, f->brightness < 0 ? -f->brightness : f->brightness);
+            strcat(lut, f->brightness < 0 ? "-" : "+"); strcat(lut, num); strcat(lut, "*(maxval-minval)");
+        }
+        strcat(lut, "\\,minval\\,maxval)");
+        cat(out, cap, ",", lut);
+    }
+    if (f->saturation != 1.0) {
+        char num[32];
+        fmt_num(num, sizeof num, f->saturation);
+        snprintf(t, sizeof t, "hue=s=%s", num);
+        cat(out, cap, ",", t);
+    }
+    return (int)strlen(out);
+}
+
+/* ---- the copy check -------------------------------------------------------------------------------------------- */
+
+const char *vedit_copy_check_text(VeditCopyCheck c) {
+    switch (c) {
+    case VEDIT_COPY_FILTERS: return "Copy is not available: the filters change the picture or the sound.";
+    case VEDIT_COPY_NOT_KEY: return "Copy is not available: a cut is not on a keyframe.";
+    case VEDIT_COPY_FORMATS: return "Copy is not available: the clips have different formats.";
+    case VEDIT_COPY_SCAN:    return "Copy is not available: Conqueror still reads the keyframes.";
+    case VEDIT_COPY_EMPTY:   return "The timeline has no clip.";
+    default:                 return "";
+    }
+}
+
+static bool at_source_start(const VeditSource *s, int64_t t) { return t <= s->start_us + half_frame(s); }
+static bool at_source_end(const VeditSource *s, int64_t t) {
+    return t >= s->start_us + s->duration_us - half_frame(s);
+}
+
+static bool same_format(const VeditSource *a, const VeditSource *b) {
+    return !strcmp(a->container, b->container) && !strcmp(a->vcodec, b->vcodec) && a->width == b->width &&
+           a->height == b->height && !strcmp(a->pix_fmt, b->pix_fmt) && !strcmp(a->v_time_base, b->v_time_base) &&
+           !strcmp(a->acodec, b->acodec) && a->sample_rate == b->sample_rate && a->channels == b->channels &&
+           a->has_audio == b->has_audio;
+}
+
+VeditCopyCheck vedit_copy_check(const VeditList *l) {
+    if (l->nclips == 0) return VEDIT_COPY_EMPTY;
+    if (vedit_filters_active(&l->filters)) return VEDIT_COPY_FILTERS;
+    bool not_key = false, scan = false;
+    for (int i = 0; i < l->nclips; i++) {
+        const VeditClip *c = &l->clips[i];
+        const VeditSource *s = &l->sources[c->source];
+        for (int e = 0; e < 2; e++) {
+            int64_t t = e ? c->out_us : c->in_us;
+            if (e ? at_source_end(s, t) : at_source_start(s, t)) continue;
+            VeditKey k;
+            if (s->keys && vedit_keys_find(s->keys, t, half_frame(s), &k)) {
+                if (!k.has_dts) not_key = true;
+            } else if (!s->keys || (!vedit_keys_is_done(s->keys) && t > vedit_keys_covered(s->keys))) scan = true;
+            else not_key = true;
+        }
+    }
+    if (not_key) return VEDIT_COPY_NOT_KEY;
+    if (scan) return VEDIT_COPY_SCAN;
+    const VeditSource *first = &l->sources[l->clips[0].source];
+    for (int i = 1; i < l->nclips; i++)
+        if (!same_format(first, &l->sources[l->clips[i].source])) return VEDIT_COPY_FORMATS;
+    return VEDIT_COPY_OK;
+}
+
+/* ---- names ----------------------------------------------------------------------------------------------------- */
+
+static bool path_exists(const wchar_t *path) {
+    wchar_t api[VEDIT_PATH + 8];
+    path_for_api(api, (int)(sizeof api / sizeof api[0]), path);
+    return plat_attrs(api) != PLAT_ATTR_INVALID;
+}
+
+/* tag "edited": "<stem> (edited)<ext>", "<stem> (edited 2)<ext>". No tag: "<stem><ext>", "<stem> (2)<ext>". */
+static bool find_free(const wchar_t *folder, const wchar_t *stem, const wchar_t *ext, const wchar_t *tag,
+                      wchar_t *out, int cap) {
+    for (int n = 1; n < 10000; n++) {
+        wchar_t name[600], mid[96] = L"";
+        if (tag && n == 1) _snwprintf(mid, 95, L" (%ls)", tag);
+        else if (tag) _snwprintf(mid, 95, L" (%ls %d)", tag, n);
+        else if (n > 1) _snwprintf(mid, 95, L" (%d)", n);
+        mid[95] = 0;
+        _snwprintf(name, 599, L"%ls%ls%ls", stem, mid, ext);
+        name[599] = 0;
+        if (!path_join(out, cap, folder, name)) return false;
+        if (!path_exists(out)) return true;
+    }
+    return false;
+}
+
+bool vedit_free_name(const wchar_t *folder, const wchar_t *stem, const wchar_t *ext, wchar_t *out, int cap) {
+    return find_free(folder, stem, ext, L"edited", out, cap);
+}
+
+/* ---- the plan -------------------------------------------------------------------------------------------------- */
+
+VeditPlan *vedit_plan_new(void) { return calloc(1, sizeof(VeditPlan)); }
+
+void vedit_plan_free(VeditPlan *p) {
+    if (!p) return;
+    for (int i = 0; i < p->nsteps; i++) {
+        for (int j = 0; j < p->steps[i].argc; j++) free(p->steps[i].argv[j]);
+        free(p->steps[i].argv);
+    }
+    free(p->steps);
+    for (int i = 0; i < p->ntemp; i++) free(p->temp_files[i]);
+    free(p->temp_files);
+    free(p->list_text);
+    memset(p, 0, sizeof *p);
+    p->list_index = -1;
+}
+
+static bool add_step(VeditPlan *p, Args *a, int64_t length_us) {
+    if (a->bad) { a_free(a); return false; }
+    VeditStep *s = &p->steps[p->nsteps++];
+    s->argv = a->v;
+    s->argc = a->n;
+    s->length_us = length_us;
+    memset(a, 0, sizeof *a);
+    return true;
+}
+
+static bool add_temp(VeditPlan *p, const wchar_t *name) {
+    wchar_t full[VEDIT_PATH];
+    if (!path_join(full, VEDIT_PATH, p->temp_dir, name)) return false;
+    wchar_t *d = w_dup(full);
+    if (!d) return false;
+    p->temp_files[p->ntemp++] = d;
+    return true;
+}
+
+static void note_source(VeditPlan *p, const VeditSource *s) {
+    for (int i = 0; i < p->nsources; i++)
+        if (!wcscmp(p->sources[i].path, s->path)) return;
+    if (p->nsources >= VEDIT_MAX_SOURCES) return;
+    wcscpy(p->sources[p->nsources].path, s->path);
+    p->sources[p->nsources].size = s->size;
+    p->sources[p->nsources].mtime = s->mtime;
+    p->nsources++;
+}
+
+/* The ffmpeg time options of one clip of a stream copy. */
+typedef struct Cut {
+    bool    has_ss, has_t;
+    int64_t ss, t, a_pts, b_pts;
+} Cut;
+
+static bool clip_cut(const VeditList *l, const VeditClip *c, Cut *out) {
+    const VeditSource *s = &l->sources[c->source];
+    int64_t tol = half_frame(s), src_end = s->start_us + s->duration_us;
+    VeditKey a, b, k0;
+    memset(out, 0, sizeof *out);
+    bool a_found = vedit_keys_find(s->keys, c->in_us, tol, &a);
+    bool at_start = at_source_start(s, c->in_us);
+    bool first = at_start || (a_found && vedit_keys_get(s->keys, 0, &k0) && k0.pts_us == a.pts_us);
+    if (!a_found && !at_start) return false;
+    out->a_pts = a_found ? a.pts_us : c->in_us;
+    out->has_ss = !first;
+    if (out->has_ss) {
+        out->ss = out->a_pts - s->start_us - 1000;
+        if (out->ss < 0) out->ss = 0;
+    }
+    if (at_source_end(s, c->out_us)) {
+        out->b_pts = src_end;
+    } else {
+        if (!vedit_keys_find(s->keys, c->out_us, tol, &b) || !b.has_dts) return false;
+        int64_t bound = (b.prev_dts_us + b.dts_us) / 2;
+        out->has_t = true;
+        out->b_pts = b.pts_us;
+        out->t = out->has_ss ? bound - out->a_pts + 1000 : bound - s->start_us;
+    }
+    return true;
+}
+
+static const wchar_t *file_ext(const wchar_t *leaf) {
+    const wchar_t *dot = wcsrchr(leaf, L'.');
+    return dot && dot != leaf ? dot : L"";
+}
+
+/* ---- stream copy ----------------------------------------------------------------------------------------------- */
+
+static void escape_path_utf8(Buf *b, const wchar_t *path) {
+    char u[VEDIT_PATH * 3];
+    u8_from_w(u, (int)sizeof u, path, -1);
+    char one[2] = { 0, 0 };
+    for (const char *c = u; *c; c++) {
+        if (*c == '\\') b_add(b, "/");
+        else if (*c == '\'') b_add(b, "'\\''");
+        else { one[0] = *c; b_add(b, one); }
+    }
+}
+
+static bool build_copy(const VeditList *l, VeditPlan *p, const wchar_t *ext, char *err, int cap) {
+    int n = l->nclips;
+    bool multi = n > 1;
+    bool one_source = true;
+    for (int i = 1; i < n; i++) if (l->clips[i].source != l->clips[0].source) one_source = false;
+    wchar_t name[64];
+    int list_at = -1;
+
+    if (multi) {
+        list_at = 0;
+        if (!add_temp(p, L"list.ffconcat")) return false;
+        p->list_index = list_at;
+        for (int i = 0; i < n; i++) {
+            _snwprintf(name, 63, L"part%d%ls", i + 1, ext);
+            name[63] = 0;
+            if (!add_temp(p, name)) return false;
+        }
+    }
+    _snwprintf(name, 63, L"out%ls", ext);
+    name[63] = 0;
+    if (!add_temp(p, name)) return false;
+
+    Buf list = { 0 };
+    if (multi) b_add(&list, "ffconcat version 1.0\n");
+    uint64_t est = 0;
+    for (int i = 0; i < n; i++) {
+        const VeditClip *c = &l->clips[i];
+        const VeditSource *s = &l->sources[c->source];
+        Cut cut;
+        if (!clip_cut(l, c, &cut)) { set_err(err, cap, "A cut is not on a keyframe."); free(list.p); return false; }
+        Args a = { 0 };
+        char t1[48], t2[48];
+        a_common(&a);
+        a_str(&a, "-protocol_whitelist"); a_str(&a, "file");
+        if (cut.has_ss) { fmt_s(t1, sizeof t1, cut.ss); a_str(&a, "-ss"); a_str(&a, t1); }
+        if (cut.has_t) { fmt_s(t2, sizeof t2, cut.t); a_str(&a, "-t"); a_str(&a, t2); }
+        a_str(&a, "-i"); a_path(&a, s->path);
+        a_str(&a, "-map"); a_str(&a, "0:v:0"); a_str(&a, "-map"); a_str(&a, "0:a?");
+        a_str(&a, "-map_chapters"); a_str(&a, "-1"); a_str(&a, "-sn"); a_str(&a, "-dn");
+        a_str(&a, "-c"); a_str(&a, "copy"); a_str(&a, "-copypriorss"); a_str(&a, "0");
+        a_str(&a, "-avoid_negative_ts"); a_str(&a, "make_zero");
+        a_path(&a, p->temp_files[multi ? 1 + i : 0]);
+        if (!add_step(p, &a, c->out_us - c->in_us)) { free(list.p); return false; }
+
+        if (multi) {
+            char d[48];
+            fmt_s(d, sizeof d, cut.b_pts - cut.a_pts);
+            b_add(&list, "file '");
+            escape_path_utf8(&list, p->temp_files[1 + i]);
+            b_fmt(&list, "'\nduration %s\n", d);
+        }
+        p->length_us += c->out_us - c->in_us;
+        if (s->duration_us > 0)
+            est += (uint64_t)((double)s->size * (double)(c->out_us - c->in_us) / (double)s->duration_us);
+    }
+    if (multi) {
+        if (list.bad) { free(list.p); return false; }
+        p->list_text = list.p;
+        Args a = { 0 };
+        a_common(&a);
+        a_str(&a, "-f"); a_str(&a, "concat"); a_str(&a, "-safe"); a_str(&a, "0");
+        a_str(&a, "-auto_convert"); a_str(&a, one_source ? "0" : "1");
+        a_str(&a, "-protocol_whitelist"); a_str(&a, "file");
+        a_str(&a, "-i"); a_path(&a, p->temp_files[list_at]);
+        a_str(&a, "-map"); a_str(&a, "0:v:0"); a_str(&a, "-map"); a_str(&a, "0:a?");
+        a_str(&a, "-c"); a_str(&a, "copy");
+        a_path(&a, p->temp_files[p->ntemp - 1]);
+        if (!add_step(p, &a, p->length_us)) return false;
+    }
+    p->estimated_bytes = est;
+    return true;
+}
+
+/* ---- encode ---------------------------------------------------------------------------------------------------- */
+
+typedef enum Enc { ENC_NONE, ENC_X264, ENC_OPENH264, ENC_MF, ENC_MPEG4 } Enc;
+
+static int even_down(int v) { return v < 2 ? 2 : v & ~1; }
+
+static void atempo_chain(char *out, size_t cap, double s) {
+    char a[32];
+    if (s >= 0.5 && s <= 2.0) { fmt_num(a, sizeof a, s); snprintf(out, cap, "atempo=%s", a); }
+    else if (s < 0.5) { fmt_num(a, sizeof a, s / 0.5); snprintf(out, cap, "atempo=0.5,atempo=%s", a); }
+    else { fmt_num(a, sizeof a, s / 2.0); snprintf(out, cap, "atempo=2,atempo=%s", a); }
+}
+
+static bool build_encode(const VeditList *l, const VeditOptions *o, const VeditCaps *caps, VeditPlan *p,
+                         char *err, int cap) {
+    int n = l->nclips;
+    const VeditFilters *f = &l->filters;
+    const VeditSource *s0 = &l->sources[l->clips[0].source];
+    Enc enc = caps->libx264 ? ENC_X264 : caps->libopenh264 ? ENC_OPENH264 : caps->h264_mf ? ENC_MF :
+              caps->mpeg4 ? ENC_MPEG4 : ENC_NONE;
+    if (enc == ENC_NONE || !caps->aac) { set_err(err, cap, "ffmpeg has no encoder for this video."); return false; }
+
+    double speed = f->speed > 0 ? f->speed : 1.0;
+    if (speed < 0.25) speed = 0.25;
+    if (speed > 4.0) speed = 4.0;
+    bool one_source = true, any_audio = false;
+    for (int i = 0; i < n; i++) {
+        if (l->clips[i].source != l->clips[0].source) one_source = false;
+        if (l->sources[l->clips[i].source].has_audio) any_audio = true;
+        p->length_us += l->clips[i].out_us - l->clips[i].in_us;
+    }
+    int64_t out_us = (int64_t)llround((double)p->length_us / speed);
+    double out_s = (double)out_us / 1e6;
+
+    /* The size of the picture, step by step. */
+    int w = s0->width, h = s0->height;
+    if (s0->rotation == 90 || s0->rotation == 270) { int t = w; w = h; h = t; }
+    int base_w = even_down(w), base_h = even_down(h);
+    if (f->crop_w > 0 && f->crop_h > 0) { w = f->crop_w; h = f->crop_h; }
+    if (f->rotate == 90 || f->rotate == 270) { int t = w; w = h; h = t; }
+    char scale_text[160] = "";
+    if (enc == ENC_OPENH264 && (w > 4096 || h > 2304)) {
+        double k = fmin(4096.0 / w, 2304.0 / h);
+        w = even_down((int)(w * k));
+        h = even_down((int)(h * k));
+        strcpy(scale_text, "scale=w=4096:h=2304:force_original_aspect_ratio=decrease:force_divisible_by=2");
+    }
+    if (o->preset == VEDIT_SMALL && h > 720) {
+        w = even_down((int)lround(w * 720.0 / h / 2.0) * 2);
+        h = 720;
+        cat(scale_text, (int)sizeof scale_text, ",", "scale=-2:720");
+    }
+    if (!scale_text[0] && ((w & 1) || (h & 1))) {
+        w = even_down(w);
+        h = even_down(h);
+        strcpy(scale_text, "scale=trunc(iw/2)*2:trunc(ih/2)*2");
+    }
+    p->out_width = w;
+    p->out_height = h;
+
+    /* The video and audio filters after the join. */
+    char vfx[600] = "", afx[400] = "", t[96], t2[48];
+    vedit_video_filters(f, vfx, (int)sizeof vfx);
+    if (scale_text[0]) cat(vfx, (int)sizeof vfx, ",", scale_text);
+    if (speed != 1.0) { fmt_num(t2, sizeof t2, speed); snprintf(t, sizeof t, "setpts=PTS/%s", t2); cat(vfx, (int)sizeof vfx, ",", t); }
+    if (f->fade_in_s > 0) { fmt_num(t2, sizeof t2, f->fade_in_s); snprintf(t, sizeof t, "fade=t=in:st=0:d=%s", t2); cat(vfx, (int)sizeof vfx, ",", t); }
+    if (f->fade_out_s > 0) {
+        char st[48];
+        double at = out_s - f->fade_out_s;
+        fmt_num(st, sizeof st, at < 0 ? 0 : at);
+        fmt_num(t2, sizeof t2, f->fade_out_s);
+        snprintf(t, sizeof t, "fade=t=out:st=%s:d=%s", st, t2);
+        cat(vfx, (int)sizeof vfx, ",", t);
+    }
+    if (speed != 1.0) { atempo_chain(t, sizeof t, speed); cat(afx, (int)sizeof afx, ",", t); }
+    if (f->gain_db != 0.0) { fmt_num(t2, sizeof t2, f->gain_db); snprintf(t, sizeof t, "volume=%sdB", t2); cat(afx, (int)sizeof afx, ",", t); }
+    if (f->fade_in_s > 0) { fmt_num(t2, sizeof t2, f->fade_in_s); snprintf(t, sizeof t, "afade=t=in:st=0:d=%s", t2); cat(afx, (int)sizeof afx, ",", t); }
+    if (f->fade_out_s > 0) {
+        char st[48];
+        double at = out_s - f->fade_out_s;
+        fmt_num(st, sizeof st, at < 0 ? 0 : at);
+        fmt_num(t2, sizeof t2, f->fade_out_s);
+        snprintf(t, sizeof t, "afade=t=out:st=%s:d=%s", st, t2);
+        cat(afx, (int)sizeof afx, ",", t);
+    }
+
+    /* The inputs. */
+    Args a = { 0 };
+    a_common(&a);
+    int nsilent = 0;
+    for (int i = 0; i < n; i++) {
+        const VeditClip *c = &l->clips[i];
+        const VeditSource *s = &l->sources[c->source];
+        char ss[48], tt[48];
+        int64_t start = c->in_us - s->start_us - 500;
+        a_str(&a, "-protocol_whitelist"); a_str(&a, "file");
+        if (start > 0) { fmt_s(ss, sizeof ss, start); a_str(&a, "-ss"); a_str(&a, ss); }
+        fmt_s(tt, sizeof tt, c->out_us - c->in_us);
+        a_str(&a, "-t"); a_str(&a, tt);
+        a_str(&a, "-i"); a_path(&a, s->path);
+    }
+    int silent_index[VEDIT_MAX_CLIPS];
+    if (any_audio) {
+        for (int i = 0; i < n; i++) {
+            silent_index[i] = -1;
+            if (l->sources[l->clips[i].source].has_audio) continue;
+            char tt[48];
+            fmt_s(tt, sizeof tt, l->clips[i].out_us - l->clips[i].in_us);
+            a_str(&a, "-f"); a_str(&a, "lavfi"); a_str(&a, "-t"); a_str(&a, tt);
+            a_str(&a, "-i"); a_str(&a, "anullsrc=r=48000:cl=stereo");
+            silent_index[i] = n + nsilent++;
+        }
+    }
+
+    /* The graph. */
+    Buf g = { 0 };
+    const char *vlast = vfx[0] ? "vc" : "v", *alast = afx[0] ? "ac" : "a";
+    for (int i = 0; i < n; i++) {
+        const VeditSource *s = &l->sources[l->clips[i].source];
+        char norm[300];
+        if (one_source) snprintf(norm, sizeof norm, "setsar=1,format=yuv420p");
+        else {
+            int fn = s0->fps_num > 0 ? s0->fps_num : 30, fd = s0->fps_den > 0 ? s0->fps_den : 1;
+            snprintf(norm, sizeof norm,
+                     "scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,fps=%d/%d,"
+                     "setsar=1,format=yuv420p", base_w, base_h, base_w, base_h, fn, fd);
+        }
+        if (g.n) b_add(&g, ";");
+        if (n == 1) b_fmt(&g, "[0:v:0]%s[%s]", norm, vlast);
+        else b_fmt(&g, "[%d:v:0]%s[v%d]", i, norm, i);
+        if (any_audio) {
+            int ai = s->has_audio ? i : silent_index[i];
+            if (n == 1) b_fmt(&g, ";[%d:a:0]aresample=48000,aformat=channel_layouts=stereo[%s]", ai, alast);
+            else b_fmt(&g, ";[%d:a:0]aresample=48000,aformat=channel_layouts=stereo[a%d]", ai, i);
+        }
+    }
+    if (n > 1) {
+        b_add(&g, ";");
+        for (int i = 0; i < n; i++) {
+            b_fmt(&g, "[v%d]", i);
+            if (any_audio) b_fmt(&g, "[a%d]", i);
+        }
+        b_fmt(&g, "concat=n=%d:v=1:a=%d[%s]", n, any_audio ? 1 : 0, vlast);
+        if (any_audio) b_fmt(&g, "[%s]", alast);
+    }
+    if (vfx[0]) b_fmt(&g, ";[vc]%s[v]", vfx);
+    if (any_audio && afx[0]) b_fmt(&g, ";[ac]%s[a]", afx);
+    if (g.bad) { free(g.p); a_free(&a); return false; }
+    a_str(&a, "-filter_complex"); a_str(&a, g.p);
+    free(g.p);
+    a_str(&a, "-map"); a_str(&a, "[v]");
+    if (any_audio) { a_str(&a, "-map"); a_str(&a, "[a]"); }
+
+    /* The encoder. */
+    double fps = (s0->fps_num > 0 && s0->fps_den > 0) ? (double)s0->fps_num / s0->fps_den : 30.0;
+    static const int factor_milli[4] = { 140, 80, 45, 80 };   /* bit for each pixel and frame, in thousandths */
+    static const int crf[3] = { 18, 23, 28 }, qv[3] = { 3, 5, 8 };
+    static const int audio_k[4] = { 192, 128, 96, 96 };
+    int pr = (int)o->preset;
+    if (pr < 0 || pr > 3) pr = 1;
+    int64_t video_bps = (int64_t)llround((double)w * h * fps * factor_milli[pr] / 1000.0);
+    int64_t audio_bps = any_audio ? (int64_t)audio_k[pr] * 1000 : 0;
+    int64_t size_bps = 0;
+    if (pr == VEDIT_SIZE) {
+        double bytes = (double)(o->size_mb > 0 ? o->size_mb : 1) * 1024.0 * 1024.0;
+        size_bps = (int64_t)llround(bytes * 8.0 * 0.97 / (out_s > 0.001 ? out_s : 0.001)) - audio_bps;
+        if (size_bps < 100000) size_bps = 100000;
+        video_bps = size_bps;
+    }
+    char x[48], x2[48], x3[48];
+    a_str(&a, "-c:v");
+    if (enc == ENC_X264) {
+        a_str(&a, "libx264");
+        if (pr == VEDIT_SIZE) {
+            snprintf(x, sizeof x, "%lld", (long long)size_bps);
+            snprintf(x2, sizeof x2, "%lld", (long long)size_bps * 2);
+            a_str(&a, "-b:v"); a_str(&a, x); a_str(&a, "-maxrate"); a_str(&a, x);
+            a_str(&a, "-bufsize"); a_str(&a, x2);
+        } else {
+            snprintf(x3, sizeof x3, "%d", crf[pr]);
+            a_str(&a, "-crf"); a_str(&a, x3); a_str(&a, "-preset"); a_str(&a, "medium");
+        }
+    } else if (enc == ENC_MPEG4) {
+        a_str(&a, "mpeg4");
+        if (pr == VEDIT_SIZE) { snprintf(x, sizeof x, "%lld", (long long)size_bps); a_str(&a, "-b:v"); a_str(&a, x); }
+        else { snprintf(x3, sizeof x3, "%d", qv[pr]); a_str(&a, "-q:v"); a_str(&a, x3); }
+    } else {
+        a_str(&a, enc == ENC_OPENH264 ? "libopenh264" : "h264_mf");
+        snprintf(x, sizeof x, "%lld", (long long)video_bps);
+        a_str(&a, "-b:v"); a_str(&a, x);
+    }
+    if (any_audio) {
+        snprintf(x, sizeof x, "%dk", audio_k[pr]);
+        a_str(&a, "-c:a"); a_str(&a, "aac"); a_str(&a, "-b:a"); a_str(&a, x);
+    } else a_str(&a, "-an");
+    a_str(&a, "-movflags"); a_str(&a, "+faststart");
+
+    if (!add_temp(p, L"out.mp4")) { a_free(&a); return false; }
+    a_path(&a, p->temp_files[0]);
+    if (!add_step(p, &a, out_us)) return false;
+
+    int64_t est = video_bps + audio_bps;
+    if (pr == VEDIT_SIZE) est = (int64_t)llround((double)(o->size_mb > 0 ? o->size_mb : 1) * 1024.0 * 1024.0 * 8.0 / (out_s > 0.001 ? out_s : 0.001));
+    p->estimated_bytes = (uint64_t)((double)est * out_s / 8.0);
+    p->length_us = out_us;
+    return true;
+}
+
+/* ---- the builder ----------------------------------------------------------------------------------------------- */
+
+bool vedit_plan_build(const VeditList *l, const VeditOptions *o, const VeditCaps *caps, const wchar_t *ffmpeg,
+                      VeditPlan *p, char *err, int cap) {
+    memset(p, 0, sizeof *p);
+    p->list_index = -1;
+    if (l->nclips == 0) { set_err(err, cap, "The timeline has no clip."); return false; }
+    if (!ffmpeg || !ffmpeg[0] || wcslen(ffmpeg) >= VEDIT_PATH) { set_err(err, cap, "The path of ffmpeg is not valid."); return false; }
+    wcscpy(p->ffmpeg, ffmpeg);
+    if (!o->encode) {
+        VeditCopyCheck cc = vedit_copy_check(l);
+        if (cc != VEDIT_COPY_OK) { set_err(err, cap, vedit_copy_check_text(cc)); return false; }
+    } else if (!caps) {
+        /* The encoder list of ffmpeg is not known (for example, "ffmpeg -encoders" failed). */
+        set_err(err, cap, "ffmpeg has no encoder for this video.");
+        return false;
+    }
+
+    const VeditSource *s0 = &l->sources[l->clips[0].source];
+    wchar_t folder[VEDIT_PATH];
+    if (o->folder && o->folder[0]) { wcsncpy(folder, o->folder, VEDIT_PATH - 1); folder[VEDIT_PATH - 1] = 0; }
+    else if (!path_parent(s0->path, folder, VEDIT_PATH)) { set_err(err, cap, "The folder of the video is not valid."); return false; }
+
+    const wchar_t *leaf = path_leaf(s0->path);
+    const wchar_t *src_ext = file_ext(leaf);
+    const wchar_t *ext = o->encode ? L".mp4" : src_ext;
+    wchar_t stem[400];
+    size_t stem_len = wcslen(leaf) - wcslen(src_ext);
+    if (stem_len > 399) stem_len = 399;
+    wmemcpy(stem, leaf, stem_len);
+    stem[stem_len] = 0;
+
+    bool named = o->name && o->name[0];
+    if (named) {
+        const wchar_t *nx = file_ext(o->name);
+        wchar_t ns[400], next[40];
+        size_t nl = wcslen(o->name) - wcslen(nx);
+        if (nl > 399) nl = 399;
+        wmemcpy(ns, o->name, nl);
+        ns[nl] = 0;
+        wcsncpy(next, nx[0] ? nx : ext, 39);
+        next[39] = 0;
+        if (!find_free(folder, ns, next, NULL, p->final_path, VEDIT_PATH)) { set_err(err, cap, "No free name was found."); return false; }
+    } else if (!vedit_free_name(folder, stem, ext, p->final_path, VEDIT_PATH)) {
+        set_err(err, cap, "No free name was found.");
+        return false;
+    }
+
+    wchar_t guid[39], dir[100];
+    if (!plat_guid_text(guid)) { set_err(err, cap, "Conqueror could not make a name for the folder."); return false; }
+    guid[37] = 0;
+    _snwprintf(dir, 99, L".conqueror-edit-%ls", guid + 1);
+    dir[99] = 0;
+    if (!path_join(p->temp_dir, VEDIT_PATH, folder, dir)) { set_err(err, cap, "The folder name is too long."); return false; }
+
+    int n = l->nclips;
+    p->steps = calloc((size_t)n + 2, sizeof *p->steps);
+    p->temp_files = calloc((size_t)n + 3, sizeof *p->temp_files);
+    if (!p->steps || !p->temp_files) { vedit_plan_free(p); set_err(err, cap, "Conqueror is out of memory."); return false; }
+    for (int i = 0; i < n; i++) note_source(p, &l->sources[l->clips[i].source]);
+    p->copy = !o->encode;
+
+    bool ok = o->encode ? build_encode(l, o, caps, p, err, cap) : build_copy(l, p, ext, err, cap);
+    if (!ok) {
+        if (err && cap > 0 && !err[0]) set_err(err, cap, "Conqueror could not make the plan.");
+        vedit_plan_free(p);
+        return false;
+    }
+    return true;
+}

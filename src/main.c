@@ -356,20 +356,24 @@ static bool shift(void) { return bare_key_down(BARE_KEY_SHIFT); }
 static bool alt(void) { return bare_key_down(BARE_KEY_ALT); }
 
 /* F6 (Shift+F6 back): the sidebar, the first pane, the second pane when split, the editor (2) when one is on the
- * screen, and round again. */
+ * screen, the video editor workspace (3) when it shows, and round again. */
 static void cycle_focus(bool back) {
     app_end_edit();
-    int stops[4], n = 0, at = 0;
+    int stops[5], n = 0, at = 0;
     if (app.sidebar) stops[n++] = -1;
     stops[n++] = 0;
     if (app.split && app.pane2) stops[n++] = 1;
     if (ui_coder_focus_stop()) stops[n++] = 2;
-    int here = ui_coder_focused() ? 2 : app.nav_side ? -1 : app.pane;
+    if (ui_vedit_shown()) stops[n++] = 3;
+    int here = ui_coder_focused() ? 2 : ui_vedit_focused() ? 3 : app.nav_side ? -1 : app.pane;
     for (int i = 0; i < n; i++)
         if (stops[i] == here) at = i;
     int next = stops[(at + (back ? n - 1 : 1)) % n];
-    if (here == 2 && next != 2) bare_focus(0);
-    if (next == 2) {
+    if ((here == 2 || here == 3) && next != here) bare_focus(0);
+    if (next == 3) {
+        app.nav_side = false;
+        ui_vedit_focus();
+    } else if (next == 2) {
         app.nav_side = false;
         ui_coder_focus();
     } else if (next < 0) {
@@ -386,14 +390,14 @@ static void cycle_focus(bool back) {
 bool app_sheet_open(void) {
     return ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_arc_sheet_open() || ui_history_sheet_open() ||
            ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || app.review_open || ui_ctx_open() ||
-           ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open();
+           ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open() || ui_vedit_sheet_open();
 }
 
 static void shortcuts(void) {
     Tab *t = active_tab();
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
         !ui_history_sheet_open() && !ui_settings_open_now() && !ui_getplayer_open() && !ui_rename_open_now() &&
-        !ui_arc_sheet_open() && !ui_rules_sheet_open() && !ui_coder_sheet_open()) {
+        !ui_arc_sheet_open() && !ui_rules_sheet_open() && !ui_coder_sheet_open() && !ui_vedit_sheet_open()) {
         ui_palette_toggle();
         return;
     }
@@ -426,6 +430,9 @@ static void shortcuts(void) {
      * Ctrl+W, Ctrl+F, ...), and below the file-list keys do nothing (Delete, F2, type-to-select, Ctrl+Z). */
     bool coder = !in_field && ui_coder_owns_keys();
     if (coder && ui_coder_keys()) return;
+    /* The video editor workspace has the keys while it shows (ui_vedit.c): Space, S, Delete, Ctrl+Z, ... */
+    bool vedit = !in_field && ui_vedit_owns_keys();
+    if (vedit && ui_vedit_keys()) return;
 
     if ((ctrl() && bare_key_pressed(BARE_KEY_L)) || (alt() && bare_key_pressed(BARE_KEY_D)) ||
         (!in_field && bare_key_pressed(BARE_KEY_F4))) {
@@ -456,12 +463,15 @@ static void shortcuts(void) {
         return;
     }
     if (bare_key_pressed(BARE_KEY_F6)) { cycle_focus(shift()); return; }
-    if (ctrl() && bare_key_pressed(BARE_KEY_TAB) && (app.tab_count > 1 || ui_coder_tab_wanted())) {
-        /* the Editor tab is in the cycle, after the folder tabs */
-        int slots = app.tab_count + (ui_coder_tab_wanted() ? 1 : 0);
-        int here = ui_coder_shown() ? app.tab_count : app.active;
+    if (ctrl() && bare_key_pressed(BARE_KEY_TAB) && (app.tab_count > 1 || ui_coder_tab_wanted() || ui_vedit_tab_wanted())) {
+        /* the Editor tab and then the Video editor tab are in the cycle, after the folder tabs */
+        int coder_slot = ui_coder_tab_wanted() ? app.tab_count : -1;
+        int vedit_slot = ui_vedit_tab_wanted() ? app.tab_count + (coder_slot >= 0 ? 1 : 0) : -1;
+        int slots = app.tab_count + (coder_slot >= 0 ? 1 : 0) + (vedit_slot >= 0 ? 1 : 0);
+        int here = ui_coder_shown() ? coder_slot : ui_vedit_shown() ? vedit_slot : app.active;
         int next = (here + (shift() ? slots - 1 : 1)) % slots;
-        ui_coder_show(next == app.tab_count);
+        ui_vedit_show(next == vedit_slot);
+        ui_coder_show(next == coder_slot);
         if (next < app.tab_count) app.active = next;
         app.pane = 0;
         app_end_edit();
@@ -471,6 +481,7 @@ static void shortcuts(void) {
         for (int k = 0; k < 9; k++)
             if (bare_key_pressed((BareKey)(BARE_KEY_1 + k))) {
                 ui_coder_show(false);
+                ui_vedit_show(false);
                 app.active = k == 8 ? app.tab_count - 1 : (k < app.tab_count ? k : app.active);
                 app.pane = 0;
                 app_end_edit();
@@ -479,6 +490,7 @@ static void shortcuts(void) {
     }
     if (!t) return;
     if (coder) return;   /* no folder keys while the editor has the keys */
+    if (vedit) return;   /* no folder keys while the video editor workspace shows */
     if (alt() && bare_key_pressed(BARE_KEY_LEFT)) { app_end_edit(); tab_back(t); return; }
     if (alt() && bare_key_pressed(BARE_KEY_RIGHT)) { app_end_edit(); tab_forward(t); return; }
     if (alt() && bare_key_pressed(BARE_KEY_UP)) { app_end_edit(); tab_up(t); return; }
@@ -642,8 +654,10 @@ static void frame(void) {
     ui_xfer_update();
     ui_rules_update();              /* after the jobs: a rule run reads the outcome of a job that ended */
     ui_coder_frame();               /* the editor's loads and parse, before the keys */
-    bare_window_guard_close(ui_coder_unsaved() > 0);   /* the close of the window asks first (ui_coder.c) */
-    if (bare_window_close_asked()) ui_coder_window_close();
+    ui_vedit_frame();               /* the video editor's probes, export and play, before the keys */
+    /* the close of the window asks first: the edit of the video editor, then the documents (ui_coder.c) */
+    bare_window_guard_close(ui_coder_unsaved() > 0 || ui_vedit_dirty());
+    if (bare_window_close_asked()) ui_vedit_window_close();
     shortcuts();
     update_title();
     settings_save();
@@ -747,6 +761,7 @@ int main(void) {
     ui_commands_init();
     ui_rules_init();                /* the rules load 1 second after the first frame */
     ui_coder_init();                /* the editor's loader thread */
+    ui_vedit_init();                /* the video editor (no thread until an edit opens) */
     ui_arc_init();                  /* before a restored tab lists an archive */
     mark("arc");
     media_load();
@@ -823,6 +838,7 @@ int main(void) {
     search_roots_free();
     views_free();
     history_free();
+    ui_vedit_quit();                /* the export, the probes, the scans and the preview stop; before ui_files_quit */
     ui_files_quit();
     ui_arc_quit();                  /* stops archive jobs; their temporary files go */
     player_quit();                  /* each player saves where it was; mpv keeps playing */

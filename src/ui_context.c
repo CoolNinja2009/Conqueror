@@ -411,6 +411,14 @@ static void items_menu(Tab *t) {
             ui_cmd_run(UC_PLAY, t, player, 1, NULL, 0);
             return;
         }
+        if (pv && !t->arc && row("cx_edit", IC_VIDEO, "Edit video", "", true)) {   /* the video editor (ui_vedit.c) */
+            close_menu();
+            wchar_t video[ADDR_MAX];
+            tab_entry_path(t, pv, video, ADDR_MAX);
+            const wchar_t *one[1] = { video };
+            ui_cmd_on(UC_EDIT, t, one, 1);
+            return;
+        }
         if (ws.videos && ws.watched < ws.videos && row("cx_watched", IC_CHECK, "Mark watched", "", true)) {
             close_menu();
             ui_cmd(UC_WATCHED, t);

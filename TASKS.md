@@ -543,7 +543,7 @@ dependencies). No `unsafe` outside its Windows-API module.
 
 ### Milestone 13: Video editor
 
-- [ ] `[claude]` `:edit` with a timeline on the player's seek-bar frames: trim, split, cut and paste on one track,
+- [x] `[claude]` `:edit` with a timeline on the player's seek-bar frames: trim, split, cut and paste on one track,
   join, filters, compression presets, stream copy on keyframes or frame-accurate re-encode.
 - [ ] `[claude]` Background export with progress and cancel, never overwriting the original, no partial file on
   failure; the ffmpeg build's notices.
