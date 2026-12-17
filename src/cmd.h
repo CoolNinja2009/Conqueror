@@ -79,7 +79,7 @@ typedef enum CmdStatus {
     CMD_BAD_ARG,        /* a word that is not of the argument's type */
     CMD_TOO_MANY,       /* more words than the command takes */
     CMD_BAD_QUOTE,      /* a quote that does not close */
-    CMD_NO_PEERS,       /* an @peer suffix: paired peers are not available yet */
+    CMD_NO_PEERS,       /* an @peer suffix that can not be used: in a rule (use :on), or with no name */
     CMD_NO_VALUE,       /* a placeholder with no value ({sel} with nothing selected, say) */
 } CmdStatus;
 
@@ -93,6 +93,8 @@ typedef struct CmdParse {
     int commands;                   /* commands in the text (separated by ";" or a line break) */
     bool review;                    /* more than one command, or a line break: review before it runs */
     char buf[CMD_LINE_MAX];         /* the words (argv points here) */
+    char peer[64];                  /* "@NAME" at the end: the paired computer that runs the command (ui_net.c). The
+                                       words are then checked for their syntax only: paths are on that computer. */
 } CmdParse;
 
 /* Where relative paths start, for CMD_ARG_PATH and CMD_ARG_FOLDER (UTF-8; NULL: paths must be full). */

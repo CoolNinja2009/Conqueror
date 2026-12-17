@@ -6,6 +6,10 @@
 pub mod identity;
 pub mod peers;
 pub mod runtime;
+pub mod shares;
+pub mod sync;
+pub mod files;
+pub mod localsend;
 pub mod wire;
 
 use std::path::PathBuf;
@@ -202,6 +206,186 @@ impl Net {
         match self.shared() {
             Ok(sh) => {
                 sh.forget(&d);
+                Reply::Ok
+            }
+            Err(r) => r,
+        }
+    }
+
+    /// The backend of peer://<device>/ and the name of the computer.
+    pub fn peer_open(&self, device: &str) -> Result<(crate::backend::Loc, String), crate::backend::RError> {
+        let locked = || crate::backend::RError::new(proto::E_LOCKED, "Unlock the Conqueror network first.");
+        let sh = self.rt.lock().unwrap().as_ref().map(|r| r.shared.clone()).ok_or_else(locked)?;
+        let d = runtime::parse_device(device).ok_or_else(|| crate::backend::RError::new(proto::E_BAD_URL, "The computer is not valid."))?;
+        if sh.trusted_key(&d).is_none() {
+            return Err(crate::backend::RError::new(proto::E_DENIED, "Pair with this computer first, or join one of its shares with a guest code."));
+        }
+        let name = sh.peer_name(&d).unwrap_or_else(|| "Computer".into());
+        Ok((files::open(sh, d), name))
+    }
+
+    pub async fn shares(&self) -> Reply {
+        let sh = match self.shared() {
+            Ok(sh) => sh,
+            Err(r) => return r,
+        };
+        let b = sh.shares.lock().unwrap().clone();
+        Reply::NetShareList {
+            shares: b.shares.into_iter().map(|s| proto::NetShare { name: s.name, root: s.root }).collect(),
+            grants: b.grants.into_iter().map(|g| proto::NetGrant { share: g.share, who: g.who, name: g.name, perm: g.perm }).collect(),
+            localsend: sh.localsend_on(),
+        }
+    }
+
+    /// Sharing a folder lets other computers in: it needs the password again.
+    pub async fn share_set(&self, name: String, root: String) -> Reply {
+        if let Err(r) = self.confirmed().await {
+            return r;
+        }
+        let sh = match self.shared() {
+            Ok(sh) => sh,
+            Err(r) => return r,
+        };
+        if !root.is_empty() && !root.contains("://") && !std::path::Path::new(&root).is_dir() {
+            return err(proto::E_NOT_FOUND, "The folder does not exist.");
+        }
+        if let Err(m) = sh.shares.lock().unwrap().set(&name, &root) {
+            return err(proto::E_INVALID, m);
+        }
+        sh.share_locs.lock().await.clear();
+        sh.save_shares().map(|_| Reply::Ok).unwrap_or_else(|m| err(proto::E_INTERNAL, m))
+    }
+
+    pub async fn share_allow(&self, share: String, who: String, name: String, perm: u8) -> Reply {
+        if let Err(r) = self.confirmed().await {
+            return r;
+        }
+        let sh = match self.shared() {
+            Ok(sh) => sh,
+            Err(r) => return r,
+        };
+        let good = (who.starts_with("dev:") && runtime::parse_device(&who[4..]).is_some())
+            || (who.starts_with("key:") && who.len() == 68 && hex::decode(&who[4..]).is_ok());
+        if !good || perm > shares::PERM_WRITE {
+            return err(proto::E_INVALID, "The permission is not valid.");
+        }
+        if let Err(m) = sh.shares.lock().unwrap().allow(&share, &who.to_ascii_lowercase(), &name, perm) {
+            return err(proto::E_INVALID, m);
+        }
+        sh.save_shares().map(|_| Reply::Ok).unwrap_or_else(|m| err(proto::E_INTERNAL, m))
+    }
+
+    pub async fn guest_code(&self, share: String, perm: u8) -> Reply {
+        if let Err(r) = self.confirmed().await {
+            return r;
+        }
+        let sh = match self.shared() {
+            Ok(sh) => sh,
+            Err(r) => return r,
+        };
+        let Some(name) = sh.shares.lock().unwrap().share(&share).map(|s| s.name.clone()) else {
+            return err(proto::E_NOT_FOUND, "There is no share with this name.");
+        };
+        let perm = perm.clamp(shares::PERM_READ, shares::PERM_WRITE);
+        let code = sh.codes.lock().unwrap().make(&name, perm);
+        Reply::NetText { text: code }
+    }
+
+    pub async fn guest_join(&self, device: String, code: String) -> Reply {
+        let Some(d) = runtime::parse_device(&device) else { return err(proto::E_INVALID, "The device is not valid.") };
+        match self.shared() {
+            Ok(sh) => match files::guest_join(&sh, &d, &code).await {
+                Ok(name) => Reply::NetText { text: name },
+                Err(m) => err(proto::E_AUTH, m),
+            },
+            Err(r) => r,
+        }
+    }
+
+    /// The sync options of a paired computer. Letting it run commands needs the password again.
+    pub async fn sync_set(&self, device: String, opts: u32, allow: String) -> Reply {
+        let Some(d) = runtime::parse_device(&device) else { return err(proto::E_INVALID, "The device is not valid.") };
+        let sh = match self.shared() {
+            Ok(sh) => sh,
+            Err(r) => return r,
+        };
+        let opts = opts & (peers::OPT_CLIP | peers::OPT_PROGRESS | peers::OPT_COMMANDS);
+        let allow = peers::clean_allow(&allow);
+        let more = {
+            let book = sh.book.lock().unwrap();
+            let Some(p) = book.by_device(&d) else { return err(proto::E_NOT_FOUND, "Pair with this computer first.") };
+            (opts & peers::OPT_COMMANDS != 0 && p.opts & peers::OPT_COMMANDS == 0)
+                || (opts & peers::OPT_COMMANDS != 0 && allow.split(' ').any(|w| !w.is_empty() && !p.allow.split(' ').any(|x| x == w)))
+        };
+        if more {
+            if let Err(r) = self.confirmed().await {
+                return r;
+            }
+        }
+        {
+            let mut book = sh.book.lock().unwrap();
+            if let Some(p) = book.peers.iter_mut().find(|p| p.device == d) {
+                p.opts = opts;
+                p.allow = allow;
+            }
+        }
+        sh.save_book();
+        sh.emit_peer(&d);
+        Reply::Ok
+    }
+
+    pub async fn progress_put(&self, key: String, pos: u64, dur: u64, at: u64) -> Reply {
+        if key.is_empty() || key.len() > 1024 || key.contains(['\t', '\n', '\r']) {
+            return err(proto::E_INVALID, "The key is not valid.");
+        }
+        match self.shared() {
+            Ok(sh) => {
+                sync::progress_put(&sh, key, pos, dur, at);
+                Reply::Ok
+            }
+            Err(r) => r,
+        }
+    }
+
+    pub async fn command(&self, device: String, line: String) -> Reply {
+        let Some(d) = runtime::parse_device(&device) else { return err(proto::E_INVALID, "The device is not valid.") };
+        if line.len() > 4000 || line.contains(['\n', '\r']) {
+            return err(proto::E_INVALID, "The command is too long.");
+        }
+        match self.shared() {
+            Ok(sh) => match sync::send_one(&sh, &d, wire::Msg::Command { line }).await {
+                Ok(()) => Reply::Ok,
+                Err(m) => err(proto::E_DENIED, m),
+            },
+            Err(r) => r,
+        }
+    }
+
+    pub async fn stream(&self, device: String, path: String) -> Reply {
+        let Some(d) = runtime::parse_device(&device) else { return err(proto::E_INVALID, "The device is not valid.") };
+        match self.shared() {
+            Ok(sh) => match sync::stream_url(&sh, d, &path).await {
+                Ok(url) => Reply::NetText { text: url },
+                Err(m) => err(proto::E_INTERNAL, m),
+            },
+            Err(r) => r,
+        }
+    }
+
+    pub async fn add_address(&self, address: String) -> Reply {
+        match self.shared() {
+            Ok(sh) => match runtime::probe(&sh, &address).await {
+                Ok(name) => Reply::NetText { text: name },
+                Err(m) => err(proto::E_OFFLINE, m),
+            },
+            Err(r) => r,
+        }
+    }
+
+    pub async fn localsend(&self, on: bool) -> Reply {
+        match self.shared() {
+            Ok(sh) => {
+                sh.set_localsend(on);
                 Reply::Ok
             }
             Err(r) => r,

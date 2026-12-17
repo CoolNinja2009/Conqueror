@@ -129,6 +129,58 @@ TEST(bad_recovery_file) {
     CHECK(remote_net_restore(path, "AAAAA", "a new password!", &st, &e) == REMOTE_E_INVALID);
 }
 
+/* Shares, permissions, guest codes and the sync settings through the pipe (milestone 9, task 3). The sessions
+ * between two computers are in the Rust tests (remote/src/net/runtime.rs, shares_and_sync). */
+TEST(shares) {
+    RemoteNetState st;
+    RemoteError e;
+    RemoteShareList l;
+    const char *pw = "a new password!";
+    CHECK(remote_net_status(&st, &e) == REMOTE_OK);
+    if (!st.unlocked) CHECK(remote_net_unlock(pw, &st, &e) == REMOTE_OK);
+    CHECK(remote_net_shares(&l, &e) == REMOTE_OK && l.count == 0 && l.grant_count == 0 && !l.localsend);
+    remote_net_shares_free(&l);
+    wchar_t wdir[MAX_PATH * 2];
+    char dir[MAX_PATH * 3];
+    fx_dir(L"shared");
+    fx_path(wdir, L"shared");
+    WideCharToMultiByte(CP_UTF8, 0, wdir, -1, dir, sizeof dir, NULL, NULL);
+    /* Sharing a folder is a change of who can connect: it needs the password again. */
+    CHECK(remote_net_share_set("Fix", dir, &e) == REMOTE_E_NEEDS_PASSWORD);
+    CHECK(remote_net_confirm(pw, &e) == REMOTE_OK);
+    CHECK(remote_net_share_set("Fix", dir, &e) == REMOTE_OK);
+    CHECK(remote_net_share_set("Gone", "C:\\no\\such\\folder", &e) == REMOTE_E_NOT_FOUND);
+    CHECK(remote_net_share_set("a/b", dir, &e) == REMOTE_E_INVALID);
+    const char *bo = "dev:0123456789abcdef0123456789abcdef";
+    CHECK(remote_net_share_allow("Fix", bo, "Bo", REMOTE_PERM_WRITE, &e) == REMOTE_OK);
+    CHECK(remote_net_share_allow("Nothing", bo, "Bo", REMOTE_PERM_READ, &e) == REMOTE_E_INVALID);
+    CHECK(remote_net_share_allow("Fix", "dev:zz", "Bo", REMOTE_PERM_READ, &e) == REMOTE_E_INVALID);
+    char code[64];
+    CHECK(remote_net_guest_code("Fix", REMOTE_PERM_READ, code, sizeof code, &e) == REMOTE_OK);
+    CHECK(strlen(code) == 11 && code[3] == ' ' && code[7] == ' ');
+    CHECK(remote_net_shares(&l, &e) == REMOTE_OK);
+    CHECK(l.count == 1 && !strcmp(l.shares[0].name, "Fix") && !strcmp(l.shares[0].root, dir));
+    CHECK(l.grant_count == 1 && !strcmp(l.grants[0].who, bo) && l.grants[0].perm == REMOTE_PERM_WRITE);
+    remote_net_shares_free(&l);
+    /* The sync of a computer that is not paired, a progress record, an address with nothing there. */
+    CHECK(remote_net_sync_set("0123456789abcdef0123456789abcdef", REMOTE_OPT_CLIP, "", &e) == REMOTE_E_NOT_FOUND);
+    CHECK(remote_net_progress_put("film.mkv|1000", 5000, 9000, 1, &e) == REMOTE_OK);
+    CHECK(remote_net_progress_put("bad\tkey", 1, 2, 3, &e) == REMOTE_E_INVALID);
+    char name[160];
+    CHECK(remote_net_add_address("127.0.0.1:1", name, sizeof name, &e) == REMOTE_E_OFFLINE);
+    CHECK(remote_net_command("0123456789abcdef0123456789abcdef", ":play", &e) != REMOTE_OK);
+    CHECK(remote_net_localsend(false, &e) == REMOTE_OK);
+    /* The shares are in the file: a new process reads them. */
+    remote_quit();
+    CHECK(remote_net_unlock(pw, &st, &e) == REMOTE_OK);
+    CHECK(remote_net_shares(&l, &e) == REMOTE_OK && l.count == 1 && l.grant_count == 1);
+    remote_net_shares_free(&l);
+    CHECK(remote_net_confirm(pw, &e) == REMOTE_OK);
+    CHECK(remote_net_share_set("Fix", "", &e) == REMOTE_OK);
+    CHECK(remote_net_shares(&l, &e) == REMOTE_OK && l.count == 0 && l.grant_count == 0);
+    remote_net_shares_free(&l);
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) { printf("usage: test_net <ConquerorRemote.exe>\n"); return 2; }
     wchar_t exe[MAX_PATH];
@@ -147,6 +199,7 @@ int main(int argc, char **argv) {
     RUN(changes_need_password);
     RUN(recovery_reset_restore);
     RUN(bad_recovery_file);
+    RUN(shares);
     remote_quit();
     fx_end();
     return TEST_EXIT();

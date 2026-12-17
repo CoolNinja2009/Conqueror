@@ -74,6 +74,38 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Conqueror network: shares, guest codes, sync, commands, LocalSend (Milestone 9, tasks 3 and 4)
+- Changed:
+  - Rust (`remote/src/net/`): `shares.rs` (the share book and guest codes), `files.rs` (the owner side of file
+    requests, guest codes with SPAKE2, and `PeerFs`, the backend of `peer://` tabs), `sync.rs` (clipboard, watch
+    progress, commands, the local stream server), `localsend.rs` (a LocalSend v2 receiver). New messages in
+    `wire.rs`, sync options and an allowlist in `peers.rs`, the new parts in `runtime.rs` and `mod.rs`, pipe kinds
+    57 to 67 and replies 124 and 125 in `proto.rs`, `peer://` in `Server::open`, the clipboard in `win.rs`. New
+    crates: `spake2` 0.5.0-pre.0 and `serde_json`. `cargo deny` is clean.
+  - C: the client calls in `src/remote.c` and `src/remote.h`. The sheets in `src/ui_net.c`: shared folders, a
+    share (permissions for each computer, guests, a guest code), the sync settings of a computer, join with a
+    guest code, add by address, and the LocalSend switch. A click on a paired computer in the sidebar opens its
+    shares in a tab (a send is a drop on the computer, or `:send`).
+  - Commands: `:net share`, `:net join`, `:net add`, `:on` (`src/ui_commands.c`, `src/ui_commands.h`).
+    `COMMAND @COMPUTER` works now (`src/cmd.c`, `src/cmd.h`); a rule still refuses `@`.
+  - Hooks: `src/ui_ops.c` (`ui_ops_play` plays a `peer://` video through the stream and takes newer watch
+    progress from a peer), `src/rpath.c` (the `peer` scheme).
+  - Documents: `docs/notes/network-protocol.md`, `remote-protocol.md`, `commands.md`, `THIRD_PARTIES.md`.
+- Checked (`build-claude`, Debug):
+  - The build passes, and ctest passes (38 of 38). `cargo test` passes (32; 1 ignored).
+  - The Rust test `shares_and_sync` runs three runtimes on loopback: list, read with an offset, a
+    refused write, a junction out of the share (refused), put with Mark-of-the-Web, mkdir, rename, delete, a
+    range from the stream server, progress and commands (refused until on, then an event), add by address, a
+    wrong guest code, a right one, and a code that works one time. `localsend_receive` sends two files through
+    `prepare-upload` and `upload`.
+  - The C test `net` has a new part `shares` against the real process (78 checks).
+  - Captures of the six new sheets look right (`CONQUEROR_NET_SHEET=shares|share|peer|join|code|add`).
+- Open:
+  - Not tested between two real computers: shares in a tab, guest codes, the sync, commands, streams and add by
+    address. Not tested with a real LocalSend app or a real VPN.
+  - The clipboard sync changes the real clipboard, so no automated test runs it.
+  - The internet relay is not done (optional).
+
 ## 2026-12-17, claude, Conqueror network: quick send finished (Milestone 9, task 2)
 - Changed:
   - Folders in a quick send: `remote/src/net/runtime.rs` and `wire.rs`. The offer and the accept are in batches of

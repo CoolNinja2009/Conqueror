@@ -65,7 +65,8 @@ A frame that does not parse stops the connection. The process never trusts a len
 | 20 | `FORGET_CREDENTIAL` | URL string |
 | 21 | `TRUST_HOST_KEY` | URL string, fingerprint string |
 
-Kinds 40 to 56 are the Conqueror network requests. See `docs/notes/network-protocol.md`.
+Kinds 40 to 67 are the Conqueror network requests. See `docs/notes/network-protocol.md`. `OPEN` of a
+`peer://<device>/` URL opens the shared folders of a computer of the Conqueror network.
 
 A path in a location is `/` or `/a/b`. The process refuses an empty part, `.`, `..` and `\`. It refuses `DELETE`
 and `RENAME` of `/`.
@@ -90,7 +91,7 @@ staging file, so that the next `WRITE` can continue from its size.
 | 109 | `HOST_KEY` | fingerprint string, changed `bool` |
 | 110 | `WRITTEN` | size `u64` |
 
-Kinds 120 to 123 are the Conqueror network replies (`docs/notes/network-protocol.md`).
+Kinds 120 to 125 are the Conqueror network replies (`docs/notes/network-protocol.md`).
 
 An entry is: name string, kind `u8` (0 file, 1 folder, 2 link), size `u64`, modification time `i64` (milliseconds
 since 1970, UTC, 0 when not known), flags `u32` (1 read-only, 2 hidden).

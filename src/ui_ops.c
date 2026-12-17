@@ -10,6 +10,7 @@
 #include "addr.h"
 #include "ops.h"
 #include "ui_commands.h"
+#include "ui_net.h"
 
 typedef enum SheetKind { SHEET_NONE = 0, SHEET_NEW, SHEET_RENAME, SHEET_DELETE, SHEET_GROUP, SHEET_TEXT, SHEET_PNG, SHEET_CLOUD } SheetKind;
 
@@ -189,6 +190,8 @@ bool ui_ops_can_resume(const Tab *t, const FsEntry *e) {
 void ui_ops_play(Tab *t, const FsEntry *e, bool resume, PlayerKind kind) {
     static WatchKey k;
     if (!e || !tab_watch_key(t, e, &k)) { app_toast("Select a video first"); return; }
+    if (ui_net_play_peer(k.path, kind)) return;   /* a video of a peer's share: a local stream */
+    ui_net_progress_play(&k);                     /* newer progress from a peer comes first (ui_net.c) */
     WatchInfo w;
     int64_t start = resume && watch_find(&k, &w) ? watch_resume_ms(&w) : 0;
     switch (player_play(k.path, start, kind)) {

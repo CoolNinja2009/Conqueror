@@ -10,7 +10,8 @@
 #include <wchar.h>
 
 /* True when p starts with a scheme of a remote location: sftp, ftp, ftps, dav, davs, webdav, webdavs, s3,
- * s3+http, smb (case does not matter). */
+ * s3+http, smb, peer (the shares of a computer of the Conqueror network: "peer://<device>/") (case does not
+ * matter). */
 bool rpath_is_remote(const wchar_t *p);
 /* The length of the root, "/" included ("sftp://host/" is 12), or 0 when p is not remote. A root without its
  * "/" ("sftp://host") counts as the whole of p. */

@@ -302,6 +302,19 @@ static const CmdDef table[] = {
     { UC_SEND, "send", NULL, "Send to a paired computer",
       "Sends the selection, or the files you name, to a paired computer of the Conqueror network. It accepts or declines.",
       "", IC_SHARE, SEL, { { "computer", CMD_ARG_TEXT, false, false, NULL }, PATHS("files") }, 2 },
+    { UC_NET_SHARE, "net", "share", "Share a folder on the network",
+      "Shares this folder with paired computers and guests. You select who can read it and who can change it.", "",
+      IC_SHARE, 0, { { 0 } }, 0 },
+    { UC_NET_JOIN, "net", "join", "Join a share with a guest code",
+      "Opens a share of another computer with the guest code that its owner gave you.", "", IC_LINK, 0,
+      { { "computer", CMD_ARG_TEXT, true, false, NULL }, { "code", CMD_ARG_TEXT, true, true, NULL } }, 2 },
+    { UC_NET_ADD, "net", "add", "Add a computer by its address",
+      "Finds a Conqueror computer at an address, for example on Tailscale or ZeroTier, where discovery does not reach.",
+      "", IC_NETWORK, 0, { { "address", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_ON, "on", NULL, "Run a command on a paired computer",
+      "Sends a command to a paired computer. It runs the command only if you let this computer run it there. "
+      "\"command @computer\" does the same.", "", IC_NETWORK, CMD_IN_RULES,
+      { { "computer", CMD_ARG_TEXT, false, false, NULL }, { "command", CMD_ARG_TEXT, false, true, NULL } }, 2 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -538,6 +551,20 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         char text[256];
         join_words(argv, argc, text, (int)sizeof text);
         ok = ui_net_forget(text);
+        break;
+    }
+    case UC_NET_SHARE: ui_net_open("share"); break;
+    case UC_NET_JOIN: {
+        char text[256] = "";
+        if (argc > 1) join_words(argv + 1, argc - 1, text, (int)sizeof text);
+        ok = ui_net_join(argc > 0 ? argv[0] : NULL, text);
+        break;
+    }
+    case UC_NET_ADD: ok = ui_net_add_address(argc > 0 ? argv[0] : NULL); break;
+    case UC_ON: {
+        char text[CMD_LINE_MAX];
+        join_words(argv + 1, argc - 1, text, (int)sizeof text);
+        ok = argc >= 2 && ui_net_command(argv[0], text);
         break;
     }
     case UC_SEND: {
@@ -1023,6 +1050,16 @@ bool ui_cmd_run_text(const char *text, Tab *t, char *err, int cap) {
             return false;
         }
         double told = app.toast_at;
+        if (p.peer[0]) {
+            /* "command @computer": the words before the "@" go to the paired computer. */
+            char *at = strrchr(one, '@');
+            if (at) *at = 0;
+            if (!ui_net_command(p.peer, one)) {
+                if (err && app.toast_at == told) snprintf(err, (size_t)cap, "Couldn't send the command to %s.", p.peer);
+                return false;
+            }
+            continue;
+        }
         if (!ui_cmd_run(p.def->id, t, p.argv, p.argc, NULL, 0)) {
             /* a command that said why in a toast keeps its message */
             if (err && app.toast_at == told)

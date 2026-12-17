@@ -273,10 +273,22 @@ bool cmd_parse(const char *line, const CmdContext *ctx, CmdParse *out) {
         p = skip_space(e);
     }
 
-    /* an @peer suffix */
+    /* an @peer suffix: a paired computer runs the command. A rule uses :on COMPUTER COMMAND, which shows in the
+       dry run of the rule. */
+    CmdContext peer_ctx;
     if (count > 1 && words[count - 1][0] == '@') {
-        fail(out, CMD_NO_PEERS, at[count - 1], "No computers are paired yet, so %s can't run there.", words[count - 1], 0);
-        return false;
+        if (ctx && ctx->syntax_only) {
+            fail(out, CMD_NO_PEERS, at[count - 1], "A rule can't use %s. To run a command on a paired computer, use :on COMPUTER COMMAND.",
+                 words[count - 1], 0);
+            return false;
+        }
+        if (!words[count - 1][1]) {
+            fail(out, CMD_NO_PEERS, at[count - 1], "Type the name of a paired computer after @.", 0, 0);
+            return false;
+        }
+        snprintf(out->peer, sizeof out->peer, "%s", words[count - 1] + 1);
+        count--;
+        if (ctx) { peer_ctx = *ctx; peer_ctx.syntax_only = true; ctx = &peer_ctx; }
     }
 
     char name[64];

@@ -56,6 +56,19 @@ impl Server {
     }
 
     async fn open(&self, url: &str) -> Reply {
+        if let Some(rest) = url.strip_prefix("peer://") {
+            let device = rest.split('/').next().unwrap_or("");
+            return match self.net.peer_open(device) {
+                Ok((backend, display)) => {
+                    let loc = self.next_loc.fetch_add(1, Ordering::Relaxed);
+                    let caps = backend.caps();
+                    let key = format!("peer://{}", device.to_ascii_lowercase());
+                    self.locs.lock().unwrap().insert(loc, Arc::new(Location { backend, key, offline: false }));
+                    Reply::Opened { loc, caps, home: "/".into(), display }
+                }
+                Err(e) => error(e),
+            };
+        }
         let t = match Target::parse(url) {
             Ok(t) => t,
             Err(e) => return error(e),
@@ -247,6 +260,17 @@ impl Server {
             Request::NetOfferAnswer { id: n, ok } => self.net.offer_answer(n, ok).await,
             Request::NetForget { device } => self.net.forget(device).await,
             Request::NetTransferCancel { id: n } => self.net.transfer_cancel(n).await,
+            Request::NetShares => self.net.shares().await,
+            Request::NetShareSet { name, root } => self.net.share_set(name, root).await,
+            Request::NetShareAllow { share, who, name, perm } => self.net.share_allow(share, who, name, perm).await,
+            Request::NetGuestCode { share, perm } => self.net.guest_code(share, perm).await,
+            Request::NetGuestJoin { device, code } => self.net.guest_join(device, code).await,
+            Request::NetSyncSet { device, opts, allow } => self.net.sync_set(device, opts, allow).await,
+            Request::NetProgressPut { key, pos, dur, at } => self.net.progress_put(key, pos, dur, at).await,
+            Request::NetCommand { device, line } => self.net.command(device, line).await,
+            Request::NetStream { device, path } => self.net.stream(device, path).await,
+            Request::NetAddAddress { address } => self.net.add_address(address).await,
+            Request::NetLocalSend { on } => self.net.localsend(on).await,
             Request::Hello { .. } | Request::Ping | Request::Cancel { .. } => Reply::Ok,
         };
         send(&out, id, reply).await;

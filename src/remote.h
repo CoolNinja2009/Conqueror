@@ -169,13 +169,23 @@ enum {
     REMOTE_EV_OFFER = 5,          /* id, device, name, text (the first file name), a (bytes), b (files) */
     REMOTE_EV_PROGRESS = 6,       /* id, name, text (the file), a (bytes done), b (bytes in all) */
     REMOTE_EV_TRANSFER_DONE = 7,  /* id, device, name, text (the folder, or why it failed), REMOTE_PF_OK */
-    REMOTE_EV_STATE = 8           /* the identity or the listener changed: ask remote_net_status again */
+    REMOTE_EV_STATE = 8,          /* the identity or the listener changed: ask remote_net_status again */
+    REMOTE_EV_PROGRESS_SYNC = 9,  /* device, name, text (key "name|size"), a (position ms), b (duration ms),
+                                     extra (when, Unix ms). The first events have no device: kept records. */
+    REMOTE_EV_COMMAND = 10,       /* device, name, text (a command line that the allowlist lets the peer run) */
+    REMOTE_EV_GUEST = 11          /* name (the guest), text (the share): a guest joined with a guest code */
 };
 enum {
     REMOTE_PF_PAIRED = 1, REMOTE_PF_ONLINE = 2, REMOTE_PF_KEY_CHANGED = 4, REMOTE_PF_NAME_CHANGED = 8,
     REMOTE_PF_MINE = 16,          /* this side started the pairing, or sends */
-    REMOTE_PF_OK = 32
+    REMOTE_PF_OK = 32,
+    REMOTE_PF_HOST = 64           /* EV_PEER: this computer joined a share of the peer with a guest code */
 };
+/* EV_PEER of a paired peer: b = the sync options, extra = "<old name>\t<allowlist>". */
+enum { REMOTE_OPT_CLIP = 1, REMOTE_OPT_PROGRESS = 2, REMOTE_OPT_COMMANDS = 4 };
+enum { REMOTE_PERM_NONE = 0, REMOTE_PERM_READ = 1, REMOTE_PERM_WRITE = 2 };
+/* The device of LocalSend offers ("Phone (LocalSend, not verified)"). */
+#define REMOTE_LOCALSEND_DEVICE "localsend"
 
 typedef struct RemoteNetEvent {
     uint8_t kind;                 /* REMOTE_EV_* */
@@ -200,6 +210,38 @@ int remote_net_send(const char *device, const char *const *paths, int count, uin
 int remote_net_offer_answer(uint32_t id, bool ok, RemoteError *err);
 int remote_net_forget(const char *device, RemoteError *err);
 int remote_net_transfer_cancel(uint32_t id, RemoteError *err);
+
+/* ---- shares, guest codes, sync and streams ------------------------------------------------------------------- */
+#define REMOTE_MAX_SHARES 64
+typedef struct RemoteShare { char name[80]; char root[1100]; } RemoteShare;
+/* who: "dev:<device>" (a paired computer) or "key:<public key>" (a guest). */
+typedef struct RemoteGrant { char share[80]; char who[72]; char name[160]; uint8_t perm; } RemoteGrant;
+typedef struct RemoteShareList {
+    RemoteShare shares[REMOTE_MAX_SHARES];
+    int count;
+    RemoteGrant *grants;          /* remote_net_shares_free */
+    int grant_count;
+    bool localsend;               /* the LocalSend compatibility is on */
+} RemoteShareList;
+int  remote_net_shares(RemoteShareList *out, RemoteError *err);
+void remote_net_shares_free(RemoteShareList *l);
+/* These three need the password check (REMOTE_E_NEEDS_PASSWORD). root: a folder or a remote URL; "" removes. */
+int remote_net_share_set(const char *name, const char *root, RemoteError *err);
+int remote_net_share_allow(const char *share, const char *who, const char *name, int perm, RemoteError *err);
+/* code gets "123 456 789": one use, 10 minutes. */
+int remote_net_guest_code(const char *share, int perm, char *code, int cap, RemoteError *err);
+/* Joins a share of a computer on the network with its guest code; name gets the computer's name. */
+int remote_net_guest_join(const char *device, const char *code, char *name, int cap, RemoteError *err);
+/* REMOTE_OPT_*; allow: command names separated by spaces. More commands need the password check. */
+int remote_net_sync_set(const char *device, uint32_t opts, const char *allow, RemoteError *err);
+int remote_net_progress_put(const char *key, uint64_t pos_ms, uint64_t dur_ms, uint64_t at_ms, RemoteError *err);
+/* Runs a command line on a paired computer: OK when its allowlist took it. Blocks until the answer. */
+int remote_net_command(const char *device, const char *line, RemoteError *err);
+/* url gets an http://127.0.0.1 address of a file of a peer's share (path "/Share/a/b.mkv"), for a player. */
+int remote_net_stream(const char *device, const char *path, char *url, int cap, RemoteError *err);
+/* Adds a computer by its address (Tailscale, ZeroTier); name gets its name. */
+int remote_net_add_address(const char *address, char *name, int cap, RemoteError *err);
+int remote_net_localsend(bool on, RemoteError *err);
 
 /* A short message for an error code, for the UI when err has no message. */
 const char *remote_error_text(int code);

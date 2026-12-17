@@ -27,9 +27,12 @@ enum {
     K_NET_STATUS = 40, K_NET_SETUP = 41, K_NET_UNLOCK = 42, K_NET_LOCK = 43, K_NET_CONFIRM = 44, K_NET_SET = 45,
     K_NET_RECOVERY = 46, K_NET_RESTORE = 47, K_NET_RESET = 48, K_NET_WATCH = 50, K_NET_PAIR = 51,
     K_NET_PAIR_ANSWER = 52, K_NET_SEND = 53, K_NET_OFFER_ANSWER = 54, K_NET_FORGET = 55, K_NET_TRANSFER_CANCEL = 56,
+    K_NET_SHARES = 57, K_NET_SHARE_SET = 58, K_NET_SHARE_ALLOW = 59, K_NET_GUEST_CODE = 60, K_NET_GUEST_JOIN = 61,
+    K_NET_SYNC_SET = 62, K_NET_PROGRESS_PUT = 63, K_NET_COMMAND = 64, K_NET_STREAM = 65, K_NET_ADD_ADDRESS = 66,
+    K_NET_LOCALSEND = 67,
     R_HELLO_OK = 101, R_OK = 102, R_ERROR = 103, R_OPENED = 104, R_ENTRIES = 105, R_DATA = 106, R_STAT_OK = 107,
     R_AUTH_NEEDED = 108, R_HOST_KEY = 109, R_WRITTEN = 110, R_NET_STATE = 120, R_NET_RECOVERY_CODE = 121,
-    R_NET_EVENT = 122, R_NET_STARTED = 123
+    R_NET_EVENT = 122, R_NET_STARTED = 123, R_NET_TEXT = 124, R_NET_SHARE_LIST = 125
 };
 
 typedef struct Frame {
@@ -777,7 +780,7 @@ bool remote_net_identity_exists(void) {
     return plat_attrs(path) != PLAT_ATTR_INVALID;
 }
 
-/* A request whose reply is NET_STATE (out may be NULL), OK, or NET_RECOVERY_CODE (code). */
+/* A request whose reply is NET_STATE (out may be NULL), OK, or NET_RECOVERY_CODE or NET_TEXT (code). */
 static int net_call(Buf *b, RemoteNetState *out, char *code, int code_cap, RemoteError *err) {
     if (out) memset(out, 0, sizeof *out);
     Call c;
@@ -807,7 +810,7 @@ static int net_call(Buf *b, RemoteNetState *out, char *code, int code_cap, Remot
                     st.color = get_u32(&r);
                     if (st.visibility > REMOTE_VIS_HIDDEN) r.bad = true;
                     if (out) *out = st;
-                } else if (kind == R_NET_RECOVERY_CODE && code) {
+                } else if ((kind == R_NET_RECOVERY_CODE || kind == R_NET_TEXT) && code) {
                     get_str_to(&r, code, code_cap);
                 } else if (kind != R_OK) {
                     rc = REMOTE_E_PROTOCOL;
@@ -1007,6 +1010,156 @@ int remote_net_transfer_cancel(uint32_t id, RemoteError *err) {
     Buf b = { 0 };
     begin(&b, K_NET_TRANSFER_CANCEL, 0);
     put_u32(&b, id);
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+/* ---- shares, guest codes, sync, streams ---- */
+
+int remote_net_shares(RemoteShareList *out, RemoteError *err) {
+    memset(out, 0, sizeof *out);
+    Buf b = { 0 };
+    begin(&b, K_NET_SHARES, 0);
+    Call c;
+    int rc = call_begin(&c, &b);
+    free(b.p);
+    if (rc == REMOTE_OK) {
+        Frame *f = call_next(&c);
+        if (!f) rc = REMOTE_E_GONE;
+        else {
+            Rd r;
+            uint16_t kind;
+            rc = reply(f, &r, &kind, err);
+            if (rc == REMOTE_OK && kind != R_NET_SHARE_LIST) rc = REMOTE_E_PROTOCOL;
+            if (rc == REMOTE_OK) {
+                out->localsend = get_bool(&r);
+                uint32_t n = get_u32(&r);
+                if (n > REMOTE_MAX_SHARES) r.bad = true;
+                for (uint32_t i = 0; i < n && !r.bad; i++) {
+                    RemoteShare *s = &out->shares[out->count++];
+                    get_str_to(&r, s->name, sizeof s->name);
+                    get_str_to(&r, s->root, sizeof s->root);
+                }
+                n = get_u32(&r);
+                if (n > 100000) r.bad = true;
+                if (!r.bad && n) {
+                    out->grants = calloc(n, sizeof *out->grants);
+                    if (!out->grants) r.bad = true;
+                }
+                for (uint32_t i = 0; i < n && !r.bad; i++) {
+                    RemoteGrant *g = &out->grants[out->grant_count++];
+                    get_str_to(&r, g->share, sizeof g->share);
+                    get_str_to(&r, g->who, sizeof g->who);
+                    get_str_to(&r, g->name, sizeof g->name);
+                    g->perm = get_u8(&r);
+                }
+                if (r.bad || r.at != r.n) rc = REMOTE_E_PROTOCOL;
+            }
+            free(f);
+        }
+    }
+    call_end(&c);
+    if (rc != REMOTE_OK) remote_net_shares_free(out);
+    if (rc != REMOTE_OK && (!err || err->code != rc)) set_err(err, rc, NULL);
+    return rc;
+}
+
+void remote_net_shares_free(RemoteShareList *l) {
+    free(l->grants);
+    l->grants = NULL;
+    l->grant_count = 0;
+}
+
+int remote_net_share_set(const char *name, const char *root, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_SHARE_SET, 0);
+    put_str(&b, name);
+    put_str(&b, root ? root : "");
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_net_share_allow(const char *share, const char *who, const char *name, int perm, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_SHARE_ALLOW, 0);
+    put_str(&b, share);
+    put_str(&b, who);
+    put_str(&b, name);
+    put_u8(&b, (uint8_t)perm);
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+/* A request whose reply is NET_TEXT. */
+static int net_text(Buf *b, char *out, int cap, RemoteError *err) {
+    if (cap) out[0] = 0;
+    int rc = net_call(b, NULL, out, cap, err);
+    if (rc == REMOTE_OK && (!cap || !out[0])) {
+        rc = REMOTE_E_PROTOCOL;
+        set_err(err, rc, NULL);
+    }
+    return rc;
+}
+
+int remote_net_guest_code(const char *share, int perm, char *code, int cap, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_GUEST_CODE, 0);
+    put_str(&b, share);
+    put_u8(&b, (uint8_t)perm);
+    return net_text(&b, code, cap, err);
+}
+
+int remote_net_guest_join(const char *device, const char *code, char *name, int cap, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_GUEST_JOIN, 0);
+    put_str(&b, device);
+    put_str(&b, code);
+    return net_text(&b, name, cap, err);
+}
+
+int remote_net_sync_set(const char *device, uint32_t opts, const char *allow, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_SYNC_SET, 0);
+    put_str(&b, device);
+    put_u32(&b, opts);
+    put_str(&b, allow ? allow : "");
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_net_progress_put(const char *key, uint64_t pos_ms, uint64_t dur_ms, uint64_t at_ms, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_PROGRESS_PUT, 0);
+    put_str(&b, key);
+    put_u64(&b, pos_ms);
+    put_u64(&b, dur_ms);
+    put_u64(&b, at_ms);
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_net_command(const char *device, const char *line, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_COMMAND, 0);
+    put_str(&b, device);
+    put_str(&b, line);
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_net_stream(const char *device, const char *path, char *url, int cap, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_STREAM, 0);
+    put_str(&b, device);
+    put_str(&b, path);
+    return net_text(&b, url, cap, err);
+}
+
+int remote_net_add_address(const char *address, char *name, int cap, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_ADD_ADDRESS, 0);
+    put_str(&b, address);
+    return net_text(&b, name, cap, err);
+}
+
+int remote_net_localsend(bool on, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_LOCALSEND, 0);
+    put_u8(&b, on);
     return net_call(&b, NULL, NULL, 0, err);
 }
 

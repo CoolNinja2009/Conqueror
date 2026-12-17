@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::identity::NOISE;
-use crate::proto::{BadMessage, Reader, Writer};
+use crate::proto::{self, BadMessage, Reader, Writer};
 
 pub const PROLOGUE: &[u8] = b"conqueror-net-1";
 pub const MAGIC: &[u8; 4] = b"CQN1";
@@ -36,6 +36,33 @@ pub const D_QUERY: u8 = 2;
 // Purposes of a session (in the initiator's Hello).
 pub const P_PAIR: u8 = 1;
 pub const P_SEND: u8 = 2;
+/// File requests on the shares of the responder (a paired computer, or a guest with a grant).
+pub const P_FILES: u8 = 3;
+/// A guest code (SPAKE2 in Pake messages), then file requests.
+pub const P_GUEST: u8 = 4;
+/// One Clip, Progress or Command message, and its answer.
+pub const P_SYNC: u8 = 5;
+/// Only the handshake: the initiator learns the device, key and name at an address (a computer added by address).
+pub const P_PROBE: u8 = 6;
+
+// File request operations (FsReq.op). Paths are "/" or "/a/b" inside the share.
+pub const FS_SHARES: u8 = 1;
+pub const FS_LIST: u8 = 2;
+pub const FS_STAT: u8 = 3;
+/// a = the offset; the answer is FsData messages, then FsEnd.
+pub const FS_READ: u8 = 4;
+/// a = the size. The answer is FsOk (go) or FsErr; after FsOk, FsData messages and FsEnd follow, and the answer is
+/// FsOk with the size.
+pub const FS_PUT: u8 = 5;
+pub const FS_MKDIR: u8 = 6;
+/// a = 1 for a folder, 2 for a folder and everything in it.
+pub const FS_REMOVE: u8 = 7;
+/// path2 = the new path.
+pub const FS_RENAME: u8 = 8;
+/// The entries in one FsEntries message.
+pub const FS_BATCH: usize = 50;
+/// The longest text in a Clip message.
+pub const MAX_CLIP: usize = 60_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet {
@@ -121,6 +148,21 @@ pub enum Msg {
     FileResult { file: u32, ok: bool },
     Done,
     Error { text: String },
+    /// A file request (FS_*). share is empty for FS_SHARES.
+    FsReq { op: u8, share: String, path: String, path2: String, a: u64 },
+    FsEntries { more: bool, entries: Vec<proto::Entry> },
+    FsOk { a: u64 },
+    FsErr { code: u16, text: String },
+    FsData { data: Vec<u8> },
+    FsEnd,
+    /// A SPAKE2 message or a key confirmation.
+    Pake { data: Vec<u8> },
+    /// Clipboard text.
+    Clip { text: String },
+    /// Watch progress: a key for the video (name and size), the position and duration in milliseconds, and when.
+    Progress { key: String, pos: u64, dur: u64, at: u64 },
+    /// A command line for the other computer, which runs it only if its allowlist for this computer has it.
+    Command { line: String },
 }
 
 const M_HELLO: u8 = 1;
@@ -133,6 +175,16 @@ const M_FILE_END: u8 = 7;
 const M_FILE_RESULT: u8 = 8;
 const M_DONE: u8 = 9;
 const M_ERROR: u8 = 10;
+const M_FS_REQ: u8 = 11;
+const M_FS_ENTRIES: u8 = 12;
+const M_FS_OK: u8 = 13;
+const M_FS_ERR: u8 = 14;
+const M_FS_DATA: u8 = 15;
+const M_FS_END: u8 = 16;
+const M_PAKE: u8 = 17;
+const M_CLIP: u8 = 18;
+const M_PROGRESS: u8 = 19;
+const M_COMMAND: u8 = 20;
 
 pub fn write_msg(m: &Msg) -> Vec<u8> {
     let mut w = Writer::default();
@@ -177,6 +229,39 @@ pub fn write_msg(m: &Msg) -> Vec<u8> {
         }
         Msg::Error { text } => {
             w.u8(M_ERROR).str(text);
+        }
+        Msg::FsReq { op, share, path, path2, a } => {
+            w.u8(M_FS_REQ).u8(*op).str(share).str(path).str(path2).u64(*a);
+        }
+        Msg::FsEntries { more, entries } => {
+            w.u8(M_FS_ENTRIES).bool(*more).u32(entries.len() as u32);
+            for e in entries {
+                w.str(&e.name).u8(e.kind).u64(e.size).u64(e.mtime as u64).u32(e.flags);
+            }
+        }
+        Msg::FsOk { a } => {
+            w.u8(M_FS_OK).u64(*a);
+        }
+        Msg::FsErr { code, text } => {
+            w.u8(M_FS_ERR).u16(*code).str(text);
+        }
+        Msg::FsData { data } => {
+            w.u8(M_FS_DATA).bytes(data);
+        }
+        Msg::FsEnd => {
+            w.u8(M_FS_END);
+        }
+        Msg::Pake { data } => {
+            w.u8(M_PAKE).bytes(data);
+        }
+        Msg::Clip { text } => {
+            w.u8(M_CLIP).str(text);
+        }
+        Msg::Progress { key, pos, dur, at } => {
+            w.u8(M_PROGRESS).str(key).u64(*pos).u64(*dur).u64(*at);
+        }
+        Msg::Command { line } => {
+            w.u8(M_COMMAND).str(line);
         }
     }
     w.buf
@@ -225,6 +310,33 @@ pub fn parse_msg(b: &[u8]) -> Result<Msg, BadMessage> {
         M_FILE_RESULT => Msg::FileResult { file: r.u32()?, ok: r.bool()? },
         M_DONE => Msg::Done,
         M_ERROR => Msg::Error { text: r.str()? },
+        M_FS_REQ => Msg::FsReq { op: r.u8()?, share: r.str()?, path: r.str()?, path2: r.str()?, a: r.u64()? },
+        M_FS_ENTRIES => {
+            let more = r.bool()?;
+            let n = r.u32()? as usize;
+            if n > FS_BATCH {
+                return Err(BadMessage);
+            }
+            let mut entries = Vec::with_capacity(n);
+            for _ in 0..n {
+                entries.push(proto::Entry { name: r.str()?, kind: r.u8()?, size: r.u64()?, mtime: r.u64()? as i64, flags: r.u32()? });
+            }
+            Msg::FsEntries { more, entries }
+        }
+        M_FS_OK => Msg::FsOk { a: r.u64()? },
+        M_FS_ERR => Msg::FsErr { code: r.u16()?, text: r.str()? },
+        M_FS_DATA => Msg::FsData { data: r.bytes(CHUNK)? },
+        M_FS_END => Msg::FsEnd,
+        M_PAKE => Msg::Pake { data: r.bytes(1024)? },
+        M_CLIP => {
+            let text = r.str()?;
+            if text.len() > MAX_CLIP {
+                return Err(BadMessage);
+            }
+            Msg::Clip { text }
+        }
+        M_PROGRESS => Msg::Progress { key: r.str()?, pos: r.u64()?, dur: r.u64()?, at: r.u64()? },
+        M_COMMAND => Msg::Command { line: r.str()? },
         _ => return Err(BadMessage),
     };
     r.end()?;
@@ -450,6 +562,19 @@ mod tests {
             Msg::FileResult { file: 1, ok: false },
             Msg::Done,
             Msg::Error { text: "no".into() },
+            Msg::FsReq { op: FS_RENAME, share: "Photos".into(), path: "/a".into(), path2: "/b".into(), a: 7 },
+            Msg::FsEntries {
+                more: true,
+                entries: vec![proto::Entry { name: "ä.txt".into(), kind: 0, size: 5, mtime: -1, flags: 2 }],
+            },
+            Msg::FsOk { a: 9 },
+            Msg::FsErr { code: 3, text: "read-only".into() },
+            Msg::FsData { data: vec![1, 2, 3] },
+            Msg::FsEnd,
+            Msg::Pake { data: vec![5; 33] },
+            Msg::Clip { text: "copied".into() },
+            Msg::Progress { key: "film.mkv|1000".into(), pos: 5, dur: 10, at: 11 },
+            Msg::Command { line: "download https://example.com/a".into() },
         ];
         for m in all {
             let b = write_msg(&m);

@@ -551,3 +551,90 @@ mod dnssd_tests {
         drop(reg);
     }
 }
+
+/// The text of the Windows clipboard, for the clipboard sync of the Conqueror network.
+pub mod clip {
+    use std::ptr::null_mut;
+
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+        SetClipboardData,
+    };
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE};
+
+    const CF_UNICODETEXT: u32 = 13;
+
+    /// Changes each time the clipboard changes.
+    pub fn seq() -> u32 {
+        unsafe { GetClipboardSequenceNumber() }
+    }
+
+    /// Opens the clipboard; another program can hold it for a moment, so it tries a few times.
+    fn open(owner: HWND) -> bool {
+        for _ in 0..10 {
+            if unsafe { OpenClipboard(owner) } != 0 {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        false
+    }
+
+    pub fn text() -> Option<String> {
+        if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) } == 0 || !open(null_mut()) {
+            return None;
+        }
+        let mut out = None;
+        unsafe {
+            let h = GetClipboardData(CF_UNICODETEXT);
+            if !h.is_null() {
+                let p = GlobalLock(h) as *const u16;
+                if !p.is_null() {
+                    let n = GlobalSize(h) / 2;
+                    let s = std::slice::from_raw_parts(p, n);
+                    let len = s.iter().position(|&c| c == 0).unwrap_or(n);
+                    out = Some(String::from_utf16_lossy(&s[..len]));
+                    GlobalUnlock(h);
+                }
+            }
+            CloseClipboard();
+        }
+        out
+    }
+
+    /// Puts text on the clipboard. The clipboard needs an owner window: a message-only window for this call.
+    pub fn set(text: &str) -> bool {
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let wnd = unsafe {
+            CreateWindowExW(0, class.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, null_mut(), null_mut(), std::ptr::null())
+        };
+        if wnd.is_null() {
+            return false;
+        }
+        let w: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut ok = false;
+        if open(wnd) {
+            unsafe {
+                EmptyClipboard();
+                let h = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2);
+                if !h.is_null() {
+                    let p = GlobalLock(h) as *mut u16;
+                    if !p.is_null() {
+                        std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+                        GlobalUnlock(h);
+                        ok = !SetClipboardData(CF_UNICODETEXT, h).is_null();
+                    }
+                    if !ok {
+                        GlobalFree(h);
+                    }
+                }
+                CloseClipboard();
+            }
+        }
+        unsafe { DestroyWindow(wnd) };
+        ok
+    }
+}

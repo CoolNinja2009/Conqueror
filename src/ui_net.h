@@ -21,5 +21,17 @@ bool ui_net_send(const char *peer, const wchar_t *const *paths, int n);
 const char *ui_net_peer_name(const char *device);
 /* :net forget NAME */
 bool ui_net_forget(const char *peer);
+/* :net join [NAME] [CODE]: joins a share of a computer with a guest code. Without both, the join sheet opens. */
+bool ui_net_join(const char *peer, const char *code);
+/* :net add [ADDRESS]: adds a computer by its address. Without an address, the sheet opens. */
+bool ui_net_add_address(const char *address);
+/* :on NAME COMMAND, or "COMMAND @NAME": sends a command line to a paired computer. */
+bool ui_net_command(const char *peer, const char *line);
+/* Playback of a video starts (ui_ops.c): watch progress from a peer that is newer than the progress here is taken
+ * first, and the progress of this video goes to the peers with progress sync on. */
+struct WatchKey;
+void ui_net_progress_play(const struct WatchKey *k);
+/* A video in a peer:// tab: the player gets it through a local stream. False when path is not a peer:// path. */
+bool ui_net_play_peer(const wchar_t *path, int player_kind);
 
 #endif

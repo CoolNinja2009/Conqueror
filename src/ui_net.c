@@ -12,20 +12,25 @@
 #include "ui_net.h"
 #include "ui_commands.h"
 #include "db.h"
+#include "cmd.h"
+#include "player.h"
+#include "rpath.h"
 #include "plat/plat_paths.h"
 
 typedef enum Job {
     NJ_NONE, NJ_STATUS, NJ_SETUP, NJ_UNLOCK, NJ_LOCK, NJ_CONFIRM, NJ_SET, NJ_RECOVERY, NJ_RESTORE, NJ_RESET,
-    NJ_PAIR, NJ_PAIR_ANSWER, NJ_SEND, NJ_OFFER_ANSWER, NJ_FORGET, NJ_CANCEL
+    NJ_PAIR, NJ_PAIR_ANSWER, NJ_SEND, NJ_OFFER_ANSWER, NJ_FORGET, NJ_CANCEL,
+    NJ_SHARES, NJ_SHARE_SET, NJ_SHARE_ALLOW, NJ_GUEST_CODE, NJ_GUEST_JOIN, NJ_SYNC_SET, NJ_PROGRESS, NJ_COMMAND,
+    NJ_STREAM, NJ_ADD, NJ_LOCALSEND
 } Job;
 
 typedef enum Sheet {
     NS_NONE, NS_SETUP, NS_UNLOCK, NS_CONFIRM, NS_NET, NS_RECOVERY_OFFER, NS_RECOVERY_CODE, NS_RESTORE, NS_RESET,
-    NS_PAIR, NS_OFFER
+    NS_PAIR, NS_OFFER, NS_SHARES, NS_SHARE, NS_PEER, NS_JOIN, NS_CODE, NS_ADD
 } Sheet;
 
 /* What to do after a password check (NS_CONFIRM). */
-typedef enum After { AFTER_NONE, AFTER_SET, AFTER_RECOVERY, AFTER_PAIR, AFTER_PAIR_ANSWER, AFTER_FORGET } After;
+typedef enum After { AFTER_NONE, AFTER_SET, AFTER_RECOVERY, AFTER_PAIR, AFTER_PAIR_ANSWER, AFTER_FORGET, AFTER_REDO } After;
 
 #define MAX_PEERS 64
 #define MAX_OFFERS 8
@@ -41,6 +46,8 @@ typedef struct NetPeer {
     uint32_t color;
     uint32_t transfer;         /* a transfer with this peer runs: its id, its bytes */
     uint64_t done, total;
+    uint32_t opts;             /* REMOTE_OPT_*: what this computer syncs with the peer */
+    char allow[200];           /* the commands that the peer can run here */
 } NetPeer;
 
 static NetPeer peers[MAX_PEERS];
@@ -75,12 +82,38 @@ static struct {
     bool ok;
     char **paths;              /* NJ_SEND: UTF-8 paths, freed by the thread */
     int path_count;
+    /* the shares, the sync, commands and streams: set only while no call runs */
+    char share[80], root[1100], who[72], name[160], allow[200], line[2048], key[600];
+    int perm;
+    uint32_t opts;
+    uint64_t pos, dur, at;
+    int player;
     /* output */
     int rc;
     RemoteError err;
     RemoteNetState st;
     char code[64];
+    char text[1200];           /* NET_TEXT: a guest code, a name, a stream URL */
 } J;
+
+/* The shares of this computer (NJ_SHARES): the thread fills job_shares, and the UI thread takes it. */
+static RemoteShareList job_shares, shares_l;
+static bool shares_have;
+
+/* The changes of the share sheet, one call each, in order (NJ_SHARE_SET and NJ_SHARE_ALLOW). */
+typedef struct NetOp { Job kind; char share[80], root[1100], who[72], name[160]; int perm; } NetOp;
+static NetOp ops[MAX_PEERS + 8];
+static int op_count, op_at;
+
+/* Watch progress from peers (REMOTE_EV_PROGRESS_SYNC), and the videos that played here (their progress goes to
+   the peers with progress sync on). */
+#define SYNC_KEYS 512
+static struct { char key[300]; uint64_t pos, dur, at; } synced[SYNC_KEYS];
+static int synced_count;
+#define PLAYED 8
+static struct { WatchKey k; int64_t sent_at; } played[PLAYED];
+static int played_count;
+static uint64_t played_rev;
 
 static struct {
     bool exists;               /* the identity file exists (known at start without the process) */
@@ -108,6 +141,17 @@ static struct {
     char dev[40];              /* the device, the id and the answer of the step after the password check */
     uint32_t pid;
     bool pok;
+    Job redo;                  /* AFTER_REDO: the call to run again after the password check */
+    /* the share sheet: -1 for a new share */
+    int share_i;
+    char sh_name[80], sh_root[1100];
+    int perms[MAX_PEERS];      /* REMOTE_PERM_* for each paired peer */
+    bool guest_write;
+    /* the computer sheet (N.dev) */
+    bool p_clip, p_prog, p_cmd;
+    char p_allow[200];
+    char join_dev[40];
+    char address[256];
 } N;
 
 #define ASK_KEY "net.ask_unlock_at_start"
@@ -125,8 +169,21 @@ static unsigned job_main(void *arg) {
     RemoteError err = { 0 };
     RemoteNetState st = { 0 };
     char code[64] = "";
+    static char text[1200];
+    text[0] = 0;
     int rc;
     switch (J.kind) {
+    case NJ_SHARES: rc = remote_net_shares(&job_shares, &err); break;
+    case NJ_SHARE_SET: rc = remote_net_share_set(J.share, J.root, &err); break;
+    case NJ_SHARE_ALLOW: rc = remote_net_share_allow(J.share, J.who, J.name, J.perm, &err); break;
+    case NJ_GUEST_CODE: rc = remote_net_guest_code(J.share, J.perm, text, sizeof text, &err); break;
+    case NJ_GUEST_JOIN: rc = remote_net_guest_join(J.device, J.code_in, text, sizeof text, &err); break;
+    case NJ_SYNC_SET: rc = remote_net_sync_set(J.device, J.opts, J.allow, &err); break;
+    case NJ_PROGRESS: rc = remote_net_progress_put(J.key, J.pos, J.dur, J.at, &err); break;
+    case NJ_COMMAND: rc = remote_net_command(J.device, J.line, &err); break;
+    case NJ_STREAM: rc = remote_net_stream(J.device, J.root, text, sizeof text, &err); break;
+    case NJ_ADD: rc = remote_net_add_address(J.line, text, sizeof text, &err); break;
+    case NJ_LOCALSEND: rc = remote_net_localsend(J.ok, &err); break;
     case NJ_STATUS: rc = remote_net_status(&st, &err); break;
     case NJ_SETUP: rc = remote_net_setup(J.user, J.pw, J.vis, J.po, J.hello, &st, &err); break;
     case NJ_UNLOCK: rc = remote_net_unlock(J.pw, &st, &err); break;
@@ -160,6 +217,8 @@ static unsigned job_main(void *arg) {
     J.err = err;
     J.st = st;
     memcpy(J.code, code, sizeof code);
+    memcpy(J.text, text, sizeof J.text);
+    plat_secure_zero(text, sizeof text);
     J.done = true;
     plat_unlock(&J.lock);
     app_wake();
@@ -186,6 +245,21 @@ static bool start(Job kind) {
     N.busy = true;
     N.error[0] = 0;
     return true;
+}
+
+static void open_share(int i);
+static void open_peer_settings(const NetPeer *p);
+
+/* Starts the share call at op_at. */
+static void run_op(void) {
+    if (op_at >= op_count || J.thread) return;
+    const NetOp *o = &ops[op_at];
+    snprintf(J.share, sizeof J.share, "%s", o->share);
+    snprintf(J.root, sizeof J.root, "%s", o->root);
+    snprintf(J.who, sizeof J.who, "%s", o->who);
+    snprintf(J.name, sizeof J.name, "%s", o->name);
+    J.perm = o->perm;
+    start(o->kind);
 }
 
 /* ---- the recovery file ------------------------------------------------------------------------------------------- */
@@ -278,9 +352,11 @@ static void finish(void) {
 
     /* A change that needs the password again: ask, then run the change again. */
     if (rc == REMOTE_E_NEEDS_PASSWORD &&
-        (kind == NJ_SET || kind == NJ_RECOVERY || kind == NJ_PAIR || kind == NJ_PAIR_ANSWER || kind == NJ_FORGET)) {
+        (kind == NJ_SET || kind == NJ_RECOVERY || kind == NJ_PAIR || kind == NJ_PAIR_ANSWER || kind == NJ_FORGET ||
+         kind == NJ_SHARE_SET || kind == NJ_SHARE_ALLOW || kind == NJ_GUEST_CODE || kind == NJ_SYNC_SET)) {
         N.after = kind == NJ_SET ? AFTER_SET : kind == NJ_RECOVERY ? AFTER_RECOVERY : kind == NJ_PAIR ? AFTER_PAIR
-                : kind == NJ_PAIR_ANSWER ? AFTER_PAIR_ANSWER : AFTER_FORGET;
+                : kind == NJ_PAIR_ANSWER ? AFTER_PAIR_ANSWER : kind == NJ_FORGET ? AFTER_FORGET : AFTER_REDO;
+        N.redo = kind;
         N.back = N.sheet == NS_CONFIRM ? N.back : N.sheet;
         plat_secure_zero(N.pw, sizeof N.pw);
         open_sheet(NS_CONFIRM);
@@ -326,6 +402,7 @@ static void finish(void) {
         else if (N.after == AFTER_PAIR) start(NJ_PAIR);
         else if (N.after == AFTER_PAIR_ANSWER) start(NJ_PAIR_ANSWER);
         else if (N.after == AFTER_FORGET) start(NJ_FORGET);
+        else if (N.after == AFTER_REDO) start(N.redo);   /* the J fields of the call are as before */
         N.after = AFTER_NONE;
         break;
     case NJ_SET:
@@ -366,6 +443,65 @@ static void finish(void) {
     case NJ_FORGET:
         if (rc != REMOTE_OK) app_toast("Couldn't forget the computer. %s", msg);
         else app_toast("The computer is not a contact now.");
+        break;
+    case NJ_SHARES:
+        if (rc != REMOTE_OK) { snprintf(N.error, sizeof N.error, "%s", msg); break; }
+        remote_net_shares_free(&shares_l);
+        shares_l = job_shares;
+        memset(&job_shares, 0, sizeof job_shares);
+        shares_have = true;
+        break;
+    case NJ_SHARE_SET: case NJ_SHARE_ALLOW:
+        if (rc != REMOTE_OK) { snprintf(N.error, sizeof N.error, "%s", msg); op_count = 0; start(NJ_SHARES); break; }
+        if (++op_at < op_count) run_op();
+        else {
+            bool removed = op_count == 1 && ops[0].kind == NJ_SHARE_SET && !ops[0].root[0];
+            op_count = 0;
+            if (N.sheet == NS_SHARE) N.sheet = NS_SHARES;
+            app_toast(removed ? "The folder is not shared now." : "The share is saved.");
+            start(NJ_SHARES);
+        }
+        break;
+    case NJ_GUEST_CODE:
+        if (rc != REMOTE_OK) { snprintf(N.error, sizeof N.error, "%s", msg); break; }
+        snprintf(N.shown_code, sizeof N.shown_code, "%s", J.text);
+        snprintf(N.shown_path, sizeof N.shown_path, "%s", J.share);
+        open_sheet(NS_CODE);
+        break;
+    case NJ_GUEST_JOIN:
+        if (rc != REMOTE_OK) { snprintf(N.error, sizeof N.error, "%s", msg); N.focus = true; break; }
+        wipe_secrets();
+        N.sheet = NS_NONE;
+        app_toast("You joined a share of %s. Select %s in the sidebar to open the shares.", J.text, J.text);
+        break;
+    case NJ_SYNC_SET:
+        if (rc != REMOTE_OK) { snprintf(N.error, sizeof N.error, "%s", msg); break; }
+        if (N.sheet == NS_PEER) N.sheet = NS_NET;
+        app_toast("The settings of the computer are saved.");
+        break;
+    case NJ_PROGRESS: break;   /* the next change tries again */
+    case NJ_COMMAND:
+        if (rc != REMOTE_OK) app_toast("The command did not run. %s", msg);
+        else app_toast("%s took the command.", ui_net_peer_name(J.device));
+        break;
+    case NJ_STREAM:
+        if (rc != REMOTE_OK) { app_toast("Couldn't play the video. %s", msg); break; }
+        {
+            static wchar_t url[1200];
+            w_from_u8(url, countof(url), J.text, -1);
+            PlayerResult pr = player_play(url, 0, (PlayerKind)J.player);
+            if (pr == PLAYER_MISSING) app_toast("Install mpv or VLC to play a video from another computer.");
+            else if (pr != PLAYER_STARTED) app_toast("The player couldn't start");
+        }
+        break;
+    case NJ_ADD:
+        if (rc != REMOTE_OK) { snprintf(N.error, sizeof N.error, "%s", msg); N.focus = true; break; }
+        N.sheet = NS_NONE;
+        app_toast("%s is on the list of computers now. To send files to %s, pair first.", J.text, J.text);
+        break;
+    case NJ_LOCALSEND:
+        if (rc != REMOTE_OK) app_toast("%s", msg);
+        else shares_l.localsend = J.ok;
         break;
     case NJ_SEND:
         if (rc != REMOTE_OK) app_toast("Couldn't send. %s", msg);
@@ -440,9 +576,124 @@ static void on_peer(const RemoteNetEvent *e) {
     }
     snprintf(p->name, sizeof p->name, "%s", e->name);
     snprintf(p->fingerprint, sizeof p->fingerprint, "%s", e->text);
-    snprintf(p->old_name, sizeof p->old_name, "%s", e->extra);
+    /* extra: "<the name at the pairing>\t<allowlist>" for a paired peer */
+    const char *tab = strchr(e->extra, '\t');
+    int old_len = tab ? (int)(tab - e->extra) : (int)strlen(e->extra);
+    snprintf(p->old_name, sizeof p->old_name, "%.*s", old_len, e->extra);
+    snprintf(p->allow, sizeof p->allow, "%s", tab ? tab + 1 : "");
     p->flags = e->flags;
     p->color = (uint32_t)e->a;
+    p->opts = (uint32_t)e->b;
+}
+
+/* ---- watch progress, commands and streams ------------------------------------------------------------------- */
+
+/* The key of a video for the progress sync: its file name in lowercase and its size ("film.mkv|734003200"). The
+ * same video on two computers has the same key, in any folder. */
+static bool progress_key(const WatchKey *k, char *out, int cap) {
+    char name[NAME_MAX_U8];
+    u8_from_w(name, sizeof name, path_leaf(k->path), -1);
+    if (!name[0]) return false;
+    for (char *c = name; *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c + 32);
+    snprintf(out, (size_t)cap, "%s|%llu", name, (unsigned long long)k->size);
+    return true;
+}
+
+static void on_progress(const RemoteNetEvent *e) {
+    int i = 0;
+    while (i < synced_count && strcmp(synced[i].key, e->text) != 0) i++;
+    if (i == synced_count) {
+        if (synced_count < SYNC_KEYS) synced_count++;
+        else i = (int)(e->id % SYNC_KEYS);   /* full: one goes */
+        snprintf(synced[i].key, sizeof synced[i].key, "%s", e->text);
+        synced[i].at = 0;
+    }
+    uint64_t at = strtoull(e->extra, NULL, 10);
+    if (at < synced[i].at) return;
+    synced[i].pos = e->a;
+    synced[i].dur = e->b;
+    synced[i].at = at;
+}
+
+static bool any_opt(uint32_t opt) {
+    for (int i = 0; i < peer_count; i++)
+        if ((peers[i].flags & REMOTE_PF_PAIRED) && (peers[i].opts & opt)) return true;
+    return false;
+}
+
+void ui_net_progress_play(const WatchKey *k) {
+    if (!k || watch_private()) return;
+    char key[300];
+    if (!progress_key(k, key, sizeof key)) return;
+    WatchInfo w;
+    bool have = watch_find(k, &w);
+    for (int i = 0; i < synced_count; i++) {
+        if (strcmp(synced[i].key, key) != 0) continue;
+        /* progress from a peer that is newer than the progress here: take it before the player starts */
+        if ((!have || w.watched_at < (int64_t)synced[i].at) && synced[i].pos > 0) {
+            int64_t session = watch_begin(k, "sync");
+            if (session) {
+                int64_t dur = synced[i].dur ? (int64_t)synced[i].dur : -1;
+                bool ended = dur > 0 && (int64_t)synced[i].pos >= dur;
+                watch_checkpoint(session, k, (int64_t)synced[i].pos, dur, ended ? WATCH_ENDED : WATCH_PROGRESS);
+            }
+        }
+        break;
+    }
+    if (!any_opt(REMOTE_OPT_PROGRESS)) return;
+    int at = 0;
+    while (at < played_count && wcscmp(played[at].k.path, k->path) != 0) at++;
+    if (at == played_count) {
+        if (played_count < PLAYED) played_count++;
+        else { memmove(&played[0], &played[1], sizeof played[0] * (PLAYED - 1)); at = PLAYED - 1; }
+        played[at].k = *k;
+        played[at].sent_at = watch_find(k, &w) ? w.watched_at : 0;
+    }
+}
+
+/* Sends the progress of a video that played here when it changes (one call at a time). */
+static void progress_out(void) {
+    if (!played_count || J.thread || N.sheet != NS_NONE || !any_opt(REMOTE_OPT_PROGRESS)) return;
+    uint64_t rev = watch_revision();
+    if (rev == played_rev) return;
+    for (int i = 0; i < played_count; i++) {
+        WatchInfo w;
+        if (!watch_find(&played[i].k, &w) || w.watched_at <= played[i].sent_at) continue;
+        if (!progress_key(&played[i].k, J.key, sizeof J.key)) continue;
+        played[i].sent_at = w.watched_at;
+        J.dur = w.duration_ms > 0 ? (uint64_t)w.duration_ms : 0;
+        J.pos = w.completed && J.dur ? J.dur : (uint64_t)(w.position_ms > 0 ? w.position_ms : 0);
+        J.at = (uint64_t)w.watched_at;
+        start(NJ_PROGRESS);
+        return;   /* the next frame looks at the others */
+    }
+    played_rev = rev;
+}
+
+/* A command from a paired computer: ConquerorRemote.exe checked the allowlist. It runs as a rule step does (the
+ * unattended mode: no sheet opens, and only commands that rules can run work), and a message shows it. */
+static void run_peer_command(const RemoteNetEvent *e) {
+    NetPeer *p = peer_of(e->device);
+    Tab *t = active_tab();
+    if (!p || !(p->flags & REMOTE_PF_PAIRED) || !(p->opts & REMOTE_OPT_COMMANDS) || !t) return;
+    if (strpbrk(e->text, ";\r\n{")) { app_toast("%s sent a command that Conqueror does not run: \"%s\".", p->name, e->text); return; }
+    static CmdParse cp;
+    CmdContext ctx;
+    ui_cmd_context(t, &ctx);
+    if (!cmd_parse(e->text, &ctx, &cp) || cp.peer[0]) { app_toast("%s sent a command that is not valid. %s", p->name, cp.error); return; }
+    /* the allowlist has the name of the command (its first word) */
+    bool allowed = false;
+    char list[200];
+    snprintf(list, sizeof list, "%s", p->allow);
+    for (char *w = strtok(list, " "); w && !allowed; w = strtok(NULL, " ")) allowed = !_stricmp(w, cp.def->name);
+    if (!allowed) { app_toast("%s can not run :%s on this computer.", p->name, cp.def->name); return; }
+    ui_cmd_unattended_begin(OPS_KEEP_BOTH);
+    bool ok = ui_cmd_run(cp.def->id, t, cp.argv, cp.argc, NULL, 0);
+    char why[200] = "";
+    UiNote note = ui_cmd_unattended_last(why, sizeof why);
+    ui_cmd_unattended_end();
+    if (ok && note != UI_NOTE_REFUSED) app_toast("%s ran \"%s\" on this computer.", p->name, e->text);
+    else app_toast("%s tried to run \"%s\". It did not run. %s", p->name, e->text, why);
 }
 
 static void show_next_offer(void) {
@@ -487,6 +738,12 @@ static void on_event_ui(const RemoteNetEvent *e) {
     case REMOTE_EV_STATE:
         if (!J.thread) start(NJ_STATUS);
         break;
+    case REMOTE_EV_PROGRESS_SYNC: on_progress(e); break;
+    case REMOTE_EV_COMMAND: run_peer_command(e); break;
+    case REMOTE_EV_GUEST:
+        app_toast("%s joined your share \"%s\" with a guest code.", e->name, e->text);
+        if ((N.sheet == NS_SHARES || N.sheet == NS_SHARE) && !J.thread) start(NJ_SHARES);
+        break;
     default: break;
     }
 }
@@ -525,7 +782,7 @@ void ui_net_init(void) {
     const char *sheet = getenv("CONQUEROR_NET_SHEET");
     if (sheet && sheet[0]) {
         static const char *const names[] = { "", "setup", "unlock", "confirm", "net", "offer", "recovery", "restore", "reset",
-                                             "pair", "incoming" };
+                                             "pair", "incoming", "shares", "share", "peer", "join", "code", "add" };
         for (int i = 1; i < (int)countof(names); i++)
             if (!strcmp(sheet, names[i])) N.sheet = (Sheet)i;
         N.vis = REMOTE_VIS_EVERYONE;
@@ -563,6 +820,31 @@ void ui_net_init(void) {
         snprintf(offers[0].text, sizeof offers[0].text, "Holiday photos");
         snprintf(offers[0].extra, sizeof offers[0].extra, "folder");
         offer_count = 1;
+        /* Shares for the share sheets, and the settings of Bo. */
+        shares_have = true;
+        shares_l.count = 2;
+        snprintf(shares_l.shares[0].name, sizeof shares_l.shares[0].name, "Photos");
+        snprintf(shares_l.shares[0].root, sizeof shares_l.shares[0].root, "C:\\Users\\Ana\\Pictures");
+        snprintf(shares_l.shares[1].name, sizeof shares_l.shares[1].name, "Server");
+        snprintf(shares_l.shares[1].root, sizeof shares_l.shares[1].root, "sftp://ana@nas.local/srv/media");
+        static RemoteGrant grants[3];
+        grants[0] = (RemoteGrant){ .share = "Photos", .name = "Bo", .perm = REMOTE_PERM_WRITE };
+        snprintf(grants[0].who, sizeof grants[0].who, "dev:%s", peers[0].device);
+        grants[1] = (RemoteGrant){ .share = "Photos", .who = "key:00", .name = "Fay", .perm = REMOTE_PERM_READ };
+        grants[2] = (RemoteGrant){ .share = "Server", .name = "Dee", .perm = REMOTE_PERM_READ };
+        snprintf(grants[2].who, sizeof grants[2].who, "dev:%s", peers[2].device);
+        shares_l.grants = grants;
+        shares_l.grant_count = 3;
+        shares_l.localsend = true;
+        if (N.sheet == NS_SHARE) { open_share(0); N.sheet = NS_SHARE; }
+        if (N.sheet == NS_PEER) {
+            peers[0].opts = REMOTE_OPT_CLIP | REMOTE_OPT_PROGRESS | REMOTE_OPT_COMMANDS;
+            snprintf(peers[0].allow, sizeof peers[0].allow, "play fetch");
+            open_peer_settings(&peers[0]);
+        }
+        if (N.sheet == NS_JOIN) { snprintf(N.join_dev, sizeof N.join_dev, "%s", peers[1].device); snprintf(N.code, sizeof N.code, "482 913 027"); }
+        if (N.sheet == NS_CODE) { snprintf(N.shown_code, sizeof N.shown_code, "482 913 027"); snprintf(N.shown_path, sizeof N.shown_path, "Photos"); }
+        if (N.sheet == NS_ADD) snprintf(N.address, sizeof N.address, "100.64.0.2");
         return;
     }
     /* With an identity, the network starts with the app: ask the process for the state (it unlocks then). A
@@ -586,6 +868,7 @@ void ui_net_quit(void) {
 void ui_net_update(void) {
     finish();
     events();
+    if (N.have && N.st.unlocked) progress_out();
 }
 
 bool ui_net_sheet_open(void) { return N.sheet != NS_NONE; }
@@ -608,6 +891,11 @@ void ui_net_open(const char *sub) {
     if (sub && !strcmp(sub, "recovery")) {
         if (!N.have || !N.st.unlocked) { app_toast("Unlock the Conqueror network first."); return; }
         start_recovery();
+        return;
+    }
+    if (sub && !strcmp(sub, "share")) {
+        if (!N.have || !N.st.unlocked) { app_toast("Unlock the Conqueror network first (:net)."); return; }
+        open_share(-1);
         return;
     }
     /* :net, :net setup, :net unlock: the sheet that fits the state, after the state is known. */
@@ -663,6 +951,122 @@ bool ui_net_send(const char *peer, const wchar_t *const *paths, int n) {
         return false;
     }
     return true;
+}
+
+/* The sheet of a share: i is its index in shares_l, or -1 for the folder of the active tab. */
+static void open_share(int i) {
+    N.share_i = i;
+    N.guest_write = false;
+    memset(N.perms, 0, sizeof N.perms);
+    if (i >= 0) {
+        snprintf(N.sh_name, sizeof N.sh_name, "%s", shares_l.shares[i].name);
+        snprintf(N.sh_root, sizeof N.sh_root, "%s", shares_l.shares[i].root);
+        for (int g = 0; g < shares_l.grant_count; g++) {
+            const RemoteGrant *gr = &shares_l.grants[g];
+            if (strcmp(gr->share, N.sh_name) != 0 || strncmp(gr->who, "dev:", 4) != 0) continue;
+            for (int p = 0; p < peer_count; p++)
+                if (!strcmp(peers[p].device, gr->who + 4)) N.perms[p] = gr->perm;
+        }
+    } else {
+        Tab *t = active_tab();
+        N.sh_name[0] = N.sh_root[0] = 0;
+        if (t && t->kind == LOC_DIR && t->path && !t->arc) {
+            u8_from_w(N.sh_root, sizeof N.sh_root, t->path, -1);
+            u8_from_w(N.sh_name, sizeof N.sh_name, path_leaf(t->path), -1);
+            if (!N.sh_name[0]) snprintf(N.sh_name, sizeof N.sh_name, "Share");
+            /* a drive ("C:\\") has no leaf name */
+            for (char *c = N.sh_name; *c; c++) if (*c == ':' || *c == '\\' || *c == '/') *c = ' ';
+        }
+        if (!shares_have && !J.thread) start(NJ_SHARES);
+    }
+    open_sheet(NS_SHARE);
+}
+
+static void open_peer_settings(const NetPeer *p) {
+    snprintf(N.dev, sizeof N.dev, "%s", p->device);
+    N.p_clip = p->opts & REMOTE_OPT_CLIP;
+    N.p_prog = p->opts & REMOTE_OPT_PROGRESS;
+    N.p_cmd = p->opts & REMOTE_OPT_COMMANDS;
+    snprintf(N.p_allow, sizeof N.p_allow, "%s", p->allow);
+    open_sheet(NS_PEER);
+}
+
+/* A computer on the network that is not paired, by device id or (the start of) its name. */
+static NetPeer *find_online(const char *text) {
+    NetPeer *hit = NULL;
+    int hits = 0;
+    size_t n = strlen(text);
+    for (int i = 0; i < peer_count; i++) {
+        if (!(peers[i].flags & REMOTE_PF_ONLINE)) continue;
+        if (!strcmp(peers[i].device, text) || !_stricmp(peers[i].name, text)) return &peers[i];
+        if (n && !_strnicmp(peers[i].name, text, n)) { hit = &peers[i]; hits++; }
+    }
+    return hits == 1 ? hit : NULL;
+}
+
+bool ui_net_join(const char *peer, const char *code) {
+    if (!N.have || !N.st.unlocked) { app_toast("Unlock the Conqueror network first (:net)."); return false; }
+    wipe_secrets();
+    N.join_dev[0] = 0;
+    NetPeer *p = peer && peer[0] ? find_online(peer) : NULL;
+    if (peer && peer[0] && !p) { app_toast("No computer on the network has the name \"%s\".", peer); return false; }
+    if (p) snprintf(N.join_dev, sizeof N.join_dev, "%s", p->device);
+    if (code) snprintf(N.code, sizeof N.code, "%s", code);
+    if (p && code && code[0] && !J.thread) {
+        snprintf(N.dev, sizeof N.dev, "%s", p->device);
+        open_sheet(NS_JOIN);
+        return start(NJ_GUEST_JOIN);
+    }
+    open_sheet(NS_JOIN);
+    return true;
+}
+
+bool ui_net_add_address(const char *address) {
+    if (!N.have || !N.st.unlocked) { app_toast("Unlock the Conqueror network first (:net)."); return false; }
+    snprintf(N.address, sizeof N.address, "%s", address ? address : "");
+    open_sheet(NS_ADD);
+    if (N.address[0] && !J.thread) {
+        snprintf(J.line, sizeof J.line, "%s", N.address);
+        return start(NJ_ADD);
+    }
+    return true;
+}
+
+bool ui_net_command(const char *peer, const char *line) {
+    if (!N.have || !N.st.unlocked) { app_toast("Unlock the Conqueror network first (:net)."); return false; }
+    NetPeer *p = find_peer(peer);
+    if (!p) { app_toast("No paired computer has the name \"%s\".", peer); return false; }
+    if (!(p->flags & REMOTE_PF_ONLINE)) { app_toast("%s is not on the network now.", p->name); return false; }
+    if (J.thread) { app_toast("Wait a moment and try again."); return false; }
+    while (*line == ' ' || *line == ':') line++;
+    snprintf(J.line, sizeof J.line, ":%s", line);
+    size_t n = strlen(J.line);
+    while (n > 1 && J.line[n - 1] == ' ') J.line[--n] = 0;
+    snprintf(N.dev, sizeof N.dev, "%s", p->device);
+    return start(NJ_COMMAND);
+}
+
+bool ui_net_play_peer(const wchar_t *path, int player_kind) {
+    if (_wcsnicmp(path, L"peer://", 7) != 0) return false;
+    char u8[ADDR_MAX * 3];
+    u8_from_w(u8, sizeof u8, path + 7, -1);
+    char *slash = strchr(u8, '/');
+    if (!slash || slash - u8 >= 40) { app_toast("The address of the video is not valid."); return true; }
+    if (J.thread) { app_toast("Wait a moment and try again."); return true; }
+    snprintf(N.dev, sizeof N.dev, "%.*s", (int)(slash - u8), u8);
+    snprintf(J.root, sizeof J.root, "%s", slash);
+    J.player = player_kind;
+    start(NJ_STREAM);
+    app_toast("Starting the video from %s\xE2\x80\xA6", ui_net_peer_name(N.dev));
+    return true;
+}
+
+/* Opens the shares of a computer (paired, or a guest host) in a new tab: peer://<device>/. */
+static void open_peer_tab(const NetPeer *p) {
+    wchar_t path[64];
+    swprintf(path, countof(path), L"peer://%hs/", p->device);
+    app_end_edit();
+    app_new_tab(LOC_DIR, path, true);
 }
 
 bool ui_net_forget(const char *peer) {
@@ -936,12 +1340,22 @@ static void net_sheet(void) {
                         bare_text(p->fingerprint, .font = app.font, .size = 11, .color = L.faint);
                     }
                     if (p->flags & REMOTE_PF_KEY_CHANGED) bare_text("key changed", .font = app.font, .size = 12, .color = L.danger);
+                    if (ui_button(BARE_IDI("net_peer_set", (uint32_t)i), IC_SETTINGS, "Sync\xE2\x80\xA6", !N.busy, false).clicked)
+                        open_peer_settings(p);
                     if (ui_button(BARE_IDI("net_forget", (uint32_t)i), 0, "Forget", !N.busy, false).clicked) {
                         snprintf(N.dev, sizeof N.dev, "%s", p->device);
                         start(NJ_FORGET);
                     }
                 }
             }
+        }
+        bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
+            bool shares = ui_button(BARE_ID("net_shares"), IC_SHARE, "Shared folders\xE2\x80\xA6", !N.busy, false).clicked;
+            bool join = ui_button(BARE_ID("net_join"), IC_LINK, "Join with a guest code\xE2\x80\xA6", !N.busy, false).clicked;
+            bool add = ui_button(BARE_ID("net_add"), IC_ADD, "Add by address\xE2\x80\xA6", !N.busy, false).clicked;
+            if (shares) { if (!J.thread) start(NJ_SHARES); open_sheet(NS_SHARES); }
+            else if (join) ui_net_join(NULL, NULL);
+            else if (add) ui_net_add_address(NULL);
         }
         error_line();
         bool changed = N.vis != N.st.visibility || N.po != N.st.private_only || N.hello != N.st.hello;
@@ -1145,6 +1559,284 @@ static void offer_sheet(void) {
     }
 }
 
+static void text_field(BareId id, char *buf, int cap, const char *lbl, const char *placeholder, BareState *out) {
+    BareBox box = field_box(false);
+    *out = bare_input(buf, cap, .id = id, .style = &box, .width = BARE_GROW, .caret = L.accent, .label = lbl,
+                      .placeholder = placeholder);
+}
+
+static const char *perm_text(int perm) {
+    return perm == REMOTE_PERM_WRITE ? "Read and change" : perm == REMOTE_PERM_READ ? "Read" : "No access";
+}
+
+static void shares_sheet(void) {
+    if (N.escape && !N.busy) { N.sheet = NS_NET; return; }
+    SHEET("net_shares", "Shared folders", 560) {
+        title_row(IC_SHARE, "Shared folders", L.accent);
+        body("Paired computers and guests open your shared folders as tabs. For each folder, you select who can read "
+             "it and who can change it. Nobody else can see the folders.", L.muted);
+        if (!shares_have) body("Wait\xE2\x80\xA6", L.muted);
+        else if (!shares_l.count) body("You share no folders now.", L.text);
+        for (int i = 0; i < shares_l.count; i++) {
+            const RemoteShare *s = &shares_l.shares[i];
+            int who = 0;
+            for (int g = 0; g < shares_l.grant_count; g++) who += !strcmp(shares_l.grants[g].share, s->name);
+            char count[64];
+            snprintf(count, sizeof count, who == 1 ? "1 computer" : "%d computers", who);
+            bare_row(.id = BARE_IDI("net_share_row", (uint32_t)i), .width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
+                ui_icon(strstr(s->root, "://") ? IC_NETWORK : IC_FOLDER, 16, L.accent);
+                bare_column(.width = BARE_GROW, .gap = 0) {
+                    bare_text(s->name, .font = app.font, .size = L.font, .color = L.text);
+                    bare_text(s->root, .font = app.font, .size = 11, .color = L.faint, .nowrap = true, .ellipsis = true);
+                }
+                bare_text(count, .font = app.font, .size = 12, .color = L.muted, .nowrap = true);
+                if (ui_button(BARE_IDI("net_share_edit", (uint32_t)i), 0, "Edit\xE2\x80\xA6", !N.busy, false).clicked) open_share(i);
+            }
+        }
+        bool ls = shares_l.localsend;
+        check_row(BARE_ID("net_localsend"), "Receive files from LocalSend apps (not verified)", &ls, shares_have && !N.busy);
+        if (ls != shares_l.localsend && !J.thread) { N.pok = ls; start(NJ_LOCALSEND); }
+        label("LocalSend apps on phones and other computers can then send files to this computer. LocalSend does not "
+              "verify who sends: you accept each transfer.");
+        error_line();
+        bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
+            bool share = ui_button(BARE_ID("net_share_new"), IC_ADD, "Share the current folder\xE2\x80\xA6", !N.busy, false).clicked;
+            bare_row(.width = BARE_GROW) {}
+            bool close = ui_button(BARE_ID("net_shares_close"), 0, "Close", !N.busy, true).clicked;
+            if (share) open_share(-1);
+            else if (close) N.sheet = NS_NET;
+        }
+    }
+}
+
+static void add_op(Job kind, const char *share, const char *root, const char *who, const char *name, int perm) {
+    if (op_count >= (int)countof(ops)) return;
+    NetOp *o = &ops[op_count++];
+    o->kind = kind;
+    snprintf(o->share, sizeof o->share, "%s", share);
+    snprintf(o->root, sizeof o->root, "%s", root ? root : "");
+    snprintf(o->who, sizeof o->who, "%s", who ? who : "");
+    snprintf(o->name, sizeof o->name, "%s", name ? name : "");
+    o->perm = perm;
+}
+
+static void share_sheet(void) {
+    if (N.escape && !N.busy) { N.sheet = NS_SHARES; return; }
+    bool is_new = N.share_i < 0 || N.share_i >= shares_l.count;
+    char title[200];
+    if (is_new) snprintf(title, sizeof title, "Share a folder");
+    else snprintf(title, sizeof title, "Share \"%s\"", N.sh_name);
+    SHEET("net_share", title, 560) {
+        title_row(IC_SHARE, title, L.accent);
+        label("Name (other computers see it)");
+        BareState f;
+        if (is_new) {
+            if (N.focus) { N.focus = false; bare_focus(BARE_ID("net_share_name")); }
+            text_field(BARE_ID("net_share_name"), N.sh_name, sizeof N.sh_name, "Name", "Photos", &f);
+        } else {
+            bare_text(N.sh_name, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text);
+        }
+        label("Folder, or a remote location that this computer connects to (sftp://, smb://...)");
+        text_field(BARE_ID("net_share_root"), N.sh_root, sizeof N.sh_root, "Folder", "C:\\Users\\...\\Photos", &f);
+        int paired = 0;
+        for (int i = 0; i < peer_count; i++) paired += (peers[i].flags & REMOTE_PF_PAIRED) != 0;
+        label(paired ? "Paired computers" : "Pair with a computer first, or give a guest code.");
+        for (int i = 0; i < peer_count; i++) {
+            NetPeer *p = &peers[i];
+            if (!(p->flags & REMOTE_PF_PAIRED)) continue;
+            bare_row(.id = BARE_IDI("net_share_peer", (uint32_t)i), .width = BARE_GROW, .gap = 6, .align = BARE_CENTER) {
+                RemoteNetState look = { .color = p->color };
+                snprintf(look.user, sizeof look.user, "%s", p->name);
+                avatar(&look, 20);
+                bare_row(.width = BARE_GROW, .clip = true) {
+                    bare_text(p->name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true);
+                }
+                for (int v = REMOTE_PERM_NONE; v <= REMOTE_PERM_WRITE; v++) {
+                    char name[300];
+                    snprintf(name, sizeof name, "%s: %s", p->name, perm_text(v));
+                    if (ui_button_named(BARE_IDI("net_share_perm", (uint32_t)(i * 4 + v)), 0, perm_text(v), name, !N.busy,
+                                        N.perms[i] == v).clicked)
+                        N.perms[i] = v;
+                }
+            }
+        }
+        if (!is_new) {
+            for (int g = 0; g < shares_l.grant_count; g++) {
+                const RemoteGrant *gr = &shares_l.grants[g];
+                if (strcmp(gr->share, N.sh_name) != 0 || strncmp(gr->who, "key:", 4) != 0) continue;
+                bare_row(.id = BARE_IDI("net_share_guest", (uint32_t)g), .width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
+                    ui_icon(IC_LINK, 14, L.muted);
+                    char line[300];
+                    snprintf(line, sizeof line, "%s (guest): %s", gr->name, perm_text(gr->perm));
+                    bare_row(.width = BARE_GROW) { bare_text(line, .font = app.font, .size = L.font, .color = L.text); }
+                    if (ui_button(BARE_IDI("net_share_guest_rm", (uint32_t)g), 0, "Remove", !N.busy, false).clicked && !J.thread) {
+                        op_count = op_at = 0;
+                        add_op(NJ_SHARE_ALLOW, gr->share, NULL, gr->who, gr->name, REMOTE_PERM_NONE);
+                        run_op();
+                    }
+                }
+            }
+            bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
+                check_row(BARE_ID("net_guest_write"), "Guests can change files", &N.guest_write, !N.busy);
+                bare_row(.width = BARE_GROW) {}
+                if (ui_button(BARE_ID("net_guest_code"), IC_LINK, "Make a guest code\xE2\x80\xA6", !N.busy, false).clicked && !J.thread) {
+                    snprintf(J.share, sizeof J.share, "%s", N.sh_name);
+                    J.perm = N.guest_write ? REMOTE_PERM_WRITE : REMOTE_PERM_READ;
+                    start(NJ_GUEST_CODE);
+                }
+            }
+            label("A guest code lets a computer that is not paired open this share. It works one time, for 10 minutes.");
+        }
+        error_line();
+        bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
+            bool stop = !is_new && ui_button(BARE_ID("net_share_stop"), IC_DELETE, "Stop sharing", !N.busy, false).clicked;
+            bare_row(.width = BARE_GROW) {}
+            if (N.busy) body("Wait\xE2\x80\xA6", L.muted);
+            bool cancel = ui_button(BARE_ID("net_share_cancel"), 0, "Cancel", !N.busy, false).clicked;
+            bool save = ui_button(BARE_ID("net_share_save"), 0, "Save", N.sh_name[0] && N.sh_root[0] && !N.busy, true).clicked;
+            if (cancel) N.sheet = NS_SHARES;
+            else if ((stop || save) && !J.thread) {
+                op_count = op_at = 0;
+                if (stop) add_op(NJ_SHARE_SET, N.sh_name, "", NULL, NULL, 0);
+                else {
+                    if (is_new || strcmp(N.sh_root, shares_l.shares[N.share_i].root) != 0)
+                        add_op(NJ_SHARE_SET, N.sh_name, N.sh_root, NULL, NULL, 0);
+                    for (int i = 0; i < peer_count; i++) {
+                        if (!(peers[i].flags & REMOTE_PF_PAIRED)) continue;
+                        int was = REMOTE_PERM_NONE;
+                        char who[72];
+                        snprintf(who, sizeof who, "dev:%s", peers[i].device);
+                        for (int g = 0; !is_new && g < shares_l.grant_count; g++)
+                            if (!strcmp(shares_l.grants[g].share, N.sh_name) && !strcmp(shares_l.grants[g].who, who))
+                                was = shares_l.grants[g].perm;
+                        if (N.perms[i] != was) add_op(NJ_SHARE_ALLOW, N.sh_name, NULL, who, peers[i].name, N.perms[i]);
+                    }
+                }
+                if (op_count) run_op();
+                else N.sheet = NS_SHARES;
+            }
+        }
+    }
+}
+
+static void peer_settings_sheet(void) {
+    if (N.escape && !N.busy) { N.sheet = NS_NET; return; }
+    const char *name = ui_net_peer_name(N.dev);
+    char title[260], t1[300], t2[300], t3[300];
+    snprintf(title, sizeof title, "Sync with %s", name);
+    snprintf(t1, sizeof t1, "Sync the clipboard text with %s", name);
+    snprintf(t2, sizeof t2, "Sync how far you watched each video with %s", name);
+    snprintf(t3, sizeof t3, "%s can run commands on this computer", name);
+    SHEET("net_peer", title, 520) {
+        title_row(IC_SETTINGS, title, L.accent);
+        body("Each sync works only when both computers turn it on. All of it goes directly between the two "
+             "computers, encrypted.", L.muted);
+        check_row(BARE_ID("net_peer_clip"), t1, &N.p_clip, !N.busy);
+        check_row(BARE_ID("net_peer_prog"), t2, &N.p_prog, !N.busy);
+        check_row(BARE_ID("net_peer_cmd"), t3, &N.p_cmd, !N.busy);
+        if (N.p_cmd) {
+            label("The commands that it can run (their names, with spaces between them)");
+            BareState f;
+            text_field(BARE_ID("net_peer_allow"), N.p_allow, sizeof N.p_allow, "Commands", "play fetch notify", &f);
+            body("Only commands that rules can run work from another computer. Conqueror shows each command that "
+                 "runs. A change to this list asks for your password.", L.muted);
+        }
+        error_line();
+        bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END, .align = BARE_CENTER) {
+            if (N.busy) body("Wait\xE2\x80\xA6", L.muted);
+            bool cancel = ui_button(BARE_ID("net_peer_cancel"), 0, "Cancel", !N.busy, false).clicked;
+            bool save = ui_button(BARE_ID("net_peer_save"), 0, "Save", !N.busy, true).clicked;
+            if (cancel) N.sheet = NS_NET;
+            else if (save && !J.thread) {
+                J.opts = (N.p_clip ? REMOTE_OPT_CLIP : 0) | (N.p_prog ? REMOTE_OPT_PROGRESS : 0) | (N.p_cmd ? REMOTE_OPT_COMMANDS : 0);
+                snprintf(J.allow, sizeof J.allow, "%s", N.p_cmd ? N.p_allow : "");
+                start(NJ_SYNC_SET);
+            }
+        }
+    }
+}
+
+static void join_sheet(void) {
+    if (N.escape && !N.busy) { wipe_secrets(); N.sheet = NS_NONE; return; }
+    SHEET("net_join", "Join with a guest code", 500) {
+        title_row(IC_LINK, "Join with a guest code", L.accent);
+        body("The owner of a share can give you a guest code. Select the computer of the owner, and type the code.", L.muted);
+        int online = 0;
+        for (int i = 0; i < peer_count; i++) {
+            NetPeer *p = &peers[i];
+            if (!(p->flags & REMOTE_PF_ONLINE) || (p->flags & REMOTE_PF_PAIRED)) continue;
+            online++;
+            bool on = !strcmp(N.join_dev, p->device);
+            int at = on ? 1 : 0;
+            radio_row(BARE_IDI("net_join_peer", (uint32_t)i), p->name, p->fingerprint, 1, &at);
+            if (at == 1 && !on) snprintf(N.join_dev, sizeof N.join_dev, "%s", p->device);
+        }
+        if (!online) body("No other computers are on the network now.", L.text);
+        label("Guest code (9 digits)");
+        if (N.focus) { N.focus = false; bare_focus(BARE_ID("net_join_code")); }
+        BareState f;
+        text_field(BARE_ID("net_join_code"), N.code, sizeof N.code, "Guest code", "123 456 789", &f);
+        error_line();
+        int digits = 0;
+        for (const char *c = N.code; *c; c++) digits += *c >= '0' && *c <= '9';
+        bool ok_input = N.join_dev[0] && digits == 9;
+        bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END, .align = BARE_CENTER) {
+            if (N.busy) body("Checking the code\xE2\x80\xA6", L.muted);
+            bool cancel = ui_button(BARE_ID("net_join_cancel"), 0, "Cancel", !N.busy, false).clicked;
+            bool ok = ui_button(BARE_ID("net_join_ok"), 0, "Join", ok_input && !N.busy, true).clicked ||
+                      (f.submitted && ok_input && !N.busy);
+            if (cancel) { wipe_secrets(); N.sheet = NS_NONE; }
+            else if (ok) { snprintf(N.dev, sizeof N.dev, "%s", N.join_dev); start(NJ_GUEST_JOIN); }
+        }
+    }
+}
+
+static void code_sheet(void) {
+    if (N.escape) { plat_secure_zero(N.shown_code, sizeof N.shown_code); N.sheet = NS_SHARE; return; }
+    char title[200];
+    snprintf(title, sizeof title, "A guest code for \"%s\"", N.shown_path);
+    SHEET("net_code_guest", title, 480) {
+        title_row(IC_LINK, title, L.accent);
+        body("Give this code to the guest. On the computer of the guest, select Conqueror network, then Join with a "
+             "guest code. The code works one time, for 10 minutes.", L.muted);
+        bare_row(.width = BARE_GROW, .padding = 16, .justify = BARE_CENTER, .radius = L.liquid ? 12.0f : 4.0f,
+                 .color = L.field, .border = 1, .border_color = L.accent,
+                 .a11y = { .role = BARE_ROLE_TEXT, .label = "Guest code", .value = N.shown_code }) {
+            bare_text(N.shown_code, .font = app.font, .size = 30, .weight = BARE_SEMIBOLD, .color = L.text);
+        }
+        body("Give the code only to a person that you know. Say it, or show it: do not post it.", L.muted);
+        bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+            if (ui_button(BARE_ID("net_code_guest_done"), 0, "Done", true, true).clicked) {
+                plat_secure_zero(N.shown_code, sizeof N.shown_code);
+                N.sheet = NS_SHARE;
+                if (!J.thread) start(NJ_SHARES);
+            }
+        }
+    }
+}
+
+static void add_sheet(void) {
+    if (N.escape && !N.busy) { N.sheet = NS_NONE; return; }
+    SHEET("net_add", "Add a computer by address", 480) {
+        title_row(IC_NETWORK, "Add a computer by address", L.accent);
+        body("Use this for a computer that discovery does not find, for example on Tailscale or ZeroTier. Conqueror "
+             "network must run on that computer.", L.muted);
+        label("Address (an IP address or a host name, and a port if it is not 43217)");
+        if (N.focus) { N.focus = false; bare_focus(BARE_ID("net_add_address")); }
+        BareState f;
+        text_field(BARE_ID("net_add_address"), N.address, sizeof N.address, "Address", "100.64.0.2", &f);
+        error_line();
+        bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END, .align = BARE_CENTER) {
+            if (N.busy) body("Connecting\xE2\x80\xA6", L.muted);
+            bool cancel = ui_button(BARE_ID("net_add_cancel"), 0, "Cancel", !N.busy, false).clicked;
+            bool ok = ui_button(BARE_ID("net_add_ok"), 0, "Add", N.address[0] && !N.busy, true).clicked ||
+                      (f.submitted && N.address[0] && !N.busy);
+            if (cancel) N.sheet = NS_NONE;
+            else if (ok && !J.thread) { snprintf(J.line, sizeof J.line, "%s", N.address); start(NJ_ADD); }
+        }
+    }
+}
+
 void ui_net_sheet(void) {
     static bool escape_was_down;
     bool escape_down = bare_key_down(BARE_KEY_ESCAPE);
@@ -1161,6 +1853,12 @@ void ui_net_sheet(void) {
     case NS_RESET: reset_sheet(); break;
     case NS_PAIR: pair_sheet(); break;
     case NS_OFFER: offer_sheet(); break;
+    case NS_SHARES: shares_sheet(); break;
+    case NS_SHARE: share_sheet(); break;
+    case NS_PEER: peer_settings_sheet(); break;
+    case NS_JOIN: join_sheet(); break;
+    case NS_CODE: code_sheet(); break;
+    case NS_ADD: add_sheet(); break;
     default: break;
     }
 }
@@ -1185,11 +1883,13 @@ void ui_net_side(void) {
     }
     for (int i = 0; i < peer_count; i++) {
         NetPeer *p = &peers[i];
-        bool paired = p->flags & REMOTE_PF_PAIRED, online = p->flags & REMOTE_PF_ONLINE;
+        bool paired = p->flags & REMOTE_PF_PAIRED, online = p->flags & REMOTE_PF_ONLINE, host = p->flags & REMOTE_PF_HOST;
         bool warn = p->flags & (REMOTE_PF_KEY_CHANGED | REMOTE_PF_NAME_CHANGED);
         char status[64] = "";
         if (p->transfer && p->total) snprintf(status, sizeof status, "%d%%", (int)(p->done * 100 / p->total));
         else if (p->flags & REMOTE_PF_KEY_CHANGED) snprintf(status, sizeof status, "key changed");
+        else if (host && !online) snprintf(status, sizeof status, "offline");
+        else if (host) snprintf(status, sizeof status, "guest");
         else if (!paired) snprintf(status, sizeof status, "pair");
         else if (!online) snprintf(status, sizeof status, "offline");
         char label_text[300];
@@ -1208,11 +1908,9 @@ void ui_net_side(void) {
                               "forget the computer (:net forget) and pair again.", p->name, p->name, p->name);
                 else if (p->flags & REMOTE_PF_NAME_CHANGED)
                     app_toast("%s was \"%s\" at the pairing. The key is the same.", p->name, p->old_name);
+                else if ((paired || host) && online) open_peer_tab(p);   /* its shared folders */
                 else if (!paired && online) pair_with(p);
-                else if (paired && online) {
-                    const char *argv[1] = { p->device };
-                    ui_cmd_run(UC_SEND, active_tab(), argv, 1, NULL, 0);
-                } else app_toast("%s is not on the network now.", p->name);
+                else app_toast("%s is not on the network now.", p->name);
             }
             RemoteNetState look = { .color = p->color };
             snprintf(look.user, sizeof look.user, "%s", p->name);

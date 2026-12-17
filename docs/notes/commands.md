@@ -43,8 +43,9 @@ the current folder. An argument with `many` takes all the words that follow it.
 - `{sel}` is the selected items (each in quotes when it needs them), `{dir}` is the current folder, and `{clip}`
   is the first line of the clipboard text. A value with a quote is refused. A missing value is an error, and the
   dropdown shows it before Enter.
-- `@peer` at the end sends the command to a paired computer. Until milestone 9 (Conqueror network) there are no
-  paired computers, so the parser refuses it with `CMD_NO_PEERS`.
+- `@peer` at the end sends the command to a paired computer (`docs/notes/network-protocol.md`, "Commands"). The
+  other computer runs it only if its allowlist for this computer has the command. A rule can not use `@`: it uses
+  `:on`. The parser refuses `@` with `CMD_NO_PEERS` in a rule, or with no name after it.
 - A command that changes files asks first, as its menu item does.
 
 ## All commands
@@ -217,6 +218,10 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:net reset` | Removes your network identity, after it asks you. Your contacts must pair again. |  |  |
 | `:net forget <computer>` | Removes a computer from your contacts, after it asks for the password. To send again, pair again. |  |  |
 | `:send <computer> [files...]` | Sends the selection, or the files you name, to a paired computer of the Conqueror network. It accepts or declines. |  | `docs/notes/network-protocol.md` |
+| `:net share` | Shares this folder with paired computers and guests. You select who can read it and who can change it. |  | `docs/notes/network-protocol.md` |
+| `:net join [computer] [code...]` | Opens a share of another computer with the guest code that its owner gave you. |  |  |
+| `:net add [address]` | Finds a Conqueror computer at an address, for example on Tailscale or ZeroTier, where discovery does not reach. |  |  |
+| `:on <computer> <command...>` | Sends a command to a paired computer. It runs the command only if you let this computer run it there. "command @computer" does the same. |  | rules can run it |
 | `:help [command]` | Shows the commands, or the help of one command. |  | not in Ctrl+K |
 
 "Editor keys": the key acts only while the Editor tab is shown or an editor has the focus. In all other states,

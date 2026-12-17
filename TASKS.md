@@ -518,10 +518,17 @@ dependencies). No `unsafe` outside its Windows-API module.
   Done: all of it, with UDP multicast and DNS-SD discovery, six digits for pairing, folders in a quick send, a drop
   of files on a computer in the sidebar, and the license notices of the Rust crates in the installer. Not tested:
   discovery and sends between two real computers. See `docs/notes/network-protocol.md`.
-- [ ] `[claude]` Shared folders as tabs with per-peer permissions; guest codes with a PAKE; clipboard and
+- [x] `[claude]` Shared folders as tabs with per-peer permissions; guest codes with a PAKE; clipboard and
   watch-progress sync; streaming a peer's video.
-- [ ] `[claude]` Commands on peers with an allowlist, automation across machines, peer remotes without credentials,
+  Done: `peer://` tabs, read or read-and-change permissions for each computer, 9-digit guest codes with SPAKE2,
+  clipboard text and watch-progress sync, and a local stream for the player. Not tested: between two real
+  computers. See `docs/notes/network-protocol.md`.
+- [x] `[claude]` Commands on peers with an allowlist, automation across machines, peer remotes without credentials,
   LocalSend compatibility switch. Internet relay last and optional.
+  Done: `:on COMPUTER COMMAND` and `COMMAND @COMPUTER` with an allowlist for each computer, `:on` in rules, shares
+  of remote locations (the owner's credentials stay on the owner's computer), "Add by address" for VPNs, and a
+  LocalSend v2 receiver. Not done: the internet relay (optional). Not tested: between two real computers and with
+  a real LocalSend app.
 - [ ] `[freebuff]` **Protocol fuzz harness.** `cargo fuzz` targets for the network message parser, the pipe
   protocol and each backend's listing parser once they exist, plus a C fuzz test for the app's side of the pipe.
 

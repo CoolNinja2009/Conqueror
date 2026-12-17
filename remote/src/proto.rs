@@ -47,6 +47,17 @@ pub const NET_SEND: u16 = 53;
 pub const NET_OFFER_ANSWER: u16 = 54;
 pub const NET_FORGET: u16 = 55;
 pub const NET_TRANSFER_CANCEL: u16 = 56;
+pub const NET_SHARES: u16 = 57;
+pub const NET_SHARE_SET: u16 = 58;
+pub const NET_SHARE_ALLOW: u16 = 59;
+pub const NET_GUEST_CODE: u16 = 60;
+pub const NET_GUEST_JOIN: u16 = 61;
+pub const NET_SYNC_SET: u16 = 62;
+pub const NET_PROGRESS_PUT: u16 = 63;
+pub const NET_COMMAND: u16 = 64;
+pub const NET_STREAM: u16 = 65;
+pub const NET_ADD_ADDRESS: u16 = 66;
+pub const NET_LOCALSEND: u16 = 67;
 
 // Replies (process -> app).
 pub const HELLO_OK: u16 = 101;
@@ -63,6 +74,8 @@ pub const NET_STATE: u16 = 120;
 pub const NET_RECOVERY_CODE: u16 = 121;
 pub const NET_EVENT: u16 = 122;
 pub const NET_STARTED: u16 = 123;
+pub const NET_TEXT: u16 = 124;
+pub const NET_SHARE_LIST: u16 = 125;
 
 // NET_EVENT kinds.
 pub const EV_PEER: u8 = 1;
@@ -73,6 +86,13 @@ pub const EV_OFFER: u8 = 5;
 pub const EV_PROGRESS: u8 = 6;
 pub const EV_TRANSFER_DONE: u8 = 7;
 pub const EV_STATE: u8 = 8;
+/// Watch progress from a peer: text = the key (file name and size), a = position, b = duration (ms), extra = when
+/// (Unix ms). The start of NET_WATCH sends the kept records, with no device.
+pub const EV_PROGRESS_SYNC: u8 = 9;
+/// A peer runs a command here: text = the command line. The peer's allowlist has its first word.
+pub const EV_COMMAND: u8 = 10;
+/// A guest joined a share with a guest code: name = the guest, text = the share.
+pub const EV_GUEST: u8 = 11;
 
 // NET_EVENT flags.
 pub const PF_PAIRED: u32 = 1;
@@ -83,6 +103,8 @@ pub const PF_NAME_CHANGED: u32 = 8;
 pub const PF_MINE: u32 = 16;
 /// EV_PAIR_DONE, EV_TRANSFER_DONE: it worked.
 pub const PF_OK: u32 = 32;
+/// EV_PEER: a computer whose share this computer joined with a guest code (not paired).
+pub const PF_HOST: u32 = 64;
 
 // Error codes in ERROR.
 pub const E_PROTOCOL: u16 = 1;
@@ -173,6 +195,44 @@ pub enum Request {
     NetOfferAnswer { id: u32, ok: bool },
     NetForget { device: String },
     NetTransferCancel { id: u32 },
+    /// Replies NET_SHARE_LIST.
+    NetShares,
+    /// Adds or changes a share; an empty root removes it. Needs CONFIRM.
+    NetShareSet { name: String, root: String },
+    /// who: "dev:<device>" or "key:<public key>"; perm 0 removes the permission. Needs CONFIRM.
+    NetShareAllow { share: String, who: String, name: String, perm: u8 },
+    /// A guest code for a share: replies NET_TEXT with the code. Needs CONFIRM.
+    NetGuestCode { share: String, perm: u8 },
+    /// Joins a share of a computer with a guest code: replies NET_TEXT with the name of the computer.
+    NetGuestJoin { device: String, code: String },
+    /// The sync options of a paired computer (OPT_*) and its command allowlist. Commands need CONFIRM.
+    NetSyncSet { device: String, opts: u32, allow: String },
+    /// Watch progress of this computer: sent to the peers with progress sync on.
+    NetProgressPut { key: String, pos: u64, dur: u64, at: u64 },
+    /// Runs a command line on a paired computer; OK when it took the command.
+    NetCommand { device: String, line: String },
+    /// A URL on 127.0.0.1 for a file of a peer's share (peer path "/share/a/b"): replies NET_TEXT.
+    NetStream { device: String, path: String },
+    /// Adds a computer by its address ("100.64.0.2" or "host:port"): replies NET_TEXT with its name.
+    NetAddAddress { address: String },
+    /// Turns the LocalSend compatibility on or off.
+    NetLocalSend { on: bool },
+}
+
+/// One share in NET_SHARE_LIST.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NetShare {
+    pub name: String,
+    pub root: String,
+}
+
+/// One permission in NET_SHARE_LIST.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NetGrant {
+    pub share: String,
+    pub who: String,
+    pub name: String,
+    pub perm: u8,
 }
 
 /// One NET_EVENT. The fields that a kind does not use are empty or 0 (docs/notes/network-protocol.md).
@@ -224,6 +284,8 @@ pub enum Reply {
     NetRecoveryCode { code: String },
     NetEvent(NetEvent),
     NetStarted { id: u32 },
+    NetText { text: String },
+    NetShareList { shares: Vec<NetShare>, grants: Vec<NetGrant>, localsend: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -402,6 +464,17 @@ pub fn parse_request(body: &[u8]) -> Result<(u32, Request), BadMessage> {
         NET_OFFER_ANSWER => Request::NetOfferAnswer { id: r.u32()?, ok: r.bool()? },
         NET_FORGET => Request::NetForget { device: r.str()? },
         NET_TRANSFER_CANCEL => Request::NetTransferCancel { id: r.u32()? },
+        NET_SHARES => Request::NetShares,
+        NET_SHARE_SET => Request::NetShareSet { name: r.str()?, root: r.str()? },
+        NET_SHARE_ALLOW => Request::NetShareAllow { share: r.str()?, who: r.str()?, name: r.str()?, perm: r.u8()? },
+        NET_GUEST_CODE => Request::NetGuestCode { share: r.str()?, perm: r.u8()? },
+        NET_GUEST_JOIN => Request::NetGuestJoin { device: r.str()?, code: r.str()? },
+        NET_SYNC_SET => Request::NetSyncSet { device: r.str()?, opts: r.u32()?, allow: r.str()? },
+        NET_PROGRESS_PUT => Request::NetProgressPut { key: r.str()?, pos: r.u64()?, dur: r.u64()?, at: r.u64()? },
+        NET_COMMAND => Request::NetCommand { device: r.str()?, line: r.str()? },
+        NET_STREAM => Request::NetStream { device: r.str()?, path: r.str()? },
+        NET_ADD_ADDRESS => Request::NetAddAddress { address: r.str()? },
+        NET_LOCALSEND => Request::NetLocalSend { on: r.bool()? },
         _ => return Err(BadMessage),
     };
     r.end()?;
@@ -443,6 +516,17 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         Request::NetOfferAnswer { .. } => NET_OFFER_ANSWER,
         Request::NetForget { .. } => NET_FORGET,
         Request::NetTransferCancel { .. } => NET_TRANSFER_CANCEL,
+        Request::NetShares => NET_SHARES,
+        Request::NetShareSet { .. } => NET_SHARE_SET,
+        Request::NetShareAllow { .. } => NET_SHARE_ALLOW,
+        Request::NetGuestCode { .. } => NET_GUEST_CODE,
+        Request::NetGuestJoin { .. } => NET_GUEST_JOIN,
+        Request::NetSyncSet { .. } => NET_SYNC_SET,
+        Request::NetProgressPut { .. } => NET_PROGRESS_PUT,
+        Request::NetCommand { .. } => NET_COMMAND,
+        Request::NetStream { .. } => NET_STREAM,
+        Request::NetAddAddress { .. } => NET_ADD_ADDRESS,
+        Request::NetLocalSend { .. } => NET_LOCALSEND,
     };
     w.u16(kind).u32(id);
     match req {
@@ -514,6 +598,37 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         Request::NetRestore { path, code, password } => {
             w.str(path).str(code).str(password);
         }
+        Request::NetShares => {}
+        Request::NetShareSet { name, root } => {
+            w.str(name).str(root);
+        }
+        Request::NetShareAllow { share, who, name, perm } => {
+            w.str(share).str(who).str(name).u8(*perm);
+        }
+        Request::NetGuestCode { share, perm } => {
+            w.str(share).u8(*perm);
+        }
+        Request::NetGuestJoin { device, code } => {
+            w.str(device).str(code);
+        }
+        Request::NetSyncSet { device, opts, allow } => {
+            w.str(device).u32(*opts).str(allow);
+        }
+        Request::NetProgressPut { key, pos, dur, at } => {
+            w.str(key).u64(*pos).u64(*dur).u64(*at);
+        }
+        Request::NetCommand { device, line } => {
+            w.str(device).str(line);
+        }
+        Request::NetStream { device, path } => {
+            w.str(device).str(path);
+        }
+        Request::NetAddAddress { address } => {
+            w.str(address);
+        }
+        Request::NetLocalSend { on } => {
+            w.bool(*on);
+        }
     }
     w.buf
 }
@@ -570,6 +685,19 @@ pub fn write_reply(id: u32, reply: &Reply) -> Vec<u8> {
         }
         Reply::NetStarted { id: t } => {
             w.u16(NET_STARTED).u32(id).u32(*t);
+        }
+        Reply::NetText { text } => {
+            w.u16(NET_TEXT).u32(id).str(text);
+        }
+        Reply::NetShareList { shares, grants, localsend } => {
+            w.u16(NET_SHARE_LIST).u32(id).bool(*localsend).u32(shares.len() as u32);
+            for s in shares {
+                w.str(&s.name).str(&s.root);
+            }
+            w.u32(grants.len() as u32);
+            for g in grants {
+                w.str(&g.share).str(&g.who).str(&g.name).u8(g.perm);
+            }
         }
     }
     w.buf
@@ -628,6 +756,27 @@ pub fn parse_reply(body: &[u8]) -> Result<(u32, Reply), BadMessage> {
             b: r.u64()?,
         }),
         NET_STARTED => Reply::NetStarted { id: r.u32()? },
+        NET_TEXT => Reply::NetText { text: r.str()? },
+        NET_SHARE_LIST => {
+            let localsend = r.bool()?;
+            let n = r.u32()? as usize;
+            if n > 1024 {
+                return Err(BadMessage);
+            }
+            let mut shares = Vec::with_capacity(n);
+            for _ in 0..n {
+                shares.push(NetShare { name: r.str()?, root: r.str()? });
+            }
+            let n = r.u32()? as usize;
+            if n > 4096 {
+                return Err(BadMessage);
+            }
+            let mut grants = Vec::with_capacity(n);
+            for _ in 0..n {
+                grants.push(NetGrant { share: r.str()?, who: r.str()?, name: r.str()?, perm: r.u8()? });
+            }
+            Reply::NetShareList { shares, grants, localsend }
+        }
         _ => return Err(BadMessage),
     };
     r.end()?;
@@ -691,6 +840,17 @@ mod tests {
             Request::NetOfferAnswer { id: 4, ok: false },
             Request::NetForget { device: "ab".into() },
             Request::NetTransferCancel { id: 9 },
+            Request::NetShares,
+            Request::NetShareSet { name: "Photos".into(), root: "C:\\P".into() },
+            Request::NetShareAllow { share: "Photos".into(), who: "dev:ab".into(), name: "Bo".into(), perm: 2 },
+            Request::NetGuestCode { share: "Photos".into(), perm: 1 },
+            Request::NetGuestJoin { device: "ab".into(), code: "123456789".into() },
+            Request::NetSyncSet { device: "ab".into(), opts: 3, allow: "play".into() },
+            Request::NetProgressPut { key: "a.mkv|5".into(), pos: 1, dur: 2, at: 3 },
+            Request::NetCommand { device: "ab".into(), line: "play".into() },
+            Request::NetStream { device: "ab".into(), path: "/Photos/a.mkv".into() },
+            Request::NetAddAddress { address: "100.64.0.2".into() },
+            Request::NetLocalSend { on: true },
         ];
         for (i, r) in all.iter().enumerate() {
             let body = write_request(i as u32, r);
@@ -719,6 +879,12 @@ mod tests {
             Reply::NetRecoveryCode { code: "AAAAA-BBBBB".into() },
             Reply::NetEvent(NetEvent { kind: EV_OFFER, id: 2, device: "ab".into(), name: "Bo".into(), text: "a.txt".into(), flags: PF_OK, a: 5, b: 1, ..Default::default() }),
             Reply::NetStarted { id: 7 },
+            Reply::NetText { text: "123 456 789".into() },
+            Reply::NetShareList {
+                shares: vec![NetShare { name: "Photos".into(), root: "C:\\P".into() }],
+                grants: vec![NetGrant { share: "Photos".into(), who: "dev:ab".into(), name: "Bo".into(), perm: 1 }],
+                localsend: true,
+            },
         ];
         for (i, r) in all.iter().enumerate() {
             let body = write_reply(i as u32, r);

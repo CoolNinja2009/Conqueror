@@ -69,19 +69,30 @@ struct Seen {
 }
 
 pub struct Shared {
-    me: Me,
-    dir: PathBuf,
-    cfg: Config,
-    pub book: Mutex<Book>,
+    pub(crate) me: Me,
+    pub(crate) dir: PathBuf,
+    pub(crate) cfg: Config,
+    pub(crate) book: Mutex<Book>,
     seen: Mutex<HashMap<[u8; 16], Seen>>,
-    events: broadcast::Sender<NetEvent>,
-    waits: Mutex<HashMap<u32, oneshot::Sender<bool>>>,
-    transfers: Mutex<HashMap<u32, tokio::task::AbortHandle>>,
-    next: AtomicU32,
-    port: AtomicU16,
-    pub listening: AtomicBool,
-    per_address: Mutex<HashMap<IpAddr, usize>>,
-    sessions: Arc<tokio::sync::Semaphore>,
+    pub(crate) events: broadcast::Sender<NetEvent>,
+    pub(crate) waits: Mutex<HashMap<u32, oneshot::Sender<bool>>>,
+    pub(crate) transfers: Mutex<HashMap<u32, tokio::task::AbortHandle>>,
+    pub(crate) next: AtomicU32,
+    pub(crate) port: AtomicU16,
+    pub(crate) listening: AtomicBool,
+    pub(crate) per_address: Mutex<HashMap<IpAddr, usize>>,
+    pub(crate) sessions: Arc<tokio::sync::Semaphore>,
+    /// The shares of this computer and their grants (shares.txt).
+    pub(crate) shares: Mutex<super::shares::ShareBook>,
+    pub(crate) codes: Mutex<super::shares::Codes>,
+    /// The computers whose shares this computer can use as a guest (hosts.txt): not paired, known by a guest code.
+    pub(crate) hosts: Mutex<Book>,
+    /// The open remote locations of shares whose root is a URL, by root.
+    pub(crate) share_locs: tokio::sync::Mutex<HashMap<String, crate::backend::Loc>>,
+    /// Sync state: the last clipboard text that came from a peer (not sent back), and the local stream server.
+    pub(crate) sync: Mutex<super::sync::SyncState>,
+    /// The LocalSend task, when the compatibility is on.
+    pub(crate) localsend: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 pub struct Runtime {
@@ -100,7 +111,7 @@ impl Drop for Runtime {
     }
 }
 
-fn dev_hex(d: &[u8; 16]) -> String {
+pub(crate) fn dev_hex(d: &[u8; 16]) -> String {
     hex::encode(d)
 }
 
@@ -111,6 +122,7 @@ pub fn parse_device(s: &str) -> Option<[u8; 16]> {
 impl Runtime {
     pub fn start(me: Me, dir: PathBuf, cfg: Config, events: broadcast::Sender<NetEvent>) -> Runtime {
         let book = Book::load(&dir.join("peers.txt"));
+        let dir2 = dir.clone();
         let shared = Arc::new(Shared {
             me,
             dir,
@@ -125,6 +137,12 @@ impl Runtime {
             listening: AtomicBool::new(false),
             per_address: Mutex::new(HashMap::new()),
             sessions: Arc::new(tokio::sync::Semaphore::new(MAX_SESSIONS)),
+            shares: Mutex::new(super::shares::ShareBook::load(&dir2.join("shares.txt"))),
+            codes: Mutex::new(Default::default()),
+            hosts: Mutex::new(Book::load(&dir2.join("hosts.txt"))),
+            share_locs: tokio::sync::Mutex::new(HashMap::new()),
+            sync: Mutex::new(super::sync::SyncState { progress: super::sync::load_progress(&dir2), ..Default::default() }),
+            localsend: Mutex::new(None),
         });
         // A watch that started before this runtime (a lock and an unlock) learns the paired peers again.
         for e in shared.snapshot() {
@@ -138,11 +156,11 @@ impl Runtime {
 // ---- events ---------------------------------------------------------------------------------------------------------
 
 impl Shared {
-    fn emit(&self, e: NetEvent) {
+    pub(crate) fn emit(&self, e: NetEvent) {
         let _ = self.events.send(e);
     }
 
-    fn id(&self) -> u32 {
+    pub(crate) fn id(&self) -> u32 {
         self.next.fetch_add(1, Ordering::Relaxed)
     }
 
@@ -154,15 +172,24 @@ impl Shared {
     fn peer_event(&self, device: &[u8; 16]) -> Option<NetEvent> {
         let book = self.book.lock().unwrap();
         let seen = self.seen.lock().unwrap();
+        let hosts = self.hosts.lock().unwrap();
         let p = book.by_device(device);
+        let host = hosts.by_device(device).filter(|_| p.is_none());
         let s = seen.get(device).filter(|s| s.at.elapsed() < SEEN_FOR);
-        let (public, name) = match (p, s) {
+        let (public, name) = match (p.or(host), s) {
             (_, Some(s)) => (s.public, s.name.clone()),
             (Some(p), None) => (p.public, p.name.clone()),
             (None, None) => return None,
         };
         let mut flags = 0;
         let mut extra = String::new();
+        let mut opts = 0;
+        if let Some(h) = host {
+            flags |= proto::PF_HOST;
+            if h.public != public {
+                flags |= proto::PF_KEY_CHANGED;
+            }
+        }
         if let Some(p) = p {
             flags |= proto::PF_PAIRED;
             if p.public != public {
@@ -172,6 +199,8 @@ impl Shared {
                 flags |= proto::PF_NAME_CHANGED;
                 extra = p.name.clone();
             }
+            opts = p.opts as u64;
+            extra = format!("{extra}\t{}", p.allow);
         }
         if s.is_some() {
             flags |= proto::PF_ONLINE;
@@ -185,11 +214,12 @@ impl Shared {
             extra,
             flags,
             a: color as u64,
+            b: opts,
             ..Default::default()
         })
     }
 
-    fn emit_peer(&self, device: &[u8; 16]) {
+    pub(crate) fn emit_peer(&self, device: &[u8; 16]) {
         match self.peer_event(device) {
             Some(e) => self.emit(e),
             None => self.emit(NetEvent { kind: proto::EV_PEER_GONE, device: dev_hex(device), ..Default::default() }),
@@ -199,21 +229,28 @@ impl Shared {
     /// One EV_PEER for each paired or seen peer (the start of NET_WATCH).
     pub fn snapshot(&self) -> Vec<NetEvent> {
         let mut devices: Vec<[u8; 16]> = self.book.lock().unwrap().peers.iter().map(|p| p.device).collect();
+        for p in self.hosts.lock().unwrap().peers.iter() {
+            if !devices.contains(&p.device) {
+                devices.push(p.device);
+            }
+        }
         for d in self.seen.lock().unwrap().keys() {
             if !devices.contains(d) {
                 devices.push(*d);
             }
         }
-        devices.iter().filter_map(|d| self.peer_event(d)).collect()
+        let mut v: Vec<NetEvent> = devices.iter().filter_map(|d| self.peer_event(d)).collect();
+        v.extend(super::sync::progress_events(self));
+        v
     }
 
-    fn save_book(&self) {
+    pub(crate) fn save_book(&self) {
         let b = self.book.lock().unwrap().clone();
         let _ = b.save(&self.dir.join("peers.txt"));
     }
 
     /// One line in net.log for each session from another computer ("logged per peer").
-    fn log(&self, addr: SocketAddr, what: &str) {
+    pub(crate) fn log(&self, addr: SocketAddr, what: &str) {
         use std::io::Write;
         let path = self.dir.join("net.log");
         if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1 << 20) {
@@ -232,7 +269,7 @@ impl Shared {
         }
     }
 
-    fn wait_for(&self, id: u32) -> oneshot::Receiver<bool> {
+    pub(crate) fn wait_for(&self, id: u32) -> oneshot::Receiver<bool> {
         let (tx, rx) = oneshot::channel();
         self.waits.lock().unwrap().insert(id, tx);
         rx
@@ -240,11 +277,46 @@ impl Shared {
 
     pub fn forget(&self, device: &[u8; 16]) -> bool {
         let gone = self.book.lock().unwrap().remove(device);
+        let host = self.hosts.lock().unwrap().remove(device);
+        if host {
+            let _ = self.hosts.lock().unwrap().save(&self.dir.join("hosts.txt"));
+        }
         if gone {
             self.save_book();
+            self.shares.lock().unwrap().forget(&super::shares::who_device(device));
+            let _ = self.save_shares();
+        }
+        if gone || host {
             self.emit_peer(device);
         }
-        gone
+        gone || host
+    }
+
+    /// The name of a paired computer, a guest host or a computer on the network now.
+    pub(crate) fn peer_name(&self, device: &[u8; 16]) -> Option<String> {
+        if let Some(n) = self.seen.lock().unwrap().get(device).map(|s| s.name.clone()) {
+            return Some(n);
+        }
+        let n = self.book.lock().unwrap().by_device(device).map(|p| p.name.clone());
+        n.or_else(|| self.hosts.lock().unwrap().by_device(device).map(|p| p.name.clone()))
+    }
+
+    pub fn localsend_on(&self) -> bool {
+        self.localsend.lock().unwrap().is_some()
+    }
+
+    /// Starts or stops the LocalSend compatibility, and keeps the choice in localsend.txt.
+    pub fn set_localsend(self: &Arc<Self>, on: bool) {
+        let mut g = self.localsend.lock().unwrap();
+        if let Some(h) = g.take() {
+            h.abort();
+        }
+        if on {
+            *g = Some(tokio::spawn(super::localsend::run(self.clone())).abort_handle());
+            let _ = std::fs::write(self.dir.join("localsend.txt"), "on\n");
+        } else {
+            let _ = std::fs::remove_file(self.dir.join("localsend.txt"));
+        }
     }
 
     pub fn cancel_transfer(&self, id: u32) -> bool {
@@ -256,7 +328,17 @@ impl Shared {
         self.answer(id, false)
     }
 
-    fn address_of(&self, device: &[u8; 16]) -> Option<(SocketAddr, String)> {
+    /// The public key that a computer must have: the paired key, or the key that a guest code proved.
+    pub(crate) fn trusted_key(&self, device: &[u8; 16]) -> Option<[u8; 32]> {
+        let paired = self.book.lock().unwrap().by_device(device).map(|p| p.public);
+        paired.or_else(|| self.hosts.lock().unwrap().by_device(device).map(|p| p.public))
+    }
+
+    pub(crate) fn save_shares(&self) -> Result<(), String> {
+        self.shares.lock().unwrap().save(&self.dir.join("shares.txt")).map_err(|_| "Couldn't save the shares.".to_string())
+    }
+
+    pub(crate) fn address_of(&self, device: &[u8; 16]) -> Option<(SocketAddr, String)> {
         let seen = self.seen.lock().unwrap();
         seen.get(device).filter(|s| s.at.elapsed() < SEEN_FOR).map(|s| (s.addr, s.name.clone()))
     }
@@ -274,9 +356,34 @@ async fn allowed(sh: &Shared) -> bool {
     !sh.me.private_only || !tokio::task::spawn_blocking(crate::win::on_public_network).await.unwrap_or(true)
 }
 
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+struct LocalSendGuard(Arc<Shared>);
+
+impl Drop for LocalSendGuard {
+    fn drop(&mut self) {
+        if let Some(h) = self.0.localsend.lock().unwrap().take() {
+            h.abort();
+        }
+    }
+}
+
 async fn supervise(sh: Arc<Shared>) {
     let mut running: Option<(tokio::task::AbortHandle, Option<tokio::task::AbortHandle>)> = None;
     let sweep = tokio::spawn(expire(sh.clone()));
+    // The guards stop these tasks when the supervisor stops (a lock or a change of the settings).
+    let _clip = AbortOnDrop(tokio::spawn(super::sync::clip_watch(sh.clone())).abort_handle());
+    let _probe = AbortOnDrop(tokio::spawn(probe_saved(sh.clone())).abort_handle());
+    let _ls = LocalSendGuard(sh.clone());
+    if sh.dir.join("localsend.txt").exists() {
+        sh.set_localsend(true);
+    }
     loop {
         let ok = allowed(&sh).await;
         match (ok, running.is_some()) {
@@ -432,7 +539,7 @@ async fn discover(sh: Arc<Shared>) {
 }
 
 /// A computer that discovery found (an announce, or a DNS-SD instance): online now.
-fn note_seen(sh: &Shared, device: [u8; 16], public: [u8; 32], name: &str, addr: SocketAddr) {
+pub(crate) fn note_seen(sh: &Shared, device: [u8; 16], public: [u8; 32], name: &str, addr: SocketAddr) {
     let changed = {
         let mut seen = sh.seen.lock().unwrap();
         let old = seen.insert(device, Seen { public, name: name.to_string(), addr, at: Instant::now() });
@@ -501,7 +608,7 @@ async fn listen(sh: Arc<Shared>, l: TcpListener) {
     }
 }
 
-fn hello(sh: &Shared, purpose: u8) -> Msg {
+pub(crate) fn hello(sh: &Shared, purpose: u8) -> Msg {
     Msg::Hello { device: sh.me.device, name: sh.me.user.clone(), purpose }
 }
 
@@ -523,7 +630,52 @@ async fn incoming(sh: Arc<Shared>, stream: TcpStream, addr: SocketAddr) {
             pair(sh, shook, device, name, false).await
         }
         wire::P_SEND => receive(sh, shook, addr).await,
+        wire::P_FILES => super::files::serve(sh, shook, addr, false).await,
+        wire::P_GUEST => super::files::serve(sh, shook, addr, true).await,
+        wire::P_SYNC => super::sync::serve(sh, shook, addr).await,
         _ => {}
+    }
+}
+
+/// Adds a computer by its address (a VPN such as Tailscale or ZeroTier, where discovery does not reach): a session
+/// with only the handshake gives its device, key and name. Returns the name.
+pub async fn probe(sh: &Arc<Shared>, address: &str) -> Result<String, String> {
+    let address = address.trim();
+    let with_port = if address.parse::<SocketAddr>().is_ok() || (address.contains(':') && !address.contains("::") && address.matches(':').count() == 1) {
+        address.to_string()
+    } else if address.parse::<std::net::Ipv6Addr>().is_ok() {
+        format!("[{address}]:{}", wire::PORT)
+    } else {
+        format!("{address}:{}", wire::PORT)
+    };
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host(&with_port).await.map_err(|_| "Couldn't find this address.".to_string())?.collect();
+    let addr = *addrs.first().ok_or("Couldn't find this address.")?;
+    let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr))
+        .await
+        .map_err(|_| "Couldn't connect to this address. Make sure that Conqueror network runs on the other computer.".to_string())?
+        .map_err(|_| "Couldn't connect to this address. Make sure that Conqueror network runs on the other computer.".to_string())?;
+    let shook = wire::initiate(stream, &sh.me.key, &hello(sh, wire::P_PROBE)).await.map_err(link_err)?;
+    let Msg::Hello { device, name, .. } = shook.remote else { return Err(bad_message()) };
+    if device == sh.me.device {
+        return Err("This is the address of this computer.".into());
+    }
+    note_seen(sh, device, shook.remote_key, &name, addr);
+    let mut saved: Vec<String> = std::fs::read_to_string(sh.dir.join("addresses.txt")).unwrap_or_default().lines().map(String::from).collect();
+    if !saved.iter().any(|l| l == address) && saved.len() < 64 {
+        saved.push(address.to_string());
+        let _ = identity::write_atomic(&sh.dir.join("addresses.txt"), (saved.join("\n") + "\n").as_bytes());
+    }
+    Ok(name)
+}
+
+/// Probes the saved addresses again (at the start, and each 15 seconds), so that those computers stay online.
+async fn probe_saved(sh: Arc<Shared>) {
+    loop {
+        let saved = std::fs::read_to_string(sh.dir.join("addresses.txt")).unwrap_or_default();
+        for a in saved.lines().filter(|l| !l.trim().is_empty()) {
+            let _ = probe(&sh, a).await;
+        }
+        tokio::time::sleep(Duration::from_secs(15)).await;
     }
 }
 
@@ -594,7 +746,7 @@ async fn pair(sh: Arc<Shared>, mut shook: wire::Shook<TcpStream>, device: [u8; 1
     if !remote {
         return sh.emit(done(false, "The other person said that the numbers are not the same, or stopped the pairing."));
     }
-    sh.book.lock().unwrap().upsert(Peer { device, public: shook.remote_key, name: name.clone(), since: now_secs() });
+    sh.book.lock().unwrap().upsert(Peer { device, public: shook.remote_key, name: name.clone(), since: now_secs(), ..Default::default() });
     sh.save_book();
     sh.emit(done(true, ""));
     sh.emit_peer(&device);
@@ -735,11 +887,11 @@ pub fn start_send(sh: &Arc<Shared>, device: [u8; 16], paths: &[String]) -> Resul
     Ok(id)
 }
 
-fn link_err(e: LinkError) -> String {
+pub(crate) fn link_err(e: LinkError) -> String {
     e.to_string()
 }
 
-fn bad_message() -> String {
+pub(crate) fn bad_message() -> String {
     "The other computer sent a message that is not valid.".into()
 }
 
@@ -930,6 +1082,10 @@ async fn receive(sh: Arc<Shared>, mut shook: wire::Shook<TcpStream>, addr: Socke
 
 fn part_path(dir: &Path, name: &str, tid: &[u8; 16]) -> PathBuf {
     dir.join(format!("{name}.{}.conqpart", hex::encode(&tid[..4])))
+}
+
+pub(crate) fn free_name_in(dir: &Path, name: &str) -> PathBuf {
+    free_name(dir, name)
 }
 
 /// A name that is free in dir: "a.txt", then "a (2).txt", "a (3).txt", ... For a folder, "Photos (2)".
@@ -1324,7 +1480,7 @@ mod tests {
         std::fs::create_dir_all(base.join("b")).unwrap();
         // Ana paired with "Bo" at another key.
         let mut book = Book::default();
-        book.upsert(Peer { device: b_dev, public: [5; 32], name: "Bo".into(), since: 1 });
+        book.upsert(Peer { device: b_dev, public: [5; 32], name: "Bo".into(), since: 1, ..Default::default() });
         book.save(&base.join("a").join("peers.txt")).unwrap();
         let ra = Runtime::start(a_me, base.join("a"), cfg.clone(), ea.clone());
         let rb = Runtime::start(b_me, base.join("b"), cfg, eb);
@@ -1340,4 +1496,186 @@ mod tests {
         drop((ra, rb));
         let _ = std::fs::remove_dir_all(&base);
     }
+    async fn http(port: u16, req: &str) -> (String, Vec<u8>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut all = Vec::new();
+        s.read_to_end(&mut all).await.unwrap();
+        let at = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        (String::from_utf8_lossy(&all[..at]).into_owned(), all[at..].to_vec())
+    }
+
+    /// Shares, a guest code, watch progress, commands, the stream server and a computer added by address, between
+    /// three runtimes on this computer.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn shares_and_sync() {
+        use super::super::{files, shares, sync};
+        let base = tmp("shares");
+        let cfg = |d: &str| Config { udp_port: 0, tcp_port: 0, discovery: false, bind: Ipv4Addr::LOCALHOST, receive_dir: Some(base.join(d).join("in")) };
+        let (ea, _) = broadcast::channel(256);
+        let (eb, _) = broadcast::channel(256);
+        let (ec, _) = broadcast::channel(256);
+        let (a_me, b_me, c_me) = (me("Ana"), me("Bo"), me("Cy"));
+        let (a_dev, b_dev, a_pub, b_pub) = (a_me.device, b_me.device, a_me.public, b_me.public);
+        for d in ["a", "b", "c"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        let ra = Runtime::start(a_me, base.join("a"), cfg("a"), ea.clone());
+        let rb = Runtime::start(b_me, base.join("b"), cfg("b"), eb.clone());
+        let rc = Runtime::start(c_me, base.join("c"), cfg("c"), ec.clone());
+        let pa = wait_port(&ra.shared).await;
+        let pb = wait_port(&rb.shared).await;
+        wait_port(&rc.shared).await;
+        ra.shared.add_address(b_dev, b_pub, "Bo", SocketAddr::from((Ipv4Addr::LOCALHOST, pb)));
+        rb.shared.add_address(a_dev, a_pub, "Ana", SocketAddr::from((Ipv4Addr::LOCALHOST, pa)));
+        ra.shared.book.lock().unwrap().upsert(Peer { device: b_dev, public: b_pub, name: "Bo".into(), since: 1, ..Default::default() });
+        rb.shared.book.lock().unwrap().upsert(Peer { device: a_dev, public: a_pub, name: "Ana".into(), since: 1, ..Default::default() });
+        let (mut xb, mut xc) = (eb.subscribe(), ec.subscribe());
+
+        // Ana shares a folder; Bo can read it.
+        let root = base.join("share");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let big: Vec<u8> = (0..300_000u32).map(|i| (i * 13) as u8).collect();
+        std::fs::write(root.join("big.bin"), &big).unwrap();
+        std::fs::write(root.join("sub").join("ä.txt"), b"hi").unwrap();
+        std::fs::write(base.join("secret.txt"), b"no").unwrap();
+        {
+            let mut b = ra.shared.shares.lock().unwrap();
+            b.set("Pub", &root.to_string_lossy()).unwrap();
+            b.set("Hidden", &base.to_string_lossy()).unwrap();
+            b.allow("Pub", &shares::who_device(&b_dev), "Bo", shares::PERM_READ).unwrap();
+        }
+        let peer = files::open(rb.shared.clone(), a_dev);
+        let top = peer.list("/").await.unwrap();
+        assert_eq!(top.len(), 1, "only the shares that Bo can use");
+        assert_eq!((top[0].name.as_str(), top[0].flags & proto::F_READONLY), ("Pub", proto::F_READONLY));
+        let names: Vec<String> = peer.list("/Pub").await.unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, vec!["big.bin", "sub"]);
+        assert_eq!(peer.stat("/Pub/big.bin").await.unwrap().size, 300_000);
+        let mut got = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut peer.open_read("/Pub/big.bin", 100_000).await.unwrap(), &mut got).await.unwrap();
+        assert_eq!(got, big[100_000..]);
+        assert_eq!(peer.list("/Hidden").await.unwrap_err().code, proto::E_NOT_FOUND);
+        assert!(peer.list("/Pub/../Hidden").await.is_err());
+        assert!(peer.stat("/Pub/..").await.is_err());
+        std::fs::write(base.join("up.txt"), b"uploaded").unwrap();
+        assert_eq!(peer.put("/Pub/up.txt", &base.join("up.txt"), 8).await.unwrap_err().code, proto::E_DENIED);
+
+        // A junction in the share to a folder outside of it is refused.
+        let j = root.join("out");
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&j).arg(base.join("b")).output().map(|o| o.status.success()).unwrap_or(false);
+        eprintln!("junction test: {}", if made { "run" } else { "skipped (mklink failed)" });
+        if made {
+            let e = peer.list("/Pub/out").await.unwrap_err();
+            assert_eq!(e.code, proto::E_DENIED, "{}", e.message);
+        }
+
+        // Write permission: put, mkdir, rename, delete.
+        ra.shared.shares.lock().unwrap().allow("Pub", &shares::who_device(&b_dev), "Bo", shares::PERM_WRITE).unwrap();
+        peer.put("/Pub/up.txt", &base.join("up.txt"), 8).await.unwrap();
+        assert_eq!(std::fs::read(root.join("up.txt")).unwrap(), b"uploaded");
+        assert!(std::fs::read_to_string(format!("{}:Zone.Identifier", root.join("up.txt").display())).unwrap().contains("ZoneId=3"));
+        peer.mkdir("/Pub/new").await.unwrap();
+        peer.rename("/Pub/up.txt", "/Pub/new/up2.txt").await.unwrap();
+        assert!(root.join("new").join("up2.txt").exists());
+        peer.remove_tree("/Pub/new").await.unwrap().unwrap();
+        assert!(!root.join("new").exists());
+        assert!(peer.remove("/Pub", true).await.is_err());
+
+        // The stream server gives a range of a peer's file.
+        let url = sync::stream_url(&rb.shared, a_dev, "/Pub/big.bin").await.unwrap();
+        let rest = url.strip_prefix("http://127.0.0.1:").unwrap();
+        let (port, path) = rest.split_once('/').unwrap();
+        let (head, body) = http(port.parse().unwrap(), &format!("GET /{path} HTTP/1.1\r\nHost: x\r\nRange: bytes=10-19\r\n\r\n")).await;
+        assert!(head.starts_with("HTTP/1.1 206"), "{head}");
+        assert!(head.contains("Content-Range: bytes 10-19/300000"), "{head}");
+        assert_eq!(body, big[10..20]);
+        let (head, _) = http(port.parse().unwrap(), "GET /s/00/x HTTP/1.1\r\n\r\n").await;
+        assert!(head.starts_with("HTTP/1.1 404"));
+
+        // Watch progress: refused until Bo turns it on for Ana; then an event on Bo.
+        let m = Msg::Progress { key: "film.mkv|1000".into(), pos: 5000, dur: 9000, at: 77 };
+        assert!(sync::send_one(&ra.shared, &b_dev, m.clone()).await.is_err());
+        rb.shared.book.lock().unwrap().peers[0].opts = super::super::peers::OPT_PROGRESS;
+        sync::send_one(&ra.shared, &b_dev, m).await.unwrap();
+        let e = next(&mut xb, proto::EV_PROGRESS_SYNC).await;
+        assert_eq!((e.text.as_str(), e.a, e.b, e.extra.as_str(), e.name.as_str()), ("film.mkv|1000", 5000, 9000, "77", "Ana"));
+        assert!(std::fs::read_to_string(base.join("b").join("progress.txt")).unwrap().contains("film.mkv|1000\t5000"));
+
+        // Commands: only the words of the allowlist.
+        rb.shared.book.lock().unwrap().peers[0].opts |= super::super::peers::OPT_COMMANDS;
+        rb.shared.book.lock().unwrap().peers[0].allow = "play".into();
+        sync::send_one(&ra.shared, &b_dev, Msg::Command { line: ":play over".into() }).await.unwrap();
+        assert_eq!(next(&mut xb, proto::EV_COMMAND).await.text, ":play over");
+        assert!(sync::send_one(&ra.shared, &b_dev, Msg::Command { line: "delete".into() }).await.unwrap_err().contains("delete"));
+
+        // Cy is not paired: Cy adds Ana by address, then joins "Pub" with a guest code.
+        let name = probe(&rc.shared, &format!("127.0.0.1:{pa}")).await.unwrap();
+        assert_eq!(name, "Ana");
+        assert!(files::open(rc.shared.clone(), a_dev).list("/").await.is_err());
+        let code = shares::normalize_code(&ra.shared.codes.lock().unwrap().make("Pub", shares::PERM_READ)).unwrap();
+        let wrong = format!("{}{}", &code[..3], if &code[3..] == "000000" { "000001" } else { "000000" });
+        assert!(files::guest_join(&rc.shared, &a_dev, &wrong).await.is_err());
+        assert_eq!(files::guest_join(&rc.shared, &a_dev, &code).await.unwrap(), "Ana");
+        let g = next(&mut xc, proto::EV_PEER).await;
+        assert_eq!(g.device, dev_hex(&a_dev));
+        // The code works one time.
+        assert!(files::guest_join(&rc.shared, &a_dev, &code).await.is_err());
+        let guest = files::open(rc.shared.clone(), a_dev);
+        let top = guest.list("/").await.unwrap();
+        assert_eq!((top.len(), top[0].name.as_str(), top[0].flags & proto::F_READONLY), (1, "Pub", proto::F_READONLY));
+        assert!(shares::ShareBook::load(&base.join("a").join("shares.txt")).grants.iter().any(|g| g.who.starts_with("key:")));
+        assert!(Book::load(&base.join("c").join("hosts.txt")).by_device(&a_dev).is_some());
+        // Sync from a guest host is refused: it is not paired.
+        assert!(sync::send_one(&rc.shared, &a_dev, Msg::Clip { text: "x".into() }).await.is_err());
+
+        if made {
+            let _ = std::fs::remove_dir(&j);
+        }
+        drop((ra, rb, rc));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A LocalSend app sends two files: prepare-upload, an offer that the user accepts, then the uploads.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn localsend_receive() {
+        let base = tmp("localsend");
+        let free = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
+        std::env::set_var("CONQUEROR_LOCALSEND_PORT", free.to_string());
+        let cfg = Config { udp_port: 0, tcp_port: 0, discovery: false, bind: Ipv4Addr::LOCALHOST, receive_dir: Some(base.join("in")) };
+        let (ea, _) = broadcast::channel(64);
+        let ra = Runtime::start(me("Ana"), base.clone(), cfg, ea.clone());
+        wait_port(&ra.shared).await;
+        let mut xa = ea.subscribe();
+        ra.shared.set_localsend(true);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (head, body) = http(free, "GET /api/localsend/v2/info HTTP/1.1\r\n\r\n").await;
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        assert!(String::from_utf8_lossy(&body).contains("\"alias\":\"Ana\""));
+        let json = r#"{"info":{"alias":"Phone"},"files":{"f1":{"id":"f1","fileName":"a.txt","size":5,"fileType":"text/plain"},"f2":{"id":"f2","fileName":"dir/b.txt","size":3,"fileType":"text/plain"}}}"#;
+        let prep = tokio::spawn(http(free, Box::leak(format!("POST /api/localsend/v2/prepare-upload HTTP/1.1\r\nContent-Length: {}\r\n\r\n{json}", json.len()).into_boxed_str())));
+        let offer = next(&mut xa, proto::EV_OFFER).await;
+        assert_eq!((offer.device.as_str(), offer.name.as_str(), offer.b, offer.a), ("localsend", "Phone (LocalSend, not verified)", 2, 8));
+        assert!(ra.shared.answer(offer.id, true));
+        let (head, body) = prep.await.unwrap();
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let sid = v["sessionId"].as_str().unwrap().to_string();
+        for (fid, data) in [("f1", "hello"), ("f2", "abc")] {
+            let token = v["files"][fid].as_str().unwrap();
+            let (head, _) = http(free, &format!("POST /api/localsend/v2/upload?sessionId={sid}&fileId={fid}&token={token} HTTP/1.1\r\nContent-Length: {}\r\n\r\n{data}", data.len())).await;
+            assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        }
+        assert_ne!(next(&mut xa, proto::EV_TRANSFER_DONE).await.flags & proto::PF_OK, 0);
+        assert_eq!(std::fs::read(base.join("in").join("a.txt")).unwrap(), b"hello");
+        assert_eq!(std::fs::read(base.join("in").join("dir").join("b.txt")).unwrap(), b"abc");
+        // A wrong token is refused.
+        let (head, _) = http(free, &format!("POST /api/localsend/v2/upload?sessionId={sid}&fileId=f1&token=x HTTP/1.1\r\nContent-Length: 1\r\n\r\nx")).await;
+        assert!(head.starts_with("HTTP/1.1 403"));
+        ra.shared.set_localsend(false);
+        drop(ra);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
+
