@@ -25,6 +25,7 @@
 #include <string.h>
 #include "clip.h"
 #include "ops.h"
+#include "ui_net.h"
 
 /* CONQUEROR_DND_LOG=file: what the drag code decides, for finding out why a drag went wrong. */
 void ui_dnd_log(const char *fmt, ...) {
@@ -53,6 +54,7 @@ typedef struct Zone {
     BareRect r;
     wchar_t *dir;                 /* folder, or executable when execute is true */
     bool execute;
+    bool peer;                    /* a computer of the Conqueror network: dir is its device ID, a drop sends */
 } Zone;
 
 static Zone zones[2][ZONES];
@@ -97,6 +99,13 @@ static void add_zone(BareId id, BareRect r, const wchar_t *dir, bool execute) {
 
 void ui_dnd_zone(BareId id, BareRect r, const wchar_t *dir) { add_zone(id, r, dir, false); }
 void ui_dnd_exec_zone(BareId id, BareRect r, const wchar_t *path) { add_zone(id, r, path, true); }
+void ui_dnd_peer_zone(BareId id, BareRect r, const char *device) {
+    wchar_t d[64];
+    if (!w_from_u8(d, 64, device, -1)) return;
+    int before = zw_dirty ? zone_n[zw] : 0;
+    add_zone(id, r, d, false);
+    if (zw_dirty && zone_n[zw] > before) zones[zw][zone_n[zw] - 1].peer = true;
+}
 
 /* The last zone registered that holds the point: rows come after the list behind them. */
 static const Zone *zone_at(float x, float y) {
@@ -121,6 +130,7 @@ static struct {
     BareId hot;
     wchar_t hot_dir[ADDR_MAX];
     bool hot_execute;
+    bool hot_peer;              /* the zone is a computer of the Conqueror network: hot_dir is its device ID */
     uint32_t effect;            /* what a drop now would do */
     int refusal;                /* why nothing would: 0, or REFUSE_* */
     BareVec2 at;                /* the pointer, logical window coordinates */
@@ -138,6 +148,7 @@ static struct {
     int count;
     bool move;
     bool execute;
+    bool peer;
     Tab *arc_tab;               /* archive entries: extracted into dir */
     wchar_t dir[ADDR_MAX];
 } P;
@@ -208,6 +219,13 @@ static void dir_name(const wchar_t *dir, char *out, int cap) {
 
 /* The shell's "open" (ShellExecuteEx) gives .exe, .com, .bat and .cmd their ordinary Windows launch behavior.
  * Quote each source as one command-line argument; a trailing slash needs doubling. */
+/* A drop on a computer of the Conqueror network: a quick send (ui_net.c asks nothing more; the other user accepts). */
+static void peer_drop(const wchar_t *device, wchar_t *const *paths, int count) {
+    char dev[64];
+    u8_from_w(dev, sizeof dev, device, -1);
+    ui_net_send(dev, (const wchar_t *const *)paths, count);
+}
+
 static void open_with_drop(const wchar_t *program, wchar_t *const *paths, int count) {
     enum { LIMIT = 32767 };
     wchar_t *args = calloc(LIMIT, sizeof *args);
@@ -253,8 +271,10 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
         wcsncpy(D.hot_dir, z->dir, ADDR_MAX - 1);
         D.hot_dir[ADDR_MAX - 1] = 0;
         D.hot_execute = z->execute;
+        D.hot_peer = z->peer;
         D.refusal = REFUSE_NONE;
-        D.effect = z->execute && D.from_arc ? PLAT_DROP_NONE
+        D.effect = z->peer ? (!D.from_arc && (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE)
+                 : z->execute && D.from_arc ? PLAT_DROP_NONE
                  : z->execute ? ((D.allowed & PLAT_DROP_LINK) ? PLAT_DROP_LINK :
                                 (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE)
                               : decide(D.hot_dir, ctrl, shift, alt);
@@ -262,6 +282,7 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
         D.hot = 0;
         D.hot_dir[0] = 0;
         D.hot_execute = false;
+        D.hot_peer = false;
         D.effect = PLAT_DROP_NONE;
         D.refusal = REFUSE_NONE;
     }
@@ -270,7 +291,13 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
 
 /* The label Windows shows under the drag image: "Move to %1" with the folder's name. */
 static void describe(PlatDragData *data) {
-    if (D.effect != PLAT_DROP_NONE) {
+    if (D.effect != PLAT_DROP_NONE && D.hot_peer) {
+        char dev[64];
+        wchar_t name[NAME_MAX_U8];
+        u8_from_w(dev, sizeof dev, D.hot_dir, -1);
+        if (!w_from_u8(name, NAME_MAX_U8, ui_net_peer_name(dev), -1)) name[0] = 0;
+        plat_dnd_describe(data, PLAT_DROP_IMAGE_COPY, L"Send to %1", name);
+    } else if (D.effect != PLAT_DROP_NONE) {
         PlatDropImage image = D.hot_execute ? PLAT_DROP_IMAGE_LINK
                             : D.effect == PLAT_DROP_MOVE ? PLAT_DROP_IMAGE_MOVE : PLAT_DROP_IMAGE_COPY;
         const wchar_t *msg = D.hot_execute ? L"Open with %1"
@@ -378,6 +405,7 @@ static uint32_t dt_drop(PlatDragData *data, uint32_t e) {
         P.count = D.count;
         P.move = e == PLAT_DROP_MOVE;
         P.execute = D.hot_execute;
+        P.peer = D.hot_peer;
         P.arc_tab = D.from_arc ? D.arc_tab : NULL;
         wcsncpy(P.dir, D.hot_dir, ADDR_MAX - 1);
         P.dir[ADDR_MAX - 1] = 0;
@@ -499,6 +527,7 @@ void ui_dnd_frame(void) {
         P.waiting = false;
         if (P.arc_tab) ui_arc_extract_selected_to(P.arc_tab, P.dir);
         else if (P.execute) open_with_drop(P.dir, P.paths, P.count);
+        else if (P.peer) peer_drop(P.dir, P.paths, P.count);
         else ui_xfer_drop((const wchar_t *const *)P.paths, P.count, P.move, P.dir);
         free_paths(P.paths, P.count);
         P.paths = NULL;
@@ -518,7 +547,8 @@ void ui_dnd_frame(void) {
         if (e != PLAT_DROP_NONE && D.from_arc) {
             ui_arc_extract_selected_to(D.arc_tab, D.hot_dir);
         } else if (e != PLAT_DROP_NONE) {
-            if (D.hot_execute) open_with_drop(D.hot_dir, D.paths, D.count);
+            if (D.hot_peer) peer_drop(D.hot_dir, D.paths, D.count);
+            else if (D.hot_execute) open_with_drop(D.hot_dir, D.paths, D.count);
             else ui_xfer_drop((const wchar_t *const *)D.paths, D.count, e == PLAT_DROP_MOVE, D.hot_dir);
         }
         drag_clear();
@@ -558,9 +588,13 @@ void ui_dnd_overlay(void) {
     BareColor tint = L.accent;
     if (D.effect != PLAT_DROP_NONE) {
         dir_name(D.hot_dir, where, sizeof where);
-        if (D.hot_execute) snprintf(label, sizeof label, "Open with %s", where);
+        if (D.hot_peer) {
+            char dev[64];
+            u8_from_w(dev, sizeof dev, D.hot_dir, -1);
+            snprintf(label, sizeof label, "Send to %s", ui_net_peer_name(dev));
+        } else if (D.hot_execute) snprintf(label, sizeof label, "Open with %s", where);
         else snprintf(label, sizeof label, "%s to %s", D.effect == PLAT_DROP_MOVE ? "Move" : "Copy", where);
-        glyph = D.hot_execute ? IC_DOC : D.effect == PLAT_DROP_MOVE ? IC_CUT : IC_COPY;
+        glyph = D.hot_peer ? IC_SHARE : D.hot_execute ? IC_DOC : D.effect == PLAT_DROP_MOVE ? IC_CUT : IC_COPY;
     } else if (D.refusal == REFUSE_ITSELF) {
         snprintf(label, sizeof label, "Can't go inside itself");
         glyph = IC_WARN;

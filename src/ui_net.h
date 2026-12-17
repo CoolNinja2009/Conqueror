@@ -17,6 +17,8 @@ bool ui_net_unlocked(void);
 void ui_net_open(const char *sub);
 /* :send NAME [files]: NAME is the start of a paired computer's name. False, with a message, when it can't send. */
 bool ui_net_send(const char *peer, const wchar_t *const *paths, int n);
+/* The name of a computer by its device ID, for "Send to NAME" while a drag is over it. */
+const char *ui_net_peer_name(const char *device);
 /* :net forget NAME */
 bool ui_net_forget(const char *peer);
 

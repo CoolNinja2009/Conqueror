@@ -367,6 +367,20 @@ async fn discover(sh: Arc<Shared>) {
     if sh.me.visibility != identity::VIS_HIDDEN {
         let _ = sock.send_to(&wire::write_packet(&my_packet(&sh, wire::D_QUERY)), group).await;
     }
+    // DNS-SD beside the multicast: registered while everyone can see this computer, browsed unless nobody can.
+    // Each instance found is resolved again at each tick, so that a computer that leaves goes offline.
+    let me_label = hex::encode(sh.me.device);
+    let _registration = if sh.me.visibility == identity::VIS_EVERYONE {
+        let txt = dnssd_txt(&sh);
+        let pairs: Vec<(&str, &str)> = txt.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        crate::win::dnssd::register(&me_label, sh.port(), &pairs)
+    } else {
+        None
+    };
+    let (found_tx, mut found_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (resolved_tx, mut resolved_rx) = tokio::sync::mpsc::unbounded_channel();
+    let _browse = if sh.me.visibility != identity::VIS_HIDDEN { crate::win::dnssd::browse(found_tx) } else { None };
+    let mut known: std::collections::HashSet<String> = Default::default();
     let mut tick = tokio::time::interval(ANNOUNCE_EVERY);
     let mut buf = [0u8; 600];
     loop {
@@ -374,6 +388,9 @@ async fn discover(sh: Arc<Shared>) {
             _ = tick.tick() => {
                 if sh.me.visibility == identity::VIS_EVERYONE {
                     let _ = sock.send_to(&wire::write_packet(&my_packet(&sh, wire::D_ANNOUNCE)), group).await;
+                }
+                for inst in &known {
+                    crate::win::dnssd::resolve(inst, resolved_tx.clone());
                 }
             }
             r = sock.recv_from(&mut buf) => {
@@ -396,18 +413,50 @@ async fn discover(sh: Arc<Shared>) {
                 if p.public == [0; 32] {
                     continue;
                 }
-                let addr = SocketAddr::new(from.ip(), p.port);
-                let changed = {
-                    let mut seen = sh.seen.lock().unwrap();
-                    let old = seen.insert(p.device, Seen { public: p.public, name: p.name.clone(), addr, at: Instant::now() });
-                    old.is_none_or(|o| o.public != p.public || o.name != p.name || o.addr != addr || o.at.elapsed() >= SEEN_FOR)
-                };
-                if changed {
-                    sh.emit_peer(&p.device);
+                note_seen(&sh, p.device, p.public, &p.name, SocketAddr::new(from.ip(), p.port));
+            }
+            Some(inst) = found_rx.recv() => {
+                if !inst.starts_with(&me_label) && known.len() < 256 && known.insert(inst.clone()) {
+                    crate::win::dnssd::resolve(&inst, resolved_tx.clone());
+                }
+            }
+            Some(f) = resolved_rx.recv() => {
+                if let Some((device, public, name, addr)) = from_dnssd(&f) {
+                    if device != sh.me.device {
+                        note_seen(&sh, device, public, &name, addr);
+                    }
                 }
             }
         }
     }
+}
+
+/// A computer that discovery found (an announce, or a DNS-SD instance): online now.
+fn note_seen(sh: &Shared, device: [u8; 16], public: [u8; 32], name: &str, addr: SocketAddr) {
+    let changed = {
+        let mut seen = sh.seen.lock().unwrap();
+        let old = seen.insert(device, Seen { public, name: name.to_string(), addr, at: Instant::now() });
+        old.is_none_or(|o| o.public != public || o.name != name || o.addr != addr || o.at.elapsed() >= SEEN_FOR)
+    };
+    if changed {
+        sh.emit_peer(&device);
+    }
+}
+
+/// The TXT record of a DNS-SD instance: d = device (hex), k = public key (hex), n = name.
+fn dnssd_txt(sh: &Shared) -> Vec<(&'static str, String)> {
+    vec![("v", "1".into()), ("d", hex::encode(sh.me.device)), ("k", hex::encode(sh.me.public)), ("n", wire::clip_name(&sh.me.user).to_string())]
+}
+
+fn from_dnssd(f: &crate::win::dnssd::Found) -> Option<([u8; 16], [u8; 32], String, SocketAddr)> {
+    let get = |k: &str| f.txt.iter().find(|(a, _)| a == k).map(|(_, b)| b.as_str());
+    let device: [u8; 16] = hex::decode(get("d")?).ok()?.try_into().ok()?;
+    let public: [u8; 32] = hex::decode(get("k")?).ok()?.try_into().ok()?;
+    let name = get("n").unwrap_or("");
+    if public == [0; 32] || f.port == 0 || name.len() > wire::MAX_NAME || name.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    Some((device, public, name.to_string(), SocketAddr::from((f.ip?, f.port))))
 }
 
 // ---- sessions -------------------------------------------------------------------------------------------------------
@@ -555,9 +604,14 @@ async fn pair(sh: Arc<Shared>, mut shook: wire::Shook<TcpStream>, device: [u8; 1
 
 struct Outgoing {
     path: PathBuf,
+    /// The relative name on the other computer: "a.txt", "Photos/b.jpg", or "Photos/Empty/" for an empty folder.
     name: String,
     size: u64,
+    folder: bool,
 }
+
+/// An offset in Accept for a file that the receiver has already: the sender skips it.
+const HAVE_ALL: u64 = u64::MAX;
 
 /// The id of a transfer: the same files to the same peer give the same id, so a send again continues.
 fn transfer_id(to: &[u8; 32], files: &[Outgoing]) -> [u8; 16] {
@@ -567,13 +621,84 @@ fn transfer_id(to: &[u8; 32], files: &[Outgoing]) -> [u8; 16] {
         h.update(f.name.as_bytes());
         h.update([0]);
         h.update(f.size.to_le_bytes());
-        let mtime = std::fs::metadata(&f.path).and_then(|m| m.modified()).ok();
+        let mtime = if f.folder { None } else { std::fs::metadata(&f.path).and_then(|m| m.modified()).ok() };
         let ms = mtime.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
         h.update(ms.to_le_bytes());
     }
     let mut t = [0u8; 16];
     t.copy_from_slice(&h.finalize()[..16]);
     t
+}
+
+fn too_many() -> String {
+    format!("Send {} files or fewer at a time.", wire::MAX_FILES)
+}
+
+/// The files of a send. A file is one entry. A folder adds each file in it, and "name/" for each empty folder.
+/// Links and junctions in a folder are not followed.
+fn collect(paths: &[String]) -> Result<Vec<Outgoing>, String> {
+    let mut out = Vec::new();
+    for p in paths {
+        let path = PathBuf::from(p);
+        let m = std::fs::symlink_metadata(&path).map_err(|_| format!("Couldn't read \"{p}\"."))?;
+        let name = path.file_name().and_then(|n| n.to_str()).ok_or("A file name is not valid.")?.to_string();
+        if m.is_dir() {
+            walk(&path, &name, 1, &mut out)?;
+        } else if m.is_file() {
+            out.push(Outgoing { path, name, size: m.len(), folder: false });
+        } else {
+            let m = std::fs::metadata(&path).map_err(|_| format!("Couldn't read \"{p}\"."))?;
+            if m.is_dir() {
+                walk(&path, &name, 1, &mut out)?;
+            } else {
+                out.push(Outgoing { path, name, size: m.len(), folder: false });
+            }
+        }
+        if out.len() > wire::MAX_FILES {
+            return Err(too_many());
+        }
+    }
+    let mut names = std::collections::HashSet::new();
+    for f in &out {
+        if wire::safe_path(&f.name).is_none() {
+            return Err(format!("\"{}\" can not be sent: its name is too long or not valid.", f.name));
+        }
+        if !names.insert(f.name.to_lowercase()) {
+            return Err(format!("Two of the items are named \"{}\". Send them one at a time.", f.name));
+        }
+    }
+    Ok(out)
+}
+
+fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<Outgoing>) -> Result<(), String> {
+    if depth > wire::MAX_DEPTH {
+        return Err(format!("\"{rel}\" has too many folders in folders."));
+    }
+    let mut entries: Vec<_> =
+        std::fs::read_dir(dir).map_err(|_| format!("Couldn't read the folder \"{rel}\"."))?.filter_map(|e| e.ok()).collect();
+    entries.sort_by_key(|e| e.file_name());
+    let before = out.len();
+    for e in entries {
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_symlink() {
+            continue;
+        }
+        let name = e.file_name().to_str().ok_or_else(|| format!("A name in \"{rel}\" is not valid."))?.to_string();
+        let child = format!("{rel}/{name}");
+        if ft.is_dir() {
+            walk(&e.path(), &child, depth + 1, out)?;
+        } else if ft.is_file() {
+            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+            out.push(Outgoing { path: e.path(), name: child, size, folder: false });
+        }
+        if out.len() > wire::MAX_FILES {
+            return Err(too_many());
+        }
+    }
+    if out.len() == before {
+        out.push(Outgoing { path: dir.to_path_buf(), name: format!("{rel}/"), size: 0, folder: true });
+    }
+    Ok(())
 }
 
 /// Starts a send to a paired peer. Returns the transfer id of the events.
@@ -583,18 +708,9 @@ pub fn start_send(sh: &Arc<Shared>, device: [u8; 16], paths: &[String]) -> Resul
         return Err("Select the files to send.".into());
     }
     if paths.len() > wire::MAX_FILES {
-        return Err(format!("Send {} files or fewer at a time.", wire::MAX_FILES));
+        return Err(too_many());
     }
-    let mut files = Vec::new();
-    for p in paths {
-        let path = PathBuf::from(p);
-        let m = std::fs::metadata(&path).map_err(|_| format!("Couldn't read \"{p}\"."))?;
-        if !m.is_file() {
-            return Err("Send files only. Folders can not be sent yet.".into());
-        }
-        let name = path.file_name().and_then(|n| n.to_str()).ok_or("A file name is not valid.")?.to_string();
-        files.push(Outgoing { path, name, size: m.len() });
-    }
+    let files = collect(paths)?;
     let (addr, _) = sh.address_of(&device).ok_or_else(|| format!("{} is not on the network now.", peer.name))?;
     let id = sh.id();
     let s = sh.clone();
@@ -623,6 +739,10 @@ fn link_err(e: LinkError) -> String {
     e.to_string()
 }
 
+fn bad_message() -> String {
+    "The other computer sent a message that is not valid.".into()
+}
+
 async fn send(sh: &Shared, id: u32, peer: &Peer, addr: SocketAddr, files: &[Outgoing]) -> Result<(), String> {
     let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr))
         .await
@@ -639,44 +759,70 @@ async fn send(sh: &Shared, id: u32, peer: &Peer, addr: SocketAddr, files: &[Outg
     }
     let link = &mut shook.link;
     let tid = transfer_id(&peer.public, files);
-    link.send(&Msg::Offer { tid, files: files.iter().map(|f| (f.name.clone(), f.size)).collect() }).await.map_err(link_err)?;
-    let offsets = match link.recv_within(ANSWER_WAIT).await.map_err(link_err)? {
-        Msg::Accept { offsets } if offsets.len() == files.len() && offsets.iter().zip(files).all(|(o, f)| *o <= f.size) => offsets,
-        Msg::Decline => return Err(format!("{} declined the files.", peer.name)),
-        Msg::Error { text } => return Err(text),
-        _ => return Err("The other computer sent a message that is not valid.".into()),
-    };
+    let batches = files.len().div_ceil(wire::BATCH);
+    for (k, batch) in files.chunks(wire::BATCH).enumerate() {
+        let list = batch.iter().map(|f| (f.name.clone(), f.size)).collect();
+        link.send(&Msg::Offer { tid, more: k + 1 < batches, files: list }).await.map_err(link_err)?;
+    }
+    let mut offsets = vec![0u64; files.len()];
+    let mut first = true;
+    loop {
+        let m = if first { link.recv_within(ANSWER_WAIT).await } else { link.recv().await }.map_err(link_err)?;
+        first = false;
+        match m {
+            Msg::Accept { more, offsets: list } => {
+                for (i, o) in list {
+                    let f = files.get(i as usize).ok_or_else(bad_message)?;
+                    if o != HAVE_ALL && o > f.size {
+                        return Err(bad_message());
+                    }
+                    offsets[i as usize] = o;
+                }
+                if !more {
+                    break;
+                }
+            }
+            Msg::Decline => return Err(format!("{} declined the files.", peer.name)),
+            Msg::Error { text } => return Err(text),
+            _ => return Err(bad_message()),
+        }
+    }
     let total: u64 = files.iter().map(|f| f.size).sum();
-    let mut done: u64 = offsets.iter().sum();
+    let mut done: u64 = files.iter().zip(&offsets).map(|(f, &o)| if o == HAVE_ALL { f.size } else { o }).sum();
     let mut last = Instant::now();
     let mut buf = vec![0u8; wire::CHUNK];
     for (i, (f, &off)) in files.iter().zip(&offsets).enumerate() {
-        let mut file = tokio::fs::File::open(&f.path).await.map_err(|e| format!("{}: {e}", f.name))?;
-        let mut hash = Sha256::new();
-        // The part that the receiver has counts in the hash too: read it here.
-        let mut left = off;
-        while left > 0 {
-            let n = file.read(&mut buf[..(left.min(wire::CHUNK as u64) as usize)]).await.map_err(|e| e.to_string())?;
-            if n == 0 {
-                return Err(format!("\"{}\" changed while it was sent.", f.name));
-            }
-            hash.update(&buf[..n]);
-            left -= n as u64;
+        if off == HAVE_ALL {
+            continue;
         }
-        let mut sent = off;
-        while sent < f.size {
-            let want = ((f.size - sent).min(wire::CHUNK as u64)) as usize;
-            let n = file.read(&mut buf[..want]).await.map_err(|e| e.to_string())?;
-            if n == 0 {
-                return Err(format!("\"{}\" changed while it was sent.", f.name));
+        let mut hash = Sha256::new();
+        if !f.folder {
+            let mut file = tokio::fs::File::open(&f.path).await.map_err(|e| format!("{}: {e}", f.name))?;
+            // The part that the receiver has counts in the hash too: read it here.
+            let mut left = off;
+            while left > 0 {
+                let n = file.read(&mut buf[..(left.min(wire::CHUNK as u64) as usize)]).await.map_err(|e| e.to_string())?;
+                if n == 0 {
+                    return Err(format!("\"{}\" changed while it was sent.", f.name));
+                }
+                hash.update(&buf[..n]);
+                left -= n as u64;
             }
-            hash.update(&buf[..n]);
-            link.send(&Msg::Chunk { file: i as u32, data: buf[..n].to_vec() }).await.map_err(link_err)?;
-            sent += n as u64;
-            done += n as u64;
-            if last.elapsed() > Duration::from_millis(250) {
-                last = Instant::now();
-                sh.emit(progress(id, peer, proto::PF_MINE, done, total, &f.name));
+            let mut sent = off;
+            while sent < f.size {
+                let want = ((f.size - sent).min(wire::CHUNK as u64)) as usize;
+                let n = file.read(&mut buf[..want]).await.map_err(|e| e.to_string())?;
+                if n == 0 {
+                    return Err(format!("\"{}\" changed while it was sent.", f.name));
+                }
+                hash.update(&buf[..n]);
+                link.send(&Msg::Chunk { file: i as u32, data: buf[..n].to_vec() }).await.map_err(link_err)?;
+                sent += n as u64;
+                done += n as u64;
+                if last.elapsed() > Duration::from_millis(250) {
+                    last = Instant::now();
+                    sh.emit(progress(id, peer, proto::PF_MINE, done, total, &f.name));
+                }
             }
         }
         link.send(&Msg::FileEnd { file: i as u32, sha: hash.finalize().into() }).await.map_err(link_err)?;
@@ -684,7 +830,7 @@ async fn send(sh: &Shared, id: u32, peer: &Peer, addr: SocketAddr, files: &[Outg
             Msg::FileResult { file, ok: true } if file == i as u32 => {}
             Msg::FileResult { .. } => return Err(format!("\"{}\" arrived damaged. Send it again.", f.name)),
             Msg::Error { text } => return Err(text),
-            _ => return Err("The other computer sent a message that is not valid.".into()),
+            _ => return Err(bad_message()),
         }
     }
     sh.emit(progress(id, peer, proto::PF_MINE, total, total, ""));
@@ -709,32 +855,55 @@ fn progress(id: u32, peer: &Peer, flags: u32, done: u64, total: u64, file: &str)
 /// The receiving side of a send.
 async fn receive(sh: Arc<Shared>, mut shook: wire::Shook<TcpStream>, addr: SocketAddr) {
     let link = &mut shook.link;
-    // The offer is read before a refusal: a socket that closes with data that it did not read resets the
+    // All of the offer is read before a refusal: a socket that closes with data that it did not read resets the
     // connection, and the other side would not see the reason.
-    let (tid, files) = match link.recv().await {
-        Ok(Msg::Offer { tid, files }) => (tid, files),
-        _ => return,
-    };
+    let mut files: Vec<(String, u64)> = Vec::new();
+    let mut tid = None;
+    loop {
+        match link.recv().await {
+            Ok(Msg::Offer { tid: t, more, files: list }) if tid.is_none() || tid == Some(t) => {
+                tid = Some(t);
+                files.extend(list);
+                if files.len() > wire::MAX_FILES {
+                    let _ = link.send(&Msg::Error { text: too_many() }).await;
+                    return sh.log(addr, "send refused: too many files");
+                }
+                if !more {
+                    break;
+                }
+            }
+            _ => return,
+        }
+    }
+    let tid = tid.unwrap_or_default();
     let Some(peer) = sh.book.lock().unwrap().by_key(&shook.remote_key).cloned() else {
         let _ = link.send(&Msg::Error { text: "Pair with this computer first.".into() }).await;
         return sh.log(addr, "send refused: not paired");
     };
-    if files.iter().any(|(n, _)| wire::safe_name(n).is_none()) {
+    let mut names = std::collections::HashSet::new();
+    if files.iter().any(|(n, _)| wire::safe_path(n).is_none() || !names.insert(n.to_lowercase())) {
         let _ = link.send(&Msg::Error { text: "A file name is not valid on Windows.".into() }).await;
         return sh.log(addr, "send refused: a bad file name");
     }
     let id = sh.id();
     let total: u64 = files.iter().map(|f| f.1).sum();
+    let count = files.iter().filter(|f| !f.0.ends_with('/')).count();
+    let (first_top, first_folder) = {
+        let (parts, folder) = wire::safe_path(&files[0].0).unwrap_or_default();
+        (parts.first().map(|s| s.to_string()).unwrap_or_default(), folder || parts.len() > 1)
+    };
+    let tops: std::collections::HashSet<&str> = files.iter().filter_map(|f| f.0.split('/').next()).collect();
     let rx = sh.wait_for(id);
     sh.emit(NetEvent {
         kind: proto::EV_OFFER,
         id,
         device: dev_hex(&peer.device),
         name: peer.name.clone(),
-        text: files[0].0.clone(),
+        text: first_top,
+        extra: if first_folder { "folder".into() } else { String::new() },
+        flags: tops.len() as u32,
         a: total,
-        b: files.len() as u64,
-        ..Default::default()
+        b: count as u64,
     });
     let ok = matches!(tokio::time::timeout(ANSWER_WAIT, rx).await, Ok(Ok(true)));
     sh.waits.lock().unwrap().remove(&id);
@@ -763,7 +932,7 @@ fn part_path(dir: &Path, name: &str, tid: &[u8; 16]) -> PathBuf {
     dir.join(format!("{name}.{}.conqpart", hex::encode(&tid[..4])))
 }
 
-/// A name that is free in dir: "a.txt", then "a (2).txt", "a (3).txt", ...
+/// A name that is free in dir: "a.txt", then "a (2).txt", "a (3).txt", ... For a folder, "Photos (2)".
 fn free_name(dir: &Path, name: &str) -> PathBuf {
     let p = dir.join(name);
     if !p.exists() {
@@ -776,6 +945,57 @@ fn free_name(dir: &Path, name: &str) -> PathBuf {
     (2..10000).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).unwrap_or(p)
 }
 
+fn free_folder(dir: &Path, name: &str) -> String {
+    let p = dir.join(name);
+    if !p.exists() {
+        return name.to_string();
+    }
+    (2..10000).map(|n| format!("{name} ({n})")).find(|n| !dir.join(n).exists()).unwrap_or_else(|| name.to_string())
+}
+
+/// What a receiver keeps about a transfer that is not complete, in <net folder>\transfers\<id>.txt: the folder that
+/// each top folder of the send goes to ("top\t<name>\t<folder>"), and each file that arrived ("done\t<index>").
+/// The next try of the same transfer continues from it. The file goes when the transfer is complete.
+struct Record {
+    path: PathBuf,
+    tops: HashMap<String, String>,
+    done: std::collections::HashSet<usize>,
+}
+
+impl Record {
+    fn load(dir: &Path, tid: &[u8; 16]) -> Record {
+        let path = dir.join("transfers").join(format!("{}.txt", hex::encode(tid)));
+        let mut r = Record { path, tops: HashMap::new(), done: Default::default() };
+        if let Ok(text) = std::fs::read_to_string(&r.path) {
+            for line in text.lines() {
+                let f: Vec<&str> = line.split('\t').collect();
+                match f.as_slice() {
+                    ["top", a, b] if wire::safe_name(a).is_some() && wire::safe_name(b).is_some() => {
+                        r.tops.insert(a.to_string(), b.to_string());
+                    }
+                    ["done", i] => {
+                        if let Ok(i) = i.parse() {
+                            r.done.insert(i);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        r
+    }
+
+    fn add(&self, line: &str) {
+        use std::io::Write;
+        if let Some(parent) = self.path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.path) {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
 async fn receive_files(
     sh: &Shared,
     id: u32,
@@ -786,23 +1006,74 @@ async fn receive_files(
 ) -> Result<PathBuf, String> {
     let dir = sh.cfg.receive_dir.clone().or_else(crate::win::downloads_dir).ok_or("Couldn't find the Downloads folder.")?;
     tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
-    // A part from an earlier try of the same transfer continues at its size.
-    let mut offsets = Vec::with_capacity(files.len());
-    for (name, size) in files {
-        let part = part_path(&dir, name, &tid);
-        let have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
-        offsets.push(if have <= *size { have } else { 0 });
+    let mut record = Record::load(&sh.dir, &tid);
+    // Where each entry goes: a top folder that is in use gets a free name ("Photos (2)"), the same on each try.
+    let mut targets = Vec::with_capacity(files.len());
+    for (name, _) in files {
+        let (parts, folder) = wire::safe_path(name).ok_or("A file name is not valid on Windows.")?;
+        if parts.len() == 1 && !folder {
+            targets.push((dir.clone(), parts[0].to_string(), false));
+            continue;
+        }
+        let top = match record.tops.get(parts[0]) {
+            Some(t) => t.clone(),
+            None => {
+                let t = free_folder(&dir, parts[0]);
+                record.add(&format!("top\t{}\t{t}", parts[0]));
+                record.tops.insert(parts[0].to_string(), t.clone());
+                t
+            }
+        };
+        let mut at = dir.join(top);
+        let last = if folder { parts.len() } else { parts.len() - 1 };
+        for p in &parts[1..last] {
+            at.push(p);
+        }
+        targets.push((at, if folder { String::new() } else { parts[parts.len() - 1].to_string() }, folder));
     }
-    link.send(&Msg::Accept { offsets: offsets.clone() }).await.map_err(link_err)?;
+    // A part from an earlier try of the same transfer continues at its size. A file that arrived is skipped.
+    let mut offsets = Vec::with_capacity(files.len());
+    for (i, ((_, size), (at, name, folder))) in files.iter().zip(&targets).enumerate() {
+        if record.done.contains(&i) {
+            offsets.push(HAVE_ALL);
+        } else if *folder {
+            offsets.push(0);
+        } else {
+            let have = tokio::fs::metadata(part_path(at, name, &tid)).await.map(|m| m.len()).unwrap_or(0);
+            offsets.push(if have <= *size { have } else { 0 });
+        }
+    }
+    let list: Vec<(u32, u64)> =
+        offsets.iter().enumerate().filter(|(_, &o)| o != 0).map(|(i, &o)| (i as u32, o)).collect();
+    let batches = list.len().div_ceil(wire::BATCH).max(1);
+    for k in 0..batches {
+        let part = list.iter().skip(k * wire::BATCH).take(wire::BATCH).copied().collect();
+        link.send(&Msg::Accept { more: k + 1 < batches, offsets: part }).await.map_err(link_err)?;
+    }
     let total: u64 = files.iter().map(|f| f.1).sum();
-    let mut done: u64 = offsets.iter().sum();
+    let mut done: u64 = files.iter().zip(&offsets).map(|(f, &o)| if o == HAVE_ALL { f.1 } else { o }).sum();
     let mut last = Instant::now();
-    for (i, ((name, size), &off)) in files.iter().zip(&offsets).enumerate() {
-        let part = part_path(&dir, name, &tid);
+    let mut buf = vec![0u8; wire::CHUNK];
+    for (i, (((label, size), &off), (at, name, folder))) in files.iter().zip(&offsets).zip(&targets).enumerate() {
+        if off == HAVE_ALL {
+            continue;
+        }
+        tokio::fs::create_dir_all(at).await.map_err(|e| e.to_string())?;
+        if *folder {
+            match link.recv().await.map_err(link_err)? {
+                Msg::FileEnd { file, .. } if file == i as u32 => {
+                    record.add(&format!("done\t{i}"));
+                    link.send(&Msg::FileResult { file, ok: true }).await.map_err(link_err)?;
+                    continue;
+                }
+                Msg::Error { text } => return Err(text),
+                _ => return Err(bad_message()),
+            }
+        }
+        let part = part_path(at, name, &tid);
         let mut f = tokio::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(&part).await.map_err(|e| e.to_string())?;
         f.set_len(off).await.map_err(|e| e.to_string())?;
         let mut hash = Sha256::new();
-        let mut buf = vec![0u8; wire::CHUNK];
         let mut left = off;
         while left > 0 {
             let n = f.read(&mut buf[..(left.min(wire::CHUNK as u64) as usize)]).await.map_err(|e| e.to_string())?;
@@ -823,7 +1094,7 @@ async fn receive_files(
                     done += data.len() as u64;
                     if last.elapsed() > Duration::from_millis(250) {
                         last = Instant::now();
-                        sh.emit(progress(id, peer, 0, done, total, name));
+                        sh.emit(progress(id, peer, 0, done, total, label));
                     }
                 }
                 Msg::FileEnd { file, sha } if file == i as u32 => {
@@ -833,24 +1104,24 @@ async fn receive_files(
                     if !good {
                         let _ = tokio::fs::remove_file(&part).await;
                         let _ = link.send(&Msg::FileResult { file, ok: false }).await;
-                        return Err(format!("\"{name}\" arrived damaged. Ask {} to send it again.", peer.name));
+                        return Err(format!("\"{label}\" arrived damaged. Ask {} to send it again.", peer.name));
                     }
-                    let to = free_name(&dir, name);
+                    let to = free_name(at, name);
                     tokio::fs::rename(&part, &to).await.map_err(|e| e.to_string())?;
                     let _ = crate::win::mark_of_the_web(&to, &peer.name);
+                    record.add(&format!("done\t{i}"));
                     link.send(&Msg::FileResult { file, ok: true }).await.map_err(link_err)?;
                     break;
                 }
                 Msg::Error { text } => return Err(text),
-                _ => return Err("The other computer sent a message that is not valid.".into()),
+                _ => return Err(bad_message()),
             }
         }
     }
     sh.emit(progress(id, peer, 0, total, total, ""));
-    match link.recv().await {
-        Ok(Msg::Done) => Ok(dir),
-        _ => Ok(dir),
-    }
+    let _ = std::fs::remove_file(&record.path);
+    let _ = link.recv().await;
+    Ok(dir)
 }
 
 #[cfg(test)]
@@ -948,7 +1219,7 @@ mod tests {
         assert!(motw.contains("ZoneId=3"));
 
         // A resume: a part of the first file is there from an earlier try.
-        let tid = transfer_id(&b_pub, &[Outgoing { path: src.join("big.bin"), name: "big.bin".into(), size: 200_000 }]);
+        let tid = transfer_id(&b_pub, &[Outgoing { path: src.join("big.bin"), name: "big.bin".into(), size: 200_000, folder: false }]);
         std::fs::write(part_path(&inbox, "big.bin", &tid), &big[..70_000]).unwrap();
         start_send(&ra.shared, b_dev, &paths[..1]).unwrap();
         let offer = next(&mut xb, proto::EV_OFFER).await;
@@ -963,6 +1234,45 @@ mod tests {
         let d = next(&mut xa, proto::EV_TRANSFER_DONE).await;
         assert_eq!(d.flags & proto::PF_OK, 0);
         assert!(d.text.contains("declined"));
+
+        // A folder: a subfolder, an empty folder and more files than one batch of the offer. "Photos" is in use in
+        // the inbox, so the files go to "Photos (2)".
+        let photos = src.join("Photos");
+        std::fs::create_dir_all(photos.join("Empty")).unwrap();
+        std::fs::create_dir_all(photos.join("sub")).unwrap();
+        std::fs::create_dir_all(photos.join("many")).unwrap();
+        std::fs::write(photos.join("a.txt"), b"a").unwrap();
+        std::fs::write(photos.join("sub").join("b.bin"), &big[..100_000]).unwrap();
+        for i in 0..100 {
+            std::fs::write(photos.join("many").join(format!("f{i:03}.txt")), format!("{i}")).unwrap();
+        }
+        std::fs::create_dir_all(inbox.join("Photos")).unwrap();
+        let fp = vec![photos.to_string_lossy().into_owned()];
+        start_send(&ra.shared, b_dev, &fp).unwrap();
+        let offer = next(&mut xb, proto::EV_OFFER).await;
+        assert_eq!((offer.text.as_str(), offer.extra.as_str(), offer.flags, offer.b), ("Photos", "folder", 1, 102));
+        rb.shared.answer(offer.id, true);
+        let d = next(&mut xa, proto::EV_TRANSFER_DONE).await;
+        assert_ne!(d.flags & proto::PF_OK, 0, "{}", d.text);
+        let got = inbox.join("Photos (2)");
+        assert_eq!(std::fs::read(got.join("a.txt")).unwrap(), b"a");
+        assert_eq!(std::fs::read(got.join("sub").join("b.bin")).unwrap(), &big[..100_000]);
+        assert_eq!(std::fs::read_to_string(got.join("many").join("f099.txt")).unwrap(), "99");
+        assert!(got.join("Empty").is_dir());
+        assert!(!base.join("b").join("transfers").read_dir().map(|mut d| d.next().is_some()).unwrap_or(false));
+
+        // The same folder after a break: the record names the folder and the file that arrived (index 1, a.txt).
+        let tid = transfer_id(&b_pub, &collect(&fp).unwrap());
+        std::fs::create_dir_all(base.join("b").join("transfers")).unwrap();
+        std::fs::write(base.join("b").join("transfers").join(format!("{}.txt", hex::encode(tid))), "top\tPhotos\tPhotos (5)\ndone\t1\n").unwrap();
+        start_send(&ra.shared, b_dev, &fp).unwrap();
+        let offer = next(&mut xb, proto::EV_OFFER).await;
+        rb.shared.answer(offer.id, true);
+        assert_ne!(next(&mut xa, proto::EV_TRANSFER_DONE).await.flags & proto::PF_OK, 0);
+        let got = inbox.join("Photos (5)");
+        assert!(!got.join("a.txt").exists());
+        assert!(got.join("sub").join("b.bin").exists());
+        assert!(!inbox.join("Photos (3)").exists());
 
         // The receiver forgets the sender: the send is refused.
         assert!(rb.shared.forget(&a_dev));
@@ -979,6 +1289,26 @@ mod tests {
         assert_eq!(next(&mut xa, proto::EV_PAIR_DONE).await.flags & proto::PF_OK, 0);
         drop((ra, rb));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn dnssd_records() {
+        use crate::win::dnssd::Found;
+        let f = |txt: &[(&str, &str)], ip: Option<Ipv4Addr>, port: u16| Found {
+            instance: "x".into(),
+            ip,
+            port,
+            txt: txt.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+        };
+        let (d, k) = (hex::encode([7u8; 16]), hex::encode([9u8; 32]));
+        let ip = Some(Ipv4Addr::new(192, 168, 1, 5));
+        let ok = from_dnssd(&f(&[("d", &d), ("k", &k), ("n", "Bo")], ip, 43217)).unwrap();
+        assert_eq!((ok.0, ok.1, ok.2.as_str(), ok.3), ([7; 16], [9; 32], "Bo", SocketAddr::from(([192, 168, 1, 5], 43217))));
+        assert!(from_dnssd(&f(&[("d", &d), ("k", &k)], None, 43217)).is_none());
+        assert!(from_dnssd(&f(&[("d", &d), ("k", &k)], ip, 0)).is_none());
+        assert!(from_dnssd(&f(&[("d", "zz"), ("k", &k)], ip, 1)).is_none());
+        assert!(from_dnssd(&f(&[("d", &d), ("k", &hex::encode([0u8; 32]))], ip, 1)).is_none());
+        assert!(from_dnssd(&f(&[("d", &d), ("k", &k), ("n", "a\u{1}")], ip, 1)).is_none());
     }
 
     /// A peer that answers with another key than the paired key: the send stops with the key-change warning.

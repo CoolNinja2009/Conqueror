@@ -41,7 +41,7 @@ argon2 = "0.6.0"
 chacha20poly1305 = "0.11.0"
 zeroize = "1.9.2"
 getrandom = "0.3"
-windows = { version = "0.62", features = ["Foundation", "Security_Credentials", "Security_Cryptography", "Storage_Streams", "Win32_Foundation", "Win32_Networking_NetworkListManager", "Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Foundation", "Security_Credentials", "Security_Cryptography", "Storage_Streams", "Win32_Foundation", "Win32_NetworkManagement_Dns", "Win32_Networking_NetworkListManager", "Win32_System_Com", "Win32_UI_Shell"] }
 socket2 = "0.6"
 
 [profile.release]

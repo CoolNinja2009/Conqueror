@@ -20,7 +20,13 @@ pub const MAX_NOISE: usize = 65535;
 pub const MAX_PLAIN: usize = MAX_NOISE - 16;
 /// The data in one chunk message.
 pub const CHUNK: usize = 60 * 1024;
-pub const MAX_FILES: usize = 200;
+/// The files (and empty folders) in one send.
+pub const MAX_FILES: usize = 10_000;
+/// The folders in one name ("a/b/c.txt" has 3 parts) and the bytes in one name.
+pub const MAX_DEPTH: usize = 32;
+pub const MAX_PATH_BYTES: usize = 1024;
+/// The entries in one Offer or Accept message: a send of more files has more messages.
+pub const BATCH: usize = 40;
 pub const MAX_NAME: usize = 64;
 
 // Discovery packets.
@@ -103,9 +109,12 @@ pub enum Msg {
     Hello { device: [u8; 16], name: String, purpose: u8 },
     /// Pairing: this side's user says that the codes match (or not).
     Confirm { ok: bool },
-    Offer { tid: [u8; 16], files: Vec<(String, u64)> },
-    /// The receiver accepts: where each file continues (the size of its partial file).
-    Accept { offsets: Vec<u64> },
+    /// The files: a relative name ("a.txt", "Photos/b.jpg"; "Photos/Empty/" is an empty folder) and a size. A send
+    /// of more than BATCH files has more Offer messages; `more` is true on all of them but the last.
+    Offer { tid: [u8; 16], more: bool, files: Vec<(String, u64)> },
+    /// The receiver accepts: (index, offset) for each file that it has a part of, or all of (offset = size: the
+    /// sender skips it). Files that are not in the list start at 0. In batches, like Offer.
+    Accept { more: bool, offsets: Vec<(u32, u64)> },
     Decline,
     Chunk { file: u32, data: Vec<u8> },
     FileEnd { file: u32, sha: [u8; 32] },
@@ -136,18 +145,18 @@ pub fn write_msg(m: &Msg) -> Vec<u8> {
         Msg::Confirm { ok } => {
             w.u8(M_CONFIRM).bool(*ok);
         }
-        Msg::Offer { tid, files } => {
+        Msg::Offer { tid, more, files } => {
             w.u8(M_OFFER);
             w.buf.extend_from_slice(tid);
-            w.u32(files.len() as u32);
+            w.bool(*more).u32(files.len() as u32);
             for (n, s) in files {
                 w.str(n).u64(*s);
             }
         }
-        Msg::Accept { offsets } => {
-            w.u8(M_ACCEPT).u32(offsets.len() as u32);
-            for o in offsets {
-                w.u64(*o);
+        Msg::Accept { more, offsets } => {
+            w.u8(M_ACCEPT).bool(*more).u32(offsets.len() as u32);
+            for (i, o) in offsets {
+                w.u32(*i).u64(*o);
             }
         }
         Msg::Decline => {
@@ -187,26 +196,28 @@ pub fn parse_msg(b: &[u8]) -> Result<Msg, BadMessage> {
         M_CONFIRM => Msg::Confirm { ok: r.bool()? },
         M_OFFER => {
             let tid = arr::<16>(&mut r)?;
+            let more = r.bool()?;
             let n = r.u32()? as usize;
-            if n == 0 || n > MAX_FILES {
+            if n == 0 || n > BATCH {
                 return Err(BadMessage);
             }
             let mut files = Vec::with_capacity(n);
             for _ in 0..n {
                 files.push((r.str()?, r.u64()?));
             }
-            Msg::Offer { tid, files }
+            Msg::Offer { tid, more, files }
         }
         M_ACCEPT => {
+            let more = r.bool()?;
             let n = r.u32()? as usize;
-            if n > MAX_FILES {
+            if n > BATCH {
                 return Err(BadMessage);
             }
             let mut offsets = Vec::with_capacity(n);
             for _ in 0..n {
-                offsets.push(r.u64()?);
+                offsets.push((r.u32()?, r.u64()?));
             }
-            Msg::Accept { offsets }
+            Msg::Accept { more, offsets }
         }
         M_DECLINE => Msg::Decline,
         M_CHUNK => Msg::Chunk { file: r.u32()?, data: r.bytes(CHUNK)? },
@@ -235,6 +246,23 @@ pub fn safe_name(n: &str) -> Option<&str> {
         return None;
     }
     Some(n)
+}
+
+/// A relative name from another computer, checked: "a.txt", "Photos/2024/b.jpg", or "Photos/Empty/" for an empty
+/// folder. Each part is a safe_name. Returns the parts and whether it is a folder.
+pub fn safe_path(n: &str) -> Option<(Vec<&str>, bool)> {
+    if n.is_empty() || n.len() > MAX_PATH_BYTES {
+        return None;
+    }
+    let (body, folder) = match n.strip_suffix('/') {
+        Some(b) => (b, true),
+        None => (n, false),
+    };
+    let parts: Vec<&str> = body.split('/').collect();
+    if parts.len() > MAX_DEPTH || parts.iter().any(|p| safe_name(p).is_none()) {
+        return None;
+    }
+    Some((parts, folder))
 }
 
 /// The six digits that both users compare at pairing: from the hash of the handshake, which an attacker in the
@@ -414,8 +442,8 @@ mod tests {
         let all = vec![
             Msg::Hello { device: [1; 16], name: "Bo".into(), purpose: P_SEND },
             Msg::Confirm { ok: true },
-            Msg::Offer { tid: [2; 16], files: vec![("a.txt".into(), 5), ("b".into(), 0)] },
-            Msg::Accept { offsets: vec![0, 7] },
+            Msg::Offer { tid: [2; 16], more: true, files: vec![("a.txt".into(), 5), ("Photos/b".into(), 0)] },
+            Msg::Accept { more: false, offsets: vec![(0, 0), (1, 7)] },
             Msg::Decline,
             Msg::Chunk { file: 1, data: vec![3; 100] },
             Msg::FileEnd { file: 1, sha: [4; 32] },
@@ -430,7 +458,12 @@ mod tests {
                 assert!(parse_msg(&b[..n]).is_err());
             }
         }
-        assert!(parse_msg(&write_msg(&Msg::Offer { tid: [0; 16], files: vec![] })).is_err());
+        assert!(parse_msg(&write_msg(&Msg::Offer { tid: [0; 16], more: false, files: vec![] })).is_err());
+        // A full batch of the longest names fits in one Noise message.
+        let big = Msg::Offer { tid: [0; 16], more: false, files: vec![("x".repeat(MAX_PATH_BYTES), u64::MAX); BATCH] };
+        assert!(write_msg(&big).len() <= MAX_PLAIN);
+        let over = Msg::Accept { more: false, offsets: vec![(0, 0); BATCH + 1] };
+        assert!(parse_msg(&write_msg(&over)).is_err());
         assert!(parse_msg(&[0xEE]).is_err());
     }
 
@@ -443,6 +476,14 @@ mod tests {
             assert!(safe_name(bad).is_none(), "{bad}");
         }
         assert!(safe_name(&"x".repeat(256)).is_none());
+        assert_eq!(safe_path("a.txt"), Some((vec!["a.txt"], false)));
+        assert_eq!(safe_path("Photos/2024/b.jpg"), Some((vec!["Photos", "2024", "b.jpg"], false)));
+        assert_eq!(safe_path("Photos/Empty/"), Some((vec!["Photos", "Empty"], true)));
+        for bad in ["", "/a", "a//b", "a/../b", "a/./b", "a\\b", "a/nul/b", "c:/x", "a/b /c", "/"] {
+            assert!(safe_path(bad).is_none(), "{bad}");
+        }
+        assert!(safe_path(&"a/".repeat(MAX_DEPTH + 1)).is_none());
+        assert!(safe_path(&"x".repeat(MAX_PATH_BYTES + 1)).is_none());
     }
 
     #[test]

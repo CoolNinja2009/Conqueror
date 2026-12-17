@@ -540,6 +540,7 @@ void ui_dnd_frame(void);                    /* each frame, before the UI */
 void ui_dnd_after_frame(void);              /* after it: a drag that left the window goes on in Windows's own loop */
 void ui_dnd_zone(BareId id, BareRect r, const wchar_t *dir);   /* a folder things can be dropped into, where it was drawn */
 void ui_dnd_exec_zone(BareId id, BareRect r, const wchar_t *path); /* a program that accepts dragged files */
+void ui_dnd_peer_zone(BareId id, BareRect r, const char *device);  /* a paired computer: a drop sends (ui_net.c) */
 void ui_dnd_clip(BareRect r);               /* zones after this are cut to r (a scrolled list) ... */
 void ui_dnd_unclip(void);                   /* ... until this */
 bool ui_dnd_hot(BareId id);                 /* a drag is over this zone and would drop there */

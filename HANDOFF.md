@@ -74,6 +74,25 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Conqueror network: quick send finished (Milestone 9, task 2)
+- Changed:
+  - Folders in a quick send: `remote/src/net/runtime.rs` and `wire.rs`. The offer and the accept are in batches of
+    40 entries (up to 10,000 entries). Names are relative paths. A top folder that is in use gets "Photos (2)". A
+    record in `transfers\` of the net folder lets a resumed send skip the files that arrived.
+  - DNS-SD beside the UDP multicast: `remote/src/win.rs` (module `dnssd`) and `discover` in `runtime.rs`.
+  - A drop of files or folders on a paired computer in the sidebar sends them: `ui_dnd_peer_zone` in
+    `src/ui_dnd.c` (declared in `src/app.h`), the peer rows in `src/ui_net.c`.
+  - The offer sheet names a folder ("The folder "Photos": 48 files").
+  - Documents: `docs/notes/network-protocol.md`.
+- Checked (`build-claude`, Release):
+  - The build passes. `cargo test` passes (25). A new test sends a folder with a subfolder, an empty folder and 100
+    files, and resumes it from a record.
+  - The test `dnssd_finds_itself` (ignored by default) registers, finds and resolves an instance on this computer.
+    It passed.
+  - A capture of the offer sheet with a folder looks right.
+- Open:
+  - Not tested between two real computers: DNS-SD and multicast discovery, sends, and a drop on a computer.
+
 ## 2026-12-17, claude, Tab docking and resizable panel edges (owner request)
 - Changed:
   - `src/ui_tabdock.c` (new): a tab drag in the bar changes the place of the tab. Out of the bar, a card shows the

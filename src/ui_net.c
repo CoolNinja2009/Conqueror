@@ -558,9 +558,10 @@ void ui_net_init(void) {
         snprintf(pairing.name, sizeof pairing.name, "Cy");
         snprintf(pairing.text, sizeof pairing.text, "482 913");
         snprintf(pairing.extra, sizeof pairing.extra, "R2D9K-7QWPA-M3XTB-8HCVN-Y6FJE-4KZQ1-TS0GM-W5PDH");
-        offers[0] = (RemoteNetEvent){ .kind = REMOTE_EV_OFFER, .id = 2, .a = 12900000, .b = 3 };
+        offers[0] = (RemoteNetEvent){ .kind = REMOTE_EV_OFFER, .id = 2, .a = 129000000, .b = 48, .flags = 1 };
         snprintf(offers[0].name, sizeof offers[0].name, "Bo");
-        snprintf(offers[0].text, sizeof offers[0].text, "Holiday photos.zip");
+        snprintf(offers[0].text, sizeof offers[0].text, "Holiday photos");
+        snprintf(offers[0].extra, sizeof offers[0].extra, "folder");
         offer_count = 1;
         return;
     }
@@ -626,6 +627,12 @@ static NetPeer *find_peer(const char *text) {
         if (n && !_strnicmp(peers[i].name, text, n)) { hit = &peers[i]; hits++; }
     }
     return hits == 1 ? hit : NULL;
+}
+
+const char *ui_net_peer_name(const char *device) {
+    for (int i = 0; i < peer_count; i++)
+        if (!strcmp(peers[i].device, device)) return peers[i].name;
+    return "the other computer";
 }
 
 bool ui_net_send(const char *peer, const wchar_t *const *paths, int n) {
@@ -1115,8 +1122,15 @@ static void offer_sheet(void) {
     char title[256], size[64], line[700];
     size_text(o->a, size, sizeof size);
     snprintf(title, sizeof title, "%s wants to send you files", o->name);
-    if (o->b == 1) snprintf(line, sizeof line, "\"%s\" (%s)", o->text, size);
-    else snprintf(line, sizeof line, "\"%s\" and %llu more files (%s in all)", o->text, (unsigned long long)(o->b - 1), size);
+    /* text: the first item; extra "folder" when it is a folder; flags: the items; b: the files in all of them */
+    bool folder = !strcmp(o->extra, "folder");
+    unsigned long long files = (unsigned long long)o->b, more = o->flags > 1 ? o->flags - 1 : 0;
+    const char *noun = files == 1 ? "file" : "files";
+    if (!more && folder) snprintf(line, sizeof line, "The folder \"%s\": %llu %s (%s)", o->text, files, noun, size);
+    else if (!more) snprintf(line, sizeof line, "\"%s\" (%s)", o->text, size);
+    else if (!folder && files == more + 1)
+        snprintf(line, sizeof line, "\"%s\" and %llu more files (%s in all)", o->text, more, size);
+    else snprintf(line, sizeof line, "\"%s\" and %llu more items: %llu %s (%s in all)", o->text, more, files, noun, size);
     SHEET("net_offer_in", title, 480) {
         title_row(IC_DOWNLOAD, title, L.accent);
         body(line, L.text);
@@ -1180,9 +1194,14 @@ void ui_net_side(void) {
         else if (!online) snprintf(status, sizeof status, "offline");
         char label_text[300];
         snprintf(label_text, sizeof label_text, "%s, %s", p->name, status[0] ? status : "paired");
-        bare_row(.id = BARE_IDI("side_peer", (uint32_t)i), .width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 36 },
+        /* A paired computer that is online takes dropped files: they go to it as a quick send. */
+        BareId id = BARE_IDI("side_peer", (uint32_t)i);
+        bool hot = ui_dnd_hot(id);
+        bare_row(.id = id, .width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 36 },
                  .gap = 8, .align = BARE_CENTER, .radius = L.liquid ? L.r_control : 4, .hover = { .color = L.hover },
+                 .color = hot ? L.accent_soft : BARE_CLEAR, .border = hot ? 1.0f : 0, .border_color = L.accent,
                  .focusable = true, .a11y = { .role = BARE_ROLE_BUTTON, .label = label_text }, .animate = L.fast) {
+            if (paired && online && !(p->flags & REMOTE_PF_KEY_CHANGED)) ui_dnd_peer_zone(id, bare_this().rect, p->device);
             if (bare_this().clicked) {
                 if (p->flags & REMOTE_PF_KEY_CHANGED)
                     app_toast("The key of %s changed. Another computer can pretend to be %s. If %s reset the network, "

@@ -106,7 +106,7 @@ behind gets the full list again.
 | 2 | `PEER_GONE` | device |
 | 3 | `PAIR_CODE` | ID, device, name, text = the six digits, extra = fingerprint, flags (`MINE` when this side asked) |
 | 4 | `PAIR_DONE` | ID, device, name, flags (`OK` when both users said yes), text = the reason when not |
-| 5 | `OFFER` | ID, device, name, text = first file name, a = total bytes, b = file count |
+| 5 | `OFFER` | ID, device, name, text = first top item, extra = `folder` or empty, flags = top items, a = total bytes, b = file count |
 | 6 | `PROGRESS` | ID, device, name, a = bytes done, b = total bytes, flags (`MINE` for a send) |
 | 7 | `TRANSFER_DONE` | ID, device, flags (`OK`), text = the error or the folder of the files |
 | 8 | `STATE` | the state changed: the app sends `NET_STATUS` |
@@ -128,6 +128,19 @@ UDP multicast, group `239.255.43.217`, port 43217. A packet is at most 512 bytes
 
 A computer that sends nothing for 20 seconds is offline.
 
+### DNS-SD
+
+DNS-SD runs beside the multicast, through the DNS API of Windows (`DnsServiceRegister`, `DnsServiceBrowse`,
+`DnsServiceResolve`, Windows 10 1903 or later). The service is `_conqueror._tcp.local`. The instance name is the
+device ID in hex. The TXT record has `v` (1), `d` (device ID, hex), `k` (public key, hex) and `n` (name).
+
+- Everyone: the process registers its instance with the TCP port, and browses.
+- Only paired computers: the process browses only. Paired computers find it with the multicast query.
+- Nobody: no DNS-SD.
+
+The process resolves each instance that it finds every 5 seconds. An instance that does not answer goes offline
+after 20 seconds, as with the multicast.
+
 ### Sessions
 
 TCP, port 43217 (another port when 43217 is in use; the announce gives the port). Each Noise message has a `u16`
@@ -141,8 +154,8 @@ Session messages use the encoding of the pipe protocol (little-endian, strings w
 |---|---|---|
 | 1 | `Hello` | device (16 bytes), name string, purpose `u8` |
 | 2 | `Confirm` | yes `bool` |
-| 3 | `Offer` | transfer ID (16 bytes), count `u32`, then name string and size `u64` for each file |
-| 4 | `Accept` | count `u32`, then the offset `u64` for each file (the size of its partial file) |
+| 3 | `Offer` | transfer ID (16 bytes), more `bool`, count `u32` (1 to 40), then name string and size `u64` for each entry |
+| 4 | `Accept` | more `bool`, count `u32` (0 to 40), then index `u32` and offset `u64` for each entry that does not start at 0 |
 | 5 | `Decline` | none |
 | 6 | `Chunk` | file `u32`, data (at most 60 KiB) |
 | 7 | `FileEnd` | file `u32`, SHA-256 (32 bytes) |
@@ -160,13 +173,36 @@ Session messages use the encoding of the pipe protocol (little-endian, strings w
 
 ### Quick send
 
-1. The sender connects, checks that the public key is the one in `peers.txt`, and sends `Offer`.
+1. The sender connects, checks that the public key is the one in `peers.txt`, and sends the entries in `Offer`
+   messages of 40 entries. `more` is true on all but the last message.
 2. The receiver refuses a computer that is not paired. It asks its user, and waits at most 10 minutes.
-3. The receiver sends `Accept` with the size of each partial file (`<name>.<transfer ID>.conqpart` in Downloads),
-   or `Decline`.
-4. The sender sends the rest of each file in chunks, then `FileEnd` with the SHA-256 of the whole file.
+3. The receiver sends `Accept` messages, or `Decline`. An entry with a partial file (`<name>.<4 bytes of the transfer
+   ID>.conqpart`) has its size as the offset. An entry that arrived in an earlier try has the offset `u64::MAX`, and
+   the sender skips it.
+4. The sender sends the rest of each file in chunks, then `FileEnd` with the SHA-256 of the whole file. An empty
+   folder has only `FileEnd`.
 5. The receiver checks the hash, renames the partial file (`a (2).txt` when the name is in use), writes
    Mark-of-the-Web (`Zone.Identifier`, ZoneId 3), and sends `FileResult`.
+
+### Folders
+
+An entry name is a relative path with `/`: `a.txt`, `Photos/2024/b.jpg`, or `Photos/Empty/` (with `/` at the end)
+for an empty folder. The sender walks each folder that the user sends. It does not follow links or junctions. A
+send has at most 10,000 entries, 32 folder levels and 1024 bytes in one name. The receiver checks each part of each
+name, and refuses two entries with the same name.
+
+A top folder whose name is in use in Downloads gets a free name (`Photos (2)`). The receiver keeps a record of the
+transfer in `transfers\<transfer ID>.txt` in the net folder: the folder name of each top folder, and each entry that
+arrived. The next try of the same transfer uses the same folders and skips what arrived. The record goes when the
+transfer is complete.
+
+The offer event gives the first top item in text, `folder` in extra when it is a folder, the number of top items in
+flags, and the number of files in b.
+
+### Drop
+
+A paired computer that is online takes a drop in the sidebar. The drop is a quick send of the dropped files and
+folders, from Conqueror or from another program. The label of the drag is "Send to NAME".
 
 The transfer ID is the first 16 bytes of the SHA-256 of the receiver's key and the names, sizes and modification
 times of the files. The same send after a break continues from the partial files.
@@ -182,7 +218,7 @@ does not send to it. The user must forget the computer and pair again.
 ### Limits
 
 At most 16 sessions at the same time and 4 from one address. A session stops after 30 seconds without data,
-except while a user decides. At most 200 files in one send and 256 paired computers.
+except while a user decides. At most 10,000 entries in one send and 256 paired computers.
 
 ## The firewall
 
@@ -197,10 +233,7 @@ removes the rule. Without the rule, Windows asks the first time that the process
 
 ## Not done yet, and differences from PRODUCT_SPEC
 
-- DNS-SD (`DnsServiceRegister`, `DnsServiceBrowse`) is not used. Discovery is UDP multicast only.
 - Each chunk is encrypted by the Noise transport (ChaCha20-Poly1305). There is no second XChaCha20 layer for each
   chunk.
 - Bare does not draw color emoji. The pairing code is six digits, and the avatar is the first letter of the name
   on the key color.
-- Folders in a quick send, and a drop of files on a computer in the sidebar.
-- The installer ships `ConquerorRemote.exe` without the license notices of its Rust crates.

@@ -325,3 +325,229 @@ pub fn mark_of_the_web(path: &std::path::Path, from: &str) -> io::Result<()> {
     let from: String = from.chars().filter(|c| !c.is_control()).take(200).collect();
     std::fs::write(ads, format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=about:internet\r\nReferrerUrl=conqueror-peer:{from}\r\n"))
 }
+
+/// DNS-SD (mDNS) through the Windows DNS API, beside the UDP multicast discovery of net/runtime.rs. A computer that
+/// everyone can see registers "<device>._conqueror._tcp.local" with its port and a TXT record (device, public key,
+/// name). Others browse for the service and resolve each instance. Needs Windows 10 1903 or later; on older versions
+/// the functions return None and the UDP discovery works alone.
+pub mod dnssd {
+    use std::ffi::c_void;
+    use std::net::Ipv4Addr;
+    use tokio::sync::mpsc::UnboundedSender as Sender;
+
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::NetworkManagement::Dns::*;
+
+    pub const SERVICE: &str = "_conqueror._tcp.local";
+    const DNS_REQUEST_PENDING: u32 = 9506;
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    unsafe fn text(p: PWSTR) -> String {
+        if p.is_null() {
+            String::new()
+        } else {
+            unsafe { p.to_string() }.unwrap_or_default()
+        }
+    }
+
+    /// A resolved instance: its address, port and TXT pairs.
+    #[derive(Debug, Clone)]
+    pub struct Found {
+        pub instance: String,
+        pub ip: Option<Ipv4Addr>,
+        pub port: u16,
+        pub txt: Vec<(String, String)>,
+    }
+
+    /// A registered service; drop removes it from the network.
+    pub struct Registration {
+        req: *mut DNS_SERVICE_REGISTER_REQUEST,
+    }
+    // The request is only read by the DNS API and by Drop.
+    unsafe impl Send for Registration {}
+    unsafe impl Sync for Registration {}
+
+    unsafe extern "system" fn registered(_status: u32, _ctx: *const c_void, inst: *const DNS_SERVICE_INSTANCE) {
+        if !inst.is_null() {
+            unsafe { DnsServiceFreeInstance(inst) };
+        }
+    }
+
+    /// Registers instance ("<label>._conqueror._tcp.local") at port with the TXT pairs.
+    pub fn register(label: &str, port: u16, txt: &[(&str, &str)]) -> Option<Registration> {
+        let host = format!("{}.local", std::env::var("COMPUTERNAME").unwrap_or_else(|_| "conqueror".into()));
+        let name = wide(&format!("{label}.{SERVICE}"));
+        let host = wide(&host);
+        let keys: Vec<Vec<u16>> = txt.iter().map(|(k, _)| wide(k)).collect();
+        let values: Vec<Vec<u16>> = txt.iter().map(|(_, v)| wide(v)).collect();
+        let kp: Vec<PCWSTR> = keys.iter().map(|k| PCWSTR(k.as_ptr())).collect();
+        let vp: Vec<PCWSTR> = values.iter().map(|v| PCWSTR(v.as_ptr())).collect();
+        // The instance copies the strings.
+        let inst = unsafe {
+            DnsServiceConstructInstance(
+                PCWSTR(name.as_ptr()),
+                PCWSTR(host.as_ptr()),
+                None,
+                None,
+                port,
+                0,
+                0,
+                txt.len() as u32,
+                kp.as_ptr(),
+                vp.as_ptr(),
+            )
+        };
+        if inst.is_null() {
+            return None;
+        }
+        let req = Box::into_raw(Box::new(DNS_SERVICE_REGISTER_REQUEST {
+            Version: DNS_QUERY_REQUEST_VERSION1.0,
+            InterfaceIndex: 0,
+            pServiceInstance: inst,
+            pRegisterCompletionCallback: Some(registered),
+            pQueryContext: std::ptr::null_mut(),
+            hCredentials: HANDLE::default(),
+            unicastEnabled: false.into(),
+        }));
+        if unsafe { DnsServiceRegister(req, None) } != DNS_REQUEST_PENDING {
+            unsafe {
+                DnsServiceFreeInstance(inst);
+                drop(Box::from_raw(req));
+            }
+            return None;
+        }
+        Some(Registration { req })
+    }
+
+    impl Drop for Registration {
+        fn drop(&mut self) {
+            // The DNS API completes the removal later and can still read the request then: the request and its
+            // instance stay in memory (a few hundred bytes for each lock of the network).
+            unsafe { DnsServiceDeRegister(self.req, None) };
+        }
+    }
+
+    /// A browse that runs until it is dropped. Each instance name that it finds goes to the sender.
+    pub struct Browse {
+        cancel: Box<DNS_SERVICE_CANCEL>,
+    }
+    unsafe impl Send for Browse {}
+    unsafe impl Sync for Browse {}
+
+    unsafe extern "system" fn browsed(status: u32, ctx: *const c_void, rec: *const DNS_RECORDW) {
+        if !ctx.is_null() && status == 0 {
+            let tx = unsafe { &*(ctx as *const Sender<String>) };
+            let mut r = rec;
+            while !r.is_null() {
+                let x = unsafe { &*r };
+                if x.wType == DNS_TYPE_PTR.0 && x.dwTtl > 0 {
+                    let _ = tx.send(unsafe { text(x.Data.PTR.pNameHost) });
+                }
+                r = x.pNext;
+            }
+        }
+        if !rec.is_null() {
+            unsafe { DnsFree(Some(rec as *const c_void), DnsFreeRecordList) };
+        }
+    }
+
+    pub fn browse(tx: Sender<String>) -> Option<Browse> {
+        // The callback can run until the cancel completes: its sender and the query name stay in memory.
+        let ctx = Box::into_raw(Box::new(tx)) as *mut c_void;
+        let name: &'static [u16] = Box::leak(wide(SERVICE).into_boxed_slice());
+        let req = DNS_SERVICE_BROWSE_REQUEST {
+            Version: DNS_QUERY_REQUEST_VERSION1.0,
+            InterfaceIndex: 0,
+            QueryName: PCWSTR(name.as_ptr()),
+            Anonymous: DNS_SERVICE_BROWSE_REQUEST_0 { pBrowseCallback: Some(browsed) },
+            pQueryContext: ctx,
+        };
+        let mut cancel = Box::new(DNS_SERVICE_CANCEL::default());
+        if unsafe { DnsServiceBrowse(&req, &mut *cancel) } as u32 != DNS_REQUEST_PENDING {
+            return None;
+        }
+        Some(Browse { cancel })
+    }
+
+    impl Drop for Browse {
+        fn drop(&mut self) {
+            unsafe { DnsServiceBrowseCancel(&*self.cancel) };
+        }
+    }
+
+    unsafe extern "system" fn resolved(status: u32, ctx: *const c_void, inst: *const DNS_SERVICE_INSTANCE) {
+        // The callback owns the sender: it runs one time for each resolve.
+        let tx = unsafe { Box::from_raw(ctx as *mut Sender<Found>) };
+        if status == 0 && !inst.is_null() {
+            let i = unsafe { &*inst };
+            let mut txt = Vec::new();
+            for k in 0..i.dwPropertyCount as usize {
+                unsafe { txt.push((text(*i.keys.add(k)), text(*i.values.add(k)))) };
+            }
+            let ip = if i.ip4Address.is_null() { None } else { Some(Ipv4Addr::from(u32::from_be(unsafe { *i.ip4Address }))) };
+            let _ = tx.send(Found { instance: unsafe { text(i.pszInstanceName) }, ip, port: i.wPort, txt });
+        }
+        if !inst.is_null() {
+            unsafe { DnsServiceFreeInstance(inst) };
+        }
+    }
+
+    /// Starts to resolve an instance; the result (if any) goes to the sender.
+    pub fn resolve(instance: &str, tx: Sender<Found>) -> bool {
+        let mut name = wide(instance);
+        let ctx = Box::into_raw(Box::new(tx));
+        let req = DNS_SERVICE_RESOLVE_REQUEST {
+            Version: DNS_QUERY_REQUEST_VERSION1.0,
+            InterfaceIndex: 0,
+            QueryName: PWSTR(name.as_mut_ptr()),
+            pResolveCompletionCallback: Some(resolved),
+            pQueryContext: ctx as *mut c_void,
+        };
+        let mut cancel = DNS_SERVICE_CANCEL::default();
+        if unsafe { DnsServiceResolve(&req, &mut cancel) } as u32 != DNS_REQUEST_PENDING {
+            unsafe { drop(Box::from_raw(ctx)) };
+            return false;
+        }
+        // The query name stays in memory, because the DNS API can read it until the resolve ends. The cancel handle
+        // is not kept: a resolve ends by itself.
+        std::mem::forget(name);
+        true
+    }
+}
+
+#[cfg(test)]
+mod dnssd_tests {
+    use super::dnssd;
+
+    /// Registers an instance on this computer, then finds and resolves it. It uses the real mDNS service of
+    /// Windows, so it runs only on request: cargo test --release -- --ignored dnssd
+    #[tokio::test]
+    #[ignore = "uses the mDNS service of Windows and the network"]
+    async fn dnssd_finds_itself() {
+        let label = format!("test{}", std::process::id());
+        let reg = dnssd::register(&label, 40123, &[("v", "1"), ("n", "Ana ä")]).expect("register");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let _b = dnssd::browse(tx).expect("browse");
+        let want = format!("{label}.{}", dnssd::SERVICE);
+        let found = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            loop {
+                let n = rx.recv().await.unwrap();
+                if n.eq_ignore_ascii_case(&want) {
+                    return n;
+                }
+            }
+        })
+        .await
+        .expect("browse found the instance");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        assert!(dnssd::resolve(&found, tx));
+        let f = tokio::time::timeout(std::time::Duration::from_secs(20), rx.recv()).await.expect("resolve").unwrap();
+        assert_eq!(f.port, 40123);
+        assert!(f.txt.iter().any(|(k, v)| k == "n" && v == "Ana ä"), "{:?}", f.txt);
+        drop(reg);
+    }
+}
