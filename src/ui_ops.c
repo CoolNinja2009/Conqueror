@@ -9,6 +9,7 @@
 #include "plat/plat_ui.h"
 #include "addr.h"
 #include "ops.h"
+#include "rpath.h"
 #include "ui_commands.h"
 #include "ui_net.h"
 
@@ -29,6 +30,7 @@ static struct {
     bool ext_ask;              /* rename: asking about the extension */
     wchar_t dir[ADDR_MAX];     /* new: where it goes */
     wchar_t path[ADDR_MAX];    /* rename: the item */
+    uint32_t waiting;          /* New folder or Rename in a remote location: the Q.gen that it waits for */
     wchar_t **paths;           /* delete */
     OpsId *ids;                /* Add to New Folder: the selected identities */
     wchar_t *text;             /* Paste as text file: the clipboard at the time Paste was invoked */
@@ -75,6 +77,27 @@ static void close_sheet(void) {
     free(S.text);
     free(S.png);
     memset(&S, 0, sizeof S);
+}
+
+/* New folder and Rename in a remote location: the call waits for the server, so it runs on a worker thread. The
+ * sheet stays open and waits (S.waiting) until ui_ops_update sees the result. */
+static struct {
+    PlatThread *thread;
+    uint32_t gen;              /* the sheet that waits for it has S.waiting == gen */
+    bool made;                 /* New folder (else Rename) */
+    uint32_t tab;
+    wchar_t dir[ADDR_MAX];     /* New folder: where */
+    wchar_t path[ADDR_MAX];    /* Rename: the item */
+    wchar_t name[300];
+    char name8[NAME_MAX_U8];
+    uint32_t error;            /* the worker's result, read after the thread ended */
+} Q;
+
+static unsigned quick_main(void *arg) {
+    (void)arg;
+    Q.error = Q.made ? ops_new_folder(Q.dir, Q.name) : ops_rename(Q.path, Q.name);
+    app_wake();
+    return 0;
 }
 
 /* The items an operation acts on: the selection, or the focused item when nothing is selected. */
@@ -225,11 +248,27 @@ void ui_ops_share(Tab *t) {
     free(list);
 }
 
+/* A free name in a remote folder, from the listing that the tab shows: a check on the server for each name would
+ * wait for the server on the UI thread. The server refuses a name that is in use after all. */
+static void listed_free_name(Tab *t, const wchar_t *base, wchar_t *out, int cap) {
+    char b8[300], n8[320];
+    u8_from_w(b8, sizeof b8, base, -1);
+    for (int i = 1; i < 1000; i++) {
+        if (i == 1) snprintf(n8, sizeof n8, "%s", b8);
+        else snprintf(n8, sizeof n8, "%s (%d)", b8, i);
+        bool used = false;
+        for (int k = 0; k < tab_count(t) && !used; k++) used = _stricmp(tab_at(t, k)->name, n8) == 0;
+        if (!used) break;
+    }
+    w_from_u8(out, cap, n8, -1);
+}
+
 void ui_ops_new_folder(Tab *t) {
     if (!ui_ops_can_new(t)) return;
     close_sheet();
     wchar_t name[300];
-    if (!ops_free_name(t->path, L"New folder", name, countof(name))) wcscpy(name, L"New folder");
+    if (rpath_is_remote(t->path)) listed_free_name(t, L"New folder", name, countof(name));
+    else if (!ops_free_name(t->path, L"New folder", name, countof(name))) wcscpy(name, L"New folder");
     S.kind = SHEET_NEW;
     S.tab = t->uid;
     S.focus = true;
@@ -455,8 +494,12 @@ static void submit_group(Tab *t, const wchar_t *name) {
     close_sheet();
 }
 
+static void named_done(uint32_t e, bool made, Tab *t, const wchar_t *dir, const wchar_t *path, const wchar_t *wname,
+                       const char *name8, bool sheet);
+
 static void submit_name(void) {
     char buf[300];
+    if (S.waiting) return;   /* the remote change is not finished */
     wchar_t wname[300];
     S.error[0] = 0;
     if (S.kind == SHEET_RENAME && !strcmp(S.name, S.original)) { close_sheet(); return; }
@@ -486,21 +529,46 @@ static void submit_name(void) {
         close_sheet();
         return;
     }
-    uint32_t e = S.kind == SHEET_NEW ? ops_new_folder(S.dir, wname) : ops_rename(S.path, wname);
-    if (e) { win_error(e, S.name); S.focus = true; return; }
-    char name[NAME_MAX_U8];
-    snprintf(name, sizeof name, "%s", S.name);
     bool made = S.kind == SHEET_NEW;
+    if (rpath_is_remote(made ? S.dir : S.path)) {
+        if (Q.thread) { snprintf(S.error, sizeof S.error, "Wait for the last change to finish."); return; }
+        Q.gen++;
+        Q.made = made;
+        Q.tab = S.tab;
+        wcsncpy(Q.dir, S.dir, ADDR_MAX - 1);
+        wcsncpy(Q.path, S.path, ADDR_MAX - 1);
+        wcsncpy(Q.name, wname, countof(Q.name) - 1);
+        snprintf(Q.name8, sizeof Q.name8, "%s", S.name);
+        Q.thread = plat_thread_start(quick_main, NULL);
+        if (Q.thread) S.waiting = Q.gen;
+        else snprintf(S.error, sizeof S.error, "Couldn't start the change. Try again.");
+        return;
+    }
+    uint32_t e = made ? ops_new_folder(S.dir, wname) : ops_rename(S.path, wname);
+    named_done(e, made, t, S.dir, S.path, wname, S.name, true);
+}
+
+/* The end of New folder or Rename: an error in the sheet, or the toast, Undo and the selection. sheet: the sheet
+ * still shows this change. */
+static void named_done(uint32_t e, bool made, Tab *t, const wchar_t *dir, const wchar_t *path, const wchar_t *wname,
+                       const char *name8, bool sheet) {
+    if (e) {
+        if (sheet) { win_error(e, name8); S.focus = true; }
+        else app_toast("Couldn't %s \"%s\".", made ? "create" : "rename to", name8);
+        return;
+    }
+    char name[NAME_MAX_U8];
+    snprintf(name, sizeof name, "%s", name8);
     wchar_t now[ADDR_MAX], old_name[300];
-    if (made) path_join(now, ADDR_MAX, S.dir, wname);
+    if (made) path_join(now, ADDR_MAX, dir, wname);
     else {
         wchar_t parent[ADDR_MAX];
-        wcsncpy(old_name, path_leaf(S.path), countof(old_name) - 1);
+        wcsncpy(old_name, path_leaf(path), countof(old_name) - 1);
         old_name[countof(old_name) - 1] = 0;
-        if (!path_parent(S.path, parent, ADDR_MAX) || !path_join(now, ADDR_MAX, parent, wname)) now[0] = 0;
+        if (!path_parent(path, parent, ADDR_MAX) || !path_join(now, ADDR_MAX, parent, wname)) now[0] = 0;
     }
-    if (!made && now[0]) icons_moved(S.path, now);   /* a folder keeps the icon it was given */
-    close_sheet();
+    if (!made && now[0]) icons_moved(path, now);   /* a folder keeps the icon it was given */
+    if (sheet) close_sheet();
     app_toast(made ? "Created \"%s\"" : "Renamed to \"%s\"", name);
     if (now[0]) {
         if (made) ui_undo_new_folder(now, name);
@@ -564,7 +632,21 @@ bool ui_ops_last(UiJobOutcome *out) {
     return true;
 }
 
+/* The remote New folder or Rename finished: its result goes to the sheet that waits, or to a toast. */
+static void quick_update(void) {
+    if (!Q.thread || !plat_wait(Q.thread, 0)) return;
+    plat_thread_join(Q.thread, PLAT_FOREVER);
+    plat_thread_free(Q.thread);
+    Q.thread = NULL;
+    bool sheet = S.waiting == Q.gen;
+    if (sheet) S.waiting = 0;
+    Tab *t = tab_by_uid(Q.tab);
+    named_done(Q.error, Q.made, t, Q.dir, Q.path, Q.name, Q.name8, sheet);
+    if (t && !Q.error) tab_reload(t, true);   /* a remote folder is not watched */
+}
+
 void ui_ops_update(void) {
+    quick_update();
     OpsResult r;
     if (!J.job || !ops_finished(J.job, &r)) return;
     keep_outcome(&r);
@@ -653,8 +735,9 @@ static void name_sheet(void) {
     }
     bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
         bool cancel = ui_button(BARE_ID("sheet_cancel"), 0, S.ext_ask ? "Keep editing" : "Cancel", true, false).clicked;
-        const char *ok = group ? "Create and move" : S.ext_ask ? "Change" : S.kind == SHEET_NEW ? "Create" : "Save";
-        bool go = ui_button(BARE_ID("sheet_ok"), 0, ok, true, true).clicked || enter;
+        const char *ok = S.waiting ? (S.kind == SHEET_NEW ? "Creating\xE2\x80\xA6" : "Saving\xE2\x80\xA6")
+                         : group ? "Create and move" : S.ext_ask ? "Change" : S.kind == SHEET_NEW ? "Create" : "Save";
+        bool go = ui_button(BARE_ID("sheet_ok"), 0, ok, !S.waiting, true).clicked || enter;
         if (cancel && S.ext_ask) { S.ext_ask = false; S.focus = true; }
         else if (cancel) close_sheet();
         else if (go) {

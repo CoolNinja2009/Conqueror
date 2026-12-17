@@ -146,13 +146,49 @@ pub fn data_dir(sub: &str) -> PathBuf {
     d
 }
 
+/// The Credential Manager key of one user's password for a location: "sftp://ana@host:22". Each user of a server
+/// has a password of its own. The key without a user (Target::key) keeps the last user's password, for addresses
+/// that have no user name.
+pub fn user_key(t: &Target, user: &str) -> String {
+    let key = t.key();
+    match key.split_once("://") {
+        Some((scheme, rest)) => format!("{scheme}://{user}@{rest}"),
+        None => key,
+    }
+}
+
 /// The saved credential of a location. A credential for another user than the URL's does not count.
 pub fn credential(t: &Target) -> Option<Cred> {
+    if let Some(u) = &t.user {
+        if let Some(c) = win::cred_read(&user_key(t, u)).ok().flatten() {
+            return Some(Cred { user: c.user, secret: c.secret });
+        }
+    }
+    // Without a user name, or a password that an older version saved: the last user's password.
     let c = win::cred_read(&t.key()).ok().flatten()?;
     if t.user.as_ref().is_some_and(|u| *u != c.user) {
         return None;
     }
     Some(Cred { user: c.user, secret: c.secret })
+}
+
+/// Saves a user's password for a location, and makes it the password for the address without a user name.
+pub fn save_credential(t: &Target, user: &str, secret: &str) -> std::io::Result<()> {
+    win::cred_write(&user_key(t, user), user, secret)?;
+    win::cred_write(&t.key(), user, secret)
+}
+
+/// Removes the password of the URL's user (or of the last user, when the URL has no user name).
+pub fn forget_credential(t: &Target) -> std::io::Result<()> {
+    let last = win::cred_read(&t.key()).ok().flatten().map(|c| c.user);
+    let user = t.user.clone().or_else(|| last.clone());
+    if let Some(u) = &user {
+        win::cred_delete(&user_key(t, u))?;
+    }
+    if t.user.is_none() || last == user {
+        win::cred_delete(&t.key())?;
+    }
+    Ok(())
 }
 
 // ---- known host keys ------------------------------------------------------------------------------------------
@@ -346,6 +382,8 @@ mod device_tests {
         let t = Target::parse("adb://192.168.1.20:5555/").unwrap();
         assert_eq!((t.host.as_str(), t.port), ("192.168.1.20", 5555));
         assert_eq!(t.key(), "adb://192.168.1.20:5555");
+        let t = Target::parse("s3://minio:9000/bucket").unwrap();
+        assert_eq!(user_key(&t, "ana"), "s3://ana@minio:9000/bucket");
         let t = Target::parse("mtp://pixel-7/").unwrap();
         assert_eq!((t.scheme.as_str(), t.host.as_str()), ("mtp", "pixel-7"));
         assert!(Target::parse("mtp:///").is_err());

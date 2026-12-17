@@ -8,6 +8,7 @@
 
 #include "app.h"
 #include "addr.h"
+#include "db.h"
 #include "ops.h"
 #include "remoteview.h"
 #include "rpath.h"
@@ -37,7 +38,8 @@ static struct {
     char error[256];
 } C;
 
-/* The locations of this session, for the sidebar: their URLs ("sftp://me@host"), the newest first. */
+/* The locations for the sidebar: their URLs ("sftp://me@host"), the newest first. They stay after a restart
+ * (state.db "remote.servers", one URL on each line). URLs have no passwords: Credential Manager keeps those. */
 static char recent[MAX_RECENT][1024];
 static int recent_count;
 
@@ -75,6 +77,28 @@ static unsigned devices_main(void *arg) {
     return 0;
 }
 
+static void save_recent(void) {
+    char text[MAX_RECENT * 1024 + MAX_RECENT] = "";
+    size_t n = 0;
+    for (int i = 0; i < recent_count; i++) {
+        int w = snprintf(text + n, sizeof text - n, "%s%s", i ? "\n" : "", recent[i]);
+        if (w < 0 || (size_t)w >= sizeof text - n) break;
+        n += (size_t)w;
+    }
+    db_set_text("remote.servers", text);
+}
+
+/* A location that the user removed from the list: tabs that show it do not add it again until no tab shows it. */
+static char dropped[1024];
+
+static void forget_recent(int i) {
+    if (i < 0 || i >= recent_count) return;
+    snprintf(dropped, sizeof dropped, "%s", recent[i]);
+    for (int k = i; k + 1 < recent_count; k++) memcpy(recent[k], recent[k + 1], sizeof recent[k]);
+    recent_count--;
+    save_recent();
+}
+
 static void remember(const char *url) {
     int at = recent_count;
     for (int i = 0; i < recent_count; i++)
@@ -83,6 +107,25 @@ static void remember(const char *url) {
     if (at >= MAX_RECENT) at = MAX_RECENT - 1;
     for (int i = at; i > 0; i--) memcpy(recent[i], recent[i - 1], sizeof recent[i]);
     snprintf(recent[0], sizeof recent[0], "%s", url);
+    save_recent();
+}
+
+static void load_recent(void) {
+    char text[MAX_RECENT * 1024 + MAX_RECENT];
+    if (!db_get_text("remote.servers", text, sizeof text)) return;
+    char *lines[MAX_RECENT];
+    int n = 0;
+    for (char *line = text, *next; line && *line && n < MAX_RECENT; line = next) {
+        next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        wchar_t root[ADDR_MAX];
+        if (strlen(line) < sizeof recent[0] && rpath_join(line, "/", root, countof(root))) lines[n++] = line;
+    }
+    for (int i = n - 1; i >= 0; i--) {   /* the oldest first, so the newest ends at the top */
+        int at = recent_count < MAX_RECENT ? recent_count++ : MAX_RECENT - 1;
+        for (int k = at; k > 0; k--) memcpy(recent[k], recent[k - 1], sizeof recent[k]);
+        snprintf(recent[0], sizeof recent[0], "%s", lines[i]);
+    }
 }
 
 /* ---- life ------------------------------------------------------------------------------------------------------ */
@@ -98,6 +141,7 @@ void ui_remote_init(void) {
     }
     remoteview_init(app_wake);
     ui_net_init();
+    if (!rpath_is_remote(L"test://x")) load_recent();   /* captures and tests start with an empty list */
     plat_lock_init(&D.lock);
     D.stop = plat_event_new(true, false);
     if (D.stop) D.thread = plat_thread_start(devices_main, NULL);
@@ -147,19 +191,26 @@ void ui_remote_update(void) {
     remoteview_update();
     ui_net_update();
     finish_opens();
-    /* The sidebar lists each location that a tab showed in this session. */
+    /* The sidebar lists each location that a tab showed. */
+    bool dropped_shown = false;
     for (int i = 0; i < app.tab_count; i++) {
         Tab *t = app.tabs[i];
         if (!t->remote || !t->path) continue;
         char url[1024], inner[ADDR_MAX];
         /* Devices have a list of their own (D). */
-        if (rpath_split(t->path, url, sizeof url, inner, sizeof inner) && strncmp(url, "adb://", 6) != 0 &&
+        if (!rpath_split(t->path, url, sizeof url, inner, sizeof inner)) continue;
+        if (dropped[0] && strcmp(url, dropped) == 0) {
+            dropped_shown = true;
+            continue;
+        }
+        if (strncmp(url, "adb://", 6) != 0 &&
             strncmp(url, "mtp://", 6) != 0 && (!recent_count || strcmp(recent[0], url) != 0)) {
             bool known = false;
             for (int k = 0; k < recent_count && !known; k++) known = strcmp(recent[k], url) == 0;
             if (!known) remember(url);
         }
     }
+    if (!dropped_shown) dropped[0] = 0;
     /* A new question from a location: the sheet starts empty, with the user name that the location suggests. */
     RemoteView *v = remoteview_asking();
     if (v && v->state == RV_ASK_AUTH && (S.view != v || S.gen != v->gen)) {
@@ -442,6 +493,7 @@ void ui_remote_side(void) {
         *tab = 0;
         device_row(di++, line, tab[1] ? tab + 1 : line, here, t);
     }
+    int go = -1, drop = -1;
     for (int i = 0; i < recent_count; i++) {
         wchar_t root[ADDR_MAX];
         if (!rpath_join(recent[i], "/", root, countof(root))) continue;
@@ -457,17 +509,33 @@ void ui_remote_side(void) {
                  .pad = { 0, 10, 0, 26 }, .gap = 10, .align = BARE_CENTER, .radius = L.liquid ? L.r_control : 4,
                  .color = sel ? L.accent_soft : BARE_CLEAR, .hover = { .color = L.hover }, .focusable = true,
                  .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = name, .selected = sel }, .animate = L.fast) {
-            if (bare_this().clicked && t) {
-                app_end_edit();
-                tab_go(t, LOC_DIR, root, NULL);
-                if (bad && v) remoteview_retry(v);
-            }
+            BareState rs = bare_this();
+            if (rs.clicked) go = i;
             ui_icon(bad ? IC_WARN : IC_NETWORK, 14, bad ? L.danger : L.muted);
             bare_row(.width = BARE_GROW, .clip = true) {
                 bare_text(name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
             }
             if (v && v->offline) bare_text("offline", .font = app.font, .size = 11, .color = L.faint, .nowrap = true);
+            bare_stack(.id = BARE_IDI("side_remote_x", (uint32_t)i), .width = 20, .height = 20,
+                       .radius = L.liquid ? 10.0f : 4.0f, .align = BARE_CENTER,
+                       .a11y = { .role = BARE_ROLE_BUTTON, .label = "Remove from the sidebar" },
+                       .opacity = rs.hovered ? 1.0f : BARE_ZERO, .hover = { .color = L.hover },
+                       .press = { .scale = 0.85f }, .animate = L.fast) {
+                if (bare_this().clicked) drop = i;
+                ui_icon(IC_CLOSE, 9, L.muted);
+            }
+        }
+    }
+    if (drop >= 0) {
+        forget_recent(drop);   /* the saved password stays: the location is only out of the list */
+    } else if (go >= 0 && t) {
+        wchar_t root[ADDR_MAX];
+        if (rpath_join(recent[go], "/", root, countof(root))) {
+            RemoteView *v = remoteview_of(root, false);
+            app_end_edit();
+            tab_go(t, LOC_DIR, root, NULL);
+            if (v && v->state == RV_FAILED) remoteview_retry(v);
         }
     }
     bare_row(.id = BARE_ID("side_connect"), .width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 26 },

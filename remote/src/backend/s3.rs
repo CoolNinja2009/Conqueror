@@ -23,7 +23,9 @@ use crate::proto::{self, Entry};
 
 const UNSIGNED: &str = "UNSIGNED-PAYLOAD";
 /// The largest single PUT that S3 takes. Bigger files need a multipart upload, which this backend does not do yet.
-const MAX_PUT: u64 = 5 << 30;
+/// Files larger than this go in parts (a single PUT can carry 5 GB at most).
+const MULTIPART_FROM: u64 = 1 << 30;
+const MAX_PARTS: u64 = 10_000;
 
 pub struct S3 {
     http: reqwest::Client,
@@ -166,7 +168,96 @@ fn parse_list(xml: &str) -> Page {
     page
 }
 
+/// The size of one part of a multipart upload: 64 MiB, or more for a file that would need more than 10000 parts.
+pub fn part_size(size: u64) -> u64 {
+    (64u64 << 20).max(size.div_ceil(MAX_PARTS))
+}
+
+/// The text of the first element with this name in an XML answer ("UploadId").
+fn xml_text(xml: &str, name: &str) -> Option<String> {
+    let mut r = quick_xml::Reader::from_str(xml);
+    let mut inside = false;
+    let mut out = String::new();
+    loop {
+        match r.read_event().ok()? {
+            Event::Start(e) if *e.local_name().as_ref() == *name => inside = true,
+            Event::Text(t) if inside => out.push_str(&t.xml10_content()),
+            Event::GeneralRef(g) if inside => out.push_str(&super::xml_ref(&g)),
+            Event::End(e) if inside && *e.local_name().as_ref() == *name => return Some(out),
+            Event::Eof => return None,
+            _ => {}
+        }
+    }
+}
+
 impl S3 {
+    /// A multipart upload: a file larger than one PUT can carry. The parts go one after the other. On an error,
+    /// the upload is aborted, so the bucket keeps no parts.
+    async fn put_parts(&self, path: &str, src: &Path, size: u64) -> Res<()> {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        let k = key(path);
+        let resp = self
+            .req(Method::POST, Some(k), &[("uploads".into(), String::new())], &[("content-length".into(), "0".into())])
+            .send()
+            .await
+            .map_err(http_err)?;
+        if !resp.status().is_success() {
+            return Err(status_err(resp.status()));
+        }
+        let text = resp.text().await.map_err(http_err)?;
+        let id = xml_text(&text, "UploadId").filter(|s| !s.is_empty()).ok_or_else(|| {
+            RError::new(proto::E_PROTOCOL, "The server did not start the upload.")
+        })?;
+        let run = async {
+            let part = part_size(size);
+            let mut etags = Vec::new();
+            let mut at = 0u64;
+            let mut n = 1u32;
+            while at < size {
+                let len = part.min(size - at);
+                let mut f = tokio::fs::File::open(src).await?;
+                f.seek(std::io::SeekFrom::Start(at)).await?;
+                let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(f.take(len)));
+                let q = [("partNumber".to_string(), n.to_string()), ("uploadId".to_string(), id.clone())];
+                let extra = [("content-length".to_string(), len.to_string())];
+                let resp = self.req(Method::PUT, Some(k), &q, &extra).body(body).send().await.map_err(http_err)?;
+                if !resp.status().is_success() {
+                    return Err(status_err(resp.status()));
+                }
+                let etag = resp.headers().get("etag").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                if etag.is_empty() {
+                    return Err(RError::new(proto::E_PROTOCOL, "The server gave no ETag for a part."));
+                }
+                etags.push(etag);
+                at += len;
+                n += 1;
+            }
+            let mut xml = String::from("<CompleteMultipartUpload>");
+            for (i, e) in etags.iter().enumerate() {
+                let e = e.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                xml += &format!("<Part><PartNumber>{}</PartNumber><ETag>{e}</ETag></Part>", i + 1);
+            }
+            xml += "</CompleteMultipartUpload>";
+            let q = [("uploadId".to_string(), id.clone())];
+            let extra = [("content-length".to_string(), xml.len().to_string())];
+            let resp = self.req(Method::POST, Some(k), &q, &extra).body(xml).send().await.map_err(http_err)?;
+            let status = resp.status();
+            let text = resp.text().await.map_err(http_err)?;
+            // S3 can answer 200 and give the error in the body.
+            if !status.is_success() || text.contains("<Error>") {
+                let msg = xml_text(&text, "Message").unwrap_or_else(|| "The server did not complete the upload.".into());
+                return Err(RError::new(proto::E_INTERNAL, msg));
+            }
+            Ok(())
+        };
+        let r = run.await;
+        if r.is_err() {
+            let q = [("uploadId".to_string(), id.clone())];
+            let _ = self.req(Method::DELETE, Some(k), &q, &[]).send().await;
+        }
+        r
+    }
+
     /// A signed request. object: the key, or None for the bucket itself.
     fn req(&self, m: Method, object: Option<&str>, query: &[(String, String)], extra: &[(String, String)]) -> reqwest::RequestBuilder {
         let mut uri = format!("/{}", enc(&self.bucket));
@@ -329,8 +420,8 @@ impl Backend for S3 {
     }
 
     async fn put(&self, path: &str, src: &Path, size: u64) -> Res<()> {
-        if size > MAX_PUT {
-            return Err(RError::new(proto::E_UNSUPPORTED, "Files larger than 5 GB can not be uploaded to S3 yet."));
+        if size > MULTIPART_FROM {
+            return self.put_parts(path, src, size).await;
         }
         let f = tokio::fs::File::open(src).await?;
         let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(f));
@@ -404,6 +495,16 @@ impl Backend for S3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parts() {
+        assert_eq!(part_size(2 << 30), 64 << 20);
+        let big = 5u64 << 40; // 5 TiB, the largest S3 object
+        assert!(big.div_ceil(part_size(big)) <= MAX_PARTS);
+        let xml = "<InitiateMultipartUploadResult><Bucket>b</Bucket><UploadId>a&amp;b</UploadId></InitiateMultipartUploadResult>";
+        assert_eq!(xml_text(xml, "UploadId").as_deref(), Some("a&b"));
+        assert_eq!(xml_text(xml, "Nothing"), None);
+    }
 
     /// The "GET Object" example of the AWS Signature Version 4 documentation.
     #[test]

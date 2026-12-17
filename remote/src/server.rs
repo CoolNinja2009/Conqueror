@@ -226,14 +226,14 @@ impl Server {
                 // the app sends FORGET_CREDENTIAL when the location has connected.
                 let _ = save;
                 match Target::parse(&url) {
-                    Ok(t) => crate::win::cred_write(&t.key(), &user, &secret)
+                    Ok(t) => open::save_credential(&t, &user, &secret)
                         .map(|_| Reply::Ok)
                         .unwrap_or_else(|e| error(e.into())),
                     Err(e) => error(e),
                 }
             }
             Request::ForgetCredential { url } => match Target::parse(&url) {
-                Ok(t) => crate::win::cred_delete(&t.key()).map(|_| Reply::Ok).unwrap_or_else(|e| error(e.into())),
+                Ok(t) => open::forget_credential(&t).map(|_| Reply::Ok).unwrap_or_else(|e| error(e.into())),
                 Err(e) => error(e),
             },
             Request::TrustHostKey { url, fingerprint } => match Target::parse(&url) {
