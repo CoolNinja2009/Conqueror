@@ -305,8 +305,10 @@ What's saved now:
 - **Mark watched** and **Clear progress** are in the context menu for selected videos and in the palette.
 - **Playing in mpv** (`src/player.c`): hover or focus a video's tile for **Play**, or **Resume** and **Start over**
   once it has progress; the same are in the context menu and the palette. Double-click or Enter on a video
-  resumes it too: in VLC when that's Windows' app for the type, in mpv when that's mpv, otherwise in the
-  preferred player (with none, Windows' app and the offer of one). A player started outside Conqueror (from
+  resumes it too, always in the preferred player (Conqueror Player, or VLC in Settings), whatever Windows' app
+  for the type is. With no player, Windows' app opens it and Conqueror offers a player. Double-click or Enter on
+  an audio file (mp3, flac, wav, ...) plays it from the start in the same player, with its visualiser. Audio gets
+  no watch history and is not in Continue watching. A player started outside Conqueror (from
   Explorer, say) can't be followed, so it saves no progress. Conqueror starts mpv with
   `--input-ipc-server` on a pipe with a random name, talks to it only if that pipe belongs to the mpv it started,
   and saves the position every 5 s while playing, on pause, after a seek, when the file ends (watched), when a

@@ -806,16 +806,18 @@ void tab_open(Tab *t, const FsEntry *e) {
         tab_go(t, LOC_DIR, p, NULL);
         return;
     }
-    /* A video plays where its progress is kept: in VLC or mpv if that's Windows' app for it, else in our player
-       (or mpv, or VLC; with none, the default app and an offer of one). Another app's VLC or mpv can't be followed. */
+    /* Media plays in Conqueror's own player (the "player" setting: Conqueror Player, else VLC), whatever Windows'
+       default app for the type is (owner request, 2026-12-17). A video resumes where its progress is kept; with no
+       player, the default app opens it and Conqueror offers a player. */
     WatchKey k;
     if (tab_watch_key(t, e, &k)) {
-        PlayerKind kind = player_default_app(p);
-        if (kind == PLAYER_PREFERRED || player_available(kind)) {
-            ui_ops_play(t, e, true, kind);
-            return;
-        }
+        ui_ops_play(t, e, true, PLAYER_PREFERRED);
+        return;
     }
+    /* A song plays from the start, with the player's visualiser. With no player, the default app opens it. */
+    if (!fs_is_dir(e) && player_is_audio(p) && (player_available(PLAYER_MPV) || player_available(PLAYER_VLC)) &&
+        player_play(p, 0, PLAYER_PREFERRED) == PLAYER_STARTED)
+        return;
     wchar_t err[512];
     if (!addr_open(p, err, countof(err))) {
         char msg[600];

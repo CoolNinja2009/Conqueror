@@ -53,6 +53,10 @@ PlayerKind player_preferred(void);          /* PLAYER_MPV or PLAYER_VLC */
 PlayerKind player_default_app(const wchar_t *path);
 void player_set_preferred(PlayerKind k);
 
+/* True if path is an audio file (mp3, flac, wav, ...) by its extension. Conqueror Player shows a visualiser for it.
+   Audio gets no watch history: only videos go in Continue watching. */
+bool player_is_audio(const wchar_t *path);
+
 /* Plays path from start_ms (0: the beginning) in the player asked for. */
 PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind);
 

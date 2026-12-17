@@ -74,6 +74,28 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Media opens in Conqueror's player; Music and Videos sidebar icons (owner request, not in TASKS.md)
+- Changed: `src/tabs.c` (`tab_open`): Double-click or Enter on a video always plays it in the preferred player
+  (Conqueror Player, or VLC from the "player" setting). Windows' default app for the type no longer decides. An
+  audio file (`player_is_audio`: mp3, m4a, aac, flac, wav, ogg, opus, wma, ...) plays from the start in the same
+  player, with its visualiser. With no player, Windows' default app opens the file. `src/player.c`, `src/player.h`:
+  `player_is_audio`; a track gets a watch session only for a video, so a song is not in Continue watching.
+  `src/shell.c` (`shell_places`): reads each known folder with `PLAT_KNOWN_DONT_VERIFY`. `tests/test_player.c`: the
+  test `audio_plays_without_watch_history`. `README.md`: the paragraph on how a double-click plays media.
+- Cause of the sidebar fault: on the owner's PC, Music and Videos are on F:. `SHGetKnownFolderPath` without
+  `KF_FLAG_DONT_VERIFY` gives no path when the folder is not available yet (for example, a drive that is not ready
+  at sign-in). Then the place was gone for the whole run (`pins_follow_places` stops when the count changes), and
+  the pin showed a plain blue folder.
+- Checked (`build-audio`, Release, `CONQUEROR_STATE_DIR` under `%TEMP%`):
+  - The build passes. ctest `player` (with the new test) and `check_plat` pass.
+  - `BARE_EVENTS` End and Enter on `tone.mp3` in a fixture folder started `ConquerorPlayer.exe` with that file.
+    The Windows default for mp3 on this PC is mpv (`io.mpv.mp3`). The state had 0 watch history rows after it.
+  - Home and Enter on `clip.mp4` (Windows default `io.mpv.mpeg4`) started `ConquerorPlayer.exe`, and the state
+    had 1 watch history row.
+  - With a copy of the owner's state, the current build shows the pink Music and the purple Videos tiles.
+- Open: the sidebar fix was not checked with a drive that is not ready at start. I could not make that condition.
+  The owner's running copy must be rebuilt and installed again to get these changes.
+
 ## 2026-12-17, claude, Conqueror network: shares, guest codes, sync, commands, LocalSend (Milestone 9, tasks 3 and 4)
 - Changed:
   - Rust (`remote/src/net/`): `shares.rs` (the share book and guest codes), `files.rs` (the owner side of file

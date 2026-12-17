@@ -260,6 +260,36 @@ TEST(private_playback_saves_nothing) {
     free(path);
 }
 
+TEST(audio_plays_without_watch_history) {
+    CHECK(player_is_audio(L"C:\\Music\\Song.MP3"));
+    CHECK(player_is_audio(L"C:\\Music\\a.flac"));
+    CHECK(!player_is_audio(L"C:\\Music\\film.mp4"));
+    CHECK(!player_is_audio(L"C:\\Music.mp3\\notes"));
+    CHECK(!player_is_audio(L"C:\\Music\\song"));
+    fx_file(L"song.mp3", "s");
+    char jp[MAX_PATH * 6];
+    json_path(L"song.mp3", jp, sizeof jp);
+    char *path = line("{\"event\":\"property-change\",\"id\":1,\"name\":\"path\",\"data\":\"%s\"}", jp);
+    const char *script[] = {
+        path,
+        "{\"event\":\"file-loaded\"}",
+        "{\"event\":\"property-change\",\"id\":3,\"name\":\"duration\",\"data\":200.0}",
+        "{\"event\":\"playback-restart\"}",
+        "{\"event\":\"property-change\",\"id\":2,\"name\":\"time-pos\",\"data\":42}",
+        "{\"event\":\"property-change\",\"id\":4,\"name\":\"pause\",\"data\":true}",
+        "CLOSE",
+        NULL,
+    };
+    Fake f;
+    fake_start(&f, script);
+    follow(&f, L"song.mp3");
+    fake_end(&f);
+    CHECK(player_wait(3000));
+    WatchInfo w;
+    CHECK(!info(L"song.mp3", &w));   /* a song is not put in Continue watching */
+    free(path);
+}
+
 TEST(quitting_saves_and_returns) {
     fx_file(L"quiet.mp4", "q");
     char jp[MAX_PATH * 6];
@@ -427,6 +457,7 @@ int main(void) {
     RUN(zero_before_the_start_seek_keeps_progress);
     RUN(a_playlist_moves_to_another_file);
     RUN(private_playback_saves_nothing);
+    RUN(audio_plays_without_watch_history);
     RUN(quitting_saves_and_returns);
     RUN(finding_mpv);
     RUN(finding_vlc);

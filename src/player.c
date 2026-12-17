@@ -141,6 +141,29 @@ PlayerKind player_default_app(const wchar_t *path) {
     return PLAYER_PREFERRED;
 }
 
+/* The extension of path (no dot) in lower-case ASCII, or "" if it has none or it is too long. */
+static void ext_of(const wchar_t *path, char *out, int cap) {
+    out[0] = 0;
+    const wchar_t *ext = path ? wcsrchr(path, L'.') : NULL;
+    if (!ext || wcschr(ext, L'\\') || wcschr(ext, L'/')) return;
+    int n = 0;
+    for (const wchar_t *p = ext + 1; *p; p++) {
+        if (n + 1 >= cap || *p > 127) { out[0] = 0; return; }
+        out[n++] = (char)(*p >= L'A' && *p <= L'Z' ? *p + 32 : *p);
+    }
+    out[n] = 0;
+}
+
+bool player_is_audio(const wchar_t *path) {
+    static const char *const exts[] = { "mp3", "m4a", "aac", "flac", "wav", "ogg", "oga", "opus", "wma", "aif",
+                                        "aiff", "alac", "ape", "wv", "mka", "ac3", "dts", "mp2", "amr" };
+    char e[8];
+    ext_of(path, e, sizeof e);
+    for (size_t i = 0; e[0] && i < countof(exts); i++)
+        if (!strcmp(e, exts[i])) return true;
+    return false;
+}
+
 void player_set_preferred(PlayerKind k) { db_set_text("player", k == PLAYER_VLC ? "vlc" : "mpv"); }
 
 bool player_available(PlayerKind k) {
@@ -281,7 +304,10 @@ static void begin(Track *t, const wchar_t *path) {
     t->name = name;
     t->pos = t->dur = -1;
     t->have_key = watch_identify(path, &t->key);
-    t->session = t->have_key ? watch_begin(&t->key, name) : 0;
+    char e[8];
+    ext_of(path, e, sizeof e);
+    /* only a video gets a session: a song must not go in Continue watching */
+    t->session = t->have_key && watch_is_video(e, (int)strlen(e)) ? watch_begin(&t->key, name) : 0;
 }
 
 static bool same_path(const Track *t, const wchar_t *p) {

@@ -319,7 +319,9 @@ int shell_places(Place *out, int max) {
     };
     int n = 0;
     for (int i = 0; i < countof(known) && n < max; i++) {
-        wchar_t *path = plat_known_folder(known[i].id, 0);
+        /* DONT_VERIFY: a folder on a drive that isn't ready yet (Music on F: at sign-in) is still a place. With
+           the check, Windows gives no path, the place is gone for the whole run, and its pin loses its icon. */
+        wchar_t *path = plat_known_folder(known[i].id, PLAT_KNOWN_DONT_VERIFY);
         if (path) {
             Place *p = &out[n];
             memset(p, 0, sizeof *p);
