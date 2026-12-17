@@ -172,12 +172,12 @@ static void breadcrumbs(Tab *t) {
     wchar_t cur[ADDR_MAX];
     wcsncpy(cur, t->path, ADDR_MAX - 1);
     cur[ADDR_MAX - 1] = 0;
-    wchar_t stack[64][MAX_PATH];
+    wchar_t stack[64][PLAT_PATH_MAX];
     int depth = 0;
     for (;;) {
         if (depth < 64) {
-            wcsncpy(stack[depth], cur, MAX_PATH - 1);
-            stack[depth][MAX_PATH - 1] = 0;
+            wcsncpy(stack[depth], cur, PLAT_PATH_MAX - 1);
+            stack[depth][PLAT_PATH_MAX - 1] = 0;
             depth++;
         }
         wchar_t up[ADDR_MAX];
@@ -261,6 +261,11 @@ static void classify_if_changed(Tab *t) {
     static wchar_t w[ADDR_MAX];
     w_from_u8(w, ADDR_MAX, app.addr, -1);
     addr_classify(w, address_workdir(), &app.cls);
+    if (app.cls.kind == ADDR_COMMAND || ui_cmdline_on()) {   /* the ":" line has its own rows */
+        app.sugg_count = 0;
+        app.sugg_sel = -1;
+        return;
+    }
     app.sugg_count = addr_suggest(w, address_workdir(), app.sugg, 6);
     for (int i = 0; i < app.sugg_count; i++) u8_from_w(app.sugg_u8[i], ADDR_MAX, app.sugg[i], -1);
     add_recent(t);
@@ -336,6 +341,7 @@ void ui_review_run(void) {
     static wchar_t w[ADDR_MAX], err[512];
     static AddrResult r;
     w_from_u8(w, ADDR_MAX, app.review_text, -1);
+    if (ui_cmdline_review_run(active_tab(), app.review_text)) return;   /* ":" commands */
     addr_classify(w, address_workdir(), &r);
     if (addr_run(&r, address_workdir(), err, 512)) { history_add(HIST_COMMAND, app.review_text); app_end_edit(); }
     else { char msg[600]; u8_from_w(msg, sizeof msg, err, -1); app_toast("%s", msg); }
@@ -343,12 +349,13 @@ void ui_review_run(void) {
 
 static void address_field(Tab *t) {
     classify_if_changed(t);
-    bool cmd = is_command(app.cls.kind) || app.addr[0] == '>';
+    bool line = ui_cmdline_on();
+    bool cmd = is_command(app.cls.kind) || app.addr[0] == '>' || line;
     if (cmd) {   /* the command indicator: Enter will run this */
         bare_row(.id = BARE_ID("cmd_badge"), .height = 22, .pad = { 0, 8, 0, 6 }, .gap = 5, .align = BARE_CENTER,
                  .radius = 11, .color = L.liquid ? BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, 150) : L.accent) {
             ui_icon(IC_CMD, 11, L.on_accent);
-            bare_text(app.cls.kind == ADDR_EXEC ? "Run" : "CMD", .font = app.font, .size = 11, .weight = BARE_SEMIBOLD,
+            bare_text(line ? "Command" : app.cls.kind == ADDR_EXEC ? "Run" : "CMD", .font = app.font, .size = 11, .weight = BARE_SEMIBOLD,
                       .color = L.on_accent, .nowrap = true);
         }
     }
@@ -356,7 +363,7 @@ static void address_field(Tab *t) {
     plain.pad.top = plain.pad.bottom = (28 - L.font * 1.3f) / 2;   /* the line centred in 28 px */
     BareTextStyle ts = { .font = app.font, .size = L.font + (L.liquid ? 0.5f : 0), .color = L.text };
     BareState s = bare_input(app.addr, sizeof app.addr, .id = BARE_ID("address"), .label = "Address", .style = &plain, .text_style = &ts,
-                             .width = BARE_GROW, .caret = L.accent);
+                             .width = BARE_GROW, .caret = L.accent, .keep_tab = line);
     field_was_focused = s.focused;
     if (s.changed) {
         const char *clip = bare_clipboard();
@@ -369,6 +376,7 @@ static void address_field(Tab *t) {
         }
         app.sugg_sel = -1;
     }
+    if (ui_cmdline_field(t, s)) return;   /* ":" text: its own keys, and Enter */
     if (s.focused && app.sugg_count) {
         int move = bare_key_pressed(BARE_KEY_DOWN) ? 1 : bare_key_pressed(BARE_KEY_UP) ? -1 : 0;
         if (move) {   /* arrows pick a suggestion into the text; they never run anything */
@@ -548,7 +556,7 @@ static bool popup_row(BareId id, uint32_t glyph, const char *title, const char *
 void ui_address_popup(void);
 void ui_address_popup(void) {
     Tab *t = active_tab();
-    bool show = app.editing && t && (app.cls.kind != ADDR_EMPTY || app.sugg_count) && !app.review_open;
+    bool show = app.editing && t && (app.cls.kind != ADDR_EMPTY || app.sugg_count || ui_cmdline_on()) && !app.review_open;
     app.suggest_hovered = false;
     if (!show) return;
     char line[ADDR_MAX + 128], detail[ADDR_MAX + 128];
@@ -564,6 +572,7 @@ void ui_address_popup(void) {
                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
                 .shadow = L.float_shadow, .animate = L.ui) {
         app.suggest_hovered = bare_this().hovered;
+        if (ui_cmdline_on()) { ui_cmdline_popup(t); goto done; }
         switch (app.cls.kind) {
         case ADDR_FOLDER:
             snprintf(line, sizeof line, "Open %s", p8);
@@ -624,6 +633,7 @@ void ui_address_popup(void) {
                 break;
             }
         }
+    done:;
     }
 }
 
@@ -769,9 +779,9 @@ static void search_pill(Tab *t, float w) {
 }
 
 static const char *greeting(void) {
-    SYSTEMTIME st;
-    GetLocalTime(&st);
-    return st.wHour < 5 ? "Good night" : st.wHour < 12 ? "Good morning" : st.wHour < 18 ? "Good afternoon" : "Good evening";
+    PlatDate st;
+    plat_date_now(&st);
+    return st.hour < 5 ? "Good night" : st.hour < 12 ? "Good morning" : st.hour < 18 ? "Good afternoon" : "Good evening";
 }
 
 void ui_header(void) {

@@ -3,6 +3,8 @@
  * Conqueror [folder]: opens the folder (or selects a file in its folder);
  * without one, Home. */
 #include "app.h"
+#include "plat/plat_ui.h"
+#include "ui_commands.h"
 #include "arcview.h"
 #include "sizes.h"
 #include "catalog.h"
@@ -10,10 +12,6 @@
 #include "db.h"
 #include "posters.h"
 
-#include <windows.h>
-#include <shellapi.h>
-#include <objbase.h>
-#include <ole2.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -131,7 +129,8 @@ void app_close_tab(int i) {
 }
 
 static struct {
-    HANDLE event, process;
+    PlatEvent *event;
+    PlatProc *process;
     uint32_t uid, nav;
     uint64_t started, focus;
     ViewMode mode;
@@ -139,14 +138,14 @@ static struct {
     bool desc;
     char token[40], filter[256];
 } moving_tab;
-static HANDLE tab_arrival_event;
+static PlatEvent *tab_arrival_event;
 
 static void event_name(const wchar_t *token, wchar_t *name, int cap) {
     swprintf(name, (size_t)cap, L"Local\\Conqueror.MoveTab.%ls", token);
 }
 
 static wchar_t *window_environment(void) {
-    wchar_t *env = GetEnvironmentStringsW();
+    wchar_t *env = plat_env_block();
     if (!env) return NULL;
     const wchar_t *end = env;
     while (*end) end += wcslen(end) + 1;
@@ -161,7 +160,7 @@ static wchar_t *window_environment(void) {
             out += wcslen(p) + 1;
         }
     }
-    FreeEnvironmentStringsW(env);
+    plat_env_block_free(env);
     return copy;
 }
 
@@ -169,33 +168,31 @@ void app_move_tab_to_window(void) {
     if (moving_tab.event || !app.tab_count) return;
     if (db_status() == DB_NOT_SAVED) { app_toast("Moving a tab to a new window needs writable saved state."); return; }
     wchar_t exe[32768], args[32860], token[40], name[70];
-    DWORD n = GetModuleFileNameW(NULL, exe, countof(exe));
-    GUID guid;
-    if (!n || n >= countof(exe) || FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(&guid, token, countof(token))) {
+    int n = plat_exe_path(exe, countof(exe));
+    if (!n || !plat_guid_text(token)) {
         app_toast("Couldn't prepare a new window.");
         return;
     }
     wchar_t *env = window_environment();
     if (!env) return;
     event_name(token, name, countof(name));
-    HANDLE done = CreateEventW(NULL, FALSE, FALSE, name);
+    PlatEvent *done = plat_event_new_named(name, false, false);
     Tab *t = app.tabs[app.active];
     u8_from_w(moving_tab.token, sizeof moving_tab.token, token, -1);
     bool staged = done && session_stage_tab(t, moving_tab.token);
-    STARTUPINFOW si = { sizeof si };
-    PROCESS_INFORMATION pi = { 0 };
-    bool launched = staged && swprintf(args, countof(args), L"\"%ls\" --take-tab %ls", exe, token) >= 0 &&
-                    CreateProcessW(exe, args, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT, env, NULL, &si, &pi);
+    PlatProcSpec spec = { .exe = exe, .cmdline = args, .env = env, .flags = PLAT_PROC_UNICODE_ENV };
+    PlatProc *proc = staged && swprintf(args, countof(args), L"\"%ls\" --take-tab %ls", exe, token) >= 0
+                   ? plat_proc_start(&spec) : NULL;
+    bool launched = proc != NULL;
     free(env);
     if (!launched) {
         if (staged) session_drop_staged_tab(moving_tab.token);
-        if (done) CloseHandle(done);
+        plat_event_free(done);
         app_toast("Couldn't open a new window. The tab is still here.");
         return;
     }
-    CloseHandle(pi.hThread);
     moving_tab.event = done;
-    moving_tab.process = pi.hProcess;
+    moving_tab.process = proc;
     moving_tab.uid = t->uid;
     moving_tab.nav = t->nav;
     moving_tab.mode = t->mode;
@@ -203,17 +200,17 @@ void app_move_tab_to_window(void) {
     moving_tab.sort = t->sort;
     moving_tab.desc = t->desc;
     strcpy(moving_tab.filter, t->filter);
-    moving_tab.started = GetTickCount64();
+    moving_tab.started = plat_ticks_ms();
     bare_wake_in(0.1f);
 }
 
 static void move_tab_update(void) {
     if (!moving_tab.event) return;
-    bool arrived = WaitForSingleObject(moving_tab.event, 0) == WAIT_OBJECT_0;
-    bool exited = WaitForSingleObject(moving_tab.process, 0) == WAIT_OBJECT_0;
-    if (!arrived && !exited && GetTickCount64() - moving_tab.started < 10000) { bare_wake_in(0.1f); return; }
-    CloseHandle(moving_tab.event);
-    CloseHandle(moving_tab.process);
+    bool arrived = plat_wait(moving_tab.event, 0);
+    bool exited = plat_wait(moving_tab.process, 0);
+    if (!arrived && !exited && plat_ticks_ms() - moving_tab.started < 10000) { bare_wake_in(0.1f); return; }
+    plat_event_free(moving_tab.event);
+    plat_proc_free(moving_tab.process);
     moving_tab.event = NULL;
     if (!arrived) {
         session_drop_staged_tab(moving_tab.token);
@@ -274,12 +271,12 @@ void app_end_edit(void) {
 /* ---- start-up ------------------------------------------------------------------------------- */
 
 static BareFont load_font(const wchar_t *file) {
-    wchar_t dir[MAX_PATH], path[MAX_PATH];
-    GetWindowsDirectoryW(dir, MAX_PATH);
-    _snwprintf(path, MAX_PATH, L"%ls\\Fonts\\%ls", dir, file);
-    path[MAX_PATH - 1] = 0;
-    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return 0;
-    char u8[MAX_PATH * 3];
+    wchar_t dir[PLAT_PATH_MAX], path[PLAT_PATH_MAX];
+    plat_os_dir(dir, PLAT_PATH_MAX);
+    _snwprintf(path, PLAT_PATH_MAX, L"%ls\\Fonts\\%ls", dir, file);
+    path[PLAT_PATH_MAX - 1] = 0;
+    if (plat_attrs(path) == PLAT_ATTR_INVALID) return 0;
+    char u8[PLAT_PATH_MAX * 3];
     u8_from_w(u8, sizeof u8, path, -1);
     return bare_font_load(u8);
 }
@@ -308,23 +305,22 @@ static bool saving;                 /* settings_load: off for a run whose look w
  * folder, or a file's folder with the file selected. Home when there's neither. */
 static void open_start(void) {
     int argc = 0;
-    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    wchar_t **argv = plat_args(&argc);
     if (argv && argc == 3 && !wcscmp(argv[1], L"--take-tab")) {
-        GUID guid;
         wchar_t id[40], name[70];
         Tab *tab = NULL;
-        if (SUCCEEDED(CLSIDFromString(argv[2], &guid)) && StringFromGUID2(&guid, id, countof(id))) {
+        if (plat_guid_normalize(argv[2], id)) {
             char token[40];
             u8_from_w(token, sizeof token, id, -1);
             event_name(id, name, countof(name));
-            HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+            PlatEvent *event = plat_event_open_named(name);
             if (event) {
                 tab = session_take_tab(token);
                 if (tab) { insert_tab(tab, true); tab_arrival_event = event; }
-                else CloseHandle(event);
+                else plat_event_free(event);
             }
         }
-        LocalFree(argv);
+        plat_args_free(argv);
         if (!tab) { app_new_tab(LOC_HOME, NULL, true); app_toast("The tab couldn't be restored in this window."); }
         return;   /* the other window still owns the shared startup session */
     }
@@ -332,7 +328,7 @@ static void open_start(void) {
     bool opened = false;
     if (argv && argc > 1) {
         wchar_t cwd[ADDR_MAX], full[ADDR_MAX];
-        GetCurrentDirectoryW(countof(cwd), cwd);
+        plat_current_dir(cwd, countof(cwd));
         AddrResult r;
         addr_classify(argv[1], cwd, &r);
         if (r.kind == ADDR_FOLDER || (r.kind == ADDR_FILE && arcview_is_archive_name(r.path))) {
@@ -346,7 +342,7 @@ static void open_start(void) {
     }
     char missing[ADDR_MAX * 3] = "";
     if (argv && argc > 1 && !opened) u8_from_w(missing, sizeof missing, path_leaf(argv[1]), -1);
-    if (argv) LocalFree(argv);
+    plat_args_free(argv);
     if (!opened && !restored) app_new_tab(LOC_HOME, NULL, true);
     if (missing[0]) app_toast("Couldn't find \"%s\". Opened Home instead.", missing);
 }
@@ -670,11 +666,7 @@ static void frame(void) {
 }
 
 static double precise_ms(void) {
-    static LARGE_INTEGER freq;
-    LARGE_INTEGER now;
-    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&now);
-    return (double)now.QuadPart * 1000.0 / (double)freq.QuadPart;
+    return (double)plat_perf_counter() * 1000.0 / (double)plat_perf_frequency();
 }
 
 /* Start marks for the CONQUEROR_FRAMETIMES log: the time from process creation to each start-up phase. */
@@ -682,12 +674,9 @@ static struct { const char *name; double ms; } marks[24];
 static int mark_count;
 
 static double since_created(void) {
-    FILETIME created, x1, x2, x3, now;
-    GetProcessTimes(GetCurrentProcess(), &created, &x1, &x2, &x3);
-    GetSystemTimePreciseAsFileTime(&now);
-    ULARGE_INTEGER a = { .LowPart = created.dwLowDateTime, .HighPart = created.dwHighDateTime },
-                   b = { .LowPart = now.dwLowDateTime, .HighPart = now.dwHighDateTime };
-    return (double)(b.QuadPart - a.QuadPart) / 10000.0;
+    uint64_t created = 0;
+    plat_process_times(&created, NULL, NULL);
+    return (double)(plat_time_now() - created) / 10000.0;
 }
 
 static void mark(const char *name) {
@@ -697,8 +686,7 @@ static void mark(const char *name) {
 int main(void) {
     mark("main");
     bare_prepare();                 /* the GPU device is made on a thread while the setup below runs */
-    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    HRESULT ole = OleInitialize(NULL);
+    plat_ui_thread_begin();
     mark("ole");
     db_open();                      /* saved state; problems are told once the window is up */
     mark("db");
@@ -727,6 +715,7 @@ int main(void) {
     watch_load();
     sizes_load(app_wake);
     mark("loads");
+    ui_commands_init();
     ui_arc_init();                  /* before a restored tab lists an archive */
     mark("arc");
     media_load();
@@ -781,8 +770,8 @@ int main(void) {
         frame();
         ui_dnd_after_frame();
         if (tab_arrival_event) {
-            SetEvent(tab_arrival_event);
-            CloseHandle(tab_arrival_event);
+            plat_event_set(tab_arrival_event);
+            plat_event_free(tab_arrival_event);
             tab_arrival_event = NULL;
         }
         if (frame_no == 1) mark("frame 1 built");
@@ -792,7 +781,7 @@ int main(void) {
     if (ft) fclose(ft);
 
     session_save(true);             /* with the latest scroll and focus */
-    if (tab_arrival_event) CloseHandle(tab_arrival_event);
+    plat_event_free(tab_arrival_event);
     for (int i = 0; i < app.tab_count; i++) tab_free(app.tabs[i]);
     if (app.pane2) tab_free(app.pane2);
     for (int i = 0; i < app.closed_count; i++) tabstate_free(&app.closed[i]);
@@ -815,7 +804,6 @@ int main(void) {
     shell_quit();
     clip_flush();
     bare_quit();
-    if (SUCCEEDED(ole)) OleUninitialize();
-    CoUninitialize();
+    plat_ui_thread_end();
     return 0;
 }

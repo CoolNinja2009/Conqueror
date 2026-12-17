@@ -2,13 +2,12 @@
  * "ConquerorArc.exe --pipe <in> <out>" (two inherited pipe handles). The request, the passwords and the answers come
  * as frames (proto.h). The engine runs on the main thread; a reader thread takes CANCEL, PASSWORD and ANSWER frames
  * and gives them to the engine through one slot and an event. 7z.dll is loaded by full path from this folder. */
-#include <windows.h>
-#include <shellapi.h>
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "../plat/plat.h"
+#include "../plat/plat_worker.h"
 #include "engine.h"
 #include "proto.h"
 
@@ -17,16 +16,16 @@
 #define MAX_PASSWORD_TRIES 20
 
 typedef struct Worker {
-    HANDLE in, out;
-    CRITICAL_SECTION send_lock;
-    volatile LONG cancel, broken, protocol, declined;
-    HANDLE answer;           /* auto-reset: a PASSWORD or ANSWER frame, or a cancel */
+    PlatFile *in, *out;
+    PlatLock send_lock;
+    PlatAtomic cancel, broken, protocol, declined;
+    PlatEvent *answer;       /* automatic reset: a PASSWORD or ANSWER frame, or a cancel */
     /* the slot, written by the reader thread before it sets answer */
     wchar_t pw[512];
-    LONG pw_given;
-    LONG rule, all;
+    PlatAtomic pw_given;
+    PlatAtomic rule, all;
     /* progress and list batches (engine thread only) */
-    ULONGLONG last_progress;
+    uint64_t last_progress;
     ArcPhase last_phase;
     PBuf entries;
     uint32_t entry_count;
@@ -35,49 +34,49 @@ typedef struct Worker {
 static Worker w;
 
 static void send_frame(uint32_t type, PBuf *b) {
-    if (b->bad) { InterlockedExchange(&w.protocol, 1); return; }
-    EnterCriticalSection(&w.send_lock);
+    if (b->bad) { plat_atomic_set(&w.protocol, 1); return; }
+    plat_lock(&w.send_lock);
     if (!w.broken && !proto_send(w.out, type, b->p, (uint32_t)b->n)) {
-        InterlockedExchange(&w.broken, 1);
-        InterlockedExchange(&w.cancel, 1);
+        plat_atomic_set(&w.broken, 1);
+        plat_atomic_set(&w.cancel, 1);
     }
-    LeaveCriticalSection(&w.send_lock);
+    plat_unlock(&w.send_lock);
 }
 
 /* ---- the reader thread --------------------------------------------------------------------------------- */
 
-static DWORD WINAPI reader(void *arg) {
+static unsigned reader(void *arg) {
     (void)arg;
     for (;;) {
         uint32_t type, len;
         uint8_t *p;
         int got = proto_read(w.in, &type, &p, &len);
         if (got <= 0) {
-            if (got < 0) InterlockedExchange(&w.protocol, 1);
-            else InterlockedExchange(&w.broken, 1);
-            InterlockedExchange(&w.cancel, 1);
-            SetEvent(w.answer);
+            if (got < 0) plat_atomic_set(&w.protocol, 1);
+            else plat_atomic_set(&w.broken, 1);
+            plat_atomic_set(&w.cancel, 1);
+            plat_event_set(w.answer);
             return 0;
         }
         PRd d = { p, p + len, false };
         if (type == P_CANCEL) {
-            InterlockedExchange(&w.cancel, 1);
-            SetEvent(w.answer);
+            plat_atomic_set(&w.cancel, 1);
+            plat_event_set(w.answer);
         } else if (type == P_PASSWORD) {
             uint32_t given = pr_u32(&d);
             pr_str_to(&d, w.pw, sizeof w.pw / sizeof w.pw[0]);
-            InterlockedExchange(&w.pw_given, given && !d.bad);
-            SetEvent(w.answer);
+            plat_atomic_set(&w.pw_given, given && !d.bad);
+            plat_event_set(w.answer);
         } else if (type == P_ANSWER) {
-            InterlockedExchange(&w.rule, (LONG)pr_u32(&d));
-            InterlockedExchange(&w.all, (LONG)pr_u32(&d));
-            SetEvent(w.answer);
+            plat_atomic_set(&w.rule, (long)pr_u32(&d));
+            plat_atomic_set(&w.all, (long)pr_u32(&d));
+            plat_event_set(w.answer);
         } else {
-            InterlockedExchange(&w.protocol, 1);   /* a second START, or an unknown frame */
-            InterlockedExchange(&w.cancel, 1);
-            SetEvent(w.answer);
+            plat_atomic_set(&w.protocol, 1);   /* a second START, or an unknown frame */
+            plat_atomic_set(&w.cancel, 1);
+            plat_event_set(w.answer);
         }
-        SecureZeroMemory(p, len);
+        plat_secure_zero(p, len);
         free(p);
     }
 }
@@ -99,20 +98,20 @@ static bool on_password(void *u, bool wrong, wchar_t *buf, int cap) {
     (void)u;
     if (w.cancel) return false;
     flush_entries();
-    InterlockedExchange(&w.pw_given, 0);
-    ResetEvent(w.answer);
+    plat_atomic_set(&w.pw_given, 0);
+    plat_event_reset(w.answer);
     PBuf b = { 0 };
     pb_u32(&b, wrong ? 1 : 0);
     send_frame(P_ASK_PASSWORD, &b);
     pb_free(&b);
-    WaitForSingleObject(w.answer, INFINITE);
+    plat_wait(w.answer, PLAT_FOREVER);
     bool ok = !w.cancel && w.pw_given;
     if (ok) wcsncpy_s(buf, (size_t)cap, w.pw, _TRUNCATE);
     else if (!w.cancel) {
-        InterlockedExchange(&w.declined, 1);   /* no password: the job is cancelled */
-        InterlockedExchange(&w.cancel, 1);
+        plat_atomic_set(&w.declined, 1);   /* no password: the job is cancelled */
+        plat_atomic_set(&w.cancel, 1);
     }
-    SecureZeroMemory(w.pw, sizeof w.pw);
+    plat_secure_zero(w.pw, sizeof w.pw);
     return ok;
 }
 
@@ -120,7 +119,7 @@ static ArcRule on_conflict(void *u, const wchar_t *rel, uint64_t new_size, uint6
                            uint64_t old_mtime, bool *for_all) {
     (void)u;
     if (w.cancel) return ARC_RULE_ASK;
-    ResetEvent(w.answer);
+    plat_event_reset(w.answer);
     PBuf b = { 0 };
     pb_str(&b, rel);
     pb_u64(&b, new_size);
@@ -129,7 +128,7 @@ static ArcRule on_conflict(void *u, const wchar_t *rel, uint64_t new_size, uint6
     pb_u64(&b, old_mtime);
     send_frame(P_ASK_CONFLICT, &b);
     pb_free(&b);
-    WaitForSingleObject(w.answer, INFINITE);
+    plat_wait(w.answer, PLAT_FOREVER);
     if (w.cancel) return ARC_RULE_ASK;
     ArcRule rule = (ArcRule)w.rule;
     if (rule != ARC_RULE_REPLACE && rule != ARC_RULE_SKIP && rule != ARC_RULE_KEEP_BOTH) rule = ARC_RULE_ASK;
@@ -139,7 +138,7 @@ static ArcRule on_conflict(void *u, const wchar_t *rel, uint64_t new_size, uint6
 
 static void on_progress(void *u, ArcPhase phase, uint64_t done, uint64_t total) {
     (void)u;
-    ULONGLONG now = GetTickCount64();
+    uint64_t now = plat_ticks_ms();
     if (phase == w.last_phase && now - w.last_progress < PROGRESS_MS) return;
     w.last_phase = phase;
     w.last_progress = now;
@@ -217,25 +216,24 @@ static bool read_request(PBuf *req) {
         if (got <= 0) return false;
         bool ok = (type == P_START || type == P_START_PART) && req->n + len <= PROTO_MAX_REQUEST;
         if (ok) pb_raw(req, p, len);
-        SecureZeroMemory(p, len);
+        plat_secure_zero(p, len);
         free(p);
         if (!ok || req->bad) return false;
         if (type == P_START) return true;
     }
 }
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show) {
-    (void)inst; (void)prev; (void)cmd; (void)show;
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
-    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+int main(void) {   /* a window program without a window: CMakeLists.txt gives the entry point */
+    plat_quiet_all_errors();
+    plat_lib_safe_search();
     int argc = 0;
-    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    wchar_t **argv = plat_args(&argc);
     if (!argv || argc != 4 || wcscmp(argv[1], L"--pipe")) return 2;
-    w.in = (HANDLE)(uintptr_t)_wcstoui64(argv[2], NULL, 10);
-    w.out = (HANDLE)(uintptr_t)_wcstoui64(argv[3], NULL, 10);
-    LocalFree(argv);
-    InitializeCriticalSection(&w.send_lock);
-    w.answer = CreateEventW(NULL, FALSE, FALSE, NULL);
+    w.in = plat_worker_pipe_open(wcstoull(argv[2], NULL, 10));
+    w.out = plat_worker_pipe_open(wcstoull(argv[3], NULL, 10));
+    plat_args_free(argv);
+    plat_lock_init(&w.send_lock);
+    w.answer = plat_event_new(false, false);
 
     PBuf raw = { 0 };
     if (!read_request(&raw)) {
@@ -249,16 +247,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show) {
     pb_free(&raw);
     if (!parsed) { done_with(ARC_PROTOCOL); return 3; }
 
-    wchar_t dll[MAX_PATH];
-    DWORD n = GetModuleFileNameW(NULL, dll, MAX_PATH);
-    wchar_t *cut = n && n < MAX_PATH ? wcsrchr(dll, L'\\') : NULL;
-    if (!cut || wcscpy_s(cut + 1, MAX_PATH - (size_t)(cut + 1 - dll), L"7z.dll") != 0 || !arc_engine_load(dll)) {
+    wchar_t dll[PLAT_PATH_MAX];
+    int n = plat_exe_path(dll, PLAT_PATH_MAX);
+    wchar_t *cut = n ? wcsrchr(dll, L'\\') : NULL;
+    if (!cut || wcscpy_s(cut + 1, PLAT_PATH_MAX - (size_t)(cut + 1 - dll), L"7z.dll") != 0 || !arc_engine_load(dll)) {
         proto_free_request(&r);
         done_with(ARC_NOT_AVAILABLE);
         return 4;
     }
 
-    HANDLE th = CreateThread(NULL, 0, reader, NULL, 0, NULL);
+    PlatThread *th = plat_thread_start(reader, NULL);
     if (!th) { proto_free_request(&r); done_with(ARC_IO); return 5; }
     ArcIO io;
     memset(&io, 0, sizeof io);
@@ -281,7 +279,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show) {
     if (w.protocol) res.status = ARC_PROTOCOL;
     else if (w.declined && (res.status == ARC_NO_PASSWORD || res.status == ARC_CANCELLED)) res.status = ARC_CANCELLED;
     send_done(&res);
-    SecureZeroMemory(w.pw, sizeof w.pw);
+    plat_secure_zero(w.pw, sizeof w.pw);
     pb_free(&w.entries);
     proto_free_request(&r);
     return 0;   /* the reader thread ends with the process */

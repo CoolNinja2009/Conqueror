@@ -15,10 +15,10 @@
  * Conqueror.exe (or in its mpv folder), PATH, winget's Links folder (its mpv package is a portable one), then
  * Windows' App Paths entry for mpv.exe (where mpv's own installer registers it).
  *
- * VLC plays in ConquerorVLC.exe (src/vlc_helper.c), a LibVLC 3 window next to Conqueror.exe that serves the
- * same IPC events on a pipe it creates, so both are followed the same way and saved as "mpv" or "vlc". LibVLC is
- * found in the vlc folder next to Conqueror.exe, then CONQUEROR_VLC_DIR, then an installed VLC (VideoLAN's
- * InstallDir key). The "player" setting ("mpv" or "vlc") picks one; when it isn't there, the other plays. */
+ * VLC plays in ConquerorVLC.exe (src/plat/win/apps/vlc_helper.c), a LibVLC 3 window next to Conqueror.exe that
+ * serves the same IPC events on a pipe it creates, so both are followed the same way and saved as "mpv" or "vlc".
+ * LibVLC is found in the vlc folder next to Conqueror.exe, then CONQUEROR_VLC_DIR, then an installed VLC
+ * (VideoLAN's InstallDir key). The "player" setting ("mpv" or "vlc") picks one; when it isn't there, the other plays. */
 #ifndef SPLORER_PLAYER_H
 #define SPLORER_PLAYER_H
 

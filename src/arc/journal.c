@@ -1,11 +1,10 @@
 /* journal.c: the recovery journal (journal.h). A binary file: "CONQARC1", the state (1 writing, 2 publishing),
  * the count, then each temporary and final path as a length and UTF-16 units. */
-#include <windows.h>
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "../plat/plat_file.h"
 #include "journal.h"
 
 #define JLONG 32768
@@ -29,9 +28,9 @@ void arc_journal_path(const wchar_t *journal_dir, uint32_t job_id, wchar_t *out,
     jjoin(out, cap, journal_dir, name);
 }
 
-static bool put(HANDLE h, const void *p, DWORD n) {
-    DWORD w = 0;
-    return WriteFile(h, p, n, &w, NULL) && w == n;
+static bool put(PlatFile *h, const void *p, uint32_t n) {
+    uint32_t w = 0;
+    return plat_file_write(h, p, n, &w) && w == n;
 }
 
 bool arc_journal_save(const wchar_t *path, bool publishing, const wchar_t *const *temps,
@@ -39,30 +38,30 @@ bool arc_journal_save(const wchar_t *path, bool publishing, const wchar_t *const
     wchar_t *tmp = malloc(JLONG * sizeof *tmp);
     if (!tmp) return false;
     swprintf(tmp, JLONG, L"%ls.new", path);
-    HANDLE h = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_WRITE_THROUGH, NULL);
-    if (h == INVALID_HANDLE_VALUE) { free(tmp); return false; }
+    PlatFile *h = plat_file_open(tmp, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS | PLAT_OPEN_WRITE_THROUGH);
+    if (!h) { free(tmp); return false; }
     uint32_t state = publishing ? 2 : 1, n = (uint32_t)count;
     bool ok = put(h, "CONQARC1", 8) && put(h, &state, 4) && put(h, &n, 4);
     for (int i = 0; ok && i < count; i++) {
         const wchar_t *s[2] = { temps[i], finals[i] ? finals[i] : L"" };
         for (int k = 0; ok && k < 2; k++) {
             uint32_t len = (uint32_t)wcslen(s[k]);
-            ok = put(h, &len, 4) && put(h, s[k], len * (DWORD)sizeof(wchar_t));
+            ok = put(h, &len, 4) && put(h, s[k], len * (uint32_t)sizeof(wchar_t));
         }
     }
-    ok = ok && FlushFileBuffers(h);
-    CloseHandle(h);
-    ok = ok && MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-    if (!ok) DeleteFileW(tmp);
+    ok = ok && plat_file_flush(h);
+    plat_file_close(h);
+    ok = ok && plat_move(tmp, path, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH);
+    if (!ok) plat_delete_file(tmp);
     free(tmp);
     return ok;
 }
 
 bool arc_journal_write(const wchar_t *journal_dir, uint32_t job_id, bool publishing, const wchar_t *const *temps,
                        const wchar_t *const *finals, int count) {
-    wchar_t path[MAX_PATH * 2];
-    CreateDirectoryW(journal_dir, NULL);
-    arc_journal_path(journal_dir, job_id, path, MAX_PATH * 2);
+    wchar_t path[PLAT_PATH_MAX * 2];
+    plat_make_dir(journal_dir);
+    arc_journal_path(journal_dir, job_id, path, PLAT_PATH_MAX * 2);
     return arc_journal_save(path, publishing, temps, finals, count);
 }
 
@@ -82,15 +81,15 @@ static wchar_t *get_str(const uint8_t **p, const uint8_t *end) {
 
 /* Handles one journal file and deletes it. false: it is not a journal (or it could not be read). */
 static bool recover_file(const wchar_t *path) {
-    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    LARGE_INTEGER sz;
+    PlatFile *h = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_READ);
+    if (!h) return false;
+    uint64_t sz = 0;
     uint8_t *buf = NULL;
-    DWORD got = 0;
-    bool ok = GetFileSizeEx(h, &sz) && sz.QuadPart >= 16 && sz.QuadPart < (64 << 20) &&
-              (buf = malloc((size_t)sz.QuadPart)) && ReadFile(h, buf, (DWORD)sz.QuadPart, &got, NULL) &&
-              got == (DWORD)sz.QuadPart && !memcmp(buf, "CONQARC1", 8);
-    CloseHandle(h);
+    uint32_t got = 0;
+    bool ok = plat_file_size(h, &sz) && sz >= 16 && sz < (64 << 20) &&
+              (buf = malloc((size_t)sz)) && plat_file_read(h, buf, (uint32_t)sz, &got) &&
+              got == (uint32_t)sz && !memcmp(buf, "CONQARC1", 8);
+    plat_file_close(h);
     wchar_t *lt = malloc(JLONG * sizeof *lt), *lf = malloc(JLONG * sizeof *lf);
     if (ok && lt && lf) {
         uint32_t state, n;
@@ -104,19 +103,19 @@ static bool recover_file(const wchar_t *path) {
             jlong(lf, JLONG, final);
             if (state == 2 && final[0]) {
                 /* publishing: the output was verified; finish the rename if it is not done */
-                if (GetFileAttributesW(lt) != INVALID_FILE_ATTRIBUTES) {
-                    SetFileAttributesW(lf, FILE_ATTRIBUTE_NORMAL);
-                    SetFileAttributesW(lt, FILE_ATTRIBUTE_NORMAL);
-                    MoveFileExW(lt, lf, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+                if (plat_attrs(lt) != PLAT_ATTR_INVALID) {
+                    plat_set_attrs(lf, PLAT_ATTR_NORMAL);
+                    plat_set_attrs(lt, PLAT_ATTR_NORMAL);
+                    plat_move(lt, lf, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH);
                 }
             } else {
-                SetFileAttributesW(lt, FILE_ATTRIBUTE_NORMAL);
-                DeleteFileW(lt);
+                plat_set_attrs(lt, PLAT_ATTR_NORMAL);
+                plat_delete_file(lt);
             }
             free(temp);
             free(final);
         }
-        DeleteFileW(path);
+        plat_delete_file(path);
     }
     free(lt);
     free(lf);
@@ -126,24 +125,24 @@ static bool recover_file(const wchar_t *path) {
 
 int arc_recover(const wchar_t *journal_dir) {
     if (!journal_dir) return 0;
-    wchar_t pattern[MAX_PATH * 2];
-    jjoin(pattern, MAX_PATH * 2, journal_dir, L"conq-*.job");
-    WIN32_FIND_DATAW fd;
-    HANDLE find = FindFirstFileW(pattern, &fd);
-    if (find == INVALID_HANDLE_VALUE) return 0;
+    wchar_t pattern[PLAT_PATH_MAX * 2];
+    jjoin(pattern, PLAT_PATH_MAX * 2, journal_dir, L"conq-*.job");
+    PlatDir *find = plat_dir_open(pattern, PLAT_DIR_PATTERN | PLAT_DIR_SHORT_NAMES);   /* as FindFirstFileW */
+    if (!find) return 0;
     int handled = 0;
-    do {
-        wchar_t path[MAX_PATH * 2];
-        jjoin(path, MAX_PATH * 2, journal_dir, fd.cFileName);
+    PlatDirEntry fd;
+    while (plat_dir_next(find, &fd)) {
+        wchar_t path[PLAT_PATH_MAX * 2];
+        jjoin(path, PLAT_PATH_MAX * 2, journal_dir, fd.name);
         if (recover_file(path)) handled++;
-    } while (FindNextFileW(find, &fd));
-    FindClose(find);
+    }
+    plat_dir_close(find);
     return handled;
 }
 
 int arc_recover_job(const wchar_t *journal_dir, uint32_t job_id) {
     if (!journal_dir) return 0;
-    wchar_t path[MAX_PATH * 2];
-    arc_journal_path(journal_dir, job_id, path, MAX_PATH * 2);
+    wchar_t path[PLAT_PATH_MAX * 2];
+    arc_journal_path(journal_dir, job_id, path, PLAT_PATH_MAX * 2);
     return recover_file(path) ? 1 : 0;
 }

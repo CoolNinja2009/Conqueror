@@ -1,7 +1,6 @@
 /* ui_rename.c: renaming several items at once (F2 with more than one selected). A sheet takes a new name with
  * # for numbers, find and replace, and a change of case, and shows every item before and after as it's typed,
  * with the ones that can't be renamed and why. Nothing changes until Rename. Engine: rename.c. */
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -96,14 +95,14 @@ static const char *issue_text(RenameIssue k) {
 
 static const char *error_text(uint32_t e) {
     switch (e) {
-    case ERROR_SHARING_VIOLATION:
-    case ERROR_LOCK_VIOLATION: return "it's open in another app";
-    case ERROR_ACCESS_DENIED: return "you don't have permission";
-    case ERROR_ALREADY_EXISTS:
-    case ERROR_FILE_EXISTS: return "the name is taken now";
-    case ERROR_FILE_NOT_FOUND:
-    case ERROR_PATH_NOT_FOUND: return "it was moved or deleted";
-    case ERROR_WRITE_PROTECT: return "the drive is read-only";
+    case PLAT_ERR_SHARING_VIOLATION:
+    case PLAT_ERR_LOCK_VIOLATION: return "it's open in another app";
+    case PLAT_ERR_ACCESS_DENIED: return "you don't have permission";
+    case PLAT_ERR_ALREADY_EXISTS:
+    case PLAT_ERR_FILE_EXISTS: return "the name is taken now";
+    case PLAT_ERR_FILE_NOT_FOUND:
+    case PLAT_ERR_PATH_NOT_FOUND: return "it was moved or deleted";
+    case PLAT_ERR_WRITE_PROTECT: return "the drive is read-only";
     default: return "Windows refused";
     }
 }

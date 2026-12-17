@@ -1,11 +1,11 @@
 /* arcview.c: archives as folders (arcview.h). */
-#include <windows.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wctype.h>
 
 #include "arcpath.h"
 #include "arcview.h"
+#include "plat/plat.h"
 #include "util.h"
 
 #define MAX_VIEWS 16
@@ -28,7 +28,7 @@ static wchar_t *wdup(const wchar_t *s, size_t n) {
 
 static void wipe(wchar_t **pw) {
     if (!*pw) return;
-    SecureZeroMemory(*pw, wcslen(*pw) * sizeof(wchar_t));
+    plat_secure_zero(*pw, wcslen(*pw) * sizeof(wchar_t));
     free(*pw);
     *pw = NULL;
 }
@@ -63,8 +63,8 @@ bool arcview_split(const wchar_t *path, wchar_t *archive, int archive_cap, wchar
         wchar_t *a = archive;
         memcpy(a, path, i * sizeof *a);
         a[i] = 0;
-        DWORD attr = GetFileAttributesW(a);
-        if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        uint32_t attr = plat_attrs(a);
+        if (attr == PLAT_ATTR_INVALID || (attr & PLAT_ATTR_DIRECTORY)) continue;
         const wchar_t *rest = path + i;
         while (*rest == L'\\') rest++;
         size_t r = wcslen(rest);
@@ -106,10 +106,10 @@ static void view_free(ArcView *v) {
 }
 
 static bool stat_file(const wchar_t *path, uint64_t *size, uint64_t *mtime) {
-    WIN32_FILE_ATTRIBUTE_DATA d;
-    if (!GetFileAttributesExW(path, GetFileExInfoStandard, &d)) return false;
-    *size = (uint64_t)d.nFileSizeHigh << 32 | d.nFileSizeLow;
-    *mtime = (uint64_t)d.ftLastWriteTime.dwHighDateTime << 32 | d.ftLastWriteTime.dwLowDateTime;
+    PlatStat d;
+    if (!plat_stat(path, &d)) return false;
+    *size = d.size;
+    *mtime = d.written;
     return true;
 }
 
@@ -228,16 +228,16 @@ static void list_ended(ArcView *v) {
         free_ents(v);
         v->state = AV_LOCKED;
         v->names_hidden = true;
-        v->error = ERROR_INVALID_PASSWORD;
+        v->error = PLAT_ERR_INVALID_PASSWORD;
         break;
     default:
         free_ents(v);
         v->state = AV_FAILED;
-        v->error = r.status == ARC_NOT_ARCHIVE ? ERROR_BAD_FORMAT
-                 : r.status == ARC_BROKEN ? ERROR_FILE_CORRUPT
-                 : r.status == ARC_NOT_AVAILABLE ? ERROR_MOD_NOT_FOUND
+        v->error = r.status == ARC_NOT_ARCHIVE ? PLAT_ERR_BAD_FORMAT
+                 : r.status == ARC_BROKEN ? PLAT_ERR_FILE_CORRUPT
+                 : r.status == ARC_NOT_AVAILABLE ? PLAT_ERR_MOD_NOT_FOUND
                  : r.status == ARC_IO && r.error ? r.error
-                 : ERROR_PROCESS_ABORTED;
+                 : PLAT_ERR_PROCESS_ABORTED;
         break;
     }
     wipe(&v->trying);
@@ -279,7 +279,7 @@ void arcview_update(void) {
             if (!there && v->state != AV_FAILED) {
                 free_ents(v);
                 v->state = AV_FAILED;
-                v->error = ERROR_FILE_NOT_FOUND;
+                v->error = PLAT_ERR_FILE_NOT_FOUND;
                 v->gen++;
             } else if (there && (size != v->size || mtime != v->mtime) && v->state != AV_LOCKED) {
                 start_list(v);
@@ -320,15 +320,15 @@ static bool under(const AvEntry *e, const wchar_t *inner, size_t n, const wchar_
 }
 
 FsListing *arcview_listing(const wchar_t *path, const FsOptions *o) {
-    wchar_t archive[MAX_PATH * 4], *inner = malloc(ARC_PATH_MAX_CHARS * sizeof(wchar_t));
-    if (!inner) return fs_items(path, NULL, 0, ERROR_OUTOFMEMORY, o);
-    if (!arcview_split(path, archive, MAX_PATH * 4, inner, ARC_PATH_MAX_CHARS)) {
+    wchar_t archive[PLAT_PATH_MAX * 4], *inner = malloc(ARC_PATH_MAX_CHARS * sizeof(wchar_t));
+    if (!inner) return fs_items(path, NULL, 0, PLAT_ERR_OUTOFMEMORY, o);
+    if (!arcview_split(path, archive, PLAT_PATH_MAX * 4, inner, ARC_PATH_MAX_CHARS)) {
         free(inner);
-        return fs_items(path, NULL, 0, ERROR_PATH_NOT_FOUND, o);
+        return fs_items(path, NULL, 0, PLAT_ERR_PATH_NOT_FOUND, o);
     }
     ArcView *v = arcview_find(archive, true);
     FsListing *l;
-    if (!v) l = fs_items(path, NULL, 0, ERROR_TOO_MANY_OPEN_FILES, o);
+    if (!v) l = fs_items(path, NULL, 0, PLAT_ERR_TOO_MANY_OPEN_FILES, o);
     else if (v->state == AV_LISTING) l = fs_items(path, NULL, -1, 0, o);
     else if (v->state != AV_READY) l = fs_items(path, NULL, 0, v->error, o);
     else {
@@ -366,13 +366,13 @@ FsListing *arcview_listing(const wchar_t *path, const FsOptions *o) {
             FsItem *it = &items[count++];
             it->name = rest;
             it->len = len;
-            it->attrs = dir ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_ARCHIVE;
+            it->attrs = dir ? PLAT_ATTR_DIRECTORY : PLAT_ATTR_ARCHIVE;
             it->size = dir ? 0 : e->size;
             it->mtime = sep ? 0 : e->mtime;
             it->id = id;
         }
-        if (!items || !seen) l = fs_items(path, NULL, 0, ERROR_OUTOFMEMORY, o);
-        else if (!found) l = fs_items(path, NULL, 0, ERROR_PATH_NOT_FOUND, o);
+        if (!items || !seen) l = fs_items(path, NULL, 0, PLAT_ERR_OUTOFMEMORY, o);
+        else if (!found) l = fs_items(path, NULL, 0, PLAT_ERR_PATH_NOT_FOUND, o);
         else l = fs_items(path, items, count, 0, o);
         free(items);
         free(seen);
@@ -412,12 +412,12 @@ static int arcview_indices_sorted(ArcView *v, const wchar_t *inner, const uint64
     if (!idx || (ndirs && (!dirs || !dir_len))) { free(idx); free(dirs); free(dir_len); return 0; }
     size_t n = wcslen(inner);
     for (int d = 0; d < ndirs; d++) {
-        int wn = MultiByteToWideChar(CP_UTF8, 0, dir_names[d], -1, NULL, 0);
+        int wn = plat_utf8_to_utf16(dir_names[d], -1, NULL, 0) + 1;   /* with the NUL */
         dirs[d] = malloc((n + 1 + (size_t)wn + 1) * sizeof(wchar_t));
         if (!dirs[d]) continue;
         size_t k = 0;
         if (n) { memcpy(dirs[d], inner, n * sizeof(wchar_t)); k = n; dirs[d][k++] = L'\\'; }
-        MultiByteToWideChar(CP_UTF8, 0, dir_names[d], -1, dirs[d] + k, wn);
+        dirs[d][k + (size_t)plat_utf8_to_utf16(dir_names[d], -1, dirs[d] + k, wn)] = 0;
         dir_len[d] = wcslen(dirs[d]);
     }
     int count = 0;

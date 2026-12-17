@@ -331,10 +331,10 @@ TEST(shell_file_data_object) {
     fx_path(a, L"a.txt");
     fx_path(b, L"second folder\\\x00E9.txt");
     const wchar_t *paths[] = { a, b };
-    IDataObject *obj = clip_shell_data(paths, 2);
+    IDataObject *obj = (IDataObject *)clip_shell_data(paths, 2);
     CHECK(obj != NULL);
     if (obj) {
-        CHECK(clip_data_effect(obj, CFSTR_PREFERREDDROPEFFECT, DROPEFFECT_MOVE));
+        CHECK(clip_data_effect((PlatClipData *)obj, CFSTR_PREFERREDDROPEFFECT, DROPEFFECT_MOVE));
         FORMATETC format = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
         STGMEDIUM medium;
         HRESULT hr = IDataObject_GetData(obj, &format, &medium);

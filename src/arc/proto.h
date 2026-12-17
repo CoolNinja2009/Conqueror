@@ -3,14 +3,14 @@
  * little-endian; a string is uint32 count and UTF-16 units, with 0xFFFFFFFF for "no string". A request larger
  * than one frame goes as START_PART frames and a last START frame. No frame content is ever logged. */
 #pragma once
-#include <windows.h>
-
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
+#include "../plat/plat_base.h"
+#include "../plat/plat_file.h"
 #include "engine.h"
 
 #define PROTO_MAX_FRAME (1u << 20)
@@ -51,7 +51,7 @@ static inline void pb_str(PBuf *b, const wchar_t *s) {
 }
 /* Clears and frees the buffer (it can hold a password). */
 static inline void pb_free(PBuf *b) {
-    if (b->p) SecureZeroMemory(b->p, b->cap);
+    if (b->p) plat_secure_zero(b->p, b->cap);
     free(b->p);
     memset(b, 0, sizeof *b);
 }
@@ -99,17 +99,17 @@ static inline void pr_str_to(PRd *r, wchar_t *buf, size_t cap) {
     wchar_t *s = pr_str(r);
     buf[0] = 0;
     proto_copy(buf, cap, s);
-    if (s) SecureZeroMemory(s, wcslen(s) * sizeof *s);
+    if (s) plat_secure_zero(s, wcslen(s) * sizeof *s);
     free(s);
 }
 
 /* ---- frames on a pipe ---------------------------------------------------------------------------------- */
 
-static inline bool proto_write_all(HANDLE h, const void *p, size_t n) {
+static inline bool proto_write_all(PlatFile *f, const void *p, size_t n) {
     const uint8_t *b = p;
     while (n) {
-        DWORD w = 0, want = n > (1u << 30) ? (1u << 30) : (DWORD)n;
-        if (!WriteFile(h, b, want, &w, NULL) || !w) return false;
+        uint32_t w = 0, want = n > (1u << 30) ? (1u << 30) : (uint32_t)n;
+        if (!plat_file_write(f, b, want, &w) || !w) return false;
         b += w;
         n -= w;
     }
@@ -117,23 +117,23 @@ static inline bool proto_write_all(HANDLE h, const void *p, size_t n) {
 }
 
 /* One frame (the payload must be at most PROTO_MAX_FRAME). */
-static inline bool proto_send(HANDLE h, uint32_t type, const void *payload, uint32_t len) {
+static inline bool proto_send(PlatFile *f, uint32_t type, const void *payload, uint32_t len) {
     uint8_t head[8];
     memcpy(head, &len, 4);
     memcpy(head + 4, &type, 4);
     PBuf b = { 0 };
     pb_raw(&b, head, 8);
     if (len) pb_raw(&b, payload, len);
-    bool ok = !b.bad && proto_write_all(h, b.p, b.n);
+    bool ok = !b.bad && proto_write_all(f, b.p, b.n);
     pb_free(&b);
     return ok;
 }
 
-static inline bool proto_read_all(HANDLE h, void *p, size_t n) {
+static inline bool proto_read_all(PlatFile *f, void *p, size_t n) {
     uint8_t *b = p;
     while (n) {
-        DWORD got = 0, want = n > (1u << 30) ? (1u << 30) : (DWORD)n;
-        if (!ReadFile(h, b, want, &got, NULL) || !got) return false;
+        uint32_t got = 0, want = n > (1u << 30) ? (1u << 30) : (uint32_t)n;
+        if (!plat_file_read(f, b, want, &got) || !got) return false;
         b += got;
         n -= got;
     }
@@ -141,18 +141,18 @@ static inline bool proto_read_all(HANDLE h, void *p, size_t n) {
 }
 
 /* Reads one frame. 1: a frame (*payload is malloc'd; free it), 0: the pipe is closed, -1: a protocol error. */
-static inline int proto_read(HANDLE h, uint32_t *type, uint8_t **payload, uint32_t *len) {
+static inline int proto_read(PlatFile *f, uint32_t *type, uint8_t **payload, uint32_t *len) {
     uint8_t head[8];
     *payload = NULL;
     *len = 0;
-    if (!proto_read_all(h, head, 8)) return 0;
+    if (!proto_read_all(f, head, 8)) return 0;
     uint32_t n;
     memcpy(&n, head, 4);
     memcpy(type, head + 4, 4);
     if (n > PROTO_MAX_FRAME) return -1;
     uint8_t *p = malloc(n ? n : 1);
     if (!p) return -1;
-    if (n && !proto_read_all(h, p, n)) { free(p); return 0; }
+    if (n && !proto_read_all(f, p, n)) { free(p); return 0; }
     *payload = p;
     *len = n;
     return 1;

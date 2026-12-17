@@ -40,7 +40,7 @@ static char *make_norm(HistKind k, const char *value) {
         static wchar_t n[ADDR_MAX];
         if (path_normalize(n, ADDR_MAX, w)) { free(w); w = _wcsdup(n); if (!w) return NULL; }
     }
-    CharLowerBuffW(w, (DWORD)wcslen(w));
+    plat_lower(w, (int)wcslen(w));
     char *u = u8_dup_w(w);
     free(w);
     return u;

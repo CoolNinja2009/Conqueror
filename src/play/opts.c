@@ -1,15 +1,14 @@
 /* opts.c: see opts.h. mpv describes itself: the "options" property lists every option, "option-info/<name>" gives
  * its type, choices, range and default, "options/<name>" reads and sets it; "command-list" and "input-bindings" list
  * the commands and the keys. Nothing here is a hand-made list, so a newer libmpv shows its new options too. */
-#include <windows.h>
-#include <shlobj.h>
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "opts.h"
 #include "ui.h"
+#include "../plat/plat.h"
+#include "../plat/plat_media.h"
 
 #define ACCENT BARE_RGB(72, 160, 255)
 #define DIM BARE_RGBA(255, 255, 255, 165)
@@ -41,27 +40,31 @@ static struct {
     char result[256];
     char saved_names[MAX_SAVED][96], saved_values[MAX_SAVED][512];
     int nsaved;
-    wchar_t conf[MAX_PATH];
+    wchar_t conf[PLAT_PATH_MAX];
 } O = { .editing = -1 };
 
 /* ---- the config file ---- */
 
 static bool conf_path(void) {
     if (O.conf[0]) return true;
-    wchar_t folder[MAX_PATH];
-    DWORD n = GetEnvironmentVariableW(L"CONQUEROR_STATE_DIR", folder, MAX_PATH);
-    if (n >= MAX_PATH) return false;
+    wchar_t folder[PLAT_PATH_MAX];
+    /* the whole value, so that one too long for the folder is told from none */
+    wchar_t *value = malloc(sizeof(wchar_t) * PLAT_LONG_PATH_MAX);
+    int n = value ? plat_env_get(L"CONQUEROR_STATE_DIR", value, PLAT_LONG_PATH_MAX) : 0;
+    if (n > 0 && n < PLAT_PATH_MAX) wcscpy(folder, value);
+    free(value);
+    if (n >= PLAT_PATH_MAX) return false;
     if (!n) {
-        wchar_t app[MAX_PATH];
-        if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, app))) return false;
-        if (swprintf(folder, MAX_PATH, L"%ls\\Conqueror", app) < 0) return false;
-        wchar_t old[MAX_PATH];
-        if (swprintf(old, MAX_PATH, L"%ls\\BareSplorer", app) >= 0 &&
-            GetFileAttributesW(folder) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(old) != INVALID_FILE_ATTRIBUTES)
-            MoveFileW(old, folder);
+        wchar_t app[PLAT_PATH_MAX];
+        if (!plat_playwin_app_data(app)) return false;
+        if (swprintf(folder, PLAT_PATH_MAX, L"%ls\\Conqueror", app) < 0) return false;
+        wchar_t old[PLAT_PATH_MAX];
+        if (swprintf(old, PLAT_PATH_MAX, L"%ls\\BareSplorer", app) >= 0 &&
+            plat_attrs(folder) == PLAT_ATTR_INVALID && plat_attrs(old) != PLAT_ATTR_INVALID)
+            plat_move(old, folder, PLAT_MOVE_COPY_ALLOWED);   /* as MoveFileW */
     }
-    if (swprintf(O.conf, MAX_PATH, L"%ls\\player.conf", folder) < 0) { O.conf[0] = 0; return false; }
-    SHCreateDirectoryExW(NULL, folder, NULL);
+    if (swprintf(O.conf, PLAT_PATH_MAX, L"%ls\\player.conf", folder) < 0) { O.conf[0] = 0; return false; }
+    plat_make_dirs(folder);
     return true;
 }
 

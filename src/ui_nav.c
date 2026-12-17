@@ -7,6 +7,7 @@
  * sidebar and the panes. The ring that marks the current item shows only while the keys are in use; the mouse
  * takes over again as soon as it's pressed. */
 #include "app.h"
+#include "plat/plat_ui.h"
 
 #include <math.h>
 #include <string.h>
@@ -31,14 +32,12 @@ bool ui_mouse_went_down(void) { return N.went_down; }
 bool ui_menu_key(void) { return N.menu_key; }
 
 void ui_nav_frame(void) {
-    bool down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000);
+    bool down = plat_ui_mouse_button_held();
     N.went_down = down && !N.was_down;
     N.was_down = down;
     if (N.went_down) { N.keyed = false; app.nav_side = false; }
     /* The Menu key: SDL doesn't pass it on, so watch it while one of this process's windows is in front. */
-    DWORD pid = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
-    bool menu = pid == GetCurrentProcessId() && (GetAsyncKeyState(VK_APPS) & 0x8000);
+    bool menu = plat_ui_menu_key_held();
     N.menu_key = menu && !N.menu_was;
     N.menu_was = menu;
     BareVec2 m = bare_mouse();

@@ -1,0 +1,289 @@
+/* shell.c: the system shell on Windows (plat_shell.h). */
+#define COBJMACROS
+#include "win.h"
+
+#include <shellapi.h>
+#include <shlobj.h>
+#include <commctrl.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../plat_shell.h"
+
+#ifndef SHIL_EXTRALARGE
+#define SHIL_EXTRALARGE 2
+#endif
+#ifndef SHIL_JUMBO
+#define SHIL_JUMBO 4
+#endif
+
+static wchar_t *dup_w(const wchar_t *w) {
+    size_t n = wcslen(w) + 1;
+    wchar_t *d = malloc(n * sizeof *d);
+    if (d) memcpy(d, w, n * sizeof *d);
+    return d;
+}
+
+/* ---- icons and type names ------------------------------------------------------------------------------------ */
+
+static const GUID iid_image_list = { 0x46EB5926, 0x582E, 0x4017, { 0x9F, 0xDF, 0xE8, 0x99, 0x8D, 0xAA, 0x09, 0x50 } };
+static HIMAGELIST list48, list256;
+
+void plat_shell_icons_init(void) {
+    void *l = NULL;
+    if (SUCCEEDED(SHGetImageList(SHIL_EXTRALARGE, &iid_image_list, &l))) list48 = (HIMAGELIST)l;
+    l = NULL;
+    if (SUCCEEDED(SHGetImageList(SHIL_JUMBO, &iid_image_list, &l))) list256 = (HIMAGELIST)l;
+}
+
+int plat_shell_type_info(const PlatChar *name, bool folder, PlatChar *type_name, int cap) {
+    SHFILEINFOW fi;
+    memset(&fi, 0, sizeof fi);
+    int index = -1;
+    if (SHGetFileInfoW(name, folder ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL, &fi, sizeof fi,
+                       SHGFI_USEFILEATTRIBUTES | SHGFI_SYSICONINDEX | SHGFI_TYPENAME))
+        index = fi.iIcon;
+    if (type_name && cap > 0) {
+        wcsncpy(type_name, fi.szTypeName, (size_t)cap - 1);
+        type_name[cap - 1] = 0;
+    }
+    return index;
+}
+
+bool plat_shell_item(const PlatChar *path, PlatChar *name, int cap, int *icon) {
+    SHFILEINFOW fi;
+    memset(&fi, 0, sizeof fi);
+    UINT flags = (name ? SHGFI_DISPLAYNAME : 0) | (icon ? SHGFI_SYSICONINDEX : 0);
+    bool ok = SHGetFileInfoW(path, 0, &fi, sizeof fi, flags) != 0;
+    if (name && cap > 0) {
+        wcsncpy(name, ok ? fi.szDisplayName : L"", (size_t)cap - 1);
+        name[cap - 1] = 0;
+    }
+    if (icon && ok) *icon = fi.iIcon;
+    return ok;
+}
+
+/* Draws an icon, draw x draw pixels at (at, at), into a size x size 32-bit DIB and turns it into
+ * straight-alpha RGBA. *extent: how far right or down the icon's pixels reach (to spot small icons
+ * that Windows left in the corner of a jumbo one). */
+static unsigned char *icon_pixels(HICON icon, int size, int at, int draw, int *extent) {
+    if (extent) *extent = 0;
+    if (!icon) return NULL;
+    BITMAPINFO bi = { 0 };
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = size;
+    bi.bmiHeader.biHeight = -size;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void *bits = NULL;
+    HDC dc = CreateCompatibleDC(NULL);
+    HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!bmp || !bits) { DeleteDC(dc); return NULL; }
+    HGDIOBJ old = SelectObject(dc, bmp);
+    memset(bits, 0, (size_t)size * size * 4);
+    DrawIconEx(dc, at, at, icon, draw, draw, 0, NULL, DI_NORMAL);
+    GdiFlush();
+    unsigned char *p = bits;
+    int n = size * size;
+    bool alpha = false;
+    for (int i = 0; i < n && !alpha; i++) alpha = p[i * 4 + 3] != 0;
+    unsigned char *rgba = malloc((size_t)n * 4);
+    if (rgba) {
+        int bottom = -1, right = -1;   /* trim nothing, but find whether the icon is all blank */
+        for (int i = 0; i < n; i++) {
+            unsigned b = p[i * 4], g = p[i * 4 + 1], r = p[i * 4 + 2], a = p[i * 4 + 3];
+            if (!alpha) a = (r | g | b) ? 255 : 0;   /* old icons without alpha */
+            if (a > 0 && a < 255) {   /* premultiplied -> straight */
+                r = r * 255 / a; g = g * 255 / a; b = b * 255 / a;
+                if (r > 255) r = 255;
+                if (g > 255) g = 255;
+                if (b > 255) b = 255;
+            }
+            rgba[i * 4] = (unsigned char)r;
+            rgba[i * 4 + 1] = (unsigned char)g;
+            rgba[i * 4 + 2] = (unsigned char)b;
+            rgba[i * 4 + 3] = (unsigned char)a;
+            if (a) {
+                int y = i / size, x = i % size;
+                if (y > bottom) bottom = y;
+                if (x > right) right = x;
+            }
+        }
+        if (extent) *extent = (bottom > right ? bottom : right) + 1;
+        if (bottom < 0) { free(rgba); rgba = NULL; }   /* all blank */
+    }
+    SelectObject(dc, old);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    return rgba;
+}
+
+unsigned char *plat_shell_icon_pixels(int index, bool big) {
+    HIMAGELIST l = big ? list256 : list48;
+    if (!l || index < 0) return NULL;
+    HICON icon = ImageList_GetIcon(l, index, ILD_TRANSPARENT);
+    int extent = 0;
+    unsigned char *px = icon_pixels(icon, big ? 256 : 48, 0, big ? 256 : 48, &extent);
+    if (icon) DestroyIcon(icon);
+    if (big && px && extent <= 64 && list48) {
+        /* A type with no large art: Windows puts its small icon in the jumbo slot's corner. Centre
+         * the 48 px one instead, at half the tile, the way Explorer frames it. */
+        free(px);
+        icon = ImageList_GetIcon(list48, index, ILD_TRANSPARENT);
+        px = icon_pixels(icon, 256, 64, 128, NULL);
+        if (icon) DestroyIcon(icon);
+    }
+    return px;
+}
+
+/* ---- shortcuts --------------------------------------------------------------------------------------------- */
+
+bool plat_shell_link_target(const PlatChar *lnk, PlatChar *out, int cap) {
+    IShellLinkW *sl = NULL;
+    IPersistFile *pf = NULL;
+    bool ok = false;
+    out[0] = 0;
+    if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&sl)))
+        return false;
+    if (SUCCEEDED(IShellLinkW_QueryInterface(sl, &IID_IPersistFile, (void **)&pf)) &&
+        SUCCEEDED(IPersistFile_Load(pf, lnk, STGM_READ)) &&
+        SUCCEEDED(IShellLinkW_GetPath(sl, out, cap, NULL, SLGP_RAWPATH)) && out[0])
+        ok = true;
+    if (pf) IPersistFile_Release(pf);
+    IShellLinkW_Release(sl);
+    return ok;
+}
+
+/* ---- file dialogs ------------------------------------------------------------------------------------------ */
+
+bool plat_shell_pick(const PlatChar *initial, bool folders_only, const PlatChar *title, const PlatFileType *types,
+                     int type_count, PlatChar *path, int cap) {
+    COMDLG_FILTERSPEC specs[16];
+    if (type_count > 16) type_count = 16;
+    for (int i = 0; types && i < type_count; i++) {
+        specs[i].pszName = types[i].name;
+        specs[i].pszSpec = types[i].pattern;
+    }
+    IFileOpenDialog *dialog = NULL;
+    if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog,
+                                (void **)&dialog))) return false;
+    FILEOPENDIALOGOPTIONS options;
+    HRESULT hr = IFileOpenDialog_GetOptions(dialog, &options);
+    if (SUCCEEDED(hr)) hr = IFileOpenDialog_SetOptions(dialog, options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
+                                                       (folders_only ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
+    if (SUCCEEDED(hr) && !folders_only) {
+        if (types && type_count > 0) IFileOpenDialog_SetFileTypes(dialog, (UINT)type_count, specs);
+        if (title) IFileOpenDialog_SetTitle(dialog, title);
+    }
+    if (SUCCEEDED(hr) && initial && initial[0]) {
+        IShellItem *folder = NULL;
+        if (SUCCEEDED(SHCreateItemFromParsingName(initial, NULL, &IID_IShellItem, (void **)&folder))) {
+            IFileOpenDialog_SetFolder(dialog, folder);
+            IShellItem_Release(folder);
+        }
+    }
+    if (SUCCEEDED(hr)) hr = IFileOpenDialog_Show(dialog, GetActiveWindow());
+    IShellItem *picked = NULL;
+    if (SUCCEEDED(hr)) hr = IFileOpenDialog_GetResult(dialog, &picked);
+    PWSTR name = NULL;
+    if (SUCCEEDED(hr)) hr = IShellItem_GetDisplayName(picked, SIGDN_FILESYSPATH, &name);
+    bool ok = SUCCEEDED(hr) && name && (int)wcslen(name) < cap;
+    if (ok) wcscpy(path, name);
+    CoTaskMemFree(name);
+    if (picked) IShellItem_Release(picked);
+    IFileOpenDialog_Release(dialog);
+    return ok;
+}
+
+int plat_shell_pick_files(const PlatChar *initial, const PlatChar *title, PlatChar ***out) {
+    *out = NULL;
+    IFileOpenDialog *dialog = NULL;
+    if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog,
+                                (void **)&dialog))) return 0;
+    FILEOPENDIALOGOPTIONS options;
+    HRESULT hr = IFileOpenDialog_GetOptions(dialog, &options);
+    if (SUCCEEDED(hr)) hr = IFileOpenDialog_SetOptions(dialog, options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
+                                                       FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT);
+    if (SUCCEEDED(hr) && title) IFileOpenDialog_SetTitle(dialog, title);
+    if (SUCCEEDED(hr) && initial && initial[0]) {
+        IShellItem *folder = NULL;
+        if (SUCCEEDED(SHCreateItemFromParsingName(initial, NULL, &IID_IShellItem, (void **)&folder))) {
+            IFileOpenDialog_SetFolder(dialog, folder);
+            IShellItem_Release(folder);
+        }
+    }
+    if (SUCCEEDED(hr)) hr = IFileOpenDialog_Show(dialog, GetActiveWindow());
+    IShellItemArray *items = NULL;
+    if (SUCCEEDED(hr)) hr = IFileOpenDialog_GetResults(dialog, &items);
+    DWORD n = 0;
+    if (SUCCEEDED(hr)) hr = IShellItemArray_GetCount(items, &n);
+    int got = 0;
+    wchar_t **list = SUCCEEDED(hr) && n ? calloc(n, sizeof *list) : NULL;
+    for (DWORD i = 0; list && i < n; i++) {
+        IShellItem *it = NULL;
+        PWSTR name = NULL;
+        if (SUCCEEDED(IShellItemArray_GetItemAt(items, i, &it)) &&
+            SUCCEEDED(IShellItem_GetDisplayName(it, SIGDN_FILESYSPATH, &name)) && name)
+            if ((list[got] = dup_w(name)) != NULL) got++;
+        CoTaskMemFree(name);
+        if (it) IShellItem_Release(it);
+    }
+    if (items) IShellItemArray_Release(items);
+    IFileOpenDialog_Release(dialog);
+    if (!got) { free(list); return 0; }
+    *out = list;
+    return got;
+}
+
+/* ---- programs ---------------------------------------------------------------------------------------------- */
+
+bool plat_shell_is_program(const PlatChar *path) {
+    DWORD type;
+    return GetBinaryTypeW(path, &type) != 0;
+}
+
+bool plat_shell_run(const PlatChar *program, const PlatChar *args, const PlatChar *dir) {
+    SHELLEXECUTEINFOW sei = { sizeof sei };
+    sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    sei.lpVerb = L"open";
+    sei.lpFile = program;
+    sei.lpParameters = args;
+    sei.lpDirectory = dir;
+    sei.nShow = SW_SHOWNORMAL;
+    return ShellExecuteExW(&sei) != 0;
+}
+
+/* ---- system settings and the clipboard ------------------------------------------------------------------- */
+
+bool plat_shell_animations(void) {
+    BOOL on = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0);
+    return on != FALSE;
+}
+
+bool plat_shell_clip_text(const PlatChar *text) {
+    size_t chars = wcslen(text) + 1;
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, chars * sizeof(wchar_t));
+    if (!mem) return false;
+    wchar_t *w = GlobalLock(mem);
+    memcpy(w, text, chars * sizeof(wchar_t));
+    GlobalUnlock(mem);
+    if (OpenClipboard(NULL)) {
+        EmptyClipboard();
+        bool ok = SetClipboardData(CF_UNICODETEXT, mem) != NULL;
+        if (!ok) GlobalFree(mem);
+        CloseClipboard();
+        return ok;
+    }
+    GlobalFree(mem);
+    return false;
+}
+
+const void *plat_shell_app_data(int id, int *size) {
+    HRSRC r = FindResourceW(NULL, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
+    HGLOBAL g = r ? LoadResource(NULL, r) : NULL;
+    const void *bytes = g ? LockResource(g) : NULL;
+    if (size) *size = bytes ? (int)SizeofResource(NULL, r) : 0;
+    return bytes;
+}

@@ -350,7 +350,7 @@ What's saved now:
   **Install mpv** or **Install VLC** (winget, `shinchiro.mpv` or `VideoLAN.VLC`, in a console window of its own)
   and **Don't show this again** (the `player.offer` setting). When winget is done, the player is chosen and the
   next Play uses it. Without winget the button opens the player's download page.
-- **Playing in VLC** (`src/vlc_helper.c`): ConquerorVLC.exe, built next to Conqueror.exe, is a small
+- **Playing in VLC** (`src/plat/win/apps/vlc_helper.c`): ConquerorVLC.exe, built next to Conqueror.exe, is a small
   player window around LibVLC 3.0. It has a control strip (play/pause, time, a bar to click or drag), fullscreen,
   audio and subtitle track menus on right-click, and keys: Space or K, Left/Right 5 s (Ctrl 30 s), J/L 10 s, Home,
   Up/Down and the wheel for volume, M, A for the next audio track, S or V for subtitles, F, Enter or a double-click
@@ -405,6 +405,28 @@ What's saved now:
   presses the one with focus, and an arrow hands the keys back to the files.
 - **Ctrl+K** opens the command palette. It finds commands (with their shortcuts), places, drives and open
   tabs. A typed path opens directly, and the last row searches every folder and drive for the text.
+
+## Commands (milestone 7)
+
+All menu, toolbar and palette actions are commands in one registry (`src/ui_commands.c`). Each command has a
+name, an optional subcommand, typed arguments, help, and a mark when it changes files. The menus and Ctrl+K run
+the same commands. `docs/notes/commands.md` lists them all.
+
+- **Type `:` in the address bar** to type a command, for example `:view list`, `:sort date descending`,
+  `:copy "D:\Backup" {sel}` or `:go Projects`. A badge shows *Command* while you type one. A `:` command is never
+  a path or a program: Windows does not permit `:` in a name.
+- **The dropdown** lists commands, then subcommands, then the values of the argument under the caret: choices,
+  folders and files of the current folder (or of the folder that you typed), and a link from the clipboard.
+  The first row shows the usage, or the error that Enter would give. An error keeps the text in the field.
+- **Keys:** Tab puts the highlighted (or the first) row into the field. Up and Down move the highlight only.
+  Typing, Tab and the arrows never run a command. Enter runs it.
+- **`:help`** lists the commands, and `:help <command>` shows the subcommands, the arguments and their values.
+- **Ctrl+R** searches the commands run before. Tab or Enter puts one in the field; Enter again runs it.
+- **Placeholders:** `{sel}` (the selected items), `{dir}` (the current folder) and `{clip}` (the first line of
+  the clipboard text). The dropdown shows the command with its placeholders put in before you press Enter. A
+  value with a quote (`"`) is refused, so a value cannot add a command of its own.
+- **More than one command** (separated by `;`, or a paste with line breaks) opens a review sheet first. The
+  commands run one after another and stop at the first error. Each one that changes files still asks first.
 
 ## Build
 
@@ -510,6 +532,13 @@ ctest --test-dir build-msvc -C Release
   a restart.
 - **`test_db`** checks saved state: first open and migrations, settings across a reopen, queued jobs, and
   damaged, read-only and newer files.
+- **`test_plat`** checks the platform layer through its interface only: Unicode names, long paths, hard
+  links, junctions, a denied folder, a missing path, the watcher, threads, a process with a pipe, the
+  environment, dates and icons.
+- **`test_commands`** checks the `:` commands: `:edit` next to a folder named `edit` and an `edit.exe` on PATH,
+  subcommands and typed arguments, quoting, `;` and line breaks, placeholders and their errors, completion, and
+  dangerous text that typing and completion must never run.
+- **`check_plat`** fails when a file outside `src/plat/` includes a Windows header.
 - All of them run in disposable folders under `%TEMP%`.
 
 `tools\make_fixture.ps1` makes a folder of 100,000 files with mixed names, plus empty and nested folders,
@@ -531,7 +560,7 @@ Measured on the development PC with a warm cache, 100,000 files on an SSD and a 
 These are development numbers, not the spec's reference-PC results.
 
 For checking visuals, Bare's `BARE_CAPTURE`, `BARE_RECORD` and `BARE_EVENTS` (mouse, wheel, keys and
-typed text, by frame) work here too. `CONQUEROR_APPEARANCE` picks the look for a run: `liquid` or
+typed text, by frame) work here too. In `text`, a backslash before a `;` types the `;`. `CONQUEROR_APPEARANCE` picks the look for a run: `liquid` or
 `normal`, plus `dark` or `light`.
 
 ## Layout
@@ -541,6 +570,10 @@ typed text, by frame) work here too. `CONQUEROR_APPEARANCE` picks the look for a
 | `src/fs.c` | Directory listings and searches (names, and contents through rg.exe): worker threads, batches, sort keys, change watching |
 | `src/query.c` | Search queries: parsing, filters, wildcards, regular expressions, ranking |
 | `src/addr.c` | Address bar: classify what was typed, suggest, run or open it |
+| `src/cmd.c` | The command registry: parse, complete and check `:` commands, help, placeholders (it runs nothing) |
+| `src/ui_commands.c` | Every command of the app and what it does (`ui_cmd`); menus, toolbar and palette call it |
+| `src/ui_cmdline.c` | The `:` dropdown in the address bar, Ctrl+R history and the review of several commands |
+| `src/plat/` | The platform layer: all Windows code (`src/plat/win/`); see `docs/notes/platform-layer.md` |
 | `src/util.c` | UTF-16 and UTF-8 conversion, paths, sizes and dates |
 | `src/shell.c` | Shell icons and type names, known folders, drives, theme settings, clipboard |
 | `src/tabs.c` | Tabs, history, the filtered view, search, selection |

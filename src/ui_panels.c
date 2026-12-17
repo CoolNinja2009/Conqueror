@@ -4,9 +4,9 @@
  * to nothing and out of the mouse's way, so they can emerge from their button
  * and retarget smoothly when toggled quickly. */
 #include "app.h"
+#include "ui_commands.h"
 #include "sizes.h"
 
-#include <windows.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -168,12 +168,10 @@ void ui_summary(Tab *t, char *out, int cap) {
         Drive d[26];
         int dn = shell_drives(d, 26);
         if (t->kind == LOC_HOME) {
-            SYSTEMTIME st;
-            GetLocalTime(&st);
-            wchar_t date[64];
+            PlatDate st;
+            plat_date_now(&st);
             char d8[128] = "";
-            if (GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_LONGDATE, &st, NULL, date, 64, NULL))
-                u8_from_w(d8, sizeof d8, date, -1);
+            plat_format_date(d8, sizeof d8, &st, PLAT_DATE_LONG);
             snprintf(out, (size_t)cap, "%s%s%d places  \xC2\xB7  %d drives", d8, d8[0] ? "  \xC2\xB7  " : "",
                      app.place_count, dn);
         } else {
@@ -410,15 +408,14 @@ static void read_text(const wchar_t *path, char *out, int cap) {
     out[0] = 0;
     wchar_t api[ADDR_MAX];
     path_for_api(api, ADDR_MAX, path);
-    HANDLE h = CreateFileW(api, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                           OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-    if (h == INVALID_HANDLE_VALUE) return;
-    DWORD got = 0;
-    ReadFile(h, out, (DWORD)cap - 1, &got, NULL);
-    CloseHandle(h);
+    PlatFile *h = plat_file_open(api, PLAT_OPEN_READ | PLAT_SHARE_ALL | PLAT_OPEN_SEQUENTIAL);
+    if (!h) return;
+    uint32_t got = 0;
+    plat_file_read(h, out, (uint32_t)cap - 1, &got);
+    plat_file_close(h);
     out[got] = 0;
     /* keep it printable: no NULs, cut at a UTF-8 boundary */
-    for (DWORD i = 0; i < got; i++) if (out[i] == 0) out[i] = ' ';
+    for (uint32_t i = 0; i < got; i++) if (out[i] == 0) out[i] = ' ';
     int n = (int)got;
     while (n > 0 && ((unsigned char)out[n - 1] & 0xC0) == 0x80) n--;
     if (n > 0 && (unsigned char)out[n - 1] >= 0xC0) n--;
@@ -561,21 +558,6 @@ static void menu_label(const char *label) {
 
 static void menu_sep(void) { bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline, .passthrough = true); }
 
-static void copy_paths(Tab *t) {
-    static const wchar_t *list[64];
-    static wchar_t store[64][ADDR_MAX];
-    int k = 0;
-    for (int i = 0; i < tab_count(t) && k < 64; i++) {
-        const FsEntry *e = tab_at(t, i);
-        if (!tab_selected(t, e->id)) continue;
-        tab_entry_path(t, e, store[k], ADDR_MAX);
-        list[k] = store[k];
-        k++;
-    }
-    if (!k && t->path) { wcsncpy(store[0], t->path, ADDR_MAX - 1); list[0] = store[0]; k = 1; }
-    if (k) { shell_copy_paths(list, k); app_toast(k == 1 ? "Copied the path" : "Copied %d paths", k); }
-}
-
 /* One menu, always declared: open, it springs out of its button; closed, it fades back into it. */
 static void menu(Menu which, float width) {
     Tab *t = active_tab();
@@ -618,36 +600,34 @@ static void menu(Menu which, float width) {
             menu_label("Sort by");
             for (int c = 0; c < 4; c++) {
                 static const char *names[4] = { "Name", "Date modified", "Type", "Size" };
-                if (menu_item(BARE_IDI("sort_by", c), names[c], !t->last_watched && tab_sort(t) == (FsSort)c, open))
-                    tab_set_sort(t, (FsSort)c, tab_desc(t));
+                if (menu_item(BARE_IDI("sort_by", c), names[c], !t->last_watched && tab_sort(t) == (FsSort)c, open)) {
+                    const char *order[1] = { tab_desc(t) ? "descending" : "ascending" };   /* keeps the order */
+                    ui_cmd_run(UC_SORT_NAME + c, t, order, 1, NULL, 0);
+                }
             }
             if (tab_lists(t) && menu_item(BARE_ID("sort_watched"), "Last watched", t->last_watched, open))
-                tab_watch_sort(t, true);
+                ui_cmd(UC_SORT_WATCHED, t);
             menu_sep();
             if (menu_item(BARE_ID("sort_asc"), "Ascending", !t->last_watched && !tab_desc(t), open && !t->last_watched))
-                tab_set_sort(t, tab_sort(t), false);
+                ui_cmd(UC_SORT_ASC, t);
             if (menu_item(BARE_ID("sort_desc"), "Descending", t->last_watched || tab_desc(t), open && !t->last_watched))
-                tab_set_sort(t, tab_sort(t), true);
+                ui_cmd(UC_SORT_DESC, t);
         } else if (which == MENU_VIEW && t) {
             menu_label("Layout");
-            if (menu_item(BARE_ID("view_details"), "Details", t->mode == VIEW_DETAILS, open)) { t->mode = VIEW_DETAILS; t->reveal = true; }
-            if (menu_item(BARE_ID("view_list"), "List", t->mode == VIEW_LIST, open)) { t->mode = VIEW_LIST; t->reveal = true; }
-            if (menu_item(BARE_ID("view_tiles"), "Thumbnails", t->mode == VIEW_TILES, open)) { t->mode = VIEW_TILES; t->reveal = true; }
+            if (menu_item(BARE_ID("view_details"), "Details", t->mode == VIEW_DETAILS, open)) ui_cmd(UC_VIEW_DETAILS, t);
+            if (menu_item(BARE_ID("view_list"), "List", t->mode == VIEW_LIST, open)) ui_cmd(UC_VIEW_LIST, t);
+            if (menu_item(BARE_ID("view_tiles"), "Thumbnails", t->mode == VIEW_TILES, open)) ui_cmd(UC_VIEW_TILES, t);
             menu_sep();
             menu_label("Show");
-            if (menu_item(BARE_ID("view_length"), "Video Length column", app.show_length, open)) app.show_length = !app.show_length;
-            if (menu_item(BARE_ID("view_side"), "Navigation pane", app.sidebar, open)) app.sidebar = !app.sidebar;
-            if (menu_item(BARE_ID("view_prev"), "Preview pane", app.preview, open)) app.preview = !app.preview;
-            if (menu_item(BARE_ID("view_split"), "Split view", app.split, open)) { app_split(!app.split); app.menu = MENU_NONE; }
+            if (menu_item(BARE_ID("view_length"), "Video Length column", app.show_length, open)) ui_cmd(UC_SHOW_LENGTH, t);
+            if (menu_item(BARE_ID("view_side"), "Navigation pane", app.sidebar, open)) ui_cmd(UC_SHOW_SIDEBAR, t);
+            if (menu_item(BARE_ID("view_prev"), "Preview pane", app.preview, open)) ui_cmd(UC_SHOW_PREVIEW, t);
+            if (menu_item(BARE_ID("view_split"), "Split view", app.split, open)) { ui_cmd(UC_SPLIT, t); app.menu = MENU_NONE; }
             if (tab_lists(t) && menu_item(BARE_ID("view_unfinished"), "Continue watching", t->continue_watching, open)) {
-                tab_watch_filter(t, !t->continue_watching);
+                ui_cmd(UC_SHOW_UNFINISHED, t);
                 app.menu = MENU_NONE;
             }
-            if (menu_item(BARE_ID("view_hidden"), "Hidden items", app.show_hidden, open)) {
-                app.show_hidden = !app.show_hidden;
-                for (int i = 0; i < app.tab_count; i++) tab_reload(app.tabs[i], true);
-                if (app.pane2) tab_reload(app.pane2, true);
-            }
+            if (menu_item(BARE_ID("view_hidden"), "Hidden items", app.show_hidden, open)) ui_cmd(UC_SHOW_HIDDEN, t);
             if (t->kind == LOC_DIR) {
                 /* the order, layout and column widths, kept for this folder, it and below, or everywhere; the
                  * tick shows where the view on screen comes from */
@@ -655,46 +635,40 @@ static void menu(Menu which, float width) {
                 char from[160];
                 menu_label(views_source(t, from, sizeof from)[0] ? from : "Save view for");
                 if (menu_item(BARE_ID("sv_folder"), "This folder", t->view_from == VIEW_FROM_FOLDER, open)) {
-                    views_save(t, VIEW_FROM_FOLDER); app.menu = MENU_NONE;
+                    ui_cmd(UC_VIEWS_FOLDER, t); app.menu = MENU_NONE;
                 }
                 if (menu_item(BARE_ID("sv_subtree"), "This folder and subfolders", t->view_from == VIEW_FROM_SUBTREE, open)) {
-                    views_save(t, VIEW_FROM_SUBTREE); app.menu = MENU_NONE;
+                    ui_cmd(UC_VIEWS_SUBFOLDERS, t); app.menu = MENU_NONE;
                 }
                 if (menu_item(BARE_ID("sv_all"), "All folders", t->view_from == VIEW_FROM_ALL, open)) {
-                    views_save(t, VIEW_FROM_ALL); app.menu = MENU_NONE;
+                    ui_cmd(UC_VIEWS_ALL, t); app.menu = MENU_NONE;
                 }
                 if (menu_item(BARE_ID("sv_inherit"), "Use inherited view", false, open && views_has_own(t))) {
-                    views_forget(t); app.menu = MENU_NONE;
+                    ui_cmd(UC_VIEWS_INHERIT, t); app.menu = MENU_NONE;
                 }
             }
 
         } else if (which == MENU_MORE && t) {
-            if (menu_item(BARE_ID("more_settings"), "Settings\xE2\x80\xA6", false, open)) ui_settings_open();
-            if (menu_item(BARE_ID("clear_hist"), "Clear history\xE2\x80\xA6", false, open)) ui_history_open();
+            if (menu_item(BARE_ID("more_settings"), "Settings\xE2\x80\xA6", false, open)) ui_cmd(UC_SETTINGS, t);
+            if (menu_item(BARE_ID("clear_hist"), "Clear history\xE2\x80\xA6", false, open)) ui_cmd(UC_HISTORY_CLEAR, t);
             menu_sep();
 
-            if (menu_item(BARE_ID("more_copy"), "Copy path", false, open && t->kind == LOC_DIR)) { copy_paths(t); app.menu = MENU_NONE; }
+            if (menu_item(BARE_ID("more_copy"), "Copy path", false, open && t->kind == LOC_DIR)) { ui_cmd(UC_COPY_PATH, t); app.menu = MENU_NONE; }
             if (menu_item(BARE_ID("more_cmd"), "Open Command Prompt here", false, open && t->kind == LOC_DIR)) {
-                AddrResult *r = calloc(1, sizeof *r);
-                if (r) {
-                    r->kind = ADDR_CMD;
-                    static wchar_t err[512];
-                    if (!addr_run(r, t->path, err, 512)) { char m[600]; u8_from_w(m, sizeof m, err, -1); app_toast("%s", m); }
-                    free(r);
-                }
+                ui_cmd(UC_PROMPT, t);
                 app.menu = MENU_NONE;
             }
-            if (menu_item(BARE_ID("more_all"), "Select all", false, open && t->kind == LOC_DIR)) { tab_select_all(t); app.menu = MENU_NONE; }
-            if (menu_item(BARE_ID("more_none"), "Select none", false, open && t->kind == LOC_DIR)) { tab_select_none(t); app.menu = MENU_NONE; }
+            if (menu_item(BARE_ID("more_all"), "Select all", false, open && t->kind == LOC_DIR)) { ui_cmd(UC_SELECT_ALL, t); app.menu = MENU_NONE; }
+            if (menu_item(BARE_ID("more_none"), "Select none", false, open && t->kind == LOC_DIR)) { ui_cmd(UC_SELECT_NONE, t); app.menu = MENU_NONE; }
             menu_sep();
             /* folder sizes (ui_sizes.c) */
             const char *size_action = ui_sizes_action(t);
             if (menu_item(BARE_ID("more_size_calc"), size_action ? size_action : "Calculate now", false, open && size_action)) {
-                ui_sizes_calculate(t);
+                ui_cmd(UC_SIZE_CALC, t);
                 app.menu = MENU_NONE;
             }
             if (menu_item(BARE_ID("more_size_auto"), "Calculate folder sizes automatically", sizes_auto(), open))
-                ui_sizes_toggle_auto();
+                ui_cmd(UC_SIZE_AUTO, t);
         }
     }
 }
@@ -737,12 +711,16 @@ static void review_sheet(void) {
             app.suggest_hovered = true;   /* keeps the address bar in edit mode behind the sheet */
             bare_row(.gap = 10, .align = BARE_CENTER) {
                 ui_icon(IC_CMD, 18, L.accent);
-                bare_text("Run this pasted command?", .font = app.font, .size = 17, .weight = BARE_SEMIBOLD,
+                bare_text(app.review_text[0] == ':' ? "Run these commands?" : "Run this pasted command?", .font = app.font, .size = 17, .weight = BARE_SEMIBOLD,
                           .color = L.text, .shadow = L.text_shadow);
             }
             char where[ADDR_MAX * 3 + 96];
-            snprintf(where, sizeof where, "It came from the clipboard with more than one line. It runs in %s.",
-                     t && t->kind == LOC_DIR ? t->path_u8 : "no folder");
+            if (app.review_text[0] == ':')
+                snprintf(where, sizeof where, "They run one after another, in %s. Each one that changes files asks first.",
+                         t && t->kind == LOC_DIR ? t->path_u8 : "no folder");
+            else
+                snprintf(where, sizeof where, "It came from the clipboard with more than one line. It runs in %s.",
+                         t && t->kind == LOC_DIR ? t->path_u8 : "no folder");
             bare_text(where, .font = app.font, .size = L.font, .color = L.muted, .shadow = L.text_shadow);
             static const BareBox box = { .padding = 10, .radius = 10, .color = { 0, 0, 0, 70 } };
             bare_input(app.review_text, sizeof app.review_text, .id = BARE_ID("review_text"), .style = &box,

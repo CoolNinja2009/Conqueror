@@ -1,7 +1,6 @@
 /* ui_sizes.c: folder sizes in the interface (Milestone 5). The engine is sizes.c; this file connects it to the
  * file list, the selection summary, the actions and the setting. Other UI files only call into here.
  * Wording: docs/notes/m5-wording.md, "Folder sizes at a glance". */
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -111,12 +110,12 @@ static void calculate_one(Tab *t, const FsEntry *e, const wchar_t *p) {
     snprintf(name, sizeof name, "%s", e->name);
     if (sizes_place(p) == SIZE_PLACE_LOCAL) {
         /* A fast look first, so that a folder that is gone gives its message at once. */
-        DWORD a = GetFileAttributesW(p);
-        if (a == INVALID_FILE_ATTRIBUTES) {
-            DWORD err = GetLastError();
-            if (err == ERROR_ACCESS_DENIED)
+        uint32_t a = plat_attrs(p);
+        if (a == PLAT_ATTR_INVALID) {
+            uint32_t err = plat_last_error();
+            if (err == PLAT_ERR_ACCESS_DENIED)
                 app_toast("You don't have permission to read %s. Ask for access, then try again.", name);
-            else if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)
+            else if (err == PLAT_ERR_FILE_NOT_FOUND || err == PLAT_ERR_PATH_NOT_FOUND)
                 app_toast("%s is no longer available. Refresh the folder, then try again.", name);
             else app_toast("%s is offline or disconnected. Reconnect it, then try again.", name);
             return;

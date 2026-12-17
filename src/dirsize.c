@@ -1,10 +1,10 @@
 /* dirsize.c: recursive folder size scanner. See dirsize.h. */
 #include "dirsize.h"
-#include <windows.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wctype.h>
 #include "util.h"
+#include "plat/plat.h"
 
 #define DIRSIZE_PATH_MAX 32760   /* leaves room for "\*" and the NUL inside the 32,767 limit */
 #define DIRSIZE_CHECK_EVERY 256  /* well under the required 1,000 entries */
@@ -80,7 +80,7 @@ static void free_frames(Frame *stack, size_t count) {
     for (size_t i = 0; i < count; i++) free(stack[i].path);
 }
 
-DirSizeStatus dirsize_scan(const wchar_t *root, volatile LONG *cancel, void (*progress)(const DirSize *, void *),
+DirSizeStatus dirsize_scan(const wchar_t *root, PlatAtomic *cancel, void (*progress)(const DirSize *, void *),
                            void *ctx, DirSize *out) {
     if (!out) return DIRSIZE_NOT_FOUND;
     memset(out, 0, sizeof *out);
@@ -88,13 +88,13 @@ DirSizeStatus dirsize_scan(const wchar_t *root, volatile LONG *cancel, void (*pr
     wchar_t *ext = to_extended(root);
     if (!ext) return DIRSIZE_NOT_FOUND;
 
-    DWORD attrs = GetFileAttributesW(ext);
-    if (attrs == INVALID_FILE_ATTRIBUTES) {
-        DWORD e = GetLastError();
+    uint32_t attrs = plat_attrs(ext);
+    if (attrs == PLAT_ATTR_INVALID) {
+        PlatErr e = plat_last_error();
         free(ext);
-        return e == ERROR_ACCESS_DENIED ? DIRSIZE_DENIED : DIRSIZE_NOT_FOUND;
+        return e == PLAT_ERR_ACCESS_DENIED ? DIRSIZE_DENIED : DIRSIZE_NOT_FOUND;
     }
-    if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+    if (!(attrs & PLAT_ATTR_DIRECTORY)) {
         free(ext);
         return DIRSIZE_NOT_A_FOLDER;
     }
@@ -150,13 +150,12 @@ DirSizeStatus dirsize_scan(const wchar_t *root, volatile LONG *cancel, void (*pr
         pat[plen++] = L'*';
         pat[plen] = 0;
 
-        WIN32_FIND_DATAW fd;
-        HANDLE h = FindFirstFileExW(pat, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL,
-                                    FIND_FIRST_EX_LARGE_FETCH);
-        if (h == INVALID_HANDLE_VALUE) {
-            DWORD e = GetLastError();
+        PlatDirEntry fd;
+        PlatDir *h = plat_dir_open(pat, PLAT_DIR_PATTERN | PLAT_DIR_LARGE_FETCH);
+        if (!h) {
+            PlatErr e = plat_last_error();
             free(pat);
-            if (e == ERROR_FILE_NOT_FOUND || e == ERROR_NO_MORE_FILES) {
+            if (e == PLAT_ERR_FILE_NOT_FOUND || e == PLAT_ERR_NO_MORE_FILES) {
                 if (!fr.is_root) s.folders++;
             } else if (fr.is_root) {
                 free(folder);
@@ -173,8 +172,15 @@ DirSizeStatus dirsize_scan(const wchar_t *root, volatile LONG *cancel, void (*pr
 
         bool cancelled_here = false;
         for (;;) {
-            if (!(fd.cFileName[0] == L'.' && (fd.cFileName[1] == 0 ||
-                  (fd.cFileName[1] == L'.' && fd.cFileName[2] == 0)))) {
+            if (!plat_dir_next(h, &fd)) {
+                if (plat_last_error() != PLAT_ERR_NO_MORE_FILES) {
+                    s.skipped++;
+                    s.complete = false;
+                }
+                break;
+            }
+            if (!(fd.name[0] == L'.' && (fd.name[1] == 0 ||
+                  (fd.name[1] == L'.' && fd.name[2] == 0)))) {
                 seen++;
                 if (seen % DIRSIZE_CHECK_EVERY == 0) {
                     if (cancel && *cancel) {
@@ -193,14 +199,14 @@ DirSizeStatus dirsize_scan(const wchar_t *root, volatile LONG *cancel, void (*pr
                         }
                     }
                 }
-                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (fd.attrs & PLAT_ATTR_DIRECTORY) {
                     /* Links (junctions, directory symlinks, mount points) name another place: not counted. Other
                      * reparse points are the folder itself, such as OneDrive's online-only folders: counted from
-                     * their listing, which never downloads a file. dwReserved0 holds the tag. */
-                    bool link = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
-                                IsReparseTagNameSurrogate(fd.dwReserved0);
+                     * their listing, which never downloads a file. reparse_tag holds the tag. */
+                    bool link = (fd.attrs & PLAT_ATTR_REPARSE_POINT) &&
+                                plat_reparse_is_name_surrogate(fd.reparse_tag);
                     if (!link) {
-                        size_t nl = wcslen(fd.cFileName);
+                        size_t nl = wcslen(fd.name);
                         size_t need = flen + (trail ? 0 : 1) + nl;
                         if (need >= DIRSIZE_PATH_MAX) {
                             s.skipped++;
@@ -214,7 +220,7 @@ DirSizeStatus dirsize_scan(const wchar_t *root, volatile LONG *cancel, void (*pr
                                 size_t pos = flen;
                                 wmemcpy(child, folder, flen);
                                 if (!trail) child[pos++] = L'\\';
-                                wmemcpy(child + pos, fd.cFileName, nl + 1);
+                                wmemcpy(child + pos, fd.name, nl + 1);
                                 if (!push_frame(&stack, &count, &cap, child, false)) {
                                     free(child);
                                     s.skipped++;
@@ -224,20 +230,13 @@ DirSizeStatus dirsize_scan(const wchar_t *root, volatile LONG *cancel, void (*pr
                         }
                     }
                 } else {
-                    s.bytes += ((uint64_t)fd.nFileSizeHigh << 32) | (uint64_t)fd.nFileSizeLow;
+                    s.bytes += fd.size;
                     s.files++;
                 }
             }
             if (cancelled_here) break;
-            if (!FindNextFileW(h, &fd)) {
-                if (GetLastError() != ERROR_NO_MORE_FILES) {
-                    s.skipped++;
-                    s.complete = false;
-                }
-                break;
-            }
         }
-        FindClose(h);
+        plat_dir_close(h);
         free(pat);
         free(folder);
         if (cancelled_here) {

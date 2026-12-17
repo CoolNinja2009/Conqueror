@@ -11,6 +11,56 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Commands: registry, `:` dropdown, tests (milestone 7)
+- Changed: new `src/cmd.c`, `cmd.h` (in `splorer_core`): the registry, parse, completion, typed arguments, help,
+  `{sel}` `{dir}` `{clip}`, `;` and line breaks, `@peer` (refused until milestone 9). It runs nothing. New
+  `src/ui_commands.c`, `.h`: 106 commands and `ui_cmd_run`. `ui_context.c`, `ui_panels.c` (Sort, View, More
+  menus) and `ui_palette.c` call `ui_cmd`; Ctrl+K lists the registry. New `src/ui_cmdline.c`: the `:` dropdown,
+  Ctrl+R, `:help`, the review of several commands. `addr.c`, `addr.h`: `ADDR_COMMAND` for text that starts with
+  `:`; `addr_build` and `addr_run` refuse it. `ui_chrome.c`: the *Command* badge and the dropdown. `main.c`:
+  `ui_commands_init`. New `tests/test_commands.c`. Bare: `BareInput.keep_tab` (a single-line field gives Tab to
+  the app) with a test in `tests/test_edit.c`; `BARE_EVENTS` text can type a `;` (a backslash before it). New
+  `docs/notes/commands.md` (all commands, made from the table); README; AGENTS.md (the commands rule).
+- Checked: Release and Debug ctest 20/20 (`test_commands` 87 checks). Bare ctest 23/23. Captures and two 7 s recordings
+  with real keys, Liquid dark and Normal light: names, subcommands, Tab completion through two folders, arrows,
+  Enter (`:view list` changed the view), an error, `:help` (it scrolls), `:help sort`, `{sel}` put in, Ctrl+R,
+  the review sheet. Ctrl+K and the item menu still work. Navigation: empty folder, nested folder, invalid path,
+  Back, Up.
+- Open: no `// FAILS:` cases. The "Show more options" rows and the view and sort chips of the space menu stay
+  as they were (they are not actions of their own). `@peer` waits for milestone 9.
+
+## 2026-12-17, claude, Platform layer (milestone 6)
+- Changed: all Windows code is in `src/plat/`. Base headers `plat_base.h`, `plat_sync.h`, `plat_time.h`,
+  `plat_text.h`, `plat_file.h`, `plat_proc.h`, `plat_ui.h`. Subsystem headers `plat_paths.h`, `plat_fsinfo.h`,
+  `plat_watch.h`, `plat_fileop.h`, `plat_clip.h`, `plat_dnd.h`, `plat_shell.h`, `plat_shell_menu.h`,
+  `plat_launch.h`, `plat_media.h`, `plat_player_ipc.h`, `plat_player_window.h`, `plat_pipe_client.h`,
+  `plat_worker.h`. The Windows files are in `src/plat/win/`. `src/vlc_helper.c` moved to
+  `src/plat/win/apps/vlc_helper.c`, and `src/arc/adapter.cpp` to `src/plat/win/arc7/adapter.cpp`. The archive
+  worker has `int main` (`/ENTRY:mainCRTStartup`). `dirsize_scan` takes a `PlatAtomic *`. `clip_shell_data`
+  gives a `PlatClipData *`. New `tools/check_plat.cmake`, the `check_plat` target (before `splorer_core`) and
+  the `check_plat` test. New `tests/test_plat.c` (the deepseek task). Gemini's `docs/notes/macos-port.md`. New
+  `docs/notes/platform-layer.md`. AGENTS.md has the rule. `plat_lower` takes `n < 0` (to the NUL).
+- Checked: Release and Debug ctest 20/20 (`test_plat` 128 checks: Unicode names, long paths, hard links, junctions, a
+  denied folder, a missing path, the watcher, threads, a process with a pipe). `check_plat`: no Windows headers
+  outside `src/plat/`. No `MAX_PATH`, `HANDLE` or `DWORD` outside `src/plat/` (comments only). The app looks and
+  works as before in the captures.
+- Fixed while merging: `plat_pipe` makes both ends not inheritable, and then marks only the end that the child
+  gets (before, a `CreateProcess` on another thread could get a host end). Two `plat_known_folder` functions
+  became one (`plat_paths.h`). `plat_fileop_make_dirs` and `plat_media_make_folders` became `plat_make_dirs`.
+  `PlatDragData` is the same type as `PlatClipData`.
+- Behaviour kept on purpose: `plat_time_to_local` uses `FileTimeToLocalFileTime`, as `fmt_time` did.
+  `plat_file_final_path` gives the path with its `\\?\` prefix, as the old calls did. `plat_quiet_errors_begin` sets only
+  `SEM_FAILCRITICALERRORS`.
+- Open (for review): some functions still do the same job twice. `plat_shell_run` and `plat_launch_open`;
+  `plat_shell_is_program` and `plat_player_is_program` (they differ a little); `plat_shell_animations` and
+  `plat_playwin_animations`; `plat_shell_clip_text` and the clipboard text of `plat_clip.h`; two HDROP readers
+  (`plat_clip.h`, `plat_dnd.h`); `plat_worker_start` and `plat_launch_helper` (the base `plat_proc_start` has no
+  handle list). `plat_fsinfo.h` can join `plat_file.h`. `plat_utf16_to_utf8` gives 0 for "" and for a failure,
+  and `plat_env_get` and `plat_env_expand` have the same problem. `plat_file_info` gives a 64-bit volume id,
+  but `plat_fileop_index` gives the 32-bit serial: do not compare the two. The `test_plat` cases do not cover the
+  clipboard, the Recycle Bin, shell actions and drag and drop, because these change the user's session.
+- Not mine: `.gitignore` has an `agent_tasks` line from other work.
+
 ## 2026-12-17, claude, Narrator findings fixed (milestone 5)
 - Changed: Bare `src/backend/uia_win32.c`: an item (list item, row, tree item) has no Value pattern; its details,
   then its status, are its item status, and a change raises ItemStatus. `include/bare.h` comment. Conqueror

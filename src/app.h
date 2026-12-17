@@ -7,7 +7,7 @@
 #ifndef SPLORER_APP_H
 #define SPLORER_APP_H
 
-#include <windows.h>
+#include "plat/plat.h"
 
 #include "bare.h"
 
@@ -132,7 +132,7 @@ BareImage   shell_path_icon(const wchar_t *path, bool big);   /* special folders
 void        shell_path_icon_prefetch(const wchar_t *path);   /* the slow shell lookup now, before the window */
 
 typedef struct Place {
-    wchar_t path[260];             /* MAX_PATH; where Windows (and Explorer) has the folder now */
+    wchar_t path[260];             /* PLAT_PATH_MAX; where Windows (and Explorer) has the folder now */
     wchar_t def[260];              /* its default place (C:\Users\<name>\Music), "" if unknown */
     const char *key;               /* "music": what a pinned known folder is stored as, so it follows a move */
     char name[128];
@@ -169,7 +169,7 @@ typedef struct Drive {
     wchar_t root[8];                /* "C:\" */
     char label[128];                /* "Local Disk (C:)" */
     uint64_t total, free;
-    uint32_t type;                  /* DRIVE_FIXED ... */
+    PlatDriveType type;             /* PLAT_DRIVE_FIXED ... */
     bool ready;
 } Drive;
 int  shell_drives(Drive *out, int max);  /* the latest from the background refresh */
@@ -177,10 +177,10 @@ void shell_refresh_drives(void);         /* asks the worker for fresh numbers */
 BareImage shell_drive_icon(const wchar_t *root, bool big);   /* once the worker has read the drive */
 
 typedef struct Recent {
-    wchar_t lnk[MAX_PATH];          /* the shortcut in the Recent folder */
-    wchar_t target[MAX_PATH];
+    wchar_t lnk[PLAT_PATH_MAX];          /* the shortcut in the Recent folder */
+    wchar_t target[PLAT_PATH_MAX];
     char name[256];                 /* the target's name */
-    char folder[MAX_PATH * 3];      /* ... and its folder */
+    char folder[PLAT_PATH_MAX * 3];      /* ... and its folder */
     uint64_t mtime;                 /* when it was last opened (FILETIME) */
 } Recent;
 int shell_recent(Recent *out, int max);   /* newest first, files only; cached for a few seconds */
@@ -526,6 +526,11 @@ void ui_commandbar(void);            /* Normal: the command bar under the toolba
 void ui_folder(Tab *t);              /* a folder's state, details or tiles */
 void ui_places(Tab *t);              /* Home and This PC */
 void ui_address_popup(void);         /* suggestions and what Enter will do */
+/* The ":" line of the address bar (ui_cmdline.c). */
+bool ui_cmdline_on(void);                              /* the text is a ":" command, or Ctrl+R is on */
+bool ui_cmdline_field(Tab *t, BareState field);        /* after the field: keys and Enter; true when it had them */
+void ui_cmdline_popup(Tab *t);                         /* inside the address popup */
+bool ui_cmdline_review_run(Tab *t, const char *text);  /* the review sheet's Run for ":" text */
 void ui_search_menu(void);           /* examples under the empty search box */
 
 /* File operations (ui_ops.c): the sheets that ask for a name or confirm, and what follows. */
@@ -582,8 +587,8 @@ void ui_xfer_copy(Tab *t, bool cut);
 void ui_xfer_paste(Tab *t);                   /* into the tab's folder */
 /* Dropped items: copies or moves them into dest, asking first when names there are taken (copies the list). */
 void ui_xfer_drop(const wchar_t *const *paths, int n, bool move, const wchar_t *dest);
-struct IDataObject;
-void ui_xfer_drop_virtual(struct IDataObject *data, const wchar_t *dest);
+typedef struct PlatClipData PlatClipData;
+void ui_xfer_drop_virtual(PlatClipData *data, const wchar_t *dest);
 int  ui_xfer_selection(Tab *t, wchar_t ***out);
 struct OpsId;
 uint32_t ui_xfer_group(Tab *t, wchar_t **paths, const struct OpsId *ids, int n, const wchar_t *parent, const wchar_t *name);
@@ -620,6 +625,7 @@ void ui_ctx_pin(const wchar_t *path);   /* a pinned folder in the sidebar: adds 
 void ui_ctx_space(void);
 bool ui_ctx_open(void);
 void ui_ctx_properties(void);       /* Alt+Enter */
+void ui_ctx_more(const wchar_t *const *paths, int n);   /* the Windows menu, from the next frame (NULL: the selection) */
 void ui_ctx_overlay(void);
 void ui_open_terminal(const wchar_t *dir);   /* Windows Terminal, else Command Prompt, in dir */
 

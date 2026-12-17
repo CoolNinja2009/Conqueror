@@ -9,8 +9,9 @@
  * The menu is ours, drawn in the app's glass; the shell's opens after ours has closed, from the next frame,
  * so the two never show at once. Keys: Up/Down, Enter, Esc. Shift+F10 opens the item menu. */
 #include "app.h"
+#include "plat/plat_ui.h"
+#include "ui_commands.h"
 
-#include <shellapi.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -42,6 +43,10 @@ static Tab *tab_now(void) {
 static bool place_set;
 static BareVec2 place_at;
 static int gather(Tab *t);
+static void free_paths(void);
+#define MAX_PATHS 512
+static wchar_t *paths[MAX_PATHS];
+static int path_count;
 
 void ui_ctx_place(float x, float y) { place_set = true; place_at = (BareVec2){ x, y }; }
 
@@ -80,16 +85,30 @@ void ui_ctx_pin(const wchar_t *path) {
 
 bool ui_ctx_open(void) { return C.kind != CTX_NONE; }
 
-static void properties(Tab *t);
 
 /* Alt+Enter: the selection's properties, without the menu. */
 void ui_ctx_properties(void) {
     Tab *t = active_tab();
     if (!t || t->arc) return;   /* an archive's entries have no Windows properties */
-    Kind k = C.kind;
-    C.kind = CTX_ITEMS;
-    if (gather(t)) properties(t);
-    C.kind = k;
+    ui_cmd(UC_PROPERTIES, t);
+}
+
+/* "Show more options" without our menu: the Windows menu for these items (or the selection, or the folder). */
+void ui_ctx_more(const wchar_t *const *list, int n) {
+    Tab *t = active_tab();
+    if (!t || t->arc) return;
+    C.tab = t->uid;
+    if (list && n > 0) {
+        free_paths();
+        for (int i = 0; i < n && path_count < MAX_PATHS; i++)
+            if ((paths[path_count] = _wcsdup(list[i])) != NULL) path_count++;
+    } else {
+        Kind k = C.kind;
+        C.kind = CTX_ITEMS;
+        gather(t);
+        C.kind = k;
+    }
+    C.native = path_count ? CTX_ITEMS : CTX_SPACE;
 }
 
 static void close_menu(void) {
@@ -99,9 +118,6 @@ static void close_menu(void) {
 
 /* ---- what the items are ------------------------------------------------------------------------------------ */
 
-#define MAX_PATHS 512
-static wchar_t *paths[MAX_PATHS];
-static int path_count;
 static bool any_dir, any_file;
 
 static void free_paths(void) {
@@ -157,29 +173,13 @@ static int same_folder(void) {
     return n;
 }
 
-static void copy_as_path(void) {
-    if (!path_count) return;
-    shell_copy_paths((const wchar_t *const *)paths, path_count);
-    app_toast(path_count == 1 ? "Copied the path" : "Copied %d paths", path_count);
-}
-
-static void properties(Tab *t) {
-    if (C.kind == CTX_SPACE) {
-        if (t && t->path && !shell_properties(t->path)) app_toast("Couldn't show the properties");
-        return;
-    }
-    int n = same_folder();
-    bool ok = n == 1 ? shell_properties(paths[0]) : shell_verb("properties", NULL, (const wchar_t *const *)paths, n);
-    if (!ok) app_toast("Couldn't show the properties");
-}
-
 void ui_open_terminal(const wchar_t *dir) {
     /* Windows Terminal when it's there, else Command Prompt; both start in the folder */
     wchar_t args[ADDR_MAX + 16];
     _snwprintf(args, ADDR_MAX + 16, L"-d \"%ls\"", dir);
     args[ADDR_MAX + 15] = 0;
-    if ((intptr_t)ShellExecuteW(GetActiveWindow(), NULL, L"wt.exe", args, dir, SW_SHOWNORMAL) > 32) return;
-    if ((intptr_t)ShellExecuteW(GetActiveWindow(), NULL, L"cmd.exe", NULL, dir, SW_SHOWNORMAL) <= 32)
+    if (plat_ui_shell_open(NULL, L"wt.exe", args, dir, true)) return;
+    if (!plat_ui_shell_open(NULL, L"cmd.exe", NULL, dir, true))
         app_toast("Couldn't open a terminal here");
 }
 
@@ -265,27 +265,27 @@ static int chips(const char *id, const char *label, const char *const *names, in
 /* An archive's folder: its entries can be opened and extracted; nothing else is a file on disk. */
 static void archive_menu(Tab *t) {
     bool items = C.kind == CTX_ITEMS;
-    if (items && row("cx_open", IC_OPEN, "Open", "Enter", path_count > 0)) { close_menu(); tab_open_selection(t); return; }
+    if (items && row("cx_open", IC_OPEN, "Open", "Enter", path_count > 0)) { close_menu(); ui_cmd(UC_OPEN, t); return; }
     if (items && row("cx_arc_sel", IC_OPEN, "Extract selected\xE2\x80\xA6", "", ui_arc_can_extract(t, true))) {
         close_menu();
-        ui_arc_extract(t, true);
+        ui_cmd(UC_ARC_EXTRACT_SEL, t);
         return;
     }
     if (items) sep();
     if (row("cx_arc_all", IC_DOWNLOAD, "Extract all\xE2\x80\xA6", "", ui_arc_can_extract(t, false))) {
         close_menu();
-        ui_arc_extract(t, false);
+        ui_cmd(UC_ARC_EXTRACT, t);
         return;
     }
-    if (row("cx_arc_test", IC_CHECK, "Test integrity", "", ui_arc_can_test(t))) { close_menu(); ui_arc_test(t); return; }
+    if (row("cx_arc_test", IC_CHECK, "Test integrity", "", ui_arc_can_test(t))) { close_menu(); ui_cmd(UC_ARC_TEST, t); return; }
     if (ui_arc_can_change(t)) {
         sep();
-        if (!items && row("cx_arc_add", IC_ADD, "Add files\xE2\x80\xA6", "", true)) { close_menu(); ui_arc_add_files(t); return; }
-        if (!items && row("cx_paste", IC_PASTE, "Paste", "Ctrl+V", ui_xfer_can_paste(t))) { close_menu(); ui_xfer_paste(t); return; }
-        if (items && row("cx_rename", IC_RENAME, "Rename", "F2", ui_arc_can_rename(t))) { close_menu(); ui_arc_rename(t); return; }
-        if (items && row("cx_delete", IC_DELETE, "Delete", "Del", ui_arc_can_delete(t))) { close_menu(); ui_arc_delete(t); return; }
+        if (!items && row("cx_arc_add", IC_ADD, "Add files\xE2\x80\xA6", "", true)) { close_menu(); ui_cmd(UC_ARC_ADD, t); return; }
+        if (!items && row("cx_paste", IC_PASTE, "Paste", "Ctrl+V", ui_xfer_can_paste(t))) { close_menu(); ui_cmd(UC_PASTE, t); return; }
+        if (items && row("cx_rename", IC_RENAME, "Rename", "F2", ui_arc_can_rename(t))) { close_menu(); ui_cmd(UC_ARC_RENAME, t); return; }
+        if (items && row("cx_delete", IC_DELETE, "Delete", "Del", ui_arc_can_delete(t))) { close_menu(); ui_cmd(UC_ARC_DELETE, t); return; }
     }
-    if (row("cx_all", IC_CHECK, "Select all", "Ctrl+A", tab_count(t) > 0)) { close_menu(); tab_select_all(t); return; }
+    if (row("cx_all", IC_CHECK, "Select all", "Ctrl+A", tab_count(t) > 0)) { close_menu(); ui_cmd(UC_SELECT_ALL, t); return; }
 }
 
 static void items_menu(Tab *t) {
@@ -297,32 +297,26 @@ static void items_menu(Tab *t) {
     bool one_file = n == 1 && any_file;
     if (row("cx_open", IC_OPEN, n > 1 ? "Open all" : "Open", "Enter", n > 0)) {
         close_menu();
-        if (C.kind == CTX_PATH) {
-            if (C.path_dir) { if (t) tab_go(t, LOC_DIR, C.path, NULL); }
-            else if ((intptr_t)ShellExecuteW(GetActiveWindow(), NULL, C.path, NULL, NULL, SW_SHOWNORMAL) <= 32)
-                app_toast("Couldn't open it");
-        } else if (t) {
-            tab_open_selection(t);
-        }
+        if (C.kind == CTX_PATH) ui_cmd_on(UC_OPEN, t, (const wchar_t *const *)paths, 1);
+        else ui_cmd(UC_OPEN, t);
         return;
     }
     if (one_dir && row("cx_tab", IC_ADD, "Open in new tab", "", true)) {
         close_menu();
-        app_new_tab(LOC_DIR, paths[0], false);
-        app_toast("Opened in a new tab");
+        ui_cmd_on(UC_TAB_NEW, t, (const wchar_t *const *)paths, 1);
         return;
     }
     if (one_dir && n == 1) {
         int pin = pins_find(paths[0]);
         if (pin < 0) {
-            if (row("cx_pin", IC_PIN, "Pin to sidebar", "", true)) { close_menu(); pins_add(paths[0]); return; }
+            if (row("cx_pin", IC_PIN, "Pin to sidebar", "", true)) { close_menu(); ui_cmd_on(UC_PIN_ADD, t, (const wchar_t *const *)paths, 1); return; }
         } else {
-            if (row("cx_unpin", IC_UNPIN, "Unpin from sidebar", "", true)) { close_menu(); pins_remove(pin); return; }
+            if (row("cx_unpin", IC_UNPIN, "Unpin from sidebar", "", true)) { close_menu(); ui_cmd_on(UC_PIN_REMOVE, t, (const wchar_t *const *)paths, 1); return; }
             if (C.from_pins) {
-                if (row("cx_pin_up", IC_CHEVRON_U, "Move up", "", pin > 0)) { close_menu(); pins_move(pin, -1); return; }
+                if (row("cx_pin_up", IC_CHEVRON_U, "Move up", "", pin > 0)) { close_menu(); ui_cmd_on(UC_PIN_UP, t, (const wchar_t *const *)paths, 1); return; }
                 if (row("cx_pin_dn", IC_CHEVRON_D, "Move down", "", pin < app.pin_count - 1)) {
                     close_menu();
-                    pins_move(pin, +1);
+                    ui_cmd_on(UC_PIN_DOWN, t, (const wchar_t *const *)paths, 1);
                     return;
                 }
             }
@@ -331,106 +325,101 @@ static void items_menu(Tab *t) {
     if (C.kind == CTX_ITEMS && t && n == 1 && tab_searching(t) && e &&
         row("cx_loc", IC_FOLDER, "Open file location", "Ctrl+Enter", true)) {
         close_menu();
-        tab_reveal(t, e);
+        ui_cmd(UC_LOCATE, t);
         return;
     }
     if (C.kind == CTX_PATH && !C.path_dir && row("cx_loc2", IC_FOLDER, "Open file location", "", true)) {
         close_menu();
-        wchar_t parent[ADDR_MAX];
-        if (t && path_parent(C.path, parent, ADDR_MAX)) {
-            const wchar_t *base = wcsrchr(C.path, L'\\');
-            char name[NAME_MAX_U8];
-            u8_from_w(name, sizeof name, base ? base + 1 : C.path, -1);
-            tab_go(t, LOC_DIR, parent, name);
-        }
+        ui_cmd_on(UC_LOCATE, t, (const wchar_t *const *)paths, 1);
         return;
     }
     if (one_file && row("cx_with", IC_OPEN, "Open with\xE2\x80\xA6", "", true)) {
         close_menu();
-        if (!shell_verb("openas", NULL, (const wchar_t *const *)paths, 1)) app_toast("Couldn't show the list of apps");
+        ui_cmd_on(UC_OPEN_WITH, t, (const wchar_t *const *)paths, 1);
         return;
     }
     if (C.kind == CTX_ITEMS && dir_view) {
         sep();
         bool can_copy = ui_xfer_can_copy(t);
-        if (row("cx_cut", IC_CUT, "Cut", "Ctrl+X", can_copy)) { close_menu(); ui_xfer_copy(t, true); return; }
-        if (row("cx_copy", IC_COPY, "Copy", "Ctrl+C", can_copy)) { close_menu(); ui_xfer_copy(t, false); return; }
-        if (row("cx_ren", IC_RENAME, "Rename", "F2", ui_ops_can_rename(t))) { close_menu(); ui_ops_rename(t); return; }
-        if (row("cx_del", IC_DELETE, "Delete", "Del", ui_ops_can_delete(t))) { close_menu(); ui_ops_delete(t, false); return; }
+        if (row("cx_cut", IC_CUT, "Cut", "Ctrl+X", can_copy)) { close_menu(); ui_cmd(UC_CUT, t); return; }
+        if (row("cx_copy", IC_COPY, "Copy", "Ctrl+C", can_copy)) { close_menu(); ui_cmd(UC_COPY, t); return; }
+        if (row("cx_ren", IC_RENAME, "Rename", "F2", ui_ops_can_rename(t))) { close_menu(); ui_cmd(UC_RENAME, t); return; }
+        if (row("cx_del", IC_DELETE, "Delete", "Del", ui_ops_can_delete(t))) { close_menu(); ui_cmd(UC_DELETE, t); return; }
     }
     sep();
     if (C.kind == CTX_ITEMS && t && n > 0 && n == t->sel.count) {
         if (row("cx_code", IC_OPEN, "Open with Code", "", true)) {
             close_menu();
-            ui_open_code((const wchar_t *const *)paths, n);
+            ui_cmd_on(UC_CODE, t, (const wchar_t *const *)paths, n);
             return;
         }
         if (row("cx_group", IC_FOLDER, "Add to New Folder\xE2\x80\xA6", "", true)) {
             close_menu();
-            ui_ops_group(t, (const wchar_t *const *)paths, n);
+            ui_cmd_on(UC_GROUP, t, (const wchar_t *const *)paths, n);
             return;
         }
         if (row("cx_move_to", IC_CUT, "Move to Folder\xE2\x80\xA6", "", true)) {
             close_menu();
-            ui_xfer_to_folder(t, (const wchar_t *const *)paths, n, true);
+            ui_cmd_on(UC_MOVE_TO, t, (const wchar_t *const *)paths, n);
             return;
         }
         if (row("cx_copy_to", IC_COPY, "Copy to Folder\xE2\x80\xA6", "", true)) {
             close_menu();
-            ui_xfer_to_folder(t, (const wchar_t *const *)paths, n, false);
+            ui_cmd_on(UC_COPY_TO, t, (const wchar_t *const *)paths, n);
             return;
         }
     }
     if (C.kind == CTX_ITEMS && dir_view && ui_arc_can_compress(t)) {
-        if (row("cx_qzip", IC_ZIP, "Quick ZIP", "", true)) { close_menu(); ui_arc_quick(t, false); return; }
-        if (row("cx_q7z", IC_ZIP, "Quick 7z", "", true)) { close_menu(); ui_arc_quick(t, true); return; }
-        if (row("cx_compress", IC_ZIP, "Compress\xE2\x80\xA6", "", true)) { close_menu(); ui_arc_compress(t); return; }
+        if (row("cx_qzip", IC_ZIP, "Quick ZIP", "", true)) { close_menu(); ui_cmd(UC_ARC_ZIP, t); return; }
+        if (row("cx_q7z", IC_ZIP, "Quick 7z", "", true)) { close_menu(); ui_cmd(UC_ARC_7Z, t); return; }
+        if (row("cx_compress", IC_ZIP, "Compress\xE2\x80\xA6", "", true)) { close_menu(); ui_cmd(UC_ARC_COMPRESS, t); return; }
     }
     if (C.kind == CTX_ITEMS && dir_view && shell_can_share() && row("cx_share", IC_SHARE, "Share", "", ui_ops_can_share(t))) {
         close_menu();
-        ui_ops_share(t);
+        ui_cmd(UC_SHARE, t);
         return;
     }
     if (C.kind == CTX_ITEMS && t) {
         WatchSel ws = ui_ops_watch_sel(t);
         const FsEntry *pv = ws.videos == 1 ? ui_ops_play_target(t) : NULL;
         if (pv && ui_ops_can_resume(t, pv)) {
-            if (row("cx_resume", IC_PLAY, "Resume", "", true)) { close_menu(); ui_ops_play(t, pv, true, PLAYER_PREFERRED); return; }
-            if (row("cx_over", IC_START_OVER, "Start over", "", true)) { close_menu(); ui_ops_play(t, pv, false, PLAYER_PREFERRED); return; }
+            if (row("cx_resume", IC_PLAY, "Resume", "", true)) { close_menu(); ui_cmd(UC_PLAY, t); return; }
+            if (row("cx_over", IC_START_OVER, "Start over", "", true)) { close_menu(); ui_cmd(UC_PLAY_OVER, t); return; }
         } else if (pv && row("cx_play", IC_PLAY, "Play", "", true)) {
             close_menu();
-            ui_ops_play(t, pv, true, PLAYER_PREFERRED);
+            ui_cmd(UC_PLAY, t);
             return;
         }
         PlayerKind other = pv ? ui_ops_other_player() : PLAYER_PREFERRED;
         if (other != PLAYER_PREFERRED &&
             row("cx_other", IC_PLAY, other == PLAYER_VLC ? "Play in VLC" : "Play in mpv", "", true)) {
             close_menu();
-            ui_ops_play(t, pv, true, other);
+            const char *player[1] = { other == PLAYER_VLC ? "vlc" : "mpv" };
+            ui_cmd_run(UC_PLAY, t, player, 1, NULL, 0);
             return;
         }
         if (ws.videos && ws.watched < ws.videos && row("cx_watched", IC_CHECK, "Mark watched", "", true)) {
             close_menu();
-            ui_ops_mark_watched(t);
+            ui_cmd(UC_WATCHED, t);
             return;
         }
         if (ws.with_progress && row("cx_unwatch", IC_HISTORY, "Clear progress", "", true)) {
             close_menu();
-            ui_ops_clear_progress(t);
+            ui_cmd(UC_UNWATCH, t);
             return;
         }
     }
     if (row("cx_path", IC_LINK, n > 1 ? "Copy as paths" : "Copy as path", C.kind == CTX_ITEMS ? "Ctrl+Shift+C" : "", n > 0)) {
         close_menu();
-        copy_as_path();
+        ui_cmd_on(UC_COPY_PATH, t, (const wchar_t *const *)paths, n);
         return;
     }
-    if (one_dir && row("cx_term", IC_CMD, "Open in Terminal", "", true)) { close_menu(); ui_open_terminal(paths[0]); return; }
+    if (one_dir && row("cx_term", IC_CMD, "Open in Terminal", "", true)) { close_menu(); ui_cmd_on(UC_TERMINAL, t, (const wchar_t *const *)paths, 1); return; }
     const char *size_action = C.kind == CTX_ITEMS ? ui_sizes_action(t) : NULL;   /* folder sizes */
-    if (size_action && row("cx_size", IC_REFRESH, size_action, "", true)) { close_menu(); ui_sizes_calculate(t); return; }
+    if (size_action && row("cx_size", IC_REFRESH, size_action, "", true)) { close_menu(); ui_cmd(UC_SIZE_CALC, t); return; }
     if (row("cx_prop", IC_INFO, "Properties", C.kind == CTX_ITEMS ? "Alt+Enter" : "", n > 0)) {
         close_menu();
-        properties(t);
+        ui_cmd_on(UC_PROPERTIES, t, (const wchar_t *const *)paths, n);
         return;
     }
     sep();
@@ -451,42 +440,39 @@ static void space_menu(Tab *t) {
     int s = chips("cx_sort", "Sort", sorts, 4, cur);
     if (s >= 0) tab_set_sort(t, (FsSort)s, s == cur ? !t->desc : (s == FS_SORT_DATE || s == FS_SORT_SIZE));
     sep();
-    if (row("cx_new", IC_ADD, "New folder", "Ctrl+Shift+N", ui_ops_can_new(t))) { close_menu(); ui_ops_new_folder(t); return; }
-    if (row("cx_paste", IC_PASTE, "Paste", "Ctrl+V", ui_xfer_can_paste(t))) { close_menu(); ui_xfer_paste(t); return; }
-    if (row("cx_undo", IC_BACK, "Undo", "Ctrl+Z", ui_undo_available())) { close_menu(); ui_undo(); return; }
-    if (row("cx_all", IC_CHECK, "Select all", "Ctrl+A", tab_count(t) > 0)) { close_menu(); tab_select_all(t); return; }
+    if (row("cx_new", IC_ADD, "New folder", "Ctrl+Shift+N", ui_ops_can_new(t))) { close_menu(); ui_cmd(UC_NEW_FOLDER, t); return; }
+    if (row("cx_paste", IC_PASTE, "Paste", "Ctrl+V", ui_xfer_can_paste(t))) { close_menu(); ui_cmd(UC_PASTE, t); return; }
+    if (row("cx_undo", IC_BACK, "Undo", "Ctrl+Z", ui_undo_available())) { close_menu(); ui_cmd(UC_UNDO, t); return; }
+    if (row("cx_all", IC_CHECK, "Select all", "Ctrl+A", tab_count(t) > 0)) { close_menu(); ui_cmd(UC_SELECT_ALL, t); return; }
     sep();
-    if (row("cx_term", IC_CMD, "Open in Terminal", "", t->path != NULL)) { close_menu(); ui_open_terminal(t->path); return; }
+    if (row("cx_term", IC_CMD, "Open in Terminal", "", t->path != NULL)) { close_menu(); ui_cmd(UC_TERMINAL, t); return; }
     if (row("cx_code_here", IC_OPEN, "Open with Code", "", t->path != NULL)) {
         const wchar_t *one[] = { t->path };
         close_menu();
-        ui_open_code(one, 1);
+        ui_cmd_on(UC_CODE, t, one, 1);
         return;
     }
     if (row("cx_cpath", IC_LINK, "Copy folder path", "", t->path != NULL)) {
         close_menu();
-        const wchar_t *one[1] = { t->path };
-        shell_copy_paths(one, 1);
-        app_toast("Copied the path");
+        ui_cmd(UC_COPY_FOLDER_PATH, t);
         return;
     }
     if (t->path) {
         bool indexed = search_root_contains(t->path);
         if (row("cx_global", IC_SEARCH, indexed ? "Remove from global search" : "Include in global search", "", true)) {
             close_menu();
-            search_root_toggle(t->path);
+            ui_cmd(indexed ? UC_SEARCH_EXCLUDE : UC_SEARCH_INCLUDE, t);
             return;
         }
         int pin = pins_find(t->path);
         if (pin < 0 ? row("cx_pin", IC_PIN, "Pin to sidebar", "", true)
                     : row("cx_unpin", IC_UNPIN, "Unpin from sidebar", "", true)) {
             close_menu();
-            if (pin < 0) pins_add(t->path);
-            else pins_remove(pin);
+            ui_cmd(pin < 0 ? UC_PIN_ADD : UC_PIN_REMOVE, t);
             return;
         }
     }
-    if (row("cx_prop", IC_INFO, "Properties", "", t->path != NULL)) { close_menu(); properties(t); return; }
+    if (row("cx_prop", IC_INFO, "Properties", "", t->path != NULL)) { close_menu(); ui_cmd(UC_FOLDER_PROPERTIES, t); return; }
     sep();
     if (row("cx_more", IC_MORE, "Show more options", "", t->path != NULL)) {
         C.native = CTX_SPACE;

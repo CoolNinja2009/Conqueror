@@ -23,13 +23,15 @@ typedef enum AddrKind {
     ADDR_CMD_PREFIX,    /* ">git status": an interactive CMD runs the text */
     ADDR_EXEC,          /* "notepad notes.txt": a program found on PATH or App Paths, with arguments */
     ADDR_SHELL,         /* "ms-settings:", "shell:downloads", "https://...": handed to the shell, as Explorer does */
-    ADDR_UNRESOLVED     /* nothing: offer search or CMD, never run */
+    ADDR_UNRESOLVED,    /* nothing: offer search or CMD, never run */
+    ADDR_COMMAND        /* ":copy D:\\x": a Conqueror command (cmd.h); args holds the text after ":". addr_build and
+                         * addr_run never start it, and a path or a program with the same name never wins */
 } AddrKind;
 
 typedef struct AddrResult {
     AddrKind kind;
     wchar_t path[ADDR_MAX];   /* FOLDER / FILE: the full path; EXEC: the resolved program */
-    wchar_t args[ADDR_MAX];   /* EXEC: arguments; CMD_TAIL: the tail after "cmd"; CMD_PREFIX: the command */
+    wchar_t args[ADDR_MAX];   /* EXEC: arguments; CMD_TAIL: the tail after "cmd"; CMD_PREFIX, COMMAND: the command */
     bool script;              /* EXEC: a .bat / .cmd, run through cmd.exe */
     bool keep_open;           /* CMD_TAIL: /k (stays) rather than /c (closes) */
     bool looks_like_path;     /* UNRESOLVED: it was a path that doesn't exist */

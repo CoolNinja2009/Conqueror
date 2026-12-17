@@ -1,0 +1,30 @@
+/* win.h: shared by the Windows implementation of the platform layer (src/plat/win/). Only files in src/plat/
+ * include it. */
+#ifndef CONQUEROR_PLAT_WIN_H
+#define CONQUEROR_PLAT_WIN_H
+
+#include <windows.h>
+#include <objbase.h>
+
+#include "../plat.h"
+
+/* Each object that can be waited for starts with its handle, so plat_wait_any reads the handle of any of them. */
+typedef struct WinObj { HANDLE h; } WinObj;
+struct PlatFile   { HANDLE h; };
+struct PlatEvent  { HANDLE h; };
+struct PlatThread { HANDLE h; };
+struct PlatProc   { HANDLE h; HANDLE thread; HANDLE job; DWORD pid; };
+
+/* The handle of an object (INVALID_HANDLE_VALUE for NULL), and a new object for a handle (NULL for
+ * INVALID_HANDLE_VALUE or NULL; the object owns the handle). */
+static inline HANDLE win_handle(const void *o) { return o ? ((const WinObj *)o)->h : INVALID_HANDLE_VALUE; }
+PlatFile  *win_file(HANDLE h);
+PlatEvent *win_event(HANDLE h);
+/* Frees the object but keeps the handle open (when the handle goes to another owner). */
+HANDLE     win_file_release(PlatFile *f);
+
+/* A file time as one number, and back. */
+static inline uint64_t win_ft(FILETIME ft) { return ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime; }
+static inline FILETIME win_to_ft(uint64_t t) { FILETIME f = { (DWORD)t, (DWORD)(t >> 32) }; return f; }
+
+#endif

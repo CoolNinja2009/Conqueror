@@ -5,9 +5,9 @@
  * stores the whole list ("pins.custom"), and from then on the stored list is the list. Loading reads only
  * the database, never the folders themselves, so a pinned share that's offline can't hold up the start. */
 #include "app.h"
+#include "plat/plat_ui.h"
 #include "db.h"
 
-#include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -126,7 +126,7 @@ static void save(void) {
         wchar_t low[ADDR_MAX];
         wcsncpy(low, app.pins[i].path, ADDR_MAX - 1);
         low[ADDR_MAX - 1] = 0;
-        CharLowerBuffW(low, (DWORD)wcslen(low));     /* norm_path: one row whatever the casing it was pinned in */
+        plat_lower(low, (int)wcslen(low));     /* norm_path: one row whatever the casing it was pinned in */
         int place = app.pins[i].place;
         char known[64];
         snprintf(known, sizeof known, "known:%s", place >= 0 && app.places[place].key ? app.places[place].key : "");
@@ -161,10 +161,9 @@ bool pins_add(const wchar_t *path) {
     for (int i = 0; i < app.place_count && !name[0]; i++)
         if (!_wcsicmp(app.places[i].path, norm)) snprintf(name, sizeof name, "%s", app.places[i].name);
     if (!name[0]) {
-        SHFILEINFOW fi;
-        memset(&fi, 0, sizeof fi);
-        if (SHGetFileInfoW(norm, 0, &fi, sizeof fi, SHGFI_DISPLAYNAME) && fi.szDisplayName[0])
-            u8_from_w(name, sizeof name, fi.szDisplayName, -1);
+        wchar_t shown[PLAT_PATH_MAX];
+        if (plat_ui_display_name(norm, shown, countof(shown)))
+            u8_from_w(name, sizeof name, shown, -1);
         else
             u8_from_w(name, sizeof name, path_leaf(norm), -1);
     }
@@ -190,7 +189,7 @@ void pins_remove(int i) {
    then, and move their pins along. A few registry reads, so every 3 s is nothing. */
 void pins_follow_places(void) {
     static uint64_t last;
-    uint64_t now = GetTickCount64();
+    uint64_t now = plat_ticks_ms();
     if (now - last < 3000) return;
     last = now;
     Place fresh[countof(app.places)];

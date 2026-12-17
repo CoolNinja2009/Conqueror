@@ -36,7 +36,7 @@ static int scope_of(const char *s) {
 
 static bool make_key(const wchar_t *path, wchar_t *out, int cap) {
     if (!path || !path_normalize(out, cap, path)) return false;
-    CharLowerBuffW(out, (DWORD)wcslen(out));
+    plat_lower(out, (int)wcslen(out));
     return true;
 }
 

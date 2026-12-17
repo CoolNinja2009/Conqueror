@@ -1,0 +1,159 @@
+# Commands (src/cmd.c, src/ui_commands.c)
+
+Milestone 7 puts every action of the menus, the toolbar, the dock and the command palette in one command
+registry. Each action is a command, and you can type each command in the address bar after a `:`.
+
+## The parts
+
+- `src/cmd.c` (`splorer_core`) keeps the registry. It parses a command line, completes it, checks the arguments
+  against their types, makes the help, and puts in the placeholders. It runs nothing, so the tests can use it
+  without the UI.
+- `src/ui_commands.c` has the table of all commands (`CmdDef`) and `ui_cmd_run`, which does what a command does.
+  The menus, the toolbar and Ctrl+K call `ui_cmd(id, tab)` or `ui_cmd_on(id, tab, paths, n)`. Only
+  `ui_cmd_run` and `ui_cmd_run_text` run a command.
+- `src/ui_cmdline.c` is the `:` dropdown of the address bar, the Ctrl+R history search and the review of several
+  commands.
+- `src/addr.c` gives `ADDR_COMMAND` for each text that starts with `:`. `addr_build` and `addr_run` refuse it, so
+  the old Enter path cannot start a `:` text as a program.
+
+## Add a command
+
+1. Add an id to `UiCmd` in `src/ui_commands.h`.
+2. Add one row to the table in `src/ui_commands.c`: name, subcommand (or `NULL`), the label for menus and Ctrl+K,
+   the help sentence, the keys, the icon, the flags and the arguments.
+3. Add the action to the `switch` of `ui_cmd_run`.
+4. Call `ui_cmd(UC_...)` from the menu or button. Do not write the action a second time.
+
+Flags: `CMD_CHANGES_FILES` (the command changes files, and the help says so), `CMD_SELECTION` (with no items
+named, it uses the selection), `CMD_NO_PALETTE` (Ctrl+K does not list it, for example `:go <folder>` and
+`:help`).
+
+Argument types: `CMD_ARG_TEXT`, `CMD_ARG_PATH` (an item that exists), `CMD_ARG_FOLDER` (a folder that exists),
+`CMD_ARG_NAME` (a valid file name), `CMD_ARG_CHOICE` (one word of a list, case does not matter),
+`CMD_ARG_NUMBER`, `CMD_ARG_DURATION` (`90`, `1:30`, `1h30m`), `CMD_ARG_URL` and `CMD_ARG_PEER`. A path or folder is relative to
+the current folder. An argument with `many` takes all the words that follow it.
+
+## Rules for the command line
+
+- Typing, Tab and the arrow keys never run a command. Only Enter, or Run in the review sheet, runs one.
+- Words are separated by spaces. Put a word with a space or a `;` between quotes (`"My Folder"`). There are no
+  escapes, so a word cannot contain a quote.
+- `;` or a line break separates commands. Two or more commands, or a paste with a line break, open the review
+  sheet first. They run one after another and stop at the first error.
+- `{sel}` is the selected items (each in quotes when it needs them), `{dir}` is the current folder, and `{clip}`
+  is the first line of the clipboard text. A value with a quote is refused. A missing value is an error, and the
+  dropdown shows it before Enter.
+- `@peer` at the end sends the command to a paired computer. Until milestone 9 (Conqueror network) there are no
+  paired computers, so the parser refuses it with `CMD_NO_PEERS`.
+- A command that changes files asks first, as its menu item does.
+
+## All commands
+
+| Command | What it does | Keys | Note |
+| --- | --- | --- | --- |
+| `:tab new [folders...]` | Opens a new tab here, or a tab for each folder you name. | Ctrl+T |  |
+| `:tab close` | Closes the active tab. | Ctrl+W |  |
+| `:tab window` | Moves the active tab into a new window. |  |  |
+| `:tab reopen` | Opens the tab that you closed last. | Ctrl+Shift+T |  |
+| `:go home` | Shows Home. |  |  |
+| `:go pc` | Shows This PC. |  |  |
+| `:go up` | Opens the folder that contains this folder. | Alt+Up |  |
+| `:go back` | Goes back one place in the history of the tab. | Alt+Left |  |
+| `:go forward` | Goes forward one place in the history of the tab. | Alt+Right |  |
+| `:go <folder>` | Opens the folder you name. |  | not in Ctrl+K |
+| `:refresh` | Reads the folder again. | F5 |  |
+| `:address` | Selects the address so that you can type a new one. | Ctrl+L |  |
+| `:open [items...]` | Opens the selection, or the items you name. | Enter |  |
+| `:openwith [file]` | Shows the apps that can open a file. |  |  |
+| `:locate [file]` | Opens the folder of a file, with the file selected. | Ctrl+Enter |  |
+| `:code [items...]` | Opens the selection, or this folder, in Visual Studio Code. |  |  |
+| `:code locate` | Lets you choose where Visual Studio Code is. |  |  |
+| `:terminal [folder]` | Opens a terminal in this folder, or in the folder you name. |  |  |
+| `:prompt` | Opens a Command Prompt in this folder. |  |  |
+| `:more` | Shows the Windows menu for the selection, or for this folder. | Shift+F10 |  |
+| `:clip cut` | Puts the selection on the clipboard, to move it. | Ctrl+X |  |
+| `:clip copy` | Puts the selection on the clipboard, to copy it. | Ctrl+C |  |
+| `:paste` | Pastes the clipboard into this folder. | Ctrl+V | changes files |
+| `:undo` | Undoes the last change to files. | Ctrl+Z | changes files |
+| `:new folder` | Makes a new folder here and lets you name it. | Ctrl+Shift+N | changes files |
+| `:rename` | Lets you type a new name for the selection. | F2 | changes files |
+| `:delete [how] (permanent)` | Moves the selection to the Recycle Bin, after it asks you. | Del | changes files |
+| `:group [items...]` | Moves the selection into a new folder. |  | changes files |
+| `:move [destination] [items...]` | Moves the selection, or the items you name, to a folder. |  | changes files |
+| `:copy [destination] [items...]` | Copies the selection, or the items you name, to a folder. |  | changes files |
+| `:pane copy` | Copies the selection into the folder of the other pane. |  | changes files |
+| `:pane move` | Moves the selection into the folder of the other pane. |  | changes files |
+| `:pane other` | Moves the focus to the other pane of split view. | F6 |  |
+| `:split` | Opens or closes the second pane. |  |  |
+| `:select all` | Selects every item. | Ctrl+A |  |
+| `:select none` | Clears the selection. |  |  |
+| `:path copy [items...]` | Copies the paths of the selection, or of this folder, as text. | Ctrl+Shift+C |  |
+| `:path folder` | Copies the path of this folder as text. |  |  |
+| `:properties [items...]` | Shows the Windows properties of the selection, or of this folder. | Alt+Enter |  |
+| `:properties folder` | Shows the Windows properties of this folder. |  |  |
+| `:share` | Shows the Windows share sheet for the selected files. |  |  |
+| `:pin add [folder]` | Pins this folder, or the folder you name, to the sidebar. |  |  |
+| `:pin remove [folder]` | Removes this folder, or the folder you name, from the sidebar. |  |  |
+| `:pin up [folder]` | Moves a pinned folder up in the sidebar. |  | not in Ctrl+K |
+| `:pin down [folder]` | Moves a pinned folder down in the sidebar. |  | not in Ctrl+K |
+| `:archive zip` | Puts the selection in a new ZIP file, after a review. |  | changes files |
+| `:archive 7z` | Puts the selection in a new 7z file, after a review. |  | changes files |
+| `:archive compress` | Shows every option to make an archive of the selection. |  | changes files |
+| `:archive add` | Adds files to the open ZIP or 7z archive. |  | changes files |
+| `:archive extract` | Extracts the open archive, after it asks for the destination. |  | changes files |
+| `:archive extract-selected` | Extracts the selected entries of the open archive. |  | changes files |
+| `:archive test` | Reads every entry of the open archive to find damage. |  |  |
+| `:archive rename` | Renames the selected entry of the open archive. |  | changes files, not in Ctrl+K |
+| `:archive delete` | Deletes the selected entries of the open archive, after it asks you. |  | changes files, not in Ctrl+K |
+| `:search here [text...]` | Searches this folder for the text. | Ctrl+F |  |
+| `:search everywhere [text...]` | Searches the folders of global search for the text. | Ctrl+Shift+F |  |
+| `:search contents` | Searches the text inside the files of this folder. |  |  |
+| `:search cloud` | Searches inside online-only files too, after it asks you. |  |  |
+| `:search include [folder]` | Adds this folder, or the folder you name, to global search. |  | not in Ctrl+K |
+| `:search exclude [folder]` | Removes this folder, or the folder you name, from global search. |  | not in Ctrl+K |
+| `:index pause` | Pauses or resumes the local search index. |  |  |
+| `:index rebuild` | Makes the local search index again. |  |  |
+| `:index remove` | Removes the local search index and pauses indexing. |  |  |
+| `:view details` | Shows the items as rows with columns. |  |  |
+| `:view list` | Shows the items as a compact list. |  |  |
+| `:view thumbnails` | Shows the items as thumbnails. |  |  |
+| `:views folder` | Keeps this view for this folder. |  |  |
+| `:views subfolders` | Keeps this view for this folder and its subfolders. |  |  |
+| `:views all` | Keeps this view for all folders. |  |  |
+| `:views inherit` | Removes the view of this folder, so it uses the view above it. |  |  |
+| `:sort name [order] (ascending / descending)` | Sorts the items by name. |  |  |
+| `:sort date [order] (ascending / descending)` | Sorts the items by the date they changed. |  |  |
+| `:sort type [order] (ascending / descending)` | Sorts the items by type. |  |  |
+| `:sort size [order] (ascending / descending)` | Sorts the items by size. |  |  |
+| `:sort watched` | Puts the videos you watched last first. |  |  |
+| `:sort ascending` | Keeps the sort column and sorts from low to high. |  |  |
+| `:sort descending` | Keeps the sort column and sorts from high to low. |  |  |
+| `:show preview` | Shows or hides the preview pane. | Alt+P |  |
+| `:show sidebar` | Shows or hides the navigation pane. |  |  |
+| `:show hidden` | Shows or hides hidden items. |  |  |
+| `:show length` | Shows or hides the video Length column. |  |  |
+| `:show unfinished` | Shows only the videos you did not finish, or all items. |  |  |
+| `:restore` | Sets whether your tabs open again when Conqueror starts. |  |  |
+| `:settings` | Opens the settings. | Ctrl+, |  |
+| `:history clear` | Lets you clear recent locations, searches, closed tabs and commands. |  |  |
+| `:sizes calculate` | Calculates the sizes of the selected folders. |  |  |
+| `:sizes recalculate` | Calculates the sizes of the selected folders again. |  |  |
+| `:sizes auto` | Sets whether folder sizes are calculated automatically. |  |  |
+| `:sizes decimal` | Shows sizes with 1 KB as 1,000 bytes. |  |  |
+| `:sizes binary` | Shows sizes with 1 KB as 1,024 bytes, as Explorer does. |  |  |
+| `:appearance liquid` | Uses the Liquid appearance. |  |  |
+| `:appearance normal` | Uses the Normal appearance, as Explorer. |  |  |
+| `:theme dark` | Uses the dark theme. |  |  |
+| `:theme light` | Uses the light theme. |  |  |
+| `:theme system` | Uses the theme of Windows. |  |  |
+| `:glass clear` | Makes the glass clear. |  |  |
+| `:glass frosted` | Makes the glass frosted. |  |  |
+| `:play [player] (mpv / vlc)` | Plays the selected video from where you stopped, in mpv or VLC. |  |  |
+| `:play over` | Plays the selected video from the start. |  |  |
+| `:private` | Sets whether new videos are kept out of Continue watching. |  |  |
+| `:player mpv` | Plays videos in mpv. |  |  |
+| `:player vlc` | Plays videos in VLC. |  |  |
+| `:player locate` | Lets you choose where mpv is. |  |  |
+| `:watched mark` | Marks the selected videos as watched. |  |  |
+| `:watched clear` | Removes the progress of the selected videos. |  |  |
+| `:help [command]` | Shows the commands, or the help of one command. |  | not in Ctrl+K |

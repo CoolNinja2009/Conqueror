@@ -1,15 +1,15 @@
 /* dirsize.h: recursive logical folder size without opening files. Sums each named file entry's size from
- * FindFirstFileExW (hard links count once per name, zero-byte files count), skips folders that are links
+ * the folder listing (hard links count once per name, zero-byte files count), skips folders that are links
  * (junctions, directory symlinks, mount points: name-surrogate reparse points) but counts cloud placeholder
  * folders, uses an explicit stack and \\?\ paths, and reports folders it
  * could not read instead of stopping. No file is opened, so online-only placeholders are never downloaded. */
 #ifndef SPLORER_DIRSIZE_H
 #define SPLORER_DIRSIZE_H
 
-#include <windows.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <wchar.h>
+#include "plat/plat_sync.h"
 
 typedef struct DirSize {
     uint64_t bytes;     /* sum of logical file sizes */
@@ -27,13 +27,13 @@ typedef enum DirSizeStatus {
     DIRSIZE_DENIED     /* the root itself couldn't be read */
 } DirSizeStatus;
 
-/* Scans root (an absolute path, possibly longer than MAX_PATH; relative paths are normalized).
+/* Scans root (an absolute path, possibly longer than PLAT_PATH_MAX; relative paths are normalized).
  * cancel (may be NULL): polled at least every 1,000 entries (every 256 here) and at folder boundaries; non-zero
  * stops the scan with DIRSIZE_CANCELLED and out.complete false.
  * progress (may be NULL): called once at the start and then no more than once per 100 ms with the running totals
  * (complete is false in these snapshots).
  * out receives the totals, even on cancellation; on NOT_FOUND, NOT_A_FOLDER and DENIED it is zeroed. */
-DirSizeStatus dirsize_scan(const wchar_t *root, volatile LONG *cancel, void (*progress)(const DirSize *, void *),
+DirSizeStatus dirsize_scan(const wchar_t *root, PlatAtomic *cancel, void (*progress)(const DirSize *, void *),
                            void *ctx, DirSize *out);
 
 #endif

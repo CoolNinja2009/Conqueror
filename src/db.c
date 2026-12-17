@@ -1,12 +1,14 @@
 /* db.c: saved state in SQLite. See db.h for the rules callers rely on. */
-#include <windows.h>
-#include <shlobj.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "db.h"
 #include "util.h"
+
+#include "plat/plat.h"
+#include "plat/plat_fileop.h"
+#include "plat/plat_paths.h"
 
 /* Forward-only. Append; never edit a migration that has shipped. */
 typedef struct Migration { int version; const char *name; const char *sql; } Migration;
@@ -166,25 +168,22 @@ static struct {
     char problem[512];
     int version;
 
-    HANDLE thread;
-    SRWLOCK lock;                   /* the queue, quit and finished flags */
-    CONDITION_VARIABLE wake;        /* work queued, or quit */
-    CONDITION_VARIABLE idle;        /* a batch finished */
+    PlatThread *thread;
+    PlatLock lock;                  /* the queue, quit and finished flags */
+    PlatCond wake;                  /* work queued, or quit */
+    PlatCond idle;                  /* a batch finished */
     Job *head, *tail;
     bool quit;
 
-    SRWLOCK slock;                  /* the settings cache */
+    PlatLock slock;                 /* the settings cache */
     Setting *set;
     int set_count, set_cap;
     bool settings_queued;           /* a settings job is waiting to run */
-} D = { .lock = SRWLOCK_INIT, .slock = SRWLOCK_INIT, .wake = CONDITION_VARIABLE_INIT,
-        .idle = CONDITION_VARIABLE_INIT };
+} D = { .lock = PLAT_LOCK_INIT, .slock = PLAT_LOCK_INIT, .wake = PLAT_COND_INIT, .idle = PLAT_COND_INIT };
 
 int64_t db_now(void) {
-    FILETIME ft;
-    GetSystemTimeAsFileTime(&ft);
-    uint64_t t = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
-    return (int64_t)((t - 116444736000000000ull) / 10000);
+    uint64_t t = plat_time_now();
+    return (int64_t)((t - PLAT_FILETIME_UNIX_EPOCH) / PLAT_FILETIME_PER_MS);
 }
 
 DbStatus       db_status(void) { return D.status; }
@@ -257,7 +256,7 @@ static int migrate(sqlite3 *db, int *version) {
 static bool on_network(const wchar_t *file) {
     if (path_is_unc(file)) return true;
     wchar_t root[4] = { file[0], L':', L'\\', 0 };
-    return file[0] && file[1] == L':' && GetDriveTypeW(root) == DRIVE_REMOTE;
+    return file[0] && file[1] == L':' && plat_drive_type(root) == PLAT_DRIVE_REMOTE;
 }
 
 typedef enum Opened { OPENED, DAMAGED, READ_ONLY, NEWER, FAILED } Opened;
@@ -302,18 +301,18 @@ static Opened open_file(const wchar_t *file, sqlite3 **db, int *rc_out) {
 
 /* state.db -> state.db.damaged-20261205-142233, with its WAL; the shared-memory index is only a cache. */
 static bool set_aside(const wchar_t *file, wchar_t *moved, int cap) {
-    SYSTEMTIME st;
-    GetLocalTime(&st);
-    _snwprintf(moved, cap, L"%ls.damaged-%04u%02u%02u-%02u%02u%02u", file, st.wYear, st.wMonth, st.wDay, st.wHour,
-               st.wMinute, st.wSecond);
+    PlatDate st;
+    plat_date_now(&st);
+    _snwprintf(moved, cap, L"%ls.damaged-%04d%02d%02d-%02d%02d%02d", file, st.year, st.month, st.day, st.hour,
+               st.minute, st.second);
     moved[cap - 1] = 0;
-    if (!MoveFileExW(file, moved, 0)) return false;
+    if (!plat_move(file, moved, 0)) return false;
     wchar_t a[1100], b[1100];
     _snwprintf(a, countof(a), L"%ls-wal", file);
     _snwprintf(b, countof(b), L"%ls-wal", moved);
-    MoveFileExW(a, b, 0);
+    plat_move(a, b, 0);
     _snwprintf(a, countof(a), L"%ls-shm", file);
-    DeleteFileW(a);
+    plat_delete_file(a);
     return true;
 }
 
@@ -339,21 +338,20 @@ static sqlite3 *open_memory(sqlite3 *src) {
 
 static void state_dir(wchar_t *out, int cap) {
     out[0] = 0;
-    DWORD n = GetEnvironmentVariableW(L"CONQUEROR_STATE_DIR", out, (DWORD)cap);
-    if (n && n < (DWORD)cap) return;
+    if (plat_env_get(L"CONQUEROR_STATE_DIR", out, cap)) return;
     out[0] = 0;
-    PWSTR local = NULL;
-    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, NULL, &local))) {
+    wchar_t *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, 0);
+    if (local) {
         _snwprintf(out, cap, L"%ls\\Conqueror", local);
         /* the app was called BareSplorer: its folder moves over once, while there's no Conqueror folder yet */
-        wchar_t old[MAX_PATH];
-        _snwprintf(old, MAX_PATH, L"%ls\\BareSplorer", local);
-        old[MAX_PATH - 1] = 0;
-        if (GetFileAttributesW(out) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(old) != INVALID_FILE_ATTRIBUTES)
-            MoveFileW(old, out);
+        wchar_t old[PLAT_PATH_MAX];
+        _snwprintf(old, PLAT_PATH_MAX, L"%ls\\BareSplorer", local);
+        old[PLAT_PATH_MAX - 1] = 0;
+        if (plat_attrs(out) == PLAT_ATTR_INVALID && plat_attrs(old) != PLAT_ATTR_INVALID)
+            plat_move(old, out, PLAT_MOVE_COPY_ALLOWED);   /* as MoveFileW */
+        free(local);
     }
     out[cap - 1] = 0;
-    CoTaskMemFree(local);
 }
 
 /* ---- settings cache ---- */
@@ -384,7 +382,7 @@ static Setting *add(const char *key) {
 static void load_settings(sqlite3 *db) {
     sqlite3_stmt *st;
     if (sqlite3_prepare_v2(db, "SELECT key, value FROM settings", -1, &st, NULL) != SQLITE_OK) return;
-    AcquireSRWLockExclusive(&D.slock);
+    plat_lock(&D.slock);
     while (sqlite3_step(st) == SQLITE_ROW) {
         const char *k = (const char *)sqlite3_column_text(st, 0), *v = (const char *)sqlite3_column_text(st, 1);
         if (!k || !v) continue;
@@ -392,7 +390,7 @@ static void load_settings(sqlite3 *db) {
         if (!s) s = add(k);
         if (s) { free(s->val); s->val = _strdup(v); }
     }
-    ReleaseSRWLockExclusive(&D.slock);
+    plat_unlock(&D.slock);
     sqlite3_finalize(st);
 }
 
@@ -402,7 +400,7 @@ static bool settings_job(sqlite3 *db, void *ctx) {
     typedef struct { char *key, *val; } Pending;
     Pending *p = NULL;
     int n = 0;
-    AcquireSRWLockExclusive(&D.slock);
+    plat_lock(&D.slock);
     D.settings_queued = false;
     for (int i = 0; i < D.set_count; i++) if (D.set[i].dirty) n++;
     if (n) p = calloc((size_t)n, sizeof *p);
@@ -415,7 +413,7 @@ static bool settings_job(sqlite3 *db, void *ctx) {
         s->dirty = false;
         n++;
     }
-    ReleaseSRWLockExclusive(&D.slock);
+    plat_unlock(&D.slock);
 
     bool ok = true;
     sqlite3_stmt *up = NULL, *del = NULL;
@@ -444,7 +442,7 @@ static bool settings_job(sqlite3 *db, void *ctx) {
 static void put(const char *key, const char *val) {
     if (!key || !key[0]) return;
     bool post = false;
-    AcquireSRWLockExclusive(&D.slock);
+    plat_lock(&D.slock);
     Setting *s = find(key);
     if (!s && val) s = add(key);
     if (s && !((s->val == NULL && val == NULL) || (s->val && val && !strcmp(s->val, val)))) {
@@ -453,21 +451,21 @@ static void put(const char *key, const char *val) {
         s->dirty = true;
         if (!D.settings_queued) { D.settings_queued = post = true; }
     }
-    ReleaseSRWLockExclusive(&D.slock);
+    plat_unlock(&D.slock);
     if (post && !db_post(settings_job, NULL, NULL)) {
-        AcquireSRWLockExclusive(&D.slock);
+        plat_lock(&D.slock);
         D.settings_queued = false;        /* closed: the cache still answers for this run */
-        ReleaseSRWLockExclusive(&D.slock);
+        plat_unlock(&D.slock);
     }
 }
 
 /* The stored text for key into out; false when unset. */
 static bool get(const char *key, char *out, size_t cap) {
     bool found = false;
-    AcquireSRWLockShared(&D.slock);
+    plat_lock_shared(&D.slock);
     Setting *s = key ? find(key) : NULL;
     if (s && s->val) { snprintf(out, cap, "%s", s->val); found = true; }
-    ReleaseSRWLockShared(&D.slock);
+    plat_unlock_shared(&D.slock);
     return found;
 }
 
@@ -475,11 +473,11 @@ bool db_has(const char *key) { char v[2]; return get(key, v, sizeof v); }
 
 bool db_get_text(const char *key, char *out, size_t cap) {
     if (!out || !cap) return false;
-    AcquireSRWLockShared(&D.slock);
+    plat_lock_shared(&D.slock);
     Setting *s = key ? find(key) : NULL;
     bool found = s && s->val;
     if (found) snprintf(out, cap, "%s", s->val);
-    ReleaseSRWLockShared(&D.slock);
+    plat_unlock_shared(&D.slock);
     return found;
 }
 
@@ -530,15 +528,15 @@ static void run_batch(Job *list) {
     if (!tx) for (Job *j = list; j; j = j->next) j->ok = false;   /* ran outside a transaction: not trusted */
 }
 
-static DWORD WINAPI writer(void *arg) {
+static unsigned writer(void *arg) {
     (void)arg;
     for (;;) {
-        AcquireSRWLockExclusive(&D.lock);
-        while (!D.head && !D.quit) SleepConditionVariableSRW(&D.wake, &D.lock, INFINITE, 0);
+        plat_lock(&D.lock);
+        while (!D.head && !D.quit) plat_cond_wait(&D.wake, &D.lock, PLAT_FOREVER);
         Job *list = D.head;
         D.head = D.tail = NULL;
         bool quit = D.quit;
-        ReleaseSRWLockExclusive(&D.lock);
+        plat_unlock(&D.lock);
         if (!list) { if (quit) break; continue; }
 
         run_batch(list);
@@ -546,13 +544,13 @@ static DWORD WINAPI writer(void *arg) {
         for (Job *j = list; j; j = j->next)
             if (j->done) j->done(j->ctx);
 
-        AcquireSRWLockExclusive(&D.lock);
+        plat_lock(&D.lock);
         for (Job *j = list; j; j = j->next) {
             if (j->result) *j->result = j->ok;
             if (j->finished) *j->finished = true;
         }
-        ReleaseSRWLockExclusive(&D.lock);
-        WakeAllConditionVariable(&D.idle);
+        plat_unlock(&D.lock);
+        plat_cond_wake_all(&D.idle);
         for (Job *j = list, *next; j; j = next) {
             next = j->next;
             free(j);
@@ -565,15 +563,15 @@ static bool enqueue(DbJob fn, void *ctx, void (*done)(void *), bool *result, boo
     Job *j = calloc(1, sizeof *j);
     if (!j) return false;
     j->fn = fn; j->ctx = ctx; j->done = done; j->result = result; j->finished = finished;
-    AcquireSRWLockExclusive(&D.lock);
+    plat_lock(&D.lock);
     bool open = D.thread && !D.quit;
     if (open) {
         if (D.tail) D.tail->next = j; else D.head = j;
         D.tail = j;
     }
-    ReleaseSRWLockExclusive(&D.lock);
+    plat_unlock(&D.lock);
     if (!open) { free(j); return false; }
-    WakeConditionVariable(&D.wake);
+    plat_cond_wake(&D.wake);
     return true;
 }
 
@@ -586,9 +584,9 @@ bool db_post(DbJob job, void *ctx, void (*done)(void *ctx)) {
 bool db_call(DbJob job, void *ctx) {
     bool result = false, finished = false;
     if (!enqueue(job, ctx, NULL, &result, &finished)) return false;
-    AcquireSRWLockExclusive(&D.lock);
-    while (!finished) SleepConditionVariableSRW(&D.idle, &D.lock, INFINITE, 0);
-    ReleaseSRWLockExclusive(&D.lock);
+    plat_lock(&D.lock);
+    while (!finished) plat_cond_wait(&D.idle, &D.lock, PLAT_FOREVER);
+    plat_unlock(&D.lock);
     return result;
 }
 
@@ -609,8 +607,8 @@ DbStatus db_open(void) {
     int rc = SQLITE_CANTOPEN;
     Opened how = FAILED;
     if (dir[0]) {
-        int e = SHCreateDirectoryExW(NULL, dir, NULL);
-        if (e == ERROR_SUCCESS || e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS)
+        uint32_t e = plat_make_dirs(dir);
+        if (e == PLAT_ERR_SUCCESS || e == PLAT_ERR_ALREADY_EXISTS || e == PLAT_ERR_FILE_EXISTS)
             how = open_file(D.file, &db, &rc);
     }
 
@@ -663,7 +661,7 @@ DbStatus db_open(void) {
     D.db = db;
     load_settings(db);
     D.quit = false;
-    D.thread = CreateThread(NULL, 0, writer, NULL, 0, NULL);
+    D.thread = plat_thread_start(writer, NULL);
     if (!D.thread) {
         sqlite3_close_v2(D.db);
         D.db = NULL;
@@ -676,22 +674,22 @@ DbStatus db_open(void) {
 
 void db_close(void) {
     if (D.thread) {
-        AcquireSRWLockExclusive(&D.lock);
+        plat_lock(&D.lock);
         D.quit = true;
-        ReleaseSRWLockExclusive(&D.lock);
-        WakeConditionVariable(&D.wake);
-        WaitForSingleObject(D.thread, INFINITE);   /* the writer drains the queue before it leaves */
-        CloseHandle(D.thread);
+        plat_unlock(&D.lock);
+        plat_cond_wake(&D.wake);
+        plat_thread_join(D.thread, PLAT_FOREVER);   /* the writer drains the queue before it leaves */
+        plat_thread_free(D.thread);
         D.thread = NULL;
     }
     if (D.db) { sqlite3_close_v2(D.db); D.db = NULL; }
-    AcquireSRWLockExclusive(&D.slock);
+    plat_lock(&D.slock);
     for (int i = 0; i < D.set_count; i++) { free(D.set[i].key); free(D.set[i].val); }
     free(D.set);
     D.set = NULL;
     D.set_count = D.set_cap = 0;
     D.settings_queued = false;
-    ReleaseSRWLockExclusive(&D.slock);
+    plat_unlock(&D.slock);
     D.status = DB_CLOSED;
     D.problem[0] = 0;
     D.version = 0;

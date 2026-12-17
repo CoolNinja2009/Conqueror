@@ -6,9 +6,10 @@
 #include <stdint.h>
 #include <wchar.h>
 
-struct IDataObject;
-struct IDataObject *clip_shell_data(const wchar_t *const *paths, int count);
-bool clip_data_effect(struct IDataObject *obj, const wchar_t *format, uint32_t effect);
+/* Data in clipboard formats (plat/plat_clip.h; an IDataObject on Windows). */
+typedef struct PlatClipData PlatClipData;
+PlatClipData *clip_shell_data(const wchar_t *const *paths, int count);
+bool clip_data_effect(PlatClipData *obj, const wchar_t *format, uint32_t effect);
 void clip_flush(void);  /* keep published data available when Conqueror exits */
 
 /* owner is the window the clipboard is opened for (an HWND), or NULL. */

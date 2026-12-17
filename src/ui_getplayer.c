@@ -4,9 +4,9 @@
  * the next Play uses it. "Don't show this again" keeps the sheet away (the player.offer setting); the default app
  * still plays. Without winget, the button opens the player's download page. */
 #include "app.h"
+#include "plat/plat_ui.h"
 #include "db.h"
 
-#include <shellapi.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -17,9 +17,9 @@ static struct {
     PlayerKind kind;          /* being installed */
     bool never;               /* the check box */
     bool hidden;              /* installing out of sight: the sheet comes back when it's done */
-    HANDLE process;           /* winget */
-    volatile LONG finished;   /* set by the waiting thread */
-    DWORD exit_code;
+    PlatProc *process;        /* winget */
+    PlatAtomic finished;      /* set by the waiting thread */
+    uint32_t exit_code;
 } G;
 
 static const char *name_of(PlayerKind k) { return k == PLAYER_VLC ? "VLC" : "mpv"; }
@@ -32,18 +32,17 @@ static bool offer_off(void) {
 bool ui_getplayer_open(void) { return G.stage != CLOSED && !G.hidden; }
 
 void ui_getplayer_offer(const wchar_t *video) {
-    HINSTANCE r = ShellExecuteW(NULL, L"open", video, NULL, NULL, SW_SHOWNORMAL);
-    if ((INT_PTR)r <= 32) app_toast("No app here plays this video");
+    if (!plat_ui_shell_open(L"open", video, NULL, NULL, false)) app_toast("No app here plays this video");
     if (offer_off() || G.stage == INSTALLING) return;   /* one install at a time */
     G.stage = OFFER;
     G.never = false;
 }
 
-static DWORD WINAPI wait_install(void *arg) {
+static unsigned wait_install(void *arg) {
     (void)arg;
-    WaitForSingleObject(G.process, INFINITE);
-    GetExitCodeProcess(G.process, &G.exit_code);
-    InterlockedExchange(&G.finished, 1);
+    plat_wait(G.process, PLAT_FOREVER);
+    plat_proc_exit_code(G.process, &G.exit_code);
+    plat_atomic_set(&G.finished, 1);
     bare_wake();
     return 0;
 }
@@ -51,28 +50,26 @@ static DWORD WINAPI wait_install(void *arg) {
 static void install(PlayerKind k) {
     wchar_t cmd[256];
     swprintf(cmd, 256, L"winget.exe install --exact --id %ls --source winget", k == PLAYER_VLC ? L"VideoLAN.VLC" : L"shinchiro.mpv");
-    STARTUPINFOW si = { sizeof si };
-    PROCESS_INFORMATION pi = { 0 };
-    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NEW_CONSOLE, NULL, NULL, &si, &pi)) {
+    PlatProcSpec spec = { .cmdline = cmd, .flags = PLAT_PROC_NEW_CONSOLE };
+    PlatProc *proc = plat_proc_start(&spec);
+    if (!proc) {
         /* no winget (older Windows, or App Installer removed): the download page */
-        ShellExecuteW(NULL, L"open", k == PLAYER_VLC ? L"https://www.videolan.org/vlc/" : L"https://mpv.io/installation/", NULL, NULL,
-                      SW_SHOWNORMAL);
+        plat_ui_shell_open(L"open", k == PLAYER_VLC ? L"https://www.videolan.org/vlc/" : L"https://mpv.io/installation/",
+                           NULL, NULL, false);
         G.stage = CLOSED;
         return;
     }
-    CloseHandle(pi.hThread);
-    G.process = pi.hProcess;
+    G.process = proc;
     G.kind = k;
     G.finished = 0;
-    HANDLE th = CreateThread(NULL, 0, wait_install, NULL, 0, NULL);
-    if (th) CloseHandle(th);
+    plat_thread_detach(wait_install, NULL);
     G.stage = INSTALLING;
     G.hidden = false;
 }
 
 static void finish(void) {
-    if (G.stage != INSTALLING || !InterlockedCompareExchange(&G.finished, 0, 0)) return;
-    CloseHandle(G.process);
+    if (G.stage != INSTALLING || !plat_atomic_get(&G.finished)) return;
+    plat_proc_free(G.process);
     G.process = NULL;
     G.hidden = false;
     if (player_available(G.kind) || G.exit_code == 0) {

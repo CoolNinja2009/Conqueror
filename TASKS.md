@@ -444,21 +444,21 @@ Conqueror keeps all Windows code behind one platform interface, so that later mi
 the macOS port (milestone 16) adds a second implementation only. Spec section: "Cross-platform (macOS last)". This
 milestone adds no features and changes no behaviour on Windows.
 
-- [ ] `[gemini]` **macOS port note.** Write `docs/notes/macos-port.md`. List each Win32, COM and Shell call in `src/`
+- [x] `[gemini]` **macOS port note.** Write `docs/notes/macos-port.md`. List each Win32, COM and Shell call in `src/`
   by subsystem (enumeration, file identity, the folder watcher, file operations, Recycle Bin, clipboard, drag and
   drop, shell menus, thumbnails, search, players, the installer). For each one, give the macOS equivalent (for
   example `getattrlistbulk`, `FSEvents`, `copyfile`/`clonefile`, `NSFileManager trashItemAtURL`, `NSPasteboard`,
   `QLThumbnailGenerator`, Launch Services, `NSAccessibility`) and the features that have no equivalent. Include the
   privacy rules (TCC, Full Disk Access) and security-scoped bookmarks. Cite Apple's documentation. Documents only.
-- [ ] `[claude]` **Platform layer.** Put each Windows call of Conqueror behind a small C interface in `src/plat/`
+- [x] `[claude]` **Platform layer.** Put each Windows call of Conqueror behind a small C interface in `src/plat/`
   (paths, enumeration, file identity, the folder watcher, file operations, trash, clipboard, drag and drop, shell
   actions, thumbnails, process and pipe IPC). Paths stay UTF-16 on Windows; the interface must also permit UTF-8
   paths. Windows is the only implementation in this milestone. Move one subsystem at a time, and pass ctest after
   each one.
-- [ ] `[deepseek]` **Platform layer tests.** New `tests/test_plat.c`: each interface function against fixtures under
+- [x] `[deepseek]` **Platform layer tests.** New `tests/test_plat.c`: each interface function against fixtures under
   `fixture_root` (Unicode names, long paths, junctions, hard links, a denied folder, a missing path). The tests use
   only the interface, so they can run on macOS later. Leave failing cases in with `// FAILS:`.
-- [ ] `[claude]` **Use the layer in new code.** Add a rule to AGENTS.md: code outside `src/plat/` must not call
+- [x] `[claude]` **Use the layer in new code.** Add a rule to AGENTS.md: code outside `src/plat/` must not call
   Win32, COM or Shell APIs directly. Add a check to the build that finds such calls outside `src/plat/`.
 
 Exit when no file outside `src/plat/` calls Win32, COM or Shell APIs, the build check passes, and the Windows build,
@@ -466,11 +466,11 @@ the tests and the milestone 1 to 5 checks give the same results as before.
 
 ### Milestone 7: Commands
 
-- [ ] `[claude]` The command registry (name, subcommands, typed arguments, help, whether it changes files) and moving
+- [x] `[claude]` The command registry (name, subcommands, typed arguments, help, whether it changes files) and moving
   every existing menu and palette action onto it.
-- [ ] `[claude]` The `:` dropdown in the address bar: commands, subcommands, argument hints, completion from the
+- [x] `[claude]` The `:` dropdown in the address bar: commands, subcommands, argument hints, completion from the
   folder, peers and clipboard, `:help`, Ctrl+R history, `{sel}` `{dir}` `{clip}` placeholders and multi-command review.
-- [ ] `[freebuff]` **Command parser tests.** In a new `tests/test_commands.c`: `:` commands next to existing paths
+- [x] `[freebuff]` **Command parser tests.** In a new `tests/test_commands.c`: `:` commands next to existing paths
   and programs with the same name (an `edit.exe` on PATH, a folder named `:edit`), quoting, placeholders, and text
   that must never execute on completion. Leave failing cases in with `// FAILS:`.
 

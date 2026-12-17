@@ -27,7 +27,7 @@ const wchar_t *search_root_at(int i) { return i >= 0 && i < root_count ? roots[i
 
 static int root_find(const wchar_t *path) {
     for (int i = 0; i < root_count; i++)
-        if (CompareStringOrdinal(roots[i], -1, path, -1, TRUE) == CSTR_EQUAL) return i;
+        if (plat_equal_ci(roots[i], -1, path, -1)) return i;
     return -1;
 }
 
@@ -89,17 +89,16 @@ void search_root_toggle(const wchar_t *path) {
     if (existing < 0) {
         wchar_t api[ADDR_MAX + 16];
         path_for_api(api, countof(api), normal);
-        HANDLE dir = CreateFileW(api, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                 NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-        if (dir == INVALID_HANDLE_VALUE) { app_toast("Choose a folder you can read."); return; }
-        CloseHandle(dir);
+        PlatFile *dir = plat_file_open(api, PLAT_OPEN_LIST | PLAT_SHARE_ALL | PLAT_OPEN_DIR);
+        if (!dir) { app_toast("Choose a folder you can read."); return; }
+        plat_file_close(dir);
     }
     wchar_t *added = existing < 0 ? w_dup(normal) : NULL;
     if (existing < 0 && !added) return;
     RootChange *change = calloc(1, sizeof *change);
     if (!change) { free(added); return; }
     if (added) change->path = u8_dup_w(normal);
-    CharLowerBuffW(normal, (DWORD)wcslen(normal));
+    plat_lower(normal, (int)wcslen(normal));
     change->key = u8_dup_w(normal);
     if (!change->key || (added && !change->path)) { change_free(change); free(added); return; }
     db_post(save_change, change, change_free);

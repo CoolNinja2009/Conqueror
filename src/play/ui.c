@@ -1,8 +1,5 @@
 /* ui.c: the player's controls, drawn by Bare over the video. They fade in when the mouse moves or a key is pressed,
  * stay while paused, at the end, over a menu or while dragging, and fade out (cursor too) after a moment. */
-#include <windows.h>
-#include <shellapi.h>
-
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -10,6 +7,8 @@
 #include "opts.h"
 #include "thumbs.h"
 #include "ui.h"
+#include "../plat/plat_text.h"
+#include "../plat/plat_time.h"
 
 #define ACCENT BARE_RGB(72, 160, 255)
 #define PANEL BARE_RGBA(14, 14, 18, 205)
@@ -22,13 +21,11 @@
 /* The player's one animation: Conqueror's feedback timing (look.c), and instant when Windows' Animation effects
  * are off. The player has no Motion setting of its own; it reads Windows' setting again once a second. */
 static BareAnim play_fade(void) {
-    static ULONGLONG next;
+    static uint64_t next;
     static bool calm;
-    ULONGLONG now = GetTickCount64();
+    uint64_t now = plat_ticks_ms();
     if (now >= next) {
-        BOOL on = TRUE;
-        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0);
-        calm = !on;
+        calm = !plat_playwin_animations();
         next = now + 1000;
     }
     return calm ? BARE_INSTANT : BARE_EASE(0.14f, BARE_EASE_OUT);
@@ -226,12 +223,8 @@ static void context_menu(void) {
     }
     separator();
     if (P.path[0] && menu_row(BARE_ID("cx_folder"), "Show in folder", "", false)) {
-        wchar_t w[2048], arg[2100];
-        if (MultiByteToWideChar(CP_UTF8, 0, P.path, -1, w, 2048)) {
-            _snwprintf(arg, 2100, L"/select,\"%ls\"", w);
-            arg[2099] = 0;
-            ShellExecuteW(NULL, L"open", L"explorer.exe", arg, NULL, SW_SHOWNORMAL);
-        }
+        wchar_t w[2048];
+        if (plat_utf8_to_utf16(P.path, -1, w, 2048)) plat_playwin_show_in_folder(w);
         U.menu = MENU_NONE;
     }
     if (menu_row(BARE_ID("cx_open"), "Open a file...", "", false)) {
@@ -393,7 +386,7 @@ static void top_bar(BareVec2 size, bool show) {
             if (!P.fullscreen && icon_button(BARE_ID("w_min"), "Minimize", IC_MIN, 11, 34, false)) win_minimize();
             if (P.fullscreen) {
                 if (icon_button(BARE_ID("w_unfull"), "Exit full screen", IC_UNFULL, 12, 34, false)) mpv_set_flag("fullscreen", false);
-            } else if (icon_button(BARE_ID("w_max"), IsZoomed(P.overlay) ? "Restore" : "Maximize", IsZoomed(P.overlay) ? IC_RESTORE : IC_MAX, 11, 34, false)) {
+            } else if (icon_button(BARE_ID("w_max"), plat_playwin_maximized() ? "Restore" : "Maximize", plat_playwin_maximized() ? IC_RESTORE : IC_MAX, 11, 34, false)) {
                 bare_window_maximize();
             }
             if (icon_button(BARE_ID("w_close"), "Close", IC_CLOSE, 11, 34, false)) mpv_cmd("quit", NULL, NULL);
@@ -571,23 +564,28 @@ void ui_file_loaded(void) {
     thumbs_open(P.path);
 }
 
-bool ui_key(WPARAM vk) {
-    if (vk == VK_OEM_COMMA && GetKeyState(VK_CONTROL) < 0) { opts_toggle(); return true; }
-    if (vk == VK_ESCAPE && opts_open()) { opts_toggle(); return true; }
-    if (vk == VK_ESCAPE && U.menu != MENU_NONE) { U.menu = MENU_NONE; bare_wake(); return true; }
-    if (vk == VK_ESCAPE && U.kbd && U.focus) { U.blur = true; bare_wake(); return true; }   /* back to the video's keys */
-    if (vk == VK_ESCAPE && P.pip) { win_pip(false); return true; }
+bool ui_key(PlatPlayKey vk) {
+    bool ctrl = plat_playwin_held(PLAT_PLAYMOD_CTRL);
+    if (vk == PLAT_PLAYKEY_COMMA && ctrl) { opts_toggle(); return true; }
+    if (vk == PLAT_PLAYKEY_ESCAPE && opts_open()) { opts_toggle(); return true; }
+    if (vk == PLAT_PLAYKEY_ESCAPE && U.menu != MENU_NONE) { U.menu = MENU_NONE; bare_wake(); return true; }
+    if (vk == PLAT_PLAYKEY_ESCAPE && U.kbd && U.focus) { U.blur = true; bare_wake(); return true; }   /* back to the video's keys */
+    if (vk == PLAT_PLAYKEY_ESCAPE && P.pip) { win_pip(false); return true; }
     /* Alt+P: mpv keeps P (pause) and Shift+P */
-    if (vk == 'P' && GetKeyState(VK_MENU) < 0 && GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_SHIFT) >= 0) { win_pip(!P.pip); return true; }
+    if (vk == PLAT_PLAYKEY_P && plat_playwin_held(PLAT_PLAYMOD_ALT) && !ctrl && !plat_playwin_held(PLAT_PLAYMOD_SHIFT)) {
+        win_pip(!P.pip);
+        return true;
+    }
     return false;
 }
 
-bool ui_wants_key(WPARAM vk) {
-    if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0) return false;
-    if (vk == VK_TAB) { U.kbd = true; bare_wake(); return true; }
+bool ui_wants_key(PlatPlayKey vk) {
+    if (plat_playwin_held(PLAT_PLAYMOD_CTRL) || plat_playwin_held(PLAT_PLAYMOD_ALT)) return false;
+    if (vk == PLAT_PLAYKEY_TAB) { U.kbd = true; bare_wake(); return true; }
     if (!U.kbd || !U.focus) return false;
-    if (vk == VK_RETURN || vk == VK_SPACE) return true;
-    bool arrow = vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN || vk == VK_HOME || vk == VK_END;
+    if (vk == PLAT_PLAYKEY_RETURN || vk == PLAT_PLAYKEY_SPACE) return true;
+    bool arrow = vk == PLAT_PLAYKEY_LEFT || vk == PLAT_PLAYKEY_RIGHT || vk == PLAT_PLAYKEY_UP || vk == PLAT_PLAYKEY_DOWN ||
+                 vk == PLAT_PLAYKEY_HOME || vk == PLAT_PLAYKEY_END;
     return arrow && U.focus == BARE_ID("volume");
 }
 
@@ -651,12 +649,7 @@ void ui_frame(void) {
     follow_contrast();
     open_chosen();
     BareVec2 size = bare_window_size(), m = bare_mouse();
-    POINT cp;
-    GetCursorPos(&cp);
-    RECT wr;
-    GetWindowRect(P.overlay, &wr);
-    HWND at = GetAncestor(WindowFromPoint(cp), GA_ROOT);
-    bool inside = PtInRect(&wr, cp) && (at == P.overlay || at == P.video);
+    bool inside = plat_playwin_mouse_inside();
     if (m.x != U.mouse.x || m.y != U.mouse.y) { U.mouse = m; U.kbd = false; if (inside) P.last_input = now(); }
     if (U.blur) { bare_focus(0); U.blur = false; U.kbd = false; }
     if (U.refocus) { bare_focus(U.refocus); U.refocus = 0; }
@@ -674,7 +667,7 @@ void ui_frame(void) {
     if (show && !P.pause && !P.eof && U.menu == MENU_NONE) bare_wake_in((float)(HIDE_AFTER - idle_for + 0.05));
     /* the time and the bar move: a few frames a second while they show (play.c reads the clock each frame) */
     if (!P.pause && !P.idle && (show || P.pip)) bare_wake_in(show ? 0.25f : 0.5f);
-    if (P.hide_cursor) SetCursor(NULL);
+    plat_playwin_hide_cursor(P.hide_cursor);
 
     /* a single click pauses once it's clear it wasn't the first of a double click */
     if (U.click_at > 0 && now() - U.click_at > 0.24) {

@@ -1,9 +1,9 @@
 /* arcpath.c: archive entry path checks. See arcpath.h. */
 #include "arcpath.h"
-#include <windows.h>
 #include <stdlib.h>
 #include <string.h>
 #include "util.h"
+#include "plat/plat.h"
 
 static bool is_sep(wchar_t c) { return c == L'/' || c == L'\\'; }
 
@@ -68,26 +68,22 @@ ArcPath arc_path_check(const wchar_t *entry, wchar_t *out, size_t cap, OpsName *
 /* ---- arc_path_inside ----------------------------------------------------------------------------------------- */
 
 static bool same_text_ci(const wchar_t *a, size_t an, const wchar_t *b, size_t bn) {
-    return an == bn && CompareStringOrdinal(a, (int)an, b, (int)bn, TRUE) == CSTR_EQUAL;
+    return an == bn && plat_equal_ci(a, (int)an, b, (int)bn);
 }
 
-static HANDLE open_existing(const wchar_t *path, wchar_t *api, int api_cap) {
+static PlatFile *open_existing(const wchar_t *path, wchar_t *api, int api_cap) {
     path_for_api(api, api_cap, path);
-    return CreateFileW(api, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                       OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    return plat_file_open(api, PLAT_OPEN_ATTRS | PLAT_SHARE_ALL | PLAT_OPEN_DIR);
 }
 
-static wchar_t *final_path(HANDLE h) {
-    DWORD cap = 512;
-    for (int tries = 0; tries < 8; tries++) {
-        wchar_t *buf = malloc((size_t)cap * sizeof *buf);
+/* A short buffer first, then one for the longest final path the old code took (65536 characters). */
+static wchar_t *final_path(PlatFile *h) {
+    static const int caps[] = { 512, 65537 };
+    for (int i = 0; i < 2; i++) {
+        wchar_t *buf = malloc((size_t)caps[i] * sizeof *buf);
         if (!buf) return NULL;
-        DWORD n = GetFinalPathNameByHandleW(h, buf, cap, FILE_NAME_NORMALIZED);
-        if (!n) { free(buf); return NULL; }
-        if (n < cap) return buf;
+        if (plat_file_final_path(h, buf, caps[i])) return buf;
         free(buf);
-        if (n > 65536) return NULL;
-        cap = n + 1;
     }
     return NULL;
 }
@@ -107,7 +103,7 @@ static bool inside_final(wchar_t *root_final, wchar_t *target_final) {
     trim_final(target_final);
     size_t rn = wcslen(root_final), tn = wcslen(target_final);
     if (!rn || tn < rn) return false;
-    if (CompareStringOrdinal(target_final, (int)rn, root_final, (int)rn, TRUE) != CSTR_EQUAL) return false;
+    if (!plat_equal_ci(target_final, (int)rn, root_final, (int)rn)) return false;
     if (tn == rn) return true;
     if (root_final[rn - 1] == L'\\') return true;
     return target_final[rn] == L'\\';
@@ -148,7 +144,7 @@ bool arc_path_inside(const wchar_t *root, const wchar_t *rel) {
     wchar_t *full = malloc((fn + 1) * sizeof *full);
     wchar_t *cand = malloc((fn + 1) * sizeof *cand);
     wchar_t *api = malloc((fn + 8) * sizeof *api);
-    HANDLE root_h = INVALID_HANDLE_VALUE, deep_h = INVALID_HANDLE_VALUE;
+    PlatFile *root_h = NULL, *deep_h = NULL;
     bool deep_owned = false, fail_closed = false;
     if (!full || !cand || !api) {
         free(full); free(cand); free(api);
@@ -163,7 +159,7 @@ bool arc_path_inside(const wchar_t *root, const wchar_t *rel) {
     full[pos] = 0;
 
     root_h = open_existing(rbuf, api, (int)(fn + 8));
-    if (root_h == INVALID_HANDLE_VALUE) {
+    if (!root_h) {
         free(full); free(cand); free(api);
         goto done;
     }
@@ -171,13 +167,13 @@ bool arc_path_inside(const wchar_t *root, const wchar_t *rel) {
     for (;;) {
         size_t cn = wcslen(cand);
         if (same_text_ci(cand, cn, rbuf, rn)) { deep_h = root_h; deep_owned = false; break; }
-        HANDLE h = open_existing(cand, api, (int)(fn + 8));
-        if (h != INVALID_HANDLE_VALUE) { deep_h = h; deep_owned = true; break; }
+        PlatFile *h = open_existing(cand, api, (int)(fn + 8));
+        if (h) { deep_h = h; deep_owned = true; break; }
         /* Only a part that isn't there lets us look at its parent. One that is there but won't open (a junction
          * to a missing or unreadable folder) can't be followed, so it can't be shown to stay inside. */
-        DWORD err = GetLastError();
-        if ((err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) ||
-            GetFileAttributesW(api) != INVALID_FILE_ATTRIBUTES) {
+        PlatErr err = plat_last_error();
+        if ((err != PLAT_ERR_FILE_NOT_FOUND && err != PLAT_ERR_PATH_NOT_FOUND) ||
+            plat_attrs(api) != PLAT_ATTR_INVALID) {
             fail_closed = true;
             break;
         }
@@ -199,10 +195,10 @@ bool arc_path_inside(const wchar_t *root, const wchar_t *rel) {
     if (fr && ft) ok = inside_final(fr, ft);
     if (deep_owned) {
         if (ft) free(ft);
-        CloseHandle(deep_h);
+        plat_file_close(deep_h);
     }
     if (fr) free(fr);
-    CloseHandle(root_h);
+    plat_file_close(root_h);
     free(full); free(cand); free(api);
 done:
     free(rbuf);

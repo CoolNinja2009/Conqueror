@@ -2,13 +2,6 @@
  * lower-cased path; requests wait in a stack, newest on top, for one reader thread. A reader that hangs in a
  * property handler is left behind: a generation number tells it, when it returns, that its answer is no longer
  * wanted, and a new reader takes the queue. */
-#define COBJMACROS
-#include <windows.h>
-#include <objbase.h>
-#include <propidl.h>
-#include <propsys.h>
-#include <shobjidl.h>
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,13 +9,12 @@
 #include "db.h"
 #include "media.h"
 #include "util.h"
+#include "plat/plat.h"
+#include "plat/plat_media.h"
 
 #define PATH_CAP 1024
 #define MAX_STUCK 4   /* readers left hanging before reading stops for this run */
-#define CLOUD_ATTRS (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
-
-/* System.Media.Duration: {64440490-4C8B-11D1-8B70-080036B11A03}, 3; 100 ns units */
-static const PROPERTYKEY key_duration = { { 0x64440490, 0x4C8B, 0x11D1, { 0x8B, 0x70, 0x08, 0x00, 0x36, 0xB1, 0x1A, 0x03 } }, 3 };
+#define CLOUD_ATTRS (PLAT_ATTR_OFFLINE | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_RECALL_ON_DATA_ACCESS)
 
 typedef struct Known {
     wchar_t *norm;              /* lower-cased path */
@@ -38,8 +30,8 @@ typedef struct Req {
 } Req;
 
 static struct {
-    SRWLOCK lock;
-    CONDITION_VARIABLE cond;
+    PlatLock lock;
+    PlatCond cond;
     Known *known;
     int count, cap;
     int *map;                   /* open addressing into known, -1 empty */
@@ -47,7 +39,7 @@ static struct {
     Req queue[MEDIA_QUEUE];     /* newest last */
     int queued;
     uint32_t frame;
-    HANDLE thread;
+    PlatThread *thread;
     uint32_t gen;               /* the current reader's; an older one's answer is dropped */
     bool reading, quit, gave_up;
     Req busy;                   /* what the reader has now (valid while reading) */
@@ -56,7 +48,7 @@ static struct {
     uint64_t busy_epoch;
     int stuck;
     void (*wake)(void);
-} M = { .lock = SRWLOCK_INIT, .cond = CONDITION_VARIABLE_INIT };
+} M = { .lock = PLAT_LOCK_INIT, .cond = PLAT_COND_INIT };
 
 /* ---- keys and the map ---- */
 
@@ -66,7 +58,7 @@ static bool norm_into(wchar_t *out, const wchar_t *p) {
     if (n == 0 || n >= PATH_CAP) return false;
     for (size_t i = 0; i < n; i++) out[i] = p[i] == L'/' ? L'\\' : p[i];
     out[n] = 0;
-    CharLowerBuffW(out, (DWORD)n);
+    plat_lower(out, (int)n);
     return true;
 }
 
@@ -203,38 +195,25 @@ static bool load_job(sqlite3 *db, void *ctx) {
 /* ---- reading ---- */
 
 int64_t media_read_duration(const wchar_t *path, bool online_only) {
-    IPropertyStore *ps = NULL;
-    int64_t ms = -1;
-    /* GPS_DEFAULT opens the file through its property handler but never a slow (offline) one; fast properties
-     * only come from what the system holds without opening it */
-    GETPROPERTYSTOREFLAGS f = online_only ? GPS_FASTPROPERTIESONLY : GPS_DEFAULT;
-    if (SUCCEEDED(SHGetPropertyStoreFromParsingName(path, NULL, f, &IID_IPropertyStore, (void **)&ps))) {
-        PROPVARIANT v;
-        PropVariantInit(&v);
-        if (SUCCEEDED(IPropertyStore_GetValue(ps, &key_duration, &v)) && v.vt == VT_UI8 && v.uhVal.QuadPart > 0)
-            ms = (int64_t)(v.uhVal.QuadPart / 10000);
-        PropVariantClear(&v);
-        IPropertyStore_Release(ps);
-    }
-    return ms;
+    return plat_media_duration_ms(path, online_only);
 }
 
-static DWORD WINAPI reader(void *arg) {
+static unsigned reader(void *arg) {
     uint32_t gen = (uint32_t)(uintptr_t)arg;
-    HRESULT co = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    AcquireSRWLockExclusive(&M.lock);
+    bool co = plat_thread_os_begin(PLAT_APARTMENT_MULTI);
+    plat_lock(&M.lock);
     for (;;) {
-        while (!M.quit && gen == M.gen && !M.queued) SleepConditionVariableSRW(&M.cond, &M.lock, INFINITE, 0);
+        while (!M.quit && gen == M.gen && !M.queued) plat_cond_wait(&M.cond, &M.lock, PLAT_FOREVER);
         if (M.quit || gen != M.gen) break;
         Req r = M.queue[--M.queued];
         if (r.asked + 1 < M.frame) { req_free(&r); continue; }   /* not drawn since the last frame: scrolled away */
         M.busy = r;
         M.reading = true;
-        M.busy_since = GetTickCount64();
+        M.busy_since = plat_ticks_ms();
         uint64_t epoch = M.busy_epoch = M.cache_epoch;
-        ReleaseSRWLockExclusive(&M.lock);
+        plat_unlock(&M.lock);
         int64_t ms = media_read_duration(r.path, r.online);
-        AcquireSRWLockExclusive(&M.lock);
+        plat_lock(&M.lock);
         if (gen != M.gen) { req_free(&r); break; }
         M.reading = false;
         M.busy = (Req){ 0 };
@@ -246,20 +225,20 @@ static DWORD WINAPI reader(void *arg) {
         }
         req_free(&r);
         void (*wake)(void) = M.wake;
-        ReleaseSRWLockExclusive(&M.lock);
+        plat_unlock(&M.lock);
         if (wake) wake();
-        AcquireSRWLockExclusive(&M.lock);
+        plat_lock(&M.lock);
     }
-    ReleaseSRWLockExclusive(&M.lock);
-    if (SUCCEEDED(co)) CoUninitialize();
+    plat_unlock(&M.lock);
+    if (co) plat_thread_os_end();
     return 0;
 }
 
 /* Under the lock. */
 static void start_reader(void) {
     if (M.thread || M.gave_up || M.quit) return;
-    M.thread = CreateThread(NULL, 0, reader, (void *)(uintptr_t)M.gen, 0, NULL);
-    if (M.thread) SetThreadPriority(M.thread, THREAD_PRIORITY_BELOW_NORMAL);
+    M.thread = plat_thread_start(reader, (void *)(uintptr_t)M.gen);
+    if (M.thread) plat_thread_priority(M.thread, PLAT_PRIORITY_BELOW_NORMAL);
     else M.gave_up = true;
 }
 
@@ -268,16 +247,16 @@ static void start_reader(void) {
 void media_set_wake(void (*wake)(void)) { M.wake = wake; }
 
 void media_load(void) {
-    AcquireSRWLockExclusive(&M.lock);
+    plat_lock(&M.lock);
     forget_all();
     M.quit = false;
-    ReleaseSRWLockExclusive(&M.lock);
+    plat_unlock(&M.lock);
     /* the writer thread fills the map; the reader isn't running yet and the list hasn't asked */
     db_call(load_job, NULL);
 }
 
 void media_frame(void) {
-    AcquireSRWLockExclusive(&M.lock);
+    plat_lock(&M.lock);
     M.frame++;
     int k = 0;
     for (int i = 0; i < M.queued; i++) {
@@ -285,7 +264,7 @@ void media_frame(void) {
         else M.queue[k++] = M.queue[i];
     }
     M.queued = k;
-    if (M.reading && GetTickCount64() - M.busy_since > MEDIA_TIMEOUT_MS) {
+    if (M.reading && plat_ticks_ms() - M.busy_since > MEDIA_TIMEOUT_MS) {
         /* a property handler that doesn't come back: the file counts as having none, and a new reader goes on */
         Req r = M.busy;
         M.busy = (Req){ 0 };
@@ -296,37 +275,37 @@ void media_frame(void) {
             remember(norm, r.hash, r.size, r.mtime, -1);
         }
         M.gen++;
-        CloseHandle(M.thread);
+        plat_thread_free(M.thread);
         M.thread = NULL;
         if (++M.stuck >= MAX_STUCK) M.gave_up = true;
         if (M.queued) start_reader();
     }
-    ReleaseSRWLockExclusive(&M.lock);
+    plat_unlock(&M.lock);
 }
 
 bool media_duration(const wchar_t *path, uint64_t size, uint64_t mtime, uint32_t attrs, int64_t *ms) {
     wchar_t norm[PATH_CAP];
     if (!path || !norm_into(norm, path)) return false;
     uint64_t h = hash_w(norm);
-    AcquireSRWLockExclusive(&M.lock);
+    plat_lock(&M.lock);
     int i = find(norm, h);
     if (i >= 0 && M.known[i].size == size && M.known[i].mtime == mtime) {
         bool ok = M.known[i].ms >= 0;
         if (ok && ms) *ms = M.known[i].ms;
-        ReleaseSRWLockExclusive(&M.lock);
+        plat_unlock(&M.lock);
         return ok;
     }
-    if (M.quit || M.gave_up) { ReleaseSRWLockExclusive(&M.lock); return false; }
-    if (M.reading && M.busy.hash == h && !wcscmp(M.busy.norm, norm)) { ReleaseSRWLockExclusive(&M.lock); return false; }
+    if (M.quit || M.gave_up) { plat_unlock(&M.lock); return false; }
+    if (M.reading && M.busy.hash == h && !wcscmp(M.busy.norm, norm)) { plat_unlock(&M.lock); return false; }
     for (int q = 0; q < M.queued; q++)
         if (M.queue[q].hash == h && !wcscmp(M.queue[q].norm, norm)) {
             M.queue[q].asked = M.frame;
             M.queue[q].size = size, M.queue[q].mtime = mtime;
-            ReleaseSRWLockExclusive(&M.lock);
+            plat_unlock(&M.lock);
             return false;
         }
     Req r = { w_dup(path), w_dup(norm), h, size, mtime, (attrs & CLOUD_ATTRS) != 0, M.frame };
-    if (!r.path || !r.norm) { req_free(&r); ReleaseSRWLockExclusive(&M.lock); return false; }
+    if (!r.path || !r.norm) { req_free(&r); plat_unlock(&M.lock); return false; }
     if (M.queued == MEDIA_QUEUE) {   /* full: the oldest request goes; it comes back if it's still drawn */
         req_free(&M.queue[0]);
         memmove(&M.queue[0], &M.queue[1], sizeof(Req) * (MEDIA_QUEUE - 1));
@@ -334,42 +313,42 @@ bool media_duration(const wchar_t *path, uint64_t size, uint64_t mtime, uint32_t
     }
     M.queue[M.queued++] = r;
     start_reader();
-    WakeConditionVariable(&M.cond);
-    ReleaseSRWLockExclusive(&M.lock);
+    plat_cond_wake(&M.cond);
+    plat_unlock(&M.lock);
     return false;
 }
 
 int media_count(void) {
-    AcquireSRWLockShared(&M.lock);
+    plat_lock_shared(&M.lock);
     int n = M.count;
-    ReleaseSRWLockShared(&M.lock);
+    plat_unlock_shared(&M.lock);
     return n;
 }
 
 int media_waiting(void) {
-    AcquireSRWLockShared(&M.lock);
+    plat_lock_shared(&M.lock);
     int n = M.queued + (M.reading ? 1 : 0);
-    ReleaseSRWLockShared(&M.lock);
+    plat_unlock_shared(&M.lock);
     return n;
 }
 
 void media_clear(void) {
-    AcquireSRWLockExclusive(&M.lock);
+    plat_lock(&M.lock);
     M.cache_epoch++;
     for (int i = 0; i < M.queued; i++) req_free(&M.queue[i]);
     M.queued = 0;
     forget_all();
     Put *p = calloc(1, sizeof *p);
     if (p) db_post(put_job, p, put_done);
-    ReleaseSRWLockExclusive(&M.lock);
+    plat_unlock(&M.lock);
 }
 
 void media_free(void) {
-    AcquireSRWLockExclusive(&M.lock);
+    plat_lock(&M.lock);
     M.quit = true;
     M.gen++;   /* a reader still inside a handler drops its answer */
-    WakeAllConditionVariable(&M.cond);
-    HANDLE t = M.thread;
+    plat_cond_wake_all(&M.cond);
+    PlatThread *t = M.thread;
     M.thread = NULL;
     bool stuck = M.reading;
     M.reading = false;
@@ -377,10 +356,10 @@ void media_free(void) {
     for (int i = 0; i < M.queued; i++) req_free(&M.queue[i]);
     M.queued = 0;
     forget_all();
-    ReleaseSRWLockExclusive(&M.lock);
+    plat_unlock(&M.lock);
     if (t) {
         /* a reader inside a property handler may not come back soon: wait a little, then leave it */
-        WaitForSingleObject(t, stuck ? 500 : 2000);
-        CloseHandle(t);
+        plat_thread_join(t, stuck ? 500 : 2000);
+        plat_thread_free(t);
     }
 }

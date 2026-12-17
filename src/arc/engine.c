@@ -7,15 +7,13 @@
  *   against the byte limit, and the free space is read again every 64 MiB.
  * - Create and update: the output goes to a temporary sibling, is opened again and tested, and only then gets its
  *   final name. A journal in the journal folder lets arc_recover finish or remove that work after a crash. */
-#include <windows.h>
-#include <bcrypt.h>
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../arcpath.h"
 #include "../ops.h"
+#include "../plat/plat.h"
 #include "arc7.h"
 #include "engine.h"
 #include "journal.h"
@@ -60,7 +58,7 @@ static void norm_sep(wchar_t *p) {
     if (k) memmove(p, p + k, (wcslen(p + k) + 1) * sizeof *p);
 }
 
-/* A path that the file functions take beyond MAX_PATH: "C:\x" -> "\\?\C:\x", "\\srv\s" -> "\\?\UNC\srv\s". */
+/* A path that the file functions take beyond PLAT_PATH_MAX: "C:\x" -> "\\?\C:\x", "\\srv\s" -> "\\?\UNC\srv\s". */
 static void long_path(wchar_t *out, size_t cap, const wchar_t *p) {
     if (!wcsncmp(p, L"\\\\?\\", 4)) swprintf(out, cap, L"%ls", p);
     else if (p[0] == L'\\' && p[1] == L'\\') swprintf(out, cap, L"\\\\?\\UNC\\%ls", p + 2);
@@ -75,25 +73,24 @@ static void join(wchar_t *out, size_t cap, const wchar_t *a, const wchar_t *b) {
     else swprintf(out, cap, L"%ls\\%ls", a, b);
 }
 
-static bool exists(const wchar_t *p, DWORD *attr) {
+static bool exists(const wchar_t *p, uint32_t *attr) {
     wchar_t lp[LONGP];
     long_path(lp, LONGP, p);
-    DWORD a = GetFileAttributesW(lp);
+    uint32_t a = plat_attrs(lp);
     if (attr) *attr = a;
-    return a != INVALID_FILE_ATTRIBUTES;
+    return a != PLAT_ATTR_INVALID;
 }
 
 static uint32_t random32(void) {
     uint32_t v = 0;
-    if (BCryptGenRandom(NULL, (PUCHAR)&v, sizeof v, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
-        v = GetTickCount() ^ (GetCurrentProcessId() << 16);
+    if (!plat_random(&v, sizeof v)) v = (uint32_t)plat_ticks_ms() ^ (plat_process_id() << 16);
     return v;
 }
 
 /* ---- input: one file or consecutive volumes, read as one stream ---------------------------------------- */
 
 typedef struct FileIn {
-    HANDLE *h;
+    PlatFile **h;
     uint64_t *start;     /* start[k]: where volume k begins; start[n]: the total */
     int n;
     uint64_t pos;
@@ -107,10 +104,10 @@ static bool fin_read(void *u, void *data, uint32_t size, uint32_t *got) {
         int k = 0;
         while (k + 1 < f->n && f->start[k + 1] <= f->pos) k++;
         uint64_t room = f->start[k + 1] - f->pos;
-        DWORD want = (DWORD)(size < room ? size : room), n = 0;
-        LARGE_INTEGER at;
-        at.QuadPart = (LONGLONG)(f->pos - f->start[k]);
-        if (!SetFilePointerEx(f->h[k], at, NULL, FILE_BEGIN) || !ReadFile(f->h[k], data, want, &n, NULL)) return false;
+        uint32_t want = (uint32_t)(size < room ? size : room), n = 0;
+        if (!plat_file_seek(f->h[k], (int64_t)(f->pos - f->start[k]), PLAT_SEEK_SET, NULL) ||
+            !plat_file_read(f->h[k], data, want, &n))
+            return false;
         if (!n) break;
         f->pos += n;
         *got += n;
@@ -134,34 +131,32 @@ static uint64_t fin_size(void *u) { FileIn *f = u; return f->start[f->n]; }
 static void fin_free(void *u) {
     FileIn *f = u;
     if (!f) return;
-    for (int k = 0; k < f->n; k++)
-        if (f->h[k] != INVALID_HANDLE_VALUE) CloseHandle(f->h[k]);
+    for (int k = 0; k < f->n; k++) plat_file_close(f->h[k]);
     free(f->h);
     free(f->start);
     free(f);
 }
 
-/* Opens the files in order with the given sharing. NULL (and *err) when one fails. */
-static FileIn *fin_open(const wchar_t *const *paths, int n, DWORD share, DWORD *err) {
+/* Opens the files in order with the given sharing (PLAT_SHARE_ flags). NULL (and *err) when one fails. */
+static FileIn *fin_open(const wchar_t *const *paths, int n, uint32_t share, uint32_t *err) {
     FileIn *f = calloc(1, sizeof *f);
     if (!f || !(f->h = calloc((size_t)n, sizeof *f->h)) || !(f->start = calloc((size_t)n + 1, sizeof *f->start))) {
         if (f) { free(f->h); free(f); }
-        *err = ERROR_NOT_ENOUGH_MEMORY;
+        *err = PLAT_ERR_NOT_ENOUGH_MEMORY;
         return NULL;
     }
-    for (int k = 0; k < n; k++) f->h[k] = INVALID_HANDLE_VALUE;
     f->n = n;
     for (int k = 0; k < n; k++) {
         wchar_t lp[LONGP];
         long_path(lp, LONGP, paths[k]);
-        f->h[k] = CreateFileW(lp, GENERIC_READ, share, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-        LARGE_INTEGER sz;
-        if (f->h[k] == INVALID_HANDLE_VALUE || !GetFileSizeEx(f->h[k], &sz)) {
-            *err = GetLastError();
+        f->h[k] = plat_file_open(lp, PLAT_OPEN_READ | share | PLAT_OPEN_SEQUENTIAL);
+        uint64_t sz = 0;
+        if (!f->h[k] || !plat_file_size(f->h[k], &sz)) {
+            *err = plat_last_error();
             fin_free(f);
             return NULL;
         }
-        f->start[k + 1] = f->start[k] + (uint64_t)sz.QuadPart;
+        f->start[k + 1] = f->start[k] + sz;
     }
     return f;
 }
@@ -183,8 +178,8 @@ typedef struct Job {
     const ArcRequest *r;
     const ArcIO *io;
     ArcResult *res;
-    volatile LONG stop;
-    DWORD stop_error;
+    PlatAtomic stop;
+    uint32_t stop_error;
     ArcPhase phase;
     /* the password, asked once in a job */
     wchar_t pw[PW_CAP];
@@ -222,7 +217,7 @@ static bool job_new_password(void *u, wchar_t *buf, int cap) {
 
 static bool job_cancelled(Job *j) {
     if (j->stop) return true;
-    if (j->io->cancelled && j->io->cancelled(j->io->user)) InterlockedCompareExchange(&j->stop, STOP_CANCEL, 0);
+    if (j->io->cancelled && j->io->cancelled(j->io->user)) plat_atomic_cas(&j->stop, STOP_CANCEL, 0);
     return j->stop != 0;
 }
 
@@ -233,8 +228,8 @@ static bool job_progress(void *u, uint64_t done, uint64_t total) {
     return true;
 }
 
-static void job_stop(Job *j, LONG why, DWORD err) {
-    if (InterlockedCompareExchange(&j->stop, why, 0) == 0) j->stop_error = err;
+static void job_stop(Job *j, long why, uint32_t err) {
+    if (plat_atomic_cas(&j->stop, why, 0) == 0) j->stop_error = err;
 }
 
 static void report(Job *j, uint32_t index, const wchar_t *path, ArcItemState st, ArcWhy why, uint32_t detail) {
@@ -259,7 +254,7 @@ static void common_of(Job *j, Arc7Common *c) {
 static bool job_journal(Job *j, uint32_t state) {
     if (!j->r->journal_dir) return true;
     if (!j->journal[0]) {
-        CreateDirectoryW(j->r->journal_dir, NULL);
+        plat_make_dir(j->r->journal_dir);
         arc_journal_path(j->r->journal_dir, j->tag, j->journal, LONGP);
     }
     const wchar_t **t = calloc((size_t)(j->pair_count ? j->pair_count : 1), sizeof *t);
@@ -275,7 +270,7 @@ static bool job_journal(Job *j, uint32_t state) {
 }
 
 static void job_journal_end(Job *j) {
-    if (j->journal[0]) DeleteFileW(j->journal);
+    if (j->journal[0]) plat_delete_file(j->journal);
     j->journal[0] = 0;
 }
 
@@ -297,7 +292,7 @@ static void job_discard(Job *j) {
     for (int i = 0; i < j->pair_count; i++) {
         wchar_t lp[LONGP];
         long_path(lp, LONGP, j->pairs[i].temp);
-        DeleteFileW(lp);
+        plat_delete_file(lp);
     }
     job_journal_end(j);
 }
@@ -308,7 +303,7 @@ typedef struct VolOut {
     Job *j;
     const wchar_t *final;    /* the final path; volumes add .001, .002 ... */
     uint64_t vol;            /* volume size; 0: one file */
-    HANDLE *h;
+    PlatFile **h;
     int *pair;               /* the job's pair of each volume */
     int n, cap;
     uint64_t pos, size;
@@ -318,7 +313,7 @@ static bool vol_open(VolOut *o, int k) {
     while (o->n <= k) {
         if (o->n == o->cap) {
             int cap = o->cap ? o->cap * 2 : 4;
-            HANDLE *h = realloc(o->h, (size_t)cap * sizeof *h);
+            PlatFile **h = realloc(o->h, (size_t)cap * sizeof *h);
             if (!h) return false;
             o->h = h;
             int *p = realloc(o->pair, (size_t)cap * sizeof *p);
@@ -333,9 +328,9 @@ static bool vol_open(VolOut *o, int k) {
         int pair = add_pair(o->j, temp, final);
         if (pair < 0 || !job_journal(o->j, 1)) return false;   /* in the journal before its first byte */
         long_path(lp, LONGP, temp);
-        HANDLE h = CreateFileW(lp, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_HIDDEN, NULL);
-        if (h == INVALID_HANDLE_VALUE) {
-            job_stop(o->j, STOP_IO, GetLastError());
+        PlatFile *h = plat_file_open(lp, PLAT_OPEN_READ | PLAT_OPEN_WRITE | PLAT_CREATE_NEW | PLAT_NEW_HIDDEN);
+        if (!h) {
+            job_stop(o->j, STOP_IO, plat_last_error());
             return false;
         }
         o->h[o->n] = h;
@@ -353,12 +348,11 @@ static bool vol_write(void *u, const void *data, uint32_t size) {
         uint64_t off = o->vol ? o->pos % o->vol : o->pos;
         uint64_t room = o->vol ? o->vol - off : size;
         if (!vol_open(o, k)) return false;
-        DWORD want = (DWORD)(size < room ? size : room), w = 0;
-        LARGE_INTEGER at;
-        at.QuadPart = (LONGLONG)off;
-        if (!SetFilePointerEx(o->h[k], at, NULL, FILE_BEGIN) || !WriteFile(o->h[k], data, want, &w, NULL) || w != want) {
-            DWORD e = GetLastError();
-            job_stop(o->j, e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL ? STOP_DISK_FULL : STOP_IO, e);
+        uint32_t want = (uint32_t)(size < room ? size : room), w = 0;
+        if (!plat_file_seek(o->h[k], (int64_t)off, PLAT_SEEK_SET, NULL) || !plat_file_write(o->h[k], data, want, &w) ||
+            w != want) {
+            uint32_t e = plat_last_error();
+            job_stop(o->j, e == PLAT_ERR_DISK_FULL || e == PLAT_ERR_HANDLE_DISK_FULL ? STOP_DISK_FULL : STOP_IO, e);
             return false;
         }
         o->pos += w;
@@ -383,9 +377,8 @@ static bool vol_set_size(void *u, uint64_t size) {
     VolOut *o = u;
     int last = o->vol ? (int)((size ? size - 1 : 0) / o->vol) : 0;
     if (!vol_open(o, last)) return false;
-    LARGE_INTEGER at;
-    at.QuadPart = (LONGLONG)(o->vol ? size - (uint64_t)last * o->vol : size);
-    if (!SetFilePointerEx(o->h[last], at, NULL, FILE_BEGIN) || !SetEndOfFile(o->h[last])) return false;
+    int64_t at = (int64_t)(o->vol ? size - (uint64_t)last * o->vol : size);
+    if (!plat_file_seek(o->h[last], at, PLAT_SEEK_SET, NULL) || !plat_file_truncate(o->h[last])) return false;
     o->size = size;
     return true;
 }
@@ -401,8 +394,8 @@ static void vol_as(VolOut *o, Arc7Out *out) {
 static bool vol_close(VolOut *o) {
     bool ok = true;
     for (int k = 0; k < o->n; k++) {
-        ok = FlushFileBuffers(o->h[k]) && ok;
-        CloseHandle(o->h[k]);
+        ok = plat_file_flush(o->h[k]) && ok;
+        plat_file_close(o->h[k]);
     }
     free(o->h);
     o->h = NULL;
@@ -415,13 +408,13 @@ static bool vol_close(VolOut *o) {
 static bool open_volume(void *u, const wchar_t *leaf, Arc7In *in) {
     Job *j = u;
     if (!leaf || !leaf[0] || wcspbrk(leaf, L"\\/:*?\"<>|")) return false;
-    wchar_t checked[MAX_PATH];
-    if (arc_path_check(leaf, checked, MAX_PATH, NULL) != ARC_PATH_OK || wcscmp(checked, leaf)) return false;
+    wchar_t checked[PLAT_PATH_MAX];
+    if (arc_path_check(leaf, checked, PLAT_PATH_MAX, NULL) != ARC_PATH_OK || wcscmp(checked, leaf)) return false;
     wchar_t path[LONGP];
     join(path, LONGP, j->arc_dir, leaf);
-    DWORD err = 0;
+    uint32_t err = 0;
     const wchar_t *one[1] = { path };
-    FileIn *f = fin_open(one, 1, FILE_SHARE_READ, &err);
+    FileIn *f = fin_open(one, 1, PLAT_SHARE_READ, &err);
     if (!f) return false;
     fin_as(f, in);
     return true;
@@ -432,7 +425,7 @@ typedef struct Opened {
     Arc7 *arc;                  /* what to list and extract: outer, or the tar that was inside it */
     int format;                 /* of arc */
     bool single;                /* one compressed stream (gz, bz2, xz) and no tar inside */
-    wchar_t single_name[MAX_PATH];
+    wchar_t single_name[PLAT_PATH_MAX];
     wchar_t scratch[LONGP];     /* the tar taken out of a gz, bz2 or xz; deleted at close */
 } Opened;
 
@@ -442,7 +435,7 @@ static void close_opened(Opened *o) {
     if (o->scratch[0]) {
         wchar_t lp[LONGP];
         long_path(lp, LONGP, o->scratch);
-        DeleteFileW(lp);
+        plat_delete_file(lp);
     }
     memset(o, 0, sizeof *o);
 }
@@ -516,11 +509,11 @@ static void free_list(wchar_t **v, int n) {
 
 /* Free bytes for the caller on the volume of path. */
 static uint64_t free_space(const wchar_t *path) {
-    ULARGE_INTEGER avail;
+    uint64_t avail = 0;
     wchar_t dir[LONGP];
     swprintf(dir, LONGP, L"%ls", path);
     for (;;) {
-        if (GetDiskFreeSpaceExW(dir, &avail, NULL, NULL)) return avail.QuadPart;
+        if (plat_disk_space(dir, &avail, NULL, NULL)) return avail;
         wchar_t *cut = wcsrchr(dir, L'\\');
         if (!cut || cut == dir) return UINT64_MAX;
         *cut = 0;
@@ -528,15 +521,15 @@ static uint64_t free_space(const wchar_t *path) {
 }
 
 /* A sink into a file handle, for the tar taken out of a gz (counted against the free space). */
-typedef struct FileSink { Job *j; HANDLE h; uint64_t written, check_at; const wchar_t *where; } FileSink;
+typedef struct FileSink { Job *j; PlatFile *h; uint64_t written, check_at; const wchar_t *where; } FileSink;
 
 static bool sink_write(void *u, const void *data, uint32_t size) {
     FileSink *s = u;
     if (job_cancelled(s->j)) return false;
-    DWORD w = 0;
-    if (!WriteFile(s->h, data, size, &w, NULL) || w != size) {
-        DWORD e = GetLastError();
-        job_stop(s->j, e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL ? STOP_DISK_FULL : STOP_IO, e);
+    uint32_t w = 0;
+    if (!plat_file_write(s->h, data, size, &w) || w != size) {
+        uint32_t e = plat_last_error();
+        job_stop(s->j, e == PLAT_ERR_DISK_FULL || e == PLAT_ERR_HANDLE_DISK_FULL ? STOP_DISK_FULL : STOP_IO, e);
         return false;
     }
     s->written += w;
@@ -560,11 +553,11 @@ static bool take_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
 static void take_end(void *u, uint32_t index, int result) { (void)u; (void)index; inner_now->result = result; }
 
 static ArcStatus take_inner(Job *j, Opened *o, const Arc7Common *c) {
-    wchar_t tmpdir[MAX_PATH];
-    if (!GetTempPathW(MAX_PATH, tmpdir)) return ARC_IO;
+    wchar_t tmpdir[PLAT_PATH_MAX];
+    if (!plat_temp_dir(tmpdir, PLAT_PATH_MAX)) return ARC_IO;
     swprintf(o->scratch, LONGP, L"%lsconq-%08x-inner.tar", tmpdir, j->tag);
-    HANDLE h = CreateFileW(o->scratch, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL);
-    if (h == INVALID_HANDLE_VALUE) { j->res->error = GetLastError(); o->scratch[0] = 0; return ARC_IO; }
+    PlatFile *h = plat_file_open(o->scratch, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS | PLAT_NEW_TEMPORARY);
+    if (!h) { j->res->error = plat_last_error(); o->scratch[0] = 0; return ARC_IO; }
     Inner in;
     memset(&in, 0, sizeof in);
     in.j = j;
@@ -582,13 +575,13 @@ static ArcStatus take_inner(Job *j, Opened *o, const Arc7Common *c) {
     uint32_t zero = 0;
     int hr = arc7_extract(o->outer, &zero, 1, false, &x);
     inner_now = NULL;
-    CloseHandle(h);
+    plat_file_close(h);
     if (j->stop == STOP_CANCEL) return ARC_CANCELLED;
     if (j->stop == STOP_DISK_FULL) return ARC_DISK_FULL;
     if (hr != ARC7_OK || in.result != ARC7_RES_OK) return ARC_BROKEN;
     const wchar_t *one[1] = { o->scratch };
-    DWORD err = 0;
-    FileIn *f = fin_open(one, 1, FILE_SHARE_READ, &err);
+    uint32_t err = 0;
+    FileIn *f = fin_open(one, 1, PLAT_SHARE_READ, &err);
     if (!f) { j->res->error = err; return ARC_IO; }
     Arc7In ain;
     fin_as(f, &ain);
@@ -600,12 +593,15 @@ static ArcStatus take_inner(Job *j, Opened *o, const Arc7Common *c) {
 }
 
 /* Opens the archive made of paths (one file, or volumes in order). name: the name that decides the format. */
-static ArcStatus open_archive(Job *j, const wchar_t *const *paths, int n, const wchar_t *name, DWORD share,
+static ArcStatus open_archive(Job *j, const wchar_t *const *paths, int n, const wchar_t *name, uint32_t share,
                               bool volumes, Opened *o) {
     memset(o, 0, sizeof *o);
-    DWORD err = 0;
+    uint32_t err = 0;
     FileIn *probe = fin_open(paths, n, share, &err);
-    if (!probe) { j->res->error = err; return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND ? ARC_IO : ARC_IO; }
+    if (!probe) {
+        j->res->error = err;
+        return err == PLAT_ERR_FILE_NOT_FOUND || err == PLAT_ERR_PATH_NOT_FOUND ? ARC_IO : ARC_IO;
+    }
     int by_name[8], by_sig[32], order[40], no = 0;
     int nn = formats_for(name, by_name, 8), ns = formats_by_signature(probe, by_sig, 32);
     fin_free(probe);
@@ -642,13 +638,13 @@ static ArcStatus open_archive(Job *j, const wchar_t *const *paths, int n, const 
         Arc7Item it;
         arc7_item(o->outer, 0, &it);
         const wchar_t *lf = leaf_of(name);
-        if (it.path && it.path[0]) swprintf(o->single_name, MAX_PATH, L"%ls", leaf_of(it.path));
+        if (it.path && it.path[0]) swprintf(o->single_name, PLAT_PATH_MAX, L"%ls", leaf_of(it.path));
         else {
-            swprintf(o->single_name, MAX_PATH, L"%ls", lf);
+            swprintf(o->single_name, PLAT_PATH_MAX, L"%ls", lf);
             wchar_t *dot = wcsrchr(o->single_name, L'.');
             if (dot) {
                 bool short_tar = !_wcsicmp(dot, L".tgz") || !_wcsicmp(dot, L".tbz2") || !_wcsicmp(dot, L".txz");
-                if (short_tar) wcscpy_s(dot, MAX_PATH - (size_t)(dot - o->single_name), L".tar");
+                if (short_tar) wcscpy_s(dot, PLAT_PATH_MAX - (size_t)(dot - o->single_name), L".tar");
                 else *dot = 0;
             }
         }
@@ -676,10 +672,10 @@ static ArcStatus open_request(Job *j, Opened *o, bool *split) {
     if (nv > 0) {
         wchar_t base[LONGP];
         swprintf(base, LONGP, L"%.*ls", (int)(wcslen(name) - 4), name);   /* x.7z.001 -> x.7z */
-        st = open_archive(j, (const wchar_t *const *)vols, nv, base, FILE_SHARE_READ, false, o);
+        st = open_archive(j, (const wchar_t *const *)vols, nv, base, PLAT_SHARE_READ, false, o);
     } else {
         const wchar_t *one[1] = { name };
-        st = open_archive(j, one, 1, name, FILE_SHARE_READ, true, o);
+        st = open_archive(j, one, 1, name, PLAT_SHARE_READ, true, o);
     }
     free_list(vols, nv);
     return st;
@@ -694,7 +690,7 @@ static const wchar_t *path_of(const Opened *o, const Arc7Item *it) {
 static bool is_link(const Arc7Item *it) {
     if (it->link) return true;
     if (it->has_attrib) {
-        if (it->attrib & FILE_ATTRIBUTE_REPARSE_POINT) return true;
+        if (it->attrib & PLAT_ATTR_REPARSE_POINT) return true;
         if ((it->attrib & 0x8000) && (((it->attrib >> 16) & 0170000) == 0120000)) return true;   /* unix mode */
     }
     return it->has_posix && (it->posix_mode & 0170000) == 0120000;
@@ -708,7 +704,7 @@ static void op_list(Job *j, Opened *o) {
         Arc7Item it;
         if (!arc7_item(o->arc, i, &it)) continue;
         const wchar_t *p = path_of(o, &it);
-        wchar_t rel[MAX_PATH * 4];
+        wchar_t rel[PLAT_PATH_MAX * 4];
         ArcEntry e;
         memset(&e, 0, sizeof e);
         e.index = i;
@@ -782,7 +778,7 @@ typedef struct Ex {
     /* the current item */
     bool active;
     uint32_t index;
-    HANDLE h;
+    PlatFile *h;
     bool replace, keep_both, encrypted;
     uint64_t mtime;
     bool has_mtime, has_attrib;
@@ -808,10 +804,10 @@ static bool ex_write(void *u, const void *data, uint32_t size) {
     Job *j = x->j;
     if (job_cancelled(j)) return false;
     if (x->limit && x->used + size > x->limit) { job_stop(j, STOP_LIMIT, 0); return false; }
-    DWORD w = 0;
-    if (!WriteFile(x->h, data, size, &w, NULL) || w != size) {
-        DWORD e = GetLastError();
-        job_stop(j, e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL ? STOP_DISK_FULL : STOP_IO, e);
+    uint32_t w = 0;
+    if (!plat_file_write(x->h, data, size, &w) || w != size) {
+        uint32_t e = plat_last_error();
+        job_stop(j, e == PLAT_ERR_DISK_FULL || e == PLAT_ERR_HANDLE_DISK_FULL ? STOP_DISK_FULL : STOP_IO, e);
         return false;
     }
     x->used += w;
@@ -834,14 +830,14 @@ static bool make_folders(Ex *x, const wchar_t *rel, bool whole, ArcWhy *why, uin
         wchar_t path[LONGP], lp[LONGP];
         join(path, LONGP, x->dest, part);
         long_path(lp, LONGP, path);
-        DWORD a = GetFileAttributesW(lp);
-        if (a == INVALID_FILE_ATTRIBUTES) {
-            if (!CreateDirectoryW(lp, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) {
+        uint32_t a = plat_attrs(lp);
+        if (a == PLAT_ATTR_INVALID) {
+            if (!plat_make_dir(lp) && plat_last_error() != PLAT_ERR_ALREADY_EXISTS) {
                 *why = ARC_WHY_WIN32;
-                *detail = GetLastError();
+                *detail = plat_last_error();
                 return false;
             }
-        } else if (!(a & FILE_ATTRIBUTE_DIRECTORY)) {
+        } else if (!(a & PLAT_ATTR_DIRECTORY)) {
             *why = ARC_WHY_NOT_A_FOLDER;
             *detail = 0;
             return false;
@@ -898,20 +894,20 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
     }
     join(x->final, LONGP, x->dest, x->rel);
     x->replace = x->keep_both = false;
-    WIN32_FILE_ATTRIBUTE_DATA old;
+    PlatStat old;
     wchar_t lf[LONGP];
     long_path(lf, LONGP, x->final);
-    if (GetFileAttributesExW(lf, GetFileExInfoStandard, &old)) {
-        if (old.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            report(j, index, p, ARC_ITEM_FAILED, ARC_WHY_WIN32, ERROR_ALREADY_EXISTS);
+    if (plat_stat(lf, &old)) {
+        if (old.attrs & PLAT_ATTR_DIRECTORY) {
+            report(j, index, p, ARC_ITEM_FAILED, ARC_WHY_WIN32, PLAT_ERR_ALREADY_EXISTS);
             arc7_item_free(&it);
             return false;
         }
         ArcRule rule = x->rule;
         if (rule == ARC_RULE_ASK) {
             bool for_all = false;
-            uint64_t osz = ((uint64_t)old.nFileSizeHigh << 32) | old.nFileSizeLow;
-            uint64_t omt = ((uint64_t)old.ftLastWriteTime.dwHighDateTime << 32) | old.ftLastWriteTime.dwLowDateTime;
+            uint64_t osz = old.size;
+            uint64_t omt = old.written;
             rule = j->io->conflict ? j->io->conflict(j->io->user, x->rel, it.size, it.mtime, osz, omt, &for_all)
                                    : ARC_RULE_SKIP;
             if (rule == ARC_RULE_ASK) { job_stop(j, STOP_CANCEL, 0); arc7_item_free(&it); return false; }
@@ -930,16 +926,16 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
     swprintf(trel, LONGP, L"%ls.conq-%08x-%u.part", x->rel, j->tag, index);
     join(x->temp, LONGP, x->dest, trel);
     long_path(lt, LONGP, x->temp);
-    x->h = CreateFileW(lt, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_HIDDEN, NULL);
-    if (x->h == INVALID_HANDLE_VALUE) {
-        report(j, index, p, ARC_ITEM_FAILED, ARC_WHY_WIN32, GetLastError());
+    x->h = plat_file_open(lt, PLAT_OPEN_WRITE | PLAT_CREATE_NEW | PLAT_NEW_HIDDEN);
+    if (!x->h) {
+        report(j, index, p, ARC_ITEM_FAILED, ARC_WHY_WIN32, plat_last_error());
         arc7_item_free(&it);
         return false;
     }
     if (!arc_path_inside(x->dest, trel)) {   /* a folder changed after the check */
-        CloseHandle(x->h);
-        x->h = INVALID_HANDLE_VALUE;
-        DeleteFileW(lt);
+        plat_file_close(x->h);
+        x->h = NULL;
+        plat_delete_file(lt);
         report(j, index, p, ARC_ITEM_REFUSED, ARC_WHY_OUTSIDE, 0);
         arc7_item_free(&it);
         return false;
@@ -967,14 +963,11 @@ static void ex_end(void *u, uint32_t index, int result) {
     const wchar_t *p = path_of(x->o, &it);
     wchar_t lt[LONGP], lf[LONGP];
     long_path(lt, LONGP, x->temp);
-    if (x->has_mtime && result == ARC7_RES_OK) {
-        FILETIME ft = { (DWORD)x->mtime, (DWORD)(x->mtime >> 32) };
-        SetFileTime(x->h, NULL, NULL, &ft);
-    }
-    CloseHandle(x->h);
-    x->h = INVALID_HANDLE_VALUE;
+    if (x->has_mtime && result == ARC7_RES_OK) plat_file_set_times(x->h, 0, 0, x->mtime);   /* 0 keeps a time */
+    plat_file_close(x->h);
+    x->h = NULL;
     if (result != ARC7_RES_OK || j->stop) {
-        DeleteFileW(lt);
+        plat_delete_file(lt);
         if (result == ARC7_RES_WRONG_PASSWORD ||
             (x->encrypted && j->have_pw && (result == ARC7_RES_DATA_ERROR || result == ARC7_RES_CRC_ERROR)))
             job_stop(j, STOP_WRONG_PW, 0);
@@ -983,25 +976,24 @@ static void ex_end(void *u, uint32_t index, int result) {
         return;
     }
     if (x->keep_both) {
-        wchar_t dir[LONGP], name[MAX_PATH];
+        wchar_t dir[LONGP], name[PLAT_PATH_MAX];
         swprintf(dir, LONGP, L"%ls", x->final);
         wchar_t *cut = wcsrchr(dir, L'\\');
         if (cut) *cut = 0;
-        if (free_name(dir, leaf_of(x->final), name, MAX_PATH)) join(x->final, LONGP, dir, name);
+        if (free_name(dir, leaf_of(x->final), name, PLAT_PATH_MAX)) join(x->final, LONGP, dir, name);
     }
     long_path(lf, LONGP, x->final);
-    if (x->replace) SetFileAttributesW(lf, FILE_ATTRIBUTE_NORMAL);
-    DWORD flags = MOVEFILE_WRITE_THROUGH | (x->replace ? MOVEFILE_REPLACE_EXISTING : 0);
-    SetFileAttributesW(lt, FILE_ATTRIBUTE_NORMAL);
-    if (!MoveFileExW(lt, lf, flags)) {
-        DWORD e = GetLastError();
-        DeleteFileW(lt);
+    if (x->replace) plat_set_attrs(lf, PLAT_ATTR_NORMAL);
+    uint32_t flags = PLAT_MOVE_WRITE_THROUGH | (x->replace ? PLAT_MOVE_REPLACE : 0);
+    plat_set_attrs(lt, PLAT_ATTR_NORMAL);
+    if (!plat_move(lt, lf, flags)) {
+        uint32_t e = plat_last_error();
+        plat_delete_file(lt);
         report(j, index, p, ARC_ITEM_FAILED, ARC_WHY_WIN32, e);
     } else {
         if (x->has_attrib) {
-            DWORD a = x->attrib & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM |
-                                   FILE_ATTRIBUTE_ARCHIVE);
-            if (a) SetFileAttributesW(lf, a);
+            uint32_t a = x->attrib & (PLAT_ATTR_READONLY | PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM | PLAT_ATTR_ARCHIVE);
+            if (a) plat_set_attrs(lf, a);
         }
         report(j, index, p, ARC_ITEM_DONE, ARC_WHY_NONE, 0);
         if (j->io->after_item) j->io->after_item(j->io->user, index);
@@ -1029,8 +1021,8 @@ static int cmp_u32(const void *a, const void *b) {
 
 static ArcStatus op_extract(Job *j, Opened *o) {
     const ArcRequest *r = j->r;
-    DWORD a;
-    if (!r->dest || !exists(r->dest, &a) || !(a & FILE_ATTRIBUTE_DIRECTORY)) {
+    uint32_t a;
+    if (!r->dest || !exists(r->dest, &a) || !(a & PLAT_ATTR_DIRECTORY)) {
         j->res->refusal = ARC_REFUSE_DEST;
         return ARC_REFUSED;
     }
@@ -1048,7 +1040,7 @@ static ArcStatus op_extract(Job *j, Opened *o) {
         x->base_len = wcslen(x->base);
     }
     x->rule = r->rule;
-    x->h = INVALID_HANDLE_VALUE;
+    x->h = NULL;
     x->limit = r->byte_limit;
     x->check_at = RECHECK;
     uint64_t room = free_space(r->dest);
@@ -1070,10 +1062,10 @@ static ArcStatus op_extract(Job *j, Opened *o) {
     j->phase = ARC_PHASE_READ;
     int hr = arc7_extract(o->arc, idx, idx ? r->index_count : 0, false, &cb);
     if (x->active) {   /* stopped inside an item */
-        CloseHandle(x->h);
+        plat_file_close(x->h);
         wchar_t lt[LONGP];
         long_path(lt, LONGP, x->temp);
-        DeleteFileW(lt);
+        plat_delete_file(lt);
     }
     j->ctx = NULL;
     free(x);
@@ -1132,9 +1124,9 @@ static ArcStatus walk(Job *j, List *l, const wchar_t *disk, const wchar_t *name)
 static ArcStatus walk_in(Job *j, List *l, const wchar_t *disk, const wchar_t *name, wchar_t *lp, wchar_t *pattern) {
     if (job_cancelled(j)) return ARC_CANCELLED;
     long_path(lp, LONGP, disk);
-    WIN32_FILE_ATTRIBUTE_DATA d;
-    if (!GetFileAttributesExW(lp, GetFileExInfoStandard, &d)) { j->res->error = GetLastError(); return ARC_IO; }
-    if (d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+    PlatStat d;
+    if (!plat_stat(lp, &d)) { j->res->error = plat_last_error(); return ARC_IO; }
+    if (d.attrs & PLAT_ATTR_REPARSE_POINT) {
         report(j, (uint32_t)l->n, name, ARC_ITEM_REFUSED, ARC_WHY_LINK, 0);
         return ARC_OK;
     }
@@ -1143,36 +1135,36 @@ static ArcStatus walk_in(Job *j, List *l, const wchar_t *disk, const wchar_t *na
     it->path = wdup(name);
     it->disk = wdup(disk);
     it->props = true;
-    it->is_dir = (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    it->size = it->is_dir ? 0 : ((uint64_t)d.nFileSizeHigh << 32) | d.nFileSizeLow;
-    it->mtime = ((uint64_t)d.ftLastWriteTime.dwHighDateTime << 32) | d.ftLastWriteTime.dwLowDateTime;
-    it->attrib = d.dwFileAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM |
-                                       FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_DIRECTORY);
+    it->is_dir = (d.attrs & PLAT_ATTR_DIRECTORY) != 0;
+    it->size = it->is_dir ? 0 : d.size;
+    it->mtime = d.written;
+    it->attrib = d.attrs & (PLAT_ATTR_READONLY | PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM | PLAT_ATTR_ARCHIVE |
+                            PLAT_ATTR_DIRECTORY);
     if (!it->path || !it->disk) return ARC_IO;
     if (!it->is_dir) return ARC_OK;
     join(pattern, LONGP, lp, L"*");
-    WIN32_FIND_DATAW fd;
-    HANDLE f = FindFirstFileExW(pattern, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
-    if (f == INVALID_HANDLE_VALUE) {
-        DWORD e = GetLastError();
-        if (e == ERROR_FILE_NOT_FOUND) return ARC_OK;
+    PlatDir *f = plat_dir_open(pattern, PLAT_DIR_PATTERN | PLAT_DIR_LARGE_FETCH);
+    if (!f) {
+        uint32_t e = plat_last_error();
+        if (e == PLAT_ERR_FILE_NOT_FOUND) return ARC_OK;
         j->res->error = e;
         return ARC_IO;
     }
     ArcStatus st = ARC_OK;
-    do {
-        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+    PlatDirEntry fd;
+    while (st == ARC_OK && plat_dir_next(f, &fd)) {
+        if (!wcscmp(fd.name, L".") || !wcscmp(fd.name, L"..")) continue;
         wchar_t *cd = malloc(LONGP * sizeof *cd), *cn = malloc(LONGP * sizeof *cn);
         if (!cd || !cn) st = ARC_IO;
         else {
-            join(cd, LONGP, disk, fd.cFileName);
-            join(cn, LONGP, name, fd.cFileName);
+            join(cd, LONGP, disk, fd.name);
+            join(cn, LONGP, name, fd.name);
             st = walk(j, l, cd, cn);
         }
         free(cd);
         free(cn);
-    } while (st == ARC_OK && FindNextFileW(f, &fd));
-    FindClose(f);
+    }
+    plat_dir_close(f);
     return st;
 }
 
@@ -1209,8 +1201,8 @@ static bool up_source(void *u, uint32_t index, Arc7In *in) {
         return true;
     }
     const wchar_t *one[1] = { up->l->v[index].disk };
-    DWORD err = 0;
-    FileIn *f = fin_open(one, 1, FILE_SHARE_READ, &err);
+    uint32_t err = 0;
+    FileIn *f = fin_open(one, 1, PLAT_SHARE_READ, &err);
     if (!f) {
         report(j, index, up->l->v[index].path, ARC_ITEM_FAILED, ARC_WHY_WIN32, err);
         job_stop(j, STOP_IO, err);
@@ -1246,7 +1238,7 @@ static ArcStatus write_archive(Job *j, Arc7 *existing, int format, const Arc7Pro
     if (j->stop) return status_of_stop(j);
     if (j->refused_pw) return ARC_NO_PASSWORD;
     if (hr != ARC7_OK) return ARC_BROKEN;
-    if (!flushed) { j->res->error = GetLastError(); return ARC_IO; }
+    if (!flushed) { j->res->error = plat_last_error(); return ARC_IO; }
     return ARC_OK;
 }
 
@@ -1257,7 +1249,7 @@ static ArcStatus verify(Job *j, VolOut *vo, const wchar_t *name, uint32_t expect
     if (!temps) return ARC_IO;
     for (int k = 0; k < vo->n; k++) temps[k] = j->pairs[vo->pair[k]].temp;
     Opened o;
-    ArcStatus st = open_archive(j, temps, vo->n, name, FILE_SHARE_READ, false, &o);
+    ArcStatus st = open_archive(j, temps, vo->n, name, PLAT_SHARE_READ, false, &o);
     free((void *)temps);
     if (st != ARC_OK) return st == ARC_CANCELLED ? st : ARC_BROKEN;
     if (arc7_count(o.arc) != expect) st = ARC_BROKEN;
@@ -1280,16 +1272,16 @@ static ArcStatus verify(Job *j, VolOut *vo, const wchar_t *name, uint32_t expect
 /* Gives every temporary output its final name. The journal says "publishing" first. */
 static ArcStatus publish(Job *j, const wchar_t *final, uint64_t vol, int volumes) {
     j->phase = ARC_PHASE_PUBLISH;
-    if (!job_journal(j, 2)) { j->res->error = GetLastError(); return ARC_IO; }
+    if (!job_journal(j, 2)) { j->res->error = plat_last_error(); return ARC_IO; }
     for (int i = 0; i < j->pair_count; i++) {
         wchar_t lt[LONGP], lf[LONGP];
         long_path(lt, LONGP, j->pairs[i].temp);
-        if (!j->pairs[i].final) { DeleteFileW(lt); continue; }
+        if (!j->pairs[i].final) { plat_delete_file(lt); continue; }
         long_path(lf, LONGP, j->pairs[i].final);
-        SetFileAttributesW(lf, FILE_ATTRIBUTE_NORMAL);
-        SetFileAttributesW(lt, FILE_ATTRIBUTE_NORMAL);
-        if (!MoveFileExW(lt, lf, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            j->res->error = GetLastError();
+        plat_set_attrs(lf, PLAT_ATTR_NORMAL);
+        plat_set_attrs(lt, PLAT_ATTR_NORMAL);
+        if (!plat_move(lt, lf, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH)) {
+            j->res->error = plat_last_error();
             return ARC_IO;   /* the journal stays: arc_recover finishes the work */
         }
     }
@@ -1298,7 +1290,7 @@ static ArcStatus publish(Job *j, const wchar_t *final, uint64_t vol, int volumes
             wchar_t p[LONGP], lp[LONGP];
             swprintf(p, LONGP, L"%ls.%03d", final, k);
             long_path(lp, LONGP, p);
-            if (!DeleteFileW(lp)) break;
+            if (!plat_delete_file(lp)) break;
         }
     }
     job_journal_end(j);
@@ -1329,9 +1321,9 @@ static ArcStatus op_create(Job *j) {
     wchar_t dir[LONGP];
     swprintf(dir, LONGP, L"%ls", final);
     wchar_t *cut = wcsrchr(dir, L'\\');
-    DWORD a = 0;
+    uint32_t a = 0;
     if (cut) *cut = 0;
-    if (!cut || !exists(dir, &a) || !(a & FILE_ATTRIBUTE_DIRECTORY)) {
+    if (!cut || !exists(dir, &a) || !(a & PLAT_ATTR_DIRECTORY)) {
         j->res->refusal = ARC_REFUSE_DEST;
         return ARC_REFUSED;
     }
@@ -1419,12 +1411,12 @@ static ArcStatus op_create(Job *j) {
             job_journal(j, 1);
             List g = { 0 };
             NewItem *it = list_add(&g);
-            wchar_t inner[MAX_PATH];
-            swprintf(inner, MAX_PATH, L"%ls", leaf_of(final));
+            wchar_t inner[PLAT_PATH_MAX];
+            swprintf(inner, PLAT_PATH_MAX, L"%ls", leaf_of(final));
             wchar_t *dot = wcsrchr(inner, L'.');
-            if (dot && !_wcsicmp(dot, L".tgz")) wcscpy_s(dot, MAX_PATH - (size_t)(dot - inner), L".tar");
+            if (dot && !_wcsicmp(dot, L".tgz")) wcscpy_s(dot, PLAT_PATH_MAX - (size_t)(dot - inner), L".tar");
             else if (dot && !_wcsicmp(dot, L".gz")) *dot = 0;
-            if (!ends_ci(inner, L".tar")) wcscat_s(inner, MAX_PATH, L".tar");
+            if (!ends_ci(inner, L".tar")) wcscat_s(inner, PLAT_PATH_MAX, L".tar");
             if (it) {
                 it->path = wdup(inner);
                 it->disk = wdup(tp->temp);
@@ -1490,13 +1482,13 @@ static ArcStatus op_update(Job *j) {
         if (info.error_flags || info.has_error) { j->res->refusal = ARC_REFUSE_ERRORS; st = ARC_REFUSED; }
     }
     if (st == ARC_OK && (r->expect_size || r->expect_mtime)) {
-        WIN32_FILE_ATTRIBUTE_DATA d;
+        PlatStat d;
         wchar_t lp[LONGP];
         long_path(lp, LONGP, r->archive);
-        if (!GetFileAttributesExW(lp, GetFileExInfoStandard, &d)) { j->res->error = GetLastError(); st = ARC_IO; }
+        if (!plat_stat(lp, &d)) { j->res->error = plat_last_error(); st = ARC_IO; }
         else {
-            uint64_t size = ((uint64_t)d.nFileSizeHigh << 32) | d.nFileSizeLow;
-            uint64_t mt = ((uint64_t)d.ftLastWriteTime.dwHighDateTime << 32) | d.ftLastWriteTime.dwLowDateTime;
+            uint64_t size = d.size;
+            uint64_t mt = d.written;
             if ((r->expect_size && size != r->expect_size) || (r->expect_mtime && mt != r->expect_mtime)) {
                 j->res->refusal = ARC_REFUSE_CHANGED;
                 st = ARC_REFUSED;
@@ -1549,7 +1541,7 @@ static ArcStatus op_update(Job *j) {
                 ni->is_dir = it.is_dir;
                 ni->size = it.size;
                 ni->mtime = it.mtime;
-                ni->attrib = it.has_attrib ? it.attrib : (it.is_dir ? FILE_ATTRIBUTE_DIRECTORY : 0);
+                ni->attrib = it.has_attrib ? it.attrib : (it.is_dir ? PLAT_ATTR_DIRECTORY : 0);
             }
         }
         arc7_item_free(&it);
@@ -1612,7 +1604,7 @@ void arc_engine_run(const ArcRequest *r, const ArcIO *io, bool wrong_password, A
     memset(out, 0, sizeof *out);
     if (!arc7_format_count()) { out->status = ARC_NOT_AVAILABLE; return; }
     Job *j = calloc(1, sizeof *j);
-    if (!j) { out->status = ARC_IO; out->error = ERROR_NOT_ENOUGH_MEMORY; return; }
+    if (!j) { out->status = ARC_IO; out->error = PLAT_ERR_NOT_ENOUGH_MEMORY; return; }
     j->r = r;
     j->io = io;
     j->res = out;
@@ -1638,7 +1630,7 @@ void arc_engine_run(const ArcRequest *r, const ArcIO *io, bool wrong_password, A
         }
     }
     out->status = st;
-    SecureZeroMemory(j->pw, sizeof j->pw);
+    plat_secure_zero(j->pw, sizeof j->pw);
     for (int i = 0; i < j->pair_count; i++) { free(j->pairs[i].temp); free(j->pairs[i].final); }
     free(j->pairs);
     free(j);

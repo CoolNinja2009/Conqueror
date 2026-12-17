@@ -3,21 +3,20 @@
  * Framing: every message is [length u32 LE][payload]. Requests are JSON. Replies start with a tag byte: 0 JSON,
  * 1 a binary page of results. All I/O is overlapped and waits on the connection's cancel event too, so
  * goz_cancel from another thread ends a read that's waiting on a slow query. */
-#include <windows.h>
-#include <aclapi.h>
-#include <sddl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "goz.h"
+
+#include "plat/plat.h"
+#include "plat/plat_pipe_client.h"
 
 #define GOZ_PIPE L"\\\\.\\pipe\\goz-v1"
 #define MAX_REPLY (16u << 20)      /* goz's MAX_SERVER_FRAME */
 #define CONNECT_WAIT_MS 300
 
 struct GozConn {
-    HANDLE pipe;
-    HANDLE io_event, cancel;
+    PlatPipeClient *pipe;          /* its I/O also waits on a cancel event */
     bool broken;
     GozHello hello;
     uint8_t *buf;                  /* the last reply */
@@ -29,14 +28,7 @@ struct GozConn {
 static wchar_t pipe_name[256] = GOZ_PIPE;
 static bool test_pipe;
 
-bool goz_service_installed(void) {
-    SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
-    if (!scm) return false;
-    SC_HANDLE svc = OpenServiceW(scm, L"goz", SERVICE_QUERY_STATUS);
-    if (svc) CloseServiceHandle(svc);
-    CloseServiceHandle(scm);
-    return svc != NULL;
-}
+bool goz_service_installed(void) { return plat_service_installed(L"goz"); }
 
 void goz_set_pipe(const wchar_t *name) {
     test_pipe = name != NULL;
@@ -44,64 +36,11 @@ void goz_set_pipe(const wchar_t *name) {
     pipe_name[255] = 0;
 }
 
-/* ---- the owner check ------------------------------------------------------------------------------------- */
-
-static bool sid_is(PSID sid, WELL_KNOWN_SID_TYPE type) {
-    BYTE buf[SECURITY_MAX_SID_SIZE];
-    DWORD n = sizeof buf;
-    return CreateWellKnownSid(type, NULL, buf, &n) && EqualSid(sid, buf);
-}
-
-static bool sid_is_me(PSID sid) {
-    HANDLE tok;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return false;
-    BYTE buf[256];
-    DWORD n = 0;
-    bool same = GetTokenInformation(tok, TokenUser, buf, sizeof buf, &n) && EqualSid(sid, ((TOKEN_USER *)buf)->User.Sid);
-    CloseHandle(tok);
-    return same;
-}
-
-/* SYSTEM or Administrators own goz's pipe; anything else may be squatting on the name. Fails closed. */
-static bool trusted_owner(HANDLE pipe) {
-    PSID owner = NULL;
-    PSECURITY_DESCRIPTOR sd = NULL;
-    if (GetSecurityInfo(pipe, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, NULL, NULL, NULL, &sd) !=
-        ERROR_SUCCESS)
-        return false;
-    bool ok = owner && (sid_is(owner, WinLocalSystemSid) || sid_is(owner, WinBuiltinAdministratorsSid) ||
-                        (test_pipe && sid_is_me(owner)));
-    LocalFree(sd);
-    return ok;
-}
-
 /* ---- framed I/O ------------------------------------------------------------------------------------------ */
 
 /* Reads or writes exactly n bytes, or fails (cancelled, closed, broken). */
 static bool io(GozConn *c, void *data, uint32_t n, bool write) {
-    uint8_t *p = data;
-    while (n && !c->broken) {
-        OVERLAPPED ov = { 0 };
-        ov.hEvent = c->io_event;
-        DWORD got = 0;
-        BOOL ok = write ? WriteFile(c->pipe, p, n, NULL, &ov) : ReadFile(c->pipe, p, n, NULL, &ov);
-        if (!ok && GetLastError() != ERROR_IO_PENDING && GetLastError() != ERROR_MORE_DATA) { c->broken = true; break; }
-        HANDLE wait[2] = { c->io_event, c->cancel };
-        if (WaitForMultipleObjects(2, wait, FALSE, INFINITE) != WAIT_OBJECT_0) {
-            CancelIoEx(c->pipe, &ov);
-            GetOverlappedResult(c->pipe, &ov, &got, TRUE);
-            c->broken = true;
-            break;
-        }
-        if (!GetOverlappedResult(c->pipe, &ov, &got, FALSE) && GetLastError() != ERROR_MORE_DATA) {
-            c->broken = true;
-            break;
-        }
-        if (!got) { c->broken = true; break; }
-        p += got;
-        n -= got;
-    }
-    return !c->broken;
+    return plat_pipe_client_io(c->pipe, data, n, write, &c->broken);
 }
 
 static bool send_json(GozConn *c, const char *json) {
@@ -180,44 +119,32 @@ static bool is_type(const char *json, const char *t) {
 
 void goz_close(GozConn *c) {
     if (!c) return;
-    if (c->pipe != INVALID_HANDLE_VALUE) CloseHandle(c->pipe);
-    if (c->io_event) CloseHandle(c->io_event);
-    if (c->cancel) CloseHandle(c->cancel);
+    plat_pipe_client_close(c->pipe);
     free(c->buf);
     free(c->items);
     free(c);
 }
 
 void goz_cancel(GozConn *c) {
-    if (c) SetEvent(c->cancel);
+    if (c) plat_pipe_client_cancel(c->pipe);
 }
 
 const GozHello *goz_hello(const GozConn *c) { return c ? &c->hello : NULL; }
 
 GozConn *goz_open(GozHello *hello, uint32_t *err) {
     if (err) *err = 0;
-    HANDLE h = INVALID_HANDLE_VALUE;
-    for (int tries = 0; tries < 2; tries++) {
-        /* anonymous impersonation: a server that isn't goz learns nothing about us */
-        h = CreateFileW(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                        FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, NULL);
-        if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_PIPE_BUSY) break;
-        if (!WaitNamedPipeW(pipe_name, CONNECT_WAIT_MS)) break;
-    }
-    if (h == INVALID_HANDLE_VALUE) { if (err) *err = GetLastError(); return NULL; }
-    if (!trusted_owner(h)) { CloseHandle(h); if (err) *err = ERROR_ACCESS_DENIED; return NULL; }
-    DWORD mode = PIPE_READMODE_BYTE;
-    SetNamedPipeHandleState(h, &mode, NULL, NULL);
+    /* anonymous impersonation: a server that isn't goz learns nothing about us. SYSTEM or Administrators own goz's
+     * pipe; anything else may be squatting on the name, and the open fails closed. */
+    uint32_t e = 0;
+    PlatPipeClient *pipe = plat_pipe_client_open(pipe_name, CONNECT_WAIT_MS, test_pipe, &e);
+    if (!pipe) { if (err) *err = e; return NULL; }
     GozConn *c = calloc(1, sizeof *c);
-    if (!c) { CloseHandle(h); if (err) *err = ERROR_NOT_ENOUGH_MEMORY; return NULL; }
-    c->pipe = h;
-    c->io_event = CreateEventW(NULL, TRUE, FALSE, NULL);
-    c->cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!c->io_event || !c->cancel) { goz_close(c); if (err) *err = ERROR_NOT_ENOUGH_MEMORY; return NULL; }
+    if (!c) { plat_pipe_client_close(pipe); if (err) *err = PLAT_ERR_NOT_ENOUGH_MEMORY; return NULL; }
+    c->pipe = pipe;
     if (!send_json(c, "{\"t\":\"Hello\",\"proto_min\":1,\"proto_max\":1,\"client\":\"Conqueror\"}") ||
         read_reply(c) < 2 || c->buf[0] != 0 || !is_type((char *)c->buf + 1, "Hello")) {
         goz_close(c);
-        if (err) *err = ERROR_BAD_PIPE;
+        if (err) *err = PLAT_ERR_BAD_PIPE;
         return NULL;
     }
     const char *json = (char *)c->buf + 1;
@@ -234,18 +161,17 @@ GozConn *goz_open(GozHello *hello, uint32_t *err) {
 
 /* ---- the pool ------------------------------------------------------------------------------------------ */
 
-static SRWLOCK pool_lock = SRWLOCK_INIT;
+static PlatLock pool_lock = PLAT_LOCK_INIT;
 static GozConn *pool;
 
 GozConn *goz_take(uint32_t *err) {
-    AcquireSRWLockExclusive(&pool_lock);
+    plat_lock(&pool_lock);
     GozConn *c = pool;
     pool = NULL;
-    ReleaseSRWLockExclusive(&pool_lock);
+    plat_unlock(&pool_lock);
     if (c) {
         /* goz drops a connection after 30 s without a request: one that idled is closed by now */
-        DWORD avail = 0;
-        if (PeekNamedPipe(c->pipe, NULL, 0, NULL, &avail, NULL) && !avail) { if (err) *err = 0; return c; }
+        if (plat_pipe_client_idle(c->pipe)) { if (err) *err = 0; return c; }
         goz_close(c);
     }
     return goz_open(NULL, err);
@@ -253,11 +179,11 @@ GozConn *goz_take(uint32_t *err) {
 
 void goz_give(GozConn *c, bool finished) {
     if (!c) return;
-    if (!finished || c->broken || WaitForSingleObject(c->cancel, 0) == WAIT_OBJECT_0) { goz_close(c); return; }
-    AcquireSRWLockExclusive(&pool_lock);
+    if (!finished || c->broken || plat_pipe_client_cancelled(c->pipe)) { goz_close(c); return; }
+    plat_lock(&pool_lock);
     GozConn *old = pool;
     pool = c;
-    ReleaseSRWLockExclusive(&pool_lock);
+    plat_unlock(&pool_lock);
     goz_close(old);
 }
 
@@ -273,7 +199,7 @@ bool goz_query(GozConn *c, const char *text, const wchar_t *scope, uint32_t offs
     json_str(json, cap, &n, text);
     if (scope && scope[0]) {
         char s[32768 * 3];
-        WideCharToMultiByte(CP_UTF8, 0, scope, -1, s, sizeof s, NULL, NULL);
+        plat_utf16_to_utf8(scope, -1, s, sizeof s);
         json_put(json, cap, &n, ",\"scope\":");
         json_str(json, cap, &n, s);
     }
@@ -307,7 +233,7 @@ int goz_next(GozConn *c, GozPage *page, char *err, int err_cap) {
     if (err && err_cap) err[0] = 0;
     int64_t n = read_reply(c);
     if (n < 1) {
-        if (err) snprintf(err, (size_t)err_cap, WaitForSingleObject(c->cancel, 0) == WAIT_OBJECT_0 ? "cancelled" : "goz closed the connection");
+        if (err) snprintf(err, (size_t)err_cap, plat_pipe_client_cancelled(c->pipe) ? "cancelled" : "goz closed the connection");
         return 0;
     }
     if (c->buf[0] == 0) {   /* JSON: an error */

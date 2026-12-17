@@ -6,10 +6,10 @@
 #include <wchar.h>
 
 typedef struct ClipboardFiles ClipboardFiles;
-struct IDataObject;
+typedef struct PlatClipData PlatClipData;   /* plat/plat_clip.h: an IDataObject on Windows */
 
 bool clipboard_has_virtual_files(void);
-ClipboardFiles *clipboard_stage_files(struct IDataObject *source, void (*wake)(void));
+ClipboardFiles *clipboard_stage_files(PlatClipData *source, void (*wake)(void));
 ClipboardFiles *clipboard_stage_paste(void (*wake)(void));
 bool clipboard_stage_done(ClipboardFiles *job, uint32_t *error);
 void clipboard_stage_cancel(ClipboardFiles *job);

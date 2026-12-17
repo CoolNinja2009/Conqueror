@@ -1,0 +1,178 @@
+/* fileop.c: the shell's file operation engine (IFileOperation) and helpers for single items (plat_fileop.h). */
+#define COBJMACROS
+#include "win.h"
+#include <shellapi.h>
+#include <shobjidl.h>
+#include <shlobj.h>
+#include <stdlib.h>
+
+#include "../plat_fileop.h"
+
+/* ---- single items ---------------------------------------------------------------------------------------------- */
+
+bool plat_fileop_index(PlatFile *f, uint64_t *volume, uint64_t *index, uint32_t *attrs) {
+    BY_HANDLE_FILE_INFORMATION fi;
+    if (!f || !GetFileInformationByHandle(win_handle(f), &fi)) return false;
+    if (volume) *volume = fi.dwVolumeSerialNumber;
+    if (index) *index = (uint64_t)fi.nFileIndexHigh << 32 | fi.nFileIndexLow;
+    if (attrs) *attrs = fi.dwFileAttributes;
+    return true;
+}
+
+int plat_fileop_utf8_strict(const wchar_t *w, int len, char *out, int cap) {
+    return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w, len, out, out ? cap : 0, NULL, NULL);
+}
+
+/* ---- the engine ------------------------------------------------------------------------------------------------ */
+
+/* The progress sink. It passes each notification to the caller's PlatFileOpSink, with the item's path. */
+typedef struct Sink {
+    IFileOperationProgressSink iface;
+    LONG refs;
+    const PlatFileOpSink *cb;
+} Sink;
+
+static HRESULT keep_going(const PlatFileOpSink *cb) {
+    return plat_atomic_get(cb->cancel) ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : S_OK;
+}
+
+static wchar_t *path_of(IShellItem *si) {
+    wchar_t *p = NULL;
+    if (!si || FAILED(IShellItem_GetDisplayName(si, SIGDN_FILESYSPATH, &p))) return NULL;
+    return p;
+}
+
+static HRESULT before(Sink *s, IShellItem *si) {
+    wchar_t *p = path_of(si);
+    HRESULT hr = s->cb->before(s->cb->user, p);
+    CoTaskMemFree(p);
+    return hr;
+}
+
+static HRESULT after(Sink *s, IShellItem *si, HRESULT hr, IShellItem *made) {
+    wchar_t *p = path_of(si);
+    HRESULT r = s->cb->after(s->cb->user, p, hr, (PlatFileOpMade *)made);
+    CoTaskMemFree(p);
+    return r;
+}
+
+PlatChar *plat_fileop_made_path(PlatFileOpMade *made) {
+    wchar_t *p = path_of((IShellItem *)made), *copy = NULL;
+    if (!p) return NULL;
+    size_t n = wcslen(p) + 1;
+    copy = malloc(n * sizeof *copy);
+    if (copy) memcpy(copy, p, n * sizeof *copy);
+    CoTaskMemFree(p);
+    return copy;
+}
+
+#define SINK(p) ((Sink *)(p))
+static HRESULT STDMETHODCALLTYPE sk_query(IFileOperationProgressSink *p, REFIID riid, void **out) {
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IFileOperationProgressSink)) {
+        *out = p;
+        InterlockedIncrement(&SINK(p)->refs);
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE sk_addref(IFileOperationProgressSink *p) { return (ULONG)InterlockedIncrement(&SINK(p)->refs); }
+static ULONG STDMETHODCALLTYPE sk_release(IFileOperationProgressSink *p) { return (ULONG)InterlockedDecrement(&SINK(p)->refs); }   /* on the caller's stack */
+static HRESULT STDMETHODCALLTYPE sk_start(IFileOperationProgressSink *p) { (void)p; return S_OK; }
+static HRESULT STDMETHODCALLTYPE sk_finish(IFileOperationProgressSink *p, HRESULT hr) { (void)p; (void)hr; return S_OK; }
+static HRESULT STDMETHODCALLTYPE sk_pre_rename(IFileOperationProgressSink *p, DWORD f, IShellItem *si, LPCWSTR name) {
+    (void)f; (void)name; return before(SINK(p), si);
+}
+static HRESULT STDMETHODCALLTYPE sk_post_rename(IFileOperationProgressSink *p, DWORD f, IShellItem *si, LPCWSTR name,
+                                                HRESULT hr, IShellItem *made) {
+    (void)f; (void)si; (void)name; (void)hr; (void)made; return keep_going(SINK(p)->cb);
+}
+static HRESULT STDMETHODCALLTYPE sk_pre_move(IFileOperationProgressSink *p, DWORD f, IShellItem *si, IShellItem *dest, LPCWSTR name) {
+    (void)f; (void)dest; (void)name; return before(SINK(p), si);
+}
+static HRESULT STDMETHODCALLTYPE sk_post_move(IFileOperationProgressSink *p, DWORD f, IShellItem *si, IShellItem *dest,
+                                              LPCWSTR name, HRESULT hr, IShellItem *made) {
+    (void)f; (void)dest; (void)name; return after(SINK(p), si, hr, made);
+}
+static HRESULT STDMETHODCALLTYPE sk_pre_copy(IFileOperationProgressSink *p, DWORD f, IShellItem *si, IShellItem *dest, LPCWSTR name) {
+    (void)f; (void)dest; (void)name; return before(SINK(p), si);
+}
+static HRESULT STDMETHODCALLTYPE sk_post_copy(IFileOperationProgressSink *p, DWORD f, IShellItem *si, IShellItem *dest,
+                                              LPCWSTR name, HRESULT hr, IShellItem *made) {
+    (void)f; (void)dest; (void)name; return after(SINK(p), si, hr, made);
+}
+static HRESULT STDMETHODCALLTYPE sk_pre_delete(IFileOperationProgressSink *p, DWORD f, IShellItem *si) {
+    (void)f; return before(SINK(p), si);
+}
+static HRESULT STDMETHODCALLTYPE sk_post_delete(IFileOperationProgressSink *p, DWORD f, IShellItem *si, HRESULT hr, IShellItem *made) {
+    (void)f; (void)made; return after(SINK(p), si, hr, NULL);
+}
+static HRESULT STDMETHODCALLTYPE sk_pre_new(IFileOperationProgressSink *p, DWORD f, IShellItem *dest, LPCWSTR name) {
+    (void)f; (void)dest; (void)name; return keep_going(SINK(p)->cb);
+}
+static HRESULT STDMETHODCALLTYPE sk_post_new(IFileOperationProgressSink *p, DWORD f, IShellItem *dest, LPCWSTR name,
+                                             LPCWSTR tmpl, DWORD attrs, HRESULT hr, IShellItem *made) {
+    (void)f; (void)dest; (void)name; (void)tmpl; (void)attrs; (void)hr; (void)made; return keep_going(SINK(p)->cb);
+}
+static HRESULT STDMETHODCALLTYPE sk_progress(IFileOperationProgressSink *p, UINT total, UINT so_far) {
+    const PlatFileOpSink *cb = SINK(p)->cb;
+    cb->progress(cb->user, total, so_far);
+    return keep_going(cb);
+}
+static HRESULT STDMETHODCALLTYPE sk_timer(IFileOperationProgressSink *p) { (void)p; return S_OK; }
+
+static IFileOperationProgressSinkVtbl sink_vtbl = {
+    sk_query, sk_addref, sk_release, sk_start, sk_finish, sk_pre_rename, sk_post_rename, sk_pre_move, sk_post_move,
+    sk_pre_copy, sk_post_copy, sk_pre_delete, sk_post_delete, sk_pre_new, sk_post_new, sk_progress,
+    sk_timer, sk_timer, sk_timer,
+};
+
+PlatResult plat_fileop_run(PlatFileOpKind kind, bool recycle, bool keep_both, void *owner, const PlatFileOpItem *items,
+                           int count, const PlatFileOpSink *cb, bool *aborted) {
+    IFileOperation *op = NULL;
+    HRESULT hr = CoCreateInstance(&CLSID_FileOperation, NULL, CLSCTX_ALL, &IID_IFileOperation, (void **)&op);
+    Sink sink = { { &sink_vtbl }, 1, cb };
+    DWORD cookie = 0;
+    bool advised = false;
+    if (SUCCEEDED(hr)) {
+        /* the UI confirmed and asks about conflicts itself, and shows its own progress; the shell's error dialogs
+         * would block the worker, so what fails is reported per item instead */
+        DWORD flags = FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_NOCONFIRMMKDIR;
+        if (kind == PLAT_FILEOP_DELETE) {
+            /* but it still warns when an item can't go to the Recycle Bin and would be deleted for good */
+            if (recycle) flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING | FOFX_ADDUNDORECORD;
+        } else {
+            flags |= FOF_SILENT;
+            if (keep_both) flags |= FOF_RENAMEONCOLLISION;
+        }
+        hr = IFileOperation_SetOperationFlags(op, flags);
+        if (SUCCEEDED(hr) && owner) IFileOperation_SetOwnerWindow(op, (HWND)owner);
+        if (SUCCEEDED(hr)) advised = SUCCEEDED(IFileOperation_Advise(op, &sink.iface, &cookie));
+        int queued = 0;
+        for (int i = 0; SUCCEEDED(hr) && i < count; i++) {
+            const PlatFileOpItem *it = &items[i];
+            if (it->skip) continue;
+            IShellItem *item = NULL, *dest = NULL;
+            HRESULT h = SHCreateItemFromParsingName(it->path, NULL, &IID_IShellItem, (void **)&item);
+            if (SUCCEEDED(h) && kind != PLAT_FILEOP_DELETE)
+                h = SHCreateItemFromParsingName(it->dir, NULL, &IID_IShellItem, (void **)&dest);
+            if (SUCCEEDED(h)) {
+                if (kind == PLAT_FILEOP_DELETE) h = IFileOperation_DeleteItem(op, item, NULL);
+                else if (kind == PLAT_FILEOP_MOVE) h = IFileOperation_MoveItem(op, item, dest, it->name, NULL);
+                else h = IFileOperation_CopyItem(op, item, dest, it->name, NULL);
+            }
+            if (item) IShellItem_Release(item);
+            if (dest) IShellItem_Release(dest);
+            if (SUCCEEDED(h)) queued++;
+            cb->queued(cb->user, i, h);
+        }
+        if (SUCCEEDED(hr) && queued && !plat_atomic_get(cb->cancel))
+            hr = IFileOperation_PerformOperations(op);
+        BOOL any = FALSE;
+        if (SUCCEEDED(IFileOperation_GetAnyOperationsAborted(op, &any))) *aborted = any != FALSE;
+        if (plat_atomic_get(cb->cancel)) *aborted = true;
+        if (advised) IFileOperation_Unadvise(op, cookie);
+        IFileOperation_Release(op);
+    }
+    return hr;
+}

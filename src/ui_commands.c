@@ -1,0 +1,747 @@
+/* ui_commands.c: the table of commands and the code that runs them (see ui_commands.h).
+ *
+ * The palette, the right-click menus, the toolbar menus and the address bar's ":" line run their actions here. A
+ * command gets its items from a menu (the item that was clicked), from the words typed after it (paths, relative
+ * to the folder of the tab) or from the selection, in that order. */
+#include "ui_commands.h"
+#include "plat/plat_ui.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char *const order_choices[] = { "ascending", "descending", NULL };
+static const char *const player_choices[] = { "mpv", "vlc", NULL };
+static const char *const delete_choices[] = { "permanent", NULL };
+
+#define PATHS(name) { name, CMD_ARG_PATH, false, true, NULL }
+#define FOLDER_OPT(name) { name, CMD_ARG_FOLDER, true, false, NULL }
+#define ORDER { "order", CMD_ARG_CHOICE, true, false, order_choices }
+#define SEL CMD_SELECTION
+#define CHG CMD_CHANGES_FILES
+
+static const CmdDef table[] = {
+    /* tabs and places */
+    { UC_TAB_NEW, "tab", "new", "New tab", "Opens a new tab here, or a tab for each folder you name.", "Ctrl+T", IC_ADD, 0,
+      { { "folders", CMD_ARG_FOLDER, true, true, NULL } }, 1 },
+    { UC_TAB_CLOSE, "tab", "close", "Close tab", "Closes the active tab.", "Ctrl+W", IC_CLOSE, 0, { { 0 } }, 0 },
+    { UC_TAB_WINDOW, "tab", "window", "Move tab to a new window", "Moves the active tab into a new window.", "", IC_OPEN, 0, { { 0 } }, 0 },
+    { UC_TAB_REOPEN, "tab", "reopen", "Reopen closed tab", "Opens the tab that you closed last.", "Ctrl+Shift+T", IC_BACK, 0, { { 0 } }, 0 },
+    { UC_GO_HOME, "go", "home", "Go Home", "Shows Home.", "", IC_HOME, 0, { { 0 } }, 0 },
+    { UC_GO_PC, "go", "pc", "Go to This PC", "Shows This PC.", "", IC_PC, 0, { { 0 } }, 0 },
+    { UC_GO_UP, "go", "up", "Go up", "Opens the folder that contains this folder.", "Alt+Up", IC_UP, 0, { { 0 } }, 0 },
+    { UC_GO_BACK, "go", "back", "Go back", "Goes back one place in the history of the tab.", "Alt+Left", IC_BACK, 0, { { 0 } }, 0 },
+    { UC_GO_FORWARD, "go", "forward", "Go forward", "Goes forward one place in the history of the tab.", "Alt+Right", IC_FORWARD, 0, { { 0 } }, 0 },
+    { UC_GO_TO, "go", NULL, "Go to a folder", "Opens the folder you name.", "", IC_FOLDER, CMD_NO_PALETTE,
+      { { "folder", CMD_ARG_FOLDER, false, false, NULL } }, 1 },
+    { UC_REFRESH, "refresh", NULL, "Refresh", "Reads the folder again.", "F5", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_ADDRESS, "address", NULL, "Edit the address", "Selects the address so that you can type a new one.", "Ctrl+L", IC_RENAME, 0, { { 0 } }, 0 },
+
+    /* items */
+    { UC_OPEN, "open", NULL, "Open", "Opens the selection, or the items you name.", "Enter", IC_OPEN, SEL, { PATHS("items") }, 1 },
+    { UC_OPEN_WITH, "openwith", NULL, "Open with\xE2\x80\xA6", "Shows the apps that can open a file.", "", IC_OPEN, SEL,
+      { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_LOCATE, "locate", NULL, "Open file location", "Opens the folder of a file, with the file selected.", "Ctrl+Enter", IC_FOLDER, SEL,
+      { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_CODE, "code", NULL, "Open with Code", "Opens the selection, or this folder, in Visual Studio Code.", "", IC_OPEN, SEL, { PATHS("items") }, 1 },
+    { UC_CODE_LOCATE, "code", "locate", "Locate Code", "Lets you choose where Visual Studio Code is.", "", IC_OPEN, 0, { { 0 } }, 0 },
+    { UC_TERMINAL, "terminal", NULL, "Open in Terminal", "Opens a terminal in this folder, or in the folder you name.", "", IC_CMD, 0,
+      { FOLDER_OPT("folder") }, 1 },
+    { UC_PROMPT, "prompt", NULL, "Open Command Prompt here", "Opens a Command Prompt in this folder.", "", IC_CMD, 0, { { 0 } }, 0 },
+    { UC_MORE, "more", NULL, "Show more options", "Shows the Windows menu for the selection, or for this folder.", "Shift+F10", IC_MORE, SEL,
+      { { 0 } }, 0 },
+    { UC_CUT, "clip", "cut", "Cut", "Puts the selection on the clipboard, to move it.", "Ctrl+X", IC_CUT, SEL, { { 0 } }, 0 },
+    { UC_COPY, "clip", "copy", "Copy", "Puts the selection on the clipboard, to copy it.", "Ctrl+C", IC_COPY, SEL, { { 0 } }, 0 },
+    { UC_PASTE, "paste", NULL, "Paste", "Pastes the clipboard into this folder.", "Ctrl+V", IC_PASTE, CHG, { { 0 } }, 0 },
+    { UC_UNDO, "undo", NULL, "Undo", "Undoes the last change to files.", "Ctrl+Z", IC_BACK, CHG, { { 0 } }, 0 },
+    { UC_NEW_FOLDER, "new", "folder", "New folder", "Makes a new folder here and lets you name it.", "Ctrl+Shift+N", IC_FOLDER, CHG, { { 0 } }, 0 },
+    { UC_RENAME, "rename", NULL, "Rename", "Lets you type a new name for the selection.", "F2", IC_RENAME, CHG | SEL, { { 0 } }, 0 },
+    { UC_DELETE, "delete", NULL, "Delete", "Moves the selection to the Recycle Bin, after it asks you.", "Del", IC_DELETE, CHG | SEL,
+      { { "how", CMD_ARG_CHOICE, true, false, delete_choices } }, 1 },
+    { UC_GROUP, "group", NULL, "Add to New Folder\xE2\x80\xA6", "Moves the selection into a new folder.", "", IC_FOLDER, CHG | SEL, { PATHS("items") }, 1 },
+    { UC_MOVE_TO, "move", NULL, "Move to Folder\xE2\x80\xA6", "Moves the selection, or the items you name, to a folder.", "", IC_CUT, CHG | SEL,
+      { FOLDER_OPT("destination"), PATHS("items") }, 2 },
+    { UC_COPY_TO, "copy", NULL, "Copy to Folder\xE2\x80\xA6", "Copies the selection, or the items you name, to a folder.", "", IC_COPY, CHG | SEL,
+      { FOLDER_OPT("destination"), PATHS("items") }, 2 },
+    { UC_PANE_COPY, "pane", "copy", "Copy the selection to the other pane", "Copies the selection into the folder of the other pane.", "", IC_COPY, CHG, { { 0 } }, 0 },
+    { UC_PANE_MOVE, "pane", "move", "Move the selection to the other pane", "Moves the selection into the folder of the other pane.", "", IC_CUT, CHG, { { 0 } }, 0 },
+    { UC_PANE_OTHER, "pane", "other", "Switch to the other pane", "Moves the focus to the other pane of split view.", "F6", IC_SIDEBAR, 0, { { 0 } }, 0 },
+    { UC_SPLIT, "split", NULL, "Split view: open or close the second pane", "Opens or closes the second pane.", "", IC_SIDEBAR, 0, { { 0 } }, 0 },
+    { UC_SELECT_ALL, "select", "all", "Select all", "Selects every item.", "Ctrl+A", IC_CHECK, 0, { { 0 } }, 0 },
+    { UC_SELECT_NONE, "select", "none", "Select none", "Clears the selection.", "", IC_CHECK, 0, { { 0 } }, 0 },
+    { UC_COPY_PATH, "path", "copy", "Copy as path", "Copies the paths of the selection, or of this folder, as text.", "Ctrl+Shift+C", IC_LINK, SEL,
+      { PATHS("items") }, 1 },
+    { UC_COPY_FOLDER_PATH, "path", "folder", "Copy folder path", "Copies the path of this folder as text.", "", IC_LINK, 0, { { 0 } }, 0 },
+    { UC_PROPERTIES, "properties", NULL, "Properties", "Shows the Windows properties of the selection, or of this folder.", "Alt+Enter", IC_INFO, SEL,
+      { PATHS("items") }, 1 },
+    { UC_FOLDER_PROPERTIES, "properties", "folder", "Folder properties", "Shows the Windows properties of this folder.", "", IC_INFO, 0, { { 0 } }, 0 },
+    { UC_SHARE, "share", NULL, "Share the selection", "Shows the Windows share sheet for the selected files.", "", IC_SHARE, SEL, { { 0 } }, 0 },
+    { UC_PIN_ADD, "pin", "add", "Pin to sidebar", "Pins this folder, or the folder you name, to the sidebar.", "", IC_PIN, 0, { FOLDER_OPT("folder") }, 1 },
+    { UC_PIN_REMOVE, "pin", "remove", "Unpin from sidebar", "Removes this folder, or the folder you name, from the sidebar.", "", IC_UNPIN, 0,
+      { FOLDER_OPT("folder") }, 1 },
+    { UC_PIN_UP, "pin", "up", "Move the pinned folder up", "Moves a pinned folder up in the sidebar.", "", IC_CHEVRON_U, CMD_NO_PALETTE,
+      { FOLDER_OPT("folder") }, 1 },
+    { UC_PIN_DOWN, "pin", "down", "Move the pinned folder down", "Moves a pinned folder down in the sidebar.", "", IC_CHEVRON_D, CMD_NO_PALETTE,
+      { FOLDER_OPT("folder") }, 1 },
+
+    /* archives */
+    { UC_ARC_ZIP, "archive", "zip", "Quick ZIP", "Puts the selection in a new ZIP file, after a review.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
+    { UC_ARC_7Z, "archive", "7z", "Quick 7z", "Puts the selection in a new 7z file, after a review.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
+    { UC_ARC_COMPRESS, "archive", "compress", "Compress\xE2\x80\xA6", "Shows every option to make an archive of the selection.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
+    { UC_ARC_ADD, "archive", "add", "Add files\xE2\x80\xA6", "Adds files to the open ZIP or 7z archive.", "", IC_ADD, CHG, { { 0 } }, 0 },
+    { UC_ARC_EXTRACT, "archive", "extract", "Extract all\xE2\x80\xA6", "Extracts the open archive, after it asks for the destination.", "", IC_DOWNLOAD, CHG, { { 0 } }, 0 },
+    { UC_ARC_EXTRACT_SEL, "archive", "extract-selected", "Extract selected\xE2\x80\xA6", "Extracts the selected entries of the open archive.", "", IC_DOWNLOAD, CHG | SEL, { { 0 } }, 0 },
+    { UC_ARC_TEST, "archive", "test", "Test integrity", "Reads every entry of the open archive to find damage.", "", IC_CHECK, 0, { { 0 } }, 0 },
+    { UC_ARC_RENAME, "archive", "rename", "Rename entry", "Renames the selected entry of the open archive.", "", IC_RENAME, CHG | SEL | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_ARC_DELETE, "archive", "delete", "Delete entries", "Deletes the selected entries of the open archive, after it asks you.", "", IC_DELETE,
+      CHG | SEL | CMD_NO_PALETTE, { { 0 } }, 0 },
+
+    /* search */
+    { UC_FIND, "search", "here", "Search this folder", "Searches this folder for the text.", "Ctrl+F", IC_SEARCH, 0,
+      { { "text", CMD_ARG_TEXT, true, true, NULL } }, 1 },
+    { UC_EVERYWHERE, "search", "everywhere", "Search selected folders globally", "Searches the folders of global search for the text.", "Ctrl+Shift+F",
+      IC_SEARCH, 0, { { "text", CMD_ARG_TEXT, true, true, NULL } }, 1 },
+    { UC_CONTENTS, "search", "contents", "Search inside files", "Searches the text inside the files of this folder.", "", IC_DOC, 0, { { 0 } }, 0 },
+    { UC_SEARCH_CLOUD, "search", "cloud", "Search online-only files too", "Searches inside online-only files too, after it asks you.", "", IC_SEARCH, 0,
+      { { 0 } }, 0 },
+    { UC_SEARCH_INCLUDE, "search", "include", "Include this folder in global search", "Adds this folder, or the folder you name, to global search.",
+      "", IC_SEARCH, CMD_NO_PALETTE, { FOLDER_OPT("folder") }, 1 },
+    { UC_SEARCH_EXCLUDE, "search", "exclude", "Remove from global search", "Removes this folder, or the folder you name, from global search.",
+      "", IC_SEARCH, CMD_NO_PALETTE, { FOLDER_OPT("folder") }, 1 },
+    { UC_INDEX_PAUSE, "index", "pause", "Pause or resume local indexing", "Pauses or resumes the local search index.", "", IC_SEARCH, 0, { { 0 } }, 0 },
+    { UC_INDEX_REBUILD, "index", "rebuild", "Rebuild local search index", "Makes the local search index again.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_INDEX_REMOVE, "index", "remove", "Remove local search index", "Removes the local search index and pauses indexing.", "", IC_DELETE, 0,
+      { { 0 } }, 0 },
+
+    /* view */
+    { UC_VIEW_DETAILS, "view", "details", "View as details", "Shows the items as rows with columns.", "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_VIEW_LIST, "view", "list", "View as list", "Shows the items as a compact list.", "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_VIEW_TILES, "view", "thumbnails", "View as thumbnails", "Shows the items as thumbnails.", "", IC_TILES, 0, { { 0 } }, 0 },
+    { UC_VIEWS_FOLDER, "views", "folder", "Save view for this folder", "Keeps this view for this folder.", "", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_VIEWS_SUBFOLDERS, "views", "subfolders", "Save view for this folder and subfolders", "Keeps this view for this folder and its subfolders.",
+      "", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_VIEWS_ALL, "views", "all", "Save view for all folders", "Keeps this view for all folders.", "", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_VIEWS_INHERIT, "views", "inherit", "Use inherited view", "Removes the view of this folder, so it uses the view above it.", "", IC_VIEW, 0,
+      { { 0 } }, 0 },
+    { UC_SORT_NAME, "sort", "name", "Sort by name", "Sorts the items by name.", "", IC_SORT, 0, { ORDER }, 1 },
+    { UC_SORT_DATE, "sort", "date", "Sort by date modified", "Sorts the items by the date they changed.", "", IC_SORT, 0, { ORDER }, 1 },
+    { UC_SORT_TYPE, "sort", "type", "Sort by type", "Sorts the items by type.", "", IC_SORT, 0, { ORDER }, 1 },
+    { UC_SORT_SIZE, "sort", "size", "Sort by size", "Sorts the items by size.", "", IC_SORT, 0, { ORDER }, 1 },
+    { UC_SORT_WATCHED, "sort", "watched", "Sort by last watched", "Puts the videos you watched last first.", "", IC_SORT, 0, { { 0 } }, 0 },
+    { UC_SORT_ASC, "sort", "ascending", "Sort ascending", "Keeps the sort column and sorts from low to high.", "", IC_SORT, 0, { { 0 } }, 0 },
+    { UC_SORT_DESC, "sort", "descending", "Sort descending", "Keeps the sort column and sorts from high to low.", "", IC_SORT, 0, { { 0 } }, 0 },
+    { UC_SHOW_PREVIEW, "show", "preview", "Show or hide the preview pane", "Shows or hides the preview pane.", "Alt+P", IC_PREVIEW, 0, { { 0 } }, 0 },
+    { UC_SHOW_SIDEBAR, "show", "sidebar", "Show or hide the navigation pane", "Shows or hides the navigation pane.", "", IC_SIDEBAR, 0, { { 0 } }, 0 },
+    { UC_SHOW_HIDDEN, "show", "hidden", "Show or hide hidden items", "Shows or hides hidden items.", "", IC_EYE, 0, { { 0 } }, 0 },
+    { UC_SHOW_LENGTH, "show", "length", "Show or hide the video Length column", "Shows or hides the video Length column.", "", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_SHOW_UNFINISHED, "show", "unfinished", "Continue watching: show or hide unfinished videos", "Shows only the videos you did not finish, or all items.",
+      "", IC_PLAY, 0, { { 0 } }, 0 },
+    { UC_RESTORE, "restore", NULL, "Restore previous session at start: on or off", "Sets whether your tabs open again when Conqueror starts.",
+      "", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_SETTINGS, "settings", NULL, "Settings", "Opens the settings.", "Ctrl+,", IC_SETTINGS, 0, { { 0 } }, 0 },
+    { UC_HISTORY_CLEAR, "history", "clear", "Clear history: recent locations, searches, closed tabs, commands",
+      "Lets you clear recent locations, searches, closed tabs and commands.", "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_SIZE_CALC, "sizes", "calculate", "Calculate now", "Calculates the sizes of the selected folders.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_SIZE_RECALC, "sizes", "recalculate", "Recalculate", "Calculates the sizes of the selected folders again.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_SIZE_AUTO, "sizes", "auto", "Calculate folder sizes automatically: on or off", "Sets whether folder sizes are calculated automatically.",
+      "", IC_FOLDER, 0, { { 0 } }, 0 },
+    { UC_SIZE_DEC, "sizes", "decimal", "Sizes: 1 KB = 1,000 bytes", "Shows sizes with 1 KB as 1,000 bytes.", "", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_SIZE_BIN, "sizes", "binary", "Sizes: 1 KB = 1,024 bytes, as Explorer", "Shows sizes with 1 KB as 1,024 bytes, as Explorer does.", "",
+      IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_LIQUID, "appearance", "liquid", "Appearance: Liquid", "Uses the Liquid appearance.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_NORMAL, "appearance", "normal", "Appearance: Normal (Explorer)", "Uses the Normal appearance, as Explorer.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_DARK, "theme", "dark", "Theme: dark", "Uses the dark theme.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_LIGHT, "theme", "light", "Theme: light", "Uses the light theme.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_FOLLOW, "theme", "system", "Theme: follow Windows", "Uses the theme of Windows.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_CLEAR, "glass", "clear", "Glass: clear", "Makes the glass clear.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_FROST, "glass", "frosted", "Glass: frosted", "Makes the glass frosted.", "", IC_COLOR, 0, { { 0 } }, 0 },
+
+    /* video */
+    { UC_PLAY, "play", NULL, "Play or resume the video", "Plays the selected video from where you stopped, in mpv or VLC.", "", IC_PLAY, SEL,
+      { { "player", CMD_ARG_CHOICE, true, false, player_choices } }, 1 },
+    { UC_PLAY_OVER, "play", "over", "Start the video over", "Plays the selected video from the start.", "", IC_START_OVER, SEL, { { 0 } }, 0 },
+    { UC_PRIVATE, "private", NULL, "Private playback: on or off", "Sets whether new videos are kept out of Continue watching.", "", IC_PLAY, 0,
+      { { 0 } }, 0 },
+    { UC_PLAYER_MPV, "player", "mpv", "Play videos in mpv", "Plays videos in mpv.", "", IC_PLAY, 0, { { 0 } }, 0 },
+    { UC_PLAYER_VLC, "player", "vlc", "Play videos in VLC", "Plays videos in VLC.", "", IC_PLAY, 0, { { 0 } }, 0 },
+    { UC_PLAYER_LOCATE, "player", "locate", "Locate mpv", "Lets you choose where mpv is.", "", IC_PLAY, 0, { { 0 } }, 0 },
+    { UC_WATCHED, "watched", "mark", "Mark watched", "Marks the selected videos as watched.", "", IC_CHECK, SEL, { { 0 } }, 0 },
+    { UC_UNWATCH, "watched", "clear", "Clear progress", "Removes the progress of the selected videos.", "", IC_HISTORY, SEL, { { 0 } }, 0 },
+
+    { UC_HELP, "help", NULL, "Help", "Shows the commands, or the help of one command.", "", IC_INFO, CMD_NO_PALETTE,
+      { { "command", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+};
+
+void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
+
+/* ---- items ----------------------------------------------------------------------------------------------------- */
+
+/* A typed word as a full path: relative words start at the folder of the tab. */
+static bool full_path(const Tab *t, const char *word, wchar_t *out, int cap) {
+    wchar_t w[ADDR_MAX], joined[ADDR_MAX];
+    w_from_u8(w, ADDR_MAX, word, -1);
+    bool absolute = (iswalpha(w[0]) && w[1] == L':') || (w[0] == L'\\' && w[1] == L'\\');
+    if (absolute) wcscpy(joined, w);
+    else if (t && t->kind == LOC_DIR && t->path) { if (!path_join(joined, ADDR_MAX, t->path, w)) return false; }
+    else return false;
+    return path_normalize(out, cap, joined);
+}
+
+/* The items a command works on, for one run. */
+typedef struct Items {
+    const wchar_t *const *list;
+    int n;
+    wchar_t **owned;                /* freed after the run */
+    int owned_n;
+} Items;
+
+static void items_free(Items *it) {
+    for (int i = 0; i < it->owned_n; i++) free(it->owned[i]);
+    free(it->owned);
+    memset(it, 0, sizeof *it);
+}
+
+/* argv words from `from` on, as full paths. */
+static bool items_from_words(Items *it, const Tab *t, const char *const *argv, int argc, int from) {
+    if (from >= argc) return false;
+    it->owned = calloc((size_t)(argc - from), sizeof *it->owned);
+    if (!it->owned) return false;
+    for (int i = from; i < argc; i++) {
+        wchar_t *p = malloc(sizeof(wchar_t) * ADDR_MAX);
+        if (!p) break;
+        if (!full_path(t, argv[i], p, ADDR_MAX)) { free(p); continue; }
+        it->owned[it->owned_n++] = p;
+    }
+    it->list = (const wchar_t *const *)it->owned;
+    it->n = it->owned_n;
+    return it->n > 0;
+}
+
+static void items_from_selection(Items *it, Tab *t) {
+    it->owned_n = ui_xfer_selection(t, &it->owned);
+    it->list = (const wchar_t *const *)it->owned;
+    it->n = it->owned_n;
+}
+
+/* The menu's items, else the words, else the selection. */
+static void items_get(Items *it, Tab *t, const wchar_t *const *paths, int n, const char *const *argv, int argc, int from) {
+    memset(it, 0, sizeof *it);
+    if (paths && n > 0) { it->list = paths; it->n = n; return; }
+    if (items_from_words(it, t, argv, argc, from)) return;
+    items_free(it);
+    items_from_selection(it, t);
+}
+
+/* One folder: the menu's item, the typed word, or the folder of the tab. */
+static bool one_folder(Tab *t, const wchar_t *const *paths, int n, const char *const *argv, int argc, wchar_t *out) {
+    if (paths && n > 0) { wcsncpy(out, paths[0], ADDR_MAX - 1); out[ADDR_MAX - 1] = 0; return true; }
+    if (argc > 0) return full_path(t, argv[0], out, ADDR_MAX);
+    if (t && t->kind == LOC_DIR && t->path) { wcsncpy(out, t->path, ADDR_MAX - 1); out[ADDR_MAX - 1] = 0; return true; }
+    return false;
+}
+
+static void copy_paths(const wchar_t *const *list, int n) {
+    shell_copy_paths(list, n);
+    app_toast(n == 1 ? "Copied the path" : "Copied %d paths", n);
+}
+
+/* Paths that share the first one's parent, first in the list: the shell's verbs want one folder. */
+static int same_parent(const wchar_t **list, int n) {
+    if (n < 2) return n;
+    wchar_t a[ADDR_MAX], b[ADDR_MAX];
+    if (!path_parent(list[0], a, ADDR_MAX)) return 1;
+    int k = 1;
+    for (int i = 1; i < n; i++) {
+        if (!path_parent(list[i], b, ADDR_MAX) || _wcsicmp(a, b) != 0) continue;
+        const wchar_t *x = list[k]; list[k] = list[i]; list[i] = x;
+        k++;
+    }
+    return k;
+}
+
+static void everywhere(Tab *t, const char *text) {
+    if (t->kind != LOC_HOME) tab_go(t, LOC_HOME, NULL, NULL);
+    tab_set_content(t, false);
+    snprintf(t->filter, sizeof t->filter, "%s", text);
+    bare_focus(BARE_ID("search"));
+    bare_edit(BARE_ID("search"), BARE_EDIT_TEXT_END);
+}
+
+/* The words after the command, joined with spaces. */
+static void join_words(const char *const *argv, int argc, char *out, int cap) {
+    int k = 0;
+    out[0] = 0;
+    for (int i = 0; i < argc && k < cap; i++) k += snprintf(out + k, (size_t)(cap - k), "%s%s", i ? " " : "", argv[i]);
+}
+
+static bool open_folder_first(Tab *t) {
+    if (t->kind == LOC_DIR) return true;
+    app_toast("Open a folder first");
+    return false;
+}
+
+static void set_hidden(bool on) {
+    app.show_hidden = on;
+    for (int i = 0; i < app.tab_count; i++) tab_reload(app.tabs[i], true);
+    if (app.pane2) tab_reload(app.pane2, true);
+}
+
+static void sort_by(Tab *t, FsSort s, bool desc_default, const char *const *argv, int argc) {
+    bool desc = desc_default;
+    if (argc > 0) desc = !_stricmp(argv[0], "descending");
+    tab_set_sort(t, s, desc);
+}
+
+/* In an archive, the actions for files on disk aren't available. */
+static bool disk_only(int id) {
+    switch (id) {
+    case UC_GROUP: case UC_MOVE_TO: case UC_COPY_TO: case UC_PANE_COPY: case UC_PANE_MOVE: case UC_SHARE:
+    case UC_TERMINAL: case UC_PROMPT: case UC_CODE: case UC_FOLDER_PROPERTIES: case UC_PROPERTIES: case UC_NEW_FOLDER:
+    case UC_SIZE_CALC: case UC_SIZE_RECALC: case UC_SEARCH_INCLUDE: case UC_CONTENTS: case UC_WATCHED: case UC_UNWATCH:
+    case UC_PLAY: case UC_PLAY_OVER: case UC_MORE: case UC_CUT: case UC_COPY: case UC_COPY_PATH: case UC_OPEN_WITH:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* ---- running --------------------------------------------------------------------------------------------------- */
+
+bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t *const *paths, int n) {
+    if (!t) return false;
+    bool dir = t->kind == LOC_DIR;
+    if (t->arc && !(paths && n) && disk_only(id)) {
+        app_toast("This action isn't available in archives. Extract the files first.");
+        return false;
+    }
+    wchar_t folder[ADDR_MAX];
+    Items it = { 0 };
+    bool ok = true;
+    switch (id) {
+    /* ---- tabs and places ---- */
+    case UC_TAB_NEW:
+        if ((paths && n) || argc) {
+            items_get(&it, t, paths, n, argv, argc, 0);
+            for (int i = 0; i < it.n; i++) app_new_tab(LOC_DIR, it.list[i], false);
+            app_toast(it.n == 1 ? "Opened in a new tab" : "Opened %d new tabs", it.n);
+        } else {
+            app_new_tab(t->kind, t->path, true);
+        }
+        break;
+    case UC_TAB_CLOSE: app_close_tab(app.active); break;
+    case UC_TAB_WINDOW: app_move_tab_to_window(); break;
+    case UC_TAB_REOPEN: app_reopen_tab(); break;
+    case UC_GO_HOME: tab_go(t, LOC_HOME, NULL, NULL); break;
+    case UC_GO_PC: tab_go(t, LOC_THISPC, NULL, NULL); break;
+    case UC_GO_UP: tab_up(t); break;
+    case UC_GO_BACK: tab_back(t); break;
+    case UC_GO_FORWARD: tab_forward(t); break;
+    case UC_GO_TO:
+        if (one_folder(t, paths, n, argv, argc, folder)) tab_go(t, LOC_DIR, folder, NULL);
+        else ok = false;
+        break;
+    case UC_REFRESH: tab_reload(t, true); break;
+    case UC_ADDRESS: app_begin_edit(); break;
+
+    /* ---- items ---- */
+    case UC_OPEN:
+        if ((paths && n) || argc) {
+            items_get(&it, t, paths, n, argv, argc, 0);
+            bool went = false;
+            for (int i = 0; i < it.n; i++) {
+                uint32_t a = plat_attrs(it.list[i]);
+                if (a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY)) {
+                    if (!went) tab_go(t, LOC_DIR, it.list[i], NULL);
+                    else app_new_tab(LOC_DIR, it.list[i], false);
+                    went = true;
+                } else if (!plat_ui_shell_open(NULL, it.list[i], NULL, NULL, true)) {
+                    app_toast("Couldn't open it");
+                    ok = false;
+                }
+            }
+        } else {
+            tab_open_selection(t);
+        }
+        break;
+    case UC_OPEN_WITH:
+        items_get(&it, t, paths, n, argv, argc, 0);
+        if (it.n != 1) { app_toast("Select one file first"); ok = false; break; }
+        if (!shell_verb("openas", NULL, it.list, 1)) { app_toast("Couldn't show the list of apps"); ok = false; }
+        break;
+    case UC_LOCATE: {
+        if (!(paths && n) && !argc) {
+            const FsEntry *e = NULL;
+            for (int i = 0; i < tab_count(t) && !e; i++)
+                if (tab_selected(t, tab_at(t, i)->id)) e = tab_at(t, i);
+            if (e && tab_searching(t)) { tab_reveal(t, e); break; }
+        }
+        items_get(&it, t, paths, n, argv, argc, 0);
+        wchar_t parent[ADDR_MAX];
+        if (it.n < 1 || !path_parent(it.list[0], parent, ADDR_MAX)) { app_toast("Select a search result first"); ok = false; break; }
+        char name[NAME_MAX_U8];
+        u8_from_w(name, sizeof name, path_leaf(it.list[0]), -1);
+        tab_go(t, LOC_DIR, parent, name);
+        break;
+    }
+    case UC_CODE:
+        items_get(&it, t, paths, n, argv, argc, 0);
+        if (it.n) ui_open_code(it.list, it.n);
+        else if (dir) { const wchar_t *one[] = { t->path }; ui_open_code(one, 1); }
+        else { app_toast("Select files or open a folder first."); ok = false; }
+        break;
+    case UC_CODE_LOCATE: ui_locate_code(); break;
+    case UC_TERMINAL:
+        if (one_folder(t, paths, n, argv, argc, folder)) ui_open_terminal(folder);
+        else { app_toast("Open a folder first"); ok = false; }
+        break;
+    case UC_PROMPT: {
+        if (!open_folder_first(t)) { ok = false; break; }
+        AddrResult *r = calloc(1, sizeof *r);
+        if (!r) { ok = false; break; }
+        r->kind = ADDR_CMD;
+        static wchar_t err[512];
+        if (!addr_run(r, t->path, err, 512)) {
+            char m[600];
+            u8_from_w(m, sizeof m, err, -1);
+            app_toast("%s", m);
+            ok = false;
+        }
+        free(r);
+        break;
+    }
+    case UC_MORE: ui_ctx_more(paths, n); break;
+    case UC_CUT: case UC_COPY:
+        if (ui_xfer_can_copy(t)) ui_xfer_copy(t, id == UC_CUT);
+        else { app_toast("Select the items first"); ok = false; }
+        break;
+    case UC_PASTE:
+        if (ui_xfer_can_paste(t)) ui_xfer_paste(t);
+        else { app_toast("Nothing to paste here"); ok = false; }
+        break;
+    case UC_UNDO:
+        if (ui_undo_available()) ui_undo();
+        else { app_toast("Nothing to undo"); ok = false; }
+        break;
+    case UC_NEW_FOLDER:
+        if (ui_ops_can_new(t)) ui_ops_new_folder(t);
+        else { app_toast("Open a folder first"); ok = false; }
+        break;
+    case UC_RENAME:
+        if (t->arc) { if (ui_arc_can_rename(t)) ui_arc_rename(t); else { app_toast("Select one entry first"); ok = false; } }
+        else if (ui_ops_can_rename(t)) ui_ops_rename(t);
+        else { app_toast("Select one item first"); ok = false; }
+        break;
+    case UC_DELETE:
+        if (t->arc) { if (ui_arc_can_delete(t)) ui_arc_delete(t); else { app_toast("Select the entries first"); ok = false; } }
+        else if (ui_ops_can_delete(t)) ui_ops_delete(t, argc > 0 && !_stricmp(argv[0], "permanent"));
+        else { app_toast("Select the items first"); ok = false; }
+        break;
+    case UC_GROUP:
+        if ((paths && n) || argc) { items_get(&it, t, paths, n, argv, argc, 0); ui_ops_group(t, it.list, it.n); }
+        else ui_ops_group(t, NULL, 0);
+        break;
+    case UC_MOVE_TO: case UC_COPY_TO: {
+        bool move = id == UC_MOVE_TO;
+        if (argc > 0) {
+            /* a destination: the items go there after the usual review */
+            if (!full_path(t, argv[0], folder, ADDR_MAX)) { ok = false; break; }
+            items_get(&it, t, paths, n, argv, argc, 1);
+            if (!it.n) { app_toast("Select the items first"); ok = false; break; }
+            ui_xfer_drop(it.list, it.n, move, folder);
+        } else {
+            ui_xfer_to_folder(t, paths, paths ? n : 0, move);
+        }
+        break;
+    }
+    case UC_PANE_COPY: ui_xfer_to_pane(false); break;
+    case UC_PANE_MOVE: ui_xfer_to_pane(true); break;
+    case UC_PANE_OTHER:
+        if (app.split) app.pane = !app.pane;
+        else { app_toast("Open split view first"); ok = false; }
+        break;
+    case UC_SPLIT: app_split(!app.split); break;
+    case UC_SELECT_ALL: tab_select_all(t); break;
+    case UC_SELECT_NONE: tab_select_none(t); break;
+    case UC_COPY_PATH:
+        items_get(&it, t, paths, n, argv, argc, 0);
+        if (it.n) copy_paths(it.list, it.n);
+        else if (dir) { const wchar_t *one[1] = { t->path }; copy_paths(one, 1); }
+        else { app_toast("Select the items first"); ok = false; }
+        break;
+    case UC_COPY_FOLDER_PATH:
+        if (open_folder_first(t)) { const wchar_t *one[1] = { t->path }; copy_paths(one, 1); }
+        else ok = false;
+        break;
+    case UC_PROPERTIES: {
+        items_get(&it, t, paths, n, argv, argc, 0);
+        if (!it.n) {
+            if (dir && shell_properties(t->path)) break;
+            app_toast(dir ? "Couldn't show the properties" : "Select the items first");
+            ok = false;
+            break;
+        }
+        const wchar_t **list = malloc(sizeof *list * (size_t)it.n);
+        if (!list) { ok = false; break; }
+        memcpy(list, it.list, sizeof *list * (size_t)it.n);
+        int k = same_parent(list, it.n);
+        ok = k == 1 ? shell_properties(list[0]) : shell_verb("properties", NULL, list, k);
+        if (!ok) app_toast("Couldn't show the properties");
+        free(list);
+        break;
+    }
+    case UC_FOLDER_PROPERTIES:
+        if (!open_folder_first(t)) { ok = false; break; }
+        if (!shell_properties(t->path)) { app_toast("Couldn't show the properties"); ok = false; }
+        break;
+    case UC_SHARE:
+        if (ui_ops_can_share(t)) ui_ops_share(t);
+        else {
+            ok = false;
+            if (!shell_can_share()) app_toast("Share isn't available on this Windows");
+            else if (t->sel.count || t->focus) app_toast("Folders can't be shared. Select files instead.");
+            else app_toast("Select files to share first");
+        }
+        break;
+    case UC_PIN_ADD: case UC_PIN_REMOVE: case UC_PIN_UP: case UC_PIN_DOWN: {
+        if (!one_folder(t, paths, n, argv, argc, folder)) { app_toast("Open a folder first"); ok = false; break; }
+        int pin = pins_find(folder);
+        if (id == UC_PIN_ADD) {
+            if (pin >= 0) { app_toast("This folder is pinned already"); ok = false; }
+            else ok = pins_add(folder);
+        } else if (pin < 0) {
+            app_toast("This folder isn't pinned");
+            ok = false;
+        } else if (id == UC_PIN_REMOVE) {
+            pins_remove(pin);
+        } else {
+            int d = id == UC_PIN_UP ? -1 : 1;
+            if (pin + d < 0 || pin + d >= app.pin_count) ok = false;
+            else pins_move(pin, d);
+        }
+        break;
+    }
+
+    /* ---- archives ---- */
+    case UC_ARC_ZIP: case UC_ARC_7Z:
+        if (ui_arc_can_compress(t)) ui_arc_quick(t, id == UC_ARC_7Z);
+        else { app_toast("Select the items to compress first."); ok = false; }
+        break;
+    case UC_ARC_COMPRESS:
+        if (ui_arc_can_compress(t)) ui_arc_compress(t);
+        else { app_toast("Select the items to compress first."); ok = false; }
+        break;
+    case UC_ARC_ADD:
+        if (ui_arc_can_change(t)) ui_arc_add_files(t);
+        else {
+            const char *why = t->arc ? ui_arc_why_not(t, UI_ARC_CHANGE) : NULL;
+            app_toast("%s", why ? why : "Open a ZIP or 7z archive first.");
+            ok = false;
+        }
+        break;
+    case UC_ARC_EXTRACT:
+        if (ui_arc_can_extract(t, false)) ui_arc_extract(t, false);
+        else { app_toast("Open an archive first."); ok = false; }
+        break;
+    case UC_ARC_EXTRACT_SEL:
+        if (ui_arc_can_extract(t, true)) ui_arc_extract(t, true);
+        else { app_toast(t->arc ? "Select an entry to extract, rename or delete." : "Open an archive first."); ok = false; }
+        break;
+    case UC_ARC_TEST:
+        if (ui_arc_can_test(t)) ui_arc_test(t);
+        else { app_toast("Open an archive first."); ok = false; }
+        break;
+    case UC_ARC_RENAME:
+        if (ui_arc_can_rename(t)) ui_arc_rename(t);
+        else { app_toast("Select one entry of an archive first."); ok = false; }
+        break;
+    case UC_ARC_DELETE:
+        if (ui_arc_can_delete(t)) ui_arc_delete(t);
+        else { app_toast("Select entries of an archive first."); ok = false; }
+        break;
+
+    /* ---- search ---- */
+    case UC_FIND:
+        bare_focus(BARE_ID("search"));
+        if (argc) {
+            join_words(argv, argc, t->filter, (int)sizeof t->filter);
+            bare_edit(BARE_ID("search"), BARE_EDIT_TEXT_END);
+        } else {
+            bare_edit(BARE_ID("search"), BARE_EDIT_SELECT_ALL);
+        }
+        break;
+    case UC_EVERYWHERE: {
+        char text[sizeof t->filter];
+        join_words(argv, argc, text, (int)sizeof text);
+        everywhere(t, text);
+        break;
+    }
+    case UC_CONTENTS:
+        if (open_folder_first(t)) { tab_set_content(t, true); bare_focus(BARE_ID("search")); }
+        else ok = false;
+        break;
+    case UC_SEARCH_CLOUD: ui_ops_search_cloud(t); break;
+    case UC_SEARCH_INCLUDE: case UC_SEARCH_EXCLUDE: {
+        if (!one_folder(t, paths, n, argv, argc, folder)) { app_toast("Open a folder first"); ok = false; break; }
+        bool in = search_root_contains(folder);
+        if (in == (id == UC_SEARCH_INCLUDE)) {
+            app_toast(in ? "This folder is in global search already" : "This folder isn't in global search");
+            ok = false;
+        } else {
+            search_root_toggle(folder);
+        }
+        break;
+    }
+    case UC_INDEX_PAUSE: {
+        bool pause = !search_index_paused();
+        search_index_pause(pause);
+        app_toast(pause ? "Local indexing paused." : "Local indexing resumed.");
+        break;
+    }
+    case UC_INDEX_REBUILD: search_index_reset(false); app_toast("Rebuilding the local search index."); break;
+    case UC_INDEX_REMOVE: search_index_reset(true); app_toast("Removing the local index and pausing indexing."); break;
+
+    /* ---- view ---- */
+    case UC_VIEW_DETAILS: t->mode = VIEW_DETAILS; t->reveal = true; break;
+    case UC_VIEW_LIST: t->mode = VIEW_LIST; t->reveal = true; break;
+    case UC_VIEW_TILES: t->mode = VIEW_TILES; t->reveal = true; break;
+    case UC_VIEWS_FOLDER: case UC_VIEWS_SUBFOLDERS: case UC_VIEWS_ALL:
+        if (!open_folder_first(t)) { ok = false; break; }
+        views_save(t, id == UC_VIEWS_FOLDER ? VIEW_FROM_FOLDER : id == UC_VIEWS_SUBFOLDERS ? VIEW_FROM_SUBTREE : VIEW_FROM_ALL);
+        break;
+    case UC_VIEWS_INHERIT:
+        if (dir && views_has_own(t)) views_forget(t);
+        else { app_toast("This folder has no view of its own"); ok = false; }
+        break;
+    case UC_SORT_NAME: sort_by(t, FS_SORT_NAME, false, argv, argc); break;
+    case UC_SORT_DATE: sort_by(t, FS_SORT_DATE, true, argv, argc); break;
+    case UC_SORT_TYPE: sort_by(t, FS_SORT_TYPE, false, argv, argc); break;
+    case UC_SORT_SIZE: sort_by(t, FS_SORT_SIZE, true, argv, argc); break;
+    case UC_SORT_WATCHED:
+        if (tab_lists(t)) tab_watch_sort(t, true);
+        else { app_toast("Open a folder first."); ok = false; }
+        break;
+    case UC_SORT_ASC: case UC_SORT_DESC:
+        if (t->last_watched) { app_toast("Last watched has one order."); ok = false; }
+        else tab_set_sort(t, tab_sort(t), id == UC_SORT_DESC);
+        break;
+    case UC_SHOW_PREVIEW: app.preview = !app.preview; break;
+    case UC_SHOW_SIDEBAR: app.sidebar = !app.sidebar; break;
+    case UC_SHOW_HIDDEN:
+        set_hidden(!app.show_hidden);
+        app_toast(app.show_hidden ? "Showing hidden items" : "Hiding hidden items");
+        break;
+    case UC_SHOW_LENGTH: app.show_length = !app.show_length; break;
+    case UC_SHOW_UNFINISHED:
+        if (tab_lists(t)) tab_watch_filter(t, !t->continue_watching);
+        else { app_toast("Open a folder first."); ok = false; }
+        break;
+    case UC_RESTORE:
+        app.restore_session = !app.restore_session;
+        app_toast(app.restore_session ? "Your tabs will reopen when Conqueror starts." : "Conqueror will start with a new tab.");
+        break;
+    case UC_SETTINGS: ui_settings_open(); break;
+    case UC_HISTORY_CLEAR: ui_history_open(); break;
+    case UC_SIZE_CALC: case UC_SIZE_RECALC: ui_sizes_calculate(t); break;
+    case UC_SIZE_AUTO: ui_sizes_toggle_auto(); break;
+    case UC_SIZE_DEC: app_size_units(false); break;
+    case UC_SIZE_BIN: app_size_units(true); break;
+    case UC_LIQUID: app.appear = APPEAR_LIQUID; look_update(); break;
+    case UC_NORMAL: app.appear = APPEAR_NORMAL; look_update(); break;
+    case UC_DARK: app.follow_system_theme = false; app.dark = true; look_update(); break;
+    case UC_LIGHT: app.follow_system_theme = false; app.dark = false; look_update(); break;
+    case UC_FOLLOW: app.follow_system_theme = true; app.dark = shell_dark_mode(); look_update(); break;
+    case UC_CLEAR: app.clear_glass = true; look_update(); break;
+    case UC_FROST: app.clear_glass = false; look_update(); break;
+
+    /* ---- video ---- */
+    case UC_PLAY: case UC_PLAY_OVER: {
+        const FsEntry *e = ui_ops_play_target(t);
+        if (!e) { app_toast("Select a video first"); ok = false; break; }
+        PlayerKind k = PLAYER_PREFERRED;
+        if (argc > 0) k = !_stricmp(argv[0], "vlc") ? PLAYER_VLC : PLAYER_MPV;
+        ui_ops_play(t, e, id == UC_PLAY, k);
+        break;
+    }
+    case UC_PRIVATE: {
+        bool on = !watch_private();
+        watch_set_private(on);
+        app_toast(on ? "Private playback on for new videos." : "Private playback off for new videos.");
+        break;
+    }
+    case UC_PLAYER_MPV: case UC_PLAYER_VLC: {
+        PlayerKind k = id == UC_PLAYER_VLC ? PLAYER_VLC : PLAYER_MPV;
+        player_set_preferred(k);
+        app_toast(player_available(k) ? (k == PLAYER_VLC ? "Videos play in VLC" : "Videos play in mpv")
+                                      : (k == PLAYER_VLC ? "Videos play in VLC once it's installed" : "Videos play in mpv once it's installed"));
+        break;
+    }
+    case UC_PLAYER_LOCATE: ui_locate_mpv(); break;
+    case UC_WATCHED: ui_ops_mark_watched(t); break;
+    case UC_UNWATCH: ui_ops_clear_progress(t); break;
+
+    case UC_HELP: break;   /* the address bar shows the help while you type */
+    default: ok = false; break;
+    }
+    items_free(&it);
+    return ok;
+}
+
+/* ---- the ":" line ---------------------------------------------------------------------------------------------- */
+
+void ui_cmd_context(Tab *t, CmdContext *ctx) {
+    static char dir[ADDR_MAX * 3];
+    static char *sel[256];
+    static int sel_n;
+    for (int i = 0; i < sel_n; i++) free(sel[i]);
+    sel_n = 0;
+    memset(ctx, 0, sizeof *ctx);
+    if (t && t->kind == LOC_DIR && t->path) {
+        u8_from_w(dir, sizeof dir, t->path, -1);
+        ctx->dir = dir;
+    }
+    if (t) {
+        wchar_t path[ADDR_MAX];
+        for (int i = 0; i < tab_count(t) && sel_n < 256; i++) {
+            const FsEntry *e = tab_at(t, i);
+            if (!tab_selected(t, e->id)) continue;
+            tab_entry_path(t, e, path, ADDR_MAX);
+            char *u = malloc(ADDR_MAX * 3);
+            if (!u) break;
+            u8_from_w(u, ADDR_MAX * 3, path, -1);
+            sel[sel_n++] = u;
+        }
+    }
+    ctx->sel = (const char *const *)sel;
+    ctx->sel_count = sel_n;
+    ctx->clip = bare_clipboard();
+}
+
+bool ui_cmd_run_text(const char *text, Tab *t, char *err, int cap) {
+    if (err && cap) err[0] = 0;
+    CmdContext ctx;
+    ui_cmd_context(t, &ctx);
+    static char expanded[CMD_LINE_MAX];
+    if (!cmd_expand(text, &ctx, expanded, sizeof expanded, err, cap)) return false;
+    int starts[64], lens[64];
+    int count = cmd_split(expanded, starts, lens, 64);
+    static char one[CMD_LINE_MAX];
+    static CmdParse p;
+    for (int i = 0; i < count; i++) {
+        int len = lens[i] < CMD_LINE_MAX - 1 ? lens[i] : CMD_LINE_MAX - 1;
+        memcpy(one, expanded + starts[i], (size_t)len);
+        one[len] = 0;
+        if (!cmd_parse(one, &ctx, &p)) {
+            if (p.status == CMD_EMPTY) continue;
+            if (err) snprintf(err, (size_t)cap, "%s", p.error);
+            return false;
+        }
+        if (!ui_cmd_run(p.def->id, t, p.argv, p.argc, NULL, 0)) {
+            if (err) snprintf(err, (size_t)cap, "%s%s%s didn't run.", p.def->name, p.def->sub ? " " : "", p.def->sub ? p.def->sub : "");
+            return false;
+        }
+        t = active_tab();   /* a command can change the active tab */
+        if (!t) break;
+        ui_cmd_context(t, &ctx);
+    }
+    return true;
+}

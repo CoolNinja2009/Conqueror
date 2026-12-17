@@ -2,20 +2,18 @@
  * archive actions (Extract all…, Extract selected…, Test integrity, Add files…, Rename, Delete, Quick ZIP, Quick 7z,
  * Compress…, opening an entry), their sheets, and the archive jobs in the transfer panel. The jobs run in ConquerorArc.exe
  * (arc.h). The words come from docs/notes/m5-wording.md. */
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "app.h"
+#include "plat/plat_ui.h"
 #include "arcpath.h"
 #include "arcview.h"
 #include "clip.h"
 #include "db.h"
 #include "ops.h"
 
-#include <shellapi.h>
-#include <shlobj.h>   /* after app.h: commctrl.h, which it brings, has macros named like app.h's view modes */
 
 #define MAX_JOBS 6
 #define LISTED 8
@@ -53,7 +51,7 @@ static void delete_close(void);
 static void add_close(void);
 static void free_paths(wchar_t ***list, int *n);
 static void preview_forget(void);
-static wchar_t journal_dir[MAX_PATH];
+static wchar_t journal_dir[PLAT_PATH_MAX];
 static uint32_t next_job_id;
 static bool escape;                 /* Esc went down this frame */
 
@@ -97,7 +95,7 @@ static struct {
     char name[NAME_MAX_U8], dest[ADDR_MAX * 3], vol_text[32];
     int preset, threads, vol;           /* preset: Store, Fast, Normal, Ultra; threads: 0 = Auto; vol: an index */
     bool solid, encrypt, hide_names;
-    struct { uint64_t size, mtime; DWORD attr; } *stamps;   /* each source when the sheet opened */
+    struct { uint64_t size, mtime; uint32_t attr; } *stamps;   /* each source when the sheet opened */
     char changed[NAME_MAX_U8];          /* the first source that moved or changed: Some items changed */
     ArcMethod method;                   /* AUTO, or one of the format's methods */
     int dict;                           /* the dictionary as a power of two; 0 = Auto */
@@ -137,7 +135,7 @@ static struct {
 
 static void wipe(wchar_t **pw) {
     if (!*pw) return;
-    SecureZeroMemory(*pw, wcslen(*pw) * sizeof(wchar_t));
+    plat_secure_zero(*pw, wcslen(*pw) * sizeof(wchar_t));
     free(*pw);
     *pw = NULL;
 }
@@ -199,11 +197,11 @@ static void job_drop(AJob *j) {
 
 void ui_arc_init(void) {
     arcview_init(app_wake);
-    next_job_id = (uint32_t)GetTickCount() * 2654435761u;
+    next_job_id = (uint32_t)plat_ticks_ms() * 2654435761u;
     const wchar_t *db = db_file();
-    wchar_t dir[MAX_PATH];
-    if (db && db[0] && path_parent(db, dir, MAX_PATH) && path_join(journal_dir, MAX_PATH, dir, L"archive-jobs")) {
-        CreateDirectoryW(journal_dir, NULL);
+    wchar_t dir[PLAT_PATH_MAX];
+    if (db && db[0] && path_parent(db, dir, PLAT_PATH_MAX) && path_join(journal_dir, PLAT_PATH_MAX, dir, L"archive-jobs")) {
+        plat_make_dir(journal_dir);
         int n = arc_recover(journal_dir);   /* a create or update that was cut off: its temporary files go */
         if (n > 0) app_toast("An interrupted archive job was cleaned up. The original archives were kept.");
     }
@@ -340,8 +338,8 @@ static void start_job(AJob *j, const ArcRequest *r) {
 }
 
 static bool make_dest(const wchar_t *dest) {
-    int e = SHCreateDirectoryExW(NULL, dest, NULL);
-    return e == ERROR_SUCCESS || e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS;
+    PlatErr e = plat_make_dirs(dest);
+    return e == PLAT_ERR_SUCCESS || e == PLAT_ERR_ALREADY_EXISTS || e == PLAT_ERR_FILE_EXISTS;
 }
 
 static void extract_to(Tab *t, bool selected, const wchar_t *dest) {
@@ -407,7 +405,7 @@ void ui_arc_drag_end(ArcDrag *d) {
     free(d->names);
     for (int i = 0; i < d->got; i++) free(d->paths[i]);
     free(d->paths);
-    if (d->password) { SecureZeroMemory(d->password, wcslen(d->password) * sizeof(wchar_t)); free(d->password); }
+    if (d->password) { plat_secure_zero(d->password, wcslen(d->password) * sizeof(wchar_t)); free(d->password); }
     free(d);
 }
 
@@ -445,8 +443,8 @@ int ui_arc_drag_files(ArcDrag *d, const wchar_t *const **paths) {
     if (!d) return 0;
     if (!d->done) {
         d->done = true;
-        wchar_t tmp[MAX_PATH];
-        GetTempPathW(MAX_PATH, tmp);
+        wchar_t tmp[PLAT_PATH_MAX];
+        plat_temp_dir(tmp, PLAT_PATH_MAX);
         _snwprintf(d->dir, ADDR_MAX, L"%lsConqueror-open\\drag-%08x", tmp, next_job_id++);
         d->dir[ADDR_MAX - 1] = 0;
         if (!make_dest(d->dir) || !(d->paths = calloc((size_t)d->name_count, sizeof *d->paths))) return 0;
@@ -473,14 +471,14 @@ int ui_arc_drag_files(ArcDrag *d, const wchar_t *const **paths) {
                     arc_answer_conflict(j, ARC_RULE_REPLACE, true);
                 }
             }
-            Sleep(10);
+            plat_sleep(10);
         }
         arc_free(j);
         ui_dnd_log("drag out of %ls: status %d, %u done", d->archive, (int)res.status, res.done);
         if (res.status != ARC_OK && res.status != ARC_PARTIAL) return 0;
         for (int i = 0; i < d->name_count; i++) {
             wchar_t p[ADDR_MAX];
-            if (path_join(p, ADDR_MAX, d->dir, d->names[i]) && GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES &&
+            if (path_join(p, ADDR_MAX, d->dir, d->names[i]) && plat_attrs(p) != PLAT_ATTR_INVALID &&
                 (d->paths[d->got] = w_dup(p)))
                 d->got++;
         }
@@ -511,8 +509,8 @@ void ui_arc_open_entry(Tab *t, const FsEntry *e) {
     uint64_t id = e->id;
     uint32_t *idx = NULL;
     if (arcview_indices(v, inner, &id, 1, NULL, 0, &idx) != 1) { free(idx); return; }
-    wchar_t tmp[MAX_PATH], dest[ADDR_MAX], leaf[NAME_MAX_U8];
-    GetTempPathW(MAX_PATH, tmp);
+    wchar_t tmp[PLAT_PATH_MAX], dest[ADDR_MAX], leaf[NAME_MAX_U8];
+    plat_temp_dir(tmp, PLAT_PATH_MAX);
     _snwprintf(dest, ADDR_MAX, L"%lsConqueror-open\\%08x", tmp, next_job_id++);
     dest[ADDR_MAX - 1] = 0;
     if (!make_dest(dest)) { free(idx); app_toast("Couldn't make a temporary folder to open it."); return; }
@@ -553,8 +551,8 @@ static void preview_forget(void) {
         jobs[PV.job].cancelling = true;
         arc_cancel(jobs[PV.job].job);
     }
-    if (PV.path[0]) DeleteFileW(PV.path);
-    if (PV.dir[0]) RemoveDirectoryW(PV.dir);
+    if (PV.path[0]) plat_delete_file(PV.path);
+    if (PV.dir[0]) plat_remove_dir(PV.dir);
     memset(&PV, 0, sizeof PV);
     PV.job = -1;
 }
@@ -572,8 +570,8 @@ const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e) {
     uint64_t id = e->id;
     uint32_t *idx = NULL;
     if (arcview_indices(v, inner, &id, 1, NULL, 0, &idx) != 1) { free(idx); return NULL; }
-    wchar_t tmp[MAX_PATH], leaf[NAME_MAX_U8];
-    GetTempPathW(MAX_PATH, tmp);
+    wchar_t tmp[PLAT_PATH_MAX], leaf[NAME_MAX_U8];
+    plat_temp_dir(tmp, PLAT_PATH_MAX);
     _snwprintf(PV.dir, ADDR_MAX, L"%lsConqueror-open\\preview-%08x", tmp, next_job_id++);
     PV.dir[ADDR_MAX - 1] = 0;
     w_from_u8(leaf, countof(leaf), e->name, -1);
@@ -598,18 +596,12 @@ const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e) {
 
 /* Removes the folders entries were opened from in an earlier run. */
 static void clean_open_folders(void) {
-    wchar_t tmp[MAX_PATH], root[MAX_PATH + 32];
-    GetTempPathW(MAX_PATH, tmp);
+    wchar_t tmp[PLAT_PATH_MAX], root[PLAT_PATH_MAX + 32];
+    plat_temp_dir(tmp, PLAT_PATH_MAX);
     _snwprintf(root, countof(root), L"%lsConqueror-open", tmp);
     root[countof(root) - 1] = 0;
-    if (GetFileAttributesW(root) == INVALID_FILE_ATTRIBUTES) return;
-    wchar_t from[MAX_PATH + 34];
-    _snwprintf(from, countof(from), L"%ls%lc", root, 0);   /* double NUL */
-    SHFILEOPSTRUCTW op = { 0 };
-    op.wFunc = FO_DELETE;
-    op.pFrom = from;
-    op.fFlags = FOF_NO_UI;
-    SHFileOperationW(&op);   /* a file still open in an app stays, and goes next time */
+    if (plat_attrs(root) == PLAT_ATTR_INVALID) return;
+    plat_delete_tree_quiet(root);   /* a file still open in an app stays, and goes next time */
 }
 
 /* ---- results ------------------------------------------------------------------------------------------------- */
@@ -805,8 +797,8 @@ static void quick_close(void) {
     free_paths(&K.paths, &K.count);
     free(K.stamps);
     K.stamps = NULL;
-    SecureZeroMemory(K.pw, sizeof K.pw);
-    SecureZeroMemory(K.pw2, sizeof K.pw2);
+    plat_secure_zero(K.pw, sizeof K.pw);
+    plat_secure_zero(K.pw2, sizeof K.pw2);
     K.open = false;
 }
 
@@ -825,20 +817,20 @@ static bool compress_begin(Tab *t, ArcKind kind, wchar_t *base, int cap) {
     K.count = n;
     K.stamps = calloc((size_t)n, sizeof *K.stamps);
     for (int i = 0; K.stamps && i < n; i++) {
-        WIN32_FILE_ATTRIBUTE_DATA a;
-        if (!GetFileAttributesExW(paths[i], GetFileExInfoStandard, &a)) continue;   /* attr 0: gone already */
-        K.stamps[i].attr = a.dwFileAttributes;
-        K.stamps[i].size = (uint64_t)a.nFileSizeHigh << 32 | a.nFileSizeLow;
-        K.stamps[i].mtime = (uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime;
+        PlatStat a;
+        if (!plat_stat(paths[i], &a)) continue;   /* attr 0: gone already */
+        K.stamps[i].attr = a.attrs;
+        K.stamps[i].size = a.size;
+        K.stamps[i].mtime = a.written;
     }
     wcsncpy(K.dir, t->path, ADDR_MAX - 1);
     if (n == 1) stem_of(path_leaf(paths[0]), base, cap);
     else wcsncpy(base, path_leaf(t->path), (size_t)cap - 1);
     if (n == 1 && !base[0]) wcsncpy(base, path_leaf(paths[0]), (size_t)cap - 1);
     if (n == 1) {   /* a file's own extension goes: "report.pdf" gives "report.zip" */
-        DWORD a = GetFileAttributesW(paths[0]);
+        uint32_t a = plat_attrs(paths[0]);
         wchar_t *dot = wcsrchr(base, L'.');
-        if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY) && dot && dot != base) *dot = 0;
+        if (a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY) && dot && dot != base) *dot = 0;
     }
     if (!base[0]) wcscpy(base, L"Archive");
     return true;
@@ -919,9 +911,7 @@ static int dict_max(ArcKind k, ArcMethod m) {
  * about 11.5 times its dictionary (LZMA2 for each pair of threads); PPMd its model memory. ZIP compresses one
  * file on each thread; gzip uses one small window. */
 static uint64_t memory_for(ArcKind kind, int preset, int threads, ArcMethod method, int dict_log) {
-    SYSTEM_INFO si;
-    GetSystemInfo(&si);
-    uint64_t cpus = si.dwNumberOfProcessors ? si.dwNumberOfProcessors : 1;
+    uint64_t cpus = (uint64_t)plat_cpu_count();
     uint64_t th = threads > 0 ? (uint64_t)threads : cpus;
     if (preset == 0 || kind == ARC_KIND_TAR || kind == ARC_KIND_TGZ) return 1000000;
     ArcMethod m = method_used(kind, method);
@@ -994,14 +984,14 @@ static uint64_t parse_size(const char *text) {
  * folders are only checked for existence. */
 static bool sources_changed(void) {
     for (int i = 0; K.stamps && i < K.count; i++) {
-        WIN32_FILE_ATTRIBUTE_DATA a;
-        bool ok = GetFileAttributesExW(K.paths[i], GetFileExInfoStandard, &a) != 0;
-        bool dir = ok && (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
-        bool was_dir = (K.stamps[i].attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        PlatStat a;
+        bool ok = plat_stat(K.paths[i], &a);
+        bool dir = ok && (a.attrs & PLAT_ATTR_DIRECTORY);
+        bool was_dir = (K.stamps[i].attr & PLAT_ATTR_DIRECTORY) != 0;
         bool same = ok && K.stamps[i].attr && dir == was_dir;
         if (same && !dir) {
-            uint64_t size = (uint64_t)a.nFileSizeHigh << 32 | a.nFileSizeLow;
-            uint64_t mtime = (uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime;
+            uint64_t size = a.size;
+            uint64_t mtime = a.written;
             same = size == K.stamps[i].size && mtime == K.stamps[i].mtime;
         }
         if (!same) {
@@ -1032,7 +1022,7 @@ static void start_create(bool replace) {
         wchar_t w[256];
         w_from_u8(w, countof(w), K.pw, -1);
         j->trying = w_dup(w);
-        SecureZeroMemory(w, sizeof w);
+        plat_secure_zero(w, sizeof w);
     }
     wcsncpy(j->dest, K.dir, ADDR_MAX - 1);
     u8_from_w(j->dest_u8, sizeof j->dest_u8, K.dir, -1);
@@ -1339,7 +1329,7 @@ static BareBox field_box(bool error) {
 static void password_answer(bool give) {
     wchar_t w[256];
     w_from_u8(w, countof(w), P.pw, -1);
-    SecureZeroMemory(P.pw, sizeof P.pw);
+    plat_secure_zero(P.pw, sizeof P.pw);
     if (P.view) arcview_answer(P.view, give ? w : NULL);
     else if (P.job >= 0 && jobs[P.job].job) {
         AJob *j = &jobs[P.job];
@@ -1351,7 +1341,7 @@ static void password_answer(bool give) {
         }
         arc_answer_password(j->job, give ? w : NULL);
     }
-    SecureZeroMemory(w, sizeof w);
+    plat_secure_zero(w, sizeof w);
     P.open = false;
 }
 
@@ -1360,10 +1350,10 @@ static void password_sheet(void) {
     char buf[NAME_MAX_U8];
     bool job = !P.view;
     if (job) {
-        if (P.job < 0 || !jobs[P.job].job) { P.open = false; SecureZeroMemory(P.pw, sizeof P.pw); return; }
+        if (P.job < 0 || !jobs[P.job].job) { P.open = false; plat_secure_zero(P.pw, sizeof P.pw); return; }
         name = jobs[P.job].name;
     } else {
-        if (arcview_asking() != P.view) { P.open = false; SecureZeroMemory(P.pw, sizeof P.pw); return; }
+        if (arcview_asking() != P.view) { P.open = false; plat_secure_zero(P.pw, sizeof P.pw); return; }
         u8_from_w(buf, sizeof buf, path_leaf(P.view->archive), -1);
         name = buf;
     }
@@ -1490,7 +1480,7 @@ static void extract_sheet(void) {
                 wchar_t init[ADDR_MAX], picked[ADDR_MAX];
                 w_from_u8(init, ADDR_MAX, E.dest, -1);
                 wchar_t parent[ADDR_MAX];
-                if (GetFileAttributesW(init) == INVALID_FILE_ATTRIBUTES && path_parent(init, parent, ADDR_MAX))
+                if (plat_attrs(init) == PLAT_ATTR_INVALID && path_parent(init, parent, ADDR_MAX))
                     wcscpy(init, parent);
                 if (shell_pick_folder(init, picked, ADDR_MAX)) {
                     u8_from_w(E.dest, sizeof E.dest, picked, -1);
@@ -1682,8 +1672,8 @@ static void compress_submit(void) {
     if (k != OPS_NAME_OK) { compress_fail("Name not allowed", name_problem(k, out8, buf, sizeof buf)); return; }
     w_from_u8(raw, ADDR_MAX, K.dest, -1);
     bool absolute = (raw[0] && raw[1] == L':' && (raw[2] == L'\\' || raw[2] == L'/')) || (raw[0] == L'\\' && raw[1] == L'\\');
-    DWORD at = absolute && path_normalize(dest, ADDR_MAX, raw) ? GetFileAttributesW(dest) : INVALID_FILE_ATTRIBUTES;
-    if (at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY) || arcview_split(dest, a, ADDR_MAX, in, ADDR_MAX)) {
+    uint32_t at = absolute && path_normalize(dest, ADDR_MAX, raw) ? plat_attrs(dest) : PLAT_ATTR_INVALID;
+    if (at == PLAT_ATTR_INVALID || !(at & PLAT_ATTR_DIRECTORY) || arcview_split(dest, a, ADDR_MAX, in, ADDR_MAX)) {
         snprintf(buf, sizeof buf, "%s isn't available or you can't write there. Pick another folder, then try again.",
                  K.dest[0] ? K.dest : "This destination");
         compress_fail("Choose another destination", buf);
@@ -1707,7 +1697,7 @@ static void compress_submit(void) {
     wcsncpy(K.dir, dest, ADDR_MAX - 1);
     wcsncpy(K.out, out, countof(K.out) - 1);
     wchar_t full[ADDR_MAX];
-    if (path_join(full, ADDR_MAX, K.dir, K.out) && GetFileAttributesW(full) != INVALID_FILE_ATTRIBUTES) {
+    if (path_join(full, ADDR_MAX, K.dir, K.out) && plat_attrs(full) != PLAT_ATTR_INVALID) {
         K.replace_ask = true;   /* asks: replace it, or go back and choose another name */
         return;
     }
@@ -1723,9 +1713,7 @@ static void compress_sheet(void) {
     snprintf(title, sizeof title, K.count == 1 ? "Compress 1 item" : "Compress %d items", K.count);
     snprintf(items, sizeof items, K.count == 1 ? "1 item" : "%d items", K.count);
     fmt_size(mem, sizeof mem, memory_for(K.kind, K.preset, K.threads, K.custom ? K.method : ARC_METHOD_AUTO, K.custom ? K.dict : 0));
-    SYSTEM_INFO si;
-    GetSystemInfo(&si);
-    int cpus = si.dwNumberOfProcessors ? (int)si.dwNumberOfProcessors : 1;
+    int cpus = plat_cpu_count();
     float fields_h = app.win.y - 360;
     if (fields_h < 160) fields_h = 160;
     BareState nf = { 0 };
@@ -1959,7 +1947,7 @@ static void quick_sheet(void) {
             if (cancel) quick_close();
             else if (go) {
                 wchar_t full[ADDR_MAX];
-                if (path_join(full, ADDR_MAX, K.dir, K.out) && GetFileAttributesW(full) != INVALID_FILE_ATTRIBUTES)
+                if (path_join(full, ADDR_MAX, K.dir, K.out) && plat_attrs(full) != PLAT_ATTR_INVALID)
                     K.replace_ask = true;   /* taken since the sheet opened */
                 else if (start_checked(false)) quick_close();
             }
@@ -2234,7 +2222,7 @@ static void ended_row(AJob *j, int i) {
         if (j->kind == J_CREATE && j->res.status == ARC_OK) {
             if (ui_button(BARE_IDI("arc_job_copy", (uint32_t)i), 0, "Copy archive", true, false).clicked) {
                 const wchar_t *one = j->archive;
-                if (clip_put_files(&one, 1, false, GetActiveWindow())) app_toast("Copied \"%s\"", j->name);
+                if (clip_put_files(&one, 1, false, plat_ui_owner())) app_toast("Copied \"%s\"", j->name);
             }
         }
         if (can_open && ui_button(BARE_IDI("arc_job_open", (uint32_t)i), 0, "Open destination", true, false).clicked) {

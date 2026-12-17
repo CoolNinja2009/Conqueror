@@ -4,6 +4,10 @@ Read PRODUCT_SPEC.md for product requirements and README.md for the implemented 
 
 Use wide Win32 APIs for filesystem paths and convert to UTF-8 at the Bare UI boundary. Keep user files intact during development. Exercise navigation and future file operations in disposable fixture directories. Keep build output, captures and personal filesystem listings out of commits.
 
+Keep all Windows code in `src/plat/`. Code outside `src/plat/` must not include Windows headers or call Win32, COM or Shell APIs. Use the `plat_*` interface from `src/plat/plat.h` and the other `src/plat/plat_*.h` headers. If the interface does not have a function that you need, add it to `src/plat/` (with its Windows code in `src/plat/win/`). The `check_plat` build target and the `check_plat` test stop a build that breaks this rule. See `docs/notes/platform-layer.md`.
+
+Use commands from the registry for menu, palette and toolbar actions. Add an action as one row in `src/ui_commands.c` and call it with `ui_cmd`. Do not add a second code path for an action that a command already does. Text in the address bar that starts with `:` is a command. Typing, completion and the arrow keys never run a command. Only Enter (or Run in the review sheet) runs it.
+
 Build the Conqueror target after changes. For visual changes, inspect a Bare capture and a short recording with real interactions. A fixed-clock recording checks transitions visually. Measure live frame times separately before claiming performance targets. For directory navigation, check an empty folder, nested folder, invalid path, Back and Up.
 
 ## Working with other assistants

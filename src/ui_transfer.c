@@ -1,11 +1,11 @@
 /* ui_transfer.c: Cut, Copy and Paste of files, with the Windows clipboard so they go to and from Explorer and
  * other apps; the sheet that asks what to do when pasted names are taken; the panel that shows a long transfer
  * and stops it; and Undo for New folder, Rename, Copy and Move. Engine: ops.c and clip.c. */
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "app.h"
+#include "plat/plat_ui.h"
 #include "addr.h"
 #include "clip.h"
 #include "clipboard_files.h"
@@ -37,7 +37,7 @@ static bool parent_is(const wchar_t *path, const wchar_t *dir) {
     return path_parent(path, parent, ADDR_MAX) && same_dir(parent, dir);
 }
 
-static void *owner(void) { return GetActiveWindow(); }
+static void *owner(void) { return plat_ui_owner(); }
 
 /* ---- Undo ------------------------------------------------------------------------------------------------- */
 
@@ -207,22 +207,22 @@ static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *cons
 }
 
 uint32_t ui_xfer_group(Tab *t, wchar_t **paths, const OpsId *ids, int n, const wchar_t *parent, const wchar_t *name) {
-    if (X.job) return ERROR_BUSY;
+    if (X.job) return PLAT_ERR_BUSY;
     wchar_t dest[ADDR_MAX];
-    if (!path_join(dest, ADDR_MAX, parent, name)) return ERROR_FILENAME_EXCED_RANGE;
+    if (!path_join(dest, ADDR_MAX, parent, name)) return PLAT_ERR_FILENAME_EXCED_RANGE;
     for (int i = 0; i < n; i++)
-        if (ops_inside(dest, paths[i])) return ERROR_CIRCULAR_DEPENDENCY;
+        if (ops_inside(dest, paths[i])) return PLAT_ERR_CIRCULAR_DEPENDENCY;
     const wchar_t **dirs = malloc(sizeof *dirs * (size_t)n);
     wchar_t *record = w_dup(dest);
-    if (!dirs || !record) { free(dirs); free(record); return ERROR_NOT_ENOUGH_MEMORY; }
+    if (!dirs || !record) { free(dirs); free(record); return PLAT_ERR_NOT_ENOUGH_MEMORY; }
     for (int i = 0; i < n; i++) dirs[i] = dest;
     uint32_t result = ops_new_folder(parent, name);
     if (!result) {
         OpsId group;
-        if (!ops_identity(dest, &group)) result = ERROR_FILE_NOT_FOUND;
+        if (!ops_identity(dest, &group)) result = PLAT_ERR_FILE_NOT_FOUND;
         else if (!job_start_checked(DO_MOVE, paths, dirs, NULL, n, OPS_KEEP_BOTH, t->uid, ids, group)) {
             ops_remove_new_folder(dest, group);
-            result = ERROR_NOT_ENOUGH_MEMORY;
+            result = PLAT_ERR_NOT_ENOUGH_MEMORY;
         } else {
             X.group_path = record;
             X.group_id = group;
@@ -356,8 +356,8 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
                           uint32_t tab, OpsId *ids, OpsId destination) {
     int here = 0, taken = 0;
     for (int i = 0; i < n; i++) {
-        DWORD a = GetFileAttributesW(list[i]);
-        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && ops_inside(dest, list[i])) {
+        uint32_t a = plat_attrs(list[i]);
+        if (a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY) && ops_inside(dest, list[i])) {
             char name[NAME_MAX_U8];
             leaf_u8(name, sizeof name, list[i]);
             app_toast("\"%s\" can't go inside itself. Choose another folder.", name);
@@ -413,7 +413,7 @@ static void stage_started(ClipboardFiles *job) {
     else app_toast("Couldn't read the files provided by the other app.");
 }
 
-void ui_xfer_drop_virtual(struct IDataObject *data, const wchar_t *dest) {
+void ui_xfer_drop_virtual(PlatClipData *data, const wchar_t *dest) {
     if (ui_arc_in_archive(dest)) { app_toast("Save the files to a folder first, then add them to the archive."); return; }
     Tab *t = active_tab();
     if (stage_destination(dest, t ? t->uid : 0)) stage_started(clipboard_stage_files(data, app_wake));
@@ -554,9 +554,9 @@ static void destination_confirm(void) {
         return;
     }
     path_for_api(api, countof(api), dest);
-    DWORD attrs = GetFileAttributesW(api);
+    uint32_t attrs = plat_attrs(api);
     OpsId destination;
-    if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) || !ops_identity(dest, &destination)) {
+    if (attrs == PLAT_ATTR_INVALID || !(attrs & PLAT_ATTR_DIRECTORY) || !ops_identity(dest, &destination)) {
         snprintf(T.error, sizeof T.error, "Choose an available destination folder.");
         return;
     }
@@ -638,8 +638,8 @@ static void pane_sheet(void) {
 }
 
 static void question_answer(OpsConflict how) {
-    DWORD a = GetFileAttributesW(Q.dest);
-    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
+    uint32_t a = plat_attrs(Q.dest);
+    if (a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY))
         paste_start(Q.paths, Q.count, Q.move, Q.from_cut, Q.seq, Q.dest, Q.tab, how, Q.ids, Q.destination);
     else app_toast("That folder isn't there anymore. Nothing was changed.");
     question_close();
@@ -649,19 +649,19 @@ static void question_answer(OpsConflict how) {
 
 static const char *why(uint32_t e) {
     switch (e) {
-    case ERROR_SHARING_VIOLATION:
-    case ERROR_LOCK_VIOLATION: return "it's open in another app";
-    case ERROR_ACCESS_DENIED: return "you don't have permission";
-    case ERROR_DISK_FULL:
-    case ERROR_HANDLE_DISK_FULL: return "there isn't enough space";
-    case ERROR_FILE_NOT_FOUND:
-    case ERROR_PATH_NOT_FOUND: return "it was moved or removed";
-    case ERROR_FILENAME_EXCED_RANGE: return "the path would be too long";
-    case ERROR_WRITE_PROTECT: return "the drive is read-only";
-    case ERROR_DIR_NOT_EMPTY: return "some of what's inside couldn't be moved";
-    case ERROR_NOT_READY:
-    case ERROR_BAD_NETPATH:
-    case ERROR_NETNAME_DELETED: return "the drive or share isn't available";
+    case PLAT_ERR_SHARING_VIOLATION:
+    case PLAT_ERR_LOCK_VIOLATION: return "it's open in another app";
+    case PLAT_ERR_ACCESS_DENIED: return "you don't have permission";
+    case PLAT_ERR_DISK_FULL:
+    case PLAT_ERR_HANDLE_DISK_FULL: return "there isn't enough space";
+    case PLAT_ERR_FILE_NOT_FOUND:
+    case PLAT_ERR_PATH_NOT_FOUND: return "it was moved or removed";
+    case PLAT_ERR_FILENAME_EXCED_RANGE: return "the path would be too long";
+    case PLAT_ERR_WRITE_PROTECT: return "the drive is read-only";
+    case PLAT_ERR_DIR_NOT_EMPTY: return "some of what's inside couldn't be moved";
+    case PLAT_ERR_NOT_READY:
+    case PLAT_ERR_BAD_NETPATH:
+    case PLAT_ERR_NETNAME_DELETED: return "the drive or share isn't available";
     default: return NULL;
     }
 }
@@ -755,7 +755,7 @@ static void stage_update(void) {
     if (!clipboard_stage_done(V.job, &error)) { bare_wake_in(0.1f); return; }
     V.preparing = false;
     if (V.cancelled || error || !tab_by_uid(V.tab)) {
-        if (V.cancelled || error == ERROR_CANCELLED) app_toast("Paste cancelled.");
+        if (V.cancelled || error == PLAT_ERR_CANCELLED) app_toast("Paste cancelled.");
         else if (error) app_toast("Couldn't read the files from the other app (Windows error 0x%08X).", error);
         stage_release();
         return;
@@ -808,7 +808,7 @@ void ui_xfer_update(void) {
         }
         if (X.group_path && !r.aborted && !r.failed && !r.skipped && !X.left_alone) {
             uint32_t error = ops_remove_new_folder(X.group_path, X.group_id);
-            if (error == ERROR_DIR_NOT_EMPTY)
+            if (error == PLAT_ERR_DIR_NOT_EMPTY)
                 snprintf(title + strlen(title), sizeof title - strlen(title), ". The folder still contains other items.");
         }
         app_toast("%s", title);
@@ -862,20 +862,20 @@ void ui_undo(void) {
     char name[NAME_MAX_U8];
     switch (u->kind) {
     case UNDO_NEW: {
-        uint32_t e = ok && ok[0] ? ops_remove_new_folder(u->now[0], u->ids[0]) : ERROR_FILE_NOT_FOUND;
+        uint32_t e = ok && ok[0] ? ops_remove_new_folder(u->now[0], u->ids[0]) : PLAT_ERR_FILE_NOT_FOUND;
         if (!e) app_toast("Removed the new folder \"%s\"", u->what);
-        else if (e == ERROR_DIR_NOT_EMPTY) app_toast("\"%s\" has something in it now, so it was kept.", u->what);
+        else if (e == PLAT_ERR_DIR_NOT_EMPTY) app_toast("\"%s\" has something in it now, so it was kept.", u->what);
         else app_toast("\"%s\" was moved, renamed or removed since, so it was left as it is.", u->what);
         break;
     }
     case UNDO_RENAME: {
         u8_from_w(name, sizeof name, u->back_name[0], -1);
-        uint32_t e = ok && ok[0] ? ops_rename(u->now[0], u->back_name[0]) : ERROR_FILE_NOT_FOUND;
+        uint32_t e = ok && ok[0] ? ops_rename(u->now[0], u->back_name[0]) : PLAT_ERR_FILE_NOT_FOUND;
         if (!e) {
             app_toast("Renamed back to \"%s\"", name);
             if (t && !tab_searching(t)) tab_select_soon(t, name);
             else if (t) tab_reload(t, true);
-        } else if (e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS) {
+        } else if (e == PLAT_ERR_ALREADY_EXISTS || e == PLAT_ERR_FILE_EXISTS) {
             app_toast("Couldn't rename it back: \"%s\" is taken now.", name);
         } else {
             app_toast("\"%s\" was moved or changed since, so it was left as it is.", u->what);

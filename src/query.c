@@ -5,8 +5,8 @@
  * time (the search worker that owns it). */
 #include "query.h"
 #include "util.h"
+#include "plat/plat.h"
 
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,7 +39,7 @@ struct Query {
     wchar_t rel[REL_CAP];             /* scratch: its relative path, lowercased */
 };
 
-static void lower(wchar_t *s, int n) { if (n > 0) CharLowerBuffW(s, (DWORD)n); }
+static void lower(wchar_t *s, int n) { if (n > 0) plat_lower(s, n); }
 
 static wchar_t *wdup_n(const wchar_t *s, int n) {
     wchar_t *d = malloc(sizeof(wchar_t) * (size_t)(n + 2));
@@ -125,23 +125,19 @@ static bool size_point(const wchar_t *s, int n, uint64_t now, uint64_t *lo, uint
 
 /* Local midnight that starts the day containing now, as a UTC FILETIME. */
 static uint64_t local_midnight(uint64_t now) {
-    FILETIME u = { (DWORD)now, (DWORD)(now >> 32) }, l;
-    if (!FileTimeToLocalFileTime(&u, &l)) return now - now % DAY;
-    uint64_t local = (uint64_t)l.dwHighDateTime << 32 | l.dwLowDateTime;
+    uint64_t local;
+    if (!plat_time_local_ft(now, &local)) return now - now % DAY;
     int64_t bias = (int64_t)(local - now);
     return (uint64_t)((int64_t)(local - local % DAY) - bias);
 }
 
 /* A local calendar time as a UTC FILETIME. */
 static bool local_to_utc(int y, int m, int d, uint64_t *out) {
-    SYSTEMTIME st = { 0 }, utc;
-    st.wYear = (WORD)y;
-    st.wMonth = (WORD)m;
-    st.wDay = (WORD)d;
-    FILETIME ft;
-    if (!TzSpecificLocalTimeToSystemTime(NULL, &st, &utc) || !SystemTimeToFileTime(&utc, &ft)) return false;
-    *out = (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
-    return true;
+    PlatDate st = { 0 };
+    st.year = y;
+    st.month = m;
+    st.day = d;
+    return plat_time_from_local(&st, out);
 }
 
 static int read_int(const wchar_t **s, const wchar_t *e, int digits) {
@@ -472,7 +468,7 @@ bool query_goz_text(const Query *q, char *out, int cap) {
             if (t->kind == T_GLOB && t->on_path) continue;
             if (wmemchr(t->text, L'"', (size_t)t->len)) continue;
             u8[k++] = '"';
-            k += WideCharToMultiByte(CP_UTF8, 0, t->text, t->len, u8 + k, (int)sizeof u8 - k - 2, NULL, NULL);
+            k += plat_utf16_to_utf8(t->text, t->len, u8 + k, (int)sizeof u8 - k - 2);
             u8[k++] = '"';
             u8[k] = 0;
             break;
@@ -480,7 +476,8 @@ bool query_goz_text(const Query *q, char *out, int cap) {
             k = snprintf(u8, sizeof u8, "ext:");
             for (const wchar_t *e = t->text; *e && k < (int)sizeof u8 - 4; e += wcslen(e) + 1) {
                 if (e != t->text) u8[k++] = ';';
-                k += WideCharToMultiByte(CP_UTF8, 0, e, -1, u8 + k, (int)sizeof u8 - k - 2, NULL, NULL) - 1;
+                int r = plat_utf16_to_utf8(e, -1, u8 + k, (int)sizeof u8 - k - 2);   /* NUL not counted */
+                k += r || !e[0] ? r : -1;   /* a failure counts -1, as the system's count with the NUL did */
             }
             u8[k] = 0;
             break;
@@ -528,7 +525,7 @@ static bool match(const Query *qc, const QueryItem *it, int *rank, bool path_onl
         q->rel[rl] = 0;
         lower(q->rel, rl);
     }
-    bool dir = (it->attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    bool dir = (it->attrs & PLAT_ATTR_DIRECTORY) != 0;
     int r = QUERY_RANK_OTHER;
     bool ranked = false;
     for (int i = 0; i < q->count; i++) {

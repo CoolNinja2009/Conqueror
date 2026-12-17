@@ -1,5 +1,6 @@
-/* adapter.cpp: 7z.dll's COM interfaces behind the C interface of arc7.h. Only the 7-Zip headers are used (no
- * 7-Zip .cpp file is compiled in). The reference counts are written by hand. No policy here: see engine.c. */
+/* adapter.cpp: 7z.dll's COM interfaces behind the C interface of src/arc/arc7.h. Only the 7-Zip headers are used
+ * (no 7-Zip .cpp file is compiled in). The reference counts are written by hand. No policy here: see
+ * src/arc/engine.c. It is in src/plat/win/ because 7-Zip's headers include the Windows headers. */
 #undef WIN32_LEAN_AND_MEAN       /* 7-Zip's headers need the COM part of windows.h */
 #include "Common/MyInitGuid.h"   /* first: it makes the IID_ values of the headers below real definitions */
 
@@ -11,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "arc7.h"
+#include "../../../arc/arc7.h"
 
 typedef HRESULT(WINAPI *CreateObjectFn)(const GUID *clsid, const GUID *iid, void **out);
 typedef HRESULT(WINAPI *GetNumberOfFormatsFn)(UInt32 *count);

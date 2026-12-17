@@ -6,8 +6,8 @@
  * a hairline; glass stays with navigation, the dock and menus. Meters grow in when Home opens (instantly with
  * reduced motion). Normal keeps Explorer's plain Home (ui_places). */
 #include "app.h"
+#include "plat/plat_ui.h"
 
-#include <shellapi.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -32,25 +32,23 @@ static float grow(float delay) {
 /* ---- pieces ------------------------------------------------------------------------------------------------ */
 
 static const char *greeting(void) {
-    SYSTEMTIME st;
-    GetLocalTime(&st);
-    return st.wHour < 5 ? "Good night" : st.wHour < 12 ? "Good morning" : st.wHour < 18 ? "Good afternoon" : "Good evening";
+    PlatDate st;
+    plat_date_now(&st);
+    return st.hour < 5 ? "Good night" : st.hour < 12 ? "Good morning" : st.hour < 18 ? "Good afternoon" : "Good evening";
 }
 
 static void eyebrow(char *out, int cap) {
-    SYSTEMTIME st;
-    GetLocalTime(&st);
+    PlatDate st;
+    plat_date_now(&st);
     static const char *days[7] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
     static const char *months[12] = { "January", "February", "March", "April", "May", "June", "July", "August",
                                       "September", "October", "November", "December" };
-    snprintf(out, (size_t)cap, "%s  \xC2\xB7  %d %s %d", days[st.wDayOfWeek % 7], st.wDay, months[(st.wMonth + 11) % 12],
-             st.wYear);
+    snprintf(out, (size_t)cap, "%s  \xC2\xB7  %d %s %d", days[st.weekday % 7], st.day, months[(st.month + 11) % 12],
+             st.year);
 }
 
 static void ago(char *out, int cap, uint64_t ft) {
-    FILETIME f;
-    GetSystemTimeAsFileTime(&f);
-    uint64_t now = (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime;
+    uint64_t now = plat_time_now();
     double s = ft && now > ft ? (double)(now - ft) / 1e7 : 0;
     if (s < 60) snprintf(out, (size_t)cap, "just now");
     else if (s < 3600) snprintf(out, (size_t)cap, "%d min ago", (int)(s / 60));
@@ -64,7 +62,7 @@ static float used_of(const Drive *d) {
     return d->ready && d->total ? 1.0f - (float)((double)d->free / (double)d->total) : 0;
 }
 
-static bool counted(const Drive *d) { return d->ready && d->total && d->type != DRIVE_REMOTE && d->type != DRIVE_CDROM; }
+static bool counted(const Drive *d) { return d->ready && d->total && d->type != PLAT_DRIVE_REMOTE && d->type != PLAT_DRIVE_CDROM; }
 
 /* A flat content surface: a tint and a hairline, lifting a little on hover. */
 #define CARD(...) .radius = L.r_card, .color = L.card, .border = 1, .border_color = L.card_border, \
@@ -167,7 +165,7 @@ static void quick_tile(Tab *t, const Place *p, int i, float w) {
     BareColor hue = ui_place_hue(p->glyph);
     BareId id = BARE_IDI("quick", (uint32_t)i);
     bool ring = ui_nav_page_ring(id);
-    char spoken_path[MAX_PATH * 3];
+    char spoken_path[PLAT_PATH_MAX * 3];
     u8_from_w(spoken_path, sizeof spoken_path, p->path, -1);
     bare_column(.id = id, .width = w, .height = 104, .pad = { 14, 14, 12, 14 }, .gap = 4,
                 .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = p->name, .value = spoken_path, .index = i + 1,
@@ -190,7 +188,7 @@ static void quick_tile(Tab *t, const Place *p, int i, float w) {
         bare_box(.height = BARE_GROW);
         bare_text(p->name, .font = app.font, .size = 13.5f, .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true,
                   .ellipsis = true, .shadow = L.text_shadow);
-        char path[MAX_PATH * 3];
+        char path[PLAT_PATH_MAX * 3];
         u8_from_w(path, sizeof path, p->path, -1);
         bare_text(path, .font = app.font, .size = 11, .color = L.faint, .nowrap = true, .ellipsis = true,
                   .shadow = L.text_shadow);
@@ -272,7 +270,7 @@ static void recent_row(const Recent *r, int i) {
         BareState s = bare_this();
         NavState ns = ui_nav_page(id, s.rect);
         if (s.clicked || ns.activate) {
-            if ((intptr_t)ShellExecuteW(GetActiveWindow(), NULL, r->target, NULL, NULL, SW_SHOWNORMAL) <= 32)
+            if (!plat_ui_shell_open(NULL, r->target, NULL, NULL, true))
                 app_toast("Couldn't open %s. It may have moved or been deleted.", r->name);
         }
         if (s.right_clicked || ns.menu) ui_ctx_path(r->target, false);

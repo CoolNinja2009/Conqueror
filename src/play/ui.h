@@ -2,13 +2,12 @@
 #ifndef PLAY_UI_H
 #define PLAY_UI_H
 
-#include <windows.h>
-
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "bare.h"
 #include "mpvlib.h"
+#include "../plat/plat_player_window.h"
 
 #define MAX_TRACKS 64
 #define MAX_CHAPTERS 256
@@ -32,7 +31,6 @@ typedef struct PlaylistEntry {
 
 typedef struct Player {
     mpv_handle *mpv;
-    HWND video, overlay;
     BareFont icons;
     bool quit;
 
@@ -73,8 +71,8 @@ void ui_open_path(const char *path, int index);   /* dropped or chosen: a video,
 
 void ui_frame(void);
 void ui_file_loaded(void);
-bool ui_key(WPARAM vk);       /* keys the controls take before mpv (Esc closes a menu) */
-bool ui_wants_key(WPARAM vk);  /* Bare takes it: Tab walks the controls, Enter and Space press the focused one */
+bool ui_key(PlatPlayKey key);       /* keys the controls take before mpv (Esc closes a menu) */
+bool ui_wants_key(PlatPlayKey key);  /* Bare takes it: Tab walks the controls, Enter and Space press the focused one */
 bool ui_over_controls(void);  /* the mouse is on a control, a menu or the options panel: its clicks aren't mpv's */
 
 #endif

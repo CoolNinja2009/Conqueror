@@ -16,11 +16,12 @@ add_subdirectory(${BARE_DIR} bare)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 if(MSVC)
-    set(SPLORER_WARNINGS /W4 /utf-8)
+    set(SPLORER_WARNINGS /W4 /utf-8 /we4013)   # C4013: a call to an undeclared function is an error
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 else()
     set(SPLORER_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wno-missing-field-initializers
-        -Wno-format-truncation)   # display strings are cut on purpose (snprintf into fixed buffers)
+        -Wno-format-truncation   # display strings are cut on purpose (snprintf into fixed buffers)
+        -Werror=implicit-function-declaration)
 endif()
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 
@@ -47,10 +48,21 @@ else()
     target_compile_options(sqlite3 PRIVATE -w)
 endif()
 
+# The platform layer (src/plat/): every Win32, COM and Shell call of Conqueror, behind small C interfaces. Each
+# subsystem adds its Windows file to src/plat/win/; the glob takes it in. tools/check_plat.cmake fails the build
+# when a file outside src/plat/ includes a Windows header.
+file(GLOB conqueror_plat_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/plat/win/*.c)
+add_library(conqueror_plat STATIC ${conqueror_plat_sources})
+target_include_directories(conqueror_plat PUBLIC src/plat)
+target_compile_options(conqueror_plat PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(conqueror_plat PUBLIC shlwapi shell32 ole32 oleaut32 uuid advapi32 bcrypt windowscodecs gdi32
+    user32 comctl32 uxtheme dwmapi propsys)
+
 # Everything below the UI: filesystem, shell, address bar. No Bare, so the
 # headless tests link it without a window.
 add_library(splorer_core STATIC
     src/util.c
+    src/cmd.c
     src/fs.c
     src/query.c
     src/addr.c
@@ -74,7 +86,7 @@ add_library(splorer_core STATIC
 )
 target_include_directories(splorer_core PUBLIC src)
 target_compile_options(splorer_core PRIVATE ${SPLORER_WARNINGS})
-target_link_libraries(splorer_core PUBLIC shlwapi shell32 ole32 uuid advapi32 bcrypt windowscodecs gdi32 sqlite3)
+target_link_libraries(splorer_core PUBLIC conqueror_plat sqlite3)
 
 add_executable(Conqueror WIN32
     src/main.c
@@ -101,6 +113,8 @@ add_executable(Conqueror WIN32
     src/ui_home.c
     src/ui_context.c
     src/ui_palette.c
+    src/ui_commands.c
+    src/ui_cmdline.c
     src/ui_history.c
     src/ui_settings.c
     src/ui_sizes.c
@@ -110,7 +124,7 @@ add_executable(Conqueror WIN32
     src/app.rc
 )
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
-target_link_libraries(Conqueror PRIVATE splorer_core bare comctl32 uxtheme dwmapi advapi32 user32 gdi32)
+target_link_libraries(Conqueror PRIVATE splorer_core bare)
 if(MSVC)
     target_link_options(Conqueror PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO)   # app.rc carries ours
 else()
@@ -122,7 +136,7 @@ endif()
 # mpv-dev-x86_64 build) is copied next to it, and the installer ships it.
 add_executable(ConquerorPlayer WIN32 src/play/play.c src/play/ui.c src/play/mpvlib.c src/play/thumbs.c src/play/opts.c src/app.rc)
 target_compile_options(ConquerorPlayer PRIVATE ${SPLORER_WARNINGS})
-target_link_libraries(ConquerorPlayer PRIVATE bare dwmapi shell32 user32 gdi32)
+target_link_libraries(ConquerorPlayer PRIVATE conqueror_plat bare)
 # The executable icon is tracked. The optional in-app artwork is generated locally.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/Conqueror.ico")
     target_compile_definitions(Conqueror PRIVATE SPLORER_HAS_ICON)
@@ -245,13 +259,13 @@ if(SPLORER_ARCHIVES)
         VERBATIM)
 endif()
 
-# The VLC playback helper (src/vlc_helper.c). It loads LibVLC 3 at run time, so it builds without VLC. It finds
-# LibVLC in a vlc folder next to it, else in an installed VLC. To ship one: -DSPLORER_VLC_RUNTIME=<a VLC 3.0
-# folder, such as the one in vlc-3.0.x-win64.zip>. Its libvlc.dll, libvlccore.dll, plugins and license notice are
+# The VLC playback helper (src/plat/win/apps/vlc_helper.c, a Windows program as a whole). It loads LibVLC 3 at run
+# time, so it builds without VLC. It finds LibVLC in a vlc folder next to it, else in an installed VLC. To ship one:
+# -DSPLORER_VLC_RUNTIME=<a VLC 3.0 folder, such as the one in vlc-3.0.x-win64.zip>. Its libvlc.dll, libvlccore.dll, plugins and license notice are
 # copied to bin/vlc, and plugins.dat is made there with vlc-cache-gen.
-add_executable(ConquerorVLC WIN32 src/vlc_helper.c)
+add_executable(ConquerorVLC WIN32 src/plat/win/apps/vlc_helper.c)
 target_compile_options(ConquerorVLC PRIVATE ${SPLORER_WARNINGS})
-target_link_libraries(ConquerorVLC PRIVATE user32 gdi32 shell32 advapi32)
+target_link_libraries(ConquerorVLC PRIVATE conqueror_plat)
 if(NOT MSVC)
     target_link_options(ConquerorVLC PRIVATE -municode -mwindows)
 endif()
@@ -278,23 +292,32 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player)
+foreach(name addr fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
     add_test(NAME ${name} COMMAND test_${name})
 endforeach()
 
-# The archive engine (src/arc): adapter.cpp is the only C++ file and the only one that sees 7-Zip's headers.
-# test_arcengine runs the engine in process. Its fixture part needs CONQ_ARC_FIXTURE (a folder made by
-# tools/make_archive_fixture.ps1); without it that part is skipped (exit code 77).
+# The platform rule (AGENTS.md): only src/plat/ may include Windows headers. Every build checks it, and so does ctest.
+# Calls to Windows functions without their headers already fail the build (/we4013).
+add_custom_target(check_plat ALL
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plat.cmake
+    COMMENT "Checking that only src/plat/ uses Windows headers" VERBATIM)
+add_dependencies(splorer_core check_plat)
+add_test(NAME check_plat COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src
+         -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plat.cmake)
+
+# The archive engine (src/arc): src/plat/win/arc7/adapter.cpp is the only C++ file and the only one that sees
+# 7-Zip's headers. test_arcengine runs the engine in process. Its fixture part needs CONQ_ARC_FIXTURE (a folder
+# made by tools/make_archive_fixture.ps1); without it that part is skipped (exit code 77).
 if(SPLORER_ARCHIVES)
     enable_language(CXX)
-    add_library(conq_arcengine STATIC src/arc/adapter.cpp src/arc/engine.c)
+    add_library(conq_arcengine STATIC src/plat/win/arc7/adapter.cpp src/arc/engine.c)
     target_compile_options(conq_arcengine PRIVATE ${SPLORER_WARNINGS})
-    set_source_files_properties(src/arc/adapter.cpp PROPERTIES
+    set_source_files_properties(src/plat/win/arc7/adapter.cpp PROPERTIES
         INCLUDE_DIRECTORIES "${sevenzip_SOURCE_DIR}/CPP" COMPILE_OPTIONS "/EHsc")
-    target_link_libraries(conq_arcengine PUBLIC splorer_core oleaut32 bcrypt)
+    target_link_libraries(conq_arcengine PUBLIC splorer_core)
 
     add_executable(test_arcengine tests/test_arcengine.c)
     target_compile_options(test_arcengine PRIVATE ${SPLORER_WARNINGS})
@@ -307,8 +330,8 @@ if(SPLORER_ARCHIVES)
     # ConquerorArc.exe: the worker process for archive jobs (src/arc/worker.c), next to Conqueror.exe and 7z.dll.
     add_executable(ConquerorArc WIN32 src/arc/worker.c)
     target_compile_options(ConquerorArc PRIVATE ${SPLORER_WARNINGS})
-    target_link_libraries(ConquerorArc PRIVATE conq_arcengine shell32)
-    target_link_options(ConquerorArc PRIVATE /STACK:8388608)
+    target_link_libraries(ConquerorArc PRIVATE conq_arcengine)
+    target_link_options(ConquerorArc PRIVATE /STACK:8388608 /ENTRY:mainCRTStartup)   # worker.c has main
     add_dependencies(ConquerorArc sevenzip_dll)
     add_dependencies(Conqueror ConquerorArc)
     add_dependencies(test_arc ConquerorArc)

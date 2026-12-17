@@ -10,7 +10,6 @@
 #include "query.h"
 #include "sizes.h"
 
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -296,9 +295,7 @@ static void stop_search(Tab *t) {
 }
 
 static uint64_t filetime_now(void) {
-    FILETIME f;
-    GetSystemTimeAsFileTime(&f);
-    return (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime;
+    return plat_time_now();
 }
 
 static FsListing *search_everywhere(Query *q, const FsOptions *o) {
@@ -506,7 +503,7 @@ static void enter(Tab *t) {
     if (t->kind == LOC_DIR) {
         views_apply(t);             /* before listing: the saved order is the one it loads in */
         history_add_w(HIST_LOCATION, t->path);
-        wchar_t archive[MAX_PATH * 4], inner[ADDR_MAX];
+        wchar_t archive[PLAT_PATH_MAX * 4], inner[ADDR_MAX];
         t->arc = arcview_split(t->path, archive, countof(archive), inner, countof(inner));
         t->list = open_listing(t);
         if (!t->arc) {   /* an archive is checked for changes by arcview */

@@ -2,11 +2,12 @@
 #include "addr.h"
 #include "fs.h"
 #include "util.h"
+#include "plat/plat.h"
+#include "plat/plat_launch.h"
 
-#include <windows.h>
-#include <shellapi.h>
 #include <stdio.h>
 #include <string.h>
+#include <wctype.h>
 
 static const wchar_t *skip_space(const wchar_t *s) {
     while (*s == L' ' || *s == L'\t') s++;
@@ -36,8 +37,8 @@ static bool path_shaped(const wchar_t *p) {
 /* Expands %VARS% and makes p absolute against cwd. False if it can't be a path. */
 static bool resolve_path(const wchar_t *p, const wchar_t *cwd, wchar_t *out, int cap) {
     wchar_t expanded[ADDR_MAX];
-    DWORD n = ExpandEnvironmentStringsW(p, expanded, countof(expanded));
-    if (n == 0 || n > countof(expanded)) return false;
+    /* 0 is a failure, or an empty result: only "" gives an empty result here */
+    if (!plat_env_expand(p, expanded, countof(expanded)) && p[0]) return false;
     if (wcschr(expanded, L'%') && wcschr(wcschr(expanded, L'%') + 1, L'%')) return false;   /* unknown variable */
     if (wcspbrk(expanded, L"<>|\"?*")) return false;
     wchar_t joined[ADDR_MAX];
@@ -81,15 +82,12 @@ static bool app_path(const wchar_t *name, wchar_t *out, int cap) {
     exe[countof(exe) - 1] = 0;
     _snwprintf(key, countof(key), L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\%ls", exe);
     key[countof(key) - 1] = 0;
-    HKEY roots[2] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+    PlatRegRoot roots[2] = { PLAT_REG_USER, PLAT_REG_MACHINE };
     for (int i = 0; i < 2; i++) {
         wchar_t raw[ADDR_MAX];
-        DWORD size = sizeof raw;
-        if (RegGetValueW(roots[i], key, NULL, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, raw, &size) !=
-            ERROR_SUCCESS)
-            continue;
+        if (!plat_reg_string(roots[i], key, NULL, false, raw, countof(raw))) continue;
         wchar_t exp[ADDR_MAX], clean[ADDR_MAX];
-        ExpandEnvironmentStringsW(raw, exp, countof(exp));
+        plat_env_expand(raw, exp, countof(exp));
         trim_copy(clean, countof(clean), exp);
         int n = (int)wcslen(clean);
         if (n >= 2 && clean[0] == L'"' && clean[n - 1] == L'"') { clean[n - 1] = 0; memmove(clean, clean + 1, (size_t)n * sizeof(wchar_t)); }
@@ -106,8 +104,7 @@ static bool executable_ext(const wchar_t *name) {
     const wchar_t *dot = wcsrchr(name, L'.');
     if (!dot) return false;
     wchar_t pathext[512];
-    DWORD n = GetEnvironmentVariableW(L"PATHEXT", pathext, countof(pathext));
-    if (n == 0 || n >= countof(pathext)) wcscpy(pathext, L".COM;.EXE;.BAT;.CMD");
+    if (!plat_env_get(L"PATHEXT", pathext, countof(pathext))) wcscpy(pathext, L".COM;.EXE;.BAT;.CMD");
     for (wchar_t *ctx = NULL, *e = wcstok_s(pathext, L";", &ctx); e; e = wcstok_s(NULL, L";", &ctx))
         if (_wcsicmp(e, dot) == 0) return true;
     return false;
@@ -118,17 +115,15 @@ static bool executable_ext(const wchar_t *name) {
 static bool find_program(const wchar_t *name, wchar_t *out, int cap) {
     if (app_path(name, out, cap)) return true;
     wchar_t path[32767];
-    DWORD pn = GetEnvironmentVariableW(L"PATH", path, countof(path));
-    if (pn == 0 || pn >= countof(path)) return false;
+    if (!plat_env_get(L"PATH", path, countof(path))) return false;
     if (has_ext(name)) {
         if (!executable_ext(name)) return false;
-        return SearchPathW(path, name, NULL, (DWORD)cap, out, NULL) > 0;
+        return plat_search_path(path, name, NULL, out, cap) > 0;
     }
     wchar_t pathext[512];
-    DWORD n = GetEnvironmentVariableW(L"PATHEXT", pathext, countof(pathext));
-    if (n == 0 || n >= countof(pathext)) wcscpy(pathext, L".COM;.EXE;.BAT;.CMD");
+    if (!plat_env_get(L"PATHEXT", pathext, countof(pathext))) wcscpy(pathext, L".COM;.EXE;.BAT;.CMD");
     for (wchar_t *ctx = NULL, *e = wcstok_s(pathext, L";", &ctx); e; e = wcstok_s(NULL, L";", &ctx))
-        if (SearchPathW(path, name, e, (DWORD)cap, out, NULL) > 0) return true;
+        if (plat_search_path(path, name, e, out, cap) > 0) return true;
     return false;
 }
 
@@ -142,6 +137,13 @@ void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *r) {
     wchar_t t[ADDR_MAX];
     trim_copy(t, countof(t), text);
     if (!t[0]) { r->kind = ADDR_EMPTY; return; }
+
+    /* ":name": a Conqueror command. It comes first, so no file, folder or program can take it. */
+    if (t[0] == L':') {
+        trim_copy(r->args, countof(r->args), t + 1);
+        r->kind = ADDR_COMMAND;
+        return;
+    }
 
     if (t[0] == L'>') {
         trim_copy(r->args, countof(r->args), t + 1);
@@ -227,9 +229,8 @@ void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *r) {
 }
 
 static void system_cmd(wchar_t *out, int cap) {
-    wchar_t sys[MAX_PATH];
-    UINT n = GetSystemDirectoryW(sys, countof(sys));
-    if (n == 0 || n >= countof(sys)) wcscpy(sys, L"C:\\Windows\\System32");
+    wchar_t sys[PLAT_PATH_MAX];
+    if (!plat_system_dir(sys, countof(sys))) wcscpy(sys, L"C:\\Windows\\System32");
     _snwprintf(out, (size_t)cap, L"%ls\\cmd.exe", sys);
     out[cap - 1] = 0;
 }
@@ -251,7 +252,8 @@ bool addr_build(const AddrResult *r, const wchar_t *cwd, AddrLaunch *o) {
     system_cmd(cmd, countof(cmd));
     wcsncpy(o->workdir, cwd, countof(o->workdir) - 1);
     if (unc) {   /* cmd.exe refuses a UNC working folder: start it in the system folder and pushd */
-        GetSystemDirectoryW(o->workdir, countof(o->workdir));
+        wchar_t sys[countof(o->workdir)];
+        if (plat_system_dir(sys, countof(sys))) wcscpy(o->workdir, sys);
     }
     wchar_t pre[ADDR_MAX * 2 + 200] = L"";
     if (unc) unc_prefix(pre, countof(pre), cwd);
@@ -303,11 +305,10 @@ bool addr_build(const AddrResult *r, const wchar_t *cwd, AddrLaunch *o) {
     return true;
 }
 
-static void win_error(wchar_t *err, int cap, const wchar_t *what, DWORD code) {
+static void win_error(wchar_t *err, int cap, const wchar_t *what, uint32_t code) {
+    char text[512 * 3];
     wchar_t msg[512] = L"";
-    FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, code, 0, msg, countof(msg), NULL);
-    int n = (int)wcslen(msg);
-    while (n > 0 && (msg[n - 1] == L'\n' || msg[n - 1] == L'\r' || msg[n - 1] == L'.')) msg[--n] = 0;
+    if (plat_error_text(code, text, (int)sizeof text) > 0) w_from_u8(msg, countof(msg), text, -1);
     _snwprintf(err, (size_t)cap, L"%ls: %ls", what, msg[0] ? msg : L"failed");
     err[cap - 1] = 0;
 }
@@ -316,13 +317,8 @@ bool addr_open(const wchar_t *path, wchar_t *err, int err_cap) {
     wchar_t dir[ADDR_MAX];
     bool has_dir = (iswalpha(path[0]) && path[1] == L':') || path_is_unc(path);
     if (has_dir) has_dir = path_parent(path, dir, countof(dir));
-    SHELLEXECUTEINFOW sei = { sizeof sei };
-    sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
-    sei.lpFile = path;
-    sei.lpDirectory = has_dir ? dir : NULL;
-    sei.nShow = SW_SHOWNORMAL;
-    if (ShellExecuteExW(&sei)) return true;
-    if (err) win_error(err, err_cap, L"Couldn't open", GetLastError());
+    if (plat_launch_open(path, has_dir ? dir : NULL)) return true;
+    if (err) win_error(err, err_cap, L"Couldn't open", plat_last_error());
     return false;
 }
 
@@ -338,16 +334,15 @@ bool addr_run(const AddrResult *r, const wchar_t *cwd, wchar_t *err, int err_cap
         }
         return false;
     }
-    STARTUPINFOW si = { sizeof si };
-    PROCESS_INFORMATION pi;
     bool console = _wcsicmp(path_leaf(l.app), L"cmd.exe") == 0;
-    if (!CreateProcessW(l.app, l.cmdline, NULL, NULL, FALSE,
-                        CREATE_UNICODE_ENVIRONMENT | (console ? CREATE_NEW_CONSOLE : 0), NULL, l.workdir, &si, &pi)) {
-        if (err) win_error(err, err_cap, L"Couldn't start", GetLastError());
+    PlatProcSpec spec = { .exe = l.app, .cmdline = l.cmdline, .cwd = l.workdir,
+                          .flags = PLAT_PROC_UNICODE_ENV | (console ? PLAT_PROC_NEW_CONSOLE : 0) };
+    PlatProc *p = plat_proc_start(&spec);
+    if (!p) {
+        if (err) win_error(err, err_cap, L"Couldn't start", plat_last_error());
         return false;
     }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    plat_proc_free(p);
     return true;
 }
 
@@ -358,26 +353,26 @@ int addr_suggest(const wchar_t *text, const wchar_t *cwd, wchar_t out[][ADDR_MAX
     for (wchar_t *p = t; *p; p++) if (*p == L'/') *p = L'\\';
     wchar_t *slash = wcsrchr(t, L'\\');
     if (!slash) return 0;   /* a bare word is a command or a name: no folder list */
-    wchar_t prefix[MAX_PATH];
+    wchar_t prefix[PLAT_PATH_MAX];
     wcsncpy(prefix, slash + 1, countof(prefix) - 1);
     prefix[countof(prefix) - 1] = 0;
     slash[1] = 0;
     wchar_t parent[ADDR_MAX];
     if (!resolve_path(t, cwd, parent, countof(parent))) return 0;
     if (path_is_unc(parent) && path_is_root(parent) && !wcschr(parent + 2, L'\\')) return 0;   /* "\\server": no shares list */
-    wchar_t pattern[ADDR_MAX + MAX_PATH], api[ADDR_MAX + 8];
+    wchar_t pattern[ADDR_MAX + PLAT_PATH_MAX], api[ADDR_MAX + 8];
     path_for_api(api, countof(api), parent);
     if (!path_join(pattern, countof(pattern), api, prefix)) return 0;
     wcscat(pattern, L"*");
-    WIN32_FIND_DATAW fd;
-    HANDLE f = FindFirstFileExW(pattern, FindExInfoBasic, &fd, FindExSearchLimitToDirectories, NULL, 0);
-    if (f == INVALID_HANDLE_VALUE) return 0;
+    PlatDir *f = plat_dir_open(pattern, PLAT_DIR_PATTERN);
+    if (!f) return 0;
     int n = 0;
-    do {
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)) continue;
-        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
-        if (path_join(out[n], ADDR_MAX, parent, fd.cFileName)) n++;
-    } while (n < max && FindNextFileW(f, &fd));
-    FindClose(f);
+    PlatDirEntry fd;
+    for (bool more = plat_dir_next(f, &fd); more; more = n < max && plat_dir_next(f, &fd)) {
+        if (!(fd.attrs & PLAT_ATTR_DIRECTORY) || (fd.attrs & PLAT_ATTR_HIDDEN)) continue;
+        if (wcscmp(fd.name, L".") == 0 || wcscmp(fd.name, L"..") == 0) continue;
+        if (path_join(out[n], ADDR_MAX, parent, fd.name)) n++;
+    }
+    plat_dir_close(f);
     return n;
 }

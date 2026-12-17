@@ -4,23 +4,21 @@
  * whatever is dragged over it, finds the folder under the pointer among the zones the UI registered last frame
  * (folder rows and tiles, the list's own folder, pinned folders and drives), and offers Explorer's effect: a move on
  * the same drive, a copy to another, Ctrl copies and Shift moves. Windows draws the drag image and its label
- * ("Move to Documents") through IDropTargetHelper. The drop itself runs through ui_xfer_drop next frame, so it
- * gets the same checks, conflict question, transfer panel and Undo as Paste. A move is done here, so the source is
- * told nothing was left for it to delete (an optimized move).
+ * ("Move to Documents") from the drop description (plat_dnd_describe). The drop itself runs through ui_xfer_drop
+ * next frame, so it gets the same checks, conflict question, transfer panel and Undo as Paste. A move is done here,
+ * so the source is told nothing was left for it to delete (an optimized move).
  *
  * Dragging out: dragging the selection inside the window is drawn by Bare (the highlight and a label at the
- * pointer). Once the pointer leaves the window, the drag goes on in Windows's own loop (SHDoDragDrop) with the
- * shell's data object for the items, so Explorer, the desktop and other apps take them as they would Explorer's.
+ * pointer). Once the pointer leaves the window, the drag goes on in Windows's own loop (plat_dnd_drag_out) with
+ * the shell's data object for the items, so Explorer, the desktop and other apps take them as they would Explorer's.
  *
  * Entries of an archive tab can only be copied. Dropped on a folder in the window, they go through the archive's
  * extract job. Dragged out, they travel in a data object that offers files (CF_HDROP) but extracts them into a
  * temporary folder only when the drop target asks for them (delayed rendering). */
-#define COBJMACROS
-#include <windows.h>
 #include "app.h"
-#include <ole2.h>
-#include <shlobj.h>
-#include <shellapi.h>
+#include "plat/plat.h"
+#include "plat/plat_dnd.h"
+#include "plat/plat_shell.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -119,11 +117,11 @@ static struct {
     bool to_ole;                /* ours left the window: hand it to Windows after this frame */
     wchar_t **paths;
     int count;
-    DWORD allowed;              /* what the source allows */
+    uint32_t allowed;           /* what the source allows (PLAT_DROP_*) */
     BareId hot;
     wchar_t hot_dir[ADDR_MAX];
     bool hot_execute;
-    DWORD effect;               /* what a drop now would do */
+    uint32_t effect;            /* what a drop now would do */
     int refusal;                /* why nothing would: 0, or REFUSE_* */
     BareVec2 at;                /* the pointer, logical window coordinates */
     bool from_arc;              /* entries of an archive tab are dragged (copy only) ... */
@@ -146,9 +144,7 @@ static struct {
 
 static int swallow;             /* frames left in which a click is the end of a drag */
 
-static HWND main_hwnd;
 static bool registered;
-static IDropTargetHelper *helper;
 
 static void free_paths(wchar_t **p, int n) {
     for (int i = 0; p && i < n; i++) free(p[i]);
@@ -163,11 +159,11 @@ static void drag_clear(void) {
 
 bool ui_dnd_active(void) { return D.internal || D.ours; }
 bool ui_dnd_swallow(void) { return swallow > 0 || D.internal; }
-bool ui_dnd_hot(BareId id) { return D.active && D.hot == id && D.effect != DROPEFFECT_NONE; }
+bool ui_dnd_hot(BareId id) { return D.active && D.hot == id && D.effect != PLAT_DROP_NONE; }
 
 static bool same_volume(const wchar_t *a, const wchar_t *b) {
-    wchar_t va[MAX_PATH], vb[MAX_PATH];
-    if (!GetVolumePathNameW(a, va, MAX_PATH) || !GetVolumePathNameW(b, vb, MAX_PATH)) return false;
+    wchar_t va[PLAT_PATH_MAX], vb[PLAT_PATH_MAX];
+    if (!plat_volume_root(a, va, PLAT_PATH_MAX) || !plat_volume_root(b, vb, PLAT_PATH_MAX)) return false;
     return _wcsicmp(va, vb) == 0;
 }
 
@@ -182,25 +178,25 @@ static bool parent_is(const wchar_t *path, const wchar_t *dir) {
 
 /* Explorer's rule: Ctrl copies, Shift moves, Alt (or Ctrl+Shift) would make shortcuts, which Conqueror doesn't;
  * otherwise a move on the same drive and a copy to another. Only what the source allows. */
-static DWORD decide(const wchar_t *dir, bool ctrl, bool shift, bool alt) {
+static uint32_t decide(const wchar_t *dir, bool ctrl, bool shift, bool alt) {
     D.refusal = REFUSE_NONE;
-    if (!dir || !D.count) return DROPEFFECT_NONE;
-    if (alt || (ctrl && shift)) { D.refusal = REFUSE_LINK; return DROPEFFECT_NONE; }
+    if (!dir || !D.count) return PLAT_DROP_NONE;
+    if (alt || (ctrl && shift)) { D.refusal = REFUSE_LINK; return PLAT_DROP_NONE; }
     if (D.from_arc) {   /* archive entries: extracted to a folder, never into an archive */
-        if (ui_arc_in_archive(dir)) { D.refusal = REFUSE_ARCHIVE; return DROPEFFECT_NONE; }
-        return DROPEFFECT_COPY;
+        if (ui_arc_in_archive(dir)) { D.refusal = REFUSE_ARCHIVE; return PLAT_DROP_NONE; }
+        return PLAT_DROP_COPY;
     }
     for (int i = 0; i < D.count; i++)
-        if (ops_inside(dir, D.paths[i])) { D.refusal = REFUSE_ITSELF; return DROPEFFECT_NONE; }
-    if (ui_arc_in_archive(dir)) return D.allowed & DROPEFFECT_COPY;   /* adding to an archive copies */
-    DWORD e = ctrl ? DROPEFFECT_COPY : shift ? DROPEFFECT_MOVE
-            : same_volume(D.paths[0], dir) ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
-    if (!(D.allowed & e)) e = (D.allowed & DROPEFFECT_COPY) ? DROPEFFECT_COPY
-                           : (D.allowed & DROPEFFECT_MOVE) ? DROPEFFECT_MOVE : DROPEFFECT_NONE;
-    if (e == DROPEFFECT_MOVE) {
+        if (ops_inside(dir, D.paths[i])) { D.refusal = REFUSE_ITSELF; return PLAT_DROP_NONE; }
+    if (ui_arc_in_archive(dir)) return D.allowed & PLAT_DROP_COPY;   /* adding to an archive copies */
+    uint32_t e = ctrl ? PLAT_DROP_COPY : shift ? PLAT_DROP_MOVE
+            : same_volume(D.paths[0], dir) ? PLAT_DROP_MOVE : PLAT_DROP_COPY;
+    if (!(D.allowed & e)) e = (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY
+                           : (D.allowed & PLAT_DROP_MOVE) ? PLAT_DROP_MOVE : PLAT_DROP_NONE;
+    if (e == PLAT_DROP_MOVE) {
         bool all_here = true;
         for (int i = 0; i < D.count && all_here; i++) all_here = parent_is(D.paths[i], dir);
-        if (all_here) { D.refusal = REFUSE_HERE; return DROPEFFECT_NONE; }
+        if (all_here) { D.refusal = REFUSE_HERE; return PLAT_DROP_NONE; }
     }
     return e;
 }
@@ -210,7 +206,7 @@ static void dir_name(const wchar_t *dir, char *out, int cap) {
     else u8_from_w(out, cap, path_leaf(dir), -1);
 }
 
-/* ShellExecuteEx gives .exe, .com, .bat and .cmd their ordinary Windows launch behavior.
+/* The shell's "open" (ShellExecuteEx) gives .exe, .com, .bat and .cmd their ordinary Windows launch behavior.
  * Quote each source as one command-line argument; a trailing slash needs doubling. */
 static void open_with_drop(const wchar_t *program, wchar_t *const *paths, int count) {
     enum { LIMIT = 32767 };
@@ -235,179 +231,120 @@ static void open_with_drop(const wchar_t *program, wchar_t *const *paths, int co
     }
     wchar_t workdir[ADDR_MAX];
     bool has_dir = path_parent(program, workdir, countof(workdir));
-    SHELLEXECUTEINFOW sei = { sizeof sei };
-    sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
-    sei.lpVerb = L"open";
-    sei.lpFile = program;
-    sei.lpParameters = args;
-    sei.lpDirectory = has_dir ? workdir : NULL;
-    sei.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&sei)) app_toast("Couldn't open these files with the program (Windows error %lu).", GetLastError());
+    if (!plat_shell_run(program, args, has_dir ? workdir : NULL))
+        app_toast("Couldn't open these files with the program (Windows error %lu).", (unsigned long)plat_last_error());
     free(args);
 }
 
-/* Where the pointer is over the window now, in logical pixels. */
-static BareVec2 pointer_at(POINT screen) {
-    POINT p = screen;
-    if (main_hwnd) ScreenToClient(main_hwnd, &p);
+/* Where the pointer is over the window now, in logical pixels (x, y: the window's pixels). */
+static BareVec2 pointer_at(int x, int y) {
     float k = bare_pixel_scale();
     if (k <= 0) k = 1;
-    return (BareVec2){ (float)p.x / k, (float)p.y / k };
+    return (BareVec2){ (float)x / k, (float)y / k };
 }
 
 static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
     D.at = at;
     const Zone *z = zone_at(at.x, at.y);
     BareId was = D.hot;
-    DWORD was_e = D.effect;
+    uint32_t was_e = D.effect;
     if (z) {
         D.hot = z->id;
         wcsncpy(D.hot_dir, z->dir, ADDR_MAX - 1);
         D.hot_dir[ADDR_MAX - 1] = 0;
         D.hot_execute = z->execute;
         D.refusal = REFUSE_NONE;
-        D.effect = z->execute && D.from_arc ? DROPEFFECT_NONE
-                 : z->execute ? ((D.allowed & DROPEFFECT_LINK) ? DROPEFFECT_LINK :
-                                (D.allowed & DROPEFFECT_COPY) ? DROPEFFECT_COPY : DROPEFFECT_NONE)
+        D.effect = z->execute && D.from_arc ? PLAT_DROP_NONE
+                 : z->execute ? ((D.allowed & PLAT_DROP_LINK) ? PLAT_DROP_LINK :
+                                (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE)
                               : decide(D.hot_dir, ctrl, shift, alt);
     } else {
         D.hot = 0;
         D.hot_dir[0] = 0;
         D.hot_execute = false;
-        D.effect = DROPEFFECT_NONE;
+        D.effect = PLAT_DROP_NONE;
         D.refusal = REFUSE_NONE;
     }
     if (was != D.hot || was_e != D.effect) bare_wake();
 }
 
 /* The label Windows shows under the drag image: "Move to %1" with the folder's name. */
-static void describe(IDataObject *data) {
-    static CLIPFORMAT fmt;
-    if (!fmt) fmt = (CLIPFORMAT)RegisterClipboardFormatW(CFSTR_DROPDESCRIPTION);
-    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPDESCRIPTION));
-    if (!mem) return;
-    DROPDESCRIPTION *d = GlobalLock(mem);
-    if (D.effect != DROPEFFECT_NONE) {
-        d->type = D.hot_execute ? DROPIMAGE_LINK : D.effect == DROPEFFECT_MOVE ? DROPIMAGE_MOVE : DROPIMAGE_COPY;
-        wcscpy(d->szMessage, D.hot_execute ? L"Open with %1" : D.effect == DROPEFFECT_MOVE ? L"Move to %1" : L"Copy to %1");
+static void describe(PlatDragData *data) {
+    if (D.effect != PLAT_DROP_NONE) {
+        PlatDropImage image = D.hot_execute ? PLAT_DROP_IMAGE_LINK
+                            : D.effect == PLAT_DROP_MOVE ? PLAT_DROP_IMAGE_MOVE : PLAT_DROP_IMAGE_COPY;
+        const wchar_t *msg = D.hot_execute ? L"Open with %1"
+                           : D.effect == PLAT_DROP_MOVE ? L"Move to %1" : L"Copy to %1";
         const wchar_t *name = path_is_root(D.hot_dir) ? D.hot_dir : path_leaf(D.hot_dir);
-        wcsncpy(d->szInsert, name, MAX_PATH - 1);
+        plat_dnd_describe(data, image, msg, name);
     } else if (D.refusal == REFUSE_ITSELF) {
-        d->type = DROPIMAGE_NONE;
-        wcscpy(d->szMessage, L"Can't go inside itself");
+        plat_dnd_describe(data, PLAT_DROP_IMAGE_NONE, L"Can't go inside itself", NULL);
     } else {
-        d->type = D.hot ? DROPIMAGE_NONE : DROPIMAGE_INVALID;
+        plat_dnd_describe(data, D.hot ? PLAT_DROP_IMAGE_NONE : PLAT_DROP_IMAGE_INVALID, NULL, NULL);
     }
-    GlobalUnlock(mem);
-    FORMATETC fe = { fmt, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
-    STGMEDIUM sm = { .tymed = TYMED_HGLOBAL, .hGlobal = mem };
-    if (FAILED(IDataObject_SetData(data, &fe, &sm, TRUE))) GlobalFree(mem);
-}
-
-static void set_dword(IDataObject *data, const wchar_t *format, DWORD value) {
-    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
-    if (!mem) return;
-    *(DWORD *)GlobalLock(mem) = value;
-    GlobalUnlock(mem);
-    FORMATETC fe = { (CLIPFORMAT)RegisterClipboardFormatW(format), NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
-    STGMEDIUM sm = { .tymed = TYMED_HGLOBAL, .hGlobal = mem };
-    if (FAILED(IDataObject_SetData(data, &fe, &sm, TRUE))) GlobalFree(mem);
-}
-
-static int read_files(IDataObject *data, wchar_t ***out) {
-    *out = NULL;
-    FORMATETC fe = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
-    STGMEDIUM sm;
-    if (FAILED(IDataObject_GetData(data, &fe, &sm))) return 0;
-    int n = clip_hdrop_read(sm.hGlobal, out);
-    ReleaseStgMedium(&sm);
-    return n;
 }
 
 /* ---- the drop target ---------------------------------------------------------------------------------------------- */
 
-static HRESULT STDMETHODCALLTYPE dt_query(IDropTarget *self, REFIID riid, void **out) {
-    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDropTarget)) {
-        *out = self;
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG STDMETHODCALLTYPE dt_addref(IDropTarget *self) { (void)self; return 2; }   /* lives as long as the app */
-static ULONG STDMETHODCALLTYPE dt_release(IDropTarget *self) { (void)self; return 1; }
-
-static void keys_of(DWORD ks, bool *ctrl, bool *shift, bool *alt) {
-    *ctrl = (ks & MK_CONTROL) != 0;
-    *shift = (ks & MK_SHIFT) != 0;
-    *alt = (ks & MK_ALT) != 0;
+static void keys_of(uint32_t ks, bool *ctrl, bool *shift, bool *alt) {
+    *ctrl = (ks & PLAT_DRAG_CTRL) != 0;
+    *shift = (ks & PLAT_DRAG_SHIFT) != 0;
+    *alt = (ks & PLAT_DRAG_ALT) != 0;
 }
 
-static HRESULT STDMETHODCALLTYPE dt_enter(IDropTarget *self, IDataObject *data, DWORD ks, POINTL pt, DWORD *effect) {
-    (void)self;
+static uint32_t dt_enter(PlatDragData *data, uint32_t ks, int x, int y, uint32_t allowed) {
     if (!D.ours) {
         drag_clear();
-        D.count = read_files(data, &D.paths);
+        D.count = plat_dnd_files(data, &D.paths);
     }
     D.active = D.count > 0;
-    D.allowed = *effect;
+    D.allowed = allowed;
     bool c, s, a;
     keys_of(ks, &c, &s, &a);
-    POINT p = { pt.x, pt.y };
-    if (D.active) retarget(pointer_at(p), c, s, a);
-    *effect = D.active ? D.effect : DROPEFFECT_NONE;
+    if (D.active) retarget(pointer_at(x, y), c, s, a);
+    uint32_t effect = D.active ? D.effect : PLAT_DROP_NONE;
     if (D.active) describe(data);
-    if (helper) IDropTargetHelper_DragEnter(helper, main_hwnd, data, &p, *effect);
-    return S_OK;
+    return effect;
 }
 
-static HRESULT STDMETHODCALLTYPE dt_over(IDropTarget *self, DWORD ks, POINTL pt, DWORD *effect) {
-    (void)self;
-    POINT p = { pt.x, pt.y };
-    if (D.active) {
-        D.allowed = *effect;
-        bool c, s, a;
-        keys_of(ks, &c, &s, &a);
-        retarget(pointer_at(p), c, s, a);
-        *effect = D.effect;
-    } else {
-        *effect = DROPEFFECT_NONE;
-    }
-    if (helper) IDropTargetHelper_DragOver(helper, &p, *effect);
-    return S_OK;
+static uint32_t dt_over(uint32_t ks, int x, int y, uint32_t allowed) {
+    if (!D.active) return PLAT_DROP_NONE;
+    D.allowed = allowed;
+    bool c, s, a;
+    keys_of(ks, &c, &s, &a);
+    retarget(pointer_at(x, y), c, s, a);
+    return D.effect;
 }
 
-static HRESULT STDMETHODCALLTYPE dt_leave(IDropTarget *self) {
-    (void)self;
-    if (helper) IDropTargetHelper_DragLeave(helper);
+static void dt_leave(void) {
     if (D.ours) {               /* ours went back out: keep the list for when it returns */
         D.active = true;
         D.hot = 0;
-        D.effect = DROPEFFECT_NONE;
+        D.effect = PLAT_DROP_NONE;
     } else {
         drag_clear();
     }
     bare_wake();
-    return S_OK;
 }
 
-static HRESULT STDMETHODCALLTYPE dt_drop(IDropTarget *self, IDataObject *data, DWORD ks, POINTL pt, DWORD *effect) {
-    (void)self;
-    POINT p = { pt.x, pt.y };
-    DWORD e = DROPEFFECT_NONE;
+static uint32_t dt_drop_at(uint32_t ks, int x, int y, uint32_t allowed) {
+    uint32_t e = PLAT_DROP_NONE;
     if (D.active) {
-        D.allowed = *effect;
+        D.allowed = allowed;
         bool c, s, a;
         keys_of(ks, &c, &s, &a);
-        retarget(pointer_at(p), c, s, a);
+        retarget(pointer_at(x, y), c, s, a);
         e = D.effect;
     }
-    if (helper) IDropTargetHelper_Drop(helper, data, &p, e);
-    if (e != DROPEFFECT_NONE && !P.waiting) {
+    return e;
+}
+
+static uint32_t dt_drop(PlatDragData *data, uint32_t e) {
+    if (e != PLAT_DROP_NONE && !P.waiting) {
         P.waiting = true;
         P.paths = D.paths;      /* taken over */
         P.count = D.count;
-        P.move = e == DROPEFFECT_MOVE;
+        P.move = e == PLAT_DROP_MOVE;
         P.execute = D.hot_execute;
         P.arc_tab = D.from_arc ? D.arc_tab : NULL;
         wcsncpy(P.dir, D.hot_dir, ADDR_MAX - 1);
@@ -415,174 +352,42 @@ static HRESULT STDMETHODCALLTYPE dt_drop(IDropTarget *self, IDataObject *data, D
         D.paths = NULL;
         D.count = 0;
     }
-    if (e == DROPEFFECT_MOVE) {
+    if (e == PLAT_DROP_MOVE) {
         /* Conqueror moves the items itself: the source must not delete anything afterwards */
-        set_dword(data, CFSTR_PERFORMEDDROPEFFECT, DROPEFFECT_NONE);
-        set_dword(data, CFSTR_LOGICALPERFORMEDDROPEFFECT, DROPEFFECT_MOVE);
-        e = DROPEFFECT_NONE;
+        plat_dnd_report_moved(data);
+        e = PLAT_DROP_NONE;
     }
-    *effect = e;
     bool ours = D.ours;
     drag_clear();
-    D.ours = ours;              /* SHDoDragDrop is still returning */
+    D.ours = ours;              /* the system's drag loop is still returning */
     swallow = 2;
     bare_wake();
-    return S_OK;
+    return e;
 }
 
-static IDropTargetVtbl dt_vtbl = { dt_query, dt_addref, dt_release, dt_enter, dt_over, dt_leave, dt_drop };
-static IDropTarget drop_target = { &dt_vtbl };
-
-static BOOL CALLBACK find_window(HWND w, LPARAM out) {
-    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
-    *(HWND *)out = w;
-    return FALSE;
-}
+static const PlatDropTarget drop_target = { dt_enter, dt_over, dt_leave, dt_drop_at, dt_drop, ui_dnd_log };
 
 static void register_target(void) {
     if (registered) return;
-    HWND w = NULL;
-    EnumThreadWindows(GetCurrentThreadId(), find_window, (LPARAM)&w);
-    if (!w) return;
-    main_hwnd = w;
-    wchar_t cls[64] = L"";
-    GetClassNameW(w, cls, 64);
-    ui_dnd_log("window %p class %ls", (void *)w, cls);
-    RevokeDragDrop(w);          /* SDL's own, which only passes file names on */
-    if (SUCCEEDED(RegisterDragDrop(w, &drop_target))) registered = true;
-    if (!helper)
-        CoCreateInstance(&CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &IID_IDropTargetHelper, (void **)&helper);
+    registered = plat_dnd_register(&drop_target);
 }
 
 /* ---- dragging out ------------------------------------------------------------------------------------------------- */
 
 /* ---- archive entries: files made when the drop target asks ---------------------------------------------------- */
 
-/* A data object that wraps the shell's own (SHCreateDataObject), which keeps what Windows sets on it during the drag
- * (the drag image, the drop description). CF_HDROP is answered here: the first request extracts the entries. The
- * object owns the ArcDrag, so a target that keeps the object after the drag still finds it. */
-typedef struct ArcData {
-    IDataObject iface;
-    LONG refs;
-    IDataObject *inner;
-    ArcDrag *drag;
-} ArcData;
-
-#define AD(self) ((ArcData *)(self))
-
-static HRESULT STDMETHODCALLTYPE ad_query(IDataObject *self, REFIID riid, void **out) {
-    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDataObject)) {
-        *out = self;
-        InterlockedIncrement(&AD(self)->refs);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;   /* not the inner object's async interface: the copy must ask through GetData */
-}
-static ULONG STDMETHODCALLTYPE ad_addref(IDataObject *self) { return (ULONG)InterlockedIncrement(&AD(self)->refs); }
-static ULONG STDMETHODCALLTYPE ad_release(IDataObject *self) {
-    LONG n = InterlockedDecrement(&AD(self)->refs);
-    if (n == 0) {
-        IDataObject_Release(AD(self)->inner);
-        ui_arc_drag_end(AD(self)->drag);
-        free(self);
-    }
-    return (ULONG)n;
-}
-
-static bool is_hdrop(const FORMATETC *fe) {
-    return fe && fe->cfFormat == CF_HDROP && (fe->tymed & TYMED_HGLOBAL) && fe->dwAspect == DVASPECT_CONTENT;
-}
-
-/* A DROPFILES block with wide paths, ended by an empty one. */
-static HGLOBAL hdrop_of(const wchar_t *const *paths, int n) {
-    size_t chars = 1;
-    for (int i = 0; i < n; i++) chars += wcslen(paths[i]) + 1;
-    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPFILES) + chars * sizeof(wchar_t));
-    DROPFILES *df = mem ? GlobalLock(mem) : NULL;
-    if (!df) { if (mem) GlobalFree(mem); return NULL; }
-    df->pFiles = sizeof(DROPFILES);
-    df->fWide = TRUE;
-    wchar_t *at = (wchar_t *)(df + 1);
-    for (int i = 0; i < n; i++) {
-        size_t k = wcslen(paths[i]) + 1;
-        memcpy(at, paths[i], k * sizeof(wchar_t));
-        at += k;
-    }
-    GlobalUnlock(mem);
-    return mem;
-}
-
-static HRESULT STDMETHODCALLTYPE ad_get(IDataObject *self, FORMATETC *fe, STGMEDIUM *sm) {
-    if (!is_hdrop(fe)) return IDataObject_GetData(AD(self)->inner, fe, sm);
-    const wchar_t *const *paths;
+/* The data object owns the ArcDrag, so a target that keeps the object after the drag still finds it. */
+static int arc_files(void *ctx, const wchar_t *const **paths) {
     ui_dnd_log("archive files asked for");
-    int n = ui_arc_drag_files(AD(self)->drag, &paths);
-    if (!n) return E_FAIL;
-    HGLOBAL mem = hdrop_of(paths, n);
-    if (!mem) return E_OUTOFMEMORY;
-    memset(sm, 0, sizeof *sm);
-    sm->tymed = TYMED_HGLOBAL;
-    sm->hGlobal = mem;
-    return S_OK;
+    return ui_arc_drag_files((ArcDrag *)ctx, paths);
 }
-static HRESULT STDMETHODCALLTYPE ad_get_here(IDataObject *self, FORMATETC *fe, STGMEDIUM *sm) {
-    if (is_hdrop(fe)) return DATA_E_FORMATETC;
-    return IDataObject_GetDataHere(AD(self)->inner, fe, sm);
-}
-static HRESULT STDMETHODCALLTYPE ad_query_get(IDataObject *self, FORMATETC *fe) {
-    if (is_hdrop(fe)) return S_OK;
-    return IDataObject_QueryGetData(AD(self)->inner, fe);
-}
-static HRESULT STDMETHODCALLTYPE ad_canonical(IDataObject *self, FORMATETC *in, FORMATETC *out) {
-    return IDataObject_GetCanonicalFormatEtc(AD(self)->inner, in, out);
-}
-static HRESULT STDMETHODCALLTYPE ad_set(IDataObject *self, FORMATETC *fe, STGMEDIUM *sm, BOOL release) {
-    if (is_hdrop(fe)) return E_NOTIMPL;
-    return IDataObject_SetData(AD(self)->inner, fe, sm, release);
-}
-static HRESULT STDMETHODCALLTYPE ad_enum(IDataObject *self, DWORD dir, IEnumFORMATETC **out) {
-    return IDataObject_EnumFormatEtc(AD(self)->inner, dir, out);   /* the inner object holds a CF_HDROP stand-in */
-}
-static HRESULT STDMETHODCALLTYPE ad_advise(IDataObject *self, FORMATETC *fe, DWORD f, IAdviseSink *s, DWORD *c) {
-    (void)self; (void)fe; (void)f; (void)s; (void)c;
-    return OLE_E_ADVISENOTSUPPORTED;
-}
-static HRESULT STDMETHODCALLTYPE ad_unadvise(IDataObject *self, DWORD c) { (void)self; (void)c; return OLE_E_ADVISENOTSUPPORTED; }
-static HRESULT STDMETHODCALLTYPE ad_enum_advise(IDataObject *self, IEnumSTATDATA **out) {
-    (void)self;
-    *out = NULL;
-    return OLE_E_ADVISENOTSUPPORTED;
-}
-
-static IDataObjectVtbl ad_vtbl = { ad_query, ad_addref, ad_release, ad_get, ad_get_here, ad_query_get, ad_canonical,
-                                   ad_set, ad_enum, ad_advise, ad_unadvise, ad_enum_advise };
-
-/* Takes the drag: the object frees it. */
-static IDataObject *arc_data(ArcDrag *drag) {
-    ArcData *o = calloc(1, sizeof *o);
-    if (!o || FAILED(SHCreateDataObject(NULL, 0, NULL, NULL, &IID_IDataObject, (void **)&o->inner))) {
-        free(o);
-        ui_arc_drag_end(drag);
-        return NULL;
-    }
-    o->iface.lpVtbl = &ad_vtbl;
-    o->refs = 1;
-    o->drag = drag;
-    const wchar_t *none = L"";
-    HGLOBAL stand_in = hdrop_of(&none, 0);   /* so the format list names files; never handed out */
-    FORMATETC fe = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
-    STGMEDIUM sm = { .tymed = TYMED_HGLOBAL, .hGlobal = stand_in };
-    if (stand_in && FAILED(IDataObject_SetData(o->inner, &fe, &sm, TRUE))) GlobalFree(stand_in);
-    set_dword(&o->iface, CFSTR_PREFERREDDROPEFFECT, DROPEFFECT_COPY);
-    return &o->iface;
-}
+static void arc_end(void *ctx) { ui_arc_drag_end((ArcDrag *)ctx); }
 
 /* The shell's data object for the items, as Explorer makes for its own: files, shell IDs and the drag image. */
 static void drag_out(void) {
-    IDataObject *obj = NULL;
+    PlatDragData *obj = NULL;
     if (D.arc) {
-        obj = arc_data(D.arc);
+        obj = plat_dnd_lazy_files(arc_files, arc_end, D.arc);   /* takes the drag: the object frees it */
         D.arc = NULL;           /* the object owns it now */
     } else {
         obj = clip_shell_data((const wchar_t *const *)D.paths, D.count);
@@ -592,19 +397,13 @@ static void drag_out(void) {
     D.ours = true;
     D.active = true;
     D.hot = 0;
-    D.effect = DROPEFFECT_NONE;
-    DWORD done = DROPEFFECT_NONE;
-    SHDoDragDrop(main_hwnd, obj, NULL, D.allowed ? D.allowed : DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK,
-                 &done);
-    IDataObject_Release(obj);
-    ui_dnd_log("windows drag done, effect %lu", done);
+    D.effect = PLAT_DROP_NONE;
+    uint32_t done = plat_dnd_drag_out(obj, D.allowed ? D.allowed : PLAT_DROP_COPY | PLAT_DROP_MOVE | PLAT_DROP_LINK);
+    ui_dnd_log("windows drag done, effect %u", done);
     drag_clear();
     swallow = 2;
     /* Windows's loop took the button's release: tell the window so it doesn't think the button is still down */
-    POINT p;
-    GetCursorPos(&p);
-    ScreenToClient(main_hwnd, &p);
-    PostMessageW(main_hwnd, WM_LBUTTONUP, 0, MAKELPARAM(p.x, p.y));
+    plat_dnd_end_button();
     for (int i = 0; i < app.tab_count; i++)
         if (app.tabs[i]->kind == LOC_DIR) tab_reload(app.tabs[i], false);
     bare_wake();
@@ -651,17 +450,14 @@ void ui_dnd_start(Tab *t) {
     D.arc_tab = t->arc ? t : NULL;
     D.paths = list;
     D.count = n;
-    D.allowed = D.from_arc ? DROPEFFECT_COPY : DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+    D.allowed = D.from_arc ? PLAT_DROP_COPY : PLAT_DROP_COPY | PLAT_DROP_MOVE | PLAT_DROP_LINK;
     D.active = true;
     D.internal = true;
     app.menu = MENU_NONE;
     ui_dnd_log("start %d items, first %ls", n, list[0]);
 }
 
-static bool button_down(void) {
-    int vk = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
-    return (GetAsyncKeyState(vk) & 0x8000) != 0;
-}
+static bool button_down(void) { return plat_dnd_button_down(); }
 
 void ui_dnd_frame(void) {
     zones_publish();
@@ -678,20 +474,20 @@ void ui_dnd_frame(void) {
         P.arc_tab = NULL;
     }
     if (!D.internal) return;
-    POINT sp;
-    GetCursorPos(&sp);
-    BareVec2 at = pointer_at(sp);
+    int sx, sy;
+    plat_dnd_cursor(&sx, &sy);
+    BareVec2 at = pointer_at(sx, sy);
     bool ctrl = bare_key_down(BARE_KEY_CTRL), shift = bare_key_down(BARE_KEY_SHIFT), alt = bare_key_down(BARE_KEY_ALT);
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { ui_dnd_log("escape"); drag_clear(); swallow = 2; return; }
     if (!button_down()) {
         retarget(at, ctrl, shift, alt);
-        ui_dnd_log("release at %.0f,%.0f effect %lu into %ls", at.x, at.y, D.effect, D.hot_dir);
-        DWORD e = D.effect;
-        if (e != DROPEFFECT_NONE && D.from_arc) {
+        ui_dnd_log("release at %.0f,%.0f effect %u into %ls", at.x, at.y, D.effect, D.hot_dir);
+        uint32_t e = D.effect;
+        if (e != PLAT_DROP_NONE && D.from_arc) {
             ui_arc_extract_selected_to(D.arc_tab, D.hot_dir);
-        } else if (e != DROPEFFECT_NONE) {
+        } else if (e != PLAT_DROP_NONE) {
             if (D.hot_execute) open_with_drop(D.hot_dir, D.paths, D.count);
-            else ui_xfer_drop((const wchar_t *const *)D.paths, D.count, e == DROPEFFECT_MOVE, D.hot_dir);
+            else ui_xfer_drop((const wchar_t *const *)D.paths, D.count, e == PLAT_DROP_MOVE, D.hot_dir);
         }
         drag_clear();
         swallow = 2;
@@ -728,11 +524,11 @@ void ui_dnd_overlay(void) {
     }
     uint32_t glyph = IC_COPY;
     BareColor tint = L.accent;
-    if (D.effect != DROPEFFECT_NONE) {
+    if (D.effect != PLAT_DROP_NONE) {
         dir_name(D.hot_dir, where, sizeof where);
         if (D.hot_execute) snprintf(label, sizeof label, "Open with %s", where);
-        else snprintf(label, sizeof label, "%s to %s", D.effect == DROPEFFECT_MOVE ? "Move" : "Copy", where);
-        glyph = D.hot_execute ? IC_DOC : D.effect == DROPEFFECT_MOVE ? IC_CUT : IC_COPY;
+        else snprintf(label, sizeof label, "%s to %s", D.effect == PLAT_DROP_MOVE ? "Move" : "Copy", where);
+        glyph = D.hot_execute ? IC_DOC : D.effect == PLAT_DROP_MOVE ? IC_CUT : IC_COPY;
     } else if (D.refusal == REFUSE_ITSELF) {
         snprintf(label, sizeof label, "Can't go inside itself");
         glyph = IC_WARN;

@@ -6,6 +6,7 @@
 #include "test.h"
 #include "arc.h"
 #include "arcview.h"
+#include "plat/plat_proc.h"
 
 #include <stdlib.h>
 
@@ -398,7 +399,8 @@ TEST(cancel_and_stopped_worker) {
 
     j = start_slow_update();
     CHECK(!arc_finished(j, NULL));
-    CHECK(TerminateProcess((HANDLE)arc_test_process(j), 9));
+    CHECK(arc_test_process(j) != NULL);
+    plat_proc_kill(arc_test_process(j), 9);   /* the worker's job: the worker stops */
     r = wait_end(j);
     arc_free(j);
     CHECK(r.status == ARC_WORKER_STOPPED);

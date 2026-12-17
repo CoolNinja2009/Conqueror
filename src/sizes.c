@@ -1,8 +1,7 @@
 /* sizes.c: folder sizes at a glance (Milestone 5). See sizes.h and docs/plans/m5-folder-sizes.md.
  *
  * One lock (S.lock) protects the entries, the two hash tables, the queue and the watch list. No code holds the
- * lock during a scan, a database call, a Win32 call that can wait, or the wake callback. */
-#include <windows.h>
+ * lock during a scan, a database call, a system call that can wait, or the wake callback. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +10,8 @@
 #include "db.h"
 #include "ops.h"
 #include "util.h"
+#include "plat/plat.h"
+#include "plat/plat_watch.h"
 
 #define MAX_ENTRIES   20000      /* rows kept in the database */
 #define MAX_QUEUE     256
@@ -38,8 +39,8 @@ typedef struct Entry {
     SizeWhy fail;               /* not SIZE_WHY_NONE: the last calculation in this run failed */
     bool queued, running, forced, changed_during;
     Prio prio;
-    volatile LONG cancel;
-    volatile LONG64 wanted_at;  /* now_ms() of the last sizes_want */
+    PlatAtomic cancel;
+    PlatAtomic64 wanted_at;     /* now_ms() of the last sizes_want */
     uint64_t last_change, last_end;
 } Entry;
 
@@ -47,29 +48,29 @@ typedef struct Watch {
     wchar_t *dir, *norm;
     int refs;
     bool closing;
-    HANDLE h;
-    OVERLAPPED ov;
-    void *buf;
+    PlatWatch *pw;              /* NULL: not started yet, or failed */
+    bool failed;                /* could not be watched: not tried again */
 } Watch;
 
 static struct {
     bool loaded;
-    SRWLOCK lock;
-    CONDITION_VARIABLE work;
+    PlatLock lock;
+    PlatCond work;
     Entry **e;
     int count, cap;
     int *by_key, *by_norm;      /* open addressing, -1 = free; size is a power of two */
     int hcap;
     int queue[MAX_QUEUE];
     int queued;
-    volatile LONG64 revision;
+    PlatAtomic64 revision;
     bool stopping;
     bool auto_on;
     void (*wake)(void);
-    HANDLE workers[WORKERS];
-    HANDLE watcher, control;
+    PlatThread *workers[WORKERS];
+    PlatThread *watcher;
+    PlatEvent *control;
     Watch watch[MAX_WATCH];
-} S = { .lock = SRWLOCK_INIT, .work = CONDITION_VARIABLE_INIT };
+} S = { .lock = PLAT_LOCK_INIT, .work = PLAT_COND_INIT };
 
 /* ---- paths ---- */
 
@@ -82,7 +83,7 @@ static wchar_t *norm_of(const wchar_t *p) {
         r[0] = r[1] = L'\\';
         memcpy(r + 2, p + 8, (n + 1) * sizeof *r);
         p = r;
-        CharLowerBuffW(r, (DWORD)wcslen(r));
+        plat_lower(r, (int)wcslen(r));
         size_t k = wcslen(r);
         while (k > 0 && (r[k - 1] == L'\\' || r[k - 1] == L'/')) r[--k] = 0;
         return r;
@@ -91,7 +92,7 @@ static wchar_t *norm_of(const wchar_t *p) {
     wchar_t *r = _wcsdup(p);
     if (!r) return NULL;
     for (wchar_t *c = r; *c; c++) if (*c == L'/') *c = L'\\';
-    CharLowerBuffW(r, (DWORD)wcslen(r));
+    plat_lower(r, (int)wcslen(r));
     size_t k = wcslen(r);
     while (k > 0 && r[k - 1] == L'\\') r[--k] = 0;
     return r;
@@ -295,7 +296,7 @@ static bool load_job(sqlite3 *db, void *ctx) {
 /* ---- queue ---- */
 
 static void bump(void) {
-    InterlockedIncrement64(&S.revision);
+    plat_atomic_inc64(&S.revision);
 }
 
 /* With the lock held. */
@@ -327,7 +328,7 @@ static void enqueue(Entry *e, Prio prio, bool forced) {
     e->forced = forced;
     e->prio = prio;
     S.queue[S.queued++] = index;
-    WakeConditionVariable(&S.work);
+    plat_cond_wake(&S.work);
 }
 
 /* With the lock held: the next request, or NULL. Removes automatic requests that were not wanted lately. */
@@ -362,13 +363,13 @@ static Entry *dequeue(void) {
 static void progress(const DirSize *d, void *ctx) {
     (void)d;
     Entry *e = ctx;
-    if (!e->forced && now_ms() - (uint64_t)e->wanted_at > DROP_RUN_MS) InterlockedExchange(&e->cancel, 1);
+    if (!e->forced && now_ms() - (uint64_t)e->wanted_at > DROP_RUN_MS) plat_atomic_set(&e->cancel, 1);
 }
 
-static SizeWhy why_of_error(DWORD err) {
+static SizeWhy why_of_error(uint32_t err) {
     switch (err) {
-    case ERROR_ACCESS_DENIED: return SIZE_WHY_DENIED;
-    case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: case ERROR_INVALID_NAME: case ERROR_DIRECTORY:
+    case PLAT_ERR_ACCESS_DENIED: return SIZE_WHY_DENIED;
+    case PLAT_ERR_FILE_NOT_FOUND: case PLAT_ERR_PATH_NOT_FOUND: case PLAT_ERR_INVALID_NAME: case PLAT_ERR_DIRECTORY:
         return SIZE_WHY_GONE;
     default: return SIZE_WHY_OFFLINE;   /* not ready, bad net path, network name deleted, device removed */
     }
@@ -376,31 +377,31 @@ static SizeWhy why_of_error(DWORD err) {
 
 /* The root of a path is there (the drive or the share answers). No call waits long for a local drive. */
 static bool root_present(const wchar_t *path) {
-    wchar_t root[MAX_PATH];
+    wchar_t root[PLAT_PATH_MAX];
     const wchar_t *p = path;
     if (!wcsncmp(p, L"\\\\?\\", 4) && wcsncmp(p, L"\\\\?\\UNC\\", 8)) p += 4;
     if (p[0] && p[1] == L':') {
-        _snwprintf(root, MAX_PATH, L"%lc:\\", p[0]);
-        return GetFileAttributesW(root) != INVALID_FILE_ATTRIBUTES;
+        _snwprintf(root, PLAT_PATH_MAX, L"%lc:\\", p[0]);
+        return plat_attrs(root) != PLAT_ATTR_INVALID;
     }
     return true;
 }
 
-static DWORD WINAPI worker(void *arg) {
+static unsigned worker(void *arg) {
     (void)arg;
     for (;;) {
-        AcquireSRWLockExclusive(&S.lock);
+        plat_lock(&S.lock);
         Entry *e = NULL;
-        while (!S.stopping && !(e = dequeue())) SleepConditionVariableSRW(&S.work, &S.lock, 1000, 0);
-        if (S.stopping) { ReleaseSRWLockExclusive(&S.lock); return 0; }
+        while (!S.stopping && !(e = dequeue())) plat_cond_wait(&S.work, &S.lock, 1000);
+        if (S.stopping) { plat_unlock(&S.lock); return 0; }
         e->running = true;
         e->changed_during = false;
-        InterlockedExchange(&e->cancel, 0);
+        plat_atomic_set(&e->cancel, 0);
         bool forced = e->forced;
         wchar_t *path = _wcsdup(e->path);
         uint32_t volume = e->volume;
         uint64_t id = e->id;
-        ReleaseSRWLockExclusive(&S.lock);
+        plat_unlock(&S.lock);
         bump();
         if (S.wake) S.wake();
 
@@ -409,22 +410,22 @@ static DWORD WINAPI worker(void *arg) {
         SizeWhy fail = SIZE_WHY_NONE;
         bool link = false, persist = false;
         uint64_t t0 = now_ms();
-        if (!forced) SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+        if (!forced) plat_thread_priority(NULL, PLAT_PRIORITY_BACKGROUND_BEGIN);
         OpsId oid;
-        DWORD attrs = path ? GetFileAttributesW(path) : INVALID_FILE_ATTRIBUTES;
+        uint32_t attrs = path ? plat_attrs(path) : PLAT_ATTR_INVALID;
         if (!path) fail = SIZE_WHY_GONE;
-        else if (attrs == INVALID_FILE_ATTRIBUTES) {
-            DWORD err = GetLastError();
+        else if (attrs == PLAT_ATTR_INVALID) {
+            uint32_t err = plat_last_error();
             fail = root_present(path) ? why_of_error(err) : SIZE_WHY_OFFLINE;
-        } else if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) fail = SIZE_WHY_GONE;
-        else if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) link = true;
+        } else if (!(attrs & PLAT_ATTR_DIRECTORY)) fail = SIZE_WHY_GONE;
+        else if (attrs & PLAT_ATTR_REPARSE_POINT) link = true;
         else {
             persist = ops_identity(path, &oid) && (uint32_t)oid.volume == volume && oid.file == id;
             st = dirsize_scan(path, &e->cancel, progress, e, &d);
             switch (st) {
             case DIRSIZE_OK:
                 /* Skipped folders can mean that the drive went away during the scan. */
-                if (d.skipped && (!root_present(path) || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES))
+                if (d.skipped && (!root_present(path) || plat_attrs(path) == PLAT_ATTR_INVALID))
                     fail = SIZE_WHY_OFFLINE;
                 break;
             case DIRSIZE_CANCELLED: break;
@@ -434,11 +435,11 @@ static DWORD WINAPI worker(void *arg) {
                 break;
             }
         }
-        if (!forced) SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+        if (!forced) plat_thread_priority(NULL, PLAT_PRIORITY_BACKGROUND_END);
         uint64_t took = now_ms() - t0;
         free(path);
 
-        AcquireSRWLockExclusive(&S.lock);
+        plat_lock(&S.lock);
         e->running = false;
         e->forced = false;
         e->last_end = now_ms();
@@ -467,7 +468,7 @@ static DWORD WINAPI worker(void *arg) {
                 if (e->stale) post_row(e, 1);
             }
         }
-        ReleaseSRWLockExclusive(&S.lock);
+        plat_unlock(&S.lock);
         bump();
         if (S.wake) S.wake();
     }
@@ -506,128 +507,102 @@ void sizes_invalidate_path(const wchar_t *path) {
     if (!S.loaded || !path) return;
     wchar_t *n = norm_of(path);
     if (!n) return;
-    AcquireSRWLockExclusive(&S.lock);
+    plat_lock(&S.lock);
     int k = stale_up(n, now_ms());
-    ReleaseSRWLockExclusive(&S.lock);
+    plat_unlock(&S.lock);
     free(n);
     if (k) { bump(); if (S.wake) S.wake(); }
 }
 
 /* ---- watcher ---- */
 
-static bool watch_arm(Watch *w) {
-    memset(&w->ov, 0, sizeof w->ov);
-    w->ov.hEvent = w->ov.hEvent ? w->ov.hEvent : CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!w->ov.hEvent) return false;
-    ResetEvent(w->ov.hEvent);
-    return ReadDirectoryChangesW(w->h, w->buf, WATCH_BUF, TRUE,
-                                 FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
-                                 FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE,
-                                 NULL, &w->ov, NULL) != 0;
-}
-
 static void watch_close(Watch *w) {
-    if (w->h && w->h != INVALID_HANDLE_VALUE) {
-        CancelIoEx(w->h, &w->ov);
-        DWORD n;
-        GetOverlappedResult(w->h, &w->ov, &n, TRUE);
-        CloseHandle(w->h);
-    }
-    if (w->ov.hEvent) CloseHandle(w->ov.hEvent);
-    free(w->buf);
+    plat_watch_close(w->pw);
     free(w->dir);
     free(w->norm);
     memset(w, 0, sizeof *w);
 }
 
-/* With the lock held: the records of one completed read. */
-static void watch_records(Watch *w, DWORD bytes) {
+/* With the lock held: the records of one completed read. overflow: the list of changes was lost. */
+static void watch_records(Watch *w, bool overflow) {
     uint64_t now = now_ms();
-    if (!bytes) {
+    if (overflow) {
         /* The buffer overflowed: anything below the folder can have changed. */
         for (int i = 0; i < S.count; i++)
             if (norm_inside(w->norm, S.e[i]->norm, false)) mark_stale(S.e[i], now);
         stale_up(w->norm, now);
         return;
     }
-    const FILE_NOTIFY_INFORMATION *r = w->buf;
-    for (;;) {
-        int len = (int)(r->FileNameLength / sizeof(WCHAR));
+    size_t pos = 0;
+    const wchar_t *name;
+    int len;
+    while (plat_watch_item(w->pw, &pos, &name, &len)) {
         size_t dn = wcslen(w->norm);
         wchar_t *full = malloc((dn + (size_t)len + 2) * sizeof *full);
         if (full) {
             memcpy(full, w->norm, dn * sizeof *full);
             full[dn] = L'\\';
-            memcpy(full + dn + 1, r->FileName, (size_t)len * sizeof *full);
+            memcpy(full + dn + 1, name, (size_t)len * sizeof *full);
             full[dn + 1 + (size_t)len] = 0;
-            CharLowerBuffW(full + dn + 1, (DWORD)len);
+            plat_lower(full + dn + 1, len);
             /* The parent of the item that changed, and every folder above it. */
             wchar_t *cut = wcsrchr(full, L'\\');
             if (cut) *cut = 0;
             stale_up(full, now);
             free(full);
         }
-        if (!r->NextEntryOffset) break;
-        r = (const FILE_NOTIFY_INFORMATION *)((const char *)r + r->NextEntryOffset);
     }
 }
 
-static DWORD WINAPI watcher(void *arg) {
+static unsigned watcher(void *arg) {
     (void)arg;
     for (;;) {
-        HANDLE ev[MAX_WATCH + 1];
+        void *ev[MAX_WATCH + 1];
         int slot[MAX_WATCH + 1], n = 0;
-        AcquireSRWLockExclusive(&S.lock);
+        plat_lock(&S.lock);
         if (S.stopping) {
             for (int i = 0; i < MAX_WATCH; i++) if (S.watch[i].dir) watch_close(&S.watch[i]);
-            ReleaseSRWLockExclusive(&S.lock);
+            plat_unlock(&S.lock);
             return 0;
         }
         for (int i = 0; i < MAX_WATCH; i++) {
             Watch *w = &S.watch[i];
             if (!w->dir) continue;
             if (w->closing) { watch_close(w); continue; }
-            if (!w->h) {
+            if (!w->pw && !w->failed) {
                 wchar_t api[32768];
                 path_for_api(api, countof(api), w->dir);
-                w->h = CreateFileW(api, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                   NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
-                w->buf = w->h != INVALID_HANDLE_VALUE ? malloc(WATCH_BUF) : NULL;
-                if (!w->buf || !watch_arm(w)) {
-                    /* Not watched: the totals below it stay not verified. */
-                    if (w->h != INVALID_HANDLE_VALUE && w->h) { CloseHandle(w->h); }
-                    free(w->buf);
-                    w->buf = NULL;
-                    w->h = INVALID_HANDLE_VALUE;
-                    continue;
-                }
+                w->pw = plat_watch_items_start(api, true, PLAT_WATCH_FILE_NAME | PLAT_WATCH_DIR_NAME |
+                                                          PLAT_WATCH_SIZE | PLAT_WATCH_WRITE, WATCH_BUF);
+                /* Not watched: the totals below it stay not verified. */
+                if (!w->pw) w->failed = true;
             }
-            if (w->h == INVALID_HANDLE_VALUE) continue;
-            ev[n] = w->ov.hEvent;
+            if (!w->pw) continue;
+            ev[n] = w->pw;
             slot[n++] = i;
         }
         ev[n] = S.control;
-        ReleaseSRWLockExclusive(&S.lock);
+        plat_unlock(&S.lock);
 
-        DWORD r = WaitForMultipleObjects((DWORD)n + 1, ev, FALSE, INFINITE);
-        if (r == WAIT_OBJECT_0 + (DWORD)n) continue;          /* control: the list changed or stopping */
-        if (r >= WAIT_OBJECT_0 + (DWORD)n) { Sleep(50); continue; }
-        AcquireSRWLockExclusive(&S.lock);
-        Watch *w = &S.watch[slot[r - WAIT_OBJECT_0]];
+        int r = plat_wait_any(ev, n + 1, PLAT_FOREVER);
+        if (r == n) continue;                                 /* control: the list changed or stopping */
+        if (r < 0) { plat_sleep(50); continue; }
+        plat_lock(&S.lock);
+        Watch *w = &S.watch[slot[r]];
         bool changed = false;
-        if (w->dir && !w->closing && w->h != INVALID_HANDLE_VALUE) {
-            DWORD bytes = 0;
-            BOOL ok = GetOverlappedResult(w->h, &w->ov, &bytes, FALSE);
-            if (ok || GetLastError() == ERROR_NOTIFY_ENUM_DIR) { watch_records(w, ok ? bytes : 0); changed = true; }
-            if (!watch_arm(w)) {
+        if (w->dir && !w->closing && w->pw) {
+            PlatWatchResult res = plat_watch_result(w->pw);
+            if (res != PLAT_WATCH_FAILED) { watch_records(w, res == PLAT_WATCH_OVERFLOW); changed = true; }
+            if (!plat_watch_next(w->pw)) {
                 /* The folder went away or the drive was removed. */
-                CloseHandle(w->h);
-                w->h = INVALID_HANDLE_VALUE;
+                plat_watch_close(w->pw);
+                w->pw = NULL;
+                w->failed = true;
                 stale_up(w->norm, now_ms());
                 changed = true;
             }
         }
-        ReleaseSRWLockExclusive(&S.lock);
+        plat_unlock(&S.lock);
         if (changed) { bump(); if (S.wake) S.wake(); }
     }
 }
@@ -636,7 +611,7 @@ void sizes_watch(const wchar_t *dir) {
     if (!S.loaded || !dir || sizes_place(dir) != SIZE_PLACE_LOCAL) return;
     wchar_t *n = norm_of(dir);
     if (!n) return;
-    AcquireSRWLockExclusive(&S.lock);
+    plat_lock(&S.lock);
     int free_slot = -1;
     for (int i = 0; i < MAX_WATCH; i++) {
         Watch *w = &S.watch[i];
@@ -651,9 +626,9 @@ void sizes_watch(const wchar_t *dir) {
         w->refs = 1;
         if (!w->dir) { free(w->norm); w->norm = NULL; }
     }
-    ReleaseSRWLockExclusive(&S.lock);
+    plat_unlock(&S.lock);
     free(n);
-    if (free_slot >= 0) SetEvent(S.control);
+    if (free_slot >= 0) plat_event_set(S.control);
 }
 
 void sizes_unwatch(const wchar_t *dir) {
@@ -661,7 +636,7 @@ void sizes_unwatch(const wchar_t *dir) {
     wchar_t *n = norm_of(dir);
     if (!n) return;
     bool signal = false;
-    AcquireSRWLockExclusive(&S.lock);
+    plat_lock(&S.lock);
     for (int i = 0; i < MAX_WATCH; i++) {
         Watch *w = &S.watch[i];
         if (!w->dir || w->closing || wcscmp(w->norm, n)) continue;
@@ -673,9 +648,9 @@ void sizes_unwatch(const wchar_t *dir) {
             if (norm_inside(n, S.e[k]->norm, false)) S.e[k]->verified = false;
         break;
     }
-    ReleaseSRWLockExclusive(&S.lock);
+    plat_unlock(&S.lock);
     free(n);
-    if (signal) SetEvent(S.control);
+    if (signal) plat_event_set(S.control);
 }
 
 /* ---- places ---- */
@@ -683,64 +658,62 @@ void sizes_unwatch(const wchar_t *dir) {
 typedef struct Place { wchar_t *norm; SizePlace place; } Place;
 static struct { Place *p; int count, cap; wchar_t **sync; int nsync; bool sync_read; } P;
 
+#define SYNC_ROOTS L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SyncRootManager"
+
+/* One value of a sync root's UserSyncRoots key: the folder of the sync root. */
+static bool sync_root_value(const wchar_t *name, const wchar_t *data, void *user) {
+    (void)name;
+    (void)user;
+    wchar_t **a = realloc(P.sync, sizeof *a * (size_t)(P.nsync + 1));
+    if (!a) return false;
+    P.sync = a;
+    if ((P.sync[P.nsync] = norm_of(data))) P.nsync++;
+    return true;
+}
+
+static bool sync_root_key(const wchar_t *name, void *user) {
+    (void)user;
+    wchar_t sub[700];
+    _snwprintf(sub, countof(sub), L"%ls\\%ls\\UserSyncRoots", SYNC_ROOTS, name);
+    sub[countof(sub) - 1] = 0;
+    plat_reg_values(PLAT_REG_MACHINE, sub, sync_root_value, NULL);
+    return true;
+}
+
 static void read_sync_roots(void) {
     P.sync_read = true;
-    HKEY key;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SyncRootManager",
-                      0, KEY_READ, &key) != ERROR_SUCCESS) return;
-    wchar_t name[512];
-    for (DWORD i = 0;; i++) {
-        DWORD nl = countof(name);
-        if (RegEnumKeyExW(key, i, name, &nl, NULL, NULL, NULL, NULL) != ERROR_SUCCESS) break;
-        HKEY roots;
-        wchar_t sub[600];
-        _snwprintf(sub, countof(sub), L"%ls\\UserSyncRoots", name);
-        if (RegOpenKeyExW(key, sub, 0, KEY_READ, &roots) != ERROR_SUCCESS) continue;
-        for (DWORD k = 0;; k++) {
-            wchar_t vn[256], data[1024];
-            DWORD vl = countof(vn), dl = sizeof data - sizeof(wchar_t), type;
-            if (RegEnumValueW(roots, k, vn, &vl, NULL, &type, (BYTE *)data, &dl) != ERROR_SUCCESS) break;
-            if (type != REG_SZ && type != REG_EXPAND_SZ) continue;
-            data[dl / sizeof(wchar_t)] = 0;
-            wchar_t **a = realloc(P.sync, sizeof *a * (size_t)(P.nsync + 1));
-            if (!a) break;
-            P.sync = a;
-            if ((P.sync[P.nsync] = norm_of(data))) P.nsync++;
-        }
-        RegCloseKey(roots);
-    }
-    RegCloseKey(key);
+    plat_reg_subkeys(PLAT_REG_MACHINE, SYNC_ROOTS, sync_root_key, NULL);
 }
 
 SizePlace sizes_place(const wchar_t *dir) {
     if (!dir || !*dir) return SIZE_PLACE_ON_DEMAND;
     wchar_t *n = norm_of(dir);
     if (!n) return SIZE_PLACE_ON_DEMAND;
-    AcquireSRWLockExclusive(&S.lock);
+    plat_lock(&S.lock);
     for (int i = 0; i < P.count; i++)
-        if (!wcscmp(P.p[i].norm, n)) { SizePlace r = P.p[i].place; ReleaseSRWLockExclusive(&S.lock); free(n); return r; }
-    ReleaseSRWLockExclusive(&S.lock);
+        if (!wcscmp(P.p[i].norm, n)) { SizePlace r = P.p[i].place; plat_unlock(&S.lock); free(n); return r; }
+    plat_unlock(&S.lock);
 
     SizePlace place = SIZE_PLACE_ON_DEMAND;
     if (n[0] && n[1] == L':' && (n[2] == 0 || n[2] == L'\\')) {
         wchar_t root[4] = { n[0], L':', L'\\', 0 };
-        if (GetDriveTypeW(root) == DRIVE_FIXED) place = SIZE_PLACE_LOCAL;
+        if (plat_drive_type(root) == PLAT_DRIVE_FIXED) place = SIZE_PLACE_LOCAL;
         if (place == SIZE_PLACE_LOCAL) {
-            AcquireSRWLockExclusive(&S.lock);
+            plat_lock(&S.lock);
             if (!P.sync_read) read_sync_roots();
             for (int i = 0; i < P.nsync; i++)
                 if (norm_inside(P.sync[i], n, true)) { place = SIZE_PLACE_ON_DEMAND; break; }
-            ReleaseSRWLockExclusive(&S.lock);
+            plat_unlock(&S.lock);
         }
     }
-    AcquireSRWLockExclusive(&S.lock);
+    plat_lock(&S.lock);
     if (P.count == P.cap) {
         int cap = P.cap ? P.cap * 2 : 64;
         Place *a = realloc(P.p, sizeof *a * (size_t)cap);
         if (a) { P.p = a; P.cap = cap; }
     }
     if (P.count < P.cap && P.count < 4096) { P.p[P.count].norm = n; P.p[P.count++].place = place; n = NULL; }
-    ReleaseSRWLockExclusive(&S.lock);
+    plat_unlock(&S.lock);
     free(n);
     return place;
 }
@@ -753,32 +726,32 @@ void sizes_load(void (*wake)(void)) {
     S.auto_on = db_get_bool("sizes.auto", true);
     S.stopping = false;
     if (db_status() != DB_CLOSED) db_call(load_job, NULL);   /* the writer thread fills the entries */
-    S.control = CreateEventW(NULL, FALSE, FALSE, NULL);
-    for (int i = 0; i < WORKERS; i++) S.workers[i] = CreateThread(NULL, 0, worker, NULL, 0, NULL);
-    S.watcher = CreateThread(NULL, 0, watcher, NULL, 0, NULL);
+    S.control = plat_event_new(false, false);
+    for (int i = 0; i < WORKERS; i++) S.workers[i] = plat_thread_start(worker, NULL);
+    S.watcher = plat_thread_start(watcher, NULL);
     S.loaded = true;
     bump();
 }
 
 void sizes_free(void) {
     if (!S.loaded) return;
-    AcquireSRWLockExclusive(&S.lock);
+    plat_lock(&S.lock);
     S.stopping = true;
-    for (int i = 0; i < S.count; i++) InterlockedExchange(&S.e[i]->cancel, 1);
-    ReleaseSRWLockExclusive(&S.lock);
-    WakeAllConditionVariable(&S.work);
-    SetEvent(S.control);
-    HANDLE all[WORKERS + 1];
+    for (int i = 0; i < S.count; i++) plat_atomic_set(&S.e[i]->cancel, 1);
+    plat_unlock(&S.lock);
+    plat_cond_wake_all(&S.work);
+    plat_event_set(S.control);
+    void *all[WORKERS + 1];
     int n = 0;
     for (int i = 0; i < WORKERS; i++) if (S.workers[i]) all[n++] = S.workers[i];
     if (S.watcher) all[n++] = S.watcher;
-    bool done = WaitForMultipleObjects((DWORD)n, all, TRUE, 2000) == WAIT_OBJECT_0;
-    for (int i = 0; i < n; i++) CloseHandle(all[i]);
+    bool done = plat_wait_all(all, n, 2000);
+    for (int i = 0; i < n; i++) plat_thread_free(all[i]);
     memset(S.workers, 0, sizeof S.workers);
     S.watcher = NULL;
     S.loaded = false;
     if (!done) return;   /* a thread is still in a slow call: keep the shared state; the process exits now */
-    CloseHandle(S.control);
+    plat_event_free(S.control);
     S.control = NULL;
     for (int i = 0; i < S.count; i++) { free(S.e[i]->path); free(S.e[i]->norm); free(S.e[i]); }
     free(S.e);
@@ -798,9 +771,9 @@ bool sizes_auto(void) { return S.loaded ? S.auto_on : db_get_bool("sizes.auto", 
 
 void sizes_set_auto(bool on) {
     db_set_bool("sizes.auto", on);
-    AcquireSRWLockExclusive(&S.lock);
+    plat_lock(&S.lock);
     S.auto_on = on;
-    ReleaseSRWLockExclusive(&S.lock);
+    plat_unlock(&S.lock);
     bump();
     if (S.wake) S.wake();
 }
@@ -808,10 +781,10 @@ void sizes_set_auto(bool on) {
 uint64_t sizes_revision(void) { return (uint64_t)S.revision; }
 
 int sizes_pending(void) {
-    AcquireSRWLockShared(&S.lock);
+    plat_lock_shared(&S.lock);
     int n = S.queued;
     for (int i = 0; i < S.count; i++) if (S.e[i]->running) n++;
-    ReleaseSRWLockShared(&S.lock);
+    plat_unlock_shared(&S.lock);
     return n;
 }
 
@@ -848,19 +821,19 @@ static SizeInfo info_of(const Entry *e) {
 }
 
 SizeInfo sizes_get(uint32_t volume, uint64_t id) {
-    AcquireSRWLockShared(&S.lock);
+    plat_lock_shared(&S.lock);
     SizeInfo s = info_of(find_key(volume, id));
-    ReleaseSRWLockShared(&S.lock);
+    plat_unlock_shared(&S.lock);
     return s;
 }
 
 bool sizes_get_path(const wchar_t *path, SizeInfo *out) {
     wchar_t *n = norm_of(path);
     if (!n) return false;
-    AcquireSRWLockShared(&S.lock);
+    plat_lock_shared(&S.lock);
     Entry *e = find_norm(n);
     if (e) *out = info_of(e);
-    ReleaseSRWLockShared(&S.lock);
+    plat_unlock_shared(&S.lock);
     free(n);
     return e != NULL;
 }
@@ -875,10 +848,10 @@ static Entry *entry_for(uint32_t volume, uint64_t id, const wchar_t *path) {
 void sizes_want(uint32_t volume, uint64_t id, const wchar_t *path, SizePlace place) {
     if (!S.loaded || !path || !*path) return;
     uint64_t now = now_ms();
-    AcquireSRWLockExclusive(&S.lock);
+    plat_lock(&S.lock);
     Entry *e = entry_for(volume, id, path);
     if (e) {
-        e->wanted_at = (LONG64)now;
+        e->wanted_at = (int64_t)now;
         e->on_demand = place == SIZE_PLACE_ON_DEMAND;
         if (S.auto_on && !e->on_demand && !e->link && !e->fail && !e->queued && !e->running) {
             if (!e->has_total) enqueue(e, PRIO_MISSING, false);
@@ -889,20 +862,20 @@ void sizes_want(uint32_t volume, uint64_t id, const wchar_t *path, SizePlace pla
             } else if (!e->verified && !e->last_end) enqueue(e, PRIO_UNVERIFIED, false);
         }
     }
-    ReleaseSRWLockExclusive(&S.lock);
+    plat_unlock(&S.lock);
 }
 
 void sizes_calculate(uint32_t volume, uint64_t id, const wchar_t *path) {
     if (!S.loaded || !path || !*path) return;
-    AcquireSRWLockExclusive(&S.lock);
+    plat_lock(&S.lock);
     Entry *e = entry_for(volume, id, path);
     if (e) {
-        e->wanted_at = (LONG64)now_ms();
+        e->wanted_at = (int64_t)now_ms();
         e->fail = SIZE_WHY_NONE;
         e->link = false;
         enqueue(e, PRIO_FORCED, true);
     }
-    ReleaseSRWLockExclusive(&S.lock);
+    plat_unlock(&S.lock);
     bump();
     if (S.wake) S.wake();
 }

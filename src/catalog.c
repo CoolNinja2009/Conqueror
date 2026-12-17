@@ -1,46 +1,50 @@
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "catalog.h"
 #include "util.h"
+#include "plat/plat.h"
+#include "plat/plat_fsinfo.h"
+#include "plat/plat_watch.h"
 
 enum { DISK_PATH = 32768 };
 
 static struct {
-    SRWLOCK lock;
-    HANDLE wake, worker;
+    PlatLock lock;
+    PlatEvent *wake;
+    PlatThread *worker;
     wchar_t *roots[CATALOG_ROOT_MAX];
     bool ready[CATALOG_ROOT_MAX];
     int count;
-    volatile LONG revision;
-    volatile LONG completed;
+    PlatAtomic revision;
+    PlatAtomic completed;
     bool paused, remove, quit;
     char *filename;
     void (*wake_ui)(void);
-} C = { .lock = SRWLOCK_INIT };
+} C = { .lock = PLAT_LOCK_INIT };
 
 /* A volume serial and directory file ID guard against reusing an indexed path on a different mounted disk. */
 static bool root_identity(const wchar_t *root, char out[96]) {
     wchar_t disk[DISK_PATH];
     path_for_api(disk, countof(disk), root);
-    HANDLE h = CreateFileW(disk, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    FILE_ID_INFO id;
-    bool ok = GetFileInformationByHandleEx(h, FileIdInfo, &id, sizeof id) != FALSE;
+    PlatFile *h = plat_file_open(disk, PLAT_OPEN_LIST | PLAT_OPEN_ATTRS | PLAT_SHARE_ALL | PLAT_OPEN_DIR);
+    if (!h) return false;
+    uint64_t volume;
+    uint8_t id[16];
+    bool ok = plat_file_id128(h, &volume, id);
     if (ok) {
-        snprintf(out, 96, "%016llx", (unsigned long long)id.VolumeSerialNumber);
-        for (int i = 0; i < 16; i++) snprintf(out + 16 + i * 2, 3, "%02x", (unsigned)id.FileId.Identifier[i]);
+        snprintf(out, 96, "%016llx", (unsigned long long)volume);
+        for (int i = 0; i < 16; i++) snprintf(out + 16 + i * 2, 3, "%02x", (unsigned)id[i]);
     } else {
-        BY_HANDLE_FILE_INFORMATION basic;
-        if (GetFileInformationByHandle(h, &basic)) {
-            snprintf(out, 96, "serial-%08lx-%08lx-%08lx", basic.dwVolumeSerialNumber, basic.nFileIndexHigh, basic.nFileIndexLow);
+        PlatFileIndex basic;
+        if (plat_file_index(h, &basic)) {
+            snprintf(out, 96, "serial-%08lx-%08lx-%08lx", (unsigned long)basic.volume, (unsigned long)(basic.index >> 32),
+                     (unsigned long)(basic.index & 0xFFFFFFFFu));
             ok = true;
         }
     }
-    CloseHandle(h);
+    plat_file_close(h);
     return ok;
 }
 
@@ -67,10 +71,10 @@ sqlite3 *catalog_reader(void) { return open_index(true); }
 
 sqlite3_stmt *catalog_paths(sqlite3 *db, const wchar_t *root, int *skipped) {
     bool available = false;
-    AcquireSRWLockShared(&C.lock);
+    plat_lock_shared(&C.lock);
     for (int i = 0; i < C.count; i++)
         if (C.ready[i] && !wcscmp(C.roots[i], root)) { available = true; break; }
-    ReleaseSRWLockShared(&C.lock);
+    plat_unlock_shared(&C.lock);
     if (!available) return NULL;
     char id[96];
     if (!root_identity(root, id)) return NULL;
@@ -92,21 +96,22 @@ sqlite3_stmt *catalog_paths(sqlite3 *db, const wchar_t *root, int *skipped) {
     return st;
 }
 
-typedef struct PendingDir { struct PendingDir *next; wchar_t path[]; } PendingDir;
+typedef struct PendingDir { struct PendingDir *next; wchar_t *path; } PendingDir;   /* path follows the struct */
 
 static bool queue_dir(PendingDir **head, const wchar_t *path) {
     size_t chars = wcslen(path) + 1;
     PendingDir *entry = malloc(sizeof *entry + chars * sizeof(wchar_t));
     if (!entry) return false;
     entry->next = *head;
+    entry->path = (wchar_t *)(entry + 1);
     memcpy(entry->path, path, chars * sizeof(wchar_t));
     *head = entry;
     return true;
 }
 
-static bool current(LONG revision) { return InterlockedCompareExchange(&C.revision, 0, 0) == revision; }
+static bool current(long revision) { return plat_atomic_get(&C.revision) == revision; }
 
-static bool scan_paths(sqlite3_stmt *put, const wchar_t *root, LONG revision, int *skipped) {
+static bool scan_paths(sqlite3_stmt *put, const wchar_t *root, long revision, int *skipped) {
     PendingDir *pending = NULL;
     bool ok = queue_dir(&pending, root);
     wchar_t search[DISK_PATH], api[DISK_PATH], full[DISK_PATH];
@@ -114,30 +119,31 @@ static bool scan_paths(sqlite3_stmt *put, const wchar_t *root, LONG revision, in
         PendingDir *dir = pending;
         pending = dir->next;
         path_for_api(api, countof(api), dir->path);
-        WIN32_FIND_DATAW row;
-        HANDLE find = path_join(search, countof(search), api, L"*")
-            ? FindFirstFileExW(search, FindExInfoBasic, &row, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH)
-            : INVALID_HANDLE_VALUE;
-        if (find != INVALID_HANDLE_VALUE) {
-            DWORD error = ERROR_NO_MORE_FILES;
+        PlatDirEntry row;
+        PlatDir *find = path_join(search, countof(search), api, L"*")
+            ? plat_dir_open(search, PLAT_DIR_PATTERN | PLAT_DIR_LARGE_FETCH)
+            : NULL;
+        if (find) {
+            plat_dir_next(find, &row);   /* the first item, which plat_dir_open read */
+            uint32_t error = PLAT_ERR_NO_MORE_FILES;
             while (ok && current(revision)) {
-                if (wcscmp(row.cFileName, L".") && wcscmp(row.cFileName, L"..")) {
-                    ok = path_join(full, countof(full), dir->path, row.cFileName);
+                if (wcscmp(row.name, L".") && wcscmp(row.name, L"..")) {
+                    ok = path_join(full, countof(full), dir->path, row.name);
                     char *u8 = ok ? u8_dup_w(full) : NULL;
                     if (u8) {
                         sqlite3_bind_text(put, 2, u8, -1, SQLITE_TRANSIENT);
                         ok = sqlite3_step(put) == SQLITE_DONE;
                         sqlite3_reset(put);
                         free(u8);
-                        if (ok && (row.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
-                            !(row.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) ok = queue_dir(&pending, full);
+                        if (ok && (row.attrs & PLAT_ATTR_DIRECTORY) &&
+                            !(row.attrs & PLAT_ATTR_REPARSE_POINT)) ok = queue_dir(&pending, full);
                     } else ok = false;
                 }
-                if (!FindNextFileW(find, &row)) { error = GetLastError(); break; }
+                if (!plat_dir_next(find, &row)) { error = plat_last_error(); break; }
             }
-            if (error != ERROR_NO_MORE_FILES) ok = false;
-            FindClose(find);
-        } else if (GetLastError() != ERROR_FILE_NOT_FOUND) {
+            if (error != PLAT_ERR_NO_MORE_FILES) ok = false;
+            plat_dir_close(find);
+        } else if (plat_last_error() != PLAT_ERR_FILE_NOT_FOUND) {
             if (!wcscmp(dir->path, root)) ok = false;
             else (*skipped)++;
         }
@@ -147,7 +153,7 @@ static bool scan_paths(sqlite3_stmt *put, const wchar_t *root, LONG revision, in
     return ok && current(revision);
 }
 
-static bool record_root(sqlite3 *db, const wchar_t *root, LONG revision) {
+static bool record_root(sqlite3 *db, const wchar_t *root, long revision) {
     char id[96], verified[96];
     if (!current(revision) || !root_identity(root, id)) return false;
     char *path = u8_dup_w(root);
@@ -183,67 +189,73 @@ static bool record_root(sqlite3 *db, const wchar_t *root, LONG revision) {
     return false;
 }
 
-static void set_ready(int i, LONG revision, bool ready) {
-    AcquireSRWLockExclusive(&C.lock);
+static void set_ready(int i, long revision, bool ready) {
+    plat_lock(&C.lock);
     if (current(revision)) {
         if (ready && !C.ready[i]) {
-            InterlockedIncrement(&C.completed);
+            plat_atomic_inc(&C.completed);
             if (C.wake_ui) C.wake_ui();
         }
         C.ready[i] = ready;
     }
-    ReleaseSRWLockExclusive(&C.lock);
+    plat_unlock(&C.lock);
 }
 
-static DWORD WINAPI maintain(void *arg) {
+/* True while no change came to watch w since it was armed. */
+static bool unchanged(PlatWatch *w) {
+    void *o[1] = { w };
+    return plat_wait_any(o, 1, 0) == PLAT_WAIT_TIMEOUT;
+}
+
+static unsigned maintain(void *arg) {
     (void)arg;
     sqlite3 *db = open_index(false);
     if (!db) return 0;
     for (;;) {
         wchar_t *roots[CATALOG_ROOT_MAX] = { 0 };
-        AcquireSRWLockExclusive(&C.lock);
+        plat_lock(&C.lock);
         bool quit = C.quit, paused = C.paused, remove = C.remove;
         C.remove = false;
-        LONG revision = C.revision;
+        long revision = C.revision;
         int count = paused ? 0 : C.count;
         memset(C.ready, 0, sizeof C.ready);
         for (int i = 0; i < count; i++) roots[i] = w_dup(C.roots[i]);
-        ResetEvent(C.wake);
-        ReleaseSRWLockExclusive(&C.lock);
+        plat_event_reset(C.wake);
+        plat_unlock(&C.lock);
         if (remove) sqlite3_exec(db, "DELETE FROM roots; DELETE FROM paths; VACUUM", NULL, NULL, NULL);
         if (quit) break;
 
-        HANDLE signal[CATALOG_ROOT_MAX + 1] = { C.wake };
+        void *signal[CATALOG_ROOT_MAX + 1] = { C.wake };
         int watched = 1, watching[CATALOG_ROOT_MAX];
         bool retry[CATALOG_ROOT_MAX] = { 0 };
         for (int i = 0; i < count && current(revision); i++) {
             if (!roots[i]) continue;
             wchar_t api[DISK_PATH];
             path_for_api(api, countof(api), roots[i]);
-            HANDLE change = FindFirstChangeNotificationW(api, TRUE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
-                                                         FILE_NOTIFY_CHANGE_SECURITY);
-            if (change != INVALID_HANDLE_VALUE) { watching[watched - 1] = i; signal[watched++] = change; }
-            retry[i] = !record_root(db, roots[i], revision) || change == INVALID_HANDLE_VALUE;
-            set_ready(i, revision, !retry[i] && WaitForSingleObject(change, 0) == WAIT_TIMEOUT);
+            PlatWatch *change = plat_watch_start(api, true, PLAT_WATCH_FILE_NAME | PLAT_WATCH_DIR_NAME |
+                                                            PLAT_WATCH_SECURITY);
+            if (change) { watching[watched - 1] = i; signal[watched++] = change; }
+            retry[i] = !record_root(db, roots[i], revision) || !change;
+            set_ready(i, revision, !retry[i] && unchanged(change));
         }
         while (current(revision)) {
-            DWORD which = WaitForMultipleObjects((DWORD)watched, signal, FALSE, count ? 30000 : INFINITE);
-            if (which == WAIT_TIMEOUT) {
+            int which = plat_wait_any(signal, watched, count ? 30000 : PLAT_FOREVER);
+            if (which == PLAT_WAIT_TIMEOUT) {
                 /* Reopen notifications too. A USB device or share may have reconnected under the same path. */
                 bool reconnect = false;
                 for (int i = 0; i < count; i++) reconnect |= retry[i];
                 if (reconnect) break;
-            } else if (which > WAIT_OBJECT_0 && which < WAIT_OBJECT_0 + (DWORD)watched) {
-                unsigned slot = which - WAIT_OBJECT_0;
+            } else if (which > 0 && which < watched) {
+                int slot = which;
                 int i = watching[slot - 1];
                 set_ready(i, revision, false);
-                if (!FindNextChangeNotification(signal[slot])) break;
-                if (WaitForSingleObject(C.wake, 300) == WAIT_OBJECT_0) break;
+                if (!plat_watch_next(signal[slot])) break;
+                if (plat_wait(C.wake, 300)) break;
                 retry[i] = !record_root(db, roots[i], revision);
-                set_ready(i, revision, !retry[i] && WaitForSingleObject(signal[slot], 0) == WAIT_TIMEOUT);
+                set_ready(i, revision, !retry[i] && unchanged(signal[slot]));
             } else break;
         }
-        for (int i = 1; i < watched; i++) FindCloseChangeNotification(signal[i]);
+        for (int i = 1; i < watched; i++) plat_watch_close(signal[i]);
         for (int i = 0; i < count; i++) free(roots[i]);
     }
     sqlite3_close(db);
@@ -258,19 +270,19 @@ void catalog_start(const wchar_t *state_file, void (*wake)(void)) {
     C.wake_ui = wake;
 }
 
-uint32_t catalog_revision(void) { return (uint32_t)InterlockedCompareExchange(&C.completed, 0, 0); }
+uint32_t catalog_revision(void) { return (uint32_t)plat_atomic_get(&C.completed); }
 
 static void schedule(void) {
     if (!C.filename) return;
     memset(C.ready, 0, sizeof C.ready);
-    if (!C.wake) C.wake = CreateEventW(NULL, TRUE, FALSE, NULL);
-    InterlockedIncrement(&C.revision);
-    if (C.wake && !C.worker && ((!C.paused && C.count) || C.remove)) C.worker = CreateThread(NULL, 0, maintain, NULL, 0, NULL);
-    if (C.wake) SetEvent(C.wake);
+    if (!C.wake) C.wake = plat_event_new(true, false);
+    plat_atomic_inc(&C.revision);
+    if (C.wake && !C.worker && ((!C.paused && C.count) || C.remove)) C.worker = plat_thread_start(maintain, NULL);
+    if (C.wake) plat_event_set(C.wake);
 }
 
 void catalog_roots(const wchar_t *const *roots, int count, bool paused) {
-    AcquireSRWLockExclusive(&C.lock);
+    plat_lock(&C.lock);
     for (int i = 0; i < C.count; i++) free(C.roots[i]);
     C.count = 0;
     for (int i = 0; i < count && i < CATALOG_ROOT_MAX; i++) {
@@ -279,26 +291,26 @@ void catalog_roots(const wchar_t *const *roots, int count, bool paused) {
     }
     C.paused = paused;
     schedule();
-    ReleaseSRWLockExclusive(&C.lock);
+    plat_unlock(&C.lock);
 }
 
 void catalog_reset(bool remove) {
-    AcquireSRWLockExclusive(&C.lock);
+    plat_lock(&C.lock);
     C.remove = remove;
     schedule();
-    ReleaseSRWLockExclusive(&C.lock);
+    plat_unlock(&C.lock);
 }
 
 void catalog_stop(void) {
-    AcquireSRWLockExclusive(&C.lock);
+    plat_lock(&C.lock);
     C.quit = true;
     C.wake_ui = NULL;
-    InterlockedIncrement(&C.revision);
-    if (C.wake) SetEvent(C.wake);
-    HANDLE thread = C.worker;
+    plat_atomic_inc(&C.revision);
+    if (C.wake) plat_event_set(C.wake);
+    PlatThread *thread = C.worker;
     for (int i = 0; i < C.count; i++) free(C.roots[i]);
     C.count = 0;
-    ReleaseSRWLockExclusive(&C.lock);
-    if (thread) { WaitForSingleObject(thread, 2000); CloseHandle(thread); }
+    plat_unlock(&C.lock);
+    if (thread) { plat_thread_join(thread, 2000); plat_thread_free(thread); }
     /* A blocked share may keep its worker and filename alive until the process exits. */
 }

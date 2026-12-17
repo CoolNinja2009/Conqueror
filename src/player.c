@@ -1,10 +1,6 @@
 /* player.c: mpv or the VLC helper, followed over mpv's JSON IPC (player.h). One thread per player: it connects to the pipe, asks mpv to
  * observe the properties it needs, then reads newline-separated JSON messages with overlapped I/O, waiting on the
  * quit event too so player_quit never hangs on a quiet player. */
-#include <windows.h>
-#include <bcrypt.h>
-#include <shlwapi.h>
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,25 +9,27 @@
 #include "player.h"
 #include "util.h"
 #include "watch.h"
+#include "plat/plat.h"
+#include "plat/plat_player_ipc.h"
 
 #define CONNECT_MS 10000       /* mpv has this long to open its pipe */
 #define LINE_MAX_BYTES (1 << 20)
 
 typedef struct Player {
-    HANDLE process;            /* NULL in tests */
+    PlatProc *process;         /* NULL in tests */
     const char *name;          /* "mpv" or "vlc", for watch history */
     wchar_t pipe[96];
     wchar_t file[WATCH_PATH];
-    HANDLE thread;
+    PlatThread *thread;
     struct Player *next;
 } Player;
 
 static struct {
-    SRWLOCK lock;
+    PlatLock lock;
     Player *list;
-    HANDLE quit;               /* manual reset; set by player_quit */
+    PlatEvent *quit;           /* manual reset; set by player_quit */
     void (*wake)(void);
-} P = { .lock = SRWLOCK_INIT };
+} P = { .lock = PLAT_LOCK_INIT };
 
 /* player_available's reminder: a changed choice is looked up again at once. */
 static uint64_t avail_at[2];
@@ -42,8 +40,8 @@ void player_set_wake(void (*wake)(void)) { P.wake = wake; }
 /* ---- finding mpv ---- */
 
 static bool is_file(const wchar_t *p) {
-    DWORD a = GetFileAttributesW(p);
-    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+    uint32_t a = plat_attrs(p);
+    return a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY);
 }
 
 bool player_find_mpv(wchar_t *out, int cap) {
@@ -52,13 +50,11 @@ bool player_find_mpv(wchar_t *out, int cap) {
         w_from_u8(out, cap, set, -1);
         if (is_file(out)) return true;
     }
-    DWORD n = GetEnvironmentVariableW(L"CONQUEROR_MPV", out, (DWORD)cap);
-    if (n > 0 && n < (DWORD)cap && is_file(out)) return true;
-    wchar_t exe[MAX_PATH * 2], dir[MAX_PATH * 2];
-    DWORD len = GetModuleFileNameW(NULL, exe, countof(exe));
-    if (len > 0 && len < countof(exe) && path_parent(exe, dir, countof(dir))) {
+    if (plat_env_get(L"CONQUEROR_MPV", out, cap) > 0 && is_file(out)) return true;
+    wchar_t exe[PLAT_PATH_MAX * 2], dir[PLAT_PATH_MAX * 2];
+    if (plat_exe_path(exe, countof(exe)) > 0 && path_parent(exe, dir, countof(dir))) {
         /* our own player (libmpv in a Conqueror window), when it was installed with its libmpv */
-        wchar_t dll[MAX_PATH * 2];
+        wchar_t dll[PLAT_PATH_MAX * 2];
         if (path_join(out, cap, dir, L"ConquerorPlayer.exe") && is_file(out) &&
             ((path_join(dll, countof(dll), dir, L"libmpv-2.dll") && is_file(dll)) ||
              (path_join(dll, countof(dll), dir, L"mpv\\libmpv-2.dll") && is_file(dll))))
@@ -67,36 +63,32 @@ bool player_find_mpv(wchar_t *out, int cap) {
         for (int i = 0; i < countof(beside); i++)
             if (path_join(out, cap, dir, beside[i]) && is_file(out)) return true;
     }
-    n = SearchPathW(NULL, L"mpv.exe", NULL, (DWORD)cap, out, NULL);
-    if (n > 0 && n < (DWORD)cap && is_file(out)) return true;
+    if (plat_search_path(NULL, L"mpv.exe", NULL, out, cap) > 0 && is_file(out)) return true;
     /* winget installs mpv as a portable app with a link in its Links folder, which joins PATH only for programs
      * started after it */
     static const wchar_t *const links[] = { L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\mpv.exe",
                                             L"%ProgramFiles%\\WinGet\\Links\\mpv.exe" };
     for (int i = 0; i < countof(links); i++) {
-        DWORD m = ExpandEnvironmentStringsW(links[i], out, (DWORD)cap);
-        if (m > 0 && m <= (DWORD)cap && is_file(out)) return true;
+        if (plat_env_expand(links[i], out, cap) > 0 && is_file(out)) return true;
     }
     /* mpv's installer registers it under App Paths (what Run and ShellExecute use) without touching PATH */
-    static const HKEY roots[] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+    static const PlatRegRoot roots[] = { PLAT_REG_USER, PLAT_REG_MACHINE };
     for (int i = 0; i < countof(roots); i++) {
         wchar_t v[WATCH_PATH];
-        DWORD size = sizeof v;
-        if (RegGetValueW(roots[i], L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\mpv.exe", NULL,
-                         RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL, v, &size) != ERROR_SUCCESS)
+        if (!plat_reg_string(roots[i], L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\mpv.exe", NULL, true,
+                             v, WATCH_PATH))
             continue;
         wchar_t *p = v;
         size_t vlen = wcslen(p);
         if (vlen >= 2 && p[0] == L'"' && p[vlen - 1] == L'"') { p[vlen - 1] = 0; p++; }
-        if (ExpandEnvironmentStringsW(p, out, (DWORD)cap) - 1 < (DWORD)cap && is_file(out)) return true;
+        if (plat_env_expand(p, out, cap) > 0 && is_file(out)) return true;
     }
     return false;
 }
 
 bool player_set_mpv(const wchar_t *path) {
     if (!path || !path[0] || wcslen(path) >= WATCH_PATH || !is_file(path)) return false;
-    DWORD type;
-    if (!GetBinaryTypeW(path, &type) || (type != SCS_32BIT_BINARY && type != SCS_64BIT_BINARY)) return false;
+    if (!plat_player_is_program(path)) return false;
     char u8[WATCH_PATH * 3];
     u8_from_w(u8, sizeof u8, path, -1);
     db_set_text("player.mpv", u8);
@@ -105,9 +97,8 @@ bool player_set_mpv(const wchar_t *path) {
 }
 
 static bool app_dir(wchar_t *dir, int cap) {
-    wchar_t exe[MAX_PATH * 2];
-    DWORD len = GetModuleFileNameW(NULL, exe, countof(exe));
-    return len > 0 && len < countof(exe) && path_parent(exe, dir, cap);
+    wchar_t exe[PLAT_PATH_MAX * 2];
+    return plat_exe_path(exe, countof(exe)) > 0 && path_parent(exe, dir, cap);
 }
 
 static bool has_libvlc(const wchar_t *dir) {
@@ -118,18 +109,15 @@ static bool has_libvlc(const wchar_t *dir) {
 bool player_find_vlc(wchar_t *helper, int hcap, wchar_t *vlc_dir, int dcap) {
     wchar_t dir[WATCH_PATH];
     if (!app_dir(dir, WATCH_PATH)) return false;
-    DWORD n = GetEnvironmentVariableW(L"CONQUEROR_VLC_HELPER", helper, (DWORD)hcap);
-    if (!(n > 0 && n < (DWORD)hcap && is_file(helper)) &&
+    if (!(plat_env_get(L"CONQUEROR_VLC_HELPER", helper, hcap) > 0 && is_file(helper)) &&
         !(path_join(helper, hcap, dir, L"ConquerorVLC.exe") && is_file(helper)))
         return false;
     /* LibVLC: the copy shipped in our vlc folder, CONQUEROR_VLC_DIR, then an installed VLC */
     if (path_join(vlc_dir, dcap, dir, L"vlc") && has_libvlc(vlc_dir)) return true;
-    n = GetEnvironmentVariableW(L"CONQUEROR_VLC_DIR", vlc_dir, (DWORD)dcap);
-    if (n > 0 && n < (DWORD)dcap && has_libvlc(vlc_dir)) return true;
-    static const HKEY roots[] = { HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER };
+    if (plat_env_get(L"CONQUEROR_VLC_DIR", vlc_dir, dcap) > 0 && has_libvlc(vlc_dir)) return true;
+    static const PlatRegRoot roots[] = { PLAT_REG_MACHINE, PLAT_REG_USER };
     for (int i = 0; i < countof(roots); i++) {
-        DWORD size = (DWORD)dcap * sizeof(wchar_t);
-        if (RegGetValueW(roots[i], L"SOFTWARE\\VideoLAN\\VLC", L"InstallDir", RRF_RT_REG_SZ, NULL, vlc_dir, &size) == ERROR_SUCCESS &&
+        if (plat_reg_string(roots[i], L"SOFTWARE\\VideoLAN\\VLC", L"InstallDir", true, vlc_dir, dcap) &&
             has_libvlc(vlc_dir))
             return true;
     }
@@ -144,9 +132,8 @@ PlayerKind player_preferred(void) {
 PlayerKind player_default_app(const wchar_t *path) {
     const wchar_t *ext = path ? wcsrchr(path, L'.') : NULL;
     if (!ext || wcschr(ext, L'\\')) return PLAYER_PREFERRED;
-    wchar_t exe[MAX_PATH];
-    DWORD n = MAX_PATH;
-    if (FAILED(AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_EXECUTABLE, ext, L"open", exe, &n))) return PLAYER_PREFERRED;
+    wchar_t exe[PLAT_PATH_MAX];
+    if (!plat_player_open_with(ext, exe, PLAT_PATH_MAX)) return PLAYER_PREFERRED;
     const wchar_t *leaf = wcsrchr(exe, L'\\');
     leaf = leaf ? leaf + 1 : exe;
     if (!_wcsicmp(leaf, L"vlc.exe") || !_wcsicmp(leaf, L"ConquerorVLC.exe")) return PLAYER_VLC;
@@ -159,7 +146,7 @@ void player_set_preferred(PlayerKind k) { db_set_text("player", k == PLAYER_VLC 
 bool player_available(PlayerKind k) {
     /* asked while menus draw: look again at most every 2 s */
     int i = k == PLAYER_VLC;
-    uint64_t now = GetTickCount64();
+    uint64_t now = plat_ticks_ms();
     if (!avail_at[i] || now - avail_at[i] > 2000) {
         wchar_t a[WATCH_PATH], b[WATCH_PATH];
         avail_have[i] = i ? player_find_vlc(a, WATCH_PATH, b, WATCH_PATH) : player_find_mpv(a, WATCH_PATH);
@@ -251,7 +238,7 @@ static bool jwstr(const char *v, wchar_t *out, int cap) {
         /* UTF-8 run up to the next escape or quote */
         const char *q = p;
         while (*q && *q != '"' && *q != '\\') q++;
-        n += MultiByteToWideChar(CP_UTF8, 0, p, (int)(q - p), out + n, cap - 1 - n);
+        n += plat_utf8_to_utf16(p, (int)(q - p), out + n, cap - 1 - n);
         p = q;
     }
     out[n] = 0;
@@ -284,7 +271,7 @@ typedef struct Track {
 static void save(Track *t, WatchEvent ev) {
     if (!t->have_key || !t->session || !t->ready || t->pos < 0) return;
     watch_checkpoint(t->session, &t->key, (int64_t)(t->pos * 1000.0 + 0.5), t->dur > 0 ? (int64_t)(t->dur * 1000.0 + 0.5) : -1, ev);
-    t->saved_at = GetTickCount64();
+    t->saved_at = plat_ticks_ms();
     if (P.wake) P.wake();
 }
 
@@ -298,7 +285,7 @@ static void begin(Track *t, const wchar_t *path) {
 }
 
 static bool same_path(const Track *t, const wchar_t *p) {
-    return t->have_key && CompareStringOrdinal(t->key.path, -1, p, -1, TRUE) == CSTR_EQUAL;
+    return t->have_key && plat_equal_ci(t->key.path, -1, p, -1);
 }
 
 /* One message from mpv. False: stop following. */
@@ -324,7 +311,7 @@ static bool handle(Track *t, const char *msg, const wchar_t *dir) {
         } else if (jis(name, "time-pos")) {
             if (jnum(data, &d)) {
                 t->pos = d;
-                if (t->ready && !t->paused && GetTickCount64() - t->saved_at >= PLAYER_SAVE_MS) save(t, WATCH_PROGRESS);
+                if (t->ready && !t->paused && plat_ticks_ms() - t->saved_at >= PLAYER_SAVE_MS) save(t, WATCH_PROGRESS);
             }
         } else if (jis(name, "duration")) {
             if (jnum(data, &d)) t->dur = d;
@@ -355,42 +342,39 @@ static bool handle(Track *t, const char *msg, const wchar_t *dir) {
     return true;
 }
 
-static bool write_all(HANDLE h, HANDLE io, const char *s) {
-    OVERLAPPED ov = { 0 };
-    ov.hEvent = io;
-    DWORD n = 0, len = (DWORD)strlen(s);
-    if (!WriteFile(h, s, len, NULL, &ov) && GetLastError() != ERROR_IO_PENDING) return false;
-    return GetOverlappedResult(h, &ov, &n, TRUE) && n == len;
+static bool write_all(PlatFile *h, PlatEvent *io, const char *s) {
+    return plat_player_pipe_write(h, io, s, (uint32_t)strlen(s));
 }
 
-static HANDLE connect_pipe(const Player *pl) {
-    uint64_t until = GetTickCount64() + CONNECT_MS;
+static PlatFile *connect_pipe(const Player *pl) {
+    uint64_t until = plat_ticks_ms() + CONNECT_MS;
     for (;;) {
-        HANDLE h = CreateFileW(pl->pipe, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
-        if (h != INVALID_HANDLE_VALUE) {
+        PlatFile *h = plat_file_open(pl->pipe, PLAT_OPEN_READ | PLAT_OPEN_WRITE | PLAT_OPEN_ASYNC);
+        if (h) {
             if (!pl->process) return h;
-            ULONG server = 0;   /* the pipe must be the mpv we started, not something that took its name */
-            if (GetNamedPipeServerProcessId(h, &server) && server == GetProcessId(pl->process)) return h;
-            CloseHandle(h);
-            return INVALID_HANDLE_VALUE;
+            uint32_t server = 0;   /* the pipe must be the mpv we started, not something that took its name */
+            if (plat_player_pipe_server(h, &server) && server == plat_proc_id(pl->process)) return h;
+            plat_file_close(h);
+            return NULL;
         }
-        DWORD err = GetLastError();
-        if (err == ERROR_PIPE_BUSY) WaitNamedPipeW(pl->pipe, 200);
-        else if (err != ERROR_FILE_NOT_FOUND) return INVALID_HANDLE_VALUE;
-        if (GetTickCount64() > until) return INVALID_HANDLE_VALUE;
-        if (pl->process && WaitForSingleObject(pl->process, 0) == WAIT_OBJECT_0) return INVALID_HANDLE_VALUE;
-        if (WaitForSingleObject(P.quit, 50) == WAIT_OBJECT_0) return INVALID_HANDLE_VALUE;
+        PlatErr err = plat_last_error();
+        if (err == PLAT_ERR_PIPE_BUSY) plat_player_pipe_wait(pl->pipe, 200);
+        else if (err != PLAT_ERR_FILE_NOT_FOUND) return NULL;
+        if (plat_ticks_ms() > until) return NULL;
+        if (pl->process && plat_wait(pl->process, 0)) return NULL;
+        if (plat_wait(P.quit, 50)) return NULL;
     }
 }
 
-static DWORD WINAPI follow(void *arg) {
+static unsigned follow(void *arg) {
     Player *pl = arg;
     wchar_t dir[WATCH_PATH] = L"";
     path_parent(pl->file, dir, WATCH_PATH);
-    HANDLE h = connect_pipe(pl), io = CreateEventW(NULL, TRUE, FALSE, NULL);
+    PlatFile *h = connect_pipe(pl);
+    PlatEvent *io = plat_event_new(true, false);
     char *buf = malloc(LINE_MAX_BYTES + 1);
     Track *t = calloc(1, sizeof *t);
-    if (h == INVALID_HANDLE_VALUE || !io || !buf || !t) goto done;
+    if (!h || !io || !buf || !t) goto done;
     t->name = pl->name;
     begin(t, pl->file);
     static const char *const observe =
@@ -402,28 +386,14 @@ static DWORD WINAPI follow(void *arg) {
     if (!write_all(h, io, observe)) goto done;
     size_t len = 0;
     for (;;) {
-        OVERLAPPED ov = { 0 };
-        ov.hEvent = io;
-        ResetEvent(io);
-        DWORD got = 0;
         if (len >= LINE_MAX_BYTES) len = 0;   /* an absurd line: drop it */
-        if (!ReadFile(h, buf + len, (DWORD)(LINE_MAX_BYTES - len), NULL, &ov) && GetLastError() != ERROR_IO_PENDING) {
-            save(t, WATCH_PROGRESS);   /* mpv went away (quit or crashed): keep where it was */
-            break;
-        }
-        HANDLE waits[2] = { io, P.quit };
-        DWORD w = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
-        if (w != WAIT_OBJECT_0) {
-            CancelIoEx(h, &ov);
-            GetOverlappedResult(h, &ov, &got, TRUE);
+        /* 0: mpv went away (quit or crashed), -1: player_quit; either way keep where it was */
+        int got = plat_player_pipe_read(h, io, P.quit, buf + len, (uint32_t)(LINE_MAX_BYTES - len));
+        if (got <= 0) {
             save(t, WATCH_PROGRESS);
             break;
         }
-        if (!GetOverlappedResult(h, &ov, &got, FALSE) || !got) {
-            save(t, WATCH_PROGRESS);
-            break;
-        }
-        len += got;
+        len += (size_t)got;
         buf[len] = 0;
         bool go = true;
         char *start = buf, *nl;
@@ -437,8 +407,8 @@ static DWORD WINAPI follow(void *arg) {
         memmove(buf, start, len);
     }
 done:
-    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
-    if (io) CloseHandle(io);
+    plat_file_close(h);
+    plat_event_free(io);
     free(buf);
     free(t);
     return 0;
@@ -447,25 +417,25 @@ done:
 /* ---- starting ---- */
 
 static bool start_following(Player *pl) {
-    AcquireSRWLockExclusive(&P.lock);
-    if (!P.quit) P.quit = CreateEventW(NULL, TRUE, FALSE, NULL);
-    else ResetEvent(P.quit);
+    plat_lock(&P.lock);
+    if (!P.quit) P.quit = plat_event_new(true, false);
+    else plat_event_reset(P.quit);
     /* forget finished players */
     for (Player **q = &P.list; *q;) {
         Player *x = *q;
-        if (x->thread && WaitForSingleObject(x->thread, 0) == WAIT_OBJECT_0) {
+        if (x->thread && plat_wait(x->thread, 0)) {
             *q = x->next;
-            CloseHandle(x->thread);
-            if (x->process) CloseHandle(x->process);
+            plat_thread_free(x->thread);
+            plat_proc_free(x->process);
             free(x);
         } else q = &x->next;
     }
-    pl->thread = P.quit ? CreateThread(NULL, 0, follow, pl, 0, NULL) : NULL;
+    pl->thread = P.quit ? plat_thread_start(follow, pl) : NULL;
     if (pl->thread) {
         pl->next = P.list;
         P.list = pl;
     }
-    ReleaseSRWLockExclusive(&P.lock);
+    plat_unlock(&P.lock);
     return pl->thread != NULL;
 }
 
@@ -513,7 +483,7 @@ PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind)
     if (!pl) return PLAYER_FAILED;
     pl->name = vlc ? "vlc" : "mpv";
     uint8_t r[16];
-    if (BCryptGenRandom(NULL, r, sizeof r, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) { free(pl); return PLAYER_FAILED; }
+    if (!plat_random(r, sizeof r)) { free(pl); return PLAYER_FAILED; }
     int n = swprintf(pl->pipe, countof(pl->pipe), L"\\\\.\\pipe\\conqueror-%hs-", pl->name);
     for (int i = 0; i < 16; i++) n += swprintf(pl->pipe + n, countof(pl->pipe) - (size_t)n, L"%02x", r[i]);
     wcsncpy(pl->file, path, WATCH_PATH - 1);
@@ -539,76 +509,67 @@ PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind)
     arg_put(cmd, cap, L"--");
     arg_put(cmd, cap, path);
 
-    STARTUPINFOW si = { sizeof si };
-    PROCESS_INFORMATION pi = { 0 };
     wchar_t dir[WATCH_PATH] = L"";
     path_parent(path, dir, WATCH_PATH);
-    BOOL ok = CreateProcessW(exe, cmd, NULL, NULL, FALSE, vlc ? 0 : CREATE_NO_WINDOW, NULL, dir[0] ? dir : NULL, &si, &pi);
+    PlatProcSpec spec = { .exe = exe, .cmdline = cmd, .cwd = dir[0] ? dir : NULL, .flags = vlc ? 0 : PLAT_PROC_NO_WINDOW };
+    PlatProc *proc = plat_proc_start(&spec);
     free(cmd);
-    if (!ok) { free(pl); return PLAYER_FAILED; }
-    CloseHandle(pi.hThread);
-    pl->process = pi.hProcess;
+    if (!proc) { free(pl); return PLAYER_FAILED; }
+    pl->process = proc;
     /* our window is in front, so Windows lets us hand the foreground to the player */
-    AllowSetForegroundWindow(pi.dwProcessId);
+    plat_proc_allow_foreground(plat_proc_id(proc));
     if (!start_following(pl)) {   /* it plays, just untracked */
-        CloseHandle(pl->process);
+        plat_proc_free(pl->process);
         free(pl);
     }
     return PLAYER_STARTED;
 }
 
 int player_running(void) {
-    AcquireSRWLockShared(&P.lock);
+    plat_lock_shared(&P.lock);
     int n = 0;
     for (Player *x = P.list; x; x = x->next)
-        if (x->thread && WaitForSingleObject(x->thread, 0) == WAIT_TIMEOUT) n++;
-    ReleaseSRWLockShared(&P.lock);
+        if (x->thread && plat_wait_any((void *const *)&x->thread, 1, 0) == PLAT_WAIT_TIMEOUT) n++;
+    plat_unlock_shared(&P.lock);
     return n;
 }
 
 void player_kill(void) {
-    AcquireSRWLockShared(&P.lock);
+    plat_lock_shared(&P.lock);
     for (Player *x = P.list; x; x = x->next)
-        if (x->process) TerminateProcess(x->process, 1);
-    ReleaseSRWLockShared(&P.lock);
-}
-
-static BOOL CALLBACK close_window(HWND w, LPARAM pid) {
-    DWORD owner = 0;
-    GetWindowThreadProcessId(w, &owner);
-    if (owner == (DWORD)pid && IsWindowVisible(w) && !GetWindow(w, GW_OWNER)) PostMessageW(w, WM_CLOSE, 0, 0);
-    return TRUE;
+        if (x->process) plat_proc_kill(x->process, 1);
+    plat_unlock_shared(&P.lock);
 }
 
 void player_close(void) {
-    AcquireSRWLockShared(&P.lock);
+    plat_lock_shared(&P.lock);
     for (Player *x = P.list; x; x = x->next)
-        if (x->process) EnumWindows(close_window, (LPARAM)GetProcessId(x->process));
-    ReleaseSRWLockShared(&P.lock);
+        if (x->process) plat_player_close_windows(plat_proc_id(x->process));
+    plat_unlock_shared(&P.lock);
 }
 
 bool player_wait(int ms) {
-    uint64_t until = GetTickCount64() + (uint64_t)ms;
+    uint64_t until = plat_ticks_ms() + (uint64_t)ms;
     for (;;) {
         if (!player_running()) return true;
-        if (GetTickCount64() > until) return false;
-        Sleep(10);
+        if (plat_ticks_ms() > until) return false;
+        plat_sleep(10);
     }
 }
 
 void player_quit(void) {
-    AcquireSRWLockExclusive(&P.lock);
-    if (P.quit) SetEvent(P.quit);
+    plat_lock(&P.lock);
+    if (P.quit) plat_event_set(P.quit);
     Player *list = P.list;
     P.list = NULL;
-    ReleaseSRWLockExclusive(&P.lock);
+    plat_unlock(&P.lock);
     while (list) {
         Player *x = list;
         list = x->next;
-        bool done = !x->thread || WaitForSingleObject(x->thread, 2000) == WAIT_OBJECT_0;
+        bool done = !x->thread || plat_wait(x->thread, 2000);
         if (!done) continue;   /* still inside a call: it keeps x (a leak at exit, not a crash) */
-        if (x->thread) CloseHandle(x->thread);
-        if (x->process) CloseHandle(x->process);
+        plat_thread_free(x->thread);
+        plat_proc_free(x->process);
         free(x);
     }
 }

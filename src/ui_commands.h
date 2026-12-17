@@ -1,0 +1,61 @@
+/* ui_commands.h: the app's commands, registered in the command registry (cmd.h), and the code that runs them.
+ *
+ * The palette, the right-click menus, the toolbar menus and the address bar's ":" line all run their actions
+ * through ui_cmd_run, so each action has one name and one behavior. */
+#ifndef CONQUEROR_UI_COMMANDS_H
+#define CONQUEROR_UI_COMMANDS_H
+
+#include "app.h"
+#include "cmd.h"
+
+typedef enum UiCmd {
+    UC_NONE = 0,
+    /* tabs and places */
+    UC_TAB_NEW, UC_TAB_CLOSE, UC_TAB_WINDOW, UC_TAB_REOPEN,
+    UC_GO_HOME, UC_GO_PC, UC_GO_UP, UC_GO_BACK, UC_GO_FORWARD, UC_GO_TO, UC_REFRESH, UC_ADDRESS,
+    /* items */
+    UC_OPEN, UC_OPEN_WITH, UC_LOCATE, UC_CODE, UC_CODE_LOCATE, UC_TERMINAL, UC_PROMPT, UC_MORE,
+    UC_CUT, UC_COPY, UC_PASTE, UC_UNDO, UC_NEW_FOLDER, UC_RENAME, UC_DELETE, UC_GROUP, UC_MOVE_TO, UC_COPY_TO,
+    UC_PANE_COPY, UC_PANE_MOVE, UC_PANE_OTHER, UC_SPLIT, UC_SELECT_ALL, UC_SELECT_NONE,
+    UC_COPY_PATH, UC_COPY_FOLDER_PATH, UC_PROPERTIES, UC_FOLDER_PROPERTIES, UC_SHARE,
+    UC_PIN_ADD, UC_PIN_REMOVE, UC_PIN_UP, UC_PIN_DOWN,
+    /* archives */
+    UC_ARC_ZIP, UC_ARC_7Z, UC_ARC_COMPRESS, UC_ARC_ADD, UC_ARC_EXTRACT, UC_ARC_EXTRACT_SEL, UC_ARC_TEST,
+    UC_ARC_RENAME, UC_ARC_DELETE,
+    /* search */
+    UC_FIND, UC_EVERYWHERE, UC_CONTENTS, UC_SEARCH_CLOUD, UC_SEARCH_INCLUDE, UC_SEARCH_EXCLUDE,
+    UC_INDEX_PAUSE, UC_INDEX_REBUILD, UC_INDEX_REMOVE,
+    /* view */
+    UC_VIEW_DETAILS, UC_VIEW_LIST, UC_VIEW_TILES, UC_VIEWS_FOLDER, UC_VIEWS_SUBFOLDERS, UC_VIEWS_ALL, UC_VIEWS_INHERIT,
+    UC_SORT_NAME, UC_SORT_DATE, UC_SORT_TYPE, UC_SORT_SIZE, UC_SORT_WATCHED, UC_SORT_ASC, UC_SORT_DESC,
+    UC_SHOW_PREVIEW, UC_SHOW_SIDEBAR, UC_SHOW_HIDDEN, UC_SHOW_LENGTH, UC_SHOW_UNFINISHED,
+    UC_RESTORE, UC_SETTINGS, UC_HISTORY_CLEAR,
+    UC_SIZE_CALC, UC_SIZE_RECALC, UC_SIZE_AUTO, UC_SIZE_DEC, UC_SIZE_BIN,
+    UC_LIQUID, UC_NORMAL, UC_DARK, UC_LIGHT, UC_FOLLOW, UC_CLEAR, UC_FROST,
+    /* video */
+    UC_PLAY, UC_PLAY_OVER, UC_PRIVATE, UC_PLAYER_MPV, UC_PLAYER_VLC, UC_PLAYER_LOCATE, UC_WATCHED, UC_UNWATCH,
+    UC_HELP,
+    UC_COUNT
+} UiCmd;
+
+/* Registers the table. Call once at start, before the first frame. */
+void ui_commands_init(void);
+
+/* Runs a command. argv: the words after the command and its subcommand (from the ":" line), or NULL. paths: the
+ * items of a menu (NULL: the PATH words of argv, else the selection). Shows a message and returns false when the
+ * command can't run here. */
+bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t *const *paths, int n);
+static inline bool ui_cmd(int id, Tab *t) { return ui_cmd_run(id, t, NULL, 0, NULL, 0); }
+static inline bool ui_cmd_on(int id, Tab *t, const wchar_t *const *paths, int n) {
+    return ui_cmd_run(id, t, NULL, 0, paths, n);
+}
+
+/* The context for cmd_parse and cmd_expand from a tab (its folder, its selection and the clipboard text). The
+ * strings stay until the next call. */
+void ui_cmd_context(Tab *t, CmdContext *ctx);
+
+/* Runs every command of a ":" text, in order (placeholders put in first). Stops at the first command that is not
+ * valid or that can't run, with the reason in err. */
+bool ui_cmd_run_text(const char *text, Tab *t, char *err, int cap);
+
+#endif

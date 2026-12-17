@@ -1,8 +1,6 @@
 /* watch.c: watch history (watch.h). The rows live in memory, found by volume and file ID or by path through two
  * small hash maps rebuilt whenever a row is added or moves; every change is written as the whole row on the
  * database's writer thread, guarded by session_seq so a late write from an older session loses. */
-#include <windows.h>
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +8,8 @@
 #include "db.h"
 #include "util.h"
 #include "watch.h"
+#include "plat/plat.h"
+#include "plat/plat_fsinfo.h"
 
 typedef struct Row {
     int64_t id;
@@ -25,7 +25,7 @@ typedef struct Row {
 } Row;
 
 static struct {
-    SRWLOCK lock;
+    PlatLock lock;
     Row *rows;
     int count, cap;
     int *by_id, *by_path;       /* open addressing, -1 empty; size map_cap */
@@ -33,7 +33,7 @@ static struct {
     int64_t next_id, seq, floor;   /* floor: sessions up to it began before Clear playback history */
     uint64_t revision;
     bool private_;
-} W = { .lock = SRWLOCK_INIT };
+} W = { .lock = PLAT_LOCK_INIT };
 
 /* ---- keys ---- */
 
@@ -55,18 +55,17 @@ bool watch_identify(const wchar_t *path, WatchKey *k) {
     wcscpy(k->path, path);
     wchar_t api[WATCH_PATH + 16];
     path_for_api(api, (int)(sizeof api / sizeof *api), path);
-    HANDLE h = CreateFileW(api, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    BY_HANDLE_FILE_INFORMATION fi;
-    bool ok = GetFileInformationByHandle(h, &fi) != 0;
-    CloseHandle(h);
-    if (!ok || (fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return false;
-    k->volume = fi.dwVolumeSerialNumber;
-    k->file_id = ((uint64_t)fi.nFileIndexHigh << 32) | fi.nFileIndexLow;
+    PlatFile *h = plat_file_open(api, PLAT_OPEN_ATTRS | PLAT_SHARE_ALL | PLAT_OPEN_DIR);
+    if (!h) return false;
+    PlatFileIndex fi;
+    bool ok = plat_file_index(h, &fi);
+    plat_file_close(h);
+    if (!ok || (fi.attrs & PLAT_ATTR_DIRECTORY)) return false;
+    k->volume = fi.volume;
+    k->file_id = fi.index;
     k->has_id = k->file_id != 0;
-    k->size = ((uint64_t)fi.nFileSizeHigh << 32) | fi.nFileSizeLow;
-    k->mtime = ((uint64_t)fi.ftLastWriteTime.dwHighDateTime << 32) | fi.ftLastWriteTime.dwLowDateTime;
+    k->size = fi.size;
+    k->mtime = fi.written;
     return true;
 }
 
@@ -79,7 +78,7 @@ static char *norm_path(const wchar_t *p) {
     for (size_t i = 0; i < n; i++) w[i] = p[i] == L'/' ? L'\\' : p[i];
     while (n > 3 && w[n - 1] == L'\\') n--;
     w[n] = 0;
-    CharLowerBuffW(w, (DWORD)n);
+    plat_lower(w, (int)n);
     return u8_dup_w(w);
 }
 
@@ -290,19 +289,19 @@ static void info_of(const Row *r, WatchInfo *out) {
 }
 
 bool watch_find(const WatchKey *k, WatchInfo *out) {
-    AcquireSRWLockExclusive(&W.lock);   /* exclusive: finding may note a rename */
+    plat_lock(&W.lock);   /* exclusive: finding may note a rename */
     bool stale;
     int i = find_row(k, &stale);
     bool ok = i >= 0 && !stale;
     if (ok && out) info_of(&W.rows[i], out);
-    ReleaseSRWLockExclusive(&W.lock);
+    plat_unlock(&W.lock);
     return ok;
 }
 
 uint64_t watch_revision(void) {
-    AcquireSRWLockShared(&W.lock);
+    plat_lock_shared(&W.lock);
     uint64_t value = W.revision;
-    ReleaseSRWLockShared(&W.lock);
+    plat_unlock_shared(&W.lock);
     return value;
 }
 
@@ -339,7 +338,7 @@ void watch_label(const WatchInfo *w, char *out, int cap) {
 /* ---- sessions and changes ---- */
 
 int64_t watch_begin(const WatchKey *k, const char *player) {
-    AcquireSRWLockExclusive(&W.lock);
+    plat_lock(&W.lock);
     int64_t s = 0;
     Row *r = W.private_ ? NULL : row_for(k);
     if (r) {
@@ -350,13 +349,13 @@ int64_t watch_begin(const WatchKey *k, const char *player) {
         W.revision++;
         save(r);
     }
-    ReleaseSRWLockExclusive(&W.lock);
+    plat_unlock(&W.lock);
     return s;
 }
 
 void watch_checkpoint(int64_t session, const WatchKey *k, int64_t position_ms, int64_t duration_ms, WatchEvent ev) {
     if (session <= 0) return;   /* private */
-    AcquireSRWLockExclusive(&W.lock);
+    plat_lock(&W.lock);
     if (session > W.floor) {
         bool stale;
         int i = find_row(k, &stale);
@@ -373,11 +372,11 @@ void watch_checkpoint(int64_t session, const WatchKey *k, int64_t position_ms, i
             save(r);
         }
     }
-    ReleaseSRWLockExclusive(&W.lock);
+    plat_unlock(&W.lock);
 }
 
 void watch_mark(const WatchKey *k) {
-    AcquireSRWLockExclusive(&W.lock);
+    plat_lock(&W.lock);
     Row *r = row_for(k);
     if (r) {
         r->seq = ++W.seq;
@@ -387,11 +386,11 @@ void watch_mark(const WatchKey *k) {
         W.revision++;
         save(r);
     }
-    ReleaseSRWLockExclusive(&W.lock);
+    plat_unlock(&W.lock);
 }
 
 void watch_clear(const WatchKey *k) {
-    AcquireSRWLockExclusive(&W.lock);
+    plat_lock(&W.lock);
     bool stale;
     int i = find_row(k, &stale);
     if (i >= 0 && !stale) {
@@ -402,11 +401,11 @@ void watch_clear(const WatchKey *k) {
         W.revision++;
         save(r);
     }
-    ReleaseSRWLockExclusive(&W.lock);
+    plat_unlock(&W.lock);
 }
 
 void watch_clear_all(void) {
-    AcquireSRWLockExclusive(&W.lock);
+    plat_lock(&W.lock);
     for (int i = 0; i < W.count; i++) free(W.rows[i].norm);
     W.count = 0;
     W.floor = W.seq;
@@ -417,29 +416,29 @@ void watch_clear_all(void) {
         p->del_all = true;
         db_post(put_job, p, put_done);
     }
-    ReleaseSRWLockExclusive(&W.lock);
+    plat_unlock(&W.lock);
 }
 
 int watch_count(void) {
-    AcquireSRWLockShared(&W.lock);
+    plat_lock_shared(&W.lock);
     int n = 0;
     for (int i = 0; i < W.count; i++)
         if (W.rows[i].completed || W.rows[i].position > 0) n++;
-    ReleaseSRWLockShared(&W.lock);
+    plat_unlock_shared(&W.lock);
     return n;
 }
 
 void watch_set_private(bool on) {
-    AcquireSRWLockExclusive(&W.lock);
+    plat_lock(&W.lock);
     W.private_ = on;
     db_set_bool("playback.private", on);
-    ReleaseSRWLockExclusive(&W.lock);
+    plat_unlock(&W.lock);
 }
 
 bool watch_private(void) {
-    AcquireSRWLockShared(&W.lock);
+    plat_lock_shared(&W.lock);
     bool value = W.private_;
-    ReleaseSRWLockShared(&W.lock);
+    plat_unlock_shared(&W.lock);
     return value;
 }
 
@@ -492,20 +491,20 @@ static bool load_job(sqlite3 *db, void *ctx) {
 }
 
 void watch_load(void) {
-    AcquireSRWLockExclusive(&W.lock);
+    plat_lock(&W.lock);
     for (int i = 0; i < W.count; i++) free(W.rows[i].norm);
     W.count = 0;
     W.next_id = W.seq = W.floor = 0;
-    ReleaseSRWLockExclusive(&W.lock);
+    plat_unlock(&W.lock);
     W.private_ = db_get_bool("playback.private", false);
     db_call(load_job, NULL);   /* the writer thread fills the rows; nothing else touches them yet */
-    AcquireSRWLockExclusive(&W.lock);
+    plat_lock(&W.lock);
     rebuild();
-    ReleaseSRWLockExclusive(&W.lock);
+    plat_unlock(&W.lock);
 }
 
 void watch_free(void) {
-    AcquireSRWLockExclusive(&W.lock);
+    plat_lock(&W.lock);
     for (int i = 0; i < W.count; i++) free(W.rows[i].norm);
     free(W.rows);
     free(W.by_id);
@@ -513,5 +512,5 @@ void watch_free(void) {
     W.rows = NULL;
     W.by_id = W.by_path = NULL;
     W.count = W.cap = W.map_cap = 0;
-    ReleaseSRWLockExclusive(&W.lock);
+    plat_unlock(&W.lock);
 }

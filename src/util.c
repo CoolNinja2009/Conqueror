@@ -1,8 +1,9 @@
 /* util.c: strings and paths (see util.h). */
 #include "util.h"
 
-#include <windows.h>
-#include <shlwapi.h>
+#include "plat/plat.h"
+
+#include <wctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,13 +14,13 @@ int u8_from_w(char *out, int cap, const wchar_t *w, int len) {
     if (!w) return 0;
     if (len < 0) len = (int)wcslen(w);
     if (len == 0) return 0;
-    int n = WideCharToMultiByte(CP_UTF8, 0, w, len, out, cap - 1, NULL, NULL);
+    int n = plat_utf16_to_utf8(w, len, out, cap - 1);
     if (n <= 0) {   /* too small: convert what fits, character by character, never splitting one */
         n = 0;
         for (int i = 0; i < len; i++) {
             int step = (w[i] >= 0xD800 && w[i] <= 0xDBFF && i + 1 < len) ? 2 : 1;
             char tmp[8];
-            int k = WideCharToMultiByte(CP_UTF8, 0, w + i, step, tmp, sizeof tmp, NULL, NULL);
+            int k = plat_utf16_to_utf8(w + i, step, tmp, sizeof tmp);
             if (k <= 0 || n + k > cap - 1) break;
             memcpy(out + n, tmp, (size_t)k);
             n += k;
@@ -36,7 +37,7 @@ int w_from_u8(wchar_t *out, int cap, const char *s, int len) {
     if (!s) return 0;
     if (len < 0) len = (int)strlen(s);
     if (len == 0) return 0;
-    int n = MultiByteToWideChar(CP_UTF8, 0, s, len, out, cap - 1);
+    int n = plat_utf8_to_utf16(s, len, out, cap - 1);
     if (n <= 0) n = 0;
     out[n] = 0;
     return n;
@@ -44,20 +45,20 @@ int w_from_u8(wchar_t *out, int cap, const char *s, int len) {
 
 char *u8_dup_w(const wchar_t *w) {
     int len = w ? (int)wcslen(w) : 0;
-    int need = len ? WideCharToMultiByte(CP_UTF8, 0, w, len, NULL, 0, NULL, NULL) : 0;
+    int need = len ? plat_utf16_to_utf8(w, len, NULL, 0) : 0;
     char *s = malloc((size_t)need + 1);
     if (!s) return NULL;
-    if (need) WideCharToMultiByte(CP_UTF8, 0, w, len, s, need, NULL, NULL);
+    if (need) plat_utf16_to_utf8(w, len, s, need);
     s[need] = 0;
     return s;
 }
 
 wchar_t *w_dup_u8(const char *s) {
     int len = s ? (int)strlen(s) : 0;
-    int need = len ? MultiByteToWideChar(CP_UTF8, 0, s, len, NULL, 0) : 0;
+    int need = len ? plat_utf8_to_utf16(s, len, NULL, 0) : 0;
     wchar_t *w = malloc(((size_t)need + 1) * sizeof(wchar_t));
     if (!w) return NULL;
-    if (need) MultiByteToWideChar(CP_UTF8, 0, s, len, w, need);
+    if (need) plat_utf8_to_utf16(s, len, w, need);
     w[need] = 0;
     return w;
 }
@@ -73,7 +74,7 @@ wchar_t *w_dup(const wchar_t *w) {
 
 /* Case folding through the system (ordinal, ignore case), on short UTF-16 copies. */
 static int fold_cmp(const wchar_t *a, int an, const wchar_t *b, int bn) {
-    return CompareStringOrdinal(a, an, b, bn, TRUE);
+    return plat_cmp_ci(a, an, b, bn);
 }
 
 bool u8_starts_with_ci(const char *s, const char *prefix) {
@@ -81,7 +82,7 @@ bool u8_starts_with_ci(const char *s, const char *prefix) {
     int pn = w_from_u8(wp, countof(wp), prefix, -1);
     int sn = w_from_u8(ws, countof(ws), s, -1);
     if (pn > sn) return false;
-    return fold_cmp(ws, pn, wp, pn) == CSTR_EQUAL;
+    return fold_cmp(ws, pn, wp, pn) == 0;
 }
 
 bool u8_contains_ci(const char *s, int s_len, const char *needle, int needle_len) {
@@ -108,7 +109,7 @@ bool u8_contains_ci(const char *s, int s_len, const char *needle, int needle_len
     int sn = w_from_u8(ws, countof(ws), s, s_len);
     int nn = w_from_u8(wn, countof(wn), needle, needle_len);
     for (int i = 0; i + nn <= sn; i++)
-        if (fold_cmp(ws + i, nn, wn, nn) == CSTR_EQUAL) return true;
+        if (fold_cmp(ws + i, nn, wn, nn) == 0) return true;
     return false;
 }
 
@@ -175,9 +176,8 @@ bool path_normalize(wchar_t *out, int cap, const wchar_t *p) {
     for (const wchar_t *s = p; *s && n < countof(tmp) - 1; s++) tmp[n++] = *s == L'/' ? L'\\' : *s;
     tmp[n] = 0;
     if (n == 2 && iswalpha(tmp[0]) && tmp[1] == L':') { tmp[2] = L'\\'; tmp[3] = 0; }   /* "C:" means the root here */
-    DWORD k = GetFullPathNameW(tmp, (DWORD)cap, out, NULL);
-    if (k == 0 || k >= (DWORD)cap) return false;
-    int len = (int)k;
+    int len = plat_full_path(tmp, out, cap);
+    if (len == 0) return false;
     int r = root_len(out);
     while (len > r && out[len - 1] == L'\\') out[--len] = 0;
     if (r == 2 && len == 2) { if (cap < 4) return false; out[2] = L'\\'; out[3] = 0; }
@@ -204,14 +204,14 @@ void path_disk_case(wchar_t *p, int cap) {
         if (n + len >= cap) { ok = false; break; }
         wmemcpy(out + n, s, (size_t)len);
         out[n + len] = 0;
-        WIN32_FIND_DATAW fd;
         path_for_api(api, 32768, out);
-        HANDLE f = len && !wcspbrk(out + n, L"*?") ? FindFirstFileW(api, &fd) : INVALID_HANDLE_VALUE;
-        if (f != INVALID_HANDLE_VALUE) {
-            FindClose(f);
-            int fl = (int)wcslen(fd.cFileName);
-            if (n + fl < cap) { wmemcpy(out + n, fd.cFileName, (size_t)fl); len = fl; }   /* its own spelling, long form */
+        PlatDir *f = len && !wcspbrk(out + n, L"*?") ? plat_dir_open(api, PLAT_DIR_PATTERN) : NULL;
+        PlatDirEntry fd;
+        if (f && plat_dir_next(f, &fd)) {
+            int fl = (int)wcslen(fd.name);
+            if (n + fl < cap) { wmemcpy(out + n, fd.name, (size_t)fl); len = fl; }   /* its own spelling, long form */
         }
+        plat_dir_close(f);
         n += len;
         out[n] = 0;
         s = e ? e + 1 : s + len;
@@ -288,19 +288,15 @@ void fmt_size(char *out, int cap, uint64_t bytes) {
 }
 
 void fmt_time(char *out, int cap, uint64_t filetime) {
-    FILETIME ft = { (DWORD)filetime, (DWORD)(filetime >> 32) }, local;
-    SYSTEMTIME st;
-    if (!filetime || !FileTimeToLocalFileTime(&ft, &local) || !FileTimeToSystemTime(&local, &st)) {
+    PlatDate st;
+    if (!filetime || !plat_time_to_local(filetime, &st)) {
         out[0] = 0;
         return;
     }
-    wchar_t d[64], t[64];
-    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, NULL, d, countof(d), NULL);
-    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, NULL, t, countof(t));
-    wchar_t both[140];
-    _snwprintf(both, countof(both), L"%ls %ls", d, t);
-    both[countof(both) - 1] = 0;
-    u8_from_w(out, cap, both, -1);
+    char d[128], t[64];
+    plat_format_date(d, sizeof d, &st, PLAT_DATE_SHORT);
+    plat_format_time(t, sizeof t, &st, false);
+    snprintf(out, (size_t)cap, "%s %s", d, t);
 }
 
-uint64_t now_ms(void) { return GetTickCount64(); }
+uint64_t now_ms(void) { return plat_ticks_ms(); }

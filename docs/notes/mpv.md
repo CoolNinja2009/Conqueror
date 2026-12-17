@@ -106,7 +106,7 @@ Two mechanisms, both documented in the manual:
   Because `--start` applies when the file loads, no command race exists before `file-loaded`.
 - **The `seek` command** after load, for example `{"command":["seek","12.5","absolute+exact"]}`; mpv signals the
   completed seek with `seek` then `playback-restart` events. This is used for later seeks, and by the VLC helper
-  (`seek_to` in `src/vlc_helper.c`) which has no equivalent start-on-command-line option.
+  (`seek_to` in `src/plat/win/apps/vlc_helper.c`) which has no equivalent start-on-command-line option.
 
 For both, do not save a position until `playback-restart` after the initial `file-loaded` (Conqueror's `ready`
 gate): mpv can emit `time-pos` near 0 before it reaches `--start`.

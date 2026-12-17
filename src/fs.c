@@ -1,11 +1,11 @@
 /* fs.c: folder listings on a worker thread (see fs.h).
  *
- * Reading: GetFileInformationByHandleEx(FileIdBothDirectoryInfo) returns a
+ * Reading: plat_dir_read_ids (FileIdBothDirectoryInfo on Windows) returns a
  * buffer of entries with their file IDs in one call, much faster than
  * FindNextFile and with identity for free. File systems that don't support it
- * fall back to FindFirstFileEx (large fetch), with a name hash as identity.
+ * fall back to plat_dir_open (large fetch), with a name hash as identity.
  *
- * Sorting: each entry gets a locale sort key (LCMapStringEx, digits as
+ * Sorting: each entry gets a locale sort key (plat_sort_key, digits as
  * numbers, like Explorer's logical order) while it's read, so sorting is a
  * merge sort of memcmp's, fast enough for 100,000 entries in tens of ms.
  *
@@ -20,8 +20,11 @@
 #include "goz.h"
 #include "catalog.h"
 #include "util.h"
+#include "plat/plat.h"
+#include "plat/plat_fsinfo.h"
+#include "plat/plat_launch.h"
+#include "plat/plat_watch.h"
 
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,30 +48,30 @@ typedef struct Chunk { struct Chunk *next; size_t used; } Chunk;   /* the data f
 static char *chunk_data(Chunk *c) { return (char *)(c + 1); }
 
 struct FsListing {
-    volatile LONG refs;
-    volatile LONG stop;
-    volatile LONG count;                  /* published entries */
-    volatile LONG status;                 /* FsStatus */
-    volatile LONG error;
-    volatile LONG version;
+    PlatAtomic refs;
+    PlatAtomic stop;
+    PlatAtomic count;                     /* published entries */
+    PlatAtomic status;                    /* FsStatus */
+    PlatAtomic error;
+    PlatAtomic version;
     Order *volatile order;
-    volatile LONG want_sort;              /* (sort | desc << 8 | 1 << 16) when a re-sort is asked for */
-    volatile LONG volume;
-    HANDLE wake_event;                    /* a re-sort was asked for, or stop */
-    HANDLE thread;
+    PlatAtomic want_sort;                 /* (sort | desc << 8 | 1 << 16) when a re-sort is asked for */
+    PlatAtomic volume;
+    PlatEvent *wake_event;                /* a re-sort was asked for, or stop */
+    PlatThread *thread;
     FsOptions opt;
     wchar_t *dir;
-    LARGE_INTEGER t0, freq;
+    uint64_t t0, freq;
     double first_ms, done_ms;
 
     FsEntry *blocks[MAX_BLOCKS];
     int total;                            /* worker only: entries read (published or not) */
     Chunk *chunks;
     Order *old;                           /* retired orders */
-    SRWLOCK lock;                         /* guards order / old swaps */
+    PlatLock lock;                        /* guards order / old swaps */
 
     Query *query;                         /* searches only */
-    volatile LONG folders, skipped, truncated;
+    PlatAtomic folders, skipped, truncated;
     wchar_t **roots;                      /* a search of several folders (Ctrl+Shift+F); NULL: dir alone */
     int root_count;
     wchar_t **skip;                       /* ... folders never walked into: the other roots, and any excluded */
@@ -76,17 +79,16 @@ struct FsListing {
     char *pattern;                        /* content searches */
     wchar_t *rg;
     bool regex;
-    HANDLE volatile job;                  /* rg's job: terminated on release */
-    volatile LONG cloud;
+    PlatProc *volatile proc;              /* rg, in a job: terminated on release */
+    PlatAtomic cloud;
     char message[200];             /* content searches: why it failed */
     GozConn *goz;                         /* indexed searches: the connection in use (guarded by lock) */
-    volatile LONG indexed, index_incomplete;
+    PlatAtomic indexed, index_incomplete;
 };
 
 static double elapsed_ms(FsListing *l) {
-    LARGE_INTEGER t;
-    QueryPerformanceCounter(&t);
-    return (double)(t.QuadPart - l->t0.QuadPart) * 1000.0 / (double)l->freq.QuadPart;
+    uint64_t t = plat_perf_counter();
+    return (double)(int64_t)(t - l->t0) * 1000.0 / (double)l->freq;
 }
 
 static void *arena(FsListing *l, size_t n) {
@@ -117,7 +119,7 @@ static bool add_entry(FsListing *l, const wchar_t *name, int len, uint32_t attrs
                       uint64_t id, const char *dir, int rank) {
     if (len == 1 && name[0] == L'.') return true;
     if (len == 2 && name[0] == L'.' && name[1] == L'.') return true;
-    if (!l->opt.hidden && (attrs & FILE_ATTRIBUTE_HIDDEN)) return true;
+    if (!l->opt.hidden && (attrs & PLAT_ATTR_HIDDEN)) return true;
     int i = l->total;
     int b = i >> BLOCK_SHIFT;
     if (b >= MAX_BLOCKS) return false;
@@ -126,22 +128,20 @@ static bool add_entry(FsListing *l, const wchar_t *name, int len, uint32_t attrs
         if (!l->blocks[b]) return false;
     }
     FsEntry *e = entry_at(l, i);
-    int u8n = WideCharToMultiByte(CP_UTF8, 0, name, len, NULL, 0, NULL, NULL);
+    int u8n = plat_utf16_to_utf8(name, len, NULL, 0);
     if (u8n <= 0 || u8n > 65000) return true;
     char *s = arena(l, (size_t)u8n + 1);
     if (!s) return false;
-    WideCharToMultiByte(CP_UTF8, 0, name, len, s, u8n, NULL, NULL);
+    plat_utf16_to_utf8(name, len, s, u8n);
     s[u8n] = 0;
-    int kn = LCMapStringEx(LOCALE_NAME_USER_DEFAULT, LCMAP_SORTKEY | SORT_DIGITSASNUMBERS | NORM_IGNORECASE, name,
-                           len, NULL, 0, NULL, NULL, 0);
+    int kn = plat_sort_key(name, len, NULL, 0);
     uint8_t *key = arena(l, kn > 0 ? (size_t)kn + 1 : 1);
     if (!key) return false;
-    if (kn > 0) LCMapStringEx(LOCALE_NAME_USER_DEFAULT, LCMAP_SORTKEY | SORT_DIGITSASNUMBERS | NORM_IGNORECASE,
-                              name, len, (LPWSTR)key, kn, NULL, NULL, 0);
+    if (kn > 0) plat_sort_key(name, len, key, kn);
     key[kn > 0 ? kn : 0] = 0;
     e->name = s;
     e->key = key;
-    e->size = (attrs & FILE_ATTRIBUTE_DIRECTORY) ? 0 : size;
+    e->size = (attrs & PLAT_ATTR_DIRECTORY) ? 0 : size;
     e->mtime = mtime;
     e->id = id ? id : hash_name(name, len);
     e->attrs = attrs;
@@ -149,7 +149,7 @@ static bool add_entry(FsListing *l, const wchar_t *name, int len, uint32_t attrs
     e->rank = (uint8_t)rank;
     e->name_len = (uint16_t)u8n;
     e->ext = (uint16_t)u8n;
-    if (!(attrs & FILE_ATTRIBUTE_DIRECTORY))
+    if (!(attrs & PLAT_ATTR_DIRECTORY))
         for (int k = u8n - 1; k > 0; k--)
             if (s[k] == '.') { e->ext = (uint16_t)(k + 1); break; }
     l->total++;
@@ -232,41 +232,42 @@ static Order *make_order(FsListing *l, int count, FsSort sort, bool desc) {
 }
 
 static void publish_order(FsListing *l, Order *o) {
-    AcquireSRWLockExclusive(&l->lock);
+    plat_lock(&l->lock);
     Order *prev = l->order;
     if (prev) { prev->retired = l->old; l->old = prev; }
-    InterlockedExchangePointer((void *volatile *)&l->order, o);
-    InterlockedIncrement(&l->version);
-    ReleaseSRWLockExclusive(&l->lock);
+    plat_atomic_set_ptr((void *volatile *)&l->order, o);
+    plat_atomic_inc(&l->version);
+    plat_unlock(&l->lock);
 }
 
 static void publish(FsListing *l) {
-    InterlockedExchange(&l->count, l->total);
-    InterlockedIncrement(&l->version);
+    plat_atomic_set(&l->count, l->total);
+    plat_atomic_inc(&l->version);
     if (l->first_ms < 0 && l->total > 0) l->first_ms = elapsed_ms(l);
     if (l->opt.wake) l->opt.wake();
 }
 
 /* ---- reading ------------------------------------------------------------------- */
 
-static FsStatus status_of(DWORD err) {
+static FsStatus status_of(uint32_t err) {
     switch (err) {
-    case ERROR_ACCESS_DENIED: case ERROR_SHARING_VIOLATION: case ERROR_PRIVILEGE_NOT_HELD: return FS_DENIED;
-    case ERROR_NOT_READY: case ERROR_UNRECOGNIZED_VOLUME: case ERROR_DEVICE_NOT_CONNECTED:
-    case ERROR_BAD_NETPATH: case ERROR_NETNAME_DELETED: case ERROR_BAD_NET_NAME: case ERROR_NO_NET_OR_BAD_PATH:
-    case ERROR_NO_MEDIA_IN_DRIVE: case ERROR_UNEXP_NET_ERR: case ERROR_NETWORK_UNREACHABLE:
+    case PLAT_ERR_ACCESS_DENIED: case PLAT_ERR_SHARING_VIOLATION: case PLAT_ERR_PRIVILEGE_NOT_HELD: return FS_DENIED;
+    case PLAT_ERR_NOT_READY: case PLAT_ERR_UNRECOGNIZED_VOLUME: case PLAT_ERR_DEVICE_NOT_CONNECTED:
+    case PLAT_ERR_BAD_NETPATH: case PLAT_ERR_NETNAME_DELETED: case PLAT_ERR_BAD_NET_NAME:
+    case PLAT_ERR_NO_NET_OR_BAD_PATH: case PLAT_ERR_NO_MEDIA_IN_DRIVE: case PLAT_ERR_UNEXP_NET_ERR:
+    case PLAT_ERR_NETWORK_UNREACHABLE:
         return FS_NOT_READY;
-    case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: case ERROR_INVALID_NAME: case ERROR_DIRECTORY:
-    case ERROR_BAD_PATHNAME: case ERROR_INVALID_DRIVE:
+    case PLAT_ERR_FILE_NOT_FOUND: case PLAT_ERR_PATH_NOT_FOUND: case PLAT_ERR_INVALID_NAME: case PLAT_ERR_DIRECTORY:
+    case PLAT_ERR_BAD_PATHNAME: case PLAT_ERR_INVALID_DRIVE:
         return FS_NOT_FOUND;
     default: return FS_FAILED;
     }
 }
 
-static void fail(FsListing *l, DWORD err) {
-    InterlockedExchange(&l->error, (LONG)err);
-    InterlockedExchange(&l->status, status_of(err));
-    InterlockedIncrement(&l->version);
+static void fail(FsListing *l, uint32_t err) {
+    plat_atomic_set(&l->error, (long)err);
+    plat_atomic_set(&l->status, status_of(err));
+    plat_atomic_inc(&l->version);
     if (l->opt.wake) l->opt.wake();
 }
 
@@ -279,33 +280,30 @@ static void maybe_publish(FsListing *l, double *last) {
     publish(l);
 }
 
-static bool read_by_handle(FsListing *l, HANDLE h, DWORD *err) {
+static bool read_by_handle(FsListing *l, PlatFile *h, uint32_t *err) {
     enum { BUF = 256 * 1024 };
     void *buf = malloc(BUF);
-    if (!buf) { *err = ERROR_NOT_ENOUGH_MEMORY; return false; }
+    if (!buf) { *err = PLAT_ERR_NOT_ENOUGH_MEMORY; return false; }
     double last = 0;
-    FILE_INFO_BY_HANDLE_CLASS cls = FileIdBothDirectoryRestartInfo;
+    bool restart = true;
     bool ok = true;
     while (!l->stop) {
-        if (!GetFileInformationByHandleEx(h, cls, buf, BUF)) {
-            DWORD e = GetLastError();
-            if (e == ERROR_NO_MORE_FILES) break;
+        if (!plat_dir_read_ids(h, buf, BUF, restart)) {
+            uint32_t e = plat_last_error();
+            if (e == PLAT_ERR_NO_MORE_FILES) break;
             *err = e;
             ok = false;
             break;
         }
-        cls = FileIdBothDirectoryInfo;
-        const FILE_ID_BOTH_DIR_INFO *d = buf;
-        for (;;) {
-            uint64_t id = (uint64_t)d->FileId.QuadPart;
-            if (!add(l, d->FileName, (int)(d->FileNameLength / sizeof(WCHAR)), d->FileAttributes,
-                     (uint64_t)d->EndOfFile.QuadPart, (uint64_t)d->LastWriteTime.QuadPart, id)) {
-                *err = ERROR_NOT_ENOUGH_MEMORY;
+        restart = false;
+        size_t pos = 0;
+        PlatDirIdEntry d;
+        while (plat_dir_next_id(buf, &pos, &d)) {
+            if (!add(l, d.name, d.name_len, d.attrs, d.size, d.written, d.id)) {
+                *err = PLAT_ERR_NOT_ENOUGH_MEMORY;
                 free(buf);
                 return false;
             }
-            if (!d->NextEntryOffset) break;
-            d = (const FILE_ID_BOTH_DIR_INFO *)((const char *)d + d->NextEntryOffset);
         }
         maybe_publish(l, &last);
     }
@@ -313,30 +311,28 @@ static bool read_by_handle(FsListing *l, HANDLE h, DWORD *err) {
     return ok;
 }
 
-static bool read_by_find(FsListing *l, const wchar_t *api_dir, DWORD *err) {
+static bool read_by_find(FsListing *l, const wchar_t *api_dir, uint32_t *err) {
     wchar_t pattern[32768];
-    if (!path_join(pattern, countof(pattern), api_dir, L"*")) { *err = ERROR_FILENAME_EXCED_RANGE; return false; }
-    WIN32_FIND_DATAW fd;
-    HANDLE f = FindFirstFileExW(pattern, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
-    if (f == INVALID_HANDLE_VALUE) {
-        DWORD e = GetLastError();
-        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_NO_MORE_FILES) return true;   /* empty (a bare root) */
+    if (!path_join(pattern, countof(pattern), api_dir, L"*")) { *err = PLAT_ERR_FILENAME_EXCED_RANGE; return false; }
+    PlatDir *f = plat_dir_open(pattern, PLAT_DIR_PATTERN | PLAT_DIR_LARGE_FETCH);
+    if (!f) {
+        uint32_t e = plat_last_error();
+        if (e == PLAT_ERR_FILE_NOT_FOUND || e == PLAT_ERR_NO_MORE_FILES) return true;   /* empty (a bare root) */
         *err = e;
         return false;
     }
     double last = 0;
-    do {
-        uint64_t size = (uint64_t)fd.nFileSizeHigh << 32 | fd.nFileSizeLow;
-        uint64_t mt = (uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime;
-        if (!add(l, fd.cFileName, (int)wcslen(fd.cFileName), fd.dwFileAttributes, size, mt, 0)) break;
+    PlatDirEntry fd;
+    for (bool more = plat_dir_next(f, &fd); more; more = !l->stop && plat_dir_next(f, &fd)) {
+        if (!add(l, fd.name, (int)wcslen(fd.name), fd.attrs, fd.size, fd.written, 0)) break;
         maybe_publish(l, &last);
-    } while (!l->stop && FindNextFileW(f, &fd));
-    FindClose(f);
+    }
+    plat_dir_close(f);
     return true;
 }
 
 static void release(FsListing *l) {
-    if (InterlockedDecrement(&l->refs) != 0) return;
+    if (plat_atomic_dec(&l->refs) != 0) return;
     for (int b = 0; b < MAX_BLOCKS && l->blocks[b]; b++) free(l->blocks[b]);
     for (Chunk *c = l->chunks; c;) { Chunk *n = c->next; free(c); c = n; }
     for (Order *o = l->old; o;) { Order *n = o->retired; free(o); o = n; }
@@ -348,42 +344,41 @@ static void release(FsListing *l) {
     free(l->skip);
     free(l->pattern);
     free(l->rg);
-    if (l->job) CloseHandle(l->job);
-    if (l->wake_event) CloseHandle(l->wake_event);
-    if (l->thread) CloseHandle(l->thread);
+    if (l->proc) plat_proc_free(l->proc);   /* kill on close: this ends rg if it still runs */
+    if (l->wake_event) plat_event_free(l->wake_event);
+    if (l->thread) plat_thread_free(l->thread);
     free(l->dir);
     free(l);
 }
 
 static void finish(FsListing *l);
 
-static DWORD WINAPI worker(void *arg) {
+static unsigned worker(void *arg) {
     FsListing *l = arg;
     wchar_t api[32768];
     path_for_api(api, countof(api), l->dir);
     /* A root like "C:\" must keep its backslash; everything else opens as given. */
-    HANDLE h = CreateFileW(api, FILE_LIST_DIRECTORY | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    DWORD err = 0;
+    PlatFile *h = plat_file_open(api, PLAT_OPEN_LIST | PLAT_OPEN_SYNC | PLAT_SHARE_ALL | PLAT_OPEN_DIR);
+    uint32_t err = 0;
     bool ok;
-    if (h == INVALID_HANDLE_VALUE) {
-        err = GetLastError();
+    if (!h) {
+        err = plat_last_error();
         ok = false;
     } else {
-        BY_HANDLE_FILE_INFORMATION info;
-        if (GetFileInformationByHandle(h, &info)) {
-            InterlockedExchange(&l->volume, (LONG)info.dwVolumeSerialNumber);
-            if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-                CloseHandle(h);
-                fail(l, ERROR_DIRECTORY);
+        PlatFileIndex info;
+        if (plat_file_index(h, &info)) {
+            plat_atomic_set(&l->volume, (long)info.volume);
+            if (!(info.attrs & PLAT_ATTR_DIRECTORY)) {
+                plat_file_close(h);
+                fail(l, PLAT_ERR_DIRECTORY);
                 release(l);
                 return 0;
             }
         }
         ok = read_by_handle(l, h, &err);
-        CloseHandle(h);
-        if (!ok && (err == ERROR_INVALID_PARAMETER || err == ERROR_NOT_SUPPORTED || err == ERROR_INVALID_FUNCTION ||
-                    err == ERROR_INVALID_LEVEL)) {
+        plat_file_close(h);
+        if (!ok && (err == PLAT_ERR_INVALID_PARAMETER || err == PLAT_ERR_NOT_SUPPORTED ||
+                    err == PLAT_ERR_INVALID_FUNCTION || err == PLAT_ERR_INVALID_LEVEL)) {
             l->total = 0;   /* nothing was published yet: the call failed on the first buffer */
             err = 0;
             ok = read_by_find(l, api, &err);
@@ -402,16 +397,16 @@ static DWORD WINAPI worker(void *arg) {
 static void finish(FsListing *l) {
     if (!l->stop) {
         Order *o = make_order(l, l->total, l->opt.sort, l->opt.desc);
-        InterlockedExchange(&l->count, l->total);
+        plat_atomic_set(&l->count, l->total);
         if (o) publish_order(l, o);
-        InterlockedExchange(&l->status, FS_READY);
+        plat_atomic_set(&l->status, FS_READY);
         l->done_ms = elapsed_ms(l);
         if (l->first_ms < 0) l->first_ms = l->done_ms;
         publish(l);
     }
     while (!l->stop) {
-        WaitForSingleObject(l->wake_event, INFINITE);
-        LONG want = InterlockedExchange(&l->want_sort, 0);
+        plat_wait(l->wake_event, PLAT_FOREVER);
+        long want = plat_atomic_set(&l->want_sort, 0);
         if (l->stop) break;
         if (!want) continue;
         Order *o = make_order(l, l->total, (FsSort)(want & 0xFF), (want >> 8) & 1);
@@ -434,20 +429,20 @@ static void search_publish(FsListing *l, double *last) {
     bool sorted = l->total <= SORTED_PUBLISH_MAX;
     if (t < FIRST_PUBLISH_MS || t - *last < (sorted ? SORTED_BATCH_MS : BATCH_MS)) return;
     *last = t;
-    if (l->total == (int)InterlockedCompareExchange(&l->count, 0, 0)) return;   /* nothing new */
+    if (l->total == (int)plat_atomic_get(&l->count)) return;   /* nothing new */
     if (sorted) {
         Order *o = make_order(l, l->total, l->opt.sort, l->opt.desc);
-        if (o) { InterlockedExchange(&l->count, l->total); publish_order(l, o); }
+        if (o) { plat_atomic_set(&l->count, l->total); publish_order(l, o); }
     }
     publish(l);
 }
 
 /* The UTF-8 form of a folder's relative path, stored once and shared by its results. */
 static const char *intern_dir(FsListing *l, const wchar_t *rel, int len) {
-    int n = len ? WideCharToMultiByte(CP_UTF8, 0, rel, len, NULL, 0, NULL, NULL) : 0;
+    int n = len ? plat_utf16_to_utf8(rel, len, NULL, 0) : 0;
     char *s = arena(l, (size_t)n + 1);
     if (!s) return NULL;
-    if (n) WideCharToMultiByte(CP_UTF8, 0, rel, len, s, n, NULL, NULL);
+    if (n) plat_utf16_to_utf8(rel, len, s, n);
     s[n] = 0;
     return s;
 }
@@ -513,7 +508,7 @@ typedef struct Walk {
     bool absolute;                  /* results carry full folder paths (several roots) */
     DirQueue q;
     bool root;                      /* the next folder read is the root itself */
-    DWORD err;                      /* the root couldn't be read at all */
+    uint32_t err;                   /* the root couldn't be read at all */
 } Walk;
 
 static void walk_begin(Walk *w, const wchar_t *base, bool absolute, WalkBufs *b) {
@@ -522,11 +517,11 @@ static void walk_begin(Walk *w, const wchar_t *base, bool absolute, WalkBufs *b)
     w->base_len = (int)wcslen(base);
     w->absolute = absolute;
     w->root = true;
-    if (!queue_push(&w->q, L"", 0)) { w->err = ERROR_NOT_ENOUGH_MEMORY; return; }
+    if (!queue_push(&w->q, L"", 0)) { w->err = PLAT_ERR_NOT_ENOUGH_MEMORY; return; }
     path_for_api(b->api, WALK_CAP, base);
-    DWORD a = GetFileAttributesW(b->api);
-    if (a == INVALID_FILE_ATTRIBUTES) w->err = GetLastError();
-    else if (!(a & FILE_ATTRIBUTE_DIRECTORY)) w->err = ERROR_DIRECTORY;
+    uint32_t a = plat_attrs(b->api);
+    if (a == PLAT_ATTR_INVALID) w->err = plat_last_error();
+    else if (!(a & PLAT_ATTR_DIRECTORY)) w->err = PLAT_ERR_DIRECTORY;
 }
 
 static bool walk_done(const Walk *w) { return w->err || w->q.head >= w->q.count; }
@@ -555,15 +550,12 @@ static void walk_step(FsListing *l, Walk *w, int max_dirs, WalkBufs *b, double *
             path_for_api(b->api, WALK_CAP, b->full);
             ok = path_join(b->pattern, WALK_CAP, b->api, L"*");
         }
-        WIN32_FIND_DATAW fd;
-        HANDLE f = ok ? FindFirstFileExW(b->pattern, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL,
-                                         FIND_FIRST_EX_LARGE_FETCH)
-                      : INVALID_HANDLE_VALUE;
-        if (f == INVALID_HANDLE_VALUE) {
-            DWORD e = ok ? GetLastError() : ERROR_FILENAME_EXCED_RANGE;
-            if (e != ERROR_FILE_NOT_FOUND && e != ERROR_NO_MORE_FILES) {
+        PlatDir *f = ok ? plat_dir_open(b->pattern, PLAT_DIR_PATTERN | PLAT_DIR_LARGE_FETCH) : NULL;
+        if (!f) {
+            uint32_t e = ok ? plat_last_error() : PLAT_ERR_FILENAME_EXCED_RANGE;
+            if (e != PLAT_ERR_FILE_NOT_FOUND && e != PLAT_ERR_NO_MORE_FILES) {
                 if (w->root) w->err = e;
-                else InterlockedIncrement(&l->skipped);
+                else plat_atomic_inc(&l->skipped);
             }
             free(dir_rel);
             w->root = false;
@@ -571,22 +563,23 @@ static void walk_step(FsListing *l, Walk *w, int max_dirs, WalkBufs *b, double *
         }
         const char *dir_u8 = NULL;
         int n = 0;
-        do {
-            const wchar_t *name = fd.cFileName;
+        PlatDirEntry fd;
+        for (bool more = plat_dir_next(f, &fd); more; more = !l->stop && plat_dir_next(f, &fd)) {
+            const wchar_t *name = fd.name;
             int nl = (int)wcslen(name);
             if ((nl == 1 && name[0] == L'.') || (nl == 2 && name[0] == L'.' && name[1] == L'.')) continue;
-            uint32_t attrs = fd.dwFileAttributes;
-            if (!l->opt.hidden && (attrs & FILE_ATTRIBUTE_HIDDEN)) continue;
+            uint32_t attrs = fd.attrs;
+            if (!l->opt.hidden && (attrs & PLAT_ATTR_HIDDEN)) continue;
             int rl = drl + (drl ? 1 : 0) + nl;
-            if (rl >= WALK_CAP) { InterlockedIncrement(&l->skipped); continue; }
+            if (rl >= WALK_CAP) { plat_atomic_inc(&l->skipped); continue; }
             if (drl) { memcpy(b->rel, dir_rel, sizeof(wchar_t) * (size_t)drl); b->rel[drl] = L'\\'; }
             memcpy(b->rel + rl - nl, name, sizeof(wchar_t) * (size_t)(nl + 1));
-            uint64_t size = (uint64_t)fd.nFileSizeHigh << 32 | fd.nFileSizeLow;
-            uint64_t mt = (uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime;
-            QueryItem it = { name, nl, b->rel, rl, attrs, (attrs & FILE_ATTRIBUTE_DIRECTORY) ? 0 : size, mt };
+            uint64_t size = fd.size;
+            uint64_t mt = fd.written;
+            QueryItem it = { name, nl, b->rel, rl, attrs, (attrs & PLAT_ATTR_DIRECTORY) ? 0 : size, mt };
             int rank = QUERY_RANK_OTHER;
             if (query_match(l->query, &it, &rank)) {
-                if (l->total >= FS_SEARCH_MAX) { InterlockedExchange(&l->truncated, 1); *full_stop = true; break; }
+                if (l->total >= FS_SEARCH_MAX) { plat_atomic_set(&l->truncated, 1); *full_stop = true; break; }
                 if (!dir_u8) {
                     if (absolute) {   /* the folder's full path: the results come from several roots */
                         int dl = (int)wcslen(b->full);
@@ -603,41 +596,42 @@ static void walk_step(FsListing *l, Walk *w, int max_dirs, WalkBufs *b, double *
                     break;
                 }
             }
-            if ((attrs & FILE_ATTRIBUTE_DIRECTORY) && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT) &&
+            if ((attrs & PLAT_ATTR_DIRECTORY) && !(attrs & PLAT_ATTR_REPARSE_POINT) &&
                 !(absolute && skipped_dir(l, base, b->rel, rl, b->dir_abs)) && !queue_push(q, b->rel, rl)) {
                 *full_stop = true;
                 break;
             }
             if ((++n & 1023) == 0) search_publish(l, last);
-        } while (!l->stop && FindNextFileW(f, &fd));
-        FindClose(f);
+        }
+        plat_dir_close(f);
         free(dir_rel);
-        InterlockedIncrement(&l->folders);
+        plat_atomic_inc(&l->folders);
         w->root = false;
         search_publish(l, last);
     }
 }
 
 /* Walks one root to the end. Returns the root's own error, if it couldn't be read at all. */
-static DWORD walk_root(FsListing *l, const wchar_t *base, bool absolute, WalkBufs *b, double *last, bool *full_stop) {
+static uint32_t walk_root(FsListing *l, const wchar_t *base, bool absolute, WalkBufs *b, double *last,
+                          bool *full_stop) {
     Walk w;
     walk_begin(&w, base, absolute, b);
     while (!walk_done(&w) && !*full_stop && !l->stop) walk_step(l, &w, 1 << 30, b, last, full_stop);
-    DWORD err = w.err;
+    uint32_t err = w.err;
     walk_end(&w);
     return err;
 }
 
-static DWORD WINAPI search_worker(void *arg) {
+static unsigned search_worker(void *arg) {
     FsListing *l = arg;
     WalkBufs b = { malloc(sizeof(wchar_t) * WALK_CAP), malloc(sizeof(wchar_t) * WALK_CAP),
                    malloc(sizeof(wchar_t) * WALK_CAP), malloc(sizeof(wchar_t) * WALK_CAP),
                    malloc(sizeof(wchar_t) * WALK_CAP) };
-    DWORD err = 0;
+    uint32_t err = 0;
     double last = 0;
     bool full_stop = false;
     if (!b.full || !b.api || !b.pattern || !b.rel || !b.dir_abs) {
-        err = ERROR_NOT_ENOUGH_MEMORY;
+        err = PLAT_ERR_NOT_ENOUGH_MEMORY;
     } else if (!l->roots) {
         err = walk_root(l, l->dir, false, &b, &last, &full_stop);
     } else {
@@ -645,7 +639,7 @@ static DWORD WINAPI search_worker(void *arg) {
          * that's missing or unreadable is skipped, not the whole search. */
         int failed = 0;
         Walk *walks = calloc((size_t)l->root_count, sizeof *walks);
-        if (!walks) err = ERROR_NOT_ENOUGH_MEMORY;
+        if (!walks) err = PLAT_ERR_NOT_ENOUGH_MEMORY;
         for (int i = 0; walks && i < l->root_count; i++) walk_begin(&walks[i], l->roots[i], true, &b);
         for (bool more = walks != NULL; more && !full_stop && !l->stop;) {
             more = false;
@@ -656,7 +650,7 @@ static DWORD WINAPI search_worker(void *arg) {
             }
         }
         for (int i = 0; walks && i < l->root_count; i++) {
-            if (walks[i].err) { failed++; InterlockedIncrement(&l->skipped); if (!err) err = walks[i].err; }
+            if (walks[i].err) { failed++; plat_atomic_inc(&l->skipped); if (!err) err = walks[i].err; }
             walk_end(&walks[i]);
         }
         if (walks && failed < l->root_count) err = 0;
@@ -676,7 +670,7 @@ static DWORD WINAPI search_worker(void *arg) {
     return 0;
 }
 
-static FsListing *start(const wchar_t *dir, const FsOptions *options, Query *query, LPTHREAD_START_ROUTINE fn);
+static FsListing *start(const wchar_t *dir, const FsOptions *options, Query *query, PlatThreadFn fn);
 
 /* ---- indexed searches (goz) ------------------------------------------------------------------------------ */
 
@@ -717,16 +711,14 @@ static DirSeen *dir_slot(DirMap *m, const wchar_t *rel, int len) {
     return &m->slots[j];
 }
 
-static bool listable(const wchar_t *api, DWORD *attrs) {
-    HANDLE h = CreateFileW(api, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
-                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
-                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    FILE_ATTRIBUTE_TAG_INFO info;
-    bool ok = GetFileInformationByHandleEx(h, FileAttributeTagInfo, &info, sizeof info) &&
-              (info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
-    if (ok) *attrs = info.FileAttributes;
-    CloseHandle(h);
+static bool listable(const wchar_t *api, uint32_t *attrs) {
+    PlatFile *h = plat_file_open(api, PLAT_OPEN_LIST | PLAT_OPEN_ATTRS | PLAT_SHARE_ALL | PLAT_OPEN_DIR |
+                                      PLAT_OPEN_NO_FOLLOW);
+    if (!h) return false;
+    uint32_t a = 0;
+    bool ok = plat_file_attr_tag(h, &a, NULL) && (a & PLAT_ATTR_DIRECTORY) && !(a & PLAT_ATTR_REPARSE_POINT);
+    if (ok) *attrs = a;
+    plat_file_close(h);
     return ok;
 }
 
@@ -747,10 +739,10 @@ static bool indexed_dir_allowed(FsListing *l, DirMap *m, wchar_t *path, int root
             rel[end] = 0;
             path_for_api(api, WALK_CAP, path);
             rel[end] = saved;
-            DWORD attrs;
+            uint32_t attrs;
             bool allowed = listable(api, &attrs);
-            if (!allowed) InterlockedIncrement(&l->skipped);
-            d->excluded = !allowed || (!l->opt.hidden && (attrs & FILE_ATTRIBUTE_HIDDEN));
+            if (!allowed) plat_atomic_inc(&l->skipped);
+            d->excluded = !allowed || (!l->opt.hidden && (attrs & PLAT_ATTR_HIDDEN));
         }
         if (d->excluded) {
             parent = dir_slot(m, rel, len);
@@ -786,7 +778,7 @@ static bool indexed_relative_path(const wchar_t *rel, int len) {
 static bool indexed_result(FsListing *l, const wchar_t *root, int root_len, DirMap *m, bool absolute,
                            wchar_t *path, int n, wchar_t *full) {
     if (n <= root_len + 1 || path[root_len] != L'\\' ||
-        CompareStringOrdinal(path, root_len, root, root_len, TRUE) != CSTR_EQUAL) return true;
+        !plat_equal_ci(path, root_len, root, root_len)) return true;
     const wchar_t *rel = path + root_len + 1;
     int rl = n - root_len - 1;
     if (!indexed_relative_path(rel, rl)) return true;
@@ -798,21 +790,21 @@ static bool indexed_result(FsListing *l, const wchar_t *root, int root_len, DirM
         for (int i = 0; i < l->skip_count; i++) {
             int prefix = trimmed_len(l->skip[i]);
             if (prefix > root_len && prefix <= n - nl - 1 && path[prefix] == L'\\' &&
-                CompareStringOrdinal(path, prefix, l->skip[i], prefix, TRUE) == CSTR_EQUAL) return true;
+                plat_equal_ci(path, prefix, l->skip[i], prefix)) return true;
         }
     }
     if (!indexed_dir_allowed(l, m, path, root_len, dl, full)) return true;
     path_for_api(full, WALK_CAP, path);
-    WIN32_FILE_ATTRIBUTE_DATA info;
-    if (!GetFileAttributesExW(full, GetFileExInfoStandard, &info)) return true;
-    uint32_t attrs = info.dwFileAttributes;
-    if (!l->opt.hidden && (attrs & FILE_ATTRIBUTE_HIDDEN)) return true;
-    uint64_t size = (attrs & FILE_ATTRIBUTE_DIRECTORY) ? 0 : (uint64_t)info.nFileSizeHigh << 32 | info.nFileSizeLow;
-    uint64_t mtime = (uint64_t)info.ftLastWriteTime.dwHighDateTime << 32 | info.ftLastWriteTime.dwLowDateTime;
+    PlatStat info;
+    if (!plat_stat(full, &info)) return true;
+    uint32_t attrs = info.attrs;
+    if (!l->opt.hidden && (attrs & PLAT_ATTR_HIDDEN)) return true;
+    uint64_t size = (attrs & PLAT_ATTR_DIRECTORY) ? 0 : info.size;
+    uint64_t mtime = info.written;
     QueryItem qi = { name, nl, rel, rl, attrs, size, mtime };
     int rank = QUERY_RANK_OTHER;
     if (!query_match(l->query, &qi, &rank)) return true;
-    if (l->total >= FS_SEARCH_MAX) { InterlockedExchange(&l->truncated, 1); return false; }
+    if (l->total >= FS_SEARCH_MAX) { plat_atomic_set(&l->truncated, 1); return false; }
     int full_parent = dl ? root_len + 1 + dl : root_len + (root_len == 2 && root[1] == L':');
     const char *du = absolute ? dir_u8(l, m, path, full_parent) : dir_u8(l, m, rel, dl);
     uint64_t id = absolute ? hash_name(path, n) : hash_name(rel, rl);
@@ -841,7 +833,7 @@ static bool cache_candidate(FsListing *l, const wchar_t *path, int n, int root_l
     return query_path_candidate(l->query, &candidate);
 }
 
-static DWORD WINAPI local_index_worker(void *arg) {
+static unsigned local_index_worker(void *arg) {
     FsListing *l = arg;
     sqlite3 *db = catalog_reader();
     sqlite3_stmt **rows = db ? calloc((size_t)l->root_count, sizeof *rows) : NULL;
@@ -852,7 +844,7 @@ static DWORD WINAPI local_index_worker(void *arg) {
         usable = rows[i] != NULL;
     }
     if (usable && !l->stop) {
-        InterlockedExchange(&l->skipped, skipped);
+        plat_atomic_set(&l->skipped, skipped);
         wchar_t full[WALK_CAP], path[WALK_CAP];
         double last = 0;
         bool room = true;
@@ -868,11 +860,11 @@ static DWORD WINAPI local_index_worker(void *arg) {
                     !indexed_result(l, l->roots[i], root_len, &map, true, path, n, full)) { room = false; break; }
                 if ((++visited & 255) == 0) search_publish(l, &last);
             }
-            if (step != SQLITE_DONE && room && !l->stop) InterlockedExchange(&l->index_incomplete, 1);
+            if (step != SQLITE_DONE && room && !l->stop) plat_atomic_set(&l->index_incomplete, 1);
             for (int k = 0; k < map.cap; k++) free(map.slots[k].rel);
             free(map.slots);
         }
-        InterlockedExchange(&l->indexed, 1);
+        plat_atomic_set(&l->indexed, 1);
     }
     if (rows) for (int i = 0; i < l->root_count; i++) sqlite3_finalize(rows[i]);
     free(rows);
@@ -895,7 +887,7 @@ static bool goz_run(FsListing *l, GozConn *c, const char *text, uint32_t offset,
         *any = true;
         more = pg.more;
         *total = pg.total;
-        if (pg.incomplete) InterlockedExchange(&l->index_incomplete, 1);
+        if (pg.incomplete) plat_atomic_set(&l->index_incomplete, 1);
         if (!goz_rows(l, &pg, m, root_len, path, full, last)) { *room = false; return false; }
     }
     return !more;
@@ -908,14 +900,14 @@ static bool goz_search(FsListing *l, double *last) {
     if (!query_goz_text(l->query, text, sizeof text)) return false;
     wchar_t root[WALK_CAP];
     path_for_api(root, WALK_CAP, l->dir);
-    DWORD attrs;
+    uint32_t attrs;
     if (!listable(root, &attrs)) return false;
     GozConn *c = goz_take(NULL);
     if (!c) return false;
     if (!goz_hello(c)->ready) { goz_give(c, true); return false; }
-    AcquireSRWLockExclusive(&l->lock);
+    plat_lock(&l->lock);
     l->goz = c;
-    ReleaseSRWLockExclusive(&l->lock);
+    plat_unlock(&l->lock);
     if (l->stop) goz_cancel(c);
 
     wchar_t *path = malloc(sizeof(wchar_t) * 32768), *full = malloc(sizeof(wchar_t) * 32768);
@@ -927,21 +919,21 @@ static bool goz_search(FsListing *l, double *last) {
     bool finished = room && goz_run(l, c, text, 0, GOZ_FIRST_PAGE, &m, root_len, path, full, last, &any, &room, &total);
     if (finished && room && total > GOZ_FIRST_PAGE)
         finished = goz_run(l, c, text, GOZ_FIRST_PAGE, 0, &m, root_len, path, full, last, &any, &room, &total);
-    AcquireSRWLockExclusive(&l->lock);
+    plat_lock(&l->lock);
     l->goz = NULL;
-    ReleaseSRWLockExclusive(&l->lock);
+    plat_unlock(&l->lock);
     goz_give(c, finished);
     free(path);
     free(full);
     for (int i = 0; i < m.cap; i++) free(m.slots[i].rel);
     free(m.slots);
     if (!any) return false;
-    if (!finished && !l->stop && !l->truncated) InterlockedExchange(&l->index_incomplete, 1);
-    InterlockedExchange(&l->indexed, 1);
+    if (!finished && !l->stop && !l->truncated) plat_atomic_set(&l->index_incomplete, 1);
+    plat_atomic_set(&l->indexed, 1);
     return true;
 }
 
-static DWORD WINAPI indexed_worker(void *arg) {
+static unsigned indexed_worker(void *arg) {
     FsListing *l = arg;
     double last = 0;
     if (goz_search(l, &last) || l->stop) { finish(l); return 0; }
@@ -954,7 +946,7 @@ FsListing *fs_search_indexed(const wchar_t *root, Query *q, const FsOptions *opt
 
 /* ---- content searches (ripgrep) ------------------------------------------------------------------ */
 
-#define CLOUD_ATTRS (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+#define CLOUD_ATTRS (PLAT_ATTR_OFFLINE | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_RECALL_ON_DATA_ACCESS)
 #define SNIPPET_LEAD 40                   /* bytes kept before a match that starts far into its line */
 #define SNIPPET_MAX 400
 #define JSON_LINE_MAX (8 << 20)           /* longer rg output lines (huge minified files) are dropped */
@@ -981,7 +973,7 @@ static void buf_putc(Buf *b, char c) { buf_put(b, &c, 1); }
  * forward slashes and every glob character escaped. */
 static void ignore_line(Buf *b, const wchar_t *rel, int len, bool dir) {
     char u8[32768 * 3];
-    int n = WideCharToMultiByte(CP_UTF8, 0, rel, len, u8, (int)sizeof u8, NULL, NULL);
+    int n = plat_utf16_to_utf8(rel, len, u8, (int)sizeof u8);
     if (n <= 0) return;
     buf_putc(b, '/');
     for (int i = 0; i < n; i++) {
@@ -995,18 +987,18 @@ static void ignore_line(Buf *b, const wchar_t *rel, int len, bool dir) {
 }
 
 /* The metadata-only walk: what rg must not read. False when the root can't be read (err says why). */
-static bool content_prewalk(FsListing *l, Buf *ignore, DWORD *err) {
+static bool content_prewalk(FsListing *l, Buf *ignore, uint32_t *err) {
     enum { CAP = 32768 };
     wchar_t *full = malloc(sizeof(wchar_t) * CAP), *api = malloc(sizeof(wchar_t) * CAP);
     wchar_t *pattern = malloc(sizeof(wchar_t) * CAP), *rel = malloc(sizeof(wchar_t) * CAP);
     DirQueue q = { 0 };
     *err = 0;
-    if (!full || !api || !pattern || !rel || !queue_push(&q, L"", 0)) *err = ERROR_NOT_ENOUGH_MEMORY;
+    if (!full || !api || !pattern || !rel || !queue_push(&q, L"", 0)) *err = PLAT_ERR_NOT_ENOUGH_MEMORY;
     if (!*err) {
         path_for_api(api, CAP, l->dir);
-        DWORD a = GetFileAttributesW(api);
-        if (a == INVALID_FILE_ATTRIBUTES) *err = GetLastError();
-        else if (!(a & FILE_ATTRIBUTE_DIRECTORY)) *err = ERROR_DIRECTORY;
+        uint32_t a = plat_attrs(api);
+        if (a == PLAT_ATTR_INVALID) *err = plat_last_error();
+        else if (!(a & PLAT_ATTR_DIRECTORY)) *err = PLAT_ERR_DIRECTORY;
     }
     bool root = true;
     while (!*err && q.head < q.count && !l->stop) {
@@ -1015,43 +1007,42 @@ static bool content_prewalk(FsListing *l, Buf *ignore, DWORD *err) {
         int drl = (int)wcslen(dir_rel);
         bool ok = drl ? path_join(full, CAP, l->dir, dir_rel) : (wcsncpy(full, l->dir, CAP - 1), full[CAP - 1] = 0, true);
         if (ok) { path_for_api(api, CAP, full); ok = path_join(pattern, CAP, api, L"*"); }
-        WIN32_FIND_DATAW fd;
-        HANDLE f = ok ? FindFirstFileExW(pattern, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH)
-                      : INVALID_HANDLE_VALUE;
-        if (f == INVALID_HANDLE_VALUE) {
-            DWORD e = ok ? GetLastError() : ERROR_FILENAME_EXCED_RANGE;
-            if (e != ERROR_FILE_NOT_FOUND && e != ERROR_NO_MORE_FILES) {
+        PlatDir *f = ok ? plat_dir_open(pattern, PLAT_DIR_PATTERN | PLAT_DIR_LARGE_FETCH) : NULL;
+        if (!f) {
+            uint32_t e = ok ? plat_last_error() : PLAT_ERR_FILENAME_EXCED_RANGE;
+            if (e != PLAT_ERR_FILE_NOT_FOUND && e != PLAT_ERR_NO_MORE_FILES) {
                 if (root) *err = e;
-                else InterlockedIncrement(&l->skipped);
+                else plat_atomic_inc(&l->skipped);
             }
             free(dir_rel);
             root = false;
             continue;
         }
-        do {
-            const wchar_t *name = fd.cFileName;
+        PlatDirEntry fd;
+        for (bool more = plat_dir_next(f, &fd); more; more = !l->stop && plat_dir_next(f, &fd)) {
+            const wchar_t *name = fd.name;
             int nl = (int)wcslen(name);
             if ((nl == 1 && name[0] == L'.') || (nl == 2 && name[0] == L'.' && name[1] == L'.')) continue;
             int rl = drl + (drl ? 1 : 0) + nl;
             if (rl >= CAP) continue;
             if (drl) { memcpy(rel, dir_rel, sizeof(wchar_t) * (size_t)drl); rel[drl] = L'\\'; }
             memcpy(rel + rl - nl, name, sizeof(wchar_t) * (size_t)(nl + 1));
-            uint32_t a = fd.dwFileAttributes;
-            bool dir = (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
-            if ((!l->opt.hidden && (a & FILE_ATTRIBUTE_HIDDEN)) || (dir && (a & FILE_ATTRIBUTE_REPARSE_POINT))) {
+            uint32_t a = fd.attrs;
+            bool dir = (a & PLAT_ATTR_DIRECTORY) != 0;
+            if ((!l->opt.hidden && (a & PLAT_ATTR_HIDDEN)) || (dir && (a & PLAT_ATTR_REPARSE_POINT))) {
                 ignore_line(ignore, rel, rl, dir);
                 continue;
             }
             if (!dir && (a & CLOUD_ATTRS) && !l->opt.include_cloud) {
                 ignore_line(ignore, rel, rl, false);
-                InterlockedIncrement(&l->cloud);
+                plat_atomic_inc(&l->cloud);
                 continue;
             }
-            if (dir && !queue_push(&q, rel, rl)) { *err = ERROR_NOT_ENOUGH_MEMORY; break; }
-        } while (!l->stop && FindNextFileW(f, &fd));
-        FindClose(f);
+            if (dir && !queue_push(&q, rel, rl)) { *err = PLAT_ERR_NOT_ENOUGH_MEMORY; break; }
+        }
+        plat_dir_close(f);
         free(dir_rel);
-        InterlockedIncrement(&l->folders);
+        plat_atomic_inc(&l->folders);
         root = false;
     }
     for (int i = q.head; i < q.count; i++) free(q.items[i]);
@@ -1060,7 +1051,7 @@ static bool content_prewalk(FsListing *l, Buf *ignore, DWORD *err) {
     free(api);
     free(pattern);
     free(rel);
-    if (ignore->failed && !*err) *err = ERROR_NOT_ENOUGH_MEMORY;
+    if (ignore->failed && !*err) *err = PLAT_ERR_NOT_ENOUGH_MEMORY;
     return *err == 0;
 }
 
@@ -1121,8 +1112,8 @@ static int from_base64(const char *s, int n, char *out, int cap) {
         acc = acc << 6 | (unsigned)(c - abc);
         if ((bits += 6) >= 8) { bits -= 8; raw[k++] = (char)(acc >> bits & 0xFF); }
     }
-    int wn = raw && w && k ? MultiByteToWideChar(CP_UTF8, 0, raw, k, w, n + 1) : 0;   /* bad bytes: U+FFFD */
-    r = wn > 0 ? WideCharToMultiByte(CP_UTF8, 0, w, wn, out, cap - 1, NULL, NULL) : 0;
+    int wn = raw && w && k ? plat_utf8_to_utf16(raw, k, w, n + 1) : 0;   /* bad bytes: U+FFFD */
+    r = wn > 0 ? plat_utf16_to_utf8(w, wn, out, cap - 1) : 0;
     free(raw);
     free(w);
     out[r > 0 ? r : 0] = 0;
@@ -1199,14 +1190,14 @@ static void add_hit(FsListing *l, Hit *h, const char **dir_cache, wchar_t *dir_w
     const char *p = h->path;
     int pn = h->path_len;
     if (pn >= 2 && p[0] == '.' && (p[1] == '\\' || p[1] == '/')) { p += 2; pn -= 2; }
-    int rn = MultiByteToWideChar(CP_UTF8, 0, p, pn, rel, countof(rel) - 1);
+    int rn = plat_utf8_to_utf16(p, pn, rel, countof(rel) - 1);
     if (rn <= 0) return;
     rel[rn] = 0;
     for (int i = 0; i < rn; i++) if (rel[i] == L'/') rel[i] = L'\\';
     if (!path_join(full, countof(full), l->dir, rel)) return;
     path_for_api(api, countof(api), full);
-    WIN32_FILE_ATTRIBUTE_DATA fa;
-    if (!GetFileAttributesExW(api, GetFileExInfoStandard, &fa)) return;   /* gone since */
+    PlatStat fa;
+    if (!plat_stat(api, &fa)) return;   /* gone since */
     const wchar_t *slash = wcsrchr(rel, L'\\');
     int dn = slash ? (int)(slash - rel) : 0;
     const wchar_t *name = slash ? slash + 1 : rel;
@@ -1215,10 +1206,10 @@ static void add_hit(FsListing *l, Hit *h, const char **dir_cache, wchar_t *dir_w
         memcpy(dir_w, rel, sizeof(wchar_t) * (size_t)dn);
         *dir_wn = dn;
     }
-    if (!*dir_cache || l->total >= FS_SEARCH_MAX) { if (*dir_cache) InterlockedExchange(&l->truncated, 1); return; }
-    uint64_t size = (uint64_t)fa.nFileSizeHigh << 32 | fa.nFileSizeLow;
-    uint64_t mt = (uint64_t)fa.ftLastWriteTime.dwHighDateTime << 32 | fa.ftLastWriteTime.dwLowDateTime;
-    if (!add_entry(l, name, (int)wcslen(name), fa.dwFileAttributes, size, mt, hash_name(rel, rn), *dir_cache, 0))
+    if (!*dir_cache || l->total >= FS_SEARCH_MAX) { if (*dir_cache) plat_atomic_set(&l->truncated, 1); return; }
+    uint64_t size = fa.size;
+    uint64_t mt = fa.written;
+    if (!add_entry(l, name, (int)wcslen(name), fa.attrs, size, mt, hash_name(rel, rn), *dir_cache, 0))
         return;
     FsEntry *e = entry_at(l, l->total - 1);
     e->line = (uint32_t)(h->line_no > 0 ? h->line_no : 0);
@@ -1269,10 +1260,10 @@ static void content_line(FsListing *l, const char *s, int n, Hit *h, const char 
     }
 }
 
-static DWORD WINAPI content_worker(void *arg) {
+static unsigned content_worker(void *arg) {
     FsListing *l = arg;
     Buf ignore = { 0 };
-    DWORD err = 0;
+    uint32_t err = 0;
     if (!content_prewalk(l, &ignore, &err)) {
         free(ignore.p);
         if (!l->stop) fail(l, err);
@@ -1281,17 +1272,17 @@ static DWORD WINAPI content_worker(void *arg) {
     }
 
     /* the ignore list in a temporary file that goes when its handle closes, even if we crash */
-    wchar_t tmp[MAX_PATH + 64] = L"";
-    HANDLE ign = INVALID_HANDLE_VALUE;
+    wchar_t tmp[PLAT_PATH_MAX + 64] = L"";
+    PlatFile *ign = NULL;
     if (ignore.n) {
-        wchar_t dir[MAX_PATH];
-        GetTempPathW(MAX_PATH, dir);
-        _snwprintf(tmp, countof(tmp), L"%lsConqueror-rg-%lu-%p.ignore", dir, GetCurrentProcessId(), (void *)l);
-        ign = CreateFileW(tmp, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, CREATE_ALWAYS,
-                          FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
-        DWORD w = 0;
-        if (ign == INVALID_HANDLE_VALUE || !WriteFile(ign, ignore.p, (DWORD)ignore.n, &w, NULL) || w != ignore.n) {
-            if (ign != INVALID_HANDLE_VALUE) CloseHandle(ign);
+        wchar_t dir[PLAT_PATH_MAX];
+        plat_temp_dir(dir, PLAT_PATH_MAX);
+        _snwprintf(tmp, countof(tmp), L"%lsConqueror-rg-%lu-%p.ignore", dir, (unsigned long)plat_process_id(), (void *)l);
+        ign = plat_file_open(tmp, PLAT_OPEN_WRITE | PLAT_SHARE_READ | PLAT_SHARE_DELETE | PLAT_CREATE_ALWAYS |
+                                  PLAT_NEW_TEMPORARY | PLAT_OPEN_DELETE_ON_CLOSE);
+        uint32_t w = 0;
+        if (!ign || !plat_file_write(ign, ignore.p, (uint32_t)ignore.n, &w) || w != ignore.n) {
+            if (ign) plat_file_close(ign);
             free(ignore.p);
             snprintf(l->message, sizeof l->message, "Couldn't write the list of files to leave out");
             finish(l);
@@ -1311,66 +1302,41 @@ static DWORD WINAPI content_worker(void *arg) {
     if (ok) ok = win_arg_append(cl, 32768, &n, l->rg);
     for (int i = 0; ok && i < countof(base); i++) ok = win_arg_append(cl, 32768, &n, base[i]);
     if (ok && !l->regex) ok = win_arg_append(cl, 32768, &n, L"--fixed-strings");
-    if (ok && ign != INVALID_HANDLE_VALUE)
+    if (ok && ign)
         ok = win_arg_append(cl, 32768, &n, L"--ignore-file") && win_arg_append(cl, 32768, &n, tmp) &&
              win_arg_append(cl, 32768, &n, L"--ignore-file-case-insensitive");
     if (ok) ok = win_arg_append(cl, 32768, &n, L"--regexp") && win_arg_append(cl, 32768, &n, pat) &&
                  win_arg_append(cl, 32768, &n, L"--") && win_arg_append(cl, 32768, &n, L".");
 
-    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
-    HANDLE out_r = NULL, out_w = NULL, err_r = NULL, err_w = NULL, nul = INVALID_HANDLE_VALUE;
-    PROCESS_INFORMATION pi = { 0 };
-    LPPROC_THREAD_ATTRIBUTE_LIST attrs = NULL;
-    if (ok) ok = CreatePipe(&out_r, &out_w, &sa, 1 << 16) && CreatePipe(&err_r, &err_w, &sa, 1 << 16);
+    PlatFile *out_r = NULL, *out_w = NULL, *err_r = NULL, *err_w = NULL, *nul = NULL;
+    PlatProc *proc = NULL;
+    if (ok) ok = plat_pipe(&out_r, &out_w, 1 << 16, false, true) && plat_pipe(&err_r, &err_w, 1 << 16, false, true);
     if (ok) {
-        SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
-        SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
-        nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
-        ok = nul != INVALID_HANDLE_VALUE;
+        nul = plat_file_open(L"NUL", PLAT_OPEN_READ | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT);
+        ok = nul != NULL;
     }
-    /* only these three handles reach rg, so a search in another tab never holds our pipe open */
-    HANDLE inherit[3] = { nul, out_w, err_w };
-    SIZE_T asz = 0;
     if (ok) {
-        InitializeProcThreadAttributeList(NULL, 1, 0, &asz);
-        attrs = malloc(asz);
-        ok = attrs && InitializeProcThreadAttributeList(attrs, 1, 0, &asz) &&
-             UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, sizeof inherit, NULL, NULL);
-    }
-    HANDLE job = ok ? CreateJobObjectW(NULL, NULL) : NULL;
-    if (job) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = { 0 };
-        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
-    }
-    ok = ok && job;
-    if (ok) {
-        STARTUPINFOEXW si = { 0 };
-        si.StartupInfo.cb = sizeof si;
-        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-        si.StartupInfo.hStdInput = nul;
-        si.StartupInfo.hStdOutput = out_w;
-        si.StartupInfo.hStdError = err_w;
-        si.lpAttributeList = attrs;
-        ok = CreateProcessW(l->rg, cl, NULL, NULL, TRUE,
-                            CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, NULL, l->dir,
-                            &si.StartupInfo, &pi) != 0;
-        if (!ok) snprintf(l->message, sizeof l->message, "Couldn't start ripgrep (error %lu)", GetLastError());
+        /* only these three handles reach rg, so a search in another tab never holds our pipe open */
+        PlatProcSpec spec = { .exe = l->rg, .cmdline = cl, .cwd = l->dir,
+                              .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_KILL_ON_CLOSE | PLAT_PROC_INHERIT,
+                              .std_in = nul, .std_out = out_w, .std_err = err_w };
+        bool create_failed = false;
+        proc = plat_launch_helper(&spec, &create_failed);
+        ok = proc != NULL;
+        if (!ok && create_failed)
+            snprintf(l->message, sizeof l->message, "Couldn't start ripgrep (error %lu)", (unsigned long)plat_last_error());
+        else if (!ok)
+            snprintf(l->message, sizeof l->message, "Couldn't prepare ripgrep");
     } else if (!l->message[0]) {
         snprintf(l->message, sizeof l->message, "Couldn't prepare ripgrep");
     }
     if (ok) {
-        AssignProcessToJobObject(job, pi.hProcess);
-        InterlockedExchangePointer((void *volatile *)&l->job, job);
-        job = NULL;   /* the listing owns it now; fs_release terminates it */
-        ResumeThread(pi.hThread);
-        if (l->stop) TerminateJobObject(l->job, 1);
+        plat_atomic_set_ptr((void *volatile *)&l->proc, proc);   /* the listing owns it now; fs_release ends it */
+        if (l->stop) plat_proc_kill(proc, 1);
     }
-    if (out_w) CloseHandle(out_w);
-    if (err_w) CloseHandle(err_w);
-    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
-    if (attrs) { DeleteProcThreadAttributeList(attrs); free(attrs); }
-    if (job) CloseHandle(job);
+    plat_file_close(out_w);
+    plat_file_close(err_w);
+    plat_file_close(nul);
     free(cl);
 
     /* rg's output, a line at a time */
@@ -1384,9 +1350,9 @@ static DWORD WINAPI content_worker(void *arg) {
         bool skipping = false;
         char chunk[1 << 16];
         double last = 0;
-        DWORD got;
-        while (h && line && dir_w && !l->stop && ReadFile(out_r, chunk, sizeof chunk, &got, NULL) && got) {
-            for (DWORD i = 0; i < got; i++) {
+        uint32_t got;
+        while (h && line && dir_w && !l->stop && plat_file_read(out_r, chunk, sizeof chunk, &got) && got) {
+            for (uint32_t i = 0; i < got; i++) {
                 char c = chunk[i];
                 if (c == '\n') {
                     if (!skipping && len) { line[len] = 0; content_line(l, line, (int)len, h, &dir_cache, dir_w, &dir_wn); }
@@ -1410,15 +1376,15 @@ static DWORD WINAPI content_worker(void *arg) {
         free(h);
         free(line);
         free(dir_w);
-        if (l->stop) TerminateJobObject(l->job, 1);
-        WaitForSingleObject(pi.hProcess, 5000);
-        DWORD code = 0;
-        GetExitCodeProcess(pi.hProcess, &code);
+        if (l->stop) plat_proc_kill(proc, 1);
+        plat_wait(proc, 5000);
+        uint32_t code = 0;
+        plat_proc_exit_code(proc, &code);
         if (!l->stop && code == 2 && l->total == 0) {
             /* rg refused the pattern: its last line says why ("error: unclosed group") */
             char e[4096];
-            DWORD en = 0;
-            if (ReadFile(err_r, e, sizeof e - 1, &en, NULL)) {
+            uint32_t en = 0;
+            if (plat_file_read(err_r, e, sizeof e - 1, &en)) {
                 e[en] = 0;
                 while (en && (e[en - 1] == '\n' || e[en - 1] == '\r' || e[en - 1] == ' ')) e[--en] = 0;
                 char *lastl = strrchr(e, '\n');
@@ -1428,12 +1394,10 @@ static DWORD WINAPI content_worker(void *arg) {
                 if (*lastl) snprintf(l->message, sizeof l->message, "%s", lastl);
             }
         }
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
     }
-    if (out_r) CloseHandle(out_r);
-    if (err_r) CloseHandle(err_r);
-    if (ign != INVALID_HANDLE_VALUE) CloseHandle(ign);   /* deletes the ignore list */
+    plat_file_close(out_r);
+    plat_file_close(err_r);
+    if (ign) plat_file_close(ign);   /* deletes the ignore list */
     finish(l);
     return 0;
 }
@@ -1449,7 +1413,7 @@ FsListing *fs_content_search(const wchar_t *root, const char *pattern, bool rege
     l->pattern = pat;
     l->rg = rgd;
     l->regex = regex;
-    l->thread = CreateThread(NULL, 0, content_worker, l, 0, NULL);
+    l->thread = plat_thread_start(content_worker, l);
     if (!l->thread) { l->refs = 1; release(l); return NULL; }
     return l;
 }
@@ -1457,16 +1421,16 @@ FsListing *fs_content_search(const wchar_t *root, const char *pattern, bool rege
 bool fs_is_content(const FsListing *l) { return l && l->pattern; }
 
 static bool is_file(const wchar_t *p) {
-    DWORD a = GetFileAttributesW(p);
-    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+    uint32_t a = plat_attrs(p);
+    return a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY);
 }
 
 bool fs_find_tool(const wchar_t *setting, const wchar_t *name, wchar_t *out, int cap) {
     wchar_t p[32768];
     if (cap < 1) return false;
-    DWORD n = GetEnvironmentVariableW(setting, p, countof(p));
-    if (n && n < (DWORD)cap && n < countof(p) && is_file(p)) { wcscpy(out, p); return true; }
-    n = GetModuleFileNameW(NULL, p, countof(p));
+    int n = plat_env_get(setting, p, countof(p));
+    if (n && n < cap && n < countof(p) && is_file(p)) { wcscpy(out, p); return true; }
+    n = plat_exe_path(p, countof(p));
     if (n && n < countof(p)) {
         wchar_t *slash = wcsrchr(p, L'\\');
         if (slash && (size_t)(slash - p) + 1 + wcslen(name) < countof(p)) {
@@ -1476,7 +1440,7 @@ bool fs_find_tool(const wchar_t *setting, const wchar_t *name, wchar_t *out, int
     }
     enum { PATH_CAP = 32768 };
     wchar_t *path = malloc(sizeof(wchar_t) * PATH_CAP);
-    n = path ? GetEnvironmentVariableW(L"PATH", path, PATH_CAP) : 0;
+    n = path ? plat_env_get(L"PATH", path, PATH_CAP) : 0;
     if (!n || n >= PATH_CAP) { free(path); return false; }
     for (wchar_t *ctx = NULL, *d = wcstok(path, L";", &ctx); d; d = wcstok(NULL, L";", &ctx)) {
         size_t dl = wcslen(d);
@@ -1495,7 +1459,7 @@ bool fs_find_tool(const wchar_t *setting, const wchar_t *name, wchar_t *out, int
 
 bool fs_find_rg(wchar_t *out, int cap) { return fs_find_tool(L"CONQUEROR_RG", L"rg.exe", out, cap); }
 
-static FsListing *start(const wchar_t *dir, const FsOptions *options, Query *query, LPTHREAD_START_ROUTINE fn) {
+static FsListing *start(const wchar_t *dir, const FsOptions *options, Query *query, PlatThreadFn fn) {
     FsListing *l = calloc(1, sizeof *l);
     if (!l) { query_free(query); return NULL; }
     l->refs = 2;   /* the caller and the worker */
@@ -1503,17 +1467,17 @@ static FsListing *start(const wchar_t *dir, const FsOptions *options, Query *que
     l->query = query;
     l->dir = w_dup(dir);
     l->first_ms = l->done_ms = -1;
-    InitializeSRWLock(&l->lock);
-    QueryPerformanceFrequency(&l->freq);
-    QueryPerformanceCounter(&l->t0);
-    l->wake_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    plat_lock_init(&l->lock);
+    l->freq = plat_perf_frequency();
+    l->t0 = plat_perf_counter();
+    l->wake_event = plat_event_new(false, false);
     if (!l->dir || !l->wake_event) {
         l->refs = 1;
         release(l);
         return NULL;
     }
     if (!fn) return l;   /* the caller starts the worker */
-    l->thread = CreateThread(NULL, 0, fn, l, 0, NULL);
+    l->thread = plat_thread_start(fn, l);
     if (!l->thread) {
         l->refs = 1;
         release(l);
@@ -1522,7 +1486,7 @@ static FsListing *start(const wchar_t *dir, const FsOptions *options, Query *que
     return l;
 }
 
-static DWORD WINAPI items_worker(void *arg) {
+static unsigned items_worker(void *arg) {
     finish(arg);
     return 0;
 }
@@ -1537,9 +1501,9 @@ FsListing *fs_items(const wchar_t *dir, const FsItem *items, int n, uint32_t err
     }
     for (int i = 0; i < n; i++)
         if (!add(l, items[i].name, items[i].len, items[i].attrs, items[i].size, items[i].mtime, items[i].id)) break;
-    l->thread = CreateThread(NULL, 0, items_worker, l, 0, NULL);
+    l->thread = plat_thread_start(items_worker, l);
     if (!l->thread) {   /* shown in the order given */
-        InterlockedExchange(&l->status, FS_READY);
+        plat_atomic_set(&l->status, FS_READY);
         publish(l);
         release(l);
     }
@@ -1574,7 +1538,7 @@ FsListing *fs_search_roots_except(const wchar_t *const *roots, int count, const 
         if (!l->skip[i]) { l->refs = 1; release(l); return NULL; }
         l->skip_count = i + 1;
     }
-    l->thread = CreateThread(NULL, 0, options->local_index ? local_index_worker : search_worker, l, 0, NULL);
+    l->thread = plat_thread_start(options->local_index ? local_index_worker : search_worker, l);
     if (!l->thread) { l->refs = 1; release(l); return NULL; }
     return l;
 }
@@ -1582,13 +1546,13 @@ FsListing *fs_search_roots_except(const wchar_t *const *roots, int count, const 
 FsSearchProgress fs_search_progress(FsListing *l) {
     FsSearchProgress p = { 0 };
     if (!l) return p;
-    p.folders = (int)InterlockedCompareExchange(&l->folders, 0, 0);
-    p.skipped = (int)InterlockedCompareExchange(&l->skipped, 0, 0);
-    p.cloud = (int)InterlockedCompareExchange(&l->cloud, 0, 0);
-    p.truncated = InterlockedCompareExchange(&l->truncated, 0, 0) != 0;
-    p.indexed = InterlockedCompareExchange(&l->indexed, 0, 0) != 0;
-    p.index_incomplete = InterlockedCompareExchange(&l->index_incomplete, 0, 0) != 0;
-    if (InterlockedCompareExchange(&l->status, 0, 0) != FS_LOADING) memcpy(p.error, l->message, sizeof p.error);
+    p.folders = (int)plat_atomic_get(&l->folders);
+    p.skipped = (int)plat_atomic_get(&l->skipped);
+    p.cloud = (int)plat_atomic_get(&l->cloud);
+    p.truncated = plat_atomic_get(&l->truncated) != 0;
+    p.indexed = plat_atomic_get(&l->indexed) != 0;
+    p.index_incomplete = plat_atomic_get(&l->index_incomplete) != 0;
+    if (plat_atomic_get(&l->status) != FS_LOADING) memcpy(p.error, l->message, sizeof p.error);
     return p;
 }
 
@@ -1598,29 +1562,29 @@ FsListing *fs_open(const wchar_t *dir, const FsOptions *options) {
 
 void fs_release(FsListing *l) {
     if (!l) return;
-    InterlockedExchange(&l->stop, 1);
-    AcquireSRWLockExclusive(&l->lock);
+    plat_atomic_set(&l->stop, 1);
+    plat_lock(&l->lock);
     if (l->goz) goz_cancel(l->goz);   /* an indexed search: closing the query is how goz cancels it */
-    ReleaseSRWLockExclusive(&l->lock);
-    HANDLE job = InterlockedCompareExchangePointer((void *volatile *)&l->job, NULL, NULL);
-    if (job) TerminateJobObject(job, 1);   /* a content search: stop rg now */
-    SetEvent(l->wake_event);
+    plat_unlock(&l->lock);
+    PlatProc *proc = plat_atomic_get_ptr((void *volatile *)&l->proc);
+    if (proc) plat_proc_kill(proc, 1);   /* a content search: stop rg now */
+    plat_event_set(l->wake_event);
     release(l);
 }
 
 FsSnap fs_snap(FsListing *l) {
     FsSnap s = { 0 };
     if (!l) { s.status = FS_NOT_FOUND; return s; }
-    AcquireSRWLockShared(&l->lock);
-    s.version = (uint64_t)InterlockedCompareExchange(&l->version, 0, 0);
-    s.count = (int)InterlockedCompareExchange(&l->count, 0, 0);
-    s.status = (FsStatus)InterlockedCompareExchange(&l->status, 0, 0);
-    s.error = (uint32_t)InterlockedCompareExchange(&l->error, 0, 0);
+    plat_lock_shared(&l->lock);
+    s.version = (uint64_t)plat_atomic_get(&l->version);
+    s.count = (int)plat_atomic_get(&l->count);
+    s.status = (FsStatus)plat_atomic_get(&l->status);
+    s.error = (uint32_t)plat_atomic_get(&l->error);
     Order *o = l->order;
-    ReleaseSRWLockShared(&l->lock);
+    plat_unlock_shared(&l->lock);
     if (o && o->count == s.count) {
         s.order = o->idx;
-        LONG want = InterlockedCompareExchange(&l->want_sort, 0, 0);
+        long want = plat_atomic_get(&l->want_sort);
         s.sorted = !want && o->sort == l->opt.sort && o->desc == l->opt.desc;
     }
     return s;
@@ -1635,11 +1599,11 @@ void fs_sort(FsListing *l, FsSort sort, bool desc) {
     if (!l || (l->opt.sort == sort && l->opt.desc == desc)) return;
     l->opt.sort = sort;   /* read by the worker only after the first order, through want_sort */
     l->opt.desc = desc;
-    InterlockedExchange(&l->want_sort, (LONG)(sort | (desc ? 1 << 8 : 0) | 1 << 16));
-    SetEvent(l->wake_event);
+    plat_atomic_set(&l->want_sort, (long)(sort | (desc ? 1 << 8 : 0) | 1 << 16));
+    plat_event_set(l->wake_event);
 }
 
-uint32_t fs_volume(FsListing *l) { return l ? (uint32_t)InterlockedCompareExchange(&l->volume, 0, 0) : 0; }
+uint32_t fs_volume(FsListing *l) { return l ? (uint32_t)plat_atomic_get(&l->volume) : 0; }
 
 void fs_timing(FsListing *l, double *first_ms, double *done_ms) {
     if (first_ms) *first_ms = l ? l->first_ms : -1;
@@ -1649,29 +1613,29 @@ void fs_timing(FsListing *l, double *first_ms, double *done_ms) {
 /* ---- watching ------------------------------------------------------------------- */
 
 struct FsWatch {
-    HANDLE thread, stop;
-    volatile LONG changed;
+    PlatThread *thread;
+    PlatEvent *stop;
+    PlatAtomic changed;
     void (*wake)(void);
     wchar_t *dir;
 };
 
-static DWORD WINAPI watch_thread(void *arg) {
+static unsigned watch_thread(void *arg) {
     FsWatch *w = arg;
     wchar_t api[32768];
     path_for_api(api, countof(api), w->dir);
-    HANDLE n = FindFirstChangeNotificationW(api, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
-                                                            FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE |
-                                                            FILE_NOTIFY_CHANGE_ATTRIBUTES);
-    if (n == INVALID_HANDLE_VALUE) return 0;
-    HANDLE hs[2] = { w->stop, n };
+    PlatWatch *n = plat_watch_start(api, false, PLAT_WATCH_FILE_NAME | PLAT_WATCH_DIR_NAME | PLAT_WATCH_SIZE |
+                                                PLAT_WATCH_WRITE | PLAT_WATCH_ATTRIBUTES);
+    if (!n) return 0;
+    void *hs[2] = { w->stop, n };
     for (;;) {
-        DWORD r = WaitForMultipleObjects(2, hs, FALSE, INFINITE);
-        if (r != WAIT_OBJECT_0 + 1) break;
-        InterlockedExchange(&w->changed, 1);
+        int r = plat_wait_any(hs, 2, PLAT_FOREVER);
+        if (r != 1) break;
+        plat_atomic_set(&w->changed, 1);
         if (w->wake) w->wake();
-        if (!FindNextChangeNotification(n)) break;
+        if (!plat_watch_next(n)) break;
     }
-    FindCloseChangeNotification(n);
+    plat_watch_close(n);
     return 0;
 }
 
@@ -1680,10 +1644,10 @@ FsWatch *fs_watch_start(const wchar_t *dir, void (*wake)(void)) {
     if (!w) return NULL;
     w->wake = wake;
     w->dir = w_dup(dir);
-    w->stop = CreateEventW(NULL, TRUE, FALSE, NULL);
-    w->thread = w->stop && w->dir ? CreateThread(NULL, 0, watch_thread, w, 0, NULL) : NULL;
+    w->stop = plat_event_new(true, false);
+    w->thread = w->stop && w->dir ? plat_thread_start(watch_thread, w) : NULL;
     if (!w->thread) {
-        if (w->stop) CloseHandle(w->stop);
+        if (w->stop) plat_event_free(w->stop);
         free(w->dir);
         free(w);
         return NULL;
@@ -1691,14 +1655,14 @@ FsWatch *fs_watch_start(const wchar_t *dir, void (*wake)(void)) {
     return w;
 }
 
-bool fs_watch_changed(FsWatch *w) { return w && InterlockedExchange(&w->changed, 0) != 0; }
+bool fs_watch_changed(FsWatch *w) { return w && plat_atomic_set(&w->changed, 0) != 0; }
 
 void fs_watch_stop(FsWatch *w) {
     if (!w) return;
-    SetEvent(w->stop);
-    WaitForSingleObject(w->thread, INFINITE);
-    CloseHandle(w->thread);
-    CloseHandle(w->stop);
+    plat_event_set(w->stop);
+    plat_thread_join(w->thread, PLAT_FOREVER);
+    plat_thread_free(w->thread);
+    plat_event_free(w->stop);
     free(w->dir);
     free(w);
 }
@@ -1706,11 +1670,11 @@ void fs_watch_stop(FsWatch *w) {
 FsKind fs_kind(const wchar_t *path, uint32_t *error) {
     wchar_t api[32768];
     path_for_api(api, countof(api), path);
-    DWORD a = GetFileAttributesW(api);
-    if (a == INVALID_FILE_ATTRIBUTES) {
-        if (error) *error = GetLastError();
+    uint32_t a = plat_attrs(api);
+    if (a == PLAT_ATTR_INVALID) {
+        if (error) *error = plat_last_error();
         return FS_KIND_NONE;
     }
     if (error) *error = 0;
-    return (a & FILE_ATTRIBUTE_DIRECTORY) ? FS_KIND_DIR : FS_KIND_FILE;
+    return (a & PLAT_ATTR_DIRECTORY) ? FS_KIND_DIR : FS_KIND_FILE;
 }

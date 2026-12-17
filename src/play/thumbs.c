@@ -1,6 +1,4 @@
 /* thumbs.c: see thumbs.h. */
-#include <windows.h>
-
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +6,8 @@
 
 #include "thumbs.h"
 #include "mpvlib.h"
+#include "../plat/plat_sync.h"
+#include "../plat/plat_time.h"
 
 #define GRID 200          /* pictures across the whole film */
 #define THUMB_W 256
@@ -21,9 +21,9 @@ typedef struct Slot {
 } Slot;
 
 static struct {
-    SRWLOCK lock;
-    CONDITION_VARIABLE cv;
-    HANDLE thread;
+    PlatLock lock;
+    PlatCond cv;
+    PlatThread *thread;
     mpv_handle *mpv;
     char path[2048];
     int generation;       /* bumped per file: the thread drops stale work */
@@ -31,7 +31,7 @@ static struct {
     int want;             /* grid index wanted; -1 none */
     bool stop;
     Slot slots[64];
-} T = { .lock = SRWLOCK_INIT, .cv = CONDITION_VARIABLE_INIT, .want = -1 };
+} T = { .lock = PLAT_LOCK_INIT, .cv = PLAT_COND_INIT, .want = -1 };
 
 static mpv_handle *make_mpv(void) {
     mpv_handle *h = M.mpv_create();
@@ -50,9 +50,9 @@ static mpv_handle *make_mpv(void) {
 
 /* Waits for an event (playback-restart after a seek, file-loaded after a load); false on timeout or shutdown. */
 static bool wait_for(mpv_handle *h, mpv_event_id id, double secs) {
-    double until = GetTickCount64() / 1000.0 + secs;
+    double until = plat_ticks_ms() / 1000.0 + secs;
     for (;;) {
-        double left = until - GetTickCount64() / 1000.0;
+        double left = until - plat_ticks_ms() / 1000.0;
         if (left <= 0) return false;
         mpv_event *e = M.mpv_wait_event(h, left);
         if (e->event_id == id) return true;
@@ -102,20 +102,20 @@ static bool grab(mpv_handle *h, double t, int *w, int *hh, unsigned char **rgba)
     return ok;
 }
 
-static DWORD WINAPI worker(void *arg) {
+static unsigned worker(void *arg) {
     (void)arg;
     int loaded_gen = -1;
     for (;;) {
-        AcquireSRWLockExclusive(&T.lock);
+        plat_lock(&T.lock);
         /* work: a picture wanted, or no file any more while one is open (let go of it) */
         while (!T.stop && (T.want < 0 || !T.path[0]) && !(!T.path[0] && loaded_gen != T.generation))
-            SleepConditionVariableSRW(&T.cv, &T.lock, INFINITE, 0);
-        if (T.stop) { ReleaseSRWLockExclusive(&T.lock); break; }
+            plat_cond_wait(&T.cv, &T.lock, PLAT_FOREVER);
+        if (T.stop) { plat_unlock(&T.lock); break; }
         int key = T.want, gen = T.generation;
         T.want = -1;
         char path[2048];
         snprintf(path, sizeof path, "%s", T.path);
-        ReleaseSRWLockExclusive(&T.lock);
+        plat_unlock(&T.lock);
         if (!path[0]) {   /* closed: the file isn't held open, so it can be renamed or deleted */
             if (T.mpv) {
                 const char *stop[] = { "stop", NULL };
@@ -133,9 +133,9 @@ static DWORD WINAPI worker(void *arg) {
             if (!wait_for(T.mpv, MPV_EVENT_FILE_LOADED, 8)) { loaded_gen = gen; continue; }
             double d = 0;
             M.mpv_get_property(T.mpv, "duration", MPV_FORMAT_DOUBLE, &d);
-            AcquireSRWLockExclusive(&T.lock);
+            plat_lock(&T.lock);
             if (gen == T.generation) T.dur = d;
-            ReleaseSRWLockExclusive(&T.lock);
+            plat_unlock(&T.lock);
             loaded_gen = gen;
         }
         double dur = T.dur;
@@ -143,8 +143,8 @@ static DWORD WINAPI worker(void *arg) {
         int w = 0, h = 0;
         unsigned char *px = NULL;
         if (!grab(T.mpv, (key + 0.5) * dur / GRID, &w, &h, &px)) continue;
-        AcquireSRWLockExclusive(&T.lock);
-        if (gen != T.generation) { free(px); ReleaseSRWLockExclusive(&T.lock); continue; }
+        plat_lock(&T.lock);
+        if (gen != T.generation) { free(px); plat_unlock(&T.lock); continue; }
         Slot *slot = NULL;   /* an empty slot, else the least recently used */
         for (int i = 0; i < 64; i++) {
             Slot *s = &T.slots[i];
@@ -157,16 +157,16 @@ static DWORD WINAPI worker(void *arg) {
             slot->w = w;
             slot->h = h;
             slot->key = key;
-            slot->used = GetTickCount64() / 1000.0;
+            slot->used = plat_ticks_ms() / 1000.0;
         } else free(px);
-        ReleaseSRWLockExclusive(&T.lock);
+        plat_unlock(&T.lock);
         bare_wake();
     }
     return 0;
 }
 
 void thumbs_open(const char *path) {
-    AcquireSRWLockExclusive(&T.lock);
+    plat_lock(&T.lock);
     if (!path) path = "";
     if (strcmp(path, T.path)) {
         snprintf(T.path, sizeof T.path, "%s", path);
@@ -179,15 +179,15 @@ void thumbs_open(const char *path) {
             T.slots[i].key = -1;   /* images are freed on the UI thread in thumbs_at */
         }
     }
-    if (!T.thread && path[0]) T.thread = CreateThread(NULL, 0, worker, NULL, 0, NULL);
-    WakeConditionVariable(&T.cv);
-    ReleaseSRWLockExclusive(&T.lock);
+    if (!T.thread && path[0]) T.thread = plat_thread_start(worker, NULL);
+    plat_cond_wake(&T.cv);
+    plat_unlock(&T.lock);
 }
 
 double thumbs_length(void) {
-    AcquireSRWLockShared(&T.lock);
+    plat_lock_shared(&T.lock);
     double d = T.dur;
-    ReleaseSRWLockShared(&T.lock);
+    plat_unlock_shared(&T.lock);
     return d;
 }
 
@@ -199,7 +199,7 @@ BareImage thumbs_at(double frac) {
     BareImage best = 0;
     int best_d = 1 << 30;
     bool have = false;
-    AcquireSRWLockExclusive(&T.lock);
+    plat_lock(&T.lock);
     for (int i = 0; i < 64; i++) {
         Slot *s = &T.slots[i];
         if (s->key < 0 && s->image) { bare_image_free(s->image); s->image = 0; }   /* from an earlier file */
@@ -211,26 +211,26 @@ BareImage thumbs_at(double frac) {
         }
         if (s->key < 0 || !s->image) continue;
         int d = abs(s->key - key);
-        if (d == 0) { have = true; s->used = GetTickCount64() / 1000.0; }
+        if (d == 0) { have = true; s->used = plat_ticks_ms() / 1000.0; }
         if (d < best_d) { best_d = d; best = s->image; }
     }
     if (!have && T.want != key) {
         T.want = key;
-        WakeConditionVariable(&T.cv);
+        plat_cond_wake(&T.cv);
     }
-    ReleaseSRWLockExclusive(&T.lock);
+    plat_unlock(&T.lock);
     return best;
 }
 
 void thumbs_close(void) {
-    AcquireSRWLockExclusive(&T.lock);
+    plat_lock(&T.lock);
     T.stop = true;
-    WakeConditionVariable(&T.cv);
-    ReleaseSRWLockExclusive(&T.lock);
+    plat_cond_wake(&T.cv);
+    plat_unlock(&T.lock);
     if (T.thread) {
         if (T.mpv) M.mpv_wakeup(T.mpv);
-        WaitForSingleObject(T.thread, 3000);
-        CloseHandle(T.thread);
+        plat_thread_join(T.thread, 3000);
+        plat_thread_free(T.thread);
     }
     if (T.mpv) M.mpv_terminate_destroy(T.mpv);
     T.mpv = NULL;

@@ -1,0 +1,444 @@
+/* test_plat.c: the platform layer (src/plat), through its interface only.
+ *
+ * This file includes no Windows header. The fixtures are made with the platform layer too, in a disposable
+ * folder under the temporary folder: Unicode names, a long path, a junction, a hard link, a folder that denies
+ * listing, and a missing path. Junctions, hard links and the denial come from mklink and icacls (Windows tools),
+ * started with plat_proc_start.
+ *
+ * Not tested here, on purpose: the clipboard (the test would replace the user's clipboard), the Recycle Bin (the
+ * test would put items in the user's Recycle Bin), shell actions and drag and drop (they open windows). */
+#include "plat/plat.h"
+#include "plat/plat_paths.h"
+#include "plat/plat_shell.h"
+#include "plat/plat_watch.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+static int checks, failures;
+#define CHECK(c) do { checks++; if (!(c)) { failures++; printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+#define RUN(f) do { printf("%s\n", #f); f(); } while (0)
+
+static wchar_t root[PLAT_PATH_MAX];
+
+static void fx(wchar_t *out, const wchar_t *rel) { _snwprintf(out, PLAT_LONG_PATH_MAX, L"%ls\\%ls", root, rel); }
+
+static bool write_file(const wchar_t *path, const char *text) {
+    PlatFile *f = plat_file_open(path, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
+    if (!f) return false;
+    bool ok = plat_file_write_all(f, text, strlen(text));
+    plat_file_close(f);
+    return ok;
+}
+
+/* Runs a command line through cmd.exe, with no window. Returns its exit code, or -1 when it did not start. */
+static int run(const wchar_t *line) {
+    wchar_t cmd[2048];
+    _snwprintf(cmd, 2048, L"cmd.exe /d /c %ls", line);
+    cmd[2047] = 0;
+    PlatProcSpec spec = { .cmdline = cmd, .flags = PLAT_PROC_NO_WINDOW };
+    PlatProc *p = plat_proc_start(&spec);
+    if (!p) return -1;
+    uint32_t code = 1;
+    if (!plat_wait(p, 30000) || !plat_proc_exit_code(p, &code)) code = 1;
+    plat_proc_free(p);
+    return (int)code;
+}
+
+/* ---- text ------------------------------------------------------------------------------------------------------ */
+
+static void text_round_trip(void) {
+    const wchar_t *w = L"Ünïcødé 日本語 \U0001F600 ✓";
+    char u[128];
+    int n = plat_utf16_to_utf8(w, -1, NULL, 0);
+    CHECK(n > 0 && n < (int)sizeof u);
+    int got = plat_utf16_to_utf8(w, -1, u, (int)sizeof u);
+    CHECK(got == n);
+    wchar_t back[64];
+    int m = plat_utf8_to_utf16(u, -1, back, 64);
+    CHECK(m > 0);
+    CHECK(wcscmp(back, w) == 0);
+    CHECK(plat_cmp_ci(L"ÄBC", -1, L"äbc", -1) == 0);
+    CHECK(plat_cmp_ci(L"abc", -1, L"abd", -1) < 0);
+    wchar_t low[] = L"ÉCOLE";
+    plat_lower(low, -1);
+    CHECK(wcscmp(low, L"école") == 0);
+}
+
+/* ---- items ----------------------------------------------------------------------------------------------------- */
+
+static void unicode_names(void) {
+    wchar_t p[PLAT_LONG_PATH_MAX];
+    fx(p, L"日本語 ✓ \U0001F600.txt");
+    CHECK(write_file(p, "hello"));
+    PlatStat st;
+    CHECK(plat_stat(p, &st) && st.size == 5);
+    bool listed = false;
+    PlatDir *d = plat_dir_open(root, 0);
+    CHECK(d != NULL);
+    PlatDirEntry e;
+    while (d && plat_dir_next(d, &e)) if (!wcscmp(e.name, L"日本語 ✓ \U0001F600.txt")) listed = e.size == 5;
+    plat_dir_close(d);
+    CHECK(listed);
+    PlatFile *f = plat_file_open(p, PLAT_OPEN_READ | PLAT_SHARE_ALL);
+    char buf[16] = { 0 };
+    uint32_t n = 0;
+    CHECK(f && plat_file_read(f, buf, sizeof buf, &n) && n == 5 && !memcmp(buf, "hello", 5));
+    plat_file_close(f);
+    wchar_t q[PLAT_LONG_PATH_MAX];
+    fx(q, L"Ελληνικά.txt");
+    CHECK(plat_move(p, q, 0));
+    CHECK(plat_attrs(p) == PLAT_ATTR_INVALID && plat_attrs(q) != PLAT_ATTR_INVALID);
+    CHECK(plat_delete_file(q));
+}
+
+static void long_paths(void) {
+    /* \\?\ paths pass the 260-character limit */
+    wchar_t p[PLAT_LONG_PATH_MAX];
+    int n = _snwprintf(p, PLAT_LONG_PATH_MAX, L"\\\\?\\%ls", root);
+    int levels = 0;
+    while (n < 400) {
+        n += _snwprintf(p + n, (size_t)(PLAT_LONG_PATH_MAX - n), L"\\folder with a long name %02d", levels++);
+        CHECK(plat_make_dir(p));
+    }
+    CHECK(n > PLAT_PATH_MAX);
+    wchar_t file[PLAT_LONG_PATH_MAX];
+    _snwprintf(file, PLAT_LONG_PATH_MAX, L"%ls\\deep.txt", p);
+    CHECK(write_file(file, "deep"));
+    uint32_t a = plat_attrs(file);
+    CHECK(a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY));
+    bool listed = false;
+    PlatDir *d = plat_dir_open(p, 0);
+    PlatDirEntry e;
+    while (d && plat_dir_next(d, &e)) if (!wcscmp(e.name, L"deep.txt")) listed = true;
+    plat_dir_close(d);
+    CHECK(listed);
+    PlatFileInfo info;
+    CHECK(plat_path_info(file, false, &info) && info.size == 4 && info.links == 1);
+    CHECK(plat_delete_file(file));
+}
+
+static void file_io(void) {
+    wchar_t p[PLAT_LONG_PATH_MAX];
+    fx(p, L"io.bin");
+    PlatFile *f = plat_file_open(p, PLAT_OPEN_READ | PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
+    CHECK(f != NULL);
+    if (!f) return;
+    CHECK(plat_file_write_all(f, "0123456789", 10));
+    uint64_t size = 0, at = 0;
+    CHECK(plat_file_size(f, &size) && size == 10);
+    CHECK(plat_file_seek(f, 4, PLAT_SEEK_SET, &at) && at == 4);
+    CHECK(plat_file_truncate(f));
+    CHECK(plat_file_size(f, &size) && size == 4);
+    CHECK(plat_file_seek(f, 0, PLAT_SEEK_SET, NULL));
+    char buf[8] = { 0 };
+    CHECK(plat_file_read_all(f, buf, 4) && !memcmp(buf, "0123", 4));
+    plat_file_close(f);
+    /* a new file where one is: CREATE_NEW fails, and says why */
+    CHECK(plat_file_open(p, PLAT_OPEN_WRITE | PLAT_CREATE_NEW) == NULL);
+    CHECK(plat_last_error() == PLAT_ERR_FILE_EXISTS);
+    CHECK(plat_delete_file(p));
+}
+
+static void missing_path(void) {
+    wchar_t p[PLAT_LONG_PATH_MAX];
+    fx(p, L"no such item");
+    CHECK(plat_attrs(p) == PLAT_ATTR_INVALID);
+    CHECK(plat_last_error() == PLAT_ERR_FILE_NOT_FOUND);
+    fx(p, L"no such folder\\item.txt");
+    CHECK(plat_attrs(p) == PLAT_ATTR_INVALID);
+    CHECK(plat_last_error() == PLAT_ERR_PATH_NOT_FOUND);
+    PlatStat st;
+    CHECK(!plat_stat(p, &st));
+    CHECK(plat_file_open(p, PLAT_OPEN_READ) == NULL);
+    fx(p, L"no such folder");
+    CHECK(plat_dir_open(p, 0) == NULL);
+    PlatFileInfo info;
+    CHECK(!plat_path_info(p, true, &info));
+    CHECK(!plat_delete_file(p));
+    CHECK(!plat_remove_dir(p));
+}
+
+static void make_dirs(void) {
+    wchar_t p[PLAT_LONG_PATH_MAX];
+    fx(p, L"a\\b\\c");
+    CHECK(plat_make_dirs(p) == PLAT_ERR_SUCCESS);
+    uint32_t a = plat_attrs(p);
+    CHECK(a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY));
+    PlatErr again = plat_make_dirs(p);
+    CHECK(again == PLAT_ERR_ALREADY_EXISTS || again == PLAT_ERR_FILE_EXISTS);
+    CHECK(plat_remove_dir(p));
+    /* an empty folder lists "." and ".." only */
+    fx(p, L"a\\b");
+    int items = 0;
+    PlatDir *d = plat_dir_open(p, 0);
+    PlatDirEntry e;
+    CHECK(d != NULL);
+    while (d && plat_dir_next(d, &e)) if (wcscmp(e.name, L".") && wcscmp(e.name, L"..")) items++;
+    plat_dir_close(d);
+    CHECK(items == 0);
+}
+
+/* ---- file identity --------------------------------------------------------------------------------------------- */
+
+static void hard_links(void) {
+    wchar_t a[PLAT_LONG_PATH_MAX], b[PLAT_LONG_PATH_MAX], line[1024];
+    fx(a, L"original.txt");
+    fx(b, L"hard link.txt");
+    CHECK(write_file(a, "same"));
+    _snwprintf(line, 1024, L"mklink /H \"%ls\" \"%ls\" >nul", b, a);
+    int code = run(line);
+    CHECK(code == 0);
+    if (code) return;
+    PlatFileInfo ia, ib;
+    CHECK(plat_path_info(a, false, &ia) && plat_path_info(b, false, &ib));
+    CHECK(plat_same_file(&ia, &ib));
+    CHECK(ia.links == 2 && ib.links == 2);
+    PlatFileInfo other;
+    wchar_t c[PLAT_LONG_PATH_MAX];
+    fx(c, L"other.txt");
+    CHECK(write_file(c, "same"));
+    CHECK(plat_path_info(c, false, &other) && !plat_same_file(&ia, &other));
+    CHECK(plat_delete_file(b) && plat_delete_file(c));
+    CHECK(plat_path_info(a, false, &ia) && ia.links == 1);
+}
+
+static void junctions(void) {
+    wchar_t target[PLAT_LONG_PATH_MAX], link[PLAT_LONG_PATH_MAX], inside[PLAT_LONG_PATH_MAX], line[1024];
+    fx(target, L"junction target");
+    fx(link, L"junction");
+    CHECK(plat_make_dir(target));
+    fx(inside, L"junction target\\inside.txt");
+    CHECK(write_file(inside, "x"));
+    _snwprintf(line, 1024, L"mklink /J \"%ls\" \"%ls\" >nul", link, target);
+    int code = run(line);
+    CHECK(code == 0);
+    if (code) return;
+    uint32_t a = plat_attrs(link);
+    CHECK(a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_REPARSE_POINT) && (a & PLAT_ATTR_DIRECTORY));
+    PlatFileInfo own, through, tgt;
+    CHECK(plat_path_info(link, true, &own));
+    CHECK(own.reparse_tag == PLAT_REPARSE_MOUNT_POINT);
+    CHECK(plat_reparse_is_name_surrogate(own.reparse_tag));
+    CHECK(plat_path_info(link, false, &through) && plat_path_info(target, false, &tgt));
+    CHECK(plat_same_file(&through, &tgt));
+    CHECK(!plat_same_file(&own, &tgt));
+    /* the listing of the parent shows the tag; the listing of the junction shows the target's items */
+    bool tagged = false, seen = false;
+    PlatDir *d = plat_dir_open(root, 0);
+    PlatDirEntry e;
+    while (d && plat_dir_next(d, &e))
+        if (!wcscmp(e.name, L"junction")) tagged = (e.attrs & PLAT_ATTR_REPARSE_POINT) && e.reparse_tag == PLAT_REPARSE_MOUNT_POINT;
+    plat_dir_close(d);
+    d = plat_dir_open(link, 0);
+    while (d && plat_dir_next(d, &e)) if (!wcscmp(e.name, L"inside.txt")) seen = true;
+    plat_dir_close(d);
+    CHECK(tagged);
+    CHECK(seen);
+    /* removing the junction leaves the target */
+    CHECK(plat_remove_dir(link));
+    CHECK(plat_attrs(inside) != PLAT_ATTR_INVALID);
+}
+
+/* ---- a folder that denies listing ------------------------------------------------------------------------------ */
+
+static bool denied_made;
+
+static void denied_folder(void) {
+    wchar_t p[PLAT_LONG_PATH_MAX], file[PLAT_LONG_PATH_MAX], line[1024];
+    fx(p, L"denied");
+    CHECK(plat_make_dir(p));
+    fx(file, L"denied\\secret.txt");
+    CHECK(write_file(file, "s"));
+    /* Everyone (S-1-1-0) may not list it. The owner can still change the rights, so the test can undo it. */
+    _snwprintf(line, 1024, L"icacls \"%ls\" /deny *S-1-1-0:(RD) >nul", p);
+    int code = run(line);
+    CHECK(code == 0);
+    if (code) return;
+    denied_made = true;
+    PlatDir *d = plat_dir_open(p, 0);
+    CHECK(d == NULL);
+    CHECK(d || plat_last_error() == PLAT_ERR_ACCESS_DENIED);
+    plat_dir_close(d);
+    /* the folder itself is still there, and its attributes can be read */
+    uint32_t a = plat_attrs(p);
+    CHECK(a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY));
+}
+
+static void undo_denied(void) {
+    if (!denied_made) return;
+    wchar_t p[PLAT_LONG_PATH_MAX], line[1024];
+    fx(p, L"denied");
+    _snwprintf(line, 1024, L"icacls \"%ls\" /remove:d *S-1-1-0 >nul", p);
+    CHECK(run(line) == 0);
+}
+
+/* ---- folder watcher -------------------------------------------------------------------------------------------- */
+
+static void watcher(void) {
+    wchar_t dir[PLAT_LONG_PATH_MAX], p[PLAT_LONG_PATH_MAX];
+    fx(dir, L"watched");
+    CHECK(plat_make_dir(dir));
+    PlatWatch *w = plat_watch_items_start(dir, false, PLAT_WATCH_FILE_NAME | PLAT_WATCH_DIR_NAME, 64 * 1024);
+    CHECK(w != NULL);
+    if (!w) return;
+    CHECK(!plat_wait(w, 0));   /* nothing changed yet */
+    fx(p, L"watched\\new file.txt");
+    CHECK(write_file(p, "n"));
+    CHECK(plat_wait(w, 5000));
+    CHECK(plat_watch_result(w) == PLAT_WATCH_ITEMS);
+    size_t pos = 0;
+    const PlatChar *name;
+    int len;
+    bool found = false;
+    while (plat_watch_item(w, &pos, &name, &len))
+        if (len == (int)wcslen(L"new file.txt") && !wcsncmp(name, L"new file.txt", (size_t)len)) found = true;
+    CHECK(found);
+    CHECK(plat_watch_next(w));
+    plat_watch_close(w);
+    /* a watch on a missing folder fails */
+    fx(p, L"watched\\missing");
+    CHECK(plat_watch_start(p, false, PLAT_WATCH_FILE_NAME) == NULL);
+}
+
+/* ---- threads, events, processes and pipes ---------------------------------------------------------------------- */
+
+static PlatAtomic counter;
+static unsigned count_up(void *arg) {
+    for (int i = 0; i < 1000; i++) plat_atomic_inc(&counter);
+    plat_event_set((PlatEvent *)arg);
+    return 7;
+}
+
+static void threads(void) {
+    PlatEvent *done = plat_event_new(true, false);
+    CHECK(done && !plat_wait(done, 0));
+    PlatThread *a = plat_thread_start(count_up, done), *b = plat_thread_start(count_up, done);
+    CHECK(a && b);
+    void *both[2] = { a, b };
+    CHECK(plat_wait_all(both, 2, 10000));
+    CHECK(plat_atomic_get(&counter) == 2000);
+    CHECK(plat_wait(done, 0));
+    plat_event_reset(done);
+    CHECK(plat_wait_any((void *const *)&done, 1, 10) == PLAT_WAIT_TIMEOUT);
+    CHECK(plat_thread_join(a, PLAT_FOREVER) && plat_thread_join(b, PLAT_FOREVER));
+    plat_thread_free(a);
+    plat_thread_free(b);
+    plat_event_free(done);
+}
+
+static void process_and_pipe(void) {
+    PlatFile *r = NULL, *w = NULL;
+    CHECK(plat_pipe(&r, &w, 0, false, true));
+    if (!r || !w) return;
+    wchar_t cmd[] = L"cmd.exe /d /c echo plat-ok& exit 3";
+    PlatProcSpec spec = { .cmdline = cmd, .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_INHERIT, .std_out = w, .std_err = w };
+    PlatProc *p = plat_proc_start(&spec);
+    CHECK(p != NULL);
+    plat_file_close(w);   /* the child has its own copy: the read ends when the child ends */
+    char out[256];
+    uint32_t total = 0, n = 0;
+    while (total < sizeof out - 1 && plat_file_read(r, out + total, (uint32_t)(sizeof out - 1 - total), &n) && n) total += n;
+    out[total] = 0;
+    CHECK(strstr(out, "plat-ok") != NULL);
+    uint32_t code = 0;
+    CHECK(p && plat_wait(p, 10000) && plat_proc_exit_code(p, &code) && code == 3);
+    plat_proc_free(p);
+    plat_file_close(r);
+}
+
+/* ---- environment, time, paths ---------------------------------------------------------------------------------- */
+
+static void environment(void) {
+    wchar_t v[64];
+    CHECK(plat_env_set(L"CONQUEROR_PLAT_TEST", L"value ✓"));
+    CHECK(plat_env_get(L"CONQUEROR_PLAT_TEST", v, 64) > 0 && !wcscmp(v, L"value ✓"));
+    CHECK(plat_env_set(L"CONQUEROR_PLAT_TEST", NULL));
+    CHECK(plat_env_get(L"CONQUEROR_PLAT_TEST", v, 64) == 0);
+    wchar_t t[PLAT_PATH_MAX];
+    CHECK(plat_temp_dir(t, PLAT_PATH_MAX) > 0);
+    CHECK(plat_exe_path(t, PLAT_PATH_MAX) > 0 && wcsstr(t, L"test_plat") != NULL);
+    wchar_t full[PLAT_PATH_MAX];
+    CHECK(plat_full_path(L"C:\\a\\b\\..\\c", full, PLAT_PATH_MAX) > 0 && !wcscmp(full, L"C:\\a\\c"));
+    wchar_t *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, 0);
+    CHECK(local && plat_attrs(local) != PLAT_ATTR_INVALID);
+    free(local);
+}
+
+static void time_and_dates(void) {
+    uint64_t now = plat_time_now();
+    CHECK(now > PLAT_FILETIME_UNIX_EPOCH);
+    PlatDate d;
+    CHECK(plat_time_to_local(now, &d) && d.year >= 2024 && d.month >= 1 && d.month <= 12);
+    char date[64], clock[64];
+    CHECK(plat_format_date(date, (int)sizeof date, &d, PLAT_DATE_SHORT) > 0);
+    CHECK(plat_format_time(clock, (int)sizeof clock, &d, false) > 0);
+    uint64_t a = plat_ticks_ms();
+    plat_sleep(20);
+    CHECK(plat_ticks_ms() >= a + 10);
+}
+
+/* ---- thumbnails (the system's icons) --------------------------------------------------------------------------- */
+
+static void icons(void) {
+    bool com = plat_thread_os_begin(PLAT_APARTMENT_SINGLE);
+    plat_shell_icons_init();
+    wchar_t type[128];
+    int index = plat_shell_type_info(L"notes.txt", false, type, 128);
+    CHECK(index >= 0);
+    CHECK(type[0] != 0);
+    unsigned char *px = plat_shell_icon_pixels(index, false);
+    CHECK(px != NULL);
+    bool any = false;
+    for (int i = 3; px && i < 48 * 48 * 4; i += 4) if (px[i]) { any = true; break; }
+    CHECK(any);   /* some pixel is not clear */
+    free(px);
+    if (com) plat_thread_os_end();
+}
+
+int main(void) {
+    wchar_t tmp[PLAT_PATH_MAX];
+    plat_temp_dir(tmp, PLAT_PATH_MAX);
+    _snwprintf(root, PLAT_PATH_MAX, L"%lsConqueror-plat-%lu", tmp, (unsigned long)plat_process_id());
+    plat_delete_tree_quiet(root);
+    if (!plat_make_dir(root)) { printf("can't make the fixture folder\n"); return 1; }
+    /* the full form of the folder: an 8.3 form in %TEMP% would change the names that come back */
+    PlatFile *rf = plat_file_open(root, PLAT_OPEN_ATTRS | PLAT_SHARE_ALL | PLAT_OPEN_DIR);
+    wchar_t final[PLAT_PATH_MAX];
+    if (rf && plat_file_final_path(rf, final, PLAT_PATH_MAX) && !wcsncmp(final, L"\\\\?\\", 4) && final[5] == L':')
+        wcscpy(root, final + 4);
+    plat_file_close(rf);
+
+    RUN(text_round_trip);
+    RUN(unicode_names);
+    RUN(long_paths);
+    RUN(file_io);
+    RUN(missing_path);
+    RUN(make_dirs);
+    RUN(hard_links);
+    RUN(junctions);
+    RUN(denied_folder);
+    RUN(watcher);
+    RUN(threads);
+    RUN(process_and_pipe);
+    RUN(environment);
+    RUN(time_and_dates);
+    RUN(icons);
+
+    undo_denied();
+    /* the long path is deeper than the shell's delete can go: take it apart from the bottom first */
+    wchar_t p[PLAT_LONG_PATH_MAX];
+    int n = _snwprintf(p, PLAT_LONG_PATH_MAX, L"\\\\?\\%ls", root);
+    int levels = 0;
+    while (n < 400) n += _snwprintf(p + n, (size_t)(PLAT_LONG_PATH_MAX - n), L"\\folder with a long name %02d", levels++);
+    while (levels-- > 0) {
+        plat_remove_dir(p);
+        wchar_t *cut = wcsrchr(p, L'\\');
+        if (cut) *cut = 0;
+    }
+    plat_delete_tree_quiet(root);
+    printf("%d checks, %d failed\n", checks, failures);
+    return failures ? 1 : 0;
+}

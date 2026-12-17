@@ -140,30 +140,30 @@ static bool archive_state(Tab *t, const FsSnap *s) {
     int action = 0;
     bool retry = true;
     switch (s->error) {
-    case ERROR_INVALID_PASSWORD:
+    case PLAT_ERR_INVALID_PASSWORD:
         snprintf(detail, sizeof detail, "Enter the password to see the files in \"%s\".", name);
         state_card(IC_LOCK, "Encrypted archive", detail, &action, "Enter password", NULL);
         break;
-    case ERROR_BAD_FORMAT:
+    case PLAT_ERR_BAD_FORMAT:
         snprintf(detail, sizeof detail, "\"%s\" isn't a ZIP, 7z, tar.gz or other archive Conqueror can open. Check the "
                  "file type, or open it with another app.", name);
         state_card(IC_WARN, "This isn't an archive", detail, &action, NULL, "Close");
         retry = false;
         break;
-    case ERROR_FILE_CORRUPT:
+    case PLAT_ERR_FILE_CORRUPT:
         snprintf(detail, sizeof detail, "\"%s\" is damaged, incomplete or not a supported archive. Copy or download it "
                  "again, or open it with a newer 7-Zip.", name);
         state_card(IC_WARN, "Can't open this archive", detail, &action, "Retry", "Close");
         break;
-    case ERROR_MOD_NOT_FOUND:
+    case PLAT_ERR_MOD_NOT_FOUND:
         state_card(IC_WARN, "Archive engine missing", "The 7-Zip engine isn't installed with this copy of Conqueror. "
                    "Install Conqueror again, then try again.", &action, "Retry", "Close");
         break;
-    case ERROR_PROCESS_ABORTED:
+    case PLAT_ERR_PROCESS_ABORTED:
         snprintf(detail, sizeof detail, "7-Zip stopped while reading \"%s\". Try again.", name);
         state_card(IC_WARN, "Can't open this archive", detail, &action, "Retry", "Close");
         break;
-    case ERROR_PATH_NOT_FOUND:
+    case PLAT_ERR_PATH_NOT_FOUND:
         snprintf(detail, sizeof detail, "It may have been renamed or deleted in \"%s\".", name);
         state_card(IC_WARN, "This folder isn't in the archive", detail, &action, "Go up", "Close");
         if (action == 1) tab_up(t);
@@ -836,7 +836,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
             float k = bare_pixel_scale();
             /* a video's poster is the system's thumbnail (decoded only when it has none); an online-only file is
              * never read, which would download it: only a thumbnail the system already keeps */
-            bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | FILE_ATTRIBUTE_RECALL_ON_OPEN)) != 0;
+            bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
             BarePictureOptions options = { .width = (int)(156 * k), .height = (int)(124 * k), .still = true,
                                            .poster = video, .cached_only = cloud };
             img = bare_picture_(p, options);
@@ -855,7 +855,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         WatchInfo w;
         bool watched = watch_of(t, e, &w, len);
         bare_stack(.width = 156, .height = 124, .align = BARE_CENTER) {
-            bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | FILE_ATTRIBUTE_RECALL_ON_OPEN)) != 0;
+            bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
             float frac = 0;
             BareImage frame = video && !cloud && s.hovered ? scrub_frame(t, e, bare_this().rect, &frac) : 0;
             if (frame) img = frame;
@@ -1045,7 +1045,7 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
 static void place_card(Tab *t, const Place *p, int i, float w) {
     BareId id = PIDI("place_card", (uint32_t)i);
     bool ring = ui_nav_page_ring(id);
-    char spoken_path[MAX_PATH * 3];
+    char spoken_path[PLAT_PATH_MAX * 3];
     u8_from_w(spoken_path, sizeof spoken_path, p->path, -1);
     bare_row(.id = id, .width = w, .height = 64, .pad = { 0, 14, 0, 12 }, .gap = 12,
              .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = p->name, .value = spoken_path, .focused = ring },
@@ -1064,7 +1064,7 @@ static void place_card(Tab *t, const Place *p, int i, float w) {
         bare_column(.width = BARE_GROW, .gap = 2) {
             bare_text(p->name, .font = app.font, .size = L.font + 0.5f, .weight = BARE_SEMIBOLD, .color = L.text,
                       .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
-            char path[MAX_PATH * 3];
+            char path[PLAT_PATH_MAX * 3];
             u8_from_w(path, sizeof path, p->path, -1);
             bare_text(path, .font = app.font, .size = 11, .color = L.faint, .nowrap = true, .ellipsis = true,
                       .shadow = L.text_shadow);

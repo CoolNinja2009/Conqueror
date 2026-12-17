@@ -4,7 +4,7 @@ Sources: VideoLAN's libVLC page (<https://www.videolan.org/vlc/libvlc.html>), th
 (<https://www.videolan.org/vlc/releases/3.0.24.html>), the 3.0.24 win64/win32 download listings
 (<https://get.videolan.org/vlc/3.0.24/win64/>, <https://get.videolan.org/vlc/3.0.24/win32/>), the VLC 3.0.24 source
 tree headers on <https://code.videolan.org/videolan/vlc> (tag `3.0.24`), and the installed VLC runtime examined on
-this PC. Conqueror's helper is `src/vlc_helper.c` (ConquerorVLC.exe); `src/player.c` launches and follows it.
+this PC. Conqueror's helper is `src/plat/win/apps/vlc_helper.c` (ConquerorVLC.exe); `src/player.c` launches and follows it.
 
 ## Version and how Windows builds and SDKs are published
 
@@ -18,12 +18,12 @@ this PC. Conqueror's helper is `src/vlc_helper.c` (ConquerorVLC.exe); `src/playe
   directory listings show no separate `sdk/` archive for Windows; the SDK headers are in the VLC source tag
   `3.0.24` under `include/vlc/` (for example `include/vlc/libvlc.h`, `libvlc_media.h`,
   `libvlc_media_player.h`, `libvlc_events.h`). The helper copies its prototypes and event constants directly from
-  those 3.0.24 headers (`src/vlc_helper.c`), because the Windows runtime zip has no SDK folder. [Unconfirmed for
+  those 3.0.24 headers (`src/plat/win/apps/vlc_helper.c`), because the Windows runtime zip has no SDK folder. [Unconfirmed for
   older 3.0.x archives: some earlier VLC SDK zips may have included headers.]
 - **Runtime files** in the VLC folder: `libvlc.dll`, `libvlccore.dll`, the `plugins/` directory tree,
   `plugins/plugins.dat`, and `COPYING.txt` (plus `AUTHORS.txt`, `NEWS.txt`, etc. in the full installer). The helper
   loads `libvlc.dll` with `LoadLibraryExW(..., LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)`
-  and looks for `libvlccore.dll` and `plugins/` beside it (`load_vlc` in `src/vlc_helper.c`). It refuses anything
+  and looks for `libvlccore.dll` and `plugins/` beside it (`load_vlc` in `src/plat/win/apps/vlc_helper.c`). It refuses anything
   whose `libvlc_get_version()` does not start with `3.` because the event numbers, struct layouts and function
   attributes it declares are LibVLC 3.0's ABI.
 - `plugins.dat` is the plugin cache produced by `vlc-cache-gen.exe` (present in the installed VLC folder). Conqueror's
@@ -55,7 +55,7 @@ From `include/vlc/libvlc_events.h` at tag `3.0.24` (`enum libvlc_event_e` and `l
 - Attach callbacks with `libvlc_media_player_event_manager(mp)` and
   `libvlc_event_attach(event_manager, event_type, callback, opaque)`. Callbacks run on LibVLC's threads; the helper's
   callback only posts a private window message (`WM_VLC`) to the UI thread, which handles the state change
-  (`on_vlc` and `on_event` in `src/vlc_helper.c`).
+  (`on_vlc` and `on_event` in `src/plat/win/apps/vlc_helper.c`).
 - For `TimeChanged`, `libvlc_media_player_get_time()` returns milliseconds (or `-1` without media); for
   `LengthChanged`, `libvlc_media_player_get_length()` returns milliseconds (or `-1`). Source: 3.0.24
   `include/vlc/libvlc_media_player.h` declarations and comments for `libvlc_media_player_get_time`,
@@ -63,7 +63,7 @@ From `include/vlc/libvlc_events.h` at tag `3.0.24` (`enum libvlc_event_e` and `l
 - The helper converts these into mpv's IPC event names so `src/player.c` follows both players identically:
   `property-change` for `time-pos`, `duration`, `pause`; `file-loaded` when opening; `seek` and `playback-restart`
   after seeks and the initial start position; `end-file` with `reason` `eof`, `error` or `quit`; `shutdown` when
-  the helper window closes. (`open_at`, `seek_to`, `on_event`, `shut_down` in `src/vlc_helper.c`.)
+  the helper window closes. (`open_at`, `seek_to`, `on_event`, `shut_down` in `src/plat/win/apps/vlc_helper.c`.)
 
 ## Setting the start time
 
@@ -95,7 +95,7 @@ From `include/vlc/libvlc_media_player.h` (3.0.24):
   `libvlc_video_set_spu(mp, i_id)`; `libvlc_video_set_spu(mp, -1)` disables subtitles. The list is freed with
   `libvlc_track_description_list_release`.
 - The helper snapshots up to `MAX_TRACKS` entries into `S.track_ids`/`S.track_n`, names tracks by `psz_name` or
-  "Track N", builds right-click menus (`track_menu`, `choose_track`, `next_track` in `src/vlc_helper.c`), and
+  "Track N", builds right-click menus (`track_menu`, `choose_track`, `next_track` in `src/plat/win/apps/vlc_helper.c`), and
   reports the chosen name in its status strip.
 
 ## Fullscreen in the helper's own window
@@ -109,7 +109,7 @@ From `include/vlc/libvlc_media_player.h` (3.0.24):
   `WS_OVERLAPPEDWINDOW`, and calls `SetWindowPos` to the monitor rectangle from
   `GetMonitorInfoW(..., MONITOR_DEFAULTTONEAREST)`; leaving restores the placement and style. Controls in fullscreen
   are a separate layered, topmost, no-activate overlay window (`S.overlay`, `show_overlay`, `overlay_proc` in
-  `src/vlc_helper.c`) at the bottom of the screen; it is shown on mouse movement or right-click menu and hides after
+  `src/plat/win/apps/vlc_helper.c`) at the bottom of the screen; it is shown on mouse movement or right-click menu and hides after
   `HIDE_MS`.
 - The helper ignores LibVLC mouse/key input, so keys (Space/K, arrows, J/L, Home, Up/Down/wheel, M, A, S/V, F, Enter,
   Esc, Q) are handled in `on_key`; the right-click menu supplies audio/subtitle tracks, fullscreen and close.

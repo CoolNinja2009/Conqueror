@@ -1,0 +1,19 @@
+/* plat_launch.h: open items with the program the system has for them, and start helper programs (see
+ * plat_base.h). */
+#ifndef CONQUEROR_PLAT_LAUNCH_H
+#define CONQUEROR_PLAT_LAUNCH_H
+
+#include "plat_proc.h"
+
+/* Opens path (a file, a folder, a URL or a shell target such as "ms-settings:display") as a double-click does.
+ * dir: the working folder, or NULL. Shows no error dialog. False and the last error on failure.
+ * (Windows: ShellExecuteExW with SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI.) */
+bool plat_launch_open(const PlatChar *path, const PlatChar *dir);
+
+/* Starts a helper program as plat_proc_start does with PLAT_PROC_INHERIT, but the child gets only the std handles
+ * of the spec and no other handle that Conqueror lets children get. Thus a pipe of another helper does not stay
+ * open in this child. NULL and the last error on failure; *create_failed is true when the system refused to start
+ * the program, false when the preparation failed. */
+PlatProc *plat_launch_helper(const PlatProcSpec *spec, bool *create_failed);
+
+#endif

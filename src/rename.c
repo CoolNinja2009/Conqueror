@@ -1,11 +1,11 @@
 /* rename.c: renaming many items at once. See rename.h. */
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "rename.h"
 #include "ops.h"
 #include "util.h"
+#include "plat/plat.h"
 
 #define NAME_CAP 1024   /* longer than any name Windows allows (255), so overflow shows as RENAME_INVALID */
 
@@ -47,7 +47,7 @@ static void make_stem(wchar_t *out, const wchar_t *tmpl, int number, bool number
 }
 
 static bool same_at(const wchar_t *s, const wchar_t *find, size_t fn, bool match_case) {
-    return CompareStringOrdinal(s, (int)fn, find, (int)fn, match_case ? FALSE : TRUE) == CSTR_EQUAL;
+    return match_case ? wmemcmp(s, find, fn) == 0 : plat_equal_ci(s, (int)fn, find, (int)fn);
 }
 
 static void replace_all(wchar_t *text, const wchar_t *find, const wchar_t *with, bool match_case) {
@@ -68,10 +68,12 @@ static void replace_all(wchar_t *text, const wchar_t *find, const wchar_t *with,
     wcscpy(text, out);
 }
 
-static void map_case(wchar_t *s, int n, DWORD how) {
+static void map_case(wchar_t *s, int n, PlatCase how) {
     if (n <= 0) return;
-    LCMapStringEx(LOCALE_NAME_USER_DEFAULT, how | LCMAP_LINGUISTIC_CASING, s, n, s, n, NULL, NULL, 0);
+    plat_change_case(s, n, how);
 }
+
+static bool high_surrogate(wchar_t c) { return c >= 0xD800 && c <= 0xDBFF; }
 
 static bool word_break(wchar_t c) {
     return c == L' ' || c == L'_' || c == L'-' || c == L'.' || c == L'(' || c == L'[' || c == L'\t';
@@ -79,12 +81,12 @@ static bool word_break(wchar_t c) {
 
 static void change_case(wchar_t *s, size_t n, RenameCase how) {
     switch (how) {
-    case RENAME_CASE_LOWER: map_case(s, (int)n, LCMAP_LOWERCASE); break;
-    case RENAME_CASE_UPPER: map_case(s, (int)n, LCMAP_UPPERCASE); break;
+    case RENAME_CASE_LOWER: map_case(s, (int)n, PLAT_CASE_LOWER); break;
+    case RENAME_CASE_UPPER: map_case(s, (int)n, PLAT_CASE_UPPER); break;
     case RENAME_CASE_TITLE:
-        map_case(s, (int)n, LCMAP_LOWERCASE);
+        map_case(s, (int)n, PLAT_CASE_LOWER);
         for (size_t i = 0; i < n; i++)
-            if (i == 0 || word_break(s[i - 1])) map_case(s + i, IS_HIGH_SURROGATE(s[i]) && i + 1 < n ? 2 : 1, LCMAP_UPPERCASE);
+            if (i == 0 || word_break(s[i - 1])) map_case(s + i, high_surrogate(s[i]) && i + 1 < n ? 2 : 1, PLAT_CASE_UPPER);
         break;
     default: break;
     }
@@ -93,18 +95,18 @@ static void change_case(wchar_t *s, size_t n, RenameCase how) {
 static bool is_dir(const wchar_t *path) {
     wchar_t api[32768];
     path_for_api(api, countof(api), path);
-    DWORD a = GetFileAttributesW(api);
-    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+    uint32_t a = plat_attrs(api);
+    return a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY);
 }
 
 static bool same_dir(const wchar_t *a, const wchar_t *b) {
     size_t na = wcslen(a), nb = wcslen(b);
     while (na > 3 && a[na - 1] == L'\\') na--;
     while (nb > 3 && b[nb - 1] == L'\\') nb--;
-    return na == nb && CompareStringOrdinal(a, (int)na, b, (int)nb, TRUE) == CSTR_EQUAL;
+    return na == nb && plat_equal_ci(a, (int)na, b, (int)nb);
 }
 
-static bool same_name(const wchar_t *a, const wchar_t *b) { return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL; }
+static bool same_name(const wchar_t *a, const wchar_t *b) { return plat_equal_ci(a, -1, b, -1); }
 
 int rename_plan(const wchar_t *const *paths, int n, const RenameRule *rule, wchar_t **out, RenameIssue *issue) {
     if (n <= 0) return 0;
@@ -200,7 +202,7 @@ int rename_apply(const wchar_t *const *paths, const wchar_t *const *names, int n
     bool *active = calloc((size_t)n, sizeof *active), *temp = calloc((size_t)n, sizeof *temp);
     if (!cur || !dirs || !active || !temp) {
         free(cur); free(dirs); free(active); free(temp);
-        for (int i = 0; i < n; i++) { errors[i] = ERROR_NOT_ENOUGH_MEMORY; if (now) now[i] = w_dup(paths[i]); }
+        for (int i = 0; i < n; i++) { errors[i] = PLAT_ERR_NOT_ENOUGH_MEMORY; if (now) now[i] = w_dup(paths[i]); }
         return 0;
     }
     for (int i = 0; i < n; i++) {
@@ -212,7 +214,7 @@ int rename_apply(const wchar_t *const *paths, const wchar_t *const *names, int n
     }
 
     /* an item whose new name another item of the batch has now goes through a temporary name first */
-    DWORD pid = GetCurrentProcessId();
+    uint32_t pid = plat_process_id();
     for (int i = 0; i < n; i++) {
         if (!active[i]) continue;
         bool blocked = false;
@@ -234,7 +236,7 @@ int rename_apply(const wchar_t *const *paths, const wchar_t *const *names, int n
             if (!active[i] || temp[i] != (pass == 1)) continue;
             wchar_t to[32768];
             uint32_t e = path_join(to, countof(to), dirs[i], names[i]) ? ops_rename(cur[i], names[i])
-                                                                        : ERROR_FILENAME_EXCED_RANGE;
+                                                                        : PLAT_ERR_FILENAME_EXCED_RANGE;
             if (!e) {
                 free(cur[i]);
                 cur[i] = w_dup(to);

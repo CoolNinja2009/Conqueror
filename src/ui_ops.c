@@ -1,11 +1,11 @@
 /* ui_ops.c: New folder, Rename and Delete in the window: the sheet that asks for a name or confirms, then the
  * operation (ops.c), a toast saying what happened, and the new or renamed item selected once the folder shows it.
  * The wording follows docs/notes/file-ops-wording.md. Undo, Copy and Move are in ui_transfer.c. */
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "app.h"
+#include "plat/plat_ui.h"
 #include "addr.h"
 #include "ops.h"
 
@@ -199,8 +199,8 @@ void ui_ops_share(Tab *t) {
     if (!n) return;
     bool any_dir = false;
     for (int i = 0; i < n; i++) {
-        DWORD a = GetFileAttributesW(list[i]);
-        any_dir |= a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+        uint32_t a = plat_attrs(list[i]);
+        any_dir |= a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY);
     }
     if (!shell_share((const wchar_t *const *)list, n))
         app_toast(any_dir ? "Folders can't be shared. Share the files inside instead." : "Couldn't open Share");
@@ -347,31 +347,31 @@ static const char *ext_of(const char *name) {
 
 static void win_error(uint32_t e, const char *name) {
     switch (e) {
-    case ERROR_ALREADY_EXISTS:
-    case ERROR_FILE_EXISTS:
+    case PLAT_ERR_ALREADY_EXISTS:
+    case PLAT_ERR_FILE_EXISTS:
         snprintf(S.error, sizeof S.error, "An item named \"%s\" is already here. Choose another name.", name);
         break;
-    case ERROR_SHARING_VIOLATION:
-    case ERROR_LOCK_VIOLATION:
+    case PLAT_ERR_SHARING_VIOLATION:
+    case PLAT_ERR_LOCK_VIOLATION:
         snprintf(S.error, sizeof S.error, "\"%s\" is open in another app. Close it there, then try again.", S.original);
         break;
-    case ERROR_ACCESS_DENIED:
+    case PLAT_ERR_ACCESS_DENIED:
         snprintf(S.error, sizeof S.error, "You don't have permission to change this folder. Ask its owner, or choose another location.");
         break;
-    case ERROR_WRITE_PROTECT:
+    case PLAT_ERR_WRITE_PROTECT:
         snprintf(S.error, sizeof S.error, "This drive is read-only. Choose a writable location.");
         break;
-    case ERROR_FILE_NOT_FOUND:
-    case ERROR_PATH_NOT_FOUND:
+    case PLAT_ERR_FILE_NOT_FOUND:
+    case PLAT_ERR_PATH_NOT_FOUND:
         snprintf(S.error, sizeof S.error, "It changed or was removed. Refresh the folder and try again.");
         break;
-    case ERROR_FILENAME_EXCED_RANGE:
+    case PLAT_ERR_FILENAME_EXCED_RANGE:
         snprintf(S.error, sizeof S.error, "The path would be too long. Use a shorter name.");
         break;
-    case ERROR_BUSY:
+    case PLAT_ERR_BUSY:
         snprintf(S.error, sizeof S.error, "Wait for the current transfer to finish.");
         break;
-    case ERROR_CIRCULAR_DEPENDENCY:
+    case PLAT_ERR_CIRCULAR_DEPENDENCY:
         snprintf(S.error, sizeof S.error, "Choose a parent folder outside the selected items.");
         break;
     default:
@@ -392,8 +392,8 @@ static void submit_group(Tab *t, const wchar_t *name) {
         }
         wchar_t api[ADDR_MAX + 16];
         path_for_api(api, countof(api), S.dir);
-        DWORD attrs = GetFileAttributesW(api);
-        if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+        uint32_t attrs = plat_attrs(api);
+        if (attrs == PLAT_ATTR_INVALID || !(attrs & PLAT_ATTR_DIRECTORY)) {
             snprintf(S.error, sizeof S.error, "The destination folder is unavailable. Choose another folder.");
             return;
         }
@@ -462,7 +462,7 @@ static void submit_name(void) {
 }
 
 static void start_delete(void) {
-    J.job = ops_delete((const wchar_t *const *)S.paths, S.count, !S.permanent, GetActiveWindow(), app_wake);
+    J.job = ops_delete((const wchar_t *const *)S.paths, S.count, !S.permanent, plat_ui_owner(), app_wake);
     if (!J.job) { app_toast("Couldn't start deleting. Nothing was changed."); close_sheet(); return; }
     J.tab = S.tab;
     J.permanent = S.permanent;

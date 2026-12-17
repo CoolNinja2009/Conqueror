@@ -58,7 +58,7 @@ void arc_free(ArcJob *j);                     /* cancels the job when it runs, a
 
 /* Tests only. */
 const wchar_t *arc_test_command_line(ArcJob *j);
-void *arc_test_process(ArcJob *j);            /* the worker's process handle */
+void *arc_test_process(ArcJob *j);            /* the worker's process (a PlatProc, plat_proc.h) */
 bool arc_test_send_header(ArcJob *j, uint32_t length, uint32_t type);
 
 #endif
