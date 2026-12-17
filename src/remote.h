@@ -120,6 +120,9 @@ int remote_rename(uint32_t loc, const char *from, const char *to, RemoteError *e
 int remote_set_credential(const char *url, const char *user, const char *secret, bool save, RemoteError *err);
 int remote_forget_credential(const char *url, RemoteError *err);
 int remote_trust_host_key(const char *url, const char *fingerprint, RemoteError *err);
+/* The phones and other devices that are connected now: one line for each, the address, a tab and the name
+ * ("mtp://pixel-7/\tPixel 7\n"). An empty text when there are none. */
+int remote_devices(char *out, int cap, RemoteError *err);
 
 /* ---- the Conqueror network (docs/notes/network-protocol.md) ------------------------------------------------------
  * Setup makes an identity key for this Windows user. The process keeps the key sealed with the password (Argon2id)

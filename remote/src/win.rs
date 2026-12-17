@@ -208,6 +208,9 @@ pub fn smb_disconnect(unc: &str) {
     }
 }
 
+/// MTP devices through Windows Portable Devices (src/win/wpd.rs).
+pub mod wpd;
+
 /// Windows Hello: a key that the TPM keeps for this Windows user, used through `KeyCredentialManager`. Hello signs a
 /// fixed challenge with RSASSA-PKCS1-v1_5, which gives the same signature each time, so the hash of the signature
 /// can unseal a copy of the identity key. Each function blocks while Hello asks for the PIN, the face or the

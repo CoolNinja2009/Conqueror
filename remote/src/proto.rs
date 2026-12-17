@@ -30,6 +30,8 @@ pub const RENAME: u16 = 18;
 pub const SET_CREDENTIAL: u16 = 19;
 pub const FORGET_CREDENTIAL: u16 = 20;
 pub const TRUST_HOST_KEY: u16 = 21;
+/// The phones and other devices that are connected now (adb and MTP). The reply is NET_TEXT.
+pub const DEVICES: u16 = 22;
 // The Conqueror network (docs/notes/network-protocol.md). An older process answers these with E_PROTOCOL.
 pub const NET_STATUS: u16 = 40;
 pub const NET_SETUP: u16 = 41;
@@ -177,6 +179,7 @@ pub enum Request {
     SetCredential { url: String, user: String, secret: String, save: bool },
     ForgetCredential { url: String },
     TrustHostKey { url: String, fingerprint: String },
+    Devices,
     NetStatus,
     NetSetup { user: String, password: String, visibility: u8, private_only: bool, hello: bool },
     /// An empty password: unlock with Windows Hello.
@@ -437,6 +440,7 @@ pub fn parse_request(body: &[u8]) -> Result<(u32, Request), BadMessage> {
         SET_CREDENTIAL => Request::SetCredential { url: r.str()?, user: r.str()?, secret: r.str()?, save: r.bool()? },
         FORGET_CREDENTIAL => Request::ForgetCredential { url: r.str()? },
         TRUST_HOST_KEY => Request::TrustHostKey { url: r.str()?, fingerprint: r.str()? },
+        DEVICES => Request::Devices,
         NET_STATUS => Request::NetStatus,
         NET_SETUP => Request::NetSetup { user: r.str()?, password: r.str()?, visibility: r.u8()?, private_only: r.bool()?, hello: r.bool()? },
         NET_UNLOCK => Request::NetUnlock { password: r.str()? },
@@ -500,6 +504,7 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         Request::SetCredential { .. } => SET_CREDENTIAL,
         Request::ForgetCredential { .. } => FORGET_CREDENTIAL,
         Request::TrustHostKey { .. } => TRUST_HOST_KEY,
+        Request::Devices => DEVICES,
         Request::NetStatus => NET_STATUS,
         Request::NetSetup { .. } => NET_SETUP,
         Request::NetUnlock { .. } => NET_UNLOCK,
@@ -567,7 +572,7 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         Request::TrustHostKey { url, fingerprint } => {
             w.str(url).str(fingerprint);
         }
-        Request::NetStatus | Request::NetLock | Request::NetReset | Request::NetWatch => {}
+        Request::NetStatus | Request::NetLock | Request::NetReset | Request::NetWatch | Request::Devices => {}
         Request::NetPair { device } | Request::NetForget { device } => {
             w.str(device);
         }
@@ -826,6 +831,7 @@ mod tests {
             Request::Rename { loc: 3, from: "/a".into(), to: "/b".into() },
             Request::SetCredential { url: "ftp://h".into(), user: "u".into(), secret: "p".into(), save: false },
             Request::NetStatus,
+            Request::Devices,
             Request::NetSetup { user: "Ana".into(), password: "correct horse".into(), visibility: 1, private_only: true, hello: false },
             Request::NetUnlock { password: String::new() },
             Request::NetConfirm { password: "pw".into() },

@@ -78,8 +78,9 @@ impl Server {
                 let loc = self.next_loc.fetch_add(1, Ordering::Relaxed);
                 let caps = backend.caps();
                 let home = backend.home();
+                let display = backend.name().unwrap_or_else(|| t.display());
                 self.locs.lock().unwrap().insert(loc, Arc::new(Location { backend, key: t.key(), offline }));
-                Reply::Opened { loc, caps, home, display: t.display() }
+                Reply::Opened { loc, caps, home, display }
             }
             Err(OpenErr::Auth { user }) => Reply::AuthNeeded { user, display: t.display() },
             Err(OpenErr::HostKey { fingerprint, changed }) => Reply::HostKey { fingerprint, changed },
@@ -239,6 +240,7 @@ impl Server {
                 Ok(t) => open::trust_key(&t, &fingerprint).map(|_| Reply::Ok).unwrap_or_else(error),
                 Err(e) => error(e),
             },
+            Request::Devices => Reply::NetText { text: crate::open::devices().await },
             Request::NetStatus => self.net.status().await,
             Request::NetSetup { user, password, visibility, private_only, hello } => {
                 self.net.setup(user, password, visibility, private_only, hello).await

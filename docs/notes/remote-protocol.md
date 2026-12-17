@@ -64,6 +64,7 @@ A frame that does not parse stops the connection. The process never trusts a len
 | 19 | `SET_CREDENTIAL` | URL string, user string, secret string, save `bool` |
 | 20 | `FORGET_CREDENTIAL` | URL string |
 | 21 | `TRUST_HOST_KEY` | URL string, fingerprint string |
+| 22 | `DEVICES` | nothing. The reply is `NET_TEXT`: one line for each device, the address, a tab and the name |
 
 Kinds 40 to 67 are the Conqueror network requests. See `docs/notes/network-protocol.md`. `OPEN` of a
 `peer://<device>/` URL opens the shared folders of a computer of the Conqueror network.
@@ -112,6 +113,25 @@ Error codes: `E_PROTOCOL` 1, `E_NOT_FOUND` 2, `E_DENIED` 3, `E_AUTH` 4, `E_OFFLI
 | `dav://`, `davs://` (also `webdav://`, `webdavs://`) | WebDAV | `reqwest` (rustls), `quick-xml` |
 | `s3://host:port/bucket`, `s3+http://` | S3-compatible storage, path style | own SigV4 signing (`hmac`, `sha2`) on `reqwest` |
 | `smb://server/share` | SMB share that has no drive letter | `WNetAddConnection2`, then UNC paths |
+| `adb://serial/sdcard` | Android device through adb (USB debugging) | `adb.exe` from the Android SDK Platform-Tools |
+| `mtp://device/storage` | Phone, camera or player through MTP | Windows Portable Devices (`windows` crate, `src/win/wpd.rs`) |
+
+Device addresses:
+
+- `adb://` takes the device serial as the server: `adb://R58M123ABC/sdcard`, `adb://emulator-5554/`, or
+  `adb://192.168.1.20:5555/` for a device on the network. `usb` and `emulator` select the one USB device or the one
+  emulator. The process finds `adb.exe` on `PATH`, in `ANDROID_HOME` or `ANDROID_SDK_ROOT`, or in
+  `%LOCALAPPDATA%\Android\Sdk`. Each operation is one adb command. The device shell gets each path in single
+  quotes, so a file name cannot run a command on the device. An upload goes to `<name>.conqpart`, and moves to its
+  name when the size is correct.
+- `mtp://` takes a short form of the device name as the server: "Pixel 7" is `mtp://pixel-7/`. Two devices with the
+  same name get `-2`, `-3`. The root of a device shows its storages as folders. MTP has object ids, not paths: the
+  process finds the id of a path one part at a time and keeps the ids until a change. MTP cannot seek, so a read
+  from an offset reads the data before it and drops it. Windows also shows USB drives as portable devices: the
+  process does not list these, because they have a drive letter.
+- The sidebar shows the connected devices under the Network section. The app asks for `DEVICES` every 4 seconds.
+  The process lists adb devices only when an adb server runs: the list does not start one. An `adb://` address
+  starts it.
 
 In a tab, a remote folder is a path such as `sftp://me@host/home/me` (`src/rpath.h`). The root of the location
 includes the bucket or the share. The path functions in `src/util.c` use `/` for remote paths, so Up, the
@@ -148,7 +168,6 @@ the user change it.
 
 ## Not done yet
 
-- MTP (Windows Portable Devices) and ADB backends.
 - Search inside remote folders.
 - Thumbnails and previews of remote files. A remote file opens from a copy in `%TEMP%\Conqueror-open`.
 - S3 uploads larger than 5 GB (multipart upload).

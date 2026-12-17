@@ -7,7 +7,7 @@
 #include "util.h"
 
 static const wchar_t *const schemes[] = { L"sftp", L"ftp", L"ftps", L"dav", L"davs", L"webdav", L"webdavs",
-                                          L"s3", L"s3+http", L"smb", L"peer" };
+                                          L"s3", L"s3+http", L"smb", L"peer", L"adb", L"mtp" };
 
 static bool allow_test;
 

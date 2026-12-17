@@ -10,9 +10,11 @@ use tokio::io::AsyncRead;
 
 use crate::proto::{self, Entry};
 
+pub mod adb;
 pub mod dav;
 pub mod ftp;
 pub mod local;
+pub mod mtp;
 pub mod s3;
 pub mod sftp;
 
@@ -62,6 +64,10 @@ pub trait Backend: Send + Sync {
     /// The folder that a URL without a path opens (the home folder on SFTP).
     fn home(&self) -> String {
         "/".into()
+    }
+    /// The name that the app shows for the location, when it is better than the address ("Pixel 7").
+    fn name(&self) -> Option<String> {
+        None
     }
     async fn list(&self, path: &str) -> Res<Vec<Entry>>;
     async fn stat(&self, path: &str) -> Res<Entry>;

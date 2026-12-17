@@ -50,6 +50,31 @@ static struct {
 
 static uint32_t open_counter;
 
+/* Phones and other devices (adb and MTP): a worker asks the process for them every few seconds. */
+#define DEVICES_MS 4000
+static struct {
+    PlatThread *thread;
+    PlatEvent *stop;
+    PlatLock lock;
+    char text[4096];   /* the last answer, under lock */
+} D;
+
+static unsigned devices_main(void *arg) {
+    (void)arg;
+    /* The first look waits a moment: the window opens first. */
+    while (!plat_wait(D.stop, D.text[0] ? DEVICES_MS : 1500)) {
+        char text[4096] = "";
+        if (remote_devices(text, sizeof text, NULL) != REMOTE_OK) text[0] = 0;
+        plat_lock(&D.lock);
+        bool changed = strcmp(text, D.text) != 0;
+        if (changed) snprintf(D.text, sizeof D.text, "%s", text);
+        plat_unlock(&D.lock);
+        if (changed) app_wake();
+        if (!D.text[0]) plat_wait(D.stop, DEVICES_MS);
+    }
+    return 0;
+}
+
 static void remember(const char *url) {
     int at = recent_count;
     for (int i = 0; i < recent_count; i++)
@@ -73,6 +98,9 @@ void ui_remote_init(void) {
     }
     remoteview_init(app_wake);
     ui_net_init();
+    plat_lock_init(&D.lock);
+    D.stop = plat_event_new(true, false);
+    if (D.stop) D.thread = plat_thread_start(devices_main, NULL);
 }
 
 void ui_remote_quit(void) {
@@ -83,6 +111,14 @@ void ui_remote_quit(void) {
             opens[i].job = NULL;
         }
     plat_secure_zero(S.pw, sizeof S.pw);
+    if (D.thread) {
+        plat_event_set(D.stop);
+        plat_thread_join(D.thread, 5000);
+        plat_thread_free(D.thread);
+        D.thread = NULL;
+    }
+    if (D.stop) plat_event_free(D.stop);
+    D.stop = NULL;
     remoteview_quit();
     remote_quit();
     ui_net_quit();
@@ -116,7 +152,9 @@ void ui_remote_update(void) {
         Tab *t = app.tabs[i];
         if (!t->remote || !t->path) continue;
         char url[1024], inner[ADDR_MAX];
-        if (rpath_split(t->path, url, sizeof url, inner, sizeof inner) && (!recent_count || strcmp(recent[0], url) != 0)) {
+        /* Devices have a list of their own (D). */
+        if (rpath_split(t->path, url, sizeof url, inner, sizeof inner) && strncmp(url, "adb://", 6) != 0 &&
+            strncmp(url, "mtp://", 6) != 0 && (!recent_count || strcmp(recent[0], url) != 0)) {
             bool known = false;
             for (int k = 0; k < recent_count && !known; k++) known = strcmp(recent[k], url) == 0;
             if (!known) remember(url);
@@ -361,11 +399,49 @@ void ui_remote_sheet(void) {
 
 /* ---- the sidebar ----------------------------------------------------------------------------------------------- */
 
+/* One device of the Devices list: its address ("mtp://pixel-7/") and name. */
+static void device_row(int i, const char *url, const char *name, const char *here, Tab *t) {
+    char base[1024];
+    snprintf(base, sizeof base, "%s", url);
+    size_t n = strlen(base);
+    if (n && base[n - 1] == '/') base[n - 1] = 0;
+    wchar_t root[ADDR_MAX];
+    if (!rpath_join(base, "/", root, countof(root))) return;
+    bool sel = strcmp(here, base) == 0;
+    bare_row(.id = BARE_IDI("side_device", (uint32_t)i), .width = BARE_GROW, .height = L.side_row_h,
+             .pad = { 0, 10, 0, 26 }, .gap = 10, .align = BARE_CENTER, .radius = L.liquid ? L.r_control : 4,
+             .color = sel ? L.accent_soft : BARE_CLEAR, .hover = { .color = L.hover }, .focusable = true,
+             .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = name, .selected = sel }, .animate = L.fast) {
+        if (bare_this().clicked && t) {
+            app_end_edit();
+            tab_go(t, LOC_DIR, root, NULL);
+        }
+        ui_icon(0xE8EA, 14, L.muted);   /* CellPhone */
+        bare_row(.width = BARE_GROW, .clip = true) {
+            bare_text(name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
+                      .shadow = L.text_shadow);
+        }
+    }
+}
+
 void ui_remote_side(void) {
     ui_net_side();
     Tab *t = active_tab();
     char here[1024] = "", inner[ADDR_MAX];
     if (t && t->remote && t->path) rpath_split(t->path, here, sizeof here, inner, sizeof inner);
+    char devs[4096];
+    plat_lock(&D.lock);
+    memcpy(devs, D.text, sizeof devs);
+    plat_unlock(&D.lock);
+    int di = 0;
+    for (char *line = devs, *next; line && *line; line = next) {
+        next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        char *tab = strchr(line, '\t');
+        if (!tab) continue;
+        *tab = 0;
+        device_row(di++, line, tab[1] ? tab + 1 : line, here, t);
+    }
     for (int i = 0; i < recent_count; i++) {
         wchar_t root[ADDR_MAX];
         if (!rpath_join(recent[i], "/", root, countof(root))) continue;

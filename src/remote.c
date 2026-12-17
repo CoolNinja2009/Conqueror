@@ -23,7 +23,7 @@
 enum {
     K_HELLO = 1, K_PING = 2, K_CANCEL = 3, K_OPEN = 10, K_CLOSE = 11, K_LIST = 12, K_STAT = 13, K_READ = 14,
     K_WRITE = 15, K_MKDIR = 16, K_DELETE = 17, K_RENAME = 18, K_SET_CREDENTIAL = 19, K_FORGET_CREDENTIAL = 20,
-    K_TRUST_HOST_KEY = 21,
+    K_TRUST_HOST_KEY = 21, K_DEVICES = 22,
     K_NET_STATUS = 40, K_NET_SETUP = 41, K_NET_UNLOCK = 42, K_NET_LOCK = 43, K_NET_CONFIRM = 44, K_NET_SET = 45,
     K_NET_RECOVERY = 46, K_NET_RESTORE = 47, K_NET_RESET = 48, K_NET_WATCH = 50, K_NET_PAIR = 51,
     K_NET_PAIR_ANSWER = 52, K_NET_SEND = 53, K_NET_OFFER_ANSWER = 54, K_NET_FORGET = 55, K_NET_TRANSFER_CANCEL = 56,
@@ -1096,6 +1096,12 @@ static int net_text(Buf *b, char *out, int cap, RemoteError *err) {
         set_err(err, rc, NULL);
     }
     return rc;
+}
+
+int remote_devices(char *out, int cap, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_DEVICES, 0);
+    return net_call(&b, NULL, out, cap, err);
 }
 
 int remote_net_guest_code(const char *share, int perm, char *code, int cap, RemoteError *err) {

@@ -54,6 +54,7 @@ fn default_port(scheme: &str) -> Option<u16> {
         "dav" | "s3+http" => 80,
         "davs" | "s3" => 443,
         "smb" => 445,
+        "adb" | "mtp" => 0,
         "test" => 0,
         _ => return None,
     })
@@ -271,6 +272,8 @@ pub async fn open(t: &Target, test_root: Option<&PathBuf>) -> Result<(Loc, bool)
         "dav" | "davs" => backend::dav::open(t, cred).await.map(|b| Arc::new(b) as Loc),
         "s3" | "s3+http" => backend::s3::open(t, cred).await.map(|b| Arc::new(b) as Loc),
         "smb" => smb(t, cred).await,
+        "adb" => backend::adb::open(t).await.map(|b| Arc::new(b) as Loc).map_err(OpenErr::Fail),
+        "mtp" => backend::mtp::open(t).await.map(|b| Arc::new(b) as Loc).map_err(OpenErr::Fail),
         "test" => match test_root {
             Some(r) => Ok(Arc::new(backend::local::Local::new(r.clone())) as Loc),
             None => Err(OpenErr::Fail(RError::new(proto::E_BAD_URL, "Conqueror does not know this kind of address."))),
@@ -311,5 +314,40 @@ mod tests {
         assert!(Target::parse("smb://h/..").is_err());
         assert!(Target::parse("gopher://h/").is_err());
         assert!(Target::parse("sftp:///x").is_err());
+    }
+}
+
+/// The devices that are connected now, one line for each: the address, a tab and the name ("mtp://pixel-7/\tPixel 7").
+/// Each line has one device; names have no tabs or line breaks.
+pub async fn devices() -> String {
+    let mut out = String::new();
+    let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
+    let adb = backend::adb::devices().await;
+    for (serial, model) in &adb {
+        // A network device is "host:port"; the address keeps the two parts.
+        out += &format!("adb://{}/\t{}\n", serial, clean(model));
+    }
+    if let Ok(mtp) = tokio::task::spawn_blocking(backend::mtp::devices).await {
+        for (slug, name, _) in mtp {
+            out += &format!("mtp://{}/\t{}\n", slug, clean(&name));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+
+    #[test]
+    fn device_addresses() {
+        let t = Target::parse("adb://R58M123ABC/sdcard").unwrap();
+        assert_eq!((t.scheme.as_str(), t.host.as_str(), t.port), ("adb", "R58M123ABC", 0));
+        let t = Target::parse("adb://192.168.1.20:5555/").unwrap();
+        assert_eq!((t.host.as_str(), t.port), ("192.168.1.20", 5555));
+        assert_eq!(t.key(), "adb://192.168.1.20:5555");
+        let t = Target::parse("mtp://pixel-7/").unwrap();
+        assert_eq!((t.scheme.as_str(), t.host.as_str()), ("mtp", "pixel-7"));
+        assert!(Target::parse("mtp:///").is_err());
     }
 }
