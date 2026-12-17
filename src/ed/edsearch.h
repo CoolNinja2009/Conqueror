@@ -42,6 +42,10 @@ void     edregex_clear_stopped(EdRegex *re);
 /* A time limit for the next matches: after ms milliseconds from now, each match is "no match" and "stopped".
  * ms 0 removes the limit. */
 void     edregex_time_limit(EdRegex *re, double ms);
+/* The reason why the last edregex_substitute did not make a replacement (pcre2_get_error_message, for example
+ * "unknown substring" for $5 with one group). False and buf "" when the last edregex_substitute had no such
+ * error. */
+bool     edregex_error(const EdRegex *re, char *buf, int cap);
 
 /* ---- folder search --------------------------------------------------------------------------------------------- */
 
@@ -118,12 +122,40 @@ typedef struct EdReplaceFile {
     uint64_t size, written, hash;      /* from the search */
 } EdReplaceFile;
 
+/* Why a file failed before the save (ED_REPL_FAILED). Nothing was written to the file. */
+typedef enum EdReplaceWhy {
+    ED_WHY_NONE,                       /* see save and err */
+    ED_WHY_REPLACEMENT,                /* a replacement is not valid (for example $5 with one group) */
+    ED_WHY_SLOW,                       /* the pattern got to a limit in a line of the file */
+} EdReplaceWhy;
+
 typedef struct EdReplaceResult {
     EdReplaceOutcome outcome;
     int count;
     PlatErr err;
     EdSave save;                       /* ED_REPL_FAILED: the save result (ED_SAVE_READ_ONLY, ...) */
+    EdReplaceWhy why;                  /* ED_REPL_FAILED: ED_WHY_NONE, or the reason before the save */
 } EdReplaceResult;
+
+/* The files of the documents that are open with changes that are not saved. The UI owns the set and changes it
+ * while a replace job runs; the job keeps a pointer and reads it under the lock of the set. Free the set only
+ * after edreplace_free of each job that uses it. */
+typedef struct EdOpenEntry {
+    const PlatChar *path;              /* copied by edopenset_put */
+    uint64_t volume;                   /* the identity of the file (PlatFileInfo); volume 0 and id 0: not known */
+    uint8_t id[16];
+} EdOpenEntry;
+
+typedef struct EdOpenSet EdOpenSet;
+
+EdOpenSet *edopenset_new(void);
+void       edopenset_free(EdOpenSet *s);
+/* Replaces all entries of the set with these n entries. False when there is no memory: the old entries stay. */
+bool       edopenset_put(EdOpenSet *s, const EdOpenEntry *entries, int n);
+/* True when the set has path (the case of the letters is ignored), or the file with the identity of info (a
+ * path with another spelling: a short name, another case, a link). info can be NULL: the path only. */
+bool       edopenset_has(EdOpenSet *s, const PlatChar *path, const PlatFileInfo *info);
+int        edopenset_count(EdOpenSet *s);
 
 typedef struct EdReplaceSpec {
     const char *query;
@@ -131,8 +163,8 @@ typedef struct EdReplaceSpec {
     const char *with;                  /* the replacement ($1, ${name} only with ED_FIND_REGEX) */
     const EdReplaceFile *files;        /* the files that the user selected (copied by edreplace_start) */
     int file_count;
-    const PlatChar *const *open_paths; /* files open with changes that are not saved (copied) */
-    int open_count;
+    EdOpenSet *open;                   /* files open with changes (not copied; NULL: none). The worker checks the
+                                        * set before it reads a file and again immediately before the save. */
 } EdReplaceSpec;
 
 typedef struct EdReplace EdReplace;
@@ -145,5 +177,8 @@ int        edreplace_done_count(EdReplace *r);
 bool       edreplace_finished(EdReplace *r);
 EdReplaceResult edreplace_result(EdReplace *r, int i);
 bool       edreplace_wait(EdReplace *r, uint32_t ms);
+/* For tests only: the worker calls hook (on its thread) after it made the new bytes of a file, immediately before
+ * the last check of the open set and the save. NULL removes the hook. */
+void       edreplace_test_hook(void (*hook)(void *user, const PlatChar *path), void *user);
 
 #endif

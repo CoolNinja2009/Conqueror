@@ -514,8 +514,12 @@ dependencies). No `unsafe` outside its Windows-API module.
 
 - [x] `[claude]` Bare text editor in the preview pane and `:coder`: tree-sitter highlighting, PCRE2 find and replace
   in the file and the folder, go to line and symbol, undo, wrap, indentation, brackets, minimap, tabs, hex view.
-- [~] `[claude]` Safe saving: preserved encoding, BOM and line endings, `ReplaceFileW` atomic save, external-change
+- [x] `[claude]` Safe saving: preserved encoding, BOM and line endings, `ReplaceFileW` atomic save, external-change
   detection, large-file mode.
+  Done: steps 1 to 6 of `docs/plans/m10-safe-saving.md` and the review fixes (see HANDOFF.md). The symbol picker
+  collects over frames (8 ms each). The save replaces the file with one POSIX rename (`ReplaceFileW` is not
+  atomic). The save stays on the UI thread, as the plan says. Owner checks: Narrator, a network drive, an ANSI
+  code page.
 - [x] `[claude]` **Encoding fixtures.** (freebuff's task; the owner gave it to claude) `tools/make_text_fixture.ps1` only: UTF-8 with and without BOM, UTF-16 LE and
   BE, ANSI, mixed line endings, a 500 MB file, a binary file named `.txt`, non-Latin names.
 

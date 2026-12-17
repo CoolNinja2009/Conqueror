@@ -449,7 +449,8 @@ choose a row in the item menu. A rule is a few lines of YAML in `%LOCALAPPDATA%\
 ## Code editor (milestone 10)
 
 Text files open in an editor in the preview pane, and in the Editor tab. `docs/notes/code-editor.md` gives the
-limits, the read-only rules, the save sequence and the limits of regular expressions.
+limits, the encodings, the read-only rules, the save sequence, the failure results and the limits of regular
+expressions.
 
 - **Preview pane.** Select a text file: after 120 ms the pane shows it in the editor, with wrap on. You can edit
   and save it there. When you move to another file, a document with changes stays open in the Editor tab, and a
@@ -469,8 +470,18 @@ limits, the read-only rules, the save sequence and the limits of regular express
   files. It skips a file that changed after the search and a file that is open with changes, and there is no undo.
 - **Hex view** (`:coder hex`) shows the bytes of a file of any size, 4 MB at a time, with an offset field.
 - **Safe saves.** A save writes a temporary file in the same folder and puts it in place with `ReplaceFileW`, so
-  the file keeps its ACL, its streams (the mark of the web) and its links. A file that is not UTF-8, or that has
-  mixed line endings, is read-only in this version.
+  the file keeps its ACL, its streams (the mark of the web) and its links. If a save fails, the original file and
+  the text in the editor stay. A file that changed on disk, or is gone, is never overwritten or made again
+  without a question.
+- **Encodings and line endings.** The editor keeps UTF-8 (with or without BOM), UTF-16 LE and BE, the ANSI code
+  page and the line endings LF, CRLF, CR and mixed. It makes a document editable only when the bytes come back
+  the same. The status line has a button for the encoding and a button for the line endings. `:coder encoding`,
+  `:coder reopen` and `:coder eol` do the same.
+- **Changes on disk.** The editor watches the open files. A document without changes loads again by itself. A
+  document with changes shows a bar with Compare, Reload and Keep my changes. A deleted or moved file has its own
+  bar. `:coder compare` and `:coder reload` do the same.
+- **Large files.** A file larger than 16 MB, or with a line longer than 32 KB, opens read-only in a view that
+  reads only the lines on the screen. It has Go to line and Find.
 - **Tree-sitter** (MIT) with its grammars (MIT) and **PCRE2** (BSD) are built in. `THIRD_PARTIES.md` has their
   entries.
 
@@ -586,11 +597,20 @@ ctest --test-dir build-msvc -C Release
   dangerous text that typing and completion must never run.
 - **`test_edlibs`** checks that each tree-sitter grammar loads, that each query compiles, that a sample of each
   language parses, and PCRE2 with UTF-8.
-- **`test_edfile`** checks the classification of text files, load and save without a change, the save after an
-  edit, a failed save, the mark of the web, a symbolic link, "changed on disk", the loader and the hex reader.
-  With `CONQUEROR_TEXT_FIXTURE` set to a folder of `tools\make_text_fixture.ps1`, it also loads each fixture file.
+- **`test_edfile`** checks the classification of text files, the round trip of each encoding and line ending,
+  the mixed line endings with edits and undo, the save after an edit, each failure of a save (target deleted,
+  read-only, folder denied, disk full, changed on disk) with a proof that the bytes stay, a crash test that kills
+  a save at random points, the kept metadata, a symbolic link, the loader and the hex reader.
+- **`test_eddiff`** checks the line diff: edge cases, the step limit and the time on 500,000 lines.
+- **`test_edfixture`** makes the text fixture of `tools\make_text_fixture.ps1` in `%TEMP%`, loads each file,
+  checks its encoding, BOM and line endings, saves it without a change and compares the bytes.
+- **`test_edwatch`** checks the file watch: a write, a new time, a rename, a move, a delete, a file that comes
+  back, folders that are polled, and a fast stop.
+- **`test_edbig`** checks the large-file reader on a generated 40 MB file: the line count, random lines, a line of
+  1 MB, UTF-16, find, copy, cancel and the close time.
 - **`test_edsearch`** checks regular expressions (literal text, case, whole word, groups, limits), the folder
-  search counts and its skip reasons, cancel, and the folder replace (the bytes outside the matches stay).
+  search counts and its skip reasons, cancel, and the folder replace (the bytes outside the matches stay, a
+  replacement that is not valid fails the file, and the files that are open with changes are skipped).
 - **`test_edsyntax`** checks the syntax tokens of each language, edits against a new parse, the time budget and
   the symbols.
 - **`check_plat`** fails when a file outside `src/plat/` includes a Windows header.

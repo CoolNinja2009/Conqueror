@@ -193,6 +193,7 @@ add_executable(Conqueror WIN32
     src/ui_coder.c
     src/ui_coder_find.c
     src/ui_hex.c
+    src/ui_bigtext.c
     src/play/mpvlib.c
     src/play/thumbs.c
     src/app.rc
@@ -366,7 +367,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax)
+foreach(name addr fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

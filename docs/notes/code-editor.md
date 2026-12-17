@@ -9,21 +9,22 @@ parts of step 5, in the last section of this note.
 | Layer | Files | Contents |
 | --- | --- | --- |
 | Bare editor | `..\Bare\src\core\doc*.c` | The text view, the gutter, styled runs, the find bar, the minimap. |
-| Editor core | `src/ed/` (library `conq_editor`) | The loader, the save, regular expressions (PCRE2), the folder search and replace, syntax (tree-sitter), the hex reader. It has no Bare, so the headless tests link it. |
+| Editor core | `src/ed/` (library `conq_editor`) | The loader, the codecs, the line diff, the save, the file watch, the large-file reader, regular expressions (PCRE2), the folder search and replace, syntax (tree-sitter), the hex reader. It has no Bare, so the headless tests link it. |
 | Editor UI | `src/ui_coder.c` | The documents, the preview pane, the Editor tab (the workspace), the save sheets, the symbol picker. |
 | | `src/ui_coder_find.c` | The folder search panel, the review sheet and the result sheet. |
 | | `src/ui_hex.c` | The hex view. |
+| | `src/ui_bigtext.c` | The large-file view. |
 
-All tree-sitter work and all `BareDoc` work is on the UI thread. The loader, the folder search and the folder
-replace each have one worker thread. They share data with the UI only through a `PlatLock` and atomic flags.
+All tree-sitter work and all `BareDoc` work is on the UI thread. The loader, the folder search, the folder
+replace, the file watch and each large-file view each have one worker thread. They share data with the UI only through a `PlatLock` and atomic flags.
 The app joins each worker before it ends.
 
 ## Limits
 
 | Limit | Value | Where |
 | --- | --- | --- |
-| Largest file that opens as text | 16 MB (`ED_TEXT_MAX`) | `src/ed/edfile.h` |
-| Longest line; a longer line gives the hex view | 32,768 bytes (`ED_LINE_MAX`) | `src/ed/edfile.h` |
+| Largest file that opens as text | 16 MB (`ED_TEXT_MAX`). A larger file opens in the large-file view. | `src/ed/edfile.h` |
+| Longest line; a longer line opens in the large-file view | 32,768 bytes (`ED_LINE_MAX`) | `src/ed/edfile.h` |
 | Largest document with syntax colours | 2 MB (`ED_SYNTAX_MAX`) | `src/ed/edfile.h` |
 | Open documents | 32 (`ED_DOCS_MAX`) | `src/ed/edfile.h` |
 | Folder search: matches in total | 50,000 | `src/ed/edsearch.h` |
@@ -35,42 +36,183 @@ The app joins each worker before it ends.
 | Hex reader: block size and blocks kept | 64 KB, 8 blocks | `src/ed/edhex.h` |
 | Symbols in the picker | 4,096 | `src/ui_coder.c` |
 | Parse time in one frame | 4 ms | `src/ui_coder.c` |
+| Large-file view: bytes of a line for the screen, bytes of a copied line | 4,096 and 1 MB | `src/ed/edbig.h` |
+| Large-file view: the index keeps one line start for each | 1,024 lines | `src/ed/edbig.h` |
+| File watch: folders with a system watch; other folders are polled each 2 s | 62 | `src/ed/edwatch.c` |
+| Replace all in the find bar: matches | 100,000 | `src/ui_coder.c` |
+
+## Encodings
+
+The loader (`edfile_classify`) finds the encoding in this order. The first rule that fits decides.
+
+1. A BOM: UTF-8 with BOM, UTF-16 LE or UTF-16 BE.
+2. No BOM and valid UTF-8 with no zero byte: UTF-8.
+3. No BOM, an even size of 4 bytes or more, and many zero bytes on the odd (or the even) places in the first
+   64 KB: UTF-16 LE (or BE) without BOM.
+4. Else the system ANSI code page, when it is not 65001 (UTF-8).
+
+A NUL character after the decode gives the hex view. The editor has no UTF-32.
+
+The editor makes a document editable only when the decode is lossless. The loader decodes the bytes, encodes
+the text again with the same code that the save uses, and compares the bytes. If they differ, the document is
+read-only with "the editor cannot keep the bytes of this file unchanged". Thus a load and a save with no change
+give the same bytes. A lone surrogate in UTF-16 and an odd byte count give this result too.
+
+The ANSI code page is the code page of the computer (`GetACP`). The same file can be ANSI on one computer and
+read-only on another computer. When the code page is 65001, the editor has no ANSI encoding. A file that is not
+UTF-8 then opens read-only, and `coder encoding ansi` and `coder reopen ansi` show a toast. A character that the
+code page cannot store stops the save before the editor touches a file (see "Failure results" below).
+
+The user can change the encoding of a document in the status line or with `coder encoding`. "Save with
+encoding" changes the form of the next save. "Reopen with encoding" reads the file again with the chosen
+encoding. It is not available while the document has changes, and it shows the toast "Save or close the changes
+first."
+
+## Line endings
+
+- The loader splits the text at LF, CRLF and a lone CR. Bare gets the lines joined with LF, so Bare never sees
+  a CR from the file.
+- A file with one style has no map. The save writes that style between all lines. `new_eol` is the style for new
+  lines: the most frequent style of the file, or CRLF for a file with no line ending.
+- A file with mixed styles has an `EdEolMap`. It keeps the line ending and a hash for each line. The save
+  matches the lines of the document to the map with a line diff (`src/ed/eddiff.c`). A matched line keeps its
+  ending. In a changed block, the k-th new line gets the ending of the k-th old line. Other new lines get
+  `new_eol`. The last line has no ending.
+- **The limit of the map:** the save always writes the text of the document, and never old bytes of the file.
+  The map only selects the line ending after each line. A wrong entry can change a line ending. It cannot lose
+  or change text.
+- `coder eol` (or the status line) sets one style for all lines. A change of the encoding or of the line
+  endings marks the document as modified, also when the text is the same. A change that goes back to the format
+  of the file on disk clears the mark.
+- The diff is a trim of the common prefix and suffix, anchors of lines that occur once, and Myers with a limit
+  of 1,024 steps. Past the limit, the lines of the block get their ending by position. 500,000 lines with 1,000
+  edits take about 56 ms.
 
 ## Read-only rules
 
-The loader classifies each file (`edfile_classify`). A document can be saved only when it is valid UTF-8 with
-one line-ending style. For such a document, "load, then save without a change" gives the same bytes.
+The loader classifies each file. A document can be saved when the decode is lossless (see "Encodings").
 
 | Cause | Result |
 | --- | --- |
 | The attribute `RECALL_ON_DATA_ACCESS`, `RECALL_ON_OPEN` or `OFFLINE` | Online-only. The editor does not read the file, because a read downloads it. The hex view does not open it. |
-| Larger than 16 MB | Too large. The pane offers the hex view. |
-| A NUL byte, or a line longer than 32,768 bytes | The hex view. |
-| UTF-16 with a BOM | Text, converted to UTF-8 for the screen, and read-only. |
-| Bytes that are not valid UTF-8 | Read-only. Bare shows U+FFFD. |
-| Mixed line endings, or a CR without an LF | Read-only. Bare cannot keep them. |
+| Larger than 16 MB, or a line longer than 32,768 bytes | The large-file view (read-only). |
+| A NUL byte or a NUL character | The hex view. |
+| The decode is not lossless | Read-only: the editor cannot keep the bytes unchanged. |
 | The read-only attribute | Read-only. |
 | More than one hard link | Read-only. A save would break the link. |
 | A copy from an archive | Read-only. |
-
-The follow-up task "Safe saving" removes the encoding and line-ending reasons when it can write those forms.
+| A Compare document | Read-only: it is a comparison, not a file. |
 
 ## The save sequence
 
-All writes go through `edfile_save_lines` (a document) or `edfile_save_bytes` (a folder replace).
+All writes go through `edfile_save_text` (a document) or `edfile_save_bytes` (a folder replace).
 
-1. Open the target and get its final path. Save to the final path, so a symbolic link stays a link.
-2. Stop if the target now has the read-only attribute or more than one hard link.
-3. Stop with "changed on disk" if the size or the written time is different from the values of the last read.
-   The UI asks: Overwrite or Cancel.
-4. Make a temporary file in the same folder with `PLAT_CREATE_NEW`: `<name>.~conq-<pid>-<n>.tmp`.
-5. Write the BOM (when the document has one), then the lines and their line endings, through a 64 KB buffer.
-   Flush the file, close it and check its size.
-6. Replace the target with `plat_replace_file` (`ReplaceFileW` without a backup). The target keeps its ACL,
-   attributes, creation time and alternate data streams (the mark of the web). A new file gets `plat_move`.
-7. If a step fails, delete the temporary file and keep the original. The document stays "modified", and a
-   toast gives the reason. The save never writes into the original file directly.
-8. After success, read the new file data and mark the document as saved.
+1. Make all bytes in memory first: the BOM, the lines in the encoding, and the line endings. If a character does
+   not fit in the encoding (`ED_SAVE_ENCODING`) or the bytes are more than 16 MB (`ED_SAVE_TOO_LARGE`), stop.
+   Nothing is written.
+2. Open the target and get its final path. Save to the final path, so a symbolic link stays a link.
+3. Stop if the target now has the read-only attribute or more than one hard link.
+4. Compare the identity (volume and file id), the size and the written time with the values of the last read.
+   If the file is not on the disk, stop with `ED_SAVE_GONE`. If a value is different, stop with
+   `ED_SAVE_CHANGED`. The user can say yes (`force`), and then the save continues.
+5. Make a temporary file in the same folder with `PLAT_CREATE_NEW`: `<name>.~conq-<pid>-<n>.tmp`.
+6. Write the bytes through a 64 KB buffer. Flush the file, close it and check its size.
+7. Replace the target with `plat_replace_file`. The temporary file first gets the alternate data streams (the
+   mark of the web), the attributes, the creation time and an ACL of its own (not only inherited entries) of the
+   target. Then one rename with POSIX semantics replaces the target, also while a virus scanner has it open with
+   delete sharing. `ReplaceFileW` is not atomic: in that case it renames the target to `<name>~RF<hex>.TMP`
+   first, and a crash then leaves no file at the path. `ReplaceFileW` (without a backup) is used only when the
+   rename fails: a volume that cannot do it, data that cannot be copied (compression, encryption), or a program
+   that blocks the rename for more than 100 ms. A new file gets `plat_move`.
+8. After success, read the new file data, mark the document as saved and keep the new map.
+
+The save never writes into the original file directly. The disk has the old file or the new file, never a part
+of one. The crash test kills a child process 20 times at random points of a save. After each kill, the file
+had all of text A or all of text B, and never a mix. With `ReplaceFileW` only, 2 of 8 runs of this test had no
+file at the path (a virus scanner had the file open). With the rename, 10 runs of 20 kills each passed.
+
+### Failure results
+
+After each failure the original bytes stay on the disk, the document stays modified and the text stays in the
+editor. The editor never deletes a temporary file that a crash left, because it can have the only copy of the
+text.
+
+| Result | Cause | What the editor does |
+| --- | --- | --- |
+| `ED_SAVE_GONE` | The target is not on the disk. | Sheet "is no longer on the disk": `Save again` (makes the file again) or `Cancel`. |
+| `ED_SAVE_CHANGED` | The identity, the size or the written time is different. | Sheet "changed on disk": Overwrite or Cancel. |
+| `ED_SAVE_READ_ONLY` | The read-only attribute, or more than one hard link. | A toast with the reason. |
+| `ED_SAVE_ENCODING` | A character does not fit in the encoding. | Sheet: `Save as UTF-8` or `Cancel`. `Cancel` puts the caret on the first character. Nothing is written. |
+| `ED_SAVE_TOO_LARGE` | More than 16 MB. | A toast. Nothing is written. |
+| `ED_SAVE_KEPT` | The replace failed and the target is gone (error 1176). | The editor renames the temporary file to the name of the target. If that fails, the temporary file stays and the toast gives its name. |
+| `ED_SAVE_FAILED` | A folder that denies a new file, a disk that is full, a flush or a replace that fails. | A toast with the system reason. The temporary file is deleted. |
+
+`tests/test_edfile.c` has a test for each result. It uses a failing write for a full disk, a deny entry for the
+folder, and the fault points of `edfile_test_fault` (`ED_FAULT_WRITE`, `_FLUSH`, `_REPLACE`, `_REPLACE_GONE`,
+`_STOP`). Each test compares the bytes of the original file after the failure.
+
+## Changes on disk
+
+`src/ed/edwatch.c` has one thread. It watches the folders of the open documents. It never reads file data and
+never keeps a handle on a watched file.
+
+- Each folder gets one system watch (62 folders at most). Other folders, and folders where the watch fails, are
+  polled each 2 s. A notification for a watched file starts a read of the file data when the folder is quiet
+  for 100 ms, or 1 s after the first change.
+- The editor starts a check load when the identity, the size or the written time is different. If the hash is
+  the same, only the data of the disk changes. When the check load fails (for example, the writer still has the
+  file open without read sharing), the editor tries again after 1 s, then after 2 s, 4 s and so on, at most 30 s
+  apart. The watch posts each state only one time, so without these tries the change stays unseen.
+- A document without changes loads again by itself (at most once each second) and keeps its caret line. A
+  document with changes shows the change bar: `Compare`, `Reload`, `Keep my changes`.
+- **Reload** is one undo step. It replaces only the changed part of the text, so Ctrl+Z gives back the text of
+  the user. **Keep my changes** copies the data of the disk, so the next save does not stop.
+- Reload does not replace the text of a document with changes when the file on disk now opens read-only (the
+  read-only attribute, a second hard link, or bytes that the editor cannot keep). Bare blocks Undo in a
+  read-only editor, so the user could not get the text back. A toast tells it, and the change bar stays.
+- **Compare** opens a read-only document `Compare: {name}` with a unified diff of the file on disk and the
+  editor (3 lines of context). The lines `-`, `+` and `@@` have colours. In high contrast, the `-` lines are
+  struck through. If the texts are too different (the diff passes its limit), the editor says so.
+- A file that is gone shows the deleted bar: `Save again` (makes the file again) and `Close`. The editor finds a
+  moved or renamed file by its file id, and shows the moved bar: `Use the new path` and `Keep the old path`. A
+  file in the recycle bin counts as deleted. `Close` closes the document at the start of the next frame, because
+  the frame still draws the document after the bar.
+- A successful save of the editor cancels a check load that is in work. Thus the editor does not show a bar for
+  its own save.
+- The editor has no signal for the activation of the window. It checks all keys when the window gets an owner,
+  and at most each 2 s while a document shows. The folder watch finds the changes between these checks.
+- `coder reload` and `coder compare` do the same as the buttons.
+
+## Large-file mode
+
+A file larger than 16 MB, or with a line longer than 32,768 bytes, opens read-only in the large-file view
+(`src/ui_bigtext.c`, `src/ed/edbig.c`). A binary file still opens in the hex view. The pane shows the notice
+`"{name}" is {size}. It opens read-only in the editor.`, and the file opens in the workspace.
+
+- One worker for each view finds the encoding in the first 64 KB and reads the file in parts of 1 MB. It keeps
+  the start of each 1,024th line, and it counts LF, CRLF and CR. The scroll range grows during the scan, and the
+  status line shows `Reading lines: {percent} %`.
+- The worker serves line requests (64 KB blocks, a cache of 16 blocks) before it does index work. It opens and
+  closes the file for each read, so a rename or a delete is possible while the view is open.
+- A row shows at most 4,096 bytes of a line. The full length is known. A row that is not read yet shows an
+  ellipsis and draws again when the worker has it.
+- The tools are `Go to line`, `Find` (with `Match case`), `Next`, `Stop` and `Show in hex view`. Find is a
+  plain forward search in the encoding of the file. Ctrl+C copies the line that has the focus (1 MB at most).
+- A change on disk shows the bar `"{name}" changed on disk.` with `Reload`. Reload makes a new index. The
+  view has no deleted bar and no moved bar.
+- Close stops the worker and cancels its I/O. It takes less than 1 ms.
+- The measured times are in HANDOFF.md.
+
+## Leftovers that this task fixed
+
+| Review item | What changed |
+| --- | --- |
+| (a) Symbol picker | The picker opens at once and shows "Reading the symbols…". The parse, then the collection of the symbols (`edsyntax_scan_step`), runs in each frame for 8 ms in all, until it ends or 10 s pass. Escape closes the picker. A 2 MB C file with 4,096 symbols: no frame build over 8.3 ms when the parse is complete, and 12.3 ms at most when the picker opens during the parse. |
+| (b) Replace all in the find bar | It is all or nothing. It changes nothing when a replacement is not valid (for example `$5` with one group), when a search stops at its limit (3,000 ms), or when there are more than 100,000 matches. The find bar tells the reason. |
+| (c) Folder replace and open documents | The job uses a set of the open documents that it checks three times: before the read, after the read (by file identity) and before the save. It has no fixed limit, and it finds a document that has the file through a short name or a hard link. |
+| (d) Invalid replacements | In a folder replace, a replacement that is not valid, or a pattern that stops at a limit, fails the whole file. The file is not written. The review sheet shows the error, and Run is off. |
+
+Open: `edsyntax_symbols` takes about 55 ms in one frame for 4,096 symbols. It must work over several frames.
 
 ## Folder search and replace
 
@@ -80,7 +222,7 @@ The panel (`Ctrl+Shift+F` or `:coder folder [folder]`) searches the folder and i
   folder.
 - It does not read: online-only files, files larger than 16 MB, files with a NUL byte in the first 8 KB, files
   that are not valid UTF-8, and hidden or system items when "show hidden" is off. It counts them as skipped. Thus
-  it does not read UTF-16 or ANSI files. ripgrep reads them, so the counts of the two tools are the same only
+  it does not read UTF-16 or ANSI files (the editor opens them, but the folder search does not). ripgrep reads them, so the counts of the two tools are the same only
   for the files that both read.
 - It matches line by line on the raw bytes. A line ends at LF. A CR without an LF does not end a line, so a file
   with CR line endings is one line for the search, as it is for ripgrep.
@@ -95,8 +237,7 @@ The panel (`Ctrl+Shift+F` or `:coder folder [folder]`) searches the folder and i
 - For each selected file, the job reads the file again and compares the size, the written time and the hash
   with the search. If one is different, it skips the file ("Skipped: changed after the search").
 - The job skips each file that is open in the editor with changes that are not saved ("Skipped: open with
-  changes"). It compares the paths without case. A document that has the same file through another path
-  (a short name, a link) is not found, but its next save then stops with "changed on disk".
+  changes"). It compares the paths without case and the file identity, so a short name or a hard link is found.
 - The job replaces all matches of the pattern in the file, also matches after the limit of 5,000 matches of the
   search. The result row gives the true count.
 - The job replaces inside the lines on the raw bytes. All other bytes stay as they are, so the BOM, CR, CRLF
@@ -193,8 +334,8 @@ These strings follow the rules of `docs/notes/m10-wording.md`.
 
 These are from section 5 of the plan.
 
-- Editable UTF-16, ANSI and mixed line endings; the crash test of the save; external-change reload and compare;
-  the large-file mode (the task "Safe saving").
+- Editing in the large-file view, UTF-32, and a deleted bar or a moved bar for the large-file view.
+- A save off the UI thread. The save of a document runs on the UI thread, so a very slow disk blocks the window.
 - Remote and peer files (their backends do not exist). Save as, and a new file from the editor.
 - The Editor tab in a window of its own, and the open documents in the saved session.
 - A match across line breaks. Highlighting inside Markdown code fences. A PowerShell grammar.

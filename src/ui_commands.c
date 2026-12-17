@@ -13,6 +13,8 @@
 
 static const char *const order_choices[] = { "ascending", "descending", NULL };
 static const char *const player_choices[] = { "mpv", "vlc", NULL };
+static const char *const encoding_choices[] = { "utf-8", "utf-8-bom", "utf-16le", "utf-16be", "ansi", NULL };
+static const char *const eol_choices[] = { "crlf", "lf", "cr", NULL };
 
 #define PATHS(name) { name, CMD_ARG_PATH, false, true, NULL }
 #define FOLDER_OPT(name) { name, CMD_ARG_FOLDER, true, false, NULL }
@@ -209,6 +211,16 @@ static const CmdDef table[] = {
     { UC_CODER_WRAP, "coder", "wrap", "Word wrap", "Turns word wrap on or off.", "Alt+Z", IC_DOC, 0, { { 0 } }, 0 },
     { UC_CODER_MINIMAP, "coder", "minimap", "Minimap", "Shows or hides the minimap.", "", IC_VIEW, 0, { { 0 } }, 0 },
     { UC_CODER_HEX, "coder", "hex", "Hex view", "Shows the bytes of the file.", "", IC_DOC, 0, { { 0 } }, 0 },
+    { UC_CODER_ENCODING, "coder", "encoding", "Save with encoding", "Sets the encoding that the next save uses.", "", IC_DOC, 0,
+      { { "encoding", CMD_ARG_CHOICE, true, false, encoding_choices } }, 1 },
+    { UC_CODER_REOPEN, "coder", "reopen", "Reopen with encoding", "Reads the file again with the encoding that you name.", "",
+      IC_REFRESH, 0, { { "encoding", CMD_ARG_CHOICE, true, false, encoding_choices } }, 1 },
+    { UC_CODER_EOL, "coder", "eol", "Line endings", "Sets the line endings that the next save uses.", "", IC_DOC, 0,
+      { { "eol", CMD_ARG_CHOICE, true, false, eol_choices } }, 1 },
+    { UC_CODER_RELOAD, "coder", "reload", "Reload from disk", "Shows the text of the file on disk. Undo gives back your text.",
+      "", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_CODER_COMPARE, "coder", "compare", "Compare with the file on disk",
+      "Shows the differences between the file on disk and the editor.", "", IC_DOC, 0, { { 0 } }, 0 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -810,7 +822,8 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     case UC_CODER_SAVE: case UC_CODER_CLOSE: case UC_CODER_NEXT: case UC_CODER_PREVIOUS: case UC_CODER_FIND:
     case UC_CODER_REPLACE: case UC_CODER_GOTO: case UC_CODER_SYMBOL: case UC_CODER_WRAP:
-    case UC_CODER_MINIMAP: case UC_CODER_HEX:
+    case UC_CODER_MINIMAP: case UC_CODER_HEX: case UC_CODER_ENCODING: case UC_CODER_REOPEN: case UC_CODER_EOL:
+    case UC_CODER_RELOAD: case UC_CODER_COMPARE:
         ok = ui_coder_run(id, argv, argc);
         break;
     case UC_CODER_FOLDER:   /* the folder search panel (ui_coder_find.c): the named folder, else the tab's */

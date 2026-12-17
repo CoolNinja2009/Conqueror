@@ -406,6 +406,61 @@ TEST(symbols) {
     CHECK(n == 2);   /* cap */
 }
 
+/* The symbols of a 2 MB C text over several calls (the symbol picker, docs/plans/m10-safe-saving.md, step 5): each
+ * call keeps to its budget, the result is the same as one call of edsyntax_symbols, and an edit stops the scan. */
+TEST(symbols_in_parts) {
+    const char *unit = "static int f%05d(int a) { return a * 2 + %d; /* note */ }\n";
+    size_t cap = 2200 * 1024, len = 0;
+    char *text = malloc(cap);
+    for (int i = 0; len + 100 < ED_SYNTAX_MAX; i++) len += (size_t)snprintf(text + len, cap - len, unit, i, i);
+    Doc d = { 0 };
+    d.text = text;
+    d.len = len;
+    doc_split(&d);
+    EdSyntax *s = edsyntax_new(edlang_by_name("C"));
+    EdText t = text_of(&d);
+    parse_all(s, &d);
+    CHECK(!edsyntax_too_large(s));
+    enum { CAP = 4096 };
+    EdSymbol *one = malloc(sizeof *one * CAP), *parts = malloc(sizeof *parts * CAP);
+    int n1 = edsyntax_symbols(s, &t, one, CAP);
+    LARGE_INTEGER f, a, b;
+    QueryPerformanceFrequency(&f);
+    EdSymbolScan *sc = edsyntax_scan_new(s);
+    CHECK(sc != NULL);
+    int n2 = 0, calls = 0, r = 1;
+    double worst = 0;
+    while (sc && r == 1 && calls < 100000) {
+        QueryPerformanceCounter(&a);
+        r = edsyntax_scan_step(sc, s, &t, parts, CAP, &n2, 4.0);
+        QueryPerformanceCounter(&b);
+        double ms = (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)f.QuadPart;
+        if (ms > worst) worst = ms;
+        calls++;
+    }
+    printf("  %zu bytes: %d symbols in %d calls, the slowest %.2f ms\n", d.len, n2, calls, worst);
+    CHECK(r == 0 && n1 == CAP && n2 == n1 && calls > 1 && worst < 16.0);
+    bool same = n1 == n2;
+    for (int i = 0; same && i < n1; i++)
+        same = !strcmp(one[i].name, parts[i].name) && !strcmp(one[i].kind, parts[i].kind) &&
+               one[i].line == parts[i].line && one[i].col == parts[i].col;
+    CHECK(same);
+    CHECK(edsyntax_scan_step(sc, s, &t, parts, CAP, &n2, 4.0) == 0);   /* complete: it stays complete */
+    edsyntax_scan_free(sc);
+    /* An edit after the start: the scan tells it, and it does not read the changed tree. */
+    sc = edsyntax_scan_new(s);
+    n2 = 0;
+    CHECK(sc && edsyntax_scan_step(sc, s, &t, parts, CAP, &n2, 0.001) == 1);
+    d.text[0] = ' ';
+    edsyntax_edit(s, &t, 0, 0, 0, 1, 0, 1, 1, 1);
+    CHECK(edsyntax_scan_step(sc, s, &t, parts, CAP, &n2, 4.0) == -1);
+    edsyntax_free(s);   /* the scan has its own tree: it stays safe to free */
+    edsyntax_scan_free(sc);
+    free(one);
+    free(parts);
+    doc_free(&d);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);   /* the output before a crash is not lost */
     RUN(language_for_name);
@@ -415,6 +470,7 @@ int main(void) {
     RUN(large_text_in_parts);
     RUN(no_spans_above_the_limit);
     RUN(symbols);
+    RUN(symbols_in_parts);
     edsyntax_release_all();
     return TEST_EXIT();
 }

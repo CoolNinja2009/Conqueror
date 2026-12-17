@@ -89,6 +89,18 @@ int       edsyntax_spans(EdSyntax *s, const EdText *t, int line, EdSpan *out, in
 /* The symbols of the document, in the order of their lines. Returns their count (cap at most). */
 int       edsyntax_symbols(EdSyntax *s, const EdText *t, EdSymbol *out, int cap);
 
+/* The same symbols over several frames. A scan keeps its own copy of the tree, so it is safe when s changes or is
+ * freed; the result is then not correct, and edsyntax_scan_step tells it. */
+typedef struct EdSymbolScan EdSymbolScan;
+/* Starts a scan of the tree of s. NULL: no tree, no symbol query, or no memory. */
+EdSymbolScan *edsyntax_scan_new(EdSyntax *s);
+/* Collects symbols into out for budget_ms at most. *count is the number in out (0 at the start). Returns 1 when
+ * work is left, 0 when the scan is complete (out is in the order of edsyntax_symbols), and -1 when s or its text
+ * changed after edsyntax_scan_new (free the scan and start a new one). */
+int       edsyntax_scan_step(EdSymbolScan *sc, const EdSyntax *s, const EdText *t, EdSymbol *out, int cap, int *count,
+                             double budget_ms);
+void      edsyntax_scan_free(EdSymbolScan *sc);
+
 /* Frees the compiled queries that all EdSyntax objects share (at the end of the program). */
 void      edsyntax_release_all(void);
 

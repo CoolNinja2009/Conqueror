@@ -1,5 +1,6 @@
 /* edfile.c: classification, the loader thread, the safe save and the indentation detection (edfile.h). */
 #include "edfile.h"
+#include "eddiff.h"
 #include "util.h"
 
 #include <stdio.h>
@@ -18,6 +19,13 @@ uint64_t ed_hash(uint64_t h, const void *data, size_t n) {
 bool ed_online_only(uint32_t attrs) {
     return attrs != PLAT_ATTR_INVALID &&
            (attrs & (PLAT_ATTR_RECALL_ON_DATA_ACCESS | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_OFFLINE)) != 0;
+}
+
+void ed_eolmap_free(EdEolMap *m) {
+    if (!m) return;
+    free(m->eol);
+    free(m->hash);
+    free(m);
 }
 
 /* ---- classification -------------------------------------------------------------------------------------------- */
@@ -42,6 +50,8 @@ static int utf8_seq(const uint8_t *s, size_t n) {
     return len;
 }
 
+static bool is_style(EdEol e) { return e == ED_EOL_LF || e == ED_EOL_CRLF || e == ED_EOL_CR; }
+
 static EdEol eol_of(size_t lf, size_t crlf, size_t cr) {
     int kinds = (lf > 0) + (crlf > 0) + (cr > 0);
     if (kinds == 0) return ED_EOL_NONE;
@@ -49,11 +59,93 @@ static EdEol eol_of(size_t lf, size_t crlf, size_t cr) {
     return lf ? ED_EOL_LF : crlf ? ED_EOL_CRLF : ED_EOL_CR;
 }
 
-void edfile_classify(const uint8_t *b, size_t n, EdFileInfo *info) {
+/* The ending for new lines: the most frequent style (CRLF, then LF, then CR when two counts are equal); CRLF when
+ * the text has no line ending. */
+static EdEol most_frequent(size_t lf, size_t crlf, size_t cr) {
+    if (crlf >= lf && crlf >= cr) return ED_EOL_CRLF;
+    return lf >= cr ? ED_EOL_LF : ED_EOL_CR;
+}
+
+#define SNIFF_MAX (64u * 1024u)
+
+/* The encoding of bytes without a BOM (docs/plans/m10-safe-saving.md, section 2.2). Valid UTF-8 without a zero byte
+ * is UTF-8. Then UTF-16 without a BOM: in the first 64 KB, at least 40 % of the bytes at one parity are 0 and at
+ * most 5 % at the other parity. Then valid UTF-8 (with a zero byte: the hex view), then the ANSI code page. */
+static EdEncoding detect(const uint8_t *b, size_t n, uint32_t cp) {
+    bool valid = true;
+    for (size_t i = 0; i < n;) {
+        if (b[i] < 0x80) { i++; continue; }
+        int k = utf8_seq(b + i, n - i);
+        if (!k) { valid = false; break; }
+        i += (size_t)k;
+    }
+    bool nul = n && memchr(b, 0, n) != NULL;
+    if (valid && !nul) return ED_ENC_UTF8;
+    if (n >= 4 && n % 2 == 0) {
+        size_t m = (n < SNIFF_MAX ? n : SNIFF_MAX) & ~(size_t)1, pairs = m / 2, z_even = 0, z_odd = 0;
+        for (size_t i = 0; i < m; i += 2) {
+            z_even += b[i] == 0;
+            z_odd += b[i + 1] == 0;
+        }
+        if (z_odd * 100 >= pairs * 40 && z_even * 100 <= pairs * 5) return ED_ENC_UTF16LE;
+        if (z_even * 100 >= pairs * 40 && z_odd * 100 <= pairs * 5) return ED_ENC_UTF16BE;
+    }
+    if (valid) return ED_ENC_UTF8;
+    if (cp && cp != 65001) return ED_ENC_ANSI;
+    return ED_ENC_UNKNOWN;
+}
+
+/* What the loader keeps from the scan: the UTF-8 lines joined by "\n", and the ending after each line. */
+typedef struct ScanOut {
+    char *text;
+    size_t len, cap;
+    uint8_t *eol;
+    size_t lines, lcap;
+    bool failed;                       /* no memory */
+} ScanOut;
+
+static bool so_text(ScanOut *o, const char *s, size_t n) {
+    if (o->len + n + 1 > o->cap) {
+        size_t ncap = o->cap ? o->cap * 2 : 4096;
+        while (ncap < o->len + n + 1) ncap *= 2;
+        char *p = realloc(o->text, ncap);
+        if (!p) return false;
+        o->text = p;
+        o->cap = ncap;
+    }
+    if (n) memcpy(o->text + o->len, s, n);
+    o->len += n;
+    o->text[o->len] = 0;
+    return true;
+}
+
+static bool so_eol(ScanOut *o, EdEol e) {
+    if (o->lines == o->lcap) {
+        size_t ncap = o->lcap ? o->lcap * 2 : 1024;
+        uint8_t *p = realloc(o->eol, ncap);
+        if (!p) return false;
+        o->eol = p;
+        o->lcap = ncap;
+    }
+    o->eol[o->lines++] = (uint8_t)e;
+    return true;
+}
+
+static void so_drop(ScanOut *o) {
+    free(o->text);
+    free(o->eol);
+    o->text = NULL;
+    o->eol = NULL;
+    o->len = o->cap = o->lines = o->lcap = 0;
+}
+
+/* Classifies the bytes. With o, it also keeps the decoded text (only for ED_KIND_TEXT). */
+static void classify(const uint8_t *b, size_t n, uint32_t cp, EdEncoding force, EdFileInfo *info, ScanOut *o) {
     PlatFileInfo disk = info->disk;
     memset(info, 0, sizeof *info);
     info->disk = disk;
     info->encoding = ED_ENC_UTF8;
+    info->new_eol = ED_EOL_CRLF;
     info->hash = ED_HASH_START;
     if (disk.attrs != PLAT_ATTR_INVALID && (disk.attrs & PLAT_ATTR_READONLY)) info->read_only |= ED_RO_ATTR;
     if (disk.links > 1) info->read_only |= ED_RO_LINKS;
@@ -63,55 +155,79 @@ void edfile_classify(const uint8_t *b, size_t n, EdFileInfo *info) {
     info->hash = ed_hash(ED_HASH_START, b, n);
     info->kind = ED_KIND_TEXT;
 
-    /* longest: the longest line as Bare gets it. Bare splits the UTF-8 text only at LF and removes a CR just before
-     * the LF. A lone CR stays inside the line. */
-    size_t lf = 0, crlf = 0, cr = 0, line = 0, longest = 0;
-    bool nul = false, valid = true;
-    if (n >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF))) {
-        bool le = b[0] == 0xFF;
-        info->encoding = le ? ED_ENC_UTF16LE : ED_ENC_UTF16BE;
-        info->bom = true;
-        info->read_only |= ED_RO_ENCODING;
-        if (n % 2) valid = false;
-        for (size_t i = 2; i + 1 < n; i += 2) {
-            unsigned u = le ? (unsigned)(b[i] | b[i + 1] << 8) : (unsigned)(b[i] << 8 | b[i + 1]);
-            unsigned next = 0;
-            if (i + 3 < n) next = le ? (unsigned)(b[i + 2] | b[i + 3] << 8) : (unsigned)(b[i + 2] << 8 | b[i + 3]);
-            if (u == 0) nul = true;
-            if (u == '\r' && next == '\n') { crlf++; i += 2; if (line > longest) longest = line; line = 0; }
-            else if (u == '\r') { cr++; line++; }
-            else if (u == '\n') { lf++; if (line > longest) longest = line; line = 0; }
-            else if (u >= 0xD800 && u <= 0xDBFF && next >= 0xDC00 && next <= 0xDFFF) { line += 4; i += 2; }
-            else line += u < 0x80 ? 1 : u < 0x800 ? 2 : 3;   /* the UTF-8 length (a lone surrogate gives U+FFFD) */
-        }
-        unsigned last = n >= 4 ? (le ? b[n - 2] : b[n - 1]) : 0;
-        info->final_newline = n >= 4 && (last == '\n' || last == '\r');
+    /* The encoding and the BOM. */
+    size_t skip = 0;
+    EdEncoding enc;
+    uint8_t bom[3];
+    if (force != ED_ENC_UNKNOWN) {
+        enc = force;
+        int bl = ed_bom(enc, bom);
+        if (bl && n >= (size_t)bl && !memcmp(b, bom, (size_t)bl)) { info->bom = true; skip = (size_t)bl; }
+    } else if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) {
+        enc = ED_ENC_UTF8; info->bom = true; skip = 3;
+    } else if (n >= 2 && b[0] == 0xFF && b[1] == 0xFE) {
+        enc = ED_ENC_UTF16LE; info->bom = true; skip = 2;
+    } else if (n >= 2 && b[0] == 0xFE && b[1] == 0xFF) {
+        enc = ED_ENC_UTF16BE; info->bom = true; skip = 2;
     } else {
-        size_t i = 0;
-        if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) { info->bom = true; i = 3; }
-        while (i < n) {
-            uint8_t c = b[i];
-            if (c == '\n') { lf++; if (line > longest) longest = line; line = 0; i++; continue; }
-            if (c == '\r') {
-                if (i + 1 < n && b[i + 1] == '\n') { crlf++; i += 2; if (line > longest) longest = line; line = 0; }
-                else { cr++; i++; line++; }
-                continue;
-            }
-            if (c == 0) nul = true;
-            int k = c < 0x80 ? 1 : utf8_seq(b + i, n - i);
-            if (!k) { valid = false; k = 1; }
-            line += (size_t)k;
-            i += (size_t)k;
-        }
-        info->final_newline = n > 0 && (b[n - 1] == '\n' || b[n - 1] == '\r');
-        if (!valid) { info->encoding = ED_ENC_UNKNOWN; info->read_only |= ED_RO_ENCODING; }
+        enc = detect(b, n, cp);
     }
-    if (line > longest) longest = line;
+    info->encoding = enc;
+    if (enc == ED_ENC_ANSI) info->code_page = cp;
+    if (enc == ED_ENC_UNKNOWN) info->read_only |= ED_RO_ENCODING;
+    const uint8_t *t = b + skip;
+    size_t tn = n - skip;
+    bool wide = enc == ED_ENC_UTF16LE || enc == ED_ENC_UTF16BE;
+    if (!wide && tn && memchr(t, 0, tn)) { info->kind = ED_KIND_HEX; return; }   /* U+0000 */
+
+    /* Each line: decode it, prove that it comes back the same, and count. */
+    EdCodec c;
+    ed_codec_init(&c, enc, cp);
+    EdSplit sp;
+    ed_split_init(&sp, t, tn, enc);
+    size_t cnt[4] = { 0 }, longest = 0, lines = 0, st, ln;
+    bool exact_all = true, nul = false, last_empty = true, keep = o != NULL;
+    EdEol e;
+    if (keep) {
+        o->text = malloc(tn + 16);
+        if (o->text) { o->cap = tn + 16; o->text[0] = 0; }
+    }
+    while (ed_split_next(&sp, &st, &ln, &e)) {
+        bool exact;
+        int k = ed_decode_line(&c, t + st, (int)ln, &exact);
+        if (k < 0) {
+            info->read_only |= ED_RO_ENCODING;
+            if (o) o->failed = true;
+            break;
+        }
+        if (!exact) exact_all = false;
+        if (k && memchr(c.text, 0, (size_t)k)) { nul = true; break; }
+        if ((size_t)k > longest) longest = (size_t)k;
+        cnt[e]++;
+        lines++;
+        last_empty = k == 0;
+        if (keep && longest > ED_LINE_MAX) keep = false;   /* ED_KIND_LARGE_LINE: no text */
+        if (keep && ((lines > 1 && !so_text(o, "\n", 1)) || !so_text(o, c.text, (size_t)k) || !so_eol(o, e))) {
+            o->failed = true;
+            keep = false;
+        }
+    }
+    ed_codec_free(&c);
+    if (nul) { info->kind = ED_KIND_HEX; return; }
+    if (!exact_all) info->read_only |= ED_RO_ENCODING;
     info->longest_line = longest > (size_t)0x7FFFFFFF ? 0x7FFFFFFF : (int)longest;
-    info->eol = eol_of(lf, crlf, cr);
-    if (info->eol == ED_EOL_MIXED || info->eol == ED_EOL_CR) info->read_only |= ED_RO_EOL;
-    if (!valid && info->encoding != ED_ENC_UNKNOWN) info->read_only |= ED_RO_ENCODING;   /* odd UTF-16 length */
-    if (nul || longest > ED_LINE_MAX) info->kind = ED_KIND_HEX;
+    info->eol = eol_of(cnt[ED_EOL_LF], cnt[ED_EOL_CRLF], cnt[ED_EOL_CR]);
+    info->new_eol = most_frequent(cnt[ED_EOL_LF], cnt[ED_EOL_CRLF], cnt[ED_EOL_CR]);
+    info->final_newline = lines > 1 && last_empty;
+    if (longest > ED_LINE_MAX) info->kind = ED_KIND_LARGE_LINE;
+}
+
+void edfile_classify(const uint8_t *bytes, size_t n, uint32_t code_page, EdFileInfo *info) {
+    classify(bytes, n, code_page, ED_ENC_UNKNOWN, info, NULL);
+}
+
+void edfile_classify_as(const uint8_t *bytes, size_t n, uint32_t code_page, EdEncoding enc, EdFileInfo *info) {
+    classify(bytes, n, code_page, enc, info, NULL);
 }
 
 /* ---- reading --------------------------------------------------------------------------------------------------- */
@@ -128,27 +244,29 @@ static PlatChar *pdup(const PlatChar *s) {
     return d;
 }
 
-/* UTF-16 bytes (after the BOM) as UTF-8 text. */
-static char *utf16_to_utf8(const uint8_t *b, size_t n, bool le, size_t *out_len) {
-    size_t units = n / 2;
-    *out_len = 0;
-    if (units == 0) return calloc(1, 1);
-    wchar_t *w = malloc(units * sizeof *w);
-    if (!w) return NULL;
-    for (size_t i = 0; i < units; i++)
-        w[i] = le ? (wchar_t)(b[2 * i] | b[2 * i + 1] << 8) : (wchar_t)(b[2 * i] << 8 | b[2 * i + 1]);
-    int need = plat_utf16_to_utf8(w, (int)units, NULL, 0);
-    char *s = need > 0 ? malloc((size_t)need + 1) : NULL;
-    if (s) {
-        int got = plat_utf16_to_utf8(w, (int)units, s, need);
-        s[got > 0 ? got : 0] = 0;
-        *out_len = got > 0 ? (size_t)got : 0;
+/* The map of a file with mixed line endings: the endings from the scan, the hashes of the lines of text. */
+static EdEolMap *make_map(const char *text, size_t len, uint8_t *eol, size_t lines) {
+    EdEolMap *m = calloc(1, sizeof *m);
+    if (!m) return NULL;
+    m->hash = malloc(sizeof *m->hash * (lines ? lines : 1));
+    if (!m->hash || lines > 0x7FFFFFFF) { free(m->hash); free(m); return NULL; }
+    size_t i = 0, line = 0;
+    for (;;) {
+        const char *nl = memchr(text + i, '\n', len - i);
+        size_t e = nl ? (size_t)(nl - text) : len;
+        if (line < lines) m->hash[line] = ed_hash(ED_HASH_START, text + i, e - i);
+        line++;
+        if (!nl) break;
+        i = e + 1;
     }
-    free(w);
-    return s;
+    if (line != lines) { free(m->hash); free(m); return NULL; }
+    m->count = (int)lines;
+    m->eol = eol;
+    return m;
 }
 
-static EdLoad *load_file(const PlatChar *path, uint32_t flags, PlatAtomic *cancel, struct EdLoader *l) {
+static EdLoad *load_file(const PlatChar *path, uint32_t flags, EdEncoding enc, PlatAtomic *cancel,
+                         struct EdLoader *l) {
     EdLoad *r = calloc(1, sizeof *r);
     if (!r) return NULL;
     r->path = pdup(path);
@@ -161,7 +279,7 @@ static EdLoad *load_file(const PlatChar *path, uint32_t flags, PlatAtomic *cance
         r->info.disk.attrs = st.attrs;
         r->info.disk.size = st.size;
         r->info.disk.written = st.written;
-        edfile_classify(NULL, 0, &r->info);
+        edfile_classify(NULL, 0, 0, &r->info);
         goto done;
     }
     PlatFile *f = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL | PLAT_OPEN_SEQUENTIAL);
@@ -169,7 +287,7 @@ static EdLoad *load_file(const PlatChar *path, uint32_t flags, PlatAtomic *cance
     if (!plat_file_info(f, &r->info.disk)) { r->err = plat_last_error(); plat_file_close(f); return r; }
     if (ed_online_only(r->info.disk.attrs) || r->info.disk.size > ED_TEXT_MAX) {
         plat_file_close(f);
-        edfile_classify(NULL, 0, &r->info);
+        edfile_classify(NULL, 0, 0, &r->info);
         goto done;
     }
     if (l) loader_set_file(l, f);
@@ -198,36 +316,49 @@ static EdLoad *load_file(const PlatChar *path, uint32_t flags, PlatAtomic *cance
     if (cancel && plat_atomic_get(cancel)) { ok = false; err = PLAT_ERR_CANCELLED; }
     if (!ok) { free(buf); r->err = err; return r; }
     r->info.disk.size = n;
-    edfile_classify(buf, n, &r->info);
-    if (flags & ED_LOAD_COPY) r->info.read_only |= ED_RO_COPY;
-    if (r->info.kind == ED_KIND_TEXT) {
-        if (r->info.encoding == ED_ENC_UTF16LE || r->info.encoding == ED_ENC_UTF16BE) {
-            r->text = utf16_to_utf8(buf + 2, n - 2, r->info.encoding == ED_ENC_UTF16LE, &r->len);
-            free(buf);
-            if (!r->text) { r->info.kind = ED_KIND_ERROR; r->err = PLAT_ERR_NOT_ENOUGH_MEMORY; }
-        } else {
-            size_t skip = r->info.bom ? 3 : 0;
-            memmove(buf, buf + skip, n - skip);
-            buf[n - skip] = 0;
-            r->text = (char *)buf;
-            r->len = n - skip;
+
+    /* Decode to UTF-8 lines joined by "\n", with the same line code that the save uses. */
+    ScanOut o = { 0 };
+    classify(buf, n, plat_ansi_code_page(), enc, &r->info, &o);
+    free(buf);
+    if (!o.failed && r->info.kind == ED_KIND_TEXT) {
+        if (!o.text && !so_text(&o, "", 0)) o.failed = true;
+        if (!o.failed && r->info.eol == ED_EOL_MIXED) {
+            r->map = make_map(o.text, o.len, o.eol, o.lines);
+            if (r->map) o.eol = NULL;   /* the map owns it now */
+            else o.failed = true;
         }
-    } else {
-        free(buf);
+        if (!o.failed) {
+            r->text = o.text;
+            r->len = o.len;
+            o.text = NULL;
+        }
     }
+    if (o.failed) {
+        ed_eolmap_free(r->map);
+        r->map = NULL;
+        r->info.kind = ED_KIND_ERROR;
+        r->err = PLAT_ERR_NOT_ENOUGH_MEMORY;
+    }
+    so_drop(&o);
 done:
     if (flags & ED_LOAD_COPY) r->info.read_only |= ED_RO_COPY;
     return r;
 }
 
 EdLoad *edload_read(const PlatChar *path, uint32_t flags, PlatAtomic *cancel) {
-    return load_file(path, flags, cancel, NULL);
+    return load_file(path, flags, ED_ENC_UNKNOWN, cancel, NULL);
+}
+
+EdLoad *edload_read_as(const PlatChar *path, uint32_t flags, EdEncoding enc, PlatAtomic *cancel) {
+    return load_file(path, flags, enc, cancel, NULL);
 }
 
 void edload_free(EdLoad *r) {
     if (!r) return;
     free(r->path);
     free(r->text);
+    ed_eolmap_free(r->map);
     free(r);
 }
 
@@ -237,6 +368,7 @@ typedef struct LoadReq {
     uint64_t ticket;
     PlatChar *path;
     uint32_t flags;
+    EdEncoding enc;                    /* ED_ENC_UNKNOWN: find it */
     struct LoadReq *next;
 } LoadReq;
 
@@ -275,7 +407,7 @@ static unsigned loader_main(void *arg) {
         plat_atomic_set(&l->cancel_current, 0);
         plat_unlock(&l->lock);
 
-        EdLoad *r = load_file(q->path, q->flags, &l->cancel_current, l);
+        EdLoad *r = load_file(q->path, q->flags, q->enc, &l->cancel_current, l);
         bool keep = false;
         plat_lock(&l->lock);
         l->current = 0;
@@ -335,11 +467,16 @@ void edload_stop(EdLoader *l) {
 }
 
 uint64_t edload_request(EdLoader *l, const PlatChar *path, uint32_t flags) {
+    return edload_request_as(l, path, flags, ED_ENC_UNKNOWN);
+}
+
+uint64_t edload_request_as(EdLoader *l, const PlatChar *path, uint32_t flags, EdEncoding enc) {
     LoadReq *q = calloc(1, sizeof *q);
     if (!q) return 0;
     q->path = pdup(path);
     if (!q->path) { free(q); return 0; }
     q->flags = flags;
+    q->enc = enc;
     plat_lock(&l->lock);
     q->ticket = ++l->next_ticket;
     if (l->tail) l->tail->next = q;
@@ -419,57 +556,56 @@ bool edload_wait(EdLoader *l, uint64_t ticket, uint32_t ms) {
 
 /* ---- save ------------------------------------------------------------------------------------------------------ */
 
-#define SAVE_BUF (64u * 1024u)
+#define WRITE_PART (1u << 20)
 
-typedef struct Writer {
-    PlatFile *f;
-    uint8_t *buf;
-    size_t used;
-    uint64_t total;
-    uint64_t hash;
-    bool too_large;
-    bool failed;
-    PlatErr err;
-} Writer;
+/* The fault point of the next save (tests only). */
+typedef struct Fault { EdFault kind; uint64_t after; } Fault;
+static Fault g_fault;
 
-static bool w_flush(Writer *w) {
-    if (w->failed) return false;
-    if (w->used && !plat_file_write_all(w->f, w->buf, w->used)) {
-        w->failed = true;
-        w->err = plat_last_error();
-        return false;
+void edfile_test_fault(EdFault kind, uint64_t after_bytes) {
+    g_fault.kind = kind;
+    g_fault.after = after_bytes;
+}
+
+static Fault take_fault(void) {
+    Fault f = g_fault;
+    g_fault.kind = ED_FAULT_NONE;
+    g_fault.after = 0;
+    return f;
+}
+
+static bool is_missing(PlatErr e) { return e == PLAT_ERR_FILE_NOT_FOUND || e == PLAT_ERR_PATH_NOT_FOUND; }
+
+static bool known_identity(const PlatFileInfo *f) {
+    if (f->volume) return true;
+    for (size_t i = 0; i < sizeof f->id; i++) if (f->id[i]) return true;
+    return false;
+}
+
+/* Writes bytes to the temporary file in parts, as the fault point allows. */
+static bool write_parts(PlatFile *f, const uint8_t *bytes, size_t n, const Fault *fault, PlatErr *err) {
+    size_t done = 0;
+    while (done < n) {
+        size_t k = n - done < WRITE_PART ? n - done : WRITE_PART;
+        if (fault->kind == ED_FAULT_WRITE && done + k > fault->after) {
+            size_t part = fault->after > done ? (size_t)(fault->after - done) : 0;
+            if (part) plat_file_write_all(f, bytes + done, part);
+            *err = PLAT_ERR_DISK_FULL;
+            return false;
+        }
+        if (!plat_file_write_all(f, bytes + done, k)) { *err = plat_last_error(); return false; }
+        done += k;
     }
-    w->used = 0;
     return true;
 }
 
-static bool w_put(Writer *w, const void *data, size_t n) {
-    if (w->failed || w->too_large) return false;
-    if (w->total + n > ED_TEXT_MAX) { w->too_large = true; return false; }
-    w->hash = ed_hash(w->hash, data, n);
-    w->total += n;
-    const uint8_t *p = data;
-    while (n) {
-        size_t k = SAVE_BUF - w->used < n ? SAVE_BUF - w->used : n;
-        memcpy(w->buf + w->used, p, k);
-        w->used += k;
-        p += k;
-        n -= k;
-        if (w->used == SAVE_BUF && !w_flush(w)) return false;
-    }
-    return true;
-}
-
-typedef bool (*Produce)(Writer *w, void *ctx);
-
-static bool is_missing(PlatErr e) { return e == PLAT_ERR_FILE_NOT_FOUND; }
-
-static EdSave save_with(const PlatChar *path, EdFileInfo *info, Produce produce, void *ctx, bool force,
-                        PlatErr *err_out) {
+static EdSave save_with(const PlatChar *path, EdFileInfo *info, const uint8_t *bytes, size_t n, bool force,
+                        PlatErr *err_out, const Fault *fault) {
     PlatErr dummy;
     PlatErr *err = err_out ? err_out : &dummy;
     *err = PLAT_ERR_SUCCESS;
     if (info->read_only) return ED_SAVE_READ_ONLY;
+    if (n > ED_TEXT_MAX) return ED_SAVE_TOO_LARGE;
 
     PlatChar *final = malloc(sizeof(PlatChar) * PLAT_LONG_PATH_MAX);
     PlatChar *tmp = malloc(sizeof(PlatChar) * (PLAT_LONG_PATH_MAX + 64));
@@ -505,10 +641,14 @@ static EdSave save_with(const PlatChar *path, EdFileInfo *info, Produce produce,
         if (ro) { info->read_only |= ro; result = ED_SAVE_READ_ONLY; goto out; }
     }
 
-    /* 3. A change on the disk after the read. */
+    /* 3. A change on the disk after the read: another file at the path (a new identity), another size or written
+     * time, or no file. */
     if (!force) {
-        bool had_file = info->disk.size || info->disk.written;
-        if (exists ? (now.size != info->disk.size || now.written != info->disk.written) : had_file) {
+        bool had_file = info->disk.size || info->disk.written || known_identity(&info->disk);
+        if (!exists) {
+            if (had_file) { *err = PLAT_ERR_FILE_NOT_FOUND; result = ED_SAVE_GONE; goto out; }
+        } else if ((known_identity(&info->disk) && !plat_same_file(&now, &info->disk)) ||
+                   now.size != info->disk.size || now.written != info->disk.written) {
             result = ED_SAVE_CHANGED;
             goto out;
         }
@@ -530,26 +670,34 @@ static EdSave save_with(const PlatChar *path, EdFileInfo *info, Produce produce,
     if (!f) { *err = PLAT_ERR_FILE_EXISTS; goto out; }
 
     /* 5. Write, flush, close, check the size. */
-    Writer w = { .f = f, .buf = malloc(SAVE_BUF), .hash = ED_HASH_START };
-    bool ok = w.buf != NULL;
-    if (!ok) { w.err = PLAT_ERR_NOT_ENOUGH_MEMORY; }
-    if (ok) ok = produce(&w, ctx) && w_flush(&w);
-    if (ok && !plat_file_flush(f)) { ok = false; w.err = plat_last_error(); }
+    PlatErr werr = PLAT_ERR_SUCCESS;
+    bool ok = write_parts(f, bytes, n, fault, &werr);
+    if (ok && fault->kind == ED_FAULT_FLUSH) { ok = false; werr = PLAT_ERR_WRITE_FAULT; }
+    if (ok && !plat_file_flush(f)) { ok = false; werr = plat_last_error(); }
     uint64_t size = 0;
-    if (ok && (!plat_file_size(f, &size) || size != w.total)) {
+    if (ok && (!plat_file_size(f, &size) || size != n)) {
         ok = false;
-        w.err = plat_last_error();
-        if (!w.err) w.err = PLAT_ERR_WRITE_FAULT;
+        werr = plat_last_error();
+        if (!werr) werr = PLAT_ERR_WRITE_FAULT;
     }
     plat_file_close(f);
-    free(w.buf);
+    if (ok && fault->kind == ED_FAULT_STOP) {   /* as a crash: the temporary file stays */
+        *err = PLAT_ERR_CANCELLED;
+        goto out;
+    }
 
     /* 6. Replace the target. */
     bool keep = false;
     if (ok) {
         PlatErr e;
         if (exists) {
-            e = plat_replace_file(final, tmp);
+            if (fault->kind == ED_FAULT_REPLACE) e = PLAT_ERR_ACCESS_DENIED;
+            else if (fault->kind == ED_FAULT_REPLACE_GONE) {
+                plat_delete_file(final);
+                e = PLAT_ERR_UNABLE_TO_MOVE_REPLACEMENT;
+            } else {
+                e = plat_replace_file(final, tmp);
+            }
             if (e == PLAT_ERR_INVALID_FUNCTION || e == PLAT_ERR_NOT_SUPPORTED)
                 e = plat_move(tmp, final, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH) ? PLAT_ERR_SUCCESS
                                                                                      : plat_last_error();
@@ -563,23 +711,23 @@ static EdSave save_with(const PlatChar *path, EdFileInfo *info, Produce produce,
         } else {
             e = plat_move(tmp, final, PLAT_MOVE_WRITE_THROUGH) ? PLAT_ERR_SUCCESS : plat_last_error();
         }
-        if (e != PLAT_ERR_SUCCESS) { ok = false; w.err = e; }
+        if (e != PLAT_ERR_SUCCESS) { ok = false; werr = e; }
     }
 
     /* 7. A failure: the temporary file goes, the original stays. When the original is gone, the temporary file
      * stays (ED_SAVE_KEPT). */
     if (!ok) {
         if (!keep) plat_delete_file(tmp);
-        *err = w.err;
-        result = keep ? ED_SAVE_KEPT : w.too_large ? ED_SAVE_TOO_LARGE : ED_SAVE_FAILED;
+        *err = werr;
+        result = keep ? ED_SAVE_KEPT : ED_SAVE_FAILED;
         goto out;
     }
 
     /* 8. The new state of the disk. */
     PlatFileInfo after;
     if (plat_path_info(final, false, &after)) info->disk = after;
-    else { info->disk.size = w.total; }
-    info->hash = w.hash;
+    else { info->disk.size = n; }
+    info->hash = ed_hash(ED_HASH_START, bytes, n);
     result = ED_SAVE_OK;
 out:
     free(final);
@@ -587,53 +735,154 @@ out:
     return result;
 }
 
-typedef struct LinesCtx {
-    const EdText *t;
-    EdFileInfo *info;
-    int longest;
-    bool final_newline;
-} LinesCtx;
+/* The bytes of the new file, in memory. */
+typedef struct Out {
+    uint8_t *p;
+    size_t len, cap;
+    bool too_large, failed;
+} Out;
 
-static bool produce_lines(Writer *w, void *ctx) {
-    LinesCtx *c = ctx;
-    static const uint8_t bom[3] = { 0xEF, 0xBB, 0xBF };
-    if (c->info->bom && !w_put(w, bom, 3)) return false;
-    const char *eol = c->info->eol == ED_EOL_CRLF ? "\r\n" : "\n";
-    size_t eol_len = strlen(eol);
-    int n = c->t->count(c->t->user);
-    for (int i = 0; i < n; i++) {
-        if (i && !w_put(w, eol, eol_len)) return false;
-        int len = 0;
-        const char *s = c->t->line(c->t->user, i, &len);
-        if (len > c->longest) c->longest = len;
-        if (len > 0 && !w_put(w, s, (size_t)len)) return false;
-        if (i == n - 1) c->final_newline = n > 1 && len == 0;
+static bool out_put(Out *o, const void *d, size_t n) {
+    if (o->failed || o->too_large) return false;
+    if (o->len + n > ED_TEXT_MAX) { o->too_large = true; return false; }
+    if (o->len + n > o->cap) {
+        size_t ncap = o->cap ? o->cap * 2 : 64u * 1024u;
+        while (ncap < o->len + n) ncap *= 2;
+        uint8_t *p = realloc(o->p, ncap);
+        if (!p) { o->failed = true; return false; }
+        o->p = p;
+        o->cap = ncap;
     }
+    if (n) memcpy(o->p + o->len, d, n);
+    o->len += n;
     return true;
 }
 
-EdSave edfile_save_lines(const PlatChar *path, EdFileInfo *info, const EdText *t, bool force, PlatErr *err) {
-    LinesCtx c = { .t = t, .info = info };
-    EdSave r = save_with(path, info, produce_lines, &c, force, err);
-    if (r == ED_SAVE_OK) {
-        info->longest_line = c.longest;
-        info->final_newline = c.final_newline;
-        if (info->eol == ED_EOL_NONE && t->count(t->user) > 1) info->eol = ED_EOL_LF;
+/* The ending after each line of a mixed document (section 2.3 of the plan): a line that the diff matches keeps its
+ * old ending; in a changed block, the k-th new line gets the ending of the k-th old line; other lines get fresh. */
+static bool map_endings(const EdEolMap *old, const uint64_t *hashes, int n, EdEol fresh, uint8_t *ends) {
+    EdDiffOp *ops = NULL;
+    int k = eddiff_lines(old->hash, old->count, hashes, n, &ops);
+    if (k < 0) return false;
+    for (int i = 0; i < k; i++) {
+        const EdDiffOp *op = &ops[i];
+        for (int j = 0; j < op->bn; j++) {
+            EdEol e = fresh;
+            if (op->kind == ED_DIFF_SAME || j < op->an) {
+                EdEol was = (EdEol)old->eol[op->a + j];
+                if (is_style(was)) e = was;
+            }
+            ends[op->b + j] = (uint8_t)e;
+        }
     }
-    return r;
+    free(ops);
+    return true;
 }
 
-typedef struct BytesCtx { const void *bytes; size_t n; } BytesCtx;
+EdSave edfile_save_text(const PlatChar *path, EdFileInfo *info, EdSaveArgs *a) {
+    Fault fault = take_fault();
+    a->err = PLAT_ERR_SUCCESS;
+    a->bad_line = a->bad_col = -1;
+    if (info->read_only) return ED_SAVE_READ_ONLY;
+    const EdText *t = a->text;
+    int n = t->count(t->user);
+    if (n < 0) n = 0;
+    EdEncoding enc = info->encoding == ED_ENC_UNKNOWN ? ED_ENC_UTF8 : info->encoding;
+    EdEol fresh = is_style(info->new_eol) ? info->new_eol : ED_EOL_CRLF;
+    EdEol style = is_style(info->eol) ? info->eol : fresh;
+    EdEolMap *old = a->map && *a->map && info->eol == ED_EOL_MIXED ? *a->map : NULL;
 
-static bool produce_bytes(Writer *w, void *ctx) {
-    BytesCtx *c = ctx;
-    return c->n == 0 || w_put(w, c->bytes, c->n);
+    EdSave result = ED_SAVE_FAILED;
+    uint8_t *ends = malloc((size_t)(n ? n : 1));
+    uint64_t *hashes = NULL;
+    EdEolMap *next = NULL;
+    Out out = { 0 };
+    EdCodec c;
+    ed_codec_init(&c, enc, info->code_page);
+    int longest = 0, last_len = 0;
+    if (!ends) goto no_memory;
+
+    /* 1. The line endings. */
+    if (old) {
+        hashes = malloc(sizeof *hashes * (size_t)(n ? n : 1));
+        next = calloc(1, sizeof *next);
+        if (!hashes || !next) goto no_memory;
+        for (int i = 0; i < n; i++) {
+            int len = 0;
+            const char *s = t->line(t->user, i, &len);
+            hashes[i] = ed_hash(ED_HASH_START, s, len > 0 ? (size_t)len : 0);
+        }
+        if (!map_endings(old, hashes, n, fresh, ends)) goto no_memory;
+    } else {
+        memset(ends, (int)style, (size_t)n);
+    }
+    if (n) ends[n - 1] = ED_EOL_NONE;
+
+    /* 2. The bytes: the BOM, then each line and its ending, through the codec of the load. */
+    uint8_t bom[3];
+    int bl = info->bom ? ed_bom(enc, bom) : 0;
+    if (bl) out_put(&out, bom, (size_t)bl);
+    for (int i = 0; i < n && !out.failed && !out.too_large; i++) {
+        int len = 0;
+        const char *s = t->line(t->user, i, &len);
+        if (len < 0) len = 0;
+        int col = -1;
+        int k = ed_encode_line(&c, s, len, &col);
+        if (k == -2) { a->bad_line = i; a->bad_col = col; result = ED_SAVE_ENCODING; goto done; }
+        if (k < 0) goto no_memory;
+        out_put(&out, c.bytes, (size_t)k);
+        uint8_t eb[4];
+        int el = ed_encode_eol(enc, (EdEol)ends[i], eb);
+        if (el) out_put(&out, eb, (size_t)el);
+        if (len > longest) longest = len;
+        last_len = len;
+    }
+    if (out.too_large) { result = ED_SAVE_TOO_LARGE; goto done; }
+    if (out.failed) goto no_memory;
+
+    /* 3. The safe save. */
+    result = save_with(path, info, out.p, out.len, a->force, &a->err, &fault);
+    if (result != ED_SAVE_OK) goto done;
+
+    /* 4. What the file has now. */
+    size_t cnt[4] = { 0 };
+    for (int i = 0; i + 1 < n; i++) cnt[ends[i]]++;
+    EdEol now = eol_of(cnt[ED_EOL_LF], cnt[ED_EOL_CRLF], cnt[ED_EOL_CR]);
+    if (now == ED_EOL_MIXED && next) {
+        next->count = n;
+        next->eol = ends;
+        next->hash = hashes;
+        ends = NULL;
+        hashes = NULL;
+        ed_eolmap_free(*a->map);
+        *a->map = next;
+        next = NULL;
+        info->eol = ED_EOL_MIXED;
+    } else {
+        if (a->map && *a->map) { ed_eolmap_free(*a->map); *a->map = NULL; }
+        if (now != ED_EOL_NONE) info->eol = now;
+        else if (info->eol == ED_EOL_MIXED) info->eol = fresh;
+    }
+    if (now != ED_EOL_NONE) info->new_eol = most_frequent(cnt[ED_EOL_LF], cnt[ED_EOL_CRLF], cnt[ED_EOL_CR]);
+    info->longest_line = longest;
+    info->final_newline = n > 1 && last_len == 0;
+    goto done;
+no_memory:
+    a->err = PLAT_ERR_NOT_ENOUGH_MEMORY;
+    result = ED_SAVE_FAILED;
+done:
+    ed_codec_free(&c);
+    free(out.p);
+    free(ends);
+    free(hashes);
+    free(next);
+    return result;
 }
 
 EdSave edfile_save_bytes(const PlatChar *path, EdFileInfo *info, const void *bytes, size_t n, bool force,
                          PlatErr *err) {
-    BytesCtx c = { bytes, n };
-    return save_with(path, info, produce_bytes, &c, force, err);
+    Fault fault = take_fault();
+    return save_with(path, info, bytes, n, force, err, &fault);
 }
 
 /* ---- indentation ----------------------------------------------------------------------------------------------- */

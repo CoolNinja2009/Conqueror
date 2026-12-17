@@ -1,8 +1,10 @@
 /* file.c: files, attributes, identity, folder listing and volumes on Windows (plat_file.h). */
 #include "win.h"
 
+#include <aclapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -204,6 +206,36 @@ bool plat_same_file(const PlatFileInfo *a, const PlatFileInfo *b) {
     return a->volume == b->volume && !memcmp(a->id, b->id, sizeof a->id);
 }
 
+bool plat_path_from_id(const PlatChar *on_volume, const uint8_t id[16], PlatChar *out, int cap) {
+    if (cap <= 0 || !on_volume || !id) { SetLastError(ERROR_INVALID_PARAMETER); return false; }
+    out[0] = 0;
+    HANDLE vol = CreateFileW(on_volume, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (vol == INVALID_HANDLE_VALUE) return false;
+    FILE_ID_DESCRIPTOR d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.Type = ExtendedFileIdType;
+    memcpy(d.ExtendedFileId.Identifier, id, sizeof d.ExtendedFileId.Identifier);
+    HANDLE h = OpenFileById(vol, &d, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            NULL, FILE_FLAG_BACKUP_SEMANTICS);
+    DWORD err = GetLastError();
+    CloseHandle(vol);
+    if (h == INVALID_HANDLE_VALUE) { SetLastError(err); return false; }
+    /* A file that is deleted but still open somewhere has no real path any more. */
+    FILE_STANDARD_INFO st;
+    bool ok = !GetFileInformationByHandleEx(h, FileStandardInfo, &st, sizeof st) || !st.DeletePending;
+    DWORD n = ok ? GetFinalPathNameByHandleW(h, out, (DWORD)cap, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS) : 0;
+    err = ok ? GetLastError() : ERROR_FILE_NOT_FOUND;
+    CloseHandle(h);
+    if (!n || n >= (DWORD)cap) {
+        out[0] = 0;
+        SetLastError(n >= (DWORD)cap ? ERROR_INSUFFICIENT_BUFFER : err);
+        return false;
+    }
+    return true;
+}
+
 int plat_zone_id(const PlatChar *path) {
     static const wchar_t suffix[] = L":Zone.Identifier";
     size_t n = path ? wcslen(path) : 0;
@@ -268,7 +300,123 @@ bool plat_move(const PlatChar *from, const PlatChar *to, uint32_t flags) {
     return MoveFileExW(from, to, f) != 0;
 }
 
+/* Copies one alternate data stream (":name:$DATA") of from to to. A stream that to has already stays. */
+static bool copy_stream(const wchar_t *from, const wchar_t *to, const wchar_t *stream) {
+    size_t a = wcslen(from), b = wcslen(to), s = wcslen(stream);
+    wchar_t *pf = malloc((a + s + 1) * sizeof *pf), *pt = malloc((b + s + 1) * sizeof *pt);
+    bool ok = false;
+    if (pf && pt) {
+        wmemcpy(pf, from, a);
+        wmemcpy(pf + a, stream, s + 1);
+        wmemcpy(pt, to, b);
+        wmemcpy(pt + b, stream, s + 1);
+        HANDLE in = CreateFileW(pf, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+        HANDLE out = INVALID_HANDLE_VALUE;
+        if (in != INVALID_HANDLE_VALUE) {
+            out = CreateFileW(pt, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+            if (out == INVALID_HANDLE_VALUE) ok = GetLastError() == ERROR_FILE_EXISTS;
+            else ok = true;
+        }
+        char local[8192];
+        while (ok && out != INVALID_HANDLE_VALUE) {
+            DWORD got = 0, put = 0;
+            if (!ReadFile(in, local, sizeof local, &got, NULL)) { ok = false; break; }
+            if (!got) break;
+            if (!WriteFile(out, local, got, &put, NULL) || put != got) ok = false;
+        }
+        if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
+        if (in != INVALID_HANDLE_VALUE) CloseHandle(in);
+    }
+    free(pf);
+    free(pt);
+    return ok;
+}
+
+/* Gives the replacement (h, path replacement) what ReplaceFileW keeps of the target: the alternate data streams,
+ * the attributes, the creation time and an ACL that is not only inherited. False: a step failed, or the target has
+ * data that this cannot copy (compression, encryption). */
+static bool take_identity(HANDLE h, const wchar_t *target, const wchar_t *replacement) {
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!GetFileAttributesExW(target, GetFileExInfoStandard, &a)) return false;
+    if (a.dwFileAttributes & (FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_ENCRYPTED | FILE_ATTRIBUTE_DIRECTORY))
+        return false;
+    WIN32_FIND_STREAM_DATA st;
+    HANDLE fs = FindFirstStreamW(target, FindStreamInfoStandard, &st, 0);
+    if (fs == INVALID_HANDLE_VALUE) {
+        if (GetLastError() != ERROR_HANDLE_EOF) return false;
+    } else {
+        bool ok = true;
+        do {
+            if (_wcsicmp(st.cStreamName, L"::$DATA") != 0) ok = copy_stream(target, replacement, st.cStreamName);
+        } while (ok && FindNextStreamW(fs, &st));
+        if (ok && GetLastError() != ERROR_HANDLE_EOF) ok = false;
+        FindClose(fs);
+        if (!ok) return false;
+    }
+    FILE_BASIC_INFO bi = { 0 };   /* 0: no change */
+    bi.CreationTime.LowPart = a.ftCreationTime.dwLowDateTime;
+    bi.CreationTime.HighPart = (LONG)a.ftCreationTime.dwHighDateTime;
+    bi.FileAttributes = (a.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM |
+                                               FILE_ATTRIBUTE_NOT_CONTENT_INDEXED)) | FILE_ATTRIBUTE_ARCHIVE;
+    if (!SetFileInformationByHandle(h, FileBasicInfo, &bi, sizeof bi)) return false;
+    PACL dacl = NULL;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    if (GetNamedSecurityInfoW(target, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &dacl, NULL, &sd) !=
+        ERROR_SUCCESS)
+        return false;
+    SECURITY_DESCRIPTOR_CONTROL c = 0;
+    DWORD rev = 0;
+    bool prot = GetSecurityDescriptorControl(sd, &c, &rev) && (c & SE_DACL_PROTECTED);
+    bool own = dacl == NULL;   /* a NULL DACL is not the inherited one */
+    for (DWORD i = 0; dacl && !own && i < dacl->AceCount; i++) {
+        ACE_HEADER *ace;
+        if (GetAce(dacl, i, (void **)&ace) && !(ace->AceFlags & INHERITED_ACE)) own = true;
+    }
+    DWORD e = ERROR_SUCCESS;   /* an ACL of inherited entries only: the replacement has the same from the folder */
+    if (prot || own)
+        e = SetSecurityInfo(h, SE_FILE_OBJECT,
+                            DACL_SECURITY_INFORMATION |
+                                (prot ? PROTECTED_DACL_SECURITY_INFORMATION : UNPROTECTED_DACL_SECURITY_INFORMATION),
+                            NULL, NULL, dacl, NULL);
+    LocalFree(sd);
+    return e == ERROR_SUCCESS;
+}
+
+/* ReplaceFileW is not atomic: when another program (a virus scanner) has the target open, it renames the target
+ * to "<name>~RF<hex>.TMP" first, then moves the replacement in. A crash between the two leaves no file at the path.
+ * So the replacement takes the identity data of the target first, and then one rename with POSIX semantics
+ * replaces the target (also while another program has it open with delete sharing). ReplaceFileW is the way only
+ * when this fails: the volume cannot do the rename (FAT, some network drives), the identity data cannot be copied,
+ * or another program blocks the rename for more than 100 ms. */
 PlatErr plat_replace_file(const PlatChar *target, const PlatChar *replacement) {
+    HANDLE h = CreateFileW(replacement, DELETE | FILE_WRITE_ATTRIBUTES | READ_CONTROL | WRITE_DAC | SYNCHRONIZE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h != INVALID_HANDLE_VALUE && take_identity(h, target, replacement)) {
+        size_t n = wcslen(target);
+        DWORD size = (DWORD)(offsetof(FILE_RENAME_INFO, FileName) + (n + 1) * sizeof(wchar_t));
+        FILE_RENAME_INFO *ri = calloc(1, size);
+        bool done = false;
+        if (ri) {
+            ri->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+            ri->FileNameLength = (DWORD)(n * sizeof(wchar_t));
+            wmemcpy(ri->FileName, target, n + 1);
+            /* A program that has the target open without delete sharing (for a short time) blocks the rename. */
+            for (int tries = 0; tries < 5 && !done; tries++) {
+                done = SetFileInformationByHandle(h, FileRenameInfoEx, ri, size) != 0;
+                DWORD err = done ? ERROR_SUCCESS : GetLastError();
+                if (err != ERROR_SHARING_VIOLATION && err != ERROR_ACCESS_DENIED && err != ERROR_LOCK_VIOLATION) break;
+                Sleep(20);
+            }
+            free(ri);
+        }
+        if (done) {
+            CloseHandle(h);
+            return PLAT_ERR_SUCCESS;
+        }
+    }
+    /* The rename failed or the volume cannot do it: ReplaceFileW, as before. It fails, or it works in its way. */
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
     if (ReplaceFileW(target, replacement, NULL, 0, NULL, NULL)) return PLAT_ERR_SUCCESS;
     DWORD err = GetLastError();
     /* ERROR_UNABLE_TO_MOVE_REPLACEMENT (without a backup name) and ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the target

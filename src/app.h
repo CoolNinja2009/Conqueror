@@ -767,4 +767,18 @@ void     ui_hex_free(UiHex *h);
 uint64_t ui_hex_size(const UiHex *h);
 bool     ui_hex_draw(UiHex *h);                 /* true: Escape asks to leave the hex view */
 
+/* The large-file view of a document (ui_bigtext.c): the read-only text of a file that is larger than 16 MB or that
+ * has a line longer than 32 KB. A worker thread (src/ed/edbig.c) reads the file; the view never waits for it. */
+typedef struct UiBig UiBig;
+struct EdBigInfo;
+enum { UI_BIG_LIST, UI_BIG_FIND, UI_BIG_GOTO };   /* what ui_big_focus gives the focus to */
+/* opened_at: the bare_time() of the open of the document (for the time to the first rows). NULL: no memory. */
+UiBig *ui_big_open(const wchar_t *path, uint32_t uid, double opened_at);
+void   ui_big_free(UiBig *v);                   /* cancels the worker and joins it */
+bool   ui_big_info(UiBig *v, struct EdBigInfo *out);
+bool   ui_big_binary(UiBig *v);                 /* the first 64 KB are not text: the hex view shows the file */
+bool   ui_big_draw(UiBig *v);                   /* true: "Show in hex view" */
+void   ui_big_focus(UiBig *v, int what);
+void   ui_big_go(UiBig *v, uint64_t line);      /* shows the line (from 0), now or when the index reaches it */
+
 #endif

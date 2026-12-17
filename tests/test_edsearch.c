@@ -1,7 +1,9 @@
 /* The editor's regular expressions, folder search and folder replace (src/ed/edsearch.c): literal queries, case,
  * whole word, UTF-8, groups, empty matches, a pattern that is not valid, a slow pattern that stops at a limit, the
  * counts of a folder search over a tree with hidden, binary, large and junction items, cancel, and a folder
- * replace that keeps all other bytes and skips changed and open files.
+ * replace that keeps all other bytes and skips changed and open files. The folder replace never writes a part of
+ * a file: a replacement that is not valid or a pattern that gets to a limit fails the whole file. The set of open
+ * files has no fixed size, changes while the job runs, and finds a file through its identity.
  *
  * Fixtures only under %TEMP%\Conqueror-edsearch-<pid>. */
 #include "test.h"
@@ -346,8 +348,10 @@ TEST(folder_replace) {
     CHECK(write_bytes(L"rep\\changed.txt", "foo=55\n", 7));
     wchar_t open_path[MAX_PATH * 2];
     fx_path(open_path, L"rep\\OPEN.txt");   /* another case of the same name */
-    const PlatChar *open_list[] = { open_path };
-    EdReplaceSpec rs = { "foo=(\\d+)", ED_FIND_REGEX, "foo:[$1]", files, n, open_list, 1 };
+    EdOpenSet *set = edopenset_new();
+    EdOpenEntry entry = { open_path, 0, { 0 } };   /* the path only */
+    CHECK(set && edopenset_put(set, &entry, 1));
+    EdReplaceSpec rs = { "foo=(\\d+)", ED_FIND_REGEX, "foo:[$1]", files, n, set };
     EdReplace *r = edreplace_start(&rs, NULL, NULL, err, (int)sizeof err);
     CHECK(r != NULL);
     if (r) {
@@ -362,6 +366,7 @@ TEST(folder_replace) {
         }
     }
     edreplace_free(r);
+    edopenset_free(set);
     edfind_free(f);
     const char want[] = "\xEF\xBB\xBF" "foo:[1]\r\nbar\nfoo:[22]\rx foo:[3]\n\nend foo:[4]";
     CHECK(same_bytes(L"rep\\mixed.txt", want, sizeof want - 1));
@@ -395,7 +400,7 @@ TEST(folder_replace_literal) {
     CHECK(file != NULL);
     if (!file) { edfind_free(f); return; }
     EdReplaceFile files[1] = { { file->path, file->size, file->written, file->hash } };
-    EdReplaceSpec rs = { "C:\\old", 0, "C:\\Users\\new $1 $$", files, 1, NULL, 0 };
+    EdReplaceSpec rs = { "C:\\old", 0, "C:\\Users\\new $1 $$", files, 1, NULL };
     EdReplace *r = edreplace_start(&rs, NULL, NULL, err, (int)sizeof err);
     CHECK(r != NULL);
     if (r) {
@@ -407,6 +412,298 @@ TEST(folder_replace_literal) {
     edfind_free(f);
     const char want[] = "home=C:\\Users\\new $1 $$\n";
     CHECK(same_bytes(L"lit\\a.txt", want, sizeof want - 1));
+}
+
+/* ---- the folder replace never writes a part of a file ------------------------------------------------------------ */
+
+/* Searches the fixture folder rel and puts each file with matches into files. Returns how many, -1 on an error. */
+static int search_into(const wchar_t *rel, const char *query, int flags, EdFind **out, EdReplaceFile *files, int cap) {
+    wchar_t dir[MAX_PATH * 2];
+    fx_path(dir, rel);
+    EdFindSpec spec = { dir, query, flags, false };
+    char err[256];
+    EdFind *f = edfind_start(&spec, NULL, NULL, err, (int)sizeof err);
+    *out = f;
+    if (!f || !edfind_wait(f, 60000)) return -1;
+    EdFindProgress pr;
+    edfind_progress(f, &pr);
+    int n = 0;
+    for (int i = 0; i < pr.files_with_matches && n < cap; i++) {
+        const EdFindFile *file = edfind_file(f, i);
+        if (file) files[n++] = (EdReplaceFile){ file->path, file->size, file->written, file->hash };
+    }
+    return n;
+}
+
+static EdReplace *run_replace(const char *query, int flags, const char *with, const EdReplaceFile *files, int n,
+                              EdOpenSet *set, void (*wake)(void *), void *user) {
+    EdReplaceSpec rs = { query, flags, with, files, n, set };
+    char err[256];
+    EdReplace *r = edreplace_start(&rs, wake, user, err, (int)sizeof err);
+    CHECK(r != NULL);
+    if (r) CHECK(edreplace_wait(r, 60000) && edreplace_finished(r) && edreplace_done_count(r) == n);
+    return r;
+}
+
+static bool no_tmp_in(const wchar_t *rel) {
+    wchar_t pat[MAX_PATH * 2], sub[MAX_PATH];
+    _snwprintf(sub, MAX_PATH, L"%ls\\*.tmp", rel);
+    fx_path(pat, sub);
+    WIN32_FIND_DATAW fd;
+    HANDLE fh = FindFirstFileW(pat, &fd);
+    if (fh != INVALID_HANDLE_VALUE) { FindClose(fh); return false; }
+    return true;
+}
+
+TEST(substitute_error_text) {
+    char err[256], out[64], why[256];
+    EdRegex *re = edregex_compile("foo=(\\d+)", ED_FIND_REGEX, err, (int)sizeof err);
+    CHECK(re != NULL);
+    if (!re) return;
+    const char *s = "foo=12";
+    CHECK(edregex_substitute(re, s, 6, 0, "x$5", out, (int)sizeof out) == -1);
+    CHECK(edregex_error(re, why, (int)sizeof why) && why[0]);
+    printf("  $5 with one group: \"%s\"\n", why);
+    CHECK(edregex_substitute(re, s, 6, 0, "x$1", out, (int)sizeof out) == 3 && !strcmp(out, "x12"));
+    CHECK(!edregex_error(re, why, (int)sizeof why) && !why[0]);   /* a good replacement clears it */
+    CHECK(edregex_substitute(re, s, 6, 1, "x$1", out, (int)sizeof out) == -1);   /* no match at 1: not an error */
+    CHECK(!edregex_error(re, why, (int)sizeof why));
+    edregex_free(re);
+}
+
+/* "$5" with one group: the whole file fails, and its bytes stay. A file without a valid match is not written. */
+TEST(replace_not_valid_fails_the_file) {
+    fx_dir(L"bad");
+    const char a[] = "foo=1\r\nfoo=2\nend\n";
+    CHECK(write_bytes(L"bad\\a.txt", a, sizeof a - 1));
+    EdFind *f = NULL;
+    EdReplaceFile files[4];
+    int n = search_into(L"bad", "foo=(\\d+)", ED_FIND_REGEX, &f, files, 4);
+    CHECK(n == 1);
+    if (n == 1) {
+        EdReplace *r = run_replace("foo=(\\d+)", ED_FIND_REGEX, "foo=$5", files, n, NULL, NULL, NULL);
+        EdReplaceResult res = edreplace_result(r, 0);
+        CHECK(res.outcome == ED_REPL_FAILED && res.why == ED_WHY_REPLACEMENT && res.count == 0);
+        edreplace_free(r);
+    }
+    edfind_free(f);
+    CHECK(same_bytes(L"bad\\a.txt", a, sizeof a - 1));
+    CHECK(no_tmp_in(L"bad"));
+}
+
+/* The pattern gets to the match limit in the second half of the file: the whole file fails, and its bytes stay. */
+TEST(replace_limit_fails_the_file) {
+    fx_dir(L"lim");
+    size_t cap = 64 * 4 + 5002 + 64 * 4 + 16, n = 0;
+    char *b = malloc(cap);
+    for (int i = 0; i < 64; i++) { memcpy(b + n, "aaa\n", 4); n += 4; }
+    memset(b + n, 'a', 5000);
+    n += 5000;
+    memcpy(b + n, "b\n", 2);
+    n += 2;
+    for (int i = 0; i < 64; i++) { memcpy(b + n, "aaa\n", 4); n += 4; }
+    CHECK(write_bytes(L"lim\\a.txt", b, n));
+    EdFind *f = NULL;
+    EdReplaceFile files[4];
+    int k = search_into(L"lim", "(a+)+$", ED_FIND_REGEX, &f, files, 4);
+    CHECK(k == 1);
+    EdFindProgress pr;
+    memset(&pr, 0, sizeof pr);
+    if (f) edfind_progress(f, &pr);
+    CHECK(f && pr.slow_lines == 1 && pr.matches == 128);
+    if (k == 1) {
+        EdReplace *r = run_replace("(a+)+$", ED_FIND_REGEX, "x", files, k, NULL, NULL, NULL);
+        EdReplaceResult res = edreplace_result(r, 0);
+        CHECK(res.outcome == ED_REPL_FAILED && res.why == ED_WHY_SLOW && res.count == 0);
+        edreplace_free(r);
+    }
+    edfind_free(f);
+    CHECK(same_bytes(L"lim\\a.txt", b, n));
+    CHECK(no_tmp_in(L"lim"));
+    free(b);
+}
+
+static bool fill_entry(EdOpenEntry *e, const wchar_t *path) {
+    e->path = path;
+    e->volume = 0;
+    memset(e->id, 0, sizeof e->id);
+    PlatFileInfo fi;
+    if (!plat_path_info(path, false, &fi)) return false;
+    e->volume = fi.volume;
+    memcpy(e->id, fi.id, sizeof e->id);
+    return true;
+}
+
+TEST(open_set_entries) {
+    fx_dir(L"set");
+    CHECK(write_bytes(L"set\\one.txt", "1", 1));
+    CHECK(write_bytes(L"set\\two.txt", "2", 1));
+    wchar_t one[MAX_PATH * 2], two[MAX_PATH * 2], gone[MAX_PATH * 2];
+    fx_path(one, L"set\\one.txt");
+    fx_path(two, L"set\\two.txt");
+    fx_path(gone, L"set\\gone.txt");
+    PlatFileInfo i1, i2;
+    CHECK(plat_path_info(one, false, &i1) && plat_path_info(two, false, &i2));
+    EdOpenSet *s = edopenset_new();
+    CHECK(s && edopenset_count(s) == 0 && !edopenset_has(s, one, &i1));
+    EdOpenEntry e[2];
+    CHECK(fill_entry(&e[0], one));
+    CHECK(!fill_entry(&e[1], gone));   /* not on the disk: the path only */
+    CHECK(edopenset_put(s, e, 2) && edopenset_count(s) == 2);
+    one[0] = (wchar_t)towlower(one[0]);
+    CHECK(edopenset_has(s, one, NULL));               /* the path, another case */
+    CHECK(edopenset_has(s, two, &i1));                /* another path, the identity of one.txt */
+    CHECK(!edopenset_has(s, two, &i2));
+    CHECK(edopenset_has(s, gone, NULL));
+    PlatFileInfo zero;
+    memset(&zero, 0, sizeof zero);
+    CHECK(!edopenset_has(s, two, &zero));             /* the entry without an identity matches no identity */
+    CHECK(edopenset_put(s, NULL, 0) && edopenset_count(s) == 0 && !edopenset_has(s, one, &i1));
+    edopenset_free(s);
+}
+
+/* 100 files open with changes: more than ED_DOCS_MAX + 2. Each one is skipped and keeps its bytes. */
+TEST(open_set_of_100_files) {
+    fx_dir(L"many");
+    for (int i = 0; i < 101; i++) {
+        wchar_t rel[64];
+        _snwprintf(rel, 64, L"many\\f%03d.txt", i);
+        CHECK(write_bytes(rel, "foo=1\n", 6));
+    }
+    EdFind *f = NULL;
+    EdReplaceFile *files = calloc(128, sizeof *files);
+    int n = search_into(L"many", "foo", 0, &f, files, 128);
+    CHECK(n == 101);
+    static wchar_t paths[100][MAX_PATH * 2];
+    EdOpenEntry e[100];
+    for (int i = 0; i < 100; i++) {
+        wchar_t rel[64];
+        _snwprintf(rel, 64, L"many\\f%03d.txt", i);
+        fx_path(paths[i], rel);
+        fill_entry(&e[i], paths[i]);
+    }
+    EdOpenSet *s = edopenset_new();
+    CHECK(edopenset_put(s, e, 100) && edopenset_count(s) == 100);
+    if (n > 0) {
+        EdReplace *r = run_replace("foo", 0, "bar", files, n, s, NULL, NULL);
+        int skipped = 0, replaced = 0;
+        for (int i = 0; i < n; i++) {
+            EdReplaceResult res = edreplace_result(r, i);
+            if (res.outcome == ED_REPL_SKIP_OPEN) skipped++;
+            else if (res.outcome == ED_REPL_REPLACED && res.count == 1 && wcsstr(files[i].path, L"f100.txt")) replaced++;
+        }
+        CHECK(skipped == 100 && replaced == 1);
+        edreplace_free(r);
+    }
+    edopenset_free(s);
+    edfind_free(f);
+    free(files);
+    for (int i = 0; i < 100; i++) {
+        wchar_t rel[64];
+        _snwprintf(rel, 64, L"many\\f%03d.txt", i);
+        if (!same_bytes(rel, "foo=1\n", 6)) { CHECK(!"an open file changed"); break; }
+    }
+    CHECK(same_bytes(L"many\\f100.txt", "bar=1\n", 6));
+}
+
+/* Files that join the set after the job started: one before the worker reads it (from the wake after the first
+ * file), one after the worker read it and made its new bytes (the hook before the last check). Both are skipped. */
+typedef struct Join { EdOpenSet *set; EdOpenEntry e[2]; int count; int wakes; } Join;
+
+static void join_on_wake(void *user) {
+    Join *j = user;
+    if (++j->wakes == 1) { j->count = 1; edopenset_put(j->set, j->e, j->count); }
+}
+
+static void join_before_save(void *user, const PlatChar *path) {
+    Join *j = user;
+    if (wcsstr(path, L"c.txt")) { j->count = 2; edopenset_put(j->set, j->e, j->count); }
+}
+
+TEST(open_set_changes_during_the_job) {
+    fx_dir(L"join");
+    CHECK(write_bytes(L"join\\a.txt", "foo\n", 4));
+    CHECK(write_bytes(L"join\\b.txt", "foo\n", 4));
+    CHECK(write_bytes(L"join\\c.txt", "foo\n", 4));
+    EdFind *f = NULL;
+    EdReplaceFile files[4];
+    int n = search_into(L"join", "foo", 0, &f, files, 4);
+    CHECK(n == 3);
+    /* the order of the job: a, b, c */
+    EdReplaceFile ordered[3];
+    const wchar_t *names[3] = { L"a.txt", L"b.txt", L"c.txt" };
+    int k = 0;
+    for (int w = 0; w < 3; w++)
+        for (int i = 0; i < n; i++)
+            if (!wcscmp(wcsrchr(files[i].path, L'\\') + 1, names[w])) ordered[k++] = files[i];
+    CHECK(k == 3);
+    Join j = { edopenset_new(), { { 0 } }, 0, 0 };
+    wchar_t pb[MAX_PATH * 2], pc[MAX_PATH * 2];
+    fx_path(pb, L"join\\b.txt");
+    fx_path(pc, L"join\\c.txt");
+    fill_entry(&j.e[0], pb);
+    fill_entry(&j.e[1], pc);
+    if (k == 3) {
+        edreplace_test_hook(join_before_save, &j);
+        EdReplace *r = run_replace("foo", 0, "bar", ordered, 3, j.set, join_on_wake, &j);
+        edreplace_test_hook(NULL, NULL);
+        CHECK(edreplace_result(r, 0).outcome == ED_REPL_REPLACED);
+        CHECK(edreplace_result(r, 1).outcome == ED_REPL_SKIP_OPEN);
+        CHECK(edreplace_result(r, 2).outcome == ED_REPL_SKIP_OPEN);
+        edreplace_free(r);
+    }
+    edopenset_free(j.set);
+    edfind_free(f);
+    CHECK(same_bytes(L"join\\a.txt", "bar\n", 4));
+    CHECK(same_bytes(L"join\\b.txt", "foo\n", 4));
+    CHECK(same_bytes(L"join\\c.txt", "foo\n", 4));
+    CHECK(no_tmp_in(L"join"));
+}
+
+/* The set has the file under another spelling: its short name when the volume makes short names, and a hard link
+ * (another path, the same file). The identity finds both. */
+TEST(open_set_finds_another_spelling) {
+    fx_dir(L"spell");
+    CHECK(write_bytes(L"spell\\a long file name.txt", "foo\n", 4));
+    CHECK(write_bytes(L"spell\\target.txt", "foo\n", 4));
+    wchar_t lng[MAX_PATH * 2], shrt[MAX_PATH * 2], target[MAX_PATH * 2], link[MAX_PATH * 2];
+    fx_path(lng, L"spell\\a long file name.txt");
+    fx_path(target, L"spell\\target.txt");
+    fx_path(link, L"spell\\link.dat");
+    DWORD sn = GetShortPathNameW(lng, shrt, MAX_PATH * 2);
+    bool have_short = sn > 0 && sn < MAX_PATH * 2 && _wcsicmp(shrt, lng) != 0;
+    if (!have_short) printf("  this volume makes no short names: the hard link only\n");
+    else printf("  short name: %ls\n", wcsrchr(shrt, L'\\') + 1);
+    CHECK(CreateHardLinkW(link, target, NULL));
+    EdFind *f = NULL;
+    EdReplaceFile files[4];
+    int n = search_into(L"spell", "foo", 0, &f, files, 4);
+    CHECK(n == 3);   /* the search reads link.dat too; the job gets the two .txt files only */
+    EdOpenEntry e[2];
+    int ne = 0;
+    if (have_short) fill_entry(&e[ne++], shrt);
+    fill_entry(&e[ne++], link);
+    EdOpenSet *s = edopenset_new();
+    CHECK(edopenset_put(s, e, ne));
+    EdReplaceFile txt[4];
+    int k = 0;
+    for (int i = 0; i < n; i++)
+        if (wcsstr(files[i].path, L".txt")) txt[k++] = files[i];
+    if (k) {
+        EdReplace *r = run_replace("foo", 0, "bar", txt, k, s, NULL, NULL);
+        for (int i = 0; i < k; i++) {
+            EdReplaceResult res = edreplace_result(r, i);
+            bool is_long = wcsstr(txt[i].path, L"a long file name.txt") != NULL;
+            if (is_long && !have_short) CHECK(res.outcome == ED_REPL_REPLACED);
+            else CHECK(res.outcome == ED_REPL_SKIP_OPEN);
+        }
+        edreplace_free(r);
+    }
+    edopenset_free(s);
+    edfind_free(f);
+    CHECK(same_bytes(L"spell\\target.txt", "foo\n", 4));
+    CHECK(same_bytes(L"spell\\link.dat", "foo\n", 4));
+    if (have_short) CHECK(same_bytes(L"spell\\a long file name.txt", "foo\n", 4));
 }
 
 int main(void) {
@@ -421,6 +718,13 @@ int main(void) {
     RUN(folder_search_cancel);
     RUN(folder_replace);
     RUN(folder_replace_literal);
+    RUN(substitute_error_text);
+    RUN(replace_not_valid_fails_the_file);
+    RUN(replace_limit_fails_the_file);
+    RUN(open_set_entries);
+    RUN(open_set_of_100_files);
+    RUN(open_set_changes_during_the_job);
+    RUN(open_set_finds_another_spelling);
     fx_end();
     return TEST_EXIT();
 }

@@ -19,6 +19,7 @@ struct EdRegex {
     bool stopped, slow;
     bool literal;                      /* compiled without ED_FIND_REGEX: the replacement is literal text too */
     uint64_t deadline;                 /* plat_perf_counter value; 0: no time limit */
+    int sub_err;                       /* the PCRE2 error of the last edregex_substitute; 0: none */
 };
 
 /* Appends s to the pattern buffer. */
@@ -158,6 +159,7 @@ bool edregex_match(EdRegex *re, const char *s, int len, int from, int *start, in
 }
 
 int edregex_substitute(EdRegex *re, const char *s, int len, int start, const char *with, char *out, int cap) {
+    if (re) re->sub_err = 0;
     if (!re || !s || start < 0 || start > len) return -1;
     if (!run(re, s, len, start, PCRE2_NOTEMPTY | PCRE2_ANCHORED)) return -1;
     PCRE2_SIZE *ov = pcre2_get_ovector_pointer(re->md);
@@ -178,8 +180,24 @@ int edregex_substitute(EdRegex *re, const char *s, int len, int start, const cha
                               re->md, re->mctx, (PCRE2_SPTR)(with ? with : ""), PCRE2_ZERO_TERMINATED,
                               cap > 0 ? (PCRE2_UCHAR *)out : dummy, &outlen);
     if (rc == PCRE2_ERROR_NOMEMORY) return (int)outlen;   /* the room that the text and its 0 byte need */
-    if (rc < 0) return -1;
+    if (rc < 0) {
+        if (limit_error(rc)) re->stopped = true;
+        else re->sub_err = rc;
+        return -1;
+    }
     return (int)outlen;
+}
+
+bool edregex_error(const EdRegex *re, char *buf, int cap) {
+    if (buf && cap > 0) buf[0] = 0;
+    if (!re || !re->sub_err) return false;
+    if (buf && cap > 0) {
+        PCRE2_UCHAR msg[256];
+        if (pcre2_get_error_message(re->sub_err, msg, sizeof msg) < 0)
+            snprintf((char *)msg, sizeof msg, "error %d", re->sub_err);
+        snprintf(buf, (size_t)cap, "%s", (const char *)msg);
+    }
+    return true;
 }
 
 /* ---- reading a file for the search and the replace ------------------------------------------------------------- */
@@ -519,8 +537,7 @@ struct EdReplace {
     EdReplaceFile *files;
     EdReplaceResult *results;
     int count;
-    PlatChar **open;
-    int open_count;
+    EdOpenSet *open;                   /* the UI's set (not owned); NULL: none */
     int done;                          /* published under lock */
     bool finished;
     void (*wake)(void *user);
@@ -542,9 +559,14 @@ static void buf_put(Buf *b, const void *s, size_t n) {
     b->len += n;
 }
 
-/* Replaces all matches inside the lines of b. Returns the count, or -1 on no memory. All bytes outside the
- * matches stay as they are. */
+/* replace_bytes: the count of replacements, or one of these. */
+enum { RB_NO_MEMORY = -1, RB_REPLACEMENT = -2, RB_SLOW = -3 };
+
+/* Replaces all matches inside the lines of b. Returns the count, or RB_*: then out has no use and nothing may be
+ * written. All bytes outside the matches stay as they are. A replacement that is not valid, or a line where the
+ * pattern gets to a limit, fails the whole file: a part of the matches is never replaced. */
 static int replace_bytes(EdRegex *re, const char *with, const uint8_t *b, size_t n, Buf *out) {
+    edregex_clear_stopped(re);
     size_t i = has_bom(b, n) ? 3 : 0;
     buf_put(out, b, i);
     int count = 0;
@@ -557,14 +579,15 @@ static int replace_bytes(EdRegex *re, const char *with, const uint8_t *b, size_t
         int len = (int)(content - i), from = 0, ms, me, copied = 0;
         while (edregex_match(re, s, len, from, &ms, &me)) {
             int k = edregex_substitute(re, s, len, ms, with, small, (int)sizeof small);
-            if (k < 0) break;
+            if (k < 0) return edregex_stopped(re) ? RB_SLOW : RB_REPLACEMENT;
             buf_put(out, s + copied, (size_t)(ms - copied));
             if (k > (int)sizeof small) {
                 char *big = malloc((size_t)k + 1);
-                if (!big) return -1;
+                if (!big) return RB_NO_MEMORY;
                 int k2 = edregex_substitute(re, s, len, ms, with, big, k + 1);
                 if (k2 >= 0 && k2 <= k) buf_put(out, big, (size_t)k2);
                 free(big);
+                if (k2 < 0 || k2 > k) return edregex_stopped(re) ? RB_SLOW : RB_REPLACEMENT;
             } else {
                 buf_put(out, small, (size_t)k);
             }
@@ -572,23 +595,106 @@ static int replace_bytes(EdRegex *re, const char *with, const uint8_t *b, size_t
             from = me;
             count++;
         }
+        if (edregex_stopped(re)) return RB_SLOW;   /* the rest of the line was not searched */
         buf_put(out, s + copied, end - i - (size_t)copied);   /* the rest of the line and its "\r" */
         if (!nl) break;
         buf_put(out, "\n", 1);
         i = end + 1;
     }
-    return out->failed ? -1 : count;
+    return out->failed ? RB_NO_MEMORY : count;
 }
 
-static bool is_open(EdReplace *r, const PlatChar *path) {
-    for (int i = 0; i < r->open_count; i++)
-        if (plat_equal_ci(r->open[i], -1, path, -1)) return true;
+/* ---- the set of open files ------------------------------------------------------------------------------------- */
+
+struct EdOpenSet {
+    PlatLock lock;
+    EdOpenEntry *items;                /* the paths are in one block after the items */
+    int count;
+};
+
+EdOpenSet *edopenset_new(void) {
+    EdOpenSet *s = calloc(1, sizeof *s);
+    if (s) plat_lock_init(&s->lock);
+    return s;
+}
+
+void edopenset_free(EdOpenSet *s) {
+    if (!s) return;
+    free(s->items);
+    free(s);
+}
+
+bool edopenset_put(EdOpenSet *s, const EdOpenEntry *entries, int n) {
+    if (!s) return false;
+    if (n < 0 || !entries) n = 0;
+    size_t chars = 0;
+    for (int i = 0; i < n; i++) chars += (entries[i].path ? wcslen(entries[i].path) : 0) + 1;
+    EdOpenEntry *items = NULL;
+    if (n) {
+        items = malloc(sizeof *items * (size_t)n + sizeof(PlatChar) * chars);
+        if (!items) return false;
+        PlatChar *p = (PlatChar *)(items + n);
+        for (int i = 0; i < n; i++) {
+            size_t k = entries[i].path ? wcslen(entries[i].path) : 0;
+            if (k) memcpy(p, entries[i].path, sizeof *p * k);
+            p[k] = 0;
+            items[i] = entries[i];
+            items[i].path = p;
+            p += k + 1;
+        }
+    }
+    plat_lock(&s->lock);
+    EdOpenEntry *old = s->items;
+    s->items = items;
+    s->count = n;
+    plat_unlock(&s->lock);
+    free(old);
+    return true;
+}
+
+static bool known_id(const EdOpenEntry *e) {
+    if (e->volume) return true;
+    for (int i = 0; i < 16; i++)
+        if (e->id[i]) return true;
     return false;
 }
 
+bool edopenset_has(EdOpenSet *s, const PlatChar *path, const PlatFileInfo *info) {
+    if (!s) return false;
+    bool has = false;
+    plat_lock(&s->lock);
+    for (int i = 0; i < s->count && !has; i++) {
+        const EdOpenEntry *e = &s->items[i];
+        if (path && e->path[0] && plat_equal_ci(e->path, -1, path, -1)) has = true;
+        else if (info && known_id(e) && e->volume == info->volume && !memcmp(e->id, info->id, sizeof e->id))
+            has = true;
+    }
+    plat_unlock(&s->lock);
+    return has;
+}
+
+int edopenset_count(EdOpenSet *s) {
+    if (!s) return 0;
+    plat_lock(&s->lock);
+    int n = s->count;
+    plat_unlock(&s->lock);
+    return n;
+}
+
+/* ---- the replace worker ---------------------------------------------------------------------------------------- */
+
+static void (*test_hook)(void *user, const PlatChar *path);
+static void *test_hook_user;
+
+void edreplace_test_hook(void (*hook)(void *user, const PlatChar *path), void *user) {
+    test_hook = hook;
+    test_hook_user = user;
+}
+
 static EdReplaceResult replace_one(EdReplace *r, const EdReplaceFile *file) {
-    EdReplaceResult res = { ED_REPL_FAILED, 0, PLAT_ERR_SUCCESS, ED_SAVE_FAILED };
-    if (is_open(r, file->path)) { res.outcome = ED_REPL_SKIP_OPEN; return res; }
+    EdReplaceResult res = { ED_REPL_FAILED, 0, PLAT_ERR_SUCCESS, ED_SAVE_FAILED, ED_WHY_NONE };
+    /* The first check of the open set: the path, before the read. */
+    if (edopenset_has(r->open, file->path, NULL)) { res.outcome = ED_REPL_SKIP_OPEN; return res; }
     uint8_t *b = NULL;
     size_t n = 0;
     PlatFileInfo info;
@@ -603,11 +709,30 @@ static EdReplaceResult replace_one(EdReplace *r, const EdReplaceFile *file) {
         res.outcome = ED_REPL_SKIP_CHANGED;
         return res;
     }
+    if (edopenset_has(r->open, file->path, &info)) {   /* another spelling of an open file: its identity */
+        free(b);
+        res.outcome = ED_REPL_SKIP_OPEN;
+        return res;
+    }
     Buf out = { 0 };
     int count = replace_bytes(r->re, r->with, b, n, &out);
     free(b);
-    if (count < 0) { free(out.p); res.err = PLAT_ERR_NOT_ENOUGH_MEMORY; return res; }
+    if (count < 0) {
+        free(out.p);
+        if (count == RB_REPLACEMENT) res.why = ED_WHY_REPLACEMENT;
+        else if (count == RB_SLOW) res.why = ED_WHY_SLOW;
+        else res.err = PLAT_ERR_NOT_ENOUGH_MEMORY;
+        return res;
+    }
     if (count == 0) { free(out.p); res.outcome = ED_REPL_REPLACED; return res; }
+    if (test_hook) test_hook(test_hook_user, file->path);
+    /* The last check: a document can get its first change while the worker reads and replaces. A change after
+     * this check makes the save of that document ask first (the file changed on disk), so no text is lost. */
+    if (edopenset_has(r->open, file->path, &info)) {
+        free(out.p);
+        res.outcome = ED_REPL_SKIP_OPEN;
+        return res;
+    }
     EdFileInfo fi;
     memset(&fi, 0, sizeof fi);
     fi.disk = info;
@@ -646,10 +771,8 @@ static unsigned replace_main(void *arg) {
 static void replace_release(EdReplace *r) {
     if (!r) return;
     for (int i = 0; r->files && i < r->count; i++) free((void *)r->files[i].path);
-    for (int i = 0; r->open && i < r->open_count; i++) free(r->open[i]);
     free(r->files);
     free(r->results);
-    free(r->open);
     free(r->with);
     edregex_free(r->re);
     free(r);
@@ -669,16 +792,14 @@ EdReplace *edreplace_start(const EdReplaceSpec *spec, void (*wake)(void *user), 
     r->count = spec->file_count;
     r->files = calloc((size_t)(r->count > 0 ? r->count : 1), sizeof *r->files);
     r->results = calloc((size_t)(r->count > 0 ? r->count : 1), sizeof *r->results);
-    r->open_count = spec->open_count;
-    r->open = calloc((size_t)(r->open_count > 0 ? r->open_count : 1), sizeof *r->open);
-    bool ok = r->with && r->files && r->results && r->open;
+    r->open = spec->open;
+    bool ok = r->with && r->files && r->results;
     if (ok) memcpy(r->with, spec->with ? spec->with : "", wl + 1);
     for (int i = 0; ok && i < r->count; i++) {
         r->files[i] = spec->files[i];
         r->files[i].path = pdup(spec->files[i].path);
         ok = r->files[i].path != NULL;
     }
-    for (int i = 0; ok && i < r->open_count; i++) ok = (r->open[i] = pdup(spec->open_paths[i])) != NULL;
     if (ok) r->thread = plat_thread_start(replace_main, r);
     if (!ok || !r->thread) {
         if (err) snprintf(err, (size_t)cap, "the replace could not start");
@@ -715,7 +836,7 @@ bool edreplace_finished(EdReplace *r) {
 }
 
 EdReplaceResult edreplace_result(EdReplace *r, int i) {
-    EdReplaceResult res = { ED_REPL_PENDING, 0, PLAT_ERR_SUCCESS, ED_SAVE_OK };
+    EdReplaceResult res = { ED_REPL_PENDING, 0, PLAT_ERR_SUCCESS, ED_SAVE_OK, ED_WHY_NONE };
     if (!r || i < 0 || i >= r->count) return res;
     plat_lock(&r->lock);
     if (i < r->done) res = r->results[i];

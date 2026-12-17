@@ -17,6 +17,45 @@ int plat_utf8_to_utf16(const char *s, int len, wchar_t *out, int cap) {
     return n;
 }
 
+uint32_t plat_ansi_code_page(void) { return GetACP(); }
+
+int plat_cp_to_utf16(uint32_t cp, const char *s, int len, wchar_t *out, int cap) {
+    if (!s || len == 0) return 0;
+    int n = MultiByteToWideChar(cp, MB_ERR_INVALID_CHARS, s, len, out && cap > 0 ? out : NULL, out ? cap : 0);
+    if (n <= 0 && GetLastError() == ERROR_INVALID_FLAGS)   /* code pages such as 50220 take no flags */
+        n = MultiByteToWideChar(cp, 0, s, len, out && cap > 0 ? out : NULL, out ? cap : 0);
+    if (n <= 0) return 0;
+    if (len < 0) n--;
+    return n;
+}
+
+int plat_utf16_to_cp(uint32_t cp, const wchar_t *w, int len, char *out, int cap, bool *lossy) {
+    if (lossy) *lossy = false;
+    if (!w || len == 0) return 0;
+    char *o = out && cap > 0 ? out : NULL;
+    int ocap = out ? cap : 0;
+    int n;
+    if (cp == CP_UTF8) {
+        /* UTF-8 has a form for every character. Only a lone surrogate is lost (it becomes U+FFFD). */
+        n = WideCharToMultiByte(cp, WC_ERR_INVALID_CHARS, w, len, o, ocap, NULL, NULL);
+        if (n <= 0 && GetLastError() == ERROR_NO_UNICODE_TRANSLATION) {
+            if (lossy) *lossy = true;
+            n = WideCharToMultiByte(cp, 0, w, len, o, ocap, NULL, NULL);
+        }
+    } else {
+        BOOL used = FALSE;
+        n = WideCharToMultiByte(cp, WC_NO_BEST_FIT_CHARS, w, len, o, ocap, NULL, &used);
+        if (n <= 0 && (GetLastError() == ERROR_INVALID_FLAGS || GetLastError() == ERROR_INVALID_PARAMETER)) {
+            n = WideCharToMultiByte(cp, 0, w, len, o, ocap, NULL, NULL);
+            used = FALSE;
+        }
+        if (n > 0 && used && lossy) *lossy = true;
+    }
+    if (n <= 0) return 0;
+    if (len < 0) n--;
+    return n;
+}
+
 int plat_cmp_ci(const wchar_t *a, int an, const wchar_t *b, int bn) {
     int r = CompareStringOrdinal(a, an, b, bn, TRUE);
     return r == CSTR_LESS_THAN ? -1 : r == CSTR_GREATER_THAN ? 1 : r == CSTR_EQUAL ? 0 : (a < b ? -1 : 1);

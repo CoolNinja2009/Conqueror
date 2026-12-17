@@ -98,6 +98,7 @@ typedef uint32_t PlatErr;
 #define PLAT_ERR_NO_MEDIA_IN_DRIVE       1112u
 #define PLAT_ERR_DEVICE_NOT_CONNECTED    1167u
 #define PLAT_ERR_NOT_FOUND               1168u
+#define PLAT_ERR_UNABLE_TO_MOVE_REPLACEMENT 1176u   /* ReplaceFileW: the target went away, the replacement kept its name */
 #define PLAT_ERR_NO_NET_OR_BAD_PATH      1203u
 #define PLAT_ERR_CANCELLED               1223u
 #define PLAT_ERR_NETWORK_UNREACHABLE     1231u

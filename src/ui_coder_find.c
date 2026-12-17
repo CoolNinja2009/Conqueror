@@ -8,9 +8,11 @@
  * src/ed/edsearch.c). The panel reads only the items below the counts that the worker published.
  *
  * "Replace all" opens the review sheet: the counts, a check box for each file, and the text before and after for
- * the first matches of each file. Only the Run button of that sheet starts the replace job (edreplace_*). The job
- * gets the paths of the open documents with changes that are not saved, and skips them. The result sheet shows
- * the outcome of each file. After the job, each open document without changes that the job replaced loads again.
+ * the first matches of each file. A replacement that is not valid turns Run off. Only the Run button of that sheet
+ * starts the replace job (edreplace_*). The job reads a set of the open documents with changes that are not saved
+ * (EdOpenSet), and skips them. The panel puts the documents in the set when the job starts, and again in each
+ * frame when the documents with changes are not the same. The result sheet shows the outcome of each file. After
+ * the job, each open document without changes that the job replaced loads again.
  *
  * Escape closes the panel when one of its controls has the focus, and closes each sheet. */
 #include "app.h"
@@ -67,7 +69,11 @@ static struct {
     int nrows;
     EdRegex *re;                    /* the search pattern, for the text after (UI thread) */
     char with[256];
+    char bad[300];                  /* the review: why the replacement is not valid ("" = valid) */
     EdReplace *job;
+    EdOpenSet *open;                /* the documents with changes, for the job (freed after the job) */
+    uint64_t open_sig;              /* the paths that are in open */
+    bool open_failed;               /* no memory for the set: the job was stopped */
     wchar_t **paths;                /* the files of the job */
     int njob;
     bool reloaded;                  /* the open documents were loaded again after the job */
@@ -475,6 +481,8 @@ static bool rv_push(int kind, int file, int match) {
     return true;
 }
 
+static void make_after(RvRow *r);
+
 static void review_open(void) {
     if (!K.find || R.kind) return;
     review_free();
@@ -502,6 +510,10 @@ static void review_open(void) {
     char why[256];
     R.re = edregex_compile(K.s_query, K.s_flags, why, sizeof why);
     snprintf(R.with, sizeof R.with, "%s", K.with);
+    R.bad[0] = 0;
+    for (int i = 0; i < R.nrows && !R.bad[0]; i++)   /* the text after of the first match: $5 with one group fails */
+        if (R.rows[i].kind == RV_AFTER) { make_after(&R.rows[i]); break; }
+    if (R.bad[0]) bare_announce(R.bad, false);
     R.kind = SH_REVIEW;
     R.focus_first = true;
     bare_focus(0);
@@ -518,7 +530,11 @@ static void make_after(RvRow *r) {
     edregex_clear_stopped(R.re);
     edregex_time_limit(R.re, 50);
     int n = edregex_substitute(R.re, m->text, m->text_len, s, R.with, small, sizeof small);
-    if (n < 0) return;
+    if (n < 0) {
+        char why[256];
+        if (edregex_error(R.re, why, sizeof why)) snprintf(R.bad, sizeof R.bad, "The replacement is not valid: %s", why);
+        return;
+    }
     char *out = malloc((size_t)n + 1);
     if (!out) return;
     if (n < (int)sizeof small) {
@@ -526,7 +542,13 @@ static void make_after(RvRow *r) {
     } else {
         /* n was the room with the 0 byte. The second call gives the length of the text. */
         int k = edregex_substitute(R.re, m->text, m->text_len, s, R.with, out, n + 1);
-        if (k < 0 || k > n) { free(out); return; }
+        if (k < 0 || k > n) {
+            char why[256];
+            if (edregex_error(R.re, why, sizeof why))
+                snprintf(R.bad, sizeof R.bad, "The replacement is not valid: %s", why);
+            free(out);
+            return;
+        }
         n = k;
     }
     out[n] = 0;
@@ -601,6 +623,45 @@ static void review_row(int i, bool *focus) {
     }
 }
 
+/* Puts the open documents with changes into R.open when they are not the same as at the last fill (a signature
+ * of their paths), or always with force. The identity of each file comes from the disk, so a path with another
+ * spelling in the job matches too. False when there is no memory. */
+static bool open_fill(bool force) {
+    const wchar_t *small[64], **paths = small;
+    int n = ui_coder_unsaved_paths(small, countof(small));
+    if (n > countof(small)) {
+        paths = malloc(sizeof *paths * (size_t)n);
+        if (!paths) return false;
+        n = ui_coder_unsaved_paths(paths, n);   /* the same documents: this frame did not change them */
+    }
+    uint64_t sig = 1469598103934665603ull ^ (uint64_t)n;
+    for (int i = 0; i < n; i++) {
+        for (const wchar_t *c = paths[i]; *c; c++) sig = (sig ^ (uint64_t)*c) * 1099511628211ull;
+        sig = (sig ^ 0xFFFFu) * 1099511628211ull;
+    }
+    bool ok = true;
+    if (force || sig != R.open_sig) {
+        EdOpenEntry *e = calloc((size_t)(n > 0 ? n : 1), sizeof *e);
+        wchar_t *api = malloc(sizeof(wchar_t) * ADDR_MAX);
+        ok = e && api;
+        for (int i = 0; ok && i < n; i++) {
+            e[i].path = paths[i];
+            PlatFileInfo fi;
+            path_for_api(api, ADDR_MAX, paths[i]);
+            if (plat_path_info(api, false, &fi)) {   /* a file that is not on the disk has the path only */
+                e[i].volume = fi.volume;
+                memcpy(e[i].id, fi.id, sizeof e[i].id);
+            }
+        }
+        ok = ok && edopenset_put(R.open, e, n);
+        if (ok) R.open_sig = sig;
+        free(e);
+        free(api);
+    }
+    if (paths != small) free((void *)paths);
+    return ok;
+}
+
 static void run_job(void) {
     int n = 0;
     for (int i = 0; i < R.files; i++) n += R.sel[i] != 0;
@@ -617,12 +678,12 @@ static void run_job(void) {
         if (!paths[k]) break;
         k++;
     }
-    const wchar_t *open[ED_DOCS_MAX + 2];
-    int nopen = ui_coder_unsaved_paths(open, (int)countof(open));
+    if (!R.open) R.open = edopenset_new();
+    bool have_open = R.open && open_fill(true);
     EdReplaceSpec spec = { .query = K.s_query, .flags = K.s_flags, .with = R.with, .files = files, .file_count = k,
-                           .open_paths = open, .open_count = nopen };
+                           .open = R.open };
     char why[256] = "";
-    EdReplace *job = k == n ? edreplace_start(&spec, wake, NULL, why, sizeof why) : NULL;
+    EdReplace *job = k == n && have_open ? edreplace_start(&spec, wake, NULL, why, sizeof why) : NULL;
     free(files);
     if (!job) {
         for (int i = 0; i < k; i++) free(paths[i]);
@@ -635,6 +696,7 @@ static void run_job(void) {
     R.paths = paths;
     R.njob = k;
     R.reloaded = false;
+    R.open_failed = false;
     R.kind = SH_RESULT;
     bare_focus(0);
 }
@@ -687,6 +749,9 @@ static void review_sheet(bool top) {
                   .shadow = L.text_shadow);
         bare_text(with, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true,
                   .shadow = L.text_shadow);
+        if (R.bad[0])
+            bare_text(R.bad, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.danger,
+                      .shadow = L.text_shadow);
         bare_column(.id = BARE_ID("rv_list"), .width = BARE_GROW, .height = list_h, .scroll = BARE_SCROLL_Y,
                     .radius = L.liquid ? 10.0f : 2.0f, .border = 1, .border_color = L.hairline, .pad = { 4, 4, 4, 4 },
                     .a11y = { .role = BARE_ROLE_LIST, .label = "Files" }) {
@@ -697,8 +762,9 @@ static void review_sheet(bool top) {
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             BareState s = ui_button(BARE_ID("rv_cancel"), 0, "Cancel", true, false);
             cancel = s.clicked;
-            s = ui_button(BARE_ID("rv_run"), 0, "Run", nf > 0, true);
-            run = s.clicked && nf > 0;
+            bool can = nf > 0 && !R.bad[0];
+            s = ui_button(BARE_ID("rv_run"), 0, "Run", can, true);
+            run = s.clicked && can;
         }
     }
     if (R.focus_first) { R.focus_first = false; bare_focus(BARE_ID("rv_cancel")); }
@@ -709,6 +775,8 @@ static void review_sheet(bool top) {
 /* ---- the result sheet --------------------------------------------------------------------------------------------- */
 
 static const char *fail_reason(const EdReplaceResult *r) {
+    if (r->why == ED_WHY_REPLACEMENT) return "the replacement is not valid";
+    if (r->why == ED_WHY_SLOW) return "the pattern is too slow";
     if (r->save == ED_SAVE_READ_ONLY) return "the file is read-only";
     if (r->save == ED_SAVE_TOO_LARGE) return "the text is larger than 16 MB";
     if (r->save == ED_SAVE_KEPT)
@@ -834,6 +902,11 @@ void ui_coder_find_frame(void) {
             bare_announce(line, false);
         }
     }
+    if (R.job && !R.open_failed && !edreplace_finished(R.job) && !open_fill(false)) {
+        R.open_failed = true;
+        edreplace_cancel(R.job);   /* the set can be out of date: stop before a file with changes gets written */
+        app_toast("The replace stopped: there is not enough memory.");
+    }
     if (R.kind == SH_RESULT && R.job && !R.reloaded && edreplace_finished(R.job)) {
         R.reloaded = true;   /* the open documents without changes that the job changed load again */
         for (int i = 0; i < R.njob; i++) {
@@ -846,6 +919,8 @@ void ui_coder_find_frame(void) {
 void ui_coder_find_quit(void) {
     review_free();
     job_free();          /* cancels the job and joins its thread; a file in work is written to the end or not at all */
+    edopenset_free(R.open);   /* after the job: the job reads the set */
+    R.open = NULL;
     stop_search();
     free(K.rows);
     K.rows = NULL;

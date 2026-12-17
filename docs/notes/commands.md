@@ -179,6 +179,11 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:coder wrap` | Turns word wrap on or off. | Alt+Z | editor keys |
 | `:coder minimap` | Shows or hides the minimap. |  |  |
 | `:coder hex` | Shows the bytes of the file. |  |  |
+| `:coder encoding [encoding]` | Sets the encoding that the next save uses: utf-8, utf-8-bom, utf-16le, utf-16be or ansi. Without a word, it opens the menu. The text does not change until you save. |  |  |
+| `:coder reopen [encoding]` | Reads the file again with the encoding that you name. It works only when the document has no changes. Without a word, it opens the menu. |  |  |
+| `:coder eol [eol]` | Sets the line endings that the next save uses: crlf, lf or cr. Without a word, it opens the menu. |  |  |
+| `:coder reload` | Shows the text of the file on disk. It is one undo step: Ctrl+Z gives back your text. |  |  |
+| `:coder compare` | Opens a read-only "Compare: {name}" document with the differences between the file on disk (`-` lines) and the editor (`+` lines). |  |  |
 | `:help [command]` | Shows the commands, or the help of one command. |  | not in Ctrl+K |
 
 "Editor keys": the key acts only while the Editor tab is shown or an editor has the focus. In all other states,

@@ -11,6 +11,117 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Safe saving review fixes (milestone 10, task m10-safe-saving)
+- Changed (not committed):
+  - `src/ui_coder.c`, deleted bar: `Close` no longer frees the document inside the bar. It sets `close_req`, and
+    `ui_coder_frame` calls `ask_close` at the start of the next frame. Before, an unchanged document was freed
+    while `bar_act`, `workspace_body` and the preview pane still used it.
+  - `src/ui_coder.c`, `apply_reload`: a document with changes does not take a text that loads read-only (the
+    attribute, a second hard link, or an encoding that is not lossless). Bare blocks Undo when the editor is
+    read-only, so Ctrl+Z could not give the user's text back. A toast tells it, and the change bar stays with
+    the file on disk, for Compare and Keep my changes.
+  - `src/ui_coder.c`, `on_check`: an automatic check load that fails (for example, a sharing violation while
+    the writer has the file open) tries again after 1 s, 2 s, 4 s and so on, at most 30 s apart. A new state from
+    the watch sets the count to 0. Before, the change stayed unseen, because the watch posts a state one time.
+  - `src/ed/edsyntax.c`, `src/ed/edsyntax.h`: new `EdSymbolScan` (`edsyntax_scan_new`, `edsyntax_scan_step`,
+    `edsyntax_scan_free`). The scan has its own copy of the tree and gives -1 after an edit. `edsyntax_symbols`
+    uses it. `src/ui_coder.c` `picker_read`: the parse, then the scan, 8 ms in all in each frame. After a full
+    step, the list shows in the next frame.
+  - A new problem that the crash test found (not in the review): `ReplaceFileW` is not atomic. When another
+    program (a virus scanner) has the target open with delete sharing, it renames the target to
+    `<name>~RF<hex>.TMP` first. A kill at that time left no file at the path: 2 of 8 runs of `test_edfile`
+    failed, with the old text in the `~RF` file and the new text in the temporary file. `src/plat/win/file.c`
+    `plat_replace_file` now copies the streams, the attributes, the creation time and an ACL of its own (not
+    only inherited entries) to the temporary file, then replaces the target with one
+    `SetFileInformationByHandle(FileRenameInfoEx)` rename with POSIX semantics. `ReplaceFileW` is the way only
+    when that rename fails. The comment in `src/plat/plat_file.h` tells this.
+  - Tests: `test_edsyntax` `symbols_in_parts` (2 MB C text: the same result as one call, each call under 16 ms,
+    an edit gives -1, the scan stays safe after `edsyntax_free`). `test_edfile` `save_while_open_elsewhere` (a
+    handle with delete sharing is open during the save: the save works, no other file shows in the folder, the
+    handle reads the old text); `save_keeps_metadata` also checks a protected ACL. The crash test and the failure
+    cases print the files of the folder when they fail.
+  - Documents: `docs/notes/code-editor.md` (the save step 7, the watch, the picker), `docs/notes/m10-wording.md`
+    (the new toast).
+- Checked:
+  - `cmake --build build-m10-editor --config Release` has no warnings. `ctest -C Release`: 31 of 32 pass.
+    `vedit_cut` fails with "ffmpeg: Error : Filter not found". That test belongs to the video edit work of
+    another session, and this task does not touch it.
+  - `test_edfile` 10 times in a row after the change: 200 kills, each time all of text A or all of text B.
+  - Symbol picker in the app (Release, `CONQUEROR_FRAMETIMES`, `BARE_EVENTS`, a 2 MB C file, 4,096 symbols):
+    opened after the parse, the worst frame build was 8.24 ms and the worst interval 13.7 ms. Opened during the
+    parse, the worst frame build was 12.3 ms (the frame parse and the picker parse in one frame). Before: 55 to
+    62 ms.
+  - Live runs with a fixture under `%TEMP%` and `CONQUEROR_STATE_DIR`: Close on the deleted bar of an unchanged
+    document closes it and the window exits with code 0; Reload with a read-only file on disk shows the toast and
+    keeps "MY EDIT"; a writer that held the file without read sharing for 2.5 s: the editor showed the new text
+    after the close. (The close can also change the written time, so this run does not prove the retry alone.)
+    All test windows closed by themselves. I deleted the fixtures.
+- Open:
+  - The save stays on the UI thread (the plan keeps it there).
+  - Needs the owner: a Narrator run over the bars, sheets and menus; a save on a network drive (there the rename
+    can fail, and `ReplaceFileW` does the work); a check on a computer with an ANSI code page.
+  - Other sessions edit `HANDOFF.md` and `TASKS.md` at the same time. I made only small edits there, and I did not
+    change `CMakeLists.txt`.
+
+## 2026-12-17, claude, Safe saving (milestone 10, task m10-safe-saving)
+- Changed (not committed). The plan is `docs/plans/m10-safe-saving.md`. The details are in `docs/notes/code-editor.md`.
+  - Encodings (`src/ed/edtext.c`, `src/plat/win/text.c`): UTF-8 with and without BOM, UTF-16 LE and BE (with and
+    without BOM) and ANSI. A document is editable only when decode then encode gives the same bytes. The ANSI code
+    page is the one of the computer.
+  - Line endings: LF, CRLF and CR. A mixed file has an `EdEolMap` and `src/ed/eddiff.c` (a line diff). A wrong
+    entry of the map can change a line ending, never the text.
+  - Save (`src/ed/edfile.c`, `edfile_save_text`): all bytes are made in memory first, then a temporary file and
+    `ReplaceFileW`. New results `ED_SAVE_GONE` and `ED_SAVE_ENCODING`. Fault points for tests.
+  - Editor UI (`src/ui_coder.c`): status line menus for the encoding and the line endings, the commands
+    `coder encoding`, `coder reopen`, `coder eol`, the gone sheet and the encoding sheet.
+  - Watch (`src/ed/edwatch.c`, `plat_path_from_id`): the change bar, reload, Keep my changes, Compare
+    (`coder compare`, `coder reload`), the deleted bar and the moved bar.
+  - Large-file mode (`src/ed/edbig.c`, `src/ui_bigtext.c`): a file larger than 16 MB, or with a line longer than
+    32 KB, opens read-only. It has an index of lines, Go to line, Find and Copy.
+  - Review leftovers: the symbol picker parses over frames; Replace all in the find bar is all or nothing
+    (`BARE_FIND_REPLACING`, `BareFinder.failed` and `replace_key` in Bare); the folder replace uses `EdOpenSet`
+    and fails a whole file when a replacement is not valid or a pattern is too slow.
+  - Tests: `test_edfile` (extended), `test_eddiff`, `test_edfixture`, `test_edwatch`, `test_edbig`,
+    `test_edsearch` (extended); a test in Bare's `test_doc`.
+  - Documents: `docs/notes/code-editor.md`, `docs/notes/m10-wording.md`, `docs/notes/commands.md`, `README.md`.
+- Checked:
+  - `cmake --build build-m10-editor --config Release` has no warnings. `ctest -C Release` passes 31 of 31 tests.
+    Bare's own tests passed 23 of 23 in step 5.
+  - Data safety: `test_edfile` has a test for each failure (target deleted, read-only, folder denied, disk full
+    by a failing write, changed on disk, encoding, too large, replace fails, replace deletes the target, a stop
+    after the flush) and compares the bytes of the original after each one. The crash test (20 random kills,
+    run 3 times) gave all of text A or all of text B every time, and never a mixed file.
+  - Fixture: 23 files on code page 1252; 17 files saved with no change gave the same bytes.
+  - Times: the diff of 500,000 lines with 1,000 edits took 55.5 ms. In the large view of a 500 MB file (5.2
+    million lines), the first rows showed after 14 to 17 ms. The full index took 270 to 308 ms. Frame build
+    time while the index ran with a scroll-bar drag: median 0.15 ms, worst 2.2 ms, no frame over 16 ms. The
+    last run of this step (700,000 lines, drag, End, Home): median 0.12 ms, p95 0.31 ms, worst 1.7 ms, interval
+    worst 11 ms, no frame over 16 ms. Close of a view took 0.1 to 0.5 ms.
+  - Final recording (Bare `BARE_EVENTS`, fixed clock, Liquid dark and Normal light captures in earlier steps):
+    `C:\Users\cooln\AppData\Local\Temp\claude\s\984490764604\scratchpad\m10s6\m10-step6-status-bar-compare-large.mp4`.
+    It shows the encoding menu, the line-ending menu, the change bar, Compare and the large view. All test
+    windows closed by themselves. I used a fixture and `CONQUEROR_STATE_DIR` under `%TEMP%` and deleted them.
+- Open:
+  - The picker: the frame that collects the symbols takes about 55 ms, because `edsyntax_symbols`
+    (`src/ed/edsyntax.c`) works in one call. It must work over several frames. This is the reason that the task
+    stays `[~]`.
+  - The save runs on the UI thread. A very slow disk (or a network drive) blocks the window during a save.
+  - The review sheet of a folder replace shows the raw replacement text in the "After" rows when the
+    replacement is not valid (Run is off then).
+  - This computer has the system code page 65001, so ANSI saves through the UI were not tried. The step 1 tests
+    cover them on code page 1252. The sheet for a character that ANSI cannot store was tried with a temporary
+    change that is removed.
+  - Window activation: Bare has no signal for it. The editor checks the open files when the window gets an
+    owner, and at most each 2 s while a document shows. The folder watch finds the changes between the checks.
+  - The reload keeps the caret line, not the scroll position (Bare has no API for the scroll of the editor).
+  - The large view shows the change bar only, with no deleted bar and no moved bar. F6 does not stop at its
+    tools. A cold-cache scan was not measured. All input of the checks came from `BARE_EVENTS`, not from real
+    mouse and keyboard.
+  - Needs the owner: a Narrator run over the new bars, sheets and menus; a save on a network drive; a check on a
+    computer with an ANSI code page (for example 1252).
+  - Another workflow edited `CMakeLists.txt`, `cmake/editor.cmake`, `src/ui_commands.c` and these logs at the same
+    time. I made only small edits there. `CMakeLists.txt` and `cmake/editor.cmake` may have LF line endings now.
+
 ## 2026-12-17, claude, Lua scripts review fixes (milestone 11)
 - Changed (not committed):
   - `src/script.c`: a script with a NUL byte or a CR without LF does not run. The error is "The script has a NUL

@@ -768,57 +768,110 @@ static int sym_order(const void *x, const void *y) {
     return strcmp(a->name, b->name);
 }
 
-int edsyntax_symbols(EdSyntax *s, const EdText *t, EdSymbol *out, int cap) {
-    if (!s || s->too_large || !s->tree || cap <= 0) return 0;
+struct EdSymbolScan {
+    const EdSyntax *s;                 /* only to compare: the scan never reads it */
+    uint64_t version;                  /* the version of s at the start */
+    const Query *qq;
+    TSTree *tree;                      /* a copy: an edit of s does not change it */
+    TSQueryCursor *cur;
+    bool done;
+};
+
+EdSymbolScan *edsyntax_scan_new(EdSyntax *s) {
+    if (!s || s->too_large || !s->tree) return NULL;
     const Query *qq = &s->lq->tags;
-    if (!qq->q || qq->name_cap == UINT32_MAX) return 0;
-    TSQueryCursor *cur = ts_query_cursor_new();
-    if (!cur) return 0;
-    ts_query_cursor_set_match_limit(cur, 256);
-    ts_query_cursor_exec(cur, qq->q, ts_tree_root_node(s->tree));
-    int n = 0;
-    TSQueryMatch m;
-    while (n < cap && ts_query_cursor_next_match(cur, &m)) {
-        const char *kind = NULL;
-        uint32_t kind_len = 0;
-        TSNode name = { 0 };
-        bool have_name = false;
-        for (uint16_t i = 0; i < m.capture_count; i++) {
-            uint32_t len;
-            const char *cn = ts_query_capture_name_for_id(qq->q, m.captures[i].index, &len);
-            if (m.captures[i].index == qq->name_cap && !have_name) { name = m.captures[i].node; have_name = true; }
-            else if (len > 11 && !memcmp(cn, "definition.", 11)) { kind = cn + 11; kind_len = len - 11; }
-        }
-        if (!have_name || !kind || !preds_ok(qq, &m, t)) continue;
-        char text[TEXT_CAP];
-        bool cut;
-        int tl = node_text(t, name, text, TEXT_CAP, &cut);
-        int a = 0;
-        while (a < tl && (text[a] == ' ' || text[a] == '\t')) a++;
-        int e = a;
-        while (e < tl && text[e] != '\n') e++;
-        while (e > a && (text[e - 1] == ' ' || text[e - 1] == '\t' || text[e - 1] == '\r')) e--;
-        if (e == a) continue;
-        if (e - a > (int)sizeof out[n].name - 1) {
-            e = a + (int)sizeof out[n].name - 1;
-            while (e > a && ((unsigned char)text[e] & 0xC0) == 0x80) e--;   /* keep whole characters */
-        }
-        EdSymbol *sym = &out[n];
-        memcpy(sym->name, text + a, (size_t)(e - a));
-        sym->name[e - a] = 0;
-        uint32_t kl = kind_len < sizeof sym->kind - 1 ? kind_len : (uint32_t)sizeof sym->kind - 1;
-        memcpy(sym->kind, kind, kl);
-        sym->kind[kl] = 0;
-        TSPoint p = ts_node_start_point(name);
-        sym->line = (int)p.row;
-        sym->col = (int)p.column + a;
-        n++;
+    if (!qq->q || qq->name_cap == UINT32_MAX) return NULL;
+    EdSymbolScan *sc = calloc(1, sizeof *sc);
+    if (!sc) return NULL;
+    sc->s = s;
+    sc->version = s->version;
+    sc->qq = qq;
+    sc->tree = ts_tree_copy(s->tree);
+    sc->cur = ts_query_cursor_new();
+    if (!sc->tree || !sc->cur) { edsyntax_scan_free(sc); return NULL; }
+    ts_query_cursor_set_match_limit(sc->cur, 256);
+    ts_query_cursor_exec(sc->cur, qq->q, ts_tree_root_node(sc->tree));
+    return sc;
+}
+
+void edsyntax_scan_free(EdSymbolScan *sc) {
+    if (!sc) return;
+    if (sc->cur) ts_query_cursor_delete(sc->cur);
+    if (sc->tree) ts_tree_delete(sc->tree);
+    free(sc);
+}
+
+/* Puts the symbol of one match in *sym. False: the match gives no symbol. */
+static bool sym_of(const Query *qq, const TSQueryMatch *m, const EdText *t, EdSymbol *sym) {
+    const char *kind = NULL;
+    uint32_t kind_len = 0;
+    TSNode name = { 0 };
+    bool have_name = false;
+    for (uint16_t i = 0; i < m->capture_count; i++) {
+        uint32_t len;
+        const char *cn = ts_query_capture_name_for_id(qq->q, m->captures[i].index, &len);
+        if (m->captures[i].index == qq->name_cap && !have_name) { name = m->captures[i].node; have_name = true; }
+        else if (len > 11 && !memcmp(cn, "definition.", 11)) { kind = cn + 11; kind_len = len - 11; }
     }
-    ts_query_cursor_delete(cur);
+    if (!have_name || !kind || !preds_ok(qq, m, t)) return false;
+    char text[TEXT_CAP];
+    bool cut;
+    int tl = node_text(t, name, text, TEXT_CAP, &cut);
+    int a = 0;
+    while (a < tl && (text[a] == ' ' || text[a] == '\t')) a++;
+    int e = a;
+    while (e < tl && text[e] != '\n') e++;
+    while (e > a && (text[e - 1] == ' ' || text[e - 1] == '\t' || text[e - 1] == '\r')) e--;
+    if (e == a) return false;
+    if (e - a > (int)sizeof sym->name - 1) {
+        e = a + (int)sizeof sym->name - 1;
+        while (e > a && ((unsigned char)text[e] & 0xC0) == 0x80) e--;   /* keep whole characters */
+    }
+    memcpy(sym->name, text + a, (size_t)(e - a));
+    sym->name[e - a] = 0;
+    uint32_t kl = kind_len < sizeof sym->kind - 1 ? kind_len : (uint32_t)sizeof sym->kind - 1;
+    memcpy(sym->kind, kind, kl);
+    sym->kind[kl] = 0;
+    TSPoint p = ts_node_start_point(name);
+    sym->line = (int)p.row;
+    sym->col = (int)p.column + a;
+    return true;
+}
+
+int edsyntax_scan_step(EdSymbolScan *sc, const EdSyntax *s, const EdText *t, EdSymbol *out, int cap, int *count,
+                       double budget_ms) {
+    if (!sc || !count) return 0;
+    if (sc->done) return 0;
+    if (s != sc->s || !s || s->version != sc->version) return -1;
+    uint64_t deadline = budget_ms > 0 ? plat_perf_counter() + (uint64_t)(budget_ms * (double)plat_perf_frequency() / 1000.0)
+                                      : UINT64_MAX;
+    int n = *count;
+    TSQueryMatch m;
+    bool more = true;
+    while (n < cap) {
+        if (!ts_query_cursor_next_match(sc->cur, &m)) { more = false; break; }
+        if (sym_of(sc->qq, &m, t, &out[n])) n++;
+        if (plat_perf_counter() >= deadline) break;
+    }
+    if (n >= cap) more = false;
+    *count = n;
+    if (more) return 1;
+    sc->done = true;
     qsort(out, (size_t)n, sizeof *out, sym_order);
     /* Remove the same symbol found by two patterns. */
     int k = 0;
     for (int i = 0; i < n; i++)
         if (!k || sym_order(&out[k - 1], &out[i]) != 0) out[k++] = out[i];
-    return k;
+    *count = k;
+    return 0;
+}
+
+int edsyntax_symbols(EdSyntax *s, const EdText *t, EdSymbol *out, int cap) {
+    if (cap <= 0) return 0;
+    EdSymbolScan *sc = edsyntax_scan_new(s);
+    if (!sc) return 0;
+    int n = 0;
+    edsyntax_scan_step(sc, s, t, out, cap, &n, 0);
+    edsyntax_scan_free(sc);
+    return n;
 }

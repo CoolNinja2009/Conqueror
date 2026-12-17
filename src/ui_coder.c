@@ -12,13 +12,28 @@
  *    and the preview pane draws nothing. active_tab() stays the folder tab below it.
  *
  * Three guards keep changes that are not saved: the close of a document, the close of the window (main.c turns the
- * close guard of Bare on), and the focus that leaves the preview. Every save goes through edfile_save_lines. */
+ * close guard of Bare on), and the focus that leaves the preview. Every save goes through edfile_save_text.
+ *
+ * External changes (docs/plans/m10-safe-saving.md, section 2.6): an EdWatch has a key (the uid) for each document
+ * with a path. When the identity, the size or the written time on the disk is not the same as info.disk, a check
+ * load reads the file (check_ticket). The same hash only updates info.disk (this covers the editor's own saves). A
+ * document without changes shows the new text (one undo step). A document with changes shows the change bar. A
+ * deleted file shows the deleted bar, and a renamed or moved file shows the moved bar. A Compare document is a
+ * read-only document with a unified diff: it has no path, no watch and no save.
+ *
+ * Large files (section 2.7): a file that is larger than 16 MB or that has a line longer than 32 KB opens in the
+ * large-file view (ui_bigtext.c) in the workspace, never in a BareDoc. The preview pane shows a notice. A change on
+ * disk shows the change bar with Reload only; Reload reads the file again with a new index. */
 #include "app.h"
 #include "ui_commands.h"
 #include "db.h"
+#include "ed/edbig.h"
+#include "ed/eddiff.h"
+#include "ed/edwatch.h"
 #include "ed/edfile.h"
 #include "ed/edsearch.h"
 #include "ed/edsyntax.h"
+#include "plat/plat_ui.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +42,14 @@
 #define IC_SAVE 0xE74E
 #define PREVIEW_DELAY 0.12          /* seconds after the focus stops on a file */
 #define PREVIEW_W 300.0f            /* the width of the preview pane (ui_panels.c) */
+
+/* The part of EdFileInfo that the user can change in the status line. */
+typedef struct EdFormat {
+    EdEncoding enc;
+    uint32_t code_page;
+    bool bom;
+    EdEol eol;
+} EdFormat;
 
 typedef struct EdDoc {
     uint32_t uid;
@@ -47,13 +70,45 @@ typedef struct EdDoc {
     bool go;                        /* select go_line, go_col and go_len when the text is there */
     int go_line, go_col, go_len;
     bool hex_on;                    /* the workspace shows the hex view of the file */
-    bool hex_tried;                 /* a file with a very long line opened the hex view by itself one time */
+    bool hex_tried;                 /* a binary large file opened the hex view by itself one time */
     UiHex *hex;
+    UiBig *big;                     /* the large-file view (ED_KIND_TOO_LARGE, ED_KIND_LARGE_LINE), in the workspace */
+    bool big_failed;                /* the large-file view could not start (no memory) */
+    double opened_at;               /* bare_time() when the document opened, or came into the workspace */
+    EdEolMap *map;                  /* the line endings of a file with mixed endings (owned), else NULL */
+    bool format_changed;            /* the encoding or the line endings differ from the file on disk */
+    EdFormat fmt0;                  /* the format of the file on disk: the last read or save */
+    EdEncoding enc_as;              /* a reopen forced this encoding (ED_ENC_UNKNOWN: find it) */
+    bool compare;                   /* a Compare document: no path, no watch, no save */
+    uint32_t compare_of;            /* a Compare document: the uid of its document */
+    bool watched;                   /* the watch has a key (uid) for this document */
+    uint64_t check_ticket;          /* a check load in work (0: none) */
+    int check_want;                 /* CHECK_*: what the check load is for */
+    EdLoad *disk;                   /* BAR_CHANGED: the file on disk, for Reload and Compare (owned) */
+    int bar;                        /* BAR_*: the bar above the editor */
+    wchar_t *moved_to;              /* BAR_MOVED: the new path (heap) */
+    double last_reload;             /* bare_time() of the last reload from the disk */
+    bool recheck;                   /* the rate limit held a check load until recheck_at */
+    double recheck_at;
+    int check_tries;                /* automatic check loads that failed after the last new state from the watch */
+    bool close_req;                 /* the Close button of a bar: ui_coder_frame closes the document (not the bar) */
 } EdDoc;
+
+/* What a check load is for, and the bars above the editor. */
+enum { CHECK_AUTO, CHECK_RELOAD, CHECK_COMPARE };
+enum { BAR_NONE, BAR_CHANGED, BAR_GONE, BAR_MOVED };
+#define RO_COMPARE 0x10000u         /* info.read_only of a Compare document (not an ED_RO_ bit) */
+#define RELOAD_GAP 1.0              /* seconds: a file that changes many times reloads at most this often */
+#define CHECK_GAP  2.0              /* seconds between two checks of all keys (no activation signal in Bare) */
+#define RETRY_GAP  1.0              /* seconds: the first new try of an automatic check load that failed */
+#define RETRY_MAX  30.0             /* seconds: each try waits two times longer, up to this gap */
 
 /* The workspace. */
 static struct {
     EdLoader *loader;
+    EdWatch *watch;                 /* the external changes of the files of the documents */
+    double last_check;              /* bare_time() of the last edwatch_check_all */
+    bool was_active;                /* the window was active in the last frame */
     EdDoc **docs;
     int count, cap, active;
     bool shown;
@@ -79,13 +134,26 @@ static struct {
 } P;
 
 /* The sheets. */
-enum { SHEET_NONE, SHEET_DOC, SHEET_WINDOW, SHEET_CHANGED };
+enum { SHEET_NONE, SHEET_DOC, SHEET_WINDOW, SHEET_CHANGED, SHEET_GONE, SHEET_ENCODING };
 enum { THEN_NONE, THEN_CLOSE, THEN_WINDOW };
 static struct {
     int kind;
     uint32_t doc;                   /* SHEET_DOC and SHEET_CHANGED */
-    int then;                       /* SHEET_CHANGED: what continues after Overwrite */
+    int then;                       /* SHEET_CHANGED, SHEET_GONE, SHEET_ENCODING: what continues after the save */
+    int bad_line, bad_col;          /* SHEET_ENCODING: the first character that the encoding cannot store (from 0) */
 } S;
+
+/* The menus of the status line (encoding, line endings). They open at the button, over the status line. */
+enum { MENU_C_NONE, MENU_C_ENCODING, MENU_C_EOL };
+static struct {
+    int kind;
+    uint32_t doc;
+    int frames;                     /* frames since it opened */
+    int hot;                        /* the item with the keyboard focus */
+    float h;                        /* the height of the menu in the last frame */
+    uint32_t seq;                   /* each opening is a new element, so that it springs out of its button */
+    BareRect enc_at, eol_at;        /* the buttons in the last frame */
+} M;
 
 /* The find bar's regular expressions (one EdRegex, on the UI thread). */
 static struct {
@@ -95,6 +163,10 @@ static struct {
     bool tried;                     /* query and flags were compiled */
     char err[320];
     bool slow, told;
+    bool replacing;                 /* the search of a replace (BARE_FIND_REPLACING) */
+    char sub_err[256];              /* the reason of the first replacement that failed in this replace ("" none) */
+    bool sub_failed;
+    char failed[400];               /* the text of f_failed */
 } F;
 
 /* Go to symbol: a picker in the style of the command palette (ui_palette.c). */
@@ -114,6 +186,10 @@ static struct {
     bool follow;                    /* scroll the hot row into the view */
     uint32_t seq;
     int frames;                     /* frames since it opened */
+    bool reading;                   /* the parse is not complete: the list shows "Reading the symbols…" */
+    EdSymbolScan *scan;             /* the collection of the symbols over several frames (NULL: not started) */
+    int raw;                        /* the symbols in all that the scan collected */
+    uint64_t until;                 /* plat_ticks_ms: the end of the wait for the parse */
 } Y;
 
 /* Escape: Bare uses the first Escape to remove the focus from a control, so bare_key_pressed does not always see
@@ -127,15 +203,31 @@ static const char *const NO_DOC = "Open a file in the editor first.";
 static int text_count(void *user) { return bare_doc_lines(((EdDoc *)user)->doc); }
 static const char *text_line(void *user, int line, int *len) { return bare_doc_line(((EdDoc *)user)->doc, line, len); }
 
-static bool modified(const EdDoc *d) { return d && d->doc && bare_doc_modified(d->doc); }
+/* A change of the text, or of the encoding or the line endings. All the guards use this. */
+static bool modified(const EdDoc *d) { return d && d->doc && (bare_doc_modified(d->doc) || d->format_changed); }
+
+static EdFormat format_of(const EdFileInfo *i) { return (EdFormat){ i->encoding, i->code_page, i->bom, i->eol }; }
+
+static bool format_same(EdFormat a, EdFormat b) {
+    return a.enc == b.enc && a.code_page == b.code_page && a.bom == b.bom && a.eol == b.eol;
+}
+
+/* Sets format_changed from the format now and the format of the file on disk. */
+static void format_update(EdDoc *d) { d->format_changed = !format_same(format_of(&d->info), d->fmt0); }
 static bool has_text(const EdDoc *d) { return d && d->loaded && d->doc && d->info.kind == ED_KIND_TEXT; }
+/* A file for the large-file view: larger than 16 MB, or with a line longer than 32 KB. */
+static bool is_big(const EdDoc *d) {
+    return d && d->loaded && !d->compare && (d->info.kind == ED_KIND_TOO_LARGE || d->info.kind == ED_KIND_LARGE_LINE);
+}
 
 static void wake(void *user) { (void)user; bare_wake(); }
 
 static void request(EdDoc *d) {
     wchar_t api[ADDR_MAX];
     path_for_api(api, ADDR_MAX, d->path);
-    d->ticket = W.loader ? edload_request(W.loader, api, d->load_flags) : 0;
+    d->ticket = !W.loader ? 0
+              : d->enc_as == ED_ENC_UNKNOWN ? edload_request(W.loader, api, d->load_flags)
+              : edload_request_as(W.loader, api, d->load_flags, d->enc_as);
     if (!d->ticket) {
         d->loaded = true;
         d->info.kind = ED_KIND_ERROR;
@@ -153,29 +245,45 @@ static EdDoc *doc_new(const wchar_t *path, const char *name, uint32_t flags) {
     else u8_from_w(d->name, sizeof d->name, path_leaf(path), -1);
     snprintf(d->label, sizeof d->label, "Text of \"%s\"", d->name);
     d->load_flags = flags;
+    d->opened_at = bare_time();
+    d->enc_as = ED_ENC_UNKNOWN;
     d->text = (EdText){ d, text_count, text_line };
     d->indent = (EdIndent){ false, 4 };
     request(d);
     return d;
 }
 
+/* Stops the check load and removes the change bar and its data. */
+static void check_stop(EdDoc *d) {
+    if (d->check_ticket && W.loader) edload_cancel(W.loader, d->check_ticket);
+    d->check_ticket = 0;
+    d->recheck = false;
+    edload_free(d->disk);
+    d->disk = NULL;
+    free(d->moved_to);
+    d->moved_to = NULL;
+    d->bar = BAR_NONE;
+}
+
 static void doc_free(EdDoc *d) {
     if (!d) return;
     if (d->ticket && W.loader) edload_cancel(W.loader, d->ticket);
+    if (d->watched) edwatch_set(W.watch, d->uid, NULL);
+    check_stop(d);
     if (d->doc) {
         bare_doc_watch(d->doc, NULL, NULL);
         bare_doc_free(d->doc);
     }
     edsyntax_free(d->syn);
     ui_hex_free(d->hex);
+    ui_big_free(d->big);   /* it stops the worker of the large-file view */
+    ed_eolmap_free(d->map);
     free(d->path);
     free(d);
 }
 
-/* Reads the file again (a document without changes, after a folder replace changed the file). */
-static void reload(EdDoc *d) {
-    if (d->ticket && W.loader) edload_cancel(W.loader, d->ticket);
-    d->ticket = 0;
+/* Frees the text of the document and its data from the disk: a new load result follows. */
+static void drop_text(EdDoc *d) {
     if (d->doc) {
         bare_doc_watch(d->doc, NULL, NULL);
         bare_doc_free(d->doc);
@@ -187,9 +295,24 @@ static void reload(EdDoc *d) {
     d->comment[0] = 0;
     ui_hex_free(d->hex);   /* the hex view opens again with the new size */
     d->hex = NULL;
+    ui_big_free(d->big);   /* the large-file view opens again with the new file */
+    d->big = NULL;
+    d->big_failed = false;
+    d->hex_tried = false;
     d->loaded = false;
     memset(&d->info, 0, sizeof d->info);
+    ed_eolmap_free(d->map);
+    d->map = NULL;
+    d->format_changed = false;
     d->err = PLAT_ERR_SUCCESS;
+}
+
+/* Reads the file again (a document without changes, after a folder replace changed the file). */
+static void reload(EdDoc *d) {
+    if (d->ticket && W.loader) edload_cancel(W.loader, d->ticket);
+    d->ticket = 0;
+    check_stop(d);
+    drop_text(d);
     request(d);
 }
 
@@ -212,6 +335,11 @@ static void adopt(EdDoc *d, EdLoad *r) {
     d->doc = bare_doc_create();
     if (!d->doc) { d->info.kind = ED_KIND_ERROR; d->err = PLAT_ERR_NOT_ENOUGH_MEMORY; return; }
     bare_doc_set_text(d->doc, r->text, (int)r->len);
+    ed_eolmap_free(d->map);
+    d->map = r->map;   /* the document owns the map now */
+    r->map = NULL;
+    d->fmt0 = format_of(&d->info);
+    d->format_changed = false;
     int n = 0;
     const char *first = bare_doc_lines(d->doc) ? bare_doc_line(d->doc, 0, &n) : "";
     char line0[256];
@@ -315,6 +443,7 @@ static void preview_to_workspace(bool toast) {
     if (!P.doc || !P.owned) return;
     if (!docs_add(P.doc)) return;   /* no memory: it stays the preview's, so nothing is lost */
     P.owned = false;
+    P.doc->opened_at = bare_time();
     if (toast) app_toast("\"%s\" has changes that are not saved. It stays open in the editor.", P.doc->name);
 }
 
@@ -404,9 +533,38 @@ static TokLook tok_look(int tok) {
 /* The colours change with the look, without a change of the document. */
 static uint64_t look_key(void) { return (uint64_t)(L.dark ? 1 : 0) | (app.high_contrast ? 2u : 0u); }
 
+/* The colours of a Compare document: "-" lines (the file on disk), "+" lines (the editor) and "@@" headers. Each
+ * colour has a contrast of 4.5:1 or more on the surfaces of the editor. High contrast: the text colour, the "-"
+ * lines struck through and the headers bold. */
+static int compare_spans(const BareDoc *doc, int line, BareHighlight *out) {
+    int n = 0;
+    const char *s = bare_doc_line(doc, line, &n);
+    if (n <= 0) return 0;
+    bool head = line < 2 && n >= 3 && (!strncmp(s, "---", 3) || !strncmp(s, "+++", 3));
+    char c = head ? 'h' : s[0];
+    if (c != '-' && c != '+' && c != '@' && c != 'h') return 0;
+    BareHighlight h = { .start = 0, .end = n };
+    if (app.high_contrast) {
+        if (c == '-') h.strike = true;
+        else if (c == '@' || c == 'h') h.weight = BARE_BOLD;
+        else return 0;
+    } else if (c == '-') {
+        h.color = L.dark ? BARE_RGB(245, 140, 140) : BARE_RGB(170, 30, 30);
+        h.background = L.dark ? BARE_RGBA(240, 80, 80, 36) : BARE_RGBA(220, 40, 40, 24);
+    } else if (c == '+') {
+        h.color = L.dark ? BARE_RGB(130, 215, 130) : BARE_RGB(0, 110, 0);
+        h.background = L.dark ? BARE_RGBA(80, 200, 80, 32) : BARE_RGBA(40, 160, 40, 24);
+    } else {
+        h.color = L.dark ? BARE_RGB(110, 180, 255) : BARE_RGB(0, 60, 190);
+        h.weight = c == 'h' ? BARE_BOLD : 0;
+    }
+    out[0] = h;
+    return 1;
+}
+
 static int line_spans(void *user, const BareDoc *doc, int line, BareHighlight *out, int cap) {
-    (void)doc;
     EdDoc *d = user;
+    if (d->compare && cap > 0) return compare_spans(doc, line, out);
     if (!d->syn || cap <= 0) return 0;
     EdSpan sp[128];
     int n = edsyntax_spans(d->syn, &d->text, line, sp, cap < 128 ? cap : 128);
@@ -425,7 +583,8 @@ static int line_spans(void *user, const BareDoc *doc, int line, BareHighlight *o
 
 static const char *f_prepare(void *user, const char *query, int flags) {
     (void)user;
-    flags &= ED_FIND_CASE | ED_FIND_WORD | ED_FIND_REGEX;
+    bool replacing = (flags & BARE_FIND_REPLACING) != 0;
+    flags &= ED_FIND_CASE | ED_FIND_WORD | ED_FIND_REGEX;   /* the cache key: without BARE_FIND_REPLACING */
     if (!F.tried || strcmp(query, F.query) != 0 || flags != F.flags) {
         edregex_free(F.re);
         F.re = NULL;
@@ -438,9 +597,15 @@ static const char *f_prepare(void *user, const char *query, int flags) {
         if (!F.re) snprintf(F.err, sizeof F.err, "The pattern is not valid: %s", why);
     }
     if (!F.re) return F.err;
+    F.replacing = replacing;
+    if (replacing) {   /* a replace searches again, with more time; f_failed tells if it is not complete */
+        F.slow = F.told = false;
+        F.sub_failed = false;
+        F.sub_err[0] = 0;
+    }
     if (F.slow) return "The pattern is too slow. The search stopped.";
     edregex_clear_stopped(F.re);
-    edregex_time_limit(F.re, 250);   /* one pass through the document */
+    edregex_time_limit(F.re, replacing ? 3000 : 250);   /* one pass through the document */
     return NULL;
 }
 
@@ -455,10 +620,37 @@ static bool f_match(void *user, const char *line, int len, int from, int *start,
 static int f_replace(void *user, const char *line, int len, int start, int end, const char *with, char *out, int cap) {
     (void)user;
     (void)end;
-    return F.re ? edregex_substitute(F.re, line, len, start, with, out, cap) : -1;
+    if (!F.re) return -1;
+    /* The time limit is for the search; the anchored match of a replacement at a known match has none. */
+    edregex_time_limit(F.re, 0);
+    int k = edregex_substitute(F.re, line, len, start, with, out, cap);
+    if (k < 0 && !F.sub_failed) {
+        F.sub_failed = true;
+        if (!edregex_error(F.re, F.sub_err, sizeof F.sub_err)) F.sub_err[0] = 0;
+    }
+    return k;
 }
 
-static const BareFinder finder = { NULL, f_prepare, f_match, f_replace };
+/* After the search of a replace and its replacement texts: why Bare must replace nothing (NULL: go on). */
+static const char *f_failed(void *user) {
+    (void)user;
+    if (!F.replacing) return NULL;
+    if (F.slow) {
+        F.told = true;   /* the find bar shows this text: no toast */
+        return "The pattern is too slow. Nothing was replaced.";
+    }
+    if (F.re && edregex_stopped(F.re)) return "The pattern is too slow. Nothing was replaced.";
+    if (F.sub_failed) {
+        if (F.sub_err[0])
+            snprintf(F.failed, sizeof F.failed, "The replacement is not valid: %s. Nothing was replaced.", F.sub_err);
+        else
+            snprintf(F.failed, sizeof F.failed, "The replacement is not valid. Nothing was replaced.");
+        return F.failed;
+    }
+    return NULL;
+}
+
+static const BareFinder finder = { NULL, f_prepare, f_match, f_replace, f_failed };
 
 /* ---- saving ---------------------------------------------------------------------------------------------------- */
 
@@ -473,8 +665,8 @@ static void open_sheet(int kind, uint32_t doc, int then) {
 }
 
 static const char *read_only_reason(uint32_t ro) {
-    if (ro & ED_RO_ENCODING) return "Read-only: this file is not UTF-8.";
-    if (ro & ED_RO_EOL) return "Read-only: this file has mixed line endings.";
+    if (ro & RO_COMPARE) return "Read-only: this is a comparison, not a file.";
+    if (ro & ED_RO_ENCODING) return "Read-only: the editor cannot keep the bytes of this file unchanged.";
     if (ro & ED_RO_ATTR) return "Read-only: the file has the read-only attribute.";
     if (ro & ED_RO_LINKS) return "Read-only: the file has more than one hard link.";
     if (ro & ED_RO_COPY) return "Read-only: this is a copy from the archive.";
@@ -482,8 +674,8 @@ static const char *read_only_reason(uint32_t ro) {
 }
 
 static const char *save_reason_ro(uint32_t ro) {
-    if (ro & ED_RO_ENCODING) return "the file is not UTF-8";
-    if (ro & ED_RO_EOL) return "the file has mixed line endings";
+    if (ro & RO_COMPARE) return "it is a comparison, not a file";
+    if (ro & ED_RO_ENCODING) return "the editor cannot keep the bytes of this file unchanged";
     if (ro & ED_RO_COPY) return "it is a copy from the archive";
     return "the file is read-only";
 }
@@ -503,24 +695,37 @@ static void save_failed(const EdDoc *d, const char *reason) {
     app_toast("\"%s\" was not saved: %s. The file on disk did not change.", d->name, reason);
 }
 
-/* Saves one document. force: "Overwrite" after "changed on disk". then: what continues after Overwrite. */
+/* Saves one document. force: "Overwrite" after "changed on disk", or "Save again" after "no longer on the disk"
+ * (this writes also a document without changes). then: what continues after Overwrite. */
 static int save_doc(EdDoc *d, bool force, int then) {
     if (!has_text(d)) { app_toast("%s", NO_DOC); return SAVE_FAILED; }
     if (d->info.read_only) { save_failed(d, save_reason_ro(d->info.read_only)); return SAVE_FAILED; }
     char said[NAME_MAX_U8 + 16];
     snprintf(said, sizeof said, "Saved \"%s\".", d->name);
-    if (!bare_doc_modified(d->doc)) { bare_announce(said, false); return SAVE_DONE; }
+    if (!modified(d) && !force) { bare_announce(said, false); return SAVE_DONE; }
     wchar_t api[ADDR_MAX];
     path_for_api(api, ADDR_MAX, d->path);
-    PlatErr err = PLAT_ERR_SUCCESS;
-    EdSave r = edfile_save_lines(api, &d->info, &d->text, force, &err);
+    EdSaveArgs sa = { .text = &d->text, .map = &d->map, .force = force };
+    EdSave r = edfile_save_text(api, &d->info, &sa);
+    PlatErr err = sa.err;
     switch (r) {
     case ED_SAVE_OK:
         bare_doc_mark_saved(d->doc);
+        d->fmt0 = format_of(&d->info);
+        d->format_changed = false;
+        check_stop(d);   /* a check load of before the save is out of date; the bars are answered */
         bare_announce(said, false);
         return SAVE_DONE;
     case ED_SAVE_CHANGED:
         open_sheet(SHEET_CHANGED, d->uid, then);
+        return SAVE_ASKED;
+    case ED_SAVE_GONE:
+        open_sheet(SHEET_GONE, d->uid, then);
+        return SAVE_ASKED;
+    case ED_SAVE_ENCODING:
+        open_sheet(SHEET_ENCODING, d->uid, then);
+        S.bad_line = sa.bad_line;
+        S.bad_col = sa.bad_col;
         return SAVE_ASKED;
     case ED_SAVE_READ_ONLY: save_failed(d, "the file is read-only"); return SAVE_FAILED;
     case ED_SAVE_TOO_LARGE: save_failed(d, "the text is larger than 16 MB"); return SAVE_FAILED;
@@ -539,11 +744,19 @@ int ui_coder_unsaved(void) {
     return n;
 }
 
+/* Writes at most cap paths and returns how many documents have changes: a return above cap asks again with more
+ * room. */
 int ui_coder_unsaved_paths(const wchar_t **out, int cap) {
     int n = 0;
-    for (int i = 0; i < W.count && n < cap; i++)
-        if (modified(W.docs[i])) out[n++] = W.docs[i]->path;
-    if (P.doc && P.owned && modified(P.doc) && n < cap) out[n++] = P.doc->path;
+    for (int i = 0; i < W.count; i++) {
+        if (!modified(W.docs[i])) continue;
+        if (n < cap) out[n] = W.docs[i]->path;
+        n++;
+    }
+    if (P.doc && P.owned && modified(P.doc)) {
+        if (n < cap) out[n] = P.doc->path;
+        n++;
+    }
     return n;
 }
 
@@ -577,6 +790,471 @@ void ui_coder_window_close(void) {
     if (!ui_coder_unsaved()) { bare_window_close(); return; }
     ui_coder_show(true);
     open_sheet(SHEET_WINDOW, 0, THEN_NONE);
+}
+
+/* ---- external changes (docs/plans/m10-safe-saving.md, section 2.6) -------------------------------------------- */
+
+static const char *const TOO_DIFFERENT = "The texts are too different to compare here.";
+
+static bool same_disk(const PlatFileInfo *a, const PlatFileInfo *b) {
+    return plat_same_file(a, b) && a->size == b->size && a->written == b->written;
+}
+
+/* The watch gets the key of a document with a path after its first load (not archive copies, not Compare). */
+static void watch_sync(EdDoc *d) {
+    if (!d || d->watched || !d->loaded || d->compare || (d->load_flags & ED_LOAD_COPY) || !W.watch) return;
+    wchar_t api[ADDR_MAX];
+    path_for_api(api, ADDR_MAX, d->path);
+    edwatch_set(W.watch, d->uid, api);
+    d->watched = true;
+}
+
+static void bar_text(const EdDoc *d, char *out, int cap) {
+    if (d->bar == BAR_CHANGED && d->big) {   /* the large-file view has no changes */
+        snprintf(out, (size_t)cap, "\"%s\" changed on disk.", d->name);
+    } else if (d->bar == BAR_CHANGED) {
+        snprintf(out, (size_t)cap, "\"%s\" changed on disk. Your changes are not saved.", d->name);
+    } else if (d->bar == BAR_MOVED) {
+        char to[2048];
+        u8_from_w(to, sizeof to, d->moved_to ? d->moved_to : L"", -1);
+        snprintf(out, (size_t)cap, "\"%s\" was renamed or moved to \"%s\".", d->name, to);
+    } else {
+        snprintf(out, (size_t)cap, "\"%s\" is no longer on the disk.", d->name);
+    }
+}
+
+/* Shows a bar and tells it to a screen reader. */
+static void bar_set(EdDoc *d, int bar) {
+    d->bar = bar;
+    char msg[NAME_MAX_U8 + 2200];
+    bar_text(d, msg, sizeof msg);
+    bare_announce(msg, false);
+}
+
+/* Asks the loader for the file on disk. An automatic check of a document without changes waits until RELOAD_GAP
+ * after the last reload. A new request replaces an older one (that one can have read an older state). */
+static void check_request(EdDoc *d, int want) {
+    if (!W.loader || d->compare) return;
+    double now = bare_time();
+    if (want == CHECK_AUTO && !modified(d) && d->last_reload > 0 && now - d->last_reload < RELOAD_GAP) {
+        d->recheck = true;
+        d->recheck_at = d->last_reload + RELOAD_GAP;
+        bare_wake_in((float)(d->recheck_at - now) + 0.02f);
+        return;
+    }
+    if (d->check_ticket) {
+        if (d->check_want > want) want = d->check_want;
+        edload_cancel(W.loader, d->check_ticket);
+    }
+    d->recheck = false;
+    wchar_t api[ADDR_MAX];
+    path_for_api(api, ADDR_MAX, d->path);
+    d->check_ticket = d->enc_as == ED_ENC_UNKNOWN ? edload_request(W.loader, api, d->load_flags)
+                    : edload_request_as(W.loader, api, d->load_flags, d->enc_as);
+    d->check_want = want;
+    if (!d->check_ticket && want != CHECK_AUTO)
+        app_toast("\"%s\" could not be read: %s.", d->name, err_reason(PLAT_ERR_NOT_ENOUGH_MEMORY, false));
+}
+
+/* Shows the text of the file on disk (r: owned; the caller took it from d->disk first). A document with text gets
+ * it as one undo step, so Ctrl+Z gives back the text of before. The caret stays on its line, so the view stays
+ * where it was when the caret was on the screen. Another document takes the load result as it is. */
+static void apply_reload(EdDoc *d, EdLoad *r) {
+    bool as_text = d->doc && r->info.kind == ED_KIND_TEXT && r->text && r->len <= (size_t)ED_TEXT_MAX;
+    if (as_text && r->info.read_only && modified(d)) {
+        /* A read-only document blocks Undo in Bare, so Ctrl+Z could not give back the user's text. Keep the text
+         * and the change bar: Compare and Keep my changes still work. */
+        app_toast("\"%s\" on disk now opens read-only. Reload would lose your changes, so your changes stay.", d->name);
+        if (d->check_ticket && W.loader) edload_cancel(W.loader, d->check_ticket);
+        d->check_ticket = 0;
+        d->recheck = false;
+        edload_free(d->disk);
+        d->disk = r;
+        if (d->bar != BAR_CHANGED) bar_set(d, BAR_CHANGED);
+        return;
+    }
+    check_stop(d);
+    d->last_reload = bare_time();
+    if (!as_text) {
+        if (modified(d)) {   /* never drop the user's text: the document stays as it is */
+            app_toast("\"%s\" changed on disk, and the editor cannot show it as text. Your changes stay.", d->name);
+            edload_free(r);
+            return;
+        }
+        drop_text(d);
+        adopt(d, r);
+        edload_free(r);
+        return;
+    }
+    BareTextPos caret = bare_doc_caret(d->doc);
+    /* Only the part between the same start and the same end changes: the undo step and its selection stay small. */
+    int on = 0;
+    const char *old = bare_doc_text(d->doc, &on);
+    size_t olen = on > 0 ? (size_t)on : 0, nlen = r->len, pre = 0, suf = 0;
+    while (pre < olen && pre < nlen && old[pre] == r->text[pre]) pre++;
+    while (pre > 0 && ((pre < olen && ((uint8_t)old[pre] & 0xC0) == 0x80) || (pre < nlen && ((uint8_t)r->text[pre] & 0xC0) == 0x80)))
+        pre--;   /* a UTF-8 character stays whole */
+    while (suf < olen - pre && suf < nlen - pre && old[olen - 1 - suf] == r->text[nlen - 1 - suf]) suf++;
+    while (suf > 0 && ((uint8_t)old[olen - suf] & 0xC0) == 0x80) suf--;
+    if (pre < olen || pre < nlen) {
+        BareTextPos a = { 0, 0 }, b;
+        for (size_t i = 0; i < pre; i++) {
+            if (old[i] == '\n') { a.line++; a.col = 0; } else a.col++;
+        }
+        b = a;
+        for (size_t i = pre; i < olen - suf; i++) {
+            if (old[i] == '\n') { b.line++; b.col = 0; } else b.col++;
+        }
+        size_t n = nlen - suf - pre;
+        char *part = malloc(n + 1);
+        if (!part) {   /* no memory: the change bar stays, with the file on disk for a later Reload */
+            d->disk = r;
+            d->bar = BAR_CHANGED;
+            return;
+        }
+        memcpy(part, r->text + pre, n);
+        part[n] = 0;
+        bare_doc_select(d->doc, a, b);
+        bare_doc_insert(d->doc, part);
+        free(part);
+    }
+    bare_doc_mark_saved(d->doc);
+    int lines = 0, len = 0;
+    d->info = r->info;
+    d->err = r->err;
+    ed_eolmap_free(d->map);
+    d->map = r->map;   /* the document owns the map now */
+    r->map = NULL;
+    d->fmt0 = format_of(&d->info);
+    d->format_changed = false;
+    ui_hex_free(d->hex);   /* the hex view opens again with the new bytes */
+    d->hex = NULL;
+    lines = bare_doc_lines(d->doc);
+    if (caret.line >= lines) caret.line = lines > 0 ? lines - 1 : 0;
+    bare_doc_line(d->doc, caret.line, &len);
+    if (caret.col > len) caret.col = len;
+    bare_doc_select(d->doc, caret, caret);
+    edload_free(r);
+}
+
+/* A growing text for the Compare document. */
+typedef struct Out { char *s; size_t len, cap; bool failed; } Out;
+
+static void out_add(Out *o, const char *s, size_t n) {
+    if (o->failed) return;
+    if (o->len + n + 1 > o->cap) {
+        size_t cap = o->cap ? o->cap * 2 : 4096;
+        while (cap < o->len + n + 1) cap *= 2;
+        if (cap > (size_t)ED_TEXT_MAX + 1) cap = (size_t)ED_TEXT_MAX + 1;
+        if (o->len + n + 1 > cap) { o->failed = true; return; }
+        char *p = realloc(o->s, cap);
+        if (!p) { o->failed = true; return; }
+        o->s = p;
+        o->cap = cap;
+    }
+    memcpy(o->s + o->len, s, n);
+    o->len += n;
+    o->s[o->len] = 0;
+}
+
+static void out_line(Out *o, char mark, const char *s, int n) {
+    out_add(o, &mark, 1);
+    out_add(o, s, (size_t)(n > 0 ? n : 0));
+    out_add(o, "\n", 1);
+}
+
+/* The lines of one side of the comparison. */
+typedef struct Side { const char **s; int *n; uint64_t *h; int count; } Side;
+
+static void side_free(Side *x) { free((void *)x->s); free(x->n); free(x->h); }
+
+static bool side_alloc(Side *x, int count) {
+    x->count = count;
+    x->s = malloc(sizeof *x->s * (size_t)(count ? count : 1));
+    x->n = malloc(sizeof *x->n * (size_t)(count ? count : 1));
+    x->h = malloc(sizeof *x->h * (size_t)(count ? count : 1));
+    return x->s && x->n && x->h;
+}
+
+/* A unified diff with three lines of context: "-" the file on disk (a), "+" the editor (b). */
+#define CONTEXT 3
+static void unified(Out *o, const Side *a, const Side *b, const EdDiffOp *ops, int n) {
+    for (int i = 0; i < n;) {
+        if (ops[i].kind == ED_DIFF_SAME) { i++; continue; }
+        int first = i, last = i;   /* changes with 6 or fewer same lines between them make one hunk */
+        while (last + 2 < n && ops[last + 1].an <= 2 * CONTEXT) last += 2;
+        int pre = first > 0 ? (ops[first - 1].an < CONTEXT ? ops[first - 1].an : CONTEXT) : 0;
+        int post = last + 1 < n ? (ops[last + 1].an < CONTEXT ? ops[last + 1].an : CONTEXT) : 0;
+        int a0 = ops[first].a - pre, b0 = ops[first].b - pre;
+        int ac = ops[last].a + ops[last].an + post - a0, bc = ops[last].b + ops[last].bn + post - b0;
+        char head[96];
+        int k = snprintf(head, sizeof head, "@@ -%d,%d +%d,%d @@\n", ac ? a0 + 1 : a0, ac, bc ? b0 + 1 : b0, bc);
+        out_add(o, head, (size_t)k);
+        for (int x = a0; x < ops[first].a; x++) out_line(o, ' ', a->s[x], a->n[x]);
+        for (int j = first; j <= last; j++) {
+            const EdDiffOp *p = &ops[j];
+            if (p->kind == ED_DIFF_SAME) {
+                for (int x = 0; x < p->an; x++) out_line(o, ' ', a->s[p->a + x], a->n[p->a + x]);
+            } else {
+                for (int x = 0; x < p->an; x++) out_line(o, '-', a->s[p->a + x], a->n[p->a + x]);
+                for (int x = 0; x < p->bn; x++) out_line(o, '+', b->s[p->b + x], b->n[p->b + x]);
+            }
+        }
+        int ae = ops[last].a + ops[last].an;
+        for (int x = ae; x < ae + post; x++) out_line(o, ' ', a->s[x], a->n[x]);
+        i = last + 1;
+    }
+}
+
+/* Opens a Compare document for d: the file on disk (r) and the text of the editor. */
+static void compare_open(EdDoc *d, const EdLoad *r) {
+    if (!has_text(d) || r->info.kind != ED_KIND_TEXT || !r->text) { app_toast("%s", TOO_DIFFERENT); return; }
+    Side a = { 0 }, b = { 0 };
+    int an = 1;
+    for (size_t i = 0; i < r->len; i++) an += r->text[i] == '\n';
+    bool ok = side_alloc(&a, an) && side_alloc(&b, bare_doc_lines(d->doc));
+    for (size_t i = 0, start = 0, k = 0; ok && i <= r->len; i++) {
+        if (i < r->len && r->text[i] != '\n') continue;
+        a.s[k] = r->text + start;
+        a.n[k] = (int)(i - start);
+        a.h[k] = ed_hash(ED_HASH_START, a.s[k], (size_t)a.n[k]);
+        k++;
+        start = i + 1;
+    }
+    for (int i = 0; ok && i < b.count; i++) {
+        b.s[i] = bare_doc_line(d->doc, i, &b.n[i]);
+        b.h[i] = ed_hash(ED_HASH_START, b.s[i], (size_t)(b.n[i] > 0 ? b.n[i] : 0));
+    }
+    EdDiffOp *ops = NULL;
+    int n = ok ? eddiff_lines(a.h, a.count, b.h, b.count, &ops) : -1;
+    bool any = false;
+    for (int i = 0; i < n && !any; i++) any = ops[i].kind == ED_DIFF_CHANGE;
+    Out o = { 0 };
+    if (any) {
+        char head[NAME_MAX_U8 + 32];
+        int k = snprintf(head, sizeof head, "--- %s (the file on disk)\n", d->name);
+        out_add(&o, head, (size_t)k);
+        k = snprintf(head, sizeof head, "+++ %s (the editor)\n", d->name);
+        out_add(&o, head, (size_t)k);
+        unified(&o, &a, &b, ops, n);
+        if (!o.failed && o.len && o.s[o.len - 1] == '\n') o.s[--o.len] = 0;
+    }
+    free(ops);
+    side_free(&a);
+    side_free(&b);
+    if (n >= 0 && !any) { app_toast("The file on disk and the editor have the same text."); return; }
+    if (n < 0 || o.failed || !o.s) { free(o.s); app_toast("%s", TOO_DIFFERENT); return; }
+    for (int i = W.count - 1; i >= 0; i--)   /* a new comparison replaces the old one of the same document */
+        if (W.docs[i]->compare && W.docs[i]->compare_of == d->uid) close_doc(W.docs[i]);
+    if (W.count >= ED_DOCS_MAX) {
+        free(o.s);
+        app_toast("Close a document first. The editor opens 32 documents at most.");
+        return;
+    }
+    EdDoc *c = calloc(1, sizeof *c);
+    if (c) c->path = w_dup(L"");
+    if (c && c->path) c->doc = bare_doc_create();
+    if (!c || !c->doc || !docs_add(c)) {
+        doc_free(c);
+        free(o.s);
+        return;
+    }
+    c->uid = ++W.next_uid;
+    snprintf(c->name, sizeof c->name, "Compare: %s", d->name);
+    snprintf(c->label, sizeof c->label, "Text of \"%s\"", c->name);
+    c->compare = true;
+    c->compare_of = d->uid;
+    c->loaded = true;
+    c->info.kind = ED_KIND_TEXT;
+    c->info.read_only = RO_COMPARE;
+    c->info.encoding = ED_ENC_UTF8;
+    c->info.eol = c->info.new_eol = ED_EOL_LF;
+    c->enc_as = ED_ENC_UNKNOWN;
+    c->fmt0 = format_of(&c->info);
+    c->text = (EdText){ c, text_count, text_line };
+    c->indent = (EdIndent){ false, 4 };
+    bare_doc_set_text(c->doc, o.s, (int)o.len);
+    free(o.s);
+    W.shown = false;
+    ui_coder_show(true);
+}
+
+/* The result of a check load. */
+static void on_check(EdDoc *d, EdLoad *r, int want) {
+    if (r->info.kind == ED_KIND_ERROR) {   /* the watch tells when the file is gone */
+        if (want != CHECK_AUTO) {
+            app_toast("\"%s\" could not be read: %s.", d->name, err_reason(r->err, false));
+        } else {
+            /* For example, the writer still has the file open without read sharing. The watch posts this state one
+             * time only, so the check tries again, with a longer gap each time. */
+            double gap = RETRY_GAP;
+            for (int i = 0; i < d->check_tries && gap < RETRY_MAX; i++) gap *= 2.0;
+            if (gap > RETRY_MAX) gap = RETRY_MAX;
+            d->check_tries++;
+            d->recheck = true;
+            d->recheck_at = bare_time() + gap;
+            bare_wake_in((float)gap + 0.02f);
+        }
+        edload_free(r);
+        return;
+    }
+    d->check_tries = 0;
+    if (want == CHECK_COMPARE) {
+        compare_open(d, r);
+        edload_free(r);
+        return;
+    }
+    if (want == CHECK_RELOAD) {
+        apply_reload(d, r);
+        return;
+    }
+    bool same = r->info.kind == d->info.kind && r->info.hash == d->info.hash && r->info.disk.size == d->info.disk.size;
+    if (same) {   /* the editor's own save, or a write of the same bytes: the identity and the time can be new */
+        d->info.disk = r->info.disk;
+        if (d->bar == BAR_CHANGED) {
+            edload_free(d->disk);
+            d->disk = NULL;
+            d->bar = BAR_NONE;
+        }
+        edload_free(r);
+        return;
+    }
+    if (!modified(d)) {
+        char msg[NAME_MAX_U8 + 64];
+        snprintf(msg, sizeof msg, "\"%s\" changed on disk. The editor shows the new text.", d->name);
+        apply_reload(d, r);
+        bare_announce(msg, false);
+        return;
+    }
+    edload_free(d->disk);
+    d->disk = r;   /* for Reload and Compare */
+    if (d->bar != BAR_CHANGED) bar_set(d, BAR_CHANGED);
+}
+
+/* A new state of the file of a document. */
+static void on_event(EdDoc *d, const EdWatchEvent *e) {
+    if (!d || !d->loaded || d->ticket || d->compare) return;   /* a load in work reads the newest state */
+    if (e->exists) {
+        if (d->bar == BAR_GONE || d->bar == BAR_MOVED) {   /* the file is there again */
+            free(d->moved_to);
+            d->moved_to = NULL;
+            d->bar = BAR_NONE;
+        }
+        if (same_disk(&e->now, &d->info.disk)) return;
+        if (d->big) {   /* the large-file view: Reload reads the file again (a new index); no check load */
+            if (d->bar != BAR_CHANGED) bar_set(d, BAR_CHANGED);
+            return;
+        }
+        d->check_tries = 0;
+        check_request(d, CHECK_AUTO);
+        return;
+    }
+    if (!has_text(d)) return;   /* a notice or the hex view: nothing to keep */
+    if (d->check_ticket && W.loader) edload_cancel(W.loader, d->check_ticket);
+    d->check_ticket = 0;
+    d->recheck = false;
+    edload_free(d->disk);
+    d->disk = NULL;
+    free(d->moved_to);
+    d->moved_to = e->moved_to ? w_dup(e->moved_to) : NULL;
+    bar_set(d, d->moved_to ? BAR_MOVED : BAR_GONE);
+}
+
+/* The document takes the new path of its file. */
+static void use_new_path(EdDoc *d) {
+    if (!d->moved_to) return;
+    free(d->path);
+    d->path = d->moved_to;
+    d->moved_to = NULL;
+    u8_from_w(d->name, sizeof d->name, path_leaf(d->path), -1);
+    snprintf(d->label, sizeof d->label, "Text of \"%s\"", d->name);
+    if (W.watch) {
+        wchar_t api[ADDR_MAX];
+        path_for_api(api, ADDR_MAX, d->path);
+        edwatch_set(W.watch, d->uid, api);
+        d->watched = true;
+    }
+    d->bar = BAR_NONE;
+}
+
+/* A button of a bar: 0, 1 or 2 from the left. */
+static void bar_act(EdDoc *d, int k) {
+    int bar = d->bar;
+    if (bar == BAR_CHANGED && d->disk) {
+        if (k == 0) {
+            compare_open(d, d->disk);
+        } else if (k == 1) {
+            EdLoad *r = d->disk;
+            d->disk = NULL;
+            apply_reload(d, r);
+        } else {   /* Keep my changes: the next save writes without the changed-on-disk sheet; the map stays */
+            d->info.disk = d->disk->info.disk;
+            d->info.hash = d->disk->info.hash;
+            edload_free(d->disk);
+            d->disk = NULL;
+            d->bar = BAR_NONE;
+        }
+    } else if (bar == BAR_CHANGED && d->big) {   /* the large-file view: Reload only */
+        if (k == 0) reload(d);
+    } else if (bar == BAR_GONE) {
+        if (k == 0) save_doc(d, true, THEN_NONE);   /* makes the file again at the same path */
+        else { d->close_req = true; bare_wake(); }  /* the frame draws d after the bar: ui_coder_frame closes it */
+    } else if (bar == BAR_MOVED) {
+        if (k == 0) use_new_path(d);
+        else { free(d->moved_to); d->moved_to = NULL; d->bar = BAR_NONE; }
+    }
+    if (W.shown && by_uid(d->uid)) W.focus_next = true;
+}
+
+/* The bar above the editor: a row in the workspace, a compact block in the preview pane. */
+static void bar_view(EdDoc *d, bool compact) {
+    if (!d || d->bar == BAR_NONE) return;
+    char msg[NAME_MAX_U8 + 2200];
+    bar_text(d, msg, sizeof msg);
+    const char *b[3] = { 0 };
+    if (d->bar == BAR_CHANGED && d->big) b[0] = "Reload";
+    else if (d->bar == BAR_CHANGED) b[0] = "Compare", b[1] = "Reload", b[2] = "Keep my changes";
+    else if (d->bar == BAR_GONE) b[0] = "Save again", b[1] = "Close";
+    else b[0] = "Use the new path", b[1] = "Keep the old path";
+    static const char *const ids[3] = { "cbar_b0", "cbar_b1", "cbar_b2" };
+    int pressed = -1;
+    BareColor tint = alpha_of(L.warn, L.dark ? 46 : 40);
+    uint32_t key = d->uid * 2u + (compact ? 1u : 0u);
+    if (!compact) {
+        bare_row(.id = BARE_IDI("coder_bar", key), .width = BARE_GROW, .pad = { 7, 8, 7, 14 }, .gap = 10,
+                 .align = BARE_CENTER, .radius = L.liquid ? 12.0f : 4.0f, .color = tint, .border = 1,
+                 .border_color = L.hairline, .a11y = { .role = BARE_ROLE_GROUP, .label = msg }, .animate = L.ui) {
+            ui_icon(IC_WARN, 16, L.text);
+            bare_column(.width = BARE_GROW) {
+                bare_text(msg, .font = app.font, .size = L.font, .color = L.text, .shadow = L.text_shadow);
+            }
+            for (int k = 0; k < 3 && b[k]; k++)
+                if (ui_button(BARE_IDI(ids[k], key), 0, b[k], true, false).clicked) pressed = k;
+        }
+    } else {
+        bare_column(.id = BARE_IDI("coder_bar", key), .width = BARE_GROW, .padding = 10, .gap = 8,
+                    .radius = L.liquid ? 12.0f : 4.0f, .color = tint, .border = 1, .border_color = L.hairline,
+                    .a11y = { .role = BARE_ROLE_GROUP, .label = msg }, .animate = L.ui) {
+            bare_row(.width = BARE_GROW, .gap = 8) {
+                ui_icon(IC_WARN, 14, L.text);
+                bare_column(.width = BARE_GROW) {
+                    bare_text(msg, .font = app.font, .size = 12, .color = L.text, .shadow = L.text_shadow);
+                }
+            }
+            /* the buttons in rows that fit the pane: a button is about 7.5 pixels a character and 28 more */
+            for (int k = 0; k < 3 && b[k];) {
+                bare_row(.width = BARE_GROW, .gap = 4) {
+                    float used = 0;
+                    do {
+                        used += 28.0f + 7.5f * (float)strlen(b[k]);
+                        if (ui_button(BARE_IDI(ids[k], key), 0, b[k], true, false).clicked) pressed = k;
+                        k++;
+                    } while (k < 3 && b[k] && used + 28.0f + 7.5f * (float)strlen(b[k]) <= PREVIEW_W - 60.0f);
+                }
+            }
+        }
+    }
+    if (pressed >= 0) bar_act(d, pressed);
 }
 
 /* ---- opening ----------------------------------------------------------------------------------------------------- */
@@ -663,12 +1341,15 @@ static void dedupe(EdDoc *d) {
 
 void ui_coder_init(void) {
     W.loader = edload_start(wake, NULL);
+    W.watch = edwatch_start(wake, NULL);
     W.wrap = db_get_bool("coder.wrap", false);
     W.minimap = db_get_bool("coder.minimap", true);
 }
 
 void ui_coder_quit(void) {
     ui_coder_find_quit();   /* the folder search and replace workers end first */
+    edsyntax_scan_free(Y.scan);
+    Y.scan = NULL;
     free(Y.all);
     free(Y.hits);
     Y.all = NULL;
@@ -680,6 +1361,8 @@ void ui_coder_quit(void) {
     W.count = W.cap = 0;
     if (P.doc && P.owned) doc_free(P.doc);
     P.doc = NULL;
+    edwatch_stop(W.watch);
+    W.watch = NULL;
     edload_stop(W.loader);
     W.loader = NULL;
     edregex_free(F.re);
@@ -693,16 +1376,65 @@ static EdDoc *visible(void) {
     return P.drawn ? P.doc : NULL;
 }
 
+/* The rate limit and the result of the check load of one document. */
+static void check_frame(EdDoc *d, double now) {
+    if (d->recheck && now >= d->recheck_at) check_request(d, CHECK_AUTO);
+    if (!d->check_ticket || !W.loader) return;
+    EdLoad *r = edload_take(W.loader, d->check_ticket);
+    if (!r) return;
+    int want = d->check_want;
+    d->check_ticket = 0;
+    on_check(d, r, want);
+}
+
+/* The watch: the keys, the events, the check loads, and a check of all keys. Bare tells no window activation, so
+ * the check of all keys runs when the window becomes active (plat_ui_owner), and at most every CHECK_GAP seconds
+ * in a frame while a document shows. The watch of the folders finds the changes in the time between. */
+static void watch_frame(void) {
+    if (!W.watch) return;
+    for (int i = 0; i < W.count; i++) watch_sync(W.docs[i]);
+    if (P.doc && P.owned) watch_sync(P.doc);
+    EdWatchEvent ev[32];
+    int n;
+    while ((n = edwatch_take(W.watch, ev, 32)) > 0) {
+        for (int k = 0; k < n; k++) {
+            on_event(by_uid(ev[k].key), &ev[k]);
+            free(ev[k].moved_to);
+        }
+    }
+    double now = bare_time();
+    for (int i = 0; i < W.count; i++) check_frame(W.docs[i], now);
+    if (P.doc && P.owned) check_frame(P.doc, now);
+    bool active = plat_ui_owner() != NULL;
+    if (visible() && ((active && !W.was_active) || now - W.last_check >= CHECK_GAP)) {
+        edwatch_check_all(W.watch);
+        W.last_check = now;
+    }
+    W.was_active = active;
+}
+
 void ui_coder_frame(void) {
     bool down = bare_key_down(BARE_KEY_ESCAPE);
     esc_now = down && !esc_prev;
     esc_prev = down;
+    for (int i = 0; i < W.count; i++) {   /* the Close button of a bar in the last frame */
+        EdDoc *d = W.docs[i];
+        if (!d->close_req) continue;
+        d->close_req = false;
+        ask_close(d);
+        i = -1;   /* the list can change: start again */
+    }
+    if (P.doc && P.doc->close_req) {
+        P.doc->close_req = false;
+        ask_close(P.doc);
+    }
     for (int i = 0; i < W.count; i++) {
         EdDoc *d = W.docs[i];
         if (take(d)) { dedupe(d); i = -1; }   /* the list can change: start again */
     }
     for (int i = 0; i < W.count; i++) go_now(W.docs[i]);
     ui_coder_find_frame();
+    watch_frame();
     if (P.doc && P.owned && take(P.doc)) {
         for (int i = 0; i < W.count; i++) {   /* the file is open in the workspace: show that document */
             if (!same_file(W.docs[i], P.doc)) continue;
@@ -713,7 +1445,8 @@ void ui_coder_frame(void) {
         }
     }
     EdDoc *v = visible();
-    if (v && v->syn && v->doc && edsyntax_work(v->syn, &v->text, 4.0)) bare_wake();
+    bool picker_reads = v && Y.open && Y.reading && Y.doc == v->uid;   /* the picker parses with its own budget */
+    if (v && v->syn && v->doc && !picker_reads && edsyntax_work(v->syn, &v->text, 4.0)) bare_wake();
     /* Up and Down: main.c unbinds them for the single-line fields; the editor needs them */
     bool arrows = v && v->doc && bare_editor_focused(v->doc);
     if (arrows != W.arrows) {
@@ -727,6 +1460,10 @@ void ui_coder_frame(void) {
     }
     if (S.kind && S.kind != SHEET_WINDOW && !by_uid(S.doc)) S.kind = SHEET_NONE;
     if (Y.open && !by_uid(Y.doc)) Y.open = false;
+    if (!Y.open && Y.scan) {   /* the picker closed while it collected */
+        edsyntax_scan_free(Y.scan);
+        Y.scan = NULL;
+    }
 }
 
 /* ---- keys -------------------------------------------------------------------------------------------------------- */
@@ -776,6 +1513,12 @@ static EdDoc *need_text(void) {
     EdDoc *d = current();
     if (!has_text(d)) { app_toast("%s", NO_DOC); return NULL; }
     return d;
+}
+
+/* The document of the large-file view on the screen of the workspace, else NULL. */
+static EdDoc *big_shown(void) {
+    EdDoc *d = W.shown ? active_doc() : NULL;
+    return d && d->big && !d->hex_on && !ui_big_binary(d->big) ? d : NULL;
 }
 
 /* A workspace document that a command acts on comes to the screen. */
@@ -856,22 +1599,35 @@ static void sym_rank(void) {
     if (Y.text[0]) qsort(Y.hits, (size_t)Y.nhits, sizeof *Y.hits, by_score);
 }
 
-static bool picker_open(EdDoc *d) {
-    if (!d->syn || edsyntax_too_large(d->syn)) { app_toast("This document has no symbols."); return false; }
-    double until = bare_time() + 1.5;   /* the symbols need the whole tree */
-    while (edsyntax_work(d->syn, &d->text, 50.0) && bare_time() < until) {}
-    if (!Y.all) Y.all = malloc(sizeof *Y.all * SYM_MAX);
-    if (!Y.hits) Y.hits = malloc(sizeof *Y.hits * SYM_MAX);
-    if (!Y.all || !Y.hits) return false;
-    int n = edsyntax_symbols(d->syn, &d->text, Y.all, SYM_MAX);
+/* The symbols of the whole tree, one row for a name on a line ("typedef enum Group {...} Group;" gives two). The scan
+ * put n symbols in Y.all. */
+static void picker_collect(int n) {
     Y.count = 0;
-    for (int i = 0; i < n; i++) {   /* one row for a name on a line ("typedef enum Group {...} Group;" gives two) */
+    for (int i = 0; i < n; i++) {
         bool twice = false;
         for (int k = Y.count - 1; k >= 0 && Y.all[k].line == Y.all[i].line && !twice; k--)
             twice = !strcmp(Y.all[k].name, Y.all[i].name);
         if (!twice) Y.all[Y.count++] = Y.all[i];
     }
-    if (Y.count <= 0) { app_toast("This document has no symbols."); return false; }
+    Y.nhits = 0;
+    Y.seen[0] = 1;   /* differs from any text: rank in the next frame */
+    Y.seen[1] = 0;
+}
+
+/* The picker opens at once. The symbols need the whole tree: while the parse is not complete, each frame of the
+ * picker parses for 8 ms (picker_read) and the list shows "Reading the symbols…". */
+static bool picker_open(EdDoc *d) {
+    if (!d->syn || edsyntax_too_large(d->syn)) { app_toast("This document has no symbols."); return false; }
+    if (!Y.all) Y.all = malloc(sizeof *Y.all * SYM_MAX);
+    if (!Y.hits) Y.hits = malloc(sizeof *Y.hits * SYM_MAX);
+    if (!Y.all || !Y.hits) return false;
+    Y.count = Y.nhits = 0;
+    edsyntax_scan_free(Y.scan);
+    Y.scan = NULL;
+    Y.raw = 0;
+    Y.reading = true;
+    Y.until = plat_ticks_ms() + 10000;
+    bare_wake();
     Y.open = true;
     Y.doc = d->uid;
     Y.text[0] = 0;
@@ -903,11 +1659,55 @@ static void picker_go(EdDoc *d, const EdSymbol *s) {
     picker_close(d);
 }
 
+/* One frame of the parse, then of the collection of the symbols, for the picker: 8 ms at most in all. False: the
+ * picker closed. */
+#define PICK_BUDGET 8.0
+static bool picker_read(EdDoc *d) {
+    if (!d->syn) { picker_close(d); app_toast("This document has no symbols."); return false; }
+    uint64_t t0 = plat_perf_counter();
+    int step = 1;
+    if (!edsyntax_work(d->syn, &d->text, PICK_BUDGET)) {
+        double used = (double)(plat_perf_counter() - t0) * 1000.0 / (double)plat_perf_frequency();
+        if (used < PICK_BUDGET - 1.0) {   /* else the collection starts in the next frame */
+            if (!Y.scan) {
+                Y.raw = 0;
+                Y.scan = edsyntax_scan_new(d->syn);
+                if (!Y.scan) { picker_close(d); app_toast("This document has no symbols."); return false; }
+            }
+            step = edsyntax_scan_step(Y.scan, d->syn, &d->text, Y.all, SYM_MAX, &Y.raw, PICK_BUDGET - used);
+            if (step < 0) {   /* the text changed: parse and collect again */
+                edsyntax_scan_free(Y.scan);
+                Y.scan = NULL;
+            }
+            /* The list of all symbols takes some milliseconds to rank and draw: after a full step, it shows in the
+             * next frame (the complete scan gives 0 again at once). */
+            if (step == 0 && (double)(plat_perf_counter() - t0) * 1000.0 / (double)plat_perf_frequency() > 2.0)
+                step = 1;
+        }
+    }
+    if (step != 0) {
+        if (plat_ticks_ms() >= Y.until) {
+            picker_close(d);
+            app_toast("The symbols are not ready. Try again.");
+            return false;
+        }
+        bare_wake();
+        return true;
+    }
+    edsyntax_scan_free(Y.scan);
+    Y.scan = NULL;
+    Y.reading = false;
+    picker_collect(Y.raw);
+    if (Y.count <= 0) { picker_close(d); app_toast("This document has no symbols."); return false; }
+    return true;
+}
+
 static void picker(bool top) {
     EdDoc *d = by_uid(Y.doc);
     if (!has_text(d)) { Y.open = false; return; }
     Y.frames++;
-    if (top && esc_now) { picker_close(d); return; }
+    if (top && esc_now) { picker_close(d); return; }   /* also while the parse is not complete */
+    if (Y.reading && !picker_read(d)) return;
     if (strcmp(Y.text, Y.seen) != 0) {
         snprintf(Y.seen, sizeof Y.seen, "%s", Y.text);
         sym_rank();
@@ -957,7 +1757,8 @@ static void picker(bool top) {
                 bare_box(.height = 4);
                 if (!Y.nhits) {
                     bare_row(.width = BARE_GROW, .height = 40, .pad = { 0, 14, 0, 14 }, .align = BARE_CENTER) {
-                        bare_text("Nothing matches", .font = app.font, .size = 13, .color = L.faint);
+                        bare_text(Y.reading ? "Reading the symbols\xE2\x80\xA6" : "Nothing matches", .font = app.font,
+                                  .size = 13, .color = L.faint);
                     }
                 } else {
                     bare_column(.id = BARE_IDI("sym_list", Y.seq), .width = BARE_GROW, .height = list_h,
@@ -1008,6 +1809,104 @@ static void picker(bool top) {
     else if (outside) picker_close(d);
 }
 
+/* ---- encoding and line endings (the status line, `coder encoding`, `coder reopen`, `coder eol`) --------------- */
+
+typedef struct EncChoice {
+    const char *arg;                /* the word of the command */
+    EdEncoding enc;
+    bool bom;
+} EncChoice;
+static const EncChoice ENC[] = {
+    { "utf-8", ED_ENC_UTF8, false }, { "utf-8-bom", ED_ENC_UTF8, true }, { "utf-16le", ED_ENC_UTF16LE, true },
+    { "utf-16be", ED_ENC_UTF16BE, true }, { "ansi", ED_ENC_ANSI, false },
+};
+#define ENC_COUNT ((int)(sizeof ENC / sizeof ENC[0]))
+
+typedef struct EolChoice {
+    const char *arg;
+    const char *label;
+    EdEol eol;
+} EolChoice;
+static const EolChoice EOLS[] = { { "crlf", "CRLF", ED_EOL_CRLF }, { "lf", "LF", ED_EOL_LF }, { "cr", "CR", ED_EOL_CR } };
+#define EOL_COUNT ((int)(sizeof EOLS / sizeof EOLS[0]))
+
+/* The name of a code page: the common ones by name, else "code page {n}". */
+static void code_page_name(char *out, int cap, uint32_t cp) {
+    static const struct { uint32_t cp; const char *name; } names[] = {
+        { 874, "Windows-874" }, { 932, "Shift-JIS" }, { 936, "GBK" }, { 949, "Korean" }, { 950, "Big5" },
+        { 1250, "Windows-1250" }, { 1251, "Windows-1251" }, { 1252, "Windows-1252" }, { 1253, "Windows-1253" },
+        { 1254, "Windows-1254" }, { 1255, "Windows-1255" }, { 1256, "Windows-1256" }, { 1257, "Windows-1257" },
+        { 1258, "Windows-1258" },
+    };
+    for (int i = 0; i < countof(names); i++)
+        if (names[i].cp == cp) { snprintf(out, (size_t)cap, "%s", names[i].name); return; }
+    snprintf(out, (size_t)cap, "code page %u", (unsigned)cp);
+}
+
+/* The encoding as the status line and the sheets say it. */
+static void encoding_name(char *out, int cap, const EdFileInfo *i) {
+    switch (i->encoding) {
+    case ED_ENC_UTF16LE: snprintf(out, (size_t)cap, i->bom ? "UTF-16 LE" : "UTF-16 LE without BOM"); break;
+    case ED_ENC_UTF16BE: snprintf(out, (size_t)cap, i->bom ? "UTF-16 BE" : "UTF-16 BE without BOM"); break;
+    case ED_ENC_ANSI: {
+        char cp[32];
+        code_page_name(cp, sizeof cp, i->code_page ? i->code_page : plat_ansi_code_page());
+        snprintf(out, (size_t)cap, "ANSI (%s)", cp);
+        break;
+    }
+    default: snprintf(out, (size_t)cap, i->bom ? "UTF-8 with BOM" : "UTF-8"); break;
+    }
+}
+
+static const char *eol_label(EdEol e) {
+    return e == ED_EOL_CRLF ? "CRLF" : e == ED_EOL_LF ? "LF" : e == ED_EOL_CR ? "CR" : "No line ending";
+}
+
+static void eol_name(char *out, int cap, const EdFileInfo *i) {
+    if (i->eol == ED_EOL_MIXED) snprintf(out, (size_t)cap, "Mixed (%s)", eol_label(i->new_eol));
+    else snprintf(out, (size_t)cap, "%s", eol_label(i->eol));
+}
+
+static const EncChoice *enc_find(const char *arg) {
+    for (int i = 0; arg && i < ENC_COUNT; i++) if (_stricmp(arg, ENC[i].arg) == 0) return &ENC[i];
+    return NULL;
+}
+
+/* ANSI is the same as UTF-8 when the system code page is UTF-8: then only a document that is ANSI already has it. */
+static bool enc_usable(const EdDoc *d, const EncChoice *c) {
+    return c->enc != ED_ENC_ANSI || plat_ansi_code_page() != 65001 || d->info.encoding == ED_ENC_ANSI;
+}
+
+static const char *const NO_ANSI = "ANSI is not available: the system code page is UTF-8.";
+
+/* The save uses this encoding from now on. The text does not change. */
+static void set_encoding(EdDoc *d, const EncChoice *c) {
+    bool same = (d->info.encoding == c->enc || (c->enc == ED_ENC_UTF8 && d->info.encoding == ED_ENC_UNKNOWN)) &&
+                (c->enc == ED_ENC_ANSI || d->info.bom == c->bom);
+    if (same) return;
+    d->info.encoding = c->enc;
+    d->info.bom = c->bom;
+    d->info.code_page = c->enc != ED_ENC_ANSI ? 0
+                      : d->fmt0.enc == ED_ENC_ANSI && d->fmt0.code_page ? d->fmt0.code_page : plat_ansi_code_page();
+    format_update(d);
+}
+
+static void set_eol(EdDoc *d, EdEol e) {
+    if (d->info.eol == e) return;
+    d->info.eol = e;
+    d->info.new_eol = e;   /* the map of a mixed file is not used for a file with one style */
+    format_update(d);
+}
+
+static void menu_open(int kind, const EdDoc *d) {
+    M.kind = kind;
+    M.doc = d->uid;
+    M.frames = 0;
+    M.hot = -1;
+    M.seq++;
+    bare_focus(0);
+}
+
 bool ui_coder_run(int id, const char *const *argv, int argc) {
     EdDoc *d;
     switch (id) {
@@ -1027,11 +1926,21 @@ bool ui_coder_run(int id, const char *const *argv, int argc) {
         W.focus_next = true;
         return true;
     case UC_CODER_FIND: case UC_CODER_REPLACE:
+        if ((d = big_shown()) != NULL && id == UC_CODER_FIND) {   /* the find field of the large-file view */
+            ui_big_focus(d->big, UI_BIG_FIND);
+            return true;
+        }
         if (!(d = need_text())) return false;
         bring(d);
         bare_editor_open(d->doc, id == UC_CODER_FIND ? BARE_EDITOR_BAR_FIND : BARE_EDITOR_BAR_REPLACE);
         return true;
     case UC_CODER_GOTO: {
+        if ((d = big_shown()) != NULL) {   /* the large-file view */
+            long long line = argc ? strtoll(argv[0], NULL, 10) : 0;
+            if (argc < 1) ui_big_focus(d->big, UI_BIG_GOTO);
+            else ui_big_go(d->big, line > 1 ? (uint64_t)line - 1 : 0);
+            return true;
+        }
         if (!(d = need_text())) return false;
         bring(d);
         if (argc < 1) { bare_editor_open(d->doc, BARE_EDITOR_BAR_GOTO); return true; }
@@ -1058,7 +1967,7 @@ bool ui_coder_run(int id, const char *const *argv, int argc) {
         return picker_open(d);
     case UC_CODER_HEX:
         d = current();
-        if (!d) { app_toast("%s", NO_DOC); return false; }
+        if (!d || d->compare) { app_toast("%s", NO_DOC); return false; }
         if (d->hex_on && W.shown && d == active_doc()) {   /* the hex view is on the screen: back to the text */
             d->hex_on = false;
             W.focus_next = true;
@@ -1067,6 +1976,58 @@ bool ui_coder_run(int id, const char *const *argv, int argc) {
         return hex_show(d);
     case UC_CODER_FOLDER:   /* ui_commands.c gives the folder; here: the folder of the tab */
         return ui_coder_find_open(NULL);
+    case UC_CODER_ENCODING: case UC_CODER_EOL: {
+        if (!(d = need_text())) return false;
+        if (d->info.read_only) {
+            const char *why = read_only_reason(d->info.read_only);
+            app_toast("%s", why ? why : "Read-only.");
+            return false;
+        }
+        const EncChoice *ec = id == UC_CODER_ENCODING && argc ? enc_find(argv[0]) : NULL;
+        const EolChoice *oc = NULL;
+        for (int i = 0; id == UC_CODER_EOL && argc && i < EOL_COUNT; i++)
+            if (_stricmp(argv[0], EOLS[i].arg) == 0) oc = &EOLS[i];
+        if (argc && !ec && !oc) { app_toast("\"%s\" is not a choice here.", argv[0]); return false; }
+        to_workspace(d);
+        if (!argc) { menu_open(id == UC_CODER_ENCODING ? MENU_C_ENCODING : MENU_C_EOL, d); return true; }
+        if (ec && !enc_usable(d, ec)) { app_toast("%s", NO_ANSI); return false; }
+        if (ec) set_encoding(d, ec);
+        else set_eol(d, oc->eol);
+        return true;
+    }
+    case UC_CODER_REOPEN: {
+        d = current();
+        if (!d || !d->loaded || d->compare) { app_toast("%s", NO_DOC); return false; }
+        if (modified(d)) { app_toast("Save or close the changes first."); return false; }
+        if (!argc) {
+            if (!has_text(d)) { app_toast("%s", NO_DOC); return false; }
+            to_workspace(d);
+            menu_open(MENU_C_ENCODING, d);
+            return true;
+        }
+        const EncChoice *ec = enc_find(argv[0]);
+        if (!ec) { app_toast("\"%s\" is not a choice here.", argv[0]); return false; }
+        if (!enc_usable(d, ec)) { app_toast("%s", NO_ANSI); return false; }
+        d->enc_as = ec->enc;
+        reload(d);
+        return true;
+    }
+    case UC_CODER_RELOAD: case UC_CODER_COMPARE:
+        d = current();
+        if (!d || !d->loaded || d->compare || (id == UC_CODER_COMPARE && !has_text(d))) {
+            app_toast("%s", NO_DOC);
+            return false;
+        }
+        if (d->disk && id == UC_CODER_COMPARE) {   /* the change bar has the file on disk */
+            compare_open(d, d->disk);
+        } else if (d->disk) {
+            EdLoad *r = d->disk;
+            d->disk = NULL;
+            apply_reload(d, r);
+        } else {
+            check_request(d, id == UC_CODER_COMPARE ? CHECK_COMPARE : CHECK_RELOAD);
+        }
+        return true;
     default:
         return false;
     }
@@ -1094,7 +2055,7 @@ static void draw_editor(EdDoc *d, bool preview) {
                 .tab_size = d->indent.width, .spaces = !d->indent.tabs, .line_numbers = !preview,
                 .wrap = preview || W.wrap, .highlight_line = !preview, .read_only = d->info.read_only != 0,
                 .comment = d->comment[0] ? d->comment : NULL, .auto_close = edlang_pairs(d->lang),
-                .spans = d->syn ? line_spans : NULL, .spans_user = d, .spans_version = ver * 4 + look_key(),
+                .spans = d->syn || d->compare ? line_spans : NULL, .spans_user = d, .spans_version = ver * 4 + look_key(),
                 .finder = &finder, .minimap = !preview && W.minimap, .label = d->label, .caret = L.accent,
                 .selection = alpha_of(L.accent, L.dark ? 110 : 80));
     bare_set_theme(&saved);
@@ -1102,19 +2063,26 @@ static void draw_editor(EdDoc *d, bool preview) {
 
 static void size_text(char *out, int cap, uint64_t size) { fmt_size(out, cap, size); }
 
-/* What shows in place of the editor: binary, too large, online-only, long line, a read error. */
-static void notice(EdDoc *d) {
+static void open_preview_in_editor(void);
+
+/* What shows in place of the editor: binary, a large file in the preview pane, online-only, a read error. */
+static void notice(EdDoc *d, bool preview) {
     char msg[NAME_MAX_U8 + 160], size[32];
-    bool hex = false;
+    bool hex = false, open = false;
     switch (d->info.kind) {
-    case ED_KIND_HEX:
-        if (d->info.longest_line > ED_LINE_MAX)
-            snprintf(msg, sizeof msg, "\"%s\" has a very long line. It opens in the hex view.", d->name);
-        else { snprintf(msg, sizeof msg, "\"%s\" is not a text file.", d->name); hex = true; }
-        break;
-    case ED_KIND_TOO_LARGE:
+    case ED_KIND_LARGE_LINE: case ED_KIND_TOO_LARGE:
+        if (d->big && ui_big_binary(d->big)) {   /* the first 64 KB are not text */
+            snprintf(msg, sizeof msg, "\"%s\" is not a text file.", d->name);
+            hex = true;
+            break;
+        }
         size_text(size, sizeof size, d->info.disk.size);
-        snprintf(msg, sizeof msg, "\"%s\" is %s. The editor opens files up to 16 MB.", d->name, size);
+        snprintf(msg, sizeof msg, "\"%s\" is %s. It opens read-only in the editor.", d->name, size);
+        open = preview;
+        hex = !preview;   /* the workspace shows this only when the large-file view could not start */
+        break;
+    case ED_KIND_HEX:
+        snprintf(msg, sizeof msg, "\"%s\" is not a text file.", d->name);
         hex = true;
         break;
     case ED_KIND_ONLINE_ONLY:
@@ -1131,6 +2099,8 @@ static void notice(EdDoc *d) {
                   .shadow = L.text_shadow);
         if (hex && ui_button(BARE_IDI("coder_hex", d->uid), 0, "Show in hex view", true, false).clicked)
             ui_cmd(UC_CODER_HEX, active_tab());
+        if (open && ui_button(BARE_IDI("coder_big_open", d->uid), 0, "Open in editor", true, false).clicked)
+            open_preview_in_editor();
     }
 }
 
@@ -1143,8 +2113,14 @@ static void opening(EdDoc *d) {
 }
 
 static void body(EdDoc *d, bool preview) {
-    if (!preview && d->loaded && !d->hex_tried && d->info.kind == ED_KIND_HEX && d->info.longest_line > ED_LINE_MAX) {
-        d->hex_tried = true;   /* "It opens in the hex view." */
+    if (!preview && is_big(d) && !d->big && !d->big_failed) {   /* the large-file view, in the workspace only */
+        /* the first view measures from the open; a view after Reload measures from now */
+        d->big = ui_big_open(d->path, d->uid, d->opened_at > 0 ? d->opened_at : bare_time());
+        d->opened_at = 0;
+        if (!d->big) d->big_failed = true;
+    }
+    if (!preview && d->big && !d->hex_tried && ui_big_binary(d->big)) {
+        d->hex_tried = true;   /* a binary file: the hex view */
         d->hex_on = true;
     }
     if (!preview && d->loaded && d->hex_on && !d->hex) {
@@ -1161,8 +2137,14 @@ static void body(EdDoc *d, bool preview) {
             d->hex_on = false;
             W.focus_next = true;
         }
+    } else if (!preview && d->big && !ui_big_binary(d->big)) {
+        if (W.focus_next && !S.kind && d == active_doc()) {
+            W.focus_next = false;
+            ui_big_focus(d->big, UI_BIG_LIST);
+        }
+        if (ui_big_draw(d->big)) hex_show(d);   /* "Show in hex view" */
     } else if (d->info.kind != ED_KIND_TEXT || !d->doc) {
-        notice(d);
+        notice(d, preview);
     } else {
         draw_editor(d, preview);
     }
@@ -1267,6 +2249,7 @@ void ui_coder_preview_draw(void) {
         const char *ro = d && d->loaded ? read_only_reason(d->info.read_only) : NULL;
         if (ro && d->info.kind == ED_KIND_TEXT)
             bare_text(ro, .font = app.font, .size = 11.5f, .color = L.text, .shadow = L.text_shadow);
+        if (d && d->bar) bar_view(d, true);
         if (d) body(d, true);
         else bare_box(.width = BARE_GROW, .height = BARE_GROW);
     }
@@ -1334,7 +2317,7 @@ static void tools(EdDoc *d) {
         if (ui_button(BARE_ID("ct_minimap"), W.minimap ? IC_CHECK : 0, "Minimap", true, false).clicked)
             ui_cmd(UC_CODER_MINIMAP, t);
         if (ui_button(BARE_ID("ct_hex"), d && d->hex_on ? IC_CHECK : IC_DOC, "Hex view",
-                      d != NULL && d->info.kind != ED_KIND_ONLINE_ONLY, false).clicked)
+                      d != NULL && !d->compare && d->info.kind != ED_KIND_ONLINE_ONLY, false).clicked)
             ui_cmd(UC_CODER_HEX, t);
     }
 }
@@ -1348,30 +2331,96 @@ static int column_of(const BareDoc *doc, BareTextPos p) {
     return col;
 }
 
+/* A button of the status line. It opens a menu. The rectangle is where the menu opens. */
+static BareRect status_button(BareId id, const char *text, const char *label, bool open, bool *clicked) {
+    BareRect r = { 0 };
+    bare_row(.id = id, .height = 22, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER, .radius = L.liquid ? 11.0f : 4.0f,
+             .focusable = true, .a11y = { .role = BARE_ROLE_BUTTON, .label = label },
+             .color = open ? L.hover : BARE_CLEAR, .hover = { .color = L.hover }, .focus = { .border_color = L.accent },
+             .border = 1, .border_color = BARE_CLEAR, .animate = L.fast) {
+        BareState st = bare_this();
+        r = st.rect;
+        if (st.clicked || (st.focused && bare_key_pressed(BARE_KEY_ENTER))) *clicked = true;
+        bare_text(text, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .shadow = L.text_shadow);
+    }
+    return r;
+}
+
+/* The status line of the large-file view: the lines (or the progress of the index), the encoding, the line endings
+ * when they are known, and why the view is read-only. */
+static void big_status(EdDoc *d, char *out, int cap) {
+    EdBigInfo in;
+    ui_big_info(d->big, &in);
+    if (!in.ready) {
+        snprintf(out, (size_t)cap, "%s", in.failed ? "The file could not be read." : "");
+        return;
+    }
+    char first[64], enc[64], eol[40] = "", num[32], digits[32];
+    if (in.done) {
+        int k = snprintf(digits, sizeof digits, "%llu", (unsigned long long)in.lines), o = 0;
+        for (int i = 0; i < k && o < (int)sizeof num - 2; i++) {   /* a comma after each three digits */
+            if (i && (k - i) % 3 == 0) num[o++] = ',';
+            num[o++] = digits[i];
+        }
+        num[o] = 0;
+        snprintf(first, sizeof first, in.lines == 1 ? "%s line" : "%s lines", num);
+    } else {
+        int pc = in.size ? (int)(in.scanned * 100 / in.size) : 0;
+        snprintf(first, sizeof first, "Reading lines: %d %%", pc);
+    }
+    EdFileInfo f;
+    memset(&f, 0, sizeof f);
+    f.encoding = in.encoding;
+    f.bom = in.bom;
+    f.code_page = in.code_page;
+    f.eol = in.eol;
+    f.new_eol = in.new_eol;
+    encoding_name(enc, sizeof enc, &f);
+    if (in.eol != ED_EOL_NONE) eol_name(eol, sizeof eol, &f);
+    const char *ro = d->info.kind == ED_KIND_TOO_LARGE ? "Read-only: the file is larger than 16 MB."
+                                                       : "Read-only: the file has a line longer than 32 KB.";
+    snprintf(out, (size_t)cap, "%s  \xC2\xB7  %s%s%s  \xC2\xB7  %s", first, enc, eol[0] ? "  \xC2\xB7  " : "", eol, ro);
+}
+
 static void status(EdDoc *d) {
-    char text[NAME_MAX_U8 + 256] = "";
+    char text[NAME_MAX_U8 + 256] = "", after[NAME_MAX_U8 + 256] = "", enc[64] = "", eol[40] = "";
+    bool buttons = false;
     if (d && d->hex_on && d->hex) {
         char size[32];
         size_text(size, sizeof size, ui_hex_size(d->hex));
         snprintf(text, sizeof text, "Hex view  \xC2\xB7  %s  \xC2\xB7  Read-only", size);
+    } else if (d && d->big && !ui_big_binary(d->big)) {
+        big_status(d, text, sizeof text);
     } else if (d && has_text(d)) {
         BareTextPos p = bare_doc_caret(d->doc);
-        static const char *const eol[] = { "No line ending", "LF", "CRLF", "CR", "Mixed" };
-        const char *enc = d->info.encoding == ED_ENC_UTF8 ? (d->info.bom ? "UTF-8 with BOM" : "UTF-8")
-                        : d->info.encoding == ED_ENC_UTF16LE ? "UTF-16 LE"
-                        : d->info.encoding == ED_ENC_UTF16BE ? "UTF-16 BE" : "Not UTF-8";
-        int k = snprintf(text, sizeof text, "Line %d, column %d  \xC2\xB7  %s  \xC2\xB7  %s  \xC2\xB7  %s  \xC2\xB7  %s: %d",
-                         p.line + 1, column_of(d->doc, p), d->lang ? edlang_name(d->lang) : "Plain text", enc,
-                         eol[d->info.eol <= ED_EOL_MIXED ? d->info.eol : 0], d->indent.tabs ? "Tabs" : "Spaces",
-                         d->indent.width);
+        buttons = !d->compare;   /* a comparison has no encoding and no line endings of a file */
+        encoding_name(enc, sizeof enc, &d->info);
+        eol_name(eol, sizeof eol, &d->info);
+        snprintf(text, sizeof text, "Line %d, column %d  \xC2\xB7  %s", p.line + 1, column_of(d->doc, p),
+                 d->lang ? edlang_name(d->lang) : "Plain text");
+        int k = snprintf(after, sizeof after, "%s: %d", d->indent.tabs ? "Tabs" : "Spaces", d->indent.width);
         const char *ro = read_only_reason(d->info.read_only);
-        if (ro && k > 0 && k < (int)sizeof text) snprintf(text + k, sizeof text - (size_t)k, "  \xC2\xB7  %s", ro);
+        if (ro && k > 0 && k < (int)sizeof after) snprintf(after + k, sizeof after - (size_t)k, "  \xC2\xB7  %s", ro);
     }
-    bare_row(.id = BARE_ID("coder_status"), .width = BARE_GROW, .height = 28, .pad = { 0, 14, 0, 14 }, .gap = 10,
+    bool enc_click = false, eol_click = false;
+    bare_row(.id = BARE_ID("coder_status"), .width = BARE_GROW, .height = 28, .pad = { 0, 14, 0, 14 }, .gap = 4,
              .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_STATUS_BAR, .label = "Editor status" }) {
-        bare_text(text, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true,
+        bare_text(text, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = !buttons,
                   .shadow = L.text_shadow);
+        if (buttons) {
+            char label[96];
+            snprintf(label, sizeof label, "Encoding: %s", enc);
+            M.enc_at = status_button(BARE_ID("coder_enc"), enc, label, M.kind == MENU_C_ENCODING, &enc_click);
+            snprintf(label, sizeof label, "Line endings: %s", eol);
+            M.eol_at = status_button(BARE_ID("coder_eol"), eol, label, M.kind == MENU_C_EOL, &eol_click);
+            bare_row(.width = BARE_GROW, .clip = true, .pad = { 0, 0, 0, 6 }) {
+                bare_text(after, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true,
+                          .shadow = L.text_shadow);
+            }
+        }
     }
+    if (enc_click) ui_cmd(UC_CODER_ENCODING, active_tab());
+    if (eol_click) ui_cmd(UC_CODER_EOL, active_tab());
 }
 
 static void empty_workspace(void) {
@@ -1388,6 +2437,9 @@ static void workspace_body(void) {
     doc_tabs();
     bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
     tools(d);
+    if (d && d->bar) {
+        bare_row(.width = BARE_GROW, .pad = { 0, 8, 6, 8 }) { bar_view(d, false); }
+    }
     bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = 8, .pad = { 0, 8, 0, 8 }) {
         if (ui_coder_find_shown()) ui_coder_find_panel();   /* the folder search panel (ui_coder_find.c) */
         bare_column(.width = BARE_GROW, .height = BARE_GROW) {
@@ -1421,21 +2473,155 @@ void ui_coder_workspace(void) {
 
 /* ---- the sheets -------------------------------------------------------------------------------------------------- */
 
-bool ui_coder_sheet_open(void) { return S.kind != SHEET_NONE || Y.open || ui_coder_find_sheet_open(); }
+bool ui_coder_sheet_open(void) {
+    return S.kind != SHEET_NONE || M.kind != MENU_C_NONE || Y.open || ui_coder_find_sheet_open();
+}
 
 static void save_sheet(void);
+
+/* The rows of a status line menu. */
+typedef struct MenuRow {
+    int type;                       /* 0: a choice, 1: a heading, 2: a line */
+    char text[64];
+    int cmd;                        /* the command of a choice, and its word */
+    const char *arg;
+    bool checked, enabled;
+} MenuRow;
+
+static int menu_rows(const EdDoc *d, MenuRow *r) {
+    int n = 0;
+    if (M.kind == MENU_C_ENCODING) {
+        r[n++] = (MenuRow){ 1, "Save with encoding" };
+        for (int i = 0; i < ENC_COUNT; i++) {
+            if (!enc_usable(d, &ENC[i])) continue;
+            EdFileInfo f = d->info;
+            f.encoding = ENC[i].enc;
+            f.bom = ENC[i].bom;
+            f.code_page = ENC[i].enc == ED_ENC_ANSI ? plat_ansi_code_page() : 0;
+            r[n] = (MenuRow){ 0, "", UC_CODER_ENCODING, ENC[i].arg, false, true };
+            encoding_name(r[n].text, sizeof r[n].text, &f);
+            r[n].checked = (d->info.encoding == ENC[i].enc || (ENC[i].enc == ED_ENC_UTF8 && d->info.encoding == ED_ENC_UNKNOWN)) &&
+                           (ENC[i].enc == ED_ENC_ANSI || d->info.bom == ENC[i].bom);
+            n++;
+        }
+        r[n++] = (MenuRow){ 2 };
+        r[n++] = (MenuRow){ 1, "Reopen with encoding" };
+        for (int i = 0; i < ENC_COUNT; i++) {
+            if (ENC[i].bom && ENC[i].enc == ED_ENC_UTF8) continue;   /* a reopen as UTF-8 skips the BOM by itself */
+            if (!enc_usable(d, &ENC[i])) continue;
+            EdFileInfo f = d->info;
+            f.encoding = ENC[i].enc;
+            f.bom = ENC[i].enc != ED_ENC_UTF8;
+            f.code_page = ENC[i].enc == ED_ENC_ANSI ? plat_ansi_code_page() : 0;
+            r[n] = (MenuRow){ 0, "", UC_CODER_REOPEN, ENC[i].arg, false, !modified(d) };
+            encoding_name(r[n].text, sizeof r[n].text, &f);
+            n++;
+        }
+    } else {
+        r[n++] = (MenuRow){ 1, "Line endings" };
+        for (int i = 0; i < EOL_COUNT; i++) {
+            r[n] = (MenuRow){ 0, "", UC_CODER_EOL, EOLS[i].arg, d->info.eol == EOLS[i].eol, true };
+            snprintf(r[n].text, sizeof r[n].text, "%s", EOLS[i].label);
+            n++;
+        }
+    }
+    return n;
+}
+
+/* The menu of the encoding button or of the line-endings button. It opens above its button. */
+static void status_menu(bool top) {
+    EdDoc *d = by_uid(M.doc);
+    if (!has_text(d) || !W.shown) { M.kind = MENU_C_NONE; return; }
+    if (top && esc_now) { M.kind = MENU_C_NONE; W.focus_next = true; return; }
+    M.frames++;
+    MenuRow rows[16];
+    int n = menu_rows(d, rows);
+    if (top && M.frames > 1) {   /* the arrows and Enter */
+        int dir = bare_key_pressed(BARE_KEY_DOWN) ? 1 : bare_key_pressed(BARE_KEY_UP) ? -1 : 0;
+        if (dir) {
+            int to = M.hot < 0 ? (dir > 0 ? -1 : n) : M.hot;
+            for (int t = 0; t < n; t++) {
+                to = (to + dir + n) % n;
+                if (rows[to].type == 0 && rows[to].enabled) break;
+            }
+            M.hot = to;
+        }
+    }
+    int chosen = -1;
+    if (top && M.frames > 1 && M.hot >= 0 && M.hot < n && rows[M.hot].type == 0 && bare_key_pressed(BARE_KEY_ENTER))
+        chosen = M.hot;
+    bool outside = false, shown = M.frames > 1;
+    BareRect at = M.kind == MENU_C_ENCODING ? M.enc_at : M.eol_at;
+    float width = 260;
+    float x = at.x < 8 ? 8 : at.x;
+    if (x + width > app.win.x - 8) x = app.win.x - 8 - width;
+    float y = at.y - M.h - 6;
+    if (y < 8) y = at.y + at.h + 6;
+    bare_stack(.id = BARE_ID("cm_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .color = BARE_RGBA(0, 0, 0, 1)) {
+        if (bare_this().clicked && M.frames > 2) outside = true;
+        bare_column(.id = BARE_IDI("cm_menu", M.seq & 4095u), .position = BARE_ABSOLUTE, .x = x, .y = y,
+                    .a11y = { .role = BARE_ROLE_MENU, .label = M.kind == MENU_C_ENCODING ? "Encoding" : "Line endings" },
+                    .min_width = width, .padding = 6, .gap = 1, .radius = L.liquid ? 18.0f : 8.0f,
+                    .glass = L.liquid && shown ? L.glass_menu : (BareGlass){ 0 },
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                    .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO, .scale = shown ? 1.0f : 0.92f,
+                    .pivot = { 0.2f, 1.0f }, .offset = { 0, shown ? 0.0f : 10.0f }, .animate = L.ui) {
+            M.h = bare_this().rect.h;
+            for (int i = 0; i < n; i++) {
+                const MenuRow *r = &rows[i];
+                if (r->type == 2) { bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline, .passthrough = true); continue; }
+                if (r->type == 1) {
+                    bare_row(.width = BARE_GROW, .pad = { 8, 12, 2, 12 }, .passthrough = true) {
+                        bare_text(r->text, .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = L.faint,
+                                  .nowrap = true, .shadow = L.text_shadow);
+                    }
+                    continue;
+                }
+                bool hot = i == M.hot;
+                bare_row(.id = BARE_IDI("cm_item", (uint32_t)i), .width = BARE_GROW, .height = 32, .pad = { 0, 14, 0, 10 },
+                         .gap = 10, .align = BARE_CENTER,
+                         .a11y = { .role = BARE_ROLE_MENU_ITEM, .label = r->text, .checked = r->checked,
+                                   .disabled = !r->enabled, .focused = hot },
+                         .radius = L.liquid ? 10.0f : 4.0f, .color = hot ? L.hover : BARE_CLEAR,
+                         .hover = { .color = r->enabled ? L.hover : BARE_CLEAR }, .animate = L.fast) {
+                    if (bare_this().clicked && r->enabled && shown) chosen = i;
+                    bare_box(.width = 16, .height = 16, .passthrough = true);
+                    if (r->checked) {
+                        bare_stack(.position = BARE_ABSOLUTE, .x = 10, .y = 8, .width = 16, .height = 16,
+                                   .align = BARE_CENTER, .passthrough = true) {
+                            ui_icon(IC_CHECK, 12, L.accent);
+                        }
+                    }
+                    bare_text(r->text, .font = app.font, .size = L.font, .color = r->enabled ? L.text : L.faint,
+                              .nowrap = true, .shadow = L.text_shadow);
+                }
+            }
+        }
+    }
+    if (chosen >= 0) {
+        MenuRow r = rows[chosen];
+        M.kind = MENU_C_NONE;
+        W.focus_next = true;
+        ui_cmd_run(r.cmd, active_tab(), &r.arg, 1, NULL, 0);
+    } else if (outside) {
+        M.kind = MENU_C_NONE;
+        W.focus_next = true;
+    }
+}
 
 void ui_coder_sheet(void) {
     /* the review and result sheets of the folder search, the symbol picker, then the save sheets on top */
     if (ui_coder_find_sheet_open()) ui_coder_find_sheet(!S.kind && !Y.open);
     if (Y.open) picker(!S.kind);
+    if (M.kind) status_menu(!S.kind && !Y.open);
     if (S.kind) save_sheet();
 }
 
 static void save_sheet(void) {
     EdDoc *d = S.kind == SHEET_WINDOW ? NULL : by_uid(S.doc);
     if (S.kind != SHEET_WINDOW && !d) { S.kind = SHEET_NONE; return; }
-    char title[NAME_MAX_U8 + 80];
+    char title[NAME_MAX_U8 + 200];
     const char *b1 = NULL, *b2 = NULL;   /* the first and second buttons; Cancel is always there */
     if (S.kind == SHEET_DOC) {
         snprintf(title, sizeof title, "Save the changes to \"%s\"?", d->name);
@@ -1446,42 +2632,74 @@ static void save_sheet(void) {
         if (n == 1) snprintf(title, sizeof title, "1 document has changes that are not saved.");
         else snprintf(title, sizeof title, "%d documents have changes that are not saved.", n);
         b1 = "Save all", b2 = "Don't save";
+    } else if (S.kind == SHEET_GONE) {
+        snprintf(title, sizeof title, "\"%s\" is no longer on the disk.", d->name);
+        b1 = "Save again";
+    } else if (S.kind == SHEET_ENCODING) {
+        char enc[64];
+        encoding_name(enc, sizeof enc, &d->info);
+        snprintf(title, sizeof title, "\"%s\" has characters that %s cannot store. The first one is on line %d.", d->name,
+                 enc, S.bad_line + 1);
+        b1 = "Save as UTF-8";
     } else {
         snprintf(title, sizeof title, "\"%s\" changed on disk after you opened it.", d->name);
         b1 = "Overwrite";
     }
+    bool risky = S.kind == SHEET_CHANGED || S.kind == SHEET_GONE || S.kind == SHEET_ENCODING;   /* Enter is not a yes */
     int pressed = 0;   /* 1, 2, 3: Cancel */
     if (esc_now) pressed = 3;   /* also when a button has the focus (Bare uses that Escape to remove it) */
-    else if (!bare_focused() && bare_key_pressed(BARE_KEY_ENTER) && S.kind != SHEET_CHANGED) pressed = 1;
+    else if (!bare_focused() && bare_key_pressed(BARE_KEY_ENTER) && !risky) pressed = 1;
     bare_stack(.id = BARE_ID("coder_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
                .a11y = { .role = BARE_ROLE_DIALOG, .label = title }, .align = BARE_CENTER,
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("coder_sheet"), .width = 480, .padding = 22, .gap = 16, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar,
                     .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
-            ui_icon(S.kind == SHEET_CHANGED ? IC_WARN : IC_SAVE, 20, L.accent);
+            ui_icon(risky ? IC_WARN : IC_SAVE, 20, L.accent);
             bare_text(title, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,
                       .shadow = L.text_shadow);
             bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
                 if (b2 && ui_button(BARE_ID("coder_b2"), 0, b2, true, false).clicked) pressed = 2;
                 if (ui_button(BARE_ID("coder_cancel"), 0, "Cancel", true, false).clicked) pressed = 3;
-                if (ui_button(BARE_ID("coder_b1"), 0, b1, true, S.kind != SHEET_CHANGED).clicked) pressed = 1;
+                if (ui_button(BARE_ID("coder_b1"), 0, b1, true, !risky).clicked) pressed = 1;
             }
         }
     }
     if (!pressed) return;
-    int kind = S.kind, then = S.then;
+    int kind = S.kind, then = S.then, bad_line = S.bad_line, bad_col = S.bad_col;
     S.kind = SHEET_NONE;
     W.focus_next = W.shown;     /* the editor of the workspace gets the focus again */
-    if (pressed == 3) return;   /* Cancel: the changes stay */
+    if (pressed == 3) {         /* Cancel: the changes stay */
+        if (kind == SHEET_ENCODING && has_text(d)) {   /* the caret goes to the first character that does not fit */
+            int lines = bare_doc_lines(d->doc);
+            if (bad_line >= lines) bad_line = lines - 1;
+            if (bad_line < 0) bad_line = 0;
+            int len = 0;
+            bare_doc_line(d->doc, bad_line, &len);
+            if (bad_col > len) bad_col = len;
+            if (bad_col < 0) bad_col = 0;
+            BareTextPos at = { bad_line, bad_col };
+            bring(d);
+            bare_doc_select(d->doc, at, at);
+            W.focus_next = true;
+        }
+        return;
+    }
     if (kind == SHEET_DOC) {
         if (pressed == 2) close_doc(d);
         else if (save_doc(d, false, THEN_CLOSE) == SAVE_DONE) close_doc(d);
     } else if (kind == SHEET_WINDOW) {
         if (pressed == 2) bare_window_close();
         else save_all_then_close();
-    } else {   /* Overwrite */
-        if (save_doc(d, true, then) != SAVE_DONE) return;
+    } else {   /* Overwrite, Save again, Save as UTF-8 */
+        if (kind == SHEET_ENCODING) {
+            EdFileInfo *i = &d->info;
+            i->encoding = ED_ENC_UTF8;
+            i->bom = false;
+            i->code_page = 0;
+            format_update(d);
+        }
+        if (save_doc(d, kind != SHEET_ENCODING, then) != SAVE_DONE) return;
         if (then == THEN_CLOSE) close_doc(d);
         else if (then == THEN_WINDOW) save_all_then_close();
     }
