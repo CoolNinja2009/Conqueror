@@ -13,13 +13,15 @@ add_library(conq_vedit STATIC
     src/vedit/run.c
     src/vedit/probe.c
     src/vedit/export.c
+    src/vedit/journal.c
 )
 target_include_directories(conq_vedit PUBLIC src/vedit)
 target_compile_options(conq_vedit PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(conq_vedit PUBLIC splorer_core)
 
-# The UI of the editor (section 2.9): the workspace and the preview, in the Conqueror program.
-target_sources(Conqueror PRIVATE src/ui_vedit.c src/ui_vedit_preview.c)
+# The UI of the editor (section 2.9): the workspace, the preview and the export queue (docs/plans/m13-export.md,
+# section 2.7), in the Conqueror program.
+target_sources(Conqueror PRIVATE src/ui_vedit.c src/ui_vedit_preview.c src/ui_vedit_export.c)
 target_link_libraries(Conqueror PRIVATE conq_vedit)
 
 add_executable(test_vedit tests/test_vedit.c)
@@ -32,6 +34,18 @@ target_compile_options(test_vedit_cut PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(test_vedit_cut PRIVATE conq_vedit)
 add_test(NAME vedit_cut COMMAND test_vedit_cut)
 set_tests_properties(vedit_cut PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# The failure tests of the export (docs/plans/m13-export.md, step 3). vedit_fake_ffmpeg acts as ffmpeg for some
+# cases (section 2.8); the test finds it next to itself. The test returns 77 (skipped) when it finds no ffmpeg or
+# ffprobe.
+add_executable(vedit_fake_ffmpeg tests/vedit_fake_ffmpeg.c)
+target_compile_options(vedit_fake_ffmpeg PRIVATE ${SPLORER_WARNINGS})
+add_executable(test_vedit_export tests/test_vedit_export.c)
+target_compile_options(test_vedit_export PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(test_vedit_export PRIVATE conq_vedit)
+add_dependencies(test_vedit_export vedit_fake_ffmpeg)
+add_test(NAME vedit_export COMMAND test_vedit_export)
+set_tests_properties(vedit_export PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 
 # The bundled ffmpeg (docs/plans/m13-video-edit.md, section 2.8): ffmpeg.exe and ffprobe.exe of an LGPL build by
 # BtbN FFmpeg-Builds (the download page of ffmpeg.org links to it). CMake fetches one fixed dated release, checked

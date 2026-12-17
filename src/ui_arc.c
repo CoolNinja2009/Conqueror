@@ -626,6 +626,15 @@ const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e) {
     return NULL;
 }
 
+/* True while the preview copy of this entry is extracted (its J_PREVIEW job is in work). False when the copy is
+ * there, when it failed, or when the entry gets no copy (a large entry, a password). */
+bool ui_arc_preview_busy(Tab *t, const FsEntry *e) {
+    wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
+    ArcView *v = e ? view_of(t, archive, ADDR_MAX, inner, ADDR_MAX) : NULL;
+    if (!v || PV.id != e->id || PV.gen != v->gen || _wcsicmp(PV.archive, archive) != 0) return false;
+    return !PV.ready && PV.job >= 0 && jobs[PV.job].used && jobs[PV.job].kind == J_PREVIEW;
+}
+
 /* Removes the folders entries were opened from in an earlier run. */
 static void clean_open_folders(void) {
     wchar_t tmp[PLAT_PATH_MAX], root[PLAT_PATH_MAX + 32];

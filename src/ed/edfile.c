@@ -230,6 +230,27 @@ void edfile_classify_as(const uint8_t *bytes, size_t n, uint32_t code_page, EdEn
     classify(bytes, n, code_page, enc, info, NULL);
 }
 
+void edfile_sniff(const uint8_t *b, size_t n, uint64_t file_size, uint32_t code_page, EdFileInfo *info) {
+    PlatFileInfo disk = info->disk;
+    info->disk.size = n;
+    classify(b, n, code_page, ED_ENC_UNKNOWN, info, NULL);
+    if ((info->encoding == ED_ENC_ANSI || info->encoding == ED_ENC_UNKNOWN) && b && n < file_size) {
+        /* The sample can end in the middle of a UTF-8 character: try it without that character. */
+        size_t q = n;
+        while (q > 0 && n - q < 4 && (b[q - 1] & 0xC0) == 0x80) q--;
+        if (q > 0 && b[q - 1] >= 0xC0) {
+            EdFileInfo t;
+            memset(&t, 0, sizeof t);
+            t.disk = disk;
+            t.disk.size = q - 1;
+            classify(b, q - 1, code_page, ED_ENC_UNKNOWN, &t, NULL);
+            if (t.encoding == ED_ENC_UTF8) *info = t;
+        }
+    }
+    if (info->kind == ED_KIND_LARGE_LINE) info->kind = ED_KIND_TEXT;   /* the sample cannot show the line length */
+    info->disk.size = file_size;
+}
+
 /* ---- reading --------------------------------------------------------------------------------------------------- */
 
 #define READ_PART (1u << 20)
@@ -285,6 +306,32 @@ static EdLoad *load_file(const PlatChar *path, uint32_t flags, EdEncoding enc, P
     PlatFile *f = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL | PLAT_OPEN_SEQUENTIAL);
     if (!f) { r->err = plat_last_error(); return r; }
     if (!plat_file_info(f, &r->info.disk)) { r->err = plat_last_error(); plat_file_close(f); return r; }
+    if (flags & ED_LOAD_SNIFF) {
+        /* The first ED_SNIFF_BYTES only, also of a file larger than ED_TEXT_MAX. No text. */
+        if (ed_online_only(r->info.disk.attrs)) {
+            plat_file_close(f);
+            edfile_classify(NULL, 0, 0, &r->info);
+            goto done;
+        }
+        if (l) loader_set_file(l, f);
+        uint8_t *sb = malloc(ED_SNIFF_BYTES);
+        size_t sn = 0;
+        PlatErr serr = sb ? PLAT_ERR_SUCCESS : PLAT_ERR_NOT_ENOUGH_MEMORY;
+        while (sb && sn < ED_SNIFF_BYTES) {
+            if (cancel && plat_atomic_get(cancel)) { serr = PLAT_ERR_CANCELLED; break; }
+            uint32_t got = 0;
+            if (!plat_file_read(f, sb + sn, (uint32_t)(ED_SNIFF_BYTES - sn), &got)) { serr = plat_last_error(); break; }
+            if (got == 0) break;
+            sn += got;
+        }
+        if (l) loader_set_file(l, NULL);
+        plat_file_close(f);
+        if (cancel && plat_atomic_get(cancel)) serr = PLAT_ERR_CANCELLED;
+        if (serr != PLAT_ERR_SUCCESS) { free(sb); r->err = serr; return r; }
+        edfile_sniff(sb, sn, r->info.disk.size, plat_ansi_code_page(), &r->info);
+        free(sb);
+        goto done;
+    }
     if (ed_online_only(r->info.disk.attrs) || r->info.disk.size > ED_TEXT_MAX) {
         plat_file_close(f);
         edfile_classify(NULL, 0, 0, &r->info);
@@ -479,9 +526,15 @@ uint64_t edload_request_as(EdLoader *l, const PlatChar *path, uint32_t flags, Ed
     q->enc = enc;
     plat_lock(&l->lock);
     q->ticket = ++l->next_ticket;
-    if (l->tail) l->tail->next = q;
-    else l->head = q;
-    l->tail = q;
+    if (flags & ED_LOAD_FIRST) {   /* the head of the queue */
+        q->next = l->head;
+        l->head = q;
+        if (!l->tail) l->tail = q;
+    } else {
+        if (l->tail) l->tail->next = q;
+        else l->head = q;
+        l->tail = q;
+    }
     plat_cond_wake_all(&l->cond);
     plat_unlock(&l->lock);
     return q->ticket;

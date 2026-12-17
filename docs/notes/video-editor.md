@@ -12,7 +12,7 @@ for the UI are in `docs/notes/m13-wording.md`.
 | `src/vedit/keys.c` | The index of keyframes, and the snap functions. |
 | `src/vedit/parse.c` | The parsers for ffprobe output and for the `-encoders` list. |
 | `src/vedit/plan.c` | The copy check and the plan builder (the ffmpeg command lines). |
-| `src/vedit/run.c`, `probe.c`, `export.c` | Child processes, the probe, the keyframe scan and the minimal export. |
+| `src/vedit/run.c`, `probe.c`, `export.c` | Child processes, the probe, the keyframe scan and the export engine. |
 | `src/ui_vedit.c`, `src/ui_vedit_preview.c` | The workspace, the 24 commands and the preview. |
 
 ## The edit list
@@ -101,14 +101,7 @@ The plan holds:
 - `final_path`: a name that was free when the plan was made. `length_us`, `estimated_bytes` and `copy`.
 - `sources`: the path, the size and the write time of each source at the time of the probe.
 
-The minimal export (`vedit_export_run`, `vedit_export_start`) does these things:
-
-1. Check the size and the write time of each source, before the start and before the move.
-2. Make the temporary folder with `plat_make_dir`, and write the list file with `CREATE_NEW`.
-3. Run each step. A stop kills the child and waits 2 s at most.
-4. Move the output with `plat_move(..., 0)`. When the name is in use, take the next free name. The code never
-   uses `PLAT_MOVE_REPLACE`.
-5. Delete each temporary file by name, then remove the empty folder. The code never deletes a tree.
+The export engine (`vedit_export_run`, `vedit_export_start`) is in the section "The export".
 
 ## Limits of version one
 
@@ -123,18 +116,89 @@ The minimal export (`vedit_export_run`, `vedit_export_start`) does these things:
   and the contrast of the luma, and `hue=s=` for the saturation. A comma in the `lutyuv` text is `\,`.
 - In the Liquid look, the `:` address bar is hidden while the workspace shows. Use Ctrl+K there.
 
-## What the export task must do
+## The export
 
-The next item of TASKS.md is the background export. It keeps the plan interface and replaces `export.c`.
+The export is a background job. The editor stays usable while it runs. Files: `src/vedit/export.c` (the
+engine), `src/vedit/journal.c` (the journal and the recovery), `src/ui_vedit_export.c` (the queue, the strip and
+the panel card). The words for the user are in `docs/notes/m13-wording.md`, section "Export".
 
-1. **Job.** Run the export as a job of the transfer panel, not as a sheet that blocks. Keep the editor usable.
-2. **Progress.** Read `out_time_us=` lines from the stdout of each step (`-progress pipe:1`). Sum the finished
-   steps and the part of the step that runs. Divide by the sum of `length_us` of all steps.
-3. **Cancel.** Stop the child, wait for it, and delete the temporary files by name. A cancel leaves no file.
-4. **Cleanup after a crash.** `PLAT_PROC_KILL_ON_CLOSE` ends ffmpeg when Conqueror dies, but the
-   `.conqueror-edit-<guid>` folder stays. At the next start, find these folders and remove them. Remove the
-   files by name, and never delete a tree. Record each folder in the journal when the job starts.
-5. **Replace.** An output that replaces a file must go through the file-operation journal. The minimal export
-   never replaces a file. A Replace option needs the journal, the checks of the move, and an undo.
-6. **Checks.** Keep the check of the size and the write time of each source, and the rule that no command has a
-   source as its output.
+### The queue
+
+- One export runs at a time. Up to 8 exports wait. Each waiting export holds its own copy of the plan, so the user
+  can change the edit, close it or open another video.
+- Export closes the sheet at once. The editor strip shows the percent, the speed and the time left. The card in the
+  transfer panel shows the same. A finished or failed export keeps a card with a Close button.
+- `:edit stop` stops the export that runs. `:edit stop all` also removes the waiting exports. The Stop buttons in
+  the strip and in the panel call the same command.
+- The ffmpeg process runs at low priority, so the window stays smooth.
+
+### The sequence
+
+`vedit_export_run` does these steps:
+
+1. Refuse a plan where a step writes outside the temporary folder, or writes to a source.
+2. Check the size and the write time of each source, and the free space of the target volume.
+3. Write the journal `vedit-<GUID>.job` in `<state folder>\video-exports`, and keep it open with read sharing only.
+4. Make the hidden folder `.conqueror-edit-<GUID>` in the target folder. The call fails when the name is there.
+5. Run each step. The progress comes from the `-progress pipe:1` lines of ffmpeg.
+6. Check the output (see "The check").
+7. Flush the output, check the sources again, and move the output to the final name with no replace. When the
+   name is taken, use the next free "(edited N)" name.
+8. Delete each temporary file by name, remove the empty folder, and delete the journal.
+
+A failure or a stop deletes the temporary files and the journal. Nothing else changes. A stop kills the whole
+process tree of ffmpeg, with the job object, or with a walk of the child processes. A stop takes less than 3 s.
+
+### The journal and the recovery
+
+The journal has four states: writing, publishing, replacing and replaced. At each start, `ui_vedit_init` runs
+`vedit_recover` on a thread. No export starts before it ends. The recovery does this:
+
+- It skips a journal that a running Conqueror holds open.
+- It refuses a journal with bad data (a relative path, a folder name that is not `.conqueror-edit-<GUID>`, a file
+  name that the export does not make, or a folder that is a link). It keeps the journal and touches nothing.
+- State writing: it deletes the listed files and removes the empty folder.
+- State publishing: it moves the output to the final name, or to a free name. It never replaces a file.
+- States replacing and replaced: it moves the output to the path of the original when this name is free. Else it
+  uses a free "(edited)" name. The original stays in the Recycle Bin.
+- It never deletes a folder tree. It shows the toast "Conqueror removed the temporary files of an export that was
+  cut off." when it did work.
+
+### Replace and Undo
+
+Replace is a choice in the export sheet. It is available when all clips come from one video, the output has the
+extension of that video, and the target is the folder of that video. The sheet shows the reason when it is not.
+
+1. The journal goes to state replacing. The export waits in the state READY_TO_REPLACE.
+2. The UI lets go of the original: the preview, the thumbnails and the keyframe scan close the file. It waits
+   0.5 s, then the export continues.
+3. The export checks the original again, then sends it to the Recycle Bin with `ops_delete`. It writes the path in
+   the Recycle Bin to the journal.
+4. The export moves the new video to the path of the original, with no replace.
+
+If a step fails, for example because another program holds the original open, the original stays and the new
+video gets the free "(edited)" name. The result text tells this.
+
+The toast has an Undo button. Undo gives the new video a free "(edited)" name, then restores the original from the
+Recycle Bin with `plat_recycle_restore`. If the restore fails, the new video gets its name back. Undo never deletes
+the new video. The Undo steps are not kept after a restart: then the user restores the original from the Recycle
+Bin.
+
+### The check
+
+Before the move, `ffprobe` opens the temporary output. The check passes when ffprobe ends with code 0, the output
+has a video stream (and an audio stream when the plan has sound), and the duration is near the length of the plan.
+The tolerance is the larger of 500 ms and 2 percent, plus 100 ms for each clip. A failed check is a failed
+export, and no file stays.
+
+### Limits
+
+- The ffmpeg error text in the card is the last line of stderr. An earlier line, for example "Unknown encoder", does
+  not show.
+- A full disk is tested with a fault switch and with a fake ffmpeg (`tests/vedit_fake_ffmpeg.c`). A real full disk
+  is not tested.
+- The estimate of the time left starts after 1.5 s. The estimate of a copy export is not good, because a copy step
+  is very fast.
+- The Undo steps of Replace are kept in memory only.
+- A close of the window with an export that runs shows "Stop the export?". "Stop and close" stops the export. When
+  the edit has changes, the question "Close the video editor?" follows.

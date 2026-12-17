@@ -145,6 +145,8 @@ Ctrl+K offers **Pause or resume local indexing**, **Rebuild local search index**
   Dropping files on an `.exe`, `.com`, `.bat` or `.cmd` opens that program with the file paths as arguments;
   the source files stay in place.
   `CONQUEROR_DND_LOG=<file>` logs what the drag code decides.
+  `CONQUEROR_PREVIEW_LOG=<file>` logs each change of the preview pane state, one line for each change: the time in ms, the name, the class of the file (text, binary, unknown or none) and the state (classic, blank, frame, opening, editor, big or notice).
+  A run with no such variable writes no log.
 - **Copy, cut and paste:** filesystem selections use the Windows Shell OLE data object, with Unicode paths and
   Shell identities where available. Conqueror flushes its clipboard data at exit so copied files stay pasteable.
   In a folder, Paste also offers to save clipboard text as a UTF-8 file or a screenshot as a PNG, with an editable name.
@@ -452,9 +454,14 @@ Text files open in an editor in the preview pane, and in the Editor tab. `docs/n
 limits, the encodings, the read-only rules, the save sequence, the failure results and the limits of regular
 expressions.
 
-- **Preview pane.** Select a text file: after 120 ms the pane shows it in the editor, with wrap on. You can edit
-  and save it there. When you move to another file, a document with changes stays open in the Editor tab, and a
-  toast says so. A binary file, a file larger than 16 MB and an online-only file show a notice.
+- **Preview pane.** Every text file shows the editor in the pane, with wrap on. The decision is by content: the editor reads
+  the first 16 KB of the file, and not the name. A file with no extension, a dot file and an unknown extension
+  open as text when the bytes are text. A binary file keeps the classic preview. The empty editor frame shows
+  at once for a known text name, and the content loads after 120 ms. You can edit and save it there. When you move
+  to another file, a document with changes stays open in the Editor tab, and a toast says so.
+  A large file (more than 16 MB, or a line longer than 32 KB) shows the read-only large-file view in the pane. An entry
+  in an archive shows the editor after its copy is ready. An archive entry larger than 16 MB keeps the classic
+  preview. An online-only file shows a notice.
 - **Editor tab.** "Open in editor" (in the pane and in the item menu) or `:coder <file>` opens the Editor tab
   after the folder tabs. It has document tabs, a tool row, the editor (line numbers, minimap, word wrap,
   automatic indentation, brackets, undo) and a status line (line and column, language, encoding, line endings,

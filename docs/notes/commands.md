@@ -206,8 +206,9 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:edit gain [dB]` | Makes the sound louder or quieter, from -30 to 30 dB. Without a value, it shows the filters. |  |  |
 | `:edit fade [in out]` | Sets the seconds of the fade at the start and at the end, from 0 to 10. Without values, it shows the filters. |  |  |
 | `:edit reset` | Removes all filters. |  |  |
-| `:edit export` | Shows the export options and makes a new video file. The original file does not change. | Ctrl+E | video editor keys, changes files |
+| `:edit export` | Shows the export options and makes a new video file. The export runs in the background, and up to 8 exports wait. The original file does not change, except with "Replace the original": then the original goes to the Recycle Bin, and Undo puts it back. | Ctrl+E | video editor keys, changes files |
 | `:edit close` | Closes the edit. It asks first when the edit has changes. | Ctrl+W | video editor keys |
+| `:edit stop [all]` | Stops the export that runs and removes its temporary files. With "all", the exports that wait also stop. Without an export, it shows "No export runs.". |  |  |
 | `:help [command]` | Shows the commands, or the help of one command. |  | not in Ctrl+K |
 
 "Editor keys": the key acts only while the Editor tab is shown or an editor has the focus. In all other states,

@@ -1,0 +1,39 @@
+graphengine
+===========
+
+This component is part of the build of the bundled ffmpeg.exe and ffprobe.exe (the BtbN FFmpeg-Builds
+release ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-8.1, tag autobuild-2026-11-30-12-45). The build links it statically,
+unless the note below gives a different use.
+
+FFmpeg option:   (part of zimg)
+Build script:    scripts.d/50-zimg.sh (submodule graphengine)
+                 (https://github.com/BtbN/FFmpeg-Builds/tree/autobuild-2026-11-30-12-45)
+Source:          https://github.com/sekrit-twc/graphengine
+Version:         commit cb5b2ce13384ec2491f0c37256ea210034799f69
+License (SPDX):  WTFPL
+
+Copyright lines
+---------------
+No copyright line was found in COPYING. The copyright stays with the authors of graphengine.
+
+License text
+------------
+The text below is copied unchanged from the source at the version above.
+
+##############################################################################
+# COPYING
+##############################################################################
+
+            DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE
+                    Version 2, December 2004
+
+ Copyright (C) 2004 Sam Hocevar <sam@hocevar.net>
+
+ Everyone is permitted to copy and distribute verbatim or modified
+ copies of this license document, and changing it is allowed as long
+ as the name is changed.
+
+            DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE
+   TERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION
+
+  0. You just DO WHAT THE FUCK YOU WANT TO.

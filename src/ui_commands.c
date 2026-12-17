@@ -17,6 +17,7 @@ static const char *const encoding_choices[] = { "utf-8", "utf-8-bom", "utf-16le"
 static const char *const eol_choices[] = { "crlf", "lf", "cr", NULL };
 static const char *const zoom_choices[] = { "in", "out", "fit", NULL };
 static const char *const rotate_choices[] = { "0", "90", "180", "270", NULL };
+static const char *const stop_choices[] = { "all", NULL };
 
 #define PATHS(name) { name, CMD_ARG_PATH, false, true, NULL }
 #define FOLDER_OPT(name) { name, CMD_ARG_FOLDER, true, false, NULL }
@@ -269,6 +270,9 @@ static const CmdDef table[] = {
       IC_DOWNLOAD, CHG, { { 0 } }, 0 },
     { UC_EDIT_CLOSE, "edit", "close", "Close the video editor", "Closes the edit. It asks first when the edit has changes.",
       "Ctrl+W", IC_CLOSE, 0, { { 0 } }, 0 },
+    { UC_EDIT_STOP, "edit", "stop", "Stop export",
+      "Stops the export that runs and removes its temporary files. With \"all\", the exports that wait also stop.", "",
+      IC_CLOSE, 0, { { "all", CMD_ARG_CHOICE, true, false, stop_choices } }, 1 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -892,6 +896,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_EDIT_DELETE: case UC_EDIT_UNDO: case UC_EDIT_REDO: case UC_EDIT_PLAY: case UC_EDIT_KEYFRAMES:
     case UC_EDIT_ZOOM: case UC_EDIT_FILTERS: case UC_EDIT_CROP: case UC_EDIT_ROTATE: case UC_EDIT_SPEED:
     case UC_EDIT_COLOR: case UC_EDIT_GAIN: case UC_EDIT_FADE: case UC_EDIT_RESET: case UC_EDIT_EXPORT: case UC_EDIT_CLOSE:
+    case UC_EDIT_STOP:
         ok = ui_vedit_run(id, t, argv, argc, NULL, 0);
         break;
     default: ok = false; break;

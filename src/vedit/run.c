@@ -61,8 +61,8 @@ static wchar_t *make_cmdline(const wchar_t *exe, const wchar_t *const *argv, int
     return cl;
 }
 
-int vedit_run_ex(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd, unsigned flags,
-                 VeditOutFn out, void *user, volatile long *stop, char *err_tail, int err_cap) {
+int vedit_run_pid(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd, unsigned flags,
+                  VeditOutFn out, VeditPidFn pid_fn, void *user, volatile long *stop, char *err_tail, int err_cap) {
     int tail_len = 0;
     if (err_tail && err_cap > 0) err_tail[0] = 0;
     if (!exe || !exe[0]) return -1;
@@ -99,6 +99,7 @@ int vedit_run_ex(const wchar_t *exe, const wchar_t *const *argv, int argc, const
 
     int result = -1;
     if (ok) {
+        if (pid_fn) pid_fn(user, plat_proc_id(proc));
         bool stopped = false;
         for (;;) {
             uint32_t n = drain(out_r, buf, out, user, NULL, 0, NULL);
@@ -118,16 +119,23 @@ int vedit_run_ex(const wchar_t *exe, const wchar_t *const *argv, int argc, const
             }
         }
         if (stopped) {
-            plat_proc_kill(proc, 1);
+            /* ffmpeg can start other programs: end all of them, the deepest first */
+            plat_proc_kill_tree(proc, 1);
             plat_wait(proc, KILL_WAIT_MS);
             result = -1;
         }
+        if (pid_fn) pid_fn(user, 0);
     }
     if (out_r) plat_file_close(out_r);
     if (err_r) plat_file_close(err_r);
     if (proc) plat_proc_free(proc);   /* PLAT_PROC_KILL_ON_CLOSE: the process can not stay */
     free(buf);
     return result;
+}
+
+int vedit_run_ex(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd, unsigned flags,
+                 VeditOutFn out, void *user, volatile long *stop, char *err_tail, int err_cap) {
+    return vedit_run_pid(exe, argv, argc, cwd, flags, out, NULL, user, stop, err_tail, err_cap);
 }
 
 int vedit_run(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd,

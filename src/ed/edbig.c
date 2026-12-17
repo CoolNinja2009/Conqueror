@@ -733,22 +733,9 @@ static bool begin(EdBig *b) {
     EdFileInfo info;
     memset(&info, 0, sizeof info);
     info.disk.links = 1;
-    info.disk.size = k->len;
-    uint32_t cp = plat_ansi_code_page();
-    edfile_classify(k->data, k->len, cp, &info);
-    if ((info.encoding == ED_ENC_ANSI || info.encoding == ED_ENC_UNKNOWN) && k->len == ED_BIG_BLOCK) {
-        /* The sample can end in the middle of a UTF-8 character: try it without that character. */
-        uint32_t n = k->len, q = n;
-        while (q > 0 && n - q < 4 && (k->data[q - 1] & 0xC0) == 0x80) q--;
-        if (q > 0 && k->data[q - 1] >= 0xC0) {
-            EdFileInfo t;
-            memset(&t, 0, sizeof t);
-            t.disk.links = 1;
-            t.disk.size = q - 1;
-            edfile_classify(k->data, q - 1, cp, &t);
-            if (t.encoding == ED_ENC_UTF8) info = t;
-        }
-    }
+    /* The same rule as the sniff of the preview (edfile_sniff): a cut UTF-8 character at the end of the sample does
+     * not make the file ANSI. */
+    edfile_sniff(k->data, k->len, b->size, plat_ansi_code_page(), &info);
     b->enc = info.encoding;
     b->unit = b->enc == ED_ENC_UTF16LE || b->enc == ED_ENC_UTF16BE ? 2 : 1;
     b->le = b->enc == ED_ENC_UTF16LE;

@@ -124,7 +124,8 @@ the compare tab and the large file mode. Step 2 uses the strings for the encodin
 | Compare tab | `Compare: {name}` |
 | Compare, no difference | `The file on disk and the editor have the same text.` |
 | Compare, too different | `The texts are too different to compare here.` |
-| Large file notice (pane) | `"{name}" is {size}. It opens read-only in the editor.` with `Open in editor` |
+| Large file notice (pane) | `"{name}" is {size}. It opens read-only in the editor.` with `Open in editor`. The pane shows it only when the large-file view cannot start. |
+| Large file line (pane) | `Large file: read-only.` under the size and the time. The pane shows the lines of the large-file view under it. |
 | Large, size | `Read-only: the file is larger than 16 MB.` |
 | Large, long line | `Read-only: the file has a line longer than 32 KB.` |
 | Large, scan | `Reading lines: {percent} %` |

@@ -1,9 +1,15 @@
 /* File operations against a disposable fixture: name checks, free names, New folder, Rename (taken names,
- * a change of case, an item open elsewhere) and permanent Delete through the shell. The Recycle Bin is not
- * exercised here, so a test run never adds to the user's Bin. */
+ * a change of case, an item open elsewhere), permanent Delete through the shell, a delete to the Recycle Bin and
+ * its restore, and the kill of a process tree. The Recycle Bin test sends only its own fixture items to the
+ * Recycle Bin, and it removes them from the Recycle Bin again (by a restore, or else by a permanent delete of its
+ * own "$R" and "$I" files). */
 #include "test.h"
 #include "ops.h"
 #include "util.h"
+#include "plat/plat_fileop.h"
+#include "plat/plat_proc.h"
+#include "plat/plat_sync.h"
+#include <tlhelp32.h>
 
 /* A full fixture path goes through path_for_api, since a 255-character name makes it too long for a
  * plain Win32 call. */
@@ -209,6 +215,232 @@ TEST(delete_permanently) {
     CHECK(ops_delete(paths, 0, false, NULL, NULL) == NULL);
 }
 
+static bool exists_w(const wchar_t *p) { return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES; }
+
+static bool same_bytes(const wchar_t *path, const char *want) {
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    char buf[256];
+    DWORD got = 0;
+    BOOL ok = ReadFile(h, buf, sizeof buf, &got, NULL);
+    CloseHandle(h);
+    return ok && got == strlen(want) && !memcmp(buf, want, got);
+}
+
+/* Waits for the job and keeps it (ops_item needs it). */
+static bool job_done(OpsJob *j, OpsResult *r) {
+    for (int i = 0; i < 2000; i++) {
+        if (ops_finished(j, r)) return true;
+        Sleep(5);
+    }
+    return false;
+}
+
+/* Checks the form "<root>\$Recycle.Bin\<SID>\$R..." and writes the path of the "$I" file of the same item. */
+static bool bin_form(const wchar_t *p, wchar_t *info) {
+    const wchar_t *leaf = wcsrchr(p, L'\\'), *bin = wcsstr(p, L"\\$Recycle.Bin\\");
+    if (!leaf || _wcsnicmp(leaf + 1, L"$R", 2) || !bin || wcschr(bin + 14, L'\\') != leaf) return false;
+    wcscpy(info, p);
+    info[leaf - p + 2] = L'I';
+    return true;
+}
+
+/* Removes a fixture item from the Recycle Bin when a check failed before its restore. Only the "$R" and "$I"
+ * names that the delete of this test gave are touched. */
+static void bin_cleanup(const wchar_t *bin, const wchar_t *info) {
+    DWORD a = bin[0] ? GetFileAttributesW(bin) : INVALID_FILE_ATTRIBUTES;
+    if (a != INVALID_FILE_ATTRIBUTES) {
+        printf("  cleanup: %ls\n", bin);
+        if (a & FILE_ATTRIBUTE_DIRECTORY) fx_remove_tree(bin);
+        else { SetFileAttributesW(bin, FILE_ATTRIBUTE_NORMAL); DeleteFileW(bin); }
+    }
+    if (info[0] && exists_w(info)) DeleteFileW(info);
+}
+
+/* Sends rel to the Recycle Bin and writes the path in the Recycle Bin and the "$I" path ("" when not there). */
+static void recycle(const wchar_t *rel, wchar_t *bin, wchar_t *info) {
+    wchar_t p[MAX_PATH * 2];
+    bin[0] = info[0] = 0;
+    fx_path(p, rel);
+    const wchar_t *paths[] = { p };
+    OpsJob *j = ops_delete(paths, 1, true, NULL, NULL);
+    CHECK(j != NULL);
+    if (!j) return;
+    OpsResult r = { 0 };
+    CHECK(job_done(j, &r));
+    CHECK(r.count == 1 && r.done == 1 && r.failed == 0 && !r.aborted);
+    const wchar_t *now = NULL;
+    CHECK(ops_item(j, 0, &now, NULL, NULL) == OPS_ITEM_DONE);
+    CHECK(now != NULL);
+    if (now && wcslen(now) < MAX_PATH) {
+        CHECK(bin_form(now, info));
+        wcscpy(bin, now);
+    }
+    ops_free(j);
+    CHECK(!there(rel));
+}
+
+TEST(recycle_and_restore) {
+    const char *bytes = "Conqueror recycle fixture 0123456789";
+    wchar_t p[MAX_PATH * 2], other[MAX_PATH * 2], taken[MAX_PATH * 2], bin[MAX_PATH], info[MAX_PATH];
+    fx_file(L"recycle me.txt", bytes);
+    fx_file(L"taken.txt", "keep");
+    fx_file(L"bystander.txt", "stays");
+    fx_path(p, L"recycle me.txt");
+    fx_path(other, L"second place.txt");
+    fx_path(taken, L"taken.txt");
+    recycle(L"recycle me.txt", bin, info);
+    CHECK(bin[0] && exists_w(bin) && info[0] && exists_w(info));
+    printf("  in the Recycle Bin: %ls\n", bin);
+
+    if (bin[0]) {
+        /* a taken name: refused, and nothing changes */
+        CHECK(plat_recycle_restore(bin, taken) == ERROR_ALREADY_EXISTS);
+        CHECK(same_bytes(taken, "keep"));
+        CHECK(exists_w(bin) && exists_w(info));
+        /* the "$I" file is not an item */
+        CHECK(plat_recycle_restore(info, other) == ERROR_INVALID_PARAMETER);
+        CHECK(exists_w(info) && !exists_w(other));
+        /* a "." part and a relative path are refused */
+        wchar_t odd[MAX_PATH * 2];
+        const wchar_t *leaf = wcsrchr(bin, L'\\');
+        _snwprintf(odd, countof(odd), L"%.*ls\\.%ls", (int)(wcslen(bin) - wcslen(leaf)), bin, leaf);
+        CHECK(plat_recycle_restore(odd, other) == ERROR_INVALID_PARAMETER);
+        CHECK(exists_w(bin) && !exists_w(other));
+        CHECK(plat_recycle_restore(bin + 3, other) == ERROR_INVALID_PARAMETER);   /* no drive: relative */
+
+        /* the restore: the same bytes, and the "$R" and "$I" files are gone */
+        CHECK(plat_recycle_restore(bin, p) == 0);
+        CHECK(same_bytes(p, bytes));
+        CHECK(!exists_w(bin) && !exists_w(info));
+        /* a second restore fails and changes nothing */
+        CHECK(plat_recycle_restore(bin, other) == ERROR_FILE_NOT_FOUND);
+        CHECK(!exists_w(other) && same_bytes(p, bytes));
+    }
+    CHECK(same_bytes(taken, "keep"));
+    wchar_t by[MAX_PATH * 2];
+    fx_path(by, L"bystander.txt");
+    CHECK(same_bytes(by, "stays"));
+    bin_cleanup(bin, info);
+
+    /* paths outside the Recycle Bin are refused, also a copy of its form in the fixture */
+    fx_file(L"$Rfake.txt", "f");
+    fx_path(p, L"$Rfake.txt");
+    CHECK(plat_recycle_restore(p, other) == ERROR_INVALID_PARAMETER);
+    fx_dir(L"$Recycle.Bin");
+    fx_dir(L"$Recycle.Bin\\S-1-5-21-1");
+    fx_file(L"$Recycle.Bin\\S-1-5-21-1\\$Rabc.txt", "g");
+    fx_path(p, L"$Recycle.Bin\\S-1-5-21-1\\$Rabc.txt");
+    CHECK(plat_recycle_restore(p, other) == ERROR_INVALID_PARAMETER);
+    CHECK(plat_recycle_restore(L"$Recycle.Bin\\S-1-5-21-1\\$Rabc.txt", other) == ERROR_INVALID_PARAMETER);
+    CHECK(plat_recycle_restore(L"C:\\$Recycle.Bin\\S-1-5-21-1", other) == ERROR_INVALID_PARAMETER);
+    CHECK(plat_recycle_restore(L"C:\\$Recycle.Bin", other) == ERROR_INVALID_PARAMETER);
+    CHECK(plat_recycle_restore(NULL, other) == ERROR_INVALID_PARAMETER);
+    CHECK(there(L"$Rfake.txt") && there(L"$Recycle.Bin\\S-1-5-21-1\\$Rabc.txt") && !exists_w(other));
+}
+
+TEST(recycle_and_restore_folder) {
+    wchar_t p[MAX_PATH * 2], bin[MAX_PATH], info[MAX_PATH];
+    fx_dir(L"bin folder");
+    fx_dir(L"bin folder\\sub");
+    fx_file(L"bin folder\\sub\\inside.txt", "inside bytes");
+    recycle(L"bin folder", bin, info);
+    if (bin[0]) {
+        CHECK(GetFileAttributesW(bin) & FILE_ATTRIBUTE_DIRECTORY);
+        fx_path(p, L"bin folder");
+        CHECK(plat_recycle_restore(bin, p) == 0);
+        fx_path(p, L"bin folder\\sub\\inside.txt");
+        CHECK(same_bytes(p, "inside bytes"));
+        CHECK(!exists_w(bin) && !exists_w(info));
+    }
+    bin_cleanup(bin, info);
+}
+
+TEST(permanent_delete_has_no_path) {
+    wchar_t p[MAX_PATH * 2];
+    fx_file(L"gone for good.txt", "p");
+    fx_path(p, L"gone for good.txt");
+    const wchar_t *paths[] = { p };
+    OpsJob *j = ops_delete(paths, 1, false, NULL, NULL);
+    CHECK(j != NULL);
+    if (!j) return;
+    OpsResult r = { 0 };
+    CHECK(job_done(j, &r));
+    const wchar_t *now = L"not set";
+    CHECK(ops_item(j, 0, &now, NULL, NULL) == OPS_ITEM_DONE);
+    CHECK(now == NULL);
+    ops_free(j);
+    CHECK(!there(L"gone for good.txt"));
+}
+
+/* The descendants of pid, in the order of a walk from pid. */
+static int descendants(DWORD pid, DWORD *out, int cap) {
+    int n = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    for (int k = -1; k < n && n < cap; k++) {
+        DWORD parent = k < 0 ? pid : out[k];
+        PROCESSENTRY32W e = { sizeof e };
+        for (BOOL ok = Process32FirstW(snap, &e); ok && n < cap; ok = Process32NextW(snap, &e))
+            if (e.th32ParentProcessID == parent && e.th32ProcessID != pid) out[n++] = e.th32ProcessID;
+    }
+    CloseHandle(snap);
+    return n;
+}
+
+static bool has_exe(const DWORD *ids, int n, const wchar_t *exe) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    bool found = false;
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W e = { sizeof e };
+    for (BOOL ok = Process32FirstW(snap, &e); ok && !found; ok = Process32NextW(snap, &e))
+        for (int i = 0; i < n; i++)
+            if (ids[i] == e.th32ProcessID && !_wcsicmp(e.szExeFile, exe)) found = true;
+    CloseHandle(snap);
+    return found;
+}
+
+/* cmd starts cmd, and that cmd starts ping: a tree of depth 3. 0: no job, 1: a job, 2: by process id only. */
+TEST(kill_tree) {
+    for (int how = 0; how < 3; how++) {
+        wchar_t cmd[] = L"cmd.exe /d /c cmd.exe /d /c ping.exe -n 120 127.0.0.1";
+        PlatProcSpec s = { 0 };
+        s.cmdline = cmd;
+        s.flags = PLAT_PROC_NO_WINDOW | (how == 1 ? PLAT_PROC_KILL_ON_CLOSE : 0);
+        PlatProc *p = plat_proc_start(&s);
+        CHECK(p != NULL);
+        if (!p) continue;
+        DWORD ids[16];
+        int n = 0;
+        for (int i = 0; i < 500; i++) {
+            n = descendants(plat_proc_id(p), ids, 16);
+            if (has_exe(ids, n, L"ping.exe")) break;
+            Sleep(10);
+        }
+        CHECK(has_exe(ids, n, L"ping.exe"));
+        HANDLE h[16];
+        for (int i = 0; i < n; i++)
+            h[i] = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ids[i]);
+        if (how == 2) CHECK(plat_proc_kill_tree_id(plat_proc_id(p), 7));
+        else plat_proc_kill_tree(p, 7);
+        CHECK(plat_wait(p, 5000));
+        uint32_t code = 0;
+        CHECK(plat_proc_exit_code(p, &code) && code == 7);
+        for (int i = 0; i < n; i++) {
+            if (!h[i]) continue;
+            CHECK(WaitForSingleObject(h[i], 5000) == WAIT_OBJECT_0);
+            DWORD c = 0;
+            CHECK(GetExitCodeProcess(h[i], &c) && c != STILL_ACTIVE);
+            TerminateProcess(h[i], 1);   /* only when a check above failed: no test process stays */
+            CloseHandle(h[i]);
+        }
+        plat_proc_free(p);
+    }
+    CHECK(!plat_proc_kill_tree_id(0, 1));
+    CHECK(!plat_proc_kill_tree_id(GetCurrentProcessId(), 1));
+    CHECK(!plat_proc_kill_tree_id(0xFFFFFFF0u, 1));
+}
+
 int main(void) {
     fx_begin(L"ops");
     RUN(names);
@@ -218,6 +450,10 @@ int main(void) {
     RUN(long_name_folder);
     RUN(emoji_folder);
     RUN(free_names_after_six);
+    RUN(recycle_and_restore);
+    RUN(recycle_and_restore_folder);
+    RUN(permanent_delete_has_no_path);
+    RUN(kill_tree);
     fx_end();
     return TEST_EXIT();
 }

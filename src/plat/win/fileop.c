@@ -5,6 +5,8 @@
 #include <shobjidl.h>
 #include <shlobj.h>
 #include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
 
 #include "../plat_fileop.h"
 
@@ -21,6 +23,52 @@ bool plat_fileop_index(PlatFile *f, uint64_t *volume, uint64_t *index, uint32_t 
 
 int plat_fileop_utf8_strict(const wchar_t *w, int len, char *out, int cap) {
     return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w, len, out, out ? cap : 0, NULL, NULL);
+}
+
+/* ---- the Recycle Bin ------------------------------------------------------------------------------------------- */
+
+/* Whether the n characters at a are the name b (the case is ignored). */
+static bool name_is(const wchar_t *a, size_t n, const wchar_t *b) { return wcslen(b) == n && !_wcsnicmp(a, b, n); }
+
+/* Checks that path is "<volume root>$Recycle.Bin\<SID>\$R<name>", and writes the path of the "$I" file of the
+ * same item to info. A relative path, a ".." part, a short name and a path that is not at the root of its volume
+ * are refused, because the full path must be equal to the path. */
+static bool bin_item(const wchar_t *path, wchar_t *info, size_t cap) {
+    wchar_t full[MAX_PATH], vol[MAX_PATH];
+    if (!wcsncmp(path, L"\\\\?\\", 4) && path[4] && path[5] == L':') path += 4;   /* the long form of a drive path */
+    DWORD n = GetFullPathNameW(path, MAX_PATH, full, NULL);
+    if (!n || n >= MAX_PATH || wcscmp(full, path)) return false;
+    if (!GetVolumePathNameW(full, vol, MAX_PATH)) return false;
+    size_t vl = wcslen(vol);
+    if (!vl || vol[vl - 1] != L'\\' || _wcsnicmp(full, vol, vl)) return false;
+    const wchar_t *bin = full + vl, *s1 = wcschr(bin, L'\\');
+    if (!s1 || !name_is(bin, (size_t)(s1 - bin), L"$Recycle.Bin")) return false;
+    const wchar_t *sid = s1 + 1, *s2 = wcschr(sid, L'\\');
+    if (!s2 || _wcsnicmp(sid, L"S-1-", 4) || s2 - sid < 5) return false;
+    const wchar_t *leaf = s2 + 1;
+    if (wcschr(leaf, L'\\') || _wcsnicmp(leaf, L"$R", 2) || !leaf[2]) return false;
+    if (n >= cap) return false;
+    memcpy(info, full, (n + 1) * sizeof *info);
+    info[leaf - full + 1] = L'I';
+    return true;
+}
+
+uint32_t plat_recycle_restore(const PlatChar *recycled, const PlatChar *to) {
+    wchar_t info[MAX_PATH];
+    if (!recycled || !to || !to[0] || !bin_item(recycled, info, MAX_PATH)) return ERROR_INVALID_PARAMETER;
+    /* no MOVEFILE_REPLACE_EXISTING: a taken name stays as it is; no MOVEFILE_COPY_ALLOWED: the move is one rename
+     * on one volume, so no half item can stay */
+    if (!MoveFileExW(recycled, to, 0)) {
+        DWORD e = GetLastError();
+        return e == ERROR_FILE_EXISTS ? ERROR_ALREADY_EXISTS : e;
+    }
+    /* the item is back also when its record stays */
+    DeleteFileW(info);
+    DWORD a = GetFileAttributesW(to);
+    bool dir = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+    SHChangeNotify(dir ? SHCNE_RMDIR : SHCNE_DELETE, SHCNF_PATHW, recycled, NULL);
+    SHChangeNotify(dir ? SHCNE_MKDIR : SHCNE_CREATE, SHCNF_PATHW, to, NULL);
+    return 0;
 }
 
 /* ---- the engine ------------------------------------------------------------------------------------------------ */
@@ -105,7 +153,7 @@ static HRESULT STDMETHODCALLTYPE sk_pre_delete(IFileOperationProgressSink *p, DW
     (void)f; return before(SINK(p), si);
 }
 static HRESULT STDMETHODCALLTYPE sk_post_delete(IFileOperationProgressSink *p, DWORD f, IShellItem *si, HRESULT hr, IShellItem *made) {
-    (void)f; (void)made; return after(SINK(p), si, hr, NULL);
+    (void)f; return after(SINK(p), si, hr, made);   /* made: the item in the Recycle Bin, NULL for a permanent delete */
 }
 static HRESULT STDMETHODCALLTYPE sk_pre_new(IFileOperationProgressSink *p, DWORD f, IShellItem *dest, LPCWSTR name) {
     (void)f; (void)dest; (void)name; return keep_going(SINK(p)->cb);

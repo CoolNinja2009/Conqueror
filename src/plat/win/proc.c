@@ -2,6 +2,7 @@
 #include "win.h"
 
 #include <shellapi.h>
+#include <tlhelp32.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -78,6 +79,89 @@ void plat_proc_kill(PlatProc *p, uint32_t code) {
     if (!p) return;
     if (p->job) TerminateJobObject(p->job, code);
     else TerminateProcess(p->h, code);
+}
+
+/* A process of the tree: its id, its creation time and an open handle. The handle keeps the id from reuse while the
+ * walk runs. */
+typedef struct TreeNode { DWORD pid; uint64_t created; HANDLE h; } TreeNode;
+
+static uint64_t created_of(HANDLE h) {
+    FILETIME c, e, k, u;
+    return GetProcessTimes(h, &c, &e, &k, &u) ? win_ft(c) : 0;
+}
+
+static int tree_find(const TreeNode *n, int count, DWORD pid) {
+    for (int i = 0; i < count; i++)
+        if (n[i].pid == pid) return i;
+    return -1;
+}
+
+/* Ends root (pid) and its descendants. Each round reads a snapshot of all processes, adds each process whose parent
+ * is in the tree, and kills the new ones, the deepest first. A process must not be older than its parent: the
+ * creation time has the resolution of the system clock, so the same time is accepted. The next round finds the
+ * processes that started during the kill. */
+static void kill_tree(HANDLE root, DWORD pid, UINT code) {
+    DWORD self = GetCurrentProcessId();
+    int cap = 64, count = 1;
+    TreeNode *n = malloc(cap * sizeof *n);
+    uint64_t root_created = created_of(root);
+    if (!n || !root_created) {
+        free(n);
+        TerminateProcess(root, code);
+        return;
+    }
+    n[0] = (TreeNode){ pid, root_created, NULL };
+    for (int round = 0; round < 8; round++) {
+        int first = count;
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap != INVALID_HANDLE_VALUE) {
+            /* more than one pass: a child can come before its parent in the snapshot */
+            for (bool grew = true; grew;) {
+                grew = false;
+                PROCESSENTRY32W e = { sizeof e };
+                for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e)) {
+                    DWORD id = e.th32ProcessID;
+                    if (!id || id == self || tree_find(n, count, id) >= 0) continue;
+                    int parent = tree_find(n, count, e.th32ParentProcessID);
+                    if (parent < 0) continue;
+                    HANDLE h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+                    if (!h) continue;
+                    uint64_t c = created_of(h);
+                    if (!c || c < n[parent].created) { CloseHandle(h); continue; }   /* a reused id */
+                    if (count == cap) {
+                        TreeNode *more = realloc(n, (size_t)cap * 2 * sizeof *n);
+                        if (!more) { CloseHandle(h); continue; }
+                        n = more;
+                        cap *= 2;
+                    }
+                    n[count++] = (TreeNode){ id, c, h };
+                    grew = true;
+                }
+            }
+            CloseHandle(snap);
+        }
+        /* the nodes are in the order of the walk, so the deepest come last */
+        for (int i = count - 1; i >= first; i--) TerminateProcess(n[i].h, code);
+        if (round == 0) TerminateProcess(root, code);
+        else if (count == first) break;
+    }
+    for (int i = 1; i < count; i++) CloseHandle(n[i].h);
+    free(n);
+}
+
+void plat_proc_kill_tree(PlatProc *p, uint32_t code) {
+    if (!p) return;
+    if (p->job) TerminateJobObject(p->job, code);
+    kill_tree(p->h, p->pid, code);
+}
+
+bool plat_proc_kill_tree_id(uint32_t pid, uint32_t code) {
+    if (!pid || pid == GetCurrentProcessId()) return false;
+    HANDLE h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return false;
+    kill_tree(h, pid, code);
+    CloseHandle(h);
+    return true;
 }
 
 uint32_t plat_proc_id(PlatProc *p) { return p ? p->pid : 0; }

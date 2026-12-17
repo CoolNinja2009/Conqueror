@@ -17,6 +17,82 @@ Source code:
   the release with the zip and its checksums.sha256:
       https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45
 
+The source of the libraries under the LGPL or the MPL in this build, at the commits that the build scripts at the
+tag pin (NOTICES.md lists all libraries, and notices/ has their license texts):
+  GNU libiconv (LGPL-2.1-or-later):
+      https://git.savannah.gnu.org/git/libiconv.git
+      commit baaba39736e3b498e1597bf0e5e899b1f753fb01
+  GNU FriBidi (LGPL-2.1-or-later):
+      https://github.com/fribidi/fribidi
+      commit 15393e4937aa95bcf865d92143735746aeb654fa
+  GNU MP (GMP) (LGPL-3.0-or-later OR GPL-2.0-or-later):
+      https://github.com/BtbN/gmplib
+      commit f9095918ead819c0a2340232891b5acac24b8085
+  libudfread (LGPL-2.1-or-later):
+      https://code.videolan.org/videolan/libudfread
+      commit b0bc6957e7e07d5f35391f210596d9eb71cffdd9
+  Chromaprint (MIT AND LGPL-2.1-or-later AND BSD-3-Clause):
+      https://github.com/acoustid/chromaprint
+      commit 3b38c100022bdfb49be7797c4828a476f1621d55
+  Game_Music_Emu (libgme) (LGPL-2.1-or-later):
+      https://github.com/libgme/game-music-emu
+      commit 8238afd9503a59ffcec0e2685584d5ce819ad7c6
+  aribb24 (LGPL-2.1-or-later):
+      https://github.com/nkoriyama/aribb24
+      commit 5e9be272f96e00f15a2f3c5f8ba7e124862aec38
+  libbluray (LGPL-2.1-or-later):
+      https://code.videolan.org/videolan/libbluray
+      commit 4613535451af402c6d72665e8cd88be1b29c9158
+  LAME (libmp3lame) (LGPL-2.0-or-later):
+      https://svn.code.sf.net/p/lame/svn/trunk/lame
+      SVN revision 7153
+  libplacebo (LGPL-2.1-or-later):
+      https://code.videolan.org/videolan/libplacebo
+      commit e608e5b799b6515af2689fddbbed66ffae7b724c
+  librsvg (LGPL-2.1-or-later):
+      https://github.com/GNOME/librsvg
+      commit a6ab2529560de5e17551a9ca3ed9e8a9b9bc9a2e
+  GLib (LGPL-2.1-or-later):
+      https://github.com/GNOME/glib
+      commit 5cf924587ed152260d85c6ca8733546bcad5ee42
+  gvdb (LGPL-2.1-or-later):
+      https://gitlab.gnome.org/GNOME/gvdb
+      commit 93b9891602b0428e1303ba6e94b46de6a11314f8
+  proxy-libintl (LGPL-2.0-or-later):
+      https://github.com/frida/proxy-libintl
+      tag 0.5 (commit 33934de09af6a6627eb44e310a8079df009abdbb)
+  cairo (LGPL-2.1-only OR MPL-1.1):
+      https://gitlab.freedesktop.org/cairo/cairo
+      commit 07adef44b00a9765e9bdb92c4e6f3772debc83c2
+  Pango (LGPL-2.0-or-later):
+      https://github.com/GNOME/pango
+      commit 6bd640fdbdfe4d751cc17e0fff25caa6a372d303
+  libssh (LGPL-2.1-or-later):
+      https://gitlab.com/libssh/libssh-mirror
+      commit 5138d46fd3b844d525b05938bf55a6d0d924c8d2
+  ZeroMQ (libzmq) (MPL-2.0):
+      https://github.com/zeromq/libzmq
+      commit 46493370217ac135246617fa2f6ac819d8b61bfc
+  OpenAL Soft (LGPL-2.0-or-later, with BSD-3-Clause, Apache-2.0 and pffft parts):
+      https://github.com/kcat/openal-soft
+      commit 0609c8df5848040a13d67d790ac65ed95fad265f
+  SoX Resampler (libsoxr) (LGPL-2.1-or-later):
+      https://git.code.sf.net/p/soxr/code
+      commit 945b592b70470e29f917f4de89b4281fbbd540c0
+  SRT (MPL-2.0):
+      https://github.com/Haivision/srt
+      commit 23af65f7dafb0f65b80312b859f80aeece557924
+  TwoLAME (LGPL-2.1-or-later):
+      https://github.com/njh/twolame
+      commit 6fced852d4d5cfad58cf9dbe3ea619b08e87d398
+  VapourSynth (headers) (LGPL-2.1-or-later):
+      https://github.com/vapoursynth/vapoursynth
+      tag R82 (commit e0fadcc1c8977e99b11ce2e478996a867a939874)
+  librsvg also compiles the Rust crates of its Cargo.lock. notices/rust-crates.txt lists them.
+The build scripts change some sources before the build: they apply the files in patches/aom and patches/aribb24
+of the BtbN repository, and some scripts (for example the scripts of libbluray, GLib, librsvg and libva) edit
+files with sed. All of these changes are in the BtbN repository at the tag above.
+
 The zip, as Conqueror's build fetches it:
   https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-8.1.zip
   SHA-256 a38f0e8a61686838186ac51e7b81afe3e23a5950b5e9346b38114689da8e02bc

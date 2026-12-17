@@ -634,6 +634,13 @@ void ui_undo_new_folder(const wchar_t *path, const char *name);
 void ui_undo_new_file(const wchar_t *path, const char *name);
 void ui_undo_rename(const wchar_t *now, const wchar_t *old_name);
 void ui_undo_renames(const wchar_t *const *now, const wchar_t *const *old_names, int n);   /* bulk rename */
+/* Replace of the video editor (docs/plans/m13-export.md, section 2.6): the new video is at path, and the original is
+ * at recycled in the Recycle Bin. Undo gives the new video a free "(edited)" name and puts the original back. */
+void ui_undo_replace(const wchar_t *path, const wchar_t *recycled, const char *name);
+/* A delete to the Recycle Bin: item i came from from[i] and is at recycled[i] now (ops_item). Undo puts back each item
+ * that is still in the Recycle Bin. what: the name of one item, or "". False when no item
+ * can be undone. */
+bool ui_undo_recycle(const wchar_t *const *from, const wchar_t *const *recycled, int n, const char *what);
 /* Bulk rename (ui_rename.c): the sheet with a before and after preview, for a selection of more than one. */
 void ui_rename_open(Tab *t);
 bool ui_rename_open_now(void);
@@ -693,6 +700,7 @@ void ui_arc_add(const wchar_t *dest, const wchar_t *const *paths, int n);   /* d
 bool ui_arc_in_archive(const wchar_t *path);    /* path is an archive, or a folder in one */
 void ui_arc_compress(Tab *t);                   /* Compress…: the sheet with every option */
 const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e);   /* a copy of a small entry, or NULL while it is made */
+bool ui_arc_preview_busy(Tab *t, const FsEntry *e);   /* the copy of this entry for the preview is extracted now */
 const char *ui_arc_why_not(const Tab *t, int action);   /* UI_ARC_*: why it is disabled here, or NULL */
 /* A tooltip for a control drawn this frame (shown after a moment of hovering); text NULL: none. */
 void ui_arc_tip(BareId id, BareState s, const char *text);
@@ -737,9 +745,10 @@ bool ui_coder_keys(void);                       /* the editor's keys (Ctrl+S, Ct
 bool ui_coder_focus_stop(void);                 /* F6: an editor is on the screen */
 bool ui_coder_focused(void);
 void ui_coder_focus(void);
-/* The preview pane: true when the editor draws the pane for this entry (call it each frame). text_type: the
- * extension is a known text type. copy: the copy of an archive entry, or NULL. */
-bool ui_coder_preview_wants(Tab *t, const FsEntry *e, bool show, const wchar_t *copy, bool text_type);
+/* The preview pane: true when the editor draws the pane for this entry (call it each frame). The decision is the
+ * content of the file (a sniff of its first bytes); the name only decides what shows during the sniff. copy: the copy
+ * of an archive entry, or NULL. copy_busy: the copy of this entry is extracted now (ui_arc_preview_busy). */
+bool ui_coder_preview_wants(Tab *t, const FsEntry *e, bool show, const wchar_t *copy, bool copy_busy);
 void ui_coder_preview_draw(void);
 void ui_coder_workspace(void);                  /* in place of the folder (ui_main) */
 bool ui_coder_sheet_open(void);
@@ -781,6 +790,10 @@ bool ui_vedit_sheet_open(void);
 void ui_vedit_sheet(void);                      /* with the overlays */
 /* All UC_EDIT commands (ui_commands.c). paths: full paths for UC_EDIT and UC_EDIT_ADD, or NULL. */
 bool ui_vedit_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t *const *paths, int n);
+/* The export queue of the video editor (ui_vedit_export.c, docs/plans/m13-export.md, section 2.7). */
+bool ui_vedit_exporting(void);                  /* an export runs or waits: the close of the window asks first */
+bool ui_vedit_panel_wanted(void);
+void ui_vedit_panel(void);                      /* the exports, in the transfer panel */
 
 /* The hex view of a document (ui_hex.c): a window of 4 MB of the file, read-only. */
 typedef struct UiHex UiHex;
@@ -800,6 +813,7 @@ void   ui_big_free(UiBig *v);                   /* cancels the worker and joins 
 bool   ui_big_info(UiBig *v, struct EdBigInfo *out);
 bool   ui_big_binary(UiBig *v);                 /* the first 64 KB are not text: the hex view shows the file */
 bool   ui_big_draw(UiBig *v);                   /* true: "Show in hex view" */
+void   ui_big_draw_preview(UiBig *v);           /* the lines and the scroll bar only, for the preview pane */
 void   ui_big_focus(UiBig *v, int what);
 void   ui_big_go(UiBig *v, uint64_t line);      /* shows the line (from 0), now or when the index reaches it */
 

@@ -100,6 +100,18 @@ void edfile_classify(const uint8_t *bytes, size_t n, uint32_t code_page, EdFileI
  * encoding at the start is skipped and sets info->bom. */
 void edfile_classify_as(const uint8_t *bytes, size_t n, uint32_t code_page, EdEncoding enc, EdFileInfo *info);
 
+/* The first bytes of a file that a sniff reads (ED_LOAD_SNIFF). */
+#define ED_SNIFF_BYTES (16u * 1024u)
+/* Classifies a sample of the first n bytes of a file of file_size bytes (a pure function). Fill info->disk first, as
+ * for edfile_classify. The sample size, not the file size, goes into the classify, so a large file does not give
+ * ED_KIND_TOO_LARGE. When the sample is shorter than the file and the result is ED_ENC_ANSI or ED_ENC_UNKNOWN, the
+ * sample can end in the middle of a UTF-8 character: the classify is done again without that character, and a
+ * UTF-8 result is kept. A line of the sample that is longer than ED_LINE_MAX gives ED_KIND_TEXT, because a sample
+ * cannot show the length of the lines of the file. Thus the kind is ED_KIND_TEXT, ED_KIND_HEX or
+ * ED_KIND_ONLINE_ONLY. At the end, info->disk.size is file_size. info->hash is the hash of the sample only. The rule
+ * is the rule of the Editor tab: the sniff adds no rule of its own. */
+void edfile_sniff(const uint8_t *b, size_t n, uint64_t file_size, uint32_t code_page, EdFileInfo *info);
+
 /* ---- text codec (edtext.c) ------------------------------------------------------------------------------------- */
 
 /* Decodes and encodes one line at a time. The loader and the save use the same functions. */
@@ -145,7 +157,15 @@ bool ed_split_next(EdSplit *s, size_t *start, size_t *len, EdEol *eol);
  * in 1 MB parts, classifies it and calls the wake function. The UI takes the result with the ticket. A ticket that
  * the UI cancelled gives no result. The worker keeps no handle open after a read. */
 typedef struct EdLoader EdLoader;
-enum { ED_LOAD_COPY = 1 };            /* the file is a copy from an archive: ED_RO_COPY */
+/* Load flags.
+ *  ED_LOAD_COPY   the file is a copy from an archive: ED_RO_COPY.
+ *  ED_LOAD_SNIFF  read at most ED_SNIFF_BYTES (also of a file larger than ED_TEXT_MAX) and classify them with
+ *                 edfile_sniff. The result has text NULL, map NULL, and info.disk from the open file (the full size).
+ *                 info.kind is ED_KIND_TEXT, ED_KIND_HEX, ED_KIND_ONLINE_ONLY or ED_KIND_ERROR, never
+ *                 ED_KIND_TOO_LARGE or ED_KIND_LARGE_LINE. A sniff never opens an online-only file, so it never
+ *                 starts a download. The sniff finds the encoding itself: it ignores a forced encoding.
+ *  ED_LOAD_FIRST  edload_request puts the request at the head of the queue, not at the tail. */
+enum { ED_LOAD_COPY = 1, ED_LOAD_SNIFF = 2, ED_LOAD_FIRST = 4 };
 
 typedef struct EdLoad {
     uint64_t ticket;

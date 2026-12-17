@@ -257,6 +257,10 @@ history (it's SQLite, so it can start now), posters, then the mpv adapter, then 
   panel, the playlist menu, Up next, dragging and edge-resizing the window, dropping files, and scrubbing tiles
   (posted messages don't reach SDL, so captures only covered what my own window code handles). Done 2026-12-17:
   all of them checked with the real mouse; five faults found and fixed (see HANDOFF).
+- [~] `[claude]` Conqueror Player: audio-only files show a visualiser, in step with mpv (owner request, 2026-12-17).
+  Two styles: the ASCII spectrum of `..\Bare\examples\ascii.c`, more premium and with more options (a symmetric
+  shape that starts and ends at zero, not lows on one side only), and a 3D particle visualiser in the NCS style
+  (a ring spectrum with particles), ported from open-source code with a compatible license. No NCS logo.
 - [x] `[owner]` Conqueror Player: the installer with the player option unticked. Done 2026-12-17 by claude, with
   the owner's consent and the real install's entries moved aside and put back: no Player files, 11.2 MB in place
   of 132.6 MB.
@@ -522,6 +526,9 @@ dependencies). No `unsafe` outside its Windows-API module.
   code page.
 - [x] `[claude]` **Encoding fixtures.** (freebuff's task; the owner gave it to claude) `tools/make_text_fixture.ps1` only: UTF-8 with and without BOM, UTF-16 LE and
   BE, ANSI, mixed line endings, a 500 MB file, a binary file named `.txt`, non-Latin names.
+- [x] `[claude]` Editor preview for all text files (owner request, 2026-12-17): every text file shows the code
+  editor in the preview pane, not the large icon. This includes unknown extensions, names without an extension
+  (`LICENSE`, `Makefile`), dot files and the time while the file loads. Binary files keep the classic preview.
 
 ### Milestone 11: Automation
 
@@ -545,8 +552,11 @@ dependencies). No `unsafe` outside its Windows-API module.
 
 - [x] `[claude]` `:edit` with a timeline on the player's seek-bar frames: trim, split, cut and paste on one track,
   join, filters, compression presets, stream copy on keyframes or frame-accurate re-encode.
-- [ ] `[claude]` Background export with progress and cancel, never overwriting the original, no partial file on
+- [x] `[claude]` Background export with progress and cancel, never overwriting the original, no partial file on
   failure; the ffmpeg build's notices.
+- [ ] `[claude]` Hardware export (owner request, 2026-12-17): GPU encoders of the bundled ffmpeg (NVENC, Quick Sync,
+  AMF, D3D12, Media Foundation) for H.264, HEVC and AV1, found by a test encode, with a fall back to the software
+  encoder and GPU decode where it helps.
 
 ### Milestone 14: Explorer replacement and power tools
 

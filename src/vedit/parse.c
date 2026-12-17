@@ -184,3 +184,55 @@ void vedit_parse_encoders(const char *text, VeditCaps *out) {
         p = e ? e + 1 : NULL;
     }
 }
+
+/* ---- ffmpeg -progress ------------------------------------------------------------------------------------------ */
+
+/* One "key=value" line of the progress text. */
+static void progress_line(VeditProgressParse *p, char *line) {
+    size_t len = strlen(line);
+    while (len && (line[len - 1] == '\r' || line[len - 1] == ' ')) line[--len] = 0;
+    char *eq = strchr(line, '=');
+    if (!eq) return;
+    *eq = 0;
+    const char *key = line, *val = eq + 1;
+    while (*val == ' ') val++;
+    if (!strcmp(key, "out_time_us") || !strcmp(key, "out_time_ms")) {
+        /* ffmpeg writes both in microseconds. "N/A" and a negative value (before the first frame) keep the last
+         * value. */
+        if (*val < '0' || *val > '9') return;
+        char *end;
+        long long v = strtoll(val, &end, 10);
+        if (*end || v < 0) return;
+        p->out_us = (int64_t)v;
+    } else if (!strcmp(key, "speed")) {
+        /* "1.25x", or "N/A" */
+        if ((*val < '0' || *val > '9') && *val != '.') return;
+        char *end;
+        double v = strtod(val, &end);
+        if (end == val || (*end && strcmp(end, "x") != 0) || !(v >= 0.0)) return;
+        p->speed = v;
+    } else if (!strcmp(key, "progress")) {
+        if (!strcmp(val, "end")) p->end = true;
+    }
+}
+
+void vedit_progress_feed(VeditProgressParse *p, const char *bytes, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        char c = bytes[i];
+        if (c == '\n') {
+            if (!p->skip) {
+                p->line[p->n] = 0;
+                progress_line(p, p->line);
+            }
+            p->n = 0;
+            p->skip = false;
+        } else if (!p->skip) {
+            if (p->n >= (int)sizeof p->line - 1) {
+                p->skip = true;   /* too long: this is not a progress line */
+                p->n = 0;
+            } else {
+                p->line[p->n++] = c;
+            }
+        }
+    }
+}

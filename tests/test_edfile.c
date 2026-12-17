@@ -1317,6 +1317,215 @@ TEST(loader_tickets) {
     edload_stop(l);
 }
 
+/* ---- sniff (docs/plans/m10-preview-all-text.md, section 2.2) ---------------------------------------------------- */
+
+static EdFileInfo sniff_of(const void *b, size_t n, uint64_t size, uint32_t cp) {
+    EdFileInfo i;
+    memset(&i, 0, sizeof i);
+    i.disk.attrs = PLAT_ATTR_ARCHIVE;
+    i.disk.links = 1;
+    i.disk.size = size;
+    edfile_sniff((const uint8_t *)b, n, size, cp, &i);
+    return i;
+}
+
+TEST(sniff_samples) {
+    /* UTF-8 that the sample end cuts in a character (the first two bytes of U+20AC): text, UTF-8. */
+    char s[64];
+    size_t n = 0;
+    for (int k = 0; k < 5; k++) { memcpy(s + n, "caf\xC3\xA9 ", 6); n += 6; }
+    s[n++] = '\xE2';
+    s[n++] = '\x82';
+    EdFileInfo i = sniff_of(s, n, n + 100, 1252);
+    CHECK(i.kind == ED_KIND_TEXT && i.encoding == ED_ENC_UTF8 && i.disk.size == n + 100);
+    /* The same bytes as the full file: the cut character is in the file, so it is ANSI. */
+    i = sniff_of(s, n, n, 1252);
+    CHECK(i.kind == ED_KIND_TEXT && i.encoding == ED_ENC_ANSI && i.disk.size == n);
+    i = sniff_of(s, n, n + 100, 65001);
+    CHECK(i.kind == ED_KIND_TEXT && i.encoding == ED_ENC_UTF8 && i.read_only == 0);
+
+    /* A zero byte: hex. */
+    i = sniff_of("abc\0def\n", 8, 100000, 1252);
+    CHECK(i.kind == ED_KIND_HEX && i.disk.size == 100000);
+
+    /* UTF-16 LE without a BOM: text. */
+    i = sniff_of("h\0e\0l\0l\0o\0\r\0\n\0w\0", 16, 4000, 1252);
+    CHECK(i.kind == ED_KIND_TEXT && i.encoding == ED_ENC_UTF16LE && !i.bom && i.disk.size == 4000);
+
+    /* An empty sample: text. */
+    i = sniff_of("", 0, 0, 1252);
+    CHECK(i.kind == ED_KIND_TEXT && i.encoding == ED_ENC_UTF8 && i.disk.size == 0);
+    i = sniff_of(NULL, 0, 0, 1252);
+    CHECK(i.kind == ED_KIND_TEXT && i.disk.size == 0);
+
+    /* Windows-1252 bytes: text, ANSI. */
+    i = sniff_of("caf\xE9\n", 5, 5, 1252);
+    CHECK(i.kind == ED_KIND_TEXT && i.encoding == ED_ENC_ANSI && i.code_page == 1252);
+    i = sniff_of("caf\xE9\n", 5, 50000, 1252);
+    CHECK(i.kind == ED_KIND_TEXT && i.encoding == ED_ENC_ANSI && i.code_page == 1252 && i.disk.size == 50000);
+
+    /* The sample of a file of ED_TEXT_MAX + 1 bytes: text, not too large. */
+    char *big = malloc(ED_SNIFF_BYTES);
+    CHECK(big != NULL);
+    if (!big) return;
+    for (size_t k = 0; k < ED_SNIFF_BYTES; k++) big[k] = (k % 80 == 79) ? '\n' : (char)('a' + k % 26);
+    i = sniff_of(big, ED_SNIFF_BYTES, (uint64_t)ED_TEXT_MAX + 1, 1252);
+    CHECK(i.kind == ED_KIND_TEXT && i.encoding == ED_ENC_UTF8 && i.disk.size == (uint64_t)ED_TEXT_MAX + 1);
+    EdFileInfo whole;
+    memset(&whole, 0, sizeof whole);
+    whole.disk.links = 1;
+    whole.disk.size = (uint64_t)ED_TEXT_MAX + 1;
+    edfile_classify((const uint8_t *)big, ED_SNIFF_BYTES, 1252, &whole);
+    CHECK(whole.kind == ED_KIND_TOO_LARGE);   /* the classify of the full file would say this */
+
+    /* One line of 16 KB of U+20AC in Windows-1252 is 48 KB of UTF-8: the sample cannot show the length of the
+     * line in the file, so the sniff says text. */
+    memset(big, 0x80, ED_SNIFF_BYTES);
+    i = sniff_of(big, ED_SNIFF_BYTES, 1000000, 1252);
+    CHECK(i.kind == ED_KIND_TEXT && i.encoding == ED_ENC_ANSI);
+    free(big);
+}
+
+TEST(loader_sniff) {
+    wchar_t text[MAX_PATH * 2], zero[MAX_PATH * 2], late[MAX_PATH * 2], none[MAX_PATH * 2];
+    fx_path(text, L"sniff 20 MB.txt");
+    fx_path(zero, L"sniff zero.dat");
+    fx_path(late, L"sniff late zero.dat");
+    fx_path(none, L"sniff missing.txt");
+    size_t n = 20u * 1024u * 1024u;
+    char *data = malloc(n);
+    CHECK(data != NULL);
+    if (!data) return;
+    for (size_t i = 0; i < n; i++) data[i] = (i % 64 == 63) ? '\n' : (char)('a' + i % 26);
+    CHECK(write_bytes(text, data, n));
+    size_t zn = 200000;
+    data[100] = 0;
+    CHECK(write_bytes(zero, data, zn));
+    data[100] = 'x';
+    data[ED_SNIFF_BYTES + 100] = 0;   /* a zero byte after the sample */
+    CHECK(write_bytes(late, data, zn));
+    free(data);
+
+    EdLoad *r = edload_read(text, ED_LOAD_SNIFF, NULL);
+    CHECK(r && r->info.kind == ED_KIND_TEXT && r->text == NULL && r->len == 0 && r->map == NULL);
+    CHECK(r && r->info.disk.size == n && r->info.encoding == ED_ENC_UTF8);
+    edload_free(r);
+    r = edload_read(text, 0, NULL);   /* a full load of the same file is too large */
+    CHECK(r && r->info.kind == ED_KIND_TOO_LARGE);
+    edload_free(r);
+
+    r = edload_read(zero, ED_LOAD_SNIFF, NULL);
+    CHECK(r && r->info.kind == ED_KIND_HEX && r->text == NULL && r->info.disk.size == zn);
+    edload_free(r);
+
+    /* The sniff reads only the sample; the full load finds the zero byte. */
+    r = edload_read(late, ED_LOAD_SNIFF, NULL);
+    CHECK(r && r->info.kind == ED_KIND_TEXT && r->text == NULL && r->info.disk.size == zn);
+    edload_free(r);
+    r = edload_read(late, 0, NULL);
+    CHECK(r && r->info.kind == ED_KIND_HEX);
+    edload_free(r);
+
+    /* A copy from an archive stays read-only; a file that is not there is an error. */
+    r = edload_read(zero, ED_LOAD_SNIFF | ED_LOAD_COPY, NULL);
+    CHECK(r && (r->info.read_only & ED_RO_COPY));
+    edload_free(r);
+    r = edload_read(none, ED_LOAD_SNIFF, NULL);
+    CHECK(r && r->info.kind == ED_KIND_ERROR && r->text == NULL);
+    edload_free(r);
+
+    /* A cancelled sniff gives an error, not a verdict. */
+    PlatAtomic stop;
+    plat_atomic_set(&stop, 1);
+    r = edload_read(text, ED_LOAD_SNIFF, &stop);
+    CHECK(r && r->info.kind == ED_KIND_ERROR && r->err == PLAT_ERR_CANCELLED);
+    edload_free(r);
+}
+
+/* The wake function of loader_first: it takes the results in the order that the worker gives them. The worker calls
+ * it after a result and before it takes the next request. The call waits for the go event, so the worker stays busy
+ * while the test puts more requests in the queue. */
+static struct {
+    EdLoader *l;
+    HANDLE go;
+    uint64_t ticket[4];
+    volatile LONG order[4], count;
+} first;
+static void first_wake(void *user) {
+    (void)user;
+    WaitForSingleObject(first.go, 10000);
+    for (int k = 0; k < 4; k++) {
+        EdLoad *r = edload_take(first.l, first.ticket[k]);
+        if (!r) continue;
+        LONG at = InterlockedIncrement(&first.count) - 1;
+        if (at >= 0 && at < 4) first.order[at] = k;
+        edload_free(r);
+    }
+}
+
+/* Requests tickets 1 to n - 1 (flags in flags[]) while the worker is busy with ticket 0, then lets the worker go.
+ * True when all n results came. */
+static bool first_round(const wchar_t *path, int n, const uint32_t *flags) {
+    ResetEvent(first.go);
+    memset((void *)first.ticket, 0, sizeof first.ticket);
+    memset((void *)first.order, 0xFF, sizeof first.order);
+    first.count = 0;
+    first.ticket[0] = edload_request(first.l, path, 0);
+    bool ok = first.ticket[0] && edload_wait(first.l, first.ticket[0], 10000);   /* now in the wake call */
+    for (int k = 1; k < n; k++) {
+        first.ticket[k] = edload_request(first.l, path, flags[k]);
+        ok = ok && first.ticket[k];
+    }
+    SetEvent(first.go);
+    for (int k = 1; k < n; k++) ok = ok && edload_wait(first.l, first.ticket[k], 10000);
+    for (int k = 0; k < 400 && first.count < n; k++) Sleep(5);   /* the wake call comes after the result */
+    if (first.count != n) ok = false;
+    printf("  order:");
+    for (int k = 0; k < n; k++) printf(" %ld", first.order[k]);
+    printf("\n");
+    return ok;
+}
+
+TEST(loader_first) {
+    wchar_t small[MAX_PATH * 2];
+    fx_path(small, L"first small.txt");
+    CHECK(write_bytes(small, "small\n", 6));
+    memset((void *)&first, 0, sizeof first);
+    first.go = CreateEventW(NULL, TRUE, FALSE, NULL);
+    first.l = edload_start(first_wake, NULL);
+    CHECK(first.go != NULL && first.l != NULL);
+    if (!first.go || !first.l) return;
+
+    /* A normal request, then an ED_LOAD_FIRST request: the ED_LOAD_FIRST result comes first. */
+    const uint32_t a[3] = { 0, 0, ED_LOAD_FIRST };
+    CHECK(first_round(small, 3, a));
+    CHECK(first.order[0] == 0 && first.order[1] == 2 && first.order[2] == 1);
+
+    /* Two ED_LOAD_FIRST requests, then a normal one: the last ED_LOAD_FIRST request is at the head, and the normal
+     * request goes after them (the tail is correct after a head insert into an empty queue). */
+    const uint32_t b[4] = { 0, ED_LOAD_FIRST, ED_LOAD_FIRST, 0 };
+    CHECK(first_round(small, 4, b));
+    CHECK(first.order[0] == 0 && first.order[1] == 2 && first.order[2] == 1 && first.order[3] == 3);
+
+    /* A cancelled ED_LOAD_FIRST request at the head gives no result; the queue continues. */
+    const uint32_t c[3] = { 0, 0, ED_LOAD_FIRST | ED_LOAD_SNIFF };
+    ResetEvent(first.go);
+    first.ticket[0] = edload_request(first.l, small, 0);
+    CHECK(edload_wait(first.l, first.ticket[0], 10000));
+    first.ticket[1] = edload_request(first.l, small, c[1]);
+    first.ticket[2] = edload_request(first.l, small, c[2]);
+    first.count = 0;
+    edload_cancel(first.l, first.ticket[2]);
+    SetEvent(first.go);
+    CHECK(edload_wait(first.l, first.ticket[1], 10000) && edload_wait(first.l, first.ticket[2], 10000));
+    for (int k = 0; k < 400 && first.count < 2; k++) Sleep(5);
+    CHECK(first.count == 2 && first.order[0] == 0 && first.order[1] == 1);
+    CHECK(edload_take(first.l, first.ticket[2]) == NULL);
+
+    edload_stop(first.l);
+    CloseHandle(first.go);
+}
+
 /* ---- indentation ----------------------------------------------------------------------------------------------- */
 
 static EdIndent indent_of(const char *text) {
@@ -1479,6 +1688,9 @@ int main(void) {
     RUN(fail_stop_before_replace);
     RUN(crash_during_save);
     RUN(loader_tickets);
+    RUN(sniff_samples);
+    RUN(loader_sniff);
+    RUN(loader_first);
     RUN(indentation);
     RUN(hex_reader);
     RUN(text_fixture);

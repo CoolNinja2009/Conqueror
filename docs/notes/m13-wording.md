@@ -72,8 +72,73 @@ These strings are not in the plan. The UI code uses them for states that the pla
 | Crop outside the picture | `The crop must be inside the picture.` |
 | Crop with missing numbers | `Type the width, the height, the left and the top.` |
 | Color with missing numbers | `Type the brightness, the contrast and the saturation.` |
-| A second export | `Conqueror writes the video. Wait for the end, or stop it.` |
 | Folder for `:edit add` is not a file | `Name a video to add it.` |
 | A video that is not there | `"{name}" is not there.` |
 | Export, failure detail | `The export failed. No file was made.` and, under it, the English reason from the export |
 | Export sheet, a name with a bad character | `A name can not have these characters: \ / : * ? " < > \|` |
+
+## Export
+
+Section 2.10 of `docs/plans/m13-export.md` is the source of the first table. Replace `{done}`, `{total}` and `{left}`
+with times, `{speed}` with a number, and `{ext}` with an extension with its dot. Do not show the `{left}` part
+while the time left is not known. Do not show the `{speed}` part while ffmpeg did not tell the speed.
+
+| Where | Text |
+| --- | --- |
+| Panel, title | `Exporting "{name}"` |
+| Panel and strip, line | `{done} of {total} · {speed}× · About {left} left` |
+| Panel, start | `Conqueror starts the export.` |
+| Panel, check | `Conqueror checks the new video.` |
+| Panel, queue | `1 more export waits.` · `{n} more exports wait.` |
+| Strip | `Export: {percent}%` |
+| Buttons | `Stop` · `Stopping` |
+| Queued | `The export started.` · `The export waits for {n} other exports.` |
+| Queue full | `Eight exports wait. Wait for one to end.` |
+| No export | `No export runs.` |
+| Where | `Save as a new file` · `Replace the original` |
+| Replace, note | `The original goes to the Recycle Bin. Undo puts it back.` |
+| Replace off: clips | `Replace is not available: the clips come from more than one video.` |
+| Replace off: format | `Replace is not available: Encode again makes an MP4 file, and the original is not MP4.` |
+| Extension changed | `The name ends in {ext}, because the video format needs it.` |
+| Replaced | `Replaced {name}. The original is in the Recycle Bin.` with the action `Undo` |
+| Replaced, no bin | `Replaced {name}. The original was too large for the Recycle Bin, and it was deleted.` |
+| Replace fell back | `Conqueror could not put the original in the Recycle Bin. The new video is saved as {name}.` |
+| Undo of Replace | `The original "{name}" is back. The new video is now "{new}".` |
+| Undo of Replace failed | `Conqueror could not put the original back: "{name}" is taken now.` |
+| No space | `The export failed. The disk does not have enough free space. No file was made.` |
+| Folder | `The export failed. Conqueror can not write to this folder. No file was made.` |
+| Check failed | `The export failed. The new video did not pass the check. No file was made.` |
+| ffmpeg killed | `The export failed. ffmpeg stopped. No file was made.` |
+| Temporary file kept | `The export stopped. Conqueror removes a temporary file at the next start.` |
+| Recovery, cleaned | `Conqueror removed the temporary files of an export that was cut off.` |
+| Recovery, finished | `Conqueror finished an export that was cut off: {name}.` |
+| Close sheet | `Stop the export?` · `An export runs. When you close the window, the export stops and no file is made.` · `Stop and close` · `Keep exporting` |
+
+### Other export strings
+
+These strings are not in the plan. The export engine (`src/vedit/export.c`) and the UI use them for states that the
+plan does not name.
+
+| Where | Text |
+| --- | --- |
+| Queued, one before it | `The export waits for 1 other export.` |
+| Panel, a failed export | the text of the failure, and the button `Close` |
+| Panel, name for screen readers | `Video export` |
+| Strip, name for screen readers | `Video export` |
+| No recovery file | `The export failed. Conqueror could not write its recovery file. No file was made.` |
+| ffmpeg made no output | `The export failed. No file was made. ffmpeg made no output.` |
+| ffmpeg did not start | `The export failed. No file was made. ffmpeg did not start.` |
+| ffmpeg error | `The export failed. No file was made. ffmpeg: {line}` (`{line}`: the last line that ffmpeg wrote) |
+| No temporary folder | `The export failed. Conqueror could not make a temporary folder next to the new video.` |
+| No list of parts | `The export failed. Conqueror could not write the list of parts.` |
+| Move failed | `The export failed. Conqueror could not move the new video to its folder.` |
+| No free name | `The export failed. No free name was found.` |
+| Replace, the move failed | `Conqueror could not put the new video at the path of the original. The new video is saved as {name}.` (rare: the original is in the Recycle Bin, but the move of the new video failed) |
+| Replace, no name, the original put back | the failure text, then ` The original is back at its path.` |
+| Replace, no name, the original in the bin | the failure text, then ` The original is in the Recycle Bin. The new video stays in the hidden folder {folder}. Conqueror moves it to its folder at the next start.` |
+| Replace, no name, the original deleted | the failure text, then ` The original was too large for the Recycle Bin, and it was deleted. The new video stays in the hidden folder {folder}. Conqueror moves it to its folder at the next start.` |
+| A temporary file stays after a failure | the failure text, then ` Conqueror removes a temporary file at the next start.` |
+| Undo of Replace, not in the bin | `Conqueror could not put the original back: it is not in the Recycle Bin now.` |
+| Undo of Replace, other error | `Conqueror could not put the original back. Windows reported error {code}.` |
+| Undo of Replace, the new video changed | `"{name}" was moved or changed since, so it was left as it is.` |
+| Undo of Replace, the new video stays at the other name | the failure text, then ` The new video is now "{new}".` |

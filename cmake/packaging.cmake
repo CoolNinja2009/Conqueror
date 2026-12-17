@@ -69,13 +69,17 @@ endif()
 # ffmpeg for the video editor (splorer_ffmpeg_dir, set in cmake/vedit.cmake: the fetched LGPL build or
 # SPLORER_FFMPEG_DIR). ffmpeg.exe and ffprobe.exe go next to Conqueror.exe, unchanged. The license file of the zip
 # (LGPL 3), the GPL 3 text that the LGPL 3 refers to and SOURCE.txt (where the source is) go to licenses/ffmpeg.
-# ffplay.exe is not installed.
+# NOTICES.md and the notices folder (the license notices of the libraries in the bundled build, see
+# docs/plans/m13-export.md, section 2.9) also go to licenses/ffmpeg. ffplay.exe is not installed.
 if(splorer_ffmpeg_dir)
     install(PROGRAMS "${splorer_ffmpeg_dir}/bin/ffmpeg.exe" "${splorer_ffmpeg_dir}/bin/ffprobe.exe"
             DESTINATION . COMPONENT app)
     install(FILES "${splorer_ffmpeg_dir}/LICENSE.txt" ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffmpeg/COPYING.GPLv3
                   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffmpeg/SOURCE.txt
+                  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffmpeg/NOTICES.md
             DESTINATION licenses/ffmpeg COMPONENT app)
+    install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffmpeg/notices
+            DESTINATION licenses/ffmpeg COMPONENT app FILES_MATCHING PATTERN "*.txt")
 endif()
 
 # 7-Zip (splorer_7z_dll, set in CMakeLists.txt): 7z.dll next to Conqueror.exe, unchanged, with the license files

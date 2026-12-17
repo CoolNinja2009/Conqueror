@@ -72,6 +72,8 @@ Check 'ffmpeg licenses are installed (licenses\ffmpeg)' (Test-Path -LiteralPath 
 Check 'ffmpeg LICENSE.txt is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ffmpeg\LICENSE.txt'))
 Check 'ffmpeg COPYING.GPLv3 is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ffmpeg\COPYING.GPLv3'))
 Check 'ffmpeg SOURCE.txt is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ffmpeg\SOURCE.txt'))
+Check 'ffmpeg NOTICES.md is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ffmpeg\NOTICES.md'))
+Check 'ffmpeg notice of libaom is installed (licenses\ffmpeg\notices\libaom.txt)' (Test-Path -LiteralPath (Join-Path $app 'licenses\ffmpeg\notices\libaom.txt'))
 Check 'uninstaller is installed' (Test-Path -LiteralPath $uninstaller)
 # Conqueror Player is on by default (when the build had libmpv): next to the app, not in a folder of its own
 if (Test-Path -LiteralPath (Join-Path $app 'ConquerorPlayer.exe')) {

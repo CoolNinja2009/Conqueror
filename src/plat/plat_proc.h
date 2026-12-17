@@ -36,6 +36,13 @@ void      plat_proc_resume(PlatProc *p);
 /* False while it runs. */
 bool      plat_proc_exit_code(PlatProc *p, uint32_t *code);
 void      plat_proc_kill(PlatProc *p, uint32_t code);
+/* Ends the process and all processes that it started: the job object when the process has one, then a walk of
+ * the child processes by process id, the deepest first. A child must have a creation time that is not earlier than
+ * the creation time of its parent, so a process that got a reused id is not killed. Returns at once; wait for the
+ * process with plat_wait. */
+void      plat_proc_kill_tree(PlatProc *p, uint32_t code);
+/* The same by process id only (no handle). False when no process has this id, or the process can not be opened. */
+bool      plat_proc_kill_tree_id(uint32_t pid, uint32_t code);
 uint32_t  plat_proc_id(PlatProc *p);
 /* Closes the handle. With PLAT_PROC_KILL_ON_CLOSE this ends the process. */
 void      plat_proc_free(PlatProc *p);

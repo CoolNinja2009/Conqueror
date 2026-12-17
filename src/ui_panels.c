@@ -398,37 +398,6 @@ void ui_main(void) {
 
 /* ---- preview ------------------------------------------------------------------------------------------- */
 
-static bool text_ext(const char *ext) {
-    static const char *x[] = { "txt", "md", "log", "ini", "cfg", "json", "xml", "csv", "c", "h", "cpp", "hpp", "cs",
-                               "py", "js", "ts", "tsx", "jsx", "css", "html", "htm", "rs", "go", "java", "kt", "lua",
-                               "sh", "ps1", "bat", "cmd", "yml", "yaml", "toml", "sql", "gitignore", "cmake",
-                               /* the editor's languages (src/ed/edsyntax.c) */
-                               "cc", "cxx", "hh", "hxx", "markdown", "pyw", "mjs", "cjs", "bash" };
-    for (int i = 0; i < countof(x); i++) if (_stricmp(ext, x[i]) == 0) return true;
-    return false;
-}
-
-/* The first few KB of a text file, read once per selection. */
-static void read_text(const wchar_t *path, char *out, int cap) {
-    out[0] = 0;
-    wchar_t api[ADDR_MAX];
-    path_for_api(api, ADDR_MAX, path);
-    PlatFile *h = plat_file_open(api, PLAT_OPEN_READ | PLAT_SHARE_ALL | PLAT_OPEN_SEQUENTIAL);
-    if (!h) return;
-    uint32_t got = 0;
-    plat_file_read(h, out, (uint32_t)cap - 1, &got);
-    plat_file_close(h);
-    out[got] = 0;
-    /* keep it printable: no NULs, cut at a UTF-8 boundary */
-    for (uint32_t i = 0; i < got; i++) if (out[i] == 0) out[i] = ' ';
-    int n = (int)got;
-    while (n > 0 && ((unsigned char)out[n - 1] & 0xC0) == 0x80) n--;
-    if (n > 0 && (unsigned char)out[n - 1] >= 0xC0) n--;
-    out[n] = 0;
-    if ((unsigned char)out[0] == 0xEF && (unsigned char)out[1] == 0xBB && (unsigned char)out[2] == 0xBF)
-        memmove(out, out + 3, strlen(out + 3) + 1);
-}
-
 static void meta(const char *k, const char *v) {
     if (!v || !v[0]) return;
     bare_column(.width = BARE_GROW, .gap = 1) {
@@ -447,24 +416,11 @@ void ui_preview(void) {
         int p = t->focus ? tab_find(t, t->focus) : -1;
         if (p >= 0) e = tab_at(t, p);
     }
-    static char text[6144];
-    static uint64_t text_for;
     /* an entry in an archive: from a copy, once it is extracted */
     const wchar_t *copy = show && e && t->arc ? ui_arc_preview_path(t, e) : NULL;
-    /* a text file: the editor draws the pane (ui_coder.c) */
-    bool coder = ui_coder_preview_wants(t, e, show, copy, e && text_ext(e->name + e->ext));
-    if (!coder && show && e && !fs_is_dir(e) && text_ext(e->name + e->ext) && e->size < (64u << 20) && (!t->arc || copy)) {
-        if (text_for != e->id) {
-            wchar_t p[ADDR_MAX];
-            if (copy) wcsncpy(p, copy, ADDR_MAX - 1), p[ADDR_MAX - 1] = 0;
-            else tab_entry_path(t, e, p, ADDR_MAX);
-            read_text(p, text, sizeof text);
-            text_for = e->id;
-        }
-    } else {
-        text_for = 0;
-        text[0] = 0;
-    }
+    bool copy_busy = show && e && t->arc && !copy && ui_arc_preview_busy(t, e);
+    /* a text file (by its content): the editor draws the pane (ui_coder.c) */
+    bool coder = ui_coder_preview_wants(t, e, show, copy, copy_busy);
     if (!L.liquid && show) bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);
     bare_column(.id = BARE_ID("preview"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
                 .a11y = { .role = show ? BARE_ROLE_PANE : BARE_ROLE_NONE, .label = "Preview" },
@@ -517,13 +473,6 @@ void ui_preview(void) {
                 meta("Size", size);
                 meta("Modified", when);
                 meta("Location", where);
-                if (text[0]) {
-                    bare_column(.width = BARE_GROW, .padding = 12, .radius = L.liquid ? 12.0f : 4.0f,
-                                .color = L.liquid ? BARE_RGBA(0, 0, 0, L.dark ? 60 : 20) : L.field, .clip = true) {
-                        bare_text(text, .font = BARE_MONO, .size = 11.5f, .color = L.text, .max_lines = 60,
-                                  .ellipsis = true, .line_height = 1.45f);
-                    }
-                }
             }
         }
     }

@@ -83,7 +83,10 @@ typedef enum OpsItemState {
     OPS_ITEM_INTO_ITSELF  /* a folder into itself or a folder inside it: refused */
 } OpsItemState;
 /* After it finished: what became of item i, where it is now (done: its new path), the Win32 error or HRESULT
- * when it failed, and its identity when done. */
+ * when it failed, and its identity when done. For a delete to the Recycle Bin, now is the path of the item in the
+ * Recycle Bin ("<volume root>$Recycle.Bin\<SID>\$R...", for plat_recycle_restore), or NULL when the shell gave no
+ * path (for example when the item was too large and the user let the shell delete it permanently). For a permanent
+ * delete, now is NULL. The identity of a deleted item is zero. */
 OpsItemState ops_item(OpsJob *j, int i, const wchar_t **now, uint32_t *error, OpsId *id);
 
 /* Whether dir already holds an item called leaf. */

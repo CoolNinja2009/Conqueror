@@ -177,11 +177,13 @@ int vedit_add_source(VeditList *l, const VeditSource *s) {
     if (l->nsources >= VEDIT_MAX_SOURCES || l->nclips >= VEDIT_MAX_CLIPS) { fail(l, VEDIT_WHY_FULL); return -1; }
     if (s->duration_us <= 0) { fail(l, VEDIT_WHY_BAD_ARG); return -1; }
     VeditKeys *keys = s->keys ? s->keys : vedit_keys_new();
-    if (!keys || !reserve(l, l->nclips + 1) || !push_undo(l)) {
+    /* No undo step when the list has no clip: an undo to an empty timeline is not useful (decision 11). */
+    if (!keys || !reserve(l, l->nclips + 1) || (l->nclips > 0 && !push_undo(l))) {
         if (keys && keys != s->keys) vedit_keys_free(keys);
         l->why = VEDIT_WHY_MEMORY;
         return -1;
     }
+    if (l->nclips == 0) clear_redo(l->undo);   /* push_undo does this in the other case */
     int idx = l->nsources++;
     l->sources[idx] = *s;
     l->sources[idx].keys = keys;

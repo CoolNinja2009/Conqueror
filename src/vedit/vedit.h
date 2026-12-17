@@ -3,8 +3,8 @@
  * This is the headless part: the edit list, the keyframe index, the parsers for ffprobe and ffmpeg text, and the
  * plan builder. It has no Bare code and no Windows code. These parts start no program and write no file.
  *
- * The processes part (section 2.6: run.c, probe.c, export.c) starts ffmpeg and ffprobe through the plat_ layer and
- * runs the minimal export.
+ * The processes part (section 2.6: run.c, probe.c, export.c, journal.c) starts ffmpeg and ffprobe through the plat_
+ * layer and runs the export (docs/plans/m13-export.md, sections 2.3 to 2.6).
  *
  * All times are int64_t microseconds. A clip time is a source timestamp, as ffprobe prints it (pts_time). */
 #ifndef CONQUEROR_VEDIT_H
@@ -114,7 +114,8 @@ typedef struct VeditList {
 VeditList *vedit_list_new(void);
 void       vedit_list_free(VeditList *l);
 /* Adds a source and one clip for all of it, at the end. The list owns s->keys after success. Returns the source
- * number, or -1 (the keys are not freed then). */
+ * number, or -1 (the keys are not freed then). It makes an undo step only when the list has a clip: the open of
+ * the first video is not an undo step. */
 int        vedit_add_source(VeditList *l, const VeditSource *s);
 
 /* Each operation returns false and sets l->why when it changes nothing. Times on the timeline are in
@@ -155,6 +156,19 @@ bool vedit_parse_source(const char *text, VeditSource *out);
 /* The output of ffmpeg -hide_banner -encoders. */
 void vedit_parse_encoders(const char *text, VeditCaps *out);
 
+/* The progress text of ffmpeg -progress pipe:1, as a stream: a line can be cut between two calls. It reads
+ * out_time_us= (and out_time_ms=, which ffmpeg also writes in microseconds), speed=1.25x and progress=continue|end.
+ * "N/A" and a negative time keep the last value. A line that is too long is ignored. Start with a zeroed struct. */
+typedef struct VeditProgressParse {
+    char    line[256];
+    int     n;
+    bool    skip;        /* the line is too long: ignore it up to the next new line */
+    int64_t out_us;      /* the last output time, 0 before the first */
+    double  speed;       /* the last speed, 0 when not known */
+    bool    end;         /* progress=end was read */
+} VeditProgressParse;
+void vedit_progress_feed(VeditProgressParse *p, const char *bytes, size_t n);
+
 /* ---- the plan -------------------------------------------------------------------------------------------------- */
 
 typedef enum VeditPreset { VEDIT_HIGH, VEDIT_BALANCED, VEDIT_SMALL, VEDIT_SIZE } VeditPreset;
@@ -179,9 +193,12 @@ typedef struct VeditPlan {
     int       list_index;             /* the index in temp_files of the list file, or -1 */
     char     *list_text;              /* the ffconcat text, or NULL; the export writes it to temp_files[list_index] */
     wchar_t   final_path[VEDIT_PATH]; /* a name that was free when the plan was made */
-    int64_t   length_us;              /* the length of the output */
+    bool      ext_changed;            /* the typed name got the extension of the container (decision 10) */
+    int64_t   length_us;              /* the length of the output, after the speed filter */
     uint64_t  estimated_bytes;
     int       out_width, out_height;  /* an encode: the size of the picture */
+    bool      has_audio;              /* the output has an audio stream */
+    int       nclips;                 /* the number of clips (the check of the length uses it) */
     struct { wchar_t path[VEDIT_PATH]; uint64_t size, mtime; } sources[VEDIT_MAX_SOURCES];
     int       nsources;
 } VeditPlan;
@@ -194,8 +211,23 @@ typedef struct VeditOptions {
 VeditPlan     *vedit_plan_new(void);   /* a zeroed plan on the heap (it is large) */
 VeditCopyCheck vedit_copy_check(const VeditList *l);
 const char    *vedit_copy_check_text(VeditCopyCheck c);   /* the English reason, or "" */
+/* Replace (docs/plans/m13-export.md, section 2.6): the output goes in place of the only source video. */
+typedef enum VeditReplaceCheck {
+    VEDIT_REPLACE_OK = 0,
+    VEDIT_REPLACE_EMPTY,      /* no clip */
+    VEDIT_REPLACE_CLIPS,      /* the clips come from more than one video */
+    VEDIT_REPLACE_FORMAT      /* an encode makes MP4, and the source is not MP4 */
+} VeditReplaceCheck;
+/* All clips must come from one source, and an encode needs a source with the extension .mp4 (case is not
+ * important). The UI also sets the folder of the source as the target folder; the export refuses a replace plan
+ * with a temporary folder in another folder. */
+VeditReplaceCheck vedit_replace_check(const VeditList *l, bool encode);
+const char       *vedit_replace_check_text(VeditReplaceCheck c);   /* the English reason, or "" */
 /* Builds the plan. It writes no file; it reads the folder only to find a free name. False with a text in err.
- * caps can be NULL when the encoders are not known: then an encode plan is false. */
+ * caps can be NULL when the encoders are not known: then an encode plan is false. A typed name (o->name) with a
+ * known video extension that is not the extension of the container gets the extension of the container; a name
+ * with another extension ("my.video") keeps it and gets the extension of the container after it. In these two
+ * cases ext_changed is true. The extension of the temporary output is always the extension of the container. */
 bool vedit_plan_build(const VeditList *l, const VeditOptions *o, const VeditCaps *caps, const wchar_t *ffmpeg,
                       VeditPlan *plan, char *err, int cap);
 void vedit_plan_free(VeditPlan *plan);     /* frees what the plan owns and zeroes it; it does not free the plan */
@@ -212,12 +244,19 @@ typedef void (*VeditOutFn)(void *user, const char *bytes, int n);
 enum { VEDIT_RUN_LOW_PRIORITY = 1 };   /* vedit_run_ex flags: the program runs below normal priority */
 /* Runs exe with argv (argv[0] is not the program: vedit_run puts exe first). The program gets NUL as stdin and no
  * window. Blocks until the program ends or *stop becomes non-zero (stop can be NULL). On stop it kills the
- * program and waits 2 seconds at most. Returns the exit code, or -1 when the program did not start or was
- * stopped. err_tail (can be NULL) gets the last err_cap - 1 bytes of stderr. out can be NULL. */
+ * program and all programs that it started (plat_proc_kill_tree) and waits 2 seconds at most. Returns the exit
+ * code, or -1 when the program did not start or was stopped. err_tail (can be NULL) gets the last err_cap - 1
+ * bytes of stderr. out can be NULL. */
 int vedit_run(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd,
               VeditOutFn out, void *user, volatile long *stop, char *err_tail, int err_cap);
 int vedit_run_ex(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd, unsigned flags,
                  VeditOutFn out, void *user, volatile long *stop, char *err_tail, int err_cap);
+/* Gets the process id of the program after it started, and 0 after it ended. It runs on the thread that called
+ * vedit_run_pid. */
+typedef void (*VeditPidFn)(void *user, uint32_t pid);
+/* As vedit_run_ex. pid (can be NULL) gets the process id of the program. out and pid get the same user. */
+int vedit_run_pid(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd, unsigned flags,
+                  VeditOutFn out, VeditPidFn pid, void *user, volatile long *stop, char *err_tail, int err_cap);
 
 /* ---- tools and probes (probe.c) -------------------------------------------------------------------------------- */
 
@@ -243,27 +282,138 @@ void           vedit_probe_keys_stop(VeditScan *s);
 /* Runs ffmpeg -hide_banner -encoders one time for each ffmpeg path and keeps the result. */
 bool vedit_caps(const wchar_t *ffmpeg, VeditCaps *out);
 
-/* ---- the minimal export (export.c) ----------------------------------------------------------------------------- */
+/* ---- the recovery journal (journal.c) -------------------------------------------------------------------------- */
+
+/* Each export has a journal <journal folder>\vedit-<GUID>.job (the GUID of its temporary folder). It is a binary
+ * file: "CONQVED1", the state (4 bytes), the number of temporary files (4 bytes), then texts (a length of 4 bytes
+ * and UTF-16 units): the temporary folder, the leaf of each temporary file, the final path, the original path
+ * ("" without replace) and, from state 4, the path of the original in the Recycle Bin. */
+enum {
+    VEDIT_JOURNAL_WRITING    = 1,   /* the steps run: the temporary files are not checked */
+    VEDIT_JOURNAL_PUBLISHING = 2,   /* the output passed the check: it gets the final name */
+    VEDIT_JOURNAL_REPLACING  = 3,   /* the output passed the check: it goes in place of the original */
+    VEDIT_JOURNAL_REPLACED   = 4    /* the original is in the Recycle Bin */
+};
+#define VEDIT_JOURNAL_LEAF     64
+#define VEDIT_JOURNAL_MAX_TEMP (VEDIT_MAX_CLIPS + 2)
+
+typedef struct VeditJournalData {
+    int     state;
+    wchar_t temp_dir[VEDIT_PATH];
+    wchar_t final_path[VEDIT_PATH];
+    wchar_t original[VEDIT_PATH];   /* "" without replace */
+    wchar_t recycled[VEDIT_PATH];   /* "" before state 4 */
+    int     nleaves;
+    wchar_t leaves[VEDIT_JOURNAL_MAX_TEMP][VEDIT_JOURNAL_LEAF];
+} VeditJournalData;                 /* it is large: put it on the heap */
+
+typedef struct VeditJournal VeditJournal;
+/* Makes the journal of the plan with state 1 (it fails when the file is there), writes it through to the disk and
+ * keeps it open with read sharing only: this is the lock that tells vedit_recover that the export is live.
+ * original: the path for replace, or NULL. NULL when the plan or the paths are not valid (vedit_journal_valid), or
+ * the file can not be made. The folder must exist. */
+VeditJournal  *vedit_journal_create(const wchar_t *journal_dir, const VeditPlan *plan, const wchar_t *original);
+/* Writes the state at its fixed place and flushes the file. */
+bool           vedit_journal_set_state(VeditJournal *j, int state);
+/* Adds the path of the original in the Recycle Bin at the end, flushes, then sets state 4. */
+bool           vedit_journal_set_recycled(VeditJournal *j, const wchar_t *recycled);
+const wchar_t *vedit_journal_path(const VeditJournal *j);
+/* Closes the journal. remove: the file is deleted (before the lock ends). j can be NULL. */
+void           vedit_journal_close(VeditJournal *j, bool remove);
+/* Reads a journal file (also one that is open by a live export). False when it is not a full journal. */
+bool           vedit_journal_read(const wchar_t *path, VeditJournalData *out);
+/* The rules of the recovery: the paths are full paths (a drive or a UNC path, no "." or ".." part); the leaf of
+ * the temporary folder is ".conqueror-edit-" and a GUID (8-4-4-4-12 hexadecimal digits); each leaf is
+ * "list.ffconcat", "part<N><ext>" or "out<ext>" (<ext>: a dot and 1 to 10 letters or digits), and only one is an
+ * "out" leaf; the final path and the original are in the folder of the temporary folder. */
+bool           vedit_journal_valid(const VeditJournalData *d);
+/* The data of the journal of a plan, with state 1. False when a temporary file is not a leaf in temp_dir, the last
+ * one is not the "out" leaf, or vedit_journal_valid refuses the data. original can be NULL. */
+bool           vedit_journal_from_plan(const VeditPlan *plan, const wchar_t *original, VeditJournalData *out);
+/* Moves the file temp to final_path with no replace. When final_path is taken, it takes the next free name
+ * ("<name> (edited N)<ext>" or "<name> (N)<ext>", 20 tries). done gets the name. Returns 0 or a Win32 error
+ * (ERROR_ALREADY_EXISTS when no free name was found). */
+uint32_t       vedit_publish(const wchar_t *temp, const wchar_t *final_path, wchar_t *done, int cap);
+
+typedef enum VeditRecoverWhat {
+    VEDIT_RECOVER_CLEANED,    /* the temporary files were deleted; the journal is deleted */
+    VEDIT_RECOVER_PUBLISHED,  /* the checked output got a name (published); the journal is deleted */
+    VEDIT_RECOVER_LIVE,       /* a live export holds the journal: nothing was touched */
+    VEDIT_RECOVER_REFUSED,    /* the journal is not valid: nothing was touched, the journal stays */
+    VEDIT_RECOVER_KEPT        /* a file could not be moved or deleted: the journal stays for the next start */
+} VeditRecoverWhat;
+/* journal: the journal file. published: the path of the published output, or NULL. */
+typedef void (*VeditRecoverFn)(void *user, VeditRecoverWhat what, const wchar_t *journal, const wchar_t *published);
+/* Handles each "vedit-*.job" file in journal_dir (docs/plans/m13-export.md, section 2.4). It never deletes a folder
+ * tree, never deletes a file that the journal does not list, and never replaces a file. report can be NULL.
+ * Returns the number of journals that it handled and deleted. */
+int vedit_recover(const wchar_t *journal_dir, VeditRecoverFn report, void *user);
+
+/* ---- the export (export.c) ------------------------------------------------------------------------------------- */
 
 typedef enum VeditExportState {
-    VEDIT_EXPORT_RUNNING, VEDIT_EXPORT_DONE, VEDIT_EXPORT_FAILED, VEDIT_EXPORT_STOPPED
+    VEDIT_EXPORT_RUNNING, VEDIT_EXPORT_READY_TO_REPLACE, VEDIT_EXPORT_DONE, VEDIT_EXPORT_FAILED, VEDIT_EXPORT_STOPPED
 } VeditExportState;
 
-/* Runs the plan on the calling thread: it checks the sources, makes temp_dir, writes the list file, runs each
- * step, moves the output to a free name (done_path gets it) and removes its temporary files and folder. On
- * failure or stop, no output and no temporary folder stay. err gets an English text. Returns DONE, FAILED or
- * STOPPED. */
-VeditExportState vedit_export_run(const VeditPlan *plan, volatile long *stop, wchar_t *done_path, int done_cap,
-                                  char *err, int cap);
+enum { VEDIT_PHASE_RUN, VEDIT_PHASE_CHECK, VEDIT_PHASE_PUBLISH };
+
+typedef struct VeditProgress {
+    int64_t  done_us, total_us;   /* the sum over all steps */
+    double   speed;               /* the speed= of ffmpeg for the step that runs (media seconds in one second), 0 unknown */
+    int64_t  left_us;             /* the time left, -1 when it is not known yet */
+    int      step, nsteps;        /* step: from 0 */
+    uint32_t pid;                 /* the ffmpeg that runs, 0 between steps */
+    int      phase;               /* VEDIT_PHASE_RUN, _CHECK or _PUBLISH */
+} VeditProgress;
+
+typedef struct VeditExportOptions {
+    const wchar_t *ffprobe;       /* required: the check of the output */
+    const wchar_t *journal_dir;   /* required: no export without a journal; the export makes the folder */
+    bool  replace;                /* put the output in place of the only source (section 2.6) */
+    void *owner;                  /* the window for the question of the shell (an item too large for the Recycle Bin) */
+    void (*wake)(void *user);     /* at most 4 times in a second, and at each change of state; can be NULL */
+    void *wake_user;
+} VeditExportOptions;
+
+typedef struct VeditResult {
+    wchar_t done_path[VEDIT_PATH];     /* the published file, "" when none */
+    wchar_t original[VEDIT_PATH];      /* replace: the path of the original */
+    wchar_t recycled[VEDIT_PATH];      /* replace: the original in the Recycle Bin, "" when it was not recycled */
+    bool    replaced;                  /* the output is at the path of the original */
+    bool    original_deleted;          /* the shell deleted the original (it was too large for the Recycle Bin) */
+    bool    replace_fell_back;         /* the output got the free "(edited)" name of the plan */
+    char    err[512];                  /* English (docs/notes/m13-wording.md); a note when DONE with a fallback */
+} VeditResult;
 
 typedef struct VeditExport VeditExport;
-/* Starts vedit_export_run on a thread. After success the export owns the plan (from vedit_plan_new): it frees it
- * in vedit_export_free. */
-VeditExport     *vedit_export_start(VeditPlan *plan);
-/* RUNNING while it runs. After the end, done_path and err get the result (each can be NULL). */
-VeditExportState vedit_export_state(VeditExport *x, wchar_t *done_path, int done_cap, char *err, int cap);
-void             vedit_export_stop(VeditExport *x);   /* returns at once; the state changes later */
-/* Stops the export if it runs, joins the thread and frees the export and the plan. */
+/* Starts the export on a thread. After success the export owns the plan (from vedit_plan_new): it frees it in
+ * vedit_export_free. The export copies the options. NULL when the thread does not start. */
+VeditExport     *vedit_export_start(VeditPlan *plan, const VeditExportOptions *o);
+/* The state now. p (can be NULL) gets the progress. r (can be NULL) gets the result after the end (DONE, FAILED or
+ * STOPPED), and the original during READY_TO_REPLACE. */
+VeditExportState vedit_export_poll(VeditExport *x, VeditProgress *p, VeditResult *r);
+/* After READY_TO_REPLACE: the UI let go of the original, and the replace can go on. */
+void             vedit_export_continue(VeditExport *x);
+void             vedit_export_stop(VeditExport *x);       /* returns at once; the state changes later */
+/* Stops the export if it runs, joins the thread (the clean-up runs) and frees the export and the plan. */
 void             vedit_export_free(VeditExport *x);
+
+/* The same work on the calling thread (the tests). stop can be NULL. progress (can be NULL) runs on that thread.
+ * In replace mode the run goes on at once after READY_TO_REPLACE. out must not be NULL. Returns DONE, FAILED or
+ * STOPPED. On FAILED and STOPPED no output and no temporary folder stay (when a temporary file can not be deleted,
+ * the journal stays and the next start deletes the file). */
+typedef void (*VeditProgressFn)(void *user, const VeditProgress *p);
+VeditExportState vedit_export_run(const VeditPlan *plan, const VeditExportOptions *o, volatile long *stop,
+                                  VeditProgressFn progress, void *user, VeditResult *out);
+
+/* Test faults (docs/plans/m13-export.md, section 3, step 3). The fault applies to all exports of the process. */
+typedef enum VeditFault {
+    VEDIT_FAULT_NONE,
+    VEDIT_FAULT_NO_SPACE,       /* the check of the free space sees 0 bytes */
+    VEDIT_FAULT_HANG_RUN,       /* waits for ever at the first progress of the first step */
+    VEDIT_FAULT_HANG_PUBLISH,   /* waits for ever after the journal got state 2 */
+    VEDIT_FAULT_HANG_REPLACED   /* waits for ever after the journal got state 4 */
+} VeditFault;
+void vedit_export_test_fault(VeditFault f);
 
 #endif

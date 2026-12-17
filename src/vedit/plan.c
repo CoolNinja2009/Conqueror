@@ -201,7 +201,43 @@ VeditCopyCheck vedit_copy_check(const VeditList *l) {
     return VEDIT_COPY_OK;
 }
 
+/* ---- the replace check ----------------------------------------------------------------------------------------- */
+
+static const wchar_t *file_ext(const wchar_t *leaf);
+
+const char *vedit_replace_check_text(VeditReplaceCheck c) {
+    switch (c) {
+    case VEDIT_REPLACE_CLIPS:  return "Replace is not available: the clips come from more than one video.";
+    case VEDIT_REPLACE_FORMAT: return "Replace is not available: Encode again makes an MP4 file, and the original is not MP4.";
+    case VEDIT_REPLACE_EMPTY:  return "The timeline has no clip.";
+    default:                   return "";
+    }
+}
+
+VeditReplaceCheck vedit_replace_check(const VeditList *l, bool encode) {
+    if (l->nclips == 0) return VEDIT_REPLACE_EMPTY;
+    int s = l->clips[0].source;
+    for (int i = 1; i < l->nclips; i++)
+        if (l->clips[i].source != s) return VEDIT_REPLACE_CLIPS;
+    /* An encode always makes MP4. A copy keeps the container and the extension of the source. */
+    if (encode && _wcsicmp(file_ext(path_leaf(l->sources[s].path)), L".mp4") != 0) return VEDIT_REPLACE_FORMAT;
+    return VEDIT_REPLACE_OK;
+}
+
 /* ---- names ----------------------------------------------------------------------------------------------------- */
+
+/* True for an extension (with its dot) that names a video container. A typed name with such an extension gets the
+ * extension of the container of the plan (decision 10). */
+static bool known_video_ext(const wchar_t *ext) {
+    static const wchar_t *const exts[] = {
+        L".mp4", L".m4v", L".mov", L".mkv", L".mk3d", L".webm", L".avi", L".wmv", L".asf", L".mpg", L".mpeg",
+        L".m2v", L".ts", L".m2ts", L".mts", L".flv", L".f4v", L".3gp", L".3g2", L".ogv", L".vob", L".divx",
+        L".rm", L".rmvb", L".mxf"
+    };
+    for (int i = 0; i < (int)(sizeof exts / sizeof exts[0]); i++)
+        if (!_wcsicmp(ext, exts[i])) return true;
+    return false;
+}
 
 static bool path_exists(const wchar_t *path) {
     wchar_t api[VEDIT_PATH + 8];
@@ -383,6 +419,7 @@ static bool build_copy(const VeditList *l, VeditPlan *p, const wchar_t *ext, cha
         if (s->duration_us > 0)
             est += (uint64_t)((double)s->size * (double)(c->out_us - c->in_us) / (double)s->duration_us);
     }
+    p->has_audio = l->sources[l->clips[0].source].has_audio;   /* rule 4: all clips have the same format */
     if (multi) {
         if (list.bad) { free(list.p); return false; }
         p->list_text = list.p;
@@ -605,7 +642,8 @@ static bool build_encode(const VeditList *l, const VeditOptions *o, const VeditC
     int64_t est = video_bps + audio_bps;
     if (pr == VEDIT_SIZE) est = (int64_t)llround((double)(o->size_mb > 0 ? o->size_mb : 1) * 1024.0 * 1024.0 * 8.0 / (out_s > 0.001 ? out_s : 0.001));
     p->estimated_bytes = (uint64_t)((double)est * out_s / 8.0);
-    p->length_us = out_us;
+    p->length_us = out_us;   /* the length after the speed filter */
+    p->has_audio = any_audio;
     return true;
 }
 
@@ -643,13 +681,19 @@ bool vedit_plan_build(const VeditList *l, const VeditOptions *o, const VeditCaps
 
     bool named = o->name && o->name[0];
     if (named) {
+        /* Decision 10: the name never chooses the container. A known video extension that does not match the
+         * container gets the extension of the container. Another extension stays in the name, and the extension
+         * of the container goes after it. A matching extension stays as typed (also in another case). */
         const wchar_t *nx = file_ext(o->name);
+        bool keep_nx = nx[0] && !_wcsicmp(nx, ext);
+        bool drop_nx = nx[0] && !keep_nx && known_video_ext(nx);
+        p->ext_changed = nx[0] && !keep_nx;
         wchar_t ns[400], next[40];
-        size_t nl = wcslen(o->name) - wcslen(nx);
+        size_t nl = wcslen(o->name) - (keep_nx || drop_nx ? wcslen(nx) : 0);
         if (nl > 399) nl = 399;
         wmemcpy(ns, o->name, nl);
         ns[nl] = 0;
-        wcsncpy(next, nx[0] ? nx : ext, 39);
+        wcsncpy(next, keep_nx ? nx : ext, 39);
         next[39] = 0;
         if (!find_free(folder, ns, next, NULL, p->final_path, VEDIT_PATH)) { set_err(err, cap, "No free name was found."); return false; }
     } else if (!vedit_free_name(folder, stem, ext, p->final_path, VEDIT_PATH)) {
@@ -670,6 +714,7 @@ bool vedit_plan_build(const VeditList *l, const VeditOptions *o, const VeditCaps
     if (!p->steps || !p->temp_files) { vedit_plan_free(p); set_err(err, cap, "Conqueror is out of memory."); return false; }
     for (int i = 0; i < n; i++) note_source(p, &l->sources[l->clips[i].source]);
     p->copy = !o->encode;
+    p->nclips = n;
 
     bool ok = o->encode ? build_encode(l, o, caps, p, err, cap) : build_copy(l, p, ext, err, cap);
     if (!ok) {

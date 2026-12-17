@@ -11,7 +11,10 @@
  * millions of lines.
  *
  * Keys in the list of lines: Up, Down, Page Up and Page Down move the focus line. Home and End go to the first and
- * the last line. Left and Right move the text sideways. Ctrl+C copies the focus line (at most 1 MB). */
+ * the last line. Left and Right move the text sideways. Ctrl+C copies the focus line (at most 1 MB).
+ *
+ * The preview pane draws the same view with ui_big_draw_preview: the lines and the scroll bar only. There, the list
+ * does not take the keyboard focus. "Open in editor" moves the same view into the workspace. */
 #include "app.h"
 #include "ed/edbig.h"
 
@@ -290,7 +293,9 @@ static void scroll_bar(UiBig *v, uint64_t known, int rows) {
     }
 }
 
-bool ui_big_draw(UiBig *v) {
+/* The view. preview: the list of lines and the scroll bar only (the preview pane): no tools row, no note, and the
+ * list does not take the keyboard focus, so the file list keeps the arrow keys. */
+static bool draw_view(UiBig *v, bool preview) {
     EdBigInfo in;
     edbig_info(v->b, &in);
     uint64_t known = in.ready ? in.lines : 0;
@@ -323,7 +328,7 @@ bool ui_big_draw(UiBig *v) {
     }
     bare_column(.id = BARE_IDI("big_view", v->uid), .width = BARE_GROW, .height = BARE_GROW, .gap = 6,
                 .a11y = { .role = BARE_ROLE_GROUP, .label = "Large file" }) {
-        bare_row(.id = BARE_IDI("big_tools", v->uid), .width = BARE_GROW, .height = 40, .gap = 6, .align = BARE_CENTER,
+        if (!preview) bare_row(.id = BARE_IDI("big_tools", v->uid), .width = BARE_GROW, .height = 40, .gap = 6, .align = BARE_CENTER,
                  .a11y = { .role = BARE_ROLE_TOOLBAR, .label = "Large file tools" }) {
             BareBox box = { .padding = 7, .radius = L.liquid ? 10.0f : 4.0f, .color = L.field, .border = 1,
                             .border_color = L.field_border, .focus = { .border_color = L.accent } };
@@ -362,11 +367,11 @@ bool ui_big_draw(UiBig *v) {
             bare_box(.width = BARE_GROW);
             if (ui_button(BARE_IDI("big_hex", v->uid), 0, "Show in hex view", true, false).clicked) hex = true;
         }
-        if (note[0]) bare_text(note, .font = app.font, .size = 12, .color = L.text, .shadow = L.text_shadow);
+        if (note[0] && !preview) bare_text(note, .font = app.font, .size = 12, .color = L.text, .shadow = L.text_shadow);
         BareColor back = L.liquid && !app.high_contrast ? (L.dark ? BARE_RGB(26, 28, 38) : BARE_RGB(250, 250, 252))
                                                         : L.field;
         bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = 4) {
-            bare_column(.id = list_id(v), .width = BARE_GROW, .height = BARE_GROW, .clip = true, .focusable = true,
+            bare_column(.id = list_id(v), .width = BARE_GROW, .height = BARE_GROW, .clip = true, .focusable = !preview,
                         .radius = L.liquid ? 10.0f : 2.0f, .color = back, .border = 1, .border_color = L.field_border,
                         .focus = { .border_color = L.accent }, .pad = { 4, 0, 4, 0 },
                         .a11y = { .role = BARE_ROLE_LIST, .label = "Lines" }) {
@@ -378,7 +383,7 @@ bool ui_big_draw(UiBig *v) {
                     v->left += bare_wheel().x > 0 ? BIG_SIDE : -BIG_SIDE;
                     if (v->left < 0) v->left = 0;
                 }
-                if (ls.focused) {
+                if (ls.focused && !preview) {
                     bool ctrl = bare_key_down(BARE_KEY_CTRL);
                     if (bare_key_pressed(BARE_KEY_DOWN)) move_focus(v, 1, known);
                     else if (bare_key_pressed(BARE_KEY_UP)) move_focus(v, -1, known);
@@ -427,7 +432,7 @@ bool ui_big_draw(UiBig *v) {
                                        .count = known < 0x7FFFFFFF ? (int)known : 0x7FFFFFFF }) {
                         if (bare_this().clicked) {
                             v->focus = (int64_t)line;
-                            bare_focus(list_id(v));
+                            if (!preview) bare_focus(list_id(v));
                         }
                         bare_text(num, .font = BARE_MONO, .size = BIG_FONT, .color = L.muted, .nowrap = true);
                         bare_text(shown, .font = BARE_MONO, .size = BIG_FONT, .color = r >= 0 ? L.text : L.muted,
@@ -463,3 +468,7 @@ bool ui_big_draw(UiBig *v) {
     edbig_want(v->b, (uint64_t)v->top, rows + 1);   /* the wheel or the scroll bar moved the screen */
     return hex;
 }
+
+bool ui_big_draw(UiBig *v) { return draw_view(v, false); }
+
+void ui_big_draw_preview(UiBig *v) { draw_view(v, true); }

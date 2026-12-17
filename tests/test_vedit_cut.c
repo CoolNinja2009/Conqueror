@@ -1,13 +1,18 @@
-/* The worker processes and the minimal export of the video editor (src/vedit/run.c, probe.c, export.c), with the
- * real ffmpeg and ffprobe (docs/plans/m13-video-edit.md, step 2).
+/* The worker processes and the export of the video editor (src/vedit/run.c, probe.c, export.c, journal.c), with the
+ * real ffmpeg and ffprobe (docs/plans/m13-video-edit.md, step 2, and docs/plans/m13-export.md, step 2).
  *
  * The test makes its fixture videos with the found ffmpeg in a fixture folder under %TEMP%. When it does not find
  * ffmpeg.exe or ffprobe.exe, it returns 77 (ctest shows the test as skipped).
  *
  * The exit test of milestone 13: a stream copy gives the same video packets as the source range. The packet list
- * of a file comes from ffprobe -show_entries packet=pts_time,dts_time,flags,data_hash -show_data_hash md5. */
+ * of a file comes from ffprobe -show_entries packet=pts_time,dts_time,flags,data_hash -show_data_hash md5.
+ *
+ * Each export uses a journal folder in the fixture. After each export the journal folder must be empty. The
+ * replace test sends a fixture copy to the Recycle Bin and then restores it with plat_recycle_restore, so no
+ * fixture item stays in the Recycle Bin. */
 #include "test.h"
 #include "vedit.h"
+#include "plat_fileop.h"
 
 #include <tlhelp32.h>
 #include <stdio.h>
@@ -15,7 +20,7 @@
 
 #define S(x) ((int64_t)((x) * 1000000.0 + ((x) >= 0 ? 0.5 : -0.5)))   /* seconds to microseconds */
 
-static wchar_t g_ffmpeg[VEDIT_PATH], g_ffprobe[VEDIT_PATH];
+static wchar_t g_ffmpeg[VEDIT_PATH], g_ffprobe[VEDIT_PATH], g_journal[MAX_PATH * 2];
 static VeditCaps g_caps;
 
 /* ---- helpers --------------------------------------------------------------------------------------------------- */
@@ -88,6 +93,71 @@ static int temp_dirs_in(const wchar_t *folder) {
     do n++; while (FindNextFileW(f, &fd));
     FindClose(f);
     return n;
+}
+
+/* The number of items in a folder ("." and ".." not counted). */
+static int items_in(const wchar_t *folder) {
+    wchar_t pat[MAX_PATH * 2];
+    _snwprintf(pat, MAX_PATH * 2, L"%ls\\*", folder);
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileW(pat, &fd);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    int n = 0;
+    do if (wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")) n++; while (FindNextFileW(f, &fd));
+    FindClose(f);
+    return n;
+}
+
+static VeditExportOptions export_options(bool replace) {
+    VeditExportOptions o = { 0 };
+    o.ffprobe = g_ffprobe;
+    o.journal_dir = g_journal;
+    o.replace = replace;
+    return o;
+}
+
+/* What the progress reports of one export showed. */
+typedef struct Seen { int reports, max_step; bool had_pid, went_back; int64_t last_done, total; int nsteps; } Seen;
+
+static void seen_progress(void *user, const VeditProgress *p) {
+    Seen *s = user;
+    s->reports++;
+    if (p->pid) s->had_pid = true;
+    if (p->done_us < s->last_done) s->went_back = true;
+    s->last_done = p->done_us;
+    s->total = p->total_us;
+    s->nsteps = p->nsteps;
+    if (p->step > s->max_step) s->max_step = p->step;
+}
+
+/* Runs the plan on this thread. done and err get the result. The journal folder must be empty after it. A done
+ * export reported the progress of each step, with the pid of ffmpeg, up to the total. */
+static VeditExportState run_plan(const VeditPlan *p, wchar_t *done, char *err, int err_cap) {
+    static VeditResult r;
+    Seen seen = { 0 };
+    VeditExportOptions o = export_options(false);
+    VeditExportState st = vedit_export_run(p, &o, NULL, seen_progress, &seen, &r);
+    wcscpy(done, r.done_path);
+    snprintf(err, (size_t)err_cap, "%s", r.err);
+    CHECK(items_in(g_journal) == 0);
+    if (st == VEDIT_EXPORT_DONE) {
+        CHECK(seen.reports > 0 && seen.had_pid && !seen.went_back);
+        CHECK(seen.nsteps == p->nsteps && seen.max_step == p->nsteps - 1);
+        CHECK(seen.total > 0 && seen.last_done == seen.total);
+        CHECK(!r.replaced && !r.replace_fell_back && r.err[0] == 0);
+    } else {
+        CHECK(done[0] == 0 && err[0]);
+    }
+    return st;
+}
+
+/* True when the process with this id runs. */
+static bool process_runs(DWORD pid) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+    if (!h) return false;
+    bool runs = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+    CloseHandle(h);
+    return runs;
 }
 
 /* ---- packet lists ---------------------------------------------------------------------------------------------- */
@@ -256,7 +326,7 @@ static VeditExportState export_list(VeditList *l, bool encode, wchar_t *done, ch
     }
     wchar_t temp_dir[VEDIT_PATH];
     wcscpy(temp_dir, p->temp_dir);
-    VeditExportState st = vedit_export_run(p, NULL, done, VEDIT_PATH, err, err_cap);
+    VeditExportState st = run_plan(p, done, err, err_cap);
     if (st != VEDIT_EXPORT_DONE) printf("  export: %s\n", err);
     CHECK(!exists(temp_dir));
     CHECK(temp_dirs_in(out_dir) == 0);
@@ -493,7 +563,7 @@ TEST(test_name_in_use) {
     CHECK_WSTR(p->final_path, second);
     wchar_t temp_dir[VEDIT_PATH], done[VEDIT_PATH];
     wcscpy(temp_dir, p->temp_dir);
-    CHECK(vedit_export_run(p, NULL, done, VEDIT_PATH, err, (int)sizeof err) == VEDIT_EXPORT_DONE);
+    CHECK(run_plan(p, done, err, (int)sizeof err) == VEDIT_EXPORT_DONE);
     CHECK_WSTR(done, second);
     CHECK(same_id(file_id(first), before));
     CHECK(!exists(temp_dir) && temp_dirs_in(fixture_root) == 0);
@@ -508,7 +578,7 @@ TEST(test_name_in_use) {
     FileId later = file_id(second);
     wchar_t third[MAX_PATH * 2];
     fx_path(third, L"m4 (edited 3).mp4");
-    CHECK(vedit_export_run(p, NULL, done, VEDIT_PATH, err, (int)sizeof err) == VEDIT_EXPORT_DONE);
+    CHECK(run_plan(p, done, err, (int)sizeof err) == VEDIT_EXPORT_DONE);
     CHECK_WSTR(done, third);
     CHECK(same_id(file_id(second), later));
     CHECK(temp_dirs_in(fixture_root) == 0);
@@ -541,7 +611,7 @@ TEST(test_failed_exports) {
         VeditPlan *p = vedit_plan_new();
         CHECK(vedit_plan_build(l, &o, &g_caps, g_ffmpeg, p, err, (int)sizeof err));
         CHECK(DeleteFileW(victim));
-        CHECK(vedit_export_run(p, NULL, done, VEDIT_PATH, err, (int)sizeof err) == VEDIT_EXPORT_FAILED);
+        CHECK(run_plan(p, done, err, (int)sizeof err) == VEDIT_EXPORT_FAILED);
         printf("  deleted source: %s\n", err);
         CHECK(err[0] && !exists(p->final_path) && !exists(p->temp_dir));
         CHECK(temp_dirs_in(out_dir) == 0);
@@ -560,7 +630,7 @@ TEST(test_failed_exports) {
         DWORD w;
         CHECK(h != INVALID_HANDLE_VALUE && WriteFile(h, "x", 1, &w, NULL));
         CloseHandle(h);
-        CHECK(vedit_export_run(p, NULL, done, VEDIT_PATH, err, (int)sizeof err) == VEDIT_EXPORT_FAILED);
+        CHECK(run_plan(p, done, err, (int)sizeof err) == VEDIT_EXPORT_FAILED);
         printf("  changed source: %s\n", err);
         CHECK(strstr(err, "changed") != NULL);
         CHECK(!exists(p->final_path) && !exists(p->temp_dir));
@@ -583,7 +653,7 @@ TEST(test_failed_exports) {
         for (int i = 0; i < last->argc; i++)
             if (!wcscmp(last->argv[i], L"concat")) { free(last->argv[i]); last->argv[i] = _wcsdup(L"nosuchformat"); changed_arg = true; }
         CHECK(changed_arg);
-        CHECK(vedit_export_run(p, NULL, done, VEDIT_PATH, err, (int)sizeof err) == VEDIT_EXPORT_FAILED);
+        CHECK(run_plan(p, done, err, (int)sizeof err) == VEDIT_EXPORT_FAILED);
         printf("  failed step: %s\n", err);
         CHECK(err[0] && !exists(p->final_path) && !exists(p->temp_dir));
         CHECK(temp_dirs_in(out_dir) == 0);
@@ -613,18 +683,33 @@ TEST(test_stop) {
     wchar_t temp_dir[VEDIT_PATH], final_path[VEDIT_PATH];
     wcscpy(temp_dir, p->temp_dir);
     wcscpy(final_path, p->final_path);
-    VeditExport *x = vedit_export_start(p);
+    VeditExportOptions xo = export_options(false);
+    VeditExport *x = vedit_export_start(p, &xo);
     CHECK(x != NULL);
     if (!x) { vedit_plan_free(p); free(p); vedit_list_free(l); return; }
-    Sleep(100);
-    CHECK(vedit_export_state(x, NULL, 0, NULL, 0) == VEDIT_EXPORT_RUNNING);
+    /* Wait for the first progress with the pid of ffmpeg. */
+    VeditProgress prog = { 0 };
     DWORD t0 = GetTickCount();
+    while (vedit_export_poll(x, &prog, NULL) == VEDIT_EXPORT_RUNNING && (!prog.pid || prog.done_us == 0) &&
+           GetTickCount() - t0 < 20000)
+        Sleep(10);
+    CHECK(vedit_export_poll(x, &prog, NULL) == VEDIT_EXPORT_RUNNING);
+    CHECK(prog.pid != 0 && prog.nsteps == 1 && prog.total_us > 0 && prog.phase == VEDIT_PHASE_RUN);
+    printf("  progress: %lld of %lld us, speed %.2f, pid %lu\n", (long long)prog.done_us, (long long)prog.total_us,
+           prog.speed, (unsigned long)prog.pid);
+    DWORD pid = prog.pid;
+    t0 = GetTickCount();
     vedit_export_stop(x);
     VeditExportState st;
-    while ((st = vedit_export_state(x, NULL, 0, err, (int)sizeof err)) == VEDIT_EXPORT_RUNNING && GetTickCount() - t0 < 15000) Sleep(10);
-    printf("  stopped in %lu ms: %s\n", (unsigned long)(GetTickCount() - t0), err);
+    static VeditResult res;
+    while ((st = vedit_export_poll(x, NULL, &res)) == VEDIT_EXPORT_RUNNING && GetTickCount() - t0 < 15000) Sleep(10);
+    printf("  stopped in %lu ms: %s\n", (unsigned long)(GetTickCount() - t0), res.err);
     CHECK(st == VEDIT_EXPORT_STOPPED);
+    CHECK(GetTickCount() - t0 < 3000);
+    CHECK(pid != 0 && !process_runs(pid));
+    CHECK(res.done_path[0] == 0 && strstr(res.err, "stopped") != NULL);
     CHECK(!exists(final_path) && !exists(temp_dir) && temp_dirs_in(out_dir) == 0);
+    CHECK(items_in(g_journal) == 0);
     CHECK(same_id(file_id(long_video), before));
     vedit_export_free(x);   /* frees the plan */
 
@@ -643,6 +728,120 @@ TEST(test_stop) {
     const wchar_t *args[] = { L"-version", NULL };
     CHECK(vedit_run(g_ffmpeg, args, 1, NULL, NULL, NULL, &stop, NULL, 0) == -1);
     vedit_list_free(l);
+}
+
+/* Waits until the export leaves `from`. */
+static VeditExportState wait_not(VeditExport *x, VeditExportState from, VeditResult *r) {
+    DWORD t0 = GetTickCount();
+    VeditExportState st;
+    while ((st = vedit_export_poll(x, NULL, r)) == from && GetTickCount() - t0 < 60000) Sleep(10);
+    return st;
+}
+
+/* Waits for the end: DONE, FAILED or STOPPED. (After a wait for the UI, the state is RUNNING for a short time.) */
+static VeditExportState wait_end(VeditExport *x, VeditResult *r) {
+    DWORD t0 = GetTickCount();
+    VeditExportState st;
+    while (((st = vedit_export_poll(x, NULL, r)) == VEDIT_EXPORT_RUNNING || st == VEDIT_EXPORT_READY_TO_REPLACE) &&
+           GetTickCount() - t0 < 60000)
+        Sleep(10);
+    return st;
+}
+
+/* Deletes a fixture item from the Recycle Bin: the $R file and its $I file. Only for a failed restore. */
+static void drop_recycled(const wchar_t *recycled) {
+    wchar_t i_path[MAX_PATH * 2];
+    wcscpy(i_path, recycled);
+    wchar_t *leaf = wcsrchr(i_path, L'\\');
+    if (!leaf || wcsncmp(leaf, L"\\$R", 3) != 0) return;
+    leaf[2] = L'I';
+    SetFileAttributesW(recycled, FILE_ATTRIBUTE_NORMAL);
+    DeleteFileW(recycled);
+    DeleteFileW(i_path);
+}
+
+/* Replace: the export waits in READY_TO_REPLACE for the UI, sends the original to the Recycle Bin and puts the
+ * new video at its path. A stop during the wait leaves the original as it was. */
+TEST(test_replace) {
+    fx_dir(L"rep");
+    wchar_t orig[MAX_PATH * 2], back[MAX_PATH * 2];
+    fx_path(orig, L"rep\\rep.mp4");
+    fx_path(back, L"rep\\rep-back.mp4");
+    CHECK(CopyFileW(fx[0].path, orig, TRUE));
+    FileId before = file_id(orig);
+    VeditList *l = open_list(orig);
+    CHECK(l != NULL);
+    if (!l) return;
+    static const double r[1][2] = { { 1, 3 } };
+    CHECK(arrange(l, r, 1));
+    CHECK(vedit_replace_check(l, false) == VEDIT_REPLACE_OK && vedit_replace_check(l, true) == VEDIT_REPLACE_OK);
+    VeditOptions o = { 0 };
+    char err[512];
+    static VeditResult res;
+
+    /* A stop during the wait for the UI. */
+    VeditPlan *p = vedit_plan_new();
+    CHECK(vedit_plan_build(l, &o, &g_caps, g_ffmpeg, p, err, (int)sizeof err));
+    wchar_t fallback[VEDIT_PATH], temp_dir[VEDIT_PATH], rep_dir[MAX_PATH * 2];
+    wcscpy(fallback, p->final_path);
+    wcscpy(temp_dir, p->temp_dir);
+    fx_path(rep_dir, L"rep");
+    VeditExportOptions xo = export_options(true);
+    VeditExport *x = vedit_export_start(p, &xo);
+    CHECK(x != NULL);
+    if (x) {
+        CHECK(wait_not(x, VEDIT_EXPORT_RUNNING, &res) == VEDIT_EXPORT_READY_TO_REPLACE);
+        CHECK_WSTR(res.original, orig);
+        CHECK(items_in(g_journal) == 1);   /* the live journal, with state 3 */
+        vedit_export_stop(x);
+        CHECK(wait_end(x, &res) == VEDIT_EXPORT_STOPPED);
+        CHECK(!res.replaced && res.recycled[0] == 0 && res.done_path[0] == 0);
+        CHECK(same_id(file_id(orig), before));
+        CHECK(!exists(fallback) && !exists(temp_dir) && items_in(rep_dir) == 1 && items_in(g_journal) == 0);
+        vedit_export_free(x);
+    } else {
+        vedit_plan_free(p);
+        free(p);
+    }
+
+    /* The replace. */
+    p = vedit_plan_new();
+    CHECK(vedit_plan_build(l, &o, &g_caps, g_ffmpeg, p, err, (int)sizeof err));
+    wcscpy(fallback, p->final_path);
+    wcscpy(temp_dir, p->temp_dir);
+    x = vedit_export_start(p, &xo);
+    CHECK(x != NULL);
+    if (!x) { vedit_plan_free(p); free(p); vedit_list_free(l); return; }
+    CHECK(wait_not(x, VEDIT_EXPORT_RUNNING, &res) == VEDIT_EXPORT_READY_TO_REPLACE);
+    wchar_t journal[MAX_PATH * 2];
+    _snwprintf(journal, MAX_PATH * 2, L"%ls\\vedit-%ls.job", g_journal, wcsstr(temp_dir, L".conqueror-edit-") + 16);
+    VeditJournalData *jd = malloc(sizeof *jd);
+    CHECK(jd && vedit_journal_read(journal, jd) && jd->state == VEDIT_JOURNAL_REPLACING && !wcscmp(jd->original, orig));
+    /* The live journal is locked: the recovery skips it and touches nothing. */
+    CHECK(vedit_recover(g_journal, NULL, NULL) == 0 && exists(journal) && exists(temp_dir));
+    free(jd);
+    vedit_list_free(l);   /* the UI lets go of the original */
+    vedit_export_continue(x);
+    VeditExportState st = wait_end(x, &res);
+    printf("  replace: %s; recycled: %ls\n", st == VEDIT_EXPORT_DONE ? "done" : res.err, res.recycled);
+    CHECK(st == VEDIT_EXPORT_DONE && res.replaced && !res.replace_fell_back && !res.original_deleted);
+    CHECK_WSTR(res.done_path, orig);
+    CHECK(wcsstr(res.recycled, L":\\$Recycle.Bin\\") != NULL && wcsstr(res.recycled, L"\\$R") != NULL);
+    CHECK(!exists(fallback) && !exists(temp_dir) && items_in(g_journal) == 0);
+    vedit_export_free(x);
+    VeditSource s;
+    CHECK(vedit_probe_source(g_ffprobe, orig, &s, NULL, err, (int)sizeof err));
+    CHECK(llabs(s.duration_us - S(2)) <= S(0.1));   /* the new video is at the path of the original */
+    /* The original comes back from the Recycle Bin with its bytes. */
+    if (res.recycled[0]) {
+        uint32_t e = plat_recycle_restore(res.recycled, back);
+        CHECK(e == 0);
+        if (e) drop_recycled(res.recycled);
+        FileId got = file_id(back);
+        CHECK(got.ok && got.size == before.size && got.hash == before.hash);
+    }
+    DeleteFileW(orig);
+    DeleteFileW(back);
 }
 
 /* No ffmpeg.exe or ffprobe.exe that this test started stays. */
@@ -682,6 +881,8 @@ int main(void) {
     fx_begin(L"vedit_cut");
     fx_dir(L"out");
     fx_path(out_dir, L"out");
+    fx_dir(L"journal");
+    fx_path(g_journal, L"journal");
     for (int i = 0; i < 3; i++) fx_path(fx[i].path, fx[i].name);
     fx[0].made = make_video(fx[0].path, L"testsrc2=size=320x240:rate=30", L"8", MPEG4);
     fx[1].made = make_video(fx[1].path, L"testsrc2=size=320x240:rate=30", L"8", MPEG4);
@@ -699,6 +900,7 @@ int main(void) {
         RUN(test_name_in_use);
         RUN(test_failed_exports);
         RUN(test_stop);
+        RUN(test_replace);
     }
     RUN(test_no_children);
     fx_end();

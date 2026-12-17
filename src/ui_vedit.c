@@ -6,11 +6,13 @@
  * the plan and the export. Each action is a registry command (ui_commands.c): the buttons and the keys call ui_cmd,
  * and ui_vedit_run does the work.
  *
- * Threads: one probe thread at a time (ffprobe for the source data), one keyframe scan for each source, the preview
- * thread and the export thread. ui_vedit_quit stops and joins all of them. The texts come from
- * docs/notes/m13-wording.md. */
+ * Threads: one probe thread at a time (ffprobe for the source data), one keyframe scan for each source and the
+ * preview thread. The export queue (ui_vedit_export.c) has the export thread and the recovery thread. The edit does
+ * not own an export: each export has its own copy of the plan, so the editor stays usable while exports run.
+ * ui_vedit_quit stops and joins all threads. The texts come from docs/notes/m13-wording.md. */
 #include "ui_vedit.h"
 #include "ui_commands.h"
+#include "db.h"
 #include "play/thumbs.h"
 #include "plat/plat_sync.h"
 
@@ -45,15 +47,15 @@ static const char *const T_SWITCH_TIP = "On: each cut moves to a keyframe, and t
                                         "quality loss. Off: each cut stays on the frame that you chose, and the export "
                                         "encodes the video again.";
 static const char *const T_PANEL_NOTE = "The preview shows the crop, the rotation, the color and the speed.";
-static const char *const T_WRITING = "Conqueror writes the video.";
-static const char *const T_FAILED = "The export failed. No file was made.";
-static const char *const T_STOPPED = "The export stopped. No file was made.";
 static const char *const T_EMPTY = "Select a video and choose \"Edit video\", or type :edit and a file name.";
 static const char *const T_FULL_CLIPS = "The timeline has 256 clips at most.";
 static const char *const T_FULL_VIDEOS = "The editor opens 16 videos at most.";
 static const char *const T_NO_CLIPS = "The timeline has no clip.";
-static const char *const T_BUSY = "Conqueror writes the video. Wait for the end, or stop it.";
 static const char *const T_ORIGINAL = "The original file does not change.";
+static const char *const T_CHANGED = "The video changed on disk. Open it again with :edit.";
+static const char *const T_REPLACE_NOTE = "The original goes to the Recycle Bin. Undo puts it back.";
+static const char *const T_STOP_TITLE = "Stop the export?";
+static const char *const T_STOP_BODY = "An export runs. When you close the window, the export stops and no file is made.";
 
 /* ---- state ------------------------------------------------------------------------------------------------------ */
 
@@ -68,7 +70,8 @@ typedef struct Probe {
     PlatThread *thread;
 } Probe;
 
-enum { SHEET_NONE, SHEET_EXPORT, SHEET_CLOSE };
+enum { SHEET_NONE, SHEET_EXPORT, SHEET_CLOSE, SHEET_STOP };
+enum { HOLD_NONE, HOLD_REPLACE, HOLD_GONE };   /* a source that Replace holds, or that Replace removed */
 enum { THEN_NONE, THEN_CLOSE, THEN_OPEN, THEN_WINDOW };
 enum { DRAG_NONE, DRAG_SCRUB, DRAG_EDGE };
 /* the fields of the filter panel, and their groups (a group is applied as one command) */
@@ -123,8 +126,10 @@ static struct {
     wchar_t then_path[VEDIT_PATH];
     bool esc_now, esc_prev;
     int focus_next;                 /* frames that give the focus to the timeline (other code can take it first) */
-    /* the export */
-    VeditExport *export;
+    /* Replace (ui_vedit_export.c): the editor lets go of a source while the export replaces it */
+    int hold[VEDIT_MAX_SOURCES];    /* HOLD_ */
+    bool rescan[VEDIT_MAX_SOURCES]; /* the keyframe scan stopped before its end: it starts again after the hold */
+    /* the result of the last export */
     bool saved;                     /* the notice "Saved {name}." shows */
     char saved_name[256];
     wchar_t saved_path[VEDIT_PATH];
@@ -133,15 +138,20 @@ static struct {
 /* The export sheet. */
 static struct {
     bool encode;
+    bool replace;                   /* Where: Replace the original */
     int preset;
     char size_mb[16];
     char name[512];
     bool name_edited;
     char folder[NAME_MAX_U8];
     char estimate[64];
+    char ext_note[96];              /* "The name ends in {ext}, ..." */
     char err[300];
     VeditCopyCheck check;
-    uint64_t built_for;             /* the options of the last estimate */
+    VeditReplaceCheck replace_check;
+    uint64_t built_for;             /* the hash of the options of the last estimate */
+    uint64_t built_scan;            /* the hash of the keyframe state of the last estimate */
+    double built_at;
 } X;
 
 static BareId timeline_id(void) { return BARE_ID("vedit_timeline"); }
@@ -165,6 +175,18 @@ static void fmt_num(char *out, int cap, double v) {
     while (e > dot && *e == '0') *e-- = 0;
     if (e == dot) *e = 0;
 }
+
+void vedit_fmt_time(char *out, int cap, int64_t us) { fmt_us(out, cap, us); }
+
+/* plat_attrs through path_for_api, so a long path works too (nit c). */
+static uint32_t attrs_api(const wchar_t *path) {
+    wchar_t api[VEDIT_PATH + 8];
+    path_for_api(api, (int)(sizeof api / sizeof api[0]), path);
+    return plat_attrs(api);
+}
+
+/* True when the editor must not open source s now (Replace holds it, or Replace removed it). */
+static bool src_off(int s) { return s >= 0 && s < VEDIT_MAX_SOURCES && V.hold[s] != HOLD_NONE; }
 
 static bool have_edit(void) { return V.list && V.list->nsources > 0; }
 
@@ -244,9 +266,9 @@ static void queue_clear(void) {
     V.nqueue = 0;
 }
 
-/* Lets go of the edit: the export, the probe, the scans, the preview file and the frames of the timeline. */
+/* Lets go of the edit: the probe, the scans, the preview file and the frames of the timeline. The exports do not
+ * stop: each one has its own plan (ui_vedit_export.c). */
 static void edit_free(void) {
-    if (V.export) { vedit_export_free(V.export); V.export = NULL; }   /* stops it: no file stays */
     probe_free(V.probe);
     V.probe = NULL;
     queue_clear();
@@ -266,6 +288,8 @@ static void edit_free(void) {
     V.filters = false;
     V.saved = false;
     V.drag = DRAG_NONE;
+    memset(V.hold, 0, sizeof V.hold);
+    memset(V.rescan, 0, sizeof V.rescan);
     if (V.sheet == SHEET_EXPORT) V.sheet = SHEET_NONE;
 }
 
@@ -274,7 +298,7 @@ static bool video_ok(const wchar_t *path) {
     char name[256];
     u8_from_w(name, sizeof name, path_leaf(path), -1);
     if (wcslen(path) >= VEDIT_PATH) { app_toast("Conqueror could not read this video."); return false; }
-    uint32_t a = plat_attrs(path);
+    uint32_t a = attrs_api(path);
     if (a == PLAT_ATTR_INVALID) { app_toast("\"%s\" is not there.", name); return false; }
     if (a & PLAT_ATTR_DIRECTORY) { app_toast("Name a video to add it."); return false; }
     return true;
@@ -329,7 +353,12 @@ static void probe_frame(void) {
             app_toast("%s", V.list->why == VEDIT_WHY_FULL ? T_FULL_VIDEOS : "Conqueror could not read this video.");
         } else {
             u8_from_w(V.names[i], sizeof V.names[i], path_leaf(V.list->sources[i].path), -1);
-            V.scans[i] = vedit_probe_keys_start(V.ffprobe, &V.list->sources[i], NULL, NULL);
+            if (vx_holding(V.list->sources[i].path)) {   /* Replace holds the file: the scan starts after it */
+                V.hold[i] = HOLD_REPLACE;
+                V.rescan[i] = true;
+            } else {
+                V.scans[i] = vedit_probe_keys_start(V.ffprobe, &V.list->sources[i], NULL, NULL);
+            }
             if (first) {
                 V.clean = V.list->changes;   /* the open itself is not a change */
                 V.playhead = 0;
@@ -373,6 +402,79 @@ static int scan_percent(void) {
     return pc > 99 ? 99 : pc;
 }
 
+/* ---- hooks for the export queue (ui_vedit_export.c) --------------------------------------------------------------- */
+
+static bool same_path(const wchar_t *a, const wchar_t *b) { return a && b && !_wcsicmp(a, b); }
+
+void vedit_let_go(const wchar_t *path) {
+    if (!V.list) return;
+    bool any = false;
+    for (int i = 0; i < V.list->nsources; i++) {
+        if (!same_path(V.list->sources[i].path, path)) continue;
+        any = true;
+        V.hold[i] = HOLD_REPLACE;
+        if (V.scans[i]) {   /* ffprobe has the file open */
+            V.rescan[i] = !vedit_keys_is_done(V.list->sources[i].keys);
+            vedit_probe_keys_stop(V.scans[i]);
+            V.scans[i] = NULL;
+        }
+    }
+    if (!any) return;
+    stop_playing();
+    vprev_open(NULL, 0);   /* the preview mpv lets go of the file */
+    V.pv_source = -1;
+    thumbs_open("");       /* the frames of the timeline */
+    V.thumbs_on = false;
+}
+
+void vedit_source_back(const wchar_t *path, bool gone) {
+    if (!V.list) return;
+    for (int i = 0; i < V.list->nsources; i++) {
+        if (!same_path(V.list->sources[i].path, path) || V.hold[i] != HOLD_REPLACE) continue;
+        if (gone) { V.hold[i] = HOLD_GONE; continue; }   /* the "Source changed" text shows for it */
+        V.hold[i] = HOLD_NONE;   /* the replace fell back: the preview opens the file again in the next frame */
+        if (!V.rescan[i]) continue;
+        V.rescan[i] = false;
+        VeditKeys *k = vedit_keys_new();   /* a new scan needs empty keys */
+        if (!k) continue;
+        vedit_keys_free(V.list->sources[i].keys);
+        V.list->sources[i].keys = k;
+        V.scans[i] = vedit_probe_keys_start(V.ffprobe, &V.list->sources[i], NULL, NULL);
+    }
+}
+
+/* Once a second while the workspace shows a source that Replace removed: when the original is back with its size
+ * and write time (the Undo of Replace), the editor uses it again. */
+static void gone_frame(void) {
+    if (!V.list || !ui_vedit_shown()) return;
+    bool any = false;
+    for (int i = 0; i < V.list->nsources; i++) any = any || V.hold[i] == HOLD_GONE;
+    if (!any) return;
+    static double last;
+    double now = bare_time();
+    if (now - last < 1.0) { bare_wake_in(1.0f); return; }
+    last = now;
+    for (int i = 0; i < V.list->nsources; i++) {
+        const VeditSource *s = &V.list->sources[i];
+        if (V.hold[i] != HOLD_GONE) continue;
+        wchar_t api[VEDIT_PATH + 8];
+        path_for_api(api, (int)(sizeof api / sizeof api[0]), s->path);
+        PlatStat st;
+        if (!plat_stat(api, &st) || (st.attrs & PLAT_ATTR_DIRECTORY) || st.size != s->size || st.written != s->mtime)
+            continue;
+        V.hold[i] = HOLD_REPLACE;
+        vedit_source_back(s->path, false);
+    }
+    bare_wake_in(1.0f);
+}
+
+void vedit_saved(const wchar_t *path) {
+    wcsncpy(V.saved_path, path, VEDIT_PATH - 1);
+    V.saved_path[VEDIT_PATH - 1] = 0;
+    u8_from_w(V.saved_name, sizeof V.saved_name, path_leaf(path), -1);
+    V.saved = V.open;   /* the notice shows in the workspace of an open edit */
+}
+
 /* ---- the preview ------------------------------------------------------------------------------------------------ */
 
 /* The clip and the source time at the playhead. */
@@ -401,8 +503,14 @@ static void preview_sync(bool exact) {
         V.pv_source = -1;
         return;
     }
-    if (V.playing) return;
     int s = V.list->clips[c].source;
+    if (src_off(s)) {   /* Replace holds the file, or removed it */
+        if (V.pv_source >= 0) vprev_open(NULL, 0);
+        V.pv_source = -1;
+        stop_playing();
+        return;
+    }
+    if (V.playing) return;
     if (s != V.pv_source) {
         vprev_open(V.list->sources[s].path, src);
         V.pv_source = s;
@@ -431,7 +539,7 @@ static void play_start(void) {
     if (V.playhead >= len) V.playhead = 0;
     int c;
     int64_t src;
-    if (!at_playhead(&c, &src)) return;
+    if (!at_playhead(&c, &src) || src_off(V.list->clips[c].source)) return;
     V.playing = true;
     V.play_clip = c;
     V.play_changes = V.list->changes;
@@ -475,6 +583,7 @@ static void play_frame(void) {
         }
         V.play_clip = next;
         V.playhead = vedit_clip_start(V.list, next);
+        if (src_off(V.list->clips[next].source)) { stop_playing(); return; }
         preview_go(next, V.list->clips[next].in_us);
         vprev_play(true);
         return;
@@ -512,7 +621,6 @@ bool ui_vedit_dirty(void) { return V.list && V.list->changes != V.clean; }
 
 bool ui_vedit_open(const wchar_t *video) {
     if (!video || !video[0]) return false;
-    if (V.export) { app_toast("%s", T_BUSY); return false; }
     if (ui_vedit_dirty()) {
         if (!video_ok(video)) return false;
         wcsncpy(V.then_path, video, VEDIT_PATH - 1);
@@ -525,11 +633,17 @@ bool ui_vedit_open(const wchar_t *video) {
     return edit_start(video);
 }
 
-void ui_vedit_window_close(void) {
+/* The close of the window, after the exports: the edit, then the documents of the code editor. */
+static void window_close_edit(void) {
     if (!ui_vedit_dirty()) { ui_coder_window_close(); return; }
     ui_vedit_show(true);
     V.sheet = SHEET_CLOSE;
     V.then = THEN_WINDOW;
+}
+
+void ui_vedit_window_close(void) {
+    if (vx_busy()) { V.sheet = SHEET_STOP; return; }   /* "Stop the export?" first */
+    window_close_edit();
 }
 
 bool ui_vedit_owns_keys(void) { return ui_vedit_shown(); }
@@ -540,10 +654,11 @@ void ui_vedit_focus(void) {
     if (ui_vedit_shown()) bare_focus(timeline_id());
 }
 
-void ui_vedit_init(void) {}
+void ui_vedit_init(void) { vx_init(); }   /* the recovery of exports that were cut off, on a thread */
 
 void ui_vedit_quit(void) {
     edit_free();
+    vx_quit();        /* stops the export and joins it: the clean-up runs */
     vprev_quit();
     thumbs_close();   /* the tiles of ui_files.c can call it again */
 }
@@ -558,28 +673,11 @@ void ui_vedit_frame(void) {
     if (V.shown && last_tab && now != last_tab) ui_vedit_show(false);
     last_tab = now;
     probe_frame();
-    if (V.export) {
-        wchar_t done[VEDIT_PATH];
-        char err[300];
-        VeditExportState s = vedit_export_state(V.export, done, VEDIT_PATH, err, (int)sizeof err);
-        if (s != VEDIT_EXPORT_RUNNING) {
-            vedit_export_free(V.export);
-            V.export = NULL;
-            if (V.sheet == SHEET_EXPORT) V.sheet = SHEET_NONE;
-            if (s == VEDIT_EXPORT_DONE) {
-                wcsncpy(V.saved_path, done, VEDIT_PATH - 1);
-                V.saved_path[VEDIT_PATH - 1] = 0;
-                u8_from_w(V.saved_name, sizeof V.saved_name, path_leaf(done), -1);
-                V.saved = true;
-                app_toast("Saved %s.", V.saved_name);
-            } else if (s == VEDIT_EXPORT_STOPPED) {
-                app_toast("%s", T_STOPPED);
-            } else {
-                app_toast("%s", err[0] ? err : T_FAILED);
-            }
-        } else {
-            bare_wake_in(0.25f);
-        }
+    vx_frame();       /* the export queue: the progress, the Replace hand-over, the results */
+    gone_frame();
+    if (V.sheet == SHEET_STOP && !vx_busy()) {   /* the exports ended while the sheet showed: close as asked */
+        V.sheet = SHEET_NONE;
+        window_close_edit();
     }
     play_frame();
     if ((ui_vedit_shown() || V.sheet) && scan_percent() >= 0) bare_wake_in(0.25f);   /* the scan state */
@@ -639,7 +737,7 @@ bool ui_vedit_run(int id, Tab *t, const char *const *argv, int argc, const wchar
     switch (id) {
     case UC_EDIT: {
         if (paths && n > 0) {
-            if (t && t->arc && plat_attrs(paths[0]) == PLAT_ATTR_INVALID) { app_toast("%s", T_ARCHIVE); return false; }
+            if (t && t->arc && attrs_api(paths[0]) == PLAT_ATTR_INVALID) { app_toast("%s", T_ARCHIVE); return false; }
             return ui_vedit_open(paths[0]);
         }
         if (V.open) { ui_vedit_show(true); return true; }
@@ -655,23 +753,21 @@ bool ui_vedit_run(int id, Tab *t, const char *const *argv, int argc, const wchar
     }
     case UC_EDIT_ADD: {
         if (!V.open) { app_toast("%s", T_NO_EDIT); return false; }
-        if (V.export) { app_toast("%s", T_BUSY); return false; }
         if (!paths || n <= 0) { app_toast("Name a video to add it."); return false; }
-        if (t && t->arc && plat_attrs(paths[0]) == PLAT_ATTR_INVALID) { app_toast("%s", T_ARCHIVE); return false; }
+        if (t && t->arc && attrs_api(paths[0]) == PLAT_ATTR_INVALID) { app_toast("%s", T_ARCHIVE); return false; }
         bool ok = true;
         for (int i = 0; i < n; i++) ok = edit_add(paths[i]) && ok;
         ui_vedit_show(true);
         return ok;
     }
+    case UC_EDIT_STOP:   /* an export runs also without an open edit */
+        return vx_stop(argc > 0 && argv[0] && !_stricmp(argv[0], "all"));
     default: break;
     }
 
     if (id == UC_EDIT_CLOSE && V.shown && !V.open) { ui_vedit_show(false); return true; }   /* the empty workspace */
     if (!need_edit()) return false;
     VeditList *l = V.list;
-    bool changes = id != UC_EDIT_PLAY && id != UC_EDIT_KEYFRAMES && id != UC_EDIT_ZOOM && id != UC_EDIT_FILTERS &&
-                   id != UC_EDIT_EXPORT && id != UC_EDIT_CLOSE && id != UC_EDIT_COPY;
-    if (changes && V.export) { app_toast("%s", T_BUSY); return false; }
     VeditFilters f = l->filters;
     double v;
     switch (id) {
@@ -770,7 +866,6 @@ bool ui_vedit_run(int id, Tab *t, const char *const *argv, int argc, const wchar
         vedit_filters_reset(&f);
         return set_filters(&f);
     case UC_EDIT_EXPORT:
-        if (V.export) { app_toast("%s", T_BUSY); return false; }
         if (l->nclips == 0) { app_toast("%s", T_NO_CLIPS); return false; }
         stop_playing();
         memset(&X, 0, sizeof X);
@@ -783,7 +878,6 @@ bool ui_vedit_run(int id, Tab *t, const char *const *argv, int argc, const wchar
         ui_vedit_show(true);
         return true;
     case UC_EDIT_CLOSE:
-        if (V.export) { app_toast("%s", T_BUSY); return false; }
         if (ui_vedit_dirty()) {
             V.sheet = SHEET_CLOSE;
             V.then = THEN_CLOSE;
@@ -926,7 +1020,7 @@ static void header(void) {
                       .ellipsis = true, .shadow = L.text_shadow);
             if (state[0]) small_text(state, L.muted);
         }
-        if (ui_button(BARE_ID("ve_add"), IC_ADD, "Add clip", V.open && !V.export, false).clicked) {
+        if (ui_button(BARE_ID("ve_add"), IC_ADD, "Add clip", V.open, false).clicked) {
             wchar_t dir[VEDIT_PATH];
             char u8[VEDIT_PATH * 3] = "";
             if (have_edit() && path_parent(V.list->sources[0].path, dir, VEDIT_PATH)) u8_from_w(u8, sizeof u8, dir, -1);
@@ -935,9 +1029,9 @@ static void header(void) {
         }
         if (ui_button(BARE_ID("ve_filters"), V.filters ? IC_CHECK : IC_FILTER_, "Filters", ok, false).clicked)
             ui_cmd(UC_EDIT_FILTERS, t);
-        if (ui_button(BARE_ID("ve_export"), 0, "Export\xE2\x80\xA6", ok && !V.export && V.list->nclips > 0, true).clicked)
+        if (ui_button(BARE_ID("ve_export"), 0, "Export\xE2\x80\xA6", ok && V.list->nclips > 0, true).clicked)
             ui_cmd(UC_EDIT_EXPORT, t);
-        if (ui_button(BARE_ID("ve_close"), IC_CLOSE, "Close", !V.export, false).clicked) ui_cmd(UC_EDIT_CLOSE, t);
+        if (ui_button(BARE_ID("ve_close"), IC_CLOSE, "Close", true, false).clicked) ui_cmd(UC_EDIT_CLOSE, t);
     }
     const char *chosen = bare_file_chosen(BARE_ID("ve_add_dialog"));
     if (chosen && chosen[0]) {
@@ -978,7 +1072,12 @@ static void preview_area(void) {
                .justify = BARE_CENTER, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Preview" }) {
         BareRect r = bare_this().rect;
         if (r.w > 0) V.pv_width = r.w < 700 ? 640 : 960;
+        int pc;
+        int64_t psrc;
+        int ps = at_playhead(&pc, &psrc) ? V.list->clips[pc].source : -1;
         if (!have_edit()) center_text(T_LOADING);
+        else if (ps >= 0 && V.hold[ps] == HOLD_GONE) center_text(T_CHANGED);   /* Replace removed the file */
+        else if (ps >= 0 && V.hold[ps] == HOLD_REPLACE) {}                     /* Replace holds the file: no frame */
         else if (!vprev_ready()) center_text(T_NO_LIBMPV);
         else if (vprev_failed()) center_text("Conqueror could not read this video.");
         else {
@@ -1168,20 +1267,20 @@ static void transport(void) {
 static void tools(void) {
     Tab *t = active_tab();
     VeditList *l = V.list;
-    bool any = l->nclips > 0, sel = clip_at(V.sel) != NULL, idle = !V.export;
+    bool any = l->nclips > 0, sel = clip_at(V.sel) != NULL;
     bare_row(.id = BARE_ID("vedit_tools"), .width = BARE_GROW, .height = 42, .pad = { 0, 8, 0, 8 }, .gap = 4,
              .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_TOOLBAR, .label = "Video editor tools" }) {
-        if (ui_button(BARE_ID("ve_split"), IC_CUT, "Split", any && idle, false).clicked) ui_cmd(UC_EDIT_SPLIT, t);
-        if (ui_button(BARE_ID("ve_start"), IC_BACK, "Set start", any && idle, false).clicked) ui_cmd(UC_EDIT_START, t);
-        if (ui_button(BARE_ID("ve_end"), IC_FORWARD, "Set end", any && idle, false).clicked) ui_cmd(UC_EDIT_END, t);
+        if (ui_button(BARE_ID("ve_split"), IC_CUT, "Split", any, false).clicked) ui_cmd(UC_EDIT_SPLIT, t);
+        if (ui_button(BARE_ID("ve_start"), IC_BACK, "Set start", any, false).clicked) ui_cmd(UC_EDIT_START, t);
+        if (ui_button(BARE_ID("ve_end"), IC_FORWARD, "Set end", any, false).clicked) ui_cmd(UC_EDIT_END, t);
         bare_box(.width = 1, .height = 22, .color = L.hairline);
-        if (ui_button(BARE_ID("ve_cut"), IC_CUT, "Cut", sel && idle, false).clicked) ui_cmd(UC_EDIT_CUT, t);
+        if (ui_button(BARE_ID("ve_cut"), IC_CUT, "Cut", sel, false).clicked) ui_cmd(UC_EDIT_CUT, t);
         if (ui_button(BARE_ID("ve_copy"), IC_COPY, "Copy", sel, false).clicked) ui_cmd(UC_EDIT_COPY, t);
-        if (ui_button(BARE_ID("ve_paste"), IC_PASTE, "Paste", l->has_clipboard && idle, false).clicked) ui_cmd(UC_EDIT_PASTE, t);
-        if (ui_button(BARE_ID("ve_delete"), IC_DELETE, "Delete", sel && idle, false).clicked) ui_cmd(UC_EDIT_DELETE, t);
+        if (ui_button(BARE_ID("ve_paste"), IC_PASTE, "Paste", l->has_clipboard, false).clicked) ui_cmd(UC_EDIT_PASTE, t);
+        if (ui_button(BARE_ID("ve_delete"), IC_DELETE, "Delete", sel, false).clicked) ui_cmd(UC_EDIT_DELETE, t);
         bare_box(.width = 1, .height = 22, .color = L.hairline);
-        if (ui_button(BARE_ID("ve_undo"), IC_BACK, "Undo", idle, false).clicked) ui_cmd(UC_EDIT_UNDO, t);
-        if (ui_button(BARE_ID("ve_redo"), IC_FORWARD, "Redo", idle, false).clicked) ui_cmd(UC_EDIT_REDO, t);
+        if (ui_button(BARE_ID("ve_undo"), IC_BACK, "Undo", true, false).clicked) ui_cmd(UC_EDIT_UNDO, t);
+        if (ui_button(BARE_ID("ve_redo"), IC_FORWARD, "Redo", true, false).clicked) ui_cmd(UC_EDIT_REDO, t);
     }
 }
 
@@ -1343,7 +1442,8 @@ static void timeline(void) {
     /* the source under the playhead gets the frames of thumbs (it holds one file) */
     int thumb_source = -1, pc;
     int64_t psrc;
-    if (vprev_ready() && vedit_at(l, V.playhead < len ? V.playhead : len, &pc, &psrc)) {
+    if (vprev_ready() && vedit_at(l, V.playhead < len ? V.playhead : len, &pc, &psrc) &&
+        !src_off(l->clips[pc].source)) {
         thumb_source = l->clips[pc].source;
         char u8[VEDIT_PATH * 3];
         u8_from_w(u8, sizeof u8, l->sources[thumb_source].path, -1);
@@ -1414,6 +1514,7 @@ static void workspace_body(void) {
         V.focus_next--;
     }
     header();
+    vx_strip();   /* the progress of the export, while one runs or waits */
     notice();
     bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
     if (!have_edit()) {
@@ -1457,13 +1558,22 @@ static bool bad_name(const char *s) {
     return false;
 }
 
-/* The options of the sheet as VeditOptions; name: the typed name, or NULL for a free name. */
-static VeditOptions sheet_options(wchar_t *name, int cap) {
+/* The source of all clips (Replace needs one source). */
+static int replace_source(void) { return V.list->nclips ? V.list->clips[0].source : 0; }
+
+/* The options of the sheet as VeditOptions. name: the buffer for the typed name, or NULL for a free name. folder:
+ * the buffer for the folder of a Replace (the folder of the source). With Replace the plan takes a free "(edited)"
+ * name in that folder: the export uses it when the original can not go to the Recycle Bin. */
+static VeditOptions sheet_options(wchar_t *name, int cap, wchar_t *folder, int fcap) {
     VeditOptions o = { 0 };
     o.encode = X.encode;
     o.preset = (VeditPreset)X.preset;
     o.size_mb = atoi(X.size_mb);
     if (o.size_mb < 1) o.size_mb = 1;
+    if (X.replace) {
+        if (folder && path_parent(V.list->sources[replace_source()].path, folder, fcap)) o.folder = folder;
+        return o;
+    }
     if (name && X.name_edited && X.name[0]) {
         w_from_u8(name, cap, X.name, -1);
         o.name = name;
@@ -1471,26 +1581,65 @@ static VeditOptions sheet_options(wchar_t *name, int cap) {
     return o;
 }
 
-/* The name, the folder and the estimate, again when the options change. */
+/* FNV-1a (nit a): the estimate is made again when a hash changes. */
+#define FNV_START 14695981039346656037ull
+static uint64_t fnv(uint64_t h, const void *data, size_t n) {
+    const unsigned char *b = data;
+    for (size_t i = 0; i < n; i++) {
+        h ^= b[i];
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+/* The name, the folder, the estimate and the checks, again when the options, the typed name or the keyframes
+ * change. A change of the keyframes only (a scan runs) makes the estimate again 4 times in a second at most. */
 static void sheet_estimate(void) {
-    uint64_t key = (uint64_t)X.encode | (uint64_t)X.preset << 1 | (uint64_t)(atoi(X.size_mb) & 0xFFFFF) << 4 |
-                   (uint64_t)V.list->changes << 24 | (uint64_t)V.list->on_keys << 60;
-    if (key == X.built_for) return;
+    VeditList *l = V.list;
+    uint64_t key = FNV_START, scan = FNV_START;
+    int size = atoi(X.size_mb);
+    key = fnv(key, &X.encode, sizeof X.encode);
+    key = fnv(key, &X.replace, sizeof X.replace);
+    key = fnv(key, &X.preset, sizeof X.preset);
+    key = fnv(key, &size, sizeof size);
+    key = fnv(key, &X.name_edited, sizeof X.name_edited);
+    if (X.name_edited) key = fnv(key, X.name, strlen(X.name));
+    key = fnv(key, &l->changes, sizeof l->changes);
+    key = fnv(key, &l->on_keys, sizeof l->on_keys);
+    for (int i = 0; i < l->nsources; i++) {
+        int n = vedit_keys_count(l->sources[i].keys);
+        bool done = vedit_keys_is_done(l->sources[i].keys);
+        scan = fnv(scan, &n, sizeof n);
+        scan = fnv(scan, &done, sizeof done);
+    }
+    if (key == X.built_for && scan == X.built_scan) return;
+    if (key == X.built_for && bare_time() - X.built_at < 0.25) { bare_wake_in(0.25f); return; }
     X.built_for = key;
-    X.check = vedit_copy_check(V.list);
+    X.built_scan = scan;
+    X.built_at = bare_time();
+    X.check = vedit_copy_check(l);
     if (X.check != VEDIT_COPY_OK) X.encode = true;
+    X.replace_check = vedit_replace_check(l, X.encode);
+    if (X.replace_check != VEDIT_REPLACE_OK) X.replace = false;
     VeditPlan *p = vedit_plan_new();
     if (!p) return;
-    VeditOptions o = sheet_options(NULL, 0);
-    o.encode = X.encode;
+    wchar_t name[512], folder[VEDIT_PATH];
+    VeditOptions o = sheet_options(name, 512, folder, VEDIT_PATH);   /* the typed name too (nit b) */
     char err[300];
-    if (vedit_plan_build(V.list, &o, V.caps_ok ? &V.caps : NULL, V.ffmpeg, p, err, (int)sizeof err)) {
-        if (!X.name_edited) u8_from_w(X.name, sizeof X.name, path_leaf(p->final_path), -1);
+    X.ext_note[0] = 0;
+    if (vedit_plan_build(l, &o, V.caps_ok ? &V.caps : NULL, V.ffmpeg, p, err, (int)sizeof err)) {
+        if (!X.name_edited && !X.replace) u8_from_w(X.name, sizeof X.name, path_leaf(p->final_path), -1);
         wchar_t dir[VEDIT_PATH];
         if (path_parent(p->final_path, dir, VEDIT_PATH)) u8_from_w(X.folder, sizeof X.folder, dir, -1);
         char sz[32];
         fmt_size(sz, sizeof sz, p->estimated_bytes);
         snprintf(X.estimate, sizeof X.estimate, "About %s", sz);
+        if (p->ext_changed && !X.replace) {
+            const wchar_t *leaf = path_leaf(p->final_path), *dot = wcsrchr(leaf, L'.');
+            char ext[32];
+            u8_from_w(ext, sizeof ext, dot ? dot : L"", -1);
+            snprintf(X.ext_note, sizeof X.ext_note, "The name ends in %s, because the video format needs it.", ext);
+        }
         X.err[0] = 0;
         vedit_plan_free(p);
     } else {
@@ -1500,30 +1649,31 @@ static void sheet_estimate(void) {
     free(p);
 }
 
+/* Export: the plan goes to the queue (ui_vedit_export.c) and the sheet closes at once. */
 static void export_start(void) {
-    if (bad_name(X.name)) {
+    if (!X.replace && bad_name(X.name)) {
         snprintf(X.err, sizeof X.err, "A name can not have these characters: \\ / : * ? \" < > |");
         return;
     }
-    wchar_t name[512];
-    VeditOptions o = sheet_options(name, 512);
+    wchar_t name[512], folder[VEDIT_PATH];
+    VeditOptions o = sheet_options(name, 512, folder, VEDIT_PATH);
     VeditPlan *p = vedit_plan_new();
-    if (!p) return;
+    if (!p) { app_toast("Conqueror is out of memory."); return; }
     char err[300];
     if (!vedit_plan_build(V.list, &o, V.caps_ok ? &V.caps : NULL, V.ffmpeg, p, err, (int)sizeof err)) {
         snprintf(X.err, sizeof X.err, "%s", err);
         free(p);
         return;
     }
-    V.export = vedit_export_start(p);
-    if (!V.export) {
+    if (!vx_enqueue(p, X.replace, V.ffprobe)) {   /* the queue is full: the message tells it */
         vedit_plan_free(p);
         free(p);
-        snprintf(X.err, sizeof X.err, "%s", T_FAILED);
         return;
     }
     V.saved = false;
     X.err[0] = 0;
+    V.sheet = SHEET_NONE;
+    V.focus_next = 3;
 }
 
 /* A choice chip; true when it was chosen. */
@@ -1545,10 +1695,9 @@ static bool chip(BareId id, const char *label, bool on, bool enabled, int index,
 }
 
 static void export_sheet(void) {
-    bool running = V.export != NULL;
-    if (!running) sheet_estimate();
-    int pressed = 0;   /* 1 Export, 2 Cancel, 3 Stop */
-    if (V.esc_now && !running) pressed = 2;
+    sheet_estimate();
+    int pressed = 0;   /* 1 Export, 2 Cancel */
+    if (V.esc_now) pressed = 2;
     bare_stack(.id = BARE_ID("vedit_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
                .a11y = { .role = BARE_ROLE_DIALOG, .label = "Export video" }, .align = BARE_CENTER,
                .justify = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
@@ -1557,65 +1706,104 @@ static void export_sheet(void) {
                     .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
             bare_text("Export video", .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,
                       .shadow = L.text_shadow);
-            if (running) {
-                bare_text(T_WRITING, .font = app.font, .size = L.font, .color = L.text, .shadow = L.text_shadow);
-                bare_text(T_ORIGINAL, .font = app.font, .size = 12, .color = L.muted, .shadow = L.text_shadow);
-                bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
-                    if (ui_button(BARE_ID("ve_stop"), 0, "Stop", true, false).clicked) pressed = 3;
+            bool copy_ok = X.check == VEDIT_COPY_OK;
+            const char *why = copy_ok ? NULL : vedit_copy_check_text(X.check);
+            bare_row(.gap = 8, .a11y = { .role = BARE_ROLE_GROUP, .label = "How" }) {
+                if (chip(BARE_ID("ve_how_copy"), "Copy (no quality loss)", !X.encode, copy_ok, 1, 2, why)) {
+                    X.encode = false;
+                    if (!X.name_edited) X.built_for = ~0ull;
                 }
-            } else {
-                bool copy_ok = X.check == VEDIT_COPY_OK;
-                const char *why = copy_ok ? NULL : vedit_copy_check_text(X.check);
-                bare_row(.gap = 8, .a11y = { .role = BARE_ROLE_GROUP, .label = "How" }) {
-                    if (chip(BARE_ID("ve_how_copy"), "Copy (no quality loss)", !X.encode, copy_ok, 1, 2, why)) {
-                        X.encode = false;
-                        if (!X.name_edited) X.built_for = ~0ull;
-                    }
-                    if (chip(BARE_ID("ve_how_encode"), "Encode again", X.encode, true, 2, 2, NULL)) X.encode = true;
+                if (chip(BARE_ID("ve_how_encode"), "Encode again", X.encode, true, 2, 2, NULL)) X.encode = true;
+            }
+            if (why && why[0]) bare_text(why, .font = app.font, .size = 12, .color = L.muted, .shadow = L.text_shadow);
+            if (X.encode) {
+                static const char *const presets[4] = { "High quality", "Balanced", "Small file", "Fit a size" };
+                bare_row(.gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Quality" }) {
+                    for (int i = 0; i < 4; i++)
+                        if (chip(BARE_IDI("ve_preset", i), presets[i], X.preset == i, true, i + 1, 4, NULL)) X.preset = i;
                 }
-                if (why && why[0]) bare_text(why, .font = app.font, .size = 12, .color = L.muted, .shadow = L.text_shadow);
-                if (X.encode) {
-                    static const char *const presets[4] = { "High quality", "Balanced", "Small file", "Fit a size" };
-                    bare_row(.gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Quality" }) {
-                        for (int i = 0; i < 4; i++)
-                            if (chip(BARE_IDI("ve_preset", i), presets[i], X.preset == i, true, i + 1, 4, NULL)) X.preset = i;
-                    }
-                    if (X.preset == VEDIT_SIZE) {
-                        bare_column(.gap = 3) {
-                            small_text("Size (MB)", L.muted);
-                            BareBox box = field_box();
-                            BareTextStyle ts = field_text();
-                            bare_input(X.size_mb, sizeof X.size_mb, .id = BARE_ID("ve_size"), .label = "Size (MB)",
-                                       .style = &box, .text_style = &ts, .caret = L.accent, .width = 120);
-                        }
+                if (X.preset == VEDIT_SIZE) {
+                    bare_column(.gap = 3) {
+                        small_text("Size (MB)", L.muted);
+                        BareBox box = field_box();
+                        BareTextStyle ts = field_text();
+                        bare_input(X.size_mb, sizeof X.size_mb, .id = BARE_ID("ve_size"), .label = "Size (MB)",
+                                   .style = &box, .text_style = &ts, .caret = L.accent, .width = 120);
                     }
                 }
-                bare_column(.width = BARE_GROW, .gap = 3) {
-                    small_text("Name", L.muted);
-                    BareBox box = field_box();
+            }
+            /* Where: a new file, or in place of the original (docs/plans/m13-export.md, section 2.6) */
+            bool replace_ok = X.replace_check == VEDIT_REPLACE_OK;
+            const char *rwhy = replace_ok ? NULL : vedit_replace_check_text(X.replace_check);
+            bare_row(.gap = 8, .a11y = { .role = BARE_ROLE_GROUP, .label = "Where" }) {
+                if (chip(BARE_ID("ve_where_new"), "Save as a new file", !X.replace, true, 1, 2, NULL)) X.replace = false;
+                if (chip(BARE_ID("ve_where_replace"), "Replace the original", X.replace, replace_ok, 2, 2, rwhy))
+                    X.replace = true;
+            }
+            if (rwhy && rwhy[0]) bare_text(rwhy, .font = app.font, .size = 12, .color = L.muted, .shadow = L.text_shadow);
+            bare_column(.width = BARE_GROW, .gap = 3) {
+                small_text("Name", L.muted);
+                BareBox box = field_box();
+                if (X.replace) {   /* the name of the original; it can not be changed */
+                    char orig[256];
+                    u8_from_w(orig, sizeof orig, path_leaf(V.list->sources[replace_source()].path), -1);
+                    bare_row(.width = 476, .padding = box.padding, .radius = box.radius, .color = L.field, .border = 1,
+                             .border_color = L.field_border, .opacity = 0.7f,
+                             .a11y = { .role = BARE_ROLE_TEXT, .label = "Name", .value = orig }) {
+                        bare_text(orig, .font = app.font, .size = 13, .color = L.text, .nowrap = true, .ellipsis = true);
+                    }
+                } else {
                     BareTextStyle ts = field_text();
                     BareState s = bare_input(X.name, sizeof X.name, .id = BARE_ID("ve_name"), .label = "Name",
                                              .style = &box, .text_style = &ts, .caret = L.accent, .width = 476);
                     if (s.changed) X.name_edited = true;
                     if (s.submitted) pressed = 1;
                 }
-                char folder[NAME_MAX_U8 + 16];
-                snprintf(folder, sizeof folder, "Folder: %s", X.folder);
-                bare_text(folder, .font = app.font, .size = 12, .color = L.muted, .shadow = L.text_shadow, .nowrap = true,
-                          .ellipsis = true);
-                if (X.estimate[0]) small_text(X.estimate, L.muted);
-                small_text(T_ORIGINAL, L.text);
-                if (X.err[0]) bare_text(X.err, .font = app.font, .size = 12, .color = L.danger, .shadow = L.text_shadow);
-                bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
-                    if (ui_button(BARE_ID("ve_cancel"), 0, "Cancel", true, false).clicked) pressed = 2;
-                    if (ui_button(BARE_ID("ve_go"), 0, "Export", true, true).clicked) pressed = 1;
-                }
+            }
+            if (X.ext_note[0]) small_text(X.ext_note, L.muted);
+            char folder[NAME_MAX_U8 + 16];
+            snprintf(folder, sizeof folder, "Folder: %s", X.folder);
+            bare_text(folder, .font = app.font, .size = 12, .color = L.muted, .shadow = L.text_shadow, .nowrap = true,
+                      .ellipsis = true);
+            if (X.estimate[0]) small_text(X.estimate, L.muted);
+            small_text(X.replace ? T_REPLACE_NOTE : T_ORIGINAL, L.text);
+            if (X.err[0]) bare_text(X.err, .font = app.font, .size = 12, .color = L.danger, .shadow = L.text_shadow);
+            bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+                if (ui_button(BARE_ID("ve_cancel"), 0, "Cancel", true, false).clicked) pressed = 2;
+                if (ui_button(BARE_ID("ve_go"), 0, "Export", true, true).clicked) pressed = 1;
             }
         }
     }
-    if (pressed == 1 && !running) export_start();
+    if (pressed == 1) export_start();
     else if (pressed == 2) { V.sheet = SHEET_NONE; V.focus_next = 3; }
-    else if (pressed == 3 && V.export) vedit_export_stop(V.export);
+}
+
+/* "Stop the export?": the window closes while exports run or wait. */
+static void stop_sheet(void) {
+    int pressed = 0;   /* 1 Stop and close, 2 Keep exporting */
+    if (V.esc_now) pressed = 2;
+    bare_stack(.id = BARE_ID("vedit_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
+               .a11y = { .role = BARE_ROLE_DIALOG, .label = T_STOP_TITLE }, .align = BARE_CENTER,
+               .justify = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
+        bare_column(.id = BARE_ID("vedit_stop_sheet"), .width = 460, .padding = 22, .gap = 14,
+                    .radius = L.liquid ? 26.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
+                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                    .shadow = L.float_shadow, .animate = L.ui) {
+            ui_icon(IC_WARN, 20, L.accent);
+            bare_text(T_STOP_TITLE, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,
+                      .shadow = L.text_shadow);
+            bare_text(T_STOP_BODY, .font = app.font, .size = L.font, .color = L.muted, .shadow = L.text_shadow);
+            bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+                if (ui_button(BARE_ID("ve_keep_export"), 0, "Keep exporting", true, true).clicked) pressed = 2;
+                if (ui_button(BARE_ID("ve_stop_close"), 0, "Stop and close", true, false).clicked) pressed = 1;
+            }
+        }
+    }
+    if (!pressed) return;
+    V.sheet = SHEET_NONE;
+    if (pressed == 2) return;
+    if (vx_busy()) vx_stop(true);   /* the window closes; ui_vedit_quit joins the export and its clean-up */
+    window_close_edit();
 }
 
 static void close_sheet(void) {
@@ -1652,5 +1840,6 @@ static void close_sheet(void) {
 void ui_vedit_sheet(void) {
     if (V.sheet == SHEET_EXPORT && have_edit()) export_sheet();
     else if (V.sheet == SHEET_CLOSE) close_sheet();
+    else if (V.sheet == SHEET_STOP) stop_sheet();
     else V.sheet = SHEET_NONE;
 }

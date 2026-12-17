@@ -11,6 +11,164 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-17, claude, Background export: review fix (task m13-export)
+- Changed (not committed):
+  - `src/vedit/export.c`: Replace does not delete the only copy of the new video now. Before this fix, when the
+    original was in the Recycle Bin (or the shell deleted it) and both moves of the output failed, the clean-up of
+    "fail" deleted the output. Now `replace_out` returns `PUT_DONE`, `PUT_FAILED` or `PUT_KEPT`:
+    1. When the original left its path and the output gets no name, the export puts the original back with
+       `plat_recycle_restore` (no replace). Then it fails as before, with the text " The original is back at its
+       path." after the failure text.
+    2. When the restore fails, or the shell deleted the original, the export keeps the output in the temporary
+       folder and keeps the journal (state 3 or 4). It deletes only the other temporary files
+       (`clean_up(..., keep_out)`). The text tells that the original is in the Recycle Bin (or was deleted) and the
+       name of the hidden folder. The recovery at the next start moves the output to the path of the original, or
+       to a free "(edited)" name.
+    3. When the original left its path, the fallback does not set the journal to state 2 now. The journal keeps
+       state 3 or 4, so a crash gives the same recovery as above.
+  - `tests/test_vedit_export.c`: two new cases. 14a holds a handle on the output with no delete sharing from the
+    PUBLISH phase: the export puts the original back, and the recovery removes the output. 14b adds a deny entry
+    (add file, add folder) on the folder from the PUBLISH phase: both moves and the restore fail, the output and the
+    journal (state 4) stay, and the recovery puts the output at the path of the original. Both cases do the common
+    check (all files keep their name, size, write time and SHA-256, and no temporary folder or journal stays).
+  - `docs/notes/m13-wording.md`: three rows for the new texts.
+  - The UI needs no change: `finish()` in `src/ui_vedit_export.c` sees `recycled` empty after a restore, so the
+    editor opens the original again. It pushes no Undo record for a failure.
+- Checked: `cmake --build build-m13-edit --config Release` has no errors. `ctest`: 33 of 33 pass. `vedit_export`
+  runs 15 failure cases with 472 checks, and the Recycle Bin has no fixture item at the end.
+- Open: the kept output moves only at the next start of Conqueror. The open items of the entry below stay.
+
+## 2026-12-17, claude, Editor preview for all text files: review fixes (task m10-preview-all-text)
+- Changed (not committed):
+  - `src/ui_coder.c` (`preview_wants_inner`): when the path changes and the file ID stays the same (a rename in
+    place, or the name-hash ID), the preview sets the name, size, time and name class again from the entry. Before
+    this fix, the pane header and the preview document kept the old name, and the sniff key used the old size and
+    time.
+  - `docs/plans/m10-preview-all-text.md` (section 5.2) and the m10 entry below: the sentences about the
+    `BARE_RECORD` of the fast moves now tell what was looked at.
+- Checked:
+  - `build-m10-preview` Release builds. `ctest`: 33 of 33 pass.
+  - Rename in place (fixture in `%TEMP%\cq-m10fix`): focus `a.txt`, F2, type `renamed.txt`, Enter. The capture
+    shows "renamed.txt" in the pane header and the text of the file. The log shows `renamed.txt` frame, opening,
+    editor.
+  - `%TEMP%\cq-m10s4\fast.mp4`: frames 38 to 157 of the preview pane looked at. Text names show only the header and
+    the empty frame, with no large icon and no flicker. Binary names show the classic preview.
+- Open: nothing new. The known limits in the m10 entry below stay.
+
+## 2026-12-17, claude, Editor preview for all text files (milestone 10, task m10-preview-all-text)
+- Changed (not committed):
+  - Editor core: `src/ed/edfile.c`, `edfile.h` (`edfile_sniff`, `ED_LOAD_SNIFF`, `ED_LOAD_FIRST`, `ED_SNIFF_BYTES`),
+    `src/ed/edbig.c` (uses `edfile_sniff`), `tests/test_edfile.c` (3 new tests).
+  - UI: `src/ui_coder.c` (name classes, the sniff cache of 128 entries, the new preview state machine, prefetch of
+    2 neighbours, the empty frame with the file name, `CONQUEROR_PREVIEW_LOG`), `src/ui_bigtext.c`
+    (`ui_big_draw_preview`), `src/ui_arc.c` (`ui_arc_preview_busy`), `src/ui_panels.c` (the old text list and the
+    text box are removed), `src/app.h`, `docs/notes/m10-wording.md`.
+  - Tools and documents: `tools/make_preview_fixture.ps1`, `README.md`, `docs/notes/code-editor.md`,
+    `docs/plans/m10-preview-all-text.md` (section 5).
+  - Rule now: all text files show the editor in the preview pane. The content decides (the first 16 KB), not the
+    name. A large file shows the read-only view in the pane. An archive entry larger than 16 MB keeps the classic
+    preview.
+- Checked:
+  - `build-m10-preview` Release builds. `ctest`: 33 of 33 pass (`check_plat` too).
+  - Reproduction before the fix (20 text files showed the large icon, `model.obj` and `table.dat` never showed the
+    editor) and after the fix (no text entry shows `classic`, no binary entry shows `frame` or `editor`): see
+    section 5 of the plan. Captures in four looks (Liquid and Normal, dark and light) of `LICENSE`, `.gitignore`,
+    `table.dat`, `big.log`, `min.js`, `pic.png`, `blob` and an entry of `pack.zip`: all correct. The empty frame
+    has the file name. The `BARE_RECORD` of the fast moves was looked at in the review fix (see the entry above).
+  - Frame times (real clock, 200 Down presses 40 ms apart, 200 frames per second):
+    - Preview fixture: UI pass median 0.18 ms, worst 4.4 ms. Interval median 5.0 ms, worst 5.6 ms.
+    - Folder of `make_fixture.ps1 -Count 2000 -Variety`: UI pass median 0.20 ms, worst 4.4 ms. Interval median
+      5.0 ms, worst 8.7 ms.
+    - Focus leaves `big.log` (the join): UI pass 0.55 to 0.66 ms. The edbig threading is unchanged.
+  - Empty folder, nested folder, invalid path, Back and Up with the pane open: all correct, no crash.
+- Open (known limits):
+  - The archive copy goes to a new folder each time, so the verdict cache never hits for archive entries.
+  - A large file whose 64 KB sample is binary can show the empty view for one frame before the classic preview.
+  - The load time on a slow disk is not measured.
+  - A UI pass of 4.4 ms occurs about each 600 frames in both folders, not at a press. The cause is not found.
+  - `Conqueror.exe` from `build-claude` (process 22692) was open at the end of the run. It is not from this task.
+
+## 2026-12-17, claude, Background export (milestone 13, task m13-export)
+- Changed (not committed; the task is not marked done in TASKS.md):
+  - Platform (`src/plat/`): `plat_proc_kill_tree`, `plat_proc_kill_tree_id`, `plat_recycle_restore`. `src/ops.c`
+    keeps the Recycle Bin path of a delete in `ops_item.now`.
+  - Engine (`src/vedit/`): `export.c` (job, progress, check, Replace hand-over), `journal.c` (CONQVED1 journal and
+    `vedit_recover`), `run.c`, `parse.c`, `plan.c` (extension rule, `vedit_replace_check`, `has_audio`, `nclips`),
+    `edl.c` (nit d), `vedit.h`.
+  - UI: `src/ui_vedit_export.c` (new: queue, strip, panel card, recovery thread), `src/ui_vedit.c`, `src/ui_transfer.c`
+    (`UNDO_REPLACE`), `src/ui_commands.c` (`UC_EDIT_STOP`, `:edit stop [all]`), close guard in `src/main.c`.
+  - Tests: `tests/test_vedit.c`, `tests/test_vedit_cut.c`, `tests/test_vedit_export.c` (new, 13 failure cases),
+    `tests/vedit_fake_ffmpeg.c` (new), `tests/test_ops.c`.
+  - Notices: `third_party/ffmpeg/NOTICES.md` and `notices/` (95 files), `SOURCE.txt`, `cmake/packaging.cmake`,
+    `THIRD_PARTIES.md`, `tools/test_installer.ps1`.
+  - Notes: `docs/notes/video-editor.md` (the section "The export"), `docs/notes/m13-wording.md` (section "Export"),
+    `docs/notes/commands.md`.
+  - Correction of the `:edit` entry below (the entry "Video editor"): the bundled build has no libx264. `build_encode`
+    chooses `libx264`, then `libopenh264`, then `h264_mf`, then `mpeg4`. It never chooses a hardware encoder. The
+    bundled build has `libopenh264`, so Encode uses it.
+- Checked:
+  - `cmake --build build-m13-edit --config Release`: no errors. `ctest`: 33 of 33 pass. `vedit_export` has
+    13 failure cases (ffmpeg error, cancel, kill of the ffmpeg tree, folder with a deny entry, simulated full disk,
+    name that appears during the export, source deleted during the export, bad output, crash and recovery in 3
+    states, Replace, Replace with a locked original). Each case proves that the original and the other files
+    keep their name, size, write time and SHA-256, that no partial file and no `.conqueror-edit-*` folder stays, and
+    that no child process runs.
+  - Live checks in the app (Release, Bare captures and `BARE_EVENTS`, fixture folders in %TEMP%, a new
+    `CONQUEROR_STATE_DIR`). A fixture video of 4 min (the 60 s video four times, 87 MB) with 3 clips, and Encode
+    again (`libopenh264`):
+    1. Progress: the strip shows "Export: 49%" and "1:56.6 of 4:00.0 · 19.0× · About 0:07.0 left". The panel shows
+       the same. The result "long (edited).mp4" has a length of 240.07 s, and the source keeps its size and its write
+       time (17:09, the time of its creation).
+    2. Frame times during the export, while the script scrubbed 60 times, split, undid, went to the folder tab,
+       did Up and Back, and came back (1,280 frames, real clock, Liquid dark): frame build median 0.20 ms,
+       95th percentile 0.34 ms, 99th percentile 0.51 ms, worst 5.79 ms. Interval median 7.88 ms,
+       95th percentile 9.63 ms, worst 28.25 ms. No build is over 16 ms. The same run before the export (180
+       frames, scrub only): build median 0.13 ms, 95th percentile 0.34 ms, worst 7.05 ms.
+    3. Two exports: "The export waits for 1 other export.", "1 more export waits.". Both ran, and the files are
+       "long (edited).mp4" and "long (edited 2).mp4". Each has 69,777,684 bytes.
+    4. Stop: the Stop button, and `:edit stop` from the folder tab, both gave "The export stopped. No file was made.".
+       No file, no temporary folder and no journal stayed, and no ffmpeg ran.
+    5. Failures: a folder with a deny entry (add file, add folder) gave "The export failed. Conqueror can not write to
+       this folder. No file was made.". A Copy export with the fake tool (`VEDIT_FAKE_MODE=nospace`) gave "The export
+       failed. The disk does not have enough free space. No file was made.". Both show in the toast and in a card
+       with a Close button. No file stayed. The icacls entry was removed after the check.
+    6. Replace (a 60 s video, Copy): the toast "Replaced clip.mp4. The original is in the Recycle Bin." with Undo. The
+       original in the Recycle Bin had the SHA-256 of the source. The Undo from the toast gave back the original
+       (the same SHA-256 as before the export) and the new video got "clip (edited).mp4". The preview opened again.
+       I removed the fixture items from the Recycle Bin (checked by their original path and their SHA-256), and
+       the Recycle Bin has 0 fixture items.
+    7. Crash: I stopped the test Conqueror by its pid at 9 s of an export. The journal, the hidden folder and a
+       53 MB `out.mp4` stayed, and ffmpeg was gone. At the next start the toast was "Conqueror removed the
+       temporary files of an export that was cut off.", and the folder and the journal were gone.
+    8. Close guard: "Stop the export?" shows. "Keep exporting" keeps the window and the export (32% at the next
+       capture). "Stop and close" stops the export and then shows "Close the video editor?" (the edit has changes).
+       "Close editor" ended the process in 3.4 s, and no file stayed.
+    9. Navigation: an empty folder ("0 items"), an invalid path (the message "Windows can't find ..." and the
+       folder stays), a nested folder, Up twice and Back.
+    10. Captures and recording in `%TEMP%\conq-m13-s6-caps\`: the strip and the panel in Liquid dark and in Normal
+        light, the queue, the failures, Replace, Undo, the recovery toast and the close sheet. The recording
+        `rec1.mp4` (60 fps, 8 s, Liquid dark) shows the open, 2 splits, the export with progress, scrubbing and
+        Stop. I did not use real mouse input, only `BARE_EVENTS`.
+- Open:
+  - The ffmpeg error text in the card is the last stderr line only (for example "Encoder not found", not the line
+    before it).
+  - The full disk is simulated only (fault switch and fake tool). A real full disk needs the owner.
+  - Preview fault, not from this task: when the timeline holds the same video four times (four "Add clip" calls
+    for one file) and the playhead goes into the second clip, the preview shows "Conqueror could not read this
+    video." The same fault shows without any export. A video with 3 clips made by splits does not show it. The
+    cause is in the preview code of the earlier task, and I did not look further.
+  - The transfer-panel card covers the right end of the editor tool row (Redo) while it shows.
+  - In the Liquid look, Ctrl+L does not give a usable `:` line while the workspace shows (the earlier limit). Use a
+    folder tab or Ctrl+K.
+  - Replace needs one more live check by the owner with a real hand: Replace while mpv or a player has the video
+    open. The test `vedit_export` covers a locked original (the new video gets the "(edited)" name).
+  - Licenses: the Rust crate license texts of librsvg and rav1e are not confirmed (`notices/rust-crates.txt` lists
+    the crates only). The SPDX expressions of mingw-w64, fontconfig, glslang and SPIRV-Headers are not confirmed
+    (the texts are copied). libplacebo, librsvg, zimg and graphengine have no copyright line in the files that
+    were read. The generator scripts of the notices are not in the repository.
+  - The installer test `tools/test_installer.ps1` has two new checks. I did not run it.
+  - The recovery of a junction as a temporary folder has code, but no test.
+
 ## 2026-12-17, claude, Video editor review fixes (milestone 13, task m13-video-edit)
 - Changed (not committed):
   - `src/vedit/plan.c`, `vedit_video_filters`: the color filters no longer use `eq`, because the bundled LGPL

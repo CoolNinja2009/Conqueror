@@ -5,9 +5,14 @@
  * this file only draws and asks.
  *
  * Two places show a document:
- *  - The preview pane: the file that has the focus in the file list. The load starts 120 ms after the focus stops.
- *    A preview document without changes is freed when the focus moves. A preview document with changes moves into
- *    the workspace, and a toast says so. It is never dropped and never saved automatically.
+ *  - The preview pane: the file that has the focus in the file list (docs/plans/m10-preview-all-text.md). The
+ *    content decides: a sniff reads the first 16 KB on the loader thread, and every text file shows the editor. The
+ *    name only decides what shows during the sniff: the empty editor frame for a name that is probably text, the
+ *    blank pane for an unknown name (the classic preview after 150 ms), and the classic preview at once for a name
+ *    that is always binary. A cache keeps the verdicts, and a prefetch sniffs the two neighbours of the focus entry.
+ *    The load starts 120 ms after the focus change. A preview document without changes is freed when the focus
+ *    moves. A preview document with changes moves into the workspace, and a toast says so. It is never dropped and
+ *    never saved automatically. A file that the full load finds is binary goes back to the classic preview.
  *  - The workspace (the Editor tab): a flag, not a Tab. When it is shown, ui_main draws it in place of the folder,
  *    and the preview pane draws nothing. active_tab() stays the folder tab below it.
  *
@@ -22,8 +27,9 @@
  * read-only document with a unified diff: it has no path, no watch and no save.
  *
  * Large files (section 2.7): a file that is larger than 16 MB or that has a line longer than 32 KB opens in the
- * large-file view (ui_bigtext.c) in the workspace, never in a BareDoc. The preview pane shows a notice. A change on
- * disk shows the change bar with Reload only; Reload reads the file again with a new index. */
+ * large-file view (ui_bigtext.c), never in a BareDoc. The preview pane shows the lines of the view, without its
+ * tools. "Open in editor" moves the document with the same view into the workspace. A change on disk shows the
+ * change bar with Reload only; Reload reads the file again with a new index. */
 #include "app.h"
 #include "ui_commands.h"
 #include "db.h"
@@ -40,7 +46,10 @@
 #include <string.h>
 
 #define IC_SAVE 0xE74E
-#define PREVIEW_DELAY 0.12          /* seconds after the focus stops on a file */
+#define PREVIEW_DELAY 0.12          /* seconds after the focus change: then the load of a text file starts */
+#define PREVIEW_BLANK 0.15          /* seconds: an unknown name shows the blank pane at most this long during its sniff */
+#define PREVIEW_OPENING 0.3         /* seconds after the focus change: then "Opening" shows on the empty editor */
+#define PREFETCH_MAX 2              /* sniffs of the neighbours of the focus entry in work, at most */
 #define PREVIEW_W 300.0f            /* the width of the preview pane (ui_panels.c) */
 
 /* The part of EdFileInfo that the user can change in the status line. */
@@ -119,14 +128,27 @@ static struct {
     bool arrows;                    /* Up and Down are bound for the editor now */
 } W;
 
-/* The preview. */
+/* The preview. The name classes, the verdicts of the content and what the pane draws (PM_*). */
+enum { NAME_UNKNOWN, NAME_TEXT, NAME_BINARY };
+enum { V_PENDING, V_TEXT, V_BINARY };
+enum { PM_EDITOR, PM_BLANK };
 static struct {
-    wchar_t path[ADDR_MAX];         /* the candidate file ("" none) */
+    bool on;                        /* the focus entry is a file that can show the editor */
+    const Tab *tab;                 /* the focus entry: its tab and its id */
+    uint64_t eid;
+    wchar_t path[ADDR_MAX];         /* the candidate file ("" none, or an archive entry whose copy is not there yet) */
     char name[NAME_MAX_U8];
     uint64_t size, mtime;
     uint32_t flags;                 /* ED_LOAD_* */
-    double since;                   /* when the focus stopped on it */
-    bool unknown;                   /* its extension is not a known text type: only text shows the editor */
+    double since;                   /* when the focus came to it */
+    int cls;                        /* NAME_*: the class of its name */
+    int verdict;                    /* V_*: the content of the file */
+    uint64_t key;                   /* the key of the file in the sniff cache (0: none) */
+    uint64_t sniff;                 /* the ticket of the sniff of the file (0: none) */
+    double sniff_since;             /* when the sniff started */
+    struct { uint64_t ticket, key; } pre[PREFETCH_MAX];   /* the sniffs of the neighbours */
+    bool prefetched;                /* the prefetch for the focus entry started */
+    int mode;                       /* PM_*: what ui_coder_preview_draw draws */
     bool dropped;                   /* show the classic preview until the focus moves */
     EdDoc *doc;
     bool owned;                     /* doc is the preview's own (else a workspace document) */
@@ -447,8 +469,10 @@ static void preview_to_workspace(bool toast) {
     if (toast) app_toast("\"%s\" has changes that are not saved. It stays open in the editor.", P.doc->name);
 }
 
-/* The focus left the file of the preview. */
+/* The focus left the file of the preview. The sniff of the file stops. */
 static void preview_leave(void) {
+    if (P.sniff && W.loader) edload_cancel(W.loader, P.sniff);
+    P.sniff = 0;
     if (P.doc && P.owned) {
         if (modified(P.doc)) preview_to_workspace(true);
         if (P.owned) {
@@ -1361,6 +1385,12 @@ void ui_coder_quit(void) {
     W.count = W.cap = 0;
     if (P.doc && P.owned) doc_free(P.doc);
     P.doc = NULL;
+    if (W.loader) {   /* the preview's sniffs stop before the loader */
+        if (P.sniff) edload_cancel(W.loader, P.sniff);
+        for (int i = 0; i < PREFETCH_MAX; i++) if (P.pre[i].ticket) edload_cancel(W.loader, P.pre[i].ticket);
+    }
+    P.sniff = 0;
+    memset(P.pre, 0, sizeof P.pre);
     edwatch_stop(W.watch);
     W.watch = NULL;
     edload_stop(W.loader);
@@ -2112,13 +2142,32 @@ static void opening(EdDoc *d) {
     }
 }
 
-static void body(EdDoc *d, bool preview) {
-    if (!preview && is_big(d) && !d->big && !d->big_failed) {   /* the large-file view, in the workspace only */
-        /* the first view measures from the open; a view after Reload measures from now */
-        d->big = ui_big_open(d->path, d->uid, d->opened_at > 0 ? d->opened_at : bare_time());
-        d->opened_at = 0;
-        if (!d->big) d->big_failed = true;
+/* The empty editor of the preview pane: the surface of the editor (the colour, the radius and the border of
+ * draw_editor). "Opening" shows on it only after PREVIEW_OPENING, so a fast load shows no text. */
+static void empty_editor(const char *name) {
+    double wait = PREVIEW_OPENING - (bare_time() - P.since);
+    if (wait > 0) bare_wake_in((float)wait);
+    bare_column(.width = BARE_GROW, .height = BARE_GROW, .radius = L.liquid ? 12.0f : 4.0f, .color = surface(),
+                .border = 1, .border_color = L.field_border, .align = BARE_CENTER, .justify = BARE_CENTER) {
+        if (wait <= 0) {
+            char msg[NAME_MAX_U8 + 32];
+            snprintf(msg, sizeof msg, "Opening \"%s\"", name);
+            bare_text(msg, .font = app.font, .size = L.font, .color = L.faint, .shadow = L.text_shadow);
+        }
     }
+}
+
+/* Starts the large-file view of a large file (the workspace, and the preview pane). */
+static void big_start(EdDoc *d) {
+    if (!is_big(d) || d->big || d->big_failed) return;
+    /* the first view measures from the open; a view after Reload measures from now */
+    d->big = ui_big_open(d->path, d->uid, d->opened_at > 0 ? d->opened_at : bare_time());
+    d->opened_at = 0;
+    if (!d->big) d->big_failed = true;
+}
+
+static void body(EdDoc *d, bool preview) {
+    if (!preview) big_start(d);   /* the preview starts it in ui_coder_preview_wants */
     if (!preview && d->big && !d->hex_tried && ui_big_binary(d->big)) {
         d->hex_tried = true;   /* a binary file: the hex view */
         d->hex_on = true;
@@ -2131,12 +2180,15 @@ static void body(EdDoc *d, bool preview) {
         }
     }
     if (!d->loaded) {
-        opening(d);
+        if (preview) empty_editor(d->name);
+        else opening(d);
     } else if (!preview && d->hex_on && d->hex) {
         if (ui_hex_draw(d->hex)) {   /* Escape: back to the text, or to the notice */
             d->hex_on = false;
             W.focus_next = true;
         }
+    } else if (preview && d->big && !ui_big_binary(d->big)) {
+        ui_big_draw_preview(d->big);   /* the lines only: the file list keeps the keys */
     } else if (!preview && d->big && !ui_big_binary(d->big)) {
         if (W.focus_next && !S.kind && d == active_doc()) {
             W.focus_next = false;
@@ -2156,47 +2208,271 @@ static void changes_dot(void) {
 
 /* ---- the preview ------------------------------------------------------------------------------------------------- */
 
-static bool binary_ext(const char *x) {
-    static const char *b[] = { "exe", "dll", "sys", "msi", "zip", "7z", "rar", "gz", "tgz", "xz", "bz2", "tar", "cab",
-                               "iso", "img", "vhd", "vhdx", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt",
-                               "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "avif", "ico", "tif", "tiff", "psd",
-                               "mp3", "wav", "flac", "ogg", "m4a", "aac", "wma", "mp4", "mkv", "mov", "webm", "avi",
-                               "wmv", "m4v", "ttf", "otf", "woff", "woff2", "obj", "lib", "pdb", "o", "a", "so",
-                               "class", "jar", "pyc", "db", "sqlite", "lnk", "bin", "dat" };
-    for (int i = 0; i < countof(b); i++) if (_stricmp(x, b[i]) == 0) return true;
+/* The name classes (section 2.1). The name is only the first guess: the sniff of the content decides. NAME_TEXT:
+ * probably text (the editor frame shows during the sniff). NAME_BINARY: always binary (the classic preview, no
+ * sniff). NAME_UNKNOWN: all other names (the blank pane during the sniff). */
+static bool in_list(const char *s, const char *const *list, int n) {
+    for (int i = 0; i < n; i++) if (_stricmp(s, list[i]) == 0) return true;
     return false;
 }
 
-bool ui_coder_preview_wants(Tab *t, const FsEntry *e, bool show, const wchar_t *copy, bool text_type) {
-    wchar_t path[ADDR_MAX];
-    path[0] = 0;
-    bool unknown = false;
-    if (show && t && e && !fs_is_dir(e) && (!t->arc || copy)) {
-        const char *x = e->name + e->ext;
-        bool cand = text_type;
-        if (!cand && e->size <= ED_TEXT_MAX && !binary_ext(x)) cand = unknown = true;
-        if (cand) {
-            if (copy) { wcsncpy(path, copy, ADDR_MAX - 1); path[ADDR_MAX - 1] = 0; }
-            else tab_entry_path(t, e, path, ADDR_MAX);
+static int name_class(const FsEntry *e) {
+    static const char *const text[] = {
+        "txt", "md", "log", "ini", "cfg", "json", "xml", "csv", "c", "h", "cpp", "hpp", "cs", "py", "js", "ts", "tsx",
+        "jsx", "css", "html", "htm", "rs", "go", "java", "kt", "lua", "sh", "ps1", "bat", "cmd", "yml", "yaml", "toml",
+        "sql", "gitignore", "cmake", "cc", "cxx", "hh", "hxx", "markdown", "pyw", "mjs", "cjs", "bash",
+        "vue", "svelte", "php", "rb", "swift", "gradle", "props", "targets", "vcxproj", "sln", "srt", "vtt", "tex",
+        "diff", "patch", "rst", "adoc", "conf", "properties", "env" };
+    /* obj, dat and bin are not here: they are often text, so the sniff decides them */
+    static const char *const binary[] = {
+        "exe", "dll", "sys", "msi", "zip", "7z", "rar", "gz", "tgz", "xz", "bz2", "tar", "cab", "iso", "img", "vhd",
+        "vhdx", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "jpg", "jpeg", "png", "gif", "webp", "bmp",
+        "heic", "avif", "ico", "tif", "tiff", "psd", "mp3", "wav", "flac", "ogg", "m4a", "aac", "wma", "mp4", "mkv",
+        "mov", "webm", "avi", "wmv", "m4v", "ttf", "otf", "woff", "woff2", "lib", "pdb", "o", "a", "so", "class",
+        "jar", "pyc", "db", "sqlite", "lnk" };
+    static const char *const names[] = {
+        "LICENSE", "COPYING", "README", "CHANGELOG", "AUTHORS", "NOTICE", "CODEOWNERS", "Makefile", "GNUmakefile",
+        "Dockerfile", "Containerfile", "Vagrantfile", "Gemfile", "Rakefile", "Procfile", ".editorconfig", ".env",
+        ".npmrc", ".clang-format" };
+    const char *x = e->name + e->ext;
+    if (x[0]) {
+        if (in_list(x, text, countof(text)) || edlang_for(e->name, NULL)) return NAME_TEXT;
+        if (in_list(x, binary, countof(binary))) return NAME_BINARY;
+    }
+    if (in_list(e->name, names, countof(names)) || _strnicmp(e->name, ".git", 4) == 0) return NAME_TEXT;
+    return NAME_UNKNOWN;
+}
+
+/* The sniff cache: the verdicts of the last files. The key is the path, the size and the written time, so a
+ * changed file has a new key. Only the verdicts of ED_KIND_TEXT and ED_KIND_HEX go into it. */
+#define SNIFF_CACHE 128
+static struct { uint64_t key; uint8_t verdict; } SC[SNIFF_CACHE];
+static int sc_next;
+
+static uint64_t sniff_key(const wchar_t *path, uint64_t size, uint64_t mtime) {
+    uint64_t h = ed_hash(ED_HASH_START, path, wcslen(path) * sizeof *path);
+    h = ed_hash(h, &size, sizeof size);
+    h = ed_hash(h, &mtime, sizeof mtime);
+    return h ? h : 1;
+}
+
+static int cache_get(uint64_t key) {
+    for (int i = 0; i < SNIFF_CACHE; i++) if (key && SC[i].key == key) return SC[i].verdict;
+    return V_PENDING;
+}
+
+static void cache_put(uint64_t key, int verdict) {
+    if (!key) return;
+    for (int i = 0; i < SNIFF_CACHE; i++) if (SC[i].key == key) { SC[i].verdict = (uint8_t)verdict; return; }
+    SC[sc_next].key = key;
+    SC[sc_next].verdict = (uint8_t)verdict;
+    sc_next = (sc_next + 1) % SNIFF_CACHE;
+}
+
+/* The verdict of a sniff result. Online-only and read errors: the name decides (the editor shows its notice). */
+static int verdict_of(const EdLoad *r, int cls, uint64_t key) {
+    if (r->info.kind == ED_KIND_TEXT) { cache_put(key, V_TEXT); return V_TEXT; }
+    if (r->info.kind == ED_KIND_HEX) { cache_put(key, V_BINARY); return V_BINARY; }
+    return cls == NAME_TEXT ? V_TEXT : V_BINARY;
+}
+
+/* A sniff of the first ED_SNIFF_BYTES of the file on the loader thread (0: no loader or no memory). */
+static uint64_t sniff_start(const wchar_t *path, uint32_t flags) {
+    if (!W.loader) return 0;
+    wchar_t api[ADDR_MAX];
+    path_for_api(api, ADDR_MAX, path);
+    return edload_request(W.loader, api, ED_LOAD_SNIFF | flags);
+}
+
+/* The prefetch (section 2.7): the results of the sniffs of the neighbours go into the cache. */
+static void prefetch_take(void) {
+    for (int i = 0; i < PREFETCH_MAX && W.loader; i++) {
+        if (!P.pre[i].ticket) continue;
+        EdLoad *r = edload_take(W.loader, P.pre[i].ticket);
+        if (!r) continue;
+        if (r->info.kind == ED_KIND_TEXT) cache_put(P.pre[i].key, V_TEXT);
+        else if (r->info.kind == ED_KIND_HEX) cache_put(P.pre[i].key, V_BINARY);
+        edload_free(r);
+        P.pre[i].ticket = 0;
+    }
+}
+
+/* The key of the entry at pos for a prefetch (0: no entry, a folder or a binary name), and its path. */
+static uint64_t neighbour(Tab *t, int pos, wchar_t *path) {
+    if (pos < 0 || pos >= tab_count(t)) return 0;
+    const FsEntry *n = tab_at(t, pos);
+    if (!n || fs_is_dir(n) || name_class(n) == NAME_BINARY) return 0;
+    tab_entry_path(t, n, path, ADDR_MAX);
+    return sniff_key(path, n->size, n->mtime);
+}
+
+/* Cancels each prefetch that is not for a neighbour of the focus entry. start: sniff the neighbours that the cache
+ * does not have (at the tail of the queue, no prefetch in an archive). */
+static void prefetch(Tab *t, const FsEntry *e, bool start) {
+    static wchar_t paths[2][ADDR_MAX];
+    uint64_t keys[2] = { 0, 0 };
+    if (P.on && t && e && !t->arc) {
+        int p = tab_find(t, e->id);
+        if (p >= 0) {
+            keys[0] = neighbour(t, p - 1, paths[0]);
+            keys[1] = neighbour(t, p + 1, paths[1]);
         }
     }
-    if (wcscmp(path, P.path) != 0) {
-        preview_leave();
-        wcscpy(P.path, path);
-        P.since = bare_time();
-        P.unknown = unknown;
-        P.dropped = false;
-        P.flags = copy ? ED_LOAD_COPY : 0;
-        if (path[0]) {
+    for (int i = 0; i < PREFETCH_MAX; i++) {
+        if (!P.pre[i].ticket || P.pre[i].key == keys[0] || P.pre[i].key == keys[1]) continue;
+        if (W.loader) edload_cancel(W.loader, P.pre[i].ticket);
+        P.pre[i].ticket = 0;
+    }
+    if (!start) return;
+    for (int k = 0; k < 2; k++) {
+        if (!keys[k] || cache_get(keys[k]) != V_PENDING) continue;
+        int slot = -1;
+        bool have = false;
+        for (int i = 0; i < PREFETCH_MAX; i++) {
+            if (P.pre[i].ticket && P.pre[i].key == keys[k]) have = true;
+            else if (!P.pre[i].ticket && slot < 0) slot = i;
+        }
+        if (have || slot < 0) continue;
+        P.pre[slot].ticket = sniff_start(paths[k], 0);
+        P.pre[slot].key = keys[k];
+    }
+}
+
+/* The preview goes back to the classic preview until the focus moves: the full load found a binary file. The
+ * document has no BareDoc, so it has no changes, and preview_leave frees it. */
+static void preview_drop(void) {
+    cache_put(P.key, V_BINARY);
+    preview_leave();
+    P.dropped = true;
+}
+
+/* CONQUEROR_PREVIEW_LOG=file: one line each time the pane state changes: "ms name class state". The class is
+ * text, unknown or binary (the class of the name, section 2.1), or none (a folder or no entry). The state is classic,
+ * blank, frame (the empty editor), opening (the load is in work), editor, big (the large-file view) or notice (the
+ * editor shows a notice). The log changes no behaviour. It writes nothing when the variable is not set. */
+static void preview_log(const char *name, const char *cls, const char *state) {
+    static FILE *f;
+    static bool tried;
+    static double t0;
+    static char last[NAME_MAX_U8 + 32];
+    if (!tried) {
+        tried = true;
+        const char *path = getenv("CONQUEROR_PREVIEW_LOG");
+        if (path && path[0]) f = fopen(path, "w");
+        t0 = bare_time();
+    }
+    if (!f) return;
+    char key[NAME_MAX_U8 + 32];
+    snprintf(key, sizeof key, "%s|%s|%s", name, cls, state);
+    if (strcmp(key, last) == 0) return;
+    snprintf(last, sizeof last, "%s", key);
+    fprintf(f, "%.0f\t%s\t%s\t%s\n", (bare_time() - t0) * 1000.0, name, cls, state);
+    fflush(f);
+}
+
+static void preview_log_state(const FsEntry *e, bool wants) {
+    static int logging = -1;
+    if (logging < 0) logging = getenv("CONQUEROR_PREVIEW_LOG") != NULL;
+    if (!logging) return;
+    static const char *const cls_names[] = { "unknown", "text", "binary" };
+    const char *cls = e && !fs_is_dir(e) ? cls_names[name_class(e)] : "none";
+    const char *st = "classic";
+    EdDoc *d = P.doc;
+    if (wants) {
+        if (P.mode == PM_BLANK) st = "blank";
+        else if (!d) st = "frame";
+        else if (!d->loaded) st = "opening";
+        else if (d->info.kind == ED_KIND_TEXT && d->doc) st = "editor";
+        else st = d->info.kind == ED_KIND_TOO_LARGE || d->info.kind == ED_KIND_LARGE_LINE ? "big" : "notice";
+    }
+    preview_log(e ? e->name : "-", cls, st);
+}
+
+static bool preview_wants_inner(Tab *t, const FsEntry *e, bool show, const wchar_t *copy, bool copy_busy) {
+    double now = bare_time();
+    wchar_t path[ADDR_MAX];
+    path[0] = 0;
+    int cls = NAME_BINARY;
+    if (show && t && e && !fs_is_dir(e)) {
+        cls = name_class(e);
+        if (cls != NAME_BINARY) {
+            if (copy) { wcsncpy(path, copy, ADDR_MAX - 1); path[ADDR_MAX - 1] = 0; }
+            else if (!t->arc) tab_entry_path(t, e, path, ADDR_MAX);
+            else if (!copy_busy) cls = NAME_BINARY;   /* no copy: a large entry, or the copy failed */
+        }
+    }
+    bool on = cls != NAME_BINARY;
+    uint64_t eid = on ? e->id : 0;
+    bool moved = on != P.on || eid != P.eid || (on && t != P.tab);
+    if (moved) {   /* the focus changed: the delays start now */
+        P.on = on;
+        P.eid = eid;
+        P.tab = on ? t : NULL;
+        P.since = now;
+        P.cls = cls;
+        P.prefetched = false;
+        if (on) {
             snprintf(P.name, sizeof P.name, "%s", e->name);
             P.size = e->size;
             P.mtime = e->mtime;
         }
     }
+    if (moved || wcscmp(path, P.path) != 0) {   /* a new file, or the copy of the archive entry is there */
+        if (on) {   /* a rename in place keeps the file ID: set the name, size and time again from the entry */
+            snprintf(P.name, sizeof P.name, "%s", e->name);
+            P.size = e->size;
+            P.mtime = e->mtime;
+            P.cls = cls;
+        }
+        preview_leave();
+        wcscpy(P.path, path);
+        P.dropped = false;
+        P.flags = copy ? ED_LOAD_COPY : 0;
+        P.verdict = V_PENDING;
+        P.key = 0;
+        if (path[0]) {
+            P.key = sniff_key(path, P.size, P.mtime);
+            P.verdict = cache_get(P.key);
+            for (int i = 0; i < PREFETCH_MAX; i++) {   /* a prefetch of this file becomes its sniff */
+                if (!P.pre[i].ticket || P.pre[i].key != P.key) continue;
+                if (P.verdict == V_PENDING && !P.sniff) { P.sniff = P.pre[i].ticket; P.sniff_since = now; }
+                else if (W.loader) edload_cancel(W.loader, P.pre[i].ticket);
+                P.pre[i].ticket = 0;
+            }
+            if (P.verdict == V_PENDING && !P.sniff) {
+                P.sniff = sniff_start(path, ED_LOAD_FIRST | P.flags);
+                P.sniff_since = now;
+                if (!P.sniff) P.verdict = P.cls == NAME_TEXT ? V_TEXT : V_BINARY;   /* no loader: the name decides */
+            }
+        }
+    }
+    if (moved) prefetch(t, e, false);
+    if (P.sniff && W.loader) {
+        EdLoad *r = edload_take(W.loader, P.sniff);
+        if (r) {
+            P.sniff = 0;
+            P.verdict = verdict_of(r, P.cls, P.key);
+            edload_free(r);
+        }
+    }
+    prefetch_take();
+    if (P.on && P.verdict != V_PENDING && !P.prefetched) {
+        P.prefetched = true;
+        prefetch(t, e, true);
+    }
     P.drawn = false;
-    if (!P.path[0] || P.dropped) return false;
-    if (!P.doc) {
-        double wait = PREVIEW_DELAY - (bare_time() - P.since);
+    P.mode = PM_EDITOR;
+    if (!P.on || P.dropped || P.verdict == V_BINARY) return false;
+    if (P.verdict == V_PENDING) {
+        if (P.cls == NAME_TEXT) return true;   /* the empty editor frame */
+        double wait = PREVIEW_BLANK - (now - P.since);
+        if (wait <= 0) return false;           /* a slow disk: the classic preview */
+        bare_wake_in((float)wait);
+        P.mode = PM_BLANK;
+        return true;
+    }
+    if (!P.doc) {   /* V_TEXT: the load starts PREVIEW_DELAY after the focus change */
+        double wait = PREVIEW_DELAY - (now - P.since);
         if (wait > 0) {
             bare_wake_in((float)wait);
         } else {
@@ -2205,17 +2481,19 @@ bool ui_coder_preview_wants(Tab *t, const FsEntry *e, bool show, const wchar_t *
             else { P.doc = doc_new(P.path, P.name, P.flags); P.owned = P.doc != NULL; }
         }
     }
-    if (P.unknown) {   /* only a text file shows the editor; the others keep their classic preview */
-        if (!P.doc || !P.doc->loaded) return false;
-        if (P.doc->info.kind != ED_KIND_TEXT) {
-            if (P.owned) doc_free(P.doc);
-            P.doc = NULL;
-            P.owned = false;
-            P.dropped = true;
-            return false;
-        }
+    EdDoc *d = P.doc;
+    if (d && d->loaded) {
+        if (d->info.kind == ED_KIND_HEX) { preview_drop(); return false; }   /* a zero byte after the first 16 KB */
+        big_start(d);
+        if (d->big && ui_big_binary(d->big)) { preview_drop(); return false; }
     }
     return true;
+}
+
+bool ui_coder_preview_wants(Tab *t, const FsEntry *e, bool show, const wchar_t *copy, bool copy_busy) {
+    bool r = preview_wants_inner(t, e, show, copy, copy_busy);
+    preview_log_state(e, r);
+    return r;
 }
 
 static void open_preview_in_editor(void) {
@@ -2226,6 +2504,11 @@ static void open_preview_in_editor(void) {
 }
 
 void ui_coder_preview_draw(void) {
+    if (P.mode == PM_BLANK) {   /* the pane surface only: no icon, no name, no text */
+        P.drawn = false;
+        bare_box(.width = PREVIEW_W, .height = BARE_GROW);
+        return;
+    }
     EdDoc *d = P.doc;
     P.drawn = d != NULL;
     bool changed = modified(d);
@@ -2247,11 +2530,13 @@ void ui_coder_preview_draw(void) {
         bare_text(line, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
                   .shadow = L.text_shadow);
         const char *ro = d && d->loaded ? read_only_reason(d->info.read_only) : NULL;
-        if (ro && d->info.kind == ED_KIND_TEXT)
+        if (d && d->big && !ui_big_binary(d->big))
+            bare_text("Large file: read-only.", .font = app.font, .size = 11.5f, .color = L.text, .shadow = L.text_shadow);
+        else if (ro && d->info.kind == ED_KIND_TEXT)
             bare_text(ro, .font = app.font, .size = 11.5f, .color = L.text, .shadow = L.text_shadow);
         if (d && d->bar) bar_view(d, true);
         if (d) body(d, true);
-        else bare_box(.width = BARE_GROW, .height = BARE_GROW);
+        else empty_editor(P.name);
     }
 }
 

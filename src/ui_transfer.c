@@ -1,6 +1,7 @@
 /* ui_transfer.c: Cut, Copy and Paste of files, with the Windows clipboard so they go to and from Explorer and
  * other apps; the sheet that asks what to do when pasted names are taken; the panel that shows a long transfer
- * and stops it; and Undo for New folder, Rename, Copy and Move. Engine: ops.c and clip.c. */
+ * and stops it; and Undo for New folder, Rename, Copy and Move. Engine: ops.c and clip.c.
+ * Undo also handles Replace of the video editor (UNDO_REPLACE, docs/plans/m13-export.md, section 2.6). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,8 @@
 #include "ops.h"
 #include "rename.h"
 #include "ui_commands.h"
+#include "plat/plat_fileop.h"
+#include "vedit.h"
 
 #define LISTED 8   /* names shown in the conflict sheet and in a report of what failed */
 
@@ -42,7 +45,7 @@ static void *owner(void) { return plat_ui_owner(); }
 
 /* ---- Undo ------------------------------------------------------------------------------------------------- */
 
-typedef enum UndoKind { UNDO_NEW, UNDO_RENAME, UNDO_RENAMES, UNDO_COPY, UNDO_MOVE } UndoKind;
+typedef enum UndoKind { UNDO_NEW, UNDO_RENAME, UNDO_RENAMES, UNDO_COPY, UNDO_MOVE, UNDO_REPLACE } UndoKind;
 
 typedef struct Undo {
     UndoKind kind;
@@ -53,6 +56,7 @@ typedef struct Undo {
     OpsId *ids;           /* each item's identity when it got there: Undo leaves alone what has changed since */
     wchar_t *group_path;
     OpsId group_id;
+    wchar_t *recycled;    /* replace: the original in the Recycle Bin */
     char what[NAME_MAX_U8 + 64];
 } Undo;
 
@@ -66,6 +70,7 @@ static void undo_free(Undo *u) {
     free_list(u->back_name, u->count);
     free(u->ids);
     free(u->group_path);
+    free(u->recycled);
     memset(u, 0, sizeof *u);
 }
 
@@ -127,6 +132,19 @@ void ui_undo_rename(const wchar_t *now, const wchar_t *old_name) {
     u->back_name[0] = w_dup(old_name);
     u->ids[0] = id;
     leaf_u8(u->what, sizeof u->what, now);
+}
+
+void ui_undo_replace(const wchar_t *path, const wchar_t *recycled, const char *name) {
+    OpsId id;
+    if (!path || !recycled || !recycled[0] || !ops_identity(path, &id)) return;
+    Undo *u = undo_push(UNDO_REPLACE, 1);
+    if (!u) return;
+    u->count = 1;
+    u->now[0] = w_dup(path);
+    u->ids[0] = id;
+    u->recycled = w_dup(recycled);
+    if (!u->now[0] || !u->recycled) { undo_free(u); undo_count--; return; }
+    snprintf(u->what, sizeof u->what, "%s", name ? name : "");
 }
 
 /* ---- the running job ----------------------------------------------------------------------------------------- */
@@ -835,6 +853,7 @@ static void keep_outcome(const OpsResult *r) {
         if (X.from_dir && X.from_dir[i] && X.from_name && X.from_name[i] &&
             path_join(from, ADDR_MAX, X.from_dir[i], X.from_name[i]))
             p->from = w_dup(from);
+        if (X.what == DO_UNDO_COPY) now = NULL;   /* a delete: app.h tells that "to" is NULL (not the Recycle Bin path) */
         p->to = now ? w_dup(now) : NULL;
     }
 }
@@ -1013,6 +1032,49 @@ void ui_undo(void) {
         if (!started) { free(ok); return; }   /* keep the record: it may work on a second try */
         break;
     }
+    case UNDO_REPLACE: {
+        /* The new video gets a free "(edited)" name (it is never deleted), then the original comes back from the
+         * Recycle Bin to its path. When the original can not come back, the new video gets its name back. */
+        leaf_u8(name, sizeof name, u->now[0]);
+        if (!(ok && ok[0]) || !u->recycled) {
+            app_toast("\"%s\" was moved or changed since, so it was left as it is.", name);
+            break;
+        }
+        wchar_t dir[ADDR_MAX], stem[ADDR_MAX], fresh[ADDR_MAX];
+        const wchar_t *leaf = path_leaf(u->now[0]), *dot = wcsrchr(leaf, L'.');
+        size_t n = dot && dot != leaf ? (size_t)(dot - leaf) : wcslen(leaf);
+        if (n >= ADDR_MAX) n = ADDR_MAX - 1;
+        wmemcpy(stem, leaf, n);
+        stem[n] = 0;
+        uint32_t e = PLAT_ERR_INVALID_PARAMETER;
+        if (path_parent(u->now[0], dir, ADDR_MAX) && vedit_free_name(dir, stem, dot && dot != leaf ? dot : L"", fresh, ADDR_MAX))
+            e = ops_rename(u->now[0], path_leaf(fresh));
+        if (e) {
+            app_toast("Conqueror could not put the original back. Windows reported error %u.", e);
+            break;
+        }
+        char fresh_u8[NAME_MAX_U8];
+        leaf_u8(fresh_u8, sizeof fresh_u8, fresh);
+        e = plat_recycle_restore(u->recycled, u->now[0]);
+        if (e) {
+            char why[NAME_MAX_U8 + 160];
+            if (e == PLAT_ERR_ALREADY_EXISTS || e == PLAT_ERR_FILE_EXISTS)
+                snprintf(why, sizeof why, "Conqueror could not put the original back: \"%s\" is taken now.", name);
+            else if (e == PLAT_ERR_FILE_NOT_FOUND || e == PLAT_ERR_PATH_NOT_FOUND)
+                snprintf(why, sizeof why, "Conqueror could not put the original back: it is not in the Recycle Bin now.");
+            else
+                snprintf(why, sizeof why, "Conqueror could not put the original back. Windows reported error %u.", e);
+            if (ops_rename(fresh, leaf))   /* the new video stays at the free name */
+                app_toast("%s The new video is now \"%s\".", why, fresh_u8);
+            else
+                app_toast("%s", why);
+            break;
+        }
+        app_toast("The original \"%s\" is back. The new video is now \"%s\".", name, fresh_u8);
+        if (t && t->kind == LOC_DIR && t->path && parent_is(u->now[0], t->path) && !tab_searching(t)) tab_select_soon(t, name);
+        else if (t && tab_searching(t)) tab_reload(t, true);
+        break;
+    }
     }
     free(ok);
     undo_free(u);
@@ -1086,7 +1148,8 @@ static void question_sheet(void) {
 static void transfer_panel(void) {
     bool running = X.job && (bare_time() - X.started > 0.4 || X.cancelling);
     bool archives = ui_arc_panel_wanted();
-    if (!running && !R.open && !archives) {
+    bool videos = ui_vedit_panel_wanted();   /* the exports of the video editor */
+    if (!running && !R.open && !archives && !videos) {
         ui_arc_panel();   /* draws nothing yet; keeps the wake for a job that shows soon */
         return;
     }
@@ -1106,6 +1169,7 @@ static void transfer_panel(void) {
     bare_column(.position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW, .justify = BARE_END,
                 .align = BARE_END, .padding = 18, .gap = 10, .passthrough = true) {
         ui_arc_panel();   /* archive jobs share the panel, above a file transfer */
+        ui_vedit_panel();   /* the video exports too (ui_vedit_export.c) */
         if (running || R.open)
         bare_column(.id = BARE_ID("xfer_panel"), .width = 380, .padding = 16, .gap = 9, .radius = L.liquid ? 20.0f : 8.0f,
                     .a11y = { .role = BARE_ROLE_GROUP, .label = running ? title : R.title },

@@ -241,14 +241,20 @@ static PlatResult after(void *user, const PlatChar *path, PlatResult hr, PlatFil
     } else if (PLAT_FAILED(hr)) {
         it->state = OPS_ITEM_FAILED;
         it->error = plat_fileop_err_of(hr);
+    } else if (j->kind == JOB_DELETE) {
+        /* made: the item in the Recycle Bin. A permanent delete has none, and its now stays NULL. */
+        wchar_t *p = made && j->recycle ? plat_fileop_made_path(made) : NULL;
+        if (p) {
+            free(it->now);
+            it->now = p;
+        }
+        it->state = hr == 0 ? OPS_ITEM_DONE : OPS_ITEM_SKIPPED;
     } else if (made) {
         wchar_t *p = plat_fileop_made_path(made);
         if (p) {
             free(it->now);
             it->now = p;
         }
-        it->state = OPS_ITEM_DONE;
-    } else if (hr == 0 && j->kind == JOB_DELETE) {
         it->state = OPS_ITEM_DONE;
     } else {
         it->state = OPS_ITEM_SKIPPED;   /* a success that made nothing: the shell passed over it */

@@ -1,6 +1,7 @@
-/* The core of the video editor (src/vedit/): the edit list, the keyframe index, the parsers, the copy check and the
- * plan builder. It needs no ffmpeg: the sources are made by hand and the keys come from canned text. The plan
- * builder writes no file; only the free name test reads a fixture folder under %TEMP%. */
+/* The core of the video editor (src/vedit/): the edit list, the keyframe index, the parsers, the copy check, the
+ * plan builder, the replace check and the recovery journal of the export. It needs no ffmpeg: the sources are made
+ * by hand and the keys come from canned text. The plan builder writes no file; the free name test and the journal
+ * tests use a fixture folder under %TEMP% only. */
 #include "test.h"
 #include "vedit.h"
 
@@ -439,7 +440,7 @@ TEST(t_edl_undo_limit) {
     vedit_group_end(l);
     CHECK(l->clips[0].out_us == 7500000);
     CHECK(vedit_undo(l) && l->clips[0].out_us == 8000000);
-    CHECK(vedit_undo(l) && l->nclips == 0);   /* the add of the source */
+    CHECK(!vedit_undo(l) && l->nclips == 1);   /* the open of the first video is not an undo step (nit d) */
     vedit_list_free(l);
 }
 
@@ -1119,6 +1120,574 @@ TEST(t_plan_encode_presets) {
     vedit_list_free(l);
 }
 
+/* ---- the export: the progress parser, the extension rule, the replace check ----------------------------------- */
+
+static void feed(VeditProgressParse *p, const char *s) { vedit_progress_feed(p, s, strlen(s)); }
+
+TEST(t_progress_parse) {
+    VeditProgressParse p;
+    memset(&p, 0, sizeof p);
+    CHECK(p.out_us == 0 && p.speed == 0.0 && !p.end);
+    /* N/A before the first frame keeps 0. */
+    feed(&p, "frame=0\nout_time_us=N/A\nout_time_ms=N/A\nspeed=N/A\nprogress=continue\n");
+    CHECK(p.out_us == 0 && p.speed == 0.0 && !p.end);
+    /* A line cut in the middle, in three calls. */
+    feed(&p, "out_time_");
+    CHECK(p.out_us == 0);
+    feed(&p, "us=12345");
+    CHECK(p.out_us == 0);   /* no new line yet */
+    feed(&p, "67\r\nspeed=1.25x\n");
+    CHECK(p.out_us == 1234567 && p.speed == 1.25);
+    /* out_time_ms is also in microseconds. */
+    feed(&p, "out_time_ms=2500000\n");
+    CHECK(p.out_us == 2500000);
+    /* N/A and a negative time keep the last value. */
+    feed(&p, "out_time_us=N/A\nspeed=N/A\nout_time_us=-9223372036854775807\nout_time_ms=-5\n");
+    CHECK(p.out_us == 2500000 && p.speed == 1.25);
+    /* Bad text keeps the last value. */
+    feed(&p, "out_time_us=12abc\nspeed=fast\nspeed=2.5\n");
+    CHECK(p.out_us == 2500000 && p.speed == 2.5);
+    /* A very long line is ignored, also when it looks like a progress line at its end. */
+    char lng[600];
+    memset(lng, 'a', sizeof lng);
+    memcpy(lng + 500, "out_time_us=99\n", 16);
+    vedit_progress_feed(&p, lng, 515);
+    CHECK(p.out_us == 2500000);
+    feed(&p, "out_time_us=3000000\n");
+    CHECK(p.out_us == 3000000);
+    /* The end, one byte at a time. */
+    const char *end = "out_time_us=4000000\nspeed=103x\nprogress=end\n";
+    for (const char *c = end; *c; c++) vedit_progress_feed(&p, c, 1);
+    CHECK(p.out_us == 4000000 && p.speed == 103.0 && p.end);
+}
+
+/* Nit d: the open of one video is not an undo step; the add of a second video is one undo step. */
+TEST(t_edl_open_undo) {
+    VeditList *l = vedit_list_new();
+    VeditSource a = mk_source(SRC, 0, 8000000, 320, 240, true);
+    CHECK(vedit_add_source(l, &a) == 0 && l->nclips == 1);
+    CHECK(!vedit_undo(l) && l->why == VEDIT_WHY_NOTHING && l->nclips == 1);
+    VeditSource b = mk_source(L"C:\\vid\\other.mp4", 0, 4000000, 320, 240, true);
+    CHECK(vedit_add_source(l, &b) == 1 && l->nclips == 2);
+    CHECK(vedit_undo(l) && l->nclips == 1 && clip_is(l, 0, 0, 0, 8000000));
+    CHECK(!vedit_undo(l));
+    CHECK(vedit_redo(l) && l->nclips == 2);
+    /* A list that had all its clips deleted: the add is not an undo step, and it clears the redo steps. */
+    CHECK(vedit_delete(l, 1) && vedit_delete(l, 0) && l->nclips == 0);
+    CHECK(vedit_undo(l) && l->nclips == 1 && vedit_redo(l) && l->nclips == 0);
+    VeditSource c = mk_source(L"C:\\vid\\third.mp4", 0, 2000000, 320, 240, true);
+    CHECK(vedit_add_source(l, &c) == 2 && l->nclips == 1);
+    CHECK(!vedit_redo(l));
+    vedit_list_free(l);
+}
+
+TEST(t_plan_ext_rule) {
+    char err[256] = "";
+    VeditCaps caps = caps_of(true, false, false, true);
+    wchar_t dir[MAX_PATH * 2], src[MAX_PATH * 2], want[MAX_PATH * 2], leaf[64];
+    fx_dir(L"ext");
+    fx_path(dir, L"ext");
+    _snwprintf(src, MAX_PATH * 2, L"%ls\\clip.mp4", dir);
+    VeditList *l = mk_list(src, 0, 8, true);
+    static const struct { const wchar_t *typed, *got; bool encode, changed; } cases[] = {
+        { L"x.mkv",    L"x.mp4",        false, true  },   /* a known video extension for an MP4 copy */
+        { L"x.MKV",    L"x.mp4",        true,  true  },
+        { L"my.video", L"my.video.mp4", false, true  },   /* an unknown extension stays */
+        { L"x.MP4",    L"x.MP4",        false, false },   /* a matching extension in another case stays */
+        { L"x.mp4",    L"x.mp4",        true,  false },
+        { L"plain",    L"plain.mp4",    false, false },   /* no extension */
+        { L"a.b.mov",  L"a.b.mp4",      true,  true  },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        VeditPlan *p = build(l, cases[i].encode, VEDIT_BALANCED, 0, &caps, dir, cases[i].typed, err, true);
+        _snwprintf(want, MAX_PATH * 2, L"%ls\\%ls", dir, cases[i].got);
+        CHECK_WSTR(p->final_path, want);
+        CHECK(p->ext_changed == cases[i].changed);
+        /* The temporary output always has the extension of the container. */
+        wcscpy(leaf, wcsrchr(p->temp_files[p->ntemp - 1], L'\\') + 1);
+        CHECK_WSTR(leaf, L"out.mp4");
+        CHECK(p->has_audio && p->nclips == 1);
+        vedit_plan_free(p);
+        free(p);
+    }
+    /* The plan's own name has no ext_changed. */
+    VeditPlan *p = build(l, false, VEDIT_BALANCED, 0, &caps, dir, NULL, err, true);
+    CHECK(!p->ext_changed);
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+
+    /* An MKV copy: ".mp4" typed gives ".mkv". */
+    _snwprintf(src, MAX_PATH * 2, L"%ls\\clip.mkv", dir);
+    l = mk_list(src, 0, 8, true);
+    p = build(l, false, VEDIT_BALANCED, 0, &caps, dir, L"y.mp4", err, true);
+    _snwprintf(want, MAX_PATH * 2, L"%ls\\y.mkv", dir);
+    CHECK_WSTR(p->final_path, want);
+    CHECK(p->ext_changed);
+    vedit_plan_free(p);
+    free(p);
+
+    /* The length of an encode is the length after the speed filter; a source without sound gives no audio. */
+    VeditFilters f = l->filters;
+    f.speed = 2.0;
+    CHECK(vedit_set_filters(l, &f));
+    p = build(l, true, VEDIT_BALANCED, 0, &caps, dir, NULL, err, true);
+    CHECK(p->length_us == 4000000 && p->steps[0].length_us == 4000000 && p->has_audio);
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+    l = vedit_list_new();
+    VeditSource s = mk_source(src, 0, 8000000, 320, 240, false);
+    vedit_add_source(l, &s);
+    p = build(l, true, VEDIT_BALANCED, 0, &caps, dir, NULL, err, true);
+    CHECK(!p->has_audio && p->nclips == 1);
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+}
+
+TEST(t_replace_check) {
+    VeditList *l = vedit_list_new();
+    CHECK(vedit_replace_check(l, false) == VEDIT_REPLACE_EMPTY);
+    VeditSource a = mk_source(SRC, 0, 8000000, 320, 240, true);
+    vedit_add_source(l, &a);
+    CHECK(vedit_replace_check(l, false) == VEDIT_REPLACE_OK && vedit_replace_check(l, true) == VEDIT_REPLACE_OK);
+    CHECK(vedit_replace_check_text(VEDIT_REPLACE_OK)[0] == 0);
+    VeditSource b = mk_source(L"C:\\vid\\other.mp4", 0, 4000000, 320, 240, true);
+    vedit_add_source(l, &b);
+    CHECK(vedit_replace_check(l, false) == VEDIT_REPLACE_CLIPS && vedit_replace_check(l, true) == VEDIT_REPLACE_CLIPS);
+    CHECK(strstr(vedit_replace_check_text(VEDIT_REPLACE_CLIPS), "more than one video") != NULL);
+    /* All clips from the second video: one video, so Replace is available. */
+    CHECK(vedit_delete(l, 0) && vedit_replace_check(l, true) == VEDIT_REPLACE_OK);
+    vedit_list_free(l);
+
+    /* An MKV source: a copy keeps MKV, an encode makes MP4. Case is not important. */
+    l = vedit_list_new();
+    VeditSource m = mk_source(L"C:\\vid\\clip.mkv", 0, 8000000, 320, 240, true);
+    vedit_add_source(l, &m);
+    CHECK(vedit_replace_check(l, false) == VEDIT_REPLACE_OK && vedit_replace_check(l, true) == VEDIT_REPLACE_FORMAT);
+    CHECK(strstr(vedit_replace_check_text(VEDIT_REPLACE_FORMAT), "not MP4") != NULL);
+    vedit_list_free(l);
+    l = vedit_list_new();
+    VeditSource u = mk_source(L"C:\\vid\\CLIP.MP4", 0, 8000000, 320, 240, true);
+    vedit_add_source(l, &u);
+    CHECK(vedit_replace_check(l, true) == VEDIT_REPLACE_OK);
+    vedit_list_free(l);
+}
+
+/* ---- the journal and the recovery ------------------------------------------------------------------------------ */
+
+#define GUID_A L"0123abcd-4567-89ef-ABCD-0123456789ab"
+
+/* The number of items in a folder ("." and ".." not counted). */
+static int items_in_dir(const wchar_t *folder) {
+    wchar_t pat[MAX_PATH * 2];
+    _snwprintf(pat, MAX_PATH * 2, L"%ls\\*", folder);
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileW(pat, &fd);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    int n = 0;
+    do if (wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")) n++; while (FindNextFileW(f, &fd));
+    FindClose(f);
+    return n;
+}
+
+
+static VeditJournalData *jd_new(const wchar_t *folder, const wchar_t *guid) {
+    VeditJournalData *d = calloc(1, sizeof *d);
+    d->state = VEDIT_JOURNAL_WRITING;
+    _snwprintf(d->temp_dir, VEDIT_PATH, L"%ls\\.conqueror-edit-%ls", folder, guid);
+    _snwprintf(d->final_path, VEDIT_PATH, L"%ls\\clip (edited).mp4", folder);
+    wcscpy(d->leaves[0], L"list.ffconcat");
+    wcscpy(d->leaves[1], L"part1.mp4");
+    wcscpy(d->leaves[2], L"part12.mp4");
+    wcscpy(d->leaves[3], L"out.mp4");
+    d->nleaves = 4;
+    return d;
+}
+
+TEST(t_journal_valid) {
+    VeditJournalData *d = jd_new(L"C:\\vid", GUID_A);
+    CHECK(vedit_journal_valid(d));
+    VeditJournalData *e = malloc(sizeof *e);
+    static const wchar_t *const bad_leaves[] = { L"evil.txt", L"part0.mp4", L"part.mp4", L"out", L"out.", L"out.a-b",
+                                                 L"out.abcdefghijk", L"..", L"part1.mp4\\x", L"OUT.mp4", L"list.txt" };
+    for (int i = 0; i < (int)(sizeof bad_leaves / sizeof bad_leaves[0]); i++) {
+        *e = *d;
+        wcscpy(e->leaves[1], bad_leaves[i]);
+        CHECK(!vedit_journal_valid(e));
+    }
+    static const wchar_t *const bad_dirs[] = {
+        L"C:\\vid\\notours",
+        L"C:\\vid\\.conqueror-edit-0123abcd-4567-89ef-ABCD-0123456789a",     /* one digit less */
+        L"C:\\vid\\.conqueror-edit-0123abcd-4567-89ef-ABCD-0123456789abc",   /* one digit more */
+        L"C:\\vid\\.conqueror-edit-0123abcg-4567-89ef-ABCD-0123456789ab",    /* not hexadecimal */
+        L"vid\\.conqueror-edit-" GUID_A,                                      /* relative */
+        L"C:vid\\.conqueror-edit-" GUID_A,
+        L"C:\\vid\\..\\.conqueror-edit-" GUID_A,
+        L"C:\\vid\\.\\.conqueror-edit-" GUID_A,
+        L"C:/vid/.conqueror-edit-" GUID_A,
+        L"\\\\?\\C:\\vid\\.conqueror-edit-" GUID_A,
+    };
+    for (int i = 0; i < (int)(sizeof bad_dirs / sizeof bad_dirs[0]); i++) {
+        *e = *d;
+        wcscpy(e->temp_dir, bad_dirs[i]);
+        CHECK(!vedit_journal_valid(e));
+    }
+    /* The final path and the original must be in the folder of the temporary folder. */
+    *e = *d;
+    wcscpy(e->final_path, L"C:\\other\\clip (edited).mp4");
+    CHECK(!vedit_journal_valid(e));
+    *e = *d;
+    wcscpy(e->final_path, L"clip (edited).mp4");
+    CHECK(!vedit_journal_valid(e));
+    *e = *d;
+    wcscpy(e->original, L"C:\\Windows\\clip.mp4");
+    CHECK(!vedit_journal_valid(e));
+    *e = *d;
+    wcscpy(e->original, L"C:\\VID\\clip.mp4");   /* case is not important */
+    CHECK(vedit_journal_valid(e));
+    /* Two "out" leaves, the same leaf two times, no leaf. */
+    *e = *d;
+    wcscpy(e->leaves[1], L"out.mkv");
+    CHECK(!vedit_journal_valid(e));
+    *e = *d;
+    wcscpy(e->leaves[2], L"PART1.mp4");
+    CHECK(!vedit_journal_valid(e));
+    *e = *d;
+    e->nleaves = 0;
+    CHECK(!vedit_journal_valid(e));
+    /* States 3 and 4 need the original; state 4 needs the path in the Recycle Bin. */
+    *e = *d;
+    e->state = VEDIT_JOURNAL_REPLACING;
+    CHECK(!vedit_journal_valid(e));
+    wcscpy(e->original, L"C:\\vid\\clip.mp4");
+    CHECK(vedit_journal_valid(e));
+    e->state = VEDIT_JOURNAL_REPLACED;
+    CHECK(!vedit_journal_valid(e));
+    wcscpy(e->recycled, L"C:\\$Recycle.Bin\\S-1-5-21-1\\$R1.mp4");
+    CHECK(vedit_journal_valid(e));
+    e->state = 5;
+    CHECK(!vedit_journal_valid(e));
+    /* A UNC folder. */
+    free(d);
+    d = jd_new(L"\\\\server\\share\\vid", GUID_A);
+    CHECK(vedit_journal_valid(d));
+    free(d);
+    free(e);
+}
+
+/* Writes a journal file by hand (for the tests of a journal that the export does not make). */
+static void put_w(HANDLE h, const wchar_t *s) {
+    DWORD w, n = (DWORD)wcslen(s);
+    WriteFile(h, &n, 4, &w, NULL);
+    WriteFile(h, s, n * 2, &w, NULL);
+}
+
+static bool write_raw(const wchar_t *path, const VeditJournalData *d) {
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD w, state = (DWORD)d->state, count = (DWORD)d->nleaves;
+    WriteFile(h, "CONQVED1", 8, &w, NULL);
+    WriteFile(h, &state, 4, &w, NULL);
+    WriteFile(h, &count, 4, &w, NULL);
+    put_w(h, d->temp_dir);
+    for (int i = 0; i < d->nleaves; i++) put_w(h, d->leaves[i]);
+    put_w(h, d->final_path);
+    put_w(h, d->original);
+    if (d->recycled[0]) put_w(h, d->recycled);
+    CloseHandle(h);
+    return true;
+}
+
+static bool exists_w(const wchar_t *p) { return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES; }
+
+static bool has_bytes(const wchar_t *path, const char *want) {
+    char buf[256] = "";
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD got = 0;
+    ReadFile(h, buf, sizeof buf - 1, &got, NULL);
+    CloseHandle(h);
+    buf[got] = 0;
+    return !strcmp(buf, want);
+}
+
+static void make_file(const wchar_t *path, const char *data) {
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    DWORD w;
+    if (h == INVALID_HANDLE_VALUE) return;
+    WriteFile(h, data, (DWORD)strlen(data), &w, NULL);
+    CloseHandle(h);
+}
+
+/* A plan of a copy with two clips in the fixture folder "jr" (temporary leaves: list, two parts, out). */
+static VeditPlan *jr_plan(VeditList **lo, const wchar_t *dir) {
+    wchar_t src[MAX_PATH * 2];
+    _snwprintf(src, MAX_PATH * 2, L"%ls\\clip.mp4", dir);
+    VeditList *l = mk_list(src, 0, 8, true);
+    CHECK(vedit_split(l, 3000000) && l->nclips == 2);
+    char err[256] = "";
+    VeditCaps caps = caps_of(true, false, false, true);
+    VeditPlan *p = build(l, false, VEDIT_BALANCED, 0, &caps, NULL, NULL, err, true);
+    CHECK(p->ntemp == 4);
+    *lo = l;
+    return p;
+}
+
+static void journal_file(const VeditPlan *p, const wchar_t *jdir, wchar_t *out) {
+    _snwprintf(out, MAX_PATH * 2, L"%ls\\vedit-%ls.job", jdir, wcsstr(p->temp_dir, L".conqueror-edit-") + 16);
+}
+
+TEST(t_journal_round_trip) {
+    wchar_t dir[MAX_PATH * 2], jdir[MAX_PATH * 2], jpath[MAX_PATH * 2], src[MAX_PATH * 2];
+    fx_dir(L"jr");
+    fx_dir(L"jr\\journal");
+    fx_path(dir, L"jr");
+    fx_path(jdir, L"jr\\journal");
+    VeditList *l;
+    VeditPlan *p = jr_plan(&l, dir);
+    _snwprintf(src, MAX_PATH * 2, L"%ls\\clip.mp4", dir);
+    VeditJournalData *d = malloc(sizeof *d);
+
+    /* Write: state 1, the leaves, the final path, no original. */
+    VeditJournal *j = vedit_journal_create(jdir, p, NULL);
+    CHECK(j != NULL);
+    journal_file(p, jdir, jpath);
+    CHECK_WSTR(vedit_journal_path(j), jpath);
+    CHECK(vedit_journal_read(jpath, d));
+    CHECK(d->state == VEDIT_JOURNAL_WRITING && d->nleaves == 4);
+    CHECK_WSTR(d->temp_dir, p->temp_dir);
+    CHECK_WSTR(d->final_path, p->final_path);
+    CHECK_WSTR(d->leaves[0], L"list.ffconcat");
+    CHECK_WSTR(d->leaves[1], L"part1.mp4");
+    CHECK_WSTR(d->leaves[2], L"part2.mp4");
+    CHECK_WSTR(d->leaves[3], L"out.mp4");
+    CHECK(d->original[0] == 0 && d->recycled[0] == 0 && vedit_journal_valid(d));
+    /* A second journal of the same plan can not be made. */
+    CHECK(vedit_journal_create(jdir, p, NULL) == NULL);
+    /* The change of state. */
+    CHECK(vedit_journal_set_state(j, VEDIT_JOURNAL_PUBLISHING));
+    CHECK(vedit_journal_read(jpath, d) && d->state == VEDIT_JOURNAL_PUBLISHING && d->nleaves == 4);
+    CHECK(!vedit_journal_set_state(j, 9));
+    /* The lock: the recovery skips the journal of a live export and touches nothing. */
+    CHECK(vedit_recover(jdir, NULL, NULL) == 0 && exists_w(jpath));
+    vedit_journal_close(j, true);
+    CHECK(!exists_w(jpath));
+
+    /* Replace: the original, then the path in the Recycle Bin and state 4. */
+    j = vedit_journal_create(jdir, p, src);
+    CHECK(j != NULL);
+    CHECK(vedit_journal_set_state(j, VEDIT_JOURNAL_REPLACING));
+    CHECK(vedit_journal_read(jpath, d) && d->state == VEDIT_JOURNAL_REPLACING && d->recycled[0] == 0);
+    CHECK_WSTR(d->original, src);
+    CHECK(vedit_journal_set_recycled(j, L"C:\\$Recycle.Bin\\S-1-5-21-1\\$R1AB2CD.mp4"));
+    CHECK(vedit_journal_read(jpath, d) && d->state == VEDIT_JOURNAL_REPLACED && vedit_journal_valid(d));
+    CHECK_WSTR(d->recycled, L"C:\\$Recycle.Bin\\S-1-5-21-1\\$R1AB2CD.mp4");
+    CHECK_WSTR(d->original, src);
+    vedit_journal_close(j, false);
+    CHECK(exists_w(jpath));
+    DeleteFileW(jpath);
+
+    /* The journal refuses an original in another folder, and a plan with a temporary file outside its folder. */
+    CHECK(vedit_journal_create(jdir, p, L"C:\\other\\clip.mp4") == NULL);
+    wchar_t *keep = p->temp_files[1], elsewhere[] = L"C:\\elsewhere\\part1.mp4";
+    p->temp_files[1] = elsewhere;
+    CHECK(vedit_journal_create(jdir, p, NULL) == NULL);
+    p->temp_files[1] = keep;
+    CHECK(!exists_w(jpath) && items_in_dir(jdir) == 0);
+
+    /* A cut file is not a journal. */
+    VeditJournalData *raw = jd_new(dir, GUID_A);
+    CHECK(write_raw(jpath, raw));
+    free(raw);
+    HANDLE h = CreateFileW(jpath, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    SetFilePointer(h, 30, NULL, FILE_BEGIN);
+    SetEndOfFile(h);
+    CloseHandle(h);
+    CHECK(!vedit_journal_read(jpath, d));
+    DeleteFileW(jpath);
+
+    free(d);
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+}
+
+typedef struct Reports { int n[5]; wchar_t published[MAX_PATH * 2]; } Reports;
+
+static void on_report(void *user, VeditRecoverWhat what, const wchar_t *journal, const wchar_t *published) {
+    Reports *r = user;
+    (void)journal;
+    if ((int)what < 5) r->n[what]++;
+    if (published) wcscpy(r->published, published);
+}
+
+/* Makes the temporary folder of a plan with each listed file (the text is the leaf), and a journal. */
+static VeditJournal *stage(const VeditPlan *p, const wchar_t *jdir, const wchar_t *original, int state) {
+    CreateDirectoryW(p->temp_dir, NULL);
+    for (int i = 0; i < p->ntemp; i++) {
+        char t[64];
+        w2u(wcsrchr(p->temp_files[i], L'\\') + 1, t, sizeof t);
+        make_file(p->temp_files[i], t);
+    }
+    VeditJournal *j = vedit_journal_create(jdir, p, original);
+    CHECK(j != NULL);
+    if (j && state > 1) CHECK(vedit_journal_set_state(j, state));
+    return j;
+}
+
+TEST(t_recover) {
+    wchar_t dir[MAX_PATH * 2], jdir[MAX_PATH * 2], jpath[MAX_PATH * 2], src[MAX_PATH * 2], other[MAX_PATH * 2];
+    fx_dir(L"rc");
+    fx_dir(L"rc\\journal");
+    fx_path(dir, L"rc");
+    fx_path(jdir, L"rc\\journal");
+    fx_path(other, L"rc\\other.txt");
+    make_file(other, "other");
+    VeditList *l;
+    VeditPlan *p = jr_plan(&l, dir);
+    _snwprintf(src, MAX_PATH * 2, L"%ls\\clip.mp4", dir);
+    Reports rp;
+
+    /* State 1: the listed files go, a file that is not listed stays, so the folder stays. */
+    VeditJournal *j = stage(p, jdir, NULL, VEDIT_JOURNAL_WRITING);
+    journal_file(p, jdir, jpath);
+    wchar_t stranger[MAX_PATH * 2];
+    _snwprintf(stranger, MAX_PATH * 2, L"%ls\\keep.txt", p->temp_dir);
+    make_file(stranger, "keep");
+    vedit_journal_close(j, false);
+    memset(&rp, 0, sizeof rp);
+    CHECK(vedit_recover(jdir, on_report, &rp) == 1 && rp.n[VEDIT_RECOVER_CLEANED] == 1 && rp.published[0] == 0);
+    for (int i = 0; i < p->ntemp; i++) CHECK(!exists_w(p->temp_files[i]));
+    CHECK(has_bytes(stranger, "keep") && exists_w(p->temp_dir) && !exists_w(jpath));
+    DeleteFileW(stranger);
+    RemoveDirectoryW(p->temp_dir);
+    CHECK(!exists_w(p->final_path) && has_bytes(other, "other"));
+
+    /* A live journal and a journal that another program holds open: skipped, nothing touched. */
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+    p = jr_plan(&l, dir);
+    j = stage(p, jdir, NULL, VEDIT_JOURNAL_WRITING);
+    journal_file(p, jdir, jpath);
+    memset(&rp, 0, sizeof rp);
+    CHECK(vedit_recover(jdir, on_report, &rp) == 0 && rp.n[VEDIT_RECOVER_LIVE] == 1);
+    vedit_journal_close(j, false);
+    HANDLE h = CreateFileW(jpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    memset(&rp, 0, sizeof rp);
+    CHECK(vedit_recover(jdir, on_report, &rp) == 0 && rp.n[VEDIT_RECOVER_LIVE] == 1);
+    for (int i = 0; i < p->ntemp; i++) CHECK(exists_w(p->temp_files[i]));
+    CloseHandle(h);
+
+    /* State 2: the output gets the final name; here the final name is taken, so it gets the next free name. */
+    {
+        /* change the state of the closed journal by hand: set it again through a new open */
+        HANDLE w = CreateFileW(jpath, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        DWORD state = VEDIT_JOURNAL_PUBLISHING, n;
+        SetFilePointer(w, 8, NULL, FILE_BEGIN);
+        WriteFile(w, &state, 4, &n, NULL);
+        CloseHandle(w);
+    }
+    make_file(p->final_path, "taken");
+    wchar_t next[MAX_PATH * 2];
+    _snwprintf(next, MAX_PATH * 2, L"%ls\\clip (edited 2).mp4", dir);
+    memset(&rp, 0, sizeof rp);
+    CHECK(vedit_recover(jdir, on_report, &rp) == 1 && rp.n[VEDIT_RECOVER_PUBLISHED] == 1);
+    CHECK_WSTR(rp.published, next);
+    CHECK(has_bytes(p->final_path, "taken") && has_bytes(next, "out.mp4"));
+    CHECK(!exists_w(p->temp_dir) && !exists_w(jpath) && has_bytes(other, "other"));
+    DeleteFileW(next);
+    DeleteFileW(p->final_path);
+
+    /* State 4: the original is in the Recycle Bin, so its name is free: the output goes there. */
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+    p = jr_plan(&l, dir);
+    j = stage(p, jdir, src, VEDIT_JOURNAL_REPLACING);
+    CHECK(vedit_journal_set_recycled(j, L"C:\\$Recycle.Bin\\S-1-5-21-1\\$R1.mp4"));
+    vedit_journal_close(j, false);
+    memset(&rp, 0, sizeof rp);
+    CHECK(vedit_recover(jdir, on_report, &rp) == 1 && rp.n[VEDIT_RECOVER_PUBLISHED] == 1);
+    CHECK_WSTR(rp.published, src);
+    CHECK(has_bytes(src, "out.mp4") && !exists_w(p->temp_dir) && !exists_w(p->final_path));
+    DeleteFileW(src);
+
+    /* State 3: the original is still there: it stays, and the output gets a free "(edited)" name. */
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+    p = jr_plan(&l, dir);
+    make_file(src, "original");
+    j = stage(p, jdir, src, VEDIT_JOURNAL_REPLACING);
+    vedit_journal_close(j, false);
+    memset(&rp, 0, sizeof rp);
+    CHECK(vedit_recover(jdir, on_report, &rp) == 1 && rp.n[VEDIT_RECOVER_PUBLISHED] == 1);
+    CHECK_WSTR(rp.published, p->final_path);
+    CHECK(has_bytes(src, "original") && has_bytes(p->final_path, "out.mp4") && !exists_w(p->temp_dir));
+    DeleteFileW(p->final_path);
+    DeleteFileW(src);
+
+    /* A refused leaf and a refused folder name: the journal stays and no file changes. */
+    VeditJournalData *d = jd_new(dir, GUID_A);
+    wcscpy(d->leaves[1], L"evil.txt");
+    CreateDirectoryW(d->temp_dir, NULL);
+    wchar_t evil[MAX_PATH * 2], out[MAX_PATH * 2], raw[MAX_PATH * 2];
+    _snwprintf(evil, MAX_PATH * 2, L"%ls\\evil.txt", d->temp_dir);
+    _snwprintf(out, MAX_PATH * 2, L"%ls\\out.mp4", d->temp_dir);
+    make_file(evil, "evil");
+    make_file(out, "out");
+    _snwprintf(raw, MAX_PATH * 2, L"%ls\\vedit-%ls.job", jdir, GUID_A);
+    CHECK(write_raw(raw, d));
+    memset(&rp, 0, sizeof rp);
+    CHECK(vedit_recover(jdir, on_report, &rp) == 0 && rp.n[VEDIT_RECOVER_REFUSED] == 1);
+    CHECK(has_bytes(evil, "evil") && has_bytes(out, "out") && exists_w(raw));
+    DeleteFileW(raw);
+    DeleteFileW(evil);
+    DeleteFileW(out);
+    RemoveDirectoryW(d->temp_dir);
+
+    wchar_t notours[MAX_PATH * 2];
+    _snwprintf(notours, MAX_PATH * 2, L"%ls\\notours", dir);
+    CreateDirectoryW(notours, NULL);
+    _snwprintf(d->temp_dir, VEDIT_PATH, L"%ls", notours);
+    wcscpy(d->leaves[1], L"part1.mp4");
+    _snwprintf(out, MAX_PATH * 2, L"%ls\\out.mp4", notours);
+    make_file(out, "mine");
+    d->state = VEDIT_JOURNAL_WRITING;
+    CHECK(write_raw(raw, d));
+    memset(&rp, 0, sizeof rp);
+    CHECK(vedit_recover(jdir, on_report, &rp) == 0 && rp.n[VEDIT_RECOVER_REFUSED] == 1);
+    CHECK(has_bytes(out, "mine") && exists_w(raw));
+    DeleteFileW(raw);
+
+    /* A relative temporary folder. */
+    _snwprintf(d->temp_dir, VEDIT_PATH, L"rc\\.conqueror-edit-%ls", GUID_A);
+    _snwprintf(d->final_path, VEDIT_PATH, L"rc\\clip (edited).mp4");
+    CHECK(write_raw(raw, d));
+    memset(&rp, 0, sizeof rp);
+    CHECK(vedit_recover(jdir, on_report, &rp) == 0 && rp.n[VEDIT_RECOVER_REFUSED] == 1 && exists_w(raw));
+    DeleteFileW(raw);
+    /* A file with another name in the journal folder is not a journal. */
+    _snwprintf(raw, MAX_PATH * 2, L"%ls\\other.job", jdir);
+    make_file(raw, "x");
+    memset(&rp, 0, sizeof rp);
+    CHECK(vedit_recover(jdir, on_report, &rp) == 0 && rp.n[0] + rp.n[1] + rp.n[2] + rp.n[3] + rp.n[4] == 0);
+    CHECK(has_bytes(raw, "x"));
+    DeleteFileW(raw);
+    DeleteFileW(out);
+    RemoveDirectoryW(notours);
+    free(d);
+
+    CHECK(items_in_dir(jdir) == 0 && has_bytes(other, "other"));
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+}
+
 int main(void) {
     fx_begin(L"vedit");
     RUN(t_parse_time);
@@ -1139,6 +1708,13 @@ int main(void) {
     RUN(t_plan_encode_graph);
     RUN(t_plan_encode_inputs);
     RUN(t_plan_encode_presets);
+    RUN(t_progress_parse);
+    RUN(t_edl_open_undo);
+    RUN(t_plan_ext_rule);
+    RUN(t_replace_check);
+    RUN(t_journal_valid);
+    RUN(t_journal_round_trip);
+    RUN(t_recover);
     fx_end();
     return TEST_EXIT();
 }

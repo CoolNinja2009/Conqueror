@@ -656,7 +656,7 @@ static void frame(void) {
     ui_coder_frame();               /* the editor's loads and parse, before the keys */
     ui_vedit_frame();               /* the video editor's probes, export and play, before the keys */
     /* the close of the window asks first: the edit of the video editor, then the documents (ui_coder.c) */
-    bare_window_guard_close(ui_coder_unsaved() > 0 || ui_vedit_dirty());
+    bare_window_guard_close(ui_coder_unsaved() > 0 || ui_vedit_dirty() || ui_vedit_exporting());
     if (bare_window_close_asked()) ui_vedit_window_close();
     shortcuts();
     update_title();

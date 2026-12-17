@@ -183,11 +183,29 @@ never keeps a handle on a watched file.
   and at most each 2 s while a document shows. The folder watch finds the changes between these checks.
 - `coder reload` and `coder compare` do the same as the buttons.
 
+## Preview pane
+
+Every text file shows the editor in the preview pane (`src/ui_coder.c`, `ui_coder_preview_wants`).
+
+- The name gives a class: text (a known extension, a known whole name such as `LICENSE`, or a name that starts
+  with `.git`), binary (a known binary extension) or unknown. The content decides the result. The editor reads the
+  first 16 KB (`edfile_sniff`, `ED_LOAD_SNIFF`) and the verdict is text or binary. A cache of 128 entries keeps
+  the verdict, with the path, the size and the written time as the key.
+- A text name shows the empty editor frame with the file name at once. An unknown name shows a blank pane, and the
+  classic preview after 150 ms if the content is binary. The pane shows no large icon for a text file.
+- The full load starts 120 ms after the focus stops. `Opening "{name}"` shows 300 ms after the focus change.
+- The editor reads the two neighbours of the focus in advance (at most two requests), so the arrow keys are fast.
+- A large file shows the read-only large-file view in the pane (see below).
+- An archive entry shows the editor when its copy is ready. An entry larger than 16 MB gets no copy and keeps the
+  classic preview.
+- `CONQUEROR_PREVIEW_LOG=<file>` logs each state change (see `README.md`).
+
 ## Large-file mode
 
 A file larger than 16 MB, or with a line longer than 32,768 bytes, opens read-only in the large-file view
-(`src/ui_bigtext.c`, `src/ed/edbig.c`). A binary file still opens in the hex view. The pane shows the notice
-`"{name}" is {size}. It opens read-only in the editor.`, and the file opens in the workspace.
+(`src/ui_bigtext.c`, `src/ed/edbig.c`). A binary file still opens in the hex view. The preview pane shows the same
+read-only view (`ui_big_draw_preview`), with no tool row. "Open in editor" moves the view to the workspace. The pane
+shows the notice `"{name}" is {size}. It opens read-only in the editor.` only when the view cannot start.
 
 - One worker for each view finds the encoding in the first 64 KB and reads the file in parts of 1 MB. It keeps
   the start of each 1,024th line, and it counts LF, CRLF and CR. The scroll range grows during the scan, and the
