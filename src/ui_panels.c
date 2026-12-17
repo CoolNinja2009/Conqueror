@@ -4,6 +4,7 @@
  * to nothing and out of the mouse's way, so they can emerge from their button
  * and retarget smoothly when toggled quickly. */
 #include "app.h"
+#include "icons.h"
 #include "ui_commands.h"
 #include "ui_rules.h"
 #include "sizes.h"
@@ -468,7 +469,8 @@ void ui_preview(void) {
                     if (img) bare_box(.width = pw, .height = ph, .radius = L.liquid ? 14.0f : 4.0f, .image = img,
                                       .image_fit = BARE_FIT_COVER, .shadow = { 0, 8, 22, 0, BARE_RGBA(0, 0, 0, 80) });
                     else {
-                        BareImage big = shell_big_icon(e);
+                        BareImage big = fs_is_dir(e) ? icons_for_entry(t, e, 128) : 0;
+                        if (!big) big = shell_big_icon(e);
                         if (big) bare_box(.width = 128, .height = 128, .image = big);
                     }
                 }
@@ -754,6 +756,7 @@ void ui_overlays(void) {
     ui_settings_sheet();
     ui_getplayer_sheet();
     ui_rename_sheet();
+    ui_icons_sheet();
     ui_coder_sheet();
     ui_vedit_sheet();
     ui_ctx_overlay();

@@ -2,6 +2,7 @@
  * the list), This PC and its drives, Network.
  * A selection surface slides to the current location (glass in Liquid). */
 #include "app.h"
+#include "icons.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -103,19 +104,19 @@ void ui_sidebar(void) {
 
     Item items[64];   /* Home, 32 pins, This PC, 26 drives, Network */
     int n = 0;
-    items[n++] = (Item){ BARE_ID("side_home"), LOC_HOME, NULL, "Home", IC_HOME, 0, 0, true, -1 };
+    items[n++] = (Item){ BARE_ID("side_home"), LOC_HOME, NULL, "Home", IC_HOME, icons_object("home", 18), 0, true, -1 };
     int pinned_from = n;
     for (int i = 0; i < app.pin_count && n < 40; i++)
         items[n++] = (Item){ BARE_IDI("side_place", (uint32_t)i), LOC_DIR, app.pins[i].path, app.pins[i].name,
-                             app.pins[i].glyph, shell_path_icon(app.pins[i].path, false), 0, true, -1, true };
+                             app.pins[i].glyph, icons_for_location(app.pins[i].path, 18), 0, true, -1, true };
     int pc_from = n;
-    items[n++] = (Item){ BARE_ID("side_pc"), LOC_THISPC, NULL, "This PC", IC_PC, 0, 0, true, -1 };
+    items[n++] = (Item){ BARE_ID("side_pc"), LOC_THISPC, NULL, "This PC", IC_PC, icons_object("pc", 18), 0, true, -1 };
     for (int i = 0; i < dn && n < 62; i++)
         items[n++] = (Item){ BARE_IDI("side_drive", (uint32_t)i), LOC_DIR, drives[i].root, drives[i].label, IC_DRIVE,
-                             shell_drive_icon(drives[i].root, false), 14, drives[i].ready || drives[i].type == 4,
+                             icons_for_drive(drives[i].root, (int)drives[i].type, 18), 14, drives[i].ready || drives[i].type == 4,
                              drives[i].total ? 1.0f - (float)((double)drives[i].free / (double)drives[i].total) : -1.0f };
     int net_from = n;
-    items[n++] = (Item){ BARE_ID("side_net"), LOC_HOME, NULL, "Network", IC_NETWORK, 0, 0, false, -1 };
+    items[n++] = (Item){ BARE_ID("side_net"), LOC_HOME, NULL, "Network", IC_NETWORK, icons_object("network", 18), 0, false, -1 };
 
     int sel = -1;
     for (int i = 0; i < n && sel < 0; i++)
