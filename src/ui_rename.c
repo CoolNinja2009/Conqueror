@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "app.h"
+#include "icons.h"
 #include "rename.h"
 
 #define FIELD 256
@@ -125,6 +126,7 @@ static void apply(void) {
         if (names[i] && !errs[i] && moved && olds && k < done) {
             moved[k] = now[i];
             olds[k] = path_leaf(R.paths[i]);
+            icons_moved(R.paths[i], now[i]);   /* a folder keeps the icon it was given */
             k++;
         }
         if (names[i] && errs[i] && first_err < 0) first_err = i;

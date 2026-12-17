@@ -5,6 +5,7 @@
  * active one; the tool bar is one glass capsule. Normal: Explorer's tabs in
  * the title bar and a flat tool bar. */
 #include "app.h"
+#include "icons.h"
 #include "remoteview.h"
 #include "rpath.h"
 
@@ -67,9 +68,10 @@ static void caption_buttons(void) {
 /* ---- tabs ---------------------------------------------------------------------------------- */
 
 static void tab_glyph(const Tab *t, float size, BareColor c) {
-    if (t->kind == LOC_HOME) { ui_icon(IC_HOME, size - 2, c); return; }
-    if (t->kind == LOC_THISPC) { ui_icon(IC_PC, size - 2, c); return; }
-    BareImage img = path_is_root(t->path) ? shell_drive_icon(t->path, false) : shell_folder_type()->icon;
+    BareImage img = t->kind == LOC_HOME ? icons_object("home", size)
+                  : t->kind == LOC_THISPC ? icons_object("pc", size) : icons_for_location(t->path, size);
+    if (!img && t->kind == LOC_HOME) { ui_icon(IC_HOME, size - 2, c); return; }
+    if (!img && t->kind == LOC_THISPC) { ui_icon(IC_PC, size - 2, c); return; }
     if (img) bare_box(.width = size, .height = size, .image = img);
     else ui_icon(IC_FOLDER, size - 2, c);
 }

@@ -258,6 +258,15 @@ What's saved now:
   down. Up to 32 pins. Until you change the list, it is the known folders (Desktop, Downloads, and so on).
   A pinned known folder is kept as that folder (`known:music`), not a path, so it opens wherever Windows and
   Explorer have it, even after it's moved (Properties > Location), and a pin saved with its old place follows too.
+- **Folder icons:** Conqueror draws its own folder, drive and place icons (`res/icons.pack`, made by
+  `tools/make_folder_icons.py`). To give folders an icon of their own, right-click them (or a folder's empty
+  space) and choose Change icon…, or type `:icon`. Choose one of 15 colours and one of more than 100 emblems,
+  or choose a picture of your own (PNG, ICO, JPEG, BMP, GIF, WebP or TIFF). Conqueror keeps a copy of the
+  picture in its state folder. Use the standard icon removes the folder's own icon. Only Conqueror shows these
+  icons: the folder is not changed, so Explorer shows the standard icon. A folder that you rename in Conqueror
+  keeps its icon. Settings > Appearance > Folder icons has two styles. Colourful (the default) gives each known
+  folder its own colour, and shows small icons (32 px or less) as coloured tiles with a large white emblem.
+  Classic shows blue folders with the emblem pressed into the front, at every size.
 - **Tabs:** the open tabs come back at the next start, each with its Back and Forward history, the focused
   item and the scroll position, and the same tab active. A folder given on the command line opens as one more
   tab. Turn this off with *Restore previous session* in the dock's More menu, or from Ctrl+K. A tab whose
@@ -672,6 +681,8 @@ typed text, by frame) work here too. In `text`, a backslash before a `;` types t
 | `src/look.c` | The two appearances' colours, glass and motion; shared buttons |
 | `src/ui_chrome.c` | Tabs, window buttons, tool bar (Normal) and folder header (Liquid), address field |
 | `src/ui_side.c` | Navigation pane |
+| `src/icons.c` | Conqueror's folder, drive and place icons, and the icons people give folders |
+| `src/ui_icons.c` | The Change icon sheet: colours, emblems, a picture of your own |
 | `src/ui_files.c` | Folder states, details, thumbnails, Home and This PC |
 | `src/ops.c` | File operations: name checks, New folder, Rename, Delete through the shell (IFileOperation) |
 | `src/ui_panels.c` | Main panel, dock and command bar, menus, preview, overlays |

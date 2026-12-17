@@ -165,6 +165,8 @@ add_executable(Conqueror WIN32
     src/main.c
     src/look.c
     src/shell.c
+    src/icons.c
+    src/ui_icons.c
     src/shell_menu.c
     src/shell_recent.c
     src/pins.c
@@ -228,6 +230,10 @@ endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/brand.png")
     target_compile_definitions(Conqueror PRIVATE SPLORER_HAS_BRAND)
     set_property(SOURCE src/app.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/brand.png")
+endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/icons.pack")
+    target_compile_definitions(Conqueror PRIVATE CONQUEROR_HAS_ICON_PACK)
+    set_property(SOURCE src/app.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/icons.pack")
 endif()
 if(MSVC)
     target_link_options(ConquerorPlayer PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO)

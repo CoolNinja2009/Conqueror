@@ -338,6 +338,26 @@ Notes:
 
 ---
 
+## 9. Folder icons (`folder_icons`)
+
+Migration 13 ("folder icons") makes this table. `src/icons.c` reads it one time, at start (`db_call`). After that, the table in memory is the source of truth, and each change goes to the database through `db_post`.
+
+```sql
+CREATE TABLE folder_icons (
+  path       TEXT    PRIMARY KEY COLLATE NOCASE,
+  spec       TEXT    NOT NULL,
+  updated_at INTEGER NOT NULL
+) WITHOUT ROWID;
+```
+
+- **path**: the normalised full path of the folder (or drive root).
+- **spec**: `lib:<colour>` or `lib:<colour>/<emblem>` for a library icon (the names are in `src/icons_table.h`), or `file:<path>` for a picture of the user's own. Conqueror copies the picture into `<state folder>\icons\<hash>.<ext>` first, and `path` names the copy. The copy is named by a hash of its bytes, so the same picture is kept one time.
+- **Renames**: a rename in Conqueror moves the row of the folder, and the rows of the folders in it, to the new path. A move or a rename in another program does not.
+- The folder itself does not change, so Explorer and other programs do not show these icons.
+- **Style**: the setting `folder_icons.style` (table `settings`) is `colourful` or `classic`. When the key is not there, the style is `colourful`.
+
+---
+
 ## Scope note: other SQLite tables in `PRODUCT_SPEC.md`
 
 `PRODUCT_SPEC.md` also calls for a per-user fallback filename index (`search_roots` / `fallback_entries`) and cached recursive folder sizes (`folder_sizes`). Keeping those rebuildable tables in a separate `cache.db` (with its own `schema_migrations`) is recommended so users or low-disk cleanup can purge caches independently of `state.db`.

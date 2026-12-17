@@ -172,6 +172,14 @@ static const Migration migrations[] = {
       "  action TEXT NOT NULL, src_path TEXT, dst_path TEXT,"
       "  outcome TEXT NOT NULL CHECK (outcome IN ('done','skipped','failed')), error_code INTEGER);"
       "CREATE INDEX idx_rule_run_items_run ON rule_run_items(run_id);" },
+    { 13, "folder icons",
+      /* The icon a person gave a folder in Conqueror (icons.c): "lib:<colour>/<emblem>", or "file:<path>" of a
+       * picture copied into the state folder. path: the normalised full path. */
+      "CREATE TABLE folder_icons ("
+      "  path       TEXT    PRIMARY KEY COLLATE NOCASE,"
+      "  spec       TEXT    NOT NULL,"
+      "  updated_at INTEGER NOT NULL"
+      ") WITHOUT ROWID;" },
 };
 
 

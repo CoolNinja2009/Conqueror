@@ -6,6 +6,7 @@
 #include "ui_commands.h"
 #include "ui_rules.h"
 #include "ui_net.h"
+#include "icons.h"
 #include "plat/plat_ui.h"
 
 #include <stdio.h>
@@ -93,6 +94,8 @@ static const CmdDef table[] = {
       { FOLDER_OPT("folder") }, 1 },
 
     /* archives */
+    { UC_FOLDER_ICON, "icon", NULL, "Change icon\xE2\x80\xA6", "Gives the selected folders, or this folder, an icon in Conqueror.",
+      "", IC_COLOR, SEL, { PATHS("folders") }, 1 },
     { UC_ARC_ZIP, "archive", "zip", "Quick ZIP", "Puts the selection in a new ZIP file, after a review.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
     { UC_ARC_7Z, "archive", "7z", "Quick 7z", "Puts the selection in a new 7z file, after a review.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
     { UC_ARC_COMPRESS, "archive", "compress", "Compress\xE2\x80\xA6", "Shows every option to make an archive of the selection.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
@@ -428,6 +431,7 @@ static bool disk_only(int id) {
     case UC_TERMINAL: case UC_PROMPT: case UC_CODE: case UC_FOLDER_PROPERTIES: case UC_PROPERTIES: case UC_NEW_FOLDER:
     case UC_SIZE_CALC: case UC_SIZE_RECALC: case UC_SEARCH_INCLUDE: case UC_CONTENTS: case UC_WATCHED: case UC_UNWATCH:
     case UC_PLAY: case UC_PLAY_OVER: case UC_MORE: case UC_CUT: case UC_COPY: case UC_COPY_PATH: case UC_OPEN_WITH:
+    case UC_FOLDER_ICON:
         return true;
     default:
         return false;
@@ -727,6 +731,20 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
             if (pin + d < 0 || pin + d >= app.pin_count) ok = false;
             else pins_move(pin, d);
         }
+        break;
+    }
+    case UC_FOLDER_ICON: {
+        /* the folders among the items; none: the folder of the tab */
+        items_get(&it, t, paths, n, argv, argc, 0);
+        const wchar_t *dirs[64];
+        int k = 0;
+        for (int i = 0; i < it.n && k < countof(dirs); i++) {
+            uint32_t a = plat_attrs(it.list[i]);
+            if (a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY)) dirs[k++] = it.list[i];
+        }
+        if (!k && !it.n && t && t->kind == LOC_DIR && t->path) dirs[k++] = t->path;
+        if (k) ui_icons_open(dirs, k);
+        else { app_toast("Select a folder first"); ok = false; }
         break;
     }
 

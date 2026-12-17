@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "app.h"
+#include "icons.h"
 #include "sizes.h"
 #include "db.h"
 #include "player.h"
@@ -149,6 +150,14 @@ static void appearance(void) {
                                   : "Full: panels, menus and indicators move, whatever Windows' setting is.",
                         motions, 3, app.motion);
         if (mo >= 0) { app.motion = mo; app.reduced_motion = app_reduced_motion(); look_update(); }
+        divider();
+        static const char *const folder_styles[] = { "Colourful", "Classic" };
+        int fs = choice("set_folder_icons", "Folder icons",
+                        icons_style() == ICON_STYLE_CLASSIC
+                            ? "Classic: blue folders, with the emblem pressed into the front."
+                            : "Colourful: each known folder has its own colour. Small icons are tiles with a large emblem.",
+                        folder_styles, 2, icons_style());
+        if (fs >= 0) icons_set_style(fs);
     }
     group_label("Liquid glass");
     CARD() {

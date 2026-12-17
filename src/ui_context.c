@@ -330,6 +330,11 @@ static void items_menu(Tab *t) {
             }
         }
     }
+    if (n > 0 && any_dir && !any_file && row("cx_icon", IC_COLOR, "Change icon\xE2\x80\xA6", "", true)) {
+        close_menu();
+        ui_cmd_on(UC_FOLDER_ICON, t, (const wchar_t *const *)paths, n);
+        return;
+    }
     if (C.kind == CTX_ITEMS && t && n == 1 && tab_searching(t) && e &&
         row("cx_loc", IC_FOLDER, "Open file location", "Ctrl+Enter", true)) {
         close_menu();
@@ -512,6 +517,12 @@ static void space_menu(Tab *t) {
             ui_cmd(pin < 0 ? UC_PIN_ADD : UC_PIN_REMOVE, t);
             return;
         }
+    }
+    if (t->path && row("cx_icon_here", IC_COLOR, "Change icon\xE2\x80\xA6", "", true)) {
+        const wchar_t *one[] = { t->path };
+        close_menu();
+        ui_cmd_on(UC_FOLDER_ICON, t, one, 1);
+        return;
     }
     if (row("cx_prop", IC_INFO, "Properties", "", t->path != NULL)) { close_menu(); ui_cmd(UC_FOLDER_PROPERTIES, t); return; }
     sep();

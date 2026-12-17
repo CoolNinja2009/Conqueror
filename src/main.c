@@ -12,6 +12,7 @@
 #include "catalog.h"
 #include "clip.h"
 #include "db.h"
+#include "icons.h"
 #include "posters.h"
 
 #include <stdarg.h>
@@ -433,14 +434,14 @@ static void cycle_focus(bool back) {
 
 bool app_sheet_open(void) {
     return ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_arc_sheet_open() || ui_remote_sheet_open() || ui_history_sheet_open() ||
-           ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || app.review_open || ui_ctx_open() ||
+           ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || ui_icons_open_now() || app.review_open || ui_ctx_open() ||
            ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open() || ui_vedit_sheet_open();
 }
 
 static void shortcuts(void) {
     Tab *t = active_tab();
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
-        !ui_history_sheet_open() && !ui_settings_open_now() && !ui_getplayer_open() && !ui_rename_open_now() &&
+        !ui_history_sheet_open() && !ui_settings_open_now() && !ui_getplayer_open() && !ui_rename_open_now() && !ui_icons_open_now() &&
         !ui_arc_sheet_open() && !ui_remote_sheet_open() && !ui_rules_sheet_open() && !ui_coder_sheet_open() && !ui_vedit_sheet_open()) {
         ui_palette_toggle();
         return;
@@ -797,8 +798,8 @@ int main(void) {
     app.place_count = shell_places(app.places, countof(app.places));
     mark("places");
     pins_load();
-    for (int i = 0; i < app.pin_count; i++) shell_path_icon_prefetch(app.pins[i].path);
-    mark("pin icons");
+    icons_load();   /* the icons people gave folders; the pins draw Conqueror's own icons, not the shell's */
+    mark("folder icons");
     search_roots_load();
     views_load();
     history_load();

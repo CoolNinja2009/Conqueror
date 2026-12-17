@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "app.h"
+#include "icons.h"
 #include "plat/plat_ui.h"
 #include "addr.h"
 #include "ops.h"
@@ -495,6 +496,7 @@ static void submit_name(void) {
         old_name[countof(old_name) - 1] = 0;
         if (!path_parent(S.path, parent, ADDR_MAX) || !path_join(now, ADDR_MAX, parent, wname)) now[0] = 0;
     }
+    if (!made && now[0]) icons_moved(S.path, now);   /* a folder keeps the icon it was given */
     close_sheet();
     app_toast(made ? "Created \"%s\"" : "Renamed to \"%s\"", name);
     if (now[0]) {

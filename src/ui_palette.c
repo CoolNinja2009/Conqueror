@@ -7,6 +7,7 @@
  *
  * Keys: Up/Down, Enter, Esc. A click outside closes it. */
 #include "app.h"
+#include "icons.h"
 #include "ui_commands.h"
 
 #include <stdio.h>
@@ -123,10 +124,10 @@ static void rank(void) {
         }
     }
     for (int i = 0; i < app.place_count; i++)
-        add(G_PLACE, app.places[i].glyph, app.places[i].name, "", i, shell_path_icon(app.places[i].path, false));
+        add(G_PLACE, app.places[i].glyph, app.places[i].name, "", i, icons_for_folder(app.places[i].path, 18));
     P.drive_count = shell_drives(P.drives, 26);
     for (int i = 0; i < P.drive_count; i++)
-        if (P.drives[i].ready) add(G_DRIVE, IC_DRIVE, P.drives[i].label, "", i, shell_drive_icon(P.drives[i].root, false));
+        if (P.drives[i].ready) add(G_DRIVE, IC_DRIVE, P.drives[i].label, "", i, icons_for_drive(P.drives[i].root, (int)P.drives[i].type, 18));
     for (int i = 0; i < app.tab_count; i++)
         if (i != app.active && app.tabs[i]->title[0]) add(G_TAB, IC_TILES, app.tabs[i]->title, "", i, 0);
     for (int i = 0; i < cmd_count(); i++) {

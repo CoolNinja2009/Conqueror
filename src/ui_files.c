@@ -12,6 +12,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include "app.h"
+#include "icons.h"
 #include "arcview.h"
 #include "posters.h"
 #include "play/mpvlib.h"
@@ -512,7 +513,9 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
             bare_row(.width = details ? t->col_w[COL_NAME] : BARE_GROW, .gap = 10,
                      .pad = { 0, 8, 0, 10 }, .align = BARE_CENTER, .a11y = { .role = details ? BARE_ROLE_CELL : 0 }) {
                 float is = L.liquid ? 24.0f : 20.0f;
-                if (ty->icon) bare_box(.width = is, .height = is, .image = ty->icon);
+                BareImage folder = icons_for_entry(t, e, is);
+                if (folder) bare_box(.width = is, .height = is, .image = folder);
+                else if (ty->icon) bare_box(.width = is, .height = is, .image = ty->icon);
                 else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 16, L.muted);
                 bare_text(e->name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
@@ -870,7 +873,8 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                              .passthrough = true);
                 }
             } else {
-                BareImage big = shell_big_icon(e);
+                BareImage big = fs_is_dir(e) ? icons_for_entry(t, e, 96) : 0;
+                if (!big) big = shell_big_icon(e);
                 if (big) bare_box(.width = 96, .height = 96, .image = big);
                 else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 56, L.muted);
             }
@@ -1015,8 +1019,8 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
             if (d->ready) tab_go(t, LOC_DIR, d->root, NULL);
             else app_toast("%s isn't ready", d->label);
         }
-        BareImage img = shell_drive_icon(d->root, true);
-        if (img) bare_box(.width = 44, .height = 44, .image = img);
+        BareImage img = icons_for_drive(d->root, (int)d->type, 48);
+        if (img) bare_box(.width = 48, .height = 48, .image = img);
         else ui_icon(IC_DRIVE, 30, L.muted);
         bare_column(.width = BARE_GROW, .gap = 6) {
             bare_text(d->label, .font = app.font, .size = L.font + 0.5f, .weight = BARE_SEMIBOLD, .color = L.text,
@@ -1058,8 +1062,8 @@ static void place_card(Tab *t, const Place *p, int i, float w) {
         NavState ns = ui_nav_page(id, bare_this().rect);
         if (bare_this().double_clicked || (L.liquid && bare_this().clicked) || ns.activate) tab_go(t, LOC_DIR, p->path, NULL);
         if (bare_this().right_clicked || ns.menu) ui_ctx_path(p->path, true);
-        BareImage img = shell_path_icon(p->path, true);
-        if (img) bare_box(.width = 36, .height = 36, .image = img);
+        BareImage img = icons_for_folder(p->path, 40);
+        if (img) bare_box(.width = 40, .height = 40, .image = img);
         else ui_icon(p->glyph, 24, L.muted);
         bare_column(.width = BARE_GROW, .gap = 2) {
             bare_text(p->name, .font = app.font, .size = L.font + 0.5f, .weight = BARE_SEMIBOLD, .color = L.text,

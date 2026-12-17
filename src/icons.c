@@ -1,0 +1,660 @@
+/* icons.c: Conqueror's own folder, drive and place icons, and the icons people give folders (see icons.h).
+ *
+ * res/icons.pack holds whole folders in each colour ("base/blue"), emblems as masks ("emb/music") and whole
+ * icons ("obj/drive"). A library folder is made here: the emblem is pressed into the folder's front as
+ * tools/make_folder_icons.py does it for its preview (a light edge below the emblem, a fill in a darker tone of
+ * the folder, a thin shadow along its top edges). In the Colourful style, a small icon with an emblem is a tile
+ * ("tile/blue") with the glyph ("glyph/music") on it. Each picture is made once for each size and kept: 64, 128
+ * or 256 px, or the exact pixel size up to 32 px, so that small icons are sharp. All are scaled down from 256 with
+ * the alpha as the weight. */
+#include "app.h"
+#include "icons.h"
+#include "db.h"
+#include "util.h"
+#include "rpath.h"
+#include "plat/plat_file.h"
+#include "plat/plat_paths.h"
+#include "plat/plat_shell.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wctype.h>
+
+#include "icons_table.h"
+
+int               icons_colour_count(void) { return countof(icon_colours); }
+const IconColour *icons_colour(int i) { return i >= 0 && i < countof(icon_colours) ? &icon_colours[i] : NULL; }
+int               icons_emblem_count(void) { return countof(icon_emblems); }
+const IconEmblem *icons_emblem(int i) { return i >= 0 && i < countof(icon_emblems) ? &icon_emblems[i] : NULL; }
+
+static const IconColour *colour_by_key(const char *key, size_t n) {
+    for (int i = 0; i < countof(icon_colours); i++)
+        if (strlen(icon_colours[i].key) == n && !strncmp(icon_colours[i].key, key, n)) return &icon_colours[i];
+    return NULL;
+}
+
+static bool emblem_known(const char *key) {
+    for (int i = 0; i < countof(icon_emblems); i++)
+        if (!strcmp(icon_emblems[i].key, key)) return true;
+    return false;
+}
+
+/* ---- the pack ------------------------------------------------------------------------------------------------ */
+
+enum { PACK_RGBA = 0, PACK_MASK = 1, PACK_SIZE = 256 };
+
+static const unsigned char *pack;
+static int pack_size, pack_count;
+static bool pack_tried;
+
+static uint32_t u32_at(const unsigned char *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+static bool pack_open(void) {
+    if (pack_tried) return pack != NULL;
+    pack_tried = true;
+    int size = 0;
+    const unsigned char *p = plat_shell_app_data(3, &size);
+    if (!p || size < 12 || memcmp(p, "CQIC", 4) || u32_at(p + 4) != 1) return false;
+    int count = (int)u32_at(p + 8);
+    if (count <= 0 || 12 + (int64_t)count * 44 > size) return false;
+    pack = p;
+    pack_size = size;
+    pack_count = count;
+    return true;
+}
+
+/* The decoded pixels of an entry (RGBA8, 256 x 256), malloc'd; NULL when it is not in the pack. */
+static unsigned char *pack_pixels(const char *name) {
+    if (!pack_open()) return NULL;
+    for (int i = 0; i < pack_count; i++) {
+        const unsigned char *e = pack + 12 + i * 44;
+        if (strncmp((const char *)e, name, 32)) continue;
+        uint32_t at = u32_at(e + 36), n = u32_at(e + 40);
+        if ((int64_t)at + n > pack_size) return NULL;
+        int w = 0, h = 0;
+        unsigned char *px = bare_image_decode(pack + at, (int)n, &w, &h);
+        if (px && (w != PACK_SIZE || h != PACK_SIZE)) { free(px); px = NULL; }
+        return px;
+    }
+    return NULL;
+}
+
+/* ---- making pictures ----------------------------------------------------------------------------------------- */
+
+/* The last folder colour decoded: the picker makes every emblem in one colour, so it is decoded once. */
+static char base_key[32];
+static unsigned char *base_px;
+
+static unsigned char *base_copy(const char *colour) {
+    if (!base_px || strcmp(base_key, colour)) {
+        free(base_px);
+        char name[48];
+        snprintf(name, sizeof name, "base/%s", colour);
+        base_px = pack_pixels(name);
+        snprintf(base_key, sizeof base_key, "%s", base_px ? colour : "");
+    }
+    if (!base_px) return NULL;
+    unsigned char *px = malloc(PACK_SIZE * PACK_SIZE * 4);
+    if (px) memcpy(px, base_px, PACK_SIZE * PACK_SIZE * 4);
+    return px;
+}
+
+static float chan(uint32_t rgb, int shift) { return (float)((rgb >> shift) & 255); }
+
+/* Presses the emblem into the folder (keep it the same as press() in tools/make_folder_icons.py). */
+static void press(unsigned char *px, const unsigned char *mask, const IconColour *c) {
+    const int n = PACK_SIZE;
+    for (int y = 0; y < n; y++) {
+        float t = (float)(y - ICON_EMBLEM_TOP) / ICON_EMBLEM_SIZE;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        float fill[3];
+        for (int k = 0; k < 3; k++) {
+            int shift = 16 - 8 * k;
+            fill[k] = chan(c->emb_top, shift) * (1 - t) + chan(c->emb_bottom, shift) * t;
+        }
+        for (int x = 0; x < n; x++) {
+            float m = mask[(y * n + x) * 4] / 255.0f;
+            float up = y >= 2 ? mask[((y - 2) * n + x) * 4] / 255.0f : 0;
+            float below = up - m;               /* the emblem two pixels up, and not here: its light edge */
+            float top = m - up;                 /* here, and not two pixels up: its top edge */
+            unsigned char *p = px + (y * n + x) * 4;
+            if (m <= 0 && below <= 0) continue;
+            float a = p[3] / 255.0f;
+            float rgb[3] = { (float)p[0], (float)p[1], (float)p[2] };
+            if (below > 0) {
+                float w = below * 0.55f * a;
+                for (int k = 0; k < 3; k++) rgb[k] = rgb[k] * (1 - w) + 255 * w;
+            }
+            float f = m * 0.92f;
+            for (int k = 0; k < 3; k++) rgb[k] = rgb[k] * (1 - f) + fill[k] * f;
+            if (top > 0)
+                for (int k = 0; k < 3; k++) rgb[k] *= 1 - top * 0.22f;
+            for (int k = 0; k < 3; k++) p[k] = (unsigned char)(rgb[k] + 0.5f);
+        }
+    }
+}
+
+/* Half the size, with the alpha as the weight, so the edges do not go dark. */
+static unsigned char *halve(const unsigned char *px, int n) {
+    int h = n / 2;
+    unsigned char *out = malloc((size_t)h * h * 4);
+    if (!out) return NULL;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < h; x++) {
+            float sum[3] = { 0 }, asum = 0;
+            for (int dy = 0; dy < 2; dy++)
+                for (int dx = 0; dx < 2; dx++) {
+                    const unsigned char *p = px + ((y * 2 + dy) * n + x * 2 + dx) * 4;
+                    float a = p[3];
+                    asum += a;
+                    for (int k = 0; k < 3; k++) sum[k] += p[k] * a;
+                }
+            unsigned char *o = out + (y * h + x) * 4;
+            for (int k = 0; k < 3; k++) o[k] = asum > 0 ? (unsigned char)(sum[k] / asum + 0.5f) : 0;
+            o[3] = (unsigned char)(asum / 4 + 0.5f);
+        }
+    return out;
+}
+
+/* n x n to m x m (m < n < 2m): each pixel of the result is the mean of the area it covers, with the alpha as the
+ * weight. */
+static unsigned char *shrink(const unsigned char *px, int n, int m) {
+    unsigned char *out = malloc((size_t)m * m * 4);
+    if (!out) return NULL;
+    float step = (float)n / m;
+    for (int y = 0; y < m; y++) {
+        float y0 = y * step, y1 = y0 + step;
+        for (int x = 0; x < m; x++) {
+            float x0 = x * step, x1 = x0 + step;
+            float sum[3] = { 0 }, asum = 0, wsum = 0;
+            for (int sy = (int)y0; sy < n && sy < y1; sy++) {
+                float wy = (sy + 1 < y1 ? sy + 1 : y1) - (sy > y0 ? sy : y0);
+                for (int sx = (int)x0; sx < n && sx < x1; sx++) {
+                    float w = wy * ((sx + 1 < x1 ? sx + 1 : x1) - (sx > x0 ? sx : x0));
+                    const unsigned char *p = px + (sy * n + sx) * 4;
+                    float a = p[3] * w;
+                    asum += a;
+                    wsum += w;
+                    for (int k = 0; k < 3; k++) sum[k] += p[k] * a;
+                }
+            }
+            unsigned char *o = out + (y * m + x) * 4;
+            for (int k = 0; k < 3; k++) o[k] = asum > 0 ? (unsigned char)(sum[k] / asum + 0.5f) : 0;
+            o[3] = wsum > 0 ? (unsigned char)(asum / wsum + 0.5f) : 0;
+        }
+    }
+    return out;
+}
+
+/* 256 px pixels to an image of `level` px; frees px. */
+static BareImage image_at(unsigned char *px, int level) {
+    int n = PACK_SIZE;
+    while (px && n / 2 >= level) {
+        unsigned char *half = halve(px, n);
+        free(px);
+        px = half;
+        n /= 2;
+    }
+    if (px && n > level) {
+        unsigned char *exact = shrink(px, n, level);
+        free(px);
+        px = exact;
+        n = level;
+    }
+    BareImage img = px ? bare_image_from_pixels(n, n, px) : 0;
+    free(px);
+    return img;
+}
+
+static int level_for(float px) {
+    float need = px * bare_pixel_scale();
+    if (need <= 32) return need < 8 ? 8 : (int)(need + 0.99f);
+    return need <= 64 ? 64 : need <= 128 ? 128 : 256;
+}
+
+/* ---- the style ------------------------------------------------------------------------------------------------ */
+
+static int style = ICON_STYLE_COLOURFUL;
+
+int icons_style(void) { return style; }
+
+void icons_set_style(int s) {
+    if (s == style || (s != ICON_STYLE_COLOURFUL && s != ICON_STYLE_CLASSIC)) return;
+    style = s;
+    db_set_text("folder_icons.style", s == ICON_STYLE_CLASSIC ? "classic" : "colourful");
+}
+
+/* A tile in place of a folder: the Colourful style, an emblem, and a small icon. */
+static bool tile_for(const char *spec, float px) {
+    return style == ICON_STYLE_COLOURFUL && strchr(spec, '/') && px <= 32;
+}
+
+/* ---- the cache of made pictures --------------------------------------------------------------------------- */
+
+typedef struct Made { char *key; int level; BareImage img; } Made;
+static Made made[1024];
+static int made_count;
+
+/* A few pictures each frame, so that opening the picker never holds a frame up. */
+static double budget_time = -1;
+static int budget_used;
+
+static bool budget_take(void) {
+    double now = bare_time();
+    if (now != budget_time) { budget_time = now; budget_used = 0; }
+    if (budget_used >= 8) { bare_wake(); return false; }
+    budget_used++;
+    return true;
+}
+
+static uint32_t hash_key(const char *key, int level) {
+    uint32_t h = 2166136261u ^ (uint32_t)level;
+    for (const char *s = key; *s; s++) h = (h ^ (unsigned char)*s) * 16777619u;
+    return h;
+}
+
+static Made *made_find(const char *key, int level, bool add) {
+    uint32_t h = hash_key(key, level);
+    for (int k = 0; k < countof(made); k++) {
+        Made *m = &made[(h + (uint32_t)k) & (countof(made) - 1)];
+        if (!m->key) {
+            if (!add || made_count >= countof(made) * 3 / 4) return NULL;
+            m->key = _strdup(key);
+            if (!m->key) return NULL;
+            m->level = level;
+            made_count++;
+            return m;
+        }
+        if (m->level == level && !strcmp(m->key, key)) return m;
+    }
+    return NULL;
+}
+
+static BareImage make_folder(const char *spec, int level) {
+    const char *slash = strchr(spec, '/');
+    size_t clen = slash ? (size_t)(slash - spec) : strlen(spec);
+    const IconColour *c = colour_by_key(spec, clen);
+    if (!c) return 0;
+    unsigned char *px = base_copy(c->key);
+    if (!px) return 0;
+    if (slash && slash[1]) {
+        char name[48];
+        snprintf(name, sizeof name, "emb/%s", slash + 1);
+        unsigned char *mask = pack_pixels(name);
+        if (mask) press(px, mask, c);
+        free(mask);
+    }
+    return image_at(px, level);
+}
+
+/* Puts the glyph on the tile (keep it the same as on_tile() in tools/make_folder_icons.py). */
+static BareImage make_tile(const char *spec, int level) {
+    const char *slash = strchr(spec, '/');
+    const IconColour *c = slash ? colour_by_key(spec, (size_t)(slash - spec)) : NULL;
+    if (!c) return 0;
+    char name[48];
+    snprintf(name, sizeof name, "tile/%s", c->key);
+    unsigned char *px = pack_pixels(name);
+    snprintf(name, sizeof name, "glyph/%s", slash + 1);
+    unsigned char *mask = px ? pack_pixels(name) : NULL;
+    if (mask)
+        for (int i = 0; i < PACK_SIZE * PACK_SIZE; i++) {
+            float m = mask[i * 4] / 255.0f;
+            if (m <= 0) continue;
+            unsigned char *p = px + i * 4;
+            for (int k = 0; k < 3; k++) p[k] = (unsigned char)(p[k] * (1 - m) + chan(c->glyph, 16 - 8 * k) * m + 0.5f);
+        }
+    free(mask);
+    return image_at(px, level);
+}
+
+BareImage icons_folder(const char *spec, float px) {
+    if (!spec || !spec[0]) return 0;
+    int level = level_for(px);
+    bool tile = tile_for(spec, px);
+    char key[80];
+    snprintf(key, sizeof key, "%s%s", tile ? "tile:" : "", spec);
+    Made *m = made_find(key, level, false);
+    if (m) return m->img;
+    if (!budget_take()) return 0;
+    m = made_find(key, level, true);
+    BareImage img = tile ? make_tile(spec, level) : make_folder(spec, level);
+    if (m) m->img = img;   /* the cache is full: made each time (it never is) */
+    return img;
+}
+
+BareImage icons_object(const char *name, float px) {
+    char key[48];
+    snprintf(key, sizeof key, "obj/%s", name);
+    int level = level_for(px);
+    Made *m = made_find(key, level, false);
+    if (m) return m->img;
+    if (!budget_take()) return 0;
+    m = made_find(key, level, true);
+    BareImage img = image_at(pack_pixels(key), level);
+    if (m) m->img = img;
+    return img;
+}
+
+BareImage icons_spec(const char *spec, float px) {
+    if (!spec) return 0;
+    if (!strncmp(spec, "lib:", 4)) return icons_folder(spec + 4, px);
+    if (!strncmp(spec, "file:", 5)) {
+        int level = level_for(px);
+        /* the middle square of the picture */
+        return bare_picture(spec + 5, .width = level, .height = level, .still = true);
+    }
+    return 0;
+}
+
+/* ---- the icons people chose ---------------------------------------------------------------------------------- */
+
+typedef struct Own { wchar_t *path; char *spec; } Own;
+static Own *own;
+static int own_count, own_cap;
+
+static void norm(const wchar_t *path, wchar_t *out, int cap) {
+    if (!path_normalize(out, cap, path)) {
+        wcsncpy(out, path, (size_t)cap - 1);
+        out[cap - 1] = 0;
+    }
+}
+
+static int own_find(const wchar_t *n) {
+    for (int i = 0; i < own_count; i++)
+        if (!_wcsicmp(own[i].path, n)) return i;
+    return -1;
+}
+
+static bool own_put(const wchar_t *n, const char *spec) {
+    int i = own_find(n);
+    if (i >= 0) {
+        char *s = _strdup(spec);
+        if (!s) return false;
+        free(own[i].spec);
+        own[i].spec = s;
+        return true;
+    }
+    if (own_count == own_cap) {
+        int cap = own_cap ? own_cap * 2 : 16;
+        Own *o = realloc(own, sizeof *o * (size_t)cap);
+        if (!o) return false;
+        own = o;
+        own_cap = cap;
+    }
+    Own *o = &own[own_count];
+    o->path = w_dup(n);
+    o->spec = _strdup(spec);
+    if (!o->path || !o->spec) { free(o->path); free(o->spec); return false; }
+    own_count++;
+    return true;
+}
+
+static void own_drop(const wchar_t *n) {
+    int i = own_find(n);
+    if (i < 0) return;
+    free(own[i].path);
+    free(own[i].spec);
+    own[i] = own[--own_count];
+}
+
+static bool load_job(sqlite3 *db, void *ctx) {
+    (void)ctx;
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(db, "SELECT path, spec FROM folder_icons", -1, &st, NULL) != SQLITE_OK) return false;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        const char *p = (const char *)sqlite3_column_text(st, 0), *s = (const char *)sqlite3_column_text(st, 1);
+        if (!p || !s || !s[0]) continue;
+        wchar_t *w = w_dup_u8(p);
+        if (w) own_put(w, s);
+        free(w);
+    }
+    sqlite3_finalize(st);
+    return true;
+}
+
+void icons_load(void) {
+    char v[16];
+    if (db_get_text("folder_icons.style", v, sizeof v)) style = !strcmp(v, "classic") ? ICON_STYLE_CLASSIC : ICON_STYLE_COLOURFUL;
+    db_call(load_job, NULL);
+}
+
+typedef struct SetJob { char *path, *spec; } SetJob;
+
+static bool set_job(sqlite3 *db, void *ctx) {
+    SetJob *j = ctx;
+    sqlite3_stmt *st;
+    const char *sql = j->spec ? "INSERT INTO folder_icons (path, spec, updated_at) VALUES (?, ?, ?) "
+                                "ON CONFLICT(path) DO UPDATE SET spec = excluded.spec, updated_at = excluded.updated_at"
+                              : "DELETE FROM folder_icons WHERE path = ?";
+    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) return false;
+    sqlite3_bind_text(st, 1, j->path, -1, SQLITE_STATIC);
+    if (j->spec) {
+        sqlite3_bind_text(st, 2, j->spec, -1, SQLITE_STATIC);
+        sqlite3_bind_int64(st, 3, db_now());
+    }
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    return ok;
+}
+
+static void set_done(void *ctx) {
+    SetJob *j = ctx;
+    free(j->path);
+    free(j->spec);
+    free(j);
+}
+
+/* The person's picture, copied into <state folder>\icons, named by its contents, so the same picture is kept
+ * once. The copy's UTF-8 path goes to out. */
+static bool copy_picture(const wchar_t *src, char *out, size_t cap) {
+    PlatFile *f = plat_file_open(src, PLAT_OPEN_READ | PLAT_SHARE_READ | PLAT_SHARE_DELETE);
+    if (!f) return false;
+    uint64_t size = 0;
+    unsigned char *data = NULL;
+    bool ok = plat_file_size(f, &size) && size > 0 && size <= 32u << 20 && (data = malloc((size_t)size)) &&
+              plat_file_read_all(f, data, (size_t)size);
+    plat_file_close(f);
+    if (!ok) { free(data); return false; }
+
+    uint64_t h = 1469598103934665603ull;
+    for (uint64_t i = 0; i < size; i++) h = (h ^ data[i]) * 1099511628211ull;
+    const wchar_t *dot = wcsrchr(path_leaf(src), L'.');
+    wchar_t ext[12] = L".png";
+    if (dot && wcslen(dot) < countof(ext)) {
+        wcscpy(ext, dot);
+        for (wchar_t *e = ext; *e; e++) *e = (wchar_t)towlower(*e);
+    }
+    wchar_t state[PLAT_PATH_MAX], dir[PLAT_PATH_MAX], dest[PLAT_PATH_MAX];
+    if (!path_parent(db_file(), state, countof(state)) || !path_join(dir, countof(dir), state, L"icons")) {
+        free(data);
+        return false;
+    }
+    plat_make_dirs(dir);
+    _snwprintf(dest, countof(dest), L"%ls\\%016llx%ls", dir, (unsigned long long)h, ext);
+    dest[countof(dest) - 1] = 0;
+    if (plat_attrs(dest) == PLAT_ATTR_INVALID) {
+        PlatFile *w = plat_file_open(dest, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
+        ok = w && plat_file_write_all(w, data, (size_t)size);
+        if (w) plat_file_close(w);
+        if (!ok) plat_delete_file(dest);
+    }
+    free(data);
+    if (ok) u8_from_w(out, (int)cap, dest, -1);
+    return ok;
+}
+
+/* Keeps a spec for a normalised path, in memory and in the database. */
+static bool store(const wchar_t *n, const char *spec) {
+    bool clear = !spec || !spec[0];
+    if (clear) own_drop(n);
+    else if (!own_put(n, spec)) return false;
+
+    SetJob *j = calloc(1, sizeof *j);
+    if (!j) return true;
+    char u[PLAT_PATH_MAX * 3];
+    u8_from_w(u, sizeof u, n, -1);
+    j->path = _strdup(u);
+    j->spec = clear ? NULL : _strdup(spec);
+    if (!j->path || (!clear && !j->spec)) { set_done(j); return true; }
+    db_post(set_job, j, set_done);
+    return true;
+}
+
+bool icons_set(const wchar_t *path, const char *spec) {
+    wchar_t n[PLAT_PATH_MAX];
+    norm(path, n, countof(n));
+    char stored[PLAT_PATH_MAX * 3 + 8];
+    if (spec && !strncmp(spec, "file:", 5)) {
+        wchar_t *src = w_dup_u8(spec + 5);
+        char copy[PLAT_PATH_MAX * 3];
+        bool ok = src && copy_picture(src, copy, sizeof copy);
+        free(src);
+        if (!ok) return false;
+        snprintf(stored, sizeof stored, "file:%s", copy);
+        spec = stored;
+    }
+    return store(n, spec);
+}
+
+void icons_moved(const wchar_t *from, const wchar_t *to) {
+    if (!own_count || !from || !to) return;
+    wchar_t a[PLAT_PATH_MAX], b[PLAT_PATH_MAX];
+    norm(from, a, countof(a));
+    norm(to, b, countof(b));
+    size_t len = wcslen(a);
+    /* the folder, and the folders in it: from the end, as store() moves the last entry into a dropped one */
+    for (int i = own_count - 1; i >= 0; i--) {
+        if (i >= own_count) continue;
+        const wchar_t *p = own[i].path;
+        if (_wcsnicmp(p, a, len) || (p[len] && p[len] != L'\\')) continue;
+        wchar_t moved[PLAT_PATH_MAX];
+        _snwprintf(moved, countof(moved), L"%ls%ls", b, p + len);
+        moved[countof(moved) - 1] = 0;
+        char *spec = _strdup(own[i].spec);
+        wchar_t *old = w_dup(p);
+        if (spec && old) {
+            store(old, NULL);
+            store(moved, spec);
+        }
+        free(spec);
+        free(old);
+    }
+}
+
+bool icons_get(const wchar_t *path, char *spec, size_t cap) {
+    if (!own_count) return false;
+    wchar_t n[PLAT_PATH_MAX];
+    norm(path, n, countof(n));
+    int i = own_find(n);
+    if (i < 0) return false;
+    snprintf(spec, cap, "%s", own[i].spec);
+    return true;
+}
+
+/* ---- what each place shows -------------------------------------------------------------------------------- */
+
+static const char *place_emblem(const wchar_t *n) {
+    for (int i = 0; i < app.place_count; i++)
+        if (!_wcsicmp(app.places[i].path, n) && app.places[i].key) return app.places[i].key;
+    return NULL;
+}
+
+static bool parent_is(const wchar_t *child, const wchar_t *dir, size_t dlen) {
+    if (_wcsnicmp(child, dir, dlen)) return false;
+    const wchar_t *rest = child + dlen;
+    if (dlen && dir[dlen - 1] != L'\\') {
+        if (*rest != L'\\') return false;
+        rest++;
+    }
+    return *rest && !wcschr(rest, L'\\');
+}
+
+bool icons_dir_special(const wchar_t *dir) {
+    if (!dir) return false;
+    size_t dlen = wcslen(dir);
+    while (dlen > 3 && dir[dlen - 1] == L'\\') dlen--;
+    for (int i = 0; i < app.place_count; i++)
+        if (parent_is(app.places[i].path, dir, dlen)) return true;
+    for (int i = 0; i < own_count; i++)
+        if (parent_is(own[i].path, dir, dlen)) return true;
+    return false;
+}
+
+static BareImage own_icon(const wchar_t *n, float px) {
+    int i = own_count ? own_find(n) : -1;
+    return i >= 0 ? icons_spec(own[i].spec, px) : 0;
+}
+
+static bool place_spec(const wchar_t *n, char *spec, size_t cap) {
+    const char *emblem = place_emblem(n);
+    if (!emblem || !emblem_known(emblem)) return false;
+    const char *colour = "blue";
+    if (style == ICON_STYLE_COLOURFUL)
+        for (int i = 0; i < countof(icon_places); i++)
+            if (!strcmp(icon_places[i].place, emblem)) colour = icon_places[i].colour;
+    snprintf(spec, cap, "%s/%s", colour, emblem);
+    return true;
+}
+
+bool icons_place_spec(const wchar_t *path, char *spec, size_t cap) {
+    wchar_t n[PLAT_PATH_MAX];
+    norm(path, n, countof(n));
+    return place_spec(n, spec, cap);
+}
+
+BareImage icons_for_folder(const wchar_t *path, float px) {
+    wchar_t n[PLAT_PATH_MAX];
+    norm(path, n, countof(n));
+    BareImage img = own_icon(n, px);
+    if (img) return img;
+    char spec[48];
+    return icons_folder(place_spec(n, spec, sizeof spec) ? spec : "blue", px);
+}
+
+static wchar_t system_drive = 0;
+
+BareImage icons_for_drive(const wchar_t *root, int type, float px) {
+    wchar_t n[PLAT_PATH_MAX];
+    norm(root, n, countof(n));
+    BareImage img = own_icon(n, px);
+    if (img) return img;
+    if (!system_drive) {
+        wchar_t *pf = plat_known_folder(PLAT_FOLDER_PROGRAM_FILES, 0);
+        system_drive = pf && pf[0] ? (wchar_t)towupper(pf[0]) : L'?';
+        free(pf);
+    }
+    const char *name = "drive";
+    switch (type) {
+    case PLAT_DRIVE_REMOVABLE: name = "drive-usb"; break;
+    case PLAT_DRIVE_REMOTE: name = "drive-network"; break;
+    case PLAT_DRIVE_CDROM: name = "drive-optical"; break;
+    default:
+        if (towupper(n[0]) == system_drive) name = "drive-system";
+        break;
+    }
+    return icons_object(name, px);
+}
+
+BareImage icons_for_location(const wchar_t *path, float px) {
+    if (!path) return 0;
+    if (rpath_is_remote(path)) return path_is_root(path) ? icons_object("network", px) : icons_folder("blue", px);
+    if (!path_is_root(path)) return icons_for_folder(path, px);
+    Drive drives[26];
+    int n = shell_drives(drives, countof(drives));
+    int type = PLAT_DRIVE_FIXED;
+    for (int i = 0; i < n; i++)
+        if (!_wcsicmp(drives[i].root, path)) type = (int)drives[i].type;
+    return icons_for_drive(path, type, px);
+}
+
+BareImage icons_for_entry(const Tab *t, const FsEntry *e, float px) {
+    if (!fs_is_dir(e)) return 0;
+    if (!t->arc && (tab_searching(t) || icons_dir_special(t->path))) {
+        wchar_t p[PLAT_PATH_MAX];
+        tab_entry_path(t, e, p, countof(p));
+        return icons_for_folder(p, px);
+    }
+    return icons_folder("blue", px);
+}

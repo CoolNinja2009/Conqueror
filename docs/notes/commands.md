@@ -97,6 +97,7 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:pin remove [folder]` | Removes this folder, or the folder you name, from the sidebar. |  |  |
 | `:pin up [folder]` | Moves a pinned folder up in the sidebar. |  | not in Ctrl+K |
 | `:pin down [folder]` | Moves a pinned folder down in the sidebar. |  | not in Ctrl+K |
+| `:icon [folders]` | Gives the selected folders, or this folder, an icon in Conqueror. Opens the Change icon sheet. |  |  |
 | `:archive zip` | Puts the selection in a new ZIP file, after a review. |  | changes files |
 | `:archive 7z` | Puts the selection in a new 7z file, after a review. |  | changes files |
 | `:archive compress` | Shows every option to make an archive of the selection. |  | changes files |

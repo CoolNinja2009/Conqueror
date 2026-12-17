@@ -111,6 +111,23 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   - While a tab is in the system's drag loop, the own window does not draw, so the accent mark does not show on the
     own bar (the drag image does).
 
+## 2026-12-17, claude, Colourful folder icon style (owner request, not in TASKS.md)
+- Changed: `tools/make_folder_icons.py` draws a rounded tile in each colour (`tile/<colour>`) and a larger,
+  bolder glyph for each emblem (`glyph/<name>`), and writes the colour of each known folder (`icon_places`) and
+  the glyph colour of each colour into `src/icons_table.h`. It tries rsvg-convert three times, because
+  rsvg-convert stopped one time with an access violation. `res/icons.pack` is now 256 pictures, 682 KB.
+  `src/icons.c`: the style (`icons_style`, `icons_set_style`, setting `folder_icons.style`, default Colourful),
+  tiles for library icons with an emblem at 32 px or less, known folder colours (Desktop indigo, Downloads
+  green, Documents blue, Pictures orange, Music pink, Videos purple), and an area scale step to the exact pixel
+  size up to 32 px, so small icons are sharp. `src/icons.h` has the new functions and `icons_place_spec`.
+  `src/ui_settings.c`: the row Folder icons (Colourful, Classic) in Appearance. `src/ui_icons.c`: the Change
+  icon sheet starts from the known folder's colour. README.md and docs/notes/schema.md tell about the setting.
+- Checked: full build with no warnings; ctest 38/38 pass. Captures with a new state folder: the sidebar shows
+  tiles by default, Home shows tiles at 32 px, This PC shows coloured folders at 40 px. A click on Classic saved
+  `folder_icons.style = classic`, and the next start showed blue folders.
+- Open: drive icons in the sidebar are not changed. Committed with the first icon task, with only the hunks of
+  these two tasks. The changes of other tasks in the same files stay uncommitted.
+
 ## 2026-12-17, claude, Conqueror network: setup, pairing and quick send (Milestone 9, tasks 1 and 2)
 - Changed:
   - The Rust process: new `remote/src/net/` (`identity.rs`, `peers.rs`, `wire.rs`, `runtime.rs`, `mod.rs`), new
@@ -339,6 +356,43 @@ Newest entry first. After each task, add an entry so the next agent can carry on
     were read. The generator scripts of the notices are not in the repository.
   - The installer test `tools/test_installer.ps1` has two new checks. I did not run it.
   - The recovery of a junction as a temporary folder has code, but no test.
+
+## 2026-12-17, claude, Premium folder, drive and place icons, and "Change icon" (owner request, not in TASKS.md)
+- Changed:
+  - `tools/make_folder_icons.py` (new): draws the icons as SVG, renders them with `rsvg-convert` at 256 px and
+    writes `res/icons.pack` (15 folder colours, 104 emblems as masks, 8 whole icons: drive, system drive, network
+    drive, USB drive, optical drive, This PC, Network, Home) and `src/icons_table.h`. `--preview out.png` writes a
+    sheet of all icons. The pack is checked in, so a build does not need Python or rsvg.
+  - `src/icons.c`, `src/icons.h` (new): reads the pack (RCDATA 3, `CONQUEROR_HAS_ICON_PACK`), presses an emblem
+    into a folder colour at run time, scales down to 32, 64, 128 or 256 px and keeps the images. At most 8 new
+    images in each frame. Also keeps the icons that people give folders (`lib:<colour>/<emblem>` or
+    `file:<copied picture>`), and moves them when a folder is renamed in Conqueror (`icons_moved`).
+  - `src/ui_icons.c` (new): the Change icon sheet: a live preview, colour swatches, an emblem search and the
+    emblem grid by group, Choose a picture…, Use the standard icon, Cancel, Apply.
+  - `src/db.c`: migration 13 "folder icons" (table `folder_icons`). `docs/notes/schema.md` section 9.
+  - `src/ui_commands.c`, `src/ui_commands.h`: `UC_FOLDER_ICON` (`:icon [folders]`). `src/ui_context.c`: "Change
+    icon…" for selected folders, for places and drives, and in a folder's empty space.
+  - Conqueror's icons replace the shell icons for folders, drives and places in `src/ui_files.c` (rows, thumbnails,
+    This PC), `src/ui_home.c`, `src/ui_side.c`, `src/ui_chrome.c` (tab chips), `src/ui_panels.c` (preview pane) and
+    `src/ui_palette.c`. File icons are still the shell's. `src/main.c`: `icons_load()` after `pins_load()`; the
+    shell icon prefetch for pins is gone (the pins use Conqueror's icons now). Sheet hooks in `src/main.c` and
+    `src/ui_panels.c`. `src/ui_ops.c` and `src/ui_rename.c` call `icons_moved` after a rename.
+  - `src/app.rc`, `CMakeLists.txt`: the pack resource and the two new sources. README (feature and layout rows),
+    `docs/notes/commands.md` (`:icon`).
+- Checked:
+  - `cmake --build build-claude --config Release`: no errors, no warnings. `ctest --test-dir build-claude -C
+    Release`: 33 of 33 pass (`check_plat` included).
+  - Captures and a 7 s recording with `CONQUEROR_STATE_DIR` in a disposable folder, on a fixture folder: Liquid
+    light and dark, Normal dark. The list, thumbnails, This PC, Home, sidebar and tab chips show the new icons. The
+    sheet opens from `:icon` and from the right-click menu. A colour and an emblem apply, the row is saved in
+    `folder_icons`, a picture row shows in the list and in thumbnails, and F2 rename keeps the icon.
+  - Start time with `CONQUEROR_FRAMETIMES`, 3 runs each: the same as before the change (about 300 to 330 ms,
+    first frame about 16 ms).
+- Open:
+  - Not checked live: Choose a picture… through the real Windows file dialog (the copy into `<state>\icons`). The
+    display of a `file:` row is checked.
+  - A move or rename outside Conqueror, or Undo of a rename, leaves the icon on the old path.
+  - Committed together with the Colourful style (the entry above), with only the hunks of the two icon tasks.
 
 ## 2026-12-17, claude, Video editor review fixes (milestone 13, task m13-video-edit)
 - Changed (not committed):

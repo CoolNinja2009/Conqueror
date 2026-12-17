@@ -6,6 +6,7 @@
  * a hairline; glass stays with navigation, the dock and menus. Meters grow in when Home opens (instantly with
  * reduced motion). Normal keeps Explorer's plain Home (ui_places). */
 #include "app.h"
+#include "icons.h"
 #include "plat/plat_ui.h"
 
 #include <math.h>
@@ -180,9 +181,9 @@ static void quick_tile(Tab *t, const Place *p, int i, float w) {
         /* the folder's own colour: a short bar on the top edge, and the tile takes it on hover */
         bare_box(.position = BARE_ABSOLUTE, .x = 14, .y = 0, .width = s.hovered ? 40.0f : 22.0f, .height = 3,
                  .radius = 1.5f, .color = hue, .passthrough = true, .animate_layout = L.ui);
-        BareImage img = shell_path_icon(p->path, true);
+        BareImage img = icons_for_folder(p->path, 32);
         bare_stack(.width = 40, .height = 40, .radius = 11, .align = BARE_CENTER, .color = alpha(hue, L.dark ? 30 : 40)) {
-            if (img) bare_box(.width = 28, .height = 28, .image = img);
+            if (img) bare_box(.width = 32, .height = 32, .image = img);
             else ui_icon(p->glyph, 20, hue);
         }
         bare_box(.height = BARE_GROW);
@@ -220,8 +221,8 @@ static void drive_meter(Tab *t, const Drive *d, int i) {
         }
         if ((s.right_clicked || ns.menu) && d->ready) ui_ctx_path(d->root, true);
         bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER) {
-            BareImage img = shell_drive_icon(d->root, true);
-            if (img) bare_box(.width = 30, .height = 30, .image = img);
+            BareImage img = icons_for_drive(d->root, (int)d->type, 34);
+            if (img) bare_box(.width = 34, .height = 34, .image = img);
             else ui_icon(IC_DRIVE, 20, L.muted);
             bare_column(.width = BARE_GROW, .gap = 1) {
                 bare_text(d->label, .font = app.font, .size = 13.5f, .weight = BARE_SEMIBOLD, .color = L.text,
