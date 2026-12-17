@@ -139,9 +139,11 @@ breadcrumb bar and the history work as they do for local folders.
 
 ## Passwords and server keys
 
-- The process keeps passwords in Windows Credential Manager (`CRED_TYPE_GENERIC`, target
-  `Conqueror/remote/<scheme>://<host>:<port>`, with `/<bucket or share>` for S3 and SMB). When the user does not select "Remember the password", the
-  process removes the credential after the sign-in.
+- The process keeps passwords in Windows Credential Manager (`CRED_TYPE_GENERIC`). Each user of a server has a
+  credential of its own, with the target `Conqueror/remote/<scheme>://<user>@<host>:<port>`, with
+  `/<bucket or share>` for S3 and SMB. A second credential without the user name keeps the password of the last
+  user, for an address that has no user name. An address with a user name uses only that user's credential. When
+  the user does not select "Remember the password", the process removes the credential after the sign-in.
 - `OPEN` replies `AUTH_NEEDED` when the server asks for a password and there is none. The app shows the sign-in
   sheet, sends `SET_CREDENTIAL` and opens the location again.
 - SFTP checks the server key against `%LOCALAPPDATA%\Conqueror\remote\known_hosts` (SHA-256 fingerprints). An
@@ -166,9 +168,21 @@ the user change it.
   (`cargo install --locked cargo-deny cargo-audit`).
 - `object_store` is not used, because its S3 support needs `aws-lc-rs`.
 
+## Search
+
+A name search in a remote folder uses `fs_search_walk` (`src/fs.h`) with the walk in `remoteview_search`
+(`src/remoteview.c`). The walk lists the folders through the process, breadth first, on the listing's worker: one
+`LIST` for each folder, at most 20000 folders. It uses the same query, ranking and result limit as a search on this
+PC. It does not go into hidden folders, as on this PC. A folder that cannot be listed counts as skipped.
+
+## Large S3 uploads
+
+A file larger than 1 GB goes to S3 in parts (multipart upload). A part is 64 MiB, or larger when the file needs
+more than 10000 parts. The parts go one after the other. When a part fails, the process aborts the upload, so the
+bucket keeps no parts. The S3 copy that Rename uses has a limit of 5 GB.
+
 ## Not done yet
 
-- Search inside remote folders.
 - Thumbnails and previews of remote files. A remote file opens from a copy in `%TEMP%\Conqueror-open`.
-- S3 uploads larger than 5 GB (multipart upload).
+- A search inside the text of remote files. A name search works: see "Search" above.
 - A delete on a server is permanent: servers have no Recycle Bin.

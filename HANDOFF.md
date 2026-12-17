@@ -74,6 +74,34 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Remote locations finished (Milestone 8, task 2)
+- Changed:
+  - `remote/src/backend/adb.rs` (new): `adb://SERIAL/path` through `adb.exe`. Each path goes to the device shell
+    in single quotes.
+  - `remote/src/backend/mtp.rs` (new) and `remote/src/win/wpd.rs` (new): `mtp://DEVICE/STORAGE/path` through
+    Windows Portable Devices. USB drives that Windows also shows as portable devices are not listed.
+  - `remote/src/proto.rs`, `server.rs`, `open.rs`: the `DEVICES` request (22); one password for each user of a
+    server (`user_key`, `save_credential`, `forget_credential`); the device name as the location title.
+  - `remote/src/backend/s3.rs`: multipart upload for files larger than 1 GB.
+  - `src/ui_remote.c`: the device list in the sidebar (a worker asks every 4 s); the server list is kept in
+    state.db (`remote.servers`), with a remove button on each row.
+  - `src/ui_ops.c`: New folder and Rename in a remote location run on a worker thread; the free "New folder" name
+    comes from the listing.
+  - `src/fs.c`, `src/fs.h`: `fs_search_walk`, a search that the caller walks. `src/remoteview.c`:
+    `remoteview_search`. `src/tabs.c`: name search in remote folders.
+  - `docs/notes/remote-protocol.md`, `TASKS.md`.
+- Checked:
+  - The Release build passes, and ctest passes (38 of 38). `cargo test` passes (40, and 2 ignored device tests).
+    `cargo clippy` shows no warnings in the new files. `cargo deny` is clean.
+  - MTP: the ignored test `mtp_read_only` listed and read a real portable device (read-only).
+  - Captures with `CONQUEROR_REMOTE_TEST_ROOT`: New folder, Rename, name search over three folder levels, and
+    open of a search result. A second start shows the saved server in the sidebar.
+- Open:
+  - adb was not tested with a phone: no device was connected. The device list asks only an adb server that runs.
+  - S3 multipart and the per-user passwords were not tested against a real server.
+  - A test capture without `CONQUEROR_STATE_DIR` wrote test tabs into the owner's state.db. claude removed the
+    test entries (a backup is in claude's scratchpad). Always set `CONQUEROR_STATE_DIR` for captures.
+
 ## 2026-12-17, claude, Media opens in Conqueror's player; Music and Videos sidebar icons (owner request, not in TASKS.md)
 - Changed: `src/tabs.c` (`tab_open`): Double-click or Enter on a video always plays it in the preferred player
   (Conqueror Player, or VLC from the "player" setting). Windows' default app for the type no longer decides. An
