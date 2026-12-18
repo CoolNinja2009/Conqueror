@@ -129,6 +129,17 @@ static void first_missing(HKEY hive, const wchar_t *sub, wchar_t *out, int cap) 
 
 static void tell_shell(void) { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL); }
 
+/* True when the command of the key starts a ConquerorOpen.exe: a set from before whose saved copy is gone (for
+ * example, an older uninstaller deleted it in an update). That value is not an earlier value to put back. */
+static bool command_is_ours(HKEY hive, const wchar_t *key) {
+    wchar_t v[1100];
+    DWORD size = sizeof v;
+    if (RegGetValueW(hive, key, NULL, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, v, &size) != ERROR_SUCCESS)
+        return false;
+    _wcslwr_s(v, 1100);
+    return wcsstr(v, L"conqueroropen.exe") != NULL;
+}
+
 PlatErr plat_fm_set(PlatFmScope scope, const PlatChar *launcher) {
     HKEY hive = scope_hive(scope);
     wchar_t sk[300];
@@ -140,11 +151,17 @@ PlatErr plat_fm_set(PlatFmScope scope, const PlatChar *launcher) {
         for (int k = 0; k < KEY_COUNT && st == ERROR_SUCCESS; k++) {
             wchar_t key[400], as[16], made[400];
             classes_key(key, 400, fm_keys[k]);
+            bool ours = command_is_ours(hive, key);
             swprintf(as, 16, L"k%d.default", k);
-            st = save_value(saved, hive, key, NULL, as);
+            st = ours ? RegSetValueExW(saved, as, 0, REG_NONE, NULL, 0) : save_value(saved, hive, key, NULL, as);
             swprintf(as, 16, L"k%d.delegate", k);
-            if (st == ERROR_SUCCESS) st = save_value(saved, hive, key, L"DelegateExecute", as);
+            if (st == ERROR_SUCCESS)
+                st = ours ? RegSetValueExW(saved, as, 0, REG_NONE, NULL, 0) : save_value(saved, hive, key, L"DelegateExecute", as);
             first_missing(hive, fm_keys[k], made, 400);
+            if (ours) {   /* the undo removes our values and then each empty key, up to the first part */
+                const wchar_t *e = wcschr(fm_keys[k], L'\\');
+                wcsncpy_s(made, 400, fm_keys[k], e ? (size_t)(e - fm_keys[k]) : _TRUNCATE);
+            }
             swprintf(as, 16, L"k%d.made", k);
             if (st == ERROR_SUCCESS)
                 st = RegSetValueExW(saved, as, 0, REG_SZ, (const BYTE *)made, (DWORD)((wcslen(made) + 1) * sizeof(wchar_t)));
@@ -436,20 +453,27 @@ bool plat_fm_autostart(void) {
 
 /* ---- the options of the background helper ------------------------------------------------------------------- */
 
-static const wchar_t *const opt_names[3] = { L"Watch", L"Tray", L"Jump" };
+/* The setup program (cmake/NSIS.template.in) reads "Decided" too. */
+static const wchar_t *const opt_names[5] = { L"Watch", L"Tray", L"Jump", L"Decided", L"Asked" };
 
-bool plat_fm_option(PlatFmOpt o) {
+uint32_t plat_fm_option_value(PlatFmOpt o) {
     DWORD v = 0, size = sizeof v;
-    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Conqueror\\DefaultFM", opt_names[o], RRF_RT_REG_DWORD, NULL, &v,
-                        &size) == ERROR_SUCCESS && v;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Conqueror\\DefaultFM", opt_names[o], RRF_RT_REG_DWORD, NULL, &v,
+                     &size) != ERROR_SUCCESS)
+        return 0;
+    return v;
 }
 
-PlatErr plat_fm_set_option(PlatFmOpt o, bool on) {
+bool plat_fm_option(PlatFmOpt o) { return plat_fm_option_value(o) != 0; }
+
+PlatErr plat_fm_set_option_value(PlatFmOpt o, uint32_t value) {
     HKEY h;
     LSTATUS st = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Conqueror\\DefaultFM", 0, NULL, 0, KEY_SET_VALUE, NULL, &h, NULL);
     if (st != ERROR_SUCCESS) return (PlatErr)st;
-    DWORD v = on;
+    DWORD v = value;
     st = RegSetValueExW(h, opt_names[o], 0, REG_DWORD, (const BYTE *)&v, sizeof v);
     RegCloseKey(h);
     return (PlatErr)st;
 }
+
+PlatErr plat_fm_set_option(PlatFmOpt o, bool on) { return plat_fm_set_option_value(o, on); }

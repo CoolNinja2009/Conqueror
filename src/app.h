@@ -472,6 +472,8 @@ typedef struct App {
     double toast_at;
     bool toast_undo;                /* the toast offers Undo */
     bool toast_review;              /* the toast offers Review (a new rule file) */
+    int toast_cmd;                  /* the toast offers this command (a UiCmd, ui_cmd) as a button; 0: none */
+    const char *toast_cmd_label;    /* the text of that button */
 
     char type_ahead[64];
     double type_ahead_at;

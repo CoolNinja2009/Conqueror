@@ -506,8 +506,9 @@ expressions.
 
 ## Default file manager (milestone 14)
 
-Settings > Start-up > **Open folders in Conqueror** (or `:fm on`) makes folder opens from the desktop and from
-other apps open in Conqueror. It is off until you turn it on. The small helper `ConquerorOpen.exe` gets each open:
+Setup has the option **Open folders in Conqueror**, chosen on a new install: folder opens from the desktop and
+from other apps then open in Conqueror. Settings > Start-up (or `:fm on` and `:fm off`) changes it later. An update
+keeps your choice. If the setting is off and you did not choose, Conqueror asks at start, at most two times. The small helper `ConquerorOpen.exe` gets each open:
 it starts Conqueror for a folder, a drive, a share, This PC or Home, and it gives the Control Panel, the Recycle Bin
 and other shell folders to File Explorer. `:explorer` opens the current folder in File Explorer.
 

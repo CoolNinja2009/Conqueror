@@ -68,10 +68,14 @@ bool plat_fm_run_helper(const PlatChar *args, bool elevated, uint32_t *exit_code
 typedef enum PlatFmOpt {
     PLAT_FM_OPT_WATCH,   /* catch new File Explorer windows (Win+E) */
     PLAT_FM_OPT_TRAY,    /* the icon in the notification area */
-    PLAT_FM_OPT_JUMP     /* Ctrl+G in an Open or Save dialog goes to the last folder of Conqueror */
+    PLAT_FM_OPT_JUMP,    /* Ctrl+G in an Open or Save dialog goes to the last folder of Conqueror */
+    PLAT_FM_OPT_DECIDED, /* the user chose on or off (Settings, :fm or setup), so Conqueror does not ask again */
+    PLAT_FM_OPT_ASKED    /* how many times Conqueror asked at start (a count, not on or off) */
 } PlatFmOpt;
 bool plat_fm_option(PlatFmOpt o);
 PlatErr plat_fm_set_option(PlatFmOpt o, bool on);
+uint32_t plat_fm_option_value(PlatFmOpt o);
+PlatErr plat_fm_set_option_value(PlatFmOpt o, uint32_t v);
 
 /* The value "ConquerorOpen" under the per-user Run key, which starts the helper at sign-in. */
 PlatErr plat_fm_set_autostart(bool on);

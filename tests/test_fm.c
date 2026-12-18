@@ -107,6 +107,39 @@ TEST(shared_memory) {
     CHECK(!plat_fm_explorer_marked(L"C:\\Work\\Now"));
 }
 
+/* The option values keep counts ("Asked") and flags ("Decided"). The test puts the values of this user back. */
+TEST(option_values) {
+    uint32_t asked = plat_fm_option_value(PLAT_FM_OPT_ASKED), decided = plat_fm_option_value(PLAT_FM_OPT_DECIDED);
+    CHECK(plat_fm_set_option_value(PLAT_FM_OPT_ASKED, 2) == PLAT_ERR_SUCCESS);
+    CHECK(plat_fm_option_value(PLAT_FM_OPT_ASKED) == 2);
+    CHECK(plat_fm_option(PLAT_FM_OPT_ASKED));
+    CHECK(plat_fm_set_option(PLAT_FM_OPT_DECIDED, true) == PLAT_ERR_SUCCESS);
+    CHECK(plat_fm_option_value(PLAT_FM_OPT_DECIDED) == 1);
+    CHECK(plat_fm_set_option(PLAT_FM_OPT_DECIDED, false) == PLAT_ERR_SUCCESS);
+    CHECK(!plat_fm_option(PLAT_FM_OPT_DECIDED));
+    plat_fm_set_option_value(PLAT_FM_OPT_ASKED, asked);
+    plat_fm_set_option_value(PLAT_FM_OPT_DECIDED, decided);
+}
+
+/* The saved copy is gone but our command is still there (an older uninstaller deleted the copy in an update). A new
+ * set must not save our own command as the earlier value: the undo removes it. */
+TEST(lost_saved_copy) {
+    RegDeleteTreeW(HKEY_CURRENT_USER, ROOT);
+    const wchar_t *launcher = L"C:\\C\\ConquerorOpen.exe";
+    CHECK(plat_fm_set(PLAT_FM_USER, launcher) == PLAT_ERR_SUCCESS);
+    CHECK(RegDeleteTreeW(HKEY_CURRENT_USER, ROOT L"\\Saved") == ERROR_SUCCESS);
+    RegDeleteKeyW(HKEY_CURRENT_USER, ROOT L"\\Saved");
+    CHECK(plat_fm_set(PLAT_FM_USER, launcher) == PLAT_ERR_SUCCESS);
+    CHECK(plat_fm_undo(PLAT_FM_USER) == PLAT_ERR_SUCCESS);
+    wchar_t v[600];
+    CHECK(!read_value(OPEN_KEY, NULL, v, 600));
+    CHECK(!key_exists(OPEN_KEY));
+    CHECK(!key_exists(ROOT L"\\Classes\\Folder"));
+    CHECK(!key_exists(WINE_KEY L"\\shell\\opennewwindow\\command"));
+    RegDeleteTreeW(HKEY_CURRENT_USER, ROOT);
+    RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Conqueror\\Test");
+}
+
 int main(void) {
     fx_begin(L"fm");
     fx_dir(L"folder");
@@ -116,6 +149,8 @@ int main(void) {
     RUN(set_state_undo);
     RUN(no_earlier_keys);
     RUN(shared_memory);
+    RUN(option_values);
+    RUN(lost_saved_copy);
     plat_fm_test_root(NULL);
     fx_end();
     return TEST_EXIT();

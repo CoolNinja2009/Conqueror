@@ -144,6 +144,7 @@ Function .onInit
     Abort
   ${EndIf}
   ${EnableX64FSRedirection}
+  Call PreselectFolders
 !ifdef SPLORER_GOZ
   Call PreselectGoz
 !endif
@@ -369,10 +370,48 @@ Section "${APP}" SecApp
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" "$0"
+SectionEnd
 
-  ; the default file manager helper starts again after an update when one of its options is on (else it stops at once)
+; The default file manager (docs/plans/m14-default-fm.md): folders from the desktop and from other apps open in
+; Conqueror through ConquerorOpen.exe. It is chosen on a new install. After that, the option follows the choice of
+; the user: PreselectFolders unchecks it when the user turned the setting off ("Decided").
+Var FmWasOn
+Section "Open folders in ${APP}" SecFolders
+  ExecWait '"$INSTDIR\ConquerorOpen.exe" --set user' $0
+  ${If} $0 == 0
+    WriteRegDWORD HKCU "Software\Conqueror\DefaultFM" "Decided" 1
+  ${Else}
+    DetailPrint "Folders still open in File Explorer (error $0). Settings > Start-up in ${APP} sets it."
+  ${EndIf}
+SectionEnd
+
+; The option unchecked while the setting was on: File Explorer gets the folders back.
+Section "-Folders off"
+  ${IfNot} ${SectionIsSelected} ${SecFolders}
+  ${AndIf} $FmWasOn == 1
+    ExecWait '"$INSTDIR\ConquerorOpen.exe" --undo user' $0
+    WriteRegDWORD HKCU "Software\Conqueror\DefaultFM" "Decided" 1
+  ${EndIf}
+SectionEnd
+
+; The helper starts when one of its options is on (the Explorer watch, the tray icon or the folder jump), else it
+; stops at once. Before an update, SecApp stopped it.
+Section "-Start the helper"
   Exec '"$INSTDIR\ConquerorOpen.exe" --background'
 SectionEnd
+
+Function PreselectFolders
+  StrCpy $FmWasOn 0
+  ReadRegStr $0 HKCU "Software\Classes\Folder\shell\open\command" ""
+  ${If} $0 == '"$INSTDIR\ConquerorOpen.exe" "%1"'
+    StrCpy $FmWasOn 1
+  ${EndIf}
+  ReadRegDWORD $1 HKCU "Software\Conqueror\DefaultFM" "Decided"
+  ${If} $1 == 1
+  ${AndIf} $FmWasOn == 0
+    !insertmacro UnselectSection ${SecFolders}
+  ${EndIf}
+FunctionEnd
 
 !ifdef SPLORER_PLAYER
 Section "Conqueror Player" SecPlayer
@@ -515,6 +554,7 @@ SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecApp} "The app, the runtime it needs and its license notices."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecFolders} "Folders on the desktop and in other apps, and Win+E, open in ${APP}. File Explorer keeps the Control Panel and the Recycle Bin. To turn it off, use Settings > Start-up in ${APP}."
 !ifdef SPLORER_PLAYER
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPlayer} "Play videos in ${APP}'s own player, with mpv inside: previews on the seek bar and on video tiles, Up next, picture in picture and every mpv option. Without it, Play uses mpv or VLC if you have one, else Windows' player."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecAudio} "Open MP3, FLAC, WAV, Ogg, M4A and other audio files in ${PLAYER_APP}, with its visualiser. Needs ${PLAYER_APP}. If you picked another app for a type, setup offers to open Default apps."
@@ -544,12 +584,16 @@ Section "Uninstall"
   ; it and no administrator said yes), ConquerorOpen.exe stays: with no Conqueror.exe next to it, it opens the
   ; folders in Explorer and removes the setting.
   StrCpy $R4 0
+  StrCpy $R5 0   ; 1: an update (setup runs this uninstaller with /UPDATE)
+  ${un.GetParameters} $R1
+  ClearErrors
+  ${un.GetOptions} $R1 "/UPDATE" $R2
+  ${IfNot} ${Errors}
+    StrCpy $R5 1
+  ${EndIf}
   ${If} ${FileExists} "$INSTDIR\ConquerorOpen.exe"
     ExecWait '"$INSTDIR\ConquerorOpen.exe" --quit'
-    ${un.GetParameters} $R1
-    ClearErrors
-    ${un.GetOptions} $R1 "/UPDATE" $R2
-    ${If} ${Errors}
+    ${If} $R5 == 0
       ExecWait '"$INSTDIR\ConquerorOpen.exe" --undo user' $R3
       ${If} $R3 != 0
         StrCpy $R4 1
@@ -613,7 +657,9 @@ Section "Uninstall"
   RMDir "$INSTDIR"   ; only if nothing else is left in it
 
   DeleteRegKey HKCU "${UNINST_KEY}"
-  ${If} $R4 == 1
+  ${If} $R5 == 1
+    ; an update keeps the key: the saved values of the default file manager (its undo) and its options
+  ${ElseIf} $R4 == 1
     DeleteRegValue HKCU "${APP_KEY}" "InstallLocation"   ; the saved values of the setting stay for the undo
   ${Else}
     DeleteRegKey HKCU "${APP_KEY}"

@@ -74,6 +74,27 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Milestone 14: setup turns on the default file manager, and Conqueror asks
+- The owner asked that setup makes Conqueror the default file manager, or that Conqueror asks one or two times.
+- Changed:
+  - `cmake/NSIS.template.in`: the option "Open folders in Conqueror" (chosen on a new install) runs
+    `ConquerorOpen.exe --set user`. On an update, the option follows the choice of the user ("Decided"). An
+    update no longer deletes `HKCU\Software\Conqueror` (it held the saved values for the undo and the options).
+  - `src/plat/win/apps/fm_helper.c`: `--set user` also turns on the Explorer watch and the start at sign-in;
+    `--undo user` turns the watch off.
+  - `src/plat/win/fm.c`, `src/plat/plat_fm.h`: the values "Decided" and "Asked"; a set with no saved copy does
+    not save our own command as the earlier value.
+  - `src/ui_fm.c`: the question at start (at most two times; not in captures or recordings, unless
+    `CONQUEROR_FM_ASK=1`). `src/app.h`, `src/main.c`, `src/ui_panels.c`: a toast can offer one command as a
+    button (`app.toast_cmd`).
+  - `tests/test_fm.c`: 55 checks. `README.md`, `docs/plans/m14-default-fm.md`.
+- Checked, with the private registry copy of the Claude app: the question showed at the first and the second
+  start; "Make default" set the keys and the watch, and Undo came in the toast. Silent setup into a temporary
+  folder: a new install turned it on; an update kept "off" and kept "on"; the uninstall gave the folders back to
+  File Explorer. Before the fix, an update followed by an uninstall left the folder command on a removed helper.
+- Note: PowerShell `Start-Process -Wait` waits for the helper that setup starts. Use
+  `[Diagnostics.Process]::Start(...).WaitForExit()` to wait for setup only.
+
 ## 2026-12-18, claude, Milestone 14: default file manager (and gemini's research note)
 - The owner said that gemini and freebuff are offline, and that claude does their tasks. TASKS.md has a note.
   claude wrote gemini's note `docs/notes/default-fm.md` first, then did the default file manager task.

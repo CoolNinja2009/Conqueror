@@ -655,7 +655,8 @@ static void menu(Menu which, float width) {
 /* ---- toast and review ---------------------------------------------------------------------------------- */
 
 static void toast(void) {
-    double life = app.toast_undo || app.toast_review ? 6.0 : 2.4;
+    bool button = app.toast_undo || app.toast_review || app.toast_cmd;
+    double life = app.toast_cmd ? 12.0 : button ? 6.0 : 2.4;   /* a question stays longer */
     bool shown = app.toast[0] && bare_time() - app.toast_at < life;
     if (!shown && bare_time() - app.toast_at > life + FADE_GONE) return;   /* faded: gone, so it takes no clicks */
     bare_row(.position = BARE_ABSOLUTE, .y = L.liquid ? 64.0f : 96.0f, .width = BARE_GROW, .justify = BARE_CENTER,
@@ -665,7 +666,7 @@ static void toast(void) {
                  .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
                  .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO,
                  .offset = { 0, shown ? 0.0f : -12.0f }, .scale = shown ? 1.0f : 0.92f,
-                 .passthrough = !(shown && (app.toast_undo || app.toast_review)), .animate = L.ui) {
+                 .passthrough = !(shown && button), .animate = L.ui) {
             ui_icon(IC_INFO, 14, L.accent);
             bare_text(app.toast, .font = app.font, .size = L.font, .color = L.text, .shadow = L.text_shadow);
             if (app.toast_undo &&
@@ -678,6 +679,12 @@ static void toast(void) {
                 app.toast_review = false;
                 app.toast_at = 0;
                 ui_rules_review_first();
+            }
+            if (app.toast_cmd && ui_button(BARE_ID("toast_cmd"), 0, app.toast_cmd_label, shown, false).clicked) {
+                int id = app.toast_cmd;
+                app.toast_cmd = 0;
+                app.toast_at = 0;
+                ui_cmd(id, active_tab());
             }
         }
     }

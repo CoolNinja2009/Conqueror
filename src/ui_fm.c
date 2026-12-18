@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static wchar_t launcher[ADDR_MAX];
@@ -56,8 +57,10 @@ static bool set_user(bool on) {
                   (unsigned)e);
         return false;
     }
-    /* Win+E: newer Windows builds ignore the Win+E key, so the helper catches the Explorer window */
+    /* Win+E: newer Windows builds ignore the Win+E key, so the helper catches the Explorer window. (ConquerorOpen.exe
+     * --set user, which setup runs, does the same.) */
     plat_fm_set_option(PLAT_FM_OPT_WATCH, on);
+    plat_fm_set_option(PLAT_FM_OPT_DECIDED, true);
     helper_refresh();
     ui_undo_custom("the folder setting", undo_run, NULL, (void *)(intptr_t)(on ? UC_FM_OFF : UC_FM_ON));
     app_toast(on ? "Folders open in Conqueror now. File Explorer still opens the Control Panel and the Recycle Bin."
@@ -76,6 +79,7 @@ static bool set_all(bool on) {
         app_toast("Couldn't change the setting for every user (error %u).", (unsigned)code);
         return false;
     }
+    plat_fm_set_option(PLAT_FM_OPT_DECIDED, true);
     app_toast(on ? "Folders open in Conqueror for every user of this PC." : "Folders open in File Explorer again for every user.");
     return true;
 }
@@ -92,10 +96,34 @@ bool ui_fm_run(int id, bool all, const wchar_t *path) {
     return false;
 }
 
+/* At start, Conqueror asks at most this many times (once in each start) whether folders open here. A choice in
+ * Settings, with :fm or in setup stops the question. */
+#define FM_ASK_MAX 2
+
+static void ask_default(void) {
+    /* a capture or a recording does not ask (its toasts would change), unless CONQUEROR_FM_ASK is set to test the
+     * question */
+    const char *capture = getenv("BARE_CAPTURE"), *record = getenv("BARE_RECORD"), *test = getenv("CONQUEROR_FM_ASK");
+    if (((capture && capture[0]) || (record && record[0])) && !(test && test[0])) return;
+    if (plat_fm_option(PLAT_FM_OPT_DECIDED) || ui_fm_state(true) == UI_FM_ON) return;
+    uint32_t asked = plat_fm_option_value(PLAT_FM_OPT_ASKED);
+    if (asked >= FM_ASK_MAX) return;
+    const wchar_t *l = launcher_path();
+    if (!l[0] || plat_attrs(l) == PLAT_ATTR_INVALID) return;   /* a build with no helper can't do it */
+    plat_fm_set_option_value(PLAT_FM_OPT_ASKED, asked + 1);
+    app_toast("Open folders from the desktop and other apps in Conqueror? Settings > Start-up changes it later.");
+    app.toast_cmd = UC_FM_ON;
+    app.toast_cmd_label = "Make default";
+    bare_wake_in(12.2f);
+}
+
 void ui_fm_start(void) {
     if (any_option()) plat_fm_run_helper(L"--background", false, NULL);   /* exits at once when one already runs */
-    if (ui_fm_state(false) == UI_FM_RESET)
+    UiFmState st = ui_fm_state(false);
+    if (st == UI_FM_RESET)
         app_toast("Windows reset the folder setting: folders open in File Explorer. Settings > Start-up sets it again.");
+    else if (st == UI_FM_OFF)
+        ask_default();
 }
 
 void ui_fm_tick(void) {

@@ -4,7 +4,9 @@ Task: "Default file manager" in TASKS.md, milestone 14. The research is in `docs
 
 ## 1. Decisions
 
-- The setting is opt-in. It is off after an install and after an update.
+- 2026-12-18 (owner): setup turns the setting on. The option "Open folders in Conqueror" is chosen on a new
+  install. After that, it follows the choice of the user. If the setting is off and the user did not choose,
+  Conqueror asks at start, at most two times (section 3).
 - A new small Windows program, `ConquerorOpen.exe` (`src/plat/win/apps/fm_helper.c`), does all the work outside
   of Conqueror: the launcher, the registry changes and their undo, the watch of Explorer windows, the tray icon
   and the dialog jump hotkey. It has no Bare window, so it starts fast.
@@ -43,6 +45,10 @@ Task: "Default file manager" in TASKS.md, milestone 14. The research is in `docs
   notification area" and "Folder jump in Open and Save dialogs (Ctrl+G)".
 - Commands: `:fm on`, `:fm off`, `:fm all`, `:fm all off`, `:explorer [folder]` (opens a folder in File Explorer).
 - One-click undo: "Open folders in Conqueror" off runs the undo. The toast has Undo, which sets it again.
+- At start, when the setting is off and the user did not choose ("Decided" is 0), Conqueror shows a toast:
+  "Open folders from the desktop and other apps in Conqueror?" with "Make default" (`:fm on`). It asks at most two
+  times ("Asked" counts them), once in a start. A capture or a recording does not ask (`CONQUEROR_FM_ASK=1` makes it
+  ask, for a test). A choice in Settings, with `:fm` or in setup sets "Decided" to 1.
 - At start, Conqueror reads the keys. If the setting is on and a key is gone or changed, it shows a toast: "Windows
   reset the folder association" with "Set again". It never sets the keys again with no question.
 
@@ -65,6 +71,15 @@ Task: "Default file manager" in TASKS.md, milestone 14. The research is in `docs
 
 ## 5. The installer
 
+- The option "Open folders in Conqueror" (`SecFolders`) runs `ConquerorOpen.exe --set user`. For this user, the
+  helper then also turns on the Explorer watch and the `Run` value, as Settings does. Setup writes "Decided" = 1.
+- `PreselectFolders` (in `.onInit`) unchecks the option when "Decided" is 1 and the setting is off. If the user
+  unchecks the option while the setting is on, setup runs `--undo user`. A new install has no "Decided", so the
+  option is chosen.
+- A last hidden section starts the helper (`--background`). It stops at once when no option is on.
+- An update runs the old uninstaller with `/UPDATE`. That uninstaller keeps `HKCU\Software\Conqueror` (the saved
+  values for the undo, and the options). The uninstaller of 19b26c8 deleted it. For that case, `plat_fm_set` does
+  not save a command of a `ConquerorOpen.exe` as the earlier value: the undo removes it.
 - The uninstaller runs `ConquerorOpen.exe --undo` (user) before it deletes the files, stops the helper and removes
   the `Run` value. It cannot undo the all-users keys without an administrator. The launcher of step 2.1 covers that
   case: the first folder open after the uninstall goes to Explorer and removes the keys.

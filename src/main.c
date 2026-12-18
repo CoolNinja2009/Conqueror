@@ -84,6 +84,7 @@ void app_toast(const char *fmt, ...) {
     app.toast_at = bare_time();
     app.toast_undo = false;
     app.toast_review = false;
+    app.toast_cmd = 0;
     bare_wake_in(2.6f);
 }
 

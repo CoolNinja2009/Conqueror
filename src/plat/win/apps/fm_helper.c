@@ -1,8 +1,10 @@
 /* fm_helper.c: ConquerorOpen.exe, the default file manager helper (docs/plans/m14-default-fm.md).
  *
  *     ConquerorOpen.exe [path]            the launcher: the shell runs it for a folder open and for Win+E
- *     ConquerorOpen.exe --set user|all    sets the default file manager (all: needs an administrator)
- *     ConquerorOpen.exe --undo user|all   puts the earlier values back
+ *     ConquerorOpen.exe --set user|all    sets the default file manager (all: needs an administrator). For this
+ *                                         user it also turns on the Explorer watch and the start at sign-in, as
+ *                                         Settings does (setup runs this; ui_fm.c set_user does the same).
+ *     ConquerorOpen.exe --undo user|all   puts the earlier values back (user: also turns off the watch)
  *     ConquerorOpen.exe --background      the background helper: the Explorer watch, the tray icon, the dialog jump
  *     ConquerorOpen.exe --quit            stops the background helper
  *
@@ -522,6 +524,14 @@ static int background(bool quit) {
 
 /* ---- main ---------------------------------------------------------------------------------------------------- */
 
+/* After --set user or --undo user: Win+E goes through the watch on newer Windows builds, so the watch follows the
+ * setting, and the Run value starts the helper at sign-in while an option is on. The caller starts the helper. */
+static void user_options(bool on) {
+    plat_fm_set_option(PLAT_FM_OPT_WATCH, on);
+    plat_fm_set_autostart(plat_fm_option(PLAT_FM_OPT_WATCH) || plat_fm_option(PLAT_FM_OPT_TRAY) ||
+                          plat_fm_option(PLAT_FM_OPT_JUMP));
+}
+
 static PlatFmScope scope_arg(int argc, wchar_t **argv) {
     return argc > 2 && _wcsicmp(argv[2], L"all") == 0 ? PLAT_FM_ALL : PLAT_FM_USER;
 }
@@ -539,10 +549,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR line, int show) {
     if (argc > 1 && _wcsicmp(argv[1], L"--set") == 0) {
         wchar_t self[MAX_PATH * 2];
         GetModuleFileNameW(NULL, self, MAX_PATH * 2);
-        rc = (int)plat_fm_set(scope_arg(argc, argv), self);
+        PlatFmScope scope = scope_arg(argc, argv);
+        rc = (int)plat_fm_set(scope, self);
+        if (rc == 0 && scope == PLAT_FM_USER) user_options(true);
         logf_("set %ls: %d", argc > 2 ? argv[2] : L"user", rc);
     } else if (argc > 1 && _wcsicmp(argv[1], L"--undo") == 0) {
-        rc = (int)plat_fm_undo(scope_arg(argc, argv));
+        PlatFmScope scope = scope_arg(argc, argv);
+        rc = (int)plat_fm_undo(scope);
+        if (rc == 0 && scope == PLAT_FM_USER) user_options(false);
         logf_("undo %ls: %d", argc > 2 ? argv[2] : L"user", rc);
     } else if (argc > 1 && (_wcsicmp(argv[1], L"--background") == 0 || _wcsicmp(argv[1], L"--quit") == 0)) {
         rc = background(_wcsicmp(argv[1], L"--quit") == 0);
