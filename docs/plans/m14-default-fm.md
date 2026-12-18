@@ -1,0 +1,83 @@
+# Milestone 14: Conqueror as the default file manager (plan)
+
+Task: "Default file manager" in TASKS.md, milestone 14. The research is in `docs/notes/default-fm.md`.
+
+## 1. Decisions
+
+- The setting is opt-in. It is off after an install and after an update.
+- A new small Windows program, `ConquerorOpen.exe` (`src/plat/win/apps/fm_helper.c`), does all the work outside
+  of Conqueror: the launcher, the registry changes and their undo, the watch of Explorer windows, the tray icon
+  and the dialog jump hotkey. It has no Bare window, so it starts fast.
+- The registry code is in `src/plat/win/fm.c` (interface `src/plat/plat_fm.h`). Conqueror and the helper use it.
+  Conqueror calls it only to read the state and to start the helper. No code outside `src/plat/` touches the
+  registry.
+- The helper writes the same keys as Files (section 2.1 of the note): `Folder\shell\open` and
+  `Folder\shell\explore` with an empty `DelegateExecute`, and the Win+E key
+  `CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow`.
+- Before it writes a value, the helper saves the earlier value (or "none") under
+  `HKCU\Software\Conqueror\DefaultFM\Saved` (all users: `HKLM\Software\Conqueror\DefaultFM\Saved`). The undo puts
+  the saved values back exactly, and then deletes the keys that it made and that are empty.
+- The helper opens Explorer with `ShellExecuteEx` (`SEE_MASK_IDLIST | SEE_MASK_CLASSKEY`) and a class key of its
+  own, `HKCU\Software\Conqueror\ExplorerFolder`. That key holds the Windows values of the open verb
+  (`%SystemRoot%\Explorer.exe`, `DelegateExecute` = `{11dbb47c-a525-400b-9e80-a54615a090c0}`). Thus a fallback
+  does not come back to the helper. If this fails, the helper runs `explorer.exe <path>`. (A direct call of the
+  verb handler through `IExecuteCommand::Execute` crashed in a test, also with a site and `IInitializeCommand`.)
+
+## 2. The launcher (`ConquerorOpen.exe [path]`)
+
+1. If `Conqueror.exe` is not next to the helper, undo the setting (user and, when it can, all users), then open
+   the path in Explorer.
+2. No path (Win+E on older builds): start Conqueror with Home.
+3. A file-system folder, a drive, a UNC share, This PC (`::{20D04FE0-...}`, `shell:MyComputerFolder`) or Home
+   (`::{f874310e-...}`, `::{679f85cb-...}`): start Conqueror with the path. This PC and Home become `:pc` and
+   `:home` arguments.
+4. All other paths (Control Panel, Recycle Bin, libraries, other `shell:` paths): open them in Explorer. If
+   explorer.exe started the helper and an Explorer window shows the Control Panel or a parent of the folder,
+   navigate that window (as Files does).
+5. `SHOpenFolderAndSelectItems`: not in this task. The folder opens with no selection (see Open, section 7).
+
+## 3. The setting
+
+- Settings, Startup: "Open folders in Conqueror" (this user), "For every user of this PC" (asks for an
+  administrator through UAC, the helper runs with `runas`), "Catch File Explorer windows (Win+E)", "Show in the
+  notification area" and "Folder jump in Open and Save dialogs (Ctrl+G)".
+- Commands: `:fm on`, `:fm off`, `:fm all`, `:fm all off`, `:explorer [folder]` (opens a folder in File Explorer).
+- One-click undo: "Open folders in Conqueror" off runs the undo. The toast has Undo, which sets it again.
+- At start, Conqueror reads the keys. If the setting is on and a key is gone or changed, it shows a toast: "Windows
+  reset the folder association" with "Set again". It never sets the keys again with no question.
+
+## 4. The background helper (`ConquerorOpen.exe --background`)
+
+- One instance for each user session (a named mutex). It starts at sign-in (an `HKCU\...\Run` value that the
+  setting writes) and when Conqueror starts, while the default file manager, the tray icon or the dialog jump is
+  on.
+- The Explorer watch: `IShellWindows` with `DShellWindowsEvents::WindowRegistered`. For a new Explorer window, it
+  reads the folder. If Conqueror can show the folder, it closes the window (`IWebBrowser2::Quit`) and starts
+  Conqueror with the folder. A window that `:explorer` opened is not caught (a marker with the path and the time).
+  With `CONQUEROR_FM_LOG=<file>` it logs the time from the registration to the close. This is the measure that the
+  task asks for.
+- The tray icon (option): a menu with "New window" and "Exit". "Exit" stops the helper.
+- The dialog jump (option): Ctrl+G. A low-level keyboard hook takes Ctrl+G only while an Open or Save dialog has
+  the focus, and lets the key go on in all other windows. (A global hotkey takes the key from all apps, and
+  Ctrl+Alt+G was already in use on the test PC.) The dialog goes to the folder of the Conqueror window that was
+  active last. Each Conqueror window writes its folder to shared memory (`Local\ConquerorFm`) when the folder
+  changes.
+
+## 5. The installer
+
+- The uninstaller runs `ConquerorOpen.exe --undo` (user) before it deletes the files, stops the helper and removes
+  the `Run` value. It cannot undo the all-users keys without an administrator. The launcher of step 2.1 covers that
+  case: the first folder open after the uninstall goes to Explorer and removes the keys.
+
+## 6. Checks
+
+- `tests/test_fm.c`: the path classification, and the set, check and undo against a test key
+  (`HKCU\Software\Conqueror\Test\Classes` in place of `HKCU\Software\Classes`), with an earlier value that must come
+  back.
+- Live, in the owner's session (the Terminal panel, because this session has a private copy of HKCU): set, a
+  double-click on a desktop folder, Win+E, a Control Panel open, the undo, and the uninstall.
+
+## 7. Open after this task
+
+- `SHOpenFolderAndSelectItems` selection (Files registers a pending shell window, note section 2.1, step 4).
+- `explorer.exe /select,` is caught by the watch only as a folder, with no selection.

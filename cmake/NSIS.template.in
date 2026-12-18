@@ -332,8 +332,13 @@ Section "${APP}" SecApp
   ; doesn't ship go too. It runs in place (_? keeps it from copying itself to %TEMP%, so ExecWait waits for
   ; it) and silently. It keeps the files the user put in the folder. This section writes the registry entries,
   ; the uninstaller and the chosen shortcuts again below.
+  ; the default file manager helper must stop before its file is replaced (/UPDATE: the uninstaller keeps the
+  ; setting, docs/plans/m14-default-fm.md)
+  ${If} ${FileExists} "$INSTDIR\ConquerorOpen.exe"
+    ExecWait '"$INSTDIR\ConquerorOpen.exe" --quit'
+  ${EndIf}
   ${If} ${FileExists} "$INSTDIR\${UNINSTALLER}"
-    ExecWait '"$INSTDIR\${UNINSTALLER}" /S _?=$INSTDIR'
+    ExecWait '"$INSTDIR\${UNINSTALLER}" /S /UPDATE _?=$INSTDIR'
   ${EndIf}
 
   SetOutPath "$INSTDIR"
@@ -364,6 +369,9 @@ Section "${APP}" SecApp
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" "$0"
+
+  ; the default file manager helper starts again after an update when one of its options is on (else it stops at once)
+  Exec '"$INSTDIR\ConquerorOpen.exe" --background'
 SectionEnd
 
 !ifdef SPLORER_PLAYER
@@ -531,6 +539,42 @@ Section "Uninstall"
     Abort "${APP} is still open, so it wasn't removed."
   ${EndIf}
 
+  ; The default file manager (docs/plans/m14-default-fm.md). The helper stops. An uninstall (not an update, which
+  ; passes /UPDATE) gives the folder opens back to Explorer. If a setting stays (the undo failed, or every user has
+  ; it and no administrator said yes), ConquerorOpen.exe stays: with no Conqueror.exe next to it, it opens the
+  ; folders in Explorer and removes the setting.
+  StrCpy $R4 0
+  ${If} ${FileExists} "$INSTDIR\ConquerorOpen.exe"
+    ExecWait '"$INSTDIR\ConquerorOpen.exe" --quit'
+    ${un.GetParameters} $R1
+    ClearErrors
+    ${un.GetOptions} $R1 "/UPDATE" $R2
+    ${If} ${Errors}
+      ExecWait '"$INSTDIR\ConquerorOpen.exe" --undo user' $R3
+      ${If} $R3 != 0
+        StrCpy $R4 1
+      ${EndIf}
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ConquerorOpen"
+      SetRegView 64
+      ClearErrors
+      EnumRegValue $R3 HKLM "Software\Conqueror\DefaultFM\Saved" 0
+      ${IfNot} ${Errors}
+      ${AndIfNot} ${Silent}
+        MessageBox MB_OK|MB_ICONINFORMATION "Folders open in ${APP} for every user of this PC. Windows asks for an administrator to give them back to File Explorer." /SD IDOK
+        ExecShellWait "runas" "$INSTDIR\ConquerorOpen.exe" "--undo all" SW_HIDE
+      ${EndIf}
+      ClearErrors
+      EnumRegValue $R3 HKLM "Software\Conqueror\DefaultFM\Saved" 0
+      ${IfNot} ${Errors}
+        StrCpy $R4 1
+      ${EndIf}
+      SetRegView default
+      ${If} $R4 == 1
+        CopyFiles /SILENT "$INSTDIR\ConquerorOpen.exe" "$INSTDIR\ConquerorOpen.keep"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+
 !ifdef SPLORER_GOZ
   ; the goz service stays unless the user says so: other programs can use it, and removing it needs an
   ; administrator (a silent uninstall, as in an update, keeps it)
@@ -563,8 +607,15 @@ Section "Uninstall"
 @CPACK_NSIS_DELETE_FILES@
 @CPACK_NSIS_DELETE_DIRECTORIES@
   Delete "$INSTDIR\${UNINSTALLER}"
+  ${If} $R4 == 1
+    Rename "$INSTDIR\ConquerorOpen.keep" "$INSTDIR\ConquerorOpen.exe"
+  ${EndIf}
   RMDir "$INSTDIR"   ; only if nothing else is left in it
 
   DeleteRegKey HKCU "${UNINST_KEY}"
-  DeleteRegKey HKCU "${APP_KEY}"
+  ${If} $R4 == 1
+    DeleteRegValue HKCU "${APP_KEY}" "InstallLocation"   ; the saved values of the setting stay for the undo
+  ${Else}
+    DeleteRegKey HKCU "${APP_KEY}"
+  ${EndIf}
 SectionEnd

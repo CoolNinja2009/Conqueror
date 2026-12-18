@@ -12,6 +12,8 @@
 #include "player.h"
 #include "watch.h"
 #include "ui_tags.h"
+#include "ui_commands.h"
+#include "ui_fm.h"
 
 typedef enum Section { S_APPEARANCE, S_LAYOUT, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_COUNT } Section;
 
@@ -286,6 +288,35 @@ static void startup(void) {
         if (toggle(BARE_ID("set_restore"), "Restore previous session",
                    "Reopen last time's tabs when Conqueror starts.", app.restore_session, true))
             app.restore_session = !app.restore_session;
+    }
+    heading("Default file manager");
+    CARD() {   /* ui_fm.c, docs/plans/m14-default-fm.md */
+        UiFmState st = ui_fm_state(false);
+        if (toggle(BARE_ID("set_fm"), "Open folders in Conqueror",
+                   st == UI_FM_RESET ? "Windows reset this setting, so folders open in File Explorer. Turn it on again."
+                                     : "Folders on the desktop and in other apps open here. The Control Panel and the Recycle Bin stay in File Explorer.",
+                   st == UI_FM_ON, true))
+            ui_cmd(st == UI_FM_ON ? UC_FM_OFF : UC_FM_ON, active_tab());
+        divider();
+        UiFmState all = ui_fm_state(true);
+        if (toggle(BARE_ID("set_fm_all"), "For every user of this PC",
+                   "The same for all accounts. Windows asks for an administrator.", all == UI_FM_ON, true)) {
+            const char *arg[1] = { "all" };
+            ui_cmd_run(all == UI_FM_ON ? UC_FM_OFF : UC_FM_ON, active_tab(), arg, 1, NULL, 0);
+        }
+        divider();
+        if (toggle(BARE_ID("set_fm_watch"), "Catch File Explorer windows",
+                   "Win+E and other File Explorer windows of a folder close and open here. Needed on Windows builds that ignore the Win+E setting.",
+                   ui_fm_option(0), true))
+            ui_fm_set_option(0, !ui_fm_option(0));
+        divider();
+        if (toggle(BARE_ID("set_fm_tray"), "Show in the notification area",
+                   "An icon that opens a new window. It stays when all windows are closed.", ui_fm_option(1), true))
+            ui_fm_set_option(1, !ui_fm_option(1));
+        divider();
+        if (toggle(BARE_ID("set_fm_jump"), "Folder jump in Open and Save dialogs",
+                   "Ctrl+G in an Open or Save dialog of another app goes to the folder you had open here last.", ui_fm_option(2), true))
+            ui_fm_set_option(2, !ui_fm_option(2));
     }
 }
 

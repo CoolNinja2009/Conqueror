@@ -74,6 +74,42 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Milestone 14: default file manager (and gemini's research note)
+- The owner said that gemini and freebuff are offline, and that claude does their tasks. TASKS.md has a note.
+  claude wrote gemini's note `docs/notes/default-fm.md` first, then did the default file manager task.
+- Design: `docs/plans/m14-default-fm.md`. The new helper `ConquerorOpen.exe` is the launcher for folder opens, and
+  it does the registry changes, the Explorer watch, the tray icon and the dialog jump.
+- Changed:
+  - `src/plat/plat_fm.h`, `src/plat/win/fm.c` (new): set, state and undo of the `Folder\shell\open`,
+    `Folder\shell\explore` and Win+E keys, with the earlier values saved first; the path classes; Explorer through
+    a class key of our own (`SEE_MASK_CLASSKEY`), so that a fallback does not come back to Conqueror; the shared
+    memory for the marker and the last folder; the options; the `Run` value.
+  - `src/plat/win/apps/fm_helper.c` (new): `ConquerorOpen.exe`.
+  - `src/ui_fm.c/.h` (new), `src/ui_commands.c/.h` (`:fm on [all]`, `:fm off [all]`, `:explorer [folder]`),
+    `src/ui_settings.c` (Start-up: the Default file manager card), `src/main.c` (`--fm <target>` opens one tab and
+    does not load or save the session; the helper starts once; the folder goes to the shared memory).
+  - `CMakeLists.txt`, `cmake/packaging.cmake`, `cmake/sign_staged.cmake`, `cmake/NSIS.template.in` (the update
+    stops the helper and passes `/UPDATE`; the uninstall undoes the setting, also for every user with an
+    administrator, and keeps the launcher when a setting stays).
+  - `tests/test_fm.c` (new): 40 checks. `README.md`, `docs/notes/commands.md`.
+- Checked: all targets build with no warnings. ctest: 42 of 42 pass. check_plat passes. Live, with the private registry copy of
+  the Claude app:
+  - An Explorer window of a test folder: the watch hid it 125 ms after its registration and closed it at 328 ms,
+    and Conqueror opened the folder. Win+E: hidden at 47 ms, closed at 78 ms, Conqueror opened Home.
+  - The Control Panel from the launcher opens in Explorer, and the watch leaves it. `:explorer` opens Explorer, and
+    the watch leaves that window (the marker).
+  - Ctrl+G in an Open dialog moved it from `C:\Windows` to the last folder of Conqueror. The tray icon is added.
+  - Settings, Start-up: the toggle sets the keys, turns on the watch and shows a toast with Undo. A second click
+    puts back the earlier state (no keys, no saved copy, no helper).
+- Open:
+  - A test with the real registry of the owner: a double-click on a desktop folder, Win+E, the undo and the
+    uninstall. This session has a private copy of HKCU, so the shell of the owner did not see the keys.
+  - The direct call of the Explorer verb handler (`IExecuteCommand`) crashed in `Execute`, so `fm.c` uses
+    `ShellExecuteEx` with a class key of our own.
+  - `SHOpenFolderAndSelectItems`: the folder opens with no selection.
+  - The helper of another session (`build-msvc`) read my test options once, because all sessions of the Claude app
+    share the private registry copy. I turned the option off and the helper stopped.
+
 ## 2026-12-18, claude, Milestone 14: tags, color labels, smart folders, folder filter, column quick filters
 - Why this task: the next open task is the default file manager. It needs gemini's note `docs/notes/default-fm.md`,
   and that note does not exist yet. Thus I did the task after it. The default file manager task waits for the note.

@@ -207,6 +207,7 @@ add_executable(Conqueror WIN32
     src/ui_download.c
     src/ui_tools.c
     src/ui_tags.c
+    src/ui_fm.c
     src/ui_rules.c
     src/ui_coder.c
     src/ui_coder_find.c
@@ -369,6 +370,16 @@ if(NOT MSVC)
     target_link_options(ConquerorVLC PRIVATE -municode -mwindows)
 endif()
 add_dependencies(Conqueror ConquerorVLC)
+# ConquerorOpen.exe: the default file manager helper (src/plat/win/apps/fm_helper.c, docs/plans/m14-default-fm.md):
+# the launcher for folder opens, the registry changes and their undo, the Explorer watch, the tray icon and the
+# dialog jump.
+add_executable(ConquerorOpen WIN32 src/plat/win/apps/fm_helper.c)
+target_compile_options(ConquerorOpen PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(ConquerorOpen PRIVATE conqueror_plat)
+if(NOT MSVC)
+    target_link_options(ConquerorOpen PRIVATE -municode -mwindows)
+endif()
+add_dependencies(Conqueror ConquerorOpen)
 set(SPLORER_VLC_RUNTIME "" CACHE PATH "VLC 3.0 folder to ship as bin/vlc (empty: use an installed VLC)")
 if(SPLORER_VLC_RUNTIME)
     foreach(f libvlc.dll libvlccore.dll plugins COPYING.txt vlc-cache-gen.exe)
@@ -391,7 +402,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags)
+foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

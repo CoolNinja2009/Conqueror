@@ -238,6 +238,9 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:smart save <name...>` | Puts the search of the tab in the sidebar as a smart folder. |  |  |
 | `:smart open <name...>` | Opens the folder of the smart folder and runs its search. |  |  |
 | `:smart remove <name...>` | Removes the smart folder from the sidebar. |  |  |
+| `:fm on [all]` | Folders on the desktop and in other apps open in Conqueror. "all" does it for every user of this PC (Windows asks for an administrator). |  |  |
+| `:fm off [all]` | Gives folder opens back to File Explorer, with the values from before ":fm on". |  |  |
+| `:explorer [folder]` | Opens this folder, or the folder you name, in File Explorer. |  |  |
 | `:help [command]` | Shows the commands, or the help of one command. |  | not in Ctrl+K |
 
 "Editor keys": the key acts only while the Editor tab is shown or an editor has the focus. In all other states,

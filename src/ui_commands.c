@@ -7,6 +7,7 @@
 #include "ui_rules.h"
 #include "ui_net.h"
 #include "ui_tags.h"
+#include "ui_fm.h"
 #include "icons.h"
 #include "plat/plat_ui.h"
 
@@ -23,6 +24,7 @@ static const char *const rotate_choices[] = { "0", "90", "180", "270", NULL };
 static const char *const stop_choices[] = { "all", NULL };
 static const char *const ui_choices[] = { "show", "hide", NULL };
 static const char *const label_choices[] = { "red", "orange", "yellow", "green", "blue", "purple", "gray", "none", NULL };
+static const char *const fm_scopes[] = { "all", NULL };
 
 #define PATHS(name) { name, CMD_ARG_PATH, false, true, NULL }
 #define FOLDER_OPT(name) { name, CMD_ARG_FOLDER, true, false, NULL }
@@ -369,6 +371,15 @@ static const CmdDef table[] = {
       "", IC_SEARCH, 0, { { "name", CMD_ARG_TEXT, false, true, NULL } }, 1 },
     { UC_SMART_REMOVE, "smart", "remove", "Remove a smart folder", "Removes the smart folder from the sidebar.", "",
       IC_DELETE, 0, { { "name", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    /* the default file manager (ui_fm.c) */
+    { UC_FM_ON, "fm", "on", "Open folders in Conqueror",
+      "Folders on the desktop and in other apps open in Conqueror. \"all\" does it for every user of this PC (Windows "
+      "asks for an administrator).", "", IC_FOLDER, 0, { { "scope", CMD_ARG_CHOICE, true, false, fm_scopes } }, 1 },
+    { UC_FM_OFF, "fm", "off", "Open folders in File Explorer",
+      "Gives folder opens back to File Explorer, with the values from before \":fm on\". \"all\": for every user.", "",
+      IC_FOLDER, 0, { { "scope", CMD_ARG_CHOICE, true, false, fm_scopes } }, 1 },
+    { UC_EXPLORER, "explorer", NULL, "Open in File Explorer", "Opens this folder, or the folder you name, in File Explorer.",
+      "", IC_OPEN, 0, { FOLDER_OPT("folder") }, 1 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -671,6 +682,17 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         const char *one[1] = { names };
         items_get(&it, t, paths, n, NULL, 0, 0);
         ok = ui_tags_run(id, t, one, argc ? 1 : 0, it.list, it.n);
+        break;
+    }
+    case UC_FM_ON: case UC_FM_OFF:
+        ok = ui_fm_run(id, argc > 0 && strcmp(argv[0], "all") == 0, NULL);
+        break;
+    case UC_EXPLORER: {
+        wchar_t f[ADDR_MAX];
+        bool here = t && t->kind == LOC_DIR && t->path && wcslen(t->path) < ADDR_MAX;
+        if (argc > 0) ok = full_path(t, argv[0], f, ADDR_MAX);
+        else if ((ok = here)) wcscpy(f, t->path);
+        ok = ui_fm_run(id, false, ok ? f : NULL);
         break;
     }
     case UC_FILTER: case UC_FILTER_CLEAR: case UC_SMART_SAVE: case UC_SMART_OPEN: case UC_SMART_REMOVE: {

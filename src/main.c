@@ -15,6 +15,7 @@
 #include "icons.h"
 #include "posters.h"
 #include "ui_tags.h"
+#include "ui_fm.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -373,6 +374,15 @@ static void open_start(void) {
         plat_args_free(argv);
         if (!tab) { app_new_tab(LOC_HOME, NULL, true); app_toast("The tab couldn't be restored in this window."); }
         return;   /* the other window still owns the shared startup session */
+    }
+    if (argv && argc == 3 && !wcscmp(argv[1], L"--fm")) {
+        /* a folder open from the shell, through ConquerorOpen.exe (ui_fm.c): one tab, and the session of the other
+         * windows stays as it is (this window does not load it, so it does not save it) */
+        if (!wcscmp(argv[2], L":pc")) app_new_tab(LOC_THISPC, NULL, true);
+        else if (!wcscmp(argv[2], L":home") || !argv[2][0]) app_new_tab(LOC_HOME, NULL, true);
+        else app_new_tab(LOC_DIR, argv[2], true);
+        plat_args_free(argv);
+        return;
     }
     int restored = saving ? session_load() : 0;   /* a forced-look capture run neither restores nor saves tabs */
     bool opened = false;
@@ -734,6 +744,9 @@ static void frame(void) {
     update_title();
     ui_download_frame();            /* the download events and request results, before the keys */
     ui_tools_frame();               /* the results of the tools and the steps of a sync, before the keys */
+    static bool fm_started;         /* the default file manager helper (ui_fm.c), once */
+    if (!fm_started) { fm_started = true; ui_fm_start(); }
+    ui_fm_tick();
     settings_save();
     session_save(false);
     pins_follow_places();

@@ -504,6 +504,23 @@ expressions.
 - **Tree-sitter** (MIT) with its grammars (MIT) and **PCRE2** (BSD) are built in. `THIRD_PARTIES.md` has their
   entries.
 
+## Default file manager (milestone 14)
+
+Settings > Start-up > **Open folders in Conqueror** (or `:fm on`) makes folder opens from the desktop and from
+other apps open in Conqueror. It is off until you turn it on. The small helper `ConquerorOpen.exe` gets each open:
+it starts Conqueror for a folder, a drive, a share, This PC or Home, and it gives the Control Panel, the Recycle Bin
+and other shell folders to File Explorer. `:explorer` opens the current folder in File Explorer.
+
+- **Undo:** turning it off (or `:fm off`, or Undo in the toast) puts back the exact values from before. **For every
+  user of this PC** (`:fm on all`) asks for an administrator.
+- **Win+E:** newer Windows 11 builds ignore the Win+E setting. **Catch File Explorer windows** (on with the setting)
+  closes a new File Explorer window of a folder and opens the folder here. In a test, the window was hidden 47 ms
+  and closed 78 ms after it opened.
+- **Notification area** and **Folder jump** (Ctrl+G in an Open or Save dialog of another app goes to the folder you
+  had open here last) are options. The helper runs in the background while one of these options is on.
+- If Windows removes the setting, Conqueror tells you at start. The uninstaller gives the folder opens back to File
+  Explorer. See `docs/notes/default-fm.md` and `docs/plans/m14-default-fm.md`.
+
 ## Build
 
 You need CMake 3.24 or later, and either Visual Studio 2022 (MSVC) or MinGW-w64 GCC with Ninja. Bare is

@@ -15,6 +15,9 @@ then HANDOFF.md.
 
 Each agent's full instructions, and where to paste them, are in `docs/agents/` (`deepseek.md` for DeepSeek).
 
+**2026-12-18 (owner):** gemini and freebuff are offline. claude takes their open tasks and does all of the work. A
+task keeps its old tag. When claude starts it, claude marks it `[~]` and writes "(claude)" after the tag.
+
 Rules for every agent:
 
 - Do only the task you claimed. Touch only the files it names.
@@ -581,14 +584,16 @@ dependencies). No `unsafe` outside its Windows-API module.
 
 ### Milestone 14: Explorer replacement and power tools
 
-- [ ] `[gemini]` **Default file manager research note.** Write `docs/notes/default-fm.md`: the HKCU keys that make
+- [x] `[gemini]` (claude) **Default file manager research note.** Write `docs/notes/default-fm.md`: the HKCU keys that make
   folder, drive and Win+E opens go to another app on Windows 10 and 11 (`Directory`, `Drive`, `Folder` shell verbs, the
   Home and This PC CLSIDs), which shell namespaces must still go to Explorer, what Windows updates have reset, how
   `SHOpenFolderAndSelectItems` and `explorer.exe /select,` behave, and what Files, Directory Opus and XYplorer do (cite
-  their docs and issues). Mark anything you couldn't confirm. Documents only.
-- [ ] `[claude]` Default file manager: the launcher with Explorer fallback, the opt-in setting (per user, or every
+  their docs and issues). Mark anything you couldn't confirm. Documents only. (2026-12-18: done by claude.)
+- [~] `[claude]` Default file manager: the launcher with Explorer fallback, the opt-in setting (per user, or every
   user when elevated) and its one-click undo, catching new Explorer windows through `ShellWindows` (measure how long
-  the Explorer window flashes), uninstaller cleanup, detecting a reset association, the tray option, and the dialog-jump hotkey.
+  the Explorer window flashes), uninstaller cleanup, detecting a reset association, the tray option, and the dialog-jump hotkey. (2026-12-18: built and tested with the private registry
+  copy of the Claude app. A test with the real registry of the owner waits for the owner's OK. See
+  `docs/plans/m14-default-fm.md`.)
 - [x] `[claude]` Folder compare and sync with a preview, through the transfer engine and undo; the duplicate finder;
   the disk space map on the folder-size scanner. (2026-12-18: done. See `docs/plans/m14-compare.md`.)
 - [x] `[claude]` Tags and color labels by file ID, the `tag:` filter, smart folders in the sidebar, filter-in-folder
