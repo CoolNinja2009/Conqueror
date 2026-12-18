@@ -1,5 +1,7 @@
 # Working on Conqueror
 
+Read the code map in CLAUDE.md before you search the code. It tells where each feature and source file is. Keep the map correct: when you add, remove, move or rename a source file, or when a row is wrong, change the map in the same commit. You can always change CLAUDE.md for this, also when your task does not name it. The steps are in its section "Keep this map current".
+
 Read PRODUCT_SPEC.md for product requirements and README.md for the implemented milestone and build instructions. This is a standalone Windows application using the neighboring Bare framework. Keep file handling and Windows integration in this repository.
 
 Use wide Win32 APIs for filesystem paths and convert to UTF-8 at the Bare UI boundary. Keep user files intact during development. Exercise navigation and future file operations in disposable fixture directories. Keep build output, captures and personal filesystem listings out of commits.
