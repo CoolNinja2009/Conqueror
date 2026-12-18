@@ -633,30 +633,41 @@ dependencies). No `unsafe` outside its Windows-API module.
 
 ### Milestone 16: Cleaner
 
-Owner request, 2026-12-18. Spec section: "Cleaner". The design is in `docs/plans/m16-cleaner.md`. The learned ranker
-only sorts and explains. It never removes an item, and it never marks an item Safe by itself.
+Owner request, 2026-12-18. Spec section: "Cleaner". The design is in `docs/plans/m16-cleaner.md`. Owner decisions
+of the same day: the ranker is a hybrid of a neural network and a tree model, and the Cleaner engine is a separate,
+lightweight project. Conqueror integrates the engine after it works alone. The ranker only sorts and explains. It
+never removes an item, and it never marks an item Safe by itself.
 
-- [ ] `[claude]` **Cleaner research note.** Write `docs/notes/cleaner-sources.md`: the licenses and rule formats of
-  BleachBit (CleanerML), winapp2.ini, kondo, npkill, Czkawka and Bulk Crap Uninstaller, what we can bundle, and the
-  cache, model and session locations of the AI tools on Windows. Mark each item that you did not confirm. Documents
-  only.
-- [ ] `[claude]` **Rule pack and project detectors.** `clean.c`, `clean_rules.c`, `clean_detect.c` and
-  `res/clean/rules.yaml`: the candidate model, the scan worker on the folder-size scanner, known locations (shader,
-  app, browser, package manager and AI tool caches), marker-file detectors for build output with the git-ignore
-  check, and the Safe, Review and Protected groups. No junction is followed.
-- [ ] `[claude]` **Orphans and staleness.** The `plat_apps` area (installed apps from the Uninstall keys and the Store
-  packages), folders that an uninstalled app left, old installers, crash dumps, old logs, and files and folders that
-  nobody used for a long time.
+Part A is done in the separate project, not in this repository.
+
+- [ ] `[owner]` Decide the name, the folder and the language of the Cleaner project. The plan has a proposal.
+- [ ] `[claude]` **Cleaner research note.** The licenses and rule formats of BleachBit (CleanerML), winapp2.ini,
+  kondo, npkill, Czkawka and Bulk Crap Uninstaller, what we can bundle, and the cache, model and session locations
+  of the AI tools on Windows. Mark each item that you did not confirm. Documents only.
+- [ ] `[claude]` **Scanner, rule pack and project detectors.** The candidate model, a fast scanner that follows no
+  junction, known locations (shader, app, browser, package manager and AI tool caches), marker-file detectors for
+  build output with the git-ignore check, and the Safe, Review and Protected groups.
+- [ ] `[claude]` **Orphans and staleness.** The installed apps (the Uninstall keys and the Store packages), folders
+  that an uninstalled app left, old installers, crash dumps, old logs, and files and folders that nobody used for a
+  long time.
+- [ ] `[claude]` **Hybrid ranker.** The label generator (rule databases, detectors, fixture machines), the small
+  neural network for paths and file names, the gradient-boosted trees for the decision, the reason text, learning
+  from Keep and Clean decisions, and inference code with no large runtime. Later and optional: a local language
+  model (off by default) that sees names, sizes and dates only.
+- [ ] `[claude]` **Command-line tool.** Scan, a dry run, a clean to the Recycle Bin, the exclusion list, and JSON
+  lines on a pipe for a host program.
+- [ ] `[deepseek]` **Cleaner fixtures and tests.** A script that makes a fake profile and project folders under the
+  given path with seeded caches, build output, orphans, a junction, hard links and a protected set, plus
+  `expected.json`. Then tests against it. Leave failing cases in with `// FAILS:`.
+
+Part B is done in this repository, after Part A meets the exit criteria of the plan.
+
+- [ ] `[claude]` **Helper and client.** The engine as a helper program of the build, and `clean.c`: the client of
+  the helper on a pipe and the candidate model in Conqueror.
 - [ ] `[claude]` **Cleaner view and clean.** `:clean`, `ui_clean.c`, the dry run, the clean through the transfer engine
   with its journal and Undo, the quarantine with a retention time, the "owner app runs" skip, Keep always, the
   candidates on the disk space map, and the scheduled clean as an automation rule. Wording in
   `docs/notes/m16-cleaner-wording.md`.
-- [ ] `[claude]` **Learned ranker.** `clean_rank.c`: the feature vector, a gradient-boosted tree model that we train
-  on fixture machines, on-device learning from Keep and Clean decisions, and the reason text. Later and optional: a
-  path embedding, and a local language model (off by default) that sees names, sizes and dates only.
-- [ ] `[deepseek]` **Cleaner fixtures and tests.** `tools/make_clean_fixture.ps1` only: a fake profile and project
-  folders under the given path with seeded caches, build output, orphans, a junction, hard links and a protected
-  set, plus `expected.json`. Then `tests/test_clean.c` against it. Leave failing cases in with `// FAILS:`.
 
 Exit when the Cleaner finds all seeded Safe items, offers no item of the protected set, leaves the target of a
 junction unchanged, and every clean that is not a permanent delete undoes cleanly.

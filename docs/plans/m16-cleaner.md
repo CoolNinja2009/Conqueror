@@ -1,6 +1,7 @@
 # Milestone 16: Cleaner
 
-Status: design draft (2026-12-18, owner request). No code yet. Read the spec section "Cleaner" first.
+Status: design draft (2026-12-18, owner request). No code yet. The engine is a separate project (see below).
+Read the spec section "Cleaner" first.
 
 ## Goal
 
@@ -16,6 +17,23 @@ remove. It finds more than a usual cleaner:
 
 The Cleaner never removes an item without the approval of the user. The learned model only sorts and explains.
 It does not decide by itself.
+
+## How we develop it (owner decision, 2026-12-18)
+
+The Cleaner is a large piece of work. We develop the engine first as a separate, lightweight project, with its own
+repository, tests and command-line tool. Then we integrate it into Conqueror. This plan gives the requirements
+for the two parts.
+
+- The separate project contains the scanner, the rule pack, the detectors, the hybrid ranker (a neural network and
+  a tree model), the training tools and a command-line tool with a dry run.
+- Conqueror runs the engine as a helper process, as it does for archives (`ConquerorArc.exe`) and remote locations
+  (`ConquerorRemote.exe`). In Conqueror, the helper only finds and scores. Conqueror removes the items through its
+  transfer engine, so the journal and Undo stay the same.
+- The command-line tool can clean without Conqueror. It moves items to the Recycle Bin.
+- "Lightweight" means that the shipped engine has no large runtime (no Python, no ONNX Runtime). The network is
+  small, and the engine has its own inference code. The training runs offline with the usual tools.
+- Not decided: the name, the folder and the language of the project. A proposal is Rust, as for
+  `ConquerorRemote.exe`, with JSON lines on a pipe.
 
 ## Open-source tools that are close
 
@@ -52,20 +70,24 @@ Each layer gives candidates. One candidate can have signals from more than one l
 4. **Staleness.** The last time a file was used. Read the last access time only when the volume records it. Else use
    the write time, the watch history (`watch.c`) and the recent files (`shell_recent.c`). Large folders come from
    the folder-size scanner (`dirsize.c`).
-5. **Learned ranker.** A small model on the device gives two scores for each candidate: "safe to remove" and "the
-   user wants to remove it". See the next section.
+5. **Hybrid ranker.** A neural network and a tree model on the device give two scores for each candidate: "safe to
+   remove" and "the user wants to remove it". See the next section.
 
-## The learned ranker
+## The hybrid ranker
 
-The inputs are features, not file contents: path tokens, the owner app, size, file count, file type mix, the ages,
-"regenerable", "ignored by git", "owner installed", and which rules and detectors matched.
+Two models work together (owner decision, 2026-12-18). Each model does the part where it is better. No model reads
+file contents.
 
-1. Start with gradient-boosted trees or logistic regression. These are fast, small and easy to explain. A neural
-   network gives little more on features of this type.
-2. Train the base model on a labelled corpus that we make from fixture machines and the rule pack. Send no data from
-   the machine of a user. There is no telemetry.
-3. Learn on the device from the Keep and Clean decisions of the user. Store the decisions in the state database.
-4. Optional, later: a small text embedding of the path, to put an unknown folder near known cache folders.
+1. **A neural network for names.** A small network reads the path and a sample of the file names in the folder. It
+   gives a vector that tells what the folder looks like: a cache, build output, logs or user work. It finds the
+   caches of apps that no rule lists.
+2. **A tree model for the decision.** Gradient-boosted trees take that vector and the numeric signals: size, file
+   count, file type mix, the ages, "regenerable", "ignored by git", "owner installed", and the rules and detectors
+   that matched. The trees give the two scores and the reason.
+3. **Training labels.** Make the labels automatically from the rule databases, the project detectors and fixture
+   machines. Send no data from the machine of a user. There is no telemetry.
+4. **Learning on the device.** The tree model learns from the Keep and Clean decisions of the user. Store the
+   decisions in the state database.
 5. Optional, off by default: ask a local model (for example through Ollama) to explain an unknown folder. Send only
    names, sizes and dates, never file contents.
 
@@ -97,9 +119,11 @@ Every score shows its reason in words, for example "Cache of Discord, regenerabl
 
 ## Planned files
 
-`clean.c` (the candidate model and the scan worker), `clean_rules.c` (the rule pack), `clean_detect.c` (project
-and orphan detectors), `clean_rank.c` (the ranker), `ui_clean.c` (the view), `plat/plat_apps.h` with
-`plat/win/apps_list.c` (installed apps). Add each file to the code map in CLAUDE.md when it is made.
+In the separate project: the scanner, the rule pack, the detectors, the ranker, the training tools and the
+command-line tool. That project decides its own layout. The list of installed apps is also read there.
+
+In Conqueror: `clean.c` (the client of the helper and the candidate model), `ui_clean.c` (the view) and the helper
+program in the table "Programs that the build makes". Add each file to the code map in CLAUDE.md when it is made.
 
 ## Exit criteria
 
