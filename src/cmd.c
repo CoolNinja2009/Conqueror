@@ -12,21 +12,26 @@
 
 static const CmdDef *defs;
 static int def_count;
+static const CmdDef *extra;   /* cmd_register_extra: the commands of plugins, after the table */
+static int extra_count;
+#define ALL (def_count + extra_count)
+static const CmdDef *D(int i) { return i < def_count ? &defs[i] : &extra[i - def_count]; }
 
 void cmd_register(const CmdDef *d, int count) { defs = d; def_count = count; }
-int cmd_count(void) { return def_count; }
-const CmdDef *cmd_at(int i) { return i >= 0 && i < def_count ? &defs[i] : NULL; }
+void cmd_register_extra(const CmdDef *d, int count) { extra = d; extra_count = d ? count : 0; }
+int cmd_count(void) { return ALL; }
+const CmdDef *cmd_at(int i) { return i >= 0 && i < ALL ? D(i) : NULL; }
 
 const CmdDef *cmd_by_id(int id) {
-    for (int i = 0; i < def_count; i++) if (defs[i].id == id) return &defs[i];
+    for (int i = 0; i < ALL; i++) if (D(i)->id == id) return D(i);
     return NULL;
 }
 
 static bool on_line(const CmdDef *d) { return d->name && !(d->flags & CMD_NO_LINE); }
 
 const CmdDef *cmd_find(const char *name, const char *sub) {
-    for (int i = 0; i < def_count; i++) {
-        const CmdDef *d = &defs[i];
+    for (int i = 0; i < ALL; i++) {
+        const CmdDef *d = D(i);
         if (!on_line(d) || strcmp(d->name, name)) continue;
         if (!sub ? !d->sub : (d->sub && !strcmp(d->sub, sub))) return d;
     }
@@ -34,8 +39,8 @@ const CmdDef *cmd_find(const char *name, const char *sub) {
 }
 
 bool cmd_has_subs(const char *name) {
-    for (int i = 0; i < def_count; i++)
-        if (on_line(&defs[i]) && defs[i].sub && !strcmp(defs[i].name, name)) return true;
+    for (int i = 0; i < ALL; i++)
+        if (on_line(D(i)) && D(i)->sub && !strcmp(D(i)->name, name)) return true;
     return false;
 }
 
@@ -374,11 +379,11 @@ bool cmd_help(const char *name, char *out, int cap) {
     char u[256];
     if (!name || !name[0]) {
         n += snprintf(out + n, (size_t)(cap - n), "Commands (type :help <command> for more):\n");
-        for (int i = 0; i < def_count && n < cap; i++) {
-            const CmdDef *d = &defs[i];
+        for (int i = 0; i < ALL && n < cap; i++) {
+            const CmdDef *d = D(i);
             if (!on_line(d)) continue;
             bool seen = false;   /* one line per name */
-            for (int j = 0; j < i && !seen; j++) seen = on_line(&defs[j]) && !strcmp(defs[j].name, d->name);
+            for (int j = 0; j < i && !seen; j++) seen = on_line(D(j)) && !strcmp(D(j)->name, d->name);
             if (seen) continue;
             if (cmd_has_subs(d->name)) snprintf(u, sizeof u, ":%s ...", d->name);
             else cmd_usage(d, u, sizeof u);
@@ -387,8 +392,8 @@ bool cmd_help(const char *name, char *out, int cap) {
         return true;
     }
     bool any = false;
-    for (int i = 0; i < def_count && n < cap; i++) {
-        const CmdDef *d = &defs[i];
+    for (int i = 0; i < ALL && n < cap; i++) {
+        const CmdDef *d = D(i);
         if (!on_line(d) || strcmp(d->name, name)) continue;
         cmd_usage(d, u, sizeof u);
         n += snprintf(out + n, (size_t)(cap - n), "%s  %s%s\n", u, d->help,
@@ -449,9 +454,9 @@ void cmd_cursor(const char *line, CmdCursor *out) {
             out->part = CMD_PART_SUB;
             d = cmd_find(name, NULL);
             if (!d || !out->word[0]) return;   /* still a subcommand, or the first argument of the plain one */
-            for (int i = 0; i < def_count; i++)   /* a word that starts a subcommand: complete as a subcommand */
-                if (on_line(&defs[i]) && defs[i].sub && !strcmp(defs[i].name, name) &&
-                    starts_ci(defs[i].sub, out->word)) return;
+            for (int i = 0; i < ALL; i++)   /* a word that starts a subcommand: complete as a subcommand */
+                if (on_line(D(i)) && D(i)->sub && !strcmp(D(i)->name, name) &&
+                    starts_ci(D(i)->sub, out->word)) return;
             first = 1;
         } else {
             char sub[64];
@@ -476,8 +481,8 @@ void cmd_cursor(const char *line, CmdCursor *out) {
 
 int cmd_match_names(const char *prefix, const CmdDef **out, int max) {
     int n = 0;
-    for (int i = 0; i < def_count && n < max; i++) {
-        const CmdDef *d = &defs[i];
+    for (int i = 0; i < ALL && n < max; i++) {
+        const CmdDef *d = D(i);
         if (!on_line(d) || !starts_ci(d->name, prefix)) continue;
         bool seen = false;
         for (int j = 0; j < n && !seen; j++) seen = !strcmp(out[j]->name, d->name);
@@ -488,8 +493,8 @@ int cmd_match_names(const char *prefix, const CmdDef **out, int max) {
 
 int cmd_match_subs(const char *name, const char *prefix, const CmdDef **out, int max) {
     int n = 0;
-    for (int i = 0; i < def_count && n < max; i++) {
-        const CmdDef *d = &defs[i];
+    for (int i = 0; i < ALL && n < max; i++) {
+        const CmdDef *d = D(i);
         if (on_line(d) && d->sub && !strcmp(d->name, name) && starts_ci(d->sub, prefix)) out[n++] = d;
     }
     return n;

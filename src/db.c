@@ -202,6 +202,52 @@ static const Migration migrations[] = {
       "  query      TEXT    NOT NULL,"
       "  created_at INTEGER NOT NULL"
       ") WITHOUT ROWID;" },
+    { 15, "workspaces and plugins",
+      /* Workspaces (workspace.c): a named set of tabs, the split view and the panes. workspace_tabs.position -1 is the
+       * second pane. kind: 'home', 'thispc' or 'dir'. view_widths: the column widths, "320,170,...".
+       * Plugins (plugins.c): plugin_trust.how is 'version', 'publisher', 'created' or 'off', for the digest of the
+       * files. plugin_publishers: the signing keys that the user trusts (base64 of X|Y). plugin_accepted: the digest
+       * that the dry run of a plugin command showed and the user ran. */
+      "CREATE TABLE workspaces ("
+      "  name       TEXT    PRIMARY KEY COLLATE NOCASE,"
+      "  active     INTEGER NOT NULL DEFAULT 0,"
+      "  split      INTEGER NOT NULL DEFAULT 0,"
+      "  pane       INTEGER NOT NULL DEFAULT 0,"
+      "  sidebar    INTEGER NOT NULL DEFAULT 1,"
+      "  preview    INTEGER NOT NULL DEFAULT 0,"
+      "  sidebar_w  REAL    NOT NULL DEFAULT 0,"
+      "  preview_w  REAL    NOT NULL DEFAULT 0,"
+      "  created_at INTEGER NOT NULL,"
+      "  updated_at INTEGER NOT NULL"
+      ") WITHOUT ROWID;"
+      "CREATE TABLE workspace_tabs ("
+      "  workspace   TEXT    NOT NULL COLLATE NOCASE,"
+      "  position    INTEGER NOT NULL,"
+      "  kind        TEXT    NOT NULL,"
+      "  path        TEXT,"
+      "  sort        INTEGER NOT NULL DEFAULT 0,"
+      "  sort_desc   INTEGER NOT NULL DEFAULT 0,"
+      "  view_mode   INTEGER NOT NULL DEFAULT 0,"
+      "  view_widths TEXT    NOT NULL DEFAULT '',"
+      "  PRIMARY KEY (workspace, position)"
+      ") WITHOUT ROWID;"
+      "CREATE TABLE plugin_trust ("
+      "  plugin     TEXT    PRIMARY KEY,"
+      "  digest     TEXT    NOT NULL,"
+      "  how        TEXT    NOT NULL,"
+      "  updated_at INTEGER NOT NULL"
+      ") WITHOUT ROWID;"
+      "CREATE TABLE plugin_publishers ("
+      "  key        TEXT    PRIMARY KEY,"
+      "  name       TEXT    NOT NULL,"
+      "  added_at   INTEGER NOT NULL"
+      ") WITHOUT ROWID;"
+      "CREATE TABLE plugin_accepted ("
+      "  plugin     TEXT    NOT NULL,"
+      "  command    TEXT    NOT NULL,"
+      "  digest     TEXT    NOT NULL,"
+      "  PRIMARY KEY (plugin, command)"
+      ") WITHOUT ROWID;" },
 };
 
 

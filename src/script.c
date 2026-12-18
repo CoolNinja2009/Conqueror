@@ -64,7 +64,7 @@ struct Script {
     size_t len;
     char **paths;
     int npaths;
-    bool dry_run;
+    bool dry_run, no_commands;
     ScriptLimits limits;
     void (*wake)(void *ctx);
     void *ctx;
@@ -79,6 +79,9 @@ struct Script {
     int warn_len;
     bool warn_cont;
     char log[SCRIPT_LOG_LINES][SCRIPT_LOG_BYTES + 1];
+    char **out_k, **out_v;               /* conqueror.put: written by the script thread, read after the end */
+    int nout, out_cap;
+    size_t out_bytes;
     wchar_t w_in[WBUF], w_full[WBUF], w_api[WBUF], w_join[WBUF];
     char u8[PATH_U8];
 };
@@ -399,6 +402,31 @@ static int sb_list(lua_State *L) {
     return 1;
 }
 
+/* conqueror.read(path [, max]): the first bytes of a file as text (max: SCRIPT_READ_MAX at most and by default), or
+ * nil. It only reads. The buffer is a userdata, so an error after the open frees it; no Lua call runs while the file
+ * is open. */
+static int sb_read(lua_State *L) {
+    Script *s = script_of(L);
+    if (s->stop) return raise_stop(L, s);
+    lua_Integer max = luaL_optinteger(L, 2, SCRIPT_READ_MAX);
+    if (max <= 0 || max > SCRIPT_READ_MAX) max = SCRIPT_READ_MAX;
+    push_full_path(L, s, 1, "The file");
+    path_for_api(s->w_api, WBUF, s->w_full);
+    char *buf = lua_newuserdatauv(L, (size_t)max, 0);
+    uint32_t total = 0;
+    bool ok = false;
+    PlatFile *f = plat_file_open(s->w_api, PLAT_OPEN_READ | PLAT_SHARE_ALL | PLAT_OPEN_SEQUENTIAL);
+    if (f) {
+        ok = true;
+        uint32_t got = 0;
+        while (total < (uint32_t)max && (ok = plat_file_read(f, buf + total, (uint32_t)max - total, &got)) && got) total += got;
+        plat_file_close(f);
+    }
+    if (!ok) { lua_pushnil(L); return 1; }
+    lua_pushlstring(L, buf, total);
+    return 1;
+}
+
 /* ---- conqueror.now, conqueror.date, conqueror.log -------------------------------------------------------------- */
 
 static int sb_now(lua_State *L) {
@@ -423,6 +451,38 @@ static int sb_date(lua_State *L) {
     set_int(L, "sec", d.second);
     set_int(L, "wday", d.weekday + 1);
     return 1;
+}
+
+/* conqueror.put(key, value): one result pair for the owner (plugins: a cell, a preview text, a sidebar entry). The
+ * strings are copied before anything can raise an error after the malloc. */
+static int sb_put(lua_State *L) {
+    Script *s = script_of(L);
+    if (s->stop) return raise_stop(L, s);
+    size_t kn, vn;
+    const char *k = luaL_checklstring(L, 1, &kn);
+    const char *v = luaL_tolstring(L, 2, &vn);
+    if (kn > SCRIPT_PUT_KEY || !utf8_ok(k, kn)) return api_error(L, "The key must be UTF-8 text of %d bytes at most.", SCRIPT_PUT_KEY);
+    if (!utf8_ok(v, vn)) return api_error(L, "The value must be UTF-8 text.");
+    if (s->nout >= SCRIPT_PUT_MAX || s->out_bytes + kn + vn > SCRIPT_PUT_BYTES) return api_error(L, "The script gave too many results.");
+    if (s->nout == s->out_cap) {
+        int nc = s->out_cap ? s->out_cap * 2 : 64;
+        char **a = realloc(s->out_k, sizeof *a * (size_t)nc);
+        if (!a) return api_error(L, "%s", stop_text(STOP_MEMORY));
+        s->out_k = a;
+        char **b = realloc(s->out_v, sizeof *b * (size_t)nc);
+        if (!b) return api_error(L, "%s", stop_text(STOP_MEMORY));
+        s->out_v = b;
+        s->out_cap = nc;
+    }
+    char *kc = malloc(kn + 1), *vc = malloc(vn + 1);
+    if (!kc || !vc) { free(kc); free(vc); return api_error(L, "%s", stop_text(STOP_MEMORY)); }
+    memcpy(kc, k, kn + 1);
+    memcpy(vc, v, vn + 1);
+    s->out_k[s->nout] = kc;
+    s->out_v[s->nout] = vc;
+    s->nout++;
+    s->out_bytes += kn + vn;
+    return 0;
 }
 
 static int sb_log(lua_State *L) {
@@ -459,6 +519,15 @@ static void add_item(lua_State *L, Script *s, int idx, int list, int *n) {
 static int sb_run(lua_State *L) {
     Script *s = script_of(L);
     if (s->stop) return raise_stop(L, s);   /* a stop that a coroutine.resume caught */
+    if (s->no_commands) {   /* a plugin column, previewer or sidebar section: false, and the reason */
+        lua_pushboolean(L, 0);
+        lua_createtable(L, 0, 4);
+        set_int(L, "done", 0);
+        set_int(L, "failed", 0);
+        set_int(L, "skipped", 0);
+        set_str(L, "message", "A plugin column, previewer or sidebar section can't run commands.");
+        return 2;
+    }
     size_t cl;
     const char *command = luaL_checklstring(L, 1, &cl);
     if (!cl || cl >= sizeof s->call.command) return api_error(L, "The command name is not valid.");
@@ -659,7 +728,7 @@ static int sb_main(lua_State *L) {
 
     static const luaL_Reg api[] = {
         { "run", sb_run }, { "log", sb_log }, { "info", sb_info }, { "list", sb_list }, { "now", sb_now },
-        { "date", sb_date }, { NULL, NULL },
+        { "date", sb_date }, { "put", sb_put }, { "read", sb_read }, { NULL, NULL },
     };
     luaL_newlib(L, api);
     set_str(L, "rule", s->rule);
@@ -706,6 +775,9 @@ static void release(Script *s) {
     if (s->answer_ev) plat_event_free(s->answer_ev);
     for (int i = 0; i < s->npaths; i++) free(s->paths[i]);
     free(s->paths);
+    for (int i = 0; i < s->nout; i++) { free(s->out_k[i]); free(s->out_v[i]); }
+    free(s->out_k);
+    free(s->out_v);
     free(s->name);
     free(s->text);
     free(s->rule);
@@ -795,6 +867,7 @@ Script *script_start(const ScriptStart *st) {
     }
     if (!ok) { release(s); return NULL; }
     s->dry_run = st->dry_run;
+    s->no_commands = st->no_commands;
     script_default_limits(&s->limits);
     if (st->limits.instructions) s->limits.instructions = st->limits.instructions;
     if (st->limits.time_ms) s->limits.time_ms = st->limits.time_ms;
@@ -852,6 +925,17 @@ int script_log(Script *s, const char **lines, int cap) {
     if (n > cap) n = cap;
     for (int i = 0; i < n; i++) lines[i] = s->log[i];
     return n;
+}
+
+int script_output(Script *s, int i, const char **key, const char **value) {
+    plat_lock(&s->lock);
+    bool ended = s->state == SCRIPT_DONE || s->state == SCRIPT_FAILED;
+    plat_unlock(&s->lock);
+    if (!ended) return 0;
+    if (i < 0 || i >= s->nout) return s->nout;
+    if (key) *key = s->out_k[i];
+    if (value) *value = s->out_v[i];
+    return s->nout;
 }
 
 const char *script_error(Script *s) {

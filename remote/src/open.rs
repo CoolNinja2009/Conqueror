@@ -138,10 +138,17 @@ impl Target {
     }
 }
 
-/// %LOCALAPPDATA%\Conqueror\remote, made when missing.
+/// %LOCALAPPDATA%\Conqueror\remote, or <CONQUEROR_STATE_DIR>\remote (portable mode and tests), made when missing.
 pub fn data_dir(sub: &str) -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let d = base.join("Conqueror").join("remote").join(sub);
+    let d = match std::env::var_os("CONQUEROR_STATE_DIR").filter(|d| !d.is_empty()) {
+        Some(state) => PathBuf::from(state).join("remote").join(sub),
+        None => std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("Conqueror")
+            .join("remote")
+            .join(sub),
+    };
     let _ = std::fs::create_dir_all(&d);
     d
 }
@@ -172,8 +179,13 @@ pub fn credential(t: &Target) -> Option<Cred> {
     Some(Cred { user: c.user, secret: c.secret })
 }
 
-/// Saves a user's password for a location, and makes it the password for the address without a user name.
+/// Saves a user's password for a location, and makes it the password for the address without a user name. A portable
+/// Conqueror (CONQUEROR_PORTABLE=1, docs/plans/m14-workspaces.md, section 4) saves no password: the Credential
+/// Manager keeps its files in the profile of the user, not next to the program.
 pub fn save_credential(t: &Target, user: &str, secret: &str) -> std::io::Result<()> {
+    if std::env::var_os("CONQUEROR_PORTABLE").is_some_and(|v| v == "1") {
+        return Ok(());
+    }
     win::cred_write(&user_key(t, user), user, secret)?;
     win::cred_write(&t.key(), user, secret)
 }

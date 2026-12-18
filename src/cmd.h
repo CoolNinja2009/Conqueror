@@ -59,6 +59,9 @@ typedef struct CmdDef {
 
 /* The registry. The table must live for the life of the program. Names are lower case. */
 void          cmd_register(const CmdDef *defs, int count);
+/* A second table after the first one: the commands of plugins (ui_plugins.c). It replaces the last second table; NULL
+ * removes it. The table must live until the next call. */
+void          cmd_register_extra(const CmdDef *defs, int count);
 int           cmd_count(void);
 const CmdDef *cmd_at(int i);
 const CmdDef *cmd_by_id(int id);

@@ -18,4 +18,12 @@ bool      plat_hash_add(PlatHash *h, const void *data, size_t n);
 int       plat_hash_finish(PlatHash *h, uint8_t *out, int cap);
 void      plat_hash_free(PlatHash *h);
 
+/* ECDSA on the curve P-256 with SHA-256 (plugin signatures, docs/plans/m14-workspaces.md, 3.2). A public key is 64
+ * bytes: X then Y. A private key is 32 bytes (d). A signature is 64 bytes: r then s (IEEE P1363). The functions hash
+ * the data with SHA-256 first. */
+bool plat_sig_verify_p256(const uint8_t pub[64], const void *data, size_t n, const uint8_t sig[64]);
+/* For tests and tools: a new key pair, and a signature with it. */
+bool plat_sig_new_key_p256(uint8_t priv[32], uint8_t pub[64]);
+bool plat_sig_sign_p256(const uint8_t priv[32], const uint8_t pub[64], const void *data, size_t n, uint8_t sig[64]);
+
 #endif

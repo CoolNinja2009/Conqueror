@@ -166,11 +166,16 @@ add_library(splorer_core STATIC
     src/term.c
     src/git.c
     src/recover.c
+    src/workspace.c
+    src/plugins.c
+    src/portable.c
     src/elevate.c
 )
 target_include_directories(splorer_core PUBLIC src)
 target_compile_options(splorer_core PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(splorer_core PUBLIC conqueror_plat sqlite3 yaml lua54)
+# The JSON reader (src/json.c, in conq_covers of cmake/covers.cmake) reads the manifests of plugins (src/plugins.c).
+target_link_libraries(splorer_core PUBLIC conq_covers)
 
 add_executable(Conqueror WIN32
     src/main.c
@@ -424,7 +429,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git recover)
+foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git recover workspace plugins portable)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

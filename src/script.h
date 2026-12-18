@@ -26,6 +26,9 @@
  *   conqueror.list(folder)  { { name, path, is_dir, size, modified }, ... } (5000 entries at most), or nil
  *   conqueror.now()      seconds since 1970
  *   conqueror.date(seconds)  { year, month, day, hour, min, sec, wday } in local time (wday 1 is Sunday, as os.date)
+ *   conqueror.read(path [, max])  the first bytes of a file (1 MB at most) as a string, or nil
+ *   conqueror.put(key, value)  one result pair for the owner (plugins, docs/plans/m14-workspaces.md 3.3); value is
+ *                        made text as tostring does
  */
 #ifndef CONQUEROR_SCRIPT_H
 #define CONQUEROR_SCRIPT_H
@@ -43,6 +46,10 @@
 #define SCRIPT_PATTERN_MAX (1024 * 1024)  /* the longest subject of string.find, match, gmatch and gsub */
 #define SCRIPT_CALL_ITEMS  5000           /* the most items in one command call */
 #define SCRIPT_OVERDUE_MS  2000           /* script_overdue: this much over the time limit */
+#define SCRIPT_READ_MAX    (1024 * 1024)  /* conqueror.read: bytes */
+#define SCRIPT_PUT_MAX     5000           /* conqueror.put: pairs */
+#define SCRIPT_PUT_KEY     4096           /* bytes of a key */
+#define SCRIPT_PUT_BYTES   (1024 * 1024)  /* bytes of all keys and values */
 
 /* The limits of one run. A field that is 0 gets its default: 200 000 000 instructions, 10 000 ms of script time
  * (the time that the script waits for a command call is not counted), 64 MB of memory, 1000 command calls. */
@@ -55,6 +62,7 @@ typedef struct ScriptStart {
     const char *rule, *trigger, *peer, *url;   /* UTF-8, or NULL (copied) */
     const char *const *paths; int npaths;      /* the items of the run: full paths in UTF-8 (copied) */
     bool dry_run;
+    bool no_commands;                 /* conqueror.run gives false at once (plugin columns, previewers, sidebar) */
     ScriptLimits limits;
     void (*wake)(void *ctx); void *ctx;   /* called from the script thread when a call waits or the script ends.
                                            * It must not call script_free. It is never called after script_free. */
@@ -90,6 +98,9 @@ bool        script_overdue(Script *s);
 void        script_cancel(Script *s);
 /* The log lines (print, conqueror.log, warnings) up to now, cap at most. Valid until script_free. */
 int         script_log(Script *s, const char **lines, int cap);
+/* The pairs of conqueror.put, after the script ended (SCRIPT_DONE or SCRIPT_FAILED): pair i in *key and *value
+ * (valid until script_free). Returns the number of pairs; 0 while the script runs. */
+int         script_output(Script *s, int i, const char **key, const char **value);
 /* The error of SCRIPT_FAILED, "" else. Valid until script_free. */
 const char *script_error(Script *s);
 /* Cancels, waits 2 s at most (a short time when script_overdue is true), and then abandons the thread: the thread
