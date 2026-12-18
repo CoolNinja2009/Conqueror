@@ -346,22 +346,27 @@ static void view_sound(void) {
     PlatAudioState st = plat_audio_state();
     if (st.playing) bare_wake_in(0.25f);
     else if (!st.loaded && !st.failed) bare_wake_in(0.2f);
-    BareImage cover = bare_picture(Q.path8, .width = 512, .height = 512, .poster = true);
-    if (!cover && bare_picture_failed(Q.path8, (BarePictureOptions){ .width = 512, .height = 512, .poster = true })) {
-        /* no cover in the file: the cover art that the player found online (covers.h) */
-        static wchar_t seen[ADDR_MAX];
-        static PlatStat st_seen;
-        static bool have_st;
-        if (wcscmp(seen, Q.path)) {
-            wcscpy(seen, Q.path);
-            have_st = plat_stat(Q.path, &st_seen);
-        }
-        wchar_t found[2048];
-        if (have_st && covers_cached(Q.path, st_seen.size, st_seen.written, found, countof(found))) {
-            char found8[3 * countof(found)];
-            u8_from_w(found8, sizeof found8, found, -1);
+    /* the cover art that the user chose wins; then the cover in the file; then the one that the player found online
+     * (covers.h) */
+    static wchar_t seen[ADDR_MAX];
+    static PlatStat st_seen;
+    static bool have_st;
+    if (wcscmp(seen, Q.path)) {
+        wcscpy(seen, Q.path);
+        have_st = plat_stat(Q.path, &st_seen);
+    }
+    wchar_t found[2048];
+    char found8[3 * countof(found)];
+    bool have = have_st && covers_cached(Q.path, st_seen.size, st_seen.written, found, countof(found));
+    if (have) u8_from_w(found8, sizeof found8, found, -1);
+    bool own = have && covers_is_own(found);
+    BareImage cover = 0;
+    if (own) {
+        cover = bare_picture(found8, .width = 512, .height = 512);
+    } else {
+        cover = bare_picture(Q.path8, .width = 512, .height = 512, .poster = true);
+        if (!cover && have && bare_picture_failed(Q.path8, (BarePictureOptions){ .width = 512, .height = 512, .poster = true }))
             cover = bare_picture(found8, .width = 512, .height = 512);
-        }
     }
     bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 14) {
         bare_stack(.width = 240, .height = 240, .align = BARE_CENTER, .radius = 14, .color = L.field, .clip = true) {

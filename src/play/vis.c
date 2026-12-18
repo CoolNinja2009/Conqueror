@@ -55,6 +55,7 @@ static struct {
     VisCoverColours colours;
     bool cover_failed;         /* no picture from mpv: bare_picture of the file */
     int online_id;             /* the load_id of the last cover art search (covers.h) */
+    int own_id;                /* the load_id of the last check for a cover that the user chose */
     bool online_wait;          /* that search runs */
     double note_until;         /* "No cover art found" shows until then */
 
@@ -352,14 +353,38 @@ static void online_step(void) {
             V.cover_id = V.load_id;
             V.cover_tries = 0;
         }
-        if (cover_track() || strstr(P.path, "://")) { V.online_id = V.load_id; return; }   /* a cover, or a stream */
+        if (strstr(P.path, "://")) { V.online_id = V.load_id; return; }   /* a stream */
+        if (V.own_id != V.load_id) {   /* a cover that the user chose wins over the cover in the file */
+            V.own_id = V.load_id;
+            wchar_t *wpath = malloc(sizeof(wchar_t) * FILE_CAP), *full = malloc(sizeof(wchar_t) * FILE_CAP);
+            wchar_t *own = malloc(sizeof(wchar_t) * FILE_CAP);
+            bool shown = wpath && full && own && plat_utf8_to_utf16(P.path, -1, wpath, FILE_CAP) > 0 &&
+                         plat_full_path(wpath, full, FILE_CAP) > 0 && covers_own(full, own, FILE_CAP) && load_found(own);
+            free(wpath);
+            free(full);
+            free(own);
+            if (shown) {
+                V.cover_tries = 3;   /* cover_step does not replace it */
+                V.online_id = V.load_id;
+                bare_wake();
+                return;
+            }
+        }
+        if (cover_track()) { V.online_id = V.load_id; return; }   /* the cover in the file */
         if (bare_time() - P.loaded_at < ONLINE_AFTER) { bare_wake_in((float)ONLINE_AFTER); return; }
         V.online_id = V.load_id;
-        if (!covers_enabled()) return;
         wchar_t *wpath = malloc(sizeof(wchar_t) * FILE_CAP), *full = malloc(sizeof(wchar_t) * FILE_CAP);
+        wchar_t *side = malloc(sizeof(wchar_t) * FILE_CAP), *readable = malloc(sizeof(wchar_t) * FILE_CAP);
+        bool named = wpath && full && side && readable && plat_utf8_to_utf16(P.path, -1, wpath, FILE_CAP) > 0 &&
+                     plat_full_path(wpath, full, FILE_CAP) > 0;
+        /* a picture next to the song ("<song>.jpg", cover.jpg, folder.jpg): no search */
+        bool beside = named && covers_beside(full, side, FILE_CAP) && covers_readable(side, readable, FILE_CAP) &&
+                      load_found(readable);
+        free(side);
+        free(readable);
+        if (beside) bare_wake();
         PlatStat st;
-        if (wpath && full && plat_utf8_to_utf16(P.path, -1, wpath, FILE_CAP) > 0 &&
-            plat_full_path(wpath, full, FILE_CAP) > 0 && plat_stat(full, &st)) {
+        if (!beside && covers_enabled() && named && plat_stat(full, &st)) {
             CoverSong song = { .duration = P.dur > 0 ? P.dur : 0 };
             mpv_node meta;
             if (M.mpv_get_property(P.mpv, "metadata", MPV_FORMAT_NODE, &meta) >= 0) {

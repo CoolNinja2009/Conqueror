@@ -235,6 +235,206 @@ TEST(cache) {
     CHECK_WSTR(got, pic2);
 }
 
+#define CHECK_STR(a, b) do { if (strcmp((a), (b))) printf("    \"%s\" is not \"%s\"\n", (a), (b)); \
+                             CHECK(!strcmp((a), (b))); } while (0)
+
+/* The clean text, and loose keys (the words of the file name in any order). */
+TEST(smart) {
+    char out[256];
+    CHECK(covers_clean("My Ordinary Life but slowed at best part", out, sizeof out));
+    CHECK_STR(out, "my ordinary life");
+    CHECK(covers_clean("Mask Off (Slowed + Reverb)", out, sizeof out) == false);   /* brackets go first */
+    CHECK_STR(out, "mask off");
+    CHECK(covers_clean("Blinding Lights - super slowed + reverb", out, sizeof out));
+    CHECK_STR(out, "blinding lights");
+    CHECK(covers_clean("Slowed + Reverb Heat Waves", out, sizeof out));
+    CHECK_STR(out, "heat waves");
+    CHECK(covers_clean("Heat Waves sped up", out, sizeof out));
+    CHECK_STR(out, "heat waves");
+    CHECK(covers_clean("Heat Waves nightcore version", out, sizeof out));
+    CHECK_STR(out, "heat waves");
+    CHECK(!covers_clean("Future - Mask Off Official Music Video", out, sizeof out));
+    CHECK_STR(out, "future mask off");
+    CHECK(!covers_clean("Starboy lyrics", out, sizeof out));
+    CHECK_STR(out, "starboy");
+    CHECK(!covers_clean("Video Games", out, sizeof out));   /* "video" only goes at the end */
+    CHECK_STR(out, "video games");
+    CHECK(!covers_clean("Mask Off prod Metro Boomin", out, sizeof out));
+    CHECK_STR(out, "mask off");
+    CHECK(!covers_clean("Lyrics", out, sizeof out));   /* nothing left: the text stays */
+    CHECK_STR(out, "lyrics");
+
+    /* the file name: a video id goes, and a loose key gets the words */
+    CoverSong f;
+    CHECK(covers_song_from_name("F:\\Music\\My Ordinary Life but slowed at best part [uKLSYlms_-s].mp3", &f));
+    CHECK_STR(f.artist, "");
+    CHECK_STR(f.title, "My Ordinary Life but slowed at best part");
+    CHECK(covers_song_from_name("Mask off-Future.mp3", &f));
+    CHECK_STR(f.title, "Mask off-Future");
+    CHECK(covers_song_from_name("Artist \xE2\x80\x93 Song.mp3", &f));   /* an en dash */
+    CHECK_STR(f.artist, "Artist");
+    CHECK_STR(f.title, "Song");
+
+    CoverSong mask = { "", "Mask off-Future", 204, true };
+    CHECK(covers_match(&mask, "Future", "Mask Off", 204));
+    CHECK(covers_match(&mask, "Future", "Mask Off", 300));      /* with the artist, the duration only ranks */
+    CHECK(covers_match(&mask, "Future, Kendrick Lamar", "Mask Off (Remix)", 230));
+    CHECK(!covers_match(&mask, "Someone", "Mask Off", 204));   /* "future" is not explained */
+    CHECK(!covers_match(&mask, "Future", "Mask On", 204));
+    CHECK(!covers_match(&mask, "Future", "Off", 204));         /* one word over with a title of one word */
+    CHECK(covers_score(&mask, "Future", "Mask Off", 204) < covers_score(&mask, "Future", "Mask Off", 300));
+    CoverSong rev = { "", "Future Mask Off", 0, true };
+    CHECK(covers_match(&rev, "Future", "Mask Off", 204));       /* any order */
+
+    CoverSong slow = { "", "My Ordinary Life but slowed at best part", 260, true };
+    CHECK(covers_match(&slow, "The Living Tombstone", "My Ordinary Life", 222));   /* a changed version: no duration */
+    CHECK(!covers_match(&slow, "The Living Tombstone", "My Life", 222));
+    CoverSong plain = { "", "Bohemian Rhapsody", 355, true };
+    CHECK(covers_match(&plain, "Queen", "Bohemian Rhapsody", 354));
+    CHECK(!covers_match(&plain, "Queen", "Bohemian Rhapsody", 200));   /* title only: the duration counts */
+    CoverSong one = { "", "Intro", 0, true };
+    CHECK(!covers_match(&one, "Someone", "Intro", 100));   /* one word, no artist, no duration: too weak */
+
+    /* tags of a changed version: the duration does not count */
+    CoverSong tagged = { "The Living Tombstone", "My Ordinary Life (slowed)", 300, false };
+    CHECK(covers_match(&tagged, "The Living Tombstone", "My Ordinary Life", 222));
+    CoverSong tagged2 = { "", "My Ordinary Life slowed", 300, false };
+    CHECK(covers_match(&tagged2, "The Living Tombstone", "My Ordinary Life", 222));
+
+    /* loose URLs have the words with no field names, and a loose key has its own hash */
+    char url[1024];
+    CHECK(covers_url_deezer(&mask, url, sizeof url));
+    CHECK(strstr(url, "q=mask%20off%20future") != NULL);
+    CHECK(covers_url_itunes(&slow, url, sizeof url));
+    CHECK(strstr(url, "term=my%20ordinary%20life") != NULL && !strstr(url, "slowed"));
+    CoverSong strict = { "", "mask off future", 0, false };
+    CoverSong loose = { "", "mask off future", 0, true };
+    CHECK(covers_song_hash(&strict) != covers_song_hash(&loose));
+}
+
+/* The covers that the user chose: a copy in the cache, which wins over the cover from the internet. */
+TEST(own) {
+    wchar_t song[MAX_PATH * 2], other[MAX_PATH * 2], jpg[MAX_PATH * 2], png[MAX_PATH * 2], text[MAX_PATH * 2];
+    wchar_t got[MAX_PATH * 2], first[MAX_PATH * 2], online[MAX_PATH * 2];
+    fx_dir(L"Own");
+    fx_file(L"Own\\Daft Punk - Get Lucky.mp3", "not really audio");
+    fx_file(L"Own\\Other.mp3", "x");
+    fx_path(song, L"Own\\Daft Punk - Get Lucky.mp3");
+    fx_path(other, L"Own\\Other.mp3");
+    fx_path(jpg, L"Own\\pic.jpg");
+    fx_path(png, L"Own\\pic.png");
+    fx_path(text, L"Own\\notes.txt");
+    static const unsigned char jpeg[3000] = { 0xFF, 0xD8, 0xFF, 0xE0 };
+    static const unsigned char pngb[1500] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+    write_bytes(jpg, jpeg, sizeof jpeg);
+    write_bytes(png, pngb, sizeof pngb);
+    write_bytes(text, "hello", 5);
+
+    CHECK(!covers_own(song, got, MAX_PATH * 2));
+    CHECK(covers_set_own(song, text) == 0);   /* not a picture */
+    CHECK(covers_set_own(song, L"C:\\no\\such\\picture.jpg") == -1);
+    CHECK(!covers_own(song, got, MAX_PATH * 2));
+
+    /* the song has a cover from the internet (cache test): the chosen cover wins at once */
+    covers_start(song, 16, 1234, NULL);
+    CHECK(wait_for(online, MAX_PATH * 2) == COVERS_FOUND);
+    CHECK(covers_cached(song, 16, 1234, got, MAX_PATH * 2));
+    CHECK(!covers_is_own(got));
+
+    CHECK(covers_set_own(song, jpg) == 1);
+    CHECK(covers_own(song, first, MAX_PATH * 2));
+    CHECK(wcsstr(first, L"\\u-") != NULL && wcsstr(first, L".jpg") != NULL);
+    CHECK(GetFileAttributesW(first) != INVALID_FILE_ATTRIBUTES);
+    CHECK(covers_cached(song, 16, 1234, got, MAX_PATH * 2));
+    CHECK_WSTR(got, first);
+    CHECK(covers_is_own(got));
+    CHECK(covers_cached(song, 99, 99, got, MAX_PATH * 2));   /* also after a change of the tags */
+    CHECK(!covers_own(other, got, MAX_PATH * 2));
+
+    /* a new picture has a new name, and the old copy goes */
+    CHECK(covers_set_own(song, png) == 1);
+    CHECK(covers_own(song, got, MAX_PATH * 2));
+    CHECK(wcscmp(got, first) != 0);
+    CHECK(wcsstr(got, L".png") != NULL);
+    CHECK(GetFileAttributesW(first) == INVALID_FILE_ATTRIBUTES);
+    CHECK(covers_cached(song, 16, 1234, first, MAX_PATH * 2));
+    CHECK_WSTR(first, got);
+
+    /* remove: the cover from the internet comes back */
+    wchar_t copy[MAX_PATH * 2];
+    wcscpy(copy, got);
+    CHECK(covers_remove_own(song));
+    CHECK(GetFileAttributesW(copy) == INVALID_FILE_ATTRIBUTES);
+    CHECK(!covers_own(song, got, MAX_PATH * 2));
+    CHECK(!covers_remove_own(song));
+    CHECK(covers_cached(song, 16, 1234, got, MAX_PATH * 2));
+    CHECK_WSTR(got, online);
+
+    /* a record that names a file outside the cache folder is not used */
+    wchar_t dir[MAX_PATH], record[MAX_PATH * 2];
+    CHECK(covers_folder(dir, MAX_PATH));
+    CHECK(covers_set_own(other, jpg) == 1);
+    CHECK(covers_own(other, got, MAX_PATH * 2));
+    const wchar_t *name = wcsrchr(got, L'\\') + 1;
+    _snwprintf(record, MAX_PATH * 2, L"%ls\\%.18ls.txt", dir, name);   /* "u-<16 hex>" */
+    write_bytes(record, "..\\..\\x.jpg\n", 12);
+    CHECK(!covers_own(other, got, MAX_PATH * 2));
+}
+
+/* A 2 x 2 BMP: a format that the player cannot decode, so covers.c converts it. */
+static void write_bmp(const wchar_t *path) {
+    unsigned char b[70] = { 'B', 'M', 70 };
+    b[10] = 54; b[14] = 40; b[18] = 2; b[22] = 2; b[26] = 1; b[28] = 24; b[34] = 16;
+    for (int i = 54; i < 70; i++) b[i] = (unsigned char)(i * 37);
+    write_bytes(path, b, sizeof b);
+}
+
+/* A picture next to the song, and pictures in other formats. */
+TEST(beside) {
+    wchar_t song[MAX_PATH * 2], side[MAX_PATH * 2], folder[MAX_PATH * 2], bmp[MAX_PATH * 2], got[MAX_PATH * 2];
+    wchar_t out[MAX_PATH * 2];
+    fx_dir(L"Side");
+    fx_file(L"Side\\A Song.mp3", "x");
+    fx_path(song, L"Side\\A Song.mp3");
+    fx_path(side, L"Side\\A Song.webp");
+    fx_path(folder, L"Side\\folder.png");
+    fx_path(bmp, L"Side\\art.bmp");
+    static const unsigned char jpeg[2000] = { 0xFF, 0xD8, 0xFF, 0xE0 };
+    static const unsigned char pngb[1500] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+
+    CHECK(!covers_beside(song, got, MAX_PATH * 2));
+    CHECK(!covers_cached(song, 1, 1, got, MAX_PATH * 2));
+    write_bytes(folder, pngb, sizeof pngb);
+    CHECK(covers_beside(song, got, MAX_PATH * 2));
+    CHECK_WSTR(got, folder);
+    write_bytes(side, jpeg, sizeof jpeg);   /* "<song>.webp" comes before folder.png (here JPEG bytes in it) */
+    CHECK(covers_beside(song, got, MAX_PATH * 2));
+    CHECK_WSTR(got, side);
+    CHECK(covers_cached(song, 2, 2, got, MAX_PATH * 2));
+    CHECK_WSTR(got, side);
+    CHECK(!covers_is_own(got));
+    CHECK(covers_readable(side, out, MAX_PATH * 2));   /* JPEG bytes: the same file */
+    CHECK_WSTR(out, side);
+
+    /* another format: a JPEG copy in the cache */
+    write_bmp(bmp);
+    CHECK(covers_readable(bmp, out, MAX_PATH * 2));
+    CHECK(wcsstr(out, L"\\t-") != NULL);
+    HANDLE h = CreateFileW(out, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    unsigned char head[4] = { 0 };
+    DWORD n = 0;
+    if (h != INVALID_HANDLE_VALUE) { ReadFile(h, head, 4, &n, NULL); CloseHandle(h); }
+    CHECK(n == 4 && covers_is_picture(head, 4));
+
+    /* "Add cover art" with that format: a JPEG, and it wins over the picture next to the song */
+    CHECK(covers_set_own(song, bmp) == 1);
+    CHECK(covers_own(song, got, MAX_PATH * 2));
+    CHECK(wcsstr(got, L".jpg") != NULL);
+    CHECK(covers_cached(song, 2, 2, out, MAX_PATH * 2));
+    CHECK_WSTR(out, got);
+    CHECK(covers_remove_own(song));
+}
+
 /* CONQUEROR_COVERS_LIVE=1: the real sources. */
 TEST(live) {
     char on[8];
@@ -255,6 +455,17 @@ TEST(live) {
     for (int i = 0; i < 6000 && st == COVERS_BUSY; i++) { Sleep(10); st = covers_poll(got, MAX_PATH * 2); }
     printf("  state %d for a song that does not exist\n", (int)st);
     CHECK(st == COVERS_NOT_FOUND);
+    /* names that need the loose key (no tags) */
+    const wchar_t *names[] = { L"Live\\My Ordinary Life but slowed at best part [uKLSYlms_-s].mp3", L"Live\\Mask off-Future.mp3" };
+    for (int i = 0; i < 2; i++) {
+        fx_file(names[i], "x");
+        fx_path(path, names[i]);
+        covers_start(path, 3 + i, 3 + i, NULL);
+        st = COVERS_BUSY;
+        for (int j = 0; j < 6000 && st == COVERS_BUSY; j++) { Sleep(10); st = covers_poll(got, MAX_PATH * 2); }
+        printf("  state %d, picture %ls for %ls\n", (int)st, got, names[i]);
+        CHECK(st == COVERS_FOUND);
+    }
 }
 
 int main(void) {
@@ -264,9 +475,12 @@ int main(void) {
     RUN(normalise);
     RUN(song_from_name);
     RUN(match);
+    RUN(smart);
     RUN(urls);
     RUN(answers);
     RUN(cache);
+    RUN(own);
+    RUN(beside);
     RUN(live);
     covers_shutdown();
     fx_end();

@@ -19,6 +19,23 @@ Wording is sentence case, no exclamation marks, and matches the strings in the a
 | Palette / menu with a video selected | Play or resume the video / Start the video over | |
 | Double-click / Enter on a video | (opens in the tracked player according to the preference) | |
 
+### Cover art of songs
+
+| Where it appears | Title / control | Body / toast |
+| --- | --- | --- |
+| Context menu, all items are songs, none has a chosen cover | Add cover art… | |
+| Context menu, songs, at least one has a chosen cover | Change cover art… / Remove cover art | |
+| Picture dialog | Choose the cover art | |
+| After Add | | Added the cover art / Added the cover art to 3 songs |
+| Add, the picture cannot be read | | Conqueror cannot read this picture |
+| Add, some songs failed | | Conqueror could not add the cover art to some songs |
+| Add, all songs failed | | Conqueror could not use this picture |
+| After Remove | | Removed the cover art / Removed the cover art of 3 songs |
+| Remove, no chosen cover | | The song has no cover art that you added |
+| Command with no song | | Select a song first |
+| Settings, Playback card | Find cover art online | For a song with no cover, the player sends its artist and title to iTunes, Deezer and MusicBrainz. Your music files do not change. |
+| Player, no source had the song | | No cover art found for this song online. |
+
 ### Progress labels
 
 | State | Text |

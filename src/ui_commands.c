@@ -17,7 +17,10 @@
 #include "portable.h"
 #include "quick.h"
 #include "icons.h"
+#include "covers.h"
+#include "player.h"
 #include "plat/plat_ui.h"
+#include "plat/plat_shell.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -113,6 +116,10 @@ static const CmdDef table[] = {
     /* archives */
     { UC_FOLDER_ICON, "icon", NULL, "Change icon\xE2\x80\xA6", "Gives the selected folders, or this folder, an icon in Conqueror.",
       "", IC_COLOR, SEL, { PATHS("folders") }, 1 },
+    { UC_COVER_ADD, "cover", "add", "Add cover art\xE2\x80\xA6",
+      "Shows a picture as the cover of the selected songs, in Conqueror and in its player. The music files do not change.", "", IC_PICTURES, SEL, { PATHS("songs") }, 1 },
+    { UC_COVER_REMOVE, "cover", "remove", "Remove cover art", "Removes the cover art that you added to the selected songs.",
+      "", IC_DELETE, SEL, { PATHS("songs") }, 1 },
     { UC_ARC_ZIP, "archive", "zip", "Quick ZIP", "Puts the selection in a new ZIP file, after a review.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
     { UC_ARC_7Z, "archive", "7z", "Quick 7z", "Puts the selection in a new 7z file, after a review.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
     { UC_ARC_COMPRESS, "archive", "compress", "Compress\xE2\x80\xA6", "Shows every option to make an archive of the selection.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
@@ -607,6 +614,45 @@ static void sort_by(Tab *t, FsSort s, bool desc_default, const char *const *argv
     tab_set_sort(t, s, desc);
 }
 
+/* "Add cover art" and "Remove cover art" (covers.h): a picture for the selected songs, in the cover cache of
+ * Conqueror. The music files do not change. */
+static bool cover_art(const Items *it, bool add) {
+    const wchar_t *songs[256];
+    int k = 0;
+    for (int i = 0; i < it->n && k < countof(songs); i++) {
+        uint32_t a = plat_attrs(it->list[i]);
+        if (a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY) && player_is_audio(it->list[i])) songs[k++] = it->list[i];
+    }
+    if (!k) { app_toast("Select a song first"); return false; }
+    if (!add) {
+        int removed = 0;
+        for (int i = 0; i < k; i++)
+            if (covers_remove_own(songs[i])) removed++;
+        if (!removed) app_toast(k == 1 ? "The song has no cover art that you added" : "The songs have no cover art that you added");
+        else app_toast(removed == 1 ? "Removed the cover art" : "Removed the cover art of %d songs", removed);
+        app_wake();
+        return removed > 0;
+    }
+    static const PlatFileType types[] = {
+        { L"Pictures", L"*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.heic;*.avif" },
+        { L"All files", L"*.*" },
+    };
+    wchar_t dir[ADDR_MAX], picture[PLAT_PATH_MAX];
+    if (!path_parent(songs[0], dir, ADDR_MAX)) dir[0] = 0;
+    if (!plat_shell_pick(dir, false, L"Choose the cover art", types, countof(types), picture, countof(picture)))
+        return true;   /* the user closed the dialog */
+    int done = 0, result = 1;
+    for (int i = 0; i < k && result != 0; i++) {
+        result = covers_set_own(songs[i], picture);
+        if (result > 0) done++;
+    }
+    if (result == 0) app_toast("Conqueror cannot read this picture");
+    else if (done < k) app_toast(done ? "Conqueror could not add the cover art to some songs" : "Conqueror could not use this picture");
+    else app_toast(k == 1 ? "Added the cover art" : "Added the cover art to %d songs", k);
+    app_wake();
+    return done > 0;
+}
+
 /* In an archive, the actions for files on disk aren't available. */
 static bool disk_only(int id) {
     switch (id) {
@@ -614,7 +660,7 @@ static bool disk_only(int id) {
     case UC_TERMINAL: case UC_PROMPT: case UC_CODE: case UC_FOLDER_PROPERTIES: case UC_PROPERTIES: case UC_NEW_FOLDER:
     case UC_SIZE_CALC: case UC_SIZE_RECALC: case UC_SEARCH_INCLUDE: case UC_CONTENTS: case UC_WATCHED: case UC_UNWATCH:
     case UC_PLAY: case UC_PLAY_OVER: case UC_MORE: case UC_CUT: case UC_COPY: case UC_COPY_PATH: case UC_OPEN_WITH:
-    case UC_FOLDER_ICON: case UC_HASH: case UC_IN_USE: case UC_VERSIONS: case UC_KEEP: case UC_FREE:
+    case UC_FOLDER_ICON: case UC_COVER_ADD: case UC_COVER_REMOVE: case UC_HASH: case UC_IN_USE: case UC_VERSIONS: case UC_KEEP: case UC_FREE:
         return true;
     default:
         return false;
@@ -1043,6 +1089,10 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         else { app_toast("Select a folder first"); ok = false; }
         break;
     }
+    case UC_COVER_ADD: case UC_COVER_REMOVE:
+        items_get(&it, t, paths, n, argv, argc, 0);
+        ok = cover_art(&it, id == UC_COVER_ADD);
+        break;
 
     /* ---- archives ---- */
     case UC_ARC_ZIP: case UC_ARC_7Z:

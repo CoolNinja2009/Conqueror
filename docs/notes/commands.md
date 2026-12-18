@@ -100,6 +100,8 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:pin down [folder]` | Moves a pinned folder down in the sidebar. |  | not in Ctrl+K |
 | `:pin replace [folder]` | Puts a different folder in the place of a pinned folder in the sidebar. |  | not in Ctrl+K |
 | `:icon [folders]` | Gives the selected folders, or this folder, an icon in Conqueror. Opens the Change icon sheet. |  |  |
+| `:cover add [songs]` | Shows a picture as the cover of the selected songs, in Conqueror and in its player. Opens a picture dialog. |  |  |
+| `:cover remove [songs]` | Removes the cover art that you added to the selected songs. |  |  |
 | `:archive zip` | Puts the selection in a new ZIP file, after a review. |  | changes files |
 | `:archive 7z` | Puts the selection in a new 7z file, after a review. |  | changes files |
 | `:archive compress` | Shows every option to make an archive of the selection. |  | changes files |

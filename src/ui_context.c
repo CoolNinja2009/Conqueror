@@ -14,6 +14,8 @@
 #include "ui_safety.h"
 #include "ui_rules.h"
 #include "ui_tags.h"
+#include "covers.h"
+#include "player.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -138,12 +140,25 @@ static void close_menu(void) {
 /* ---- what the items are ------------------------------------------------------------------------------------ */
 
 static bool any_dir, any_file;
+static int songs;                    /* the songs among the items, and those with a cover that the user chose */
+static int own_covers;
 
 static void free_paths(void) {
     ui_rules_context_prepare(NULL, 0);
     for (int i = 0; i < path_count; i++) free(paths[i]);
     path_count = 0;
     any_dir = any_file = false;
+    songs = own_covers = 0;
+}
+
+/* The songs among the items, for "Add cover art" (covers.h). Once for each opening: covers_own reads a file. */
+static void count_songs(void) {
+    wchar_t picture[ADDR_MAX];
+    for (int i = 0; i < path_count; i++) {
+        if (!player_is_audio(paths[i])) continue;
+        songs++;
+        if (own_covers < 64 && covers_own(paths[i], picture, ADDR_MAX)) own_covers++;
+    }
 }
 
 /* The selection's full paths (or the one place). */
@@ -155,6 +170,7 @@ static int gather(Tab *t) {
         path_count = 1;
         any_dir = C.path_dir;
         any_file = !C.path_dir;
+        if (any_file) count_songs();
         ui_rules_context_prepare((const wchar_t *const *)paths, 1);
         return 1;
     }
@@ -169,6 +185,7 @@ static int gather(Tab *t) {
         if (fs_is_dir(e)) any_dir = true;
         else any_file = true;
     }
+    if (!t->arc && !t->remote && any_file) count_songs();
     ui_rules_context_prepare((const wchar_t *const *)paths, path_count);   /* the rules for these items */
     return path_count;
 }
@@ -411,6 +428,18 @@ static void items_menu(Tab *t) {
         close_menu();
         ui_cmd_on(UC_FOLDER_ICON, t, (const wchar_t *const *)paths, n);
         return;
+    }
+    if (songs && songs == n) {   /* cover art for songs (covers.h): only when all the items are songs */
+        if (row("cx_cover", IC_PICTURES, own_covers ? "Change cover art\xE2\x80\xA6" : "Add cover art\xE2\x80\xA6", "", true)) {
+            close_menu();
+            ui_cmd_on(UC_COVER_ADD, t, (const wchar_t *const *)paths, n);
+            return;
+        }
+        if (own_covers && row("cx_cover_rm", IC_DELETE, "Remove cover art", "", true)) {
+            close_menu();
+            ui_cmd_on(UC_COVER_REMOVE, t, (const wchar_t *const *)paths, n);
+            return;
+        }
     }
     if (C.kind == CTX_ITEMS && t && n == 1 && tab_searching(t) && e &&
         row("cx_loc", IC_FOLDER, "Open file location", "Ctrl+Enter", true)) {

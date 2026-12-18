@@ -37,7 +37,8 @@ Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare
   separate process (`ConquerorArc.exe`) with a recovery journal.
 - **Folder sizes.** Folder sizes in the list, and a disk map (treemap).
 - **Media.** Video posters and lengths, watch history with Continue watching, and mpv, VLC or Conqueror
-  Player (`ConquerorPlayer.exe`, libmpv with an audio visualiser). Online cover art for songs.
+  Player (`ConquerorPlayer.exe`, libmpv with an audio visualiser). Cover art for songs: from the file, a picture
+  next to it, the internet, or "Add cover art" in the right-click menu.
 - **Quick look (Space).** Images, PDF and Office through preview handlers, fonts, audio, archives and text.
   It also has a metadata editor (EXIF, IPTC, ID3) and a batch image convert and resize.
 - **Code editor (`:coder`).** Tree-sitter syntax colours, find and replace in folders (PCRE2), a diff, a hex
@@ -198,7 +199,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 |---|---|
 | `media.c` | Video lengths, with a cache |
 | `posters.c` | Video posters when Windows and Bare cannot make a thumbnail |
-| `covers.c` | Online cover art for songs |
+| `covers.c` | Cover art for songs: online search, pictures next to songs, covers that the user chose (cache) |
 | `player.c` | mpv or the VLC helper, followed over JSON IPC (resume points) |
 | `ui_getplayer.c` | The sheet when Play finds no player (winget) |
 | `play/play.c`, `play/ui.c` | `ConquerorPlayer.exe` and its controls |

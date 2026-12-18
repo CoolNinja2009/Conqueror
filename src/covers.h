@@ -9,7 +9,10 @@
  *   k-<hash of the song>.jpg   the picture of a song (normalised artist and title)
  *   f-<hash of the path>.txt   "<size> <last-write time> <hash of the song>": which song a file is
  *   n-<hash of the song>.txt   no source had the song, at this time (FILETIME); kept for 7 days
- *   settings.txt               "find=off" when the user turned the search off */
+ *   u-<hash of the path>.txt   the name of the picture that the user chose for a file:
+ *   u-<hash of the path>-<time>.jpg or .png (a new name for each change)
+ *   t-<hash of the path>.jpg  a JPEG copy of a picture next to a song in another format (covers_readable)
+ *   settings.txt              "find=off" when the user turned the search off */
 #ifndef CONQUEROR_COVERS_H
 #define CONQUEROR_COVERS_H
 
@@ -23,6 +26,7 @@
 typedef struct CoverSong {
     char artist[COVERS_TEXT], title[COVERS_TEXT];   /* UTF-8; artist can be empty */
     double duration;                                /* seconds; 0 when not known */
+    bool loose;                                     /* title holds the words of artist and title in any order */
 } CoverSong;
 
 /* ---- the rules (no network, no files) ---- */
@@ -30,11 +34,18 @@ typedef struct CoverSong {
 /* Lower case, Latin accents removed, text in brackets and "feat. ..." removed, punctuation removed, one space
  * between words. */
 void covers_normalise(const char *in, char *out, size_t cap);
+/* covers_normalise, then the words that are not the song are removed: "official audio", "lyrics" at the end, "prod
+ * ...", and a variant mark ("slowed", "sped up", "reverb", "nightcore", "8d", ...) with all the words after it.
+ * True for such a changed version: its duration does not count. */
+bool covers_clean(const char *in, char *out, size_t cap);
 /* The song in a file name (UTF-8, with or without its folder): "Artist - Title.mp3". A track number at the start
  * ("01 ", "01. ", "01 - ", "1-01 ") is removed. No " - ": a title only. False when no title is left. */
 bool covers_song_from_name(const char *name, CoverSong *out);
-/* A result of a source is the song: the normalised artists and titles are equal, or one contains the other. With no
- * artist, the titles must be equal and the durations must be known and within 10 seconds. */
+/* A result of a source is the song: the clean artists and titles are equal, or one contains the other. With no
+ * artist, the titles must be equal and the durations must be known and within 10 seconds (no duration check for a
+ * changed version). A loose key: all the title words of the result are in the text, and the artist words of the
+ * result explain the other words (one word more is allowed); or the title is all of the text, with the duration
+ * check (a title of two words or more passes when a duration is not known). */
 bool covers_match(const CoverSong *want, const char *artist, const char *title, double duration);
 /* -1 when the result is not the song (covers_match); else lower is better: the same title first, then the nearest
  * duration. The pick functions take the result with the lowest score. */
@@ -66,6 +77,28 @@ void covers_set_enabled(bool on);
  * time (FILETIME) now. For the file list: no network, and a small memory of recent answers, so it is fast enough
  * for each frame. */
 bool covers_cached(const wchar_t *path, uint64_t size, uint64_t mtime, wchar_t *picture, int cap);
+
+/* A picture next to a song: "<song name>.jpg" (also .jpeg, .png, .webp; yt-dlp writes it), then cover, folder,
+ * front or album with these extensions, in the folder of the song. covers_cached gives it before a cover from the
+ * internet. The player uses the cover in the file first. */
+bool covers_beside(const wchar_t *song, wchar_t *picture, int cap);
+/* A picture as a JPEG or PNG file: the same path, or a JPEG copy in the cache (t-<hash of the path>.jpg) for WebP and
+ * the other formats that Windows can read. For the player, which decodes JPEG and PNG only. */
+bool covers_readable(const wchar_t *picture, wchar_t *out, int cap);
+
+/* ---- the covers that the user chose ("Add cover art" in the right-click menu of a song) ---- */
+
+/* The picture that the user chose for a song. It wins over the cover in the file and over a cover from the
+ * internet, also when the search is off. covers_cached gives it too. */
+bool covers_own(const wchar_t *song, wchar_t *picture, int cap);
+/* Keeps a copy of a picture as the cover of a song: 1 done, 0 not a picture, -1 the picture could not be read or
+ * saved. A JPEG or PNG of 8 MB or less is copied; another format (WebP, ...) becomes a JPEG of 1200 pixels or less.
+ * It replaces the last picture of the song. */
+int covers_set_own(const wchar_t *song, const wchar_t *picture);
+/* Removes the cover that the user chose. False when the song had none. */
+bool covers_remove_own(const wchar_t *song);
+/* True when a picture of covers_cached is a cover that the user chose (not one from the internet). */
+bool covers_is_own(const wchar_t *picture);
 
 /* ---- the search (the player) ---- */
 

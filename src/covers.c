@@ -10,6 +10,7 @@
 #include "plat/plat.h"
 #include "plat/plat_http.h"
 #include "plat/plat_paths.h"
+#include "plat/plat_quick.h"
 
 #define PATH_CAP 2048
 #define USER_AGENT "ConquerorPlayer/1.0 (cover art search)"
@@ -108,6 +109,130 @@ static void copy(char *dst, size_t cap, const char *src, size_t n) {
     dst[n] = 0;
 }
 
+/* ---- the clean text of a song: no "slowed", "official audio" and other words that are not the song ---- */
+
+#define MAX_WORDS 64
+
+/* The words of s (changed: spaces become ends of words). */
+static int split_words(char *s, char *w[], int max) {
+    int n = 0;
+    while (*s && n < max) {
+        while (*s == ' ') s++;
+        if (!*s) break;
+        w[n++] = s;
+        while (*s && *s != ' ') s++;
+        if (*s) *s++ = 0;
+    }
+    return n;
+}
+
+static void join_words(char *const w[], int n, char *out, size_t cap) {
+    size_t o = 0;
+    out[0] = 0;
+    for (int i = 0; i < n; i++) {
+        size_t len = strlen(w[i]);
+        if (o + (o ? 1 : 0) + len + 1 > cap) break;
+        if (o) out[o++] = ' ';
+        memcpy(out + o, w[i], len);
+        o += len;
+    }
+    out[o] = 0;
+}
+
+static bool word_in(const char *w, const char *const *list) {
+    for (; *list; list++)
+        if (!strcmp(w, *list)) return true;
+    return false;
+}
+
+/* The count of words of phrase ("sped up") at w[i], or 0. */
+static int phrase_at(char *const w[], int n, int i, const char *phrase) {
+    int k = 0;
+    for (const char *p = phrase; *p; k++) {
+        const char *e = strchr(p, ' ');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (i + k >= n || strlen(w[i + k]) != len || strncmp(w[i + k], p, len)) return 0;
+        p += len;
+        while (*p == ' ') p++;
+    }
+    return k;
+}
+
+static int phrase_in(char *const w[], int n, int i, const char *const *list) {
+    for (; *list; list++) {
+        int k = phrase_at(w, n, i, *list);
+        if (k) return k;
+    }
+    return 0;
+}
+
+static void remove_words(char *w[], int *n, int at, int count) {
+    memmove(w + at, w + at + count, sizeof *w * (size_t)(*n - at - count));
+    *n -= count;
+}
+
+/* A changed version of the song: the words from the first one are a note about the file, not the song. */
+static const char *const variant_marks[] = {
+    "slowed", "slowedreverb", "sped up", "speed up", "speeded up", "spedup", "nightcore", "daycore", "reverb",
+    "reverbed", "8d", "bass boosted", "pitched", "chopped", "screwed", "tiktok version", "tik tok version", NULL };
+/* Words between the song and a variant mark ("... but it s slowed", "... super slowed"). */
+static const char *const joins[] = {
+    "but", "its", "it", "s", "is", "and", "x", "with", "plus", "n", "version", "edit", "super", "ultra",
+    "perfectly", "very", "too", "so", "bit", "a", NULL };
+/* Not the song, at any place. */
+static const char *const noise_phrases[] = {
+    "official music video", "official lyric video", "official lyrics video", "official visualizer",
+    "official visualiser", "official video", "official audio", "lyric video", "lyrics video", "music video",
+    "full song", "full version", "with lyrics", "free download", "audio only", NULL };
+/* Not the song at the end. */
+static const char *const noise_tail[] = {
+    "official", "audio", "video", "lyrics", "lyric", "hd", "hq", "4k", "1080p", "720p", "mv", "visualizer",
+    "visualiser", "explicit", "remastered", "remaster", "mp3", "clip", "out now", NULL };
+
+/* Removes the words that are not the song from a normalised text. True for a changed version (slowed, sped up,
+ * reverb, nightcore, ...): its duration is not the duration of the song. */
+static bool clean_words(char *w[], int *n) {
+    for (int i = 1; i < *n; i++)   /* "prod" (producer) ends the song, as "feat" does in covers_normalise */
+        if (!strcmp(w[i], "prod")) { *n = i; break; }
+    for (int i = 0; i < *n;) {
+        int k = phrase_in(w, *n, i, noise_phrases);
+        if (k) remove_words(w, n, i, k);
+        else i++;
+    }
+    bool variant = false;
+    for (;;) {   /* marks at the start ("Slowed + Reverb - ..."): remove them */
+        int k = *n ? phrase_in(w, *n, 0, variant_marks) : 0;
+        if (k) { variant = true; remove_words(w, n, 0, k); continue; }
+        if (variant && *n && word_in(w[0], joins)) { remove_words(w, n, 0, 1); continue; }
+        break;
+    }
+    for (int i = 1; i < *n; i++)   /* a mark after the song: the rest is a note about the file */
+        if (phrase_in(w, *n, i, variant_marks)) { *n = i; variant = true; break; }
+    for (bool more = true; more && *n > 1;) {
+        more = false;
+        if (variant && word_in(w[*n - 1], joins)) { (*n)--; more = true; }
+        else if (word_in(w[*n - 1], noise_tail)) { (*n)--; more = true; }
+        else if (*n > 2 && phrase_at(w, *n, *n - 2, "out now")) { *n -= 2; more = true; }
+    }
+    return variant;
+}
+
+/* covers_normalise, then clean_words. When nothing is left, the normalised text. */
+static bool clean(const char *in, char *out, size_t cap) {
+    char norm[COVERS_TEXT * 2];
+    covers_normalise(in ? in : "", norm, sizeof norm);
+    char copy_[COVERS_TEXT * 2];
+    memcpy(copy_, norm, sizeof norm);
+    char *w[MAX_WORDS];
+    int n = split_words(copy_, w, MAX_WORDS);
+    bool variant = clean_words(w, &n);
+    if (n) join_words(w, n, out, cap);
+    else snprintf(out, cap, "%s", norm);
+    return variant;
+}
+
+bool covers_clean(const char *in, char *out, size_t cap) { return clean(in, out, cap); }
+
 bool covers_song_from_name(const char *name, CoverSong *out) {
     memset(out, 0, sizeof *out);
     const char *base = name;
@@ -117,6 +242,11 @@ bool covers_song_from_name(const char *name, CoverSong *out) {
     copy(s, sizeof s, base, strlen(base));
     char *dot = strrchr(s, '.');
     if (dot && dot > s && strlen(dot) <= 6) *dot = 0;
+    for (char *open = strchr(s, '['); open; open = strchr(open, '[')) {   /* "[uKLSYlms_-s]": a video id */
+        char *close = strchr(open, ']');
+        if (!close) break;
+        memmove(open, close + 1, strlen(close + 1) + 1);
+    }
     for (char *q = s; *q; q++)
         if (*q == '_') *q = ' ';
     trim(s);
@@ -141,9 +271,12 @@ bool covers_song_from_name(const char *name, CoverSong *out) {
     }
 
     const char *dash = strstr(s, " - ");
+    size_t dlen = 3;
+    if (!dash && (dash = strstr(s, " \xE2\x80\x93 ")) == NULL) dash = strstr(s, " \xE2\x80\x94 ");   /* en and em dash */
+    if (dash && dash[1] != '-') dlen = 5;
     if (dash) {
         copy(out->artist, sizeof out->artist, s, (size_t)(dash - s));
-        copy(out->title, sizeof out->title, dash + 3, strlen(dash + 3));
+        copy(out->title, sizeof out->title, dash + dlen, strlen(dash + dlen));
     } else {
         copy(out->title, sizeof out->title, s, strlen(s));
     }
@@ -160,16 +293,75 @@ static bool contains_either(const char *a, const char *b) {
     return strstr(a, b) || strstr(b, a);
 }
 
+/* The first artist of a credit ("Future, Drake", "A & B", "A x B", "A feat. B"), normalised. */
+static void first_artist(const char *artist, char *out, size_t cap) {
+    char raw[COVERS_TEXT];
+    snprintf(raw, sizeof raw, "%s", artist ? artist : "");
+    static const char *const cuts[] = { ",", "&", ";", "/", " x ", " X ", " feat", " Feat", " FEAT", " ft.", " Ft.",
+                                        " with ", " and ", " vs", NULL };
+    for (const char *const *c = cuts; *c; c++) {
+        char *at = strstr(raw, *c);
+        if (at && at > raw) *at = 0;
+    }
+    covers_normalise(raw, out, cap);
+}
+
+/* Marks the words of part in the words of the name (each word of the name once). False when a word is not there;
+ * then nothing is marked. */
+static bool mark_words(char *const name[], int n, bool used[], char *const part[], int np) {
+    bool now[MAX_WORDS] = { 0 };
+    for (int i = 0; i < np; i++) {
+        int at = -1;
+        for (int j = 0; j < n && at < 0; j++)
+            if (!used[j] && !now[j] && !strcmp(name[j], part[i])) at = j;
+        if (at < 0) return false;
+        now[at] = true;
+    }
+    for (int j = 0; j < n; j++) used[j] |= now[j];
+    return np > 0;
+}
+
+/* A loose key: the words of the name in any order. The result's title words must all be in the name. Then its
+ * artist words explain the rest of the name (one word more is allowed), or the title is all of the name. */
+static double loose_score(const CoverSong *want, const char *artist, const char *title, double duration) {
+    char q[COVERS_TEXT * 2], t[COVERS_TEXT * 2], a[COVERS_TEXT * 2], fa[COVERS_TEXT * 2];
+    bool variant = clean(want->title, q, sizeof q);
+    clean(title, t, sizeof t);
+    first_artist(artist, a, sizeof a);
+    covers_normalise(artist ? artist : "", fa, sizeof fa);
+    char *qw[MAX_WORDS], *tw[MAX_WORDS], *aw[MAX_WORDS], *fw[MAX_WORDS];
+    int nq = split_words(q, qw, MAX_WORDS), nt = split_words(t, tw, MAX_WORDS);
+    int na = split_words(a, aw, MAX_WORDS), nf = split_words(fa, fw, MAX_WORDS);
+    bool used[MAX_WORDS] = { 0 };
+    if (!nq || !nt || !mark_words(qw, nq, used, tw, nt)) return -1;
+    bool by = mark_words(qw, nq, used, fw, nf) || mark_words(qw, nq, used, aw, na);
+    int left = 0;
+    for (int j = 0; j < nq; j++) left += !used[j];
+    bool durations = !variant && want->duration > 0 && duration > 0;
+    double off = durations ? fabs(want->duration - duration) : 60.0;
+    if (by) return left > 1 || (left == 1 && nt < 2) ? -1 : left * 1000.0 + off;
+    if (left) return -1;
+    /* the title alone: a changed version, a near duration, or a title of two words or more when no duration is known */
+    if (variant) return 50000.0;
+    if (want->duration > 0 && duration > 0) return off <= DURATION_SLACK ? 50000.0 + off : -1;
+    return nt >= 2 ? 50060.0 : -1;
+}
+
 double covers_score(const CoverSong *want, const char *artist, const char *title, double duration) {
+    if (want->loose) return loose_score(want, artist, title, duration);
     char wa[COVERS_TEXT], wt[COVERS_TEXT], ra[COVERS_TEXT], rt[COVERS_TEXT];
-    covers_normalise(want->artist, wa, sizeof wa);
-    covers_normalise(want->title, wt, sizeof wt);
+    clean(want->artist, wa, sizeof wa);
+    bool variant = clean(want->title, wt, sizeof wt);
     covers_normalise(artist ? artist : "", ra, sizeof ra);
-    covers_normalise(title ? title : "", rt, sizeof rt);
+    clean(title, rt, sizeof rt);
     if (!wt[0] || !rt[0]) return -1;
-    bool durations = want->duration > 0 && duration > 0;
+    bool durations = !variant && want->duration > 0 && duration > 0;
     double off = durations ? fabs(want->duration - duration) : 0;
-    if (!wa[0]) return durations && off <= DURATION_SLACK && !strcmp(wt, rt) ? off : -1;
+    if (!wa[0]) {
+        if (strcmp(wt, rt)) return -1;
+        if (variant) return 60.0;
+        return durations && off <= DURATION_SLACK ? off : -1;
+    }
     if (!contains_either(wa, ra) || !contains_either(wt, rt)) return -1;
     /* the same title first, then the nearest duration (an unknown duration is between near and far) */
     return (strcmp(wt, rt) ? 100000.0 : 0.0) + (durations ? off : 60.0);
@@ -199,8 +391,9 @@ static void url_encode(const char *in, char *out, size_t cap) {
 }
 
 static void normalised(const CoverSong *s, char artist[COVERS_TEXT], char title[COVERS_TEXT]) {
-    covers_normalise(s->artist, artist, COVERS_TEXT);
-    covers_normalise(s->title, title, COVERS_TEXT);
+    if (s->loose) artist[0] = 0;
+    else clean(s->artist, artist, COVERS_TEXT);
+    clean(s->title, title, COVERS_TEXT);
 }
 
 bool covers_url_itunes(const CoverSong *s, char *url, size_t cap) {
@@ -217,7 +410,8 @@ bool covers_url_deezer(const CoverSong *s, char *url, size_t cap) {
     char a[COVERS_TEXT], t[COVERS_TEXT], q[COVERS_TEXT * 2 + 32], enc[COVERS_TEXT * 6 + 100];
     normalised(s, a, t);
     if (!t[0]) return false;
-    if (a[0]) snprintf(q, sizeof q, "artist:\"%s\" track:\"%s\"", a, t);
+    if (s->loose) snprintf(q, sizeof q, "%s", t);   /* the words in any order */
+    else if (a[0]) snprintf(q, sizeof q, "artist:\"%s\" track:\"%s\"", a, t);
     else snprintf(q, sizeof q, "track:\"%s\"", t);
     url_encode(q, enc, sizeof enc);
     int n = snprintf(url, cap, "https://api.deezer.com/search?limit=10&q=%s", enc);
@@ -228,7 +422,8 @@ bool covers_url_musicbrainz(const CoverSong *s, char *url, size_t cap) {
     char a[COVERS_TEXT], t[COVERS_TEXT], q[COVERS_TEXT * 2 + 40], enc[COVERS_TEXT * 6 + 120];
     normalised(s, a, t);
     if (!t[0]) return false;
-    if (a[0]) snprintf(q, sizeof q, "recording:\"%s\" AND artist:\"%s\"", t, a);
+    if (s->loose) snprintf(q, sizeof q, "%s", t);
+    else if (a[0]) snprintf(q, sizeof q, "recording:\"%s\" AND artist:\"%s\"", t, a);
     else snprintf(q, sizeof q, "recording:\"%s\"", t);
     url_encode(q, enc, sizeof enc);
     int n = snprintf(url, cap, "https://musicbrainz.org/ws/2/recording?fmt=json&limit=10&query=%s", enc);
@@ -334,6 +529,7 @@ uint64_t covers_song_hash(const CoverSong *s) {
     char a[COVERS_TEXT], t[COVERS_TEXT];
     normalised(s, a, t);
     uint64_t h = fnv(a, strlen(a), FNV_START);
+    if (s->loose) h = fnv("\x1eloose", 6, h);   /* a loose key is not the same key as a title alone */
     h = fnv("\x1f", 1, h);
     return fnv(t, strlen(t), h);
 }
@@ -467,9 +663,190 @@ static void write_file_record(uint64_t ph, uint64_t size, uint64_t mtime, uint64
     if (n > 0) write_file(path, text, (size_t)n);
 }
 
+/* ---- other picture formats ---- */
+
+#define COVER_SIDE 1200   /* a converted picture is at most this size */
+
+/* The first bytes of a file are a JPEG or PNG picture. */
+static bool file_is_picture(const wchar_t *path) {
+    PlatFile *f = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL);
+    if (!f) return false;
+    unsigned char head[8];
+    uint32_t got = 0;
+    bool ok = plat_file_read(f, head, sizeof head, &got) && covers_is_picture(head, got);   /* 3 bytes for a JPEG */
+    plat_file_close(f);
+    return ok;
+}
+
+/* Any picture that Windows can read (WebP, BMP, TIFF, HEIC, ...) as a JPEG of COVER_SIDE pixels or less. */
+static bool to_jpeg(const wchar_t *src, const wchar_t *dst) {
+    int w = 0, h = 0;
+    if (!plat_image_size(src, &w, &h) || w <= 0 || h <= 0) return false;
+    if (w > COVER_SIDE || h > COVER_SIDE) {
+        double k = (double)COVER_SIDE / (w > h ? w : h);
+        w = (int)(w * k + 0.5);
+        h = (int)(h * k + 0.5);
+        if (w < 1) w = 1;
+        if (h < 1) h = 1;
+    }
+    return plat_image_write(src, dst, PLAT_IMG_JPEG, w, h, 90);
+}
+
+/* to_jpeg with COM on this thread (the player calls it on its window thread). */
+static bool to_jpeg_com(const wchar_t *src, const wchar_t *dst) {
+    bool com = plat_thread_os_begin(PLAT_APARTMENT_UI);   /* false: COM is there already, in another mode */
+    bool ok = to_jpeg(src, dst);
+    if (com) plat_thread_os_end();
+    return ok;
+}
+
+/* ---- a picture next to the song ---- */
+
+/* "<song>.jpg" (yt-dlp --write-thumbnail), then the picture of the album folder. */
+static const wchar_t *const beside_names[] = { NULL, L"cover", L"folder", L"front", L"album" };
+static const wchar_t *const beside_exts[] = { L"jpg", L"jpeg", L"png", L"webp" };
+#define BESIDE_COUNT (5 * 4)
+
+/* The path of the candidate i (0 to BESIDE_COUNT - 1) of a song. */
+static bool beside_path(const wchar_t *song, int i, wchar_t *out, int cap) {
+    const wchar_t *slash = wcsrchr(song, L'\\');
+    if (!slash) return false;
+    const wchar_t *name = beside_names[i / 4], *ext = beside_exts[i % 4];
+    int n;
+    if (name) {
+        n = swprintf(out, (size_t)cap, L"%.*ls\\%ls.%ls", (int)(slash - song), song, name, ext);
+    } else {
+        const wchar_t *dot = wcsrchr(slash, L'.');
+        int len = dot ? (int)(dot - song) : (int)wcslen(song);
+        n = swprintf(out, (size_t)cap, L"%.*ls.%ls", len, song, ext);
+    }
+    return n > 0 && n < cap;
+}
+
+/* The index of the first candidate that is there, or -1. */
+static int beside_find(const wchar_t *song) {
+    wchar_t path[PATH_CAP];
+    for (int i = 0; i < BESIDE_COUNT; i++)
+        if (beside_path(song, i, path, PATH_CAP) && wcscmp(path, song) && exists(path)) return i;
+    return -1;
+}
+
+bool covers_beside(const wchar_t *song, wchar_t *picture, int cap) {
+    int i = beside_find(song);
+    return i >= 0 && beside_path(song, i, picture, cap);
+}
+
+bool covers_readable(const wchar_t *picture, wchar_t *out, int cap) {
+    if (file_is_picture(picture)) return swprintf(out, (size_t)cap, L"%ls", picture) > 0;
+    return cache_file(out, cap, L"t-", path_hash(picture), L".jpg") && to_jpeg_com(picture, out);
+}
+
+/* ---- the covers that the user chose ---- */
+
+#define OWN_NAME 48   /* "u-<16 hex>-<16 hex>.jpg" */
+
+/* The full path of a file of the cache folder from its name. */
+static bool cache_named(const char *name, wchar_t *out, int cap) {
+    wchar_t dir[PATH_CAP];
+    if (!covers_folder(dir, PATH_CAP)) return false;
+    int n = swprintf(out, (size_t)cap, L"%ls\\", dir);
+    if (n <= 0 || n + (int)strlen(name) >= cap) return false;
+    for (const char *c = name; *c; c++) out[n++] = (wchar_t)(unsigned char)*c;
+    out[n] = 0;
+    return true;
+}
+
+/* The name of the picture in the u- record of a file, when the picture is there. The record holds a name of the
+ * cache folder only (no folder parts). */
+static bool own_name(uint64_t ph, char name[OWN_NAME]) {
+    wchar_t path[PATH_CAP];
+    char text[128];
+    if (!cache_file(path, PATH_CAP, L"u-", ph, L".txt") || !read_small(path, text, sizeof text)) return false;
+    size_t n = strcspn(text, "\r\n");
+    text[n] = 0;
+    if (n < 3 || n >= OWN_NAME || strncmp(text, "u-", 2)) return false;
+    for (size_t i = 0; i < n; i++)
+        if (!strchr("0123456789abcdefgjnpu-.", text[i]) || (text[i] == '.' && text[i + 1] == '.')) return false;
+    memcpy(name, text, n + 1);
+    return cache_named(name, path, PATH_CAP) && exists(path);
+}
+
 #define MEMO 512
 static PlatLock memo_lock;
-static struct Memo { uint64_t ph, size, mtime, song, at; bool used, found; } memo[MEMO];
+static struct Memo {
+    uint64_t ph, size, mtime, song, at;
+    bool used, found;
+    char own[OWN_NAME];   /* the cover that the user chose, or "" */
+    int beside;           /* else a picture next to the song (beside_path), or -1: the cover from the internet */
+} memo[MEMO];
+
+/* The memory of a file is not correct after a change of its own cover. */
+static void forget(uint64_t ph) {
+    plat_lock(&memo_lock);
+    if (memo[ph % MEMO].ph == ph) memo[ph % MEMO].used = false;
+    plat_unlock(&memo_lock);
+}
+
+bool covers_own(const wchar_t *song, wchar_t *picture, int cap) {
+    char name[OWN_NAME];
+    return own_name(path_hash(song), name) && cache_named(name, picture, cap);
+}
+
+int covers_set_own(const wchar_t *song, const wchar_t *picture) {
+    PlatFile *f = plat_file_open(picture, PLAT_OPEN_READ | PLAT_SHARE_ALL);
+    if (!f) return -1;
+    uint64_t size = 0;
+    bool sized = plat_file_size(f, &size);
+    if (!sized || size == 0) { plat_file_close(f); return sized ? 0 : -1; }
+    unsigned char *bytes = NULL;
+    bool ok = true;
+    if (size <= PICTURE_MAX) {   /* a JPEG or PNG is copied; another format is converted (to_jpeg) */
+        bytes = malloc((size_t)size);
+        ok = bytes && plat_file_read_all(f, bytes, (size_t)size);
+    }
+    plat_file_close(f);
+    if (!ok) { free(bytes); return -1; }
+    bool copy_bytes = bytes && covers_is_picture(bytes, (size_t)size);
+
+    /* a new name each time: Bare keeps a picture by its path, so the same name would show the old picture */
+    uint64_t ph = path_hash(song), stamp = plat_time_now();
+    const char *ext = copy_bytes && bytes[0] != 0xFF ? "png" : "jpg";
+    char name[OWN_NAME], old[OWN_NAME];
+    wchar_t path[PATH_CAP], record[PATH_CAP];
+    bool had = own_name(ph, old);
+    do {
+        snprintf(name, sizeof name, "u-%016llx-%016llx.%s", (unsigned long long)ph, (unsigned long long)stamp++, ext);
+        ok = cache_named(name, path, PATH_CAP);
+    } while (ok && exists(path));
+    if (!ok) { free(bytes); return -1; }
+    if (copy_bytes) ok = write_file(path, bytes, (size_t)size);
+    else if (!to_jpeg_com(picture, path)) { free(bytes); return 0; }   /* not a picture that Windows can read */
+    free(bytes);
+    char text[OWN_NAME + 2];
+    int n = snprintf(text, sizeof text, "%s\n", name);
+    if (ok) ok = cache_file(record, PATH_CAP, L"u-", ph, L".txt") && write_file(record, text, (size_t)n);
+    if (!ok) { plat_delete_file(path); return -1; }
+    if (had && strcmp(old, name) && cache_named(old, path, PATH_CAP)) plat_delete_file(path);
+    forget(ph);
+    return 1;
+}
+
+bool covers_is_own(const wchar_t *picture) {
+    const wchar_t *name = wcsrchr(picture, L'\\');
+    name = name ? name + 1 : picture;
+    return name[0] == L'u' && name[1] == L'-';
+}
+
+bool covers_remove_own(const wchar_t *song) {
+    uint64_t ph = path_hash(song);
+    char name[OWN_NAME];
+    wchar_t path[PATH_CAP];
+    bool had = own_name(ph, name);
+    if (had && cache_named(name, path, PATH_CAP)) plat_delete_file(path);
+    if (cache_file(path, PATH_CAP, L"u-", ph, L".txt")) plat_delete_file(path);
+    forget(ph);
+    return had;
+}
 
 bool covers_cached(const wchar_t *path, uint64_t size, uint64_t mtime, wchar_t *picture, int cap) {
     uint64_t ph = path_hash(path), now = plat_ticks_ms();
@@ -480,14 +857,24 @@ bool covers_cached(const wchar_t *path, uint64_t size, uint64_t mtime, wchar_t *
     if (!fresh) {
         uint64_t song = 0;
         wchar_t pic[PATH_CAP];
-        bool found = file_record(ph, size, mtime, &song) && cache_file(pic, PATH_CAP, L"k-", song, L".jpg") &&
-                     exists(pic);
-        *m = (struct Memo){ ph, size, mtime, song, now, true, found };
+        struct Memo fill = { ph, size, mtime, 0, now, true, false, { 0 }, -1 };
+        if (own_name(ph, fill.own)) fill.found = true;   /* the cover that the user chose wins */
+        else if ((fill.beside = beside_find(path)) >= 0) fill.found = true;
+        else fill.found = file_record(ph, size, mtime, &song) && cache_file(pic, PATH_CAP, L"k-", song, L".jpg") &&
+                          exists(pic);
+        fill.song = song;
+        *m = fill;
     }
     bool found = m->found;
     uint64_t song = m->song;
+    char own[OWN_NAME];
+    memcpy(own, m->own, sizeof own);
+    int beside = m->beside;
     plat_unlock(&memo_lock);
-    return found && cache_file(picture, cap, L"k-", song, L".jpg");
+    if (!found) return false;
+    if (own[0]) return cache_named(own, picture, cap);
+    if (beside >= 0) return beside_path(path, beside, picture, cap);
+    return cache_file(picture, cap, L"k-", song, L".jpg");
 }
 
 /* ---- the search ------------------------------------------------------------------------------------------------ */
@@ -606,21 +993,42 @@ static KeyResult search_song(const CoverSong *s, unsigned gen) {
     return answered ? KEY_NOT_FOUND : KEY_OFFLINE;
 }
 
+static void add_key(CoverSong keys[4], int *n, const CoverSong *k) {
+    char a[COVERS_TEXT], t[COVERS_TEXT];
+    normalised(k, a, t);
+    if (!t[0] || *n >= 4) return;
+    uint64_t h = covers_song_hash(k);
+    for (int i = 0; i < *n; i++)
+        if (covers_song_hash(&keys[i]) == h) return;
+    keys[(*n)++] = *k;
+}
+
 static CoversState search(const wchar_t *file, uint64_t size, uint64_t mtime, const CoverSong *tags, unsigned gen,
                           wchar_t *picture) {
     uint64_t ph = path_hash(file), song = 0;
     if (file_record(ph, size, mtime, &song) && cache_file(picture, PATH_CAP, L"k-", song, L".jpg") && exists(picture))
         return COVERS_FOUND;
 
-    CoverSong keys[2];
+    /* the keys, the most exact first: the tags; "Artist - Title" in the file name; then the words of the file name
+     * in any order ("Mask off-Future"), and the words of the title tag */
+    CoverSong keys[4], k;
     int nkeys = 0;
-    if (tags && tags->title[0]) keys[nkeys++] = *tags;
+    double duration = tags ? tags->duration : 0;
+    if (tags && tags->title[0]) add_key(keys, &nkeys, tags);
     char name[PATH_CAP * 3];
     plat_utf16_to_utf8(file, -1, name, sizeof name);
     CoverSong from_name;
     if (covers_song_from_name(name, &from_name)) {
-        from_name.duration = tags ? tags->duration : 0;
-        if (!nkeys || covers_song_hash(&from_name) != covers_song_hash(&keys[0])) keys[nkeys++] = from_name;
+        from_name.duration = duration;
+        if (from_name.artist[0]) add_key(keys, &nkeys, &from_name);
+        k = (CoverSong){ .duration = duration, .loose = true };
+        snprintf(k.title, sizeof k.title, "%s%s%s", from_name.artist, from_name.artist[0] ? " " : "", from_name.title);
+        add_key(keys, &nkeys, &k);
+    }
+    if (tags && tags->title[0]) {
+        k = (CoverSong){ .duration = duration, .loose = true };
+        snprintf(k.title, sizeof k.title, "%s", tags->title);
+        add_key(keys, &nkeys, &k);
     }
 
     bool not_found = false;

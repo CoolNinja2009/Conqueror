@@ -3,6 +3,35 @@
 Newest entry first. After each task, add an entry so the next agent can carry on without asking.
 
 ```
+## 2026-12-18, claude, Cover art: "Add cover art", smarter song matching, covers that songs already have (owner request)
+- Add cover art: the right-click menu of songs (all items songs) has "Add cover art…", or "Change cover art…" and
+  "Remove cover art" when a song has a chosen cover. Commands `:cover add` and `:cover remove` (`UC_COVER_ADD`,
+  `UC_COVER_REMOVE` in `src/ui_commands.c`, `cover_art()`; rows in `src/ui_context.c`). The picture dialog takes any
+  picture; `covers_set_own` copies a JPEG or PNG into the cache, or converts another format to a JPEG of 1200
+  pixels or less (`plat_image_write`). Music files do not change. A chosen cover wins everywhere (player, tiles,
+  Quick look), also when the online search is off.
+- Smarter matching (`src/covers.c`): the owner's "Mask off-Future.mp3" and "My Ordinary Life but slowed at best part
+  [uKLSYlms_-s].mp3" were not found. New: `covers_clean` (removes "official audio" and similar, cuts at "slowed",
+  "sped up", "reverb", "nightcore", "8d" and the words after them; no duration check for such a version), loose keys
+  (`CoverSong.loose`: the words in any order, checked word by word against the title and artist of each result),
+  video ids in square brackets are removed, en and em dashes split artist and title. Details in section 2 of the
+  design.
+- Covers that songs already have: the tiles of songs show the picture that Windows gives (the cover in the file)
+  before the cache. `covers_beside`: `<song>.jpg/.jpeg/.png/.webp`, then cover, folder, front, album. The player
+  uses it when mpv has no cover track (mpv already loads most of these names as a cover track itself);
+  `covers_readable` makes a JPEG copy of WebP and other formats for the player. Order: chosen cover, cover in the
+  file, picture next to the song, cover from the internet.
+- Changed: `src/covers.c`, `src/covers.h`, `src/play/vis.c`, `src/ui_files.c`, `src/ui_quick.c`,
+  `src/ui_commands.c`, `src/ui_commands.h`, `src/ui_context.c`, `tests/test_covers.c`, the design,
+  `docs/notes/media-wording.md`, `docs/notes/commands.md`, `CLAUDE.md`.
+- Checked: Debug build with no new warnings (a C4244 in `vis_dsp.c` is another session's uncommitted change). Tests
+  `covers` (206 checks), `vis`, `commands`, `check_plat` pass. The live run found both songs of the owner (The Living
+  Tombstone and Future covers, checked by eye). Real player, muted: a chosen cover wins over the cover in the file,
+  and a WebP next to the song shows. Conqueror thumbnails: the cover in the file, a chosen cover, a WebP next to the
+  song and no cover all show correctly; the menu rows are correct; Remove cover art works.
+- Open: the Windows picture dialog itself was not driven by a test (the same `plat_shell_pick` as the Change icon
+  sheet). The details view does not show covers.
+
 ## 2026-12-18, claude, Online cover art for the player and the file list (requested by the owner)
 - Design: `docs/superpowers/specs/2026-12-18-cover-art-design.md`. The owner chose: no writes to music files (the
   player shows the found cover as if the song had one), no AcoustID, no spotdl. The setting is on by default.

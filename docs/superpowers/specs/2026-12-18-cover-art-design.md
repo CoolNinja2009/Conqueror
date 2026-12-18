@@ -41,6 +41,23 @@ on. A worker thread does all network and file work. The UI thread never waits fo
 2. The file name, when the tags have no artist or no title. `Artist - Title.mp3` gives the two parts. A track
    number at the start (`01 `, `01. `, `01 - `) is removed. A name with no ` - ` gives a title only.
 
+Added on the same day (the owner's songs "Mask off-Future.mp3" and "My Ordinary Life but slowed at best part
+[uKLSYlms_-s].mp3" were not found):
+
+- A video id in square brackets is removed from the file name. ` – ` and ` — ` also split artist and title.
+- The clean text (`covers_clean`): "official audio", "official video", "lyric video" and similar are removed at any
+  place, "lyrics", "audio", "video", "hd" and similar at the end only (so "Video Games" stays), and "prod ..." ends
+  the text. A variant mark ("slowed", "sped up", "reverb", "nightcore", "8d", "bass boosted", ...) ends the text,
+  with the words before it that join it ("but", "super", ...). For such a changed version the duration does not
+  count.
+- Loose keys: the words of the file name, and the words of the title tag, in any order. The sources get the words
+  with no field names. A result is the song when all its title words are in the text, and its artist words explain
+  the other words (one word more is allowed when the title has two words or more). A result whose artist is not in
+  the text must have a title that is all of the text, and a near duration (no duration check for a changed version;
+  two words or more when the duration is not known).
+- The keys, in this order: the tags, `Artist - Title` from the file name, the loose key of the file name, the loose
+  key of the title tag. Equal keys are asked once.
+
 ### 3. The sources, in this order
 
 1. iTunes Search API. `100x100bb` in `artworkUrl100` changes to `1200x1200bb`.
@@ -55,6 +72,24 @@ then the nearest duration. (Changed during the test: a radio edit of 4:08 must g
 An empty Deezer list does not count as an answer: the Deezer API is closed in some countries and gives an empty list
 for every search there. A 503 answer gets one more try after 1.5 seconds (MusicBrainz sheds load with 503).
 
+### 3a. A cover that the song already has, or that the user chose
+
+The order is: a cover that the user chose ("Add cover art"), the cover in the file, a picture next to the song,
+the cover from the internet.
+
+- In the player, mpv loads a picture next to the song as a cover track (`cover-art-auto`, its list of names). When
+  mpv has no cover track, `covers_beside` looks for `<song name>.jpg` (also `.jpeg`, `.png`, `.webp`), then
+  `cover`, `folder`, `front` and `album` with these extensions. A picture in another format than JPEG or PNG becomes
+  a JPEG copy in the cache (`t-<hash of the path>.jpg`), because the player decodes JPEG and PNG only.
+- The file list and Quick look show the picture that Windows gives for the file (the cover in it) before a picture
+  next to the song or from the internet.
+- "Add cover art…" in the right-click menu of songs (only when all the items are songs) opens a picture dialog. The
+  picture is copied into the cache for each selected song (`u-<hash of the path>-<time>.jpg` or `.png`, named in
+  `u-<hash of the path>.txt`). A JPEG or PNG of 8 MB or less is copied; another format becomes a JPEG of 1200
+  pixels or less. A new name at each change, because Bare keeps a picture by its path. The menu then shows "Change
+  cover art…" and "Remove cover art". The commands are `:cover add` and `:cover remove`. The music files do not
+  change.
+
 ### 4. The cache
 
 `%APPDATA%\Conqueror\covers\` (or `CONQUEROR_STATE_DIR\covers\`). Two kinds of entry:
@@ -63,6 +98,7 @@ for every search there. A 503 answer gets one more try after 1.5 seconds (MusicB
 - `f-<hash of the path>.txt`: the size and last-write time of a file, and its song. The file list uses it to find
   the cover of a file with no tags and no network.
 - `n-<hash of the song>.txt`: "not found", for 7 days. No record when a source did not answer.
+- `u-...`: the covers that the user chose (3a). `t-...`: JPEG copies of pictures next to songs (3a).
 
 ### 5. The file list
 
