@@ -250,7 +250,7 @@ TEST(auto_gain) {
     vis_opts_defaults(&o);
     CHECK(o.sensitivity == VIS_SENS_AUTO);
 
-    /* A sine at -30 dB reaches a top level of 0.7 or more in 3 s. */
+    /* A sine at -30 dB reaches a top level of 0.5 or more in 3 s (a steady sound reads 0.6 of its shape). */
     vis_analyser_reset(&a);
     g_hz = 1000, g_amp = pow(10, -30 / 20.0);
     float best = 0;
@@ -260,7 +260,7 @@ TEST(auto_gain) {
         best = fmaxf(best, top_level(&out));
     }
     printf("  -30 dB sine: top level %.3f, gain %.1f dB\n", best, out.gain_db);
-    CHECK(best >= 0.7f);
+    CHECK(best >= 0.5f);
 
     /* Silence keeps the gain in its range. */
     bool in_range = true;
@@ -283,6 +283,38 @@ TEST(auto_gain) {
     }
     CHECK(at_most_one);
     CHECK(in_range);
+}
+
+/* The motion: a small change of the volume moves the bar much, and a steady sound settles in the middle. */
+TEST(motion) {
+    static float x[N];
+    static VisAnalyser a;
+    static VisAudio out;
+    VisOpts o = fixed_opts();
+    int band = band_of(64, 1000);
+    vis_analyser_reset(&a);
+    g_hz = 1000, g_amp = pow(10, -12 / 20.0);
+    for (int i = 0; i < 120; i++) {
+        frame_at(sine_sig, i / 60.0, x);
+        vis_analyse(&a, x, RATE, 64, 1.0f / 60, &o, true, &out);
+    }
+    float steady = out.level[band];
+    g_amp = pow(10, -9 / 20.0);   /* 3 dB more */
+    float up = 0;
+    for (int i = 0; i < 6; i++) {
+        frame_at(sine_sig, 2 + i / 60.0, x);
+        vis_analyse(&a, x, RATE, 64, 1.0f / 60, &o, true, &out);
+        up = fmaxf(up, out.level[band]);
+    }
+    for (int i = 0; i < 180; i++) {
+        frame_at(sine_sig, 2.1 + i / 60.0, x);
+        vis_analyse(&a, x, RATE, 64, 1.0f / 60, &o, true, &out);
+    }
+    float settled = out.level[band];
+    printf("  1 kHz sine: steady %.3f, 3 dB more %.3f, after 3 s %.3f\n", steady, up, settled);
+    CHECK(steady > 0.4f && steady < 0.75f);
+    CHECK(up - steady >= 0.2f);
+    CHECK(fabsf(settled - steady) < 0.1f);
 }
 
 static int count_beats(Signal sig, float dt, double seconds, float *max_bass) {
@@ -884,6 +916,7 @@ int main(void) {
     RUN(bands);
     RUN(smoothing_and_peaks);
     RUN(auto_gain);
+    RUN(motion);
     RUN(bass_and_beat);
     RUN(layouts);
     RUN(ascii_cells);

@@ -134,12 +134,19 @@ constants use `dt`, so 30 and 60 frames each second give the same result.
 
 ### The levels
 
-- Level: `lin = clamp01((db + 26 + gain) / 18)`, `v = lin * lin`. Rise: `level += (v - level) * min(1, dt * 60)`.
-  Fall: `level = max(v, level * exp(-dt * k))`, with k = 20 (Fast), 12 (Normal), 6 (Slow). `dt == 0` sets the
-  level at once. (`ascii.c` lets the level fall below `v`. The maximum keeps a steady sound steady.)
+- Level: `v = clamp01(shape * (0.6 + 0.6 * motion))`.
+  - `shape = clamp01((db + 42 + gain) / 36)`: the band in a 36 dB window under the reference.
+  - `motion`: the band against its own average of the last 0.5 s (`avg_db`, a time constant of 0.5 s), as
+    `clamp((db - avg) / 6 dB, -1, 1)`, smoothed over 5 bands (weights 1, 2, 3, 2, 1). The first frame and
+    `dt == 0` set the averages. A pause keeps them.
+- Rise: `level += (v - level) * min(1, dt * 60)`. Fall: `level = max(v, level * exp(-dt * k))`, with k = 20
+  (Fast), 12 (Normal), 6 (Slow). `dt == 0` sets the level at once. (`ascii.c` lets the level fall below `v`.
+  The maximum keeps a steady sound steady.)
 - The owner asked for a strong response (2026-12-18). Before, the window was 56 dB and linear, so all the bands
-  near the loudest band stayed near the top. Now the window is 18 dB and the curve is a square: 1 dB near the
-  top moves a bar by about 10%, and a band 18 dB below the reference is empty.
+  near the loudest band stayed near the top. An 18 dB window with a square curve moved the bars, but it cut the
+  shape into separate spikes, and the owner did not like it. Now the shape uses a wide window, and the motion
+  comes from each band against its own recent level. A steady sound reads 0.6 of its shape, 3 dB more lifts a bar
+  by half of its shape, and 6 dB more fills it.
 - On pause (`playing` false), `v` is 0, so the levels fall.
 - Peaks: `peak = max(peak - dt * 1.0, level)`. The analyser always makes the peaks. The option "Peak hold" only
   stops the peak marks in the picture.
@@ -152,7 +159,8 @@ constants use `dt`, so 30 and 60 frames each second give the same result.
   4 dB each second. The gain is `-10 dB - reference`, from -12 dB to +24 dB. The first frame with sound sets the
   reference at once. A frame whose loudest band is below -65 dB is silence: it does not change the reference.
   Thus a quiet file shows full bars at once, and silence does not raise the gain.
-- Test: a sine at -30 dB gives a top level of 0.79 (gain +21 dB). Silence keeps the gain in its range. A full-scale
+- Test: a sine at -30 dB gives a top level of 0.53 (gain +21 dB). A 1 kHz sine at -12 dB reads 0.48; 3 dB more
+  lifts it to 0.80, and after 3 s it settles at 0.53. Silence keeps the gain in its range. A full-scale
   signal stays at 1.0 or less.
 
 ### The bass and the beat

@@ -138,6 +138,7 @@ void vis_analyse(VisAnalyser *a, const float *samples, int rate, int nbands, flo
         if (a->nbands > 0) {
             resample(a->level, a->nbands, nbands);
             resample(a->peak, a->nbands, nbands);
+            if (a->avg_known) resample(a->avg_db, a->nbands, nbands);
         } else {
             memset(a->level, 0, sizeof a->level);
             memset(a->peak, 0, sizeof a->peak);
@@ -175,15 +176,39 @@ void vis_analyse(VisAnalyser *a, const float *samples, int rate, int nbands, flo
         gain = a->ref_known ? clampf(-10 - a->ref_db, -12, 24) : 0;
     }
 
-    /* Levels: an 18 dB window and a square curve, so 1 dB near the top moves a bar by about 10%. The loudest band at
-     * the auto reference reads 0.79; 2 dB above it reads 1. The levels rise at once and fall fast; the peaks fall
-     * slower. */
+    /* Levels: v = shape * (0.6 + 0.6 * motion), so a steady sound reads 0.6 of its shape.
+     *   shape: the band in a 36 dB window under the reference. The window is wide, so the quiet bands do not drop to
+     *          zero and the shape stays joined.
+     *   motion: the band against its own level of the last 0.5 s, from -1 (6 dB below) to 1 (6 dB above), smoothed
+     *          over 5 bands. Thus 3 dB more lifts a bar by half of its shape, and 6 dB more fills it.
+     * The levels rise at once and fall fast; the peaks fall slower. */
+    float mot[VIS_MAX_BANDS], raw[VIS_MAX_BANDS];
+    bool set_avg = !a->avg_known || dt == 0;
+    float follow = dt > 0 ? 1 - expf(-dt / 0.5f) : 1;
+    for (int b = 0; b < nbands; b++) {
+        float d = fmaxf(db[b], -100);
+        if (set_avg) a->avg_db[b] = d;
+        raw[b] = clampf((d - a->avg_db[b]) / 6, -1, 1);
+        if (playing) a->avg_db[b] += (d - a->avg_db[b]) * follow;   /* a pause keeps the averages */
+    }
+    a->avg_known = true;
+    for (int b = 0; b < nbands; b++) {
+        static const float w5[5] = { 1, 2, 3, 2, 1 };
+        float sm = 0, ws = 0;
+        for (int j = -2; j <= 2; j++) {
+            int c = b + j;
+            if (c < 0 || c >= nbands) continue;
+            sm += w5[j + 2] * raw[c];
+            ws += w5[j + 2];
+        }
+        mot[b] = sm / ws;
+    }
     VisFall fall = opt ? opt->ascii_fall : VIS_FALL_NORMAL;
     float k = fall == VIS_FALL_FAST ? 20.0f : fall == VIS_FALL_SLOW ? 6.0f : 12.0f;
     float rise = fminf(1, dt * 60), keep = expf(-dt * k);
     for (int b = 0; b < nbands; b++) {
-        float lin = clamp01((db[b] + 26 + gain) / 18);
-        float v = playing ? lin * lin : 0;
+        float shape = clamp01((db[b] + 42 + gain) / 36);
+        float v = playing ? clamp01(shape * (0.6f + 0.6f * mot[b])) : 0;
         float *L = &a->level[b];
         if (dt == 0) *L = v;
         else if (v > *L) *L += (v - *L) * rise;

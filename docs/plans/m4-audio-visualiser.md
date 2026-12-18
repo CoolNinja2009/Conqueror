@@ -115,9 +115,11 @@ another workflow. Read it again just before the edit.
 - `VisAnalyser` holds the state: `level[320]`, `peak[320]`, the gain, the bass envelope, the beat state.
   `vis_analyse(a, samples, rate, nbands, dt, opt, playing, out)` fills `VisAudio { level[], peak[], nbands, bass,
   beat, rms }`.
-  - Level (changed 2026-12-18 for a stronger response): `lin = clamp01((db + 26 + gain) / 18)`, `v = lin * lin`.
-    Rise: `level += (v - level) * min(1, dt * 60)`. Fall: `level *= exp(-dt * k)`, k = 20 (Fast), 12 (Normal),
-    6 (Slow). `dt == 0` sets the level at once.
+  - Level (changed 2026-12-18 for a stronger response): `v = clamp01(shape * (0.6 + 0.6 * motion))`, with
+    `shape = clamp01((db + 42 + gain) / 36)` and `motion` the band against its own 0.5 s average, from -6 dB to
+    +6 dB, smoothed over 5 bands. See `docs/notes/player-visualiser.md`. Rise: `level += (v - level) *
+    min(1, dt * 60)`. Fall: `level *= exp(-dt * k)`, k = 20 (Fast), 12 (Normal), 6 (Slow). `dt == 0` sets the
+    level at once.
   - Peaks: `peak = max(peak - dt * 1.0, level)`. Peak hold off: no peak marks.
   - Gain: Low -6 dB, Normal 0 dB, High +6 dB. Auto: a reference follows the largest band value of each frame
     (rise in 0.2 s, fall 4 dB each second). The gain is `-10 dB - reference`, in the range -12 dB to +24 dB.

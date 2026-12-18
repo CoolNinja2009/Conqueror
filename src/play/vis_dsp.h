@@ -57,6 +57,8 @@ typedef struct VisAnalyser {
     int nbands;
     float ref_db;                 /* auto gain: the reference level */
     bool ref_known;
+    float avg_db[VIS_MAX_BANDS];  /* the recent level of each band (dB), for the motion of the bars */
+    bool avg_known;
     float bass_env, bass_max;     /* the bass envelope and its slow maximum */
     float energy_prev, flux_avg, since_beat, beat;
     bool energy_known;
