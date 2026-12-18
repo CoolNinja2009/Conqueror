@@ -71,6 +71,43 @@ uint32_t plat_recycle_restore(const PlatChar *recycled, const PlatChar *to) {
     return 0;
 }
 
+/* Deletes a tree with no dialog and no Recycle Bin. 0 or an error. */
+static uint32_t delete_tree(const wchar_t *path) {
+    DWORD a = GetFileAttributesW(path);
+    if (a == INVALID_FILE_ATTRIBUTES) return GetLastError();
+    if (!(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        if (a & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(path, a & ~(DWORD)FILE_ATTRIBUTE_READONLY);
+        if ((a & FILE_ATTRIBUTE_DIRECTORY) ? RemoveDirectoryW(path) : DeleteFileW(path)) return 0;
+        return GetLastError();
+    }
+    size_t n = wcslen(path);
+    wchar_t *from = calloc(n + 2, sizeof *from);   /* SHFileOperation wants two NULs at the end */
+    if (!from) return ERROR_NOT_ENOUGH_MEMORY;
+    memcpy(from, path, n * sizeof *from);
+    SHFILEOPSTRUCTW op = { 0 };
+    op.wFunc = FO_DELETE;
+    op.pFrom = from;
+    op.fFlags = FOF_NO_UI;
+    int r = SHFileOperationW(&op);
+    free(from);
+    if (r || op.fAnyOperationsAborted) return r ? (uint32_t)r : ERROR_CANCELLED;
+    return GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES ? 0 : ERROR_DIR_NOT_EMPTY;
+}
+
+uint32_t plat_recycle_purge(const PlatChar *recycled) {
+    wchar_t info[MAX_PATH];
+    if (!recycled || !bin_item(recycled, info, MAX_PATH)) return ERROR_INVALID_PARAMETER;
+    uint32_t e = delete_tree(recycled);
+    if (e && e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) return e;
+    if (!DeleteFileW(info)) {
+        DWORD ie = GetLastError();
+        if (ie != ERROR_FILE_NOT_FOUND) return ie;
+        if (e) return e;   /* neither part was there */
+    }
+    SHChangeNotify(SHCNE_DELETE, SHCNF_PATHW, recycled, NULL);
+    return 0;
+}
+
 /* ---- the engine ------------------------------------------------------------------------------------------------ */
 
 /* The progress sink. It passes each notification to the caller's PlatFileOpSink, with the item's path. */

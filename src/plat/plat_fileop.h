@@ -36,6 +36,11 @@ int plat_fileop_utf8_strict(const wchar_t *w, int len, char *out, int cap);
  * when the item is not in the Recycle Bin. */
 uint32_t plat_recycle_restore(const PlatChar *recycled, const PlatChar *to);
 
+/* Deletes an item of the Recycle Bin for good: the "$R" item (a folder with all its items) and its "$I" record.
+ * recycled must be a path that plat_recycle_restore takes. Returns 0 or a Win32 error (ERROR_INVALID_PARAMETER
+ * for a refused path, ERROR_FILE_NOT_FOUND when neither part is there). */
+uint32_t plat_recycle_purge(const PlatChar *recycled);
+
 /* ---- the file operation engine ---------------------------------------------------------------------------------- */
 
 typedef enum PlatFileOpKind { PLAT_FILEOP_DELETE, PLAT_FILEOP_COPY, PLAT_FILEOP_MOVE } PlatFileOpKind;

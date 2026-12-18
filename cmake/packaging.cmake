@@ -96,6 +96,7 @@ endif()
 # installed unchanged, with VLC's license next to them and plugins.dat made at build time.
 install(TARGETS ConquerorVLC RUNTIME DESTINATION . COMPONENT app)
 install(TARGETS ConquerorOpen RUNTIME DESTINATION . COMPONENT app)
+install(TARGETS ConquerorAdmin RUNTIME DESTINATION . COMPONENT app)   # the elevated helper (admin_helper.c)
 if(SPLORER_VLC_RUNTIME)
     install(DIRECTORY ${CMAKE_BINARY_DIR}/bin/vlc/ DESTINATION vlc COMPONENT app)
 endif()

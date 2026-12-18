@@ -165,6 +165,8 @@ add_library(splorer_core STATIC
     src/hashes.c
     src/term.c
     src/git.c
+    src/recover.c
+    src/elevate.c
 )
 target_include_directories(splorer_core PUBLIC src)
 target_compile_options(splorer_core PRIVATE ${SPLORER_WARNINGS})
@@ -390,6 +392,15 @@ if(NOT MSVC)
     target_link_options(ConquerorOpen PRIVATE -municode -mwindows)
 endif()
 add_dependencies(Conqueror ConquerorOpen)
+# ConquerorAdmin.exe: the elevated helper (src/plat/win/apps/admin_helper.c, docs/plans/m14-locked-files.md). Conqueror
+# starts it with the UAC prompt for one operation that failed with "access denied"; it does that operation and exits.
+add_executable(ConquerorAdmin WIN32 src/plat/win/apps/admin_helper.c)
+target_compile_options(ConquerorAdmin PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(ConquerorAdmin PRIVATE splorer_core)
+if(NOT MSVC)
+    target_link_options(ConquerorAdmin PRIVATE -municode -mwindows)
+endif()
+add_dependencies(Conqueror ConquerorAdmin)
 set(SPLORER_VLC_RUNTIME "" CACHE PATH "VLC 3.0 folder to ship as bin/vlc (empty: use an installed VLC)")
 if(SPLORER_VLC_RUNTIME)
     foreach(f libvlc.dll libvlccore.dll plugins COPYING.txt vlc-cache-gen.exe)
@@ -412,12 +423,13 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git)
+foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git recover)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
     add_test(NAME ${name} COMMAND test_${name})
 endforeach()
+add_dependencies(test_recover ConquerorAdmin)   # the test runs the elevated helper as a normal process
 
 # The remote locations process (remote/, Rust) and its tests.
 include(cmake/remote.cmake)
