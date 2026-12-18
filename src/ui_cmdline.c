@@ -9,6 +9,7 @@
 #include "app.h"
 #include "ui_commands.h"
 #include "ui_rules.h"
+#include "ui_workspace.h"
 #include "plat/plat_file.h"
 
 #include <stdio.h>
@@ -145,6 +146,19 @@ static void run_rows(void) {
     }
 }
 
+/* ":workspace open <name>" and ":workspace delete <name>": the saved workspaces (ui_workspace.c), as run_rows. */
+static void workspace_rows(void) {
+    int start = arg_start(app.addr);
+    char prefix[256];
+    snprintf(prefix, sizeof prefix, "%s", app.addr + start);
+    M.cur.word_start = start;
+    char names[MAX_ROWS][64];
+    int n = ui_workspace_names(prefix, names, MAX_ROWS);
+    for (int i = 0; i < n; i++)
+        add_row(ROW_CHOICE, IC_WORKSPACE, names[i], !_stricmp(names[i], ui_workspace_current()) ? "Open now" : "Workspace",
+                names[i], false);
+}
+
 static void sub_rows(const char *name, const char *word) {
     const CmdDef *defs[MAX_ROWS];
     int n = cmd_match_subs(name, word, defs, MAX_ROWS);
@@ -203,6 +217,7 @@ static void update(Tab *t) {
         if (!a) break;
         if (M.cur.def && M.cur.def->id == UC_HELP) { name_rows(M.cur.word); break; }
         if (M.cur.def && M.cur.def->id == UC_RUN) { run_rows(); break; }
+        if (M.cur.def && (M.cur.def->id == UC_WS_OPEN || M.cur.def->id == UC_WS_DELETE)) { workspace_rows(); break; }
         switch (a->type) {
         case CMD_ARG_CHOICE: {
             const char *c[MAX_ROWS];

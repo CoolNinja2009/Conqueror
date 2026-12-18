@@ -67,8 +67,14 @@ typedef enum UiCmd {
     UC_TERM_PANE, UC_HASH,
     /* safety and recovery (ui_safety.c) */
     UC_IN_USE, UC_VERSIONS, UC_RECYCLE, UC_RECYCLE_RESTORE, UC_RECYCLE_PURGE, UC_RECYCLE_EMPTY, UC_KEEP, UC_FREE,
+    /* workspaces, plugins and portable mode (ui_workspace.c, ui_plugins.c; docs/plans/m14-workspaces.md) */
+    UC_WS_SAVE, UC_WS_OPEN, UC_WS_DELETE, UC_WS_SHOW,
+    UC_PLUGIN_SHOW, UC_PLUGIN_REVIEW, UC_PLUGIN_OFF, UC_PLUGIN_RELOAD, UC_PLUGIN_FOLDER, UC_PLUGIN_NEW, UC_PORTABLE,
     UC_COUNT
 } UiCmd;
+
+/* The commands of plugins have ids from UC_PLUGIN_BASE (ui_plugins.c registers them with cmd_register_extra). */
+#define UC_PLUGIN_BASE 10000
 
 /* Registers the table. Call once at start, before the first frame. */
 void ui_commands_init(void);

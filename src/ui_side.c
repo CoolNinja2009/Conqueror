@@ -4,6 +4,7 @@
 #include "app.h"
 #include "ui_commands.h"
 #include "ui_safety.h"
+#include "ui_plugins.h"
 #include "icons.h"
 #include "ui_tags.h"
 
@@ -214,6 +215,7 @@ void ui_sidebar(void) {
                 }
             }
             ui_remote_side();
+            ui_plugins_side(section);   /* the sections of plugins (ui_plugins.c) */
             ui_dnd_unclip();
         }
         /* Settings, at the foot of the pane: always in reach, never scrolled away. A hairline above it while the

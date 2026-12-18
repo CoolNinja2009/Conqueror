@@ -506,6 +506,7 @@ void app_move_tab_to_window(void);
 void app_move_tab_to_window_at(int i, bool at, int sx, int sy);   /* at: opens under the screen point */
 void app_await_tab_move(PlatEvent *done, const char *token, int i);  /* another window takes tab i */
 void app_adopt_tab(Tab *t, int at);         /* a tab from another window, at position at */
+void app_replace_tabs(Tab *const *tabs, int n, int active);   /* a workspace: the tabs now go to the closed list */
 
 /* Tab drag (ui_tabdock.c): a tab dragged in the tab bar changes its place; dragged out of the bar it opens in a new
  * window where it is released, or docks in the tab bar of another Conqueror window. */
@@ -529,6 +530,7 @@ typedef enum UiEdge {
     UI_EDGE_COUNT
 } UiEdge;
 float ui_edge_w(UiEdge e);                  /* the width now (UI_EDGE_SPLIT: the left pane's share, 0..1) */
+void ui_edge_set(UiEdge e, float w);        /* a width from a workspace; saved as after a drag */
 BareAnim ui_edge_anim(UiEdge e, BareAnim normal);   /* no layout animation while the edge is dragged */
 void ui_edge_panel(UiEdge e, BareRect panel, float gap);   /* the panel this frame (gap: the space beside the edge) */
 void ui_edges_overlay(void);                /* the grips, over the panels */

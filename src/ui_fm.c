@@ -2,6 +2,7 @@
 #include "app.h"
 #include "ui_fm.h"
 #include "ui_commands.h"
+#include "portable.h"
 #include "plat/plat_fm.h"
 
 #include <stdint.h>
@@ -37,7 +38,16 @@ UiFmState ui_fm_state(bool all) {
 
 bool ui_fm_option(int o) { return plat_fm_option((PlatFmOpt)o); }
 
+/* Portable mode writes nothing to the registry, so the default file manager setting can't change
+ * (docs/plans/m14-workspaces.md, section 4). */
+static bool portable_refuses(void) {
+    if (!portable_env()) return false;
+    app_toast("Portable mode is on, so Conqueror can't change the default file manager. It writes nothing to the registry.");
+    return true;
+}
+
 void ui_fm_set_option(int o, bool on) {
+    if (portable_refuses()) return;
     if (plat_fm_set_option((PlatFmOpt)o, on) != PLAT_ERR_SUCCESS) { app_toast("Couldn't save the setting."); return; }
     helper_refresh();
 }
@@ -85,6 +95,7 @@ static bool set_all(bool on) {
 }
 
 bool ui_fm_run(int id, bool all, const wchar_t *path) {
+    if ((id == UC_FM_ON || id == UC_FM_OFF) && portable_refuses()) return false;
     switch (id) {
     case UC_FM_ON: return all ? set_all(true) : set_user(true);
     case UC_FM_OFF: return all ? set_all(false) : set_user(false);
@@ -118,6 +129,7 @@ static void ask_default(void) {
 }
 
 void ui_fm_start(void) {
+    if (portable_env()) return;   /* no helper, no question: portable mode does not change the registry */
     if (any_option()) plat_fm_run_helper(L"--background", false, NULL);   /* exits at once when one already runs */
     UiFmState st = ui_fm_state(false);
     if (st == UI_FM_RESET)

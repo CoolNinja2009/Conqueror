@@ -21,6 +21,7 @@
 #include "ui_commands.h"
 #include "ui_tags.h"
 #include "ui_git.h"
+#include "ui_plugins.h"
 #include "ui_safety.h"
 
 #include <stdio.h>
@@ -383,6 +384,7 @@ static void header(Tab *t) {
                 }
             }
         }
+        ui_plugins_header(t);   /* the columns of plugins, after Git (ui_plugins.c) */
     }
     if (!L.liquid) bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
 }
@@ -616,6 +618,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 }
                 if (ui_tags_column_shown()) ui_tags_cell(tagged ? tag.tags : "", t->col_w[COL_TAGS]);
                 if (ui_git_column_shown(t)) ui_git_cell(ui_git_of(t, e), t->col_w[COL_GIT]);
+                ui_plugins_cells(t, e);
             }
         }
         if (rh > L.row_h) {

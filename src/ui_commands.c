@@ -12,6 +12,9 @@
 #include "ui_term.h"
 #include "ui_hashes.h"
 #include "ui_safety.h"
+#include "ui_workspace.h"
+#include "ui_plugins.h"
+#include "portable.h"
 #include "quick.h"
 #include "icons.h"
 #include "plat/plat_ui.h"
@@ -31,6 +34,7 @@ static const char *const ui_choices[] = { "show", "hide", NULL };
 static const char *const label_choices[] = { "red", "orange", "yellow", "green", "blue", "purple", "gray", "none", NULL };
 static const char *const fm_scopes[] = { "all", NULL };
 static const char *const term_choices[] = { "open", "close", NULL };
+static const char *const portable_choices[] = { "on", "off", NULL };
 
 #define PATHS(name) { name, CMD_ARG_PATH, false, true, NULL }
 #define FOLDER_OPT(name) { name, CMD_ARG_FOLDER, true, false, NULL }
@@ -433,6 +437,37 @@ static const CmdDef table[] = {
     { UC_FREE, "free", NULL, "Free up space",
       "Removes the local copy of the selected files of a cloud folder. They stay online.", "", IC_UNPIN, SEL,
       { PATHS("items") }, 1 },
+    /* workspaces, plugins and portable mode (ui_workspace.c, ui_plugins.c) */
+    { UC_WS_SAVE, "workspace", "save", "Save the workspace",
+      "Saves the open tabs, the split and the panes as a workspace with the name you give: :workspace save Work.", "",
+      IC_WORKSPACE, 0, { { "name", CMD_ARG_TEXT, true, true, NULL } }, 1 },
+    { UC_WS_OPEN, "workspace", "open", "Open a workspace",
+      "Opens the tabs, the split and the panes of a workspace. It saves the workspace that is open first.", "",
+      IC_WORKSPACE, 0, { { "name", CMD_ARG_TEXT, true, true, NULL } }, 1 },
+    { UC_WS_DELETE, "workspace", "delete", "Delete a workspace",
+      "Deletes a saved workspace. Its folders and files do not change.", "", IC_DELETE, 0,
+      { { "name", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_WS_SHOW, "workspace", "show", "Show workspaces", "Shows the saved workspaces, with Open and Delete.", "",
+      IC_WORKSPACE, 0, { { 0 } }, 0 },
+    { UC_PLUGIN_SHOW, "plugin", "show", "Show plugins", "Shows the plugins, their state and what they add.", "",
+      IC_PLUGIN, 0, { { 0 } }, 0 },
+    { UC_PLUGIN_REVIEW, "plugin", "review", "Review a plugin",
+      "Shows what a plugin adds and the text of its files, with Trust this version and Keep off. With no name, the "
+      "first plugin that needs a review.", "", IC_PLUGIN, 0, { { "plugin", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_PLUGIN_OFF, "plugin", "off", "Turn off a plugin",
+      "Turns off a plugin. Its commands, columns, previewers and sidebar sections go away until you trust it again.",
+      "", IC_PLUGIN, 0, { { "plugin", CMD_ARG_TEXT, false, false, NULL } }, 1 },
+    { UC_PLUGIN_RELOAD, "plugin", "reload", "Reload plugins", "Reads the plugin folder again.", "", IC_REFRESH, 0,
+      { { 0 } }, 0 },
+    { UC_PLUGIN_FOLDER, "plugin", "folder", "Open the plugin folder", "Opens the folder of the plugins in a new tab.",
+      "", IC_FOLDER, 0, { { 0 } }, 0 },
+    { UC_PLUGIN_NEW, "plugin", "new", "Make a sample plugin",
+      "Makes a sample plugin with a command, a column, a previewer and a sidebar section, and opens its folder.", "",
+      IC_ADD, 0, { { "plugin", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_PORTABLE, "portable", NULL, "Portable mode",
+      "Keeps the state of Conqueror in the folder of the program, and writes nothing to the registry or to "
+      "%LOCALAPPDATA%. The change takes effect at the next start.", "", IC_PORTABLE, 0,
+      { { "state", CMD_ARG_CHOICE, true, false, portable_choices } }, 1 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -636,6 +671,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         ui_cmd_unattended_note(UI_NOTE_REFUSED, "This command can't run in a rule.");
         return false;
     }
+    if (id >= UC_PLUGIN_BASE) return ui_plugins_run(id, t, argv, argc, paths, n);
     bool dir = t->kind == LOC_DIR;
     if (t->arc && !(paths && n) && disk_only(id)) {
         app_toast("This action isn't available in archives. Extract the files first.");
@@ -1222,6 +1258,22 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_EDIT_STOP:
         ok = ui_vedit_run(id, t, argv, argc, NULL, 0);
         break;
+
+    /* ---- workspaces, plugins and portable mode ---- */
+    case UC_WS_SAVE: case UC_WS_OPEN: case UC_WS_DELETE: {
+        char name[256];
+        join_words(argv, argc, name, (int)sizeof name);
+        ok = id == UC_WS_SAVE ? ui_workspace_save(name) : id == UC_WS_OPEN ? ui_workspace_open(name) : ui_workspace_delete(name);
+        break;
+    }
+    case UC_WS_SHOW: ui_workspace_show(); break;
+    case UC_PLUGIN_SHOW: ui_plugins_show(); break;
+    case UC_PLUGIN_REVIEW: ok = ui_plugins_review(argc > 0 ? argv[0] : NULL); break;
+    case UC_PLUGIN_OFF: ok = ui_plugins_off(argc > 0 ? argv[0] : NULL); break;
+    case UC_PLUGIN_RELOAD: ui_plugins_reload(true); break;
+    case UC_PLUGIN_FOLDER: ok = ui_plugins_open_folder(); break;
+    case UC_PLUGIN_NEW: ok = ui_plugins_new(argc > 0 ? argv[0] : NULL); break;
+    case UC_PORTABLE: ok = ui_plugins_portable(argc > 0 ? argv[0] : NULL); break;
     default: ok = false; break;
     }
     items_free(&it);

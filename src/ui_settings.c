@@ -15,6 +15,7 @@
 #include "ui_tags.h"
 #include "ui_commands.h"
 #include "ui_fm.h"
+#include "portable.h"
 
 typedef enum Section { S_APPEARANCE, S_LAYOUT, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_COUNT } Section;
 
@@ -296,33 +297,68 @@ static void startup(void) {
                    "Reopen last time's tabs when Conqueror starts.", app.restore_session, true))
             app.restore_session = !app.restore_session;
     }
+    heading("Portable mode");
+    CARD() {   /* portable.c, docs/plans/m14-workspaces.md, section 4 */
+        bool now = portable_on(), next = portable_next_start();
+        char help[700], data[ADDR_MAX * 3];
+        u8_from_w(data, sizeof data, portable_data_dir(), -1);
+        if (now != next)
+            snprintf(help, sizeof help, "%s", next ? "Portable mode starts at the next start of Conqueror."
+                                                   : "Portable mode stops at the next start of Conqueror.");
+        else if (now)
+            snprintf(help, sizeof help, "The state is in %s. Conqueror writes nothing to the registry or to %%LOCALAPPDATA%%.", data);
+        else
+            snprintf(help, sizeof help, "Keeps the state in the folder of the program, for a USB drive. Conqueror then "
+                                        "writes nothing to the registry or to %%LOCALAPPDATA%%.");
+        if (toggle(BARE_ID("set_portable"), "Keep the state next to the program", help, next, true)) {
+            const char *arg[1] = { next ? "off" : "on" };
+            ui_cmd_run(UC_PORTABLE, active_tab(), arg, 1, NULL, 0);
+        }
+    }
+    heading("Workspaces and plugins");
+    CARD() {   /* ui_workspace.c, ui_plugins.c */
+        if (action(BARE_ID("set_workspaces"), "Workspaces", "Saved sets of tabs, the split view and the panes.", "Show"))
+            ui_cmd(UC_WS_SHOW, active_tab());
+        divider();
+        if (action(BARE_ID("set_plugins"), "Plugins", "Commands, columns, previewers and sidebar sections that plugins add.",
+                   "Show"))
+            ui_cmd(UC_PLUGIN_SHOW, active_tab());
+    }
     heading("Default file manager");
     CARD() {   /* ui_fm.c, docs/plans/m14-default-fm.md */
+        bool fm_ok = !portable_env();   /* portable mode writes nothing to the registry */
+        if (!fm_ok) {
+            bare_row(.width = BARE_GROW, .pad = { 10, 12, 10, 12 }) {
+                row_text("Not available in portable mode",
+                         "Portable mode writes nothing to the registry, so folders from other apps can't open here.");
+            }
+            divider();
+        }
         UiFmState st = ui_fm_state(false);
         if (toggle(BARE_ID("set_fm"), "Open folders in Conqueror",
                    st == UI_FM_RESET ? "Windows reset this setting, so folders open in File Explorer. Turn it on again."
                                      : "Folders on the desktop and in other apps open here. The Control Panel and the Recycle Bin stay in File Explorer.",
-                   st == UI_FM_ON, true))
+                   st == UI_FM_ON, fm_ok))
             ui_cmd(st == UI_FM_ON ? UC_FM_OFF : UC_FM_ON, active_tab());
         divider();
         UiFmState all = ui_fm_state(true);
         if (toggle(BARE_ID("set_fm_all"), "For every user of this PC",
-                   "The same for all accounts. Windows asks for an administrator.", all == UI_FM_ON, true)) {
+                   "The same for all accounts. Windows asks for an administrator.", all == UI_FM_ON, fm_ok)) {
             const char *arg[1] = { "all" };
             ui_cmd_run(all == UI_FM_ON ? UC_FM_OFF : UC_FM_ON, active_tab(), arg, 1, NULL, 0);
         }
         divider();
         if (toggle(BARE_ID("set_fm_watch"), "Catch File Explorer windows",
                    "Win+E and other File Explorer windows of a folder close and open here. Needed on Windows builds that ignore the Win+E setting.",
-                   ui_fm_option(0), true))
+                   ui_fm_option(0), fm_ok))
             ui_fm_set_option(0, !ui_fm_option(0));
         divider();
         if (toggle(BARE_ID("set_fm_tray"), "Show in the notification area",
-                   "An icon that opens a new window. It stays when all windows are closed.", ui_fm_option(1), true))
+                   "An icon that opens a new window. It stays when all windows are closed.", ui_fm_option(1), fm_ok))
             ui_fm_set_option(1, !ui_fm_option(1));
         divider();
         if (toggle(BARE_ID("set_fm_jump"), "Folder jump in Open and Save dialogs",
-                   "Ctrl+G in an Open or Save dialog of another app goes to the folder you had open here last.", ui_fm_option(2), true))
+                   "Ctrl+G in an Open or Save dialog of another app goes to the folder you had open here last.", ui_fm_option(2), fm_ok))
             ui_fm_set_option(2, !ui_fm_option(2));
     }
 }

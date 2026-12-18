@@ -6,6 +6,7 @@
  * picture, the sound player, a font sample, the entries of an archive, the start of a text, or the preview handler
  * of the system (src/plat/win/quick.c) for PDF, Office and the other types that have one. */
 #include "ui_quick.h"
+#include "ui_plugins.h"
 #include "covers.h"
 #include "ui_commands.h"
 #include "quick.h"
@@ -556,6 +557,7 @@ static void quick_sheet(void) {
             bare_column(.id = BARE_ID("ql_body"), .width = BARE_GROW, .height = BARE_GROW, .clip = true, .gap = 8) {
                 Q.body = bare_this().rect;
                 if (Q.waiting || Q.info_only || Q.is_dir) view_info(t, e);
+                else if (ui_plugins_preview(Q.path)) {}   /* a previewer of a plugin (ui_plugins.c) */
                 else switch (Q.kind) {
                     case QK_IMAGE: case QK_VIDEO: view_picture(); break;
                     case QK_AUDIO: view_sound(); break;

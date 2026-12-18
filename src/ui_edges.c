@@ -63,6 +63,16 @@ float ui_edge_w(UiEdge e) {
     return clamp_w(e, w);
 }
 
+static void save(UiEdge e);
+
+/* A width from a workspace (ui_workspace.c): kept as a drag would keep it. 0 or less changes nothing. */
+void ui_edge_set(UiEdge e, float w) {
+    load();
+    if (e < 0 || e >= UI_EDGE_COUNT || !(w > 0) || E.drag == (int)e) return;
+    E.now[e] = clamp_w(e, w);
+    save(e);
+}
+
 BareAnim ui_edge_anim(UiEdge e, BareAnim normal) { return E.drag == (int)e ? BARE_INSTANT : normal; }
 
 void ui_edge_panel(UiEdge e, BareRect panel, float gap) {

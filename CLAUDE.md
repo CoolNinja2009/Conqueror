@@ -56,6 +56,9 @@ Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare
 - **Default file manager.** An opt-in setting that opens folders in Conqueror in place of Explorer
   (`ConquerorOpen.exe`). It is off by default and one click turns it off.
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
+- **Workspaces, plugins and portable mode.** Named sets of tabs and panes (`:workspace`), Lua plugins that add
+  commands, columns, previews and sidebar sections after a review (`:plugin`), and a portable mode that keeps all
+  state next to the program (`:portable`).
 
 The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Delivery sequence" section.
 
@@ -140,6 +143,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `shell_menu.c` | The Windows shell context menu ("Show more options") and its verbs |
 | `icons.c`, `icons_table.h`, `ui_icons.c` | Conqueror's folder icons (`res/icons.pack`) and the Change icon sheet |
 | `watch.c` | Watch history of videos (by volume and file ID) |
+| `workspace.c`, `ui_workspace.c` | Workspaces: saved sets of tabs, the split view and the panes, and the Workspaces sheet |
+| `portable.c` | Portable mode: the marker file, the data folder and the environment for the helpers |
 
 ### Address bar and commands
 
@@ -233,7 +238,9 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `rules.c` | The rule model (YAML through libyaml) |
 | `rules_engine.c` | Triggers, conditions and actions of rules |
 | `script.c` | The Lua runtime for rules |
-| `ui_rules.c` | Rule runs, the dry run sheet and the Rules sheet |
+| `ui_rules.c` | Rule runs, the dry run sheet and the Rules sheet (also the runs of plugin commands) |
+| `plugins.c`, `ui_plugins.c` | Plugins: manifest, digest, signature and trust; their commands, columns, previews, sidebar and review sheet |
+| `tools/sign_plugin.ps1` | Makes a signing key and signs a plugin (`plugin.sig`) |
 
 ### Remote, network and downloads
 
@@ -272,7 +279,7 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 | `clip`, `dnd` | The clipboard and OLE drag and drop |
 | `launch`, `proc`, `worker`, `pty` | Open items, processes and the registry, helper processes, ConPTY |
 | `pipe_client`, `player_ipc`, `player_window` | Named pipes, the player pipe and the player windows |
-| `media`, `quick`, `hash`, `http` | Media properties, preview handlers and codecs, BCrypt hashes, WinHTTP |
+| `media`, `quick`, `hash`, `http` | Media properties, preview handlers and codecs, BCrypt hashes and P-256 signatures, WinHTTP |
 | `safety`, `fm`, `hotkey` | Restart Manager, Recycle Bin, shadow copies, default file manager, hotkeys |
 | `ui`, `window` | UI requests outside the window, the window place on the screen |
 

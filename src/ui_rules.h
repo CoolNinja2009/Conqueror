@@ -31,6 +31,17 @@ bool ui_rules_reload_now(void);                    /* :rules reload */
 bool ui_rules_open_folder(void);                   /* :rules folder */
 bool ui_rules_new(void);                           /* :rules new */
 
+/* A plugin command (ui_plugins.c; docs/plans/m14-workspaces.md, 3.3). Its script runs through the stages of a rule
+ * run: the dry run before the first run of each digest, the command calls in the unattended mode, the run log and the
+ * toast. The strings and paths are copied. False (and a toast) when another run goes on. */
+typedef struct UiPluginRun {
+    const char *plugin, *word, *script, *digest;
+    const char *label;                   /* for the sheet, the toast and the run log */
+    const char *const *paths;            /* the items: full paths, UTF-8 */
+    int npaths;
+} UiPluginRun;
+bool ui_rules_run_plugin(const UiPluginRun *r);
+
 /* Completion for ":run" (ui_cmdline.c). Gives the names of the rules that start with prefix, then the names that
  * contain it (case is not important). Gives at most cap names. It never runs a rule. file is the rules file and
  * state is a short word, such as "on" or "paused". Returns the number of names. */

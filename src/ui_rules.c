@@ -20,7 +20,11 @@
  * 6. The end: the run log (rules_run_done) and a toast with Undo.
  *
  * A script thread never calls Bare, the command registry or the database: the UI thread does the command calls. See
- * docs/plans/m11-lua-scripts.md, section 2.5. */
+ * docs/plans/m11-lua-scripts.md, section 2.5.
+ *
+ * A plugin command (ui_rules_run_plugin, docs/plans/m14-workspaces.md, 3.3) goes through the same stages: a run with
+ * one script step, from the bytes of the trusted digest (plugins_script), the same dry run before the first run of each
+ * digest, the same command calls and the same run log (the file "plugin:<id>"). R.plugin marks it. */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +33,7 @@
 #include "ui_rules.h"
 #include "ui_commands.h"
 #include "rules_engine.h"
+#include "plugins.h"
 #include "script.h"
 #include "plat/plat_file.h"
 #include "plat/plat_hotkey.h"
@@ -98,7 +103,22 @@ static struct {
     char last_why[300];         /* and the reason */
     char stop[600];             /* a script stopped the run: the toast */
     int retries;                /* reloads in a row that could not read all files */
+    /* a plugin command (R.plugin): its run has this rule, for the run log; R.file is "plugin:<id>", R.name the label */
+    bool plugin;
+    Rule prule;
+    char pid[PLUGIN_ID_MAX], pword[33], pscript[PLUGIN_SCRIPT_NAME], pdigest[65];
 } R;
+
+/* A plugin command that waits for the run code (one at a time). */
+static struct {
+    bool have;
+    char id[PLUGIN_ID_MAX], word[33], script[PLUGIN_SCRIPT_NAME], digest[65], label[128];
+    char **paths;
+    int npaths;
+} PQ;
+
+/* "Rule" or "Plugin command", for the toasts. */
+static const char *what(void) { return R.plugin ? "Plugin command" : "Rule"; }
 
 /* The Rules sheet. */
 enum { TAB_RULES = 0, TAB_LOG = 1 };
@@ -602,6 +622,7 @@ static void run_reset(void) {
     R.answer = 0;
     R.why[0] = R.stop[0] = R.last_why[0] = 0;
     R.last_refused = false;
+    R.plugin = false;
     dry_reset();
     R.stage = ST_IDLE;
 }
@@ -645,7 +666,7 @@ static void finish(void) {
         }
     } else if (R.file_steps) {   /* notify and tab new show their own message */
         char t[600];
-        int n = snprintf(t, sizeof t, "Rule \"%s\" ", R.name), parts = 0;
+        int n = snprintf(t, sizeof t, "%s \"%s\" ", what(), R.name), parts = 0;
         if (R.moved) n += snprintf(t + n, sizeof t - (size_t)n, "%smoved %d %s", parts++ ? " and " : "", R.moved, items_word(R.moved));
         if (R.copied) n += snprintf(t + n, sizeof t - (size_t)n, "%scopied %d %s", parts++ ? " and " : "", R.copied, items_word(R.copied));
         if (R.deleted)
@@ -668,8 +689,16 @@ static void finish(void) {
 /* Rules wait while a sheet, a menu or the palette is open, while a job runs, and during a drag. */
 static bool blocked(void) { return app_sheet_open() || ui_xfer_busy() || ui_ops_busy() || ui_dnd_active(); }
 
+/* A plugin command: the plugin is still trusted, with the digest of the plan. */
+static bool plugin_same(void) {
+    const Plugin *p = plugins_find(R.pid);
+    return p && plugins_runs(p) && !strcmp(p->digest, R.pdigest);
+}
+
 /* Pause and review, again: the state can change after the event. A manual run (:run) does not look at the pause. */
+
 static bool still_allowed(void) {
+    if (R.plugin) return plugin_same();   /* trusted, and the digest of the plan */
     RuleStatus s = rules_status(R.run.set, R.run.rule_index, NULL, 0);
     if (s == RULE_STATUS_NEEDS_REVIEW || s == RULE_STATUS_OFF) return false;
     if (s == RULE_STATUS_PAUSED && R.run.trigger != RULE_RUN_MANUAL) return false;
@@ -687,6 +716,7 @@ static OpsConflict conflict_of(const Rule *r) {
 /* True when the rule set now has the version of the rule that the plan has (R.ver, rules_version): a reload can come
  * while the dry run sheet is open or while the run waits. */
 static bool same_version(void) {
+    if (R.plugin) return plugin_same();
     const RuleSet *set = rules_acquire();
     bool same = false, found = false;
     for (int i = 0; set && i < set->count && !found; i++) {
@@ -710,7 +740,13 @@ static Script *script_begin(const Step *s, bool dry, char *why, int cap) {
         return NULL;
     }
     size_t len = 0;
-    char *text = rules_script_read(s->script, &len);
+    char *text = NULL;
+    if (R.plugin) {   /* the bytes of the trusted digest; script_start copies them */
+        const char *b = plugins_script(plugins_find(R.pid), s->script, &len);
+        if (b && (text = malloc(len + 1)) != NULL) { memcpy(text, b, len); text[len] = 0; }
+    } else {
+        text = rules_script_read(s->script, &len);
+    }
     if (!text) {
         snprintf(why, (size_t)cap, "Conqueror can't read the script %s now, or it changed after the review.", s->script);
         return NULL;
@@ -748,7 +784,7 @@ static void script_stopped(const char *name, const char *why) {
     log_item("script", name, NULL, RULE_ITEM_FAILED, 0);
     R.failed++;
     snprintf(R.why, sizeof R.why, "%s", why);
-    snprintf(R.stop, sizeof R.stop, "Rule \"%s\" stopped. %s", R.name, why);
+    snprintf(R.stop, sizeof R.stop, "%s \"%s\" stopped. %s", what(), R.name, why);
 }
 
 /* Runs one step. True when it waits: for a job, or for its script (R.script). For a step that does not wait,
@@ -913,7 +949,7 @@ static void dry_failed(const char *name, const char *why) {
     rules_run_done(&R.run, RULE_OUT_FAILED, 0, 1, msg, &li, 1);
     log_gen++;
     R.have = false;
-    app_toast("Rule \"%s\" did not run. %s", R.name, msg);
+    app_toast("%s \"%s\" did not run. %s", what(), R.name, msg);
     run_reset();
 }
 
@@ -985,6 +1021,71 @@ static void dry_tick(void) {
     bare_wake_in(0.0f);
 }
 
+/* A plugin command from PQ: one script step, and the dry run when the user did not run this digest of the command. */
+static void take_plugin_run(void) {
+    PQ.have = false;
+    memset(&R.run, 0, sizeof R.run);
+    R.run.paths = PQ.paths;
+    R.run.npaths = PQ.npaths;
+    PQ.paths = NULL;
+    PQ.npaths = 0;
+    R.run.trigger = RULE_RUN_MANUAL;
+    R.run.time = plat_time_now();
+    R.plugin = true;
+    snprintf(R.pid, sizeof R.pid, "%s", PQ.id);
+    snprintf(R.pword, sizeof R.pword, "%s", PQ.word);
+    snprintf(R.pscript, sizeof R.pscript, "%s", PQ.script);
+    snprintf(R.pdigest, sizeof R.pdigest, "%s", PQ.digest);
+    snprintf(R.file, sizeof R.file, "plugin:%s", PQ.id);
+    snprintf(R.name, sizeof R.name, "%s", PQ.label);
+    memset(&R.prule, 0, sizeof R.prule);
+    R.prule.file = R.file;
+    R.prule.name = R.name;
+    R.prule.enabled = true;
+    R.prule.conflict = RULE_CONFLICT_KEEP_BOTH;
+    R.prule.changes_files = true;
+    R.run.rule = &R.prule;
+    R.have = true;
+    if (!still_allowed()) {
+        app_toast("Plugin command \"%s\" can't run: the plugin changed or is not trusted.", R.name);
+        drop_run();
+        return;
+    }
+    Step *s = step_add(STEP_SCRIPT, "script");
+    if (!s || !(s->script = _strdup(R.pscript))) { drop_run(); return; }
+    R.has_script = true;
+    bool ask = !plugins_accepted(R.pid, R.pword, R.pdigest) || R.run.npaths > RULES_DRY_RUN_ITEMS;
+    if (ask) {
+        R.answer = 0;
+        dry_reset();
+        R.cur = 0;
+        R.stage = ST_DRY;
+        dry_tick();
+        return;
+    }
+    R.stage = ST_RUN;
+    run_steps();
+}
+
+bool ui_rules_run_plugin(const UiPluginRun *r) {
+    if (!r || !r->plugin || !r->word || !r->script || !r->digest) return false;
+    if (!ensure_started()) { app_toast("Automation can't start, so plugin commands can't run."); return false; }
+    if (PQ.have || R.stage != ST_IDLE) { app_toast("Wait until the run that goes on now ends."); return false; }
+    memset(&PQ, 0, sizeof PQ);
+    snprintf(PQ.id, sizeof PQ.id, "%s", r->plugin);
+    snprintf(PQ.word, sizeof PQ.word, "%s", r->word);
+    snprintf(PQ.script, sizeof PQ.script, "%s", r->script);
+    snprintf(PQ.digest, sizeof PQ.digest, "%s", r->digest);
+    snprintf(PQ.label, sizeof PQ.label, "%s", r->label ? r->label : r->word);
+    int n = r->npaths < RULES_RUN_MAX_ITEMS ? r->npaths : RULES_RUN_MAX_ITEMS;
+    if (n > 0 && !(PQ.paths = calloc((size_t)n, sizeof *PQ.paths))) return false;
+    for (int i = 0; i < n; i++)
+        if (r->paths[i] && (PQ.paths[PQ.npaths] = _strdup(r->paths[i])) != NULL) PQ.npaths++;
+    PQ.have = true;
+    bare_wake();
+    return true;
+}
+
 static void take_run(void) {
     if (!rules_next_run(&R.run)) return;
     R.have = true;
@@ -1051,6 +1152,11 @@ void ui_rules_update(void) {
     hk_take();
     switch (R.stage) {
     case ST_IDLE:
+        if (PQ.have) {   /* a plugin command: it starts when no sheet is open and no job runs */
+            if (blocked()) { bare_wake_in(0.25f); return; }
+            take_plugin_run();
+            return;
+        }
         if (!rules_queue_count()) { R.take_at = 0; return; }
         if (R.take_at <= 0) { R.take_at = now + JOIN_DELAY; bare_wake_in((float)JOIN_DELAY); return; }
         if (now < R.take_at) { bare_wake_in((float)(R.take_at - now)); return; }
@@ -1076,7 +1182,7 @@ void ui_rules_update(void) {
         if (R.answer == 1) {
             /* only the version that the sheet showed (R.ver), and only when the rule set still has it */
             if (!same_version()) {
-                app_toast("The rule changed. Run it again.");
+                app_toast(R.plugin ? "The plugin changed. Run the command again." : "The rule changed. Run it again.");
                 R.answer = 0;
                 rules_run_done(&R.run, RULE_OUT_DECLINED, 0, 0, "Not run: the rule changed after the check", NULL, 0);
                 log_gen++;
@@ -1084,10 +1190,17 @@ void ui_rules_update(void) {
                 run_reset();
                 break;
             }
-            rules_accept(R.file, R.name, R.ver);
+            if (R.plugin) plugins_accept(R.pid, R.pword, R.pdigest);
+            else rules_accept(R.file, R.name, R.ver);
             R.answer = 0;
             R.stage = ST_RUN;
             run_steps();
+        } else if (R.answer == 2 && R.plugin) {   /* a plugin command is not paused: it runs only when you choose it */
+            rules_run_done(&R.run, RULE_OUT_DECLINED, 0, 0, "Not run: you chose Don't run", NULL, 0);
+            log_gen++;
+            R.have = false;
+            app_toast("Plugin command \"%s\" did not run. Nothing was changed.", R.name);
+            run_reset();
         } else if (R.answer == 2) {
             rules_pause(R.file, R.name, true);
             H.dirty = true;
@@ -2058,9 +2171,9 @@ static void review_sheet(void) {
 
 static void dry_sheet(void) {
     if (esc_now) { R.answer = 2; bare_wake_in(0.0f); return; }   /* Esc: Don't run */
-    const char *title = "Check what this rule does";
+    const char *title = R.plugin ? "Check what this plugin command does" : "Check what this rule does";
     char head[200], more[64];
-    snprintf(head, sizeof head, "Rule \"%s\" will:", R.name);
+    snprintf(head, sizeof head, "%s \"%s\" will:", what(), R.name);
     bare_stack(.id = BARE_ID("rules_dry_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
                .a11y = { .role = BARE_ROLE_DIALOG, .label = title },
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
@@ -2087,7 +2200,7 @@ static void dry_sheet(void) {
                 if (no) R.answer = 2;
                 else if (go) R.answer = 1;
             }
-            body("If you choose Don't run, the rule is paused.", L.muted);
+            body(R.plugin ? "If you choose Don't run, nothing changes." : "If you choose Don't run, the rule is paused.", L.muted);
         }
     }
     if (R.answer) bare_wake_in(0.0f);

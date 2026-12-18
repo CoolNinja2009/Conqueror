@@ -19,6 +19,9 @@
 #include "ui_quick.h"
 #include "ui_term.h"
 #include "ui_hashes.h"
+#include "ui_workspace.h"
+#include "ui_plugins.h"
+#include "portable.h"
 #include "git.h"
 
 #include <stdarg.h>
@@ -137,6 +140,37 @@ void app_close_tab(int i) {
     tab_capture(t, &app.closed[app.closed_count]);   /* its history too, so Back works after reopening */
     if (app.closed[app.closed_count].count) app.closed_count++;
     remove_tab(i);
+}
+
+/* A workspace opens (ui_workspace.c): the tabs now and the second pane go to the closed list (Ctrl+Shift+T), and the
+ * new tabs take their place. The new tabs are the caller's (tab_new); n is MAX_TABS at most, and the others are freed. */
+void app_replace_tabs(Tab *const *tabs, int n, int active) {
+    if (n <= 0) return;
+    app_end_edit();
+    if (app.split && app.pane2) {
+        app.split = false;
+        app.pane = 0;
+        tab_free(app.pane2);
+        app.pane2 = NULL;
+    }
+    for (int i = app.tab_count - 1; i >= 0; i--) {
+        if (app.closed_count == MAX_CLOSED) {
+            tabstate_free(&app.closed[0]);
+            memmove(app.closed, app.closed + 1, sizeof(TabState) * (MAX_CLOSED - 1));
+            app.closed_count--;
+        }
+        tab_capture(app.tabs[i], &app.closed[app.closed_count]);
+        if (app.closed[app.closed_count].count) app.closed_count++;
+        tab_free(app.tabs[i]);
+        app.tabs[i] = NULL;
+    }
+    app.tab_count = 0;
+    for (int i = 0; i < n; i++) {
+        if (app.tab_count < MAX_TABS) app.tabs[app.tab_count++] = tabs[i];
+        else tab_free(tabs[i]);
+    }
+    app.active = active >= 0 && active < app.tab_count ? active : 0;
+    app.pane = 0;
 }
 
 static struct {
@@ -454,7 +488,8 @@ bool app_sheet_open(void) {
     return ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_arc_sheet_open() || ui_remote_sheet_open() || ui_history_sheet_open() ||
            ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || ui_icons_open_now() || app.review_open || ui_ctx_open() ||
            ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open() || ui_vedit_sheet_open() ||
-           ui_download_sheet_open() || ui_tools_sheet_open() || ui_quick_open_now() || ui_hashes_open();
+           ui_download_sheet_open() || ui_tools_sheet_open() || ui_quick_open_now() || ui_hashes_open() ||
+           ui_workspace_sheet_open() || ui_plugins_sheet_open();
 }
 
 static void shortcuts(void) {
@@ -462,7 +497,7 @@ static void shortcuts(void) {
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
         !ui_history_sheet_open() && !ui_settings_open_now() && !ui_getplayer_open() && !ui_rename_open_now() && !ui_icons_open_now() &&
         !ui_arc_sheet_open() && !ui_remote_sheet_open() && !ui_rules_sheet_open() && !ui_coder_sheet_open() && !ui_vedit_sheet_open() &&
-        !ui_download_sheet_open() && !ui_tools_sheet_open()) {
+        !ui_download_sheet_open() && !ui_tools_sheet_open() && !ui_workspace_sheet_open() && !ui_plugins_sheet_open()) {
         ui_palette_toggle();
         return;
     }
@@ -737,12 +772,14 @@ static void frame(void) {
     settings_follow_system();
     ui_arc_update();                /* before the tabs: a list that ended shows this frame */
     ui_remote_update();             /* before the tabs too: remote listings and sign-ins */
+    ui_workspace_frame();           /* a workspace that opens changes the tabs here, before they update */
     for (int i = 0; i < app.tab_count; i++) tab_update(app.tabs[i]);
     if (app.pane2) tab_update(app.pane2);
     ui_dnd_frame();
     ui_ops_update();
     ui_xfer_update();
     ui_rules_update();              /* after the jobs: a rule run reads the outcome of a job that ended */
+    ui_plugins_update();            /* the column, preview and sidebar runs of plugins, and the plugin folder watch */
     ui_coder_frame();               /* the editor's loads and parse, before the keys */
     ui_vedit_frame();               /* the video editor's probes, export and play, before the keys */
     /* the close of the window asks first: the edit of the video editor, then the documents (ui_coder.c) */
@@ -800,6 +837,8 @@ static void frame(void) {
         }
         ui_edges_overlay();         /* the grips on the panel edges, under the menus and sheets */
         ui_overlays();
+        ui_workspace_sheet();       /* the Workspaces sheet (ui_workspace.c) */
+        ui_plugins_sheet();         /* the Plugins sheet and the review of a plugin (ui_plugins.c) */
         ui_rules_sheet();           /* the dry run of a rule, above the other sheets */
         ui_tabdock_overlay();       /* a dragged tab, above everything */
     }
@@ -825,6 +864,7 @@ static void mark(const char *name) {
 
 int main(void) {
     mark("main");
+    portable_apply();               /* portable mode: the state folder next to the program, before Bare and db_open */
     bare_prepare();                 /* the GPU device is made on a thread while the setup below runs */
     plat_ui_thread_begin();
     mark("ole");
@@ -859,6 +899,7 @@ int main(void) {
     mark("loads");
     ui_commands_init();
     ui_rules_init();                /* the rules load 1 second after the first frame */
+    ui_plugins_init();              /* the plugin folder, after the commands of Conqueror (plugin ids can't take them) */
     ui_coder_init();                /* the editor's loader thread */
     ui_vedit_init();                /* the video editor (no thread until an edit opens) */
     ui_arc_init();                  /* before a restored tab lists an archive */
@@ -928,6 +969,7 @@ int main(void) {
     }
     if (ft) fclose(ft);
 
+    ui_workspace_quit();            /* the open workspace keeps the tabs of now, before they are freed */
     session_save(true);             /* with the latest scroll and focus */
     plat_event_free(tab_arrival_event);
     for (int i = 0; i < app.tab_count; i++) tab_free(app.tabs[i]);
@@ -950,6 +992,7 @@ int main(void) {
     ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */
     player_quit();                  /* each player saves where it was; mpv keeps playing */
     ui_rules_shutdown();            /* the rules thread and the queue, before db_close */
+    ui_plugins_quit();              /* the plugin runs stop, and the plugins are freed */
     ui_coder_quit();                /* the documents and the loader thread; changes were asked about */
     sizes_free();   /* before db_close */
     watch_free();
