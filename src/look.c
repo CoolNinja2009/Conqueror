@@ -263,9 +263,15 @@ void look_update(void) {
         th.selection = with_alpha(L.accent, L.dark ? 110 : 80);
         bare_set_theme(&th);
     }
-    /* The focus ring: always in high contrast, else for the keyboard only. */
-    bare_set_focus_ring(app.high_contrast ? (BareFocusRing){ L.text, 2, 1, true }
-                                          : (BareFocusRing){ L.accent, 2, 1, false });
+    look_focus_ring(false);
+}
+
+/* The focus ring: always in high contrast, else for the keyboard only. field: the focused element is a text field
+ * whose box already shows focus with an accent border, so a second ring inside it is left out (not in high
+ * contrast). Cheap: the UI calls it each frame. */
+void look_focus_ring(bool field) {
+    if (app.high_contrast) bare_set_focus_ring((BareFocusRing){ L.text, 2, 1, true });
+    else bare_set_focus_ring((BareFocusRing){ L.accent, field ? 0.0f : 2.0f, 1, false });
 }
 
 /* A fraction for .pivot. Bare reads 0 as "the centre", so the left or top edge is BARE_ZERO. */

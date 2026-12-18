@@ -48,6 +48,9 @@ uint32_t  plat_proc_id(PlatProc *p);
 void      plat_proc_free(PlatProc *p);
 /* Lets the process with this id bring its window to the front (AllowSetForegroundWindow). */
 void      plat_proc_allow_foreground(uint32_t pid);
+/* True when the file is a console program: it opens no window of its own (Windows: a PE image whose subsystem is the
+ * console). False for a window program, a script or a file that can not be read. */
+bool      plat_exe_is_console(const PlatChar *path);
 
 /* An anonymous pipe. inherit_read / inherit_write: that end can go to a child process. */
 bool plat_pipe(PlatFile **read_end, PlatFile **write_end, uint32_t size, bool inherit_read, bool inherit_write);

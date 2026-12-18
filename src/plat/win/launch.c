@@ -33,7 +33,7 @@ PlatProc *plat_launch_helper(const PlatProcSpec *spec, bool *create_failed) {
     HANDLE inherit[3];
     int count = 0;
     for (int i = 0; i < 3; i++) {
-        if (!std[i]) continue;
+        if (!std[i] || (i == 2 && std[2] == std[1])) continue;   /* the list must not have a handle twice */
         SetHandleInformation(std[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
         inherit[count++] = std[i];
     }

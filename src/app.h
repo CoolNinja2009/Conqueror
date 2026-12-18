@@ -84,6 +84,7 @@ typedef struct Look {
 extern Look L;
 float ui_pivot(float at, float from, float size);   /* .pivot: where `at` is in a box from `from`, 0 to 1 */
 void look_update(void);             /* from app.appear, app.dark, accent, motion and contrast settings */
+void look_focus_ring(bool field);    /* field: the focused text field shows focus itself (no ring) */
 
 /* Icons: Segoe Fluent Icons code points (MDL2 on older systems). */
 enum {
@@ -566,6 +567,11 @@ bool ui_cmdline_on(void);                              /* the text is a ":" comm
 bool ui_cmdline_field(Tab *t, BareState field);        /* after the field: keys and Enter; true when it had them */
 void ui_cmdline_popup(Tab *t);                         /* inside the address popup */
 bool ui_cmdline_review_run(Tab *t, const char *text);  /* the review sheet's Run for ":" text */
+/* Completion for a program line in the address bar: programs, options, subcommands, files (ui_progline.c). */
+bool ui_progline_on(void);                             /* the text is a program line (or a program name being typed) */
+int  ui_progline_sel(void);                            /* the highlighted candidate, -1 for none */
+bool ui_progline_field(Tab *t, BareState field);       /* after the field: keys; true when it took Enter or Tab */
+void ui_progline_popup(Tab *t);                        /* inside the address popup, after what Enter does */
 void ui_search_menu(void);           /* examples under the empty search box */
 
 /* File operations (ui_ops.c): the sheets that ask for a name or confirm, and what follows. */

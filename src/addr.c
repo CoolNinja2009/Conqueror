@@ -229,6 +229,7 @@ void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *r) {
     if (found) {
         r->kind = ADDR_EXEC;
         wcscpy(r->path, prog);
+        path_disk_case(r->path, countof(r->path));   /* "git.EXE" from PATHEXT: shown as the file is named */
         wcsncpy(r->args, tail, countof(r->args) - 1);
         r->script = is_script(prog);
         r->needs_folder = !cwd;

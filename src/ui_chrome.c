@@ -332,7 +332,7 @@ static void classify_if_changed(Tab *t) {
     static wchar_t w[ADDR_MAX];
     w_from_u8(w, ADDR_MAX, app.addr, -1);
     addr_classify(w, address_workdir(), &app.cls);
-    if (app.cls.kind == ADDR_COMMAND || ui_cmdline_on()) {   /* the ":" line has its own rows */
+    if (app.cls.kind == ADDR_COMMAND || ui_cmdline_on() || ui_progline_on()) {   /* these lines have their own rows */
         app.sugg_count = 0;
         app.sugg_sel = -1;
         return;
@@ -434,7 +434,7 @@ static void address_field(Tab *t) {
     plain.pad.top = plain.pad.bottom = (28 - L.font * 1.3f) / 2;   /* the line centred in 28 px */
     BareTextStyle ts = { .font = app.font, .size = L.font + (L.liquid ? 0.5f : 0), .color = L.text };
     BareState s = bare_input(app.addr, sizeof app.addr, .id = BARE_ID("address"), .label = "Address", .style = &plain, .text_style = &ts,
-                             .width = BARE_GROW, .caret = L.accent, .keep_tab = line);
+                             .width = BARE_GROW, .caret = L.accent, .keep_tab = line || ui_progline_on());
     field_was_focused = s.focused;
     if (s.changed) {
         const char *clip = bare_clipboard();
@@ -448,6 +448,7 @@ static void address_field(Tab *t) {
         app.sugg_sel = -1;
     }
     if (ui_cmdline_field(t, s)) return;   /* ":" text: its own keys, and Enter */
+    if (ui_progline_field(t, s)) return;  /* a program line: Tab, and Enter on a candidate, complete the word */
     if (s.focused && app.sugg_count) {
         int move = bare_key_pressed(BARE_KEY_DOWN) ? 1 : bare_key_pressed(BARE_KEY_UP) ? -1 : 0;
         if (move) {   /* arrows pick a suggestion into the text; they never run anything */
@@ -536,6 +537,8 @@ void ui_toolbar(void) {
         bare_edit(BARE_ID("address"), BARE_EDIT_SELECT_ALL);
         app.addr_focus_pending = false;
     }
+    /* The address and search boxes show focus with their accent border: no second ring inside them. */
+    look_focus_ring(bare_focused() == BARE_ID("address") || bare_focused() == BARE_ID("search"));
     /* Leaving the field (Escape, a click elsewhere) restores the breadcrumbs, unless the click was in its popup. */
     if (app.editing && bare_focused() != BARE_ID("address") && !app.suggest_hovered && !app.review_open)
         app_end_edit();
@@ -630,6 +633,7 @@ void ui_address_popup(void) {
     bool show = app.editing && t && (app.cls.kind != ADDR_EMPTY || app.sugg_count || ui_cmdline_on()) && !app.review_open;
     app.suggest_hovered = false;
     if (!show) return;
+    bool main_hi = app.sugg_sel < 0 && ui_progline_sel() < 0;   /* Enter does what the first row says */
     char line[ADDR_MAX + 128], detail[ADDR_MAX + 128];
     char p8[ADDR_MAX], a8[ADDR_MAX];
     u8_from_w(p8, sizeof p8, app.cls.path, -1);
@@ -647,35 +651,41 @@ void ui_address_popup(void) {
         switch (app.cls.kind) {
         case ADDR_FOLDER:
             snprintf(line, sizeof line, "Open %s", p8);
-            popup_row(BARE_ID("pop_main"), IC_FOLDER, line, "Enter", app.sugg_sel < 0);
+            popup_row(BARE_ID("pop_main"), IC_FOLDER, line, "Enter", main_hi);
             break;
         case ADDR_FILE:
             snprintf(line, sizeof line, "Open %s", p8);
-            popup_row(BARE_ID("pop_main"), IC_OPEN, line, "with its default app", app.sugg_sel < 0);
+            popup_row(BARE_ID("pop_main"), IC_OPEN, line, "with its default app", main_hi);
             break;
         case ADDR_SHELL:
             snprintf(line, sizeof line, "Open %s", p8);
-            popup_row(BARE_ID("pop_main"), IC_OPEN, line, "through Windows", app.sugg_sel < 0);
+            popup_row(BARE_ID("pop_main"), IC_OPEN, line, "through Windows", main_hi);
             break;
         case ADDR_CMD:
             snprintf(detail, sizeof detail, "in %s", where);
-            popup_row(BARE_ID("pop_main"), IC_CMD, "Open Command Prompt", detail, app.sugg_sel < 0);
+            popup_row(BARE_ID("pop_main"), IC_CMD, "Open Command Prompt", detail, main_hi);
             break;
         case ADDR_CMD_TAIL:
             snprintf(line, sizeof line, "cmd.exe %s", a8);
             snprintf(detail, sizeof detail, "%s  \xC2\xB7  in %s", app.cls.keep_open ? "keeps the window open" : "closes when done", where);
-            popup_row(BARE_ID("pop_main"), IC_CMD, line, detail, app.sugg_sel < 0);
+            popup_row(BARE_ID("pop_main"), IC_CMD, line, detail, main_hi);
             break;
         case ADDR_CMD_PREFIX:
             snprintf(line, sizeof line, "Run in Command Prompt: %s", a8);
             snprintf(detail, sizeof detail, "in %s", where);
-            popup_row(BARE_ID("pop_main"), IC_CMD, line, detail, app.sugg_sel < 0);
+            popup_row(BARE_ID("pop_main"), IC_CMD, line, detail, main_hi);
             break;
-        case ADDR_EXEC:
-            snprintf(line, sizeof line, "Run %s", p8);
-            snprintf(detail, sizeof detail, "%s%s%s  \xC2\xB7  in %s", a8[0] ? "with " : "", a8, a8[0] ? "" : "no arguments", where);
-            popup_row(BARE_ID("pop_main"), IC_CMD, line, detail, app.sugg_sel < 0);
+        case ADDR_EXEC: {   /* "Run ffmpeg -i clip.mp4", and where the program is */
+            const char *leaf = strrchr(p8, '\\');
+            char name[260];
+            snprintf(name, sizeof name, "%s", leaf ? leaf + 1 : p8);
+            char *dot = strrchr(name, '.');
+            if (dot && (!_stricmp(dot, ".exe") || !_stricmp(dot, ".com"))) *dot = 0;   /* as it is typed */
+            snprintf(line, sizeof line, "Run %s%s%s", name, a8[0] ? " " : "", a8);
+            snprintf(detail, sizeof detail, "%s  \xC2\xB7  in %s", p8, where);
+            popup_row(BARE_ID("pop_main"), IC_CMD, line, detail, main_hi);
             break;
+        }
         case ADDR_UNRESOLVED: {
             snprintf(line, sizeof line, "Search %s for \"%s\"", t->title, app.addr);
             if (popup_row(BARE_ID("pop_search"), IC_SEARCH, line, "filters this folder", false)) {
@@ -689,6 +699,7 @@ void ui_address_popup(void) {
         default:
             break;
         }
+        ui_progline_popup(t);   /* candidates for the word at the end of a program line */
         for (int i = 0; i < app.sugg_count; i++) {
             const char *note = i < app.sugg_recent ? NULL : app.sugg_cmd[i] ? "Run before" : "Recent";
             if (popup_row(BARE_IDI("pop_sugg", (uint32_t)i), app.sugg_cmd[i] ? IC_CMD : IC_FOLDER, app.sugg_u8[i],

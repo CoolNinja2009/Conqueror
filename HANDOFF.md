@@ -74,6 +74,31 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Completion for program lines in the address bar (owner request, not in TASKS.md)
+- Problem: a program line ("ffmpeg ...") showed only "Run <path>, no arguments". It found no options, no file
+  names and no program names. A second green line showed inside the green border of the focused address box.
+- Changed:
+  - `src/cliargs.c`, `src/cliargs.h` (new, core): read the options ("-i", "--out", "/S"), subcommands
+    ("install", "clone") and the usage line of a help text; the word at the end of a line; the completed line
+    with quotes. `cli_more_help` finds "-h long", "--help all" and "--help-all".
+  - `src/ui_progline.c` (new): the rows for a program line. First word: programs on PATH and recent folders.
+    A word with "-" or "/": the options of the program. First argument: its subcommands. Other words: files and
+    folders of the working folder. Then lines run before. Tab completes, Up and Down highlight, Enter on a
+    highlighted row puts it in the field. Only Enter with no highlight runs the line.
+  - Help text: a worker starts a console program one time with `--help` (then `-h`, `-help`, `/?`; only `/?` for
+    programs in the Windows folder), with no window, no input, the temp folder and 3 s. Window programs
+    (`plat_exe_is_console`) and scripts are never started for their help.
+  - `src/ui_chrome.c`: uses the rows; the main row is "Run ffmpeg -i x" with the program path under it.
+    `src/look.c` `look_focus_ring`: no focus ring in the address and search boxes (their border shows focus).
+  - `src/plat/win/launch.c`: `plat_launch_helper` failed when std_out and std_err were one pipe (a handle twice
+    in the inherit list). `src/plat/win/proc.c`: `plat_exe_is_console`. `src/addr.c`: a program found through
+    PATHEXT keeps the case of its file name ("git.exe", not "git.EXE").
+- Checked: test_cliargs (new, 49 checks), addr, commands and check_plat pass. Bare captures on a fixture:
+  `ffmpeg -lo` shows `-loglevel` (198 options from `-h long`), `ffmpeg -i cl` shows the files, Tab puts in
+  `"clip one.mp4"`, `ffp` shows ffplay and ffprobe, `git ` shows 23 commands. The address box has one border.
+- Open: the help read starts a program that the owner named, without a separate question (owner request). No
+  setting turns it off yet. Option values (for example `-c copy`) are not completed.
+
 ## 2026-12-18, claude, Full UI check and bug fixes (owner request, not in TASKS.md)
 - Method: I used the UI with real clicks and keys on fixtures in a scratch folder, with a test state folder. Ten
   read-only reviewers read the code of each area. I examined each finding, and Sonnet agents fixed the real ones.

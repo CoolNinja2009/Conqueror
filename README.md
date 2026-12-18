@@ -676,6 +676,8 @@ typed text, by frame) work here too. In `text`, a backslash before a `;` types t
 | `src/cmd.c` | The command registry: parse, complete and check `:` commands, help, placeholders (it runs nothing) |
 | `src/ui_commands.c` | Every command of the app and what it does (`ui_cmd`); menus, toolbar and palette call it |
 | `src/ui_cmdline.c` | The `:` dropdown in the address bar, Ctrl+R history and the review of several commands |
+| `src/ui_progline.c` | The dropdown for a program line in the address bar: programs, options, subcommands, files; reads help texts on a worker |
+| `src/cliargs.c` | Options and subcommands from a help text, and the word at the end of a program line (it runs nothing) |
 | `src/plat/` | The platform layer: all Windows code (`src/plat/win/`); see `docs/notes/platform-layer.md` |
 | `src/util.c` | UTF-16 and UTF-8 conversion, paths, sizes and dates |
 | `src/shell.c` | Shell icons and type names, known folders, drives, theme settings, clipboard |

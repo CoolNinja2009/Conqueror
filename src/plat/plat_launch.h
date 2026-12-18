@@ -12,7 +12,7 @@ bool plat_launch_open(const PlatChar *path, const PlatChar *dir);
 
 /* Starts a helper program as plat_proc_start does with PLAT_PROC_INHERIT, but the child gets only the std handles
  * of the spec and no other handle that Conqueror lets children get. Thus a pipe of another helper does not stay
- * open in this child. NULL and the last error on failure; *create_failed is true when the system refused to start
+ * open in this child. std_out and std_err can be one pipe. NULL and the last error on failure; *create_failed is true when the system refused to start
  * the program, false when the preparation failed. */
 PlatProc *plat_launch_helper(const PlatProcSpec *spec, bool *create_failed);
 

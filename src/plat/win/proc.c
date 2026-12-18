@@ -2,6 +2,7 @@
 #include "win.h"
 
 #include <shellapi.h>
+#include <stddef.h>
 #include <tlhelp32.h>
 #include <stdlib.h>
 #include <string.h>
@@ -250,6 +251,30 @@ void plat_env_block_free(PlatChar *block) { if (block) FreeEnvironmentStringsW(b
 
 int plat_search_path(const PlatChar *dir, const PlatChar *name, const PlatChar *ext, PlatChar *out, int cap) {
     return fit(SearchPathW(dir, name, ext, (DWORD)cap, out, NULL), out, cap);
+}
+
+bool plat_exe_is_console(const PlatChar *path) {
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    IMAGE_DOS_HEADER dos;
+    DWORD got = 0;
+    bool console = false;
+    if (ReadFile(f, &dos, sizeof dos, &got, NULL) && got == sizeof dos && dos.e_magic == IMAGE_DOS_SIGNATURE &&
+        dos.e_lfanew > 0 && dos.e_lfanew < (1 << 20)) {
+        /* the signature, the file header, then the optional header: its Subsystem is at the same place in PE32
+         * and PE32+ */
+        BYTE nt[4 + sizeof(IMAGE_FILE_HEADER) + offsetof(IMAGE_OPTIONAL_HEADER32, Subsystem) + sizeof(WORD)];
+        LARGE_INTEGER at = { .QuadPart = dos.e_lfanew };
+        if (SetFilePointerEx(f, at, NULL, FILE_BEGIN) && ReadFile(f, nt, sizeof nt, &got, NULL) && got == sizeof nt &&
+            !memcmp(nt, "PE\0\0", 4)) {
+            WORD sub;
+            memcpy(&sub, nt + sizeof nt - sizeof(WORD), sizeof sub);
+            console = sub == IMAGE_SUBSYSTEM_WINDOWS_CUI;
+        }
+    }
+    CloseHandle(f);
+    return console;
 }
 
 int plat_cpu_count(void) {

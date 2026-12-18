@@ -133,6 +133,7 @@ add_library(splorer_core STATIC
     src/fs.c
     src/query.c
     src/addr.c
+    src/cliargs.c
     src/catalog.c
     src/ops.c
     src/rename.c
@@ -194,6 +195,7 @@ add_executable(Conqueror WIN32
     src/ui_palette.c
     src/ui_commands.c
     src/ui_cmdline.c
+    src/ui_progline.c
     src/ui_history.c
     src/ui_settings.c
     src/ui_sizes.c
@@ -382,7 +384,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig)
+foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
