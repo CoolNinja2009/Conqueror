@@ -156,6 +156,20 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Sidebar: Recent, a view of the folders opened last (owner request)
+- Changed: a new location `LOC_RECENT` (`src/app.h`). `history_recent_listing` in `src/history.c` makes its list with
+  `fs_search_walk`: each recent folder that still exists is an item with its parent folder in full, and the date is
+  the last visit (the history now keeps `used_at` in memory, `history_used`). Drive roots and remote locations are
+  not in the list. `src/tabs.c` gives the title, the list (date, newest first), Up to Home and Refresh; the search
+  box filters by name, as in an archive. The new `tab_results` (rows with their own folder) replaces
+  `tab_searching` for the Folder column, the icons, Open file location and Ctrl+Enter. The row is below Home in
+  `src/ui_side.c`; `src/ui_chrome.c`, `src/ui_panels.c` and `src/session.c` know the new kind.
+- Checked: Conqueror builds in `build-recent` with no warnings in the changed files. Tests db, fs, search, roots,
+  commands, workspace and check_plat pass. Captures (Liquid and Normal, test state folder): Recent shows 4 of 5
+  folders (the deleted one is not shown), Enter opens a row, the breadcrumb is Home > Recent, "al" filters to 2 rows.
+- Open: no palette command opens Recent yet. A workspace saves a Recent tab as Home. The visit time of a folder
+  that is already the newest in the history changes only in memory, so after a restart the older time shows.
+
 ## 2026-12-18, claude, Default file manager: Show in folder, early hide, window in front (owner request)
 - Changed: `src/plat/win/apps/fm_helper.c` (the watch reads the selected item and waits up to 300 ms for it; a
   WinEvent hook hides a new File Explorer window when it shows; `force_front` for a window that goes back to
