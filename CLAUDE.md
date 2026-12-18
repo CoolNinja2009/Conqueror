@@ -1,5 +1,288 @@
 @AGENTS.md
 
+# Claude guide to Conqueror
+
+Read this file first. It has a map of the code, so you do not have to search the code to find where a
+thing is. Open a source file only when you must change it, or when this map does not answer your question.
+Do not read the full README.md (750 lines), HANDOFF.md (2,700 lines) or TASKS.md (700 lines). Read only the
+section that you need, with `grep` and a line range.
+
+## Keep this map current
+
+This map is only useful when it is correct. All agents must keep it correct.
+
+1. When you add, remove, move or rename a source file, change its row in the code map below.
+2. When you add a feature that a user can see, add it to "What Conqueror offers".
+3. When the map gave you an incorrect answer, correct the row in the same change.
+4. When you had to search the code for something that the map does not show, add one short row or line.
+5. Keep each row to one line. Put the details in the file header comment, not here.
+6. Commit the map change with the code change that caused it.
+
+## What Conqueror offers
+
+Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare`). The main features are:
+
+- **Two appearances.** Liquid (glass, a Home dashboard, a floating dock) and Normal (the Windows 11 Explorer
+  layout). Both follow the Windows theme, accent colour, reduced motion and high contrast.
+- **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up, a breadcrumb address bar,
+  pinned folders, This PC, saved folder views, and the session restored at start.
+- **Address bar as a prompt.** Paths, `%VARS%`, programs (`ffmpeg -i clip.mp4`, `>git status`) with completion
+  of options from the help text, and `:` commands. Only Enter runs a command.
+- **Command palette (Ctrl+K).** All actions come from one command registry, with their shortcuts.
+- **Search.** Name search with a query syntax, filters and ranking, content search through `rg.exe`, and
+  search scopes.
+- **File operations.** New folder, Rename, Delete, Cut, Copy, Paste with Explorer and other apps, drag and
+  drop, conflict sheets, a transfer panel, bulk rename and Undo (Ctrl+Z).
+- **Archives.** Archives open as folders. Extract, test, add, Quick ZIP and Quick 7z run through 7-Zip in a
+  separate process (`ConquerorArc.exe`) with a recovery journal.
+- **Folder sizes.** Folder sizes in the list, and a disk map (treemap).
+- **Media.** Video posters and lengths, watch history with Continue watching, and mpv, VLC or Conqueror
+  Player (`ConquerorPlayer.exe`, libmpv with an audio visualiser). Online cover art for songs.
+- **Quick look (Space).** Images, PDF and Office through preview handlers, fonts, audio, archives and text.
+  It also has a metadata editor (EXIF, IPTC, ID3) and a batch image convert and resize.
+- **Code editor (`:coder`).** Tree-sitter syntax colours, find and replace in folders (PCRE2), a diff, a hex
+  view, a large-file view and a safe save that keeps the encoding, the BOM and the line endings.
+- **Automation.** YAML rules with triggers, Lua scripts, a dry run, a run log and undo.
+- **Remote locations.** SFTP, FTP, WebDAV, S3 and phones (ADB, MTP) as folders in tabs, through
+  `ConquerorRemote.exe` (Rust).
+- **Conqueror network.** Paired devices, encrypted transfers, shared folders and sync.
+- **Download manager (`:download`).** aria2 for files, torrents and magnet links, and yt-dlp for video pages.
+- **Video editor (`:edit`).** Trim, split, join, filters and compression through ffmpeg, with hardware
+  encoders and an export queue.
+- **Power tools.** Compare and sync folders, duplicate files, tags, colour labels and smart folders, a Git
+  column with the branch, a terminal pane (ConPTY) and a Hashes sheet (MD5, SHA-1, SHA-256).
+- **Safety and recovery.** The names of processes that lock a file, an elevated helper for one operation,
+  the Recycle Bin, previous versions and the cloud file state.
+- **Default file manager.** An opt-in setting that opens folders in Conqueror in place of Explorer
+  (`ConquerorOpen.exe`). It is off by default and one click turns it off.
+- **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
+
+The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Delivery sequence" section.
+
+## Programs that the build makes
+
+| Program | Source | Job |
+|---|---|---|
+| `Conqueror.exe` | `src/main.c` and all of `src/` | The file manager |
+| `ConquerorArc.exe` | `src/arc/worker.c`, `src/arc/engine.c` | One archive job in its own process, with `7z.dll` |
+| `ConquerorPlayer.exe` | `src/play/` | Conqueror's own video player (libmpv) and the visualiser |
+| `ConquerorVLC.exe` | `src/plat/win/apps/vlc_helper.c` | The VLC playback helper (LibVLC 3.0) |
+| `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c` | The default file manager launcher |
+| `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy or delete |
+| `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
+
+## Build and test
+
+```powershell
+cmake -S . -B build-msvc -G "Visual Studio 17 2022" -A x64
+cmake --build build-msvc --config Release --target Conqueror
+ctest --test-dir build-msvc -C Release
+```
+
+- Bare must be in `..\Bare`. Use `-DBARE_DIR=<path>` for a different folder.
+- Use a separate build folder for each task (for example `build-m14-git`). Many build folders already exist.
+- The headless tests are `tests/test_<name>.c`. To add a test, add `<name>` to the `foreach` list near
+  line 438 of `CMakeLists.txt`. The remote, video editor, visualiser and cover tests are in `cmake/*.cmake`.
+- `tests/test.h` has the test macros. The `tools/make_*_fixture.ps1` scripts make disposable fixture folders.
+- The `check_plat` target fails the build when code outside `src/plat/` includes a Windows header.
+- `-DSPLORER_ARCHIVES=OFF` builds without 7-Zip. `-DSPLORER_SHIP_FFMPEG=OFF` downloads no ffmpeg.
+
+## How to do common changes
+
+- **Add an action.** Add an ID to `src/ui_commands.h` and one row to the `table[]` in `src/ui_commands.c`
+  (group, word, label, help text, shortcut, icon, flags, arguments). Put its code in the `switch (id)` of the
+  same file. Menus, the palette, the toolbar and the `:` line then find it. Call it from code with `ui_cmd`.
+- **Add a Windows call.** Declare a `plat_*` function in `src/plat/plat_<area>.h`. Write it in
+  `src/plat/win/<area>.c`. The build finds a new file in `src/plat/win/` by itself.
+- **Add saved state.** Read the caller rules in `src/db.h`, then add the table to `src/db.c`.
+- **Add UI text.** Take the words from the wording note of the area in `docs/notes/*-wording.md`.
+- **Add a setting.** Add it to its section in `src/ui_settings.c`.
+
+## Code map
+
+All paths are in `src/` unless the row shows a different folder. A `ui_*.c` file draws and handles input.
+The file with the same name and no `ui_` prefix has the model and the workers, without Bare or Win32.
+
+### Core, window and frame
+
+| File | Job |
+|---|---|
+| `main.c` | The window, the frame loop, global shortcuts and the command line (`Conqueror [folder]`) |
+| `app.h` | The shared app state (`App`, `Tab`) that all `ui_*.c` files use |
+| `look.c` | The two appearances: colours, glass, motion and shared small widgets |
+| `ui_chrome.c` | The tab strip, the window buttons, the tool bar and the address field |
+| `ui_panels.c` | The main panel, the dock, the command bar, the status line, the menus and the preview pane |
+| `ui_side.c` | The navigation pane: Home, pins, This PC, drives, Network |
+| `ui_home.c` | The Home dashboard (Liquid) |
+| `ui_files.c` | The file list: details, tiles, thumbnails, folder states, This PC |
+| `ui_nav.c` | Keyboard movement in the sidebar, Home, This PC and the menus |
+| `ui_edges.c` | Panel edges that the user drags |
+| `ui_tabdock.c` | Tabs that the user drags in the tab bar and between windows |
+| `ui_context.c` | The right-click menus |
+| `ui_settings.c` | The Settings panel (Ctrl+comma) |
+| `ui_history.c` | The Clear history sheet |
+| `util.c` | Strings, UTF-16 and UTF-8, paths, sizes and dates |
+| `json.c` | A small JSON reader |
+
+### Folders, tabs and state
+
+| File | Job |
+|---|---|
+| `fs.c` | Folder listings and searches on worker threads, sort keys, change watches |
+| `tabs.c` | A tab: location, history, listing, filter, search, sort and selection (by file ID) |
+| `session.c` | The open and closed tabs, saved so a restart continues |
+| `views.c` | Saved folder views: sort, layout, column widths |
+| `pins.c` | The pinned folders of the sidebar |
+| `history.c` | Recent folders, searches and commands |
+| `db.c` | All saved state in SQLite |
+| `shell.c` | Shell icons and type names, known folders, drives, theme settings |
+| `shell_recent.c` | Recent files from the Windows Recent folder, for Home |
+| `shell_menu.c` | The Windows shell context menu ("Show more options") and its verbs |
+| `icons.c`, `icons_table.h`, `ui_icons.c` | Conqueror's folder icons (`res/icons.pack`) and the Change icon sheet |
+| `watch.c` | Watch history of videos (by volume and file ID) |
+
+### Address bar and commands
+
+| File | Job |
+|---|---|
+| `addr.c` | Classifies what was typed: path, command, program, protocol; suggestions |
+| `cmd.c` | The command registry, parser, completion and placeholders. It runs nothing |
+| `ui_commands.c` | The table of all commands and the code that runs them (`ui_cmd`) |
+| `ui_cmdline.c` | The `:` dropdown, Ctrl+R history and the review sheet for several commands |
+| `ui_progline.c` | Completion for a program line in the address bar |
+| `cliargs.c` | Options and subcommands from a help text |
+| `ui_palette.c` | The command palette (Ctrl+K) |
+
+### Search
+
+| File | Job |
+|---|---|
+| `query.c` | Query parse, filters, wildcards, regular expressions and ranking |
+| `search_roots.c` | The search scope (selected folders) |
+| `catalog.c` | The search index for a root (read on the search worker) |
+
+### File operations and clipboard
+
+| File | Job |
+|---|---|
+| `ops.c`, `ui_ops.c` | Name checks, New folder, Rename, Delete (IFileOperation), with sheets and toasts |
+| `ui_transfer.c` | Cut, Copy, Paste, the conflict sheet and the transfer panel |
+| `clip.c`, `clipboard_files.c` | Files on the clipboard, and virtual files (for example e-mail attachments) |
+| `ui_dnd.c` | Drag and drop as in Explorer |
+| `rename.c`, `ui_rename.c` | Bulk rename (F2 with more than one item) |
+| `elevate.c` | The command line of `ConquerorAdmin.exe` |
+| `recover.c` | The Recycle Bin list, previous versions and the cloud state |
+
+### Archives and sizes
+
+| File | Job |
+|---|---|
+| `arc.c` | The host side of archive jobs (pipes to `ConquerorArc.exe`) |
+| `arc/engine.c`, `arc/journal.c`, `arc/worker.c` | The archive engine, its recovery journal and the worker process |
+| `plat/win/arc7/adapter.cpp` | The COM interfaces of `7z.dll` behind `arc/arc7.h` |
+| `arcpath.c` | Safety checks of paths in an archive |
+| `arcview.c`, `ui_arc.c` | Archives as folders, and the archive sheets |
+| `dirsize.c` | The recursive folder size scanner |
+| `sizes.c`, `ui_sizes.c` | Folder sizes in the list, and their settings |
+| `diskmap.c` | The squarified treemap layout |
+
+### Media and player
+
+| File | Job |
+|---|---|
+| `media.c` | Video lengths, with a cache |
+| `posters.c` | Video posters when Windows and Bare cannot make a thumbnail |
+| `covers.c` | Online cover art for songs |
+| `player.c` | mpv or the VLC helper, followed over JSON IPC (resume points) |
+| `ui_getplayer.c` | The sheet when Play finds no player (winget) |
+| `play/play.c`, `play/ui.c` | `ConquerorPlayer.exe` and its controls |
+| `play/mpvlib.c`, `play/opts.c`, `play/thumbs.c` | libmpv load, mpv options and seek thumbnails |
+| `play/vis*.c`, `play/shaders/` | The audio visualiser (analysis, sample feed, styles, options) |
+
+### Quick look, tags and power tools
+
+| File | Job |
+|---|---|
+| `quick.c`, `ui_quick.c` | Quick look, the metadata editor and the batch image convert |
+| `tags.c`, `ui_tags.c` | Tags, colour labels, the folder filter and smart folders |
+| `compare.c`, `dupes.c`, `ui_tools.c` | Compare and sync of folders, duplicate files, and the tool views (also the disk map) |
+| `git.c`, `ui_git.c` | Git status of folders, the Git column and the branch in the address bar |
+| `term.c`, `ui_term.c` | The terminal model and the terminal pane (ConPTY) |
+| `hashes.c`, `ui_hashes.c` | File hashes on a worker, and the Hashes sheet |
+| `ui_fm.c` | The default file manager setting (Conqueror side) |
+| `goz.c` | The goz pipe client (see `docs/notes/goz.md`) |
+
+### Code editor (`ed/` and `ui_coder*.c`)
+
+| File | Job |
+|---|---|
+| `ed/edfile.c`, `ed/edtext.c` | File type, the load thread, the safe save, the text codecs and line endings |
+| `ed/edsyntax.c`, `ed/queries/` | Tree-sitter languages, parse, colour spans and symbols |
+| `ed/edsearch.c`, `ui_coder_find.c` | PCRE2 search and replace in folders, and its panel |
+| `ed/eddiff.c` | The line diff |
+| `ed/edhex.c`, `ui_hex.c` | The hex view |
+| `ed/edbig.c`, `ui_bigtext.c` | The large-file view (files over 16 MB) |
+| `ed/edwatch.c` | Watches the open files for changes on disk |
+| `ui_coder.c` | The editor workspace and its open documents |
+
+### Automation
+
+| File | Job |
+|---|---|
+| `rules.c` | The rule model (YAML through libyaml) |
+| `rules_engine.c` | Triggers, conditions and actions of rules |
+| `script.c` | The Lua runtime for rules |
+| `ui_rules.c` | Rule runs, the dry run sheet and the Rules sheet |
+
+### Remote, network and downloads
+
+| File | Job |
+|---|---|
+| `remote.c` | The client of `ConquerorRemote.exe` (`docs/notes/remote-protocol.md`) |
+| `rpath.c` | Remote locations as paths |
+| `remoteview.c`, `ui_remote.c` | Remote folders in tabs, and the sign-in and host key sheets |
+| `ui_net.c` | The Conqueror network sheets |
+| `ui_download.c` | The download manager UI |
+| `remote/src/backend/` | SFTP, FTP, WebDAV, S3, ADB, MTP and local backends |
+| `remote/src/net/` | The network: identity, peers, shares, sync, wire format |
+| `remote/src/dl/` | aria2 and yt-dlp downloads |
+| `remote/src/proto.rs`, `server.rs`, `win.rs` | The pipe protocol, the server loop and the only `unsafe` Windows code |
+
+### Video editor (`vedit/` and `ui_vedit*.c`)
+
+| File | Job |
+|---|---|
+| `vedit/edl.c` | The edit list (pure) |
+| `vedit/probe.c`, `vedit/keys.c`, `vedit/parse.c` | ffprobe data, the keyframe index and the text parsers |
+| `vedit/plan.c`, `vedit/enc.c` | The plan of ffmpeg runs and the encoder choice |
+| `vedit/run.c`, `vedit/export.c`, `vedit/journal.c` | ffmpeg runs, the export and its recovery journal |
+| `ui_vedit.c`, `ui_vedit_preview.c`, `ui_vedit_export.c` | The workspace, the preview (hidden mpv) and the export queue |
+
+### Platform layer (`plat/`)
+
+All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in `plat/win/<area>.c`.
+`plat/plat.h` includes all of them. See `docs/notes/platform-layer.md`.
+
+| Area | Job |
+|---|---|
+| `base`, `sync`, `time`, `text` | Errors, threads and locks, clocks, text conversion and sort keys |
+| `file`, `fsinfo`, `watch`, `paths` | Files, file IDs, fast folder reads, change watches, known folders |
+| `fileop`, `shell`, `shell_menu` | IFileOperation, shell icons and names, the shell context menu |
+| `clip`, `dnd` | The clipboard and OLE drag and drop |
+| `launch`, `proc`, `worker`, `pty` | Open items, processes and the registry, helper processes, ConPTY |
+| `pipe_client`, `player_ipc`, `player_window` | Named pipes, the player pipe and the player windows |
+| `media`, `quick`, `hash`, `http` | Media properties, preview handlers and codecs, BCrypt hashes, WinHTTP |
+| `safety`, `fm`, `hotkey` | Restart Manager, Recycle Bin, shadow copies, default file manager, hotkeys |
+| `ui`, `window` | UI requests outside the window, the window place on the screen |
+
+## Where the documents are
+
+- `docs/plans/m<N>-<topic>.md`: the design of each milestone feature. Read the plan before you change a feature.
+- `docs/notes/*-wording.md`: the UI words of each area.
+- `docs/notes/`: technical notes (for example `schema.md`, `commands.md`, `transfer-engine.md`, `rules.md`).
+- `docs/agents/`: the instructions for each assistant. `docs/agents/claude-models.md` tells how Claude divides
+  work between Opus and Sonnet (and Fable, for difficult design).
+
 # Writing rules for Claude
 
 Write all English text in ASD-STE100 Simplified Technical English (STE). This applies to replies to the
@@ -23,5 +306,3 @@ The most important STE rules:
 - Use articles ("the", "a") and do not leave them out to make text shorter.
 - Use no more than three nouns in a noun cluster. Break longer clusters with "of" or "for".
 - Write warnings and cautions as clear commands, and put the reason after the command.
-
-See also: `docs/agents/claude-models.md` for how Claude divides work between Opus and Sonnet (and Fable, for difficult design).
