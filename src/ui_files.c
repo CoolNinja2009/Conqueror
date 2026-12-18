@@ -339,12 +339,9 @@ static bool folder_state(Tab *t) {
 
 static const char *col_names[COL_COUNT] = { "Name", "Date modified", "Type", "Size", "Length", "Tags", "Git" };
 static const FsSort col_sort[4] = { FS_SORT_NAME, FS_SORT_DATE, FS_SORT_TYPE, FS_SORT_SIZE };
-/* search results and Recent show where each one is in place of its type; Recent's date is the last visit */
-static const char *col_name(const Tab *t, int c) {
-    if (c == 1 && t->kind == LOC_RECENT) return "Date visited";
-    return c == 2 && tab_results(t) ? "Folder" : col_names[c];
-}
-static FsSort col_order(const Tab *t, int c) { return c == 2 && tab_results(t) ? FS_SORT_FOLDER : col_sort[c]; }
+/* search results show where each one is in place of its type */
+static const char *col_name(const Tab *t, int c) { return c == 2 && tab_searching(t) ? "Folder" : col_names[c]; }
+static FsSort col_order(const Tab *t, int c) { return c == 2 && tab_searching(t) ? FS_SORT_FOLDER : col_sort[c]; }
 
 /* Length and Tags show when they are on (and Tags when one or more items have a tag or a label). Git shows when the
  * folder is in a repository (ui_git.c). */
@@ -538,10 +535,9 @@ static void spoken_details(Tab *t, const FsEntry *e, const WatchInfo *w, bool pl
     if (!fs_is_dir(e)) fmt_size(size, sizeof size, e->size);
     else ui_sizes_spoken(t, e, size, sizeof size);   /* ", 12.4 GB" */
     if (played) watch_label(w, watched, sizeof watched);
-    snprintf(out, (size_t)cap, "%s%s%s, %s %s%s%s", fs_is_dir(e) ? "Folder" : shell_type(e)->name,
-             size[0] && !fs_is_dir(e) ? ", " : "", size, t->kind == LOC_RECENT ? "visited" : "modified", when,
-             watched[0] ? ", " : "", watched);
-    if (tab_results(t) && e->dir && e->dir[0]) {
+    snprintf(out, (size_t)cap, "%s%s%s, modified %s%s%s", fs_is_dir(e) ? "Folder" : shell_type(e)->name,
+             size[0] && !fs_is_dir(e) ? ", " : "", size, when, watched[0] ? ", " : "", watched);
+    if (tab_searching(t) && e->dir && e->dir[0]) {
         size_t n = strlen(out);
         snprintf(out + n, (size_t)cap - n, ", in %s", result_folder(t, e));
     }
@@ -1308,7 +1304,7 @@ void ui_files_keys(void) {
         return;
     }
     if (bare_key_pressed(BARE_KEY_ENTER)) {
-        if (ctrl && tab_results(t)) {   /* the result's folder, with it selected */
+        if (ctrl && tab_searching(t)) {   /* the result's folder, with it selected */
             int p = tab_find(t, t->focus);
             if (p >= 0) tab_reveal(t, tab_at(t, p));
         } else {

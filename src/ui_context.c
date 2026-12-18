@@ -441,7 +441,7 @@ static void items_menu(Tab *t) {
             return;
         }
     }
-    if (C.kind == CTX_ITEMS && t && n == 1 && tab_results(t) && e &&
+    if (C.kind == CTX_ITEMS && t && n == 1 && tab_searching(t) && e &&
         row("cx_loc", IC_FOLDER, "Open file location", "Ctrl+Enter", true)) {
         close_menu();
         ui_cmd(UC_LOCATE, t);

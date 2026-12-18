@@ -917,7 +917,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
             const FsEntry *e = NULL;
             for (int i = 0; i < tab_count(t) && !e; i++)
                 if (tab_selected(t, tab_at(t, i)->id)) e = tab_at(t, i);
-            if (e && tab_results(t)) { tab_reveal(t, e); break; }
+            if (e && tab_searching(t)) { tab_reveal(t, e); break; }
         }
         items_get(&it, t, paths, n, argv, argc, 0);
         wchar_t parent[ADDR_MAX];

@@ -1,4 +1,4 @@
-/* ui_side.c: the navigation pane. Home, Recent (the folders opened last, history.c), pinned folders (pins.c: the known folders until the user changes
+/* ui_side.c: the navigation pane. Home, pinned folders (pins.c: the known folders until the user changes
  * the list), This PC and its drives, Network.
  * A selection surface slides to the current location (glass in Liquid). */
 #include "app.h"
@@ -106,12 +106,11 @@ void ui_sidebar(void) {
     static Drive drives[26];
     int dn = shell_drives(drives, 26);
 
-    Item items[64];   /* Home, Recent, 32 pins, This PC, 26 drives, Network, Recycle Bin */
+    Item items[64];   /* Home, 32 pins, This PC, 26 drives, Network */
     int n = 0;
     items[n++] = (Item){ BARE_ID("side_home"), LOC_HOME, NULL, "Home", IC_HOME, icons_object("home", 18), 0, true, -1 };
-    items[n++] = (Item){ BARE_ID("side_recent"), LOC_RECENT, NULL, "Recent", IC_HISTORY, icons_object("clock", 18), 0, true, -1 };
     int pinned_from = n;
-    for (int i = 0; i < app.pin_count && n < 41; i++)
+    for (int i = 0; i < app.pin_count && n < 40; i++)
         items[n++] = (Item){ BARE_IDI("side_place", (uint32_t)i), LOC_DIR, app.pins[i].path, app.pins[i].name,
                              app.pins[i].glyph, icons_for_pin(app.pins[i].path, app.pins[i].like, 18), 0, true, -1, true };
     int pc_from = n;

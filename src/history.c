@@ -6,14 +6,9 @@
  * kept as typed. Recent locations come back as address-bar suggestions, searches under the empty search box,
  * commands as suggestions while typing a command. Restoring an entry only fills a field: nothing runs.
  *
- * Remembering commands can be turned off ("history.commands"); turning it off doesn't clear what's kept.
- *
- * The recent locations also make the Recent view of the sidebar (history_recent_listing): the folders that still
- * exist, with the time of the last visit as their date. */
+ * Remembering commands can be turned off ("history.commands"); turning it off doesn't clear what's kept. */
 #include "app.h"
 #include "db.h"
-#include "query.h"
-#include "rpath.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +17,7 @@
 #define HIST_KEEP 100
 #define HIST_TEXT 1024              /* longer entries aren't remembered */
 
-typedef struct Entry { char *value, *norm; int64_t at; } Entry;   /* at: db_now() of the last use */
+typedef struct Entry { char *value, *norm; } Entry;
 
 static Entry list[HIST_KINDS][HIST_KEEP];
 static int count[HIST_KINDS];
@@ -58,7 +53,7 @@ static void entry_free(Entry *e) {
 }
 
 /* Puts value at the front of the list in memory, dropping an older copy and the oldest beyond HIST_KEEP. */
-static void remember(HistKind k, char *value, char *norm, int64_t at) {
+static void remember(HistKind k, char *value, char *norm) {
     Entry *L_ = list[k];
     int n = count[k];
     for (int i = 0; i < n; i++)
@@ -72,7 +67,6 @@ static void remember(HistKind k, char *value, char *norm, int64_t at) {
     memmove(&L_[1], &L_[0], sizeof *L_ * (size_t)n);
     L_[0].value = value;
     L_[0].norm = norm;
-    L_[0].at = at;
     count[k] = n + 1;
 }
 
@@ -130,13 +124,13 @@ static bool load_job(sqlite3 *db, void *ctx) {
     (void)ctx;
     sqlite3_stmt *st;
     /* oldest first, each put in front of the last, so the newest ends up first */
-    if (sqlite3_prepare_v2(db, "SELECT kind, value, norm, used_at FROM history ORDER BY used_at", -1, &st, NULL) != SQLITE_OK)
+    if (sqlite3_prepare_v2(db, "SELECT kind, value, norm FROM history ORDER BY used_at", -1, &st, NULL) != SQLITE_OK)
         return false;
     while (sqlite3_step(st) == SQLITE_ROW) {
         const char *v = (const char *)sqlite3_column_text(st, 1), *n = (const char *)sqlite3_column_text(st, 2);
         if (!v || !n || !v[0]) continue;
         char *value = _strdup(v), *norm = _strdup(n);
-        if (value && norm) remember(kind_of((const char *)sqlite3_column_text(st, 0)), value, norm, sqlite3_column_int64(st, 3));
+        if (value && norm) remember(kind_of((const char *)sqlite3_column_text(st, 0)), value, norm);
         else { free(value); free(norm); }
     }
     sqlite3_finalize(st);
@@ -170,9 +164,7 @@ void history_add(HistKind k, const char *value) {
     v[len] = 0;
     char *norm = make_norm(k, v);
     if (!norm) { free(v); return; }
-    int64_t now = db_now();
     if (count[k] && !strcmp(list[k][0].norm, norm) && !strcmp(list[k][0].value, v)) {   /* already the newest */
-        list[k][0].at = now;   /* the database keeps the older time: Recent only shows it until the next start */
         free(v);
         free(norm);
         return;
@@ -180,13 +172,13 @@ void history_add(HistKind k, const char *value) {
     AddJob *a = calloc(1, sizeof *a);
     if (a) {
         a->kind = k;
-        a->at = now;
+        a->at = db_now();
         a->value = _strdup(v);
         a->norm = _strdup(norm);
         if (!a->value || !a->norm) add_done(a);
         else db_post(add_job, a, add_done);   /* refused (closed), it still frees a */
     }
-    remember(k, v, norm, now);
+    remember(k, v, norm);
 }
 
 void history_add_w(HistKind k, const wchar_t *value) {
@@ -199,67 +191,6 @@ int history_count(HistKind k) { return k >= 0 && k < HIST_KINDS ? count[k] : 0; 
 
 const char *history_at(HistKind k, int i) {
     return k >= 0 && k < HIST_KINDS && i >= 0 && i < count[k] ? list[k][i].value : NULL;
-}
-
-uint64_t history_used(HistKind k, int i) {
-    if (k < 0 || k >= HIST_KINDS || i < 0 || i >= count[k] || list[k][i].at <= 0) return 0;
-    return (uint64_t)list[k][i].at * PLAT_FILETIME_PER_MS + PLAT_FILETIME_UNIX_EPOCH;
-}
-
-/* ---- the Recent view ---- */
-
-typedef struct RecentWalk {
-    int n;
-    wchar_t **path;
-    uint64_t *used;
-} RecentWalk;
-
-static void recent_free(void *ctx) {
-    RecentWalk *w = ctx;
-    for (int i = 0; i < w->n; i++) free(w->path[i]);
-    free(w->path);
-    free(w->used);
-    free(w);
-}
-
-/* On the listing's worker: each folder as an item of its parent folder (given in full, so a row opens without a
- * folder of the tab). A folder that is gone, or that is not a folder now, is left out. */
-static uint32_t recent_walk(FsListing *l, void *ctx) {
-    RecentWalk *w = ctx;
-    for (int i = 0; i < w->n; i++) {
-        wchar_t parent[ADDR_MAX];
-        PlatStat st;
-        if (!path_parent(w->path[i], parent, countof(parent))) continue;
-        if (!plat_stat(w->path[i], &st) || !(st.attrs & PLAT_ATTR_DIRECTORY)) continue;
-        if (!fs_walk_folder(l, parent)) break;
-        if (!fs_walk_item(l, path_leaf(w->path[i]), st.attrs, 0, w->used[i] ? w->used[i] : st.written)) break;
-    }
-    return 0;
-}
-
-/* Drive roots are left out (the sidebar lists the drives), and so are remote locations (they cannot be checked
- * without the network). A folder in an archive is not on the disk, so the walk leaves it out. */
-FsListing *history_recent_listing(const FsOptions *o) {
-    RecentWalk *w = calloc(1, sizeof *w);
-    int n = count[HIST_LOCATION];
-    if (!w) return NULL;
-    w->path = calloc((size_t)(n ? n : 1), sizeof *w->path);
-    w->used = calloc((size_t)(n ? n : 1), sizeof *w->used);
-    if (!w->path || !w->used) { recent_free(w); return NULL; }
-    for (int i = 0; i < n; i++) {
-        wchar_t *p = w_dup_u8(list[HIST_LOCATION][i].value);
-        if (!p) continue;
-        if (path_is_root(p) || rpath_is_remote(p)) {
-            free(p);
-            continue;
-        }
-        w->path[w->n] = p;
-        w->used[w->n++] = history_used(HIST_LOCATION, i);
-    }
-    char err[8];
-    Query *q = query_parse("", 0, err, sizeof err);   /* no terms: every item matches */
-    if (!q) { recent_free(w); return NULL; }
-    return fs_search_walk(L"", q, o, recent_walk, w, recent_free);
 }
 
 /* Entries containing text (or starting with it), any capitals, newest first. */

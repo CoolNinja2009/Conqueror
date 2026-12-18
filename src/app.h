@@ -215,8 +215,7 @@ bool shell_can_share(void);                                  /* this Windows has
 
 /* ---- tabs (tabs.c) ------------------------------------------------------------------ */
 
-/* LOC_RECENT: the folders opened last (history.c), as a list of items with no folder of its own. */
-typedef enum LocKind { LOC_HOME = 0, LOC_THISPC, LOC_DIR, LOC_RECENT } LocKind;
+typedef enum LocKind { LOC_HOME = 0, LOC_THISPC, LOC_DIR } LocKind;
 typedef enum ViewMode { VIEW_DETAILS = 0, VIEW_TILES, VIEW_LIST } ViewMode;
 enum { COL_NAME, COL_MODIFIED, COL_TYPE, COL_SIZE, COL_LENGTH, COL_TAGS, COL_GIT, COL_COUNT };
 
@@ -334,8 +333,6 @@ void history_add(HistKind k, const char *value);       /* UTF-8 */
 void history_add_w(HistKind k, const wchar_t *value);
 int  history_count(HistKind k);
 const char *history_at(HistKind k, int i);             /* 0 is the newest */
-uint64_t history_used(HistKind k, int i);              /* when entry i was last used, as a file time (0: not known) */
-FsListing *history_recent_listing(const FsOptions *o); /* the recent folders that still exist, for LOC_RECENT */
 int  history_match(HistKind k, const char *text, bool prefix, const char **out, int max);
 void history_clear(HistKind k);
 void history_clear_closed(void);                       /* the Ctrl+Shift+T list */
@@ -397,7 +394,6 @@ void tab_watch_sort(Tab *t, bool enabled);
 bool  tab_desc(const Tab *t);
 bool  tab_searching(const Tab *t);  /* the view shows search results */
 bool  tab_lists(const Tab *t);      /* the view is a list of items: a folder, or Home searching everywhere */
-bool  tab_results(const Tab *t);    /* each row has its own folder: search results, or Recent */
 bool  tab_content_shown(const Tab *t);   /* ... and they're matches inside files, with snippets */
 void  tab_set_content(Tab *t, bool on);  /* search inside files, or names */
 void  tab_search_cloud(Tab *t);          /* runs this content search again with online-only files (after asking) */
