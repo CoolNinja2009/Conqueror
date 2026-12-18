@@ -3,6 +3,35 @@
 Newest entry first. After each task, add an entry so the next agent can carry on without asking.
 
 ```
+## 2026-12-18, claude, Online cover art for the player and the file list (requested by the owner)
+- Design: `docs/superpowers/specs/2026-12-18-cover-art-design.md`. The owner chose: no writes to music files (the
+  player shows the found cover as if the song had one), no AcoustID, no spotdl. The setting is on by default.
+- New files:
+  - `src/plat/plat_http.h`, `src/plat/win/http.c`: an HTTPS GET with WinHTTP (10-second timeout, size limit).
+  - `src/json.c`, `src/json.h`: a small JSON reader.
+  - `src/covers.c`, `src/covers.h`: the song key (tags, then the file name), the normalise and match rules, iTunes,
+    Deezer and MusicBrainz with the Cover Art Archive, the cache in `<state>\covers\` (`k-` pictures, `f-` file
+    records, `n-` "not found" for 7 days), the setting (`covers\settings.txt`) and the worker thread.
+  - `cmake/covers.cmake` (library `conq_covers`, test `covers`), `tests/test_covers.c` (no network;
+    `CONQUEROR_COVERS_LIVE=1` asks the real sources).
+- Changed: `CMakeLists.txt` (one include line), `src/play/vis.c` (the search after a load of a local song with no
+  album art track; the found picture is the cover of the visualiser; "No cover art found for this song online."),
+  `src/ui_files.c` (song tiles show the cached cover), `src/ui_quick.c` (Quick look of a song), `src/ui_settings.c`
+  (Playback card: "Find cover art online").
+- Match rule: with an artist, the artist and the title must match (equal, or one contains the other); the duration
+  only picks the nearest result (a radio edit gets the album cover). With no artist, the title must be equal and the
+  duration within 10 seconds.
+- Found while testing: the Deezer API gives an empty list for each search in India (`/infos` says `"open":false`),
+  so an empty Deezer list does not count as an answer. MusicBrainz sheds load with 503 and `Retry-After: 1`: one
+  more try after 1.5 seconds.
+- Checked: Debug build of Conqueror and ConquerorPlayer with no warnings. Tests `covers`, `vis` and `check_plat`
+  pass; the live run found the cover and gave "not found" for a song that does not exist. Real player (Particles
+  style, fixtures from ffmpeg, `CONQUEROR_STATE_DIR` under the scratchpad): a tagged song, a song with tags removed
+  and the name "Queen - Bohemian Rhapsody.mp3", and a song that does not exist all gave the correct result.
+  Conqueror's thumbnail view showed the two found covers; the Settings switch writes `find=off`.
+- Open: the file list uses the cache for song tiles only (not the details view). A song with a cover in the file
+  still shows its icon in the tiles, as before. Mute the player in tests (`--mute=yes`): the owner asked for it.
+
 ## 2026-12-17, claude, Conqueror Player: audio visualiser, review fixes (m4-audio-visualiser)
 - Changed: `docs/notes/player-visualiser.md` (the new section "Processor use after the knob fix", new rows and
   text in "A file of 3 hours"), `TASKS.md` (the result line of the item). No source change: the cause of the

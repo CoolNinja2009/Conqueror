@@ -12,6 +12,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include "app.h"
+#include "covers.h"
 #include "icons.h"
 #include "arcview.h"
 #include "posters.h"
@@ -61,6 +62,13 @@ static bool is_picture_ext(const char *ext) {
     static const char *x[] = { "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "tif", "tiff", "avif",
                                "jfif", "tga", "ico", "mp4", "mkv", "mov", "webm", "avi", "wmv", "m4v", "mpg",
                                "mpeg", "ts", "m2ts", "3gp" };
+    for (int i = 0; i < countof(x); i++) if (_stricmp(ext, x[i]) == 0) return true;
+    return false;
+}
+
+static bool is_audio_ext(const char *ext) {
+    static const char *x[] = { "mp3", "m4a", "aac", "flac", "wav", "ogg", "oga", "opus", "wma", "aif", "aiff", "alac",
+                               "ape", "wv", "mka" };
     for (int i = 0; i < countof(x); i++) if (_stricmp(ext, x[i]) == 0) return true;
     return false;
 }
@@ -896,6 +904,16 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                     u8_from_w(decoded, sizeof decoded, poster, -1);
                     img = bare_picture(decoded, .width = options.width, .height = options.height, .still = true);
                 }
+            }
+        } else if (!fs_is_dir(e) && is_audio_ext(e->name + e->ext)) {
+            /* a song: the cover art that the player found online for it (covers.h), when there is one */
+            wchar_t source[ADDR_MAX], cover[2048];
+            tab_entry_path(t, e, source, countof(source));
+            if (covers_cached(source, e->size, e->mtime, cover, countof(cover))) {
+                char decoded[3 * countof(cover)];
+                u8_from_w(decoded, sizeof decoded, cover, -1);
+                float k = bare_pixel_scale();
+                img = bare_picture(decoded, .width = (int)(156 * k), .height = (int)(124 * k), .still = true);
             }
         }
         int64_t len = -1;

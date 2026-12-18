@@ -9,6 +9,7 @@
 #include "icons.h"
 #include "sizes.h"
 #include "db.h"
+#include "covers.h"
 #include "player.h"
 #include "watch.h"
 #include "ui_tags.h"
@@ -259,6 +260,12 @@ static void playback(void) {
         if (toggle(BARE_ID("set_offer"), "Offer to install a player",
                    "When no player is found, offer mpv or VLC in one click.", offer, true))
             db_set_text("player.offer", offer ? "off" : "on");
+        divider();
+        bool covers = covers_enabled();
+        if (toggle(BARE_ID("set_covers"), "Find cover art online",
+                   "For a song with no cover, the player sends its artist and title to iTunes, Deezer and MusicBrainz. "
+                   "Your music files do not change.", covers, true))
+            covers_set_enabled(!covers);
     }
 }
 

@@ -6,6 +6,7 @@
  * picture, the sound player, a font sample, the entries of an archive, the start of a text, or the preview handler
  * of the system (src/plat/win/quick.c) for PDF, Office and the other types that have one. */
 #include "ui_quick.h"
+#include "covers.h"
 #include "ui_commands.h"
 #include "quick.h"
 #include "arcview.h"
@@ -345,6 +346,22 @@ static void view_sound(void) {
     if (st.playing) bare_wake_in(0.25f);
     else if (!st.loaded && !st.failed) bare_wake_in(0.2f);
     BareImage cover = bare_picture(Q.path8, .width = 512, .height = 512, .poster = true);
+    if (!cover && bare_picture_failed(Q.path8, (BarePictureOptions){ .width = 512, .height = 512, .poster = true })) {
+        /* no cover in the file: the cover art that the player found online (covers.h) */
+        static wchar_t seen[ADDR_MAX];
+        static PlatStat st_seen;
+        static bool have_st;
+        if (wcscmp(seen, Q.path)) {
+            wcscpy(seen, Q.path);
+            have_st = plat_stat(Q.path, &st_seen);
+        }
+        wchar_t found[2048];
+        if (have_st && covers_cached(Q.path, st_seen.size, st_seen.written, found, countof(found))) {
+            char found8[3 * countof(found)];
+            u8_from_w(found8, sizeof found8, found, -1);
+            cover = bare_picture(found8, .width = 512, .height = 512);
+        }
+    }
     bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 14) {
         bare_stack(.width = 240, .height = 240, .align = BARE_CENTER, .radius = 14, .color = L.field, .clip = true) {
             if (cover) bare_box(.width = 240, .height = 240, .image = cover, .image_fit = BARE_FIT_COVER);
