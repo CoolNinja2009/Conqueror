@@ -103,6 +103,31 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Milestone 14: git status, the terminal pane and file hashes
+- Plan: `docs/plans/m14-git-terminal.md`. Commits c742d7e (core and tests) and 3306221 (UI).
+- Changed: new core files `src/git.c` (git status on a worker thread, one folder watch for each repository, a
+  cache of repository roots), `src/term.c` (a VT terminal model with a scrollback) and `src/hashes.c` (MD5, SHA-1
+  and SHA-256 on a worker thread). New platform files `src/plat/win/pty.c` (ConPTY) and `src/plat/win/hash.c`
+  (BCrypt). New UI files `src/ui_git.c` (the Git column and the branch chip), `src/ui_term.c` (the terminal pane)
+  and `src/ui_hashes.c` (the Hashes sheet). New commands `:term` (Ctrl+`) and `:hash`, and a "Hashes" row in the
+  context menu of one file. The Git column width is saved with the other widths (`session.c`, `views.c`).
+- Checked (`build-m14-git`, Debug): the build has no warnings. `check_plat` passes. New tests `git` (a disposable
+  repository under %TEMP%), `term` (with a real ConPTY shell) and `hashes` pass. Full ctest: 46 of 47 pass.
+  `script` failed on its memory check (`tests/test_script.c:572`) while recordings loaded the computer, and passed
+  alone. In an earlier `-j4` run, `script` and `edsyntax` failed one time and passed alone. Recordings with `BARE_EVENTS` only, on a disposable
+  repository under %TEMP%, in Liquid and Normal: the Git column (Modified, Added, Untracked, Ignored, the state of a
+  folder from its items), the chip `main ↑1`, `:term` with PowerShell in the folder of the tab, `git status` typed
+  in the pane, Follow folder after a move into a subfolder, a drag of the top edge (the shell gets the new size),
+  `:hash` on a 3-byte file (the known hashes of "abc"), "Matches SHA-256" and "No match", Compute, progress and
+  Cancel on a 629 MB file, and the context menu row.
+- Fixed during the check: a click in the terminal did not give it the keys (Bare keeps the focus only on a field
+  that is declared after `bare_focus` in the frame). A failed git run (for example the time limit on a busy
+  computer) now tries again after 5 s, then after a longer time, up to 60 s.
+- Open: the hashes are in a sheet of their own, because Properties is the Windows dialog (a page there needs a
+  shell extension). Ctrl+` was not checked with scripted keys: `BARE_EVENTS` has no name for that key. No test
+  with real keyboard input was done, because the owner used the desktop. The terminal has no links, no search and
+  no tabs. A shell that does not use PowerShell or cmd does not follow the folder.
+
 ## 2026-12-18, claude, Milestone 14: Quick look, EXIF and ID3 editing, batch image convert and resize
 - Plan: `docs/plans/m14-quick-look.md`. New commands: `:look` (Space), `:meta`, `:image convert`, `:image resize`
   (rows in `src/ui_commands.c`, listed in `docs/notes/commands.md`).
