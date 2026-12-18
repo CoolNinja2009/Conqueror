@@ -144,7 +144,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   database. Owner decisions (2026-12-18, later): the ranker is a hybrid of a neural network and a tree
   model, and the Cleaner engine is developed first as a separate, lightweight project. It is a
   command-line tool in one program file (Go, the preference of the owner), and Conqueror builds its UI over it.
-  The name and the folder of that project are not decided.
+  The tool is Ravager, in `..\Ravager`, with its own repository and `DESIGN.md`. Its first code is in work.
 
 ## 2026-12-18, claude, The flaky tests: script, edsyntax, ops and recover (requested by the owner)
 - Changed: `tests/test_script.c`: `thread_count` counted all threads of the process. Under load a thread of the

@@ -641,7 +641,8 @@ never removes an item, and it never marks an item Safe by itself.
 
 Part A is done in the separate project, not in this repository.
 
-- [ ] `[owner]` Decide the name and the folder of the Cleaner project. The language is Go (owner preference).
+- [x] `[owner]` Decide the name and the folder of the Cleaner project. (2026-12-18: Ravager, in `..\Ravager`, in Go.
+  Its design and its sequence of work are in `..\Ravager\DESIGN.md`.)
 - [ ] `[claude]` **Cleaner research note.** The licenses and rule formats of BleachBit (CleanerML), winapp2.ini,
   kondo, npkill, Czkawka and Bulk Crap Uninstaller, what we can bundle, and the cache, model and session locations
   of the AI tools on Windows. Mark each item that you did not confirm. Documents only.

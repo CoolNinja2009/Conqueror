@@ -1,6 +1,6 @@
 # Milestone 16: Cleaner
 
-Status: design draft (2026-12-18, owner request). No code yet. The Cleaner is a separate command-line tool (see below).
+Status: design draft (2026-12-18, owner request). No code yet. The Cleaner is a separate command-line tool, Ravager (see below).
 Read the spec section "Cleaner" first.
 
 ## Goal
@@ -35,7 +35,9 @@ repository and tests. Then Conqueror builds its UI over it.
   journal and Undo stay the same. The `clean` command of the tool is for use without Conqueror.
 - "Lightweight" means that the program has no large runtime (no Python, no ONNX Runtime). The network is small,
   and the program has its own inference code.
-- Not decided: the name and the folder of the project.
+- The tool is Ravager (`ravager.exe`), in `..\Ravager` (owner). Its design is in `..\Ravager\DESIGN.md`, which
+  has the details of the scanner, the rule pack, the output format and the two models. If this plan and that
+  file disagree about the tool, that file is correct.
 
 ### Commands of the tool (draft)
 
