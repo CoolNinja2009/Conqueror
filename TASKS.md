@@ -643,10 +643,11 @@ Part A is done in the separate project, not in this repository.
 
 - [x] `[owner]` Decide the name and the folder of the Cleaner project. (2026-12-18: Ravager, in `..\Ravager`, in Go.
   Its design and its sequence of work are in `..\Ravager\DESIGN.md`.)
-- [ ] `[claude]` **Cleaner research note.** The licenses and rule formats of BleachBit (CleanerML), winapp2.ini,
+- [x] `[claude]` **Cleaner research note.** The licenses and rule formats of BleachBit (CleanerML), winapp2.ini,
   kondo, npkill, Czkawka and Bulk Crap Uninstaller, what we can bundle, and the cache, model and session locations
-  of the AI tools on Windows. Mark each item that you did not confirm. Documents only.
-- [ ] `[claude]` **Scanner, rule pack and project detectors.** The candidate model, a fast scanner that follows no
+  of the AI tools on Windows. Mark each item that you did not confirm. Documents only. (2026-12-18: done. See
+  `..\Ravager\docs\research.md`.)
+- [x] `[claude]` **Scanner, rule pack and project detectors.** The candidate model, a fast scanner that follows no
   junction, known locations (shader, app, browser, package manager and AI tool caches), marker-file detectors for
   build output with the git-ignore check, and the Safe, Review and Protected groups.
 - [ ] `[claude]` **Orphans and staleness.** The installed apps (the Uninstall keys and the Store packages), folders
