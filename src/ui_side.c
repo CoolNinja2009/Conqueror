@@ -1,4 +1,5 @@
-/* ui_side.c: the navigation pane. Home, pinned folders (pins.c: the known folders until the user changes
+/* ui_side.c: the navigation pane. Home, Recent (a section that opens and closes, with the folders opened last from
+ * history.c; open at the first start), pinned folders (pins.c: the known folders until the user changes
  * the list), This PC and its drives, Network.
  * A selection surface slides to the current location (glass in Liquid). */
 #include "app.h"
@@ -7,6 +8,8 @@
 #include "ui_plugins.h"
 #include "icons.h"
 #include "ui_tags.h"
+#include "db.h"
+#include "rpath.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -22,9 +25,55 @@ typedef struct Item {
     bool enabled;
     float used;                     /* drives: 0..1 full (-1: not a drive, or unknown) */
     bool pinned;
+    int expander;                   /* a section that opens and closes: 1 closed, 2 open (0: not one) */
+    const char *help;               /* the full path, for a row that shows only the name */
 } Item;
 
-static BareRect item_rects[64];
+#define SIDE_MAX 80
+static BareRect item_rects[SIDE_MAX];
+
+/* ---- Recent: the folders opened last ---- */
+
+#define RECENT_SHOW 8
+
+static struct {
+    int n;
+    wchar_t path[RECENT_SHOW][ADDR_MAX];
+    char name[RECENT_SHOW][NAME_MAX_U8], full[RECENT_SHOW][NAME_MAX_U8];
+    const char *head;               /* the newest history entry when the list was made */
+    int count;
+    double at;
+} R;
+static int recent_open = -1;        /* -1: not read from the settings yet */
+
+/* The list changes when the history changes, and each 3 s (a folder that was deleted goes). Drive roots are left out
+ * (Devices lists the drives), and so are remote locations. A folder on this PC must still exist; a network share is
+ * not checked, as a check can wait for the network. */
+static void recent_update(void) {
+    const char *head = history_at(HIST_LOCATION, 0);
+    int count = history_count(HIST_LOCATION);
+    double now = bare_time();
+    if (head == R.head && count == R.count && now - R.at < 3.0) return;
+    R.head = head;
+    R.count = count;
+    R.at = now;
+    R.n = 0;
+    for (int i = 0; i < count && R.n < RECENT_SHOW; i++) {
+        const char *v = history_at(HIST_LOCATION, i);
+        wchar_t *p = R.path[R.n];
+        w_from_u8(p, ADDR_MAX, v, -1);
+        if (!p[0] || path_is_root(p) || rpath_is_remote(p)) continue;
+        bool share = p[0] == L'\\' && p[1] == L'\\';
+        if (!share) {
+            uint32_t a = plat_attrs(p);
+            if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) continue;
+        }
+        u8_from_w(R.name[R.n], NAME_MAX_U8, path_leaf(p), -1);
+        snprintf(R.full[R.n], NAME_MAX_U8, "%s", v);
+        R.n++;
+    }
+    bare_wake_in(3.05f);   /* look again, for a folder deleted outside Conqueror */
+}
 
 static BareColor with_alpha_c(BareColor c, int a) { c.a = (uint8_t)a; return c; }
 
@@ -58,14 +107,15 @@ static bool item(const Item *it, int index, bool selected) {
     bool ring = app.nav_side && ui_nav_ring(NAV_SIDE, it->id);
     if (selected) side_current = it->id;
     bare_row(.id = it->id, .width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 12 + it->indent }, .gap = 10,
-             .a11y = { .role = BARE_ROLE_LIST_ITEM, .selected = selected, .disabled = !it->enabled, .focused = ring },
+             .a11y = { .role = BARE_ROLE_LIST_ITEM, .selected = selected, .disabled = !it->enabled, .focused = ring,
+                       .help = it->help },
              .align = BARE_CENTER, .radius = L.liquid ? L.r_control : 4,
              .color = ui_dnd_hot(it->id) ? L.accent_soft : BARE_CLEAR,
              .border = ring ? 2.0f : ui_dnd_hot(it->id) ? 1.0f : 0,
              .border_color = L.accent, .hover = { .color = selected ? BARE_CLEAR : L.hover }, .press = { .scale = L.liquid ? 0.98f : 0 },
              .cursor = it->enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .animate = L.fast) {
         BareState s = bare_this();
-        if (index < 64) item_rects[index] = s.rect;
+        if (index < SIDE_MAX) item_rects[index] = s.rect;
         if (it->enabled && it->kind == LOC_DIR && it->path) ui_dnd_zone(it->id, s.rect, it->path);
         NavState ns = ui_nav_item(NAV_SIDE, it->id, s.rect);
         clicked = (s.clicked || ns.activate) && it->enabled;
@@ -95,6 +145,7 @@ static bool item(const Item *it, int index, bool selected) {
                 }
             }
         }
+        if (it->expander) ui_icon(it->expander == 2 ? IC_CHEVRON_D : IC_CHEVRON_R, 9, L.faint);
     }
     return clicked;
 }
@@ -106,16 +157,27 @@ void ui_sidebar(void) {
     static Drive drives[26];
     int dn = shell_drives(drives, 26);
 
-    Item items[64];   /* Home, 32 pins, This PC, 26 drives, Network */
+    if (recent_open < 0) recent_open = db_get_bool("side.recent_open", true);
+    if (recent_open) recent_update();
+
+    Item items[SIDE_MAX];   /* Home, Recent and 8 folders, 32 pins, This PC, 26 drives, Network, Recycle Bin */
     int n = 0;
     items[n++] = (Item){ BARE_ID("side_home"), LOC_HOME, NULL, "Home", IC_HOME, icons_object("home", 18), 0, true, -1 };
+    int recent_at = n;
+    items[n++] = (Item){ BARE_ID("side_recent"), LOC_HOME, NULL, "Recent", IC_HISTORY, icons_object("clock", 18), 0, true,
+                         -1, .expander = recent_open ? 2 : 1 };
+    int recent_from = n;
+    for (int i = 0; recent_open && i < R.n; i++)
+        items[n++] = (Item){ BARE_IDI("side_recent_dir", (uint32_t)i), LOC_DIR, R.path[i], R.name[i], IC_FOLDER,
+                             icons_for_location(R.path[i], 18), 14, true, -1, .help = R.full[i] };
+    int recent_to = n;
     int pinned_from = n;
-    for (int i = 0; i < app.pin_count && n < 40; i++)
+    for (int i = 0; i < app.pin_count && n < 48; i++)
         items[n++] = (Item){ BARE_IDI("side_place", (uint32_t)i), LOC_DIR, app.pins[i].path, app.pins[i].name,
                              app.pins[i].glyph, icons_for_pin(app.pins[i].path, app.pins[i].like, 18), 0, true, -1, true };
     int pc_from = n;
     items[n++] = (Item){ BARE_ID("side_pc"), LOC_THISPC, NULL, "This PC", IC_PC, icons_object("pc", 18), 0, true, -1 };
-    for (int i = 0; i < dn && n < 62; i++)
+    for (int i = 0; i < dn && n < SIDE_MAX - 2; i++)
         items[n++] = (Item){ BARE_IDI("side_drive", (uint32_t)i), LOC_DIR, drives[i].root, drives[i].label, IC_DRIVE,
                              icons_for_drive(drives[i].root, (int)drives[i].type, 18), 14, drives[i].ready || drives[i].type == 4,
                              drives[i].total ? 1.0f - (float)((double)drives[i].free / (double)drives[i].total) : -1.0f };
@@ -127,7 +189,11 @@ void ui_sidebar(void) {
     int sel = -1;
     if (ui_safety_recycle_shown()) sel = bin_at;
     for (int i = 0; i < n && sel < 0; i++)
-        if (i != net_from && i != bin_at && here(t, &items[i])) sel = i;
+        if (i != net_from && i != bin_at && i != recent_at && (i < recent_from || i >= recent_to) && here(t, &items[i]))
+            sel = i;
+    /* a folder that is also pinned or a drive is marked there; a recent row marks only a folder that is not */
+    for (int i = recent_from; i < recent_to && sel < 0; i++)
+        if (here(t, &items[i])) sel = i;
 
     bool more_below = false;   /* the list runs past the foot of the pane */
     bare_column(.id = BARE_ID("sidebar"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
@@ -179,7 +245,7 @@ void ui_sidebar(void) {
                     .pad = { L.liquid ? 0.0f : 6.0f, 8, 10, 8 }, .gap = L.liquid ? 2.0f : 1.0f) {
             BareRect col = bare_this().rect;
             BareVec2 sc = bare_this().scroll;
-            int last = n < 64 ? n - 1 : 63;
+            int last = n < SIDE_MAX ? n - 1 : SIDE_MAX - 1;
             more_below = item_rects[last].h > 0 && item_rects[last].y + item_rects[last].h > col.y + col.h + 1;
             ui_nav_reveal(NAV_SIDE, BARE_ID("side_scroll"));
             ui_dnd_clip(col);
@@ -211,6 +277,11 @@ void ui_sidebar(void) {
                 if (item(&items[i], i, i == sel)) {
                     app_end_edit();
                     if (i == bin_at) ui_cmd(UC_RECYCLE, t);
+                    else if (i == recent_at) {   /* opens or closes the section; it goes nowhere */
+                        recent_open = !recent_open;
+                        db_set_bool("side.recent_open", recent_open);
+                        R.head = NULL;   /* read the list again when it opens */
+                    }
                     else if (t) tab_go(t, items[i].kind, items[i].path, NULL);
                 }
             }

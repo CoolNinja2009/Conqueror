@@ -156,19 +156,18 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
-## 2026-12-18, claude, Sidebar: Recent, a view of the folders opened last (owner request)
-- Changed: a new location `LOC_RECENT` (`src/app.h`). `history_recent_listing` in `src/history.c` makes its list with
-  `fs_search_walk`: each recent folder that still exists is an item with its parent folder in full, and the date is
-  the last visit (the history now keeps `used_at` in memory, `history_used`). Drive roots and remote locations are
-  not in the list. `src/tabs.c` gives the title, the list (date, newest first), Up to Home and Refresh; the search
-  box filters by name, as in an archive. The new `tab_results` (rows with their own folder) replaces
-  `tab_searching` for the Folder column, the icons, Open file location and Ctrl+Enter. The row is below Home in
-  `src/ui_side.c`; `src/ui_chrome.c`, `src/ui_panels.c` and `src/session.c` know the new kind.
-- Checked: Conqueror builds in `build-recent` with no warnings in the changed files. Tests db, fs, search, roots,
-  commands, workspace and check_plat pass. Captures (Liquid and Normal, test state folder): Recent shows 4 of 5
-  folders (the deleted one is not shown), Enter opens a row, the breadcrumb is Home > Recent, "al" filters to 2 rows.
-- Open: no palette command opens Recent yet. A workspace saves a Recent tab as Home. The visit time of a folder
-  that is already the newest in the history changes only in memory, so after a restart the older time shows.
+## 2026-12-18, claude, Sidebar: Recent, a section of the folders opened last (owner request)
+- Changed: `src/ui_side.c` has a Recent row below Home with a chevron. A click opens or closes the section, and
+  `side.recent_open` (default on) keeps the state. Open, it shows up to 8 recent folders from `history.c` as rows
+  (name, full path as help). A folder that no longer exists is not shown (checked again each 3 s); drive roots and
+  remote locations are not shown, and network shares are not checked. A recent row is marked as "here" only when
+  no pin or drive is. The sidebar can now hold 80 rows.
+- Removed: the first version of this task made Recent a location of its own (`LOC_RECENT`, a list view). The owner
+  wanted a section in the sidebar, so a later commit removes that view again.
+- Checked: Conqueror builds in `build-recent`. Tests db, fs, search, roots, commands, workspace and check_plat pass.
+  Captures (Liquid and Normal, test state folder): the section is open at start, shows 5 folders (a deleted one is
+  not shown), a click on a row opens the folder, and a click on Recent closes the section.
+- Open: no keyboard key opens or closes the section other than Enter on the Recent row.
 
 ## 2026-12-18, claude, Default file manager: Show in folder, early hide, window in front (owner request)
 - Changed: `src/plat/win/apps/fm_helper.c` (the watch reads the selected item and waits up to 300 ms for it; a
