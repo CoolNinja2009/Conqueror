@@ -92,6 +92,10 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   start; "Make default" set the keys and the watch, and Undo came in the toast. Silent setup into a temporary
   folder: a new install turned it on; an update kept "off" and kept "on"; the uninstall gave the folders back to
   File Explorer. Before the fix, an update followed by an uninstall left the folder command on a removed helper.
+- Live, in the session of the owner (setup from the desktop, the option chosen): the registry has the command
+  of `ConquerorOpen.exe`, "Watch" = 1 and "Decided" = 1. A folder open through the shell started
+  `Conqueror.exe --fm "<folder>"`. Win+E started `Conqueror.exe --fm ":home"`. The Control Panel stayed in File
+  Explorer.
 - Note: PowerShell `Start-Process -Wait` waits for the helper that setup starts. Use
   `[Diagnostics.Process]::Start(...).WaitForExit()` to wait for setup only.
 

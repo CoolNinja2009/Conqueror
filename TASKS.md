@@ -589,11 +589,12 @@ dependencies). No `unsafe` outside its Windows-API module.
   Home and This PC CLSIDs), which shell namespaces must still go to Explorer, what Windows updates have reset, how
   `SHOpenFolderAndSelectItems` and `explorer.exe /select,` behave, and what Files, Directory Opus and XYplorer do (cite
   their docs and issues). Mark anything you couldn't confirm. Documents only. (2026-12-18: done by claude.)
-- [~] `[claude]` Default file manager: the launcher with Explorer fallback, the opt-in setting (per user, or every
+- [x] `[claude]` Default file manager: the launcher with Explorer fallback, the opt-in setting (per user, or every
   user when elevated) and its one-click undo, catching new Explorer windows through `ShellWindows` (measure how long
   the Explorer window flashes), uninstaller cleanup, detecting a reset association, the tray option, and the dialog-jump hotkey. (2026-12-18: built and tested with the private registry
-  copy of the Claude app. Setup turns it on (owner's request), and Conqueror asks at most two times. A test
-  with the real registry of the owner is still open. See `docs/plans/m14-default-fm.md`.)
+  copy of the Claude app. Setup turns it on (owner's request), and Conqueror asks at most two times. Done:
+  the live test in the session of the owner passed. Open: the selection of `SHOpenFolderAndSelectItems`. See
+  `docs/plans/m14-default-fm.md`.)
 - [x] `[claude]` Folder compare and sync with a preview, through the transfer engine and undo; the duplicate finder;
   the disk space map on the folder-size scanner. (2026-12-18: done. See `docs/plans/m14-compare.md`.)
 - [x] `[claude]` Tags and color labels by file ID, the `tag:` filter, smart folders in the sidebar, filter-in-folder
