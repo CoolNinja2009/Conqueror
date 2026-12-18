@@ -194,21 +194,31 @@ void pins_follow_places(void) {
     last = now;
     Place fresh[countof(app.places)];
     int n = shell_places(fresh, countof(fresh));
-    if (n != app.place_count) return;   /* one couldn't be read just now: try again later */
-    bool moved = false;
-    for (int i = 0; i < n; i++) {
-        if (!_wcsicmp(fresh[i].path, app.places[i].path)) continue;
-        app.places[i] = fresh[i];
-        moved = true;
-        for (int k = 0; k < app.pin_count; k++) {
-            if (app.pins[k].place != i) continue;
-            wchar_t *w = w_dup(fresh[i].path);
-            if (!w) continue;
-            free(app.pins[k].path);
-            app.pins[k].path = w;
-        }
+    if (n < app.place_count) return;   /* one couldn't be read just now: try again later */
+    bool changed = n != app.place_count;
+    for (int i = 0; i < n && !changed; i++)
+        if (_wcsicmp(fresh[i].path, app.places[i].path)) changed = true;
+    if (!changed) return;
+    /* A place can also come back: Windows gave no path for it at the start. Then the indexes move, so find the
+       place of each pin again by its key. The keys are fixed strings in shell.c, so they stay valid. */
+    const char *key[MAX_PINS];
+    for (int k = 0; k < app.pin_count; k++) key[k] = app.pins[k].place >= 0 ? app.places[app.pins[k].place].key : NULL;
+    memcpy(app.places, fresh, sizeof fresh[0] * (size_t)n);
+    app.place_count = n;
+    for (int k = 0; k < app.pin_count; k++) {
+        Pin *p = &app.pins[k];
+        /* A pin without a place can be the folder that came back: its path, or the folder's default place. */
+        int place = key[k] ? place_by_key(key[k]) : place_of(p->path);
+        p->place = place;
+        if (place < 0) continue;
+        p->glyph = app.places[place].glyph;
+        if (!_wcsicmp(p->path, app.places[place].path)) continue;
+        wchar_t *w = w_dup(app.places[place].path);
+        if (!w) continue;
+        free(p->path);
+        p->path = w;
     }
-    if (moved) bare_wake();
+    bare_wake();
 }
 
 void pins_move(int i, int delta) {
