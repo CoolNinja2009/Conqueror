@@ -601,7 +601,7 @@ dependencies). No `unsafe` outside its Windows-API module.
   and column quick filters. (2026-12-18: done. See `docs/plans/m14-tags.md`.)
 - [x] `[claude]` Quick look (Space) with preview handlers, images, PDF, fonts, audio and archives; EXIF/ID3 editing;
   batch image convert and resize. (2026-12-18: done. See `docs/plans/m14-quick-look.md`.)
-- [ ] `[claude]` Git status column and branch in the address bar; the ConPTY terminal pane; hashes in Properties.
+- [~] `[claude]` Git status column and branch in the address bar; the ConPTY terminal pane; hashes in Properties.
 - [ ] `[claude]` Locked-file processes through the Restart Manager, Previous Versions, the Recycle Bin view,
   per-operation elevation, cloud file states.
 - [ ] `[claude]` Workspaces, the plugin API on the command registry, portable mode.
