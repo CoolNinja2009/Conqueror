@@ -13,6 +13,7 @@
 void vis_init(void);                 /* after start_mpv: loads the options, starts the feed */
 void vis_shutdown(void);             /* before mpv_terminate_destroy: stops the feed and its ffmpeg */
 void vis_tracks_changed(void);       /* P.tracks has the new track list */
+void vis_idle_changed(void);         /* P.idle has the new value of idle-active */
 void vis_file_loaded(void);          /* MPV_EVENT_FILE_LOADED */
 void vis_seeked(void);               /* MPV_EVENT_SEEK and MPV_EVENT_PLAYBACK_RESTART */
 /* "script-message conqueror-vis <key> <value>": argv has the arguments after "conqueror-vis". */

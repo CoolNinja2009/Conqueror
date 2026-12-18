@@ -414,9 +414,10 @@ static void online_step(void) {
 
 /* ---- the active state ------------------------------------------------------------------------------------------ */
 
-/* Decision 1 and section 2.4: audio-only by the streams of the file, the style is not Off, mpv is not idle. */
+/* Decision 1 and section 2.4: audio-only by the streams of the file, the style is not Off, mpv is not idle.
+ * update only reads P.idle: in a batch of mpv events P.idle can be older than the track list.
+ * vis_idle_changed clears audio_only. */
 static void update(void) {
-    if (P.idle) V.audio_only = false;
     bool want = V.audio_only && V.opt.style != VIS_STYLE_OFF && !P.idle;
     if (want == V.active) return;
     V.active = want;
@@ -446,6 +447,13 @@ void vis_tracks_changed(void) {
         }
         V.audio_only = audio > 0 && video == 0;
     }
+    update();
+}
+
+/* idle-active changed. mpv can give the track list of a new file before it gives idle-active = no (the two changes
+ * in one batch of events), so the track list alone must not decide: this call decides again with the new P.idle. */
+void vis_idle_changed(void) {
+    if (P.idle) V.audio_only = false;   /* mpv has no file: the last track list is not valid for the next file */
     update();
 }
 

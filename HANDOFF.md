@@ -3,6 +3,20 @@
 Newest entry first. After each task, add an entry so the next agent can carry on without asking.
 
 ```
+## 2026-12-18, claude, Fix: the visualiser did not show for some songs (owner report)
+- Cause: mpv gives the changes of `track-list` and `idle-active` in the order in which the player observes them, not
+  in the order in which they occur. When the two changes of a new song came in one batch of events,
+  `vis_tracks_changed` ran with the old `P.idle` (true), and `update` in `src/play/vis.c` cleared `audio_only`. No
+  second track list comes, so the window stayed black (the video window of mpv, with the controls) for that song.
+- Fix: `update` only reads `P.idle`. The new `vis_idle_changed` (`on_property` in `src/play/play.c` calls it for
+  `idle-active`) clears `audio_only` when mpv becomes idle, and decides again with the new value.
+- Checked: a test stops the window thread while mpv loads a song through its IPC pipe, so all events come in one
+  batch. The old player fails in 4 of 4 runs. The new player shows the visualiser in 5 of 5 runs, and keeps it off
+  for a video. A song on the command line: 4 of 4 runs. ConquerorPlayer builds in `build-m4-audiovis`.
+- Open: the owner also saw a black window after the player was in the background. A minimize and restore test showed
+  no second fault (before and after the fix). If the black window comes again, start the player with
+  `CONQUEROR_VIS_STATS=<file>`: no line in the file means that the visualiser is not active.
+
 ## 2026-12-18, claude, Fix: song thumbnails flashed every 5 seconds (owner report)
 - Cause: since 0bccdcf, a song tile asks Bare for the Windows picture of the file first. For a song with no picture in
   it, Bare tries again each 5 seconds; during each try the tile showed the icon in place of the cover from the cache,

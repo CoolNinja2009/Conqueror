@@ -153,7 +153,7 @@ static void on_property(const mpv_event *e) {
     case OB_PLPOS: P.plpos = none ? -1 : (int64_t)d; break;
     case OB_PLCOUNT: P.plcount = none ? 0 : (int64_t)d; break;
     case OB_EOF: P.eof = flag; break;
-    case OB_IDLE: P.idle = flag; break;
+    case OB_IDLE: P.idle = flag; vis_idle_changed(); break;
     case OB_SPEED: P.speed = d; break;
     case OB_CACHE: P.cache = none ? -1 : d; break;
     case OB_DW: P.dw = none ? 0 : (int)d; refit = true; break;
