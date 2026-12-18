@@ -13,6 +13,7 @@
 #define RUN_TIMEOUT_MS 20000
 #define QUIET_MS 400          /* a run starts when no change came for this long */
 #define MIN_GAP_MS 2000       /* and at most once in this time */
+#define RETRY_MS 5000         /* the first wait after a failed run */
 #define UNUSED_MS 30000       /* a repository that no tab showed for this long loses its watch and its result */
 #define MAX_REPOS 32
 
@@ -353,6 +354,7 @@ typedef struct Watched {
     PlatWatch *w;
     uint64_t dirty_at, last_run;
     bool dirty, run_now;
+    int fails;                /* failed runs in a row: the next try waits longer */
 } Watched;
 
 static void post_result(const wchar_t *root, GitStatus *st) {
@@ -422,13 +424,22 @@ static unsigned worker(void *arg) {
         uint32_t timeout = PLAT_FOREVER;
         for (int i = 0; i < wn; i++) {
             bool due = w[i].run_now ||
-                       (w[i].dirty && now - w[i].dirty_at >= QUIET_MS && now - w[i].last_run >= MIN_GAP_MS);
+                       (w[i].dirty && now >= w[i].dirty_at + QUIET_MS && now >= w[i].last_run + MIN_GAP_MS);
             if (due) {
                 w[i].run_now = w[i].dirty = false;
                 char err[160];
                 GitStatus *st = git_run(exe_path, w[i].root, err, (int)sizeof err);
                 w[i].last_run = plat_ticks_ms();
                 post_result(w[i].root, st);   /* NULL: the run failed */
+                if (st) w[i].fails = 0;
+                else {
+                    /* a slow or busy computer can stop a run (the time limit): try again after 5, 10, 20 ... 60 s */
+                    int f = w[i].fails < 4 ? w[i].fails : 4;
+                    uint64_t wait = (uint64_t)RETRY_MS << f;
+                    w[i].fails++;
+                    w[i].dirty = true;
+                    w[i].dirty_at = w[i].last_run + (wait < 60000 ? wait : 60000) - QUIET_MS;
+                }
                 now = plat_ticks_ms();
             } else if (w[i].dirty) {
                 uint64_t at = w[i].dirty_at + QUIET_MS, gap = w[i].last_run + MIN_GAP_MS;

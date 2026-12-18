@@ -9,6 +9,8 @@
 #include "ui_rules.h"
 #include "ui_quick.h"
 #include "sizes.h"
+#include "ui_term.h"
+#include "ui_hashes.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -397,6 +399,7 @@ void ui_main(void) {
             if (split) panes();
             else if (tab_lists(t)) ui_folder(t);
             else ui_places(t);
+            ui_term_pane();   /* the terminal, when it is open (ui_term.c) */
             status_line(t);
         }
         return;
@@ -408,6 +411,8 @@ void ui_main(void) {
         ui_header();
         if (split) panes();
         else pane_content(t, 0);
+        ui_term_pane();   /* the terminal, when it is open (ui_term.c) */
+        panel.h -= ui_term_height();   /* the dock stays above the terminal */
         dock(t, panel);
     }
 }
@@ -781,6 +786,7 @@ void ui_overlays(void) {
     ui_vedit_sheet();
     ui_download_sheet();
     ui_tools_sheet();
+    ui_hashes_sheet();
     ui_ctx_overlay();
     ui_sizes_overlay();
     ui_palette();

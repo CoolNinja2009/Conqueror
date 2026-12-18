@@ -9,6 +9,8 @@
 #include "ui_tags.h"
 #include "ui_fm.h"
 #include "ui_quick.h"
+#include "ui_term.h"
+#include "ui_hashes.h"
 #include "quick.h"
 #include "icons.h"
 #include "plat/plat_ui.h"
@@ -27,6 +29,7 @@ static const char *const stop_choices[] = { "all", NULL };
 static const char *const ui_choices[] = { "show", "hide", NULL };
 static const char *const label_choices[] = { "red", "orange", "yellow", "green", "blue", "purple", "gray", "none", NULL };
 static const char *const fm_scopes[] = { "all", NULL };
+static const char *const term_choices[] = { "open", "close", NULL };
 
 #define PATHS(name) { name, CMD_ARG_PATH, false, true, NULL }
 #define FOLDER_OPT(name) { name, CMD_ARG_FOLDER, true, false, NULL }
@@ -400,6 +403,13 @@ static const CmdDef table[] = {
       "Makes a smaller copy of the selected pictures in the same format: :image resize 1920x1080. The old files do not "
       "change.", "", IC_PICTURES, SEL,
       { { "size", CMD_ARG_TEXT, true, false, NULL }, { "quality", CMD_ARG_TEXT, true, false, NULL } }, 2 },
+    /* the terminal pane and file hashes (ui_term.c, ui_hashes.c) */
+    { UC_TERM_PANE, "term", NULL, "Terminal pane",
+      "Opens or closes the terminal at the bottom of the window. The terminal starts in the folder of the tab.",
+      "Ctrl+`", IC_CMD, 0, { { "state", CMD_ARG_CHOICE, true, false, term_choices } }, 1 },
+    { UC_HASH, "hash", NULL, "Hashes",
+      "Shows the MD5, SHA-1 and SHA-256 hashes of a file. Paste a hash into the sheet to compare it with the file.", "",
+      IC_LOCK, SEL, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -544,7 +554,7 @@ static bool disk_only(int id) {
     case UC_TERMINAL: case UC_PROMPT: case UC_CODE: case UC_FOLDER_PROPERTIES: case UC_PROPERTIES: case UC_NEW_FOLDER:
     case UC_SIZE_CALC: case UC_SIZE_RECALC: case UC_SEARCH_INCLUDE: case UC_CONTENTS: case UC_WATCHED: case UC_UNWATCH:
     case UC_PLAY: case UC_PLAY_OVER: case UC_MORE: case UC_CUT: case UC_COPY: case UC_COPY_PATH: case UC_OPEN_WITH:
-    case UC_FOLDER_ICON:
+    case UC_FOLDER_ICON: case UC_HASH:
         return true;
     default:
         return false;
@@ -722,6 +732,11 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         } else {
             ok = ui_quick_run(id, t, NULL, 0, NULL, 0);
         }
+        break;
+    case UC_TERM_PANE: ok = ui_term_run(id, t, argv, argc); break;
+    case UC_HASH:   /* the typed path, else the first selected file */
+        items_get(&it, t, paths, n, argv, argc, 0);
+        ok = ui_hashes_run(it.n ? it.list[0] : NULL);
         break;
     case UC_META: case UC_IMAGE_CONVERT: case UC_IMAGE_RESIZE:   /* the words are the values: the items are the menu's or the selection */
         items_get(&it, t, paths, n, NULL, 0, 0);

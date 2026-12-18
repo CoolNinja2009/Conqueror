@@ -215,7 +215,7 @@ bool shell_can_share(void);                                  /* this Windows has
 
 typedef enum LocKind { LOC_HOME = 0, LOC_THISPC, LOC_DIR } LocKind;
 typedef enum ViewMode { VIEW_DETAILS = 0, VIEW_TILES, VIEW_LIST } ViewMode;
-enum { COL_NAME, COL_MODIFIED, COL_TYPE, COL_SIZE, COL_LENGTH, COL_TAGS, COL_COUNT };
+enum { COL_NAME, COL_MODIFIED, COL_TYPE, COL_SIZE, COL_LENGTH, COL_TAGS, COL_GIT, COL_COUNT };
 
 typedef struct Visit {
     LocKind kind;

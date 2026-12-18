@@ -523,6 +523,13 @@ static void items_menu(Tab *t) {
         ui_cmd_on(UC_PROPERTIES, t, (const wchar_t *const *)paths, n);
         return;
     }
+    /* the hashes of one file on disk (ui_hashes.c) */
+    if (C.kind == CTX_ITEMS && n == 1 && any_file && !any_dir && t && !t->arc && !t->remote &&
+        row("cx_hash", IC_LOCK, "Hashes", "", true)) {
+        close_menu();
+        ui_cmd_on(UC_HASH, t, (const wchar_t *const *)paths, 1);
+        return;
+    }
     int nr = ui_rules_context_count();   /* context rules that match all the items: before "Show more options" */
     if (nr > 0) {
         sep();

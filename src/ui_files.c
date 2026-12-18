@@ -20,6 +20,7 @@
 #include "play/thumbs.h"
 #include "ui_commands.h"
 #include "ui_tags.h"
+#include "ui_git.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -301,14 +302,17 @@ static bool folder_state(Tab *t) {
 
 /* ---- details --------------------------------------------------------------------------------------- */
 
-static const char *col_names[COL_COUNT] = { "Name", "Date modified", "Type", "Size", "Length", "Tags" };
+static const char *col_names[COL_COUNT] = { "Name", "Date modified", "Type", "Size", "Length", "Tags", "Git" };
 static const FsSort col_sort[4] = { FS_SORT_NAME, FS_SORT_DATE, FS_SORT_TYPE, FS_SORT_SIZE };
 /* search results show where each one is in place of its type */
 static const char *col_name(const Tab *t, int c) { return c == 2 && tab_searching(t) ? "Folder" : col_names[c]; }
 static FsSort col_order(const Tab *t, int c) { return c == 2 && tab_searching(t) ? FS_SORT_FOLDER : col_sort[c]; }
 
-/* Length and Tags show when they are on (and Tags when one or more items have a tag or a label). */
-static bool col_shown(int c) { return c == COL_LENGTH ? app.show_length : c == COL_TAGS ? ui_tags_column_shown() : true; }
+/* Length and Tags show when they are on (and Tags when one or more items have a tag or a label). Git shows when the
+ * folder is in a repository (ui_git.c). */
+static bool col_shown(const Tab *t, int c) {
+    return c == COL_LENGTH ? app.show_length : c == COL_TAGS ? ui_tags_column_shown() : c == COL_GIT ? ui_git_column_shown(t) : true;
+}
 static bool col_right(int c) { return c == COL_SIZE || c == COL_LENGTH; }
 
 /* The quick filter button of a column (ui_tags.c): shows on a hovered header, or while the column filters. Its
@@ -342,8 +346,8 @@ static void header(Tab *t) {
     bare_row(.id = PID("header"), .width = BARE_GROW, .height = 30, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER,
              .clip = true, .a11y = { .role = BARE_ROLE_HEADER, .label = "Columns" }) {
         for (int c = 0; c < COL_COUNT; c++) {
-            if (!col_shown(c)) continue;
-            bool sortable = c != COL_LENGTH && c != COL_TAGS;
+            if (!col_shown(t, c)) continue;
+            bool sortable = c != COL_LENGTH && c != COL_TAGS && c != COL_GIT;
             bool on = sortable && !t->last_watched && tab_sort(t) == col_order(t, c);
             bare_row(.id = PIDI("col", c), .width = t->col_w[c], .height = 28, .align = BARE_CENTER,
                      .a11y = { .role = BARE_ROLE_HEADER_ITEM, .label = col_name(t, c), .disabled = !sortable,
@@ -609,6 +613,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                     }
                 }
                 if (ui_tags_column_shown()) ui_tags_cell(tagged ? tag.tags : "", t->col_w[COL_TAGS]);
+                if (ui_git_column_shown(t)) ui_git_cell(ui_git_of(t, e), t->col_w[COL_GIT]);
             }
         }
         if (rh > L.row_h) {
@@ -1057,6 +1062,7 @@ static void tiles(Tab *t) {
 void ui_folder(Tab *t);
 void ui_folder(Tab *t) {
     ui_tags_tick();
+    ui_git_tick();   /* new git results (ui_git.c) */
     ui_tags_filter_bar(t);   /* the folder filter (ui_tags.c) */
     if (folder_state(t)) return;
     if (t->mode == VIEW_TILES) tiles(t);

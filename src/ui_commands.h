@@ -63,6 +63,8 @@ typedef enum UiCmd {
     UC_CONNECT,
     /* Quick look, metadata and the image convert (ui_quick.c) */
     UC_QUICK, UC_META, UC_IMAGE_CONVERT, UC_IMAGE_RESIZE,
+    /* the terminal pane and file hashes (ui_term.c, ui_hashes.c) */
+    UC_TERM_PANE, UC_HASH,
     UC_COUNT
 } UiCmd;
 

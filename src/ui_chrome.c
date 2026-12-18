@@ -8,6 +8,7 @@
 #include "icons.h"
 #include "remoteview.h"
 #include "rpath.h"
+#include "ui_git.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -601,6 +602,7 @@ void ui_toolbar(void) {
                 if (bare_box(.id = BARE_ID("addr_empty"), .width = BARE_GROW, .height = 28,
                              .cursor = BARE_CURSOR_TEXT).clicked)
                     app_begin_edit();
+                ui_git_branch(t, false);   /* the branch, when the folder is in a git repository (ui_git.c) */
             }
         }
         bare_box(.width = 4);
@@ -942,6 +944,10 @@ void ui_header(void) {
                 }
                 bare_text(summary, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
+                if (t->kind == LOC_DIR && !app.editing) {   /* the git branch (ui_git.c) */
+                    bare_box(.width = 8);
+                    ui_git_branch(t, true);
+                }
             }
         }
         search_pill(t, app.win.x > 1100 ? 240.0f : 180.0f);

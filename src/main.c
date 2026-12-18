@@ -17,6 +17,9 @@
 #include "ui_tags.h"
 #include "ui_fm.h"
 #include "ui_quick.h"
+#include "ui_term.h"
+#include "ui_hashes.h"
+#include "git.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -451,7 +454,7 @@ bool app_sheet_open(void) {
     return ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_arc_sheet_open() || ui_remote_sheet_open() || ui_history_sheet_open() ||
            ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || ui_icons_open_now() || app.review_open || ui_ctx_open() ||
            ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open() || ui_vedit_sheet_open() ||
-           ui_download_sheet_open() || ui_tools_sheet_open() || ui_quick_open_now();
+           ui_download_sheet_open() || ui_tools_sheet_open() || ui_quick_open_now() || ui_hashes_open();
 }
 
 static void shortcuts(void) {
@@ -491,6 +494,8 @@ static void shortcuts(void) {
     bool in_field = f == BARE_ID("address") || f == BARE_ID("search") || ui_tags_field(f);   /* ui_tags: the folder filter */
     /* The editor has the keys (the workspace is shown, or an editor has the focus): its own keys first (Ctrl+S,
      * Ctrl+W, Ctrl+F, ...), and below the file-list keys do nothing (Delete, F2, type-to-select, Ctrl+Z). */
+    /* The terminal pane has all keys while it has the focus; Ctrl+` opens or closes it from anywhere (ui_term.c). */
+    if (ui_term_keys()) return;
     bool coder = !in_field && ui_coder_owns_keys();
     if (coder && ui_coder_keys()) return;
     /* The video editor workspace has the keys while it shows (ui_vedit.c): Space, S, Delete, Ctrl+Z, ... */
@@ -611,7 +616,7 @@ typedef struct Saved {
 static Saved saved;
 
 static const char *col_keys[COL_COUNT] = { "columns.name", "columns.modified", "columns.type", "columns.size", "columns.length",
-                                           "columns.tags" };
+                                           "columns.tags", "columns.git" };
 
 static Saved now_chosen(void) {
     Saved s = { app.appear, app.follow_system_theme, app.dark, app.clear_glass, app.opaque_glass, app.show_hidden,
@@ -834,6 +839,7 @@ int main(void) {
     app.restore_session = true;
     app.col_w[COL_NAME] = 320; app.col_w[COL_MODIFIED] = 170; app.col_w[COL_TYPE] = 150;
     app.col_w[COL_SIZE] = 100; app.col_w[COL_LENGTH] = 90; app.col_w[COL_TAGS] = 160;
+    app.col_w[COL_GIT] = 120;
     settings_load();
     mark("settings");
     /* Setup that needs no window, before it: it runs while the GPU device is made. */
@@ -936,6 +942,9 @@ int main(void) {
     history_free();
     ui_vedit_quit();                /* the export, the probes, the scans and the preview stop; before ui_files_quit */
     ui_quick_quit();                /* the sound, the preview handler and a convert stop */
+    ui_term_quit();                 /* the shell ends */
+    ui_hashes_quit();               /* a hash job stops */
+    git_quit();                     /* the git worker stops */
     ui_files_quit();
     ui_arc_quit();                  /* stops archive jobs; their temporary files go */
     ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */
