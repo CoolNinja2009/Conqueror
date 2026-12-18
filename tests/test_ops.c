@@ -373,16 +373,38 @@ TEST(permanent_delete_has_no_path) {
     CHECK(!there(L"gone for good.txt"));
 }
 
-/* The descendants of pid, in the order of a walk from pid. */
+/* The creation time of a process, 0 when it cannot be read (it ended, or no access). */
+static ULONGLONG created_of_pid(DWORD pid) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return 0;
+    FILETIME c, e, k, u;
+    ULONGLONG t = GetProcessTimes(h, &c, &e, &k, &u) ? ((ULONGLONG)c.dwHighDateTime << 32) | c.dwLowDateTime : 0;
+    CloseHandle(h);
+    return t;
+}
+
+/* The descendants of pid, in the order of a walk from pid. Windows gives the id of an ended process to a new process
+ * again, and a process keeps the parent id of a parent that ended: so a process that is older than its "parent" is
+ * not a child of it. Without this check, an unrelated process of the computer was in the list (the test then
+ * waited for it and failed, and it could end that process). */
 static int descendants(DWORD pid, DWORD *out, int cap) {
     int n = 0;
+    ULONGLONG made[16];
+    ULONGLONG root = created_of_pid(pid);
+    if (!root || cap > 16) return 0;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return 0;
     for (int k = -1; k < n && n < cap; k++) {
         DWORD parent = k < 0 ? pid : out[k];
+        ULONGLONG parent_made = k < 0 ? root : made[k];
         PROCESSENTRY32W e = { sizeof e };
-        for (BOOL ok = Process32FirstW(snap, &e); ok && n < cap; ok = Process32NextW(snap, &e))
-            if (e.th32ParentProcessID == parent && e.th32ProcessID != pid) out[n++] = e.th32ProcessID;
+        for (BOOL ok = Process32FirstW(snap, &e); ok && n < cap; ok = Process32NextW(snap, &e)) {
+            if (e.th32ParentProcessID != parent || e.th32ProcessID == pid) continue;
+            ULONGLONG c = created_of_pid(e.th32ProcessID);
+            if (!c || c < parent_made) continue;   /* a reused id: not a child */
+            made[n] = c;
+            out[n++] = e.th32ProcessID;
+        }
     }
     CloseHandle(snap);
     return n;

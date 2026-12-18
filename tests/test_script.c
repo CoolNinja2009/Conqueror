@@ -7,6 +7,7 @@
 
 #include <crtdbg.h>
 #include <tlhelp32.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -101,6 +102,29 @@ static void expect_fail(const char *text, const ScriptLimits *lim, const char *p
     free(r);
 }
 
+/* True when the thread starts in the code of this program (the main thread and the threads of plat_thread_start).
+ * The threads of the Windows thread pool and of the loader start in ntdll.dll, and Windows starts and ends them at
+ * any time: under load one of them ended while the script thread still ran, and the leak check ran too early. */
+typedef LONG (NTAPI *QueryThread)(HANDLE, int, void *, ULONG, ULONG *);
+static bool own_thread(DWORD id) {
+    static QueryThread query;
+    static uintptr_t lo, hi;
+    if (!query) {
+        query = (QueryThread)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread");
+        const BYTE *base = (const BYTE *)GetModuleHandleW(NULL);
+        const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+        lo = (uintptr_t)base;
+        hi = lo + nt->OptionalHeader.SizeOfImage;
+    }
+    HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (!h) return true;   /* unknown: count it */
+    void *at = NULL;
+    bool known = query && query(h, 9 /* ThreadQuerySetWin32StartAddress */, &at, sizeof at, NULL) >= 0;
+    CloseHandle(h);
+    return !known || ((uintptr_t)at >= lo && (uintptr_t)at < hi);
+}
+
+/* The threads of this program (see own_thread), not the system threads in the process. */
 static int thread_count(void) {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     if (snap == INVALID_HANDLE_VALUE) return -1;
@@ -108,7 +132,8 @@ static int thread_count(void) {
     te.dwSize = sizeof te;
     int n = 0;
     DWORD pid = GetCurrentProcessId();
-    if (Thread32First(snap, &te)) do { if (te.th32OwnerProcessID == pid) n++; } while (Thread32Next(snap, &te));
+    if (Thread32First(snap, &te))
+        do { if (te.th32OwnerProcessID == pid && own_thread(te.th32ThreadID)) n++; } while (Thread32Next(snap, &te));
     CloseHandle(snap);
     return n;
 }

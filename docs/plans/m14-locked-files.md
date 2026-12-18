@@ -63,7 +63,8 @@ recovery".
    (`<TargetUrl>`, unconfirmed: only documented by examples). The copies are in `<target>\Data\<drive letter>\...`
    with the time in the name: `name (2026_12_18 10_00_00 UTC).ext`.
 3. The view lists the versions of the file or folder: the time of the change, the size and the source. Two
-   versions with the same time and size are one row (Explorer does the same).
+   versions of a file with the same time and size are one row (Explorer does the same). A folder has one row for
+   each restore point, because the time of a folder does not change when a file in it changes.
 4. Open opens the version (a read-only copy). Copy to asks for a folder and copies the version there through the
    transfer engine. Restore moves the current item to the Recycle Bin, then copies the version into its place
    through the transfer engine. Ctrl+Z undoes it (`ui_undo_replace`, as for the Replace of the video editor).

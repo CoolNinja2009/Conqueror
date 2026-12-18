@@ -221,10 +221,17 @@ TEST(versions_from_roots) {
         CHECK(l.items[1].taken == filetime_of(2026, 11, 21, 8, 0, 0) || l.items[1].taken == filetime_of(2026, 11, 20, 8, 0, 0));
     }
     ver_free(&l);
-    /* a folder: the snapshots only */
+    /* a folder: the snapshots only, one row for each, also when the folder times are the same as the folder now
+     * (the time of a folder does not change when a file in it changes) */
     fx_path(p, L"vol\\docs");
-    CHECK(ver_list_roots(p, vol, roots, 3, fh, &l) >= 1);
-    CHECK(l.count == 0 || l.items[0].dir);
+    wchar_t d[MAX_PATH * 2];
+    set_written(p, t_now);
+    fx_path(d, L"s1\\docs");
+    set_written(d, t_now);
+    fx_path(d, L"s2\\docs");
+    set_written(d, t_now);
+    CHECK(ver_list_roots(p, vol, roots, 3, fh, &l) == 2);
+    CHECK(l.count == 2 && l.items[0].dir && l.items[1].dir);
     ver_free(&l);
     /* not on that volume */
     CHECK(ver_list_roots(L"Q:\\x.txt", vol, roots, 3, fh, &l) == 0);

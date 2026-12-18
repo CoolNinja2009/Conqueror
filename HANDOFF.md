@@ -103,6 +103,28 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, The flaky tests: script, edsyntax, ops and recover (requested by the owner)
+- Changed: `tests/test_script.c`: `thread_count` counted all threads of the process. Under load a thread of the
+  Windows thread pool or the loader ended while the abandoned script thread still ran, `threads_back` became true
+  too early, and the leak check (line 572) found the Lua state (403 KB). It now counts only the threads that start
+  in the code of the test program (`NtQueryInformationThread`, the start address), not the system threads.
+  `tests/test_edsyntax.c`: the budget checks used the wall clock, which also counts the time when other programs
+  run. They now use the run time of the thread (`QueryThreadCycleTime`). One step of tree-sitter near the end of
+  a parse (the root node of the 19,000 top-level items) has no progress callback, and the call after it ends that
+  work: these two calls have limits of their own (50 ms and 20 ms), and all other calls must end within 2 ms of
+  the 4 ms budget. `tests/test_ops.c`: `descendants` took a process with a reused parent id as a child (an
+  unrelated process of the computer could be waited for, and ended by the test). It now checks the creation times,
+  as `kill_tree` in `src/plat/win/proc.c` does. `src/recover.c`: a folder version was dropped when the folder time
+  was the same as the folder now, but a folder time does not change when a file in it changes. Now a folder keeps
+  one row for each restore point (found when `recover` failed one time in a `-j8` run). The plan and
+  `tests/test_recover.c` were changed to match.
+- Checked (`build-m14-safe`, Debug, no warnings): `script` failed 1 time in 18 runs with 6 copies at the same time
+  before the fix, and 0 times in 30 such runs after it. With the final tests, 4 rounds of 6 copies each of `ops`
+  and `edsyntax`, 3 of `script` and 1 of `recover` at the same time: all 64 runs passed, and the slowest
+  `edsyntax` step was 18.2 ms. Full ctest: 5 runs one test at a time and 10 runs with `-j8`, all 48 of 48 passed.
+- Open: the `ops` failure of an earlier session was not reproduced (no log of it was kept). The race in
+  `descendants` is the only cause that I found in the test.
+
 ## 2026-12-18, claude, Milestone 14: locked files, Previous versions, the Recycle Bin view, elevation, cloud states
 - Plan: `docs/plans/m14-locked-files.md`. Commit 58ddefe has the core and the tests. The next commit has the UI.
 - Changed: new core files `src/recover.c` (the Recycle Bin records `$I` v1 and v2, the list, File History names,

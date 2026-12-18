@@ -308,13 +308,15 @@ int ver_list_roots(const wchar_t *path, const wchar_t *volume, const wchar_t *co
         }
     }
     if (out->count > 1) qsort(out->items, (size_t)out->count, sizeof *out->items, by_time);
-    /* one row for each change: leave out a copy that is the same as the item now or as a newer copy */
+    /* one row for each change of a file: leave out a copy that is the same (time and size) as the file now or as a
+     * newer copy. A folder keeps one row for each restore point, because the time of a folder does not change when
+     * a file in it changes. */
     int k = 0;
     for (int i = 0; i < out->count; i++) {
         VerItem *it = &out->items[i];
-        bool same = have_now && it->time == now.written && (it->dir || it->size == now.size);
-        for (int j = 0; !same && j < k; j++)
-            same = out->items[j].time == it->time && out->items[j].size == it->size && out->items[j].dir == it->dir;
+        bool same = !it->dir && have_now && it->time == now.written && it->size == now.size;
+        for (int j = 0; !same && !it->dir && j < k; j++)
+            same = !out->items[j].dir && out->items[j].time == it->time && out->items[j].size == it->size;
         if (same) { free(it->path); continue; }
         out->items[k++] = *it;
     }

@@ -300,6 +300,32 @@ TEST(spans_after_edit) {
 
 /* ---- the time budget ------------------------------------------------------------------------------------------- */
 
+/* The time that this thread ran, in ms, for the budget checks. The wall clock also counts the time when Windows
+ * runs other threads: under load (a parallel ctest) one call then took more than the limit, and the test failed.
+ * The cycles of the thread count only the time that it ran. They are changed to ms with the ratio of a short busy
+ * loop; the largest ratio of five loops is the one with the least time away from the processor. */
+static double cycles_per_ms;
+static void calibrate_cycles(void) {
+    LARGE_INTEGER f, a, b;
+    QueryPerformanceFrequency(&f);
+    for (int k = 0; k < 5; k++) {
+        ULONG64 c0 = 0, c1 = 0;
+        QueryPerformanceCounter(&a);
+        QueryThreadCycleTime(GetCurrentThread(), &c0);
+        do QueryPerformanceCounter(&b); while ((double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)f.QuadPart < 10.0);
+        QueryThreadCycleTime(GetCurrentThread(), &c1);
+        double r = (double)(c1 - c0) * (double)f.QuadPart / (1000.0 * (double)(b.QuadPart - a.QuadPart));
+        if (r > cycles_per_ms) cycles_per_ms = r;
+    }
+    CHECK(cycles_per_ms > 0);   /* else the checks of the budget would pass with no measure */
+}
+static ULONG64 cycles_now(void) {
+    ULONG64 c = 0;
+    QueryThreadCycleTime(GetCurrentThread(), &c);
+    return c;
+}
+static double ran_ms(ULONG64 c0) { return cycles_per_ms > 0 ? (double)(cycles_now() - c0) / cycles_per_ms : 0; }
+
 TEST(large_text_in_parts) {
     const char *unit = "int f%05d(int a) { return a * 2 + %d; /* note */ }\n";
     size_t cap = 1100 * 1024, len = 0;
@@ -313,19 +339,37 @@ TEST(large_text_in_parts) {
     EdText t = text_of(&d);
     LARGE_INTEGER f, a, b;
     QueryPerformanceFrequency(&f);
-    int calls = 0;
-    double worst = 0;
+    enum { MAX_CALLS = 100000 };
+    float *ran = malloc(sizeof *ran * MAX_CALLS);
+    int calls = 0, slow = 0;
+    double worst_wall = 0;
     bool more = true;
-    while (more && calls < 100000) {
+    calibrate_cycles();
+    while (ran && more && calls < MAX_CALLS) {
         QueryPerformanceCounter(&a);
+        ULONG64 c0 = cycles_now();
         more = edsyntax_work(s, &t, 4);
+        ran[calls] = (float)ran_ms(c0);
         QueryPerformanceCounter(&b);
         double ms = (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)f.QuadPart;
-        if (ms > worst) worst = ms;
+        if (ms > worst_wall) worst_wall = ms;
+        if (ran[calls] > ran[slow]) slow = calls;
         calls++;
     }
-    printf("  %zu bytes, %d lines: %d calls, the slowest %.2f ms\n", d.len, d.lines, calls, worst);
-    CHECK(!more && calls > 1 && worst < 20.0);
+    /* The progress callback of tree-sitter stops a call near its budget. One step near the end has no callback: the
+     * node of the whole file is made from its 19,000 top-level items at once (about 11 ms on a quiet computer, and
+     * up to two times that while other programs share the processor), and the call after it ends that work (about
+     * 5 ms, and up to 9 ms). These two calls have limits of their own. All other calls end within 2 ms of the
+     * budget. */
+    int over = 0;
+    for (int i = 0; ran && i < calls; i++)
+        if (i != slow && i != slow + 1 && ran[i] > 4 + 2) over++;
+    double after = ran && slow + 1 < calls ? ran[slow + 1] : 0;
+    printf("  %zu bytes, %d lines: %d calls, the slowest %.2f ms (call %d, %.2f ms on the wall clock), the next "
+           "%.2f ms, %d other calls over the budget\n", d.len, d.lines, calls, ran ? ran[slow] : 0.0, slow, worst_wall,
+           after, over);
+    CHECK(ran && !more && calls > 1 && over == 0 && ran[slow] < 50.0 && after < 20.0);
+    free(ran);
     CHECK(tok_at(s, &d, d.lines / 2, 0) == ED_TOK_TYPE);
     QueryPerformanceCounter(&a);
     EdSpan sp[64];
@@ -429,16 +473,21 @@ TEST(symbols_in_parts) {
     EdSymbolScan *sc = edsyntax_scan_new(s);
     CHECK(sc != NULL);
     int n2 = 0, calls = 0, r = 1;
-    double worst = 0;
+    double worst = 0, worst_wall = 0;
+    calibrate_cycles();
     while (sc && r == 1 && calls < 100000) {
         QueryPerformanceCounter(&a);
+        ULONG64 c0 = cycles_now();
         r = edsyntax_scan_step(sc, s, &t, parts, CAP, &n2, 4.0);
+        double ran = ran_ms(c0);
         QueryPerformanceCounter(&b);
         double ms = (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)f.QuadPart;
-        if (ms > worst) worst = ms;
+        if (ran > worst) worst = ran;
+        if (ms > worst_wall) worst_wall = ms;
         calls++;
     }
-    printf("  %zu bytes: %d symbols in %d calls, the slowest %.2f ms\n", d.len, n2, calls, worst);
+    printf("  %zu bytes: %d symbols in %d calls, the slowest %.2f ms (%.2f ms on the wall clock)\n", d.len, n2, calls,
+           worst, worst_wall);
     CHECK(r == 0 && n1 == CAP && n2 == n1 && calls > 1 && worst < 16.0);
     bool same = n1 == n2;
     for (int i = 0; same && i < n1; i++)
