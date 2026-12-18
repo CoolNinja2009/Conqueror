@@ -213,7 +213,7 @@ TEST(smoothing_and_peaks) {
 
     /* The three fall speeds, and the peaks above the levels. */
     static const VisFall falls[] = { VIS_FALL_FAST, VIS_FALL_NORMAL, VIS_FALL_SLOW };
-    static const float ks[] = { 8, 5, 2.5f };
+    static const float ks[] = { 20, 12, 6 };
     float after[3];
     bool peak_ok = true;
     for (int j = 0; j < 3; j++) {

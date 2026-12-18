@@ -115,11 +115,12 @@ another workflow. Read it again just before the edit.
 - `VisAnalyser` holds the state: `level[320]`, `peak[320]`, the gain, the bass envelope, the beat state.
   `vis_analyse(a, samples, rate, nbands, dt, opt, playing, out)` fills `VisAudio { level[], peak[], nbands, bass,
   beat, rms }`.
-  - Level: `v = clamp01((db + 62 + gain) / 56)`. Rise: `level += (v - level) * min(1, dt * 40)`. Fall:
-    `level *= exp(-dt * k)`, k = 8 (Fast), 5 (Normal), 2.5 (Slow). `dt == 0` sets the level at once.
-  - Peaks: `peak = max(peak - dt * 0.4, level)`. Peak hold off: no peak marks.
+  - Level (changed 2026-12-18 for a stronger response): `lin = clamp01((db + 26 + gain) / 18)`, `v = lin * lin`.
+    Rise: `level += (v - level) * min(1, dt * 60)`. Fall: `level *= exp(-dt * k)`, k = 20 (Fast), 12 (Normal),
+    6 (Slow). `dt == 0` sets the level at once.
+  - Peaks: `peak = max(peak - dt * 1.0, level)`. Peak hold off: no peak marks.
   - Gain: Low -6 dB, Normal 0 dB, High +6 dB. Auto: a reference follows the largest band value of each frame
-    (rise in 0.2 s, fall 1.5 dB each second). The gain is `-10 dB - reference`, in the range -12 dB to +24 dB.
+    (rise in 0.2 s, fall 4 dB each second). The gain is `-10 dB - reference`, in the range -12 dB to +24 dB.
     Silence does not change the gain.
   - Bass: the mean linear magnitude from 40 Hz to 150 Hz, an envelope (attack 10 ms, release 150 ms), divided
     by its own slow maximum, times the bass sensitivity (0.7, 1.0, 1.4), in the range 0 to 1.

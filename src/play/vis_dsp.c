@@ -155,7 +155,8 @@ void vis_analyse(VisAnalyser *a, const float *samples, int rate, int nbands, flo
     double sum = 0;
     for (int i = 0; i < VIS_FFT_N; i++) sum += (double)samples[i] * samples[i];
 
-    /* Gain: fixed, or a reference that follows the loudest band (rise in 0.2 s, fall 1.5 dB each second). */
+    /* Gain: fixed, or a reference that follows the loudest band (rise in 0.2 s, fall 4 dB each second). The fast fall
+     * keeps the reference near the sound of the last seconds, so a small change of the volume moves the bars. */
     VisSensitivity sens = opt ? opt->sensitivity : VIS_SENS_AUTO;
     float gain = 0;
     if (sens == VIS_SENS_LOW) gain = -6;
@@ -168,23 +169,26 @@ void vis_analyse(VisAnalyser *a, const float *samples, int rate, int nbands, flo
             } else if (maxdb > a->ref_db) {
                 a->ref_db += (maxdb - a->ref_db) * (dt > 0 ? 1 - expf(-dt / 0.2f) : 1);
             } else {
-                a->ref_db = fmaxf(maxdb, a->ref_db - 1.5f * dt);
+                a->ref_db = fmaxf(maxdb, a->ref_db - 4.0f * dt);
             }
         }
         gain = a->ref_known ? clampf(-10 - a->ref_db, -12, 24) : 0;
     }
 
-    /* Levels: rise fast, fall slowly; the peaks fall slower still. */
+    /* Levels: an 18 dB window and a square curve, so 1 dB near the top moves a bar by about 10%. The loudest band at
+     * the auto reference reads 0.79; 2 dB above it reads 1. The levels rise at once and fall fast; the peaks fall
+     * slower. */
     VisFall fall = opt ? opt->ascii_fall : VIS_FALL_NORMAL;
-    float k = fall == VIS_FALL_FAST ? 8 : fall == VIS_FALL_SLOW ? 2.5f : 5;
-    float rise = fminf(1, dt * 40), keep = expf(-dt * k);
+    float k = fall == VIS_FALL_FAST ? 20.0f : fall == VIS_FALL_SLOW ? 6.0f : 12.0f;
+    float rise = fminf(1, dt * 60), keep = expf(-dt * k);
     for (int b = 0; b < nbands; b++) {
-        float v = playing ? clamp01((db[b] + 62 + gain) / 56) : 0;
+        float lin = clamp01((db[b] + 26 + gain) / 18);
+        float v = playing ? lin * lin : 0;
         float *L = &a->level[b];
         if (dt == 0) *L = v;
         else if (v > *L) *L += (v - *L) * rise;
         else *L = fmaxf(v, *L * keep);
-        a->peak[b] = fmaxf(a->peak[b] - dt * 0.4f, *L);
+        a->peak[b] = fmaxf(a->peak[b] - dt * 1.0f, *L);
     }
 
     /* Bass: the mean magnitude from 40 Hz to 150 Hz, an envelope, divided by its slow maximum. */
@@ -195,7 +199,7 @@ void vis_analyse(VisAnalyser *a, const float *samples, int rate, int nbands, flo
     x = playing ? x / (float)(i1 - i0 + 1) : 0;
     if (dt == 0) a->bass_env = x;
     else a->bass_env += (x - a->bass_env) * (1 - expf(-dt / (x > a->bass_env ? 0.010f : 0.150f)));
-    a->bass_max = fmaxf(fmaxf(a->bass_env, a->bass_max * expf(-dt / 4.0f)), 1e-3f);
+    a->bass_max = fmaxf(fmaxf(a->bass_env, a->bass_max * expf(-dt / 1.5f)), 1e-3f);
     VisBass bs = opt ? opt->particles_bass : VIS_BASS_NORMAL;
     float bass_sens = bs == VIS_BASS_LOW ? 0.7f : bs == VIS_BASS_HIGH ? 1.4f : 1.0f;
 

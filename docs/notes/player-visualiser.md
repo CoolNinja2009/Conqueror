@@ -134,11 +134,14 @@ constants use `dt`, so 30 and 60 frames each second give the same result.
 
 ### The levels
 
-- Level: `v = clamp01((db + 62 + gain) / 56)`. Rise: `level += (v - level) * min(1, dt * 40)`. Fall:
-  `level = max(v, level * exp(-dt * k))`, with k = 8 (Fast), 5 (Normal), 2.5 (Slow). `dt == 0` sets the level at
-  once. (`ascii.c` lets the level fall below `v`. The maximum keeps a steady sound steady.)
+- Level: `lin = clamp01((db + 26 + gain) / 18)`, `v = lin * lin`. Rise: `level += (v - level) * min(1, dt * 60)`.
+  Fall: `level = max(v, level * exp(-dt * k))`, with k = 20 (Fast), 12 (Normal), 6 (Slow). `dt == 0` sets the
+  level at once. (`ascii.c` lets the level fall below `v`. The maximum keeps a steady sound steady.)
+- The owner asked for a strong response (2026-12-18). Before, the window was 56 dB and linear, so all the bands
+  near the loudest band stayed near the top. Now the window is 18 dB and the curve is a square: 1 dB near the
+  top moves a bar by about 10%, and a band 18 dB below the reference is empty.
 - On pause (`playing` false), `v` is 0, so the levels fall.
-- Peaks: `peak = max(peak - dt * 0.4, level)`. The analyser always makes the peaks. The option "Peak hold" only
+- Peaks: `peak = max(peak - dt * 1.0, level)`. The analyser always makes the peaks. The option "Peak hold" only
   stops the peak marks in the picture.
 - When the number of bands changes (a new window size), the levels and the peaks are resampled to the new number.
 
@@ -146,16 +149,16 @@ constants use `dt`, so 30 and 60 frames each second give the same result.
 
 - Low: -6 dB. Normal: 0 dB. High: +6 dB.
 - Auto: a reference follows the loudest band of each frame. It rises with a time constant of 0.2 s and falls
-  1.5 dB each second. The gain is `-10 dB - reference`, from -12 dB to +24 dB. The first frame with sound sets the
+  4 dB each second. The gain is `-10 dB - reference`, from -12 dB to +24 dB. The first frame with sound sets the
   reference at once. A frame whose loudest band is below -65 dB is silence: it does not change the reference.
   Thus a quiet file shows full bars at once, and silence does not raise the gain.
-- Test: a sine at -30 dB gives a top level of 0.93 (gain +21 dB). Silence keeps the gain in its range. A full-scale
+- Test: a sine at -30 dB gives a top level of 0.79 (gain +21 dB). Silence keeps the gain in its range. A full-scale
   signal stays at 1.0 or less.
 
 ### The bass and the beat
 
 - Bass: the mean magnitude of the bins from 40 Hz to 150 Hz. An envelope follows it (attack 10 ms, release
-  150 ms). The envelope is divided by its own slow maximum (it falls with a time constant of 4 s, and it is
+  150 ms). The envelope is divided by its own slow maximum (it falls with a time constant of 1.5 s, and it is
   0.001 or more), times the bass sensitivity (0.7, 1.0, 1.4), from 0 to 1.
 - Beat: the energy is the square of the raw bass divided by the slow maximum. The flux is the positive change of
   the energy for each second (the change divided by `dt`). A beat starts when the flux is more than 1.5 times its

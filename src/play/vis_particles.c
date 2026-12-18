@@ -150,9 +150,8 @@ static float ring_value(const VisFrame *f, int i, double t) {
     }
     const VisAudio *au = f->audio;
     if (!au || au->nbands < 1) return 0;
-    /* A soft limit, not a cut: loud bands still differ, so a loud bass makes a round top, not a flat one. */
-    float v = fmaxf(vis_layout_ring(au->level, au->nbands, ang), 0.0f);
-    return tanhf(1.4f * v) / tanhf(1.4f);
+    /* The level as it is: no soft limit, which lifted the middle values and kept the ring near its top. */
+    return clamp01(vis_layout_ring(au->level, au->nbands, ang));
 }
 
 /* The ring values of this frame, with more curves (docs/notes/player-visualiser.md):
