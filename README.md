@@ -536,6 +536,13 @@ build folders share. The build copies the two programs (about 128 MB each) next 
 `LICENSE.txt`). Use `-DSPLORER_SHIP_FFMPEG=OFF` to download nothing and ship no ffmpeg. Without the bundled
 programs, Conqueror uses `CONQUEROR_FFMPEG`, or else an ffmpeg on PATH.
 
+The download manager (`:download`, the Downloads tab) runs `aria2c.exe` for files, torrents and magnet links, and
+`yt-dlp.exe` for video pages. The build does not ship them. `ConquerorRemote.exe` finds them through
+`CONQUEROR_ARIA2` and `CONQUEROR_YTDLP`, next to itself (also in a `tools` folder), in the WinGet links folder, or on
+PATH. The Downloads tab offers to install a missing program with winget (`aria2.aria2`, `yt-dlp.yt-dlp`). The list
+of downloads is in `%LOCALAPPDATA%\Conqueror\downloads` (`CONQUEROR_DL_DIR` changes it). See
+`docs/plans/m12-downloads.md`.
+
 ### The icon
 
 Save the artwork as `res/icon.png`, then run `python tools/make_icon.py` (needs Pillow) and configure

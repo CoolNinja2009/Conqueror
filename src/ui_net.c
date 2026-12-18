@@ -946,6 +946,11 @@ const char *ui_net_peer_name(const char *device) {
     return "the other computer";
 }
 
+const char *ui_net_peer_device(const char *name) {
+    NetPeer *p = find_peer(name);
+    return p ? p->device : NULL;
+}
+
 bool ui_net_send(const char *peer, const wchar_t *const *paths, int n) {
     if (!N.have || !N.st.unlocked) { app_toast("Unlock the Conqueror network first (:net)."); return false; }
     NetPeer *p = find_peer(peer);

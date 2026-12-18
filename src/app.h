@@ -844,6 +844,25 @@ bool ui_vedit_exporting(void);                  /* an export runs or waits: the 
 bool ui_vedit_panel_wanted(void);
 void ui_vedit_panel(void);                      /* the exports, in the transfer panel */
 
+/* The download manager (ui_download.c, docs/plans/m12-downloads.md): the "Downloads" tab (a workspace, as the video
+ * editor is) and its sheets. ConquerorRemote.exe runs the downloads. The workspace never shows with the Editor tab or
+ * the video editor. */
+void ui_download_init(void);                    /* at start: the downloads that wait start 1.5 s later */
+void ui_download_quit(void);                    /* after ui_remote_quit: the threads end */
+void ui_download_frame(void);                   /* each frame, before the keys: events and request results */
+bool ui_download_shown(void);
+void ui_download_show(bool on);                 /* on: hides the Editor tab and the video editor */
+bool ui_download_tab_wanted(void);              /* the tab strip shows the "Downloads" tab */
+void ui_download_close_tab(void);               /* the X of the tab: the downloads go on */
+bool ui_download_keys(void);                    /* the keys of the workspace; true when one was used */
+void ui_download_workspace(void);               /* in place of the folder (ui_main) */
+bool ui_download_sheet_open(void);
+void ui_download_sheet(void);                   /* with the overlays */
+void ui_download_add_sheet(const char *url);    /* the add sheet, with a link or NULL */
+void ui_download_choose(uint32_t id);           /* the sheet that selects the links of a page */
+/* The UC_DOWNLOAD commands (ui_commands.c). */
+bool ui_download_run(int id, Tab *t, const char *const *argv, int argc);
+
 /* The hex view of a document (ui_hex.c): a window of 4 MB of the file, read-only. */
 typedef struct UiHex UiHex;
 UiHex   *ui_hex_open(const wchar_t *path, uint32_t uid);   /* NULL and the last error when the file cannot be read */

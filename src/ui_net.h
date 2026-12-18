@@ -19,6 +19,8 @@ void ui_net_open(const char *sub);
 bool ui_net_send(const char *peer, const wchar_t *const *paths, int n);
 /* The name of a computer by its device ID, for "Send to NAME" while a drag is over it. */
 const char *ui_net_peer_name(const char *device);
+/* The device ID of a paired computer by its name (or the start of it), or NULL. */
+const char *ui_net_peer_device(const char *name);
 /* :net forget NAME */
 bool ui_net_forget(const char *peer);
 /* :net join [NAME] [CODE]: joins a share of a computer with a guest code. Without both, the join sheet opens. */

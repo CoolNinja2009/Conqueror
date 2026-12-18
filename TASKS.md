@@ -562,10 +562,10 @@ dependencies). No `unsafe` outside its Windows-API module.
 
 - [ ] `[gemini]` **Downloader research note.** Write `docs/notes/downloads.md`: aria2 JSON-RPC (methods, notifications,
   the stats the graphs need), yt-dlp's options and progress output, winget package names, and licenses. Documents only.
-- [ ] `[claude]` `:download` with aria2 and yt-dlp as child processes, page scanning for other links, Mark-of-the-Web,
-  automation and peer hooks.
-- [ ] `[claude]` The download window (`:download ui show`): list, detail pane with files, trackers and peers, speed
-  graphs, limits, queue and schedule.
+- [~] `[claude]` `:download` with aria2 and yt-dlp as child processes, page scanning for other links, Mark-of-the-Web,
+  automation and peer hooks. (2026-12-18: done; the aria2 part is not tested live, because aria2 is not installed.)
+- [~] `[claude]` The download window (`:download ui show`): list, detail pane with files, trackers and peers, speed
+  graphs, limits, queue and schedule. (2026-12-18: done; the aria2 pages (files, peers, trackers) are not tested live.)
 
 ### Milestone 13: Video editor
 

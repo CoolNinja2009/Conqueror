@@ -248,7 +248,8 @@ void app_await_tab_move(PlatEvent *done, const char *token, int i) {
     snprintf(moving_tab.token, sizeof moving_tab.token, "%s", token);
     moving_tab.event = done;
     moving_tab.process = NULL;
-    moving_tab.close_after = app.tab_count == 1 && !ui_coder_tab_wanted() && !ui_vedit_tab_wanted();
+    moving_tab.close_after = app.tab_count == 1 && !ui_coder_tab_wanted() && !ui_vedit_tab_wanted() &&
+                              !ui_download_tab_wanted();
     moving_tab.uid = t->uid;
     moving_tab.nav = t->nav;
     moving_tab.mode = t->mode;
@@ -283,6 +284,7 @@ void app_reopen_tab(void) {
 }
 
 void app_begin_edit(void) {
+    if (ui_download_shown()) ui_download_show(false);   /* the Downloads tab has no address bar: the folder shows */
     Tab *t = active_tab();
     app.addr_workdir[0] = 0;
     if (t && tab_searching(t)) {
@@ -435,14 +437,16 @@ static void cycle_focus(bool back) {
 bool app_sheet_open(void) {
     return ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_arc_sheet_open() || ui_remote_sheet_open() || ui_history_sheet_open() ||
            ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || ui_icons_open_now() || app.review_open || ui_ctx_open() ||
-           ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open() || ui_vedit_sheet_open();
+           ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open() || ui_vedit_sheet_open() ||
+           ui_download_sheet_open();
 }
 
 static void shortcuts(void) {
     Tab *t = active_tab();
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
         !ui_history_sheet_open() && !ui_settings_open_now() && !ui_getplayer_open() && !ui_rename_open_now() && !ui_icons_open_now() &&
-        !ui_arc_sheet_open() && !ui_remote_sheet_open() && !ui_rules_sheet_open() && !ui_coder_sheet_open() && !ui_vedit_sheet_open()) {
+        !ui_arc_sheet_open() && !ui_remote_sheet_open() && !ui_rules_sheet_open() && !ui_coder_sheet_open() && !ui_vedit_sheet_open() &&
+        !ui_download_sheet_open()) {
         ui_palette_toggle();
         return;
     }
@@ -478,6 +482,8 @@ static void shortcuts(void) {
     /* The video editor workspace has the keys while it shows (ui_vedit.c): Space, S, Delete, Ctrl+Z, ... */
     bool vedit = !in_field && ui_vedit_owns_keys();
     if (vedit && ui_vedit_keys()) return;
+    /* The Downloads tab has the arrow keys, Space, Enter and Delete while it shows (ui_download.c). */
+    if (!in_field && ui_download_keys()) return;
 
     if ((ctrl() && bare_key_pressed(BARE_KEY_L)) || (alt() && bare_key_pressed(BARE_KEY_D)) ||
         (!in_field && bare_key_pressed(BARE_KEY_F4))) {
@@ -508,15 +514,20 @@ static void shortcuts(void) {
         return;
     }
     if (bare_key_pressed(BARE_KEY_F6)) { cycle_focus(shift()); return; }
-    if (ctrl() && bare_key_pressed(BARE_KEY_TAB) && (app.tab_count > 1 || ui_coder_tab_wanted() || ui_vedit_tab_wanted())) {
-        /* the Editor tab and then the Video editor tab are in the cycle, after the folder tabs */
-        int coder_slot = ui_coder_tab_wanted() ? app.tab_count : -1;
-        int vedit_slot = ui_vedit_tab_wanted() ? app.tab_count + (coder_slot >= 0 ? 1 : 0) : -1;
-        int slots = app.tab_count + (coder_slot >= 0 ? 1 : 0) + (vedit_slot >= 0 ? 1 : 0);
-        int here = ui_coder_shown() ? coder_slot : ui_vedit_shown() ? vedit_slot : app.active;
+    if (ctrl() && bare_key_pressed(BARE_KEY_TAB) &&
+        (app.tab_count > 1 || ui_coder_tab_wanted() || ui_vedit_tab_wanted() || ui_download_tab_wanted())) {
+        /* the Editor tab, the Video editor tab and the Downloads tab are in the cycle, after the folder tabs */
+        int slots = app.tab_count;
+        int coder_slot = ui_coder_tab_wanted() ? slots++ : -1;
+        int vedit_slot = ui_vedit_tab_wanted() ? slots++ : -1;
+        int dl_slot = ui_download_tab_wanted() ? slots++ : -1;
+        int here = ui_coder_shown() ? coder_slot : ui_vedit_shown() ? vedit_slot : ui_download_shown() ? dl_slot
+                                                                                                    : app.active;
         int next = (here + (shift() ? slots - 1 : 1)) % slots;
+        ui_download_show(false);
         ui_vedit_show(next == vedit_slot);
         ui_coder_show(next == coder_slot);
+        if (next == dl_slot) ui_download_show(true);
         if (next < app.tab_count) app.active = next;
         app.pane = 0;
         app_end_edit();
@@ -527,6 +538,7 @@ static void shortcuts(void) {
             if (bare_key_pressed((BareKey)(BARE_KEY_1 + k))) {
                 ui_coder_show(false);
                 ui_vedit_show(false);
+                ui_download_show(false);
                 app.active = k == 8 ? app.tab_count - 1 : (k < app.tab_count ? k : app.active);
                 app.pane = 0;
                 app_end_edit();
@@ -707,6 +719,7 @@ static void frame(void) {
     if (bare_window_close_asked()) ui_vedit_window_close();
     shortcuts();
     update_title();
+    ui_download_frame();            /* the download events and request results, before the keys */
     settings_save();
     session_save(false);
     pins_follow_places();
@@ -816,6 +829,7 @@ int main(void) {
     mark("arc");
     media_load();
     media_set_wake(bare_wake);
+    ui_download_init();             /* the downloads that wait start a short time after the window opens */
     posters_start(bare_wake);
     player_set_wake(bare_wake);
     mark("media");
@@ -898,6 +912,7 @@ int main(void) {
     ui_coder_quit();                /* the documents and the loader thread; changes were asked about */
     sizes_free();   /* before db_close */
     watch_free();
+    ui_download_quit();             /* the download threads end; ConquerorRemote.exe stops the downloads */
     media_free();
     posters_stop();
 

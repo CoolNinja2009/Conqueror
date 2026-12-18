@@ -33,6 +33,7 @@ pub struct Server {
     out: mpsc::Sender<Vec<u8>>,
     test_root: Option<PathBuf>,
     net: Arc<crate::net::Net>,
+    dl: Arc<crate::dl::Dl>,
 }
 
 type Out = mpsc::Sender<Vec<u8>>;
@@ -273,6 +274,17 @@ impl Server {
             Request::NetStream { device, path } => self.net.stream(device, path).await,
             Request::NetAddAddress { address } => self.net.add_address(address).await,
             Request::NetLocalSend { on } => self.net.localsend(on).await,
+            Request::DlAdd { url, folder, send_to, flags, start_at, limit, referrer } => {
+                self.dl.add(url, folder, send_to, flags, start_at, limit, referrer).await
+            }
+            Request::DlWatch => {
+                self.dl.watch(id, &out).await;
+                return;
+            }
+            Request::DlCtrl { id: n, op, value } => self.dl.ctrl(n, op, value).await,
+            Request::DlDetail { id: n, what } => self.dl.detail(n, what).await,
+            Request::DlSet { down, up, active, ffmpeg } => self.dl.set(down, up, active, ffmpeg).await,
+            Request::DlChoose { id: n, urls } => self.dl.choose(n, urls).await,
             Request::Hello { .. } | Request::Ping | Request::Cancel { .. } => Reply::Ok,
         };
         send(&out, id, reply).await;
@@ -337,6 +349,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(stream: S, test_r
         out: out.clone(),
         test_root,
         net: Arc::new(crate::net::Net::new(crate::net::default_dir())),
+        dl: crate::dl::Dl::new(crate::dl::default_dir()),
     });
 
     while let Some(body) = read_frame(&mut rd).await {
@@ -391,6 +404,8 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(stream: S, test_r
     for (_, up) in srv.uploads.lock().await.drain() {
         let _ = tokio::fs::remove_file(up.file).await;
     }
+    // The downloads stop and their list is saved; they continue at the next start.
+    srv.dl.shutdown().await;
     drop(srv);
     drop(out);
     let _ = writer.await;

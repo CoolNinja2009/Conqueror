@@ -100,7 +100,7 @@ void ui_tabdock_tab(int i, BareState s) {
         if (S.dragging && S.out && !S.to_ole && m.x >= 0 && m.y >= 0 && m.x < app.win.x && m.y < app.win.y) {
             int sx, sy;
             plat_window_cursor(&sx, &sy);
-            if (app.tab_count > 1 || ui_coder_tab_wanted() || ui_vedit_tab_wanted()) app_move_tab_to_window_at(i, true, sx, sy);
+            if (app.tab_count > 1 || ui_coder_tab_wanted() || ui_vedit_tab_wanted() || ui_download_tab_wanted()) app_move_tab_to_window_at(i, true, sx, sy);
         }
         if (!S.to_ole) reset();
         return;
@@ -108,9 +108,10 @@ void ui_tabdock_tab(int i, BareState s) {
     float dx = m.x - S.press.x, dy = m.y - S.press.y;
     if (!S.dragging && dx * dx + dy * dy > DRAG_START * DRAG_START) {
         S.dragging = true;
-        if (app.active != i || app.pane || ui_coder_shown() || ui_vedit_shown()) {
+        if (app.active != i || app.pane || ui_coder_shown() || ui_vedit_shown() || ui_download_shown()) {
             ui_coder_show(false);
             ui_vedit_show(false);
+            ui_download_show(false);
             app.active = i;
             app.pane = 0;
             app_end_edit();
@@ -153,6 +154,7 @@ static void take_arrived(void) {
     if (t) {
         ui_coder_show(false);
         ui_vedit_show(false);
+        ui_download_show(false);
         app_adopt_tab(t, at);
         swprintf(name, 80, L"Local\\Conqueror.MoveTab.%ls", wtoken);
         PlatEvent *done = plat_event_open_named(name);
@@ -182,7 +184,7 @@ void ui_tabdock_overlay(void) {
     int i = index_of(S.uid);
     if (i < 0) return;
     Tab *t = app.tabs[i];
-    bool alone = app.tab_count == 1 && !ui_coder_tab_wanted() && !ui_vedit_tab_wanted();
+    bool alone = app.tab_count == 1 && !ui_coder_tab_wanted() && !ui_vedit_tab_wanted() && !ui_download_tab_wanted();
     BareVec2 m = bare_mouse();   /* as the card of a file drag (ui_dnd_overlay) */
     float x = m.x + 14, y = m.y + 18;
     if (x > app.win.x - 280) x = app.win.x - 280;
@@ -248,7 +250,7 @@ void ui_tabdock_after_frame(void) {
         if (!cancelled) {    /* released over nothing that takes a tab */
             int sx, sy;
             plat_window_cursor(&sx, &sy);
-            if (app.tab_count > 1 || ui_coder_tab_wanted() || ui_vedit_tab_wanted()) app_move_tab_to_window_at(i, true, sx, sy);
+            if (app.tab_count > 1 || ui_coder_tab_wanted() || ui_vedit_tab_wanted() || ui_download_tab_wanted()) app_move_tab_to_window_at(i, true, sx, sy);
             else plat_window_place(sx, sy, press.x, press.y);   /* the only tab: the window goes there */
         }
     }

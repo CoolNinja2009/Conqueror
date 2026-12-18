@@ -246,6 +246,67 @@ int remote_net_stream(const char *device, const char *path, char *url, int cap, 
 int remote_net_add_address(const char *address, char *name, int cap, RemoteError *err);
 int remote_net_localsend(bool on, RemoteError *err);
 
+/* ---- downloads (docs/plans/m12-downloads.md) ----------------------------------------------------------------------
+ * The process runs aria2 and yt-dlp, checks each link, scans pages for links and writes Mark-of-the-Web. */
+enum {
+    REMOTE_DL_CHECKING = 0, REMOTE_DL_QUEUED = 1, REMOTE_DL_ACTIVE = 2, REMOTE_DL_PAUSED = 3, REMOTE_DL_SEEDING = 4,
+    REMOTE_DL_FINISHED = 5, REMOTE_DL_FAILED = 6, REMOTE_DL_SCHEDULED = 7, REMOTE_DL_CHOOSE = 8,
+    REMOTE_DL_REMOVED = 255
+};
+enum { REMOTE_DLK_UNKNOWN = 0, REMOTE_DLK_FILE = 1, REMOTE_DLK_TORRENT = 2, REMOTE_DLK_VIDEO = 3, REMOTE_DLK_PAGE = 4 };
+enum {
+    REMOTE_DLF_AUDIO = 1,               /* yt-dlp keeps the sound only */
+    REMOTE_DLF_PAUSED = 2,              /* remote_dl_add: add it paused */
+    REMOTE_DLF_JUST_FINISHED = 256,     /* this event ends the download: run the rules and the send */
+    REMOTE_DLF_NO_MARK = 512            /* the disk did not take Mark-of-the-Web */
+};
+/* The flags of the event with id 0: the tools that the process found. */
+enum { REMOTE_DLT_ARIA2 = 1, REMOTE_DLT_YTDLP = 2, REMOTE_DLT_FFMPEG = 4 };
+enum {
+    REMOTE_DLO_PAUSE = 1, REMOTE_DLO_RESUME = 2, REMOTE_DLO_REMOVE = 3, REMOTE_DLO_TOP = 4, REMOTE_DLO_UP = 5,
+    REMOTE_DLO_DOWN = 6, REMOTE_DLO_BOTTOM = 7, REMOTE_DLO_LIMIT = 8, REMOTE_DLO_RETRY = 9, REMOTE_DLO_START_NOW = 10,
+    REMOTE_DLO_CLEAR = 11, REMOTE_DLO_SCHEDULE = 12
+};
+enum { REMOTE_DLD_FILES = 1, REMOTE_DLD_PEERS = 2, REMOTE_DLD_TRACKERS = 3, REMOTE_DLD_LINKS = 4, REMOTE_DLD_LOG = 5 };
+
+/* One download (or, with id 0, all downloads: down and up are the speeds of all, done and total the download and
+ * upload limits, peers the number of active downloads, flags REMOTE_DLT_*, error a problem of aria2). */
+typedef struct RemoteDlEvent {
+    uint32_t id;
+    uint8_t state, kind;                /* REMOTE_DL_*, REMOTE_DLK_* */
+    uint32_t flags;                     /* REMOTE_DLF_* */
+    char name[512];
+    char folder[1024];
+    char url[2048];
+    char error[512];
+    char path[1024];                    /* the finished file, or the folder of a torrent with many files */
+    char send_to[40];                   /* the device that gets the files at the end, or "" */
+    uint64_t done, total, down, up;     /* bytes, bytes/s */
+    uint32_t peers, seeds;
+    uint64_t added, start_at, limit;    /* Unix ms, Unix ms (0 now), bytes/s (0 none) */
+    uint32_t position;
+} RemoteDlEvent;
+
+/* True when a download waits to continue (the file "active" in the download folder; it does not start the
+ * process). Conqueror starts the downloads at the start when it is true. */
+bool remote_dl_pending(void);
+/* A new download. folder: an existing folder (UTF-8). send_to: a device or "". start_at: Unix ms or 0. limit:
+ * bytes/s or 0. referrer: the page of the link or "". *id gets the download id. */
+int remote_dl_add(const char *url, const char *folder, const char *send_to, uint32_t flags, uint64_t start_at,
+                  uint64_t limit, const char *referrer, uint32_t *id, RemoteError *err);
+/* Calls fn for each event until fn returns false or the process ends. Blocks: run it on a thread of its own. The
+ * first events are the state of all downloads and each download. */
+typedef bool (*RemoteDlEventFn)(const RemoteDlEvent *e, void *user);
+int remote_dl_watch(RemoteDlEventFn fn, void *user, RemoteError *err);
+/* An operation (REMOTE_DLO_*) on a download, or on all downloads (id 0). */
+int remote_dl_ctrl(uint32_t id, int op, uint64_t value, RemoteError *err);
+/* Lines with fields separated by tabs (REMOTE_DLD_*). *text: free it. */
+int remote_dl_detail(uint32_t id, int what, char **text, RemoteError *err);
+/* The limits of all downloads (bytes/s, 0 none), the number of active downloads, and the folder of ffmpeg. */
+int remote_dl_set(uint64_t down, uint64_t up, uint32_t active, const char *ffmpeg, RemoteError *err);
+/* Downloads the links of a page that the user selected (only links that the page scan found). */
+int remote_dl_choose(uint32_t id, const char *const *urls, int count, RemoteError *err);
+
 /* A short message for an error code, for the UI when err has no message. */
 const char *remote_error_text(int code);
 

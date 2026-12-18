@@ -30,9 +30,10 @@ enum {
     K_NET_SHARES = 57, K_NET_SHARE_SET = 58, K_NET_SHARE_ALLOW = 59, K_NET_GUEST_CODE = 60, K_NET_GUEST_JOIN = 61,
     K_NET_SYNC_SET = 62, K_NET_PROGRESS_PUT = 63, K_NET_COMMAND = 64, K_NET_STREAM = 65, K_NET_ADD_ADDRESS = 66,
     K_NET_LOCALSEND = 67,
+    K_DL_ADD = 70, K_DL_WATCH = 71, K_DL_CTRL = 72, K_DL_DETAIL = 73, K_DL_SET = 74, K_DL_CHOOSE = 75,
     R_HELLO_OK = 101, R_OK = 102, R_ERROR = 103, R_OPENED = 104, R_ENTRIES = 105, R_DATA = 106, R_STAT_OK = 107,
     R_AUTH_NEEDED = 108, R_HOST_KEY = 109, R_WRITTEN = 110, R_NET_STATE = 120, R_NET_RECOVERY_CODE = 121,
-    R_NET_EVENT = 122, R_NET_STARTED = 123, R_NET_TEXT = 124, R_NET_SHARE_LIST = 125
+    R_NET_EVENT = 122, R_NET_STARTED = 123, R_NET_TEXT = 124, R_NET_SHARE_LIST = 125, R_DL_EVENT = 130
 };
 
 typedef struct Frame {
@@ -1192,4 +1193,158 @@ const char *remote_error_text(int code) {
     case REMOTE_E_NEEDS_TRUST: return "The server's key is not known.";
     default: return "The remote operation failed.";
     }
+}
+
+/* ---- downloads ----------------------------------------------------------------------------------------------- */
+
+bool remote_dl_pending(void) {
+    wchar_t path[PLAT_PATH_MAX];
+    const wchar_t *dir = _wgetenv(L"CONQUEROR_DL_DIR");
+    const wchar_t *state = _wgetenv(L"CONQUEROR_STATE_DIR");
+    if (dir && dir[0]) {
+        if (!path_join(path, PLAT_PATH_MAX, dir, L"active")) return false;
+    } else if (state && state[0]) {
+        if (swprintf(path, PLAT_PATH_MAX, L"%ls\\downloads\\active", state) <= 0) return false;
+    } else {
+        wchar_t *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, PLAT_KNOWN_DONT_VERIFY);
+        if (!local) return false;
+        int n = swprintf(path, PLAT_PATH_MAX, L"%ls\\Conqueror\\downloads\\active", local);
+        free(local);
+        if (n <= 0) return false;
+    }
+    return plat_attrs(path) != PLAT_ATTR_INVALID;
+}
+
+int remote_dl_add(const char *url, const char *folder, const char *send_to, uint32_t flags, uint64_t start_at,
+                  uint64_t limit, const char *referrer, uint32_t *id, RemoteError *err) {
+    *id = 0;
+    Buf b = { 0 };
+    begin(&b, K_DL_ADD, 0);
+    put_str(&b, url);
+    put_str(&b, folder);
+    put_str(&b, send_to ? send_to : "");
+    put_u32(&b, flags);
+    put_u64(&b, start_at);
+    put_u64(&b, limit);
+    put_str(&b, referrer ? referrer : "");
+    Call c;
+    int rc = call_begin(&c, &b);
+    free(b.p);
+    if (rc == REMOTE_OK) {
+        Frame *f = call_next(&c);
+        if (!f) rc = REMOTE_E_GONE;
+        else {
+            Rd r;
+            uint16_t kind;
+            rc = reply(f, &r, &kind, err);
+            if (rc == REMOTE_OK && kind != R_NET_STARTED) rc = REMOTE_E_PROTOCOL;
+            if (rc == REMOTE_OK) {
+                *id = get_u32(&r);
+                if (r.bad || r.at != r.n) rc = REMOTE_E_PROTOCOL;
+            }
+            free(f);
+        }
+    }
+    call_end(&c);
+    if (rc != REMOTE_OK && (!err || err->code != rc)) set_err(err, rc, NULL);
+    return rc;
+}
+
+int remote_dl_watch(RemoteDlEventFn fn, void *user, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_DL_WATCH, 0);
+    Call c;
+    int rc = call_begin(&c, &b);
+    free(b.p);
+    RemoteDlEvent *e = malloc(sizeof *e);
+    if (!e && rc == REMOTE_OK) rc = REMOTE_E_INTERNAL;
+    while (rc == REMOTE_OK) {
+        Frame *f = call_next(&c);
+        if (!f) { rc = REMOTE_E_GONE; break; }
+        Rd r;
+        uint16_t kind;
+        rc = reply(f, &r, &kind, err);
+        if (rc == REMOTE_OK && kind != R_DL_EVENT) rc = REMOTE_E_PROTOCOL;
+        bool go = true;
+        if (rc == REMOTE_OK) {
+            memset(e, 0, sizeof *e);
+            e->id = get_u32(&r);
+            e->state = get_u8(&r);
+            e->kind = get_u8(&r);
+            e->flags = get_u32(&r);
+            get_str_to(&r, e->name, sizeof e->name);
+            get_str_to(&r, e->folder, sizeof e->folder);
+            get_str_to(&r, e->url, sizeof e->url);
+            get_str_to(&r, e->error, sizeof e->error);
+            get_str_to(&r, e->path, sizeof e->path);
+            get_str_to(&r, e->send_to, sizeof e->send_to);
+            e->done = get_u64(&r);
+            e->total = get_u64(&r);
+            e->down = get_u64(&r);
+            e->up = get_u64(&r);
+            e->peers = get_u32(&r);
+            e->seeds = get_u32(&r);
+            e->added = get_u64(&r);
+            e->start_at = get_u64(&r);
+            e->limit = get_u64(&r);
+            e->position = get_u32(&r);
+            if (r.bad || r.at != r.n) rc = REMOTE_E_PROTOCOL;
+            else go = fn(e, user);
+        }
+        free(f);
+        if (rc == REMOTE_OK && !go) {
+            Buf cb = { 0 };
+            begin(&cb, K_CANCEL, 0);
+            put_u32(&cb, c.id);
+            write_frame(&cb);
+            free(cb.p);
+            rc = REMOTE_E_CANCELLED;
+        }
+    }
+    free(e);
+    call_end(&c);
+    if (rc != REMOTE_OK && (!err || err->code != rc)) set_err(err, rc, NULL);
+    return rc;
+}
+
+int remote_dl_ctrl(uint32_t id, int op, uint64_t value, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_DL_CTRL, 0);
+    put_u32(&b, id);
+    put_u8(&b, (uint8_t)op);
+    put_u64(&b, value);
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_dl_detail(uint32_t id, int what, char **text, RemoteError *err) {
+    enum { CAP = (32 << 10) + 1 };
+    *text = malloc(CAP);
+    if (!*text) { set_err(err, REMOTE_E_INTERNAL, NULL); return REMOTE_E_INTERNAL; }
+    (*text)[0] = 0;
+    Buf b = { 0 };
+    begin(&b, K_DL_DETAIL, 0);
+    put_u32(&b, id);
+    put_u8(&b, (uint8_t)what);
+    int rc = net_call(&b, NULL, *text, CAP, err);
+    if (rc != REMOTE_OK) { free(*text); *text = NULL; }
+    return rc;
+}
+
+int remote_dl_set(uint64_t down, uint64_t up, uint32_t active, const char *ffmpeg, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_DL_SET, 0);
+    put_u64(&b, down);
+    put_u64(&b, up);
+    put_u32(&b, active);
+    put_str(&b, ffmpeg ? ffmpeg : "");
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_dl_choose(uint32_t id, const char *const *urls, int count, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_DL_CHOOSE, 0);
+    put_u32(&b, id);
+    put_u32(&b, (uint32_t)count);
+    for (int i = 0; i < count; i++) put_str(&b, urls[i]);
+    return net_call(&b, NULL, NULL, 0, err);
 }

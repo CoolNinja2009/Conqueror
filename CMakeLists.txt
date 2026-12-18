@@ -200,6 +200,7 @@ add_executable(Conqueror WIN32
     src/ui_settings.c
     src/ui_sizes.c
     src/ui_getplayer.c
+    src/ui_download.c
     src/ui_rules.c
     src/ui_coder.c
     src/ui_coder_find.c

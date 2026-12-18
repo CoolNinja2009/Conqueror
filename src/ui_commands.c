@@ -20,6 +20,7 @@ static const char *const eol_choices[] = { "crlf", "lf", "cr", NULL };
 static const char *const zoom_choices[] = { "in", "out", "fit", NULL };
 static const char *const rotate_choices[] = { "0", "90", "180", "270", NULL };
 static const char *const stop_choices[] = { "all", NULL };
+static const char *const ui_choices[] = { "show", "hide", NULL };
 
 #define PATHS(name) { name, CMD_ARG_PATH, false, true, NULL }
 #define FOLDER_OPT(name) { name, CMD_ARG_FOLDER, true, false, NULL }
@@ -315,6 +316,21 @@ static const CmdDef table[] = {
       "Sends a command to a paired computer. It runs the command only if you let this computer run it there. "
       "\"command @computer\" does the same.", "", IC_NETWORK, CMD_IN_RULES,
       { { "computer", CMD_ARG_TEXT, false, false, NULL }, { "command", CMD_ARG_TEXT, false, true, NULL } }, 2 },
+
+    /* downloads (ui_download.c) */
+    { UC_DOWNLOAD, "download", NULL, "Download",
+      "Downloads a file, a torrent, a magnet link or the video of a page. A page shows its links to select. Without a "
+      "link, it opens the add sheet.", "", IC_DOWNLOAD, CMD_IN_RULES,
+      { { "link", CMD_ARG_TEXT, true, false, NULL }, { "folder", CMD_ARG_TEXT, true, false, NULL } }, 2 },
+    { UC_DOWNLOAD_UI, "download", "ui", "Show downloads", "Shows the Downloads tab, or hides it with \"hide\".", "",
+      IC_DOWNLOAD, 0, { { "show", CMD_ARG_CHOICE, true, false, ui_choices } }, 1 },
+    { UC_DOWNLOAD_PAUSE, "download", "pause", "Pause all downloads", "Pauses all downloads.", "", IC_DOWNLOAD,
+      CMD_IN_RULES, { { "all", CMD_ARG_CHOICE, true, false, stop_choices } }, 1 },
+    { UC_DOWNLOAD_RESUME, "download", "resume", "Resume all downloads", "Continues all paused downloads.", "",
+      IC_DOWNLOAD, CMD_IN_RULES, { { "all", CMD_ARG_CHOICE, true, false, stop_choices } }, 1 },
+    { UC_DOWNLOAD_LIMIT, "download", "limit", "Download speed limit",
+      "Sets the speed limit of all downloads, for example 500K or 2M. 0 removes the limit.", "", IC_DOWNLOAD,
+      CMD_IN_RULES, { { "speed", CMD_ARG_TEXT, false, false, NULL } }, 1 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -576,6 +592,9 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     }
     case UC_NET_ADD: ok = ui_net_add_address(argc > 0 ? argv[0] : NULL); break;
+    case UC_DOWNLOAD: case UC_DOWNLOAD_UI: case UC_DOWNLOAD_PAUSE: case UC_DOWNLOAD_RESUME: case UC_DOWNLOAD_LIMIT:
+        ok = ui_download_run(id, t, argv, argc);
+        break;
     case UC_ON: {
         char text[CMD_LINE_MAX];
         ok = argc >= 2;

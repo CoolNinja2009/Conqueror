@@ -60,6 +60,15 @@ pub const NET_COMMAND: u16 = 64;
 pub const NET_STREAM: u16 = 65;
 pub const NET_ADD_ADDRESS: u16 = 66;
 pub const NET_LOCALSEND: u16 = 67;
+// Downloads (docs/plans/m12-downloads.md, section 5).
+pub const DL_ADD: u16 = 70;
+pub const DL_WATCH: u16 = 71;
+pub const DL_CTRL: u16 = 72;
+pub const DL_DETAIL: u16 = 73;
+pub const DL_SET: u16 = 74;
+pub const DL_CHOOSE: u16 = 75;
+/// The most links in one DL_CHOOSE.
+pub const DL_MAX_CHOOSE: usize = 1000;
 
 // Replies (process -> app).
 pub const HELLO_OK: u16 = 101;
@@ -78,6 +87,7 @@ pub const NET_EVENT: u16 = 122;
 pub const NET_STARTED: u16 = 123;
 pub const NET_TEXT: u16 = 124;
 pub const NET_SHARE_LIST: u16 = 125;
+pub const DL_EVENT: u16 = 130;
 
 // NET_EVENT kinds.
 pub const EV_PEER: u8 = 1;
@@ -220,6 +230,44 @@ pub enum Request {
     NetAddAddress { address: String },
     /// Turns the LocalSend compatibility on or off.
     NetLocalSend { on: bool },
+    /// A new download: replies NET_STARTED with its ID.
+    DlAdd { url: String, folder: String, send_to: String, flags: u32, start_at: u64, limit: u64, referrer: String },
+    /// Replies DL_EVENT until CANCEL: first the global state and each download, then each change.
+    DlWatch,
+    /// An operation (crate::dl::OP_*) on a download, or on all downloads (id 0).
+    DlCtrl { id: u32, op: u8, value: u64 },
+    /// Replies NET_TEXT: one line for each item, the fields separated by tabs.
+    DlDetail { id: u32, what: u8 },
+    /// The limits of all downloads (bytes/s, 0 none), the number of active downloads, the ffmpeg folder.
+    DlSet { down: u64, up: u64, active: u32, ffmpeg: String },
+    /// The links that the user selected on a page (a download in the state CHOOSE).
+    DlChoose { id: u32, urls: Vec<String> },
+}
+
+/// One DL_EVENT (docs/plans/m12-downloads.md, section 5). ID 0 is the state of all downloads.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DlEvent {
+    pub id: u32,
+    pub state: u8,
+    pub kind: u8,
+    pub flags: u32,
+    pub name: String,
+    pub folder: String,
+    pub url: String,
+    pub error: String,
+    pub path: String,
+    /// The paired computer that gets the files at the end (device ID), or empty.
+    pub send_to: String,
+    pub done: u64,
+    pub total: u64,
+    pub down: u64,
+    pub up: u64,
+    pub peers: u32,
+    pub seeds: u32,
+    pub added: u64,
+    pub start_at: u64,
+    pub limit: u64,
+    pub position: u32,
 }
 
 /// One share in NET_SHARE_LIST.
@@ -289,6 +337,7 @@ pub enum Reply {
     NetStarted { id: u32 },
     NetText { text: String },
     NetShareList { shares: Vec<NetShare>, grants: Vec<NetGrant>, localsend: bool },
+    DlEvent(DlEvent),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -479,6 +528,31 @@ pub fn parse_request(body: &[u8]) -> Result<(u32, Request), BadMessage> {
         NET_STREAM => Request::NetStream { device: r.str()?, path: r.str()? },
         NET_ADD_ADDRESS => Request::NetAddAddress { address: r.str()? },
         NET_LOCALSEND => Request::NetLocalSend { on: r.bool()? },
+        DL_ADD => Request::DlAdd {
+            url: r.str()?,
+            folder: r.str()?,
+            send_to: r.str()?,
+            flags: r.u32()?,
+            start_at: r.u64()?,
+            limit: r.u64()?,
+            referrer: r.str()?,
+        },
+        DL_WATCH => Request::DlWatch,
+        DL_CTRL => Request::DlCtrl { id: r.u32()?, op: r.u8()?, value: r.u64()? },
+        DL_DETAIL => Request::DlDetail { id: r.u32()?, what: r.u8()? },
+        DL_SET => Request::DlSet { down: r.u64()?, up: r.u64()?, active: r.u32()?, ffmpeg: r.str()? },
+        DL_CHOOSE => {
+            let id = r.u32()?;
+            let n = r.u32()? as usize;
+            if n == 0 || n > DL_MAX_CHOOSE {
+                return Err(BadMessage);
+            }
+            let mut urls = Vec::with_capacity(n);
+            for _ in 0..n {
+                urls.push(r.str()?);
+            }
+            Request::DlChoose { id, urls }
+        }
         _ => return Err(BadMessage),
     };
     r.end()?;
@@ -532,6 +606,12 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         Request::NetStream { .. } => NET_STREAM,
         Request::NetAddAddress { .. } => NET_ADD_ADDRESS,
         Request::NetLocalSend { .. } => NET_LOCALSEND,
+        Request::DlAdd { .. } => DL_ADD,
+        Request::DlWatch => DL_WATCH,
+        Request::DlCtrl { .. } => DL_CTRL,
+        Request::DlDetail { .. } => DL_DETAIL,
+        Request::DlSet { .. } => DL_SET,
+        Request::DlChoose { .. } => DL_CHOOSE,
     };
     w.u16(kind).u32(id);
     match req {
@@ -634,6 +714,25 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         Request::NetLocalSend { on } => {
             w.bool(*on);
         }
+        Request::DlAdd { url, folder, send_to, flags, start_at, limit, referrer } => {
+            w.str(url).str(folder).str(send_to).u32(*flags).u64(*start_at).u64(*limit).str(referrer);
+        }
+        Request::DlWatch => {}
+        Request::DlCtrl { id, op, value } => {
+            w.u32(*id).u8(*op).u64(*value);
+        }
+        Request::DlDetail { id, what } => {
+            w.u32(*id).u8(*what);
+        }
+        Request::DlSet { down, up, active, ffmpeg } => {
+            w.u64(*down).u64(*up).u32(*active).str(ffmpeg);
+        }
+        Request::DlChoose { id, urls } => {
+            w.u32(*id).u32(urls.len() as u32);
+            for u in urls {
+                w.str(u);
+            }
+        }
     }
     w.buf
 }
@@ -703,6 +802,12 @@ pub fn write_reply(id: u32, reply: &Reply) -> Vec<u8> {
             for g in grants {
                 w.str(&g.share).str(&g.who).str(&g.name).u8(g.perm);
             }
+        }
+        Reply::DlEvent(e) => {
+            w.u16(DL_EVENT).u32(id).u32(e.id).u8(e.state).u8(e.kind).u32(e.flags);
+            w.str(&e.name).str(&e.folder).str(&e.url).str(&e.error).str(&e.path).str(&e.send_to);
+            w.u64(e.done).u64(e.total).u64(e.down).u64(e.up).u32(e.peers).u32(e.seeds);
+            w.u64(e.added).u64(e.start_at).u64(e.limit).u32(e.position);
         }
     }
     w.buf
@@ -782,6 +887,28 @@ pub fn parse_reply(body: &[u8]) -> Result<(u32, Reply), BadMessage> {
             }
             Reply::NetShareList { shares, grants, localsend }
         }
+        DL_EVENT => Reply::DlEvent(DlEvent {
+            id: r.u32()?,
+            state: r.u8()?,
+            kind: r.u8()?,
+            flags: r.u32()?,
+            name: r.str()?,
+            folder: r.str()?,
+            url: r.str()?,
+            error: r.str()?,
+            path: r.str()?,
+            send_to: r.str()?,
+            done: r.u64()?,
+            total: r.u64()?,
+            down: r.u64()?,
+            up: r.u64()?,
+            peers: r.u32()?,
+            seeds: r.u32()?,
+            added: r.u64()?,
+            start_at: r.u64()?,
+            limit: r.u64()?,
+            position: r.u32()?,
+        }),
         _ => return Err(BadMessage),
     };
     r.end()?;
@@ -857,6 +984,20 @@ mod tests {
             Request::NetStream { device: "ab".into(), path: "/Photos/a.mkv".into() },
             Request::NetAddAddress { address: "100.64.0.2".into() },
             Request::NetLocalSend { on: true },
+            Request::DlAdd {
+                url: "https://example.com/a.iso".into(),
+                folder: "C:\\D".into(),
+                send_to: "ab".into(),
+                flags: 1,
+                start_at: 5,
+                limit: 1000,
+                referrer: "https://example.com/".into(),
+            },
+            Request::DlWatch,
+            Request::DlCtrl { id: 3, op: 1, value: 9 },
+            Request::DlDetail { id: 3, what: 2 },
+            Request::DlSet { down: 1, up: 2, active: 3, ffmpeg: "C:\\f".into() },
+            Request::DlChoose { id: 4, urls: vec!["https://a/b.mp4".into(), "magnet:?xt=urn:btih:x".into()] },
         ];
         for (i, r) in all.iter().enumerate() {
             let body = write_request(i as u32, r);
@@ -891,6 +1032,7 @@ mod tests {
                 grants: vec![NetGrant { share: "Photos".into(), who: "dev:ab".into(), name: "Bo".into(), perm: 1 }],
                 localsend: true,
             },
+            Reply::DlEvent(DlEvent { id: 3, state: 2, kind: 1, name: "a.iso".into(), done: 5, total: 10, position: 1, ..Default::default() }),
         ];
         for (i, r) in all.iter().enumerate() {
             let body = write_reply(i as u32, r);

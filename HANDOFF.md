@@ -74,6 +74,36 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Milestone 12: download manager (`:download` and the Downloads tab)
+- Design: `docs/plans/m12-downloads.md`. ConquerorRemote.exe runs the downloads, so all network code stays in the
+  Rust process. Our list (`downloads.json`) is the truth. aria2 runs with no session file, on 127.0.0.1 with a
+  random port and secret, and the process adds the downloads again at each start.
+- Changed:
+  - `remote/src/dl/` (new): `mod.rs` (the list, the link check, the 1 s timer, events, pause, resume, move,
+    limits, schedule, retry, detail), `aria2.rs` (start and JSON-RPC), `ytdlp.rs` (probe, command line, progress
+    lines), `scan.rs` (the links of a page), `tools.rs` (find aria2c and yt-dlp, Mark-of-the-Web, kill a process
+    tree). `remote/src/proto.rs`: kinds 70 to 75 and the event 130. `remote/src/server.rs`: the dispatch and
+    the stop at the end.
+  - `src/remote.c`, `src/remote.h`: the `remote_dl_*` calls. `src/ui_download.c` (new): the Downloads tab (list,
+    detail pane with General, Files, Peers, Trackers and Log, speed graphs, tool banners), the sheets (Add,
+    Select links, Speed limits, Schedule, Remove) and the `:download` commands. `src/ui_commands.c/.h`:
+    `download`, `download ui`, `download pause`, `download resume`, `download limit` (rules can run all but
+    `ui`). `src/ui_net.c/.h`: `ui_net_peer_device`.
+  - The tab: `src/main.c` (init, frame, keys, Ctrl+Tab, quit; Ctrl+L hides the tab, because the tab has no
+    address bar), `src/ui_chrome.c` (the tab with its X), `src/ui_panels.c`, `src/ui_tabdock.c`, `src/app.h`,
+    `CMakeLists.txt`.
+  - A finished download calls `rules_on_download_finished` and sends the files to a paired computer when the add
+    sheet named one. A peer runs `:download LINK` through NET_COMMAND (the command has CMD_IN_RULES).
+- Checked: cargo test (dl tests 13 pass), ctest 39 of 39 pass, check_plat passes. Bare recordings on a local test
+  site in %TEMP% with a test state folder: `:download` of a page shows the Select links sheet (yt-dlp's video
+  first, then video, archive, file and page links); the yt-dlp download finishes, the file has
+  `Zone.Identifier` (ZoneId=3, the page as ReferrerUrl); a 400 KB/s limit gives 399.8 KB/s; Pause all and Resume
+  all work and yt-dlp continues the `.part` file; a file link without aria2 shows "Waits for aria2" and the
+  install banner.
+- Open: aria2c is not installed on this computer, so files, torrents, magnet links, the Peers and Trackers pages
+  and the aria2 restart path are not tested live. Install aria2 (`winget install aria2.aria2`) and test them.
+  The peer hook (`:download LINK @COMPUTER`) is not tested with two computers.
+
 ## 2026-12-18, claude, Completion for program lines in the address bar (owner request, not in TASKS.md)
 - Problem: a program line ("ffmpeg ...") showed only "Run <path>, no arguments". It found no options, no file
   names and no program names. A second green line showed inside the green border of the focused address box.
