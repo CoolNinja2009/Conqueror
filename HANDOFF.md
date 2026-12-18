@@ -74,6 +74,39 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Milestone 14: tags, color labels, smart folders, folder filter, column quick filters
+- Why this task: the next open task is the default file manager. It needs gemini's note `docs/notes/default-fm.md`,
+  and that note does not exist yet. Thus I did the task after it. The default file manager task waits for the note.
+- Design: `docs/plans/m14-tags.md`. A tag row keeps the volume and file ID, and the path. The file ID finds the
+  file after a rename or a move on the same volume. The path finds it after a save through a new file.
+- Changed:
+  - `src/tags.c/.h` (new, `splorer_core`): the store of tags and labels in memory (by file ID and by path), the
+    writes on the db thread, and the store of smart folders. `src/db.c`: migration 14 (`file_tags`,
+    `smart_folders`). `docs/notes/schema.md`: section 10.
+  - `src/query.c/.h`, `src/fs.c`: the search terms `tag:work`, `-tag:work`, `tag:` (any tag) and `label:` (also
+    `color:`). `QueryItem` has the folder of the item now, for the tag lookup.
+  - `src/ui_tags.c/.h` (new): the commands, the Tags column cell, the label dot, the filter bar (Ctrl+I), the
+    column quick filters (a funnel on the header of Date modified, Type, Size and Tags), and the smart folders in
+    the sidebar.
+  - `src/tabs.c`, `src/app.h`: the folder filter of a tab (`qf`), applied in `rebuild_view`. It clears when the tab
+    opens another folder. `src/session.c`, `src/views.c`: six column widths (the old five values still load).
+  - `src/ui_commands.c/.h`: `:tag`, `:untag`, `:label`, `:filter`, `:filter clear`, `:smart save`, `:smart open`,
+    `:smart remove`. `src/ui_context.c`: the label dots and "Tags…" in the item menu, the column menu, the smart
+    folder menu, and "Save search as smart folder…" and "Filter this folder" in the space menu.
+  - `src/ui_files.c`, `src/ui_side.c`, `src/ui_settings.c` (Layout: "Tags column", "Typing filters the folder"),
+    `src/main.c` (load, free, Ctrl+I), `CMakeLists.txt`, `docs/notes/commands.md`, `README.md`.
+  - `tests/test_tags.c` (new): 64 checks (a restart, a rename, a save through a new file, labels, search terms,
+    smart folders).
+- Checked: Conqueror and all targets build with no warnings. ctest: 41 of 41 pass (check_plat too). Live
+  recordings in `%TEMP%\cq_tags` with a test state folder: `:tag work, urgent` and the Tags column, a label from
+  the item menu, Ctrl+I with `tag:work` ("1 of 6"), Esc clears the filter, search `tag:work` finds 2 files in
+  subfolders, `:smart save Work files` puts it in the sidebar and a click opens it again, and the Type funnel
+  with ".pdf files" gives `ext:pdf` ("1 of 6").
+- Open:
+  - Tags do not go to `System.Keywords` of the file, and the tags of other apps do not come in.
+  - Tags do not follow a move to another volume (the file ID changes, and the path changes).
+  - If a file moves away and a new file gets its old path, the path rule can give the tags to the new file.
+
 ## 2026-12-18, claude, Milestone 14: folder compare and sync, duplicate files, disk map
 - Design: `docs/plans/m14-compare.md`. A tool shows in place of the folder view of one tab. The commands are
   `:compare [folder] [other]`, `:duplicates [folder]` and `:diskmap [folder]`.

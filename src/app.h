@@ -215,7 +215,7 @@ bool shell_can_share(void);                                  /* this Windows has
 
 typedef enum LocKind { LOC_HOME = 0, LOC_THISPC, LOC_DIR } LocKind;
 typedef enum ViewMode { VIEW_DETAILS = 0, VIEW_TILES, VIEW_LIST } ViewMode;
-enum { COL_NAME, COL_MODIFIED, COL_TYPE, COL_SIZE, COL_LENGTH, COL_COUNT };
+enum { COL_NAME, COL_MODIFIED, COL_TYPE, COL_SIZE, COL_LENGTH, COL_TAGS, COL_COUNT };
 
 typedef struct Visit {
     LocKind kind;
@@ -261,6 +261,14 @@ typedef struct Tab {
     uint64_t view_sizes_revision, view_sizes_at;   /* sort by Size: folder totals (sizes.c) of the last order */
     char view_filter[256];
     bool continue_watching, last_watched;
+    /* The folder filter (ui_tags.c): a bar above the list. It filters what the tab shows, in place, with the
+     * terms of search (tag:, ext:, ...). It does not search the subfolders. */
+    char qf[256];
+    char view_qf[256];
+    void *qf_query;                 /* qf parsed (struct Query), NULL when empty or wrong */
+    char qf_err[160];               /* why qf could not be parsed */
+    bool qf_open;                   /* the bar shows */
+    uint64_t view_tags_revision;
 
     /* Search: the box's text runs, once typing pauses, as a search of this folder and everything below
      * it. Its results replace the filtered folder as soon as they arrive. */

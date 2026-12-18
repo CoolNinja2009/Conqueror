@@ -180,6 +180,28 @@ static const Migration migrations[] = {
       "  spec       TEXT    NOT NULL,"
       "  updated_at INTEGER NOT NULL"
       ") WITHOUT ROWID;" },
+    { 14, "tags and smart folders",
+      /* Tags and color labels (tags.c). volume_id is the volume serial in hex and file_id the 64-bit file ID; both
+       * NULL where there is no ID. norm_path is the lower-case full path ('' when a different item has it now).
+       * label: 0 none, 1 red, 2 orange, 3 yellow, 4 green, 5 blue, 6 purple, 7 gray. tags: "Work;Urgent".
+       * smart_folders: a saved search shown in the sidebar; folder '' is all the search folders (Home). */
+      "CREATE TABLE file_tags ("
+      "  id         INTEGER PRIMARY KEY,"
+      "  volume_id  TEXT,"
+      "  file_id    INTEGER,"
+      "  norm_path  TEXT    NOT NULL,"
+      "  label      INTEGER NOT NULL DEFAULT 0,"
+      "  tags       TEXT    NOT NULL DEFAULT '',"
+      "  updated_at INTEGER NOT NULL"
+      ");"
+      "CREATE INDEX idx_tags_vol_file ON file_tags (volume_id, file_id);"
+      "CREATE INDEX idx_tags_norm_path ON file_tags (norm_path);"
+      "CREATE TABLE smart_folders ("
+      "  name       TEXT    PRIMARY KEY COLLATE NOCASE,"
+      "  folder     TEXT    NOT NULL DEFAULT '',"
+      "  query      TEXT    NOT NULL,"
+      "  created_at INTEGER NOT NULL"
+      ") WITHOUT ROWID;" },
 };
 
 

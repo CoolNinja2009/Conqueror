@@ -555,6 +555,7 @@ static void walk_step(FsListing *l, Walk *w, int max_dirs, WalkBufs *b, double *
         int drl = (int)wcslen(dir_rel);
         bool ok = drl ? path_join(b->full, WALK_CAP, base, dir_rel)
                       : (wcsncpy(b->full, base, WALK_CAP - 1), b->full[WALK_CAP - 1] = 0, true);
+        int full_len = ok ? (int)wcslen(b->full) : 0;   /* the folder: tag: and label: look items up by path */
         if (ok) {
             path_for_api(b->api, WALK_CAP, b->full);
             ok = path_join(b->pattern, WALK_CAP, b->api, L"*");
@@ -585,7 +586,7 @@ static void walk_step(FsListing *l, Walk *w, int max_dirs, WalkBufs *b, double *
             memcpy(b->rel + rl - nl, name, sizeof(wchar_t) * (size_t)(nl + 1));
             uint64_t size = fd.size;
             uint64_t mt = fd.written;
-            QueryItem it = { name, nl, b->rel, rl, attrs, (attrs & PLAT_ATTR_DIRECTORY) ? 0 : size, mt };
+            QueryItem it = { name, nl, b->rel, rl, attrs, (attrs & PLAT_ATTR_DIRECTORY) ? 0 : size, mt, b->full, full_len };
             int rank = QUERY_RANK_OTHER;
             if (query_match(l->query, &it, &rank)) {
                 if (l->total >= FS_SEARCH_MAX) { plat_atomic_set(&l->truncated, 1); *full_stop = true; break; }
@@ -878,7 +879,7 @@ static bool indexed_result(FsListing *l, const wchar_t *root, int root_len, DirM
     if (!l->opt.hidden && (attrs & PLAT_ATTR_HIDDEN)) return true;
     uint64_t size = (attrs & PLAT_ATTR_DIRECTORY) ? 0 : info.size;
     uint64_t mtime = info.written;
-    QueryItem qi = { name, nl, rel, rl, attrs, size, mtime };
+    QueryItem qi = { name, nl, rel, rl, attrs, size, mtime, path, n - nl - 1 };
     int rank = QUERY_RANK_OTHER;
     if (!query_match(l->query, &qi, &rank)) return true;
     if (l->total >= FS_SEARCH_MAX) { plat_atomic_set(&l->truncated, 1); return false; }

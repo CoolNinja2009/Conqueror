@@ -4,6 +4,7 @@
  * every term compares lowercase UTF-16. A Query is used by one thread at a
  * time (the search worker that owns it). */
 #include "query.h"
+#include "tags.h"
 #include "util.h"
 #include "plat/plat.h"
 
@@ -19,7 +20,7 @@
 #define DAY 864000000000ull           /* FILETIME units (100 ns) in a day */
 #define NO_END UINT64_MAX
 
-typedef enum TermKind { T_TEXT, T_PATH, T_GLOB, T_REGEX, T_EXT, T_SIZE, T_DATE, T_KIND } TermKind;
+typedef enum TermKind { T_TEXT, T_PATH, T_GLOB, T_REGEX, T_EXT, T_SIZE, T_DATE, T_KIND, T_TAG, T_LABEL } TermKind;
 
 typedef struct Term {
     TermKind kind;
@@ -27,7 +28,7 @@ typedef struct Term {
     bool on_path;                     /* T_GLOB: the pattern has a separator, so it matches the path */
     wchar_t *text;                    /* lowercase (T_REGEX: as typed); T_EXT: a NUL-separated list, "" ends it */
     int len;
-    uint64_t lo, hi;                  /* T_SIZE, T_DATE: [lo, hi) */
+    uint64_t lo, hi;                  /* T_SIZE, T_DATE: [lo, hi); T_LABEL: lo is the label (0: any) */
     bool dirs;                        /* T_KIND */
 } Term;
 
@@ -396,6 +397,32 @@ static bool add_term(Query *q, wchar_t *tok, int n, bool neg, bool quoted, int q
             q->count++;
             return true;
         }
+        if (is_key(tok, kl, L"tag") || is_key(tok, kl, L"tags")) {   /* tag:NAME, or tag: for any tag */
+            if (vn > 0 && wcspbrk(v, L";,")) { snprintf(err, (size_t)cap, "tag: takes one tag. Write tag:a tag:b for two"); return false; }
+            t->kind = T_TAG;
+            t->text = wdup_n(v, vn);
+            if (!t->text) return false;
+            t->len = vn;
+            lower(t->text, vn);
+            q->count++;
+            return true;
+        }
+        if (is_key(tok, kl, L"label") || is_key(tok, kl, L"color")) {   /* label:red, or label: for any label */
+            int label = 0;
+            if (vn > 0) {
+                char name[16] = "";
+                if (vn < (int)sizeof name) for (int i = 0; i < vn; i++) name[i] = (char)(v[i] < 128 ? v[i] : '?');
+                label = tags_label_parse(name);
+                if (label <= 0) {
+                    snprintf(err, (size_t)cap, "label: is red, orange, yellow, green, blue, purple or gray");
+                    return false;
+                }
+            }
+            t->kind = T_LABEL;
+            t->lo = (uint64_t)label;
+            q->count++;
+            return true;
+        }
         bool folder = is_key(tok, kl, L"folder"), file = is_key(tok, kl, L"file");
         if (is_key(tok, kl, L"kind")) {
             if (is_key(v, vn, L"folder") || is_key(v, vn, L"folders") || is_key(v, vn, L"dir")) folder = true;
@@ -523,6 +550,30 @@ static int rank_of(const wchar_t *name, int nl, const wchar_t *term, int len) {
     return QUERY_RANK_OTHER;
 }
 
+/* tag: and label: terms: the item's tags, looked up once for each item (the tags of tags.c, by its path). */
+typedef struct ItemTags { bool looked, found; int label; wchar_t lower[TAGS_TEXT]; } ItemTags;
+
+static void item_tags(const QueryItem *it, ItemTags *t) {
+    if (t->looked) return;
+    t->looked = true;
+    t->found = it->dir && tags_match_path(it->dir, it->dir_len, it->name, it->name_len, &t->label, t->lower,
+                                          (int)(sizeof t->lower / sizeof *t->lower));
+}
+
+/* "work" in "urgent;work" */
+static bool has_tag(const wchar_t *list, const wchar_t *tag, int len) {
+    if (!list[0]) return false;
+    if (len == 0) return true;
+    for (const wchar_t *p = list; *p;) {
+        const wchar_t *end = wcschr(p, L';');
+        int n = end ? (int)(end - p) : (int)wcslen(p);
+        if (n == len && wmemcmp(p, tag, (size_t)len) == 0) return true;
+        if (!end) break;
+        p = end + 1;
+    }
+    return false;
+}
+
 static bool match(const Query *qc, const QueryItem *it, int *rank, bool path_only) {
     Query *q = (Query *)qc;   /* the scratch buffers */
     int nl = it->name_len < NAME_CAP - 1 ? it->name_len : NAME_CAP - 1;
@@ -537,6 +588,8 @@ static bool match(const Query *qc, const QueryItem *it, int *rank, bool path_onl
         lower(q->rel, rl);
     }
     bool dir = (it->attrs & PLAT_ATTR_DIRECTORY) != 0;
+    ItemTags tags;
+    tags.looked = false;
     int r = QUERY_RANK_OTHER;
     bool ranked = false;
     for (int i = 0; i < q->count; i++) {
@@ -564,6 +617,8 @@ static bool match(const Query *qc, const QueryItem *it, int *rank, bool path_onl
         case T_SIZE: m = !dir && it->size >= t->lo && it->size < t->hi; break;
         case T_DATE: m = it->mtime >= t->lo && it->mtime < t->hi; break;
         case T_KIND: m = dir == t->dirs; break;
+        case T_TAG: item_tags(it, &tags); m = tags.found && has_tag(tags.lower, t->text, t->len); break;
+        case T_LABEL: item_tags(it, &tags); m = tags.found && tags.label > 0 && (!t->lo || (uint64_t)tags.label == t->lo); break;
         }
         if (m == t->neg) return false;
         if (!ranked && t->kind == T_TEXT && !t->neg) {

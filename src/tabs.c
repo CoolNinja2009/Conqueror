@@ -11,6 +11,7 @@
 #include "goz.h"
 #include "query.h"
 #include "sizes.h"
+#include "tags.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -171,10 +172,35 @@ static void order_folders_by_size(Tab *t) {
     free(s);
 }
 
+/* The folder filter (ui_tags.c): the entry passes the terms of qf. Its folder is given for tag: and label:. */
+static bool quick_pass(Tab *t, const FsEntry *e) {
+    wchar_t full[ADDR_MAX], name[NAME_MAX_U8];
+    int nl = w_from_u8(name, countof(name), e->name, e->name_len);
+    tab_entry_path(t, e, full, countof(full));
+    int fl = (int)wcslen(full);
+    QueryItem it = { name, nl, name, nl, e->attrs, fs_is_dir(e) ? 0 : e->size, e->mtime, full[0] ? full : NULL,
+                     fl > nl ? fl - nl - 1 : 0 };
+    return query_match(t->qf_query, &it, NULL);
+}
+
+static void parse_quick(Tab *t) {
+    strcpy(t->view_qf, t->qf);
+    query_free(t->qf_query);
+    t->qf_query = NULL;
+    t->qf_err[0] = 0;
+    if (!t->qf[0]) return;
+    Query *q = query_parse(t->qf, plat_time_now(), t->qf_err, sizeof t->qf_err);
+    if (q && query_empty(q)) { query_free(q); q = NULL; }
+    t->qf_query = q;
+}
+
 static void rebuild_view(Tab *t, uint64_t watch_revision) {
     t->view_version = t->snap.version;
     t->view_watch_revision = watch_revision;
     strcpy(t->view_filter, t->filter);
+    if (strcmp(t->qf, t->view_qf) != 0) parse_quick(t);
+    bool quick = t->qf_query != NULL;
+    if (quick) t->view_tags_revision = tags_revision();
     bool by_size = by_folder_size(t);
     if (by_size) {
         t->view_sizes_revision = sizes_revision();
@@ -182,7 +208,7 @@ static void rebuild_view(Tab *t, uint64_t watch_revision) {
     }
     /* search results are already the matches, and text inside files says nothing about names */
     bool filter_names = t->filter[0] && t->shown == t->list && !t->content;
-    if (!filter_names && !t->continue_watching && !t->last_watched && !by_size) {
+    if (!filter_names && !quick && !t->continue_watching && !t->last_watched && !by_size) {
         free(t->view);
         t->view = NULL;
         t->view_count = t->view_cap = 0;
@@ -201,6 +227,7 @@ static void rebuild_view(Tab *t, uint64_t watch_revision) {
     for (int i = 0; i < t->snap.count; i++) {
         const FsEntry *e = fs_at(t->shown, &t->snap, i);
         if (filter_names && !u8_contains_ci(e->name, e->name_len, t->filter, fl)) continue;
+        if (quick && !quick_pass(t, e)) continue;
         WatchInfo w = { 0 };
         WatchKey key;
         bool played = (t->continue_watching || order) && tab_watch_key(t, e, &key) &&
@@ -517,6 +544,8 @@ static void enter(Tab *t) {
     t->focus = 0;
     t->anchor = 0;
     t->filter[0] = 0;
+    t->qf[0] = 0;                   /* the folder filter is for one folder */
+    t->qf_open = false;
     t->content_cloud = false;
     t->continue_watching = t->last_watched = false;
     t->nav++;
@@ -599,6 +628,7 @@ Tab *tab_new(LocKind kind, const wchar_t *path) {
 void tab_free(Tab *t) {
     if (!t) return;
     close_listing(t);
+    query_free(t->qf_query);
     for (int i = 0; i < t->hist_count; i++) free(t->hist[i].path);
     free(t->path);
     free(t->view);
@@ -925,8 +955,9 @@ void tab_update(Tab *t) {
         if (since >= 500) sizes_moved = true;
         else bare_wake_in((float)(500 - since) / 1000.0f);
     }
+    bool tags_moved = t->qf_query && tags_revision() != t->view_tags_revision;   /* tag: and label: */
     if (t->snap.version != t->view_version || strcmp(t->filter, t->view_filter) != 0 ||
-        revision != t->view_watch_revision || sizes_moved) {
+        strcmp(t->qf, t->view_qf) != 0 || revision != t->view_watch_revision || sizes_moved || tags_moved) {
         int before = sizes_moved && t->focus ? tab_find(t, t->focus) : -1;
         rebuild_view(t, revision);
         if (before >= 0) {

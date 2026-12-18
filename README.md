@@ -71,8 +71,9 @@ The search box searches the open folder and everything below it, on a worker thr
   selected. Down moves into the results, and Esc clears the box.
 - **Query syntax:** words (all must match), `"quoted phrases"`, `-exclusions`, `*` and `?` wildcards, `src\ui`
   for paths, `ext:jpg;png`, `size:>10mb` (also `1mb..5mb`, `empty` to `huge`), `date:today` (also `yesterday`,
-  `week`, `month`, `year`, `2026-12-04`, ranges), `folder:`, `file:` and `regex:^img_\d+`. Regular expressions
-  support `.`, `[]`, `\d`, `\w`, `\s`, `*`, `+`, `?`, anchors and `|`, but not groups yet.
+  `week`, `month`, `year`, `2026-12-04`, ranges), `folder:`, `file:`, `tag:work`, `label:red` and
+  `regex:^img_\d+`. Regular expressions support `.`, `[]`, `\d`, `\w`, `\s`, `*`, `+`, `?`, anchors and `|`,
+  but not groups yet.
 
 ### Searching inside files
 

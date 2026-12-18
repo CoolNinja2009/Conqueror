@@ -6,6 +6,7 @@
 #include "ui_commands.h"
 #include "ui_rules.h"
 #include "ui_net.h"
+#include "ui_tags.h"
 #include "icons.h"
 #include "plat/plat_ui.h"
 
@@ -21,6 +22,7 @@ static const char *const zoom_choices[] = { "in", "out", "fit", NULL };
 static const char *const rotate_choices[] = { "0", "90", "180", "270", NULL };
 static const char *const stop_choices[] = { "all", NULL };
 static const char *const ui_choices[] = { "show", "hide", NULL };
+static const char *const label_choices[] = { "red", "orange", "yellow", "green", "blue", "purple", "gray", "none", NULL };
 
 #define PATHS(name) { name, CMD_ARG_PATH, false, true, NULL }
 #define FOLDER_OPT(name) { name, CMD_ARG_FOLDER, true, false, NULL }
@@ -343,6 +345,30 @@ static const CmdDef table[] = {
     { UC_DISKMAP, "diskmap", NULL, "Disk map",
       "Shows the items of a folder as rectangles, with an area for each size. Without a folder, it uses the folder "
       "of the tab.", "", IC_TILES, 0, { FOLDER_OPT("folder") }, 1 },
+
+    /* tags, labels, the folder filter and smart folders (ui_tags.c) */
+    { UC_TAG, "tag", NULL, "Add tags",
+      "Adds the tags to the selection. Put commas between two or more tags.", "", IC_TAG,
+      SEL | CMD_IN_RULES, { { "tags", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_UNTAG, "untag", NULL, "Remove tags",
+      "Removes the tags from the selection. \"all\" removes all the tags.", "", IC_TAG,
+      SEL | CMD_IN_RULES, { { "tags", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_LABEL, "label", NULL, "Set the color label",
+      "Gives the items, or the selection, a color label. \"none\" removes the label.", "", IC_COLOR,
+      SEL | CMD_IN_RULES, { { "color", CMD_ARG_CHOICE, false, false, label_choices }, PATHS("items") }, 2 },
+    { UC_FILTER, "filter", NULL, "Filter this folder",
+      "Shows only the items of the folder that match the text, as in search (tag:work, ext:pdf, size:>1mb). It does "
+      "not search the subfolders. With no text, it opens the filter bar.", "Ctrl+I", IC_FILTER, 0,
+      { { "text", CMD_ARG_TEXT, true, true, NULL } }, 1 },
+    { UC_FILTER_CLEAR, "filter", "clear", "Remove the folder filter", "Shows all the items of the folder again.", "",
+      IC_FILTER, 0, { { 0 } }, 0 },
+    { UC_SMART_SAVE, "smart", "save", "Save the search as a smart folder",
+      "Puts the search of the tab in the sidebar with the name. A click on it runs the search again.", "", IC_SEARCH, 0,
+      { { "name", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_SMART_OPEN, "smart", "open", "Open a smart folder", "Opens the folder of the smart folder and runs its search.",
+      "", IC_SEARCH, 0, { { "name", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_SMART_REMOVE, "smart", "remove", "Remove a smart folder", "Removes the smart folder from the sidebar.", "",
+      IC_DELETE, 0, { { "name", CMD_ARG_TEXT, false, true, NULL } }, 1 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -633,6 +659,25 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         }
         if (!ok) { app_toast("Open a folder, or type the path of a folder."); break; }
         ok = ui_tools_run(id, t, a, b);
+        break;
+    }
+    case UC_LABEL:
+        items_get(&it, t, paths, n, argv, argc, 1);
+        ok = ui_tags_run(id, t, argv, argc, it.list, it.n);
+        break;
+    case UC_TAG: case UC_UNTAG: {   /* all the words are the tags ("work, urgent"); the items: the menu's or the selection */
+        char names[512];
+        join_words(argv, argc, names, (int)sizeof names);
+        const char *one[1] = { names };
+        items_get(&it, t, paths, n, NULL, 0, 0);
+        ok = ui_tags_run(id, t, one, argc ? 1 : 0, it.list, it.n);
+        break;
+    }
+    case UC_FILTER: case UC_FILTER_CLEAR: case UC_SMART_SAVE: case UC_SMART_OPEN: case UC_SMART_REMOVE: {
+        char text[512];   /* the filter keeps its quotes ("annual report"); a name is the words */
+        if (id != UC_FILTER || !join_quoted(argv, argc, text, (int)sizeof text)) join_words(argv, argc, text, (int)sizeof text);
+        const char *one[1] = { text };
+        ok = ui_tags_run(id, t, one, argc ? 1 : 0, NULL, 0);
         break;
     }
     case UC_ON: {

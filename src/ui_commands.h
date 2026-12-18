@@ -26,6 +26,8 @@ typedef enum UiCmd {
     UC_DOWNLOAD, UC_DOWNLOAD_UI, UC_DOWNLOAD_PAUSE, UC_DOWNLOAD_RESUME, UC_DOWNLOAD_LIMIT,
     /* the tools of a tab (ui_tools.c) */
     UC_COMPARE, UC_DUPLICATES, UC_DISKMAP,
+    /* tags, labels, the folder filter and smart folders (ui_tags.c) */
+    UC_TAG, UC_UNTAG, UC_LABEL, UC_FILTER, UC_FILTER_CLEAR, UC_SMART_SAVE, UC_SMART_OPEN, UC_SMART_REMOVE,
     /* archives */
     UC_ARC_ZIP, UC_ARC_7Z, UC_ARC_COMPRESS, UC_ARC_ADD, UC_ARC_EXTRACT, UC_ARC_EXTRACT_SEL, UC_ARC_TEST,
     UC_ARC_RENAME, UC_ARC_DELETE,

@@ -358,6 +358,37 @@ CREATE TABLE folder_icons (
 
 ---
 
+## 10. Tags, color labels and smart folders (`file_tags`, `smart_folders`)
+
+Migration 14 ("tags and smart folders") makes these tables. `src/tags.c` reads them one time, at start (`db_call`). After that, the rows in memory are the source of truth, and each change goes to the database through `db_post`. See `docs/plans/m14-tags.md`.
+
+```sql
+CREATE TABLE file_tags (
+  id         INTEGER PRIMARY KEY,
+  volume_id  TEXT,
+  file_id    INTEGER,
+  norm_path  TEXT    NOT NULL,
+  label      INTEGER NOT NULL DEFAULT 0,
+  tags       TEXT    NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE smart_folders (
+  name       TEXT    PRIMARY KEY COLLATE NOCASE,
+  folder     TEXT    NOT NULL DEFAULT '',
+  query      TEXT    NOT NULL,
+  created_at INTEGER NOT NULL
+) WITHOUT ROWID;
+```
+
+- **volume_id, file_id**: the volume serial number (hex) and the file ID of the item. Both are NULL when the item has no ID. The ID finds the row first, so a rename or a move on the same volume keeps the tags.
+- **norm_path**: the full path in lower case. It finds the row when the ID does not. It is `''` when a different item has the path now.
+- **label**: 0 none, 1 red, 2 orange, 3 yellow, 4 green, 5 blue, 6 purple, 7 gray.
+- **tags**: the tags with `;` between them, in the first spelling that the user typed. A row with no label and no tags is deleted.
+- **smart_folders.folder**: the folder that the search starts in. `''` is all the search folders, as on Home.
+- **smart_folders.query**: the search text, with the terms of `src/query.h` (for example `tag:work ext:pdf`).
+
+---
+
 ## Scope note: other SQLite tables in `PRODUCT_SPEC.md`
 
 `PRODUCT_SPEC.md` also calls for a per-user fallback filename index (`search_roots` / `fallback_entries`) and cached recursive folder sizes (`folder_sizes`). Keeping those rebuildable tables in a separate `cache.db` (with its own `schema_migrations`) is recommended so users or low-disk cleanup can purge caches independently of `state.db`.

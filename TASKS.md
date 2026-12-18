@@ -591,8 +591,8 @@ dependencies). No `unsafe` outside its Windows-API module.
   the Explorer window flashes), uninstaller cleanup, detecting a reset association, the tray option, and the dialog-jump hotkey.
 - [x] `[claude]` Folder compare and sync with a preview, through the transfer engine and undo; the duplicate finder;
   the disk space map on the folder-size scanner. (2026-12-18: done. See `docs/plans/m14-compare.md`.)
-- [ ] `[claude]` Tags and color labels by file ID, the `tag:` filter, smart folders in the sidebar, filter-in-folder
-  and column quick filters.
+- [x] `[claude]` Tags and color labels by file ID, the `tag:` filter, smart folders in the sidebar, filter-in-folder
+  and column quick filters. (2026-12-18: done. See `docs/plans/m14-tags.md`.)
 - [ ] `[claude]` Quick look (Space) with preview handlers, images, PDF, fonts, audio and archives; EXIF/ID3 editing;
   batch image convert and resize.
 - [ ] `[claude]` Git status column and branch in the address bar; the ConPTY terminal pane; hashes in Properties.

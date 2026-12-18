@@ -11,6 +11,7 @@
 #include "db.h"
 #include "player.h"
 #include "watch.h"
+#include "ui_tags.h"
 
 typedef enum Section { S_APPEARANCE, S_LAYOUT, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_COUNT } Section;
 
@@ -196,6 +197,15 @@ static void layout(void) {
         divider();
         if (toggle(BARE_ID("set_length"), "Video Length column", "How long each video is, in Details.", app.show_length, true))
             app.show_length = !app.show_length;
+        divider();
+        if (toggle(BARE_ID("set_tags_col"), "Tags column", "The tags of each item, in Details, when items have tags.",
+                   ui_tags_column_on(), true))
+            ui_tags_set_column(!ui_tags_column_on());
+        divider();
+        if (toggle(BARE_ID("set_type_filter"), "Typing filters the folder",
+                   "A letter typed in the list filters the folder. Off: it selects the first item with that name.",
+                   ui_tags_typing_filters(), true))
+            ui_tags_set_typing_filters(!ui_tags_typing_filters());
     }
 }
 

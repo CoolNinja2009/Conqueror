@@ -116,9 +116,9 @@ static bool load_job(sqlite3 *db, void *ctx) {
         v->mode = mode >= VIEW_DETAILS && mode <= VIEW_LIST ? (ViewMode)mode : VIEW_DETAILS;
         v->sort = (FsSort)sqlite3_column_int(st, 4);
         v->desc = sqlite3_column_int(st, 5) != 0;
-        float w[COL_COUNT] = { 320, 170, 150, 100, 90 };
+        float w[COL_COUNT] = { 320, 170, 150, 100, 90, 160 };
         const char *cols = (const char *)sqlite3_column_text(st, 6);
-        if (cols) sscanf(cols, "[%f,%f,%f,%f,%f]", &w[0], &w[1], &w[2], &w[3], &w[4]);
+        if (cols) sscanf(cols, "[%f,%f,%f,%f,%f,%f]", &w[0], &w[1], &w[2], &w[3], &w[4], &w[5]);   /* older: five */
         for (int i = 0; i < COL_COUNT; i++) v->col_w[i] = w[i] < 60 ? 60 : w[i] > 1200 ? 1200 : w[i];
     }
     sqlite3_finalize(st);
@@ -179,8 +179,8 @@ static void write_row(const SavedView *v, bool remove) {
     r->mode = (int)v->mode;
     r->sort = (int)v->sort;
     r->desc = v->desc;
-    snprintf(r->cols, sizeof r->cols, "[%.0f,%.0f,%.0f,%.0f,%.0f]", v->col_w[0], v->col_w[1], v->col_w[2],
-             v->col_w[3], v->col_w[4]);
+    snprintf(r->cols, sizeof r->cols, "[%.0f,%.0f,%.0f,%.0f,%.0f,%.0f]", v->col_w[0], v->col_w[1], v->col_w[2],
+             v->col_w[3], v->col_w[4], v->col_w[5]);
     db_post(row_job, r, row_free);
 }
 

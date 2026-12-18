@@ -46,7 +46,8 @@ static bool insert_tab(sqlite3 *db, const TabState *s, const char *list, int pos
     sqlite3_bind_int(st, 6, s->desc);
     sqlite3_bind_int(st, 7, (int)s->mode);
     char widths[64];
-    snprintf(widths, sizeof widths, "%.0f,%.0f,%.0f,%.0f,%.0f", s->col_w[0], s->col_w[1], s->col_w[2], s->col_w[3], s->col_w[4]);
+    snprintf(widths, sizeof widths, "%.0f,%.0f,%.0f,%.0f,%.0f,%.0f", s->col_w[0], s->col_w[1], s->col_w[2], s->col_w[3],
+             s->col_w[4], s->col_w[5]);
     sqlite3_bind_text(st, 8, widths, -1, SQLITE_STATIC);
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     sqlite3_finalize(st);
@@ -251,7 +252,9 @@ static void read_state(sqlite3 *db, sqlite3_stmt *st, TabState *s) {
     int mode = sqlite3_column_int(st, 6);
     s->mode = mode >= VIEW_DETAILS && mode <= VIEW_LIST ? (ViewMode)mode : VIEW_DETAILS;
     const char *widths = (const char *)sqlite3_column_text(st, 7);
-    if (widths) sscanf(widths, "%f,%f,%f,%f,%f", &s->col_w[0], &s->col_w[1], &s->col_w[2], &s->col_w[3], &s->col_w[4]);
+    if (widths)   /* an older session has five widths: the Tags column then gets the width of new tabs */
+        sscanf(widths, "%f,%f,%f,%f,%f,%f", &s->col_w[0], &s->col_w[1], &s->col_w[2], &s->col_w[3], &s->col_w[4],
+               &s->col_w[5]);
     read_visits(db, sqlite3_column_int64(st, 0), s);
     if (!s->count) tabstate_free(s);
     else if (s->pos < 0 || s->pos >= s->count) s->pos = s->count - 1;

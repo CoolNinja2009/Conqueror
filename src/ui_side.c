@@ -3,6 +3,7 @@
  * A selection surface slides to the current location (glass in Liquid). */
 #include "app.h"
 #include "icons.h"
+#include "ui_tags.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -195,6 +196,10 @@ void ui_sidebar(void) {
             side_current = 0;
             for (int i = 0; i < n; i++) {
                 if (i == pinned_from && app.pin_count) section("Pinned");
+                if (i == pc_from && smart_count()) {   /* saved searches (ui_tags.c) */
+                    section("Smart folders");
+                    ui_tags_side();
+                }
                 if (i == pc_from) section("Devices");
                 if (i == net_from) bare_box(.height = 6);
                 if (item(&items[i], i, i == sel)) {

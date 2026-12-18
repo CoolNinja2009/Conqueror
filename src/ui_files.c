@@ -17,6 +17,8 @@
 #include "posters.h"
 #include "play/mpvlib.h"
 #include "play/thumbs.h"
+#include "ui_commands.h"
+#include "ui_tags.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -233,6 +235,12 @@ static bool folder_state(Tab *t) {
         else if (action == 2) ui_ops_search_cloud(t);
         return true;
     }
+    if (tab_count(t) == 0 && t->qf_query && s->count > 0 && s->status != FS_LOADING) {   /* the folder filter */
+        snprintf(detail, sizeof detail, "Nothing that %s shows matches the filter \"%s\".", t->title, t->qf);
+        state_card(IC_SEARCH, "No matches", detail, &action, "Remove the filter", NULL);
+        if (action == 1) ui_cmd(UC_FILTER_CLEAR, t);
+        return true;
+    }
     if (s->status == FS_LOADING && s->count == 0) {
         /* nothing for a moment (most folders arrive within it), then a quiet pulse */
         double wait = (double)(now_ms() - t->opened_at) / 1000.0;
@@ -285,28 +293,59 @@ static bool folder_state(Tab *t) {
 
 /* ---- details --------------------------------------------------------------------------------------- */
 
-static const char *col_names[COL_COUNT] = { "Name", "Date modified", "Type", "Size", "Length" };
+static const char *col_names[COL_COUNT] = { "Name", "Date modified", "Type", "Size", "Length", "Tags" };
 static const FsSort col_sort[4] = { FS_SORT_NAME, FS_SORT_DATE, FS_SORT_TYPE, FS_SORT_SIZE };
 /* search results show where each one is in place of its type */
 static const char *col_name(const Tab *t, int c) { return c == 2 && tab_searching(t) ? "Folder" : col_names[c]; }
 static FsSort col_order(const Tab *t, int c) { return c == 2 && tab_searching(t) ? FS_SORT_FOLDER : col_sort[c]; }
 
+/* Length and Tags show when they are on (and Tags when one or more items have a tag or a label). */
+static bool col_shown(int c) { return c == COL_LENGTH ? app.show_length : c == COL_TAGS ? ui_tags_column_shown() : true; }
+static bool col_right(int c) { return c == COL_SIZE || c == COL_LENGTH; }
+
+/* The quick filter button of a column (ui_tags.c): shows on a hovered header, or while the column filters. Its
+ * press is noted, so the click that it gets does not also sort. */
+static int qf_press = -1;
+static void column_filter(Tab *t, int c, bool hovered) {
+    if (!ui_tags_column_filters(c)) return;
+    bool active = ui_tags_column_active(t, c);
+    if (!active && !hovered) return;
+    if (!col_right(c)) bare_box(.width = BARE_GROW);
+    char label[64];
+    snprintf(label, sizeof label, "Filter by %s", col_name(t, c));
+    bare_stack(.id = PIDI("col_qf", c), .width = 20, .height = 20, .radius = 10, .align = BARE_CENTER,
+               .color = active ? L.accent_soft : BARE_CLEAR, .hover = { .color = L.hover }, .animate = L.fast,
+               .a11y = { .role = BARE_ROLE_BUTTON, .label = label, .checked = active }) {
+        BareState f = bare_this();
+        if (f.pressed || f.clicked) qf_press = c;
+        if (f.clicked) {
+            ui_ctx_place(f.rect.x, f.rect.y + f.rect.h + 2);
+            ui_ctx_column(c);
+        }
+        ui_icon(IC_FILTER, 10, active ? L.accent : L.muted);
+    }
+}
+
 static void header(Tab *t) {
     static int drag_col = -1;
     static float drag_x, drag_w;
+    int qf_before = qf_press;
+    qf_press = -1;
     bare_row(.id = PID("header"), .width = BARE_GROW, .height = 30, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER,
              .clip = true, .a11y = { .role = BARE_ROLE_HEADER, .label = "Columns" }) {
-        int columns = app.show_length ? COL_COUNT : COL_LENGTH;
-        for (int c = 0; c < columns; c++) {
-            bool sortable = c != COL_LENGTH;
+        for (int c = 0; c < COL_COUNT; c++) {
+            if (!col_shown(c)) continue;
+            bool sortable = c != COL_LENGTH && c != COL_TAGS;
             bool on = sortable && !t->last_watched && tab_sort(t) == col_order(t, c);
             bare_row(.id = PIDI("col", c), .width = t->col_w[c], .height = 28, .align = BARE_CENTER,
                      .a11y = { .role = BARE_ROLE_HEADER_ITEM, .label = col_name(t, c), .disabled = !sortable,
                                .status = on ? (tab_desc(t) ? "Sorted descending" : "Sorted ascending") : NULL },
                      .pad = { 0, 0, 0, c == 0 ? 38.0f : 8.0f }, .radius = L.liquid ? 8.0f : 0.0f,
-                     .justify = c >= COL_SIZE ? BARE_END : BARE_START,
+                     .justify = col_right(c) ? BARE_END : BARE_START,
                      .hover = { .color = sortable ? L.hover : BARE_CLEAR }, .animate = L.fast) {
-                if (sortable && bare_this().clicked && drag_col < 0) tab_set_sort(t, col_order(t, c), on ? !tab_desc(t) : false);
+                bool cell_hovered = bare_this().hovered;
+                if (sortable && bare_this().clicked && drag_col < 0 && qf_before != c)
+                    tab_set_sort(t, col_order(t, c), on ? !tab_desc(t) : false);
                 /* Liquid: quiet small capitals, so the names below carry the page */
                 bare_text(col_name(t, c), .font = app.font, .size = L.liquid ? 10.5f : 12.0f,
                           .color = on ? L.text : L.liquid ? L.faint : L.muted, .nowrap = true, .ellipsis = true,
@@ -314,7 +353,9 @@ static void header(Tab *t) {
                           .transform = L.liquid ? BARE_UPPERCASE : BARE_TRANSFORM_NONE,
                           .letter_spacing = L.liquid ? 0.7f : 0, .shadow = L.text_shadow);
                 if (on) { bare_box(.width = 6); ui_icon(tab_desc(t) ? IC_CHEVRON_D : IC_CHEVRON_U, 8, L.muted); }
-                if (c >= COL_SIZE) bare_box(.width = 10);
+                if (col_right(c) && ui_tags_column_filters(c)) bare_box(.width = 4);
+                column_filter(t, c, cell_hovered);
+                if (col_right(c)) bare_box(.width = 10);
                 /* the resize grip on the column's right edge */
                 BareState g = bare_box(.id = PIDI("grip", c), .position = BARE_ABSOLUTE, .anchor = BARE_RIGHT,
                                        .width = 8, .height = 28, .cursor = BARE_CURSOR_RESIZE_EW);
@@ -477,6 +518,8 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
     if (is_video(e)) video_length(t, e, &len);
     WatchInfo w;
     bool played = watch_of(t, e, &w, len);
+    TagInfo tag;
+    bool tagged = ui_tags_of(t, e, &tag);
     if (details && app.show_length && (len > 0 || (played && w.duration_ms > 0)))
         fmt_length(length, sizeof length, played && w.duration_ms > 0 ? w.duration_ms : len);
     bool hidden = (e->attrs & (FS_ATTR_HIDDEN | FS_ATTR_SYSTEM)) != 0;
@@ -519,6 +562,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 16, L.muted);
                 bare_text(e->name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
+                if (tagged) ui_tags_dot(tag.label, 8);
                 if (!details && size[0])
                     bare_row() {
                         bare_text(size, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true,
@@ -556,6 +600,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                                   .shadow = L.text_shadow);
                     }
                 }
+                if (ui_tags_column_shown()) ui_tags_cell(tagged ? tag.tags : "", t->col_w[COL_TAGS]);
             }
         }
         if (rh > L.row_h) {
@@ -906,6 +951,11 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                     bare_text(at, .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = BARE_RGB(255, 255, 255), .nowrap = true);
                 }
             }
+            TagInfo tag;
+            if (ui_tags_of(t, e, &tag) && tag.label)   /* the color label, top left */
+                bare_box(.position = BARE_ABSOLUTE, .x = 8, .y = 8, .width = 12, .height = 12, .radius = 6,
+                         .color = ui_tags_color(tag.label), .border = 1.5f, .border_color = BARE_RGBA(255, 255, 255, 220),
+                         .passthrough = true, .a11y = { .role = BARE_ROLE_TEXT, .label = tags_label_title(tag.label) });
             if (video && (s.hovered || foc)) play = play_buttons(t, e);
         }
         if (play && band_busy(t)) play = 0;   /* the end of a band, not a click on Play */
@@ -988,6 +1038,8 @@ static void tiles(Tab *t) {
 
 void ui_folder(Tab *t);
 void ui_folder(Tab *t) {
+    ui_tags_tick();
+    ui_tags_filter_bar(t);   /* the folder filter (ui_tags.c) */
     if (folder_state(t)) return;
     if (t->mode == VIEW_TILES) tiles(t);
     else details(t);
@@ -1122,6 +1174,7 @@ void ui_places(Tab *t) {
 /* ---- keyboard ------------------------------------------------------------------------------------------------ */
 
 static void type_ahead(Tab *t, char c) {
+    if (ui_tags_typing_filters()) { ui_tags_type(t, c); return; }   /* the setting: typing filters the folder */
     double now = bare_time();
     size_t len = strlen(app.type_ahead);
     if (now - app.type_ahead_at > 1.0 || len + 1 >= sizeof app.type_ahead) len = 0;

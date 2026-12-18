@@ -12,11 +12,12 @@
 #include "plat/plat_ui.h"
 #include "ui_commands.h"
 #include "ui_rules.h"
+#include "ui_tags.h"
 
 #include <stdio.h>
 #include <string.h>
 
-typedef enum Kind { CTX_NONE = 0, CTX_ITEMS, CTX_PATH, CTX_SPACE } Kind;
+typedef enum Kind { CTX_NONE = 0, CTX_ITEMS, CTX_PATH, CTX_SPACE, CTX_COLUMN, CTX_SMART } Kind;
 
 static struct {
     Kind kind;
@@ -32,6 +33,8 @@ static struct {
     uint64_t frame, opened_frame;
     Kind native;                    /* the shell's menu waits for the next frame */
     double closed_at;
+    int column;                     /* CTX_COLUMN: the column of the quick filters */
+    char smart[TAG_NAME];           /* CTX_SMART: the name of the smart folder */
 } C;
 
 static int row_indent;               /* extra left space of a row in the Rules list */
@@ -67,7 +70,7 @@ static void open_at(Kind k) {
     C.keyed = place_set;
     C.opened_frame = C.frame;
     rules_open = false;
-    if (k != CTX_SPACE) gather(t);
+    if (k == CTX_ITEMS || k == CTX_PATH) gather(t);
     place_set = false;
 }
 
@@ -89,6 +92,16 @@ void ui_ctx_pin(const wchar_t *path) {
 }
 
 bool ui_ctx_open(void) { return C.kind != CTX_NONE; }
+
+void ui_ctx_column(int col) {
+    C.column = col;
+    open_at(CTX_COLUMN);
+}
+
+void ui_ctx_smart(const char *name) {
+    snprintf(C.smart, sizeof C.smart, "%s", name ? name : "");
+    open_at(CTX_SMART);
+}
 
 
 /* Alt+Enter: the selection's properties, without the menu. */
@@ -300,6 +313,60 @@ static void archive_menu(Tab *t) {
     if (row("cx_all", IC_CHECK, "Select all", "Ctrl+A", tab_count(t) > 0)) { close_menu(); ui_cmd(UC_SELECT_ALL, t); return; }
 }
 
+/* The color labels as a row of dots: the first one (a ring) removes the label. True when one was chosen. */
+static bool label_row(Tab *t, int n) {
+    int hit = -1;
+    bare_row(.width = BARE_GROW, .pad = { 4, 8, 4, 12 }, .gap = 6, .align = BARE_CENTER) {
+        bare_text("Label", .font = app.display, .size = 10.5f, .color = L.faint, .nowrap = true,
+                  .transform = BARE_UPPERCASE, .letter_spacing = 1.4f, .shadow = L.text_shadow);
+        bare_box(.width = BARE_GROW);
+        for (int l = 0; l < TAG_LABELS; l++) {
+            bare_stack(.id = BARE_IDI("cx_label", C.seq * 16u + (uint32_t)l), .width = 22, .height = 22, .radius = 11,
+                       .align = BARE_CENTER, .hover = { .color = L.hover }, .press = { .scale = 0.9f }, .animate = L.fast,
+                       .a11y = { .role = BARE_ROLE_BUTTON, .label = l ? tags_label_title(l) : "No label" }) {
+                if (bare_this().clicked) hit = l;
+                if (l) bare_box(.width = 14, .height = 14, .radius = 7, .color = ui_tags_color(l), .passthrough = true);
+                else bare_box(.width = 14, .height = 14, .radius = 7, .border = 1.5f, .border_color = L.muted,
+                              .passthrough = true);
+            }
+        }
+    }
+    if (hit < 0) return false;
+    close_menu();
+    const char *arg[1] = { tags_label_name(hit) };
+    ui_cmd_run(UC_LABEL, t, arg, 1, (const wchar_t *const *)paths, n);
+    return true;
+}
+
+/* The quick filters of a column header (ui_tags.c gives the choices): a check marks the ones in the filter. */
+static void column_menu(Tab *t) {
+    UiTagChoice ch[24];
+    int n = ui_tags_column_choices(t, C.column, ch, 24);
+    for (int i = 0; i < n; i++) {
+        char id[24];
+        snprintf(id, sizeof id, "cx_qf_%d", i);
+        bool on = ui_tags_filter_has(t, ch[i].term);
+        if (row(id, on ? IC_CHECK : ch[i].label_color ? IC_TAG : 0, ch[i].label, "", true)) {
+            close_menu();
+            ui_tags_filter_toggle(t, ch[i].term);
+            return;
+        }
+    }
+    sep();
+    if (row("cx_qf_clear", IC_CLOSE, "Remove the filter", "", t->qf[0] != 0)) { close_menu(); ui_cmd(UC_FILTER_CLEAR, t); return; }
+}
+
+/* A smart folder in the sidebar: open it, or remove it. */
+static void smart_menu(Tab *t) {
+    const char *one[1] = { C.smart };
+    if (row("cx_smart_open", IC_SEARCH, "Open", "", true)) { close_menu(); ui_cmd_run(UC_SMART_OPEN, t, one, 1, NULL, 0); return; }
+    if (row("cx_smart_rm", IC_DELETE, "Remove from sidebar", "", true)) {
+        close_menu();
+        ui_cmd_run(UC_SMART_REMOVE, t, one, 1, NULL, 0);
+        return;
+    }
+}
+
 static void items_menu(Tab *t) {
     if (t && t->arc && C.kind == CTX_ITEMS) { archive_menu(t); return; }
     int n = path_count;
@@ -439,6 +506,10 @@ static void items_menu(Tab *t) {
             return;
         }
     }
+    if (C.kind == CTX_ITEMS && t && !t->arc && !t->remote && n > 0) {   /* tags and labels (ui_tags.c) */
+        if (label_row(t, n)) return;
+        if (row("cx_tags", IC_TAG, "Tags\xE2\x80\xA6", "", true)) { close_menu(); ui_tags_prompt(":tag "); return; }
+    }
     if (row("cx_path", IC_LINK, n > 1 ? "Copy as paths" : "Copy as path", C.kind == CTX_ITEMS ? "Ctrl+Shift+C" : "", n > 0)) {
         close_menu();
         ui_cmd_on(UC_COPY_PATH, t, (const wchar_t *const *)paths, n);
@@ -528,6 +599,13 @@ static void space_menu(Tab *t) {
         ui_cmd_on(UC_FOLDER_ICON, t, one, 1);
         return;
     }
+    if (t->filter[0] && !t->content && !t->remote &&
+        row("cx_smart", IC_SEARCH, "Save search as smart folder\xE2\x80\xA6", "", true)) {
+        close_menu();
+        ui_tags_prompt(":smart save ");
+        return;
+    }
+    if (row("cx_filter", IC_FILTER, "Filter this folder", "Ctrl+I", tab_lists(t))) { close_menu(); ui_cmd(UC_FILTER, t); return; }
     if (row("cx_prop", IC_INFO, "Properties", "", t->path != NULL)) { close_menu(); ui_cmd(UC_FOLDER_PROPERTIES, t); return; }
     sep();
     if (row("cx_more", IC_MORE, "Show more options", "", t->path != NULL)) {
@@ -563,7 +641,7 @@ void ui_ctx_overlay(void) {
         if (catcher.clicked || catcher.right_clicked) { close_menu(); return; }
     }
 
-    float min_w = C.kind == CTX_SPACE ? 300.0f : 272.0f, w = min_w;
+    float min_w = C.kind == CTX_SPACE ? 300.0f : C.kind == CTX_COLUMN || C.kind == CTX_SMART ? 230.0f : 272.0f, w = min_w;
     if (C.box.w > w && C.frame != C.opened_frame) w = C.box.w;   /* wider when a label needs it (see ui_panels.c) */
     float x = C.at.x + 2, y = C.at.y + 2;
     if (C.box.h > 0 && y + C.box.h > app.win.y - 8) y = C.at.y - C.box.h - 2;
@@ -583,6 +661,8 @@ void ui_ctx_overlay(void) {
                 .offset = { 0, shown ? 0.0f : y < C.at.y ? 6.0f : -6.0f }, .animate = L.ui) {
         C.box = bare_this().rect;
         if (C.kind == CTX_SPACE) space_menu(t);
+        else if (C.kind == CTX_COLUMN) column_menu(t);
+        else if (C.kind == CTX_SMART) smart_menu(t);
         else items_menu(t);
     }
     C.rows = row_index;

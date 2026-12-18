@@ -11,6 +11,8 @@
  *   date:today      modified: today, yesterday, week, month, year, YYYY-MM-DD, with > < >= <= or A..B
  *   folder:  file:  only folders, only files (also kind:folder, kind:file)
  *   regex:^img_\d+  a regular expression over the name: . [] [^] \d \w \s * + ? ^ $ |
+ *   tag:work        the item has the tag (tags.h); tag: with no name, any tag
+ *   label:red       the item has the color label; label: with no color, any label
  *
  * Matching is on UTF-16, so the search worker never converts names it rejects. */
 #ifndef SPLORER_QUERY_H
@@ -31,6 +33,8 @@ typedef struct QueryItem {
     uint32_t attrs;         /* FILE_ATTRIBUTE_* */
     uint64_t size;
     uint64_t mtime;         /* FILETIME (UTC) */
+    const wchar_t *dir;     /* the full path of the folder of the item, for tag: and label: (NULL: no tags) */
+    int dir_len;
 } QueryItem;
 
 /* Lower ranks first: the name is the query, starts with it, has it at a word start, or anywhere. */

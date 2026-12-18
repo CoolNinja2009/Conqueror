@@ -14,6 +14,7 @@
 #include "db.h"
 #include "icons.h"
 #include "posters.h"
+#include "ui_tags.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -474,7 +475,7 @@ static void shortcuts(void) {
         return;
     }
     BareId f = bare_focused();
-    bool in_field = f == BARE_ID("address") || f == BARE_ID("search");
+    bool in_field = f == BARE_ID("address") || f == BARE_ID("search") || ui_tags_field(f);   /* ui_tags: the folder filter */
     /* The editor has the keys (the workspace is shown, or an editor has the focus): its own keys first (Ctrl+S,
      * Ctrl+W, Ctrl+F, ...), and below the file-list keys do nothing (Delete, F2, type-to-select, Ctrl+Z). */
     bool coder = !in_field && ui_coder_owns_keys();
@@ -503,6 +504,11 @@ static void shortcuts(void) {
         }
         bare_focus(BARE_ID("search"));
         bare_edit(BARE_ID("search"), BARE_EDIT_SELECT_ALL);
+        return;
+    }
+    if (ctrl() && !shift() && bare_key_pressed(BARE_KEY_I) && t && !ui_download_shown() && !ui_tools_shown()) {
+        app_end_edit();
+        ui_cmd(UC_FILTER, t);   /* the folder filter (ui_tags.c) */
         return;
     }
     if (ctrl() && bare_key_pressed(BARE_KEY_T)) {
@@ -591,7 +597,8 @@ typedef struct Saved {
 } Saved;
 static Saved saved;
 
-static const char *col_keys[COL_COUNT] = { "columns.name", "columns.modified", "columns.type", "columns.size", "columns.length" };
+static const char *col_keys[COL_COUNT] = { "columns.name", "columns.modified", "columns.type", "columns.size", "columns.length",
+                                           "columns.tags" };
 
 static Saved now_chosen(void) {
     Saved s = { app.appear, app.follow_system_theme, app.dark, app.clear_glass, app.opaque_glass, app.show_hidden,
@@ -810,7 +817,7 @@ int main(void) {
     app.sidebar = true;
     app.restore_session = true;
     app.col_w[COL_NAME] = 320; app.col_w[COL_MODIFIED] = 170; app.col_w[COL_TYPE] = 150;
-    app.col_w[COL_SIZE] = 100; app.col_w[COL_LENGTH] = 90;
+    app.col_w[COL_SIZE] = 100; app.col_w[COL_LENGTH] = 90; app.col_w[COL_TAGS] = 160;
     settings_load();
     mark("settings");
     /* Setup that needs no window, before it: it runs while the GPU device is made. */
@@ -825,6 +832,7 @@ int main(void) {
     views_load();
     history_load();
     watch_load();
+    tags_load();
     sizes_load(app_wake);
     mark("loads");
     ui_commands_init();
@@ -919,6 +927,7 @@ int main(void) {
     ui_coder_quit();                /* the documents and the loader thread; changes were asked about */
     sizes_free();   /* before db_close */
     watch_free();
+    tags_free();
     ui_download_quit();             /* the download threads end; ConquerorRemote.exe stops the downloads */
     ui_tools_quit();                /* the tool worker stops (a sync that runs is cancelled) */
     media_free();

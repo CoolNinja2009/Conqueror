@@ -230,6 +230,14 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:compare [folder] [other]` | Compares two folders and shows what a sync copies and deletes. With one folder, it compares this folder with it. With no folder, it compares the two panes of split view. |  | tool view |
 | `:duplicates [folder]` | Finds the files with the same content in this folder, or in the folder you name. |  | tool view |
 | `:diskmap [folder]` | Shows the items of this folder, or of the folder you name, as rectangles with an area for each size. |  | tool view |
+| `:tag <tags...>` | Adds the tags to the selection. Put commas between two or more tags. |  | rules can run it |
+| `:untag <tags...>` | Removes the tags from the selection. "all" removes all the tags. |  | rules can run it |
+| `:label <color> [items...]` | Gives the items, or the selection, a color label (red, orange, yellow, green, blue, purple, gray). "none" removes the label. |  | rules can run it |
+| `:filter [text...]` | Shows only the items of this folder that match the text, as in search. With no text, it opens the filter bar. | Ctrl+I |  |
+| `:filter clear` | Removes the folder filter. |  |  |
+| `:smart save <name...>` | Puts the search of the tab in the sidebar as a smart folder. |  |  |
+| `:smart open <name...>` | Opens the folder of the smart folder and runs its search. |  |  |
+| `:smart remove <name...>` | Removes the smart folder from the sidebar. |  |  |
 | `:help [command]` | Shows the commands, or the help of one command. |  | not in Ctrl+K |
 
 "Editor keys": the key acts only while the Editor tab is shown or an editor has the focus. In all other states,
