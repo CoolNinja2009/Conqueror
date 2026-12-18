@@ -649,8 +649,10 @@ Part A is done in the separate project, not in this repository.
   `..\Ravager\docs\research.md`.)
 - [x] `[claude]` **Scanner, rule pack and project detectors.** The candidate model, a fast scanner that follows no
   junction, known locations (shader, app, browser, package manager and AI tool caches), marker-file detectors for
-  build output with the git-ignore check, and the Safe, Review and Protected groups.
-- [ ] `[claude]` **Orphans and staleness.** The installed apps (the Uninstall keys and the Store packages), folders
+  build output with the git-ignore check, and the Safe, Review and Protected groups. (2026-12-18: done, steps 1 to 3
+  of `..\Ravager\DESIGN.md`. 53 rules and 28 detectors, each with a source. The checks on a real PC are in
+  `..\Ravager\docs\checks.md`.)
+- [x] `[claude]` **Orphans and staleness.** The installed apps (the Uninstall keys and the Store packages), folders
   that an uninstalled app left, old installers, crash dumps, old logs, and files and folders that nobody used for a
   long time.
 - [ ] `[claude]` **Hybrid ranker.** The label generator (rule databases, detectors, fixture machines), the small
