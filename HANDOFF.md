@@ -141,8 +141,12 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   height of the first frame, and keeps the item clear of the dock), `docs/plans/m14-default-fm.md` section 7.
 - Checked: Conqueror and ConquerorOpen build; test_fm and check_plat pass. A test window with
   `--fm <folder> --select file47.txt` comes to the front in 3 of 3 runs and keeps it, and shows file47 selected.
-- Open: the watch changes (early hide, selection) are not tested live, because the owner's helper holds the
-  session mutex. Test after an install: a "Show in folder" link in another app, Win+E, and a Control Panel open.
+- Live test (owner's session, through the Terminal panel; the owner's helper stopped for the test and started
+  again): `explorer /select,<file>`, a plain folder, `explorer /e,` and the Control Panel. The first three open in
+  Conqueror, in front, with the file selected; the Control Panel stays in Explorer and comes to the front. The
+  first live run showed that Explorer registers a window before it shows it; the hook now hides it at the show.
+- Open: nothing known. A "Show in folder" link of an app that uses `SHOpenFolderAndSelectItems` without an
+  Explorer window still opens the folder with no selection (plan section 7).
 
 ## 2026-12-18, claude, Music and Videos pin icons, and Replace for a pinned folder (owner request, not in TASKS.md)
 - Changed: `src/pins.c`, `src/app.h` (`Pin.like`): a pinned folder that is no known folder but has the name of

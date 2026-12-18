@@ -413,23 +413,29 @@ static bool scan_windows(bool first) {
     return waiting;
 }
 
-/* The first moment of a new Explorer window: the window has just been shown, and IShellWindows does not list it yet
- * (that takes 0.1 s to 3 s). The hook hides it at once, so the user does not see a File Explorer window that is
- * about to close. The scan then decides: Conqueror takes the folder, or the window comes back. */
+/* The moment that a new Explorer window becomes visible. The hook hides it at once, so the user does not see a File
+ * Explorer window that is about to close. The scan then decides: Conqueror takes the folder, or the window comes
+ * back. Explorer usually registers the window in IShellWindows before it shows it, so the scan often knows the
+ * window already; for a window that it does not know yet, the hook adds it. */
 static HWINEVENTHOOK show_hook;
 static void CALLBACK on_show(HWINEVENTHOOK hook, DWORD event, HWND h, LONG obj, LONG child, DWORD thread, DWORD time) {
     (void)hook; (void)event; (void)thread; (void)time;
     if (obj != OBJID_WINDOW || child != CHILDID_SELF || !h || !opt_watch || !shell_windows) return;
     wchar_t cls[32];
     if (GetAncestor(h, GA_ROOT) != h || !GetClassNameW(h, cls, 32) || wcscmp(cls, L"CabinetWClass") != 0) return;
+    logf_("show event %p (seen %d)", (void *)h, is_seen(h));
     if (is_seen(h)) return;
     if (plat_fm_explorer_recent()) { add_seen(h); return; }   /* Conqueror opened this window on purpose */
     Pending *p = pending_find(h);
     if (!p) {
         p = pending_add(h, GetTickCount64());
         logf_("window %p shown: hidden at once", (void *)h);
-    } else if (p->hidden && IsWindowVisible(h)) {
-        ShowWindow(h, SW_HIDE);   /* Explorer showed it again */
+    } else if (IsWindowVisible(h)) {
+        /* Explorer registers a new window first and shows it about 15 ms later (measured on build 26300), so the
+         * scan usually finds it before this event. Hide it now, and show it again if it goes back to Explorer. */
+        ShowWindow(h, SW_HIDE);
+        p->hidden = true;
+        logf_("window %p shown while it waits: hidden", (void *)h);
     }
     SetTimer(bg_wnd, TIMER_WATCH, 1, NULL);
 }
@@ -479,7 +485,7 @@ static void watch_start(void) {
     scan_windows(true);
     show_hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, on_show, 0, 0,
                                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-    logf_("watch on (%d windows)", seen_n);
+    logf_("watch on (%d windows, show hook %d)", seen_n, show_hook != NULL);
 }
 
 static void watch_stop(void) {

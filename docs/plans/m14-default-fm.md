@@ -99,9 +99,12 @@ Task: "Default file manager" in TASKS.md, milestone 14. The research is in `docs
   window. A window of a file-system folder gets 300 ms to show its selection. Conqueror then starts with
   `--fm <folder> --select <name>`, and the list selects and shows that item.
 - The watch hides a new File Explorer window when Windows shows it (a `SetWinEventHook` on `EVENT_OBJECT_SHOW`
-  for the class `CabinetWClass`). Before, it hid the window only at the `WindowRegistered` event, 0.2 s to 3 s
-  later. A window that Conqueror opened on purpose (the marker of `plat_fm_open_in_explorer`) stays visible. A
-  hidden window that does not register in 3 s comes back.
+  for the class `CabinetWClass`). Explorer registers a new window about 15 ms before it shows it, so before this
+  change the watch found the window while it was not visible yet, did not hide it, and the window showed until the
+  close (0.2 s to 3 s). Measured live on build 26300 after the change: the window is hidden 15 to 80 ms after it
+  shows, and it closes 265 to 565 ms after its registration (the 300 ms wait for a selection is in that time). A
+  window that Conqueror opened on purpose (the marker of `plat_fm_open_in_explorer`) stays visible. A hidden window
+  that does not register in 3 s comes back. A window that goes back to Explorer (Control Panel) comes to the front.
 - The `--fm` window comes to the front (`plat_window_front`): an empty mouse input, then the Alt key if Windows
   still refuses. It tries for 2 s, until the window stays in front for 0.4 s. Do not use `AttachThreadInput`:
   when the thread detached, Windows gave the front back to the other window after 60 ms (measured).
