@@ -558,9 +558,8 @@ static void search_placeholder(const Tab *t, char *ph, int cap) {
     else snprintf(ph, (size_t)cap, t->content ? "Search inside files in %s" : "Search %s", t->title);
 }
 
-void ui_toolbar(void) {
-    Tab *t = active_tab();
-    if (!t) return;
+/* The focus of the address and search fields, the same in both appearances (ui_toolbar and ui_header). */
+static void fields_focus(void) {
     if (app.addr_focus_pending) {
         bare_focus(BARE_ID("address"));
         bare_edit(BARE_ID("address"), BARE_EDIT_SELECT_ALL);
@@ -571,6 +570,12 @@ void ui_toolbar(void) {
     /* Leaving the field (Escape, a click elsewhere) restores the breadcrumbs, unless the click was in its popup. */
     if (app.editing && bare_focused() != BARE_ID("address") && !app.suggest_hovered && !app.review_open)
         app_end_edit();
+}
+
+void ui_toolbar(void) {
+    Tab *t = active_tab();
+    if (!t) return;
+    fields_focus();
 
     bool liquid = L.liquid;
     bare_row(.id = BARE_ID("toolbar"), .width = BARE_GROW, .height = liquid ? 50.0f : 48.0f, .radius = liquid ? 25.0f : 0.0f,
@@ -899,13 +904,7 @@ static const char *greeting(void) {
 void ui_header(void) {
     Tab *t = active_tab();
     if (!t) return;
-    if (app.addr_focus_pending) {
-        bare_focus(BARE_ID("address"));
-        bare_edit(BARE_ID("address"), BARE_EDIT_SELECT_ALL);
-        app.addr_focus_pending = false;
-    }
-    if (app.editing && bare_focused() != BARE_ID("address") && !app.suggest_hovered && !app.review_open)
-        app_end_edit();
+    fields_focus();
     char summary[256];
     ui_summary(t, summary, sizeof summary);
     bare_row(.id = BARE_ID("folder_header"), .width = BARE_GROW, .pad = { 16, 16, 10, 18 }, .gap = 14,
