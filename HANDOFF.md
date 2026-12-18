@@ -103,6 +103,17 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Milestone 16: Cleaner added to the plan (requested by the owner)
+- Changed: documents only. `PRODUCT_SPEC.md` has a new section "Cleaner" and a new item 16 in the delivery sequence.
+  The macOS port is now milestone 17, because it stays the last milestone. `TASKS.md` has the section "Milestone 16:
+  Cleaner" with six tasks. `docs/plans/m16-cleaner.md` has the design: the rule pack, the project detectors, the
+  orphan and staleness detectors, the learned ranker, the safety rules and the exit criteria. It also lists the
+  open-source tools that are close (BleachBit, winapp2.ini, kondo, npkill, Czkawka, Bulk Crap Uninstaller).
+- Checked: no build, because no code changed. All references to "milestone 16" as the macOS port now say 17.
+- Open: all six tasks. The first task is the research note, which must confirm the licenses before we bundle a rule
+  database. The ranker starts as gradient-boosted trees, not a neural network: see the plan for the reason. The
+  owner asked for a neural network, so the owner can change this decision.
+
 ## 2026-12-18, claude, The flaky tests: script, edsyntax, ops and recover (requested by the owner)
 - Changed: `tests/test_script.c`: `thread_count` counted all threads of the process. Under load a thread of the
   Windows thread pool or the loader ended while the abandoned script thread still ran, `threads_back` became true

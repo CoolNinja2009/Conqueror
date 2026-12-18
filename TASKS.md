@@ -443,16 +443,16 @@ work); claude starts with accessibility and motion, which need nothing from them
 - [x] `[claude]` Start time: a warm start took 301–339 ms to the first frame, just over the 300 ms aim. It is now
   242–272 ms (see `docs/notes/m5-release-pass.md`).
 
-## Milestones 6 to 16 (after milestone 5)
+## Milestones 6 to 17 (after milestone 5)
 
-The spec's sections "Cross-platform (macOS last)", from "Bare commands in the address bar" to "Theme switcher and Theme SDK", and its delivery sequence. Don't claim
+The spec's sections "Cross-platform (macOS last)", from "Bare commands in the address bar" to "Cleaner", and its delivery sequence. Don't claim
 any task here until milestones 1 to 5 have met their exit criteria. Research tasks may be claimed earlier only if the
 user says so.
 
 ### Milestone 6: Platform layer
 
 Conqueror keeps all Windows code behind one platform interface, so that later milestones write portable code and
-the macOS port (milestone 16) adds a second implementation only. Spec section: "Cross-platform (macOS last)". This
+the macOS port (milestone 17) adds a second implementation only. Spec section: "Cross-platform (macOS last)". This
 milestone adds no features and changes no behaviour on Windows.
 
 - [x] `[gemini]` **macOS port note.** Write `docs/notes/macos-port.md`. List each Win32, COM and Shell call in `src/`
@@ -631,7 +631,37 @@ dependencies). No `unsafe` outside its Windows-API module.
   status and the terminal pane (milestone 14) and the Conqueror network for Share (milestone 9). Where one of those
   isn't there, the theme hides that control rather than showing a dead one.
 
-### Milestone 16: macOS port
+### Milestone 16: Cleaner
+
+Owner request, 2026-12-18. Spec section: "Cleaner". The design is in `docs/plans/m16-cleaner.md`. The learned ranker
+only sorts and explains. It never removes an item, and it never marks an item Safe by itself.
+
+- [ ] `[claude]` **Cleaner research note.** Write `docs/notes/cleaner-sources.md`: the licenses and rule formats of
+  BleachBit (CleanerML), winapp2.ini, kondo, npkill, Czkawka and Bulk Crap Uninstaller, what we can bundle, and the
+  cache, model and session locations of the AI tools on Windows. Mark each item that you did not confirm. Documents
+  only.
+- [ ] `[claude]` **Rule pack and project detectors.** `clean.c`, `clean_rules.c`, `clean_detect.c` and
+  `res/clean/rules.yaml`: the candidate model, the scan worker on the folder-size scanner, known locations (shader,
+  app, browser, package manager and AI tool caches), marker-file detectors for build output with the git-ignore
+  check, and the Safe, Review and Protected groups. No junction is followed.
+- [ ] `[claude]` **Orphans and staleness.** The `plat_apps` area (installed apps from the Uninstall keys and the Store
+  packages), folders that an uninstalled app left, old installers, crash dumps, old logs, and files and folders that
+  nobody used for a long time.
+- [ ] `[claude]` **Cleaner view and clean.** `:clean`, `ui_clean.c`, the dry run, the clean through the transfer engine
+  with its journal and Undo, the quarantine with a retention time, the "owner app runs" skip, Keep always, the
+  candidates on the disk space map, and the scheduled clean as an automation rule. Wording in
+  `docs/notes/m16-cleaner-wording.md`.
+- [ ] `[claude]` **Learned ranker.** `clean_rank.c`: the feature vector, a gradient-boosted tree model that we train
+  on fixture machines, on-device learning from Keep and Clean decisions, and the reason text. Later and optional: a
+  path embedding, and a local language model (off by default) that sees names, sizes and dates only.
+- [ ] `[deepseek]` **Cleaner fixtures and tests.** `tools/make_clean_fixture.ps1` only: a fake profile and project
+  folders under the given path with seeded caches, build output, orphans, a junction, hard links and a protected
+  set, plus `expected.json`. Then `tests/test_clean.c` against it. Leave failing cases in with `// FAILS:`.
+
+Exit when the Cleaner finds all seeded Safe items, offers no item of the protected set, leaves the target of a
+junction unchanged, and every clean that is not a permanent delete undoes cleanly.
+
+### Milestone 17: macOS port
 
 Conqueror runs on macOS 14 and later, on Apple silicon and Intel, with the same features where macOS permits them.
 Linux comes after macOS. This milestone adds the macOS implementation of the milestone 6 platform layer. It needs
