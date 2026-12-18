@@ -543,6 +543,12 @@ PATH. The Downloads tab offers to install a missing program with winget (`aria2.
 of downloads is in `%LOCALAPPDATA%\Conqueror\downloads` (`CONQUEROR_DL_DIR` changes it). See
 `docs/plans/m12-downloads.md`.
 
+Three tools show in place of the folder view of a tab. `:compare FOLDER` compares the folder of the tab with
+another folder (with no folder, it compares the two panes of split view). It shows what a sync copies and deletes,
+and you can change the action of each item. A sync moves the items that it replaces or deletes to the Recycle Bin
+first, and one Ctrl+Z undoes all of it. `:duplicates` finds the files with the same bytes, and `:diskmap` shows the
+sizes of the items of a folder as rectangles. See `docs/plans/m14-compare.md`.
+
 ### The icon
 
 Save the artwork as `res/icon.png`, then run `python tools/make_icon.py` (needs Pillow) and configure

@@ -331,6 +331,18 @@ static const CmdDef table[] = {
     { UC_DOWNLOAD_LIMIT, "download", "limit", "Download speed limit",
       "Sets the speed limit of all downloads, for example 500K or 2M. 0 removes the limit.", "", IC_DOWNLOAD,
       CMD_IN_RULES, { { "speed", CMD_ARG_TEXT, false, false, NULL } }, 1 },
+
+    /* the tools of a tab (ui_tools.c) */
+    { UC_COMPARE, "compare", NULL, "Compare folders",
+      "Compares two folders and shows what a sync copies and deletes. With one folder, it compares the folder of the "
+      "tab with it. With no folder, it compares the two panes of split view.", "", IC_VIEW, 0,
+      { FOLDER_OPT("folder"), FOLDER_OPT("other") }, 2 },
+    { UC_DUPLICATES, "duplicates", NULL, "Find duplicate files",
+      "Finds the files with the same content in a folder and the folders in it. Without a folder, it uses the folder "
+      "of the tab.", "", IC_COPY, 0, { FOLDER_OPT("folder") }, 1 },
+    { UC_DISKMAP, "diskmap", NULL, "Disk map",
+      "Shows the items of a folder as rectangles, with an area for each size. Without a folder, it uses the folder "
+      "of the tab.", "", IC_TILES, 0, { FOLDER_OPT("folder") }, 1 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -595,6 +607,34 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DOWNLOAD: case UC_DOWNLOAD_UI: case UC_DOWNLOAD_PAUSE: case UC_DOWNLOAD_RESUME: case UC_DOWNLOAD_LIMIT:
         ok = ui_download_run(id, t, argv, argc);
         break;
+    case UC_COMPARE: case UC_DUPLICATES: case UC_DISKMAP: {
+        wchar_t a[ADDR_MAX], b[ADDR_MAX];
+        bool here = t && t->kind == LOC_DIR && t->path && wcslen(t->path) < ADDR_MAX;
+        ok = false;
+        if (id == UC_COMPARE && argc >= 2) {
+            ok = full_path(t, argv[0], a, ADDR_MAX) && full_path(t, argv[1], b, ADDR_MAX);
+        } else if (argc >= 1) {
+            ok = full_path(t, argv[0], b, ADDR_MAX) && (id != UC_COMPARE || here);
+            if (ok && id == UC_COMPARE) wcscpy(a, t->path);
+            else if (ok) wcscpy(a, b);
+        } else if (id != UC_COMPARE) {
+            ok = here;
+            if (ok) wcscpy(a, t->path);
+        } else {
+            Tab *o = app.split ? app_other_pane() : NULL;
+            ok = here && o && o->kind == LOC_DIR && o->path && wcslen(o->path) < ADDR_MAX;
+            if (ok) {   /* the left pane is the left side */
+                wcscpy(a, app.pane == 0 ? t->path : o->path);
+                wcscpy(b, app.pane == 0 ? o->path : t->path);
+            } else {
+                app_toast("Type a folder to compare with (:compare FOLDER), or open split view.");
+                break;
+            }
+        }
+        if (!ok) { app_toast("Open a folder, or type the path of a folder."); break; }
+        ok = ui_tools_run(id, t, a, b);
+        break;
+    }
     case UC_ON: {
         char text[CMD_LINE_MAX];
         ok = argc >= 2;

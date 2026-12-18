@@ -389,6 +389,7 @@ void ui_main(void) {
     if (ui_coder_shown()) { ui_coder_workspace(); return; }   /* the Editor tab, in place of the folder */
     if (ui_vedit_shown()) { ui_vedit_workspace(); return; }   /* the Video editor tab, in place of the folder */
     if (ui_download_shown()) { ui_download_workspace(); return; }   /* the Downloads tab, in place of the folder */
+    if (ui_tools_shown()) { ui_tools_view(); return; }   /* a tool of the tab (compare, duplicates, disk map) */
     bool split = app.split && app.pane2;
     if (!L.liquid) {
         bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel) {
@@ -423,7 +424,7 @@ static void meta(const char *k, const char *v) {
 void ui_preview(void) {
     Tab *t = active_tab();
     bool show = app.preview && app.win.x >= 900 && !ui_coder_shown();   /* the Editor tab shows no preview */
-    if (ui_vedit_shown() || ui_download_shown()) show = false;            /* nor do the Video editor and Downloads tabs */
+    if (ui_vedit_shown() || ui_download_shown() || ui_tools_shown()) show = false;   /* nor do the workspaces and tools */
     float w = ui_edge_w(UI_EDGE_PREVIEW);   /* the user drags its left edge (ui_edges.c) */
     const FsEntry *e = NULL;
     if (t && tab_lists(t)) {
@@ -770,6 +771,7 @@ void ui_overlays(void) {
     ui_coder_sheet();
     ui_vedit_sheet();
     ui_download_sheet();
+    ui_tools_sheet();
     ui_ctx_overlay();
     ui_sizes_overlay();
     ui_palette();

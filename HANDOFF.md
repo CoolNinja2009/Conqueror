@@ -74,6 +74,27 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Milestone 14: folder compare and sync, duplicate files, disk map
+- Design: `docs/plans/m14-compare.md`. A tool shows in place of the folder view of one tab. The commands are
+  `:compare [folder] [other]`, `:duplicates [folder]` and `:diskmap [folder]`.
+- Changed:
+  - `src/compare.c/.h` (new, `splorer_core`): the compare of two folder trees (states, actions, the five sync
+    directions, the plan of a sync). `src/dupes.c/.h` (new): the duplicate search (size, the hash of the first
+    64 KiB, the full hash, a byte check; hard links count once). `src/diskmap.c/.h` (new): the squarified layout.
+  - `tests/test_compare.c` (new): 68 checks for the three modules.
+  - `src/ui_tools.c` (new): the three tool views, one worker thread, the sync sheet, the sync and its undo.
+    A sync moves the items that it replaces or deletes to the Recycle Bin first, then copies with "skip".
+    One Ctrl+Z undoes all of the sync. Duplicates go to the Recycle Bin through the `delete` command.
+  - `src/ui_transfer.c`, `src/app.h`: `ui_undo_custom`, an undo record with a callback.
+  - `src/ui_commands.c/.h`, `src/main.c` (frame, keys, sheets, quit; while a tool or the Downloads tab shows,
+    the hidden folder view gets no keys but Ctrl+Z), `src/ui_panels.c`, `CMakeLists.txt`,
+    `docs/notes/commands.md` (also the `:download` rows of milestone 12).
+- Checked: Conqueror and all targets build with no warnings. ctest: 40 of 40 pass. Live recordings in
+  `%TEMP%\cq_tools`: Mirror right sync (8 copies, 5 to the Recycle Bin) and Ctrl+Z (the right folder has the same
+  bytes as before); duplicates delete through the confirm sheet and Ctrl+Z; the disk map drills into a folder.
+- Open: after an undo of a duplicates delete, the list shows the files again only after F5. `:compare` with no
+  folder in split view is not tested live.
+
 ## 2026-12-18, claude, Milestone 12: download manager (`:download` and the Downloads tab)
 - Design: `docs/plans/m12-downloads.md`. ConquerorRemote.exe runs the downloads, so all network code stays in the
   Rust process. Our list (`downloads.json`) is the truth. aria2 runs with no session file, on 127.0.0.1 with a

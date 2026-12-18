@@ -680,6 +680,9 @@ void ui_undo_replace(const wchar_t *path, const wchar_t *recycled, const char *n
  * that is still in the Recycle Bin. what: the name of one item, or "". False when no item
  * can be undone. */
 bool ui_undo_recycle(const wchar_t *const *from, const wchar_t *const *recycled, int n, const char *what);
+/* The undo of a tool (ui_tools.c): Ctrl+Z calls run(ctx), and run owns ctx then. drop(ctx) frees ctx when the record
+ * goes without an undo (the list of undo steps is full). */
+void ui_undo_custom(const char *what, void (*run)(void *ctx), void (*drop)(void *ctx), void *ctx);
 /* Bulk rename (ui_rename.c): the sheet with a before and after preview, for a selection of more than one. */
 void ui_rename_open(Tab *t);
 bool ui_rename_open_now(void);
@@ -862,6 +865,21 @@ void ui_download_add_sheet(const char *url);    /* the add sheet, with a link or
 void ui_download_choose(uint32_t id);           /* the sheet that selects the links of a page */
 /* The UC_DOWNLOAD commands (ui_commands.c). */
 bool ui_download_run(int id, Tab *t, const char *const *argv, int argc);
+
+/* The tools of a tab (ui_tools.c, docs/plans/m14-compare.md): Compare folders with the sync, Duplicate files and Disk
+ * map. A tool shows in place of the folder view of one tab. */
+void ui_tools_frame(void);                      /* each frame, before the keys: results, the sync steps */
+void ui_tools_quit(void);
+bool ui_tools_shown(void);                      /* the active tab shows a tool */
+void ui_tools_view(void);                       /* in place of the folder (ui_main) */
+bool ui_tools_keys(void);                       /* Esc, F5, Backspace; true when one was used */
+bool ui_tools_sheet_open(void);
+void ui_tools_sheet(void);                      /* with the overlays */
+bool ui_tools_compare(Tab *t, const wchar_t *left, const wchar_t *right);
+bool ui_tools_dupes(Tab *t, const wchar_t *root);
+bool ui_tools_map(Tab *t, const wchar_t *root);
+/* The UC_COMPARE, UC_DUPLICATES and UC_DISKMAP commands with full paths (b: the other folder of a compare). */
+bool ui_tools_run(int id, Tab *t, const wchar_t *a, const wchar_t *b);
 
 /* The hex view of a document (ui_hex.c): a window of 4 MB of the file, read-only. */
 typedef struct UiHex UiHex;

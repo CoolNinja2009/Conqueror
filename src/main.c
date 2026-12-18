@@ -438,7 +438,7 @@ bool app_sheet_open(void) {
     return ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_arc_sheet_open() || ui_remote_sheet_open() || ui_history_sheet_open() ||
            ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || ui_icons_open_now() || app.review_open || ui_ctx_open() ||
            ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open() || ui_vedit_sheet_open() ||
-           ui_download_sheet_open();
+           ui_download_sheet_open() || ui_tools_sheet_open();
 }
 
 static void shortcuts(void) {
@@ -446,7 +446,7 @@ static void shortcuts(void) {
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
         !ui_history_sheet_open() && !ui_settings_open_now() && !ui_getplayer_open() && !ui_rename_open_now() && !ui_icons_open_now() &&
         !ui_arc_sheet_open() && !ui_remote_sheet_open() && !ui_rules_sheet_open() && !ui_coder_sheet_open() && !ui_vedit_sheet_open() &&
-        !ui_download_sheet_open()) {
+        !ui_download_sheet_open() && !ui_tools_sheet_open()) {
         ui_palette_toggle();
         return;
     }
@@ -484,6 +484,8 @@ static void shortcuts(void) {
     if (vedit && ui_vedit_keys()) return;
     /* The Downloads tab has the arrow keys, Space, Enter and Delete while it shows (ui_download.c). */
     if (!in_field && ui_download_keys()) return;
+    /* A tool of the tab (ui_tools.c): Esc, F5, Backspace. */
+    if (!in_field && ui_tools_keys()) return;
 
     if ((ctrl() && bare_key_pressed(BARE_KEY_L)) || (alt() && bare_key_pressed(BARE_KEY_D)) ||
         (!in_field && bare_key_pressed(BARE_KEY_F4))) {
@@ -548,6 +550,10 @@ static void shortcuts(void) {
     if (!t) return;
     if (coder) return;   /* no folder keys while the editor has the keys */
     if (vedit) return;   /* no folder keys while the video editor workspace shows */
+    if (ui_download_shown() || ui_tools_shown()) {   /* the folder view is hidden: only Ctrl+Z (Undo) */
+        if (!in_field && ctrl() && !shift() && bare_key_pressed(BARE_KEY_Z)) ui_undo();
+        return;
+    }
     if (alt() && bare_key_pressed(BARE_KEY_LEFT)) { app_end_edit(); tab_back(t); return; }
     if (alt() && bare_key_pressed(BARE_KEY_RIGHT)) { app_end_edit(); tab_forward(t); return; }
     if (alt() && bare_key_pressed(BARE_KEY_UP)) { app_end_edit(); tab_up(t); return; }
@@ -720,6 +726,7 @@ static void frame(void) {
     shortcuts();
     update_title();
     ui_download_frame();            /* the download events and request results, before the keys */
+    ui_tools_frame();               /* the results of the tools and the steps of a sync, before the keys */
     settings_save();
     session_save(false);
     pins_follow_places();
@@ -913,6 +920,7 @@ int main(void) {
     sizes_free();   /* before db_close */
     watch_free();
     ui_download_quit();             /* the download threads end; ConquerorRemote.exe stops the downloads */
+    ui_tools_quit();                /* the tool worker stops (a sync that runs is cancelled) */
     media_free();
     posters_stop();
 

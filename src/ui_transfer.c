@@ -45,7 +45,7 @@ static void *owner(void) { return plat_ui_owner(); }
 
 /* ---- Undo ------------------------------------------------------------------------------------------------- */
 
-typedef enum UndoKind { UNDO_NEW, UNDO_RENAME, UNDO_RENAMES, UNDO_COPY, UNDO_MOVE, UNDO_REPLACE } UndoKind;
+typedef enum UndoKind { UNDO_NEW, UNDO_RENAME, UNDO_RENAMES, UNDO_COPY, UNDO_MOVE, UNDO_REPLACE, UNDO_CUSTOM } UndoKind;
 
 typedef struct Undo {
     UndoKind kind;
@@ -57,6 +57,7 @@ typedef struct Undo {
     wchar_t *group_path;
     OpsId group_id;
     wchar_t *recycled;    /* replace: the original in the Recycle Bin */
+    void (*run)(void *ctx), (*drop)(void *ctx), *ctx;   /* custom: the undo of a tool (ui_undo_custom) */
     char what[NAME_MAX_U8 + 64];
 } Undo;
 
@@ -71,6 +72,7 @@ static void undo_free(Undo *u) {
     free(u->ids);
     free(u->group_path);
     free(u->recycled);
+    if (u->kind == UNDO_CUSTOM && u->ctx && u->drop) u->drop(u->ctx);
     memset(u, 0, sizeof *u);
 }
 
@@ -146,6 +148,17 @@ void ui_undo_replace(const wchar_t *path, const wchar_t *recycled, const char *n
     u->recycled = w_dup(recycled);
     if (!u->now[0] || !u->recycled) { undo_free(u); undo_count--; return; }
     snprintf(u->what, sizeof u->what, "%s", name ? name : "");
+}
+
+/* The undo of a tool: Ctrl+Z calls run(ctx), and run owns ctx then. drop(ctx) frees ctx when the record goes
+ * without an undo. */
+void ui_undo_custom(const char *what, void (*run)(void *ctx), void (*drop)(void *ctx), void *ctx) {
+    Undo *u = undo_push(UNDO_CUSTOM, 1);
+    if (!u) { if (drop) drop(ctx); return; }
+    u->run = run;
+    u->drop = drop;
+    u->ctx = ctx;
+    snprintf(u->what, sizeof u->what, "%s", what ? what : "");
 }
 
 /* ---- the running job ----------------------------------------------------------------------------------------- */
@@ -1083,6 +1096,13 @@ void ui_undo(void) {
         app_toast("The original \"%s\" is back. The new video is now \"%s\".", name, fresh_u8);
         if (t && t->kind == LOC_DIR && t->path && parent_is(u->now[0], t->path) && !tab_searching(t)) tab_select_soon(t, name);
         else if (t && tab_searching(t)) tab_reload(t, true);
+        break;
+    }
+    case UNDO_CUSTOM: {
+        void *ctx = u->ctx;
+        u->ctx = NULL;
+        if (u->run) u->run(ctx);
+        else if (u->drop) u->drop(ctx);
         break;
     }
     }

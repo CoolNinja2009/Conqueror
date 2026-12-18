@@ -587,8 +587,8 @@ dependencies). No `unsafe` outside its Windows-API module.
 - [ ] `[claude]` Default file manager: the launcher with Explorer fallback, the opt-in setting (per user, or every
   user when elevated) and its one-click undo, catching new Explorer windows through `ShellWindows` (measure how long
   the Explorer window flashes), uninstaller cleanup, detecting a reset association, the tray option, and the dialog-jump hotkey.
-- [ ] `[claude]` Folder compare and sync with a preview, through the transfer engine and undo; the duplicate finder;
-  the disk space map on the folder-size scanner.
+- [x] `[claude]` Folder compare and sync with a preview, through the transfer engine and undo; the duplicate finder;
+  the disk space map on the folder-size scanner. (2026-12-18: done. See `docs/plans/m14-compare.md`.)
 - [ ] `[claude]` Tags and color labels by file ID, the `tag:` filter, smart folders in the sidebar, filter-in-folder
   and column quick filters.
 - [ ] `[claude]` Quick look (Space) with preview handlers, images, PDF, fonts, audio and archives; EXIF/ID3 editing;

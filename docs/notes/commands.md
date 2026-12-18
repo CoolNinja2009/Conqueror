@@ -222,6 +222,14 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:net join [computer] [code...]` | Opens a share of another computer with the guest code that its owner gave you. |  |  |
 | `:net add [address]` | Finds a Conqueror computer at an address, for example on Tailscale or ZeroTier, where discovery does not reach. |  |  |
 | `:on <computer> <command...>` | Sends a command to a paired computer. It runs the command only if you let this computer run it there. "command @computer" does the same. |  | rules can run it |
+| `:download [link] [folder]` | Adds a download, or shows the Add sheet. |  | rules can run it |
+| `:download ui` | Shows the Downloads tab. |  |  |
+| `:download pause` | Pauses all downloads. |  | rules can run it |
+| `:download resume` | Starts all paused downloads again. |  | rules can run it |
+| `:download limit <speed>` | Sets the download speed limit, for example 2M or 0 for no limit. |  | rules can run it |
+| `:compare [folder] [other]` | Compares two folders and shows what a sync copies and deletes. With one folder, it compares this folder with it. With no folder, it compares the two panes of split view. |  | tool view |
+| `:duplicates [folder]` | Finds the files with the same content in this folder, or in the folder you name. |  | tool view |
+| `:diskmap [folder]` | Shows the items of this folder, or of the folder you name, as rectangles with an area for each size. |  | tool view |
 | `:help [command]` | Shows the commands, or the help of one command. |  | not in Ctrl+K |
 
 "Editor keys": the key acts only while the Editor tab is shown or an editor has the focus. In all other states,
@@ -232,6 +240,9 @@ editor works.
 other states, the key keeps its other meaning. The keys Left and Right (one frame, or one keyframe when "Cut on
 keyframes" is on), Shift+Left and Shift+Right (one second), Home, End, Ctrl+Left and Ctrl+Right (the clip before or
 after) move the playhead only. `docs/plans/m13-video-edit.md` (section 2.9) tells how the video editor works.
+
+"Tool view": the tool shows in place of the folder view of the tab, and the tab keeps its folder. Esc closes the
+tool, and F5 runs it again. `docs/plans/m14-compare.md` tells how the tools work.
 
 ## Commands in rules
 
