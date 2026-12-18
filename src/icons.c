@@ -683,7 +683,7 @@ BareImage icons_for_pin(const wchar_t *path, const char *like, float px) {
 
 BareImage icons_for_entry(const Tab *t, const FsEntry *e, float px) {
     if (!fs_is_dir(e)) return 0;
-    if (!t->arc && (tab_searching(t) || icons_dir_special(t->path))) {
+    if (!t->arc && (tab_results(t) || icons_dir_special(t->path))) {
         wchar_t p[ADDR_MAX];
         tab_entry_path(t, e, p, countof(p));
         return icons_for_folder(p, px);

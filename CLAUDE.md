@@ -25,7 +25,8 @@ Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare
 - **Two appearances.** Liquid (glass, a Home dashboard, a floating dock) and Normal (the Windows 11 Explorer
   layout). Both follow the Windows theme, accent colour, reduced motion and high contrast.
 - **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up, a breadcrumb address bar,
-  pinned folders, This PC, saved folder views, and the session restored at start.
+  pinned folders, a Recent view of the folders opened last, This PC, saved folder views, and the session
+  restored at start.
 - **Address bar as a prompt.** Paths, `%VARS%`, programs (`ffmpeg -i clip.mp4`, `>git status`) with completion
   of options from the help text, and `:` commands. Only Enter runs a command.
 - **Command palette (Ctrl+K).** All actions come from one command registry, with their shortcuts.
@@ -116,7 +117,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `look.c` | The two appearances: colours, glass, motion and shared small widgets |
 | `ui_chrome.c` | The tab strip, the window buttons, the tool bar and the address field |
 | `ui_panels.c` | The main panel, the dock, the command bar, the status line, the menus and the preview pane |
-| `ui_side.c` | The navigation pane: Home, pins, This PC, drives, Network |
+| `ui_side.c` | The navigation pane: Home, Recent, pins, This PC, drives, Network |
 | `ui_home.c` | The Home dashboard (Liquid) |
 | `ui_files.c` | The file list: details, tiles, thumbnails, folder states, This PC |
 | `ui_nav.c` | Keyboard movement in the sidebar, Home, This PC and the menus |
@@ -137,7 +138,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `session.c` | The open and closed tabs, saved so a restart continues |
 | `views.c` | Saved folder views: sort, layout, column widths |
 | `pins.c` | The pinned folders of the sidebar |
-| `history.c` | Recent folders, searches and commands |
+| `history.c` | Recent folders, searches and commands, and the list of the Recent view (`LOC_RECENT`) |
 | `db.c` | All saved state in SQLite |
 | `shell.c` | Shell icons and type names, known folders, drives, theme settings |
 | `shell_recent.c` | Recent files from the Windows Recent folder, for Home |

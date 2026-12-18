@@ -279,6 +279,7 @@ static void update_sel_stats(Tab *t) {
 static void set_title(Tab *t) {
     if (t->kind == LOC_HOME) { strcpy(t->title, "Home"); t->path_u8[0] = 0; return; }
     if (t->kind == LOC_THISPC) { strcpy(t->title, "This PC"); t->path_u8[0] = 0; return; }
+    if (t->kind == LOC_RECENT) { strcpy(t->title, "Recent"); t->path_u8[0] = 0; return; }
     u8_from_w(t->path_u8, sizeof t->path_u8, t->path, -1);
     if (rpath_is_remote(t->path) && path_is_root(t->path)) {   /* "sftp://me@host/": "me@host" */
         const char *s = strstr(t->path_u8, "://");
@@ -456,7 +457,8 @@ static void search_update(Tab *t) {
         strcpy(t->typed, t->filter);
         t->typed_at = now_ms();
     }
-    if (t->arc) return;   /* an archive: the box filters the folder shown, and doesn't search below it */
+    /* an archive, or Recent: the box filters the items shown, and doesn't search below them */
+    if (t->arc || t->kind == LOC_RECENT) return;
     if (strcmp(t->typed, t->search_q) == 0 && t->content == t->search_content) return;
     if (!t->typed[0]) { stop_search(t); t->search_content = t->content; return; }   /* cleared: the folder at once */
     uint64_t waited = now_ms() - t->typed_at, pause = t->content ? CONTENT_PAUSE_MS : SEARCH_PAUSE_MS;
@@ -497,10 +499,14 @@ static void choose_shown(Tab *t) {
 bool tab_searching(const Tab *t) { return t->shown && t->shown != t->list; }
 bool tab_content_shown(const Tab *t) { return tab_searching(t) && fs_is_content(t->shown); }
 
-bool tab_lists(const Tab *t) { return t->kind == LOC_DIR || (t->kind == LOC_HOME && (t->filter[0] || tab_searching(t))); }
+bool tab_lists(const Tab *t) {
+    return t->kind == LOC_DIR || t->kind == LOC_RECENT || (t->kind == LOC_HOME && (t->filter[0] || tab_searching(t)));
+}
+
+bool tab_results(const Tab *t) { return tab_searching(t) || t->kind == LOC_RECENT; }
 
 bool tab_search_pending(const Tab *t) {
-    if (t->kind == LOC_THISPC || !t->filter[0]) return false;
+    if (t->kind == LOC_THISPC || t->kind == LOC_RECENT || !t->filter[0]) return false;
     if (strcmp(t->filter, t->search_q) != 0 || t->content != t->search_content) return true;
     return t->search && fs_snap(t->search).status == FS_LOADING;
 }
@@ -524,6 +530,7 @@ static void close_listing(Tab *t) {
 
 static FsListing *open_listing(Tab *t) {
     FsOptions o = { .hidden = app.show_hidden, .sort = t->sort, .desc = t->desc, .wake = app_wake };
+    if (t->kind == LOC_RECENT) return history_recent_listing(&o);
     if (t->remote) {   /* a remote folder: from the remote location's view */
         FsListing *l = remoteview_listing(t->path, &o);
         t->remote_gen = remoteview_touch(t->path);
@@ -571,6 +578,10 @@ static void enter(Tab *t) {
             t->watch = fs_watch_start(t->path, app_wake);
             ui_sizes_watch(t, t->path);   /* folder sizes: the subtree, for the totals of its folders */
         }
+    } else if (t->kind == LOC_RECENT) {   /* the last visit first, as the Recent list of Explorer */
+        t->sort = FS_SORT_DATE;
+        t->desc = true;
+        t->list = open_listing(t);
     }
     set_title(t);
 }
@@ -730,7 +741,7 @@ void tab_forward(Tab *t) {
 
 void tab_up(Tab *t) {
     if (t->kind != LOC_DIR) {
-        if (t->kind == LOC_THISPC) tab_go(t, LOC_HOME, NULL, NULL);
+        if (t->kind == LOC_THISPC || t->kind == LOC_RECENT) tab_go(t, LOC_HOME, NULL, NULL);
         return;
     }
     wchar_t parent[ADDR_MAX];
@@ -742,7 +753,7 @@ void tab_up(Tab *t) {
 
 void tab_reload(Tab *t, bool keep_view) {
     if (t->kind == LOC_HOME && t->search_q[0]) { start_search(t); return; }
-    if (t->kind != LOC_DIR) { shell_refresh_drives(); return; }
+    if (t->kind != LOC_DIR && t->kind != LOC_RECENT) { shell_refresh_drives(); return; }
     if (t->remote) remoteview_refresh(t->path);   /* the location lists the folder again */
     if (!keep_view) {
         save_visit(t);

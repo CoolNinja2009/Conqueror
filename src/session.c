@@ -26,9 +26,12 @@ static bool loaded;                 /* nothing is written before the last sessio
 static uint64_t last_sig;
 static double last_at = -10;
 
-static const char *kind_name(LocKind k) { return k == LOC_DIR ? "dir" : k == LOC_THISPC ? "thispc" : "home"; }
+static const char *kind_name(LocKind k) {
+    return k == LOC_DIR ? "dir" : k == LOC_THISPC ? "thispc" : k == LOC_RECENT ? "recent" : "home";
+}
 static LocKind kind_of(const char *s) {
-    return s && !strcmp(s, "dir") ? LOC_DIR : s && !strcmp(s, "thispc") ? LOC_THISPC : LOC_HOME;
+    return s && !strcmp(s, "dir") ? LOC_DIR : s && !strcmp(s, "thispc") ? LOC_THISPC
+         : s && !strcmp(s, "recent") ? LOC_RECENT : LOC_HOME;
 }
 
 /* ---- writing ---- */

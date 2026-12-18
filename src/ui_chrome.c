@@ -71,9 +71,11 @@ static void caption_buttons(void) {
 
 static void tab_glyph(const Tab *t, float size, BareColor c) {
     BareImage img = t->kind == LOC_HOME ? icons_object("home", size)
-                  : t->kind == LOC_THISPC ? icons_object("pc", size) : icons_for_location(t->path, size);
+                  : t->kind == LOC_THISPC ? icons_object("pc", size)
+                  : t->kind == LOC_RECENT ? icons_object("clock", size) : icons_for_location(t->path, size);
     if (!img && t->kind == LOC_HOME) { ui_icon(IC_HOME, size - 2, c); return; }
     if (!img && t->kind == LOC_THISPC) { ui_icon(IC_PC, size - 2, c); return; }
+    if (!img && t->kind == LOC_RECENT) { ui_icon(IC_HISTORY, size - 2, c); return; }
     if (img) bare_box(.width = size, .height = size, .image = img);
     else ui_icon(IC_FOLDER, size - 2, c);
 }
@@ -238,9 +240,9 @@ static bool crumb(BareId id, const char *label, bool last) {
 }
 
 static void breadcrumbs(Tab *t) {
-    if (t->kind == LOC_HOME || t->kind == LOC_THISPC) {
-        ui_icon(t->kind == LOC_HOME ? IC_HOME : IC_PC, 14, L.muted);
-        if (t->kind == LOC_THISPC) {
+    if (t->kind == LOC_HOME || t->kind == LOC_THISPC || t->kind == LOC_RECENT) {
+        ui_icon(t->kind == LOC_HOME ? IC_HOME : t->kind == LOC_RECENT ? IC_HISTORY : IC_PC, 14, L.muted);
+        if (t->kind != LOC_HOME) {
             if (crumb(BARE_ID("crumb_home"), "Home", false)) tab_go(t, LOC_HOME, NULL, NULL);
             ui_icon(IC_CHEVRON_R, 8, L.faint);
         }
@@ -523,7 +525,7 @@ static void search_keys(Tab *t, bool had_focus, BareState field) {
         t->reveal = true;
     }
     if (down) { bare_focus(0); return; }
-    if (bare_key_down(BARE_KEY_CTRL) && tab_searching(t)) tab_reveal(t, tab_at(t, p));
+    if (bare_key_down(BARE_KEY_CTRL) && tab_results(t)) tab_reveal(t, tab_at(t, p));
     else tab_open_selection(t);
 }
 

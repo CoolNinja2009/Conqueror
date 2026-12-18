@@ -342,7 +342,8 @@ static void pane_title(Tab *t, int pane) {
     bool focus = app.pane == pane;
     bare_row(.id = BARE_IDI("pane_title", (uint32_t)pane), .width = BARE_GROW, .height = 30, .pad = { 0, 6, 0, 12 },
              .gap = 8, .align = BARE_CENTER) {
-        ui_icon(t->kind == LOC_DIR ? IC_FOLDER : t->kind == LOC_HOME ? IC_HOME : IC_PC, 13, focus ? L.accent : L.faint);
+        ui_icon(t->kind == LOC_DIR ? IC_FOLDER : t->kind == LOC_HOME ? IC_HOME : t->kind == LOC_RECENT ? IC_HISTORY : IC_PC,
+                13, focus ? L.accent : L.faint);
         bare_text(t->title, .font = app.font, .size = L.font - 0.5f, .nowrap = true, .ellipsis = true,
                   .weight = focus ? BARE_SEMIBOLD : BARE_REGULAR, .color = focus ? L.text : L.muted,
                   .shadow = L.text_shadow);
