@@ -132,6 +132,18 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Default file manager: Show in folder, early hide, window in front (owner request)
+- Changed: `src/plat/win/apps/fm_helper.c` (the watch reads the selected item and waits up to 300 ms for it; a
+  WinEvent hook hides a new File Explorer window when it shows; `force_front` for a window that goes back to
+  Explorer), `src/main.c` (`--fm <folder> --select <name>`; the window comes to the front), `src/plat/win/window.c`
+  and `plat_window.h` (`plat_window_front` returns bool, empty input and Alt fallback, no `AttachThreadInput`),
+  `src/plat/win/fm.c` and `plat_fm.h` (`plat_fm_explorer_recent`), `src/ui_files.c` (`reveal` waits for the list
+  height of the first frame, and keeps the item clear of the dock), `docs/plans/m14-default-fm.md` section 7.
+- Checked: Conqueror and ConquerorOpen build; test_fm and check_plat pass. A test window with
+  `--fm <folder> --select file47.txt` comes to the front in 3 of 3 runs and keeps it, and shows file47 selected.
+- Open: the watch changes (early hide, selection) are not tested live, because the owner's helper holds the
+  session mutex. Test after an install: a "Show in folder" link in another app, Win+E, and a Control Panel open.
+
 ## 2026-12-18, claude, Music and Videos pin icons, and Replace for a pinned folder (owner request, not in TASKS.md)
 - Changed: `src/pins.c`, `src/app.h` (`Pin.like`): a pinned folder that is no known folder but has the name of
   one (the key, or the leaf of the place path or of its default path) keeps the key of that known folder.

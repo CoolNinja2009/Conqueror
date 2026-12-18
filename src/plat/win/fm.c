@@ -324,6 +324,15 @@ bool plat_fm_explorer_marked(const PlatChar *path) {
     return hit;
 }
 
+bool plat_fm_explorer_recent(void) {
+    FmShared *s = shared_map();
+    if (!s) return false;
+    HANDLE mx = shared_lock();
+    bool hit = s->marked_at && GetTickCount64() - s->marked_at < 8000;
+    shared_unlock(mx);
+    return hit;
+}
+
 static void mark_explorer(const wchar_t *path) {
     FmShared *s = shared_map();
     if (!s) return;

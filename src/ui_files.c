@@ -634,11 +634,12 @@ static const float list_pad = 4;
 
 static void reveal(Tab *t, float item_y, float item_h) {
     if (!t->reveal) return;
+    if (t->view_h <= 0) return;   /* not laid out yet (the first frame of a new window): the next frame reveals */
     t->reveal = false;
-    if (t->view_h <= 0) return;
-    float top = t->scroll_y, bottom = t->scroll_y + t->view_h;
+    float top = t->scroll_y, bottom = t->scroll_y + t->view_h - DOCK_CLEAR;   /* Liquid: not under the dock */
     if (item_y < top) bare_scroll_to(tab_list_id(t), -1, item_y - list_pad, false);
-    else if (item_y + item_h > bottom) bare_scroll_to(tab_list_id(t), -1, item_y + item_h - t->view_h + list_pad, false);
+    else if (item_y + item_h > bottom)
+        bare_scroll_to(tab_list_id(t), -1, item_y + item_h - t->view_h + DOCK_CLEAR + list_pad, false);
 }
 
 

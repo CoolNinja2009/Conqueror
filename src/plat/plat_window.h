@@ -15,7 +15,8 @@ void plat_window_cursor(int *sx, int *sy);
  * maximized window is restored first. The window stays on the monitor that holds the point. */
 void plat_window_place(int sx, int sy, float lx, float ly);
 
-/* Puts the main window in front of the other windows. */
-void plat_window_front(void);
+/* Puts the main window in front of the other windows. True when it is the active window now (false: no visible
+ * main window yet, or Windows refused). */
+bool plat_window_front(void);
 
 #endif

@@ -391,6 +391,9 @@ static bool saving;                 /* settings_load: off for a run whose look w
 
 /* The last session's tabs (when that's on), then the start location from the command line as the active tab: a
  * folder, or a file's folder with the file selected. Home when there's neither. */
+static double precise_ms(void);
+static double want_front_until;   /* --fm: bring the window to the front once it is on the screen (until this time) */
+
 static void open_start(void) {
     int argc = 0;
     wchar_t **argv = plat_args(&argc);
@@ -414,12 +417,19 @@ static void open_start(void) {
         if (!tab) { app_new_tab(LOC_HOME, NULL, true); app_toast("The tab couldn't be restored in this window."); }
         return;   /* the other window still owns the shared startup session */
     }
-    if (argv && argc == 3 && !wcscmp(argv[1], L"--fm")) {
+    bool fm_select = argv && argc == 5 && !wcscmp(argv[1], L"--fm") && !wcscmp(argv[3], L"--select");
+    if (argv && (argc == 3 || fm_select) && !wcscmp(argv[1], L"--fm")) {
         /* a folder open from the shell, through ConquerorOpen.exe (ui_fm.c): one tab, and the session of the other
-         * windows stays as it is (this window does not load it, so it does not save it) */
+         * windows stays as it is (this window does not load it, so it does not save it). --select <name>: the item
+         * of the folder to select (a "Show in folder" of another app). The window comes to the front: the helper
+         * is not the active program, so the shell does not do that for us. */
         if (!wcscmp(argv[2], L":pc")) app_new_tab(LOC_THISPC, NULL, true);
         else if (!wcscmp(argv[2], L":home") || !argv[2][0]) app_new_tab(LOC_HOME, NULL, true);
-        else app_new_tab(LOC_DIR, argv[2], true);
+        else {
+            app_new_tab(LOC_DIR, argv[2], true);
+            if (fm_select) u8_from_w(active_tab()->pending_focus, NAME_MAX_U8, argv[4], -1);
+        }
+        want_front_until = precise_ms() + 2000;
         plat_args_free(argv);
         return;
     }
@@ -952,6 +962,14 @@ int main(void) {
         if (ft && frame_no == 2) {
             fprintf(ft, "# start %.1f\n", since_created());
             for (int i = 0; i < mark_count; i++) fprintf(ft, "# mark %s %.1f\n", marks[i].name, marks[i].ms);
+        }
+        if (want_front_until > 0) {   /* the window shows after the first frames: try until it stays in front */
+            static double front_since;
+            double now = precise_ms();
+            if (!plat_window_front()) front_since = 0;
+            else if (!front_since) front_since = now;
+            if (now > want_front_until || (front_since && now - front_since > 400)) want_front_until = 0;
+            else bare_wake_in(0.05f);
         }
         media_frame();
         posters_frame();

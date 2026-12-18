@@ -95,4 +95,13 @@ Task: "Default file manager" in TASKS.md, milestone 14. The research is in `docs
 ## 7. Open after this task
 
 - `SHOpenFolderAndSelectItems` selection (Files registers a pending shell window, note section 2.1, step 4).
-- `explorer.exe /select,` is caught by the watch only as a folder, with no selection.
+- `explorer.exe /select,`: done on 2026-12-18 (owner request). The watch reads the selected item of the caught
+  window. A window of a file-system folder gets 300 ms to show its selection. Conqueror then starts with
+  `--fm <folder> --select <name>`, and the list selects and shows that item.
+- The watch hides a new File Explorer window when Windows shows it (a `SetWinEventHook` on `EVENT_OBJECT_SHOW`
+  for the class `CabinetWClass`). Before, it hid the window only at the `WindowRegistered` event, 0.2 s to 3 s
+  later. A window that Conqueror opened on purpose (the marker of `plat_fm_open_in_explorer`) stays visible. A
+  hidden window that does not register in 3 s comes back.
+- The `--fm` window comes to the front (`plat_window_front`): an empty mouse input, then the Alt key if Windows
+  still refuses. It tries for 2 s, until the window stays in front for 0.4 s. Do not use `AttachThreadInput`:
+  when the thread detached, Windows gave the front back to the other window after 60 ms (measured).

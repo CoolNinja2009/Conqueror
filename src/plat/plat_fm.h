@@ -50,6 +50,9 @@ PlatFmTarget plat_fm_classify(const PlatChar *path);
 bool plat_fm_open_in_explorer(const PlatChar *path);
 /* True when plat_fm_open_in_explorer opened path in the last 8 seconds (the Explorer watch skips that window). */
 bool plat_fm_explorer_marked(const PlatChar *path);
+/* True when plat_fm_open_in_explorer opened any path in the last 8 seconds. The Explorer watch then leaves a new
+ * window alone from the start, so it does not hide the window for a moment. */
+bool plat_fm_explorer_recent(void);
 
 /* The folder of the Conqueror window that was active last, for the dialog jump of the helper. Each window
  * writes it when its folder changes; the last write wins. */

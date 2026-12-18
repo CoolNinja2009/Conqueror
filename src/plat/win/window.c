@@ -45,9 +45,25 @@ void plat_window_place(int sx, int sy, float lx, float ly) {
     SetWindowPos(w, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-void plat_window_front(void) {
+bool plat_window_front(void) {
     HWND w = main_window();
-    if (!w) return;
+    if (!w) return false;
     if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
+    if (GetForegroundWindow() == w) return true;
+    /* While the user works in another program, Windows refuses SetForegroundWindow to a program that the user did
+     * not just use (for example one that a background helper started). An empty mouse input (no move, no button)
+     * makes this process the one that sent the last input. Do not attach to the input of the active window: when
+     * the thread lets it go again, Windows can give the front back to that window. */
+    INPUT none = { .type = INPUT_MOUSE };
+    SendInput(1, &none, sizeof none);
+    BringWindowToTop(w);
+    if (SetForegroundWindow(w) && GetForegroundWindow() == w) return true;
+    /* Windows still refused: it lets a window take the front while the Alt key is down. The Alt press goes to the
+     * active program and the release comes to this window, so neither of them opens its menu. */
+    INPUT alt[2] = { { .type = INPUT_KEYBOARD, .ki = { .wVk = VK_MENU } },
+                     { .type = INPUT_KEYBOARD, .ki = { .wVk = VK_MENU, .dwFlags = KEYEVENTF_KEYUP } } };
+    SendInput(1, &alt[0], sizeof alt[0]);
     SetForegroundWindow(w);
+    SendInput(1, &alt[1], sizeof alt[1]);
+    return GetForegroundWindow() == w;
 }

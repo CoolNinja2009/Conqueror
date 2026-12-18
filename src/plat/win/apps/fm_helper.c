@@ -29,6 +29,7 @@
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <string.h>
 #include <wchar.h>
 
 #include "../../plat_fm.h"
@@ -61,11 +62,15 @@ static wchar_t self_dir[MAX_PATH * 2];   /* the folder of the helper, with the l
 
 static void conqueror_exe(wchar_t *out, int cap) { swprintf(out, cap, L"%lsConqueror.exe", self_dir); }
 
-static bool start_conqueror(PlatFmTarget target, const wchar_t *path) {
+/* select: the name of an item of the folder to select in the new window (NULL or empty: none). */
+static bool start_conqueror(PlatFmTarget target, const wchar_t *path, const wchar_t *select) {
     wchar_t exe[MAX_PATH * 2], cmd[MAX_PATH * 6];
     conqueror_exe(exe, MAX_PATH * 2);
     const wchar_t *arg = target == PLAT_FM_TO_PC ? L":pc" : target == PLAT_FM_TO_HOME ? L":home" : path;
-    swprintf(cmd, MAX_PATH * 6, L"\"%ls\" --fm \"%ls\"", exe, arg);
+    if (select && select[0] && target == PLAT_FM_TO_FOLDER)
+        swprintf(cmd, MAX_PATH * 6, L"\"%ls\" --fm \"%ls\" --select \"%ls\"", exe, arg, select);
+    else
+        swprintf(cmd, MAX_PATH * 6, L"\"%ls\" --fm \"%ls\"", exe, arg);
     STARTUPINFOW si = { sizeof si };
     PROCESS_INFORMATION pi;
     AllowSetForegroundWindow(ASFW_ANY);   /* the new window comes to the front, as the shell let us do */
@@ -74,7 +79,9 @@ static bool start_conqueror(PlatFmTarget target, const wchar_t *path) {
     CloseHandle(pi.hProcess);
     char p8[MAX_PATH * 3];
     u8(p8, sizeof p8, arg);
-    logf_("conqueror %s", p8);
+    char s8[MAX_PATH * 3];
+    u8(s8, sizeof s8, select);
+    logf_("conqueror %s%s%s", p8, select && select[0] ? " select " : "", s8);
     return true;
 }
 
@@ -117,6 +124,57 @@ static bool window_folder(IDispatch *item, wchar_t *out, int cap, PIDLIST_ABSOLU
     }
     IServiceProvider_Release(sp);
     return ok;
+}
+
+/* The name of the first selected item of an Explorer window (an item of IShellWindows), as a file name. Empty when
+ * nothing is selected. `explorer /select,<file>` and "Show in folder" select the file after the view is up. */
+static void window_selection(IDispatch *item, wchar_t *out, int cap) {
+    out[0] = 0;
+    IServiceProvider *sp = NULL;
+    if (FAILED(IDispatch_QueryInterface(item, &IID_IServiceProvider, (void **)&sp))) return;
+    IShellBrowser *sb = NULL;
+    if (SUCCEEDED(IServiceProvider_QueryService(sp, &SID_TopLevelBrowser, &IID_IShellBrowser, (void **)&sb))) {
+        IShellView *sv = NULL;
+        if (SUCCEEDED(IShellBrowser_QueryActiveShellView(sb, &sv))) {
+            IFolderView *fv = NULL;
+            if (SUCCEEDED(IShellView_QueryInterface(sv, &IID_IFolderView, (void **)&fv))) {
+                IShellItemArray *arr = NULL;
+                if (SUCCEEDED(IFolderView_Items(fv, SVGIO_SELECTION, &IID_IShellItemArray, (void **)&arr))) {
+                    DWORD n = 0;
+                    IShellItem *first = NULL;
+                    if (SUCCEEDED(IShellItemArray_GetCount(arr, &n)) && n > 0 &&
+                        SUCCEEDED(IShellItemArray_GetItemAt(arr, 0, &first))) {
+                        PWSTR name = NULL;
+                        if (SUCCEEDED(IShellItem_GetDisplayName(first, SIGDN_PARENTRELATIVEPARSING, &name))) {
+                            wcsncpy_s(out, (size_t)cap, name, _TRUNCATE);
+                            CoTaskMemFree(name);
+                        }
+                        IShellItem_Release(first);
+                    }
+                    IShellItemArray_Release(arr);
+                }
+                IFolderView_Release(fv);
+            }
+            IShellView_Release(sv);
+        }
+        IShellBrowser_Release(sb);
+    }
+    IServiceProvider_Release(sp);
+}
+
+/* Puts a window in front of the others. This process is not the active one, so Windows refuses a plain
+ * SetForegroundWindow: an empty mouse input makes us the sender of the last input, and an Alt press is the last
+ * way (as plat_window_front does). */
+static void force_front(HWND h) {
+    INPUT none = { .type = INPUT_MOUSE };
+    SendInput(1, &none, sizeof none);
+    BringWindowToTop(h);
+    if (SetForegroundWindow(h) && GetForegroundWindow() == h) return;
+    INPUT alt[2] = { { .type = INPUT_KEYBOARD, .ki = { .wVk = VK_MENU } },
+                     { .type = INPUT_KEYBOARD, .ki = { .wVk = VK_MENU, .dwFlags = KEYEVENTF_KEYUP } } };
+    SendInput(1, &alt[0], sizeof alt[0]);
+    SetForegroundWindow(h);
+    SendInput(1, &alt[1], sizeof alt[1]);
 }
 
 /* The launcher for a path that only Explorer shows: when explorer.exe started us and one of its windows shows the
@@ -196,7 +254,7 @@ static int launcher(const wchar_t *path) {
         logf_("explorer %s", p8);
         return plat_fm_open_in_explorer(path) ? 0 : 1;
     }
-    if (start_conqueror(t, path)) return 0;
+    if (start_conqueror(t, path, NULL)) return 0;
     logf_("Conqueror did not start: explorer %s", p8);
     return plat_fm_open_in_explorer(path) ? 0 : 1;
 }
@@ -221,7 +279,15 @@ static DWORD cp_cookie;
 /* The Explorer windows: the ones we already know (seen), and the new ones that we hid until we know their folder. */
 static HWND seen[MAX_SEEN];
 static int seen_n;
-typedef struct Pending { HWND h; ULONGLONG at; bool hidden; } Pending;
+typedef struct Pending {
+    HWND h;
+    ULONGLONG at;          /* when we first saw the window */
+    ULONGLONG folder_at;   /* when its folder was first known (0: not yet) */
+    bool hidden;
+    bool touched;          /* the window was in IShellWindows in this scan */
+} Pending;
+#define SELECT_WAIT_MS 300   /* a window of a folder gets this time to show its selection (`explorer /select,`) */
+#define HIDE_GIVE_UP_MS 3000
 static Pending pending[16];
 static int pending_n;
 static ULONGLONG registered_at;   /* the last WindowRegistered event */
@@ -241,8 +307,32 @@ static void forget_dead(void) {
     seen_n = j;
 }
 
+static Pending *pending_find(HWND h) {
+    for (int k = 0; k < pending_n; k++) if (pending[k].h == h) return &pending[k];
+    return NULL;
+}
+
+/* The new window waits in the list, hidden, until we know its folder. at: when the window appeared. */
+static Pending *pending_add(HWND h, ULONGLONG at) {
+    if (pending_n == (int)(sizeof pending / sizeof pending[0])) return NULL;
+    Pending *p = &pending[pending_n++];
+    memset(p, 0, sizeof *p);
+    p->h = h;
+    p->at = at;
+    p->hidden = IsWindowVisible(h) != 0;
+    if (p->hidden) ShowWindow(h, SW_HIDE);   /* no flash while we read its folder */
+    return p;
+}
+
+static void pending_drop(Pending *p) { *p = pending[--pending_n]; }
+
+/* Gives a window back to File Explorer. */
+static void give_back(Pending *p) {
+    if (p->hidden && IsWindow(p->h)) { ShowWindow(p->h, SW_SHOW); force_front(p->h); }
+}
+
 /* Looks at all Explorer windows. first: at the start, only notes them. Returns true while a new window waits for
- * its view (then the timer runs again). */
+ * its view or its selection (then the timer runs again). */
 static bool scan_windows(bool first) {
     if (!shell_windows) return false;
     bool waiting = false;
@@ -262,42 +352,86 @@ static bool scan_windows(bool first) {
         HWND h = (HWND)hp;
         if (!h || is_seen(h)) { IWebBrowser2_Release(wb); IDispatch_Release(item); continue; }
         if (first) { add_seen(h); IWebBrowser2_Release(wb); IDispatch_Release(item); continue; }
-        Pending *p = NULL;
-        for (int k = 0; k < pending_n; k++) if (pending[k].h == h) p = &pending[k];
-        if (!p && pending_n < 16) {
-            p = &pending[pending_n++];
-            p->h = h;
-            p->at = registered_at ? registered_at : GetTickCount64();
-            p->hidden = IsWindowVisible(h) != 0;
-            if (p->hidden) ShowWindow(h, SW_HIDE);   /* no flash while we read its folder */
-            logf_("window %p found after %llu ms", (void *)h, (unsigned long long)(GetTickCount64() - p->at));
+        Pending *p = pending_find(h);
+        if (!p) {
+            p = pending_add(h, registered_at ? registered_at : GetTickCount64());
+            if (p) logf_("window %p found after %llu ms", (void *)h, (unsigned long long)(GetTickCount64() - p->at));
         }
-        wchar_t name[MAX_PATH * 2];
+        if (p) p->touched = true;
+        wchar_t name[MAX_PATH * 2], sel[MAX_PATH * 2] = L"";
         if (window_folder(item, name, MAX_PATH * 2, NULL)) {
-            add_seen(h);
             PlatFmTarget t = plat_fm_classify(name);
             char n8[MAX_PATH * 3];
             u8(n8, sizeof n8, name);
             bool take = t != PLAT_FM_TO_EXPLORER && !plat_fm_explorer_marked(name);
-            if (take && start_conqueror(t, name)) {
-                IWebBrowser2_Quit(wb);
-                logf_("caught %s: closed %llu ms after the registration", n8,
-                      (unsigned long long)(GetTickCount64() - (p ? p->at : GetTickCount64())));
-            } else {
-                if (p && p->hidden) { ShowWindow(h, SW_SHOW); SetForegroundWindow(h); }
-                logf_("left %s", n8);
+            bool wait_for_selection = false;
+            if (take && t == PLAT_FM_TO_FOLDER) {
+                /* The caller of `explorer /select,<file>` selects the file after the view is up: give it a short
+                 * time. Home and This PC (Win+E) never have a selection. */
+                window_selection(item, sel, MAX_PATH * 2);
+                if (!sel[0] && p) {
+                    ULONGLONG now = GetTickCount64();
+                    if (!p->folder_at) p->folder_at = now;
+                    wait_for_selection = now - p->folder_at < SELECT_WAIT_MS;
+                }
             }
-            if (p) *p = pending[--pending_n];
-        } else if (p && GetTickCount64() - p->at > 3000) {   /* no view after 3 s: give the window back */
+            if (wait_for_selection) {
+                waiting = true;
+            } else {
+                add_seen(h);
+                if (take && start_conqueror(t, name, sel)) {
+                    IWebBrowser2_Quit(wb);
+                    logf_("caught %s: closed %llu ms after the registration", n8,
+                          (unsigned long long)(GetTickCount64() - (p ? p->at : GetTickCount64())));
+                } else {
+                    if (p) give_back(p);
+                    logf_("left %s", n8);
+                }
+                if (p) pending_drop(p);
+            }
+        } else if (p && GetTickCount64() - p->at > HIDE_GIVE_UP_MS) {   /* no view after 3 s: give the window back */
             add_seen(h);
-            if (p->hidden) ShowWindow(h, SW_SHOW);
+            give_back(p);
             logf_("window %p: no folder after 3 s", (void *)h);
-            *p = pending[--pending_n];
+            pending_drop(p);
         } else waiting = true;
         IWebBrowser2_Release(wb);
         IDispatch_Release(item);
     }
+    /* A window that the hook hid, but that IShellWindows does not list: give it back after a while. */
+    for (int k = pending_n - 1; k >= 0; k--) {
+        Pending *q = &pending[k];
+        if (q->touched) { q->touched = false; continue; }
+        if (!IsWindow(q->h)) { pending_drop(q); continue; }
+        if (GetTickCount64() - q->at > HIDE_GIVE_UP_MS) {
+            add_seen(q->h);
+            give_back(q);
+            logf_("window %p: not registered after 3 s", (void *)q->h);
+            pending_drop(q);
+        } else waiting = true;
+    }
     return waiting;
+}
+
+/* The first moment of a new Explorer window: the window has just been shown, and IShellWindows does not list it yet
+ * (that takes 0.1 s to 3 s). The hook hides it at once, so the user does not see a File Explorer window that is
+ * about to close. The scan then decides: Conqueror takes the folder, or the window comes back. */
+static HWINEVENTHOOK show_hook;
+static void CALLBACK on_show(HWINEVENTHOOK hook, DWORD event, HWND h, LONG obj, LONG child, DWORD thread, DWORD time) {
+    (void)hook; (void)event; (void)thread; (void)time;
+    if (obj != OBJID_WINDOW || child != CHILDID_SELF || !h || !opt_watch || !shell_windows) return;
+    wchar_t cls[32];
+    if (GetAncestor(h, GA_ROOT) != h || !GetClassNameW(h, cls, 32) || wcscmp(cls, L"CabinetWClass") != 0) return;
+    if (is_seen(h)) return;
+    if (plat_fm_explorer_recent()) { add_seen(h); return; }   /* Conqueror opened this window on purpose */
+    Pending *p = pending_find(h);
+    if (!p) {
+        p = pending_add(h, GetTickCount64());
+        logf_("window %p shown: hidden at once", (void *)h);
+    } else if (p->hidden && IsWindowVisible(h)) {
+        ShowWindow(h, SW_HIDE);   /* Explorer showed it again */
+    }
+    SetTimer(bg_wnd, TIMER_WATCH, 1, NULL);
 }
 
 /* The sink of DShellWindowsEvents: an IDispatch that only reads WindowRegistered. */
@@ -343,13 +477,16 @@ static void watch_start(void) {
         IConnectionPointContainer_Release(cpc);
     }
     scan_windows(true);
+    show_hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, on_show, 0, 0,
+                                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     logf_("watch on (%d windows)", seen_n);
 }
 
 static void watch_stop(void) {
+    if (show_hook) { UnhookWinEvent(show_hook); show_hook = NULL; }
     if (cp) { IConnectionPoint_Unadvise(cp, cp_cookie); IConnectionPoint_Release(cp); cp = NULL; }
     if (shell_windows) { IShellWindows_Release(shell_windows); shell_windows = NULL; }
-    for (int i = 0; i < pending_n; i++) if (pending[i].hidden && IsWindow(pending[i].h)) ShowWindow(pending[i].h, SW_SHOW);
+    for (int i = 0; i < pending_n; i++) give_back(&pending[i]);
     pending_n = 0;
     seen_n = 0;
 }
@@ -438,7 +575,7 @@ static void tray_menu(void) {
     SetForegroundWindow(bg_wnd);
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, bg_wnd, NULL);
     DestroyMenu(m);
-    if (cmd == 1) start_conqueror(PLAT_FM_TO_HOME, NULL);
+    if (cmd == 1) start_conqueror(PLAT_FM_TO_HOME, NULL, NULL);
     else if (cmd == 2) DestroyWindow(bg_wnd);
 }
 
@@ -479,7 +616,7 @@ static LRESULT CALLBACK bg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         dialog_jump();
         return 0;
     case WM_BG_TRAY:
-        if (LOWORD(lp) == WM_LBUTTONUP) start_conqueror(PLAT_FM_TO_HOME, NULL);
+        if (LOWORD(lp) == WM_LBUTTONUP) start_conqueror(PLAT_FM_TO_HOME, NULL, NULL);
         else if (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_CONTEXTMENU) tray_menu();
         return 0;
     case WM_DESTROY:
