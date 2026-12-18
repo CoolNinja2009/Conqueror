@@ -15,6 +15,7 @@
 #include "ui_commands.h"
 #include "plat/plat_fileop.h"
 #include "vedit.h"
+#include "ui_safety.h"
 
 #define LISTED 8   /* names shown in the conflict sheet and in a report of what failed */
 
@@ -749,6 +750,28 @@ static void report_failures(const char *title) {
     }
 }
 
+/* Items that a program uses or that need an administrator: the sheet of ui_safety.c (Retry, Skip, the programs,
+ * "Try as administrator") in place of the report. */
+static bool safety_sheet(void) {
+    if ((X.what != DO_COPY && X.what != DO_MOVE) || !X.from_dir || !X.from_name || X.group_path) return false;
+    wchar_t **paths = calloc((size_t)X.count, sizeof *paths);
+    uint32_t *errors = calloc((size_t)X.count, sizeof *errors);
+    for (int i = 0; paths && errors && i < X.count; i++) {
+        uint32_t e = 0;
+        wchar_t from[ADDR_MAX];
+        if (ops_item(X.job, i, NULL, &e, NULL) != OPS_ITEM_FAILED || !X.from_dir[i] || !X.from_name[i] ||
+            !path_join(from, ADDR_MAX, X.from_dir[i], X.from_name[i]) || !(paths[i] = w_dup(from)))
+            continue;
+        errors[i] = plat_fileop_err_of((PlatResult)e);
+    }
+    bool shown = paths && errors &&
+                 ui_safety_failed(X.what == DO_MOVE ? UI_SAFE_MOVE : UI_SAFE_COPY, (const wchar_t *const *)paths, errors,
+                                  X.count, X.dest);
+    free_list(paths, paths ? X.count : 0);
+    free(errors);
+    return shown;
+}
+
 static void record_undo(void) {
     int done = 0;
     for (int i = 0; i < X.count; i++)
@@ -928,7 +951,7 @@ void ui_xfer_update(void) {
     } else if (r.failed) {
         if (r.done) snprintf(title, sizeof title, "%d of %d items were %s. These weren't:", r.done, r.count, verb);
         else snprintf(title, sizeof title, r.count == 1 ? "It couldn't be %s:" : "None of the items could be %s:", verb);
-        report_failures(title);
+        if (!safety_sheet()) report_failures(title);
         if (r.done) { app_toast("%d of %d items were %s", r.done, r.count, verb); toast_undo(); }
     } else if (r.done == 0) {
         if (r.skipped == 1) app_toast("Skipped. Nothing was %s.", verb);

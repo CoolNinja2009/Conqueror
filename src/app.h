@@ -628,6 +628,7 @@ void ui_ops_delete(Tab *t, bool permanent);   /* asks first; permanent skips the
 /* Deletes these items (copies the list). It asks first, but in the unattended mode of ui_commands.h it starts at
  * once, because the accepted dry run of the rule was the confirmation. It refuses permanent in that mode. */
 void ui_ops_delete_paths(const wchar_t *const *paths, int n, bool permanent);
+void ui_ops_delete_confirmed(const wchar_t *const *paths, int n, bool permanent);   /* no question: Retry */
 bool ui_ops_busy(void);                       /* a delete job runs */
 void ui_ops_search_cloud(Tab *t);             /* asks, then searches inside online-only files too */
 bool ui_ops_sheet_open(void);

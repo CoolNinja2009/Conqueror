@@ -285,6 +285,10 @@ int plat_snapshot_roots(const PlatChar *path, PlatChar *volume, int cap, PlatCha
     return n;
 }
 
+uint32_t plat_copy_version(const PlatChar *from, const PlatChar *to) {
+    return CopyFileExW(from, to, NULL, NULL, NULL, COPY_FILE_FAIL_IF_EXISTS) ? 0 : GetLastError();
+}
+
 /* ---- the elevated helper --------------------------------------------------------------------------------------- */
 
 uint32_t plat_run_elevated(const PlatChar *exe, const PlatChar *params, void *owner, uint32_t *exit_code) {

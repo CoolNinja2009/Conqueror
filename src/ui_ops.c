@@ -12,6 +12,8 @@
 #include "rpath.h"
 #include "ui_commands.h"
 #include "ui_net.h"
+#include "ui_safety.h"
+#include "plat/plat_fileop.h"
 
 typedef enum SheetKind { SHEET_NONE = 0, SHEET_NEW, SHEET_RENAME, SHEET_DELETE, SHEET_GROUP, SHEET_TEXT, SHEET_PNG, SHEET_CLOUD } SheetKind;
 
@@ -385,7 +387,16 @@ void ui_ops_delete(Tab *t, bool permanent) {
 
 static void start_delete(void);
 
-void ui_ops_delete_paths(const wchar_t *const *paths, int n, bool permanent) {
+static void delete_paths(const wchar_t *const *paths, int n, bool permanent, bool confirmed);
+
+void ui_ops_delete_paths(const wchar_t *const *paths, int n, bool permanent) { delete_paths(paths, n, permanent, false); }
+
+/* Retry in the sheet of ui_safety.c: the user confirmed this delete before it failed */
+void ui_ops_delete_confirmed(const wchar_t *const *paths, int n, bool permanent) {
+    delete_paths(paths, n, permanent, true);
+}
+
+static void delete_paths(const wchar_t *const *paths, int n, bool permanent, bool confirmed) {
     bool unattended = ui_cmd_unattended(NULL);
     if (unattended && permanent) {
         app_toast("A rule can't delete items permanently.");
@@ -415,7 +426,7 @@ void ui_ops_delete_paths(const wchar_t *const *paths, int n, bool permanent) {
     S.permanent = permanent || rpath_is_remote(S.paths[0]);   /* a remote location has no Recycle Bin */
     S.tab = t->uid;
     S.kind = SHEET_DELETE;
-    if (unattended) start_delete();   /* the accepted dry run was the confirmation */
+    if (unattended || confirmed) start_delete();   /* the accepted dry run was the confirmation */
 }
 
 /* ---- doing it ------------------------------------------------------------------------------------------------ */
@@ -553,6 +564,11 @@ static void submit_name(void) {
 static void named_done(uint32_t e, bool made, Tab *t, const wchar_t *dir, const wchar_t *path, const wchar_t *wname,
                        const char *name8, bool sheet) {
     if (e) {
+        /* a program uses the item, or it needs an administrator: the sheet of ui_safety.c, with Retry */
+        if (sheet && !made && !rpath_is_remote(path) && ui_safety_failed(UI_SAFE_RENAME, &path, &e, 1, wname)) {
+            close_sheet();
+            return;
+        }
         if (sheet) { win_error(e, name8); S.focus = true; }
         else app_toast("Couldn't %s \"%s\".", made ? "create" : "rename to", name8);
         return;
@@ -649,11 +665,23 @@ void ui_ops_update(void) {
     quick_update();
     OpsResult r;
     if (!J.job || !ops_finished(J.job, &r)) return;
+    bool sheet = false;   /* items that a program uses or that need an administrator: the sheet of ui_safety.c */
+    uint32_t *errors = r.failed ? calloc((size_t)J.count, sizeof *errors) : NULL;
+    for (int i = 0; errors && i < J.count; i++) {
+        uint32_t e = 0;
+        if (ops_item(J.job, i, NULL, &e, NULL) == OPS_ITEM_FAILED) errors[i] = plat_fileop_err_of((PlatResult)e);
+    }
+    if (errors)
+        sheet = ui_safety_failed(J.permanent ? UI_SAFE_DELETE : UI_SAFE_RECYCLE, (const wchar_t *const *)J.paths, errors,
+                                 J.count, NULL);
+    free(errors);
     keep_outcome(&r);
     ops_free(J.job);
     J.job = NULL;
     ui_sizes_after_ops();
-    if (r.done == 0 && (r.aborted || r.failed == 0)) app_toast("Canceled. No items were changed.");
+    if (sheet && r.done == 0) {
+        /* the sheet tells what failed */
+    } else if (r.done == 0 && (r.aborted || r.failed == 0)) app_toast("Canceled. No items were changed.");
     else if (r.failed == 0 && r.count == 1)
         app_toast(J.permanent ? "Permanently deleted \"%s\"" : "Moved \"%s\" to the Recycle Bin", J.first);
     else if (r.failed == 0)

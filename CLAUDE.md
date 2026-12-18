@@ -68,7 +68,7 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `ConquerorPlayer.exe` | `src/play/` | Conqueror's own video player (libmpv) and the visualiser |
 | `ConquerorVLC.exe` | `src/plat/win/apps/vlc_helper.c` | The VLC playback helper (LibVLC 3.0) |
 | `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c` | The default file manager launcher |
-| `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy or delete |
+| `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename |
 | `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
 
 ## Build and test
@@ -172,6 +172,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `rename.c`, `ui_rename.c` | Bulk rename (F2 with more than one item) |
 | `elevate.c` | The command line of `ConquerorAdmin.exe` |
 | `recover.c` | The Recycle Bin list, previous versions and the cloud state |
+| `ui_safety.c` | The Recycle Bin view, Previous versions, the "in use" and "Try as administrator" sheet, cloud marks |
 
 ### Archives and sizes
 

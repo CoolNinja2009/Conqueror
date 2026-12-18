@@ -21,6 +21,7 @@
 #include "ui_commands.h"
 #include "ui_tags.h"
 #include "ui_git.h"
+#include "ui_safety.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -575,6 +576,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 bare_text(e->name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
                 if (tagged) ui_tags_dot(tag.label, 8);
+                ui_safety_cloud_mark(t, e);   /* cloud files: online only, on this PC, always keep, waiting to sync */
                 if (!details && size[0])
                     bare_row() {
                         bare_text(size, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true,

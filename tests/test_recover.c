@@ -407,6 +407,19 @@ TEST(lockers) {
         CHECK(l[0].started != 0);
         CHECK(plat_locker_close(l[0].pid, l[0].started) == ERROR_ACCESS_DENIED);   /* never this process */
     }
+    /* a delete of the file fails with "in use", so that the UI can show the sheet with the programs */
+    OpsJob *j = ops_delete(paths, 1, true, NULL, NULL);
+    CHECK(j != NULL);
+    OpsResult r = { 0 };
+    bool fin = false;
+    for (int i = 0; j && i < 2000 && !(fin = ops_finished(j, &r)); i++) Sleep(5);
+    CHECK(fin);
+    uint32_t e = 0;
+    OpsItemState st = j ? ops_item(j, 0, NULL, &e, NULL) : OPS_ITEM_PENDING;
+    CHECK(st == OPS_ITEM_FAILED && r.failed == 1);
+    CHECK(e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION);
+    CHECK(exists(p));
+    if (j) ops_free(j);
     CloseHandle(h);
     CHECK(plat_lockers(paths, 1, l, 8) == 0);
     CHECK(!plat_locker_front(GetCurrentProcessId(), 1));   /* not the same start time */

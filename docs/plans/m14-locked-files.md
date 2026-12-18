@@ -32,6 +32,13 @@ recovery".
    so the program can ask to save its work. Conqueror never ends a program by force.
 4. Retry runs the same operation again for the failed items only. Skip closes the sheet and leaves them.
 5. The command `:inuse [file]` opens the sheet for a file with no operation (no Retry).
+6. Found in the live check: the shell's copy engine reports a file in use as `COPYENGINE_E_SHARING_VIOLATION_SRC`
+   (0x80270027) and access denied as `COPYENGINE_E_ACCESS_DENIED_SRC`, and it marks the operation as aborted.
+   `plat_fileop_err_of` changes these codes to their Win32 codes, so that the sheet opens.
+7. `RmShutdown` waits up to 30 seconds for a console program (for example a script) and then returns
+   `ERROR_FAIL_SHUTDOWN`. The sheet shows a line while it waits, and a toast tells the result.
+8. Retry of a delete does not ask again: the user confirmed the delete before it failed
+   (`ui_ops_delete_confirmed`).
 
 ## 3. The Recycle Bin view
 
@@ -86,8 +93,11 @@ recovery".
    result is kept for each folder.
 3. The Name column shows a small glyph after the name for each state, with the state as the screen-reader text.
 4. "Always keep on this device" (`:keep`) sets the pin state `CF_PIN_STATE_PINNED` (`CfSetPinState`), which makes
-   the provider download the file. "Free up space" (`:free`) sets `CF_PIN_STATE_UNPINNED` and dehydrates the file
-   (`CfDehydratePlaceholder`). Outside a sync root the commands are not available.
+   the provider download the file. "Free up space" (`:free`) sets `CF_PIN_STATE_UNPINNED`, and the provider then
+   removes the local data, as with "Free up space" in File Explorer. Conqueror does not call
+   `CfDehydratePlaceholder`, because only the provider can safely remove data that it did not upload yet.
+   Outside a sync root the commands show a toast and change nothing (`CfSetPinState` would set the attribute on
+   a plain file too).
 5. A live check needs a cloud folder: ask the owner first.
 
 ## 7. Not in this task

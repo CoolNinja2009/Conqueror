@@ -247,6 +247,14 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:image resize [size] [quality]` | Makes a smaller copy of the selected pictures in the same format. With no words, it opens the resize sheet. |  |  |
 | `:term [state] (open / close)` | Opens or closes the terminal at the bottom of the window. The terminal starts in the folder of the tab. | Ctrl+` |  |
 | `:hash [file]` | Shows the MD5, SHA-1 and SHA-256 hashes of a file. Paste a hash into the sheet to compare it with the file. |  |  |
+| `:inuse [file]` | Shows the programs that have a file open, with Switch to and Close. Close asks first. |  |  |
+| `:versions [item]` | Shows the earlier versions of a file or folder from restore points and File History, with Open, Copy to and Restore. With no item, the versions of the folder of the tab. Ctrl+Z undoes a restore. |  | tool view |
+| `:recycle [folder]` | Shows the items in the Recycle Bin with their original folder and delete date. With a folder, only the items that were deleted from it. The sidebar has a Recycle Bin row for it. |  | tool view |
+| `:recycle restore` | Puts the selected items of the Recycle Bin view back in their original folders. Ctrl+Z undoes it. |  |  |
+| `:recycle delete` | Deletes the selected items of the Recycle Bin view for good, after it asks you. |  |  |
+| `:recycle empty` | Deletes all the items that the Recycle Bin view shows for good, after it asks you. |  |  |
+| `:keep [items]` | Keeps the selected files of a cloud folder (OneDrive and others) on this PC. |  |  |
+| `:free [items]` | Removes the local copy of the selected files of a cloud folder. They stay online. |  |  |
 | `:help [command]` | Shows the commands, or the help of one command. |  | not in Ctrl+K |
 
 "Editor keys": the key acts only while the Editor tab is shown or an editor has the focus. In all other states,

@@ -10,9 +10,22 @@
 #include "plat_file.h"
 #include "plat_sync.h"
 
-/* The error code in a PlatResult: the Win32 code when the result holds one (facility 7), else the result itself. */
+/* The error code in a PlatResult: the Win32 code when the result holds one (facility 7). The errors of the shell's
+ * copy engine (Windows: COPYENGINE_E_*, facility 0x27) for "in use", "access denied" (also "needs elevation"), "not
+ * found", "cancelled" and "path too long" become their Win32 codes. Then the UI can show the programs that use an
+ * item, or offer elevation. Any other result stays as it is. */
 static inline uint32_t plat_fileop_err_of(PlatResult r) {
-    return (((uint32_t)r >> 16) & 0x1FFFu) == 7u ? ((uint32_t)r & 0xFFFFu) : (uint32_t)r;
+    uint32_t u = (uint32_t)r;
+    if (((u >> 16) & 0x1FFFu) == 7u) return u & 0xFFFFu;
+    switch (u) {
+    case 0x80270000u: case 0x80270001u: return 1223u;   /* USER_CANCELLED, CANCELLED: ERROR_CANCELLED */
+    case 0x8027001Du: case 0x8027001Eu: return 206u;    /* PATH_TOO_DEEP: ERROR_FILENAME_EXCED_RANGE */
+    case 0x80270002u: case 0x80270021u: case 0x80270022u: case 0x8027003Fu:
+        return 5u;                                      /* REQUIRES_ELEVATION, ACCESS_DENIED: ERROR_ACCESS_DENIED */
+    case 0x80270023u: case 0x80270024u: return 3u;      /* PATH_NOT_FOUND: ERROR_PATH_NOT_FOUND */
+    case 0x80270027u: case 0x80270028u: return 32u;     /* SHARING_VIOLATION: ERROR_SHARING_VIOLATION */
+    default: return u;
+    }
 }
 
 /* ---- single items ---------------------------------------------------------------------------------------------- */

@@ -55,6 +55,9 @@ void plat_recycle_changed(void);
  * count (0 when there are none, or when this user cannot list them). */
 int plat_snapshot_roots(const PlatChar *path, PlatChar *volume, int cap, PlatChar ***out);
 
+/* Copies one file (a version in a snapshot) to a new file, with no replace. Returns 0 or a Win32 error. */
+uint32_t plat_copy_version(const PlatChar *from, const PlatChar *to);
+
 /* ---- the elevated helper ------------------------------------------------------------------------------------- */
 
 /* Starts exe with params as an administrator (Windows: ShellExecuteExW with the verb "runas", so UAC asks), waits

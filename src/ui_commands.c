@@ -11,6 +11,7 @@
 #include "ui_quick.h"
 #include "ui_term.h"
 #include "ui_hashes.h"
+#include "ui_safety.h"
 #include "quick.h"
 #include "icons.h"
 #include "plat/plat_ui.h"
@@ -410,6 +411,28 @@ static const CmdDef table[] = {
     { UC_HASH, "hash", NULL, "Hashes",
       "Shows the MD5, SHA-1 and SHA-256 hashes of a file. Paste a hash into the sheet to compare it with the file.", "",
       IC_LOCK, SEL, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    /* safety and recovery (ui_safety.c) */
+    { UC_IN_USE, "inuse", NULL, "Show what uses it",
+      "Shows the programs that have a file open, with Switch to and Close.", "", IC_LOCK, SEL,
+      { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_VERSIONS, "versions", NULL, "Previous versions",
+      "Shows the earlier versions of a file or folder from restore points and File History, with Open, Copy to and "
+      "Restore. With no item, the versions of the folder of the tab.", "", IC_HISTORY, SEL,
+      { { "item", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_RECYCLE, "recycle", NULL, "Recycle Bin",
+      "Shows the items in the Recycle Bin with their original folder and delete date. With a folder, only the items "
+      "that were deleted from it.", "", IC_DELETE, 0, { FOLDER_OPT("folder") }, 1 },
+    { UC_RECYCLE_RESTORE, "recycle", "restore", "Restore from the Recycle Bin",
+      "Puts the selected items of the Recycle Bin view back in their original folders.", "", 0xE7A7 /* Undo */, 0, { { 0 } }, 0 },
+    { UC_RECYCLE_PURGE, "recycle", "delete", "Delete for good",
+      "Deletes the selected items of the Recycle Bin view for good, after it asks you.", "", IC_DELETE, 0, { { 0 } }, 0 },
+    { UC_RECYCLE_EMPTY, "recycle", "empty", "Empty the Recycle Bin",
+      "Deletes all the items that the Recycle Bin view shows for good, after it asks you.", "", IC_DELETE, 0, { { 0 } }, 0 },
+    { UC_KEEP, "keep", NULL, "Always keep on this device",
+      "Keeps the selected files of a cloud folder (OneDrive and others) on this PC.", "", IC_PIN, SEL, { PATHS("items") }, 1 },
+    { UC_FREE, "free", NULL, "Free up space",
+      "Removes the local copy of the selected files of a cloud folder. They stay online.", "", IC_UNPIN, SEL,
+      { PATHS("items") }, 1 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -554,7 +577,7 @@ static bool disk_only(int id) {
     case UC_TERMINAL: case UC_PROMPT: case UC_CODE: case UC_FOLDER_PROPERTIES: case UC_PROPERTIES: case UC_NEW_FOLDER:
     case UC_SIZE_CALC: case UC_SIZE_RECALC: case UC_SEARCH_INCLUDE: case UC_CONTENTS: case UC_WATCHED: case UC_UNWATCH:
     case UC_PLAY: case UC_PLAY_OVER: case UC_MORE: case UC_CUT: case UC_COPY: case UC_COPY_PATH: case UC_OPEN_WITH:
-    case UC_FOLDER_ICON: case UC_HASH:
+    case UC_FOLDER_ICON: case UC_HASH: case UC_IN_USE: case UC_VERSIONS: case UC_KEEP: case UC_FREE:
         return true;
     default:
         return false;
@@ -734,6 +757,19 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         }
         break;
     case UC_TERM_PANE: ok = ui_term_run(id, t, argv, argc); break;
+    case UC_IN_USE: case UC_VERSIONS: case UC_KEEP: case UC_FREE:   /* the menu's items, the typed paths, the selection */
+        items_get(&it, t, paths, n, argv, argc, 0);
+        ok = ui_safety_run(id, t, it.list, it.n, NULL);
+        break;
+    case UC_RECYCLE: {   /* the typed folder only: no folder shows all the items */
+        wchar_t under[ADDR_MAX];
+        if (argc > 0 && !full_path(t, argv[0], under, ADDR_MAX)) { app_toast("Type the full path of a folder."); ok = false; break; }
+        ok = ui_safety_run(id, t, NULL, 0, argc > 0 ? under : NULL);
+        break;
+    }
+    case UC_RECYCLE_RESTORE: case UC_RECYCLE_PURGE: case UC_RECYCLE_EMPTY:
+        ok = ui_safety_run(id, t, NULL, 0, NULL);
+        break;
     case UC_HASH:   /* the typed path, else the first selected file */
         items_get(&it, t, paths, n, argv, argc, 0);
         ok = ui_hashes_run(it.n ? it.list[0] : NULL);

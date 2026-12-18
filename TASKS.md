@@ -604,8 +604,9 @@ dependencies). No `unsafe` outside its Windows-API module.
 - [x] `[claude]` Git status column and branch in the address bar; the ConPTY terminal pane; hashes in Properties.
   (2026-12-18: done. See `docs/plans/m14-git-terminal.md`. The hashes are in a Hashes sheet: Properties is a Windows
   dialog.)
-- [ ] `[claude]` Locked-file processes through the Restart Manager, Previous Versions, the Recycle Bin view,
-  per-operation elevation, cloud file states.
+- [~] `[claude]` Locked-file processes through the Restart Manager, Previous Versions, the Recycle Bin view,
+  per-operation elevation, cloud file states. (2026-12-18: done and recorded. See `docs/plans/m14-locked-files.md`.
+  Open: a live check of the UAC prompt and of `:keep` and `:free` in a cloud folder. Both need the owner.)
 - [ ] `[claude]` Workspaces, the plugin API on the command registry, portable mode.
 - [x] `[freebuff]` (claude) **Compare and duplicate fixtures.** `tools/make_compare_fixture.ps1` only: two folder trees under
   the given path with known differences (added, removed, newer, same size different content, renamed, hard links,

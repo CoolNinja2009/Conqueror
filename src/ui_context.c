@@ -11,6 +11,7 @@
 #include "app.h"
 #include "plat/plat_ui.h"
 #include "ui_commands.h"
+#include "ui_safety.h"
 #include "ui_rules.h"
 #include "ui_tags.h"
 
@@ -529,6 +530,31 @@ static void items_menu(Tab *t) {
         close_menu();
         ui_cmd_on(UC_HASH, t, (const wchar_t *const *)paths, 1);
         return;
+    }
+    /* safety and recovery (ui_safety.c): the programs that use a file, earlier versions, cloud files */
+    if (C.kind == CTX_ITEMS && n >= 1 && t && !t->arc && !t->remote) {
+        if (n == 1 && any_file && !any_dir && row("cx_inuse", IC_LOCK, "Show what uses it", "", true)) {
+            close_menu();
+            ui_cmd_on(UC_IN_USE, t, (const wchar_t *const *)paths, 1);
+            return;
+        }
+        if (n == 1 && row("cx_versions", IC_HISTORY, "Previous versions", "", true)) {
+            close_menu();
+            ui_cmd_on(UC_VERSIONS, t, (const wchar_t *const *)paths, 1);
+            return;
+        }
+        if (ui_safety_cloud_here(t)) {
+            if (row("cx_keep", IC_PIN, "Always keep on this device", "", true)) {
+                close_menu();
+                ui_cmd_on(UC_KEEP, t, (const wchar_t *const *)paths, n);
+                return;
+            }
+            if (row("cx_free", IC_UNPIN, "Free up space", "", true)) {
+                close_menu();
+                ui_cmd_on(UC_FREE, t, (const wchar_t *const *)paths, n);
+                return;
+            }
+        }
     }
     int nr = ui_rules_context_count();   /* context rules that match all the items: before "Show more options" */
     if (nr > 0) {

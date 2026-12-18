@@ -103,6 +103,43 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Milestone 14: locked files, Previous versions, the Recycle Bin view, elevation, cloud states
+- Plan: `docs/plans/m14-locked-files.md`. Commit 58ddefe has the core and the tests. The next commit has the UI.
+- Changed: new core files `src/recover.c` (the Recycle Bin records `$I` v1 and v2, the list, File History names,
+  the versions of an item, the cloud state) and `src/elevate.c` (the command line of the helper). New platform
+  area `safety` (`src/plat/plat_safety.h`, `src/plat/win/safety.c`): Restart Manager, the Recycle Bin folders,
+  shadow copy roots, the UAC start of the helper, the cloud sync root and the pin state. `plat_recycle_purge` in
+  `src/plat/win/fileop.c`. New program `ConquerorAdmin.exe` (`src/plat/win/apps/admin_helper.c`): it does one copy,
+  move, delete or rename and exits. New UI file `src/ui_safety.c`: the Recycle Bin view (Restore, Delete for good,
+  Empty, all with a question first where data goes for good, and Undo for Restore), Previous versions (Open, Copy
+  to, Restore through the transfer engine, with Ctrl+Z), the "in use" sheet (the programs, Switch to, Close after
+  a question, Retry, Skip, "Try as administrator") and the cloud marks in the Name column. New commands `:inuse`,
+  `:versions`, `:recycle [folder]`, `:recycle restore|delete|empty`, `:keep`, `:free`, rows in the context menu
+  and a Recycle Bin row in the sidebar. Hooks in `ui_ops.c` (delete and rename), `ui_transfer.c` (copy and move),
+  `ui_tools.c`, `ui_files.c`, `ui_context.c` and `ui_side.c`.
+- Fixed during the check: `plat_fileop_err_of` (`src/plat/plat_fileop.h`) did not change the copy engine codes
+  (`COPYENGINE_E_SHARING_VIOLATION_SRC` and others) to Win32 codes, so a delete of a file in use showed "Canceled".
+  Retry of a delete asked "Move to Recycle Bin?" again: it now uses `ui_ops_delete_confirmed`. The sheet shows a
+  line while Windows waits up to 30 seconds for a console program to answer a close request.
+- Checked (`build-m14-safe`, Debug): the build of all targets has no warnings. `check_plat` passes. Full ctest:
+  48 of 48 pass. New test `recover` (123 checks) passes: the
+  records, a fixture Recycle Bin, one own file through the real Recycle Bin and back out, File History names,
+  versions from fixture roots, cloud states (and no pin change outside a sync root), the helper command line,
+  the helper as a normal process, the lockers of an own handle, and a delete of a locked file (error 32).
+  Recordings with `BARE_EVENTS` only, on `%TEMP%\m14safe` (Liquid and Normal): the Recycle Bin view filtered to
+  the fixture (Restore, the Undo toast and Ctrl+Z, Delete for good and Empty these, each after the question),
+  Previous versions from `CONQUEROR_TEST_SNAPSHOTS` (Restore after the question, then Ctrl+Z gives the newest text
+  back), a file held open by a PowerShell that I started (the sheet names it; Close asks first, then the program
+  closed; Retry moved the file to the Recycle Bin with no second question; a hidden console holder refused after
+  30 s and stayed open), a file with a deny ACL (the sheet offers "Try as administrator"; not clicked), `:inuse`
+  with no program, the context menu rows, the sidebar row and `:keep` outside a cloud folder (a toast, no
+  attribute change). Only my own fixture items were restored or deleted for good.
+- Open: the UAC prompt of "Try as administrator" and the pin commands in a real cloud folder (OneDrive) need the
+  owner, so they had no live check. The helper ran only as a normal process in the test. This computer has no
+  shadow copies that a normal user can see and no File History, so real restore points were not seen; the
+  fixture roots use the same code after the root is found. "Open" and "Copy to" of a version were not clicked in
+  the recordings, because they open Notepad and the folder picker on the desktop of the owner.
+
 ## 2026-12-18, claude, Milestone 14: git status, the terminal pane and file hashes
 - Plan: `docs/plans/m14-git-terminal.md`. Commits c742d7e (core and tests) and 3306221 (UI).
 - Changed: new core files `src/git.c` (git status on a worker thread, one folder watch for each repository, a

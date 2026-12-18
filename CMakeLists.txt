@@ -218,6 +218,7 @@ add_executable(Conqueror WIN32
     src/ui_git.c
     src/ui_term.c
     src/ui_hashes.c
+    src/ui_safety.c
     src/ui_rules.c
     src/ui_coder.c
     src/ui_coder_find.c

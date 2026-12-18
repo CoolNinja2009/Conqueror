@@ -2,6 +2,8 @@
  * the list), This PC and its drives, Network.
  * A selection surface slides to the current location (glass in Liquid). */
 #include "app.h"
+#include "ui_commands.h"
+#include "ui_safety.h"
 #include "icons.h"
 #include "ui_tags.h"
 
@@ -118,10 +120,13 @@ void ui_sidebar(void) {
                              drives[i].total ? 1.0f - (float)((double)drives[i].free / (double)drives[i].total) : -1.0f };
     int net_from = n;
     items[n++] = (Item){ BARE_ID("side_net"), LOC_HOME, NULL, "Network", IC_NETWORK, icons_object("network", 18), 0, false, -1 };
+    int bin_at = n;   /* the Recycle Bin view (ui_safety.c), in place of the folder of the tab */
+    items[n++] = (Item){ BARE_ID("side_bin"), LOC_HOME, NULL, "Recycle Bin", IC_DELETE, 0, 0, true, -1 };
 
     int sel = -1;
+    if (ui_safety_recycle_shown()) sel = bin_at;
     for (int i = 0; i < n && sel < 0; i++)
-        if (i != net_from && here(t, &items[i])) sel = i;
+        if (i != net_from && i != bin_at && here(t, &items[i])) sel = i;
 
     bool more_below = false;   /* the list runs past the foot of the pane */
     bare_column(.id = BARE_ID("sidebar"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
@@ -204,7 +209,8 @@ void ui_sidebar(void) {
                 if (i == net_from) bare_box(.height = 6);
                 if (item(&items[i], i, i == sel)) {
                     app_end_edit();
-                    if (t) tab_go(t, items[i].kind, items[i].path, NULL);
+                    if (i == bin_at) ui_cmd(UC_RECYCLE, t);
+                    else if (t) tab_go(t, items[i].kind, items[i].path, NULL);
                 }
             }
             ui_remote_side();
