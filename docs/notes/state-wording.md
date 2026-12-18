@@ -14,6 +14,8 @@ Use these strings in Liquid and Normal. Replace `{path}` with the displayed path
 | Folder view menu | Use inherited view | Remove this folder's saved view and use the nearest parent or all-folders view. | Use inherited view, Cancel |
 | Folder context menu | Pin to sidebar | Keep this folder in the sidebar for quick access. | Pin to sidebar |
 | Pinned folder context menu | Unpin from sidebar | Remove this shortcut from the sidebar. The folder stays where it is. | Unpin from sidebar |
+| Pinned folder context menu | Replace… | Put a different folder in the place of this shortcut. The folders stay where they are. | Replace… |
+| Pin replace success toast | Folder replaced | Replaced `{old}` with `{new}` in the sidebar. | Dismiss |
 | Pin success toast | Folder pinned | Added `{path}` to the sidebar. | Dismiss |
 | Unpin success toast | Folder unpinned | Removed `{path}` from the sidebar. The folder was not changed. | Dismiss |
 | Damaged settings notice, shown once | Settings were reset | Conqueror could not read its saved settings and started a fresh settings file. Your files were not changed. Review your preferences, pins, and tabs. | Open settings, Dismiss |

@@ -259,6 +259,8 @@ What's saved now:
   down. Up to 32 pins. Until you change the list, it is the known folders (Desktop, Downloads, and so on).
   A pinned known folder is kept as that folder (`known:music`), not a path, so it opens wherever Windows and
   Explorer have it, even after it's moved (Properties > Location), and a pin saved with its old place follows too.
+  A pinned folder with the name of a known folder (for example F:\Music) shows the icon of that known folder.
+  Replace… in the menu of a pinned folder puts a different folder in its place.
 - **Folder icons:** Conqueror draws its own folder, drive and place icons (`res/icons.pack`, made by
   `tools/make_folder_icons.py`). To give folders an icon of their own, right-click them (or a folder's empty
   space) and choose Change icon…, or type `:icon`. Choose one of 15 colours and one of more than 100 emblems,

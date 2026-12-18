@@ -53,6 +53,8 @@ BareImage icons_for_folder(const wchar_t *path, float px);
 BareImage icons_for_drive(const wchar_t *root, int type, float px);
 /* A folder or a drive root, as the tab strip shows it. */
 BareImage icons_for_location(const wchar_t *path, float px);
+/* A pinned folder: as icons_for_location, but a folder named like a known folder (`like`, "music") shows its icon. */
+BareImage icons_for_pin(const wchar_t *path, const char *like, float px);
 /* A row of a folder listing: its folder icon, or 0 for a file (the shell's type icon is the file's). */
 struct Tab;
 struct FsEntry;

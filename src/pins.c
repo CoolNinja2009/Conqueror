@@ -34,14 +34,57 @@ static int place_now(const wchar_t *path) {
     return -1;
 }
 
+/* The known folder that a folder is named like (F:\Music is like Music), or NULL. A drive root is like none. */
+static int like_place(const wchar_t *path) {
+    if (path_is_root(path)) return -1;
+    const wchar_t *leaf = path_leaf(path);
+    if (!leaf || !leaf[0]) return -1;
+    for (int i = 0; i < app.place_count; i++) {
+        const Place *pl = &app.places[i];
+        wchar_t key[32] = L"";
+        for (int k = 0; pl->key && pl->key[k] && k < 31; k++) key[k] = (wchar_t)(unsigned char)pl->key[k];
+        if ((key[0] && !_wcsicmp(leaf, key)) || !_wcsicmp(leaf, path_leaf(pl->path)) ||
+            (pl->def[0] && !_wcsicmp(leaf, path_leaf(pl->def))))
+            return i;
+    }
+    return -1;
+}
+
+static const char *like_of(const wchar_t *path) {
+    int i = like_place(path);
+    return i >= 0 ? app.places[i].key : NULL;
+}
+
+/* The glyph of a pin: its known folder's, else the one of the known folder it is like, else drive or folder. */
+static uint32_t glyph_of(const wchar_t *path, int place) {
+    if (place >= 0) return app.places[place].glyph;
+    int like = like_place(path);
+    if (like >= 0) return app.places[like].glyph;
+    return path_is_root(path) ? IC_DRIVE : IC_FOLDER;
+}
+
 /* `place`: the known folder it is, or -1. A known folder takes the path Windows has for it now. */
 static bool set_pin(Pin *p, const wchar_t *path, const char *name, int place) {
     p->place = place;
     p->path = w_dup(place >= 0 ? app.places[place].path : path);
     if (!p->path) return false;
     snprintf(p->name, sizeof p->name, "%s", name);
-    p->glyph = place >= 0 ? app.places[place].glyph : path_is_root(path) ? IC_DRIVE : IC_FOLDER;
+    p->like = place >= 0 ? app.places[place].key : like_of(path);
+    p->glyph = glyph_of(path, place);
     return true;
+}
+
+/* The name of a folder in the sidebar: the name of the known folder, else the display name, else the leaf. */
+static void name_of(const wchar_t *norm, char *name, size_t cap) {
+    name[0] = 0;
+    for (int i = 0; i < app.place_count && !name[0]; i++)
+        if (!_wcsicmp(app.places[i].path, norm)) snprintf(name, cap, "%s", app.places[i].name);
+    if (name[0]) return;
+    wchar_t shown[PLAT_PATH_MAX];
+    if (plat_ui_display_name(norm, shown, countof(shown)))
+        u8_from_w(name, (int)cap, shown, -1);
+    else
+        u8_from_w(name, (int)cap, path_leaf(norm), -1);
 }
 
 void pins_free(void) {
@@ -157,20 +200,36 @@ bool pins_add(const wchar_t *path) {
         app_toast("You can pin up to %d folders. Unpin one first.", MAX_PINS);
         return false;
     }
-    char name[128] = "";
-    for (int i = 0; i < app.place_count && !name[0]; i++)
-        if (!_wcsicmp(app.places[i].path, norm)) snprintf(name, sizeof name, "%s", app.places[i].name);
-    if (!name[0]) {
-        wchar_t shown[PLAT_PATH_MAX];
-        if (plat_ui_display_name(norm, shown, countof(shown)))
-            u8_from_w(name, sizeof name, shown, -1);
-        else
-            u8_from_w(name, sizeof name, path_leaf(norm), -1);
-    }
+    char name[128];
+    name_of(norm, name, sizeof name);
     if (!set_pin(&app.pins[app.pin_count], norm, name, place_now(norm))) return false;
     app.pin_count++;
     save();
     app_toast("Added %s to the sidebar.", name);
+    return true;
+}
+
+/* A different folder in the place of pin i. The position stays. */
+bool pins_replace(int i, const wchar_t *path) {
+    wchar_t norm[ADDR_MAX];
+    if (i < 0 || i >= app.pin_count) return false;
+    if (!path || !path_normalize(norm, ADDR_MAX, path)) return false;
+    int other = pins_find(norm);
+    if (other == i) return false;
+    if (other >= 0) {
+        app_toast("This folder is pinned already");
+        return false;
+    }
+    char name[128];
+    name_of(norm, name, sizeof name);
+    Pin fresh;
+    if (!set_pin(&fresh, norm, name, place_now(norm))) return false;
+    char old[128];
+    snprintf(old, sizeof old, "%s", app.pins[i].name);
+    free(app.pins[i].path);
+    app.pins[i] = fresh;
+    save();
+    app_toast("Replaced %s with %s in the sidebar.", old, name);
     return true;
 }
 
@@ -210,6 +269,8 @@ void pins_follow_places(void) {
         /* A pin without a place can be the folder that came back: its path, or the folder's default place. */
         int place = key[k] ? place_by_key(key[k]) : place_of(p->path);
         p->place = place;
+        p->like = place >= 0 ? app.places[place].key : like_of(p->path);
+        p->glyph = glyph_of(p->path, place);
         if (place < 0) continue;
         p->glyph = app.places[place].glyph;
         if (!_wcsicmp(p->path, app.places[place].path)) continue;

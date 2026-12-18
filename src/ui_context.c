@@ -393,6 +393,11 @@ static void items_menu(Tab *t) {
         } else {
             if (row("cx_unpin", IC_UNPIN, "Unpin from sidebar", "", true)) { close_menu(); ui_cmd_on(UC_PIN_REMOVE, t, (const wchar_t *const *)paths, 1); return; }
             if (C.from_pins) {
+                if (row("cx_pin_replace", IC_REFRESH, "Replace\xE2\x80\xA6", "", true)) {
+                    close_menu();
+                    ui_cmd_on(UC_PIN_REPLACE, t, (const wchar_t *const *)paths, 1);
+                    return;
+                }
                 if (row("cx_pin_up", IC_CHEVRON_U, "Move up", "", pin > 0)) { close_menu(); ui_cmd_on(UC_PIN_UP, t, (const wchar_t *const *)paths, 1); return; }
                 if (row("cx_pin_dn", IC_CHEVRON_D, "Move down", "", pin < app.pin_count - 1)) {
                     close_menu();

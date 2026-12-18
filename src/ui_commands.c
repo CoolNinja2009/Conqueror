@@ -107,6 +107,8 @@ static const CmdDef table[] = {
       { FOLDER_OPT("folder") }, 1 },
     { UC_PIN_DOWN, "pin", "down", "Move the pinned folder down", "Moves a pinned folder down in the sidebar.", "", IC_CHEVRON_D, CMD_NO_PALETTE,
       { FOLDER_OPT("folder") }, 1 },
+    { UC_PIN_REPLACE, "pin", "replace", "Replace the pinned folder", "Puts a different folder in the place of a pinned folder in the sidebar.", "",
+      IC_REFRESH, CMD_NO_PALETTE, { FOLDER_OPT("folder") }, 1 },
 
     /* archives */
     { UC_FOLDER_ICON, "icon", NULL, "Change icon\xE2\x80\xA6", "Gives the selected folders, or this folder, an icon in Conqueror.",
@@ -1006,7 +1008,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
             else app_toast("Select files to share first");
         }
         break;
-    case UC_PIN_ADD: case UC_PIN_REMOVE: case UC_PIN_UP: case UC_PIN_DOWN: {
+    case UC_PIN_ADD: case UC_PIN_REMOVE: case UC_PIN_UP: case UC_PIN_DOWN: case UC_PIN_REPLACE: {
         if (!one_folder(t, paths, n, argv, argc, folder)) { app_toast("Open a folder first"); ok = false; break; }
         int pin = pins_find(folder);
         if (id == UC_PIN_ADD) {
@@ -1017,6 +1019,9 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
             ok = false;
         } else if (id == UC_PIN_REMOVE) {
             pins_remove(pin);
+        } else if (id == UC_PIN_REPLACE) {
+            wchar_t picked[ADDR_MAX];
+            if (shell_pick_folder(folder, picked, ADDR_MAX)) ok = pins_replace(pin, picked);
         } else {
             int d = id == UC_PIN_UP ? -1 : 1;
             if (pin + d < 0 || pin + d >= app.pin_count) ok = false;

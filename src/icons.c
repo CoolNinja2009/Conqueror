@@ -605,8 +605,8 @@ static BareImage own_icon(const wchar_t *n, float px) {
     return i >= 0 ? icons_spec(own[i].spec, px) : 0;
 }
 
-static bool place_spec(const wchar_t *n, char *spec, size_t cap) {
-    const char *emblem = place_emblem(n);
+/* The spec of the icon of a known folder: its colour (by the style) and its emblem. */
+static bool emblem_spec(const char *emblem, char *spec, size_t cap) {
     if (!emblem || !emblem_known(emblem)) return false;
     const char *colour = "blue";
     if (style == ICON_STYLE_COLOURFUL)
@@ -614,6 +614,10 @@ static bool place_spec(const wchar_t *n, char *spec, size_t cap) {
             if (!strcmp(icon_places[i].place, emblem)) colour = icon_places[i].colour;
     snprintf(spec, cap, "%s/%s", colour, emblem);
     return true;
+}
+
+static bool place_spec(const wchar_t *n, char *spec, size_t cap) {
+    return emblem_spec(place_emblem(n), spec, cap);
 }
 
 bool icons_place_spec(const wchar_t *path, char *spec, size_t cap) {
@@ -665,6 +669,16 @@ BareImage icons_for_location(const wchar_t *path, float px) {
     for (int i = 0; i < n; i++)
         if (!_wcsicmp(drives[i].root, path)) type = (int)drives[i].type;
     return icons_for_drive(path, type, px);
+}
+
+BareImage icons_for_pin(const wchar_t *path, const char *like, float px) {
+    if (!path || !like || rpath_is_remote(path) || path_is_root(path)) return icons_for_location(path, px);
+    wchar_t n[ADDR_MAX];
+    norm(path, n, countof(n));
+    BareImage img = own_icon(n, px);   /* an icon from the Change icon sheet wins */
+    char spec[48];
+    if (!img && !place_spec(n, spec, sizeof spec) && emblem_spec(like, spec, sizeof spec)) return icons_folder(spec, px);
+    return icons_for_folder(path, px);
 }
 
 BareImage icons_for_entry(const Tab *t, const FsEntry *e, float px) {

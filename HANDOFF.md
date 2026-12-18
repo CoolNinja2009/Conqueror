@@ -103,6 +103,32 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Music and Videos pin icons, and Replace for a pinned folder (owner request, not in TASKS.md)
+- Changed: `src/pins.c`, `src/app.h` (`Pin.like`): a pinned folder that is no known folder but has the name of
+  one (the key, or the leaf of the place path or of its default path) keeps the key of that known folder.
+  `src/icons.c`, `src/icons.h`: `icons_for_pin` shows the icon of that known folder when the folder has no icon of
+  its own. `src/ui_side.c` draws the pins with it. `pins_replace`, the command `UC_PIN_REPLACE` (`:pin replace`,
+  `src/ui_commands.c`, `src/ui_commands.h`) and the row `Replace…` in the menu of a pinned folder
+  (`src/ui_context.c`): the folder picker opens at the pin, and the picked folder takes the position of the pin.
+  `docs/notes/state-wording.md`, `docs/notes/commands.md`, `README.md`: the new words and the two behaviours.
+- Cause of the sidebar fault: in the owner's real registry, Windows has Music and Videos in
+  `C:\Users\<name>\Music` and `C:\Users\<name>\Videos`. The owner pinned `F:\Music` and `F:\Videos`, which are
+  ordinary folders, so they got the plain blue folder. The earlier corrections (`KF_FLAG_DONT_VERIFY`, the places
+  that come back) did not apply to this. Each earlier test passed because a process that Claude starts reads a
+  private copy of HKCU, where `User Shell Folders` has `F:\Music` and `F:\Videos`. To read the real value, run
+  `reg query` in the owner's Terminal panel.
+- Checked (`build-pinfix`, Release, `CONQUEROR_STATE_DIR` in the build folder, a copy of the owner's state with the
+  Music and Videos pins on fixture folders `_fx\Music` and `_fx\Videos`):
+  - The Conqueror target and `check_plat` build.
+  - Capture with the installed build: plain blue folders for the two pins (the fault). Capture with the new build:
+    the pink Music tile and the purple Videos tile.
+  - `BARE_EVENTS` right-click on the Music pin: the menu shows `Replace…` after `Unpin from sidebar`. A click on
+    it opened the Select Folder dialog at the pin's folder. With `_fx\Other` selected, the pin became `Other` at
+    the same position and the favorites table has the new row.
+- Open: no check in the owner's real session (a start outside the sandbox was not permitted). No headless test:
+  `src/pins.c` links into no test program. Keyboard movement in the pin menu with the new row was not checked.
+  ctest was not run.
+
 ## 2026-12-18, claude, Milestone 14: workspaces, plugins and portable mode
 - Changed: the design is `docs/plans/m14-workspaces.md`; the UI words are `docs/notes/m14-workspaces-wording.md`.
   Workspaces: `src/workspace.c` (model, migration 15 in `src/db.c`) and `src/ui_workspace.c` (`:workspace save`,

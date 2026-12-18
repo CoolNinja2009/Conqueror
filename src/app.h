@@ -149,12 +149,14 @@ typedef struct Pin {
     char name[128];
     uint32_t glyph;
     int place;                      /* the known folder (app.places) it is, which it follows when moved; -1 */
+    const char *like;               /* key of the known folder whose icon it shows ("music"), or NULL */
 } Pin;
 void pins_load(void);               /* after db_open and shell_places */
 void pins_follow_places(void);      /* every frame: known folders moved in Windows move here too (checks every 3 s) */
 void pins_free(void);
 int  pins_find(const wchar_t *path);   /* -1 when not pinned */
 bool pins_add(const wchar_t *path);
+bool pins_replace(int i, const wchar_t *path);   /* a different folder in the place of pin i */
 void pins_remove(int i);
 void pins_move(int i, int delta);   /* -1 up, +1 down */
 
