@@ -74,6 +74,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Milestone 14: compare and duplicate fixtures (freebuff's task)
+- freebuff is offline, so claude did the task. New: `tools/make_compare_fixture.ps1` (ASCII source; non-Latin
+  names from code points). Run it with `-Path <folder under %TEMP%>`.
+- It makes `compare\left`, `compare\right` (26 compare rows: added and removed files and folders, newer on each
+  side, same size with different content, the 2 s tolerance, a file against a folder, a rename, a case-only
+  difference, hard links, Cyrillic, Greek, CJK, an emoji, and NFC against NFD), `dupes\` (5 groups, and 4
+  look-alikes that are not groups: the same first 64 KiB, the same size, 0-byte files, two names of one file) and
+  `expected.json`.
+- Checked: a checker program in a scratch copy (not in the repository) ran `cmp_run` (with and without
+  `CMP_CONTENT`) and `dup_run` on the fixture. All rows, the groups, their order and the waste match
+  `expected.json`. A second run gave the same bytes and times for each file. A `-Path` outside %TEMP% stops with an
+  error.
+
 ## 2026-12-18, claude, Milestone 14: setup turns on the default file manager, and Conqueror asks
 - The owner asked that setup makes Conqueror the default file manager, or that Conqueror asks one or two times.
 - Changed:

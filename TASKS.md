@@ -605,9 +605,9 @@ dependencies). No `unsafe` outside its Windows-API module.
 - [ ] `[claude]` Locked-file processes through the Restart Manager, Previous Versions, the Recycle Bin view,
   per-operation elevation, cloud file states.
 - [ ] `[claude]` Workspaces, the plugin API on the command registry, portable mode.
-- [ ] `[freebuff]` **Compare and duplicate fixtures.** `tools/make_compare_fixture.ps1` only: two folder trees under
+- [x] `[freebuff]` (claude) **Compare and duplicate fixtures.** `tools/make_compare_fixture.ps1` only: two folder trees under
   the given path with known differences (added, removed, newer, same size different content, renamed, hard links,
-  non-Latin names) and duplicate sets, plus `expected.json`. Running it twice works.
+  non-Latin names) and duplicate sets, plus `expected.json`. Running it twice works. (2026-12-18: done by claude.)
 
 ### Milestone 15: Theme switcher and Theme SDK
 
