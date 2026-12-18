@@ -61,6 +61,8 @@ typedef enum UiCmd {
     UC_EDIT_STOP,
     /* remote locations (ui_remote.c) */
     UC_CONNECT,
+    /* Quick look, metadata and the image convert (ui_quick.c) */
+    UC_QUICK, UC_META, UC_IMAGE_CONVERT, UC_IMAGE_RESIZE,
     UC_COUNT
 } UiCmd;
 

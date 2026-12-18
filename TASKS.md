@@ -599,8 +599,8 @@ dependencies). No `unsafe` outside its Windows-API module.
   the disk space map on the folder-size scanner. (2026-12-18: done. See `docs/plans/m14-compare.md`.)
 - [x] `[claude]` Tags and color labels by file ID, the `tag:` filter, smart folders in the sidebar, filter-in-folder
   and column quick filters. (2026-12-18: done. See `docs/plans/m14-tags.md`.)
-- [ ] `[claude]` Quick look (Space) with preview handlers, images, PDF, fonts, audio and archives; EXIF/ID3 editing;
-  batch image convert and resize.
+- [x] `[claude]` Quick look (Space) with preview handlers, images, PDF, fonts, audio and archives; EXIF/ID3 editing;
+  batch image convert and resize. (2026-12-18: done. See `docs/plans/m14-quick-look.md`.)
 - [ ] `[claude]` Git status column and branch in the address bar; the ConPTY terminal pane; hashes in Properties.
 - [ ] `[claude]` Locked-file processes through the Restart Manager, Previous Versions, the Recycle Bin view,
   per-operation elevation, cloud file states.

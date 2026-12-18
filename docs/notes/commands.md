@@ -241,6 +241,10 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:fm on [all]` | Folders on the desktop and in other apps open in Conqueror. "all" does it for every user of this PC (Windows asks for an administrator). |  |  |
 | `:fm off [all]` | Gives folder opens back to File Explorer, with the values from before ":fm on". |  |  |
 | `:explorer [folder]` | Opens this folder, or the folder you name, in File Explorer. |  |  |
+| `:look [item]` | Shows the item in a large preview (Quick look). Space or Esc closes it. The arrow keys go to the next item. | Space |  |
+| `:meta [field] [value...]` | Opens the sheet for the details of a picture (EXIF) or the tags of a sound file (ID3). With a field and a value, it sets the field of the selected files. With a field and no value, it clears the field. |  |  |
+| `:image convert [format] [size] [quality]` | Makes a copy of the selected pictures in jpg, png, bmp, tiff or gif. The size can be 50%, 1920x1080, 800, 800x or x600. With no words, it opens the convert sheet. |  |  |
+| `:image resize [size] [quality]` | Makes a smaller copy of the selected pictures in the same format. With no words, it opens the resize sheet. |  |  |
 | `:help [command]` | Shows the commands, or the help of one command. |  | not in Ctrl+K |
 
 "Editor keys": the key acts only while the Editor tab is shown or an editor has the focus. In all other states,

@@ -897,6 +897,36 @@ BareId tab_list_id(const Tab *t) { return BARE_IDI("files", t->uid * 4096u + (t-
 
 /* ---- per frame ---------------------------------------------------------------------------- */
 
+/* A program that writes a file by a replace (a new file, then a rename over the old one) gives it a new file ID.
+ * The selection and the focus go by ID, so they find the item again by its name in the new listing ns.
+ * Only for a small selection: the work is (selected items) x (new listing). */
+static void keep_replaced(Tab *t, const FsSnap *ns) {
+    enum { KEEP = 16 };
+    if (!t->list || t->sel.count < 1 || t->sel.count > KEEP) return;
+    struct { uint64_t id, now; const char *name; bool found; } k[KEEP];
+    int nk = 0;
+    FsSnap os = fs_snap(t->list);
+    for (int i = 0; i < os.count && nk < t->sel.count; i++) {
+        const FsEntry *e = fs_at(t->list, &os, i);
+        if (e && tab_selected(t, e->id)) { k[nk].id = e->id; k[nk].now = 0; k[nk].name = e->name; k[nk].found = false; nk++; }
+    }
+    if (!nk) return;
+    for (int i = 0; i < ns->count; i++) {
+        const FsEntry *e = fs_at(t->next, ns, i);
+        if (!e) continue;
+        for (int j = 0; j < nk; j++) {
+            if (e->id == k[j].id) k[j].found = true;
+            else if (!k[j].now && _stricmp(e->name, k[j].name) == 0) k[j].now = e->id;
+        }
+    }
+    for (int j = 0; j < nk; j++) {
+        if (k[j].found || !k[j].now) continue;
+        tab_select(t, k[j].id, false);
+        tab_select(t, k[j].now, true);
+        if (t->focus == k[j].id) t->focus = k[j].now;
+    }
+}
+
 void tab_update(Tab *t) {
     if (t->kind == LOC_THISPC) return;
     if (t->kind == LOC_HOME && !t->filter[0] && !t->search && !t->search_q[0]) return;   /* the places */
@@ -905,6 +935,7 @@ void tab_update(Tab *t) {
     if (t->next) {
         FsSnap ns = fs_snap(t->next);
         if (ns.status != FS_LOADING && (ns.sorted || ns.status != FS_READY)) {
+            keep_replaced(t, &ns);
             if (t->shown == t->list) t->shown = t->next;
             fs_release(t->list);
             t->list = t->next;

@@ -1285,7 +1285,12 @@ void ui_files_keys(void) {
     }
     if (bare_key_pressed(BARE_KEY_SPACE) && cur >= 0) {
         uint64_t id = tab_at(t, cur)->id;
-        tab_select(t, id, ctrl ? !tab_selected(t, id) : true);
+        if (!ctrl) {   /* Space: Quick look on the item with the focus (ui_quick.c); Ctrl+Space selects */
+            kb_focus = true;
+            ui_cmd(UC_QUICK, t);
+            return;
+        }
+        tab_select(t, id, !tab_selected(t, id));
         kb_focus = true;
         return;
     }

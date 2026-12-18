@@ -74,6 +74,36 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Milestone 14: Quick look, EXIF and ID3 editing, batch image convert and resize
+- Plan: `docs/plans/m14-quick-look.md`. New commands: `:look` (Space), `:meta`, `:image convert`, `:image resize`
+  (rows in `src/ui_commands.c`, listed in `docs/notes/commands.md`).
+- New files:
+  - `src/quick.c`, `src/quick.h` (core): the kind of a file, the text sniff, the metadata fields and the check of
+    their values, the formats, the size words ("50%", "1920x1080", "800", "800x", "x600"), the fit and the names of
+    new files.
+  - `src/plat/plat_quick.h`, `src/plat/win/quick.c`: the host of a preview handler (an owned popup window, because
+    Bare's swap chain draws above child windows), the sound player (MFPlay from `mfplay.dll`), the property store
+    and the WIC convert (EXIF rotation, Fant scaler, metadata copy JPEG to JPEG).
+  - `src/ui_quick.c`, `src/ui_quick.h`: the Quick look sheet (picture, video, sound with play, font, text,
+    archive, preview handler, icon), the metadata sheet and the convert sheet (worker thread). Undo: the old
+    values go back; the new pictures go to the Recycle Bin.
+  - `tests/test_quick.c` (165 checks, with a WIC round trip and a property-store round trip),
+    `tools/make_quicklook_fixture.ps1` (a fixture under %TEMP%).
+- Changed: `CMakeLists.txt`, `src/ui_commands.h`, `src/main.c` (keys and the sheet state), `src/ui_panels.c`
+  (draws the sheet), `src/ui_files.c` (Space runs `:look`; Ctrl+Space selects), `src/ui_sizes.c` (no size tooltip
+  under a sheet), `src/tabs.c` (`keep_replaced`: a program that saves a file by a replace gives it a new file
+  ID, so the selection finds the item again by its name; at most 16 selected items).
+- Checked: Debug build with no warnings. ctest: 42 of 43 passed in the full run; `ops` failed one time there
+  and passed 3 times alone (a timing flake, not in this change). check_plat passes. A fixed-clock recording with
+  Space, the arrows and Esc on the fixture showed each kind. A real-clock run with BARE_EVENTS and PrintWindow
+  grabs showed the HTML and PDF preview handlers, the sound play, `:meta title ...` with undo, the metadata sheet,
+  and `:image convert png 50%` with undo.
+- Open: the preview handler loads on the UI thread (a slow handler stops the window for that time). A Bare
+  recording does not show the popup of a preview handler. A font from a file stays loaded until the exit (a cache
+  of 24). No test with real keyboard input was done, because the owner used the desktop.
+- Note: an early test of this task sent real key presses and one click (SendInput) to the window in front, which
+  was the owner's browser. Later tests used only BARE_EVENTS. Do not use SendInput on the owner's desktop.
+
 ## 2026-12-18, claude, Milestone 14: compare and duplicate fixtures (freebuff's task)
 - freebuff is offline, so claude did the task. New: `tools/make_compare_fixture.ps1` (ASCII source; non-Latin
   names from code points). Run it with `-Path <folder under %TEMP%>`.

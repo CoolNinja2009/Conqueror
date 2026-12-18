@@ -161,6 +161,7 @@ add_library(splorer_core STATIC
     src/compare.c
     src/dupes.c
     src/diskmap.c
+    src/quick.c
 )
 target_include_directories(splorer_core PUBLIC src)
 target_compile_options(splorer_core PRIVATE ${SPLORER_WARNINGS})
@@ -208,6 +209,7 @@ add_executable(Conqueror WIN32
     src/ui_tools.c
     src/ui_tags.c
     src/ui_fm.c
+    src/ui_quick.c
     src/ui_rules.c
     src/ui_coder.c
     src/ui_coder_find.c
@@ -259,6 +261,8 @@ if(EXISTS "${SPLORER_LIBMPV_DIR}/libmpv-2.dll")
 endif()
 # The visualiser of the player for audio-only files (src/play/vis_*.c) and its tests.
 include(cmake/vis.cmake)
+# Cover art from the internet for the player and the file list.
+include(cmake/covers.cmake)
 
 # ripgrep (MIT or Unlicense) for searching inside files: Conqueror runs rg.exe from beside Conqueror.exe, and the
 # installer ships it with its license files. By default CMake fetches ripgrep's official Windows release, checked
@@ -402,7 +406,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm)
+foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

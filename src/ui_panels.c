@@ -7,6 +7,7 @@
 #include "icons.h"
 #include "ui_commands.h"
 #include "ui_rules.h"
+#include "ui_quick.h"
 #include "sizes.h"
 
 #include <stdio.h>
@@ -765,6 +766,7 @@ void ui_overlays(void) {
             app.menu = MENU_NONE;
     }
     for (int m = MENU_SORT; m <= MENU_MORE; m++) menu((Menu)m, m == MENU_MORE ? 250.0f : 220.0f);
+    ui_quick_sheet();               /* Quick look, under the other sheets */
     review_sheet();
     ui_ops_sheet();
     ui_xfer_overlay();

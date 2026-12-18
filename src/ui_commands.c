@@ -8,6 +8,8 @@
 #include "ui_net.h"
 #include "ui_tags.h"
 #include "ui_fm.h"
+#include "ui_quick.h"
+#include "quick.h"
 #include "icons.h"
 #include "plat/plat_ui.h"
 
@@ -380,6 +382,24 @@ static const CmdDef table[] = {
       IC_FOLDER, 0, { { "scope", CMD_ARG_CHOICE, true, false, fm_scopes } }, 1 },
     { UC_EXPLORER, "explorer", NULL, "Open in File Explorer", "Opens this folder, or the folder you name, in File Explorer.",
       "", IC_OPEN, 0, { FOLDER_OPT("folder") }, 1 },
+    /* Quick look, metadata and the image convert (ui_quick.c) */
+    { UC_QUICK, "look", NULL, "Quick look",
+      "Shows the item in a large preview: pictures, videos, sound, fonts, archives, text, PDF and the other types that "
+      "Windows can preview. Space or Esc closes it. The arrow keys go to the next item.", "Space", IC_PREVIEW, SEL,
+      { { "item", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_META, "meta", NULL, "Edit metadata",
+      "Edits the details of a picture (EXIF) or the tags of a sound file (ID3). With a field and a value, it sets the "
+      "field of the selected files, for example :meta artist Nina Simone. With no value, it clears the field.", "",
+      IC_RENAME, SEL, { { "field", CMD_ARG_CHOICE, true, false, quick_field_words }, { "value", CMD_ARG_TEXT, true, true, NULL } }, 2 },
+    { UC_IMAGE_CONVERT, "image", "convert", "Convert pictures",
+      "Makes a copy of the selected pictures in another format, and can make it smaller: :image convert png 50%. The "
+      "size can be 50%, 1920x1080, 800 (the long side), 800x or x600. The old files do not change.", "", IC_PICTURES, SEL,
+      { { "format", CMD_ARG_CHOICE, true, false, quick_format_words }, { "size", CMD_ARG_TEXT, true, false, NULL },
+        { "quality", CMD_ARG_TEXT, true, false, NULL } }, 3 },
+    { UC_IMAGE_RESIZE, "image", "resize", "Resize pictures",
+      "Makes a smaller copy of the selected pictures in the same format: :image resize 1920x1080. The old files do not "
+      "change.", "", IC_PICTURES, SEL,
+      { { "size", CMD_ARG_TEXT, true, false, NULL }, { "quality", CMD_ARG_TEXT, true, false, NULL } }, 2 },
 };
 
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
@@ -695,6 +715,18 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         ok = ui_fm_run(id, false, ok ? f : NULL);
         break;
     }
+    case UC_QUICK:   /* the menu's item or the typed path; else the item with the focus (ui_quick.c) */
+        if ((paths && n > 0) || argc > 0) {
+            items_get(&it, t, paths, n, argv, argc, 0);
+            ok = ui_quick_run(id, t, NULL, 0, it.list, it.n);
+        } else {
+            ok = ui_quick_run(id, t, NULL, 0, NULL, 0);
+        }
+        break;
+    case UC_META: case UC_IMAGE_CONVERT: case UC_IMAGE_RESIZE:   /* the words are the values: the items are the menu's or the selection */
+        items_get(&it, t, paths, n, NULL, 0, 0);
+        ok = ui_quick_run(id, t, argv, argc, it.list, it.n);
+        break;
     case UC_FILTER: case UC_FILTER_CLEAR: case UC_SMART_SAVE: case UC_SMART_OPEN: case UC_SMART_REMOVE: {
         char text[512];   /* the filter keeps its quotes ("annual report"); a name is the words */
         if (id != UC_FILTER || !join_quoted(argv, argc, text, (int)sizeof text)) join_words(argv, argc, text, (int)sizeof text);

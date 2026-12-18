@@ -16,6 +16,7 @@
 #include "posters.h"
 #include "ui_tags.h"
 #include "ui_fm.h"
+#include "ui_quick.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -450,7 +451,7 @@ bool app_sheet_open(void) {
     return ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_arc_sheet_open() || ui_remote_sheet_open() || ui_history_sheet_open() ||
            ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || ui_icons_open_now() || app.review_open || ui_ctx_open() ||
            ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open() || ui_vedit_sheet_open() ||
-           ui_download_sheet_open() || ui_tools_sheet_open();
+           ui_download_sheet_open() || ui_tools_sheet_open() || ui_quick_open_now();
 }
 
 static void shortcuts(void) {
@@ -466,6 +467,7 @@ static void shortcuts(void) {
         ui_settings_open();
         return;
     }
+    if (ui_quick_keys()) return;   /* Quick look: Space, Esc, the arrows and Enter (ui_quick.c) */
     if (app_sheet_open())
         return;   /* a sheet takes the keys: Delete typed in its field stays there */
     static BareId menu_opener;   /* the button that had Bare's focus when the menu opened */
@@ -933,6 +935,7 @@ int main(void) {
     views_free();
     history_free();
     ui_vedit_quit();                /* the export, the probes, the scans and the preview stop; before ui_files_quit */
+    ui_quick_quit();                /* the sound, the preview handler and a convert stop */
     ui_files_quit();
     ui_arc_quit();                  /* stops archive jobs; their temporary files go */
     ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */

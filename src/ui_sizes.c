@@ -260,6 +260,7 @@ void ui_sizes_overlay(void) {
     int frame = TT.frame++;
     if (TT.reported != frame) { TT.last_id = 0; TT.mouse_seen = false; return; }
     TT.mouse_seen = false;
+    if (app_sheet_open()) { TT.last_id = 0; return; }   /* the rows are under a sheet (Quick look, rename, ...) */
     BareVec2 wheel = bare_wheel();
     if (wheel.x != 0 || wheel.y != 0) TT.dismissed = true;
     for (int k = 1; k < BARE_KEY_COUNT_ && !TT.dismissed; k++)
