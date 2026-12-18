@@ -607,7 +607,8 @@ dependencies). No `unsafe` outside its Windows-API module.
 - [~] `[claude]` Locked-file processes through the Restart Manager, Previous Versions, the Recycle Bin view,
   per-operation elevation, cloud file states. (2026-12-18: done and recorded. See `docs/plans/m14-locked-files.md`.
   Open: a live check of the UAC prompt and of `:keep` and `:free` in a cloud folder. Both need the owner.)
-- [ ] `[claude]` Workspaces, the plugin API on the command registry, portable mode.
+- [x] `[claude]` Workspaces, the plugin API on the command registry, portable mode. (2026-12-18: done and recorded.
+  See `docs/plans/m14-workspaces.md`. Open: a run from a real USB drive in portable mode.)
 - [x] `[freebuff]` (claude) **Compare and duplicate fixtures.** `tools/make_compare_fixture.ps1` only: two folder trees under
   the given path with known differences (added, removed, newer, same size different content, renamed, hard links,
   non-Latin names) and duplicate sets, plus `expected.json`. Running it twice works. (2026-12-18: done by claude.)

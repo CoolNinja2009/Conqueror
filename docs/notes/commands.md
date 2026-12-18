@@ -255,6 +255,18 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:recycle empty` | Deletes all the items that the Recycle Bin view shows for good, after it asks you. |  |  |
 | `:keep [items]` | Keeps the selected files of a cloud folder (OneDrive and others) on this PC. |  |  |
 | `:free [items]` | Removes the local copy of the selected files of a cloud folder. They stay online. |  |  |
+| `:workspace save [name...]` | Saves the open tabs, the split view and the panes as a workspace. With no name, it opens the Workspaces sheet. |  |  |
+| `:workspace open [name...]` | Saves the workspace that is open, then opens the tabs of the workspace you name. Ctrl+Shift+T opens the tabs of before. |  |  |
+| `:workspace delete <name...>` | Deletes a saved workspace. Its folders and files do not change. |  |  |
+| `:workspace show` | Shows the Workspaces sheet, with Open, Delete and Save. |  |  |
+| `:plugin show` | Shows the plugins and their state, with Review and Turn off. |  |  |
+| `:plugin review [plugin]` | Shows what a plugin adds and its files, with Trust this version, Trust the publisher and Keep off. With no name, the first plugin that needs a review. |  |  |
+| `:plugin off <plugin>` | Turns off a plugin until you review it again. |  |  |
+| `:plugin reload` | Reads the plugin folder again. A change in the folder also reads it again. |  |  |
+| `:plugin folder` | Opens the plugin folder in a new tab. |  |  |
+| `:plugin new [plugin]` | Makes a sample plugin with a command, a column, a previewer and a sidebar section. |  |  |
+| `:<plugin> <word> [items]` | A command of a plugin that you trust. It runs with the dry run, the checks and the run log of a rule. |  | plugin |
+| `:portable [state] (on / off)` | Keeps the state in the folder of the program, and writes nothing to the registry or to %LOCALAPPDATA%. It takes effect at the next start. |  |  |
 | `:help [command]` | Shows the commands, or the help of one command. |  | not in Ctrl+K |
 
 "Editor keys": the key acts only while the Editor tab is shown or an editor has the focus. In all other states,
@@ -265,6 +277,9 @@ editor works.
 other states, the key keeps its other meaning. The keys Left and Right (one frame, or one keyframe when "Cut on
 keyframes" is on), Shift+Left and Shift+Right (one second), Home, End, Ctrl+Left and Ctrl+Right (the clip before or
 after) move the playhead only. `docs/plans/m13-video-edit.md` (section 2.9) tells how the video editor works.
+
+"Plugin": the commands of plugins have ids from `UC_PLUGIN_BASE` and come from `cmd_register_extra` in `src/cmd.c`.
+They are only there while the plugin is trusted. `docs/plans/m14-workspaces.md` (section 3) tells how plugins work.
 
 "Tool view": the tool shows in place of the folder view of the tab, and the tab keeps its folder. Esc closes the
 tool, and F5 runs it again. `docs/plans/m14-compare.md` tells how the tools work.

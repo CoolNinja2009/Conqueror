@@ -103,6 +103,36 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-18, claude, Milestone 14: workspaces, plugins and portable mode
+- Changed: the design is `docs/plans/m14-workspaces.md`; the UI words are `docs/notes/m14-workspaces-wording.md`.
+  Workspaces: `src/workspace.c` (model, migration 15 in `src/db.c`) and `src/ui_workspace.c` (`:workspace save`,
+  `open`, `delete`, `show`, the Workspaces sheet, completion of names in `src/ui_cmdline.c`). An open saves the
+  workspace that is open, puts the tabs in the closed list (`app_replace_tabs` in `src/main.c`) and applies the
+  layout at the start of the next frame (`ui_workspace_frame`). `ui_edge_set` in `src/ui_edges.c` sets the pane
+  widths. Plugins: `src/plugins.c` (manifest, digest, `plugin.sig`, trust tables) and `src/ui_plugins.c` (commands
+  through `cmd_register_extra` in `src/cmd.c`, columns in `src/ui_files.c`, previewers in `src/ui_quick.c`, sidebar
+  sections in `src/ui_side.c`, the Plugins and review sheets, a watch of the plugin folder). A plugin command runs
+  through `ui_rules_run_plugin` in `src/ui_rules.c`: the dry run, the unattended command calls and the run log of a
+  rule. `src/script.c` has `conqueror.put`, `conqueror.read`, `script_output` and `no_commands`.
+  `src/plat/win/hash.c` has ECDSA P-256 (`plat_sig_*`); `tools/sign_plugin.ps1` makes a key and signs a plugin.
+  Portable mode: `src/portable.c` (`portable_apply` first in `main`), the Settings rows in `src/ui_settings.c`,
+  `:portable`, and `src/ui_fm.c` refuses the registry. `remote/src/open.rs` keeps its data under
+  `CONQUEROR_STATE_DIR` and saves no password in portable mode. Tests: `tests/test_workspace.c`,
+  `tests/test_plugins.c`, `tests/test_portable.c`.
+- Checked (`build-m14-ws`, Release): the full build has no warnings. ctest: 51 of 51 passed (with
+  `CONQUEROR_STATE_DIR` in %TEMP% and `CONQUEROR_NET_SHEET=none`). `cargo check` of `remote` is clean.
+  BARE_EVENTS recordings in `%TEMP%\conq-m14-ws` (disposable state and fixture folders): a switch between two
+  workspaces and back, the Workspaces sheet, a split view that a workspace restores, `:plugin new`, the review toast
+  after a file change, the review sheet, Trust this version, the Age column, the dry run and the run of `:demo
+  count`, the CSV previewer in Quick look, and the sidebar section. A plugin signed with `tools/sign_plugin.ps1`
+  shows "Signed by Ana. The signature matches the files." and Trust the publisher, so the PowerShell signature
+  and the BCrypt check agree. A first recording found a use-after-free (an open from the address bar freed the tab
+  of the caller); the deferred apply fixed it.
+- Open: portable mode was not run from a real USB drive, and `:portable on` was not run on the installed program
+  (Program Files can't be written, so it gives a reason and changes nothing). Trust the publisher was seen but not
+  clicked in a recording. A plugin column shows for folder listings only (not for searches, archives or remote
+  folders).
+
 ## 2026-12-18, claude, Milestone 16: Cleaner added to the plan (requested by the owner)
 - Changed: documents only. `PRODUCT_SPEC.md` has a new section "Cleaner" and a new item 16 in the delivery sequence.
   The macOS port is now milestone 17, because it stays the last milestone. `TASKS.md` has the section "Milestone 16:

@@ -522,6 +522,22 @@ and other shell folders to File Explorer. `:explorer` opens the current folder i
 - If Windows removes the setting, Conqueror tells you at start. The uninstaller gives the folder opens back to File
   Explorer. See `docs/notes/default-fm.md` and `docs/plans/m14-default-fm.md`.
 
+## Workspaces, plugins and portable mode (milestone 14)
+
+- **Workspaces.** `:workspace save <name>` keeps the tabs (folder, sort, view, column widths), the split view with
+  the second pane, and the sidebar and the preview pane with their widths. `:workspace open <name>` saves the open
+  workspace first, then opens the other one. Ctrl+Shift+T opens the tabs of before. `:workspace show` (or Settings >
+  Start-up) has the Workspaces sheet.
+- **Plugins.** A plugin is a folder in `<state folder>\plugins` with `plugin.json` and Lua scripts. It can add
+  commands (`:<plugin> <word>`), columns in the details view, previews in Quick look and sidebar sections. A plugin
+  runs only after you review it: Trust this version, or Trust the publisher for a good signature
+  (`tools/sign_plugin.ps1`). A change to a file needs a new review. A plugin command has the dry run and the checks
+  of a rule; columns, previews and sidebar sections can't run commands. `:plugin new` makes a sample.
+- **Portable mode.** `:portable on` (or Settings > Start-up) puts the file `Conqueror.portable` next to
+  `Conqueror.exe` and copies the state to `ConquerorData`. At the next start, Conqueror and its helpers keep all
+  state there and write nothing to the registry or to `%LOCALAPPDATA%`. The default file manager setting is not
+  available in portable mode. See `docs/plans/m14-workspaces.md`.
+
 ## Build
 
 You need CMake 3.24 or later, and either Visual Studio 2022 (MSVC) or MinGW-w64 GCC with Ninja. Bare is
