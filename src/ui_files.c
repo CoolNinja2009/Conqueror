@@ -69,6 +69,39 @@ static bool is_picture_ext(const char *ext) {
     return false;
 }
 
+/* Songs whose file has no picture: the try of the Windows picture failed. Bare tries a failed picture again each
+ * 5 seconds while it is asked for; then the tile would show the icon for a moment and Windows would read the song
+ * again. So a failed song is not asked for again until its size or time changes. */
+#define NO_ART 2048
+static uint64_t no_art[NO_ART];   /* key of the song (never 0), at key % NO_ART */
+
+static uint64_t art_key(const char *song8, uint64_t size, uint64_t mtime, int width, int height) {
+    uint64_t h = 0xCBF29CE484222325ull;
+    for (const unsigned char *c = (const unsigned char *)song8; *c; c++) h = (h ^ *c) * 0x100000001B3ull;
+    uint64_t more[3] = { size, mtime, (uint64_t)(uint32_t)width << 32 | (uint32_t)height };
+    for (int i = 0; i < 3; i++) h = (h ^ more[i]) * 0x100000001B3ull;
+    return h ? h : 1;
+}
+
+BareImage ui_song_picture(const wchar_t *song, uint64_t size, uint64_t mtime, bool cloud, int width, int height) {
+    wchar_t cover[2048];
+    char cover8[3 * countof(cover)], song8[ADDR_MAX * 3];
+    bool have = covers_cached(song, size, mtime, cover, countof(cover));
+    if (have) u8_from_w(cover8, sizeof cover8, cover, -1);
+    if (have && covers_is_own(cover)) return bare_picture(cover8, .width = width, .height = height, .still = true);
+    u8_from_w(song8, sizeof song8, song, -1);
+    uint64_t key = art_key(song8, size, mtime, width, height);
+    if (no_art[key % NO_ART] != key) {
+        BarePictureOptions options = { .width = width, .height = height, .still = true, .poster = true,
+                                       .cached_only = cloud };
+        BareImage img = bare_picture_(song8, options);
+        if (img) return img;
+        if (!bare_picture_failed(song8, options)) return 0;   /* Windows still reads it */
+        no_art[key % NO_ART] = key;
+    }
+    return have ? bare_picture(cover8, .width = width, .height = height, .still = true) : 0;
+}
+
 static bool is_audio_ext(const char *ext) {
     static const char *x[] = { "mp3", "m4a", "aac", "flac", "wav", "ogg", "oga", "opus", "wma", "aif", "aiff", "alac",
                                "ape", "wv", "mka" };
@@ -919,24 +952,11 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         } else if (!fs_is_dir(e) && is_audio_ext(e->name + e->ext)) {
             /* a song: the cover art that the user chose; else the cover in the file (the picture Explorer shows);
              * else a picture next to the song, or the cover that the player found online (covers.h) */
-            wchar_t source[ADDR_MAX], cover[2048];
+            wchar_t source[ADDR_MAX];
             tab_entry_path(t, e, source, countof(source));
-            bool have = covers_cached(source, e->size, e->mtime, cover, countof(cover));
-            char decoded[3 * countof(cover)];
-            if (have) u8_from_w(decoded, sizeof decoded, cover, -1);
             float k = bare_pixel_scale();
-            int pw = (int)(156 * k), ph = (int)(124 * k);
-            if (have && covers_is_own(cover)) {
-                img = bare_picture(decoded, .width = pw, .height = ph, .still = true);
-            } else {
-                char p[ADDR_MAX * 3];
-                entry_u8_path(t, e, p, sizeof p);
-                bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
-                BarePictureOptions options = { .width = pw, .height = ph, .still = true, .poster = true, .cached_only = cloud };
-                img = bare_picture_(p, options);
-                if (!img && have && bare_picture_failed(p, options))
-                    img = bare_picture(decoded, .width = pw, .height = ph, .still = true);
-            }
+            bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
+            img = ui_song_picture(source, e->size, e->mtime, cloud, (int)(156 * k), (int)(124 * k));
         }
         int64_t len = -1;
         if (video) video_length(t, e, &len);

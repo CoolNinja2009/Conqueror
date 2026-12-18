@@ -7,7 +7,6 @@
  * of the system (src/plat/win/quick.c) for PDF, Office and the other types that have one. */
 #include "ui_quick.h"
 #include "ui_plugins.h"
-#include "covers.h"
 #include "ui_commands.h"
 #include "quick.h"
 #include "arcview.h"
@@ -346,8 +345,7 @@ static void view_sound(void) {
     PlatAudioState st = plat_audio_state();
     if (st.playing) bare_wake_in(0.25f);
     else if (!st.loaded && !st.failed) bare_wake_in(0.2f);
-    /* the cover art that the user chose wins; then the cover in the file; then the one that the player found online
-     * (covers.h) */
+    /* the cover art that the user chose, the cover in the file, or a cover next to it or from the internet */
     static wchar_t seen[ADDR_MAX];
     static PlatStat st_seen;
     static bool have_st;
@@ -355,19 +353,7 @@ static void view_sound(void) {
         wcscpy(seen, Q.path);
         have_st = plat_stat(Q.path, &st_seen);
     }
-    wchar_t found[2048];
-    char found8[3 * countof(found)];
-    bool have = have_st && covers_cached(Q.path, st_seen.size, st_seen.written, found, countof(found));
-    if (have) u8_from_w(found8, sizeof found8, found, -1);
-    bool own = have && covers_is_own(found);
-    BareImage cover = 0;
-    if (own) {
-        cover = bare_picture(found8, .width = 512, .height = 512);
-    } else {
-        cover = bare_picture(Q.path8, .width = 512, .height = 512, .poster = true);
-        if (!cover && have && bare_picture_failed(Q.path8, (BarePictureOptions){ .width = 512, .height = 512, .poster = true }))
-            cover = bare_picture(found8, .width = 512, .height = 512);
-    }
+    BareImage cover = have_st ? ui_song_picture(Q.path, st_seen.size, st_seen.written, false, 512, 512) : 0;
     bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 14) {
         bare_stack(.width = 240, .height = 240, .align = BARE_CENTER, .radius = 14, .color = L.field, .clip = true) {
             if (cover) bare_box(.width = 240, .height = 240, .image = cover, .image_fit = BARE_FIT_COVER);

@@ -3,6 +3,16 @@
 Newest entry first. After each task, add an entry so the next agent can carry on without asking.
 
 ```
+## 2026-12-18, claude, Fix: song thumbnails flashed every 5 seconds (owner report)
+- Cause: since 0bccdcf, a song tile asks Bare for the Windows picture of the file first. For a song with no picture in
+  it, Bare tries again each 5 seconds; during each try the tile showed the icon in place of the cover from the cache,
+  and Windows read the song file again. A recording at 20 frames each second showed the flash at frames 102, 212
+  and 318. Playing a song writes nothing in the music folder (a FileSystemWatcher on F:\Music saw 0 events).
+- Fix: `ui_song_picture` in `src/ui_files.c` (declared in `src/app.h`) keeps the songs whose file has no picture
+  (key: path, size, time and picture size) and does not ask Bare again. The tiles and Quick look use it.
+- Checked: the same recording after the fix shows no change of three tiles for 16 seconds. Tests `covers`, `quick`,
+  `commands`, `check_plat` pass.
+
 ## 2026-12-18, claude, Cover art: "Add cover art", smarter song matching, covers that songs already have (owner request)
 - Add cover art: the right-click menu of songs (all items songs) has "Add cover art…", or "Change cover art…" and
   "Remove cover art" when a song has a chosen cover. Commands `:cover add` and `:cover remove` (`UC_COVER_ADD`,

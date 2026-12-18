@@ -567,6 +567,9 @@ void ui_dnd_log(const char *fmt, ...);     /* CONQUEROR_DND_LOG=file: what the d
 void ui_dnd_overlay(void);                  /* what's being dragged, at the pointer */              /* menus, address suggestions, toast, review sheet */
 void ui_files_keys(void);            /* keyboard selection in the list */
 void ui_files_quit(void);            /* the tiles' scrubbing mpv lets go and stops */
+/* The picture of a song (ui_files.c): the cover that the user chose, else the cover in the file (the picture
+ * Windows gives), else a picture next to it or from the internet (covers.h). Each frame, as bare_picture. */
+BareImage ui_song_picture(const wchar_t *song, uint64_t size, uint64_t mtime, bool cloud, int width, int height);
 /* No player for Play (ui_getplayer.c): the default app plays it, and a sheet offers mpv or VLC in one click. */
 void ui_getplayer_offer(const wchar_t *video);
 bool ui_getplayer_open(void);
