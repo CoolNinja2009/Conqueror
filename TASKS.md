@@ -654,7 +654,8 @@ Part A is done in the separate project, not in this repository.
   `..\Ravager\docs\checks.md`.)
 - [x] `[claude]` **Orphans and staleness.** The installed apps (the Uninstall keys and the Store packages), folders
   that an uninstalled app left, old installers, crash dumps, old logs, and files and folders that nobody used for a
-  long time.
+  long time. (2026-12-18: done, step 4 of `..\Ravager\DESIGN.md`. Old logs and orphans in `%PROGRAMDATA%` are
+  not done. They are item 10 of its section 12.)
 - [ ] `[claude]` **Hybrid ranker.** The label generator (rule databases, detectors, fixture machines), the small
   neural network for paths and file names, the gradient-boosted trees for the decision, the reason text, learning
   from Keep and Clean decisions, and inference code with no large runtime. Later and optional: a local language
