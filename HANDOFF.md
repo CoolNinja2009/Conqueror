@@ -121,8 +121,10 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   `Zone.Identifier` (ZoneId=3, the page as ReferrerUrl); a 400 KB/s limit gives 399.8 KB/s; Pause all and Resume
   all work and yt-dlp continues the `.part` file; a file link without aria2 shows "Waits for aria2" and the
   install banner.
-- Open: aria2c is not installed on this computer, so files, torrents, magnet links, the Peers and Trackers pages
-  and the aria2 restart path are not tested live. Install aria2 (`winget install aria2.aria2`) and test them.
+- Open: torrents, magnet links and the Peers and Trackers pages are not tested live.
+  (Later the same day: the owner installed aria2 1.37.0 with winget. A 60 MB file from a local server downloaded
+  through aria2 with the 8 MB/s limit, continued after a restart of Conqueror from the `.aria2` control file, and
+  finished with the same bytes and a `Zone.Identifier` mark with ZoneId=3.)
   The peer hook (`:download LINK @COMPUTER`) is not tested with two computers.
 
 ## 2026-12-18, claude, Completion for program lines in the address bar (owner request, not in TASKS.md)
