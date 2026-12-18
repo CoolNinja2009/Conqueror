@@ -142,8 +142,9 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked: no build, because no code changed. All references to "milestone 16" as the macOS port now say 17.
 - Open: all tasks. The first task is the research note, which must confirm the licenses before we bundle a rule
   database. Owner decisions (2026-12-18, later): the ranker is a hybrid of a neural network and a tree
-  model, and the Cleaner engine is developed first as a separate, lightweight project. Conqueror then
-  integrates it as a helper process. The name, the folder and the language of that project are not decided.
+  model, and the Cleaner engine is developed first as a separate, lightweight project. It is a
+  command-line tool in one program file (Go, the preference of the owner), and Conqueror builds its UI over it.
+  The name and the folder of that project are not decided.
 
 ## 2026-12-18, claude, The flaky tests: script, edsyntax, ops and recover (requested by the owner)
 - Changed: `tests/test_script.c`: `thread_count` counted all threads of the process. Under load a thread of the

@@ -1,6 +1,6 @@
 # Milestone 16: Cleaner
 
-Status: design draft (2026-12-18, owner request). No code yet. The engine is a separate project (see below).
+Status: design draft (2026-12-18, owner request). No code yet. The Cleaner is a separate command-line tool (see below).
 Read the spec section "Cleaner" first.
 
 ## Goal
@@ -18,22 +18,36 @@ remove. It finds more than a usual cleaner:
 The Cleaner never removes an item without the approval of the user. The learned model only sorts and explains.
 It does not decide by itself.
 
-## How we develop it (owner decision, 2026-12-18)
+## How we develop it (owner decisions, 2026-12-18)
 
-The Cleaner is a large piece of work. We develop the engine first as a separate, lightweight project, with its own
-repository, tests and command-line tool. Then we integrate it into Conqueror. This plan gives the requirements
-for the two parts.
+The Cleaner is a large piece of work. We develop it first as a separate, lightweight project, with its own
+repository and tests. Then Conqueror builds its UI over it.
 
-- The separate project contains the scanner, the rule pack, the detectors, the hybrid ranker (a neural network and
-  a tree model), the training tools and a command-line tool with a dry run.
-- Conqueror runs the engine as a helper process, as it does for archives (`ConquerorArc.exe`) and remote locations
-  (`ConquerorRemote.exe`). In Conqueror, the helper only finds and scores. Conqueror removes the items through its
-  transfer engine, so the journal and Undo stay the same.
-- The command-line tool can clean without Conqueror. It moves items to the Recycle Bin.
-- "Lightweight" means that the shipped engine has no large runtime (no Python, no ONNX Runtime). The network is
-  small, and the engine has its own inference code. The training runs offline with the usual tools.
-- Not decided: the name, the folder and the language of the project. A proposal is Rust, as for
-  `ConquerorRemote.exe`, with JSON lines on a pipe.
+- The Cleaner is a command-line tool only. It ships as one program file, with the rule pack and the two models
+  inside the file. It has no UI, no service and no installer.
+- The language is Go (the preference of the owner). Go gives a short development time, memory safety, one small
+  program file and an easy port to macOS.
+- The tool contains the scanner, the rule pack, the detectors and the hybrid ranker (a neural network and a tree
+  model). The training tools are in Python. They run offline and are not shipped.
+- Conqueror starts the program, reads its output and shows the Cleaner view. No pipe server and no background
+  process are necessary.
+- In Conqueror, the tool only finds and scores. Conqueror removes the items through its transfer engine, so the
+  journal and Undo stay the same. The `clean` command of the tool is for use without Conqueror.
+- "Lightweight" means that the program has no large runtime (no Python, no ONNX Runtime). The network is small,
+  and the program has its own inference code.
+- Not decided: the name and the folder of the project.
+
+### Commands of the tool (draft)
+
+| Command | Job |
+|---|---|
+| `scan [paths] --json` | Find the candidates. Write one JSON line for each candidate and for the progress |
+| `explain <path>` | Give the group, the scores and the reason for one path |
+| `clean --from <file> [--dry-run]` | Move the listed items to the Recycle Bin. Examine each item again first |
+| `feedback <keep or clean> <path>` | Record a decision of the user for the ranker |
+| `rules` | List the rules and the detectors, with the version of the rule pack |
+
+The JSON format and the exit codes have a version number and stay stable, because Conqueror depends on them.
 
 ## Open-source tools that are close
 
@@ -86,8 +100,8 @@ file contents.
    that matched. The trees give the two scores and the reason.
 3. **Training labels.** Make the labels automatically from the rule databases, the project detectors and fixture
    machines. Send no data from the machine of a user. There is no telemetry.
-4. **Learning on the device.** The tree model learns from the Keep and Clean decisions of the user. Store the
-   decisions in the state database.
+4. **Learning on the device.** The tree model learns from the Keep and Clean decisions of the user. The tool
+   stores the decisions in its own data folder.
 5. Optional, off by default: ask a local model (for example through Ollama) to explain an unknown folder. Send only
    names, sizes and dates, never file contents.
 
@@ -119,11 +133,11 @@ Every score shows its reason in words, for example "Cache of Discord, regenerabl
 
 ## Planned files
 
-In the separate project: the scanner, the rule pack, the detectors, the ranker, the training tools and the
-command-line tool. That project decides its own layout. The list of installed apps is also read there.
+In the separate project: the scanner, the rule pack, the detectors, the ranker, the commands and the training
+tools. That project decides its own layout. The list of installed apps is also read there.
 
-In Conqueror: `clean.c` (the client of the helper and the candidate model), `ui_clean.c` (the view) and the helper
-program in the table "Programs that the build makes". Add each file to the code map in CLAUDE.md when it is made.
+In Conqueror: `clean.c` (it starts the program, reads the JSON lines and has the candidate model) and `ui_clean.c`
+(the view). The installer ships the Cleaner program. Add each file to the code map in CLAUDE.md when it is made.
 
 ## Exit criteria
 
