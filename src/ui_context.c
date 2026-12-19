@@ -16,11 +16,14 @@
 #include "ui_tags.h"
 #include "covers.h"
 #include "player.h"
+#include "db.h"
+#include "rpath.h"
+#include "clip.h"
 
 #include <stdio.h>
 #include <string.h>
 
-typedef enum Kind { CTX_NONE = 0, CTX_ITEMS, CTX_PATH, CTX_SPACE, CTX_COLUMN, CTX_SMART } Kind;
+typedef enum Kind { CTX_NONE = 0, CTX_ITEMS, CTX_PATH, CTX_SPACE, CTX_COLUMN, CTX_SMART, CTX_COLUMNS } Kind;
 
 static struct {
     Kind kind;
@@ -100,6 +103,8 @@ void ui_ctx_column(int col) {
     C.column = col;
     open_at(CTX_COLUMN);
 }
+
+void ui_ctx_columns(void) { open_at(CTX_COLUMNS); }
 
 void ui_ctx_smart(const char *name) {
     snprintf(C.smart, sizeof C.smart, "%s", name ? name : "");
@@ -374,6 +379,24 @@ static void column_menu(Tab *t) {
     if (row("cx_qf_clear", IC_CLOSE, "Remove the filter", "", t->qf[0] != 0)) { close_menu(); ui_cmd(UC_FILTER_CLEAR, t); return; }
 }
 
+/* The column header: a tick for each column that shows. Name always shows. */
+static void columns_menu(Tab *t) {
+    static const int cols[] = { COL_MODIFIED, COL_TYPE, COL_SIZE };
+    static const char *names[] = { "Date modified", "Type", "Size" };
+    for (int i = 0; i < (int)countof(cols); i++) {
+        char id[24];
+        snprintf(id, sizeof id, "cx_col_%d", cols[i]);
+        bool on = !(app.col_hidden & (1u << cols[i]));
+        if (row(id, on ? IC_CHECK : 0, names[i], "", true)) {
+            close_menu();
+            app.col_hidden ^= 1u << cols[i];
+            db_set_int("columns.hidden", app.col_hidden);
+            return;
+        }
+    }
+    if (row("cx_col_len", app.show_length ? IC_CHECK : 0, "Length", "", true)) { close_menu(); ui_cmd(UC_SHOW_LENGTH, t); return; }
+}
+
 /* A smart folder in the sidebar: open it, or remove it. */
 static void smart_menu(Tab *t) {
     const char *one[1] = { C.smart };
@@ -555,6 +578,20 @@ static void items_menu(Tab *t) {
         ui_cmd_on(UC_COPY_PATH, t, (const wchar_t *const *)paths, n);
         return;
     }
+    if (n > 0 && (!t || (!t->arc && !t->remote)) && !rpath_is_remote(paths[0]) &&
+        row("cx_lnk", IC_LINK, n > 1 ? "Create shortcuts" : "Create shortcut", "", true)) {
+        close_menu();
+        ui_cmd_on(UC_SHORTCUT_CREATE, t, (const wchar_t *const *)paths, n);
+        return;
+    }
+    if (one_dir && n == 1 && path_is_root(paths[0])) {   /* a removable drive or a disc: Eject */
+        PlatDriveType dt = plat_drive_type(paths[0]);
+        if ((dt == PLAT_DRIVE_REMOVABLE || dt == PLAT_DRIVE_CDROM) && row("cx_eject", IC_DRIVE, "Eject", "", true)) {
+            close_menu();
+            ui_cmd_on(UC_DRIVE_EJECT, t, (const wchar_t *const *)paths, 1);
+            return;
+        }
+    }
     if (one_dir && row("cx_term", IC_CMD, "Open in Terminal", "", true)) { close_menu(); ui_cmd_on(UC_TERMINAL, t, (const wchar_t *const *)paths, 1); return; }
     const char *size_action = C.kind == CTX_ITEMS ? ui_sizes_action(t) : NULL;   /* folder sizes */
     if (size_action && row("cx_size", IC_REFRESH, size_action, "", true)) { close_menu(); ui_cmd(UC_SIZE_CALC, t); return; }
@@ -634,9 +671,16 @@ static void space_menu(Tab *t) {
     if (s >= 0) tab_set_sort(t, (FsSort)s, s == cur ? !t->desc : (s == FS_SORT_DATE || s == FS_SORT_SIZE));
     sep();
     if (row("cx_new", IC_ADD, "New folder", "Ctrl+Shift+N", ui_ops_can_new(t))) { close_menu(); ui_cmd(UC_NEW_FOLDER, t); return; }
+    if (row("cx_new_txt", IC_DOC, "New text document", "", ui_ops_can_new(t))) { close_menu(); ui_ops_new_text_file(t); return; }
     if (row("cx_paste", IC_PASTE, "Paste", "Ctrl+V", ui_xfer_can_paste(t))) { close_menu(); ui_cmd(UC_PASTE, t); return; }
+    if (!t->remote && clip_has_files() && row("cx_paste_lnk", IC_LINK, "Paste shortcut", "", t->path != NULL)) {
+        close_menu();
+        ui_cmd(UC_SHORTCUT_PASTE, t);
+        return;
+    }
     if (row("cx_undo", IC_BACK, "Undo", "Ctrl+Z", ui_undo_available())) { close_menu(); ui_cmd(UC_UNDO, t); return; }
     if (row("cx_all", IC_CHECK, "Select all", "Ctrl+A", tab_count(t) > 0)) { close_menu(); ui_cmd(UC_SELECT_ALL, t); return; }
+    if (row("cx_refresh", IC_REFRESH, "Refresh", "F5", true)) { close_menu(); ui_cmd(UC_REFRESH, t); return; }
     sep();
     if (row("cx_term", IC_CMD, "Open in Terminal", "", t->path != NULL)) { close_menu(); ui_cmd(UC_TERMINAL, t); return; }
     if (row("cx_code_here", IC_OPEN, "Open with Code", "", t->path != NULL)) {
@@ -713,7 +757,7 @@ void ui_ctx_overlay(void) {
         if (catcher.clicked || catcher.right_clicked) { close_menu(); return; }
     }
 
-    float min_w = C.kind == CTX_SPACE ? 300.0f : C.kind == CTX_COLUMN || C.kind == CTX_SMART ? 230.0f : 272.0f, w = min_w;
+    float min_w = C.kind == CTX_SPACE ? 300.0f : C.kind == CTX_COLUMN || C.kind == CTX_SMART || C.kind == CTX_COLUMNS ? 230.0f : 272.0f, w = min_w;
     if (C.box.w > w && C.frame != C.opened_frame) w = C.box.w;   /* wider when a label needs it (see ui_panels.c) */
     float x = C.at.x + 2, y = C.at.y + 2;
     if (C.box.h > 0 && y + C.box.h > app.win.y - 8) y = C.at.y - C.box.h - 2;
@@ -734,6 +778,7 @@ void ui_ctx_overlay(void) {
         C.box = bare_this().rect;
         if (C.kind == CTX_SPACE) space_menu(t);
         else if (C.kind == CTX_COLUMN) column_menu(t);
+        else if (C.kind == CTX_COLUMNS) columns_menu(t);
         else if (C.kind == CTX_SMART) smart_menu(t);
         else items_menu(t);
     }

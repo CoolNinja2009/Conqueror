@@ -10,6 +10,7 @@
 #include "util.h"
 
 #include "plat/plat.h"
+#include "plat/plat_link.h"
 #include "plat/plat_fileop.h"
 
 /* ---- names ----------------------------------------------------------------------------------------------- */
@@ -120,6 +121,25 @@ uint32_t ops_new_text(const wchar_t *dir, const wchar_t *name, const wchar_t *te
     uint32_t error = converted ? ops_new_data(dir, name, utf8, (uint32_t)converted - 1) : plat_last_error();
     free(utf8);
     return error;
+}
+
+uint32_t ops_new_shortcut(const wchar_t *dir, const wchar_t *target, wchar_t *made, int cap) {
+    if (!dir || !target || rpath_is_remote(dir) || rpath_is_remote(target)) return PLAT_ERR_NOT_SUPPORTED;
+    wchar_t base[300], name[320], full[32768];
+    if (path_is_root(target)) _snwprintf(base, countof(base), L"%lc - Shortcut", target[0]);   /* a drive */
+    else _snwprintf(base, countof(base), L"%ls - Shortcut", path_leaf(target));
+    base[countof(base) - 1] = 0;
+    for (int i = 1; i < 1000; i++) {
+        if (i == 1) _snwprintf(name, countof(name), L"%ls.lnk", base);
+        else _snwprintf(name, countof(name), L"%ls (%d).lnk", base, i);
+        name[countof(name) - 1] = 0;
+        if (!path_join(full, countof(full), dir, name)) return PLAT_ERR_FILENAME_EXCED_RANGE;
+        if (exists(full)) continue;
+        uint32_t e = plat_link_create(full, target);
+        if (!e && made && (int)wcslen(full) < cap) wcscpy(made, full);
+        return e;
+    }
+    return PLAT_ERR_FILE_EXISTS;
 }
 
 uint32_t ops_rename(const wchar_t *path, const wchar_t *new_name) {

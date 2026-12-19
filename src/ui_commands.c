@@ -18,9 +18,14 @@
 #include "quick.h"
 #include "icons.h"
 #include "covers.h"
+#include "db.h"
 #include "player.h"
 #include "plat/plat_ui.h"
 #include "plat/plat_shell.h"
+#include "plat/plat_shell_menu.h"
+#include "plat/plat_window.h"
+#include "clip.h"
+#include "ops.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,6 +59,13 @@ static const CmdDef table[] = {
     { UC_TAB_REOPEN, "tab", "reopen", "Reopen closed tab", "Opens the tab that you closed last.", "Ctrl+Shift+T", IC_BACK, 0, { { 0 } }, 0 },
     { UC_WINDOW_NEW, "window", "new", "New window", "Opens a new window at this folder, or at the folder you name.", "Ctrl+N", IC_OPEN, 0,
       { FOLDER_OPT("folder") }, 1 },
+    { UC_FULLSCREEN, "window", "full", "Full screen", "Shows the window on the whole screen, or as it was.", "F11", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_SHORTCUT_CREATE, "shortcut", "create", "Create shortcut", "Makes a shortcut to each selected item, next to it.", "", IC_LINK, CHG,
+      { { 0 } }, 0 },
+    { UC_SHORTCUT_PASTE, "shortcut", "paste", "Paste shortcut", "Makes shortcuts here to the files on the clipboard.", "", IC_LINK, CHG,
+      { { 0 } }, 0 },
+    { UC_DRIVE_EJECT, "drive", "eject", "Eject", "Ejects a removable drive or disc, so you can remove it safely.", "", IC_DRIVE, 0,
+      { FOLDER_OPT("drive") }, 1 },
     { UC_GO_HOME, "go", "home", "Go Home", "Shows Home.", "", IC_HOME, 0, { { 0 } }, 0 },
     { UC_GO_PC, "go", "pc", "Go to This PC", "Shows This PC.", "", IC_PC, 0, { { 0 } }, 0 },
     { UC_GO_UP, "go", "up", "Go up", "Opens the folder that contains this folder.", "Alt+Up", IC_UP, 0, { { 0 } }, 0 },
@@ -170,6 +182,7 @@ static const CmdDef table[] = {
     { UC_SHOW_PREVIEW, "show", "preview", "Show or hide the preview pane", "Shows or hides the preview pane.", "Alt+P", IC_PREVIEW, 0, { { 0 } }, 0 },
     { UC_SHOW_SIDEBAR, "show", "sidebar", "Show or hide the navigation pane", "Shows or hides the navigation pane.", "", IC_SIDEBAR, 0, { { 0 } }, 0 },
     { UC_SHOW_HIDDEN, "show", "hidden", "Show or hide hidden items", "Shows or hides hidden items.", "", IC_EYE, 0, { { 0 } }, 0 },
+    { UC_SHOW_EXT, "show", "extensions", "Show or hide file name extensions", "Shows or hides the extensions of file names, such as .txt.", "", IC_DOC, 0, { { 0 } }, 0 },
     { UC_SHOW_LENGTH, "show", "length", "Show or hide the video Length column", "Shows or hides the video Length column.", "", IC_VIEW, 0, { { 0 } }, 0 },
     { UC_SHOW_UNFINISHED, "show", "unfinished", "Continue watching: show or hide unfinished videos", "Shows only the videos you did not finish, or all items.",
       "", IC_PLAY, 0, { { 0 } }, 0 },
@@ -749,6 +762,53 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         else app_new_tab(t->kind, t->path, true);
         app_move_tab_to_window();
         break;
+    case UC_FULLSCREEN: plat_window_fullscreen(); break;
+    case UC_SHORTCUT_CREATE: case UC_SHORTCUT_PASTE: {
+        /* Create shortcut: next to each item. Paste shortcut: here, to each file on the clipboard. */
+        wchar_t **clip = NULL;
+        int clip_n = 0;
+        if (id == UC_SHORTCUT_PASTE) {
+            if (!open_folder_first(t)) { ok = false; break; }
+            bool cut = false;
+            clip_n = clip_get_files(&clip, &cut, plat_ui_owner());
+            if (clip_n <= 0) { app_toast("Copy files first, then paste a shortcut."); ok = false; break; }
+        } else {
+            items_get(&it, t, paths, n, argv, argc, 0);
+            if (!it.n) { app_toast("Select the items first"); ok = false; break; }
+        }
+        const wchar_t *const *list = id == UC_SHORTCUT_PASTE ? (const wchar_t *const *)clip : it.list;
+        int count = id == UC_SHORTCUT_PASTE ? clip_n : it.n, made = 0;
+        uint32_t err = 0;
+        wchar_t last[ADDR_MAX] = L"";
+        for (int i = 0; i < count; i++) {
+            wchar_t where[ADDR_MAX];
+            if (id == UC_SHORTCUT_PASTE) wcsncpy(where, t->path, ADDR_MAX - 1), where[ADDR_MAX - 1] = 0;
+            else if (!path_parent(list[i], where, ADDR_MAX)) continue;
+            uint32_t e = ops_new_shortcut(where, list[i], last, ADDR_MAX);
+            if (e) err = e;
+            else made++;
+        }
+        if (clip) clip_free_list(clip, clip_n);
+        if (made == 1) {
+            char name[NAME_MAX_U8];
+            u8_from_w(name, sizeof name, path_leaf(last), -1);
+            ui_undo_new_file(last, name);
+            if (t->kind == LOC_DIR) tab_select_soon(t, name);
+        }
+        if (made && !err) app_toast(made == 1 ? "Created a shortcut" : "Created %d shortcuts", made);
+        else if (made) app_toast("Created %d shortcuts. Some couldn't be made (Windows error %lu).", made, (unsigned long)err);
+        else { app_toast("Couldn't make the shortcut (Windows error %lu).", (unsigned long)err); ok = false; }
+        if (t->kind == LOC_DIR) tab_reload(t, true);
+        break;
+    }
+    case UC_DRIVE_EJECT: {
+        if (!one_folder(t, paths, n, argv, argc, folder) || !path_is_root(folder)) { app_toast("Choose a drive first"); ok = false; break; }
+        const wchar_t *one[] = { folder };
+        if (plat_shell_menu_verb("eject", NULL, one, 1)) app_toast("Ejected %lc:. You can remove it now.", folder[0]);
+        else { app_toast("Couldn't eject %lc:. Close the files that are open on it, then try again.", folder[0]); ok = false; }
+        shell_refresh_drives();
+        break;
+    }
     case UC_TAB_REOPEN: app_reopen_tab(); break;
     case UC_GO_HOME: tab_go(t, LOC_HOME, NULL, NULL); break;
     case UC_GO_PC: tab_go(t, LOC_THISPC, NULL, NULL); break;
@@ -1210,6 +1270,11 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_SHOW_HIDDEN:
         set_hidden(!app.show_hidden);
         app_toast(app.show_hidden ? "Showing hidden items" : "Hiding hidden items");
+        break;
+    case UC_SHOW_EXT:
+        app.show_ext = !app.show_ext;
+        db_set_bool("file_extensions", app.show_ext);
+        app_toast(app.show_ext ? "Showing file name extensions" : "Hiding file name extensions");
         break;
     case UC_SHOW_LENGTH: app.show_length = !app.show_length; break;
     case UC_SHOW_UNFINISHED:

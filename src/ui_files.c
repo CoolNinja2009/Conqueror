@@ -345,7 +345,17 @@ static FsSort col_order(const Tab *t, int c) { return c == 2 && tab_searching(t)
 
 /* Length and Tags show when they are on (and Tags when one or more items have a tag or a label). Git shows when the
  * folder is in a repository (ui_git.c). */
+/* The name as the list shows it: without the extension when "File name extensions" is off (folders and names
+ * such as ".gitignore" keep theirs). */
+static const char *shown_name(const FsEntry *e, char *buf, size_t cap) {
+    if (app.show_ext || fs_is_dir(e) || e->ext <= 1 || e->ext >= e->name_len || (size_t)e->ext > cap) return e->name;
+    memcpy(buf, e->name, (size_t)e->ext - 1);
+    buf[e->ext - 1] = 0;
+    return buf;
+}
+
 static bool col_shown(const Tab *t, int c) {
+    if (c != COL_NAME && c < 32 && (app.col_hidden & (1u << c))) return false;   /* hidden from the header's menu */
     return c == COL_LENGTH ? app.show_length : c == COL_TAGS ? ui_tags_column_shown() : c == COL_GIT ? ui_git_column_shown(t) : true;
 }
 static bool col_right(int c) { return c == COL_SIZE || c == COL_LENGTH; }
@@ -371,6 +381,31 @@ static void column_filter(Tab *t, int c, bool hovered) {
         }
         ui_icon(IC_FILTER, 10, active ? L.accent : L.muted);
     }
+}
+
+/* A double-click on a column's edge: the column gets the width of its widest text in this folder (up to 4000 items). */
+static void fit_column(Tab *t, int c) {
+    BareTextStyle st = { .font = app.font, .size = L.font };
+    float w = bare_text_width(col_name(t, c), &(BareTextStyle){ .font = app.font, .size = L.liquid ? 10.5f : 12.0f }) + 40;
+    int n = tab_count(t);
+    if (n > 4000) n = 4000;
+    for (int i = 0; i < n; i++) {
+        const FsEntry *e = tab_at(t, i);
+        if (!e) continue;
+        char buf[NAME_MAX_U8 + 32];
+        const char *s = buf;
+        buf[0] = 0;
+        if (c == COL_NAME) s = shown_name(e, buf, sizeof buf);
+        else if (c == COL_MODIFIED) fmt_time(buf, sizeof buf, e->mtime);
+        else if (c == COL_TYPE) s = e->dir ? result_folder(t, e) : shell_type(e)->name;
+        else if (c == COL_SIZE && !fs_is_dir(e)) fmt_size(buf, sizeof buf, e->size);
+        else continue;
+        float x = bare_text_width(s, &st) + (c == COL_NAME ? 38.0f + 24.0f : c == COL_SIZE ? 30.0f : 20.0f);
+        if (x > w) w = x;
+    }
+    t->col_w[c] = w < 60 ? 60 : w > 1200 ? 1200 : w;
+    app.col_w[c] = t->col_w[c];
+    views_changed(t);
 }
 
 static void header(Tab *t) {
@@ -406,6 +441,7 @@ static void header(Tab *t) {
                 /* the resize grip on the column's right edge */
                 BareState g = bare_box(.id = PIDI("grip", c), .position = BARE_ABSOLUTE, .anchor = BARE_RIGHT,
                                        .width = 8, .height = 28, .cursor = BARE_CURSOR_RESIZE_EW);
+                if (g.double_clicked) fit_column(t, c);
                 if (g.pressed) {
                     if (drag_col != c) { drag_col = c; drag_x = bare_mouse().x; drag_w = t->col_w[c]; }
                     float w = drag_w + bare_mouse().x - drag_x;
@@ -419,6 +455,11 @@ static void header(Tab *t) {
             }
         }
         ui_plugins_header(t);   /* the columns of plugins, after Git (ui_plugins.c) */
+        if (bare_this().right_clicked) {   /* which columns show, as in Explorer */
+            BareVec2 m = bare_mouse();
+            ui_ctx_place(m.x, m.y);
+            ui_ctx_columns();
+        }
     }
     if (!L.liquid) bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
 }
@@ -627,7 +668,8 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 if (folder) bare_box(.width = is, .height = is, .image = folder);
                 else if (ty->icon) bare_box(.width = is, .height = is, .image = ty->icon);
                 else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 16, L.muted);
-                bare_text(e->name, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
+                char nbuf[NAME_MAX_U8];
+                bare_text(shown_name(e, nbuf, sizeof nbuf), .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
                 if (tagged) ui_tags_dot(tag.label, 8);
                 ui_safety_cloud_mark(t, e);   /* cloud files: online only, on this PC, always keep, waiting to sync */
@@ -647,21 +689,24 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 }
             }
             if (details) {
+                if (col_shown(t, COL_MODIFIED))
                 bare_row(.width = t->col_w[COL_MODIFIED], .pad = { 0, 8, 0, 8 }, .a11y = { BARE_ROLE_CELL }) {
                     bare_text(when, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
                               .shadow = L.text_shadow);
                 }
+                if (col_shown(t, COL_TYPE))
                 bare_row(.width = t->col_w[COL_TYPE], .pad = { 0, 8, 0, 8 }, .a11y = { BARE_ROLE_CELL }) {
                     bare_text(e->dir ? result_folder(t, e) : ty->name, .font = app.font, .size = L.font, .color = L.muted,
                               .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
                 }
+                if (col_shown(t, COL_SIZE))
                 bare_row(.width = t->col_w[COL_SIZE], .pad = { 0, 18, 0, 8 }, .justify = BARE_END,
                          .a11y = { BARE_ROLE_CELL }) {
                     bare_text(size, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
                               .shadow = L.text_shadow);
                     if (size_help[0]) ui_sizes_tip(e->id, bare_this(), false, size_help);
                 }
-                if (app.show_length) {
+                if (col_shown(t, COL_LENGTH)) {
                     bare_row(.width = t->col_w[COL_LENGTH], .pad = { 0, 18, 0, 8 }, .justify = BARE_END,
                              .a11y = { BARE_ROLE_CELL }) {
                         bare_text(length, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true,
@@ -1105,7 +1150,9 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
             if (item_has_focus(t, e)) ui_sizes_tip(e->id, s, true, tile_help);
         }
         bare_column(.width = 148, .height = 68, .clip = true, .align = BARE_CENTER) {
-            bare_text(e->name, .font = app.font, .size = 12.5f, .color = L.text, .max_lines = tile_size[0] ? 3 : 4,
+            char nbuf[NAME_MAX_U8];
+            bare_text(shown_name(e, nbuf, sizeof nbuf), .font = app.font, .size = 12.5f, .color = L.text,
+                      .max_lines = tile_size[0] ? 3 : 4,
                       .ellipsis = true, .word_ellipsis = true,
                       .align = BARE_CENTER, .shadow = L.text_shadow);
             if (tile_size[0])

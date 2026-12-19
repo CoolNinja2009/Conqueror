@@ -586,6 +586,7 @@ static void shortcuts(void) {
         return;
     }
     if (bare_key_pressed(BARE_KEY_F6)) { cycle_focus(shift()); return; }
+    if (bare_key_pressed(BARE_KEY_F11)) { ui_cmd(UC_FULLSCREEN, t); return; }
     if (ctrl() && bare_key_pressed(BARE_KEY_TAB) &&
         (app.tab_count > 1 || ui_coder_tab_wanted() || ui_vedit_tab_wanted() || ui_download_tab_wanted())) {
         /* the Editor tab, the Video editor tab and the Downloads tab are in the cycle, after the folder tabs */
@@ -691,6 +692,8 @@ void settings_load(void) {
         app.motion = !strcmp(v, "full") ? MOTION_FULL : !strcmp(v, "reduced") ? MOTION_REDUCED : MOTION_SYSTEM;
     app.reduced_motion = app_reduced_motion();
     app.show_hidden = db_get_bool("hidden_items", app.show_hidden);
+    app.show_ext = db_get_bool("file_extensions", true);
+    app.col_hidden = (uint32_t)db_get_int("columns.hidden", 0);
     app.preview = db_get_bool("preview_pane", app.preview);
     app.sidebar = db_get_bool("navigation_pane", app.sidebar);
     app.restore_session = db_get_bool("restore_session", app.restore_session);

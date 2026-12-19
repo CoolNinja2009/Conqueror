@@ -26,6 +26,7 @@
 #include "clip.h"
 #include "ops.h"
 #include "ui_net.h"
+#include "rpath.h"
 
 /* CONQUEROR_DND_LOG=file: what the drag code decides, for finding out why a drag went wrong. */
 void ui_dnd_log(const char *fmt, ...) {
@@ -166,6 +167,7 @@ static struct {
     bool peer;
     int pin;                    /* pinned before pin - 1 (0: not a pin drop) */
     bool bin;                   /* deleted (to the Recycle Bin) */
+    bool link;                  /* shortcuts to them made in dir */
     Tab *arc_tab;               /* archive entries: extracted into dir */
     wchar_t dir[ADDR_MAX];
 } P;
@@ -211,6 +213,22 @@ static uint32_t pin_effect(void) {
     return (D.allowed & PLAT_DROP_LINK) ? PLAT_DROP_LINK : (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE;
 }
 
+/* A drop with Alt, or "Create shortcuts here": a shortcut in dir to each item. */
+static void link_drop(wchar_t *const *paths, int count, const wchar_t *dir) {
+    int made = 0;
+    uint32_t err = 0;
+    for (int i = 0; i < count; i++) {
+        uint32_t e = ops_new_shortcut(dir, paths[i], NULL, 0);
+        if (e) err = e;
+        else made++;
+    }
+    if (made && !err) app_toast(made == 1 ? "Created a shortcut" : "Created %d shortcuts", made);
+    else if (made) app_toast("Created %d shortcuts. Some couldn't be made (Windows error %lu).", made, (unsigned long)err);
+    else app_toast("Couldn't make the shortcut (Windows error %lu).", (unsigned long)err);
+    for (int i = 0; i < app.tab_count; i++)
+        if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !_wcsicmp(app.tabs[i]->path, dir)) tab_reload(app.tabs[i], false);
+}
+
 /* A drop on the Pinned section: the folders go in, in their order, at the place of the drop. */
 static void pin_drop(wchar_t *const *paths, int count, int at) {
     for (int i = 0; i < count; i++) at = pins_insert(paths[i], at);
@@ -231,12 +249,21 @@ static bool parent_is(const wchar_t *path, const wchar_t *dir) {
     return na == nb && !_wcsnicmp(parent, dir, na);
 }
 
-/* Explorer's rule: Ctrl copies, Shift moves, Alt (or Ctrl+Shift) would make shortcuts, which Conqueror doesn't;
- * otherwise a move on the same drive and a copy to another. Only what the source allows. */
+/* Shortcuts can go in this folder: a folder on this PC, not in an archive, and not of archive entries. */
+static bool links_ok(const wchar_t *dir) {
+    return !D.from_arc && (D.allowed & PLAT_DROP_LINK) && !ui_arc_in_archive(dir) && !rpath_is_remote(dir);
+}
+
+/* Explorer's rule: Ctrl copies, Shift moves, Alt (or Ctrl+Shift) makes shortcuts; otherwise a move on the same
+ * drive and a copy to another. Only what the source allows. */
 static uint32_t decide(const wchar_t *dir, bool ctrl, bool shift, bool alt) {
     D.refusal = REFUSE_NONE;
     if (!dir || !D.count) return PLAT_DROP_NONE;
-    if (alt || (ctrl && shift)) { D.refusal = REFUSE_LINK; return PLAT_DROP_NONE; }
+    if (alt || (ctrl && shift)) {
+        if (links_ok(dir)) return PLAT_DROP_LINK;
+        D.refusal = REFUSE_LINK;
+        return PLAT_DROP_NONE;
+    }
     if (D.from_arc) {   /* archive entries: extracted to a folder, never into an archive */
         if (ui_arc_in_archive(dir)) { D.refusal = REFUSE_ARCHIVE; return PLAT_DROP_NONE; }
         return PLAT_DROP_COPY;
@@ -354,9 +381,9 @@ static void describe(PlatDragData *data) {
         if (!w_from_u8(name, NAME_MAX_U8, ui_net_peer_name(dev), -1)) name[0] = 0;
         plat_dnd_describe(data, PLAT_DROP_IMAGE_COPY, L"Send to %1", name);
     } else if (D.effect != PLAT_DROP_NONE) {
-        PlatDropImage image = D.hot_execute ? PLAT_DROP_IMAGE_LINK
+        PlatDropImage image = D.hot_execute || D.effect == PLAT_DROP_LINK ? PLAT_DROP_IMAGE_LINK
                             : D.effect == PLAT_DROP_MOVE ? PLAT_DROP_IMAGE_MOVE : PLAT_DROP_IMAGE_COPY;
-        const wchar_t *msg = D.hot_execute ? L"Open with %1"
+        const wchar_t *msg = D.hot_execute ? L"Open with %1" : D.effect == PLAT_DROP_LINK ? L"Create shortcut in %1"
                            : D.effect == PLAT_DROP_MOVE ? L"Move to %1" : L"Copy to %1";
         const wchar_t *name = path_is_root(D.hot_dir) ? D.hot_dir : path_leaf(D.hot_dir);
         plat_dnd_describe(data, image, msg, name);
@@ -445,6 +472,16 @@ static uint32_t dt_drop_at(uint32_t ks, int x, int y, uint32_t allowed) {
         keys_of(ks, &c, &s, &a);
         retarget(pointer_at(x, y), c, s, a);
         e = D.effect;
+        /* The right button dragged to a folder: Explorer's menu of what to do */
+        if ((ks & PLAT_DRAG_RIGHT) && e != PLAT_DROP_NONE && !D.hot_pin && !D.hot_bin && !D.hot_peer && !D.hot_execute &&
+            !D.from_arc) {
+            uint32_t can = D.allowed & (PLAT_DROP_COPY | PLAT_DROP_MOVE);
+            if (ui_arc_in_archive(D.hot_dir)) can &= PLAT_DROP_COPY;
+            if (links_ok(D.hot_dir)) can |= PLAT_DROP_LINK;
+            static const wchar_t *const labels[4] = { L"Move here", L"Copy here", L"Create shortcuts here", L"Cancel" };
+            e = plat_dnd_choose(x, y, can, e, labels);
+            D.effect = e;
+        }
     }
     return e;
 }
@@ -464,6 +501,7 @@ static uint32_t dt_drop(PlatDragData *data, uint32_t e) {
         P.peer = D.hot_peer;
         P.pin = D.hot_pin;
         P.bin = D.hot_bin;
+        P.link = e == PLAT_DROP_LINK && !D.hot_pin && !D.hot_execute && !D.hot_peer;
         P.arc_tab = D.from_arc ? D.arc_tab : NULL;
         wcsncpy(P.dir, D.hot_dir, ADDR_MAX - 1);
         P.dir[ADDR_MAX - 1] = 0;
@@ -601,6 +639,7 @@ void ui_dnd_frame(void) {
         P.waiting = false;
         if (P.pin) pin_drop(P.paths, P.count, P.pin - 1);
         else if (P.bin) ui_ops_delete_paths((const wchar_t *const *)P.paths, P.count, false);
+        else if (P.link) link_drop(P.paths, P.count, P.dir);
         else if (P.arc_tab) ui_arc_extract_selected_to(P.arc_tab, P.dir);
         else if (P.execute) open_with_drop(P.dir, P.paths, P.count);
         else if (P.peer) peer_drop(P.dir, P.paths, P.count);
@@ -611,6 +650,7 @@ void ui_dnd_frame(void) {
         P.arc_tab = NULL;
         P.pin = 0;
         P.bin = false;
+        P.link = false;
     }
     if (!D.internal) return;
     int sx, sy;
@@ -631,6 +671,7 @@ void ui_dnd_frame(void) {
         } else if (e != PLAT_DROP_NONE) {
             if (D.hot_peer) peer_drop(D.hot_dir, D.paths, D.count);
             else if (D.hot_execute) open_with_drop(D.hot_dir, D.paths, D.count);
+            else if (e == PLAT_DROP_LINK) link_drop(D.paths, D.count, D.hot_dir);
             else ui_xfer_drop((const wchar_t *const *)D.paths, D.count, e == PLAT_DROP_MOVE, D.hot_dir);
         }
         drag_clear();
@@ -681,8 +722,9 @@ void ui_dnd_overlay(void) {
             u8_from_w(dev, sizeof dev, D.hot_dir, -1);
             snprintf(label, sizeof label, "Send to %s", ui_net_peer_name(dev));
         } else if (D.hot_execute) snprintf(label, sizeof label, "Open with %s", where);
+        else if (D.effect == PLAT_DROP_LINK) snprintf(label, sizeof label, "Create shortcut in %s", where);
         else snprintf(label, sizeof label, "%s to %s", D.effect == PLAT_DROP_MOVE ? "Move" : "Copy", where);
-        glyph = D.hot_peer ? IC_SHARE : D.hot_execute ? IC_DOC : D.effect == PLAT_DROP_MOVE ? IC_CUT : IC_COPY;
+        glyph = D.hot_peer ? IC_SHARE : D.hot_execute ? IC_DOC : D.effect == PLAT_DROP_LINK ? IC_LINK : D.effect == PLAT_DROP_MOVE ? IC_CUT : IC_COPY;
     } else if (D.refusal == REFUSE_ITSELF) {
         snprintf(label, sizeof label, "Can't go inside itself");
         glyph = IC_WARN;

@@ -19,4 +19,7 @@ void plat_window_place(int sx, int sy, float lx, float ly);
  * main window yet, or Windows refused). */
 bool plat_window_front(void);
 
+/* F11: switches full screen (the whole monitor, no frame) on or off. Returns true when it is on now. */
+bool plat_window_fullscreen(void);
+
 #endif

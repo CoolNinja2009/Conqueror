@@ -36,6 +36,7 @@ static struct {
     wchar_t **paths;           /* delete */
     OpsId *ids;                /* Add to New Folder: the selected identities */
     wchar_t *text;             /* Paste as text file: the clipboard at the time Paste was invoked */
+    bool blank;                /* New text document: an empty file (text is NULL) */
     void *png;
     uint32_t png_size;
     bool choose_parent;
@@ -294,6 +295,28 @@ void ui_ops_paste_text(Tab *t, wchar_t *text) {
     else free(text);
 }
 
+/* New > Text document, as in Explorer: an empty file, named in the sheet. */
+void ui_ops_new_text_file(Tab *t) {
+    if (!ui_ops_can_new(t)) return;
+    /* "New Text Document.txt", then "New Text Document (2).txt", as Explorer names them */
+    char u8[NAME_MAX_U8];
+    bool remote = rpath_is_remote(t->path);
+    for (int i = 1; i < 1000; i++) {
+        if (i == 1) snprintf(u8, sizeof u8, "New Text Document.txt");
+        else snprintf(u8, sizeof u8, "New Text Document (%d).txt", i);
+        bool used = false;
+        if (remote) {
+            for (int k = 0; k < tab_count(t) && !used; k++) used = _stricmp(tab_at(t, k)->name, u8) == 0;
+        } else {
+            wchar_t w[300], full[ADDR_MAX];
+            used = w_from_u8(w, countof(w), u8, -1) && path_join(full, ADDR_MAX, t->path, w) &&
+                   plat_attrs(full) != PLAT_ATTR_INVALID;
+        }
+        if (!used) break;
+    }
+    if (paste_name_sheet(t, SHEET_TEXT, u8)) S.blank = true;
+}
+
 void ui_ops_paste_png(Tab *t, void *data, uint32_t count) {
     if (paste_name_sheet(t, SHEET_PNG, "Screenshot.png")) { S.png = data; S.png_size = count; }
     else free(data);
@@ -528,7 +551,8 @@ static void submit_name(void) {
             snprintf(S.error, sizeof S.error, "Use a .png extension for the screenshot.");
             return;
         }
-        uint32_t error = S.kind == SHEET_TEXT ? ops_new_text(S.dir, wname, S.text)
+        uint32_t error = S.blank ? ops_new_data(S.dir, wname, "", 0)
+                       : S.kind == SHEET_TEXT ? ops_new_text(S.dir, wname, S.text)
                                              : ops_new_data(S.dir, wname, S.png, S.png_size);
         if (error) { win_error(error, S.name); S.focus = true; return; }
         wchar_t path[ADDR_MAX];
@@ -721,9 +745,11 @@ static void name_sheet(void) {
             else snprintf(line, sizeof line, "Move %d items into a new folder in %s.", S.count, where);
         }
     } else if (S.kind == SHEET_TEXT || S.kind == SHEET_PNG) {
-        sheet_title(IC_DOC, S.kind == SHEET_TEXT ? "Paste as text file" : "Paste screenshot", L.accent);
+        sheet_title(IC_DOC, S.blank ? "New text document" : S.kind == SHEET_TEXT ? "Paste as text file" : "Paste screenshot",
+                    L.accent);
         u8_from_w(where, sizeof where, S.dir, -1);
-        snprintf(line, sizeof line, S.kind == SHEET_TEXT ? "Save the clipboard text in %s." : "Save the screenshot in %s.", where);
+        snprintf(line, sizeof line, S.blank ? "Enter a name. It goes in %s." : S.kind == SHEET_TEXT ? "Save the clipboard text in %s."
+                                                                            : "Save the screenshot in %s.", where);
     } else if (S.kind == SHEET_NEW) {
         sheet_title(IC_FOLDER, "New folder", L.accent);
         u8_from_w(where, sizeof where, S.dir, -1);
@@ -740,7 +766,7 @@ static void name_sheet(void) {
         S.focus = false;
         bare_focus(focus);
         /* Rename of a file: the name is selected without its extension, as in Explorer */
-        const char *dot = S.kind == SHEET_RENAME && !S.is_dir && !group ? strrchr(S.name, '.') : NULL;
+        const char *dot = (S.kind == SHEET_RENAME && !S.is_dir && !group) || S.blank ? strrchr(S.name, '.') : NULL;
         if (dot && dot > S.name) bare_edit_select(focus, 0, (int)(dot - S.name));
         else bare_edit(focus, BARE_EDIT_SELECT_ALL);
     }

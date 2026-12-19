@@ -221,6 +221,12 @@ static void files(void) {
             reload_all();
         }
         divider();
+        if (toggle(BARE_ID("set_ext"), "Show file name extensions", "The end of a file name that tells its type, such as .txt.",
+                   app.show_ext, true)) {
+            app.show_ext = !app.show_ext;
+            db_set_bool("file_extensions", app.show_ext);
+        }
+        divider();
         if (toggle(BARE_ID("set_sizes"), "Calculate folder sizes automatically",
                    "Measure folders in the background while you browse so their sizes appear in the Size column and on "
                    "tiles. Turn this off to calculate only when you choose Calculate now. Network, removable and cloud "

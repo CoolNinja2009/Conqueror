@@ -16,7 +16,7 @@
 #define PLAT_DROP_LINK 4u
 
 /* Keys held during a drag (a mask). */
-enum { PLAT_DRAG_CTRL = 1, PLAT_DRAG_SHIFT = 2, PLAT_DRAG_ALT = 4 };
+enum { PLAT_DRAG_CTRL = 1, PLAT_DRAG_SHIFT = 2, PLAT_DRAG_ALT = 4, PLAT_DRAG_RIGHT = 8 };   /* RIGHT: the right button drags */
 
 /* What is dragged (an IDataObject on Windows). */
 typedef struct PlatClipData PlatDragData;   /* the same object as plat_clip.h's PlatClipData */
@@ -55,6 +55,11 @@ typedef enum PlatDropImage {
     PLAT_DROP_IMAGE_LINK = 4,
 } PlatDropImage;
 void plat_dnd_describe(PlatDragData *data, PlatDropImage image, const PlatChar *message, const PlatChar *insert);
+
+/* A drop with the right button: the menu of what to do, at the pointer (x, y: the window's pixels). labels: "Move
+ * here", "Copy here", "Create shortcuts here", "Cancel". Only the effects in allowed show; preferred is the default
+ * item. Returns the effect chosen, or PLAT_DROP_NONE. */
+uint32_t plat_dnd_choose(int x, int y, uint32_t allowed, uint32_t preferred, const PlatChar *const labels[4]);
 
 /* After a move drop: tells the source that the items moved already, so it deletes nothing (an optimized move). */
 void plat_dnd_report_moved(PlatDragData *data);

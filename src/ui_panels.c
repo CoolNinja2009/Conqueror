@@ -613,6 +613,7 @@ static void menu(Menu which, float width) {
                 app.menu = MENU_NONE;
             }
             if (menu_item(BARE_ID("view_hidden"), "Hidden items", app.show_hidden, open)) ui_cmd(UC_SHOW_HIDDEN, t);
+            if (menu_item(BARE_ID("view_ext"), "File name extensions", app.show_ext, open)) ui_cmd(UC_SHOW_EXT, t);
             if (t->kind == LOC_DIR) {
                 /* the order, layout and column widths, kept for this folder, it and below, or everywhere; the
                  * tick shows where the view on screen comes from */

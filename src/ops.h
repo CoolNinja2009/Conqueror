@@ -28,6 +28,9 @@ bool ops_free_name(const wchar_t *dir, const wchar_t *base, wchar_t *out, int ca
 uint32_t ops_new_folder(const wchar_t *dir, const wchar_t *name);
 uint32_t ops_new_text(const wchar_t *dir, const wchar_t *name, const wchar_t *text);
 uint32_t ops_new_data(const wchar_t *dir, const wchar_t *name, const void *data, uint32_t count);
+/* A shortcut to target in dir, named as Explorer names it: "Report.docx - Shortcut.lnk", then "... (2).lnk". made
+ * (cap characters, may be NULL) gets the new file's path. Returns 0 or a Win32 error. Local folders only. */
+uint32_t ops_new_shortcut(const wchar_t *dir, const wchar_t *target, wchar_t *made, int cap);
 uint32_t ops_rename(const wchar_t *path, const wchar_t *new_name);   /* in its own folder; a change of case works */
 
 /* Deleting runs on its own worker. owner is the window the shell's own warnings belong to (the one that says an

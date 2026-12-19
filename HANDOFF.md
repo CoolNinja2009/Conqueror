@@ -179,11 +179,29 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked: Conqueror builds with no warnings (build-basics). All Bare tests pass. Conqueror headless tests: 42 of
   42 pass (the remote, network, video editor, visualiser and cover tests were not run). Drags were not tested with
   the real mouse: computer use could reach only the owner's installed windows.
-- Open (not done, from the audits): Ctrl+Y redo of file operations, F11 full screen, double-click on the empty tab
-  strip (the system uses it to maximize), right-button drag menu, shortcuts (Alt-drag, Create shortcut, Paste
-  shortcut), drop of text or URLs, Eject for drives, a folder tree in the sidebar, column chooser and column
-  reorder, double-click on a column edge to fit, icon sizes and the Content view, a "file name extensions" switch,
-  item check boxes, a Details pane, Group by, sort direction and Refresh in the empty-area menu, New > Text document.
+- Second group (owner: "Fix the next group"):
+  - Menus (`src/ui_context.c`, `src/ui_ops.c`): the empty-area menu has Refresh (F5), New text document (a sheet
+    for the name, "New Text Document.txt" with the name part selected, `ui_ops_new_text_file`) and Paste shortcut.
+    The sort chip already changes the direction when it is clicked again.
+  - File name extensions (`UC_SHOW_EXT`, View menu, Settings, key `file_extensions`): when off, the list shows file
+    names without the extension. Folders keep their full names.
+  - Columns (`src/ui_files.c`, `src/ui_context.c`): a right-click on the column header opens a menu with a tick
+    for Date modified, Type, Size and Length (key `columns.hidden`). A double-click on a column edge fits the column
+    to its text (`bare_text_width`, a new Bare function with a test in `tests/test_text.c`).
+  - F11 (`UC_FULLSCREEN`, `plat_window_fullscreen`) puts the window on the whole monitor with no frame, or back.
+  - Eject (`UC_DRIVE_EJECT`): a row in the menu of a removable drive or a disc. It runs the shell's "eject" verb.
+  - Shortcuts (`src/plat/plat_link.h`, `src/plat/win/link.c`, `ops_new_shortcut`): Create shortcut (next to each
+    item, "Name - Shortcut.lnk"), Paste shortcut, and a drop with Alt or Ctrl+Shift. Archive entries and remote
+    locations get no shortcuts.
+  - Right-button drag from another program (`plat_dnd_choose`): the drop shows "Move here", "Copy here",
+    "Create shortcuts here" and "Cancel", with the normal effect as the default item.
+  - Checked: Conqueror builds with no warnings (build-basics) and starts. All 23 Bare tests pass. Conqueror headless
+    tests: 42 of 42 pass (not run: remote, network, video editor, visualiser, covers). Not tested with the real mouse
+    or with a removable drive: computer use reaches only the owner's installed windows.
+- Open (not done): Ctrl+Y redo of file operations (another session changes the undo code now), double-click on the
+  empty tab strip (the system uses it to maximize), a right-button drag inside Conqueror, drop of text or URLs, a
+  folder tree in the sidebar, column reorder, icon sizes and the Content view, item check boxes, a Details pane,
+  Group by.
 
 ## 2026-12-19, claude, Layout kept for each folder, as in Explorer (owner request)
 - Before: a layout change (Details, List, Thumbnails) changed only the tab, and the tab kept it in every folder. A

@@ -29,9 +29,12 @@ static POINT client_point(POINT screen) {
     return p;
 }
 
+/* The right button drags: Drop gets the keys after the release, so the last Enter or Over keeps it. */
+static bool right_drag;
+
 static uint32_t keys_of(DWORD ks) {
     return ((ks & MK_CONTROL) ? PLAT_DRAG_CTRL : 0) | ((ks & MK_SHIFT) ? PLAT_DRAG_SHIFT : 0) |
-           ((ks & MK_ALT) ? PLAT_DRAG_ALT : 0);
+           ((ks & MK_ALT) ? PLAT_DRAG_ALT : 0) | ((ks & MK_RBUTTON) ? PLAT_DRAG_RIGHT : 0);
 }
 
 /* ---- data objects ------------------------------------------------------------------------------------------- */
@@ -116,6 +119,7 @@ static HRESULT STDMETHODCALLTYPE dt_enter(IDropTarget *self, IDataObject *data, 
     (void)self;
     POINT p = { pt.x, pt.y };
     POINT c = client_point(p);
+    right_drag = (ks & MK_RBUTTON) != 0;
     *effect = target->enter((PlatDragData *)data, keys_of(ks), c.x, c.y, *effect);
     if (helper) IDropTargetHelper_DragEnter(helper, main_hwnd, data, &p, *effect);
     return S_OK;
@@ -125,6 +129,7 @@ static HRESULT STDMETHODCALLTYPE dt_over(IDropTarget *self, DWORD ks, POINTL pt,
     (void)self;
     POINT p = { pt.x, pt.y };
     POINT c = client_point(p);
+    right_drag = (ks & MK_RBUTTON) != 0;
     *effect = target->over(keys_of(ks), c.x, c.y, *effect);
     if (helper) IDropTargetHelper_DragOver(helper, &p, *effect);
     return S_OK;
@@ -141,10 +146,27 @@ static HRESULT STDMETHODCALLTYPE dt_drop(IDropTarget *self, IDataObject *data, D
     (void)self;
     POINT p = { pt.x, pt.y };
     POINT c = client_point(p);
-    DWORD e = target->drop_at(keys_of(ks), c.x, c.y, *effect);
+    DWORD e = target->drop_at(keys_of(ks) | (right_drag ? PLAT_DRAG_RIGHT : 0), c.x, c.y, *effect);
+    right_drag = false;
     if (helper) IDropTargetHelper_Drop(helper, data, &p, e);
     *effect = target->drop((PlatDragData *)data, e);
     return S_OK;
+}
+
+uint32_t plat_dnd_choose(int x, int y, uint32_t allowed, uint32_t preferred, const PlatChar *const labels[4]) {
+    HMENU m = CreatePopupMenu();
+    if (!m || !main_hwnd) { if (m) DestroyMenu(m); return PLAT_DROP_NONE; }
+    static const UINT effects[3] = { DROPEFFECT_MOVE, DROPEFFECT_COPY, DROPEFFECT_LINK };
+    for (int i = 0; i < 3; i++)
+        if (allowed & effects[i]) AppendMenuW(m, MF_STRING, effects[i], labels[i]);
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, 0x100, labels[3]);
+    if (preferred & allowed) SetMenuDefaultItem(m, preferred, FALSE);
+    POINT p = { x, y };
+    ClientToScreen(main_hwnd, &p);
+    UINT chosen = (UINT)TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, main_hwnd, NULL);
+    DestroyMenu(m);
+    return chosen == 0x100 ? PLAT_DROP_NONE : (uint32_t)chosen;
 }
 
 static IDropTargetVtbl dt_vtbl = { dt_query, dt_addref, dt_release, dt_enter, dt_over, dt_leave, dt_drop };

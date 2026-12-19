@@ -67,3 +67,28 @@ bool plat_window_front(void) {
     SendInput(1, &alt[1], sizeof alt[1]);
     return GetForegroundWindow() == w;
 }
+
+/* F11: the window covers its whole monitor with no frame, or goes back to where it was. */
+static struct { bool on; WINDOWPLACEMENT place; LONG_PTR style; } full;
+
+bool plat_window_fullscreen(void) {
+    HWND w = main_window();
+    if (!w) return full.on;
+    if (!full.on) {
+        MONITORINFO mi = { .cbSize = sizeof mi };
+        full.place.length = sizeof full.place;
+        if (!GetWindowPlacement(w, &full.place) || !GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi))
+            return false;
+        full.style = GetWindowLongPtrW(w, GWL_STYLE);
+        SetWindowLongPtrW(w, GWL_STYLE, full.style & ~(LONG_PTR)(WS_CAPTION | WS_THICKFRAME));
+        RECT r = mi.rcMonitor;
+        SetWindowPos(w, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+        full.on = true;
+    } else {
+        SetWindowLongPtrW(w, GWL_STYLE, full.style);
+        SetWindowPlacement(w, &full.place);
+        SetWindowPos(w, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        full.on = false;
+    }
+    return full.on;
+}

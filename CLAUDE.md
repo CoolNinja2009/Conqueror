@@ -27,14 +27,15 @@ Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare
 - **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up (also the mouse side buttons), a
   breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a Recent section of the
   folders opened last, This PC, saved folder views (a layout change is kept for its folder, as in Explorer), and
-  the session restored at start.
+  the session restored at start. F11 shows the window on the whole screen. Removable drives have Eject.
 - **Address bar as a prompt.** Paths, `%VARS%`, programs (`ffmpeg -i clip.mp4`, `>git status`) with completion
   of options from the help text, and `:` commands. Only Enter runs a command.
 - **Command palette (Ctrl+K).** All actions come from one command registry, with their shortcuts.
 - **Search.** Name search with a query syntax, filters and ranking, content search through `rg.exe`, and
   search scopes.
-- **File operations.** New folder, Rename, Delete, Cut, Copy, Paste with Explorer and other apps, drag and
-  drop, conflict sheets, a transfer panel, bulk rename and Undo (Ctrl+Z).
+- **File operations.** New folder, New text document, Rename, Delete, Cut, Copy, Paste with Explorer and other
+  apps, drag and drop (with the right-button menu), shortcuts (Create shortcut, Paste shortcut, Alt-drag), conflict
+  sheets, a transfer panel, bulk rename and Undo (Ctrl+Z).
 - **Archives.** Archives open as folders. Extract, test, add, Quick ZIP and Quick 7z run through 7-Zip in a
   separate process (`ConquerorArc.exe`) with a recovery journal.
 - **Folder sizes.** Folder sizes in the list, and a disk map (treemap).
@@ -282,6 +283,7 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 | `fileop`, `shell`, `shell_menu` | IFileOperation, shell icons and names, the shell context menu |
 | `clip`, `dnd` | The clipboard and OLE drag and drop |
 | `launch`, `proc`, `worker`, `pty` | Open items, processes and the registry, helper processes, ConPTY |
+| `link` | Shortcut files (.lnk) that Create shortcut, Paste shortcut and an Alt drop make |
 | `pipe_client`, `player_ipc`, `player_window` | Named pipes, the player pipe and the player windows |
 | `media`, `quick`, `hash`, `http` | Media properties, preview handlers and codecs, BCrypt hashes and P-256 signatures, WinHTTP |
 | `safety`, `fm`, `hotkey` | Restart Manager, Recycle Bin, shadow copies, default file manager, hotkeys |

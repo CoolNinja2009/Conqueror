@@ -441,6 +441,8 @@ typedef struct App {
     bool opaque_glass;              /* Liquid: solid surfaces, no desktop behind (wins over clear_glass) */
     int motion;                     /* MOTION_*: follow Windows' Animation effects, or the user's own choice */
     bool show_hidden;
+    bool show_ext;                  /* file name extensions show in the list (Explorer's View > Show) */
+    uint32_t col_hidden;            /* a bit for each COL_* that the user hid (the header's menu) */
     bool preview;
     bool sidebar;
     bool restore_session;           /* reopen last run's tabs at start */
@@ -614,6 +616,7 @@ NavState ui_nav_item(int region, BareId id, BareRect r);   /* registers an item;
 bool ui_mouse_went_down(void);                  /* a mouse button went down this frame */
 bool ui_menu_key(void);                         /* the keyboard's Menu key went down this frame */
 void ui_ctx_place(float x, float y);            /* the next context menu opens here, keyed, not at the mouse */
+void ui_ctx_columns(void);                      /* the column header: which columns show */
 void ui_nav_reveal(int region, BareId scroller);   /* inside a scroll column: keep the keys' item in view */
 static inline bool ui_nav_page_ring(BareId id) {
     return !app.nav_side && app.pane == (int)ui_pane && ui_nav_ring(NAV_PAGE + (int)ui_pane, id);
@@ -636,6 +639,7 @@ void ui_ops_play(Tab *t, const FsEntry *e, bool resume, PlayerKind kind);
 PlayerKind ui_ops_other_player(void);       /* the player that isn't the chosen one, if installed; else PLAYER_PREFERRED */
 bool ui_ops_can_delete(const Tab *t);
 void ui_ops_new_folder(Tab *t);
+void ui_ops_new_text_file(Tab *t);   /* New > Text document: asks for the name */
 void ui_ops_paste_text(Tab *t, wchar_t *text);
 void ui_ops_paste_png(Tab *t, void *data, uint32_t count);
 void ui_ops_group(Tab *t, const wchar_t *const *paths, int n);
