@@ -171,8 +171,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   the private HKCU copy pointed at the new launcher: Show in folder with no window returns `S_OK` in 280 to 410 ms and
   the window shows the file selected; a plain open starts Conqueror at once; a second Show in folder 4 s later
   selects in the same window (63 ms); after that window closes, a Show in folder opens a new window with the file.
-- Open: a live test with Brave in the owner's session needs the new build installed. The Save dialog of another
-  app runs inside that app and stays as it is (Ctrl+G, the dialog jump, goes to the folder of Conqueror).
+- Follow-up after the owner's live test (Brave opened the folder with no selection, and a later click took 5 to 7 s):
+  Chromium makes the folder item with `IShellFolder::ParseDisplayName`, and that item is different from the
+  `SHParseDisplayName` item that the launcher registered. So Brave's call still waited 20 s, and its next call waited
+  in the same queue. The launcher now registers its window with both forms (`sif_register`, `docs/notes/default-fm.md`
+  section 5). Checked with Brave's exact call in the owner's session: 172 ms, then 16 ms for a second file in the same
+  window. An attempt with `%I` in the verb command gave no item and was removed.
+- Open: the Save dialog of another app runs inside that app and stays as it is (Ctrl+G, the dialog jump, goes to the
+  folder of Conqueror).
 
 ## 2026-12-18, claude, Sidebar: Recent, a section of the folders opened last (owner request)
 - Changed: `src/ui_side.c` has a Recent row below Home with a chevron. A click opens or closes the section, and

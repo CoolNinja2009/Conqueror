@@ -264,7 +264,7 @@ typedef struct SifWindow {
     IServiceProvider sp;
     IShellView view;
     HWND hwnd;
-    PIDLIST_ABSOLUTE folder;
+    PIDLIST_ABSOLUTE folder[2];       /* the folder in the two forms that callers make (sif_register); [1] can be NULL */
     const wchar_t *path;              /* the folder as the shell gave it to the launcher (and to Conqueror) */
     bool done;                        /* the message loop of sif_pump stops */
     wchar_t posted[MAX_PATH * 2];     /* the item that waits for a Conqueror window (empty: none) */
@@ -272,8 +272,8 @@ typedef struct SifWindow {
     HANDLE proc;                      /* the Conqueror that the launcher started */
     ULONGLONG proc_at, ready_at;      /* its start, and when its window first showed (0: not yet) */
     IShellWindows *sw;
-    long cookie, pending_cookie;
-    bool registered, pending;
+    long cookie[2], pending_cookie[2];
+    bool registered[2], pending[2];
 } SifWindow;
 
 static SifWindow sif;   /* one for each launcher process; static, so AddRef and Release do not free it */
@@ -428,7 +428,7 @@ static HRESULT STDMETHODCALLTYPE view_select(IShellView *t, PCUITEMID_CHILD item
      * only. Conqueror selects one item: the first. */
     bool first = (flags & (SVSI_FOCUSED | SVSI_DESELECTOTHERS)) != 0;
     if (!item || !first) return S_OK;
-    PIDLIST_ABSOLUTE full = ILCombine(w->folder, item);
+    PIDLIST_ABSOLUTE full = ILCombine(w->folder[0], item);   /* a child item: the same name with either form */
     if (!full) return E_OUTOFMEMORY;
     PWSTR name = NULL;
     if (SUCCEEDED(SHGetNameFromIDList(full, SIGDN_DESKTOPABSOLUTEPARSING, &name))) {
@@ -443,7 +443,7 @@ static HRESULT STDMETHODCALLTYPE view_select(IShellView *t, PCUITEMID_CHILD item
         SetTimer(w->hwnd, SIF_TIMER_TAKE, 50, NULL);
         logf_("show in folder: %s", n8);
         CoTaskMemFree(name);
-    }
+    } else logf_("show in folder: no name for the item");
     CoTaskMemFree(full);
     return S_OK;
 }
@@ -533,14 +533,49 @@ static bool pidl_variant(PCIDLIST_ABSOLUTE pidl, VARIANT *v) {
     return true;
 }
 
+/* Registers the window for one form of the folder (sif.folder[i]): a pending registration, the window, then a
+ * navigation to the folder. */
+static HRESULT sif_register_form(int i) {
+    VARIANT where, empty;
+    VariantInit(&empty);
+    if (!pidl_variant(sif.folder[i], &where)) return E_OUTOFMEMORY;
+    HRESULT hr = IShellWindows_RegisterPending(sif.sw, (long)GetCurrentThreadId(), &where, &empty, SWC_BROWSER,
+                                               &sif.pending_cookie[i]);
+    sif.pending[i] = SUCCEEDED(hr);
+    if (SUCCEEDED(hr)) {
+        hr = IShellWindows_Register(sif.sw, (IDispatch *)&sif.app, (long)(LONG_PTR)sif.hwnd, SWC_BROWSER, &sif.cookie[i]);
+        sif.registered[i] = SUCCEEDED(hr);
+    }
+    if (SUCCEEDED(hr)) hr = IShellWindows_OnNavigate(sif.sw, sif.cookie[i], &where);
+    VariantClear(&where);
+    return hr;
+}
+
 /* Registers the hidden window of the folder in IShellWindows. False when that fails (the launcher then only starts
- * Conqueror, as before). */
+ * Conqueror, as before).
+ * SHOpenFolderAndSelectItems looks for a window of exactly the folder item that the caller made (ILIsEqual), and
+ * callers make it in two forms. SHParseDisplayName gives a known folder as one item ("Downloads"). The desktop's
+ * IShellFolder::ParseDisplayName (Chromium, so Brave, Chrome, Edge and Electron apps) gives the full path
+ * ("This PC\C:\Users\...\Downloads"), and a longer item for other folders under the user folder too. The window
+ * registers each form that is different. */
 static bool sif_register(const wchar_t *path) {
     sif.app.lpVtbl = &app_vtbl;
     sif.sp.lpVtbl = &sp_vtbl;
     sif.view.lpVtbl = &view_vtbl;
     sif.path = path;
-    if (FAILED(SHParseDisplayName(path, NULL, &sif.folder, 0, NULL))) return false;
+    if (FAILED(SHParseDisplayName(path, NULL, &sif.folder[0], 0, NULL))) return false;
+    wchar_t slash[MAX_PATH * 2 + 2];
+    size_t n = wcslen(path);
+    swprintf(slash, MAX_PATH * 2 + 2, n && path[n - 1] == L'\\' ? L"%ls" : L"%ls\\", path);   /* as Chromium */
+    IShellFolder *desktop = NULL;
+    if (SUCCEEDED(SHGetDesktopFolder(&desktop))) {
+        PIDLIST_RELATIVE other = NULL;
+        if (SUCCEEDED(IShellFolder_ParseDisplayName(desktop, NULL, NULL, slash, NULL, &other, NULL)) && other) {
+            if (ILIsEqual(sif.folder[0], (PCIDLIST_ABSOLUTE)other)) CoTaskMemFree(other);
+            else sif.folder[1] = (PIDLIST_ABSOLUTE)other;
+        }
+        IShellFolder_Release(desktop);
+    }
     if (FAILED(CoCreateInstance(&CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER, &IID_IShellWindows, (void **)&sif.sw)))
         return false;
     WNDCLASSW wc = { 0 };
@@ -550,32 +585,29 @@ static bool sif_register(const wchar_t *path) {
     RegisterClassW(&wc);
     sif.hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, SIF_CLASS, L"", WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
     if (!sif.hwnd) return false;
-    VARIANT where, empty;
-    VariantInit(&empty);
-    if (!pidl_variant(sif.folder, &where)) return false;
-    HRESULT hr = IShellWindows_RegisterPending(sif.sw, (long)GetCurrentThreadId(), &where, &empty, SWC_BROWSER,
-                                               &sif.pending_cookie);
-    sif.pending = SUCCEEDED(hr);
-    if (SUCCEEDED(hr)) {
-        hr = IShellWindows_Register(sif.sw, (IDispatch *)&sif.app, (long)(LONG_PTR)sif.hwnd, SWC_BROWSER, &sif.cookie);
-        sif.registered = SUCCEEDED(hr);
+    bool any = false;
+    for (int i = 0; i < 2; i++) {
+        if (!sif.folder[i]) continue;
+        HRESULT hr = sif_register_form(i);
+        if (FAILED(hr)) logf_("show in folder: no shell window for form %d (%08lx)", i, (unsigned long)hr);
+        else any = true;
     }
-    if (SUCCEEDED(hr)) hr = IShellWindows_OnNavigate(sif.sw, sif.cookie, &where);
-    VariantClear(&where);
-    if (FAILED(hr)) logf_("show in folder: no shell window (%08lx)", (unsigned long)hr);
-    return SUCCEEDED(hr);
+    logf_("show in folder: registered %s", sif.folder[1] ? "two forms" : "one form");
+    return any;
 }
 
 static void sif_end(void) {
     if (sif.sw) {
-        if (sif.registered) IShellWindows_Revoke(sif.sw, sif.cookie);
-        if (sif.pending && sif.pending_cookie != sif.cookie) IShellWindows_Revoke(sif.sw, sif.pending_cookie);
+        for (int i = 0; i < 2; i++) {
+            if (sif.registered[i]) IShellWindows_Revoke(sif.sw, sif.cookie[i]);
+            if (sif.pending[i] && sif.pending_cookie[i] != sif.cookie[i]) IShellWindows_Revoke(sif.sw, sif.pending_cookie[i]);
+            sif.registered[i] = sif.pending[i] = false;
+        }
         IShellWindows_Release(sif.sw);
         sif.sw = NULL;
     }
-    sif.registered = sif.pending = false;
     if (sif.hwnd) { DestroyWindow(sif.hwnd); sif.hwnd = NULL; }
-    if (sif.folder) { CoTaskMemFree(sif.folder); sif.folder = NULL; }
+    for (int i = 0; i < 2; i++) { CoTaskMemFree(sif.folder[i]); sif.folder[i] = NULL; }
     if (sif.proc) { CloseHandle(sif.proc); sif.proc = NULL; }
 }
 

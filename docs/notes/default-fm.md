@@ -139,6 +139,14 @@ The desktop, the taskbar and the Open and Save dialogs stay with Explorer.
   registration, with the flags 0x1d (`SVSI_SELECT`, `SVSI_DESELECTOTHERS`, `SVSI_ENSUREVISIBLE`,
   `SVSI_FOCUSED`). It asks for the services through `IServiceProvider`, and an object with only
   `IWebBrowserApp`, `IServiceProvider` and `IShellView` is sufficient.
+- The caller finds the window only when the registered folder item is the same item as its own (`ILIsEqual`), and
+  callers make the item in two forms. `SHParseDisplayName` gives a known folder as one item ("Downloads", 60 bytes).
+  The desktop `IShellFolder::ParseDisplayName` of `folder\` (Chromium `ShowItemInFolder`, so Brave, Chrome, Edge and
+  Electron apps) gives the full path ("This PC\C:\Users\...\Downloads", 339 bytes). Folders under the user folder
+  also give two different items. A window of one form does not get the call of the other form: the caller waits
+  20 s. The launcher registers its window with each form that is different. With both forms, Brave's call returns
+  `S_OK` in 90 to 170 ms (measured 2026-12-19 in the owner's session, on Downloads).
+- `%I` in the verb command did not help: `SHLockShared` in the launcher returned no item, also as its first step.
 - `explorer.exe /select,<path>` starts Explorer directly. The Files reports say that `explorer` from Run opens
   Files on the new builds, but no report says the same for `/select,` (not confirmed). Conqueror can catch the
   Explorer window that it opens through the `IShellWindows` watch of section 3.
