@@ -19,6 +19,7 @@
 #include "ui_quick.h"
 #include "ui_term.h"
 #include "ui_hashes.h"
+#include "ui_timeline.h"
 #include "ui_workspace.h"
 #include "ui_plugins.h"
 #include "portable.h"
@@ -498,7 +499,7 @@ bool app_sheet_open(void) {
            ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || ui_icons_open_now() || app.review_open || ui_ctx_open() ||
            ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open() || ui_vedit_sheet_open() ||
            ui_download_sheet_open() || ui_tools_sheet_open() || ui_quick_open_now() || ui_hashes_open() ||
-           ui_workspace_sheet_open() || ui_plugins_sheet_open();
+           ui_workspace_sheet_open() || ui_plugins_sheet_open() || ui_timeline_menu_open();
 }
 
 static void shortcuts(void) {
@@ -636,9 +637,11 @@ static void shortcuts(void) {
     if (bare_key_pressed(BARE_KEY_F5) || (ctrl() && bare_key_pressed(BARE_KEY_R))) { tab_reload(t, true); return; }
     if (bare_key_pressed(BARE_KEY_ESCAPE) && app.menu) { app.menu = MENU_NONE; return; }
     if (ctrl() && shift() && bare_key_pressed(BARE_KEY_N)) { app_end_edit(); ui_ops_new_folder(t); return; }
+    if (ctrl() && shift() && bare_key_pressed(BARE_KEY_G)) { ui_cmd(UC_TIMELINE, t); return; }
     if (ctrl() && !shift() && bare_key_pressed(BARE_KEY_N)) { app_end_edit(); ui_cmd(UC_WINDOW_NEW, t); return; }
     if (!in_field && ctrl() && !shift() && bare_key_pressed(BARE_KEY_Z)) { ui_undo(); return; }
     if (in_field) return;
+    if (ui_timeline_keys()) return;   /* the Git timeline has the focus: the arrows, Enter and Esc (ui_timeline.c) */
     if (f) {   /* a button Tab reached: Enter and Space press it; an arrow hands the keys back to the files */
         if (bare_key_pressed(BARE_KEY_ENTER) || bare_key_pressed(BARE_KEY_SPACE)) return;
         if (bare_key_pressed(BARE_KEY_UP) || bare_key_pressed(BARE_KEY_DOWN) || bare_key_pressed(BARE_KEY_LEFT) ||

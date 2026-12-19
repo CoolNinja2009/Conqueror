@@ -11,6 +11,7 @@
 #include "ui_quick.h"
 #include "ui_term.h"
 #include "ui_hashes.h"
+#include "ui_timeline.h"
 #include "ui_safety.h"
 #include "ui_workspace.h"
 #include "ui_plugins.h"
@@ -42,6 +43,7 @@ static const char *const ui_choices[] = { "show", "hide", NULL };
 static const char *const label_choices[] = { "red", "orange", "yellow", "green", "blue", "purple", "gray", "none", NULL };
 static const char *const fm_scopes[] = { "all", NULL };
 static const char *const term_choices[] = { "open", "close", NULL };
+static const char *const timeline_choices[] = { "open", "show", "hide", NULL };
 static const char *const portable_choices[] = { "on", "off", NULL };
 
 #define PATHS(name) { name, CMD_ARG_PATH, false, true, NULL }
@@ -455,6 +457,10 @@ static const CmdDef table[] = {
     { UC_HASH, "hash", NULL, "Hashes",
       "Shows the MD5, SHA-1 and SHA-256 hashes of a file. Paste a hash into the sheet to compare it with the file.", "",
       IC_LOCK, SEL, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    /* the Git timeline (ui_timeline.c) */
+    { UC_TIMELINE, "timeline", NULL, "Git timeline",
+      "Shows or hides the timeline of the commits above the file list. :timeline open opens the large view.",
+      "Ctrl+Shift+G", IC_HISTORY, 0, { { "action", CMD_ARG_CHOICE, true, false, timeline_choices } }, 1 },
     /* safety and recovery (ui_safety.c) */
     { UC_IN_USE, "inuse", NULL, "Show what uses it",
       "Shows the programs that have a file open, with Switch to and Close.", "", IC_LOCK, SEL,
@@ -925,6 +931,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         }
         break;
     case UC_TERM_PANE: ok = ui_term_run(id, t, argv, argc); break;
+    case UC_TIMELINE: ok = ui_timeline_run(id, t, argv, argc); break;
     case UC_IN_USE: case UC_VERSIONS: case UC_KEEP: case UC_FREE:   /* the menu's items, the typed paths, the selection */
         items_get(&it, t, paths, n, argv, argc, 0);
         ok = ui_safety_run(id, t, it.list, it.n, NULL);

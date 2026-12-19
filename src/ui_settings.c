@@ -13,6 +13,7 @@
 #include "player.h"
 #include "watch.h"
 #include "ui_tags.h"
+#include "ui_timeline.h"
 #include "ui_commands.h"
 #include "ui_fm.h"
 #include "portable.h"
@@ -205,6 +206,10 @@ static void layout(void) {
         if (toggle(BARE_ID("set_tags_col"), "Tags column", "The tags of each item, in Details, when items have tags.",
                    ui_tags_column_on(), true))
             ui_tags_set_column(!ui_tags_column_on());
+        divider();
+        if (toggle(BARE_ID("set_timeline"), "Show the Git timeline in repositories",
+                   "A strip of the commits above the file list. Ctrl+Shift+G.", ui_timeline_on(), true))
+            ui_timeline_set_on(!ui_timeline_on());
         divider();
         if (toggle(BARE_ID("set_type_filter"), "Typing filters the folder",
                    "A letter typed in the list filters the folder. Off: it selects the first item with that name.",

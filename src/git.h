@@ -8,6 +8,7 @@
 #define CONQUEROR_GIT_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <wchar.h>
 
@@ -78,5 +79,35 @@ bool git_cmdline(const wchar_t *exe, const wchar_t *root, wchar_t *out, int cap)
 GitStatus *git_run(const wchar_t *exe, const wchar_t *root, char *err, int cap);
 /* The path of git.exe ("" when there is none). */
 const wchar_t *git_exe(void);
+
+/* ---- a general run of git (see docs/plans/m14-git-timeline-strip.md, section 4.1) ------------------------------ */
+
+typedef struct GitOutput { char *data; size_t len; uint32_t code; } GitOutput;   /* data ends with a 0 byte */
+/* Runs git.exe in root with these arguments, on the calling thread: git -C <root> --no-optional-locks
+ * -c core.quotepath=false -c core.fsmonitor=false -c color.ui=false -c log.showSignature=false
+ * -c i18n.logOutputEncoding=UTF-8 <args>. Each argument is quoted alone: no shell reads them. True when git ran and
+ * ended (out->code has its exit code). False when git did not start, ran longer than timeout_ms, wrote more than
+ * max_bytes, *cancel became nonzero (cancel can be NULL), or memory ran out (err gets the reason). Free out with
+ * git_output_free. */
+bool git_exec(const wchar_t *root, const wchar_t *const *args, int argc, uint32_t timeout_ms, size_t max_bytes,
+              const volatile long *cancel, GitOutput *out, char *err, int cap);
+void git_output_free(GitOutput *o);
+
+/* ---- the log of a repository (section 4.3). A thread of its own, which starts at the first git_log_want ---- */
+
+struct GitLog;   /* gitlog.h */
+/* The log of the repository at root (UI thread). Asks for pass 1 when there is no log for root, or when again is
+ * true. Only one root is wanted at a time: a new root cancels the run of the old one. */
+void git_log_want(const wchar_t *root, bool again);
+/* The latest log of root, NULL before the first one, or when pass 1 failed (*failed is then true; failed can be
+ * NULL). UI thread. The UI thread owns it until the next git_tick that replaces it. */
+struct GitLog *git_log_get(const wchar_t *root, bool *failed);
+/* Pass 2: the sizes of these commits (indexes in the current log, at most 256). At most one block is in flight;
+ * returns false when a block is in flight, or when log is not the current log. */
+bool git_log_sizes_want(const struct GitLog *log, const int *idx, int n);
+/* The time (plat_ticks_ms) when the size of commit idx of the current log arrived, 0 when it did not arrive. */
+uint64_t git_log_sized_at(int idx);
+/* Goes up when a log or a block of sizes arrives. */
+uint64_t git_log_revision(void);
 
 #endif

@@ -1,5 +1,6 @@
 /* git.c: the git state of folders (see git.h). */
 #include "git.h"
+#include "gitlog.h"
 #include "util.h"
 #include "plat/plat.h"
 #include "plat/plat_launch.h"
@@ -229,10 +230,16 @@ bool git_cmdline(const wchar_t *exe, const wchar_t *root, wchar_t *out, int cap)
     return ok;
 }
 
-GitStatus *git_run(const wchar_t *exe, const wchar_t *root, char *err, int cap) {
-    if (err && cap) err[0] = 0;
-    wchar_t *cl = malloc(sizeof(wchar_t) * 32768);
-    if (!cl || !git_cmdline(exe, root, cl, 32768)) { free(cl); if (err) snprintf(err, (size_t)cap, "no memory"); return NULL; }
+/* Runs exe with the command line cl in cwd and reads its output (stdout only; stdin and stderr are NUL). This is
+ * the one read loop for git_run and git_exec. True when the process ran and ended: *out gets the output (it ends
+ * with a 0 byte, free it) and *code the exit code. False when it did not start, ran longer than timeout_ms, wrote
+ * more than max_bytes (0: no limit), *cancel became nonzero, or memory ran out; err gets the reason. All handles
+ * are closed on each path, and a process that is not complete is killed. cl is freed. */
+static bool run_capture(const wchar_t *exe, wchar_t *cl, const wchar_t *cwd, uint32_t timeout_ms, size_t max_bytes,
+                        const volatile long *cancel, char **out, size_t *out_len, uint32_t *code, char *err, int cap) {
+    *out = NULL;
+    *out_len = 0;
+    *code = 1;
     PlatFile *out_r = NULL, *out_w = NULL, *nul = NULL, *nul_err = NULL;
     PlatProc *proc = NULL;
     bool ok = plat_pipe(&out_r, &out_w, 1 << 16, false, true);
@@ -242,13 +249,15 @@ GitStatus *git_run(const wchar_t *exe, const wchar_t *root, char *err, int cap) 
                  (nul_err = plat_file_open(PL("NUL"), PLAT_OPEN_WRITE | PLAT_SHARE_READ | PLAT_SHARE_WRITE |
                                                        PLAT_OPEN_INHERIT)) != NULL;
     if (ok) {
-        PlatProcSpec spec = { .exe = exe, .cmdline = cl, .cwd = root,
+        PlatProcSpec spec = { .exe = exe, .cmdline = cl, .cwd = cwd,
                               .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_KILL_ON_CLOSE | PLAT_PROC_INHERIT | PLAT_PROC_LOW_PRIORITY,
                               .std_in = nul, .std_out = out_w, .std_err = nul_err };
         bool create_failed = false;
         proc = plat_launch_helper(&spec, &create_failed);
         ok = proc != NULL;
         if (!ok && err) snprintf(err, (size_t)cap, "git did not start (error %lu)", (unsigned long)plat_last_error());
+    } else if (err) {
+        snprintf(err, (size_t)cap, "no pipe for git (error %lu)", (unsigned long)plat_last_error());
     }
     plat_file_close(out_w);
     plat_file_close(nul);
@@ -259,14 +268,31 @@ GitStatus *git_run(const wchar_t *exe, const wchar_t *root, char *err, int cap) 
     if (ok) {
         uint64_t start = plat_ticks_ms(), ended_at = 0;
         for (;;) {
+            if (cancel && *cancel) {
+                plat_proc_kill(proc, 1);
+                ok = false;
+                if (err) snprintf(err, (size_t)cap, "cancelled");
+                break;
+            }
             uint32_t avail = 0;
             bool more = plat_pipe_available(out_r, &avail);
             if (more && avail) {
+                if (max_bytes && len + avail > max_bytes) {
+                    plat_proc_kill(proc, 1);
+                    ok = false;
+                    if (err) snprintf(err, (size_t)cap, "git wrote more than %zu bytes", max_bytes);
+                    break;
+                }
                 if (len + avail + 1 > bcap) {
                     size_t nc = bcap ? bcap * 2 : 1 << 16;
                     while (nc < len + avail + 1) nc *= 2;
                     char *b = realloc(buf, nc);
-                    if (!b) { ok = false; break; }
+                    if (!b) {
+                        plat_proc_kill(proc, 1);
+                        ok = false;
+                        if (err) snprintf(err, (size_t)cap, "no memory");
+                        break;
+                    }
                     buf = b;
                     bcap = nc;
                 }
@@ -276,37 +302,90 @@ GitStatus *git_run(const wchar_t *exe, const wchar_t *root, char *err, int cap) 
                 continue;
             }
             if (!more) break;   /* the pipe broke: git ended and all of its output is read */
-            uint32_t code;
-            if (plat_proc_exit_code(proc, &code)) {   /* git ended, but a program that it started keeps the pipe */
+            uint32_t c;
+            if (plat_proc_exit_code(proc, &c)) {   /* git ended, but a program that it started keeps the pipe */
                 if (!ended_at) ended_at = plat_ticks_ms();
                 else if (plat_ticks_ms() - ended_at > 500) break;
             }
-            if (plat_ticks_ms() - start > RUN_TIMEOUT_MS) {
+            if (plat_ticks_ms() - start > timeout_ms) {
                 plat_proc_kill(proc, 1);
                 ok = false;
-                if (err) snprintf(err, (size_t)cap, "git took more than %d seconds", RUN_TIMEOUT_MS / 1000);
+                if (err) snprintf(err, (size_t)cap, "git took more than %lu seconds", (unsigned long)(timeout_ms / 1000));
                 break;
             }
             plat_wait(proc, 15);
         }
     }
-    GitStatus *s = NULL;
     if (ok) {
         plat_wait(proc, 5000);
-        uint32_t code = 1;
-        plat_proc_exit_code(proc, &code);
-        if (code != 0) {
-            if (err) snprintf(err, (size_t)cap, "git status ended with code %lu", (unsigned long)code);
-        } else {
-            s = git_parse(buf ? buf : "", (int)len);
-            if (!s && err) snprintf(err, (size_t)cap, "no memory");
-        }
+        plat_proc_exit_code(proc, code);
+        if (!buf) buf = malloc(1);
+        if (!buf) { ok = false; if (err) snprintf(err, (size_t)cap, "no memory"); }
+        else buf[len] = 0;
+    } else if (proc) {
+        plat_wait(proc, 2000);   /* the kill: the process ends before the handle closes */
     }
-    free(buf);
+    if (ok) { *out = buf; *out_len = len; }
+    else free(buf);
     if (proc) plat_proc_free(proc);
     plat_file_close(out_r);
+    return ok;
+}
+
+GitStatus *git_run(const wchar_t *exe, const wchar_t *root, char *err, int cap) {
+    if (err && cap) err[0] = 0;
+    wchar_t *cl = malloc(sizeof(wchar_t) * 32768);
+    if (!cl || !git_cmdline(exe, root, cl, 32768)) { free(cl); if (err) snprintf(err, (size_t)cap, "no memory"); return NULL; }
+    char *buf = NULL;
+    size_t len = 0;
+    uint32_t code = 1;
+    if (!run_capture(exe, cl, root, RUN_TIMEOUT_MS, 0, NULL, &buf, &len, &code, err, cap)) return NULL;
+    GitStatus *s = NULL;
+    if (code != 0) {
+        if (err) snprintf(err, (size_t)cap, "git status ended with code %lu", (unsigned long)code);
+    } else {
+        s = git_parse(buf, (int)len);
+        if (!s && err) snprintf(err, (size_t)cap, "no memory");
+    }
+    free(buf);
     return s;
 }
+
+/* ---- a general run of git (git_exec) ------------------------------------------------------------------------- */
+
+bool git_exec(const wchar_t *root, const wchar_t *const *args, int argc, uint32_t timeout_ms, size_t max_bytes,
+              const volatile long *cancel, GitOutput *out, char *err, int cap) {
+    if (err && cap) err[0] = 0;
+    memset(out, 0, sizeof *out);
+    out->code = 1;
+    if (!exe_path[0]) { if (err) snprintf(err, (size_t)cap, "git is not installed"); return false; }
+    if (!root || !root[0]) { if (err) snprintf(err, (size_t)cap, "no repository"); return false; }
+    /* These options come before the arguments. A hostile repository config can not start a program through
+     * fsmonitor, or change the output with colours, signatures or another encoding. */
+    static const wchar_t *const base[] = { L"--no-optional-locks", L"-c", L"core.quotepath=false",
+                                           L"-c", L"core.fsmonitor=false", L"-c", L"color.ui=false",
+                                           L"-c", L"log.showSignature=false", L"-c", L"i18n.logOutputEncoding=UTF-8" };
+    enum { CL_CAP = 32768 };
+    wchar_t *cl = malloc(sizeof(wchar_t) * CL_CAP);
+    if (!cl) { if (err) snprintf(err, (size_t)cap, "no memory"); return false; }
+    int n = 0;
+    cl[0] = 0;
+    bool ok = win_arg_append(cl, CL_CAP, &n, exe_path) && win_arg_append(cl, CL_CAP, &n, L"-C") &&
+              win_arg_append(cl, CL_CAP, &n, root);
+    for (int i = 0; ok && i < countof(base); i++) ok = win_arg_append(cl, CL_CAP, &n, base[i]);
+    for (int i = 0; ok && i < argc; i++) ok = args[i] && win_arg_append(cl, CL_CAP, &n, args[i]);
+    if (!ok) { free(cl); if (err) snprintf(err, (size_t)cap, "the command line is too long"); return false; }
+    if (cancel && *cancel) { free(cl); if (err) snprintf(err, (size_t)cap, "cancelled"); return false; }
+    return run_capture(exe_path, cl, root, timeout_ms, max_bytes, cancel, &out->data, &out->len, &out->code, err, cap);
+}
+
+void git_output_free(GitOutput *o) {
+    if (!o) return;
+    free(o->data);
+    o->data = NULL;
+    o->len = 0;
+}
+
 
 /* ---- the repositories (UI thread) ------------------------------------------------------------------------------ */
 
@@ -466,6 +545,9 @@ static unsigned worker(void *arg) {
     return 0;
 }
 
+static bool log_tick(void);
+static void log_stop(void);
+
 void git_init(void (*wake)(void)) {
     if (G.on) return;
     G.wake = wake;
@@ -480,6 +562,7 @@ void git_init(void (*wake)(void)) {
 
 void git_quit(void) {
     if (!G.on) return;
+    log_stop();   /* the log thread first: it uses G.wake */
     plat_lock(&G.lock);
     G.quit = true;
     plat_unlock(&G.lock);
@@ -569,6 +652,7 @@ bool git_tick(void) {
         if (gone) publish_wanted(NULL);
     }
     if (changed) G.revision++;
+    if (log_tick()) changed = true;
     return changed;
 }
 
@@ -631,4 +715,333 @@ void git_refresh(const wchar_t *folder) {
     r->used_at = plat_ticks_ms();
     r->asked = true;
     publish_wanted(root);
+}
+
+/* ---- the log service (its own thread; see docs/plans/m14-git-timeline-strip.md, section 4.3) ---------------- */
+
+#define LOG_BLOCK 256         /* the most hashes in one pass 2 run */
+
+enum { LOG_PASS1 = 1, LOG_SIZES = 2 };
+
+typedef struct LogJob {
+    int kind;
+    wchar_t root[ROOT_MAX];
+    uint64_t gen, seq;        /* gen: the pass 1 that the job is for. seq: the number of a size block */
+    int n;
+    char oid[LOG_BLOCK][41];
+} LogJob;
+
+typedef struct LogResult {
+    int kind;
+    wchar_t root[ROOT_MAX];
+    uint64_t gen, seq;
+    GitLog *log;              /* pass 1: NULL when it failed */
+    GlSize *sizes;            /* a size block */
+    int n;
+    bool failed;
+} LogResult;
+
+static struct {
+    bool started;
+    PlatThread *th;
+    PlatEvent *ev;
+    PlatLock lock;            /* the fields below, to "UI thread only" */
+    bool quit;
+    volatile long cancel;     /* git_exec of the job in progress reads it */
+    LogJob pass1, sizes;      /* the jobs that wait; pass 1 goes first */
+    bool pass1_set, sizes_set;
+    bool running;             /* the worker does a job now */
+    LogResult *res;
+    int res_n, res_cap;
+
+    /* UI thread only */
+    wchar_t want_root[ROOT_MAX];
+    uint64_t want_gen;
+    wchar_t root[ROOT_MAX];   /* the root of log (or of the failed pass 1) */
+    GitLog *log;
+    bool failed;
+    uint64_t *sized_at;       /* for each commit of log: when its size arrived */
+    uint64_t size_seq, size_busy;   /* size_busy: the block in flight, 0 when none */
+    int req[LOG_BLOCK], req_n;      /* the indexes of that block */
+    uint64_t revision;
+} L;
+
+static bool is_hex40(const char *s) {
+    for (int i = 0; i < 40; i++)
+        if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return false;
+    return s[40] == 0;
+}
+
+/* Worker thread. */
+static void log_post(LogResult *r) {
+    plat_lock(&L.lock);
+    if (L.res_n == L.res_cap) {
+        int cap = L.res_cap ? L.res_cap * 2 : 4;
+        LogResult *v = realloc(L.res, sizeof *v * (size_t)cap);
+        if (!v) {
+            plat_unlock(&L.lock);
+            gl_free(r->log);
+            free(r->sizes);
+            return;
+        }
+        L.res = v;
+        L.res_cap = cap;
+    }
+    L.res[L.res_n++] = *r;
+    plat_unlock(&L.lock);
+    if (G.wake) G.wake();
+}
+
+static bool log_cancelled(void) { return L.cancel != 0; }
+
+/* Worker thread: the owner run, the log run and the "not pushed" run. A cancelled job posts nothing: a new job
+ * follows it. */
+static void log_pass1(const LogJob *job) {
+    char err[160];
+    GitOutput o;
+    const volatile long *c = &L.cancel;
+    char me[256] = "";
+    static const wchar_t *const a_owner[] = { L"config", L"--get", L"user.email" };
+    if (git_exec(job->root, a_owner, countof(a_owner), 5000, 4096, c, &o, err, (int)sizeof err)) {
+        if (o.code == 0) {   /* exit code 1: no e-mail */
+            size_t n = o.len;
+            while (n && (o.data[n - 1] == '\n' || o.data[n - 1] == '\r' || o.data[n - 1] == ' ')) n--;
+            if (n < sizeof me) { memcpy(me, o.data, n); me[n] = 0; }
+        }
+        git_output_free(&o);
+    }
+    if (log_cancelled()) return;
+
+    static const wchar_t *const a_log[] = { L"log", L"-z", L"--no-color",
+                                            L"--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%ct%x1f%D%x1f%s",
+                                            L"-n", L"50000", L"HEAD", L"--" };
+    GitLog *log = NULL;
+    if (git_exec(job->root, a_log, countof(a_log), 60000, (size_t)64 << 20, c, &o, err, (int)sizeof err)) {
+        if (o.code == 0) {
+            log = gl_parse_log(o.data, o.len, me[0] ? me : NULL);
+        } else {
+            /* A repository with no commit: git log fails, and HEAD is not a commit (rev-parse gives code 1). */
+            GitOutput h;
+            static const wchar_t *const a_head[] = { L"rev-parse", L"--verify", L"-q", L"HEAD" };
+            if (git_exec(job->root, a_head, countof(a_head), 5000, 4096, c, &h, err, (int)sizeof err) && h.code == 1)
+                log = gl_parse_log("", 0, me[0] ? me : NULL);
+            git_output_free(&h);
+        }
+        git_output_free(&o);
+    }
+    if (log_cancelled()) { gl_free(log); return; }
+
+    if (log && log->n) {
+        static const wchar_t *const a_up[] = { L"rev-list", L"HEAD", L"^@{upstream}", L"--" };
+        if (git_exec(job->root, a_up, countof(a_up), 20000, (size_t)8 << 20, c, &o, err, (int)sizeof err)) {
+            if (o.code == 0) gl_mark_unpushed(log, o.data, o.len);   /* a code that is not 0: no upstream */
+            git_output_free(&o);
+        }
+        if (log_cancelled()) { gl_free(log); return; }
+    }
+    if (log) log->gen = job->gen;
+    LogResult r = { .kind = LOG_PASS1, .gen = job->gen, .log = log, .failed = log == NULL };
+    wcscpy(r.root, job->root);
+    log_post(&r);
+}
+
+/* Worker thread: the sizes of a block of commits. It always posts a result, so that the UI can ask again. */
+static void log_sizes(const LogJob *job) {
+    LogResult r = { .kind = LOG_SIZES, .gen = job->gen, .seq = job->seq };
+    wcscpy(r.root, job->root);
+    static const wchar_t *const head[] = { L"log", L"--no-walk=unsorted", L"--no-color", L"--no-ext-diff",
+                                           L"--no-textconv", L"--shortstat", L"--format=%x1e%H" };
+    static wchar_t wh[LOG_BLOCK][41];
+    static const wchar_t *args[countof(head) + LOG_BLOCK + 1];
+    int argc = 0;
+    for (int i = 0; i < countof(head); i++) args[argc++] = head[i];
+    for (int i = 0; i < job->n; i++) {
+        for (int k = 0; k <= 40; k++) wh[i][k] = (wchar_t)(unsigned char)job->oid[i][k];
+        args[argc++] = wh[i];
+    }
+    args[argc++] = L"--";   /* the hashes are revisions, never paths */
+    r.sizes = job->n ? malloc(sizeof *r.sizes * (size_t)job->n) : NULL;
+    char err[160];
+    GitOutput o;
+    if (r.sizes && git_exec(job->root, args, argc, 30000, (size_t)4 << 20, &L.cancel, &o, err, (int)sizeof err)) {
+        if (o.code == 0) r.n = gl_parse_shortstat(o.data, o.len, r.sizes, job->n);
+        else r.failed = true;
+        git_output_free(&o);
+    } else {
+        r.failed = true;
+    }
+    log_post(&r);
+}
+
+static unsigned log_worker(void *arg) {
+    (void)arg;
+    plat_thread_priority(NULL, PLAT_PRIORITY_BELOW_NORMAL);
+    static LogJob job;   /* this thread only */
+    for (;;) {
+        plat_lock(&L.lock);
+        if (L.quit) { plat_unlock(&L.lock); break; }
+        bool have = true;
+        if (L.pass1_set) { job = L.pass1; L.pass1_set = false; }
+        else if (L.sizes_set) { job = L.sizes; L.sizes_set = false; }
+        else have = false;
+        if (have) { L.running = true; L.cancel = 0; }
+        plat_unlock(&L.lock);
+        if (!have) { plat_wait(L.ev, PLAT_FOREVER); continue; }
+        if (job.kind == LOG_PASS1) log_pass1(&job);
+        else log_sizes(&job);
+        plat_lock(&L.lock);
+        L.running = false;
+        plat_unlock(&L.lock);
+    }
+    return 0;
+}
+
+static bool log_start(void) {
+    if (L.started) return true;
+    if (!G.on) return false;
+    plat_lock_init(&L.lock);
+    L.ev = plat_event_new(false, false);
+    if (!L.ev) return false;
+    L.th = plat_thread_start(log_worker, NULL);
+    if (!L.th) { plat_event_free(L.ev); L.ev = NULL; return false; }
+    L.started = true;
+    return true;
+}
+
+static void log_stop(void) {
+    if (!L.started) return;
+    plat_lock(&L.lock);
+    L.quit = true;
+    L.cancel = 1;   /* git_exec kills the git of the job in progress */
+    plat_unlock(&L.lock);
+    plat_event_set(L.ev);
+    plat_thread_join(L.th, 30000);
+    plat_thread_free(L.th);
+    plat_event_free(L.ev);
+    for (int i = 0; i < L.res_n; i++) { gl_free(L.res[i].log); free(L.res[i].sizes); }
+    free(L.res);
+    gl_free(L.log);
+    free(L.sized_at);
+    memset(&L, 0, sizeof L);
+}
+
+void git_log_want(const wchar_t *root, bool again) {
+    if (!root || !root[0] || wcslen(root) >= ROOT_MAX) return;
+    if (!again && L.want_gen && !wcscmp(L.want_root, root)) return;
+    if (!log_start()) return;
+    L.want_gen++;
+    wcscpy(L.want_root, root);
+    bool dropped = false;
+    plat_lock(&L.lock);
+    L.pass1.kind = LOG_PASS1;
+    wcscpy(L.pass1.root, root);
+    L.pass1.gen = L.want_gen;
+    L.pass1.n = 0;
+    L.pass1_set = true;
+    if (L.sizes_set) { L.sizes_set = false; dropped = true; }   /* a block for the old log */
+    if (L.running) L.cancel = 1;   /* the run in progress is for an old generation */
+    plat_unlock(&L.lock);
+    plat_event_set(L.ev);
+    if (dropped) L.size_busy = 0;
+}
+
+GitLog *git_log_get(const wchar_t *root, bool *failed) {
+    if (failed) *failed = false;
+    if (!root || (!L.log && !L.failed) || wcscmp(L.root, root)) return NULL;
+    if (failed) *failed = L.failed;
+    return L.log;
+}
+
+bool git_log_sizes_want(const GitLog *log, const int *idx, int n) {
+    if (!L.started || !log || log != L.log || L.size_busy || !idx || n <= 0) return false;
+    if (n > LOG_BLOCK) n = LOG_BLOCK;
+    int m = 0;
+    plat_lock(&L.lock);
+    L.sizes.kind = LOG_SIZES;
+    wcscpy(L.sizes.root, L.root);
+    L.sizes.gen = log->gen;
+    for (int i = 0; i < n; i++) {
+        if (idx[i] < 0 || idx[i] >= log->n || !is_hex40(log->c[idx[i]].oid)) continue;
+        memcpy(L.sizes.oid[m], log->c[idx[i]].oid, 41);
+        L.req[m++] = idx[i];
+    }
+    L.sizes.n = m;
+    if (m) {
+        L.sizes.seq = ++L.size_seq;
+        L.sizes_set = true;
+    }
+    plat_unlock(&L.lock);
+    if (!m) return false;
+    L.req_n = m;
+    L.size_busy = L.size_seq;
+    plat_event_set(L.ev);
+    return true;
+}
+
+uint64_t git_log_sized_at(int idx) {
+    return L.log && L.sized_at && idx >= 0 && idx < L.log->n ? L.sized_at[idx] : 0;
+}
+
+uint64_t git_log_revision(void) { return L.revision; }
+
+/* UI thread, from git_tick. */
+static bool log_tick(void) {
+    if (!L.started) return false;
+    plat_lock(&L.lock);
+    int n = L.res_n;
+    LogResult *res = NULL;
+    if (n) {
+        res = malloc(sizeof *res * (size_t)n);
+        if (res) memcpy(res, L.res, sizeof *res * (size_t)n);
+        else for (int i = 0; i < n; i++) { gl_free(L.res[i].log); free(L.res[i].sizes); }
+        L.res_n = 0;
+    }
+    plat_unlock(&L.lock);
+    bool changed = false;
+    uint64_t now = plat_ticks_ms();
+    for (int i = 0; res && i < n; i++) {
+        LogResult *r = &res[i];
+        if (r->kind == LOG_PASS1) {
+            if (r->gen != L.want_gen) { gl_free(r->log); continue; }   /* an old generation */
+            gl_free(L.log);
+            free(L.sized_at);
+            L.log = r->log;
+            L.failed = r->failed;
+            L.sized_at = L.log && L.log->n ? calloc((size_t)L.log->n, sizeof *L.sized_at) : NULL;
+            wcscpy(L.root, r->root);
+            L.size_busy = 0;   /* a block of the old log is dropped when it arrives */
+            changed = true;
+            continue;
+        }
+        bool mine = r->seq == L.size_busy;
+        if (mine) L.size_busy = 0;
+        if (mine && L.log && r->gen == L.log->gen && r->gen == L.want_gen) {
+            for (int k = 0; k < r->n; k++) {
+                int c = gl_find(L.log, r->sizes[k].oid);
+                if (c < 0) continue;
+                GitCommit *gc = &L.log->c[c];
+                gc->files = r->sizes[k].files;
+                gc->ins = r->sizes[k].ins;
+                gc->del = r->sizes[k].del;
+                gc->flags |= GL_SIZED;
+                if (L.sized_at) L.sized_at[c] = now;
+            }
+            /* A commit that git did not give (or a failed block) gets size 0, so the UI does not ask for it again
+             * and again. */
+            for (int k = 0; k < L.req_n; k++) {
+                int c = L.req[k];
+                if (c < 0 || c >= L.log->n || (L.log->c[c].flags & GL_SIZED)) continue;
+                GitCommit *gc = &L.log->c[c];
+                gc->files = gc->ins = gc->del = 0;
+                gc->flags |= GL_SIZED;
+                if (L.sized_at) L.sized_at[c] = now;
+            }
+            L.req_n = 0;
+            changed = true;
+        }
+        free(r->sizes);
+    }
+    free(res);
+    if (changed) L.revision++;
+    return changed;
 }

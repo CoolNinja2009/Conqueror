@@ -11,6 +11,7 @@
 #include "sizes.h"
 #include "ui_term.h"
 #include "ui_hashes.h"
+#include "ui_timeline.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -396,6 +397,7 @@ void ui_main(void) {
     bool split = app.split && app.pane2;
     if (!L.liquid) {
         bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel) {
+            ui_timeline_strip(t);   /* the Git timeline, when the folder is in a repository (ui_timeline.c) */
             if (split) panes();
             else if (tab_lists(t)) ui_folder(t);
             else ui_places(t);
@@ -409,6 +411,7 @@ void ui_main(void) {
                 .shadow = L.float_shadow, .animate = L.panel_anim) {
         BareRect panel = bare_this().rect;
         ui_header();
+        ui_timeline_strip(t);   /* the Git timeline, when the folder is in a repository (ui_timeline.c) */
         if (split) panes();
         else pane_content(t, 0);
         ui_term_pane();   /* the terminal, when it is open (ui_term.c) */
@@ -619,6 +622,12 @@ static void menu(Menu which, float width) {
             menu_sep();
             menu_label("Show");
             if (menu_item(BARE_ID("view_length"), "Video Length column", app.show_length, open)) ui_cmd(UC_SHOW_LENGTH, t);
+            if (menu_item(BARE_ID("view_timeline"), "Git timeline", ui_timeline_on(), open)) ui_cmd(UC_TIMELINE, t);
+            if (ui_timeline_in_repo(t) && menu_item(BARE_ID("view_timeline_open"), "Open the Git timeline", false, open)) {
+                const char *arg[1] = { "open" };
+                ui_cmd_run(UC_TIMELINE, t, arg, 1, NULL, 0);
+                app.menu = MENU_NONE;
+            }
             if (menu_item(BARE_ID("view_side"), "Navigation pane", app.sidebar, open)) ui_cmd(UC_SHOW_SIDEBAR, t);
             if (menu_item(BARE_ID("view_prev"), "Preview pane", app.preview, open)) ui_cmd(UC_SHOW_PREVIEW, t);
             if (menu_item(BARE_ID("view_details_pane"), "Details pane", app.details && !app.preview, open)) ui_cmd(UC_SHOW_DETAILS, t);
@@ -778,6 +787,7 @@ void ui_backdrop(void) {
 /* ---- overlays ---------------------------------------------------------------------------------------------- */
 
 void ui_overlays(void) {
+    ui_timeline_overlay();   /* the marks of the Git timeline, its peek card and its menu: under the popups */
     ui_address_popup();
     ui_search_menu();
     /* While a menu is open, a click anywhere else only closes it, as with the system's menus: it

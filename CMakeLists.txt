@@ -166,6 +166,7 @@ add_library(splorer_core STATIC
     src/hashes.c
     src/term.c
     src/git.c
+    src/gitlog.c
     src/recover.c
     src/workspace.c
     src/plugins.c
@@ -222,6 +223,7 @@ add_executable(Conqueror WIN32
     src/ui_fm.c
     src/ui_quick.c
     src/ui_git.c
+    src/ui_timeline.c
     src/ui_term.c
     src/ui_hashes.c
     src/ui_details.c
@@ -239,6 +241,12 @@ add_executable(Conqueror WIN32
 )
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(Conqueror PRIVATE splorer_core bare conq_editor)
+# The shaders of the Git timeline strip (src/ui_timeline.c). Commit the generated header: a machine without glslc
+# and shadercross uses it.
+bare_add_shaders(Conqueror OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/generated/timeline_shaders.h SOURCES
+    src/shaders/timeline.glsl
+    src/shaders/timeline_resolve.glsl
+)
 if(MSVC)
     target_link_options(Conqueror PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO)   # app.rc carries ours
 else()
@@ -433,7 +441,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git recover workspace plugins portable side_tree)
+foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog recover workspace plugins portable side_tree)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

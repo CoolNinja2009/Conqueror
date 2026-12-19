@@ -79,6 +79,8 @@ typedef enum UiCmd {
     UC_GROUP_NONE, UC_GROUP_NAME, UC_GROUP_TYPE, UC_GROUP_DATE, UC_GROUP_SIZE, UC_CHECK_BOXES,
     /* the Details pane (ui_details.c) */
     UC_SHOW_DETAILS,
+    /* the Git timeline (ui_timeline.c) */
+    UC_TIMELINE,
     UC_COUNT
 } UiCmd;
 

@@ -156,6 +156,26 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-19, claude, Git timeline 1: the strip (Milestone 14)
+- Design: `docs/superpowers/specs/2026-12-19-git-timeline-design.md` (approved by the owner), the mockup next to it,
+  and the plan `docs/plans/m14-git-timeline-strip.md`. Words: `docs/notes/git-timeline-wording.md`.
+- Model (`src/gitlog.c`, pure): the log and shortstat parsers, the author colours (12 hues, the owner in the accent),
+  the time scale, the date labels, the lens, the hit test, the groups and the axis motion. `tests/test_gitlog.c`.
+- `src/git.c`: `git_exec` (one run of git.exe with a time limit) and a log service on its own thread (`git_log_*`):
+  pass 1 reads the log and the commits that are not pushed, pass 2 reads the sizes of the commits near the view.
+- Strip (`src/ui_timeline.c`): the row between the command bar and the file list (Normal) or a glass capsule under
+  the header (Liquid). The marks are GPU quads (`src/shaders/timeline.glsl`, `timeline_resolve.glsl`, the header
+  `src/generated/timeline_shaders.h` is committed), drawn into a canvas 12 px larger than the axis above and below.
+  Bare boxes are the fallback. The peek card, the menu and the canvas are drawn from `ui_timeline_overlay()`.
+- Wiring: `UC_TIMELINE` (`:timeline open|show|hide`, Ctrl+Shift+G), View menu items, the setting in Layout, arrows,
+  Enter and Esc on the focused axis (`ui_timeline_keys` in main.c), the saved range per root (`timeline.range:<root>`).
+- Checked: Conqueror builds with no warnings. ctest gitlog, git, commands, check_plat pass. Captures on the fixture
+  (300 commits) in Normal and Liquid: rest, lens, peek card, wheel zoom, menu, click. With 5,000 commits the lens adds
+  no measurable time (UI pass median 3.7 ms with the lens, 4.0 ms without). A crash in that test (a group of more than
+  8 marks read past `TL.group`) is fixed.
+- Open: the large view and the commit edits (tasks 2 and 3). The expand button, a click and Enter show the toast
+  "The large view is not ready." The full ctest suite was not run in this build folder.
+
 ## 2026-12-19, claude, Basic Explorer behaviours that were missing (owner request, not in TASKS.md)
 - Before: a folder dragged to the Pinned section went into the pinned folder. Two audits (keyboard and mouse;
   drag and drop, sidebar, menus) found more gaps. This entry lists the ones that are now done.
