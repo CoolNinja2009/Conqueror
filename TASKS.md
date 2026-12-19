@@ -28,6 +28,10 @@ Rules for every agent:
 - Work in disposable folders under `%TEMP%`. Never run against real user folders.
 - Do not commit. The user commits after claude has reviewed the diff.
 
+- [x] `[claude]` (Codex, owner request) Document and presentation previews with default-app opening. Files: src/doc_preview.c,
+  src/doc_preview.h, src/doc_worker.c, src/plat/plat_doc_pdf.h, src/plat/win/apps/doc_pdf.c, src/ui_panels.c, src/main.c, CMakeLists.txt, cmake/sign_staged.cmake,
+  README.md, THIRD_PARTIES.md, CLAUDE.md and HANDOFF.md.
+
 ## Milestone 1: Navigation (finishing)
 
 - [x] `[freebuff]` **Address bar edge-case tests.** In `tests/test_addr.c` only, add cases for paths
@@ -443,9 +447,9 @@ work); claude starts with accessibility and motion, which need nothing from them
 - [x] `[claude]` Start time: a warm start took 301–339 ms to the first frame, just over the 300 ms aim. It is now
   242–272 ms (see `docs/notes/m5-release-pass.md`).
 
-## Milestones 6 to 17 (after milestone 5)
+## Milestones 6 to 18 (after milestone 5)
 
-The spec's sections "Cross-platform (macOS last)", from "Bare commands in the address bar" to "Cleaner", and its delivery sequence. Don't claim
+The spec's sections "Cross-platform (macOS last)", from "Bare commands in the address bar" to "Open and Save dialogs of other apps", and its delivery sequence. Don't claim
 any task here until milestones 1 to 5 have met their exit criteria. Research tasks may be claimed earlier only if the
 user says so.
 
@@ -578,7 +582,7 @@ dependencies). No `unsafe` outside its Windows-API module.
   join, filters, compression presets, stream copy on keyframes or frame-accurate re-encode.
 - [x] `[claude]` Background export with progress and cancel, never overwriting the original, no partial file on
   failure; the ffmpeg build's notices.
-- [ ] `[claude]` Hardware export (owner request, 2026-12-17): GPU encoders of the bundled ffmpeg (NVENC, Quick Sync,
+- [x] `[claude]` Hardware export (owner request, 2026-12-17): GPU encoders of the bundled ffmpeg (NVENC, Quick Sync,
   AMF, D3D12, Media Foundation) for H.264, HEVC and AV1, found by a test encode, with a fall back to the software
   encoder and GPU decode where it helps.
 
@@ -626,7 +630,7 @@ dependencies). No `unsafe` outside its Windows-API module.
 - [ ] `[claude]` The Appearance page (preview, import, apply, export, named variants, live switching that keeps tabs,
   selection, focus and jobs), the versioned theme package format with its schema, validation and last-working
   fallback, and the Theme SDK's component and command reference with starter themes.
-- [ ] `[claude]` **Nexus, the third built-in theme** (the user's reference: `docs/design/nexus-reference.webp`).
+- [~] `[claude]` (Codex) **Nexus, the third built-in theme** (the user's reference: `docs/design/nexus-reference.webp`).
   Dark neon glass over a deep navy-to-teal backdrop. Tabs read as workspaces with an icon each; the breadcrumb is a
   line of glowing nodes; a large rounded search field with a violet outline. Left: a "Storage orbit" card (a ring
   gauge of the current drive, a read/write sparkline, other drives as small rings) above dynamic filter tag chips,
@@ -639,6 +643,8 @@ dependencies). No `unsafe` outside its Windows-API module.
   as a complete theme, so it starts after the task above and needs the code preview (milestone 10), tags, git
   status and the terminal pane (milestone 14) and the Conqueror network for Share (milestone 9). Where one of those
   isn't there, the theme hides that control rather than showing a dead one.
+  (2026-12-19, Codex: the owner requested Nexus before the SDK. The built-in style works now.
+  See HANDOFF.md for the remaining work.)
 
 ### Milestone 16: Cleaner
 
@@ -706,6 +712,34 @@ Windows (with no change in behaviour), then the macOS backends. The Windows buil
 
 Exit when the macOS build passes the core tests on Apple silicon and on Intel, the checks of each earlier milestone
 that apply to macOS pass on macOS 14 or later, and the Windows build and tests did not change in behaviour.
+
+### Milestone 18: Open and Save dialogs (last)
+
+Owner request, 2026-12-19. Spec section: "Open and Save dialogs of other apps". The design is in
+`docs/plans/m18-file-dialogs.md`. Owner decisions of the same day: a full replacement on Windows (a per-user COM
+registration and a DLL that wraps the real dialog), for Save, Open file, Open several files and Select folder,
+with all that the Windows dialog offers. This milestone comes after the macOS port, so that it covers both
+platforms. Do the steps in the order of section 10 of the design.
+
+- [ ] `[claude]` **Research and spike.** A pass-through DLL that only logs and calls the real dialog. Test which app
+  kinds it reaches (64-bit and 32-bit COM apps, `GetOpenFileName` apps, packaged apps, elevated apps, Office) and
+  record each `FOS_*` flag and each IID that apps ask for. Output: `docs/notes/file-dialogs.md`. Tell the owner if
+  the dialog classes reach much fewer apps than the design expects.
+- [ ] `[claude]` **The dialog DLL.** `src/plat/win/apps/dialog_shim.c`, x64 and x86: the proxy around the real
+  dialog with all its interfaces, the trace, the fault guards and the fallback to the Windows dialog.
+- [ ] `[deepseek]` **Dialog DLL tests.** `tests/test_dialog_shim.c`: load the DLL without a registration and drive
+  each interface, flag and event. Leave failing cases in with `// FAILS:`.
+- [ ] `[claude]` **Protocol and picker model.** `docs/notes/dialog-protocol.md` and `src/picker.c` (filters, default
+  extension, name checks, results), with tests.
+- [ ] `[claude]` **The picker.** `Conqueror.exe --picker`, `src/ui_picker.c`, the warm picker in `ConquerorOpen.exe`:
+  Open, Open several files, Select folder and Save, then the events, the app controls, the item filters and the
+  Save properties. Wording in `docs/notes/m18-dialogs-wording.md`.
+- [ ] `[claude]` **Setting and safety.** The setting, the registration and its undo, the DLL files with the version in
+  the name, the repair at start, the exclusion list and the uninstaller.
+- [ ] `[claude]` **macOS dialog panel.** A Conqueror panel beside the system Open and Save panel (Accessibility API)
+  that moves it to pinned, recent and open folders.
+
+Exit when the criteria of section 11 of the design pass.
 
 ## Distribution
 
