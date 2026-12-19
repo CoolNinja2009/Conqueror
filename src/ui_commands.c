@@ -217,12 +217,16 @@ static const CmdDef table[] = {
     { UC_SIZE_BIN, "sizes", "binary", "Sizes: 1 KB = 1,024 bytes, as Explorer", "Shows sizes with 1 KB as 1,024 bytes, as Explorer does.", "",
       IC_VIEW, 0, { { 0 } }, 0 },
     { UC_LIQUID, "appearance", "liquid", "Appearance: Liquid", "Uses the Liquid appearance.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_NEXUS, "appearance", "nexus", "Appearance: Nexus", "Uses dark panels and luminous folder tiles.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_NORMAL, "appearance", "normal", "Appearance: Normal (Explorer)", "Uses the Normal appearance, as Explorer.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_DARK, "theme", "dark", "Theme: dark", "Uses the dark theme.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_LIGHT, "theme", "light", "Theme: light", "Uses the light theme.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_FOLLOW, "theme", "system", "Theme: follow Windows", "Uses the theme of Windows.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_CLEAR, "glass", "clear", "Glass: clear", "Makes the glass clear.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_FROST, "glass", "frosted", "Glass: frosted", "Makes the glass frosted.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_ICON_GRAPHITE, "icon", "graphite", "App icon: graphite", "Shows the graphite app icon.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_ICON_AMBER, "icon", "amber", "App icon: amber", "Shows the amber app icon.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_ICON_TEAL, "icon", "teal", "App icon: teal", "Shows the teal app icon.", "", IC_COLOR, 0, { { 0 } }, 0 },
 
     /* video */
     { UC_PLAY, "play", NULL, "Play or resume the video", "Plays the selected video from where you stopped, in mpv or VLC.", "", IC_PLAY, SEL,
@@ -339,6 +343,7 @@ static const CmdDef table[] = {
     { UC_CONNECT, "connect", NULL, "Connect to a server",
       "Opens a server (SFTP, FTP, FTPS, WebDAV, S3 or SMB) in a new tab. Without an address, it asks for one.", "",
       IC_NETWORK, 0, { { "address", CMD_ARG_URL, true, false, NULL } }, 1 },
+
     /* the Conqueror network (ui_net.c) */
     { UC_NET, "net", NULL, "Conqueror network",
       "Shows your network identity and who can see you. Before the setup, it sets up the network.", "", IC_NETWORK, 0,
@@ -1329,13 +1334,17 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_SIZE_AUTO: ui_sizes_toggle_auto(); break;
     case UC_SIZE_DEC: app_size_units(false); break;
     case UC_SIZE_BIN: app_size_units(true); break;
-    case UC_LIQUID: app.appear = APPEAR_LIQUID; look_update(); break;
-    case UC_NORMAL: app.appear = APPEAR_NORMAL; look_update(); break;
+    case UC_LIQUID: look_choose(APPEAR_LIQUID); break;
+    case UC_NEXUS: look_choose(APPEAR_NEXUS); break;
+    case UC_NORMAL: look_choose(APPEAR_NORMAL); break;
     case UC_DARK: app.follow_system_theme = false; app.dark = true; look_update(); break;
     case UC_LIGHT: app.follow_system_theme = false; app.dark = false; look_update(); break;
     case UC_FOLLOW: app.follow_system_theme = true; app.dark = shell_dark_mode(); look_update(); break;
     case UC_CLEAR: app.clear_glass = true; look_update(); break;
     case UC_FROST: app.clear_glass = false; look_update(); break;
+    case UC_ICON_GRAPHITE: shell_app_icon_set(APP_ICON_GRAPHITE); break;
+    case UC_ICON_AMBER: shell_app_icon_set(APP_ICON_AMBER); break;
+    case UC_ICON_TEAL: shell_app_icon_set(APP_ICON_TEAL); break;
 
     /* ---- video ---- */
     case UC_PLAY: case UC_PLAY_OVER: {

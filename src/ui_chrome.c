@@ -70,6 +70,12 @@ static void caption_buttons(void) {
 /* ---- tabs ---------------------------------------------------------------------------------- */
 
 static void tab_glyph(const Tab *t, float size, BareColor c) {
+    if (L.nexus) {
+        uint32_t glyph = t->kind == LOC_HOME ? IC_HOME : t->kind == LOC_THISPC ? IC_PC :
+                         t->remote ? IC_NETWORK : t->arc ? IC_ZIP : tab_searching(t) ? IC_SEARCH : IC_FOLDER;
+        ui_icon(glyph, size - 1, t == active_tab() ? L.accent : c);
+        return;
+    }
     BareImage img = t->kind == LOC_HOME ? icons_object("home", size)
                   : t->kind == LOC_THISPC ? icons_object("pc", size) : icons_for_location(t->path, size);
     if (!img && t->kind == LOC_HOME) { ui_icon(IC_HOME, size - 2, c); return; }
@@ -88,7 +94,8 @@ void ui_titlebar(void) {
     float tab_w = slots ? avail / (float)slots : 200;
     if (tab_w > 240) tab_w = 240;
     if (tab_w < 64) tab_w = 64;
-    float h = L.liquid ? 34.0f : 34.0f;
+    float h = 34.0f;
+    if (L.nexus && tab_w > 198) tab_w = 198;
 
     bare_row(.id = BARE_ID("titlebar"), .width = BARE_GROW, .height = L.liquid ? 36.0f : 40.0f, .align = BARE_END,
              .pad = { 0, 0, 0, L.liquid ? 2.0f : 8.0f }, .gap = 4, .window_drag = true,
@@ -102,7 +109,7 @@ void ui_titlebar(void) {
             if (r.w > 0) {
                 if (L.liquid) {
                     bare_box(.id = BARE_ID("tab_knob"), .position = BARE_ABSOLUTE, .x = r.x - strip.x, .y = r.y - strip.y,
-                             .width = r.w, .height = r.h, .radius = r.h / 2, .glass = L.glass_knob,
+                             .width = r.w, .height = r.h, .radius = L.nexus ? 9.0f : r.h / 2, .glass = L.glass_knob,
                              .color = L.dark ? BARE_RGBA(255, 255, 255, 18) : BARE_RGBA(255, 255, 255, 110),
                              .border = 1, .border_color = L.hairline, .shadow = { 0, 6, 18, -4, BARE_RGBA(0, 0, 0, 70) },
                              .passthrough = true, .animate_layout = L.slide, .animate = L.ui);
@@ -122,7 +129,7 @@ void ui_titlebar(void) {
                          .border = tab_hot ? 1.0f : 0, .border_color = L.accent,
                          .a11y = { .role = BARE_ROLE_TAB, .label = t->title, .selected = on, .index = i + 1,
                                    .count = slots },
-                         .align = BARE_CENTER, .radius = L.liquid ? h / 2 : 8,
+                         .align = BARE_CENTER, .radius = L.nexus ? 9.0f : L.liquid ? h / 2 : 8,
                          .hover = { .color = on ? BARE_CLEAR : L.hover }, .animate = L.fast,
                          .animate_layout = L.ui,
                          .cursor = BARE_CURSOR_ARROW) {   /* takes the press, also when active: not a window drag */
@@ -165,7 +172,7 @@ void ui_titlebar(void) {
                 bare_row(.id = BARE_ID("tab_coder"), .width = tab_w, .height = h, .pad = { 0, 12, 0, 12 }, .gap = 8,
                          .a11y = { .role = BARE_ROLE_TAB, .label = "Editor", .selected = coder_on,
                                    .index = app.tab_count + 1, .count = slots },
-                         .align = BARE_CENTER, .radius = L.liquid ? h / 2 : 8,
+                         .align = BARE_CENTER, .radius = L.nexus ? 9.0f : L.liquid ? h / 2 : 8,
                          .hover = { .color = coder_on ? BARE_CLEAR : L.hover }, .animate = L.fast, .animate_layout = L.ui) {
                     BareState s = bare_this();
                     coder_rect = s.rect;
@@ -183,7 +190,7 @@ void ui_titlebar(void) {
                 bare_row(.id = BARE_ID("tab_vedit"), .width = tab_w, .height = h, .pad = { 0, 12, 0, 12 }, .gap = 8,
                          .a11y = { .role = BARE_ROLE_TAB, .label = "Video editor", .selected = vedit_on,
                                    .index = app.tab_count + (coder_tab ? 2 : 1), .count = slots },
-                         .align = BARE_CENTER, .radius = L.liquid ? h / 2 : 8,
+                         .align = BARE_CENTER, .radius = L.nexus ? 9.0f : L.liquid ? h / 2 : 8,
                          .hover = { .color = vedit_on ? BARE_CLEAR : L.hover }, .animate = L.fast, .animate_layout = L.ui) {
                     BareState s = bare_this();
                     vedit_rect = s.rect;
@@ -200,7 +207,7 @@ void ui_titlebar(void) {
                 bare_row(.id = BARE_ID("tab_download"), .width = tab_w, .height = h, .pad = { 0, 6, 0, 12 }, .gap = 8,
                          .a11y = { .role = BARE_ROLE_TAB, .label = "Downloads", .selected = dl_on, .index = slots,
                                    .count = slots },
-                         .align = BARE_CENTER, .radius = L.liquid ? h / 2 : 8,
+                         .align = BARE_CENTER, .radius = L.nexus ? 9.0f : L.liquid ? h / 2 : 8,
                          .hover = { .color = dl_on ? BARE_CLEAR : L.hover }, .animate = L.fast, .animate_layout = L.ui) {
                     BareState s = bare_this();
                     dl_rect = s.rect;
@@ -265,12 +272,18 @@ static bool crumb(BareId id, const char *label, bool last, const wchar_t *dir) {
     return clicked;
 }
 
+static void path_node(void) {
+    if (!L.nexus) { ui_icon(IC_CHEVRON_R, 8, L.faint); return; }
+    bare_box(.width = 10, .height = 1, .color = L.field_border);
+    bare_box(.width = 6, .height = 6, .radius = 3, .color = L.accent, .shadow = {0, 0, 8, 2, L.accent});
+}
+
 static void breadcrumbs(Tab *t) {
     if (t->kind == LOC_HOME || t->kind == LOC_THISPC) {
         ui_icon(t->kind == LOC_HOME ? IC_HOME : IC_PC, 14, L.muted);
         if (t->kind == LOC_THISPC) {
             if (crumb(BARE_ID("crumb_home"), "Home", false, NULL)) tab_go(t, LOC_HOME, NULL, NULL);
-            ui_icon(IC_CHEVRON_R, 8, L.faint);
+            path_node();
         }
         if (crumb(BARE_ID("crumb_last"), t->title, true, NULL)) app_begin_edit();
         return;
@@ -325,18 +338,19 @@ static void breadcrumbs(Tab *t) {
         n++;
     }
     /* Long paths: the last few, after an ellipsis that opens the address for editing. */
-    int show_from = n > 5 ? n - 5 : 0;
+    int limit = L.nexus ? (app.win.x < 1200 ? 1 : 3) : 5;
+    int show_from = n > limit ? n - limit : 0;
     /* the trail under Liquid's title leaves out the folder itself: the title names it */
     int end = trail ? n - 1 : n;
     if (show_from == 0 && t->remote) {
         crumb(BARE_ID("crumb_net"), "Network", false, NULL);   /* remote locations have no page of their own yet */
-        if (end > 0) ui_icon(IC_CHEVRON_R, 8, L.faint);
+        if (end > 0) path_node();
     } else if (show_from == 0) {
         if (crumb(BARE_ID("crumb_pc"), "This PC", false, NULL)) tab_go(t, LOC_THISPC, NULL, NULL);
-        if (end > 0) ui_icon(IC_CHEVRON_R, 8, L.faint);
+        if (end > 0) path_node();
     } else {
         if (crumb(BARE_ID("crumb_more"), "\xE2\x80\xA6", false, NULL)) app_begin_edit();
-        ui_icon(IC_CHEVRON_R, 8, L.faint);
+        path_node();
     }
     for (int i = show_from; i < end; i++) {
         bool last = i == end - 1;
@@ -356,7 +370,7 @@ static void breadcrumbs(Tab *t) {
             tab_go(t, LOC_DIR, go, NULL);
             return;
         }
-        if (!last) ui_icon(IC_CHEVRON_R, 8, L.faint);
+        if (!last) path_node();
     }
 }
 
@@ -908,6 +922,7 @@ static void search_pill(Tab *t, float w) {
     bare_row(.id = BARE_ID("searchbox"), .width = focused || t->filter[0] ? w + 60 : w, .height = 40, .radius = 20,
              .pad = { 0, 8, 0, 14 }, .gap = 8, .align = BARE_CENTER, .clip = true,
              .color = L.field, .border = 1, .border_color = focused ? L.accent : L.field_border,
+             .shadow = L.nexus ? (BareShadow){ 0, 0, 16, 0, BARE_RGBA(158, 98, 255, 76) } : (BareShadow){0},
              .animate = L.fast, .animate_layout = L.ui) {
         search_rect = bare_this().rect;
         ui_icon(IC_SEARCH, 13, focused ? L.accent : L.muted);
@@ -955,6 +970,12 @@ void ui_header(void) {
                     addr_rect = bare_this().rect;
                     address_field(t);
                 }
+            } else if (L.nexus) {
+                bare_row(.id = BARE_ID("title"), .height = 40, .width = BARE_GROW, .align = BARE_CENTER, .clip = true) {
+                    addr_rect = bare_this().rect;
+                    breadcrumbs(t);
+                    if (t->kind == LOC_DIR && !(app.preview && app.win.x >= 900)) ui_git_branch(t, true);
+                }
             } else {
                 /* the title: a click edits the location */
                 bare_row(.id = BARE_ID("title"), .height = 40, .pad = { 0, 10, 0, 4 }, .gap = 10, .align = BARE_CENTER,
@@ -969,7 +990,7 @@ void ui_header(void) {
                     if (s.clicked) app_begin_edit();
                 }
             }
-            bare_row(.id = BARE_ID("trail"), .width = BARE_GROW, .height = 22, .gap = 0, .align = BARE_CENTER,
+            if (!L.nexus) bare_row(.id = BARE_ID("trail"), .width = BARE_GROW, .height = 22, .gap = 0, .align = BARE_CENTER,
                      .clip = true, .opacity = app.editing ? 0.35f : 1.0f, .animate = L.fast) {
                 if (t->kind == LOC_DIR) {
                     trail = true;
@@ -986,6 +1007,6 @@ void ui_header(void) {
                 }
             }
         }
-        search_pill(t, app.win.x > 1100 ? 240.0f : 180.0f);
+        search_pill(t, L.nexus && app.win.x < 1200 ? 150.0f : app.win.x > 1100 ? 240.0f : 180.0f);
     }
 }

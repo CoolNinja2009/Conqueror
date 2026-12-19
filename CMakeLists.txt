@@ -243,6 +243,40 @@ add_executable(Conqueror WIN32
 )
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(Conqueror PRIVATE splorer_core bare conq_editor)
+
+# Document previews run outside the file manager. PDFium is the build without V8 or XFA.
+if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+    FetchContent_Declare(docpdf
+        URL https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8206/pdfium-win-x64.tgz
+        URL_HASH SHA256=6b24b1d1247e2471ef90042546ec8500bffc3d6948b03c367bc148e87dd45489
+        SOURCE_SUBDIR unused)
+    FetchContent_Declare(doczip
+        URL https://codeload.github.com/richgel999/miniz/tar.gz/refs/tags/3.1.0
+        URL_HASH SHA256=09569fc19d060ac9f5999ba9356728c2494ebe6a24ac0eb0a6b6ae3d396cfea6
+        SOURCE_SUBDIR unused)
+    FetchContent_MakeAvailable(docpdf doczip)
+    file(WRITE "${doczip_BINARY_DIR}/miniz_export.h" "#define MINIZ_EXPORT
+")
+    add_executable(ConquerorDoc src/doc_worker.c src/plat/win/apps/doc_pdf.c ${doczip_SOURCE_DIR}/miniz.c
+        ${doczip_SOURCE_DIR}/miniz_zip.c ${doczip_SOURCE_DIR}/miniz_tinfl.c)
+    target_compile_definitions(ConquerorDoc PRIVATE MINIZ_NO_STDIO MINIZ_NO_DEFLATE_APIS)
+    FetchContent_GetProperties(stb)
+    target_include_directories(ConquerorDoc PRIVATE src ${docpdf_SOURCE_DIR}/include ${doczip_SOURCE_DIR} ${doczip_BINARY_DIR} ${stb_SOURCE_DIR})
+    target_link_libraries(ConquerorDoc PRIVATE conqueror_plat "${docpdf_SOURCE_DIR}/lib/pdfium.dll.lib")
+    add_custom_command(TARGET ConquerorDoc POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${docpdf_SOURCE_DIR}/bin/pdfium.dll" "$<TARGET_FILE_DIR:ConquerorDoc>"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${docpdf_SOURCE_DIR}/licenses" "$<TARGET_FILE_DIR:ConquerorDoc>/licenses/pdfium"
+        COMMAND ${CMAKE_COMMAND} -E copy "${docpdf_SOURCE_DIR}/LICENSE" "$<TARGET_FILE_DIR:ConquerorDoc>/licenses/pdfium/LICENSE"
+        COMMAND ${CMAKE_COMMAND} -E copy "${doczip_SOURCE_DIR}/LICENSE" "$<TARGET_FILE_DIR:ConquerorDoc>/licenses/miniz.txt" VERBATIM)
+    target_sources(Conqueror PRIVATE src/doc_preview.c)
+    target_compile_definitions(Conqueror PRIVATE CONQUEROR_DOC_PREVIEW)
+    add_dependencies(Conqueror ConquerorDoc)
+    install(TARGETS ConquerorDoc RUNTIME DESTINATION . COMPONENT app)
+    install(FILES "${docpdf_SOURCE_DIR}/bin/pdfium.dll" DESTINATION . COMPONENT app)
+    install(DIRECTORY "${docpdf_SOURCE_DIR}/licenses/" DESTINATION licenses/pdfium COMPONENT app)
+    install(FILES "${docpdf_SOURCE_DIR}/LICENSE" DESTINATION licenses/pdfium COMPONENT app)
+    install(FILES "${doczip_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME miniz.txt COMPONENT app)
+endif()
 # The shaders of the Git timeline strip (src/ui_timeline.c). Commit the generated header: a machine without glslc
 # and shadercross uses it.
 bare_add_shaders(Conqueror OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/generated/timeline_shaders.h SOURCES
@@ -270,6 +304,17 @@ endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/brand.png")
     target_compile_definitions(Conqueror PRIVATE SPLORER_HAS_BRAND)
     set_property(SOURCE src/app.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/brand.png")
+endif()
+# The other app icons for Settings > Appearance > App icon (amber and teal). Only Conqueror gets them.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/Conqueror-amber.ico" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/Conqueror-teal.ico")
+    target_compile_definitions(Conqueror PRIVATE CONQUEROR_HAS_ICON_CHOICES)
+    set_property(SOURCE src/app.rc APPEND PROPERTY OBJECT_DEPENDS
+                 "${CMAKE_CURRENT_SOURCE_DIR}/res/Conqueror-amber.ico" "${CMAKE_CURRENT_SOURCE_DIR}/res/Conqueror-teal.ico")
+endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/brand-amber.png" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/brand-teal.png")
+    target_compile_definitions(Conqueror PRIVATE CONQUEROR_HAS_BRAND_CHOICES)
+    set_property(SOURCE src/app.rc APPEND PROPERTY OBJECT_DEPENDS
+                 "${CMAKE_CURRENT_SOURCE_DIR}/res/brand-amber.png" "${CMAKE_CURRENT_SOURCE_DIR}/res/brand-teal.png")
 endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/icons.pack")
     target_compile_definitions(Conqueror PRIVATE CONQUEROR_HAS_ICON_PACK)

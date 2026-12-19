@@ -8,10 +8,12 @@
 #include "ui_plugins.h"
 #include "icons.h"
 #include "ui_tags.h"
+#include "ui_git.h"
 #include "db.h"
 #include "rpath.h"
 #include "side_tree.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -109,6 +111,8 @@ static void section(const char *label) {
 
 static BareId side_current;
 
+static BareImage orbit_ring(int slot, int used);
+
 BareId ui_side_current(void) { return side_current; }
 
 static bool item(const Item *it, int index, bool selected) {
@@ -175,7 +179,10 @@ static bool item(const Item *it, int index, bool selected) {
             if (it->pinned) ui_ctx_pin(it->path);
             else ui_ctx_path(it->path, true);
         }
-        if (it->image) bare_box(.width = 18, .height = 18, .image = it->image);
+        if (L.nexus && it->used >= 0 && it->path && it->path[0] >= L'A' && it->path[0] <= L'Z') {
+            int used = (int)(it->used * 100 + 0.5f);
+            bare_box(.width = 22, .height = 22, .image = orbit_ring(it->path[0] - L'A' + 1, used));
+        } else if (it->image) bare_box(.width = 18, .height = 18, .image = it->image);
         else ui_icon(it->glyph, 15, it->enabled ? (selected && L.liquid ? L.text : L.muted) : L.faint);
         bare_column(.width = BARE_GROW, .gap = 5) {
             bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER) {
@@ -190,7 +197,7 @@ static bool item(const Item *it, int index, bool selected) {
                               .color = it->used > 0.85f ? ui_fill_color(it->used) : L.faint, .shadow = L.text_shadow);
                 }
             }
-            if (L.liquid && it->used >= 0) {   /* how full the drive is, at a glance: a hairline meter */
+            if (L.liquid && !L.nexus && it->used >= 0) {   /* how full the drive is, at a glance: a hairline meter */
                 BareColor fill = ui_fill_color(it->used);
                 bare_row(.width = BARE_GROW, .height = 2, .radius = 1, .color = L.track) {
                     bare_box(.width = BARE_PERCENT(it->used * 100), .height = 2, .radius = 1, .color = fill);
@@ -245,9 +252,98 @@ static void tree_rows(const wchar_t *path, int depth, Tab *t, bool can_select) {
     }
 }
 
+/* A cached two-colour gauge. Only a change in the percentage needs a new texture. */
+static BareImage orbit_ring(int slot, int used) {
+    static BareImage rings[27];
+    static int previous[27];
+    BareImage ring = rings[slot];
+    if (ring && previous[slot] == used) return ring;
+    static BareColor px[192][192];
+    for (int y = 0; y < 192; y++) for (int x = 0; x < 192; x++) {
+        float u = x - 95.5f, v = y - 95.5f;
+        float d = fabsf(sqrtf(u*u + v*v) - 84);
+        float a = atan2f(u, -v) / 6.2831853f;
+        if (a < 0) a += 1;
+        bool lit = a * 100 < used;
+        BareColor c = lit ? BARE_RGB(178 - 100*a, 137 + 108*a, 255) : BARE_RGB(55, 71, 88);
+        c.a = d <= 5 ? 255 : d < 6 ? (uint8_t)((6-d)*255) : lit && d < 12 ? (uint8_t)((12-d)*7) : 0;
+        px[y][x] = c;
+    }
+    if (ring) bare_image_update(ring, px);
+    else ring = bare_image_from_pixels(192, 192, px);
+    rings[slot] = ring;
+    previous[slot] = used;
+    return ring;
+}
+
+static void nexus_storage(Tab *t, Drive *drives, int dn) {
+    if (!t || t->kind != LOC_DIR || !t->path) return;
+    bare_row(.width = BARE_GROW, .height = 42, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 4) {
+        if (ui_icon_button(BARE_ID("nx_home"), IC_HOME, true, "Home").clicked) ui_cmd(UC_GO_HOME, t);
+        if (ui_icon_button(BARE_ID("nx_spaces"), IC_TILES, true, "Workspaces").clicked) ui_cmd(UC_WS_SHOW, t);
+        if (ui_icon_button(BARE_ID("nx_net"), IC_NETWORK, true, "Conqueror network").clicked) ui_cmd(UC_NET, t);
+        if (ui_git_column_shown(t)) {
+            if (ui_icon_button(BARE_ID("nx_git"), IC_HISTORY, true, "Git timeline").clicked) ui_cmd(UC_TIMELINE, t);
+        } else if (ui_icon_button(BARE_ID("nx_pc"), IC_PC, true, "This PC").clicked) ui_cmd(UC_GO_PC, t);
+    }
+    for (int i = 0; i < dn; i++) {
+        Drive *d = &drives[i];
+        if (!d->ready || !d->total || _wcsnicmp(d->root, t->path, 3)) continue;
+        int used = (int)(100.0 * (1.0 - (double)d->free / d->total) + 0.5);
+        char pct[16], free_size[32], available[64];
+        fmt_size(free_size, sizeof free_size, d->free);
+        snprintf(pct, sizeof pct, "%d%%", used);
+        snprintf(available, sizeof available, "%s free", free_size);
+        bare_column(.width = BARE_GROW, .padding = 10, .gap = 5, .radius = 12, .color = L.card,
+                    .align = BARE_CENTER, .border = 1, .border_color = L.hairline) {
+            bare_text("STORAGE ORBIT", .font = app.font, .size = 11, .letter_spacing = 1.4f, .color = L.muted);
+            bare_stack(.width = 116, .height = 116, .align = BARE_CENTER, .image = orbit_ring(0, used)) {
+                bare_column(.align = BARE_CENTER, .gap = 2) {
+                    bare_text(pct, .font = app.display, .size = 23, .color = L.text);
+                    bare_text(available, .font = app.font, .size = 10, .color = L.muted);
+                }
+            }
+            bare_text(d->label, .font = app.font, .size = 12, .color = L.text, .nowrap = true, .ellipsis = true);
+        }
+        break;
+    }
+    if (!t->arc && !tab_searching(t)) {
+        static uint64_t revision = UINT64_MAX;
+        static char names[4][TAG_NAME];
+        static int count;
+        if (revision != tags_revision()) {
+            revision = tags_revision();
+            count = tags_all(names, NULL, 4);
+        }
+        if (count) bare_text("Filter tags", .font = app.font, .size = 12, .color = L.muted);
+        for (int i = 0; i < count; i++) {
+            char term[96], label[96];
+            snprintf(term, sizeof term, strchr(names[i], ' ') ? "tag:\"%s\"" : "tag:%s", names[i]);
+            snprintf(label, sizeof label, "#%s", names[i]);
+            bool on = ui_tags_filter_has(t, term);
+            bare_row(.id = BARE_IDI("nx_tag", i), .pad = {4, 10, 4, 10}, .radius = 12,
+                     .focusable = true, .border = 1, .border_color = L.hue[i], .color = on ? L.sel : L.card,
+                     .hover = { .color = L.hover }, .a11y = { .role = BARE_ROLE_BUTTON, .label = label }) {
+                if (bare_this().clicked || (bare_this().focused && bare_key_pressed(BARE_KEY_ENTER))) ui_tags_filter_toggle(t, term);
+                bare_text(label, .font = app.font, .size = 12, .color = L.text, .nowrap = true, .ellipsis = true);
+            }
+        }
+    }
+    bare_box(.height = 8);
+}
+
+bool ui_sidebar_visible(void) {
+    if (!app.sidebar || app.win.x < 820) return false;
+    /* Leave enough space for the address field when Inspect is open. */
+    if (L.nexus && (app.preview || app.details) && app.win.x >= 900 && !ui_coder_shown() &&
+        !ui_vedit_shown() && !ui_download_shown() && !ui_tools_shown())
+        return app.win.x >= 1080;
+    return true;
+}
+
 void ui_sidebar(void) {
     Tab *t = active_tab();
-    bool show = app.sidebar && app.win.x >= 820;
+    bool show = ui_sidebar_visible();
     float w = ui_edge_w(UI_EDGE_SIDEBAR);   /* the user drags its right edge (ui_edges.c) */
     static Drive drives[26];
     int dn = shell_drives(drives, 26);
@@ -304,12 +400,12 @@ void ui_sidebar(void) {
     bool more_below = false;   /* the list runs past the foot of the pane */
     bare_column(.id = BARE_ID("sidebar"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
                 .radius = L.radius, .glass = L.liquid && show ? L.glass_panel : (BareGlass){ 0 },
-                .color = L.liquid ? (show ? L.panel : BARE_CLEAR) : L.side,
+                .color = L.liquid ? (show ? (L.nexus ? L.side : L.panel) : BARE_CLEAR) : L.side,
                 .border = L.liquid && show ? 1.0f : 0, .border_color = L.hairline,
                 .shadow = L.liquid && show ? L.float_shadow : (BareShadow){ 0 },
                 .animate = L.panel_anim, .animate_layout = ui_edge_anim(UI_EDGE_SIDEBAR, L.panel_anim)) {
         if (show) ui_edge_panel(UI_EDGE_SIDEBAR, bare_this().rect, L.liquid ? 10.0f : 0);
-        if (L.liquid) {
+        if (L.liquid && !L.nexus) {
             /* The wordmark: the tile and the name in capitals on a plate, the same width as the selection pills
              * below. The tile's centre lines up with the nav icons, and the name with their labels, so the header
              * and the list share one grid. Like the tab strip beside it, it drags the window. */
@@ -327,11 +423,9 @@ void ui_sidebar(void) {
                          .shadow = { 0, 1, 3, 0, BARE_RGBA(0, 0, 0, L.dark ? 70 : 18) },
                          .a11y = { .role = BARE_ROLE_TEXT, .label = "Conqueror" }) {
                     BareImage brand = shell_brand();
-                    /* radius: the tile's own rounding, so its shadow is rounded too and not a square. The thin
-                     * light edge is the same highlight the glass panels have. */
-                    if (brand) bare_box(.width = 24, .height = 24, .radius = 6, .image = brand, .border = 1,
-                                        .border_color = BARE_RGBA(255, 255, 255, L.dark ? 36 : 90),
-                                        .shadow = { 0, 2, 6, -2, BARE_RGBA(0, 0, 0, L.dark ? 110 : 55) });
+                    /* The app icon (Settings > Appearance > App icon): an open folder with no tile, so it has no
+                     * border or shadow of its own. */
+                    if (brand) bare_box(.width = 24, .height = 24, .image = brand);
                     else bare_stack(.width = 24, .height = 24, .radius = 6, .align = BARE_CENTER, .glass = L.glass_knob,
                                .color = L.dark ? BARE_RGBA(255, 255, 255, 16) : BARE_RGBA(255, 255, 255, 140),
                                .border = 1, .border_color = L.hairline, .shadow = { 0, 4, 12, -2, BARE_RGBA(0, 0, 0, 60) }) {
@@ -355,6 +449,7 @@ void ui_sidebar(void) {
             more_below = item_rects[last].h > 0 && item_rects[last].y + item_rects[last].h > col.y + col.h + 1;
             ui_nav_reveal(NAV_SIDE, BARE_ID("side_scroll"));
             ui_dnd_clip(col);
+            if (L.nexus && show) nexus_storage(t, drives, dn);
             /* the selection surface, behind the items: it slides when the location changes */
             if (use_tree || (sel >= 0 && item_rects[sel].w > 0)) {
                 BareRect r = use_tree ? tree_rect : item_rects[sel];

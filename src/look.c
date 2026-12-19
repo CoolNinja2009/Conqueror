@@ -1,4 +1,4 @@
-/* look.c: the two appearances and the small widgets they share.
+/* look.c: the three appearances and the small widgets they share.
  *
  * Liquid: the window is a pane of glass. The live desktop is drawn behind
  * everything (bare_window_backdrop) and every surface is glass that bends and
@@ -19,6 +19,7 @@
  * Animation effects, or Settings > Appearance > Motion) makes them all instant. Liquid's opaque glass keeps
  * the shapes and drops the desktop behind them. */
 #include "app.h"
+#include "db.h"
 
 #include <math.h>
 #include <string.h>
@@ -88,11 +89,44 @@ static double contrast(BareColor a, BareColor b) {
     return x > y ? x / y : y / x;
 }
 
+/* A command can arrive inside the address field. Finish that frame with
+ * one layout so that Bare gets each navigation control exactly once. */
+static bool pending;
+static Appearance requested;
+
+void look_choose(Appearance style) {
+    requested = style;
+    pending = true;
+    app_wake();
+}
+
+void look_apply_pending(void) {
+    if (!pending) return;
+    pending = false;
+    if (requested == app.appear) return;
+    bool nexus = requested == APPEAR_NEXUS;
+    if ((app.appear == APPEAR_NEXUS) != nexus) {
+        if (!app.details)
+            app.preview = nexus ? db_get_bool("nexus_inspect", true) : db_get_bool("preview_pane", false);
+        /* The theme default never overwrites a saved folder view. */
+        for (int i = 0; i <= app.tab_count; i++) {
+            Tab *t = i == app.tab_count ? app.pane2 : app.tabs[i];
+            if (t && t->kind == LOC_DIR && t->view_from == VIEW_FROM_NONE) {
+                t->mode = nexus ? VIEW_TILES : VIEW_DETAILS;
+                t->reveal = true;
+            }
+        }
+    }
+    app.appear = requested;
+    look_update();
+}
+
 void look_update(void) {
     Look l;
     memset(&l, 0, sizeof l);
-    l.liquid = app.appear == APPEAR_LIQUID && !app.high_contrast;
-    l.dark = app.dark;
+    l.nexus = app.appear == APPEAR_NEXUS && !app.high_contrast;
+    l.liquid = (app.appear == APPEAR_LIQUID || l.nexus) && !app.high_contrast;
+    l.dark = l.nexus || app.dark;
     BareColor accent = shell_accent();
 
     if (l.liquid) {
@@ -248,6 +282,25 @@ void look_update(void) {
             /* Not the text colour: the knob of an off switch is the text colour, and must show on the track. */
             l.track = mix(shell_contrast()->window, l.text, 0.25f);
         }
+    }
+    if (l.nexus) {
+        l.window = rgba(9, 14, 23, 255);
+        l.panel = rgba(10, 16, 25, 222);
+        l.side = rgba(23, 33, 45, 242);
+        l.field = rgba(37, 47, 64, 234);
+        l.field_border = rgba(175, 143, 255, 225);
+        l.accent = l.rail = l.sel_border = rgba(104, 227, 254, 255);
+        l.sel = rgba(43, 92, 117, 200);
+        l.sel_hover = rgba(54, 105, 134, 210);
+        l.accent_soft = rgba(112, 185, 254, 48);
+        l.hairline = l.card_border = rgba(158, 196, 225, 56);
+        l.card = rgba(36, 48, 62, 219);
+        l.muted = rgba(190, 209, 225, 255);
+        l.faint = rgba(151, 172, 194, 255);
+        l.radius = 14;
+        l.glass_panel = l.glass_bar = l.glass_knob = (BareGlass){ 0 };
+        l.glass_menu.tint = rgba(19, 28, 42, 235);
+        l.float_shadow = (BareShadow){ 0, 7, 24, 0, rgba(0, 0, 0, 88) };
     }
     bool calm = app.reduced_motion;
     l.fast = calm ? BARE_INSTANT : BARE_EASE(0.12f, BARE_EASE_OUT);

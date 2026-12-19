@@ -12,7 +12,11 @@
 #include "ui_term.h"
 #include "ui_hashes.h"
 #include "ui_timeline.h"
+#include "ui_git.h"
+#include "ui_tags.h"
+#include "doc_preview.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -197,6 +201,18 @@ static void status_line(Tab *t) {
         if (tab_searching(t))
             bare_text("Ctrl+Enter opens the folder", .font = app.font, .size = 12, .color = L.faint, .nowrap = true);
         bare_box(.width = BARE_GROW);
+        if (L.nexus && t->kind == LOC_DIR && t->path && !t->remote && app.win.x >= 1200) {
+            Drive drives[26];
+            int n = shell_drives(drives, countof(drives));
+            for (int i = 0; i < n; i++) {
+                if (!drives[i].ready || _wcsnicmp(t->path, drives[i].root, 3)) continue;
+                char size[32], label[64];
+                fmt_size(size, sizeof size, drives[i].free);
+                snprintf(label, sizeof label, "%c: %s free", (char)drives[i].root[0], size);
+                bare_text(label, .font = app.font, .size = 12, .color = L.faint, .nowrap = true);
+                break;
+            }
+        }
         if (tab_lists(t)) {
             for (int m = 0; m < 2; m++) {
                 bool on = (int)t->mode == m;
@@ -245,7 +261,7 @@ static void dock_sep(void) { bare_box(.width = 1, .height = 24, .color = L.hairl
 
 static void dock(Tab *t, BareRect panel) {
     bool dir = t->kind == LOC_DIR;
-    int selected = dir ? t->sel.count : 0;
+    int selected = dir && !L.nexus ? t->sel.count : 0;
     bare_row(.position = BARE_ABSOLUTE, .y = panel.h > 0 ? panel.h - 66 : 0, .width = BARE_GROW, .justify = BARE_CENTER,
              .passthrough = true, .opacity = panel.h > 0 ? 1.0f : BARE_ZERO) {
         bare_row(.id = BARE_ID("dock"), .height = 50, .pad = { 0, 6, 0, 6 }, .gap = 2, .align = BARE_CENTER, .radius = 25,
@@ -298,6 +314,17 @@ static void dock(Tab *t, BareRect panel) {
                 BareState dd = dock_button_help(BARE_ID("cmd_arc_del"), IC_DELETE, ui_arc_can_delete(t), false, "Delete", del);
                 if (dd.clicked) ui_arc_delete(t);
                 ui_arc_tip(BARE_ID("cmd_arc_del"), dd, del);
+            } else if (L.nexus) {
+                if (dock_button(BARE_ID("cmd_new"), IC_ADD, ui_ops_can_new(t), false, "New folder").clicked) ui_cmd(UC_NEW_FOLDER, t);
+                if (panel.w > 470) {
+                    if (dock_button(BARE_ID("cmd_cut"), IC_CUT, ui_xfer_can_copy(t), false, "Cut").clicked) ui_cmd(UC_CUT, t);
+                    if (dock_button(BARE_ID("cmd_copy"), IC_COPY, ui_xfer_can_copy(t), false, "Copy").clicked) ui_cmd(UC_COPY, t);
+                    if (dock_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), false, "Paste").clicked) ui_cmd(UC_PASTE, t);
+                    if (dock_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), false, "Delete").clicked) ui_cmd(UC_DELETE, t);
+                }
+                if (dir && !t->remote && panel.w > 365 && dock_button(BARE_ID("nx_term"), IC_CMD, true, ui_term_height() > 0, "Terminal").clicked)
+                    ui_cmd(UC_TERM_PANE, t);
+                if (dock_button(BARE_ID("nx_settings"), IC_SETTINGS, true, false, "Settings").clicked) ui_cmd(UC_SETTINGS, t);
             } else {
                 if (dock_button(BARE_ID("cmd_new"), IC_ADD, ui_ops_can_new(t), false, "New folder").clicked) ui_ops_new_folder(t);
                 dock_sep();
@@ -416,6 +443,10 @@ void ui_main(void) {
         else pane_content(t, 0);
         ui_term_pane();   /* the terminal, when it is open (ui_term.c) */
         panel.h -= ui_term_height();   /* the dock stays above the terminal */
+        if (L.nexus) {
+            status_line(t);
+            panel.h -= 26;
+        }
         dock(t, panel);
     }
 }
@@ -446,20 +477,44 @@ void ui_preview(void) {
     bool copy_busy = show && !det && e && t->arc && !copy && ui_arc_preview_busy(t, e);
     /* a text file (by its content): the editor draws the pane (ui_coder.c) */
     bool coder = ui_coder_preview_wants(t, e, show && !det, copy, copy_busy);
+#ifdef CONQUEROR_DOC_PREVIEW
+    bool try_doc = show && !det && !coder && e && !fs_is_dir(e) && !t->remote;
+    if (!try_doc) doc_preview_clear();
+#endif
     if (!L.liquid && show) bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);
     bare_column(.id = BARE_ID("preview"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
                 .a11y = { .role = show ? BARE_ROLE_PANE : BARE_ROLE_NONE, .label = det ? "Details" : "Preview" },
                 .radius = L.radius, .glass = L.liquid && show ? L.glass_panel : (BareGlass){ 0 },
-                .color = L.liquid ? (show ? L.panel : BARE_CLEAR) : L.panel,
+                .color = L.liquid ? (show ? (L.nexus ? L.side : L.panel) : BARE_CLEAR) : L.panel,
                 .border = L.liquid && show ? 1.0f : 0, .border_color = L.hairline,
                 .shadow = L.liquid && show ? L.float_shadow : (BareShadow){ 0 },
                 .animate = L.panel_anim, .animate_layout = ui_edge_anim(UI_EDGE_PREVIEW, L.panel_anim)) {
         if (show) ui_edge_panel(UI_EDGE_PREVIEW, bare_this().rect, L.liquid ? 10.0f : 0);
+        if (L.nexus && show && !det) {
+            bare_row(.width = BARE_GROW, .height = 40, .padding = 12, .gap = 8, .align = BARE_CENTER, .color = L.card) {
+                ui_icon(IC_PREVIEW, 14, L.accent);
+                bare_text("INSPECT", .font = app.font, .size = 12, .letter_spacing = 1.6f, .color = L.text);
+                if (t && t->kind == LOC_DIR && !app.editing) ui_git_branch(t, true);
+            }
+        }
         if (det) {
             if (show) ui_details_draw(t, e, w);
         } else if (coder) ui_coder_preview_draw();
         else bare_column(.width = w, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .padding = 18, .gap = 14) {
-            if (!e) {
+            if (!e && L.nexus && show && t && t->kind == LOC_DIR) {
+                char summary[256];
+                ui_summary(t, summary, sizeof summary);
+                bare_column(.width = BARE_GROW, .gap = 10, .padding = 14, .radius = 12,
+                            .color = L.panel, .border = 1, .border_color = L.hairline) {
+                    ui_icon(IC_FOLDER, 28, L.accent);
+                    bare_text(t->title, .font = app.display, .size = 18, .color = L.text, .max_lines = 2, .ellipsis = true);
+                    bare_text(summary, .font = app.font, .size = 13, .color = L.muted);
+                }
+                bare_text("Select a file to inspect its contents.", .font = app.font, .size = L.font, .color = L.muted);
+                meta("Quick look", "Space");
+                meta("Command palette", "Ctrl+K");
+                meta("Toggle Inspect", "Alt+P");
+            } else if (!e) {
                 bare_column(.width = BARE_GROW, .height = 300, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 10) {
                     ui_icon(IC_PREVIEW, 30, L.faint);
                     bare_text("Select a file to preview it", .font = app.font, .size = L.font, .color = L.muted,
@@ -488,6 +543,27 @@ void ui_preview(void) {
                 float pw = w - 36, ph = pw * 0.75f;
                 int dw = ((int)(pw * k) + 63) / 64 * 64;
                 BareImage img = pic ? bare_picture(t->arc ? copy8 : p, .width = dw, .height = dw * 3 / 4, .still = true) : 0;
+#ifdef CONQUEROR_DOC_PREVIEW
+                const DocPreview *doc = try_doc ? doc_preview(t->arc ? copy : wp, e->size, e->mtime) : NULL;
+                BareImage page = doc ? doc->image : 0;
+                if (try_doc && (!t->arc || copy) && (!_stricmp(x, "ppt") || !_stricmp(x, "pps"))) {
+                    bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
+                    page = bare_picture(t->arc ? copy8 : p, .width = dw, .poster = true, .still = true, .cached_only = cloud);
+                }
+                BareVec2 dims = page ? bare_image_size(page) : (BareVec2){0};
+                if (dims.x > 0 && dims.y > 0) {
+                    float scale = fminf(pw / dims.x, app.win.y * 0.55f / dims.y);
+                    bare_row(.width = BARE_GROW, .justify = BARE_CENTER) {
+                        bare_box(.width = dims.x * scale, .height = dims.y * scale, .image = page,
+                                 .shadow = { 0, 4, 12, 0, BARE_RGBA(0, 0, 0, 60) });
+                    }
+                } else if (doc && doc->text[0]) {
+                    bare_column(.width = BARE_GROW, .padding = 14, .radius = 6, .color = L.panel,
+                                .border = 1, .border_color = L.hairline) {
+                        bare_text(doc->text, .font = app.font, .size = 14, .color = L.text, .max_lines = 12, .ellipsis = true);
+                    }
+                } else
+#endif
                 bare_stack(.width = BARE_GROW, .height = ph, .align = BARE_CENTER) {
                     if (img) bare_box(.width = pw, .height = ph, .radius = L.liquid ? 14.0f : 4.0f, .image = img,
                                       .image_fit = BARE_FIT_COVER, .shadow = { 0, 8, 22, 0, BARE_RGBA(0, 0, 0, 80) });
@@ -506,6 +582,20 @@ void ui_preview(void) {
                 meta("Size", size);
                 meta("Modified", when);
                 meta("Location", where);
+            }
+        }
+        if (L.nexus && show && !det && e && !t->remote && !t->arc && tab_selected(t, e->id) && t->sel.count == 1) {
+            bare_column(.width = BARE_GROW, .padding = 12, .gap = 6, .color = L.card) {
+                TagInfo tags;
+                if (ui_tags_of(t, e, &tags) && tags.tags[0])
+                    bare_text(tags.tags, .font = app.font, .size = 12, .color = L.accent, .nowrap = true, .ellipsis = true);
+                if (ui_button(BARE_ID("nx_code"), IC_CMD, "Open in VS Code", true, false).clicked) ui_cmd(UC_CODE, t);
+                if (ui_git_column_shown(t) && ui_button(BARE_ID("nx_history"), IC_HISTORY, "Commit history and diffs", true, false).clicked) {
+                    const char *action[] = { "open" };
+                    ui_cmd_run(UC_TIMELINE, t, action, 1, NULL, 0);
+                }
+                if (ui_ops_can_share(t) && ui_button(BARE_ID("nx_share"), IC_SHARE, "Share", true, false).clicked)
+                    ui_cmd(UC_SHARE, t);
             }
         }
     }
@@ -764,6 +854,19 @@ static void review_sheet(void) {
 /* ---- the light behind the glass ------------------------------------------------------------------------- */
 
 void ui_backdrop(void) {
+    if (L.nexus) {
+        static BareImage sky;
+        if (!sky) {
+            BareColor pixels[64][64];
+            for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
+                int teal = (63 - x) * (63 - y) / 64, violet = x * y / 64;
+                pixels[y][x] = BARE_RGB(9 + violet / 2, 16 + teal, 31 + teal + violet);
+            }
+            sky = bare_image_from_pixels(64, 64, pixels);
+        }
+        bare_box(.position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW, .image = sky, .passthrough = true);
+        return;
+    }
     /* Until the desktop picture arrives (or where there is none): three soft lights in the accent's family. */
     BareColor a = L.accent;
     BareColor b = L.dark ? BARE_RGB(236, 72, 153) : BARE_RGB(255, 150, 200);

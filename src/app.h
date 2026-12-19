@@ -42,10 +42,10 @@ static inline BareState ui_input_(char *buf, int cap, BareInput *in, const char 
 
 /* ---- looks (look.c) --------------------------------------------------------------- */
 
-typedef enum Appearance { APPEAR_LIQUID = 0, APPEAR_NORMAL } Appearance;
+typedef enum Appearance { APPEAR_LIQUID = 0, APPEAR_NORMAL, APPEAR_NEXUS } Appearance;
 
 typedef struct Look {
-    bool liquid, dark;
+    bool liquid, dark, nexus;
     BareColor text, muted, faint, accent, on_accent;
     BareColor window;               /* Normal: the window; Liquid: the fallback behind the glass */
     BareColor chrome;               /* Normal: tab strip */
@@ -83,6 +83,8 @@ typedef struct Look {
 
 extern Look L;
 float ui_pivot(float at, float from, float size);   /* .pivot: where `at` is in a box from `from`, 0 to 1 */
+void look_choose(Appearance style);
+void look_apply_pending(void);
 void look_update(void);             /* from app.appear, app.dark, accent, motion and contrast settings */
 void look_focus_ring(bool field);    /* field: the focused text field shows focus itself (no ring) */
 
@@ -190,7 +192,10 @@ typedef struct Recent {
 } Recent;
 int shell_recent(Recent *out, int max);   /* newest first, files only; cached for a few seconds */
 
-BareImage shell_brand(void);           /* the app icon, embedded (0 if the build has none) */
+/* The app icons. Graphite is the icon of the program file; the App icon setting can put another on the window. */
+enum { APP_ICON_GRAPHITE, APP_ICON_AMBER, APP_ICON_TEAL, APP_ICON_COUNT };
+BareImage shell_brand(void);           /* app.app_icon's brand image, embedded (0 if the build has none) */
+void shell_app_icon_set(int icon);     /* sets app.app_icon (APP_ICON_*) and puts that icon on the window */
 bool shell_dark_mode(void);
 BareColor shell_accent(void);
 bool shell_reduced_motion(void);
@@ -463,6 +468,7 @@ typedef struct App {
     bool show_length;
     bool size_binary;               /* sizes in 1,024s, as Explorer; default 1,000s (fmt_size_units) */
     bool live_glass;                /* Liquid: the backdrop follows every change behind (bare_window_backdrop_live) */
+    int app_icon;                   /* APP_ICON_*: the icon on the window and beside the wordmark */
 
     BareFont font, font_semibold, icons;
     BareFont display;               /* headings, section labels, figures */
@@ -563,6 +569,7 @@ void app_wake(void);                 /* thread-safe */
 
 void ui_titlebar(void);              /* tabs and window buttons */
 void ui_toolbar(void);               /* back, forward, up, refresh, address, search */
+bool ui_sidebar_visible(void);
 void ui_sidebar(void);
 void ui_main(void);                  /* command bar, the folder, status line */
 void ui_preview(void);

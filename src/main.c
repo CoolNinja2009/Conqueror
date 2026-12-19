@@ -14,6 +14,7 @@
 #include "db.h"
 #include "icons.h"
 #include "posters.h"
+#include "doc_preview.h"
 #include "ui_tags.h"
 #include "ui_fm.h"
 #include "ui_quick.h"
@@ -467,7 +468,7 @@ static bool alt(void) { return bare_key_down(BARE_KEY_ALT); }
 static void cycle_focus(bool back) {
     app_end_edit();
     int stops[5], n = 0, at = 0;
-    if (app.sidebar && app.win.x >= 820) stops[n++] = -1;   /* ui_sidebar hides it in a narrower window */
+    if (ui_sidebar_visible()) stops[n++] = -1;   /* ui_sidebar hides it in a narrower window */
     stops[n++] = 0;
     if (app.split && app.pane2) stops[n++] = 1;
     if (ui_coder_focus_stop()) stops[n++] = 2;
@@ -648,7 +649,7 @@ static void shortcuts(void) {
             bare_key_pressed(BARE_KEY_RIGHT))
             bare_focus(0);
     }
-    if (app.nav_side && (!app.sidebar || app.win.x < 820)) app.nav_side = false;   /* the sidebar is hidden now */
+    if (app.nav_side && !ui_sidebar_visible()) app.nav_side = false;   /* the sidebar is hidden now */
     if (app.nav_side) {   /* the sidebar has the keys: Esc goes back to the files */
         if (bare_key_pressed(BARE_KEY_ESCAPE)) app.nav_side = false;
         else ui_nav_keys(NAV_SIDE);
@@ -666,6 +667,7 @@ typedef struct Saved {
     bool follow, dark, clear_glass, opaque_glass, show_hidden, preview, sidebar, restore;
     int motion;
     bool show_length, size_binary, live_glass;
+    int app_icon;
     bool details;
     float col_w[COL_COUNT];
 } Saved;
@@ -677,14 +679,14 @@ static const char *col_keys[COL_COUNT] = { "columns.name", "columns.modified", "
 static Saved now_chosen(void) {
     Saved s = { app.appear, app.follow_system_theme, app.dark, app.clear_glass, app.opaque_glass, app.show_hidden,
                 app.preview, app.sidebar, app.restore_session, app.motion, app.show_length, app.size_binary,
-                app.live_glass, app.details, { 0 } };
+                app.live_glass, app.app_icon, app.details, { 0 } };
     memcpy(s.col_w, app.col_w, sizeof s.col_w);
     return s;
 }
 
 void settings_load(void) {
     char v[32];
-    if (db_get_text("appearance", v, sizeof v)) app.appear = !strcmp(v, "normal") ? APPEAR_NORMAL : APPEAR_LIQUID;
+    if (db_get_text("appearance", v, sizeof v)) app.appear = !strcmp(v, "normal") ? APPEAR_NORMAL : !strcmp(v, "nexus") ? APPEAR_NEXUS : APPEAR_LIQUID;
     if (db_get_text("theme", v, sizeof v)) {
         app.follow_system_theme = strcmp(v, "dark") != 0 && strcmp(v, "light") != 0;
         app.dark = app.follow_system_theme ? shell_dark_mode() : !strcmp(v, "dark");
@@ -703,13 +705,15 @@ void settings_load(void) {
     if (app.icon_size < ICONS_MEDIUM || app.icon_size > ICONS_EXTRA_LARGE) app.icon_size = ICONS_LARGE;
     app.check_boxes = db_get_bool("item_checkboxes", false);
     ui_files_load_columns();
-    app.preview = db_get_bool("preview_pane", app.preview);
+    app.preview = app.appear == APPEAR_NEXUS ? db_get_bool("nexus_inspect", true) : db_get_bool("preview_pane", app.preview);
     app.details = db_get_bool("details_pane", app.details) && !app.preview;
     app.sidebar = db_get_bool("navigation_pane", app.sidebar);
     app.restore_session = db_get_bool("restore_session", app.restore_session);
     app.show_length = db_get_bool("columns.show_length", false);
     app.size_binary = db_get_bool("sizes.binary", false);
     app.live_glass = db_get_bool("glass.live", false);
+    if (db_get_text("app_icon", v, sizeof v))
+        app.app_icon = !strcmp(v, "amber") ? APP_ICON_AMBER : !strcmp(v, "teal") ? APP_ICON_TEAL : APP_ICON_GRAPHITE;
     fmt_size_units(app.size_binary);
     for (int i = 0; i < COL_COUNT; i++) {
         double w = db_get_float(col_keys[i], app.col_w[i]);
@@ -727,10 +731,10 @@ void settings_save(void) {
                 s.motion == saved.motion && s.show_hidden == saved.show_hidden &&
                 s.preview == saved.preview && s.sidebar == saved.sidebar && s.restore == saved.restore &&
                 s.show_length == saved.show_length && s.size_binary == saved.size_binary &&
-                s.live_glass == saved.live_glass && s.details == saved.details;
+                s.live_glass == saved.live_glass && s.app_icon == saved.app_icon && s.details == saved.details;
     for (int i = 0; i < COL_COUNT && same; i++) same = s.col_w[i] == saved.col_w[i];
     if (same) return;
-    if (s.appear != saved.appear) db_set_text("appearance", s.appear == APPEAR_NORMAL ? "normal" : "liquid");
+    if (s.appear != saved.appear) db_set_text("appearance", s.appear == APPEAR_NORMAL ? "normal" : s.appear == APPEAR_NEXUS ? "nexus" : "liquid");
     if (s.follow != saved.follow || (!s.follow && s.dark != saved.dark))
         db_set_text("theme", s.follow ? "system" : s.dark ? "dark" : "light");
     if (s.clear_glass != saved.clear_glass || s.opaque_glass != saved.opaque_glass)
@@ -738,13 +742,15 @@ void settings_save(void) {
     if (s.motion != saved.motion)
         db_set_text("motion", s.motion == MOTION_FULL ? "full" : s.motion == MOTION_REDUCED ? "reduced" : "system");
     if (s.show_hidden != saved.show_hidden) db_set_bool("hidden_items", s.show_hidden);
-    if (s.preview != saved.preview) db_set_bool("preview_pane", s.preview);
+    if (s.preview != saved.preview) db_set_bool(s.appear == APPEAR_NEXUS ? "nexus_inspect" : "preview_pane", s.preview);
     if (s.details != saved.details) db_set_bool("details_pane", s.details);
     if (s.sidebar != saved.sidebar) db_set_bool("navigation_pane", s.sidebar);
     if (s.restore != saved.restore) db_set_bool("restore_session", s.restore);
     if (s.show_length != saved.show_length) db_set_bool("columns.show_length", s.show_length);
     if (s.size_binary != saved.size_binary) db_set_bool("sizes.binary", s.size_binary);
     if (s.live_glass != saved.live_glass) db_set_bool("glass.live", s.live_glass);
+    if (s.app_icon != saved.app_icon)
+        db_set_text("app_icon", s.app_icon == APP_ICON_AMBER ? "amber" : s.app_icon == APP_ICON_TEAL ? "teal" : "graphite");
     for (int i = 0; i < COL_COUNT; i++)
         if (s.col_w[i] != saved.col_w[i]) db_set_float(col_keys[i], s.col_w[i]);   /* a drag: batched by db.c */
     saved = s;
@@ -789,6 +795,7 @@ static void update_title(void) {
 }
 
 static void frame(void) {
+    look_apply_pending();
     move_tab_update();
     static uint32_t index_revision;
     uint32_t current_index = catalog_revision();
@@ -811,22 +818,22 @@ static void frame(void) {
     ui_plugins_update();            /* the column, preview and sidebar runs of plugins, and the plugin folder watch */
     ui_coder_frame();               /* the editor's loads and parse, before the keys */
     ui_vedit_frame();               /* the video editor's probes, export and play, before the keys */
-    /* the close of the window asks first: the edit of the video editor, then the documents (ui_coder.c) */
-    bare_window_guard_close(ui_coder_unsaved() > 0 || ui_vedit_dirty() || ui_vedit_exporting());
-    if (bare_window_close_asked()) ui_vedit_window_close();
-    shortcuts();
-    update_title();
     ui_download_frame();            /* the download events and request results, before the keys */
     ui_tools_frame();               /* the results of the tools and the steps of a sync, before the keys */
     static bool fm_started;         /* the default file manager helper (ui_fm.c), once */
     if (!fm_started) { fm_started = true; ui_fm_start(); }
     if (ui_fm_tick()) want_front_until = precise_ms() + 2000;   /* a late "Show in folder" item came */
+    /* the close of the window asks first: the edit of the video editor, then the documents (ui_coder.c) */
+    bare_window_guard_close(ui_coder_unsaved() > 0 || ui_vedit_dirty() || ui_vedit_exporting());
+    if (bare_window_close_asked()) ui_vedit_window_close();
+    shortcuts();
+    update_title();
     settings_save();
     session_save(false);
     pins_follow_places();
     /* Liquid's glass: live (out of screenshots, follows everything behind at once) or resting (in screenshots,
      * a quick look every 2 s and when windows behind move). Normal captures nothing at all. */
-    bool behind = L.liquid && !app.opaque_glass;   /* opaque surfaces: the desktop isn't read at all */
+    bool behind = L.liquid && !L.nexus && !app.opaque_glass;   /* opaque surfaces: the desktop isn't read at all */
     bare_window_backdrop_mode(!behind ? BARE_BACKDROP_OFF : app.live_glass ? BARE_BACKDROP_LIVE : BARE_BACKDROP_RESTING,
                               2.0f);
     app.backdrop = behind ? bare_window_backdrop() : 0;
@@ -835,7 +842,8 @@ static void frame(void) {
                .image = app.backdrop, .color = L.liquid ? (app.backdrop ? BARE_CLEAR : L.window) : L.window,
                .text_color = L.text) {
         if (behind && !app.backdrop) ui_backdrop();
-        if (L.liquid)
+        if (L.nexus) ui_backdrop();
+        else if (L.liquid)
             bare_box(.id = BARE_ID("window_glass"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
                      .glass = L.glass_window, .passthrough = true, .animate = L.panel_anim);
         if (L.liquid) {
@@ -931,19 +939,20 @@ int main(void) {
     ui_plugins_init();              /* the plugin folder, after the commands of Conqueror (plugin ids can't take them) */
     ui_coder_init();                /* the editor's loader thread */
     ui_vedit_init();                /* the video editor (no thread until an edit opens) */
+    ui_download_init();             /* the downloads that wait start a short time after the window opens */
     ui_arc_init();                  /* before a restored tab lists an archive */
     ui_remote_init();               /* before a restored tab lists a remote folder */
     mark("arc");
     media_load();
     media_set_wake(bare_wake);
-    ui_download_init();             /* the downloads that wait start a short time after the window opens */
     posters_start(bare_wake);
     player_set_wake(bare_wake);
     mark("media");
-    const char *appear = getenv("CONQUEROR_APPEARANCE");   /* for captures: liquid | normal | normal-light ... */
+    const char *appear = getenv("CONQUEROR_APPEARANCE");   /* for captures: liquid | nexus | normal | normal-light ... */
     if (appear && appear[0]) {
         saving = false;             /* a forced look is for this run only, never saved over the user's choice */
-        app.appear = strstr(appear, "normal") ? APPEAR_NORMAL : APPEAR_LIQUID;
+        app.appear = strstr(appear, "normal") ? APPEAR_NORMAL : strstr(appear, "nexus") ? APPEAR_NEXUS : APPEAR_LIQUID;
+        if (app.appear == APPEAR_NEXUS && !app.details) app.preview = db_get_bool("nexus_inspect", true);
         if (strstr(appear, "light")) { app.dark = false; app.follow_system_theme = false; }
         if (strstr(appear, "dark")) { app.dark = true; app.follow_system_theme = false; }
     }
@@ -956,6 +965,7 @@ int main(void) {
     bare_window_with(.width = ww, .height = wh, .title = "Conqueror", .frameless = true, .min_width = 720,
                      .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0);
     mark("window");
+    if (app.app_icon != APP_ICON_GRAPHITE) shell_app_icon_set(app.app_icon);   /* the .exe has graphite */
     load_fonts();
     mark("fonts");
     /* Up and Down pick address suggestions; single-line fields shouldn't also jump to the ends */
@@ -1026,6 +1036,8 @@ int main(void) {
     git_quit();                     /* the git worker stops */
     ui_files_quit();
     ui_arc_quit();                  /* stops archive jobs; their temporary files go */
+    ui_download_quit();             /* the download threads end; ConquerorRemote.exe stops the downloads */
+    ui_tools_quit();                /* the tool worker stops (a sync that runs is cancelled) */
     ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */
     player_quit();                  /* each player saves where it was; mpv keeps playing */
     ui_rules_shutdown();            /* the rules thread and the queue, before db_close */
@@ -1034,10 +1046,11 @@ int main(void) {
     sizes_free();   /* before db_close */
     watch_free();
     tags_free();
-    ui_download_quit();             /* the download threads end; ConquerorRemote.exe stops the downloads */
-    ui_tools_quit();                /* the tool worker stops (a sync that runs is cancelled) */
     media_free();
     posters_stop();
+#ifdef CONQUEROR_DOC_PREVIEW
+    doc_preview_clear();
+#endif
 
     db_close();                     /* writes whatever is still queued */
     shell_quit();

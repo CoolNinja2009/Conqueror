@@ -12,9 +12,9 @@
 #include "covers.h"
 #include "player.h"
 #include "watch.h"
+#include "ui_commands.h"
 #include "ui_tags.h"
 #include "ui_timeline.h"
-#include "ui_commands.h"
 #include "ui_fm.h"
 #include "portable.h"
 
@@ -136,14 +136,15 @@ static bool player_offer_on(void) {
 static void appearance(void) {
     heading("Appearance");
     CARD() {
-        static const char *const styles[] = { "Liquid", "Normal" };
-        int s = choice("set_style", "Style", "Liquid is glass over your desktop. Normal looks like File Explorer.",
-                       styles, 2, app.appear == APPEAR_NORMAL);
-        if (s >= 0) { app.appear = s ? APPEAR_NORMAL : APPEAR_LIQUID; look_update(); }
+        static const char *const styles[] = { "Liquid", "Normal", "Nexus" };
+        int s = choice("set_style", "Style", "Nexus uses a dark workspace with colour-coded folders.",
+                       styles, 3, (int)app.appear);
+        static const int actions[] = { UC_LIQUID, UC_NORMAL, UC_NEXUS };
+        if (s >= 0) ui_cmd(actions[s], active_tab());
         divider();
         static const char *const themes[] = { "Follow Windows", "Dark", "Light" };
         int cur = app.follow_system_theme ? 0 : app.dark ? 1 : 2;
-        int th = choice("set_theme", "Theme", NULL, themes, 3, cur);
+        int th = choice("set_theme", "Theme", L.nexus ? "Applies to Liquid and Normal." : NULL, themes, 3, cur);
         if (th == 0) { app.follow_system_theme = true; app.dark = shell_dark_mode(); look_update(); }
         else if (th > 0) { app.follow_system_theme = false; app.dark = th == 1; look_update(); }
         divider();
@@ -156,6 +157,12 @@ static void appearance(void) {
                                   : "Full: panels, menus and indicators move, whatever Windows' setting is.",
                         motions, 3, app.motion);
         if (mo >= 0) { app.motion = mo; app.reduced_motion = app_reduced_motion(); look_update(); }
+        divider();
+        static const char *const icons[] = { "Graphite", "Amber", "Teal" };
+        int ic = choice("set_app_icon", "App icon",
+                        "Shows in the taskbar, in Alt+Tab and in the sidebar. Shortcuts to Conqueror keep the graphite icon.",
+                        icons, APP_ICON_COUNT, app.app_icon);
+        if (ic >= 0) ui_cmd(UC_ICON_GRAPHITE + ic, active_tab());
         divider();
         static const char *const folder_styles[] = { "Colourful", "Classic" };
         int fs = choice("set_folder_icons", "Folder icons",

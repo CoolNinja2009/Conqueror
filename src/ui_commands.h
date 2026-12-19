@@ -19,17 +19,6 @@ typedef enum UiCmd {
     UC_PANE_COPY, UC_PANE_MOVE, UC_PANE_OTHER, UC_SPLIT, UC_SELECT_ALL, UC_SELECT_NONE,
     UC_COPY_PATH, UC_COPY_FOLDER_PATH, UC_PROPERTIES, UC_FOLDER_PROPERTIES, UC_SHARE,
     UC_PIN_ADD, UC_PIN_REMOVE, UC_PIN_UP, UC_PIN_DOWN, UC_PIN_REPLACE, UC_FOLDER_ICON, UC_COVER_ADD, UC_COVER_REMOVE,
-    /* the Conqueror network (ui_net.c) */
-    UC_NET, UC_NET_LOCK, UC_NET_RECOVERY, UC_NET_RESTORE, UC_NET_RESET, UC_NET_FORGET, UC_SEND,
-    UC_NET_SHARE, UC_NET_JOIN, UC_NET_ADD, UC_ON,
-    /* downloads (ui_download.c) */
-    UC_DOWNLOAD, UC_DOWNLOAD_UI, UC_DOWNLOAD_PAUSE, UC_DOWNLOAD_RESUME, UC_DOWNLOAD_LIMIT,
-    /* the tools of a tab (ui_tools.c) */
-    UC_COMPARE, UC_DUPLICATES, UC_DISKMAP,
-    /* tags, labels, the folder filter and smart folders (ui_tags.c) */
-    UC_TAG, UC_UNTAG, UC_LABEL, UC_FILTER, UC_FILTER_CLEAR, UC_SMART_SAVE, UC_SMART_OPEN, UC_SMART_REMOVE,
-    /* the default file manager (ui_fm.c) */
-    UC_FM_ON, UC_FM_OFF, UC_EXPLORER,
     /* archives */
     UC_ARC_ZIP, UC_ARC_7Z, UC_ARC_COMPRESS, UC_ARC_ADD, UC_ARC_EXTRACT, UC_ARC_EXTRACT_SEL, UC_ARC_TEST,
     UC_ARC_RENAME, UC_ARC_DELETE,
@@ -43,6 +32,7 @@ typedef enum UiCmd {
     UC_RESTORE, UC_SETTINGS, UC_HISTORY_CLEAR,
     UC_SIZE_CALC, UC_SIZE_RECALC, UC_SIZE_AUTO, UC_SIZE_DEC, UC_SIZE_BIN,
     UC_LIQUID, UC_NORMAL, UC_DARK, UC_LIGHT, UC_FOLLOW, UC_CLEAR, UC_FROST,
+    UC_ICON_GRAPHITE, UC_ICON_AMBER, UC_ICON_TEAL,
     /* video */
     UC_PLAY, UC_PLAY_OVER, UC_PRIVATE, UC_PLAYER_MPV, UC_PLAYER_VLC, UC_PLAYER_LOCATE, UC_WATCHED, UC_UNWATCH,
     UC_HELP,
@@ -61,6 +51,17 @@ typedef enum UiCmd {
     UC_EDIT_STOP,
     /* remote locations (ui_remote.c) */
     UC_CONNECT,
+    /* the Conqueror network (ui_net.c) */
+    UC_NET, UC_NET_LOCK, UC_NET_RECOVERY, UC_NET_RESTORE, UC_NET_RESET, UC_NET_FORGET, UC_SEND,
+    UC_NET_SHARE, UC_NET_JOIN, UC_NET_ADD, UC_ON,
+    /* downloads (ui_download.c) */
+    UC_DOWNLOAD, UC_DOWNLOAD_UI, UC_DOWNLOAD_PAUSE, UC_DOWNLOAD_RESUME, UC_DOWNLOAD_LIMIT,
+    /* the tools of a tab (ui_tools.c) */
+    UC_COMPARE, UC_DUPLICATES, UC_DISKMAP,
+    /* tags, labels, the folder filter and smart folders (ui_tags.c) */
+    UC_TAG, UC_UNTAG, UC_LABEL, UC_FILTER, UC_FILTER_CLEAR, UC_SMART_SAVE, UC_SMART_OPEN, UC_SMART_REMOVE,
+    /* the default file manager (ui_fm.c) */
+    UC_FM_ON, UC_FM_OFF, UC_EXPLORER,
     /* Quick look, metadata and the image convert (ui_quick.c) */
     UC_QUICK, UC_META, UC_IMAGE_CONVERT, UC_IMAGE_RESIZE,
     /* the terminal pane and file hashes (ui_term.c, ui_hashes.c) */
@@ -81,6 +82,7 @@ typedef enum UiCmd {
     UC_SHOW_DETAILS,
     /* the Git timeline (ui_timeline.c) */
     UC_TIMELINE,
+    UC_NEXUS,
     UC_COUNT
 } UiCmd;
 

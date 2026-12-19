@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include "app.h"
 #include "covers.h"
+#include "sizes.h"
+#include "ed/edfile.h"
 #include "icons.h"
 #include "arcview.h"
 #include "posters.h"
@@ -32,13 +34,33 @@ static BareRect focus_rect;    /* where the focused item was last drawn: a menu 
 /* Thumbnails come in three icon sizes (app.icon_size): Medium, Large and Extra large. TK scales the picture of a
  * tile; the name under it keeps its size. tiles() sets TK each frame. */
 static float TK = 1.0f;
-#define TILE_W (172.0f * TK)
-#define TILE_H (104.0f + 124.0f * TK)
-#define PIC_W (156.0f * TK)
-#define PIC_H (124.0f * TK)
-#define TEXT_W (148.0f * TK)
-#define TILE_GAP_X 16.0f
-#define TILE_GAP_Y 14.0f
+#define TILE_W ((L.nexus ? 144.0f : 172.0f) * TK)
+#define TILE_H ((L.nexus ? 68.0f : 104.0f) + PIC_H)
+#define PIC_W (L.nexus ? TILE_W - 16.0f : 156.0f * TK)
+#define PIC_H ((L.nexus ? 96.0f : 124.0f) * TK)
+#define TEXT_W (L.nexus ? PIC_W : 148.0f * TK)
+#define TILE_GAP_X (L.nexus ? 10.0f : 16.0f)
+#define TILE_GAP_Y (L.nexus ? 7.0f : 14.0f)
+#define TILE_HEAD (L.nexus ? 32.0f : 0.0f)
+#define TILE_ROW (TILE_H + TILE_HEAD)
+
+/* A partial folder row has empty cells before the first file. Keep those cells
+ * out of the model, selection, scroll targets and arrow-key navigation. */
+static int tile_break(Tab *t, int n) {
+    if (!L.nexus || tab_searching(t) || t->group != GROUP_NONE) return n;
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        const FsEntry *e = tab_at(t, mid);
+        if (e && fs_is_dir(e)) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+static int tile_gap(int split, int n, int cols) {
+    return split < n ? (cols - split % cols) % cols : 0;
+}
 
 static bool kb_focus;          /* show the focus ring: the keyboard moved it */
 
@@ -775,8 +797,9 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 .a11y = { .role = details ? BARE_ROLE_ROW : BARE_ROLE_LIST_ITEM, .label = e->name, .value = spoken,
                           .help = size_help[0] ? size_help : NULL,
                           .selected = sel, .focused = item_has_focus(t, e), .index = pos + 1, .count = tab_count(t) },
-                .radius = L.liquid ? L.r_control : 4.0f, .color = hot ? L.accent_soft : sel ? L.sel : BARE_CLEAR, .border = 1,
-                .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
+                .radius = L.liquid ? L.r_control : 4.0f, .color = hot ? L.accent_soft : sel ? L.sel : L.nexus && !fs_is_dir(e) ? L.card : BARE_CLEAR, .border = 1,
+                .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : L.nexus && !fs_is_dir(e) ? L.hairline : BARE_CLEAR,
+                .shadow = L.nexus && sel ? (BareShadow){0,0,15,0,BARE_RGBA(84,216,255,82)} : (BareShadow){0},
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = ui_xfer_is_cut(t, e) ? 0.45f : hidden ? 0.6f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
         if (e->id == t->focus) focus_rect = s.rect;
@@ -965,13 +988,16 @@ static void band_hits(Tab *t, BareRect r, int n, int cols, int *first, int *last
     *first = n, *last = -1;
     {
         if (t->mode == VIEW_TILES) {
-            int r0 = (int)floorf((r.y - 10) / (TILE_H + TILE_GAP_Y)), r1 = (int)floorf((r.y + r.h - 10) / (TILE_H + TILE_GAP_Y));
+            int split = tile_break(t, n), gap = tile_gap(split, n, cols);
+            int r0 = (int)floorf((r.y - 10) / (TILE_ROW + TILE_GAP_Y)), r1 = (int)floorf((r.y + r.h - 10) / (TILE_ROW + TILE_GAP_Y));
             if (r0 < 0) r0 = 0;
             for (int row = r0; row <= r1; row++) {
-                float ty = 10 + row * (TILE_H + TILE_GAP_Y);
+                float ty = 10 + TILE_HEAD + row * (TILE_ROW + TILE_GAP_Y);
                 if (ty >= r.y + r.h || ty + TILE_H <= r.y) continue;
                 for (int c = 0; c < cols; c++) {
                     int i = row * cols + c;
+                    if (i >= split && i < split + gap) continue;
+                    if (i >= split) i -= gap;
                     if (i >= n) break;
                     float tx = 12 + c * (TILE_W + TILE_GAP_X);
                     if (tx >= r.x + r.w || tx + TILE_W <= r.x) continue;
@@ -1200,7 +1226,74 @@ static void scrub_idle(void) {
     scrub.id = 0;
 }
 
+/* A separate editor queue keeps card reads out of the interactive preview.
+ * Retain only the first few lines. Evict old tickets as the viewport moves. */
+typedef struct NexusSnippet {
+    uint64_t id, mtime, size, ticket, age;
+    double frame;
+    uint32_t volume;
+    char line[6][96];
+    int lines;
+} NexusSnippet;
+static NexusSnippet snippets[64];
+static EdLoader *snippet_loader;
+
+static void snippet_wake(void *user) { (void)user; app_wake(); }
+
+static NexusSnippet *snippet_for(Tab *t, const FsEntry *e) {
+    if (!t->list || !t->path || t->remote || t->arc || tab_searching(t) || !e->id ||
+        !e->size || e->size > 128 * 1024 || (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL |
+        PLAT_ATTR_RECALL_ON_OPEN | FS_ATTR_REPARSE))) return NULL;
+    uint32_t volume = fs_volume(t->list);
+    if (!volume) return NULL;
+    static uint64_t tick;
+    double frame = bare_time();
+    NexusSnippet *s = snippets;
+    for (int i = 0; i < countof(snippets); i++) {
+        NexusSnippet *p = &snippets[i];
+        if (p->id == e->id && p->volume == volume && p->mtime == e->mtime && p->size == e->size) {
+            p->age = ++tick;
+            p->frame = frame;
+            if (!p->ticket) return p;
+            EdLoad *r = edload_take(snippet_loader, p->ticket);
+            if (!r) return NULL;
+            p->ticket = 0;
+            if (r->text && r->info.kind == ED_KIND_TEXT) {
+                const char *a = r->text, *end = a + r->len;
+                for (int j = 0; j < countof(p->line) && a < end; j++) {
+                    const char *b = memchr(a, '\n', (size_t)(end - a));
+                    if (!b) b = end;
+                    size_t len = (size_t)(b - a);
+                    if (len >= sizeof p->line[j]) {
+                        len = sizeof p->line[j] - 1;
+                        while (len && (a[len] & 0xc0) == 0x80) len--;
+                    }
+                    memcpy(p->line[j], a, len);
+                    a = b < end ? b + 1 : end;
+                }
+                p->lines = 1;
+                for (size_t j = 0; j + 1 < r->len; j++) if (r->text[j] == '\n') p->lines++;
+            }
+            edload_free(r);
+            return p;
+        }
+        if (p->age < s->age) s = p;
+    }
+    /* Do not evict visible cards when a large window has more cards than slots. */
+    if ((s->id && s->frame == frame) || sizes_place(t->path) != SIZE_PLACE_LOCAL) return NULL;
+    if (!snippet_loader) snippet_loader = edload_start(snippet_wake, NULL);
+    if (!snippet_loader) return NULL;
+    if (s->ticket) edload_cancel(snippet_loader, s->ticket);
+    wchar_t path[ADDR_MAX], api[ADDR_MAX];
+    tab_entry_path(t, e, path, countof(path));
+    path_for_api(api, countof(api), path);
+    *s = (NexusSnippet){ .id = e->id, .volume = volume, .mtime = e->mtime, .size = e->size, .frame = frame,
+                          .ticket = edload_request(snippet_loader, api, 0), .age = ++tick };
+    return NULL;
+}
+
 void ui_files_quit(void) {
+    if (snippet_loader) edload_stop(snippet_loader);
     if (scrub.lib > 0) thumbs_close();
 }
 
@@ -1231,6 +1324,86 @@ static int play_buttons(Tab *t, const FsEntry *e) {
     return hit;
 }
 
+/* One texture per material, shared by all visible folders. */
+static void nexus_folder(const char *name) {
+    static const char *const words[][6] = {
+        {"design","art","brand","figma","mockup",NULL}, {"code","src","dev","react","web",NULL},
+        {"media","photo","image","video","asset",NULL}, {"3d","model","mesh","blender",NULL},
+        {"music","audio","sfx","sound",NULL}, {"doc","note","text","paper",NULL}
+    };
+    static const int glyphs[] = {IC_COLOR, 0xE943, IC_PICTURES, 0xF158, IC_MUSIC, IC_LIST, IC_FOLDER};
+    static const unsigned char colors[][3] = {
+        {193,137,255}, {77,225,255}, {255,122,143}, {79,237,182}, {255,198,82}, {113,177,255}, {132,154,255}
+    };
+    int k = 6;
+    for (const char *p = name; *p && k == 6; p++)
+        for (int i = 0; i < 6 && k == 6; i++)
+            for (int j = 0; words[i][j]; j++)
+                if (!_strnicmp(p, words[i][j], strlen(words[i][j]))) { k = i; break; }
+    const unsigned char *rgb = colors[k];
+    BareColor edge = BARE_RGB(rgb[0], rgb[1], rgb[2]);
+    static BareImage faces[7];
+    if (!faces[k]) {
+        BareColor pixels[64][64];
+        for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
+            float a = 1 - y / 64.0f;
+            float light = 0.17f + 0.46f*a*a + 0.18f*(1-x/64.0f) + 0.09f*powf(1-a, 9);
+            pixels[y][x] = BARE_RGB(8 + rgb[0]*light, 12 + rgb[1]*light, 23 + rgb[2]*light);
+        }
+        faces[k] = bare_image_from_pixels(64, 64, pixels);
+    }
+    float w = PIC_W, h = PIC_H;
+    BareColor glow = edge;
+    glow.a = 84;
+    bare_stack(.width = w, .height = h) {
+        bare_box(.position = BARE_ABSOLUTE, .x = 5, .y = 4, .width = w*.41f, .height = h*.36f,
+                 .radius = 7, .color = glow, .border = 1, .border_color = edge);
+        bare_box(.position = BARE_ABSOLUTE, .x = 5, .y = h*.14f, .width = w-10, .height = h*.67f,
+                 .radius = 8, .color = glow, .border = 1, .border_color = edge);
+        bare_box(.position = BARE_ABSOLUTE, .x = 10, .y = h*.22f, .width = w-20, .height = h*.56f,
+                 .radius = 5, .color = edge, .border = 1, .border_color = BARE_RGBA(255,255,255,172));
+        bare_stack(.position = BARE_ABSOLUTE, .x = 1, .y = h*.30f, .width = w-2, .height = h*.66f,
+                   .radius = 9, .image = faces[k], .border = 1.4f, .border_color = edge, .align = BARE_CENTER,
+                   .shadow = {0, 1, 15, 1, glow}) {
+            ui_icon(glyphs[k], 31*TK, BARE_RGB(124+rgb[0]/2,124+rgb[1]/2,124+rgb[2]/2));
+        }
+    }
+}
+
+static int nexus_document(Tab *t, const FsEntry *e) {
+    const char *ext = e->name + e->ext;
+    bool json = !_stricmp(ext, "json"), audio = is_audio_ext(ext);
+    bool zip = !_stricmp(ext, "zip") || !_stricmp(ext, "7z") || !_stricmp(ext, "tar");
+    bool code = !_stricmp(ext, "c") || !_stricmp(ext, "cpp") || !_stricmp(ext, "py") ||
+                !_stricmp(ext, "tsx") || !_stricmp(ext, "js") || !_stricmp(ext, "rs");
+    NexusSnippet *snippet = code || json || !_stricmp(ext, "md") || !_stricmp(ext, "txt") ||
+        !_stricmp(ext, "css") || !_stricmp(ext, "html") || !_stricmp(ext, "ts") || !_stricmp(ext, "h")
+        ? snippet_for(t, e) : NULL;
+    if (snippet && snippet->lines) {
+        bare_column(.width = PIC_W, .height = PIC_H, .padding = 8, .gap = 3, .radius = 9,
+                    .clip = true, .color = L.panel, .border = 1, .border_color = L.hairline) {
+            for (int i = 0; i < countof(snippet->line); i++) {
+                const char *line = snippet->line[i];
+                if (!*line) continue;
+                bool heading = *line == '#';
+                bare_text(line, .font = app.font, .size = heading ? 12.0f : 10.0f,
+                          .color = heading ? L.text : json ? L.warn : code ? (i%2 ? L.accent : L.field_border) : L.muted,
+                          .nowrap = true, .ellipsis = true);
+            }
+        }
+        return snippet->lines;
+    }
+    BareColor ink = json ? L.warn : audio ? L.hue[4] : code ? L.accent : L.hue[2];
+    bare_column(.width = PIC_W, .height = PIC_H, .align = BARE_CENTER, .justify = BARE_CENTER,
+                .gap = 6, .radius = 9, .color = L.panel, .border = 1, .border_color = L.hairline) {
+        if (json || code) bare_text(json ? "{ }" : "</>", .font = app.display, .size = 28*TK, .color = ink);
+        else ui_icon(audio ? IC_MUSIC : zip ? IC_ZIP : IC_DOC, 27*TK, ink);
+        if (*ext) bare_text(ext, .font = app.font, .size = 11, .letter_spacing = 1, .color = L.muted,
+                            .nowrap = true, .ellipsis = true);
+    }
+    return 0;
+}
+
 static void tile(Tab *t, int pos, bool *row_clicked) {
     const FsEntry *e = tab_at(t, pos);
     if (!e) return;
@@ -1243,17 +1416,19 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
     if (is_video(e)) video_length(t, e, &spoken_len);
     char spoken[512];
     spoken_details(t, e, &spoken_w, watch_of(t, e, &spoken_w, spoken_len), spoken, sizeof spoken);
-    bare_column(.id = rid, .width = TILE_W, .height = TILE_H, .padding = 8, .gap = 8,
+    bare_column(.id = rid, .width = TILE_W, .height = TILE_H, .padding = 8, .gap = L.nexus ? 3.0f : 8.0f,
                 .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = e->name, .value = spoken, .selected = sel,
                           .focused = item_has_focus(t, e), .index = pos + 1, .count = tab_count(t) },
-                .align = BARE_CENTER, .radius = L.liquid ? 16.0f : 6.0f, .color = hot ? L.accent_soft : sel ? L.sel : BARE_CLEAR, .border = 1,
-                .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : BARE_CLEAR,
+                .align = BARE_CENTER, .radius = L.liquid ? 16.0f : 6.0f, .color = hot ? L.accent_soft : sel ? L.sel : L.nexus && !fs_is_dir(e) ? L.card : BARE_CLEAR, .border = 1,
+                .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : L.nexus && !fs_is_dir(e) ? L.hairline : BARE_CLEAR,
+                .shadow = L.nexus && sel ? (BareShadow){0,0,15,0,BARE_RGBA(84,216,255,82)} : (BareShadow){0},
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .press = { .scale = L.liquid ? 0.97f : 0 },
                 .opacity = ui_xfer_is_cut(t, e) ? 0.45f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
         if (e->id == t->focus) focus_rect = s.rect;
         if (s.hovered) band_under = band_under_name = true;
         drag_source(t, e, pos, s, rid);
+        int lines = 0;
         int play = 0;   /* 1 Play or Resume, 2 Start over: a button on the picture took the click */
         BareImage img = 0;
         bool video = is_video(e), photo = video || (!fs_is_dir(e) && is_picture_ext(e->name + e->ext));
@@ -1304,6 +1479,9 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                     bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = PIC_H - 3, .width = PIC_W * frac, .height = 3, .color = L.accent,
                              .passthrough = true);
                 }
+            } else if (L.nexus) {
+                if (fs_is_dir(e)) nexus_folder(e->name);
+                else lines = nexus_document(t, e);
             } else {
                 BareImage big = fs_is_dir(e) ? icons_for_entry(t, e, 96) : 0;
                 if (!big) big = shell_big_icon(e);
@@ -1370,19 +1548,28 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         if (fs_is_dir(e)) {   /* folder sizes (ui_sizes.c) */
             ui_sizes_cell(t, e, tile_size, sizeof tile_size);
             ui_sizes_help(t, e, tile_help, sizeof tile_help);
-            if (item_has_focus(t, e)) ui_sizes_tip(e->id, s, true, tile_help);
+            if (!L.nexus && item_has_focus(t, e)) ui_sizes_tip(e->id, s, true, tile_help);
         }
-        bare_column(.width = TEXT_W, .height = 68, .clip = true, .align = BARE_CENTER) {
+        if (L.nexus) {
+            SizeInfo info;
+            if (lines) snprintf(tile_size, sizeof tile_size, "%d %s", lines, lines == 1 ? "line" : "lines");
+            else if (!fs_is_dir(e)) fmt_size(tile_size, sizeof tile_size, e->size);
+            else if (ui_sizes_info(t, e, &info) && info.has_total && !info.skipped) {
+                unsigned long long total = (unsigned long long)(info.files + info.folders);
+                snprintf(tile_size, sizeof tile_size, "%llu %s", total, total == 1 ? "item" : "items");
+            }
+        }
+        bare_column(.width = TEXT_W, .height = L.nexus ? 40.0f : 68.0f, .clip = true, .align = BARE_CENTER) {
             char nbuf[NAME_MAX_U8];
             bare_text(shown_name(e, nbuf, sizeof nbuf), .font = app.font, .size = 12.5f, .color = L.text,
-                      .max_lines = tile_size[0] ? 3 : 4,
+                      .max_lines = L.nexus ? 1 : tile_size[0] ? 3 : 4,
                       .ellipsis = true, .word_ellipsis = true,
                       .align = BARE_CENTER, .shadow = L.text_shadow);
             if (tile_size[0])
                 bare_row(.width = TEXT_W, .justify = BARE_CENTER) {
                     bare_text(tile_size, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true,
                               .ellipsis = true, .align = BARE_CENTER, .shadow = L.text_shadow);
-                    ui_sizes_tip(e->id, bare_this(), false, tile_help);
+                    if (fs_is_dir(e)) ui_sizes_tip(e->id, bare_this(), false, tile_help);
                 }
         }
     }
@@ -1394,10 +1581,15 @@ static void tiles(Tab *t) {
     TK = app.icon_size == ICONS_MEDIUM ? 0.75f : app.icon_size == ICONS_EXTRA_LARGE ? 1.5f : 1.0f;
     int n = tab_count(t);
     float w = t->view_w > 0 ? t->view_w - 24 : app.win.x - 400;
-    int cols = (int)((w + TILE_GAP_X) / (TILE_W + TILE_GAP_X));
+    if (L.nexus && app.icon_size == ICONS_LARGE) {
+        int across = (int)((w + TILE_GAP_X) / (132 + TILE_GAP_X));
+        if (across > 0) TK = fminf(1.08f, ((w + TILE_GAP_X) / across - TILE_GAP_X) / 144);
+    }
+    int cols = (int)((w + 0.01f + TILE_GAP_X) / (TILE_W + TILE_GAP_X));
     if (cols < 1) cols = 1;
     t->tile_cols = cols;
-    int rows = (n + cols - 1) / cols;
+    int split = tile_break(t, n), gap = tile_gap(split, n, cols);
+    int rows = (n + gap + cols - 1) / cols;
     bool row_clicked = false;
     bare_column(.id = tab_list_id(t), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y,
                 .a11y = { .role = BARE_ROLE_LIST, .label = t->title, .multiple = true },
@@ -1410,22 +1602,38 @@ static void tiles(Tab *t) {
             ui_dnd_zone(tab_list_id(t), s.rect, t->path);
         ui_dnd_clip(s.rect);
         band_under = band_under_name = false;
-        bare_visible(r, rows, TILE_H) {
-            bare_row(.id = PIDI("trow", (uint32_t)r), .height = TILE_H, .gap = TILE_GAP_X) {
-                for (int c = 0; c < cols && r * cols + c < n; c++) tile(t, r * cols + c, &row_clicked);
+        bare_visible(r, rows, TILE_ROW) {
+            int first = r * cols;
+            if (first >= split + gap) first -= gap;
+            int end = first < split ? split : n;
+            bare_column(.id = PIDI("trow", (uint32_t)r), .width = BARE_GROW, .height = TILE_ROW) {
+                if (L.nexus) bare_row(.height = TILE_HEAD, .width = BARE_GROW, .align = BARE_CENTER, .gap = 10) {
+                    if (!first || first == split) {
+                        const char *title = tab_searching(t) ? "Search results" : t->group != GROUP_NONE ? "Items" :
+                                            first < split ? "Folders & Collections" : "Files & Documents";
+                        char total[24];
+                        snprintf(total, sizeof total, "%d", end - first);
+                        bare_text(title, .font = app.display, .size = 17, .color = L.text, .nowrap = true);
+                        bare_text(total, .font = app.font, .size = 12, .color = L.accent);
+                        bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
+                    }
+                }
+                bare_row(.height = TILE_H, .gap = TILE_GAP_X) {
+                    for (int c = 0; c < cols && first + c < end; c++) tile(t, first + c, &row_clicked);
+                }
             }
         }
         ui_dnd_unclip();
         bool banded = band_busy(t);
-        band_update(t, s, n, cols, 10 + rows * TILE_H + (rows > 1 ? rows - 1 : 0) * TILE_GAP_Y + 12 + DOCK_CLEAR);
-        drag_autoscroll(t, s, 10 + rows * TILE_H + (rows > 1 ? rows - 1 : 0) * TILE_GAP_Y + 12 + DOCK_CLEAR);
+        band_update(t, s, n, cols, 10 + rows * TILE_ROW + (rows > 1 ? rows - 1 : 0) * TILE_GAP_Y + 12 + DOCK_CLEAR);
+        drag_autoscroll(t, s, 10 + rows * TILE_ROW + (rows > 1 ? rows - 1 : 0) * TILE_GAP_Y + 12 + DOCK_CLEAR);
         ctrl_wheel(t, s);
         if (s.clicked && !row_clicked && !banded && !ui_dnd_swallow()) { tab_select_none(t); kb_focus = false; }
         if (s.right_clicked && !row_clicked && t->kind == LOC_DIR) { tab_select_none(t); ui_ctx_space(); }
     }
     if (t->reveal) {
         int p = tab_find(t, t->focus);
-        if (p >= 0) reveal(t, 10 + (p / cols) * (TILE_H + TILE_GAP_Y), TILE_H);
+        if (p >= 0) reveal(t, 10 + ((p + (p >= split ? gap : 0)) / cols) * (TILE_ROW + TILE_GAP_Y), TILE_ROW);
         else t->reveal = false;
     }
 }
@@ -1665,6 +1873,14 @@ void ui_files_keys(void) {
     else if (bare_key_pressed(BARE_KEY_PAGE_UP)) to = cur - page * cols;
     else if (bare_key_pressed(BARE_KEY_HOME)) to = 0;
     else if (bare_key_pressed(BARE_KEY_END)) to = n - 1;
+    if (L.nexus && t->mode == VIEW_TILES && cur >= 0) {
+        int split = tile_break(t, n), gap = tile_gap(split, n, cols);
+        if (gap && (bare_key_pressed(BARE_KEY_DOWN) || bare_key_pressed(BARE_KEY_PAGE_DOWN)) && cur < split && to >= split)
+            to = to - gap < split ? split : to - gap;
+        if (gap && (bare_key_pressed(BARE_KEY_UP) || bare_key_pressed(BARE_KEY_PAGE_UP)) && cur >= split) {
+            if (to < split) to = to + gap >= split ? split - 1 : to + gap;
+        }
+    }
     if (to != -2) {
         if (to < 0) to = cur < 0 ? 0 : (cur % cols);
         if (to >= n) to = n - 1;
