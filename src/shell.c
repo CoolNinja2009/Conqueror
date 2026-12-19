@@ -524,13 +524,30 @@ void shell_quit(void) {
 
 /* ---- the app's own icon ---------------------------------------------------------------------------- */
 
+/* The ids in app.rc: the window icon (ICON) and the brand image (RCDATA) of each APP_ICON_*. */
+static const int icon_ids[APP_ICON_COUNT] = { 1, 2, 3 };
+static const int brand_ids[APP_ICON_COUNT] = { 2, 4, 5 };
+
+static BareImage brand_image(int i) {
+    static bool tried[APP_ICON_COUNT];
+    static BareImage img[APP_ICON_COUNT];
+    if (!tried[i]) {
+        tried[i] = true;
+        int size = 0;
+        const void *bytes = plat_shell_app_data(brand_ids[i], &size);
+        if (bytes) img[i] = bare_image_from_memory(bytes, size);
+    }
+    return img[i];
+}
+
 BareImage shell_brand(void) {
-    static bool tried;
-    static BareImage img;
-    if (tried) return img;
-    tried = true;
-    int size = 0;
-    const void *bytes = plat_shell_app_data(2, &size);
-    if (bytes) img = bare_image_from_memory(bytes, size);
-    return img;
+    int i = app.app_icon >= 0 && app.app_icon < APP_ICON_COUNT ? app.app_icon : APP_ICON_GRAPHITE;
+    BareImage img = brand_image(i);
+    return img ? img : brand_image(APP_ICON_GRAPHITE);   /* a build without the other images shows graphite */
+}
+
+void shell_app_icon_set(int icon) {
+    if (icon < 0 || icon >= APP_ICON_COUNT) icon = APP_ICON_GRAPHITE;
+    app.app_icon = icon;
+    plat_shell_window_icon(icon_ids[icon]);
 }

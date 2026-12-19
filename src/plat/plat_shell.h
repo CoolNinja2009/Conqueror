@@ -63,5 +63,9 @@ bool plat_shell_clip_text(const PlatChar *text);
 /* A data resource of the program's file (Windows: RT_RCDATA with this id): its bytes and size. NULL when the
  * build has none. The bytes stay valid while the program runs. */
 const void *plat_shell_app_data(int id, int *size);
+/* Puts icon `id` of the program's file (Windows: the RT_GROUP_ICON with this id) on the main window of the calling
+ * thread: the taskbar button, Alt+Tab and the title bar use it. The program file keeps its own icon. False when the
+ * window or the icon is not there. Call it on the window's thread. */
+bool plat_shell_window_icon(int id);
 
 #endif

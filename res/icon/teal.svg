@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<!-- Conqueror app icon, teal. tools/make_icon.py makes the .ico and the brand image from this file. -->
+<defs>
+<linearGradient id="back" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1D7391"/><stop offset="1" stop-color="#125670"/></linearGradient>
+<linearGradient id="front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5CC2DF"/><stop offset="1" stop-color="#2D93B6"/></linearGradient>
+<linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".35" stop-color="#fff" stop-opacity="0"/></linearGradient>
+</defs>
+<g transform="translate(50 50) scale(1.06) translate(-51.2 -46.5)">
+<path d="M10 35.5Q10 33 13 32.9C40 31.6 62 29.5 74 26 82 23.6 87.5 18.5 90 13V73a7 7 0 0 1-7 7H17a7 7 0 0 1-7-7Z" fill="url(#back)"/>
+<g fill="#F4FAFC"><rect x="24" y="34" width="10.5" height="40" rx="3.4"/><rect x="37" y="34" width="10.5" height="40" rx="3.4"/><rect x="50" y="34" width="10.5" height="40" rx="3.4"/><rect x="63" y="34" width="10.5" height="40" rx="3.4"/></g>
+<path d="M22 46H88a4.5 4.5 0 0 1 4.36 5.6L86.6 74.1a8 8 0 0 1-7.76 5.9H15a4.5 4.5 0 0 1-4.36-5.6l5.8-24.5A4.5 4.5 0 0 1 22 46Z" fill="url(#front)"/>
+<path d="M22 46H88a4.5 4.5 0 0 1 4.36 5.6L86.6 74.1a8 8 0 0 1-7.76 5.9H15a4.5 4.5 0 0 1-4.36-5.6l5.8-24.5A4.5 4.5 0 0 1 22 46Z" fill="url(#sheen)"/>
+</g>
+</svg>

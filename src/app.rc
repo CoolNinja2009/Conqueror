@@ -2,13 +2,22 @@
 
 1 RT_MANIFEST "../res/Conqueror.manifest"
 
-/* The app icon (tools/make_icon.py makes both from res/icon.png). Windows and SDL use the first
- * icon for the .exe, the window and the taskbar; brand.png is drawn beside the wordmark. */
+/* The app icons (tools/make_icon.py makes them from res/icon/*.svg). Windows and SDL use the first icon (graphite)
+ * for the .exe, the window and the taskbar. The App icon setting puts icon 2 (amber) or 3 (teal) on the window
+ * (shell_app_icon_set). The brand images are drawn beside the wordmark: 2 graphite, 4 amber, 5 teal. */
 #ifdef SPLORER_HAS_ICON
 1 ICON "../res/Conqueror.ico"
 #endif
+#ifdef CONQUEROR_HAS_ICON_CHOICES
+2 ICON "../res/Conqueror-amber.ico"
+3 ICON "../res/Conqueror-teal.ico"
+#endif
 #ifdef SPLORER_HAS_BRAND
 2 RCDATA "../res/brand.png"
+#endif
+#ifdef CONQUEROR_HAS_BRAND_CHOICES
+4 RCDATA "../res/brand-amber.png"
+5 RCDATA "../res/brand-teal.png"
 #endif
 /* The folder, drive and place icons (tools/make_folder_icons.py makes the pack; src/icons.c reads it). */
 #ifdef CONQUEROR_HAS_ICON_PACK

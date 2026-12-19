@@ -287,3 +287,42 @@ const void *plat_shell_app_data(int id, int *size) {
     if (size) *size = bytes ? (int)SizeofResource(NULL, r) : 0;
     return bytes;
 }
+
+/* ---- the window's icon -------------------------------------------------------------------------------------- */
+
+static BOOL CALLBACK main_window(HWND w, LPARAM out) {
+    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
+    *(HWND *)out = w;
+    return FALSE;
+}
+
+bool plat_shell_window_icon(int id) {
+    HWND w = NULL;
+    EnumThreadWindows(GetCurrentThreadId(), main_window, (LPARAM)&w);
+    if (!w) return false;
+    /* LoadImageW picks the nearest size in the icon group for the window's DPI. Keep each icon: the window
+     * uses it until another WM_SETICON, and the next call can need it again. */
+    static HICON lg_icon[8], sm_icon[8];
+    static UINT lg_dpi[8], sm_dpi[8];
+    if (id < 1 || id >= 8) return false;
+    UINT dpi = GetDpiForWindow(w);
+    if (!dpi) dpi = 96;
+    HINSTANCE inst = GetModuleHandleW(NULL);
+    if (!lg_icon[id] || lg_dpi[id] != dpi) {
+        int s = GetSystemMetricsForDpi(SM_CXICON, dpi);
+        HICON h = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(id), IMAGE_ICON, s, s, LR_DEFAULTCOLOR);
+        if (!h) return false;
+        lg_icon[id] = h;   /* an older one of another DPI stays: the window can still hold it */
+        lg_dpi[id] = dpi;
+    }
+    if (!sm_icon[id] || sm_dpi[id] != dpi) {
+        int s = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+        HICON h = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(id), IMAGE_ICON, s, s, LR_DEFAULTCOLOR);
+        if (!h) return false;
+        sm_icon[id] = h;
+        sm_dpi[id] = dpi;
+    }
+    SendMessageW(w, WM_SETICON, ICON_BIG, (LPARAM)lg_icon[id]);
+    SendMessageW(w, WM_SETICON, ICON_SMALL, (LPARAM)sm_icon[id]);
+    return true;
+}
