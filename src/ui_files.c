@@ -469,6 +469,12 @@ static void snippet_line(const FsEntry *e) {
     }
 }
 
+#define SPRING_SECS 1.0   /* a drag rests this long on a folder: the folder opens */
+static BareId spring_id;          /* the folder zone that the drag rests on */
+static double spring_since;       /* when the rest began */
+static Tab *spring_tab;           /* set when the time is over: the tab to open spring_path in */
+static wchar_t spring_path[ADDR_MAX];
+
 /* A row or tile: a drag starts once the pointer moves a little with the button down on it (selecting it first
  * when it isn't), and a folder is somewhere to drop. */
 static void drag_source(Tab *t, const FsEntry *e, int pos, BareState s, BareId id) {
@@ -482,6 +488,18 @@ static void drag_source(Tab *t, const FsEntry *e, int pos, BareState s, BareId i
         wchar_t p[ADDR_MAX];
         tab_entry_path(t, e, p, ADDR_MAX);
         ui_dnd_zone(id, s.rect, p);
+        if (s.middle_clicked) app_new_tab(LOC_DIR, p, false);   /* a middle click opens the folder in a new tab */
+        /* Spring-loaded folder: a drag that rests 1 s on a folder opens it. The open waits until the list is drawn. */
+        if (ui_dnd_hot(id)) {
+            double now = bare_time();
+            if (spring_id != id) { spring_id = id; spring_since = now; }
+            if (now - spring_since >= SPRING_SECS) {
+                spring_id = 0;
+                spring_tab = t;
+                wcsncpy(spring_path, p, ADDR_MAX - 1);
+                spring_path[ADDR_MAX - 1] = 0;
+            } else bare_wake_in((float)(SPRING_SECS - (now - spring_since)) + 0.02f);
+        } else if (spring_id == id) spring_id = 0;
     } else {
         const char *ext = e->name + e->ext;
         if (!_stricmp(ext, "exe") || !_stricmp(ext, "com") ||
@@ -800,6 +818,46 @@ static void band_update(Tab *t, BareState s, int n, int cols, float content_h) {
              .border_color = L.accent, .passthrough = true);
 }
 
+/* While files are dragged over the list, near its top or bottom edge: scroll that way, faster nearer the edge. */
+static void drag_autoscroll(Tab *t, BareState s, float content_h) {
+    BareVec2 at;
+    if (!ui_dnd_pointer(&at)) return;
+    if (at.x < s.rect.x || at.x >= s.rect.x + s.rect.w || at.y < s.rect.y || at.y >= s.rect.y + s.rect.h) return;
+    float top = s.rect.y + 28, bottom = s.rect.y + s.rect.h - 28, step = 0;
+    if (at.y < top) step = -(top - at.y) * 0.4f - 3;
+    else if (at.y > bottom) step = (at.y - bottom) * 0.4f + 3;
+    if (step == 0) return;
+    float most = content_h - s.rect.h > 0 ? content_h - s.rect.h : 0, to = s.scroll.y + step;
+    to = to < 0 ? 0 : to > most ? most : to;
+    if (to != s.scroll.y) {
+        bare_scroll_to(tab_list_id(t), -1, to, true);
+        bare_wake_in(0.016f);
+    }
+}
+
+/* Ctrl and the wheel over the list change the view as in Explorer: up is bigger (List, Details, Thumbnails), down
+ * is smaller. One step for each turn. Bare does not scroll while Ctrl is down. */
+static void ctrl_wheel(Tab *t, BareState s) {
+    static double last;
+    if (!bare_key_down(BARE_KEY_CTRL)) return;
+    BareVec2 m = bare_mouse(), w = bare_wheel();
+    if (w.y == 0 || m.x < s.rect.x || m.x >= s.rect.x + s.rect.w || m.y < s.rect.y || m.y >= s.rect.y + s.rect.h) return;
+    double now = bare_time();
+    if (now - last < 0.15) return;
+    last = now;
+    int rank = t->mode == VIEW_LIST ? 0 : t->mode == VIEW_DETAILS ? 1 : 2;
+    rank += w.y < 0 ? 1 : -1;
+    if (rank < 0 || rank > 2) return;
+    ui_cmd(rank == 0 ? UC_VIEW_LIST : rank == 1 ? UC_VIEW_DETAILS : UC_VIEW_TILES, t);
+}
+
+/* Once a frame after the list: opens the folder that a drag rested on. */
+static void spring_flush(Tab *t) {
+    if (spring_tab != t) return;
+    spring_tab = NULL;
+    tab_go(t, LOC_DIR, spring_path, NULL);
+}
+
 static void details(Tab *t) {
     bool columns = t->mode == VIEW_DETAILS;
     if (columns) header(t);
@@ -823,6 +881,8 @@ static void details(Tab *t) {
         ui_dnd_unclip();
         bool banded = band_busy(t);
         band_update(t, s, n, 1, list_pad + n * row_height(t) + list_pad + 4 + DOCK_CLEAR);
+        drag_autoscroll(t, s, list_pad + n * row_height(t) + list_pad + 4 + DOCK_CLEAR);
+        ctrl_wheel(t, s);
         if (s.clicked && !row_clicked && !banded && !ui_dnd_swallow()) { tab_select_none(t); kb_focus = false; }
         if (s.right_clicked && !row_clicked && t->kind == LOC_DIR) { tab_select_none(t); ui_ctx_space(); }
     }
@@ -1087,6 +1147,8 @@ static void tiles(Tab *t) {
         ui_dnd_unclip();
         bool banded = band_busy(t);
         band_update(t, s, n, cols, 10 + rows * TILE_H + (rows > 1 ? rows - 1 : 0) * TILE_GAP_Y + 12 + DOCK_CLEAR);
+        drag_autoscroll(t, s, 10 + rows * TILE_H + (rows > 1 ? rows - 1 : 0) * TILE_GAP_Y + 12 + DOCK_CLEAR);
+        ctrl_wheel(t, s);
         if (s.clicked && !row_clicked && !banded && !ui_dnd_swallow()) { tab_select_none(t); kb_focus = false; }
         if (s.right_clicked && !row_clicked && t->kind == LOC_DIR) { tab_select_none(t); ui_ctx_space(); }
     }
@@ -1105,6 +1167,7 @@ void ui_folder(Tab *t) {
     if (folder_state(t)) return;
     if (t->mode == VIEW_TILES) tiles(t);
     else details(t);
+    spring_flush(t);
 }
 
 /* ---- Home and This PC ------------------------------------------------------------------------------------ */
@@ -1119,15 +1182,18 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
         fmt_size(fb, sizeof fb, d->total);
         snprintf(spoken, sizeof spoken, "%s free of %s", fa, fb);
     } else if (d->ready) spoken[0] = 0;
+    bool hot = d->ready && ui_dnd_hot(id);   /* a drag that would drop on this drive */
     bare_row(.id = id, .width = w, .height = 84, .pad = { 0, 16, 0, 14 }, .gap = 14,
              .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = d->label, .value = spoken, .focused = ring },
              .align = BARE_CENTER, .radius = L.liquid ? 20.0f : 6.0f,
              .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
-             .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
-             .border = ring ? 2.0f : 1.0f, .border_color = ring ? L.accent : L.liquid ? L.hairline : BARE_CLEAR,
+             .color = hot ? L.accent_soft : (L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR),
+             .border = ring || hot ? 2.0f : 1.0f, .border_color = ring || hot ? L.accent : L.liquid ? L.hairline : BARE_CLEAR,
              .hover = { .color = L.hover, .offset = { 0, L.liquid ? -2.0f : 0 } },
              .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui) {
         NavState ns = ui_nav_page(id, bare_this().rect);
+        if (d->ready) ui_dnd_zone(id, bare_this().rect, d->root);
+        if (bare_this().middle_clicked && d->ready) app_new_tab(LOC_DIR, d->root, false);
         if ((bare_this().right_clicked || ns.menu) && d->ready) ui_ctx_path(d->root, true);
         if (bare_this().double_clicked || (L.liquid && bare_this().clicked) || ns.activate) {
             if (d->ready) tab_go(t, LOC_DIR, d->root, NULL);

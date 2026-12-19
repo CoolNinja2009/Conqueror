@@ -290,3 +290,32 @@ void pins_move(int i, int delta) {
     app.pins[j] = p;
     save();
 }
+
+/* Pin i goes to place to (0..pin_count-1). The others keep their order. */
+static void pin_to(int i, int to) {
+    if (i < 0 || i >= app.pin_count) return;
+    if (to < 0) to = 0;
+    if (to > app.pin_count - 1) to = app.pin_count - 1;
+    if (to == i) return;
+    Pin p = app.pins[i];
+    if (to < i) memmove(&app.pins[to + 1], &app.pins[to], sizeof p * (size_t)(i - to));
+    else memmove(&app.pins[i], &app.pins[i + 1], sizeof p * (size_t)(to - i));
+    app.pins[to] = p;
+}
+
+/* A drop on the Pinned section: the folder goes in before pin at (at == pin_count: at the end). A folder that is
+   pinned already moves to that place. Returns the place after it, for the next folder of the same drop. */
+int pins_insert(const wchar_t *path, int at) {
+    if (at < 0) at = 0;
+    if (at > app.pin_count) at = app.pin_count;
+    int i = pins_find(path);
+    if (i < 0) {
+        if (!pins_add(path)) return at;
+        i = app.pin_count - 1;
+    }
+    int to = i < at ? at - 1 : at;   /* the pin itself leaves its old place first */
+    pin_to(i, to);
+    save();
+    bare_wake();
+    return to + 1;
+}

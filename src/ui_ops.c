@@ -739,7 +739,10 @@ static void name_sheet(void) {
     if (S.focus) {   /* before the field is built this frame, or the request is dropped */
         S.focus = false;
         bare_focus(focus);
-        bare_edit(focus, BARE_EDIT_SELECT_ALL);
+        /* Rename of a file: the name is selected without its extension, as in Explorer */
+        const char *dot = S.kind == SHEET_RENAME && !S.is_dir && !group ? strrchr(S.name, '.') : NULL;
+        if (dot && dot > S.name) bare_edit_select(focus, 0, (int)(dot - S.name));
+        else bare_edit(focus, BARE_EDIT_SELECT_ALL);
     }
     bool parent_enter = false;
     if (group && S.choose_parent) {

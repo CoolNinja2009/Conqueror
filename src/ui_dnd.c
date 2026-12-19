@@ -55,6 +55,8 @@ typedef struct Zone {
     wchar_t *dir;                 /* folder, or executable when execute is true */
     bool execute;
     bool peer;                    /* a computer of the Conqueror network: dir is its device ID, a drop sends */
+    int pin;                      /* the Pinned section: a drop pins the folders before pin - 1 (0: not this kind) */
+    bool bin;                     /* the Recycle Bin: a drop deletes (after the usual question) */
 } Zone;
 
 static Zone zones[2][ZONES];
@@ -77,7 +79,7 @@ void ui_dnd_clip(BareRect r) { clip_r = r; clipping = true; }
 void ui_dnd_unclip(void) { clipping = false; }
 
 static void add_zone(BareId id, BareRect r, const wchar_t *dir, bool execute) {
-    if (!dir || !dir[0] || r.w <= 0 || r.h <= 0) return;
+    if (!dir || r.w <= 0 || r.h <= 0) return;
     if (clipping) {
         float x0 = r.x > clip_r.x ? r.x : clip_r.x, y0 = r.y > clip_r.y ? r.y : clip_r.y;
         float x1 = r.x + r.w < clip_r.x + clip_r.w ? r.x + r.w : clip_r.x + clip_r.w;
@@ -97,8 +99,18 @@ static void add_zone(BareId id, BareRect r, const wchar_t *dir, bool execute) {
     zones[w][zone_n[w]++] = (Zone){ id, r, d, execute };
 }
 
-void ui_dnd_zone(BareId id, BareRect r, const wchar_t *dir) { add_zone(id, r, dir, false); }
-void ui_dnd_exec_zone(BareId id, BareRect r, const wchar_t *path) { add_zone(id, r, path, true); }
+void ui_dnd_zone(BareId id, BareRect r, const wchar_t *dir) { if (dir && dir[0]) add_zone(id, r, dir, false); }
+void ui_dnd_exec_zone(BareId id, BareRect r, const wchar_t *path) { if (path && path[0]) add_zone(id, r, path, true); }
+void ui_dnd_pin_zone(BareId id, BareRect r, int at) {
+    int before = zw_dirty ? zone_n[zw] : 0;
+    add_zone(id, r, L"", false);
+    if (zw_dirty && zone_n[zw] > before) zones[zw][zone_n[zw] - 1].pin = at + 1;
+}
+void ui_dnd_bin_zone(BareId id, BareRect r) {
+    int before = zw_dirty ? zone_n[zw] : 0;
+    add_zone(id, r, L"", false);
+    if (zw_dirty && zone_n[zw] > before) zones[zw][zone_n[zw] - 1].bin = true;
+}
 void ui_dnd_peer_zone(BareId id, BareRect r, const char *device) {
     wchar_t d[64];
     if (!w_from_u8(d, 64, device, -1)) return;
@@ -131,6 +143,9 @@ static struct {
     wchar_t hot_dir[ADDR_MAX];
     bool hot_execute;
     bool hot_peer;              /* the zone is a computer of the Conqueror network: hot_dir is its device ID */
+    int hot_pin;                /* the zone is the Pinned section: pin before pin hot_pin - 1 (0: not this kind) */
+    bool hot_bin;               /* the zone is the Recycle Bin */
+    int folders;                /* 0: not looked at yet, 1: all dragged items are folders, 2: not all */
     uint32_t effect;            /* what a drop now would do */
     int refusal;                /* why nothing would: 0, or REFUSE_* */
     BareVec2 at;                /* the pointer, logical window coordinates */
@@ -139,7 +154,7 @@ static struct {
     ArcDrag *arc;               /* ... and extracted when they are dropped (the data object owns it once out) */
 } D;
 
-enum { REFUSE_NONE = 0, REFUSE_ITSELF, REFUSE_HERE, REFUSE_LINK, REFUSE_ARCHIVE };
+enum { REFUSE_NONE = 0, REFUSE_ITSELF, REFUSE_HERE, REFUSE_LINK, REFUSE_ARCHIVE, REFUSE_PIN };
 
 /* A drop that arrived: done next frame through ui_xfer_drop. */
 static struct {
@@ -149,6 +164,8 @@ static struct {
     bool move;
     bool execute;
     bool peer;
+    int pin;                    /* pinned before pin - 1 (0: not a pin drop) */
+    bool bin;                   /* deleted (to the Recycle Bin) */
     Tab *arc_tab;               /* archive entries: extracted into dir */
     wchar_t dir[ADDR_MAX];
 } P;
@@ -171,6 +188,33 @@ static void drag_clear(void) {
 bool ui_dnd_active(void) { return D.internal || D.ours; }
 bool ui_dnd_swallow(void) { return swallow > 0 || D.internal; }
 bool ui_dnd_hot(BareId id) { return D.active && D.hot == id && D.effect != PLAT_DROP_NONE; }
+bool ui_dnd_over(BareId id) { return D.active && D.hot == id; }
+bool ui_dnd_pointer(BareVec2 *at) {
+    if (!D.active || D.to_ole) return false;
+    if (at) *at = D.at;
+    return true;
+}
+int ui_dnd_pin_hot(void) { return D.active && D.hot_pin && D.effect != PLAT_DROP_NONE ? D.hot_pin - 1 : -1; }
+
+/* Only folders go in the Pinned section, and never archive entries. Looked at once for each drag. */
+static uint32_t pin_effect(void) {
+    if (!D.folders) {
+        D.folders = 1;
+        for (int i = 0; i < D.count && D.folders == 1; i++) {
+            uint32_t a = plat_attrs(D.paths[i]);
+            if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY) || ui_arc_in_archive(D.paths[i])) D.folders = 2;
+        }
+    }
+    if (D.from_arc || D.folders != 1) { D.refusal = REFUSE_PIN; return PLAT_DROP_NONE; }
+    D.refusal = REFUSE_NONE;
+    /* Nothing happens to the folders: the effect tells the source to keep them as they are */
+    return (D.allowed & PLAT_DROP_LINK) ? PLAT_DROP_LINK : (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE;
+}
+
+/* A drop on the Pinned section: the folders go in, in their order, at the place of the drop. */
+static void pin_drop(wchar_t *const *paths, int count, int at) {
+    for (int i = 0; i < count; i++) at = pins_insert(paths[i], at);
+}
 
 static bool same_volume(const wchar_t *a, const wchar_t *b) {
     wchar_t va[PLAT_PATH_MAX], vb[PLAT_PATH_MAX];
@@ -272,8 +316,12 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
         D.hot_dir[ADDR_MAX - 1] = 0;
         D.hot_execute = z->execute;
         D.hot_peer = z->peer;
+        D.hot_pin = z->pin;
+        D.hot_bin = z->bin;
         D.refusal = REFUSE_NONE;
-        D.effect = z->peer ? (!D.from_arc && (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE)
+        D.effect = z->pin ? pin_effect()
+                 : z->bin ? (D.from_arc ? PLAT_DROP_NONE : D.allowed & PLAT_DROP_MOVE)
+                 : z->peer ? (!D.from_arc && (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE)
                  : z->execute && D.from_arc ? PLAT_DROP_NONE
                  : z->execute ? ((D.allowed & PLAT_DROP_LINK) ? PLAT_DROP_LINK :
                                 (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE)
@@ -283,6 +331,8 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
         D.hot_dir[0] = 0;
         D.hot_execute = false;
         D.hot_peer = false;
+        D.hot_pin = 0;
+        D.hot_bin = false;
         D.effect = PLAT_DROP_NONE;
         D.refusal = REFUSE_NONE;
     }
@@ -291,7 +341,13 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
 
 /* The label Windows shows under the drag image: "Move to %1" with the folder's name. */
 static void describe(PlatDragData *data) {
-    if (D.effect != PLAT_DROP_NONE && D.hot_peer) {
+    if (D.effect != PLAT_DROP_NONE && D.hot_pin) {
+        plat_dnd_describe(data, PLAT_DROP_IMAGE_LINK, L"Pin to sidebar", NULL);
+    } else if (D.effect != PLAT_DROP_NONE && D.hot_bin) {
+        plat_dnd_describe(data, PLAT_DROP_IMAGE_MOVE, L"Move to %1", L"Recycle Bin");
+    } else if (D.refusal == REFUSE_PIN) {
+        plat_dnd_describe(data, PLAT_DROP_IMAGE_NONE, L"Only folders can be pinned", NULL);
+    } else if (D.effect != PLAT_DROP_NONE && D.hot_peer) {
         char dev[64];
         wchar_t name[NAME_MAX_U8];
         u8_from_w(dev, sizeof dev, D.hot_dir, -1);
@@ -406,6 +462,8 @@ static uint32_t dt_drop(PlatDragData *data, uint32_t e) {
         P.move = e == PLAT_DROP_MOVE;
         P.execute = D.hot_execute;
         P.peer = D.hot_peer;
+        P.pin = D.hot_pin;
+        P.bin = D.hot_bin;
         P.arc_tab = D.from_arc ? D.arc_tab : NULL;
         wcsncpy(P.dir, D.hot_dir, ADDR_MAX - 1);
         P.dir[ADDR_MAX - 1] = 0;
@@ -517,6 +575,22 @@ void ui_dnd_start(Tab *t) {
     ui_dnd_log("start %d items, first %ls", n, list[0]);
 }
 
+/* A folder of the sidebar: it can go to the Pinned section, or out as a shortcut. Never moved or copied: a slip
+ * of the mouse must not move Documents. */
+void ui_dnd_start_folder(const wchar_t *path) {
+    if (D.active || !path || !path[0]) return;
+    wchar_t **list = calloc(1, sizeof *list);
+    if (!list || !(list[0] = w_dup(path))) { free(list); return; }
+    drag_clear();
+    D.paths = list;
+    D.count = 1;
+    D.allowed = PLAT_DROP_LINK;
+    D.active = true;
+    D.internal = true;
+    app.menu = MENU_NONE;
+    ui_dnd_log("start folder %ls", path);
+}
+
 static bool button_down(void) { return plat_dnd_button_down(); }
 
 void ui_dnd_frame(void) {
@@ -525,7 +599,9 @@ void ui_dnd_frame(void) {
     if (swallow > 0) swallow--;
     if (P.waiting) {
         P.waiting = false;
-        if (P.arc_tab) ui_arc_extract_selected_to(P.arc_tab, P.dir);
+        if (P.pin) pin_drop(P.paths, P.count, P.pin - 1);
+        else if (P.bin) ui_ops_delete_paths((const wchar_t *const *)P.paths, P.count, false);
+        else if (P.arc_tab) ui_arc_extract_selected_to(P.arc_tab, P.dir);
         else if (P.execute) open_with_drop(P.dir, P.paths, P.count);
         else if (P.peer) peer_drop(P.dir, P.paths, P.count);
         else ui_xfer_drop((const wchar_t *const *)P.paths, P.count, P.move, P.dir);
@@ -533,6 +609,8 @@ void ui_dnd_frame(void) {
         P.paths = NULL;
         P.count = 0;
         P.arc_tab = NULL;
+        P.pin = 0;
+        P.bin = false;
     }
     if (!D.internal) return;
     int sx, sy;
@@ -544,7 +622,11 @@ void ui_dnd_frame(void) {
         retarget(at, ctrl, shift, alt);
         ui_dnd_log("release at %.0f,%.0f effect %u into %ls", at.x, at.y, D.effect, D.hot_dir);
         uint32_t e = D.effect;
-        if (e != PLAT_DROP_NONE && D.from_arc) {
+        if (e != PLAT_DROP_NONE && D.hot_pin) {
+            pin_drop(D.paths, D.count, D.hot_pin - 1);
+        } else if (e != PLAT_DROP_NONE && D.hot_bin) {
+            ui_ops_delete_paths((const wchar_t *const *)D.paths, D.count, false);
+        } else if (e != PLAT_DROP_NONE && D.from_arc) {
             ui_arc_extract_selected_to(D.arc_tab, D.hot_dir);
         } else if (e != PLAT_DROP_NONE) {
             if (D.hot_peer) peer_drop(D.hot_dir, D.paths, D.count);
@@ -586,7 +668,13 @@ void ui_dnd_overlay(void) {
     }
     uint32_t glyph = IC_COPY;
     BareColor tint = L.accent;
-    if (D.effect != PLAT_DROP_NONE) {
+    if (D.effect != PLAT_DROP_NONE && D.hot_pin) {
+        snprintf(label, sizeof label, "Pin to sidebar");
+        glyph = IC_PIN;
+    } else if (D.effect != PLAT_DROP_NONE && D.hot_bin) {
+        snprintf(label, sizeof label, "Move to Recycle Bin");
+        glyph = IC_DELETE;
+    } else if (D.effect != PLAT_DROP_NONE) {
         dir_name(D.hot_dir, where, sizeof where);
         if (D.hot_peer) {
             char dev[64];
@@ -605,6 +693,10 @@ void ui_dnd_overlay(void) {
         tint = L.muted;
     } else if (D.refusal == REFUSE_ARCHIVE) {
         snprintf(label, sizeof label, "Extract the entries first");
+        glyph = IC_INFO;
+        tint = L.muted;
+    } else if (D.refusal == REFUSE_PIN) {
+        snprintf(label, sizeof label, "Only folders can be pinned");
         glyph = IC_INFO;
         tint = L.muted;
     } else if (D.refusal == REFUSE_LINK) {

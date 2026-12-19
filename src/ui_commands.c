@@ -52,6 +52,8 @@ static const CmdDef table[] = {
     { UC_TAB_CLOSE, "tab", "close", "Close tab", "Closes the active tab.", "Ctrl+W", IC_CLOSE, 0, { { 0 } }, 0 },
     { UC_TAB_WINDOW, "tab", "window", "Move tab to a new window", "Moves the active tab into a new window.", "", IC_OPEN, 0, { { 0 } }, 0 },
     { UC_TAB_REOPEN, "tab", "reopen", "Reopen closed tab", "Opens the tab that you closed last.", "Ctrl+Shift+T", IC_BACK, 0, { { 0 } }, 0 },
+    { UC_WINDOW_NEW, "window", "new", "New window", "Opens a new window at this folder, or at the folder you name.", "Ctrl+N", IC_OPEN, 0,
+      { FOLDER_OPT("folder") }, 1 },
     { UC_GO_HOME, "go", "home", "Go Home", "Shows Home.", "", IC_HOME, 0, { { 0 } }, 0 },
     { UC_GO_PC, "go", "pc", "Go to This PC", "Shows This PC.", "", IC_PC, 0, { { 0 } }, 0 },
     { UC_GO_UP, "go", "up", "Go up", "Opens the folder that contains this folder.", "Alt+Up", IC_UP, 0, { { 0 } }, 0 },
@@ -741,6 +743,12 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     case UC_TAB_CLOSE: app_close_tab(app.active); break;
     case UC_TAB_WINDOW: app_move_tab_to_window(); break;
+    case UC_WINDOW_NEW:
+        /* A new tab at the folder, then that tab goes to a window of its own */
+        if (((paths && n) || argc) && one_folder(t, paths, n, argv, argc, folder)) app_new_tab(LOC_DIR, folder, true);
+        else app_new_tab(t->kind, t->path, true);
+        app_move_tab_to_window();
+        break;
     case UC_TAB_REOPEN: app_reopen_tab(); break;
     case UC_GO_HOME: tab_go(t, LOC_HOME, NULL, NULL); break;
     case UC_GO_PC: tab_go(t, LOC_THISPC, NULL, NULL); break;

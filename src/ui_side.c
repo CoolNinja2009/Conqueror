@@ -27,7 +27,12 @@ typedef struct Item {
     bool pinned;
     int expander;                   /* a section that opens and closes: 1 closed, 2 open (0: not one) */
     const char *help;               /* the full path, for a row that shows only the name */
+    int pin;                        /* a pinned folder: its place + 1 (0: not one) */
+    bool drag;                      /* the folder can be dragged (to the Pinned section) */
+    bool bin;                       /* the Recycle Bin: a drop deletes */
 } Item;
+
+static BareRect pinned_head;        /* the Pinned section label, last frame */
 
 #define SIDE_MAX 80
 static BareRect item_rects[SIDE_MAX];
@@ -116,9 +121,27 @@ static bool item(const Item *it, int index, bool selected) {
              .cursor = it->enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .animate = L.fast) {
         BareState s = bare_this();
         if (index < SIDE_MAX) item_rects[index] = s.rect;
-        if (it->enabled && it->kind == LOC_DIR && it->path) ui_dnd_zone(it->id, s.rect, it->path);
+        bool folder = it->enabled && it->kind == LOC_DIR && it->path;
+        if (folder) ui_dnd_zone(it->id, s.rect, it->path);
+        if (it->pin) {
+            /* The top and bottom quarter of a pinned row: a drop there pins the folder before or after this one. The
+             * middle stays the folder, so a drop there moves or copies into it, as in Explorer. */
+            float band = s.rect.h * 0.25f;
+            ui_dnd_pin_zone(BARE_IDI("side_pin_above", (uint32_t)it->pin), (BareRect){ s.rect.x, s.rect.y - 1, s.rect.w, band + 1 },
+                            it->pin - 1);
+            ui_dnd_pin_zone(BARE_IDI("side_pin_below", (uint32_t)it->pin),
+                            (BareRect){ s.rect.x, s.rect.y + s.rect.h - band, s.rect.w, band + 2 }, it->pin);
+        }
+        /* A folder can be dragged to the Pinned section (or out of the window as a shortcut) */
+        if (folder && it->drag && ui_dnd_press(it->id, s.pressed, s.rect)) ui_dnd_start_folder(it->path);
+        if (it->bin) ui_dnd_bin_zone(it->id, s.rect);
         NavState ns = ui_nav_item(NAV_SIDE, it->id, s.rect);
-        clicked = (s.clicked || ns.activate) && it->enabled;
+        clicked = (s.clicked || ns.activate) && it->enabled && !ui_dnd_swallow();
+        /* Ctrl+click and the middle button open the folder in a new tab, as in Explorer */
+        if (folder && (s.middle_clicked || (clicked && bare_key_down(BARE_KEY_CTRL)))) {
+            app_new_tab(LOC_DIR, it->path, !s.middle_clicked);
+            clicked = false;
+        }
         if ((s.right_clicked || ns.menu) && it->enabled && it->kind == LOC_DIR && it->path) {
             if (it->pinned) ui_ctx_pin(it->path);
             else ui_ctx_path(it->path, true);
@@ -169,12 +192,14 @@ void ui_sidebar(void) {
     int recent_from = n;
     for (int i = 0; recent_open && i < R.n; i++)
         items[n++] = (Item){ BARE_IDI("side_recent_dir", (uint32_t)i), LOC_DIR, R.path[i], R.name[i], IC_FOLDER,
-                             icons_for_location(R.path[i], 18), 14, true, -1, .help = R.full[i] };
+                             icons_for_location(R.path[i], 18), 14, true, -1, .help = R.full[i],
+                             .drag = true };
     int recent_to = n;
     int pinned_from = n;
     for (int i = 0; i < app.pin_count && n < 48; i++)
         items[n++] = (Item){ BARE_IDI("side_place", (uint32_t)i), LOC_DIR, app.pins[i].path, app.pins[i].name,
-                             app.pins[i].glyph, icons_for_pin(app.pins[i].path, app.pins[i].like, 18), 0, true, -1, true };
+                             app.pins[i].glyph, icons_for_pin(app.pins[i].path, app.pins[i].like, 18), 0, true, -1, true,
+                             .pin = i + 1, .drag = true };
     int pc_from = n;
     items[n++] = (Item){ BARE_ID("side_pc"), LOC_THISPC, NULL, "This PC", IC_PC, icons_object("pc", 18), 0, true, -1 };
     for (int i = 0; i < dn && n < SIDE_MAX - 2; i++)
@@ -184,7 +209,7 @@ void ui_sidebar(void) {
     int net_from = n;
     items[n++] = (Item){ BARE_ID("side_net"), LOC_HOME, NULL, "Network", IC_NETWORK, icons_object("network", 18), 0, false, -1 };
     int bin_at = n;   /* the Recycle Bin view (ui_safety.c), in place of the folder of the tab */
-    items[n++] = (Item){ BARE_ID("side_bin"), LOC_HOME, NULL, "Recycle Bin", IC_DELETE, 0, 0, true, -1 };
+    items[n++] = (Item){ BARE_ID("side_bin"), LOC_HOME, NULL, "Recycle Bin", IC_DELETE, 0, 0, true, -1, .bin = true };
 
     int sel = -1;
     if (ui_safety_recycle_shown()) sel = bin_at;
@@ -267,7 +292,14 @@ void ui_sidebar(void) {
             }
             side_current = 0;
             for (int i = 0; i < n; i++) {
-                if (i == pinned_from && app.pin_count) section("Pinned");
+                if (i == pinned_from) {
+                    /* Always there, also with no pins: folders dropped on it are pinned at the top */
+                    bare_column(.id = BARE_ID("side_pinned_head"), .width = BARE_GROW) {
+                        ui_dnd_pin_zone(BARE_ID("side_pinned_head"), bare_this().rect, 0);
+                        pinned_head = bare_this().rect;
+                        section("Pinned");
+                    }
+                }
                 if (i == pc_from && smart_count()) {   /* saved searches (ui_tags.c) */
                     section("Smart folders");
                     ui_tags_side();
@@ -284,6 +316,23 @@ void ui_sidebar(void) {
                     }
                     else if (t) tab_go(t, items[i].kind, items[i].path, NULL);
                 }
+            }
+            /* Where a drop on the Pinned section puts the folders: a line between the pins */
+            int at = ui_dnd_pin_hot();
+            if (at >= 0) {
+                float y;
+                BareRect r = pinned_head;
+                if (at < app.pin_count && item_rects[pinned_from + at].w > 0) {
+                    r = item_rects[pinned_from + at];
+                    y = r.y - 1;
+                } else if (app.pin_count && item_rects[pinned_from + app.pin_count - 1].w > 0) {
+                    r = item_rects[pinned_from + app.pin_count - 1];
+                    y = r.y + r.h;
+                } else {
+                    y = r.y + r.h - 2;
+                }
+                bare_box(.position = BARE_ABSOLUTE, .x = r.x - col.x + 6, .y = y - col.y + sc.y - 1, .width = r.w - 12,
+                         .height = 2, .radius = 1, .color = L.accent, .passthrough = true);
             }
             ui_remote_side();
             ui_plugins_side(section);   /* the sections of plugins (ui_plugins.c) */

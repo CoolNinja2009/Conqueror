@@ -115,7 +115,11 @@ void ui_titlebar(void) {
             for (int i = 0; i < app.tab_count; i++) {
                 Tab *t = app.tabs[i];
                 bool on = i == app.active && !coder_on && !vedit_on && !dl_on;
-                bare_row(.id = BARE_IDI("tab", t->uid), .width = tab_w, .height = h, .pad = { 0, 6, 0, 12 }, .gap = 8,
+                BareId tab_id = BARE_IDI("tab", t->uid);
+                bool tab_hot = ui_dnd_hot(tab_id);
+                bare_row(.id = tab_id, .width = tab_w, .height = h, .pad = { 0, 6, 0, 12 }, .gap = 8,
+                         .color = tab_hot ? L.accent_soft : BARE_CLEAR,
+                         .border = tab_hot ? 1.0f : 0, .border_color = L.accent,
                          .a11y = { .role = BARE_ROLE_TAB, .label = t->title, .selected = on, .index = i + 1,
                                    .count = slots },
                          .align = BARE_CENTER, .radius = L.liquid ? h / 2 : 8,
@@ -125,6 +129,21 @@ void ui_titlebar(void) {
                     BareState s = bare_this();
                     if (i < MAX_TABS) tab_rects[i] = s.rect;
                     if (s.clicked) activate = i;
+                    if (s.middle_clicked) close_i = i;   /* middle-click closes the tab, as in a browser */
+                    if (t->kind == LOC_DIR && t->path) {
+                        ui_dnd_zone(tab_id, s.rect, t->path);   /* files dropped on the tab go into its folder */
+                        /* A drag that stays 0.6 s over another tab makes that tab active. */
+                        static BareId dwell_id;
+                        static double dwell_t0;
+                        if (ui_dnd_over(tab_id) && !on) {
+                            double now = bare_time();
+                            if (dwell_id != tab_id) { dwell_id = tab_id; dwell_t0 = now; }
+                            if (now - dwell_t0 >= 0.6) { activate = i; dwell_id = 0; }
+                            else bare_wake_in((float)(0.6 - (now - dwell_t0)) + 0.02f);
+                        } else if (dwell_id == tab_id) {
+                            dwell_id = 0;
+                        }
+                    }
                     ui_tabdock_tab(i, s);   /* drag: a new place, a new window, or another window */
                     tab_glyph(t, 16, on ? L.text : L.muted);
                     bare_text(t->title, .font = app.font, .size = L.font, .color = on ? L.text : L.muted,
@@ -223,13 +242,22 @@ void ui_titlebar(void) {
 
 static bool trail;   /* the Liquid header's trail: smaller crumbs under the title */
 
-static bool crumb(BareId id, const char *label, bool last) {
+static bool crumb_middle;   /* the last crumb() call: the segment got a middle-click */
+
+/* dir is the folder that the segment opens (NULL: not a drop target). */
+static bool crumb(BareId id, const char *label, bool last, const wchar_t *dir) {
     bool clicked = false;
+    bool hot = dir && ui_dnd_hot(id);
+    crumb_middle = false;
     bare_row(.id = id, .height = trail ? 22.0f : L.liquid ? 28.0f : 26.0f, .pad = { 0, trail ? 6.0f : 7.0f, 0, trail ? 6.0f : 7.0f },
              .a11y = { .role = BARE_ROLE_BUTTON, .help = last ? "Edit the address" : "Go to this folder" },
              .align = BARE_CENTER, .radius = L.liquid ? 14.0f : 4.0f, .hover = { .color = L.hover },
+             .color = hot ? L.accent_soft : BARE_CLEAR, .border = hot ? 1.0f : 0, .border_color = L.accent,
              .press = { .color = L.press }, .animate = L.fast) {
-        clicked = bare_this().clicked;
+        BareState cs = bare_this();
+        clicked = cs.clicked;
+        crumb_middle = cs.middle_clicked;
+        if (dir) ui_dnd_zone(id, cs.rect, dir);
         bare_text(label, .font = app.font, .size = trail ? 12.0f : L.font, .color = last && !trail ? L.text : L.muted,
                   .nowrap = true, .ellipsis = true, .weight = last && L.liquid && !trail ? BARE_SEMIBOLD : BARE_REGULAR,
                   .shadow = L.text_shadow);
@@ -241,10 +269,10 @@ static void breadcrumbs(Tab *t) {
     if (t->kind == LOC_HOME || t->kind == LOC_THISPC) {
         ui_icon(t->kind == LOC_HOME ? IC_HOME : IC_PC, 14, L.muted);
         if (t->kind == LOC_THISPC) {
-            if (crumb(BARE_ID("crumb_home"), "Home", false)) tab_go(t, LOC_HOME, NULL, NULL);
+            if (crumb(BARE_ID("crumb_home"), "Home", false, NULL)) tab_go(t, LOC_HOME, NULL, NULL);
             ui_icon(IC_CHEVRON_R, 8, L.faint);
         }
-        if (crumb(BARE_ID("crumb_last"), t->title, true)) app_begin_edit();
+        if (crumb(BARE_ID("crumb_last"), t->title, true, NULL)) app_begin_edit();
         return;
     }
     /* Split the path into (prefix, label) pairs: the root first. */
@@ -301,18 +329,27 @@ static void breadcrumbs(Tab *t) {
     /* the trail under Liquid's title leaves out the folder itself: the title names it */
     int end = trail ? n - 1 : n;
     if (show_from == 0 && t->remote) {
-        crumb(BARE_ID("crumb_net"), "Network", false);   /* remote locations have no page of their own yet */
+        crumb(BARE_ID("crumb_net"), "Network", false, NULL);   /* remote locations have no page of their own yet */
         if (end > 0) ui_icon(IC_CHEVRON_R, 8, L.faint);
     } else if (show_from == 0) {
-        if (crumb(BARE_ID("crumb_pc"), "This PC", false)) tab_go(t, LOC_THISPC, NULL, NULL);
+        if (crumb(BARE_ID("crumb_pc"), "This PC", false, NULL)) tab_go(t, LOC_THISPC, NULL, NULL);
         if (end > 0) ui_icon(IC_CHEVRON_R, 8, L.faint);
     } else {
-        if (crumb(BARE_ID("crumb_more"), "\xE2\x80\xA6", false)) app_begin_edit();
+        if (crumb(BARE_ID("crumb_more"), "\xE2\x80\xA6", false, NULL)) app_begin_edit();
         ui_icon(IC_CHEVRON_R, 8, L.faint);
     }
     for (int i = show_from; i < end; i++) {
         bool last = i == end - 1;
-        if (crumb(BARE_IDI("crumb", (uint32_t)i), label[i], last)) {
+        bool seg_click = crumb(BARE_IDI("crumb", (uint32_t)i), label[i], last,
+                              rpath_is_remote(prefix[i]) ? NULL : prefix[i]);
+        bool seg_new = crumb_middle || (seg_click && bare_key_down(BARE_KEY_CTRL));   /* middle or Ctrl+click: new tab */
+        if (seg_new) {
+            wchar_t go[ADDR_MAX];
+            wcscpy(go, prefix[i]);
+            app_new_tab(LOC_DIR, go, false);
+            return;
+        }
+        if (seg_click) {
             if (last && !trail) { app_begin_edit(); return; }
             wchar_t go[ADDR_MAX];
             wcscpy(go, prefix[i]);

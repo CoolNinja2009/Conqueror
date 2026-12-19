@@ -24,9 +24,10 @@ Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare
 
 - **Two appearances.** Liquid (glass, a Home dashboard, a floating dock) and Normal (the Windows 11 Explorer
   layout). Both follow the Windows theme, accent colour, reduced motion and high contrast.
-- **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up, a breadcrumb address bar,
-  pinned folders, a Recent section of the folders opened last, This PC, saved folder views (a layout change
-  is kept for its folder, as in Explorer), and the session restored at start.
+- **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up (also the mouse side buttons), a
+  breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a Recent section of the
+  folders opened last, This PC, saved folder views (a layout change is kept for its folder, as in Explorer), and
+  the session restored at start.
 - **Address bar as a prompt.** Paths, `%VARS%`, programs (`ffmpeg -i clip.mp4`, `>git status`) with completion
   of options from the help text, and `:` commands. Only Enter runs a command.
 - **Command palette (Ctrl+K).** All actions come from one command registry, with their shortcuts.

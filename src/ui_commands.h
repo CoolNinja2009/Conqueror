@@ -70,6 +70,8 @@ typedef enum UiCmd {
     /* workspaces, plugins and portable mode (ui_workspace.c, ui_plugins.c; docs/plans/m14-workspaces.md) */
     UC_WS_SAVE, UC_WS_OPEN, UC_WS_DELETE, UC_WS_SHOW,
     UC_PLUGIN_SHOW, UC_PLUGIN_REVIEW, UC_PLUGIN_OFF, UC_PLUGIN_RELOAD, UC_PLUGIN_FOLDER, UC_PLUGIN_NEW, UC_PORTABLE,
+    /* windows */
+    UC_WINDOW_NEW,
     UC_COUNT
 } UiCmd;
 

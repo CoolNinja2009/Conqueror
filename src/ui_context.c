@@ -403,6 +403,11 @@ static void items_menu(Tab *t) {
         ui_cmd_on(UC_TAB_NEW, t, (const wchar_t *const *)paths, 1);
         return;
     }
+    if (one_dir && row("cx_window", IC_OPEN, "Open in new window", "", true)) {
+        close_menu();
+        ui_cmd_on(UC_WINDOW_NEW, t, (const wchar_t *const *)paths, 1);
+        return;
+    }
     if (one_dir && n == 1) {
         int pin = pins_find(paths[0]);
         if (pin < 0) {

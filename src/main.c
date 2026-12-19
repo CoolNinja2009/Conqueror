@@ -555,7 +555,9 @@ static void shortcuts(void) {
         app_begin_edit();
         return;
     }
-    if (ctrl() && bare_key_pressed(BARE_KEY_F)) {
+    /* Ctrl+F, and Explorer's other keys for the search box: F3 and Ctrl+E */
+    if ((ctrl() && bare_key_pressed(BARE_KEY_F)) || (!in_field && bare_key_pressed(BARE_KEY_F3)) ||
+        (ctrl() && !shift() && bare_key_pressed(BARE_KEY_E))) {
         app_end_edit();
         if (shift() && t && t->kind != LOC_HOME) {   /* global search opens on Home */
             char typed[256];
@@ -622,6 +624,9 @@ static void shortcuts(void) {
         if (!in_field && ctrl() && !shift() && bare_key_pressed(BARE_KEY_Z)) ui_undo();
         return;
     }
+    /* The Back and Forward buttons of the mouse */
+    if (bare_mouse_back()) { app_end_edit(); tab_back(t); return; }
+    if (bare_mouse_forward()) { app_end_edit(); tab_forward(t); return; }
     if (alt() && bare_key_pressed(BARE_KEY_LEFT)) { app_end_edit(); tab_back(t); return; }
     if (alt() && bare_key_pressed(BARE_KEY_RIGHT)) { app_end_edit(); tab_forward(t); return; }
     if (alt() && bare_key_pressed(BARE_KEY_UP)) { app_end_edit(); tab_up(t); return; }
@@ -629,6 +634,7 @@ static void shortcuts(void) {
     if (bare_key_pressed(BARE_KEY_F5) || (ctrl() && bare_key_pressed(BARE_KEY_R))) { tab_reload(t, true); return; }
     if (bare_key_pressed(BARE_KEY_ESCAPE) && app.menu) { app.menu = MENU_NONE; return; }
     if (ctrl() && shift() && bare_key_pressed(BARE_KEY_N)) { app_end_edit(); ui_ops_new_folder(t); return; }
+    if (ctrl() && !shift() && bare_key_pressed(BARE_KEY_N)) { app_end_edit(); ui_cmd(UC_WINDOW_NEW, t); return; }
     if (!in_field && ctrl() && !shift() && bare_key_pressed(BARE_KEY_Z)) { ui_undo(); return; }
     if (in_field) return;
     if (f) {   /* a button Tab reached: Enter and Space press it; an arrow hands the keys back to the files */

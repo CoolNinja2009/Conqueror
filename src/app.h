@@ -159,6 +159,7 @@ bool pins_add(const wchar_t *path);
 bool pins_replace(int i, const wchar_t *path);   /* a different folder in the place of pin i */
 void pins_remove(int i);
 void pins_move(int i, int delta);   /* -1 up, +1 down */
+int  pins_insert(const wchar_t *path, int at);   /* pin (or move a pin) before place at; returns the place after it */
 
 /* The session (session.c): the open and closed tabs, kept as they change and restored at start. */
 int  session_load(void);            /* restores open tabs if app.restore_session, and the closed list; returns tabs opened */
@@ -561,6 +562,12 @@ void ui_dnd_peer_zone(BareId id, BareRect r, const char *device);  /* a paired c
 void ui_dnd_clip(BareRect r);               /* zones after this are cut to r (a scrolled list) ... */
 void ui_dnd_unclip(void);                   /* ... until this */
 bool ui_dnd_hot(BareId id);                 /* a drag is over this zone and would drop there */
+bool ui_dnd_over(BareId id);                /* a drag is over this zone, also when it would not drop there */
+bool ui_dnd_pointer(BareVec2 *at);          /* files are dragged over the window: where the pointer is (logical pixels) */
+void ui_dnd_pin_zone(BareId id, BareRect r, int at);   /* the Pinned section: a drop pins folders before pin at */
+int  ui_dnd_pin_hot(void);                  /* where a drop would pin now, or -1 */
+void ui_dnd_bin_zone(BareId id, BareRect r);   /* the Recycle Bin: a drop deletes, after the usual question */
+void ui_dnd_start_folder(const wchar_t *path);   /* drags a sidebar folder: to the Pinned section, or out as a shortcut */
 bool ui_dnd_active(void);                   /* one of ours is under way: clicks and keys wait */
 bool ui_dnd_swallow(void);                  /* the click that ended a drag: ignore it */
 bool ui_dnd_press(BareId id, bool pressed, BareRect r);   /* each frame per draggable item: true when its drag starts */

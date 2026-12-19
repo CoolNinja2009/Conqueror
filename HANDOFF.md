@@ -156,6 +156,35 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-19, claude, Basic Explorer behaviours that were missing (owner request, not in TASKS.md)
+- Before: a folder dragged to the Pinned section went into the pinned folder. Two audits (keyboard and mouse;
+  drag and drop, sidebar, menus) found more gaps. This entry lists the ones that are now done.
+- Bare (`..\Bare`): `BareState.middle_clicked`, `bare_mouse_back` and `bare_mouse_forward` (side buttons),
+  `bare_edit_select` (select a byte range of a field), and Ctrl + wheel no longer scrolls a scroll box (the app
+  reads `bare_wheel`). Tests in `tests/test_input.c`, `test_edit.c`, `test_scroll.c`.
+- Sidebar (`src/ui_side.c`, `src/ui_dnd.c`, `src/pins.c`): the top and bottom quarter of a pinned row and the
+  Pinned label are drop zones that pin folders at that place (`pins_insert`), with an accent line. The Pinned
+  label always shows. Only folders are pinned ("Only folders can be pinned"). Pinned and Recent folders can be
+  dragged (link only: to reorder pins, or out as a shortcut; never moved or copied). A drop on Recycle Bin deletes
+  after the usual question. Ctrl+click and middle-click open a sidebar folder in a new tab.
+- Tabs and address bar (`src/ui_chrome.c`): files drop on a tab (its folder) and on a breadcrumb segment; a drag
+  that rests 0.6 s on a tab makes it active; middle-click closes a tab; middle-click or Ctrl+click on a segment
+  opens a new tab.
+- File list (`src/ui_files.c`): middle-click on a folder or drive opens a new tab; a drag that rests 1 s on a folder
+  opens it; the list scrolls during a drag near its top and bottom edges; drive cards in This PC take drops;
+  Ctrl + wheel changes the layout (List, Details, Thumbnails).
+- Keys and commands (`src/main.c`, `src/ui_commands.c`, `src/ui_context.c`): the mouse side buttons go Back and
+  Forward; F3 and Ctrl+E go to the search box; Ctrl+N and "Open in new window" (`UC_WINDOW_NEW`: a new tab that
+  goes to a new window). Rename selects the name without its extension (`src/ui_ops.c`).
+- Checked: Conqueror builds with no warnings (build-basics). All Bare tests pass. Conqueror headless tests: 42 of
+  42 pass (the remote, network, video editor, visualiser and cover tests were not run). Drags were not tested with
+  the real mouse: computer use could reach only the owner's installed windows.
+- Open (not done, from the audits): Ctrl+Y redo of file operations, F11 full screen, double-click on the empty tab
+  strip (the system uses it to maximize), right-button drag menu, shortcuts (Alt-drag, Create shortcut, Paste
+  shortcut), drop of text or URLs, Eject for drives, a folder tree in the sidebar, column chooser and column
+  reorder, double-click on a column edge to fit, icon sizes and the Content view, a "file name extensions" switch,
+  item check boxes, a Details pane, Group by, sort direction and Refresh in the empty-area menu, New > Text document.
+
 ## 2026-12-19, claude, Layout kept for each folder, as in Explorer (owner request)
 - Before: a layout change (Details, List, Thumbnails) changed only the tab, and the tab kept it in every folder. A
   folder kept a layout only after View > Save view for.
