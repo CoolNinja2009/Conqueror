@@ -201,7 +201,7 @@ static void status_line(Tab *t) {
                 bool on = (int)t->mode == m;
                 bare_stack(.id = BARE_IDI("mode", m), .width = 26, .height = 22, .radius = 3, .align = BARE_CENTER,
                            .color = on ? L.hover : BARE_CLEAR, .hover = { .color = L.hover }, .animate = L.fast) {
-                    if (bare_this().clicked) { t->mode = (ViewMode)m; t->reveal = true; }
+                    if (bare_this().clicked) views_set_mode(t, (ViewMode)m);
                     ui_icon(m ? IC_TILES : IC_LIST, 12, on ? L.text : L.muted);
                 }
             }

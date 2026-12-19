@@ -1174,9 +1174,9 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_INDEX_REMOVE: search_index_reset(true); app_toast("Removing the local index and pausing indexing."); break;
 
     /* ---- view ---- */
-    case UC_VIEW_DETAILS: t->mode = VIEW_DETAILS; t->reveal = true; break;
-    case UC_VIEW_LIST: t->mode = VIEW_LIST; t->reveal = true; break;
-    case UC_VIEW_TILES: t->mode = VIEW_TILES; t->reveal = true; break;
+    case UC_VIEW_DETAILS: views_set_mode(t, VIEW_DETAILS); break;
+    case UC_VIEW_LIST: views_set_mode(t, VIEW_LIST); break;
+    case UC_VIEW_TILES: views_set_mode(t, VIEW_TILES); break;
     case UC_VIEWS_FOLDER: case UC_VIEWS_SUBFOLDERS: case UC_VIEWS_ALL:
         if (!open_folder_first(t)) { ok = false; break; }
         views_save(t, id == UC_VIEWS_FOLDER ? VIEW_FROM_FOLDER : id == UC_VIEWS_SUBFOLDERS ? VIEW_FROM_SUBTREE : VIEW_FROM_ALL);

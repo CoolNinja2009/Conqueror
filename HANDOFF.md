@@ -156,6 +156,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-19, claude, Layout kept for each folder, as in Explorer (owner request)
+- Before: a layout change (Details, List, Thumbnails) changed only the tab, and the tab kept it in every folder. A
+  folder kept a layout only after View > Save view for.
+- Changed: `src/views.c` (`views_set_mode` saves the folder's own view at once; `views_changed` updates that view
+  after a sort change or a column resize; a folder with no saved view shows Details), `src/app.h`, `src/tabs.c`
+  (`tab_set_sort` calls `views_changed`), `src/ui_commands.c`, `src/ui_context.c`, `src/ui_panels.c` and
+  `src/ui_files.c` (all layout choices go through `views_set_mode`), `src/main.c` (a new tab or split pane no longer
+  copies the layout of the tab before), CLAUDE.md.
+- Checked: Conqueror builds with no warnings (build-showsel). A scripted run in a temporary state folder: Thumbnails
+  in Alpha, then Beta shows Details; after a restart Alpha shows Thumbnails; `saved_views` has one folder row.
+- Open: "Save view for > All folders" is the default for folders with no own view, as `state-wording.md` says. It
+  does not change folders that already have their own layout. "Use inherited view" resets one folder.
+
 ## 2026-12-19, claude, Default file manager: "Show in folder" selects the file, no 20 s wait (owner request)
 - Cause: `SHOpenFolderAndSelectItems` (Brave "Show in folder", "Open file location") runs the folder verb and then
   waits for a shell window of the folder in `IShellWindows`. Conqueror has none, so the call waited 20 s and

@@ -770,6 +770,7 @@ void tab_set_sort(Tab *t, FsSort sort, bool desc) {
     t->desc = desc;
     if (t->list) fs_sort(t->list, sort, desc);
     t->reveal = true;
+    views_changed(t);   /* a folder with its own view keeps the new order */
 }
 
 void tab_watch_filter(Tab *t, bool enabled) {

@@ -3,7 +3,11 @@
  * A view is a sort order, a layout (details or thumbnails) and the details columns' widths, saved for one
  * folder, for a folder and everything below it, or for all folders. Entering a folder applies the nearest:
  * the folder's own view wins, then the subtree view saved closest above it, then the all-folders view. With
- * nothing saved, a tab keeps what it was showing, as before.
+ * nothing saved, the folder shows Details, and the tab keeps its sort order and column widths.
+ *
+ * As in Explorer, a layout change is kept for its folder at once: it saves the folder's own view, with no
+ * Save click. After that, a sort change or a column resize in that folder also updates its view. A folder
+ * that the user did not change keeps the all-folders view (or Details).
  *
  * Folders are matched by their normalised, lower-cased path, so Downloads opened from Home, typed as a path
  * or restored from the last session finds the same view. All views are read into memory at start, so
@@ -198,6 +202,8 @@ static void show_view(Tab *t, const SavedView *v, bool live) {
     }
 }
 
+static bool applying;   /* show_view sorts the tab: that is not a change of the user */
+
 void views_apply(Tab *t) {
     t->view_from = VIEW_FROM_NONE;
     wchar_t key[ADDR_MAX];
@@ -206,11 +212,36 @@ void views_apply(Tab *t) {
     const SavedView *v = resolve(key, &from);
     t->view_from = from;
     if (v) show_view(t, v, false);
+    else t->mode = VIEW_DETAILS;   /* the default layout, as in Explorer */
 }
+
+/* Writes what t shows now into the folder's own view. With create false, only a view that is there already. */
+static void keep_own(Tab *t, bool create) {
+    wchar_t key[ADDR_MAX];
+    if (applying || t->kind != LOC_DIR || tab_searching(t) || !make_key(t->path, key, ADDR_MAX)) return;
+    SavedView *v = find(VIEW_FROM_FOLDER, key);
+    if (!v && !create) return;
+    if (!v && !(v = add(VIEW_FROM_FOLDER, key, t->path))) return;
+    v->sort = t->sort;
+    v->desc = t->desc;
+    v->mode = t->mode;
+    memcpy(v->col_w, t->col_w, sizeof v->col_w);
+    write_row(v, false);
+    t->view_from = VIEW_FROM_FOLDER;
+}
+
+void views_set_mode(Tab *t, ViewMode mode) {
+    t->mode = mode;
+    t->reveal = true;
+    keep_own(t, true);
+}
+
+void views_changed(Tab *t) { keep_own(t, false); }
 
 /* After a save or a removal: every open folder shows what now applies to it. One that inherits nothing keeps
  * what it shows. */
 static void refresh_tabs(void) {
+    applying = true;
     for (int i = 0; i < app.tab_count; i++) {
         Tab *t = app.tabs[i];
         wchar_t key[ADDR_MAX];
@@ -220,6 +251,7 @@ static void refresh_tabs(void) {
         t->view_from = from;
         if (v) show_view(t, v, true);
     }
+    applying = false;
 }
 
 void views_save(Tab *t, int scope) {

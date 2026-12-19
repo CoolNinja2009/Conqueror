@@ -414,6 +414,7 @@ static void header(Tab *t) {
 
                 } else if (drag_col == c) {
                     drag_col = -1;
+                    views_changed(t);   /* on release: a folder with its own view keeps the width */
                 }
             }
         }

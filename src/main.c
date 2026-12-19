@@ -68,7 +68,6 @@ void app_split(bool on) {
         Tab *cur = active_tab();
         if (!app.pane2) app.pane2 = tab_new(cur ? cur->kind : LOC_HOME, cur ? cur->path : NULL);
         if (!app.pane2) return;
-        if (cur && app.pane2->view_from == VIEW_FROM_NONE) app.pane2->mode = cur->mode;
         app.split = true;
         app.pane = 1;   /* the new pane has focus, ready to go somewhere else */
         app_toast("Split view opened. The second pane has focus.");
@@ -110,8 +109,7 @@ void app_new_tab(LocKind kind, const wchar_t *path, bool activate) {
     Tab *t = tab_new(kind, path);
     if (!t) return;
     Tab *cur = active_tab();
-    if (cur && t->view_from == VIEW_FROM_NONE) {   /* nothing saved for where it opens: look like the tab it came from */
-        t->mode = cur->mode;
+    if (cur && t->view_from == VIEW_FROM_NONE) {   /* nothing saved: the default layout, the order and widths of the tab before */
         memcpy(t->col_w, cur->col_w, sizeof t->col_w);
         if (t->sort != cur->sort || t->desc != cur->desc) tab_set_sort(t, cur->sort, cur->desc);
     }

@@ -623,7 +623,7 @@ static void space_menu(Tab *t) {
     static const ViewMode modes[] = { VIEW_DETAILS, VIEW_LIST, VIEW_TILES };
     static const char *sorts[4] = { "Name", "Date", "Type", "Size" };
     int v = chips("cx_view", "View", views, countof(views), t->mode == VIEW_DETAILS ? 0 : t->mode == VIEW_LIST ? 1 : 2);
-    if (v >= 0) { t->mode = modes[v]; t->reveal = true; }
+    if (v >= 0) views_set_mode(t, modes[v]);
     int cur = t->sort <= FS_SORT_SIZE ? (int)t->sort : -1;
     int s = chips("cx_sort", "Sort", sorts, 4, cur);
     if (s >= 0) tab_set_sort(t, (FsSort)s, s == cur ? !t->desc : (s == FS_SORT_DATE || s == FS_SORT_SIZE));

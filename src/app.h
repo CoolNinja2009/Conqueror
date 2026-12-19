@@ -314,11 +314,13 @@ typedef struct Tab {
 /* A tab as it can be kept: its history and how it was showing. Closed tabs and the saved session use it. */
 /* Saved folder views (views.c): sort, view mode and column widths for one folder, a folder and everything below
  * it, or all folders. Entering a folder applies the nearest: its own, then the closest subtree, then all
- * folders. With none saved, a tab keeps what it was showing. */
+ * folders. With none saved, Details. A layout change saves the folder's own view at once (as in Explorer). */
 enum { VIEW_FROM_NONE = 0, VIEW_FROM_FOLDER, VIEW_FROM_SUBTREE, VIEW_FROM_ALL };
 void views_load(void);
 void views_free(void);
 void views_apply(Tab *t);           /* on entering a folder (tabs.c) */
+void views_set_mode(Tab *t, ViewMode mode);   /* a layout change of the user: kept for t's folder */
+void views_changed(Tab *t);         /* sort or column widths changed: updates the folder's own view, if any */
 void views_save(Tab *t, int scope); /* VIEW_FROM_FOLDER, _SUBTREE or _ALL, from what t shows now */
 bool views_has_own(const Tab *t);   /* a view saved at t's folder itself (this folder, or this folder and below) */
 void views_forget(Tab *t);          /* drops those, and t takes what it inherits */
