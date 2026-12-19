@@ -53,6 +53,8 @@ bool vx_stop(bool all);
 void vx_strip(void);
 /* True while the export holds the file at path for Replace (after READY_TO_REPLACE, until the end). */
 bool vx_holding(const wchar_t *path);
+/* "NVIDIA NVENC (graphics card)", "OpenH264 (processor)"; "" for VEDIT_ENC_NONE. */
+void vx_enc_text(VeditEnc e, char *out, int cap);
 
 /* ---- hooks in ui_vedit.c for the export queue -------------------------------------------------------------------- */
 

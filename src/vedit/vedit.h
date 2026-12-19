@@ -147,7 +147,45 @@ bool    vedit_at(const VeditList *l, int64_t timeline_us, int *clip, int64_t *so
 
 /* ---- parsers (pure) -------------------------------------------------------------------------------------------- */
 
-typedef struct VeditCaps { bool libx264, libopenh264, h264_mf, mpeg4, aac; } VeditCaps;
+/* The video formats of an encode, and the encoders of the bundled ffmpeg (docs/notes/video-editor.md, section
+ * "Hardware export"). The order of the encoders in each group is the order of choice. */
+typedef enum VeditCodec { VEDIT_H264 = 0, VEDIT_HEVC, VEDIT_AV1, VEDIT_CODECS } VeditCodec;
+typedef enum VeditEnc {
+    VEDIT_ENC_NONE = 0,
+    /* the graphics card */
+    VEDIT_ENC_H264_NVENC, VEDIT_ENC_H264_QSV, VEDIT_ENC_H264_AMF, VEDIT_ENC_H264_D3D12, VEDIT_ENC_H264_MF_HW,
+    VEDIT_ENC_HEVC_NVENC, VEDIT_ENC_HEVC_QSV, VEDIT_ENC_HEVC_AMF, VEDIT_ENC_HEVC_D3D12, VEDIT_ENC_HEVC_MF_HW,
+    VEDIT_ENC_AV1_NVENC,  VEDIT_ENC_AV1_QSV,  VEDIT_ENC_AV1_AMF,  VEDIT_ENC_AV1_D3D12,  VEDIT_ENC_AV1_MF_HW,
+    /* the processor */
+    VEDIT_ENC_X264, VEDIT_ENC_OPENH264, VEDIT_ENC_H264_MF, VEDIT_ENC_MPEG4,
+    VEDIT_ENC_X265,
+    VEDIT_ENC_SVTAV1, VEDIT_ENC_AOM, VEDIT_ENC_RAV1E,
+    VEDIT_ENC_COUNT
+} VeditEnc;
+typedef enum VeditFamily {
+    VEDIT_FAM_NVENC, VEDIT_FAM_QSV, VEDIT_FAM_AMF, VEDIT_FAM_D3D12, VEDIT_FAM_MF_HW, VEDIT_FAM_SOFTWARE
+} VeditFamily;
+typedef struct VeditEncInfo {
+    const char *name;       /* the ffmpeg encoder name ("h264_nvenc") */
+    VeditCodec  codec;
+    VeditFamily family;
+    const char *label;      /* for the user: "NVIDIA NVENC", "OpenH264" */
+} VeditEncInfo;
+const VeditEncInfo *vedit_enc_info(VeditEnc e);   /* NULL for VEDIT_ENC_NONE and bad values */
+bool vedit_enc_hardware(VeditEnc e);              /* the encoder runs on the graphics card */
+const char *vedit_codec_label(VeditCodec c);      /* "H.264", "HEVC", "AV1" */
+
+/* libx264 .. aac: the -encoders list (the first fields, for the tests). listed: the -encoders list, for each
+ * encoder. works: the test encode of a hardware encoder (vedit_hw_probe): 1 it works, 0 it failed or was not tested.
+ * hw_tested: the test encodes ran; before that, no hardware encoder is chosen. */
+typedef struct VeditCaps {
+    bool libx264, libopenh264, h264_mf, mpeg4, aac;
+    bool listed[VEDIT_ENC_COUNT];
+    signed char works[VEDIT_ENC_COUNT];
+    bool hw_tested;
+    int  d3d12_adapter;     /* the adapter of D3D12 that passed the test: -1 the default adapter */
+    bool hwdec;             /* the D3D11 decoder device of ffmpeg starts (-hwaccel d3d11va) */
+} VeditCaps;
 
 /* "8.000000", "-0.033333", "2" to microseconds, exact (no double). False for "N/A" and for bad text. */
 bool vedit_parse_time_us(const char *text, int64_t *us);
@@ -182,7 +220,14 @@ typedef enum VeditCopyCheck {
     VEDIT_COPY_EMPTY          /* no clip */
 } VeditCopyCheck;
 
-typedef struct VeditStep { wchar_t **argv; int argc; int64_t length_us; } VeditStep;   /* one ffmpeg run */
+/* One ffmpeg run. An encode step can have an alternative: the same output with the next encoder. When the step
+ * fails (not on a stop, a full disk or a folder that can not be written), the export deletes the output of the
+ * step and runs the alternative. */
+typedef struct VeditStep {
+    wchar_t **argv; int argc; int64_t length_us;
+    VeditEnc enc;                     /* the video encoder of the step, VEDIT_ENC_NONE for a copy */
+    struct VeditStep *alt;            /* NULL, or the step to run when this one fails; the plan owns it */
+} VeditStep;
 
 typedef struct VeditPlan {
     wchar_t   ffmpeg[VEDIT_PATH];     /* the program to run (argv[0] is not the program) */
@@ -206,7 +251,14 @@ typedef struct VeditPlan {
 typedef struct VeditOptions {
     bool encode; VeditPreset preset; int size_mb;
     const wchar_t *folder, *name;     /* NULL: the folder of the first source, and a name that is free */
+    VeditCodec codec;                 /* an encode: the video format (0: H.264) */
+    bool no_hardware;                 /* an encode: use only the encoders of the processor */
+    VeditEnc force;                   /* an encode: this encoder only, with no alternative (the tests); 0: choose */
 } VeditOptions;
+
+/* The encoders for an encode, in the order of choice: the hardware encoders that passed the test (when hardware
+ * is true), then the software encoders that ffmpeg lists. Writes at most cap encoders to out. Returns the count. */
+int vedit_pick_encoders(const VeditCaps *caps, VeditCodec codec, bool hardware, VeditEnc *out, int cap);
 
 VeditPlan     *vedit_plan_new(void);   /* a zeroed plan on the heap (it is large) */
 VeditCopyCheck vedit_copy_check(const VeditList *l);
@@ -257,6 +309,9 @@ typedef void (*VeditPidFn)(void *user, uint32_t pid);
 /* As vedit_run_ex. pid (can be NULL) gets the process id of the program. out and pid get the same user. */
 int vedit_run_pid(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd, unsigned flags,
                   VeditOutFn out, VeditPidFn pid, void *user, volatile long *stop, char *err_tail, int err_cap);
+/* As vedit_run, with a time limit: after timeout_ms the program and its children are killed, and the result is -1. */
+int vedit_run_timed(const wchar_t *exe, const wchar_t *const *argv, int argc, uint32_t timeout_ms,
+                    volatile long *stop, char *err_tail, int err_cap);
 
 /* ---- tools and probes (probe.c) -------------------------------------------------------------------------------- */
 
@@ -279,8 +334,20 @@ VeditScan     *vedit_probe_keys_start(const wchar_t *ffprobe, const VeditSource 
 VeditScanState vedit_probe_keys_state(VeditScan *s);
 /* Stops ffprobe, joins the thread and frees s. s can be NULL. */
 void           vedit_probe_keys_stop(VeditScan *s);
-/* Runs ffmpeg -hide_banner -encoders one time for each ffmpeg path and keeps the result. */
+/* Runs ffmpeg -hide_banner -encoders one time for each ffmpeg path and keeps the result. When the test encodes of
+ * this ffmpeg are done, out also has their result (works, hw_tested, d3d12_adapter, hwdec). */
 bool vedit_caps(const wchar_t *ffmpeg, VeditCaps *out);
+/* The test encodes: a short encode of a test picture with each hardware encoder that the caps list, several at a
+ * time, each with a time limit of 15 s. Sets works, d3d12_adapter, hwdec and hw_tested. stop can be NULL. */
+void vedit_hw_probe(const wchar_t *ffmpeg, VeditCaps *caps, volatile long *stop);
+/* The test encodes on a thread, one time for each ffmpeg path (the result is kept for vedit_caps). wake (can be
+ * NULL) runs on that thread at the end. True when the result is there now. */
+bool vedit_hw_start(const wchar_t *ffmpeg, void (*wake)(void));
+/* Stops the thread of the test encodes and waits for it (at the exit of the program). */
+void vedit_hw_shutdown(void);
+/* The words of an ffmpeg error: the most telling line of the stderr tail (not "Conversion failed!" or a line about
+ * a thread), without the "[name @ 0x...]" prefix. */
+void vedit_ffmpeg_reason(const char *tail, char *out, int cap);
 
 /* ---- the recovery journal (journal.c) -------------------------------------------------------------------------- */
 
@@ -364,6 +431,8 @@ typedef struct VeditProgress {
     int      step, nsteps;        /* step: from 0 */
     uint32_t pid;                 /* the ffmpeg that runs, 0 between steps */
     int      phase;               /* VEDIT_PHASE_RUN, _CHECK or _PUBLISH */
+    VeditEnc enc;                 /* the video encoder of the step that runs, VEDIT_ENC_NONE for a copy */
+    bool     fell_back;           /* an encoder failed, and an alternative runs */
 } VeditProgress;
 
 typedef struct VeditExportOptions {
@@ -383,6 +452,8 @@ typedef struct VeditResult {
     bool    original_deleted;          /* the shell deleted the original (it was too large for the Recycle Bin) */
     bool    replace_fell_back;         /* the output got the free "(edited)" name of the plan */
     char    err[512];                  /* English (docs/notes/m13-wording.md); a note when DONE with a fallback */
+    VeditEnc enc;                      /* the video encoder that made the output, VEDIT_ENC_NONE for a copy */
+    VeditEnc failed_enc;               /* the first encoder that failed before an alternative ran, or NONE */
 } VeditResult;
 
 typedef struct VeditExport VeditExport;

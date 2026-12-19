@@ -9,6 +9,7 @@
 #include "plat_launch.h"
 #include "plat_proc.h"
 #include "plat_sync.h"
+#include "plat_time.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -63,8 +64,9 @@ static wchar_t *make_cmdline(const wchar_t *exe, const wchar_t *const *argv, int
     return cl;
 }
 
-int vedit_run_pid(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd, unsigned flags,
-                  VeditOutFn out, VeditPidFn pid_fn, void *user, volatile long *stop, char *err_tail, int err_cap) {
+static int run_core(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd, unsigned flags,
+                    VeditOutFn out, VeditPidFn pid_fn, void *user, volatile long *stop, char *err_tail, int err_cap,
+                    uint32_t timeout_ms) {
     int tail_len = 0;
     if (err_tail && err_cap > 0) err_tail[0] = 0;
     if (!exe || !exe[0]) return -1;
@@ -103,10 +105,12 @@ int vedit_run_pid(const wchar_t *exe, const wchar_t *const *argv, int argc, cons
     if (ok) {
         if (pid_fn) pid_fn(user, plat_proc_id(proc));
         bool stopped = false;
+        uint64_t deadline = timeout_ms ? plat_ticks_ms() + timeout_ms : 0;
         for (;;) {
             uint32_t n = drain(out_r, buf, out, user, NULL, 0, NULL);
             n += drain(err_r, buf, NULL, NULL, err_tail, err_cap, &tail_len);
             if (stop && *stop) { stopped = true; break; }
+            if (deadline && plat_ticks_ms() > deadline) { stopped = true; break; }
             uint32_t code = 0;
             if (plat_proc_exit_code(proc, &code)) {
                 /* It ended: read the bytes that are still in the pipes. */
@@ -133,6 +137,17 @@ int vedit_run_pid(const wchar_t *exe, const wchar_t *const *argv, int argc, cons
     if (proc) plat_proc_free(proc);   /* PLAT_PROC_KILL_ON_CLOSE: the process can not stay */
     free(buf);
     return result;
+}
+
+int vedit_run_pid(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd, unsigned flags,
+                  VeditOutFn out, VeditPidFn pid_fn, void *user, volatile long *stop, char *err_tail, int err_cap) {
+    return run_core(exe, argv, argc, cwd, flags, out, pid_fn, user, stop, err_tail, err_cap, 0);
+}
+
+int vedit_run_timed(const wchar_t *exe, const wchar_t *const *argv, int argc, uint32_t timeout_ms,
+                    volatile long *stop, char *err_tail, int err_cap) {
+    return run_core(exe, argv, argc, NULL, VEDIT_RUN_LOW_PRIORITY, NULL, NULL, NULL, stop, err_tail, err_cap,
+                    timeout_ms ? timeout_ms : 1);
 }
 
 int vedit_run_ex(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd, unsigned flags,

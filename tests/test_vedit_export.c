@@ -664,14 +664,40 @@ TEST(case_ffmpeg_error) {
     if (case_begin(c, L"01-ffmpeg-error", g_m8)) {
         VeditPlan *p = make_plan(c->source, c->dir, true, NULL, 0);
         if (p) {
-            CHECK(set_arg_after(&p->steps[0], L"-c:v", L"nosuchcodec"));
+            /* The step and each alternative (the next encoders): all fail. */
+            for (VeditStep *st = &p->steps[0]; st; st = st->alt) CHECK(set_arg_after(st, L"-c:v", L"nosuchcodec"));
             Ctx x;
             CHECK(run_case(c, p, ACT_NONE, false, &x, &g_res) == VEDIT_EXPORT_FAILED);
-            /* The text has the last line of ffmpeg: "Error opening output files: Encoder not found". */
-            CHECK(strstr(g_res.err, "ffmpeg: ") != NULL && strstr(g_res.err, "Encoder not found") != NULL);
+            /* The text has the line of ffmpeg that tells why, not the last line ("Error opening output files:
+             * Encoder not found"). */
+            CHECK(strstr(g_res.err, "ffmpeg: Unknown encoder 'nosuchcodec'") != NULL);
             CHECK(x.had_pid);
             free_plan(p);
         }
+    }
+    case_end(c, NULL);
+}
+
+/* 1b. The first encoder fails and the next one makes the video (the fall back of the hardware export). The plan
+ * of the processor has two encoders (OpenH264, then Media Foundation). */
+TEST(case_fallback) {
+    Case *c = &g_case;
+    if (case_begin(c, L"01b-fallback", g_m8)) {
+        VeditPlan *p = make_plan(c->source, c->dir, true, NULL, 0);
+        if (p && !p->steps[0].alt) printf("    skipped: ffmpeg has one encoder only\n");
+        if (p && p->steps[0].alt) {
+            VeditEnc first = p->steps[0].enc, next = p->steps[0].alt->enc;
+            CHECK(set_arg_after(&p->steps[0], L"-c:v", L"nosuchcodec"));
+            Ctx x;
+            CHECK(run_case(c, p, ACT_NONE, false, &x, &g_res) == VEDIT_EXPORT_DONE);
+            CHECK(g_res.failed_enc == first && g_res.enc == next && g_res.err[0] == 0);
+            int64_t d = 0;
+            CHECK(probe_ok(g_res.done_path, &d) && llabs(d - S(8)) < S(0.5));
+            case_end(c, g_res.done_path);
+            free_plan(p);
+            return;
+        }
+        free_plan(p);
     }
     case_end(c, NULL);
 }
@@ -1270,6 +1296,119 @@ TEST(end_checks) {
     CHECK(bin_items_of_fixture() == 0);
 }
 
+/* ---- the graphics card (docs/notes/video-editor.md, section "Hardware export") ---------------------------------- */
+
+static VeditCaps g_hw;   /* g_caps with the result of the test encodes */
+
+static const char *codec_name(VeditCodec c) { return c == VEDIT_HEVC ? "hevc" : c == VEDIT_AV1 ? "av1" : "h264"; }
+
+/* An encode of all of the source with these options; the export must make a video of the codec in 8 s. */
+static void hw_export(const wchar_t *name, const wchar_t *master, VeditCodec codec, VeditEnc force, bool hwdec_expect) {
+    Case *c = &g_case;
+    if (!case_begin(c, name, master)) { case_end(c, NULL); return; }
+    VeditList *l = open_list(c->source);
+    CHECK(l != NULL);
+    VeditPlan *p = l ? vedit_plan_new() : NULL;
+    if (p) {
+        VeditOptions o = { 0 };
+        o.encode = true;
+        o.preset = VEDIT_BALANCED;
+        o.folder = c->dir;
+        o.codec = codec;
+        o.force = force;
+        char err[256] = "";
+        bool ok = vedit_plan_build(l, &o, &g_hw, g_ffmpeg, p, err, (int)sizeof err);
+        if (!ok) printf("    the plan failed: %s\n", err);
+        CHECK(ok);
+        if (ok) {
+            bool has_hwdec = false;
+            for (int i = 0; i < p->steps[0].argc; i++)
+                if (!wcscmp(p->steps[0].argv[i], L"-hwaccel")) has_hwdec = true;
+            CHECK(has_hwdec == hwdec_expect);
+            Ctx x;
+            DWORD t0 = GetTickCount();
+            VeditExportState st = run_case(c, p, ACT_NONE, false, &x, &g_res);
+            const VeditEncInfo *want = vedit_enc_info(p->steps[0].enc), *got = vedit_enc_info(g_res.enc);
+            printf("    %s with %s: %lu ms%s\n", vedit_codec_label(codec), got ? got->name : "?",
+                   (unsigned long)(GetTickCount() - t0), g_res.failed_enc ? " (after a fall back)" : "");
+            CHECK(st == VEDIT_EXPORT_DONE);
+            /* force: no alternative, so the encoder of the step made it */
+            if (force) CHECK(g_res.enc == force && want && got == want);
+            VeditSource s;
+            char perr[256];
+            bool probed = st == VEDIT_EXPORT_DONE && vedit_probe_source(g_ffprobe, g_res.done_path, &s, NULL, perr, 256);
+            CHECK(probed);
+            if (probed) {
+                CHECK(!strcmp(s.vcodec, codec_name(codec)) && s.has_audio && llabs(s.duration_us - S(8)) < S(0.5));
+                if (strcmp(s.vcodec, codec_name(codec))) printf("    the codec is %s\n", s.vcodec);
+            }
+        }
+    }
+    if (l) vedit_list_free(l);
+    case_end(c, g_res.done_path[0] ? g_res.done_path : NULL);
+    g_res.done_path[0] = 0;
+    free_plan(p);
+}
+
+/* The test encodes on this PC, then an export with each encoder that passed, and an automatic choice for each
+ * format. On a PC with no card that can encode, only the processor cases run. */
+TEST(case_hardware) {
+    g_hw = g_caps;
+    DWORD t0 = GetTickCount();
+    vedit_hw_probe(g_ffmpeg, &g_hw, NULL);
+    printf("  the test encodes took %lu ms; Direct3D 12 adapter %d; GPU decode %s\n", (unsigned long)(GetTickCount() - t0),
+           g_hw.d3d12_adapter, g_hw.hwdec ? "yes" : "no");
+    CHECK(g_hw.hw_tested);
+    CHECK(GetTickCount() - t0 < 120000);
+    int n = 0;
+    for (int e = VEDIT_ENC_NONE + 1; e < VEDIT_ENC_COUNT; e++) {
+        if (!vedit_enc_hardware((VeditEnc)e) || !g_hw.listed[e]) continue;
+        const VeditEncInfo *i = vedit_enc_info((VeditEnc)e);
+        printf("    %-14s %s\n", i->name, g_hw.works[e] == 1 ? "works" : "failed");
+        CHECK(g_hw.works[e] == 0 || g_hw.works[e] == 1);
+    }
+    for (int e = VEDIT_ENC_NONE + 1; e < VEDIT_ENC_COUNT; e++) {
+        if (!vedit_enc_hardware((VeditEnc)e) || g_hw.works[e] != 1) continue;
+        const VeditEncInfo *i = vedit_enc_info((VeditEnc)e);
+        wchar_t name[64];
+        _snwprintf(name, 64, L"12-hw-%hs", i->name);
+        name[63] = 0;
+        hw_export(name, g_m8, i->codec, (VeditEnc)e, false);
+        n++;
+    }
+    printf("  %d hardware encoders made a video\n", n);
+    /* The automatic choice for each format (the card first, the processor when no card can). */
+    for (int c = 0; c < VEDIT_CODECS; c++) {
+        VeditEnc pick[4];
+        if (vedit_pick_encoders(&g_hw, (VeditCodec)c, true, pick, 4) == 0) {
+            printf("    no encoder for %s\n", vedit_codec_label((VeditCodec)c));
+            continue;
+        }
+        wchar_t name[64];
+        _snwprintf(name, 64, L"13-auto-%hs", codec_name((VeditCodec)c));
+        hw_export(name, g_m8, (VeditCodec)c, VEDIT_ENC_NONE, false);
+    }
+}
+
+/* GPU decode: an HEVC source (made by a card) decodes with -hwaccel d3d11va, and the export still makes the video. */
+TEST(case_hw_decode) {
+    VeditEnc hevc[4];
+    int n = vedit_pick_encoders(&g_hw, VEDIT_HEVC, true, hevc, 4);
+    if (!g_hw.hwdec || n == 0 || !vedit_enc_hardware(hevc[0])) {
+        printf("  skipped: no GPU decode or no HEVC encoder on this PC\n");
+        return;
+    }
+    wchar_t m[PATH_CAP], enc[40];
+    fx_path(m, L"masters\\hevc8.mp4");
+    _snwprintf(enc, 40, L"%hs", vedit_enc_info(hevc[0])->name);
+    const wchar_t *args[] = { L"-nostdin", L"-v", L"error", L"-f", L"lavfi", L"-i", L"testsrc2=size=640x360:rate=30",
+                              L"-f", L"lavfi", L"-i", L"sine=frequency=440:sample_rate=48000", L"-t", L"8",
+                              L"-pix_fmt", L"yuv420p", L"-c:v", enc, L"-g", L"30", L"-c:a", L"aac", m, NULL };
+    bool made = run_tool(g_ffmpeg, args, NULL) == 0 && exists(m);
+    CHECK(made);
+    if (made) hw_export(L"14-hw-decode", m, VEDIT_H264, VEDIT_ENC_NONE, true);
+}
+
 /* ---- main ------------------------------------------------------------------------------------------------------ */
 
 static bool make_video(const wchar_t *path, const wchar_t *size, const wchar_t *seconds) {
@@ -1319,6 +1458,7 @@ int wmain(int argc, wchar_t **argv) {
 
     if (made) {
         RUN(case_ffmpeg_error);
+        RUN(case_fallback);
         RUN(case_cancel);
         RUN(case_outside_kill);
         RUN(case_tree_kill);
@@ -1333,6 +1473,8 @@ int wmain(int argc, wchar_t **argv) {
         RUN(case_replace_locked);
         RUN(case_replace_out_locked);
         RUN(case_replace_folder_denied);
+        RUN(case_hardware);
+        RUN(case_hw_decode);
     }
     RUN(end_checks);
     fx_end();

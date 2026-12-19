@@ -1694,10 +1694,265 @@ TEST(t_recover) {
     RemoveDirectoryW(notours);
     free(d);
 
+    /* The temporary folder is now a junction to another folder: the recovery refuses the journal, keeps it, and
+     * touches no file in the target of the junction. */
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+    p = jr_plan(&l, dir);
+    j = stage(p, jdir, NULL, VEDIT_JOURNAL_WRITING);
+    journal_file(p, jdir, jpath);
+    vedit_journal_close(j, false);
+    for (int i = 0; i < p->ntemp; i++) DeleteFileW(p->temp_files[i]);
+    CHECK(RemoveDirectoryW(p->temp_dir));
+    wchar_t target[MAX_PATH * 2], cmd[MAX_PATH * 6], t[MAX_PATH * 2];
+    fx_dir(L"rc\\elsewhere");
+    fx_path(target, L"rc\\elsewhere");
+    for (int i = 0; i < p->ntemp; i++) {   /* files with the names of the temporary files, in the target */
+        _snwprintf(t, MAX_PATH * 2, L"%ls%ls", target, wcsrchr(p->temp_files[i], L'\\'));
+        make_file(t, "user data");
+    }
+    _snwprintf(cmd, MAX_PATH * 6, L"cmd /c mklink /J \"%ls\" \"%ls\" >nul", p->temp_dir, target);
+    int made = _wsystem(cmd);
+    CHECK(made == 0);
+    if (made == 0) {
+        DWORD a = GetFileAttributesW(p->temp_dir);
+        CHECK(a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT));
+        memset(&rp, 0, sizeof rp);
+        CHECK(vedit_recover(jdir, on_report, &rp) == 0 && rp.n[VEDIT_RECOVER_REFUSED] == 1 && exists_w(jpath));
+        CHECK(!exists_w(p->final_path));
+        RemoveDirectoryW(p->temp_dir);   /* removes the junction, not the target */
+    }
+    for (int i = 0; i < p->ntemp; i++) {
+        _snwprintf(t, MAX_PATH * 2, L"%ls%ls", target, wcsrchr(p->temp_files[i], L'\\'));
+        CHECK(has_bytes(t, "user data"));
+        DeleteFileW(t);
+    }
+    DeleteFileW(jpath);
+    RemoveDirectoryW(target);
+
     CHECK(items_in_dir(jdir) == 0 && has_bytes(other, "other"));
     vedit_plan_free(p);
     free(p);
     vedit_list_free(l);
+}
+
+/* ---- hardware export (docs/notes/video-editor.md, section "Hardware export") ----------------------------------- */
+
+/* The caps of a PC with an NVIDIA card and an AMD card: NVENC for all three formats, AMF for H.264 and HEVC (the
+ * AV1 test failed), Direct3D 12 on adapter 1, the processor encoders of the bundled LGPL ffmpeg. */
+static VeditCaps hw_caps(bool tested) {
+    VeditCaps c;
+    memset(&c, 0, sizeof c);
+    c.aac = c.libopenh264 = c.h264_mf = c.mpeg4 = true;
+    VeditEnc listed[] = { VEDIT_ENC_H264_NVENC, VEDIT_ENC_HEVC_NVENC, VEDIT_ENC_AV1_NVENC, VEDIT_ENC_H264_AMF,
+                          VEDIT_ENC_HEVC_AMF, VEDIT_ENC_AV1_AMF, VEDIT_ENC_H264_D3D12, VEDIT_ENC_H264_QSV,
+                          VEDIT_ENC_H264_MF_HW, VEDIT_ENC_SVTAV1, VEDIT_ENC_AOM, VEDIT_ENC_OPENH264, VEDIT_ENC_H264_MF,
+                          VEDIT_ENC_MPEG4 };
+    for (size_t i = 0; i < sizeof listed / sizeof listed[0]; i++) c.listed[listed[i]] = true;
+    c.d3d12_adapter = 1;
+    if (tested) {
+        c.hw_tested = true;
+        c.works[VEDIT_ENC_H264_NVENC] = c.works[VEDIT_ENC_HEVC_NVENC] = c.works[VEDIT_ENC_AV1_NVENC] = 1;
+        c.works[VEDIT_ENC_H264_AMF] = c.works[VEDIT_ENC_HEVC_AMF] = 1;
+        c.works[VEDIT_ENC_H264_D3D12] = 1;
+        c.hwdec = true;
+    }
+    return c;
+}
+
+TEST(t_enc_table) {
+    for (int e = VEDIT_ENC_NONE + 1; e < VEDIT_ENC_COUNT; e++) {
+        const VeditEncInfo *i = vedit_enc_info((VeditEnc)e);
+        CHECK(i && i->name && i->name[0] && i->label && i->label[0]);
+    }
+    CHECK(!vedit_enc_info(VEDIT_ENC_NONE) && !vedit_enc_info(VEDIT_ENC_COUNT));
+    CHECK(vedit_enc_hardware(VEDIT_ENC_AV1_NVENC) && vedit_enc_hardware(VEDIT_ENC_H264_MF_HW));
+    CHECK(!vedit_enc_hardware(VEDIT_ENC_H264_MF) && !vedit_enc_hardware(VEDIT_ENC_SVTAV1));
+    CHECK(!strcmp(vedit_codec_label(VEDIT_HEVC), "HEVC") && !strcmp(vedit_codec_label(VEDIT_AV1), "AV1"));
+
+    /* The -encoders list sets "listed" for each row of the table (h264_mf is a hardware and a software row). */
+    static const char LIST[] =
+        "Encoders:\n ------\n"
+        " V....D av1_nvenc            NVIDIA NVENC av1 encoder (codec av1)\n"
+        " V....D h264_mf              H264 via MediaFoundation (codec h264)\n"
+        " V..... libsvtav1            SVT-AV1 (codec av1)\n"
+        " V....D hevc_d3d12va         D3D12VA hevc encoder (codec hevc)\n";
+    VeditCaps c;
+    vedit_parse_encoders(LIST, &c);
+    CHECK(c.listed[VEDIT_ENC_AV1_NVENC] && c.listed[VEDIT_ENC_H264_MF] && c.listed[VEDIT_ENC_H264_MF_HW]);
+    CHECK(c.listed[VEDIT_ENC_SVTAV1] && c.listed[VEDIT_ENC_HEVC_D3D12] && !c.listed[VEDIT_ENC_H264_NVENC]);
+    CHECK(c.h264_mf && !c.hw_tested && c.d3d12_adapter == -1);
+}
+
+TEST(t_pick_encoders) {
+    VeditEnc e[8];
+    VeditCaps c = hw_caps(false);
+    /* Before the test encodes: the processor only. */
+    int n = vedit_pick_encoders(&c, VEDIT_H264, true, e, 8);
+    CHECK(n == 3 && e[0] == VEDIT_ENC_OPENH264 && e[1] == VEDIT_ENC_H264_MF && e[2] == VEDIT_ENC_MPEG4);
+    CHECK(vedit_pick_encoders(&c, VEDIT_HEVC, true, e, 8) == 0);
+    n = vedit_pick_encoders(&c, VEDIT_AV1, true, e, 8);
+    CHECK(n == 2 && e[0] == VEDIT_ENC_SVTAV1 && e[1] == VEDIT_ENC_AOM);
+    /* After: the cards that passed, in the order NVENC, Quick Sync, AMF, Direct3D 12, Media Foundation. A listed
+     * encoder that failed its test (Quick Sync, Media Foundation, AMF AV1) is not chosen. */
+    c = hw_caps(true);
+    n = vedit_pick_encoders(&c, VEDIT_H264, true, e, 8);
+    CHECK(n == 6 && e[0] == VEDIT_ENC_H264_NVENC && e[1] == VEDIT_ENC_H264_AMF && e[2] == VEDIT_ENC_H264_D3D12 &&
+          e[3] == VEDIT_ENC_OPENH264);
+    n = vedit_pick_encoders(&c, VEDIT_HEVC, true, e, 8);
+    CHECK(n == 2 && e[0] == VEDIT_ENC_HEVC_NVENC && e[1] == VEDIT_ENC_HEVC_AMF);
+    n = vedit_pick_encoders(&c, VEDIT_AV1, true, e, 8);
+    CHECK(n == 3 && e[0] == VEDIT_ENC_AV1_NVENC && e[1] == VEDIT_ENC_SVTAV1);
+    /* The processor only. */
+    n = vedit_pick_encoders(&c, VEDIT_H264, false, e, 8);
+    CHECK(n == 3 && e[0] == VEDIT_ENC_OPENH264);
+    CHECK(vedit_pick_encoders(&c, VEDIT_HEVC, false, e, 8) == 0);
+    /* The limit of out. */
+    CHECK(vedit_pick_encoders(&c, VEDIT_H264, true, e, 2) == 2 && e[1] == VEDIT_ENC_H264_AMF);
+    CHECK(vedit_pick_encoders(NULL, VEDIT_H264, true, e, 8) == 0);
+}
+
+/* Builds an encode of one clip (2 s to 4 s) with the codec and the switches. */
+static VeditPlan *enc_hw(const VeditCaps *caps, VeditCodec codec, bool no_hw, VeditEnc force, const char *vcodec,
+                         int w, int h, char *err, bool expect_ok) {
+    VeditList *l = vedit_list_new();
+    VeditSource s = mk_source(SRC, 0, 8000000, w, h, true);
+    strcpy(s.vcodec, vcodec);
+    vedit_add_source(l, &s);
+    l->on_keys = false;
+    CHECK(vedit_trim_edge(l, 0, VEDIT_EDGE_START, 2000000) && vedit_trim_edge(l, 0, VEDIT_EDGE_END, 4000000));
+    VeditPlan *p = vedit_plan_new();
+    VeditOptions o = { 0 };
+    o.encode = true;
+    o.preset = VEDIT_BALANCED;
+    o.codec = codec;
+    o.no_hardware = no_hw;
+    o.force = force;
+    err[0] = 0;
+    bool ok = vedit_plan_build(l, &o, caps, L"C:\\ff\\ffmpeg.exe", p, err, 256);
+    CHECK(ok == expect_ok);
+    if (ok != expect_ok) printf("    error text: %s\n", err);
+    vedit_list_free(l);
+    return p;
+}
+
+static int chain_len(const VeditStep *s) { int n = 0; for (; s; s = s->alt) n++; return n; }
+
+TEST(t_plan_hardware) {
+    char err[256], got[8192], v[256], out[1024];
+    VeditCaps c = hw_caps(true);
+
+    /* H.264 on NVENC, with AMF, Direct3D 12 and two processor encoders as the alternatives (3 cards and 2
+     * processor encoders at most). */
+    VeditPlan *p = enc_hw(&c, VEDIT_H264, false, VEDIT_ENC_NONE, "h264", 1280, 720, err, true);
+    CHECK(p->nsteps == 1 && p->steps[0].enc == VEDIT_ENC_H264_NVENC && chain_len(&p->steps[0]) == 5);
+    join_step(&p->steps[0], got, sizeof got);
+    /* 1280 x 720 x 30 x 0.080 = 2211840 bit/s, the peak 1.5 times, the buffer 2 times, a keyframe each 5 s */
+    CHECK(has_text(got, "-c:v h264_nvenc -preset p5 -tune hq -rc vbr -b:v 2211840 -maxrate 3317760 -bufsize 4423680 "
+                        "-g 150 -c:a aac -b:a 128k -movflags +faststart "));
+    CHECK(!has_text(got, "-hwaccel"));   /* H.264 under 4K decodes on the processor */
+    narrow_temp(p, 0, out, sizeof out);
+    const VeditStep *a1 = p->steps[0].alt, *a2 = a1 ? a1->alt : NULL, *a3 = a2 ? a2->alt : NULL;
+    CHECK(a1 && a1->enc == VEDIT_ENC_H264_AMF && a2 && a2->enc == VEDIT_ENC_H264_D3D12 && a3 &&
+          a3->enc == VEDIT_ENC_OPENH264 && a3->alt && a3->alt->enc == VEDIT_ENC_H264_MF && !a3->alt->alt);
+    for (const VeditStep *st = &p->steps[0]; st; st = st->alt) {   /* each one writes the same file, with -n */
+        char last[1024];
+        w2u(st->argv[st->argc - 1], last, sizeof last);
+        CHECK(!strcmp(last, out) && st->length_us == p->steps[0].length_us);
+        join_step(st, got, sizeof got);
+        CHECK(has_text(got, " -n "));
+    }
+    if (a1) {
+        join_step(a1, got, sizeof got);
+        CHECK(has_text(got, "-c:v h264_amf -quality balanced -rc vbr_peak -b:v 2211840 -maxrate 3317760 "));
+    }
+    if (a2) {   /* Direct3D 12: the device of adapter 1, and the upload at the end of the graph */
+        join_step(a2, got, sizeof got);
+        CHECK(has_text(got, "-init_hw_device d3d12va=hw:1 -filter_hw_device hw "));
+        CHECK(has_text(got, "-c:v h264_d3d12va -rc_mode VBR -b:v 2211840 "));
+        arg_after(a2, "-filter_complex", v, sizeof v);
+        CHECK(!strcmp(v, "[0:v:0]setsar=1,format=yuv420p[vc];" G_A "[a];[vc]format=nv12,hwupload[v]"));
+    }
+    if (a3) {   /* the processor: the graph and the arguments of the first version */
+        join_step(a3, got, sizeof got);
+        CHECK(has_text(got, "-c:v libopenh264 -b:v 2211840 -c:a aac") && !has_text(got, "-g "));
+        arg_after(a3, "-filter_complex", v, sizeof v);
+        CHECK(!strcmp(v, G_V "[v];" G_A "[a]"));
+    }
+    vedit_plan_free(p);
+    CHECK(p->nsteps == 0 && p->steps == NULL);
+    free(p);
+
+    /* HEVC: the hvc1 tag, 0.7 times the rate; an HEVC source decodes on the card. */
+    p = enc_hw(&c, VEDIT_HEVC, false, VEDIT_ENC_NONE, "hevc", 1280, 720, err, true);
+    CHECK(p->steps[0].enc == VEDIT_ENC_HEVC_NVENC && chain_len(&p->steps[0]) == 2);
+    join_step(&p->steps[0], got, sizeof got);
+    CHECK(has_text(got, "-c:v hevc_nvenc ") && has_text(got, "-b:v 1548288 ") && has_text(got, "-tag:v hvc1 "));
+    CHECK(has_text(got, "-hwaccel d3d11va -ss 1.999500 -t 2.000000 -i C:\\vid\\clip.mp4"));
+    vedit_plan_free(p);
+    free(p);
+
+    /* AV1: NVENC, then SVT-AV1 and libaom. */
+    p = enc_hw(&c, VEDIT_AV1, false, VEDIT_ENC_NONE, "h264", 3840, 2160, err, true);
+    CHECK(p->steps[0].enc == VEDIT_ENC_AV1_NVENC && p->steps[0].alt && p->steps[0].alt->enc == VEDIT_ENC_SVTAV1);
+    join_step(&p->steps[0], got, sizeof got);
+    CHECK(has_text(got, "-c:v av1_nvenc ") && has_text(got, "-hwaccel d3d11va "));   /* H.264 at 4K: the card */
+    if (p->steps[0].alt) {
+        join_step(p->steps[0].alt, got, sizeof got);
+        CHECK(has_text(got, "-c:v libsvtav1 -preset 8 -b:v "));
+    }
+    vedit_plan_free(p);
+    free(p);
+
+    /* The processor only: no -hwaccel, no hardware encoder. */
+    p = enc_hw(&c, VEDIT_H264, true, VEDIT_ENC_NONE, "hevc", 1280, 720, err, true);
+    CHECK(p->steps[0].enc == VEDIT_ENC_OPENH264 && chain_len(&p->steps[0]) == 2);
+    join_step(&p->steps[0], got, sizeof got);
+    CHECK(!has_text(got, "-hwaccel") && !has_text(got, "nvenc"));
+    vedit_plan_free(p);
+    free(p);
+    p = enc_hw(&c, VEDIT_HEVC, true, VEDIT_ENC_NONE, "h264", 1280, 720, err, false);
+    CHECK(!strcmp(err, "This PC has no encoder for HEVC."));
+    free(p);
+
+    /* A forced encoder: one step with no alternative (the tests of the real cards use it). */
+    p = enc_hw(&c, VEDIT_H264, false, VEDIT_ENC_HEVC_AMF, "h264", 1280, 720, err, true);
+    CHECK(p->steps[0].enc == VEDIT_ENC_HEVC_AMF && !p->steps[0].alt);
+    vedit_plan_free(p);
+    free(p);
+
+    /* Before the test encodes, the processor makes the H.264 video. */
+    VeditCaps untested = hw_caps(false);
+    p = enc_hw(&untested, VEDIT_H264, false, VEDIT_ENC_NONE, "hevc", 1280, 720, err, true);
+    CHECK(p->steps[0].enc == VEDIT_ENC_OPENH264);
+    join_step(&p->steps[0], got, sizeof got);
+    CHECK(!has_text(got, "-hwaccel"));
+    vedit_plan_free(p);
+    free(p);
+}
+
+TEST(t_ffmpeg_reason) {
+    char r[400];
+    vedit_ffmpeg_reason("[vost#0:0/av1_d3d12va @ 000001e754a83940] [enc:av1_d3d12va @ 000001e757201ec0] Error while "
+                        "opening encoder - maybe incorrect parameters such as bit_rate, rate, width or height\n"
+                        "[vf#0:0 @ 000001e79d5ae1c0] Error sending frames to consumers: Invalid argument\n"
+                        "[vf#0:0 @ 000001e79d5ae1c0] Terminating thread with return code -22 (Invalid argument)\n"
+                        "[out#0/null @ 000001e75717d6c0] Nothing was written into output file, because at least one "
+                        "of its streams received no packets.\n", r, sizeof r);
+    CHECK(!strncmp(r, "Error while opening encoder", 27));
+    vedit_ffmpeg_reason("[vost#0:0 @ 00000228f5877b80] Unknown encoder 'nosuchcodec'\n[vost#0:0 @ 00000228f5877b80] "
+                        "Error selecting an encoder\nError opening output file -.\nError opening output files: Encoder "
+                        "not found\r\n", r, sizeof r);
+    CHECK(!strcmp(r, "Unknown encoder 'nosuchcodec'"));
+    vedit_ffmpeg_reason("Conversion failed!\n", r, sizeof r);   /* only a generic line: it stays */
+    CHECK(!strcmp(r, "Conversion failed!"));
+    vedit_ffmpeg_reason("", r, sizeof r);
+    CHECK(r[0] == 0);
+    vedit_ffmpeg_reason(NULL, r, sizeof r);
+    CHECK(r[0] == 0);
+    vedit_ffmpeg_reason("one line with no end", r, sizeof r);
+    CHECK(!strcmp(r, "one line with no end"));
 }
 
 int main(void) {
@@ -1727,6 +1982,10 @@ int main(void) {
     RUN(t_journal_valid);
     RUN(t_journal_round_trip);
     RUN(t_recover);
+    RUN(t_enc_table);
+    RUN(t_pick_encoders);
+    RUN(t_plan_hardware);
+    RUN(t_ffmpeg_reason);
     fx_end();
     return TEST_EXIT();
 }

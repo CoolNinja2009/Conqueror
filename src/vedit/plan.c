@@ -270,12 +270,25 @@ bool vedit_free_name(const wchar_t *folder, const wchar_t *stem, const wchar_t *
 
 VeditPlan *vedit_plan_new(void) { return calloc(1, sizeof(VeditPlan)); }
 
+static void step_free(VeditStep *s) {
+    for (int j = 0; j < s->argc; j++) free(s->argv[j]);
+    free(s->argv);
+    s->argv = NULL;
+    s->argc = 0;
+    VeditStep *alt = s->alt;
+    s->alt = NULL;
+    while (alt) {   /* the chain of alternatives */
+        VeditStep *next = alt->alt;
+        for (int j = 0; j < alt->argc; j++) free(alt->argv[j]);
+        free(alt->argv);
+        free(alt);
+        alt = next;
+    }
+}
+
 void vedit_plan_free(VeditPlan *p) {
     if (!p) return;
-    for (int i = 0; i < p->nsteps; i++) {
-        for (int j = 0; j < p->steps[i].argc; j++) free(p->steps[i].argv[j]);
-        free(p->steps[i].argv);
-    }
+    for (int i = 0; i < p->nsteps; i++) step_free(&p->steps[i]);
     free(p->steps);
     for (int i = 0; i < p->ntemp; i++) free(p->temp_files[i]);
     free(p->temp_files);
@@ -448,8 +461,6 @@ static bool build_copy(const VeditList *l, VeditPlan *p, const wchar_t *ext, cha
 
 /* ---- encode ---------------------------------------------------------------------------------------------------- */
 
-typedef enum Enc { ENC_NONE, ENC_X264, ENC_OPENH264, ENC_MF, ENC_MPEG4 } Enc;
-
 static int even_down(int v) { return v < 2 ? 2 : v & ~1; }
 
 static void atempo_chain(char *out, size_t cap, double s) {
@@ -459,35 +470,44 @@ static void atempo_chain(char *out, size_t cap, double s) {
     else { fmt_num(a, sizeof a, s / 2.0); snprintf(out, cap, "atempo=2,atempo=%s", a); }
 }
 
-static bool build_encode(const VeditList *l, const VeditOptions *o, const VeditCaps *caps, VeditPlan *p,
-                         char *err, int cap) {
-    int n = l->nclips;
+/* GPU decode "where it helps" (docs/notes/video-editor.md, section "Hardware export"): HEVC, AV1 and VP9 are
+ * heavy for the processor at all sizes, and H.264 from 4K. ffmpeg decodes on the processor when the card can not
+ * decode a stream. */
+static bool decode_on_gpu(const VeditSource *s) {
+    if (!strcmp(s->vcodec, "hevc") || !strcmp(s->vcodec, "av1") || !strcmp(s->vcodec, "vp9")) return true;
+    return !strcmp(s->vcodec, "h264") && (int64_t)s->width * s->height >= 3840LL * 2160LL;
+}
+
+/* What the encode needs to know to write the command line of one encoder. */
+typedef struct Enc1 {
+    const VeditList *l;
+    const VeditOptions *o;
+    const VeditCaps *caps;
+    double speed, fps;
+    int64_t out_us;
+    double out_s;
+    bool one_source, any_audio, hwdec;
+    int base_w, base_h;   /* the picture size of the first source, even (the join of other sources) */
+    int pr;
+} Enc1;
+
+/* The command line of the encode with encoder e. w, h: the size of the picture. vbps: the video rate. */
+static bool encode_args(const Enc1 *E, VeditEnc e, VeditPlan *p, Args *a, int *ow, int *oh, int64_t *vbps) {
+    const VeditList *l = E->l;
+    const VeditOptions *o = E->o;
     const VeditFilters *f = &l->filters;
     const VeditSource *s0 = &l->sources[l->clips[0].source];
-    Enc enc = caps->libx264 ? ENC_X264 : caps->libopenh264 ? ENC_OPENH264 : caps->h264_mf ? ENC_MF :
-              caps->mpeg4 ? ENC_MPEG4 : ENC_NONE;
-    if (enc == ENC_NONE || !caps->aac) { set_err(err, cap, "ffmpeg has no encoder for this video."); return false; }
-
-    double speed = f->speed > 0 ? f->speed : 1.0;
-    if (speed < 0.25) speed = 0.25;
-    if (speed > 4.0) speed = 4.0;
-    bool one_source = true, any_audio = false;
-    for (int i = 0; i < n; i++) {
-        if (l->clips[i].source != l->clips[0].source) one_source = false;
-        if (l->sources[l->clips[i].source].has_audio) any_audio = true;
-        p->length_us += l->clips[i].out_us - l->clips[i].in_us;
-    }
-    int64_t out_us = (int64_t)llround((double)p->length_us / speed);
-    double out_s = (double)out_us / 1e6;
+    const VeditEncInfo *info = vedit_enc_info(e);
+    int n = l->nclips;
+    bool d3d12 = info->family == VEDIT_FAM_D3D12;
 
     /* The size of the picture, step by step. */
     int w = s0->width, h = s0->height;
     if (s0->rotation == 90 || s0->rotation == 270) { int t = w; w = h; h = t; }
-    int base_w = even_down(w), base_h = even_down(h);
     if (f->crop_w > 0 && f->crop_h > 0) { w = f->crop_w; h = f->crop_h; }
     if (f->rotate == 90 || f->rotate == 270) { int t = w; w = h; h = t; }
     char scale_text[160] = "";
-    if (enc == ENC_OPENH264 && (w > 4096 || h > 2304)) {
+    if (e == VEDIT_ENC_OPENH264 && (w > 4096 || h > 2304)) {
         double k = fmin(4096.0 / w, 2304.0 / h);
         w = even_down((int)(w * k));
         h = even_down((int)(h * k));
@@ -503,11 +523,12 @@ static bool build_encode(const VeditList *l, const VeditOptions *o, const VeditC
         h = even_down(h);
         strcpy(scale_text, "scale=trunc(iw/2)*2:trunc(ih/2)*2");
     }
-    p->out_width = w;
-    p->out_height = h;
+    *ow = w;
+    *oh = h;
 
     /* The video and audio filters after the join. */
     char vfx[600] = "", afx[400] = "", t[96], t2[48];
+    double speed = E->speed, out_s = E->out_s;
     vedit_video_filters(f, vfx, (int)sizeof vfx);
     if (scale_text[0]) cat(vfx, (int)sizeof vfx, ",", scale_text);
     if (speed != 1.0) { fmt_num(t2, sizeof t2, speed); snprintf(t, sizeof t, "setpts=PTS/%s", t2); cat(vfx, (int)sizeof vfx, ",", t); }
@@ -520,6 +541,8 @@ static bool build_encode(const VeditList *l, const VeditOptions *o, const VeditC
         snprintf(t, sizeof t, "fade=t=out:st=%s:d=%s", st, t2);
         cat(vfx, (int)sizeof vfx, ",", t);
     }
+    /* Direct3D 12 takes frames in the memory of the card: the last filter copies them there. */
+    if (d3d12) cat(vfx, (int)sizeof vfx, ",", "format=nv12,hwupload");
     if (speed != 1.0) { atempo_chain(t, sizeof t, speed); cat(afx, (int)sizeof afx, ",", t); }
     if (f->gain_db != 0.0) { fmt_num(t2, sizeof t2, f->gain_db); snprintf(t, sizeof t, "volume=%sdB", t2); cat(afx, (int)sizeof afx, ",", t); }
     if (f->fade_in_s > 0) { fmt_num(t2, sizeof t2, f->fade_in_s); snprintf(t, sizeof t, "afade=t=in:st=0:d=%s", t2); cat(afx, (int)sizeof afx, ",", t); }
@@ -533,29 +556,36 @@ static bool build_encode(const VeditList *l, const VeditOptions *o, const VeditC
     }
 
     /* The inputs. */
-    Args a = { 0 };
-    a_common(&a);
+    a_common(a);
+    if (d3d12) {
+        char dev[48];
+        if (E->caps->d3d12_adapter >= 0) snprintf(dev, sizeof dev, "d3d12va=hw:%d", E->caps->d3d12_adapter);
+        else snprintf(dev, sizeof dev, "d3d12va=hw");
+        a_str(a, "-init_hw_device"); a_str(a, dev);
+        a_str(a, "-filter_hw_device"); a_str(a, "hw");
+    }
     int nsilent = 0;
     for (int i = 0; i < n; i++) {
         const VeditClip *c = &l->clips[i];
         const VeditSource *s = &l->sources[c->source];
         char ss[48], tt[48];
         int64_t start = c->in_us - s->start_us - 500;
-        a_str(&a, "-protocol_whitelist"); a_str(&a, "file");
-        if (start > 0) { fmt_s(ss, sizeof ss, start); a_str(&a, "-ss"); a_str(&a, ss); }
+        a_str(a, "-protocol_whitelist"); a_str(a, "file");
+        if (E->hwdec && decode_on_gpu(s)) { a_str(a, "-hwaccel"); a_str(a, "d3d11va"); }
+        if (start > 0) { fmt_s(ss, sizeof ss, start); a_str(a, "-ss"); a_str(a, ss); }
         fmt_s(tt, sizeof tt, c->out_us - c->in_us);
-        a_str(&a, "-t"); a_str(&a, tt);
-        a_str(&a, "-i"); a_path(&a, s->path);
+        a_str(a, "-t"); a_str(a, tt);
+        a_str(a, "-i"); a_path(a, s->path);
     }
     int silent_index[VEDIT_MAX_CLIPS];
-    if (any_audio) {
+    if (E->any_audio) {
         for (int i = 0; i < n; i++) {
             silent_index[i] = -1;
             if (l->sources[l->clips[i].source].has_audio) continue;
             char tt[48];
             fmt_s(tt, sizeof tt, l->clips[i].out_us - l->clips[i].in_us);
-            a_str(&a, "-f"); a_str(&a, "lavfi"); a_str(&a, "-t"); a_str(&a, tt);
-            a_str(&a, "-i"); a_str(&a, "anullsrc=r=48000:cl=stereo");
+            a_str(a, "-f"); a_str(a, "lavfi"); a_str(a, "-t"); a_str(a, tt);
+            a_str(a, "-i"); a_str(a, "anullsrc=r=48000:cl=stereo");
             silent_index[i] = n + nsilent++;
         }
     }
@@ -566,17 +596,17 @@ static bool build_encode(const VeditList *l, const VeditOptions *o, const VeditC
     for (int i = 0; i < n; i++) {
         const VeditSource *s = &l->sources[l->clips[i].source];
         char norm[300];
-        if (one_source) snprintf(norm, sizeof norm, "setsar=1,format=yuv420p");
+        if (E->one_source) snprintf(norm, sizeof norm, "setsar=1,format=yuv420p");
         else {
             int fn = s0->fps_num > 0 ? s0->fps_num : 30, fd = s0->fps_den > 0 ? s0->fps_den : 1;
             snprintf(norm, sizeof norm,
                      "scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,fps=%d/%d,"
-                     "setsar=1,format=yuv420p", base_w, base_h, base_w, base_h, fn, fd);
+                     "setsar=1,format=yuv420p", E->base_w, E->base_h, E->base_w, E->base_h, fn, fd);
         }
         if (g.n) b_add(&g, ";");
         if (n == 1) b_fmt(&g, "[0:v:0]%s[%s]", norm, vlast);
         else b_fmt(&g, "[%d:v:0]%s[v%d]", i, norm, i);
-        if (any_audio) {
+        if (E->any_audio) {
             int ai = s->has_audio ? i : silent_index[i];
             if (n == 1) b_fmt(&g, ";[%d:a:0]aresample=48000,aformat=channel_layouts=stereo[%s]", ai, alast);
             else b_fmt(&g, ";[%d:a:0]aresample=48000,aformat=channel_layouts=stereo[a%d]", ai, i);
@@ -586,28 +616,28 @@ static bool build_encode(const VeditList *l, const VeditOptions *o, const VeditC
         b_add(&g, ";");
         for (int i = 0; i < n; i++) {
             b_fmt(&g, "[v%d]", i);
-            if (any_audio) b_fmt(&g, "[a%d]", i);
+            if (E->any_audio) b_fmt(&g, "[a%d]", i);
         }
-        b_fmt(&g, "concat=n=%d:v=1:a=%d[%s]", n, any_audio ? 1 : 0, vlast);
-        if (any_audio) b_fmt(&g, "[%s]", alast);
+        b_fmt(&g, "concat=n=%d:v=1:a=%d[%s]", n, E->any_audio ? 1 : 0, vlast);
+        if (E->any_audio) b_fmt(&g, "[%s]", alast);
     }
     if (vfx[0]) b_fmt(&g, ";[vc]%s[v]", vfx);
-    if (any_audio && afx[0]) b_fmt(&g, ";[ac]%s[a]", afx);
-    if (g.bad) { free(g.p); a_free(&a); return false; }
-    a_str(&a, "-filter_complex"); a_str(&a, g.p);
+    if (E->any_audio && afx[0]) b_fmt(&g, ";[ac]%s[a]", afx);
+    if (g.bad) { free(g.p); return false; }
+    a_str(a, "-filter_complex"); a_str(a, g.p);
     free(g.p);
-    a_str(&a, "-map"); a_str(&a, "[v]");
-    if (any_audio) { a_str(&a, "-map"); a_str(&a, "[a]"); }
+    a_str(a, "-map"); a_str(a, "[v]");
+    if (E->any_audio) { a_str(a, "-map"); a_str(a, "[a]"); }
 
-    /* The encoder. */
-    double fps = (s0->fps_num > 0 && s0->fps_den > 0) ? (double)s0->fps_num / s0->fps_den : 30.0;
-    static const int factor_milli[4] = { 140, 80, 45, 80 };   /* bit for each pixel and frame, in thousandths */
+    /* The encoder. The rate in bits for each pixel and frame (in thousandths) is for H.264; HEVC and AV1 need less
+     * for the same quality. */
+    static const int factor_milli[4] = { 140, 80, 45, 80 };
     static const int crf[3] = { 18, 23, 28 }, qv[3] = { 3, 5, 8 };
     static const int audio_k[4] = { 192, 128, 96, 96 };
-    int pr = (int)o->preset;
-    if (pr < 0 || pr > 3) pr = 1;
-    int64_t video_bps = (int64_t)llround((double)w * h * fps * factor_milli[pr] / 1000.0);
-    int64_t audio_bps = any_audio ? (int64_t)audio_k[pr] * 1000 : 0;
+    int pr = E->pr;
+    double codec_k = info->codec == VEDIT_HEVC ? 0.7 : info->codec == VEDIT_AV1 ? 0.6 : 1.0;
+    int64_t video_bps = (int64_t)llround((double)w * h * E->fps * factor_milli[pr] / 1000.0 * codec_k);
+    int64_t audio_bps = E->any_audio ? (int64_t)audio_k[pr] * 1000 : 0;
     int64_t size_bps = 0;
     if (pr == VEDIT_SIZE) {
         double bytes = (double)(o->size_mb > 0 ? o->size_mb : 1) * 1024.0 * 1024.0;
@@ -615,43 +645,158 @@ static bool build_encode(const VeditList *l, const VeditOptions *o, const VeditC
         if (size_bps < 100000) size_bps = 100000;
         video_bps = size_bps;
     }
-    char x[48], x2[48], x3[48];
-    a_str(&a, "-c:v");
-    if (enc == ENC_X264) {
-        a_str(&a, "libx264");
-        if (pr == VEDIT_SIZE) {
-            snprintf(x, sizeof x, "%lld", (long long)size_bps);
-            snprintf(x2, sizeof x2, "%lld", (long long)size_bps * 2);
-            a_str(&a, "-b:v"); a_str(&a, x); a_str(&a, "-maxrate"); a_str(&a, x);
-            a_str(&a, "-bufsize"); a_str(&a, x2);
-        } else {
-            snprintf(x3, sizeof x3, "%d", crf[pr]);
-            a_str(&a, "-crf"); a_str(&a, x3); a_str(&a, "-preset"); a_str(&a, "medium");
+    *vbps = video_bps;
+    char x[48], x2[48], x3[48], gop[24];
+    snprintf(x, sizeof x, "%lld", (long long)video_bps);
+    snprintf(x2, sizeof x2, "%lld", (long long)(pr == VEDIT_SIZE ? video_bps : video_bps * 3 / 2));   /* the peak */
+    snprintf(x3, sizeof x3, "%lld", (long long)video_bps * 2);                                         /* the buffer */
+    snprintf(gop, sizeof gop, "%d", (int)lround(E->fps * 5.0) > 1 ? (int)lround(E->fps * 5.0) : 150);
+    a_str(a, "-c:v");
+    a_str(a, info->name);
+    switch (info->family) {
+    case VEDIT_FAM_NVENC:
+        a_str(a, "-preset"); a_str(a, "p5"); a_str(a, "-tune"); a_str(a, "hq"); a_str(a, "-rc"); a_str(a, "vbr");
+        a_str(a, "-b:v"); a_str(a, x); a_str(a, "-maxrate"); a_str(a, x2); a_str(a, "-bufsize"); a_str(a, x3);
+        break;
+    case VEDIT_FAM_QSV:
+        a_str(a, "-preset"); a_str(a, "medium");
+        a_str(a, "-b:v"); a_str(a, x); a_str(a, "-maxrate"); a_str(a, x2); a_str(a, "-bufsize"); a_str(a, x3);
+        break;
+    case VEDIT_FAM_AMF:
+        a_str(a, "-quality"); a_str(a, "balanced"); a_str(a, "-rc"); a_str(a, "vbr_peak");
+        a_str(a, "-b:v"); a_str(a, x); a_str(a, "-maxrate"); a_str(a, x2); a_str(a, "-bufsize"); a_str(a, x3);
+        break;
+    case VEDIT_FAM_D3D12:
+        a_str(a, "-rc_mode"); a_str(a, "VBR");
+        a_str(a, "-b:v"); a_str(a, x); a_str(a, "-maxrate"); a_str(a, x2); a_str(a, "-bufsize"); a_str(a, x3);
+        break;
+    case VEDIT_FAM_MF_HW:
+        a_str(a, "-hw_encoding"); a_str(a, "1"); a_str(a, "-b:v"); a_str(a, x);
+        break;
+    default:
+        if (e == VEDIT_ENC_X264) {
+            if (pr == VEDIT_SIZE) {
+                a_str(a, "-b:v"); a_str(a, x); a_str(a, "-maxrate"); a_str(a, x);
+                a_str(a, "-bufsize"); a_str(a, x3);
+            } else {
+                char c[16];
+                snprintf(c, sizeof c, "%d", crf[pr]);
+                a_str(a, "-crf"); a_str(a, c); a_str(a, "-preset"); a_str(a, "medium");
+            }
+        } else if (e == VEDIT_ENC_MPEG4) {
+            if (pr == VEDIT_SIZE) { a_str(a, "-b:v"); a_str(a, x); }
+            else { char q[16]; snprintf(q, sizeof q, "%d", qv[pr]); a_str(a, "-q:v"); a_str(a, q); }
+        } else if (e == VEDIT_ENC_X265) {
+            a_str(a, "-preset"); a_str(a, "medium"); a_str(a, "-b:v"); a_str(a, x);
+        } else if (e == VEDIT_ENC_SVTAV1) {
+            a_str(a, "-preset"); a_str(a, "8"); a_str(a, "-b:v"); a_str(a, x);
+        } else if (e == VEDIT_ENC_AOM) {
+            a_str(a, "-cpu-used"); a_str(a, "6"); a_str(a, "-row-mt"); a_str(a, "1"); a_str(a, "-b:v"); a_str(a, x);
+        } else if (e == VEDIT_ENC_RAV1E) {
+            a_str(a, "-speed"); a_str(a, "8"); a_str(a, "-b:v"); a_str(a, x);
+        } else {   /* libopenh264, h264_mf on the processor */
+            a_str(a, "-b:v"); a_str(a, x);
         }
-    } else if (enc == ENC_MPEG4) {
-        a_str(&a, "mpeg4");
-        if (pr == VEDIT_SIZE) { snprintf(x, sizeof x, "%lld", (long long)size_bps); a_str(&a, "-b:v"); a_str(&a, x); }
-        else { snprintf(x3, sizeof x3, "%d", qv[pr]); a_str(&a, "-q:v"); a_str(&a, x3); }
-    } else {
-        a_str(&a, enc == ENC_OPENH264 ? "libopenh264" : "h264_mf");
-        snprintf(x, sizeof x, "%lld", (long long)video_bps);
-        a_str(&a, "-b:v"); a_str(&a, x);
+        break;
     }
-    if (any_audio) {
+    if (info->family != VEDIT_FAM_SOFTWARE) { a_str(a, "-g"); a_str(a, gop); }
+    if (info->codec == VEDIT_HEVC) { a_str(a, "-tag:v"); a_str(a, "hvc1"); }   /* players on Apple devices need it */
+    if (E->any_audio) {
         snprintf(x, sizeof x, "%dk", audio_k[pr]);
-        a_str(&a, "-c:a"); a_str(&a, "aac"); a_str(&a, "-b:a"); a_str(&a, x);
-    } else a_str(&a, "-an");
-    a_str(&a, "-movflags"); a_str(&a, "+faststart");
+        a_str(a, "-c:a"); a_str(a, "aac"); a_str(a, "-b:a"); a_str(a, x);
+    } else a_str(a, "-an");
+    a_str(a, "-movflags"); a_str(a, "+faststart");
+    a_path(a, p->temp_files[0]);
+    return !a->bad;
+}
 
-    if (!add_temp(p, L"out.mp4")) { a_free(&a); return false; }
-    a_path(&a, p->temp_files[0]);
-    if (!add_step(p, &a, out_us)) return false;
+static bool build_encode(const VeditList *l, const VeditOptions *o, const VeditCaps *caps, VeditPlan *p,
+                         char *err, int cap) {
+    int n = l->nclips;
+    const VeditFilters *f = &l->filters;
+    const VeditSource *s0 = &l->sources[l->clips[0].source];
+    if (!caps->aac) { set_err(err, cap, "ffmpeg has no encoder for this video."); return false; }
+    VeditCodec codec = (o->codec >= 0 && o->codec < VEDIT_CODECS) ? o->codec : VEDIT_H264;
+    VeditEnc encs[8];
+    int nenc = 0;
+    if (o->force) {
+        const VeditEncInfo *fi = vedit_enc_info(o->force);
+        if (fi) { encs[0] = o->force; nenc = 1; codec = fi->codec; }
+    } else {
+        /* At most 3 cards and 2 processor encoders: a step that fails on each card still ends on the processor. */
+        VeditEnc all[VEDIT_ENC_COUNT];
+        int nall = vedit_pick_encoders(caps, codec, !o->no_hardware, all, VEDIT_ENC_COUNT), nhw = 0, nsw = 0;
+        for (int k = 0; k < nall; k++) {
+            bool hw = vedit_enc_hardware(all[k]);
+            if (hw ? nhw++ < 3 : nsw++ < 2) encs[nenc++] = all[k];
+        }
+    }
+    if (nenc == 0) {
+        if (codec == VEDIT_H264) set_err(err, cap, "ffmpeg has no encoder for this video.");
+        else snprintf(err, (size_t)cap, "This PC has no encoder for %s.", vedit_codec_label(codec));
+        return false;
+    }
 
-    int64_t est = video_bps + audio_bps;
-    if (pr == VEDIT_SIZE) est = (int64_t)llround((double)(o->size_mb > 0 ? o->size_mb : 1) * 1024.0 * 1024.0 * 8.0 / (out_s > 0.001 ? out_s : 0.001));
-    p->estimated_bytes = (uint64_t)((double)est * out_s / 8.0);
-    p->length_us = out_us;   /* the length after the speed filter */
-    p->has_audio = any_audio;
+    Enc1 E = { 0 };
+    E.l = l;
+    E.o = o;
+    E.caps = caps;
+    E.speed = f->speed > 0 ? f->speed : 1.0;
+    if (E.speed < 0.25) E.speed = 0.25;
+    if (E.speed > 4.0) E.speed = 4.0;
+    E.one_source = true;
+    for (int i = 0; i < n; i++) {
+        if (l->clips[i].source != l->clips[0].source) E.one_source = false;
+        if (l->sources[l->clips[i].source].has_audio) E.any_audio = true;
+        p->length_us += l->clips[i].out_us - l->clips[i].in_us;
+    }
+    E.out_us = (int64_t)llround((double)p->length_us / E.speed);
+    E.out_s = (double)E.out_us / 1e6;
+    int w = s0->width, h = s0->height;
+    if (s0->rotation == 90 || s0->rotation == 270) { int t = w; w = h; h = t; }
+    E.base_w = even_down(w);
+    E.base_h = even_down(h);
+    E.fps = (s0->fps_num > 0 && s0->fps_den > 0) ? (double)s0->fps_num / s0->fps_den : 30.0;
+    E.pr = (int)o->preset;
+    if (E.pr < 0 || E.pr > 3) E.pr = 1;
+    E.hwdec = caps->hwdec && !o->no_hardware && !o->force;
+
+    if (!add_temp(p, L"out.mp4")) return false;
+
+    /* The first encoder is the step; each next one is the alternative of the one before. */
+    VeditStep *prev = NULL;
+    int64_t vbps0 = 0;
+    for (int k = 0; k < nenc; k++) {
+        Args a = { 0 };
+        int ow = 0, oh = 0;
+        int64_t vbps = 0;
+        if (!encode_args(&E, encs[k], p, &a, &ow, &oh, &vbps)) { a_free(&a); return false; }
+        if (k == 0) {
+            if (!add_step(p, &a, E.out_us)) return false;
+            prev = &p->steps[0];
+            prev->enc = encs[0];
+            p->out_width = ow;
+            p->out_height = oh;
+            vbps0 = vbps;
+        } else {
+            VeditStep *alt = calloc(1, sizeof *alt);
+            if (!alt) { a_free(&a); return false; }
+            alt->argv = a.v;
+            alt->argc = a.n;
+            alt->length_us = E.out_us;
+            alt->enc = encs[k];
+            prev->alt = alt;
+            prev = alt;
+        }
+    }
+
+    static const int audio_k[4] = { 192, 128, 96, 96 };
+    int64_t audio_bps = E.any_audio ? (int64_t)audio_k[E.pr] * 1000 : 0;
+    int64_t est = vbps0 + audio_bps;
+    if (E.pr == VEDIT_SIZE) est = (int64_t)llround((double)(o->size_mb > 0 ? o->size_mb : 1) * 1024.0 * 1024.0 * 8.0 / (E.out_s > 0.001 ? E.out_s : 0.001));
+    p->estimated_bytes = (uint64_t)((double)est * E.out_s / 8.0);
+    p->length_us = E.out_us;   /* the length after the speed filter */
+    p->has_audio = E.any_audio;
     return true;
 }
 

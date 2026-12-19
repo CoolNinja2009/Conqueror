@@ -216,6 +216,12 @@ bool vx_stop(bool all) {
     return true;
 }
 
+void vx_enc_text(VeditEnc e, char *out, int cap) {
+    const VeditEncInfo *i = vedit_enc_info(e);
+    if (!i) { snprintf(out, (size_t)cap, "%s", ""); return; }
+    snprintf(out, (size_t)cap, "%s (%s)", i->label, vedit_enc_hardware(e) ? "graphics card" : "processor");
+}
+
 /* The end of the export that ran: the result, the Undo record, the editor. */
 static void finish(VeditExportState s, const VeditResult *r) {
     VeditExport *x = Q.x;
@@ -237,7 +243,11 @@ static void finish(VeditExportState s, const VeditResult *r) {
         ui_undo_new_file(r->done_path, name);
         vedit_saved(r->done_path);
         if (r->err[0]) app_toast("%s", r->err);   /* Replace fell back: the note tells why */
-        else app_toast("Saved %s.", name);
+        else if (r->failed_enc && r->enc) {   /* an encoder failed, and the next one made the video */
+            const VeditEncInfo *bad = vedit_enc_info(r->failed_enc), *good = vedit_enc_info(r->enc);
+            app_toast("Saved %s. %s failed, so %s made the video.", name, bad ? bad->label : "The encoder",
+                      good ? good->label : "the next encoder");
+        } else app_toast("Saved %s.", name);
     } else if (s == VEDIT_EXPORT_STOPPED) {
         app_toast("%s", r->err[0] ? r->err : T_STOPPED);
     } else {
@@ -341,7 +351,11 @@ static void stop_button(BareId id) {
 
 bool ui_vedit_exporting(void) { return vx_busy(); }
 
-bool ui_vedit_panel_wanted(void) { return vx_busy() || Q.card; }
+/* While the workspace of the editor shows, its strip has the progress and Stop: the card of a running export does
+ * not show then (it covered the right end of the tool row). The card of a failed export always shows. */
+static bool busy_card(void) { return vx_busy() && !ui_vedit_shown(); }
+
+bool ui_vedit_panel_wanted(void) { return busy_card() || Q.card; }
 
 void ui_vedit_panel(void) {
     if (!ui_vedit_panel_wanted()) return;
@@ -349,7 +363,7 @@ void ui_vedit_panel(void) {
                 .radius = L.liquid ? 20.0f : 8.0f, .a11y = { .role = BARE_ROLE_GROUP, .label = T_LABEL },
                 .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
                 .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
-        if (!vx_busy()) {   /* the card of a failed export */
+        if (!busy_card()) {   /* the card of a failed export */
             bare_row(.width = BARE_GROW, .gap = 8) {
                 ui_icon(IC_WARN, 16, L.danger);
                 bare_column(.width = BARE_GROW) {
@@ -367,6 +381,13 @@ void ui_vedit_panel(void) {
                       .ellipsis = true, .shadow = L.text_shadow);
             bare_text(line, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
                       .shadow = L.text_shadow);
+            if (Q.x && Q.prog.enc) {   /* "Encoder: NVIDIA NVENC (graphics card)" */
+                char enc[96], el[128];
+                vx_enc_text(Q.prog.enc, enc, sizeof enc);
+                snprintf(el, sizeof el, "Encoder: %s", enc);
+                bare_text(el, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
+                          .shadow = L.text_shadow);
+            }
             bar(CARD_W - 2 * 16, title);
             int more = Q.x ? Q.nwait : Q.nwait - 1;
             bare_row(.width = BARE_GROW, .align = BARE_CENTER) {

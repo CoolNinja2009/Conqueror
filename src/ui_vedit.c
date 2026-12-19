@@ -146,6 +146,9 @@ static struct {
     char folder[NAME_MAX_U8];
     char estimate[64];
     char ext_note[96];              /* "The name ends in {ext}, ..." */
+    int codec;                      /* Format: VeditCodec */
+    bool no_gpu;                    /* Encoder: Processor (no graphics card) */
+    char enc_note[200];             /* "Encoder: NVIDIA NVENC (graphics card)" */
     char err[300];
     VeditCopyCheck check;
     VeditReplaceCheck replace_check;
@@ -662,6 +665,7 @@ void ui_vedit_focus(void) {
 void ui_vedit_init(void) { vx_init(); }   /* the recovery of exports that were cut off, on a thread */
 
 void ui_vedit_quit(void) {
+    vedit_hw_shutdown();   /* the test encodes of the graphics cards */
     edit_free();
     vx_quit();        /* stops the export and joins it: the clean-up runs */
     vprev_quit();
@@ -678,6 +682,12 @@ void ui_vedit_frame(void) {
     if (V.shown && last_tab && now != last_tab) ui_vedit_show(false);
     last_tab = now;
     probe_frame();
+    /* The test encodes of the graphics cards run on a thread (one time for each ffmpeg); their result goes into the
+     * caps when they end. */
+    if (V.caps_ok && !V.caps.hw_tested && V.ffmpeg[0] && vedit_hw_start(V.ffmpeg, bare_wake)) {
+        VeditCaps c;
+        if (vedit_caps(V.ffmpeg, &c) && c.hw_tested) V.caps = c;
+    }
     vx_frame();       /* the export queue: the progress, the Replace hand-over, the results */
     gone_frame();
     if (V.sheet == SHEET_STOP && !vx_busy()) {   /* the exports ended while the sheet showed: close as asked */
@@ -1592,6 +1602,8 @@ static VeditOptions sheet_options(wchar_t *name, int cap, wchar_t *folder, int f
     o.preset = (VeditPreset)X.preset;
     o.size_mb = atoi(X.size_mb);
     if (o.size_mb < 1) o.size_mb = 1;
+    o.codec = (VeditCodec)X.codec;
+    o.no_hardware = X.no_gpu;
     if (X.replace) {
         if (folder && path_parent(V.list->sources[replace_source()].path, folder, fcap)) o.folder = folder;
         return o;
@@ -1624,6 +1636,9 @@ static void sheet_estimate(void) {
     key = fnv(key, &X.replace, sizeof X.replace);
     key = fnv(key, &X.preset, sizeof X.preset);
     key = fnv(key, &size, sizeof size);
+    key = fnv(key, &X.codec, sizeof X.codec);
+    key = fnv(key, &X.no_gpu, sizeof X.no_gpu);
+    key = fnv(key, &V.caps.hw_tested, sizeof V.caps.hw_tested);
     key = fnv(key, &X.name_edited, sizeof X.name_edited);
     if (X.name_edited) key = fnv(key, X.name, strlen(X.name));
     key = fnv(key, &l->changes, sizeof l->changes);
@@ -1643,6 +1658,13 @@ static void sheet_estimate(void) {
     if (X.check != VEDIT_COPY_OK) X.encode = true;
     X.replace_check = vedit_replace_check(l, X.encode);
     if (X.replace_check != VEDIT_REPLACE_OK) X.replace = false;
+    /* A format with no encoder (HEVC with no card, or with Processor) goes back to H.264. While the cards are
+     * tested, HEVC stays: the test can find an encoder. */
+    VeditEnc pick[2];
+    bool testing = V.caps_ok && !V.caps.hw_tested && !X.no_gpu;
+    if (V.caps_ok && !testing && X.codec != VEDIT_H264 &&
+        vedit_pick_encoders(&V.caps, (VeditCodec)X.codec, !X.no_gpu, pick, 2) == 0)
+        X.codec = VEDIT_H264;
     VeditPlan *p = vedit_plan_new();
     if (!p) return;
     wchar_t name[512], folder[VEDIT_PATH];
@@ -1663,10 +1685,25 @@ static void sheet_estimate(void) {
             snprintf(X.ext_note, sizeof X.ext_note, "The name ends in %s, because the video format needs it.", ext);
         }
         X.err[0] = 0;
+        X.enc_note[0] = 0;
+        if (!p->copy && p->nsteps) {
+            char enc[96];
+            vx_enc_text(p->steps[0].enc, enc, sizeof enc);
+            if (testing) snprintf(X.enc_note, sizeof X.enc_note, "Encoder: %s. Conqueror tests the graphics card.", enc);
+            else if (p->steps[0].alt) {
+                const VeditEncInfo *next = vedit_enc_info(p->steps[0].alt->enc);
+                snprintf(X.enc_note, sizeof X.enc_note, "Encoder: %s. If it fails, Conqueror uses %s.", enc,
+                         next ? next->label : "the next encoder");
+            } else snprintf(X.enc_note, sizeof X.enc_note, "Encoder: %s.", enc);
+        }
         vedit_plan_free(p);
     } else {
-        snprintf(X.err, sizeof X.err, "%s", err);
+        /* HEVC or AV1 while the cards are tested: the test can still find an encoder. */
+        if (testing && X.encode && X.codec != VEDIT_H264)
+            snprintf(X.err, sizeof X.err, "Conqueror tests the graphics card. Try again in a moment.");
+        else snprintf(X.err, sizeof X.err, "%s", err);
         X.estimate[0] = 0;
+        X.enc_note[0] = 0;
     }
     free(p);
 }
@@ -1745,6 +1782,31 @@ static void export_sheet(void) {
                     for (int i = 0; i < 4; i++)
                         if (chip(BARE_IDI("ve_preset", i), presets[i], X.preset == i, true, i + 1, 4, NULL)) X.preset = i;
                 }
+                /* Format and encoder (docs/notes/video-editor.md, section "Hardware export") */
+                bool testing = V.caps_ok && !V.caps.hw_tested;
+                static const char *const formats[VEDIT_CODECS] = { "H.264", "HEVC", "AV1" };
+                bare_row(.gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Format" }) {
+                    for (int i = 0; i < VEDIT_CODECS; i++) {
+                        VeditEnc pk[2];
+                        bool can = !V.caps_ok || vedit_pick_encoders(&V.caps, (VeditCodec)i, !X.no_gpu, pk, 2) > 0 ||
+                                   (testing && !X.no_gpu);
+                        const char *help = can ? NULL : X.no_gpu ? "The processor has no encoder for this format."
+                                                                 : "This PC has no encoder for this format.";
+                        if (chip(BARE_IDI("ve_codec", i), formats[i], X.codec == i, can, i + 1, VEDIT_CODECS, help))
+                            X.codec = i;
+                    }
+                }
+                VeditEnc hw[2];
+                bool gpu_ok = V.caps_ok && V.caps.hw_tested &&
+                              vedit_pick_encoders(&V.caps, (VeditCodec)X.codec, true, hw, 1) == 1 && vedit_enc_hardware(hw[0]);
+                const char *gpu_why = gpu_ok ? NULL : testing ? "Conqueror tests the graphics card."
+                                                              : "This PC has no graphics card that can encode this format.";
+                bare_row(.gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Encoder" }) {
+                    if (chip(BARE_ID("ve_gpu_on"), "Graphics card", !X.no_gpu && gpu_ok, gpu_ok, 1, 2, gpu_why))
+                        X.no_gpu = false;
+                    if (chip(BARE_ID("ve_gpu_off"), "Processor", X.no_gpu || !gpu_ok, true, 2, 2, NULL)) X.no_gpu = true;
+                }
+                if (X.enc_note[0]) small_text(X.enc_note, L.muted);
                 if (X.preset == VEDIT_SIZE) {
                     bare_column(.gap = 3) {
                         small_text("Size (MB)", L.muted);

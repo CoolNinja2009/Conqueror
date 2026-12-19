@@ -119,8 +119,8 @@ static bool plan_ok(const VeditPlan *p, bool replace) {
     bool ok = d && vedit_journal_from_plan(p, replace ? p->sources[0].path : NULL, d);
     free(d);
     if (!ok) return false;
-    for (int i = 0; i < p->nsteps; i++) {
-        const VeditStep *s = &p->steps[i];
+    for (int i = 0; i < p->nsteps; i++)
+        for (const VeditStep *s = &p->steps[i]; s; s = s->alt) {   /* the step and each alternative */
         if (s->argc < 2) return false;
         bool no_replace = false;
         for (int k = 0; k < s->argc; k++)
@@ -132,7 +132,7 @@ static bool plan_ok(const VeditPlan *p, bool replace) {
         for (int t = 0; t < p->ntemp; t++)
             if (!_wcsicmp(out, p->temp_files[t])) found = true;
         if (!found) return false;
-    }
+        }
     for (int i = 0; i < p->nsources; i++) {
         if (!_wcsicmp(p->sources[i].path, p->final_path)) return false;
         for (int t = 0; t < p->ntemp; t++)
@@ -162,16 +162,6 @@ static bool space_ok(const VeditPlan *p) {
     return (double)avail >= need;
 }
 
-/* The last line of the error text of ffmpeg. */
-static void last_line(const char *tail, char *out, int cap) {
-    char t[1024];
-    snprintf(t, sizeof t, "%s", tail ? tail : "");
-    size_t n = strlen(t);
-    while (n && (t[n - 1] == '\n' || t[n - 1] == '\r' || t[n - 1] == ' ')) t[--n] = 0;
-    char *l = strrchr(t, '\n');
-    snprintf(out, (size_t)cap, "%s", l ? l + 1 : t);
-}
-
 /* A clear reason for a step that failed (step 7 of the sequence). */
 static void step_error(VeditResult *r, int rc, const char *tail) {
     if (strstr(tail, "No space left on device") || strstr(tail, "not enough space on the disk")) set_err(r, T_NO_SPACE);
@@ -179,7 +169,7 @@ static void step_error(VeditResult *r, int rc, const char *tail) {
     else if (rc < 0) set_err(r, T_NO_START);
     else {
         char line[400];
-        last_line(tail, line, (int)sizeof line);
+        vedit_ffmpeg_reason(tail, line, (int)sizeof line);
         /* ffmpeg with -v error always tells why it failed. No text: something ended it from outside. */
         if (line[0]) snprintf(r->err, sizeof r->err, "The export failed. No file was made. ffmpeg: %s", line);
         else set_err(r, T_KILLED);
@@ -479,17 +469,47 @@ static VeditExportState export_core(const VeditPlan *p, const VeditExportOptions
         }
     }
 
-    /* The steps, at low priority. */
+    /* The steps, at low priority. When an encoder fails, its alternative runs (the next encoder of the list). */
     for (int i = 0; i < p->nsteps; i++) {
-        if (stopped(stop)) { result = VEDIT_EXPORT_STOPPED; goto fail; }
-        R.prog.step = i;
-        R.prog.phase = VEDIT_PHASE_RUN;
-        memset(&R.parse, 0, sizeof R.parse);
-        char tail[1024];
-        int rc = vedit_run_pid(p->ffmpeg, (const wchar_t *const *)p->steps[i].argv, p->steps[i].argc, p->temp_dir,
-                               VEDIT_RUN_LOW_PRIORITY, on_out, on_pid, &R, stop, tail, (int)sizeof tail);
-        if (stopped(stop)) { result = VEDIT_EXPORT_STOPPED; goto fail; }
-        if (rc != 0) { step_error(r, rc, tail); goto fail; }
+        const VeditStep *st = &p->steps[i];
+        for (;;) {
+            if (stopped(stop)) { result = VEDIT_EXPORT_STOPPED; goto fail; }
+            R.prog.step = i;
+            R.prog.phase = VEDIT_PHASE_RUN;
+            R.prog.enc = st->enc;
+            memset(&R.parse, 0, sizeof R.parse);
+            note_done(&R, R.done_before);
+            report(&R);
+            char tail[2048];
+            int rc = vedit_run_pid(p->ffmpeg, (const wchar_t *const *)st->argv, st->argc, p->temp_dir,
+                                   VEDIT_RUN_LOW_PRIORITY, on_out, on_pid, &R, stop, tail, (int)sizeof tail);
+            if (stopped(stop)) { result = VEDIT_EXPORT_STOPPED; goto fail; }
+            if (rc == 0) break;
+            step_error(r, rc, tail);
+            /* No alternative for a full disk, a folder that can not be written, an ffmpeg that did not start, or an
+             * ffmpeg that something ended from outside (no error text): the next encoder can not change these. */
+            bool final = !st->alt || rc < 0 || !strcmp(r->err, T_NO_SPACE) || !strcmp(r->err, T_FOLDER) ||
+                         !strcmp(r->err, T_KILLED);
+            if (final) goto fail;
+            /* The output of the failed run goes first: each command has -n, and ffmpeg never replaces a file. */
+            wchar_t obuf[VEDIT_PATH + 8], oapi[VEDIT_PATH + 8];
+            const wchar_t *out = plain(st->argv[st->argc - 1], obuf, COUNT(obuf));
+            api_of(oapi, COUNT(oapi), out);
+            uint64_t deadline = plat_ticks_ms() + CLEAN_MS;
+            for (;;) {
+                uint32_t a = plat_attrs(oapi);
+                if (a == PLAT_ATTR_INVALID) break;
+                if (!(a & PLAT_ATTR_DIRECTORY) && plat_delete_file(oapi)) break;
+                if ((a & PLAT_ATTR_DIRECTORY) || plat_ticks_ms() >= deadline) goto fail;
+                plat_sleep(DELETE_WAIT_MS);
+            }
+            if (r->failed_enc == VEDIT_ENC_NONE) r->failed_enc = st->enc;
+            r->err[0] = 0;
+            R.prog.fell_back = true;
+            R.prog.pid = 0;
+            st = st->alt;
+        }
+        if (st->enc != VEDIT_ENC_NONE) r->enc = st->enc;
         R.done_before += p->steps[i].length_us;
         R.prog.pid = 0;
         note_done(&R, R.done_before);

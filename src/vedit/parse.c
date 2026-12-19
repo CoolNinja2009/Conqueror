@@ -167,6 +167,7 @@ bool vedit_parse_source(const char *text, VeditSource *out) {
 
 void vedit_parse_encoders(const char *text, VeditCaps *out) {
     memset(out, 0, sizeof *out);
+    out->d3d12_adapter = -1;
     const char *p = text;
     while (p && *p) {
         const char *e = strchr(p, '\n');
@@ -186,6 +187,11 @@ void vedit_parse_encoders(const char *text, VeditCaps *out) {
             else if (nl == 7 && !strncmp(name, "h264_mf", 7)) out->h264_mf = true;
             else if (nl == 5 && !strncmp(name, "mpeg4", 5)) out->mpeg4 = true;
             else if (nl == 3 && !strncmp(name, "aac", 3)) out->aac = true;
+            /* Each encoder of the table with this name (h264_mf is a hardware and a software row). */
+            for (int k = VEDIT_ENC_NONE + 1; k < VEDIT_ENC_COUNT; k++) {
+                const VeditEncInfo *i = vedit_enc_info((VeditEnc)k);
+                if (i && strlen(i->name) == nl && !strncmp(name, i->name, nl)) out->listed[k] = true;
+            }
         }
         p = e ? e + 1 : NULL;
     }
@@ -241,4 +247,56 @@ void vedit_progress_feed(VeditProgressParse *p, const char *bytes, size_t n) {
             }
         }
     }
+}
+
+/* ---- the words of an ffmpeg error ------------------------------------------------------------------------------ */
+
+/* Lines that tell only that something failed, not why. */
+static bool generic_line(const char *l) {
+    static const char *const generic[] = {
+        "Conversion failed", "Terminating thread with return code", "Task finished with error code",
+        "Nothing was written into output file", "Error opening output file", "Error opening output files",
+        "Could not open encoder before EOF", "Error sending frames to consumers", "Error while filtering",
+        "Error flushing encoder", "Exiting normally", "video encoding failed", "Error selecting an encoder",
+    };
+    for (size_t i = 0; i < sizeof generic / sizeof generic[0]; i++)
+        if (strstr(l, generic[i])) return true;
+    return false;
+}
+
+void vedit_ffmpeg_reason(const char *tail, char *out, int cap) {
+    if (!out || cap <= 0) return;
+    out[0] = 0;
+    if (!tail) return;
+    char t[2048];
+    snprintf(t, sizeof t, "%s", tail);
+    /* The lines from the last; the first line can be cut (the tail starts in a line). */
+    char *lines[64];
+    int n = 0;
+    for (char *p = t; *p && n < 64;) {
+        char *e = strpbrk(p, "\r\n");
+        if (e) *e = 0;
+        lines[n++] = p;
+        if (!e) break;
+        p = e + 1;
+        while (*p == '\r' || *p == '\n') p++;
+    }
+    const char *pick = NULL, *last = NULL;
+    for (int i = n - 1; i >= 0 && !pick; i--) {
+        char *l = lines[i];
+        /* "[h264_nvenc @ 000001d2f6a8ab80] text" and "[vost#0:0/h264_nvenc @ ...] [enc:... @ ...] text": the text */
+        while (*l == '[') {
+            char *close = strchr(l, ']');
+            if (!close) break;
+            l = close + 1;
+            while (*l == ' ') l++;
+        }
+        size_t len = strlen(l);
+        while (len && (l[len - 1] == ' ' || l[len - 1] == '.')) l[--len] = 0;
+        if (!len) continue;
+        lines[i] = l;
+        if (!last) last = l;
+        if (!generic_line(l)) pick = l;
+    }
+    snprintf(out, (size_t)cap, "%s", pick ? pick : last ? last : "");
 }

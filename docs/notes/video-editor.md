@@ -12,6 +12,7 @@ for the UI are in `docs/notes/m13-wording.md`.
 | `src/vedit/keys.c` | The index of keyframes, and the snap functions. |
 | `src/vedit/parse.c` | The parsers for ffprobe output and for the `-encoders` list. |
 | `src/vedit/plan.c` | The copy check and the plan builder (the ffmpeg command lines). |
+| `src/vedit/enc.c` | The table of the video encoders and the choice of the encoders for an export. |
 | `src/vedit/run.c`, `probe.c`, `export.c` | Child processes, the probe, the keyframe scan and the export engine. |
 | `src/ui_vedit.c`, `src/ui_vedit_preview.c` | The workspace, the 24 commands and the preview. |
 
@@ -111,7 +112,8 @@ The export engine (`vedit_export_run`, `vedit_export_start`) is in the section "
 - The timeline shows frames for the clips of the source under the playhead only (`thumbs` holds one file).
 - The length in the timeline is the source time. It does not show the change of the speed filter.
 - The preview has no frame step. Left and Right do an exact seek of one frame, or a snap to a keyframe.
-- The bundled LGPL ffmpeg has no libx264, so Encode uses the next encoder in the list (see HANDOFF.md).
+- The bundled LGPL ffmpeg has no libx264 and no libx265. On the processor, H.264 uses OpenH264 or Media Foundation,
+  HEVC has no encoder, and AV1 uses SVT-AV1, libaom or rav1e. See "Hardware export".
 - The bundled LGPL ffmpeg has no `eq` filter (it is GPL only). The color filters use `lutyuv` for the brightness
   and the contrast of the luma, and `hue=s=` for the saturation. A comma in the `lutyuv` text is `\,`.
 - In the Liquid look, the `:` address bar is hidden while the workspace shows. Use Ctrl+K there.
@@ -193,12 +195,77 @@ export, and no file stays.
 
 ### Limits
 
-- The ffmpeg error text in the card is the last line of stderr. An earlier line, for example "Unknown encoder", does
-  not show.
+- The ffmpeg error text in the card is the last line of stderr that tells the cause. `vedit_ffmpeg_reason` skips
+  the general lines at the end, for example "Conversion failed!", and removes the "[name @ address]" prefix.
 - A full disk is tested with a fault switch and with a fake ffmpeg (`tests/vedit_fake_ffmpeg.c`). A real full disk
   is not tested.
 - The estimate of the time left starts after 1.5 s. The estimate of a copy export is not good, because a copy step
   is very fast.
 - The Undo steps of Replace are kept in memory only.
+- The editor strip shows the progress while the workspace shows. The card in the transfer panel shows only when
+  the workspace is closed, so the card does not cover the editor buttons.
 - A close of the window with an export that runs shows "Stop the export?". "Stop and close" stops the export. When
   the edit has changes, the question "Close the video editor?" follows.
+
+## Hardware export
+
+An Encode export uses the graphics card when it can. Files: `src/vedit/enc.c` (the table and the choice),
+`src/vedit/probe.c` (the test encodes), `src/vedit/plan.c` (the command lines), `src/vedit/export.c` (the
+fallback).
+
+### The formats and the encoders
+
+The export sheet has the choice "Format": H.264, HEVC or AV1. The choice "Encoder" is "Graphics card" or
+"Processor". The table in `enc.c` gives the order of the encoders for each format:
+
+| Format | Graphics card (in this order) | Processor (in this order) |
+|---|---|---|
+| H.264 | `h264_nvenc`, `h264_qsv`, `h264_amf`, `h264_d3d12va`, `h264_mf` (hardware) | `libx264`, `libopenh264`, `h264_mf`, `mpeg4` |
+| HEVC | `hevc_nvenc`, `hevc_qsv`, `hevc_amf`, `hevc_d3d12va`, `hevc_mf` (hardware) | `libx265` |
+| AV1 | `av1_nvenc`, `av1_qsv`, `av1_amf`, `av1_d3d12va`, `av1_mf` (hardware) | `libsvtav1`, `libaom-av1`, `librav1e` |
+
+A processor encoder is a choice only when `ffmpeg -encoders` lists it. When a format has no encoder, the sheet
+disables the format chip and selects H.264.
+
+### The test encodes
+
+The list of `ffmpeg -encoders` does not tell if a hardware encoder works on this PC. So, when the workspace opens
+for the first time, `vedit_hw_start` starts a thread that does a test encode with each listed hardware encoder:
+
+- The input is 10 frames of `testsrc2` at 640x360. The output goes to the `null` muxer. No file is written.
+- Four tests run at the same time, at low priority. Each test has a limit of 15 s.
+- The Direct3D 12 encoders need a device. The test tries the default adapter, then the adapters 1, 2 and 3. The
+  first adapter that works is kept in `caps.d3d12_adapter`.
+- A last test decodes with `-init_hw_device d3d11va`. When it works, `caps.hwdec` is true.
+
+The results are kept until Conqueror closes. While the tests run, the sheet shows "Conqueror tests the graphics
+card." and an export uses the processor encoders. On a PC with an NVIDIA and an AMD card, the tests take about 2.6 s.
+
+### The plan and the fallback
+
+`build_encode` puts up to 3 hardware encoders that passed the test, then up to 2 processor encoders, into a chain.
+The first encoder is the step. The other encoders are in `step->alt`, with the same output name. The estimate of
+the size uses the first encoder.
+
+When the step fails, the export deletes the output of the step and runs the next encoder in the chain. The
+result has `enc` (the encoder that made the video) and `failed_enc` (the first encoder that failed). The toast
+then says which encoder failed. A full disk, a folder error and a stop do not go to the next encoder.
+
+The rate of the video: HEVC uses 70 percent of the H.264 rate, and AV1 uses 60 percent. A hardware encoder uses a
+variable rate with a peak of 1.5 times the rate (the size preset uses the rate as the peak) and a keyframe each
+5 s. HEVC gets the tag `hvc1`, so that more players open the file.
+
+### The decode on the graphics card
+
+When `caps.hwdec` is true and the user did not select "Processor", the plan adds `-hwaccel d3d11va` for sources
+in HEVC, AV1 or VP9, and for H.264 sources of 3840x2160 or more. ffmpeg decodes on the processor when the
+graphics card cannot decode the source.
+
+### Limits of the hardware export
+
+- The test encodes ran on one PC (NVIDIA RTX 5070 and AMD Radeon). Quick Sync is not tested, because this PC has
+  no Intel graphics. The Media Foundation hardware encoders failed the test on this PC, and AV1 on AMF and Direct3D
+  12 also failed.
+- The Direct3D 12 encoders work only on the adapter that the test found. A PC with a new graphics card gets the
+  new adapter at the next start.
+- `force` in `VeditOptions` uses one encoder with no chain. Only the tests use it.

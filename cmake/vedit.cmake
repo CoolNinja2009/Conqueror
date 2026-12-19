@@ -9,6 +9,7 @@ add_library(conq_vedit STATIC
     src/vedit/edl.c
     src/vedit/keys.c
     src/vedit/parse.c
+    src/vedit/enc.c
     src/vedit/plan.c
     src/vedit/run.c
     src/vedit/probe.c
