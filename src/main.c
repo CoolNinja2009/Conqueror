@@ -631,7 +631,8 @@ static void shortcuts(void) {
     if (alt() && bare_key_pressed(BARE_KEY_LEFT)) { app_end_edit(); tab_back(t); return; }
     if (alt() && bare_key_pressed(BARE_KEY_RIGHT)) { app_end_edit(); tab_forward(t); return; }
     if (alt() && bare_key_pressed(BARE_KEY_UP)) { app_end_edit(); tab_up(t); return; }
-    if (alt() && bare_key_pressed(BARE_KEY_P)) { app.preview = !app.preview; return; }
+    if (alt() && shift() && bare_key_pressed(BARE_KEY_P)) { app.details = !app.details; if (app.details) app.preview = false; return; }
+    if (alt() && bare_key_pressed(BARE_KEY_P)) { app.preview = !app.preview; if (app.preview) app.details = false; return; }
     if (bare_key_pressed(BARE_KEY_F5) || (ctrl() && bare_key_pressed(BARE_KEY_R))) { tab_reload(t, true); return; }
     if (bare_key_pressed(BARE_KEY_ESCAPE) && app.menu) { app.menu = MENU_NONE; return; }
     if (ctrl() && shift() && bare_key_pressed(BARE_KEY_N)) { app_end_edit(); ui_ops_new_folder(t); return; }
@@ -662,6 +663,7 @@ typedef struct Saved {
     bool follow, dark, clear_glass, opaque_glass, show_hidden, preview, sidebar, restore;
     int motion;
     bool show_length, size_binary, live_glass;
+    bool details;
     float col_w[COL_COUNT];
 } Saved;
 static Saved saved;
@@ -672,7 +674,7 @@ static const char *col_keys[COL_COUNT] = { "columns.name", "columns.modified", "
 static Saved now_chosen(void) {
     Saved s = { app.appear, app.follow_system_theme, app.dark, app.clear_glass, app.opaque_glass, app.show_hidden,
                 app.preview, app.sidebar, app.restore_session, app.motion, app.show_length, app.size_binary,
-                app.live_glass, { 0 } };
+                app.live_glass, app.details, { 0 } };
     memcpy(s.col_w, app.col_w, sizeof s.col_w);
     return s;
 }
@@ -694,7 +696,12 @@ void settings_load(void) {
     app.show_hidden = db_get_bool("hidden_items", app.show_hidden);
     app.show_ext = db_get_bool("file_extensions", true);
     app.col_hidden = (uint32_t)db_get_int("columns.hidden", 0);
+    app.icon_size = (int)db_get_int("icon_size", ICONS_LARGE);
+    if (app.icon_size < ICONS_MEDIUM || app.icon_size > ICONS_EXTRA_LARGE) app.icon_size = ICONS_LARGE;
+    app.check_boxes = db_get_bool("item_checkboxes", false);
+    ui_files_load_columns();
     app.preview = db_get_bool("preview_pane", app.preview);
+    app.details = db_get_bool("details_pane", app.details) && !app.preview;
     app.sidebar = db_get_bool("navigation_pane", app.sidebar);
     app.restore_session = db_get_bool("restore_session", app.restore_session);
     app.show_length = db_get_bool("columns.show_length", false);
@@ -717,7 +724,7 @@ void settings_save(void) {
                 s.motion == saved.motion && s.show_hidden == saved.show_hidden &&
                 s.preview == saved.preview && s.sidebar == saved.sidebar && s.restore == saved.restore &&
                 s.show_length == saved.show_length && s.size_binary == saved.size_binary &&
-                s.live_glass == saved.live_glass;
+                s.live_glass == saved.live_glass && s.details == saved.details;
     for (int i = 0; i < COL_COUNT && same; i++) same = s.col_w[i] == saved.col_w[i];
     if (same) return;
     if (s.appear != saved.appear) db_set_text("appearance", s.appear == APPEAR_NORMAL ? "normal" : "liquid");
@@ -729,6 +736,7 @@ void settings_save(void) {
         db_set_text("motion", s.motion == MOTION_FULL ? "full" : s.motion == MOTION_REDUCED ? "reduced" : "system");
     if (s.show_hidden != saved.show_hidden) db_set_bool("hidden_items", s.show_hidden);
     if (s.preview != saved.preview) db_set_bool("preview_pane", s.preview);
+    if (s.details != saved.details) db_set_bool("details_pane", s.details);
     if (s.sidebar != saved.sidebar) db_set_bool("navigation_pane", s.sidebar);
     if (s.restore != saved.restore) db_set_bool("restore_session", s.restore);
     if (s.show_length != saved.show_length) db_set_bool("columns.show_length", s.show_length);

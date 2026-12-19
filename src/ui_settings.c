@@ -197,7 +197,7 @@ static void layout(void) {
             app.sidebar = !app.sidebar;
         divider();
         if (toggle(BARE_ID("set_prev"), "Preview pane", "A preview of the selected file on the right. Alt+P.", app.preview, true))
-            app.preview = !app.preview;
+            { app.preview = !app.preview; if (app.preview) app.details = false; }
         divider();
         if (toggle(BARE_ID("set_length"), "Video Length column", "How long each video is, in Details.", app.show_length, true))
             app.show_length = !app.show_length;

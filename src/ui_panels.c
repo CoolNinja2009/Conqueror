@@ -89,7 +89,7 @@ static void command_bar(Tab *t) {
         bare_box(.width = BARE_GROW);
         (void)any;
         BareState p = ui_icon_button(BARE_ID("cmd_preview"), IC_PREVIEW, true, "Preview pane");
-        if (p.clicked) app.preview = !app.preview;
+        if (p.clicked) ui_cmd(UC_SHOW_PREVIEW, active_tab());
         BareState m = ui_icon_button(BARE_ID("cmd_more"), IC_MORE, true, "More");
         if (m.clicked) open_menu(MENU_MORE, m.rect);
     }
@@ -317,7 +317,7 @@ static void dock(Tab *t, BareRect panel) {
                                       app.menu == MENU_VIEW, "View");
             if (v.clicked) open_menu(MENU_VIEW, v.rect);
             dock_sep();
-            if (dock_button(BARE_ID("cmd_preview"), IC_PREVIEW, true, app.preview, "Preview pane").clicked) app.preview = !app.preview;
+            if (dock_button(BARE_ID("cmd_preview"), IC_PREVIEW, true, app.preview, "Preview pane").clicked) ui_cmd(UC_SHOW_PREVIEW, active_tab());
             BareState m = dock_button(BARE_ID("cmd_more"), IC_MORE, true, app.menu == MENU_MORE, "More");
             if (m.clicked) open_menu(MENU_MORE, m.rect);
         }
@@ -429,7 +429,8 @@ static void meta(const char *k, const char *v) {
 
 void ui_preview(void) {
     Tab *t = active_tab();
-    bool show = app.preview && app.win.x >= 900 && !ui_coder_shown();   /* the Editor tab shows no preview */
+    bool det = app.details && !app.preview;   /* the Details pane takes the place of the preview (ui_details.c) */
+    bool show = (app.preview || det) && app.win.x >= 900 && !ui_coder_shown();   /* the Editor tab shows no preview */
     if (ui_vedit_shown() || ui_download_shown() || ui_tools_shown()) show = false;   /* nor do the workspaces and tools */
     float w = ui_edge_w(UI_EDGE_PREVIEW);   /* the user drags its left edge (ui_edges.c) */
     const FsEntry *e = NULL;
@@ -438,20 +439,22 @@ void ui_preview(void) {
         if (p >= 0) e = tab_at(t, p);
     }
     /* an entry in an archive: from a copy, once it is extracted */
-    const wchar_t *copy = show && e && t->arc ? ui_arc_preview_path(t, e) : NULL;
-    bool copy_busy = show && e && t->arc && !copy && ui_arc_preview_busy(t, e);
+    const wchar_t *copy = show && !det && e && t->arc ? ui_arc_preview_path(t, e) : NULL;
+    bool copy_busy = show && !det && e && t->arc && !copy && ui_arc_preview_busy(t, e);
     /* a text file (by its content): the editor draws the pane (ui_coder.c) */
-    bool coder = ui_coder_preview_wants(t, e, show, copy, copy_busy);
+    bool coder = ui_coder_preview_wants(t, e, show && !det, copy, copy_busy);
     if (!L.liquid && show) bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);
     bare_column(.id = BARE_ID("preview"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
-                .a11y = { .role = show ? BARE_ROLE_PANE : BARE_ROLE_NONE, .label = "Preview" },
+                .a11y = { .role = show ? BARE_ROLE_PANE : BARE_ROLE_NONE, .label = det ? "Details" : "Preview" },
                 .radius = L.radius, .glass = L.liquid && show ? L.glass_panel : (BareGlass){ 0 },
                 .color = L.liquid ? (show ? L.panel : BARE_CLEAR) : L.panel,
                 .border = L.liquid && show ? 1.0f : 0, .border_color = L.hairline,
                 .shadow = L.liquid && show ? L.float_shadow : (BareShadow){ 0 },
                 .animate = L.panel_anim, .animate_layout = ui_edge_anim(UI_EDGE_PREVIEW, L.panel_anim)) {
         if (show) ui_edge_panel(UI_EDGE_PREVIEW, bare_this().rect, L.liquid ? 10.0f : 0);
-        if (coder) ui_coder_preview_draw();
+        if (det) {
+            if (show) ui_details_draw(t, e, w);
+        } else if (coder) ui_coder_preview_draw();
         else bare_column(.width = w, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .padding = 18, .gap = 14) {
             if (!e) {
                 bare_column(.width = BARE_GROW, .height = 300, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 10) {
@@ -597,16 +600,28 @@ static void menu(Menu which, float width) {
                 ui_cmd(UC_SORT_ASC, t);
             if (menu_item(BARE_ID("sort_desc"), "Descending", t->last_watched || tab_desc(t), open && !t->last_watched))
                 ui_cmd(UC_SORT_DESC, t);
+            if (t->kind == LOC_DIR) {   /* Group by, as in Explorer's Sort menu */
+                menu_sep();
+                menu_label("Group by");
+                static const char *groups[5] = { "(None)", "Name", "Type", "Date modified", "Size" };
+                for (int g = 0; g < 5; g++)
+                    if (menu_item(BARE_IDI("group_by", g), groups[g], t->group == (GroupBy)g, open)) ui_cmd(UC_GROUP_NONE + g, t);
+            }
         } else if (which == MENU_VIEW && t) {
             menu_label("Layout");
             if (menu_item(BARE_ID("view_details"), "Details", t->mode == VIEW_DETAILS, open)) ui_cmd(UC_VIEW_DETAILS, t);
             if (menu_item(BARE_ID("view_list"), "List", t->mode == VIEW_LIST, open)) ui_cmd(UC_VIEW_LIST, t);
-            if (menu_item(BARE_ID("view_tiles"), "Thumbnails", t->mode == VIEW_TILES, open)) ui_cmd(UC_VIEW_TILES, t);
+            if (menu_item(BARE_ID("view_content"), "Content", t->mode == VIEW_CONTENT, open)) ui_cmd(UC_VIEW_CONTENT, t);
+            static const char *sizes[3] = { "Medium icons", "Large icons", "Extra large icons" };
+            for (int k = 0; k < 3; k++)
+                if (menu_item(BARE_IDI("view_icons", k), sizes[k], t->mode == VIEW_TILES && app.icon_size == k, open))
+                    ui_cmd(UC_ICONS_MEDIUM + k, t);
             menu_sep();
             menu_label("Show");
             if (menu_item(BARE_ID("view_length"), "Video Length column", app.show_length, open)) ui_cmd(UC_SHOW_LENGTH, t);
             if (menu_item(BARE_ID("view_side"), "Navigation pane", app.sidebar, open)) ui_cmd(UC_SHOW_SIDEBAR, t);
             if (menu_item(BARE_ID("view_prev"), "Preview pane", app.preview, open)) ui_cmd(UC_SHOW_PREVIEW, t);
+            if (menu_item(BARE_ID("view_details_pane"), "Details pane", app.details && !app.preview, open)) ui_cmd(UC_SHOW_DETAILS, t);
             if (menu_item(BARE_ID("view_split"), "Split view", app.split, open)) { ui_cmd(UC_SPLIT, t); app.menu = MENU_NONE; }
             if (tab_lists(t) && menu_item(BARE_ID("view_unfinished"), "Continue watching", t->continue_watching, open)) {
                 ui_cmd(UC_SHOW_UNFINISHED, t);
@@ -614,6 +629,7 @@ static void menu(Menu which, float width) {
             }
             if (menu_item(BARE_ID("view_hidden"), "Hidden items", app.show_hidden, open)) ui_cmd(UC_SHOW_HIDDEN, t);
             if (menu_item(BARE_ID("view_ext"), "File name extensions", app.show_ext, open)) ui_cmd(UC_SHOW_EXT, t);
+            if (menu_item(BARE_ID("view_boxes"), "Item check boxes", app.check_boxes, open)) ui_cmd(UC_CHECK_BOXES, t);
             if (t->kind == LOC_DIR) {
                 /* the order, layout and column widths, kept for this folder, it and below, or everywhere; the
                  * tick shows where the view on screen comes from */

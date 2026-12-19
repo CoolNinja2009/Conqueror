@@ -74,6 +74,11 @@ typedef enum UiCmd {
     UC_WINDOW_NEW, UC_FULLSCREEN,
     /* shortcuts and drives */
     UC_SHORTCUT_CREATE, UC_SHORTCUT_PASTE, UC_DRIVE_EJECT,
+    /* icon sizes, Group by and item check boxes (ui_files.c) */
+    UC_ICONS_MEDIUM, UC_ICONS_LARGE, UC_ICONS_EXTRA_LARGE, UC_VIEW_CONTENT,
+    UC_GROUP_NONE, UC_GROUP_NAME, UC_GROUP_TYPE, UC_GROUP_DATE, UC_GROUP_SIZE, UC_CHECK_BOXES,
+    /* the Details pane (ui_details.c) */
+    UC_SHOW_DETAILS,
     UC_COUNT
 } UiCmd;
 

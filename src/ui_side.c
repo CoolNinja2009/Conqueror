@@ -10,6 +10,7 @@
 #include "ui_tags.h"
 #include "db.h"
 #include "rpath.h"
+#include "side_tree.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -30,9 +31,12 @@ typedef struct Item {
     int pin;                        /* a pinned folder: its place + 1 (0: not one) */
     bool drag;                      /* the folder can be dragged (to the Pinned section) */
     bool bin;                       /* the Recycle Bin: a drop deletes */
+    int tree;                       /* a folder of the tree: 1 closed, 2 open, 3 no subfolders (0: not in the tree) */
 } Item;
 
 static BareRect pinned_head;        /* the Pinned section label, last frame */
+static BareRect tree_rect, tree_rect_now;   /* the row of the active folder in a tree, last frame and now */
+static wchar_t tree_path[ADDR_MAX], tree_path_now[ADDR_MAX];   /* the folder of that row */
 
 #define SIDE_MAX 80
 static BareRect item_rects[SIDE_MAX];
@@ -111,7 +115,7 @@ static bool item(const Item *it, int index, bool selected) {
     bool clicked = false;
     bool ring = app.nav_side && ui_nav_ring(NAV_SIDE, it->id);
     if (selected) side_current = it->id;
-    bare_row(.id = it->id, .width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 12 + it->indent }, .gap = 10,
+    bare_row(.id = it->id, .width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, (it->tree ? 2.0f : 12.0f) + it->indent }, .gap = 10,
              .a11y = { .role = BARE_ROLE_LIST_ITEM, .selected = selected, .disabled = !it->enabled, .focused = ring,
                        .help = it->help },
              .align = BARE_CENTER, .radius = L.liquid ? L.r_control : 4,
@@ -121,6 +125,31 @@ static bool item(const Item *it, int index, bool selected) {
              .cursor = it->enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .animate = L.fast) {
         BareState s = bare_this();
         if (index < SIDE_MAX) item_rects[index] = s.rect;
+        else if (selected && it->path) {   /* a row of a tree: the selection surface goes there */
+            tree_rect_now = s.rect;
+            size_t pn = wcslen(it->path);
+            if (pn >= ADDR_MAX) pn = ADDR_MAX - 1;
+            wmemcpy(tree_path_now, it->path, pn);
+            tree_path_now[pn] = 0;
+        }
+        /* The chevron of a folder in the tree. A click on it opens or closes the folder and does not go to the row. */
+        bool chev_hit = false, chev_press = false;
+        if (it->tree == 3) {
+            bare_box(.width = 12, .height = L.side_row_h);
+        } else if (it->tree) {
+            bare_stack(.id = bare_id_index("side_chev", (uint32_t)it->id), .width = 12, .height = L.side_row_h,
+                       .align = BARE_CENTER, .radius = 3, .hover = { .color = L.hover },
+                       .a11y = { .role = BARE_ROLE_BUTTON, .label = it->tree == 2 ? "Close folder" : "Open folder" }) {
+                BareState cs = bare_this();
+                chev_press = cs.pressed;
+                if (cs.middle_clicked || cs.right_clicked) chev_hit = true;
+                if (cs.clicked) {
+                    chev_hit = true;
+                    side_tree_toggle(it->path);
+                }
+                ui_icon(it->tree == 2 ? IC_CHEVRON_D : IC_CHEVRON_R, 9, L.faint);
+            }
+        }
         bool folder = it->enabled && it->kind == LOC_DIR && it->path;
         if (folder) ui_dnd_zone(it->id, s.rect, it->path);
         if (it->pin) {
@@ -133,16 +162,16 @@ static bool item(const Item *it, int index, bool selected) {
                             (BareRect){ s.rect.x, s.rect.y + s.rect.h - band, s.rect.w, band + 2 }, it->pin);
         }
         /* A folder can be dragged to the Pinned section (or out of the window as a shortcut) */
-        if (folder && it->drag && ui_dnd_press(it->id, s.pressed, s.rect)) ui_dnd_start_folder(it->path);
+        if (folder && it->drag && ui_dnd_press(it->id, s.pressed && !chev_press, s.rect)) ui_dnd_start_folder(it->path);
         if (it->bin) ui_dnd_bin_zone(it->id, s.rect);
         NavState ns = ui_nav_item(NAV_SIDE, it->id, s.rect);
-        clicked = (s.clicked || ns.activate) && it->enabled && !ui_dnd_swallow();
+        clicked = ((s.clicked && !chev_hit) || ns.activate) && it->enabled && !ui_dnd_swallow();
         /* Ctrl+click and the middle button open the folder in a new tab, as in Explorer */
-        if (folder && (s.middle_clicked || (clicked && bare_key_down(BARE_KEY_CTRL)))) {
+        if (folder && ((s.middle_clicked && !chev_hit) || (clicked && bare_key_down(BARE_KEY_CTRL)))) {
             app_new_tab(LOC_DIR, it->path, !s.middle_clicked);
             clicked = false;
         }
-        if ((s.right_clicked || ns.menu) && it->enabled && it->kind == LOC_DIR && it->path) {
+        if (((s.right_clicked && !chev_hit) || ns.menu) && it->enabled && it->kind == LOC_DIR && it->path) {
             if (it->pinned) ui_ctx_pin(it->path);
             else ui_ctx_path(it->path, true);
         }
@@ -173,12 +202,57 @@ static bool item(const Item *it, int index, bool selected) {
     return clicked;
 }
 
+/* The tree kind of a folder row: the chevron, from what the model knows. */
+static int tree_kind(const wchar_t *path) {
+    if (!path || !path[0] || rpath_is_remote(path)) return 0;
+    if (side_tree_is_open(path)) return 2;
+    return side_tree_has_kids(path, app.show_hidden) == 0 ? 3 : 1;
+}
+
+static uint32_t hash_path(const wchar_t *p) {
+    uint32_t h = 2166136261u;
+    for (; *p; p++) h = (h ^ (uint32_t)(*p | 0x20)) * 16777619u;
+    return h;
+}
+
+/* The rows under an open folder, one more level in for each depth. The model reads the folders on a worker. */
+static void tree_rows(const wchar_t *path, int depth, Tab *t, bool can_select) {
+    if (depth > 32 || !side_tree_is_open(path)) return;
+    const SideTreeKid *kids;
+    SideTreeState st;
+    int n = side_tree_get(path, &kids, &st);
+    float indent = 14.0f * (float)depth;
+    if (n == 0 && st == SIDE_TREE_LOADING) {
+        bare_row(.width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 2 + indent + 12 + 10 + 18 + 10 },
+                 .align = BARE_CENTER) {
+            bare_text("Loading...", .font = app.font, .size = L.font, .nowrap = true, .color = L.faint);
+        }
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        if (kids[i].hidden && !app.show_hidden) continue;
+        char name[NAME_MAX_U8];
+        u8_from_w(name, sizeof name, kids[i].name, -1);
+        Item it = { .id = BARE_IDI("side_tree", hash_path(kids[i].path)), .kind = LOC_DIR, .path = kids[i].path,
+                    .label = name, .glyph = IC_FOLDER, .image = icons_folder("blue", 18), .indent = indent,
+                    .enabled = true, .used = -1, .drag = true, .tree = tree_kind(kids[i].path) };
+        bool selected = can_select && here(t, &it);
+        if (item(&it, SIDE_MAX, selected)) {
+            app_end_edit();
+            if (t) tab_go(t, LOC_DIR, it.path, NULL);
+        }
+        tree_rows(kids[i].path, depth + 1, t, can_select);
+    }
+}
+
 void ui_sidebar(void) {
     Tab *t = active_tab();
     bool show = app.sidebar && app.win.x >= 820;
     float w = ui_edge_w(UI_EDGE_SIDEBAR);   /* the user drags its right edge (ui_edges.c) */
     static Drive drives[26];
     int dn = shell_drives(drives, 26);
+    side_tree_set_wake(app_wake);
+    side_tree_frame();
 
     if (recent_open < 0) recent_open = db_get_bool("side.recent_open", true);
     if (recent_open) recent_update();
@@ -199,13 +273,14 @@ void ui_sidebar(void) {
     for (int i = 0; i < app.pin_count && n < 48; i++)
         items[n++] = (Item){ BARE_IDI("side_place", (uint32_t)i), LOC_DIR, app.pins[i].path, app.pins[i].name,
                              app.pins[i].glyph, icons_for_pin(app.pins[i].path, app.pins[i].like, 18), 0, true, -1, true,
-                             .pin = i + 1, .drag = true };
+                             .pin = i + 1, .drag = true, .tree = tree_kind(app.pins[i].path) };
     int pc_from = n;
     items[n++] = (Item){ BARE_ID("side_pc"), LOC_THISPC, NULL, "This PC", IC_PC, icons_object("pc", 18), 0, true, -1 };
     for (int i = 0; i < dn && n < SIDE_MAX - 2; i++)
         items[n++] = (Item){ BARE_IDI("side_drive", (uint32_t)i), LOC_DIR, drives[i].root, drives[i].label, IC_DRIVE,
-                             icons_for_drive(drives[i].root, (int)drives[i].type, 18), 14, drives[i].ready || drives[i].type == 4,
-                             drives[i].total ? 1.0f - (float)((double)drives[i].free / (double)drives[i].total) : -1.0f };
+                             icons_for_drive(drives[i].root, (int)drives[i].type, 18), 0, drives[i].ready || drives[i].type == 4,
+                             drives[i].total ? 1.0f - (float)((double)drives[i].free / (double)drives[i].total) : -1.0f,
+                             .tree = drives[i].ready ? tree_kind(drives[i].root) : 0 };
     int net_from = n;
     items[n++] = (Item){ BARE_ID("side_net"), LOC_HOME, NULL, "Network", IC_NETWORK, icons_object("network", 18), 0, false, -1 };
     int bin_at = n;   /* the Recycle Bin view (ui_safety.c), in place of the folder of the tab */
@@ -219,6 +294,12 @@ void ui_sidebar(void) {
     /* a folder that is also pinned or a drive is marked there; a recent row marks only a folder that is not */
     for (int i = recent_from; i < recent_to && sel < 0; i++)
         if (here(t, &items[i])) sel = i;
+
+    /* A row of a tree takes the selection surface when no pinned or drive row shows the folder */
+    bool tree_ok = t && t->kind == LOC_DIR && t->path && (sel < 0 || (sel >= recent_from && sel < recent_to));
+    bool use_tree = tree_ok && tree_rect.w > 0 && _wcsicmp(t->path, tree_path) == 0;
+    tree_rect_now = (BareRect){ 0 };
+    tree_path_now[0] = 0;
 
     bool more_below = false;   /* the list runs past the foot of the pane */
     bare_column(.id = BARE_ID("sidebar"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
@@ -275,8 +356,8 @@ void ui_sidebar(void) {
             ui_nav_reveal(NAV_SIDE, BARE_ID("side_scroll"));
             ui_dnd_clip(col);
             /* the selection surface, behind the items: it slides when the location changes */
-            if (sel >= 0 && item_rects[sel].w > 0) {
-                BareRect r = item_rects[sel];
+            if (use_tree || (sel >= 0 && item_rects[sel].w > 0)) {
+                BareRect r = use_tree ? tree_rect : item_rects[sel];
                 /* Liquid: a quiet accent tint with the rail at its left edge, the one mark of "here" used across
                  * the app (selected rows carry it too). It slides when the location changes. */
                 bare_stack(.id = BARE_ID("side_knob"), .position = BARE_ABSOLUTE, .x = r.x - col.x,
@@ -316,6 +397,7 @@ void ui_sidebar(void) {
                     }
                     else if (t) tab_go(t, items[i].kind, items[i].path, NULL);
                 }
+                if (items[i].tree && (i < recent_from || i >= recent_to)) tree_rows(items[i].path, 1, t, tree_ok);
             }
             /* Where a drop on the Pinned section puts the folders: a line between the pins */
             int at = ui_dnd_pin_hot();
@@ -334,6 +416,8 @@ void ui_sidebar(void) {
                 bare_box(.position = BARE_ABSOLUTE, .x = r.x - col.x + 6, .y = y - col.y + sc.y - 1, .width = r.w - 12,
                          .height = 2, .radius = 1, .color = L.accent, .passthrough = true);
             }
+            tree_rect = tree_rect_now;
+            wmemcpy(tree_path, tree_path_now, wcslen(tree_path_now) + 1);
             ui_remote_side();
             ui_plugins_side(section);   /* the sections of plugins (ui_plugins.c) */
             ui_dnd_unclip();

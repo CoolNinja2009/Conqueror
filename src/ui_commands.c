@@ -166,6 +166,21 @@ static const CmdDef table[] = {
     { UC_VIEW_DETAILS, "view", "details", "View as details", "Shows the items as rows with columns.", "", IC_LIST, 0, { { 0 } }, 0 },
     { UC_VIEW_LIST, "view", "list", "View as list", "Shows the items as a compact list.", "", IC_LIST, 0, { { 0 } }, 0 },
     { UC_VIEW_TILES, "view", "thumbnails", "View as thumbnails", "Shows the items as thumbnails.", "", IC_TILES, 0, { { 0 } }, 0 },
+    { UC_VIEW_CONTENT, "view", "content", "View as content", "Shows each item with its type, date and size on two lines.", "",
+      IC_LIST, 0, { { 0 } }, 0 },
+    { UC_ICONS_MEDIUM, "view", "medium", "Medium icons", "Shows the items as thumbnails with medium pictures.", "", IC_TILES, 0, { { 0 } }, 0 },
+    { UC_ICONS_LARGE, "view", "large", "Large icons", "Shows the items as thumbnails with large pictures.", "", IC_TILES, 0, { { 0 } }, 0 },
+    { UC_ICONS_EXTRA_LARGE, "view", "extralarge", "Extra large icons", "Shows the items as thumbnails with extra large pictures.", "",
+      IC_TILES, 0, { { 0 } }, 0 },
+    { UC_GROUP_NONE, "group", "none", "Group by: (None)", "Shows the items in one list, with no groups.", "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_GROUP_NAME, "group", "name", "Group by name", "Puts the items in groups by the first letter of the name.", "", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_GROUP_TYPE, "group", "type", "Group by type", "Puts the items in groups by their type.", "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_GROUP_DATE, "group", "date", "Group by date modified", "Puts the items in groups by when they changed.", "", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_GROUP_SIZE, "group", "size", "Group by size", "Puts the items in groups by their size.", "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_CHECK_BOXES, "show", "checkboxes", "Item check boxes", "Shows or hides a check box on each item, to select items.", "",
+      IC_CHECK, 0, { { 0 } }, 0 },
     { UC_VIEWS_FOLDER, "views", "folder", "Save view for this folder", "Keeps this view for this folder.", "", IC_VIEW, 0, { { 0 } }, 0 },
     { UC_VIEWS_SUBFOLDERS, "views", "subfolders", "Save view for this folder and subfolders", "Keeps this view for this folder and its subfolders.",
       "", IC_VIEW, 0, { { 0 } }, 0 },
@@ -180,6 +195,7 @@ static const CmdDef table[] = {
     { UC_SORT_ASC, "sort", "ascending", "Sort ascending", "Keeps the sort column and sorts from low to high.", "", IC_SORT, 0, { { 0 } }, 0 },
     { UC_SORT_DESC, "sort", "descending", "Sort descending", "Keeps the sort column and sorts from high to low.", "", IC_SORT, 0, { { 0 } }, 0 },
     { UC_SHOW_PREVIEW, "show", "preview", "Show or hide the preview pane", "Shows or hides the preview pane.", "Alt+P", IC_PREVIEW, 0, { { 0 } }, 0 },
+    { UC_SHOW_DETAILS, "show", "details", "Show or hide the details pane", "Shows or hides the details pane.", "Alt+Shift+P", IC_INFO, 0, { { 0 } }, 0 },
     { UC_SHOW_SIDEBAR, "show", "sidebar", "Show or hide the navigation pane", "Shows or hides the navigation pane.", "", IC_SIDEBAR, 0, { { 0 } }, 0 },
     { UC_SHOW_HIDDEN, "show", "hidden", "Show or hide hidden items", "Shows or hides hidden items.", "", IC_EYE, 0, { { 0 } }, 0 },
     { UC_SHOW_EXT, "show", "extensions", "Show or hide file name extensions", "Shows or hides the extensions of file names, such as .txt.", "", IC_DOC, 0, { { 0 } }, 0 },
@@ -1244,7 +1260,21 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     /* ---- view ---- */
     case UC_VIEW_DETAILS: views_set_mode(t, VIEW_DETAILS); break;
     case UC_VIEW_LIST: views_set_mode(t, VIEW_LIST); break;
+    case UC_VIEW_CONTENT: views_set_mode(t, VIEW_CONTENT); break;
     case UC_VIEW_TILES: views_set_mode(t, VIEW_TILES); break;
+    case UC_ICONS_MEDIUM: case UC_ICONS_LARGE: case UC_ICONS_EXTRA_LARGE:
+        app.icon_size = id == UC_ICONS_MEDIUM ? ICONS_MEDIUM : id == UC_ICONS_LARGE ? ICONS_LARGE : ICONS_EXTRA_LARGE;
+        db_set_int("icon_size", app.icon_size);
+        views_set_mode(t, VIEW_TILES);
+        break;
+    case UC_GROUP_NONE: case UC_GROUP_NAME: case UC_GROUP_TYPE: case UC_GROUP_DATE: case UC_GROUP_SIZE:
+        if (!open_folder_first(t)) { ok = false; break; }
+        views_set_group(t, (GroupBy)(id - UC_GROUP_NONE));
+        break;
+    case UC_CHECK_BOXES:
+        app.check_boxes = !app.check_boxes;
+        db_set_bool("item_checkboxes", app.check_boxes);
+        break;
     case UC_VIEWS_FOLDER: case UC_VIEWS_SUBFOLDERS: case UC_VIEWS_ALL:
         if (!open_folder_first(t)) { ok = false; break; }
         views_save(t, id == UC_VIEWS_FOLDER ? VIEW_FROM_FOLDER : id == UC_VIEWS_SUBFOLDERS ? VIEW_FROM_SUBTREE : VIEW_FROM_ALL);
@@ -1265,7 +1295,8 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         if (t->last_watched) { app_toast("Last watched has one order."); ok = false; }
         else tab_set_sort(t, tab_sort(t), id == UC_SORT_DESC);
         break;
-    case UC_SHOW_PREVIEW: app.preview = !app.preview; break;
+    case UC_SHOW_PREVIEW: app.preview = !app.preview; if (app.preview) app.details = false; break;
+    case UC_SHOW_DETAILS: app.details = !app.details; if (app.details) app.preview = false; break;
     case UC_SHOW_SIDEBAR: app.sidebar = !app.sidebar; break;
     case UC_SHOW_HIDDEN:
         set_hidden(!app.show_hidden);

@@ -25,9 +25,13 @@ Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare
 - **Two appearances.** Liquid (glass, a Home dashboard, a floating dock) and Normal (the Windows 11 Explorer
   layout). Both follow the Windows theme, accent colour, reduced motion and high contrast.
 - **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up (also the mouse side buttons), a
-  breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a Recent section of the
-  folders opened last, This PC, saved folder views (a layout change is kept for its folder, as in Explorer), and
-  the session restored at start. F11 shows the window on the whole screen. Removable drives have Eject.
+  breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a folder tree under
+  drives and pins (chevrons), a Recent section of the folders opened last, This PC, saved folder views (a layout
+  change is kept for its folder, as in Explorer), and the session restored at start. F11 shows the window on the
+  whole screen. Removable drives have Eject.
+- **List layouts.** Details, List, Content, and Thumbnails in three icon sizes. Group by (name, type, date, size),
+  a column chooser (right-click the header), columns that the user drags to a new place, item check boxes, a
+  Details pane (Alt+Shift+P), and a switch for file name extensions.
 - **Address bar as a prompt.** Paths, `%VARS%`, programs (`ffmpeg -i clip.mp4`, `>git status`) with completion
   of options from the help text, and `:` commands. Only Enter runs a command.
 - **Command palette (Ctrl+K).** All actions come from one command registry, with their shortcuts.
@@ -120,9 +124,10 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `look.c` | The two appearances: colours, glass, motion and shared small widgets |
 | `ui_chrome.c` | The tab strip, the window buttons, the tool bar and the address field |
 | `ui_panels.c` | The main panel, the dock, the command bar, the status line, the menus and the preview pane |
-| `ui_side.c` | The navigation pane: Home, Recent (the last folders, from `history.c`), pins, This PC, drives, Network |
+| `ui_side.c` | The navigation pane: Home, Recent (the last folders, from `history.c`), pins, This PC, drives, Network, and the folder tree under drives and pins |
+| `side_tree.c` | The model of the sidebar folder tree: open nodes, subfolders read on a worker, natural sort |
 | `ui_home.c` | The Home dashboard (Liquid) |
-| `ui_files.c` | The file list: details, tiles, thumbnails, folder states, This PC |
+| `ui_files.c` | The file list: details, list, content, thumbnails, group headings, check boxes, folder states, This PC |
 | `ui_nav.c` | Keyboard movement in the sidebar, Home, This PC and the menus |
 | `ui_edges.c` | Panel edges that the user drags |
 | `ui_tabdock.c` | Tabs that the user drags in the tab bar and between windows |
@@ -137,9 +142,9 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | File | Job |
 |---|---|
 | `fs.c` | Folder listings and searches on worker threads, sort keys, change watches |
-| `tabs.c` | A tab: location, history, listing, filter, search, sort and selection (by file ID) |
+| `tabs.c` | A tab: location, history, listing, filter, search, sort, Group by order and selection (by file ID) |
 | `session.c` | The open and closed tabs, saved so a restart continues |
-| `views.c` | Saved folder views: sort, layout, column widths |
+| `views.c` | Saved folder views: sort, layout, Group by, column widths |
 | `pins.c` | The pinned folders of the sidebar |
 | `history.c` | Recent folders, searches and commands |
 | `db.c` | All saved state in SQLite |
@@ -220,6 +225,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `git.c`, `ui_git.c` | Git status of folders, the Git column and the branch in the address bar |
 | `term.c`, `ui_term.c` | The terminal model and the terminal pane (ConPTY) |
 | `hashes.c`, `ui_hashes.c` | File hashes on a worker, and the Hashes sheet |
+| `ui_details.c` | The Details pane (Alt+Shift+P): properties of the selection, in the place of the preview pane |
 | `ui_fm.c` | The default file manager setting (Conqueror side), and the "Show in folder" item that the launcher posts |
 | `goz.c` | The goz pipe client (see `docs/notes/goz.md`) |
 

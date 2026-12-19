@@ -23,13 +23,20 @@
 #include "ui_git.h"
 #include "ui_plugins.h"
 #include "ui_safety.h"
+#include "db.h"
 
 #include <stdio.h>
 #include <string.h>
 
 static BareRect focus_rect;    /* where the focused item was last drawn: a menu from the keys opens there */
-#define TILE_W 172.0f
-#define TILE_H 228.0f
+/* Thumbnails come in three icon sizes (app.icon_size): Medium, Large and Extra large. TK scales the picture of a
+ * tile; the name under it keeps its size. tiles() sets TK each frame. */
+static float TK = 1.0f;
+#define TILE_W (172.0f * TK)
+#define TILE_H (104.0f + 124.0f * TK)
+#define PIC_W (156.0f * TK)
+#define PIC_H (124.0f * TK)
+#define TEXT_W (148.0f * TK)
 #define TILE_GAP_X 16.0f
 #define TILE_GAP_Y 14.0f
 
@@ -360,6 +367,71 @@ static bool col_shown(const Tab *t, int c) {
 }
 static bool col_right(int c) { return c == COL_SIZE || c == COL_LENGTH; }
 
+/* The order of the columns: Name, then Date modified, Type, Size and Length in the order of app.col_seq (the user
+ * drags a header to move it), then Tags and Git. Saved as the digits of one number ("columns.order"). */
+void ui_files_load_columns(void) {
+    int v = (int)db_get_int("columns.order", 1234), seen = 0;
+    for (int k = 3; k >= 0; k--, v /= 10) {
+        int c = v % 10;
+        if (c < COL_MODIFIED || c > COL_LENGTH || (seen & (1 << c))) { v = -1; break; }
+        app.col_seq[k] = c;
+        seen |= 1 << c;
+    }
+    if (v != 0)
+        for (int k = 0; k < 4; k++) app.col_seq[k] = COL_MODIFIED + k;
+}
+
+static int col_list(int out[COL_COUNT]) {
+    int n = 0;
+    out[n++] = COL_NAME;
+    for (int k = 0; k < 4; k++) out[n++] = app.col_seq[k];
+    out[n++] = COL_TAGS;
+    out[n++] = COL_GIT;
+    return n;
+}
+
+/* Moves column c (one of the four) to place k of app.col_seq, and saves the order. */
+static void col_move(int c, int k) {
+    int from = -1;
+    for (int i = 0; i < 4; i++)
+        if (app.col_seq[i] == c) from = i;
+    if (from < 0 || k < 0) return;
+    if (k > from) k--;   /* the place counts the column itself */
+    if (k > 3) k = 3;
+    if (k == from) return;
+    int seq[4], n = 0;
+    for (int i = 0; i < 4; i++)
+        if (i != from) seq[n++] = app.col_seq[i];
+    for (int i = 3; i > k; i--) seq[i] = seq[i - 1];
+    seq[k] = c;
+    memcpy(app.col_seq, seq, sizeof seq);
+    db_set_int("columns.order", app.col_seq[0] * 1000 + app.col_seq[1] * 100 + app.col_seq[2] * 10 + app.col_seq[3]);
+}
+
+/* ---- item check boxes ---- */
+
+/* View > Item check boxes: a box on each item. A click on it selects or clears that item and keeps the others, as
+ * Ctrl+click does. box_press: the item whose box the mouse pressed, so that its row does not take the click too. */
+static uint64_t box_press;
+
+static void item_box(Tab *t, const FsEntry *e, bool sel, bool show, float x, float y, bool absolute) {
+    bare_stack(.id = PIDI("ibox", (uint32_t)(e->id ^ (e->id >> 32))), .position = absolute ? BARE_ABSOLUTE : BARE_POSITION_FLOW,
+               .x = x, .y = y, .width = 16, .height = 16, .radius = 3, .align = BARE_CENTER, .justify = BARE_CENTER,
+               .border = 1.5f, .border_color = sel ? L.accent : show ? L.muted : BARE_CLEAR,
+               .color = sel ? L.accent : show && absolute ? L.field : BARE_CLEAR,
+               .a11y = { .role = BARE_ROLE_CHECKBOX, .label = e->name, .checked = sel }) {
+        BareState b = bare_this();
+        if (b.pressed) box_press = e->id;
+        if (b.clicked) {
+            tab_select(t, e->id, !sel);
+            t->focus = e->id;
+            int p = tab_find(t, e->id);
+            if (p >= 0) t->anchor = p;
+        }
+        if (sel) ui_icon(IC_CHECK, 10, L.on_accent);
+    }
+}
+
 /* The quick filter button of a column (ui_tags.c): shows on a hovered header, or while the column filters. Its
  * press is noted, so the click that it gets does not also sort. */
 static int qf_press = -1;
@@ -415,19 +487,56 @@ static void header(Tab *t) {
     qf_press = -1;
     bare_row(.id = PID("header"), .width = BARE_GROW, .height = 30, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER,
              .clip = true, .a11y = { .role = BARE_ROLE_HEADER, .label = "Columns" }) {
-        for (int c = 0; c < COL_COUNT; c++) {
+        int order[COL_COUNT], nc = col_list(order);
+        static int move_col = -1;            /* the header that the user drags to a new place */
+        static float move_x;                 /* where the press began */
+        static bool moved;                   /* the drag went far enough: the release is no click */
+        float edge_x[COL_COUNT + 1];         /* the left edge of each of the four columns, and the end */
+        int edge_k[COL_COUNT + 1], edges = 0;
+        float right_edge = 0;
+        bool any_pressed = false;
+        for (int o = 0; o < nc; o++) {
+            int c = order[o];
             if (!col_shown(t, c)) continue;
             bool sortable = c != COL_LENGTH && c != COL_TAGS && c != COL_GIT;
             bool on = sortable && !t->last_watched && tab_sort(t) == col_order(t, c);
             bare_row(.id = PIDI("col", c), .width = t->col_w[c], .height = 28, .align = BARE_CENTER,
                      .a11y = { .role = BARE_ROLE_HEADER_ITEM, .label = col_name(t, c), .disabled = !sortable,
                                .status = on ? (tab_desc(t) ? "Sorted descending" : "Sorted ascending") : NULL },
-                     .pad = { 0, 0, 0, c == 0 ? 38.0f : 8.0f }, .radius = L.liquid ? 8.0f : 0.0f,
+                     .pad = { 0, 0, 0, c == 0 ? (app.check_boxes ? 64.0f : 38.0f) : 8.0f }, .radius = L.liquid ? 8.0f : 0.0f,
+                     .opacity = moved && move_col == c ? 0.5f : 1.0f,
                      .justify = col_right(c) ? BARE_END : BARE_START,
                      .hover = { .color = sortable ? L.hover : BARE_CLEAR }, .animate = L.fast) {
-                bool cell_hovered = bare_this().hovered;
-                if (sortable && bare_this().clicked && drag_col < 0 && qf_before != c)
+                BareState cell = bare_this();
+                bool cell_hovered = cell.hovered;
+                bool movable = c >= COL_MODIFIED && c <= COL_LENGTH;
+                if (movable) {
+                    edge_x[edges] = cell.rect.x;
+                    edge_k[edges++] = o - 1;
+                    right_edge = cell.rect.x + cell.rect.w;
+                }
+                if (movable && cell.pressed && drag_col < 0 && qf_before != c) {
+                    any_pressed = true;
+                    if (move_col != c) { move_col = c; move_x = bare_mouse().x; moved = false; }
+                    if (fabsf(bare_mouse().x - move_x) > 8) moved = true;
+                }
+                if (sortable && cell.clicked && drag_col < 0 && qf_before != c && !(moved && move_col == c))
                     tab_set_sort(t, col_order(t, c), on ? !tab_desc(t) : false);
+                if (c == COL_NAME && app.check_boxes) {   /* select all, or none */
+                    int n = tab_count(t);
+                    bool all = n > 0 && t->sel.count >= n;
+                    bare_stack(.id = PID("ibox_all"), .position = BARE_ABSOLUTE, .x = 10, .y = 6, .width = 16, .height = 16,
+                               .radius = 3, .align = BARE_CENTER, .justify = BARE_CENTER, .border = 1.5f,
+                               .border_color = all ? L.accent : L.muted, .color = all ? L.accent : BARE_CLEAR,
+                               .a11y = { .role = BARE_ROLE_CHECKBOX, .label = "Select all", .checked = all }) {
+                        if (bare_this().clicked) {
+                            qf_press = COL_NAME;   /* the header cell gets this click too: no sort */
+                            if (all) tab_select_none(t);
+                            else ui_cmd(UC_SELECT_ALL, t);
+                        }
+                        if (all) ui_icon(IC_CHECK, 10, L.on_accent);
+                    }
+                }
                 /* Liquid: quiet small capitals, so the names below carry the page */
                 bare_text(col_name(t, c), .font = app.font, .size = L.liquid ? 10.5f : 12.0f,
                           .color = on ? L.text : L.liquid ? L.faint : L.muted, .nowrap = true, .ellipsis = true,
@@ -454,6 +563,28 @@ static void header(Tab *t) {
                 }
             }
         }
+        /* a header that the user drags: an accent line shows its new place; the release moves it */
+        if (move_col >= 0 && moved && edges) {
+            float mx = bare_mouse().x, line = right_edge;
+            int place = 4;
+            for (int i = 0; i < edges; i++)
+                if (mx < edge_x[i] + (i + 1 < edges ? edge_x[i + 1] - edge_x[i] : right_edge - edge_x[i]) / 2) {
+                    line = edge_x[i];
+                    place = edge_k[i];
+                    break;
+                }
+            BareRect hr = bare_this().rect;
+            if (any_pressed) {
+                bare_box(.position = BARE_ABSOLUTE, .x = line - hr.x - 1, .y = 4, .width = 2, .height = 22, .color = L.accent,
+                         .passthrough = true);
+            } else {
+                col_move(move_col, place);
+                move_col = -1;
+                moved = false;
+            }
+        } else if (!any_pressed && move_col >= 0 && !moved) {
+            move_col = -1;
+        }
         ui_plugins_header(t);   /* the columns of plugins, after Git (ui_plugins.c) */
         if (bare_this().right_clicked) {   /* which columns show, as in Explorer */
             BareVec2 m = bare_mouse();
@@ -466,11 +597,14 @@ static void header(Tab *t) {
 
 #define SNIPPET_H 18.0f
 /* Matches inside files take a second line for the text they matched. */
-static float row_height(const Tab *t) { return tab_content_shown(t) ? L.row_h + SNIPPET_H : L.row_h; }
+#define CONTENT_H 58.0f   /* a row of the Content view: the name and the type, with the date and size at the right */
+static float row_height(const Tab *t) {
+    return t->mode == VIEW_CONTENT ? CONTENT_H : tab_content_shown(t) ? L.row_h + SNIPPET_H : L.row_h;
+}
 
 float ui_files_row_step(const Tab *t) { return t->mode == VIEW_TILES ? 0 : row_height(t); }
 
-/* "12  …the budget for 2027", under the name: the line number, then the line with the match marked. */
+/* "12  â€¦the budget for 2027", under the name: the line number, then the line with the match marked. */
 /* A piece of the line, with spaces at its ends made no-break so they survive between the pieces. */
 static void snippet_piece(char *out, int cap, const char *s, int n) {
     int k = 0;
@@ -520,9 +654,10 @@ static wchar_t spring_path[ADDR_MAX];
  * when it isn't), and a folder is somewhere to drop. */
 static void drag_source(Tab *t, const FsEntry *e, int pos, BareState s, BareId id) {
     if ((s.pressed || s.clicked || s.right_clicked) && app.split && app.pane != (int)ui_pane) ui_focus_pane((int)ui_pane);
-    if (ui_dnd_press(id, s.pressed && !(band_mine(t) && band.armed), s.rect)) {
+    if (ui_dnd_press(id, (s.pressed || s.right_pressed) && !(band_mine(t) && band.armed), s.rect)) {
         if (!tab_selected(t, e->id)) click_select(t, e, pos);
-        ui_dnd_start(t);   /* archive entries: copied out, extracted when they are dropped */
+        if (s.right_pressed) ui_dnd_start_right(t);   /* the drop asks: Move here, Copy here, ... */
+        else ui_dnd_start(t);   /* archive entries: copied out, extracted when they are dropped */
     }
     if (t->arc) return;   /* a folder in an archive isn't a drop target on its own */
     if (fs_is_dir(e)) {
@@ -610,11 +745,11 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
     const FsEntry *e = tab_at(t, pos);
     if (!e) return;
     float rh = row_height(t);
-    bool details = t->mode == VIEW_DETAILS;
+    bool details = t->mode == VIEW_DETAILS, content = t->mode == VIEW_CONTENT;
     bool sel = tab_selected(t, e->id), foc = kb_focus && t->focus == e->id;
     ShellType *ty = shell_type(e);
     char when[64], size[96] = "", length[32] = "", size_help[768] = "";
-    if (details) {
+    if (details || content) {
         fmt_time(when, sizeof when, e->mtime);
         if (!fs_is_dir(e)) fmt_size(size, sizeof size, e->size);
     }
@@ -648,32 +783,42 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
         if (size_help[0] && item_has_focus(t, e)) ui_sizes_tip(e->id, s, true, size_help);
         if (s.hovered) { band_under = true; band_under_name = !details || bare_mouse().x < s.rect.x + t->col_w[COL_NAME]; }
         drag_source(t, e, pos, s, rid);
-        if (s.clicked && (band_busy(t) || ui_dnd_swallow())) *row_clicked = true;
+        if (s.clicked && (band_busy(t) || ui_dnd_swallow() || box_press == e->id)) *row_clicked = true;
         else if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
-        if (s.right_clicked) {
+        if (s.right_clicked && !ui_dnd_swallow()) {   /* not the end of a right drag */
             *row_clicked = true;
             if (!tab_selected(t, e->id)) click_select(t, e, pos);
             ui_ctx_selection();
         }
-        if (s.double_clicked) open = true;
+        if (s.double_clicked && box_press != e->id) open = true;
+        if (box_press == e->id && !s.pressed && !s.clicked) box_press = 0;
         /* Liquid: the accent rail marks a selected row, as it marks the current place in the sidebar */
         if (sel && L.liquid)
             bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = rh / 2 - 8, .width = 3, .height = 16, .radius = 1.5f,
                      .color = L.rail, .passthrough = true);
-        bare_row(.width = BARE_GROW, .height = rh > L.row_h ? L.row_h - 6 : L.row_h, .align = BARE_CENTER) {
+        bare_row(.width = BARE_GROW, .height = content ? rh : rh > L.row_h ? L.row_h - 6 : L.row_h, .align = BARE_CENTER) {
             bare_row(.width = details ? t->col_w[COL_NAME] : BARE_GROW, .gap = 10,
                      .pad = { 0, 8, 0, 10 }, .align = BARE_CENTER, .a11y = { .role = details ? BARE_ROLE_CELL : 0 }) {
-                float is = L.liquid ? 24.0f : 20.0f;
+                if (app.check_boxes) item_box(t, e, sel, sel || s.hovered, 0, 0, false);
+                float is = content ? 40.0f : L.liquid ? 24.0f : 20.0f;
                 BareImage folder = icons_for_entry(t, e, is);
                 if (folder) bare_box(.width = is, .height = is, .image = folder);
                 else if (ty->icon) bare_box(.width = is, .height = is, .image = ty->icon);
                 else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 16, L.muted);
                 char nbuf[NAME_MAX_U8];
+                if (content)   /* Content: the type under the name */
+                    bare_column(.width = BARE_GROW, .gap = 3) {
+                        bare_text(shown_name(e, nbuf, sizeof nbuf), .font = app.font, .size = L.font, .color = L.text,
+                                  .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
+                        bare_text(e->dir ? result_folder(t, e) : ty->name, .font = app.font, .size = L.font - 1, .color = L.muted,
+                                  .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
+                    }
+                else
                 bare_text(shown_name(e, nbuf, sizeof nbuf), .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
                 if (tagged) ui_tags_dot(tag.label, 8);
                 ui_safety_cloud_mark(t, e);   /* cloud files: online only, on this PC, always keep, waiting to sync */
-                if (!details && size[0])
+                if (!details && !content && size[0])
                     bare_row() {
                         bare_text(size, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true,
                                   .ellipsis = true, .shadow = L.text_shadow);
@@ -688,25 +833,41 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                     }
                 }
             }
+            if (content)   /* Content: the date and the size at the right */
+                bare_column(.width = 230, .pad = { 0, 14, 0, 8 }, .gap = 3) {
+                    char line[128];
+                    snprintf(line, sizeof line, "Date modified: %s", when);
+                    bare_text(line, .font = app.font, .size = L.font - 1, .color = L.muted, .nowrap = true, .ellipsis = true,
+                              .shadow = L.text_shadow);
+                    if (size[0]) {
+                        snprintf(line, sizeof line, "Size: %s", size);
+                        bare_text(line, .font = app.font, .size = L.font - 1, .color = L.muted, .nowrap = true, .ellipsis = true,
+                                  .shadow = L.text_shadow);
+                        if (size_help[0]) ui_sizes_tip(e->id, bare_this(), false, size_help);
+                    }
+                }
             if (details) {
-                if (col_shown(t, COL_MODIFIED))
-                bare_row(.width = t->col_w[COL_MODIFIED], .pad = { 0, 8, 0, 8 }, .a11y = { BARE_ROLE_CELL }) {
-                    bare_text(when, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
-                              .shadow = L.text_shadow);
-                }
-                if (col_shown(t, COL_TYPE))
-                bare_row(.width = t->col_w[COL_TYPE], .pad = { 0, 8, 0, 8 }, .a11y = { BARE_ROLE_CELL }) {
-                    bare_text(e->dir ? result_folder(t, e) : ty->name, .font = app.font, .size = L.font, .color = L.muted,
-                              .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
-                }
-                if (col_shown(t, COL_SIZE))
-                bare_row(.width = t->col_w[COL_SIZE], .pad = { 0, 18, 0, 8 }, .justify = BARE_END,
-                         .a11y = { BARE_ROLE_CELL }) {
-                    bare_text(size, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
-                              .shadow = L.text_shadow);
-                    if (size_help[0]) ui_sizes_tip(e->id, bare_this(), false, size_help);
-                }
-                if (col_shown(t, COL_LENGTH)) {
+                for (int k = 0; k < 4; k++) {   /* in the order of the header (app.col_seq) */
+                    int c = app.col_seq[k];
+                    if (!col_shown(t, c)) continue;
+                    if (c == COL_MODIFIED)
+                    bare_row(.width = t->col_w[COL_MODIFIED], .pad = { 0, 8, 0, 8 }, .a11y = { BARE_ROLE_CELL }) {
+                        bare_text(when, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
+                                  .shadow = L.text_shadow);
+                    }
+                    if (c == COL_TYPE)
+                    bare_row(.width = t->col_w[COL_TYPE], .pad = { 0, 8, 0, 8 }, .a11y = { BARE_ROLE_CELL }) {
+                        bare_text(e->dir ? result_folder(t, e) : ty->name, .font = app.font, .size = L.font, .color = L.muted,
+                                  .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
+                    }
+                    if (c == COL_SIZE)
+                    bare_row(.width = t->col_w[COL_SIZE], .pad = { 0, 18, 0, 8 }, .justify = BARE_END,
+                             .a11y = { BARE_ROLE_CELL }) {
+                        bare_text(size, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
+                                  .shadow = L.text_shadow);
+                        if (size_help[0]) ui_sizes_tip(e->id, bare_this(), false, size_help);
+                    }
+                    if (c == COL_LENGTH)
                     bare_row(.width = t->col_w[COL_LENGTH], .pad = { 0, 18, 0, 8 }, .justify = BARE_END,
                              .a11y = { BARE_ROLE_CELL }) {
                         bare_text(length, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true,
@@ -718,7 +879,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 ui_plugins_cells(t, e);
             }
         }
-        if (rh > L.row_h) {
+        if (rh > L.row_h && !content) {
             if (e->snippet) snippet_line(e);
             else bare_box(.height = SNIPPET_H);
         }
@@ -727,6 +888,59 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
 }
 
 static const float list_pad = 4;
+
+/* ---- Group by: a heading row over each group (Details and List) ---- */
+
+static int groups_shown(const Tab *t) { return t->mode != VIEW_TILES && t->group != GROUP_NONE ? t->group_count : 0; }
+
+/* The list row r: an item position, or -1 for the heading of group *g. */
+static int row_item(const Tab *t, int r, int *g) {
+    int lo = 0, hi = groups_shown(t) - 1, k = -1;
+    while (lo <= hi) {   /* the last group whose heading row is at r or above */
+        int mid = (lo + hi) / 2;
+        if (t->group_start[mid] + mid <= r) { k = mid; lo = mid + 1; }
+        else hi = mid - 1;
+    }
+    *g = k;
+    if (k < 0) return r;
+    return t->group_start[k] + k == r ? -1 : r - (k + 1);
+}
+
+/* The list row of item position p. */
+static int item_row(const Tab *t, int p) {
+    int k = 0, n = groups_shown(t);
+    while (k < n && t->group_start[k] <= p) k++;
+    return p + k;
+}
+
+static void group_heading(Tab *t, int g, float h) {
+    char label[160];
+    int first = tab_group_label(t, g, label, sizeof label);
+    int end = g + 1 < t->group_count ? t->group_start[g + 1] : tab_count(t);
+    if (!label[0]) {   /* Group by type: the type name of the group's first file */
+        const FsEntry *e = tab_at(t, first);
+        snprintf(label, sizeof label, "%s", e && e->ext > 1 ? shell_type(e)->name : "File");
+    }
+    char text[200];
+    snprintf(text, sizeof text, "%s (%d)", label, end - first);
+    bare_row(.id = PIDI("ghead", (uint32_t)g), .width = BARE_GROW, .height = h, .pad = { 6, 8, 0, 10 }, .gap = 10,
+             .align = BARE_CENTER, .radius = 4, .hover = { .color = L.hover }, .animate = L.fast,
+             .a11y = { .role = BARE_ROLE_BUTTON, .label = text, .help = "Selects the items of this group." }) {
+        if (bare_this().clicked && !band_busy(t) && !ui_dnd_swallow()) {   /* as in Explorer: the group's items */
+            if (!bare_key_down(BARE_KEY_CTRL)) tab_select_none(t);
+            for (int i = first; i < end; i++) {
+                const FsEntry *e = tab_at(t, i);
+                if (e) tab_select(t, e->id, true);
+            }
+            const FsEntry *f = tab_at(t, first);
+            if (f) t->focus = f->id;
+            t->anchor = first;
+        }
+        bare_text(text, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.accent, .nowrap = true,
+                  .shadow = L.text_shadow);
+        bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
+    }
+}
 #define DOCK_CLEAR (L.liquid ? 76.0f : 0.0f)   /* Liquid: the last rows scroll up clear of the dock */
 
 static void reveal(Tab *t, float item_y, float item_h) {
@@ -772,8 +986,10 @@ static void band_hits(Tab *t, BareRect r, int n, int cols, int *first, int *last
             float rh = row_height(t);
             int a = (int)floorf((r.y - list_pad) / rh), b = (int)floorf((r.y + r.h - list_pad) / rh);
             if (a < 0) a = 0;
-            if (b > n - 1) b = n - 1;
-            for (int i = a; i <= b; i++) {
+            if (b > n + groups_shown(t) - 1) b = n + groups_shown(t) - 1;
+            for (int row = a; row <= b; row++) {
+                int g, i = row_item(t, row, &g);
+                if (i < 0 || i >= n) continue;   /* a group heading */
                 const FsEntry *e = tab_at(t, i);
                 if (!e) continue;
                 tab_select(t, e->id, band.ctrl ? !tab_selected(t, e->id) : true);
@@ -890,10 +1106,12 @@ static void ctrl_wheel(Tab *t, BareState s) {
     double now = bare_time();
     if (now - last < 0.15) return;
     last = now;
-    int rank = t->mode == VIEW_LIST ? 0 : t->mode == VIEW_DETAILS ? 1 : 2;
+    /* List, Details, then Thumbnails in Medium, Large and Extra large icons */
+    int rank = t->mode == VIEW_LIST ? 0 : t->mode == VIEW_DETAILS || t->mode == VIEW_CONTENT ? 1 : 2 + app.icon_size;
     rank += w.y < 0 ? 1 : -1;
-    if (rank < 0 || rank > 2) return;
-    ui_cmd(rank == 0 ? UC_VIEW_LIST : rank == 1 ? UC_VIEW_DETAILS : UC_VIEW_TILES, t);
+    if (rank < 0 || rank > 4) return;
+    static const UiCmd to[5] = { UC_VIEW_LIST, UC_VIEW_DETAILS, UC_ICONS_MEDIUM, UC_ICONS_LARGE, UC_ICONS_EXTRA_LARGE };
+    ui_cmd(to[rank], t);
 }
 
 /* Once a frame after the list: opens the folder that a drag rested on. */
@@ -920,20 +1138,23 @@ static void details(Tab *t) {
             ui_dnd_zone(tab_list_id(t), s.rect, t->path);
         ui_dnd_clip(s.rect);
         band_under = band_under_name = false;
-        bare_visible(i, n, row_height(t)) {
-            detail_row(t, i, &row_clicked);
+        int rows = n + groups_shown(t);   /* the items, and a heading over each group */
+        bare_visible(r, rows, row_height(t)) {
+            int g, i = row_item(t, r, &g);
+            if (i < 0) group_heading(t, g, row_height(t));
+            else detail_row(t, i, &row_clicked);
         }
         ui_dnd_unclip();
         bool banded = band_busy(t);
-        band_update(t, s, n, 1, list_pad + n * row_height(t) + list_pad + 4 + DOCK_CLEAR);
-        drag_autoscroll(t, s, list_pad + n * row_height(t) + list_pad + 4 + DOCK_CLEAR);
+        band_update(t, s, n, 1, list_pad + rows * row_height(t) + list_pad + 4 + DOCK_CLEAR);
+        drag_autoscroll(t, s, list_pad + rows * row_height(t) + list_pad + 4 + DOCK_CLEAR);
         ctrl_wheel(t, s);
         if (s.clicked && !row_clicked && !banded && !ui_dnd_swallow()) { tab_select_none(t); kb_focus = false; }
         if (s.right_clicked && !row_clicked && t->kind == LOC_DIR) { tab_select_none(t); ui_ctx_space(); }
     }
     if (t->reveal) {
         int p = tab_find(t, t->focus);
-        if (p >= 0) reveal(t, list_pad + p * row_height(t), row_height(t));
+        if (p >= 0) reveal(t, list_pad + item_row(t, p) * row_height(t), row_height(t));
         else t->reveal = false;
     }
 }
@@ -999,7 +1220,7 @@ static bool poster_button(BareId id, uint32_t icon, const char *label) {
 static int play_buttons(Tab *t, const FsEntry *e) {
     int hit = 0;
     bool resume = ui_ops_can_resume(t, e);
-    bare_row(.position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = 156, .height = 124, .align = BARE_CENTER, .justify = BARE_CENTER) {
+    bare_row(.position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = PIC_W, .height = PIC_H, .align = BARE_CENTER, .justify = BARE_CENTER) {
         if (poster_button(row_id("tplay", e->id), IC_PLAY, resume ? "Resume" : "Play")) hit = 1;
     }
     if (resume) {
@@ -1043,7 +1264,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
             /* a video's poster is the system's thumbnail (decoded only when it has none); an online-only file is
              * never read, which would download it: only a thumbnail the system already keeps */
             bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
-            BarePictureOptions options = { .width = (int)(156 * k), .height = (int)(124 * k), .still = true,
+            BarePictureOptions options = { .width = (int)(PIC_W * k), .height = (int)(PIC_H * k), .still = true,
                                            .poster = video, .cached_only = cloud };
             img = bare_picture_(p, options);
             if (!img && video && !cloud && bare_picture_failed(p, options)) {
@@ -1062,37 +1283,37 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
             tab_entry_path(t, e, source, countof(source));
             float k = bare_pixel_scale();
             bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
-            img = ui_song_picture(source, e->size, e->mtime, cloud, (int)(156 * k), (int)(124 * k));
+            img = ui_song_picture(source, e->size, e->mtime, cloud, (int)(PIC_W * k), (int)(PIC_H * k));
         }
         int64_t len = -1;
         if (video) video_length(t, e, &len);
         WatchInfo w;
         bool watched = watch_of(t, e, &w, len);
-        bare_stack(.width = 156, .height = 124, .align = BARE_CENTER) {
+        bare_stack(.width = PIC_W, .height = PIC_H, .align = BARE_CENTER) {
             bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
             float frac = 0;
             BareImage frame = video && !cloud && s.hovered ? scrub_frame(t, e, bare_this().rect, &frac) : 0;
             if (frame) img = frame;
             if (img) {
-                bare_box(.width = 156, .height = 124, .radius = L.liquid ? 10.0f : 4.0f, .image = img,
+                bare_box(.width = PIC_W, .height = PIC_H, .radius = L.liquid ? 10.0f : 4.0f, .image = img,
                          .image_fit = BARE_FIT_COVER, .border = 1, .border_color = L.hairline,
                          .shadow = { 0, 4, 12, 0, BARE_RGBA(0, 0, 0, 70) });
                 if (frame) {   /* where in the film: a line across the bottom of the picture */
-                    bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = 124 - 3, .width = 156, .height = 3, .color = BARE_RGBA(0, 0, 0, 120),
+                    bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = PIC_H - 3, .width = PIC_W, .height = 3, .color = BARE_RGBA(0, 0, 0, 120),
                              .passthrough = true);
-                    bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = 124 - 3, .width = 156 * frac, .height = 3, .color = L.accent,
+                    bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = PIC_H - 3, .width = PIC_W * frac, .height = 3, .color = L.accent,
                              .passthrough = true);
                 }
             } else {
                 BareImage big = fs_is_dir(e) ? icons_for_entry(t, e, 96) : 0;
                 if (!big) big = shell_big_icon(e);
-                if (big) bare_box(.width = 96, .height = 96, .image = big);
-                else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 56, L.muted);
+                if (big) bare_box(.width = 96 * TK, .height = 96 * TK, .image = big);
+                else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 56 * TK, L.muted);
             }
             if (len > 0 && !(watched && w.completed) && !frame) {   /* the length, bottom right */
                 char l[24];
                 fmt_length(l, sizeof l, len);
-                bare_row(.position = BARE_ABSOLUTE, .x = 156 - 10 - 52, .y = 124 - 10 - 20.0f, .width = 52,
+                bare_row(.position = BARE_ABSOLUTE, .x = PIC_W - 10 - 52, .y = PIC_H - 10 - 20.0f, .width = 52,
                          .justify = BARE_END, .passthrough = true) {
                     bare_row(.pad = { 2, 6, 2, 6 }, .radius = 8, .color = BARE_RGBA(0, 0, 0, 150)) {
                         bare_text(l, .font = app.font, .size = 11, .color = BARE_RGB(255, 255, 255), .nowrap = true);
@@ -1102,7 +1323,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
             if (watched && (w.completed || watch_fraction(&w) < 0) && !frame) {   /* Watched, or how far in when the length isn't known */
                 char label[48];
                 watch_label(&w, label, sizeof label);
-                bare_row(.position = BARE_ABSOLUTE, .x = 10, .y = 124 - 10 - 20.0f, .pad = { 2, 7, 2, 7 }, .radius = 8, .gap = 4,
+                bare_row(.position = BARE_ABSOLUTE, .x = 10, .y = PIC_H - 10 - 20.0f, .pad = { 2, 7, 2, 7 }, .radius = 8, .gap = 4,
                          .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, 150), .passthrough = true) {
                     if (w.completed) ui_icon(IC_CHECK, 10, BARE_RGB(255, 255, 255));
                     bare_text(label, .font = app.font, .size = 11, .color = BARE_RGB(255, 255, 255), .nowrap = true);
@@ -1112,7 +1333,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                 char at[24];
                 double secs = thumbs_length() * frac;
                 fmt_length(at, sizeof at, (int64_t)(secs * 1000));
-                bare_row(.position = BARE_ABSOLUTE, .x = 10, .y = 124 - 10 - 22.0f, .pad = { 2, 7, 2, 7 }, .radius = 8,
+                bare_row(.position = BARE_ABSOLUTE, .x = 10, .y = PIC_H - 10 - 22.0f, .pad = { 2, 7, 2, 7 }, .radius = 8,
                          .color = BARE_RGBA(0, 0, 0, 160), .passthrough = true) {
                     bare_text(at, .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = BARE_RGB(255, 255, 255), .nowrap = true);
                 }
@@ -1129,19 +1350,21 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
             *row_clicked = true;
             ui_ops_play(t, e, play == 1, PLAYER_PREFERRED);
         } else {   /* the tile's own click, once its buttons have had theirs (a click reaches both) */
-            if (s.clicked && (band_busy(t) || ui_dnd_swallow())) *row_clicked = true;
+            if (s.clicked && (band_busy(t) || ui_dnd_swallow() || box_press == e->id)) *row_clicked = true;
             else if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
-            if (s.right_clicked) {
+            if (s.right_clicked && !ui_dnd_swallow()) {
                 *row_clicked = true;
                 if (!tab_selected(t, e->id)) click_select(t, e, pos);
                 ui_ctx_selection();
             }
-            if (s.double_clicked) open = true;
+            if (s.double_clicked && box_press != e->id) open = true;
+            if (box_press == e->id && !s.pressed && !s.clicked) box_press = 0;
         }
         /* under the picture: every video has its bar (the empty track until it's played); other tiles keep the space so
          * names line up */
-        if (video) watch_bar(watched ? &w : NULL, 156, 4);
-        else bare_box(.width = 156, .height = 4);
+        if (app.check_boxes) item_box(t, e, sel, sel || s.hovered, TILE_W - 26, 10, true);
+        if (video) watch_bar(watched ? &w : NULL, PIC_W, 4);
+        else bare_box(.width = PIC_W, .height = 4);
         /* Keep captions inside their tile and cut at word boundaries when possible. */
         char tile_size[96] = "", tile_help[768] = "";
         if (fs_is_dir(e)) {   /* folder sizes (ui_sizes.c) */
@@ -1149,14 +1372,14 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
             ui_sizes_help(t, e, tile_help, sizeof tile_help);
             if (item_has_focus(t, e)) ui_sizes_tip(e->id, s, true, tile_help);
         }
-        bare_column(.width = 148, .height = 68, .clip = true, .align = BARE_CENTER) {
+        bare_column(.width = TEXT_W, .height = 68, .clip = true, .align = BARE_CENTER) {
             char nbuf[NAME_MAX_U8];
             bare_text(shown_name(e, nbuf, sizeof nbuf), .font = app.font, .size = 12.5f, .color = L.text,
                       .max_lines = tile_size[0] ? 3 : 4,
                       .ellipsis = true, .word_ellipsis = true,
                       .align = BARE_CENTER, .shadow = L.text_shadow);
             if (tile_size[0])
-                bare_row(.width = 148, .justify = BARE_CENTER) {
+                bare_row(.width = TEXT_W, .justify = BARE_CENTER) {
                     bare_text(tile_size, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true,
                               .ellipsis = true, .align = BARE_CENTER, .shadow = L.text_shadow);
                     ui_sizes_tip(e->id, bare_this(), false, tile_help);
@@ -1168,6 +1391,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
 
 static void tiles(Tab *t) {
     scrub_idle();
+    TK = app.icon_size == ICONS_MEDIUM ? 0.75f : app.icon_size == ICONS_EXTRA_LARGE ? 1.5f : 1.0f;
     int n = tab_count(t);
     float w = t->view_w > 0 ? t->view_w - 24 : app.win.x - 400;
     int cols = (int)((w + TILE_GAP_X) / (TILE_W + TILE_GAP_X));

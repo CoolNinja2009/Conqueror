@@ -45,6 +45,10 @@ bool plat_dnd_register(const PlatDropTarget *t);
 /* The files in the data (CF_HDROP on Windows): a malloc'd list of malloc'd paths in *out. 0 when there are none. */
 int  plat_dnd_files(PlatDragData *data, PlatChar ***out);
 
+/* Text in the data, when it has no files: a web link (*url true; the browser's link format) or plain text. A
+ * malloc'd string, or NULL when there is neither. */
+PlatChar *plat_dnd_text(PlatDragData *data, bool *url);
+
 /* The image and label that the system shows under the pointer. message: "Move to %1", where %1 is insert. message
  * and insert can be NULL. */
 typedef enum PlatDropImage {
@@ -59,6 +63,8 @@ void plat_dnd_describe(PlatDragData *data, PlatDropImage image, const PlatChar *
 /* A drop with the right button: the menu of what to do, at the pointer (x, y: the window's pixels). labels: "Move
  * here", "Copy here", "Create shortcuts here", "Cancel". Only the effects in allowed show; preferred is the default
  * item. Returns the effect chosen, or PLAT_DROP_NONE. */
+/* The right mouse button (the secondary one, when the buttons are swapped) is down now. */
+bool plat_dnd_right_down(void);
 uint32_t plat_dnd_choose(int x, int y, uint32_t allowed, uint32_t preferred, const PlatChar *const labels[4]);
 
 /* After a move drop: tells the source that the items moved already, so it deletes nothing (an optimized move). */

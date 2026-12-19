@@ -217,7 +217,10 @@ bool shell_can_share(void);                                  /* this Windows has
 /* ---- tabs (tabs.c) ------------------------------------------------------------------ */
 
 typedef enum LocKind { LOC_HOME = 0, LOC_THISPC, LOC_DIR } LocKind;
-typedef enum ViewMode { VIEW_DETAILS = 0, VIEW_TILES, VIEW_LIST } ViewMode;
+typedef enum ViewMode { VIEW_DETAILS = 0, VIEW_TILES, VIEW_LIST, VIEW_CONTENT } ViewMode;   /* CONTENT: Explorer's Content */
+enum { ICONS_MEDIUM = 0, ICONS_LARGE, ICONS_EXTRA_LARGE };   /* app.icon_size: the pictures of Thumbnails */
+/* Group by, as in Explorer: the list shows a heading over each group (tabs.c sorts the groups). */
+typedef enum GroupBy { GROUP_NONE = 0, GROUP_NAME, GROUP_TYPE, GROUP_DATE, GROUP_SIZE } GroupBy;
 enum { COL_NAME, COL_MODIFIED, COL_TYPE, COL_SIZE, COL_LENGTH, COL_TAGS, COL_GIT, COL_COUNT };
 
 typedef struct Visit {
@@ -295,6 +298,10 @@ typedef struct Tab {
     ViewMode mode;
     float col_w[COL_COUNT];
     int view_from;                  /* the saved view in use: VIEW_FROM_* */
+    GroupBy group;                  /* Group by */
+    GroupBy view_group;             /* the group of the last view */
+    int *group_start;               /* the view position where each group starts (group_count of them) */
+    int group_count, group_cap;
 
     Sel sel;
     uint64_t focus;                 /* focused item's id (0 = none) */
@@ -321,6 +328,7 @@ void views_load(void);
 void views_free(void);
 void views_apply(Tab *t);           /* on entering a folder (tabs.c) */
 void views_set_mode(Tab *t, ViewMode mode);   /* a layout change of the user: kept for t's folder */
+void views_set_group(Tab *t, GroupBy g);   /* Group by of the user: kept for t's folder */
 void views_changed(Tab *t);         /* sort or column widths changed: updates the folder's own view, if any */
 void views_save(Tab *t, int scope); /* VIEW_FROM_FOLDER, _SUBTREE or _ALL, from what t shows now */
 bool views_has_own(const Tab *t);   /* a view saved at t's folder itself (this folder, or this folder and below) */
@@ -403,6 +411,7 @@ void  tab_search_cloud(Tab *t);          /* runs this content search again with 
 bool  tab_search_pending(const Tab *t);   /* a search is waiting for typing to pause, or still running */
 int   tab_count(const Tab *t);      /* items in the view */
 const FsEntry *tab_at(Tab *t, int pos);
+int tab_group_label(Tab *t, int g, char *out, int cap);   /* group g's heading; returns its first position */
 int   tab_find(Tab *t, uint64_t id);    /* view position of an id, -1 */
 bool  tab_selected(const Tab *t, uint64_t id);
 void  tab_select(Tab *t, uint64_t id, bool on);
@@ -443,7 +452,11 @@ typedef struct App {
     bool show_hidden;
     bool show_ext;                  /* file name extensions show in the list (Explorer's View > Show) */
     uint32_t col_hidden;            /* a bit for each COL_* that the user hid (the header's menu) */
+    int col_seq[4];                 /* the order of Date modified, Type, Size and Length (the user drags headers) */
+    int icon_size;                  /* ICONS_*: Thumbnails */
+    bool check_boxes;               /* item check boxes, as in Explorer */
     bool preview;
+    bool details;                   /* the Details pane, in the place of the preview pane (ui_details.c) */
     bool sidebar;
     bool restore_session;           /* reopen last run's tabs at start */
     float col_w[COL_COUNT];
@@ -553,6 +566,7 @@ void ui_toolbar(void);               /* back, forward, up, refresh, address, sea
 void ui_sidebar(void);
 void ui_main(void);                  /* command bar, the folder, status line */
 void ui_preview(void);
+void ui_details_draw(Tab *t, const FsEntry *e, float w);   /* the Details pane content (ui_details.c) */
 void ui_overlays(void);
 /* Drag and drop (ui_dnd.c). Files from Explorer or the desktop drop on folders, the list's own folder, pinned
  * folders and drives; selected items drag to those, and out to Explorer and other apps. */
@@ -569,6 +583,7 @@ bool ui_dnd_pointer(BareVec2 *at);          /* files are dragged over the window
 void ui_dnd_pin_zone(BareId id, BareRect r, int at);   /* the Pinned section: a drop pins folders before pin at */
 int  ui_dnd_pin_hot(void);                  /* where a drop would pin now, or -1 */
 void ui_dnd_bin_zone(BareId id, BareRect r);   /* the Recycle Bin: a drop deletes, after the usual question */
+void ui_dnd_start_right(Tab *t);      /* the same, with the right button: the drop shows Move here, Copy here, ... */
 void ui_dnd_start_folder(const wchar_t *path);   /* drags a sidebar folder: to the Pinned section, or out as a shortcut */
 bool ui_dnd_active(void);                   /* one of ours is under way: clicks and keys wait */
 bool ui_dnd_swallow(void);                  /* the click that ended a drag: ignore it */
@@ -617,6 +632,7 @@ bool ui_mouse_went_down(void);                  /* a mouse button went down this
 bool ui_menu_key(void);                         /* the keyboard's Menu key went down this frame */
 void ui_ctx_place(float x, float y);            /* the next context menu opens here, keyed, not at the mouse */
 void ui_ctx_columns(void);                      /* the column header: which columns show */
+void ui_files_load_columns(void);               /* at start: the saved order of the columns */
 void ui_nav_reveal(int region, BareId scroller);   /* inside a scroll column: keep the keys' item in view */
 static inline bool ui_nav_page_ring(BareId id) {
     return !app.nav_side && app.pane == (int)ui_pane && ui_nav_ring(NAV_PAGE + (int)ui_pane, id);

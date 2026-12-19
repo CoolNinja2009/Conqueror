@@ -198,10 +198,34 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   - Checked: Conqueror builds with no warnings (build-basics) and starts. All 23 Bare tests pass. Conqueror headless
     tests: 42 of 42 pass (not run: remote, network, video editor, visualiser, covers). Not tested with the real mouse
     or with a removable drive: computer use reaches only the owner's installed windows.
-- Open (not done): Ctrl+Y redo of file operations (another session changes the undo code now), double-click on the
-  empty tab strip (the system uses it to maximize), a right-button drag inside Conqueror, drop of text or URLs, a
-  folder tree in the sidebar, column reorder, icon sizes and the Content view, item check boxes, a Details pane,
-  Group by.
+- Last group (owner: "Fix the last group"):
+  - Drops from other programs (`src/ui_dnd.c`, `plat_dnd_text`): a web link becomes an Internet shortcut (.url) named
+    after its site, text becomes "Dropped text.txt", and files that a program gives only as data (an e-mail
+    attachment, a browser's link file) go through `ui_xfer_drop_virtual`. Before, all three were refused.
+  - Right-button drag inside Conqueror (Bare `BareState.right_pressed`, `ui_dnd_start_right`,
+    `plat_dnd_right_down`): the release on a folder shows Move here, Copy here, Create shortcuts here, Cancel.
+  - Folder tree (`src/side_tree.c`, `src/ui_side.c`, test `side_tree`): drives and pinned folders have a chevron;
+    open nodes show their subfolders, read on a worker thread. Not done: the tree does not open by itself to the
+    current folder, and Left and Right keys do not open or close a node.
+  - Details pane (`src/ui_details.c`, `UC_SHOW_DETAILS`, Alt+Shift+P, View menu): the properties of the selection
+    in the place of the preview pane. Date created and the picture size come from a worker thread.
+  - Group by (`src/tabs.c`, `src/views.c`, `UC_GROUP_*`, Sort menu, the empty-area menu): name, type, date
+    modified, size. The tab order is sorted by group (stable), so keys and Shift ranges follow the groups. The list
+    shows a heading over each group in Details, List and Content (a click selects the group). Kept for each folder
+    in `saved_views.group_by`. Thumbnails show the group order with no headings.
+  - Content view (`VIEW_CONTENT`), and Medium, Large and Extra large icons for Thumbnails (`UC_ICONS_*`, key
+    `icon_size`; Ctrl + wheel goes through them).
+  - Columns: a header dragged sideways moves the column (Date modified, Type, Size, Length; key `columns.order`).
+  - Item check boxes (`UC_CHECK_BOXES`, View menu, key `item_checkboxes`): a box on a hovered or selected item, and
+    a select-all box in the header.
+  - Checked: Conqueror builds with no warnings; 43 of 43 headless tests pass (with the new `side_tree`; not run:
+    remote, network, video editor, visualiser, covers); all 23 Bare tests pass (new: `right_press_until_release`).
+    Bare captures of the new build in a fixture folder showed Group by date with the right groups, check boxes,
+    the Details pane, the Content view, an open drive in the tree, a moved Type column and Extra large icons. The
+    right-button drag menu and the drops from other programs were not tested with a real mouse.
+- Open (not done): Ctrl+Y redo of file operations (another session changes the undo code now). A double-click on
+  the empty tab strip maximizes the window, as in Explorer, so it stays. The Details pane choice is saved at exit
+  only, as the preview pane is.
 
 ## 2026-12-19, claude, Layout kept for each folder, as in Explorer (owner request)
 - Before: a layout change (Details, List, Thumbnails) changed only the tab, and the tab kept it in every folder. A

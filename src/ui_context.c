@@ -661,14 +661,18 @@ static void items_menu(Tab *t) {
 
 static void space_menu(Tab *t) {
     if (t->arc) { archive_menu(t); return; }
-    static const char *views[] = { "Details", "List", "Thumbnails" };
-    static const ViewMode modes[] = { VIEW_DETAILS, VIEW_LIST, VIEW_TILES };
+    static const char *views[] = { "Details", "List", "Content", "Thumbnails" };
+    static const ViewMode modes[] = { VIEW_DETAILS, VIEW_LIST, VIEW_CONTENT, VIEW_TILES };
     static const char *sorts[4] = { "Name", "Date", "Type", "Size" };
-    int v = chips("cx_view", "View", views, countof(views), t->mode == VIEW_DETAILS ? 0 : t->mode == VIEW_LIST ? 1 : 2);
+    int v = chips("cx_view", "View", views, countof(views), t->mode == VIEW_DETAILS ? 0 : t->mode == VIEW_LIST ? 1
+                                                                 : t->mode == VIEW_CONTENT ? 2 : 3);
     if (v >= 0) views_set_mode(t, modes[v]);
     int cur = t->sort <= FS_SORT_SIZE ? (int)t->sort : -1;
     int s = chips("cx_sort", "Sort", sorts, 4, cur);
     if (s >= 0) tab_set_sort(t, (FsSort)s, s == cur ? !t->desc : (s == FS_SORT_DATE || s == FS_SORT_SIZE));
+    static const char *groups[5] = { "None", "Name", "Type", "Date", "Size" };
+    int g = chips("cx_group", "Group", groups, 5, (int)t->group);
+    if (g >= 0) ui_cmd(UC_GROUP_NONE + g, t);
     sep();
     if (row("cx_new", IC_ADD, "New folder", "Ctrl+Shift+N", ui_ops_can_new(t))) { close_menu(); ui_cmd(UC_NEW_FOLDER, t); return; }
     if (row("cx_new_txt", IC_DOC, "New text document", "", ui_ops_can_new(t))) { close_menu(); ui_ops_new_text_file(t); return; }

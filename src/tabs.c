@@ -194,9 +194,127 @@ static void parse_quick(Tab *t) {
     t->qf_query = q;
 }
 
+/* ---- Group by ---------------------------------------------------------------------------------------------- */
+
+/* The order of the groups, as in Explorer. Date and size groups: the names Explorer uses. */
+static const char *const name_groups[] = { "0 \xE2\x80\x93 9", "A \xE2\x80\x93 H", "I \xE2\x80\x93 P",
+                                           "Q \xE2\x80\x93 Z", "Other" };
+static const char *const date_groups[] = { "Today", "Yesterday", "Earlier this week", "Last week", "Earlier this month",
+                                           "Last month", "Earlier this year", "A long time ago" };
+static const char *const size_groups[] = { "Folders", "Empty (0 KB)", "Tiny (0 \xE2\x80\x93 16 KB)",
+                                           "Small (16 KB \xE2\x80\x93 1 MB)", "Medium (1 \xE2\x80\x93 128 MB)",
+                                           "Large (128 MB \xE2\x80\x93 1 GB)", "Huge (1 \xE2\x80\x93 4 GB)",
+                                           "Gigantic (> 4 GB)" };
+
+#define DAY_FT 864000000000ull   /* one day in file time units (100 ns) */
+
+/* The start of each date group, as file times: today, yesterday, this week, last week, this month, last month,
+ * this year. */
+static void date_edges(uint64_t edge[7]) {
+    memset(edge, 0, sizeof(uint64_t) * 7);
+    PlatDate now;
+    if (!plat_time_to_local(plat_time_now(), &now)) return;
+    PlatDate d = { now.year, now.month, now.day, 0, 0, 0, 0, 0 };
+    if (!plat_time_from_local(&d, &edge[0])) return;
+    edge[1] = edge[0] - DAY_FT;
+    edge[2] = edge[0] - (uint64_t)now.weekday * DAY_FT;
+    edge[3] = edge[2] - 7 * DAY_FT;
+    d.day = 1;
+    plat_time_from_local(&d, &edge[4]);
+    PlatDate last = d;
+    if (--last.month < 1) { last.month = 12; last.year--; }
+    plat_time_from_local(&last, &edge[5]);
+    d.month = 1;
+    plat_time_from_local(&d, &edge[6]);
+}
+
+static int group_rank(GroupBy g, const FsEntry *e, const uint64_t edge[7]) {
+    if (g == GROUP_NAME) {
+        unsigned char c = (unsigned char)e->name[0];
+        if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 32);
+        return c >= '0' && c <= '9' ? 0 : c >= 'A' && c <= 'H' ? 1 : c >= 'I' && c <= 'P' ? 2 : c >= 'Q' && c <= 'Z' ? 3 : 4;
+    }
+    if (g == GROUP_DATE) {
+        for (int i = 0; i < 7; i++)
+            if (edge[i] && e->mtime >= edge[i]) return i;
+        return 7;
+    }
+    if (g == GROUP_SIZE) {
+        if (fs_is_dir(e)) return 0;
+        uint64_t s = e->size;
+        return s == 0 ? 1 : s < 16384 ? 2 : s < 1048576 ? 3 : s < 134217728ull ? 4 : s < 1073741824ull ? 5
+             : s < 4294967296ull ? 6 : 7;
+    }
+    return fs_is_dir(e) ? 0 : 1;   /* GROUP_TYPE: folders, then the files by extension */
+}
+
+typedef struct GroupKey { int pos, rank, index; const char *ext; } GroupKey;
+
+static int compare_group(const void *left, const void *right) {
+    const GroupKey *a = left, *b = right;
+    if (a->rank != b->rank) return a->rank < b->rank ? -1 : 1;
+    if (a->ext || b->ext) {
+        int c = _stricmp(a->ext ? a->ext : "", b->ext ? b->ext : "");
+        if (c) return c;
+    }
+    return a->index < b->index ? -1 : a->index > b->index;   /* stable: the sort stays inside a group */
+}
+
+static const char *type_key(GroupBy g, const FsEntry *e) {
+    return g == GROUP_TYPE && !fs_is_dir(e) ? (e->ext > 1 ? e->name + e->ext : "") : NULL;
+}
+
+/* The view in group order, and where each group starts. */
+static void group_view(Tab *t) {
+    t->group_count = 0;
+    int n = t->view_count;
+    if (t->group == GROUP_NONE || !t->view || n <= 0) return;
+    GroupKey *k = malloc(sizeof *k * (size_t)n);
+    if (!k) return;
+    uint64_t edge[7];
+    date_edges(edge);
+    for (int i = 0; i < n; i++) {
+        const FsEntry *e = fs_at(t->shown, &t->snap, t->view[i]);
+        k[i] = (GroupKey){ t->view[i], group_rank(t->group, e, edge), i, type_key(t->group, e) };
+    }
+    qsort(k, (size_t)n, sizeof *k, compare_group);
+    for (int i = 0; i < n; i++) {
+        t->view[i] = k[i].pos;
+        bool start = i == 0 || k[i].rank != k[i - 1].rank ||
+                     ((k[i].ext || k[i - 1].ext) && _stricmp(k[i].ext ? k[i].ext : "", k[i - 1].ext ? k[i - 1].ext : ""));
+        if (!start) continue;
+        if (t->group_count == t->group_cap) {
+            int cap = t->group_cap ? t->group_cap * 2 : 16;
+            int *g = realloc(t->group_start, sizeof(int) * (size_t)cap);
+            if (!g) break;
+            t->group_start = g;
+            t->group_cap = cap;
+        }
+        t->group_start[t->group_count++] = i;
+    }
+    free(k);
+}
+
+int tab_group_label(Tab *t, int g, char *out, int cap) {
+    if (cap > 0) out[0] = 0;
+    if (g < 0 || g >= t->group_count) return -1;
+    int pos = t->group_start[g];
+    const FsEntry *e = tab_at(t, pos);
+    if (!e) return pos;
+    uint64_t edge[7] = { 0 };
+    if (t->group == GROUP_DATE) date_edges(edge);
+    int r = group_rank(t->group, e, edge);
+    const char *label = t->group == GROUP_NAME ? name_groups[r] : t->group == GROUP_DATE ? date_groups[r]
+                      : t->group == GROUP_SIZE ? size_groups[r] : r == 0 ? "Folders" : "";   /* type: the UI names it */
+    snprintf(out, (size_t)cap, "%s", label);
+    return pos;
+}
+
 static void rebuild_view(Tab *t, uint64_t watch_revision) {
     t->view_version = t->snap.version;
     t->view_watch_revision = watch_revision;
+    t->view_group = t->group;
+    t->group_count = 0;
     strcpy(t->view_filter, t->filter);
     if (strcmp(t->qf, t->view_qf) != 0) parse_quick(t);
     bool quick = t->qf_query != NULL;
@@ -208,7 +326,8 @@ static void rebuild_view(Tab *t, uint64_t watch_revision) {
     }
     /* search results are already the matches, and text inside files says nothing about names */
     bool filter_names = t->filter[0] && t->shown == t->list && !t->content;
-    if (!filter_names && !quick && !t->continue_watching && !t->last_watched && !by_size) {
+    bool grouped = t->group != GROUP_NONE && !t->continue_watching && !t->last_watched;
+    if (!filter_names && !quick && !t->continue_watching && !t->last_watched && !by_size && !grouped) {
         free(t->view);
         t->view = NULL;
         t->view_count = t->view_cap = 0;
@@ -243,6 +362,7 @@ static void rebuild_view(Tab *t, uint64_t watch_revision) {
     }
     t->view_count = n;
     if (by_size && !order) order_folders_by_size(t);
+    if (grouped) group_view(t);
 }
 
 static void update_sel_stats(Tab *t) {
@@ -315,6 +435,7 @@ static void show(Tab *t, FsListing *l) {
     t->snap = fs_snap(l);
     free(t->view);   /* positions in the old snapshot; rebuilt next frame */
     t->view = NULL;
+    t->group_count = 0;
     t->view_count = t->view_cap = 0;
     t->view_version = (uint64_t)-1;
 }
@@ -632,6 +753,7 @@ void tab_free(Tab *t) {
     for (int i = 0; i < t->hist_count; i++) free(t->hist[i].path);
     free(t->path);
     free(t->view);
+    free(t->group_start);
     free(t->sel.keys);
     free(t);
 }
@@ -989,7 +1111,8 @@ void tab_update(Tab *t) {
     }
     bool tags_moved = t->qf_query && tags_revision() != t->view_tags_revision;   /* tag: and label: */
     if (t->snap.version != t->view_version || strcmp(t->filter, t->view_filter) != 0 ||
-        strcmp(t->qf, t->view_qf) != 0 || revision != t->view_watch_revision || sizes_moved || tags_moved) {
+        strcmp(t->qf, t->view_qf) != 0 || revision != t->view_watch_revision || sizes_moved || tags_moved ||
+        t->group != t->view_group) {
         int before = sizes_moved && t->focus ? tab_find(t, t->focus) : -1;
         rebuild_view(t, revision);
         if (before >= 0) {

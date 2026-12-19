@@ -26,8 +26,17 @@ typedef struct SavedView {
     FsSort sort;
     bool desc;
     ViewMode mode;
+    GroupBy group;
     float col_w[COL_COUNT];
 } SavedView;
+
+/* Group by in the saved_views table (its group_by column). */
+static const char *const group_names[] = { "none", "name", "type", "date", "size" };
+static GroupBy group_of(const char *s) {
+    for (int i = 0; s && i < (int)countof(group_names); i++)
+        if (!strcmp(s, group_names[i])) return (GroupBy)i;
+    return GROUP_NONE;
+}
 
 static SavedView *V;
 static int vn, vcap;
@@ -104,8 +113,8 @@ static SavedView *add(int scope, const wchar_t *key, const wchar_t *disp) {
 static bool load_job(sqlite3 *db, void *ctx) {
     (void)ctx;
     sqlite3_stmt *st;
-    if (sqlite3_prepare_v2(db, "SELECT scope, norm_path, display_path, view_mode, sort, sort_desc, columns_json "
-                               "FROM saved_views", -1, &st, NULL) != SQLITE_OK)
+    if (sqlite3_prepare_v2(db, "SELECT scope, norm_path, display_path, view_mode, sort, sort_desc, columns_json, "
+                               "group_by FROM saved_views", -1, &st, NULL) != SQLITE_OK)
         return false;
     while (sqlite3_step(st) == SQLITE_ROW) {
         int scope = scope_of((const char *)sqlite3_column_text(st, 0));
@@ -117,13 +126,14 @@ static bool load_job(sqlite3 *db, void *ctx) {
         free(wd);
         if (!v) continue;
         int mode = sqlite3_column_int(st, 3);
-        v->mode = mode >= VIEW_DETAILS && mode <= VIEW_LIST ? (ViewMode)mode : VIEW_DETAILS;
+        v->mode = mode >= VIEW_DETAILS && mode <= VIEW_CONTENT ? (ViewMode)mode : VIEW_DETAILS;
         v->sort = (FsSort)sqlite3_column_int(st, 4);
         v->desc = sqlite3_column_int(st, 5) != 0;
         float w[COL_COUNT] = { 320, 170, 150, 100, 90, 160, 120 };
         const char *cols = (const char *)sqlite3_column_text(st, 6);
         if (cols) sscanf(cols, "[%f,%f,%f,%f,%f,%f,%f]", &w[0], &w[1], &w[2], &w[3], &w[4], &w[5], &w[6]);   /* older: fewer */
         for (int i = 0; i < COL_COUNT; i++) v->col_w[i] = w[i] < 60 ? 60 : w[i] > 1200 ? 1200 : w[i];
+        v->group = group_of((const char *)sqlite3_column_text(st, 7));
     }
     sqlite3_finalize(st);
     return true;
@@ -135,7 +145,7 @@ void views_load(void) {
 }
 
 typedef struct Row {
-    char scope[8], *key, *disp, cols[96];
+    char scope[8], *key, *disp, cols[96], group[8];
     int mode, sort, desc;
     bool remove;
 } Row;
@@ -145,10 +155,11 @@ static bool row_job(sqlite3 *db, void *ctx) {
     sqlite3_stmt *st;
     const char *sql = r->remove
         ? "DELETE FROM saved_views WHERE scope = ? AND norm_path = ?"
-        : "INSERT INTO saved_views (scope, norm_path, display_path, view_mode, sort, sort_desc, columns_json, updated_at) "
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (scope, norm_path) DO UPDATE SET display_path = excluded.display_path, "
-          "view_mode = excluded.view_mode, sort = excluded.sort, sort_desc = excluded.sort_desc, "
-          "columns_json = excluded.columns_json, updated_at = excluded.updated_at";
+        : "INSERT INTO saved_views (scope, norm_path, display_path, view_mode, sort, sort_desc, columns_json, updated_at, "
+          "group_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (scope, norm_path) DO UPDATE SET "
+          "display_path = excluded.display_path, view_mode = excluded.view_mode, sort = excluded.sort, "
+          "sort_desc = excluded.sort_desc, columns_json = excluded.columns_json, updated_at = excluded.updated_at, "
+          "group_by = excluded.group_by";
     if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, r->scope, -1, SQLITE_STATIC);
     sqlite3_bind_text(st, 2, r->key, -1, SQLITE_STATIC);
@@ -159,6 +170,7 @@ static bool row_job(sqlite3 *db, void *ctx) {
         sqlite3_bind_int(st, 6, r->desc);
         sqlite3_bind_text(st, 7, r->cols, -1, SQLITE_STATIC);
         sqlite3_bind_int64(st, 8, db_now());
+        sqlite3_bind_text(st, 9, r->group, -1, SQLITE_STATIC);
     }
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     sqlite3_finalize(st);
@@ -183,6 +195,7 @@ static void write_row(const SavedView *v, bool remove) {
     r->mode = (int)v->mode;
     r->sort = (int)v->sort;
     r->desc = v->desc;
+    snprintf(r->group, sizeof r->group, "%s", group_names[v->group >= 0 && v->group < (int)countof(group_names) ? v->group : 0]);
     snprintf(r->cols, sizeof r->cols, "[%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f]", v->col_w[0], v->col_w[1], v->col_w[2],
              v->col_w[3], v->col_w[4], v->col_w[5], v->col_w[6]);
     db_post(row_job, r, row_free);
@@ -192,6 +205,7 @@ static void write_row(const SavedView *v, bool remove) {
 
 static void show_view(Tab *t, const SavedView *v, bool live) {
     t->mode = v->mode;
+    t->group = v->group;
     memcpy(t->col_w, v->col_w, sizeof t->col_w);
     if (live) {
         if (!tab_searching(t) && (t->sort != v->sort || t->desc != v->desc)) tab_set_sort(t, v->sort, v->desc);
@@ -212,7 +226,10 @@ void views_apply(Tab *t) {
     const SavedView *v = resolve(key, &from);
     t->view_from = from;
     if (v) show_view(t, v, false);
-    else t->mode = VIEW_DETAILS;   /* the default layout, as in Explorer */
+    else {
+        t->mode = VIEW_DETAILS;   /* the default layout, as in Explorer */
+        t->group = GROUP_NONE;
+    }
 }
 
 /* Writes what t shows now into the folder's own view. With create false, only a view that is there already. */
@@ -225,6 +242,7 @@ static void keep_own(Tab *t, bool create) {
     v->sort = t->sort;
     v->desc = t->desc;
     v->mode = t->mode;
+    v->group = t->group;
     memcpy(v->col_w, t->col_w, sizeof v->col_w);
     write_row(v, false);
     t->view_from = VIEW_FROM_FOLDER;
@@ -237,6 +255,12 @@ void views_set_mode(Tab *t, ViewMode mode) {
 }
 
 void views_changed(Tab *t) { keep_own(t, false); }
+
+void views_set_group(Tab *t, GroupBy g) {
+    t->group = g;
+    t->reveal = true;
+    keep_own(t, true);
+}
 
 /* After a save or a removal: every open folder shows what now applies to it. One that inherits nothing keeps
  * what it shows. */
@@ -264,6 +288,7 @@ void views_save(Tab *t, int scope) {
     v->sort = t->sort;
     v->desc = t->desc;
     v->mode = t->mode;
+    v->group = t->group;
     memcpy(v->col_w, t->col_w, sizeof v->col_w);
     write_row(v, false);
     refresh_tabs();

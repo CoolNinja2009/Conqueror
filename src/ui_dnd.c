@@ -18,6 +18,7 @@
 #include "app.h"
 #include "plat/plat.h"
 #include "plat/plat_dnd.h"
+#include "plat/plat_clip.h"
 #include "plat/plat_shell.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -153,7 +154,14 @@ static struct {
     bool from_arc;              /* entries of an archive tab are dragged (copy only) ... */
     Tab *arc_tab;               /* ... from this tab ... */
     ArcDrag *arc;               /* ... and extracted when they are dropped (the data object owns it once out) */
+    bool right;                 /* ours, dragged with the right button: the drop asks what to do */
+    int other;                  /* from another program, with no file paths: OTHER_* */
+    wchar_t *text;              /* OTHER_TEXT and OTHER_URL: the text */
 } D;
+
+/* What another program drags when it has no file paths: files that it gives only as data (an e-mail attachment,
+ * a link from a browser), a web link, or text. */
+enum { OTHER_NONE = 0, OTHER_VIRTUAL, OTHER_URL, OTHER_TEXT };
 
 enum { REFUSE_NONE = 0, REFUSE_ITSELF, REFUSE_HERE, REFUSE_LINK, REFUSE_ARCHIVE, REFUSE_PIN };
 
@@ -169,6 +177,8 @@ static struct {
     bool bin;                   /* deleted (to the Recycle Bin) */
     bool link;                  /* shortcuts to them made in dir */
     Tab *arc_tab;               /* archive entries: extracted into dir */
+    wchar_t *text;              /* a web link or text: a file made from it in dir */
+    bool url;
     wchar_t dir[ADDR_MAX];
 } P;
 
@@ -183,6 +193,7 @@ static void free_paths(wchar_t **p, int n) {
 
 static void drag_clear(void) {
     free_paths(D.paths, D.count);
+    free(D.text);
     ui_arc_drag_end(D.arc);
     memset(&D, 0, sizeof D);
 }
@@ -227,6 +238,75 @@ static void link_drop(wchar_t *const *paths, int count, const wchar_t *dir) {
     else app_toast("Couldn't make the shortcut (Windows error %lu).", (unsigned long)err);
     for (int i = 0; i < app.tab_count; i++)
         if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !_wcsicmp(app.tabs[i]->path, dir)) tab_reload(app.tabs[i], false);
+}
+
+/* A web link in plain text: one line that starts with a scheme such as "https://". */
+static bool looks_like_url(const wchar_t *s) {
+    if (_wcsnicmp(s, L"http://", 7) && _wcsnicmp(s, L"https://", 8) && _wcsnicmp(s, L"ftp://", 6)) return false;
+    for (const wchar_t *p = s; *p; p++)
+        if (*p == L' ' || *p == L'\n' || *p == L'\r' || *p == L'\t') return false;
+    return true;
+}
+
+/* A free name in dir: "base.ext", then "base (2).ext". */
+static bool free_file_name(const wchar_t *dir, const wchar_t *base, const wchar_t *ext, wchar_t *out, int cap) {
+    for (int i = 1; i < 1000; i++) {
+        if (i == 1) _snwprintf(out, (size_t)cap, L"%ls%ls", base, ext);
+        else _snwprintf(out, (size_t)cap, L"%ls (%d)%ls", base, i, ext);
+        out[cap - 1] = 0;
+        if (!ops_taken(dir, out)) return true;
+    }
+    return false;
+}
+
+/* A web link or text dropped from another program, as Explorer does: a link becomes an Internet shortcut (.url)
+ * named after its site, and text becomes a text file. */
+static void text_drop(const wchar_t *text, bool url, const wchar_t *dir) {
+    wchar_t base[128] = L"Dropped text", name[160];
+    if (url) {
+        /* the site's name: "https://www.example.com/a" gives "www.example.com" */
+        const wchar_t *host = wcsstr(text, L"://");
+        host = host ? host + 3 : text;
+        int n = 0;
+        while (host[n] && host[n] != L'/' && host[n] != L'?' && host[n] != L'#' && host[n] != L':' && n < 100) n++;
+        if (n > 0) {
+            wmemcpy(base, host, (size_t)n);
+            base[n] = 0;
+        }
+        for (wchar_t *p = base; *p; p++)
+            if (wcschr(L"<>:\"/\\|?*", *p)) *p = L'_';
+    }
+    if (!free_file_name(dir, base, url ? L".url" : L".txt", name, (int)countof(name))) {
+        app_toast("Couldn't find a free name for the file.");
+        return;
+    }
+    uint32_t err;
+    if (url) {
+        int n = (int)wcslen(text);
+        char *u8 = malloc((size_t)n * 3 + 64);
+        if (!u8) return;
+        int k = snprintf(u8, 32, "[InternetShortcut]\r\nURL=");
+        k += u8_from_w(u8 + k, n * 3 + 1, text, -1);
+        k += snprintf(u8 + k, 8, "\r\n");
+        err = ops_new_data(dir, name, u8, (uint32_t)k);
+        free(u8);
+    } else {
+        err = ops_new_text(dir, name, text);
+    }
+    char leaf[NAME_MAX_U8];
+    u8_from_w(leaf, sizeof leaf, name, -1);
+    if (err) {
+        app_toast("Couldn't save %s (Windows error %lu).", leaf, (unsigned long)err);
+        return;
+    }
+    wchar_t full[ADDR_MAX];
+    if (path_join(full, ADDR_MAX, dir, name)) ui_undo_new_file(full, leaf);
+    app_toast(url ? "Saved the link as %s" : "Saved the text as %s", leaf);
+    for (int i = 0; i < app.tab_count; i++)
+        if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !_wcsicmp(app.tabs[i]->path, dir)) {
+            tab_reload(app.tabs[i], false);
+            if (i == app.active) tab_select_soon(app.tabs[i], leaf);
+        }
 }
 
 /* A drop on the Pinned section: the folders go in, in their order, at the place of the drop. */
@@ -353,6 +433,12 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
                  : z->execute ? ((D.allowed & PLAT_DROP_LINK) ? PLAT_DROP_LINK :
                                 (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE)
                               : decide(D.hot_dir, ctrl, shift, alt);
+        if (D.other) {   /* no file paths: only a folder takes them, as a copy (a link: as a shortcut) */
+            bool folder = !z->pin && !z->bin && !z->peer && !z->execute && D.hot_dir[0] && !ui_arc_in_archive(D.hot_dir);
+            D.effect = !folder ? PLAT_DROP_NONE
+                     : (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY
+                     : (D.allowed & PLAT_DROP_LINK) ? PLAT_DROP_LINK : PLAT_DROP_NONE;
+        }
     } else {
         D.hot = 0;
         D.hot_dir[0] = 0;
@@ -425,8 +511,13 @@ static uint32_t dt_enter(PlatDragData *data, uint32_t ks, int x, int y, uint32_t
     if (!D.ours) {
         drag_clear();
         D.count = plat_dnd_files(data, &D.paths);
+        if (D.count <= 0) {
+            bool url = false;
+            if (plat_clip_data_has_virtual_files(data)) D.other = OTHER_VIRTUAL;
+            else if ((D.text = plat_dnd_text(data, &url)) != NULL) D.other = url || looks_like_url(D.text) ? OTHER_URL : OTHER_TEXT;
+        }
     }
-    D.active = D.count > 0;
+    D.active = D.count > 0 || D.other;
     D.allowed = allowed;
     bool c, s, a;
     keys_of(ks, &c, &s, &a);
@@ -473,7 +564,7 @@ static uint32_t dt_drop_at(uint32_t ks, int x, int y, uint32_t allowed) {
         retarget(pointer_at(x, y), c, s, a);
         e = D.effect;
         /* The right button dragged to a folder: Explorer's menu of what to do */
-        if ((ks & PLAT_DRAG_RIGHT) && e != PLAT_DROP_NONE && !D.hot_pin && !D.hot_bin && !D.hot_peer && !D.hot_execute &&
+        if ((ks & PLAT_DRAG_RIGHT) && e != PLAT_DROP_NONE && !D.other && !D.hot_pin && !D.hot_bin && !D.hot_peer && !D.hot_execute &&
             !D.from_arc) {
             uint32_t can = D.allowed & (PLAT_DROP_COPY | PLAT_DROP_MOVE);
             if (ui_arc_in_archive(D.hot_dir)) can &= PLAT_DROP_COPY;
@@ -492,7 +583,16 @@ static uint32_t dt_drop(PlatDragData *data, uint32_t e) {
         TabDrag.data = NULL;
         return e != PLAT_DROP_NONE ? ui_tabdock_drop(TabDrag.token, TabDrag.at) : PLAT_DROP_NONE;
     }
-    if (e != PLAT_DROP_NONE && !P.waiting) {
+    if (e != PLAT_DROP_NONE && D.other == OTHER_VIRTUAL) {
+        ui_xfer_drop_virtual(data, D.hot_dir);   /* the files are read from the data now, on a worker */
+    } else if (e != PLAT_DROP_NONE && D.other && !P.waiting) {
+        P.waiting = true;
+        P.text = D.text;        /* taken over */
+        P.url = D.other == OTHER_URL;
+        D.text = NULL;
+        wcsncpy(P.dir, D.hot_dir, ADDR_MAX - 1);
+        P.dir[ADDR_MAX - 1] = 0;
+    } else if (e != PLAT_DROP_NONE && !P.waiting) {
         P.waiting = true;
         P.paths = D.paths;      /* taken over */
         P.count = D.count;
@@ -595,6 +695,11 @@ bool ui_dnd_press(BareId id, bool pressed, BareRect r) {
     return true;
 }
 
+void ui_dnd_start_right(Tab *t) {
+    ui_dnd_start(t);
+    if (D.internal) D.right = true;
+}
+
 void ui_dnd_start(Tab *t) {
     if (D.active || !t) return;
     wchar_t **list;
@@ -629,7 +734,7 @@ void ui_dnd_start_folder(const wchar_t *path) {
     ui_dnd_log("start folder %ls", path);
 }
 
-static bool button_down(void) { return plat_dnd_button_down(); }
+static bool button_down(void) { return D.right ? plat_dnd_right_down() : plat_dnd_button_down(); }
 
 void ui_dnd_frame(void) {
     zones_publish();
@@ -637,7 +742,8 @@ void ui_dnd_frame(void) {
     if (swallow > 0) swallow--;
     if (P.waiting) {
         P.waiting = false;
-        if (P.pin) pin_drop(P.paths, P.count, P.pin - 1);
+        if (P.text) text_drop(P.text, P.url, P.dir);
+        else if (P.pin) pin_drop(P.paths, P.count, P.pin - 1);
         else if (P.bin) ui_ops_delete_paths((const wchar_t *const *)P.paths, P.count, false);
         else if (P.link) link_drop(P.paths, P.count, P.dir);
         else if (P.arc_tab) ui_arc_extract_selected_to(P.arc_tab, P.dir);
@@ -651,6 +757,8 @@ void ui_dnd_frame(void) {
         P.pin = 0;
         P.bin = false;
         P.link = false;
+        free(P.text);
+        P.text = NULL;
     }
     if (!D.internal) return;
     int sx, sy;
@@ -662,6 +770,14 @@ void ui_dnd_frame(void) {
         retarget(at, ctrl, shift, alt);
         ui_dnd_log("release at %.0f,%.0f effect %u into %ls", at.x, at.y, D.effect, D.hot_dir);
         uint32_t e = D.effect;
+        if (D.right && e != PLAT_DROP_NONE && !D.hot_pin && !D.hot_bin && !D.hot_peer && !D.hot_execute) {
+            /* the right button: Explorer's menu of what to do */
+            uint32_t can = D.allowed & (PLAT_DROP_COPY | PLAT_DROP_MOVE);
+            if (D.from_arc || ui_arc_in_archive(D.hot_dir)) can &= PLAT_DROP_COPY;
+            if (links_ok(D.hot_dir)) can |= PLAT_DROP_LINK;
+            static const wchar_t *const labels[4] = { L"Move here", L"Copy here", L"Create shortcuts here", L"Cancel" };
+            e = plat_dnd_choose(sx, sy, can, e, labels);
+        }
         if (e != PLAT_DROP_NONE && D.hot_pin) {
             pin_drop(D.paths, D.count, D.hot_pin - 1);
         } else if (e != PLAT_DROP_NONE && D.hot_bin) {

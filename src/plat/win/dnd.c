@@ -92,6 +92,41 @@ static int hdrop_read(HGLOBAL hglobal, wchar_t ***out) {
     return got;
 }
 
+/* A malloc'd copy of the data's text in this format, or NULL. */
+static wchar_t *text_of(IDataObject *data, CLIPFORMAT fmt) {
+    FORMATETC fe = { fmt, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+    STGMEDIUM sm;
+    if (!fmt || FAILED(IDataObject_GetData(data, &fe, &sm))) return NULL;
+    wchar_t *out = NULL;
+    const wchar_t *src = GlobalLock(sm.hGlobal);
+    if (src) {
+        size_t cap = GlobalSize(sm.hGlobal) / sizeof(wchar_t), n = 0;
+        while (n < cap && src[n]) n++;
+        out = malloc((n + 1) * sizeof(wchar_t));
+        if (out) {
+            memcpy(out, src, n * sizeof(wchar_t));
+            out[n] = 0;
+        }
+        GlobalUnlock(sm.hGlobal);
+    }
+    ReleaseStgMedium(&sm);
+    return out;
+}
+
+PlatChar *plat_dnd_text(PlatDragData *data, bool *url) {
+    IDataObject *d = (IDataObject *)data;
+    *url = false;
+    wchar_t *s = text_of(d, (CLIPFORMAT)RegisterClipboardFormatW(L"UniformResourceLocatorW"));
+    if (s && s[0]) {
+        *url = true;
+        return s;
+    }
+    free(s);
+    s = text_of(d, CF_UNICODETEXT);
+    if (s && !s[0]) { free(s); s = NULL; }
+    return s;
+}
+
 int plat_dnd_files(PlatDragData *data, PlatChar ***out) {
     *out = NULL;
     FORMATETC fe = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
@@ -341,6 +376,11 @@ void plat_dnd_cursor(int *x, int *y) {
     POINT p = client_point(sp);
     *x = p.x;
     *y = p.y;
+}
+
+bool plat_dnd_right_down(void) {
+    int vk = GetSystemMetrics(SM_SWAPBUTTON) ? VK_LBUTTON : VK_RBUTTON;
+    return (GetAsyncKeyState(vk) & 0x8000) != 0;
 }
 
 bool plat_dnd_button_down(void) {

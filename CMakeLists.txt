@@ -142,6 +142,7 @@ add_library(splorer_core STATIC
     src/arcview.c
     src/arc/journal.c
     src/dirsize.c
+    src/side_tree.c
     src/sizes.c
     src/clip.c
     src/clipboard_files.c
@@ -223,6 +224,7 @@ add_executable(Conqueror WIN32
     src/ui_git.c
     src/ui_term.c
     src/ui_hashes.c
+    src/ui_details.c
     src/ui_safety.c
     src/ui_workspace.c
     src/ui_plugins.c
@@ -431,7 +433,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git recover workspace plugins portable)
+foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git recover workspace plugins portable side_tree)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

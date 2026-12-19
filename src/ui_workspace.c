@@ -80,7 +80,7 @@ static LocKind loc_of(WsKind k) { return k == WS_DIR ? LOC_DIR : k == WS_THISPC 
 static Tab *make_tab(const WsTab *w) {
     Tab *t = tab_new(loc_of(w->kind), w->kind == WS_DIR ? w->path : NULL);
     if (!t) return NULL;
-    if (w->mode >= VIEW_DETAILS && w->mode <= VIEW_LIST) t->mode = (ViewMode)w->mode;
+    if (w->mode >= VIEW_DETAILS && w->mode <= VIEW_CONTENT) t->mode = (ViewMode)w->mode;
     for (int c = 0; c < COL_COUNT && c < WS_COLS; c++)
         if (w->col_w[c] >= 40 && w->col_w[c] <= 1200) t->col_w[c] = w->col_w[c];
     if (w->sort >= 0 && w->sort <= FS_SORT_FOLDER && ((FsSort)w->sort != t->sort || w->desc != t->desc))

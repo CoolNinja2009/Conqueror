@@ -250,7 +250,7 @@ static void read_state(sqlite3 *db, sqlite3_stmt *st, TabState *s) {
     s->sort = (FsSort)sqlite3_column_int(st, 4);
     s->desc = sqlite3_column_int(st, 5) != 0;
     int mode = sqlite3_column_int(st, 6);
-    s->mode = mode >= VIEW_DETAILS && mode <= VIEW_LIST ? (ViewMode)mode : VIEW_DETAILS;
+    s->mode = mode >= VIEW_DETAILS && mode <= VIEW_CONTENT ? (ViewMode)mode : VIEW_DETAILS;
     const char *widths = (const char *)sqlite3_column_text(st, 7);
     if (widths)   /* an older session has fewer widths: the Tags and Git columns then get the width of new tabs */
         sscanf(widths, "%f,%f,%f,%f,%f,%f,%f", &s->col_w[0], &s->col_w[1], &s->col_w[2], &s->col_w[3], &s->col_w[4],
