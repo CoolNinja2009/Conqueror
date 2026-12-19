@@ -156,6 +156,31 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-19, claude, Git timeline 3: commit edits (Milestone 14)
+- `src/gitedit.c`, `src/gitedit.h`: Edit message, Edit author and Squash into previous. The check reads the state
+  (one `rev-parse`, the files of a rebase, merge, cherry-pick, revert or bisect), the branch, the identity
+  (`git var GIT_COMMITTER_IDENT`), the range (`rev-list --header --ancestry-path`), the upstream, the other branches
+  and tags, and the signatures. The run makes the new commit objects byte for byte (the later commits keep all bytes
+  but the parents; a signature goes), writes them with `hash-object -t commit -w --no-filters` and checks each hash
+  against its own SHA-1. Then it saves the old tip as `refs/conqueror/undo/<n>` (the last 20) and moves the branch
+  with `update-ref <branch> <new> <old>`. The work tree and the index are never touched; no hooks run.
+- A difference from the design: `hash-object` from files in place of `commit-tree` with environment variables.
+  `rev-list --header` loses a CR, the last line break and old text encodings, so a commit that does not give its
+  own hash back is read again with `cat-file commit`. The design has a note in "How an edit runs".
+- The large view (`src/ui_timeline.c`): the buttons Edit message, Edit author, Squash in the commit column, F2, a
+  double-click on the message, and "Edit message" in the menu of a mark. The form has Cancel, Save and Ctrl+Enter.
+  Esc closes the confirm sheet, then the edit, then the view. The confirm sheet (Cancel has the focus) shows when
+  the upstream has the commit, other branches or tags keep it, or signatures go. After an edit: the log reads
+  again, the selection moves to the new commit, the new commits flash one after the other (0.6 s, 30 ms apart,
+  not with reduced motion or high contrast), and a toast in the large view offers Undo (also Ctrl+Z).
+- Checked: `tests/test_gitedit.c` (106 checks): the pure part, then a repository with a merge, a tag, a branch,
+  a staged file, a changed file, an untracked file and a commit message with a CR. Each edit keeps the trees,
+  `git status` and `git fsck`; Undo gives the old tip; each refusal; a branch that moved; upstream and signature
+  warnings; the job thread; 20 undo refs at most. One edit takes about 0.7 s (about 15 git runs). ctest gitlog,
+  git, gitedit, commands and check_plat pass. Captures on a fixture: the form, a save with the toast, Undo with
+  Ctrl+Z, the confirm sheet, the author and squash forms in Liquid, and the flash (with a long flash in a test build).
+- Open: the Undo stack is in memory only; after a restart the old tips are still in `refs/conqueror/undo/`.
+
 ## 2026-12-19, claude, Git timeline 2: the large view (Milestone 14)
 - The large view: a panel of 80% of the window that grows out of the strip in 260 ms (the content has its final
   place, and the panel that grows shows more of it), with a 45% scrim. Esc, the close button or a click on the scrim

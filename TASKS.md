@@ -609,7 +609,7 @@ dependencies). No `unsafe` outside its Windows-API module.
   `:timeline`, the setting and the saved range. Design: `docs/superpowers/specs/2026-12-19-git-timeline-design.md`.
 - [x] `[claude]` **Git timeline 2: the large view.** The panel of 80% of the window that the strip grows into, the top
   band with the scope switch and the author chips, the commit column, the files column and the diff pane. Same design.
-- [ ] `[claude]` **Git timeline 3: commit edits.** "Edit message", "Edit author" and "Squash into previous" with
+- [x] `[claude]` **Git timeline 3: commit edits.** "Edit message", "Edit author" and "Squash into previous" with
   `git commit-tree` and `git update-ref` only (`src/gitedit.c`), the refusals, the confirm sheet, the flash and Undo.
   Same design.
 - [~] `[claude]` Locked-file processes through the Restart Manager, Previous Versions, the Recycle Bin view,

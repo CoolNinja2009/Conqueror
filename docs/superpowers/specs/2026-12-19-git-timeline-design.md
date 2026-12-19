@@ -256,6 +256,11 @@ double-click on the message, or F2 also starts the edit.
 
 ### How an edit runs
 
+As built (task 3, `src/gitedit.c`): Conqueror makes the new commit objects itself, byte for byte, and writes them
+with `git hash-object -t commit -w --no-filters`. Each hash that git gives must be the SHA-1 that Conqueror
+calculated. This keeps all bytes of the later commits (also a CR or an old text encoding), which `commit-tree` with
+environment variables can not do. The other steps are as below.
+
 1. Read the commits from the edited commit to the tip of the branch (`git rev-list --topo-order --reverse`,
    on the ancestry path).
 2. Make the edited commit again with `git commit-tree`: the same tree, the same parents, and the new message

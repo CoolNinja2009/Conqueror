@@ -62,6 +62,7 @@ Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare
 - **Git timeline (Ctrl+Shift+G).** A strip of the commits above the file list in a repository. The marks near the
   cursor grow as in the Dock, a card shows the author and the change, and the wheel zooms the time scale. A click
   opens the large view (80% of the window): the commit, its files and the diff, filters for authors and "This folder".
+  Edit message, Edit author and Squash change commits of the branch without a touch on the work tree, with Undo.
 - **Safety and recovery.** The names of processes that lock a file, an elevated helper for one operation,
   the Recycle Bin, previous versions and the cloud file state.
 - **Default file manager.** An opt-in setting that opens folders in Conqueror in place of Explorer
@@ -229,6 +230,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `gitlog.c` | The commit log model of the Git timeline: parsers, author colours, time scale, date labels, lens, hit test and axis motion (pure; `tests/test_gitlog.c`) |
 | `ui_timeline.c`, `shaders/timeline*.glsl` | The Git timeline: the strip, the lens, the peek card, the axis input, its menu, `:timeline`, and the large view with the commit column (marks drawn on the GPU) |
 | `ui_gitdiff.c` | The files column and the diff pane of the Git timeline large view, with git queries on the log thread (`git_query`) |
+| `gitedit.c` | The commit edits: checks, new commit objects byte for byte (`hash-object`), `update-ref` with the old value, undo refs (`tests/test_gitedit.c`) |
 | `tools/make_git_fixture.ps1` | Makes a disposable Git repository under %TEMP% (authors, merge, tags, upstream, uncommitted changes; `-Commits`) |
 | `term.c`, `ui_term.c` | The terminal model and the terminal pane (ConPTY) |
 | `hashes.c`, `ui_hashes.c` | File hashes on a worker, and the Hashes sheet |
