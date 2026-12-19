@@ -131,8 +131,14 @@ The desktop, the taskbar and the Open and Save dialogs stay with Explorer.
   window of the folder in `IShellWindows` and calls `SelectItem` on its view. If there is no such window, it
   opens the folder with the open verb of the folder. With a changed `Folder\shell\open`, the replacement
   starts, and then the caller looks again for a window of the folder. A replacement that registers a window
-  in `IShellWindows` gets the item (Files does this). The exact timing of the second look is not documented
-  (not confirmed).
+  in `IShellWindows` gets the item (Files does this). The exact timing of the second look is not documented.
+- Measured on build 26300 (2026-12-19), with a test program that calls `SHOpenFolderAndSelectItems` on a file:
+  the shell starts the launcher in about 30 ms. With no shell window of the folder, the call waits 20 s and then
+  returns `E_ABORT` (0x80004004). This was the "Show in folder" lag in Brave. With the hidden shell window of the
+  launcher, the call returns `S_OK` in 280 to 410 ms. The caller calls `SelectItem` about 30 ms after the
+  registration, with the flags 0x1d (`SVSI_SELECT`, `SVSI_DESELECTOTHERS`, `SVSI_ENSUREVISIBLE`,
+  `SVSI_FOCUSED`). It asks for the services through `IServiceProvider`, and an object with only
+  `IWebBrowserApp`, `IServiceProvider` and `IShellView` is sufficient.
 - `explorer.exe /select,<path>` starts Explorer directly. The Files reports say that `explorer` from Run opens
   Files on the new builds, but no report says the same for `/select,` (not confirmed). Conqueror can catch the
   Explorer window that it opens through the `IShellWindows` watch of section 3.

@@ -519,6 +519,8 @@ and other shell folders to File Explorer. `:explorer` opens the current folder i
 - **Win+E:** newer Windows 11 builds ignore the Win+E setting. **Catch File Explorer windows** (on with the setting)
   closes a new File Explorer window of a folder and opens the folder here. In a test, the window was hidden 47 ms
   and closed 78 ms after it opened.
+- **Show in folder:** "Show in folder" in a browser, "Open file location" and the same command of other apps open
+  the folder here with the file selected. Before, the app waited 20 s for File Explorer and selected nothing.
 - **Notification area** and **Folder jump** (Ctrl+G in an Open or Save dialog of another app goes to the folder you
   had open here last) are options. The helper runs in the background while one of these options is on.
 - If Windows removes the setting, Conqueror tells you at start. The uninstaller gives the folder opens back to File

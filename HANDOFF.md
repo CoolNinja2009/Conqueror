@@ -156,6 +156,24 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-19, claude, Default file manager: "Show in folder" selects the file, no 20 s wait (owner request)
+- Cause: `SHOpenFolderAndSelectItems` (Brave "Show in folder", "Open file location") runs the folder verb and then
+  waits for a shell window of the folder in `IShellWindows`. Conqueror has none, so the call waited 20 s and
+  returned `E_ABORT` with no selection (measured in the owner's session with a test program).
+- Changed: `src/plat/win/apps/fm_helper.c` (the launcher starts Conqueror, then registers a hidden shell window of
+  the folder for 10 s: `IWebBrowserApp`, `IServiceProvider`, `IShellView::SelectItem`; it posts the item, and starts
+  a new window with `--select` when no window takes it), `src/plat/win/fm.c` and `src/plat/plat_fm.h`
+  (`plat_fm_post_select`, `plat_fm_take_select`, `plat_fm_select_taken`, mapping `Local\ConquerorFmSelect`),
+  `src/ui_fm.c`, `src/ui_fm.h` and `src/main.c` (`ui_fm_expect_select`; `ui_fm_tick` selects the item and brings the
+  window to the front), `docs/notes/default-fm.md` section 5, `docs/plans/m14-default-fm.md` section 7, README.md,
+  CLAUDE.md.
+- Checked: Conqueror, ConquerorOpen, test_fm build with no warnings (build-showsel); `fm` and `check_plat` pass. With
+  the private HKCU copy pointed at the new launcher: Show in folder with no window returns `S_OK` in 280 to 410 ms and
+  the window shows the file selected; a plain open starts Conqueror at once; a second Show in folder 4 s later
+  selects in the same window (63 ms); after that window closes, a Show in folder opens a new window with the file.
+- Open: a live test with Brave in the owner's session needs the new build installed. The Save dialog of another
+  app runs inside that app and stays as it is (Ctrl+G, the dialog jump, goes to the folder of Conqueror).
+
 ## 2026-12-18, claude, Sidebar: Recent, a section of the folders opened last (owner request)
 - Changed: `src/ui_side.c` has a Recent row below Home with a chevron. A click opens or closes the section, and
   `side.recent_open` (default on) keeps the state. Open, it shows up to 8 recent folders from `history.c` as rows

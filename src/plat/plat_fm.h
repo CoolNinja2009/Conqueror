@@ -59,6 +59,13 @@ bool plat_fm_explorer_recent(void);
 void plat_fm_publish_folder(const PlatChar *path);
 bool plat_fm_last_folder(PlatChar *out, int cap);
 
+/* "Show in folder" after the start of the window: the launcher posts the item that a caller of
+ * SHOpenFolderAndSelectItems selected in folder (the path that the launcher gave Conqueror). The Conqueror window of
+ * that folder takes it once, in the next 15 seconds. plat_fm_select_taken: true when no posted item waits. */
+void plat_fm_post_select(const PlatChar *folder, const PlatChar *name);
+bool plat_fm_take_select(const PlatChar *folder, PlatChar *name, int cap);
+bool plat_fm_select_taken(void);
+
 /* The full path of ConquerorOpen.exe next to the running program. */
 bool plat_fm_launcher_path(PlatChar *out, int cap);
 /* Starts the helper with the arguments (for example L"--background"). elevated: ask for an administrator (UAC);

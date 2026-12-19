@@ -27,6 +27,7 @@
 #include <tlhelp32.h>
 
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -62,8 +63,9 @@ static wchar_t self_dir[MAX_PATH * 2];   /* the folder of the helper, with the l
 
 static void conqueror_exe(wchar_t *out, int cap) { swprintf(out, cap, L"%lsConqueror.exe", self_dir); }
 
-/* select: the name of an item of the folder to select in the new window (NULL or empty: none). */
-static bool start_conqueror(PlatFmTarget target, const wchar_t *path, const wchar_t *select) {
+/* select: the name of an item of the folder to select in the new window (NULL or empty: none). proc: gets the process
+ * (the caller closes it); NULL: not needed. */
+static bool start_conqueror_proc(PlatFmTarget target, const wchar_t *path, const wchar_t *select, HANDLE *proc) {
     wchar_t exe[MAX_PATH * 2], cmd[MAX_PATH * 6];
     conqueror_exe(exe, MAX_PATH * 2);
     const wchar_t *arg = target == PLAT_FM_TO_PC ? L":pc" : target == PLAT_FM_TO_HOME ? L":home" : path;
@@ -76,13 +78,18 @@ static bool start_conqueror(PlatFmTarget target, const wchar_t *path, const wcha
     AllowSetForegroundWindow(ASFW_ANY);   /* the new window comes to the front, as the shell let us do */
     if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, self_dir, &si, &pi)) return false;
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    if (proc) *proc = pi.hProcess;
+    else CloseHandle(pi.hProcess);
     char p8[MAX_PATH * 3];
     u8(p8, sizeof p8, arg);
     char s8[MAX_PATH * 3];
     u8(s8, sizeof s8, select);
     logf_("conqueror %s%s%s", p8, select && select[0] ? " select " : "", s8);
     return true;
+}
+
+static bool start_conqueror(PlatFmTarget target, const wchar_t *path, const wchar_t *select) {
+    return start_conqueror_proc(target, path, select, NULL);
 }
 
 /* ---- the Explorer windows ------------------------------------------------------------------------------------ */
@@ -235,6 +242,343 @@ static bool navigate_existing(const wchar_t *path) {
     return done;
 }
 
+/* ---- the shell window for "Show in folder" ----------------------------------------------------------------------
+ *
+ * SHOpenFolderAndSelectItems ("Show in folder" in browsers, "Open file location" and many other apps) runs the open
+ * verb of the folder, and then looks in IShellWindows for a window of that folder, to call SelectItem on its view.
+ * Conqueror has no such window, so the caller waited 20 s and then gave up with no selection (measured on build
+ * 26300). The launcher now registers a hidden window of the folder, as the Files launcher does
+ * (docs/notes/default-fm.md, section 2.1): the caller finds it at once and gives it the item. The window is an
+ * IWebBrowserApp (the item of IShellWindows), an IServiceProvider and an IShellView (for SelectItem). It does not
+ * give IWebBrowser2 or IShellBrowser, so code that looks for real Explorer windows (the watch) skips it.
+ *
+ * The launcher starts Conqueror first, so a plain folder open (a double-click) waits for nothing. Then it registers
+ * the window and answers calls for SIF_GRACE_MS. The item comes about 30 ms after the registration (measured on
+ * build 26300) and goes to the new Conqueror window through plat_fm_post_select. A "Show in folder" of the same
+ * folder in that time also finds this window, and its item goes to the same Conqueror window. When no window takes
+ * the item in SIF_TAKE_MS (the user closed it, or it shows a different folder now), the launcher starts a new
+ * Conqueror window with --select. */
+
+typedef struct SifWindow {
+    IWebBrowserApp app;
+    IServiceProvider sp;
+    IShellView view;
+    HWND hwnd;
+    PIDLIST_ABSOLUTE folder;
+    const wchar_t *path;              /* the folder as the shell gave it to the launcher (and to Conqueror) */
+    bool done;                        /* the message loop of sif_pump stops */
+    wchar_t posted[MAX_PATH * 2];     /* the item that waits for a Conqueror window (empty: none) */
+    ULONGLONG posted_at;
+    HANDLE proc;                      /* the Conqueror that the launcher started */
+    ULONGLONG proc_at, ready_at;      /* its start, and when its window first showed (0: not yet) */
+    IShellWindows *sw;
+    long cookie, pending_cookie;
+    bool registered, pending;
+} SifWindow;
+
+static SifWindow sif;   /* one for each launcher process; static, so AddRef and Release do not free it */
+#define SIF_CLASS L"ConquerorOpenShowInFolder"
+#define SIF_GRACE_MS 10000   /* the shell window stays this long after the start (as in the Files launcher) */
+#define SIF_TAKE_MS 700      /* a ready Conqueror window looks for the item each 30 to 250 ms */
+#define SIF_START_MS 15000   /* the longest time that the started Conqueror can need for its first frames */
+#define SIF_TIMER_END 1
+#define SIF_TIMER_TAKE 2
+#define SIF_FROM_APP(p)  ((SifWindow *)((char *)(p) - offsetof(SifWindow, app)))
+#define SIF_FROM_SP(p)   ((SifWindow *)((char *)(p) - offsetof(SifWindow, sp)))
+#define SIF_FROM_VIEW(p) ((SifWindow *)((char *)(p) - offsetof(SifWindow, view)))
+
+static HRESULT sif_qi(SifWindow *w, REFIID riid, void **out) {
+    if (!out) return E_POINTER;
+    *out = NULL;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDispatch) || IsEqualIID(riid, &IID_IWebBrowser) ||
+        IsEqualIID(riid, &IID_IWebBrowserApp))
+        *out = &w->app;
+    else if (IsEqualIID(riid, &IID_IServiceProvider))
+        *out = &w->sp;
+    else if (IsEqualIID(riid, &IID_IShellView) || IsEqualIID(riid, &IID_IOleWindow))
+        *out = &w->view;
+    else
+        return E_NOINTERFACE;
+    return S_OK;
+}
+
+/* IWebBrowserApp: only what a caller of IShellWindows reads. The rest says "not implemented". */
+static HRESULT STDMETHODCALLTYPE app_qi(IWebBrowserApp *t, REFIID r, void **o) { return sif_qi(SIF_FROM_APP(t), r, o); }
+static ULONG STDMETHODCALLTYPE app_addref(IWebBrowserApp *t) { (void)t; return 2; }
+static ULONG STDMETHODCALLTYPE app_release(IWebBrowserApp *t) { (void)t; return 1; }
+static HRESULT STDMETHODCALLTYPE app_tcount(IWebBrowserApp *t, UINT *n) { (void)t; if (n) *n = 0; return S_OK; }
+static HRESULT STDMETHODCALLTYPE app_tinfo(IWebBrowserApp *t, UINT i, LCID l, ITypeInfo **o) {
+    (void)t; (void)i; (void)l; if (o) *o = NULL; return E_NOTIMPL;
+}
+static HRESULT STDMETHODCALLTYPE app_ids(IWebBrowserApp *t, REFIID r, LPOLESTR *n, UINT c, LCID l, DISPID *d) {
+    (void)t; (void)r; (void)n; (void)c; (void)l; (void)d; return DISP_E_UNKNOWNNAME;
+}
+static HRESULT STDMETHODCALLTYPE app_invoke(IWebBrowserApp *t, DISPID id, REFIID r, LCID l, WORD f, DISPPARAMS *p,
+                                            VARIANT *res, EXCEPINFO *e, UINT *a) {
+    (void)t; (void)id; (void)r; (void)l; (void)f; (void)p; (void)res; (void)e; (void)a; return DISP_E_MEMBERNOTFOUND;
+}
+static HRESULT STDMETHODCALLTYPE app_notimpl(IWebBrowserApp *t) { (void)t; return E_NOTIMPL; }
+static HRESULT STDMETHODCALLTYPE app_ok(IWebBrowserApp *t) { (void)t; return S_OK; }
+static HRESULT STDMETHODCALLTYPE app_quit(IWebBrowserApp *t) { PostMessageW(SIF_FROM_APP(t)->hwnd, WM_CLOSE, 0, 0); return S_OK; }
+static HRESULT STDMETHODCALLTYPE app_navigate(IWebBrowserApp *t, BSTR u, VARIANT *f, VARIANT *n, VARIANT *p, VARIANT *h) {
+    (void)t; (void)u; (void)f; (void)n; (void)p; (void)h; return E_NOTIMPL;
+}
+static HRESULT STDMETHODCALLTYPE app_refresh2(IWebBrowserApp *t, VARIANT *v) { (void)t; (void)v; return S_OK; }
+static HRESULT STDMETHODCALLTYPE app_self(IWebBrowserApp *t, IDispatch **o) {
+    if (!o) return E_POINTER;
+    *o = (IDispatch *)t;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE app_true(IWebBrowserApp *t, VARIANT_BOOL *b) { (void)t; if (!b) return E_POINTER; *b = VARIANT_TRUE; return S_OK; }
+static HRESULT STDMETHODCALLTYPE app_false(IWebBrowserApp *t, VARIANT_BOOL *b) { (void)t; if (!b) return E_POINTER; *b = VARIANT_FALSE; return S_OK; }
+static HRESULT STDMETHODCALLTYPE app_set_bool(IWebBrowserApp *t, VARIANT_BOOL b) { (void)t; (void)b; return E_NOTIMPL; }
+static HRESULT bstr_out(BSTR *o, const wchar_t *s) {
+    if (!o) return E_POINTER;
+    *o = SysAllocString(s);
+    return *o ? S_OK : E_OUTOFMEMORY;
+}
+static HRESULT STDMETHODCALLTYPE app_name(IWebBrowserApp *t, BSTR *o) { (void)t; return bstr_out(o, L"Conqueror"); }
+static HRESULT STDMETHODCALLTYPE app_empty(IWebBrowserApp *t, BSTR *o) { (void)t; return bstr_out(o, L""); }
+static HRESULT STDMETHODCALLTYPE app_set_str(IWebBrowserApp *t, BSTR s) { (void)t; (void)s; return E_NOTIMPL; }
+static HRESULT STDMETHODCALLTYPE app_exe(IWebBrowserApp *t, BSTR *o) {
+    (void)t;
+    wchar_t exe[MAX_PATH * 2];
+    conqueror_exe(exe, MAX_PATH * 2);
+    return bstr_out(o, exe);
+}
+static HRESULT STDMETHODCALLTYPE app_zero(IWebBrowserApp *t, long *v) { (void)t; if (!v) return E_POINTER; *v = 0; return S_OK; }
+static HRESULT STDMETHODCALLTYPE app_set_long(IWebBrowserApp *t, long v) { (void)t; (void)v; return E_NOTIMPL; }
+static HRESULT STDMETHODCALLTYPE app_client(IWebBrowserApp *t, int *x, int *y) { (void)t; return x && y ? S_OK : E_POINTER; }
+static HRESULT STDMETHODCALLTYPE app_putprop(IWebBrowserApp *t, BSTR p, VARIANT v) { (void)t; (void)p; (void)v; return E_NOTIMPL; }
+static HRESULT STDMETHODCALLTYPE app_getprop(IWebBrowserApp *t, BSTR p, VARIANT *v) {
+    (void)t; (void)p;
+    if (!v) return E_POINTER;
+    VariantInit(v);
+    return E_NOTIMPL;
+}
+static HRESULT STDMETHODCALLTYPE app_hwnd(IWebBrowserApp *t, SHANDLE_PTR *h) {
+    if (!h) return E_POINTER;
+    *h = (SHANDLE_PTR)SIF_FROM_APP(t)->hwnd;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE app_int(IWebBrowserApp *t, int *v) { (void)t; if (!v) return E_POINTER; *v = 0; return S_OK; }
+static HRESULT STDMETHODCALLTYPE app_set_int(IWebBrowserApp *t, int v) { (void)t; (void)v; return E_NOTIMPL; }
+
+static IWebBrowserAppVtbl app_vtbl = {
+    .QueryInterface = app_qi, .AddRef = app_addref, .Release = app_release,
+    .GetTypeInfoCount = app_tcount, .GetTypeInfo = app_tinfo, .GetIDsOfNames = app_ids, .Invoke = app_invoke,
+    .GoBack = app_notimpl, .GoForward = app_notimpl, .GoHome = app_notimpl, .GoSearch = app_notimpl,
+    .Navigate = app_navigate, .Refresh = app_ok, .Refresh2 = app_refresh2, .Stop = app_ok,
+    .get_Application = app_self, .get_Parent = app_self, .get_Container = app_self, .get_Document = app_self,
+    .get_TopLevelContainer = app_true, .get_Type = app_name,
+    .get_Left = app_zero, .put_Left = app_set_long, .get_Top = app_zero, .put_Top = app_set_long,
+    .get_Width = app_zero, .put_Width = app_set_long, .get_Height = app_zero, .put_Height = app_set_long,
+    .get_LocationName = app_empty, .get_LocationURL = app_empty, .get_Busy = app_false, .Quit = app_quit,
+    .ClientToWindow = app_client, .PutProperty = app_putprop, .GetProperty = app_getprop, .get_Name = app_name,
+    .get_HWND = app_hwnd, .get_FullName = app_exe, .get_Path = app_exe,
+    .get_Visible = app_false, .put_Visible = app_set_bool, .get_StatusBar = app_false, .put_StatusBar = app_set_bool,
+    .get_StatusText = app_empty, .put_StatusText = app_set_str, .get_ToolBar = app_int, .put_ToolBar = app_set_int,
+    .get_MenuBar = app_false, .put_MenuBar = app_set_bool, .get_FullScreen = app_false, .put_FullScreen = app_set_bool,
+};
+
+/* IServiceProvider: every service is the window itself (as in the Files launcher). */
+static HRESULT STDMETHODCALLTYPE sp_qi(IServiceProvider *t, REFIID r, void **o) { return sif_qi(SIF_FROM_SP(t), r, o); }
+static ULONG STDMETHODCALLTYPE sp_addref(IServiceProvider *t) { (void)t; return 2; }
+static ULONG STDMETHODCALLTYPE sp_release(IServiceProvider *t) { (void)t; return 1; }
+static HRESULT STDMETHODCALLTYPE sp_query(IServiceProvider *t, REFGUID sid, REFIID r, void **o) {
+    (void)sid;
+    return sif_qi(SIF_FROM_SP(t), r, o);
+}
+static IServiceProviderVtbl sp_vtbl = { sp_qi, sp_addref, sp_release, sp_query };
+
+/* IShellView: SelectItem gives the item. */
+static HRESULT STDMETHODCALLTYPE view_qi(IShellView *t, REFIID r, void **o) { return sif_qi(SIF_FROM_VIEW(t), r, o); }
+static ULONG STDMETHODCALLTYPE view_addref(IShellView *t) { (void)t; return 2; }
+static ULONG STDMETHODCALLTYPE view_release(IShellView *t) { (void)t; return 1; }
+static HRESULT STDMETHODCALLTYPE view_window(IShellView *t, HWND *h) {
+    if (!h) return E_POINTER;
+    *h = SIF_FROM_VIEW(t)->hwnd;
+    return *h ? S_OK : E_FAIL;
+}
+static HRESULT STDMETHODCALLTYPE view_help(IShellView *t, BOOL b) { (void)t; (void)b; return E_NOTIMPL; }
+static HRESULT STDMETHODCALLTYPE view_accel(IShellView *t, MSG *m) { (void)t; (void)m; return S_FALSE; }
+static HRESULT STDMETHODCALLTYPE view_modeless(IShellView *t, BOOL b) { (void)t; (void)b; return S_OK; }
+static HRESULT STDMETHODCALLTYPE view_activate(IShellView *t, UINT u) { (void)t; (void)u; return S_OK; }
+static HRESULT STDMETHODCALLTYPE view_refresh(IShellView *t) { (void)t; return S_OK; }
+static HRESULT STDMETHODCALLTYPE view_create(IShellView *t, IShellView *prev, LPCFOLDERSETTINGS fs, IShellBrowser *sb,
+                                             RECT *rc, HWND *h) {
+    (void)t; (void)prev; (void)fs; (void)sb; (void)rc;
+    if (h) *h = NULL;
+    return E_NOTIMPL;
+}
+static HRESULT STDMETHODCALLTYPE view_destroy(IShellView *t) { (void)t; return S_OK; }
+static HRESULT STDMETHODCALLTYPE view_info(IShellView *t, LPFOLDERSETTINGS fs) {
+    (void)t;
+    if (!fs) return E_POINTER;
+    memset(fs, 0, sizeof *fs);
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE view_pages(IShellView *t, DWORD r, LPFNSVADDPROPSHEETPAGE f, LPARAM l) {
+    (void)t; (void)r; (void)f; (void)l; return E_NOTIMPL;
+}
+static HRESULT STDMETHODCALLTYPE view_save(IShellView *t) { (void)t; return S_OK; }
+static HRESULT STDMETHODCALLTYPE view_select(IShellView *t, PCUITEMID_CHILD item, SVSIF flags) {
+    SifWindow *w = SIF_FROM_VIEW(t);
+    /* The first item of a call comes with SVSI_FOCUSED (and SVSI_DESELECTOTHERS); the other items have SVSI_SELECT
+     * only. Conqueror selects one item: the first. */
+    bool first = (flags & (SVSI_FOCUSED | SVSI_DESELECTOTHERS)) != 0;
+    if (!item || !first) return S_OK;
+    PIDLIST_ABSOLUTE full = ILCombine(w->folder, item);
+    if (!full) return E_OUTOFMEMORY;
+    PWSTR name = NULL;
+    if (SUCCEEDED(SHGetNameFromIDList(full, SIGDN_DESKTOPABSOLUTEPARSING, &name))) {
+        const wchar_t *leaf = wcsrchr(name, L'\\');
+        leaf = leaf ? leaf + 1 : name;
+        char n8[MAX_PATH * 3];
+        u8(n8, sizeof n8, leaf);
+        AllowSetForegroundWindow(ASFW_ANY);   /* the Conqueror window that takes it comes to the front */
+        plat_fm_post_select(w->path, leaf);   /* the Conqueror window of the folder takes it (sif_check_taken) */
+        wcsncpy_s(w->posted, MAX_PATH * 2, leaf, _TRUNCATE);
+        w->posted_at = GetTickCount64();
+        SetTimer(w->hwnd, SIF_TIMER_TAKE, 50, NULL);
+        logf_("show in folder: %s", n8);
+        CoTaskMemFree(name);
+    }
+    CoTaskMemFree(full);
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE view_object(IShellView *t, UINT u, REFIID r, void **o) {
+    (void)t; (void)u; (void)r;
+    if (o) *o = NULL;
+    return E_NOINTERFACE;
+}
+static IShellViewVtbl view_vtbl = {
+    .QueryInterface = view_qi, .AddRef = view_addref, .Release = view_release, .GetWindow = view_window,
+    .ContextSensitiveHelp = view_help, .TranslateAccelerator = view_accel, .EnableModeless = view_modeless,
+    .UIActivate = view_activate, .Refresh = view_refresh, .CreateViewWindow = view_create,
+    .DestroyViewWindow = view_destroy, .GetCurrentInfo = view_info, .AddPropertySheetPages = view_pages,
+    .SaveViewState = view_save, .SelectItem = view_select, .GetItemObject = view_object,
+};
+
+static BOOL CALLBACK visible_of(HWND h, LPARAM lp) {
+    DWORD pid = 0, *want = (DWORD *)lp;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid != *want || !IsWindowVisible(h)) return TRUE;
+    *want = 0;
+    return FALSE;
+}
+
+/* True when the process ended, or shows a window. Conqueror shows its window after the first frames, and from the
+ * first frame it looks for the item (ui_fm.c). WaitForInputIdle can be true before that. */
+static bool proc_ready(HANDLE proc) {
+    if (WaitForSingleObject(proc, 0) == WAIT_OBJECT_0) return true;
+    DWORD pid = GetProcessId(proc);
+    EnumWindows(visible_of, (LPARAM)&pid);
+    return pid == 0;
+}
+
+/* A posted item that no Conqueror window took in SIF_TAKE_MS: a new window shows it. The time counts from when the
+ * started Conqueror is ready, because the first item often comes before its first frame. */
+static void sif_check_taken(void) {
+    if (!sif.posted[0]) { KillTimer(sif.hwnd, SIF_TIMER_TAKE); return; }
+    bool taken = plat_fm_select_taken();
+    ULONGLONG now = GetTickCount64(), from = sif.posted_at;
+    if (!taken && sif.proc) {
+        if (!sif.ready_at && !proc_ready(sif.proc) && now - sif.proc_at < SIF_START_MS) return;   /* still starting */
+        if (!sif.ready_at) sif.ready_at = now;
+        if (sif.ready_at > from) from = sif.ready_at;
+    }
+    if (!taken && now - from < SIF_TAKE_MS) return;
+    KillTimer(sif.hwnd, SIF_TIMER_TAKE);
+    if (!taken) {
+        char n8[MAX_PATH * 3];
+        u8(n8, sizeof n8, sif.posted);
+        logf_("show in folder: no window took %s", n8);
+        start_conqueror(PLAT_FM_TO_FOLDER, sif.path, sif.posted);
+    }
+    sif.posted[0] = 0;
+}
+
+/* The hidden window: its end timer and a Quit end the message loop of sif_pump. */
+static LRESULT CALLBACK sif_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_TIMER && wp == SIF_TIMER_TAKE) { sif_check_taken(); return 0; }
+    if (msg == WM_TIMER || msg == WM_CLOSE) { sif.done = true; return 0; }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+/* Answers the calls to the window (they come as messages) until a Quit, or for ms. */
+static void sif_pump(int ms) {
+    sif.done = false;
+    SetTimer(sif.hwnd, SIF_TIMER_END, (UINT)ms, NULL);
+    MSG m;
+    while ((!sif.done || sif.posted[0]) && GetMessageW(&m, NULL, 0, 0) > 0) {   /* a posted item is seen to its end */
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+    KillTimer(sif.hwnd, SIF_TIMER_END);
+}
+
+/* A pidl as the VARIANT that IShellWindows takes (an array of bytes). The caller clears it. */
+static bool pidl_variant(PCIDLIST_ABSOLUTE pidl, VARIANT *v) {
+    VariantInit(v);
+    UINT size = ILGetSize(pidl);
+    SAFEARRAY *a = SafeArrayCreateVector(VT_UI1, 0, size);
+    if (!a) return false;
+    void *data = NULL;
+    if (FAILED(SafeArrayAccessData(a, &data))) { SafeArrayDestroy(a); return false; }
+    memcpy(data, pidl, size);
+    SafeArrayUnaccessData(a);
+    v->vt = VT_ARRAY | VT_UI1;
+    v->parray = a;
+    return true;
+}
+
+/* Registers the hidden window of the folder in IShellWindows. False when that fails (the launcher then only starts
+ * Conqueror, as before). */
+static bool sif_register(const wchar_t *path) {
+    sif.app.lpVtbl = &app_vtbl;
+    sif.sp.lpVtbl = &sp_vtbl;
+    sif.view.lpVtbl = &view_vtbl;
+    sif.path = path;
+    if (FAILED(SHParseDisplayName(path, NULL, &sif.folder, 0, NULL))) return false;
+    if (FAILED(CoCreateInstance(&CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER, &IID_IShellWindows, (void **)&sif.sw)))
+        return false;
+    WNDCLASSW wc = { 0 };
+    wc.lpfnWndProc = sif_proc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = SIF_CLASS;
+    RegisterClassW(&wc);
+    sif.hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, SIF_CLASS, L"", WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
+    if (!sif.hwnd) return false;
+    VARIANT where, empty;
+    VariantInit(&empty);
+    if (!pidl_variant(sif.folder, &where)) return false;
+    HRESULT hr = IShellWindows_RegisterPending(sif.sw, (long)GetCurrentThreadId(), &where, &empty, SWC_BROWSER,
+                                               &sif.pending_cookie);
+    sif.pending = SUCCEEDED(hr);
+    if (SUCCEEDED(hr)) {
+        hr = IShellWindows_Register(sif.sw, (IDispatch *)&sif.app, (long)(LONG_PTR)sif.hwnd, SWC_BROWSER, &sif.cookie);
+        sif.registered = SUCCEEDED(hr);
+    }
+    if (SUCCEEDED(hr)) hr = IShellWindows_OnNavigate(sif.sw, sif.cookie, &where);
+    VariantClear(&where);
+    if (FAILED(hr)) logf_("show in folder: no shell window (%08lx)", (unsigned long)hr);
+    return SUCCEEDED(hr);
+}
+
+static void sif_end(void) {
+    if (sif.sw) {
+        if (sif.registered) IShellWindows_Revoke(sif.sw, sif.cookie);
+        if (sif.pending && sif.pending_cookie != sif.cookie) IShellWindows_Revoke(sif.sw, sif.pending_cookie);
+        IShellWindows_Release(sif.sw);
+        sif.sw = NULL;
+    }
+    sif.registered = sif.pending = false;
+    if (sif.hwnd) { DestroyWindow(sif.hwnd); sif.hwnd = NULL; }
+    if (sif.folder) { CoTaskMemFree(sif.folder); sif.folder = NULL; }
+    if (sif.proc) { CloseHandle(sif.proc); sif.proc = NULL; }
+}
+
 static int launcher(const wchar_t *path) {
     wchar_t exe[MAX_PATH * 2];
     conqueror_exe(exe, MAX_PATH * 2);
@@ -254,7 +598,13 @@ static int launcher(const wchar_t *path) {
         logf_("explorer %s", p8);
         return plat_fm_open_in_explorer(path) ? 0 : 1;
     }
-    if (start_conqueror(t, path, NULL)) return 0;
+    if (start_conqueror_proc(t, path, NULL, &sif.proc)) {
+        /* A folder: the shell window for "Show in folder" (see above). */
+        sif.proc_at = GetTickCount64();
+        if (t == PLAT_FM_TO_FOLDER && sif_register(path)) sif_pump(SIF_GRACE_MS);
+        sif_end();
+        return 0;
+    }
     logf_("Conqueror did not start: explorer %s", p8);
     return plat_fm_open_in_explorer(path) ? 0 : 1;
 }

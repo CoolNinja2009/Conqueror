@@ -428,6 +428,7 @@ static void open_start(void) {
         else {
             app_new_tab(LOC_DIR, argv[2], true);
             if (fm_select) u8_from_w(active_tab()->pending_focus, NAME_MAX_U8, argv[4], -1);
+            ui_fm_expect_select(argv[2]);   /* the item of a "Show in folder" that comes after the start */
         }
         want_front_until = precise_ms() + 2000;
         plat_args_free(argv);
@@ -801,7 +802,7 @@ static void frame(void) {
     ui_tools_frame();               /* the results of the tools and the steps of a sync, before the keys */
     static bool fm_started;         /* the default file manager helper (ui_fm.c), once */
     if (!fm_started) { fm_started = true; ui_fm_start(); }
-    ui_fm_tick();
+    if (ui_fm_tick()) want_front_until = precise_ms() + 2000;   /* a late "Show in folder" item came */
     settings_save();
     session_save(false);
     pins_follow_places();

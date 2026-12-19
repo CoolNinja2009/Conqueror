@@ -36,7 +36,7 @@ Task: "Default file manager" in TASKS.md, milestone 14. The research is in `docs
 4. All other paths (Control Panel, Recycle Bin, libraries, other `shell:` paths): open them in Explorer. If
    explorer.exe started the helper and an Explorer window shows the Control Panel or a parent of the folder,
    navigate that window (as Files does).
-5. `SHOpenFolderAndSelectItems`: not in this task. The folder opens with no selection (see Open, section 7).
+5. `SHOpenFolderAndSelectItems`: done on 2026-12-19 (owner request, section 7).
 
 ## 3. The setting
 
@@ -94,7 +94,17 @@ Task: "Default file manager" in TASKS.md, milestone 14. The research is in `docs
 
 ## 7. Open after this task
 
-- `SHOpenFolderAndSelectItems` selection (Files registers a pending shell window, note section 2.1, step 4).
+- `SHOpenFolderAndSelectItems` ("Show in folder", "Open file location"): done on 2026-12-19 (owner request).
+  Before, the caller waited 20 s for a shell window of the folder and then gave up with no selection. Now the
+  launcher starts Conqueror at once, then registers a hidden shell window of the folder in `IShellWindows`
+  (`RegisterPending`, `Register`, `OnNavigate`, as the Files launcher does). The window is an `IWebBrowserApp`, an
+  `IServiceProvider` and an `IShellView`; `SelectItem` gives the item. The launcher posts the name in the shared
+  memory `Local\ConquerorFmSelect` (`plat_fm_post_select`). The Conqueror window of that folder looks for it for
+  12 s (each 30 ms for the first 2 s), and selects it when its active tab shows the folder. The shell window stays
+  registered for 10 s, so a later "Show in folder" of the same folder also gets a fast answer. When no window
+  takes an item in 700 ms (counted from when the started window shows), the launcher starts a new window with
+  `--select`. A plain folder open waits for nothing. Measured: the call returns in 280 to 410 ms, and the item
+  shows selected.
 - `explorer.exe /select,`: done on 2026-12-18 (owner request). The watch reads the selected item of the caught
   window. A window of a file-system folder gets 300 ms to show its selection. Conqueror then starts with
   `--fm <folder> --select <name>`, and the list selects and shows that item.

@@ -138,12 +138,45 @@ void ui_fm_start(void) {
         ask_default();
 }
 
-void ui_fm_tick(void) {
-    static wchar_t last[ADDR_MAX];
+/* --fm <folder>: the folder, and until when a late "Show in folder" item can come (ms of now_ms; 0: none). */
+static wchar_t expect_folder[ADDR_MAX], expect_norm[ADDR_MAX];   /* as the launcher gave it, and normalized */
+static uint64_t expect_from, expect_until;
+#define EXPECT_MS 12000   /* the launcher keeps its shell window for 10 s after the start */
+#define EXPECT_FAST_MS 2000   /* the usual item comes in this time: look often, so the list selects it at once */
+
+void ui_fm_expect_select(const wchar_t *folder) {
+    if (!folder || !folder[0]) return;
+    wcsncpy(expect_folder, folder, ADDR_MAX - 1);
+    expect_folder[ADDR_MAX - 1] = 0;
+    if (!path_normalize(expect_norm, ADDR_MAX, folder)) wcsncpy(expect_norm, expect_folder, ADDR_MAX);
+    expect_from = now_ms();
+    expect_until = expect_from + EXPECT_MS;
+}
+
+/* An item for the folder of this window: the active tab selects it. True when it came. The window takes it only
+ * while the active tab shows that folder; else the launcher opens a new window for it. */
+static bool take_select(void) {
+    if (!expect_until) return false;
+    uint64_t now = now_ms();
+    if (now > expect_until) { expect_until = 0; return false; }
+    bare_wake_in(now - expect_from < EXPECT_FAST_MS ? 0.03f : 0.25f);   /* look again while the launcher can post */
     Tab *t = active_tab();
-    if (!t || t->kind != LOC_DIR || !t->path || !t->path[0]) return;
-    if (wcscmp(last, t->path) == 0) return;
+    if (!t || t->kind != LOC_DIR || !t->path || _wcsicmp(t->path, expect_norm) != 0) return false;
+    wchar_t name[NAME_MAX_U8];
+    if (!plat_fm_take_select(expect_folder, name, NAME_MAX_U8)) return false;
+    u8_from_w(t->pending_focus, NAME_MAX_U8, name, -1);
+    bare_wake();
+    return true;
+}
+
+bool ui_fm_tick(void) {
+    static wchar_t last[ADDR_MAX];
+    bool front = take_select();
+    Tab *t = active_tab();
+    if (!t || t->kind != LOC_DIR || !t->path || !t->path[0]) return front;
+    if (wcscmp(last, t->path) == 0) return front;
     wcsncpy(last, t->path, ADDR_MAX - 1);
     last[ADDR_MAX - 1] = 0;
     plat_fm_publish_folder(last);
+    return front;
 }

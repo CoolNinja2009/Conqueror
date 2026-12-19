@@ -359,6 +359,57 @@ bool plat_fm_last_folder(PlatChar *out, int cap) {
     return out[0] != 0;
 }
 
+/* The late "Show in folder" item: a mapping of its own, because a helper of an older version can still hold
+ * Local\ConquerorFm with the old size (a larger view of that mapping fails). */
+typedef struct FmSelect {
+    wchar_t folder[1024];
+    wchar_t name[MAX_PATH * 2];
+    ULONGLONG at;   /* GetTickCount64; 0: taken */
+} FmSelect;
+
+static FmSelect *select_map(void) {
+    static FmSelect *view;
+    static bool tried;
+    if (view || tried) return view;
+    tried = true;
+    HANDLE m = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(FmSelect), L"Local\\ConquerorFmSelect");
+    if (!m) return NULL;
+    view = MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(FmSelect));   /* the handle stays open while we run */
+    return view;
+}
+
+void plat_fm_post_select(const PlatChar *folder, const PlatChar *name) {
+    FmSelect *s = select_map();
+    if (!s || !folder || !name || !name[0]) return;
+    HANDLE mx = shared_lock();
+    wcsncpy_s(s->folder, 1024, folder, _TRUNCATE);
+    wcsncpy_s(s->name, MAX_PATH * 2, name, _TRUNCATE);
+    s->at = GetTickCount64();
+    shared_unlock(mx);
+}
+
+bool plat_fm_take_select(const PlatChar *folder, PlatChar *name, int cap) {
+    FmSelect *s = select_map();
+    if (!s || !folder || cap <= 0) return false;
+    HANDLE mx = shared_lock();
+    bool hit = s->at && GetTickCount64() - s->at < 15000 && _wcsicmp(s->folder, folder) == 0;
+    if (hit) {
+        wcsncpy_s(name, (size_t)cap, s->name, _TRUNCATE);
+        s->at = 0;
+    }
+    shared_unlock(mx);
+    return hit;
+}
+
+bool plat_fm_select_taken(void) {
+    FmSelect *s = select_map();
+    if (!s) return true;
+    HANDLE mx = shared_lock();
+    bool taken = s->at == 0;
+    shared_unlock(mx);
+    return taken;
+}
+
 /* ---- Explorer --------------------------------------------------------------------------------------------- */
 
 /* Explorer's own open verb of a folder, in a class key of ours (Windows has the same values under

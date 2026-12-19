@@ -56,7 +56,8 @@ Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare
 - **Safety and recovery.** The names of processes that lock a file, an elevated helper for one operation,
   the Recycle Bin, previous versions and the cloud file state.
 - **Default file manager.** An opt-in setting that opens folders in Conqueror in place of Explorer
-  (`ConquerorOpen.exe`). It is off by default and one click turns it off.
+  (`ConquerorOpen.exe`). It is off by default and one click turns it off. "Show in folder" of other apps
+  selects the file in Conqueror.
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
 - **Workspaces, plugins and portable mode.** Named sets of tabs and panes (`:workspace`), Lua plugins that add
   commands, columns, previews and sidebar sections after a review (`:plugin`), and a portable mode that keeps all
@@ -72,7 +73,7 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `ConquerorArc.exe` | `src/arc/worker.c`, `src/arc/engine.c` | One archive job in its own process, with `7z.dll` |
 | `ConquerorPlayer.exe` | `src/play/` | Conqueror's own video player (libmpv) and the visualiser |
 | `ConquerorVLC.exe` | `src/plat/win/apps/vlc_helper.c` | The VLC playback helper (LibVLC 3.0) |
-| `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c` | The default file manager launcher |
+| `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
 | `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename |
 | `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
 
@@ -217,7 +218,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `git.c`, `ui_git.c` | Git status of folders, the Git column and the branch in the address bar |
 | `term.c`, `ui_term.c` | The terminal model and the terminal pane (ConPTY) |
 | `hashes.c`, `ui_hashes.c` | File hashes on a worker, and the Hashes sheet |
-| `ui_fm.c` | The default file manager setting (Conqueror side) |
+| `ui_fm.c` | The default file manager setting (Conqueror side), and the "Show in folder" item that the launcher posts |
 | `goz.c` | The goz pipe client (see `docs/notes/goz.md`) |
 
 ### Code editor (`ed/` and `ui_coder*.c`)
