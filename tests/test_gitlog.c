@@ -604,6 +604,38 @@ TEST(log_service) {
     CHECK(l->c[2].files == 1 && l->c[2].ins == 0 && l->c[2].del == 1);   /* third: one line goes from a.txt */
     CHECK(git_log_sizes_want(l, idx, 1));   /* the block is complete: a new one can go */
 
+    /* queries: the details and the files of the second commit, and a ticket that is forgotten */
+    {
+        wchar_t c1[41], c0[41];
+        for (int k = 0; k <= 40; k++) c1[k] = (wchar_t)(unsigned char)l->c[1].oid[k], c0[k] = (wchar_t)(unsigned char)l->c[0].oid[k];
+        const wchar_t *qa[] = { L"show", L"-s", L"--no-color",
+                                L"--format=%H%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%P%x00%B", c1, L"--" };
+        const wchar_t *qb[] = { L"diff-tree", L"-r", L"-M", L"-z", L"--raw", L"--numstat", L"--no-commit-id", c0, c1, L"--" };
+        uint64_t ta = git_query(small_repo, qa, 6, 0), tb = git_query(small_repo, qb, 10, 0);
+        uint64_t tc = git_query(small_repo, qa, 6, 0);
+        CHECK(ta && tb && tc && ta != tb);
+        git_query_forget(tc);
+        GitOutput oa = { 0 }, ob = { 0 };
+        bool fa = true, fb = true, ga = false, gb = false;
+        for (int i = 0; i < 1000 && !(ga && gb); i++) {
+            git_tick();
+            if (!ga) ga = git_query_take(ta, &oa, &fa);
+            if (!gb) gb = git_query_take(tb, &ob, &fb);
+            Sleep(10);
+        }
+        CHECK(ga && gb && !fa && !fb && oa.code == 0 && ob.code == 0);
+        GlDetail g;
+        CHECK(gl_parse_detail(oa.data, oa.len, &g) && !strcmp(g.oid, l->c[1].oid));
+        gl_detail_free(&g);
+        GlChanges ch = { 0 };
+        CHECK(gl_parse_changes(ob.data, ob.len, &ch) && ch.n == 2 && ch.ins == 2 && ch.del == 0);
+        gl_changes_free(&ch);
+        git_output_free(&oa);
+        git_output_free(&ob);
+        for (int i = 0; i < 50; i++) { git_tick(); Sleep(5); }
+        CHECK(!git_query_take(tc, NULL, NULL));   /* forgotten */
+    }
+
     /* A second root during pass 1 cancels the first, with no error. */
     if (big_repo[0]) {
         uint64_t t0 = GetTickCount64();
@@ -638,6 +670,65 @@ TEST(log_service) {
     CHECK(q < 2000);
 }
 
+TEST(detail_and_changes) {
+    /* git show -s --format=%H%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%P%x00%B */
+    static const char d[] = "1111111111111111111111111111111111111111\0Asha Rao\0asha@example.invalid\0" "100\0"
+                            "Ben\0ben@example.invalid\0" "200\0aaaa bbbb\0Subject line\n\nBody one\nBody two\n\n";
+    GlDetail g;
+    CHECK(gl_parse_detail(d, sizeof d - 1, &g));
+    CHECK(!strcmp(g.author, "Asha Rao") && !strcmp(g.email, "asha@example.invalid") && g.at == 100);
+    CHECK(!strcmp(g.committer, "Ben") && !strcmp(g.cemail, "ben@example.invalid") && g.ct == 200);
+    CHECK(!strcmp(g.parents, "aaaa bbbb"));
+    CHECK(!strcmp(g.message, "Subject line\n\nBody one\nBody two"));   /* no breaks at the end */
+    char subj[64];
+    const char *body;
+    gl_message_split(g.message, subj, (int)sizeof subj, &body);
+    CHECK(!strcmp(subj, "Subject line") && !strcmp(body, "Body one\nBody two"));
+    gl_message_split("Only a subject", subj, (int)sizeof subj, &body);
+    CHECK(!strcmp(subj, "Only a subject") && !strcmp(body, ""));
+    gl_detail_free(&g);
+    CHECK(!gl_parse_detail("short", 5, &g));
+
+    /* diff-tree -r -M -z --raw --numstat: a change, a rename, a binary file, an add */
+    static const char c[] =
+        ":100644 100644 aaa bbb M\0src/a.c\0"
+        ":100644 100644 ccc ddd R087\0old/b.c\0new/b.c\0"
+        ":100644 100644 eee fff M\0img.png\0"
+        ":000000 100644 000 ggg A\0docs/n e w.md\0"
+        "3\t1\tsrc/a.c\0"
+        "10\t2\t\0old/b.c\0new/b.c\0"
+        "-\t-\timg.png\0"
+        "7\t0\tdocs/n e w.md\0";
+    GlChanges ch = { 0 };
+    CHECK(gl_parse_changes(c, sizeof c - 1, &ch));
+    CHECK(ch.n == 4);
+    if (ch.n == 4) {
+        CHECK(ch.f[0].status == 'M' && !strcmp(ch.pool + ch.f[0].path, "src/a.c") && ch.f[0].ins == 3 && ch.f[0].del == 1);
+        CHECK(ch.f[1].status == 'R' && !strcmp(ch.pool + ch.f[1].path, "new/b.c") &&
+              !strcmp(ch.pool + ch.f[1].old, "old/b.c") && ch.f[1].ins == 10);
+        CHECK(ch.f[2].flags & GL_FILE_BINARY);
+        CHECK(ch.f[3].status == 'A' && !strcmp(ch.pool + ch.f[3].path, "docs/n e w.md") && ch.f[3].old == 0);
+    }
+    CHECK(ch.ins == 20 && ch.del == 3);
+    static const char u[] = "notes.txt\0src/scratch.c\0";
+    CHECK(gl_add_untracked(u, sizeof u - 1, &ch));
+    CHECK(ch.n == 6 && ch.f[5].status == '?' && !strcmp(ch.pool + ch.f[5].path, "src/scratch.c"));
+    CHECK(!strcmp(gl_path_name("src/scratch.c"), "scratch.c") && !strcmp(gl_path_name("top"), "top"));
+    gl_changes_free(&ch);
+    CHECK(!gl_parse_changes("no tabs here", 12, &ch));
+    gl_changes_free(&ch);
+
+    /* the diff view: the cut and the binary mark */
+    const char *dv = "diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n";
+    bool bin, cut;
+    CHECK(gl_diff_view(dv, strlen(dv), 5000, &bin, &cut) == strlen(dv) && !bin && !cut);
+    size_t k = gl_diff_view(dv, strlen(dv), 2, &bin, &cut);
+    CHECK(cut && k == strlen("diff --git a/x b/x\n@@ -1 +1 @@\n"));
+    const char *bd = "diff --git a/i b/i\nBinary files a/i and b/i differ\n";
+    gl_diff_view(bd, strlen(bd), 5000, &bin, &cut);
+    CHECK(bin && !cut);
+}
+
 static void on_wake(void) {}
 
 int main(void) {
@@ -650,6 +741,7 @@ int main(void) {
     RUN(range);
     RUN(view_and_motion);
     RUN(colours_and_words);
+    RUN(detail_and_changes);
     fx_begin(L"gitlog");
     git_init(on_wake);
     if (git_available()) {

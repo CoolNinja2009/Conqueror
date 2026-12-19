@@ -721,15 +721,28 @@ void git_refresh(const wchar_t *folder) {
 
 #define LOG_BLOCK 256         /* the most hashes in one pass 2 run */
 
-enum { LOG_PASS1 = 1, LOG_SIZES = 2 };
+enum { LOG_PASS1 = 1, LOG_SIZES = 2, LOG_QUERY = 3 };
+
+#define Q_MAX 16              /* the queries that wait */
+#define Q_ARGS 16
+#define Q_CHARS 2048
 
 typedef struct LogJob {
     int kind;
     wchar_t root[ROOT_MAX];
-    uint64_t gen, seq;        /* gen: the pass 1 that the job is for. seq: the number of a size block */
+    uint64_t gen, seq;        /* gen: the pass 1 that the job is for. seq: the number of a size block or a query */
     int n;
     char oid[LOG_BLOCK][41];
 } LogJob;
+
+typedef struct QueryJob {
+    uint64_t ticket;
+    wchar_t root[ROOT_MAX];
+    int argc;
+    int at[Q_ARGS];           /* the start of each argument in buf */
+    wchar_t buf[Q_CHARS];
+    size_t max_bytes;
+} QueryJob;
 
 typedef struct LogResult {
     int kind;
@@ -739,7 +752,10 @@ typedef struct LogResult {
     GlSize *sizes;            /* a size block */
     int n;
     bool failed;
+    GitOutput out;            /* a query */
 } LogResult;
+
+typedef struct QueryDone { uint64_t ticket; GitOutput out; bool failed; } QueryDone;
 
 static struct {
     bool started;
@@ -748,8 +764,10 @@ static struct {
     PlatLock lock;            /* the fields below, to "UI thread only" */
     bool quit;
     volatile long cancel;     /* git_exec of the job in progress reads it */
-    LogJob pass1, sizes;      /* the jobs that wait; pass 1 goes first */
+    LogJob pass1, sizes;      /* the jobs that wait; pass 1 goes first, then the queries */
     bool pass1_set, sizes_set;
+    QueryJob q[Q_MAX];        /* the queries that wait, oldest first */
+    int q_n;
     bool running;             /* the worker does a job now */
     LogResult *res;
     int res_n, res_cap;
@@ -764,6 +782,11 @@ static struct {
     uint64_t size_seq, size_busy;   /* size_busy: the block in flight, 0 when none */
     int req[LOG_BLOCK], req_n;      /* the indexes of that block */
     uint64_t revision;
+    uint64_t q_ticket;              /* the last ticket */
+    QueryDone *done;                /* the results that the UI did not take yet */
+    int done_n, done_cap;
+    uint64_t forgot[32];            /* the tickets to drop when their results come */
+    int forgot_n;
 } L;
 
 static bool is_hex40(const char *s) {
@@ -782,6 +805,7 @@ static void log_post(LogResult *r) {
             plat_unlock(&L.lock);
             gl_free(r->log);
             free(r->sizes);
+            git_output_free(&r->out);
             return;
         }
         L.res = v;
@@ -873,21 +897,43 @@ static void log_sizes(const LogJob *job) {
     log_post(&r);
 }
 
+/* Worker thread: one query. It always posts a result. */
+static void log_query(const QueryJob *q) {
+    LogResult r = { .kind = LOG_QUERY, .seq = q->ticket };
+    wcscpy(r.root, q->root);
+    const wchar_t *args[Q_ARGS];
+    for (int i = 0; i < q->argc; i++) args[i] = q->buf + q->at[i];
+    char err[160];
+    if (!git_exec(q->root, args, q->argc, 30000, q->max_bytes, &L.cancel, &r.out, err, (int)sizeof err)) {
+        r.failed = true;
+        r.out = (GitOutput){ 0 };
+    }
+    log_post(&r);
+}
+
 static unsigned log_worker(void *arg) {
     (void)arg;
     plat_thread_priority(NULL, PLAT_PRIORITY_BELOW_NORMAL);
-    static LogJob job;   /* this thread only */
+    static LogJob job;     /* this thread only */
+    static QueryJob qjob;
     for (;;) {
         plat_lock(&L.lock);
         if (L.quit) { plat_unlock(&L.lock); break; }
-        bool have = true;
+        int have = 1;
         if (L.pass1_set) { job = L.pass1; L.pass1_set = false; }
+        else if (L.q_n) {
+            qjob = L.q[0];
+            memmove(L.q, L.q + 1, sizeof *L.q * (size_t)(L.q_n - 1));
+            L.q_n--;
+            have = 2;
+        }
         else if (L.sizes_set) { job = L.sizes; L.sizes_set = false; }
-        else have = false;
+        else have = 0;
         if (have) { L.running = true; L.cancel = 0; }
         plat_unlock(&L.lock);
         if (!have) { plat_wait(L.ev, PLAT_FOREVER); continue; }
-        if (job.kind == LOG_PASS1) log_pass1(&job);
+        if (have == 2) log_query(&qjob);
+        else if (job.kind == LOG_PASS1) log_pass1(&job);
         else log_sizes(&job);
         plat_lock(&L.lock);
         L.running = false;
@@ -918,8 +964,10 @@ static void log_stop(void) {
     plat_thread_join(L.th, 30000);
     plat_thread_free(L.th);
     plat_event_free(L.ev);
-    for (int i = 0; i < L.res_n; i++) { gl_free(L.res[i].log); free(L.res[i].sizes); }
+    for (int i = 0; i < L.res_n; i++) { gl_free(L.res[i].log); free(L.res[i].sizes); git_output_free(&L.res[i].out); }
     free(L.res);
+    for (int i = 0; i < L.done_n; i++) git_output_free(&L.done[i].out);
+    free(L.done);
     gl_free(L.log);
     free(L.sized_at);
     memset(&L, 0, sizeof L);
@@ -984,6 +1032,88 @@ uint64_t git_log_sized_at(int idx) {
 
 uint64_t git_log_revision(void) { return L.revision; }
 
+/* UI thread: keeps the result of a query for git_query_take, or frees it when its ticket was forgotten. */
+static void query_done(LogResult *r) {
+    for (int k = 0; k < L.forgot_n; k++)
+        if (L.forgot[k] == r->seq) {
+            L.forgot[k] = L.forgot[--L.forgot_n];
+            git_output_free(&r->out);
+            return;
+        }
+    if (L.done_n == L.done_cap) {
+        int cap = L.done_cap ? L.done_cap * 2 : 8;
+        QueryDone *v = realloc(L.done, sizeof *v * (size_t)cap);
+        if (!v) { git_output_free(&r->out); return; }
+        L.done = v;
+        L.done_cap = cap;
+    }
+    if (L.done_n >= 64) {   /* results that nobody takes: drop the oldest */
+        git_output_free(&L.done[0].out);
+        memmove(L.done, L.done + 1, sizeof *L.done * (size_t)(L.done_n - 1));
+        L.done_n--;
+    }
+    L.done[L.done_n++] = (QueryDone){ r->seq, r->out, r->failed };
+}
+
+uint64_t git_query(const wchar_t *root, const wchar_t *const *args, int argc, size_t max_bytes) {
+    if (!root || !root[0] || wcslen(root) >= ROOT_MAX || argc < 1 || argc > Q_ARGS) return 0;
+    if (!log_start()) return 0;
+    QueryJob q = { .argc = argc, .max_bytes = max_bytes ? max_bytes : (size_t)8 << 20 };
+    wcscpy(q.root, root);
+    int at = 0;
+    for (int i = 0; i < argc; i++) {
+        size_t n = wcslen(args[i]);
+        if (at + (int)n + 1 > Q_CHARS) return 0;
+        q.at[i] = at;
+        memcpy(q.buf + at, args[i], sizeof(wchar_t) * (n + 1));
+        at += (int)n + 1;
+    }
+    q.ticket = ++L.q_ticket;
+    uint64_t dropped = 0;
+    plat_lock(&L.lock);
+    if (L.q_n == Q_MAX) {
+        dropped = L.q[0].ticket;
+        memmove(L.q, L.q + 1, sizeof *L.q * (size_t)(Q_MAX - 1));
+        L.q_n--;
+    }
+    L.q[L.q_n++] = q;
+    plat_unlock(&L.lock);
+    plat_event_set(L.ev);
+    if (dropped) {   /* the dropped query gives failed */
+        LogResult r = { .kind = LOG_QUERY, .seq = dropped, .failed = true };
+        query_done(&r);
+    }
+    return q.ticket;
+}
+
+bool git_query_take(uint64_t ticket, GitOutput *out, bool *failed) {
+    for (int i = 0; i < L.done_n; i++) {
+        if (L.done[i].ticket != ticket) continue;
+        if (out) *out = L.done[i].out;
+        else git_output_free(&L.done[i].out);
+        if (failed) *failed = L.done[i].failed;
+        L.done[i] = L.done[--L.done_n];
+        return true;
+    }
+    return false;
+}
+
+void git_query_forget(uint64_t ticket) {
+    if (!ticket) return;
+    if (git_query_take(ticket, NULL, NULL)) return;
+    plat_lock(&L.lock);
+    for (int i = 0; i < L.q_n; i++)
+        if (L.q[i].ticket == ticket) {   /* not started: remove it */
+            memmove(L.q + i, L.q + i + 1, sizeof *L.q * (size_t)(L.q_n - i - 1));
+            L.q_n--;
+            plat_unlock(&L.lock);
+            return;
+        }
+    plat_unlock(&L.lock);
+    if (L.forgot_n == (int)(sizeof L.forgot / sizeof L.forgot[0])) L.forgot_n--;   /* the oldest result stays */
+    L.forgot[L.forgot_n++] = ticket;
+}
+
 /* UI thread, from git_tick. */
 static bool log_tick(void) {
     if (!L.started) return false;
@@ -993,14 +1123,19 @@ static bool log_tick(void) {
     if (n) {
         res = malloc(sizeof *res * (size_t)n);
         if (res) memcpy(res, L.res, sizeof *res * (size_t)n);
-        else for (int i = 0; i < n; i++) { gl_free(L.res[i].log); free(L.res[i].sizes); }
+        else for (int i = 0; i < n; i++) { gl_free(L.res[i].log); free(L.res[i].sizes); git_output_free(&L.res[i].out); }
         L.res_n = 0;
     }
     plat_unlock(&L.lock);
-    bool changed = false;
+    bool changed = false, queried = false;   /* a query result wakes the UI but is not a new log revision */
     uint64_t now = plat_ticks_ms();
     for (int i = 0; res && i < n; i++) {
         LogResult *r = &res[i];
+        if (r->kind == LOG_QUERY) {
+            query_done(r);
+            queried = true;
+            continue;
+        }
         if (r->kind == LOG_PASS1) {
             if (r->gen != L.want_gen) { gl_free(r->log); continue; }   /* an old generation */
             gl_free(L.log);
@@ -1043,5 +1178,5 @@ static bool log_tick(void) {
     }
     free(res);
     if (changed) L.revision++;
-    return changed;
+    return changed || queried;
 }

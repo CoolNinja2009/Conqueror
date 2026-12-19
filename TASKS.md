@@ -607,7 +607,7 @@ dependencies). No `unsafe` outside its Windows-API module.
 - [x] `[claude]` **Git timeline 1: the strip.** The log model (`src/gitlog.c`), a general run of `git.exe` in `src/git.c`,
   the strip between the command bar and the file list, the lens (the Dock effect), the peek card, the axis input,
   `:timeline`, the setting and the saved range. Design: `docs/superpowers/specs/2026-12-19-git-timeline-design.md`.
-- [ ] `[claude]` **Git timeline 2: the large view.** The panel of 80% of the window that the strip grows into, the top
+- [x] `[claude]` **Git timeline 2: the large view.** The panel of 80% of the window that the strip grows into, the top
   band with the scope switch and the author chips, the commit column, the files column and the diff pane. Same design.
 - [ ] `[claude]` **Git timeline 3: commit edits.** "Edit message", "Edit author" and "Squash into previous" with
   `git commit-tree` and `git update-ref` only (`src/gitedit.c`), the refusals, the confirm sheet, the flash and Undo.

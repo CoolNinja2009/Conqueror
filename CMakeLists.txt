@@ -224,6 +224,7 @@ add_executable(Conqueror WIN32
     src/ui_quick.c
     src/ui_git.c
     src/ui_timeline.c
+    src/ui_gitdiff.c
     src/ui_term.c
     src/ui_hashes.c
     src/ui_details.c

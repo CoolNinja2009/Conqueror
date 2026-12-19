@@ -721,3 +721,223 @@ bool tl_axis_step(TlAxis *a, double now, float dt, bool reduced, double tmin, do
     }
     return anim;
 }
+
+/* ---- The large view: one commit ---- */
+
+bool gl_parse_detail(const char *data, size_t len, GlDetail *out) {
+    memset(out, 0, sizeof *out);
+    if (!data || len < 41) return false;
+    char *b = malloc(len + 1);
+    if (!b) return false;
+    memcpy(b, data, len);
+    b[len] = 0;
+    char *f[9];
+    size_t at = 0;
+    for (int i = 0; i < 9; i++) {
+        if (at > len) { free(b); return false; }
+        f[i] = b + at;
+        if (i == 8) break;
+        char *z = memchr(b + at, 0, len - at);
+        if (!z) { free(b); return false; }
+        at = (size_t)(z - b) + 1;
+    }
+    if (strlen(f[0]) != 40) { free(b); return false; }
+    memcpy(out->oid, f[0], 41);
+    out->author = f[1], out->email = f[2], out->committer = f[4], out->cemail = f[5], out->parents = f[7];
+    out->at = strtoll(f[3], NULL, 10);
+    out->ct = strtoll(f[6], NULL, 10);
+    char *m = f[8];
+    size_t n = strlen(m);
+    while (n && (m[n - 1] == '\n' || m[n - 1] == '\r' || m[n - 1] == ' ')) m[--n] = 0;
+    out->message = m;
+    out->buf = b;
+    return true;
+}
+
+void gl_detail_free(GlDetail *d) {
+    if (!d) return;
+    free(d->buf);
+    memset(d, 0, sizeof *d);
+}
+
+void gl_message_split(const char *msg, char *subject, int scap, const char **body) {
+    if (scap > 0) subject[0] = 0;
+    if (body) *body = "";
+    if (!msg) return;
+    const char *nl = strchr(msg, '\n');
+    size_t n = nl ? (size_t)(nl - msg) : strlen(msg);
+    if (n && msg[n - 1] == '\r') n--;
+    if (scap > 0) {
+        if (n >= (size_t)scap) n = (size_t)scap - 1;
+        memcpy(subject, msg, n);
+        subject[n] = 0;
+    }
+    if (!nl || !body) return;
+    const char *b = nl + 1;
+    while (*b == '\n' || *b == '\r') b++;
+    *body = b;
+}
+
+static uint32_t ch_str(GlChanges *c, const char *s, size_t n) {
+    if (!c->pool) {
+        c->pool_cap = 256;
+        c->pool = malloc(c->pool_cap);
+        if (!c->pool) return 0;
+        c->pool[0] = 0;
+        c->pool_len = 1;
+    }
+    if (c->pool_len + n + 1 > c->pool_cap) {
+        uint32_t cap = c->pool_cap;
+        while (c->pool_len + n + 1 > cap) cap *= 2;
+        char *p = realloc(c->pool, cap);
+        if (!p) return 0;
+        c->pool = p;
+        c->pool_cap = cap;
+    }
+    uint32_t off = c->pool_len;
+    memcpy(c->pool + off, s, n);
+    c->pool[off + n] = 0;
+    c->pool_len += (uint32_t)n + 1;
+    return off;
+}
+
+static GlFile *ch_add(GlChanges *c) {
+    if (c->n == c->cap) {
+        int cap = c->cap ? c->cap * 2 : 16;
+        GlFile *f = realloc(c->f, sizeof *f * (size_t)cap);
+        if (!f) return NULL;
+        c->f = f;
+        c->cap = cap;
+    }
+    GlFile *f = &c->f[c->n++];
+    memset(f, 0, sizeof *f);
+    return f;
+}
+
+/* The next 0-terminated token of data at *at, or NULL at the end. */
+static const char *ztok(const char *data, size_t len, size_t *at, size_t *n) {
+    if (*at >= len) return NULL;
+    const char *s = data + *at;
+    const char *z = memchr(s, 0, len - *at);
+    size_t k = z ? (size_t)(z - s) : len - *at;
+    *n = k;
+    *at += k + 1;
+    return s;
+}
+
+bool gl_parse_changes(const char *data, size_t len, GlChanges *out) {
+    if (!data) return false;
+    int first = out->n, stat = 0;   /* stat: the next file for a numstat record */
+    size_t at = 0, n;
+    const char *t;
+    while ((t = ztok(data, len, &at, &n)) != NULL) {
+        if (n == 0) continue;
+        if (t[0] == ':') {   /* raw: ":m1 m2 h1 h2 S[score]" then the path (and the new path for R and C) */
+            const char *sp = t + n;
+            while (sp > t && sp[-1] != ' ') sp--;
+            char st = *sp;
+            size_t pn, qn;
+            const char *p = ztok(data, len, &at, &pn);
+            if (!p) return false;
+            GlFile *f = ch_add(out);
+            if (!f) return false;
+            f->status = st;
+            if (st == 'R' || st == 'C') {
+                const char *q = ztok(data, len, &at, &qn);
+                if (!q) return false;
+                f->old = ch_str(out, p, pn);
+                f->path = ch_str(out, q, qn);
+            } else {
+                f->path = ch_str(out, p, pn);
+            }
+            continue;
+        }
+        /* numstat: "ins\tdel\tpath", or "ins\tdel\t" and then the old and the new path */
+        const char *tab1 = memchr(t, '\t', n);
+        const char *tab2 = tab1 ? memchr(tab1 + 1, '\t', (size_t)(t + n - tab1 - 1)) : NULL;
+        if (!tab2) return false;
+        bool bin = t[0] == '-';
+        int32_t ins = bin ? 0 : (int32_t)strtol(t, NULL, 10);
+        int32_t del = bin ? 0 : (int32_t)strtol(tab1 + 1, NULL, 10);
+        const char *path = tab2 + 1;
+        size_t plen = (size_t)(t + n - path);
+        if (plen == 0) {   /* a rename: the old and the new path follow */
+            size_t on, nn;
+            if (!ztok(data, len, &at, &on)) return false;
+            path = ztok(data, len, &at, &nn);
+            if (!path) return false;
+            plen = nn;
+        }
+        GlFile *f = NULL;
+        if (first + stat < out->n) {
+            f = &out->f[first + stat];
+            if (strlen(out->pool + f->path) != plen || memcmp(out->pool + f->path, path, plen)) {
+                f = NULL;   /* not in the same order: find it by its path */
+                for (int i = first; i < out->n; i++) {
+                    const char *pp = out->pool + out->f[i].path;
+                    if (strlen(pp) == plen && !memcmp(pp, path, plen)) { f = &out->f[i]; break; }
+                }
+            }
+        } else {   /* numstat with no raw part */
+            f = ch_add(out);
+            if (!f) return false;
+            f->status = 'M';
+            f->path = ch_str(out, path, plen);
+        }
+        stat++;
+        if (!f) continue;
+        f->ins = ins, f->del = del;
+        if (bin) f->flags |= GL_FILE_BINARY;
+        out->ins += ins, out->del += del;
+    }
+    return true;
+}
+
+bool gl_add_untracked(const char *data, size_t len, GlChanges *out) {
+    if (!data) return false;
+    size_t at = 0, n;
+    const char *t;
+    while ((t = ztok(data, len, &at, &n)) != NULL) {
+        if (!n) continue;
+        GlFile *f = ch_add(out);
+        if (!f) return false;
+        f->status = '?';
+        f->path = ch_str(out, t, n);
+    }
+    return true;
+}
+
+void gl_changes_free(GlChanges *c) {
+    if (!c) return;
+    free(c->f);
+    free(c->pool);
+    memset(c, 0, sizeof *c);
+}
+
+const char *gl_path_name(const char *path) {
+    const char *s = strrchr(path, '/');
+    return s ? s + 1 : path;
+}
+
+size_t gl_diff_view(const char *data, size_t len, int max_lines, bool *binary, bool *cut) {
+    if (binary) *binary = false;
+    if (cut) *cut = false;
+    if (!data) return 0;
+    int lines = 0;
+    size_t i = 0;
+    while (i < len) {
+        const char *s = data + i;
+        const char *nl = memchr(s, '\n', len - i);
+        size_t n = nl ? (size_t)(nl - s) : len - i;
+        if ((n >= 13 && !memcmp(s, "Binary files ", 13)) || (n >= 16 && !memcmp(s, "GIT binary patch", 16))) {
+            if (binary) *binary = true;
+        }
+        lines++;
+        i += n + (nl ? 1 : 0);
+        if (lines >= max_lines && i < len) {
+            if (cut) *cut = true;
+            return i;
+        }
+    }
+    return len;
+}

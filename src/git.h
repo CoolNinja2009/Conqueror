@@ -110,4 +110,15 @@ uint64_t git_log_sized_at(int idx);
 /* Goes up when a log or a block of sizes arrives. */
 uint64_t git_log_revision(void);
 
+/* Queries: one run of git on the log thread, for the large view of the timeline (the message of a commit, its
+ * files, the diff of one file). A query runs after a pass 1 and before a size block. At most 16 queries wait; a
+ * 17th drops the oldest one, which then gives failed. At most 16 arguments of 2,048 characters in all. Gives a
+ * ticket (0 when the query cannot start). UI thread. */
+uint64_t git_query(const wchar_t *root, const wchar_t *const *args, int argc, size_t max_bytes);
+/* True when the query of the ticket is done: *out gets its output (the caller frees it with git_output_free) and
+ * *failed is true when git did not run to its end. The ticket is then forgotten. False while it runs. UI thread. */
+bool git_query_take(uint64_t ticket, GitOutput *out, bool *failed);
+/* Forgets a ticket that the caller does not need now (its result is freed when it comes). UI thread. */
+void git_query_forget(uint64_t ticket);
+
 #endif

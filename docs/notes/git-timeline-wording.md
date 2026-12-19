@@ -46,4 +46,23 @@ style: short, plain, sentence case, no "please".
 | Toast: not in a repository | This folder is not in a Git repository. |
 | Toast: no git.exe | Git is not installed. Conqueror needs git.exe on the search path. |
 | Toast: copy | Hash copied; Message copied |
-| Toast: large view (task 1 only) | The large view is not ready. |
+
+## The large view
+
+| Place | Words |
+|---|---|
+| Title | Timeline |
+| Scope switch | Repository, This folder |
+| Author chip (screen reader) | Show only <name> |
+| Close button (tooltip) | Close the large view |
+| Committer line | Committed by <name>, <age> |
+| Hash button (tooltip) | Copy hash |
+| Chips | <branch>, <tag>, Merge, Not pushed |
+| Move buttons | Older, Newer |
+| Work tree | Not committed; "N modified, N new"; The changes in the work tree, against HEAD. |
+| Files header | 1 file changed, N files changed |
+| File states (screen reader) | Added, Modified, Deleted, Renamed, Not tracked, Type changed |
+| Diff pane | Show all; Binary file. No text diff.; No changes. |
+| Errors | Git could not read the message.; Git could not read the files.; Git could not read this diff. |
+| No files | This commit changes no files.; No changes that are not committed. |
+| Double-click on a deleted file | This file is not on the disk now. |

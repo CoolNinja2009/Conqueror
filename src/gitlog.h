@@ -162,4 +162,49 @@ void tl_axis_drag(TlAxis *a, float dx, float dt_ms, float width);
  * that the caller asks for the next frame. With reduced, k and the view change at once and there is no inertia. */
 bool tl_axis_step(TlAxis *a, double now, float dt, bool reduced, double tmin, double tmax);
 
+/* ---- The large view: one commit (docs/superpowers/specs/2026-12-19-git-timeline-design.md) ---- */
+
+/* The details of one commit, from git show -s --format=%H%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%P%x00%B.
+ * The strings point into buf. The message has no line breaks at its end. */
+typedef struct GlDetail {
+    char oid[41];
+    const char *author, *email, *committer, *cemail, *parents, *message;
+    int64_t at, ct;
+    char *buf;
+} GlDetail;
+bool gl_parse_detail(const char *data, size_t len, GlDetail *out);
+void gl_detail_free(GlDetail *d);
+/* The subject (the first line) and the body (the text after the first empty line) of a message. */
+void gl_message_split(const char *msg, char *subject, int scap, const char **body);
+
+enum { GL_FILE_BINARY = 1 };
+/* One changed file. status: 'A', 'M', 'D', 'R', 'C', 'T' or '?' (not tracked). path and old are offsets in
+ * GlChanges.pool; old is 0 when the file has no old name. */
+typedef struct GlFile {
+    char status;
+    uint8_t flags;
+    int32_t ins, del;
+    uint32_t path, old;
+} GlFile;
+
+typedef struct GlChanges {
+    GlFile *f;
+    int n, cap;
+    char *pool;                /* offset 0 is an empty string */
+    uint32_t pool_len, pool_cap;
+    int32_t ins, del;          /* the sums */
+} GlChanges;
+/* The output of git diff-tree (or git diff) -r -M -z --raw --numstat. Appends to out. False when it is not that
+ * output. */
+bool gl_parse_changes(const char *data, size_t len, GlChanges *out);
+/* The output of git ls-files -z --others --exclude-standard: appends each file with status '?'. */
+bool gl_add_untracked(const char *data, size_t len, GlChanges *out);
+void gl_changes_free(GlChanges *c);
+/* The name part of a path (the text after the last "/"). */
+const char *gl_path_name(const char *path);
+
+/* A diff text for the diff pane: binary is true for a binary file; the text is cut after max_lines lines (*cut
+ * is then true). Gives the length to show. */
+size_t gl_diff_view(const char *data, size_t len, int max_lines, bool *binary, bool *cut);
+
 #endif

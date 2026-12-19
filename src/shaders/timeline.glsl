@@ -10,7 +10,8 @@
 //   c = shape, stroke, extra1, extra2
 // Shapes: 0 filled capsule, 1 outline capsule, 2 dot, 3 diamond, 4 ring (outline capsule), 5 line with faded ends
 // (extra1 = the fade length; extra2 = flags: 1 dotted, 2 no fade at the left end, 4 no fade at the right end),
-// 6 glow (a soft capsule, extra1 = the radius of the glow), 7 bright line (a horizontal light, its peak in the middle).
+// 6 glow (a soft capsule, extra1 = the radius of the glow), 7 bright line (a horizontal light, its peak in the middle),
+// 8 column (a box with square corners that fades to 25% at its top: the area chart of the large view).
 layout(set = BARE_PARAMS_SET, binding = 0) uniform Params { vec4 res; };   // canvas width, height (pixels), -, -
 
 #ifdef BARE_VERTEX
@@ -77,6 +78,9 @@ void main() {
     } else if (shape == 7) {
         float x = p.x / max(h.x, 1.0);
         a = exp(-x * x * 4.0) * cover(abs(p.y) - h.y);
+    } else if (shape == 8) {
+        float t = clamp((p.y + h.y) / (2.0 * h.y), 0.0, 1.0);   // 0 at the top, 1 at the bottom
+        a = cover(abs(p.x) - h.x) * cover(abs(p.y) - h.y) * (0.25 + 0.75 * t);
     }
     a *= v_col.a;
     o_color = vec4(v_col.rgb * a, a);

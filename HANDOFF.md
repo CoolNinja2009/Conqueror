@@ -156,6 +156,26 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-19, claude, Git timeline 2: the large view (Milestone 14)
+- The large view: a panel of 80% of the window that grows out of the strip in 260 ms (the content has its final
+  place, and the panel that grows shows more of it), with a 45% scrim. Esc, the close button or a click on the scrim
+  closes it. It is a sheet for the key gate (`ui_timeline_menu_open`).
+- Top band: the title, the repository, the branch chip, the scope switch (Repository, This folder: `git rev-list HEAD
+  -- <folder>` gives a mask of the commits), the five authors near the view (a click dims the other authors).
+- Axis: the same axis as the strip (`TL.in_big`), 172 px high, marks of 10 to 34 px and 90 px in the lens, a faint
+  area chart (shape 8 in `timeline.glsl`), and a ring and a line on the selected commit. A click selects a commit.
+- `src/ui_gitdiff.c`: the files column and the diff pane (a read-only `bare_editor` with tints; 5,000 lines, then
+  "Show all"). A double-click on a file closes the view and selects the file in the tab. The work tree (Now) shows
+  `git diff HEAD` and the untracked files. A cache keeps the last 32 commits.
+- `src/git.c`: `git_query`, `git_query_take`, `git_query_forget`: one git run on the log thread (after a pass 1,
+  before a size block). `src/gitlog.c`: `gl_parse_detail`, `gl_message_split`, `gl_parse_changes` (raw and numstat
+  with -z), `gl_add_untracked`, `gl_diff_view`. Tests in `tests/test_gitlog.c` (also a real query).
+- Keys: Left and Right select the older and newer commit, Up and Down the file, Esc closes.
+- Checked: the build has no warnings. ctest gitlog, git, commands, check_plat pass. Captures on the fixture in
+  Normal and Liquid: the grow motion, the open view, the lens, Now, the author and scope filters, a file click, and a
+  double-click that opened `src` with `m13.c` selected.
+- Open: task 3 (the commit edits). The large view has no edit buttons yet.
+
 ## 2026-12-19, claude, Git timeline 1: the strip (Milestone 14)
 - Design: `docs/superpowers/specs/2026-12-19-git-timeline-design.md` (approved by the owner), the mockup next to it,
   and the plan `docs/plans/m14-git-timeline-strip.md`. Words: `docs/notes/git-timeline-wording.md`.
