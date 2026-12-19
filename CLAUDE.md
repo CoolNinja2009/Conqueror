@@ -22,8 +22,9 @@ This map is only useful when it is correct. All agents must keep it correct.
 
 Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare`). The main features are:
 
-- **Two appearances.** Liquid (glass, a Home dashboard, a floating dock) and Normal (the Windows 11 Explorer
-  layout). Both follow the Windows theme, accent colour, reduced motion and high contrast.
+- **Three appearances.** Liquid uses glass and Normal uses the Windows 11 Explorer layout. Both follow the Windows theme and accent colour.
+  Nexus (`:appearance nexus`) has a dark workspace, a storage gauge, folder tiles, file cards and an Inspect pane.
+  All three respect reduced motion and high contrast.
 - **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up (also the mouse side buttons), a
   breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a folder tree under
   drives and pins (chevrons), a Recent section of the folders opened last, This PC, saved folder views (a layout
@@ -46,6 +47,8 @@ Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare
 - **Media.** Video posters and lengths, watch history with Continue watching, and mpv, VLC or Conqueror
   Player (`ConquerorPlayer.exe`, libmpv with an audio visualiser). Cover art for songs: from the file, a picture
   next to it, the internet, or "Add cover art" in the right-click menu.
+- **Document previews (Alt+P, Windows x64).** Page one of a PDF, a presentation cover or an Office or OpenDocument excerpt.
+  Enter and double-click use the default app.
 - **Quick look (Space).** Images, PDF and Office through preview handlers, fonts, audio, archives and text.
   It also has a metadata editor (EXIF, IPTC, ID3) and a batch image convert and resize.
 - **Code editor (`:coder`).** Tree-sitter syntax colours, find and replace in folders (PCRE2), a diff, a hex
@@ -80,6 +83,7 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | Program | Source | Job |
 |---|---|---|
 | `Conqueror.exe` | `src/main.c` and all of `src/` | The file manager |
+| `ConquerorDoc.exe` | `src/doc_worker.c`, `src/plat/win/apps/doc_pdf.c` | One document preview with miniz or PDFium |
 | `ConquerorArc.exe` | `src/arc/worker.c`, `src/arc/engine.c` | One archive job in its own process, with `7z.dll` |
 | `ConquerorPlayer.exe` | `src/play/` | Conqueror's own video player (libmpv) and the visualiser |
 | `ConquerorVLC.exe` | `src/plat/win/apps/vlc_helper.c` | The VLC playback helper (LibVLC 3.0) |
@@ -125,13 +129,13 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 |---|---|
 | `main.c` | The window, the frame loop, global shortcuts and the command line (`Conqueror [folder]`) |
 | `app.h` | The shared app state (`App`, `Tab`) that all `ui_*.c` files use |
-| `look.c` | The two appearances: colours, glass, motion and shared small widgets |
+| `look.c` | Liquid, Normal and Nexus: style changes between frames, colours, glass, motion and shared widgets |
 | `ui_chrome.c` | The tab strip, the window buttons, the tool bar and the address field |
-| `ui_panels.c` | The main panel, the dock, the command bar, the status line, the menus and the preview pane |
-| `ui_side.c` | The navigation pane: Home, Recent (the last folders, from `history.c`), pins, This PC, drives, Network, and the folder tree under drives and pins |
+| `ui_panels.c` | The main panel, dock, command bar, status line, menus and preview pane (Inspect in Nexus) |
+| `ui_side.c` | The navigation pane: Home, Recent, pins, This PC, drives, Network, the folder tree, Nexus storage rings and tag filters |
 | `side_tree.c` | The model of the sidebar folder tree: open nodes, subfolders read on a worker, natural sort |
 | `ui_home.c` | The Home dashboard (Liquid) |
-| `ui_files.c` | The file list: details, list, content, thumbnails, group headings, check boxes, folder states, This PC |
+| `ui_files.c` | The file list: details, list, content, thumbnails, group headings, check boxes, folder states, This PC, Nexus folder tiles and file previews |
 | `ui_nav.c` | Keyboard movement in the sidebar, Home, This PC and the menus |
 | `ui_edges.c` | Panel edges that the user drags |
 | `ui_tabdock.c` | Tabs that the user drags in the tab bar and between windows |
@@ -211,6 +215,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | File | Job |
 |---|---|
 | `media.c` | Video lengths, with a cache |
+| `doc_preview.c`, `doc_preview.h` | Preview process, pipe replies and the selected page or excerpt |
+| `doc_worker.c` | Reads the selected document, extracts Office and OpenDocument text and requests PDF page one |
 | `posters.c` | Video posters when Windows and Bare cannot make a thumbnail |
 | `covers.c` | Cover art for songs: online search, pictures next to songs, covers that the user chose (cache) |
 | `player.c` | mpv or the VLC helper, followed over JSON IPC (resume points) |
@@ -300,6 +306,7 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 | `launch`, `proc`, `worker`, `pty` | Open items, processes and the registry, helper processes, ConPTY |
 | `link` | Shortcut files (.lnk) that Create shortcut, Paste shortcut and an Alt drop make |
 | `pipe_client`, `player_ipc`, `player_window` | Named pipes, the player pipe and the player windows |
+| `plat_doc_pdf.h`, `win/apps/doc_pdf.c` | PDFium rendering for the document preview helper |
 | `media`, `quick`, `hash`, `http` | Media properties, preview handlers and codecs, BCrypt hashes and P-256 signatures, WinHTTP |
 | `safety`, `fm`, `hotkey` | Restart Manager, Recycle Bin, shadow copies, default file manager, hotkeys |
 | `ui`, `window` | UI requests outside the window, the window place on the screen |

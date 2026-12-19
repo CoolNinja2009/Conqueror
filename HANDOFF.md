@@ -3,151 +3,6 @@
 Newest entry first. After each task, add an entry so the next agent can carry on without asking.
 
 ```
-## 2026-12-18, claude, Fix: the visualiser did not show for some songs (owner report)
-- Cause: mpv gives the changes of `track-list` and `idle-active` in the order in which the player observes them, not
-  in the order in which they occur. When the two changes of a new song came in one batch of events,
-  `vis_tracks_changed` ran with the old `P.idle` (true), and `update` in `src/play/vis.c` cleared `audio_only`. No
-  second track list comes, so the window stayed black (the video window of mpv, with the controls) for that song.
-- Fix: `update` only reads `P.idle`. The new `vis_idle_changed` (`on_property` in `src/play/play.c` calls it for
-  `idle-active`) clears `audio_only` when mpv becomes idle, and decides again with the new value.
-- Checked: a test stops the window thread while mpv loads a song through its IPC pipe, so all events come in one
-  batch. The old player fails in 4 of 4 runs. The new player shows the visualiser in 5 of 5 runs, and keeps it off
-  for a video. A song on the command line: 4 of 4 runs. ConquerorPlayer builds in `build-m4-audiovis`.
-- Open: the owner also saw a black window after the player was in the background. A minimize and restore test showed
-  no second fault (before and after the fix). If the black window comes again, start the player with
-  `CONQUEROR_VIS_STATS=<file>`: no line in the file means that the visualiser is not active.
-
-## 2026-12-18, claude, Fix: song thumbnails flashed every 5 seconds (owner report)
-- Cause: since 0bccdcf, a song tile asks Bare for the Windows picture of the file first. For a song with no picture in
-  it, Bare tries again each 5 seconds; during each try the tile showed the icon in place of the cover from the cache,
-  and Windows read the song file again. A recording at 20 frames each second showed the flash at frames 102, 212
-  and 318. Playing a song writes nothing in the music folder (a FileSystemWatcher on F:\Music saw 0 events).
-- Fix: `ui_song_picture` in `src/ui_files.c` (declared in `src/app.h`) keeps the songs whose file has no picture
-  (key: path, size, time and picture size) and does not ask Bare again. The tiles and Quick look use it.
-- Checked: the same recording after the fix shows no change of three tiles for 16 seconds. Tests `covers`, `quick`,
-  `commands`, `check_plat` pass.
-
-## 2026-12-18, claude, Cover art: "Add cover art", smarter song matching, covers that songs already have (owner request)
-- Add cover art: the right-click menu of songs (all items songs) has "Add cover art…", or "Change cover art…" and
-  "Remove cover art" when a song has a chosen cover. Commands `:cover add` and `:cover remove` (`UC_COVER_ADD`,
-  `UC_COVER_REMOVE` in `src/ui_commands.c`, `cover_art()`; rows in `src/ui_context.c`). The picture dialog takes any
-  picture; `covers_set_own` copies a JPEG or PNG into the cache, or converts another format to a JPEG of 1200
-  pixels or less (`plat_image_write`). Music files do not change. A chosen cover wins everywhere (player, tiles,
-  Quick look), also when the online search is off.
-- Smarter matching (`src/covers.c`): the owner's "Mask off-Future.mp3" and "My Ordinary Life but slowed at best part
-  [uKLSYlms_-s].mp3" were not found. New: `covers_clean` (removes "official audio" and similar, cuts at "slowed",
-  "sped up", "reverb", "nightcore", "8d" and the words after them; no duration check for such a version), loose keys
-  (`CoverSong.loose`: the words in any order, checked word by word against the title and artist of each result),
-  video ids in square brackets are removed, en and em dashes split artist and title. Details in section 2 of the
-  design.
-- Covers that songs already have: the tiles of songs show the picture that Windows gives (the cover in the file)
-  before the cache. `covers_beside`: `<song>.jpg/.jpeg/.png/.webp`, then cover, folder, front, album. The player
-  uses it when mpv has no cover track (mpv already loads most of these names as a cover track itself);
-  `covers_readable` makes a JPEG copy of WebP and other formats for the player. Order: chosen cover, cover in the
-  file, picture next to the song, cover from the internet.
-- Changed: `src/covers.c`, `src/covers.h`, `src/play/vis.c`, `src/ui_files.c`, `src/ui_quick.c`,
-  `src/ui_commands.c`, `src/ui_commands.h`, `src/ui_context.c`, `tests/test_covers.c`, the design,
-  `docs/notes/media-wording.md`, `docs/notes/commands.md`, `CLAUDE.md`.
-- Checked: Debug build with no new warnings (a C4244 in `vis_dsp.c` is another session's uncommitted change). Tests
-  `covers` (206 checks), `vis`, `commands`, `check_plat` pass. The live run found both songs of the owner (The Living
-  Tombstone and Future covers, checked by eye). Real player, muted: a chosen cover wins over the cover in the file,
-  and a WebP next to the song shows. Conqueror thumbnails: the cover in the file, a chosen cover, a WebP next to the
-  song and no cover all show correctly; the menu rows are correct; Remove cover art works.
-- Open: the Windows picture dialog itself was not driven by a test (the same `plat_shell_pick` as the Change icon
-  sheet). The details view does not show covers.
-
-## 2026-12-18, claude, Online cover art for the player and the file list (requested by the owner)
-- Design: `docs/superpowers/specs/2026-12-18-cover-art-design.md`. The owner chose: no writes to music files (the
-  player shows the found cover as if the song had one), no AcoustID, no spotdl. The setting is on by default.
-- New files:
-  - `src/plat/plat_http.h`, `src/plat/win/http.c`: an HTTPS GET with WinHTTP (10-second timeout, size limit).
-  - `src/json.c`, `src/json.h`: a small JSON reader.
-  - `src/covers.c`, `src/covers.h`: the song key (tags, then the file name), the normalise and match rules, iTunes,
-    Deezer and MusicBrainz with the Cover Art Archive, the cache in `<state>\covers\` (`k-` pictures, `f-` file
-    records, `n-` "not found" for 7 days), the setting (`covers\settings.txt`) and the worker thread.
-  - `cmake/covers.cmake` (library `conq_covers`, test `covers`), `tests/test_covers.c` (no network;
-    `CONQUEROR_COVERS_LIVE=1` asks the real sources).
-- Changed: `CMakeLists.txt` (one include line), `src/play/vis.c` (the search after a load of a local song with no
-  album art track; the found picture is the cover of the visualiser; "No cover art found for this song online."),
-  `src/ui_files.c` (song tiles show the cached cover), `src/ui_quick.c` (Quick look of a song), `src/ui_settings.c`
-  (Playback card: "Find cover art online").
-- Match rule: with an artist, the artist and the title must match (equal, or one contains the other); the duration
-  only picks the nearest result (a radio edit gets the album cover). With no artist, the title must be equal and the
-  duration within 10 seconds.
-- Found while testing: the Deezer API gives an empty list for each search in India (`/infos` says `"open":false`),
-  so an empty Deezer list does not count as an answer. MusicBrainz sheds load with 503 and `Retry-After: 1`: one
-  more try after 1.5 seconds.
-- Checked: Debug build of Conqueror and ConquerorPlayer with no warnings. Tests `covers`, `vis` and `check_plat`
-  pass; the live run found the cover and gave "not found" for a song that does not exist. Real player (Particles
-  style, fixtures from ffmpeg, `CONQUEROR_STATE_DIR` under the scratchpad): a tagged song, a song with tags removed
-  and the name "Queen - Bohemian Rhapsody.mp3", and a song that does not exist all gave the correct result.
-  Conqueror's thumbnail view showed the two found covers; the Settings switch writes `find=off`.
-- Open: the file list uses the cache for song tiles only (not the details view). A song with a cover in the file
-  still shows its icon in the tiles, as before. Mute the player in tests (`--mute=yes`): the owner asked for it.
-
-## 2026-12-17, claude, Conqueror Player: audio visualiser, review fixes (m4-audio-visualiser)
-- Changed: `docs/notes/player-visualiser.md` (the new section "Processor use after the knob fix", new rows and
-  text in "A file of 3 hours"), `TASKS.md` (the result line of the item). No source change: the cause of the
-  frames while minimized was already fixed in `src/play/ui.c` after step 4 (the seek-bar knob has
-  `.animate_layout = BARE_INSTANT`). A test build with a count of mpv wake-ups, mpv events and loop turns found it.
-  The count was removed after the measurement.
-- Checked (`build-m4-audiovis`, Release, `CONQUEROR_STATE_DIR` under `%TEMP%`):
-  - The build passes, and ctest passes (38 of 38).
-  - Minimized for 60 s: the player uses 0.39% (ASCII) and 0.42% (Particles) of one core, and ffmpeg uses 0.00%.
-    While minimized there are 0 mpv wake-ups and 0 loop turns. The test build without the knob fix used 6.48% with
-    200 turns each second and 0 mpv wake-ups, so mpv was not the cause.
-  - Paused with the idle animation Off: 0.05% (ASCII) and 0.03% (Particles). The two styles draw for about 3 s
-    while the levels fall, then stop. The ASCII value of 4.39% in step 4 came from an outside input: play started
-    again during that run. After a restore the visualiser draws again at once.
-  - Four 3-hour Particles runs with the six seeks: the working set bands are 6.0, 0.9, 1.0 and 0.7 MB (limit 10 MB).
-    No seek moved the working set by more than 0.4 MB. The only rise came when the mouse cursor went into the window.
-    A script that moved the cursor found a one-time rise of 3.6 MB to 3.7 MB in two of three Particles runs at the
-    first pass over the seek bar, and none with ASCII or Off.
-- Open:
-  - The exact allocation of the one-time rise was not found with a heap tool. The note names the two probable
-    sources: the Bare renderer buffers, which never become smaller, and the hidden thumbnail mpv.
-  - The open items of the step 4 entry about the frame rate during play (150 to 200 frames each second) stay.
-
-## 2026-12-17, claude, Conqueror Player: audio visualiser (steps 1 to 4 of m4-audio-visualiser)
-- Changed:
-  - New library `conq_vis` (`src/play/vis_dsp.*`, `vis_feed.*`, `vis_opts.*`, `cmake/vis.cmake`): the spectrum, the
-    bands and layouts, the beat, the ffmpeg sample feed (a ring of 524,288 samples, one worker thread) and the options file.
-  - The player: `src/play/vis.c`, `vis.h`, `vis_ui.c`, `vis_ascii.c` (port of `..\Bare\examples\ascii.c`),
-    `vis_particles.c` and 8 shaders in `src/play/shaders/` (generated header `src/play/generated/vis_shaders.h`: commit it),
-    the tab Visualiser in `src/play/opts.c`, direct mode in `src/play/play.c`, `src/plat/plat_player_window.h` and
-    `src/plat/win/player_window.c`, `tools/vis_demo.c` (also a `cover-image=<file>` option), `tests/test_vis.c`,
-    `tests/test_vis_ffmpeg.c`.
-  - Documents: `docs/notes/player-visualiser.md` (design, test results and the section "Measurements"),
-    `docs/notes/player-visualiser-wording.md`, README.md (one bullet), THIRD_PARTIES.md (one sentence).
-  - No new third party: no code was copied or ported except `ascii.c`, which is the owner's code. The four projects
-    that were studied are in the design note.
-- Checked (step 4, `build-m4-audiovis`, Release, real player, `CONQUEROR_STATE_DIR` under `%TEMP%`):
-  - ctest passes (35 of 35). Recordings of 30 s for each style, with play, pause, seek, speed, audio track change,
-    playlist next and a style change in the tab, were looked at. They are under `%TEMP%\conq-vis-m4`, not in the repository.
-  - Frame time over 60 s (mean, 95th percentile as the mean of the per-second values, maximum): ASCII 1080p 5.94, 11.79,
-    44.68 ms; ASCII full screen 6.74, 15.46, 72.26 ms; Particles 1080p 5.00, 5.27, 8.80 ms; Particles full screen
-    6.21, 13.53, 47.16 ms. The player draws 150 to 200 frames each second.
-  - Processor use of the player (one core = 100%): ASCII 27.79% (1080p) and 34.24% (full screen); Particles 11.11% and
-    9.46%; paused with the idle animation On 2.67% (ASCII) and 1.79% (Particles); Off 4.39% and 0.10%; minimized 5.59% and
-    6.69%. ffmpeg stays at 0.00% to 0.31%. A video: 12.17 to 17.15% (3 runs) against 15.48 to 19.95% (2 runs, old build).
-  - A file of 3 hours (Opus), 180 s, 6 seeks between 5 s and 2 h 50 min: each seek gave a full window in 45 to 62 ms.
-    The working set was flat with ASCII (0.6 MB band) and with Off (0.2 MB). With Particles it rose in one step: 13.0 MB
-    in the first run and 4.8 MB in the second.
-  - The ffmpeg child never stayed after a run. All the numbers are in the design note.
-- Open:
-  - FAILED CHECK: the band of 10 MB for the working set was not kept in one of two Particles runs (13.0 MB). The cause
-    is not known (the GPU driver for the Particles canvases is one idea). Nobody changed source code in step 4.
-  - The ASCII style used 27.79% of one core at 1080p, and the loop runs at 150 to 200 frames each second in all
-    styles. The 1% limit for the visualiser was not met. Nobody found the reason. A minimized player also uses 5 to 7%.
-  - A network stream, an archive entry and an EDL have no feed: the visualiser shows the idle animation. A window
-    that other windows cover is not detected, so it continues to draw. The Particles fallback to ASCII (a device
-    with no RGBA16F canvas) was not tested.
-  - Owner: listen and look on real speakers and on a Bluetooth device (the checks measure the clock and the samples,
-    not the sound in the room); a Narrator pass over the tab Visualiser; the owner's opinion of the look and of the
-    defaults (the default style and colours, the white bulge of the bass on a beat).
-  - Found in the player before this task: dragging the window in video mode does not move it; a `cover.png` next to a
-    video makes mpv show black.
-
 ## YYYY-MM-DD, <agent>, <task name>
 - Changed: files touched and what changed
 - Checked: build and tests run, and their result
@@ -155,6 +10,33 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 ```
 
 ---
+
+## 2026-12-19, Codex, document and presentation previews
+- Added the x64 ConquerorDoc helper (doc_worker.c and plat/win/apps/doc_pdf.c), doc_preview.c/.h and pane
+  integration in ui_panels.c and main.c. CMake fetches PDFium and miniz, reuses stb_image and packages the
+  helper, DLL and licences. Updated signing, map, README and third-party notices. Open still goes to addr_open.
+- Checked the Release target in build-remote-fixture. All 54 tests passed across runs. The archive engine
+  passed on retry and the Git tests passed with an empty temporary config and GIT_CONFIG_COUNT=0.
+  Rebuilt after adding presentation covers and reran addr, commands and check_plat. Bare captures and keyboard
+  recordings showed PDF page one, DOCX text, broken PDF fallback, PPTX image and text fallback. Also checked
+  spreadsheet and OpenDocument XML fixtures, a Unicode path and the 16 MiB XML limit.
+- Older PPT and PPS depend on Windows thumbnails. No legacy slide fixture or external app launch was tested.
+
+## 2026-12-19, Codex, Nexus built-in appearance (Milestone 15)
+- Follow-up: removed the Nexus badge and its row from `src/ui_side.c`. The Release build and the commands, side_tree and check_plat tests passed. Checked a Bare capture and a four-second keyboard recording.
+- The owner requested Nexus first. Use Settings > Appearance > Style or `:appearance nexus`.
+  The style changes between frames. Nexus has a separate Inspect preference and respects saved folder views.
+- Changed `src/app.h`, `main.c`, `look.c`, `views.c`, `ui_commands.c/.h` and `ui_settings.c` for style selection and defaults.
+  Changed `ui_chrome.c`, `ui_side.c`, `ui_files.c` and `ui_panels.c` for the window, gauges, tags, cards, Inspect and dock.
+  The editor worker reads small local text files for cards. The Git timeline code did not change. Updated `CLAUDE.md`.
+- Checked the Release build in `build-remote-fixture`. All 54 tests passed with isolated Git settings.
+  The archive engine test failed once on a later parallel run. It passed three consecutive runs alone.
+  Bare captures and a fixed-clock recording used disposable files. Checked mouse and keyboard selection, tag display,
+  the Git strip, Inspect, narrow windows, high contrast, a nested empty folder, a missing path, Back and Up.
+  A switch from Nexus to Normal and back kept the selected file. No live frame times or Narrator results.
+- Open: port the style to the Theme SDK when it exists. Add drive and file activity graphs and audio waveforms.
+  The shortcuts form a row. Inspect is flat and uses the existing commit view and Windows Share.
+  Archive cards show the type. Folder counts use the recursive size cache.
 
 ## 2026-12-19, claude, Git timeline 3: commit edits (Milestone 14)
 - `src/gitedit.c`, `src/gitedit.h`: Edit message, Edit author and Squash into previous. The check reads the state
@@ -342,6 +224,20 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   not shown), a click on a row opens the folder, and a click on Recent closes the section.
 - Open: no keyboard key opens or closes the section other than Enter on the Recent row.
 
+## 2026-12-18, claude, Fix: the visualiser did not show for some songs (owner report)
+- Cause: mpv gives the changes of `track-list` and `idle-active` in the order in which the player observes them, not
+  in the order in which they occur. When the two changes of a new song came in one batch of events,
+  `vis_tracks_changed` ran with the old `P.idle` (true), and `update` in `src/play/vis.c` cleared `audio_only`. No
+  second track list comes, so the window stayed black (the video window of mpv, with the controls) for that song.
+- Fix: `update` only reads `P.idle`. The new `vis_idle_changed` (`on_property` in `src/play/play.c` calls it for
+  `idle-active`) clears `audio_only` when mpv becomes idle, and decides again with the new value.
+- Checked: a test stops the window thread while mpv loads a song through its IPC pipe, so all events come in one
+  batch. The old player fails in 4 of 4 runs. The new player shows the visualiser in 5 of 5 runs, and keeps it off
+  for a video. A song on the command line: 4 of 4 runs. ConquerorPlayer builds in `build-m4-audiovis`.
+- Open: the owner also saw a black window after the player was in the background. A minimize and restore test showed
+  no second fault (before and after the fix). If the black window comes again, start the player with
+  `CONQUEROR_VIS_STATS=<file>`: no line in the file means that the visualiser is not active.
+
 ## 2026-12-18, claude, Default file manager: Show in folder, early hide, window in front (owner request)
 - Changed: `src/plat/win/apps/fm_helper.c` (the watch reads the selected item and waits up to 300 ms for it; a
   WinEvent hook hides a new File Explorer window when it shows; `force_front` for a window that goes back to
@@ -510,6 +406,74 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   shell extension). Ctrl+` was not checked with scripted keys: `BARE_EVENTS` has no name for that key. No test
   with real keyboard input was done, because the owner used the desktop. The terminal has no links, no search and
   no tabs. A shell that does not use PowerShell or cmd does not follow the folder.
+
+## 2026-12-18, claude, Fix: song thumbnails flashed every 5 seconds (owner report)
+- Cause: since 0bccdcf, a song tile asks Bare for the Windows picture of the file first. For a song with no picture in
+  it, Bare tries again each 5 seconds; during each try the tile showed the icon in place of the cover from the cache,
+  and Windows read the song file again. A recording at 20 frames each second showed the flash at frames 102, 212
+  and 318. Playing a song writes nothing in the music folder (a FileSystemWatcher on F:\Music saw 0 events).
+- Fix: `ui_song_picture` in `src/ui_files.c` (declared in `src/app.h`) keeps the songs whose file has no picture
+  (key: path, size, time and picture size) and does not ask Bare again. The tiles and Quick look use it.
+- Checked: the same recording after the fix shows no change of three tiles for 16 seconds. Tests `covers`, `quick`,
+  `commands`, `check_plat` pass.
+
+## 2026-12-18, claude, Cover art: "Add cover art", smarter song matching, covers that songs already have (owner request)
+- Add cover art: the right-click menu of songs (all items songs) has "Add cover art…", or "Change cover art…" and
+  "Remove cover art" when a song has a chosen cover. Commands `:cover add` and `:cover remove` (`UC_COVER_ADD`,
+  `UC_COVER_REMOVE` in `src/ui_commands.c`, `cover_art()`; rows in `src/ui_context.c`). The picture dialog takes any
+  picture; `covers_set_own` copies a JPEG or PNG into the cache, or converts another format to a JPEG of 1200
+  pixels or less (`plat_image_write`). Music files do not change. A chosen cover wins everywhere (player, tiles,
+  Quick look), also when the online search is off.
+- Smarter matching (`src/covers.c`): the owner's "Mask off-Future.mp3" and "My Ordinary Life but slowed at best part
+  [uKLSYlms_-s].mp3" were not found. New: `covers_clean` (removes "official audio" and similar, cuts at "slowed",
+  "sped up", "reverb", "nightcore", "8d" and the words after them; no duration check for such a version), loose keys
+  (`CoverSong.loose`: the words in any order, checked word by word against the title and artist of each result),
+  video ids in square brackets are removed, en and em dashes split artist and title. Details in section 2 of the
+  design.
+- Covers that songs already have: the tiles of songs show the picture that Windows gives (the cover in the file)
+  before the cache. `covers_beside`: `<song>.jpg/.jpeg/.png/.webp`, then cover, folder, front, album. The player
+  uses it when mpv has no cover track (mpv already loads most of these names as a cover track itself);
+  `covers_readable` makes a JPEG copy of WebP and other formats for the player. Order: chosen cover, cover in the
+  file, picture next to the song, cover from the internet.
+- Changed: `src/covers.c`, `src/covers.h`, `src/play/vis.c`, `src/ui_files.c`, `src/ui_quick.c`,
+  `src/ui_commands.c`, `src/ui_commands.h`, `src/ui_context.c`, `tests/test_covers.c`, the design,
+  `docs/notes/media-wording.md`, `docs/notes/commands.md`, `CLAUDE.md`.
+- Checked: Debug build with no new warnings (a C4244 in `vis_dsp.c` is another session's uncommitted change). Tests
+  `covers` (206 checks), `vis`, `commands`, `check_plat` pass. The live run found both songs of the owner (The Living
+  Tombstone and Future covers, checked by eye). Real player, muted: a chosen cover wins over the cover in the file,
+  and a WebP next to the song shows. Conqueror thumbnails: the cover in the file, a chosen cover, a WebP next to the
+  song and no cover all show correctly; the menu rows are correct; Remove cover art works.
+- Open: the Windows picture dialog itself was not driven by a test (the same `plat_shell_pick` as the Change icon
+  sheet). The details view does not show covers.
+
+## 2026-12-18, claude, Online cover art for the player and the file list (requested by the owner)
+- Design: `docs/superpowers/specs/2026-12-18-cover-art-design.md`. The owner chose: no writes to music files (the
+  player shows the found cover as if the song had one), no AcoustID, no spotdl. The setting is on by default.
+- New files:
+  - `src/plat/plat_http.h`, `src/plat/win/http.c`: an HTTPS GET with WinHTTP (10-second timeout, size limit).
+  - `src/json.c`, `src/json.h`: a small JSON reader.
+  - `src/covers.c`, `src/covers.h`: the song key (tags, then the file name), the normalise and match rules, iTunes,
+    Deezer and MusicBrainz with the Cover Art Archive, the cache in `<state>\covers\` (`k-` pictures, `f-` file
+    records, `n-` "not found" for 7 days), the setting (`covers\settings.txt`) and the worker thread.
+  - `cmake/covers.cmake` (library `conq_covers`, test `covers`), `tests/test_covers.c` (no network;
+    `CONQUEROR_COVERS_LIVE=1` asks the real sources).
+- Changed: `CMakeLists.txt` (one include line), `src/play/vis.c` (the search after a load of a local song with no
+  album art track; the found picture is the cover of the visualiser; "No cover art found for this song online."),
+  `src/ui_files.c` (song tiles show the cached cover), `src/ui_quick.c` (Quick look of a song), `src/ui_settings.c`
+  (Playback card: "Find cover art online").
+- Match rule: with an artist, the artist and the title must match (equal, or one contains the other); the duration
+  only picks the nearest result (a radio edit gets the album cover). With no artist, the title must be equal and the
+  duration within 10 seconds.
+- Found while testing: the Deezer API gives an empty list for each search in India (`/infos` says `"open":false`),
+  so an empty Deezer list does not count as an answer. MusicBrainz sheds load with 503 and `Retry-After: 1`: one
+  more try after 1.5 seconds.
+- Checked: Debug build of Conqueror and ConquerorPlayer with no warnings. Tests `covers`, `vis` and `check_plat`
+  pass; the live run found the cover and gave "not found" for a song that does not exist. Real player (Particles
+  style, fixtures from ffmpeg, `CONQUEROR_STATE_DIR` under the scratchpad): a tagged song, a song with tags removed
+  and the name "Queen - Bohemian Rhapsody.mp3", and a song that does not exist all gave the correct result.
+  Conqueror's thumbnail view showed the two found covers; the Settings switch writes `find=off`.
+- Open: the file list uses the cache for song tiles only (not the details view). A song with a cover in the file
+  still shows its icon in the tiles, as before. Mute the player in tests (`--mute=yes`): the owner asked for it.
 
 ## 2026-12-18, claude, Milestone 14: Quick look, EXIF and ID3 editing, batch image convert and resize
 - Plan: `docs/plans/m14-quick-look.md`. New commands: `:look` (Space), `:meta`, `:image convert`, `:image resize`
@@ -922,6 +886,29 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   - While a tab is in the system's drag loop, the own window does not draw, so the accent mark does not show on the
     own bar (the drag image does).
 
+## 2026-12-17, claude, Conqueror Player: audio visualiser, review fixes (m4-audio-visualiser)
+- Changed: `docs/notes/player-visualiser.md` (the new section "Processor use after the knob fix", new rows and
+  text in "A file of 3 hours"), `TASKS.md` (the result line of the item). No source change: the cause of the
+  frames while minimized was already fixed in `src/play/ui.c` after step 4 (the seek-bar knob has
+  `.animate_layout = BARE_INSTANT`). A test build with a count of mpv wake-ups, mpv events and loop turns found it.
+  The count was removed after the measurement.
+- Checked (`build-m4-audiovis`, Release, `CONQUEROR_STATE_DIR` under `%TEMP%`):
+  - The build passes, and ctest passes (38 of 38).
+  - Minimized for 60 s: the player uses 0.39% (ASCII) and 0.42% (Particles) of one core, and ffmpeg uses 0.00%.
+    While minimized there are 0 mpv wake-ups and 0 loop turns. The test build without the knob fix used 6.48% with
+    200 turns each second and 0 mpv wake-ups, so mpv was not the cause.
+  - Paused with the idle animation Off: 0.05% (ASCII) and 0.03% (Particles). The two styles draw for about 3 s
+    while the levels fall, then stop. The ASCII value of 4.39% in step 4 came from an outside input: play started
+    again during that run. After a restore the visualiser draws again at once.
+  - Four 3-hour Particles runs with the six seeks: the working set bands are 6.0, 0.9, 1.0 and 0.7 MB (limit 10 MB).
+    No seek moved the working set by more than 0.4 MB. The only rise came when the mouse cursor went into the window.
+    A script that moved the cursor found a one-time rise of 3.6 MB to 3.7 MB in two of three Particles runs at the
+    first pass over the seek bar, and none with ASCII or Off.
+- Open:
+  - The exact allocation of the one-time rise was not found with a heap tool. The note names the two probable
+    sources: the Bare renderer buffers, which never become smaller, and the hidden thumbnail mpv.
+  - The open items of the step 4 entry about the frame rate during play (150 to 200 frames each second) stay.
+
 ## 2026-12-17, claude, Colourful folder icon style (owner request, not in TASKS.md)
 - Changed: `tools/make_folder_icons.py` draws a rounded tile in each colour (`tile/<colour>`) and a larger,
   bolder glyph for each emblem (`glyph/<name>`), and writes the colour of each known folder (`icon_places`) and
@@ -973,6 +960,47 @@ Newest entry first. After each task, add an entry so the next agent can carry on
     sidebar, color emoji (Bare does not draw them, so the pairing code is digits).
   - The installer ships `ConquerorRemote.exe` without the license notices of its Rust crates. Add them before a
     release.
+  - Nothing is committed.
+
+## 2026-12-17, claude, Conqueror Player: audio visualiser (steps 1 to 4 of m4-audio-visualiser)
+- Changed:
+  - New library `conq_vis` (`src/play/vis_dsp.*`, `vis_feed.*`, `vis_opts.*`, `cmake/vis.cmake`): the spectrum, the
+    bands and layouts, the beat, the ffmpeg sample feed (a ring of 524,288 samples, one worker thread) and the options file.
+  - The player: `src/play/vis.c`, `vis.h`, `vis_ui.c`, `vis_ascii.c` (port of `..\Bare\examples\ascii.c`),
+    `vis_particles.c` and 8 shaders in `src/play/shaders/` (generated header `src/play/generated/vis_shaders.h`: commit it),
+    the tab Visualiser in `src/play/opts.c`, direct mode in `src/play/play.c`, `src/plat/plat_player_window.h` and
+    `src/plat/win/player_window.c`, `tools/vis_demo.c` (also a `cover-image=<file>` option), `tests/test_vis.c`,
+    `tests/test_vis_ffmpeg.c`.
+  - Documents: `docs/notes/player-visualiser.md` (design, test results and the section "Measurements"),
+    `docs/notes/player-visualiser-wording.md`, README.md (one bullet), THIRD_PARTIES.md (one sentence).
+  - No new third party: no code was copied or ported except `ascii.c`, which is the owner's code. The four projects
+    that were studied are in the design note.
+- Checked (step 4, `build-m4-audiovis`, Release, real player, `CONQUEROR_STATE_DIR` under `%TEMP%`):
+  - ctest passes (35 of 35). Recordings of 30 s for each style, with play, pause, seek, speed, audio track change,
+    playlist next and a style change in the tab, were looked at. They are under `%TEMP%\conq-vis-m4`, not in the repository.
+  - Frame time over 60 s (mean, 95th percentile as the mean of the per-second values, maximum): ASCII 1080p 5.94, 11.79,
+    44.68 ms; ASCII full screen 6.74, 15.46, 72.26 ms; Particles 1080p 5.00, 5.27, 8.80 ms; Particles full screen
+    6.21, 13.53, 47.16 ms. The player draws 150 to 200 frames each second.
+  - Processor use of the player (one core = 100%): ASCII 27.79% (1080p) and 34.24% (full screen); Particles 11.11% and
+    9.46%; paused with the idle animation On 2.67% (ASCII) and 1.79% (Particles); Off 4.39% and 0.10%; minimized 5.59% and
+    6.69%. ffmpeg stays at 0.00% to 0.31%. A video: 12.17 to 17.15% (3 runs) against 15.48 to 19.95% (2 runs, old build).
+  - A file of 3 hours (Opus), 180 s, 6 seeks between 5 s and 2 h 50 min: each seek gave a full window in 45 to 62 ms.
+    The working set was flat with ASCII (0.6 MB band) and with Off (0.2 MB). With Particles it rose in one step: 13.0 MB
+    in the first run and 4.8 MB in the second.
+  - The ffmpeg child never stayed after a run. All the numbers are in the design note.
+- Open:
+  - FAILED CHECK: the band of 10 MB for the working set was not kept in one of two Particles runs (13.0 MB). The cause
+    is not known (the GPU driver for the Particles canvases is one idea). Nobody changed source code in step 4.
+  - The ASCII style used 27.79% of one core at 1080p, and the loop runs at 150 to 200 frames each second in all
+    styles. The 1% limit for the visualiser was not met. Nobody found the reason. A minimized player also uses 5 to 7%.
+  - A network stream, an archive entry and an EDL have no feed: the visualiser shows the idle animation. A window
+    that other windows cover is not detected, so it continues to draw. The Particles fallback to ASCII (a device
+    with no RGBA16F canvas) was not tested.
+  - Owner: listen and look on real speakers and on a Bluetooth device (the checks measure the clock and the samples,
+    not the sound in the room); a Narrator pass over the tab Visualiser; the owner's opinion of the look and of the
+    defaults (the default style and colours, the white bulge of the bass on a beat).
+  - Found in the player before this task: dragging the window in video mode does not move it; a `cover.png` next to a
+    video makes mpv show black.
 
 ## 2026-12-17, claude, Remote locations (milestone 8, group C)
 - Changed:
@@ -1010,6 +1038,56 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   - The sidebar lists the locations of this session only; it does not keep them after a restart.
   - Milestone 9 (Conqueror network) is not started.
 
+## 2026-12-17, claude, Hardware export, Undo of a delete, and the M10, M11 and M13 check (group B)
+- Changed (not committed):
+  - Hardware export (M13). New `src/vedit/enc.c`: the table of the H.264, HEVC and AV1 encoders (graphics card:
+    NVENC, Quick Sync, AMF, Direct3D 12, Media Foundation; processor: x264, OpenH264, Media Foundation, MPEG-4,
+    x265, SVT-AV1, libaom, rav1e) and `vedit_pick_encoders`. `src/vedit/probe.c`: `vedit_hw_start` runs a test
+    encode for each listed hardware encoder on a thread (10 frames, null output, 4 at a time, 15 s limit), finds
+    the Direct3D 12 adapter, and tests the D3D11 decode. `src/vedit/plan.c`: the command line for each encoder,
+    a chain of up to 3 hardware and 2 processor encoders (`VeditStep.alt`), and `-hwaccel d3d11va` for HEVC, AV1,
+    VP9 and 4K H.264 sources. `src/vedit/export.c`: when a step fails, the export deletes its output and runs the
+    next encoder (not after a full disk, a folder error or a stop); `VeditResult.enc` and `failed_enc`.
+    `src/vedit/run.c`: `vedit_run_timed`. `src/vedit/parse.c`: `vedit_ffmpeg_reason` (the error text is now the
+    line that tells the cause, not the last line), and `listed[]` in the caps. `src/vedit/vedit.h`,
+    `cmake/vedit.cmake`.
+  - UI: the export sheet has `Format` (H.264, HEVC, AV1) and `Encoder` (Graphics card, Processor), and a line that
+    names the encoder and the fallback (`src/ui_vedit.c`). The panel card shows the encoder, and the toast tells
+    when an encoder failed (`src/ui_vedit_export.c`, `src/ui_vedit.h`). The card of a running export does not show
+    while the workspace shows, so it does not cover Redo now (the strip shows the progress).
+  - Undo of a delete (M11 gap: a rule `delete` had no Undo). `src/ui_transfer.c`: `UNDO_RECYCLE` and
+    `ui_undo_recycle`; Undo puts each item back from the Recycle Bin with `plat_recycle_restore`, with no replace.
+    `src/ui_ops.c`: a delete to the Recycle Bin pushes the Undo and its toast has Undo. `src/ui_rules.c`: a rule
+    run with deletes shows Undo. `src/app.h`.
+  - Tests: `tests/test_vedit.c` has `t_enc_table`, `t_pick_encoders`, `t_plan_hardware`, `t_ffmpeg_reason`, and a
+    junction case in `t_recover` (the temporary folder is a junction: the recovery refuses the journal and
+    touches no file in the target). `tests/test_vedit_export.c` has `case_fallback`, `case_hardware` (an export
+    with each hardware encoder that passed its test, checked with ffprobe) and `case_hw_decode`.
+  - Docs: `docs/notes/video-editor.md` (new section "Hardware export", limits), `docs/notes/m13-wording.md`,
+    `docs/notes/file-ops-wording.md` (the restore toasts), `docs/notes/rules.md`, `README.md`, `TASKS.md`.
+- Checked:
+  - M10 and M11: every item is done and the exit criteria of PRODUCT_SPEC.md have tests (`test_edfile`, the
+    edfixture round trip, `engine_review`). The only gap was the Undo of a rule delete (see above).
+  - On this PC (NVIDIA RTX 5070 and AMD Radeon), the test encodes take about 2.6 s. These work: `h264_nvenc`,
+    `hevc_nvenc`, `av1_nvenc`, `h264_amf`, `hevc_amf`, `h264_d3d12va` and `hevc_d3d12va` (adapter 1). These fail:
+    all `*_qsv` (no Intel graphics), `av1_amf`, `av1_d3d12va`, and all `*_mf` hardware encoders. Each working
+    encoder made a correct 8 s video with sound in about 0.4 s. The D3D11 decode of HEVC and AV1 works.
+  - `test_vedit` 836 checks and `test_vedit_export` 751 checks, 0 failed. The Release and Debug builds have no
+    warnings. ctest: Release 33/33 (98 s) and Debug 33/33 (113 s). `tools/check_plat.cmake` passes.
+  - Live checks in `%TEMP%\conq-hw-live` (a 30 s 1080p HEVC clip): the sheet with Format and Encoder in Liquid dark
+    and Normal light, the strip at 15x with no card over Redo, the panel card with the encoder, an AV1 export
+    (ffprobe: av1 1920x1080, aac, 30.0 s), and a 16 s recording while the tests ran (the sheet shows the testing
+    state; Processor turns off HEVC). Delete then Undo in both looks: the file came back with its bytes and was
+    selected. The fixture items were removed from the Recycle Bin.
+- Open:
+  - Quick Sync and the Media Foundation hardware encoders are not tested with a working device on this PC.
+  - The Undo of a rule run with deletes was not checked live (it uses the same path as a delete in the folder).
+  - The Undo list is in memory only, as before.
+  - Licenses: the Rust crate license texts of librsvg and rav1e are still not confirmed. This needs the download
+    of about 500 crates from crates.io, so it stays an owner check. The other license items of the entry below stay.
+  - The installer test `tools/test_installer.ps1` was not run (a real install is on this PC).
+  - The preview fault with the same video four times, and the Liquid Ctrl+L limit, stay (entry below).
+
 ## 2026-12-17, claude, Background export: review fix (task m13-export)
 - Changed (not committed):
   - `src/vedit/export.c`: Replace does not delete the only copy of the new video now. Before this fix, when the
@@ -1038,7 +1116,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: the kept output moves only at the next start of Conqueror. The open items of the entry below stay.
 
 ## 2026-12-17, claude, Editor preview for all text files: review fixes (task m10-preview-all-text)
-- Changed (not committed):
+- Changed:
   - `src/ui_coder.c` (`preview_wants_inner`): when the path changes and the file ID stays the same (a rename in
     place, or the name-hash ID), the preview sets the name, size, time and name class again from the entry. Before
     this fix, the pane header and the preview document kept the old name, and the sniff key used the old size and
@@ -1054,8 +1132,33 @@ Newest entry first. After each task, add an entry so the next agent can carry on
     the empty frame, with no large icon and no flicker. Binary names show the classic preview.
 - Open: nothing new. The known limits in the m10 entry below stay.
 
-## 2026-12-17, claude, Editor preview for all text files (milestone 10, task m10-preview-all-text)
+## 2026-12-17, claude, New app icon and the App icon setting (requested by the owner)
 - Changed (not committed):
+  - Artwork: `res/icon/graphite.svg`, `amber.svg`, `teal.svg` (new). An open folder: the back rises to the right,
+    and four pages stand inside. The owner chose it from the design canvas, from a sketch of the owner.
+  - `tools/make_icon.py`: rewritten. It draws each SVG file (`rsvg-convert` or `magick`) and writes
+    `res/Conqueror.ico` (graphite), `res/Conqueror-amber.ico`, `res/Conqueror-teal.ico`, and the three
+    `res/brand*.png` files. The old glass artwork (`res/icon.png`) is not used now.
+  - `src/app.rc`, `CMakeLists.txt`: ICON 2 and 3 (amber, teal) and RCDATA 4 and 5 (their brand images), only for
+    Conqueror (`CONQUEROR_HAS_ICON_CHOICES`, `CONQUEROR_HAS_BRAND_CHOICES`).
+  - `src/plat/plat_shell.h`, `src/plat/win/shell.c`: `plat_shell_window_icon(id)` sends WM_SETICON (large and
+    small, for the window's DPI) to the main window of the calling thread.
+  - `src/app.h`, `src/shell.c`: `APP_ICON_*`, `app.app_icon`, `shell_app_icon_set`, and `shell_brand` for the
+    chosen icon. `src/main.c`: the `app_icon` setting is loaded, saved, and put on the window at start-up.
+  - `src/ui_commands.c`, `.h`: `:icon graphite`, `:icon amber`, `:icon teal`. `src/ui_settings.c`: Appearance >
+    App icon runs these commands. `src/ui_side.c`: the brand image has no tile border or shadow now.
+  - `docs/notes/commands.md`, `README.md` (The icon).
+- Checked:
+  - `build-claude` Debug: Conqueror builds with no warnings. `check_plat` passes.
+  - In the app: the taskbar button shows graphite at start. Settings > App icon > Amber and Teal change the taskbar
+    button at once, and Graphite changes it back. The Liquid sidebar shows the graphite image beside the wordmark.
+- Open:
+  - The graphite brand image has low contrast on dark Liquid glass. It is clear, but the owner can review it.
+  - The window icon does not change when the window moves to a monitor with a different DPI (Windows scales it).
+  - The installer, shortcuts and the program file always show graphite. This is how Windows works.
+
+## 2026-12-17, claude, Editor preview for all text files (milestone 10, task m10-preview-all-text)
+- Changed:
   - Editor core: `src/ed/edfile.c`, `edfile.h` (`edfile_sniff`, `ED_LOAD_SNIFF`, `ED_LOAD_FIRST`, `ED_SNIFF_BYTES`),
     `src/ed/edbig.c` (uses `edfile_sniff`), `tests/test_edfile.c` (3 new tests).
   - UI: `src/ui_coder.c` (name classes, the sniff cache of 128 entries, the new preview state machine, prefetch of
@@ -1206,7 +1309,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   - Committed together with the Colourful style (the entry above), with only the hunks of the two icon tasks.
 
 ## 2026-12-17, claude, Video editor review fixes (milestone 13, task m13-video-edit)
-- Changed (not committed):
+- Changed:
   - `src/vedit/plan.c`, `vedit_video_filters`: the color filters no longer use `eq`, because the bundled LGPL
     ffmpeg has no `eq` (it is GPL only). Brightness and contrast use
     `lutyuv=y=clip((val-(minval+maxval)/2)*<C>+(minval+maxval)/2+<B>*(maxval-minval)\,minval\,maxval)`, and
@@ -1234,7 +1337,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
     static libraries, the installer test, the owner checks). The notices are in the next task of milestone 13.
 
 ## 2026-12-17, claude, Video editor (milestone 13, task m13-video-edit)
-- Changed (not committed):
+- Changed:
   - Core: `src/vedit/` (edit list, keyframe index, parsers, copy check, plan builder, `run.c`, `probe.c`, the
     minimal `export.c`), `cmake/vedit.cmake`, `tests/test_vedit.c`, `tests/test_vedit_cut.c`.
   - Bundled LGPL ffmpeg: fetch in `cmake/vedit.cmake`, install rules in `cmake/packaging.cmake`,
@@ -1270,7 +1373,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   - TASKS.md: the main session sets the task to done after the review.
 
 ## 2026-12-17, claude, Safe saving review fixes (milestone 10, task m10-safe-saving)
-- Changed (not committed):
+- Changed:
   - `src/ui_coder.c`, deleted bar: `Close` no longer frees the document inside the bar. It sets `close_req`, and
     `ui_coder_frame` calls `ask_close` at the start of the next frame. Before, an unchanged document was freed
     while `bar_act`, `workspace_body` and the preview pane still used it.
@@ -1408,7 +1511,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   - A drop target that writes the files more than 60 seconds after the drag ends is not marked.
 
 ## 2026-12-17, claude, Lua scripts and rules engine leftovers (milestone 11)
-- Changed (not committed):
+- Changed:
   - Lua 5.4.9 is in the build (`CMakeLists.txt`, FetchContent with `URL_HASH`) and its license notice is in the
     installer (`cmake/packaging.cmake`, `THIRD_PARTIES.md`). Only the safe libraries are compiled.
   - `src/script.c` and `src/script.h` run one script on its own thread, with limits for instructions, time, memory,
@@ -1456,7 +1559,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   - The `edfile` test fails in the build of the editor task (not this task).
 
 ## 2026-12-17, claude, Code editor review fixes (milestone 10)
-- Changed (not committed): `src/plat/win/file.c`: `plat_replace_file` now also handles
+- Changed: `src/plat/win/file.c`: `plat_replace_file` now also handles
   `ERROR_UNABLE_TO_MOVE_REPLACEMENT` (1176). Without a backup name, this error means that the target is gone. The
   function then gives the replacement the target's name. `src/ed/edfile.c` and `src/ed/edfile.h`: after a failed
   replace, `save_with` checks the target. When the target is gone, it moves the temporary file to the target name.
@@ -1550,7 +1653,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   8 waiting hotkeys are dropped.
 
 ## 2026-12-17, claude, Rules engine step 5: sheets, item menu, hotkeys, documents (milestone 11)
-- Changed (not committed): `src/ui_rules.c` now has the Rules sheet (the Rules and Run log tabs, states, row
+- Changed: `src/ui_rules.c` now has the Rules sheet (the Rules and Run log tabs, states, row
   buttons, header buttons, errors under each rule), the review sheet and the dry run sheet, in Liquid and Normal,
   with `.a11y` names. Esc is Keep off in the review sheet and Don't run in the dry run sheet. The sheets use
   `esc_update`: Bare uses the first Esc to remove the focus from a button, so `bare_key_pressed` does not show it.

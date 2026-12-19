@@ -154,6 +154,9 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:theme system` | Uses the theme of Windows. |  |  |
 | `:glass clear` | Makes the glass clear. |  |  |
 | `:glass frosted` | Makes the glass frosted. |  |  |
+| `:icon graphite` | Shows the graphite app icon. |  |  |
+| `:icon amber` | Shows the amber app icon. |  |  |
+| `:icon teal` | Shows the teal app icon. |  |  |
 | `:play [player] (mpv / vlc)` | Plays the selected video from where you stopped, in mpv or VLC. |  |  |
 | `:play over` | Plays the selected video from the start. |  |  |
 | `:private` | Sets whether new videos are kept out of Continue watching. |  |  |

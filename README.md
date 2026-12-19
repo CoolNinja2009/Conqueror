@@ -42,6 +42,11 @@ Frosted, Clear or Opaque (solid surfaces, with no desktop behind them).
   - Ctrl+Shift+C copies paths.
 - **Views:** Details with resizable, sortable columns, List, and Thumbnails. Details can show a Length column for videos.
 - **Preview pane** (Alt+P): a picture or the big icon, metadata, and the start of text files.
+  On Windows x64, selecting a PDF shows its first page. PPTX, PPTM, PPSX, PPSM and ODP show a saved
+  cover image or a text excerpt. Older PPT and PPS files use the Windows thumbnail provider when available.
+  DOCX, XLSX, ODT and ODS show text excerpts. Spreadsheets may show stored strings out of cell order.
+  If the helper cannot show a preview, the icon stays in place.
+  Press Enter or double-click to open the document in the Windows default app.
 - **Home and This PC:** known folders and drives with capacity bars.
 - **Address bar** (Ctrl+L, Alt+D, F4, or a click on the Liquid title or current folder breadcrumb) works like Explorer's:
   - A folder or file path opens it.
@@ -129,7 +134,8 @@ Ctrl+K offers **Pause or resume local indexing**, **Rebuild local search index**
 - **Delete** (Delete): moves the selection to the Recycle Bin after asking; Enter confirms. **Shift+Delete**
   deletes permanently after a confirmation that lists the names and needs a click. Deleting goes through the
   Windows shell, as Explorer's does: an item too big for the Recycle Bin gets Windows's own warning before
-  anything is deleted for good. A drive itself is never deleted.
+  anything is deleted for good. A drive itself is never deleted. The toast of a delete to the Recycle Bin has
+  Undo (Ctrl+Z), which puts the items back from the Recycle Bin when their names are free.
 - **Checks:** names Windows refuses (`\ / : * ? " < > |`, CON, NUL, COM1 and the rest, `.`, `..`, a space or
   period at the end, more than 255 characters) are explained before anything happens. A name that's taken is
   never replaced. An item open in another app, a read-only drive and a missing permission each say what to do.
@@ -343,6 +349,9 @@ What's saved now:
     Enter or Space presses the focused control, the arrow keys move a focused Volume, and Esc gives the keys back
     to mpv. A menu opened from the keyboard takes the focus, and the focus goes back to its button when it closes.
     In a window narrower than 560 pixels, Volume and Mute are in the Audio track menu.
+  - **the visualiser** (`src/play/vis*.c`): a file with no video shows an ASCII spectrum or 3D Particles (a ring and
+    particles) that move with the sound, in step with mpv. It reads the samples through the bundled ffmpeg, so a
+    network stream, an archive entry and an EDL show an idle animation, and the **Visualiser** tab of Ctrl+, sets the style and the options.
   Every other key goes to mpv as a keypress using mpv's own Windows key names: special keys and the keypad (both with
   Num Lock on and off, told apart from the navigation keys by the extended-key bit) by their mpv names, all other
   keys by the text the current layout produces with Shift and Caps Lock applied, and mpv's modifier state (Left
@@ -575,6 +584,10 @@ build folders share. The build copies the two programs (about 128 MB each) next 
 `LICENSE.txt`). Use `-DSPLORER_SHIP_FFMPEG=OFF` to download nothing and ship no ffmpeg. Without the bundled
 programs, Conqueror uses `CONQUEROR_FFMPEG`, or else an ffmpeg on PATH.
 
+An export that encodes again makes H.264, HEVC or AV1. It uses the encoders of the graphics card (NVIDIA NVENC,
+Intel Quick Sync, AMD AMF, Direct3D 12, Media Foundation) that pass a short test encode, and it uses a processor
+encoder when they fail. See `docs/notes/video-editor.md`, section "Hardware export".
+
 The download manager (`:download`, the Downloads tab) runs `aria2c.exe` for files, torrents and magnet links, and
 `yt-dlp.exe` for video pages. The build does not ship them. `ConquerorRemote.exe` finds them through
 `CONQUEROR_ARIA2` and `CONQUEROR_YTDLP`, next to itself (also in a `tools` folder), in the WinGet links folder, or on
@@ -590,10 +603,15 @@ sizes of the items of a folder as rectangles. See `docs/plans/m14-compare.md`.
 
 ### The icon
 
-Save the artwork as `res/icon.png`, then run `python tools/make_icon.py` (needs Pillow) and configure
-again. The script cuts the glass tile out of its background and writes `res/Conqueror.ico` (the .exe,
-window and taskbar icon) and `res/brand.png` (drawn beside the wordmark). The checked-in `.ico` is used
-in a clean checkout, and the wordmark uses a glyph until `res/brand.png` is generated.
+The app icons are SVG files in `res/icon/`: `graphite.svg`, `amber.svg` and `teal.svg`. Graphite is the icon of
+the program file. Settings > Appearance > App icon (or `:icon amber`) puts another icon on the window, in the
+taskbar and in the sidebar. Shortcuts to Conqueror keep the graphite icon.
+
+To change the artwork, edit the SVG files, then run `python tools/make_icon.py` and configure again. The script
+needs Pillow, and `rsvg-convert` or ImageMagick to draw the SVG files. It writes `res/Conqueror.ico`,
+`res/Conqueror-amber.ico` and `res/Conqueror-teal.ico` (in the repository), and `res/brand.png`,
+`res/brand-amber.png` and `res/brand-teal.png` (made locally, drawn beside the wordmark). In a clean checkout,
+the wordmark uses a glyph until the script makes the `.png` files.
 
 ### The installer
 

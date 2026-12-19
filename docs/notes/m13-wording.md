@@ -80,7 +80,9 @@ These strings are not in the plan. The UI code uses them for states that the pla
 ## Export
 
 Section 2.10 of `docs/plans/m13-export.md` is the source of the first table. Replace `{done}`, `{total}` and `{left}`
-with times, `{speed}` with a number, and `{ext}` with an extension with its dot. Do not show the `{left}` part
+with times, `{speed}` with a number, and `{ext}` with an extension with its dot. Replace `{encoder}` with the name of
+an encoder and its device, for example `NVIDIA NVENC (graphics card)`. Replace `{next}` and `{failed}` with the
+name of an encoder only, for example `AMD AMF`. Do not show the `{left}` part
 while the time left is not known. Do not show the `{speed}` part while ffmpeg did not tell the speed.
 
 | Where | Text |
@@ -113,6 +115,17 @@ while the time left is not known. Do not show the `{speed}` part while ffmpeg di
 | Recovery, cleaned | `Conqueror removed the temporary files of an export that was cut off.` |
 | Recovery, finished | `Conqueror finished an export that was cut off: {name}.` |
 | Close sheet | `Stop the export?` · `An export runs. When you close the window, the export stops and no file is made.` · `Stop and close` · `Keep exporting` |
+| Sheet, format | `Format`: `H.264` · `HEVC` · `AV1` |
+| Sheet, encoder | `Encoder`: `Graphics card` · `Processor` |
+| Format off, processor | `The processor has no encoder for this format.` |
+| Format off | `This PC has no encoder for this format.` |
+| Graphics card off, tests run | `Conqueror tests the graphics card.` |
+| Graphics card off | `This PC has no graphics card that can encode this format.` |
+| Sheet, encoder line | `Encoder: {encoder}.` · `Encoder: {encoder}. If it fails, Conqueror uses {next}.` · `Encoder: {encoder}. Conqueror tests the graphics card.` |
+| Export while the tests run | `Conqueror tests the graphics card. Try again in a moment.` |
+| No encoder for a format | `This PC has no encoder for {format}.` |
+| Panel, encoder | `Encoder: {encoder}` |
+| Done, after a fallback | `Saved {name}. {failed} failed, so {encoder} made the video.` (here `{encoder}` has no device) |
 
 ### Other export strings
 
@@ -128,7 +141,7 @@ plan does not name.
 | No recovery file | `The export failed. Conqueror could not write its recovery file. No file was made.` |
 | ffmpeg made no output | `The export failed. No file was made. ffmpeg made no output.` |
 | ffmpeg did not start | `The export failed. No file was made. ffmpeg did not start.` |
-| ffmpeg error | `The export failed. No file was made. ffmpeg: {line}` (`{line}`: the last line that ffmpeg wrote) |
+| ffmpeg error | `The export failed. No file was made. ffmpeg: {line}` (`{line}`: the last line of ffmpeg that tells the cause) |
 | No temporary folder | `The export failed. Conqueror could not make a temporary folder next to the new video.` |
 | No list of parts | `The export failed. Conqueror could not write the list of parts.` |
 | Move failed | `The export failed. Conqueror could not move the new video to its folder.` |

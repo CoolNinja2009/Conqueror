@@ -123,7 +123,8 @@ Send these to `explorer.exe` (with the path as the argument), and do not show an
 - Folders that a program opens in a window of its own (for example a click in the Control Panel). Navigate the
   window that is open, as Files does.
 
-The desktop, the taskbar and the Open and Save dialogs stay with Explorer.
+The desktop, the taskbar and the Open and Save dialogs stay with Explorer. (Milestone 18 replaces the Open and
+Save dialogs of other apps: `docs/plans/m18-file-dialogs.md`.)
 
 ## 5. `SHOpenFolderAndSelectItems` and `explorer.exe /select,`
 
