@@ -689,6 +689,18 @@ void ui_ops_update(void) {
     quick_update();
     OpsResult r;
     if (!J.job || !ops_finished(J.job, &r)) return;
+    bool can_undo = false;
+    if (!J.permanent && r.done > 0) {
+        /* Undo puts the items back from the Recycle Bin. An item that the shell deleted for good (too large for the
+         * Recycle Bin) has no path there, and Undo leaves it out. */
+        const wchar_t **recycled = calloc((size_t)J.count, sizeof *recycled);
+        for (int i = 0; recycled && i < J.count; i++) {
+            const wchar_t *now = NULL;
+            if (ops_item(J.job, i, &now, NULL, NULL) == OPS_ITEM_DONE) recycled[i] = now;
+        }
+        if (recycled) can_undo = ui_undo_recycle((const wchar_t *const *)J.paths, recycled, J.count, J.first);
+        free(recycled);
+    }
     bool sheet = false;   /* items that a program uses or that need an administrator: the sheet of ui_safety.c */
     uint32_t *errors = r.failed ? calloc((size_t)J.count, sizeof *errors) : NULL;
     for (int i = 0; errors && i < J.count; i++) {
@@ -716,6 +728,10 @@ void ui_ops_update(void) {
                   J.first);
     else
         app_toast("%d of %d items were deleted. %d couldn't be: they may be open in another app.", r.done, r.count, r.failed);
+    if (can_undo && r.done > 0 && r.failed == 0) {   /* docs/notes/file-ops-wording.md: Undo on the Recycle Bin toast */
+        app.toast_undo = true;
+        bare_wake_in(6.2f);
+    }
     Tab *t = tab_by_uid(J.tab);
     if (t && tab_searching(t)) tab_reload(t, true);
 }

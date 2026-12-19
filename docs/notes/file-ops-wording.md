@@ -57,5 +57,10 @@ Use these strings in Normal and Liquid. Replace `{name}`, `{source}`, `{destinat
 | Undo, partial success | Some items could not be restored | {done} restored and {failed} could not be restored. Review the transfer panel. | View details, Dismiss |
 | Undo, success toast | Change undone | Restored {count} items. | Dismiss |
 | Undo, unavailable | Undo unavailable | The completed change can no longer be safely reversed. Review the items before making another change. | View details, Dismiss |
+| Undo of a delete, one item | Change undone | Restored `{name}` from the Recycle Bin. | Dismiss |
+| Undo of a delete, many items | Change undone | Restored {count} items from the Recycle Bin. | Dismiss |
+| Undo of a delete, partial | Change undone | Restored {done} of {count} items. {failed} changed since or their names are in use, so they stay in the Recycle Bin. | Dismiss |
+| Undo of a delete, names taken | Nothing restored | Nothing was restored: the original names are in use now. | Dismiss |
+| Undo of a delete, not in the bin | Nothing restored | Nothing was restored. The items are not in the Recycle Bin now. | Dismiss |
 
 For one selected item, show its name rather than a count in the destination review. A toast with **Undo** is shown only after the operation and its inverse have been verified; otherwise omit **Undo** and keep **Dismiss**. For permanent deletion, show the affected item names in the confirmation list, including for a folder and a multiple-item selection. Choosing **Delete permanently** after the Recycle Bin size warning opens the matching permanent delete confirmation.

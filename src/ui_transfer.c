@@ -46,13 +46,14 @@ static void *owner(void) { return plat_ui_owner(); }
 
 /* ---- Undo ------------------------------------------------------------------------------------------------- */
 
-typedef enum UndoKind { UNDO_NEW, UNDO_RENAME, UNDO_RENAMES, UNDO_COPY, UNDO_MOVE, UNDO_REPLACE, UNDO_CUSTOM } UndoKind;
+typedef enum UndoKind { UNDO_NEW, UNDO_RENAME, UNDO_RENAMES, UNDO_COPY, UNDO_MOVE, UNDO_REPLACE, UNDO_RECYCLE,
+                        UNDO_CUSTOM } UndoKind;
 
 typedef struct Undo {
     UndoKind kind;
     int count;
     wchar_t **now;        /* where each item is now */
-    wchar_t **back_dir;   /* move: the folder it came from */
+    wchar_t **back_dir;   /* move: the folder it came from; recycle: the full path it came from */
     wchar_t **back_name;  /* move: its name there; rename: the old name */
     OpsId *ids;           /* each item's identity when it got there: Undo leaves alone what has changed since */
     wchar_t *group_path;
@@ -160,6 +161,29 @@ void ui_undo_custom(const char *what, void (*run)(void *ctx), void (*drop)(void 
     u->drop = drop;
     u->ctx = ctx;
     snprintf(u->what, sizeof u->what, "%s", what ? what : "");
+}
+
+/* A delete to the Recycle Bin: each item is at recycled[i] now and came from from[i]. Undo puts back each item that
+ * is still the same item in the Recycle Bin (plat_recycle_restore, with no replace). */
+bool ui_undo_recycle(const wchar_t *const *from, const wchar_t *const *recycled, int n, const char *what) {
+    if (n <= 0) return false;
+    Undo *u = undo_push(UNDO_RECYCLE, n);
+    if (!u) return false;
+    for (int i = 0; i < n; i++) {
+        if (!from[i] || !recycled[i] || !recycled[i][0] || !ops_identity(recycled[i], &u->ids[u->count])) continue;
+        u->now[u->count] = w_dup(recycled[i]);
+        u->back_dir[u->count] = w_dup(from[i]);
+        if (!u->now[u->count] || !u->back_dir[u->count]) {
+            free(u->now[u->count]);
+            free(u->back_dir[u->count]);
+            u->now[u->count] = u->back_dir[u->count] = NULL;
+            continue;
+        }
+        u->count++;
+    }
+    if (!u->count) { undo_free(u); undo_count--; return false; }
+    snprintf(u->what, sizeof u->what, "%s", what ? what : "");
+    return true;
 }
 
 /* ---- the running job ----------------------------------------------------------------------------------------- */
@@ -1076,6 +1100,30 @@ void ui_undo(void) {
         free(names);
         free(expected);
         if (!started) { free(ok); return; }   /* keep the record: it may work on a second try */
+        break;
+    }
+    case UNDO_RECYCLE: {
+        /* Each item that is still in the Recycle Bin goes back to its path. A path that is taken now keeps its item,
+         * and the deleted item stays in the Recycle Bin. */
+        int back = 0, taken = 0;
+        char first[NAME_MAX_U8] = "";
+        for (int i = 0; i < u->count; i++) {
+            if (!(ok && ok[i])) continue;
+            uint32_t e = plat_recycle_restore(u->now[i], u->back_dir[i]);
+            if (!e) {
+                if (!back) leaf_u8(first, sizeof first, u->back_dir[i]);
+                back++;
+            } else if (e == PLAT_ERR_ALREADY_EXISTS || e == PLAT_ERR_FILE_EXISTS) taken++;
+        }
+        int left = u->count - back;
+        if (back == 1 && !left) app_toast("Restored \"%s\" from the Recycle Bin.", first);
+        else if (back && !left) app_toast("Restored %d items from the Recycle Bin.", back);
+        else if (back) app_toast("Restored %d of %d items. %d changed since or their names are in use, so they stay in the Recycle Bin.",
+                                 back, u->count, left);
+        else if (taken) app_toast("Nothing was restored: the original names are in use now.");
+        else app_toast("Nothing was restored. The items are not in the Recycle Bin now.");
+        if (back && t && tab_searching(t)) tab_reload(t, true);
+        else if (back == 1 && !left && t && t->kind == LOC_DIR && t->path && parent_is(u->back_dir[0], t->path)) tab_select_soon(t, first);
         break;
     }
     case UNDO_REPLACE: {

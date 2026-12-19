@@ -660,7 +660,7 @@ static void finish(void) {
 
     if (R.stop[0]) {   /* a script stopped the run */
         app_toast("%s", R.stop);
-        if (R.moved + R.copied > 0 && ui_undo_available()) {
+        if (R.moved + R.copied + R.deleted > 0 && ui_undo_available()) {
             app.toast_undo = true;
             bare_wake_in(6.2f);
         }
@@ -676,7 +676,7 @@ static void finish(void) {
         if (R.skipped) n += snprintf(t + n, sizeof t - (size_t)n, " %d skipped.", R.skipped);
         if (R.failed) snprintf(t + n, sizeof t - (size_t)n, " %d failed.", R.failed);
         app_toast("%s", t);
-        if (R.moved + R.copied > 0 && ui_undo_available()) {
+        if (R.moved + R.copied + R.deleted > 0 && ui_undo_available()) {
             app.toast_undo = true;
             bare_wake_in(6.2f);
         }

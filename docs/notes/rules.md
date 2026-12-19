@@ -122,7 +122,8 @@ and the other rules of the file still load. The Rules sheet shows each error as 
 - **Waits.** A rule does not act while a sheet is open, a job runs, or you drag items.
 - **Loops.** An event for an item that a rule made in the last 10 seconds is dropped. A rule that runs more than
   30 times in 60 seconds is paused.
-- **Undo.** Moves and copies of a rule go into the Undo list. The toast of a run has Undo.
+- **Undo.** Moves, copies and deletes of a rule go into the Undo list. Undo of a delete puts the items back from
+  the Recycle Bin. The toast of a run has Undo. Each step of a run is one Undo, and Ctrl+Z undoes them from the last.
 
 ## Lua scripts
 
