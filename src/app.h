@@ -734,6 +734,13 @@ void ui_undo_replace(const wchar_t *path, const wchar_t *recycled, const char *n
  * that is still in the Recycle Bin. what: the name of one item, or "". False when no item
  * can be undone. */
 bool ui_undo_recycle(const wchar_t *const *from, const wchar_t *const *recycled, int n, const char *what);
+/* The same, with a hook: after the restore, Undo calls after(ctx, restored, n) with the original paths of the items
+ * that came back (only when n > 0; the paths are valid during the call). drop(ctx) frees ctx when the record goes
+ * (after an Undo, or when the list of undo steps is full). Returns the number of items in the record (an item whose
+ * recycled path is empty or fails the identity check is not in it). When it is 0, drop(ctx) already ran. */
+int ui_undo_recycle_then(const wchar_t *const *from, const wchar_t *const *recycled, int n, const char *what,
+                          void (*after)(void *ctx, const wchar_t *const *restored, int n), void (*drop)(void *ctx),
+                          void *ctx);
 /* The undo of a tool (ui_tools.c): Ctrl+Z calls run(ctx), and run owns ctx then. drop(ctx) frees ctx when the record
  * goes without an undo (the list of undo steps is full). */
 void ui_undo_custom(const char *what, void (*run)(void *ctx), void (*drop)(void *ctx), void *ctx);
@@ -934,6 +941,29 @@ bool ui_tools_dupes(Tab *t, const wchar_t *root);
 bool ui_tools_map(Tab *t, const wchar_t *root);
 /* The UC_COMPARE, UC_DUPLICATES and UC_DISKMAP commands with full paths (b: the other folder of a compare). */
 bool ui_tools_run(int id, Tab *t, const wchar_t *a, const wchar_t *b);
+
+/* The Clean screen (ui_clean.c, docs/plans/m16-clean-screen.md): the runs of ravager.exe, the Undo record of a clean
+ * and the feedback. The run object is made on first use. */
+void ui_clean_frame(void);                      /* each frame, before the keys: the end of a run, the waiting jobs */
+void ui_clean_quit(void);                       /* a clean gets its pipe closed; waits at most 5 s; never a kill */
+bool ui_clean_shown(void);                      /* the active tab shows the Clean screen (step 3) */
+void ui_clean_view(void);                       /* in place of the folder (step 3) */
+bool ui_clean_keys(void);                       /* Esc, F5; true when one was used (step 3) */
+void ui_clean_sheet(void);                      /* with the overlays (step 3) */
+bool ui_clean_scan(const wchar_t *folder);      /* folder NULL: the PC. False when a run works or it cannot start */
+bool ui_clean_dry_run(void);                    /* the dry run of the marked items, for the sheet "Move to Recycle Bin?"
+                                                   (true also when it waits for the end of a feedback queue) */
+bool ui_clean_confirm(void);                    /* Move: the clean of the items of the dry run that still have a mark
+                                                   (it can wait for a queue, as ui_clean_dry_run) */
+void ui_clean_stop(void);                       /* Cancel or Stop of a scan, dry run or clean (a queue is not stopped) */
+void ui_clean_keep(int item);                   /* Keep: `feedback keep`, and the row goes (an index in the model) */
+void ui_clean_always_keep(int item);            /* Always keep: `feedback keep-always`, and the row goes */
+void ui_clean_forget(const char *path);         /* Remove in "Kept items": `feedback forget`, then the list again */
+void ui_clean_open_list(void);                  /* "Kept items": `feedback list` */
+bool ui_clean_problem_text(char *buf, int cap); /* the wording-note text of a failed last run; false when it did not fail */
+bool ui_clean_open(Tab *t, const wchar_t *folder);   /* `:clean [folder]`: shows the screen in the tab; scans, or shows the last result */
+void ui_clean_close(void);                      /* hides the screen (another tool opens in the tab); the model stays */
+bool ui_clean_sheet_open(void);                 /* a sheet of the screen is open */
 
 /* The hex view of a document (ui_hex.c): a window of 4 MB of the file, read-only. */
 typedef struct UiHex UiHex;

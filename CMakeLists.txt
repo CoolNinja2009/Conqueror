@@ -168,6 +168,7 @@ add_library(splorer_core STATIC
     src/git.c
     src/gitlog.c
     src/gitedit.c
+    src/clean.c
     src/recover.c
     src/workspace.c
     src/plugins.c
@@ -220,6 +221,7 @@ add_executable(Conqueror WIN32
     src/ui_getplayer.c
     src/ui_download.c
     src/ui_tools.c
+    src/ui_clean.c
     src/ui_tags.c
     src/ui_fm.c
     src/ui_quick.c
@@ -488,7 +490,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable side_tree)
+foreach(name addr cliargs fs search roots ops transfer rename arcpath arc dirsize sizes db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable side_tree clean clean_run)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
@@ -498,6 +500,18 @@ add_dependencies(test_recover ConquerorAdmin)   # the test runs the elevated hel
 
 # The remote locations process (remote/, Rust) and its tests.
 include(cmake/remote.cmake)
+
+# The cleaner program ravager.exe (Go, ..\Ravager) for the Clean screen.
+include(cmake/ravager.cmake)
+# test_clean_run runs the real ravager.exe (scan, dry run and list only). It returns 77 (skipped) when it finds none.
+# tests/clean_stub.c is a program in the place of ravager.exe for the stop, quit and failure cases: it moves nothing.
+set_tests_properties(clean_run PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+add_executable(clean_stub tests/clean_stub.c)
+target_compile_options(clean_stub PRIVATE ${SPLORER_WARNINGS})
+add_dependencies(test_clean_run clean_stub)
+if(TARGET Ravager)
+    add_dependencies(test_clean_run Ravager)
+endif()
 
 # The platform rule (AGENTS.md): only src/plat/ may include Windows headers. Every build checks it, and so does ctest.
 # Calls to Windows functions without their headers already fail the build (/we4013).

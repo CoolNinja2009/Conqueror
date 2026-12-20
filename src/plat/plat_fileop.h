@@ -44,7 +44,8 @@ int plat_fileop_utf8_strict(const wchar_t *w, int len, char *out, int cap);
 
 /* Moves an item from the Recycle Bin back to `to`, with no replace, and deletes the "$I" file of the same item.
  * recycled must be a full path "<volume root>$Recycle.Bin\<SID>\$R..." (as ops_item gives it after a delete to the
- * Recycle Bin). The function refuses all other paths, and it does not copy between volumes. Returns 0 or a Win32
+ * Recycle Bin). The function refuses all other paths, and it does not copy between volumes. Give `to` in the form
+ * that path_for_api (util.h) gives, so that a path of 260 characters or more works. Returns 0 or a Win32
  * error: ERROR_INVALID_PARAMETER for a refused path, ERROR_ALREADY_EXISTS when `to` is taken, ERROR_FILE_NOT_FOUND
  * when the item is not in the Recycle Bin. */
 uint32_t plat_recycle_restore(const PlatChar *recycled, const PlatChar *to);

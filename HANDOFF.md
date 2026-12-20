@@ -11,6 +11,17 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-20, Claude, Clean screen (milestone 16, part B, first version)
+- Plan: `docs/plans/m16-clean-screen.md`. Words: `docs/notes/m16-cleaner-wording.md`. Fable planned and reviewed, Sonnet wrote the model and the screen, Opus wrote the runs and the fixes of an Opus review.
+- Decision: Ravager moves the items (`ravager clean --from`), not `ops_delete`. Ravager keeps an item that does not fit in the Recycle Bin and packs folders with long paths. Conqueror makes one Undo record from the `bin_path` of each `clean` line.
+- New: `clean.c`/`clean.h` (the model and `CleanRun`), `ui_clean.c` (`:clean [folder]`), `cmake/ravager.cmake` (builds `ravager.exe` with Go from `..\Ravager`), `tests/test_clean.c`, `tests/test_clean_run.c`, `tests/clean_stub.c`.
+- Changed: `ui_transfer.c` (`ui_undo_recycle_then`; the Undo of a recycle now gives the long path form to `plat_recycle_restore`), `json.c` (`JsonNode.length`), `db.c` (`db_state_dir`), `ui_tools.c` (the hooks), `ui_commands.*` (`UC_CLEAN`).
+- Ravager got `clean --stdin-cancel` and `RAVAGER_DATA_DIR` for this (its commit `f0944eb`). A clean is never killed: Stop closes its standard input. Conqueror sets `RAVAGER_DATA_DIR` only in portable mode and with `CONQUEROR_STATE_DIR`.
+- Checked: Release build in `build-m16-clean`, `check_plat`, 56 of 56 tests. Captures in Liquid, Normal and Nexus on a fixture scan. By script on a fixture under `%TEMP%`: a real clean of 15 items (one folder with a 318-character path, packed), then Ctrl+Z: all 122 files came back, the folder was unpacked, the feedback had 15 `clean` and 15 `keep` lines in the temporary data folder.
+- Not checked: Stop during a real clean (only with the stub), a blocked row and the "Will stay" list on real data, the sheet "Clean stopped", a clean on a second drive, the installer.
+- Open: the restored items show only after "Scan again". The installer has no license texts for `golang.org/x/sys` and `gopkg.in/yaml.v3` (see `THIRD_PARTIES.md`). Not built: the candidates on the disk map, the scheduled clean, an elevated clean. The quarantine is dropped (the Recycle Bin does that job).
+- WARNING: Never start a clean of real items in a test. Use `:clean <fixture>` with a folder from `go run ./tools/mkfixture` in `..\Ravager`, and set `CONQUEROR_STATE_DIR`.
+
 ## 2026-12-19, Codex, document and presentation previews
 - Added the x64 ConquerorDoc helper (doc_worker.c and plat/win/apps/doc_pdf.c), doc_preview.c/.h and pane
   integration in ui_panels.c and main.c. CMake fetches PDFium and miniz, reuses stb_image and packages the

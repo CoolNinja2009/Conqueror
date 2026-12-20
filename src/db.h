@@ -38,6 +38,9 @@ void           db_close(void);         /* runs everything still queued, then clo
 DbStatus       db_status(void);
 const char    *db_problem(void);       /* UTF-8, "" when DB_OK */
 const wchar_t *db_file(void);          /* the state.db path ("" before db_open) */
+/* The state folder: CONQUEROR_STATE_DIR (portable mode sets it), else %LOCALAPPDATA%\Conqueror. Any thread; it does
+ * not make the folder. */
+void           db_state_dir(wchar_t *out, int cap);
 int            db_schema_version(void);
 int            db_schema_latest(void);
 

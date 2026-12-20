@@ -71,6 +71,7 @@ Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare
 - **Default file manager.** An opt-in setting that opens folders in Conqueror in place of Explorer
   (`ConquerorOpen.exe`). It is off by default and one click turns it off. "Show in folder" of other apps
   selects the file in Conqueror.
+- **Clean (`:clean [folder]`).** Ravager finds caches, build output and old files. The screen shows them in groups with check boxes. A dry run and a confirmation sheet come first. Items go to the Recycle Bin, with Undo.
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
 - **Workspaces, plugins and portable mode.** Named sets of tabs and panes (`:workspace`), Lua plugins that add
   commands, columns, previews and sidebar sections after a review (`:plugin`), and a portable mode that keeps all
@@ -90,6 +91,7 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
 | `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename |
 | `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
+| `ravager.exe` | `..\Ravager` (Go), through `cmake/ravager.cmake` | The cleaner tool behind the Clean screen: scan, clean to the Recycle Bin, feedback |
 
 ## Build and test
 
@@ -102,7 +104,7 @@ ctest --test-dir build-msvc -C Release
 - Bare must be in `..\Bare`. Use `-DBARE_DIR=<path>` for a different folder.
 - Use a separate build folder for each task (for example `build-m14-git`). Many build folders already exist.
 - The headless tests are `tests/test_<name>.c`. To add a test, add `<name>` to the `foreach` list near
-  line 438 of `CMakeLists.txt`. The remote, video editor, visualiser and cover tests are in `cmake/*.cmake`.
+  line 491 of `CMakeLists.txt`. The remote, video editor, visualiser and cover tests are in `cmake/*.cmake`.
 - `tests/test.h` has the test macros. The `tools/make_*_fixture.ps1` scripts make disposable fixture folders.
 - The `check_plat` target fails the build when code outside `src/plat/` includes a Windows header.
 - `-DSPLORER_ARCHIVES=OFF` builds without 7-Zip. `-DSPLORER_SHIP_FFMPEG=OFF` downloads no ffmpeg.
@@ -155,7 +157,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `views.c` | Saved folder views: sort, layout, Group by, column widths |
 | `pins.c` | The pinned folders of the sidebar |
 | `history.c` | Recent folders, searches and commands |
-| `db.c` | All saved state in SQLite |
+| `db.c` | All saved state in SQLite, and the state folder (`db_state_dir`) |
 | `shell.c` | Shell icons and type names, known folders, drives, theme settings |
 | `shell_recent.c` | Recent files from the Windows Recent folder, for Home |
 | `shell_menu.c` | The Windows shell context menu ("Show more options") and its verbs |
@@ -209,6 +211,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `dirsize.c` | The recursive folder size scanner |
 | `sizes.c`, `ui_sizes.c` | Folder sizes in the list, and their settings |
 | `diskmap.c` | The squarified treemap layout |
+| `clean.c`, `clean.h` | The model of the Clean screen (Ravager JSON lines, rows, marks, the list for `clean --from`, results) and `CleanRun`: the runs of `ravager.exe` on a worker, stop, quit, `RAVAGER_DATA_DIR` (`tests/test_clean.c`, `tests/test_clean_run.c` with the fake program `tests/clean_stub.c`). `cmake/ravager.cmake` builds `ravager.exe` |
+| `ui_clean.c` | The Clean screen: the run object, the Undo record of a clean (`ui_undo_recycle_then`), unpack after Undo, feedback jobs, button functions; the screen (`:clean`, shown through `ui_tools_*` as the safety views), its sheets and keys |
 
 ### Media and player
 

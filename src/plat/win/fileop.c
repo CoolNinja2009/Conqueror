@@ -66,8 +66,10 @@ uint32_t plat_recycle_restore(const PlatChar *recycled, const PlatChar *to) {
     DeleteFileW(info);
     DWORD a = GetFileAttributesW(to);
     bool dir = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+    /* the shell takes the plain form of a drive path */
+    const wchar_t *shown = !wcsncmp(to, L"\\\\?\\", 4) && to[4] && to[5] == L':' ? to + 4 : to;
     SHChangeNotify(dir ? SHCNE_RMDIR : SHCNE_DELETE, SHCNF_PATHW, recycled, NULL);
-    SHChangeNotify(dir ? SHCNE_MKDIR : SHCNE_CREATE, SHCNF_PATHW, to, NULL);
+    SHChangeNotify(dir ? SHCNE_MKDIR : SHCNE_CREATE, SHCNF_PATHW, shown, NULL);
     return 0;
 }
 

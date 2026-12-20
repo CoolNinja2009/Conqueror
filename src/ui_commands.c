@@ -404,6 +404,9 @@ static const CmdDef table[] = {
     { UC_DISKMAP, "diskmap", NULL, "Disk map",
       "Shows the items of a folder as rectangles, with an area for each size. Without a folder, it uses the folder "
       "of the tab.", "", IC_TILES, 0, { FOLDER_OPT("folder") }, 1 },
+    { UC_CLEAN, "clean", NULL, "Clean",
+      "Find caches, build output and old files that you can move to the Recycle Bin.", "", 0xEA99 /* Broom */, 0,
+      { FOLDER_OPT("folder") }, 1 },
 
     /* tags, labels, the folder filter and smart folders (ui_tags.c) */
     { UC_TAG, "tag", NULL, "Add tags",
@@ -876,6 +879,12 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DOWNLOAD: case UC_DOWNLOAD_UI: case UC_DOWNLOAD_PAUSE: case UC_DOWNLOAD_RESUME: case UC_DOWNLOAD_LIMIT:
         ok = ui_download_run(id, t, argv, argc);
         break;
+    case UC_CLEAN: {   /* the screen does not need a folder in the tab */
+        wchar_t cf[ADDR_MAX];
+        if (argc > 0 && !full_path(t, argv[0], cf, ADDR_MAX)) { app_toast("Type the full path of a folder."); ok = false; break; }
+        ok = ui_clean_open(t, argc > 0 ? cf : NULL);
+        break;
+    }
     case UC_COMPARE: case UC_DUPLICATES: case UC_DISKMAP: {
         wchar_t a[ADDR_MAX], b[ADDR_MAX];
         bool here = t && t->kind == LOC_DIR && t->path && wcslen(t->path) < ADDR_MAX;

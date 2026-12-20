@@ -1,0 +1,1711 @@
+/* clean.c: the model of the Clean screen and the runs of ravager.exe. See clean.h.
+ *
+ * The model reads the JSON lines of ravager.exe through json.c, keeps the candidates, builds the rows of the list,
+ * holds the marks and applies the lines of a clean run. The model functions use no lock and no thread.
+ *
+ * The run object (the last part of this file) starts ravager.exe with plat_launch_helper on one worker thread, gives
+ * standard output to the model under its lock, and keeps the last bytes of standard error. It has no Bare code. All
+ * Windows calls go through plat_*. */
+#include "clean.h"
+
+#include "db.h"
+#include "fs.h"
+#include "portable.h"
+#include "util.h"
+#include "plat/plat_base.h"
+#include "plat/plat_file.h"
+#include "plat/plat_launch.h"
+#include "plat/plat_proc.h"
+#include "plat/plat_sync.h"
+#include "plat/plat_time.h"
+
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ---- small helpers ---- */
+
+static char *dup_n(const char *s, size_t n) {
+    char *p = malloc(n + 1);
+    if (!p) return NULL;
+    memcpy(p, s, n);
+    p[n] = 0;
+    return p;
+}
+static char *dup_str(const char *s) { return dup_n(s ? s : "", s ? strlen(s) : 0); }
+
+static void copy_small(char *dst, size_t cap, const char *s) {
+    if (!s) s = "";
+    size_t n = strlen(s);
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, s, n);
+    dst[n] = 0;
+}
+
+/* Grows an array of `size`-byte elements. Returns false when memory is out. */
+static bool grow(void **arr, int *cap, int need, size_t size) {
+    if (need <= *cap) return true;
+    int nc = *cap ? *cap * 2 : 16;
+    while (nc < need) nc *= 2;
+    void *p = realloc(*arr, (size_t)nc * size);
+    if (!p) return false;
+    *arr = p;
+    *cap = nc;
+    return true;
+}
+
+static void free_list(char **v, int n) {
+    for (int i = 0; i < n; i++) free(v[i]);
+    free(v);
+}
+
+/* The array of strings of an object member. NULL and 0 when there is none. */
+static char **str_array(const JsonNode *obj, const char *key, int *n_out) {
+    *n_out = 0;
+    const JsonNode *a = json_get(obj, key);
+    if (!a || a->type != JSON_ARRAY || a->count <= 0) return NULL;
+    char **v = calloc((size_t)a->count, sizeof(char *));
+    if (!v) return NULL;
+    int n = 0;
+    for (const JsonNode *c = a->child; c; c = c->next)
+        if (c->type == JSON_STRING && c->string) v[n++] = dup_str(c->string);
+    *n_out = n;
+    return v;
+}
+
+/* Numbers of a line. A value out of range is clamped before the cast (a cast of such a value is undefined in C).
+ * NaN and a negative value give 0. */
+static uint64_t num_u64(const JsonNode *obj, const char *key) {
+    double d = json_get_num(obj, key, 0);
+    if (!(d > 0)) return 0;
+    if (d >= 18446744073709551615.0) return UINT64_MAX;
+    return (uint64_t)d;
+}
+
+static int num_int(const JsonNode *obj, const char *key) {
+    double d = json_get_num(obj, key, 0);
+    if (!(d > 0)) return 0;
+    if (d >= 2147483647.0) return INT_MAX;
+    return (int)d;
+}
+
+/* True when the member is a string with a NUL inside (from \u0000): such a path is cut by C strings. */
+static bool has_nul(const JsonNode *obj, const char *key) {
+    const JsonNode *n = json_get(obj, key);
+    return n && n->type == JSON_STRING && n->string && n->length != strlen(n->string);
+}
+
+/* The names of blocked_by. A member that is there and is not an array of strings (a string, a number, an array with
+ * a value that is not a string) blocks the item too: then the list has one empty name, and clean_why_text gives its
+ * text with no program name. */
+static char **blocked_list(const JsonNode *obj, int *n_out) {
+    const JsonNode *a = json_get(obj, "blocked_by");
+    char **v = str_array(obj, "blocked_by", n_out);
+    if (!a) return v;
+    bool good = a->type == JSON_ARRAY && *n_out == a->count;
+    if (good) return v;
+    free_list(v, *n_out);
+    *n_out = 0;
+    v = calloc(1, sizeof *v);
+    if (!v) return NULL;
+    v[0] = dup_str("");
+    if (!v[0]) { free(v); return NULL; }
+    *n_out = 1;
+    return v;
+}
+
+static bool get_bool(const JsonNode *obj, const char *key) {
+    const JsonNode *n = json_get(obj, key);
+    return n && n->type == JSON_TRUE;
+}
+
+static void set_str(char **dst, const char *s) {
+    free(*dst);
+    *dst = s ? dup_str(s) : NULL;
+}
+
+/* ---- the model ---- */
+
+void clean_init(CleanModel *m) {
+    memset(m, 0, sizeof *m);
+    m->first_line = true;
+    m->groups[CLEAN_SAFE].open = true;
+    m->groups[CLEAN_REVIEW].open = false;
+}
+
+static void item_free(CleanItem *it) {
+    if (!it) return;
+    free(it->path);
+    free(it->category);
+    free(it->app);
+    free(it->rule);
+    free(it->text);
+    free(it->project);
+    free_list(it->reasons, it->n_reasons);
+    free_list(it->blocked_by, it->n_blocked);
+    free(it->raw);
+    free(it->why_error);
+    free(it);
+}
+
+static void result_free(CleanResult *r) {
+    free(r->id);
+    free(r->path);
+    free(r->bin_path);
+    free(r->why);
+    free(r->error);
+    free(r->app);
+}
+
+static void results_clear(CleanModel *m) {
+    for (int i = 0; i < m->n_results; i++) result_free(&m->results[i]);
+    m->n_results = 0;
+}
+
+void clean_excludes_clear(CleanModel *m) {
+    for (int i = 0; i < m->n_excludes; i++) {
+        free(m->excludes[i].path);
+        free(m->excludes[i].time);
+    }
+    m->n_excludes = 0;
+}
+
+static void parts_clear(CleanModel *m) {
+    for (int i = 0; i < m->n_parts; i++) {
+        free(m->parts[i].path);
+        free(m->parts[i].result);
+        free(m->parts[i].why);
+        free(m->parts[i].error);
+    }
+    m->n_parts = 0;
+}
+
+void clean_free(CleanModel *m) {
+    for (int i = 0; i < m->n_items; i++) item_free(m->items[i]);
+    free(m->items);
+    for (int i = 0; i < m->n_cats; i++) free(m->cats[i].code);
+    free(m->cats);
+    free(m->rows);
+    results_clear(m);
+    free(m->results);
+    clean_excludes_clear(m);
+    free(m->excludes);
+    parts_clear(m);
+    free(m->parts);
+    free(m->line);
+    free(m->progress_path);
+    free(m->stop_path);
+    free(m->stop_why);
+    free(m->stop_error);
+    free(m->feedback_path);
+    clean_init(m);
+}
+
+void clean_reset(CleanModel *m) { clean_free(m); }
+
+void clean_begin_stream(CleanModel *m, bool other) {
+    m->line_len = 0;
+    m->skipping = false;
+    m->first_line = true;
+    m->hello = false;
+    m->wrong_version = false;
+    m->other_stream = other;
+    m->error_line = false;
+    m->error_why[0] = 0;
+    m->unfold_done = false;
+    m->unfold_parts = m->unfold_restored = m->unfold_kept = m->unfold_in_place = 0;
+    m->unfold_removed = false;
+    parts_clear(m);
+}
+
+void clean_begin_run(CleanModel *m) {
+    clean_begin_stream(m, false);
+    results_clear(m);
+    for (int i = 0; i < m->n_items; i++) {
+        CleanItem *it = m->items[i];
+        it->outcome = CLEAN_NONE;
+        it->why[0] = 0;
+        free(it->why_error);
+        it->why_error = NULL;
+    }
+    m->clean_done = false;
+    m->dry_run = m->stopped = false;
+    m->done_cleaned = m->done_would_clean = m->done_kept = 0;
+    m->done_bytes_cleaned = m->done_bytes_would_clean = m->done_bytes_kept = 0;
+    m->run_stopped = false;
+    set_str(&m->stop_path, NULL);
+    set_str(&m->stop_why, NULL);
+    set_str(&m->stop_error, NULL);
+    parts_clear(m);
+    m->unfold_done = false;
+}
+
+/* ---- categories, totals and rows ---- */
+
+static int cat_find(CleanModel *m, CleanGroup g, const char *code, bool create) {
+    for (int i = 0; i < m->n_cats; i++)
+        if (m->cats[i].group == g && strcmp(m->cats[i].code, code) == 0) return i;
+    if (!create || !grow((void **)&m->cats, &m->cap_cats, m->n_cats + 1, sizeof(CleanCat))) return -1;
+    CleanCat *c = &m->cats[m->n_cats];
+    memset(c, 0, sizeof *c);
+    c->code = dup_str(code);
+    c->group = g;
+    c->open = true;
+    return m->n_cats++;
+}
+
+void clean_recount(CleanModel *m) {
+    for (int g = 0; g < CLEAN_GROUPS; g++) {
+        bool open = m->groups[g].open;
+        memset(&m->groups[g], 0, sizeof(CleanGroupInfo));
+        m->groups[g].open = open;
+    }
+    for (int i = 0; i < m->n_cats; i++) {
+        bool open = m->cats[i].open;
+        char *code = m->cats[i].code;
+        CleanGroup g = m->cats[i].group;
+        memset(&m->cats[i], 0, sizeof(CleanCat));
+        m->cats[i].open = open;
+        m->cats[i].code = code;
+        m->cats[i].group = g;
+    }
+    m->n_marked = 0;
+    m->marked_size = 0;
+    for (int i = 0; i < m->n_items; i++) {
+        CleanItem *it = m->items[i];
+        int ci = cat_find(m, it->group, it->category, true);
+        it->cat = ci;
+        CleanGroupInfo *gi = &m->groups[it->group];
+        CleanCat *c = ci >= 0 ? &m->cats[ci] : NULL;
+        gi->count++;
+        gi->size += it->size;
+        if (c) { c->count++; c->size += it->size; }
+        if (it->n_blocked == 0) {
+            gi->n_markable++;
+            if (c) c->n_markable++;
+        }
+        if (it->marked) {
+            gi->n_marked++;
+            gi->marked_size += it->size;
+            if (c) { c->n_marked++; c->marked_size += it->size; }
+            m->n_marked++;
+            m->marked_size += it->size;
+        }
+    }
+}
+
+typedef struct SortKey {
+    CleanItem *it;
+    int index;
+    uint64_t catsize;
+    const char *catcode;
+} SortKey;
+
+static int sort_cmp(const void *a, const void *b) {
+    const SortKey *x = a, *y = b;
+    if (x->it->group != y->it->group) return (int)x->it->group - (int)y->it->group;
+    if (x->catsize != y->catsize) return x->catsize > y->catsize ? -1 : 1;
+    int c = strcmp(x->catcode, y->catcode);
+    if (c) return c;
+    if (x->it->size != y->it->size) return x->it->size > y->it->size ? -1 : 1;
+    c = strcmp(x->it->path, y->it->path);
+    if (c) return c;
+    return x->index - y->index;
+}
+
+static bool row_add(CleanModel *m, CleanRowKind kind, int group, int cat, int item) {
+    if (!grow((void **)&m->rows, &m->cap_rows, m->n_rows + 1, sizeof(CleanRow))) return false;
+    CleanRow *r = &m->rows[m->n_rows++];
+    r->kind = kind;
+    r->group = group;
+    r->cat = cat;
+    r->item = item;
+    return true;
+}
+
+void clean_rows_build(CleanModel *m) {
+    clean_recount(m);
+    m->n_rows = 0;
+    if (m->n_items == 0) return;
+    SortKey *keys = malloc((size_t)m->n_items * sizeof *keys);
+    if (!keys) return;
+    for (int i = 0; i < m->n_items; i++) {
+        CleanItem *it = m->items[i];
+        keys[i].it = it;
+        keys[i].index = i;
+        keys[i].catsize = m->cats[it->cat].size;
+        keys[i].catcode = m->cats[it->cat].code;
+    }
+    qsort(keys, (size_t)m->n_items, sizeof *keys, sort_cmp);
+    int cur_group = -1, cur_cat = -1;
+    for (int k = 0; k < m->n_items; k++) {
+        const CleanItem *it = keys[k].it;
+        int g = (int)it->group;
+        if (g != cur_group) {
+            cur_group = g;
+            cur_cat = -1;
+            if (!row_add(m, CLEAN_ROW_GROUP, g, -1, -1)) break;
+        }
+        if (!m->groups[g].open) continue;
+        if (it->cat != cur_cat) {
+            cur_cat = it->cat;
+            if (!row_add(m, CLEAN_ROW_CATEGORY, g, cur_cat, -1)) break;
+        }
+        if (!m->cats[cur_cat].open) continue;
+        if (!row_add(m, CLEAN_ROW_ITEM, g, cur_cat, keys[k].index)) break;
+    }
+    free(keys);
+}
+
+void clean_group_open(CleanModel *m, CleanGroup g, bool open) {
+    if (g < 0 || g >= CLEAN_GROUPS) return;
+    m->groups[g].open = open;
+    clean_rows_build(m);
+}
+
+void clean_cat_open(CleanModel *m, int cat, bool open) {
+    if (cat < 0 || cat >= m->n_cats) return;
+    m->cats[cat].open = open;
+    clean_rows_build(m);
+}
+
+/* ---- marks ---- */
+
+static void mark_one(CleanItem *it, bool on) {
+    if (it->n_blocked > 0) { it->marked = false; return; }
+    it->marked = on;
+}
+
+void clean_mark_item(CleanModel *m, int item, bool on) {
+    if (item < 0 || item >= m->n_items) return;
+    mark_one(m->items[item], on);
+    clean_recount(m);
+}
+
+void clean_mark_cat(CleanModel *m, int cat, bool on) {
+    if (cat < 0 || cat >= m->n_cats) return;
+    for (int i = 0; i < m->n_items; i++)
+        if (m->items[i]->cat == cat) mark_one(m->items[i], on);
+    clean_recount(m);
+}
+
+void clean_mark_group(CleanModel *m, CleanGroup g, bool on) {
+    for (int i = 0; i < m->n_items; i++)
+        if (m->items[i]->group == g) mark_one(m->items[i], on);
+    clean_recount(m);
+}
+
+static CleanMark state_of(int n_marked, int n_markable) {
+    if (n_marked <= 0) return CLEAN_MARK_NONE;
+    return n_marked >= n_markable ? CLEAN_MARK_ALL : CLEAN_MARK_SOME;
+}
+
+CleanMark clean_cat_state(const CleanModel *m, int cat) {
+    if (cat < 0 || cat >= m->n_cats) return CLEAN_MARK_NONE;
+    return state_of(m->cats[cat].n_marked, m->cats[cat].n_markable);
+}
+
+CleanMark clean_group_state(const CleanModel *m, CleanGroup g) {
+    if (g < 0 || g >= CLEAN_GROUPS) return CLEAN_MARK_NONE;
+    return state_of(m->groups[g].n_marked, m->groups[g].n_markable);
+}
+
+void clean_unmark_kept(CleanModel *m) {
+    for (int i = 0; i < m->n_items; i++)
+        if (m->items[i]->outcome == CLEAN_KEPT) m->items[i]->marked = false;
+    clean_recount(m);
+}
+
+/* ---- lists ---- */
+
+bool clean_write_list(const CleanModel *m, CleanWriteFn fn, void *user) {
+    for (int i = 0; i < m->n_items; i++) {
+        const CleanItem *it = m->items[i];
+        if (!it->marked || !it->raw) continue;
+        if (!fn(it->raw, strlen(it->raw), user) || !fn("\n", 1, user)) return false;
+    }
+    return true;
+}
+
+static bool write_file_cb(const char *data, size_t n, void *user) { return fwrite(data, 1, n, (FILE *)user) == n; }
+
+bool clean_write_list_file(const CleanModel *m, FILE *f) { return clean_write_list(m, write_file_cb, f); }
+
+typedef struct MemSink { char *buf; size_t len, cap; } MemSink;
+
+static bool write_mem_cb(const char *data, size_t n, void *user) {
+    MemSink *s = user;
+    if (s->len + n + 1 > s->cap) {
+        size_t nc = s->cap ? s->cap * 2 : 4096;
+        while (nc < s->len + n + 1) nc *= 2;
+        char *p = realloc(s->buf, nc);
+        if (!p) return false;
+        s->buf = p;
+        s->cap = nc;
+    }
+    memcpy(s->buf + s->len, data, n);
+    s->len += n;
+    s->buf[s->len] = 0;
+    return true;
+}
+
+char *clean_write_list_mem(const CleanModel *m, size_t *len) {
+    MemSink s = {0};
+    if (!write_mem_cb("", 0, &s) || !clean_write_list(m, write_mem_cb, &s)) {
+        free(s.buf);
+        return NULL;
+    }
+    if (len) *len = s.len;
+    return s.buf;
+}
+
+bool clean_marked_has_review(const CleanModel *m) {
+    for (int i = 0; i < m->n_items; i++)
+        if (m->items[i]->marked && m->items[i]->group == CLEAN_REVIEW) return true;
+    return false;
+}
+
+static bool confirmed(const CleanItem *it) {
+    return it->marked && it->n_blocked == 0 && it->outcome == CLEAN_WOULD_CLEAN && it->raw;
+}
+
+bool clean_write_confirmed(const CleanModel *m, CleanWriteFn fn, void *user) {
+    for (int i = 0; i < m->n_items; i++) {
+        const CleanItem *it = m->items[i];
+        if (!confirmed(it)) continue;
+        if (!fn(it->raw, strlen(it->raw), user) || !fn("\n", 1, user)) return false;
+    }
+    return true;
+}
+
+int clean_confirmed_count(const CleanModel *m, bool *has_review) {
+    int n = 0;
+    bool review = false;
+    for (int i = 0; i < m->n_items; i++) {
+        if (!confirmed(m->items[i])) continue;
+        n++;
+        if (m->items[i]->group == CLEAN_REVIEW) review = true;
+    }
+    if (has_review) *has_review = review;
+    return n;
+}
+
+/* ---- find and remove ---- */
+
+int clean_find_id(const CleanModel *m, const char *id) {
+    if (!id || !*id) return -1;
+    for (int i = 0; i < m->n_items; i++)
+        if (strcmp(m->items[i]->id, id) == 0) return i;
+    return -1;
+}
+
+static char fold_ch(char c) {
+    if (c == '/') return '\\';
+    if (c >= 'A' && c <= 'Z') return (char)(c - 'A' + 'a');
+    return c;
+}
+
+static bool path_eq(const char *a, const char *b) {
+    for (; *a && *b; a++, b++)
+        if (fold_ch(*a) != fold_ch(*b)) return false;
+    return !*a && !*b;
+}
+
+int clean_find_path(const CleanModel *m, const char *path) {
+    if (!path) return -1;
+    for (int i = 0; i < m->n_items; i++)
+        if (path_eq(m->items[i]->path, path)) return i;
+    return -1;
+}
+
+static void remove_at(CleanModel *m, int i) {
+    item_free(m->items[i]);
+    memmove(&m->items[i], &m->items[i + 1], (size_t)(m->n_items - i - 1) * sizeof(CleanItem *));
+    m->n_items--;
+}
+
+int clean_remove_path(CleanModel *m, const char *path) {
+    int removed = 0;
+    if (!path) return 0;
+    for (int i = m->n_items - 1; i >= 0; i--)
+        if (path_eq(m->items[i]->path, path)) { remove_at(m, i); removed++; }
+    if (removed) clean_rows_build(m);
+    return removed;
+}
+
+int clean_remove_missing(CleanModel *m, bool (*exists)(const char *path, void *user), void *user) {
+    int removed = 0;
+    for (int i = m->n_items - 1; i >= 0; i--)
+        if (!exists(m->items[i]->path, user)) { remove_at(m, i); removed++; }
+    if (removed) clean_rows_build(m);
+    return removed;
+}
+
+/* ---- the lines ---- */
+
+static bool add_candidate(CleanModel *m, const JsonNode *o, const char *raw, size_t raw_len) {
+    const char *id = json_get_str(o, "id"), *path = json_get_str(o, "path");
+    if (!id || !*id || !path || !*path || has_nul(o, "path")) return false;
+    CleanItem *it = calloc(1, sizeof *it);
+    if (!it) return false;
+    copy_small(it->id, sizeof it->id, id);
+    it->path = dup_str(path);
+    const char *kind = json_get_str(o, "kind");
+    it->is_dir = !kind || strcmp(kind, "file") != 0;
+    it->size = num_u64(o, "size");
+    it->files = num_u64(o, "files");
+    it->shared = num_u64(o, "shared");
+    const char *group = json_get_str(o, "group");
+    it->group = group && strcmp(group, "safe") == 0 ? CLEAN_SAFE : CLEAN_REVIEW;   /* a missing group is the careful one */
+    const char *cat = json_get_str(o, "category");
+    it->category = dup_str(cat && *cat ? cat : "unknown");
+    it->app = dup_str(json_get_str(o, "app"));
+    it->rule = dup_str(json_get_str(o, "rule"));
+    it->text = dup_str(json_get_str(o, "text"));
+    it->project = dup_str(json_get_str(o, "project"));
+    it->reasons = str_array(o, "reasons", &it->n_reasons);
+    it->blocked_by = blocked_list(o, &it->n_blocked);
+    it->score_want = json_get_num(o, "score_want", 0);
+    it->raw = dup_n(raw, raw_len);
+    if (!it->path || !it->category || !it->raw || !grow((void **)&m->items, &m->cap_items, m->n_items + 1, sizeof(CleanItem *))) {
+        item_free(it);
+        return false;
+    }
+    /* A safe item that no program uses gets its mark when it arrives. The `done` line does not mark again, so a
+     * change of the user during the scan stays. */
+    it->marked = it->group == CLEAN_SAFE && it->n_blocked == 0;
+    m->items[m->n_items++] = it;
+    return true;
+}
+
+static void result_add(CleanModel *m, CleanOutcome o, const JsonNode *line, const CleanItem *it) {
+    if (!grow((void **)&m->results, &m->cap_results, m->n_results + 1, sizeof(CleanResult))) return;
+    CleanResult *r = &m->results[m->n_results];
+    memset(r, 0, sizeof *r);
+    r->outcome = o;
+    const char *id = json_get_str(line, "id"), *path = json_get_str(line, "path");
+    r->id = dup_str(id ? id : (it ? it->id : ""));
+    r->path = dup_str(path ? path : (it ? it->path : ""));
+    const char *bin = json_get_str(line, "bin_path");
+    r->bin_path = bin && *bin ? dup_str(bin) : NULL;
+    const char *why = json_get_str(line, "why"), *err = json_get_str(line, "error");
+    r->why = why && *why ? dup_str(why) : NULL;
+    r->error = err && *err ? dup_str(err) : NULL;
+    int nb = 0;
+    char **bb = blocked_list(line, &nb);
+    r->app = nb > 0 && bb[0][0] ? dup_str(bb[0]) : NULL;
+    free_list(bb, nb);
+    const char *kind = json_get_str(line, "kind");
+    r->is_dir = kind ? strcmp(kind, "file") != 0 : (it ? it->is_dir : true);
+    const char *group = json_get_str(line, "group");
+    r->group = group ? (strcmp(group, "safe") == 0 ? CLEAN_SAFE : CLEAN_REVIEW) : (it ? it->group : CLEAN_REVIEW);
+    r->size = json_get(line, "size") ? num_u64(line, "size") : (it ? it->size : 0);
+    /* Ravager gives size 0 for an item that it kept before its evaluation: the size of the list is then correct */
+    if (r->size == 0 && o == CLEAN_KEPT && it) r->size = it->size;
+    r->folded = num_int(line, "folded");
+    m->n_results++;
+}
+
+/* The line `clean`. Returns true when the list changed (an item left). */
+static bool apply_clean_line(CleanModel *m, const JsonNode *line, const char *result) {
+    CleanOutcome o;
+    if (strcmp(result, "cleaned") == 0) o = CLEAN_CLEANED;
+    else if (strcmp(result, "would_clean") == 0) o = CLEAN_WOULD_CLEAN;
+    else if (strcmp(result, "kept") == 0) o = CLEAN_KEPT;
+    else return false;
+    int idx = clean_find_id(m, json_get_str(line, "id"));
+    if (idx < 0) idx = clean_find_path(m, json_get_str(line, "path"));
+    CleanItem *it = idx >= 0 ? m->items[idx] : NULL;
+    result_add(m, o, line, it);
+    if (!it) return false;
+    if (o == CLEAN_CLEANED) {
+        remove_at(m, idx);
+        return true;
+    }
+    it->outcome = o;
+    if (o == CLEAN_KEPT) {
+        copy_small(it->why, sizeof it->why, json_get_str(line, "why"));
+        set_str(&it->why_error, json_get_str(line, "error"));
+        if (it->why_error && !*it->why_error) set_str(&it->why_error, NULL);
+        int n = 0;
+        char **bb = blocked_list(line, &n);
+        if (n > 0) {
+            free_list(it->blocked_by, it->n_blocked);
+            it->blocked_by = bb;
+            it->n_blocked = n;
+            it->marked = false;   /* a blocked item never has a mark */
+        } else {
+            free_list(bb, n);
+        }
+    }
+    return false;
+}
+
+bool clean_apply(CleanModel *m, const JsonNode *line) {
+    const char *result = json_get_str(line, "result");
+    if (!result) return false;
+    if (apply_clean_line(m, line, result)) clean_rows_build(m);
+    else clean_recount(m);
+    return true;
+}
+
+/* Returns true when the list changed. */
+static bool handle_line(CleanModel *m, const char *raw, size_t len) {
+    JsonNode *o = json_parse(raw, len);
+    if (!o || o->type != JSON_OBJECT) { json_free(o); m->bad_lines++; return false; }
+    const char *type = json_get_str(o, "type");
+    if (!type) { json_free(o); m->bad_lines++; return false; }
+    bool changed = false;
+    if (strcmp(type, "hello") == 0) {
+        const char *tool = json_get_str(o, "tool");
+        m->hello = true;
+        if (!tool || strcmp(tool, "ravager") != 0 || json_get_num(o, "v", 0) != 1) m->wrong_version = true;
+        copy_small(m->tool_version, sizeof m->tool_version, json_get_str(o, "version"));
+        copy_small(m->rules_version, sizeof m->rules_version, json_get_str(o, "rules"));
+    } else if (m->wrong_version) {
+        /* ignore everything after a hello of a wrong program or version */
+    } else if (strcmp(type, "progress") == 0) {
+        m->dirs = num_u64(o, "dirs");
+        m->files_seen = num_u64(o, "files");
+        m->bytes_seen = num_u64(o, "bytes");
+        set_str(&m->progress_path, json_get_str(o, "path"));
+    } else if (strcmp(type, "candidate") == 0) {
+        if (add_candidate(m, o, raw, len)) changed = true;
+        else m->bad_lines++;
+    } else if (strcmp(type, "skipped") == 0) {
+        const char *why = json_get_str(o, "why");
+        m->skipped++;
+        if (why && (strcmp(why, "denied") == 0 || strcmp(why, "error") == 0)) m->unread++;
+    } else if (strcmp(type, "clean") == 0) {
+        const char *result = json_get_str(o, "result");
+        if (has_nul(o, "path") || has_nul(o, "bin_path")) m->bad_lines++;   /* a path with a NUL inside: refused */
+        else if (result && apply_clean_line(m, o, result)) changed = true;
+    } else if (strcmp(type, "error") == 0) {
+        m->error_line = true;
+        copy_small(m->error_why, sizeof m->error_why, json_get_str(o, "why"));
+        /* An `error` line of a clean stops the run. In another stream (unfold, feedback), and for `bad_data_dir`
+         * (Ravager refused the data folder before it read the list), it is only a failure of the process. */
+        if (!m->other_stream && strcmp(m->error_why, "bad_data_dir") != 0) {
+            m->run_stopped = true;
+            set_str(&m->stop_path, json_get_str(o, "path"));
+            set_str(&m->stop_why, json_get_str(o, "why"));
+            set_str(&m->stop_error, json_get_str(o, "error"));
+        }
+    } else if (strcmp(type, "done") == 0) {
+        if (json_get(o, "candidates")) {   /* the end of a scan */
+            m->scan_done = true;
+            m->done_candidates = num_int(o, "candidates");
+            m->done_skipped = num_int(o, "skipped");
+            m->done_bytes_safe = num_u64(o, "bytes_safe");
+            m->done_bytes_review = num_u64(o, "bytes_review");
+            m->done_bytes_blocked = num_u64(o, "bytes_blocked");
+            m->done_elapsed_ms = num_u64(o, "elapsed_ms");
+            changed = true;
+        } else if (json_get(o, "restored")) {   /* the end of an unfold */
+            m->unfold_done = true;
+            m->unfold_parts = num_int(o, "parts");
+            m->unfold_restored = num_int(o, "restored");
+            m->unfold_kept = num_int(o, "kept");
+            m->unfold_in_place = num_int(o, "in_place");
+            m->unfold_removed = get_bool(o, "removed");
+        } else {                                 /* the end of a clean */
+            m->clean_done = true;
+            m->dry_run = get_bool(o, "dry_run");
+            m->stopped = get_bool(o, "stopped");
+            m->done_cleaned = num_int(o, "cleaned");
+            m->done_would_clean = num_int(o, "would_clean");
+            m->done_kept = num_int(o, "kept");
+            m->done_bytes_cleaned = num_u64(o, "bytes_cleaned");
+            m->done_bytes_would_clean = num_u64(o, "bytes_would_clean");
+            m->done_bytes_kept = num_u64(o, "bytes_kept");
+        }
+    } else if (strcmp(type, "feedback") == 0) {
+        copy_small(m->feedback_decision, sizeof m->feedback_decision, json_get_str(o, "decision"));
+        set_str(&m->feedback_path, json_get_str(o, "path"));
+    } else if (strcmp(type, "exclude") == 0) {
+        const char *path = json_get_str(o, "path");
+        if (has_nul(o, "path")) m->bad_lines++;
+        else if (path && grow((void **)&m->excludes, &m->cap_excludes, m->n_excludes + 1, sizeof(CleanExclude))) {
+            m->excludes[m->n_excludes].path = dup_str(path);
+            m->excludes[m->n_excludes].time = dup_str(json_get_str(o, "time"));
+            m->n_excludes++;
+        }
+    } else if (strcmp(type, "part") == 0) {
+        if (grow((void **)&m->parts, &m->cap_parts, m->n_parts + 1, sizeof(CleanPart))) {
+            CleanPart *p = &m->parts[m->n_parts++];
+            p->n = num_int(o, "n");
+            p->path = dup_str(json_get_str(o, "path"));
+            p->result = dup_str(json_get_str(o, "result"));
+            p->why = dup_str(json_get_str(o, "why"));
+            p->error = dup_str(json_get_str(o, "error"));
+        }
+    }
+    /* any other type: ignored */
+    json_free(o);
+    return changed;
+}
+
+static bool line_done(CleanModel *m) {
+    const char *s = m->line;
+    size_t n = m->line_len;
+    if (n && s[n - 1] == '\r') n--;
+    if (m->first_line && n >= 3 && (unsigned char)s[0] == 0xEF && (unsigned char)s[1] == 0xBB && (unsigned char)s[2] == 0xBF) {
+        s += 3;
+        n -= 3;
+    }
+    m->first_line = false;
+    bool changed = false;
+    if (n > 0) changed = handle_line(m, s, n);
+    m->line_len = 0;
+    return changed;
+}
+
+void clean_feed(CleanModel *m, const char *bytes, size_t n) {
+    bool changed = false;
+    size_t i = 0;
+    while (i < n) {
+        const char *nl = memchr(bytes + i, '\n', n - i);
+        size_t seg = nl ? (size_t)(nl - (bytes + i)) : n - i;
+        if (!m->skipping) {
+            if (m->line_len + seg > CLEAN_MAX_LINE) {
+                m->skipping = true;
+                m->long_lines++;
+                m->line_len = 0;
+            } else if (seg) {
+                if (m->line_len + seg + 1 > m->line_cap) {
+                    size_t nc = m->line_cap ? m->line_cap * 2 : 4096;
+                    while (nc < m->line_len + seg + 1) nc *= 2;
+                    char *p = realloc(m->line, nc);
+                    if (!p) return;
+                    m->line = p;
+                    m->line_cap = nc;
+                }
+                memcpy(m->line + m->line_len, bytes + i, seg);
+                m->line_len += seg;
+            }
+        }
+        if (!nl) break;
+        if (m->skipping) m->skipping = false;
+        else if (m->line) changed |= line_done(m);
+        else m->first_line = false;
+        i += seg + 1;
+    }
+    if (changed) clean_rows_build(m);
+}
+
+void clean_finish(CleanModel *m) {
+    if (m->skipping) { m->skipping = false; m->line_len = 0; return; }
+    if (m->line_len > 0 && line_done(m)) clean_rows_build(m);
+}
+
+int clean_result_stats(const CleanModel *m, CleanOutcome o, uint64_t *bytes, int *folded_items) {
+    int n = 0, f = 0;
+    uint64_t b = 0;
+    for (int i = 0; i < m->n_results; i++) {
+        if (m->results[i].outcome != o) continue;
+        n++;
+        b += m->results[i].size;
+        if (m->results[i].folded > 0) f++;
+    }
+    if (bytes) *bytes = b;
+    if (folded_items) *folded_items = f;
+    return n;
+}
+
+/* ---- texts ---- */
+
+typedef struct Text { const char *code, *text; } Text;
+
+static const Text categories[] = {
+    {"shader", "Shader caches"},
+    {"appcache", "App caches"},
+    {"pkgcache", "Package manager caches"},
+    {"build", "Build output"},
+    {"ai", "AI tools"},
+    {"leftover", "Old installers and crash dumps"},
+    {"orphan", "Left by removed apps"},
+    {"stale", "Not used for a long time"},
+    {"unknown", "Other items"},
+};
+
+const char *clean_category_text(const char *code) {
+    if (!code) return "";
+    for (size_t i = 0; i < sizeof categories / sizeof categories[0]; i++)
+        if (strcmp(categories[i].code, code) == 0) return categories[i].text;
+    return code;
+}
+
+#define CHANGED "It changed after the scan. Scan again."
+#define HOLDS_FILES "It holds your files."
+#define HOLDS_SECRET "It holds keys or passwords."
+#define SYSTEM_FOLDER "It is a system folder."
+#define BLOCK_AFTER "A check after the move failed."
+#define NO_BIN "Windows did not let it go to the Recycle Bin."
+
+static const Text whys[] = {
+    {"missing", "It is not there now."},
+    {"blocked", "{app} uses it now. Close {app}, then scan again."},
+    {"in_use", "A program uses a file in it."},
+    {"cancelled", "You stopped the clean."},
+    {"inside_other", "It is in another item of this list."},
+    {"id_mismatch", CHANGED}, {"not_candidate", CHANGED}, {"rule_changed", CHANGED}, {"group_changed", CHANGED},
+    {"kind_changed", CHANGED}, {"review_needs_flag", CHANGED}, {"no_rule", CHANGED}, {"empty", CHANGED},
+    {"too_small", CHANGED}, {"no_proof", CHANGED}, {"rule_inside", CHANGED}, {"no_evidence", CHANGED},
+    {"system_folder", CHANGED},
+    {"too_new", "It was used a short time ago."},
+    {"app_installed", "Its app is installed now."},
+    {"online_only", "It has files that are only in the cloud."},
+    {"reparse", "It is a link, or a folder above it is a link."},
+    {"mount", "A drive is mounted in it."},
+    {"excluded", "It is on your Always keep list."},
+    {"contains_excluded", "It holds an item of your Always keep list."},
+    {"user_work", HOLDS_FILES}, {"contains_protected", HOLDS_FILES},
+    {"secret", HOLDS_SECRET}, {"contains_secret", HOLDS_SECRET},
+    {"git", "It holds tracked files of a Git repository."},
+    {"game_save", "It holds game saves."},
+    {"vm_disk", "It holds a virtual machine disk."},
+    {"ai_config", "It holds settings of an AI tool."},
+    {"root", SYSTEM_FOLDER}, {"system", SYSTEM_FOLDER}, {"own_data", SYSTEM_FOLDER},
+    {"not_fixed_drive", "It is not on a fixed drive of this PC."},
+    {"no_recycle_bin", "The Recycle Bin is off for this drive."},
+    {"too_large_for_bin", "It is larger than the Recycle Bin of this drive."},
+    {"bin_full", "The Recycle Bin of this drive has no room for it. Empty the Recycle Bin, then clean again."},
+    {"bin_unknown", "Conqueror could not read the size of the Recycle Bin of this drive."},
+    {"permanent_delete", NO_BIN}, {"unexpected_item", NO_BIN},
+    {"path_too_long", "Its path is too long for the Recycle Bin."},
+    {"no_hold_link", "This drive cannot protect the file during the move."},
+    {"move_failed", "Windows could not move it."},
+    {"after_check", BLOCK_AFTER}, {"partial_move", BLOCK_AFTER},
+};
+
+void clean_why_text(const char *code, const char *blocked_by_first, char *buf, size_t cap) {
+    if (!buf || cap == 0) return;
+    buf[0] = 0;
+    if (!code) code = "";
+    const char *app = blocked_by_first && *blocked_by_first ? blocked_by_first : NULL;
+    for (size_t i = 0; i < sizeof whys / sizeof whys[0]; i++) {
+        if (strcmp(whys[i].code, code) != 0) continue;
+        if (strcmp(code, "blocked") == 0 && !app) {
+            snprintf(buf, cap, "A program uses it now. Close it, then scan again.");
+            return;
+        }
+        /* copy the text and replace each {app} */
+        size_t o = 0;
+        for (const char *p = whys[i].text; *p && o + 1 < cap;) {
+            if (strncmp(p, "{app}", 5) == 0) {
+                for (const char *a = app; a && *a && o + 1 < cap; a++) buf[o++] = *a;
+                p += 5;
+            } else {
+                buf[o++] = *p++;
+            }
+        }
+        buf[o] = 0;
+        return;
+    }
+    snprintf(buf, cap, "It could not be cleaned (%s).", code);
+}
+
+void clean_item_why(const CleanItem *it, char *buf, size_t cap) {
+    if (!buf || cap == 0) return;
+    /* a blocked candidate has no why code yet: it gets the text of `blocked` */
+    const char *code = !it->why[0] && it->n_blocked > 0 ? "blocked" : it->why;
+    clean_why_text(code, it->n_blocked > 0 ? it->blocked_by[0] : NULL, buf, cap);
+    if (it->why_error && *it->why_error) {
+        size_t n = strlen(buf);
+        if (n + 2 < cap) snprintf(buf + n, cap - n, " %s", it->why_error);
+    }
+}
+
+/* ==== the runs of ravager.exe ======================================================================================
+ *
+ * The UI thread starts a run: it fills the fields of "the run in work", sets `busy` and starts the worker. From then
+ * the worker owns these fields until it sets `busy` to 0. The results of a run go into the fields "under the lock".
+ * The model is always under the lock. */
+
+enum {
+    PIPE_SIZE = 1 << 16,
+    CHUNK = 1 << 16,
+    POLL_MS = 30,
+    KILL_WAIT_MS = 2000,
+    QUIT_WAIT_MS = 5000,           /* at quit: the longest wait for a clean, a feedback or an unfold process */
+    EXE_CAP = 32768,
+    CMD_CAP = 32768,
+};
+#define OLD_LIST_FT (36000000000ull)   /* 1 hour in file time units: an older run-*.jsonl is removed */
+
+typedef struct RunJob {
+    CleanRunKind kind;
+    char decision[16];
+    wchar_t *path;                 /* NULL for a list */
+} RunJob;
+
+struct CleanRun {
+    PlatLock lock;
+    CleanModel model;
+    void (*wake)(void);
+    wchar_t *exe_override;
+    PlatThread *thread;
+    PlatAtomic busy;               /* the CleanRunKind of the run in work, 0 when none */
+    PlatAtomic stop, quit, rev, ended;
+    PlatAtomic clean_unhandled;    /* 1: a clean ended, and the UI did not take its end (clean_run_take_clean_end) */
+
+    /* the run in work (see above) */
+    CleanRunKind kind;
+    wchar_t *exe;
+    wchar_t *env;                  /* a UTF-16 environment block for the child, or NULL (the environment of Conqueror) */
+    wchar_t *folder;               /* a scan of one folder */
+    wchar_t *list_file;            /* the file of --from */
+    bool review;
+    RunJob *jobs;
+    int n_jobs;
+
+    /* under the lock */
+    CleanRunKind last;
+    CleanRunResult result;
+    int exit_code;
+    int jobs_done;
+    bool dry_ready;
+    char error[CLEAN_ERR_CAP];
+    char **unfold_bad;
+    int n_unfold_bad;
+    CleanRunResult clean_result;   /* the result of the last clean, kept until the UI takes it */
+    char clean_error[CLEAN_ERR_CAP];
+};
+
+static void run_wake(CleanRun *r) {
+    plat_atomic_inc(&r->rev);
+    if (r->wake) r->wake();
+}
+
+static bool path_absolute(const wchar_t *p) {
+    if (!p) return false;
+    bool drive = ((p[0] >= L'A' && p[0] <= L'Z') || (p[0] >= L'a' && p[0] <= L'z')) && p[1] == L':' && p[2] == L'\\';
+    return drive || (p[0] == L'\\' && p[1] == L'\\');
+}
+
+/* Keeps the last bytes of standard error in tail (a C string). */
+static void tail_add(char *tail, int cap, int *len, const char *b, int n) {
+    int room = cap - 1;
+    if (n >= room) {
+        memcpy(tail, b + n - room, (size_t)room);
+        *len = room;
+    } else {
+        int keep = *len + n > room ? room - n : *len;
+        if (keep < *len) memmove(tail, tail + (*len - keep), (size_t)keep);
+        memcpy(tail + keep, b, (size_t)n);
+        *len = keep + n;
+    }
+    tail[*len] = 0;
+}
+
+/* The last line of text that is not empty, for "The cleaner program stopped: {text}". */
+static void last_line(const char *text, char *out, size_t cap) {
+    out[0] = 0;
+    size_t n = strlen(text);
+    while (n && (text[n - 1] == '\n' || text[n - 1] == '\r' || text[n - 1] == ' ' || text[n - 1] == '\t')) n--;
+    size_t s = n;
+    while (s && text[s - 1] != '\n') s--;
+    if (n - s >= cap) s = n - (cap - 1);
+    memcpy(out, text + s, n - s);
+    out[n - s] = 0;
+}
+
+bool clean_data_dir(wchar_t *out, int cap, bool *wanted) {
+    bool want = false;
+    if (wanted) *wanted = false;
+    if (!out || cap <= 0) return false;
+    out[0] = 0;
+    wchar_t base[PLAT_LONG_PATH_MAX];
+    base[0] = 0;
+    if (portable_on()) {
+        want = true;   /* also with an empty portable data folder: then the run fails */
+        const wchar_t *d = portable_data_dir();
+        if (d && wcslen(d) < (size_t)countof(base)) wcscpy(base, d);
+    } else {
+        /* base holds the longest value that a variable can have (32,767 characters). An empty value is "not set", as
+         * in db.c. */
+        int n = plat_env_get(L"CONQUEROR_STATE_DIR", base, countof(base));
+        want = n > 0;
+    }
+    if (wanted) *wanted = want;
+    if (!want || !base[0]) return false;
+    wchar_t joined[PLAT_LONG_PATH_MAX];
+    if (!path_join(joined, countof(joined), base, L"ravager")) { out[0] = 0; return false; }
+    int n = plat_full_path(joined, out, cap);   /* Ravager takes an absolute path only */
+    if (n <= 0 || n >= cap) { out[0] = 0; return false; }
+    return true;
+}
+
+/* The environment of the child: the environment of Conqueror with RAVAGER_DATA_DIR replaced. *need is true when the
+ * child must get RAVAGER_DATA_DIR; then NULL is a failure (the run must not use the data folder of the owner). */
+static wchar_t *child_env(bool *need) {
+    wchar_t dir[PLAT_LONG_PATH_MAX];
+    bool made = clean_data_dir(dir, countof(dir), need);
+    if (!*need || !made) return NULL;   /* wanted and not made: the caller fails the run */
+    PlatErr e = plat_make_dirs(dir);
+    if (e && e != PLAT_ERR_ALREADY_EXISTS) return NULL;
+    wchar_t *env = plat_env_block();
+    if (!env) return NULL;
+    static const wchar_t name[] = L"RAVAGER_DATA_DIR=";
+    size_t name_len = countof(name) - 1;
+    const wchar_t *end = env;
+    while (*end) end += wcslen(end) + 1;
+    wchar_t *copy = calloc((size_t)(end - env) + name_len + wcslen(dir) + 3, sizeof *copy);
+    if (copy) {
+        wchar_t *o = copy;
+        for (const wchar_t *p = env; *p; p += wcslen(p) + 1) {
+            if (!_wcsnicmp(p, name, name_len)) continue;
+            size_t l = wcslen(p);
+            wmemcpy(o, p, l + 1);
+            o += l + 1;
+        }
+        wmemcpy(o, name, name_len);
+        o += name_len;
+        size_t dl = wcslen(dir);
+        wmemcpy(o, dir, dl + 1);
+        o += dl + 1;
+        *o = 0;
+    }
+    plat_env_block_free(env);
+    return copy;
+}
+
+/* ---- the file of --from ---- */
+
+static bool write_file_fn(const char *data, size_t n, void *user) {
+    return n == 0 || plat_file_write_all((PlatFile *)user, data, n);
+}
+
+/* Removes the run-*.jsonl files that are older than one hour (a crash left them). A newer file can be the file of
+ * a run of another Conqueror window. */
+static void sweep_lists(const wchar_t *dir) {
+    PlatDir *d = plat_dir_open(dir, 0);
+    if (!d) return;
+    uint64_t now = plat_time_now();
+    PlatDirEntry e;
+    while (plat_dir_next(d, &e)) {
+        if (e.attrs & PLAT_ATTR_DIRECTORY) continue;
+        size_t n = wcslen(e.name);
+        if (n < 10 || wcsncmp(e.name, L"run-", 4) || _wcsicmp(e.name + n - 6, L".jsonl")) continue;
+        if (e.written && now > e.written && now - e.written < OLD_LIST_FT) continue;
+        wchar_t p[PLAT_LONG_PATH_MAX];
+        if (path_join(p, countof(p), dir, e.name)) plat_delete_file(p);
+    }
+    plat_dir_close(d);
+}
+
+/* Writes the list for --from into a new file <state folder>\clean\run-<number>.jsonl. Call with the lock held. */
+static wchar_t *write_list(CleanRun *r, bool confirmed_only) {
+    wchar_t state[PLAT_LONG_PATH_MAX], dir[PLAT_LONG_PATH_MAX];
+    db_state_dir(state, countof(state));
+    if (!state[0] || !path_join(dir, countof(dir), state, L"clean")) return NULL;
+    PlatErr e = plat_make_dirs(dir);
+    if (e && e != PLAT_ERR_ALREADY_EXISTS) return NULL;
+    sweep_lists(dir);
+    uint64_t number = plat_time_now() / 10000;   /* milliseconds */
+    for (int attempt = 0; attempt < 50; attempt++, number++) {
+        wchar_t name[48], path[PLAT_LONG_PATH_MAX];
+        swprintf(name, countof(name), L"run-%llu.jsonl", (unsigned long long)number);
+        if (!path_join(path, countof(path), dir, name)) return NULL;
+        PlatFile *f = plat_file_open(path, PLAT_OPEN_WRITE | PLAT_CREATE_NEW);
+        if (!f) {
+            if (plat_last_error() == PLAT_ERR_FILE_EXISTS || plat_last_error() == PLAT_ERR_ALREADY_EXISTS) continue;
+            return NULL;
+        }
+        bool ok = confirmed_only ? clean_write_confirmed(&r->model, write_file_fn, f)
+                                 : clean_write_list(&r->model, write_file_fn, f);
+        ok = plat_file_flush(f) && ok;
+        plat_file_close(f);
+        if (!ok) { plat_delete_file(path); return NULL; }
+        return w_dup(path);
+    }
+    return NULL;
+}
+
+/* ---- one process ---- */
+
+typedef struct ProcOut {
+    bool started;
+    bool user_stop;                /* the stop came from the user (not from a wrong version) */
+    bool released;                 /* the quit wait ended before the process */
+    int exit_code;                 /* -1: none */
+    char err[CLEAN_ERR_CAP];
+    int err_len;
+} ProcOut;
+
+static uint32_t drain_out(CleanRun *r, PlatFile *pipe, char *buf) {
+    uint32_t total = 0;
+    for (int round = 0; round < 16; round++) {
+        uint32_t avail = 0, got = 0;
+        if (!plat_pipe_available(pipe, &avail) || avail == 0) break;
+        if (!plat_file_read(pipe, buf, avail < CHUNK ? avail : CHUNK, &got) || got == 0) break;
+        plat_lock(&r->lock);
+        clean_feed(&r->model, buf, got);
+        plat_unlock(&r->lock);
+        total += got;
+    }
+    if (total) run_wake(r);
+    return total;
+}
+
+static uint32_t drain_err(PlatFile *pipe, char *buf, ProcOut *po) {
+    uint32_t total = 0;
+    for (int round = 0; round < 16; round++) {
+        uint32_t avail = 0, got = 0;
+        if (!plat_pipe_available(pipe, &avail) || avail == 0) break;
+        if (!plat_file_read(pipe, buf, avail < CHUNK ? avail : CHUNK, &got) || got == 0) break;
+        tail_add(po->err, CLEAN_ERR_CAP, &po->err_len, buf, (int)got);
+        total += got;
+    }
+    return total;
+}
+
+static void err_text(ProcOut *po, const char *text) {
+    tail_add(po->err, CLEAN_ERR_CAP, &po->err_len, text, (int)strlen(text));
+}
+
+/* Runs ravager.exe with the arguments and reads its output to the end. See STOP in clean.h for what a stop does. */
+static void run_process(CleanRun *r, CleanRunKind kind, const wchar_t *const *args, int nargs, ProcOut *po) {
+    memset(po, 0, sizeof *po);
+    po->exit_code = -1;
+    bool is_clean = kind == CLEAN_RUN_CLEAN;
+    bool killable = kind == CLEAN_RUN_SCAN || kind == CLEAN_RUN_DRY || kind == CLEAN_RUN_LIST;
+
+    wchar_t *cl = malloc(sizeof(wchar_t) * CMD_CAP);
+    char *buf = malloc(CHUNK);
+    PlatFile *out_r = NULL, *out_w = NULL, *err_r = NULL, *err_w = NULL, *in_r = NULL, *in_w = NULL, *nul = NULL;
+    PlatProc *proc = NULL;
+    bool ok = cl && buf;
+    if (ok) {
+        int n = 0;
+        cl[0] = 0;
+        ok = win_arg_append(cl, CMD_CAP, &n, r->exe);
+        for (int i = 0; ok && i < nargs; i++) ok = win_arg_append(cl, CMD_CAP, &n, args[i]);
+        if (!ok) err_text(po, "The command line is too long.");
+    }
+    if (ok) ok = plat_pipe(&out_r, &out_w, PIPE_SIZE, false, true) && plat_pipe(&err_r, &err_w, PIPE_SIZE, false, true);
+    if (ok) {
+        if (is_clean) {
+            /* the child reads in_r; Conqueror keeps in_w and closes it to cancel (--stdin-cancel) */
+            ok = plat_pipe(&in_r, &in_w, 4096, true, false);
+        } else {
+            nul = plat_file_open(PL("NUL"), PLAT_OPEN_READ | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT);
+            ok = nul != NULL;
+        }
+    }
+    if (ok) {
+        /* NEVER PLAT_PROC_KILL_ON_CLOSE for a clean, a feedback or an unfold: a move or a write can be in work */
+        uint32_t flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_INHERIT | (killable ? PLAT_PROC_KILL_ON_CLOSE : 0) |
+                         (r->env ? PLAT_PROC_UNICODE_ENV : 0);
+        wchar_t *exe_api = malloc(sizeof(wchar_t) * EXE_CAP);
+        if (exe_api) path_for_api(exe_api, EXE_CAP, r->exe);
+        PlatProcSpec spec = { .exe = exe_api ? exe_api : r->exe, .cmdline = cl, .env = r->env, .flags = flags,
+                              .std_in = is_clean ? in_r : nul, .std_out = out_w, .std_err = err_w };
+        bool create_failed = false;
+        proc = plat_launch_helper(&spec, &create_failed);
+        free(exe_api);
+        ok = proc != NULL;
+        if (!ok) {
+            char why[256] = "";
+            plat_error_text(plat_last_error(), why, (int)sizeof why);
+            char text[320];
+            snprintf(text, sizeof text, "The program did not start%s%s", why[0] ? ": " : ".", why);
+            err_text(po, text);
+        }
+    } else if (!po->err_len) {
+        err_text(po, "Conqueror could not make the pipes for the program.");
+    }
+    /* Only the child keeps these ends now: the pipes break when it ends. */
+    if (out_w) plat_file_close(out_w);
+    if (err_w) plat_file_close(err_w);
+    if (in_r) plat_file_close(in_r);
+    if (nul) plat_file_close(nul);
+    free(cl);
+
+    if (ok) {
+        po->started = true;
+        bool stop_done = false;
+        uint64_t deadline = 0;
+        for (;;) {
+            uint32_t n = drain_out(r, out_r, buf);
+            n += drain_err(err_r, buf, po);
+            plat_lock(&r->lock);
+            bool wrong = r->model.wrong_version;
+            plat_unlock(&r->lock);
+            bool quit = plat_atomic_get(&r->quit) != 0;
+            if (quit && !deadline) deadline = plat_ticks_ms() + QUIT_WAIT_MS;
+            if ((plat_atomic_get(&r->stop) || quit || wrong) && !stop_done) {
+                stop_done = true;
+                if (!wrong) po->user_stop = true;
+                if (killable) {
+                    plat_proc_kill_tree(proc, 1);   /* it only reads */
+                    plat_wait(proc, KILL_WAIT_MS);
+                } else if (is_clean && in_w) {
+                    plat_file_close(in_w);          /* the cancel of --stdin-cancel; never a kill */
+                    in_w = NULL;
+                }
+                /* a feedback or an unfold: the process ends by itself */
+            }
+            uint32_t code = 0;
+            if (plat_proc_exit_code(proc, &code)) {
+                while (drain_out(r, out_r, buf) + drain_err(err_r, buf, po)) {}
+                po->exit_code = code > 0x7FFFFFFFu ? 0x7FFFFFFF : (int)code;
+                break;
+            }
+            if (deadline && plat_ticks_ms() >= deadline) {
+                po->released = true;   /* quit: release the handles; no kill */
+                break;
+            }
+            if (n == 0) {
+                void *obj = proc;
+                plat_wait_any(&obj, 1, POLL_MS);
+            }
+        }
+    }
+    if (in_w) plat_file_close(in_w);
+    if (out_r) plat_file_close(out_r);
+    if (err_r) plat_file_close(err_r);
+    if (proc) plat_proc_free(proc);   /* KILL_ON_CLOSE only for a scan, a dry run and a list */
+    free(buf);
+    plat_lock(&r->lock);
+    clean_finish(&r->model);
+    plat_unlock(&r->lock);
+}
+
+/* The result of one process, from the model and the exit code. */
+static CleanRunResult judge(CleanRun *r, CleanRunKind kind, const ProcOut *po, char *err, size_t cap) {
+    err[0] = 0;
+    if (!po->started) {
+        last_line(po->err, err, cap);
+        return CLEAN_RES_FAILED;
+    }
+    plat_lock(&r->lock);
+    const CleanModel *m = &r->model;
+    bool hello = m->hello, wrong = m->wrong_version, scan_done = m->scan_done;
+    bool clean_done = m->clean_done, dry = m->dry_run, unfold_ok = m->unfold_done && m->unfold_kept == 0;
+    bool bad_dir = m->error_line && strcmp(m->error_why, "bad_data_dir") == 0;
+    plat_unlock(&r->lock);
+    if (wrong) return CLEAN_RES_WRONG_VERSION;
+    if (po->user_stop && kind != CLEAN_RUN_CLEAN && kind != CLEAN_RUN_FEEDBACK && kind != CLEAN_RUN_UNFOLD)
+        return CLEAN_RES_STOPPED;
+    bool good;
+    switch (kind) {
+    case CLEAN_RUN_SCAN: good = hello && scan_done && (po->exit_code == 0 || po->exit_code == 2); break;
+    case CLEAN_RUN_DRY: good = hello && clean_done && dry && (po->exit_code == 0 || po->exit_code == 2); break;
+    case CLEAN_RUN_CLEAN: good = hello && clean_done; break;   /* exit code 3 with a `done` line: a cancel or an error line */
+    case CLEAN_RUN_UNFOLD: good = hello && unfold_ok && po->exit_code == 0; break;
+    default: good = po->exit_code == 0; break;   /* `feedback` and `feedback list` write no `hello` line */
+    }
+    if (good) return kind == CLEAN_RUN_CLEAN && po->user_stop ? CLEAN_RES_STOPPED : CLEAN_RES_OK;
+    last_line(po->err, err, cap);
+    if (!err[0]) {
+        if (bad_dir) snprintf(err, cap, "its data folder is not valid (bad_data_dir).");
+        else if (po->released) snprintf(err, cap, "Conqueror closed before it ended.");
+        else if (!hello && kind != CLEAN_RUN_FEEDBACK && kind != CLEAN_RUN_LIST)
+            snprintf(err, cap, "it gave no output (exit code %d).", po->exit_code);
+        else snprintf(err, cap, "it ended before its work was complete (exit code %d).", po->exit_code);
+    }
+    return CLEAN_RES_FAILED;
+}
+
+static unsigned worker_main(void *arg) {
+    CleanRun *r = arg;
+    ProcOut *po = calloc(1, sizeof *po);
+    char err[CLEAN_ERR_CAP] = "";
+    CleanRunResult res = CLEAN_RES_FAILED;
+    int exit_code = -1;
+    bool dry_ready = false;
+    if (!po) {
+        snprintf(err, sizeof err, "Conqueror has no memory for the run.");
+    } else if (r->kind == CLEAN_RUN_SCAN || r->kind == CLEAN_RUN_DRY || r->kind == CLEAN_RUN_CLEAN) {
+        const wchar_t *args[8];
+        int n = 0;
+        if (r->kind == CLEAN_RUN_SCAN) {
+            args[n++] = L"scan";
+            if (r->folder) args[n++] = r->folder;
+            args[n++] = L"--json";
+        } else {
+            args[n++] = L"clean";
+            args[n++] = L"--from";
+            args[n++] = r->list_file;
+            if (r->kind == CLEAN_RUN_DRY) {
+                args[n++] = L"--dry-run";
+                args[n++] = L"--json";
+            } else {
+                args[n++] = L"--json";
+                args[n++] = L"--stdin-cancel";
+            }
+            if (r->review) args[n++] = L"--review";
+        }
+        plat_lock(&r->lock);
+        clean_begin_stream(&r->model, false);
+        plat_unlock(&r->lock);
+        run_process(r, r->kind, args, n, po);
+        exit_code = po->exit_code;
+        res = judge(r, r->kind, po, err, sizeof err);
+        if (r->kind == CLEAN_RUN_DRY && res == CLEAN_RES_OK) {
+            plat_lock(&r->lock);
+            dry_ready = !r->model.run_stopped;
+            plat_unlock(&r->lock);
+        }
+        if (r->list_file) plat_delete_file(r->list_file);
+    } else {
+        res = CLEAN_RES_OK;
+        for (int i = 0; i < r->n_jobs; i++) {
+            if (plat_atomic_get(&r->stop) || plat_atomic_get(&r->quit)) { res = CLEAN_RES_STOPPED; break; }
+            RunJob *j = &r->jobs[i];
+            const wchar_t *args[5];
+            wchar_t decision[16];
+            int n = 0;
+            if (j->kind == CLEAN_RUN_FEEDBACK) {
+                w_from_u8(decision, countof(decision), j->decision, -1);
+                args[n++] = L"feedback";
+                args[n++] = decision;
+                args[n++] = j->path;
+            } else if (j->kind == CLEAN_RUN_UNFOLD) {
+                args[n++] = L"unfold";
+                args[n++] = j->path;
+            } else {
+                args[n++] = L"feedback";
+                args[n++] = L"list";
+            }
+            args[n++] = L"--json";
+            plat_lock(&r->lock);
+            clean_begin_stream(&r->model, true);
+            if (j->kind == CLEAN_RUN_LIST) clean_excludes_clear(&r->model);
+            plat_unlock(&r->lock);
+            run_process(r, j->kind, args, n, po);
+            exit_code = po->exit_code;
+            char jerr[CLEAN_ERR_CAP];
+            CleanRunResult jr = judge(r, j->kind, po, jerr, sizeof jerr);
+            plat_lock(&r->lock);
+            if (j->kind == CLEAN_RUN_UNFOLD && jr != CLEAN_RES_OK) {
+                char **nb = realloc(r->unfold_bad, sizeof(char *) * (size_t)(r->n_unfold_bad + 1));
+                if (nb) {
+                    r->unfold_bad = nb;
+                    r->unfold_bad[r->n_unfold_bad] = u8_dup_w(j->path);
+                    if (r->unfold_bad[r->n_unfold_bad]) r->n_unfold_bad++;
+                }
+            }
+            r->jobs_done = i + 1;
+            plat_unlock(&r->lock);
+            run_wake(r);
+            /* a feedback that fails gives no message (plan, section 3); a list that fails is the result */
+            if (j->kind == CLEAN_RUN_LIST && jr != CLEAN_RES_OK) {
+                res = jr;
+                snprintf(err, sizeof err, "%s", jerr);
+            }
+            if (jr == CLEAN_RES_WRONG_VERSION) { res = jr; break; }
+        }
+    }
+    plat_lock(&r->lock);
+    r->last = r->kind;
+    r->result = res;
+    r->exit_code = exit_code;
+    /* only a run of the screen changes dry_ready: a queue after a dry run keeps it */
+    if (r->kind == CLEAN_RUN_SCAN || r->kind == CLEAN_RUN_DRY || r->kind == CLEAN_RUN_CLEAN) r->dry_ready = dry_ready;
+    snprintf(r->error, sizeof r->error, "%s", err);
+    if (r->kind == CLEAN_RUN_CLEAN) {
+        r->clean_result = res;
+        snprintf(r->clean_error, sizeof r->clean_error, "%s", err);
+    }
+    plat_unlock(&r->lock);
+    free(po);
+    /* The order is important: the end of a clean and `ended` are visible before busy is 0. Thus a UI that sees an
+     * idle run also sees its end. */
+    if (r->kind == CLEAN_RUN_CLEAN) plat_atomic_set(&r->clean_unhandled, 1);
+    plat_atomic_inc(&r->ended);
+    plat_atomic_set(&r->busy, 0);
+    run_wake(r);
+    return 0;
+}
+
+/* ---- the API for the UI thread ---- */
+
+CleanRun *clean_run_new(void (*wake)(void)) {
+    CleanRun *r = calloc(1, sizeof *r);
+    if (!r) return NULL;
+    plat_lock_init(&r->lock);
+    clean_init(&r->model);
+    r->wake = wake;
+    r->exit_code = -1;
+    return r;
+}
+
+void clean_run_set_exe(CleanRun *r, const wchar_t *exe) {
+    free(r->exe_override);
+    r->exe_override = exe ? w_dup(exe) : NULL;
+}
+
+static void free_work(CleanRun *r) {
+    free(r->exe);
+    free(r->env);
+    free(r->folder);
+    free(r->list_file);
+    for (int i = 0; i < r->n_jobs; i++) free(r->jobs[i].path);
+    free(r->jobs);
+    r->exe = r->env = r->folder = r->list_file = NULL;
+    r->jobs = NULL;
+    r->n_jobs = 0;
+    r->review = false;
+}
+
+/* A start that ends at once (no program, no list file, no thread). */
+static void end_now(CleanRun *r, CleanRunKind kind, CleanRunResult res, const char *text) {
+    plat_lock(&r->lock);
+    r->last = kind;
+    r->result = res;
+    r->exit_code = -1;
+    if (kind == CLEAN_RUN_SCAN || kind == CLEAN_RUN_DRY || kind == CLEAN_RUN_CLEAN) r->dry_ready = false;
+    snprintf(r->error, sizeof r->error, "%s", text ? text : "");
+    if (kind == CLEAN_RUN_CLEAN) {
+        r->clean_result = res;
+        snprintf(r->clean_error, sizeof r->clean_error, "%s", text ? text : "");
+    }
+    plat_unlock(&r->lock);
+    if (kind == CLEAN_RUN_CLEAN) plat_atomic_set(&r->clean_unhandled, 1);
+    plat_atomic_inc(&r->ended);
+    run_wake(r);
+}
+
+/* Prepares a start: the old thread, the program and the environment. False when the run cannot start. */
+static bool begin(CleanRun *r, CleanRunKind kind) {
+    if (plat_atomic_get(&r->busy)) return false;
+    if (r->thread) {
+        plat_thread_join(r->thread, PLAT_FOREVER);   /* it set busy to 0: it is at its end */
+        plat_thread_free(r->thread);
+        r->thread = NULL;
+    }
+    free_work(r);
+    r->exe = malloc(sizeof(wchar_t) * EXE_CAP);
+    bool found = false;
+    if (r->exe) {
+        if (r->exe_override) {
+            uint32_t a = plat_attrs(r->exe_override);
+            found = a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY) && wcslen(r->exe_override) < EXE_CAP;
+            if (found) wcscpy(r->exe, r->exe_override);
+        } else {
+            found = fs_find_tool(L"CONQUEROR_RAVAGER", L"ravager.exe", r->exe, EXE_CAP);
+        }
+    }
+    if (!found) {
+        free_work(r);
+        end_now(r, kind, CLEAN_RES_NOT_FOUND, "");
+        return false;
+    }
+    bool need = false;
+    r->env = child_env(&need);
+    if (need && !r->env) {
+        free_work(r);
+        end_now(r, kind, CLEAN_RES_FAILED, "Conqueror could not make the path of the data folder of the cleaner program (portable mode or "
+                                         "CONQUEROR_STATE_DIR). Nothing was changed.");
+        return false;
+    }
+    plat_atomic_set(&r->stop, 0);
+    return true;
+}
+
+static bool launch(CleanRun *r, CleanRunKind kind) {
+    r->kind = kind;
+    plat_atomic_set(&r->busy, (long)kind);
+    plat_lock(&r->lock);
+    r->jobs_done = 0;
+    plat_unlock(&r->lock);
+    r->thread = plat_thread_start(worker_main, r);
+    if (!r->thread) {
+        plat_atomic_set(&r->busy, 0);
+        if (r->list_file) plat_delete_file(r->list_file);
+        free_work(r);
+        end_now(r, kind, CLEAN_RES_FAILED, "Conqueror could not start a thread for the run.");
+        return false;
+    }
+    run_wake(r);
+    return true;
+}
+
+/* A start that clears the results (scan, dry run, clean) waits until the UI took the end of the last clean. */
+static bool results_free(CleanRun *r) { return !plat_atomic_get(&r->clean_unhandled); }
+
+bool clean_run_scan(CleanRun *r, const char *folder) {
+    if (!r || plat_atomic_get(&r->busy) || !results_free(r)) return false;
+    wchar_t *wf = NULL;
+    if (folder && *folder) {
+        wf = w_dup_u8(folder);
+        if (!wf || !path_absolute(wf)) { free(wf); return false; }
+    }
+    if (!begin(r, CLEAN_RUN_SCAN)) { free(wf); return false; }
+    r->folder = wf;
+    plat_lock(&r->lock);
+    clean_reset(&r->model);
+    r->dry_ready = false;
+    plat_unlock(&r->lock);
+    return launch(r, CLEAN_RUN_SCAN);
+}
+
+bool clean_run_dry(CleanRun *r) {
+    if (!r || plat_atomic_get(&r->busy) || !results_free(r)) return false;
+    plat_lock(&r->lock);
+    int marked = r->model.n_marked;
+    plat_unlock(&r->lock);
+    if (marked <= 0 || !begin(r, CLEAN_RUN_DRY)) return false;
+    plat_lock(&r->lock);
+    r->dry_ready = false;
+    r->review = clean_marked_has_review(&r->model);
+    r->list_file = write_list(r, false);
+    if (r->list_file) clean_begin_run(&r->model);
+    plat_unlock(&r->lock);
+    if (!r->list_file) {
+        free_work(r);
+        end_now(r, CLEAN_RUN_DRY, CLEAN_RES_FAILED, "Conqueror could not write the list of items.");
+        return false;
+    }
+    return launch(r, CLEAN_RUN_DRY);
+}
+
+bool clean_run_clean(CleanRun *r) {
+    if (!r || plat_atomic_get(&r->busy) || !results_free(r)) return false;
+    bool review = false;
+    plat_lock(&r->lock);
+    bool ready = r->dry_ready && clean_confirmed_count(&r->model, &review) > 0;
+    plat_unlock(&r->lock);
+    if (!ready || !begin(r, CLEAN_RUN_CLEAN)) return false;
+    plat_lock(&r->lock);
+    r->dry_ready = false;   /* one confirmation gives one clean */
+    r->review = review;
+    r->list_file = write_list(r, true);   /* before clean_begin_run: it clears the outcomes of the dry run */
+    if (r->list_file) clean_begin_run(&r->model);
+    plat_unlock(&r->lock);
+    if (!r->list_file) {
+        free_work(r);
+        end_now(r, CLEAN_RUN_CLEAN, CLEAN_RES_FAILED, "Conqueror could not write the list of items.");
+        return false;
+    }
+    return launch(r, CLEAN_RUN_CLEAN);
+}
+
+static bool decision_ok(const char *d) {
+    return d && (!strcmp(d, "keep") || !strcmp(d, "clean") || !strcmp(d, "keep-always") || !strcmp(d, "forget"));
+}
+
+bool clean_run_queue(CleanRun *r, const CleanJob *jobs, int n) {
+    if (!r || !jobs || n <= 0 || plat_atomic_get(&r->busy)) return false;
+    CleanRunKind kind = CLEAN_RUN_LIST;
+    for (int i = 0; i < n; i++) {
+        CleanRunKind k = jobs[i].kind;
+        if (k != CLEAN_RUN_FEEDBACK && k != CLEAN_RUN_LIST && k != CLEAN_RUN_UNFOLD) return false;
+        if (k == CLEAN_RUN_FEEDBACK && !decision_ok(jobs[i].decision)) return false;
+        if (k != CLEAN_RUN_LIST && (!jobs[i].path || !jobs[i].path[0])) return false;
+        if (k == CLEAN_RUN_UNFOLD) kind = CLEAN_RUN_UNFOLD;
+        else if (k == CLEAN_RUN_FEEDBACK && kind == CLEAN_RUN_LIST) kind = CLEAN_RUN_FEEDBACK;
+    }
+    RunJob *copy = calloc((size_t)n, sizeof *copy);
+    if (!copy) return false;
+    bool ok = true;
+    for (int i = 0; ok && i < n; i++) {
+        copy[i].kind = jobs[i].kind;
+        if (jobs[i].decision) snprintf(copy[i].decision, sizeof copy[i].decision, "%s", jobs[i].decision);
+        if (jobs[i].kind != CLEAN_RUN_LIST) {
+            copy[i].path = w_dup_u8(jobs[i].path);
+            ok = copy[i].path && path_absolute(copy[i].path);   /* a path never starts with "-" */
+        }
+    }
+    if (ok) {
+        /* the problems of an earlier queue go before begin: a begin that fails also ends this queue */
+        plat_lock(&r->lock);
+        for (int i = 0; i < r->n_unfold_bad; i++) free(r->unfold_bad[i]);
+        r->n_unfold_bad = 0;
+        plat_unlock(&r->lock);
+    }
+    if (!ok || !begin(r, kind)) {
+        for (int i = 0; i < n; i++) free(copy[i].path);
+        free(copy);
+        return false;
+    }
+    r->jobs = copy;
+    r->n_jobs = n;
+    return launch(r, kind);
+}
+
+bool clean_run_list(CleanRun *r) {
+    CleanJob j = { CLEAN_RUN_LIST, NULL, NULL };
+    return clean_run_queue(r, &j, 1);
+}
+
+void clean_run_stop(CleanRun *r) {
+    if (!r || !plat_atomic_get(&r->busy)) return;
+    plat_atomic_set(&r->stop, 1);
+    run_wake(r);
+}
+
+bool clean_run_busy(CleanRun *r) { return r && plat_atomic_get(&r->busy) != 0; }
+
+bool clean_run_clean_ended(CleanRun *r) { return r && plat_atomic_get(&r->clean_unhandled) != 0; }
+
+bool clean_run_take_clean_end(CleanRun *r, CleanRunResult *result, char *error, size_t cap) {
+    if (!r || plat_atomic_get(&r->clean_unhandled) == 0) return false;
+    plat_lock(&r->lock);
+    if (result) *result = r->clean_result;
+    if (error && cap) snprintf(error, cap, "%s", r->clean_error);
+    plat_unlock(&r->lock);
+    return true;
+}
+
+void clean_run_clean_handled(CleanRun *r) {
+    if (r) plat_atomic_set(&r->clean_unhandled, 0);
+}
+
+void clean_run_poll(CleanRun *r, CleanPoll *out) {
+    memset(out, 0, sizeof *out);
+    out->exit_code = -1;
+    if (!r) return;
+    out->state = (CleanRunKind)plat_atomic_get(&r->busy);
+    out->stopping = out->state != CLEAN_IDLE && plat_atomic_get(&r->stop);
+    out->rev = plat_atomic_get(&r->rev);
+    out->ended = plat_atomic_get(&r->ended);
+    plat_lock(&r->lock);
+    out->last = r->last;
+    out->result = r->result;
+    out->exit_code = r->exit_code;
+    out->jobs_done = r->jobs_done;
+    out->jobs_total = out->state != CLEAN_IDLE ? r->n_jobs : 0;
+    out->dry_ready = r->dry_ready;
+    snprintf(out->error, sizeof out->error, "%s", r->error);
+    plat_unlock(&r->lock);
+}
+
+int clean_run_unfold_problems(CleanRun *r, char *first, size_t cap) {
+    if (first && cap) first[0] = 0;
+    if (!r) return 0;
+    plat_lock(&r->lock);
+    int n = r->n_unfold_bad;
+    if (n && first && cap) snprintf(first, cap, "%s", r->unfold_bad[0]);
+    plat_unlock(&r->lock);
+    return n;
+}
+
+CleanModel *clean_run_lock(CleanRun *r) {
+    plat_lock(&r->lock);
+    return &r->model;
+}
+
+void clean_run_unlock(CleanRun *r) { plat_unlock(&r->lock); }
+
+void clean_run_free(CleanRun *r) {
+    if (!r) return;
+    plat_atomic_set(&r->quit, 1);
+    plat_atomic_set(&r->stop, 1);
+    if (r->thread) {
+        /* the worker waits at most QUIT_WAIT_MS for a process, then releases it */
+        if (!plat_thread_join(r->thread, QUIT_WAIT_MS + KILL_WAIT_MS + 3000)) {
+            plat_thread_free(r->thread);
+            return;   /* the worker still uses r: leave it (Conqueror ends now) */
+        }
+        plat_thread_free(r->thread);
+    }
+    free_work(r);
+    free(r->exe_override);
+    for (int i = 0; i < r->n_unfold_bad; i++) free(r->unfold_bad[i]);
+    free(r->unfold_bad);
+    clean_free(&r->model);
+    free(r);
+}

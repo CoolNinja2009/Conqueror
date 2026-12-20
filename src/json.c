@@ -49,7 +49,7 @@ static size_t put_utf8(char *o, uint32_t c) {
 }
 
 /* A string at r->p (on its opening quote). The decoded text is never longer than the source text. */
-static char *read_string(Reader *r) {
+static char *read_string(Reader *r, size_t *len_out) {
     if (r->p >= r->end || *r->p != '"') return NULL;
     const char *s = ++r->p;
     while (r->p < r->end && *r->p != '"') {
@@ -93,6 +93,7 @@ static char *read_string(Reader *r) {
         }
     }
     *o = 0;
+    if (len_out) *len_out = (size_t)(o - out);
     return out;
 }
 
@@ -116,7 +117,7 @@ static JsonNode *read_container(Reader *r, bool object) {
         char *key = NULL;
         if (object) {
             skip_space(r);
-            key = read_string(r);
+            key = read_string(r, NULL);
             skip_space(r);
             if (!key || r->p >= r->end || *r->p != ':') { free(key); json_free(n); return NULL; }
             r->p++;
@@ -162,9 +163,10 @@ static JsonNode *read_value(Reader *r) {
         case '{': return read_container(r, true);
         case '[': return read_container(r, false);
         case '"': {
-            char *s = read_string(r);
+            size_t len = 0;
+            char *s = read_string(r, &len);
             JsonNode *n = s ? node(JSON_STRING) : NULL;
-            if (n) n->string = s;
+            if (n) { n->string = s; n->length = len; }
             else free(s);
             return n;
         }

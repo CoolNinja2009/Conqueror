@@ -16,6 +16,8 @@ struct JsonNode {
     char *key;                 /* a member of an object: its name; else NULL */
     JsonNode *child, *next;    /* JSON_ARRAY and JSON_OBJECT: the first item; each item: the next one */
     int count;                 /* JSON_ARRAY and JSON_OBJECT: the number of items */
+    size_t length;             /* JSON_STRING: the bytes of the decoded text. A \u0000 in the text makes it larger
+                                  than strlen(string). */
 };
 
 /* The tree of text[0..len), or NULL when the text is not one valid JSON value (also too deep: 64 levels). */

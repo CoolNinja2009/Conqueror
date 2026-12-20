@@ -820,6 +820,7 @@ static void frame(void) {
     ui_vedit_frame();               /* the video editor's probes, export and play, before the keys */
     ui_download_frame();            /* the download events and request results, before the keys */
     ui_tools_frame();               /* the results of the tools and the steps of a sync, before the keys */
+    ui_clean_frame();               /* the end of a run of ravager.exe (the Undo record of a clean), the feedback jobs */
     static bool fm_started;         /* the default file manager helper (ui_fm.c), once */
     if (!fm_started) { fm_started = true; ui_fm_start(); }
     if (ui_fm_tick()) want_front_until = precise_ms() + 2000;   /* a late "Show in folder" item came */
@@ -1038,6 +1039,7 @@ int main(void) {
     ui_arc_quit();                  /* stops archive jobs; their temporary files go */
     ui_download_quit();             /* the download threads end; ConquerorRemote.exe stops the downloads */
     ui_tools_quit();                /* the tool worker stops (a sync that runs is cancelled) */
+    ui_clean_quit();                /* a clean gets its pipe closed; at most 5 s of wait; ravager.exe is never killed then */
     ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */
     player_quit();                  /* each player saves where it was; mpv keeps playing */
     ui_rules_shutdown();            /* the rules thread and the queue, before db_close */

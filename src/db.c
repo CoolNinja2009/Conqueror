@@ -457,6 +457,10 @@ static void state_dir(wchar_t *out, int cap) {
     out[cap - 1] = 0;
 }
 
+void db_state_dir(wchar_t *out, int cap) {
+    if (out && cap > 0) state_dir(out, cap);
+}
+
 /* ---- settings cache ---- */
 
 static Setting *find(const char *key) {

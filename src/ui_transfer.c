@@ -60,6 +60,9 @@ typedef struct Undo {
     OpsId group_id;
     wchar_t *recycled;    /* replace: the original in the Recycle Bin */
     void (*run)(void *ctx), (*drop)(void *ctx), *ctx;   /* custom: the undo of a tool (ui_undo_custom) */
+    /* recycle (ui_undo_recycle_then): called after the restore with the original paths that came back. drop(ctx)
+     * frees ctx when the record goes. */
+    void (*after)(void *ctx, const wchar_t *const *restored, int n);
     char what[NAME_MAX_U8 + 64];
 } Undo;
 
@@ -74,7 +77,7 @@ static void undo_free(Undo *u) {
     free(u->ids);
     free(u->group_path);
     free(u->recycled);
-    if (u->kind == UNDO_CUSTOM && u->ctx && u->drop) u->drop(u->ctx);
+    if ((u->kind == UNDO_CUSTOM || u->kind == UNDO_RECYCLE) && u->ctx && u->drop) u->drop(u->ctx);
     memset(u, 0, sizeof *u);
 }
 
@@ -184,6 +187,24 @@ bool ui_undo_recycle(const wchar_t *const *from, const wchar_t *const *recycled,
     if (!u->count) { undo_free(u); undo_count--; return false; }
     snprintf(u->what, sizeof u->what, "%s", what ? what : "");
     return true;
+}
+
+/* The same as ui_undo_recycle, and after the restore Undo calls after(ctx, paths, n) with the original paths of the
+ * items that came back (n > 0 only; the paths are valid during the call). drop(ctx) frees ctx when the record goes.
+ * Returns the number of items in the record: an item without a path in the Recycle Bin, or whose path fails the
+ * identity check, is not in it. When no record is made (0), drop(ctx) runs at once. */
+int ui_undo_recycle_then(const wchar_t *const *from, const wchar_t *const *recycled, int n, const char *what,
+                          void (*after)(void *ctx, const wchar_t *const *restored, int n), void (*drop)(void *ctx),
+                          void *ctx) {
+    if (!ui_undo_recycle(from, recycled, n, what)) {
+        if (drop && ctx) drop(ctx);
+        return 0;
+    }
+    Undo *u = &undo[undo_count - 1];
+    u->after = after;
+    u->drop = drop;
+    u->ctx = ctx;
+    return u->count;
 }
 
 /* ---- the running job ----------------------------------------------------------------------------------------- */
@@ -1107,11 +1128,16 @@ void ui_undo(void) {
          * and the deleted item stays in the Recycle Bin. */
         int back = 0, taken = 0;
         char first[NAME_MAX_U8] = "";
+        const wchar_t **restored = u->after ? calloc((size_t)u->count, sizeof *restored) : NULL;
+        /* the long form (path_for_api): an item path can have 260 characters or more */
+        wchar_t *api = malloc(sizeof *api * PLAT_LONG_PATH_MAX);
         for (int i = 0; i < u->count; i++) {
             if (!(ok && ok[i])) continue;
-            uint32_t e = plat_recycle_restore(u->now[i], u->back_dir[i]);
+            if (api) path_for_api(api, PLAT_LONG_PATH_MAX, u->back_dir[i]);
+            uint32_t e = api ? plat_recycle_restore(u->now[i], api) : PLAT_ERR_NOT_ENOUGH_MEMORY;
             if (!e) {
                 if (!back) leaf_u8(first, sizeof first, u->back_dir[i]);
+                if (restored) restored[back] = u->back_dir[i];
                 back++;
             } else if (e == PLAT_ERR_ALREADY_EXISTS || e == PLAT_ERR_FILE_EXISTS) taken++;
         }
@@ -1124,6 +1150,10 @@ void ui_undo(void) {
         else app_toast("Nothing was restored. The items are not in the Recycle Bin now.");
         if (back && t && tab_searching(t)) tab_reload(t, true);
         else if (back == 1 && !left && t && t->kind == LOC_DIR && t->path && parent_is(u->back_dir[0], t->path)) tab_select_soon(t, first);
+        /* the hook of ui_undo_recycle_then (for example the unpack of the Clean screen); undo_free then drops ctx */
+        if (u->after && restored && back) u->after(u->ctx, restored, back);
+        free(restored);
+        free(api);
         break;
     }
     case UNDO_REPLACE: {

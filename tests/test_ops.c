@@ -356,6 +356,40 @@ TEST(recycle_and_restore_folder) {
     bin_cleanup(bin, info);
 }
 
+/* A restore to a path of 260 characters or more: the caller gives the form of path_for_api (as the Undo of a delete
+ * does), and the item comes back. */
+TEST(recycle_and_restore_long_path) {
+    wchar_t bin[MAX_PATH], info[MAX_PATH], d1[MAX_PATH * 2], d2[MAX_PATH * 3], to[MAX_PATH * 3];
+    wchar_t api[32768], part[121];
+    fx_file(L"long return.txt", "long bytes");
+    recycle(L"long return.txt", bin, info);
+    for (int i = 0; i < 120; i++) part[i] = L'a';
+    part[120] = 0;
+    fx_path(d1, part);
+    path_for_api(api, countof(api), d1);
+    CHECK(CreateDirectoryW(api, NULL));
+    for (int i = 0; i < 120; i++) part[i] = L'b';
+    _snwprintf(d2, countof(d2), L"%ls\\%ls", d1, part);
+    path_for_api(api, countof(api), d2);
+    CHECK(CreateDirectoryW(api, NULL));
+    _snwprintf(to, countof(to), L"%ls\\long return.txt", d2);
+    printf("  the path to restore has %d characters\n", (int)wcslen(to));
+    CHECK(wcslen(to) >= 260);
+    if (bin[0]) {
+        path_for_api(api, countof(api), to);
+        CHECK(!wcsncmp(api, L"\\\\?\\", 4));
+        CHECK(plat_recycle_restore(bin, api) == 0);
+        CHECK(GetFileAttributesW(api) != INVALID_FILE_ATTRIBUTES);
+        CHECK(!exists_w(bin) && !exists_w(info));
+        DeleteFileW(api);
+    }
+    bin_cleanup(bin, info);
+    path_for_api(api, countof(api), d2);
+    RemoveDirectoryW(api);
+    path_for_api(api, countof(api), d1);
+    RemoveDirectoryW(api);
+}
+
 TEST(permanent_delete_has_no_path) {
     wchar_t p[MAX_PATH * 2];
     fx_file(L"gone for good.txt", "p");
@@ -474,6 +508,7 @@ int main(void) {
     RUN(free_names_after_six);
     RUN(recycle_and_restore);
     RUN(recycle_and_restore_folder);
+    RUN(recycle_and_restore_long_path);
     RUN(permanent_delete_has_no_path);
     RUN(kill_tree);
     fx_end();

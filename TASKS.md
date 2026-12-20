@@ -670,25 +670,31 @@ Part A is done in the separate project, not in this repository.
   that an uninstalled app left, old installers, crash dumps, old logs, and files and folders that nobody used for a
   long time. (2026-12-18: done, step 4 of `..\Ravager\DESIGN.md`. Old logs and orphans in `%PROGRAMDATA%` are
   not done. They are item 10 of its section 12.)
-- [ ] `[claude]` **Hybrid ranker.** The label generator (rule databases, detectors, fixture machines), the small
+- [x] `[claude]` **Hybrid ranker.** The label generator (rule databases, detectors, fixture machines), the small
   neural network for paths and file names, the gradient-boosted trees for the decision, the reason text, learning
   from Keep and Clean decisions, and inference code with no large runtime. Later and optional: a local language
-  model (off by default) that sees names, sizes and dates only.
-- [ ] `[claude]` **Commands and output.** One program file with the rule pack and the models inside. The commands
+  model (off by default) that sees names, sizes and dates only. (2026-12-19: done, steps 6 and 7 of
+  `..\Ravager\DESIGN.md`. The local language model is not done.)
+- [x] `[claude]` **Commands and output.** One program file with the rule pack and the models inside. The commands
   `scan`, `explain`, `clean` (with a dry run, to the Recycle Bin), `feedback` and `rules`, the exclusion list, and
-  JSON lines with a version number on standard output for a host program.
+  JSON lines with a version number on standard output for a host program. (2026-12-20: done, steps 5 and 7 of
+  `..\Ravager\DESIGN.md`. Ravager also runs on macOS and Linux.)
 - [ ] `[deepseek]` **Cleaner fixtures and tests.** A script that makes a fake profile and project folders under the
   given path with seeded caches, build output, orphans, a junction, hard links and a protected set, plus
   `expected.json`. Then tests against it. Leave failing cases in with `// FAILS:`.
 
 Part B is done in this repository, after Part A meets the exit criteria of the plan.
 
-- [ ] `[claude]` **Client.** Ship the Cleaner program with Conqueror, and `clean.c`: start the program, read its
-  JSON lines and keep the candidate model in Conqueror.
+- [x] `[claude]` **Client.** Ship the Cleaner program with Conqueror, and `clean.c`: start the program, read its
+  JSON lines and keep the candidate model in Conqueror. (2026-12-20: done. `cmake/ravager.cmake` builds
+  `ravager.exe` with Go. The installer still needs the license texts of the two Go modules.)
 - [ ] `[claude]` **Cleaner view and clean.** `:clean`, `ui_clean.c`, the dry run, the clean through the transfer engine
   with its journal and Undo, the quarantine with a retention time, the "owner app runs" skip, Keep always, the
   candidates on the disk space map, and the scheduled clean as an automation rule. Wording in
-  `docs/notes/m16-cleaner-wording.md`.
+  `docs/notes/m16-cleaner-wording.md`. (2026-12-20: the first version is done: `:clean [folder]`, the dry run, the
+  clean, Undo, the "in use" skip, Keep and Always keep. Ravager does the move, not the transfer engine: see
+  `docs/plans/m16-clean-screen.md`. Open: the candidates on the disk space map, the scheduled clean, an elevated
+  clean. The quarantine is dropped.)
 
 Exit when the Cleaner finds all seeded Safe items, offers no item of the protected set, leaves the target of a
 junction unchanged, and every clean that is not a permanent delete undoes cleanly.

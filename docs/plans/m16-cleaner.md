@@ -1,7 +1,9 @@
 # Milestone 16: Cleaner
 
-Status: design draft (2026-12-18, owner request). No code yet. The Cleaner is a separate command-line tool, Ravager (see below).
-Read the spec section "Cleaner" first.
+Status: the tool is built (Ravager, steps 1 to 7 of `..\Ravager\DESIGN.md`), and the first version of the screen
+is built (2026-12-20). The plan of the screen is `docs/plans/m16-clean-screen.md`. Where that plan and this draft
+disagree, that plan is correct: Ravager moves the items to the Recycle Bin, not the transfer engine, and the
+quarantine is not built. Read the spec section "Cleaner" first.
 
 ## Goal
 
