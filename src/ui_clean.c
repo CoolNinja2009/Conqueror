@@ -17,7 +17,10 @@
  *
  * At quit, ui_clean_quit waits at most 5 s for a clean (clean_run_free). The results that arrive in that time get no
  * Undo record and no `feedback clean`: the items are in the Recycle Bin, and the feedback only changes the order of
- * later scans. */
+ * later scans.
+ *
+ * After an Undo that restored an item of the screen, C.rescan is set. When the queue has ended and the run object is
+ * free, ui_clean_frame scans again by itself (a closed screen only drops its result, so the next `:clean` scans). */
 #include "app.h"
 #include "clean.h"
 #include "ui_commands.h"
@@ -56,6 +59,7 @@ static struct {
     char stopped_name[NAME_MAX_U8];/* the name of the item of the `error` line */
     char stopped_text[512];        /* the text of its why code */
     CleanRunKind want;             /* a dry run or a clean that waits for the end of a queue; CLEAN_IDLE: none */
+    bool rescan;                   /* an Undo restored items of the screen: scan again when the queue has ended */
 } C;
 
 static CleanRun *run(void) {
@@ -137,6 +141,8 @@ static void undo_ctx_free(void *ctx) {
     free(u);
 }
 
+static bool screen_has(const wchar_t *const *paths, int n);   /* part 2: does the result of the screen hold one of them */
+
 /* Undo put back these items: unpack each folded one, then `feedback keep` for each (the user wants to keep them). */
 static void after_undo(void *ctx, const wchar_t *const *restored, int n) {
     CleanUndo *u = ctx;
@@ -155,6 +161,7 @@ static void after_undo(void *ctx, const wchar_t *const *restored, int n) {
         if (p) pend_add(CLEAN_RUN_FEEDBACK, "keep", p);
         free(p);
     }
+    if (n > 0 && screen_has(restored, n)) C.rescan = true;   /* ui_clean_frame scans when the queue has ended */
     app_wake();   /* ui_clean_frame starts the jobs: this runs inside an Undo, which must not make a new record */
 }
 
@@ -290,6 +297,7 @@ static void start_wanted(void) {
 
 static void screen_frame(void);   /* part 2: the poll of the screen, its sheets and the tab check */
 static void screen_quit(void);
+static void rescan_frame(void);   /* part 2: the scan after an Undo */
 
 void ui_clean_frame(void) {
     if (!C.run) return;
@@ -297,9 +305,11 @@ void ui_clean_frame(void) {
     start_wanted();
     start_pending();
     screen_frame();
+    rescan_frame();
 }
 
 void ui_clean_quit(void) {
+    C.rescan = false;
     screen_quit();
     /* clean_run_free: a clean gets its pipe closed, then at most 5 s of wait; a clean, a feedback or an unfold is
      * never killed. The jobs that wait are lost (a feedback only changes the order of later scans). */
@@ -565,6 +575,21 @@ static void screen_quit(void) {
     memset(&U, 0, sizeof U);
 }
 
+/* True when the result of the screen can change because Undo restored one of these paths: the screen shows the PC, or
+ * a path is the scope or is below it (no case, and a `\` after the scope unless the scope ends with `\`). */
+static bool screen_has(const wchar_t *const *paths, int n) {
+    if (!U.have) return false;
+    if (!U.scope) return true;
+    size_t len = wcslen(U.scope);
+    bool slash = len > 0 && U.scope[len - 1] == L'\\';
+    for (int i = 0; i < n; i++) {
+        if (!paths[i]) continue;
+        if (!_wcsicmp(paths[i], U.scope)) return true;
+        if (_wcsnicmp(paths[i], U.scope, len) == 0 && (slash || paths[i][len] == L'\\')) return true;
+    }
+    return false;
+}
+
 static bool exists_cb(const char *path, void *user) {
     (void)user;
     wchar_t w[ADDR_MAX];
@@ -591,6 +616,19 @@ static bool scan_now(const wchar_t *folder) {
     }
     free(keep);
     return !busy;
+}
+
+/* After an Undo: scan again when the queue (unpack, feedback) has ended and the run object is free. */
+static void rescan_frame(void) {
+    if (!C.rescan || C.n_pend != 0 || C.want != CLEAN_IDLE || clean_run_busy(C.run)) return;
+    if (!U.open) {   /* the next `:clean` scans again */
+        U.have = false;
+        C.rescan = false;
+        return;
+    }
+    if (U.sheet != SH_NONE) return;   /* the scan starts when the sheet closes */
+    if (scan_now(U.scope)) C.rescan = false;
+    else if (!clean_run_busy(C.run)) C.rescan = false;
 }
 
 bool ui_clean_open(Tab *t, const wchar_t *folder) {
