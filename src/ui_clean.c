@@ -20,7 +20,8 @@
  * later scans.
  *
  * After an Undo that restored an item of the screen, C.rescan is set. When the queue has ended and the run object is
- * free, ui_clean_frame scans again by itself (a closed screen only drops its result, so the next `:clean` scans). */
+ * free, ui_clean_frame scans again by itself (a closed screen only drops its result, so the next `:clean` scans).
+ * The first scan that ends after an Undo gives the restored items no mark (C.unmark), as the user wants to keep them. */
 #include "app.h"
 #include "clean.h"
 #include "ui_commands.h"
@@ -60,7 +61,11 @@ static struct {
     char stopped_text[512];        /* the text of its why code */
     CleanRunKind want;             /* a dry run or a clean that waits for the end of a queue; CLEAN_IDLE: none */
     bool rescan;                   /* an Undo restored items of the screen: scan again when the queue has ended */
+    char **unmark;                 /* UTF-8 paths that an Undo restored: the first scan after it gives them no mark */
+    int n_unmark, cap_unmark;
 } C;
+
+#define UNMARK_MAX 4096            /* the limit of C.unmark: the rest of the paths is dropped */
 
 static CleanRun *run(void) {
     if (!C.run) C.run = clean_run_new(app_wake);
@@ -98,6 +103,28 @@ static void pend_add(CleanRunKind kind, const char *decision, const char *path) 
 static void pend_clear(void) {
     for (int i = 0; i < C.n_pend; i++) pend_free(&C.pend[i]);
     C.n_pend = 0;
+}
+
+static void unmark_clear(void) {
+    for (int i = 0; i < C.n_unmark; i++) free(C.unmark[i]);
+    free(C.unmark);
+    C.unmark = NULL;
+    C.n_unmark = C.cap_unmark = 0;
+}
+
+static void unmark_add(const char *path) {
+    if (!path || !*path || C.n_unmark >= UNMARK_MAX) return;
+    if (C.n_unmark == C.cap_unmark) {
+        int nc = C.cap_unmark ? C.cap_unmark * 2 : 16;
+        char **p = realloc(C.unmark, sizeof *p * (size_t)nc);
+        if (!p) return;
+        C.unmark = p;
+        C.cap_unmark = nc;
+    }
+    char *d = malloc(strlen(path) + 1);
+    if (!d) return;
+    strcpy(d, path);
+    C.unmark[C.n_unmark++] = d;
 }
 
 static void toast_unpack_failed(const char *path) {
@@ -158,7 +185,10 @@ static void after_undo(void *ctx, const wchar_t *const *restored, int n) {
     }
     for (int i = 0; i < n; i++) {
         char *p = u8_dup_w(restored[i]);
-        if (p) pend_add(CLEAN_RUN_FEEDBACK, "keep", p);
+        if (p) {
+            pend_add(CLEAN_RUN_FEEDBACK, "keep", p);
+            unmark_add(p);
+        }
         free(p);
     }
     if (n > 0 && screen_has(restored, n)) C.rescan = true;   /* ui_clean_frame scans when the queue has ended */
@@ -266,6 +296,16 @@ static void check_end(void) {
             C.screen_result = p->result;
             snprintf(C.screen_error, sizeof C.screen_error, "%s", p->error);
         }
+        if (p->last == CLEAN_RUN_SCAN && !C.rescan && C.n_unmark > 0) {
+            /* the first scan after an Undo (also a stopped one): the user wants these items, so they get no mark */
+            CleanModel *m = clean_run_lock(C.run);
+            for (int i = 0; i < C.n_unmark; i++) {
+                int idx = clean_find_path(m, C.unmark[i]);
+                if (idx >= 0) clean_mark_item(m, idx, false);
+            }
+            clean_run_unlock(C.run);
+            unmark_clear();
+        }
         if (p->last == CLEAN_RUN_UNFOLD) {
             char first[NAME_MAX_U8 * 4];
             if (clean_run_unfold_problems(C.run, first, sizeof first) > 0) toast_unpack_failed(first);
@@ -310,6 +350,7 @@ void ui_clean_frame(void) {
 
 void ui_clean_quit(void) {
     C.rescan = false;
+    unmark_clear();
     screen_quit();
     /* clean_run_free: a clean gets its pipe closed, then at most 5 s of wait; a clean, a feedback or an unfold is
      * never killed. The jobs that wait are lost (a feedback only changes the order of later scans). */
