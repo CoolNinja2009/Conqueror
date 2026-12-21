@@ -9,6 +9,20 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-21, claude, Ravager integration (milestone 16, part B), branch `ravager-integration`
+- Changed: "Find space to clean here" in the right-click menus of a folder and of the folder background
+  (`ui_context.c`, `UC_CLEAN` takes the folder of a menu). The rule command `:clean safe [folder]` (`UC_CLEAN_SAFE`,
+  `ui_clean_safe` and `auto_frame` in `ui_clean.c`): scan, dry run of the safe items that no program uses, clean,
+  with the toast and Undo of the screen. The new flag `CMD_RULE_DRY_RUN` gives its rule the dry run. The installer
+  ships the license texts of the Go modules (`cmake/packaging.cmake`). `test_rules` accepts CRLF in the examples note.
+- Checked: the MSVC build with no warnings; ctest 57 of 57 pass in `build-ravager`. A capture shows the menu row,
+  and a click opens "Clean: <folder>". `:clean safe <fixture>` with `clean_stub.exe` as `CONQUEROR_RAVAGER` ran the
+  scan, the dry run and the clean (the stub marker has "eof"). Not checked: a real clean with `ravager.exe`, because
+  the plan says to do it only by hand.
+- Open: the candidates on the disk space map (after the Tree view work in the main checkout lands), and an elevated
+  clean. Ravager refuses its full rule pack when `RAVAGER_DATA_DIR` is below a rule path (for example
+  `%TEMP%\claude`): keep `CONQUEROR_STATE_DIR` for tests outside `%TEMP%\claude`.
+
 ---
 
 ## 2026-12-21, claude, Context engine: free reports and decision (milestone 19)
