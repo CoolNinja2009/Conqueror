@@ -6,8 +6,13 @@ pub mod analysis;
 pub mod calib;
 pub mod carry;
 pub mod detect;
+pub mod each;
+pub mod prefix;
 pub mod prices;
 pub mod reader;
+pub mod readonly;
+pub mod roundtrip;
+pub mod sim;
 pub mod util;
 
 pub use analysis::{Options, Report};
@@ -18,6 +23,7 @@ use std::path::PathBuf;
 pub fn profile(paths: &[PathBuf], opts: &Options, prices_json: Option<&str>) -> Result<Report, String> {
     let prices = prices::PriceTable::parse(prices_json.unwrap_or(prices::BUILTIN))?;
     let files = reader::collect_files(paths)?;
-    let ds = reader::read_files(&files);
+    let mut ds = reader::read_files(&files);
+    ds.groups = paths.iter().map(|p| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())).collect();
     Ok(analysis::analyze(ds, &prices, opts))
 }

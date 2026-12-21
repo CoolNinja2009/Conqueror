@@ -11,6 +11,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-21, claude, Context engine: free reports and decision (milestone 19)
+- Changed:
+  - `context/src/each.rs`, `prefix.rs`, `roundtrip.rs`, `readonly.rs`, `sim.rs` (new) and the reader, carry and
+    report code: `--each` comparison, prefix report, round-trip report, compaction simulation.
+  - `docs/plans/m19-context-engine.md`: specification (8.1), results for all 68 project folders (7.3), decision (7.4).
+- Checked: `cargo test --release --locked` in `context/`: 40 passed. `cargo clippy`: no warnings.
+- Open:
+  - Decision: the profiler stays. Range retrieval, the index, the AI summaries, the context pages and the
+    compaction policy are closed, because Read results cause 5.3% of the estimated cost. Do not start them again
+    without new trace data that meets the rule of section 8.1.
+  - The compaction simulation is weak evidence (it does not reproduce the real cost). Do not cite its dollar values.
+  - The prefix composition reads `api-request*` records that only this Claude Code build writes. It is internal.
+
 ## 2026-12-21, claude, Context engine: plan and context profiler (milestone 19, phases 0 and 1)
 - Changed:
   - `docs/plans/m19-context-engine.md` (design, profiler specification, hypotheses, results in section 7.1) and

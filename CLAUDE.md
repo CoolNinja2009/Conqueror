@@ -294,7 +294,11 @@ The design is `docs/plans/m19-context-engine.md`. The prior art is `docs/notes/c
 
 | File | Job |
 |---|---|
-| `context/src/main.rs` | The command line: `profile <path>... [--json] [--redact] [--top] [--prices]`, `version` |
+| `context/src/main.rs` | The command line: `profile <path>... [--json] [--redact] [--top] [--prices] [--each] [--min-calls]`, `version` |
+| `context/src/each.rs` | `--each`: one row for each path (cost shares by source), and the 15% rule for Read results |
+| `context/src/prefix.rs` | Prefix report: prefix size by thread kind, and its parts (system prompt, tool definitions by server, first messages) |
+| `context/src/roundtrip.rs`, `context/src/readonly.rs` | Round-trip report: runs of read-only calls, and the list of read-only programs |
+| `context/src/sim.rs` | Compaction simulation: estimated cost for fixed compaction limits |
 | `context/src/reader.rs` | Reads Claude Code transcripts (JSONL): threads, calls with one count for each `message.id`, tool results as sizes and hashes |
 | `context/src/analysis.rs` | Token and cost totals, context sizes, the JSON report and the text summary |
 | `context/src/calib.rs` | Token estimate for tool results from usage deltas (fit and test error) |

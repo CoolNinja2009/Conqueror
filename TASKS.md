@@ -760,20 +760,18 @@ reduction. A run that costs API money needs the approval of the owner first.
   reports tokens, estimated list cost, cost by source and ten detectors. Then the baseline on the existing
   sessions. (2026-12-21: done. 32 tests pass. Results in section 7.1 of the design: Read results cause 8.1% of
   the estimated cost, the text of the model 42.3%. Three of eight hypotheses are false.)
-- [ ] `[claude]` **Monitor hooks and telemetry.** `ConquerorContext hook` in monitor mode and a local receiver for
-  the OpenTelemetry events of Claude Code. Opt-in install and remove with a backup of the settings.
-- [ ] `[claude]` **Prefix report.** The size of the system prompt, the tool definitions and the instructions for
-  each thread kind. First find what the `api-request-shape` records hold (keys only).
-- [ ] `[claude]` **Round-trip report.** Call sequences that one composite read-only operation can replace, with
-  their carry cost.
-- [ ] `[claude]` **Compaction simulation.** Carry saved against write cost for an earlier compaction limit, on the traces.
-- [ ] `[claude]` **Range retrieval for large files.** Only after the reports above. A tree-sitter index (C, Rust, Go)
-  with source handles that hold a content digest, and `expand` with a version check.
+- [x] `[claude]` **Free reports.** `--each` (comparison of projects), the prefix report, the round-trip report and
+  the compaction simulation. (2026-12-21: done. 40 tests pass. Run on all 68 project folders: Read results cause
+  5.3% of the estimated cost, the batch of read-only calls 0.8% at most. Results in section 7.3 of the design.)
+- [x] `[claude]` **Decision.** (2026-12-21: section 7.4 of the design. The profiler stays. Range retrieval, the
+  index, the AI summaries, the context pages and the compaction policy are closed and not built.)
 - [ ] `[claude]` **Fix the profiler price model.** Add the higher price for long prompts, and a token estimate for image parts.
+- [ ] `[claude]` **Profiler in Conqueror (optional).** A `:context` command that runs `ConquerorContext profile` on a
+  folder and shows the cost by source. Do this only on an owner request.
 - [ ] `[deepseek]` **Profiler tests.** More trace cases for `context/`: broken lines, unknown record types, a
   thread with two compactions, a file with CRLF lines. Leave failing cases in with `// FAILS:`.
 
-Exit for phase 1 when the profiler tests pass and section 7.1 of the design holds the baseline results.
+The milestone is closed with the decision of section 7.4, except the two open items above.
 
 ## Distribution
 

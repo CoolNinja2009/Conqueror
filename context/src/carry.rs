@@ -38,7 +38,16 @@ pub struct KindAgg {
     pub prefix_token_calls: u64,
 }
 
+/// The prefix of the first segment, summed for one thread kind.
+#[derive(Default)]
+pub struct PrefixKind {
+    pub threads: u64,
+    pub first_cost: f64,
+    pub carry_cost: f64,
+}
+
 pub struct Carry {
+    pub kinds: BTreeMap<String, PrefixKind>,
     pub sources: BTreeMap<String, SrcAgg>,
     pub measured_cache_read: u64,
     pub measured_context_later: u64,
@@ -68,6 +77,7 @@ const OTHER: &str = "other_input";
 
 pub fn run(ds: &Dataset, prices: &PriceTable) -> Carry {
     let mut c = Carry {
+        kinds: BTreeMap::new(),
         sources: BTreeMap::new(),
         measured_cache_read: 0,
         measured_context_later: 0,
@@ -83,6 +93,7 @@ pub fn run(ds: &Dataset, prices: &PriceTable) -> Carry {
         let mut measured = 0u64;
         let mut modelled = 0u64;
         let mut prefix_tc = 0u64;
+        let mut prefix_cost = (0.0f64, 0.0f64);
         let mut had_call = false;
         // Tokens of the results since the last call.
         let mut res_tokens = 0u64;
@@ -115,7 +126,7 @@ pub fn run(ds: &Dataset, prices: &PriceTable) -> Carry {
                     }
                 }
                 Item::Compact => {
-                    finalize(&mut seg, seg_no, &mut c, &mut modelled, &mut prefix_tc);
+                    finalize(&mut seg, seg_no, &mut c, &mut modelled, &mut prefix_tc, &mut prefix_cost);
                     seg = Seg { calls: Vec::new(), intro: Vec::new() };
                     seg_no += 1;
                     res_tokens = 0;
@@ -123,7 +134,13 @@ pub fn run(ds: &Dataset, prices: &PriceTable) -> Carry {
                 _ => {}
             }
         }
-        finalize(&mut seg, seg_no, &mut c, &mut modelled, &mut prefix_tc);
+        finalize(&mut seg, seg_no, &mut c, &mut modelled, &mut prefix_tc, &mut prefix_cost);
+        if had_call {
+            let k = c.kinds.entry(th.kind()).or_default();
+            k.threads += 1;
+            k.first_cost += prefix_cost.0;
+            k.carry_cost += prefix_cost.1;
+        }
         let kind = if th.is_main() { &mut c.main } else { &mut c.sub };
         kind.threads += 1;
         kind.measured_cache_read += measured;
@@ -136,7 +153,7 @@ pub fn run(ds: &Dataset, prices: &PriceTable) -> Carry {
     c
 }
 
-fn finalize(seg: &mut Seg, seg_no: usize, c: &mut Carry, modelled: &mut u64, prefix_tc: &mut u64) {
+fn finalize(seg: &mut Seg, seg_no: usize, c: &mut Carry, modelled: &mut u64, prefix_tc: &mut u64, prefix_cost: &mut (f64, f64)) {
     let n = seg.calls.len();
     if n == 0 {
         return;
@@ -178,6 +195,8 @@ fn finalize(seg: &mut Seg, seg_no: usize, c: &mut Carry, modelled: &mut u64, pre
         }
         if is_prefix && seg_no == 0 {
             *prefix_tc += tc;
+            prefix_cost.0 += first;
+            prefix_cost.1 += tokens as f64 * read_sum;
         }
     }
     for call in seg.calls.iter().skip(1) {

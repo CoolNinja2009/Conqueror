@@ -44,6 +44,8 @@ pub struct ToolUse {
     pub path: Option<String>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
+    /// A read-only tool call: Read, Grep, Glob, or a shell command of a read-only program (see `readonly.rs`).
+    pub readonly: bool,
 }
 
 /// One API call (all content blocks of one `message.id` merged).
@@ -58,6 +60,8 @@ pub struct Call {
     pub billed: Tok,
     pub thinking: Option<u64>,
     pub tools: Vec<ToolUse>,
+    /// The ID of the `api-request` record of this call (`requestRef`).
+    pub req_ref: Option<String>,
 }
 
 /// One tool result: sizes and a hash. The text is not kept.
@@ -92,9 +96,14 @@ pub enum Item {
     Compact,
 }
 
+#[derive(Clone)]
 pub struct Thread {
     pub session: String,
     pub agent: Option<String>,
+    /// The `agentType` from the `.meta.json` file next to a subagent transcript.
+    pub agent_type: Option<String>,
+    /// The index of the path on the command line that the file came from.
+    pub group: usize,
     pub file: String,
     pub items: Vec<Item>,
 }
@@ -102,6 +111,14 @@ pub struct Thread {
 impl Thread {
     pub fn is_main(&self) -> bool {
         self.agent.is_none()
+    }
+    /// The kind of the thread: `main`, or the agent type of a subagent.
+    pub fn kind(&self) -> String {
+        match (&self.agent, &self.agent_type) {
+            (None, _) => "main".to_string(),
+            (Some(_), Some(t)) => t.clone(),
+            (Some(_), None) => "subagent (no meta file)".to_string(),
+        }
     }
     pub fn label(&self) -> String {
         let s: String = self.session.chars().take(8).collect();
@@ -126,6 +143,8 @@ pub struct Facts {
     pub tool_results: u64,
     pub results_unknown_tool: u64,
     pub unused: BTreeMap<String, (u64, u64)>,
+    /// Records of the prefix report (`api-request*`): lines and bytes.
+    pub prefix_records: BTreeMap<String, (u64, u64)>,
     pub versions: BTreeMap<String, u64>,
     pub compactions: Vec<(String, u64, u64)>,
     pub bash_changed_files: u64,
@@ -133,14 +152,47 @@ pub struct Facts {
     pub calls_with_thinking_field: u64,
 }
 
+/// What an `api-request` record says about one request: the shape (system prompt and tools), the kind of
+/// thread request and the hashes of the messages that it sends.
+#[derive(Clone, Debug)]
+pub struct ReqInfo {
+    pub shape_hash: String,
+    pub tail: Vec<String>,
+}
+
+/// The sizes in an `api-request-shape` record: system prompt and tool definitions. No text is kept.
+#[derive(Clone, Debug, Default)]
+pub struct ShapeInfo {
+    pub system_bytes: u64,
+    pub system_blocks: u64,
+    /// Name and bytes of each tool definition.
+    pub tools: Vec<(String, u64)>,
+}
+
+#[derive(Default)]
 pub struct Dataset {
     pub threads: Vec<Thread>,
     /// Sorted unique session IDs.
     pub sessions: Vec<String>,
     pub facts: Facts,
+    /// The names of the paths on the command line (one for each group).
+    pub groups: Vec<String>,
+    pub requests: HashMap<String, ReqInfo>,
+    pub shapes: HashMap<String, ShapeInfo>,
+    /// Bytes of each `api-request-blob` line, by hash. The blob content is not read.
+    pub blobs: HashMap<String, u64>,
 }
 
 impl Dataset {
+    /// A dataset of the threads of some groups (for the rows of `--each`). Facts and request tables are empty.
+    pub fn subset(&self, pick: impl Fn(usize) -> bool) -> Dataset {
+        let threads: Vec<Thread> = self.threads.iter().filter(|t| pick(t.group)).cloned().collect();
+        let mut sessions: Vec<String> = threads.iter().map(|t| t.session.clone()).collect();
+        sessions.sort();
+        sessions.dedup();
+        Dataset { threads, sessions, groups: self.groups.clone(), ..Dataset::default() }
+    }
+
     pub fn session_index(&self, id: &str) -> usize {
         self.sessions.binary_search_by(|s| s.as_str().cmp(id)).unwrap_or(0)
     }
@@ -148,21 +200,32 @@ impl Dataset {
 
 const USED: [&str; 4] = ["assistant", "user", "attachment", "system"];
 
+/// A transcript file and the index of the path on the command line that it came from.
+#[derive(Clone, Debug)]
+pub struct SourceFile {
+    pub path: PathBuf,
+    pub group: usize,
+}
+
 /// Find all transcript files under the paths. A file is used as it is. A folder is searched for `*.jsonl`.
-/// Links are not followed. Top-level session files come before subagent files.
-pub fn collect_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
-    let mut out = Vec::new();
-    for p in paths {
+/// Links are not followed. Top-level session files come before subagent files, and an earlier path comes
+/// before a later path, so a call that two paths hold belongs to the first path.
+pub fn collect_files(paths: &[PathBuf]) -> Result<Vec<SourceFile>, String> {
+    let mut out: Vec<SourceFile> = Vec::new();
+    for (group, p) in paths.iter().enumerate() {
         let md = std::fs::symlink_metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let mut found = Vec::new();
         if md.is_dir() {
-            walk(p, &mut out);
+            walk(p, &mut found);
         } else if md.is_file() {
-            out.push(p.clone());
+            found.push(p.clone());
         }
+        found.sort();
+        out.extend(found.into_iter().map(|path| SourceFile { path, group }));
     }
-    out.sort();
-    out.dedup();
-    out.sort_by_key(|p| thread_id(p).1.is_some());
+    let mut seen = HashSet::new();
+    out.retain(|f| seen.insert(f.path.clone()));
+    out.sort_by_key(|f| (thread_id(&f.path).1.is_some(), f.group));
     Ok(out)
 }
 
@@ -193,6 +256,18 @@ fn thread_id(path: &Path) -> (String, Option<String>) {
         }
     }
     (stem, None)
+}
+
+/// The `agentType` of `agent-<hex>.meta.json`, next to a subagent transcript. Other keys are not read.
+fn read_agent_type(path: &Path) -> Option<String> {
+    let meta = path.with_extension("meta.json");
+    let md = std::fs::metadata(&meta).ok()?;
+    if md.len() > 1 << 20 {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&std::fs::read(&meta).ok()?).ok()?;
+    let t = v.get("agentType")?.as_str()?;
+    Some(t.chars().take(64).collect())
 }
 
 fn num(v: &Value, k: &str) -> u64 {
@@ -236,7 +311,12 @@ fn parse_tool_use(b: &Value) -> Option<ToolUse> {
         .map(str::to_string);
     let offset = as_u64_loose(input.and_then(|i| i.get("offset")));
     let limit = as_u64_loose(input.and_then(|i| i.get("limit")));
-    Some(ToolUse { id, name, input_hash, path, offset, limit })
+    let readonly = match name.as_str() {
+        "Read" | "Grep" | "Glob" => true,
+        "Bash" | "PowerShell" => input.and_then(|i| i.get("command")).and_then(Value::as_str).is_some_and(crate::readonly::is_read_only),
+        _ => false,
+    };
+    Some(ToolUse { id, name, input_hash, path, offset, limit, readonly })
 }
 
 struct MsgRef {
@@ -252,10 +332,13 @@ struct Reader {
     seen_uuid: HashSet<String>,
     seen_synthetic: HashSet<String>,
     tool_uses: HashMap<String, ToolUse>,
+    requests: HashMap<String, ReqInfo>,
+    shapes: HashMap<String, ShapeInfo>,
+    blobs: HashMap<String, u64>,
 }
 
 /// Read all files. A file that cannot be opened is counted and skipped.
-pub fn read_files(files: &[PathBuf]) -> Dataset {
+pub fn read_files(files: &[SourceFile]) -> Dataset {
     let mut r = Reader {
         threads: Vec::new(),
         facts: Facts::default(),
@@ -263,14 +346,17 @@ pub fn read_files(files: &[PathBuf]) -> Dataset {
         seen_uuid: HashSet::new(),
         seen_synthetic: HashSet::new(),
         tool_uses: HashMap::new(),
+        requests: HashMap::new(),
+        shapes: HashMap::new(),
+        blobs: HashMap::new(),
     };
-    for (fi, path) in files.iter().enumerate() {
-        r.read_file(fi, path);
+    for (fi, f) in files.iter().enumerate() {
+        r.read_file(fi, &f.path, f.group);
     }
     let mut sessions: Vec<String> = r.threads.iter().map(|t| t.session.clone()).collect();
     sessions.sort();
     sessions.dedup();
-    Dataset { threads: r.threads, sessions, facts: r.facts }
+    Dataset { threads: r.threads, sessions, facts: r.facts, groups: Vec::new(), requests: r.requests, shapes: r.shapes, blobs: r.blobs }
 }
 
 /// The type of a line, when the line starts with `{"type":"`. This avoids a parse of unused lines.
@@ -281,7 +367,7 @@ fn quick_type(line: &[u8]) -> Option<&str> {
 }
 
 impl Reader {
-    fn read_file(&mut self, fi: usize, path: &Path) {
+    fn read_file(&mut self, fi: usize, path: &Path, group: usize) {
         let Ok(f) = File::open(path) else {
             self.facts.unreadable_files += 1;
             return;
@@ -289,7 +375,8 @@ impl Reader {
         self.facts.files += 1;
         let (session, agent) = thread_id(path);
         let ti = self.threads.len();
-        self.threads.push(Thread { session, agent, file: path.display().to_string(), items: Vec::new() });
+        let agent_type = if agent.is_some() { read_agent_type(path) } else { None };
+        self.threads.push(Thread { session, agent, agent_type, group, file: path.display().to_string(), items: Vec::new() });
         let mut rdr = BufReader::with_capacity(1 << 20, f);
         let mut buf: Vec<u8> = Vec::new();
         loop {
@@ -311,7 +398,11 @@ impl Reader {
             }
             self.facts.lines += 1;
             if let Some(t) = quick_type(&buf) {
-                if !USED.contains(&t) {
+                if t == "api-request-blob" {
+                    self.blob(&buf, len);
+                    continue;
+                }
+                if !USED.contains(&t) && t != "api-request" && t != "api-request-shape" {
                     self.unused(t.to_string(), len);
                     continue;
                 }
@@ -323,6 +414,56 @@ impl Reader {
         }
     }
 
+    fn blob(&mut self, line: &[u8], len: u64) {
+        let e = self.facts.prefix_records.entry("api-request-blob".to_string()).or_insert((0, 0));
+        e.0 += 1;
+        e.1 += len;
+        let head = &line[..line.len().min(400)];
+        let key = b"\"hash\":\"";
+        if let Some(p) = head.windows(key.len()).position(|w| w == key) {
+            let start = p + key.len();
+            if let Some(h) = head.get(start..start + 64).and_then(|h| std::str::from_utf8(h).ok()) {
+                self.blobs.insert(h.to_string(), len);
+            }
+        }
+    }
+
+    /// Keys and sizes of `api-request` and `api-request-shape` records. Their text is not kept.
+    fn prefix_record(&mut self, v: &Value, ty: &str, len: u64) {
+        let e = self.facts.prefix_records.entry(ty.to_string()).or_insert((0, 0));
+        e.0 += 1;
+        e.1 += len;
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        if ty == "api-request" {
+            if let (Some(id), Some(shape_hash)) = (s("id"), s("shapeHash")) {
+                let tail = v.get("tail").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                self.requests.insert(id, ReqInfo { shape_hash, tail });
+            }
+        } else if let (Some(h), Some(shape)) = (s("shapeHash"), v.get("shape")) {
+            let mut info = ShapeInfo::default();
+            match shape.get("system") {
+                Some(Value::Array(a)) => {
+                    for b in a {
+                        info.system_blocks += 1;
+                        info.system_bytes += b.get("text").and_then(Value::as_str).map_or_else(|| b.to_string().len(), str::len) as u64;
+                    }
+                }
+                Some(Value::String(t)) => {
+                    info.system_blocks = 1;
+                    info.system_bytes = t.len() as u64;
+                }
+                _ => {}
+            }
+            if let Some(a) = shape.get("tools").and_then(Value::as_array) {
+                for t in a {
+                    let name = t.get("name").and_then(Value::as_str).unwrap_or("(no name)").to_string();
+                    info.tools.push((name, t.to_string().len() as u64));
+                }
+            }
+            self.shapes.insert(h, info);
+        }
+    }
+
     fn unused(&mut self, t: String, len: u64) {
         let e = self.facts.unused.entry(t).or_insert((0, 0));
         e.0 += 1;
@@ -331,6 +472,10 @@ impl Reader {
 
     fn handle(&mut self, v: &Value, len: u64, fi: usize, ti: usize) {
         let ty = v.get("type").and_then(Value::as_str).unwrap_or("");
+        if ty == "api-request" || ty == "api-request-shape" {
+            self.prefix_record(v, ty, len);
+            return;
+        }
         if !USED.contains(&ty) {
             self.unused(if ty.is_empty() { "(no type)".to_string() } else { ty.to_string() }, len);
             return;
@@ -428,11 +573,12 @@ impl Reader {
             self.facts.thinking_tokens += t;
             self.facts.calls_with_thinking_field += 1;
         }
+        let req_ref = v.get("requestRef").and_then(Value::as_str).map(str::to_string);
         let ts = v.get("timestamp").and_then(Value::as_str).and_then(iso_to_ms);
         self.facts.calls += 1;
         let th = &mut self.threads[ti];
         self.seen_msg.insert(id.to_string(), MsgRef { file: fi, thread: ti, item: th.items.len() });
-        th.items.push(Item::Call(Call { id: id.to_string(), model, ts, top, billed, thinking, tools }));
+        th.items.push(Item::Call(Call { id: id.to_string(), model, ts, top, billed, thinking, tools, req_ref }));
     }
 
     fn user(&mut self, v: &Value, ti: usize) {

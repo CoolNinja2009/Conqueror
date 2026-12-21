@@ -1,6 +1,7 @@
 # Milestone 19: the context engine
 
-Status: phases 0 and 1 are complete. Section 7.1 holds the baseline results. Date: 2026-12-21.
+Status: phases 0 and 1 and the free reports are complete. Section 7.4 holds the decision: the context
+profiler stays, the retrieval and policy parts are closed. Date: 2026-12-21.
 
 Source of the task: the owner's research brief "Agent Context Optimization" (December 2026).
 Related note: `docs/notes/context-prior-art.md` (prior art and the novelty matrix).
@@ -350,7 +351,85 @@ Phase 2 thus starts with these items, in this order:
 The first controlled experiment (paired runs with and without one reduction) needs API money. It waits
 for the approval of the owner, with a stated budget.
 
+### 7.3 Results of the free reports (all projects, run of 2026-12-21)
+
+Data: all 68 project folders of the owner, 390 sessions, 41,881 API calls, estimated list cost $3,799.
+The run took 4.4 seconds. The reports are specified in section 8.1.
+
+**Comparison of projects.** Shares of the estimated cost, in percent.
+
+| Project | Calls | Cost | Model text | Bash | Thread prefix | After compaction | Read | Other input | Other tools |
+|---|---|---|---|---|---|---|---|---|---|
+| Conqueror | 14,444 | $1,181 | 42 | 14 | 14 | 12 | 8 | 5 | 2 |
+| Wallpaper project | 12,047 | $1,149 | 48 | 14 | 16 | 5 | 3 | 6 | 2 |
+| Bare | 2,849 | $282 | 48 | 11 | 14 | 12 | 4 | 4 | 1 |
+| LAI | 2,078 | $183 | 46 | 13 | 19 | 12 | 2 | 3 | 2 |
+| BareSplorer | 2,165 | $174 | 45 | 15 | 9 | 14 | 5 | 8 | 3 |
+| Ravager | 1,392 | $125 | 41 | 8 | 16 | 9 | 13 | 4 | 3 |
+| NaturalCalculator | 536 | $106 | 54 | 4 | 17 | 0 | 13 | 3 | 2 |
+| Fest-Cast | 1,288 | $101 | 45 | 10 | 34 | 0 | 2 | 3 | 4 |
+| ray | 531 | $37 | 37 | 26 | 20 | 3 | 0 | 12 | 2 |
+| 59 smaller folders | 4,548 | $462 | 50 | 7 | 18 | 4 | 4 | 5 | 5 |
+| Total | 41,878 | $3,799 | 46 | 13 | 16 | 8 | 5 | 5 | 2 |
+
+Read results cause 5.3% of the total. The highest project values are about 13% (Ravager and
+NaturalCalculator). No project reaches the 15% limit of the decision rule.
+
+**Prefix report.** The prefix of a main thread has a median of 79,154 tokens (90th percentile 201,604).
+A subagent prefix has a median of about 53,000 to 56,000 tokens. The request records of this Claude Code
+build hold the composition. For the mean prefix it is: system prompt 9%, tool definitions 42% (53 tools,
+about 106,000 bytes), first messages 49%. The share of the first messages is high because some threads
+start with a long earlier history. The tool definitions by server, as mean bytes for each thread:
+built-in 57,775, the browser pane 21,809, the artifacts server 10,348, the turn tools 5,125. The tool
+definitions thus cause about 6% to 7% of the total estimated cost, and more than half of them are
+built-in. Class: reconstructed (the tokens are divided by bytes).
+
+**Round-trip report.** There are 476 runs of read-only calls. They hold 972 avoidable calls (2.3% of
+all calls). The upper limit of the saving is $29.30, which is 0.8% of the total. 17.3% of the calls
+hold two or more tool calls already. 60.2% of the calls are shell calls, but most of them are not read-only.
+
+**Compaction simulation.** Estimated cost of all projects with a fixed compaction limit:
+
+| Limit | Compactions | Reads | Writes | Compaction | Total with output |
+|---|---|---|---|---|---|
+| 100,000 | 5,270 | $933 | $773 | $7,330 | $9,959 |
+| 150,000 | 1,738 | $1,054 | $812 | $2,883 | $5,671 |
+| 200,000 | 1,007 | $1,207 | $822 | $1,886 | $4,837 |
+| 300,000 | 384 | $1,495 | $829 | $796 | $4,042 |
+| None | 0 | $3,141 | $835 | $0 | $4,898 |
+
+The real traces have 134 compactions and an estimated cost of $3,799. One simulated compaction costs
+about $1.40 to $2.10, mostly for the summary output and the write of the new context. The simulation is
+weak evidence only: it does not reproduce the real cost, its two lowest limits are below the context
+size after a compaction, and it cannot show a loss of quality. Its one stable result is the direction:
+a lower limit did not make the estimated cost lower than the real policy.
+
+### 7.4 Decision (2026-12-21)
+
+1. **The retrieval part is closed.** The rule of section 8.1 is not met: Read results cause 5.3% of the
+   estimated cost in all projects, and 13% at most in one project. Range retrieval, the persistent
+   index, the AI summaries and the context pages are not built. Section 7.2, point 4, is also not
+   supported: the batch of read-only calls has an upper limit of 0.8%.
+2. **No eviction or compaction policy is built.** The simulation gives no saving, and Claude Code gives
+   no control of the active context.
+3. **The largest source is outside the engine.** The text of the model causes 46% of the estimated
+   cost in all projects. The model choice and the effort level control it, not a context tool.
+4. **The context profiler stays.** It is small (about 3,300 lines, one dependency), it runs in seconds,
+   and it gave each number of this section at no API cost. Its cost-by-source table is the one part for
+   which the prior-art check found no existing tool.
+5. **Possible savings are in the configuration.** The tool definitions of servers that a session does
+   not use (the browser pane and the artifacts server are about 30% of the tool definition bytes) and
+   pauses longer than the cache lifetime are the two causes that the owner can change. Each is a few
+   percent of the estimated cost.
+
+This decision is for the workloads of one user at list prices. A different workload (a large repository
+with no code map, or tasks that only explore) can give a different result. Run the comparison on such
+traces before this decision is used for them.
+
 ## 8. Later phases
+
+The decision of section 7.4 closed the retrieval and policy parts of phases 2 to 6. The table stays as
+the record of the first plan. Section 8.1 was built.
 
 | Phase | Content | Gate |
 |---|---|---|
@@ -362,6 +441,47 @@ for the approval of the owner, with a stated budget.
 
 Arms that cost money need the approval of the owner before the first run. The plan for phase 2 is
 written after the baseline results, because the results select its content.
+
+### 8.1 The free reports (specification, 2026-12-21)
+
+These four additions to `profile` use the existing traces only. They decide if the retrieval part continues.
+
+**Comparison of projects (`--each`).** With `--each`, each path on the command line is one row. A row
+has: the calls, the sessions, the estimated cost, the share of each source (model text, Bash, thread
+prefix, context after a compaction, Read, other input, other tools), the Read share of the tool-result
+tokens, the share of repeat read requests and the cross-session share. The last row is the total. A
+`--min-calls <n>` option puts the smaller paths into one row "others".
+
+Decision rule, fixed before the run: the retrieval part (range retrieval, index, summaries) continues
+only if Read results cause 15% or more of the estimated cost in the total of all projects, or in two or
+more projects that have 500 calls or more. If not, it is closed.
+
+**Prefix report.** For each thread kind (main thread, and subagents by `agentType` from the `.meta.json`
+file next to the transcript), report the number of threads, the prefix size (median, 90th percentile,
+maximum, measured as the context size of the first call), and the first cost and carry cost of the
+prefix. Then find the composition: read the keys (not the content) of the `api-request` and
+`api-request-shape` records. If they hold the system prompt and the tool definitions, report their bytes:
+system prompt, tool definitions by server (the `mcp__<server>__` name part, and "built-in"), the number of
+tools, and the first messages. Divide the measured prefix tokens between the parts by their bytes (class
+`reconstructed`). If the records do not hold this, the composition is `unavailable`, and the report says so.
+
+**Round-trip report.** A read-only call is a call whose tool calls are all Read, Grep or Glob, or a
+Bash or PowerShell command from a fixed list of read-only programs with no output redirection and no
+second command. A run is two or more read-only calls in sequence in one thread. For a run of length L,
+the avoidable calls are L - 1. This is an upper limit, because a later read can depend on an earlier
+result. The saved cost of an avoidable call is the cache read cost of its context. Report the runs by
+length, the avoidable calls, the cost upper limit and its share of the total. Also report, as measured
+numbers, the share of calls with two or more tool calls and the calls by their tool pattern (one Bash,
+one Read, several tools, no tool) with the carry cost of each pattern.
+
+**Compaction simulation.** For each thread, replay the measured growth of the context with a compaction
+limit of 100,000, 150,000, 200,000 and 300,000 tokens, and with no limit. When the context goes above
+the limit, the simulation adds one compaction: one more call that reads the full context, an output of
+the median size of the real summaries, a new context of the median size after the real compactions,
+and a recovery cost. The recovery cost is measured: the Read tokens in the ten calls after a real
+compaction, minus the mean Read tokens of ten calls. Report for each limit the number of compactions
+and the estimated cost of reads, writes, compaction and recovery, next to the real cost. The simulation
+cannot show the loss of quality, and the report says so.
 
 ## 9. Assumptions of the brief that this plan questions
 

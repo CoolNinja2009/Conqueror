@@ -4,11 +4,12 @@ use conqueror_context::{profile, Options};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "Use: ConquerorContext profile <path>... [--json <file>] [--redact] [--top <n>] [--prices <file>]\n\
+const USAGE: &str = "Use: ConquerorContext profile <path>... [--json <file>] [--redact] [--top <n>] [--prices <file>] [--each] [--min-calls <n>]\n\
        ConquerorContext version\n\
 A path is a transcript file, a session folder or a project folder.\n\
 --json writes the full report to a file. --redact replaces each path with a hash. --top gives the number of\n\
-evidence items for each finding (default 10). --prices replaces the built-in price table.";
+evidence items for each finding (default 10). --prices replaces the built-in price table.\n\
+--each gives one row for each path and a total. --min-calls <n> puts the paths with fewer calls into one row.";
 
 fn fail(msg: &str) -> ExitCode {
     eprintln!("Error: {msg}");
@@ -34,7 +35,7 @@ fn run_profile(args: &[String]) -> ExitCode {
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut json_out: Option<PathBuf> = None;
     let mut prices_file: Option<PathBuf> = None;
-    let mut opts = Options { top: 10, redact: false };
+    let mut opts = Options::default();
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
@@ -46,6 +47,11 @@ fn run_profile(args: &[String]) -> ExitCode {
             "--json" => value("--json").map(|v| json_out = Some(PathBuf::from(v))),
             "--prices" => value("--prices").map(|v| prices_file = Some(PathBuf::from(v))),
             "--top" => value("--top").and_then(|v| v.parse().map(|n| opts.top = n).map_err(|_| "--top needs a number".to_string())),
+            "--min-calls" => value("--min-calls").and_then(|v| v.parse().map(|n| opts.min_calls = n).map_err(|_| "--min-calls needs a number".to_string())),
+            "--each" => {
+                opts.each = true;
+                Ok(())
+            }
             "--redact" => {
                 opts.redact = true;
                 Ok(())

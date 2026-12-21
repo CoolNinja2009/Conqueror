@@ -52,11 +52,12 @@ struct Trace {
     version: String,
     lines: Vec<String>,
     n: u64,
+    req_ref: Option<String>,
 }
 
 impl Trace {
     fn new(session: &str) -> Trace {
-        Trace { session: session.to_string(), version: "2.1.350".to_string(), lines: Vec::new(), n: 0 }
+        Trace { session: session.to_string(), version: "2.1.350".to_string(), lines: Vec::new(), n: 0, req_ref: None }
     }
 
     fn uuid(&mut self) -> String {
@@ -84,7 +85,7 @@ impl Trace {
         for b in blocks {
             let uuid = self.uuid();
             self.push(json!({
-                "type": "assistant", "uuid": uuid, "sessionId": self.session, "version": self.version, "timestamp": ts(secs),
+                "type": "assistant", "uuid": uuid, "requestRef": self.req_ref, "sessionId": self.session, "version": self.version, "timestamp": ts(secs),
                 "message": { "id": id, "model": model, "role": "assistant", "content": [b], "usage": usage },
             }));
         }
@@ -242,8 +243,8 @@ fn reader_counts_unused_bad_and_synthetic_lines() {
     let dir = tmp("misc");
     let mut t = Trace::new("s");
     t.version = "2.0.1".to_string();
-    t.raw("{\"type\":\"api-request-blob\",\"data\":\"0123456789\"}");
-    t.raw("{\"type\":\"api-request-blob\",\"data\":\"0123456789\"}");
+    t.raw("{\"type\":\"data-flow-records\",\"data\":\"0123456789\"}");
+    t.raw("{\"type\":\"data-flow-records\",\"data\":\"0123456789\"}");
     t.raw("{\"parentUuid\":null,\"type\":\"custom-title\",\"title\":\"x\"}");
     t.raw("{this is not json");
     t.raw("");
@@ -254,10 +255,10 @@ fn reader_counts_unused_bad_and_synthetic_lines() {
     assert_eq!(ds.facts.bad_lines, 1);
     assert_eq!(ds.facts.synthetic_calls, 1);
     assert_eq!(ds.facts.calls, 1);
-    assert_eq!(ds.facts.unused["api-request-blob"].0, 2);
-    assert!(ds.facts.unused["api-request-blob"].1 > 50);
+    assert_eq!(ds.facts.unused["data-flow-records"].0, 2);
+    assert!(ds.facts.unused["data-flow-records"].1 > 50);
     assert_eq!(ds.facts.unused["custom-title"].0, 1);
-    let report = profile(&[dir], &Options { top: 5, redact: false }, None).unwrap();
+    let report = profile(&[dir], &Options { top: 5, redact: false, ..Options::default() }, None).unwrap();
     let warn = report.json["reader"]["version_warnings"].as_array().unwrap();
     assert_eq!(warn.len(), 1, "a version outside 2.1.345 to 2.1.353 gives a warning");
 }
@@ -580,7 +581,7 @@ fn secret_dir(name: &str) -> PathBuf {
 #[test]
 fn report_holds_no_prompt_or_result_text() {
     let dir = secret_dir("privacy-plain");
-    let r = profile(&[dir], &Options { top: 10, redact: false }, None).unwrap();
+    let r = profile(&[dir], &Options { top: 10, redact: false, ..Options::default() }, None).unwrap();
     let json = serde_json::to_string(&r.json).unwrap();
     assert!(!json.contains(SECRET) && !r.text.contains(SECRET));
     // Control: the path is in the report when --redact is off, and the detector found the duplicate.
@@ -591,7 +592,7 @@ fn report_holds_no_prompt_or_result_text() {
 #[test]
 fn redact_replaces_paths_with_hashes() {
     let dir = secret_dir("privacy-redact");
-    let r = profile(&[dir], &Options { top: 10, redact: true }, None).unwrap();
+    let r = profile(&[dir], &Options { top: 10, redact: true, ..Options::default() }, None).unwrap();
     let json = serde_json::to_string(&r.json).unwrap();
     assert!(!json.contains("alice") && !json.contains("secret_file") && !r.text.contains("alice"));
     assert!(json.contains("path-") && json.contains(".c"));
@@ -604,7 +605,7 @@ fn redact_replaces_paths_with_hashes() {
 #[test]
 fn report_has_the_schema_and_the_classes() {
     let dir = calibration_dir("calibration-report", 4, 25);
-    let r = profile(&[dir], &Options { top: 3, redact: false }, None).unwrap();
+    let r = profile(&[dir], &Options { top: 3, redact: false, ..Options::default() }, None).unwrap();
     assert_eq!(r.json["schema_version"], 1);
     assert_eq!(r.json["totals"]["api_calls"]["class"], "measured");
     assert_eq!(r.json["cost"]["total"]["class"], "estimated");
@@ -620,7 +621,7 @@ fn a_model_without_a_price_is_listed_and_has_no_cost() {
     let mut t = Trace::new("s");
     t.call("m1", "unknown-model-1", 0, u0(), &[]);
     t.write_main(&dir);
-    let r = profile(&[dir], &Options { top: 3, redact: false }, None).unwrap();
+    let r = profile(&[dir], &Options { top: 3, redact: false, ..Options::default() }, None).unwrap();
     assert_eq!(r.json["reader"]["models_without_price"]["value"], json!(["unknown-model-1"]));
     assert_eq!(r.json["cost"]["total"]["value"]["total_usd"], 0.0);
 }
@@ -632,7 +633,7 @@ fn a_price_file_replaces_the_built_in_table() {
     t.call("m1", "my-model", 0, U { input: 1_000_000, cw5: 0, cw1: 0, cr: 0, out: 0 }, &[]);
     t.write_main(&dir);
     let table = r#"{"as_of":"2030-01-01","source":"test","models":{"my-model":{"input_per_million":3,"output_per_million":9}}}"#;
-    let r = profile(&[dir], &Options { top: 3, redact: false }, Some(table)).unwrap();
+    let r = profile(&[dir], &Options { top: 3, redact: false, ..Options::default() }, Some(table)).unwrap();
     assert_eq!(r.json["price_table"]["as_of"], "2030-01-01");
     assert_eq!(r.json["cost"]["total"]["value"]["total_usd"], 3.0);
 }
@@ -698,7 +699,7 @@ fn error_flags_are_counted_by_tool_and_large_results_split_by_tool() {
     t.step(2, 2, U::new(1200, 0, 10), "Edit", json!({"file_path": "a.c"}), &"q".repeat(21_000), true);
     t.step(3, 3, U::new(1300, 0, 10), "Read", json!({"file_path": "b.c"}), "fine", false);
     t.write_main(&dir);
-    let r = profile(&[dir], &Options { top: 5, redact: false }, None).unwrap();
+    let r = profile(&[dir], &Options { top: 5, redact: false, ..Options::default() }, None).unwrap();
     let e = &r.json["reader"]["tool_results_with_error_flag"]["value"];
     assert_eq!(e["total"], 3);
     assert_eq!(e["top_tools"][0], json!({"tool": "Bash", "errors": 2}));
@@ -711,7 +712,7 @@ fn error_flags_are_counted_by_tool_and_large_results_split_by_tool() {
 #[test]
 fn attributed_cost_has_a_reconciliation() {
     let dir = calibration_dir("calibration-cost", 4, 25);
-    let r = profile(&[dir], &Options { top: 3, redact: false }, None).unwrap();
+    let r = profile(&[dir], &Options { top: 3, redact: false, ..Options::default() }, None).unwrap();
     let c = &r.json["carry"]["attributed_cost"]["value"];
     let total = c["total_estimated_usd"].as_f64().unwrap();
     let sum = c["sum_usd"].as_f64().unwrap();
@@ -719,4 +720,118 @@ fn attributed_cost_has_a_reconciliation() {
     assert!((c["remainder_usd"].as_f64().unwrap() - (total - sum)).abs() < 1e-3);
     assert!(r.json["carry"]["sources"]["value"][0]["attributed_cost_usd"].is_number());
     assert!(r.text.contains("Attributed cost by source"));
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The comparison of projects, the prefix report and the round-trip report.
+
+#[test]
+fn each_makes_one_row_for_each_path_and_counts_a_shared_call_once() {
+    let a = tmp("each-a");
+    let b = tmp("each-b");
+    let mut ta = Trace::new("a1");
+    for i in 0..3 {
+        ta.step(i, i, U::new(1000 + i * 10, 0, 10), "Bash", json!({"command": "ls"}), "r", false);
+    }
+    ta.write_main(&a);
+    // Folder b holds a copy of the same session file, and one call of its own.
+    ta.write_main(&b);
+    let mut tb = Trace::new("b1");
+    tb.step(0, 0, U::new(1000, 0, 10), "Bash", json!({"command": "ls"}), "r", false);
+    tb.write_main(&b);
+    let opts = Options { each: true, min_calls: 2, ..Options::default() };
+    let r = profile(&[a.clone(), b.clone()], &opts, None).unwrap();
+    let p = &r.json["projects"];
+    let rows = p["rows"]["value"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "one row for the large path and one row 'others'");
+    assert_eq!(rows[0]["calls"], 3);
+    assert!(rows[1]["name"].as_str().unwrap().starts_with("others"));
+    assert_eq!(rows[1]["calls"], 1);
+    assert_eq!(p["total"]["calls"], 4, "the shared call is counted for the first path");
+    assert_eq!(p["decision_rule"]["retrieval_continues"], false);
+    assert!(r.text.contains("Retrieval part is closed"));
+    // Without --each there is no project table.
+    let r = profile(&[a], &Options::default(), None).unwrap();
+    assert!(r.json["projects"].is_null());
+}
+
+fn prefix_dir(with_ref: bool) -> (PathBuf, usize) {
+    let dir = tmp(if with_ref { "prefix-pos" } else { "prefix-neg" });
+    let mut t = Trace::new("s");
+    let sys = "x".repeat(100);
+    t.raw(&json!({"type": "api-request-shape", "shapeHash": "h1", "shape": {
+        "system": [{"type": "text", "text": sys}],
+        "tools": [{"name": "mcp__srv__a", "description": "d"}, {"name": "Bash", "description": "dd"}] }}).to_string());
+    t.raw(&json!({"type": "api-request", "id": "rq1", "shapeHash": "h1", "tail": ["b".repeat(64)]}).to_string());
+    let blob = format!(
+        "{{\"type\":\"api-request-blob\",\"sessionId\":\"s\",\"hash\":\"{}\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":\"{}\"}}]}}}}",
+        "b".repeat(64),
+        "y".repeat(500)
+    );
+    let blob_len = blob.len();
+    t.raw(&blob);
+    if with_ref {
+        t.req_ref = Some("rq1".to_string());
+    }
+    t.call("m1", "claude-opus-5-5", 0, U::new(0, 4000, 10), &[]);
+    t.write_main(&dir);
+    // A subagent with a meta file.
+    let mut a = Trace::new("agent");
+    a.call("am1", "claude-opus-5-5", 1, U::new(0, 2000, 10), &[]);
+    a.write_agent(&dir, "s", "ab12");
+    std::fs::write(dir.join("s").join("subagents").join("agent-ab12.meta.json"), r#"{"agentType":"Explore","description":"never read"}"#).unwrap();
+    (dir, blob_len)
+}
+
+#[test]
+fn prefix_report_reads_the_composition_from_the_request_records() {
+    let (dir, blob_len) = prefix_dir(true);
+    let r = profile(&[dir], &Options::default(), None).unwrap();
+    let p = &r.json["prefix_report"];
+    let kinds = p["kinds"].as_array().unwrap();
+    let names: Vec<&str> = kinds.iter().map(|k| k["kind"].as_str().unwrap()).collect();
+    assert!(names.contains(&"main") && names.contains(&"Explore"));
+    let main = kinds.iter().find(|k| k["kind"] == "main").unwrap();
+    assert_eq!(main["prefix_tokens"]["median"], 4000.0);
+    let comp = &main["composition"];
+    assert_eq!(comp["mean_system_bytes"], 100.0);
+    let tools = json!({"name": "mcp__srv__a", "description": "d"}).to_string().len() + json!({"name": "Bash", "description": "dd"}).to_string().len();
+    assert_eq!(comp["mean_tool_definition_bytes"], tools as f64);
+    assert_eq!(comp["mean_tools"], 2.0);
+    assert_eq!(comp["mean_first_message_bytes"], (blob_len + 1 - 150) as f64);
+    assert_eq!(p["composition"]["available"], true);
+    let servers: Vec<&str> = p["composition"]["tools_by_server"].as_array().unwrap().iter().map(|s| s["server"].as_str().unwrap()).collect();
+    assert!(servers.contains(&"srv") && servers.contains(&"built-in"));
+    assert!(!serde_json::to_string(&r.json).unwrap().contains("never read"));
+}
+
+#[test]
+fn prefix_composition_is_unavailable_without_a_request_link() {
+    let (dir, _) = prefix_dir(false);
+    let r = profile(&[dir], &Options::default(), None).unwrap();
+    assert_eq!(r.json["prefix_report"]["composition"]["available"], false);
+    assert_eq!(r.json["prefix_report"]["composition"]["class"], "unavailable");
+    assert!(r.json["prefix_report"]["kinds"][0]["composition"].is_null());
+}
+
+fn trip(name: &str, cmds: &[(&str, Value)]) -> Value {
+    let dir = tmp(name);
+    let mut t = Trace::new("s");
+    for (i, (tool, input)) in cmds.iter().enumerate() {
+        t.step(i as u64, i as u64, U::new(1000 + i as u64 * 10, 0, 10), tool, input.clone(), "r", false);
+    }
+    t.write_main(&dir);
+    profile(&[dir], &Options::default(), None).unwrap().json["round_trips"].clone()
+}
+
+#[test]
+fn round_trip_runs_of_read_only_calls() {
+    let sh = |c: &str| json!({"command": c});
+    let v = trip("trip-pos", &[("Bash", sh("rtk git status")), ("Read", json!({"file_path": "a"})), ("Bash", sh("ls | head")), ("Bash", sh("make")), ("Grep", json!({"pattern": "x"}))]);
+    assert_eq!(v["avoidable_calls"]["value"], 2, "a run of 3 gives 2 avoidable calls; the single Grep after make is no run");
+    assert_eq!(v["total_runs"]["value"], 1);
+    assert_eq!(v["runs_by_length"]["value"][0]["length"], 3);
+    let v = trip("trip-neg", &[("Bash", sh("ls > out.txt")), ("Bash", sh("git status && rm x")), ("Read", json!({"file_path": "a"})), ("Edit", json!({"file_path": "a"})), ("Read", json!({"file_path": "a"}))]);
+    assert_eq!(v["avoidable_calls"]["value"], 0);
+    assert_eq!(v["total_runs"]["value"], 0);
 }

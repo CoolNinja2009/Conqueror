@@ -4,6 +4,10 @@
 use crate::calib;
 use crate::carry;
 use crate::detect;
+use crate::each;
+use crate::prefix;
+use crate::roundtrip;
+use crate::sim;
 use crate::prices::{Cost, PriceTable};
 use crate::reader::{Dataset, Item, Tok};
 use crate::util::{percentile, ratio, round, Redactor};
@@ -14,9 +18,20 @@ use std::fmt::Write;
 pub const SUPPORTED_FIRST: (u64, u64, u64) = (2, 1, 345);
 pub const SUPPORTED_LAST: (u64, u64, u64) = (2, 1, 353);
 
+#[derive(Clone, Debug)]
 pub struct Options {
     pub top: usize,
     pub redact: bool,
+    /// One row for each path (the comparison of projects).
+    pub each: bool,
+    /// With `each`: paths with fewer calls go into one row.
+    pub min_calls: u64,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options { top: 10, redact: false, each: false, min_calls: 0 }
+    }
 }
 
 pub struct Report {
@@ -90,6 +105,10 @@ pub fn analyze(mut ds: Dataset, prices: &PriceTable, opts: &Options) -> Report {
     calib::assign_tokens(&mut ds, &cal);
     let det = detect::run(&ds, top, &red);
     let carry = carry::run(&ds, prices);
+    let each = opts.each.then(|| each::run(&ds, prices, opts.min_calls, &red));
+    let prefix = prefix::run(&ds, &carry);
+    let trips = roundtrip::run(&ds, prices);
+    let sim = sim::run(&ds, prices);
 
     // Tokens and cost.
     let mut total = Agg::default();
@@ -252,6 +271,7 @@ pub fn analyze(mut ds: Dataset, prices: &PriceTable, opts: &Options) -> Report {
             "version_warnings": version_warnings,
             "models_without_price": m(no_price.iter().map(String::as_str).collect::<Vec<_>>(), "measured"),
             "bash_changed_files": m(f.bash_changed_files, "measured"),
+            "prefix_records": m(Value::Object(f.prefix_records.iter().map(|(k, v)| (k.clone(), json!({ "lines": v.0, "bytes": v.1 }))).collect()), "measured"),
             "tool_results_with_error_flag": m(json!({ "total": error_total, "top_tools": errors_top }), "measured"),
         },
         "totals": {
@@ -308,6 +328,10 @@ pub fn analyze(mut ds: Dataset, prices: &PriceTable, opts: &Options) -> Report {
             "share_of_cache_write_tokens": m(round(rewrite_share, 4), "reconstructed"),
             "by_cause": m(Value::Object(cause_json), "reconstructed"),
         },
+        "prefix_report": prefix.json,
+        "round_trips": trips.to_json(tot_cost),
+        "compaction_simulation": sim.to_json(),
+        "projects": each.as_ref().map(each::Each::to_json),
         "calibration": cal.to_json(),
         "carry": carry.to_json(tot_cost),
         "detectors": det.findings_json(),
@@ -413,6 +437,21 @@ pub fn analyze(mut ds: Dataset, prices: &PriceTable, opts: &Options) -> Report {
             "  {n}: first ${:.2}, carry ${:.2}, output ${:.2}, sum ${:.2} ({}).",
             s.first_cost, s.cost, s.output_cost, s.attributed(), pct(ratio(s.attributed(), tot_cost))
         ));
+    }
+    if let Some(e) = &each {
+        for l in e.text() {
+            w(l);
+        }
+    }
+    w("Prefix report (size = context of the first call) [measured]:".to_string());
+    for l in prefix.text {
+        w(l);
+    }
+    for l in trips.text(tot_cost) {
+        w(l);
+    }
+    for l in sim.text() {
+        w(l);
     }
     let mut ratios = carry.thread_ratios.clone();
     ratios.sort_by(|a, b| a.total_cmp(b));
