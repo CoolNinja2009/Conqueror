@@ -108,6 +108,18 @@ The search finds a part of the name, the folder, the app, the rule, the reason o
 | Busy, toast | Wait until the current scan or clean is complete. |
 | Open, the folder is gone | The folder is not there now. |
 
+## Settings > Clean
+
+| Where | Text |
+| --- | --- |
+| Page | Clean |
+| Level, title | Level |
+| Level, help | What the Clean screen shows. Surface: caches. Deep: also build output. Extreme: also virtual environments. |
+| Switch | Find space on full drives |
+| Switch, help | Home shows a Find space button on a drive that is 85% full or more. |
+| Row | Clean. Find caches, build output and old files that you can move to the Recycle Bin. Button: Open |
+| Row | History of the cleans. {count} cleans, {size} moved to the Recycle Bin. Or: No clean yet. Button: Clear |
+
 ## History
 
 Conqueror keeps the last 100 cleans and the totals in state.db. Undo adds a line, but it does not change the totals.

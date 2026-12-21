@@ -6,6 +6,7 @@
  * a hairline; glass stays with navigation, the dock and menus. Meters grow in when Home opens (instantly with
  * reduced motion). Normal keeps Explorer's plain Home (ui_places). */
 #include "app.h"
+#include "db.h"
 #include "icons.h"
 #include "ui_commands.h"
 #include "plat/plat_ui.h"
@@ -224,7 +225,8 @@ static void drive_meter(Tab *t, const Drive *d, int i) {
         NavState ns = ui_nav_page(id, s.rect);
         bool child = false;   /* a click on "Find space" is not a click on the drive */
         /* a full fixed drive offers the Clean screen (ui_clean.c) */
-        bool full = d->ready && d->total && u >= 0.85f && (d->type == PLAT_DRIVE_FIXED || d->type == PLAT_DRIVE_REMOVABLE);
+        bool full = d->ready && d->total && u >= 0.85f && (d->type == PLAT_DRIVE_FIXED || d->type == PLAT_DRIVE_REMOVABLE) &&
+                    db_get_bool("clean.home_button", true);   /* Settings > Clean */
         if (s.clicked || ns.activate) {
             if (d->ready) go_drive = true;
             else app_toast("%s isn't ready", d->label);
