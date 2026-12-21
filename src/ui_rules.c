@@ -1420,6 +1420,58 @@ bool ui_rules_new(void) {
     return true;
 }
 
+bool ui_rules_new_clean(const wchar_t *folder, const char *level) {
+    if (!level || !*level) return false;
+    if (!ensure_started() || !rules_folder()) { app_toast("Rules can't run now."); return false; }
+    const wchar_t *dir = rules_folder();
+    wchar_t name[64], full[ADDR_MAX];
+    bool free_name = false;
+    for (int i = 1; i < 100 && !free_name; i++) {
+        if (i == 1) _snwprintf(name, countof(name), L"clean-weekly.yaml");
+        else _snwprintf(name, countof(name), L"clean-weekly-%d.yaml", i);
+        name[countof(name) - 1] = 0;
+        free_name = path_join(full, ADDR_MAX, dir, name) && plat_attrs(full) == PLAT_ATTR_INVALID;
+    }
+    if (!free_name) { app_toast("Couldn't find a free name in the rules folder."); return false; }
+    /* the folder in a YAML string in double quotes: \ for each \, and a command word in \" when it has a space */
+    char f8[ADDR_MAX * 3] = "", esc[ADDR_MAX * 6] = "", leaf[NAME_MAX_U8] = "This PC";
+    if (folder && folder[0]) {
+        u8_from_w(f8, sizeof f8, folder, -1);
+        size_t k = 0;
+        bool space = strchr(f8, ' ') != NULL;
+        if (space) { esc[k++] = '\\'; esc[k++] = '"'; }
+        for (const char *p = f8; *p && k + 4 < sizeof esc; p++) {
+            if (*p == '\\' || *p == '"') esc[k++] = '\\';
+            esc[k++] = *p;
+        }
+        if (space) { esc[k++] = '\\'; esc[k++] = '"'; }
+        esc[k] = 0;
+        const wchar_t *lw = path_leaf(folder);
+        u8_from_w(leaf, sizeof leaf, lw && lw[0] ? lw : folder, -1);
+    }
+    char text[ADDR_MAX * 8];
+    snprintf(text, sizeof text,
+             "# Made by the Clean screen. Each Sunday at 10:00 it moves the safe items of the level %s to the Recycle Bin.\r\n"
+             "# It never moves a \"Review first\" item. Before its first run, Conqueror shows what it will do. Undo puts the items back.\r\n"
+             "name: Clean %s every week\r\n"
+             "enabled: true\r\n"
+             "on:\r\n"
+             "  - schedule: \"weekly sun 10:00\"\r\n"
+             "do:\r\n"
+             "  - \":clean auto %s%s%s\"\r\n",
+             level, leaf, level, esc[0] ? " " : "", esc);
+    wchar_t *wt = w_dup_u8(text);
+    if (!wt) return false;
+    uint32_t e = ops_new_text(dir, name, wt);
+    free(wt);
+    if (e) { app_toast("Couldn't make the rules file (Windows error 0x%08X).", e); return false; }
+    char u8[64];
+    u8_from_w(u8, sizeof u8, name, -1);
+    rules_mark_created(u8);
+    reload();
+    app_toast("Made the rule %s. It cleans each Sunday at 10:00. Type :rules show to change it.", u8);
+    return true;
+}
 
 /* ---- hotkeys ----------------------------------------------------------------------------------------------------- */
 

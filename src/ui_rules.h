@@ -30,6 +30,9 @@ void ui_rules_pause_all(bool paused);              /* :rules pause, :rules resum
 bool ui_rules_reload_now(void);                    /* :rules reload */
 bool ui_rules_open_folder(void);                   /* :rules folder */
 bool ui_rules_new(void);                           /* :rules new */
+/* A rule file that cleans the safe items of a level in folder (NULL: the PC) each Sunday at 10:00 (the Clean screen).
+ * level: surface, mid, deep, extreme or all. */
+bool ui_rules_new_clean(const wchar_t *folder, const char *level);
 
 /* A plugin command (ui_plugins.c; docs/plans/m14-workspaces.md, 3.3). Its script runs through the stages of a rule
  * run: the dry run before the first run of each digest, the command calls in the unattended mode, the run log and the

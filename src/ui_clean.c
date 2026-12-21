@@ -32,6 +32,7 @@
 #include "clean.h"
 #include "db.h"
 #include "ui_commands.h"
+#include "ui_rules.h"
 #include "util.h"
 
 #include <stdio.h>
@@ -2047,7 +2048,7 @@ enum {
     MA_SCAN_PARENT, MA_SCAN_ITEM, MA_OPEN_PROJECT, MA_HEAD_MARK, MA_HEAD_UNMARK, MA_HEAD_TOGGLE, MA_EXPAND_ALL, MA_COLLAPSE_ALL,
     MA_OPEN_HEAD, MA_GROUP_MARK, MA_GROUP_UNMARK, MA_GROUP_TOGGLE, MA_RESCAN, MA_MARK_ALL, MA_UNMARK_ALL, MA_INVERT,
     MA_MARK_SAFE, MA_OLDER_30, MA_OLDER_90, MA_OLDER_180, MA_COPY_LIST, MA_KEPT, MA_BIN, MA_TREE, MA_TERMINAL,
-    MA_MARK_PROJECT, MA_UNMARK_PROJECT, MA_HISTORY, MA_SORT0 = 100, MA_BY0 = 200
+    MA_MARK_PROJECT, MA_UNMARK_PROJECT, MA_HISTORY, MA_RULE, MA_SORT0 = 100, MA_BY0 = 200
 };
 
 /* What the menu needs to know of its item or heading (copied under the lock). */
@@ -2172,6 +2173,7 @@ static void menu_do(int pick, const MenuInfo *mi) {
     case MA_RESCAN: if (U.P.state == CLEAN_IDLE) scan_now(U.scope); break;
     case MA_KEPT: ui_clean_open_list(); U.sheet = SH_KEPT; break;
     case MA_HISTORY: U.sheet = SH_HISTORY; break;
+    case MA_RULE: ui_rules_new_clean(U.scope, clean_level_word(U.level)); break;
     case MA_TREE: {   /* the Tree view of the item in a new tab: the Clean screen stays in its tab */
         wchar_t *w = w_dup_u8(mi->path);
         if (w && plat_attrs(w) != PLAT_ATTR_INVALID) {
@@ -2248,7 +2250,7 @@ static void menu_draw(void) {
     case CM_ITEM: h = 17 * 30 + 3 * 1 + 12; break;
     case CM_HEAD: h = 6 * 30 + 2 + 12; break;
     case CM_GROUP: h = 3 * 30 + 12; break;
-    case CM_LIST: h = 14 * 30 + 4 + 12; break;
+    case CM_LIST: h = 15 * 30 + 4 + 12; break;
     case CM_SORT: h = CLEAN_SORTS * 30 + 12; break;
     case CM_BY: h = CLEAN_BYS * 30 + 12; break;
     case CM_MARKS: h = 8 * 30 + 1 + 12; break;
@@ -2323,6 +2325,7 @@ static void menu_draw(void) {
                 if (menu_row(BARE_ID("cl_m_lcol"), "Collapse all", true, false)) pick = MA_COLLAPSE_ALL;
                 if (menu_row(BARE_ID("cl_m_lcopy"), "Copy the list", U.have, false)) pick = MA_COPY_LIST;
                 menu_line();
+                if (menu_row(BARE_ID("cl_m_lrule"), "Clean this every week", true, false)) pick = MA_RULE;
                 if (menu_row(BARE_ID("cl_m_lhist"), "History", true, false)) pick = MA_HISTORY;
                 if (menu_row(BARE_ID("cl_m_lkept"), "Kept items", true, false)) pick = MA_KEPT;
                 if (menu_row(BARE_ID("cl_m_lbin"), "Open Recycle Bin", true, false)) pick = MA_BIN;

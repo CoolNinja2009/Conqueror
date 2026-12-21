@@ -120,6 +120,18 @@ The search finds a part of the name, the folder, the app, the rule, the reason o
 | Row | Clean. Find caches, build output and old files that you can move to the Recycle Bin. Button: Open |
 | Row | History of the cleans. {count} cleans, {size} moved to the Recycle Bin. Or: No clean yet. Button: Clear |
 
+## Clean this every week
+
+The list menu has "Clean this every week". It writes a rule file `clean-weekly.yaml` (`clean-weekly-2.yaml` and so on) in the rules folder.
+The rule runs `:clean auto <level> <folder>` each Sunday at 10:00. The rule gets a dry run before its first run.
+
+| Where | Text |
+| --- | --- |
+| List menu | Clean this every week |
+| Rule name | Clean {folder name} every week |
+| Toast | Made the rule {file}. It cleans each Sunday at 10:00. Type :rules show to change it. |
+| Toast, no free name | Couldn't find a free name in the rules folder. |
+
 ## History
 
 Conqueror keeps the last 100 cleans and the totals in state.db. Undo adds a line, but it does not change the totals.
