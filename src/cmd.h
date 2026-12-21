@@ -42,6 +42,7 @@ enum {
     CMD_NO_PALETTE    = 1 << 2,     /* not in the palette (an address-bar-only command, such as help) */
     CMD_NO_LINE       = 1 << 3,     /* not on the ":" line (it needs a menu's target) */
     CMD_IN_RULES      = 1 << 4,     /* a rule (rules.h) can run it: it has a path that needs no person */
+    CMD_RULE_DRY_RUN  = 1 << 5,     /* it changes files with no items (clean safe): its rule gets the dry run too */
 };
 
 typedef struct CmdDef {

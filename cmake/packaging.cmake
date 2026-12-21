@@ -102,6 +102,38 @@ if(TARGET Ravager)   # the cleaner program of the Clean screen (cmake/ravager.cm
     if(EXISTS "${SPLORER_RAVAGER_DIR}/NOTICE.md")
         install(FILES "${SPLORER_RAVAGER_DIR}/NOTICE.md" DESTINATION licenses RENAME "Ravager NOTICE.txt" COMPONENT app)
     endif()
+    # The license texts of the Go modules that are linked into ravager.exe, in licenses/ravager/<module>. Go
+    # lists the modules of the program (not the test modules) from ..\Ravager\go.sum, and gives the folder of
+    # each in its module cache. A missing text gives a warning, as for the other notices.
+    if(GO_EXECUTABLE AND EXISTS "${SPLORER_RAVAGER_DIR}/go.mod")
+        execute_process(
+            COMMAND "${GO_EXECUTABLE}" list -mod=readonly -deps
+                    -f "{{with .Module}}{{if not .Main}}{{.Path}}|{{.Dir}}{{end}}{{end}}" ./cmd/ravager
+            WORKING_DIRECTORY "${SPLORER_RAVAGER_DIR}"
+            OUTPUT_VARIABLE ravager_modules OUTPUT_STRIP_TRAILING_WHITESPACE
+            RESULT_VARIABLE ravager_list_rc ERROR_QUIET)
+        if(NOT ravager_list_rc EQUAL 0)
+            message(WARNING "go list failed, so the installer lacks the license texts of the Go modules of ravager.exe")
+            set(ravager_modules "")
+        endif()
+        string(REPLACE "\n" ";" ravager_modules "${ravager_modules}")
+        list(REMOVE_DUPLICATES ravager_modules)
+        foreach(entry IN LISTS ravager_modules)
+            string(REPLACE "|" ";" parts "${entry}")
+            list(GET parts 0 mod_path)
+            list(GET parts 1 mod_dir)
+            file(TO_CMAKE_PATH "${mod_dir}" mod_dir)
+            file(GLOB mod_texts "${mod_dir}/LICENSE*" "${mod_dir}/COPYING*" "${mod_dir}/NOTICE*")
+            if(mod_texts)
+                string(REPLACE "/" "_" mod_folder "${mod_path}")
+                install(FILES ${mod_texts} DESTINATION "licenses/ravager/${mod_folder}" COMPONENT app)
+            else()
+                message(WARNING "License text not found, so the installer lacks it: ${mod_path} (${mod_dir})")
+            endif()
+        endforeach()
+    else()
+        message(WARNING "Go was not found, so the installer lacks the license texts of the Go modules of ravager.exe")
+    endif()
 endif()
 if(SPLORER_VLC_RUNTIME)
     install(DIRECTORY ${CMAKE_BINARY_DIR}/bin/vlc/ DESTINATION vlc COMPONENT app)

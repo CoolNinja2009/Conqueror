@@ -12,6 +12,7 @@ The screen never says "delete". An item is "cleaned" when it is in the Recycle B
 | --- | --- |
 | Command label | Clean |
 | Command help | Find caches, build output and old files that you can move to the Recycle Bin. |
+| Right-click menu of a folder and of the folder background | Find space to clean here |
 | Title, scan of the PC | Clean |
 | Title, scan of a folder | Clean: {folder} |
 | Scan progress | Scanning… {count} folders, {size} |
@@ -44,6 +45,25 @@ The screen never says "delete". An item is "cleaned" when it is in the Recycle B
 | Row button tips | Show in folder. Keep: hide it until the next scan. Always keep: never offer it again. |
 | Keep, toast | Kept "{name}". It can show again after the next scan. |
 | Always keep, toast | "{name}" is on your Always keep list. |
+
+## The clean of a rule (`:clean safe [folder]`)
+
+A rule can clean with no screen. It moves only the safe items that no program uses. The toasts of a clean with Undo
+are the same as for the screen, except the rows below.
+
+| Where | Text |
+| --- | --- |
+| Command label | Clean the safe items |
+| Command help | Moves the safe items that no program uses to the Recycle Bin, with no list. For a rule. Undo puts them back. |
+| Rule dry run, a folder | Move the safe items in {folder} to the Recycle Bin |
+| Rule dry run, the PC | Move the safe items of this PC to the Recycle Bin |
+| Nothing found, toast | The rule found nothing to clean. |
+| No item cleaned, toast | The rule cleaned no item. Open Clean to see the reasons. |
+| Some items stay, toast | Moved {done} of {count} items ({size}) to the Recycle Bin. {count} items stay. |
+| Failed, toast | The rule did not clean. {the text of the failure} |
+| Busy, rule log and toast | A scan or a clean works now. The rule did not clean. |
+| Screen open, rule log and toast | The Clean screen is open. Close it, then run the rule again. |
+| `:clean` during a rule clean | A rule cleans now. Wait until it is complete. |
 
 ## Categories
 

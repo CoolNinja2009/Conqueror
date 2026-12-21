@@ -57,7 +57,7 @@ typedef enum UiCmd {
     /* downloads (ui_download.c) */
     UC_DOWNLOAD, UC_DOWNLOAD_UI, UC_DOWNLOAD_PAUSE, UC_DOWNLOAD_RESUME, UC_DOWNLOAD_LIMIT,
     /* the tools of a tab (ui_tools.c) */
-    UC_COMPARE, UC_DUPLICATES, UC_DISKMAP, UC_CLEAN,
+    UC_COMPARE, UC_DUPLICATES, UC_DISKMAP, UC_CLEAN, UC_CLEAN_SAFE,
     /* tags, labels, the folder filter and smart folders (ui_tags.c) */
     UC_TAG, UC_UNTAG, UC_LABEL, UC_FILTER, UC_FILTER_CLEAR, UC_SMART_SAVE, UC_SMART_OPEN, UC_SMART_REMOVE,
     /* the default file manager (ui_fm.c) */

@@ -407,6 +407,9 @@ static const CmdDef table[] = {
     { UC_CLEAN, "clean", NULL, "Clean",
       "Find caches, build output and old files that you can move to the Recycle Bin.", "", 0xEA99 /* Broom */, 0,
       { FOLDER_OPT("folder") }, 1 },
+    { UC_CLEAN_SAFE, "clean", "safe", "Clean the safe items",
+      "Moves the safe items that no program uses to the Recycle Bin, with no list. For a rule. Undo puts them back.", "",
+      0xEA99 /* Broom */, CMD_IN_RULES | CMD_RULE_DRY_RUN | CMD_NO_PALETTE, { FOLDER_OPT("folder") }, 1 },
 
     /* tags, labels, the folder filter and smart folders (ui_tags.c) */
     { UC_TAG, "tag", NULL, "Add tags",
@@ -879,10 +882,24 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DOWNLOAD: case UC_DOWNLOAD_UI: case UC_DOWNLOAD_PAUSE: case UC_DOWNLOAD_RESUME: case UC_DOWNLOAD_LIMIT:
         ok = ui_download_run(id, t, argv, argc);
         break;
-    case UC_CLEAN: {   /* the screen does not need a folder in the tab */
+    case UC_CLEAN: {   /* the screen does not need a folder in the tab. The folder of a menu, else the typed folder, else the PC */
         wchar_t cf[ADDR_MAX];
-        if (argc > 0 && !full_path(t, argv[0], cf, ADDR_MAX)) { app_toast("Type the full path of a folder."); ok = false; break; }
-        ok = ui_clean_open(t, argc > 0 ? cf : NULL);
+        if (paths && n == 1 && paths[0] && wcslen(paths[0]) < ADDR_MAX) wcscpy(cf, paths[0]);   /* "Find space to clean here" */
+        else if (argc > 0 && !full_path(t, argv[0], cf, ADDR_MAX)) { app_toast("Type the full path of a folder."); ok = false; break; }
+        ok = ui_clean_open(t, (paths && n == 1) || argc > 0 ? cf : NULL);
+        break;
+    }
+    case UC_CLEAN_SAFE: {   /* `:clean safe [folder]`: a scan, then a clean of the safe items, in the background */
+        wchar_t cf[ADDR_MAX];
+        if (argc > 0 && !full_path(t, argv[0], cf, ADDR_MAX)) {
+            app_toast("Type the full path of a folder.");
+            ui_cmd_unattended_note(UI_NOTE_REFUSED, "Type the full path of a folder.");
+            ok = false;
+            break;
+        }
+        char why[160];
+        ok = ui_clean_safe(argc > 0 ? cf : NULL, why, (int)sizeof why);
+        if (!ok) { app_toast("%s", why); ui_cmd_unattended_note(UI_NOTE_REFUSED, why); }
         break;
     }
     case UC_COMPARE: case UC_DUPLICATES: case UC_DISKMAP: {

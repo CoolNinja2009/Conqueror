@@ -687,14 +687,18 @@ Part B is done in this repository, after Part A meets the exit criteria of the p
 
 - [x] `[claude]` **Client.** Ship the Cleaner program with Conqueror, and `clean.c`: start the program, read its
   JSON lines and keep the candidate model in Conqueror. (2026-12-20: done. `cmake/ravager.cmake` builds
-  `ravager.exe` with Go. The installer still needs the license texts of the two Go modules.)
+  `ravager.exe` with Go. 2026-12-21: the installer ships the license texts of the Go modules in
+  `licenses/ravager`.)
 - [ ] `[claude]` **Cleaner view and clean.** `:clean`, `ui_clean.c`, the dry run, the clean through the transfer engine
   with its journal and Undo, the quarantine with a retention time, the "owner app runs" skip, Keep always, the
   candidates on the disk space map, and the scheduled clean as an automation rule. Wording in
   `docs/notes/m16-cleaner-wording.md`. (2026-12-20: the first version is done: `:clean [folder]`, the dry run, the
   clean, Undo, the "in use" skip, Keep and Always keep. Ravager does the move, not the transfer engine: see
   `docs/plans/m16-clean-screen.md`. Open: the candidates on the disk space map, the scheduled clean, an elevated
-  clean. The quarantine is dropped.)
+  clean. The quarantine is dropped. 2026-12-21, branch `ravager-integration`: "Find space to clean here" in the
+  right-click menus of a folder and of the folder background, and the scheduled clean as the rule command
+  `clean safe [folder]`. Still open: the candidates on the disk space map, after the Tree view work lands, and an
+  elevated clean.)
 
 Exit when the Cleaner finds all seeded Safe items, offers no item of the protected set, leaves the target of a
 junction unchanged, and every clean that is not a permanent delete undoes cleanly.

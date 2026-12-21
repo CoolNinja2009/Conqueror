@@ -1328,7 +1328,7 @@ static void convert_rule(Ctx *c, FileState *fs, const YNode *m) {
             r.act = na;
             r.act[r.nact++] = a;
             /* A script can change files through its commands, so its rule gets the dry run too. */
-            if (a.kind == RULE_ACT_SCRIPT || (a.def->flags & CMD_CHANGES_FILES)) r.changes_files = true;
+            if (a.kind == RULE_ACT_SCRIPT || (a.def->flags & (CMD_CHANGES_FILES | CMD_RULE_DRY_RUN))) r.changes_files = true;
             bput(&canon, "\n");
         }
     }

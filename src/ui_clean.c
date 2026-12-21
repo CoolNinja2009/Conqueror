@@ -21,7 +21,13 @@
  *
  * After an Undo that restored an item of the screen, C.rescan is set. When the queue has ended and the run object is
  * free, ui_clean_frame scans again by itself (a closed screen only drops its result, so the next `:clean` scans).
- * The first scan that ends after an Undo gives the restored items no mark (C.unmark), as the user wants to keep them. */
+ * The first scan that ends after an Undo gives the restored items no mark (C.unmark), as the user wants to keep them.
+ *
+ * A rule clean (`:clean safe [folder]`, ui_clean_safe) uses the same run object with no screen: a scan, a dry run of
+ * the safe items that the scan marked (never a review item), then the clean of the items that the dry run gave as
+ * would_clean. C.auto_stage keeps the step, and auto_frame starts the next step when a step ends. The end of the clean
+ * goes through clean_ended, as for the screen: one Undo record, the toast with Undo and the feedback. While a rule
+ * clean works, the screen does not open, and it cannot start while the screen is open. */
 #include "app.h"
 #include "clean.h"
 #include "ui_commands.h"
@@ -63,6 +69,8 @@ static struct {
     bool rescan;                   /* an Undo restored items of the screen: scan again when the queue has ended */
     char **unmark;                 /* UTF-8 paths that an Undo restored: the first scan after it gives them no mark */
     int n_unmark, cap_unmark;
+    CleanRunKind auto_stage;       /* a rule clean: the step in work (scan, dry run, clean); CLEAN_IDLE: none */
+    bool auto_end;                 /* the clean that ends next is of a rule: the toasts do not point to the list */
 } C;
 
 #define UNMARK_MAX 4096            /* the limit of C.unmark: the rest of the paths is dropped */
@@ -234,7 +242,9 @@ static void clean_ended(CleanRunResult result) {
         n_bin++;
     }
     if (u) u->n = n_bin;
-    C.stopped_sheet = m->run_stopped;
+    bool rule = C.auto_end;
+    C.auto_end = false;
+    C.stopped_sheet = m->run_stopped && !rule;   /* a rule clean has no screen: the toast tells it */
     if (m->run_stopped) {
         C.stopped_done = n_cl;
         leaf8(C.stopped_name, sizeof C.stopped_name, m->stop_path);
@@ -263,7 +273,8 @@ static void clean_ended(CleanRunResult result) {
             char text[CLEAN_ERR_CAP + 64];
             if (ui_clean_problem_text(text, (int)sizeof text)) app_toast("%s", text);
         } else {
-            app_toast("No item was cleaned. See the list for the reasons.");
+            app_toast(rule ? "The rule cleaned no item. Open Clean to see the reasons."
+                           : "No item was cleaned. See the list for the reasons.");
         }
     } else if (result == CLEAN_RES_FAILED) {   /* the program ended with no `done` line: the counts are not sure */
         app_toast("The cleaner program stopped. %d items are in the Recycle Bin.", n_cl);
@@ -273,6 +284,8 @@ static void clean_ended(CleanRunResult result) {
         app_toast("Moved \"%s\" (%s) to the Recycle Bin.", first, size);
     } else if (n_kept == 0) {
         app_toast("Moved %d items (%s) to the Recycle Bin.", n_cl, size);
+    } else if (rule) {
+        app_toast("Moved %d of %d items (%s) to the Recycle Bin. %d items stay.", n_cl, n_cl + n_kept, size, n_kept);
     } else {
         app_toast("Moved %d of %d items to the Recycle Bin. %d items stay: see the list.", n_cl, n_cl + n_kept, n_kept);
     }
@@ -338,10 +351,89 @@ static void start_wanted(void) {
 static void screen_frame(void);   /* part 2: the poll of the screen, its sheets and the tab check */
 static void screen_quit(void);
 static void rescan_frame(void);   /* part 2: the scan after an Undo */
+static void screen_drop(void);    /* part 2: the model no longer holds the result of the screen */
+static bool screen_open(void);    /* part 2: the screen is open in a tab */
+
+/* ---- the clean of a rule ---- */
+
+static void auto_fail(const char *what) {
+    char text[CLEAN_ERR_CAP + 64];
+    if (ui_clean_problem_text(text, (int)sizeof text)) app_toast("The rule did not clean. %s", text);
+    else app_toast("The rule did not clean. %s", what);
+}
+
+/* The next step of a rule clean when the step in work ended. check_end ran first, so the end of a clean is handled. */
+static void auto_frame(void) {
+    if (C.auto_stage == CLEAN_IDLE || clean_run_busy(C.run)) return;
+    CleanRunKind st = C.auto_stage;
+    C.auto_stage = CLEAN_IDLE;
+    if (st == CLEAN_RUN_CLEAN) return;   /* clean_ended gave the toast */
+    CleanPoll *p = malloc(sizeof *p);
+    if (!p) return;
+    clean_run_poll(C.run, p);
+    bool ok = p->last == st && p->result == CLEAN_RES_OK && (st != CLEAN_RUN_DRY || p->dry_ready);
+    free(p);
+    if (!ok) { auto_fail("The scan or the check stopped."); return; }
+    if (st == CLEAN_RUN_SCAN) {
+        /* The scan marked the safe items that no program uses (and no item that an Undo restored): keep only those */
+        CleanModel *m = clean_run_lock(C.run);
+        clean_mark_group(m, CLEAN_REVIEW, false);
+        int n = m->n_marked;
+        clean_run_unlock(C.run);
+        if (n == 0) { app_toast("The rule found nothing to clean."); return; }
+        if (clean_run_dry(C.run)) C.auto_stage = CLEAN_RUN_DRY;
+        else { check_end(); auto_fail("The check of the items did not start."); }
+        return;
+    }
+    /* the dry run ended: clean the items that it gave as would_clean */
+    if (clean_run_clean(C.run)) {
+        C.auto_stage = CLEAN_RUN_CLEAN;
+        C.auto_end = true;
+    } else if (!clean_run_clean_ended(C.run)) {
+        app_toast("The rule found nothing to clean.");
+    } else {
+        C.auto_end = true;   /* a clean that could not start: check_end gives its toast */
+        check_end();
+    }
+}
+
+bool ui_clean_safe(const wchar_t *folder, char *why, int cap) {
+    if (!why || cap <= 0) return false;
+    why[0] = 0;
+    if (!run()) { snprintf(why, (size_t)cap, "Conqueror can't start the cleaner program."); return false; }
+    check_end();
+    if (folder && folder[0]) {
+        uint32_t a = plat_attrs(folder);
+        if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) { snprintf(why, (size_t)cap, "There is no folder with this path."); return false; }
+    }
+    if (C.auto_stage != CLEAN_IDLE || C.want != CLEAN_IDLE || clean_run_busy(C.run) || clean_run_clean_ended(C.run)) {
+        snprintf(why, (size_t)cap, "A scan or a clean works now. The rule did not clean.");
+        return false;
+    }
+    if (screen_open()) {
+        snprintf(why, (size_t)cap, "The Clean screen is open. Close it, then run the rule again.");
+        return false;
+    }
+    char *f = folder && folder[0] ? u8_dup_w(folder) : NULL;
+    if (folder && folder[0] && !f) { snprintf(why, (size_t)cap, "Conqueror can't start the cleaner program."); return false; }
+    C.stopped_sheet = false;
+    C.rescan = false;
+    screen_drop();   /* the scan resets the model */
+    bool ok = clean_run_scan(C.run, f);
+    free(f);
+    if (!ok) {
+        check_end();
+        if (!ui_clean_problem_text(why, cap)) snprintf(why, (size_t)cap, "The cleaner program did not start.");
+        return false;
+    }
+    C.auto_stage = CLEAN_RUN_SCAN;
+    return true;
+}
 
 void ui_clean_frame(void) {
     if (!C.run) return;
     check_end();
+    auto_frame();
     start_wanted();
     start_pending();
     screen_frame();
@@ -350,6 +442,7 @@ void ui_clean_frame(void) {
 
 void ui_clean_quit(void) {
     C.rescan = false;
+    C.auto_stage = CLEAN_IDLE;
     unmark_clear();
     screen_quit();
     /* clean_run_free: a clean gets its pipe closed, then at most 5 s of wait; a clean, a feedback or an unfold is
@@ -616,6 +709,14 @@ static void screen_quit(void) {
     memset(&U, 0, sizeof U);
 }
 
+static bool screen_open(void) { return U.open; }
+
+static void screen_drop(void) {
+    U.have = false;
+    U.scan_cut = false;
+    U.sel_id[0] = 0;
+}
+
 /* True when the result of the screen can change because Undo restored one of these paths: the screen shows the PC, or
  * a path is the scope or is below it (no case, and a `\` after the scope unless the scope ends with `\`). */
 static bool screen_has(const wchar_t *const *paths, int n) {
@@ -674,6 +775,7 @@ static void rescan_frame(void) {
 
 bool ui_clean_open(Tab *t, const wchar_t *folder) {
     if (!t || !run()) return false;
+    if (C.auto_stage != CLEAN_IDLE) { app_toast("A rule cleans now. Wait until it is complete."); return false; }
     if (folder && folder[0]) {
         uint32_t a = plat_attrs(folder);
         if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) { app_toast("There is no folder with this path."); return false; }

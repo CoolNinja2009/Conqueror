@@ -72,6 +72,7 @@ Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare
   (`ConquerorOpen.exe`). It is off by default and one click turns it off. "Show in folder" of other apps
   selects the file in Conqueror.
 - **Clean (`:clean [folder]`).** Ravager finds caches, build output and old files. The screen shows them in groups with check boxes. A dry run and a confirmation sheet come first. Items go to the Recycle Bin, with Undo.
+  "Find space to clean here" is in the right-click menu of a folder. A rule can clean on a schedule with `:clean safe [folder]` (safe items only, with Undo).
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
 - **Workspaces, plugins and portable mode.** Named sets of tabs and panes (`:workspace`), Lua plugins that add
   commands, columns, previews and sidebar sections after a review (`:plugin`), and a portable mode that keeps all
@@ -213,7 +214,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `sizes.c`, `ui_sizes.c` | Folder sizes in the list, and their settings |
 | `diskmap.c` | The squarified treemap layout |
 | `clean.c`, `clean.h` | The model of the Clean screen (Ravager JSON lines, rows, marks, the list for `clean --from`, results) and `CleanRun`: the runs of `ravager.exe` on a worker, stop, quit, `RAVAGER_DATA_DIR` (`tests/test_clean.c`, `tests/test_clean_run.c` with the fake program `tests/clean_stub.c`). `cmake/ravager.cmake` builds `ravager.exe` |
-| `ui_clean.c` | The Clean screen: the run object, the Undo record of a clean (`ui_undo_recycle_then`), unpack after Undo, feedback jobs, button functions; the screen (`:clean`, shown through `ui_tools_*` as the safety views), its sheets and keys |
+| `ui_clean.c` | The Clean screen: the run object, the Undo record of a clean (`ui_undo_recycle_then`), unpack after Undo, feedback jobs, button functions, the rule clean (`ui_clean_safe`, `:clean safe`); the screen (`:clean`, shown through `ui_tools_*` as the safety views), its sheets and keys |
 
 ### Media and player
 

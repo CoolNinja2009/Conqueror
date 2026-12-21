@@ -16,7 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { T_COPY = 1, T_MOVE, T_DELETE, T_TAB_NEW, T_NOTIFY, T_RENAME, T_EDIT, T_VIEW, T_GO, T_SELECT, T_PASTE };
+enum { T_COPY = 1, T_MOVE, T_DELETE, T_TAB_NEW, T_NOTIFY, T_RENAME, T_EDIT, T_VIEW, T_GO, T_SELECT, T_PASTE, T_CLEAN, T_CLEAN_SAFE };
 
 static const char *const how[] = { "permanent", NULL };
 
@@ -38,6 +38,10 @@ static const CmdDef table[] = {
     { T_GO, "go", NULL, "Go to a folder", "Goes.", "", 0, 0, { { "folder", CMD_ARG_FOLDER, false, false, NULL } }, 1 },
     { T_SELECT, "select", "all", "Select all", "Selects.", "Ctrl+A", 0, 0, { { 0 } }, 0 },
     { T_PASTE, "paste", NULL, "Paste", "Pastes.", "Ctrl+V", 0, CMD_CHANGES_FILES, { { 0 } }, 0 },
+    /* as in ui_commands.c: the screen is not for rules; `clean safe` changes files with no items */
+    { T_CLEAN, "clean", NULL, "Clean", "Finds.", "", 0, 0, { { "folder", CMD_ARG_FOLDER, true, false, NULL } }, 1 },
+    { T_CLEAN_SAFE, "clean", "safe", "Clean the safe items", "Cleans.", "", 0, CMD_IN_RULES | CMD_RULE_DRY_RUN | CMD_NO_PALETTE,
+      { { "folder", CMD_ARG_FOLDER, true, false, NULL } }, 1 },
 };
 
 /* ---- helpers --------------------------------------------------------------------------------------------------- */
@@ -417,6 +421,19 @@ TEST(error_messages) {
         }
         rules_free(&s);
     }
+    {   /* `clean safe` (with or without a folder) parses, and its rule gets the dry run, also with no items */
+        RuleSet s = parse(BASE_HEAD "do:\n  - \":clean safe C:\\\\Data\"\n  - \":clean safe\"\n");
+        CHECK(s.count == 1 && s.issue_count == 0);
+        if (s.count == 1) {
+            CHECK(s.rules[0].nact == 2 && s.rules[0].act[0].def && s.rules[0].act[0].def->id == T_CLEAN_SAFE);
+            CHECK(s.rules[0].act[0].argc == 1 && !strcmp(s.rules[0].act[0].argv[0], "C:\\Data"));
+            CHECK(s.rules[0].act[1].def && s.rules[0].act[1].def->id == T_CLEAN_SAFE && s.rules[0].act[1].argc == 0);
+            CHECK(s.rules[0].changes_files);
+        }
+        rules_free(&s);
+    }
+    expect_error("clean screen", BASE_HEAD "do:\n  - \":clean C:\\\\Data\"\n", "can't run in a rule", RULE_ISSUE_COMMAND, 0);
+    expect_error("clean safe relative", BASE_HEAD "do:\n  - \":clean safe Data\"\n", "must be a full path", RULE_ISSUE_FORMAT, 0);
     static const char *const script_err = "A script must be a .lua file in the rules folder, such as sort.lua.";
     expect_error("script up", BASE_HEAD "do:\n  - script: ..\\x.lua\n", script_err, RULE_ISSUE_FORMAT, 0);
     expect_error("script folder", BASE_HEAD "do:\n  - script: a\\b.lua\n", script_err, RULE_ISSUE_FORMAT, 0);
@@ -777,8 +794,11 @@ TEST(examples_note) {
     }
     if (!text) { printf("  docs/notes/automation-examples.md not found: skipped\n"); return; }
     int blocks = 0, loaded = 0, hard = 0;
-    for (char *p = text; (p = strstr(p, "```yaml\n")) != NULL;) {
-        p += 8;
+    for (char *p = text; (p = strstr(p, "```yaml")) != NULL;) {   /* a checkout can have \r\n line ends */
+        p += 7;
+        if (*p == '\r') p++;
+        if (*p != '\n') continue;
+        p++;
         char *end = strstr(p, "```");
         if (!end) break;
         blocks++;
