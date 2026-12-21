@@ -533,13 +533,18 @@ void ui_download_init(void) {
     if (remote_dl_pending()) D.start_at = plat_ticks_ms() + 1500;
 }
 
-void ui_download_quit(void) {
+void ui_download_stop(void) {
     if (!Q.init) return;
     plat_lock(&Q.lock);
     Q.quit = true;
     plat_cond_wake_all(&Q.cond);
     plat_unlock(&Q.lock);
-    /* remote_quit stopped the process: the calls that wait end now. */
+}
+
+void ui_download_quit(void) {
+    if (!Q.init) return;
+    ui_download_stop();
+    /* remote_quit stopped the process: the calls that wait end now. A join before remote_quit waits the full time. */
     if (Q.watcher) { plat_thread_join(Q.watcher, 3000); plat_thread_free(Q.watcher); }
     if (Q.worker) { plat_thread_join(Q.worker, 3000); plat_thread_free(Q.worker); }
     Q.watcher = Q.worker = NULL;

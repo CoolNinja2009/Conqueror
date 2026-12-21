@@ -9,6 +9,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-21, claude, Window close took 3 seconds after Downloads was used (owner report)
+- Cause: `main.c` called `ui_download_quit` before `ui_remote_quit`. The download watcher thread waits in
+  `remote_dl_watch` until `ConquerorRemote.exe` stops, and only `remote_quit` stops it. Thus the join waited its full
+  3,000 ms. The window stays on the screen until `bare_quit`, so the close looked frozen. The tab that showed last
+  (Downloads, Recycle Bin or a folder) made no difference: the download threads only had to be started.
+- Changed: `ui_download.c` has `ui_download_stop` (sets the quit flag, before `ui_remote_quit`) and
+  `ui_download_quit` (the joins, after `ui_remote_quit`). `main.c` calls them in that order. `app.h` declares both.
+- Checked: the Conqueror target builds in `build-release`. Time from WM_CLOSE to process exit, with a temporary
+  state folder: Downloads open 3,075 ms before and 85 ms after; Downloads then Recycle Bin 3,051 ms before and
+  111 ms after; a plain folder 74 ms before and 60 ms after. ctest was not run (no test links these files).
+- Open: the window stays visible during the full quit sequence. Other steps can also wait (`ui_clean_quit` 5 s,
+  `ui_safety_quit` for an administrator step). A window that hides when the frame loop ends would hide all of them.
+
 ## 2026-12-21, claude, Clean levels and features (milestone 16), branches `ravager-integration` and `conqueror-integration`
 - Changed in Conqueror (`ravager-integration`):
   - `clean.c`/`clean.h`: levels (Surface, Mid-level, Deep, Extreme, All), the search filter, sort, Group by, marks

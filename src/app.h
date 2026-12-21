@@ -945,6 +945,7 @@ void ui_vedit_panel(void);                      /* the exports, in the transfer 
  * editor is) and its sheets. ConquerorRemote.exe runs the downloads. The workspace never shows with the Editor tab or
  * the video editor. */
 void ui_download_init(void);                    /* at start: the downloads that wait start 1.5 s later */
+void ui_download_stop(void);                    /* before ui_remote_quit: the threads take no more work */
 void ui_download_quit(void);                    /* after ui_remote_quit: the threads end */
 void ui_download_frame(void);                   /* each frame, before the keys: events and request results */
 bool ui_download_shown(void);

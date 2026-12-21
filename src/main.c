@@ -1057,11 +1057,12 @@ int main(void) {
     git_quit();                     /* the git worker stops */
     ui_files_quit();
     ui_arc_quit();                  /* stops archive jobs; their temporary files go */
-    ui_download_quit();             /* the download threads end; ConquerorRemote.exe stops the downloads */
+    ui_download_stop();             /* the download threads take no more work; they end after ui_remote_quit */
     ui_tools_quit();                /* the tool worker stops (a sync that runs is cancelled) */
     treecache_free();               /* before db_close */
     ui_clean_quit();                /* a clean gets its pipe closed; at most 5 s of wait; ravager.exe is never killed then */
     ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */
+    ui_download_quit();             /* after ui_remote_quit: the calls that wait end at once, so the join is short */
     player_quit();                  /* each player saves where it was; mpv keeps playing */
     ui_rules_shutdown();            /* the rules thread and the queue, before db_close */
     ui_plugins_quit();              /* the plugin runs stop, and the plugins are freed */
