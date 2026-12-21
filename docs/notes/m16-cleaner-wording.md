@@ -13,6 +13,8 @@ The screen never says "delete". An item is "cleaned" when it is in the Recycle B
 | Command label | Clean |
 | Command help | Find caches, build output and old files that you can move to the Recycle Bin. |
 | Right-click menu of a folder and of the folder background | Find space to clean here |
+| Home, a fixed or removable drive that is 85% full or more, button | Find space |
+| Home, the button, accessible name | Find space to clean on {drive label} |
 | Title, scan of the PC | Clean |
 | Title, scan of a folder | Clean: {folder} |
 | Scan progress | Scanning… {count} folders, {size} |
