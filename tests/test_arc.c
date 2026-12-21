@@ -255,8 +255,9 @@ static FsStatus names_of(FsListing *l, char *out, int cap) {
 }
 
 TEST(views) {
-    CHECK(arcview_is_archive_name(L"x.TAR.GZ") && arcview_is_archive_name(L"a.zip.001") && arcview_is_archive_name(L"b.7z"));
-    CHECK(!arcview_is_archive_name(L"a.gz") && !arcview_is_archive_name(L"zip"));
+    CHECK(arcview_is_archive_name(L"x.TAR.GZ") && arcview_is_archive_name(L"a.zip.001") && arcview_is_archive_name(L"b.7z") &&
+          arcview_is_archive_name(L"a.gz") && arcview_is_archive_name(L"d.iso") && arcview_is_archive_name(L"e.cab"));
+    CHECK(!arcview_is_archive_name(L"notes.txt") && !arcview_is_archive_name(L"zip"));
     wchar_t arc[MAX_PATH * 2], path[MAX_PATH * 3], a[MAX_PATH * 3], in[MAX_PATH];
     fx_path(arc, L"t.zip");
     _snwprintf(path, countof(path), L"%ls\\tree\\a\\", arc);

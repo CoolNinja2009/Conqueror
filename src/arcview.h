@@ -18,11 +18,25 @@ typedef enum AvFormat { AV_ZIP = 1, AV_7Z, AV_TGZ, AV_TAR, AV_RAR, AV_OTHER } Av
 
 typedef struct AvEntry {
     wchar_t *path;                 /* checked, with backslashes: "docs\a.txt" */
+    wchar_t *comment;              /* entry comment, or NULL */
+    wchar_t *link_target;          /* link target if link, or NULL */
+    wchar_t method[32];            /* compression method ("Deflate", "LZMA2:24", ...) */
     uint64_t id;                   /* the id of its row (from the path, so it stays the same after a change) */
     uint32_t index;                /* in the archive */
-    bool is_dir, encrypted;
-    uint64_t size, pack_size, mtime;
+    uint32_t crc;
+    bool is_dir, encrypted, has_crc, link, has_block;
+    uint64_t size, pack_size, mtime, ctime, atime, block;
 } AvEntry;
+
+typedef struct AvUnsafe {
+    wchar_t *path;                 /* raw unsafe path inside the archive */
+    int check;                     /* ArcPath refusal code */
+} AvUnsafe;
+
+typedef struct AvStats {
+    int files, dirs, encrypted;
+    uint64_t total_size, pack_size;
+} AvStats;
 
 typedef struct ArcView {
     wchar_t *archive;              /* full path */
@@ -33,9 +47,14 @@ typedef struct ArcView {
     uint32_t error;                /* AV_LOCKED and AV_FAILED: the Windows error the folder shows */
     ArcJob *job;                   /* the list job (the first list, or a new one after the file changed) */
     bool asking, wrong;            /* the job waits for a password; the last one was wrong */
+    int vault_idx;                 /* next index in arc_vault to try before asking */
     bool names_hidden;             /* the list needed a password: the names are encrypted */
     bool any_encrypted;            /* some entries have encrypted data */
     int unsafe;                    /* entries not shown: arc_path_check refused their names */
+    AvUnsafe *unsafe_list;         /* details of refused entries (up to 64 kept) */
+    int unsafe_cap;
+    ArcInfo info;                  /* archive-level metadata */
+    bool has_info;
     wchar_t *password;             /* the password that opened it (memory only; cleared when the view goes) */
     wchar_t *trying;               /* the password given to the running list */
     AvEntry *ents;
@@ -68,5 +87,11 @@ int arcview_indices(ArcView *v, const wchar_t *inner, const uint64_t *file_ids, 
                     int ndirs, uint32_t **out);
 /* The id of the row for the folder path in the archive ("docs\a"), as fs_items made it. */
 uint64_t arcview_dir_id(const wchar_t *path);
+/* Summary stats for the archive (or one subfolder when inner is non-empty). */
+void arcview_stats(const ArcView *v, const wchar_t *inner, AvStats *out);
+/* True when extracting directly would create multiple top-level entries (smart extract creates a subfolder). */
+bool arcview_smart_needs_dir(const ArcView *v);
+/* Looks up the AvEntry for a row id in the current archive view (or NULL). */
+const AvEntry *arcview_entry_by_id(const ArcView *v, uint64_t id);
 
 #endif

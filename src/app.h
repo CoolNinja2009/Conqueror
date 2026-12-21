@@ -826,6 +826,27 @@ int ui_arc_drag_files(ArcDrag *d, const wchar_t *const **paths);
 void ui_arc_drag_end(ArcDrag *d);
 /* A drop of the selected entries on a folder: the same extract job as Extract selected, without the sheet. */
 void ui_arc_extract_selected_to(Tab *t, const wchar_t *dest);
+/* Extract bar shown above the file list when a tab is inside an archive (Normal, Liquid, Nexus). */
+void ui_arc_bar(Tab *t);
+/* One-click and batch archive actions (from right-click menus, Extract bar, and commands). */
+void ui_arc_extract_here(Tab *t);
+void ui_arc_extract_to_stem(Tab *t);
+void ui_arc_extract_smart(Tab *t);
+void ui_arc_extract_sel_here(Tab *t);
+void ui_arc_extract_paths_here(const wchar_t *const *paths, int n);
+void ui_arc_extract_paths_to(const wchar_t *const *paths, int n);
+void ui_arc_extract_paths_dialog(const wchar_t *const *paths, int n);
+void ui_arc_test_paths(const wchar_t *const *paths, int n);
+void ui_arc_info_open(const wchar_t *archive);
+void ui_arc_info_tab(Tab *t);
+void ui_arc_comment_open(const wchar_t *archive);
+void ui_arc_repair_open(const wchar_t *archive);
+void ui_arc_convert_open(const wchar_t *archive);
+void ui_arc_mkdir(Tab *t);
+void ui_arc_split_open(const wchar_t *path);
+void ui_arc_combine_open(const wchar_t *first_part);
+void ui_arc_benchmark_open(void);
+void ui_arc_passwords_open(void);
 
 /* Folder sizes (ui_sizes.c; the engine is sizes.c). */
 struct SizeInfo;

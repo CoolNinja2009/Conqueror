@@ -447,6 +447,18 @@ static bool prop_u64(IInArchive *arc, UInt32 i, PROPID id, UInt64 *out) {
     return r;
 }
 
+static bool prop_filetime(IInArchive *arc, UInt32 i, PROPID id, uint64_t *out) {
+    PROPVARIANT v;
+    PropVariantInit(&v);
+    bool r = false;
+    if (arc->GetProperty(i, id, &v) == S_OK && v.vt == VT_FILETIME) {
+        *out = ((uint64_t)v.filetime.dwHighDateTime << 32) | v.filetime.dwLowDateTime;
+        r = true;
+    }
+    PropVariantClear(&v);
+    return r;
+}
+
 extern "C" bool arc7_item(Arc7 *a, uint32_t i, Arc7Item *it) {
     memset(it, 0, sizeof *it);
     if (!a) return false;
@@ -455,6 +467,15 @@ extern "C" bool arc7_item(Arc7 *a, uint32_t i, Arc7Item *it) {
     PropVariantInit(&v);
     if (arc->GetProperty(i, kpidPath, &v) == S_OK && v.vt == VT_BSTR) it->path = dup_w(v.bstrVal);
     PropVariantClear(&v);
+    if (arc->GetProperty(i, kpidComment, &v) == S_OK && v.vt == VT_BSTR && v.bstrVal && v.bstrVal[0])
+        it->comment = dup_w(v.bstrVal);
+    PropVariantClear(&v);
+    if (arc->GetProperty(i, kpidMethod, &v) == S_OK && v.vt == VT_BSTR && v.bstrVal)
+        wcsncpy_s(it->method, 32, v.bstrVal, _TRUNCATE);
+    PropVariantClear(&v);
+    if (arc->GetProperty(i, kpidHostOS, &v) == S_OK && v.vt == VT_BSTR && v.bstrVal)
+        wcsncpy_s(it->host_os, 32, v.bstrVal, _TRUNCATE);
+    PropVariantClear(&v);
     it->is_dir = prop_bool(arc, i, kpidIsDir);
     it->encrypted = prop_bool(arc, i, kpidEncrypted);
     it->alt_stream = prop_bool(arc, i, kpidIsAltStream);
@@ -462,17 +483,20 @@ extern "C" bool arc7_item(Arc7 *a, uint32_t i, Arc7Item *it) {
     UInt64 u = 0;
     if (prop_u64(arc, i, kpidSize, &u)) { it->size = u; it->has_size = true; }
     if (prop_u64(arc, i, kpidPackSize, &u)) it->pack_size = u;
+    if (prop_u64(arc, i, kpidBlock, &u)) { it->block = u; it->has_block = true; }
+    if (prop_u64(arc, i, kpidCRC, &u)) { it->crc = (uint32_t)u; it->has_crc = true; }
     if (prop_u64(arc, i, kpidAttrib, &u)) { it->attrib = (uint32_t)u; it->has_attrib = true; }
     if (prop_u64(arc, i, kpidPosixAttrib, &u)) { it->posix_mode = (uint32_t)u; it->has_posix = true; }
-    if (arc->GetProperty(i, kpidMTime, &v) == S_OK && v.vt == VT_FILETIME) {
-        it->mtime = ((uint64_t)v.filetime.dwHighDateTime << 32) | v.filetime.dwLowDateTime;
-        it->has_mtime = true;
-    }
-    PropVariantClear(&v);
+    if (prop_filetime(arc, i, kpidMTime, &it->mtime)) it->has_mtime = true;
+    if (prop_filetime(arc, i, kpidCTime, &it->ctime)) it->has_ctime = true;
+    if (prop_filetime(arc, i, kpidATime, &it->atime)) it->has_atime = true;
     /* A link entry: a link target of either kind. */
     static const PROPID link_ids[2] = { kpidSymLink, kpidHardLink };
     for (int k = 0; k < 2; k++) {
-        if (arc->GetProperty(i, link_ids[k], &v) == S_OK && v.vt == VT_BSTR && v.bstrVal && v.bstrVal[0]) it->link = true;
+        if (arc->GetProperty(i, link_ids[k], &v) == S_OK && v.vt == VT_BSTR && v.bstrVal && v.bstrVal[0]) {
+            it->link = true;
+            if (!it->link_target) it->link_target = dup_w(v.bstrVal);
+        }
         PropVariantClear(&v);
     }
     return true;
@@ -481,12 +505,16 @@ extern "C" bool arc7_item(Arc7 *a, uint32_t i, Arc7Item *it) {
 extern "C" void arc7_item_free(Arc7Item *it) {
     if (!it) return;
     free(it->path);
-    it->path = NULL;
+    free(it->comment);
+    free(it->link_target);
+    it->path = it->comment = it->link_target = NULL;
 }
 
 extern "C" void arc7_info(Arc7 *a, Arc7Info *info) {
     memset(info, 0, sizeof *info);
     if (!a) return;
+    if (a->format >= 0 && a->format < format_count)
+        wcsncpy_s(info->format_name, 32, formats[a->format].name, _TRUNCATE);
     PROPVARIANT v;
     PropVariantInit(&v);
     if (a->arc->GetArchiveProperty(kpidErrorFlags, &v) == S_OK && v.vt == VT_UI4) info->error_flags = v.ulVal;
@@ -495,10 +523,34 @@ extern "C" void arc7_info(Arc7 *a, Arc7Info *info) {
     PropVariantClear(&v);
     if (a->arc->GetArchiveProperty(kpidError, &v) == S_OK && v.vt == VT_BSTR) info->has_error = true;
     PropVariantClear(&v);
+    if (a->arc->GetArchiveProperty(kpidSolid, &v) == S_OK && v.vt == VT_BOOL) info->solid = v.boolVal != VARIANT_FALSE;
+    PropVariantClear(&v);
+    if (a->arc->GetArchiveProperty(kpidEncrypted, &v) == S_OK && v.vt == VT_BOOL)
+        info->encrypted_headers = v.boolVal != VARIANT_FALSE;
+    PropVariantClear(&v);
+    if (a->arc->GetArchiveProperty(kpidIsVolume, &v) == S_OK && v.vt == VT_BOOL)
+        info->is_volume = v.boolVal != VARIANT_FALSE;
+    PropVariantClear(&v);
     if (a->arc->GetArchiveProperty(kpidNumVolumes, &v) == S_OK && v.vt == VT_UI4) info->volumes = v.ulVal;
     PropVariantClear(&v);
     if (a->arc->GetArchiveProperty(kpidPhySize, &v) == S_OK && v.vt == VT_UI8) info->phy_size = v.uhVal.QuadPart;
     PropVariantClear(&v);
+    if (a->arc->GetArchiveProperty(kpidHeadersSize, &v) == S_OK && v.vt == VT_UI8) info->headers_size = v.uhVal.QuadPart;
+    PropVariantClear(&v);
+    if (a->arc->GetArchiveProperty(kpidOffset, &v) == S_OK && v.vt == VT_UI8) info->offset = v.uhVal.QuadPart;
+    PropVariantClear(&v);
+    if (a->arc->GetArchiveProperty(kpidMethod, &v) == S_OK && v.vt == VT_BSTR && v.bstrVal)
+        wcsncpy_s(info->method, 96, v.bstrVal, _TRUNCATE);
+    PropVariantClear(&v);
+    if (a->arc->GetArchiveProperty(kpidComment, &v) == S_OK && v.vt == VT_BSTR && v.bstrVal && v.bstrVal[0])
+        info->comment = dup_w(v.bstrVal);
+    PropVariantClear(&v);
+}
+
+extern "C" void arc7_info_free(Arc7Info *info) {
+    if (!info) return;
+    free(info->comment);
+    info->comment = NULL;
 }
 
 extern "C" int arc7_extract(Arc7 *a, const uint32_t *indices, uint32_t count, bool test, const Arc7Extract *cb) {

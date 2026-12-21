@@ -33,6 +33,8 @@ struct ArcJob {
     bool asking;
     ArcQuestion question;
     ArcProgress progress;
+    bool has_info;
+    ArcInfo info;
     ArcEntry *entries;
     int entry_count, entry_cap;
     ArcItemResult *items;
@@ -66,6 +68,32 @@ static bool send(ArcJob *j, uint32_t type, PBuf *b) {
 
 /* ---- the reader thread --------------------------------------------------------------------------------- */
 
+static void take_info(ArcJob *j, PRd *d) {
+    ArcInfo info;
+    memset(&info, 0, sizeof info);
+    pr_str_to(d, info.format_name, sizeof info.format_name / sizeof info.format_name[0]);
+    pr_str_to(d, info.method, sizeof info.method / sizeof info.method[0]);
+    info.comment = pr_str(d);
+    info.error_flags = pr_u32(d);
+    info.warning_flags = pr_u32(d);
+    info.volumes = pr_u32(d);
+    uint32_t flags = pr_u32(d);
+    info.has_error = (flags & 1) != 0;
+    info.solid = (flags & 2) != 0;
+    info.encrypted_headers = (flags & 4) != 0;
+    info.is_volume = (flags & 8) != 0;
+    info.split = (flags & 16) != 0;
+    info.phy_size = pr_u64(d);
+    info.headers_size = pr_u64(d);
+    info.offset = pr_u64(d);
+    if (d->bad) { free((void *)info.comment); return; }
+    plat_lock(&j->lock);
+    free((void *)j->info.comment);
+    j->info = info;
+    j->has_info = true;
+    plat_unlock(&j->lock);
+}
+
 static void take_entries(ArcJob *j, PRd *d) {
     uint32_t n = pr_u32(d);
     plat_lock(&j->lock);
@@ -84,14 +112,23 @@ static void take_entries(ArcJob *j, PRd *d) {
         e->is_dir = (flags & 1) != 0;
         e->encrypted = (flags & 2) != 0;
         e->link = (flags & 4) != 0;
+        e->has_crc = (flags & 8) != 0;
+        e->has_block = (flags & 16) != 0;
         e->size = pr_u64(d);
         e->pack_size = pr_u64(d);
         e->mtime = pr_u64(d);
+        e->ctime = pr_u64(d);
+        e->atime = pr_u64(d);
+        e->block = pr_u64(d);
         e->attrib = pr_u32(d);
+        e->crc = pr_u32(d);
         e->check = (int)pr_u32(d);
         e->path = pr_str(d);
+        pr_str_to(d, e->method, sizeof e->method / sizeof e->method[0]);
+        e->comment = pr_str(d);
+        e->link_target = pr_str(d);
         if (!d->bad) j->entry_count++;
-        else free((void *)e->path);
+        else { free((void *)e->path); free((void *)e->comment); free((void *)e->link_target); }
     }
     plat_unlock(&j->lock);
 }
@@ -127,6 +164,7 @@ static unsigned reader(void *arg) {
         PRd d = { p, p + len, false };
         bool changed = true;
         switch (type) {
+        case P_INFO: take_info(j, &d); changed = false; break;
         case P_ENTRIES: take_entries(j, &d); changed = false; break;
         case P_ITEM: take_item(j, &d); changed = false; break;
         case P_PROGRESS: {
@@ -176,6 +214,8 @@ static unsigned reader(void *arg) {
             r.failed = pr_u32(&d);
             r.bytes_in = pr_u64(&d);
             r.bytes_out = pr_u64(&d);
+            r.comp_bps = pr_u64(&d);
+            r.decomp_bps = pr_u64(&d);
             plat_lock(&j->lock);
             if (!d.bad) { j->result = r; j->got_done = true; }
             plat_unlock(&j->lock);
@@ -352,6 +392,13 @@ void arc_progress(ArcJob *j, ArcProgress *p) {
     plat_unlock_shared(&j->lock);
 }
 
+const ArcInfo *arc_info(ArcJob *j) {
+    plat_lock_shared(&j->lock);
+    bool have = j->finished && j->has_info;
+    plat_unlock_shared(&j->lock);
+    return have ? &j->info : NULL;
+}
+
 const ArcEntry *arc_items(ArcJob *j, int *count) {
     plat_lock_shared(&j->lock);
     bool done = j->finished;
@@ -386,7 +433,12 @@ void arc_free(ArcJob *j) {
     plat_file_close(j->from_worker);
     plat_event_free(j->cancel_event);
     plat_event_free(j->done_event);
-    for (int i = 0; i < j->entry_count; i++) free((void *)j->entries[i].path);
+    free((void *)j->info.comment);
+    for (int i = 0; i < j->entry_count; i++) {
+        free((void *)j->entries[i].path);
+        free((void *)j->entries[i].comment);
+        free((void *)j->entries[i].link_target);
+    }
     for (int i = 0; i < j->item_count; i++) free((void *)j->items[i].path);
     free(j->entries);
     free(j->items);

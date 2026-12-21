@@ -22,6 +22,7 @@ enum {
     P_START_PART = 1, P_START = 2, P_PASSWORD = 3, P_ANSWER = 4, P_CANCEL = 5,
     /* worker to host */
     P_ENTRIES = 16, P_PROGRESS = 17, P_ASK_PASSWORD = 18, P_ASK_CONFLICT = 19, P_ITEM = 20, P_DONE = 21,
+    P_INFO = 22,
 };
 
 /* ---- writing ------------------------------------------------------------------------------------------- */
@@ -165,10 +166,14 @@ static inline void proto_put_request(PBuf *b, const ArcRequest *r) {
     pb_u32(b, (uint32_t)r->rule);
     pb_u32(b, (uint32_t)r->kind);
     pb_u32(b, (uint32_t)r->level);
-    pb_u32(b, (r->solid ? 1u : 0u) | (r->encrypt_headers ? 2u : 0u) | (r->password ? 4u : 0u));
+    pb_u32(b, (r->solid ? 1u : 0u) | (r->encrypt_headers ? 2u : 0u) | (r->password ? 4u : 0u) |
+              (r->keep_broken ? 8u : 0u) | (r->keep_ctime ? 16u : 0u) | (r->keep_atime ? 32u : 0u));
     pb_u32(b, (uint32_t)r->threads);
     pb_u32(b, (uint32_t)r->method);
     pb_u32(b, (uint32_t)r->dict_log);
+    pb_u32(b, (uint32_t)r->enc_mode);
+    pb_u32(b, (uint32_t)r->path_mode);
+    pb_u32(b, (uint32_t)r->word_size);
     pb_u32(b, r->job_id);
     pb_u64(b, r->byte_limit);
     pb_u64(b, r->volume_size);
@@ -178,6 +183,11 @@ static inline void proto_put_request(PBuf *b, const ArcRequest *r) {
     pb_str(b, r->dest);
     pb_str(b, r->base);
     pb_str(b, r->journal_dir);
+    pb_str(b, r->match_finder);
+    pb_str(b, r->solid_block);
+    pb_str(b, r->include_mask);
+    pb_str(b, r->exclude_mask);
+    pb_str(b, r->comment);
     uint32_t ni = r->indices ? r->index_count : 0;
     pb_u32(b, r->indices ? ni : PROTO_NO_STRING);
     for (uint32_t i = 0; i < ni; i++) pb_u32(b, r->indices[i]);
@@ -201,6 +211,11 @@ static inline void proto_free_request(ArcRequest *r) {
     free((void *)r->dest);
     free((void *)r->base);
     free((void *)r->journal_dir);
+    free((void *)r->match_finder);
+    free((void *)r->solid_block);
+    free((void *)r->include_mask);
+    free((void *)r->exclude_mask);
+    free((void *)r->comment);
     free((void *)r->indices);
     for (int i = 0; r->sources && i < r->source_count; i++) {
         free((void *)r->sources[i].disk);
@@ -226,9 +241,15 @@ static inline bool proto_get_request(PRd *d, ArcRequest *r) {
     r->solid = (flags & 1) != 0;
     r->encrypt_headers = (flags & 2) != 0;
     r->password = (flags & 4) != 0;
+    r->keep_broken = (flags & 8) != 0;
+    r->keep_ctime = (flags & 16) != 0;
+    r->keep_atime = (flags & 32) != 0;
     r->threads = (int)pr_u32(d);
     r->method = (ArcMethod)pr_u32(d);
     r->dict_log = (int)pr_u32(d);
+    r->enc_mode = (ArcEncMode)pr_u32(d);
+    r->path_mode = (ArcPathMode)pr_u32(d);
+    r->word_size = (int)pr_u32(d);
     r->job_id = pr_u32(d);
     r->byte_limit = pr_u64(d);
     r->volume_size = pr_u64(d);
@@ -238,6 +259,11 @@ static inline bool proto_get_request(PRd *d, ArcRequest *r) {
     r->dest = pr_str(d);
     r->base = pr_str(d);
     r->journal_dir = pr_str(d);
+    r->match_finder = pr_str(d);
+    r->solid_block = pr_str(d);
+    r->include_mask = pr_str(d);
+    r->exclude_mask = pr_str(d);
+    r->comment = pr_str(d);
     uint32_t ni = pr_u32(d);
     if (!d->bad && ni != PROTO_NO_STRING) {
         if ((size_t)(d->end - d->p) / 4 < ni) d->bad = true;

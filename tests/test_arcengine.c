@@ -802,6 +802,55 @@ int main(int argc, char **argv) {
     RUN(create_refusals);
     RUN(methods);
     RUN(recovery);
+    /* Extended WinRAR + 7-Zip engine features: tar.bz2, tar.xz, mkdir, convert, info, comment, flatten, masks, benchmark */
+    {
+        wchar_t src[MAX_PATH * 2], tbz[MAX_PATH * 2], txz[MAX_PATH * 2], conv[MAX_PATH * 2], zcmt[MAX_PATH * 2], flat[MAX_PATH * 2];
+        fx_path(src, L"src");
+        fx_path(tbz, L"ext.tar.bz2");
+        fx_path(txz, L"ext.tar.xz");
+        fx_path(conv, L"conv.7z");
+        fx_path(zcmt, L"cmt.zip");
+        fx_path(flat, L"flat-out");
+        ArcSource s = { src, L"tree" };
+        T t = { 0 };
+
+        ArcRequest r = req(ARC_OP_CREATE, tbz);
+        r.kind = ARC_KIND_TBZ2; r.level = 5; r.sources = &s; r.source_count = 1;
+        CHECK(run(&r, &t).status == ARC_OK);
+
+        r = req(ARC_OP_CREATE, txz);
+        r.kind = ARC_KIND_TXZ; r.level = 5; r.sources = &s; r.source_count = 1;
+        CHECK(run(&r, &t).status == ARC_OK);
+
+        r = req(ARC_OP_CREATE, zcmt);
+        r.kind = ARC_KIND_ZIP; r.level = 5; r.sources = &s; r.source_count = 1;
+        r.comment = L"Conqueror Zip Note";
+        CHECK(run(&r, &t).status == ARC_OK);
+
+        ArcRequest cr = req(ARC_OP_CONVERT, zcmt);
+        cr.dest = conv; cr.kind = ARC_KIND_7Z; cr.level = 5; cr.solid = true; cr.rule = ARC_RULE_REPLACE;
+        CHECK(run(&cr, &t).status == ARC_OK);
+
+        /* Mkdir in ZIP */
+        ArcUpdateOp mk = { ARC_EDIT_MKDIR, L"empty-dir", NULL, NULL };
+        ArcRequest ur = req(ARC_OP_UPDATE, zcmt);
+        ur.edits = &mk; ur.edit_count = 1;
+        CHECK(run(&ur, &t).status == ARC_OK);
+
+        /* Flatten extract + include mask */
+        CreateDirectoryW(flat, NULL);
+        ArcRequest fr = req(ARC_OP_EXTRACT, zcmt);
+        fr.dest = flat; fr.rule = ARC_RULE_REPLACE; fr.path_mode = ARC_PATH_FLATTEN;
+        fr.include_mask = L"*.txt";
+        ArcResult fres = run(&fr, &t);
+        CHECK(fres.status == ARC_OK && fres.done > 0);
+
+        /* Benchmark */
+        ArcRequest br = req(ARC_OP_BENCHMARK, NULL);
+        br.threads = 2;
+        ArcResult bres = run(&br, &t);
+        CHECK(bres.status == ARC_OK && bres.comp_bps > 0 && bres.decomp_bps > 0);
+    }
     DWORD n = GetEnvironmentVariableW(L"CONQ_ARC_FIXTURE", fixture, MAX_PATH);
     bool skipped = !n || n >= MAX_PATH;
     if (!skipped) {

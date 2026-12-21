@@ -49,7 +49,8 @@ void arc_answer_conflict(ArcJob *j, ArcRule rule, bool all);
 void arc_cancel(ArcJob *j);   /* any thread; after 10 seconds without an end the worker is stopped */
 
 void arc_progress(ArcJob *j, ArcProgress *p);
-/* After arc_finished is true: the list entries, and the items that were not done. */
+/* After arc_finished is true: the archive info, the list entries, and the items that were not done. */
+const ArcInfo *arc_info(ArcJob *j);
 const ArcEntry *arc_items(ArcJob *j, int *count);
 const ArcItemResult *arc_item_results(ArcJob *j, int *count);
 

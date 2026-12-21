@@ -212,7 +212,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `arc/engine.c`, `arc/journal.c`, `arc/worker.c` | The archive engine, its recovery journal and the worker process |
 | `plat/win/arc7/adapter.cpp` | The COM interfaces of `7z.dll` behind `arc/arc7.h` |
 | `arcpath.c` | Safety checks of paths in an archive |
-| `arcview.c`, `ui_arc.c` | Archives as folders, and the archive sheets |
+| `arctools.c`, `arctools.h` | Wildcard masks, CRC-32, format capability table, safe ZIP comments & repair, split/combine files, session password vault (`tests/test_arctools.c`) |
+| `arcview.c`, `ui_arc.c` | Archives as folders, the Extract bar, right-click archive actions, and full WinRAR/7-Zip archive sheets |
 | `dirsize.c` | The recursive folder size scanner |
 | `sizes.c`, `ui_sizes.c` | Folder sizes in the list, and their settings |
 | `diskmap.c` | The squarified treemap layout |

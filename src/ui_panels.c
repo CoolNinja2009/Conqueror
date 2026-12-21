@@ -358,6 +358,7 @@ static void dock(Tab *t, BareRect panel) {
 /* One pane's content: the folder, or Home and This PC (the second pane shows Home as cards too, since Home's own
  * page exists once). */
 static void pane_content(Tab *t, int pane) {
+    if (t->arc && tab_lists(t)) ui_arc_bar(t);
     if (tab_lists(t)) ui_folder(t);
     else if (t->kind == LOC_HOME && L.liquid && pane == 0) ui_home(t);
     else ui_places(t);
@@ -426,7 +427,7 @@ void ui_main(void) {
         bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel) {
             ui_timeline_strip(t);   /* the Git timeline, when the folder is in a repository (ui_timeline.c) */
             if (split) panes();
-            else if (tab_lists(t)) ui_folder(t);
+            else if (tab_lists(t)) { if (t->arc) ui_arc_bar(t); ui_folder(t); }
             else ui_places(t);
             ui_term_pane();   /* the terminal, when it is open (ui_term.c) */
             status_line(t);
