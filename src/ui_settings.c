@@ -18,11 +18,11 @@
 #include "ui_fm.h"
 #include "portable.h"
 
-typedef enum Section { S_APPEARANCE, S_LAYOUT, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_COUNT } Section;
+typedef enum Section { S_APPEARANCE, S_LAYOUT, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_CLEAN, S_COUNT } Section;
 
 static const struct { const char *name; uint32_t icon; } sections[S_COUNT] = {
     { "Appearance", IC_COLOR }, { "Layout", IC_SIDEBAR }, { "Files", IC_FOLDER }, { "Search", IC_SEARCH },
-    { "Playback", IC_PLAY }, { "Privacy", IC_LOCK }, { "Start-up", IC_REFRESH },
+    { "Playback", IC_PLAY }, { "Privacy", IC_LOCK }, { "Start-up", IC_REFRESH }, { "Clean", 0xEA99 /* Broom */ },
 };
 
 static bool open_;
@@ -288,6 +288,45 @@ static void playback(void) {
     }
 }
 
+/* ---- Clean (ui_clean.c) ---- */
+
+static void clean_page(void) {
+    heading("Clean");
+    CARD() {   /* ui_clean.c, docs/notes/m16-cleaner-wording.md */
+        static const char *const levels[] = { "Surface", "Mid-level", "Deep", "Extreme", "All" };
+        int cur = (int)db_get_int("clean.level", 4);
+        if (cur < 0 || cur > 4) cur = 4;
+        int pick = choice("set_clean_level", "Level",
+                          "What the Clean screen shows. Surface: caches. Deep: also build output. Extreme: also virtual environments.",
+                          levels, 5, cur);
+        if (pick >= 0) ui_clean_level(pick);
+        divider();
+        bool home = db_get_bool("clean.home_button", true);
+        if (toggle(BARE_ID("set_clean_home"), "Find space on full drives",
+                   "Home shows a Find space button on a drive that is 85% full or more.", home, true))
+            db_set_bool("clean.home_button", !home);
+        divider();
+        if (action(BARE_ID("set_clean_open"), "Clean", "Find caches, build output and old files that you can move to the Recycle Bin.",
+                   "Open")) {
+            open_ = false;   /* the screen shows in the tab, under no sheet */
+            ui_cmd(UC_CLEAN, active_tab());
+        }
+        divider();
+        int64_t tb = db_get_int("clean.total_bytes", 0), tc = db_get_int("clean.total_cleans", 0);
+        char help[200], sz[32];
+        fmt_size(sz, sizeof sz, (uint64_t)(tb > 0 ? tb : 0));
+        if (tc > 0) snprintf(help, sizeof help, "%lld %s, %s moved to the Recycle Bin.", (long long)tc, tc == 1 ? "clean" : "cleans", sz);
+        else snprintf(help, sizeof help, "No clean yet.");
+        if (action(BARE_ID("set_clean_hist"), "History of the cleans", help, "Clear") ) {
+            db_unset("clean.history");
+            db_unset("clean.total_bytes");
+            db_unset("clean.total_items");
+            db_unset("clean.total_cleans");
+            app_toast("The history of the cleans is clear.");
+        }
+    }
+}
+
 static void privacy(void) {
     heading("Privacy");
     CARD() {
@@ -438,6 +477,7 @@ void ui_settings_sheet(void) {
                     case S_SEARCH: search(); break;
                     case S_PLAYBACK: playback(); break;
                     case S_PRIVACY: privacy(); break;
+                    case S_CLEAN: clean_page(); break;
                     default: startup(); break;
                     }
                 }

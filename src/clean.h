@@ -26,6 +26,26 @@ typedef enum CleanOutcome { CLEAN_NONE = 0, CLEAN_CLEANED, CLEAN_WOULD_CLEAN, CL
 
 typedef enum CleanMark { CLEAN_MARK_NONE = 0, CLEAN_MARK_SOME, CLEAN_MARK_ALL } CleanMark;
 
+/* The clean levels (Ravager field `level`). A level holds the items of the levels before it: Surface (caches that apps
+ * make again), Mid-level (also package caches, old installers and crash dumps), Deep (also build output and the
+ * dependencies of projects), Extreme (also virtual environments, AI models, old and left items), All (all items). */
+typedef enum CleanLevel {
+    CLEAN_LEVEL_SURFACE = 0, CLEAN_LEVEL_MID, CLEAN_LEVEL_DEEP, CLEAN_LEVEL_EXTREME, CLEAN_LEVEL_ALL
+} CleanLevel;
+#define CLEAN_LEVELS 5
+typedef enum CleanSort { CLEAN_SORT_SIZE = 0, CLEAN_SORT_NAME, CLEAN_SORT_AGE, CLEAN_SORT_APP } CleanSort;
+#define CLEAN_SORTS 4
+typedef enum CleanBy { CLEAN_BY_CATEGORY = 0, CLEAN_BY_APP, CLEAN_BY_DRIVE, CLEAN_BY_PROJECT, CLEAN_BY_LEVEL } CleanBy;
+#define CLEAN_BYS 5
+/* What the list shows. The model keeps it through clean_reset (a new scan). An item that the view hides is not in the
+ * rows and the totals, and the clean lists never have it: what the user sees is what moves. */
+typedef struct CleanView {
+    CleanLevel level;          /* the items of this level and the levels before it */
+    CleanSort sort;            /* the order in a heading */
+    CleanBy by;                /* the headings in a group */
+    char filter[128];          /* a part of the name, folder, app, rule or reason (no case); empty: all */
+} CleanView;
+
 /* One candidate of a scan. The strings belong to the model. */
 typedef struct CleanItem {
     char id[40];
@@ -40,6 +60,9 @@ typedef struct CleanItem {
     char **blocked_by;         /* names of the processes that use the item; an item with a name has no mark */
     int n_blocked;
     double score_want;
+    CleanLevel level;          /* the field `level`, else clean_level_default */
+    int64_t last_used;         /* the field `last_used` in seconds since 1970 (UTC), 0 when not known */
+    bool hidden;               /* the view hides it (set by clean_recount) */
     char *raw;                 /* the line, byte for byte, with no line end; clean_write_list writes it */
     bool marked;
     int cat;                   /* the index in CleanModel.cats (set by clean_recount) */
@@ -150,6 +173,8 @@ typedef struct CleanModel {
     bool unfold_done;
     int unfold_parts, unfold_restored, unfold_kept, unfold_in_place;
     bool unfold_removed;
+    /* the view (it stays through clean_reset) */
+    CleanView view;
 } CleanModel;
 
 void clean_init(CleanModel *m);
@@ -226,6 +251,48 @@ int clean_find_path(const CleanModel *m, const char *path);   /* the same, by pa
 void clean_why_text(const char *code, const char *blocked_by_first, char *buf, size_t cap);
 void clean_item_why(const CleanItem *it, char *buf, size_t cap);
 const char *clean_category_text(const char *code);
+
+/* ---- levels and the view ---- */
+CleanLevel clean_level_default(const char *category, const char *rule);   /* when a line has no `level` */
+bool clean_level_parse(const char *word, CleanLevel *out);   /* surface, mid, deep, extreme, all (no case) */
+const char *clean_level_word(CleanLevel l);   /* "surface" ... "all" */
+const char *clean_level_text(CleanLevel l);   /* "Surface" ... "All" (the wording note) */
+const char *clean_level_help(CleanLevel l);   /* one sentence for the level */
+int64_t clean_time_parse(const char *iso);    /* "2026-11-21T07:54:16Z" to seconds since 1970, 0 when bad */
+/* The view setters build the rows again. clean_set_level gives each item that the level now shows its first mark (a
+ * safe item that no program uses), and it removes the mark of each item that the level now hides. */
+void clean_set_level(CleanModel *m, CleanLevel level);
+void clean_set_filter(CleanModel *m, const char *text);
+void clean_set_sort(CleanModel *m, CleanSort sort);
+void clean_set_by(CleanModel *m, CleanBy by);
+/* The name of a heading row: the category text, the app, the drive, the project folder or the level text. */
+const char *clean_cat_label(const CleanModel *m, int cat);
+/* For each level, the count and the bytes of the items that the level shows (the filter is not used). */
+void clean_level_totals(const CleanModel *m, int count[CLEAN_LEVELS], uint64_t bytes[CLEAN_LEVELS]);
+/* Marks of the visible items. Each returns the number of items whose mark changed, and calls clean_recount. */
+int clean_mark_visible(CleanModel *m, bool on);
+int clean_mark_invert(CleanModel *m);
+int clean_mark_older(CleanModel *m, int days, int64_t now);   /* marks the items not used for `days` days or more */
+int clean_mark_app(CleanModel *m, const char *app, bool on);  /* the field app (or rule when app is empty) */
+int clean_mark_group_safe(CleanModel *m);     /* the first marks again: safe items that no program uses */
+/* The bytes of the marked visible items on each drive ("C:", or "\\" for network paths). Returns the number of
+ * drives (at most cap). */
+int clean_drive_totals(const CleanModel *m, char drive[][8], uint64_t *bytes, int cap);
+/* Marks the visible items of one project folder (the field project). Returns the number of changed marks. */
+int clean_mark_project(CleanModel *m, const char *project, bool on);
+
+/* ---- the history of the cleans (a text in state.db: one line for each clean, the newest first) ---- */
+typedef struct CleanHist {
+    int64_t when;              /* seconds since 1970 (UTC) */
+    int items;
+    uint64_t bytes;
+    char kind[8];              /* "clean" (the screen), "rule" or "undo" */
+    char scope[512];           /* the folder of the scan, "" for the PC */
+} CleanHist;
+#define CLEAN_HIST_MAX 100
+/* A new text with e as its first line and at most max_lines lines (malloc; NULL when out of memory). */
+char *clean_history_add(const char *old, const CleanHist *e, int max_lines);
+int clean_history_parse(const char *text, CleanHist *out, int cap);   /* the lines that parse, the newest first */
 
 /* ---- the runs of ravager.exe ------------------------------------------------------------------------------------
  *

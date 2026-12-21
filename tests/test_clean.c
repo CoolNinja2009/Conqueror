@@ -652,6 +652,226 @@ TEST(confirmed_list) {
     clean_free(&m);
 }
 
+
+/* ---- levels and the view ---- */
+
+/* A candidate with a name, an app, a level (NULL: none) and a last_used time (NULL: none). */
+static void cand2(char *out, size_t cap, const char *id, const char *tail, unsigned long long size, const char *group,
+                  const char *category, const char *app, const char *level, const char *last_used) {
+    char lv[64] = "", lu[96] = "";
+    if (level) snprintf(lv, sizeof lv, ",\"level\":\"%s\"", level);
+    if (last_used) snprintf(lu, sizeof lu, ",\"last_used\":\"%s\"", last_used);
+    snprintf(out, cap,
+             "{\"v\":1,\"type\":\"candidate\",\"id\":\"%s\",\"path\":\"%s\",\"kind\":\"dir\",\"size\":%llu,"
+             "\"files\":1,\"group\":\"%s\",\"category\":\"%s\",\"app\":\"%s\",\"rule\":\"r\",\"reasons\":[],"
+             "\"text\":\"t\",\"blocked_by\":[]%s%s}",
+             id, tail, size, group, category, app, lv, lu);
+}
+
+static int visible_items(const CleanModel *m) {
+    int n = 0;
+    for (int k = 0; k < m->n_rows; k++) if (m->rows[k].kind == CLEAN_ROW_ITEM) n++;
+    return n;
+}
+
+TEST(level_words_and_times) {
+    CleanLevel l = CLEAN_LEVEL_ALL;
+    CHECK(clean_level_parse("surface", &l) && l == CLEAN_LEVEL_SURFACE);
+    CHECK(clean_level_parse("DEEP", &l) && l == CLEAN_LEVEL_DEEP);
+    CHECK(clean_level_parse("mid-level", &l) && l == CLEAN_LEVEL_MID);
+    CHECK(!clean_level_parse("huge", &l) && !clean_level_parse(NULL, &l) && !clean_level_parse("", &l));
+    CHECK(!strcmp(clean_level_word(CLEAN_LEVEL_EXTREME), "extreme") && !strcmp(clean_level_text(CLEAN_LEVEL_MID), "Mid-level"));
+    CHECK(!strcmp(clean_level_text((CleanLevel)99), "All"));
+    CHECK(clean_level_default("shader", "x") == CLEAN_LEVEL_SURFACE && clean_level_default("appcache", NULL) == CLEAN_LEVEL_SURFACE);
+    CHECK(clean_level_default("pkgcache", "x") == CLEAN_LEVEL_MID && clean_level_default("leftover", "x") == CLEAN_LEVEL_MID);
+    CHECK(clean_level_default("build", "rust-cargo") == CLEAN_LEVEL_DEEP);
+    CHECK(clean_level_default("build", "python-env") == CLEAN_LEVEL_EXTREME);   /* a virtual environment */
+    CHECK(clean_level_default("ai", "x") == CLEAN_LEVEL_EXTREME && clean_level_default("stale", "x") == CLEAN_LEVEL_EXTREME);
+    CHECK(clean_level_default("unknown", "x") == CLEAN_LEVEL_ALL && clean_level_default(NULL, NULL) == CLEAN_LEVEL_ALL);
+    CHECK(clean_time_parse("2026-11-21T07:54:16Z") == 1795247656LL);
+    CHECK(clean_time_parse("2000-02-29T00:00:00Z") == 951782400LL);
+    CHECK(clean_time_parse("2026-11-21") == 1795219200LL);   /* a date with no time: midnight */
+    CHECK(clean_time_parse("garbage") == 0 && clean_time_parse(NULL) == 0 && clean_time_parse("2026-13-01T00:00:00Z") == 0);
+}
+
+TEST(levels_hide_and_mark) {
+    CleanModel m;
+    clean_init(&m);
+    make_scan(&m);
+    /* the levels from the categories: shader and appcache Surface, leftover Mid, build Deep */
+    CHECK(m.items[0]->level == CLEAN_LEVEL_SURFACE && m.items[4]->level == CLEAN_LEVEL_SURFACE);
+    CHECK(m.items[5]->level == CLEAN_LEVEL_MID && m.items[2]->level == CLEAN_LEVEL_DEEP && m.items[6]->level == CLEAN_LEVEL_DEEP);
+    int count[CLEAN_LEVELS];
+    uint64_t bytes[CLEAN_LEVELS];
+    clean_level_totals(&m, count, bytes);
+    CHECK(count[CLEAN_LEVEL_SURFACE] == 3 && bytes[CLEAN_LEVEL_SURFACE] == 650);
+    CHECK(count[CLEAN_LEVEL_MID] == 4 && bytes[CLEAN_LEVEL_MID] == 9650);
+    CHECK(count[CLEAN_LEVEL_DEEP] == 7 && count[CLEAN_LEVEL_ALL] == 7 && bytes[CLEAN_LEVEL_ALL] == 10060);
+    CHECK(m.n_marked == 4);
+    /* Surface: the build items go from the rows, the totals and the lists, and they lose their marks */
+    clean_set_level(&m, CLEAN_LEVEL_SURFACE);
+    CHECK(visible_items(&m) == 3 && m.n_marked == 2 && m.marked_size == 600);
+    CHECK(!m.items[2]->marked && !m.items[3]->marked && m.items[2]->hidden);
+    CHECK(m.groups[CLEAN_SAFE].count == 3 && m.groups[CLEAN_REVIEW].count == 0);
+    Sink s = {0};
+    CHECK(clean_write_list(&m, sink_cb, &s));
+    CHECK(strstr(s.buf, "\"c1\"") && strstr(s.buf, "\"c2\"") && !strstr(s.buf, "\"c3\"") && !strstr(s.buf, "\"c4\""));
+    /* a hidden item keeps no mark: a mark of a group does not reach it */
+    clean_mark_group(&m, CLEAN_SAFE, true);
+    CHECK(!m.items[2]->marked && m.n_marked == 2);
+    /* back to All: the safe build items get their first mark again, the review items stay without one */
+    clean_set_level(&m, CLEAN_LEVEL_ALL);
+    CHECK(visible_items(&m) == 5 && m.n_marked == 4 && m.items[2]->marked && m.items[3]->marked && !m.items[5]->marked);
+    /* the view stays through a new scan (clean_reset) */
+    clean_set_level(&m, CLEAN_LEVEL_MID);
+    clean_reset(&m);
+    CHECK(m.view.level == CLEAN_LEVEL_MID);
+    make_scan(&m);
+    CHECK(!m.items[2]->marked && m.items[0]->marked && m.n_marked == 2);   /* a build item arrives hidden: no mark */
+    clean_free(&m);
+}
+
+TEST(level_field_wins) {
+    CleanModel m;
+    clean_init(&m);
+    char a[1024], b[1024];
+    cand2(a, sizeof a, "v1", "C:\\\\p\\\\.venv", 4000, "review", "build", "Python", "extreme", NULL);
+    cand2(b, sizeof b, "v2", "C:\\\\p\\\\x", 10, "safe", "build", "Python", "bogus", NULL);
+    feed_line(&m, HELLO);
+    feed_line(&m, a);
+    feed_line(&m, b);
+    CHECK(m.n_items == 2 && m.items[0]->level == CLEAN_LEVEL_EXTREME);
+    CHECK(m.items[1]->level == CLEAN_LEVEL_DEEP);   /* an unknown word: the default of the category */
+    clean_set_level(&m, CLEAN_LEVEL_DEEP);
+    CHECK(m.items[0]->hidden && !m.items[1]->hidden);
+    clean_free(&m);
+}
+
+TEST(filter_sort_and_headings) {
+    CleanModel m;
+    clean_init(&m);
+    char l[6][1024];
+    cand2(l[0], sizeof l[0], "z", "C:\\\\w\\\\zeta", 900, "safe", "build", "Rust", NULL, "2026-01-01T00:00:00Z");
+    cand2(l[1], sizeof l[1], "a", "C:\\\\w\\\\alpha", 10, "safe", "build", "Go", NULL, "2026-12-01T00:00:00Z");
+    cand2(l[2], sizeof l[2], "m", "D:\\\\w\\\\mid", 300, "safe", "build", "Rust", NULL, NULL);
+    cand2(l[3], sizeof l[3], "s", "D:\\\\cache\\\\Shader", 50, "safe", "shader", "NVIDIA", NULL, "2025-06-01T00:00:00Z");
+    cand2(l[4], sizeof l[4], "n", "\\\\\\\\srv\\\\share\\\\obj", 70, "review", "build", "Rust", NULL, NULL);
+    feed_line(&m, HELLO);
+    for (int i = 0; i < 5; i++) feed_line(&m, l[i]);
+    m.groups[CLEAN_REVIEW].open = true;
+    clean_rows_build(&m);
+    CHECK(visible_items(&m) == 5);
+    /* size order in a heading: zeta (900), mid (300), alpha (10) */
+    int order[8], n = 0;
+    for (int k = 0; k < m.n_rows && n < 8; k++) if (m.rows[k].kind == CLEAN_ROW_ITEM) order[n++] = m.rows[k].item;
+    CHECK(order[0] == 0 && order[1] == 2 && order[2] == 1);
+    clean_set_sort(&m, CLEAN_SORT_NAME);
+    n = 0;
+    for (int k = 0; k < m.n_rows && n < 8; k++) if (m.rows[k].kind == CLEAN_ROW_ITEM) order[n++] = m.rows[k].item;
+    CHECK(order[0] == 1 && order[1] == 2 && order[2] == 0);   /* alpha, mid, zeta */
+    clean_set_sort(&m, CLEAN_SORT_AGE);
+    n = 0;
+    for (int k = 0; k < m.n_rows && n < 8; k++) if (m.rows[k].kind == CLEAN_ROW_ITEM) order[n++] = m.rows[k].item;
+    CHECK(order[0] == 0 && order[1] == 1 && order[2] == 2);   /* the oldest first; no time last */
+    /* the search: no case, also the app */
+    clean_set_filter(&m, "ALPHA");
+    CHECK(visible_items(&m) == 1 && m.n_marked == 1);
+    clean_set_filter(&m, "rust");
+    CHECK(visible_items(&m) == 3);
+    clean_set_filter(&m, "nothing like this");
+    CHECK(visible_items(&m) == 0 && m.n_rows == 0 && m.n_marked == 0);
+    clean_set_filter(&m, "");
+    CHECK(visible_items(&m) == 5 && m.n_marked == 4);
+    /* the headings by drive, app and level */
+    clean_set_by(&m, CLEAN_BY_DRIVE);
+    bool c = false, d = false, net = false;
+    for (int k = 0; k < m.n_rows; k++)
+        if (m.rows[k].kind == CLEAN_ROW_CATEGORY) {
+            const char *t = clean_cat_label(&m, m.rows[k].cat);
+            c |= !strcmp(t, "C:");
+            d |= !strcmp(t, "D:");
+            net |= !strcmp(t, "Network");
+        }
+    CHECK(c && d && net);
+    clean_set_by(&m, CLEAN_BY_APP);
+    bool rust = false;
+    for (int k = 0; k < m.n_rows; k++)
+        if (m.rows[k].kind == CLEAN_ROW_CATEGORY && !strcmp(clean_cat_label(&m, m.rows[k].cat), "Rust")) rust = true;
+    CHECK(rust);
+    clean_set_by(&m, CLEAN_BY_LEVEL);
+    CHECK(m.rows[1].kind == CLEAN_ROW_CATEGORY && !strcmp(clean_cat_label(&m, m.rows[1].cat), "Surface"));   /* Surface first */
+    clean_set_by(&m, CLEAN_BY_CATEGORY);
+    CHECK(!strcmp(clean_cat_label(&m, m.rows[1].cat), "Build output"));
+    /* the marks */
+    CHECK(clean_mark_visible(&m, false) == 4 && m.n_marked == 0);
+    CHECK(clean_mark_invert(&m) == 5 && m.n_marked == 5);
+    CHECK(clean_mark_visible(&m, true) == 0);
+    clean_mark_visible(&m, false);
+    CHECK(clean_mark_app(&m, "Rust", true) == 3 && m.n_marked == 3);
+    CHECK(clean_mark_app(&m, "Rust", false) == 3 && m.n_marked == 0);
+    CHECK(clean_mark_app(&m, "", true) == 0);
+    /* not used for 180 days on 2026-12-21: zeta (2026-01-01) and Shader (2025-06-01) */
+    int64_t now = clean_time_parse("2026-12-21T00:00:00Z");
+    CHECK(clean_mark_older(&m, 180, now) == 2 && m.items[0]->marked && m.items[3]->marked && !m.items[1]->marked);
+    CHECK(clean_mark_group_safe(&m) == 2 && m.n_marked == 4 && !m.items[4]->marked);
+    /* the bytes for each drive */
+    char dr[8][8];
+    uint64_t by[8];
+    clean_mark_item(&m, 4, true);
+    int nd = clean_drive_totals(&m, dr, by, 8);
+    CHECK(nd == 3);
+    uint64_t sum = 0;
+    for (int i = 0; i < nd; i++) {
+        sum += by[i];
+        if (!strcmp(dr[i], "C:")) CHECK(by[i] == 910);
+        if (!strcmp(dr[i], "D:")) CHECK(by[i] == 350);
+    }
+    CHECK(sum == 1330);
+    clean_free(&m);
+}
+
+
+TEST(history_text) {
+    CleanHist e = { .when = 1795247656, .items = 13, .bytes = 19000, .kind = "clean" };
+    snprintf(e.scope, sizeof e.scope, "C:\\Data\tx\ny");   /* a tab and a line break in a path become spaces */
+    char *t1 = clean_history_add(NULL, &e, 3);
+    CHECK(t1 && !strcmp(t1, "1795247656\t13\t19000\tclean\tC:\\Data x y\n"));
+    CleanHist r = { .when = 1795250000, .items = 2, .bytes = 0, .kind = "undo" };
+    char *t2 = clean_history_add(t1, &r, 3);
+    CleanHist out[8];
+    int n = clean_history_parse(t2, out, 8);
+    CHECK(n == 2 && !strcmp(out[0].kind, "undo") && out[0].items == 2 && out[1].bytes == 19000 && !strcmp(out[1].scope, "C:\\Data x y"));
+    /* at most max_lines lines: the oldest go */
+    CleanHist q = { .when = 1795260000, .items = 1, .bytes = 5, .kind = "rule" };
+    char *t3 = clean_history_add(t2, &q, 2);
+    n = clean_history_parse(t3, out, 8);
+    CHECK(n == 2 && !strcmp(out[0].kind, "rule") && !strcmp(out[1].kind, "undo"));
+    /* bad lines are skipped */
+    n = clean_history_parse("x\t1\t2\tclean\ta\n12\t1\t2\tbogus\ta\n12\t-1\t2\tclean\ta\n\n5\t1\t2\trule\t\n", out, 8);
+    CHECK(n == 1 && out[0].when == 5 && out[0].scope[0] == 0);
+    CHECK(clean_history_parse(NULL, out, 8) == 0 && clean_history_parse("", out, 8) == 0);
+    free(t1);
+    free(t2);
+    free(t3);
+}
+
+TEST(project_marks) {
+    CleanModel m;
+    clean_init(&m);
+    char a[1024], b[1024];
+    snprintf(a, sizeof a, "{\"v\":1,\"type\":\"candidate\",\"id\":\"p1\",\"path\":\"C:\\\\w\\\\target\",\"size\":5,\"group\":\"review\","
+                          "\"category\":\"build\",\"project\":\"C:\\\\w\",\"blocked_by\":[]}");
+    snprintf(b, sizeof b, "{\"v\":1,\"type\":\"candidate\",\"id\":\"p2\",\"path\":\"C:\\\\v\\\\target\",\"size\":5,\"group\":\"review\","
+                          "\"category\":\"build\",\"project\":\"C:\\\\v\",\"blocked_by\":[]}");
+    feed_line(&m, HELLO);
+    feed_line(&m, a);
+    feed_line(&m, b);
+    CHECK(clean_mark_project(&m, "C:\\w", true) == 1 && m.items[0]->marked && !m.items[1]->marked);
+    CHECK(clean_mark_project(&m, "", true) == 0 && clean_mark_project(&m, NULL, true) == 0);
+    CHECK(clean_mark_project(&m, "C:\\w", false) == 1 && m.n_marked == 0);
+    clean_free(&m);
+}
+
 int main(void) {
     RUN(marks_during_scan);
     RUN(hostile_values);
@@ -669,5 +889,11 @@ int main(void) {
     RUN(wrong_version);
     RUN(remove_items);
     RUN(why_texts);
+    RUN(level_words_and_times);
+    RUN(levels_hide_and_mark);
+    RUN(level_field_wins);
+    RUN(filter_sort_and_headings);
+    RUN(history_text);
+    RUN(project_marks);
     return TEST_EXIT();
 }

@@ -19,7 +19,9 @@
 #include "plat/plat_sync.h"
 #include "plat/plat_time.h"
 
+#include <ctype.h>
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -131,6 +133,7 @@ void clean_init(CleanModel *m) {
     m->first_line = true;
     m->groups[CLEAN_SAFE].open = true;
     m->groups[CLEAN_REVIEW].open = false;
+    m->view.level = CLEAN_LEVEL_ALL;
 }
 
 static void item_free(CleanItem *it) {
@@ -146,6 +149,58 @@ static void item_free(CleanItem *it) {
     free(it->raw);
     free(it->why_error);
     free(it);
+}
+
+/* ---- levels ---- */
+
+CleanLevel clean_level_default(const char *category, const char *rule) {
+    if (rule && (strstr(rule, "python-env") || strstr(rule, "venv") || strstr(rule, "conda-env"))) return CLEAN_LEVEL_EXTREME;
+    if (!category) return CLEAN_LEVEL_ALL;
+    if (!strcmp(category, "shader") || !strcmp(category, "appcache")) return CLEAN_LEVEL_SURFACE;
+    if (!strcmp(category, "pkgcache") || !strcmp(category, "leftover")) return CLEAN_LEVEL_MID;
+    if (!strcmp(category, "build")) return CLEAN_LEVEL_DEEP;
+    if (!strcmp(category, "ai") || !strcmp(category, "orphan") || !strcmp(category, "stale")) return CLEAN_LEVEL_EXTREME;
+    return CLEAN_LEVEL_ALL;
+}
+
+static const char *const level_words[CLEAN_LEVELS] = { "surface", "mid", "deep", "extreme", "all" };
+static const char *const level_texts[CLEAN_LEVELS] = { "Surface", "Mid-level", "Deep", "Extreme", "All" };
+static const char *const level_helps[CLEAN_LEVELS] = {
+    "Caches that apps make again by themselves.",
+    "Also package caches, old installers and crash dumps.",
+    "Also the build output and the dependencies of projects.",
+    "Also virtual environments, AI models, and old or left items.",
+    "All the items that the scan found.",
+};
+
+bool clean_level_parse(const char *word, CleanLevel *out) {
+    if (!word) return false;
+    for (int i = 0; i < CLEAN_LEVELS; i++)
+        if (!_stricmp(word, level_words[i])) { if (out) *out = (CleanLevel)i; return true; }
+    if (!_stricmp(word, "mid-level") || !_stricmp(word, "medium")) { if (out) *out = CLEAN_LEVEL_MID; return true; }
+    return false;
+}
+
+const char *clean_level_word(CleanLevel l) { return l >= 0 && l < CLEAN_LEVELS ? level_words[l] : "all"; }
+const char *clean_level_text(CleanLevel l) { return l >= 0 && l < CLEAN_LEVELS ? level_texts[l] : "All"; }
+const char *clean_level_help(CleanLevel l) { return l >= 0 && l < CLEAN_LEVELS ? level_helps[l] : ""; }
+
+/* Days from 1970-01-01 to a date of the Gregorian calendar (H. Hinnant, days_from_civil). */
+static int64_t days_from_civil(int64_t y, int mo, int d) {
+    y -= mo <= 2;
+    int64_t era = (y >= 0 ? y : y - 399) / 400;
+    int64_t yoe = y - era * 400;
+    int64_t doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+int64_t clean_time_parse(const char *iso) {
+    int y, mo, d, h = 0, mi = 0, s = 0;
+    if (!iso || sscanf(iso, "%4d-%2d-%2dT%2d:%2d:%2d", &y, &mo, &d, &h, &mi, &s) < 3) return 0;
+    if (y < 1980 || y > 9999 || mo < 1 || mo > 12 || d < 1 || d > 31 || h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 || s > 60)
+        return 0;
+    return days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s;
 }
 
 static void result_free(CleanResult *r) {
@@ -181,6 +236,7 @@ static void parts_clear(CleanModel *m) {
 }
 
 void clean_free(CleanModel *m) {
+    CleanView keep = m->view;
     for (int i = 0; i < m->n_items; i++) item_free(m->items[i]);
     free(m->items);
     for (int i = 0; i < m->n_cats; i++) free(m->cats[i].code);
@@ -199,6 +255,7 @@ void clean_free(CleanModel *m) {
     free(m->stop_error);
     free(m->feedback_path);
     clean_init(m);
+    m->view = keep;
 }
 
 void clean_reset(CleanModel *m) { clean_free(m); }
@@ -254,7 +311,51 @@ static int cat_find(CleanModel *m, CleanGroup g, const char *code, bool create) 
     return m->n_cats++;
 }
 
+/* Contains `needle` (lower case ASCII) with no case. */
+static bool has_text(const char *hay, const char *needle) {
+    if (!hay || !*needle) return false;
+    size_t n = strlen(needle);
+    for (const char *p = hay; *p; p++) {
+        size_t k = 0;
+        while (k < n && p[k] && tolower((unsigned char)p[k]) == (unsigned char)needle[k]) k++;
+        if (k == n) return true;
+    }
+    return false;
+}
+
+static bool matches_filter(const CleanItem *it, const char *f) {
+    if (!f[0]) return true;
+    return has_text(it->path, f) || has_text(it->app, f) || has_text(it->rule, f) || has_text(it->text, f) ||
+           has_text(clean_category_text(it->category), f) || has_text(it->category, f);
+}
+
+/* The key of the heading of an item for the view (it->category, the app, the drive, the project or the level). */
+static const char *cat_key(const CleanModel *m, const CleanItem *it, char *buf, size_t cap) {
+    switch (m->view.by) {
+    case CLEAN_BY_APP:
+        return it->app && it->app[0] ? it->app : it->rule && it->rule[0] ? it->rule : "Other";
+    case CLEAN_BY_DRIVE:
+        if (it->path && it->path[0] && it->path[1] == ':') { snprintf(buf, cap, "%c:", toupper((unsigned char)it->path[0])); return buf; }
+        return "Network";
+    case CLEAN_BY_PROJECT:
+        return it->project && it->project[0] ? it->project : "No project";
+    case CLEAN_BY_LEVEL:
+        return clean_level_text(it->level);
+    default:
+        return it->category;
+    }
+}
+
 void clean_recount(CleanModel *m) {
+    char filter[sizeof m->view.filter];
+    size_t fl = 0;
+    for (const char *p = m->view.filter; *p && fl + 1 < sizeof filter; p++) filter[fl++] = (char)tolower((unsigned char)*p);
+    while (fl > 0 && filter[fl - 1] == ' ') fl--;
+    filter[fl] = 0;
+    for (int i = 0; i < m->n_items; i++) {
+        CleanItem *it = m->items[i];
+        it->hidden = it->level > m->view.level || !matches_filter(it, filter);
+    }
     for (int g = 0; g < CLEAN_GROUPS; g++) {
         bool open = m->groups[g].open;
         memset(&m->groups[g], 0, sizeof(CleanGroupInfo));
@@ -273,8 +374,10 @@ void clean_recount(CleanModel *m) {
     m->marked_size = 0;
     for (int i = 0; i < m->n_items; i++) {
         CleanItem *it = m->items[i];
-        int ci = cat_find(m, it->group, it->category, true);
+        char kb[16];
+        int ci = cat_find(m, it->group, cat_key(m, it, kb, sizeof kb), true);
         it->cat = ci;
+        if (it->hidden) continue;
         CleanGroupInfo *gi = &m->groups[it->group];
         CleanCat *c = ci >= 0 ? &m->cats[ci] : NULL;
         gi->count++;
@@ -301,12 +404,42 @@ typedef struct SortKey {
     const char *catcode;
 } SortKey;
 
+static CleanSort sort_by;   /* clean_rows_build sets it before qsort (one thread uses one model) */
+static CleanBy sort_heads;
+
+static const char *leaf_name(const char *p) {
+    const char *s = p ? strrchr(p, '\\') : NULL;
+    return s ? s + 1 : (p ? p : "");
+}
+
 static int sort_cmp(const void *a, const void *b) {
     const SortKey *x = a, *y = b;
     if (x->it->group != y->it->group) return (int)x->it->group - (int)y->it->group;
-    if (x->catsize != y->catsize) return x->catsize > y->catsize ? -1 : 1;
+    if (sort_heads == CLEAN_BY_LEVEL) {   /* the headings of the levels in their order */
+        if (x->it->level != y->it->level) return (int)x->it->level - (int)y->it->level;
+    } else if (x->catsize != y->catsize) {
+        return x->catsize > y->catsize ? -1 : 1;
+    }
     int c = strcmp(x->catcode, y->catcode);
     if (c) return c;
+    switch (sort_by) {
+    case CLEAN_SORT_NAME:
+        c = _stricmp(leaf_name(x->it->path), leaf_name(y->it->path));
+        if (c) return c;
+        break;
+    case CLEAN_SORT_AGE:   /* the oldest first; an unknown time last */
+        if (x->it->last_used != y->it->last_used) {
+            if (!x->it->last_used) return 1;
+            if (!y->it->last_used) return -1;
+            return x->it->last_used < y->it->last_used ? -1 : 1;
+        }
+        break;
+    case CLEAN_SORT_APP:
+        c = _stricmp(x->it->app ? x->it->app : "", y->it->app ? y->it->app : "");
+        if (c) return c;
+        break;
+    default: break;
+    }
     if (x->it->size != y->it->size) return x->it->size > y->it->size ? -1 : 1;
     c = strcmp(x->it->path, y->it->path);
     if (c) return c;
@@ -329,16 +462,21 @@ void clean_rows_build(CleanModel *m) {
     if (m->n_items == 0) return;
     SortKey *keys = malloc((size_t)m->n_items * sizeof *keys);
     if (!keys) return;
+    int nk = 0;
     for (int i = 0; i < m->n_items; i++) {
         CleanItem *it = m->items[i];
-        keys[i].it = it;
-        keys[i].index = i;
-        keys[i].catsize = m->cats[it->cat].size;
-        keys[i].catcode = m->cats[it->cat].code;
+        if (it->hidden || it->cat < 0) continue;
+        keys[nk].it = it;
+        keys[nk].index = i;
+        keys[nk].catsize = m->cats[it->cat].size;
+        keys[nk].catcode = m->cats[it->cat].code;
+        nk++;
     }
-    qsort(keys, (size_t)m->n_items, sizeof *keys, sort_cmp);
+    sort_by = m->view.sort;
+    sort_heads = m->view.by;
+    qsort(keys, (size_t)nk, sizeof *keys, sort_cmp);
     int cur_group = -1, cur_cat = -1;
-    for (int k = 0; k < m->n_items; k++) {
+    for (int k = 0; k < nk; k++) {
         const CleanItem *it = keys[k].it;
         int g = (int)it->group;
         if (g != cur_group) {
@@ -385,13 +523,13 @@ void clean_mark_item(CleanModel *m, int item, bool on) {
 void clean_mark_cat(CleanModel *m, int cat, bool on) {
     if (cat < 0 || cat >= m->n_cats) return;
     for (int i = 0; i < m->n_items; i++)
-        if (m->items[i]->cat == cat) mark_one(m->items[i], on);
+        if (m->items[i]->cat == cat && !m->items[i]->hidden) mark_one(m->items[i], on);
     clean_recount(m);
 }
 
 void clean_mark_group(CleanModel *m, CleanGroup g, bool on) {
     for (int i = 0; i < m->n_items; i++)
-        if (m->items[i]->group == g) mark_one(m->items[i], on);
+        if (m->items[i]->group == g && !m->items[i]->hidden) mark_one(m->items[i], on);
     clean_recount(m);
 }
 
@@ -416,12 +554,222 @@ void clean_unmark_kept(CleanModel *m) {
     clean_recount(m);
 }
 
+/* ---- the view ---- */
+
+static void cats_clear(CleanModel *m) {
+    for (int i = 0; i < m->n_cats; i++) free(m->cats[i].code);
+    m->n_cats = 0;
+}
+
+void clean_set_level(CleanModel *m, CleanLevel level) {
+    if (level < 0 || level >= CLEAN_LEVELS) level = CLEAN_LEVEL_ALL;
+    CleanLevel was = m->view.level;
+    m->view.level = level;
+    for (int i = 0; i < m->n_items; i++) {
+        CleanItem *it = m->items[i];
+        bool shown_before = it->level <= was, shown_now = it->level <= level;
+        if (shown_before && !shown_now) it->marked = false;   /* a hidden item never moves */
+        else if (!shown_before && shown_now) it->marked = it->group == CLEAN_SAFE && it->n_blocked == 0 && it->outcome != CLEAN_KEPT;
+    }
+    clean_rows_build(m);
+}
+
+void clean_set_filter(CleanModel *m, const char *text) {
+    snprintf(m->view.filter, sizeof m->view.filter, "%s", text ? text : "");
+    clean_rows_build(m);
+}
+
+void clean_set_sort(CleanModel *m, CleanSort sort) {
+    m->view.sort = sort >= 0 && sort < CLEAN_SORTS ? sort : CLEAN_SORT_SIZE;
+    clean_rows_build(m);
+}
+
+void clean_set_by(CleanModel *m, CleanBy by) {
+    by = by >= 0 && by < CLEAN_BYS ? by : CLEAN_BY_CATEGORY;
+    if (by != m->view.by) cats_clear(m);   /* the headings of the old view go */
+    m->view.by = by;
+    clean_rows_build(m);
+}
+
+const char *clean_cat_label(const CleanModel *m, int cat) {
+    if (cat < 0 || cat >= m->n_cats) return "";
+    return m->view.by == CLEAN_BY_CATEGORY ? clean_category_text(m->cats[cat].code) : m->cats[cat].code;
+}
+
+void clean_level_totals(const CleanModel *m, int count[CLEAN_LEVELS], uint64_t bytes[CLEAN_LEVELS]) {
+    for (int l = 0; l < CLEAN_LEVELS; l++) { count[l] = 0; bytes[l] = 0; }
+    for (int i = 0; i < m->n_items; i++) {
+        const CleanItem *it = m->items[i];
+        for (int l = it->level; l < CLEAN_LEVELS; l++) { count[l]++; bytes[l] += it->size; }
+    }
+}
+
+static int mark_set(CleanModel *m, CleanItem *it, bool on) {
+    bool was = it->marked;
+    mark_one(it, on);
+    (void)m;
+    return was != it->marked;
+}
+
+int clean_mark_visible(CleanModel *m, bool on) {
+    int n = 0;
+    for (int i = 0; i < m->n_items; i++)
+        if (!m->items[i]->hidden) n += mark_set(m, m->items[i], on);
+    clean_recount(m);
+    return n;
+}
+
+int clean_mark_invert(CleanModel *m) {
+    int n = 0;
+    for (int i = 0; i < m->n_items; i++)
+        if (!m->items[i]->hidden) n += mark_set(m, m->items[i], !m->items[i]->marked);
+    clean_recount(m);
+    return n;
+}
+
+int clean_mark_older(CleanModel *m, int days, int64_t now) {
+    int n = 0;
+    int64_t limit = now - (int64_t)days * 86400;
+    for (int i = 0; i < m->n_items; i++) {
+        CleanItem *it = m->items[i];
+        if (it->hidden || !it->last_used) continue;
+        if (it->last_used <= limit) n += mark_set(m, it, true);
+    }
+    clean_recount(m);
+    return n;
+}
+
+int clean_mark_app(CleanModel *m, const char *app, bool on) {
+    int n = 0;
+    if (!app || !*app) return 0;
+    for (int i = 0; i < m->n_items; i++) {
+        CleanItem *it = m->items[i];
+        const char *a = it->app && it->app[0] ? it->app : it->rule ? it->rule : "";
+        if (!it->hidden && !strcmp(a, app)) n += mark_set(m, it, on);
+    }
+    clean_recount(m);
+    return n;
+}
+
+int clean_mark_group_safe(CleanModel *m) {
+    int n = 0;
+    for (int i = 0; i < m->n_items; i++) {
+        CleanItem *it = m->items[i];
+        if (it->hidden) continue;
+        n += mark_set(m, it, it->group == CLEAN_SAFE && it->outcome != CLEAN_KEPT);
+    }
+    clean_recount(m);
+    return n;
+}
+
+int clean_mark_project(CleanModel *m, const char *project, bool on) {
+    int n = 0;
+    if (!project || !*project) return 0;
+    for (int i = 0; i < m->n_items; i++) {
+        CleanItem *it = m->items[i];
+        if (!it->hidden && it->project && !strcmp(it->project, project)) n += mark_set(m, it, on);
+    }
+    clean_recount(m);
+    return n;
+}
+
+/* ---- the history ---- */
+
+char *clean_history_add(const char *old, const CleanHist *e, int max_lines) {
+    char scope[sizeof e->scope];
+    size_t k = 0;
+    for (const char *p = e->scope; *p && k + 1 < sizeof scope; p++) scope[k++] = *p == '\t' || *p == '\n' || *p == '\r' ? ' ' : *p;
+    scope[k] = 0;
+    char line[700];
+    int ll = snprintf(line, sizeof line, "%lld\t%d\t%llu\t%s\t%s\n", (long long)e->when, e->items, (unsigned long long)e->bytes,
+                      e->kind[0] ? e->kind : "clean", scope);
+    if (ll < 0) return NULL;
+    size_t ol = old ? strlen(old) : 0;
+    char *out = malloc((size_t)ll + ol + 1);
+    if (!out) return NULL;
+    memcpy(out, line, (size_t)ll);
+    size_t len = (size_t)ll;
+    int lines = 1;
+    const char *p = old;
+    while (p && *p && lines < max_lines) {
+        const char *e2 = strchr(p, '\n');
+        size_t n = e2 ? (size_t)(e2 - p) + 1 : strlen(p);
+        if (n > 1) {
+            memcpy(out + len, p, n);
+            len += n;
+            if (!e2) out[len++] = '\n';
+            lines++;
+        }
+        p += n;
+    }
+    out[len] = 0;
+    return out;
+}
+
+int clean_history_parse(const char *text, CleanHist *out, int cap) {
+    int n = 0;
+    const char *p = text;
+    while (p && *p && n < cap) {
+        const char *e = strchr(p, '\n');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        char line[700];
+        if (len < sizeof line) {
+            memcpy(line, p, len);
+            line[len] = 0;
+            char *f[5] = { 0 };
+            int nf = 0;
+            char *q = line;
+            f[nf++] = q;
+            while (*q && nf < 5) { if (*q == '\t') { *q = 0; f[nf++] = q + 1; } q++; }
+            if (nf == 5) {
+                CleanHist h = { 0 };
+                char *end = NULL;
+                h.when = strtoll(f[0], &end, 10);
+                bool ok = end && !*end && h.when > 0;
+                h.items = (int)strtol(f[1], &end, 10);
+                ok = ok && end && !*end && h.items >= 0;
+                h.bytes = strtoull(f[2], &end, 10);
+                ok = ok && end && !*end;
+                ok = ok && (!strcmp(f[3], "clean") || !strcmp(f[3], "rule") || !strcmp(f[3], "undo"));
+                if (ok) {
+                    snprintf(h.kind, sizeof h.kind, "%s", f[3]);
+                    snprintf(h.scope, sizeof h.scope, "%s", f[4]);
+                    out[n++] = h;
+                }
+            }
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    return n;
+}
+
+int clean_drive_totals(const CleanModel *m, char drive[][8], uint64_t *bytes, int cap) {
+    int n = 0;
+    for (int i = 0; i < m->n_items; i++) {
+        const CleanItem *it = m->items[i];
+        if (!it->marked || it->hidden) continue;
+        char d[8];
+        if (it->path[0] && it->path[1] == ':') snprintf(d, sizeof d, "%c:", toupper((unsigned char)it->path[0]));
+        else snprintf(d, sizeof d, "\\\\");
+        int k = 0;
+        while (k < n && strcmp(drive[k], d)) k++;
+        if (k == n) {
+            if (n >= cap) continue;
+            snprintf(drive[n], 8, "%s", d);
+            bytes[n++] = 0;
+        }
+        bytes[k] += it->size;
+    }
+    return n;
+}
+
 /* ---- lists ---- */
 
 bool clean_write_list(const CleanModel *m, CleanWriteFn fn, void *user) {
     for (int i = 0; i < m->n_items; i++) {
         const CleanItem *it = m->items[i];
-        if (!it->marked || !it->raw) continue;
+        if (!it->marked || it->hidden || !it->raw) continue;
         if (!fn(it->raw, strlen(it->raw), user) || !fn("\n", 1, user)) return false;
     }
     return true;
@@ -461,12 +809,12 @@ char *clean_write_list_mem(const CleanModel *m, size_t *len) {
 
 bool clean_marked_has_review(const CleanModel *m) {
     for (int i = 0; i < m->n_items; i++)
-        if (m->items[i]->marked && m->items[i]->group == CLEAN_REVIEW) return true;
+        if (m->items[i]->marked && !m->items[i]->hidden && m->items[i]->group == CLEAN_REVIEW) return true;
     return false;
 }
 
 static bool confirmed(const CleanItem *it) {
-    return it->marked && it->n_blocked == 0 && it->outcome == CLEAN_WOULD_CLEAN && it->raw;
+    return it->marked && !it->hidden && it->n_blocked == 0 && it->outcome == CLEAN_WOULD_CLEAN && it->raw;
 }
 
 bool clean_write_confirmed(const CleanModel *m, CleanWriteFn fn, void *user) {
@@ -566,6 +914,8 @@ static bool add_candidate(CleanModel *m, const JsonNode *o, const char *raw, siz
     it->reasons = str_array(o, "reasons", &it->n_reasons);
     it->blocked_by = blocked_list(o, &it->n_blocked);
     it->score_want = json_get_num(o, "score_want", 0);
+    if (!clean_level_parse(json_get_str(o, "level"), &it->level)) it->level = clean_level_default(it->category, it->rule);
+    it->last_used = clean_time_parse(json_get_str(o, "last_used"));
     it->raw = dup_n(raw, raw_len);
     if (!it->path || !it->category || !it->raw || !grow((void **)&m->items, &m->cap_items, m->n_items + 1, sizeof(CleanItem *))) {
         item_free(it);
@@ -573,7 +923,7 @@ static bool add_candidate(CleanModel *m, const JsonNode *o, const char *raw, siz
     }
     /* A safe item that no program uses gets its mark when it arrives. The `done` line does not mark again, so a
      * change of the user during the scan stays. */
-    it->marked = it->group == CLEAN_SAFE && it->n_blocked == 0;
+    it->marked = it->group == CLEAN_SAFE && it->n_blocked == 0 && it->level <= m->view.level;
     m->items[m->n_items++] = it;
     return true;
 }

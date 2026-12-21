@@ -6,7 +6,9 @@
  * a hairline; glass stays with navigation, the dock and menus. Meters grow in when Home opens (instantly with
  * reduced motion). Normal keeps Explorer's plain Home (ui_places). */
 #include "app.h"
+#include "db.h"
 #include "icons.h"
+#include "ui_commands.h"
 #include "plat/plat_ui.h"
 
 #include <math.h>
@@ -214,14 +216,19 @@ static void drive_meter(Tab *t, const Drive *d, int i) {
         fmt_size(fb, sizeof fb, d->total);
         snprintf(spoken, sizeof spoken, "%s free of %s, %d%% used", fa, fb, (int)(u * 100 + 0.5f));
     } else if (d->ready) spoken[0] = 0;
+    bool go_drive = false;
     bare_column(.id = id, .width = BARE_GROW, .pad = { 10, 14, 12, 12 }, .gap = 9,
                 .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = d->label, .value = spoken, .focused = ring },
                 .radius = L.r_control, .border = ring ? 2.0f : 0, .border_color = L.accent,
                 .hover = { .color = L.hover }, .press = { .scale = 0.99f }, .animate = L.fast) {
         BareState s = bare_this();
         NavState ns = ui_nav_page(id, s.rect);
+        bool child = false;   /* a click on "Find space" is not a click on the drive */
+        /* a full fixed drive offers the Clean screen (ui_clean.c) */
+        bool full = d->ready && d->total && u >= 0.85f && (d->type == PLAT_DRIVE_FIXED || d->type == PLAT_DRIVE_REMOVABLE) &&
+                    db_get_bool("clean.home_button", true);   /* Settings > Clean */
         if (s.clicked || ns.activate) {
-            if (d->ready) tab_go(t, LOC_DIR, d->root, NULL);
+            if (d->ready) go_drive = true;
             else app_toast("%s isn't ready", d->label);
         }
         if ((s.right_clicked || ns.menu) && d->ready) ui_ctx_path(d->root, true);
@@ -249,6 +256,15 @@ static void drive_meter(Tab *t, const Drive *d, int i) {
                 bare_text(pct, .font = app.display, .size = 20, .color = u > 0.85f ? ui_fill_color(u) : L.text, .nowrap = true,
                           .shadow = L.text_shadow);
             }
+            if (full) {
+                char tip[160];
+                snprintf(tip, sizeof tip, "Find space to clean on %s", d->label);
+                if (ui_button_named(BARE_IDI("meter_clean", (uint32_t)i), 0xEA99 /* Broom */, "Find space", tip, true, false).clicked) {
+                    child = true;
+                    const wchar_t *one[1] = { d->root };
+                    ui_cmd_on(UC_CLEAN, t, one, 1);
+                }
+            }
         }
         if (d->ready && d->total) {
             /* the meter, with quarter ticks */
@@ -261,6 +277,7 @@ static void drive_meter(Tab *t, const Drive *d, int i) {
                              .color = alpha(L.dark ? BARE_BLACK : BARE_WHITE, 90), .passthrough = true);
             }
         }
+        if (go_drive && !child) tab_go(t, LOC_DIR, d->root, NULL);
     }
 }
 

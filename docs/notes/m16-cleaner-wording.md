@@ -12,6 +12,9 @@ The screen never says "delete". An item is "cleaned" when it is in the Recycle B
 | --- | --- |
 | Command label | Clean |
 | Command help | Find caches, build output and old files that you can move to the Recycle Bin. |
+| Right-click menu of a folder and of the folder background | Find space to clean here |
+| Home, a fixed or removable drive that is 85% full or more, button | Find space |
+| Home, the button, accessible name | Find space to clean on {drive label} |
 | Title, scan of the PC | Clean |
 | Title, scan of a folder | Clean: {folder} |
 | Scan progress | Scanning… {count} folders, {size} |
@@ -44,6 +47,177 @@ The screen never says "delete". An item is "cleaned" when it is in the Recycle B
 | Row button tips | Show in folder. Keep: hide it until the next scan. Always keep: never offer it again. |
 | Keep, toast | Kept "{name}". It can show again after the next scan. |
 | Always keep, toast | "{name}" is on your Always keep list. |
+| Footer, marked items | Frees {size} on {drive} ({free} free now), {size} on {drive} after you empty the Recycle Bin. A network path gives "network folders" and no free space. |
+| Space bar legend | {heading} {size}, and "{heading} (review)" for a heading of Review first. The rest: Other {size}. A click goes to the heading. |
+| Level help, a deeper level adds space | {help line} {level} adds {size} ({key}). |
+| Title bar button | History (key H) |
+| Empty list, search | No item matches the search. |
+| Empty list, level | No item has this level. Choose a deeper level. |
+| Row mark of a heavy item | Extreme |
+
+## Levels
+
+The level bar is at the top of the screen. Each level also shows the items of the levels before it. Each part
+shows the size of its items. The keys 1 to 5 choose a level. Conqueror keeps the level, the order and the headings.
+
+| Level | Help line |
+| --- | --- |
+| Surface | Caches that apps make again by themselves. |
+| Mid-level | Also package caches, old installers and crash dumps. |
+| Deep | Also the build output and the dependencies of projects. |
+| Extreme | Also virtual environments, AI models, and old or left items. They are in "Review first" with no mark. Look at each one before you clean it. |
+| All | All the items that the scan found. |
+
+- A level hides items. A hidden item loses its mark, and a clean never moves it. When a level shows an item again,
+  it gets its first mark again (a safe item that no program uses).
+- The level of an item comes from Ravager (`level`). When a line has none: shader and appcache are Surface,
+  pkgcache and leftover are Mid-level, build is Deep, ai, orphan, stale and Python environments are Extreme.
+
+## The view bar
+
+| Where | Text |
+| --- | --- |
+| Search field, placeholder | Search the list (Ctrl+F) |
+| Search field, clear button tip | Clear the search |
+| Sort button | Sort: {Size, Name, Oldest first, App} |
+| Group by button | Group by: {Category, App, Drive, Project, Level} |
+| Marks button | Select |
+| Group by Drive, a network path | Network |
+| Group by Project, an item with no project | No project |
+| Group by App, an item with no app | Other |
+
+The search finds a part of the name, the folder, the app, the rule, the reason or the category, with no case.
+
+## The menus
+
+| Menu | Items |
+| --- | --- |
+| Item (right-click, Shift+F10, Menu key) | Mark or Unmark, Why is it here?, Show in folder, Open in a new tab, Open the project folder, Copy path, Copy details, Mark all of {app}, Unmark all of {app}, Mark all of this project, Unmark all of this project, Scan the folder above it, Show the space inside, Open a terminal here, Keep until the next scan, Always keep |
+| Heading | Mark all here, Unmark all here, Collapse or Expand, Expand all, Collapse all, Open the folder (Group by Project) |
+| Group heading | Mark all here, Unmark all here, Collapse or Expand |
+| Select button | Mark all (Ctrl+A), Unmark all (Ctrl+Shift+A), Invert the marks (Ctrl+I), Mark only the safe items, Mark the items not used for 30 days, … for 90 days, … for 180 days, Copy the list |
+| List background | Scan again, the items of Select, Expand all, Collapse all, Copy the list, History, Kept items, Open Recycle Bin |
+
+| Where | Text |
+| --- | --- |
+| Marks, toast | {what}: {count} items changed. |
+| Marks, no change | No mark changed. |
+| Copy path, toast | Path copied |
+| Copy details, toast | Details copied |
+| Copy the list, toast | Copied the list ({count} items). |
+| Busy, toast | Wait until the current scan or clean is complete. |
+| Open, the folder is gone | The folder is not there now. |
+
+## Settings > Clean
+
+| Where | Text |
+| --- | --- |
+| Page | Clean |
+| Level, title | Level |
+| Level, help | What the Clean screen shows. Surface: caches. Deep: also build output. Extreme: also virtual environments. |
+| Switch | Find space on full drives |
+| Switch, help | Home shows a Find space button on a drive that is 85% full or more. |
+| Row | Clean. Find caches, build output and old files that you can move to the Recycle Bin. Button: Open |
+| Row | History of the cleans. {count} cleans, {size} moved to the Recycle Bin. Or: No clean yet. Button: Clear |
+
+## Clean this every week
+
+The list menu has "Clean this every week". It writes a rule file `clean-weekly.yaml` (`clean-weekly-2.yaml` and so on) in the rules folder.
+The rule runs `:clean auto <level> <folder>` each Sunday at 10:00. The rule gets a dry run before its first run.
+
+| Where | Text |
+| --- | --- |
+| List menu | Clean this every week |
+| Rule name | Clean {folder name} every week |
+| Toast | Made the rule {file}. It cleans each Sunday at 10:00. Type :rules show to change it. |
+| Toast, no free name | Couldn't find a free name in the rules folder. |
+
+## History
+
+Conqueror keeps the last 100 cleans and the totals in state.db. Undo adds a line, but it does not change the totals.
+
+| Where | Text |
+| --- | --- |
+| Title | History |
+| Totals | Conqueror moved {count} items ({size}) to the Recycle Bin in {count} cleans. Undo does not change this total. |
+| No clean | No clean yet. |
+| Row, a clean | Moved {count} items ({size}) |
+| Row, an Undo | Undo put back {count} items |
+| Row, second line | Clean screen, Rule or Undo. {folder}, or This PC |
+| Buttons | Clear the history, Close |
+| Clear, toast | The history of the cleans is clear. |
+
+## The sheet "Why is it here?"
+
+Open it from the item menu or with I. It shows the name, the path, the reason of Ravager, the size and group, the
+level and category, the app and rule, the project, and the reasons as sentences. Its buttons are Show in folder,
+Keep, Always keep and Close.
+
+| Reason code | Text |
+| --- | --- |
+| detector | A built-in check of Ravager found it. |
+| regenerable | A program can make it again. |
+| project:{kind} | It is in a {kind} project. |
+| marker:{file} | The project has {file}. |
+| proof:{file} | The folder above has {file}, so it is build output. |
+| age_days:{n} | Not changed for {n} days. |
+| bulk_access | Its files were read all at one time (a tool, not a person). |
+| git_untracked | Git does not track it. |
+| last_access | The age comes from the last access to its files. |
+| feedback | Your earlier choices changed its place in the list. |
+| model:{feature}:{+ or -} | The ranker: {it looks like build output, a cache, settings, your work} ({for or against} a clean). |
+| other codes | The code as it is |
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| Esc | Close the screen (a sheet or a menu first) |
+| F5 | Scan again |
+| Ctrl+F | Go to the search field |
+| 1 to 5 | Surface, Mid-level, Deep, Extreme, All |
+| Up, Down, Home, End, Page Up, Page Down | Move the selection |
+| Space | Mark or unmark the selected item |
+| Enter, double-click | Show the selected item in its folder |
+| I | Why is it here? |
+| H | History |
+| K, Shift+K | Keep, Always keep |
+| Ctrl+C | Copy the path |
+| Ctrl+A, Ctrl+Shift+A, Ctrl+I | Mark all, unmark all, invert the marks |
+| Shift+F10, Menu key | The item menu |
+
+## The commands of the levels
+
+| Command | Label | Help |
+| --- | --- | --- |
+| `:clean surface [folder]` | Clean: Surface (caches) | Opens Clean at the Surface level: caches that apps make again by themselves. |
+| `:clean mid [folder]` | Clean: Mid-level | Opens Clean at the Mid-level: also package caches, old installers and crash dumps. |
+| `:clean deep [folder]` | Clean: Deep (build output) | Opens Clean at the Deep level: also the build output and the dependencies of projects. |
+| `:clean extreme [folder]` | Clean: Extreme (virtual environments) | Opens Clean at the Extreme level: also virtual environments, AI models, and old or left items. |
+| `:clean all [folder]` | Clean: All | Opens Clean with all the items that the scan finds. |
+
+## The clean of a rule (`:clean safe [folder]`, `:clean auto <level> [folder]`)
+
+A rule can clean with no screen. It moves only the safe items that no program uses. The toasts of a clean with Undo
+are the same as for the screen, except the rows below.
+
+| Where | Text |
+| --- | --- |
+| Command label | Clean the safe items |
+| Command help | Moves the safe items that no program uses to the Recycle Bin, with no list. For a rule. Undo puts them back. |
+| Rule dry run, a folder | Move the safe items in {folder} to the Recycle Bin |
+| Rule dry run, the PC | Move the safe items of this PC to the Recycle Bin |
+| `clean auto`, label | Clean the safe items of a level |
+| `clean auto`, help | Moves the safe items of a level (surface, mid, deep, extreme or all) that no program uses to the Recycle Bin, with no list. For a rule. Undo puts them back. |
+| `clean auto`, dry run, a folder | Move the safe items of the level {level} in {folder} to the Recycle Bin |
+| `clean auto`, dry run, the PC | Move the safe items of the level {level} on this PC to the Recycle Bin |
+| Nothing found, toast | The rule found nothing to clean. |
+| No item cleaned, toast | The rule cleaned no item. Open Clean to see the reasons. |
+| Some items stay, toast | Moved {done} of {count} items ({size}) to the Recycle Bin. {count} items stay. |
+| Failed, toast | The rule did not clean. {the text of the failure} |
+| Busy, rule log and toast | A scan or a clean works now. The rule did not clean. |
+| Screen open, rule log and toast | The Clean screen is open. Close it, then run the rule again. |
+| `:clean` during a rule clean | A rule cleans now. Wait until it is complete. |
 
 ## Categories
 
