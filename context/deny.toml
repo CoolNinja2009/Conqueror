@@ -1,0 +1,44 @@
+# cargo deny's policy for ConquerorContext's dependencies (the context profiler, context/). Same policy as
+# remote/deny.toml, with a ban of every network crate: the profiler has no network code.
+
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+version = 2
+# Every RustSec advisory fails the check, unmaintained crates included. Add an ignore only with a reason.
+ignore = []
+
+[licenses]
+version = 2
+# Permissive licenses only: Conqueror's own license is MIT, and the program ships beside it.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# No network crate and no TLS library: the profiler reads local files only.
+deny = [
+    { crate = "tokio" },
+    { crate = "reqwest" },
+    { crate = "hyper" },
+    { crate = "socket2" },
+    { crate = "rustls" },
+    { crate = "native-tls" },
+    { crate = "aws-lc-rs" },
+    { crate = "aws-lc-sys" },
+    { crate = "openssl-sys" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

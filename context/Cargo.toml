@@ -1,0 +1,23 @@
+[package]
+name = "conqueror-context"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "Conqueror's context profiler (ConquerorContext.exe): reads Claude Code transcripts and reports where tokens go"
+
+[lib]
+name = "conqueror_context"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ConquerorContext"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"

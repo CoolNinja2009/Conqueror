@@ -1,6 +1,6 @@
 # Milestone 19: the context engine
 
-Status: phase 0 is complete. Phase 1 (the context profiler) is in work. Date: 2026-12-21.
+Status: phases 0 and 1 are complete. Section 7.1 holds the baseline results. Date: 2026-12-21.
 
 Source of the task: the owner's research brief "Agent Context Optimization" (December 2026).
 Related note: `docs/notes/context-prior-art.md` (prior art and the novelty matrix).
@@ -267,7 +267,88 @@ were known at that time. They touch H1 only.
 | H7 | The calibration has a median relative error of 15% or less on the test sessions | Report byte shares only, no token estimate for single items |
 | H8 | The carry model explains the measured cache reads to within 20% (median of the threads) | Do not report carry cost by source |
 
-After the run, section 7.1 will hold the results, with the failed hypotheses.
+### 7.1 Results (run of 2026-12-21)
+
+Data: 200 files, 54 sessions, 14,418 API calls, Claude Code 2.1.345 to 2.1.353. The run took 1.2 seconds.
+The session that built the profiler is in the data. All costs are list-price estimates, not a bill.
+
+| Price class | Tokens (measured) | Estimated cost | Share |
+|---|---|---|---|
+| Uncached input | 29,444 | $0.12 | 0.0% |
+| Cache writes, 5 minutes | 26.8 million | $118.00 | 10.0% |
+| Cache writes, 1 hour | 25.2 million | $225.09 | 19.1% |
+| Cache reads | 2,836 million | $546.74 | 46.4% |
+| Output | 14.5 million | $287.40 | 24.4% |
+| Total | | $1,177.34 | |
+
+Cost by source (estimated). "First" is the write of the item, or the input cost of the first call for a
+prefix. "Carry" is the cache reads of the item in later calls. The sources explain 96.7% of the total.
+
+| Source | First | Carry | Output | Sum | Share |
+|---|---|---|---|---|---|
+| Text that the model writes (with thinking and tool inputs) | $92.61 | $118.08 | $287.40 | $498.08 | 42.3% |
+| Bash results | $63.08 | $103.63 | | $166.71 | 14.2% |
+| Thread prefix (system prompt, tool definitions, instructions, first message) | $44.23 | $122.16 | | $166.39 | 14.1% |
+| Context after a compaction | $27.54 | $109.61 | | $137.15 | 11.6% |
+| Read results | $35.96 | $59.27 | | $95.23 | 8.1% |
+| Other input (user text, attachments, images) | $24.22 | $30.92 | | $55.14 | 4.7% |
+| Grep, PowerShell and other tools | $5.0 | $6.3 | | $11.3 | 0.9% |
+| Not attributed | | | | $39.05 | 3.3% |
+
+| ID | Result | Verdict |
+|---|---|---|
+| H1 | Cache reads are 46.4% of the estimated cost | Supported |
+| H2 | Read results are 38.6% of the tool-result tokens. Bash results are 53.4% | False |
+| H3 | Exact duplicate reads are 1 of 2,278 (0.0%). Repeat requests for an unchanged file are 89 (8.0% of the Read tokens) | False |
+| H4 | 28.6% of the Read bytes go to files that three or more sessions read | False (near the limit) |
+| H5 | 39 rewrites hold 12.9% of the cache write tokens. 25 of them follow a time gap | Supported |
+| H6 | The thread prefix is 31.5% of the cache reads of subagents (18.0% for main threads) | Supported |
+| H7 | Median error 13.2% (12.2% to 14.9% by model). The 90th percentile is 72% to 133% | Supported for totals only |
+| H8 | The carry model gives 0.953 of the measured cache reads (median of 187 threads, 0.89 to 0.98) | Supported |
+
+Limits of these results:
+
+- H7: the estimate of one item can be wrong by more than 100%. Use the token estimates for sums, not for one result.
+- H8: the check is partly circular. The prefix and the output are measured from the same context sizes.
+  The check is strong for the total, and weaker for the split between the tool sources.
+- The price table has no higher price for long prompts. The table is from 2026-11-03.
+- Image parts (1,042 in Read results) have no token estimate. They are in "Other input".
+- The error flag was set on 421 results. No input was sent again unchanged after an error (`retry_loop` is 0).
+- 276 large Read results (12% of the reads) hold 57% of the Read tokens.
+- This repository has a code map in `CLAUDE.md`, and rtk was active. There is no arm without them.
+
+### 7.2 What the results change
+
+1. **The ceiling for retrieval is low on this workload.** All Read results cause 8.1% of the estimated
+   cost. All tool results together cause 23.2%. A system that removes half of the Read tokens saves about
+   4%, before its own cost. The goal of the brief (50% fewer tokens through retrieval) is not reachable here.
+2. **The persistent index and the AI summaries (phase 3) have no support from this baseline.** H3 and H4
+   are false, and the Read share is small. They stay in the plan as a hypothesis for other workloads (a
+   repository with no code map, tasks that explore much). They are not built before such data exists.
+3. **The largest source is the text of the model itself (42.3%).** A token that the model writes is paid
+   three times: as output, as a cache write in the next call, and as carry. The engine cannot make thinking
+   shorter. It can only remove work that needs output (fewer commands to write, fewer calls).
+4. **The number of calls multiplies all carry.** A call carries about 197,000 tokens on average. 10,049 of
+   the 14,418 calls end in one Bash command. Each call that a composite operation removes saves the carry
+   of the full context. This is a better target than the size of single results.
+5. **The fixed parts are 25.7%** (thread prefix and context after a compaction). The prefix is about
+   69,000 tokens for each thread. For subagents it is 31.5% of their cache reads. The engine can measure
+   the parts of the prefix and show which tool servers, skills and instruction files cause it.
+6. **Cache rewrites are real but small** (about 4% of the cost). Most follow a pause of the user that is
+   longer than the cache lifetime. The profiler reports them. No policy is planned.
+7. **Bash before Read (the rule of H2).** The Bash results are small already (rtk is active, and one
+   result of 10,049 is large). The lever is their count, not their size. See point 4.
+
+Phase 2 thus starts with these items, in this order:
+
+1. Hooks in monitor mode and the OpenTelemetry receiver, to repeat these numbers from the stable sources.
+2. A prefix report: the size of the system prompt, the tool definitions and the instructions for each thread kind.
+3. A round-trip report: sequences of calls that one composite read-only operation can replace, with their carry cost.
+4. A simulation of the compaction limit on the traces: carry saved against write cost. It cannot show the loss of quality.
+5. Range retrieval for large files only (the 276 large reads), as the one retrieval item with data behind it.
+
+The first controlled experiment (paired runs with and without one reduction) needs API money. It waits
+for the approval of the owner, with a stated budget.
 
 ## 8. Later phases
 

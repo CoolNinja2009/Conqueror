@@ -501,6 +501,9 @@ add_dependencies(test_recover ConquerorAdmin)   # the test runs the elevated hel
 # The remote locations process (remote/, Rust) and its tests.
 include(cmake/remote.cmake)
 
+# The context engine ConquerorContext.exe (context/, Rust) and its tests. It has no network code.
+include(cmake/context.cmake)
+
 # The cleaner program ravager.exe (Go, ..\Ravager) for the Clean screen.
 include(cmake/ravager.cmake)
 # test_clean_run runs the real ravager.exe (scan, dry run and list only). It returns 77 (skipped) when it finds none.

@@ -11,6 +11,22 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-21, claude, Context engine: plan and context profiler (milestone 19, phases 0 and 1)
+- Changed:
+  - `docs/plans/m19-context-engine.md` (design, profiler specification, hypotheses, results in section 7.1) and
+    `docs/notes/context-prior-art.md` (prior art, novelty matrix, name check).
+  - New Rust crate `context/` (`ConquerorContext.exe`, only `serde_json`, no network code): `profile` reads
+    Claude Code transcripts and reports tokens, list-price cost, cost by source and ten detectors.
+  - `cmake/context.cmake` and one include line in `CMakeLists.txt`. Code map rows in `CLAUDE.md`. Milestone 19 in `TASKS.md`.
+- Checked: `cargo test --release --locked` in `context/`: 32 passed. `cargo clippy`: no warnings. The totals of the
+  real run agree with an independent Python scan. `cmake/context.cmake` configured, built and passed `context_rust`
+  in a scratch project (Visual Studio generator). The full Conqueror build was not run with it.
+- Open:
+  - The baseline is one user, one repository, list prices. It has no success labels and no arm without rtk or the code map.
+  - Token estimates of single results have a large error (90th percentile above 70%). Use them for sums only.
+  - `cargo deny` was not run for `context/`. The price table has no higher price for long prompts.
+  - Phase 2 items are in `TASKS.md`. A paid experiment needs the approval of the owner first.
+
 ## 2026-12-20, Claude, Clean screen (milestone 16, part B, first version)
 - Plan: `docs/plans/m16-clean-screen.md`. Words: `docs/notes/m16-cleaner-wording.md`. Fable planned and reviewed, Sonnet wrote the model and the screen, Opus wrote the runs and the fixes of an Opus review.
 - Decision: Ravager moves the items (`ravager clean --from`), not `ops_delete`. Ravager keeps an item that does not fit in the Recycle Bin and packs folders with long paths. Conqueror makes one Undo record from the `bin_path` of each `clean` line.

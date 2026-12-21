@@ -747,6 +747,34 @@ platforms. Do the steps in the order of section 10 of the design.
 
 Exit when the criteria of section 11 of the design pass.
 
+### Milestone 19: Context engine
+
+Owner request, 2026-12-21 (research brief "Agent Context Optimization"). The design, the hypotheses and the
+phases are in `docs/plans/m19-context-engine.md`. The prior art is in `docs/notes/context-prior-art.md`. The
+engine is the Rust crate `context/` (`ConquerorContext.exe`). It has no network code. Measure before each
+reduction. A run that costs API money needs the approval of the owner first.
+
+- [x] `[claude]` **Phase 0: inspection and plan.** Repository reuse, the Claude Code interfaces, the prior-art
+  check, the design and the hypotheses. (2026-12-21: done.)
+- [x] `[claude]` **Phase 1: the context profiler.** `ConquerorContext profile` reads the session transcripts and
+  reports tokens, estimated list cost, cost by source and ten detectors. Then the baseline on the existing
+  sessions. (2026-12-21: done. 32 tests pass. Results in section 7.1 of the design: Read results cause 8.1% of
+  the estimated cost, the text of the model 42.3%. Three of eight hypotheses are false.)
+- [ ] `[claude]` **Monitor hooks and telemetry.** `ConquerorContext hook` in monitor mode and a local receiver for
+  the OpenTelemetry events of Claude Code. Opt-in install and remove with a backup of the settings.
+- [ ] `[claude]` **Prefix report.** The size of the system prompt, the tool definitions and the instructions for
+  each thread kind. First find what the `api-request-shape` records hold (keys only).
+- [ ] `[claude]` **Round-trip report.** Call sequences that one composite read-only operation can replace, with
+  their carry cost.
+- [ ] `[claude]` **Compaction simulation.** Carry saved against write cost for an earlier compaction limit, on the traces.
+- [ ] `[claude]` **Range retrieval for large files.** Only after the reports above. A tree-sitter index (C, Rust, Go)
+  with source handles that hold a content digest, and `expand` with a version check.
+- [ ] `[claude]` **Fix the profiler price model.** Add the higher price for long prompts, and a token estimate for image parts.
+- [ ] `[deepseek]` **Profiler tests.** More trace cases for `context/`: broken lines, unknown record types, a
+  thread with two compactions, a file with CRLF lines. Leave failing cases in with `// FAILS:`.
+
+Exit for phase 1 when the profiler tests pass and section 7.1 of the design holds the baseline results.
+
 ## Distribution
 
 - [x] `[claude]` Per-user setup wizard with CPack and NSIS (`cmake/packaging.cmake`, `cmake/NSIS.template.in`,

@@ -91,6 +91,7 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
 | `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename |
 | `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
+| `ConquerorContext.exe` | `context/src/` (Rust), through `cmake/context.cmake` | The context engine: `profile` reads AI agent session traces and reports tokens, cost and their causes. No network code |
 | `ravager.exe` | `..\Ravager` (Go), through `cmake/ravager.cmake` | The cleaner tool behind the Clean screen: scan, clean to the Recycle Bin, feedback |
 
 ## Build and test
@@ -285,6 +286,23 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `remote/src/net/` | The network: identity, peers, shares, sync, wire format |
 | `remote/src/dl/` | aria2 and yt-dlp downloads |
 | `remote/src/proto.rs`, `server.rs`, `win.rs` | The pipe protocol, the server loop and the only `unsafe` Windows code |
+
+### Context engine (`context/`, Rust)
+
+The design is `docs/plans/m19-context-engine.md`. The prior art is `docs/notes/context-prior-art.md`. Test with
+`cargo test --release --locked` in `context/` (ctest name `context_rust`).
+
+| File | Job |
+|---|---|
+| `context/src/main.rs` | The command line: `profile <path>... [--json] [--redact] [--top] [--prices]`, `version` |
+| `context/src/reader.rs` | Reads Claude Code transcripts (JSONL): threads, calls with one count for each `message.id`, tool results as sizes and hashes |
+| `context/src/analysis.rs` | Token and cost totals, context sizes, the JSON report and the text summary |
+| `context/src/calib.rs` | Token estimate for tool results from usage deltas (fit and test error) |
+| `context/src/carry.rs` | Cost by source: first cost, carry in later calls, check against the measured cache reads |
+| `context/src/detect.rs` | The detectors (duplicate and overlapping reads, cache rewrites, large results and others) |
+| `context/src/prices.rs`, `context/prices.json` | The dated list-price table and the cost of a call |
+| `context/src/util.rs` | Hash, percentiles, time parse, path redaction |
+| `context/tests/profiler.rs` | Tests with traces that the test code makes |
 
 ### Video editor (`vedit/` and `ui_vedit*.c`)
 
