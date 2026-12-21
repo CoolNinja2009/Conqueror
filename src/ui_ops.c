@@ -354,6 +354,20 @@ void ui_ops_group(Tab *t, const wchar_t *const *paths, int n) {
     u8_from_w(S.name, sizeof S.name, name, -1);
 }
 
+void ui_ops_rename_path(Tab *t, const wchar_t *path) {
+    if (!t || !path || busy() || wcslen(path) >= ADDR_MAX) return;
+    uint32_t attrs = plat_attrs(path);
+    if (attrs == PLAT_ATTR_INVALID) { app_toast("Item unavailable. Refresh Tree and try again."); return; }
+    close_sheet();
+    S.kind = SHEET_RENAME;
+    S.tab = t->uid;
+    S.focus = true;
+    S.is_dir = (attrs & PLAT_ATTR_DIRECTORY) != 0;
+    wcscpy(S.path, path);
+    u8_from_w(S.name, sizeof S.name, path_leaf(path), -1);
+    strcpy(S.original, S.name);
+}
+
 void ui_ops_rename(Tab *t) {
     if (t && t->arc) { ui_arc_rename(t); return; }
     if (!ui_ops_can_rename(t)) return;
@@ -607,6 +621,7 @@ static void named_done(uint32_t e, bool made, Tab *t, const wchar_t *dir, const 
         old_name[countof(old_name) - 1] = 0;
         if (!path_parent(path, parent, ADDR_MAX) || !path_join(now, ADDR_MAX, parent, wname)) now[0] = 0;
     }
+    ui_tree_changed_path(made ? dir : (now[0] ? now : path));
     if (!made && now[0]) icons_moved(path, now);   /* a folder keeps the icon it was given */
     if (sheet) close_sheet();
     app_toast(made ? "Created \"%s\"" : "Renamed to \"%s\"", name);

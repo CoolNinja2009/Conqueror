@@ -19,6 +19,9 @@
 #include "vedit/vedit.h"
 #include "plat/plat_paths.h"
 #include "plat/plat_ui.h"
+#include "plat/plat_text.h"
+#include "plat/plat_clip.h"
+#include "plat/plat_shell.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,7 +80,10 @@ static struct {
     RemoteDlEvent all;                /* id 0: speeds, limits, tools */
     bool have_all;
     bool shown, tab;                  /* the workspace shows; the tab is in the strip */
-    uint32_t sel;
+    uint32_t sel, menu_id;
+    BareVec2 menu_at;
+    int filter, menu_hot;
+    char query[128];
     int detail_tab;                   /* 0 General, 1 Files, 2 Peers, 3 Trackers, 4 Log */
     char *detail;                     /* the text of the detail tab (lines, fields separated by tabs) */
     uint32_t detail_id;
@@ -474,7 +480,7 @@ void ui_download_frame(void) {
             if (d->rc != REMOTE_OK) app_toast("Conqueror could not add the download. %s", d->msg);
             else {
                 if (d->show_choose) D.choose_next = d->id;
-                if (!D.shown) app_toast("The download is in the list. :download ui show shows the list.");
+                if (!D.shown) app_toast("Download queued. Type :download ui show to see progress.");
                 D.sel = d->id;
             }
             break;
@@ -555,13 +561,27 @@ void ui_download_show(bool on) {
         start();
         if (!D.have_all) send_settings();
     } else {
+        D.menu_id = 0;
         D.shown = false;
     }
 }
 
 void ui_download_close_tab(void) {
+    D.menu_id = 0;
     D.shown = false;
     D.tab = false;
+}
+
+/* A real folder wins over the remembered Add destination. Never enqueue a truncated path. */
+static bool destination(Tab *t, char *out, int cap) {
+    if (t && t->kind == LOC_DIR && !t->arc && !t->remote && t->path && t->path[0]) {
+        if (plat_utf16_to_utf8(t->path, -1, out, cap) > 0) return true;
+        out[0] = 0;
+        app_toast("The folder path is too long. Choose a shorter path.");
+        return false;
+    }
+    default_folder(out, cap);
+    return true;
 }
 
 /* Adds a download. folder NULL: the download folder of the settings. */
@@ -607,7 +627,7 @@ void ui_download_add_sheet(const char *url) {
     sheet_close();
     memset(S.url, 0, sizeof S.url);
     if (url) snprintf(S.url, sizeof S.url, "%s", url);
-    default_folder(S.folder, sizeof S.folder);
+    destination(active_tab(), S.folder, sizeof S.folder);
     S.start[0] = S.limit[0] = S.peer[0] = S.error[0] = 0;
     S.audio = S.paused = false;
     S.open = SH_ADD;
@@ -653,12 +673,23 @@ static void install(const char *name, const wchar_t *id) {
 
 /* ---- commands ------------------------------------------------------------------------------------------------- */
 
+static bool queue_action(int id);
+
 bool ui_download_run(int id, Tab *t, const char *const *argv, int argc) {
-    (void)t;
+    if (id >= UC_DL_OPEN && id <= UC_DL_PASTE) return queue_action(id);
     switch (id) {
     case UC_DOWNLOAD: {
         if (!argc) { ui_download_show(true); ui_download_add_sheet(NULL); return true; }
+        char here[sizeof S.folder];
         const char *folder = argc > 1 ? argv[1] : NULL;
+        if (folder && (!*folder || strlen(folder) >= sizeof here)) {
+            app_toast("Choose a folder with a valid, shorter path.");
+            return false;
+        }
+        if (!folder && !ui_cmd_unattended(NULL)) {
+            if (!destination(t, here, sizeof here)) return false;
+            folder = here;
+        }
         if (folder) {
             wchar_t w[PLAT_PATH_MAX];
             if (w_from_u8(w, PLAT_PATH_MAX, folder, -1) <= 0 || !(plat_attrs(w) != PLAT_ATTR_INVALID && (plat_attrs(w) & PLAT_ATTR_DIRECTORY))) {
@@ -747,12 +778,21 @@ static void open_limits(void) {
 }
 
 static void toolbar(void) {
+    bool failed = false, clearable = false;
+    for (int i = 0; i < D.count; i++) {
+        if (D.rows[i].state == REMOTE_DL_FAILED) failed = true;
+        if (D.rows[i].state == REMOTE_DL_FINISHED) clearable = true;
+    }
     bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER, .pad = { 8, 10, 6, 10 }) {
-        if (ui_button(BARE_ID("dl_add"), IC_ADD, "Add", true, true).clicked) ui_download_add_sheet(NULL);
-        if (ui_icon_button(BARE_ID("dl_pause_all"), IC_PAUSE, D.count > 0, "Pause all").clicked) ctrl(0, REMOTE_DLO_PAUSE, 0);
-        if (ui_icon_button(BARE_ID("dl_resume_all"), IC_PLAY, D.count > 0, "Resume all").clicked) ctrl(0, REMOTE_DLO_RESUME, 0);
-        if (ui_icon_button(BARE_ID("dl_clear"), IC_CHECK, D.count > 0, "Remove finished and failed downloads from the list").clicked)
-            ctrl(0, REMOTE_DLO_CLEAR, 0);
+        if (ui_button(BARE_ID("dl_add"), IC_ADD, "Add", true, true).clicked) ui_cmd(UC_DOWNLOAD, active_tab());
+        if (ui_icon_button(BARE_ID("dl_paste"), IC_LINK, true, "Paste links for review (Ctrl+V)").clicked)
+            ui_cmd(UC_DL_PASTE, active_tab());
+        if (ui_icon_button(BARE_ID("dl_pause_all"), IC_PAUSE, D.count > 0, "Pause all").clicked) ui_cmd(UC_DOWNLOAD_PAUSE, active_tab());
+        if (ui_icon_button(BARE_ID("dl_resume_all"), IC_PLAY, D.count > 0, "Resume all").clicked) ui_cmd(UC_DOWNLOAD_RESUME, active_tab());
+        if (ui_icon_button(BARE_ID("dl_retry_all"), IC_REFRESH, failed, "Retry all failed downloads").clicked)
+            ui_cmd(UC_DL_RETRY_ALL, active_tab());
+        if (ui_icon_button(BARE_ID("dl_clear"), IC_CHECK, clearable || failed, "Remove finished and failed downloads from the list").clicked)
+            ui_cmd(UC_DL_CLEAR, active_tab());
         bare_box(.width = BARE_GROW);
         /* Each speed with its limit (event 0: done is the download limit, total the upload limit). */
         for (int k = 0; k < 2; k++) {
@@ -768,7 +808,7 @@ static void toolbar(void) {
             }
             if (!k) bare_box(.width = 8);
         }
-        if (ui_icon_button(BARE_ID("dl_limits"), IC_SPEED, true, "Speed limits and downloads at the same time").clicked) open_limits();
+        if (ui_icon_button(BARE_ID("dl_limits"), IC_SPEED, true, "Speed limits and downloads at the same time").clicked) ui_cmd(UC_DL_LIMITS, active_tab());
     }
     if (D.have_all && !(D.all.flags & REMOTE_DLT_ARIA2) && any_waits_for(REMOTE_DLT_ARIA2))
         banner("Files, torrents and magnet links need aria2. Install it with winget, and the downloads start.",
@@ -828,12 +868,20 @@ static void ask_remove(uint32_t id) {
     S.open = SH_REMOVE;
 }
 
-static void pause_or_resume(const RemoteDlEvent *e) {
-    if (e->state == REMOTE_DL_PAUSED) ctrl(e->id, REMOTE_DLO_RESUME, 0);
-    else if (e->state == REMOTE_DL_FAILED) ctrl(e->id, REMOTE_DLO_RETRY, 0);
-    else if (e->state == REMOTE_DL_CHOOSE) ui_download_choose(e->id);
-    else if (e->state == REMOTE_DL_QUEUED || e->state == REMOTE_DL_ACTIVE || e->state == REMOTE_DL_SCHEDULED)
-        ctrl(e->id, REMOTE_DLO_PAUSE, 0);
+static bool complete(const RemoteDlEvent *e) {
+    return e->state == REMOTE_DL_FINISHED || e->state == REMOTE_DL_SEEDING;
+}
+
+static void show_menu(const RemoteDlEvent *e, BareVec2 at) {
+    D.sel = D.menu_id = e->id;
+    D.menu_at = at;
+    D.menu_hot = -1;
+    bare_focus(0);
+}
+
+static void activate(const RemoteDlEvent *e) {
+    D.sel = e->id;
+    ui_cmd(complete(e) ? UC_DL_OPEN : UC_DL_TOGGLE, active_tab());
 }
 
 static void list_row(const RemoteDlEvent *e) {
@@ -843,11 +891,9 @@ static void list_row(const RemoteDlEvent *e) {
              .color = sel ? L.accent_soft : BARE_CLEAR, .hover = { .color = sel ? L.accent_soft : L.hover },
              .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = e->name, .selected = sel }, .animate = L.fast) {
         BareState s = bare_this();
-        if (s.clicked || s.right_clicked) D.sel = e->id;
-        if (s.double_clicked) {
-            if (e->state == REMOTE_DL_FINISHED || e->state == REMOTE_DL_SEEDING) open_item(e);
-            else pause_or_resume(e);
-        }
+        if (s.clicked) D.sel = e->id;
+        if (s.right_clicked) show_menu(e, bare_mouse());
+        if (s.double_clicked) activate(e);
         bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER, .clip = true) {
             ui_icon(kind_icon(e->kind), 14, e->state == REMOTE_DL_FAILED ? L.danger : L.muted);
             text(e->name[0] ? e->name : e->url, L.text, 0);
@@ -1007,34 +1053,167 @@ static void open_schedule(const RemoteDlEvent *e) {
     S.focus = true;
 }
 
+static const char *toggle_label(const RemoteDlEvent *e) {
+    switch (e->state) {
+    case REMOTE_DL_PAUSED: return "Resume";
+    case REMOTE_DL_FAILED: return "Retry";
+    case REMOTE_DL_CHOOSE: return "Select links";
+    case REMOTE_DL_SEEDING: return "Pause seeding";
+    case REMOTE_DL_ACTIVE: case REMOTE_DL_QUEUED: case REMOTE_DL_SCHEDULED: return "Pause";
+    default: return NULL;
+    }
+}
+
+static bool available(int id, const RemoteDlEvent *e) {
+    switch (id) {
+    case UC_DL_OPEN: return complete(e) && e->path[0];
+    case UC_DL_LOCATE: return e->path[0] || e->folder[0];
+    case UC_DL_FOLDER: case UC_DL_DIR: return e->folder[0] != 0;
+    case UC_DL_TOGGLE: return toggle_label(e) != NULL;
+    case UC_DL_NOW: return e->state == REMOTE_DL_SCHEDULED;
+    case UC_DL_OPTIONS: return !complete(e) && e->state != REMOTE_DL_CHOOSE && e->state != REMOTE_DL_CHECKING;
+    case UC_DL_AGAIN: case UC_DL_LINK: return e->url[0] != 0;
+    case UC_DL_PATH: return e->path[0] != 0;
+    case UC_DL_NAME: return e->name[0] != 0;
+    case UC_DL_ERROR: return e->error[0] != 0;
+    case UC_DL_TOP: case UC_DL_UP: return e != D.rows;
+    case UC_DL_DOWN: case UC_DL_BOTTOM: return e != &D.rows[D.count - 1];
+    case UC_DL_REMOVE: return true;
+    default: return false;
+    }
+}
+
+static bool queue_action(int id) {
+    if (id == UC_DL_LIMITS) { open_limits(); return true; }
+    if (id == UC_DL_RETRY_ALL) { ctrl(0, REMOTE_DLO_RETRY, 0); return true; }
+    if (id == UC_DL_PASTE) {
+        wchar_t *links = plat_clip_text(NULL);
+        if (!links) { app_toast("Copy one or more links first."); return false; }
+        char urls[sizeof S.url];
+        int len = plat_utf16_to_utf8(links, -1, urls, sizeof urls);
+        free(links);
+        if (len <= 0) { app_toast("Paste fewer links at a time."); return false; }
+        for (int i = 0; i < len; i++)
+            if (urls[i] == '\r' || urls[i] == '\n' || urls[i] == '\t') urls[i] = ' ';
+        ui_download_show(true);
+        ui_download_add_sheet(urls);
+        return true;
+    }
+    if (id == UC_DL_CLEAR) { ctrl(0, REMOTE_DLO_CLEAR, 0); return true; }
+    RemoteDlEvent *e = row(D.sel);
+    if (!D.shown || !e || !available(id, e)) {
+        app_toast("Select a download that supports this action in Downloads.");
+        return false;
+    }
+    const char *copy = NULL;
+    switch (id) {
+    case UC_DL_OPEN: open_item(e); break;
+    case UC_DL_LOCATE: locate_item(e); break;
+    case UC_DL_FOLDER: {
+        wchar_t w[PLAT_PATH_MAX];
+        if (w_from_u8(w, PLAT_PATH_MAX, e->folder, -1) <= 0) return false;
+        ui_download_show(false);
+        app_new_tab(LOC_DIR, w, true);
+        break;
+    }
+    case UC_DL_TOGGLE:
+        if (e->state == REMOTE_DL_CHOOSE) ui_download_choose(e->id);
+        else ctrl(e->id, e->state == REMOTE_DL_PAUSED ? REMOTE_DLO_RESUME :
+                  e->state == REMOTE_DL_FAILED ? REMOTE_DLO_RETRY : REMOTE_DLO_PAUSE, 0);
+        break;
+    case UC_DL_NOW: ctrl(e->id, REMOTE_DLO_START_NOW, 0); break;
+    case UC_DL_OPTIONS: open_schedule(e); break;
+    case UC_DL_AGAIN:
+        ui_download_add_sheet(e->url);
+        if (e->folder[0]) snprintf(S.folder, sizeof S.folder, "%s", e->folder);
+        break;
+    case UC_DL_LINK: copy = e->url; break;
+    case UC_DL_PATH: copy = e->path; break;
+    case UC_DL_DIR: copy = e->folder; break;
+    case UC_DL_NAME: copy = e->name; break;
+    case UC_DL_ERROR: copy = e->error; break;
+    case UC_DL_TOP: ctrl(e->id, REMOTE_DLO_TOP, 0); break;
+    case UC_DL_UP: ctrl(e->id, REMOTE_DLO_UP, 0); break;
+    case UC_DL_DOWN: ctrl(e->id, REMOTE_DLO_DOWN, 0); break;
+    case UC_DL_BOTTOM: ctrl(e->id, REMOTE_DLO_BOTTOM, 0); break;
+    case UC_DL_REMOVE: ask_remove(e->id); break;
+    default: return false;
+    }
+    if (copy) {
+        wchar_t w[2048];
+        if (w_from_u8(w, 2048, copy, -1) <= 0 || !plat_shell_clip_text(w)) {
+            app_toast("Could not copy. Try again.");
+            return false;
+        }
+        app_toast("Copied to the clipboard.");
+    }
+    return true;
+}
+
 static void actions(const RemoteDlEvent *e) {
     bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER, .pad = { 6, 0, 6, 0 }) {
-        bool done = e->state == REMOTE_DL_FINISHED || e->state == REMOTE_DL_SEEDING;
-        if (e->state == REMOTE_DL_PAUSED) {
-            if (ui_button(BARE_ID("dl_resume"), IC_PLAY, "Resume", true, true).clicked) ctrl(e->id, REMOTE_DLO_RESUME, 0);
-        } else if (e->state == REMOTE_DL_FAILED) {
-            if (ui_button(BARE_ID("dl_retry"), IC_REFRESH, "Retry", true, true).clicked) ctrl(e->id, REMOTE_DLO_RETRY, 0);
-        } else if (e->state == REMOTE_DL_CHOOSE) {
-            if (ui_button(BARE_ID("dl_pick"), IC_LIST, "Select links", true, true).clicked) ui_download_choose(e->id);
-        } else if (done) {
-            if (ui_button(BARE_ID("dl_open"), IC_OPEN, "Open", e->path[0] != 0, true).clicked) open_item(e);
-        } else if (e->state != REMOTE_DL_CHECKING) {
-            if (ui_button(BARE_ID("dl_pause"), IC_PAUSE, "Pause", true, false).clicked) ctrl(e->id, REMOTE_DLO_PAUSE, 0);
+        Tab *t = active_tab();
+        if (complete(e) && ui_button(BARE_ID("dl_open"), IC_OPEN, "Open", available(UC_DL_OPEN, e), true).clicked)
+            ui_cmd(UC_DL_OPEN, t);
+        if (toggle_label(e)) {
+            bool pause = e->state == REMOTE_DL_ACTIVE || e->state == REMOTE_DL_QUEUED ||
+                         e->state == REMOTE_DL_SCHEDULED || e->state == REMOTE_DL_SEEDING;
+            if (ui_button(BARE_ID("dl_toggle"), pause ? IC_PAUSE : IC_PLAY, toggle_label(e), true, !pause).clicked)
+                ui_cmd(UC_DL_TOGGLE, t);
         }
-        if (e->state == REMOTE_DL_SCHEDULED && ui_button(BARE_ID("dl_now"), IC_PLAY, "Start now", true, false).clicked)
-            ctrl(e->id, REMOTE_DLO_START_NOW, 0);
-        if (ui_icon_button(BARE_ID("dl_locate"), IC_FOLDER, true, "Show in folder").clicked) locate_item(e);
-        if (ui_icon_button(BARE_ID("dl_copy"), IC_LINK, true, "Copy link").clicked) {
-            wchar_t w[2048];
-            const wchar_t *p = w;
-            if (w_from_u8(w, 2048, e->url, -1) > 0) { shell_copy_paths(&p, 1); app_toast("The link is on the clipboard."); }
-        }
-        if (ui_icon_button(BARE_ID("dl_up"), IC_ARROW_UP, e->position > 0, "Move up").clicked) ctrl(e->id, REMOTE_DLO_UP, 0);
-        if (ui_icon_button(BARE_ID("dl_down"), IC_ARROW_DOWN, true, "Move down").clicked) ctrl(e->id, REMOTE_DLO_DOWN, 0);
-        if (!done && ui_icon_button(BARE_ID("dl_opts"), IC_CLOCK, true, "Start time and speed limit").clicked) open_schedule(e);
+        if (available(UC_DL_NOW, e) && ui_button(BARE_ID("dl_now"), IC_PLAY, "Start now", true, false).clicked)
+            ui_cmd(UC_DL_NOW, t);
+        if (ui_icon_button(BARE_ID("dl_locate"), IC_FOLDER, available(UC_DL_LOCATE, e), "Show in folder").clicked)
+            ui_cmd(UC_DL_LOCATE, t);
+        if (ui_icon_button(BARE_ID("dl_copy"), IC_LINK, available(UC_DL_LINK, e), "Copy link").clicked)
+            ui_cmd(UC_DL_LINK, t);
+        if (ui_icon_button(BARE_ID("dl_up"), IC_ARROW_UP, available(UC_DL_UP, e), "Move up").clicked) ui_cmd(UC_DL_UP, t);
+        if (ui_icon_button(BARE_ID("dl_down"), IC_ARROW_DOWN, available(UC_DL_DOWN, e), "Move down").clicked) ui_cmd(UC_DL_DOWN, t);
+        if (available(UC_DL_OPTIONS, e) && ui_icon_button(BARE_ID("dl_opts"), IC_CLOCK, true, "Start time and speed limit").clicked)
+            ui_cmd(UC_DL_OPTIONS, t);
+        if (ui_button(BARE_ID("dl_more"), IC_LIST, "More", true, false).clicked) show_menu(e, bare_mouse());
         bare_box(.width = BARE_GROW);
-        if (ui_button(BARE_ID("dl_remove"), IC_DELETE, "Remove", true, false).clicked) ask_remove(e->id);
+        if (ui_button(BARE_ID("dl_remove"), IC_DELETE, "Remove", true, false).clicked) ui_cmd(UC_DL_REMOVE, t);
     }
+}
+
+static void queue_menu(void) {
+    RemoteDlEvent *e = row(D.menu_id);
+    if (!D.shown || !e || S.open != SH_NONE || D.sel != D.menu_id) { D.menu_id = 0; return; }
+    int items[UC_DL_REMOVE - UC_DL_OPEN + 1], count = 0;
+    for (int id = UC_DL_OPEN; id <= UC_DL_REMOVE; id++)
+        if (available(id, e)) items[count++] = id;
+    float w = 252, h = 12 + count * 30.0f;
+    if (h > app.win.y - 16) h = app.win.y - 16;
+    float x = D.menu_at.x, y = D.menu_at.y;
+    if (x + w > app.win.x - 8) x = app.win.x - w - 8;
+    if (y + h > app.win.y - 8) y = app.win.y - h - 8;
+    BareState outside = bare_box(.id = BARE_ID("dl_outside"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW);
+    if (outside.clicked || outside.right_clicked) { D.menu_id = 0; return; }
+    int chosen = 0;
+    if (D.menu_hot >= count) D.menu_hot = -1;
+    if (bare_key_pressed(BARE_KEY_DOWN) || bare_key_pressed(BARE_KEY_UP)) {
+        if (bare_key_pressed(BARE_KEY_DOWN)) D.menu_hot = (D.menu_hot + 1) % count;
+        else D.menu_hot = D.menu_hot <= 0 ? count - 1 : D.menu_hot - 1;
+        bare_scroll_to(BARE_ID("dl_menu"), -1, 30.0f * D.menu_hot, true);
+    }
+    if (D.menu_hot >= 0 && bare_key_pressed(BARE_KEY_ENTER)) chosen = items[D.menu_hot];
+    bare_column(.id = BARE_ID("dl_menu"), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = w, .height = h,
+                .padding = 5, .radius = 10, .color = L.bar, .border = 1, .border_color = L.hairline,
+                .scroll = BARE_SCROLL_Y, .shadow = L.float_shadow, .a11y = { .role = BARE_ROLE_MENU, .label = "Download actions" }) {
+        for (int i = 0; i < count; i++) {
+            int id = items[i];
+            const char *label = id == UC_DL_TOGGLE ? toggle_label(e) : cmd_by_id(id)->label;
+            bare_row(.id = BARE_IDI("dl_action", id), .width = BARE_GROW, .height = 30, .align = BARE_CENTER,
+                     .pad = { 0, 10, 0, 10 }, .radius = 5, .hover = { .color = L.hover },
+                     .color = i == D.menu_hot ? L.accent_soft : BARE_CLEAR,
+                     .a11y = { .role = BARE_ROLE_MENU_ITEM, .label = label }) {
+                if (bare_this().clicked) chosen = id;
+                text(label, id == UC_DL_REMOVE ? L.danger : L.text, 0);
+            }
+        }
+    }
+    if (chosen) { D.menu_id = 0; ui_cmd(chosen, active_tab()); }
 }
 
 static const char *const detail_names[] = { "General", "Files", "Peers", "Trackers", "Log" };
@@ -1096,12 +1275,67 @@ static void detail_pane(void) {
     }
 }
 
+static BareState field(BareId id, char *buf, int cap, const char *lbl, const char *hint, bool error);
+
+static int category(const RemoteDlEvent *e) {
+    switch (e->state) {
+    case REMOTE_DL_PAUSED: return 2;
+    case REMOTE_DL_SCHEDULED: return 3;
+    case REMOTE_DL_FINISHED: return 4;
+    case REMOTE_DL_FAILED: case REMOTE_DL_CHOOSE: return 5;
+    default: return 1;
+    }
+}
+
+static bool matches(const RemoteDlEvent *e) {
+    if (D.filter && category(e) != D.filter) return false;
+    if (!D.query[0]) return true;
+    int n = (int)strlen(D.query);
+    return u8_contains_ci(e->name, (int)strlen(e->name), D.query, n) ||
+           u8_contains_ci(e->url, (int)strlen(e->url), D.query, n) ||
+           u8_contains_ci(e->folder, (int)strlen(e->folder), D.query, n);
+}
+
+static void filters(void) {
+    static const char *const names[] = { "All", "In progress", "Paused", "Scheduled", "Finished", "Needs attention" };
+    int counts[6] = { D.count };
+    for (int i = 0; i < D.count; i++) counts[category(&D.rows[i])]++;
+    bare_row(.width = BARE_GROW, .align = BARE_CENTER, .gap = 4, .pad = { 0, 10, 6, 10 }) {
+        for (int i = 0; i < 6; i++) {
+            if (i && !counts[i] && D.filter != i) continue;
+            char label[64];
+            snprintf(label, sizeof label, "%s  %d", names[i], counts[i]);
+            bare_row(.id = BARE_IDI("dl_filter", i), .height = 28, .align = BARE_CENTER, .pad = { 0, 9, 0, 9 },
+                     .radius = 5, .color = D.filter == i ? L.accent_soft : BARE_CLEAR, .hover = { .color = L.hover },
+                     .a11y = { .role = BARE_ROLE_BUTTON, .label = names[i] }) {
+                if (bare_this().clicked) {
+                    D.filter = i;
+                    bare_scroll_to(BARE_ID("dl_list"), -1, 0, true);
+                }
+                small(label, D.filter == i ? L.text : L.muted);
+            }
+        }
+        field(BARE_ID("dl_query"), D.query, sizeof D.query, "Search downloads", "Search name, link or folder", false);
+        if (D.query[0] && ui_icon_button(BARE_ID("dl_reset"), IC_CLOSE, true, "Clear search").clicked) D.query[0] = 0;
+    }
+}
+
 static void workspace_body(void) {
     toolbar();
+    filters();
     header();
     bare_column(.id = BARE_ID("dl_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .gap = 1,
                 .pad = { 2, 4, 2, 4 }, .a11y = { .role = BARE_ROLE_LIST, .label = T_TAB }) {
-        for (int i = 0; i < D.count; i++) list_row(&D.rows[i]);
+        RemoteDlEvent *selected = row(D.sel);
+        if (selected && !matches(selected)) D.sel = 0;
+        int visible = 0;
+        for (int i = 0; i < D.count; i++) {
+            if (!matches(&D.rows[i])) continue;
+            if (!D.sel) D.sel = D.rows[i].id;
+            list_row(&D.rows[i]);
+            visible++;
+        }
+        if (!visible && D.count) text("No matching downloads. Try another filter or search.", L.muted, 0);
         if (!D.count) {
             bare_column(.width = BARE_GROW, .pad = { 40, 20, 20, 20 }, .gap = 8, .align = BARE_CENTER) {
                 ui_icon(IC_DOWNLOAD, 32, L.muted);
@@ -1132,19 +1366,48 @@ void ui_download_workspace(void) {
 /* The keys of the workspace when no field has the focus. True when one was used. */
 bool ui_download_keys(void) {
     if (!D.shown || S.open != SH_NONE) return false;
-    int i = -1;
-    for (int k = 0; k < D.count; k++) if (D.rows[k].id == D.sel) i = k;
-    if (bare_key_pressed(BARE_KEY_DOWN) && D.count) { D.sel = D.rows[i < 0 ? 0 : (i + 1 < D.count ? i + 1 : i)].id; return true; }
-    if (bare_key_pressed(BARE_KEY_UP) && D.count) { D.sel = D.rows[i <= 0 ? 0 : i - 1].id; return true; }
-    if (i < 0) return false;
-    RemoteDlEvent *e = &D.rows[i];
-    if (bare_key_pressed(BARE_KEY_SPACE)) { pause_or_resume(e); return true; }
-    if (bare_key_pressed(BARE_KEY_ENTER)) {
-        if (e->state == REMOTE_DL_FINISHED || e->state == REMOTE_DL_SEEDING) open_item(e);
-        else pause_or_resume(e);
+    bool ctrl_key = bare_key_down(BARE_KEY_CTRL);
+    if (ctrl_key && bare_key_pressed(BARE_KEY_V)) {
+        ui_cmd(UC_DL_PASTE, active_tab());
         return true;
     }
-    if (bare_key_pressed(BARE_KEY_DELETE)) { ask_remove(e->id); return true; }
+    if (ctrl_key && bare_key_pressed(BARE_KEY_C))
+        return ui_cmd(bare_key_down(BARE_KEY_SHIFT) ? UC_DL_PATH : UC_DL_LINK, active_tab());
+    bool up = bare_key_pressed(BARE_KEY_UP), down = bare_key_pressed(BARE_KEY_DOWN);
+    bool home = bare_key_pressed(BARE_KEY_HOME), end = bare_key_pressed(BARE_KEY_END);
+    if (ctrl_key && (up || down)) {
+        ui_cmd(up ? UC_DL_UP : UC_DL_DOWN, active_tab());
+        return true;
+    }
+    if (up || down || home || end) {
+        int step = up || end ? -1 : 1;
+        bool take = home || end || !D.sel;
+        for (int i = step > 0 ? 0 : D.count - 1; i >= 0 && i < D.count; i += step) {
+            if (!matches(&D.rows[i])) continue;
+            if (take) {
+                D.sel = D.rows[i].id;
+                int index = 0;
+                for (int j = 0; j < i; j++) if (matches(&D.rows[j])) index++;
+                bare_scroll_to(BARE_ID("dl_list"), -1, (float)(index > 2 ? index - 2 : 0) * 33, true);
+                break;
+            }
+            take = D.rows[i].id == D.sel;
+        }
+        return true;
+    }
+    RemoteDlEvent *e = row(D.sel);
+    if (!e || !matches(e)) return false;
+    if (ui_menu_key() || (bare_key_down(BARE_KEY_SHIFT) && bare_key_pressed(BARE_KEY_F10))) {
+        show_menu(e, bare_mouse());
+        return true;
+    }
+    if (bare_key_pressed(BARE_KEY_SPACE)) { if (toggle_label(e)) ui_cmd(UC_DL_TOGGLE, active_tab()); return true; }
+    if (bare_key_pressed(BARE_KEY_ENTER)) {
+        if (ctrl_key) ui_cmd(UC_DL_LOCATE, active_tab());
+        else activate(e);
+        return true;
+    }
+    if (bare_key_pressed(BARE_KEY_DELETE)) return ui_cmd(UC_DL_REMOVE, active_tab());
     return false;
 }
 
@@ -1457,13 +1720,15 @@ static void remove_sheet(void) {
     }
 }
 
-bool ui_download_sheet_open(void) { return S.open != SH_NONE; }
+bool ui_download_sheet_open(void) { return D.menu_id || S.open != SH_NONE; }
 
 void ui_download_sheet(void) {
     static bool was_down;
     bool down = bare_key_down(BARE_KEY_ESCAPE);
     escape = down && !was_down;
     was_down = down;
+    if (escape) D.menu_id = 0;
+    if (D.menu_id) { queue_menu(); return; }
     switch (S.open) {
     case SH_ADD: add_sheet(); break;
     case SH_CHOOSE: choose_sheet(); break;

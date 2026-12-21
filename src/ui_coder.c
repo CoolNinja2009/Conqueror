@@ -2392,22 +2392,26 @@ static void preview_log_state(const FsEntry *e, bool wants) {
     preview_log(e ? e->name : "-", cls, st);
 }
 
-static bool preview_wants_inner(Tab *t, const FsEntry *e, bool show, const wchar_t *copy, bool copy_busy) {
+static bool preview_wants_inner(Tab *t, const FsEntry *e, const wchar_t *explicit_path, bool show,
+                                const wchar_t *copy, bool copy_busy) {
     double now = bare_time();
     wchar_t path[ADDR_MAX];
     path[0] = 0;
     int cls = NAME_BINARY;
+    bool tree_mode = explicit_path && explicit_path[0];
     if (show && t && e && !fs_is_dir(e)) {
         cls = name_class(e);
         if (cls != NAME_BINARY) {
             if (copy) { wcsncpy(path, copy, ADDR_MAX - 1); path[ADDR_MAX - 1] = 0; }
+            else if (tree_mode) { wcsncpy(path, explicit_path, ADDR_MAX - 1); path[ADDR_MAX - 1] = 0; }
             else if (!t->arc) tab_entry_path(t, e, path, ADDR_MAX);
             else if (!copy_busy) cls = NAME_BINARY;   /* no copy: a large entry, or the copy failed */
         }
     }
     bool on = cls != NAME_BINARY;
     uint64_t eid = on ? e->id : 0;
-    bool moved = on != P.on || eid != P.eid || (on && t != P.tab);
+    bool path_diff = tree_mode && on && wcscmp(path, P.path) != 0;
+    bool moved = on != P.on || eid != P.eid || (on && t != P.tab) || path_diff;
     if (moved) {   /* the focus changed: the delays start now */
         P.on = on;
         P.eid = eid;
@@ -2450,7 +2454,7 @@ static bool preview_wants_inner(Tab *t, const FsEntry *e, bool show, const wchar
             }
         }
     }
-    if (moved) prefetch(t, e, false);
+    if (moved && !tree_mode) prefetch(t, e, false);
     if (P.sniff && W.loader) {
         EdLoad *r = edload_take(W.loader, P.sniff);
         if (r) {
@@ -2459,8 +2463,8 @@ static bool preview_wants_inner(Tab *t, const FsEntry *e, bool show, const wchar
             edload_free(r);
         }
     }
-    prefetch_take();
-    if (P.on && P.verdict != V_PENDING && !P.prefetched) {
+    if (!tree_mode) prefetch_take();
+    if (!tree_mode && P.on && P.verdict != V_PENDING && !P.prefetched) {
         P.prefetched = true;
         prefetch(t, e, true);
     }
@@ -2495,7 +2499,14 @@ static bool preview_wants_inner(Tab *t, const FsEntry *e, bool show, const wchar
 }
 
 bool ui_coder_preview_wants(Tab *t, const FsEntry *e, bool show, const wchar_t *copy, bool copy_busy) {
-    bool r = preview_wants_inner(t, e, show, copy, copy_busy);
+    bool r = preview_wants_inner(t, e, NULL, show, copy, copy_busy);
+    preview_log_state(e, r);
+    return r;
+}
+
+bool ui_coder_preview_wants_path(Tab *t, const FsEntry *e, const wchar_t *explicit_path, bool show,
+                                 const wchar_t *copy, bool copy_busy) {
+    bool r = preview_wants_inner(t, e, explicit_path, show, copy, copy_busy);
     preview_log_state(e, r);
     return r;
 }

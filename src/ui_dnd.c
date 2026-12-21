@@ -61,7 +61,8 @@ typedef struct Zone {
     bool bin;                     /* the Recycle Bin: a drop deletes (after the usual question) */
 } Zone;
 
-static Zone zones[2][ZONES];
+static Zone *zones[2];
+static int zone_cap[2];
 static int zone_n[2];
 static int zw;                  /* the set this frame writes; the other is the last complete one */
 static bool zw_dirty;
@@ -95,7 +96,13 @@ static void add_zone(BareId id, BareRect r, const wchar_t *dir, bool execute) {
         zone_n[w] = 0;
         zw_dirty = true;
     }
-    if (zone_n[w] >= ZONES) return;
+    if (zone_n[w] == zone_cap[w]) {
+        int cap = zone_cap[w] ? 2 * zone_cap[w] : ZONES;
+        Zone *next = realloc(zones[w], (size_t)cap * sizeof *next);
+        if (!next) return;
+        zones[w] = next;
+        zone_cap[w] = cap;
+    }
     wchar_t *d = w_dup(dir);
     if (!d) return;
     zones[w][zone_n[w]++] = (Zone){ id, r, d, execute };
@@ -720,18 +727,25 @@ void ui_dnd_start(Tab *t) {
 
 /* A folder of the sidebar: it can go to the Pinned section, or out as a shortcut. Never moved or copied: a slip
  * of the mouse must not move Documents. */
-void ui_dnd_start_folder(const wchar_t *path) {
+static void drag_path(const wchar_t *path, uint32_t allowed) {
     if (D.active || !path || !path[0]) return;
     wchar_t **list = calloc(1, sizeof *list);
     if (!list || !(list[0] = w_dup(path))) { free(list); return; }
     drag_clear();
     D.paths = list;
     D.count = 1;
-    D.allowed = PLAT_DROP_LINK;
+    D.allowed = allowed;
     D.active = true;
     D.internal = true;
     app.menu = MENU_NONE;
-    ui_dnd_log("start folder %ls", path);
+    ui_dnd_log("start path %ls", path);
+}
+
+void ui_dnd_start_folder(const wchar_t *path) { drag_path(path, PLAT_DROP_LINK); }
+void ui_dnd_start_path(const wchar_t *path, bool right) {
+    if (D.active) return;
+    drag_path(path, PLAT_DROP_COPY | PLAT_DROP_MOVE | PLAT_DROP_LINK);
+    if (D.internal) D.right = right;
 }
 
 static bool button_down(void) { return D.right ? plat_dnd_right_down() : plat_dnd_button_down(); }

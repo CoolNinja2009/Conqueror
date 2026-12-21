@@ -31,6 +31,7 @@ TEST(parse) {
     CHECK(s->has_ab && s->ahead == 2 && s->behind == 1);
     CHECK(!strncmp(s->oid, "1234567", 7));
     CHECK(s->count == 10);
+    CHECK(s->tracked_changes == 6 && s->staged == 3 && s->unstaged == 2 && s->conflicts == 1 && s->untracked == 2);
     CHECK(git_state(s, "src/main.c", false) == GIT_MODIFIED);
     CHECK(git_state(s, "src/deep/x.h", false) == GIT_MODIFIED);
     CHECK(git_state(s, "new file.txt", false) == GIT_ADDED);
@@ -64,6 +65,33 @@ TEST(parse) {
     s = git_parse("", 0);
     CHECK(s && s->count == 0 && git_state(s, "", true) == GIT_CLEAN);
     git_status_free(s);
+}
+
+TEST(large_status) {
+    const int sizes[] = { 100, 100000 };
+    for (int i = 0; i < 2; i++) {
+        int n = sizes[i], len = 0;
+        char *buf = malloc((size_t)n * 100);
+        CHECK(buf != NULL);
+        if (!buf) return;
+        for (int j = 0; j < n; j++)
+            len += snprintf(buf + len, 100, "1 MM N... 1 1 1 a b src/%d/sub/file%d", j % 10, j) + 1;
+        LARGE_INTEGER freq, start, parsed, end;
+        QueryPerformanceFrequency(&freq);
+        QueryPerformanceCounter(&start);
+        GitStatus *s = git_parse(buf, len);
+        QueryPerformanceCounter(&parsed);
+        CHECK(s && s->dir_count == 21 && s->staged == n && s->unstaged == n);
+        int hits = 0;
+        for (int j = 0; j < 100000; j++) hits += git_state(s, "", true) == GIT_MODIFIED;
+        QueryPerformanceCounter(&end);
+        CHECK(hits == 100000);
+        printf("  %d records: parse %.3f ms, 100000 root lookups %.3f ms\n", n,
+               (parsed.QuadPart - start.QuadPart) * 1000.0 / freq.QuadPart,
+               (end.QuadPart - parsed.QuadPart) * 1000.0 / freq.QuadPart);
+        git_status_free(s);
+        free(buf);
+    }
 }
 
 /* ---- a real repository ------------------------------------------------------------------------------------------- */
@@ -222,6 +250,7 @@ TEST(service) {
 int main(void) {
     fx_begin(L"git");
     RUN(parse);
+    RUN(large_status);
     git_init(on_wake);
     have_git = git_available();
     if (have_git) {

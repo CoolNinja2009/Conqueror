@@ -27,6 +27,44 @@ static size_t rec(char *buf, size_t len, const char *oid, const char *parents, c
 
 static const char *pool_str(const GitLog *l, uint32_t off) { return l->pool + off; }
 
+TEST(diff_pairs) {
+    GlPair pairs[16];
+    CHECK(gl_diff_pairs("@ --+ +@-++", 11, pairs) == 9);
+    CHECK(pairs[2].left == 2 && pairs[2].right == 4);
+    CHECK(pairs[3].left == 3 && pairs[3].right == -1);
+    CHECK(pairs[5].left == -1 && pairs[5].right == 6);
+    CHECK(pairs[6].left == 7 && pairs[6].right == 7);
+    CHECK(pairs[7].left == 8 && pairs[7].right == 9);
+    CHECK(pairs[8].left == -1 && pairs[8].right == 10);
+}
+
+TEST(snapshot_tree) {
+    static const char data[] = "040000 tree " H1 "\tsrc\0"
+                               "100644 blob " H2 "\tname\twith\nlines\0"
+                               "100755 blob " H3 "\tgo\0"
+                               "120000 blob " H4 "\tlink\0"
+                               "160000 commit " H5 "\tmodule\0";
+    GlTree t;
+    CHECK(gl_tree_parse(data, sizeof data - 1, &t));
+    CHECK(t.n == 5);
+    if (t.n == 5) {
+        CHECK(t.entries[0].folder && !strcmp(t.entries[0].oid, H1));
+        CHECK(!strcmp(t.entries[1].name, "name\twith\nlines"));
+        CHECK(t.entries[2].executable && t.entries[3].link && t.entries[4].submodule);
+    }
+    gl_tree_free(&t);
+    CHECK(!gl_tree_parse(data, sizeof data - 2, &t));
+    CHECK(!gl_tree_parse("100644 blob " H2 "\ta/b", sizeof("100644 blob " H2 "\ta/b"), &t));
+    CHECK(gl_tree_parse("", 0, &t) && !t.n);
+    gl_tree_free(&t);
+    char buf[512];
+    size_t len = rec(buf, 0, H1, H2 " " H3 " " H4, "A", "a", "1", "2", "", "octopus");
+    len = rec(buf, len, H2, "", "B", "b", "3", "4", "", "parent");
+    GitLog *l = gl_parse_log(buf, len, NULL);
+    CHECK(l && l->n == 2 && l->graph[0].boundary && l->graph[0].links == 1);
+    gl_free(l);
+}
+
 TEST(parse_log) {
     static char buf[4096];
     size_t len = 0;
@@ -44,6 +82,12 @@ TEST(parse_log) {
     CHECK(l != NULL);
     if (!l) return;
     CHECK(l->n == 5);                              /* two bad records are skipped */
+    CHECK(l->lanes == 2 && l->graph[0].links == 3 && l->graph[0].above == 0);
+    CHECK(l->graph[1].commit == 3 && l->graph[2].commit == 2);
+    CHECK(l->graph[2].lane == 1 && l->graph[2].links == 1 && l->graph[2].below == 1);
+    CHECK(l->graph[4].below == 0 && !l->graph[4].boundary);
+    CHECK(!strcmp(pool_str(l, l->c[4].parent_ids), H3 " " H4));
+    CHECK(!strcmp(pool_str(l, l->c[4].decorations), "HEAD -> main, origin/main"));
     CHECK(l->author_n == 3);                       /* unique by e-mail without case */
     /* Sorted by author time. The tie of H1 and H2 keeps the older commit first. */
     CHECK(!strcmp(l->c[0].oid, H1) && !strcmp(l->c[1].oid, H2));
@@ -245,6 +289,10 @@ TEST(lens) {
     for (int i = 0; i < N; i++) CHECK(tl_lens(bx[i], cx, 0.0f, R, &g) == bx[i] && g == 0.0f);
     CHECK(tl_lens(cx, cx, 1.0f, R, &g) == cx && g == 1.0f);
     /* The marks move apart: a mark near the cursor goes further away from it. */
+    for (int j = -100; j <= 100; j++) {
+        float x = cx + R * j / 100.0f;
+        CHECK(fabsf(tl_lens(x, cx, 1.0f, R, &g) - x) <= R * 0.05f);
+    }
     CHECK(tl_lens(cx + 10, cx, 1.0f, R, &g) > cx + 10);
     CHECK(tl_lens(cx - 10, cx, 1.0f, R, &g) < cx - 10);
     CHECK(tl_lens(cx + R, cx, 1.0f, R, &g) == cx + R);
@@ -528,6 +576,20 @@ TEST(real_exec) {
     CHECK(git_exec(small_repo, rp, 2, 10000, 4096, NULL, &o, err, (int)sizeof err));
     CHECK(o.code == 0 && o.len == 41 && hex40(o.data) && o.data[40] == '\n' && o.data[41] == 0);
     git_output_free(&o);
+    const wchar_t *ls[] = { L"--no-lazy-fetch", L"ls-tree", L"-z", L"HEAD~1" };
+    CHECK(git_exec(small_repo, ls, countof(ls), 10000, 4096, NULL, &o, err, sizeof err));
+    GlTree tree = { 0 };
+    CHECK(!o.code && gl_tree_parse(o.data, o.len, &tree) && tree.n == 2);
+    git_output_free(&o);
+    if (tree.n == 2) {
+        wchar_t oid[41];
+        w_from_u8(oid, 41, tree.entries[0].oid, -1);
+        const wchar_t *blob[] = { L"--no-lazy-fetch", L"cat-file", L"blob", oid };
+        CHECK(git_exec(small_repo, blob, countof(blob), 10000, 4096, NULL, &o, err, sizeof err));
+        CHECK(!o.code && !strcmp(o.data, "one\ntwo\n"));
+        git_output_free(&o);
+    }
+    gl_tree_free(&tree);
     const wchar_t *bad[] = { L"log", L"--no-such-option-for-a-test" };
     CHECK(git_exec(small_repo, bad, 2, 10000, 4096, NULL, &o, err, (int)sizeof err));   /* git ran */
     CHECK(o.code != 0);
@@ -657,7 +719,20 @@ TEST(log_service) {
         uint64_t b0 = GetTickCount64();
         git_log_want(big_repo, false);
         GitLog *b = wait_log(big_repo, &failed, 30000);
-        CHECK(b && !failed && b->n == 20000);
+        CHECK(b && !failed && b->n == GIT_PAGE_SIZE && b->more);
+        for (int page = 1; b && page <= 3; page++) {
+            char first[41];
+            strcpy(first, b->c[0].oid);
+            CHECK(git_log_page(1) == page);
+            for (int i = 0; i < 500; i++) {
+                git_tick();
+                b = git_log_get(big_repo, &failed);
+                if (failed || (b && b->page == page)) break;
+                Sleep(10);
+            }
+            CHECK(b && b->n == GIT_PAGE_SIZE && b->page == page && b->more == (page < 3));
+            CHECK(b && gl_find(b, first) < 0);
+        }
         printf("  pass 1 of the big root: %llu ms\n", (unsigned long long)(GetTickCount64() - b0));
         /* git_quit during a pass 1 returns soon */
         git_log_want(big_repo, true);
@@ -732,6 +807,8 @@ TEST(detail_and_changes) {
 static void on_wake(void) {}
 
 int main(void) {
+    RUN(diff_pairs);
+    RUN(snapshot_tree);
     RUN(parse_log);
     RUN(shortstat);
     RUN(mark_height);

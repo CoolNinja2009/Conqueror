@@ -9,6 +9,9 @@
  * The model (the time scale, the lens, the hit test, the motion) is pure, in gitlog.c. The log comes from the log
  * service of git.c. This file asks for frames only while something moves. */
 #include "ui_timeline.h"
+#include "ui_commands.h"
+#include "plat/plat_proc.h"
+#include "plat/plat_ui.h"
 #include "db.h"
 #include "git.h"
 #include "gitedit.h"
@@ -17,6 +20,7 @@
 #include "ui_gitdiff.h"
 #include "util.h"
 #include "plat/plat_file.h"
+#include "plat/plat_shell.h"
 #include "plat/plat_time.h"
 #include "timeline_shaders.h"
 
@@ -30,6 +34,7 @@
 #define STRIP_H 56.0f      /* the height of the strip */
 #define OVER 12.0f         /* the canvas goes this far above and below the axis */
 #define PAD_L 14.0f        /* the time scale starts this far from the left of the axis */
+#define NOW_GAP 16.0f      /* Keep the changes dot clear of HEAD even across years of history. */
 #define PAD_R 28.0f        /* and ends this far from the right, so the Now dot is not at the edge */
 #define LINE_DY 6.0f       /* the line is this far below the centre of the axis */
 #define LENS_R 120.0f
@@ -55,7 +60,7 @@ static struct {
 
     /* the repository and its log */
     wchar_t root[1024];
-    char statkey[400];
+    char statkey[640];
     char root_key[1200];             /* "timeline.range:<root>" */
     uint64_t gen;                    /* the generation of the log that the arrays are for */
     bool failed;
@@ -129,6 +134,11 @@ static struct {
     BareRect strip_rect;             /* where the panel grows from */
     int selected;                    /* the selected commit: an index, TL_NOW, or -1 */
     char sel_oid[41];
+    bool finding, no_match;
+    bool graph, graph_scroll;
+    int find_focus;
+    char find_text[160], find_query[160];
+    int find_at, find_left, find_step;
     int author_filter;               /* the author whose marks stay bright, -1 for none */
     int *auth_count;
     int auth_cap;
@@ -138,13 +148,16 @@ static struct {
     int live_cap;
     bool live_on;
     uint64_t t_scope, scope_gen;
+    char history_from[41], history_path[1536];
+    int history_count;
     bool edit_after_open;            /* "Edit message" in the menu: start the edit when the message is read */
 
     /* the commit edits (gitedit.c) */
-    int edit;                        /* ED_NONE, ED_MESSAGE, ED_AUTHOR, ED_SQUASH */
+    int edit;                        /* ED_NONE, ED_MESSAGE, ED_AUTHOR, ED_SQUASH, ED_BRANCH, ED_TAG, ED_EXPORT */
     char ed_oid[41];
     char ed_msg[GE_MSG_MAX], ed_name[256], ed_email[256];
-    char ed_err[320];
+    char ed_date[32], ed_err[320], export_oid[41];
+    wchar_t export_dir[2048];
     bool ed_focus;                   /* give the field the focus in the next frame */
     uint64_t t_squash;               /* the message of the first parent, for a squash */
     GeJob *job;
@@ -152,7 +165,7 @@ static struct {
     GeCheck chk;
     bool confirm;                    /* the confirm sheet is open */
     struct { GeResult r; char old_oid[41]; } undo[GE_UNDO_KEEP];
-    int undo_n;
+    int undo_n, undo_count;
     bool reselect;                   /* a new log: select TL.sel_oid in the diff columns too */
     char vt[200];                    /* the toast of the large view */
     double vt_at;
@@ -167,6 +180,15 @@ static struct {
 } TL = { .focus = -1, .kfocus = -1, .peek_cand = -1, .peek = -1, .selected = -1, .author_filter = -1 };
 
 /* ---- small helpers ------------------------------------------------------------------------------------------ */
+
+static struct {
+    GePanel form;
+    GeJob *job;
+    bool open, loaded, review;
+    char source[1024], provider[512];
+    char draft_key[4352], original[GE_TEXT_CAP], saved[GE_TEXT_CAP];
+    bool draft;
+} tools;
 
 #define FLASH_S 0.6   /* the flash of one mark, in seconds */
 
@@ -225,12 +247,32 @@ static BareColor author_color(const GitLog *log, int i) {
     return BARE_RGB(rgb[0], rgb[1], rgb[2]);
 }
 
+enum { HUE_CHANGE = 1, HUE_TAG = 6, HUE_MERGE = 9, HUE_LOCAL = 11 };
+
+static BareColor status_color(int hue) {
+    if (app.high_contrast) return L.text;
+    uint8_t rgb[3];
+    gl_palette(hue, L.dark, rgb);
+    return BARE_RGB(rgb[0], rgb[1], rgb[2]);
+}
+
+static BareColor now_color(void) {
+    return TL.mod_n + TL.new_n ? status_color(HUE_CHANGE) : L.muted;
+}
+
+static BareColor mark_color(const GitLog *log, int i) {
+    int flags = log->c[i].flags;
+    if (flags & GL_MERGE) return status_color(HUE_MERGE);
+    if (flags & GL_UNPUSHED) return status_color(HUE_LOCAL);
+    return author_color(log, i);
+}
+
 static BareColor focus_color(const GitLog *log, int i) {
     if (app.high_contrast) {
         const BareContrast *c = shell_contrast();
         return c ? c->highlight : L.accent;
     }
-    return author_color(log, i);
+    return mark_color(log, i);
 }
 
 /* ---- the setting and the saved view ------------------------------------------------------------------------- */
@@ -316,10 +358,17 @@ static void first_view(const GitLog *log) {
 
 /* ---- the repository and the log ----------------------------------------------------------------------------- */
 
+static const wchar_t *tab_dir(const Tab *t, wchar_t *buf, int cap) {
+    if (t && t == active_tab() && ui_tools_map_shown() && ui_tools_map_zoomed_dir(buf, cap)) return buf;
+    return t ? t->path : NULL;
+}
+
 static bool tab_root(const Tab *t, wchar_t *root, int cap) {
-    if (!t || t->kind != LOC_DIR || !t->path || t->arc || t->remote || tab_searching(t)) return false;
+    wchar_t buf[ADDR_MAX];
+    const wchar_t *dir = tab_dir(t, buf, (int)countof(buf));
+    if (!t || t->kind != LOC_DIR || !dir || t->arc || t->remote || tab_searching(t)) return false;
     if (!git_available()) return false;
-    return git_root_of(t->path, root, cap);
+    return git_root_of(dir, root, cap);
 }
 
 bool ui_timeline_in_repo(const Tab *t) {
@@ -343,6 +392,10 @@ static bool grow_arrays(int n) {
 
 static void on_new_log(const GitLog *log) {
     TL.gen = log->gen;
+    TL.lo = TL.hi = 0;
+    TL.graph_scroll = true;
+    TL.find_left = 0;
+    TL.no_match = false;
     TL.author_filter = -1;   /* the author indexes of the new log are not the same */
     if (TL.selected >= 0) TL.selected = TL.sel_oid[0] ? gl_find(log, TL.sel_oid) : -1;
     if (TL.reselect && TL.sel_oid[0]) {
@@ -350,12 +403,12 @@ static void on_new_log(const GitLog *log) {
         if (i >= 0) {
             TL.selected = i;
             TL.reselect = false;
-            if (TL.big) ui_gitdiff_select(TL.root, log->c[i].oid, log->c[i].parents);
+            if (TL.big) ui_gitdiff_select(TL.root, log->c[i].oid, log->c[i].parents, false);
         }
     }
     TL.flash_on = false;
     TL.live_on = false;
-    if (TL.scope_folder) scope_ask();
+    if (TL.scope_folder || TL.history_from[0]) scope_ask();
     TL.focus = TL.kfocus = TL.peek = TL.peek_cand = -1;
     TL.peek_on = false;
     if (TL.menu == MENU_MARK) TL.menu = MENU_NONE_;
@@ -380,7 +433,9 @@ static void on_new_log(const GitLog *log) {
 /* The key of the status of the root: a new commit, branch, upstream or ahead count reads the log again. */
 static void check_status(const Tab *t) {
     char rel[1024];
-    const GitStatus *st = git_folder(t->path, rel, (int)sizeof rel);
+    wchar_t buf[ADDR_MAX];
+    const wchar_t *dir = tab_dir(t, buf, (int)countof(buf));
+    const GitStatus *st = dir ? git_folder(dir, rel, (int)sizeof rel) : NULL;
     snprintf(TL.tab_rel, sizeof TL.tab_rel, "%s", rel);
     if (TL.scope_folder && strcmp(TL.scope_rel, rel)) {   /* the tab went to another folder */
         snprintf(TL.scope_rel, sizeof TL.scope_rel, "%s", rel);
@@ -391,12 +446,7 @@ static void check_status(const Tab *t) {
     snprintf(key, sizeof key, "%s|%s|%s|%d|%d", st->oid, st->branch, st->upstream, st->ahead, st->behind);
     if (TL.statkey[0] && strcmp(key, TL.statkey)) git_log_want(TL.root, true);
     snprintf(TL.statkey, sizeof TL.statkey, "%s", key);
-    int mod = 0, add = 0;
-    for (int i = 0; i < st->count; i++) {
-        int s = st->items[i].state;
-        if (s == GIT_UNTRACKED) add++;
-        else if (s == GIT_MODIFIED || s == GIT_DELETED || s == GIT_RENAMED || s == GIT_ADDED || s == GIT_CONFLICT) mod++;
-    }
+    int mod = st->tracked_changes, add = st->untracked;
     if (TL.counts_known && (mod != TL.mod_n || add != TL.new_n) && !app_reduced_motion()) TL.pulse_at = bare_time();
     TL.mod_n = mod, TL.new_n = add;
     TL.counts_known = true;
@@ -562,7 +612,7 @@ static bool layout_marks(const GitLog *log) {
     float k = TL.ax.k, cx = TL.cx;
     if (TL.kactive && !TL.hover) {   /* the keyboard focus mark holds the lens */
         if (TL.kfocus >= 0 && TL.kfocus < log->n) cx = PAD_L + (float)((log->c[TL.kfocus].at - v.t0) * ppm);
-        else if (TL.kfocus == TL_NOW) cx = PAD_L + (float)((TL.now - v.t0) * ppm);
+        else if (TL.kfocus == TL_NOW) cx = PAD_L + NOW_GAP + (float)((TL.now - v.t0) * ppm);
     }
     TL.cx = cx;
     bool growing = false;
@@ -575,14 +625,14 @@ static bool layout_marks(const GitLog *log) {
         TL.g[i] = g;
         float kg = k * g;
         if (c->flags & GL_MERGE) {
-            TL.w[i] = TL.h[i] = 4 + 6 * kg;
+            TL.w[i] = TL.h[i] = 4 + 1.2f * kg;
         } else {
-            float h = mark_rest_h(log, i, &growing) * (1 + 2.0f * kg);
+            float h = mark_rest_h(log, i, &growing) * (1 + 0.24f * kg);
             TL.h[i] = fminf(h, TL.in_big ? 90.0f : TL.rect.h + 2 * OVER - 4);
-            TL.w[i] = ((c->flags & GL_UNPUSHED) ? 3.0f : 1.5f) + 3.5f * kg;
+            TL.w[i] = ((c->flags & GL_UNPUSHED) ? 3.0f : 1.5f) + 0.7f * kg;
         }
     }
-    TL.now_bx = PAD_L + (float)((TL.now - v.t0) * ppm);
+    TL.now_bx = PAD_L + NOW_GAP + (float)((TL.now - v.t0) * ppm);
     TL.now_x = tl_lens(TL.now_bx, cx, k, LENS_R, &TL.now_g);
     TL.now_live = TL.now_x > -8 && TL.now_x < TL.rect.w + 8;
 
@@ -661,7 +711,7 @@ static bool chip(BareId id, const char *label, bool dot, BareRect *rect) {
              .focusable = true, .a11y = { .role = BARE_ROLE_BUTTON, .label = label }) {
         clicked = bare_this().clicked;
         if (rect) *rect = bare_this().rect;
-        if (dot) bare_box(.width = 6, .height = 6, .radius = 3, .color = L.accent, .passthrough = true);
+        if (dot) bare_box(.width = 6, .height = 6, .radius = 3, .color = now_color(), .passthrough = true);
         bare_text(label, .font = app.font, .size = 12, .color = L.text, .nowrap = true);
         if (!dot) ui_icon(IC_CHEVRON_D, 10, L.muted);
     }
@@ -741,20 +791,141 @@ static void strip_body(Tab *t, GitLog *log) {
     strip_items(t, log, false);
 }
 
+/* A shallow clone has its own index and objects. Keep the return path in the app database
+ * so Back to latest also works after a restart. Never delete a copy that the user can edit. */
+static struct {
+    uint64_t ticket;
+    uint32_t uid, nav;
+    wchar_t dest[1024];
+    char from[ADDR_MAX * 3];
+} copy_job;
+
+static bool copy_key(const wchar_t *root, char *key, int cap) {
+    const char prefix[] = "timeline.copy:";
+    int n = (int)sizeof prefix - 1;
+    memcpy(key, prefix, n);
+    return u8_from_w(key + n, cap - n, root, -1) > 0;
+}
+
+static bool copy_origin(const wchar_t *root, wchar_t *path) {
+    char key[3100], value[ADDR_MAX * 3];
+    return copy_key(root, key, sizeof key) && db_get_text(key, value, sizeof value)
+        && w_from_u8(path, ADDR_MAX, value, -1) > 0;
+}
+
+static bool open_copy(Tab *t) {
+    GitLog *log = cur_log();
+    wchar_t root[1024], temp[1024], name[96], rev[96];
+    int i = TL.selected;
+    if (copy_job.ticket || TL.job || TL.edit) return false;
+    if (!TL.big || !log || i < 0 || i >= log->n || !tab_root(t, root, countof(root)) || wcscmp(root, TL.root)) {
+        app_toast("Select a commit in the Git timeline first.");
+        return false;
+    }
+    const char *oid = log->c[i].oid;
+    swprintf(name, countof(name), L"Conqueror-%.10hs-%llu", oid, (unsigned long long)plat_ticks_ms());
+    swprintf(rev, countof(rev), L"--revision=%hs", oid);
+    wchar_t buf[ADDR_MAX];
+    const wchar_t *dir = tab_dir(t, buf, (int)countof(buf));
+    if (!dir || !plat_temp_dir(temp, countof(temp)) || !path_join(copy_job.dest, countof(copy_job.dest), temp, name)
+        || !u8_from_w(copy_job.from, sizeof copy_job.from, dir, -1) || !plat_make_dir(copy_job.dest)) {
+        app_toast("Could not create a temporary folder. Check the permissions and free space.");
+        return false;
+    }
+    const wchar_t *args[] = { L"-c", L"core.hooksPath=NUL", L"clone", L"--quiet", L"--no-local",
+                              L"--depth=1", L"--no-tags", L"--no-recurse-submodules", rev, L"--", L".", copy_job.dest };
+    copy_job.uid = t->uid;
+    copy_job.nav = t->nav;
+    copy_job.ticket = git_query(root, args, countof(args), 65536);
+    if (!copy_job.ticket) {
+        plat_remove_dir(copy_job.dest);
+        app_toast("Could not start the copy. Try again.");
+        return false;
+    }
+    bare_wake();
+    return true;
+}
+
+static void copy_tick(void) {
+    GitOutput out = { 0 };
+    bool failed = false;
+    if (!copy_job.ticket || !git_query_take(copy_job.ticket, &out, &failed)) return;
+    copy_job.ticket = 0;
+    bool ok = !failed && !out.code;
+    git_output_free(&out);
+    if (!ok) {
+        plat_remove_dir(copy_job.dest);   /* Only removes an empty folder. */
+        app_toast("Could not open the copy. Check free space and Git support for clone --revision.");
+        return;
+    }
+    char key[3100];
+    if (copy_key(copy_job.dest, key, sizeof key)) db_set_text(key, copy_job.from);
+    Tab *t = app_tab_by_uid(copy_job.uid);
+    if (t && t->nav == copy_job.nav) {
+        if (t == active_tab()) big_close(true);
+        app_new_tab(LOC_DIR, copy_job.dest, true);
+    } else app_toast("The tab changed. The commit copy is in the temporary folder.");
+}
+
+static bool back_latest(Tab *t) {
+    wchar_t root[1024], path[ADDR_MAX];
+    if (!tab_root(t, root, countof(root)) || !copy_origin(root, path)) {
+        app_toast("Open a commit copy first.");
+        return false;
+    }
+    uint32_t attr = plat_attrs(path);
+    if (attr == PLAT_ATTR_INVALID || !(attr & PLAT_ATTR_DIRECTORY)) {
+        app_toast("Cannot find the original folder. Check its location.");
+        return false;
+    }
+    tab_go(t, LOC_DIR, path, NULL);
+    return true;
+}
+
 void ui_timeline_strip(Tab *t) {
     TL.frame++;
-    wchar_t root[1024];
-    if (!ui_timeline_on() || !tab_root(t, root, 1024)) {
+    ui_git_tick();
+    if (!tools.open && tools.job && ge_job_done(tools.job)) {
+        ge_job_free(tools.job);
+        tools.job = NULL;
+    }
+    if (copy_job.ticket) {
+        ui_git_tick();
+        copy_tick();
+    }
+    wchar_t root[1024], origin[ADDR_MAX];
+    bool repo = tab_root(t, root, countof(root));
+    const wchar_t *leaf = repo ? path_leaf(root) : L"";
+    bool copy = !wcsncmp(leaf, L"Conqueror-", 10) && copy_origin(root, origin);
+    if (copy || !ui_timeline_on() || !repo) {
+        tools.open = false;
         TL.kactive = false;
         if (TL.big || TL.bigp > 0) big_close(true);
+        if (copy) {
+            char label[128];
+            snprintf(label, sizeof label, "Temporary copy at %.10ls", leaf + 10);
+            bare_row(.width = BARE_GROW, .height = 44, .pad = { 0, 12, 0, 12 }, .gap = 12,
+                     .align = BARE_CENTER, .color = L.bar) {
+                if (ui_button(BARE_ID("tl_latest"), IC_BACK, "Back to latest", true, true).clicked)
+                    ui_cmd(UC_BACK_LATEST, t);
+                bare_text(label, .font = app.font_semibold, .size = 13, .color = L.text, .nowrap = true);
+                bare_text("Edits stay in this copy.", .font = app.font, .size = 12, .color = L.muted, .nowrap = true);
+            }
+        }
         return;
     }
     ui_git_tick();
     TL.now = (double)time(NULL);
     if (wcscmp(root, TL.root)) {   /* another repository */
+        TL.history_from[0] = TL.history_path[0] = 0;
+        tools.open = false;
+        TL.undo_n = TL.undo_count = 0;
+        TL.vt[0] = 0;
+        edit_cancel();
         wcscpy(TL.root, root);
         make_root_key();
         TL.statkey[0] = 0;
+        TL.mod_n = TL.new_n = 0;
         TL.view_set = false;
         TL.gen = 0;
         TL.counts_known = false;
@@ -868,7 +1039,7 @@ static void build_shapes(const GitLog *log) {
             float x = TL.x[i];
             if (i == TL.focus || x < -12 || x > W + 12 || !in_scope(i)) continue;
             const GitCommit *c = &log->c[i];
-            BareColor col = author_color(log, i);
+            BareColor col = mark_color(log, i);
             float a = hc ? 1.0f : 0.8f;
             if (TL.author_filter >= 0 && c->author != TL.author_filter) a = 0.14f;
             if (c->flags & GL_MERGE) shape(SH_DOT, x, ly, TL.w[i], TL.h[i], col, a, 0, 0, 0);
@@ -897,15 +1068,15 @@ static void build_shapes(const GitLog *log) {
             if (!(log->c[i].flags & GL_TAG) || !in_scope(i)) continue;
             float x = TL.x[i];
             if (x < -8 || x > W + 8) continue;
-            shape(SH_DIAMOND, x, ly - TL.h[i] * 0.5f - 6, 7, 8, L.text, hc ? 1 : 0.9f, 0, 0, 0);
+            shape(SH_DIAMOND, x, ly - TL.h[i] * 0.5f - 6, 7, 8, status_color(HUE_TAG), hc ? 1 : 0.9f, 0, 0, 0);
         }
     }
     /* 4. the Now dot */
     if (TL.now_live) {
         bool changes = TL.mod_n + TL.new_n > 0;
-        float r = (changes ? 3.5f : 2.5f) + 3 * k * TL.now_g;
+        float r = (changes ? 3.5f : 2.5f) + 0.75f * k * TL.now_g;
         if (TL.in_big && TL.selected == TL_NOW) shape(SH_RING, TL.now_x, ly, 2 * r + 9, 2 * r + 9, L.accent, 1, 2, 0, 0);
-        BareColor c = changes ? L.accent : L.muted;
+        BareColor c = now_color();
         if (TL.focus == TL_NOW && hc) c = shell_contrast() ? shell_contrast()->highlight : L.accent;
         shape(SH_DOT, TL.now_x, ly, 2 * r, 2 * r, c, changes ? 0.95f : 0.7f, 0, 0, 0);
     }
@@ -915,10 +1086,10 @@ static void build_shapes(const GitLog *log) {
     if (!hc) {
         if (log && TL.focus >= 0 && TL.focus < log->n) {
             int i = TL.focus;
-            shape(SH_GLOW, TL.x[i], ly, TL.w[i], TL.h[i], author_color(log, i), L.liquid ? 0.55f : 0.4f, 0, 12, 0);
+            shape(SH_GLOW, TL.x[i], ly, TL.w[i], TL.h[i], mark_color(log, i), L.liquid ? 0.55f : 0.4f, 0, 12, 0);
         }
         if (k > 0.01f) shape(SH_BRIGHT, TL.cx, ly, 160, 1.5f, L.accent, 0.35f * k, 0, 0, 0);
-        if (TL.now_live && TL.focus == TL_NOW) shape(SH_GLOW, TL.now_x, ly, 8, 8, L.accent, 0.5f, 0, 10, 0);
+        if (TL.now_live && TL.focus == TL_NOW) shape(SH_GLOW, TL.now_x, ly, 8, 8, now_color(), 0.5f, 0, 10, 0);
         if (TL.flash_on && log && TL.flash && TL.flash_cap >= log->n) {   /* the commits with a new hash, one after the other */
             double ft = bare_time() - TL.flash_t0, step = TL.flash_n > 1 ? fmin(0.03, 1.2 / TL.flash_n) : 0;
             for (int i = TL.lo; i < TL.hi; i++) {
@@ -933,7 +1104,7 @@ static void build_shapes(const GitLog *log) {
         double ph = bare_time() - TL.pulse_at;
         if (TL.pulse_at > 0 && ph >= 0 && ph < 2.1 && TL.now_live) {
             float p = (float)fmod(ph, 0.7) / 0.7f, r = 3.5f + 2 + p * 12;
-            shape(SH_RING, TL.now_x, ly, 2 * r, 2 * r, L.accent, 0.55f * (1 - p), 1.5f, 0, 0);
+            shape(SH_RING, TL.now_x, ly, 2 * r, 2 * r, now_color(), 0.55f * (1 - p), 1.5f, 0, 0);
         }
     }
 }
@@ -980,7 +1151,7 @@ static void boxes(const GitLog *log) {
             if (x < -8 || x > TL.rect.w + 8 || !in_scope(i)) continue;
             drawn++;
             bool f = i == TL.focus;
-            BareColor c = with_alpha(f ? focus_color(log, i) : author_color(log, i), f ? 1 : 0.8f);
+            BareColor c = with_alpha(f ? focus_color(log, i) : mark_color(log, i), f ? 1 : 0.8f);
             bare_box(.position = BARE_ABSOLUTE, .x = x - TL.w[i] * 0.5f, .y = ly - TL.h[i] * 0.5f, .width = TL.w[i],
                      .height = TL.h[i], .radius = TL.w[i] * 0.5f, .color = c, .passthrough = true,
                      .shadow = f ? (BareShadow){ 0, 0, 12, 0, with_alpha(c, 0.45f) } : (BareShadow){ 0 });
@@ -989,7 +1160,7 @@ static void boxes(const GitLog *log) {
             bool ch = TL.mod_n + TL.new_n > 0;
             float r = ch ? 3.5f : 2.5f;
             bare_box(.position = BARE_ABSOLUTE, .x = TL.now_x - r, .y = ly - r, .width = 2 * r, .height = 2 * r,
-                     .radius = r, .color = ch ? L.accent : L.muted, .passthrough = true);
+                     .radius = r, .color = now_color(), .passthrough = true);
         }
     }
 }
@@ -1112,9 +1283,9 @@ static void peek_commit(const GitLog *log, int i) {
             }
         }
         if (c->flags & GL_UNPUSHED)
-            bare_row(.height = 18, .pad = { 0, 7, 0, 7 }, .radius = 9, .color = with_alpha(L.accent, 0.16f),
+            bare_row(.height = 18, .pad = { 0, 7, 0, 7 }, .radius = 9, .color = with_alpha(status_color(HUE_LOCAL), 0.16f),
                      .align = BARE_CENTER) {
-                bare_text("Not pushed", .font = app.font, .size = 10.5f, .color = L.accent, .nowrap = true);
+                bare_text("Not pushed", .font = app.font, .size = 10.5f, .color = status_color(HUE_LOCAL), .nowrap = true);
             }
     }
 }
@@ -1161,7 +1332,7 @@ static void peek_card(const GitLog *log) {
             else
                 snprintf(s, sizeof s, "No changes that are not committed");
             bare_row(.gap = 8, .align = BARE_CENTER) {
-                bare_box(.width = 8, .height = 8, .radius = 4, .color = TL.mod_n + TL.new_n ? L.accent : L.muted);
+                bare_box(.width = 8, .height = 8, .radius = 4, .color = now_color());
                 bare_text("Now", .font = app.font_semibold, .size = 13, .color = L.text, .nowrap = true);
             }
             bare_text(s, .font = app.font, .size = 12.5f, .color = L.text, .nowrap = true);
@@ -1200,7 +1371,7 @@ static void menu(const GitLog *log) {
         TL.menu = MENU_NONE_;
         return;
     }
-    float w = 220, h = TL.menu == MENU_MARK ? 134.0f : TL.menu == MENU_EMPTY ? 231.0f : 192.0f;
+    float w = 220, h = TL.menu == MENU_MARK ? 230.0f : TL.menu == MENU_EMPTY ? 231.0f : 192.0f;
     float x = clampf(TL.menu_x, 8, app.win.x - 8 - w), y = clampf(TL.menu_y, 8, app.win.y - 8 - h);
     int pick = -2;
     bare_column(.id = BARE_ID("tl_menu"), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = w, .padding = 6,
@@ -1212,6 +1383,9 @@ static void menu(const GitLog *log) {
             if (menu_row(BARE_ID("tl_m_hash"), "Copy hash", false)) pick = 101;
             if (menu_row(BARE_ID("tl_m_msg"), "Copy message", false)) pick = 102;
             if (menu_row(BARE_ID("tl_m_edit"), "Edit message", false)) pick = 103;
+            if (menu_row(BARE_ID("tl_m_branch"), "Create branch", false)) pick = 104;
+            if (menu_row(BARE_ID("tl_m_tag"), "Create tag", false)) pick = 105;
+            if (menu_row(BARE_ID("tl_m_history"), "Show ancestors", false)) pick = 106;
         } else {
             for (int r = 0; r < R_COUNT; r++)
                 if (menu_row(BARE_IDI("tl_m_range", r), range_name[r], !TL.custom && TL.range == r)) pick = r;
@@ -1231,6 +1405,14 @@ static void menu(const GitLog *log) {
         else if (pick == 101) { bare_set_clipboard(log->c[mark].oid); app_toast("Hash copied"); }
         else if (pick == 102) { bare_set_clipboard(pool(log, log->c[mark].subject)); app_toast("Message copied"); }
         else if (pick == 103) { ui_timeline_open(mark); TL.edit_after_open = true; }
+        else if (pick == 106) {
+            ui_timeline_open(mark);
+            ui_cmd(UC_GIT_ANCESTRY, active_tab());
+        }
+        else if (pick == 104 || pick == 105) {
+            ui_timeline_open(mark);
+            ui_cmd(pick == 104 ? UC_GIT_BRANCH : UC_GIT_TAG, active_tab());
+        }
     }
 }
 
@@ -1255,11 +1437,35 @@ static void scope_ask(void) {
     git_query_forget(TL.t_scope);
     TL.t_scope = 0;
     TL.live_on = false;
-    if (!TL.scope_folder || !TL.root[0]) return;
-    wchar_t rel[1024];
-    w_from_u8(rel, 1024, TL.scope_rel[0] ? TL.scope_rel : ".", -1);
-    const wchar_t *a[] = { L"rev-list", L"HEAD", L"--", rel };
-    TL.t_scope = git_query(TL.root, a, 4, (size_t)16 << 20);
+    TL.history_count = 0;
+    if (!TL.root[0]) return;
+    if (TL.history_from[0]) {
+        wchar_t oid[41], path[1536];
+        w_from_u8(oid, 41, TL.history_from, -1);
+        if (TL.history_path[0]) {
+            if (!w_from_u8(path, countof(path), TL.history_path, -1)) {
+                TL.history_from[0] = 0;
+                app_toast("Git cannot read this path.");
+                return;
+            }
+            const wchar_t *a[] = { L"--no-lazy-fetch", L"log", L"--no-ext-diff", L"--no-textconv", L"--follow",
+                                   L"--format=%H", L"-n", L"50000", oid, L"--", path };
+            TL.t_scope = git_query(TL.root, a, countof(a), (size_t)4 << 20);
+        } else {
+            const wchar_t *a[] = { L"--no-lazy-fetch", L"rev-list", L"-n", L"50000", oid, L"--" };
+            TL.t_scope = git_query(TL.root, a, countof(a), (size_t)4 << 20);
+        }
+    } else {
+        if (!TL.scope_folder) return;
+        wchar_t rel[1024];
+        w_from_u8(rel, 1024, TL.scope_rel[0] ? TL.scope_rel : ".", -1);
+        const wchar_t *a[] = { L"rev-list", L"HEAD", L"--branches", L"--remotes", L"--tags", L"--", rel };
+        TL.t_scope = git_query(TL.root, a, countof(a), (size_t)16 << 20);
+    }
+    if (!TL.t_scope) {
+        TL.history_from[0] = 0;
+        app_toast("Git could not start the history search.");
+    }
     TL.scope_gen = TL.gen;
     bare_wake();
 }
@@ -1278,12 +1484,12 @@ static void scope_tick_all(GitLog *log) {
         if (TL.live && log->n <= TL.live_cap) {
             memset(TL.live, 0, (size_t)log->n);
             const char *s = o.data, *end = o.data + o.len;
-            while (s + 40 <= end) {
+            while (end - s >= 40) {
                 char oid[41];
                 memcpy(oid, s, 40);
                 oid[40] = 0;
                 int i = gl_find(log, oid);
-                if (i >= 0) TL.live[i] = 1;
+                if (i >= 0 && !TL.live[i]) { TL.live[i] = 1; TL.history_count++; }
                 const char *nl = memchr(s, '\n', (size_t)(end - s));
                 if (!nl) break;
                 s = nl + 1;
@@ -1292,12 +1498,18 @@ static void scope_tick_all(GitLog *log) {
             TL.drawn = 0;
         }
     }
+    if (!TL.live_on && TL.history_from[0] && log && TL.scope_gen == log->gen) {
+        TL.history_from[0] = TL.history_path[0] = 0;
+        app_toast("Git could not load this history. Check the local objects.");
+    }
     git_output_free(&o);
     bare_wake();
 }
 
 static void set_scope(bool folder) {
-    if (folder == TL.scope_folder) return;
+    if (folder == TL.scope_folder && !TL.history_from[0]) return;
+    TL.history_from[0] = TL.history_path[0] = 0;
+    TL.find_left = 0;
     TL.scope_folder = folder;
     snprintf(TL.scope_rel, sizeof TL.scope_rel, "%s", TL.tab_rel);
     scope_ask();
@@ -1306,7 +1518,15 @@ static void set_scope(bool folder) {
 }
 
 static void big_close(bool now) {
-    if (!TL.job) edit_cancel();
+    if (TL.job || (tools.open && tools.job)) return;
+    tools.open = false;
+    edit_cancel();
+    if (TL.history_from[0]) set_scope(false);
+    TL.finding = TL.no_match = false;
+    TL.find_focus = 0;
+    TL.find_left = 0;
+    TL.find_text[0] = TL.find_query[0] = 0;
+    TL.graph = false;
     TL.big = false;
     if (now || app_reduced_motion()) TL.bigp = 0;
     TL.peek_on = false;
@@ -1328,14 +1548,16 @@ static void keep_in_view(const GitLog *log, int i) {
 static void big_select(const GitLog *log, int i) {
     if (i >= log->n) i = log->n - 1;
     if (i < 0 && i != TL_NOW) i = TL_NOW;
+    if (TL.job || TL.confirm) return;
     if (TL.edit && !TL.job && (i < 0 || strcmp(log->c[i].oid, TL.ed_oid))) edit_cancel();
     TL.selected = i;
+    TL.graph_scroll = true;
     if (i >= 0) {
         memcpy(TL.sel_oid, log->c[i].oid, 41);
-        ui_gitdiff_select(TL.root, log->c[i].oid, log->c[i].parents);
+        ui_gitdiff_select(TL.root, log->c[i].oid, log->c[i].parents, bare_key_down(BARE_KEY_SHIFT));
     } else {
         TL.sel_oid[0] = 0;
-        ui_gitdiff_select(TL.root, NULL, 0);
+        ui_gitdiff_select(TL.root, NULL, 0, false);
     }
     if (log->n || i == TL_NOW) keep_in_view(log, i);
     bare_wake();
@@ -1343,6 +1565,16 @@ static void big_select(const GitLog *log, int i) {
 
 /* The next commit in the scope: dir -1 is older, +1 is newer (after the newest commit comes Now). */
 static int step_sel(const GitLog *log, int from, int dir) {
+    if (TL.graph) {
+        if (from == TL_NOW && dir > 0) return TL_NOW;
+        int row = from < 0 ? 0 : log->c[from].row - dir;
+        while (row >= 0 && row < log->n) {
+            int i = log->graph[row].commit;
+            if (in_scope(i)) return i;
+            row -= dir;
+        }
+        return row < 0 ? TL_NOW : from;
+    }
     if (from == TL_NOW) {
         if (dir > 0) return TL_NOW;
         from = log->n;
@@ -1355,7 +1587,7 @@ static int step_sel(const GitLog *log, int from, int dir) {
 
 /* ---- the commit edits (gitedit.c) ------------------------------------------------------------------------------ */
 
-enum { ED_NONE, ED_MESSAGE, ED_AUTHOR, ED_SQUASH };
+enum { ED_NONE, ED_MESSAGE, ED_AUTHOR, ED_SQUASH, ED_BRANCH, ED_TAG, ED_EXPORT };
 
 static void view_toast(const char *text, bool undo) {
     snprintf(TL.vt, sizeof TL.vt, "%s", text);
@@ -1385,18 +1617,20 @@ static bool first_parent(const GlDetail *d, char out[41]) {
 
 static void edit_start(const GitLog *log, int kind) {
     int i = TL.selected;
-    if (!log || i < 0 || i >= log->n || TL.job) return;
+    if (!log || i < 0 || i >= log->n || TL.job || copy_job.ticket) return;
     const GitCommit *c = &log->c[i];
     bool failed = false;
     const GlDetail *d = ui_gitdiff_detail(&failed);
     if (d && strcmp(d->oid, c->oid)) d = NULL;
     edit_cancel();
     TL.edit = kind;
+    TL.ed_date[0] = 0;
     memcpy(TL.ed_oid, c->oid, 41);
     TL.ed_focus = true;
     const char *msg = d ? d->message : pool(log, c->subject);
     snprintf(TL.ed_msg, sizeof TL.ed_msg, "%s", msg);
-    if (kind == ED_AUTHOR) {
+    if (kind == ED_BRANCH || kind == ED_TAG) TL.ed_name[0] = 0;
+    else if (kind == ED_AUTHOR) {
         const GitAuthor *au = &log->authors[c->author];
         snprintf(TL.ed_name, sizeof TL.ed_name, "%s", d ? d->author : pool(log, au->name));
         snprintf(TL.ed_email, sizeof TL.ed_email, "%s", d ? d->email : pool(log, au->email));
@@ -1416,13 +1650,21 @@ static void edit_save(void) {
     if (TL.job || TL.edit == ED_NONE || TL.t_squash) return;
     if (!TL.rq && !(TL.rq = malloc(sizeof *TL.rq))) return;
     memset(TL.rq, 0, sizeof *TL.rq);
-    TL.rq->kind = TL.edit == ED_MESSAGE ? GE_MESSAGE : TL.edit == ED_AUTHOR ? GE_AUTHOR : GE_SQUASH;
+    bool create = TL.edit == ED_BRANCH || TL.edit == ED_TAG;
+    TL.rq->kind = TL.edit == ED_BRANCH ? GE_BRANCH : TL.edit == ED_TAG ? GE_TAG :
+                  TL.edit == ED_MESSAGE ? GE_MESSAGE : TL.edit == ED_AUTHOR ? GE_AUTHOR : GE_SQUASH;
     memcpy(TL.rq->oid, TL.ed_oid, 41);
     snprintf(TL.rq->message, sizeof TL.rq->message, "%s", TL.ed_msg);
+    snprintf(TL.rq->date, sizeof TL.rq->date, "%s", TL.ed_date);
     snprintf(TL.rq->name, sizeof TL.rq->name, "%s", TL.ed_name);
     snprintf(TL.rq->email, sizeof TL.rq->email, "%s", TL.ed_email);
     TL.ed_err[0] = 0;
-    TL.job = ge_job_start(GE_JOB_CHECK, TL.root, TL.rq, NULL, NULL);
+    if (TL.edit == ED_EXPORT) {
+        memcpy(TL.rq->oid, TL.export_oid, 41);
+        wcscpy(TL.rq->folder, TL.export_dir);
+    }
+    TL.job = ge_job_start(TL.edit == ED_EXPORT ? GE_JOB_EXPORT : create ? GE_JOB_CREATE : GE_JOB_CHECK,
+                          TL.root, TL.rq, NULL, NULL);
     if (!TL.job) snprintf(TL.ed_err, sizeof TL.ed_err, "Conqueror could not start the change.");
     bare_wake();
 }
@@ -1439,6 +1681,13 @@ static void edit_undo(void) {
     if (TL.job || !TL.undo_n) return;
     TL.job = ge_job_start(GE_JOB_UNDO, TL.root, NULL, NULL, &TL.undo[TL.undo_n - 1].r);
     TL.vt_undo = false;
+    bare_wake();
+}
+
+static void edit_redo(void) {
+    if (TL.job || TL.undo_n >= TL.undo_count) return;
+    TL.job = ge_job_start(GE_JOB_REDO, TL.root, NULL, NULL, &TL.undo[TL.undo_n].r);
+    if (!TL.job) view_toast("Conqueror could not start Redo.", false);
     bare_wake();
 }
 
@@ -1523,11 +1772,31 @@ static void edit_tick(GitLog *log) {
     if (!ge_job_done(TL.job)) return;
     GeJob *j = TL.job;
     TL.job = NULL;
-    if (ge_job_kind(j) == GE_JOB_CHECK) {
+    if (wcscmp(ge_job_root(j), TL.root)) {
+        ge_job_free(j);
+        edit_cancel();
+        app_toast("The Git task finished in the previous repository. Check that repository.");
+        return;
+    }
+    if (ge_job_kind(j) == GE_JOB_EXPORT) {
+        const GeResult *r = ge_job_result(j);
+        if (r->ok) {
+            edit_cancel();
+            view_toast("Historical copy saved", false);
+        } else snprintf(TL.ed_err, sizeof TL.ed_err, "%s", r->err);
+    } else if (ge_job_kind(j) == GE_JOB_CREATE) {
+        const GeResult *r = ge_job_result(j);
+        if (r->ok) {
+            edit_cancel();
+            reload_after_edit(r->new_oid);
+            view_toast(ge_job_request(j)->kind == GE_BRANCH ? "Local branch created" : "Local tag created", false);
+        } else {
+            snprintf(TL.ed_err, sizeof TL.ed_err, "%s", r->err);
+        }
+    } else if (ge_job_kind(j) == GE_JOB_CHECK) {
         TL.chk = *ge_job_check(j);
         if (TL.chk.refused) snprintf(TL.ed_err, sizeof TL.ed_err, "%s", TL.chk.reason);
-        else if (TL.chk.upstream[0] || TL.chk.keep[0] || TL.chk.signed_n) TL.confirm = TL.ed_focus = true;
-        else edit_run();
+        else TL.confirm = TL.ed_focus = true;
     } else if (ge_job_kind(j) == GE_JOB_RUN) {
         const GeResult *r = ge_job_result(j);
         if (r->ok) {
@@ -1538,6 +1807,7 @@ static void edit_tick(GitLog *log) {
             TL.undo[TL.undo_n].r = *r;
             memcpy(TL.undo[TL.undo_n].old_oid, TL.ed_oid, 41);
             TL.undo_n++;
+            TL.undo_count = TL.undo_n;
             GeKind kind = ge_job_request(j)->kind;
             edit_cancel();
             reload_after_edit(r->new_oid);
@@ -1557,9 +1827,14 @@ static void edit_tick(GitLog *log) {
     } else {
         const GeResult *r = ge_job_result(j);
         if (r->ok) {
-            TL.undo_n--;
-            reload_after_edit(TL.undo[TL.undo_n].old_oid);
-            view_toast("Change undone", false);
+            if (ge_job_kind(j) == GE_JOB_REDO && TL.undo_n < TL.undo_count) {
+                reload_after_edit(TL.undo[TL.undo_n++].r.new_oid);
+                view_toast("Change applied again", true);
+            } else if (ge_job_kind(j) == GE_JOB_UNDO && TL.undo_n > 0) {
+                TL.undo_n--;
+                reload_after_edit(TL.undo[TL.undo_n].old_oid);
+                view_toast("Change undone. Ctrl+Y to redo.", false);
+            }
         } else {
             view_toast(r->err[0] ? r->err : "Conqueror could not undo the change.", false);
         }
@@ -1588,7 +1863,7 @@ static void confirm_sheet(BareRect panel) {
     float w = 440;
     if (TL.ed_focus) { bare_focus(BARE_ID("tl_cf_cancel")); TL.ed_focus = false; }
     bare_column(.id = BARE_ID("tl_confirm"), .position = BARE_ABSOLUTE, .x = panel.x + (panel.w - w) * 0.5f,
-                .y = panel.y + panel.h * 0.32f, .width = w, .pad = { 20, 22, 18, 22 }, .gap = 10,
+                .y = panel.y + panel.h * 0.12f, .width = w, .pad = { 20, 22, 18, 22 }, .gap = 10,
                 .radius = L.liquid ? 22.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
                 .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
                 .shadow = L.float_shadow, .a11y = { .role = BARE_ROLE_DIALOG, .label = title }) {
@@ -1596,6 +1871,14 @@ static void confirm_sheet(BareRect panel) {
             ui_icon(IC_WARN, 18, L.warn);
             bare_text(title, .font = app.font_semibold, .size = 16, .color = L.text);
         }
+        char plan[400];
+        snprintf(plan, sizeof plan, "%s on %s", TL.edit == ED_SQUASH ? "Squash" : TL.edit == ED_AUTHOR ? "Edit author" : "Edit message",
+                 TL.chk.branch + 11);
+        bare_text(plan, .font = app.font_semibold, .size = 13, .color = L.text, .nowrap = true, .ellipsis = true);
+        snprintf(plan, sizeof plan, "Commit  %.10s  ->  %.10s", TL.ed_oid, TL.chk.preview_oid);
+        bare_text(plan, .font = BARE_MONO, .size = 12, .color = L.text);
+        snprintf(plan, sizeof plan, "Tip     %.10s  ->  %.10s", TL.chk.tip, TL.chk.preview_tip);
+        bare_text(plan, .font = BARE_MONO, .size = 12, .color = L.text);
         if (up[0]) bare_text(up, .font = app.font, .size = 13, .color = L.text, .line_height = 1.4f);
         if (keep[0]) bare_text(keep, .font = app.font, .size = 13, .color = L.text, .line_height = 1.4f);
         if (sig[0]) bare_text(sig, .font = app.font, .size = 13, .color = L.text, .line_height = 1.4f);
@@ -1665,24 +1948,47 @@ static bool pill_button(BareId id, uint32_t icon, const char *label, bool enable
 
 static void edit_form(void) {
     bool busy = TL.job != NULL || TL.t_squash != 0;
+    BareBox field = { .padding = 7, .color = L.field, .radius = 6, .border = 1, .border_color = L.field_border };
+    BareTextStyle ink = { .font = app.font, .size = 14, .color = L.text };
+    bool create = TL.edit == ED_BRANCH || TL.edit == ED_TAG || TL.edit == ED_EXPORT;
     if (TL.ed_focus && !TL.confirm) {   /* before the field is built this frame, or the request is dropped */
-        bare_focus(TL.edit == ED_AUTHOR ? BARE_ID("tl_ed_name") : BARE_ID("tl_ed_msg"));
+        bare_focus(create || TL.edit == ED_AUTHOR ? BARE_ID("tl_ed_name") : BARE_ID("tl_ed_msg"));
         TL.ed_focus = false;
     }
-    if (TL.edit == ED_AUTHOR) {
+    if (create) {
+        char title[80];
+        snprintf(title, sizeof title, "%s at %.8s", TL.edit == ED_EXPORT ? "Save a copy from" : TL.edit == ED_BRANCH ? "New local branch" : "New lightweight tag", TL.ed_oid);
+        bare_text(title, .font = app.font_semibold, .size = 13, .color = L.text);
+        bare_input(TL.ed_name, sizeof TL.ed_name, .id = BARE_ID("tl_ed_name"), .width = 284,
+                   .style = &field, .text_style = &ink, .caret = L.text,
+                   .label = title, .read_only = busy,
+                   .placeholder = TL.edit == ED_EXPORT ? "File name" : TL.edit == ED_BRANCH ? "Branch name" : "Tag name");
+        if (TL.edit == ED_EXPORT) {
+            char folder[8192];
+            u8_from_w(folder, countof(folder), TL.export_dir, -1);
+            bare_text(folder, .font = app.font, .size = 12, .color = L.text);
+            bare_text("Save raw Git contents. Existing files stay intact.", .font = app.font, .size = 12, .color = L.muted);
+        } else bare_text("The current branch and files stay as they are.", .font = app.font, .size = 12, .color = L.muted);
+    } else if (TL.edit == ED_AUTHOR) {
         bare_text("Name", .font = app.font, .size = 12, .color = L.muted);
-        bare_input(TL.ed_name, sizeof TL.ed_name, .id = BARE_ID("tl_ed_name"), .width = 284, .placeholder = "Name",
+        bare_input(TL.ed_name, sizeof TL.ed_name, .id = BARE_ID("tl_ed_name"), .width = 284,
+                   .style = &field, .text_style = &ink, .caret = L.text, .placeholder = "Name",
                    .label = "Author name", .read_only = busy);
         bare_text("E-mail", .font = app.font, .size = 12, .color = L.muted);
         bare_input(TL.ed_email, sizeof TL.ed_email, .id = BARE_ID("tl_ed_email"), .width = 284,
+                   .style = &field, .text_style = &ink, .caret = L.text,
                    .placeholder = "E-mail", .label = "Author e-mail", .read_only = busy);
-        bare_text("The date of the commit stays.", .font = app.font, .size = 12, .color = L.muted);
+        bare_text("Author date in UTC. Leave empty to keep the date.", .font = app.font, .size = 12, .color = L.muted);
+        bare_input(TL.ed_date, sizeof TL.ed_date, .id = BARE_ID("tl_ed_date"), .width = 284,
+                   .style = &field, .text_style = &ink, .caret = L.text,
+                   .placeholder = "YYYY-MM-DD HH:MM:SS", .label = "Author date in UTC", .read_only = busy);
     } else {
         const char *hint = "Put the subject on the first line. Leave one empty line before the details.";
         if (TL.edit == ED_SQUASH)
             bare_text("This commit and the commit before it become one commit.", .font = app.font, .size = 12,
                       .color = L.muted, .line_height = 1.4f);
-        bare_input(TL.ed_msg, sizeof TL.ed_msg, .id = BARE_ID("tl_ed_msg"), .width = 284, .multiline = true,
+        bare_input(TL.ed_msg, sizeof TL.ed_msg, .id = BARE_ID("tl_ed_msg"), .width = 284,
+                   .style = &field, .text_style = &ink, .caret = L.text, .multiline = true,
                    .lines = 6, .label = "Commit message", .help = hint, .read_only = busy,
                    .placeholder = TL.t_squash ? "Reading the messages\xE2\x80\xA6" : "Message");
         bare_text(hint, .font = app.font, .size = 12, .color = L.muted, .line_height = 1.4f);
@@ -1692,7 +1998,7 @@ static void edit_form(void) {
         if (TL.job) bare_text("Saving\xE2\x80\xA6", .font = app.font, .size = 12, .color = L.muted, .nowrap = true);
         bare_box(.width = BARE_GROW);
         if (ui_button(BARE_ID("tl_ed_cancel"), 0, "Cancel", !TL.job, false).clicked) edit_cancel();
-        if (ui_button(BARE_ID("tl_ed_save"), 0, "Save", !busy, true).clicked) edit_save();
+        if (ui_button(BARE_ID("tl_ed_save"), 0, TL.edit == ED_EXPORT ? "Save copy" : create ? "Create" : "Review", !busy && (!create || TL.ed_name[0]), true).clicked) edit_save();
     }
 }
 
@@ -1703,9 +2009,13 @@ static void commit_column(GitLog *log) {
                 .pad = { 16, 18, 14, 18 }, .gap = 10) {
         if (i == TL_NOW) {
             char s[96];
-            snprintf(s, sizeof s, "%d modified, %d new", TL.mod_n, TL.new_n);
+            const GitStatus *status = git_folder(TL.root, NULL, 0);
+            if (status)
+                snprintf(s, sizeof s, "%d staged, %d unstaged, %d untracked, %d conflicts",
+                         status->staged, status->unstaged, status->untracked, status->conflicts);
+            else snprintf(s, sizeof s, "Git status is not available.");
             bare_row(.gap = 10, .align = BARE_CENTER) {
-                bare_box(.width = 12, .height = 12, .radius = 6, .color = TL.mod_n + TL.new_n ? L.accent : L.muted);
+                bare_box(.width = 12, .height = 12, .radius = 6, .color = now_color());
                 bare_text("Not committed", .font = app.font_semibold, .size = 16, .color = L.text, .nowrap = true);
             }
             bare_text(s, .font = app.font, .size = 13, .color = L.text);
@@ -1755,21 +2065,32 @@ static void commit_column(GitLog *log) {
                     snprintf(tag, sizeof tag, "%s", pool(log, c->refs));
                     char *comma = strchr(tag, ',');
                     if (comma) *comma = 0;
-                    small_chip(tag, L.text, fill);
+                    small_chip(tag, status_color(HUE_TAG), fill);
                 }
-                if (c->flags & GL_MERGE) small_chip("Merge", L.text, fill);
-                if (c->flags & GL_UNPUSHED) small_chip("Not pushed", L.accent, with_alpha(L.accent, 0.16f));
+                if (c->flags & GL_MERGE) small_chip("Merge", status_color(HUE_MERGE), fill);
+                if (c->flags & GL_UNPUSHED) small_chip("Not pushed", status_color(HUE_LOCAL), with_alpha(status_color(HUE_LOCAL), 0.16f));
             }
             bool editing = TL.edit != ED_NONE && !strcmp(TL.ed_oid, c->oid);
             if (!editing) {
+                if (ui_button(BARE_ID("tl_open_copy"), IC_HISTORY, copy_job.ticket ? "Opening copy..." : "Open at commit",
+                              !TL.job && !copy_job.ticket, true).clicked)
+                    ui_cmd(UC_COMMIT_COPY, active_tab());
                 bare_row(.gap = 6, .align = BARE_CENTER) {
-                    if (pill_button(BARE_ID("tl_ed_b_msg"), IC_RENAME, "Edit message", d != NULL && !TL.job,
+                    if (pill_button(BARE_ID("tl_branch"), 0, "New branch", !TL.job && !copy_job.ticket,
+                                    "Create a local branch here without switching branches"))
+                        ui_cmd(UC_GIT_BRANCH, active_tab());
+                    if (pill_button(BARE_ID("tl_tag"), 0, "New tag", !TL.job && !copy_job.ticket,
+                                    "Create a local lightweight tag here"))
+                        ui_cmd(UC_GIT_TAG, active_tab());
+                }
+                bare_row(.gap = 6, .align = BARE_CENTER) {
+                    if (pill_button(BARE_ID("tl_ed_b_msg"), IC_RENAME, "Edit message", d != NULL && !TL.job && !copy_job.ticket,
                                     "Changes the message of this commit. F2"))
                         edit_start(log, ED_MESSAGE);
-                    if (pill_button(BARE_ID("tl_ed_b_author"), 0, "Edit author", d != NULL && !TL.job,
+                    if (pill_button(BARE_ID("tl_ed_b_author"), 0, "Edit author", d != NULL && !TL.job && !copy_job.ticket,
                                     "Changes the author name and e-mail of this commit"))
                         edit_start(log, ED_AUTHOR);
-                    if (pill_button(BARE_ID("tl_ed_b_squash"), 0, "Squash", d != NULL && c->parents == 1 && !TL.job,
+                    if (pill_button(BARE_ID("tl_ed_b_squash"), 0, "Squash", d != NULL && c->parents == 1 && !TL.job && !copy_job.ticket,
                                     c->parents == 1 ? "Squash into previous: joins this commit and the commit before it"
                                                     : "Only a commit with one parent can be squashed"))
                         edit_start(log, ED_SQUASH);
@@ -1818,7 +2139,7 @@ static void author_chips(GitLog *log) {
     for (int i = TL.lo; i < TL.hi; i++)
         if (in_scope(i) && TL.auth_count[log->c[i].author]++ == 0) seen++;
     int top[5], n = 0;
-    for (int k = 0; k < 5; k++) {
+    for (int k = 0; k < (app.win.x < 1450 ? 2 : 5); k++) {
         int best = -1;
         for (int a = 0; a < log->author_n; a++) {
             bool used = false;
@@ -1859,6 +2180,15 @@ static void author_chips(GitLog *log) {
 }
 
 static void scope_switch(void) {
+    if (TL.history_from[0]) {
+        char label[256];
+        if (TL.t_scope) snprintf(label, sizeof label, "Loading history...");
+        else if (TL.history_path[0]) snprintf(label, sizeof label, "%d matches for %.28s", TL.history_count, gl_path_name(TL.history_path));
+        else snprintf(label, sizeof label, "%d commits from %.8s", TL.history_count, TL.history_from);
+        bare_text(label, .font = app.font_semibold, .size = 12, .color = L.text, .nowrap = true);
+        if (ui_icon_button(BARE_ID("tl_scope_clear"), IC_CLOSE, true, "Show the full repository").clicked) set_scope(false);
+        return;
+    }
     BareColor track = L.dark ? BARE_RGBA(255, 255, 255, 14) : BARE_RGBA(0, 0, 0, 9);
     BareColor knob = L.dark ? BARE_RGBA(255, 255, 255, 34) : BARE_RGB(255, 255, 255);
     static const char *const names[2] = { "Repository", "This folder" };
@@ -1878,29 +2208,122 @@ static void scope_switch(void) {
     }
 }
 
+static bool find_match(const GitLog *log, int i) {
+    const GitCommit *c = &log->c[i];
+    const GitAuthor *author = &log->authors[c->author];
+    const char *fields[] = { c->oid, pool(log, c->subject), pool(log, author->name),
+                             pool(log, author->email), pool(log, c->decorations) };
+    int len = (int)strlen(TL.find_query);
+    for (int k = 0; k < countof(fields); k++)
+        if (u8_contains_ci(fields[k], (int)strlen(fields[k]), TL.find_query, len)) return true;
+    if (len == 10 && TL.find_query[4] == '-' && TL.find_query[7] == '-') {
+        time_t t = (time_t)c->at;
+        struct tm local;
+#ifdef _MSC_VER
+        if (localtime_s(&local, &t)) return false;
+#else
+        if (!localtime_r(&t, &local)) return false;
+#endif
+        char date[16];
+        return strftime(date, sizeof date, "%Y-%m-%d", &local) && !strcmp(date, TL.find_query);
+    }
+    return false;
+}
+
+/* A search visits the loaded commits once, in small groups across frames. */
+static void find_band(GitLog *log) {
+    if (TL.find_focus) { bare_focus(BARE_ID("tl_find_text")); TL.find_focus--; bare_wake(); }
+    BareBox box = { .padding = 7, .color = L.field, .radius = 6, .border = 1, .border_color = L.field_border };
+    BareTextStyle text = { .font = app.font, .size = 14, .color = L.text };
+    BareState field = bare_input(TL.find_text, sizeof TL.find_text, .id = BARE_ID("tl_find_text"),
+                                 .style = &box, .text_style = &text, .caret = L.text,
+                                 .width = BARE_GROW, .placeholder = "Subject, author, hash, tag or YYYY-MM-DD",
+                                 .label = "Find a commit");
+    bool fresh = strcmp(TL.find_text, TL.find_query) != 0;
+    if (fresh) { TL.find_left = 0; TL.no_match = false; }
+    bool ready = log && log->n && TL.find_text[0] && !TL.t_scope;
+    const char *state = TL.no_match ? "No match in loaded commits" : TL.find_left ? "Searching..." : "Enter to find";
+    bare_text(state, .font = app.font, .size = 12, .color = L.muted, .nowrap = true);
+    bool older = ui_icon_button(BARE_ID("tl_find_older"), IC_BACK, ready, "Find older match").clicked;
+    bool newer = ui_icon_button(BARE_ID("tl_find_newer"), IC_FORWARD, ready, "Find newer match").clicked;
+    if (ui_icon_button(BARE_ID("tl_find_close"), IC_CLOSE, true, "Close search").clicked) {
+        TL.finding = false;
+        TL.find_left = 0;
+        return;
+    }
+    if (!ready) return;
+    if (field.submitted || older || newer) {
+        TL.find_step = newer ? 1 : -1;
+        TL.find_at = fresh || TL.selected < 0 ? (newer ? 0 : log->n - 1) : TL.selected + TL.find_step;
+        TL.find_left = log->n;
+        TL.no_match = false;
+        snprintf(TL.find_query, sizeof TL.find_query, "%s", TL.find_text);
+    }
+    if (!TL.find_left) return;
+    for (int k = 0; k < 512 && TL.find_left; k++) {
+        if (TL.find_at < 0) TL.find_at = log->n - 1;
+        if (TL.find_at >= log->n) TL.find_at = 0;
+        int i = TL.find_at;
+        TL.find_at += TL.find_step;
+        TL.find_left--;
+        if (in_scope(i) && find_match(log, i)) {
+            TL.find_left = 0;
+            big_select(log, i);
+            return;
+        }
+    }
+    TL.no_match = !TL.find_left;
+    bare_wake();
+}
+
 static void top_band(GitLog *log) {
     bare_row(.width = BARE_GROW, .height = 54, .pad = { 0, 12, 0, 20 }, .gap = 10, .align = BARE_CENTER) {
         bare_text("Timeline", .font = app.font_semibold, .size = 17, .color = L.text, .nowrap = true);
-        char name[256];
-        u8_from_w(name, (int)sizeof name, path_leaf(TL.root), -1);
-        bare_text(name, .font = app.font, .size = 13, .color = L.muted, .nowrap = true);
-        const GitStatus *st = git_folder(TL.root, NULL, 0);
-        if (st && st->branch[0]) {
-            char br[160];
-            if (st->ahead || st->behind)
-                snprintf(br, sizeof br, "%s  \xE2\x86\x91%d \xE2\x86\x93%d", st->branch, st->ahead, st->behind);
-            else
-                snprintf(br, sizeof br, "%s", st->branch);
-            bare_row(.height = 24, .pad = { 0, 10, 0, 8 }, .gap = 6, .radius = 12, .align = BARE_CENTER,
-                     .color = with_alpha(L.accent, 0.14f)) {
-                bare_box(.width = 7, .height = 7, .radius = 3.5f, .color = L.accent);
-                bare_text(br, .font = app.font_semibold, .size = 12, .color = L.text, .nowrap = true);
+        if (TL.finding && !TL.edit) {
+            find_band(log);
+        } else {
+            if (ui_icon_button(BARE_ID("tl_find"), IC_SEARCH, !TL.edit, "Find a commit (Ctrl+F)").clicked) {
+                TL.finding = true;
+                TL.find_focus = 2;
+                bare_wake();
+            }
+            char name[256];
+            u8_from_w(name, (int)sizeof name, path_leaf(TL.root), -1);
+            bare_row(.width = BARE_GROW, .clip = true) {
+                bare_text(name, .font = app.font, .size = 13, .color = L.muted, .nowrap = true, .ellipsis = true);
+            }
+            const GitStatus *st = git_folder(TL.root, NULL, 0);
+            if (st && st->branch[0]) {
+                char br[160];
+                if (st->ahead || st->behind)
+                    snprintf(br, sizeof br, "%s  \xE2\x86\x91%d \xE2\x86\x93%d", st->branch, st->ahead, st->behind);
+                else
+                    snprintf(br, sizeof br, "%s", st->branch);
+                bare_row(.height = 24, .pad = { 0, 10, 0, 8 }, .gap = 6, .radius = 12, .align = BARE_CENTER,
+                         .color = with_alpha(L.accent, 0.14f)) {
+                    bare_box(.width = 7, .height = 7, .radius = 3.5f, .color = L.accent);
+                    bare_text(br, .font = app.font_semibold, .size = 12, .color = L.text, .nowrap = true);
+                }
+            }
+            bare_box(.width = 4);
+            if (git_log_page(0) || (log && log->more)) {
+                char which[32];
+                snprintf(which, sizeof which, "Page %d", git_log_page(0) + 1);
+                bare_text(which, .font = app.font, .size = 12, .color = L.muted, .nowrap = true);
+                if (ui_button(BARE_ID("tl_newer"), 0, "Newer", git_log_page(0) > 0 && !TL.edit, false).clicked)
+                    ui_cmd(UC_GIT_NEWER, active_tab());
+                if (ui_button(BARE_ID("tl_older"), 0, "Older", log && log->more && log->page == git_log_page(0) && !TL.edit, false).clicked)
+                    ui_cmd(UC_GIT_OLDER, active_tab());
+            }
+            if (ui_button(BARE_ID("tl_tools"), 0, "Tools", !TL.edit, false).clicked)
+                ui_cmd(UC_GIT_TOOLS, active_tab());
+            scope_switch();
+            if (!TL.graph) author_chips(log);
+            if (ui_button(BARE_ID("tl_graph_switch"), TL.graph ? IC_HISTORY : IC_LIST,
+                          TL.graph ? "Timeline" : "Graph", log && log->n, false).clicked) {
+                ui_cmd(UC_GIT_GRAPH, active_tab());
             }
         }
-        bare_box(.width = 4);
-        scope_switch();
-        bare_box(.width = BARE_GROW);
-        author_chips(log);
         bare_box(.width = 4);
         if (ui_icon_button(BARE_ID("tl_collapse"), IC_RESTORE, true, "Close the large view").clicked) big_close(false);
     }
@@ -1922,17 +2345,330 @@ static void open_file(Tab *t, const char *rel) {
     tab_go(t, LOC_DIR, folder, name);
 }
 
+static BareColor lane_color(int lane) {
+    if (app.high_contrast) return L.text;
+    uint8_t rgb[3];
+    gl_palette((lane * 5 + 1) % GL_HUES, L.dark, rgb);
+    return BARE_RGB(rgb[0], rgb[1], rgb[2]);
+}
+
+static void graph_node(const GlGraphRow *row, int lanes) {
+    bare_stack(.width = 16.0f * lanes + 4, .height = 32, .passthrough = true) {
+        for (int j = 0; j < lanes; j++) {
+            float x = 10.0f + 16.0f * j;
+            uint32_t bit = 1u << j;
+            BareColor col = lane_color(j);
+            if (row->above & bit)
+                bare_box(.position = BARE_ABSOLUTE, .x = x - 1, .y = 0, .width = 2, .height = 17, .color = col);
+            if (row->below & bit)
+                bare_box(.position = BARE_ABSOLUTE, .x = x - 1, .y = 16, .width = 2, .height = 16, .color = col);
+            if ((row->links & bit) && row->lane >= 0 && row->lane != j) {
+                float node = 10.0f + 16.0f * row->lane;
+                bare_box(.position = BARE_ABSOLUTE, .x = fminf(node, x), .y = 15, .width = fabsf(x - node),
+                         .height = 2, .color = col);
+            }
+        }
+        if (row->lane >= 0)
+            bare_box(.position = BARE_ABSOLUTE, .x = 5.0f + 16.0f * row->lane, .y = 11, .width = 10, .height = 10,
+                     .radius = 5, .color = lane_color(row->lane), .border = 1, .border_color = L.panel);
+    }
+}
+
+static void graph_view(GitLog *log) {
+    bare_column(.id = BARE_ID("tl_graph_rows"), .width = BARE_GROW, .height = 192, .scroll = BARE_SCROLL_Y,
+                .a11y = { .role = BARE_ROLE_LIST, .label = "Commit graph" }) {
+        if (TL.graph_scroll && log) {
+            int row = TL.selected >= 0 && TL.selected < log->n ? log->c[TL.selected].row : 0;
+            bare_scroll_to(BARE_ID("tl_graph_rows"), -1, fmaxf(0, row * 32.0f - 64), true);
+            TL.graph_scroll = false;
+        }
+        bare_visible(r, log ? log->n : 0, 32) {
+            const GlGraphRow *row = &log->graph[r];
+            int i = row->commit;
+            const GitCommit *c = &log->c[i];
+            bool on = i == TL.selected;
+            bool live = in_scope(i);
+            char hash[20], age[48];
+            snprintf(hash, sizeof hash, "%.8s%s", c->oid, row->boundary ? " ..." : "");
+            gl_age(age, sizeof age, (int64_t)TL.now, c->at);
+            bare_row(.id = BARE_IDI("tl_graph_row", r), .width = BARE_GROW, .height = 32, .align = BARE_CENTER,
+                     .pad = { 0, 20, 0, 18 }, .gap = 12, .color = on ? with_alpha(L.accent, 0.15f) : BARE_CLEAR,
+                     .hover = { .color = L.hover }, .opacity = live ? 1 : 0.38f, .cursor = live ? BARE_CURSOR_HAND : BARE_CURSOR_ARROW,
+                     .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = pool(log, c->subject), .selected = on }) {
+                BareState state = bare_this();
+                if (live && state.clicked && !TL.job) { big_select(log, i); TL.graph_scroll = false; }
+                if (live && state.right_clicked && !TL.job) {
+                    BareVec2 m = bare_mouse();
+                    open_menu(MENU_MARK, m.x, m.y, i);
+                }
+                graph_node(row, log->lanes);
+                bare_text(hash, .font = BARE_MONO, .size = 12, .color = L.muted, .nowrap = true);
+                if (c->decorations)
+                    bare_row(.width = 148, .clip = true) {
+                        bare_text(pool(log, c->decorations), .font = app.font_semibold, .size = 12, .color = L.text,
+                                  .nowrap = true, .ellipsis = true);
+                    }
+                bare_row(.width = BARE_GROW, .clip = true) {
+                    bare_text(pool(log, c->subject), .font = on ? app.font_semibold : app.font, .size = 13,
+                              .color = L.text, .nowrap = true, .ellipsis = true);
+                }
+                bare_row(.width = 116, .clip = true) {
+                    bare_text(pool(log, log->authors[c->author].name), .font = app.font, .size = 12,
+                              .color = L.muted, .nowrap = true, .ellipsis = true);
+                }
+                bare_text(age, .font = app.font, .size = 12, .color = L.muted, .nowrap = true);
+            }
+        }
+    }
+}
+
+
+static const char *const tool_names[GT_COUNT] = {
+    "Dashboard", "Rebase", "Split commit", "Edit file", "Cherry-pick", "Revert", "Stage lines", "Unstage lines",
+    "Merge editor", "Remotes", "Stashes", "Worktrees", "Submodules", "Recovery", "Hosting"
+};
+static const char *const tool_help[GT_COUNT] = {
+    "Working changes, contributors and recent file activity",
+    "Select the oldest commit first. Reorder pick lines or change pick to drop. Use a linear range.",
+    "Put one modified file in the first commit and the remaining changes in the second.",
+    "Edit a regular text file at the selected revision. Current branch also replays later linear commits.",
+    "Replay the selected change on HEAD. Conflicts stop branch creation.",
+    "Apply the inverse change on HEAD. Conflicts stop branch creation.",
+    "Enter the number of one change to stage. Reload after each change.",
+    "Enter the number of one change to reverse in the index. Reload after each change.",
+    "Compare the three index versions. Edit the result below to stage it. Apply replaces the working file and saves its previous contents in Recovery.",
+    "Enter a remote name and an HTTPS URL to add it, or use fetch or remove.",
+    "Use save with a message to stash tracked changes, or apply with a stash ID. Apply can leave conflicts.",
+    "Enter a folder and add, lock, unlock or remove. Remove deletes a clean worktree.",
+    "Enter the module path and sync or update. Update can download files and change the module checkout.",
+    "Copy a saved ref into the first field to recover its tip on a new branch.",
+    "Read the remote and open its commit, issues or reviews in your browser."
+};
+
+static void tools_start(bool apply) {
+    if (tools.job) return;
+    tools.form.apply = apply;
+    tools.review = false;
+    tools.job = ge_tool_start(TL.root, &tools.form);
+    if (!tools.job) strcpy(tools.form.status, "Could not start Git.");
+    bare_wake();
+}
+
+/* The asynchronous settings writer persists only deliberate edits, never a
+ * freshly opened blob. Include all merge stages in the identity of a draft. */
+static void tools_draft_open(void) {
+    GePanel *p = &tools.form;
+    tools.draft = false;
+    tools.draft_key[0] = 0;
+    if (!tools.loaded || (p->tool != GT_EDIT && p->tool != GT_REBASE && p->tool != GT_MERGE)) return;
+    char root[3100], identity[41];
+    GeBuf source = {0};
+    ge_buf_add(&source, p->text, strlen(p->text) + 1);
+    if (p->tool == GT_MERGE)
+        for (int i = 0; i < 3; i++) ge_buf_add(&source, p->sides[i], strlen(p->sides[i]) + 1);
+    bool ok = !source.failed && ge_object_id(source.p, source.len, identity);
+    ge_buf_free(&source);
+    if (!ok || !u8_from_w(root, sizeof root, TL.root, -1)) return;
+    snprintf(tools.draft_key, sizeof tools.draft_key, "git.draft.%d.%s.%s.%zu.%s%s",
+             (int)p->tool, p->oid, identity, strlen(root), root, p->tool == GT_REBASE ? "" : p->path);
+    strcpy(tools.original, p->text);
+    tools.draft = db_get_text(tools.draft_key, p->text, sizeof p->text);
+    strcpy(tools.saved, p->text);
+}
+
+static void tools_draft_save(void) {
+    GePanel *p = &tools.form;
+    if (!tools.draft_key[0] || !tools.loaded || !strcmp(tools.saved, p->text)) return;
+    tools.draft = strcmp(tools.original, p->text) != 0;
+    if (tools.draft) db_set_text(tools.draft_key, p->text);
+    else db_unset(tools.draft_key);
+    strcpy(tools.saved, p->text);
+}
+
+static void tools_select(GeTool tool) {
+    GePanel *p = &tools.form;
+    memset(p, 0, sizeof *p);
+    tools.review = tools.loaded = tools.draft = false;
+    tools.draft_key[0] = 0;
+    p->tool = tool;
+    const GitLog *log = cur_log();
+    if (log && TL.selected >= 0 && TL.selected < log->n) strcpy(p->oid, log->c[TL.selected].oid);
+    else if (log && log->head >= 0) strcpy(p->oid, log->c[log->head].oid);
+    if (tool == GT_EDIT || tool == GT_SPLIT || (tool >= GT_STAGE && tool <= GT_MERGE)) {
+        if (!ui_gitdiff_path(p->path, sizeof p->path)) p->path[0] = 0;
+    }
+    if (tool == GT_HOST) {
+        strcpy(p->path, "origin");
+        strcpy(p->value, "GitHub");
+    }
+    if (p->path[0] || (tool != GT_MERGE && tool != GT_STAGE && tool != GT_UNSTAGE && tool != GT_EDIT))
+        tools_start(false);
+}
+
+static void tools_draw(void) {
+    GePanel *p = &tools.form;
+    if (tools.job && ge_job_done(tools.job)) {
+        if (!wcscmp(ge_job_root(tools.job), TL.root)) {
+            *p = *ge_tool_result(tools.job);
+            tools.loaded = !p->apply && ge_job_result(tools.job)->ok;
+            strcpy(tools.source, p->path);
+            strcpy(tools.provider, p->value);
+            if (!p->apply) tools_draft_open();
+            if (p->apply) {
+                if (ge_job_result(tools.job)->ok && tools.draft_key[0]) {
+                    db_unset(tools.draft_key);
+                    tools.draft = false;
+                }
+                git_refresh(TL.root);
+                git_log_want(TL.root, true);
+            }
+        }
+        ge_job_free(tools.job);
+        tools.job = NULL;
+    }
+    bool busy = tools.job != NULL;
+    if (busy) bare_wake();
+    BareBox field = { .padding = 8, .color = L.field, .radius = 6, .border = 1, .border_color = L.field_border };
+    BareTextStyle ink = { .font = app.font, .size = 14, .color = L.text };
+    bare_row(.width = BARE_GROW, .height = BARE_GROW, .padding = 16, .gap = 16) {
+        bare_column(.width = 158, .height = BARE_GROW, .id = BARE_ID("gt_nav"), .scroll = BARE_SCROLL_Y, .gap = 4) {
+            if (ui_button(BARE_ID("gt_back"), IC_HISTORY, "Timeline", !busy, false).clicked)
+                ui_cmd(UC_GIT_TOOLS, active_tab());
+            bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
+            for (int i = 0; i < GT_COUNT; i++)
+                if (ui_button(BARE_IDI("gt_kind", i), 0, tool_names[i], !busy && !tools.review, i == (int)p->tool).clicked)
+                    tools_select((GeTool)i);
+        }
+        GeTool k = p->tool;
+        busy = tools.job != NULL;
+        bool locked = busy || tools.review;
+        bool history = k >= GT_REBASE && k <= GT_REVERT;
+        bool lines = k == GT_STAGE || k == GT_UNSTAGE;
+        bool file = lines || k == GT_EDIT || k == GT_MERGE || k == GT_SPLIT;
+        bare_column(.id = BARE_ID("gt_body"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .gap = 10) {
+            bare_row(.width = BARE_GROW, .align = BARE_CENTER, .gap = 10) {
+                bare_text(tool_names[k], .font = app.font_semibold, .size = 19, .color = L.text);
+                if (history || k == GT_HOST) {
+                    char label[32];
+                    snprintf(label, sizeof label, "%.10s", p->oid);
+                    bare_text(label, .font = app.font, .size = 14, .color = L.accent);
+                }
+                bare_box(.width = BARE_GROW);
+                if (ui_button(BARE_ID("gt_read"), 0, "Reload", !locked, false).clicked) tools_start(false);
+            }
+            bare_text(tool_help[k], .font = app.font, .size = 14, .color = L.muted);
+            if (history) {
+                bare_row(.width = BARE_GROW, .align = BARE_CENTER, .gap = 8) {
+                    if (ui_button(BARE_ID("gt_new_branch"), 0, "New branch", !locked, !p->current).clicked)
+                        p->current = false;
+                    if (ui_button(BARE_ID("gt_current"), 0, "Current branch", !locked && *p->branch, p->current).clicked)
+                        p->current = true;
+                    if (p->current)
+                        bare_text(p->branch, .font = app.font_semibold, .size = 13, .color = L.text);
+                }
+                if (p->current)
+                    bare_text("Requires a clean checkout. Saves the old tip in Recovery and updates files on disk.",
+                              .font = app.font, .size = 13, .color = L.muted);
+            }
+            if (k != GT_REPORT) {
+                const char *first = file ? "Repository path" : k == GT_REBASE ? "Optional base commit ID" :
+                    k == GT_STASH ? "Message or stash ID" : k == GT_RECOVER ? "Saved ref" :
+                    k == GT_WORKTREE ? "Folder" : k == GT_MODULE ? "Module" : "Remote";
+                const char *second = history || k == GT_RECOVER ? "New branch" : lines ? "Change number" :
+                    k == GT_HOST ? "GitHub, GitLab or Forgejo" : "Action";
+                bare_row(.width = BARE_GROW, .gap = 10) {
+                    if (k != GT_PICK && k != GT_REVERT)
+                        bare_input(p->path, sizeof p->path, .id = BARE_IDI("gt_path", k), .width = BARE_GROW,
+                                   .style = &field, .text_style = &ink, .caret = L.text, .label = first,
+                                   .placeholder = first, .read_only = locked);
+                    if (k != GT_MERGE && !p->current)
+                        bare_input(p->value, sizeof p->value, .id = BARE_IDI("gt_value", k), .width = BARE_GROW,
+                                   .style = &field, .text_style = &ink, .caret = L.text, .label = second,
+                                   .placeholder = second, .read_only = locked);
+                }
+            }
+            bool ready = tools.loaded && (!file || !strcmp(p->path, tools.source)) &&
+                         (k != GT_HOST || (!strcmp(tools.source, p->path) && !strcmp(tools.provider, p->value)));
+            bool can_apply = ready && !busy && (k == GT_MERGE || p->current || *p->value) &&
+                             (!file || *p->path) && (k != GT_RECOVER || *p->path);
+            if (k == GT_HOST)
+                bare_input(p->review_id, sizeof p->review_id, .id = BARE_ID("gt_review_id"), .width = BARE_GROW,
+                           .style = &field, .text_style = &ink, .caret = L.text, .label = "Review number",
+                           .placeholder = "Pull or merge request number to fetch into a new review branch", .read_only = locked);
+            bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
+                if (k != GT_REPORT && (k != GT_HOST || *p->review_id)) {
+                    if (tools.review && ui_button(BARE_ID("gt_cancel"), 0, "Cancel", true, false).clicked) tools.review = false;
+                    if (ui_button(BARE_ID("gt_apply"), 0, !tools.review ? "Review" :
+                                  k == GT_HOST ? "Fetch review" : p->current ? "Update current branch" : history || k == GT_RECOVER ? "Create branch" : "Apply", can_apply, true).clicked) {
+                        if (tools.review) tools_start(true);
+                        else tools.review = true;
+                    }
+                }
+                bare_text(busy ? "Running Git..." : tools.review ? "Check the details before continuing." :
+                          tools.loaded && !ready ? "Reload this path first." : p->status,
+                          .font = app.font, .size = 13, .color = L.muted);
+            }
+            if (k == GT_HOST && ready && !tools.review) {
+                const char *titles[] = {"Commit", "Issues", "Reviews"};
+                bare_row(.gap = 8) {
+                    const char *url = p->text;
+                    for (int i = 0; i < 3 && url; i++) {
+                        size_t n = strcspn(url, "\n");
+                        if (ui_button(BARE_IDI("gt_url", i), 0, titles[i], !busy, false).clicked) {
+                            wchar_t link[2200];
+                            if (w_from_u8(link, countof(link), url, (int)n)) {
+                                plat_ui_shell_open(L"open", link, NULL, NULL, false);
+                            }
+                        }
+                        url = url[n] ? url + n + 1 : NULL;
+                    }
+                }
+            }
+            if (ready && tools.draft_key[0]) {
+                bare_row(.width = BARE_GROW, .align = BARE_CENTER, .gap = 8) {
+                    bare_text(tools.draft ? "Local draft ready" : "Edits save to a local recovery draft.",
+                              .font = app.font, .size = 12, .color = L.muted);
+                    if (tools.draft && ui_button(BARE_ID("gt_discard"), 0, "Discard draft", !locked, false).clicked)
+                        strcpy(p->text, tools.original);
+                }
+            }
+            if (k == GT_MERGE && ready) {
+                const char *names[] = {"Base", "Ours", "Theirs"};
+                bare_row(.width = BARE_GROW, .gap = 8) {
+                    for (int i = 0; i < 3; i++) {
+                        bare_column(.width = BARE_GROW, .gap = 4) {
+                            if (ui_button(BARE_IDI("gt_take", i), 0, names[i], !locked, false).clicked)
+                                strcpy(p->text, p->sides[i]);
+                            bare_input(p->sides[i], sizeof p->sides[i], .id = BARE_IDI("gt_side", i), .width = BARE_GROW,
+                                       .style = &field, .text_style = &ink, .multiline = true, .lines = 6,
+                                       .label = names[i], .read_only = true);
+                        }
+                    }
+                }
+            }
+            bare_input(p->text, sizeof p->text, .id = BARE_IDI("gt_content", k), .width = BARE_GROW,
+                       .style = &field, .text_style = &ink, .caret = L.text, .multiline = true,
+                       .lines = k == GT_MERGE ? 7 : 18, .label = "Git details",
+                       .read_only = locked || !ready || (k != GT_EDIT && k != GT_REBASE && k != GT_MERGE));
+            if (ready && !locked) tools_draft_save();
+        }
+    }
+}
+
 static void big_content(Tab *t, GitLog *log) {
     bare_column(.width = BARE_GROW, .height = BARE_GROW) {
         top_band(log);
-        bare_row(.width = BARE_GROW, .height = 172, .pad = { 0, 12, 0, 10 }, .gap = 2, .align = BARE_CENTER) {
+        if (TL.graph) graph_view(log);
+        else bare_row(.width = BARE_GROW, .height = 172, .pad = { 0, 12, 0, 10 }, .gap = 2, .align = BARE_CENTER) {
             TL.in_big = true;
             strip_items(t, log, true);
         }
         bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
         bare_row(.width = BARE_GROW, .height = BARE_GROW) {
-            commit_column(log);
-            bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);
+            if (!ui_gitdiff_split() || TL.edit) {
+                commit_column(log);
+                bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);
+            }
             bare_column(.width = 260, .height = BARE_GROW) {
                 const char *path = ui_gitdiff_files();
                 if (path) open_file(t, path);
@@ -1955,8 +2691,38 @@ static void big_keys(GitLog *log) {
         else if (ctrl && bare_key_pressed(BARE_KEY_ENTER)) edit_save();
         return;
     }
+    if (bare_focused() == BARE_ID("gs_query") && !bare_key_pressed(BARE_KEY_ESCAPE)) return;
+    if (!TL.finding && ctrl && bare_key_pressed(BARE_KEY_T)) {
+        ui_cmd(UC_GIT_TOOLS, active_tab());
+        return;
+    }
+    if (!TL.finding && ctrl && bare_key_pressed(BARE_KEY_G)) {
+        ui_cmd(UC_GIT_GRAPH, active_tab());
+        return;
+    }
+    if (ctrl && bare_key_pressed(BARE_KEY_F)) {
+        TL.finding = true;
+        TL.find_focus = 2;
+        bare_wake();
+        return;
+    }
+    if (TL.finding) {
+        if (bare_key_pressed(BARE_KEY_ESCAPE)) {
+            TL.finding = false;
+            TL.find_left = 0;
+            bare_focus(0);
+            bare_wake();
+            return;
+        }
+        if (bare_focused() == BARE_ID("tl_find_text")) return;
+    }
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { big_close(false); return; }
-    if (ctrl && bare_key_pressed(BARE_KEY_Z)) { edit_undo(); return; }
+    if (ctrl && bare_key_pressed(BARE_KEY_Z)) {
+        if (bare_key_down(BARE_KEY_SHIFT)) edit_redo();
+        else edit_undo();
+        return;
+    }
+    if (ctrl && bare_key_pressed(BARE_KEY_Y)) { edit_redo(); return; }
     if (bare_key_pressed(BARE_KEY_F2) && log && TL.selected >= 0) { edit_start(log, ED_MESSAGE); return; }
     if (bare_focused() == BARE_ID("gd_diff") || !log) return;
     if (bare_key_pressed(BARE_KEY_LEFT) && TL.selected != -1) big_select(log, step_sel(log, TL.selected, -1));
@@ -1993,14 +2759,21 @@ static void big_view(GitLog *log) {
             float fade = clampf((e - 0.35f) / 0.65f, 0, 1);
             bare_column(.width = to.w, .height = to.h, .offset = { to.x - r.x, to.y - r.y },
                         .opacity = fade > 0.001f ? fade : BARE_ZERO) {
-                big_content(t, log);
+                if (tools.open) tools_draw();
+                else big_content(t, log);
             }
         }
     }
     if (!full) return;
+    if (tools.open) {
+        if (!tools.job && bare_key_pressed(BARE_KEY_ESCAPE)) {
+            if (tools.review) tools.review = false;
+            else ui_cmd(UC_GIT_TOOLS, t);
+        }
+        return;
+    }
     ui_gitdiff_tick();
-    canvas(log);
-    peek_card(log);
+    if (!TL.graph) { canvas(log); peek_card(log); }
     view_toast_draw(to);
     confirm_sheet(to);
     big_keys(log);
@@ -2052,7 +2825,71 @@ void ui_timeline_open(int commit) {
 }
 
 bool ui_timeline_run(int id, Tab *t, const char *const *argv, int argc) {
-    (void)id;
+    if (id == UC_GIT_TOOLS || id == UC_GIT_NEWER || id == UC_GIT_OLDER) {
+        if (!TL.big || TL.edit || TL.job || tools.job) return false;
+        if (id == UC_GIT_TOOLS) {
+            tools.open = !tools.open;
+            TL.peek_on = false;
+            if (tools.open) {
+                ui_gitdiff_stop_media();
+                tools_select(GT_REPORT);
+            }
+        } else {
+            const GitLog *page = cur_log();
+            if (!page || page->page != git_log_page(0) || (id == UC_GIT_OLDER && !page->more)) return false;
+            git_log_page(id == UC_GIT_NEWER ? -1 : 1);
+            TL.view_set = false;
+            TL.graph = true;
+            big_select(page, TL_NOW);
+        }
+        bare_wake();
+        return true;
+    }
+    if (id == UC_GIT_BRANCH || id == UC_GIT_TAG || id == UC_GIT_GRAPH || id == UC_GIT_SNAPSHOT ||
+        id == UC_GIT_ANCESTRY || id == UC_GIT_FILE_LOG || id == UC_GIT_EXPORT) {
+        GitLog *log = cur_log();
+        if (!TL.big || !log || !log->n || TL.edit || TL.job || copy_job.ticket) {
+            app_toast("Open the Git timeline and finish any current edit first.");
+            return false;
+        }
+        if (id == UC_GIT_GRAPH) {
+            TL.graph = !TL.graph;
+            TL.graph_scroll = true;
+            TL.peek_on = false;
+            TL.focus = -1;
+            TL.drawn = 0;
+            bare_wake();
+            return true;
+        }
+        if (TL.selected < 0 || TL.selected >= log->n) {
+            app_toast("Select a commit first.");
+            return false;
+        }
+        if (id == UC_GIT_EXPORT) {
+            if (!ui_gitdiff_blob(TL.export_oid, TL.ed_name)) {
+                app_toast("Select a regular file in the snapshot.");
+                return false;
+            }
+            if (!plat_shell_pick(TL.root, true, L"Save a historical copy", NULL, 0,
+                                 TL.export_dir, countof(TL.export_dir))) return false;
+            edit_start(log, ED_EXPORT);
+        } else if (id == UC_GIT_ANCESTRY || id == UC_GIT_FILE_LOG) {
+            char path[1536] = "";
+            if (id == UC_GIT_FILE_LOG && !ui_gitdiff_path(path, sizeof path)) {
+                app_toast("Select a file with a shorter path.");
+                return false;
+            }
+            snprintf(TL.history_path, sizeof TL.history_path, "%s", path);
+            memcpy(TL.history_from, log->c[TL.selected].oid, 41);
+            TL.scope_folder = false;
+            TL.find_left = 0;
+            scope_ask();
+        } else if (id == UC_GIT_SNAPSHOT) ui_gitdiff_snapshot();
+        else edit_start(log, id == UC_GIT_BRANCH ? ED_BRANCH : ED_TAG);
+        return true;
+    }
+    if (id == UC_COMMIT_COPY) return open_copy(t);
+    if (id == UC_BACK_LATEST) return back_latest(t);
     const char *w = argc > 0 && argv[0] ? argv[0] : "";
     bool in_repo = ui_timeline_in_repo(t);
     if (!strcmp(w, "open")) {

@@ -9,10 +9,15 @@
 #include "diskmap.h"
 #include "dirsize.h"
 #include "dupes.h"
+#include "git.h"
 #include "ops.h"
 #include "sizes.h"
+#include "tags.h"
+#include "treecache.h"
 #include "ui_commands.h"
+#include "ui_git.h"
 #include "ui_safety.h"
+#include "ui_tags.h"
 #include "util.h"
 #include "plat/plat.h"
 #include "plat/plat_fileop.h"
@@ -23,20 +28,17 @@
 #include <string.h>
 
 #define ROW_H 30
-#define MAP_MAX 300           /* the most rectangles of a map; the smaller items are one "Other items" rectangle */
+#define MAP_TILES 12000
 #define DASH "\xE2\x80\x94"
 
 typedef enum Tool { TOOL_NONE, TOOL_COMPARE, TOOL_DUPES, TOOL_MAP } Tool;
 
-typedef struct MapItem {
-    wchar_t *name;
-    uint64_t size;
-    bool dir, sized;
-    uint8_t group;            /* the color: 0 folder, then the kinds of file */
-} MapItem;
+typedef struct MapTile {
+    uint32_t idx;
+    MapRect r;
+    int depth;
+} MapTile;
 
-/* One run of the worker. The worker owns it until done is set; then the UI thread takes it. A map run publishes
- * its items early (under lock) and fills in the sizes of the folders one by one. */
 typedef struct Work {
     Tool kind;
     wchar_t *a, *b;
@@ -47,10 +49,6 @@ typedef struct Work {
     bool ok;
     CmpResult cmp;
     DupResult dup;
-    PlatLock lock;
-    MapItem *items;
-    int nitems;
-    volatile long rev;
 } Work;
 
 /* The undo of a sync: the copies go to the Recycle Bin, then the old items come back. */
@@ -67,8 +65,7 @@ enum { PH_IDLE, PH_RECYCLE, PH_COPY, PH_UNDO_RECYCLE };
 
 static struct {
     Tool tool;
-    uint32_t tab;
-    wchar_t *tab_path;
+    uint32_t tab, nav;
     Work *w;
     PlatThread *th;
     /* compare */
@@ -84,9 +81,25 @@ static struct {
     bool *mark;
     int *rows, nrows;
     uint64_t ops_seq;
-    /* map */
+    /* map (backed by treecache.c) */
     wchar_t *map_dir;
-    int hover;
+    bool map_from_view;
+    TreeSnap *snap;
+    TreeState tc_state;
+    uint64_t tc_rev;
+    bool tc_from_disk, tc_verifying, tc_updating, tc_watched;
+    uint64_t tc_prog_files, tc_prog_dirs, tc_prog_bytes;
+    uint32_t tc_err;
+    uint32_t zoom_idx, pick_idx, pressed_idx;
+    uint32_t *filtered;
+    int filtered_cap;
+    MapTile *tiles;
+    int ntile, filter, depth;
+    float width, height;
+    bool labels, file_view;
+    int matches, cursor;
+    uint64_t match_bytes;
+    BareImage sheen[2][10];
     /* sync and its undo */
     int phase;
     OpsJob *job;
@@ -115,114 +128,6 @@ static void dup_progress(int stage, uint64_t done, uint64_t total, void *ctx) {
     app_wake();
 }
 
-static uint8_t group_of(const wchar_t *name) {
-    static const struct { uint8_t g; const wchar_t *ext; } kinds[] = {
-        { 1, L"mp4 mkv webm mov avi m4v ts wmv mpg mpeg flv" },
-        { 2, L"mp3 m4a flac wav ogg opus aac wma" },
-        { 3, L"jpg jpeg png gif webp avif bmp tif tiff heic raw cr2 nef arw dng psd" },
-        { 4, L"zip 7z rar tar gz tgz xz bz2 zst iso img cab vhd vhdx" },
-        { 5, L"pdf epub doc docx xls xlsx ppt pptx odt ods txt csv rtf md" },
-        { 6, L"exe msi dll sys msix appx apk" },
-    };
-    const wchar_t *dot = wcsrchr(name, L'.');
-    if (!dot || !dot[1] || wcslen(dot + 1) > 8) return 7;
-    wchar_t ext[12];
-    size_t n = 0;
-    for (const wchar_t *p = dot + 1; *p && n < 10; p++) ext[n++] = (wchar_t)towlower(*p);
-    ext[n] = 0;
-    for (size_t k = 0; k < countof(kinds); k++) {
-        const wchar_t *s = kinds[k].ext;
-        while (*s) {
-            const wchar_t *e = wcschr(s, L' ');
-            size_t len = e ? (size_t)(e - s) : wcslen(s);
-            if (len == n && !wcsncmp(s, ext, n)) return kinds[k].g;
-            s += len;
-            while (*s == L' ') s++;
-        }
-    }
-    return 7;
-}
-
-static wchar_t *join2(const wchar_t *dir, const wchar_t *name) {
-    size_t a = wcslen(dir), b = wcslen(name);
-    wchar_t *p = malloc((a + b + 2) * sizeof *p);
-    if (!p) return NULL;
-    wmemcpy(p, dir, a);
-    size_t k = a;
-    if (k && p[k - 1] != L'\\') p[k++] = L'\\';
-    wmemcpy(p + k, name, b + 1);
-    return p;
-}
-
-static void map_run(Work *w) {
-    wchar_t *api = malloc(32768 * sizeof *api);
-    if (!api) return;
-    path_for_api(api, 32768, w->a);
-    PlatDir *d = plat_dir_open(api, PLAT_DIR_LARGE_FETCH);
-    free(api);
-    if (!d) return;
-    MapItem *items = NULL;
-    int n = 0, cap = 0;
-    PlatDirEntry e;
-    while (plat_dir_next(d, &e)) {
-        if (!wcscmp(e.name, L".") || !wcscmp(e.name, L"..")) continue;
-        bool dir = (e.attrs & PLAT_ATTR_DIRECTORY) != 0;
-        if ((e.attrs & PLAT_ATTR_REPARSE_POINT) && plat_reparse_is_name_surrogate(e.reparse_tag)) continue;
-        if (n == cap) {
-            int nc = cap ? cap * 2 : 64;
-            MapItem *ni = realloc(items, (size_t)nc * sizeof *ni);
-            if (!ni) break;
-            items = ni;
-            cap = nc;
-        }
-        MapItem *m = &items[n];
-        memset(m, 0, sizeof *m);
-        m->name = w_dup(e.name);
-        if (!m->name) break;
-        m->dir = dir;
-        m->size = dir ? 0 : e.size;
-        m->sized = !dir;
-        m->group = dir ? 0 : group_of(e.name);
-        if (dir) {
-            wchar_t *p = join2(w->a, e.name);
-            SizeInfo si;
-            if (p && sizes_get_path(p, &si) && si.has_total && (si.state == SIZE_COMPLETE || si.state == SIZE_PARTIAL)) {
-                m->size = si.bytes;
-                m->sized = true;
-            }
-            free(p);
-        }
-        n++;
-    }
-    plat_dir_close(d);
-    plat_lock(&w->lock);
-    w->items = items;
-    w->nitems = n;
-    w->ok = true;
-    plat_unlock(&w->lock);
-    plat_atomic_inc(&w->rev);
-    app_wake();
-    /* the folders without a total: the folder-size scanner, one after the other */
-    for (int i = 0; i < n && !plat_atomic_get(&w->cancel); i++) {
-        plat_lock_shared(&w->lock);
-        bool need = !items[i].sized;
-        wchar_t *p = need ? join2(w->a, items[i].name) : NULL;
-        plat_unlock_shared(&w->lock);
-        if (!need || !p) { free(p); continue; }
-        DirSize ds;
-        DirSizeStatus st = dirsize_scan(p, &w->cancel, NULL, NULL, &ds);
-        free(p);
-        if (st == DIRSIZE_CANCELLED) break;
-        plat_lock(&w->lock);
-        items[i].size = st == DIRSIZE_OK ? ds.bytes : 0;
-        items[i].sized = true;
-        plat_unlock(&w->lock);
-        w->n1 = (uint64_t)i + 1;
-        plat_atomic_inc(&w->rev);
-        app_wake();
-    }
-}
-
 static unsigned work_main(void *arg) {
     Work *w = arg;
     switch (w->kind) {
@@ -232,7 +137,6 @@ static unsigned work_main(void *arg) {
         w->ok = dup_run(roots, 1, 1, &w->cancel, dup_progress, w, &w->dup);
         break;
     }
-    case TOOL_MAP: map_run(w); break;
     default: break;
     }
     plat_atomic_set(&w->done, 1);
@@ -246,8 +150,6 @@ static void work_free(Work *w) {
     free(w->b);
     cmp_free(&w->cmp);
     dup_free(&w->dup);
-    for (int i = 0; i < w->nitems; i++) free(w->items[i].name);
-    free(w->items);
     free(w);
 }
 
@@ -273,7 +175,6 @@ static bool work_start(Tool kind, const wchar_t *a, const wchar_t *b, uint32_t f
     w->a = w_dup(a);
     w->b = b ? w_dup(b) : NULL;
     w->flags = flags;
-    plat_lock_init(&w->lock);
     if (!w->a || (b && !w->b)) { work_free(w); return false; }
     T.w = w;
     T.th = plat_thread_start(work_main, w);
@@ -299,15 +200,42 @@ static void clear_results(void) {
     T.nrows = 0;
 }
 
+static void drop_snap(void) {
+    treecache_snap_release(T.snap);
+    T.snap = NULL;
+    T.tc_rev = 0;
+    T.zoom_idx = T.pick_idx = T.pressed_idx = TREE_NONE;
+    T.ntile = 0;
+    T.width = 0;
+    T.matches = 0;
+    T.cursor = -1;
+    T.match_bytes = 0;
+}
+
 static void close_tool(void) {
     if (T.phase != PH_IDLE) return;   /* a sync runs: the view stays until it ends */
     work_stop();
     clear_results();
+    drop_snap();
     T.tool = TOOL_NONE;
+    T.map_from_view = false;
     T.tab = 0;
-    free(T.tab_path);
-    T.tab_path = NULL;
     T.sheet = SH_NONE;
+}
+
+/* Closing via Esc or the Close button also leaves saved VIEW_TREE so the next frame does not reopen it. */
+static void close_tool_user(void) {
+    bool was_view = T.tool == TOOL_MAP && T.map_from_view;
+    uint32_t tab_id = T.tab;
+    if (T.tool == TOOL_MAP && !T.snap && T.map_dir) treecache_cancel(T.map_dir);
+    close_tool();
+    if (was_view) {
+        Tab *t = app_tab_by_uid(tab_id);
+        if (t && t->mode == VIEW_TREE) {
+            t->tree_bypass = false;
+            views_set_mode(t, app.appear == APPEAR_NEXUS ? VIEW_TILES : VIEW_DETAILS);
+        }
+    }
 }
 
 static bool open_tool(Tab *t, Tool kind) {
@@ -317,9 +245,9 @@ static bool open_tool(Tab *t, Tool kind) {
     ui_clean_close();   /* the Clean screen would hide the tool */
     T.tool = kind;
     T.tab = t->uid;
-    T.tab_path = w_dup(t->path);
+    T.nav = t->nav;
     T.sel = -1;
-    T.hover = -1;
+    T.zoom_idx = T.pick_idx = T.pressed_idx = TREE_NONE;
     app_end_edit();
     return true;
 }
@@ -328,7 +256,49 @@ bool ui_tools_shown(void) {
     if (ui_safety_shown()) return true;   /* the Recycle Bin and Previous Versions views (ui_safety.c) */
     if (ui_clean_shown()) return true;    /* the Clean screen (ui_clean.c) */
     Tab *t = active_tab();
-    return T.tool != TOOL_NONE && t && t->uid == T.tab;
+    return T.tool != TOOL_NONE && t && t->uid == T.tab && t->nav == T.nav;
+}
+
+bool ui_tools_map_shown(void) {
+    if (ui_safety_shown() || ui_clean_shown()) return false;
+    Tab *t = active_tab();
+    return T.tool == TOOL_MAP && t && t->uid == T.tab && t->nav == T.nav;
+}
+
+const wchar_t *ui_tools_map_dir(void) {
+    return ui_tools_map_shown() ? T.map_dir : NULL;
+}
+
+bool ui_tools_map_zoomed_dir(wchar_t *out, int cap) {
+    if (!out || cap <= 0) return false;
+    out[0] = 0;
+    if (!ui_tools_map_shown()) return false;
+    static const TreeSnap *last_snap;
+    static uint32_t last_zoom = TREE_NONE;
+    static wchar_t last_dir[ADDR_MAX];
+    static bool last_ok;
+    if (!T.snap || T.zoom_idx >= T.snap->node_count) {
+        if (!T.map_dir || (int)wcslen(T.map_dir) >= cap) return false;
+        wcscpy(out, T.map_dir);
+        return true;
+    }
+    if (T.snap != last_snap || T.zoom_idx != last_zoom) {
+        last_snap = T.snap;
+        last_zoom = T.zoom_idx;
+        last_ok = false;
+        last_dir[0] = 0;
+        wchar_t *full = treecache_node_path_dup(T.snap, T.zoom_idx);
+        if (full) {
+            if (wcslen(full) < countof(last_dir)) {
+                wcscpy(last_dir, full);
+                last_ok = true;
+            }
+            free(full);
+        }
+    }
+    if (!last_ok || (int)wcslen(last_dir) >= cap) return false;
+    wcscpy(out, last_dir);
+    return true;
 }
 
 static void set_str(wchar_t **dst, const wchar_t *src) {
@@ -348,10 +318,32 @@ static void run_dupes(void) {
     if (!work_start(TOOL_DUPES, T.root, NULL, 0)) app_toast("Conqueror could not start the search.");
 }
 
-static void run_map(void) {
-    T.hover = -1;
-    if (!work_start(TOOL_MAP, T.map_dir, NULL, 0)) app_toast("Conqueror could not read the folder.");
+void ui_tree_changed_path(const wchar_t *path) {
+    if (path && path[0]) treecache_invalidate_path(path);
+    else treecache_invalidate_all_unwatched();
 }
+
+void ui_tree_changed(void) {
+    if (T.tool == TOOL_MAP && T.map_dir) treecache_invalidate_path(T.map_dir);
+    else treecache_invalidate_all_unwatched();
+}
+
+static void run_map_mode(bool force_rescan) {
+    if (!T.map_dir) { close_tool(); app_toast("Conqueror could not read the folder."); return; }
+    T.pressed_idx = TREE_NONE;
+    if (force_rescan) {
+        T.tc_rev = 0;
+        treecache_request(T.map_dir, true);
+    } else {
+        drop_snap();
+        T.tc_state = TREE_IDLE;
+        T.tc_from_disk = T.tc_verifying = T.tc_updating = T.tc_watched = false;
+        T.tc_err = 0;
+        treecache_request(T.map_dir, false);
+    }
+}
+
+static void run_map(void) { run_map_mode(true); }
 
 bool ui_tools_compare(Tab *t, const wchar_t *left, const wchar_t *right) {
     if (!_wcsicmp(left, right)) { app_toast("Select two different folders."); return false; }
@@ -375,11 +367,27 @@ bool ui_tools_dupes(Tab *t, const wchar_t *root) {
     return true;
 }
 
-bool ui_tools_map(Tab *t, const wchar_t *root) {
+static bool open_map_internal(Tab *t, const wchar_t *root, bool from_view) {
+    if (!root || !t || t->arc || t->remote) { app_toast("Choose a local folder for Tree view."); return false; }
+    if (T.tool == TOOL_MAP && T.tab == t->uid && T.map_dir && !_wcsicmp(T.map_dir, root)) {
+        T.map_from_view = from_view;
+        treecache_request(T.map_dir, false);
+        return true;
+    }
     if (!open_tool(t, TOOL_MAP)) return false;
+    T.map_from_view = from_view;
+    T.labels = true;
+    T.file_view = false;
+    if (T.depth < 1 || T.depth > TREE_MAX_DEPTH) T.depth = 7;
+    T.filter = 0;
     set_str(&T.map_dir, root);
-    run_map();
+    run_map_mode(false);
     return true;
+}
+
+bool ui_tools_map(Tab *t, const wchar_t *root) {
+    bool from_view = t && t->mode == VIEW_TREE && !t->tree_bypass && t->path && root && !_wcsicmp(t->path, root);
+    return open_map_internal(t, root, from_view);
 }
 
 /* ---- compare results ----------------------------------------------------------------------------------------- */
@@ -489,6 +497,8 @@ static void su_run(void *ctx) {
 static void after_sync(void) {
     sizes_invalidate_path(T.left);
     sizes_invalidate_path(T.right);
+    treecache_invalidate_path(T.left);
+    treecache_invalidate_path(T.right);
     for (int i = 0; i < app.tab_count; i++) {
         Tab *t = app.tabs[i];
         if (t && t->kind == LOC_DIR && t->path && t->uid != T.tab) tab_reload(t, true);
@@ -620,13 +630,87 @@ static void step_sync(void) {
 
 /* ---- the frame ----------------------------------------------------------------------------------------------- */
 
+static void map_filter(void);
+
+static void sync_map_cache(void) {
+    if (!T.map_dir) return;
+    TreeInfo info;
+    if (!treecache_get(T.map_dir, &info)) return;
+    T.tc_state = info.state;
+    T.tc_from_disk = info.from_disk;
+    T.tc_verifying = info.verifying;
+    T.tc_updating = info.updating;
+    T.tc_watched = info.watched;
+    T.tc_prog_files = info.prog_files;
+    T.tc_prog_dirs = info.prog_dirs;
+    T.tc_prog_bytes = info.prog_bytes;
+    T.tc_err = info.error;
+    bool hold = ui_ctx_open() || app_sheet_open() || ui_dnd_active();
+    if (info.snap && info.snap != T.snap && !hold) {
+        wchar_t *zoom_rel = T.snap && T.zoom_idx < T.snap->node_count ? treecache_node_rel_dup(T.snap, T.zoom_idx) : NULL;
+        wchar_t *pick_rel = T.snap && T.pick_idx < T.snap->node_count ? treecache_node_rel_dup(T.snap, T.pick_idx) : NULL;
+        treecache_snap_release(T.snap);
+        T.snap = info.snap;
+        info.snap = NULL;
+        T.tc_rev = info.revision;
+        if (zoom_rel && zoom_rel[0]) {
+            uint32_t nearest = 0;
+            uint32_t z = treecache_find_rel(T.snap, zoom_rel, &nearest);
+            T.zoom_idx = (z != TREE_NONE && T.snap->nodes[z].group == 0) ? z : nearest;
+        } else {
+            T.zoom_idx = 0;
+        }
+        if (pick_rel && pick_rel[0]) {
+            uint32_t p = treecache_find_rel(T.snap, pick_rel, NULL);
+            T.pick_idx = p;
+        } else {
+            T.pick_idx = TREE_NONE;
+        }
+        T.pressed_idx = TREE_NONE;
+        free(zoom_rel);
+        free(pick_rel);
+        T.ntile = 0;
+        T.width = 0;
+        map_filter();
+    } else if (!info.snap && info.state == TREE_FAILED && T.snap) {
+        drop_snap();
+        T.tc_rev = info.revision;
+    } else {
+        T.tc_rev = info.revision;
+    }
+    treecache_snap_release(info.snap);
+}
+
 void ui_tools_frame(void) {
     ui_safety_frame();
     step_sync();
-    if (T.tool == TOOL_NONE) return;
+    Tab *active = active_tab();
+    bool want_tree_view = !ui_safety_shown() && !ui_clean_shown() && active && active->kind == LOC_DIR &&
+                          active->path && !active->arc && !active->remote && !tab_searching(active) &&
+                          active->mode == VIEW_TREE && !active->tree_bypass;
+    if (T.tool == TOOL_NONE) {
+        if (want_tree_view && T.phase == PH_IDLE) open_map_internal(active, active->path, true);
+        return;
+    }
     Tab *t = app_tab_by_uid(T.tab);
-    if (!t || t->kind != LOC_DIR || !t->path || !T.tab_path || _wcsicmp(t->path, T.tab_path)) { close_tool(); return; }
+    if (!t || t->kind != LOC_DIR || !t->path || t->nav != T.nav) {
+        close_tool();
+        if (want_tree_view && T.phase == PH_IDLE) open_map_internal(active, active->path, true);
+        return;
+    }
+    if (T.tool == TOOL_MAP && T.map_from_view && (t->mode != VIEW_TREE || t->tree_bypass || tab_searching(t))) {
+        close_tool();
+        return;
+    }
+    if (T.tool == TOOL_MAP && active && active->uid != T.tab) {
+        if (T.map_from_view || want_tree_view) {
+            close_tool();
+            if (want_tree_view && T.phase == PH_IDLE) open_map_internal(active, active->path, true);
+            return;
+        }
+    }
     take_result();
+    if (T.tool == TOOL_MAP) sync_map_cache();
     if (T.tool == TOOL_DUPES && T.have && T.mark) {
         UiJobOutcome o;
         if (ui_ops_last(&o) && o.seq != T.ops_seq) {
@@ -645,11 +729,17 @@ void ui_tools_quit(void) {
     su_free(T.undo);
     T.su = T.undo = NULL;
     clear_results();
-    free(T.tab_path);
+    drop_snap();
+    free(T.filtered);
+    T.filtered = NULL;
+    T.filtered_cap = 0;
     free(T.left);
     free(T.right);
     free(T.root);
     free(T.map_dir);
+    free(T.tiles);
+    for (int theme = 0; theme < 2; theme++)
+        for (int i = 0; i < 10; i++) if (T.sheen[theme][i]) bare_image_free(T.sheen[theme][i]);
     memset(&T, 0, sizeof T);
 }
 
@@ -695,7 +785,7 @@ static void title_bar(uint32_t glyph, const char *title, const char *sub) {
         bare_text(title, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true,
                   .shadow = L.text_shadow);
         bare_row(.width = BARE_GROW, .clip = true) { small(sub, L.muted); }
-        if (ui_icon_button(BARE_ID("tool_close"), IC_CLOSE, T.phase == PH_IDLE, "Close (Esc)").clicked) close_tool();
+        if (ui_icon_button(BARE_ID("tool_close"), IC_CLOSE, T.phase == PH_IDLE, "Close (Esc)").clicked) close_tool_user();
     }
 }
 
@@ -985,156 +1075,799 @@ static void dupes_view(void) {
     }
 }
 
-/* ---- disk map ------------------------------------------------------------------------------------------------ */
+/* ---- disk map (Tree view) ------------------------------------------------------------------------------------ */
 
-static BareColor group_color(uint8_t g, bool hot) {
-    static const uint8_t c[8][3] = { { 74, 128, 214 }, { 150, 95, 210 }, { 214, 92, 140 }, { 70, 170, 110 },
-                                     { 222, 140, 60 }, { 50, 160, 170 }, { 200, 80, 70 }, { 120, 126, 138 } };
-    const uint8_t *k = c[g < 8 ? g : 7];
-    int add = hot ? 30 : 0;
-    return BARE_RGBA((uint8_t)(k[0] + add > 255 ? 255 : k[0] + add), (uint8_t)(k[1] + add > 255 ? 255 : k[1] + add),
-                     (uint8_t)(k[2] + add > 255 ? 255 : k[2] + add), 255);
+static const char *const groups[] = { "Folders", "Video", "Audio", "Images", "Archives", "Documents", "Apps", "Other", "Code", "Combined" };
+
+/* High-contrast, WCAG-checked palettes: dark fills with crisp white ink; light tints with deep ink. */
+static const BareColor file_fill_dark[10] = {
+    {24,29,38,255},   {34,92,166,255},  {118,56,162,255}, {22,116,86,255},  {156,88,18,255},
+    {20,108,130,255}, {154,44,62,255},  {70,80,96,255},   {122,104,22,255}, {48,56,70,255}
+};
+static const BareColor file_edge_dark[10] = {
+    {72,83,102,255},  {96,165,250,255}, {192,132,252,255},{74,212,158,255}, {245,166,66,255},
+    {72,198,224,255}, {244,114,132,255},{138,152,174,255},{222,196,78,255}, {94,106,128,255}
+};
+static const BareColor file_fill_light[10] = {
+    {250,252,255,255},{194,220,252,255},{226,200,252,255},{184,236,216,255},{252,218,178,255},
+    {184,232,244,255},{250,198,206,255},{216,223,232,255},{242,230,166,255},{204,212,224,255}
+};
+static const BareColor file_edge_light[10] = {
+    {158,169,186,255},{48,118,214,255}, {132,70,206,255}, {26,142,104,255}, {196,110,22,255},
+    {20,132,158,255}, {194,58,76,255},  {96,110,130,255}, {152,128,18,255}, {100,112,130,255}
+};
+
+static BareColor group_swatch(int g) {
+    return L.dark ? file_edge_dark[g] : file_edge_light[g];
 }
 
-typedef struct Cell { int item; uint64_t size; } Cell;
-static int by_cell(const void *a, const void *b) {
-    const Cell *x = a, *y = b;
-    return x->size < y->size ? 1 : x->size > y->size ? -1 : 0;
+/* Subtle top-to-bottom sheen (no pillow hotspot) so adjacent tiles read cleanly with sharp borders. */
+static BareImage tile_sheen(int g) {
+    int th = L.dark ? 1 : 0;
+    BareImage *image = &T.sheen[th][g];
+    if (!*image) {
+        BareColor c = th ? file_fill_dark[g] : file_fill_light[g];
+        BareColor pixels[16 * 16];
+        for (int y = 0; y < 16; y++) {
+            float t = (float)y / 15.0f;
+            float mul = th ? (1.08f - 0.14f * t) : (1.03f - 0.06f * t);
+            int r = (int)(c.r * mul), gr = (int)(c.g * mul), b = (int)(c.b * mul);
+            if (r > 255) r = 255;
+            if (gr > 255) gr = 255;
+            if (b > 255) b = 255;
+            BareColor px = BARE_RGBA((uint8_t)r, (uint8_t)gr, (uint8_t)b, 255);
+            for (int x = 0; x < 16; x++) pixels[y * 16 + x] = px;
+        }
+        *image = bare_image_from_pixels(16, 16, pixels);
+    }
+    return *image;
+}
+
+static uint32_t node_attrs(const TreeNode *n) {
+    uint32_t a = n->group == 0 ? FS_ATTR_DIR : 0;
+    if (n->flags & TNODE_READONLY) a |= FS_ATTR_READONLY;
+    if (n->flags & TNODE_HIDDEN)   a |= FS_ATTR_HIDDEN;
+    if (n->flags & TNODE_SYSTEM)   a |= FS_ATTR_SYSTEM;
+    if (n->flags & TNODE_CLOUD)    a |= FS_ATTR_OFFLINE | FS_ATTR_RECALL;
+    return a;
+}
+
+bool ui_tools_map_preview(wchar_t *path, int cap, FsEntry *entry_out, bool *is_combined, double *pct_out) {
+    if (path && cap > 0) path[0] = 0;
+    if (entry_out) memset(entry_out, 0, sizeof *entry_out);
+    if (is_combined) *is_combined = false;
+    if (pct_out) *pct_out = 0;
+    if (!ui_tools_map_shown() || !T.snap || T.pick_idx == TREE_NONE || T.pick_idx >= T.snap->node_count)
+        return false;
+    const TreeNode *n = &T.snap->nodes[T.pick_idx];
+    const TreeNode *z = (T.zoom_idx < T.snap->node_count) ? &T.snap->nodes[T.zoom_idx] : &T.snap->nodes[0];
+    static char name_buf[NAME_MAX_U8];
+    const wchar_t *wn = treecache_node_name(T.snap, T.pick_idx);
+    u8_from_w(name_buf, sizeof name_buf, wn, -1);
+    uint16_t nlen = (uint16_t)strlen(name_buf);
+    uint16_t ext = nlen;
+    if (n->group != 0 && n->group != 9) {
+        const char *dot = strrchr(name_buf, '.');
+        if (dot && dot > name_buf && dot[1]) ext = (uint16_t)(dot + 1 - name_buf);
+    }
+    if (is_combined) *is_combined = (n->group == 9);
+    if (pct_out) *pct_out = z->size ? (100.0 * (double)n->size / (double)z->size) : 0.0;
+    if (path && cap > 0 && n->group != 9) {
+        wchar_t *full = treecache_node_path_dup(T.snap, T.pick_idx);
+        if (full) {
+            if ((int)wcslen(full) < cap) wcscpy(path, full);
+            free(full);
+        }
+    }
+    if (entry_out) {
+        entry_out->name = name_buf;
+        entry_out->name_len = nlen;
+        entry_out->ext = ext;
+        entry_out->size = n->size;
+        entry_out->mtime = n->mtime;
+        entry_out->attrs = node_attrs(n);
+        entry_out->id = n->id ? n->id : (uint64_t)(T.pick_idx + 1);
+    }
+    return true;
+}
+
+static wchar_t *action_path(uint32_t idx) {
+    if (!T.snap || idx == TREE_NONE || idx >= T.snap->node_count) return NULL;
+    if (T.snap->nodes[idx].group == 9) return NULL;
+    wchar_t *path = treecache_node_path_dup(T.snap, idx);
+    if (path && wcslen(path) >= ADDR_MAX) {
+        free(path);
+        app_toast("The path is too long for this action.");
+        return NULL;
+    }
+    return path;
+}
+
+static void map_item_action(uint32_t idx, int cmd) {
+    wchar_t *path = action_path(idx);
+    if (!path) return;
+    const wchar_t *one[] = { path };
+    if (cmd) ui_cmd_on(cmd, active_tab(), one, 1);
+    else ui_ctx_tree(path, T.snap->nodes[idx].group == 0);
+    free(path);
+}
+
+static void map_drag(uint32_t idx, BareId id, BareState s) {
+    if (!s.pressed && !s.right_pressed) T.pressed_idx = TREE_NONE;
+    else if (T.pressed_idx == TREE_NONE) T.pressed_idx = idx;
+    if (!ui_dnd_press(id, s.pressed || s.right_pressed, s.rect) || T.pressed_idx == TREE_NONE) return;
+    wchar_t *path = action_path(T.pressed_idx);
+    if (path) { T.pick_idx = T.pressed_idx; ui_dnd_start_path(path, s.right_pressed); free(path); }
+}
+
+/* The DFS interval filters the ranked index without another sort. */
+static void map_filter(void) {
+    T.matches = 0;
+    T.cursor = -1;
+    T.match_bytes = 0;
+    if (!T.snap || T.zoom_idx >= T.snap->node_count || !T.snap->file_count) return;
+    if (T.filtered_cap < (int)T.snap->file_count) {
+        uint32_t *nf = realloc(T.filtered, (size_t)T.snap->file_count * sizeof *nf);
+        if (!nf) return;
+        T.filtered = nf;
+        T.filtered_cap = (int)T.snap->file_count;
+    }
+    const TreeNode *z = &T.snap->nodes[T.zoom_idx];
+    for (uint32_t i = 0; i < T.snap->file_count; i++) {
+        uint32_t fi = T.snap->files[i];
+        const TreeNode *f = &T.snap->nodes[fi];
+        if (f->file_first < z->file_first || f->file_first >= z->file_end || (T.filter && f->group != T.filter))
+            continue;
+        if (fi == T.pick_idx) T.cursor = T.matches;
+        T.match_bytes += f->size;
+        T.filtered[T.matches++] = fi;
+    }
+    bare_scroll_to(BARE_ID("map_files"), -1, (float)(T.cursor > 0 ? T.cursor : 0) * ROW_H, true);
+}
+
+static void map_zoom(uint32_t idx) {
+    if (!T.snap || idx >= T.snap->node_count) return;
+    T.pressed_idx = TREE_NONE;
+    T.zoom_idx = idx;
+    T.pick_idx = TREE_NONE;
+    map_filter();
+    T.width = 0;
+    T.ntile = 0;
+    bare_wake_in(0);
 }
 
 static void map_go(const wchar_t *dir) {
+    if (!dir) return;
     set_str(&T.map_dir, dir);
-    run_map();
+    run_map_mode(false);
+}
+
+static void map_action(int id) {
+    if (!T.snap || T.zoom_idx >= T.snap->node_count) return;
+    uint32_t m = T.pick_idx != TREE_NONE && T.pick_idx < T.snap->node_count ? T.pick_idx : T.zoom_idx;
+    const TreeNode *mn = &T.snap->nodes[m];
+    const TreeNode *zn = &T.snap->nodes[T.zoom_idx];
+    if (id == UC_MAP_LESS || id == UC_MAP_MORE) {
+        if (id == UC_MAP_MORE && T.depth < TREE_MAX_DEPTH) T.depth++;
+        if (id == UC_MAP_LESS && T.depth > 1) T.depth--;
+        T.width = 0;
+    } else if (id == UC_MAP_FILES) {
+        T.file_view = !T.file_view;
+        map_filter();
+    } else if (id == UC_MAP_RESET) map_zoom(0);
+    else if (id == UC_MAP_UP) {
+        if (zn->parent != TREE_NONE) map_zoom(zn->parent);
+        else {
+            wchar_t parent[ADDR_MAX];
+            if (T.map_dir && path_parent(T.map_dir, parent, countof(parent))) map_go(parent);
+        }
+    } else if (id == UC_MAP_ZOOM) {
+        T.file_view = false;
+        if (mn->group != 0) m = mn->parent;
+        if (m == TREE_NONE) return;
+        mn = &T.snap->nodes[m];
+        if (mn->kid_count > 0 || !(mn->flags & TNODE_COMBINED)) map_zoom(m);
+        else {
+            wchar_t *path = treecache_node_path_dup(T.snap, m);
+            if (path) map_go(path);
+            free(path);
+        }
+    } else if (id == UC_MAP_REVEAL) {
+        char focus[NAME_MAX_U8] = "";
+        if (mn->group != 0) {
+            if (mn->group != 9) path_u8(treecache_node_name(T.snap, m), focus, sizeof focus);
+            m = mn->parent;
+        }
+        if (m == TREE_NONE) return;
+        wchar_t *path = treecache_node_path_dup(T.snap, m);
+        if (path && wcslen(path) < ADDR_MAX) {
+            Tab *t = app_tab_by_uid(T.tab);
+            close_tool();
+            if (t) {
+                tab_go(t, LOC_DIR, path, focus[0] ? focus : NULL);
+                /* Keep saved VIEW_TREE intact while showing the revealed item in the folder list. */
+                if (t->mode == VIEW_TREE) t->tree_bypass = true;
+            }
+        } else app_toast("The path is too long to open here.");
+        free(path);
+    }
+}
+
+static void map_activate(uint32_t idx) {
+    if (!T.snap || idx == TREE_NONE || idx >= T.snap->node_count) return;
+    const TreeNode *n = &T.snap->nodes[idx];
+    T.pick_idx = idx;
+    if (n->group == 9) return;
+    if (n->group != 0) {
+        map_item_action(idx, UC_OPEN);
+    } else {
+        map_action(UC_MAP_ZOOM);
+    }
+}
+
+/* Flatten only the visible rectangles when the viewport or zoom changes. Reserve
+ * sibling slots before descending so a large first branch never hides its peers. */
+static void map_layout(uint32_t idx, MapRect area, int depth) {
+    const TreeNode *m = &T.snap->nodes[idx];
+    if (!m->kid_count || T.ntile >= MAP_TILES || area.w < 2 || area.h < 2) return;
+    int n = (int)m->kid_count;
+    if (n > MAP_TILES - T.ntile) n = MAP_TILES - T.ntile;
+    uint64_t *sizes = malloc(sizeof *sizes * (size_t)n);
+    MapRect *rects = malloc(sizeof *rects * (size_t)n);
+    if (!sizes || !rects) { free(sizes); free(rects); return; }
+    uint64_t sum = 0;
+    for (int i = 0; i < n; i++) { sizes[i] = T.snap->nodes[m->first_kid + (uint32_t)i].size; sum += sizes[i]; }
+    if (sum < m->size && m->size > 0) {
+        area.h *= (float)((double)sum / (double)m->size);
+    }
+    diskmap_layout(sizes, n, area, rects);
+    int first = T.ntile;
+    for (int i = 0; i < n; i++) {
+        MapRect r = rects[i];
+        if (r.w < 1 || r.h < 1) continue;
+        T.tiles[T.ntile++] = (MapTile){ m->first_kid + (uint32_t)i, r, depth };
+    }
+    free(rects);
+    free(sizes);
+    int end = T.ntile;
+    for (int i = first; i < end && depth < T.depth; i++) {
+        MapTile tile = T.tiles[i];
+        const TreeNode *kn = &T.snap->nodes[tile.idx];
+        MapRect r = tile.r;
+        if (!kn->kid_count || r.w < 10 || r.h < 10) continue;
+        float top = T.labels && r.w >= 64 && r.h >= 38 ? 22.0f : 3.0f;
+        map_layout(tile.idx, (MapRect){ r.x + 3, r.y + top, r.w - 6, r.h - top - 3 }, depth + 1);
+    }
+}
+
+typedef struct TreeGitCtx {
+    const GitStatus *st;
+    uint32_t stop_idx;
+    char prefix[1024];
+    bool active;
+    bool has_dirty;
+} TreeGitCtx;
+
+static void status_dot(BareColor c, float size) {
+    BareColor ring = L.dark ? BARE_RGBA(9, 11, 16, 225) : BARE_RGBA(255, 255, 255, 235);
+    bare_box(.width = size, .height = size, .radius = size * 0.5f, .color = c,
+             .border = 1.0f, .border_color = ring, .passthrough = true);
+}
+
+static bool node_rel_u8(const TreeSnap *snap, uint32_t idx, const TreeGitCtx *gctx, char *out, int cap) {
+    if (!snap || !gctx || !gctx->active || idx >= snap->node_count || cap <= 0) return false;
+    if (snap->nodes[idx].group == 9) return false;
+    uint32_t chain[64];
+    int depth = 0;
+    uint32_t cur = idx;
+    while (cur != gctx->stop_idx) {
+        if (cur == TREE_NONE || cur >= snap->node_count || depth >= (int)countof(chain)) return false;
+        chain[depth++] = cur;
+        cur = snap->nodes[cur].parent;
+    }
+    int pos = 0;
+    out[0] = 0;
+    if (gctx->prefix[0]) {
+        int n = snprintf(out, (size_t)cap, "%s", gctx->prefix);
+        if (n < 0 || n >= cap) return false;
+        pos = n;
+    }
+    for (int i = depth - 1; i >= 0; i--) {
+        char seg[NAME_MAX_U8];
+        path_u8(treecache_node_name(snap, chain[i]), seg, sizeof seg);
+        if (!seg[0]) continue;
+        int n = snprintf(out + pos, (size_t)(cap - pos), pos ? "/%s" : "%s", seg);
+        if (n < 0 || n >= cap - pos) return false;
+        pos += n;
+    }
+    return true;
+}
+
+static GitState node_git_state(const TreeSnap *snap, uint32_t idx, const TreeGitCtx *gctx) {
+    if (!gctx || !gctx->active || !gctx->has_dirty || !snap || idx >= snap->node_count) return GIT_CLEAN;
+    const TreeNode *m = &snap->nodes[idx];
+    if (m->group == 9) return GIT_CLEAN;
+    char rel[1536];
+    if (!node_rel_u8(snap, idx, gctx, rel, (int)sizeof rel)) return GIT_CLEAN;
+    return git_state(gctx->st, rel, m->group == 0);
+}
+
+static bool node_tags_parent(const TreeSnap *snap, uint32_t idx, const wchar_t *parent, int *label_out,
+                             char *tags_out, int tags_cap) {
+    if (label_out) *label_out = TAG_LABEL_NONE;
+    if (tags_out && tags_cap > 0) tags_out[0] = 0;
+    if (!snap || !parent || idx >= snap->node_count) return false;
+    const TreeNode *m = &snap->nodes[idx];
+    if (m->group == 9) return false;
+    const wchar_t *wn = treecache_node_name(snap, idx);
+    if (!wn || !wn[0]) return false;
+    int label = TAG_LABEL_NONE;
+    wchar_t wtags[TAGS_TEXT];
+    wtags[0] = 0;
+    if (!tags_match_path(parent, (int)wcslen(parent), wn, (int)wcslen(wn), &label, wtags, (int)countof(wtags)))
+        return false;
+    if (label_out) *label_out = label;
+    if (tags_out && tags_cap > 0 && wtags[0]) u8_from_w(tags_out, tags_cap, wtags, -1);
+    return label > 0 || wtags[0] != 0;
+}
+
+static bool node_tags(const TreeSnap *snap, uint32_t idx, int *label_out, char *tags_out, int tags_cap) {
+    if (label_out) *label_out = TAG_LABEL_NONE;
+    if (tags_out && tags_cap > 0) tags_out[0] = 0;
+    if (!snap || idx >= snap->node_count || tags_count() <= 0) return false;
+    const TreeNode *m = &snap->nodes[idx];
+    if (m->group == 9 || m->parent == TREE_NONE) return false;
+    wchar_t *parent = treecache_node_path_dup(snap, m->parent);
+    if (!parent) return false;
+    bool hit = node_tags_parent(snap, idx, parent, label_out, tags_out, tags_cap);
+    free(parent);
+    return hit;
+}
+
+static void map_tile(const MapTile *tile, const TreeGitCtx *gctx, bool has_tags) {
+    MapRect r = tile->r;
+    const TreeNode *m = &T.snap->nodes[tile->idx];
+    int g = m->group;
+    bool dim = g && T.filter && T.filter != g;
+    float gap = (r.w < 7 || r.h < 7) ? 0.0f : (r.w < 16 || r.h < 16) ? 1.0f : 2.0f;
+    float bw = r.w - gap, bh = r.h - gap;
+    if (bw < 1 || bh < 1) return;
+    bool border = gap >= 1.0f && bw >= 8 && bh >= 8;
+
+    static const BareColor dir_bg_dark[3]   = { {24,29,38,255},   {16,20,27,255},   {30,36,47,255} };
+    static const BareColor dir_edge_dark[3] = { {72,83,102,255},  {56,65,82,255},   {82,94,116,255} };
+    static const BareColor dir_hdr_dark[3]  = { {36,44,58,255},   {27,33,45,255},   {42,51,67,255} };
+    static const BareColor dir_bg_light[3]  = { {250,252,255,255},{238,242,248,255},{245,247,251,255} };
+    static const BareColor dir_edge_light[3]= { {158,169,186,255},{142,154,172,255},{150,161,178,255} };
+    static const BareColor dir_hdr_light[3] = { {232,238,246,255},{219,226,237,255},{226,232,242,255} };
+
+    int band = tile->depth % 3;
+    BareColor bg, edge, hdr = BARE_CLEAR;
+    if (app.high_contrast) {
+        bg = L.panel;
+        edge = g && !dim ? L.accent : L.hairline;
+        hdr = L.panel;
+    } else if (dim) {
+        bg = L.dark ? BARE_RGBA(26,31,40,255) : BARE_RGBA(228,232,238,255);
+        edge = L.dark ? BARE_RGBA(42,49,62,255) : BARE_RGBA(198,205,216,255);
+    } else if (g == 0) {
+        bg = L.dark ? dir_bg_dark[band] : dir_bg_light[band];
+        edge = L.dark ? dir_edge_dark[band] : dir_edge_light[band];
+        hdr = L.dark ? dir_hdr_dark[band] : dir_hdr_light[band];
+    } else {
+        bg = L.dark ? file_fill_dark[g] : file_fill_light[g];
+        edge = L.dark ? file_edge_dark[g] : file_edge_light[g];
+    }
+
+    BareColor ink_hi = app.high_contrast ? L.text : L.dark ? BARE_RGBA(248,250,252,255) : BARE_RGBA(17,24,39,255);
+    BareColor ink_lo = app.high_contrast ? L.text : L.dark ? BARE_RGBA(218,228,240,235) : BARE_RGBA(51,65,85,235);
+    bool dir_label = !g && T.labels && bw >= 62 && bh >= 36;
+    bool file_tall = g && !dim && T.labels && bw >= 82 && bh >= 48;
+    bool file_short = g && !dim && T.labels && !file_tall && bw >= 82 && bh >= 22;
+    bool any_label = dir_label || file_tall || file_short;
+    GitState gs = (!dim && g != 9 && bw >= 18 && bh >= 18) ? node_git_state(T.snap, tile->idx, gctx) : GIT_CLEAN;
+    bool show_git = gs >= GIT_UNTRACKED;
+    int tlabel = TAG_LABEL_NONE;
+    if (has_tags && !dim && g != 9 && bw >= 18 && bh >= 18)
+        node_tags(T.snap, tile->idx, &tlabel, NULL, 0);
+    bool show_tag = tlabel > 0;
+    float radius = bw > 24 && bh > 24 ? 3.0f : 0.0f;
+
+    bare_stack(.position = BARE_ABSOLUTE, .x = r.x, .y = r.y, .width = bw, .height = bh,
+               .color = bg, .image = g && !dim && !app.high_contrast ? tile_sheen(g) : 0,
+               .border = border ? 1.0f : 0.0f, .border_color = edge,
+               .passthrough = true, .clip = any_label || show_git || show_tag, .radius = radius) {
+        if (dir_label) {
+            char name[NAME_MAX_U8], size[48];
+            path_u8(treecache_node_name(T.snap, tile->idx), name, sizeof name);
+            fmt_size(size, sizeof size, m->size);
+            bare_row(.width = BARE_GROW, .height = 20, .align = BARE_CENTER, .gap = 5, .pad = {0, 6, 0, 6},
+                     .color = hdr, .passthrough = true) {
+                if (show_tag) status_dot(ui_tags_color(tlabel), 7);
+                bare_row(.width = BARE_GROW, .clip = true, .passthrough = true) {
+                    bare_text(name, .font = app.font, .size = 11.5f, .weight = BARE_SEMIBOLD,
+                              .color = ink_hi, .nowrap = true, .ellipsis = true);
+                }
+                if (show_git) status_dot(ui_git_color(gs), 7);
+                if (bw >= 112) {
+                    bare_text(size, .font = app.font, .size = 10.5f, .color = ink_lo, .nowrap = true);
+                }
+            }
+        } else if (file_tall) {
+            char name[NAME_MAX_U8], size[48];
+            path_u8(treecache_node_name(T.snap, tile->idx), name, sizeof name);
+            fmt_size(size, sizeof size, m->size);
+            bare_column(.width = BARE_GROW, .gap = 2, .pad = {5, 7, 4, 7}, .passthrough = true) {
+                bare_row(.width = BARE_GROW, .align = BARE_CENTER, .gap = 5, .passthrough = true) {
+                    if (show_tag) status_dot(ui_tags_color(tlabel), 7);
+                    bare_row(.width = BARE_GROW, .clip = true, .passthrough = true) {
+                        bare_text(name, .font = app.font, .size = 11.5f, .weight = BARE_SEMIBOLD,
+                                  .color = ink_hi, .nowrap = true, .ellipsis = true);
+                    }
+                    if (show_git) status_dot(ui_git_color(gs), 7);
+                }
+                bare_text(size, .font = app.font, .size = 10.5f, .color = ink_lo, .nowrap = true);
+            }
+        } else if (file_short) {
+            char name[NAME_MAX_U8], size[48];
+            path_u8(treecache_node_name(T.snap, tile->idx), name, sizeof name);
+            fmt_size(size, sizeof size, m->size);
+            bare_row(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .gap = 5, .pad = {0, 6, 0, 6},
+                     .passthrough = true) {
+                if (show_tag) status_dot(ui_tags_color(tlabel), 7);
+                bare_row(.width = BARE_GROW, .clip = true, .passthrough = true) {
+                    bare_text(name, .font = app.font, .size = 11.0f, .weight = BARE_SEMIBOLD,
+                              .color = ink_hi, .nowrap = true, .ellipsis = true);
+                }
+                if (show_git) status_dot(ui_git_color(gs), 7);
+                if (bw >= 128) {
+                    bare_text(size, .font = app.font, .size = 10.0f, .color = ink_lo, .nowrap = true);
+                }
+            }
+        } else {
+            if (show_tag)
+                bare_box(.position = BARE_ABSOLUTE, .x = 3, .y = 3, .width = 7, .height = 7, .radius = 3.5f,
+                         .color = ui_tags_color(tlabel), .border = 1.0f,
+                         .border_color = L.dark ? BARE_RGBA(9, 11, 16, 225) : BARE_RGBA(255, 255, 255, 235),
+                         .passthrough = true);
+            if (show_git)
+                bare_box(.position = BARE_ABSOLUTE, .x = bw - 10, .y = 3, .width = 7, .height = 7, .radius = 3.5f,
+                         .color = ui_git_color(gs), .border = 1.0f,
+                         .border_color = L.dark ? BARE_RGBA(9, 11, 16, 225) : BARE_RGBA(255, 255, 255, 235),
+                         .passthrough = true);
+        }
+    }
+}
+
+static void map_info(uint32_t idx, const TreeGitCtx *gctx, char *out, int cap) {
+    if (!T.snap || idx >= T.snap->node_count) { out[0] = 0; return; }
+    const TreeNode *m = &T.snap->nodes[idx];
+    const TreeNode *z = T.zoom_idx < T.snap->node_count ? &T.snap->nodes[T.zoom_idx] : &T.snap->nodes[0];
+    wchar_t *path = treecache_node_path_dup(T.snap, idx);
+    char name[ADDR_MAX * 3], size[48], extra[TAGS_TEXT + 96] = "";
+    path_u8(path, name, sizeof name);
+    free(path);
+    fmt_size(size, sizeof size, m->size);
+    double pct = z->size ? (100.0 * (double)m->size / (double)z->size) : 0.0;
+    GitState gs = node_git_state(T.snap, idx, gctx);
+    const char *gw = gs != GIT_CLEAN ? git_state_word(gs) : "";
+    int tlabel = TAG_LABEL_NONE;
+    char tags_u8[TAGS_TEXT] = "";
+    bool has_tag = node_tags(T.snap, idx, &tlabel, tags_u8, (int)sizeof tags_u8);
+    int ep = 0;
+    if (gw[0]) ep += snprintf(extra + ep, (size_t)(sizeof extra - ep), "    %s", gw);
+    if (has_tag && tlabel > 0 && ep < (int)sizeof extra - 1)
+        ep += snprintf(extra + ep, (size_t)(sizeof extra - ep), "    %s", tags_label_title(tlabel));
+    if (has_tag && tags_u8[0] && ep < (int)sizeof extra - 1)
+        snprintf(extra + ep, (size_t)(sizeof extra - ep), "    %s", tags_u8);
+    snprintf(out, (size_t)cap, "%s    %.2f%%    %s%s    %s", size, pct, m->group ? groups[m->group] : "Folder", extra, name);
 }
 
 static void map_view(void) {
-    char dir[1024];
-    path_u8(T.map_dir, dir, sizeof dir);
-    title_bar(IC_TILES, "Disk map", dir);
-    Work *w = T.w;
-    bool busy = work_busy();
-    /* the items, the largest first; the smallest are one "Other items" cell */
-    int n = 0, pending = 0;
-    uint64_t total = 0;
-    Cell *cells = NULL;
-    if (w) {
-        plat_lock_shared(&w->lock);
-        cells = w->nitems ? malloc((size_t)(w->nitems + 1) * sizeof *cells) : NULL;
-        for (int i = 0; cells && i < w->nitems; i++) {
-            cells[n++] = (Cell){ i, w->items[i].size };
-            total += w->items[i].size;
-            if (!w->items[i].sized) pending++;
+    char dir[ADDR_MAX * 3], line[512], size[48];
+    if (T.snap && T.zoom_idx < T.snap->node_count) {
+        wchar_t *path = treecache_node_path_dup(T.snap, T.zoom_idx);
+        path_u8(path, dir, sizeof dir);
+        free(path);
+    } else {
+        path_u8(T.map_dir, dir, sizeof dir);
+    }
+    if (L.liquid) {
+        bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER, .pad = { 2, 12, 2, 16 }) {
+            ui_icon(IC_TILES, 14, L.accent);
+            bare_text("Tree", .font = app.font, .size = 13, .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true);
+            bare_row(.width = BARE_GROW, .clip = true) { small(dir, L.muted); }
+            if (ui_icon_button(BARE_ID("tool_close"), IC_CLOSE, T.phase == PH_IDLE, "Close (Esc)").clicked) close_tool_user();
         }
-        plat_unlock_shared(&w->lock);
+    } else {
+        title_bar(IC_TILES, "Tree", dir);
     }
-    if (n) qsort(cells, (size_t)n, sizeof *cells, by_cell);
-    int shown = n;
-    if (n > MAP_MAX) {
-        uint64_t rest = 0;
-        for (int i = MAP_MAX; i < n; i++) rest += cells[i].size;
-        cells[MAP_MAX] = (Cell){ -1, rest };
-        shown = MAP_MAX + 1;
+    if (T.tool != TOOL_MAP) return;
+    if (!T.snap) {
+        if (T.tc_state == TREE_FAILED) {
+            small(T.tc_err == PLAT_ERR_ACCESS_DENIED ? "You do not have permission to read this folder."
+                                                     : "Couldn't read this folder.", L.muted);
+            if (ui_button(BARE_ID("map_retry"), IC_REFRESH, "Scan again", true, false).clicked) ui_cmd(UC_MAP_SCAN, active_tab());
+            bare_box(.height = BARE_GROW);
+            if (L.liquid) bare_box(.height = 66);
+            return;
+        }
+        fmt_size(size, sizeof size, T.tc_prog_bytes);
+        if (T.tc_state == TREE_LOADING_CACHE)
+            snprintf(line, sizeof line, "Loading cached tree...");
+        else
+            snprintf(line, sizeof line, "Scanning   %llu files    %llu folders    %s",
+                     (unsigned long long)T.tc_prog_files, (unsigned long long)T.tc_prog_dirs, size);
+        progress_line(line, -1, T.tc_state != TREE_LOADING_CACHE);
+        bare_box(.height = BARE_GROW);
+        if (L.liquid) bare_box(.height = 66);
+        bare_wake_in(0.12f);
+        return;
     }
-    /* clicks act after the drawing (a return inside a box would leave the box open) */
-    wchar_t *go = NULL;       /* a folder for the map */
-    wchar_t *open = NULL;     /* a folder to open in the tab */
-    bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER, .pad = { 2, 14, 6, 14 }) {
-        wchar_t parent[PLAT_PATH_MAX];
-        bool up = T.map_dir && path_parent(T.map_dir, parent, PLAT_PATH_MAX);
-        if (ui_button(BARE_ID("map_up"), IC_UP, "Up", up, false).clicked && up) go = w_dup(parent);
-        if (ui_button(BARE_ID("map_open"), IC_OPEN, "Open this folder in the tab", T.map_dir != NULL, false).clicked)
-            open = w_dup(T.map_dir);
-        char sz[32], line[200];
-        fmt_size(sz, sizeof sz, total);
-        if (pending) snprintf(line, sizeof line, "%s so far. %d folders to measure.", sz, pending);
-        else snprintf(line, sizeof line, "%s in %d items.", sz, n);
-        bare_box(.width = 8);
-        small(line, L.muted);
-        bare_box(.width = BARE_GROW);
-        if (ui_icon_button(BARE_ID("map_again"), IC_REFRESH, !busy, "Measure again (F5)").clicked) run_map();
-    }
-    /* the hover line */
-    char hover[1200] = "Select a folder to see its map. Double-click a folder to open it in the tab.";
-    if (w && T.hover >= 0) {
-        plat_lock_shared(&w->lock);
-        if (T.hover < w->nitems) {
-            char nm[1024], sz[32];
-            u8_from_w(nm, sizeof nm, w->items[T.hover].name, -1);
-            fmt_size(sz, sizeof sz, w->items[T.hover].size);
-            snprintf(hover, sizeof hover, "%s: %s%s", nm, sz, w->items[T.hover].sized ? "" : " (measuring)");
-            if (total) {
-                char pc[32];
-                snprintf(pc, sizeof pc, " (%.1f%%)", 100.0 * (double)w->items[T.hover].size / (double)total);
-                strncat(hover, pc, sizeof hover - strlen(hover) - 1);
+    if (T.zoom_idx >= T.snap->node_count) T.zoom_idx = 0;
+    const TreeNode *root = &T.snap->nodes[T.zoom_idx];
+    TreeGitCtx gctx = { 0 };
+    if (git_available()) {
+        if (T.map_dir) {
+            gctx.st = git_folder(T.map_dir, gctx.prefix, (int)sizeof gctx.prefix);
+            gctx.stop_idx = 0;
+        }
+        if (!gctx.st && T.zoom_idx != 0 && T.zoom_idx < T.snap->node_count) {
+            wchar_t *zdir = treecache_node_path_dup(T.snap, T.zoom_idx);
+            if (zdir) {
+                gctx.st = git_folder(zdir, gctx.prefix, (int)sizeof gctx.prefix);
+                gctx.stop_idx = T.zoom_idx;
+                free(zdir);
             }
         }
-        plat_unlock_shared(&w->lock);
+        if (gctx.st) {
+            gctx.active = true;
+            gctx.has_dirty = gctx.st->count > 0 || gctx.st->dir_count > 0;
+        }
     }
-    bare_row(.width = BARE_GROW, .pad = { 0, 14, 6, 14 }) { small(hover, L.muted); }
-    int new_hover = -1;
-    bare_column(.width = BARE_GROW, .height = BARE_GROW, .pad = { 0, 14, 12, 14 })
-    bare_stack(.id = BARE_ID("map_area"), .width = BARE_GROW, .height = BARE_GROW, .clip = true, .radius = 6,
-               .color = L.field, .a11y = { .role = BARE_ROLE_GROUP, .label = "Disk map" }) {
-        BareRect area = bare_this().rect;
-        if (shown && total && area.w > 20 && area.h > 20) {
-            uint64_t *sizes = malloc((size_t)shown * sizeof *sizes);
-            MapRect *rects = malloc((size_t)shown * sizeof *rects);
-            if (sizes && rects) {
-                for (int i = 0; i < shown; i++) sizes[i] = cells[i].size;
-                diskmap_layout(sizes, shown, (MapRect){ 0, 0, area.w, area.h }, rects);
-                plat_lock_shared(&w->lock);
-                for (int i = 0; i < shown; i++) {
-                    MapRect r = rects[i];
-                    if (r.w < 1 || r.h < 1) continue;
-                    int item = cells[i].item;
-                    const MapItem *m = item >= 0 && item < w->nitems ? &w->items[item] : NULL;
-                    char nm[512];
-                    if (m) u8_from_w(nm, sizeof nm, m->name, -1);
-                    else snprintf(nm, sizeof nm, "Other items");
-                    bool hot = T.hover == item && item >= 0;
-                    bare_stack(.id = BARE_IDI("map_cell", item + 1), .position = BARE_ABSOLUTE, .x = r.x + 1, .y = r.y + 1,
-                               .width = r.w - 2 > 0 ? r.w - 2 : 1, .height = r.h - 2 > 0 ? r.h - 2 : 1, .radius = 3, .clip = true,
-                               .color = group_color(m ? m->group : 7, hot), .pad = { 4, 6, 4, 6 },
-                               .a11y = { .role = BARE_ROLE_BUTTON, .label = nm }) {
-                        BareState s = bare_this();
-                        if (s.hovered && item >= 0) new_hover = item;
-                        if (m && m->dir && s.double_clicked && !open) { free(go); go = NULL; open = join2(T.map_dir, m->name); }
-                        else if (m && m->dir && s.clicked && !go && !open) go = join2(T.map_dir, m->name);
-                        if (r.w > 44 && r.h > 32) {
-                            char sz[32];
-                            fmt_size(sz, sizeof sz, cells[i].size);
-                            bare_column(.gap = 0) {
-                                bare_text(nm, .font = app.font, .size = 12.0f, .color = BARE_RGBA(255, 255, 255, 240), .nowrap = true,
-                                          .ellipsis = true);
-                                bare_text(sz, .font = app.font, .size = 11.0f, .color = BARE_RGBA(255, 255, 255, 190), .nowrap = true);
-                            }
+    bool has_tags = tags_count() > 0;
+    fmt_size(size, sizeof size, root->size);
+    bool wide = app.win.x > 990;
+    Tab *tab = active_tab();
+    int action = 0;
+    uint32_t open_idx = TREE_NONE;
+    bare_row(.width = BARE_GROW, .align = BARE_CENTER, .gap = 5, .pad = {2,12,5,12}) {
+        if (ui_icon_button(BARE_ID("map_up"), IC_UP, root->parent != TREE_NONE || !path_is_root(T.map_dir), "Up (Backspace)").clicked)
+            action = UC_MAP_UP;
+        if (ui_button(BARE_ID("map_reset"), 0, "Reset", root->parent != TREE_NONE, false).clicked) action = UC_MAP_RESET;
+        if (ui_button(BARE_ID("map_zoom"), IC_SEARCH, "Zoom", T.pick_idx != TREE_NONE, false).clicked) action = UC_MAP_ZOOM;
+        if (ui_button(BARE_ID("map_open"), IC_OPEN, "Show in folder", true, false).clicked) action = UC_MAP_REVEAL;
+        bare_box(.width = BARE_GROW);
+        if (ui_button(BARE_ID("map_files_toggle"), T.file_view ? IC_TILES : IC_LIST,
+                      T.file_view ? "Tree" : "Files", T.snap->file_count > 0, T.file_view).clicked) action = UC_MAP_FILES;
+        if (!T.file_view) {
+            if (wide && check_row(BARE_ID("map_names"), "Labels", &T.labels)) T.width = 0;
+            if (ui_icon_button(BARE_ID("map_less"), 0xE738, T.depth > 1, "Fewer levels").clicked) action = UC_MAP_LESS;
+            snprintf(line, sizeof line, T.depth == 1 ? "%d level" : "%d levels", T.depth);
+            small(line, L.muted);
+            if (ui_icon_button(BARE_ID("map_more"), IC_ADD, T.depth < TREE_MAX_DEPTH, "More levels").clicked) action = UC_MAP_MORE;
+        }
+        if (ui_icon_button(BARE_ID("map_preview_btn"), IC_PREVIEW, true, "Preview pane (Alt+P)").clicked)
+            ui_cmd(UC_SHOW_PREVIEW, tab);
+        if (ui_icon_button(BARE_ID("map_again"), IC_REFRESH, true, "Scan again (F5)").clicked) action = UC_MAP_SCAN;
+    }
+    bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER, .pad = {3,16,7,16}) {
+        bare_text(size, .font = app.font, .size = 18, .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true);
+        if (T.filter) {
+            char match[48];
+            fmt_size(match, sizeof match, T.match_bytes);
+            snprintf(line, sizeof line, "%s    %s in %d files", groups[T.filter], match, T.matches);
+        } else if (root->parent != TREE_NONE) {
+            double pct = T.snap->nodes[0].size ? (100.0 * (double)root->size / (double)T.snap->nodes[0].size) : 0.0;
+            snprintf(line, sizeof line, "%u items   %.1f%% of scan", root->kid_count, pct);
+        } else snprintf(line, sizeof line, "%llu files    %llu folders",
+                        (unsigned long long)T.snap->total_files, (unsigned long long)T.snap->total_dirs);
+        small(line, L.muted);
+        if (T.tc_verifying) {
+            small("Cached \xC2\xB7 Verifying...", L.accent);
+            bare_wake_in(0.2f);
+        } else if (T.tc_updating) {
+            small("Updating...", L.accent);
+            bare_wake_in(0.2f);
+        } else if (T.tc_watched) {
+            small("Live", L.good);
+        } else if (T.tc_from_disk) {
+            small("Cached", L.muted);
+        }
+        if (T.snap->skipped) small("Partial scan", L.warn);
+        if (T.snap->combined || (!T.file_view && T.ntile == MAP_TILES)) small("Some items combined", L.muted);
+        bare_box(.width = BARE_GROW);
+        if (wide) {
+            Drive drives[26];
+            int count = shell_drives(drives, countof(drives));
+            for (int i = 0; i < count; i++) {
+                Drive d = drives[i];
+                if (!d.ready || !d.total || !T.map_dir || _wcsnicmp(d.root, T.map_dir, 3)) continue;
+                char total[48], avail[48];
+                fmt_size(total, sizeof total, d.total);
+                fmt_size(avail, sizeof avail, d.free);
+                snprintf(line, sizeof line, "%c:   %s free of %s", (char)d.root[0], avail, total);
+                small(line, L.muted);
+                bare_row(.width = 105, .height = 6, .radius = 3, .color = L.hairline) {
+                    bare_box(.width = 105.0f * (1.0f - (float)((double)d.free / (double)d.total)), .height = 6,
+                             .radius = 3, .color = L.accent);
+                }
+                break;
+            }
+        }
+    }
+    bare_row(.width = BARE_GROW, .gap = 3, .pad = {0,12,7,12}, .scroll = BARE_SCROLL_X) {
+        static const int order[] = { 1, 3, 2, 4, 5, 6, 8, 7 };
+        for (int k = 0; k < 8; k++) {
+            int g = order[k];
+            bare_row(.id = BARE_IDI("map_key", g), .pad = {4,7,4,7}, .gap = 5, .align = BARE_CENTER,
+                     .radius = 5, .color = T.filter == g ? L.sel : BARE_CLEAR, .hover = { .color = L.hover },
+                     .a11y = { .role = BARE_ROLE_BUTTON, .label = groups[g], .selected = T.filter == g }) {
+                if (bare_this().clicked) {
+                    T.filter = T.filter == g ? 0 : g;
+                    T.pick_idx = TREE_NONE;
+                    map_filter();
+                }
+                bare_box(.width = 10, .height = 10, .radius = 3, .color = group_swatch(g));
+                small(groups[g], T.filter == g ? L.text : L.muted);
+            }
+        }
+    }
+    BareColor canvas = L.dark ? BARE_RGBA(9,11,16,255) : BARE_RGBA(214,220,230,255);
+    uint32_t hover_idx = TREE_NONE;
+    if (T.file_view) {
+        uint64_t top_size = T.matches > 0 ? T.snap->nodes[T.filtered[0]].size : 0;
+        bare_column(.id = BARE_ID("map_files"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y,
+                    .pad = {0,12,0,12}, .a11y = { .role = BARE_ROLE_LIST, .label = "Files by size" }) {
+            if (!T.matches) small(T.filter ? "No files of this type. Select the type again to clear it." : "No files to show.", L.muted);
+            bare_visible(i, T.matches, ROW_H) {
+                uint32_t fidx = T.filtered[i];
+                const TreeNode *file = &T.snap->nodes[fidx];
+                char name[NAME_MAX_U8], amount[48], folder[ADDR_MAX * 3];
+                path_u8(treecache_node_name(T.snap, fidx), name, sizeof name);
+                fmt_size(amount, sizeof amount, file->size);
+                wchar_t *parent = file->parent != TREE_NONE ? treecache_node_path_dup(T.snap, file->parent) : NULL;
+                path_u8(parent, folder, sizeof folder);
+                GitState gs = gctx.active ? node_git_state(T.snap, fidx, &gctx) : GIT_CLEAN;
+                int tlabel = TAG_LABEL_NONE;
+                char tags_u8[TAGS_TEXT] = "";
+                if (has_tags && parent) node_tags_parent(T.snap, fidx, parent, &tlabel, tags_u8, (int)sizeof tags_u8);
+                free(parent);
+                bare_row(.id = BARE_IDI("map_file", i), .width = BARE_GROW, .height = ROW_H, .align = BARE_CENTER,
+                         .pad = {0,10,0,10}, .gap = 10, .radius = 5, .color = fidx == T.pick_idx ? L.sel : BARE_CLEAR,
+                         .hover = { .color = L.hover }, .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = name,
+                         .value = amount, .help = folder, .selected = fidx == T.pick_idx }) {
+                    BareState row = bare_this();
+                    if (row.hovered) hover_idx = fidx;
+                    BareId rid = BARE_IDI("map_file", i);
+                    if (ui_dnd_press(rid, row.pressed || row.right_pressed, row.rect)) {
+                        T.pick_idx = fidx;
+                        T.cursor = i;
+                        wchar_t *src = action_path(fidx);
+                        if (src) { ui_dnd_start_path(src, row.right_pressed); free(src); }
+                    }
+                    if (!ui_dnd_swallow() && !ui_dnd_active()) {
+                        if (row.clicked || row.double_clicked || row.right_clicked) { T.pick_idx = fidx; T.cursor = i; }
+                        if (row.right_clicked) map_item_action(fidx, 0);
+                        if (row.double_clicked) open_idx = fidx;
+                    }
+                    bare_box(.width = 10, .height = 10, .radius = 3, .color = group_swatch(file->group));
+                    if (tlabel > 0) ui_tags_dot(tlabel, 8);
+                    text(name, L.text, wide ? 220.0f : 145.0f);
+                    text(amount, L.text, 88);
+                    if (gctx.active) ui_git_cell(gs, 104);
+                    if (wide && has_tags) ui_tags_cell(tags_u8, 120);
+                    if (wide) {
+                        float ratio = top_size ? (float)((double)file->size / (double)top_size) : 0;
+                        bare_row(.width = 85, .height = 5, .radius = 2, .color = L.hairline) {
+                            if (ratio > 0) bare_box(.width = 85 * ratio, .height = 5, .radius = 2, .color = group_swatch(file->group));
                         }
                     }
+                    bare_row(.width = BARE_GROW, .clip = true) { small(folder, L.muted); }
                 }
-                plat_unlock_shared(&w->lock);
             }
-            free(sizes);
-            free(rects);
-        } else if (!busy && w && w->ok && !n) {
+        }
+    } else
+    bare_column(.width = BARE_GROW, .height = BARE_GROW, .pad = {0,12,0,12})
+    bare_stack(.id = BARE_ID("map_area"), .width = BARE_GROW, .height = BARE_GROW, .clip = true, .radius = 6,
+               .color = app.high_contrast ? L.panel : canvas, .border = 1, .border_color = L.hairline,
+               .a11y = { .role = BARE_ROLE_GROUP, .label = "Disk usage by size" }) {
+        BareState s = bare_this();
+        BareRect a = s.rect;
+        if (!T.tiles) T.tiles = calloc(MAP_TILES, sizeof *T.tiles);
+        if (!root->size || !T.tiles) {
             bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER) {
-                text("This folder is empty.", L.muted, 0);
+                small(!T.tiles ? "Not enough memory to draw the tree." : !root->kid_count ? "This folder is empty." :
+                      "No files with a measurable size.", L.text);
+            }
+        } else if (a.w > 10 && a.h > 10) {
+            if (a.w != T.width || a.h != T.height) {
+                T.width = a.w;
+                T.height = a.h;
+                T.ntile = 0;
+                map_layout(T.zoom_idx, (MapRect){2, 2, a.w - 4, a.h - 4}, 1);
+            }
+            BareVec2 mouse = bare_mouse();
+            float x = mouse.x - a.x, y = mouse.y - a.y;
+            int hot = -1, selected = -1, drop = -1;
+            wchar_t *dest = treecache_node_path_dup(T.snap, T.zoom_idx);
+            if (dest && wcslen(dest) < ADDR_MAX) ui_dnd_zone(BARE_ID("map_area"), a, dest);
+            free(dest);
+            for (int i = 0; i < T.ntile; i++) {
+                uint32_t tidx = T.tiles[i].idx;
+                MapRect r = T.tiles[i].r;
+                if (s.hovered && x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h) hot = i;
+                if (tidx == T.pick_idx) selected = i;
+                if (!T.snap->nodes[tidx].group) {
+                    BareId zone = BARE_IDI("tree_drop", i);
+                    wchar_t *folder = treecache_node_path_dup(T.snap, tidx);
+                    if (folder && wcslen(folder) < ADDR_MAX)
+                        ui_dnd_zone(zone, (BareRect){ a.x + r.x, a.y + r.y, r.w, r.h }, folder);
+                    free(folder);
+                    if (ui_dnd_hot(zone)) drop = i;
+                }
+                map_tile(&T.tiles[i], &gctx, has_tags);
+            }
+            map_drag(hot >= 0 ? T.tiles[hot].idx : TREE_NONE, BARE_ID("map_area"), s);
+            if (ui_dnd_active()) hot = drop;
+            if (hot >= 0 && !ui_dnd_swallow() && !ui_dnd_active()) {
+                hover_idx = T.tiles[hot].idx;
+                if (s.right_clicked && T.snap->nodes[hover_idx].group != 9) {
+                    T.pick_idx = hover_idx;
+                    selected = hot;
+                    map_item_action(hover_idx, 0);
+                }
+                if (s.clicked || s.double_clicked) { T.pick_idx = hover_idx; selected = hot; }
+                if (s.double_clicked) open_idx = hover_idx;
+            }
+            for (int j = 0; j < 2; j++) {
+                int idx = j ? hot : selected;
+                if (idx < 0) continue;
+                MapRect r = T.tiles[idx].r;
+                float gap = (r.w < 7 || r.h < 7) ? 0.0f : (r.w < 16 || r.h < 16) ? 1.0f : 2.0f;
+                float bw = r.w - gap, bh = r.h - gap;
+                if (j == 0) {
+                    BareColor contrast_ring = L.dark ? BARE_RGBA(255,255,255,245) : BARE_RGBA(17,24,39,245);
+                    bare_box(.position = BARE_ABSOLUTE, .x = r.x, .y = r.y, .width = bw, .height = bh,
+                             .border = 2.0f, .border_color = contrast_ring, .passthrough = true,
+                             .radius = bw > 24 && bh > 24 ? 3.0f : 0.0f);
+                    if (bw > 8 && bh > 8)
+                        bare_box(.position = BARE_ABSOLUTE, .x = r.x + 2, .y = r.y + 2, .width = bw - 4, .height = bh - 4,
+                                 .border = 2.0f, .border_color = L.accent, .passthrough = true);
+                } else {
+                    BareColor hover_ring = L.dark ? BARE_RGBA(255,255,255,200) : BARE_RGBA(17,24,39,180);
+                    bare_box(.position = BARE_ABSOLUTE, .x = r.x, .y = r.y, .width = bw, .height = bh,
+                             .border = 1.5f, .border_color = hover_ring, .passthrough = true,
+                             .radius = bw > 24 && bh > 24 ? 3.0f : 0.0f);
+                }
             }
         }
     }
-    T.hover = new_hover;
-    free(cells);
-    if (open) {
-        Tab *t = app_tab_by_uid(T.tab);
-        close_tool();
-        if (t) tab_go(t, LOC_DIR, open, NULL);
-    } else if (go) {
-        map_go(go);
+    bare_row(.width = BARE_GROW, .height = 34, .align = BARE_CENTER, .pad = {0,14,0,14}) {
+        uint32_t show_idx = hover_idx != TREE_NONE ? hover_idx : T.pick_idx;
+        if (show_idx != TREE_NONE && root->size) {
+            char info[ADDR_MAX * 3 + 384];
+            map_info(show_idx, &gctx, info, sizeof info);
+            small(info, L.text);
+        } else if (T.file_view) {
+            small("Largest files first. Double-click a file to open it. Space for Quick look. Ctrl+Enter shows it in its folder.", L.muted);
+        } else {
+            small("Double-click a file to open it or a folder to zoom. Space for Quick look. Alt+P for preview. Right-click for actions.", L.muted);
+        }
     }
-    free(open);
-    free(go);
+    if (L.liquid) bare_box(.height = 66);   /* clear the floating dock */
+    if (open_idx != TREE_NONE) map_activate(open_idx);
+    else if (action) ui_cmd(action, tab);
 }
 
 /* ---- the view, the keys and the sheet ------------------------------------------------------------------------ */
+
+void ui_tools_map_body(void) {
+    if (T.tool == TOOL_MAP) {
+        ui_git_tick();
+        map_view();
+    }
+}
 
 static void view_body(void) {
     switch (T.tool) {
@@ -1170,17 +1903,67 @@ bool ui_tools_keys(void) {
     if (ui_safety_shown()) return false;
     if (ui_clean_shown()) return ui_clean_keys();
     if (!ui_tools_shown() || T.sheet != SH_NONE) return false;
-    if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_tool(); return true; }
+    if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_tool_user(); return true; }
     if (bare_key_pressed(BARE_KEY_F5) && !work_busy() && T.phase == PH_IDLE) {
         if (T.tool == TOOL_COMPARE) run_compare();
         else if (T.tool == TOOL_DUPES) run_dupes();
-        else run_map();
+        else ui_cmd(UC_MAP_SCAN, active_tab());
         return true;
     }
-    if (T.tool == TOOL_MAP && bare_key_pressed(BARE_KEY_BACKSPACE)) {
-        wchar_t parent[PLAT_PATH_MAX];
-        if (T.map_dir && path_parent(T.map_dir, parent, PLAT_PATH_MAX)) map_go(parent);
-        return true;
+    if (T.tool == TOOL_MAP) {
+        if (!T.snap || T.zoom_idx >= T.snap->node_count) return false;
+        if (ui_dnd_active()) return true;
+        bool ctrl = bare_key_down(BARE_KEY_CTRL), shift = bare_key_down(BARE_KEY_SHIFT);
+        if (ctrl && bare_key_pressed(BARE_KEY_V)) {
+            uint32_t target = T.pick_idx != TREE_NONE && T.pick_idx < T.snap->node_count ? T.pick_idx : T.zoom_idx;
+            if (T.snap->nodes[target].group != 0) target = T.snap->nodes[target].parent;
+            if (target != TREE_NONE) map_item_action(target, UC_PASTE);
+            return true;
+        }
+        if (T.pick_idx != TREE_NONE && T.pick_idx < T.snap->node_count && T.snap->nodes[T.pick_idx].group != 9) {
+            const TreeNode *pn = &T.snap->nodes[T.pick_idx];
+            if (!ctrl && !shift && bare_key_pressed(BARE_KEY_SPACE) && pn->group != 0) {
+                map_item_action(T.pick_idx, UC_QUICK);
+                return true;
+            }
+            int cmd = -1;
+            if (ctrl && bare_key_pressed(BARE_KEY_C)) cmd = shift ? UC_COPY_PATH : UC_COPY;
+            else if (ctrl && bare_key_pressed(BARE_KEY_X)) cmd = UC_CUT;
+            else if (bare_key_pressed(BARE_KEY_F2)) cmd = UC_RENAME;
+            else if (bare_key_pressed(BARE_KEY_DELETE)) cmd = shift ? UC_DELETE_PERMANENT : UC_DELETE;
+            else if (bare_key_down(BARE_KEY_ALT) && bare_key_pressed(BARE_KEY_ENTER)) cmd = UC_PROPERTIES;
+            else if ((shift && bare_key_pressed(BARE_KEY_F10)) || ui_menu_key()) cmd = 0;
+            if (cmd >= 0) { map_item_action(T.pick_idx, cmd); return true; }
+        }
+        if (bare_key_pressed(BARE_KEY_BACKSPACE)) return ui_cmd(UC_MAP_UP, active_tab());
+        if (bare_key_pressed(BARE_KEY_HOME)) return ui_cmd(UC_MAP_RESET, active_tab());
+        if (bare_key_pressed(BARE_KEY_ENTER)) {
+            if (ctrl) return ui_cmd(UC_MAP_REVEAL, active_tab());
+            if (T.pick_idx != TREE_NONE && T.pick_idx < T.snap->node_count) {
+                map_activate(T.pick_idx);
+                return true;
+            }
+            return ui_cmd(UC_MAP_ZOOM, active_tab());
+        }
+        bool next = bare_key_pressed(BARE_KEY_RIGHT) || bare_key_pressed(BARE_KEY_DOWN);
+        if (T.file_view) {
+            if (T.matches && (next || bare_key_pressed(BARE_KEY_LEFT) || bare_key_pressed(BARE_KEY_UP))) {
+                if (T.cursor < 0) T.cursor = next ? 0 : T.matches - 1;
+                else T.cursor = (T.cursor + (next ? 1 : T.matches - 1)) % T.matches;
+                T.pick_idx = T.filtered[T.cursor];
+                bare_scroll_to(BARE_ID("map_files"), -1, (float)(T.cursor > 4 ? T.cursor - 4 : 0) * ROW_H, true);
+                return true;
+            }
+            return false;
+        }
+        if (T.ntile && (next || bare_key_pressed(BARE_KEY_LEFT) || bare_key_pressed(BARE_KEY_UP))) {
+            int i = 0;
+            while (i < T.ntile && T.tiles[i].idx != T.pick_idx) i++;
+            if (i == T.ntile) i = next ? 0 : T.ntile - 1;
+            else i = (i + (next ? 1 : T.ntile - 1)) % T.ntile;
+            T.pick_idx = T.tiles[i].idx;
+            return true;
+        }
     }
     return false;
 }
@@ -1248,6 +2031,13 @@ bool ui_tools_run(int id, Tab *t, const wchar_t *a, const wchar_t *b) {
     case UC_COMPARE: return a && b && ui_tools_compare(t, a, b);
     case UC_DUPLICATES: return a && ui_tools_dupes(t, a);
     case UC_DISKMAP: return a && ui_tools_map(t, a);
+    case UC_MAP_FILES: case UC_MAP_LESS: case UC_MAP_MORE:
+    case UC_MAP_UP: case UC_MAP_RESET: case UC_MAP_REVEAL: case UC_MAP_ZOOM: case UC_MAP_SCAN:
+        if (T.tool != TOOL_MAP || !t || t->uid != T.tab) return false;
+        if (id == UC_MAP_SCAN) run_map();
+        else if (!T.snap) return false;
+        else map_action(id);
+        return true;
     default: return false;
     }
 }

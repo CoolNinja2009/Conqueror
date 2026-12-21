@@ -13,6 +13,27 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* One level of ls-tree -z. Names stay in the owned buffer. */
+typedef struct GlTreeEntry {
+    char oid[41];
+    char *name;
+    bool folder, link, submodule, executable;
+} GlTreeEntry;
+
+typedef struct GlTree {
+    char *data;
+    GlTreeEntry *entries;
+    int n;
+} GlTree;
+
+bool gl_tree_parse(const char *data, size_t len, GlTree *out);
+bool gl_tree_parse_paths(const char *data, size_t len, bool recursive, GlTree *out);
+void gl_tree_free(GlTree *tree);
+
+/* Align runs of removed and added lines after a unified diff hunk header. */
+typedef struct GlPair { int left, right; } GlPair;
+int gl_diff_pairs(const char *kinds, int lines, GlPair *pairs);
+
 /* ---- The log ---- */
 
 enum { GL_MERGE = 1, GL_HEAD = 2, GL_TAG = 4, GL_UNPUSHED = 8, GL_SIZED = 16 };
@@ -23,6 +44,8 @@ typedef struct GitCommit {
     int32_t author;            /* index in GitLog.authors */
     uint32_t subject, refs;    /* offsets in GitLog.pool (0-terminated). refs: the tag names, ", " between them */
     int32_t files, ins, del;   /* from pass 2 (GL_SIZED) */
+    uint32_t parent_ids, decorations; /* offsets in the string pool */
+    int row;                    /* position in the topological log */
     uint8_t parents, flags;
 } GitCommit;
 
@@ -34,7 +57,17 @@ typedef struct GitAuthor {
     int commits;
 } GitAuthor;
 
+enum { GL_LANES = 16 };
+typedef struct GlGraphRow {
+    int commit;
+    uint32_t above, below, links;  /* occupied lanes and the destinations of this commit */
+    int lane;
+    bool boundary;                 /* a parent outside the loaded graph */
+} GlGraphRow;
+
 typedef struct GitLog {
+    GlGraphRow *graph;
+    int lanes;
     GitCommit *c;
     int n;                     /* sorted by author time, oldest first. A tie keeps the order of git log (older first) */
     GitAuthor *authors;
@@ -43,6 +76,8 @@ typedef struct GitLog {
     size_t pool_len;
     int head;                  /* index of HEAD, -1 when none */
     int newest_pushed;         /* index of the newest mark without GL_UNPUSHED, -1 when none */
+    int page;
+    bool more;
     uint64_t gen;              /* set by git.c: which read made it */
     int *hidx;                 /* the indexes of c[], sorted by oid (for gl_find) */
 } GitLog;

@@ -336,7 +336,7 @@ bool ui_sidebar_visible(void) {
     if (!app.sidebar || app.win.x < 820) return false;
     /* Leave enough space for the address field when Inspect is open. */
     if (L.nexus && (app.preview || app.details) && app.win.x >= 900 && !ui_coder_shown() &&
-        !ui_vedit_shown() && !ui_download_shown() && !ui_tools_shown())
+        !ui_vedit_shown() && !ui_download_shown() && (!ui_tools_shown() || ui_tools_map_shown()))
         return app.win.x >= 1080;
     return true;
 }

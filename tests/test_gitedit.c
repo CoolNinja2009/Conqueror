@@ -210,6 +210,41 @@ TEST(real_edits) {
     /* Edit message of c3: before the merge. 4 commits get a new hash. */
     GeCheck c;
     GeResult r;
+    /* Historical bytes, no overwrite and no name that escapes the chosen folder. */
+    static GeRequest save;
+    fx_dir(L"copies");
+    fx_path(save.folder, L"copies");
+    strcpy(save.name, "historical.txt");
+    CHECK(gout(save.oid, sizeof save.oid, L"rev-parse", L"v1:a.txt", NULL) == 0);
+    CHECK(ge_save_blob(repo, &save, &r) && r.ok);
+    CHECK(gout(save.oid, sizeof save.oid, L"rev-parse", L"HEAD:a.txt", NULL) == 0);
+    CHECK(!ge_save_blob(repo, &save, &r) && !r.ok);
+    wchar_t copy[MAX_PATH * 2];
+    fx_path(copy, L"copies\\historical.txt");
+    FILE *saved = _wfopen(copy, L"rb");
+    CHECK(saved != NULL);
+    if (saved) {
+        char contents[16];
+        CHECK(fread(contents, 1, sizeof contents, saved) == 2 && !memcmp(contents, "1\n", 2));
+        fclose(saved);
+    }
+    strcpy(save.name, "../escape");
+    CHECK(!ge_save_blob(repo, &save, &r));
+    strcpy(save.name, "target.txt:stream");
+    CHECK(!ge_save_blob(repo, &save, &r));
+    strcpy(save.name, "NUL");
+    CHECK(!ge_save_blob(repo, &save, &r));
+
+    /* A locked recovery reference must prevent publication of the edit. */
+    fx_dir(L"r\\.git\\refs\\conqueror");
+    fx_dir(L"r\\.git\\refs\\conqueror\\undo");
+    fx_file(L"r\\.git\\refs\\conqueror\\undo\\1.lock", "locked");
+    wchar_t lock[MAX_PATH * 2];
+    fx_path(lock, L"r\\.git\\refs\\conqueror\\undo\\1.lock");
+    CHECK(!do_edit(GE_MESSAGE, t0, "blocked", NULL, NULL, &c, &r) && !r.ok && !r.undo_ref[0]);
+    tip(t1);
+    CHECK(!strcmp(t0, t1));
+    CHECK(DeleteFileW(lock));
     ULONGLONG t_start = GetTickCount64();
     CHECK(do_edit(GE_MESSAGE, o[3], "Three, new\n\nWith a body.", NULL, NULL, &c, &r) && r.ok);
     printf("  one edit (check and run, 4 commits): %llu ms\n", (unsigned long long)(GetTickCount64() - t_start));
@@ -248,10 +283,24 @@ TEST(real_edits) {
 
     /* Undo gives the old tip; a second undo fails (the branch is not at the new tip) */
     char err[320];
+    CHECK(run_git_in(repo, L"checkout -q -b other") == 0);
+    CHECK(!ge_undo(repo, &r, err, sizeof err) && strstr(err, "edited branch"));
+    CHECK(run_git_in(repo, L"checkout -q main") == 0);
+    CHECK(run_git_in(repo, L"branch -D other") == 0);
+    tip(t1);
+    CHECK(!strcmp(t1, r.new_tip));
     CHECK(ge_undo(repo, &r, err, sizeof err));
     tip(t1);
     CHECK(!strcmp(t1, t0));
     CHECK(!ge_undo(repo, &r, err, sizeof err) && strstr(err, "can not undo"));
+    CHECK(ge_redo(repo, &r, err, sizeof err));
+    tip(t1);
+    CHECK(!strcmp(t1, r.new_tip));
+    CHECK(!ge_redo(repo, &r, err, sizeof err));
+    CHECK(run_git_in(repo, L"update-ref refs/remotes/review/main HEAD") == 0);
+    CHECK(!ge_undo(repo, &r, err, sizeof err) && strstr(err, "remote branches"));
+    CHECK(run_git_in(repo, L"update-ref -d refs/remotes/review/main") == 0);
+    CHECK(ge_undo(repo, &r, err, sizeof err));
     gout(st, sizeof st, L"status", L"--porcelain", NULL);
     CHECK(!strcmp(st, st0));
 
@@ -364,12 +413,68 @@ TEST(real_edits) {
     snprintf(rq->oid, sizeof rq->oid, "%s", r.new_tip);
     CHECK(ge_check(repo, rq, &c) && !c.refused && !c.upstream[0] && c.count == 1 && !c.keep[0]);
 
+    /* A second remote acquired the tip after the preview. */
+    CHECK(run_git_in(repo, L"update-ref refs/remotes/second/review HEAD") == 0);
+    CHECK(!ge_run(repo, rq, &c, &r) && !r.ok && !r.undo_ref[0]);
+    tip(t1);
+    CHECK(!strcmp(t1, c.tip));
+    CHECK(ge_check(repo, rq, &c) && !c.refused && !strcmp(c.upstream, "second/review"));
+    CHECK(run_git_in(repo, L"update-ref -d refs/remotes/second/review") == 0);
+
     /* the job thread */
     GeJob *j = ge_job_start(GE_JOB_CHECK, repo, rq, NULL, NULL);
     CHECK(j != NULL);
     for (int i = 0; i < 3000 && !ge_job_done(j); i++) Sleep(5);
     CHECK(ge_job_done(j) && !ge_job_check(j)->refused && ge_job_check(j)->count == 1);
     ge_job_free(j);
+
+    /* Local creation must never move an existing ref, switch branches or touch the index. */
+    tip(t0);
+    gout(st, sizeof st, L"status", L"--porcelain", NULL);
+    static GeRequest create;
+    create.kind = GE_BRANCH;
+    memcpy(create.oid, o[3], 41);
+    strcpy(create.name, "review/test");
+    CHECK(ge_create_ref(repo, &create, &r) && r.ok);
+    memcpy(create.oid, t0, 41);
+    CHECK(!ge_create_ref(repo, &create, &r));
+    gout(s, sizeof s, L"rev-parse", L"refs/heads/review/test", NULL);
+    CHECK(!strcmp(s, o[3]));
+    strcpy(create.name, "bad..name");
+    CHECK(!ge_create_ref(repo, &create, &r));
+    strcpy(create.name, "-d");
+    CHECK(!ge_create_ref(repo, &create, &r));
+    create.kind = GE_TAG;
+    strcpy(create.name, "review-v1");
+    CHECK(ge_create_ref(repo, &create, &r));
+    CHECK(!ge_create_ref(repo, &create, &r));
+    gout(s, sizeof s, L"rev-parse", L"refs/tags/review-v1", NULL);
+    CHECK(!strcmp(s, t0));
+    gout(s, sizeof s, L"symbolic-ref", L"HEAD", NULL);
+    CHECK(!strcmp(s, "refs/heads/main"));
+    tip(t1);
+    CHECK(!strcmp(t0, t1));
+    gout(st0, sizeof st0, L"status", L"--porcelain", NULL);
+    CHECK(!strcmp(st0, st));
+
+    static GeRequest date;
+    date.kind = GE_AUTHOR;
+    memcpy(date.oid, t0, 41);
+    strcpy(date.name, "Dana");
+    strcpy(date.email, "dana@example.invalid");
+    strcpy(date.date, "2023-02-29 12:00:00");
+    CHECK(ge_check(repo, &date, &c) && c.refused);
+    strcpy(date.date, "2024-02-29 12:00:00");
+    CHECK(ge_check(repo, &date, &c) && !c.refused && c.preview_tip[0]);
+    tip(t1);
+    CHECK(!strcmp(t0, t1));
+    strcpy(date.date, "2024-03-01 12:00:00");
+    CHECK(!ge_run(repo, &date, &c, &r) && strstr(r.err, "preview"));
+    strcpy(date.date, "2024-02-29 12:00:00");
+    CHECK(ge_run(repo, &date, &c, &r) && !strcmp(r.new_tip, c.preview_tip));
+    gout(s, sizeof s, L"log", L"-1", L"--format=%at", NULL);
+    CHECK(!strcmp(s, "1709208000"));
+    CHECK(ge_undo(repo, &r, err, sizeof err));
 
     /* the undo refs: 20 at most */
     for (int i = 0; i < 22; i++) {
@@ -385,11 +490,184 @@ TEST(real_edits) {
     free(rq);
 }
 
+static void tool_edits(void) {
+    static GePanel p;
+    char before[41], s[1024];
+    tip(before);
+    strcpy(p.oid, before);
+    CHECK(ge_tool(repo, &p) && strstr(p.text, "Contributions"));
+    p.tool = GT_EDIT;
+    strcpy(p.path, "a.txt");
+    CHECK(ge_tool(repo, &p) && strstr(p.text, "6"));
+    strcpy(p.text, "historical\n");
+    strcpy(p.value, "edit-file");
+    p.apply = true;
+    CHECK(ge_tool(repo, &p));
+    CHECK(!ge_tool(repo, &p));
+    CHECK(!gout(s, sizeof s, L"show", L"edit-file:a.txt", NULL) && !strcmp(s, "historical"));
+    p.tool = GT_REVERT;
+    strcpy(p.value, "reverse-file");
+    CHECK(ge_tool(repo, &p));
+    CHECK(!gout(s, sizeof s, L"diff", L"--exit-code", L"reverse-file", L"HEAD^", NULL));
+    p.tool = GT_REBASE;
+    p.apply = false;
+    p.path[0] = 0;
+    CHECK(ge_tool(repo, &p) && !strncmp(p.text, "pick ", 5));
+    memcpy(p.text, "drop", 4);
+    strcpy(p.value, "dropped");
+    p.apply = true;
+    CHECK(ge_tool(repo, &p));
+    CHECK(!gout(s, sizeof s, L"diff", L"--exit-code", L"dropped", L"HEAD^", NULL));
+    p.tool = GT_RECOVER;
+    p.apply = false;
+    CHECK(ge_tool(repo, &p) && strstr(p.text, "refs/conqueror/undo/"));
+    p.text[strcspn(p.text, " ")] = 0;
+    strcpy(p.path, p.text);
+    strcpy(p.value, "recovered");
+    p.apply = true;
+    CHECK(ge_tool(repo, &p));
+    p.tool = GT_STAGE;
+    p.apply = false;
+    strcpy(p.path, "b.txt");
+    fx_file(L"r\\b.txt", "2\nnew\nmore\n");
+    CHECK(ge_tool(repo, &p) && strstr(p.text, "+more"));
+    strcpy(p.value, "2");
+    p.apply = true;
+    CHECK(ge_tool(repo, &p));
+    CHECK(!ge_tool(repo, &p));
+    CHECK(!gout(s, sizeof s, L"show", L":b.txt", NULL) && !strcmp(s, "2\nmore"));
+    p.tool = GT_UNSTAGE;
+    p.apply = false;
+    CHECK(ge_tool(repo, &p));
+    strcpy(p.value, "1");
+    p.apply = true;
+    CHECK(ge_tool(repo, &p));
+    CHECK(!gout(s, sizeof s, L"show", L":b.txt", NULL) && !strcmp(s, "2"));
+    tip(s);
+    CHECK(!strcmp(s, before));
+    p.tool = GT_RECOVER;
+    p.apply = false;
+    CHECK(ge_tool(repo, &p) && strstr(p.text, "refs/conqueror/checkpoints/"));
+    p.tool = GT_STASH;
+    strcpy(p.path, "fixture changes");
+    strcpy(p.value, "save");
+    p.apply = true;
+    CHECK(ge_tool(repo, &p));
+    p.apply = false;
+    CHECK(ge_tool(repo, &p) && strstr(p.text, "fixture changes"));
+    strcpy(p.path, "stash@{0}");
+    strcpy(p.value, "apply");
+    p.apply = true;
+    CHECK(ge_tool(repo, &p));
+    p.tool = GT_WORKTREE;
+    strcpy(p.path, "../secondary");
+    strcpy(p.value, "add");
+    CHECK(ge_tool(repo, &p));
+    strcpy(p.value, "lock");
+    CHECK(ge_tool(repo, &p));
+    strcpy(p.value, "unlock");
+    CHECK(ge_tool(repo, &p));
+    strcpy(p.value, "remove");
+    CHECK(ge_tool(repo, &p));
+    p.tool = GT_REMOTE;
+    strcpy(p.path, "fixture");
+    strcpy(p.value, "https://gitlab.com/example/project.git");
+    CHECK(ge_tool(repo, &p));
+    p.tool = GT_HOST;
+    p.apply = false;
+    strcpy(p.value, "GitLab");
+    CHECK(ge_tool(repo, &p) && strstr(p.text, "project/-/merge_requests"));
+    strcpy(p.value, "Forgejo");
+    CHECK(ge_tool(repo, &p) && strstr(p.text, "project/pulls"));
+    strcpy(p.value, "GitHub");
+    CHECK(ge_tool(repo, &p) && strstr(p.text, "project/commit/"));
+    p.tool = GT_REMOTE;
+    p.apply = true;
+    strcpy(p.value, "remove");
+    CHECK(ge_tool(repo, &p));
+    fx_file(L"r\\a.txt", "another\n");
+    CHECK(!run_git_in(repo, L"add a.txt b.txt"));
+    CHECK(!run_git_in(repo, L"-c commit.gpgsign=false commit -m many"));
+    tip(p.oid);
+    p.tool = GT_SPLIT;
+    p.apply = true;
+    strcpy(p.path, "a.txt");
+    strcpy(p.value, "divided");
+    CHECK(ge_tool(repo, &p));
+    CHECK(!gout(s, sizeof s, L"diff", L"--exit-code", L"divided", L"HEAD", NULL));
+    CHECK(!gout(s, sizeof s, L"show", L"divided^:b.txt", NULL) && !strcmp(s, "2"));
+    CHECK(!gout(NULL, 0, L"checkout", L"-q", L"-b", L"conflict", L"HEAD^", NULL));
+    p.tool = GT_PICK;
+    strcpy(p.value, "picked");
+    CHECK(ge_tool(repo, &p));
+    CHECK(!gout(s, sizeof s, L"diff", L"--exit-code", L"picked", L"main", NULL));
+    commit_file(L"a.txt", "conflict\n", L"-m conflict");
+    CHECK(run_git_in(repo, L"merge --no-edit main") != 0);
+    p.tool = GT_MERGE;
+    p.apply = false;
+    CHECK(ge_tool(repo, &p) && strstr(p.sides[2], "another"));
+    fx_file(L"r\\a.txt", "external edit\n");
+    p.apply = true;
+    CHECK(!ge_tool(repo, &p));
+    p.apply = false;
+    CHECK(ge_tool(repo, &p));
+    strcpy(p.text, "combined\n");
+    p.apply = true;
+    CHECK(ge_tool(repo, &p));
+    CHECK(!gout(s, sizeof s, L"show", L":a.txt", NULL) && !strcmp(s, "combined"));
+    CHECK(!gout(NULL, 0, L"diff", L"--exit-code", L"--", L"a.txt", NULL));
+    CHECK(!gout(NULL, 0, L"commit", L"-m", L"resolved", NULL));
+    CHECK(!gout(NULL, 0, L"add", L"-A", NULL));
+    commit_file(L"a.txt", "small\n", L"-m small");
+    tip(p.oid);
+    commit_file(L"later.txt", "later\n", L"-m later");
+    p.tool = GT_EDIT;
+    p.apply = false;
+    p.current = true;
+    CHECK(ge_tool(repo, &p));
+    memset(p.text, 'q', 160000);
+    strcpy(p.text + 160000, "\n");
+    p.apply = true;
+    fx_file(L"r\\later.txt", "dirty\n");
+    CHECK(!ge_tool(repo, &p));
+    fx_file(L"r\\later.txt", "later\n");
+    CHECK(ge_tool(repo, &p));
+    CHECK(!gout(s, sizeof s, L"cat-file", L"-s", L"HEAD:a.txt", NULL) && !strcmp(s, "160001"));
+    CHECK(!gout(s, sizeof s, L"show", L"HEAD:later.txt", NULL) && !strcmp(s, "later"));
+    CHECK(!gout(s, sizeof s, L"status", L"--porcelain", NULL) && !*s);
+    CHECK(fsck_ok());
+}
+
+static void live_reviews(void) {
+    static GePanel p;
+    const char *providers[] = {"GitHub", "GitLab", "Forgejo"};
+    const char *numbers[] = {"1", "3", "100"};
+    const wchar_t *urls[] = {L"https://github.com/octocat/Hello-World.git",
+        L"https://gitlab.com/gitlab-org/gitlab-test.git", L"https://codeberg.org/Codeberg/Documentation.git"};
+    fx_dir(L"live");
+    fx_path(repo, L"live");
+    CHECK(!gout(NULL, 0, L"init", L"-q", NULL));
+    for (int i = 0; i < 3; i++) {
+        wchar_t name[32];
+        w_from_u8(name, 32, providers[i], -1);
+        CHECK(!gout(NULL, 0, L"remote", L"add", name, urls[i], NULL));
+        p.tool = GT_HOST;
+        p.apply = true;
+        strcpy(p.path, providers[i]);
+        strcpy(p.value, providers[i]);
+        strcpy(p.review_id, numbers[i]);
+        bool ok = ge_tool(repo, &p);
+        printf("%s review %s %s\n", providers[i], numbers[i], ok ? "fetched" : "failed");
+        CHECK(ok);
+    }
+}
+
 int main(void) {
     RUN(raw_commits);
     fx_begin(L"gitedit");
     git_init(NULL);
-    if (git_available()) RUN(real_edits);
+    if (git_available() && getenv("CONQ_TEST_LIVE_REVIEWS")) RUN(live_reviews);
+    else if (git_available()) { RUN(real_edits); RUN(tool_edits); }
     else printf("(no git.exe on the search path: the edits are skipped)\n");
     git_quit();
     fx_end();

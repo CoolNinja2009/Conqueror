@@ -79,31 +79,49 @@ static void copy_field(char *out, int cap, const char *s, const char *end) {
 /* The folders above each changed item get the strongest state of the items below them. */
 static bool make_dirs(GitStatus *s) {
     Items d = { 0 };
+    /* Sorted paths keep all children of a folder together. Remember its index
+     * for each depth instead of allocating one copy per changed child. */
+    int *stack = NULL, cap = 0, used = 0;
     for (int i = 0; i < s->count; i++) {
         GitState st = (GitState)s->items[i].state;
-        if (st < GIT_UNTRACKED) continue;   /* clean and ignored items do not mark their folders */
+        if (st < GIT_UNTRACKED) continue;
+        if (st != GIT_UNTRACKED) s->tracked_changes++;
         if (st == GIT_DELETED) st = GIT_MODIFIED;
+        if (st > s->root_state) s->root_state = st;
         const char *p = s->items[i].path;
-        for (const char *slash = strchr(p, '/'); slash; slash = strchr(slash + 1, '/'))
-            if (!add_item(&d, p, (int)(slash - p), st, true)) {
-                for (int k = 0; k < d.n; k++) free(d.v[k].path);
-                free(d.v);
-                return false;
+        int depth = 0;
+        for (const char *slash = strchr(p, '/'); slash; slash = strchr(slash + 1, '/')) {
+            int len = (int)(slash - p);
+            if (depth < used) {
+                GitItem *prev = &d.v[stack[depth]];
+                if (!strncmp(prev->path, p, (size_t)len) && !prev->path[len]) {
+                    if (st > prev->state) prev->state = (uint8_t)st;
+                    depth++;
+                    continue;
+                }
+                used = depth;
             }
-    }
-    if (d.n) qsort(d.v, (size_t)d.n, sizeof *d.v, cmp_item);
-    int out = 0;
-    for (int i = 0; i < d.n; i++) {   /* one entry for each folder, with the strongest state */
-        if (out && !strcmp(d.v[out - 1].path, d.v[i].path)) {
-            if (d.v[i].state > d.v[out - 1].state) d.v[out - 1].state = d.v[i].state;
-            free(d.v[i].path);
-        } else {
-            d.v[out++] = d.v[i];
+            if (depth == cap) {
+                cap = cap ? cap * 2 : 16;
+                int *larger = realloc(stack, (size_t)cap * sizeof *stack);
+                if (!larger) goto failed;
+                stack = larger;
+            }
+            if (!add_item(&d, p, len, st, true)) goto failed;
+            stack[depth++] = d.n - 1;
         }
+        used = depth;
     }
+    free(stack);
+    if (d.n) qsort(d.v, (size_t)d.n, sizeof *d.v, cmp_item);
     s->dirs = d.v;
-    s->dir_count = out;
+    s->dir_count = d.n;
     return true;
+failed:
+    free(stack);
+    for (int k = 0; k < d.n; k++) free(d.v[k].path);
+    free(d.v);
+    return false;
 }
 
 GitStatus *git_parse(const char *out, int len) {
@@ -114,7 +132,7 @@ GitStatus *git_parse(const char *out, int len) {
     const char *p = out, *end = out + (len > 0 ? len : 0);
     while (ok && p < end) {
         const char *r = p, *e = memchr(p, 0, (size_t)(end - p));
-        if (!e) e = end;
+        if (!e) break;
         p = e + 1;
         if (e - r < 2) continue;
         if (r[0] == '#') {
@@ -154,7 +172,15 @@ GitStatus *git_parse(const char *out, int len) {
         case '!': st = GIT_IGNORED; path = r + 2; break;
         default: break;
         }
-        if (path && path < e && st != GIT_CLEAN) ok = add_item(&a, path, (int)(e - path), st, false);
+        if (path && path < e && st != GIT_CLEAN) {
+            ok = add_item(&a, path, (int)(e - path), st, false);
+            if (st == GIT_CONFLICT) s->conflicts++;
+            else if (st == GIT_UNTRACKED) s->untracked++;
+            else if (r[0] == '1' || r[0] == '2') {
+                s->staged += r[2] != '.';
+                s->unstaged += r[3] != '.';
+            }
+        }
     }
     s->items = a.v;
     s->count = a.n;
@@ -197,14 +223,7 @@ GitState git_state(const GitStatus *s, const char *rel, bool dir) {
         if (up && up->dir && (up->state == GIT_UNTRACKED || up->state == GIT_IGNORED)) return (GitState)up->state;
     }
     if (dir) {
-        if (!len) {   /* the root: the strongest state of all */
-            GitState best = GIT_CLEAN;
-            for (int i = 0; i < s->count; i++) {
-                GitState st = (GitState)s->items[i].state == GIT_DELETED ? GIT_MODIFIED : (GitState)s->items[i].state;
-                if (st >= GIT_UNTRACKED && st > best) best = st;
-            }
-            return best;
-        }
+        if (!len) return s->root_state;
         const GitItem *d = find(s->dirs, s->dir_count, rel, len);
         if (d) return (GitState)d->state;
     }
@@ -220,7 +239,8 @@ const wchar_t *git_exe(void) { return exe_path; }
 bool git_cmdline(const wchar_t *exe, const wchar_t *root, wchar_t *out, int cap) {
     int n = 0;
     out[0] = 0;
-    static const wchar_t *const args[] = { L"--no-optional-locks", L"-c", L"core.quotepath=false", L"status",
+    static const wchar_t *const args[] = { L"--no-optional-locks", L"-c", L"core.quotepath=false",
+                                           L"-c", L"core.fsmonitor=false", L"-c", L"core.hooksPath=NUL", L"status",
                                            L"--porcelain=v2", L"-z", L"--branch", L"--untracked-files=normal",
                                            L"--ignored=matching" };
     bool ok = win_arg_append(out, cap, &n, exe);
@@ -230,12 +250,12 @@ bool git_cmdline(const wchar_t *exe, const wchar_t *root, wchar_t *out, int cap)
     return ok;
 }
 
-/* Runs exe with the command line cl in cwd and reads its output (stdout only; stdin and stderr are NUL). This is
+/* Runs exe with the command line cl in cwd and reads its output (stdout only; stdin defaults to NUL, stderr is NUL). This is
  * the one read loop for git_run and git_exec. True when the process ran and ended: *out gets the output (it ends
  * with a 0 byte, free it) and *code the exit code. False when it did not start, ran longer than timeout_ms, wrote
  * more than max_bytes (0: no limit), *cancel became nonzero, or memory ran out; err gets the reason. All handles
  * are closed on each path, and a process that is not complete is killed. cl is freed. */
-static bool run_capture(const wchar_t *exe, wchar_t *cl, const wchar_t *cwd, uint32_t timeout_ms, size_t max_bytes,
+static bool run_capture(const wchar_t *exe, wchar_t *cl, const wchar_t *cwd, const char *input, uint32_t timeout_ms, size_t max_bytes,
                         const volatile long *cancel, char **out, size_t *out_len, uint32_t *code, char *err, int cap) {
     *out = NULL;
     *out_len = 0;
@@ -243,10 +263,32 @@ static bool run_capture(const wchar_t *exe, wchar_t *cl, const wchar_t *cwd, uin
     PlatFile *out_r = NULL, *out_w = NULL, *nul = NULL, *nul_err = NULL;
     PlatProc *proc = NULL;
     bool ok = plat_pipe(&out_r, &out_w, 1 << 16, false, true);
-    /* stdin and stderr get two handles: the list of handles for the child can not name one handle two times */
-    if (ok) ok = (nul = plat_file_open(PL("NUL"), PLAT_OPEN_READ | PLAT_SHARE_READ | PLAT_SHARE_WRITE |
-                                                   PLAT_OPEN_INHERIT)) != NULL &&
-                 (nul_err = plat_file_open(PL("NUL"), PLAT_OPEN_WRITE | PLAT_SHARE_READ | PLAT_SHARE_WRITE |
+    /* Fill a small pipe before launch. The complete request must fit without a reader. */
+    if (ok && input && strlen(input) > 32768) {
+        /* A large prefilled pipe would block before the child can read it. */
+        wchar_t temp[1024], name[80], path[1200];
+        uint64_t token = 0;
+        size_t size = strlen(input);
+        ok = size <= (16u << 20) && plat_temp_dir(temp, countof(temp)) && plat_random(&token, sizeof token);
+        if (ok) {
+            swprintf(name, countof(name), L"Conqueror-git-%llx.tmp", (unsigned long long)token);
+            ok = path_join(path, countof(path), temp, name);
+        }
+        if (ok) nul = plat_file_open(path, PLAT_CREATE_NEW | PLAT_OPEN_INHERIT | PLAT_OPEN_READ |
+                                    PLAT_OPEN_WRITE | PLAT_OPEN_DELETE | PLAT_OPEN_DELETE_ON_CLOSE);
+        ok = nul && plat_file_write_all(nul, input, size) && plat_file_seek(nul, 0, PLAT_SEEK_SET, NULL);
+    } else if (ok && input) {
+        PlatFile *writer = NULL;
+        size_t n = strlen(input);
+        uint32_t sent = 0;
+        ok = n <= 32768 && plat_pipe(&nul, &writer, 65536, true, false) &&
+             plat_file_write(writer, input, (uint32_t)n, &sent) && sent == n;
+        plat_file_close(writer);
+    } else if (ok) {
+        nul = plat_file_open(PL("NUL"), PLAT_OPEN_READ | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT);
+        ok = nul != NULL;
+    }
+    if (ok) ok = (nul_err = plat_file_open(PL("NUL"), PLAT_OPEN_WRITE | PLAT_SHARE_READ | PLAT_SHARE_WRITE |
                                                        PLAT_OPEN_INHERIT)) != NULL;
     if (ok) {
         PlatProcSpec spec = { .exe = exe, .cmdline = cl, .cwd = cwd,
@@ -339,7 +381,7 @@ GitStatus *git_run(const wchar_t *exe, const wchar_t *root, char *err, int cap) 
     char *buf = NULL;
     size_t len = 0;
     uint32_t code = 1;
-    if (!run_capture(exe, cl, root, RUN_TIMEOUT_MS, 0, NULL, &buf, &len, &code, err, cap)) return NULL;
+    if (!run_capture(exe, cl, root, NULL, RUN_TIMEOUT_MS, 0, NULL, &buf, &len, &code, err, cap)) return NULL;
     GitStatus *s = NULL;
     if (code != 0) {
         if (err) snprintf(err, (size_t)cap, "git status ended with code %lu", (unsigned long)code);
@@ -353,7 +395,7 @@ GitStatus *git_run(const wchar_t *exe, const wchar_t *root, char *err, int cap) 
 
 /* ---- a general run of git (git_exec) ------------------------------------------------------------------------- */
 
-bool git_exec(const wchar_t *root, const wchar_t *const *args, int argc, uint32_t timeout_ms, size_t max_bytes,
+bool git_exec_input(const char *input, const wchar_t *root, const wchar_t *const *args, int argc, uint32_t timeout_ms, size_t max_bytes,
               const volatile long *cancel, GitOutput *out, char *err, int cap) {
     if (err && cap) err[0] = 0;
     memset(out, 0, sizeof *out);
@@ -364,6 +406,7 @@ bool git_exec(const wchar_t *root, const wchar_t *const *args, int argc, uint32_
      * fsmonitor, or change the output with colours, signatures or another encoding. */
     static const wchar_t *const base[] = { L"--no-optional-locks", L"-c", L"core.quotepath=false",
                                            L"-c", L"core.fsmonitor=false", L"-c", L"color.ui=false",
+                                           L"-c", L"core.hooksPath=NUL", L"--no-replace-objects", L"--literal-pathspecs",
                                            L"-c", L"log.showSignature=false", L"-c", L"i18n.logOutputEncoding=UTF-8" };
     enum { CL_CAP = 32768 };
     wchar_t *cl = malloc(sizeof(wchar_t) * CL_CAP);
@@ -376,7 +419,12 @@ bool git_exec(const wchar_t *root, const wchar_t *const *args, int argc, uint32_
     for (int i = 0; ok && i < argc; i++) ok = args[i] && win_arg_append(cl, CL_CAP, &n, args[i]);
     if (!ok) { free(cl); if (err) snprintf(err, (size_t)cap, "the command line is too long"); return false; }
     if (cancel && *cancel) { free(cl); if (err) snprintf(err, (size_t)cap, "cancelled"); return false; }
-    return run_capture(exe_path, cl, root, timeout_ms, max_bytes, cancel, &out->data, &out->len, &out->code, err, cap);
+    return run_capture(exe_path, cl, root, input, timeout_ms, max_bytes, cancel, &out->data, &out->len, &out->code, err, cap);
+}
+
+bool git_exec(const wchar_t *root, const wchar_t *const *args, int argc, uint32_t timeout_ms, size_t max_bytes,
+              const volatile long *cancel, GitOutput *out, char *err, int cap) {
+    return git_exec_input(NULL, root, args, argc, timeout_ms, max_bytes, cancel, out, err, cap);
 }
 
 void git_output_free(GitOutput *o) {
@@ -775,6 +823,7 @@ static struct {
     /* UI thread only */
     wchar_t want_root[ROOT_MAX];
     uint64_t want_gen;
+    int page;
     wchar_t root[ROOT_MAX];   /* the root of log (or of the failed pass 1) */
     GitLog *log;
     bool failed;
@@ -836,13 +885,22 @@ static void log_pass1(const LogJob *job) {
     }
     if (log_cancelled()) return;
 
-    static const wchar_t *const a_log[] = { L"log", L"-z", L"--no-color",
+    wchar_t skip[48], limit[24];
+    swprintf(limit, countof(limit), L"%d", GIT_PAGE_SIZE + 1);
+    swprintf(skip, countof(skip), L"--skip=%lld", (long long)job->n * GIT_PAGE_SIZE);
+    const wchar_t *const a_log[] = { L"log", L"-z", L"--no-color", L"--date-order", L"--decorate=short",
                                             L"--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%ct%x1f%D%x1f%s",
-                                            L"-n", L"50000", L"HEAD", L"--" };
+                                            skip, L"-n", limit, L"HEAD", L"--branches", L"--remotes", L"--tags", L"--" };
     GitLog *log = NULL;
     if (git_exec(job->root, a_log, countof(a_log), 60000, (size_t)64 << 20, c, &o, err, (int)sizeof err)) {
         if (o.code == 0) {
-            log = gl_parse_log(o.data, o.len, me[0] ? me : NULL);
+            size_t end = 0;
+            for (int i = 0; i < GIT_PAGE_SIZE && end < o.len; i++) {
+                char *nul = memchr(o.data + end, 0, o.len - end);
+                end = nul ? (size_t)(nul - o.data) + 1 : o.len;
+            }
+            log = gl_parse_log(o.data, end, me[0] ? me : NULL);
+            if (log) { log->page = job->n; log->more = end < o.len; }
         } else {
             /* A repository with no commit: git log fails, and HEAD is not a commit (rev-parse gives code 1). */
             GitOutput h;
@@ -977,20 +1035,29 @@ void git_log_want(const wchar_t *root, bool again) {
     if (!root || !root[0] || wcslen(root) >= ROOT_MAX) return;
     if (!again && L.want_gen && !wcscmp(L.want_root, root)) return;
     if (!log_start()) return;
+    if (wcscmp(L.want_root, root)) L.page = 0;
     L.want_gen++;
-    wcscpy(L.want_root, root);
+    if (root != L.want_root) wcscpy(L.want_root, root);
     bool dropped = false;
     plat_lock(&L.lock);
     L.pass1.kind = LOG_PASS1;
     wcscpy(L.pass1.root, root);
     L.pass1.gen = L.want_gen;
-    L.pass1.n = 0;
+    L.pass1.n = L.page;
     L.pass1_set = true;
     if (L.sizes_set) { L.sizes_set = false; dropped = true; }   /* a block for the old log */
     if (L.running) L.cancel = 1;   /* the run in progress is for an old generation */
     plat_unlock(&L.lock);
     plat_event_set(L.ev);
     if (dropped) L.size_busy = 0;
+}
+
+int git_log_page(int delta) {
+    if (delta && L.want_root[0] && L.page + delta >= 0 && L.page + delta < 400000) {
+        L.page += delta;
+        git_log_want(L.want_root, true);
+    }
+    return L.page;
 }
 
 GitLog *git_log_get(const wchar_t *root, bool *failed) {

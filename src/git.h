@@ -32,10 +32,12 @@ typedef struct GitItem { char *path; uint8_t state; bool dir; } GitItem;   /* pa
 
 typedef struct GitStatus {
     char branch[256];        /* "main"; "" when detached */
-    char oid[48];            /* the commit ("" for a repository with no commit) */
+    char oid[65];            /* the commit ("" for a repository with no commit) */
     char upstream[256];      /* "origin/main"; "" when none */
     int ahead, behind;       /* against the upstream */
     bool detached, has_ab;
+    GitState root_state;
+    int tracked_changes, staged, unstaged, conflicts, untracked;  /* porcelain records, including both sides of a mixed change */
     GitItem *items;          /* sorted by path (byte order) */
     int count;
     GitItem *dirs;           /* the folders above changed items, with their strongest state; sorted */
@@ -91,6 +93,9 @@ typedef struct GitOutput { char *data; size_t len; uint32_t code; } GitOutput;  
  * git_output_free. */
 bool git_exec(const wchar_t *root, const wchar_t *const *args, int argc, uint32_t timeout_ms, size_t max_bytes,
               const volatile long *cancel, GitOutput *out, char *err, int cap);
+/* As git_exec, with up to 16 MiB of text on standard input. */
+bool git_exec_input(const char *input, const wchar_t *root, const wchar_t *const *args, int argc, uint32_t timeout_ms, size_t max_bytes,
+              const volatile long *cancel, GitOutput *out, char *err, int cap);
 void git_output_free(GitOutput *o);
 
 /* ---- the log of a repository (section 4.3). A thread of its own, which starts at the first git_log_want ---- */
@@ -98,6 +103,8 @@ void git_output_free(GitOutput *o);
 struct GitLog;   /* gitlog.h */
 /* The log of the repository at root (UI thread). Asks for pass 1 when there is no log for root, or when again is
  * true. Only one root is wanted at a time: a new root cancels the run of the old one. */
+enum { GIT_PAGE_SIZE = 5000 };
+int git_log_page(int delta);
 void git_log_want(const wchar_t *root, bool again);
 /* The latest log of root, NULL before the first one, or when pass 1 failed (*failed is then true; failed can be
  * NULL). UI thread. The UI thread owns it until the next git_tick that replaces it. */

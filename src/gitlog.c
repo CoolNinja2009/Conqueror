@@ -76,10 +76,108 @@ static uint32_t pool_add(Pool *pl, const char *s, size_t n) {
     return off;
 }
 
+void gl_tree_free(GlTree *tree) {
+    free(tree->entries);
+    free(tree->data);
+    memset(tree, 0, sizeof *tree);
+}
+
+bool gl_tree_parse_paths(const char *data, size_t len, bool recursive, GlTree *out) {
+    memset(out, 0, sizeof *out);
+    if (!len) return true;
+    if (!data || data[len - 1] || len > (size_t)32 << 20) return false;
+    size_t count = 0;
+    for (size_t i = 0; i < len; i++) if (!data[i]) count++;
+    if (count > len / 54) return false;
+    out->entries = calloc(count, sizeof *out->entries);
+    out->data = malloc(len);
+    if (!out->entries || !out->data) goto bad;
+    memcpy(out->data, data, len);
+    for (char *p = out->data; p < out->data + len; ) {
+        GlTreeEntry *e = &out->entries[out->n++];
+        char *tab = strchr(p, '\t');
+        if (!tab || !tab[1] || tab - p < 52 || (!recursive && strchr(tab + 1, '/'))) goto bad;
+        char *oid = tab - 40;
+        if (!is_hex40(oid)) goto bad;
+        e->folder = oid - p == 12 && !memcmp(p, "040000 tree ", 12);
+        e->submodule = oid - p == 14 && !memcmp(p, "160000 commit ", 14);
+        if (!e->folder && !e->submodule) {
+            if (oid - p != 12 || memcmp(p + 6, " blob ", 6)) goto bad;
+            e->link = !memcmp(p, "120000", 6);
+            e->executable = !memcmp(p, "100755", 6);
+            if (!e->link && !e->executable && memcmp(p, "100644", 6)) goto bad;
+        }
+        memcpy(e->oid, oid, 40);
+        e->name = tab + 1;
+        p = e->name + strlen(e->name) + 1;
+    }
+    return true;
+bad:
+    gl_tree_free(out);
+    return false;
+}
+
+bool gl_tree_parse(const char *data, size_t len, GlTree *out) {
+    return gl_tree_parse_paths(data, len, false, out);
+}
+
+/* Git supplies children before parents. Keep the open edges in lanes. A first
+ * parent inherits the lane unless another child already points to it. */
+static bool graph_build(GitLog *log) {
+    if (!log->n) return true;
+    log->graph = calloc((size_t)log->n, sizeof *log->graph);
+    if (!log->graph) return false;
+    for (int i = 0; i < log->n; i++) log->graph[log->c[i].row].commit = i;
+    int pending[GL_LANES];
+    for (int i = 0; i < GL_LANES; i++) pending[i] = -1;
+    uint32_t active = 0;
+    for (int r = 0; r < log->n; r++) {
+        GlGraphRow *row = &log->graph[r];
+        row->above = active;
+        int lane = -1, vacant = -1;
+        for (int j = 0; j < GL_LANES; j++) {
+            if (pending[j] == row->commit) lane = j;
+            if (pending[j] < 0 && vacant < 0) vacant = j;
+        }
+        if (lane < 0) lane = vacant;
+        row->lane = lane;
+        if (lane >= 0) {
+            pending[lane] = -1;
+            active &= ~(1u << lane);
+            if (log->lanes <= lane) log->lanes = lane + 1;
+        } else row->boundary = true;
+        const char *p = log->pool + log->c[row->commit].parent_ids;
+        while (*p) {
+            const char *end = strchr(p, ' ');
+            if (!end) end = p + strlen(p);
+            char id[41] = { 0 };
+            if (end - p == 40) memcpy(id, p, 40);
+            int parent = gl_find(log, id);
+            p = *end ? end + 1 : end;
+            if (parent < 0 || log->c[parent].row <= r) { row->boundary = true; continue; }
+            int next = -1;
+            vacant = lane >= 0 && pending[lane] < 0 ? lane : -1;
+            for (int j = 0; j < GL_LANES; j++) {
+                if (pending[j] == parent) next = j;
+                if (pending[j] < 0 && vacant < 0) vacant = j;
+            }
+            if (next < 0) next = vacant;
+            if (next < 0) { row->boundary = true; continue; }
+            pending[next] = parent;
+            active |= 1u << next;
+            row->links |= 1u << next;
+            if (log->lanes <= next) log->lanes = next + 1;
+        }
+        row->below = active;
+    }
+    return true;
+}
+
 /* ---- The log ---- */
 
 void gl_free(GitLog *log) {
     if (!log) return;
+    free(log->graph);
     free(log->c);
     free(log->authors);
     free(log->pool);
@@ -200,6 +298,9 @@ GitLog *gl_parse_log(const char *out, size_t len, const char *me_email) {
         memset(c, 0, sizeof *c);
         memcpy(c->oid, f[0], 40);
         c->at = at; c->ct = ct;
+        c->row = m;
+        c->parent_ids = pool_add(&pool, f[1], fl[1]);
+        c->decorations = pool_add(&pool, f[6], fl[6]);
         /* The parents: hashes with a space between them. */
         int np = 0;
         for (size_t i = 0; i < fl[1]; i++) if (f[1][i] != ' ' && (i == 0 || f[1][i - 1] == ' ')) np++;
@@ -284,6 +385,7 @@ GitLog *gl_parse_log(const char *out, size_t len, const char *me_email) {
     log->newest_pushed = m - 1;
     for (int i = 0; i < m; i++) if (sorted[i].flags & GL_HEAD) log->head = i;
     free(tmp); free(ord); free(table);
+    if (!graph_build(log)) { gl_free(log); return NULL; }
     return log;
 }
 
@@ -561,7 +663,7 @@ float tl_lens(float bx, float cx, float k, float R, float *g) {
     float d = bx - cx;
     float t = fabsf(d) / R;
     if (t >= 1.0f) return bx;
-    float m = 6.0f * k;
+    float m = 0.22f * k;   /* At full strength the marks move less than 5% of the radius. */
     if (g) *g = expf(-(2.2f * t) * (2.2f * t));
     float f = (m + 1.0f) * t / (m * t + 1.0f);
     return cx + (d < 0 ? -1.0f : 1.0f) * R * f;
@@ -917,6 +1019,24 @@ void gl_changes_free(GlChanges *c) {
 const char *gl_path_name(const char *path) {
     const char *s = strrchr(path, '/');
     return s ? s + 1 : path;
+}
+
+int gl_diff_pairs(const char *kinds, int lines, GlPair *pairs) {
+    int n = 0, i = 0;
+    while (i < lines) {
+        if (kinds[i] != '-' && kinds[i] != '+') {
+            pairs[n++] = (GlPair){ i, i };
+            i++;
+            continue;
+        }
+        int left = i;
+        while (i < lines && kinds[i] == '-') i++;
+        int right = i, split = i;
+        while (i < lines && kinds[i] == '+') i++;
+        while (left < split || right < i)
+            pairs[n++] = (GlPair){ left < split ? left++ : -1, right < i ? right++ : -1 };
+    }
+    return n;
 }
 
 size_t gl_diff_view(const char *data, size_t len, int max_lines, bool *binary, bool *cut) {

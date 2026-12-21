@@ -28,6 +28,23 @@ Rules for every agent:
 - Work in disposable folders under `%TEMP%`. Never run against real user folders.
 - Do not commit. The user commits after claude has reviewed the diff.
 
+- [x] `[claude]` (Codex, owner request) Tree file actions and drag and drop.
+  Files: src/app.h, src/ui_tools.c, src/ui_context.c, src/ui_commands.c, src/ui_dnd.c,
+  src/ui_ops.c, src/ui_transfer.c, README.md, CLAUDE.md and HANDOFF.md.
+
+- [x] `[claude]` (Codex, owner request) Tree disk usage view for local folders.
+  Files: src/ui_tools.c, src/ui_context.c, src/ui_panels.c, src/ui_commands.c, src/ui_commands.h,
+  CLAUDE.md, README.md and HANDOFF.md.
+
+- [~] `[claude]` (Codex, owner request) Native Git overhaul. Track the phases in docs/notes/git-overhaul.md.
+  Files: src/git.c, src/git.h, src/gitedit.c, src/gitedit.h, src/gitlog.c, src/gitlog.h, src/ui_timeline.c,
+  src/ui_gitdiff.c, src/ui_gitdiff.h, src/ui_git.c, src/ui_commands.c, src/ui_commands.h,
+  tests/test_git.c, tests/test_gitedit.c, tests/test_gitlog.c,
+  docs/notes/git-overhaul.md, CLAUDE.md, HANDOFF.md.
+
+- [x] `[claude]` (Codex, owner request) Reduce Git timeline motion, colour marks and open a separate commit copy with Back to latest.
+  Files: src/gitlog.c, src/ui_timeline.c, src/ui_commands.c, src/ui_commands.h, tests/test_gitlog.c, CLAUDE.md, HANDOFF.md.
+
 - [x] `[claude]` (Codex, owner request) Document and presentation previews with default-app opening. Files: src/doc_preview.c,
   src/doc_preview.h, src/doc_worker.c, src/plat/plat_doc_pdf.h, src/plat/win/apps/doc_pdf.c, src/ui_panels.c, src/main.c, CMakeLists.txt, cmake/sign_staged.cmake,
   README.md, THIRD_PARTIES.md, CLAUDE.md and HANDOFF.md.
@@ -566,6 +583,10 @@ dependencies). No `unsafe` outside its Windows-API module.
   disabled until reviewed.
 
 ### Milestone 12: Download manager
+
+- [x] `[claude]` (Codex, owner request) Download into the current folder and expand queue actions, context menu,
+  filtering and keyboard controls. Reveal folders when navigating from tools.
+  Files: src/ui_download.c, src/ui_commands.c, src/ui_commands.h, src/app.h, src/main.c, src/tabs.c, src/ui_tools.c.
 
 - [ ] `[gemini]` **Downloader research note.** Write `docs/notes/downloads.md`: aria2 JSON-RPC (methods, notifications,
   the stats the graphs need), yt-dlp's options and progress output, winget package names, and licenses. Documents only.

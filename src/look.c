@@ -416,7 +416,7 @@ BareState ui_button(BareId id, uint32_t cp, const char *label, bool enabled, boo
 BareState ui_button_named(BareId id, uint32_t cp, const char *label, const char *name, bool enabled, bool primary) {
     BareState st = { 0 };
     BareColor fg = !enabled ? L.faint : primary ? L.on_accent : L.text;
-    BareColor bg = primary ? (L.liquid ? with_alpha(L.accent, 200) : L.accent) : BARE_CLEAR;
+    BareColor bg = primary ? (!enabled ? L.field : L.liquid ? with_alpha(L.accent, 200) : L.accent) : BARE_CLEAR;
     bare_row(.id = id, .height = L.liquid ? 34.0f : 32.0f, .pad = { 0, 12, 0, cp ? 10.0f : 12.0f }, .gap = 8,
              .a11y = { .role = BARE_ROLE_BUTTON, .label = name, .disabled = !enabled },
              .align = BARE_CENTER, .radius = L.liquid ? 17.0f : 4.0f, .color = bg,

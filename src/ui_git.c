@@ -10,23 +10,33 @@ void ui_git_tick(void) {
     git_tick();
 }
 
-/* The status of a tab's folder, once a frame for each tab. */
-static const GitStatus *status_of(const Tab *t, char *rel, int cap) {
-    rel[0] = 0;
-    if (!t || t->kind != LOC_DIR || !t->path || t->arc || t->remote || tab_searching(t)) return NULL;
-    return git_folder(t->path, rel, cap);
+static const wchar_t *git_target_dir(const Tab *t, wchar_t *buf, int cap) {
+    if (t && t == active_tab() && ui_tools_map_shown() && ui_tools_map_zoomed_dir(buf, cap)) return buf;
+    return t ? t->path : NULL;
 }
 
-static struct { uint32_t uid, nav; double at; const GitStatus *st; char rel[1024]; uint64_t rev; } last;
+/* The status of a tab's folder (or the zoomed Tree folder), once a frame for each tab. */
+static const GitStatus *status_of(const Tab *t, const wchar_t *dir, char *rel, int cap) {
+    rel[0] = 0;
+    if (!t || t->kind != LOC_DIR || !dir || t->arc || t->remote || tab_searching(t)) return NULL;
+    return git_folder(dir, rel, cap);
+}
+
+static struct { uint32_t uid, nav; double at; const GitStatus *st; char rel[1024]; uint64_t rev; wchar_t dir[ADDR_MAX]; } last;
 
 static const GitStatus *cached(const Tab *t) {
+    wchar_t buf[ADDR_MAX];
+    const wchar_t *dir = git_target_dir(t, buf, (int)countof(buf));
     double now = bare_time();
-    if (last.uid != t->uid || last.nav != t->nav || last.at != now || last.rev != git_revision()) {
+    if (last.uid != t->uid || last.nav != t->nav || last.at != now || last.rev != git_revision() ||
+        wcscmp(last.dir, dir ? dir : L"") != 0) {
         last.uid = t->uid;
         last.nav = t->nav;
         last.at = now;
         last.rev = git_revision();
-        last.st = status_of(t, last.rel, (int)sizeof last.rel);
+        wcsncpy(last.dir, dir ? dir : L"", countof(last.dir) - 1);
+        last.dir[countof(last.dir) - 1] = 0;
+        last.st = status_of(t, dir, last.rel, (int)sizeof last.rel);
     }
     return last.st;
 }
@@ -69,8 +79,10 @@ void ui_git_cell(GitState s, float width) {
 
 void ui_git_branch(Tab *t, bool small) {
     char rel[8];
-    if (!git_available() || !t || t->kind != LOC_DIR || !t->path || t->arc || t->remote) return;
-    const GitStatus *st = git_folder(t->path, rel, (int)sizeof rel);
+    wchar_t buf[ADDR_MAX];
+    const wchar_t *dir = git_target_dir(t, buf, (int)countof(buf));
+    if (!git_available() || !t || t->kind != LOC_DIR || !dir || t->arc || t->remote) return;
+    const GitStatus *st = git_folder(dir, rel, (int)sizeof rel);
     if (!st) return;
     char name[300], ab[48] = "", help[640];
     if (st->detached || !st->branch[0])
@@ -93,7 +105,7 @@ void ui_git_branch(Tab *t, bool small) {
              .gap = 6, .align = BARE_CENTER, .radius = h / 2, .color = L.accent_soft,
              .hover = { .color = L.hover }, .press = { .color = L.press }, .animate = L.fast,
              .a11y = { .role = BARE_ROLE_BUTTON, .label = name, .help = help, .status = ab[0] ? ab : NULL }) {
-        if (bare_this().clicked) git_refresh(t->path);
+        if (bare_this().clicked) git_refresh(dir);
         /* the dot: the strongest state of the repository (clean: the accent) */
         bare_box(.width = 7, .height = 7, .radius = 3.5f, .color = all >= GIT_UNTRACKED ? ui_git_color(all) : L.accent);
         bare_text(name, .font = app.font, .size = small ? 11.5f : 12.0f, .weight = BARE_SEMIBOLD, .color = L.text,

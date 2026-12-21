@@ -11,9 +11,13 @@
 
 /* Selects what the columns show: the commit oid (40 hex digits) with that many parents, or the work tree (oid NULL:
  * the changes that are not committed, against HEAD). The first file is selected. */
-void ui_gitdiff_select(const wchar_t *root, const char *oid, int parents);
+void ui_gitdiff_select(const wchar_t *root, const char *oid, int parents, bool extend);
 /* Forgets the queries in flight and empties the diff (the large view closed). The cache stays. */
 void ui_gitdiff_close(void);
+void ui_gitdiff_snapshot(void);
+void ui_gitdiff_stop_media(void);
+bool ui_gitdiff_blob(char oid[41], char name[256]);
+bool ui_gitdiff_path(char *out, int cap);
 /* Takes the results of the queries. Call it in each frame while the large view is open. */
 void ui_gitdiff_tick(void);
 /* The details of the selected commit: NULL while they load, or for the work tree. *failed: git could not read them. */
@@ -25,5 +29,7 @@ const char *ui_gitdiff_files(void);
 void ui_gitdiff_pane(void);
 /* Up and Down move the selected file, when the diff editor does not have the focus. True when it used a key. */
 bool ui_gitdiff_keys(void);
+bool ui_gitdiff_command(int id);
+bool ui_gitdiff_split(void);
 
 #endif

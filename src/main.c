@@ -9,6 +9,7 @@
 #include "ui_rules.h"
 #include "arcview.h"
 #include "sizes.h"
+#include "treecache.h"
 #include "catalog.h"
 #include "clip.h"
 #include "db.h"
@@ -96,13 +97,19 @@ void app_toast(const char *fmt, ...) {
     bare_wake_in(2.6f);
 }
 
+void app_show_files(void) {
+    ui_download_show(false);
+    ui_coder_show(false);
+    ui_vedit_show(false);
+}
+
 /* Puts t after the active tab. */
 static void insert_tab(Tab *t, bool activate) {
     int at = app.tab_count ? app.active + 1 : 0;
     memmove(app.tabs + at + 1, app.tabs + at, sizeof(Tab *) * (size_t)(app.tab_count - at));
     app.tabs[at] = t;
     app.tab_count++;
-    if (activate) { app.active = at; app.pane = 0; }
+    if (activate) { app.active = at; app.pane = 0; app_show_files(); }
     app_end_edit();
 }
 
@@ -537,7 +544,7 @@ static void shortcuts(void) {
         return;
     }
     BareId f = bare_focused();
-    bool in_field = f == BARE_ID("address") || f == BARE_ID("search") || ui_tags_field(f);   /* ui_tags: the folder filter */
+    bool in_field = f == BARE_ID("address") || f == BARE_ID("search") || f == BARE_ID("dl_query") || ui_tags_field(f);   /* ui_tags: the folder filter */
     /* The editor has the keys (the workspace is shown, or an editor has the focus): its own keys first (Ctrl+S,
      * Ctrl+W, Ctrl+F, ...), and below the file-list keys do nothing (Delete, F2, type-to-select, Ctrl+Z). */
     /* The terminal pane has all keys while it has the focus; Ctrl+` opens or closes it from anywhere (ui_term.c). */
@@ -549,6 +556,8 @@ static void shortcuts(void) {
     if (vedit && ui_vedit_keys()) return;
     /* The Downloads tab has the arrow keys, Space, Enter and Delete while it shows (ui_download.c). */
     if (!in_field && ui_download_keys()) return;
+    /* The Git timeline strip (when its axis has the focus): Esc, Left, Right, Enter before any tool handles Esc. */
+    if (!in_field && ui_timeline_keys()) return;
     /* A tool of the tab (ui_tools.c): Esc, F5, Backspace. */
     if (!in_field && ui_tools_keys()) return;
 
@@ -561,6 +570,7 @@ static void shortcuts(void) {
     if ((ctrl() && bare_key_pressed(BARE_KEY_F)) || (!in_field && bare_key_pressed(BARE_KEY_F3)) ||
         (ctrl() && !shift() && bare_key_pressed(BARE_KEY_E))) {
         app_end_edit();
+        if (ui_download_shown() && !shift()) { bare_focus(BARE_ID("dl_query")); return; }
         if (shift() && t && t->kind != LOC_HOME) {   /* global search opens on Home */
             char typed[256];
             snprintf(typed, sizeof typed, "%s", t->filter);
@@ -623,26 +633,35 @@ static void shortcuts(void) {
     if (!t) return;
     if (coder) return;   /* no folder keys while the editor has the keys */
     if (vedit) return;   /* no folder keys while the video editor workspace shows */
-    if (ui_download_shown() || ui_tools_shown()) {   /* the folder view is hidden: only Ctrl+Z (Undo) */
+    if (ui_download_shown() || (ui_tools_shown() && !ui_tools_map_shown())) {   /* the folder view is hidden: only Ctrl+Z (Undo) */
         if (!in_field && ctrl() && !shift() && bare_key_pressed(BARE_KEY_Z)) ui_undo();
         return;
     }
+    bool in_tree = ui_tools_map_shown();
     /* The Back and Forward buttons of the mouse */
     if (bare_mouse_back()) { app_end_edit(); tab_back(t); return; }
     if (bare_mouse_forward()) { app_end_edit(); tab_forward(t); return; }
     if (alt() && bare_key_pressed(BARE_KEY_LEFT)) { app_end_edit(); tab_back(t); return; }
     if (alt() && bare_key_pressed(BARE_KEY_RIGHT)) { app_end_edit(); tab_forward(t); return; }
-    if (alt() && bare_key_pressed(BARE_KEY_UP)) { app_end_edit(); tab_up(t); return; }
+    if (alt() && bare_key_pressed(BARE_KEY_UP)) {
+        app_end_edit();
+        if (!in_tree || !ui_cmd(UC_MAP_UP, t)) tab_up(t);
+        return;
+    }
     if (alt() && shift() && bare_key_pressed(BARE_KEY_P)) { app.details = !app.details; if (app.details) app.preview = false; return; }
     if (alt() && bare_key_pressed(BARE_KEY_P)) { app.preview = !app.preview; if (app.preview) app.details = false; return; }
-    if (bare_key_pressed(BARE_KEY_F5) || (ctrl() && bare_key_pressed(BARE_KEY_R))) { tab_reload(t, true); return; }
+    if (bare_key_pressed(BARE_KEY_F5) || (ctrl() && bare_key_pressed(BARE_KEY_R))) {
+        if (in_tree) ui_cmd(UC_MAP_SCAN, t);
+        else tab_reload(t, true);
+        return;
+    }
     if (bare_key_pressed(BARE_KEY_ESCAPE) && app.menu) { app.menu = MENU_NONE; return; }
     if (ctrl() && shift() && bare_key_pressed(BARE_KEY_N)) { app_end_edit(); ui_ops_new_folder(t); return; }
     if (ctrl() && shift() && bare_key_pressed(BARE_KEY_G)) { ui_cmd(UC_TIMELINE, t); return; }
     if (ctrl() && !shift() && bare_key_pressed(BARE_KEY_N)) { app_end_edit(); ui_cmd(UC_WINDOW_NEW, t); return; }
     if (!in_field && ctrl() && !shift() && bare_key_pressed(BARE_KEY_Z)) { ui_undo(); return; }
     if (in_field) return;
-    if (ui_timeline_keys()) return;   /* the Git timeline has the focus: the arrows, Enter and Esc (ui_timeline.c) */
+    if (in_tree) return;   /* Tree view's own navigation keys ran in ui_tools_keys() */
     if (f) {   /* a button Tab reached: Enter and Space press it; an arrow hands the keys back to the files */
         if (bare_key_pressed(BARE_KEY_ENTER) || bare_key_pressed(BARE_KEY_SPACE)) return;
         if (bare_key_pressed(BARE_KEY_UP) || bare_key_pressed(BARE_KEY_DOWN) || bare_key_pressed(BARE_KEY_LEFT) ||
@@ -934,6 +953,7 @@ int main(void) {
     watch_load();
     tags_load();
     sizes_load(app_wake);
+    treecache_load(app_wake);
     mark("loads");
     ui_commands_init();
     ui_rules_init();                /* the rules load 1 second after the first frame */
@@ -1039,6 +1059,7 @@ int main(void) {
     ui_arc_quit();                  /* stops archive jobs; their temporary files go */
     ui_download_quit();             /* the download threads end; ConquerorRemote.exe stops the downloads */
     ui_tools_quit();                /* the tool worker stops (a sync that runs is cancelled) */
+    treecache_free();               /* before db_close */
     ui_clean_quit();                /* a clean gets its pipe closed; at most 5 s of wait; ravager.exe is never killed then */
     ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */
     player_quit();                  /* each player saves where it was; mpv keeps playing */

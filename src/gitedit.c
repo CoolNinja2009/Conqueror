@@ -1,6 +1,7 @@
 /* gitedit.c: the commit edits of the Git timeline. See gitedit.h for the method. */
 #include "gitedit.h"
 #include "git.h"
+#include "ops.h"
 #include "util.h"
 #include "plat/plat_file.h"
 #include "plat/plat_hash.h"
@@ -259,6 +260,7 @@ static bool git_line(const wchar_t *root, char *out, size_t cap, int argc, const
     if (!git(root, &o, 1 << 20, argc, a)) return false;
     bool ok = o.code == 0;
     trim(&o);
+    if (o.len >= cap) ok = false;
     if (ok) snprintf(out, cap, "%s", o.data ? o.data : "");
     git_output_free(&o);
     return ok;
@@ -475,13 +477,43 @@ static bool repo_state(const wchar_t *root, char *branch, size_t bcap, char *why
         snprintf(why, wcap, "Conqueror can change commits only in a SHA-1 repository.");
     if (ok && !why[0] && strncmp(line[2], "refs/heads/", 11))
         snprintf(why, wcap, "HEAD is detached. Conqueror changes commits only on a branch.");
+    if (ok && !why[0] && strlen(line[2]) >= bcap)
+        snprintf(why, wcap, "The branch name is too long for this edit.");
     if (ok && !why[0]) snprintf(branch, bcap, "%s", line[2]);
     git_output_free(&o);
     return ok;
 }
 
+/* A date entered in UTC has no daylight saving ambiguity. */
+static bool author_stamp(const char *s, long long *stamp) {
+    static const int month_days[] = { 31,28,31,30,31,30,31,31,30,31,30,31 };
+    if (strlen(s) != 19) return false;
+    for (int i = 0; i < 19; i++) {
+        char sep = i == 4 || i == 7 ? '-' : i == 10 ? ' ' : i == 13 || i == 16 ? ':' : 0;
+        if (sep ? s[i] != sep : s[i] < '0' || s[i] > '9') return false;
+    }
+    int y, m, d, h, min, sec;
+    if (sscanf(s, "%4d-%2d-%2d %2d:%2d:%2d", &y, &m, &d, &h, &min, &sec) != 6 ||
+        y < 1970 || y > 3000 || m < 1 || m > 12 || h > 23 || min > 59 || sec > 59) return false;
+    int days = 0;
+    for (int year = 1970; year <= y; year++) {
+        int leap = !(year % 4) && (year % 100 || !(year % 400));
+        if (year < y) days += 365 + leap;
+        else {
+            if (d < 1 || d > month_days[m - 1] + (m == 2 && leap)) return false;
+            for (int j = 1; j < m; j++) days += month_days[j - 1] + (j == 2 && leap);
+        }
+    }
+    *stamp = (days + d - 1) * 86400LL + h * 3600 + min * 60 + sec;
+    return true;
+}
+
+static bool rewrite(const wchar_t *root, const GeRequest *rq, const GeCheck *chk, GeResult *r, bool preview);
+
 bool ge_check(const wchar_t *root, const GeRequest *rq, GeCheck *out) {
     memset(out, 0, sizeof *out);
+    if (rq->kind != GE_AUTHOR && rq->kind != GE_MESSAGE && rq->kind != GE_SQUASH)
+        return refuse(out, true, "Select a history edit.");
     char why[320];
     bool ran = repo_state(root, out->branch, sizeof out->branch, why, sizeof why);
     if (why[0]) return refuse(out, ran, "%s", why);
@@ -512,6 +544,9 @@ bool ge_check(const wchar_t *root, const GeRequest *rq, GeCheck *out) {
         if (!ge_clean_message(rq->message, clean, sizeof clean)) return refuse(out, true, "The message is empty.");
     }
     if (rq->kind == GE_AUTHOR) {
+        long long stamp;
+        if (rq->date[0] && !author_stamp(rq->date, &stamp))
+            return refuse(out, true, "Use a UTC date from 1970 to 3000 in YYYY-MM-DD HH:MM:SS format.");
         if (bad_ident(rq->name) || bad_ident(rq->email))
             return refuse(out, true, "Type a name and an e-mail. They can not have <, > or a line break.");
         if (foreign)
@@ -529,8 +564,7 @@ bool ge_check(const wchar_t *root, const GeRequest *rq, GeCheck *out) {
         if (pn > 1) return refuse(out, true, "Conqueror can not squash a merge commit.");
         snprintf(out->base, sizeof out->base, "%s", parents[0]);
     }
-    char ident[600];
-    if (!GIT_LINE(ident, L"var", L"GIT_COMMITTER_IDENT") || !ident[0])
+    if (!GIT_LINE(out->committer, L"var", L"GIT_COMMITTER_IDENT") || !out->committer[0])
         return refuse(out, true, "Git has no name and e-mail for you. Set user.name and user.email in Git.");
 
     Objs range = { 0 };
@@ -545,20 +579,18 @@ bool ge_check(const wchar_t *root, const GeRequest *rq, GeCheck *out) {
 
     wchar_t base[48];
     wide(base, 48, out->base);
-    char up[256];
-    if (GIT_LINE(up, L"rev-parse", L"--abbrev-ref", L"--symbolic-full-name", L"@{upstream}") && up[0]) {
-        wchar_t wup[300];
-        wide(wup, 300, up);
-        if (GIT_CODE(L"merge-base", L"--is-ancestor", base, wup) == 0) snprintf(out->upstream, sizeof out->upstream, "%s", up);
-    }
     GitOutput refs;
-    if (GIT(&refs, L"for-each-ref", L"--contains", base, L"--format=%(refname)", L"refs/heads", L"refs/tags")) {
+    if (GIT(&refs, L"for-each-ref", L"--contains", base, L"--format=%(refname)", L"refs/heads", L"refs/tags", L"refs/remotes")) {
         if (refs.code == 0) {
             const char *names[64];
             int n = 0, total = 0;
             for (char *s = refs.data, *nl; s && *s; s = nl ? nl + 1 : NULL) {
                 nl = strchr(s, '\n');
                 if (nl) *nl = 0;
+                if (!strncmp(s, "refs/remotes/", 13)) {
+                    if (!out->upstream[0]) snprintf(out->upstream, sizeof out->upstream, "%s", s + 13);
+                    continue;
+                }
                 if (s[0] && strcmp(s, out->branch)) {
                     if (n < countof(names)) names[n++] = short_ref(s);
                     total++;
@@ -570,9 +602,17 @@ bool ge_check(const wchar_t *root, const GeRequest *rq, GeCheck *out) {
                 snprintf(out->keep, sizeof out->keep, "%s", joined);
             }
         }
+        bool listed = refs.code == 0;
         git_output_free(&refs);
+        if (listed) {
+            GeResult plan;
+            if (!rewrite(root, rq, out, &plan, true)) return refuse(out, true, "%s", plan.err);
+            memcpy(out->preview_oid, plan.new_oid, 41);
+            memcpy(out->preview_tip, plan.new_tip, 41);
+            return true;
+        }
     }
-    return true;
+    return refuse(out, false, "Git could not check which branches contain this commit. Check the repository.");
 }
 
 /* ---- the edit -------------------------------------------------------------------------------------------------- */
@@ -607,7 +647,7 @@ static bool write_objects(const wchar_t *root, const Objs *objs) {
         args[a++] = L"--";
         for (int k = 0; ok && k < n; k++) {
             swprintf(paths[k], 1100, L"%lsconq-gitedit-%llu-%d.obj", tmp, stamp, at + k);
-            PlatFile *f = plat_file_open(paths[k], PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
+            PlatFile *f = plat_file_open(paths[k], PLAT_OPEN_WRITE | PLAT_CREATE_NEW);
             if (!f) { ok = false; break; }
             made++;
             const Obj *o = &objs->v[at + k];
@@ -640,23 +680,49 @@ static bool write_objects(const wchar_t *root, const Objs *objs) {
     return ok;
 }
 
-/* The numbers of the undo refs, oldest first; returns the count. */
-static int undo_refs(const wchar_t *root, int *nums, int cap) {
+/* Use only the numbered recovery refs that Conqueror owns. Keep the oldest
+ * object ID so a concurrent change to that ref cancels the whole transaction. */
+static bool recovery_plan(const wchar_t *root, char next[64], char prune[128]) {
     GitOutput o;
-    int n = 0;
-    if (!GIT(&o, L"for-each-ref", L"--format=%(refname)", L"refs/conqueror/undo/")) return 0;
-    for (char *s = o.data, *nl; o.code == 0 && s && *s; s = nl ? nl + 1 : NULL) {
+    if (!GIT(&o, L"for-each-ref", L"--format=%(objectname) %(refname) %(symref)", L"refs/conqueror/undo/")) return false;
+    unsigned long first = 0, last = 0;
+    int count = 0;
+    char oldest[41];
+    for (char *s = o.data, *nl; s && *s; s = nl ? nl + 1 : NULL) {
         nl = strchr(s, '\n');
         if (nl) *nl = 0;
-        if (!strncmp(s, "refs/conqueror/undo/", 20) && n < cap) nums[n++] = atoi(s + 20);
+        if (strlen(s) < 63 || strncmp(s + 40, " refs/conqueror/undo/", 21)) continue;
+        s[40] = 0;
+        char *num = s + 61, *end;
+        if (!is_oid(s) || *num < '1' || *num > '9') continue;
+        unsigned long id = strtoul(num, &end, 10);
+        if (strcmp(end, " ")) continue;
+        if (!count || id < first) { first = id; memcpy(oldest, s, 41); }
+        if (id > last) last = id;
+        count++;
     }
+    bool ok = !o.code && last < 2147483647UL;
     git_output_free(&o);
-    for (int i = 1; i < n; i++)
-        for (int j = i; j > 0 && nums[j - 1] > nums[j]; j--) { int t = nums[j]; nums[j] = nums[j - 1]; nums[j - 1] = t; }
-    return n;
+    if (!ok) return false;
+    snprintf(next, 64, "refs/conqueror/undo/%lu", last + 1);
+    prune[0] = 0;
+    if (count >= GE_UNDO_KEEP) snprintf(prune, 128, "delete refs/conqueror/undo/%lu %s\n", first, oldest);
+    return true;
+}
+
+static bool update_refs(const wchar_t *root, const wchar_t *reason, const char *commands) {
+    const wchar_t *args[] = { L"update-ref", L"--no-deref", L"-m", reason, L"--stdin" };
+    GitOutput o;
+    bool ok = git_exec_input(commands, root, args, countof(args), RUN_MS, 4096, NULL, &o, NULL, 0) && !o.code;
+    git_output_free(&o);
+    return ok;
 }
 
 bool ge_run(const wchar_t *root, const GeRequest *rq, const GeCheck *chk, GeResult *r) {
+    return rewrite(root, rq, chk, r, false);
+}
+
+static bool rewrite(const wchar_t *root, const GeRequest *rq, const GeCheck *chk, GeResult *r, bool preview) {
     memset(r, 0, sizeof *r);
     /* ge_check ran before. Here only the state that can change in a moment: an operation that started, another
      * branch. The tip itself is checked by update-ref (the old value). */
@@ -666,8 +732,9 @@ bool ge_run(const wchar_t *root, const GeRequest *rq, const GeCheck *chk, GeResu
     if (chk->refused || strcmp(branch, chk->branch) || !is_oid(chk->tip) || !is_oid(chk->base))
         return fail(r, "The branch changed after the check. Nothing changed.");
     const GeCheck c = *chk;
-    char ident[600];
-    if (!GIT_LINE(ident, L"var", L"GIT_COMMITTER_IDENT")) return fail(r, "Git has no name and e-mail for you.");
+    const char *ident = c.committer;
+    if (!is_oid(rq->oid) || !ident[0] || (rq->kind != GE_MESSAGE && rq->kind != GE_AUTHOR && rq->kind != GE_SQUASH))
+        return fail(r, "Review the edit again.");
     char clean[GE_MSG_MAX];
     if (rq->kind != GE_AUTHOR && !ge_clean_message(rq->message, clean, sizeof clean)) return fail(r, "The message is empty.");
     if (rq->kind == GE_AUTHOR && (bad_ident(rq->name) || bad_ident(rq->email)))
@@ -695,7 +762,11 @@ bool ge_run(const wchar_t *root, const GeRequest *rq, const GeCheck *chk, GeResu
         ok = ok && gt > av;
         if (ok) {
             char author[800];
-            snprintf(author, sizeof author, "%s <%s>%.*s", rq->name, rq->email, (int)(av + an - gt), gt);
+            if (rq->date[0]) {
+                long long stamp;
+                if (!author_stamp(rq->date, &stamp)) { ok = fail(r, "Check the UTC date."); goto done; }
+                snprintf(author, sizeof author, "%s <%s> %lld +0000", rq->name, rq->email, stamp);
+            } else snprintf(author, sizeof author, "%s <%s>%.*s", rq->name, rq->email, (int)(av + an - gt), gt);
             ok = ge_rebuild(t.data, t.len, NULL, NULL, 0, author, ident, NULL, false, &b);
         }
     } else {
@@ -744,30 +815,38 @@ bool ge_run(const wchar_t *root, const GeRequest *rq, const GeCheck *chk, GeResu
          ge_header(new_tip->raw, new_tip->len, "tree", &nv, &nn) && on == nn && !memcmp(ov, nv, on);
     if (!ok) { fail(r, "The files of the new tip are not the same. Nothing changed."); goto done; }
 
+    if (preview) {
+        memcpy(r->new_tip, new_tip->oid, 41);
+        goto done;
+    }
+    if (strcmp(c.preview_tip, new_tip->oid) || strcmp(c.preview_oid, r->new_oid)) {
+        ok = fail(r, "The result differs from the preview. Review the edit again.");
+        goto done;
+    }
     if (!(ok = write_objects(root, &made))) { fail(r, "Git did not accept the new commits. Nothing changed."); goto done; }
 
-    /* keep the old tip for Undo */
-    int nums[256], un = undo_refs(root, nums, 256);
-    for (int i = 0; i + GE_UNDO_KEEP <= un; i++) {
-        wchar_t ref[64];
-        swprintf(ref, 64, L"refs/conqueror/undo/%d", nums[i]);
-        GIT_CODE(L"update-ref", L"-d", ref);
+    wchar_t base_oid[48];
+    wide(base_oid, 48, c.base);
+    char remote[256];
+    if (!GIT_LINE(remote, L"for-each-ref", L"--contains", base_oid, L"--count=1",
+                  L"--format=%(refname:strip=2)", L"refs/remotes") || strcmp(remote, c.upstream)) {
+        ok = false;
+        fail(r, "Git could not confirm the same remote branches. Review the commit again.");
+        goto done;
     }
-    int next = un ? nums[un - 1] + 1 : 1;
-    snprintf(r->undo_ref, sizeof r->undo_ref, "refs/conqueror/undo/%d", next);
-    wchar_t wref[64], wold[48], wnew[48], wbranch[300];
-    wide(wref, 64, r->undo_ref);
-    wide(wold, 48, c.tip);
-    wide(wnew, 48, new_tip->oid);
-    wide(wbranch, 300, c.branch);
-    if (GIT_CODE(L"update-ref", wref, wold, L"0000000000000000000000000000000000000000") != 0) r->undo_ref[0] = 0;
+    char prune[128], commands[1024];
+    if (!(ok = recovery_plan(root, r->undo_ref, prune))) {
+        fail(r, "Git could not read the Undo references. Check the repository.");
+        goto done;
+    }
+    snprintf(commands, sizeof commands, "create %s %s\nupdate %s %s %s\n%s",
+             r->undo_ref, c.tip, c.branch, new_tip->oid, c.tip, prune);
     const wchar_t *reason = rq->kind == GE_MESSAGE ? L"conqueror: edit message" : rq->kind == GE_AUTHOR ? L"conqueror: edit author"
                                                                                                     : L"conqueror: squash";
-    if (GIT_CODE(L"update-ref", L"-m", reason, wbranch, wnew, wold) != 0) {
-        if (r->undo_ref[0]) GIT_CODE(L"update-ref", L"-d", wref);
+    if (!update_refs(root, reason, commands)) {
         r->undo_ref[0] = 0;
         ok = false;
-        fail(r, "The branch moved after the check. Nothing changed.");
+        fail(r, "The branch moved after the check or Git could not save the edit and Undo together. Check the branch and repository locks.");
         goto done;
     }
     r->ok = true;
@@ -785,21 +864,524 @@ done:
     return ok;
 }
 
-bool ge_undo(const wchar_t *root, const GeResult *edit, char *err, int cap) {
+static bool move_edit(const wchar_t *root, const GeResult *edit, char *err, int cap, bool redo) {
     if (err && cap) err[0] = 0;
-    wchar_t wbranch[300], wold[48], wnew[48];
-    wide(wbranch, 300, edit->branch);
-    wide(wold, 48, edit->old_tip);
-    wide(wnew, 48, edit->new_tip);
-    int code = GIT_CODE(L"update-ref", L"-m", L"conqueror: undo", wbranch, wold, wnew);
-    if (code == 0) return true;
-    if (err) snprintf(err, (size_t)cap, "%s", code < 0 ? "Git did not run." : "The branch changed after the edit. Conqueror can not undo it.");
+    char branch[256], why[320], commands[512];
+    repo_state(root, branch, sizeof branch, why, sizeof why);
+    if (why[0] || strcmp(branch, edit->branch) || !is_oid(edit->old_tip) || !is_oid(edit->new_tip)) {
+        if (err && cap) snprintf(err, (size_t)cap, "%s", why[0] ? why : "Return to the edited branch before Undo.");
+        return false;
+    }
+    const char *from = redo ? edit->old_tip : edit->new_tip;
+    const char *to = redo ? edit->new_tip : edit->old_tip;
+    wchar_t source[41], target[41];
+    wide(source, 41, from);
+    wide(target, 41, to);
+    char remote[512], type[32];
+    if (!GIT_LINE(remote, L"for-each-ref", L"--contains", source, L"--count=1",
+                  L"--format=%(refname)", L"refs/remotes") || remote[0]) {
+        if (err && cap) snprintf(err, (size_t)cap, "Git cannot confirm that this tip is local. Check the remote branches.");
+        return false;
+    }
+    if (!GIT_LINE(type, L"--no-lazy-fetch", L"cat-file", L"-t", target) || strcmp(type, "commit")) {
+        if (err && cap) snprintf(err, (size_t)cap, "Git cannot find the saved commit. Check the repository.");
+        return false;
+    }
+    snprintf(commands, sizeof commands, "update %s %s %s\n", branch, to, from);
+    if (update_refs(root, redo ? L"conqueror: redo" : L"conqueror: undo", commands)) return true;
+    if (err && cap) snprintf(err, (size_t)cap, "Conqueror can not %s this edit. Check the branch tip and repository locks.",
+                             redo ? "redo" : "undo");
     return false;
+}
+
+bool ge_undo(const wchar_t *root, const GeResult *edit, char *err, int cap) {
+    return move_edit(root, edit, err, cap, false);
+}
+
+bool ge_redo(const wchar_t *root, const GeResult *edit, char *err, int cap) {
+    return move_edit(root, edit, err, cap, true);
+}
+
+bool ge_save_blob(const wchar_t *root, const GeRequest *rq, GeResult *out) {
+    memset(out, 0, sizeof *out);
+    wchar_t name[256], oid[41];
+    if (!rq->folder[0] || !is_oid(rq->oid) || !w_from_u8(name, countof(name), rq->name, -1) ||
+        ops_check_name(name) != OPS_NAME_OK)
+        return fail(out, "Choose a file name without a path or reserved characters.");
+    wide(oid, 41, rq->oid);
+    const wchar_t *args[] = { L"--no-lazy-fetch", L"cat-file", L"blob", oid };
+    GitOutput data;
+    if (!git(root, &data, (size_t)64 << 20, countof(args), args))
+        return fail(out, "Git could not read the file. Save a local file of 64 MiB or less.");
+    if (data.code) {
+        git_output_free(&data);
+        return fail(out, "Git could not find the file in the local repository.");
+    }
+    uint32_t error = ops_new_data(rq->folder, name, data.data, (uint32_t)data.len);
+    git_output_free(&data);
+    if (error) return fail(out, "Could not save a new file. Check folder access or choose an unused name.");
+    out->ok = true;
+    return true;
+}
+
+bool ge_create_ref(const wchar_t *root, const GeRequest *rq, GeResult *out) {
+    memset(out, 0, sizeof *out);
+    if ((rq->kind != GE_BRANCH && rq->kind != GE_TAG) || !is_oid(rq->oid))
+        return fail(out, "Select a commit first.");
+    if (!rq->name[0] || rq->name[0] == '-' || !strcmp(rq->name, "HEAD") || !strcmp(rq->name, "@"))
+        return fail(out, "Choose a different name.");
+    char ref[300];
+    snprintf(ref, sizeof ref, "refs/%s/%s", rq->kind == GE_BRANCH ? "heads" : "tags", rq->name);
+    wchar_t name[300], oid[41];
+    if (!w_from_u8(name, countof(name), ref, -1) || GIT_CODE(L"check-ref-format", name) != 0)
+        return fail(out, "Git cannot use this name. Check the punctuation and remove any spaces.");
+    wide(oid, 41, rq->oid);
+    char type[32];
+    if (!GIT_LINE(type, L"--no-lazy-fetch", L"cat-file", L"-t", oid) || strcmp(type, "commit"))
+        return fail(out, "Git cannot find this commit locally. Refresh the timeline.");
+    /* Pass the name as a separate argument. The zero old ID requires a new ref. */
+    if (GIT_CODE(L"update-ref", L"--no-deref", L"-m", L"conqueror: create reference",
+                 name, oid, L"0000000000000000000000000000000000000000") != 0)
+        return fail(out, "Git could not create this name. Check for an existing name or a repository lock.");
+    out->ok = true;
+    memcpy(out->new_oid, rq->oid, 41);
+    return true;
+}
+
+
+/* The tools worker takes a snapshot of the form. Never interpret form text as a command. */
+static bool tool_read(const wchar_t *root, const char *input, char *out, size_t cap,
+                      int argc, const wchar_t *const *args) {
+    GitOutput o;
+    bool ok = git_exec_input(input, root, args, argc, 90000, cap, NULL, &o, NULL, 0) &&
+              !o.code && o.len < cap && !memchr(o.data, 0, o.len);
+    if (ok) memcpy(out, o.data, o.len + 1);
+    git_output_free(&o);
+    return ok;
+}
+#define READ_TOOL(in, dst, ...) tool_read(root, in, dst, sizeof(dst), countof(((const wchar_t *[]){__VA_ARGS__})), \
+                                          (const wchar_t *[]){__VA_ARGS__})
+
+static bool tool_object(const wchar_t *root, const char *input, char oid[41], int argc, const wchar_t *const *args) {
+    char result[64];
+    if (!tool_read(root, input, result, sizeof result, argc, args)) return false;
+    result[strcspn(result, "\r\n")] = 0;
+    if (!is_oid(result)) return false;
+    memcpy(oid, result, 41);
+    return true;
+}
+#define OBJECT(in, dst, ...) tool_object(root, in, dst, countof(((const wchar_t *[]){__VA_ARGS__})), \
+                                         (const wchar_t *[]){__VA_ARGS__})
+
+/* Rebuild only the trees along this path, retaining modes and untouched entries. */
+static bool replace_entry(const wchar_t *root, const char *tree, const char *path, const char *blob,
+                          char out[41], int depth) {
+    if (depth > 48) return false;
+    wchar_t id[64];
+    wide(id, 64, tree);
+    GitOutput o;
+    if (!git(root, &o, 16u << 20, 2, (const wchar_t *[]){L"ls-tree", id})) return false;
+    size_t n = strcspn(path, "/");
+    bool ok = false;
+    for (char *s = o.data; !o.code && s && *s;) {
+        char *end = strchr(s, '\n'), *tab = strchr(s, '\t');
+        if (!end || !tab || tab >= end || tab - s < 52) break;
+        if ((size_t)(end - tab - 1) == n && !memcmp(tab + 1, path, n)) {
+            char old[41], next[41];
+            memcpy(old, tab - 40, 40);
+            old[40] = 0;
+            if (path[n]) {
+                if (strncmp(s, "040000 tree ", 12) ||
+                    !replace_entry(root, old, path + n + 1, blob, next, depth + 1)) break;
+                blob = next;
+            } else if (strncmp(s, "100644 blob ", 12) && strncmp(s, "100755 blob ", 12)) break;
+            memcpy(tab - 40, blob, 40);
+            ok = OBJECT(o.data, out, L"mktree", L"--missing");
+            break;
+        }
+        s = end + 1;
+    }
+    git_output_free(&o);
+    return ok;
+}
+
+static bool tool_commit(const wchar_t *root, const char *source, const char *tree, const char *parent,
+                        const char *message, char tip[41]) {
+    GitOutput raw;
+    if (!read_commit(root, source, &raw)) return false;
+    GeBuf b = {0};
+    char parents[1][41], who[1024];
+    if (parent) memcpy(parents[0], parent, 41);
+    bool ok = GIT_LINE(who, L"var", L"GIT_COMMITTER_IDENT") &&
+              ge_rebuild(raw.data, raw.len, tree, parents, parent ? 1 : 0, message ? who : NULL, who, message,
+                         message != NULL, &b) && b.len == strlen(b.p) &&
+              OBJECT(b.p, tip, L"hash-object", L"-w", L"-t", L"commit", L"--stdin");
+    ge_buf_free(&b);
+    git_output_free(&raw);
+    return ok;
+}
+
+static bool replay_one(const wchar_t *root, const char *source, bool revert, char tip[41]) {
+    wchar_t id[48], onto[48], base[80], side[48];
+    char parent[41], tree[41], msg[100];
+    wide(id, 48, source);
+    wide(onto, 48, tip);
+    if (!GIT_LINE(parent, L"show", L"-s", L"--format=%P", id, L"--") || !is_oid(parent)) return false;
+    swprintf(base, 80, L"--merge-base=%hs", revert ? source : parent);
+    wide(side, 48, revert ? parent : source);
+    snprintf(msg, sizeof msg, "Revert %s\n", source);
+    return OBJECT(NULL, tree, L"merge-tree", L"--write-tree", base, onto, side) &&
+           tool_commit(root, source, tree, tip, revert ? msg : NULL, tip);
+}
+
+static bool publish_tool(const wchar_t *root, const char *name, const char *tip) {
+    wchar_t ref[600], id[48];
+    if (!*name || *name == '-' || !is_oid(tip) || !w_from_u8(ref + 11, 589, name, -1)) return false;
+    wmemcpy(ref, L"refs/heads/", 11);
+    wide(id, 48, tip);
+    return !GIT_CODE(L"check-ref-format", ref) &&
+           !GIT_CODE(L"update-ref", L"--no-deref", ref, id, L"0000000000000000000000000000000000000000");
+}
+
+/* Replay the descendants of an edited commit so a current-branch edit
+ * never silently discards the commits above it. Refuse non-linear ranges. */
+static bool replay_tail(const wchar_t *root, const GePanel *p, char tip[41]) {
+    wchar_t range[96], id[48];
+    wide(id, 48, p->oid);
+    swprintf(range, countof(range), L"%hs..%hs", p->oid, p->expected_head);
+    if (GIT_CODE(L"merge-base", L"--is-ancestor", id, L"HEAD")) return false;
+    GitOutput o;
+    if (!GIT(&o, L"rev-list", L"--reverse", range, L"--")) return false;
+    bool ok = !o.code;
+    char *ctx = NULL;
+    for (char *s = strtok_s(o.data, "\r\n", &ctx); ok && s; s = strtok_s(NULL, "\r\n", &ctx))
+        ok = is_oid(s) && replay_one(root, s, false, tip);
+    git_output_free(&o);
+    return ok;
+}
+
+static bool apply_current(const wchar_t *root, GePanel *p, const char *tip) {
+    char branch[256], why[320], head[41], state[8], ref[64], prune[128], commands[1024];
+    wchar_t old[48], next[48];
+    if (!repo_state(root, branch, sizeof branch, why, sizeof why) || *why || strcmp(branch, p->branch) ||
+        !GIT_LINE(head, L"rev-parse", L"HEAD") || strcmp(head, p->expected_head) ||
+        !GIT_LINE(state, L"status", L"--porcelain", L"--untracked-files=normal") || *state ||
+        !recovery_plan(root, ref, prune)) return false;
+    wide(old, 48, head);
+    wide(next, 48, tip);
+    snprintf(commands, sizeof commands, "verify %s %s\ncreate %s %s\n%s", branch, head, ref, head, prune);
+    if (!update_refs(root, L"Conqueror before branch edit", commands)) return false;
+    if (GIT_CODE(L"read-tree", L"-m", L"-u", old, next)) return false;
+    char active[256];
+    snprintf(commands, sizeof commands, "update %s %s %s\n", branch, tip, head);
+    if (GIT_LINE(active, L"symbolic-ref", L"-q", L"HEAD") && !strcmp(active, branch) &&
+        update_refs(root, L"Conqueror branch edit", commands)) return true;
+    /* Two-tree checkout refuses to overwrite a concurrent local change. */
+    GIT_CODE(L"read-tree", L"-m", L"-u", next, old);
+    return false;
+}
+
+static bool tool_history(const wchar_t *root, GePanel *p, const wchar_t *id, const wchar_t *path) {
+    char tip[41], parent[41], tree[41], blob[41], changed[41];
+    wchar_t spec[1120];
+    swprintf(spec, countof(spec), L"%ls:%ls", id, path);
+    if (!p->apply) {
+        GIT_LINE(p->branch, L"symbolic-ref", L"-q", L"HEAD");
+        if (!GIT_LINE(p->expected_head, L"rev-parse", L"HEAD")) return false;
+        if (p->tool == GT_EDIT) return *path && READ_TOOL(NULL, p->text, L"cat-file", L"blob", spec);
+        if (p->tool == GT_REBASE) {
+            if (GIT_CODE(L"merge-base", L"--is-ancestor", id, L"HEAD")) return false;
+            swprintf(spec, countof(spec), L"%ls^..HEAD", id);
+            return READ_TOOL(NULL, p->text, L"log", L"--reverse", L"--format=pick %H %s", spec, L"--");
+        }
+        return READ_TOOL(NULL, p->text, L"show", L"--stat", L"--no-ext-diff", L"--no-textconv", id, L"--");
+    }
+    if ((!p->current && !*p->value) || !GIT_LINE(tip, L"rev-parse", L"HEAD") || !is_oid(tip)) return false;
+    if (*p->expected_head && strcmp(tip, p->expected_head)) return false;
+    if (p->tool == GT_REBASE) {
+        swprintf(spec, countof(spec), L"%ls^{commit}", path);
+        if (*path && !OBJECT(NULL, tip, L"rev-parse", L"--verify", L"--end-of-options", spec)) return false;
+        if (!*path && (!GIT_LINE(tip, L"show", L"-s", L"--format=%P", id, L"--") || !is_oid(tip))) return false;
+        char *plan = malloc(strlen(p->text) + 1);
+        if (!plan) return false;
+        strcpy(plan, p->text);
+        char *ctx = NULL;
+        bool ok = true;
+        for (char *line = strtok_s(plan, "\r\n", &ctx); line; line = strtok_s(NULL, "\r\n", &ctx)) {
+            if (strncmp(line, "pick ", 5) && strncmp(line, "drop ", 5)) { ok = false; break; }
+            line[5 + strcspn(line + 5, " ")] = 0;
+            if (!is_oid(line + 5) || (*line == 'p' && !replay_one(root, line + 5, false, tip))) { ok = false; break; }
+        }
+        free(plan);
+        if (!ok) return false;
+    } else if (p->tool == GT_PICK || p->tool == GT_REVERT) {
+        if (!replay_one(root, p->oid, p->tool == GT_REVERT, tip)) return false;
+    } else {
+        if (!*path || !GIT_LINE(parent, L"show", L"-s", L"--format=%P", id, L"--") ||
+            (*parent && !is_oid(parent)) || !GIT_LINE(tree, L"show", L"-s", L"--format=%T", id, L"--")) return false;
+        if (p->tool == GT_EDIT) {
+            if (!OBJECT(p->text, blob, L"hash-object", L"-w", L"--stdin") ||
+                !replace_entry(root, tree, p->path, blob, changed, 0) ||
+                !tool_commit(root, p->oid, changed, *parent ? parent : NULL, NULL, tip)) return false;
+        } else {
+            char original[41];
+            swprintf(spec, countof(spec), L"%ls^:", id);
+            if (!OBJECT(NULL, original, L"rev-parse", spec)) return false;
+            swprintf(spec, countof(spec), L"%ls:%ls", id, path);
+            if (!OBJECT(NULL, blob, L"rev-parse", spec) ||
+                !replace_entry(root, original, p->path, blob, changed, 0) ||
+                !strcmp(changed, original) || !strcmp(changed, tree) ||
+                !tool_commit(root, p->oid, changed, parent, "Split file change\n", tip) ||
+                !tool_commit(root, p->oid, tree, tip, NULL, tip)) return false;
+        }
+    }
+    if (p->current) {
+        if ((p->tool == GT_EDIT || p->tool == GT_SPLIT) && !replay_tail(root, p, tip)) return false;
+        return apply_current(root, p, tip);
+    }
+    return publish_tool(root, p->value, tip);
+}
+
+/* Keep a durable, named commit before changing the index or applying a stash.
+ * Stash create does not touch the working tree. Recovery always creates a fresh branch. */
+static bool tool_checkpoint(const wchar_t *root, bool index_only) {
+    char id[41], tree[41];
+    wchar_t ref[128], oid[48], wt[48];
+    if (index_only) {
+        if (!OBJECT(NULL, tree, L"write-tree")) return false;
+        wide(wt, countof(wt), tree);
+        if (!OBJECT(NULL, id, L"-c", L"commit.gpgsign=false", L"commit-tree", wt, L"-p", L"HEAD",
+                    L"-m", L"Conqueror index before line edit")) return false;
+    } else {
+        if (!GIT_LINE(id, L"stash", L"create", L"Conqueror tracked changes")) return false;
+        if (!*id) return true;
+    }
+    if (!is_oid(id)) return false;
+    wide(oid, countof(oid), id);
+    swprintf(ref, countof(ref), L"refs/conqueror/checkpoints/%ls", oid);
+    return !GIT_CODE(L"update-ref", L"--no-deref", ref, oid);
+}
+
+/* Read changes from the index towards either HEAD or disk. Number only +/- records. */
+static bool line_changes(const wchar_t *root, GePanel *p, const wchar_t *path, char (*buffers)[GE_TEXT_CAP]) {
+    char *diff = buffers[0], *index = buffers[1], spec[1100];
+    wchar_t obj[1100];
+    snprintf(spec, sizeof spec, ":%s", p->path);
+    wide(obj, 1100, spec);
+    if (!*path || !READ_TOOL(NULL, buffers[1], L"cat-file", L"blob", obj)) return false;
+    bool ok = p->tool == GT_STAGE ?
+        READ_TOOL(NULL, buffers[0], L"diff", L"--no-ext-diff", L"--no-textconv", L"--no-renames", L"-U0", L"--", path) :
+        READ_TOOL(NULL, buffers[0], L"diff", L"--cached", L"-R", L"--no-ext-diff", L"--no-textconv", L"--no-renames", L"-U0", L"--", path);
+    if (!ok || !*diff || strstr(diff, "\n\\ No newline") || strstr(diff, "\nnew file mode")) return false;
+    if (p->apply && (strcmp(diff, p->sides[0]) || strcmp(index, p->sides[1]))) return false;
+    strcpy(p->sides[0], diff);
+    strcpy(p->sides[1], index);
+    char *tail;
+    long wanted = strtol(p->value, &tail, 10);
+    if (p->apply && (*tail || wanted < 1 || wanted >= GE_TEXT_CAP)) return false;
+    int count = 0, pos = -1;
+    GeBuf display = {0}, result = {0};
+    for (char *line = diff, *end; (end = strchr(line, '\n')) != NULL; line = end + 1) {
+        if (!strncmp(line, "@@ -", 4)) {
+            char *after;
+            pos = (int)strtol(line + 4, &after, 10);
+            if (strncmp(after, ",0 ", 3)) pos--;
+        } else if (pos >= 0 && (*line == '+' || *line == '-')) {
+            char label[32];
+            snprintf(label, sizeof label, "%4d  ", ++count);
+            buf_str(&display, label);
+            ge_buf_add(&display, line, end - line + 1);
+            if (p->apply && count == wanted) {
+                char *at = index;
+                for (int i = 0; i < pos && at; i++) {
+                    at = strchr(at, '\n');
+                    if (at) at++;
+                }
+                size_t len = end - line;
+                if (!at || (*line == '-' && strncmp(at, line + 1, len))) break;
+                ge_buf_add(&result, index, at - index);
+                if (*line == '+') ge_buf_add(&result, line + 1, len);
+                else at += len;
+                buf_str(&result, at);
+            }
+            if (*line == '-') pos++;
+        }
+    }
+    ok = !display.failed && display.len && display.len < sizeof p->text;
+    if (ok && !p->apply) strcpy(p->text, display.p);
+    if (ok && p->apply) {
+        char mode[128], blob[41];
+        wchar_t wmode[8], id[48];
+        ok = result.p && !result.failed && GIT_LINE(mode, L"ls-files", L"--format=%(objectmode)", L"--", path) &&
+             (!strcmp(mode, "100644") || !strcmp(mode, "100755")) &&
+             tool_checkpoint(root, true) && OBJECT(result.p, blob, L"hash-object", L"-w", L"--stdin");
+        if (ok) {
+            wide(id, 48, blob);
+            wide(wmode, 8, mode);
+            ok = !GIT_CODE(L"update-index", L"--cacheinfo", wmode, id, path);
+        }
+    }
+    ge_buf_free(&display);
+    ge_buf_free(&result);
+    return ok;
+}
+
+static bool tool_lines(const wchar_t *root, GePanel *p, const wchar_t *path) {
+    char (*buffers)[GE_TEXT_CAP] = malloc(2 * sizeof *buffers);
+    bool ok = buffers && line_changes(root, p, path, buffers);
+    free(buffers);
+    return ok;
+}
+
+static bool tool_merge(const wchar_t *root, GePanel *p, const wchar_t *path) {
+    wchar_t obj[1100], id[48], mode[8];
+    char stages[80], blob[41], work[41];
+    if (!*path || !GIT_LINE(stages, L"ls-files", L"--format=%(objectmode)", L"--", path)) return false;
+    if (!strcmp(stages, "100644\n100644\n100644")) wcscpy(mode, L"100644");
+    else if (!strcmp(stages, "100755\n100755\n100755")) wcscpy(mode, L"100755");
+    else return false;
+    if (!OBJECT(NULL, work, L"hash-object", L"--no-filters", L"--", path) ||
+        (p->apply && strcmp(work, p->work_oid))) return false;
+    strcpy(p->work_oid, work);
+    for (int i = 0; i < 3; i++) {
+        swprintf(obj, 1100, L":%d:%ls", i + 1, path);
+        GitOutput side;
+        if (!git(root, &side, GE_TEXT_CAP - 1, 3, (const wchar_t *[]){L"cat-file", L"blob", obj})) return false;
+        bool valid = !side.code && !memchr(side.data, 0, side.len) && (!p->apply || !strcmp(p->sides[i], side.data));
+        if (valid) memcpy(p->sides[i], side.data, side.len + 1);
+        git_output_free(&side);
+        if (!valid) return false;
+    }
+    if (!p->apply) {
+        strcpy(p->text, p->sides[1]);
+        return true;
+    }
+    if (!OBJECT(p->text, blob, L"hash-object", L"-w", L"--stdin")) return false;
+    wide(id, 48, blob);
+    char tree[41], backup[41], checkpoint[41], original[41];
+    wchar_t wt[48], ref[112], saved[48];
+    if (!OBJECT(NULL, original, L"hash-object", L"-w", L"--no-filters", L"--", path) ||
+        strcmp(original, work) || !OBJECT(NULL, tree, L"rev-parse", L"HEAD^{tree}") ||
+        !replace_entry(root, tree, p->path, original, backup, 0)) return false;
+    wide(wt, 48, backup);
+    if (!OBJECT(NULL, checkpoint, L"commit-tree", wt, L"-p", L"HEAD", L"-m", L"Before merge resolution")) return false;
+    wide(saved, 48, checkpoint);
+    swprintf(ref, countof(ref), L"refs/conqueror/checkpoints/%ls", saved);
+    if (GIT_CODE(L"update-ref", L"--no-deref", ref, saved) ||
+        !OBJECT(NULL, original, L"hash-object", L"--no-filters", L"--", path) || strcmp(original, work) ||
+        GIT_CODE(L"update-index", L"--add", L"--cacheinfo", mode, id, path)) return false;
+    return !GIT_CODE(L"checkout-index", L"--force", L"--", path);
+}
+
+static bool tool_manage(const wchar_t *root, GePanel *p, const wchar_t *path, const wchar_t *value) {
+    if (p->apply && (*path == '-' || *value == '-')) return false;
+    switch (p->tool) {
+    case GT_REPORT: {
+        char authors[12000], stats[12000], status[8000];
+        if (!READ_TOOL(NULL, authors, L"shortlog", L"-sne", L"--all", L"--no-merges") ||
+            !READ_TOOL(NULL, stats, L"log", L"-12", L"--shortstat", L"--format=%as  %h  %s", L"--no-ext-diff", L"--no-textconv") ||
+            !READ_TOOL(NULL, status, L"status", L"-sb")) return false;
+        snprintf(p->text, sizeof p->text, "%s\nContributions across refs   /   non-merge commits\n%s\nRecent activity\n%s", status, authors, stats);
+        return true;
+    }
+    case GT_REMOTE:
+        if (!p->apply) return READ_TOOL(NULL, p->text, L"remote");
+        if (!*path) return false;
+        if (!strcmp(p->value, "fetch")) {
+            char remote[2048];
+            return GIT_LINE(remote, L"remote", L"get-url", path) &&
+                   !GIT_CODE(L"fetch", L"--no-recurse-submodules", L"--", path);
+        }
+        if (!strcmp(p->value, "remove")) return !GIT_CODE(L"remote", L"remove", path);
+        return !strncmp(p->value, "https://", 8) && !GIT_CODE(L"remote", L"add", path, value);
+    case GT_STASH:
+        if (!p->apply) return READ_TOOL(NULL, p->text, L"stash", L"list", L"--format=%gd  %H  %s");
+        if (!strcmp(p->value, "save")) return tool_checkpoint(root, false) && !GIT_CODE(L"stash", L"push", L"-m", path);
+        return *path && !strcmp(p->value, "apply") && tool_checkpoint(root, false) && !GIT_CODE(L"stash", L"apply", path);
+    case GT_WORKTREE:
+        if (!p->apply) return READ_TOOL(NULL, p->text, L"worktree", L"list");
+        if (!*path) return false;
+        if (!strcmp(p->value, "lock")) return !GIT_CODE(L"worktree", L"lock", path);
+        if (!strcmp(p->value, "unlock")) return !GIT_CODE(L"worktree", L"unlock", path);
+        if (!strcmp(p->value, "remove")) return !GIT_CODE(L"worktree", L"remove", path);
+        return !strcmp(p->value, "add") && !GIT_CODE(L"worktree", L"add", L"--detach", path, L"HEAD");
+    case GT_MODULE:
+        if (!p->apply) return READ_TOOL(NULL, p->text, L"submodule", L"status");
+        if (!*path) return false;
+        if (!strcmp(p->value, "sync")) return !GIT_CODE(L"submodule", L"sync", L"--", path);
+        return !strcmp(p->value, "update") && !GIT_CODE(L"submodule", L"update", L"--init", L"--checkout", L"--", path);
+    case GT_RECOVER: {
+        if (!p->apply) return READ_TOOL(NULL, p->text, L"for-each-ref", L"--sort=-committerdate", L"--count=120",
+            L"--format=%(refname)  %(subject)", L"refs/conqueror/undo/", L"refs/conqueror/checkpoints/");
+        char tip[41];
+        return (!strncmp(p->path, "refs/conqueror/undo/", strlen("refs/conqueror/undo/")) ||
+                !strncmp(p->path, "refs/conqueror/checkpoints/", strlen("refs/conqueror/checkpoints/"))) &&
+               GIT_LINE(tip, L"show-ref", L"--verify", L"--hash", path) && publish_tool(root, p->value, tip);
+    }
+    case GT_HOST: {
+        if (*path == '-' || (strcmp(p->value, "GitLab") && strcmp(p->value, "GitHub") &&
+                            strcmp(p->value, "Forgejo"))) return false;
+        char url[2048];
+        if (!GIT_LINE(url, L"remote", L"get-url", *path ? path : L"origin")) return false;
+        char *base = url;
+        if (!strncmp(url, "git@", 4)) {
+            base += 4;
+            char *colon = strchr(base, ':');
+            if (!colon) return false;
+            *colon = '/';
+        } else if (!strncmp(url, "https://", 8)) base += 8;
+        else return false;
+        if (strspn(base, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_/") != strlen(base) ||
+            !strchr(base, '/') || *base == '/' || strstr(base, "..")) return false;
+        if (strlen(base) > 4 && !strcmp(base + strlen(base) - 4, ".git")) base[strlen(base) - 4] = 0;
+        if (p->apply) {
+            if (!*p->review_id || strspn(p->review_id, "0123456789") != strlen(p->review_id)) return false;
+            wchar_t source[96];
+            swprintf(source, countof(source), L"refs/%ls/%hs/head",
+                     !strcmp(p->value, "GitLab") ? L"merge-requests" : L"pull", p->review_id);
+            char branch[80], tip[41];
+            snprintf(branch, sizeof branch, "review/%s-%s", p->value, p->review_id);
+            return !GIT_CODE(L"fetch", L"--no-tags", L"--no-recurse-submodules", L"--refmap=", L"--",
+                             *path ? path : L"origin", source) &&
+                   GIT_LINE(tip, L"rev-parse", L"--verify", L"FETCH_HEAD^{commit}") && publish_tool(root, branch, tip);
+        }
+        const char *route = !strcmp(p->value, "GitLab") ? "/-/" : "/";
+        const char *view = !strcmp(p->value, "GitLab") ? "merge_requests" : "pulls";
+        snprintf(p->text, sizeof p->text, "https://%s%scommit/%s\nhttps://%s%sissues\nhttps://%s%s%s",
+                 base, route, p->oid, base, route, base, route, view);
+        return true;
+    }
+    default: return false;
+    }
+}
+
+bool ge_tool(const wchar_t *root, GePanel *p) {
+    wchar_t path[1024] = L"", value[512] = L"", id[48];
+    bool ok = (!*p->path || w_from_u8(path, countof(path), p->path, -1)) &&
+              (!*p->value || w_from_u8(value, countof(value), p->value, -1));
+    wide(id, 48, p->oid);
+    if (!p->apply) {
+        p->text[0] = 0;
+        p->expected_head[0] = 0;
+    }
+    if (ok && p->tool >= GT_REBASE && p->tool <= GT_REVERT)
+        ok = is_oid(p->oid) && tool_history(root, p, id, path);
+    else if (ok && (p->tool == GT_STAGE || p->tool == GT_UNSTAGE)) ok = tool_lines(root, p, path);
+    else if (ok && p->tool == GT_MERGE) ok = tool_merge(root, p, path);
+    else if (ok) ok = tool_manage(root, p, path, value);
+    snprintf(p->status, sizeof p->status, "%s", !ok ?
+        "Git could not finish. Check the inputs, conflicts and repository status, then reload." :
+        !p->apply ? "Loaded" : p->tool == GT_MERGE ? "Resolution staged and written to the working file." :
+        p->current && p->tool >= GT_REBASE && p->tool <= GT_REVERT ? "Updated the current branch. The previous tip is in Recovery." :
+        (p->tool >= GT_REBASE && p->tool <= GT_REVERT) || p->tool == GT_RECOVER || p->tool == GT_HOST ?
+        "Created a new branch. Your checkout is unchanged." : "Done. Reload to see the current state.");
+    return ok;
 }
 
 /* ---- jobs ------------------------------------------------------------------------------------------------------ */
 
 struct GeJob {
+    GePanel *panel;
     GeJobKind kind;
     wchar_t root[2048];
     GeRequest rq;
@@ -811,13 +1393,18 @@ struct GeJob {
 
 static unsigned job_main(void *arg) {
     GeJob *j = arg;
-    if (j->kind == GE_JOB_CHECK) {
+    if (j->kind == GE_JOB_TOOL) j->res.ok = ge_tool(j->root, j->panel);
+    else if (j->kind == GE_JOB_EXPORT) {
+        ge_save_blob(j->root, &j->rq, &j->res);
+    } else if (j->kind == GE_JOB_CREATE) {
+        ge_create_ref(j->root, &j->rq, &j->res);
+    } else if (j->kind == GE_JOB_CHECK) {
         ge_check(j->root, &j->rq, &j->chk);
     } else if (j->kind == GE_JOB_RUN) {
         ge_run(j->root, &j->rq, &j->chk, &j->res);
     } else {
         GeResult e = j->res;
-        j->res.ok = ge_undo(j->root, &e, j->res.err, (int)sizeof j->res.err);
+        j->res.ok = move_edit(j->root, &e, j->res.err, (int)sizeof j->res.err, j->kind == GE_JOB_REDO);
     }
     plat_atomic_set(&j->done, 1);
     return 0;
@@ -825,6 +1412,7 @@ static unsigned job_main(void *arg) {
 
 GeJob *ge_job_start(GeJobKind kind, const wchar_t *root, const GeRequest *rq, const GeCheck *chk,
                     const GeResult *edit) {
+    if (kind == GE_JOB_TOOL) return NULL;
     GeJob *j = calloc(1, sizeof *j);
     if (!j || wcslen(root) >= 2048) { free(j); return NULL; }
     j->kind = kind;
@@ -837,15 +1425,30 @@ GeJob *ge_job_start(GeJobKind kind, const wchar_t *root, const GeRequest *rq, co
     return j;
 }
 
+const wchar_t *ge_job_root(const GeJob *j) { return j->root; }
 bool ge_job_done(GeJob *j) { return j && plat_atomic_get(&j->done); }
 GeJobKind ge_job_kind(const GeJob *j) { return j->kind; }
 const GeRequest *ge_job_request(const GeJob *j) { return &j->rq; }
 const GeCheck *ge_job_check(const GeJob *j) { return &j->chk; }
 const GeResult *ge_job_result(const GeJob *j) { return &j->res; }
 
+GeJob *ge_tool_start(const wchar_t *root, const GePanel *panel) {
+    GeJob *j = calloc(1, sizeof *j);
+    if (!j || wcslen(root) >= 2048 || !(j->panel = malloc(sizeof *panel))) { free(j); return NULL; }
+    *j->panel = *panel;
+    j->kind = GE_JOB_TOOL;
+    wcscpy(j->root, root);
+    j->th = plat_thread_start(job_main, j);
+    if (!j->th) { free(j->panel); free(j); return NULL; }
+    return j;
+}
+
+const GePanel *ge_tool_result(GeJob *job) { return job->panel; }
+
 void ge_job_free(GeJob *j) {
     if (!j) return;
     plat_thread_join(j->th, 0xFFFFFFFFu);
     plat_thread_free(j->th);
+    free(j->panel);
     free(j);
 }

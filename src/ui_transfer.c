@@ -379,11 +379,23 @@ bool ui_xfer_can_paste(const Tab *t) {
            (clip_has_files() || clipboard_has_virtual_files() || clip_has_image() || clip_has_text());
 }
 
+static void copy_owned(wchar_t **list, int n, bool cut);
+
+void ui_xfer_copy_path(const wchar_t *path, bool cut) {
+    wchar_t **list = calloc(1, sizeof *list);
+    if (!list || !(list[0] = w_dup(path))) { free(list); return; }
+    copy_owned(list, 1, cut);
+}
+
 void ui_xfer_copy(Tab *t, bool cut) {
     if (!ui_xfer_can_copy(t)) return;
     wchar_t **list;
     int n = ui_xfer_selection(t, &list);
     if (!n) return;
+    copy_owned(list, n, cut);
+}
+
+static void copy_owned(wchar_t **list, int n, bool cut) {
     if (!clip_put_files((const wchar_t *const *)list, n, cut, owner())) {
         app_toast("Couldn't use the clipboard. Another app may be holding it; try again.");
         free_list(list, n);
@@ -517,7 +529,9 @@ void ui_xfer_drop_virtual(PlatClipData *data, const wchar_t *dest) {
     else app_toast("Choose an available folder and wait for other transfers to finish.");
 }
 
-void ui_xfer_paste(Tab *t) {
+void ui_xfer_paste(Tab *t) { ui_xfer_paste_into(t, NULL); }
+
+void ui_xfer_paste_into(Tab *t, const wchar_t *dir) {
     if (!t || t->kind != LOC_DIR || !t->path) return;
     if (t->arc) {   /* the files are added to the archive; a cut leaves them where they are */
         wchar_t **files;
@@ -537,10 +551,11 @@ void ui_xfer_paste(Tab *t) {
     int n = clip_get_files(&list, &cut, owner());
     if (!n) {
         if (clipboard_has_virtual_files()) {
-            if (stage_destination(t->path, t->uid)) stage_started(clipboard_stage_paste(app_wake));
+            if (stage_destination(dir ? dir : t->path, t->uid)) stage_started(clipboard_stage_paste(app_wake));
             else app_toast("The destination folder is unavailable.");
             return;
         }
+        if (dir) { app_toast("Copy files before pasting here."); return; }
         uint32_t count;
         void *png = clip_png_copy(owner(), &count);
         if (png) { ui_ops_paste_png(t, png, count); return; }
@@ -550,7 +565,7 @@ void ui_xfer_paste(Tab *t) {
         return;
     }
     /* clip_get_files' list is freed the same way (malloc'd names in a calloc'd array) */
-    transfer_into(list, n, cut, cut, seq, t->path, t->uid, NULL, (OpsId){ 0 });
+    transfer_into(list, n, cut, cut, seq, dir ? dir : t->path, t->uid, NULL, (OpsId){ 0 });
 }
 
 void ui_xfer_drop(const wchar_t *const *paths, int n, bool move, const wchar_t *dest) {

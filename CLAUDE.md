@@ -43,7 +43,7 @@ Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare
   sheets, a transfer panel, bulk rename and Undo (Ctrl+Z).
 - **Archives.** Archives open as folders. Extract, test, add, Quick ZIP and Quick 7z run through 7-Zip in a
   separate process (`ConquerorArc.exe`) with a recovery journal.
-- **Folder sizes.** Folder sizes in the list, and a disk map (treemap).
+- **Folder sizes.** Folder sizes in the list and Tree (View > Tree, `:view tree`, `:diskmap`), a saved per-folder nested disk map with smart caching and live watch updates, file open (double-click/Enter), Quick look (Space), Preview/Details/Inspect pane, zoom, type filters, files by size, right-click actions and drag and drop.
 - **Media.** Video posters and lengths, watch history with Continue watching, and mpv, VLC or Conqueror
   Player (`ConquerorPlayer.exe`, libmpv with an audio visualiser). Cover art for songs: from the file, a picture
   next to it, the internet, or "Add cover art" in the right-click menu.
@@ -63,9 +63,22 @@ Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare
 - **Power tools.** Compare and sync folders, duplicate files, tags, colour labels and smart folders, a Git
   column with the branch, a terminal pane (ConPTY) and a Hashes sheet (MD5, SHA-1, SHA-256).
 - **Git timeline (Ctrl+Shift+G).** A strip of the commits above the file list in a repository. The marks near the
-  cursor grow as in the Dock, a card shows the author and the change, and the wheel zooms the time scale. A click
+  cursor grow slightly, a card shows the author and the change, and the wheel zooms the time scale. A click
   opens the large view (80% of the window): the commit, its files and the diff, filters for authors and "This folder".
-  Edit message, Edit author and Squash change commits of the branch without a touch on the work tree, with Undo.
+  Ctrl+F finds a subject, author, email, hash, tag or local date in the loaded commits. Enter finds the next match.
+  Shift+Left or Shift+Right compares two commits. Now shows staged, unstaged, untracked and conflict counts.
+  Ctrl+G switches to the graph of branches, tags and merges. Select a row or use its menu to see its ancestors.
+  Ctrl+B opens a read-only snapshot. Ctrl+P searches paths below the current folder. Enter opens a folder and Backspace goes up.
+  Compare a file to HEAD, see its history or save a new copy. The diff has Split, Words, Ignore spaces and hunk navigation.
+  Create a local branch or lightweight tag at the selected commit. Review new hashes before a history edit.
+  Open at commit opens a temporary shallow clone in a new tab. Back to latest returns to the original folder.
+  Use Older and Newer for pages of 5,000 commits. Snapshots show images and play short audio and video files.
+  Tools (Ctrl+T in the large view) shows the dashboard, rebase plan, split, historical edit, cherry-pick and revert.
+  Choose New branch or Current branch for history edits. Merge editor stages and writes the resolution.
+  Tools can stage individual lines, recover changes, manage remotes, stashes, worktrees and submodules,
+  and open links or fetch reviews from GitHub, GitLab and Forgejo.
+  An amber dot shows local changes. Pink outlines show unpushed commits, violet dots show merges and blue diamonds show tags.
+  Edit message, Edit author (with an optional UTC date) and Squash preserve the work tree. Ctrl+Z undoes and Ctrl+Y redoes a local edit.
 - **Safety and recovery.** The names of processes that lock a file, an elevated helper for one operation,
   the Recycle Bin, previous versions and the cloud file state.
 - **Default file manager.** An opt-in setting that opens folders in Conqueror in place of Explorer
@@ -217,6 +230,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `dirsize.c` | The recursive folder size scanner |
 | `sizes.c`, `ui_sizes.c` | Folder sizes in the list, and their settings |
 | `diskmap.c` | The squarified treemap layout |
+| `treecache.c`, `treecache.h` | Smart Tree view cache: immutable ref-counted snapshots, `.ctree` disk cache, live `PlatWatch` incremental subtree updates and offline reconciliation (`tests/test_treecache.c`) |
 | `clean.c`, `clean.h` | The model of the Clean screen (Ravager JSON lines, rows, marks, the levels and the view (`CleanView`: level, filter, sort, headings), the list for `clean --from`, results) and `CleanRun`: the runs of `ravager.exe` on a worker, stop, quit, `RAVAGER_DATA_DIR` (`tests/test_clean.c`, `tests/test_clean_run.c` with the fake program `tests/clean_stub.c`). `cmake/ravager.cmake` builds `ravager.exe` |
 | `ui_clean.c` | The Clean screen: the run object, the Undo record of a clean (`ui_undo_recycle_then`), feedback jobs, the rule clean (`ui_clean_safe` with a level), the history; the screen (`:clean`, through `ui_tools_*`): the level bar, search, sort, Group by, the menus, the Why sheet, the sheets and keys |
 
@@ -241,12 +255,12 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 |---|---|
 | `quick.c`, `ui_quick.c` | Quick look, the metadata editor and the batch image convert |
 | `tags.c`, `ui_tags.c` | Tags, colour labels, the folder filter and smart folders |
-| `compare.c`, `dupes.c`, `ui_tools.c` | Compare and sync of folders, duplicate files, and the tool views (also the disk map) |
-| `git.c`, `ui_git.c` | Git status of folders, the Git column and the branch in the address bar |
-| `gitlog.c` | The commit log model of the Git timeline: parsers, author colours, time scale, date labels, lens, hit test and axis motion (pure; `tests/test_gitlog.c`) |
-| `ui_timeline.c`, `shaders/timeline*.glsl` | The Git timeline: the strip, the lens, the peek card, the axis input, its menu, `:timeline`, and the large view with the commit column (marks drawn on the GPU) |
-| `ui_gitdiff.c` | The files column and the diff pane of the Git timeline large view, with git queries on the log thread (`git_query`) |
-| `gitedit.c` | The commit edits: checks, new commit objects byte for byte (`hash-object`), `update-ref` with the old value, undo refs (`tests/test_gitedit.c`) |
+| `compare.c`, `dupes.c`, `ui_tools.c` | Compare and sync of folders, duplicate files, and the tool views, including the Tree view body (`ui_tools_map_body`) over `treecache.c` (open files, preview link, high-contrast tiles, Git and tag status dots/columns, zoom, filters and ranked files inside `ui_main`) |
+| `git.c`, `ui_git.c` | Git status worker, paged history, folder totals, process input and output, Git column and branch in the address bar |
+| `gitlog.c` | Log and tree parsers, graph lanes, diff line pairs, author colours, time scale, date labels, lens, hit test and axis motion (`tests/test_gitlog.c`) |
+| `ui_timeline.c`, `shaders/timeline*.glsl` | Git strip, lens, peek card, graph, menu, `:timeline`, search, file history, Git tools, local drafts, edit review, temporary tabs and Back to latest |
+| `ui_gitdiff.c` | Commit comparisons, visible file rows, unified, split and word diffs, read-only snapshots, path search, image previews and media playback via `git_query` |
+| `gitedit.c` | Commit previews, history replay, line staging, merge results, repository management, hosting, Undo and Redo, recovery refs and historical copies (`tests/test_gitedit.c`) |
 | `tools/make_git_fixture.ps1` | Makes a disposable Git repository under %TEMP% (authors, merge, tags, upstream, uncommitted changes; `-Commits`) |
 | `term.c`, `ui_term.c` | The terminal model and the terminal pane (ConPTY) |
 | `hashes.c`, `ui_hashes.c` | File hashes on a worker, and the Hashes sheet |

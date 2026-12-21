@@ -669,6 +669,7 @@ static void enter(Tab *t) {
     t->qf_open = false;
     t->content_cloud = false;
     t->continue_watching = t->last_watched = false;
+    t->tree_bypass = false;
     t->nav++;
     t->opened_at = now_ms();
     t->scroll_y = 0;
@@ -713,6 +714,8 @@ static void save_visit(Tab *t) {
 }
 
 static void load_visit(Tab *t) {
+    /* A sidebar click or a history visit can navigate the folder underneath a workspace. */
+    if (t == active_tab()) app_show_files();
     Visit *v = &t->hist[t->pos];
     t->kind = v->kind;
     free(t->path);

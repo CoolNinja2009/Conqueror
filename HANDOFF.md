@@ -46,6 +46,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-21, Codex, Downloads and folder navigation
+- Changed src/ui_download.c and src/ui_commands.c/.h for local folder defaults, queue search and status filters,
+  row menus and shortcuts, paste review and bulk retry. Explicit destinations win. Virtual locations use the
+  remembered default. Unattended rules retain their previous behavior.
+- Changed src/app.h, main.c, tabs.c and ui_tools.c to reveal the folder on active navigation and track tool visits.
+- Checked Release Conqueror in build-recycle-sel. All 57 CTest tests passed with isolated Git config.
+  Rebuilt after paste and retry changes and reran commands, remote_rust and check_plat successfully.
+  Inspected Normal and Liquid Bare captures and fixed-clock interactions in disposable folders, including
+  right-click, download again, search, sidebar navigation from Downloads and Duplicates, Back, Up, empty and
+  missing folders. Verified current and explicit destinations in downloads.json with invalid local torrent metadata.
+- Open for review. Automatic approval blocked the local HTTP fixture. No successful end-to-end network download
+  verified in this run. Clipboard paste and bulk retry still need live testing.
+
 ## 2026-12-21, claude, Context engine: free reports and decision (milestone 19)
 - Changed:
   - `context/src/each.rs`, `prefix.rs`, `roundtrip.rs`, `readonly.rs`, `sim.rs` (new) and the reader, carry and
@@ -75,6 +88,150 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   - `cargo deny` was not run for `context/`. The price table has no higher price for long prompts.
   - Phase 2 items are in `TASKS.md`. A paid experiment needs the approval of the owner first.
 
+## 2026-12-20, gemini (as claude), Follow zoomed Tree folder for Git timeline and branch chip
+- Changed:
+  - `src/app.h`, `src/ui_tools.c`: added cached `ui_tools_map_zoomed_dir(out, cap)` returning the zoomed folder inside
+    Tree view (or `T.map_dir` before the snapshot arrives).
+  - `src/ui_git.c`, `src/ui_timeline.c`: resolved the Git/timeline folder from `ui_tools_map_zoomed_dir()` when the
+    active tab shows Tree view (`git_target_dir` and `tab_dir`). Fixed the case where the tab stayed on a non-repo
+    parent folder (for example `Projects`) while Tree view zoomed into a nested Git repo (`Projects\Conqueror`), and
+    invalidated the `ui_git.c` per-frame cache when the zoomed folder changes.
+- Checked:
+  - Release build of `Conqueror` and `check_plat` in `build-codex-git`: 0 errors, 0 warnings.
+  - `ctest` (treecache, git, gitlog, check_plat): 4/4 passed (11.13 s).
+  - Bare captures on a disposable non-repo parent (`%TEMP%\conq-nested-fx`) containing a Git repo (`MyRepo`, cleaned
+    afterward) verified: hidden at parent root, `main ↑4` branch chip + full Git timeline strip after double-clicking
+    `MyRepo` to zoom, and hidden again after `Backspace` back to parent.
+- Open:
+  - Nothing was committed; pre-existing uncommitted changes left untouched.
+
+---
+
+## 2026-12-20, gemini (as claude), Tree view feature parity (timeline, Git, terminal, tags, shortcuts)
+- Changed:
+  - `src/app.h`, `src/ui_panels.c`, `src/ui_tools.c`: moved Tree view inside `ui_main()` through `ui_tools_map_body()`
+    so Normal, Liquid and Nexus render the same header (`ui_header`, branch chip with no duplicate ID), Git timeline
+    strip (`ui_timeline_strip`), terminal pane (`ui_term_pane`) and floating glass dock around Tree view. Added a
+    66 px bottom spacer in Liquid/Nexus so the status row clears the dock and compacted the Tree header row in Liquid.
+  - `src/ui_timeline.c`, `src/ui_tools.c`: call `ui_git_tick()` before `tab_root()` in `ui_timeline_strip()` and at
+    the start of `ui_tools_map_body()`. Fixes Git staying uninitialized when a tab starts directly in saved `VIEW_TREE`.
+  - `src/ui_tools.c`: added Git status lookup (for the scan root or a zoomed nested repo) and memory-only tag/label
+    lookup (`tags_match_path`, skipped when `tags_count() == 0`). Treemap tiles show contrast-ringed tag and Git dots
+    (modified/conflict/added/renamed/deleted/untracked); the ranked Files list shows `ui_tags_dot`, `ui_git_cell` and
+    `ui_tags_cell`; the bottom status line includes Git state and tags.
+  - `src/ui_panels.c`: added cached `tags_identify`/`tags_find` metadata (`Label`, `Tags`) and `Git` metadata to Tree
+    previews, and enabled the Nexus Inspect card (`tags`, `Open in VS Code`, `Commit history and diffs`, `Share`) for
+    selected Tree items.
+  - `src/main.c`, `src/ui_tools.c`, `src/ui_commands.c`, `src/ui_context.c`: ran `ui_timeline_keys()` before
+    `ui_tools_keys()` so `Esc` on the timeline axis does not exit Tree view; enabled mouse Back/Forward, `Alt+Left`,
+    `Alt+Right`, `Alt+Up` (`UC_MAP_UP` then `tab_up`), `Ctrl+R`/`F5`, `Ctrl+Shift+N`, `Ctrl+Shift+G`, `Ctrl+N`, `Ctrl+Z`
+    and `Shift+Delete` in Tree view; made `UC_SHARE` accept explicit paths and `UC_TAG`/`UC_UNTAG` fall back to the
+    selected Tree item; expanded the Tree context menu with `Open with…`, `Open with Code`, `Open in editor`, `Share`,
+    `Open in Terminal`, color labels, `Tags…`, `Delete permanently`, `Hashes`, `Show what uses it` and
+    `Previous versions`.
+  - Updated `CLAUDE.md`.
+- Checked:
+  - Release build of `Conqueror` and `check_plat` in `build-codex-git`: 0 errors, 0 warnings.
+  - `ctest` (ops, transfer, dirsize, sizes, treecache, db, commands, compare, tags, git, gitlog, workspace,
+    check_plat): 13/13 passed before the `ui_git_tick()` fix; re-ran treecache, commands, tags, git, gitlog and
+    check_plat after the fix: 6/6 passed.
+  - Bare captures on a disposable Git fixture under `%TEMP%` (cleaned afterward) verified Normal Dark treemap,
+    Normal Dark Files view (`Ignored` column, `urgent` tag chip, Preview `Git`/`Tags`), restarting straight into saved
+    `VIEW_TREE` with expanded `:timeline open` and `Esc` closing only the timeline, Terminal pane below Tree view,
+    Normal Light, Liquid Dark, and Nexus Dark with `INSPECT` (`main ↑4`, `Git`, `Tags`, `Open in VS Code`,
+    `Commit history and diffs`, `Share`).
+- Open:
+  - Uncommitted pre-existing Codex changes were left untouched; nothing was committed.
+  - Long filenames with no spaces clip on the right edge of the Preview/Inspect pane (same behavior as regular views).
+  - In Nexus Inspect at 860 px window height, `Open`/`Quick look`/`Show in folder` sit below the fold of the scroll
+    area when `Git` and `Tags` metadata are both present.
+
+---
+
+## 2026-12-20, gemini (as claude), Tree view open, preview, contrast and smart caching
+- Changed:
+  - New `src/treecache.h`, `src/treecache.c`, `tests/test_treecache.c`, and added them to `CMakeLists.txt`.
+    Immutable ref-counted `TreeSnap` snapshots with 48-byte flat nodes (file ID, `mtime`, flags), `.ctree` binary
+    disk cache under `db_state_dir()\treecache` (checksum-validated, atomic replace, bounded 24 files / 64 MB LRU),
+    live `PlatWatch` incremental subtree patches (moves preserve subtrees by file ID), and background metadata
+    reconciliation on load for offline changes. Local drives only for disk cache and watches; on-demand locations
+    stay memory-only.
+  - Added append-only `VIEW_TREE` to `ViewMode` (`src/app.h`, `src/views.c`, `src/session.c`, `src/ui_workspace.c`,
+    `src/ui_commands.c`, `src/tabs.c`, `src/ui_context.c`, `src/ui_panels.c`). `View > Tree` persists per folder,
+    subfolders, sessions and workspaces with no database migration. `Tab.tree_bypass` keeps saved `VIEW_TREE` when
+    "Show in folder" reveals an item. Esc and Close switch back to Details (or Tiles in Nexus).
+  - Updated `src/ui_tools.c` to use `treecache`, preserve zoom and selection across cache refreshes, open files on
+    double-click/Enter (folders zoom), open Quick look on Space, show a cache status badge (`Live`,
+    `Cached · Verifying...`, `Updating...`), add a Preview pane button, and replace the cushion glow with crisp
+    high-contrast dark and light palettes, 3-band nested folder headers and borders, and double-ring selection.
+  - Enabled Preview, Details and Inspect panes during Tree view (`src/ui_panels.c`, `src/ui_details.c`,
+    `src/ui_coder.c`, `src/ui_side.c`, `src/main.c`) with image, doc, code/text and action buttons (`Open`,
+    `Quick look`, `Show in folder`). Used `primary = !L.nexus` on `Open` for legible contrast in Nexus.
+  - Wired `treecache_load`/`treecache_free` in `src/main.c`, `treecache_invalidate_all_unwatched` in
+    `src/ui_sizes.c`, and `ui_tree_changed_path` in `src/ui_ops.c`. Updated `CLAUDE.md`.
+- Checked:
+  - Release build of `Conqueror`, `test_treecache` and `check_plat` in `build-codex-git`: 0 errors, 0 warnings.
+  - `ctest` (ops, transfer, dirsize, sizes, treecache, db, commands, compare, workspace, check_plat): 10/10 passed.
+  - `test_treecache.exe` run 5 times in a row: 45/45 checks passed each run.
+  - Bare captures and a 10 s fixed-clock recording (`BARE_RECORD` with `BARE_EVENTS`) on a disposable fixture under
+    `%TEMP%` verified Normal Dark, Normal Light, Liquid Dark, Nexus Inspect, persistent `VIEW_TREE` + `.ctree`
+    reload on restart, image preview, code preview (`engine.c`), Details pane (`900 x 600`), Quick look (Space),
+    folder zoom, Up button, Backspace, Home, Esc exit, empty folder and invalid path. Removed temp folders after.
+- Open:
+  - Physical mouse double-click launching the Windows default app and live frame times on a very large drive were
+    not benchmarked.
+  - Installed over `C:\Users\cooln\AppData\Local\Programs\Conqueror\Conqueror.exe` (hash-verified, previous binary
+    moved aside to `Conqueror.exe.previous-20261220222604.bak`). Existing windows keep the earlier build until
+    restarted.
+  - `treecache\` is separate from Clear history; add a clear button later if needed. No commits made.
+
+## 2026-12-20, Codex, Tree file actions
+- Added path-based commands, Tree menus, shortcuts, drag sources and nested folder targets in
+  ui_tools, ui_context, ui_commands, ui_ops, ui_transfer, ui_dnd and app.h. Updated README and CLAUDE.
+- Release build and ops, transfer, sizes, dirsize, compare and check_plat passed. Bare fixture captures
+  verified F2 rename, folder and file menus and Delete confirmation. A temporary scripted pointer
+  adapter exercised actual file and folder moves in the fixture. Removed it and rebuilt before installing.
+- Single-item actions only. Physical mouse and external Explorer drops still need hands-on testing.
+  The installed executable was backed up and replaced. Existing windows keep the earlier build.
+
+## 2026-12-20, Codex, Tree disk usage view
+- Changed src/ui_tools.c, ui_context.c, ui_panels.c and ui_commands.c/.h. Tree shares the disk map
+  command and adds a bounded recursive metadata scan, nested shaded tiles, cached zoom, type filters,
+  ranked files, path reveal, keyboard controls and light/dark styling. Updated README and CLAUDE.
+- Checked Release Conqueror in build-codex-git. Bare captures and fixed-clock interactions in Liquid
+  and Normal covered Tree, zoom, filters, Files, reveal, empty, missing, nested, Up and Back. The
+  disposable fixture matched 511 files and 98.1 MB, including 261 images and 35.3 MB.
+- CTest passed 54/56 on the last full run. git passed on retry. gitedit still failed during make_repo.
+  gitlog also failed intermittently on earlier runs. After the theme adjustment the build and
+  check_plat, sizes, dirsize and compare passed. No full-drive performance benchmark.
+- Open for review: logical sizes, aggregation limits and keyboard use on large maps. No commits.
+
+## 2026-12-20, Codex, Current branch and merge writes
+- Changed src/git.c/.h, src/gitedit.c/.h, src/ui_timeline.c and tests/test_gitedit.c. Added current-branch
+  application with tip recovery and linear replay, 2 MiB text buffers and working file merge checkout.
+  Updated the map and docs/notes/git-overhaul.md.
+- Release build in build-codex-git passed 56 tests. Separate CONQ_TEST_LIVE_REVIEWS=1 test fetched
+  public GitHub, GitLab and Codeberg reviews. Inspected Bare captures and recording. Killed a fixture
+  instance with an edited draft and saw the restored text after restart. Verified an in-place branch
+  edit and old tip contents. Installed the hash-checked main executable with a backup.
+- The forced exit tested draft persistence. Filesystem and ref updates are separate steps. Concurrent
+  external checkouts and interruption during those steps remain risks.
+
+## 2026-12-20, Codex, Git tools and paged history
+- Extended src/git.c/.h, gitlog.h, gitedit.c/.h, ui_commands.c/.h, ui_timeline.c and ui_gitdiff.c/.h.
+  Open Tools in the large timeline with Ctrl+T. History replay publishes fresh branches. The merge editor
+  stages a result without writing the conflicted file. Local drafts and Git recovery refs survive a restart.
+  See docs/notes/git-overhaul.md for workflows, limits, hosting, playback and the temporary explorer tab.
+- Extended tests/test_gitedit.c and tests/test_gitlog.c and updated CLAUDE.md. Built Conqueror Release in
+  build-codex-git. All 56 CTest tests passed with an isolated Git config and GIT_CONFIG_COUNT=0.
+  The two newly added Clean tests needed separate build targets and GOFLAGS=-buildvcs=false.
+- Inspected a Bare recording and captures in disposable repositories. Verified paging, a restored draft
+  after restart, creation of a branch from a nested file, unchanged checkout status, historical MP4 playback
+  and Open at commit in a separate tab. Checked the submodule Git commands on a local fixture.
+- Open checks include live provider fetches, forced termination during writes, concurrent external index
+  changes and large media. Tools support linear replay, bounded text edits and three regular merge stages.
+  Explorer tabs use a temporary clone. Drafts use local settings. Checkpoints are not automatically pruned.
+
 ## 2026-12-20, Claude, Clean screen (milestone 16, part B, first version)
 - Plan: `docs/plans/m16-clean-screen.md`. Words: `docs/notes/m16-cleaner-wording.md`. Fable planned and reviewed, Sonnet wrote the model and the screen, Opus wrote the runs and the fixes of an Opus review.
 - Decision: Ravager moves the items (`ravager clean --from`), not `ops_delete`. Ravager keeps an item that does not fit in the Recycle Bin and packs folders with long paths. Conqueror makes one Undo record from the `bin_path` of each `clean` line.
@@ -86,6 +243,35 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - After Undo, the screen scans again by itself when the unpack and feedback jobs are complete (`C.rescan` in `ui_clean.c`). The restored items come back with no marks (`C.unmark`), because the user wants to keep them.
 - Open: the installer has no license texts for `golang.org/x/sys` and `gopkg.in/yaml.v3` (see `THIRD_PARTIES.md`). Not built: the candidates on the disk map, the scheduled clean, an elevated clean. The quarantine is dropped (the Recycle Bin does that job).
 - WARNING: Never start a clean of real items in a test. Use `:clean <fixture>` with a folder from `go run ./tools/mkfixture` in `..\Ravager`, and set `CONQUEROR_STATE_DIR`.
+
+## 2026-12-20, Codex, Git graph, snapshots and edit review
+- Extended git.c, gitlog.c/.h, ui_timeline.c, ui_gitdiff.c/.h and ui_commands.c/.h with the graph, file history, snapshots and diff controls.
+- Extended gitedit.c/.h with previews, UTC author dates, Redo, new local refs and historical file copies.
+- Added tests in test_gitlog.c and test_gitedit.c. Updated the code map, task scope and docs/notes/git-overhaul.md.
+- Built Release in build-codex-git. All 54 tests passed. Used an empty test config and GIT_CONFIG_COUNT=0.
+- Checked Normal and Liquid captures. Fixed-clock recordings show graph navigation, snapshots, split and word diffs, edit review, Undo and Redo.
+- Git confirmed the selected branch tip, 13 commits for a file and the edit, Undo, Redo and Undo sequence. Five local changes stayed intact.
+- Tested copy creation and overwrite refusal through the backend. The native folder picker still needs an interactive check.
+- The overhaul remains open. See the limits and checklist in docs/notes/git-overhaul.md. No commit.
+
+## 2026-12-20, Codex, native Git work in progress
+- Changed git.c/.h and gitedit.c/.h. The status worker counts changes. One Git transaction saves Undo and changes the branch.
+- Changed ui_timeline.c and ui_gitdiff.c/.h. Added Ctrl+F, Shift+arrow comparisons, visible file rows and status counts.
+- Added tests in test_git.c and test_gitedit.c. Updated TASKS.md and CLAUDE.md.
+- Built Release in build-codex-git. All 54 tests passed with GIT_CONFIG_COUNT=0 and an empty global test config.
+- Checked Bare captures in Normal and Liquid and fixed-clock recordings. The two-file comparison matched Git.
+- Set CONQUEROR_NET_DIR and CONQUEROR_STATE_DIR to separate fixture folders for recordings. The network prompt can take keyboard input.
+- See docs/notes/git-overhaul.md for measurements and remaining work. No commit.
+
+## 2026-12-20, Codex, Git timeline and commit copies
+- Reduced lens motion in gitlog.c and ui_timeline.c. Added a limit test in test_gitlog.c and colours for Git states.
+- Added Open at commit and Back to latest in ui_commands.c/.h and ui_timeline.c. Updated CLAUDE.md.
+- Built Conqueror in build-codex-timeline. All 54 tests passed with GIT_CONFIG_COUNT=0 and an empty fixture Git config.
+- Checked Bare captures in Normal and Liquid. A fixed-clock recording shows the copy and return in one tab.
+  The tree matched the selected commit. HEAD, the index, status and file hashes matched before and after the return.
+  Checked an empty folder, a nested folder, an invalid path, Back and Up. Checked the return button after restart.
+- The Git query has a 30-second limit. The copy needs Git with clone --revision support. It excludes submodule contents.
+  Each copy stays under %TEMP% so Conqueror does not delete edits. No automatic cleanup.
 
 ## 2026-12-19, Codex, document and presentation previews
 - Added the x64 ConquerorDoc helper (doc_worker.c and plat/win/apps/doc_pdf.c), doc_preview.c/.h and pane

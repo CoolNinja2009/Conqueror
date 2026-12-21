@@ -222,7 +222,7 @@ bool shell_can_share(void);                                  /* this Windows has
 /* ---- tabs (tabs.c) ------------------------------------------------------------------ */
 
 typedef enum LocKind { LOC_HOME = 0, LOC_THISPC, LOC_DIR } LocKind;
-typedef enum ViewMode { VIEW_DETAILS = 0, VIEW_TILES, VIEW_LIST, VIEW_CONTENT } ViewMode;   /* CONTENT: Explorer's Content */
+typedef enum ViewMode { VIEW_DETAILS = 0, VIEW_TILES, VIEW_LIST, VIEW_CONTENT, VIEW_TREE } ViewMode;   /* append-only for saved_views/session */
 enum { ICONS_MEDIUM = 0, ICONS_LARGE, ICONS_EXTRA_LARGE };   /* app.icon_size: the pictures of Thumbnails */
 /* Group by, as in Explorer: the list shows a heading over each group (tabs.c sorts the groups). */
 typedef enum GroupBy { GROUP_NONE = 0, GROUP_NAME, GROUP_TYPE, GROUP_DATE, GROUP_SIZE } GroupBy;
@@ -322,6 +322,7 @@ typedef struct Tab {
     bool reveal;                    /* scroll the focus into view next frame */
     float scroll_y, view_h, view_w; /* the list box, last frame */
     int tile_cols;
+    bool tree_bypass;               /* Show in folder revealed an item without wiping saved VIEW_TREE */
 } Tab;
 
 /* A tab as it can be kept: its history and how it was showing. Closed tabs and the saved session use it. */
@@ -526,6 +527,7 @@ Tab *app_tab_by_uid(uint32_t uid);  /* a tab in the strip or the second pane */
 
 Tab *active_tab(void);
 void app_toast(const char *fmt, ...);
+void app_show_files(void);          /* leave the workspace without closing its tab */
 void app_new_tab(LocKind kind, const wchar_t *path, bool activate);
 void app_close_tab(int i);
 void app_move_tab_to_window(void);
@@ -574,6 +576,7 @@ void ui_sidebar(void);
 void ui_main(void);                  /* command bar, the folder, status line */
 void ui_preview(void);
 void ui_details_draw(Tab *t, const FsEntry *e, float w);   /* the Details pane content (ui_details.c) */
+void ui_details_draw_path(Tab *t, const FsEntry *e, const wchar_t *explicit_path, float w);
 void ui_overlays(void);
 /* Drag and drop (ui_dnd.c). Files from Explorer or the desktop drop on folders, the list's own folder, pinned
  * folders and drives; selected items drag to those, and out to Explorer and other apps. */
@@ -759,6 +762,13 @@ void ui_section(const char *index, const char *label);
 /* Right-click menus (ui_context.c), opened at the mouse: the selection, one place (Home, sidebar), or the
  * folder's empty space. "Show more options" opens the shell's own menu. */
 void ui_ctx_selection(void);
+void ui_ctx_tree(const wchar_t *path, bool dir);
+void ui_dnd_start_path(const wchar_t *path, bool right);
+void ui_xfer_copy_path(const wchar_t *path, bool cut);
+void ui_xfer_paste_into(Tab *t, const wchar_t *dir);
+void ui_ops_rename_path(Tab *t, const wchar_t *path);
+void ui_tree_changed(void);
+void ui_tree_changed_path(const wchar_t *path);
 void ui_ctx_path(const wchar_t *path, bool dir);
 void ui_ctx_pin(const wchar_t *path);   /* a pinned folder in the sidebar: adds Move up and Move down */
 void ui_ctx_space(void);
@@ -883,6 +893,8 @@ void ui_coder_focus(void);
  * content of the file (a sniff of its first bytes); the name only decides what shows during the sniff. copy: the copy
  * of an archive entry, or NULL. copy_busy: the copy of this entry is extracted now (ui_arc_preview_busy). */
 bool ui_coder_preview_wants(Tab *t, const FsEntry *e, bool show, const wchar_t *copy, bool copy_busy);
+bool ui_coder_preview_wants_path(Tab *t, const FsEntry *e, const wchar_t *explicit_path, bool show,
+                                 const wchar_t *copy, bool copy_busy);
 void ui_coder_preview_draw(void);
 void ui_coder_workspace(void);                  /* in place of the folder (ui_main) */
 bool ui_coder_sheet_open(void);
@@ -953,7 +965,13 @@ bool ui_download_run(int id, Tab *t, const char *const *argv, int argc);
 void ui_tools_frame(void);                      /* each frame, before the keys: results, the sync steps */
 void ui_tools_quit(void);
 bool ui_tools_shown(void);                      /* the active tab shows a tool */
+bool ui_tools_map_shown(void);                  /* the active tab shows Tree view (disk map) */
+/* Selected item in Tree view for Preview/Details/Inspect. Returns false if nothing is selected (or not in Tree). */
+bool ui_tools_map_preview(wchar_t *path, int cap, FsEntry *entry_out, bool *is_combined, double *pct_out);
+const wchar_t *ui_tools_map_dir(void);          /* currently viewed folder in Tree view, or NULL */
+bool ui_tools_map_zoomed_dir(wchar_t *out, int cap); /* zoomed folder inside Tree view (cached), or false */
 void ui_tools_view(void);                       /* in place of the folder (ui_main) */
+void ui_tools_map_body(void);                   /* Tree view body inside ui_main (with header, timeline, terminal, dock) */
 bool ui_tools_keys(void);                       /* Esc, F5, Backspace; true when one was used */
 bool ui_tools_sheet_open(void);
 void ui_tools_sheet(void);                      /* with the overlays */

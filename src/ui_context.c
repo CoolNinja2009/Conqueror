@@ -33,6 +33,7 @@ static struct {
     BareRect box;                   /* last frame's: to keep it inside the window */
     wchar_t path[ADDR_MAX];         /* CTX_PATH */
     bool path_dir;
+    bool tree;
     bool from_pins;                 /* CTX_PATH opened on a pinned folder in the sidebar: it can be moved */
     uint32_t tab;                   /* the tab it was opened over */
     int hot, rows;                  /* keyboard: the highlighted row, rows this frame */
@@ -89,8 +90,14 @@ void ui_ctx_path(const wchar_t *path, bool dir) {
     wcsncpy(C.path, path, ADDR_MAX - 1);
     C.path[ADDR_MAX - 1] = 0;
     C.path_dir = dir;
+    C.tree = false;
     C.from_pins = false;
     open_at(CTX_PATH);
+}
+
+void ui_ctx_tree(const wchar_t *path, bool dir) {
+    ui_ctx_path(path, dir);
+    C.tree = C.kind == CTX_PATH;
 }
 
 void ui_ctx_pin(const wchar_t *path) {
@@ -433,6 +440,41 @@ static void smart_menu(Tab *t) {
 }
 
 static void items_menu(Tab *t) {
+    if (C.kind == CTX_PATH && C.tree) {
+        const wchar_t *one[] = { C.path };
+        int action = 0;
+        if (row("tree_open", IC_OPEN, "Open", "", true)) action = UC_OPEN;
+        if (!C.path_dir && row("tree_quick", IC_EYE, "Quick look", "Space", true)) action = UC_QUICK;
+        if (!C.path_dir && row("tree_with", IC_OPEN, "Open with\xE2\x80\xA6", "", true)) action = UC_OPEN_WITH;
+        if (C.path_dir && row("tree_tab", IC_ADD, "Open in new tab", "", true)) action = UC_TAB_NEW;
+        if (row("tree_reveal", IC_FOLDER, "Show in folder", "Ctrl+Enter", true)) action = UC_MAP_REVEAL;
+        sep();
+        if (row("tree_cut", IC_CUT, "Cut", "Ctrl+X", true)) action = UC_CUT;
+        if (row("tree_copy", IC_COPY, "Copy", "Ctrl+C", true)) action = UC_COPY;
+        if (C.path_dir && row("tree_paste", IC_PASTE, "Paste into folder", "Ctrl+V", clip_has_files())) action = UC_PASTE;
+        if (row("tree_path", IC_LINK, "Copy as path", "Ctrl+Shift+C", true)) action = UC_COPY_PATH;
+        if (row("tree_move", IC_CUT, "Move to folder...", "", true)) action = UC_MOVE_TO;
+        if (row("tree_copyto", IC_COPY, "Copy to folder...", "", true)) action = UC_COPY_TO;
+        sep();
+        if (row("tree_code", IC_OPEN, "Open with Code", "", true)) action = UC_CODE;
+        if (!C.path_dir && row("tree_coder", IC_DOC, "Open in editor", "", true)) action = UC_CODER;
+        if (!C.path_dir && shell_can_share() && row("tree_share", IC_SHARE, "Share", "", true)) action = UC_SHARE;
+        if (C.path_dir && row("tree_term", IC_CMD, "Open in Terminal", "", true)) action = UC_TERMINAL;
+        sep();
+        if (label_row(t, 1)) return;
+        if (row("tree_tags", IC_TAG, "Tags\xE2\x80\xA6", "", true)) { close_menu(); ui_tags_prompt(":tag "); return; }
+        sep();
+        if (row("tree_rename", IC_RENAME, "Rename", "F2", true)) action = UC_RENAME;
+        if (row("tree_delete", IC_DELETE, "Delete", "Del", true)) action = UC_DELETE;
+        if (row("tree_delperm", IC_DELETE, "Delete permanently", "Shift+Del", true)) action = UC_DELETE_PERMANENT;
+        if (!C.path_dir && row("tree_hash", IC_LOCK, "Hashes", "", true)) action = UC_HASH;
+        if (!C.path_dir && row("tree_inuse", IC_LOCK, "Show what uses it", "", true)) action = UC_IN_USE;
+        if (row("tree_versions", IC_HISTORY, "Previous versions", "", true)) action = UC_VERSIONS;
+        if (row("tree_props", IC_INFO, "Properties", "Alt+Enter", true)) action = UC_PROPERTIES;
+        if (row("tree_more", IC_MORE, "Show more options", "", true)) { C.native = CTX_PATH; close_menu(); }
+        if (action) { close_menu(); ui_cmd_on(action, t, one, 1); }
+        return;
+    }
     if (t && t->arc && C.kind == CTX_ITEMS) { archive_menu(t); return; }
     int n = path_count;
     const FsEntry *e = first_selected(t);
@@ -783,12 +825,13 @@ static void items_menu(Tab *t) {
 
 static void space_menu(Tab *t) {
     if (t->arc) { archive_menu(t); return; }
-    static const char *views[] = { "Details", "List", "Content", "Thumbnails" };
-    static const ViewMode modes[] = { VIEW_DETAILS, VIEW_LIST, VIEW_CONTENT, VIEW_TILES };
+    static const char *views[] = { "Details", "List", "Content", "Thumbnails", "Tree" };
+    static const int modes[] = { UC_VIEW_DETAILS, UC_VIEW_LIST, UC_VIEW_CONTENT, UC_VIEW_TILES, UC_VIEW_TREE };
     static const char *sorts[4] = { "Name", "Date", "Type", "Size" };
     int v = chips("cx_view", "View", views, countof(views), t->mode == VIEW_DETAILS ? 0 : t->mode == VIEW_LIST ? 1
-                                                                 : t->mode == VIEW_CONTENT ? 2 : 3);
-    if (v >= 0) views_set_mode(t, modes[v]);
+                                                                 : t->mode == VIEW_CONTENT ? 2 : t->mode == VIEW_TREE ? 4 : 3);
+    if (v == 4) { close_menu(); ui_cmd(UC_VIEW_TREE, t); return; }
+    if (v >= 0) ui_cmd(modes[v], t);
     int cur = t->sort <= FS_SORT_SIZE ? (int)t->sort : -1;
     int s = chips("cx_sort", "Sort", sorts, 4, cur);
     if (s >= 0) tab_set_sort(t, (FsSort)s, s == cur ? !t->desc : (s == FS_SORT_DATE || s == FS_SORT_SIZE));
@@ -889,7 +932,7 @@ void ui_ctx_overlay(void) {
         if (catcher.clicked || catcher.right_clicked) { close_menu(); return; }
     }
 
-    float min_w = C.kind == CTX_SPACE ? 300.0f : C.kind == CTX_COLUMN || C.kind == CTX_SMART || C.kind == CTX_COLUMNS ? 230.0f : 272.0f, w = min_w;
+    float min_w = C.kind == CTX_SPACE ? 354.0f : C.kind == CTX_COLUMN || C.kind == CTX_SMART || C.kind == CTX_COLUMNS ? 230.0f : 272.0f, w = min_w;
     if (C.box.w > w && C.frame != C.opened_frame) w = C.box.w;   /* wider when a label needs it (see ui_panels.c) */
     float x = C.at.x + 2, y = C.at.y + 2;
     if (C.box.h > 0 && y + C.box.h > app.win.y - 8) y = C.at.y - C.box.h - 2;

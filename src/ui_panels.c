@@ -89,7 +89,7 @@ static void command_bar(Tab *t) {
         sep();
         BareState s = ui_button(BARE_ID("cmd_sort"), IC_SORT, "Sort", dir, false);
         if (s.clicked) open_menu(MENU_SORT, s.rect);
-        BareState v = ui_button(BARE_ID("cmd_view"), t && t->mode == VIEW_TILES ? IC_TILES : IC_LIST, "View", true, false);
+        BareState v = ui_button(BARE_ID("cmd_view"), t && (t->mode == VIEW_TILES || t->mode == VIEW_TREE) ? IC_TILES : IC_LIST, "View", true, false);
         if (v.clicked) open_menu(MENU_VIEW, v.rect);
         bare_box(.width = BARE_GROW);
         (void)any;
@@ -341,7 +341,7 @@ static void dock(Tab *t, BareRect panel) {
             dock_sep();
             BareState so = dock_button(BARE_ID("cmd_sort"), IC_SORT, dir, app.menu == MENU_SORT, "Sort");
             if (so.clicked) open_menu(MENU_SORT, so.rect);
-            BareState v = dock_button(BARE_ID("cmd_view"), t->mode == VIEW_TILES ? IC_TILES : IC_LIST, true,
+            BareState v = dock_button(BARE_ID("cmd_view"), (t->mode == VIEW_TILES || t->mode == VIEW_TREE) ? IC_TILES : IC_LIST, true,
                                       app.menu == MENU_VIEW, "View");
             if (v.clicked) open_menu(MENU_VIEW, v.rect);
             dock_sep();
@@ -421,30 +421,35 @@ void ui_main(void) {
     if (ui_coder_shown()) { ui_coder_workspace(); return; }   /* the Editor tab, in place of the folder */
     if (ui_vedit_shown()) { ui_vedit_workspace(); return; }   /* the Video editor tab, in place of the folder */
     if (ui_download_shown()) { ui_download_workspace(); return; }   /* the Downloads tab, in place of the folder */
-    if (ui_tools_shown()) { ui_tools_view(); return; }   /* a tool of the tab (compare, duplicates, disk map) */
-    bool split = app.split && app.pane2;
+    if (ui_tools_shown() && !ui_tools_map_shown()) { ui_tools_view(); return; }   /* a tool of the tab (compare, duplicates) */
+    bool in_tree = ui_tools_map_shown();
+    bool split = app.split && app.pane2 && !in_tree;
     if (!L.liquid) {
-        bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel) {
+        bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel,
+                    .a11y = in_tree ? (BareA11y){ .role = BARE_ROLE_PANE, .label = "Disk map" } : (BareA11y){ 0 }) {
             ui_timeline_strip(t);   /* the Git timeline, when the folder is in a repository (ui_timeline.c) */
-            if (split) panes();
+            if (in_tree) ui_tools_map_body();
+            else if (split) panes();
             else if (tab_lists(t)) { if (t->arc) ui_arc_bar(t); ui_folder(t); }
             else ui_places(t);
             ui_term_pane();   /* the terminal, when it is open (ui_term.c) */
-            status_line(t);
+            if (!in_tree) status_line(t);
         }
         return;
     }
     bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
                 .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.hairline,
-                .shadow = L.float_shadow, .animate = L.panel_anim) {
+                .shadow = L.float_shadow, .animate = L.panel_anim,
+                .a11y = in_tree ? (BareA11y){ .role = BARE_ROLE_PANE, .label = "Disk map" } : (BareA11y){ 0 }) {
         BareRect panel = bare_this().rect;
         ui_header();
         ui_timeline_strip(t);   /* the Git timeline, when the folder is in a repository (ui_timeline.c) */
-        if (split) panes();
+        if (in_tree) ui_tools_map_body();
+        else if (split) panes();
         else pane_content(t, 0);
         ui_term_pane();   /* the terminal, when it is open (ui_term.c) */
         panel.h -= ui_term_height();   /* the dock stays above the terminal */
-        if (L.nexus) {
+        if (L.nexus && !in_tree) {
             status_line(t);
             panel.h -= 26;
         }
@@ -465,23 +470,77 @@ static void meta(const char *k, const char *v) {
 void ui_preview(void) {
     Tab *t = active_tab();
     bool det = app.details && !app.preview;   /* the Details pane takes the place of the preview (ui_details.c) */
+    bool in_tree = ui_tools_map_shown();
     bool show = (app.preview || det) && app.win.x >= 900 && !ui_coder_shown();   /* the Editor tab shows no preview */
-    if (ui_vedit_shown() || ui_download_shown() || ui_tools_shown()) show = false;   /* nor do the workspaces and tools */
+    if (ui_vedit_shown() || ui_download_shown() || (ui_tools_shown() && !in_tree)) show = false;   /* nor do the workspaces and other tools */
     float w = ui_edge_w(UI_EDGE_PREVIEW);   /* the user drags its left edge (ui_edges.c) */
     const FsEntry *e = NULL;
-    if (t && tab_lists(t)) {
+    wchar_t tree_path[ADDR_MAX] = { 0 };
+    FsEntry tree_entry = { 0 };
+    bool tree_combined = false;
+    double tree_pct = 0;
+    const wchar_t *explicit_path = NULL;
+    if (in_tree) {
+        if (ui_tools_map_preview(tree_path, countof(tree_path), &tree_entry, &tree_combined, &tree_pct)) {
+            e = &tree_entry;
+            explicit_path = tree_path[0] ? tree_path : NULL;
+        }
+    } else if (t && tab_lists(t)) {
         int p = t->focus ? tab_find(t, t->focus) : -1;
         if (p >= 0) e = tab_at(t, p);
     }
     /* an entry in an archive: from a copy, once it is extracted */
-    const wchar_t *copy = show && !det && e && t->arc ? ui_arc_preview_path(t, e) : NULL;
-    bool copy_busy = show && !det && e && t->arc && !copy && ui_arc_preview_busy(t, e);
+    const wchar_t *copy = show && !det && !in_tree && e && t && t->arc ? ui_arc_preview_path(t, e) : NULL;
+    bool copy_busy = show && !det && !in_tree && e && t && t->arc && !copy && ui_arc_preview_busy(t, e);
     /* a text file (by its content): the editor draws the pane (ui_coder.c) */
-    bool coder = ui_coder_preview_wants(t, e, show && !det, copy, copy_busy);
+    bool coder = !tree_combined && ui_coder_preview_wants_path(t, e, explicit_path, show && !det, copy, copy_busy);
 #ifdef CONQUEROR_DOC_PREVIEW
-    bool try_doc = show && !det && !coder && e && !fs_is_dir(e) && !t->remote;
+    bool try_doc = show && !det && !coder && !tree_combined && e && !fs_is_dir(e) && (in_tree || (t && !t->remote));
     if (!try_doc) doc_preview_clear();
 #endif
+    bool tree_tag_ok = false;
+    TagInfo tree_tag_info = { 0 };
+    bool tree_in_repo = false;
+    GitState tree_git_state = GIT_CLEAN;
+    if (show && !det && in_tree && explicit_path && !tree_combined) {
+        static wchar_t cached_tag_path[ADDR_MAX];
+        static uint64_t cached_tag_rev;
+        static TagInfo cached_tag_info;
+        static bool cached_tag_ok;
+        uint64_t rev = tags_revision();
+        if (wcscmp(cached_tag_path, explicit_path) != 0 || cached_tag_rev != rev) {
+            wcsncpy(cached_tag_path, explicit_path, countof(cached_tag_path) - 1);
+            cached_tag_path[countof(cached_tag_path) - 1] = 0;
+            cached_tag_rev = rev;
+            TagKey tk;
+            cached_tag_ok = tags_identify(explicit_path, &tk) && tags_find(&tk, &cached_tag_info);
+            if (!cached_tag_ok) memset(&cached_tag_info, 0, sizeof cached_tag_info);
+        }
+        tree_tag_ok = cached_tag_ok;
+        tree_tag_info = cached_tag_info;
+        if (git_available()) {
+            wchar_t gdir[ADDR_MAX];
+            char grel[1024];
+            bool is_dir = e && fs_is_dir(e);
+            if (is_dir) {
+                const GitStatus *gst = git_folder(explicit_path, grel, (int)sizeof grel);
+                if (gst) {
+                    tree_in_repo = true;
+                    tree_git_state = git_state(gst, grel, true);
+                }
+            } else if (path_parent(explicit_path, gdir, countof(gdir))) {
+                const GitStatus *gst = git_folder(gdir, grel, (int)sizeof grel);
+                if (gst) {
+                    char leaf[NAME_MAX_U8], frel[1536];
+                    u8_from_w(leaf, sizeof leaf, path_leaf(explicit_path), -1);
+                    if (grel[0]) snprintf(frel, sizeof frel, "%s/%s", grel, leaf);
+                    else snprintf(frel, sizeof frel, "%s", leaf);
+                    tree_in_repo = true;
+                    tree_git_state = git_state(gst, frel, false);
+                }
+            }
+        }
+    }
     if (!L.liquid && show) bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);
     bare_column(.id = BARE_ID("preview"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
                 .a11y = { .role = show ? BARE_ROLE_PANE : BARE_ROLE_NONE, .label = det ? "Details" : "Preview" },
@@ -499,35 +558,61 @@ void ui_preview(void) {
             }
         }
         if (det) {
-            if (show) ui_details_draw(t, e, w);
+            if (show) ui_details_draw_path(t, tree_combined ? NULL : e, in_tree ? tree_path : NULL, w);
         } else if (coder) ui_coder_preview_draw();
         else bare_column(.width = w, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .padding = 18, .gap = 14) {
-            if (!e && L.nexus && show && t && t->kind == LOC_DIR) {
+            if (!e && L.nexus && show && (in_tree || (t && t->kind == LOC_DIR))) {
                 char summary[256];
-                ui_summary(t, summary, sizeof summary);
+                const wchar_t *mdir = in_tree ? ui_tools_map_dir() : NULL;
+                char title_buf[NAME_MAX_U8];
+                if (in_tree && mdir) {
+                    u8_from_w(title_buf, sizeof title_buf, path_leaf(mdir), -1);
+                    snprintf(summary, sizeof summary, "Tree view");
+                } else {
+                    snprintf(title_buf, sizeof title_buf, "%s", t->title);
+                    ui_summary(t, summary, sizeof summary);
+                }
                 bare_column(.width = BARE_GROW, .gap = 10, .padding = 14, .radius = 12,
                             .color = L.panel, .border = 1, .border_color = L.hairline) {
-                    ui_icon(IC_FOLDER, 28, L.accent);
-                    bare_text(t->title, .font = app.display, .size = 18, .color = L.text, .max_lines = 2, .ellipsis = true);
+                    ui_icon(in_tree ? IC_TILES : IC_FOLDER, 28, L.accent);
+                    bare_text(title_buf, .font = app.display, .size = 18, .color = L.text, .max_lines = 2, .ellipsis = true);
                     bare_text(summary, .font = app.font, .size = 13, .color = L.muted);
                 }
-                bare_text("Select a file to inspect its contents.", .font = app.font, .size = L.font, .color = L.muted);
+                bare_text("Select a file or folder to inspect it.", .font = app.font, .size = L.font, .color = L.muted);
                 meta("Quick look", "Space");
                 meta("Command palette", "Ctrl+K");
                 meta("Toggle Inspect", "Alt+P");
             } else if (!e) {
                 bare_column(.width = BARE_GROW, .height = 300, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 10) {
                     ui_icon(IC_PREVIEW, 30, L.faint);
-                    bare_text("Select a file to preview it", .font = app.font, .size = L.font, .color = L.muted,
+                    bare_text("Select a file or folder to preview it", .font = app.font, .size = L.font, .color = L.muted,
                               .align = BARE_CENTER, .shadow = L.text_shadow);
                 }
+            } else if (tree_combined) {
+                char size[48], pct[48];
+                fmt_size(size, sizeof size, e->size);
+                snprintf(pct, sizeof pct, "%.2f%% of current view", tree_pct);
+                bare_stack(.width = BARE_GROW, .height = 120, .align = BARE_CENTER, .justify = BARE_CENTER) {
+                    ui_icon(IC_TILES, 44, L.faint);
+                }
+                bare_text(e->name, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,
+                          .shadow = L.text_shadow);
+                meta("Type", "Combined items");
+                meta("Size", size);
+                meta("Share", pct);
             } else {
                 char p[ADDR_MAX * 3], where[ADDR_MAX * 3];
                 wchar_t wp[ADDR_MAX], wparent[ADDR_MAX];
-                tab_entry_path(t, e, wp, countof(wp));
+                if (explicit_path) {
+                    wcsncpy(wp, explicit_path, countof(wp) - 1);
+                    wp[countof(wp) - 1] = 0;
+                } else {
+                    tab_entry_path(t, e, wp, countof(wp));
+                }
                 u8_from_w(p, sizeof p, wp, -1);
                 if (path_parent(wp, wparent, countof(wparent))) u8_from_w(where, sizeof where, wparent, -1);
-                else snprintf(where, sizeof where, "%s", t->path_u8);
+                else if (t) snprintf(where, sizeof where, "%s", t->path_u8);
+                else where[0] = 0;
                 float k = bare_pixel_scale();
                 const char *x = e->name + e->ext;
                 bool pic = !fs_is_dir(e) && (_stricmp(x, "jpg") == 0 || _stricmp(x, "jpeg") == 0 || _stricmp(x, "png") == 0 ||
@@ -535,21 +620,22 @@ void ui_preview(void) {
                                              _stricmp(x, "heic") == 0 || _stricmp(x, "mp4") == 0 || _stricmp(x, "mkv") == 0 ||
                                              _stricmp(x, "mov") == 0 || _stricmp(x, "webm") == 0 || _stricmp(x, "avif") == 0);
                 char copy8[ADDR_MAX * 3];
-                if (t->arc) {   /* no picture until the copy is there */
+                if (!in_tree && t && t->arc) {   /* no picture until the copy is there */
                     if (copy) u8_from_w(copy8, sizeof copy8, copy, -1);
                     pic = pic && copy;
                 }
+                bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
                 /* the picture fills the pane's width (4:3); it decodes in steps of 64 pixels, so a drag of the
                  * pane's edge does not decode it again for each pixel */
                 float pw = w - 36, ph = pw * 0.75f;
                 int dw = ((int)(pw * k) + 63) / 64 * 64;
-                BareImage img = pic ? bare_picture(t->arc ? copy8 : p, .width = dw, .height = dw * 3 / 4, .still = true) : 0;
+                BareImage img = pic ? bare_picture(!in_tree && t && t->arc ? copy8 : p, .width = dw, .height = dw * 3 / 4,
+                                                   .still = true, .cached_only = cloud) : 0;
 #ifdef CONQUEROR_DOC_PREVIEW
-                const DocPreview *doc = try_doc ? doc_preview(t->arc ? copy : wp, e->size, e->mtime) : NULL;
+                const DocPreview *doc = try_doc && !cloud ? doc_preview(!in_tree && t && t->arc ? copy : wp, e->size, e->mtime) : NULL;
                 BareImage page = doc ? doc->image : 0;
-                if (try_doc && (!t->arc || copy) && (!_stricmp(x, "ppt") || !_stricmp(x, "pps"))) {
-                    bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
-                    page = bare_picture(t->arc ? copy8 : p, .width = dw, .poster = true, .still = true, .cached_only = cloud);
+                if (try_doc && (in_tree || (t && (!t->arc || copy))) && (!_stricmp(x, "ppt") || !_stricmp(x, "pps"))) {
+                    page = bare_picture(!in_tree && t && t->arc ? copy8 : p, .width = dw, .poster = true, .still = true, .cached_only = cloud);
                 }
                 BareVec2 dims = page ? bare_image_size(page) : (BareVec2){0};
                 if (dims.x > 0 && dims.y > 0) {
@@ -569,34 +655,71 @@ void ui_preview(void) {
                     if (img) bare_box(.width = pw, .height = ph, .radius = L.liquid ? 14.0f : 4.0f, .image = img,
                                       .image_fit = BARE_FIT_COVER, .shadow = { 0, 8, 22, 0, BARE_RGBA(0, 0, 0, 80) });
                     else {
-                        BareImage big = fs_is_dir(e) ? icons_for_entry(t, e, 128) : 0;
+                        BareImage big = fs_is_dir(e) ? (in_tree ? icons_for_folder(wp, 128) : icons_for_entry(t, e, 128)) : 0;
                         if (!big) big = shell_big_icon(e);
                         if (big) bare_box(.width = 128, .height = 128, .image = big);
                     }
                 }
                 bare_text(e->name, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,
                           .shadow = L.text_shadow);
-                char when[64], size[32] = "";
-                fmt_time(when, sizeof when, e->mtime);
-                if (!fs_is_dir(e)) fmt_size(size, sizeof size, e->size);
+                char when[64] = "", size[64] = "";
+                if (e->mtime) fmt_time(when, sizeof when, e->mtime);
+                if (in_tree) {
+                    char raw[48];
+                    fmt_size(raw, sizeof raw, e->size);
+                    snprintf(size, sizeof size, "%s (%.2f%%)", raw, tree_pct);
+                } else if (!fs_is_dir(e)) fmt_size(size, sizeof size, e->size);
                 meta("Type", shell_type(e)->name);
                 meta("Size", size);
                 meta("Modified", when);
                 meta("Location", where);
+                if (in_tree && tree_in_repo) {
+                    const char *gw = git_state_word(tree_git_state);
+                    meta("Git", gw[0] ? gw : "Clean");
+                }
+                if (in_tree && tree_tag_ok) {
+                    if (tree_tag_info.label) meta("Label", tags_label_title(tree_tag_info.label));
+                    if (tree_tag_info.tags[0]) meta("Tags", tree_tag_info.tags);
+                }
+                if (in_tree && explicit_path) {
+                    const wchar_t *one[1] = { wp };
+                    bare_column(.width = BARE_GROW, .gap = 6) {
+                        bare_row(.width = BARE_GROW, .gap = 6) {
+                            if (ui_button(BARE_ID("pv_open"), IC_OPEN, "Open", true, !L.nexus).clicked)
+                                ui_cmd_on(UC_OPEN, active_tab(), one, 1);
+                            if (!fs_is_dir(e) && ui_button(BARE_ID("pv_quick"), IC_EYE, "Quick look", true, false).clicked)
+                                ui_cmd_on(UC_QUICK, active_tab(), one, 1);
+                        }
+                        if (ui_button(BARE_ID("pv_reveal"), IC_FOLDER, "Show in folder", true, false).clicked)
+                            ui_cmd(UC_MAP_REVEAL, active_tab());
+                    }
+                }
             }
         }
-        if (L.nexus && show && !det && e && !t->remote && !t->arc && tab_selected(t, e->id) && t->sel.count == 1) {
+        bool nx_tree = in_tree && explicit_path && !tree_combined && e;
+        bool nx_list = !in_tree && e && t && !t->remote && !t->arc && tab_selected(t, e->id) && t->sel.count == 1;
+        if (L.nexus && show && !det && (nx_tree || nx_list)) {
             bare_column(.width = BARE_GROW, .padding = 12, .gap = 6, .color = L.card) {
-                TagInfo tags;
-                if (ui_tags_of(t, e, &tags) && tags.tags[0])
+                TagInfo tags = { 0 };
+                bool has_tags = nx_tree ? tree_tag_ok : ui_tags_of(t, e, &tags);
+                if (nx_tree) tags = tree_tag_info;
+                if (has_tags && tags.tags[0])
                     bare_text(tags.tags, .font = app.font, .size = 12, .color = L.accent, .nowrap = true, .ellipsis = true);
-                if (ui_button(BARE_ID("nx_code"), IC_CMD, "Open in VS Code", true, false).clicked) ui_cmd(UC_CODE, t);
-                if (ui_git_column_shown(t) && ui_button(BARE_ID("nx_history"), IC_HISTORY, "Commit history and diffs", true, false).clicked) {
+                const wchar_t *one[1] = { tree_path };
+                if (ui_button(BARE_ID("nx_code"), IC_CMD, "Open in VS Code", true, false).clicked) {
+                    if (nx_tree) ui_cmd_on(UC_CODE, t, one, 1);
+                    else ui_cmd(UC_CODE, t);
+                }
+                bool show_hist = nx_tree ? (tree_in_repo || ui_git_column_shown(t)) : ui_git_column_shown(t);
+                if (show_hist && ui_button(BARE_ID("nx_history"), IC_HISTORY, "Commit history and diffs", true, false).clicked) {
                     const char *action[] = { "open" };
                     ui_cmd_run(UC_TIMELINE, t, action, 1, NULL, 0);
                 }
-                if (ui_ops_can_share(t) && ui_button(BARE_ID("nx_share"), IC_SHARE, "Share", true, false).clicked)
-                    ui_cmd(UC_SHARE, t);
+                bool can_share = nx_tree ? (shell_can_share() && !fs_is_dir(e)) : ui_ops_can_share(t);
+                if (can_share && ui_button(BARE_ID("nx_share"), IC_SHARE, "Share", true, false).clicked) {
+                    if (nx_tree) ui_cmd_on(UC_SHARE, t, one, 1);
+                    else ui_cmd(UC_SHARE, t);
+                }
             }
         }
     }
@@ -706,6 +829,7 @@ static void menu(Menu which, float width) {
             if (menu_item(BARE_ID("view_details"), "Details", t->mode == VIEW_DETAILS, open)) ui_cmd(UC_VIEW_DETAILS, t);
             if (menu_item(BARE_ID("view_list"), "List", t->mode == VIEW_LIST, open)) ui_cmd(UC_VIEW_LIST, t);
             if (menu_item(BARE_ID("view_content"), "Content", t->mode == VIEW_CONTENT, open)) ui_cmd(UC_VIEW_CONTENT, t);
+            if (menu_item(BARE_ID("view_tree"), "Tree", t->mode == VIEW_TREE, open)) ui_cmd(UC_VIEW_TREE, t);
             static const char *sizes[3] = { "Medium icons", "Large icons", "Extra large icons" };
             for (int k = 0; k < 3; k++)
                 if (menu_item(BARE_IDI("view_icons", k), sizes[k], t->mode == VIEW_TILES && app.icon_size == k, open))

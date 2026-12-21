@@ -114,14 +114,19 @@ static void attr_text(char *out, int cap, uint32_t a) {
 
 /* The pane's content, in a column of width w: the item e of tab t (the focus), or the selection, or the folder. */
 void ui_details_draw(Tab *t, const FsEntry *e, float w) {
+    ui_details_draw_path(t, e, NULL, w);
+}
+
+void ui_details_draw_path(Tab *t, const FsEntry *e, const wchar_t *explicit_path, float w) {
     static const char *const pics[] = { "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", NULL };
     static const char *const thumbs[] = { "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "avif", "mp4", "mkv", "mov",
                                           "webm", NULL };
     static const char *const media[] = { "mp4", "mkv", "mov", "webm", "avi", "wmv", "m4v", "mpg", "mpeg", "ts", "mp3", "flac",
                                          "wav", "m4a", "ogg", "opus", "aac", "wma", NULL };
-    bool lists = t && tab_lists(t);
-    int n = lists ? t->sel.count : 0;
-    if (n >= 1 && e && !tab_selected(t, e->id)) e = NULL;
+    bool tree_mode = explicit_path != NULL && explicit_path[0] != 0;
+    bool lists = tree_mode || (t && tab_lists(t));
+    int n = tree_mode ? (e ? 1 : 0) : (lists ? t->sel.count : 0);
+    if (!tree_mode && n >= 1 && e && !tab_selected(t, e->id)) e = NULL;
     bare_column(.width = w, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .padding = 18, .gap = 14) {
         if (!lists) {
             bare_column(.width = BARE_GROW, .height = 300, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 10) {
@@ -141,39 +146,48 @@ void ui_details_draw(Tab *t, const FsEntry *e, float w) {
             row("Files", t->sel_files ? files : NULL);
             row("Folders", t->sel_dirs ? dirs : NULL);
         } else if (!e) {
-            char line[64];
-            int c = tab_count(t);
-            snprintf(line, sizeof line, c == 1 ? "1 item" : "%d items", c);
+            char line[64], title[NAME_MAX_U8], loc[ADDR_MAX * 3];
+            if (tree_mode) {
+                u8_from_w(title, sizeof title, path_leaf(explicit_path), -1);
+                u8_from_w(loc, sizeof loc, explicit_path, -1);
+                snprintf(line, sizeof line, "Tree view");
+            } else {
+                int c = tab_count(t);
+                snprintf(title, sizeof title, "%s", t->title);
+                snprintf(loc, sizeof loc, "%s", t->path_u8);
+                snprintf(line, sizeof line, c == 1 ? "1 item" : "%d items", c);
+            }
             bare_stack(.width = BARE_GROW, .height = 128, .align = BARE_CENTER) { ui_icon(IC_INFO, 48, L.faint); }
-            bare_text(t->title, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text, .shadow = L.text_shadow);
+            bare_text(title, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text, .shadow = L.text_shadow);
             row("Contents", line);
-            row("Location", t->path_u8);
+            row("Location", loc);
         } else {
             bool dir = fs_is_dir(e);
             const char *x = e->name + e->ext;
             wchar_t wp[ADDR_MAX];
             char p[ADDR_MAX * 3], copy8[ADDR_MAX * 3];
-            tab_entry_path(t, e, wp, countof(wp));
+            if (tree_mode) { wcsncpy(wp, explicit_path, countof(wp) - 1); wp[countof(wp) - 1] = 0; }
+            else tab_entry_path(t, e, wp, countof(wp));
             u8_from_w(p, sizeof p, wp, -1);
-            bool disk = wp[0] && !t->arc && !rpath_is_remote(wp);
+            bool disk = wp[0] && (tree_mode || (!t->arc && !rpath_is_remote(wp)));
             bool pic = !dir && ext_in(x, pics);
             DetInfo di = { 0 };
             bool have = disk && det_get(wp, e->mtime, pic, &di);
             /* the large picture: a thumbnail of a picture or a video, else the icon */
             bool thumb = !dir && ext_in(x, thumbs) && disk;
-            if (t->arc) {
+            if (!tree_mode && t->arc) {
                 const wchar_t *c = ui_arc_preview_path(t, e);
                 thumb = !dir && ext_in(x, thumbs) && c;
                 if (c) u8_from_w(copy8, sizeof copy8, c, -1);
             }
             float k = bare_pixel_scale();
             int dw = ((int)(128 * k) + 63) / 64 * 64;
-            BareImage img = thumb ? bare_picture(t->arc ? copy8 : p, .width = dw, .height = dw, .still = true) : 0;
+            BareImage img = thumb ? bare_picture(!tree_mode && t->arc ? copy8 : p, .width = dw, .height = dw, .still = true) : 0;
             bare_stack(.width = BARE_GROW, .height = 128, .align = BARE_CENTER) {
                 if (img) bare_box(.width = 128, .height = 128, .radius = L.liquid ? 12.0f : 4.0f, .image = img,
                                   .image_fit = BARE_FIT_COVER);
                 else {
-                    BareImage big = dir ? icons_for_entry(t, e, 128) : 0;
+                    BareImage big = dir ? (tree_mode ? icons_for_folder(wp, 128) : icons_for_entry(t, e, 128)) : 0;
                     if (!big) big = shell_big_icon(e);
                     if (big) bare_box(.width = 128, .height = 128, .image = big);
                 }

@@ -20,6 +20,7 @@
 #include "plat/plat_safety.h"
 #include "plat/plat_ui.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +28,12 @@
 #define ROW_H 32
 #define LISTED 8
 #define MAX_LOCKERS 24
+#define BIN_PAD_TOP    2.0f
+#define BIN_PAD_BOTTOM 2.0f
+#define BIN_PAD_LEFT   4.0f
+#define BIN_PAD_RIGHT  4.0f
+#define BIN_ROW_PAD_X  10.0f
+#define BIN_CHECK_STRIP_W (BIN_PAD_LEFT + BIN_ROW_PAD_X + 16.0f + 6.0f) /* left gutter + checkbox + cushion */
 
 enum { IC_CLOUD = 0xE753, IC_CLOUD_OK = 0xE930, IC_CLOUD_PIN = 0xEC61, IC_SYNC = 0xE895, IC_SHIELD = 0xEA18,
        IC_RESTORE_ITEM = 0xE7A7 };
@@ -58,6 +65,21 @@ typedef struct RvUndo { wchar_t *path, *recycled; char name[NAME_MAX_U8]; } RvUn
 /* The undo of a restore from the Recycle Bin: the items go back to the Recycle Bin. */
 typedef struct BinUndo { wchar_t **paths; int n; } BinUndo;
 
+typedef enum BinDragMode { BD_NONE = 0, BD_CHECK, BD_BAND, BD_SWALLOW } BinDragMode;
+
+typedef struct BinDrag {
+    BinDragMode mode;
+    bool active;          /* BD_BAND: moved far enough, the marquee box shows and selects */
+    bool swallow;         /* suppress bin_row's .clicked on release */
+    bool paint_val;       /* BD_CHECK: true checks swept rows, false unchecks them */
+    bool ctrl, shift;     /* modifiers captured when the press began */
+    bool pressed_empty;   /* BD_BAND: press began below the last row */
+    int last_row;         /* BD_CHECK: last row painted */
+    BareVec2 from;        /* BD_BAND: start point in content coordinates */
+    bool *base;           /* BD_BAND: selection snapshot when Ctrl/Shift was held */
+    int base_n;
+} BinDrag;
+
 static struct {
     View view;
     uint32_t tab, nav;
@@ -65,6 +87,8 @@ static struct {
     wchar_t *item;                /* versions: the file or folder */
     RbList bin;
     bool *mark;
+    int anchor;                   /* bin: row anchor for Shift+click range selection (-1: none) */
+    BinDrag drag;                 /* bin: checkbox paint-drag and marquee box state */
     VerList ver;
     bool loaded;
     Work *load, *act;
@@ -147,12 +171,19 @@ static bool work_ready(Work *w) { return w && plat_atomic_get(&w->done); }
 
 /* ---- the views ----------------------------------------------------------------------------------------------- */
 
+static void bin_drag_clear(void) {
+    free(S.drag.base);
+    memset(&S.drag, 0, sizeof S.drag);
+}
+
 static void close_view(void) {
     if (S.load) { work_free(S.load); S.load = NULL; }   /* the list worker ends on its own; waits for it */
+    bin_drag_clear();
     rb_free(&S.bin);
     ver_free(&S.ver);
     free(S.mark);
     S.mark = NULL;
+    S.anchor = -1;
     free(S.under);
     S.under = NULL;
     free(S.item);
@@ -196,11 +227,13 @@ static void take_load(void) {
     Work *w = S.load;
     S.load = NULL;
     if (S.view == V_BIN) {
+        bin_drag_clear();
         rb_free(&S.bin);
         S.bin = w->bin;
         memset(&w->bin, 0, sizeof w->bin);
         free(S.mark);
         S.mark = calloc((size_t)(S.bin.count ? S.bin.count : 1), sizeof *S.mark);
+        S.anchor = -1;
     } else if (S.view == V_VER) {
         ver_free(&S.ver);
         S.ver = w->ver;
@@ -744,6 +777,176 @@ static void empty_card(uint32_t glyph, const char *title, const char *detail) {
 
 /* ---- the Recycle Bin view ------------------------------------------------------------------------------------ */
 
+static void bin_select_all(bool on) {
+    if (!S.mark) return;
+    for (int i = 0; i < S.bin.count; i++) S.mark[i] = on;
+}
+
+static void bin_select_range(int k, bool additive) {
+    if (!S.mark || k < 0 || k >= S.bin.count) return;
+    if (!additive) bin_select_all(false);
+    if (S.anchor < 0 || S.anchor >= S.bin.count) {
+        S.mark[k] = true;
+        S.anchor = k;
+        return;
+    }
+    int lo = S.anchor < k ? S.anchor : k;
+    int hi = S.anchor > k ? S.anchor : k;
+    for (int i = lo; i <= hi; i++) S.mark[i] = true;
+}
+
+static void bin_row_click(int k) {
+    if (!S.mark || k < 0 || k >= S.bin.count) return;
+    bool shift = S.drag.mode == BD_BAND ? S.drag.shift : bare_key_down(BARE_KEY_SHIFT);
+    bool ctrl = S.drag.mode == BD_BAND ? S.drag.ctrl : bare_key_down(BARE_KEY_CTRL);
+    if (shift) {
+        bin_select_range(k, ctrl);
+    } else {
+        S.mark[k] = !S.mark[k];
+        S.anchor = k;
+    }
+}
+
+static void bin_autoscroll(BareState s, float content_h, BareVec2 m) {
+    float top = s.rect.y + 28.0f;
+    float bottom = s.rect.y + s.rect.h - 28.0f;
+    float step = 0.0f;
+    if (m.y < top) step = -(top - m.y) * 0.4f - 4.0f;
+    else if (m.y > bottom) step = (m.y - bottom) * 0.4f + 4.0f;
+    if (step == 0.0f) return;
+    float most = content_h - s.rect.h > 0.0f ? content_h - s.rect.h : 0.0f;
+    float to = s.scroll.y + step;
+    to = to < 0.0f ? 0.0f : to > most ? most : to;
+    if (to != s.scroll.y) {
+        bare_scroll_to(BARE_ID("bin_list"), -1, to, true);
+        bare_wake_in(1.0f / 60.0f);
+    }
+}
+
+static int bin_row_at(float content_y) {
+    if (content_y < BIN_PAD_TOP) return -1;
+    int r = (int)floorf((content_y - BIN_PAD_TOP) / ROW_H);
+    if (r < 0 || r >= S.bin.count) return -1;
+    return r;
+}
+
+/* Once a frame at the end of bin_list:
+ * - Left-drag on the left checkbox strip paints checked/unchecked continuously (After Effects style).
+ * - Left-drag elsewhere in the list draws a marquee (rubber-band) selection box.
+ * - Ctrl toggles against the snapshot from mouse-down; Shift adds to it. */
+static void bin_drag_update(BareState s) {
+    BinDrag *d = &S.drag;
+    if (!s.pressed) {
+        if (d->mode == BD_BAND && !d->active && d->pressed_empty && !d->ctrl && !d->shift)
+            bin_select_all(false);
+        bin_drag_clear();
+        return;
+    }
+    if (!S.loaded || !S.mark || S.bin.count <= 0) {
+        bin_drag_clear();
+        return;
+    }
+    BareVec2 m = bare_mouse();
+    float content_h = BIN_PAD_TOP + BIN_PAD_BOTTOM + (float)S.bin.count * ROW_H;
+    float right = s.rect.w - 1.0f;
+    float bottom_c = content_h > s.rect.h ? content_h : s.rect.h;
+    if (right < 0.0f) right = 0.0f;
+    BareVec2 at = { m.x - s.rect.x + s.scroll.x, m.y - s.rect.y + s.scroll.y };
+    at.x = at.x < 0.0f ? 0.0f : at.x > right ? right : at.x;
+    at.y = at.y < 0.0f ? 0.0f : at.y > bottom_c - 1.0f ? bottom_c - 1.0f : at.y;
+
+    if (d->mode == BD_NONE) {
+        float sb_w = content_h > s.rect.h ? 14.0f : 0.0f;
+        bool inside = m.x >= s.rect.x && m.y >= s.rect.y && m.x < s.rect.x + s.rect.w - sb_w &&
+                      m.y < s.rect.y + s.rect.h;
+        if (!inside) { d->mode = BD_SWALLOW; return; }
+        bool ctrl = bare_key_down(BARE_KEY_CTRL);
+        bool shift = bare_key_down(BARE_KEY_SHIFT);
+        int hit = bin_row_at(at.y);
+        if (hit >= 0 && m.x - s.rect.x < BIN_CHECK_STRIP_W) {
+            if (shift) {
+                bin_select_range(hit, ctrl);
+                d->mode = BD_SWALLOW;
+            } else {
+                d->mode = BD_CHECK;
+                d->paint_val = !S.mark[hit];
+                S.mark[hit] = d->paint_val;
+                S.anchor = hit;
+                d->last_row = hit;
+            }
+            d->swallow = true;
+            return;
+        }
+        d->mode = BD_BAND;
+        d->active = false;
+        d->swallow = false;
+        d->ctrl = ctrl;
+        d->shift = shift;
+        d->pressed_empty = hit < 0;
+        d->from = at;
+        d->base_n = 0;
+        if (ctrl || shift) {
+            d->base = malloc((size_t)S.bin.count * sizeof *d->base);
+            if (d->base) {
+                memcpy(d->base, S.mark, (size_t)S.bin.count * sizeof *d->base);
+                d->base_n = S.bin.count;
+            }
+        }
+        return;
+    }
+
+    if (d->mode == BD_SWALLOW) return;
+
+    if (d->mode == BD_CHECK) {
+        bin_autoscroll(s, content_h, m);
+        int row = (int)floorf((at.y - BIN_PAD_TOP) / ROW_H);
+        if (row < 0) row = 0;
+        if (row >= S.bin.count) row = S.bin.count - 1;
+        int lo = d->last_row < row ? d->last_row : row;
+        int hi = d->last_row > row ? d->last_row : row;
+        for (int i = lo; i <= hi; i++) S.mark[i] = d->paint_val;
+        d->last_row = row;
+        S.anchor = row;
+        return;
+    }
+
+    /* BD_BAND: marquee (rubber-band) selection */
+    float dx = at.x - d->from.x, dy = at.y - d->from.y;
+    if (!d->active) {
+        if (dx * dx + dy * dy < 25.0f) return;
+        d->active = true;
+        d->swallow = true;
+    }
+    bin_autoscroll(s, content_h, m);
+    BareRect r = { d->from.x < at.x ? d->from.x : at.x,
+                   d->from.y < at.y ? d->from.y : at.y,
+                   fabsf(dx), fabsf(dy) };
+    bin_select_all(false);
+    if (d->base) {
+        for (int i = 0; i < d->base_n && i < S.bin.count; i++)
+            if (d->base[i]) S.mark[i] = true;
+    }
+    int first = S.bin.count, last = -1;
+    if (r.x + r.w >= BIN_PAD_LEFT && r.x <= s.rect.w - BIN_PAD_RIGHT) {
+        int a = (int)floorf((r.y - BIN_PAD_TOP) / ROW_H);
+        int b = (int)floorf((r.y + r.h - BIN_PAD_TOP) / ROW_H);
+        if (a < 0) a = 0;
+        if (b >= S.bin.count) b = S.bin.count - 1;
+        for (int i = a; i <= b; i++) {
+            float ry = BIN_PAD_TOP + (float)i * ROW_H;
+            if (ry + ROW_H <= r.y || ry >= r.y + r.h) continue;
+            bool base_on = d->base && i < d->base_n && d->base[i];
+            S.mark[i] = d->ctrl ? !base_on : true;
+            if (i < first) first = i;
+            if (i > last) last = i;
+        }
+    }
+    if (last >= 0) S.anchor = at.y < d->from.y ? last : first;
+    bare_box(.id = BARE_ID("bin_band"), .position = BARE_ABSOLUTE, .x = r.x, .y = r.y, .width = r.w, .height = r.h,
+             .radius = L.liquid ? 4.0f : 0.0f, .color = BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, 46),
+             .border = 1, .border_color = L.accent, .passthrough = true);
+}
+
 static void bin_view(void) {
     char sub[ADDR_MAX * 3 + 40];
     if (S.under) {
@@ -765,7 +968,7 @@ static void bin_view(void) {
         if (ui_button(BARE_ID("bin_purge"), IC_DELETE, lab, !busy && m > 0, false).clicked) ui_cmd(UC_RECYCLE_PURGE, t);
         bool all = S.bin.count > 0 && m == S.bin.count;
         if (ui_button(BARE_ID("bin_all"), 0, all ? "Clear the selection" : "Select all", !busy && S.bin.count > 0, false).clicked)
-            for (int i = 0; S.mark && i < S.bin.count; i++) S.mark[i] = !all;
+            ui_cmd(all ? UC_SELECT_NONE : UC_SELECT_ALL, t);
         bare_box(.width = BARE_GROW);
         if (ui_icon_button(BARE_ID("bin_again"), IC_REFRESH, !busy, "Read again (F5)").clicked) load();
         if (ui_button(BARE_ID("bin_empty"), IC_DELETE, S.under ? "Empty these" : "Empty", !busy && S.bin.count > 0, false).clicked)
@@ -780,7 +983,9 @@ static void bin_view(void) {
         bare_row(.width = BARE_GROW, .pad = { 0, 14, 6, 14 }) { small(line, L.muted); }
     }
     bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
-    bare_column(.id = BARE_ID("bin_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .pad = { 2, 4, 2, 4 }) {
+    bare_column(.id = BARE_ID("bin_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y,
+                .pad = { BIN_PAD_TOP, BIN_PAD_RIGHT, BIN_PAD_BOTTOM, BIN_PAD_LEFT }) {
+        BareState ls = bare_this();
         if (!S.loaded) empty_card(IC_REFRESH, "Reading the Recycle Bin...", NULL);
         else if (!S.bin.count)
             empty_card(IC_DELETE, S.under ? "Nothing from this folder is in the Recycle Bin." : "The Recycle Bin is empty.", NULL);
@@ -795,10 +1000,10 @@ static void bin_view(void) {
             fmt_size(sz, sizeof sz, it->size);
             bool on = S.mark && S.mark[k];
             bare_row(.id = BARE_IDI("bin_row", (uint32_t)k), .width = BARE_GROW, .height = ROW_H, .gap = 10,
-                     .align = BARE_CENTER, .pad = { 0, 10, 0, 10 }, .radius = L.liquid ? 8.0f : 3.0f,
+                     .align = BARE_CENTER, .pad = { 0, BIN_ROW_PAD_X, 0, BIN_ROW_PAD_X }, .radius = L.liquid ? 8.0f : 3.0f,
                      .color = on ? L.sel : BARE_CLEAR, .hover = { .color = on ? L.sel_hover : L.hover },
                      .a11y = { .role = BARE_ROLE_CHECKBOX, .label = name, .value = folder, .checked = on }) {
-                if (bare_this().clicked && S.mark) S.mark[k] = !S.mark[k];
+                if (bare_this().clicked && !S.drag.swallow) bin_row_click(k);
                 check_box(on);
                 ui_icon(it->dir ? IC_FOLDER : IC_DOC, 16, L.muted);
                 text(name, L.text, 220);
@@ -807,6 +1012,7 @@ static void bin_view(void) {
                 bare_row(.width = 80, .justify = BARE_END) { text(sz, L.muted, 0); }
             }
         }
+        bin_drag_update(ls);
     }
 }
 
@@ -895,6 +1101,11 @@ bool ui_safety_keys(void) {
     if (!ui_safety_shown() || S.sheet != SH_NONE) return false;
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_view(); return true; }
     if (bare_key_pressed(BARE_KEY_F5)) { load(); return true; }
+    if (S.view == V_BIN && bare_key_down(BARE_KEY_CTRL) && !bare_key_down(BARE_KEY_ALT) &&
+        !bare_key_down(BARE_KEY_SHIFT) && bare_key_pressed(BARE_KEY_A)) {
+        ui_cmd(UC_SELECT_ALL, active_tab());
+        return true;
+    }
     return false;
 }
 
@@ -1183,6 +1394,10 @@ bool ui_safety_run(int id, Tab *t, const wchar_t *const *items, int n, const wch
             if (!S.bin.count) { app_toast("The Recycle Bin is empty."); return false; }
             S.sheet = SH_EMPTY;
         }
+        return true;
+    case UC_SELECT_ALL: case UC_SELECT_NONE:
+        if (!ui_safety_recycle_shown()) return false;
+        if (S.loaded && S.mark) bin_select_all(id == UC_SELECT_ALL);
         return true;
     case UC_KEEP: case UC_FREE:
         if (!n) { app_toast("Select the files first."); return false; }

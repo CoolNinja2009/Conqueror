@@ -2,7 +2,7 @@
  * section "Commit edits").
  *
  * An edit makes the edited commit again, and then each later commit of the branch, with the same tree. Then it
- * moves the branch with `git update-ref <branch> <new> <old>`, which git refuses when the branch moved. The work
+ * moves the branch and saves Undo in one update-ref transaction that checks the old tip. The work
  * tree and the index are never touched, and no hooks run.
  *
  * The new commit objects are made here, byte for byte: the later commits keep all bytes of the old commits but
@@ -24,12 +24,14 @@
 
 enum { GE_MSG_MAX = 16384, GE_UNDO_KEEP = 20 };
 
-typedef enum GeKind { GE_MESSAGE, GE_AUTHOR, GE_SQUASH } GeKind;
+typedef enum GeKind { GE_MESSAGE, GE_AUTHOR, GE_SQUASH, GE_BRANCH, GE_TAG } GeKind;
 
 typedef struct GeRequest {
     GeKind kind;
     char oid[41];               /* the commit to change. A squash joins it with its first parent */
     char message[GE_MSG_MAX];   /* GE_MESSAGE and GE_SQUASH: the new message (UTF-8) */
+    wchar_t folder[2048];       /* folder chosen for a historical copy */
+    char date[32];              /* optional author date, YYYY-MM-DD HH:MM:SS UTC */
     char name[256], email[256]; /* GE_AUTHOR: the new author */
 } GeRequest;
 
@@ -39,8 +41,10 @@ typedef struct GeCheck {
     char branch[256];           /* refs/heads/<name> */
     char tip[41];               /* the tip of the branch at the check */
     char base[41];              /* the oldest commit that the edit replaces (the first parent for a squash) */
-    char upstream[256];         /* not empty: this upstream branch (origin/main) has base */
+    char upstream[256];         /* not empty: this remote-tracking branch (origin/main) has base */
     char keep[512];             /* not empty: other branches and tags that have base ("feature-x and v0.14") */
+    char committer[600];
+    char preview_oid[41], preview_tip[41];
     int signed_n;               /* commits that lose their signature */
     int count;                  /* commits that get a new hash */
 } GeCheck;
@@ -95,15 +99,35 @@ bool ge_check(const wchar_t *root, const GeRequest *rq, GeCheck *out);
 bool ge_run(const wchar_t *root, const GeRequest *rq, const GeCheck *chk, GeResult *out);
 /* Moves the branch of an edit back to its old tip, when it is still at the new tip. */
 bool ge_undo(const wchar_t *root, const GeResult *edit, char *err, int cap);
+bool ge_redo(const wchar_t *root, const GeResult *edit, char *err, int cap);
+
+/* Create a local branch or lightweight tag without a checkout or replacement. */
+bool ge_save_blob(const wchar_t *root, const GeRequest *rq, GeResult *out);
+bool ge_create_ref(const wchar_t *root, const GeRequest *rq, GeResult *out);
 
 /* ---- one of the above on a thread of its own ---- */
 
-typedef enum GeJobKind { GE_JOB_CHECK, GE_JOB_RUN, GE_JOB_UNDO } GeJobKind;
+typedef enum GeTool {
+    GT_REPORT, GT_REBASE, GT_SPLIT, GT_EDIT, GT_PICK, GT_REVERT, GT_STAGE, GT_UNSTAGE, GT_MERGE,
+    GT_REMOTE, GT_STASH, GT_WORKTREE, GT_MODULE, GT_RECOVER, GT_HOST, GT_COUNT
+} GeTool;
+enum { GE_TEXT_CAP = 2 * 1024 * 1024 + 1 };
+typedef struct GePanel {
+    GeTool tool;
+    bool apply, current;
+    char branch[256], work_oid[41];
+    char expected_head[41], review_id[16], oid[41], path[1024], value[512], text[GE_TEXT_CAP], sides[3][GE_TEXT_CAP], status[320];
+} GePanel;
+bool ge_tool(const wchar_t *root, GePanel *p);
+typedef enum GeJobKind { GE_JOB_TOOL, GE_JOB_CHECK, GE_JOB_RUN, GE_JOB_UNDO, GE_JOB_REDO, GE_JOB_CREATE, GE_JOB_EXPORT } GeJobKind;
 typedef struct GeJob GeJob;
-/* rq for CHECK and RUN, chk for RUN, edit for UNDO. The job copies them. NULL when no thread starts. */
+/* rq for CHECK, CREATE and RUN, chk for RUN, edit for UNDO. The job copies them. NULL when no thread starts. */
 GeJob *ge_job_start(GeJobKind kind, const wchar_t *root, const GeRequest *rq, const GeCheck *chk,
                     const GeResult *edit);
+GeJob *ge_tool_start(const wchar_t *root, const GePanel *panel);
+const GePanel *ge_tool_result(GeJob *job);
 bool ge_job_done(GeJob *j);
+const wchar_t *ge_job_root(const GeJob *j);
 GeJobKind ge_job_kind(const GeJob *j);
 const GeRequest *ge_job_request(const GeJob *j);
 const GeCheck *ge_job_check(const GeJob *j);     /* CHECK */

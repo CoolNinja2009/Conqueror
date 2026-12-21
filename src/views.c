@@ -126,7 +126,7 @@ static bool load_job(sqlite3 *db, void *ctx) {
         free(wd);
         if (!v) continue;
         int mode = sqlite3_column_int(st, 3);
-        v->mode = mode >= VIEW_DETAILS && mode <= VIEW_CONTENT ? (ViewMode)mode : VIEW_DETAILS;
+        v->mode = mode >= VIEW_DETAILS && mode <= VIEW_TREE ? (ViewMode)mode : VIEW_DETAILS;
         v->sort = (FsSort)sqlite3_column_int(st, 4);
         v->desc = sqlite3_column_int(st, 5) != 0;
         float w[COL_COUNT] = { 320, 170, 150, 100, 90, 160, 120 };

@@ -598,8 +598,30 @@ of downloads is in `%LOCALAPPDATA%\Conqueror\downloads` (`CONQUEROR_DL_DIR` chan
 Three tools show in place of the folder view of a tab. `:compare FOLDER` compares the folder of the tab with
 another folder (with no folder, it compares the two panes of split view). It shows what a sync copies and deletes,
 and you can change the action of each item. A sync moves the items that it replaces or deletes to the Recycle Bin
-first, and one Ctrl+Z undoes all of it. `:duplicates` finds the files with the same bytes, and `:diskmap` shows the
-sizes of the items of a folder as rectangles. See `docs/plans/m14-compare.md`.
+first, and one Ctrl+Z undoes all of it. `:duplicates` finds the files with the same bytes, and `:diskmap` opens Tree.
+See `docs/plans/m14-compare.md`.
+
+### Tree view
+
+Open a local folder or drive and choose **View > Tree**, select **Tree** beside **Thumbnails** in
+the background menu, or enter `:view tree`. Each rectangle represents logical file size. Folder
+headers show totals. The drive meter reports free space separately. Select a file type to highlight
+it and see its count and size. Select it again to clear the filter. **Files** lists the current
+branch by size, largest first, with the same filter.
+
+- Right-click a file tile, folder header or Files row for actions. Drag a tile or folder header
+  onto a destination folder, including its contents. Ctrl-drag copies and right-drag offers a menu.
+  Ctrl+C/X/V, F2, Delete, Alt+Enter and Shift+F10 use the selected item. Paste on a file targets
+  its parent folder. File operations act on one item at a time. Combined tiles have no file actions.
+- Hover or select a tile to see its size, share and path. Double-click or press Enter to zoom
+  into a folder or a file's parent. Arrow keys move the selection. Ctrl+Enter shows it in the tab.
+- Backspace goes up, Home resets zoom, F5 rescans and Esc closes Tree. Use the level controls
+  to adjust detail. Toggle **Labels** in a wide window.
+- The background scan skips directory junctions and symbolic links. Each named file contributes
+  its logical length, so hard links, compression and cloud files can make totals differ from disk
+  space used. A partial scan flags unreadable items. The view retains up to 750,000 entries and
+  24 levels, combining deeper or excess items in totals. Up to 12,000 tiles are drawn per view.
+  Zoom into a folder for more detail. Combined items are excluded from the individual file list.
 
 ### The icon
 

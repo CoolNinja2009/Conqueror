@@ -13,6 +13,7 @@
 #include "ui_term.h"
 #include "ui_hashes.h"
 #include "ui_timeline.h"
+#include "ui_gitdiff.h"
 #include "ui_safety.h"
 #include "ui_workspace.h"
 #include "ui_plugins.h"
@@ -182,6 +183,15 @@ static const CmdDef table[] = {
     /* view */
     { UC_VIEW_DETAILS, "view", "details", "View as details", "Shows the items as rows with columns.", "", IC_LIST, 0, { { 0 } }, 0 },
     { UC_VIEW_LIST, "view", "list", "View as list", "Shows the items as a compact list.", "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_MAP_FILES, "tree", "files", "Tree: toggle file list", "Switch between the map and files by size.", "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_MAP_LESS, "tree", "less", "Tree: fewer levels", "Show fewer folder levels.", "", IC_TILES, 0, { { 0 } }, 0 },
+    { UC_MAP_MORE, "tree", "more", "Tree: more levels", "Show more folder levels.", "", IC_TILES, 0, { { 0 } }, 0 },
+    { UC_MAP_UP, "tree", "up", "Tree: up one level", "Show the parent folder.", "", IC_UP, 0, { { 0 } }, 0 },
+    { UC_MAP_RESET, "tree", "reset", "Tree: reset zoom", "Return to the scanned folder.", "", IC_HOME, 0, { { 0 } }, 0 },
+    { UC_MAP_ZOOM, "tree", "zoom", "Tree: zoom in", "Zoom into the selected folder.", "", IC_SEARCH, 0, { { 0 } }, 0 },
+    { UC_MAP_REVEAL, "tree", "reveal", "Tree: show in folder", "Locate the selected item in the tab.", "", IC_OPEN, 0, { { 0 } }, 0 },
+    { UC_MAP_SCAN, "tree", "scan", "Tree: scan again", "Refresh disk usage.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_VIEW_TREE, "view", "tree", "Tree view", "Explore disk usage by folder, file size and type.", "", IC_TILES, 0, { { 0 } }, 0 },
     { UC_VIEW_TILES, "view", "thumbnails", "View as thumbnails", "Shows the items as thumbnails.", "", IC_TILES, 0, { { 0 } }, 0 },
     { UC_VIEW_CONTENT, "view", "content", "View as content", "Shows each item with its type, date and size on two lines.", "",
       IC_LIST, 0, { { 0 } }, 0 },
@@ -395,9 +405,30 @@ static const CmdDef table[] = {
 
     /* downloads (ui_download.c) */
     { UC_DOWNLOAD, "download", NULL, "Download",
-      "Downloads a file, a torrent, a magnet link or the video of a page. A page shows its links to select. Without a "
+      "Saves the download in the current folder unless you specify another folder. A page shows its links to select. Without a "
       "link, it opens the add sheet.", "", IC_DOWNLOAD, CMD_IN_RULES,
       { { "link", CMD_ARG_TEXT, true, false, NULL }, { "folder", CMD_ARG_TEXT, true, false, NULL } }, 2 },
+    { UC_DL_OPEN, NULL, NULL, "Open file", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_LOCATE, NULL, NULL, "Show in folder", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_FOLDER, NULL, NULL, "Open destination folder", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_TOGGLE, NULL, NULL, "Pause, resume, retry or choose links", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_NOW, NULL, NULL, "Start now", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_OPTIONS, NULL, NULL, "Schedule and speed limit", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_AGAIN, NULL, NULL, "Download again...", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_LINK, NULL, NULL, "Copy link", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_PATH, NULL, NULL, "Copy saved path", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_DIR, NULL, NULL, "Copy folder path", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_NAME, NULL, NULL, "Copy file name", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_ERROR, NULL, NULL, "Copy error", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_TOP, NULL, NULL, "Move to top", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_UP, NULL, NULL, "Move up", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_DOWN, NULL, NULL, "Move down", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_BOTTOM, NULL, NULL, "Move to bottom", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_REMOVE, NULL, NULL, "Remove...", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_RETRY_ALL, "download", "retry", "Retry all failed downloads", "Tries all failed downloads again.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_DL_PASTE, "download", "paste", "Paste download links", "Opens clipboard links for review before downloading.", "", IC_LINK, 0, { { 0 } }, 0 },
+    { UC_DL_CLEAR, "download", "clear", "Clear finished and failed downloads", "Clear finished and failed downloads in Downloads.", "", IC_DOWNLOAD, 0, { { 0 } }, 0 },
+    { UC_DL_LIMITS, "download", "limits", "Queue and speed limits", "Queue and speed limits in Downloads.", "", IC_DOWNLOAD, 0, { { 0 } }, 0 },
     { UC_DOWNLOAD_UI, "download", "ui", "Show downloads", "Shows the Downloads tab, or hides it with \"hide\".", "",
       IC_DOWNLOAD, 0, { { "show", CMD_ARG_CHOICE, true, false, ui_choices } }, 1 },
     { UC_DOWNLOAD_PAUSE, "download", "pause", "Pause all downloads", "Pauses all downloads.", "", IC_DOWNLOAD,
@@ -502,6 +533,42 @@ static const CmdDef table[] = {
       "Shows the MD5, SHA-1 and SHA-256 hashes of a file. Paste a hash into the sheet to compare it with the file.", "",
       IC_LOCK, SEL, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
     /* the Git timeline (ui_timeline.c) */
+    { UC_GIT_SPLIT, "gitsplitdiff", NULL, "Side-by-side diff", "Switches between two columns and a unified patch.",
+      "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_GIT_WORDS, "gitwords", NULL, "Word diff", "Shows changed words in the selected patch.",
+      "", IC_DOC, 0, { { 0 } }, 0 },
+    { UC_GIT_SPACE, "gitspace", NULL, "Ignore whitespace", "Toggles whitespace comparison for the selected patch.",
+      "", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_GIT_NEXT, "gitnext", NULL, "Next change", "Moves to the next hunk in the selected patch.",
+      "", IC_CHEVRON_D, 0, { { 0 } }, 0 },
+    { UC_GIT_PREV, "gitprev", NULL, "Previous change", "Moves to the previous hunk in the selected patch.",
+      "", IC_CHEVRON_U, 0, { { 0 } }, 0 },
+    { UC_GIT_EXPORT, "gitcopy", NULL, "Save historical file", "Saves a new file from the read-only Git snapshot.",
+      "", IC_COPY, 0, { { 0 } }, 0 },
+    { UC_GIT_ANCESTRY, "gitancestry", NULL, "Show ancestors", "Shows history from the selected commit.",
+      "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_GIT_FILE_LOG, "gitfilelog", NULL, "File history", "Follows the selected file through earlier commits and renames.",
+      "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_GIT_BRANCH, "gitbranch", NULL, "Create branch", "Names a new local branch at the selected commit.",
+      "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_GIT_TAG, "gittag", NULL, "Create tag", "Names a new lightweight tag at the selected commit.",
+      "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_GIT_MEDIA, "gitmedia", NULL, "Play historical media", "Play or stop a selected snapshot file.",
+      "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_GIT_TOOLS, "gittools", NULL, "Git tools", "Open repository tools in the timeline.",
+      "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_GIT_OLDER, "gitolder", NULL, "Older commits", "Read the next page of history.",
+      "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_GIT_NEWER, "gitnewer", NULL, "Newer commits", "Read the previous page of history.",
+      "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_GIT_GRAPH, "gitgraph", NULL, "Commit graph", "Switches between the graph and the time scale in the timeline.",
+      "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_GIT_SNAPSHOT, "gitsnapshot", NULL, "Browse snapshot", "Switches between changes and read-only files at the selected commit.",
+      "", IC_FOLDER, 0, { { 0 } }, 0 },
+    { UC_COMMIT_COPY, "commitcopy", NULL, "Open at commit", "Opens a temporary copy of the selected Git commit in a new tab.",
+      "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_BACK_LATEST, "backlatest", NULL, "Back to latest", "Returns to the original folder from a commit copy.",
+      "", IC_BACK, 0, { { 0 } }, 0 },
     { UC_TIMELINE, "timeline", NULL, "Git timeline",
       "Shows or hides the timeline of the commits above the file list. :timeline open opens the large view.",
       "Ctrl+Shift+G", IC_HISTORY, 0, { { "action", CMD_ARG_CHOICE, true, false, timeline_choices } }, 1 },
@@ -912,6 +979,11 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     }
     case UC_NET_ADD: ok = ui_net_add_address(argc > 0 ? argv[0] : NULL); break;
+    case UC_DL_OPEN: case UC_DL_LOCATE: case UC_DL_FOLDER: case UC_DL_TOGGLE: case UC_DL_NOW:
+    case UC_DL_OPTIONS: case UC_DL_AGAIN: case UC_DL_LINK: case UC_DL_PATH: case UC_DL_DIR:
+    case UC_DL_NAME: case UC_DL_ERROR: case UC_DL_TOP: case UC_DL_UP: case UC_DL_DOWN:
+    case UC_DL_RETRY_ALL: case UC_DL_PASTE:
+    case UC_DL_BOTTOM: case UC_DL_REMOVE: case UC_DL_CLEAR: case UC_DL_LIMITS:
     case UC_DOWNLOAD: case UC_DOWNLOAD_UI: case UC_DOWNLOAD_PAUSE: case UC_DOWNLOAD_RESUME: case UC_DOWNLOAD_LIMIT:
         ok = ui_download_run(id, t, argv, argc);
         break;
@@ -995,7 +1067,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         join_words(argv, argc, names, (int)sizeof names);
         const char *one[1] = { names };
         items_get(&it, t, paths, n, NULL, 0, 0);
-        ok = ui_tags_run(id, t, one, argc ? 1 : 0, it.list, it.n);
+        { wchar_t tp[ADDR_MAX]; bool comb = false; if (!(paths && n) && t == active_tab() && ui_tools_map_shown() && ui_tools_map_preview(tp, countof(tp), NULL, &comb, NULL) && !comb && tp[0]) { const wchar_t *onep[1] = { tp }; ok = ui_tags_run(id, t, one, argc ? 1 : 0, onep, 1); } else ok = ui_tags_run(id, t, one, argc ? 1 : 0, it.list, it.n); }
         break;
     }
     case UC_FM_ON: case UC_FM_OFF:
@@ -1018,6 +1090,14 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         }
         break;
     case UC_TERM_PANE: ok = ui_term_run(id, t, argv, argc); break;
+    case UC_GIT_MEDIA: case UC_GIT_SPLIT: case UC_GIT_WORDS: case UC_GIT_SPACE: case UC_GIT_NEXT: case UC_GIT_PREV:
+        ok = ui_gitdiff_command(id); break;
+    case UC_GIT_TOOLS: case UC_GIT_OLDER: case UC_GIT_NEWER:
+    case UC_GIT_EXPORT:
+    case UC_GIT_ANCESTRY: case UC_GIT_FILE_LOG:
+    case UC_GIT_BRANCH: case UC_GIT_TAG: case UC_GIT_GRAPH: case UC_GIT_SNAPSHOT:
+    case UC_COMMIT_COPY:
+    case UC_BACK_LATEST:
     case UC_TIMELINE: ok = ui_timeline_run(id, t, argv, argc); break;
     case UC_IN_USE: case UC_VERSIONS: case UC_KEEP: case UC_FREE:   /* the menu's items, the typed paths, the selection */
         items_get(&it, t, paths, n, argv, argc, 0);
@@ -1133,11 +1213,13 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     }
     case UC_MORE: ui_ctx_more(paths, n); break;
     case UC_CUT: case UC_COPY:
-        if (ui_xfer_can_copy(t)) ui_xfer_copy(t, id == UC_CUT);
+        if (paths && n == 1) ui_xfer_copy_path(paths[0], id == UC_CUT);
+        else if (ui_xfer_can_copy(t)) ui_xfer_copy(t, id == UC_CUT);
         else { app_toast("Select the items first"); ok = false; }
         break;
     case UC_PASTE:
-        if (ui_xfer_can_paste(t)) ui_xfer_paste(t);
+        if (paths && n == 1) ui_xfer_paste_into(t, paths[0]);
+        else if (ui_xfer_can_paste(t)) ui_xfer_paste(t);
         else { app_toast("Nothing to paste here"); ok = false; }
         break;
     case UC_UNDO:
@@ -1149,7 +1231,8 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         else { app_toast("Open a folder first"); ok = false; }
         break;
     case UC_RENAME:
-        if (t->arc) { if (ui_arc_can_rename(t)) ui_arc_rename(t); else { app_toast("Select one entry first"); ok = false; } }
+        if (paths && n == 1) ui_ops_rename_path(t, paths[0]);
+        else if (t->arc) { if (ui_arc_can_rename(t)) ui_arc_rename(t); else { app_toast("Select one entry first"); ok = false; } }
         else if (ui_ops_can_rename(t)) ui_ops_rename(t);
         else { app_toast("Select one item first"); ok = false; }
         break;
@@ -1190,8 +1273,12 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         else { app_toast("Open split view first"); ok = false; }
         break;
     case UC_SPLIT: app_split(!app.split); break;
-    case UC_SELECT_ALL: tab_select_all(t); break;
-    case UC_SELECT_NONE: tab_select_none(t); break;
+    case UC_SELECT_ALL:
+        if (!ui_safety_run(id, t, NULL, 0, NULL)) tab_select_all(t);
+        break;
+    case UC_SELECT_NONE:
+        if (!ui_safety_run(id, t, NULL, 0, NULL)) tab_select_none(t);
+        break;
     case UC_COPY_PATH:
         items_get(&it, t, paths, n, argv, argc, 0);
         if (it.n) copy_paths(it.list, it.n);
@@ -1224,7 +1311,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         if (!shell_properties(t->path)) { app_toast("Couldn't show the properties"); ok = false; }
         break;
     case UC_SHARE:
-        if (ui_ops_can_share(t)) ui_ops_share(t);
+        if (paths && n) { bool okf = shell_can_share(); if (!okf) { app_toast("Share isn't available on this Windows"); ok = false; break; } for (int i = 0; i < n; i++) { uint32_t a = plat_attrs(paths[i]); if (a == PLAT_ATTR_INVALID || (a & PLAT_ATTR_DIRECTORY)) { okf = false; break; } } if (!okf) { app_toast("Folders can't be shared. Select files instead."); ok = false; break; } if (!shell_share(paths, n)) { app_toast("Couldn't open the share sheet"); ok = false; } } else if (t == active_tab() && ui_tools_map_shown()) { wchar_t tp[ADDR_MAX]; bool comb = false; FsEntry te = { 0 }; if (!shell_can_share()) { app_toast("Share isn't available on this Windows"); ok = false; } else if (ui_tools_map_preview(tp, countof(tp), &te, &comb, NULL) && !comb && tp[0] && !fs_is_dir(&te)) { const wchar_t *onep[1] = { tp }; if (!shell_share(onep, 1)) { app_toast("Couldn't open the share sheet"); ok = false; } } else { app_toast("Select a file to share first."); ok = false; } } else if (ui_ops_can_share(t)) ui_ops_share(t);
         else {
             ok = false;
             if (!shell_can_share()) app_toast("Share isn't available on this Windows");
@@ -1426,13 +1513,27 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_INDEX_REMOVE: search_index_reset(true); app_toast("Removing the local index and pausing indexing."); break;
 
     /* ---- view ---- */
-    case UC_VIEW_DETAILS: views_set_mode(t, VIEW_DETAILS); break;
-    case UC_VIEW_LIST: views_set_mode(t, VIEW_LIST); break;
-    case UC_VIEW_CONTENT: views_set_mode(t, VIEW_CONTENT); break;
-    case UC_VIEW_TILES: views_set_mode(t, VIEW_TILES); break;
+    case UC_VIEW_DETAILS: t->tree_bypass = false; views_set_mode(t, VIEW_DETAILS); break;
+    case UC_VIEW_LIST: t->tree_bypass = false; views_set_mode(t, VIEW_LIST); break;
+    case UC_VIEW_CONTENT: t->tree_bypass = false; views_set_mode(t, VIEW_CONTENT); break;
+    case UC_MAP_FILES: case UC_MAP_LESS: case UC_MAP_MORE:
+    case UC_MAP_UP: case UC_MAP_RESET: case UC_MAP_ZOOM: case UC_MAP_REVEAL: case UC_MAP_SCAN:
+        return ui_tools_run(id, t, NULL, NULL);
+    case UC_VIEW_TREE:
+        if (!t || t->kind != LOC_DIR || !t->path || t->arc || t->remote) {
+            app_toast("Choose a local folder for Tree view.");
+            ok = false;
+            break;
+        }
+        t->tree_bypass = false;
+        views_set_mode(t, VIEW_TREE);
+        ok = ui_tools_map(t, t->path);
+        break;
+    case UC_VIEW_TILES: t->tree_bypass = false; views_set_mode(t, VIEW_TILES); break;
     case UC_ICONS_MEDIUM: case UC_ICONS_LARGE: case UC_ICONS_EXTRA_LARGE:
         app.icon_size = id == UC_ICONS_MEDIUM ? ICONS_MEDIUM : id == UC_ICONS_LARGE ? ICONS_LARGE : ICONS_EXTRA_LARGE;
         db_set_int("icon_size", app.icon_size);
+        t->tree_bypass = false;
         views_set_mode(t, VIEW_TILES);
         break;
     case UC_GROUP_NONE: case UC_GROUP_NAME: case UC_GROUP_TYPE: case UC_GROUP_DATE: case UC_GROUP_SIZE:
