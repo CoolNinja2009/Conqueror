@@ -11,6 +11,17 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ---
 
+## 2026-12-21, Codex, M18 explicit file picker (partial)
+- Added picker.c/.h, ui_picker.c, startup and list routing, Shell process support, Settings and Setup options.
+  See README for the four modes, UTF-8 stdout, cancellation and fallback. No changes to global dialog classes.
+- Checked an isolated Release build, check_plat, 13 tools/test_picker.ps1 cases, Bare captures and a two-second
+  navigation recording. Verified Locate Code launches the picker from a fixture database and returns on Cancel.
+  Five repeated launches with a small folder took 274 to 291 ms to the second frame. Sampled peak private
+  memory with preview was 150 to 153 MiB. A first launch in the shared checkout took 991 ms.
+- Built the NSIS test package with existing Remote and Ravager binaries and without bundled 7-Zip, rg or FFmpeg.
+  Setup was not installed. System-wide replacement, host events and controls, full type and property support,
+  a resident warm picker, accessibility verification and the macOS panel remain open. Keep M18 unchecked.
+
 ## 2026-12-21, claude, Context engine: free reports and decision (milestone 19)
 - Changed:
   - `context/src/each.rs`, `prefix.rs`, `roundtrip.rs`, `readonly.rs`, `sim.rs` (new) and the reader, carry and

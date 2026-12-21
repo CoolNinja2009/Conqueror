@@ -535,6 +535,32 @@ and other shell folders to File Explorer. `:explorer` opens the current folder i
 - If Windows removes the setting, Conqueror tells you at start. The uninstaller gives the folder opens back to File
   Explorer. See `docs/notes/default-fm.md` and `docs/plans/m14-default-fm.md`.
 
+## File picker (milestone 18, in progress)
+
+In Settings > Start-up > File dialogs, turn on **Use Conqueror to choose files and folders**. The optional
+**Conqueror file and folder picker** component in Setup supplies the default. A saved preference takes priority.
+This covers folder selection, adding files to an archive, cover art, folder pictures and locating programs in
+Conqueror. Cancel returns to the caller. If the picker cannot start or fails, Conqueror opens the Windows dialog.
+Other applications keep their own dialogs.
+
+An application can start the picker directly. Pass each argument separately and redirect standard output.
+
+```text
+Conqueror.exe --picker open --dir "C:\Projects" --filter "*.txt;*.md"
+Conqueror.exe --picker multi --title "Choose attachments"
+Conqueror.exe --picker folder --dir "C:\Projects"
+Conqueror.exe --picker save --dir "C:\Projects" --name "Draft" --ext txt
+```
+
+The picker returns UTF-8 absolute filesystem paths, one per line. Drain the stream as the process runs and
+use the results only after exit code 0. Code 1 means Cancel and 2 means a bad request or output failure.
+Save returns a path after checking the name and asking about replacement. The calling program writes the file.
+Use a single semicolon-separated filter group. The type button switches between that group and all files.
+Alt+N focuses the name field. Ctrl+L edits the location, Ctrl+F searches and Alt+P toggles the preview.
+
+Run `tools\test_picker.ps1 -Exe build-msvc\bin\Release\Conqueror.exe` for keyboard and result checks.
+The tests use a separate state database and disposable files beside the test executable.
+
 ## Workspaces, plugins and portable mode (milestone 14)
 
 - **Workspaces.** `:workspace save <name>` keeps the tabs (folder, sort, view, column widths), the split view with

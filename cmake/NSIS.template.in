@@ -348,6 +348,7 @@ Section "${APP}" SecApp
   File /r /x player /x goz "${INST_DIR}\*.*"
   WriteUninstaller "$INSTDIR\${UNINSTALLER}"
 
+  Delete "$INSTDIR\picker.enabled"
   ; shortcuts and archive associations from an earlier install: the options below make them again if they're
   ; still wanted
   Delete "$SMPROGRAMS\${APP}.lnk"
@@ -532,6 +533,11 @@ Function PreselectFirewall
 FunctionEnd
 !endif
 
+Section /o "Conqueror file and folder picker" SecPicker
+  FileOpen $0 "$INSTDIR\picker.enabled" w
+  FileClose $0
+SectionEnd
+
 Section /o "Open archives with Conqueror" SecArchives
   WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}" "" "Archive"
   WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}" "FriendlyTypeName" "Archive"
@@ -565,6 +571,7 @@ SectionEnd
 !ifdef CONQUEROR_REMOTE
   !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "Let other computers on your private networks find this computer and send files to it with Conqueror network. Windows asks for an administrator. Without it, Windows asks the first time you use Conqueror network."
 !endif
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecPicker} "Use Conqueror for its file and folder requests. Change this later in Settings. Other apps keep their own dialogs."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecArchives} "Add ${APP} to Open with for ZIP, 7z, RAR, tar and other archives. Your default apps don't change."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "Find ${APP} in the Start menu and its search."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "An icon on your desktop."
@@ -648,6 +655,7 @@ Section "Uninstall"
   !insertmacro AUD_FORGET
 
   ; only what this installer copied (CPack's list), never the whole folder
+  Delete "$INSTDIR\picker.enabled"
 @CPACK_NSIS_DELETE_FILES@
 @CPACK_NSIS_DELETE_DIRECTORIES@
   Delete "$INSTDIR\${UNINSTALLER}"

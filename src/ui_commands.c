@@ -22,7 +22,7 @@
 #include "db.h"
 #include "player.h"
 #include "plat/plat_ui.h"
-#include "plat/plat_shell.h"
+#include "picker.h"
 #include "plat/plat_shell_menu.h"
 #include "plat/plat_window.h"
 #include "clip.h"
@@ -684,7 +684,7 @@ static bool cover_art(const Items *it, bool add) {
     };
     wchar_t dir[ADDR_MAX], picture[PLAT_PATH_MAX];
     if (!path_parent(songs[0], dir, ADDR_MAX)) dir[0] = 0;
-    if (!plat_shell_pick(dir, false, L"Choose the cover art", types, countof(types), picture, countof(picture)))
+    if (!picker_one(dir, false, L"Choose the cover art", types, countof(types), picture, countof(picture)))
         return true;   /* the user closed the dialog */
     int done = 0, result = 1;
     for (int i = 0; i < k && result != 0; i++) {

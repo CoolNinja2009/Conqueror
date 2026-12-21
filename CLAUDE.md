@@ -68,6 +68,7 @@ Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare
   Edit message, Edit author and Squash change commits of the branch without a touch on the work tree, with Undo.
 - **Safety and recovery.** The names of processes that lock a file, an elevated helper for one operation,
   the Recycle Bin, previous versions and the cloud file state.
+- **File picker.** Optional file and folder selection inside Conqueror. Explicit callers use `--picker open|multi|folder|save`.
 - **Default file manager.** An opt-in setting that opens folders in Conqueror in place of Explorer
   (`ConquerorOpen.exe`). It is off by default and one click turns it off. "Show in folder" of other apps
   selects the file in Conqueror.
@@ -143,6 +144,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_edges.c` | Panel edges that the user drags |
 | `ui_tabdock.c` | Tabs that the user drags in the tab bar and between windows |
 | `ui_context.c` | The right-click menus |
+| `picker.c`, `picker.h`, `ui_picker.c` | Picker arguments, filters, results, subprocess client and the Bare file dialog |
 | `ui_settings.c` | The Settings panel (Ctrl+comma) |
 | `ui_history.c` | The Clear history sheet |
 | `util.c` | Strings, UTF-16 and UTF-8, paths, sizes and dates |
@@ -159,7 +161,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `pins.c` | The pinned folders of the sidebar |
 | `history.c` | Recent folders, searches and commands |
 | `db.c` | All saved state in SQLite, and the state folder (`db_state_dir`) |
-| `shell.c` | Shell icons and type names, known folders, drives, theme settings |
+| `shell.c` | File and folder picker routing, shell icons and type names, known folders, drives, theme settings |
 | `shell_recent.c` | Recent files from the Windows Recent folder, for Home |
 | `shell_menu.c` | The Windows shell context menu ("Show more options") and its verbs |
 | `icons.c`, `icons_table.h`, `ui_icons.c` | Conqueror's folder icons (`res/icons.pack`) and the Change icon sheet |
@@ -271,6 +273,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `script.c` | The Lua runtime for rules |
 | `ui_rules.c` | Rule runs, the dry run sheet and the Rules sheet (also the runs of plugin commands) |
 | `plugins.c`, `ui_plugins.c` | Plugins: manifest, digest, signature and trust; their commands, columns, previews, sidebar and review sheet |
+| `tools/test_picker.ps1` | Exercises file picker modes, prompts and return values in a disposable directory |
 | `tools/sign_plugin.ps1` | Makes a signing key and signs a plugin (`plugin.sig`) |
 
 ### Remote, network and downloads
@@ -327,7 +330,7 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 |---|---|
 | `base`, `sync`, `time`, `text` | Errors, threads and locks, clocks, text conversion and sort keys |
 | `file`, `fsinfo`, `watch`, `paths` | Files, file IDs, fast folder reads, change watches, known folders |
-| `fileop`, `shell`, `shell_menu` | IFileOperation, shell icons and names, the shell context menu |
+| `fileop`, `shell`, `shell_menu` | IFileOperation, shell icons and names, file dialogs, modal picker wait and output, the shell context menu |
 | `clip`, `dnd` | The clipboard and OLE drag and drop |
 | `launch`, `proc`, `worker`, `pty` | Open items, processes and the registry, helper processes, ConPTY |
 | `link` | Shortcut files (.lnk) that Create shortcut, Paste shortcut and an Alt drop make |

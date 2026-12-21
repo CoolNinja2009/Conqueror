@@ -3,6 +3,7 @@
 #include "win.h"
 
 #include <shellapi.h>
+#include <shlwapi.h>
 #include <shlobj.h>
 #include <commctrl.h>
 #include <stdlib.h>
@@ -156,6 +157,61 @@ bool plat_shell_link_target(const PlatChar *lnk, PlatChar *out, int cap) {
 }
 
 /* ---- file dialogs ------------------------------------------------------------------------------------------ */
+
+bool plat_shell_matches(const wchar_t *name, const wchar_t *pattern) {
+    return PathMatchSpecW(name, pattern) != FALSE;
+}
+
+bool plat_shell_result(const char *utf8) {
+    HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD len = (DWORD)strlen(utf8), put;
+    return WriteFile(h, utf8, len, &put, NULL) && put == len && WriteFile(h, "\n", 1, &put, NULL) && put == 1;
+}
+
+/* Keep the owner painting while the picker is up. Drain as it writes, even for selections
+ * larger than the pipe buffer. Only a successful process exit commits a reply. */
+int plat_shell_dialog_wait(PlatProc *child, PlatFile *pipe, char **data) {
+    HWND owner = GetActiveWindow();
+    bool disable = owner && IsWindowEnabled(owner);
+    if (disable) EnableWindow(owner, FALSE);
+    size_t used = 0, cap = 0;
+    bool finished = false, failed = false;
+    DWORD code = 2;
+    for (;;) {
+        DWORD available = 0;
+        if (PeekNamedPipe(pipe->h, NULL, 0, NULL, &available, NULL) && available) {
+            char block[8192];
+            DWORD got;
+            if (!ReadFile(pipe->h, block, available < sizeof block ? available : (DWORD)sizeof block, &got, NULL) || !got) break;
+            if (failed) continue;
+            if (used + got + 1 > cap) {
+                cap = (used + got + 1) * 2;
+                char *next = realloc(*data, cap);
+                if (!next) { failed = true; continue; }
+                *data = next;
+            }
+            memcpy(*data + used, block, got);
+            used += got;
+            (*data)[used] = 0;
+            continue;
+        }
+        if (finished) { GetExitCodeProcess(child->h, &code); break; }
+        DWORD r = MsgWaitForMultipleObjects(1, &child->h, FALSE, 50, QS_ALLINPUT);
+        if (r == WAIT_FAILED) break;
+        if (r == WAIT_OBJECT_0) finished = true;
+        if (r == WAIT_OBJECT_0 + 1) {
+            MSG msg;
+            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) { PostQuitMessage((int)msg.wParam); goto end; }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+end:
+    if (disable) { EnableWindow(owner, TRUE); SetActiveWindow(owner); }
+    return failed || code > 1 ? -1 : (int)code;
+}
 
 bool plat_shell_pick(const PlatChar *initial, bool folders_only, const PlatChar *title, const PlatFileType *types,
                      int type_count, PlatChar *path, int cap) {

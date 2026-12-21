@@ -4,6 +4,7 @@
  * filtering and refreshes. Back and Forward restore the item that had focus
  * and the scroll position; Up selects the folder we came out of. */
 #include "app.h"
+#include "picker.h"
 #include "arcview.h"
 #include "remoteview.h"
 #include "rpath.h"
@@ -327,7 +328,7 @@ static void rebuild_view(Tab *t, uint64_t watch_revision) {
     /* search results are already the matches, and text inside files says nothing about names */
     bool filter_names = t->filter[0] && t->shown == t->list && !t->content;
     bool grouped = t->group != GROUP_NONE && !t->continue_watching && !t->last_watched;
-    if (!filter_names && !quick && !t->continue_watching && !t->last_watched && !by_size && !grouped) {
+    if (!picker_filtering() && !filter_names && !quick && !t->continue_watching && !t->last_watched && !by_size && !grouped) {
         free(t->view);
         t->view = NULL;
         t->view_count = t->view_cap = 0;
@@ -345,6 +346,7 @@ static void rebuild_view(Tab *t, uint64_t watch_revision) {
     int fl = (int)strlen(t->filter), n = 0;
     for (int i = 0; i < t->snap.count; i++) {
         const FsEntry *e = fs_at(t->shown, &t->snap, i);
+        if (picker_filtering() && !picker_visible(e)) continue;
         if (filter_names && !u8_contains_ci(e->name, e->name_len, t->filter, fl)) continue;
         if (quick && !quick_pass(t, e)) continue;
         WatchInfo w = { 0 };
@@ -975,6 +977,7 @@ void tab_open(Tab *t, const FsEntry *e) {
         tab_go(t, LOC_DIR, p, NULL);
         return;
     }
+    if (picker_active()) { picker_activate(t, e); return; }
     if (t->remote) {   /* a remote file: downloaded to a temporary folder, then opened */
         ui_remote_open_entry(t, e);
         return;

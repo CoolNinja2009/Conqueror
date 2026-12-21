@@ -3,6 +3,7 @@
  * Conqueror [folder]: opens the folder (or selects a file in its folder);
  * without one, Home. */
 #include "app.h"
+#include "picker.h"
 #include "plat/plat_ui.h"
 #include "plat/plat_window.h"
 #include "ui_commands.h"
@@ -806,6 +807,17 @@ static void frame(void) {
     app.win = bare_window_size();
     ui_nav_frame();
     settings_follow_system();
+    if (picker_active()) {
+        for (int i = 0; i < app.tab_count; i++) tab_update(app.tabs[i]);
+        ui_dnd_frame();
+        ui_ops_update();
+        ui_xfer_update();
+        static bool preview_started;
+        if (app.preview && !preview_started) { ui_coder_init(); preview_started = true; }
+        if (preview_started) ui_coder_frame();
+        picker_frame();
+        return;
+    }
     ui_arc_update();                /* before the tabs: a list that ended shows this frame */
     ui_remote_update();             /* before the tabs too: remote listings and sign-ins */
     ui_workspace_frame();           /* a workspace that opens changes the tabs here, before they update */
@@ -902,6 +914,8 @@ static void mark(const char *name) {
 
 int main(void) {
     mark("main");
+    if (!picker_parse()) return 2;
+    if (picker_active()) saving = false;
     portable_apply();               /* portable mode: the state folder next to the program, before Bare and db_open */
     bare_prepare();                 /* the GPU device is made on a thread while the setup below runs */
     plat_ui_thread_begin();
@@ -936,13 +950,15 @@ int main(void) {
     sizes_load(app_wake);
     mark("loads");
     ui_commands_init();
-    ui_rules_init();                /* the rules load 1 second after the first frame */
-    ui_plugins_init();              /* the plugin folder, after the commands of Conqueror (plugin ids can't take them) */
-    ui_coder_init();                /* the editor's loader thread */
-    ui_vedit_init();                /* the video editor (no thread until an edit opens) */
-    ui_download_init();             /* the downloads that wait start a short time after the window opens */
-    ui_arc_init();                  /* before a restored tab lists an archive */
-    ui_remote_init();               /* before a restored tab lists a remote folder */
+    if (!picker_active()) {
+        ui_rules_init();                /* the rules load 1 second after the first frame */
+        ui_plugins_init();              /* the plugin folder, after the commands of Conqueror (plugin ids can't take them) */
+        ui_coder_init();                /* picker starts this on demand for the preview */
+        ui_vedit_init();                /* the video editor (no thread until an edit opens) */
+        ui_download_init();             /* the downloads that wait start a short time after the window opens */
+        ui_arc_init();                  /* before a restored tab lists an archive */
+        ui_remote_init();               /* before a restored tab lists a remote folder */
+    }
     mark("arc");
     media_load();
     media_set_wake(bare_wake);
@@ -961,9 +977,9 @@ int main(void) {
     /* For captures: CONQUEROR_ZOOM=1.5 draws as a 150% display would, and CONQUEROR_WINDOW=1200x700 sets the
      * window's size in logical pixels (1280 x 800 at 200% is taller than many screens). */
     const char *zoom = getenv("CONQUEROR_ZOOM"), *win = getenv("CONQUEROR_WINDOW");
-    int ww = 1280, wh = 800;
+    int ww = picker_active() ? 1000 : 1280, wh = picker_active() ? 660 : 800;
     if (win && sscanf(win, "%dx%d", &ww, &wh) != 2) ww = 1280, wh = 800;
-    bare_window_with(.width = ww, .height = wh, .title = "Conqueror", .frameless = true, .min_width = 720,
+    bare_window_with(.width = ww, .height = wh, .title = picker_active() ? picker_title() : "Conqueror", .frameless = !picker_active(), .min_width = 720,
                      .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0);
     mark("window");
     if (app.app_icon != APP_ICON_GRAPHITE) shell_app_icon_set(app.app_icon);   /* the .exe has graphite */
@@ -974,7 +990,8 @@ int main(void) {
     bare_edit_bind(BARE_KEY_DOWN, 0, BARE_EDIT_NONE);
     look_update();
     mark("look");
-    open_start();
+    if (picker_active()) picker_start();
+    else open_start();
     mark("open");
     if (db_problem()[0]) app_toast("%s", db_problem());
 
@@ -1017,8 +1034,8 @@ int main(void) {
     }
     if (ft) fclose(ft);
 
-    ui_workspace_quit();            /* the open workspace keeps the tabs of now, before they are freed */
-    session_save(true);             /* with the latest scroll and focus */
+    if (!picker_active()) ui_workspace_quit();            /* the open workspace keeps the tabs of now, before they are freed */
+    if (!picker_active()) session_save(true);             /* with the latest scroll and focus */
     plat_event_free(tab_arrival_event);
     for (int i = 0; i < app.tab_count; i++) tab_free(app.tabs[i]);
     if (app.pane2) tab_free(app.pane2);
@@ -1059,5 +1076,5 @@ int main(void) {
     clip_flush();
     bare_quit();
     plat_ui_thread_end();
-    return 0;
+    return picker_active() ? picker_result() : 0;
 }
