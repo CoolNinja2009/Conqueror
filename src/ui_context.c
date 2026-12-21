@@ -594,7 +594,7 @@ static void items_menu(Tab *t) {
     }
     if (one_dir && row("cx_term", IC_CMD, "Open in Terminal", "", true)) { close_menu(); ui_cmd_on(UC_TERMINAL, t, (const wchar_t *const *)paths, 1); return; }
     /* the Clean screen for one folder on disk (ui_clean.c) */
-    if (one_dir && n == 1 && (!t || (!t->arc && !t->remote)) && !rpath_is_remote(paths[0]) &&
+    if (one_dir && n == 1 && (C.kind == CTX_PATH || !t || (!t->arc && !t->remote)) && !rpath_is_remote(paths[0]) &&
         row("cx_clean", 0xEA99 /* Broom */, "Find space to clean here", "", true)) {
         close_menu();
         ui_cmd_on(UC_CLEAN, t, (const wchar_t *const *)paths, 1);
