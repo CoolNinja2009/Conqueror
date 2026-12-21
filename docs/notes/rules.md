@@ -74,13 +74,16 @@ condition.
 
 - Each action is one command, with or without the `:`. Put each command on its own line. A `;` or a line break
   in an action is an error.
-- Only these commands can run in a rule: `move`, `copy`, `delete`, `tab new`, `notify` and `clean safe`. `delete`
+- Only these commands can run in a rule: `move`, `copy`, `delete`, `tab new`, `notify`, `clean safe` and `clean auto`. `delete`
   puts the item in the Recycle Bin. `delete permanent` is an error. A command that is not in the list gives "This command can't
   run in a rule."
 - `clean safe [folder]` scans the folder (or the PC with no folder) with Ravager, then moves the safe items that no
   program uses to the Recycle Bin. It never moves a "Review first" item, and it opens no list. It runs in the
   background, and its toast has Undo. The rule gets a dry run before its first run. The folder must be a full path.
   Example: `on: { schedule: "weekly sun 10:00" }` and `do: ":clean safe D:\\Projects"`.
+- `clean auto <level> [folder]` does the same for the safe items of one level: `surface` (caches), `mid` (also
+  package caches, old installers and crash dumps), `deep` (also build output), `extreme` or `all`. The level is
+  necessary. Example: `do: ":clean auto surface"` cleans only the caches of the PC.
 - `@peer` in a rule is an error until milestone 9.
 - `script: sort.lua` runs a Lua script from the rules folder. See "Lua scripts" below.
 - Placeholders: `{file}` (the full path), `{name}`, `{stem}` (the name with no extension), `{ext}`, `{dir}`,

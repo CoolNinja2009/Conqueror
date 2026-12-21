@@ -16,7 +16,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { T_COPY = 1, T_MOVE, T_DELETE, T_TAB_NEW, T_NOTIFY, T_RENAME, T_EDIT, T_VIEW, T_GO, T_SELECT, T_PASTE, T_CLEAN, T_CLEAN_SAFE };
+enum { T_COPY = 1, T_MOVE, T_DELETE, T_TAB_NEW, T_NOTIFY, T_RENAME, T_EDIT, T_VIEW, T_GO, T_SELECT, T_PASTE, T_CLEAN, T_CLEAN_SAFE, T_CLEAN_AUTO, T_CLEAN_DEEP };
+static const char *const t_levels[] = { "surface", "mid", "deep", "extreme", "all", NULL };
 
 static const char *const how[] = { "permanent", NULL };
 
@@ -42,6 +43,10 @@ static const CmdDef table[] = {
     { T_CLEAN, "clean", NULL, "Clean", "Finds.", "", 0, 0, { { "folder", CMD_ARG_FOLDER, true, false, NULL } }, 1 },
     { T_CLEAN_SAFE, "clean", "safe", "Clean the safe items", "Cleans.", "", 0, CMD_IN_RULES | CMD_RULE_DRY_RUN | CMD_NO_PALETTE,
       { { "folder", CMD_ARG_FOLDER, true, false, NULL } }, 1 },
+    { T_CLEAN_AUTO, "clean", "auto", "Clean the safe items of a level", "Cleans.", "", 0,
+      CMD_IN_RULES | CMD_RULE_DRY_RUN | CMD_NO_PALETTE,
+      { { "level", CMD_ARG_CHOICE, false, false, t_levels }, { "folder", CMD_ARG_FOLDER, true, false, NULL } }, 2 },
+    { T_CLEAN_DEEP, "clean", "deep", "Clean: Deep", "Opens.", "", 0, 0, { { "folder", CMD_ARG_FOLDER, true, false, NULL } }, 1 },
 };
 
 /* ---- helpers --------------------------------------------------------------------------------------------------- */
@@ -432,6 +437,20 @@ TEST(error_messages) {
         }
         rules_free(&s);
     }
+    {   /* `clean auto <level> [folder]`: the level is a word of the list; the rule gets the dry run */
+        RuleSet s = parse(BASE_HEAD "do:\n  - \":clean auto deep C:\\\\Data\"\n  - \":clean auto surface\"\n");
+        CHECK(s.count == 1 && s.issue_count == 0);
+        if (s.count == 1) {
+            CHECK(s.rules[0].nact == 2 && s.rules[0].act[0].def && s.rules[0].act[0].def->id == T_CLEAN_AUTO);
+            CHECK(s.rules[0].act[0].argc == 2 && !strcmp(s.rules[0].act[0].argv[0], "deep"));
+            CHECK(s.rules[0].act[1].argc == 1 && !strcmp(s.rules[0].act[1].argv[0], "surface"));
+            CHECK(s.rules[0].changes_files);
+        }
+        rules_free(&s);
+    }
+    expect_error("clean auto no level", BASE_HEAD "do:\n  - \":clean auto\"\n", "level", RULE_ISSUE_FORMAT, 0);
+    expect_error("clean auto bad level", BASE_HEAD "do:\n  - \":clean auto huge\"\n", "huge", RULE_ISSUE_FORMAT, 0);
+    expect_error("clean deep screen", BASE_HEAD "do:\n  - \":clean deep C:\\\\Data\"\n", "can't run in a rule", RULE_ISSUE_COMMAND, 0);
     expect_error("clean screen", BASE_HEAD "do:\n  - \":clean C:\\\\Data\"\n", "can't run in a rule", RULE_ISSUE_COMMAND, 0);
     expect_error("clean safe relative", BASE_HEAD "do:\n  - \":clean safe Data\"\n", "must be a full path", RULE_ISSUE_FORMAT, 0);
     static const char *const script_err = "A script must be a .lua file in the rules folder, such as sort.lua.";

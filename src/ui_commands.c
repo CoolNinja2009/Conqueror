@@ -34,6 +34,7 @@
 
 static const char *const order_choices[] = { "ascending", "descending", NULL };
 static const char *const player_choices[] = { "mpv", "vlc", NULL };
+static const char *const level_choices[] = { "surface", "mid", "deep", "extreme", "all", NULL };
 static const char *const encoding_choices[] = { "utf-8", "utf-8-bom", "utf-16le", "utf-16be", "ansi", NULL };
 static const char *const eol_choices[] = { "crlf", "lf", "cr", NULL };
 static const char *const zoom_choices[] = { "in", "out", "fit", NULL };
@@ -410,6 +411,24 @@ static const CmdDef table[] = {
     { UC_CLEAN_SAFE, "clean", "safe", "Clean the safe items",
       "Moves the safe items that no program uses to the Recycle Bin, with no list. For a rule. Undo puts them back.", "",
       0xEA99 /* Broom */, CMD_IN_RULES | CMD_RULE_DRY_RUN | CMD_NO_PALETTE, { FOLDER_OPT("folder") }, 1 },
+    { UC_CLEAN_AUTO, "clean", "auto", "Clean the safe items of a level",
+      "Moves the safe items of a level (surface, mid, deep, extreme or all) that no program uses to the Recycle Bin, with "
+      "no list. For a rule. Undo puts them back.", "", 0xEA99 /* Broom */, CMD_IN_RULES | CMD_RULE_DRY_RUN | CMD_NO_PALETTE,
+      { { "level", CMD_ARG_CHOICE, false, false, level_choices }, FOLDER_OPT("folder") }, 2 },
+    { UC_CLEAN_SURFACE, "clean", "surface", "Clean: Surface (caches)",
+      "Opens Clean at the Surface level: caches that apps make again by themselves.", "", 0xEA99 /* Broom */, 0,
+      { FOLDER_OPT("folder") }, 1 },
+    { UC_CLEAN_MID, "clean", "mid", "Clean: Mid-level",
+      "Opens Clean at the Mid-level: also package caches, old installers and crash dumps.", "", 0xEA99 /* Broom */, 0,
+      { FOLDER_OPT("folder") }, 1 },
+    { UC_CLEAN_DEEP, "clean", "deep", "Clean: Deep (build output)",
+      "Opens Clean at the Deep level: also the build output and the dependencies of projects.", "", 0xEA99 /* Broom */, 0,
+      { FOLDER_OPT("folder") }, 1 },
+    { UC_CLEAN_EXTREME, "clean", "extreme", "Clean: Extreme (virtual environments)",
+      "Opens Clean at the Extreme level: also virtual environments, AI models, and old or left items.", "",
+      0xEA99 /* Broom */, 0, { FOLDER_OPT("folder") }, 1 },
+    { UC_CLEAN_ALL, "clean", "all", "Clean: All",
+      "Opens Clean with all the items that the scan finds.", "", 0xEA99 /* Broom */, 0, { FOLDER_OPT("folder") }, 1 },
 
     /* tags, labels, the folder filter and smart folders (ui_tags.c) */
     { UC_TAG, "tag", NULL, "Add tags",
@@ -889,6 +908,14 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         ok = ui_clean_open(t, (paths && n == 1) || argc > 0 ? cf : NULL);
         break;
     }
+    case UC_CLEAN_SURFACE: case UC_CLEAN_MID: case UC_CLEAN_DEEP: case UC_CLEAN_EXTREME: case UC_CLEAN_ALL: {
+        wchar_t cf[ADDR_MAX];
+        if (paths && n == 1 && paths[0] && wcslen(paths[0]) < ADDR_MAX) wcscpy(cf, paths[0]);
+        else if (argc > 0 && !full_path(t, argv[0], cf, ADDR_MAX)) { app_toast("Type the full path of a folder."); ok = false; break; }
+        ui_clean_level((int)(id - UC_CLEAN_SURFACE));   /* before the open: the first marks of the scan follow the level */
+        ok = ui_clean_open(t, (paths && n == 1) || argc > 0 ? cf : NULL);
+        break;
+    }
     case UC_CLEAN_SAFE: {   /* `:clean safe [folder]`: a scan, then a clean of the safe items, in the background */
         wchar_t cf[ADDR_MAX];
         if (argc > 0 && !full_path(t, argv[0], cf, ADDR_MAX)) {
@@ -898,7 +925,22 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
             break;
         }
         char why[160];
-        ok = ui_clean_safe(argc > 0 ? cf : NULL, why, (int)sizeof why);
+        ok = ui_clean_safe(argc > 0 ? cf : NULL, 4 /* all */, why, (int)sizeof why);
+        if (!ok) { app_toast("%s", why); ui_cmd_unattended_note(UI_NOTE_REFUSED, why); }
+        break;
+    }
+    case UC_CLEAN_AUTO: {   /* `:clean auto <level> [folder]` */
+        int level = 4;
+        for (int k = 0; level_choices[k]; k++) if (argc > 0 && !_stricmp(argv[0], level_choices[k])) level = k;
+        wchar_t cf[ADDR_MAX];
+        if (argc > 1 && !full_path(t, argv[1], cf, ADDR_MAX)) {
+            app_toast("Type the full path of a folder.");
+            ui_cmd_unattended_note(UI_NOTE_REFUSED, "Type the full path of a folder.");
+            ok = false;
+            break;
+        }
+        char why[160];
+        ok = ui_clean_safe(argc > 1 ? cf : NULL, level, why, (int)sizeof why);
         if (!ok) { app_toast("%s", why); ui_cmd_unattended_note(UI_NOTE_REFUSED, why); }
         break;
     }

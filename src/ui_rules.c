@@ -241,6 +241,7 @@ static const char *verb_of(int id) {
     case UC_TAB_NEW: return "tab new";
     case UC_NOTIFY: return "notify";
     case UC_CLEAN_SAFE: return "clean safe";
+    case UC_CLEAN_AUTO: return "clean auto";
     default: return "command";
     }
 }
@@ -519,6 +520,8 @@ static void dry_step(const Step *s) {
         if (s->id == UC_NOTIFY) dry_line("Show the message \"%s\"", b);
         else if (s->id == UC_CLEAN_SAFE && b[0]) dry_line("Move the safe items in %s to the Recycle Bin", b);
         else if (s->id == UC_CLEAN_SAFE) dry_line("Move the safe items of this PC to the Recycle Bin");
+        else if (s->id == UC_CLEAN_AUTO && s->argc > 1) dry_line("Move the safe items of the level %s in %s to the Recycle Bin", s->argv[0], s->argv[1]);
+        else if (s->id == UC_CLEAN_AUTO && s->argc > 0) dry_line("Move the safe items of the level %s on this PC to the Recycle Bin", s->argv[0]);
         else dry_line("Run %s %s", s->verb, b);
         break;
     }
