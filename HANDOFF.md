@@ -9,6 +9,27 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-21, claude, Clean levels and features (milestone 16), branches `ravager-integration` and `conqueror-integration`
+- Changed in Conqueror (`ravager-integration`):
+  - `clean.c`/`clean.h`: levels (Surface, Mid-level, Deep, Extreme, All), the search filter, sort, Group by, marks
+    by age, app, project and visible items, drive totals and the history text. Tests in `tests/test_clean.c`.
+  - `ui_clean.c`: the level bar (keys 1 to 5), the search field, Sort, Group by, Select, the space bar, right-click
+    menus on items, headings, groups and the list, "Why is it here?", History, the keys, the footer with free space,
+    and "Clean this every week". `ui_rules.c`: `ui_rules_new_clean` writes the rule file.
+  - Commands: `:clean surface|mid|deep|extreme|all [folder]` and the rule command `:clean auto <level> [folder]`
+    (`ui_commands.c`, `tests/test_rules.c`).
+  - `ui_context.c`: "Find space to clean here" also on sidebar places. `ui_home.c`: "Find space" on a drive that is
+    85% full or more. `ui_settings.c`: the page Settings > Clean.
+- Changed in Ravager (`conqueror-integration` in `..\Ravager-conqueror`, commits `d8f2e7a`, `4cac377`, `4bd3fc7`):
+  the `level:` key and the `level` field, `scan --level`, access times just after a file arrives are not a use,
+  and more Windows cache rules. `go test ./...`: 402 pass.
+- Checked: captures of every control and menu on a fixture; a real clean of 13 fixture items to the Recycle Bin and
+  their restore; the levels on the 50 GB test projects (build output from Deep, `.venv` only at Extreme, in
+  "Review first"). The rule file loads in the Rules sheet, and Run now shows the dry run first.
+- Open: merge `conqueror-integration` into Ravager `main`, because `cmake/ravager.cmake` builds from `..\Ravager`.
+  Until then, configure with `-DSPLORER_RAVAGER_DIR=..\Ravager-conqueror`. Without the merge, items have no
+  `level` field and Conqueror uses its own table of levels by category (the same table).
+
 ## 2026-12-21, claude, Ravager integration (milestone 16, part B), branch `ravager-integration`
 - Changed: "Find space to clean here" in the right-click menus of a folder and of the folder background
   (`ui_context.c`, `UC_CLEAN` takes the folder of a menu). The rule command `:clean safe [folder]` (`UC_CLEAN_SAFE`,

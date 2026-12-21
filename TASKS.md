@@ -697,8 +697,10 @@ Part B is done in this repository, after Part A meets the exit criteria of the p
   `docs/plans/m16-clean-screen.md`. Open: the candidates on the disk space map, the scheduled clean, an elevated
   clean. The quarantine is dropped. 2026-12-21, branch `ravager-integration`: "Find space to clean here" in the
   right-click menus of a folder and of the folder background, and the scheduled clean as the rule command
-  `clean safe [folder]`. Still open: the candidates on the disk space map, after the Tree view work lands, and an
-  elevated clean.)
+  `clean safe [folder]`. Later the same day: five levels (Surface, Mid-level, Deep, Extreme, All) in Ravager and on
+  the screen, `:clean <level>`, `:clean auto <level>`, search, sort, Group by, menus, the history, the space bar,
+  Settings > Clean, "Find space" on Home and "Clean this every week". Still open: the candidates on the disk space
+  map, after the Tree view work lands, and an elevated clean.)
 
 Exit when the Cleaner finds all seeded Safe items, offers no item of the protected set, leaves the target of a
 junction unchanged, and every clean that is not a permanent delete undoes cleanly.
