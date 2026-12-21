@@ -4,6 +4,7 @@
 #include <wctype.h>
 
 #include "arcpath.h"
+#include "arctools.h"
 #include "arcview.h"
 #include "plat/plat.h"
 #include "util.h"
@@ -33,21 +34,19 @@ static void wipe(wchar_t **pw) {
     *pw = NULL;
 }
 
-static bool ends_ci(const wchar_t *s, size_t n, const wchar_t *tail) {
-    size_t t = wcslen(tail);
-    return n >= t && !_wcsnicmp(s + n - t, tail, t);
-}
-
 static AvFormat format_of(const wchar_t *name, size_t n) {
-    if (ends_ci(name, n, L".zip") || ends_ci(name, n, L".zip.001")) return AV_ZIP;
-    if (ends_ci(name, n, L".7z") || ends_ci(name, n, L".7z.001")) return AV_7Z;
-    if (ends_ci(name, n, L".tgz") || ends_ci(name, n, L".tar.gz")) return AV_TGZ;
-    if (ends_ci(name, n, L".tar")) return AV_TAR;
-    if (ends_ci(name, n, L".rar")) return AV_RAR;
-    if (ends_ci(name, n, L".tar.bz2") || ends_ci(name, n, L".tbz2") || ends_ci(name, n, L".tar.xz") ||
-        ends_ci(name, n, L".txz"))
-        return AV_OTHER;
-    return 0;
+    wchar_t buf[512];
+    if (n == 0 || n >= 512) return 0;
+    memcpy(buf, name, n * sizeof(wchar_t));
+    buf[n] = 0;
+    const ArcFormatCaps *c = arc_caps_for_name(buf);
+    if (!c) return 0;
+    if (c->kind == ARC_KIND_ZIP) return AV_ZIP;
+    if (c->kind == ARC_KIND_7Z) return AV_7Z;
+    if (c->kind == ARC_KIND_TGZ) return AV_TGZ;
+    if (c->kind == ARC_KIND_TAR) return AV_TAR;
+    if (c->label && strstr(c->label, "RAR")) return AV_RAR;
+    return AV_OTHER;
 }
 
 bool arcview_is_archive_name(const wchar_t *name) { return format_of(name, wcslen(name)) != 0; }
@@ -90,10 +89,21 @@ static uint64_t path_id(const wchar_t *p, size_t n) {
 uint64_t arcview_dir_id(const wchar_t *path) { return path_id(path, wcslen(path)); }
 
 static void free_ents(ArcView *v) {
-    for (int i = 0; i < v->count; i++) free(v->ents[i].path);
+    for (int i = 0; i < v->count; i++) {
+        free(v->ents[i].path);
+        free(v->ents[i].comment);
+        free(v->ents[i].link_target);
+    }
     free(v->ents);
     v->ents = NULL;
     v->count = v->cap = 0;
+    for (int i = 0; i < v->unsafe && i < v->unsafe_cap; i++) free(v->unsafe_list[i].path);
+    free(v->unsafe_list);
+    v->unsafe_list = NULL;
+    v->unsafe_cap = 0;
+    free((void *)v->info.comment);
+    memset(&v->info, 0, sizeof v->info);
+    v->has_info = false;
 }
 
 static void view_free(ArcView *v) {
@@ -117,6 +127,7 @@ static void start_list(ArcView *v) {
     arc_free(v->job);
     wipe(&v->trying);
     v->asking = v->wrong = false;
+    v->vault_idx = 0;
     stat_file(v->archive, &v->size, &v->mtime);
     ArcRequest r;
     memset(&r, 0, sizeof r);
@@ -178,7 +189,13 @@ void arcview_answer(ArcView *v, const wchar_t *password) {
 static void take_list(ArcView *v) {
     int n = 0;
     const ArcEntry *e = arc_items(v->job, &n);
+    const ArcInfo *info = arc_info(v->job);
     free_ents(v);
+    if (info) {
+        v->info = *info;
+        v->info.comment = info->comment ? wdup(info->comment, wcslen(info->comment)) : NULL;
+        v->has_info = true;
+    }
     v->unsafe = 0;
     v->any_encrypted = false;
     v->ents = n ? calloc((size_t)n, sizeof *v->ents) : NULL;
@@ -188,7 +205,20 @@ static void take_list(ArcView *v) {
     if (!rel) return;
     for (int i = 0; i < n; i++) {
         if (e[i].encrypted) v->any_encrypted = true;
-        if (!e[i].path || arc_path_check(e[i].path, rel, ARC_PATH_MAX_CHARS, NULL) != ARC_PATH_OK) {
+        ArcPath pc = e[i].path ? arc_path_check(e[i].path, rel, ARC_PATH_MAX_CHARS, NULL) : ARC_PATH_EMPTY;
+        if (pc != ARC_PATH_OK) {
+            if (v->unsafe < 64) {
+                if (v->unsafe == v->unsafe_cap) {
+                    int nc = v->unsafe_cap ? v->unsafe_cap * 2 : 16;
+                    AvUnsafe *nl = realloc(v->unsafe_list, (size_t)nc * sizeof *nl);
+                    if (nl) { v->unsafe_list = nl; v->unsafe_cap = nc; }
+                }
+                if (v->unsafe < v->unsafe_cap) {
+                    const wchar_t *raw = e[i].path ? e[i].path : L"(empty)";
+                    v->unsafe_list[v->unsafe].path = wdup(raw, wcslen(raw));
+                    v->unsafe_list[v->unsafe].check = (int)pc;
+                }
+            }
             v->unsafe++;
             continue;
         }
@@ -196,13 +226,23 @@ static void take_list(ArcView *v) {
         AvEntry *a = &v->ents[v->count];
         a->path = wdup(rel, len);
         if (!a->path) break;
+        if (e[i].comment && e[i].comment[0]) a->comment = wdup(e[i].comment, wcslen(e[i].comment));
+        if (e[i].link_target && e[i].link_target[0]) a->link_target = wdup(e[i].link_target, wcslen(e[i].link_target));
+        wcsncpy_s(a->method, 32, e[i].method, _TRUNCATE);
         a->id = path_id(rel, len);
         a->index = e[i].index;
         a->is_dir = e[i].is_dir;
         a->encrypted = e[i].encrypted;
+        a->has_crc = e[i].has_crc;
+        a->crc = e[i].crc;
+        a->link = e[i].link;
+        a->has_block = e[i].has_block;
+        a->block = e[i].block;
         a->size = e[i].size;
         a->pack_size = e[i].pack_size;
         a->mtime = e[i].mtime;
+        a->ctime = e[i].ctime;
+        a->atime = e[i].atime;
         v->count++;
     }
     free(rel);
@@ -257,6 +297,14 @@ void arcview_update(void) {
                 if (v->password && !q.wrong && !v->trying) {   /* the one that opened it before */
                     v->trying = wdup(v->password, wcslen(v->password));
                     arc_answer_password(v->job, v->password);
+                } else if (v->vault_idx < arc_vault_count()) {
+                    wchar_t pw[512];
+                    if (arc_vault_get(v->vault_idx++, pw, 512)) {
+                        wipe(&v->trying);
+                        v->trying = wdup(pw, wcslen(pw));
+                        arc_answer_password(v->job, pw);
+                        plat_secure_zero(pw, sizeof pw);
+                    }
                 } else {
                     v->asking = true;
                     v->wrong = q.wrong;
@@ -436,4 +484,49 @@ static int arcview_indices_sorted(ArcView *v, const wchar_t *inner, const uint64
     if (!count) { free(idx); return 0; }
     *out = idx;
     return count;
+}
+
+void arcview_stats(const ArcView *v, const wchar_t *inner, AvStats *out) {
+    memset(out, 0, sizeof *out);
+    if (!v || v->state != AV_READY) return;
+    size_t n = inner ? wcslen(inner) : 0;
+    for (int i = 0; i < v->count; i++) {
+        const AvEntry *e = &v->ents[i];
+        const wchar_t *rest;
+        if (!under(e, inner ? inner : L"", n, &rest)) continue;
+        if (e->is_dir) out->dirs++;
+        else {
+            out->files++;
+            out->total_size += e->size;
+            out->pack_size += e->pack_size;
+        }
+        if (e->encrypted) out->encrypted++;
+    }
+}
+
+bool arcview_smart_needs_dir(const ArcView *v) {
+    if (!v || v->state != AV_READY || v->count == 0) return false;
+    wchar_t first[256] = L"";
+    for (int i = 0; i < v->count; i++) {
+        const wchar_t *p = v->ents[i].path;
+        if (!p || !p[0]) continue;
+        const wchar_t *sep = wcschr(p, L'\\');
+        size_t len = sep ? (size_t)(sep - p) : wcslen(p);
+        if (len == 0) continue;
+        if (len >= 256) len = 255;
+        if (!first[0]) {
+            memcpy(first, p, len * sizeof(wchar_t));
+            first[len] = 0;
+        } else if (len != wcslen(first) || _wcsnicmp(first, p, len) != 0) {
+            return true;   /* more than one top-level item */
+        }
+    }
+    return false;
+}
+
+const AvEntry *arcview_entry_by_id(const ArcView *v, uint64_t id) {
+    if (!v || v->state != AV_READY) return NULL;
+    for (int i = 0; i < v->count; i++)
+        if (v->ents[i].id == id) return &v->ents[i];
+    return NULL;
 }

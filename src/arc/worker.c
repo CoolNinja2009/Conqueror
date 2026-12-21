@@ -150,17 +150,44 @@ static void on_progress(void *u, ArcPhase phase, uint64_t done, uint64_t total) 
     pb_free(&b);
 }
 
+static void on_info(void *u, const ArcInfo *info) {
+    (void)u;
+    PBuf b = { 0 };
+    pb_str(&b, info->format_name);
+    pb_str(&b, info->method);
+    pb_str(&b, info->comment);
+    pb_u32(&b, info->error_flags);
+    pb_u32(&b, info->warning_flags);
+    pb_u32(&b, info->volumes);
+    pb_u32(&b, (info->has_error ? 1u : 0u) | (info->solid ? 2u : 0u) |
+               (info->encrypted_headers ? 4u : 0u) | (info->is_volume ? 8u : 0u) |
+               (info->split ? 16u : 0u));
+    pb_u64(&b, info->phy_size);
+    pb_u64(&b, info->headers_size);
+    pb_u64(&b, info->offset);
+    send_frame(P_INFO, &b);
+    pb_free(&b);
+}
+
 static void on_entry(void *u, const ArcEntry *e) {
     (void)u;
     PBuf *b = &w.entries;
     pb_u32(b, e->index);
-    pb_u32(b, (e->is_dir ? 1u : 0u) | (e->encrypted ? 2u : 0u) | (e->link ? 4u : 0u));
+    pb_u32(b, (e->is_dir ? 1u : 0u) | (e->encrypted ? 2u : 0u) | (e->link ? 4u : 0u) |
+              (e->has_crc ? 8u : 0u) | (e->has_block ? 16u : 0u));
     pb_u64(b, e->size);
     pb_u64(b, e->pack_size);
     pb_u64(b, e->mtime);
+    pb_u64(b, e->ctime);
+    pb_u64(b, e->atime);
+    pb_u64(b, e->block);
     pb_u32(b, e->attrib);
+    pb_u32(b, e->crc);
     pb_u32(b, (uint32_t)e->check);
     pb_str(b, e->path);
+    pb_str(b, e->method);
+    pb_str(b, e->comment);
+    pb_str(b, e->link_target);
     w.entry_count++;
     if (b->n >= ENTRY_BATCH) flush_entries();
 }
@@ -194,6 +221,8 @@ static void send_done(const ArcResult *r) {
     pb_u32(&b, r->failed);
     pb_u64(&b, r->bytes_in);
     pb_u64(&b, r->bytes_out);
+    pb_u64(&b, r->comp_bps);
+    pb_u64(&b, r->decomp_bps);
     send_frame(P_DONE, &b);
     pb_free(&b);
 }
@@ -263,6 +292,7 @@ int main(void) {   /* a window program without a window: CMakeLists.txt gives th
     io.password = on_password;
     io.conflict = on_conflict;
     io.progress = on_progress;
+    io.info = on_info;
     io.entry = on_entry;
     io.item = on_item;
     io.cancelled = on_cancelled;

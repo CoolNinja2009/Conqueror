@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "../arcpath.h"
+#include "../arctools.h"
 #include "../ops.h"
 #include "../plat/plat.h"
 #include "arc7.h"
@@ -444,20 +445,44 @@ static int fmt(const wchar_t *name) { return arc7_format_by_name(name); }
 
 static bool is_stream_format(int f) {
     const Arc7Format *a = arc7_format(f);
-    return a && (!_wcsicmp(a->name, L"gzip") || !_wcsicmp(a->name, L"bzip2") || !_wcsicmp(a->name, L"xz"));
+    return a && (!_wcsicmp(a->name, L"gzip") || !_wcsicmp(a->name, L"bzip2") ||
+                 !_wcsicmp(a->name, L"xz") || !_wcsicmp(a->name, L"zstd") || !_wcsicmp(a->name, L"lzma"));
 }
 
 /* Formats to try for a file name, best first. */
 static int formats_for(const wchar_t *name, int *out, int cap) {
     int n = 0;
 #define TRY(x) do { int f_ = fmt(x); if (f_ >= 0 && n < cap) out[n++] = f_; } while (0)
-    if (ends_ci(name, L".zip")) TRY(L"zip");
+    if (ends_ci(name, L".zip") || ends_ci(name, L".jar") || ends_ci(name, L".apk") ||
+        ends_ci(name, L".xpi") || ends_ci(name, L".epub") || ends_ci(name, L".whl") || ends_ci(name, L".nupkg"))
+        TRY(L"zip");
     else if (ends_ci(name, L".7z")) TRY(L"7z");
     else if (ends_ci(name, L".tar")) TRY(L"tar");
     else if (ends_ci(name, L".tgz") || ends_ci(name, L".gz")) TRY(L"gzip");
     else if (ends_ci(name, L".tbz2") || ends_ci(name, L".bz2")) TRY(L"bzip2");
     else if (ends_ci(name, L".txz") || ends_ci(name, L".xz")) TRY(L"xz");
+    else if (ends_ci(name, L".tzst") || ends_ci(name, L".tar.zst") || ends_ci(name, L".zst")) TRY(L"zstd");
     else if (ends_ci(name, L".rar")) { TRY(L"Rar5"); TRY(L"Rar"); }
+    else if (ends_ci(name, L".wim") || ends_ci(name, L".swm") || ends_ci(name, L".esd")) TRY(L"wim");
+    else if (ends_ci(name, L".cab")) TRY(L"Cab");
+    else if (ends_ci(name, L".iso")) TRY(L"Iso");
+    else if (ends_ci(name, L".udf")) TRY(L"Udf");
+    else if (ends_ci(name, L".dmg")) TRY(L"Dmg");
+    else if (ends_ci(name, L".xar")) TRY(L"Xar");
+    else if (ends_ci(name, L".cpio")) TRY(L"Cpio");
+    else if (ends_ci(name, L".ar") || ends_ci(name, L".deb")) TRY(L"Ar");
+    else if (ends_ci(name, L".arj")) TRY(L"Arj");
+    else if (ends_ci(name, L".lzh") || ends_ci(name, L".lha")) TRY(L"Lzh");
+    else if (ends_ci(name, L".rpm")) TRY(L"Rpm");
+    else if (ends_ci(name, L".lzma")) TRY(L"lzma");
+    else if (ends_ci(name, L".z")) TRY(L"Z");
+    else if (ends_ci(name, L".chm")) TRY(L"Chm");
+    else if (ends_ci(name, L".vhd")) TRY(L"VHD");
+    else if (ends_ci(name, L".vhdx")) TRY(L"VHDX");
+    else if (ends_ci(name, L".vmdk")) TRY(L"VMDK");
+    else if (ends_ci(name, L".vdi")) TRY(L"VDI");
+    else if (ends_ci(name, L".squashfs")) TRY(L"SquashFS");
+    else if (ends_ci(name, L".cramfs")) TRY(L"CramFS");
 #undef TRY
     return n;
 }
@@ -698,7 +723,44 @@ static bool is_link(const Arc7Item *it) {
 
 /* ---- list and test ------------------------------------------------------------------------------------- */
 
-static void op_list(Job *j, Opened *o) {
+static void emit_info(Job *j, Opened *o, bool split) {
+    if (!j->io->info) return;
+    Arc7Info ai;
+    arc7_info(o->arc, &ai);
+    ArcInfo out;
+    memset(&out, 0, sizeof out);
+    if (o->outer && o->outer != o->arc) {
+        Arc7Info outer_info;
+        arc7_info(o->outer, &outer_info);
+        swprintf(out.format_name, 32, L"%ls+%ls", outer_info.format_name, ai.format_name);
+        out.phy_size = outer_info.phy_size;
+        arc7_info_free(&outer_info);
+    } else {
+        wcsncpy_s(out.format_name, 32, ai.format_name, _TRUNCATE);
+        out.phy_size = ai.phy_size;
+    }
+    wcsncpy_s(out.method, 96, ai.method, _TRUNCATE);
+    wchar_t *zip_cmt = NULL;
+    if (ai.comment && ai.comment[0]) out.comment = ai.comment;
+    else if (j->r->archive && arc_is_zip_ext(j->r->archive) && arc_zip_read_comment(j->r->archive, &zip_cmt, NULL))
+        out.comment = zip_cmt;
+    out.error_flags = ai.error_flags;
+    out.warning_flags = ai.warning_flags;
+    out.volumes = ai.volumes;
+    out.has_error = ai.has_error;
+    out.solid = ai.solid;
+    out.encrypted_headers = ai.encrypted_headers || j->have_pw;
+    out.is_volume = ai.is_volume;
+    out.split = split;
+    out.headers_size = ai.headers_size;
+    out.offset = ai.offset;
+    j->io->info(j->io->user, &out);
+    free(zip_cmt);
+    arc7_info_free(&ai);
+}
+
+static void op_list(Job *j, Opened *o, bool split) {
+    emit_info(j, o, split);
     uint32_t n = arc7_count(o->arc);
     for (uint32_t i = 0; i < n && !job_cancelled(j); i++) {
         Arc7Item it;
@@ -709,12 +771,21 @@ static void op_list(Job *j, Opened *o) {
         memset(&e, 0, sizeof e);
         e.index = i;
         e.path = p;
+        e.comment = it.comment;
+        e.link_target = it.link_target;
+        wcsncpy_s(e.method, 32, it.method, _TRUNCATE);
         e.is_dir = it.is_dir;
         e.encrypted = it.encrypted;
         e.link = is_link(&it);
+        e.has_crc = it.has_crc;
+        e.crc = it.crc;
+        e.has_block = it.has_block;
+        e.block = it.block;
         e.size = it.size;
         e.pack_size = it.pack_size;
         e.mtime = it.mtime;
+        e.ctime = it.ctime;
+        e.atime = it.atime;
         e.attrib = it.attrib;
         e.check = (int)arc_path_check(p, rel, sizeof rel / sizeof rel[0], NULL);
         if (j->io->entry) j->io->entry(j->io->user, &e);
@@ -881,6 +952,22 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
         }
         memmove(x->rel, x->rel + x->base_len + 1, (n - x->base_len) * sizeof(wchar_t));
     }
+    if ((j->r->include_mask && j->r->include_mask[0]) || (j->r->exclude_mask && j->r->exclude_mask[0])) {
+        if (!it.is_dir && !arc_filter_allows(j->r->include_mask, j->r->exclude_mask, x->rel)) {
+            report(j, index, p, ARC_ITEM_SKIPPED, ARC_WHY_NONE, 0);
+            arc7_item_free(&it);
+            return false;
+        }
+    }
+    if (j->r->path_mode == ARC_PATH_FLATTEN) {
+        if (it.is_dir) {
+            report(j, index, p, ARC_ITEM_SKIPPED, ARC_WHY_NONE, 0);
+            arc7_item_free(&it);
+            return false;
+        }
+        const wchar_t *lf = leaf_of(x->rel);
+        if (lf != x->rel) memmove(x->rel, lf, (wcslen(lf) + 1) * sizeof(wchar_t));
+    }
     if (it.is_dir) {
         if (make_folders(x, x->rel, true, &why, &detail)) report(j, index, p, ARC_ITEM_DONE, ARC_WHY_NONE, 0);
         else report(j, index, p, why == ARC_WHY_WIN32 ? ARC_ITEM_FAILED : ARC_ITEM_REFUSED, why, detail);
@@ -897,13 +984,23 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
     PlatStat old;
     wchar_t lf[LONGP];
     long_path(lf, LONGP, x->final);
-    if (plat_stat(lf, &old)) {
+    bool exists_now = plat_stat(lf, &old);
+    if (!exists_now && x->rule == ARC_RULE_FRESHEN) {
+        report(j, index, p, ARC_ITEM_SKIPPED, ARC_WHY_NONE, 0);
+        arc7_item_free(&it);
+        return false;
+    }
+    if (exists_now) {
         if (old.attrs & PLAT_ATTR_DIRECTORY) {
             report(j, index, p, ARC_ITEM_FAILED, ARC_WHY_WIN32, PLAT_ERR_ALREADY_EXISTS);
             arc7_item_free(&it);
             return false;
         }
         ArcRule rule = x->rule;
+        if (rule == ARC_RULE_OLDER || rule == ARC_RULE_FRESHEN) {
+            /* Replace only when the archive entry is strictly newer than the existing file on disk. */
+            rule = (it.has_mtime && it.mtime > old.written) ? ARC_RULE_REPLACE : ARC_RULE_SKIP;
+        }
         if (rule == ARC_RULE_ASK) {
             bool for_all = false;
             uint64_t osz = old.size;
@@ -967,7 +1064,16 @@ static void ex_end(void *u, uint32_t index, int result) {
     plat_file_close(x->h);
     x->h = NULL;
     if (result != ARC7_RES_OK || j->stop) {
-        plat_delete_file(lt);
+        bool keep = j->r->keep_broken && !j->stop &&
+                    (result == ARC7_RES_DATA_ERROR || result == ARC7_RES_CRC_ERROR || result == ARC7_RES_UNEXPECTED_END);
+        if (keep) {
+            long_path(lf, LONGP, x->final);
+            if (x->replace) plat_set_attrs(lf, PLAT_ATTR_NORMAL);
+            plat_set_attrs(lt, PLAT_ATTR_NORMAL);
+            plat_move(lt, lf, PLAT_MOVE_WRITE_THROUGH | (x->replace ? PLAT_MOVE_REPLACE : 0));
+        } else {
+            plat_delete_file(lt);
+        }
         if (result == ARC7_RES_WRONG_PASSWORD ||
             (x->encrypted && j->have_pw && (result == ARC7_RES_DATA_ERROR || result == ARC7_RES_CRC_ERROR)))
             job_stop(j, STOP_WRONG_PW, 0);
@@ -1130,18 +1236,28 @@ static ArcStatus walk_in(Job *j, List *l, const wchar_t *disk, const wchar_t *na
         report(j, (uint32_t)l->n, name, ARC_ITEM_REFUSED, ARC_WHY_LINK, 0);
         return ARC_OK;
     }
-    NewItem *it = list_add(l);
-    if (!it) return ARC_IO;
-    it->path = wdup(name);
-    it->disk = wdup(disk);
-    it->props = true;
-    it->is_dir = (d.attrs & PLAT_ATTR_DIRECTORY) != 0;
-    it->size = it->is_dir ? 0 : d.size;
-    it->mtime = d.written;
-    it->attrib = d.attrs & (PLAT_ATTR_READONLY | PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM | PLAT_ATTR_ARCHIVE |
-                            PLAT_ATTR_DIRECTORY);
-    if (!it->path || !it->disk) return ARC_IO;
-    if (!it->is_dir) return ARC_OK;
+    bool is_dir = (d.attrs & PLAT_ATTR_DIRECTORY) != 0;
+    if (!is_dir && ((j->r->include_mask && j->r->include_mask[0]) || (j->r->exclude_mask && j->r->exclude_mask[0]))) {
+        if (!arc_filter_allows(j->r->include_mask, j->r->exclude_mask, name)) return ARC_OK;
+    }
+    if (is_dir && j->r->exclude_mask && j->r->exclude_mask[0] && arc_mask_match(j->r->exclude_mask, name, false))
+        return ARC_OK;
+    if (is_dir && j->r->path_mode == ARC_PATH_FLATTEN) {
+        /* Skip directory entry itself; walk its files directly into archive root. */
+    } else {
+        NewItem *it = list_add(l);
+        if (!it) return ARC_IO;
+        it->path = wdup(j->r->path_mode == ARC_PATH_FLATTEN ? leaf_of(name) : name);
+        it->disk = wdup(disk);
+        it->props = true;
+        it->is_dir = is_dir;
+        it->size = is_dir ? 0 : d.size;
+        it->mtime = d.written;
+        it->attrib = d.attrs & (PLAT_ATTR_READONLY | PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM | PLAT_ATTR_ARCHIVE |
+                                PLAT_ATTR_DIRECTORY);
+        if (!it->path || !it->disk) return ARC_IO;
+        if (!is_dir) return ARC_OK;
+    }
     join(pattern, LONGP, lp, L"*");
     PlatDir *f = plat_dir_open(pattern, PLAT_DIR_PATTERN | PLAT_DIR_LARGE_FETCH);
     if (!f) {
@@ -1327,7 +1443,9 @@ static ArcStatus op_create(Job *j) {
         j->res->refusal = ARC_REFUSE_DEST;
         return ARC_REFUSED;
     }
-    if (r->password && (r->kind == ARC_KIND_TAR || r->kind == ARC_KIND_TGZ)) {
+    bool is_tar_stream = r->kind == ARC_KIND_TGZ || r->kind == ARC_KIND_TBZ2 || r->kind == ARC_KIND_TXZ;
+    bool is_single_stream = r->kind == ARC_KIND_GZIP || r->kind == ARC_KIND_BZIP2 || r->kind == ARC_KIND_XZ;
+    if (r->password && r->kind != ARC_KIND_ZIP && r->kind != ARC_KIND_7Z) {
         j->res->refusal = ARC_REFUSE_FORMAT;
         return ARC_REFUSED;
     }
@@ -1353,7 +1471,7 @@ static ArcStatus op_create(Job *j) {
 
     uint32_t level = (uint32_t)(r->level < 0 ? 5 : r->level > 9 ? 9 : r->level);
     /* the method: one of the format's own, and a size only where the method has one */
-    static const wchar_t *const method_names[] = { NULL, L"LZMA2", L"LZMA", L"PPMd", L"BZip2", L"Deflate", L"Deflate64" };
+    static const wchar_t *const method_names[] = { NULL, L"LZMA2", L"LZMA", L"PPMd", L"BZip2", L"Deflate", L"Deflate64", L"ZSTD" };
     const wchar_t *method = NULL;
     bool has_dict = false;
     if (r->method != ARC_METHOD_AUTO && level > 0) {
@@ -1366,7 +1484,8 @@ static ArcStatus op_create(Job *j) {
     if (r->dict_log && level > 0) {
         ArcMethod m = r->method != ARC_METHOD_AUTO ? r->method : r->kind == ARC_KIND_7Z ? ARC_METHOD_LZMA2 : ARC_METHOD_DEFLATE;
         int hi = m == ARC_METHOD_PPMD && r->kind == ARC_KIND_ZIP ? 28 : 29;   /* ZIP's PPMd takes 1 to 256 MB */
-        has_dict = m == ARC_METHOD_LZMA2 || m == ARC_METHOD_LZMA || m == ARC_METHOD_PPMD;
+        has_dict = (r->kind == ARC_KIND_ZIP || r->kind == ARC_KIND_7Z) &&
+                   (m == ARC_METHOD_LZMA2 || m == ARC_METHOD_LZMA || m == ARC_METHOD_PPMD);
         if (!has_dict || r->dict_log < 20 || r->dict_log > hi) {
             list_free(&l);
             j->res->refusal = ARC_REFUSE_FORMAT;
@@ -1375,7 +1494,7 @@ static ArcStatus op_create(Job *j) {
     }
 
     j->encrypt_new = r->password;
-    Arc7Prop props[10];
+    Arc7Prop props[18];
     int np = 0;
     VolOut vo;
     memset(&vo, 0, sizeof vo);
@@ -1388,59 +1507,101 @@ static ArcStatus op_create(Job *j) {
             bool ppmd = r->method == ARC_METHOD_PPMD;
             np = add_prop(props, np, ppmd ? L"mem" : L"d", 0, (uint32_t)r->dict_log, NULL, false);   /* a power of two */
         }
+        if (r->word_size > 0 && level > 0) np = add_prop(props, np, L"fb", 0, (uint32_t)r->word_size, NULL, false);
+        if (r->kind == ARC_KIND_7Z && r->match_finder && r->match_finder[0] && level > 0)
+            np = add_prop(props, np, L"mf", 1, 0, r->match_finder, false);
         if (r->threads > 0) np = add_prop(props, np, L"mt", 0, (uint32_t)r->threads, NULL, false);
         if (r->kind == ARC_KIND_7Z) {
-            np = add_prop(props, np, L"s", 2, 0, NULL, r->solid);
+            if (r->solid && r->solid_block && r->solid_block[0])
+                np = add_prop(props, np, L"s", 1, 0, r->solid_block, false);
+            else
+                np = add_prop(props, np, L"s", 2, 0, NULL, r->solid);
+            if (r->keep_ctime) np = add_prop(props, np, L"tc", 2, 0, NULL, true);
+            if (r->keep_atime) np = add_prop(props, np, L"ta", 2, 0, NULL, true);
             if (r->password) np = add_prop(props, np, L"he", 2, 0, NULL, r->encrypt_headers);
-        } else if (r->password) {
-            np = add_prop(props, np, L"em", 1, 0, L"AES256", false);
+        } else {
+            if (r->keep_ctime) np = add_prop(props, np, L"tc", 2, 0, NULL, true);
+            if (r->keep_atime) np = add_prop(props, np, L"ta", 2, 0, NULL, true);
+            if (r->password) {
+                const wchar_t *em = r->enc_mode == ARC_ENC_AES192 ? L"AES192"
+                                  : r->enc_mode == ARC_ENC_AES128 ? L"AES128"
+                                  : r->enc_mode == ARC_ENC_ZIPCRYPTO ? L"ZipCrypto"
+                                  : L"AES256";
+                np = add_prop(props, np, L"em", 1, 0, em, false);
+            }
         }
         st = write_archive(j, NULL, format, props, np, &l, final, r->volume_size, &vo);
     } else if (r->kind == ARC_KIND_TAR) {
         st = write_archive(j, NULL, fmt(L"tar"), NULL, 0, &l, final, r->volume_size, &vo);
-    } else if (r->kind == ARC_KIND_TGZ) {
-        /* the tar first, as a temporary file that is deleted on publish, then one gzip stream of it */
-        wchar_t tar[LONGP];
-        swprintf(tar, LONGP, L"%ls.conq-%08x-inner.tar", final, j->tag);
-        VolOut tv;
-        st = write_archive(j, NULL, fmt(L"tar"), NULL, 0, &l, tar, 0, &tv);
-        if (st == ARC_OK && tv.n == 1) {
-            Pair *tp = &j->pairs[tv.pair[0]];
-            free(tp->final);
-            tp->final = NULL;   /* the inner tar: delete it, never publish it */
-            job_journal(j, 1);
-            List g = { 0 };
-            NewItem *it = list_add(&g);
-            wchar_t inner[PLAT_PATH_MAX];
-            swprintf(inner, PLAT_PATH_MAX, L"%ls", leaf_of(final));
-            wchar_t *dot = wcsrchr(inner, L'.');
-            if (dot && !_wcsicmp(dot, L".tgz")) wcscpy_s(dot, PLAT_PATH_MAX - (size_t)(dot - inner), L".tar");
-            else if (dot && !_wcsicmp(dot, L".gz")) *dot = 0;
-            if (!ends_ci(inner, L".tar")) wcscat_s(inner, PLAT_PATH_MAX, L".tar");
-            if (it) {
-                it->path = wdup(inner);
-                it->disk = wdup(tp->temp);
-                it->props = true;
-                it->size = tv.size;
-                it->mtime = l.v[0].mtime;
-                if (!it->path || !it->disk) st = ARC_IO;
-            } else st = ARC_IO;
-            if (st == ARC_OK) {
+    } else if (r->kind == ARC_KIND_WIM) {
+        int wf = fmt(L"wim");
+        if (wf < 0) { st = ARC_REFUSED; j->res->refusal = ARC_REFUSE_FORMAT; }
+        else st = write_archive(j, NULL, wf, NULL, 0, &l, final, 0, &vo);
+    } else if (is_single_stream) {
+        if (l.n != 1 || l.v[0].is_dir) { st = ARC_REFUSED; j->res->refusal = ARC_REFUSE_FORMAT; }
+        else {
+            const wchar_t *fn = r->kind == ARC_KIND_GZIP ? L"gzip" : r->kind == ARC_KIND_BZIP2 ? L"bzip2" : L"xz";
+            int sf = fmt(fn);
+            if (sf < 0) { st = ARC_REFUSED; j->res->refusal = ARC_REFUSE_FORMAT; }
+            else {
                 np = add_prop(props, np, L"x", 0, level, NULL, false);
-                uint64_t keep_in = j->res->bytes_in;
-                st = write_archive(j, NULL, fmt(L"gzip"), props, np, &g, final, r->volume_size, &vo);
-                j->res->bytes_in = keep_in;
+                if (r->kind == ARC_KIND_XZ && r->threads > 0) np = add_prop(props, np, L"mt", 0, (uint32_t)r->threads, NULL, false);
+                st = write_archive(j, NULL, sf, props, np, &l, final, 0, &vo);
             }
-            list_free(&g);
-        } else if (st == ARC_OK) st = ARC_BROKEN;
-        free(tv.h);
-        free(tv.pair);
+        }
+    } else if (is_tar_stream) {
+        const wchar_t *fn = r->kind == ARC_KIND_TGZ ? L"gzip" : r->kind == ARC_KIND_TBZ2 ? L"bzip2" : L"xz";
+        const wchar_t *short_ext = r->kind == ARC_KIND_TGZ ? L".tgz" : r->kind == ARC_KIND_TBZ2 ? L".tbz2" : L".txz";
+        const wchar_t *long_ext = r->kind == ARC_KIND_TGZ ? L".gz" : r->kind == ARC_KIND_TBZ2 ? L".bz2" : L".xz";
+        int sf = fmt(fn);
+        if (sf < 0) { st = ARC_REFUSED; j->res->refusal = ARC_REFUSE_FORMAT; }
+        else {
+            /* the tar first, as a temporary file that is deleted on publish, then one compressed stream of it */
+            wchar_t tar[LONGP];
+            swprintf(tar, LONGP, L"%ls.conq-%08x-inner.tar", final, j->tag);
+            VolOut tv;
+            st = write_archive(j, NULL, fmt(L"tar"), NULL, 0, &l, tar, 0, &tv);
+            if (st == ARC_OK && tv.n == 1) {
+                Pair *tp = &j->pairs[tv.pair[0]];
+                free(tp->final);
+                tp->final = NULL;   /* the inner tar: delete it, never publish it */
+                job_journal(j, 1);
+                List g = { 0 };
+                NewItem *it = list_add(&g);
+                wchar_t inner[PLAT_PATH_MAX];
+                swprintf(inner, PLAT_PATH_MAX, L"%ls", leaf_of(final));
+                wchar_t *dot = wcsrchr(inner, L'.');
+                if (dot && !_wcsicmp(dot, short_ext)) wcscpy_s(dot, PLAT_PATH_MAX - (size_t)(dot - inner), L".tar");
+                else if (dot && !_wcsicmp(dot, long_ext)) *dot = 0;
+                if (!ends_ci(inner, L".tar")) wcscat_s(inner, PLAT_PATH_MAX, L".tar");
+                if (it) {
+                    it->path = wdup(inner);
+                    it->disk = wdup(tp->temp);
+                    it->props = true;
+                    it->size = tv.size;
+                    it->mtime = l.v[0].mtime;
+                    if (!it->path || !it->disk) st = ARC_IO;
+                } else st = ARC_IO;
+                if (st == ARC_OK) {
+                    np = add_prop(props, np, L"x", 0, level, NULL, false);
+                    if (r->kind == ARC_KIND_TXZ && r->threads > 0) np = add_prop(props, np, L"mt", 0, (uint32_t)r->threads, NULL, false);
+                    uint64_t keep_in = j->res->bytes_in;
+                    st = write_archive(j, NULL, sf, props, np, &g, final, r->volume_size, &vo);
+                    j->res->bytes_in = keep_in;
+                }
+                list_free(&g);
+            } else if (st == ARC_OK) st = ARC_BROKEN;
+            free(tv.h);
+            free(tv.pair);
+        }
     } else {
         st = ARC_REFUSED;
         j->res->refusal = ARC_REFUSE_FORMAT;
     }
     if (st == ARC_OK) st = verify(j, &vo, final, expect);   /* the final name decides the format */
     if (st == ARC_OK) st = publish(j, final, r->volume_size, vo.n);
+    if (st == ARC_OK && r->kind == ARC_KIND_ZIP && !r->volume_size && r->comment && r->comment[0])
+        arc_zip_set_comment(final, r->comment, NULL);
     if (st == ARC_OK) {
         for (int i = 0; i < l.n; i++) report(j, (uint32_t)i, l.v[i].path, ARC_ITEM_DONE, ARC_WHY_NONE, 0);
         st = j->res->refused ? ARC_PARTIAL : ARC_OK;
@@ -1572,8 +1733,20 @@ static ArcStatus op_update(Job *j) {
                 if (b2 != a2 && !_wcsicmp(l.v[a2].path, l.v[b2].path)) { st = ARC_EXISTS; break; }
     /* the added items replace old items with the same path */
     int first_new = l.n;
-    for (int e = 0; st == ARC_OK && e < ne; e++)
+    for (int e = 0; st == ARC_OK && e < ne; e++) {
         if (r->edits[e].edit == ARC_EDIT_ADD) st = walk(j, &l, r->edits[e].disk, epath[e]);
+        else if (r->edits[e].edit == ARC_EDIT_MKDIR) {
+            NewItem *ni = list_add(&l);
+            if (!ni || !(ni->path = wdup(epath[e]))) st = ARC_IO;
+            else {
+                ni->props = true;
+                ni->is_dir = true;
+                ni->disk = wdup(L"");   /* non-NULL triggers new_data=1, empty_read for tar */
+                ni->attrib = PLAT_ATTR_DIRECTORY;
+                if (!ni->disk) st = ARC_IO;
+            }
+        }
+    }
     for (int a2 = first_new; st == ARC_OK && a2 < l.n; a2++)
         for (int b2 = 0; b2 < first_new; b2++)
             if (l.v[b2].path && !wcscmp(l.v[a2].path, l.v[b2].path)) {
@@ -1613,13 +1786,243 @@ static ArcStatus op_update(Job *j) {
     return st;
 }
 
+/* ---- convert, repair, split, combine, comment, benchmark ----------------------------------------------- */
+
+static void tool_progress(void *u, uint64_t done, uint64_t total) {
+    Job *j = u;
+    if (j->io->progress) j->io->progress(j->io->user, j->phase, done, total);
+}
+
+static bool tool_cancelled(void *u) {
+    Job *j = u;
+    return job_cancelled(j);
+}
+
+static ArcStatus op_convert(Job *j) {
+    const ArcRequest *r = j->r;
+    if (!r->archive || !r->dest) { j->res->refusal = ARC_REFUSE_DEST; return ARC_REFUSED; }
+    wchar_t tmpdir[PLAT_PATH_MAX], stage[LONGP];
+    if (!plat_temp_dir(tmpdir, PLAT_PATH_MAX)) return ARC_IO;
+    swprintf(stage, LONGP, L"%lsconq-conv-%08x", tmpdir, j->tag);
+    if (!plat_make_dir(stage)) { j->res->error = plat_last_error(); return ARC_IO; }
+
+    /* Step 1: extract source archive into stage */
+    Opened o;
+    ArcStatus st = open_request(j, &o, NULL);
+    if (st == ARC_OK) {
+        ArcRequest ex_r = *r;
+        ex_r.op = ARC_OP_EXTRACT;
+        ex_r.dest = stage;
+        ex_r.base = NULL;
+        ex_r.indices = NULL;
+        ex_r.index_count = 0;
+        ex_r.rule = ARC_RULE_REPLACE;
+        ex_r.path_mode = ARC_PATH_RELATIVE;
+        ex_r.include_mask = NULL;
+        ex_r.exclude_mask = NULL;
+        const ArcRequest *keep = j->r;
+        j->r = &ex_r;
+        st = op_extract(j, &o);
+        j->r = keep;
+        close_opened(&o);
+    }
+    if (st != ARC_OK && st != ARC_PARTIAL) {
+        plat_delete_tree_quiet(stage);
+        return st;
+    }
+
+    /* Step 2: gather extracted top-level entries and create target archive at r->dest */
+    wchar_t pat[LONGP];
+    join(pat, LONGP, stage, L"*");
+    PlatDir *d = plat_dir_open(pat, PLAT_DIR_PATTERN | PLAT_DIR_LARGE_FETCH);
+    if (!d) { plat_delete_tree_quiet(stage); j->res->error = plat_last_error(); return ARC_IO; }
+    ArcSource *srcs = NULL;
+    int ns = 0, cap = 0;
+    PlatDirEntry fd;
+    while (plat_dir_next(d, &fd)) {
+        if (!wcscmp(fd.name, L".") || !wcscmp(fd.name, L"..")) continue;
+        if (ns == cap) {
+            int nc = cap ? cap * 2 : 32;
+            ArcSource *p = realloc(srcs, (size_t)nc * sizeof *p);
+            if (!p) break;
+            srcs = p;
+            cap = nc;
+        }
+        wchar_t full[LONGP];
+        join(full, LONGP, stage, fd.name);
+        srcs[ns].disk = wdup(full);
+        srcs[ns].name = wdup(fd.name);
+        if (srcs[ns].disk && srcs[ns].name) ns++;
+    }
+    plat_dir_close(d);
+
+    ArcStatus cst = ARC_REFUSED;
+    if (ns > 0) {
+        ArcRequest cr = *r;
+        cr.op = ARC_OP_CREATE;
+        cr.archive = r->dest;
+        cr.sources = srcs;
+        cr.source_count = ns;
+        cr.rule = r->rule == ARC_RULE_REPLACE ? ARC_RULE_REPLACE : ARC_RULE_ASK;
+        cr.include_mask = NULL;
+        cr.exclude_mask = NULL;
+        const ArcRequest *keep = j->r;
+        uint32_t keep_done = j->res->done;
+        j->res->done = 0;
+        j->r = &cr;
+        cst = op_create(j);
+        j->r = keep;
+        if (cst != ARC_OK && cst != ARC_PARTIAL) j->res->done = keep_done;
+    } else {
+        j->res->refusal = ARC_REFUSE_DEST;
+    }
+    for (int i = 0; i < ns; i++) { free((void *)srcs[i].disk); free((void *)srcs[i].name); }
+    free(srcs);
+    plat_delete_tree_quiet(stage);
+    return cst;
+}
+
+static ArcStatus op_repair_zip(Job *j) {
+    const ArcRequest *r = j->r;
+    if (!r->archive || !r->dest) { j->res->refusal = ARC_REFUSE_DEST; return ARC_REFUSED; }
+    j->phase = ARC_PHASE_READ;
+    ArcRepairResult rr = arc_zip_repair(r->archive, r->dest, tool_progress, tool_cancelled, j);
+    if (j->stop == STOP_CANCEL) return ARC_CANCELLED;
+    if (!rr.ok) {
+        j->res->error = rr.error;
+        return rr.error == PLAT_ERR_FILE_CORRUPT || rr.error == PLAT_ERR_BAD_FORMAT ? ARC_BROKEN : ARC_IO;
+    }
+    j->res->done = rr.recovered;
+    j->res->skipped = rr.skipped;
+    j->res->bytes_out = rr.bytes_out;
+    return rr.skipped ? ARC_PARTIAL : ARC_OK;
+}
+
+static ArcStatus op_split(Job *j) {
+    const ArcRequest *r = j->r;
+    if (!r->archive || !r->dest || r->volume_size < 1024) { j->res->refusal = ARC_REFUSE_DEST; return ARC_REFUSED; }
+    j->phase = ARC_PHASE_COMPRESS;
+    ArcSplitResult sr = arc_file_split(r->archive, r->dest, r->volume_size, tool_progress, tool_cancelled, j);
+    if (sr.cancelled || j->stop == STOP_CANCEL) return ARC_CANCELLED;
+    if (!sr.ok) { j->res->error = sr.error; return ARC_IO; }
+    j->res->done = sr.parts;
+    j->res->bytes_in = sr.bytes;
+    j->res->bytes_out = sr.bytes;
+    return ARC_OK;
+}
+
+static ArcStatus op_combine(Job *j) {
+    const ArcRequest *r = j->r;
+    if (!r->archive || !r->dest) { j->res->refusal = ARC_REFUSE_DEST; return ARC_REFUSED; }
+    j->phase = ARC_PHASE_READ;
+    ArcSplitResult sr = arc_file_combine(r->archive, r->dest, tool_progress, tool_cancelled, j);
+    if (sr.cancelled || j->stop == STOP_CANCEL) return ARC_CANCELLED;
+    if (!sr.ok) { j->res->error = sr.error; return ARC_IO; }
+    j->res->done = sr.parts;
+    j->res->bytes_in = sr.bytes;
+    j->res->bytes_out = sr.bytes;
+    return ARC_OK;
+}
+
+static ArcStatus op_set_comment(Job *j) {
+    const ArcRequest *r = j->r;
+    if (!r->archive || !arc_is_zip_ext(r->archive)) { j->res->refusal = ARC_REFUSE_FORMAT; return ARC_REFUSED; }
+    uint32_t err = 0;
+    if (!arc_zip_set_comment(r->archive, r->comment, &err)) {
+        j->res->error = err;
+        return err == PLAT_ERR_BAD_FORMAT ? ARC_BROKEN : ARC_IO;
+    }
+    j->res->done = 1;
+    return ARC_OK;
+}
+
+static ArcStatus op_benchmark(Job *j) {
+    /* Benchmark real 7z LZMA2 compression & decompression throughput on a deterministic 4 MiB sample file. */
+    const uint32_t bench_size = 4u << 20;
+    wchar_t tmpdir[PLAT_PATH_MAX], src_path[LONGP], arc_path[LONGP];
+    if (!plat_temp_dir(tmpdir, PLAT_PATH_MAX)) return ARC_IO;
+    swprintf(src_path, LONGP, L"%lsconq-bench-%08x.bin", tmpdir, j->tag);
+    swprintf(arc_path, LONGP, L"%lsconq-bench-%08x.7z", tmpdir, j->tag);
+
+    PlatFile *f = plat_file_open(src_path, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
+    if (!f) { j->res->error = plat_last_error(); return ARC_IO; }
+    uint8_t chunk[65536];
+    uint32_t seed = 0x12345678u;
+    for (uint32_t off = 0; off < bench_size; off += sizeof chunk) {
+        /* Mix repetitive text-like bytes with LCG entropy (~2:1 compressible like real workloads) */
+        for (size_t i = 0; i < sizeof chunk; i++) {
+            seed = seed * 1664525u + 1013904223u;
+            chunk[i] = (i & 3) == 0 ? (uint8_t)(seed >> 24) : (uint8_t)('a' + ((seed >> 16) % 26));
+        }
+        uint32_t w = 0;
+        plat_file_write(f, chunk, sizeof chunk, &w);
+    }
+    plat_file_close(f);
+
+    /* Compress */
+    j->phase = ARC_PHASE_COMPRESS;
+    uint64_t t0 = plat_ticks_ms();
+    ArcSource src = { src_path, L"bench.bin" };
+    ArcRequest cr;
+    memset(&cr, 0, sizeof cr);
+    cr.op = ARC_OP_CREATE;
+    cr.archive = arc_path;
+    cr.kind = ARC_KIND_7Z;
+    cr.level = 5;
+    cr.threads = j->r->threads;
+    cr.rule = ARC_RULE_REPLACE;
+    cr.sources = &src;
+    cr.source_count = 1;
+    const ArcRequest *keep = j->r;
+    j->r = &cr;
+    ArcStatus st = op_create(j);
+    uint64_t comp_ms = plat_ticks_ms() - t0;
+    if (comp_ms == 0) comp_ms = 1;
+    j->r = keep;
+
+    /* Decompress (test) */
+    uint64_t decomp_ms = 1;
+    if (st == ARC_OK) {
+        j->phase = ARC_PHASE_VERIFY;
+        t0 = plat_ticks_ms();
+        Opened o;
+        ArcRequest tr;
+        memset(&tr, 0, sizeof tr);
+        tr.op = ARC_OP_TEST;
+        tr.archive = arc_path;
+        j->r = &tr;
+        st = open_request(j, &o, NULL);
+        if (st == ARC_OK) {
+            st = test_items(j, &o, NULL, 0);
+            close_opened(&o);
+        }
+        decomp_ms = plat_ticks_ms() - t0;
+        if (decomp_ms == 0) decomp_ms = 1;
+        j->r = keep;
+    }
+
+    plat_delete_file(arc_path);
+    plat_delete_file(src_path);
+    if (st == ARC_OK) {
+        j->res->bytes_in = bench_size;
+        j->res->comp_bps = (uint64_t)bench_size * 1000ull / comp_ms;
+        j->res->decomp_bps = (uint64_t)bench_size * 1000ull / decomp_ms;
+        j->res->done = 1;
+    }
+    return st;
+}
+
 /* ---- the run ------------------------------------------------------------------------------------------- */
 
 bool arc_engine_load(const wchar_t *dll_path) { return arc7_load(dll_path); }
 
 void arc_engine_run(const ArcRequest *r, const ArcIO *io, bool wrong_password, ArcResult *out) {
     memset(out, 0, sizeof *out);
-    if (!arc7_format_count()) { out->status = ARC_NOT_AVAILABLE; return; }
+    if (!arc7_format_count() && r->op != ARC_OP_REPAIR_ZIP && r->op != ARC_OP_SPLIT &&
+        r->op != ARC_OP_COMBINE && r->op != ARC_OP_SET_COMMENT) {
+        out->status = ARC_NOT_AVAILABLE;
+        return;
+    }
     Job *j = calloc(1, sizeof *j);
     if (!j) { out->status = ARC_IO; out->error = PLAT_ERR_NOT_ENOUGH_MEMORY; return; }
     j->r = r;
@@ -1630,13 +2033,23 @@ void arc_engine_run(const ArcRequest *r, const ArcIO *io, bool wrong_password, A
     ArcStatus st;
     if (r->op == ARC_OP_CREATE) st = op_create(j);
     else if (r->op == ARC_OP_UPDATE) st = op_update(j);
+    else if (r->op == ARC_OP_CONVERT) st = op_convert(j);
+    else if (r->op == ARC_OP_REPAIR_ZIP) st = op_repair_zip(j);
+    else if (r->op == ARC_OP_SPLIT) st = op_split(j);
+    else if (r->op == ARC_OP_COMBINE) st = op_combine(j);
+    else if (r->op == ARC_OP_SET_COMMENT) st = op_set_comment(j);
+    else if (r->op == ARC_OP_BENCHMARK) st = op_benchmark(j);
     else if (!r->archive) st = ARC_PROTOCOL;
     else {
         Opened o;
-        st = open_request(j, &o, NULL);
+        bool split = false;
+        st = open_request(j, &o, &split);
         if (st == ARC_OK) {
             if (r->op == ARC_OP_LIST) {
-                op_list(j, &o);
+                op_list(j, &o, split);
+                st = j->stop ? ARC_CANCELLED : ARC_OK;
+            } else if (r->op == ARC_OP_INFO) {
+                emit_info(j, &o, split);
                 st = j->stop ? ARC_CANCELLED : ARC_OK;
             } else if (r->op == ARC_OP_TEST) {
                 st = test_items(j, &o, r->indices, r->indices ? r->index_count : 0);

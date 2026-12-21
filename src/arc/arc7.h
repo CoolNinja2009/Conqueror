@@ -64,17 +64,25 @@ typedef struct Arc7Common {
 
 typedef struct Arc7Item {
     wchar_t *path;            /* malloc'd copy; NULL when the archive has no name for it */
+    wchar_t *comment;         /* malloc'd copy; NULL when none */
+    wchar_t *link_target;     /* malloc'd copy; NULL when not a link */
+    wchar_t method[32];       /* "LZMA2:24", "Deflate", "AES-256", etc. */
+    wchar_t host_os[32];
     bool is_dir, encrypted, link, alt_stream, anti;
-    bool has_size, has_mtime, has_attrib, has_posix;
-    uint64_t size, pack_size;
-    uint64_t mtime;           /* FILETIME */
-    uint32_t attrib, posix_mode;
+    bool has_size, has_mtime, has_ctime, has_atime, has_attrib, has_posix, has_crc, has_block;
+    uint64_t size, pack_size, block;
+    uint64_t mtime, ctime, atime; /* FILETIME */
+    uint32_t attrib, posix_mode, crc;
 } Arc7Item;
 
 typedef struct Arc7Info {
     uint32_t error_flags, warning_flags, volumes;
     bool has_error;           /* kpidError text was present */
-    uint64_t phy_size;
+    bool solid, encrypted_headers, is_volume;
+    uint64_t phy_size, headers_size, offset;
+    wchar_t format_name[32];
+    wchar_t method[96];
+    wchar_t *comment;         /* malloc'd copy; free with arc7_info_free */
 } Arc7Info;
 
 typedef struct Arc7 Arc7;
@@ -96,6 +104,7 @@ uint32_t arc7_count(Arc7 *a);
 bool arc7_item(Arc7 *a, uint32_t index, Arc7Item *item);
 void arc7_item_free(Arc7Item *item);
 void arc7_info(Arc7 *a, Arc7Info *info);
+void arc7_info_free(Arc7Info *info);
 
 /* Extract or test. begin: for an item, give a sink (return true) or skip it (false); in test mode the sink is
  * not used. end: the result of the item (ARC7_RES_*). indices NULL: all items. */

@@ -9,6 +9,7 @@
  * The menu is ours, drawn in the app's glass; the shell's opens after ours has closed, from the next frame,
  * so the two never show at once. Keys: Up/Down, Enter, Esc. Shift+F10 opens the item menu. */
 #include "app.h"
+#include "arctools.h"
 #include "plat/plat_ui.h"
 #include "ui_commands.h"
 #include "ui_safety.h"
@@ -319,16 +320,39 @@ static void archive_menu(Tab *t) {
         ui_cmd(UC_ARC_EXTRACT_SEL, t);
         return;
     }
+    if (items && row("cx_arc_sel_h", IC_DOWNLOAD, "Extract selected here", "", ui_arc_can_extract(t, true))) {
+        close_menu();
+        ui_arc_extract_sel_here(t);
+        return;
+    }
     if (items) sep();
     if (row("cx_arc_all", IC_DOWNLOAD, "Extract all\xE2\x80\xA6", "", ui_arc_can_extract(t, false))) {
         close_menu();
         ui_cmd(UC_ARC_EXTRACT, t);
         return;
     }
+    if (row("cx_arc_here", IC_DOWNLOAD, "Extract here", "", ui_arc_can_extract(t, false))) {
+        close_menu();
+        ui_cmd(UC_ARC_EXTRACT_HERE, t);
+        return;
+    }
+    if (row("cx_arc_to", IC_FOLDER, "Extract to subfolder", "", ui_arc_can_extract(t, false))) {
+        close_menu();
+        ui_cmd(UC_ARC_EXTRACT_TO, t);
+        return;
+    }
+    if (row("cx_arc_smart", IC_DOWNLOAD, "Smart extract", "", ui_arc_can_extract(t, false))) {
+        close_menu();
+        ui_cmd(UC_ARC_EXTRACT_SMART, t);
+        return;
+    }
     if (row("cx_arc_test", IC_CHECK, "Test integrity", "", ui_arc_can_test(t))) { close_menu(); ui_cmd(UC_ARC_TEST, t); return; }
+    if (row("cx_arc_info", IC_INFO, "Archive info\xE2\x80\xA6", "", ui_arc_ready(t))) { close_menu(); ui_cmd(UC_ARC_INFO, t); return; }
+    if (row("cx_arc_pw", IC_LOCK, "Session passwords\xE2\x80\xA6", "", true)) { close_menu(); ui_cmd(UC_ARC_PASSWORDS, t); return; }
     if (ui_arc_can_change(t)) {
         sep();
         if (!items && row("cx_arc_add", IC_ADD, "Add files\xE2\x80\xA6", "", true)) { close_menu(); ui_cmd(UC_ARC_ADD, t); return; }
+        if (!items && row("cx_arc_mkdir", IC_FOLDER, "New folder\xE2\x80\xA6", "", true)) { close_menu(); ui_cmd(UC_ARC_MKDIR, t); return; }
         if (!items && row("cx_paste", IC_PASTE, "Paste", "Ctrl+V", ui_xfer_can_paste(t))) { close_menu(); ui_cmd(UC_PASTE, t); return; }
         if (items && row("cx_rename", IC_RENAME, "Rename", "F2", ui_arc_can_rename(t))) { close_menu(); ui_cmd(UC_ARC_RENAME, t); return; }
         if (items && row("cx_delete", IC_DELETE, "Delete", "Del", ui_arc_can_delete(t))) { close_menu(); ui_cmd(UC_ARC_DELETE, t); return; }
@@ -521,10 +545,101 @@ static void items_menu(Tab *t) {
             return;
         }
     }
+    if (C.kind == CTX_ITEMS && dir_view && !any_dir && n > 0) {
+        int arc_n = 0;
+        bool all_zip = true, one_split = n == 1 && arc_is_split_first(paths[0]);
+        for (int i = 0; i < n; i++) {
+            if (arc_is_archive_ext(paths[i])) arc_n++;
+            if (!arc_is_zip_ext(paths[i])) all_zip = false;
+        }
+        if (arc_n == n) {
+            sep();
+            if (n == 1) {
+                wchar_t stem_w[NAME_MAX_U8];
+                char stem_u8[NAME_MAX_U8], to_lbl[NAME_MAX_U8 + 32];
+                arc_stem_of(path_leaf(paths[0]), stem_w, countof(stem_w));
+                u8_from_w(stem_u8, sizeof stem_u8, stem_w[0] ? stem_w : L"Extracted", -1);
+                snprintf(to_lbl, sizeof to_lbl, "Extract to \"%s\\\"", stem_u8);
+                if (row("cx_arc_ex_dlg", IC_DOWNLOAD, "Extract files\xE2\x80\xA6", "", true)) {
+                    close_menu();
+                    ui_arc_extract_paths_dialog((const wchar_t *const *)paths, n);
+                    return;
+                }
+                if (row("cx_arc_ex_here", IC_DOWNLOAD, "Extract here", "", true)) {
+                    close_menu();
+                    ui_arc_extract_paths_here((const wchar_t *const *)paths, n);
+                    return;
+                }
+                if (row("cx_arc_ex_to", IC_FOLDER, to_lbl, "", true)) {
+                    close_menu();
+                    ui_arc_extract_paths_to((const wchar_t *const *)paths, n);
+                    return;
+                }
+                if (row("cx_arc_test_p", IC_CHECK, "Test archive", "", true)) {
+                    close_menu();
+                    ui_arc_test_paths((const wchar_t *const *)paths, n);
+                    return;
+                }
+                if (row("cx_arc_info_p", IC_INFO, "Archive info\xE2\x80\xA6", "", true)) {
+                    close_menu();
+                    ui_arc_info_open(paths[0]);
+                    return;
+                }
+                if (row("cx_arc_conv_p", IC_ZIP, "Convert archive\xE2\x80\xA6", "", true)) {
+                    close_menu();
+                    ui_arc_convert_open(paths[0]);
+                    return;
+                }
+                if (all_zip && row("cx_arc_cmt_p", IC_DOC, "Add / edit comment\xE2\x80\xA6", "", true)) {
+                    close_menu();
+                    ui_arc_comment_open(paths[0]);
+                    return;
+                }
+                if (all_zip && row("cx_arc_rep_p", IC_WARN, "Repair ZIP archive\xE2\x80\xA6", "", true)) {
+                    close_menu();
+                    ui_arc_repair_open(paths[0]);
+                    return;
+                }
+                if (one_split && row("cx_arc_comb_p", IC_ZIP, "Combine files\xE2\x80\xA6", "", true)) {
+                    close_menu();
+                    ui_arc_combine_open(paths[0]);
+                    return;
+                }
+            } else {
+                if (row("cx_arc_ex_each", IC_FOLDER, "Extract each to separate folder", "", true)) {
+                    close_menu();
+                    ui_arc_extract_paths_to((const wchar_t *const *)paths, n);
+                    return;
+                }
+                if (row("cx_arc_ex_here", IC_DOWNLOAD, "Extract all here", "", true)) {
+                    close_menu();
+                    ui_arc_extract_paths_here((const wchar_t *const *)paths, n);
+                    return;
+                }
+                if (row("cx_arc_test_p", IC_CHECK, "Test all archives", "", true)) {
+                    close_menu();
+                    ui_arc_test_paths((const wchar_t *const *)paths, n);
+                    return;
+                }
+            }
+        } else if (one_split) {
+            sep();
+            if (row("cx_arc_comb_p", IC_ZIP, "Combine files\xE2\x80\xA6", "", true)) {
+                close_menu();
+                ui_arc_combine_open(paths[0]);
+                return;
+            }
+        }
+    }
     if (C.kind == CTX_ITEMS && dir_view && ui_arc_can_compress(t)) {
         if (row("cx_qzip", IC_ZIP, "Quick ZIP", "", true)) { close_menu(); ui_cmd(UC_ARC_ZIP, t); return; }
         if (row("cx_q7z", IC_ZIP, "Quick 7z", "", true)) { close_menu(); ui_cmd(UC_ARC_7Z, t); return; }
         if (row("cx_compress", IC_ZIP, "Compress\xE2\x80\xA6", "", true)) { close_menu(); ui_cmd(UC_ARC_COMPRESS, t); return; }
+        if (n == 1 && !any_dir && row("cx_arc_split", IC_ZIP, "Split file\xE2\x80\xA6", "", true)) {
+            close_menu();
+            ui_arc_split_open(paths[0]);
+            return;
+        }
     }
     if (C.kind == CTX_ITEMS && dir_view && shell_can_share() && row("cx_share", IC_SHARE, "Share", "", ui_ops_can_share(t))) {
         close_menu();

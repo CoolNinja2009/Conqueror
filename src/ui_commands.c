@@ -4,6 +4,7 @@
  * command gets its items from a menu (the item that was clicked), from the words typed after it (paths, relative
  * to the folder of the tab) or from the selection, in that order. */
 #include "ui_commands.h"
+#include "arcview.h"
 #include "ui_rules.h"
 #include "ui_net.h"
 #include "ui_tags.h"
@@ -146,6 +147,19 @@ static const CmdDef table[] = {
     { UC_ARC_RENAME, "archive", "rename", "Rename entry", "Renames the selected entry of the open archive.", "", IC_RENAME, CHG | SEL | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_ARC_DELETE, "archive", "delete", "Delete entries", "Deletes the selected entries of the open archive, after it asks you.", "", IC_DELETE,
       CHG | SEL | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_ARC_EXTRACT_HERE, "archive", "extract-here", "Extract here", "Extracts the archive directly into its folder.", "", IC_DOWNLOAD, CHG, { { 0 } }, 0 },
+    { UC_ARC_EXTRACT_TO, "archive", "extract-to", "Extract to subfolder", "Extracts the archive into a folder with the archive's name.", "", IC_DOWNLOAD, CHG, { { 0 } }, 0 },
+    { UC_ARC_EXTRACT_SMART, "archive", "extract-smart", "Smart extract", "Extracts directly when there is one top-level item, or into a subfolder otherwise.", "", IC_DOWNLOAD, CHG, { { 0 } }, 0 },
+    { UC_ARC_CONVERT, "archive", "convert", "Convert archive\xE2\x80\xA6", "Converts the archive to another format (ZIP, 7z, tar.gz, tar.bz2, tar.xz).", "", IC_ZIP, CHG, { { 0 } }, 0 },
+    { UC_ARC_INFO, "archive", "info", "Archive info\xE2\x80\xA6", "Shows format, compression ratio, encryption, comments, and safety details for the archive.", "", IC_INFO, 0, { { 0 } }, 0 },
+    { UC_ARC_COMMENT, "archive", "comment", "Archive comment\xE2\x80\xA6", "Views or edits the comment stored in a ZIP archive.", "", IC_DOC, CHG, { { 0 } }, 0 },
+    { UC_ARC_REPAIR, "archive", "repair", "Repair ZIP archive\xE2\x80\xA6", "Rebuilds the central directory of a damaged ZIP into a new file.", "", IC_WARN, CHG, { { 0 } }, 0 },
+    { UC_ARC_MKDIR, "archive", "mkdir", "New folder in archive", "Creates an empty folder inside the open ZIP, 7z, or tar archive.", "", IC_ADD, CHG, { { 0 } }, 0 },
+    { UC_ARC_SPLIT, "archive", "split", "Split file\xE2\x80\xA6", "Splits a file into .001, .002, ... parts of a chosen size.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
+    { UC_ARC_COMBINE, "archive", "combine", "Combine files\xE2\x80\xA6", "Joins .001, .002, ... split parts back into one file.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
+    { UC_ARC_BENCHMARK, "archive", "benchmark", "Archive benchmark\xE2\x80\xA6", "Measures 7-Zip LZMA2 compression and decompression speed on this PC.", "", IC_INFO, 0, { { 0 } }, 0 },
+    { UC_ARC_PASSWORDS, "archive", "passwords", "Session passwords\xE2\x80\xA6", "Manages passwords kept in memory for this session only.", "", IC_LOCK, 0, { { 0 } }, 0 },
+    { UC_ARC_HASH, "archive", "hash", "Checksums and hashes", "Opens the hash view (MD5, SHA-1, SHA-256) for the archive or selection.", "", IC_CHECK, 0, { { 0 } }, 0 },
 
     /* search */
     { UC_FIND, "search", "here", "Search this folder", "Searches this folder for the text.", "Ctrl+F", IC_SEARCH, 0,
@@ -1235,6 +1249,80 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_ARC_DELETE:
         if (ui_arc_can_delete(t)) ui_arc_delete(t);
         else { app_toast("Select entries of an archive first."); ok = false; }
+        break;
+    case UC_ARC_EXTRACT_HERE:
+        if (paths && n > 0) ui_arc_extract_paths_here(paths, n);
+        else if (ui_arc_can_extract(t, false)) ui_arc_extract_here(t);
+        else { app_toast("Open or select an archive first."); ok = false; }
+        break;
+    case UC_ARC_EXTRACT_TO:
+        if (paths && n > 0) ui_arc_extract_paths_to(paths, n);
+        else if (ui_arc_can_extract(t, false)) ui_arc_extract_to_stem(t);
+        else { app_toast("Open or select an archive first."); ok = false; }
+        break;
+    case UC_ARC_EXTRACT_SMART:
+        if (ui_arc_can_extract(t, false)) ui_arc_extract_smart(t);
+        else { app_toast("Open an archive first."); ok = false; }
+        break;
+    case UC_ARC_CONVERT:
+        if (paths && n > 0) ui_arc_convert_open(paths[0]);
+        else if (t->arc) ui_arc_info_tab(t);
+        else { app_toast("Open or select an archive first."); ok = false; }
+        break;
+    case UC_ARC_INFO:
+        if (paths && n > 0) ui_arc_info_open(paths[0]);
+        else if (t->arc) ui_arc_info_tab(t);
+        else { app_toast("Open or select an archive first."); ok = false; }
+        break;
+    case UC_ARC_COMMENT:
+        if (paths && n > 0) ui_arc_comment_open(paths[0]);
+        else if (t->arc) {
+            wchar_t a[ADDR_MAX], in[ADDR_MAX];
+            if (arcview_split(t->path, a, ADDR_MAX, in, ADDR_MAX)) ui_arc_comment_open(a);
+        } else { app_toast("Open or select a ZIP archive first."); ok = false; }
+        break;
+    case UC_ARC_REPAIR:
+        if (paths && n > 0) ui_arc_repair_open(paths[0]);
+        else if (t->arc) {
+            wchar_t a[ADDR_MAX], in[ADDR_MAX];
+            if (arcview_split(t->path, a, ADDR_MAX, in, ADDR_MAX)) ui_arc_repair_open(a);
+        } else { app_toast("Open or select a ZIP archive first."); ok = false; }
+        break;
+    case UC_ARC_MKDIR:
+        if (ui_arc_can_change(t)) ui_arc_mkdir(t);
+        else { app_toast("Open an editable archive first."); ok = false; }
+        break;
+    case UC_ARC_SPLIT:
+        if (paths && n == 1) ui_arc_split_open(paths[0]);
+        else {
+            items_get(&it, t, paths, n, argv, argc, 0);
+            if (it.n == 1) ui_arc_split_open(it.list[0]);
+            else { app_toast("Select one file to split."); ok = false; }
+        }
+        break;
+    case UC_ARC_COMBINE:
+        if (paths && n == 1) ui_arc_combine_open(paths[0]);
+        else {
+            items_get(&it, t, paths, n, argv, argc, 0);
+            if (it.n == 1) ui_arc_combine_open(it.list[0]);
+            else { app_toast("Select a .001 split file to combine."); ok = false; }
+        }
+        break;
+    case UC_ARC_BENCHMARK:
+        ui_arc_benchmark_open();
+        break;
+    case UC_ARC_PASSWORDS:
+        ui_arc_passwords_open();
+        break;
+    case UC_ARC_HASH:
+        if (paths && n > 0) ui_cmd_on(UC_HASH, t, paths, n);
+        else if (t->arc) {
+            wchar_t a[ADDR_MAX], in[ADDR_MAX];
+            if (arcview_split(t->path, a, ADDR_MAX, in, ADDR_MAX)) {
+                const wchar_t *one[1] = { a };
+                ui_cmd_on(UC_HASH, t, one, 1);
+            }
+        } else ui_cmd(UC_HASH, t);
         break;
 
     /* ---- search ---- */
