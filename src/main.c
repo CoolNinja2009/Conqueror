@@ -1037,6 +1037,7 @@ int main(void) {
     }
     if (ft) fclose(ft);
 
+    plat_window_hide();             /* the window goes at once: the quit steps below can wait for threads and helpers */
     ui_workspace_quit();            /* the open workspace keeps the tabs of now, before they are freed */
     session_save(true);             /* with the latest scroll and focus */
     plat_event_free(tab_arrival_event);

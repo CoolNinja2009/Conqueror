@@ -22,4 +22,8 @@ bool plat_window_front(void);
 /* F11: switches full screen (the whole monitor, no frame) on or off. Returns true when it is on now. */
 bool plat_window_fullscreen(void);
 
+/* Hides all visible windows of this thread at once (the main window and the windows that it owns). Call it when
+ * the frame loop ends: the window leaves the screen while the quit steps still run. */
+void plat_window_hide(void);
+
 #endif

@@ -354,7 +354,7 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 | `plat_doc_pdf.h`, `win/apps/doc_pdf.c` | PDFium rendering for the document preview helper |
 | `media`, `quick`, `hash`, `http` | Media properties, preview handlers and codecs, BCrypt hashes and P-256 signatures, WinHTTP |
 | `safety`, `fm`, `hotkey` | Restart Manager, Recycle Bin, shadow copies, default file manager, hotkeys |
-| `ui`, `window` | UI requests outside the window, the window place on the screen |
+| `ui`, `window` | UI requests outside the window, the window place on the screen, the hide of the window at quit |
 
 ## Where the documents are
 

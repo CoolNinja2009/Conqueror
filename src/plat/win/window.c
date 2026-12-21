@@ -92,3 +92,13 @@ bool plat_window_fullscreen(void) {
     }
     return full.on;
 }
+
+/* The quit steps can wait for threads and helper processes. Windows does not hide an owned window with its owner,
+ * so each visible window of the thread is hidden. The list is in Z order: an owned window comes before its owner. */
+static BOOL CALLBACK hide_one(HWND w, LPARAM unused) {
+    (void)unused;
+    if (IsWindowVisible(w)) ShowWindow(w, SW_HIDE);
+    return TRUE;
+}
+
+void plat_window_hide(void) { EnumThreadWindows(GetCurrentThreadId(), hide_one, 0); }

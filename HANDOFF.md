@@ -19,8 +19,12 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked: the Conqueror target builds in `build-release`. Time from WM_CLOSE to process exit, with a temporary
   state folder: Downloads open 3,075 ms before and 85 ms after; Downloads then Recycle Bin 3,051 ms before and
   111 ms after; a plain folder 74 ms before and 60 ms after. ctest was not run (no test links these files).
-- Open: the window stays visible during the full quit sequence. Other steps can also wait (`ui_clean_quit` 5 s,
-  `ui_safety_quit` for an administrator step). A window that hides when the frame loop ends would hide all of them.
+- Changed after that (owner request): `plat_window_hide` (`plat/win/window.c`) hides all visible windows of the UI
+  thread. `main.c` calls it when the frame loop ends, before the quit steps. Other steps can also wait
+  (`ui_clean_quit` 5 s, `ui_safety_quit` for an administrator step); the window is off the screen during them.
+- Checked the hide: the window is not visible 7 to 14 ms after WM_CLOSE; the process ends 120 to 225 ms after it,
+  with exit code 0. A second start on the same state folder opens normally. `check_plat` passes.
+- Open: nothing. During a long quit step the process stays alive with no window, until the step ends.
 
 ## 2026-12-21, claude, Clean levels and features (milestone 16), branches `ravager-integration` and `conqueror-integration`
 - Changed in Conqueror (`ravager-integration`):
