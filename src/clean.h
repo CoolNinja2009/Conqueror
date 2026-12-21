@@ -278,6 +278,21 @@ int clean_mark_group_safe(CleanModel *m);     /* the first marks again: safe ite
 /* The bytes of the marked visible items on each drive ("C:", or "\\" for network paths). Returns the number of
  * drives (at most cap). */
 int clean_drive_totals(const CleanModel *m, char drive[][8], uint64_t *bytes, int cap);
+/* Marks the visible items of one project folder (the field project). Returns the number of changed marks. */
+int clean_mark_project(CleanModel *m, const char *project, bool on);
+
+/* ---- the history of the cleans (a text in state.db: one line for each clean, the newest first) ---- */
+typedef struct CleanHist {
+    int64_t when;              /* seconds since 1970 (UTC) */
+    int items;
+    uint64_t bytes;
+    char kind[8];              /* "clean" (the screen), "rule" or "undo" */
+    char scope[512];           /* the folder of the scan, "" for the PC */
+} CleanHist;
+#define CLEAN_HIST_MAX 100
+/* A new text with e as its first line and at most max_lines lines (malloc; NULL when out of memory). */
+char *clean_history_add(const char *old, const CleanHist *e, int max_lines);
+int clean_history_parse(const char *text, CleanHist *out, int cap);   /* the lines that parse, the newest first */
 
 /* ---- the runs of ravager.exe ------------------------------------------------------------------------------------
  *

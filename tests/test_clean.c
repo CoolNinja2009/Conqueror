@@ -830,6 +830,48 @@ TEST(filter_sort_and_headings) {
     clean_free(&m);
 }
 
+
+TEST(history_text) {
+    CleanHist e = { .when = 1795247656, .items = 13, .bytes = 19000, .kind = "clean" };
+    snprintf(e.scope, sizeof e.scope, "C:\\Data\tx\ny");   /* a tab and a line break in a path become spaces */
+    char *t1 = clean_history_add(NULL, &e, 3);
+    CHECK(t1 && !strcmp(t1, "1795247656\t13\t19000\tclean\tC:\\Data x y\n"));
+    CleanHist r = { .when = 1795250000, .items = 2, .bytes = 0, .kind = "undo" };
+    char *t2 = clean_history_add(t1, &r, 3);
+    CleanHist out[8];
+    int n = clean_history_parse(t2, out, 8);
+    CHECK(n == 2 && !strcmp(out[0].kind, "undo") && out[0].items == 2 && out[1].bytes == 19000 && !strcmp(out[1].scope, "C:\\Data x y"));
+    /* at most max_lines lines: the oldest go */
+    CleanHist q = { .when = 1795260000, .items = 1, .bytes = 5, .kind = "rule" };
+    char *t3 = clean_history_add(t2, &q, 2);
+    n = clean_history_parse(t3, out, 8);
+    CHECK(n == 2 && !strcmp(out[0].kind, "rule") && !strcmp(out[1].kind, "undo"));
+    /* bad lines are skipped */
+    n = clean_history_parse("x\t1\t2\tclean\ta\n12\t1\t2\tbogus\ta\n12\t-1\t2\tclean\ta\n\n5\t1\t2\trule\t\n", out, 8);
+    CHECK(n == 1 && out[0].when == 5 && out[0].scope[0] == 0);
+    CHECK(clean_history_parse(NULL, out, 8) == 0 && clean_history_parse("", out, 8) == 0);
+    free(t1);
+    free(t2);
+    free(t3);
+}
+
+TEST(project_marks) {
+    CleanModel m;
+    clean_init(&m);
+    char a[1024], b[1024];
+    snprintf(a, sizeof a, "{\"v\":1,\"type\":\"candidate\",\"id\":\"p1\",\"path\":\"C:\\\\w\\\\target\",\"size\":5,\"group\":\"review\","
+                          "\"category\":\"build\",\"project\":\"C:\\\\w\",\"blocked_by\":[]}");
+    snprintf(b, sizeof b, "{\"v\":1,\"type\":\"candidate\",\"id\":\"p2\",\"path\":\"C:\\\\v\\\\target\",\"size\":5,\"group\":\"review\","
+                          "\"category\":\"build\",\"project\":\"C:\\\\v\",\"blocked_by\":[]}");
+    feed_line(&m, HELLO);
+    feed_line(&m, a);
+    feed_line(&m, b);
+    CHECK(clean_mark_project(&m, "C:\\w", true) == 1 && m.items[0]->marked && !m.items[1]->marked);
+    CHECK(clean_mark_project(&m, "", true) == 0 && clean_mark_project(&m, NULL, true) == 0);
+    CHECK(clean_mark_project(&m, "C:\\w", false) == 1 && m.n_marked == 0);
+    clean_free(&m);
+}
+
 int main(void) {
     RUN(marks_during_scan);
     RUN(hostile_values);
@@ -851,5 +893,7 @@ int main(void) {
     RUN(levels_hide_and_mark);
     RUN(level_field_wins);
     RUN(filter_sort_and_headings);
+    RUN(history_text);
+    RUN(project_marks);
     return TEST_EXIT();
 }

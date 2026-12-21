@@ -662,6 +662,88 @@ int clean_mark_group_safe(CleanModel *m) {
     return n;
 }
 
+int clean_mark_project(CleanModel *m, const char *project, bool on) {
+    int n = 0;
+    if (!project || !*project) return 0;
+    for (int i = 0; i < m->n_items; i++) {
+        CleanItem *it = m->items[i];
+        if (!it->hidden && it->project && !strcmp(it->project, project)) n += mark_set(m, it, on);
+    }
+    clean_recount(m);
+    return n;
+}
+
+/* ---- the history ---- */
+
+char *clean_history_add(const char *old, const CleanHist *e, int max_lines) {
+    char scope[sizeof e->scope];
+    size_t k = 0;
+    for (const char *p = e->scope; *p && k + 1 < sizeof scope; p++) scope[k++] = *p == '\t' || *p == '\n' || *p == '\r' ? ' ' : *p;
+    scope[k] = 0;
+    char line[700];
+    int ll = snprintf(line, sizeof line, "%lld\t%d\t%llu\t%s\t%s\n", (long long)e->when, e->items, (unsigned long long)e->bytes,
+                      e->kind[0] ? e->kind : "clean", scope);
+    if (ll < 0) return NULL;
+    size_t ol = old ? strlen(old) : 0;
+    char *out = malloc((size_t)ll + ol + 1);
+    if (!out) return NULL;
+    memcpy(out, line, (size_t)ll);
+    size_t len = (size_t)ll;
+    int lines = 1;
+    const char *p = old;
+    while (p && *p && lines < max_lines) {
+        const char *e2 = strchr(p, '\n');
+        size_t n = e2 ? (size_t)(e2 - p) + 1 : strlen(p);
+        if (n > 1) {
+            memcpy(out + len, p, n);
+            len += n;
+            if (!e2) out[len++] = '\n';
+            lines++;
+        }
+        p += n;
+    }
+    out[len] = 0;
+    return out;
+}
+
+int clean_history_parse(const char *text, CleanHist *out, int cap) {
+    int n = 0;
+    const char *p = text;
+    while (p && *p && n < cap) {
+        const char *e = strchr(p, '\n');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        char line[700];
+        if (len < sizeof line) {
+            memcpy(line, p, len);
+            line[len] = 0;
+            char *f[5] = { 0 };
+            int nf = 0;
+            char *q = line;
+            f[nf++] = q;
+            while (*q && nf < 5) { if (*q == '\t') { *q = 0; f[nf++] = q + 1; } q++; }
+            if (nf == 5) {
+                CleanHist h = { 0 };
+                char *end = NULL;
+                h.when = strtoll(f[0], &end, 10);
+                bool ok = end && !*end && h.when > 0;
+                h.items = (int)strtol(f[1], &end, 10);
+                ok = ok && end && !*end && h.items >= 0;
+                h.bytes = strtoull(f[2], &end, 10);
+                ok = ok && end && !*end;
+                ok = ok && (!strcmp(f[3], "clean") || !strcmp(f[3], "rule") || !strcmp(f[3], "undo"));
+                if (ok) {
+                    snprintf(h.kind, sizeof h.kind, "%s", f[3]);
+                    snprintf(h.scope, sizeof h.scope, "%s", f[4]);
+                    out[n++] = h;
+                }
+            }
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    return n;
+}
+
 int clean_drive_totals(const CleanModel *m, char drive[][8], uint64_t *bytes, int cap) {
     int n = 0;
     for (int i = 0; i < m->n_items; i++) {

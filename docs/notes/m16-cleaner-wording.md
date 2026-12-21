@@ -45,7 +45,10 @@ The screen never says "delete". An item is "cleaned" when it is in the Recycle B
 | Row button tips | Show in folder. Keep: hide it until the next scan. Always keep: never offer it again. |
 | Keep, toast | Kept "{name}". It can show again after the next scan. |
 | Always keep, toast | "{name}" is on your Always keep list. |
-| Footer, marked items | Frees {size} on {drive}, {size} on {drive} after you empty the Recycle Bin. A network path gives "network folders". |
+| Footer, marked items | Frees {size} on {drive} ({free} free now), {size} on {drive} after you empty the Recycle Bin. A network path gives "network folders" and no free space. |
+| Space bar legend | {heading} {size}, and "{heading} (review)" for a heading of Review first. The rest: Other {size}. A click goes to the heading. |
+| Level help, a deeper level adds space | {help line} {level} adds {size} ({key}). |
+| Title bar button | History (key H) |
 | Empty list, search | No item matches the search. |
 | Empty list, level | No item has this level. Choose a deeper level. |
 | Row mark of a heavy item | Extreme |
@@ -87,11 +90,11 @@ The search finds a part of the name, the folder, the app, the rule, the reason o
 
 | Menu | Items |
 | --- | --- |
-| Item (right-click, Shift+F10, Menu key) | Mark or Unmark, Why is it here?, Show in folder, Open in a new tab, Open the project folder, Copy path, Copy details, Mark all of {app}, Unmark all of {app}, Scan the folder above it, Keep until the next scan, Always keep |
+| Item (right-click, Shift+F10, Menu key) | Mark or Unmark, Why is it here?, Show in folder, Open in a new tab, Open the project folder, Copy path, Copy details, Mark all of {app}, Unmark all of {app}, Mark all of this project, Unmark all of this project, Scan the folder above it, Show the space inside, Open a terminal here, Keep until the next scan, Always keep |
 | Heading | Mark all here, Unmark all here, Collapse or Expand, Expand all, Collapse all, Open the folder (Group by Project) |
 | Group heading | Mark all here, Unmark all here, Collapse or Expand |
 | Select button | Mark all (Ctrl+A), Unmark all (Ctrl+Shift+A), Invert the marks (Ctrl+I), Mark only the safe items, Mark the items not used for 30 days, … for 90 days, … for 180 days, Copy the list |
-| List background | Scan again, the items of Select, Expand all, Collapse all, Copy the list, Kept items, Open Recycle Bin |
+| List background | Scan again, the items of Select, Expand all, Collapse all, Copy the list, History, Kept items, Open Recycle Bin |
 
 | Where | Text |
 | --- | --- |
@@ -102,6 +105,21 @@ The search finds a part of the name, the folder, the app, the rule, the reason o
 | Copy the list, toast | Copied the list ({count} items). |
 | Busy, toast | Wait until the current scan or clean is complete. |
 | Open, the folder is gone | The folder is not there now. |
+
+## History
+
+Conqueror keeps the last 100 cleans and the totals in state.db. Undo adds a line, but it does not change the totals.
+
+| Where | Text |
+| --- | --- |
+| Title | History |
+| Totals | Conqueror moved {count} items ({size}) to the Recycle Bin in {count} cleans. Undo does not change this total. |
+| No clean | No clean yet. |
+| Row, a clean | Moved {count} items ({size}) |
+| Row, an Undo | Undo put back {count} items |
+| Row, second line | Clean screen, Rule or Undo. {folder}, or This PC |
+| Buttons | Clear the history, Close |
+| Clear, toast | The history of the cleans is clear. |
 
 ## The sheet "Why is it here?"
 
@@ -136,6 +154,7 @@ Keep, Always keep and Close.
 | Space | Mark or unmark the selected item |
 | Enter, double-click | Show the selected item in its folder |
 | I | Why is it here? |
+| H | History |
 | K, Shift+K | Keep, Always keep |
 | Ctrl+C | Copy the path |
 | Ctrl+A, Ctrl+Shift+A, Ctrl+I | Mark all, unmark all, invert the marks |

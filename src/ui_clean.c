@@ -180,6 +180,8 @@ static void undo_ctx_free(void *ctx) {
 static bool screen_has(const wchar_t *const *paths, int n);   /* part 2: does the result of the screen hold one of them */
 
 /* Undo put back these items: unpack each folded one, then `feedback keep` for each (the user wants to keep them). */
+static void hist_add(const char *kind, int items, uint64_t bytes);   /* below: the history */
+
 static void after_undo(void *ctx, const wchar_t *const *restored, int n) {
     CleanUndo *u = ctx;
     if (!u) return;
@@ -200,8 +202,41 @@ static void after_undo(void *ctx, const wchar_t *const *restored, int n) {
         }
         free(p);
     }
+    if (n > 0) hist_add("undo", n, 0);
     if (n > 0 && screen_has(restored, n)) C.rescan = true;   /* ui_clean_frame scans when the queue has ended */
     app_wake();   /* ui_clean_frame starts the jobs: this runs inside an Undo, which must not make a new record */
+}
+
+/* ---- the history ---- */
+
+static char hist_scope[512];   /* the folder of the last scan (UTF-8), "" for the PC: the scope of the next clean */
+
+static void hist_set_scope(const wchar_t *folder) {
+    if (folder && folder[0]) u8_from_w(hist_scope, sizeof hist_scope, folder, -1);
+    else hist_scope[0] = 0;
+}
+
+static void hist_add(const char *kind, int items, uint64_t bytes) {
+    CleanHist e = { 0 };
+    e.when = (int64_t)(plat_time_now() / 10000000ULL) - 11644473600LL;
+    e.items = items;
+    e.bytes = bytes;
+    snprintf(e.kind, sizeof e.kind, "%s", kind);
+    snprintf(e.scope, sizeof e.scope, "%s", hist_scope);
+    size_t cap = 96 * 1024;
+    char *old = malloc(cap);
+    if (!old) return;
+    if (!db_get_text("clean.history", old, cap)) old[0] = 0;
+    char *nt = clean_history_add(old, &e, CLEAN_HIST_MAX);
+    free(old);
+    if (!nt) return;
+    db_set_text("clean.history", nt);
+    free(nt);
+    if (strcmp(kind, "undo")) {
+        db_set_int("clean.total_bytes", db_get_int("clean.total_bytes", 0) + (int64_t)bytes);
+        db_set_int("clean.total_items", db_get_int("clean.total_items", 0) + items);
+        db_set_int("clean.total_cleans", db_get_int("clean.total_cleans", 0) + 1);
+    }
 }
 
 /* ---- the end of a run ---- */
@@ -269,6 +304,7 @@ static void clean_ended(CleanRunResult result) {
 
     char size[32];
     fmt_size(size, sizeof size, bytes);
+    if (n_cl > 0) hist_add(rule ? "rule" : "clean", n_cl, bytes);
     if (n_cl == 0) {
         if (result == CLEAN_RES_FAILED || result == CLEAN_RES_NOT_FOUND || result == CLEAN_RES_WRONG_VERSION) {
             char text[CLEAN_ERR_CAP + 64];
@@ -416,6 +452,7 @@ bool ui_clean_safe(const wchar_t *folder, int level, char *why, int cap) {
         snprintf(why, (size_t)cap, "The Clean screen is open. Close it, then run the rule again.");
         return false;
     }
+    hist_set_scope(folder);
     char *f = folder && folder[0] ? u8_dup_w(folder) : NULL;
     if (folder && folder[0] && !f) { snprintf(why, (size_t)cap, "Conqueror can't start the cleaner program."); return false; }
     C.stopped_sheet = false;
@@ -607,7 +644,7 @@ void ui_clean_open_list(void) {
 #define APP_W 150                      /* the column of the app name, and of the buttons of a hovered row */
 #define SIZE_W 78
 
-typedef enum UiSheet { SH_NONE = 0, SH_CHECK, SH_CONFIRM, SH_STOPPED, SH_KEPT, SH_WHY } UiSheet;
+typedef enum UiSheet { SH_NONE = 0, SH_CHECK, SH_CONFIRM, SH_STOPPED, SH_KEPT, SH_WHY, SH_HISTORY } UiSheet;
 
 /* The right-click menus of the screen. */
 typedef enum UiMenu { CM_NONE = 0, CM_ITEM, CM_HEAD, CM_GROUP, CM_LIST, CM_SORT, CM_BY, CM_MARKS } UiMenu;
@@ -777,6 +814,7 @@ static bool scan_now(const wchar_t *folder) {
     bool ok = ui_clean_scan(keep);
     bool busy = !ok && clean_run_busy(C.run);
     if (!busy) {
+        hist_set_scope(keep);
         set_scope(keep);
         U.have = ok;
         U.scan_cut = false;
@@ -1285,6 +1323,7 @@ static void title_bar(bool busy) {
                       .ellipsis = true, .shadow = L.text_shadow);
         }
         if (ui_button(BARE_ID("cl_rescan"), IC_REFRESH, "Scan again", !busy, false).clicked) scan_now(U.scope);
+        if (ui_button(BARE_ID("cl_hist"), IC_HISTORY, "History", true, false).clicked) U.sheet = SH_HISTORY;
         if (ui_button(BARE_ID("cl_kept"), IC_LOCK, "Kept items", true, false).clicked) {
             ui_clean_open_list();
             U.sheet = SH_KEPT;
@@ -1335,6 +1374,21 @@ static void view_bar(bool busy) {
             snprintf(line, sizeof line, "%s They are in \"Review first\" with no mark. Look at each one before you clean it.",
                      clean_level_help(U.level));
         else snprintf(line, sizeof line, "%s", clean_level_help(U.level));
+        if (U.have && U.level < CLEAN_LEVEL_ALL) {   /* what a deeper level adds */
+            int count[CLEAN_LEVELS];
+            uint64_t bytes[CLEAN_LEVELS];
+            CleanModel *m = clean_run_lock(C.run);
+            clean_level_totals(m, count, bytes);
+            clean_run_unlock(C.run);
+            for (int l = U.level + 1; l < CLEAN_LEVELS; l++)
+                if (bytes[l] > bytes[U.level]) {
+                    char sz[32];
+                    fmt_size(sz, sizeof sz, bytes[l] - bytes[U.level]);
+                    size_t ln = strlen(line);
+                    snprintf(line + ln, sizeof line - ln, " %s adds %s (%d).", clean_level_text((CleanLevel)l), sz, l + 1);
+                    break;
+                }
+        }
         bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER) {
             ui_icon(ex ? IC_WARN : IC_INFO, 13, ex ? L.warn : L.muted);
             bare_column(.width = BARE_GROW) {
@@ -1414,6 +1468,82 @@ static void status_line(const Snap *sn) {
     }
 }
 
+/* The space of each heading as one bar, with a legend. A click on a part goes to its heading. */
+static const BareColor *bar_colors(void) {
+    static BareColor c[8];
+    c[0] = BARE_RGBA(0x2a, 0x9d, 0x8f, 255); c[1] = BARE_RGBA(0xe7, 0x6f, 0x51, 255); c[2] = BARE_RGBA(0x45, 0x7b, 0x9d, 255);
+    c[3] = BARE_RGBA(0xe9, 0xc4, 0x6a, 255); c[4] = BARE_RGBA(0x9b, 0x5d, 0xe5, 255); c[5] = BARE_RGBA(0x6a, 0x99, 0x4e, 255);
+    c[6] = BARE_RGBA(0xd6, 0x4f, 0x8c, 255); c[7] = BARE_RGBA(0x8d, 0x99, 0xae, 255);
+    return c;
+}
+
+static void space_bar(void) {
+    enum { MAXP = 8 };
+    char name[MAXP][160];
+    uint64_t size[MAXP], total = 0, rest = 0;
+    int cat[MAXP], np = 0;
+    CleanModel *m = clean_run_lock(C.run);
+    /* the headings with the most bytes (the two groups together); the rest is one part */
+    for (int k = 0; k < m->n_cats; k++) {
+        if (m->cats[k].size == 0 || m->cats[k].count == 0) continue;
+        total += m->cats[k].size;
+        uint64_t sz = m->cats[k].size;
+        int at = np;
+        for (int j = 0; j < np; j++) if (sz > size[j]) { at = j; break; }
+        if (at >= MAXP - 1) { rest += sz; continue; }
+        if (np == MAXP - 1) { rest += size[np - 1]; np--; }
+        for (int j = np; j > at; j--) { size[j] = size[j - 1]; cat[j] = cat[j - 1]; memcpy(name[j], name[j - 1], sizeof name[j]); }
+        size[at] = sz;
+        cat[at] = k;
+        snprintf(name[at], sizeof name[at], "%s%s", clean_cat_label(m, k), m->cats[k].group == CLEAN_REVIEW ? " (review)" : "");
+        np++;
+    }
+    int go = -1;
+    clean_run_unlock(C.run);
+    if (total == 0 || np == 0) return;
+    const BareColor *pc = bar_colors();
+    float bw = (U.list_w > 200 ? U.list_w : 900) - 24;
+    bare_column(.width = BARE_GROW, .gap = 5, .pad = { 0, 14, 6, 14 }, .a11y = { .role = BARE_ROLE_GROUP, .label = "Space by heading" }) {
+        bare_row(.width = bw, .height = 8, .radius = 4, .clip = true, .color = L.field) {
+            for (int i = 0; i < np; i++) {
+                float w = bw * (float)((double)size[i] / (double)total);
+                if (w < 2) w = 2;
+                if (bare_box(.id = BARE_IDI("cl_bar", (uint32_t)i), .width = w, .height = 8, .color = pc[i % 8]).clicked) go = cat[i];
+            }
+        }
+        bare_row(.width = BARE_GROW, .gap = 14, .clip = true, .align = BARE_CENTER) {
+            for (int i = 0; i < np; i++) {
+                char sz[32], lab[220];
+                fmt_size(sz, sizeof sz, size[i]);
+                snprintf(lab, sizeof lab, "%s %s", name[i], sz);
+                bare_row(.id = BARE_IDI("cl_leg", (uint32_t)i), .gap = 5, .align = BARE_CENTER, .radius = 4, .pad = { 1, 4, 1, 4 },
+                         .hover = { .color = L.hover }, .a11y = { .role = BARE_ROLE_BUTTON, .label = lab }) {
+                    if (bare_this().clicked) go = cat[i];
+                    bare_box(.width = 9, .height = 9, .radius = 2, .color = pc[i % 8]);
+                    small(lab, L.muted);
+                }
+            }
+            if (rest > 0) {
+                char sz[32], lab[64];
+                fmt_size(sz, sizeof sz, rest);
+                snprintf(lab, sizeof lab, "Other %s", sz);
+                small(lab, L.faint);
+            }
+        }
+    }
+    if (go >= 0) {   /* open the heading and its group, then show its row */
+        m = clean_run_lock(C.run);
+        if (go < m->n_cats) {
+            m->groups[m->cats[go].group].open = true;
+            m->cats[go].open = true;
+            clean_rows_build(m);
+            for (int k = 0; k < m->n_rows; k++)
+                if (m->rows[k].kind == CLEAN_ROW_CATEGORY && m->rows[k].cat == go) { U.sel_row_want = k; break; }
+        }
+        clean_run_unlock(C.run);
+    }
+}
+
 static void bin_line(void) {
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER, .pad = { 0, 14, 6, 14 }) {
         ui_icon(IC_INFO, 13, L.muted);
@@ -1442,11 +1572,34 @@ static void bottom_bar(const Snap *sn, bool busy) {
         int nd = clean_drive_totals(m, d, b, 8);
         clean_run_unlock(C.run);
         size_t l = 0;
-        for (int i = 0; i < nd && l < sizeof drives - 40; i++) {
-            char ds[32];
+        for (int i = 0; i < nd && l < sizeof drives - 60; i++) {
+            char ds[32], fs[32] = "";
             fmt_size(ds, sizeof ds, b[i]);
-            l += (size_t)snprintf(drives + l, sizeof drives - l, "%s%s on %s", i ? ", " : "Frees ", ds,
-                                  !strcmp(d[i], "\\\\") ? "network folders" : d[i]);
+            bool net = !strcmp(d[i], "\\\\");
+            if (!net) {   /* the free space of the drive now (a cache: it changes slowly) */
+                static char c_drive[8][8];
+                static uint64_t c_free[8], c_at[8];
+                int slot = -1;
+                for (int k = 0; k < 8; k++) if (!strcmp(c_drive[k], d[i])) { slot = k; break; }
+                if (slot < 0) { for (int k = 0; k < 8; k++) if (!c_drive[k][0]) { slot = k; break; } }
+                if (slot < 0) slot = 0;
+                uint64_t now = plat_ticks_ms();
+                if (strcmp(c_drive[slot], d[i]) || now - c_at[slot] > 3000) {
+                    wchar_t root[8];
+                    swprintf(root, 8, L"%c:\\", d[i][0]);
+                    uint64_t avail = 0;
+                    c_free[slot] = plat_disk_space(root, &avail, NULL, NULL) ? avail : 0;
+                    c_at[slot] = now;
+                    snprintf(c_drive[slot], sizeof c_drive[slot], "%s", d[i]);
+                }
+                if (c_free[slot]) {
+                    char f2[32];
+                    fmt_size(f2, sizeof f2, c_free[slot]);
+                    snprintf(fs, sizeof fs, " (%s free now)", f2);
+                }
+            }
+            l += (size_t)snprintf(drives + l, sizeof drives - l, "%s%s on %s%s", i ? ", " : "Frees ", ds,
+                                  net ? "network folders" : d[i], fs);
         }
         if (l) snprintf(drives + l, sizeof drives - l, " after you empty the Recycle Bin.");
     }
@@ -1515,6 +1668,7 @@ static void screen_body(void) {
     title_bar(busy);
     view_bar(run_busy);
     status_line(&sn);
+    if (U.have && sn.n_items > 0) space_bar();
     bin_line();
     bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
     list_view(&sn);
@@ -1620,6 +1774,7 @@ bool ui_clean_keys(void) {
     if (bare_key_pressed(BARE_KEY_END)) { sel_move(2); return true; }
     if (bare_key_pressed(BARE_KEY_PAGE_DOWN)) { sel_move(10); return true; }
     if (bare_key_pressed(BARE_KEY_PAGE_UP)) { sel_move(-10); return true; }
+    if (!ctrl && !alt && bare_key_pressed(BARE_KEY_H)) { U.sheet = SH_HISTORY; return true; }
     if (!U.sel_id[0]) return false;
     /* the keys of the selected item */
     char path[2048] = "";
@@ -1891,7 +2046,8 @@ enum {
     MA_NONE = 0, MA_MARK, MA_SHOW, MA_OPEN, MA_COPY_PATH, MA_COPY_LINE, MA_WHY, MA_KEEP, MA_ALWAYS, MA_MARK_APP, MA_UNMARK_APP,
     MA_SCAN_PARENT, MA_SCAN_ITEM, MA_OPEN_PROJECT, MA_HEAD_MARK, MA_HEAD_UNMARK, MA_HEAD_TOGGLE, MA_EXPAND_ALL, MA_COLLAPSE_ALL,
     MA_OPEN_HEAD, MA_GROUP_MARK, MA_GROUP_UNMARK, MA_GROUP_TOGGLE, MA_RESCAN, MA_MARK_ALL, MA_UNMARK_ALL, MA_INVERT,
-    MA_MARK_SAFE, MA_OLDER_30, MA_OLDER_90, MA_OLDER_180, MA_COPY_LIST, MA_KEPT, MA_BIN, MA_SORT0 = 100, MA_BY0 = 200
+    MA_MARK_SAFE, MA_OLDER_30, MA_OLDER_90, MA_OLDER_180, MA_COPY_LIST, MA_KEPT, MA_BIN, MA_TREE, MA_TERMINAL,
+    MA_MARK_PROJECT, MA_UNMARK_PROJECT, MA_HISTORY, MA_SORT0 = 100, MA_BY0 = 200
 };
 
 /* What the menu needs to know of its item or heading (copied under the lock). */
@@ -2015,6 +2171,30 @@ static void menu_do(int pick, const MenuInfo *mi) {
     }
     case MA_RESCAN: if (U.P.state == CLEAN_IDLE) scan_now(U.scope); break;
     case MA_KEPT: ui_clean_open_list(); U.sheet = SH_KEPT; break;
+    case MA_HISTORY: U.sheet = SH_HISTORY; break;
+    case MA_TREE: {   /* the Tree view of the item in a new tab: the Clean screen stays in its tab */
+        wchar_t *w = w_dup_u8(mi->path);
+        if (w && plat_attrs(w) != PLAT_ATTR_INVALID) {
+            app_new_tab(LOC_DIR, w, true);
+            const wchar_t *one[1] = { w };
+            Tab *nt = active_tab();
+            if (nt) ui_cmd_on(UC_DISKMAP, nt, one, 1);
+        } else {
+            app_toast("The folder is not there now.");
+        }
+        free(w);
+        break;
+    }
+    case MA_TERMINAL: {
+        wchar_t *w = w_dup_u8(mi->path);
+        wchar_t dir[ADDR_MAX];
+        if (w) {
+            if (mi->is_dir) ui_open_terminal(w);
+            else if (path_parent(w, dir, ADDR_MAX)) ui_open_terminal(dir);
+        }
+        free(w);
+        break;
+    }
     case MA_BIN: ui_cmd(UC_RECYCLE, active_tab()); break;
     case MA_COPY_LIST: copy_list(); break;
     case MA_EXPAND_ALL: all_open(true); break;
@@ -2027,6 +2207,8 @@ static void menu_do(int pick, const MenuInfo *mi) {
         switch (pick) {
         case MA_MARK: { int i = clean_find_id(m, U.menu_id); if (i >= 0) clean_mark_item(m, i, !mi->marked); break; }
         case MA_MARK_APP: n = clean_mark_app(m, mi->app, true); what = "Mark the items of this app"; break;
+        case MA_MARK_PROJECT: n = clean_mark_project(m, mi->project, true); what = "Mark the items of this project"; break;
+        case MA_UNMARK_PROJECT: n = clean_mark_project(m, mi->project, false); what = "Unmark the items of this project"; break;
         case MA_UNMARK_APP: n = clean_mark_app(m, mi->app, false); what = "Unmark the items of this app"; break;
         case MA_HEAD_MARK: clean_mark_cat(m, U.menu_a, true); break;
         case MA_HEAD_UNMARK: clean_mark_cat(m, U.menu_a, false); break;
@@ -2063,10 +2245,10 @@ static void menu_draw(void) {
     bool busy = busy_now();
     float w = U.menu == CM_MARKS || U.menu == CM_LIST || U.menu == CM_ITEM ? 330.0f : 260.0f, h = 0;
     switch (U.menu) {   /* the height, so that the menu stays in the window */
-    case CM_ITEM: h = 13 * 30 + 3 * 1 + 12; break;
+    case CM_ITEM: h = 17 * 30 + 3 * 1 + 12; break;
     case CM_HEAD: h = 6 * 30 + 2 + 12; break;
     case CM_GROUP: h = 3 * 30 + 12; break;
-    case CM_LIST: h = 13 * 30 + 4 + 12; break;
+    case CM_LIST: h = 14 * 30 + 4 + 12; break;
     case CM_SORT: h = CLEAN_SORTS * 30 + 12; break;
     case CM_BY: h = CLEAN_BYS * 30 + 12; break;
     case CM_MARKS: h = 8 * 30 + 1 + 12; break;
@@ -2098,7 +2280,11 @@ static void menu_draw(void) {
             snprintf(t2, sizeof t2, "Unmark all of %s", mi.app[0] ? mi.app : "this app");
             if (menu_row(BARE_ID("cl_m_app"), t1, !busy && mi.app[0], false)) pick = MA_MARK_APP;
             if (menu_row(BARE_ID("cl_m_unapp"), t2, !busy && mi.app[0], false)) pick = MA_UNMARK_APP;
+            if (menu_row(BARE_ID("cl_m_proj_mark"), "Mark all of this project", !busy && mi.project[0], false)) pick = MA_MARK_PROJECT;
+            if (menu_row(BARE_ID("cl_m_proj_unmark"), "Unmark all of this project", !busy && mi.project[0], false)) pick = MA_UNMARK_PROJECT;
             if (menu_row(BARE_ID("cl_m_scanp"), "Scan the folder above it", !busy, false)) pick = MA_SCAN_PARENT;
+            if (menu_row(BARE_ID("cl_m_tree"), "Show the space inside", mi.is_dir, false)) pick = MA_TREE;
+            if (menu_row(BARE_ID("cl_m_term"), "Open a terminal here", true, false)) pick = MA_TERMINAL;
             menu_line();
             if (menu_row(BARE_ID("cl_m_keep"), "Keep until the next scan", !busy, false)) pick = MA_KEEP;
             if (menu_row(BARE_ID("cl_m_always"), "Always keep", !busy, false)) pick = MA_ALWAYS;
@@ -2137,6 +2323,7 @@ static void menu_draw(void) {
                 if (menu_row(BARE_ID("cl_m_lcol"), "Collapse all", true, false)) pick = MA_COLLAPSE_ALL;
                 if (menu_row(BARE_ID("cl_m_lcopy"), "Copy the list", U.have, false)) pick = MA_COPY_LIST;
                 menu_line();
+                if (menu_row(BARE_ID("cl_m_lhist"), "History", true, false)) pick = MA_HISTORY;
                 if (menu_row(BARE_ID("cl_m_lkept"), "Kept items", true, false)) pick = MA_KEPT;
                 if (menu_row(BARE_ID("cl_m_lbin"), "Open Recycle Bin", true, false)) pick = MA_BIN;
             } else {
@@ -2255,6 +2442,75 @@ static void why_sheet(bool esc) {
     else if (act == 2 || act == 3) { Act a = { .kind = act == 2 ? ACT_KEEP : ACT_ALWAYS }; snprintf(a.id, sizeof a.id, "%s", U.why_id); act_run(&a); }
 }
 
+static void history_sheet(bool esc) {
+    bool close = esc, clear = false;
+    static CleanHist h[CLEAN_HIST_MAX];
+    static int nh = -1;
+    static uint64_t loaded_frame;
+    if (nh < 0 || loaded_frame + 1 < U.frame) {   /* read again each time the sheet opens */
+        size_t cap = 96 * 1024;
+        char *t = malloc(cap);
+        nh = 0;
+        if (t) {
+            if (db_get_text("clean.history", t, cap)) nh = clean_history_parse(t, h, CLEAN_HIST_MAX);
+            free(t);
+        }
+    }
+    loaded_frame = U.frame;
+    int64_t tb = db_get_int("clean.total_bytes", 0), ti = db_get_int("clean.total_items", 0), tc = db_get_int("clean.total_cleans", 0);
+    SHEET("cl_hist_sheet", "History", 640) {
+        sheet_title(IC_HISTORY, "History", L.accent);
+        char line[300], sz[32];
+        fmt_size(sz, sizeof sz, (uint64_t)(tb > 0 ? tb : 0));
+        if (tc > 0)
+            snprintf(line, sizeof line, "Conqueror moved %lld %s (%s) to the Recycle Bin in %lld %s. Undo does not change this total.",
+                     (long long)ti, ti == 1 ? "item" : "items", sz, (long long)tc, tc == 1 ? "clean" : "cleans");
+        else
+            snprintf(line, sizeof line, "No clean yet.");
+        para(line, L.muted);
+        if (nh > 0) {
+            int rows = nh < 8 ? nh : 8;
+            bare_column(.id = BARE_ID("cl_hist_list"), .width = BARE_GROW, .height = (float)(rows * 44), .scroll = BARE_SCROLL_Y,
+                        .radius = L.liquid ? 12.0f : 4.0f, .color = L.field, .border = 1, .border_color = L.hairline,
+                        .a11y = { .role = BARE_ROLE_LIST, .label = "History" }) {
+                bare_visible(k, nh, 44) {
+                    const CleanHist *e = &h[k];
+                    char when[64], what[200], s2[32];
+                    fmt_time(when, sizeof when, ((uint64_t)e->when + 11644473600ULL) * 10000000ULL);
+                    fmt_size(s2, sizeof s2, e->bytes);
+                    const char *kind = !strcmp(e->kind, "rule") ? "Rule" : !strcmp(e->kind, "undo") ? "Undo" : "Clean screen";
+                    if (!strcmp(e->kind, "undo")) snprintf(what, sizeof what, e->items == 1 ? "Undo put back 1 item" : "Undo put back %d items", e->items);
+                    else snprintf(what, sizeof what, e->items == 1 ? "Moved 1 item (%s)" : "Moved %d items (%s)", e->items, s2);
+                    if (e->items == 1 && strcmp(e->kind, "undo")) snprintf(what, sizeof what, "Moved 1 item (%s)", s2);
+                    bare_row(.id = BARE_IDI("cl_hist", (uint32_t)k), .width = BARE_GROW, .height = 44, .gap = 10, .align = BARE_CENTER,
+                             .pad = { 0, 10, 0, 10 }, .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = what }) {
+                        bare_column(.width = BARE_GROW, .gap = 1, .clip = true) {
+                            bare_text(what, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .shadow = L.text_shadow);
+                            char sub[700];
+                            snprintf(sub, sizeof sub, "%s. %s", kind, e->scope[0] ? e->scope : "This PC");
+                            small(sub, L.faint);
+                        }
+                        small(when, L.muted);
+                    }
+                }
+            }
+        }
+        bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+            if (ui_button(BARE_ID("cl_hist_clear"), IC_DELETE, "Clear the history", nh > 0 || tc > 0, false).clicked) clear = true;
+            if (ui_button(BARE_ID("cl_hist_close"), 0, "Close", true, true).clicked) close = true;
+        }
+    }
+    if (clear) {
+        db_unset("clean.history");
+        db_unset("clean.total_bytes");
+        db_unset("clean.total_items");
+        db_unset("clean.total_cleans");
+        nh = -1;
+        app_toast("The history of the cleans is clear.");
+    }
+    if (close) { U.sheet = SH_NONE; nh = -1; }
+}
+
 void ui_clean_sheet(void) {
     bool esc = U.menu != CM_NONE ? false : escape_edge();
     if (!ui_clean_shown()) { U.menu = CM_NONE; return; }
@@ -2266,6 +2522,7 @@ void ui_clean_sheet(void) {
     case SH_STOPPED: stopped_sheet(esc); break;
     case SH_KEPT: kept_sheet(esc); break;
     case SH_WHY: why_sheet(esc); break;
+    case SH_HISTORY: history_sheet(esc); break;
     default: break;
     }
 }
