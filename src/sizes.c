@@ -10,6 +10,7 @@
 #include "db.h"
 #include "ops.h"
 #include "util.h"
+#include "words.h"
 #include "plat/plat.h"
 #include "plat/plat_watch.h"
 
@@ -1012,7 +1013,7 @@ void sizes_tooltip_text(const char *folder, const SizeInfo *s, char *out, int ca
     else
         snprintf(out, (size_t)cap,
                  "%s\n%s\nExact size: %s bytes\n%s %s, %s %s\nCalculation time: %s\n%s%s\nCounts every listed file "
-                 "inside; a file with several hard links counts once for each name. Junction and symlink folders "
+                 "inside; a file with several hard links counts once for each name. " W_LINK_FOLDERS " "
                  "aren't followed or counted.",
                  folder, size, bytes, files, s->files == 1 ? "file" : "files", folders,
                  s->folders == 1 ? "folder" : "folders", took, state, off);

@@ -152,7 +152,7 @@ static void appearance(void) {
                             ? W_MOTION_FROM
                             : app.motion == MOTION_REDUCED
                                   ? "Reduced: panels, menus and indicators change at once, without movement."
-                                  : "Full: panels, menus and indicators move, whatever " W_OS "' setting is.",
+                                  : "Full: panels, menus and indicators move, whatever " W_OS_OWN " setting is.",
                         motions, 3, app.motion);
         if (mo >= 0) { app.motion = mo; app.reduced_motion = app_reduced_motion(); look_update(); }
         divider();

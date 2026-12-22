@@ -464,7 +464,7 @@ static void describe(PlatDragData *data) {
     if (D.effect != PLAT_DROP_NONE && D.hot_pin) {
         plat_dnd_describe(data, PLAT_DROP_IMAGE_LINK, L"Pin to sidebar", NULL);
     } else if (D.effect != PLAT_DROP_NONE && D.hot_bin) {
-        plat_dnd_describe(data, PLAT_DROP_IMAGE_MOVE, L"Move to %1", L"Recycle Bin");
+        plat_dnd_describe(data, PLAT_DROP_IMAGE_MOVE, L"Move to %1", W_WIDE(W_BIN));
     } else if (D.refusal == REFUSE_PIN) {
         plat_dnd_describe(data, PLAT_DROP_IMAGE_NONE, L"Only folders can be pinned", NULL);
     } else if (D.effect != PLAT_DROP_NONE && D.hot_peer) {

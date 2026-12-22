@@ -2,6 +2,7 @@
  * subtree watcher, a move between two folders, invalidation of ancestors, automatic calculation off, places,
  * a folder that is gone, a rename, distinct roots, the bounded queue and the display text.
  * Fixtures and the state database are only under fixture_root. */
+#include "../src/words.h"
 #include "test.h"
 #include "sizes.h"
 #include "db.h"
@@ -304,7 +305,7 @@ TEST(text) {
     fmt_size(size, sizeof size, 1234567);
     snprintf(want, sizeof want, "Docs\n%s\nExact size: 1,234,567 bytes\n1 file, 2 folders\nCalculation time: 0.8 s\n"
              "Cached result. Choose Recalculate to update it.\nCounts every listed file inside; a file with several "
-             "hard links counts once for each name. Junction and symlink folders aren't followed or counted.", size);
+             "hard links counts once for each name. " W_LINK_FOLDERS " aren't followed or counted.", size);
     CHECK(!strcmp(out, want));
     s.recalculating = true;
     sizes_spoken_text(&s, out, sizeof out);

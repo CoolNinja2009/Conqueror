@@ -9,6 +9,7 @@
  *
  * Two threads talk to the process: the watch thread reads the events, and the worker thread runs the requests one
  * after the other. The UI thread never waits for the pipe. */
+#include "plat/plat_launch.h"
 #include "app.h"
 #include "db.h"
 #include "remote.h"
@@ -518,7 +519,7 @@ void ui_download_frame(void) {
         plat_proc_exit_code(D.install, &code);
         plat_proc_free(D.install);
         D.install = NULL;
-        if (code) app_toast("winget stopped before %s was installed (code %lu). Its window said why.", D.install_name, (unsigned long)code);
+        if (code) app_toast(W_INSTALLER " stopped before %s was installed (code %lu). Its window said why.", D.install_name, (unsigned long)code);
         else app_toast("%s is installed. The downloads that wait for it start in a few seconds.", D.install_name);
     }
 }
@@ -658,14 +659,13 @@ static unsigned wait_install(void *arg) {
     return 0;
 }
 
-static void install(const char *name, const wchar_t *id) {
-    if (D.install) { app_toast("winget installs %s now. Wait until it ends.", D.install_name); return; }
+static void install(const char *name, PlatTool tool) {
+    if (D.install) { app_toast(W_INSTALLER " installs %s now. Wait until it ends.", D.install_name); return; }
     wchar_t cmd[256];
-    swprintf(cmd, 256, L"winget.exe install --exact --id %ls --source winget", id);
     PlatProcSpec spec = { .cmdline = cmd, .flags = PLAT_PROC_NEW_CONSOLE };
-    PlatProc *p = plat_proc_start(&spec);
+    PlatProc *p = plat_launch_install_command(tool, cmd, 256) ? plat_proc_start(&spec) : NULL;
     if (!p) {
-        plat_ui_shell_open(L"open", !wcscmp(id, L"aria2.aria2") ? L"https://aria2.github.io/" : L"https://github.com/yt-dlp/yt-dlp#installation",
+        plat_ui_shell_open(L"open", tool == PLAT_TOOL_ARIA2 ? L"https://aria2.github.io/" : L"https://github.com/yt-dlp/yt-dlp#installation",
                            NULL, NULL, false);
         return;
     }
@@ -673,7 +673,7 @@ static void install(const char *name, const wchar_t *id) {
     D.install_name = name;
     plat_atomic_set(&D.install_done, 0);
     plat_thread_detach(wait_install, p);
-    app_toast("winget installs %s in its own window. Answer it there if it asks anything.", name);
+    app_toast(W_INSTALLER " installs %s in its own window. Answer it there if it asks anything.", name);
 }
 
 /* ---- commands ------------------------------------------------------------------------------------------------- */
@@ -759,7 +759,7 @@ static bool any_waits_for(uint32_t tool) {
     return false;
 }
 
-static void banner(const char *msg, BareId id, const char *button, const char *name, const wchar_t *pkg) {
+static void banner(const char *msg, BareId id, const char *button, const char *name, PlatTool pkg) {
     bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER, .pad = { 8, 12, 8, 12 }, .radius = L.liquid ? 12.0f : 4.0f,
              .color = L.accent_soft, .a11y = { .role = BARE_ROLE_TEXT, .label = msg }) {
         ui_icon(IC_INFO, 16, L.accent);
@@ -816,11 +816,11 @@ static void toolbar(void) {
         if (ui_icon_button(BARE_ID("dl_limits"), IC_SPEED, true, "Speed limits and downloads at the same time").clicked) ui_cmd(UC_DL_LIMITS, active_tab());
     }
     if (D.have_all && !(D.all.flags & REMOTE_DLT_ARIA2) && any_waits_for(REMOTE_DLT_ARIA2))
-        banner("Files, torrents and magnet links need aria2. Install it with winget, and the downloads start.",
-               BARE_ID("dl_get_aria2"), "Install aria2", "aria2", L"aria2.aria2");
+        banner("Files, torrents and magnet links need aria2. Install it, and the downloads start.",
+               BARE_ID("dl_get_aria2"), "Install aria2", "aria2", PLAT_TOOL_ARIA2);
     else if (D.have_all && !(D.all.flags & REMOTE_DLT_YTDLP) && any_waits_for(REMOTE_DLT_YTDLP))
-        banner("Video pages need yt-dlp. Install it with winget, and the downloads start.", BARE_ID("dl_get_ytdlp"),
-               "Install yt-dlp", "yt-dlp", L"yt-dlp.yt-dlp");
+        banner("Video pages need yt-dlp. Install it, and the downloads start.", BARE_ID("dl_get_ytdlp"),
+               "Install yt-dlp", "yt-dlp", PLAT_TOOL_YTDLP);
     else if (D.have_all && D.all.error[0] && any_waits_for(REMOTE_DLT_ARIA2)) {
         bare_row(.width = BARE_GROW, .pad = { 0, 12, 4, 12 }) { text(D.all.error, L.danger, 0); }
     }

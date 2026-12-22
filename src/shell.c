@@ -472,6 +472,15 @@ int shell_drive_of(const Drive *d, int n, const wchar_t *path) {
     return best;
 }
 
+bool shell_is_drive(const wchar_t *path) {
+    if (path_is_root(path)) return true;
+    bool found = false;
+    plat_lock_shared(&drive_lock);
+    for (int i = 0; i < drive_count && !found; i++) found = drives[i].root[0] && plat_path_cmp(drives[i].root, path) == 0;
+    plat_unlock_shared(&drive_lock);
+    return found;
+}
+
 const char *shell_drive_tag(const Drive *d, char *out, int cap) {
 #ifdef _WIN32
     snprintf(out, (size_t)cap, "%c:", (char)d->root[0]);

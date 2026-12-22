@@ -513,6 +513,18 @@ PlatErr plat_make_dirs(const PlatChar *path) {
     return px_err_of(e);
 }
 
+/* Another volume is mounted on the open folder fd (st). */
+static bool mounted_here(int fd, const struct stat *st) {
+#if defined(__linux__) && defined(STATX_ATTR_MOUNT_ROOT)
+    struct statx x;
+    if (statx(fd, "", AT_EMPTY_PATH | AT_STATX_DONT_SYNC, STATX_TYPE, &x) == 0 && (x.stx_attributes_mask & STATX_ATTR_MOUNT_ROOT))
+        return (x.stx_attributes & STATX_ATTR_MOUNT_ROOT) != 0;
+#endif
+    struct stat up;
+    return fstatat(fd, "..", &up, 0) == 0 && up.st_dev != st->st_dev;
+}
+
+/* Deletes the item. It goes through no link and into no mounted volume: such a folder stays, with all its files (EBUSY). */
 int px_delete_tree(int dirfd, const char *name) {
     struct stat st;
     if (fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW)) return errno;
@@ -521,6 +533,7 @@ int px_delete_tree(int dirfd, const char *name) {
     if (fd < 0 && errno == EACCES && fchmodat(dirfd, name, st.st_mode | 0700, 0) == 0)
         fd = openat(dirfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return errno;
+    if (mounted_here(fd, &st)) { close(fd); return EBUSY; }
     if ((st.st_mode & 0300) != 0300) fchmod(fd, st.st_mode | 0700);
     DIR *d = fdopendir(fd);
     if (!d) { int e = errno; close(fd); return e; }

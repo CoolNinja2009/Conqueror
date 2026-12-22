@@ -91,3 +91,9 @@ PlatProc *plat_launch_helper(const PlatProcSpec *spec, bool *create_failed) {
     if (suspend && !(spec->flags & PLAT_PROC_SUSPENDED)) ResumeThread(p->thread);
     return p;
 }
+
+bool plat_launch_install_command(PlatTool tool, PlatChar *out, int cap) {
+    static const wchar_t *const id[] = { L"shinchiro.mpv", L"VideoLAN.VLC", L"aria2.aria2", L"yt-dlp.yt-dlp" };
+    int n = _snwprintf(out, (size_t)cap, L"winget.exe install --exact --id %ls --source winget", id[tool]);
+    return n > 0 && n < cap;
+}

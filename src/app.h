@@ -181,6 +181,7 @@ typedef struct Drive {
 #define DRIVES_MAX 26
 int  shell_drives(Drive *out, int max);  /* the latest from the background refresh */
 int  shell_drive_of(const Drive *d, int n, const wchar_t *path);   /* the drive that holds path, -1 when none does */
+bool shell_is_drive(const wchar_t *path);   /* the root of a drive, or the folder of a mounted disk on Linux */
 const char *shell_drive_tag(const Drive *d, char *out, int cap);   /* a short name: "C:", or the label on Linux */
 void shell_refresh_drives(void);         /* asks the worker for fresh numbers */
 BareImage shell_drive_icon(const wchar_t *root, bool big);   /* once the worker has read the drive */

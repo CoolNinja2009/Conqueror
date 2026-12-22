@@ -1,0 +1,38 @@
+#!/bin/sh
+# build.sh <work folder> [cmake options]: builds Conqueror in the container and puts the files of the package in <work>/stage.
+#   podman run --rm --network=none -v <parent folder>:/work conqueror-build sh /work/Conqueror-linux/packaging/linux/build.sh /work/pack-x86_64
+# The parent folder has Conqueror-linux, Bare-linux and deps (<name>-src of each library). Without deps, CMake downloads them.
+set -e
+src=$(cd "$(dirname "$0")/../.." && pwd); top=$(dirname "$src"); work=$1; shift
+opts=""
+for d in "$top"/deps/*-src; do
+    [ -d "$d" ] && opts="$opts -DFETCHCONTENT_SOURCE_DIR_$(basename "$d" -src | tr a-z A-Z)=$d"
+done
+bare=$top/Bare-linux; [ -d "$bare" ] || bare=$top/Bare
+mkdir -p "$work"
+# shellcheck disable=SC2086
+cmake -S "$src" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBARE_DIR="$bare" -DCONQUEROR_DEV_TOOLS=OFF $opts "$@" > "$work/cmake.log" 2>&1 || { tail -30 "$work/cmake.log"; exit 1; }
+programs="Conqueror ConquerorAdmin"
+for p in $CONQUEROR_PROGRAMS; do programs="$programs $p"; done
+# shellcheck disable=SC2086
+ninja -C "$work/build" $programs > "$work/build.log" 2>&1 || { grep -E 'error|undefined' "$work/build.log" | head -40; exit 1; }
+rm -rf "$work/stage"; mkdir -p "$work/stage/licenses"
+strip=${STRIP:-strip}
+for p in $programs; do $strip -o "$work/stage/$p" "$work/build/bin/$p"; chmod 755 "$work/stage/$p"; done
+cp "$src/LICENSE" "$work/stage/LICENSE.txt"
+cp "$src/THIRD_PARTIES.md" "$work/stage/licenses/"
+# the license text of each library that is in the programs
+for d in "$work"/build/_deps/*-src "$top"/deps/*-src "$bare"; do
+    [ -d "$d" ] || continue
+    n=$(basename "$d" -src)
+    for f in LICENSE LICENSE.txt LICENSE.md License COPYING LICENCE LICENCE.md; do
+        [ -f "$d/$f" ] && cp "$d/$f" "$work/stage/licenses/$n.txt" && break
+    done
+done
+cp "$bare/assets/fonts/OFL.txt" "$work/stage/licenses/Inter (OFL).txt"
+cp "$bare/assets/fonts/OFL-JetBrainsMono.txt" "$work/stage/licenses/JetBrains Mono (OFL).txt"
+[ -f "$work/build/notices/lua.txt" ] && cp "$work/build/notices/lua.txt" "$work/stage/licenses/lua.txt"
+sh "$src/packaging/linux/helpers.sh" "$work" "$top/downloads"
+echo "Highest version of the C library that the programs need:"
+for f in "$work"/stage/*; do [ -f "$f" ] && ${OBJDUMP:-objdump} -T "$f" 2>/dev/null; done | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+ls -la "$work/stage" "$work/stage/licenses" | awk '{print $5, $9, $10, $11}'

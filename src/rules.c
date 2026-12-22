@@ -1540,7 +1540,7 @@ bool rules_expand(const Rule *r, const RuleAction *a, const RuleItem *item, uint
             free(val);
             val = full;
         } else if (ar && ar->type == CMD_ARG_NAME && !name_ok(val)) {
-            snprintf(err, (size_t)err_cap, "\"%s\" can't be a name. A name can't have \\ / : * ? \" < > |.", val);
+            snprintf(err, (size_t)err_cap, "\"%s\" can't be a name. A name can't have " W_BAD_CHARS ".", val);
             free(val);
             rules_argv_free(out);
             return false;

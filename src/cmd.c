@@ -3,6 +3,7 @@
 
 #include "plat/plat_file.h"
 #include "util.h"
+#include "words.h"
 
 #include <ctype.h>
 #include <wctype.h>
@@ -201,7 +202,7 @@ static bool check_arg(const CmdArg *a, const char *v, const CmdContext *ctx, cha
     case CMD_ARG_TEXT: return true;
     case CMD_ARG_NAME:
         if (is_name(v)) return true;
-        snprintf(why, (size_t)cap, "A name can't contain \\ / : * ? \" < > |.");
+        snprintf(why, (size_t)cap, "A name can't contain " W_BAD_CHARS ".");
         return false;
     case CMD_ARG_PATH: case CMD_ARG_FOLDER: {
         uint32_t at = attrs_of(v, ctx);

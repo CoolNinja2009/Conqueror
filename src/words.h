@@ -30,6 +30,10 @@
 #define W_FM_FAILED "File Explorer didn't open."
 #define W_NO_PTY   "This version of Windows has no pseudo console. Windows 10 version 1809 and later have it."
 #define W_COUNTS   "Explorer counts in 1,024s."
+#define W_BAD_CHARS "\\ / : * ? \" < > |"
+#define W_INSTALLER "winget"
+#define W_OS_OWN   "Windows'"
+#define W_LINK_FOLDERS "Junction and symlink folders"
 #define W_MOTION_FROM "Follow Windows uses Animation effects in Windows Settings > Accessibility > Visual effects."
 #else
 #define W_OS       "Linux"
@@ -55,6 +59,10 @@
 #define W_FM_FAILED "No other file manager opened."
 #define W_NO_PTY   "This system has no pseudo terminals (/dev/ptmx)."
 #define W_COUNTS   "Some file managers count in 1,024s."
+#define W_BAD_CHARS "/"
+#define W_INSTALLER "The package manager"
+#define W_OS_OWN   "the system's"
+#define W_LINK_FOLDERS "Linked folders"
 #define W_MOTION_FROM "Follow Linux uses the animation setting of your desktop."
 #endif
 

@@ -1000,10 +1000,15 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     }
     case UC_DRIVE_EJECT: {
-        if (!one_folder(t, paths, n, argv, argc, folder) || !path_is_root(folder)) { app_toast("Choose a drive first"); ok = false; break; }
+        if (!one_folder(t, paths, n, argv, argc, folder) || !shell_is_drive(folder)) { app_toast("Choose a drive first"); ok = false; break; }
         const wchar_t *one[] = { folder };
-        if (plat_shell_menu_verb("eject", NULL, one, 1)) app_toast("Ejected %lc:. You can remove it now.", folder[0]);
-        else { app_toast("Couldn't eject %lc:. Close the files that are open on it, then try again.", folder[0]); ok = false; }
+        char tag[128];
+        Drive ds[32];
+        int nd = shell_drives(ds, 32), at = shell_drive_of(ds, nd, folder);
+        if (at >= 0) shell_drive_tag(&ds[at], tag, sizeof tag);
+        else snprintf(tag, sizeof tag, "%lc:", folder[0]);
+        if (plat_shell_menu_verb("eject", NULL, one, 1)) app_toast("Ejected %s. You can remove it now.", tag);
+        else { app_toast("Couldn't eject %s. Close the files that are open on it, then try again.", tag); ok = false; }
         shell_refresh_drives();
         break;
     }

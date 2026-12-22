@@ -290,6 +290,17 @@ static int full_disk(void) {
         moved += b && !a;
     }
     BAD(moved < 1 || moved > 6 || count(in(small, "fd"), true) != 0);
+    /* a delete does not go into a mounted volume */
+    const char *tree = strdup(in(here, "tree")), *disk = strdup(in(here, "tree/disk"));
+    mkdir(tree, 0755); mkdir(disk, 0755);
+    fill(in(tree, "plain"), 1, 1000);
+    BAD(mount("none", disk, "tmpfs", 0, "size=1m") != 0);
+    fill(in(disk, "kept"), 2, 1000);
+    BAD(run(PLAT_FILEOP_DELETE, false, tree, NULL, NULL) == 0);
+    BAD(run(PLAT_FILEOP_DELETE, false, disk, NULL, NULL) == 0);
+    BAD(!equal(in(disk, "kept"), 2, 1000) || there(in(tree, "plain")));
+    BAD(umount(disk) != 0);
+    BAD(run(PLAT_FILEOP_DELETE, false, tree, NULL, NULL) != 0 || there(tree));
     printf("  the disk had space for %d of 10 files, %d errors\n", moved, bad);
     for (int i = 0; i < bad && i < 16; i++) printf("  line %d\n", line[i]);
     fflush(stdout);

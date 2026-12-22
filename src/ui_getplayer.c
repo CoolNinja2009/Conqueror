@@ -3,6 +3,7 @@
  * Conqueror finds either one once it's installed (player.c: App Paths, winget's Links folder, VLC's InstallDir), so
  * the next Play uses it. "Don't show this again" keeps the sheet away (the player.offer setting); the default app
  * still plays. Without winget, the button opens the player's download page. */
+#include "plat/plat_launch.h"
 #include "app.h"
 #include "plat/plat_ui.h"
 #include "db.h"
@@ -49,11 +50,10 @@ static unsigned wait_install(void *arg) {
 
 static void install(PlayerKind k) {
     wchar_t cmd[256];
-    swprintf(cmd, 256, L"winget.exe install --exact --id %ls --source winget", k == PLAYER_VLC ? L"VideoLAN.VLC" : L"shinchiro.mpv");
     PlatProcSpec spec = { .cmdline = cmd, .flags = PLAT_PROC_NEW_CONSOLE };
-    PlatProc *proc = plat_proc_start(&spec);
+    PlatProc *proc = plat_launch_install_command(k == PLAYER_VLC ? PLAT_TOOL_VLC : PLAT_TOOL_MPV, cmd, 256) ? plat_proc_start(&spec) : NULL;
     if (!proc) {
-        /* no winget (older Windows, or App Installer removed): the download page */
+        /* no installer (older Windows, or App Installer removed): the download page */
         plat_ui_shell_open(L"open", k == PLAYER_VLC ? L"https://www.videolan.org/vlc/" : L"https://mpv.io/installation/",
                            NULL, NULL, false);
         G.stage = CLOSED;
@@ -77,6 +77,10 @@ static void finish(void) {
         player_set_preferred(G.kind);
         G.stage = DONE;
     } else G.stage = FAILED;
+#ifndef _WIN32
+    /* many terminals end at once while their window stays: say "ready" only when the player is there */
+    if (G.stage == DONE && !player_available(G.kind)) G.stage = CLOSED;
+#endif
 }
 
 static void para(const char *text, BareColor c) {
@@ -89,7 +93,7 @@ static void offer_view(void) {
         bare_text("Play videos with Conqueror", .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text,
                   .shadow = L.text_shadow);
     }
-    para("This video opened in " W_OS "' default player. With mpv or VLC, Conqueror remembers where you stopped, marks "
+    para("This video opened in " W_OS_OWN " default player. With mpv or VLC, Conqueror remembers where you stopped, marks "
          "what you've watched and resumes with one click. Install one and Conqueror connects to it by itself.",
          L.muted);
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
@@ -119,14 +123,14 @@ static void status_view(void) {
     char head[96], body[256];
     if (G.stage == INSTALLING) {
         snprintf(head, sizeof head, "Installing %s", name_of(G.kind));
-        snprintf(body, sizeof body, "winget is installing %s in its own window. Answer it there if it asks anything; "
+        snprintf(body, sizeof body, W_INSTALLER " is installing %s in its own window. Answer it there if it asks anything; "
                  "Conqueror picks %s up when it's done.", name_of(G.kind), name_of(G.kind));
     } else if (G.stage == DONE) {
         snprintf(head, sizeof head, "%s is ready", name_of(G.kind));
         snprintf(body, sizeof body, "Play now opens videos in %s, and Conqueror keeps track of what you watch.", name_of(G.kind));
     } else {
         snprintf(head, sizeof head, "%s didn't install", name_of(G.kind));
-        snprintf(body, sizeof body, "winget stopped before %s was installed (code %lu). Its window said why.", name_of(G.kind),
+        snprintf(body, sizeof body, W_INSTALLER " stopped before %s was installed (code %lu). Its window said why.", name_of(G.kind),
                  (unsigned long)G.exit_code);
     }
     bare_row(.gap = 10, .align = BARE_CENTER) {

@@ -752,7 +752,7 @@ static void items_menu(Tab *t) {
         ui_cmd_on(UC_SHORTCUT_CREATE, t, (const wchar_t *const *)paths, n);
         return;
     }
-    if (one_dir && n == 1 && path_is_root(paths[0])) {   /* a removable drive or a disc: Eject */
+    if (one_dir && n == 1 && shell_is_drive(paths[0])) {   /* a removable drive or a disc: Eject */
         PlatDriveType dt = plat_drive_type(paths[0]);
         if ((dt == PLAT_DRIVE_REMOVABLE || dt == PLAT_DRIVE_CDROM) && row("cx_eject", IC_DRIVE, "Eject", "", true)) {
             close_menu();
