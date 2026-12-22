@@ -6,6 +6,7 @@ captures/
 *.mp4
 *.png
 !docs/**/*.png
+!res/brand*.png
 .vs/
 .vscode/
 .deps/

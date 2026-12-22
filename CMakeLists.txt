@@ -335,7 +335,7 @@ endif()
 add_executable(ConquerorPlayer WIN32 src/play/play.c src/play/ui.c src/play/mpvlib.c src/play/thumbs.c src/play/opts.c src/play/picture.c src/app.rc)
 target_compile_options(ConquerorPlayer PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorPlayer PRIVATE conqueror_plat bare)
-# The executable icon is tracked. The optional in-app artwork is generated locally.
+# The icon and the brand images are tracked, so each checkout builds the same program.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/Conqueror.ico")
     target_compile_definitions(Conqueror PRIVATE SPLORER_HAS_ICON)
     target_compile_definitions(ConquerorPlayer PRIVATE SPLORER_HAS_ICON)
