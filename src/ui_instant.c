@@ -21,6 +21,11 @@
 #include "plat/plat_time.h"
 #include "util.h"
 
+#ifdef _WIN32
+#define HELPER L"ConquerorInstant.exe"
+#else
+#define HELPER L"ConquerorInstant"
+#endif
 #define SHOWN 3                         /* the jobs that the panel shows */
 #define MAX_JOBS 32
 
@@ -64,7 +69,7 @@ static bool ready(void) {
         wchar_t limit[16];
         I.test = plat_env_get(L"CONQUEROR_INSTANT_LIMIT", limit, 16) > 0;
         wchar_t me[ADDR_MAX], dir[ADDR_MAX];
-        if (!plat_exe_path(me, ADDR_MAX) || !path_parent(me, dir, ADDR_MAX) || !path_join(I.exe, ADDR_MAX, dir, L"ConquerorInstant.exe") ||
+        if (!plat_exe_path(me, ADDR_MAX) || !path_parent(me, dir, ADDR_MAX) || !path_join(I.exe, ADDR_MAX, dir, HELPER) ||
             plat_attrs(I.exe) == PLAT_ATTR_INVALID) I.exe[0] = 0;
     }
     return I.state[0] && I.exe[0] && !picker_active();
@@ -180,13 +185,21 @@ int ui_instant_answer(void) {
     return ok ? 1 : -1;
 }
 
+static bool same(const wchar_t *a, const wchar_t *b, size_t n) {
+#ifdef _WIN32
+    return !_wcsnicmp(a, b, n);
+#else
+    return !wcsncmp(a, b, n);
+#endif
+}
+
 /* ---- the jobs, each frame ----------------------------------------------------------------------------------------------- */
 
 static void select_first(const Job *j) {
     Tab *t = NULL;
     for (int i = 0; i < app.tab_count; i++) if (app.tabs[i]->uid == j->tab) t = app.tabs[i];
     if (app.pane2 && app.pane2->uid == j->tab) t = app.pane2;
-    if (!t || t->kind != LOC_DIR || !t->path || tab_searching(t) || _wcsicmp(t->path, j->items.dest)) return;
+    if (!t || t->kind != LOC_DIR || !t->path || tab_searching(t) || !same(t->path, j->items.dest, SIZE_MAX / sizeof *t->path)) return;
     char name[NAME_MAX_U8];
     u8_from_w(name, sizeof name, path_leaf(j->items.to[0]), -1);
     tab_select_soon(t, name);
@@ -215,13 +228,14 @@ static bool job_ended(Job *j) {
         if (undo && !j->undo) ui_undo_toast();
         return true;
     }
+    if (!undo) return true;                                          /* the user deleted the result in the meantime */
     char failed[NAME_MAX_U8];
     u8_from_w(failed, sizeof failed, st.failed_name, -1);
     if (st.failed == 1) app_toast("Copied %s to %s, but couldn't read \"%s\".", j->title, j->dest, failed);
     else if (st.failed) app_toast("Copied %s to %s, but couldn't read %u files, such as \"%s\".", j->title, j->dest, st.failed, failed);
     else if (j->slow) app_toast("Copied %s to %s. You can remove %s.", j->title, j->dest, j->place);
     else app_toast("Copied %s to %s", j->title, j->dest);
-    if (undo) ui_undo_toast();
+    ui_undo_toast();
     return true;
 }
 
@@ -286,7 +300,7 @@ bool ui_instant_undo(void) {
 
 static bool below(const wchar_t *path, const wchar_t *dir) {      /* path is dir, or an item in it */
     size_t n = wcslen(dir);
-    return !_wcsnicmp(path, dir, n) && (!path[n] || path[n] == PLAT_SEP || (n && dir[n - 1] == PLAT_SEP));
+    return same(path, dir, n) && (!path[n] || path[n] == PLAT_SEP || (n && dir[n - 1] == PLAT_SEP));
 }
 
 bool ui_instant_needs(const wchar_t *const *paths, int n) {
@@ -319,7 +333,7 @@ bool ui_instant_covers(const wchar_t *dir) {
         const Job *j = &I.job[i];
         for (int m = 0; m < j->items.n; m++)
             if (below(dir, j->items.to[m])) return true;
-        if (!_wcsicmp(dir, j->items.dest)) return true;
+        if (same(dir, j->items.dest, SIZE_MAX / sizeof *dir)) return true;
     }
     return false;
 }

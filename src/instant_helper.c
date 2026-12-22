@@ -9,6 +9,7 @@
 
 #include "instant.h"
 #include "plat/plat_file.h"
+#include "plat/plat_instant.h"
 #include "plat/plat_proc.h"
 
 int main(void) {   /* a window program without a window: CMakeLists.txt gives the entry point */
@@ -18,7 +19,9 @@ int main(void) {   /* a window program without a window: CMakeLists.txt gives th
     plat_quiet_all_errors();
     plat_lib_safe_search();
     static wchar_t exe[32768], limit[32];
-    InstantOptions o = { 0 };
+    static PlatAtomic quit;
+    InstantOptions o = { .quit = &quit };
+    plat_instant_watch_end(&quit);
     if (plat_exe_path(exe, 32768)) o.exe = exe;
     if (plat_env_get(L"CONQUEROR_INSTANT_LIMIT", limit, 32)) o.limit_kb = (uint32_t)wcstoul(limit, NULL, 10);
     int code = instant_serve(args[2], &o);

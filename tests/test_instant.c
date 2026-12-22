@@ -10,6 +10,11 @@
 #include <stdlib.h>
 
 #define KB 1024u
+#ifdef _WIN32
+#define HERE_WHEN_STOPPED true              /* an item without its bytes stays in the folder when no helper runs */
+#else
+#define HERE_WHEN_STOPPED false
+#endif
 #define RECALL (PLAT_ATTR_RECALL_ON_DATA_ACCESS | PLAT_ATTR_OFFLINE | PLAT_ATTR_RECALL_ON_OPEN)
 
 static wchar_t state[MAX_PATH * 2], self[MAX_PATH * 2];
@@ -49,8 +54,7 @@ static bool there(const wchar_t *rel) { wchar_t p[MAX_PATH * 2]; fx_path(p, rel)
 static bool waits(const wchar_t *rel) {
     wchar_t p[MAX_PATH * 2];
     fx_path(p, rel);
-    uint32_t a = plat_attrs(p);
-    return a != PLAT_ATTR_INVALID && (a & RECALL);
+    return plat_instant_waits(p);
 }
 
 /* Another program reads the file. */
@@ -244,7 +248,7 @@ TEST(continues_after_an_end_of_the_helper) {
     serve_end(&s, true);
     InstantStatus st;
     CHECK(instant_status(state, id, &st) && !instant_ended(st.state));
-    CHECK(waits(L"out\\trip\\day 1\\raw\\last.bin"));
+    CHECK(there(L"out\\trip\\day 1\\raw\\last.bin") == HERE_WHEN_STOPPED && waits(L"out\\trip\\day 1\\raw\\last.bin") == HERE_WHEN_STOPPED);
     wchar_t q[MAX_PATH * 2];
     fx_path(p, L"out\\trip"); fx_path(q, L"out\\renamed");
     CHECK(plat_move(p, q, 0));               /* no helper runs now */
@@ -331,14 +335,91 @@ TEST(a_program_keeps_a_file_open) {
     CHECK(made(L"out\\trip\\day 1\\raw\\last.bin", 5, 2 * KB * KB));
 }
 
+#ifndef _WIN32
+#include <sys/stat.h>
+/* What only Linux has: a named pipe, a source in a folder that an earlier job still fills, folders beside loose files. */
+static void the_linux_cases(void) {
+    tree();
+    fx_dir(L"out");
+    wchar_t p[MAX_PATH * 2];
+    char u[MAX_PATH * 4];
+    fx_path(p, L"src/trip/day 1/pipe");
+    snprintf(u, sizeof u, "%ls", p);
+    CHECK(!mkfifo(u, 0600));
+    wchar_t from[MAX_PATH * 2], to[MAX_PATH * 2];
+    fx_path(from, L"src/trip");
+    fx_path(to, L"out");
+    PlatErr why = 0;
+    const wchar_t *one[] = { from };
+    InstantPlan *plan = instant_scan(one, 1, to, NULL, &why);
+    CHECK(!plan && why == PLAT_ERR_NOT_SUPPORTED);
+    CHECK(!remove(u));
+    Serve s;
+    serve_start(&s, 500);
+    fx_dir(L"out2");
+    make(L"src/loose.bin", 77, 700 * KB);
+    uint64_t id = submit((const wchar_t *const[]){ L"src/trip", L"src/loose.bin" }, 2, L"out");
+    CHECK(until(id, INSTANT_COPYING, 5000).state == INSTANT_COPYING);
+    CHECK(waits(L"out/loose.bin") && waits(L"out/trip/day 1/raw/last.bin"));
+    fx_path(from, L"out/trip");
+    fx_path(to, L"out2");
+    why = 0;
+    CHECK(!(plan = instant_scan(one, 1, to, NULL, &why)) && why == PLAT_ERR_NOT_SUPPORTED);
+    fx_path(from, L"out");
+    why = 0;
+    CHECK(!(plan = instant_scan(one, 1, to, NULL, &why)) && why == PLAT_ERR_NOT_SUPPORTED);
+    serve_end(&s, true);
+    serve_start(&s, 0);
+    CHECK(ended_as(id, INSTANT_DONE) && !waits(L"out/loose.bin") && !waits(L"out/trip/day 1/raw/last.bin"));
+    fx_path(p, L"out/loose.bin");
+    snprintf(u, sizeof u, "%ls", p);
+    struct stat st;
+    CHECK(!lstat(u, &st) && S_ISREG(st.st_mode) && same_bytes(p, 77, 700 * KB));
+    serve_end(&s, true);
+}
+#endif
+
+/* For the scripts in tools/: "--submit <state folder> <target folder> <source>..." writes a job for ConquerorInstant, and
+ * "--status <state folder>" prints the jobs. */
+static int script(int argc) {
+    int n;
+    wchar_t **a = plat_args(&n);
+    if (!a || n != argc) return 2;
+    if (!wcscmp(a[1], L"--submit") && argc > 4) {
+        PlatErr why = 0;
+        uint64_t id = 0;
+        InstantPlan *p = instant_scan((const wchar_t *const *)a + 4, argc - 4, a[3], NULL, &why);
+        if (!p || !instant_submit(p, a[2], &id)) { printf("refused %u\n", why); return 1; }
+        printf("%016llx\n", (unsigned long long)id);
+        return 0;
+    }
+    if (!wcscmp(a[1], L"--status") && argc == 3) {
+        uint64_t ids[64];
+        n = instant_jobs(a[2], ids, 64);
+        for (int i = 0; i < n; i++) {
+            InstantStatus st = { 0 };
+            instant_status(a[2], ids[i], &st);
+            printf("%016llx state %u error %u bytes %llu/%llu files %u/%u failed %u\n", (unsigned long long)ids[i], st.state, st.error,
+                   (unsigned long long)st.bytes, (unsigned long long)st.total, st.files, st.files_total, st.failed);
+        }
+        return 0;
+    }
+    return 2;
+}
+
 int main(int argc, char **argv) {
-    (void)argv;
+    if (argc > 2 && (!strcmp(argv[1], "--submit") || !strcmp(argv[1], "--status"))) return script(argc);
     if (argc == 5) {                          /* the other program */
         int n;
         wchar_t **a = plat_args(&n);
         uint32_t seed = (uint32_t)wcstoul(a[3], NULL, 10), size = (uint32_t)wcstoul(a[4], NULL, 10);
-        if (!wcscmp(a[1], L"--read")) return same_bytes(a[2], seed, size) ? 0 : 1;
+        if (!wcscmp(a[1], L"--read")) {
+            bool same = same_bytes(a[2], seed, size);
+            plat_args_free(a);
+            return same ? 0 : 1;
+        }
         PlatFile *f = plat_file_open(a[2], PLAT_OPEN_READ | PLAT_SHARE_READ);   /* no share of a delete or a write */
+        plat_args_free(a);
         if (!f) return 2;
         plat_sleep(6000);
         uint8_t b[4096];
@@ -350,10 +431,14 @@ int main(int argc, char **argv) {
     plat_exe_path(self, countof(self));
     static void (*const all[])(void) = { finds_the_items, folder_is_ready_at_once, loose_files_leave_the_others_alone,
                                          continues_after_an_end_of_the_helper, stop_keeps_only_complete_files,
-                                         changes_of_the_source_and_the_target, the_source_gets_a_new_name, a_program_keeps_a_file_open };
+                                         changes_of_the_source_and_the_target, the_source_gets_a_new_name, a_program_keeps_a_file_open,
+#ifndef _WIN32
+                                         the_linux_cases,
+#endif
+    };
     static const char *const names[] = { "finds_the_items", "folder_is_ready_at_once", "loose_files_leave_the_others_alone",
                                          "continues_after_an_end_of_the_helper", "stop_keeps_only_complete_files",
-                                         "changes_of_the_source_and_the_target", "the_source_gets_a_new_name", "a_program_keeps_a_file_open" };
+                                         "changes_of_the_source_and_the_target", "the_source_gets_a_new_name", "a_program_keeps_a_file_open", "the_linux_cases" };
     for (int i = 0; i < countof(all); i++) {
         if (argc == 2 && strcmp(argv[1], names[i])) continue;
         broken = false;

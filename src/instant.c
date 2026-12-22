@@ -11,10 +11,6 @@
 #include "plat/plat_time.h"
 #include "util.h"
 
-#ifndef PLAT_SEPW                      /* PLAT_SEP as text. The Linux port has it in plat_base.h */
-#define PLAT_SEPW L"\\"
-#endif
-
 #define JOB_MAGIC 0x314A4943u          /* "CIJ1" */
 #define STATUS_MAGIC 0x31534943u
 #define PATH_CAP 32768
@@ -117,9 +113,11 @@ static bool special(uint32_t attrs) {
                      PLAT_ATTR_RECALL_ON_DATA_ACCESS)) != 0;
 }
 
-/* The files of a folder come one after the other, then its folders. rel: the folder in the pool. */
+/* The files of a folder come one after the other, then its folders. rel: the folder in the pool. A folder that an earlier job
+ * still fills is refused, so an ordinary copy does the work. */
 static bool scan_folder(InstantPlan *p, uint32_t top, uint32_t rel, uint32_t skip, wchar_t *path, size_t len, int depth) {
     if (depth > 200) { p->why = PLAT_ERR_FILENAME_EXCED_RANGE; return false; }
+    if (plat_instant_covers(path)) { p->why = PLAT_ERR_NOT_SUPPORTED; return false; }
     PlatDir *d = plat_dir_open(path, PLAT_DIR_LARGE_FETCH);
     if (!d) { p->why = plat_last_error(); if (!p->why) p->why = PLAT_ERR_GEN_FAILURE; return false; }
     PlatDirEntry e;
@@ -140,7 +138,16 @@ static bool scan_folder(InstantPlan *p, uint32_t top, uint32_t rel, uint32_t ski
         if (dir) {
             if (!grow32((void **)&sub, subs + 1, &cap, sizeof *sub)) p->why = PLAT_ERR_NOT_ENOUGH_MEMORY;
             else sub[subs++] = at;
-        } else put_item(p, top, at, skip, e.attrs, e.size, e.written);
+        } else {
+            size_t k = wcslen(e.name);
+            if (!e.size && len + k + 2 <= PATH_CAP) {
+                path[len] = PLAT_SEP;
+                wmemcpy(path + len + 1, e.name, k + 1);
+                if (plat_instant_no_file(path)) p->why = PLAT_ERR_NOT_SUPPORTED;
+                path[len] = 0;
+            }
+            put_item(p, top, at, skip, e.attrs, e.size, e.written);
+        }
     }
     if (!p->why && plat_last_error() != PLAT_ERR_NO_MORE_FILES) p->why = plat_last_error();
     plat_dir_close(d);
@@ -189,19 +196,20 @@ InstantPlan *instant_scan(const wchar_t *const *from, int n, const wchar_t *dest
     put_text(p, L"", NULL);                         /* offset 0 is the empty text */
     p->h.dest = put_text(p, dest, NULL);
     bool loose = false;
+    const bool own_roots = plat_instant_files_only();
     for (int i = 0; i < n && !p->why; i++) {
         PlatStat st;
         path_for_api(long_from, PATH_CAP, from[i]);
         if (!plat_stat(long_from, &st)) p->why = plat_last_error();
-        else if (special(st.attrs) || path_is_root(from[i])) p->why = PLAT_ERR_NOT_SUPPORTED;
+        else if (special(st.attrs) || path_is_root(from[i]) || plat_instant_covers(long_from) || (!st.size && plat_instant_no_file(long_from))) p->why = PLAT_ERR_NOT_SUPPORTED;
         else if (!(st.attrs & PLAT_ATTR_DIRECTORY)) loose = true;
         /* a folder cannot go into itself */
         size_t len = wcslen(from[i]);
         if (!p->why && same_text(dest, from[i], len) && (!dest[len] || dest[len] == PLAT_SEP)) p->why = PLAT_ERR_CIRCULAR_DEPENDENCY;
     }
     if (n < 1) p->why = PLAT_ERR_INVALID_PARAMETER;
-    /* With one loose file the target folder is the root of all items. Else each new folder is a root of its own, and the
-     * other items of the target stay out of the job. */
+    /* Each new folder is a root of its own, and the other items of the target stay out of the job. Loose files have the target
+     * folder as their root. On Windows that root has the new folders too, because a root cannot be in another one. */
     if (!p->why) p->why = plat_instant_can(dest, !loose);
     if (!p->why && !volume_of(dest, vol, PATH_CAP, &p->h.dest_volume)) p->why = plat_last_error();
     if (!p->why && loose) {
@@ -236,7 +244,7 @@ InstantPlan *instant_scan(const wchar_t *const *from, int n, const wchar_t *dest
             uint32_t top = p->h.tops++;
             p->tops[top] = t;
             uint32_t rel = 0, skip = 0;
-            if (loose) {
+            if (loose && !(dir && own_roots)) {
                 rel = put_text(p, leaf, NULL);
                 skip = (uint32_t)wcslen(leaf);
                 put_item(p, top, rel, skip, st.attrs, dir ? 0 : st.size, st.written);
@@ -439,7 +447,7 @@ bool instant_items(const wchar_t *state_dir, uint64_t id, InstantItems *out) {
     for (uint32_t i = 0; ok && i < p->h.tops; i++) {
         const wchar_t *f = p->pool + p->tops[i].from;
         wchar_t *plain = NULL;                      /* without the long form of Windows */
-        if (!wcsncmp(f, L"\\\\?\\UNC\\", 8)) { plain = w_dup(f + 6); if (plain) plain[0] = L'\\'; }
+        if (!wcsncmp(f, L"\\\\?\\UNC\\", 8)) { plain = w_dup(f + 6); if (plain) plain[0] = PLAT_SEP; }
         else plain = w_dup(!wcsncmp(f, L"\\\\?\\", 4) ? f + 4 : f);
         out->from[i] = plain;
         out->to[i] = w_dup(p->pool + p->tops[i].to);
@@ -693,6 +701,29 @@ static bool host_from(void *user, uint32_t item, PlatChar *out, int cap) {
     return source_path(r->job, r->first + item, out, cap);
 }
 
+/* The path of a file id, out has PATH_CAP characters. A system that cannot open a file by its id finds only an item that has a
+ * new name in its old folder. */
+static bool path_of_id(const wchar_t *volume, const wchar_t *old, const uint8_t id[16], wchar_t *out) {
+    if (plat_path_from_id(volume, id, out, PATH_CAP)) return true;
+    if (plat_last_error() != PLAT_ERR_NOT_SUPPORTED) return false;
+    wchar_t *dir = w_dup(old);
+    size_t n = dir ? wcslen(dir) : 0;
+    while (n && dir[n - 1] == PLAT_SEP) dir[--n] = 0;
+    wchar_t *cut = dir ? wcsrchr(dir, PLAT_SEP) : NULL;
+    if (cut && cut != dir) *cut = 0;
+    PlatDir *d = cut ? plat_dir_open(dir, 0) : NULL;
+    PlatDirEntry e;
+    bool ok = false;
+    while (d && !ok && plat_dir_next(d, &e)) {
+        PlatFileInfo fi;
+        ok = wcscmp(e.name, L".") && wcscmp(e.name, L"..") && path_join(out, PATH_CAP, dir, e.name) && plat_path_info(out, true, &fi) &&
+             !memcmp(fi.id, id, 16);
+    }
+    if (d) plat_dir_close(d);
+    free(dir);
+    return ok;
+}
+
 /* The user renamed, moved or deleted a source during the copy. When it is on the same volume, also in the Recycle Bin, its
  * file id still finds it, and nothing is lost. True when the path is a new one. */
 static bool source_find(Job *j, uint32_t top) {
@@ -705,7 +736,7 @@ static bool source_find(Job *j, uint32_t top) {
     plat_unlock_shared(&j->lock);
     wchar_t *now = malloc(PATH_CAP * sizeof *now), *api = malloc(PATH_CAP * sizeof *api);
     bool there = old && plat_path_info(old, true, &fi) && !memcmp(fi.id, t->id, 16), ok = false;
-    if (now && api && old && !there && plat_path_from_id(txt(j, t->volume_root), t->id, now, PATH_CAP)) {
+    if (now && api && old && !there && path_of_id(txt(j, t->volume_root), old, t->id, now)) {
         path_for_api(api, PATH_CAP, now);
         ok = plat_path_info(api, true, &fi) && fi.volume == t->volume && !memcmp(fi.id, t->id, 16);
         wchar_t *keep = ok ? w_dup(api) : NULL;
@@ -959,14 +990,22 @@ static bool folder_id(const wchar_t *path, uint8_t id[16]) {
     return true;
 }
 
-/* The folder of a root that continues: at its last path, or at the path that the file system gives for its file id. False
- * when the user deleted it. */
-static bool root_find(Job *j, Root *r) {
+/* The folder of a root that continues: at its last path, or at the path that its file id gives. 1: found, 0: the user deleted
+ * it, -1: the system cannot tell now. */
+static int root_find(Job *j, uint32_t i) {
+    Root *r = &j->roots[i];
     uint8_t id[16];
-    if (folder_id(r->path, id) && (!r->has_id || !memcmp(id, r->id, 16))) return true;
+    plat_instant_recover(r->path, j->id + i);
+    if (folder_id(r->path, id) && (!r->has_id || !memcmp(id, r->id, 16))) return 1;
+    PlatErr e = plat_last_error();
+    if (plat_attrs(r->path) == PLAT_ATTR_INVALID && (e = plat_last_error()) != PLAT_ERR_FILE_NOT_FOUND && e != PLAT_ERR_PATH_NOT_FOUND) return -1;
     wchar_t *now = r->has_id ? malloc(PATH_CAP * sizeof *now) : NULL;
-    bool ok = now && plat_path_from_id(txt(j, j->plan->h.dest), r->id, now, PATH_CAP) && folder_id(now, id) && !memcmp(id, r->id, 16);
-    if (ok) { free(r->path); r->path = w_dup(now); ok = r->path != NULL; }
+    bool ok = now && path_of_id(txt(j, j->plan->h.dest), r->path, r->id, now) && folder_id(now, id) && !memcmp(id, r->id, 16);
+    if (ok) {
+        wchar_t *keep = w_dup(now);
+        if (keep) { free(r->path); r->path = keep; }
+        ok = keep != NULL;
+    }
     free(now);
     return ok;
 }
@@ -976,8 +1015,9 @@ static bool roots_open(Job *j, PlatInstantStart start) {
     for (uint32_t i = 0; i < j->plan->h.roots; i++) {
         Root *r = &j->roots[i];
         if (r->settled || r->p) continue;
-        if (start != PLAT_INSTANT_NEW && r->has_id && !root_find(j, r)) {
-            if (is_away(txt(j, j->plan->h.dest), j->plan->h.dest_volume)) return false;
+        int found = start != PLAT_INSTANT_NEW && r->has_id ? root_find(j, i) : 1;
+        if (found < 1) {
+            if (found < 0 || is_away(txt(j, j->plan->h.dest), j->plan->h.dest_volume)) return false;
             r->settled = true;             /* the user deleted the folder: nothing is left to do */
             continue;
         }
@@ -997,7 +1037,7 @@ static bool roots_open(Job *j, PlatInstantStart start) {
             /* an empty file has no bytes to wait for, but it must be made */
             r->items[k].done = (s == IT_DONE && r->items[k].size) || s == IT_AWAY || s == IT_FAILED;
         }
-        r->p = plat_instant_open(r->path, j->id + i, r->items, r->count, start, &h);
+        r->p = plat_instant_open(r->path, j->id + i, r->items, r->count, start, j->plan->roots[i].made != 0, &h);
         if (!r->p) return false;
     }
     return true;
@@ -1284,7 +1324,7 @@ int instant_serve(const wchar_t *state_dir, const InstantOptions *o) {
                 signed_in = jobs != NULL;
                 plat_instant_at_sign_in(o->exe, args, signed_in);
             }
-            if (jobs) idle = plat_ticks_ms();
+            if (jobs || plat_instant_in_use()) idle = plat_ticks_ms();
             if (!jobs && (quit || last || plat_ticks_ms() - idle >= (o->idle_ms ? o->idle_ms : 3000))) break;
             plat_sleep(last || quit ? 20 : 100);
         }

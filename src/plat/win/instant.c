@@ -169,6 +169,18 @@ PlatErr plat_instant_can(const PlatChar *dir, bool new_root) {
     return in_sync_root(dir) ? PLAT_ERR_NOT_SUPPORTED : PLAT_ERR_SUCCESS;
 }
 
+bool plat_instant_files_only(void) { return false; }               /* a root cannot be in another root */
+void plat_instant_recover(const PlatChar *root, uint64_t id) { (void)root; (void)id; }   /* Windows reads the folder always */
+bool plat_instant_covers(const PlatChar *dir) { (void)dir; return false; }       /* each item has its recall attribute */
+bool plat_instant_no_file(const PlatChar *path) { (void)path; return false; }
+bool plat_instant_in_use(void) { return false; }                   /* settle ends only when the files are ordinary files */
+void plat_instant_watch_end(PlatAtomic *quit) { (void)quit; }      /* a stop at any time loses nothing */
+
+bool plat_instant_waits(const PlatChar *path) {
+    DWORD a = GetFileAttributesW(path);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY) && (a & NO_BYTES_ATTRS);
+}
+
 /* ---- the bytes ----------------------------------------------------------------------------------------------------------- */
 
 /* Large files of these types can be used from a part of their bytes, and no program runs them. */
@@ -476,7 +488,8 @@ static bool source_has_streams(PlatInstant *p) {
 }
 
 PlatInstant *plat_instant_open(const PlatChar *root, uint64_t id, const PlatInstantItem *items, uint32_t count,
-                               PlatInstantStart start, const PlatInstantHost *host) {
+                               PlatInstantStart start, bool new_root, const PlatInstantHost *host) {
+    (void)new_root;
     PlatInstant *p = calloc(1, sizeof *p);
     if (!p) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
     p->host = *host;

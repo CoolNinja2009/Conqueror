@@ -620,14 +620,7 @@ if(SPLORER_ARCHIVES)
     add_dependencies(test_arc ConquerorArc)
 endif()
 
-# ConquerorInstant.exe: the copies of instant files (src/instant.c). It lives on when Conqueror closes.
-add_executable(ConquerorInstant WIN32 src/instant_helper.c)
-target_compile_options(ConquerorInstant PRIVATE ${SPLORER_WARNINGS})
-target_link_libraries(ConquerorInstant PRIVATE splorer_core)
-target_link_options(ConquerorInstant PRIVATE /ENTRY:mainCRTStartup)   # instant_helper.c has main
-conqueror_version_info(ConquerorInstant "Conqueror instant copy")
-add_dependencies(Conqueror ConquerorInstant)
-install(TARGETS ConquerorInstant RUNTIME DESTINATION . COMPONENT app)
+include(cmake/instant.cmake)      # ConquerorInstant: the copies of instant files
 
 # Large-folder benchmark: bench_fs <folder> (make one with tools/make_fixture.ps1).
 add_executable(bench_fs tests/bench_fs.c)

@@ -16,6 +16,10 @@
 #include "plat_base.h"
 #include "plat_sync.h"
 
+#ifndef PLAT_SEPW                      /* PLAT_SEP as text. The Linux branch has it in plat_base.h */
+#define PLAT_SEPW L"\\"
+#endif
+
 /* One item of a root. The strings stay valid until plat_instant_close. */
 typedef struct PlatInstantItem {
     const PlatChar *rel;      /* the path below the root, with PLAT_SEP between the parts */
@@ -43,6 +47,13 @@ typedef struct PlatInstantHost {
  * will be a new folder in dir, else dir itself is the root. PLAT_ERR_SUCCESS or the reason. It changes nothing. */
 PlatErr plat_instant_can(const PlatChar *dir, bool new_root);
 
+/* True: a root that is not a new folder holds only loose files, and each folder beside them gets a root of its own. */
+bool plat_instant_files_only(void);
+
+/* A helper that ended without plat_instant_close can leave the folder in a state that no program can read. This makes it an
+ * ordinary folder again, so that the engine can look at it before plat_instant_open. */
+void plat_instant_recover(const PlatChar *root, uint64_t id);
+
 typedef struct PlatInstant PlatInstant;
 
 typedef enum PlatInstantStart {
@@ -52,10 +63,10 @@ typedef enum PlatInstantStart {
 } PlatInstantStart;
 
 /* Takes the folder root (it must exist) and shows the items that are not done. id names the root in the system and
- * must be the same when a job continues. NULL and the last error on failure. After a failure of NEW no item without its
+ * must be the same when a job continues. new_root: the root is a new folder of the job. NULL and the last error on failure. After a failure of NEW no item without its
  * bytes is left. The items stay valid until plat_instant_close. */
 PlatInstant *plat_instant_open(const PlatChar *root, uint64_t id, const PlatInstantItem *items, uint32_t count,
-                               PlatInstantStart start, const PlatInstantHost *host);
+                               PlatInstantStart start, bool new_root, const PlatInstantHost *host);
 
 /* Gets all bytes of one item and makes it an ordinary file. PLAT_ERR_FILE_NOT_FOUND: the user removed or moved it
  * (plat_instant_left finds a moved one). An error of host->read comes back as it is. */
@@ -80,6 +91,23 @@ PlatErr plat_instant_settle(PlatInstant *p);
 
 /* Frees p. The items that are not complete stay as they are, for a job that continues. */
 void plat_instant_close(PlatInstant *p);
+
+/* Whether the item at a path still waits for its bytes. It reads no bytes. */
+bool plat_instant_waits(const PlatChar *path);
+
+/* Whether a folder is in a root that a helper serves now, where the attributes of the items do not tell it (Linux). A helper
+ * must not read its sources from there: it could wait for itself. */
+bool plat_instant_covers(const PlatChar *dir);
+
+/* Whether an item of size 0 is not a file: a named pipe, a socket or a device (Linux). */
+bool plat_instant_no_file(const PlatChar *path);
+
+/* A program still has a file open through a root that is settled and closed (Linux). The process must live until this is
+ * false, else that program gets an error. */
+bool plat_instant_in_use(void);
+
+/* Sets quit when the system asks this process to end (Linux: SIGTERM at the end of the session). */
+void plat_instant_watch_end(PlatAtomic *quit);
 
 /* Starts this program with these arguments each time the user signs in (on), or no longer. The helper sets it while a copy
  * is not complete. */
