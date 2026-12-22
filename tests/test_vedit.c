@@ -1849,6 +1849,23 @@ static VeditPlan *enc_hw(const VeditCaps *caps, VeditCodec codec, bool no_hw, Ve
 
 static int chain_len(const VeditStep *s) { int n = 0; for (; s; s = s->alt) n++; return n; }
 
+/* VAAPI: the device, the copy to the card and the rate. x264 is the alternative. */
+TEST(t_plan_vaapi) {
+    char err[256], got[8192];
+    VeditCaps c;
+    memset(&c, 0, sizeof c);
+    c.aac = c.hw_tested = c.listed[VEDIT_ENC_X264] = c.listed[VEDIT_ENC_H264_VAAPI] = true;
+    c.works[VEDIT_ENC_H264_VAAPI] = 1;
+    VeditPlan *p = enc_hw(&c, VEDIT_H264, false, VEDIT_ENC_NONE, "h264", 1280, 720, err, true);
+    CHECK(p->nsteps == 1 && p->steps[0].enc == VEDIT_ENC_H264_VAAPI && chain_len(&p->steps[0]) == 2);
+    join_step(&p->steps[0], got, sizeof got);
+    CHECK(has_text(got, "-init_hw_device vaapi=hw -filter_hw_device hw ") && has_text(got, "[vc]format=nv12,hwupload[v]"));
+    CHECK(has_text(got, "-c:v h264_vaapi -b:v 2211840 -maxrate 3317760 -bufsize 4423680 -g 150 "));
+    if (p->steps[0].alt) join_step(p->steps[0].alt, got, sizeof got);
+    CHECK(p->steps[0].alt && p->steps[0].alt->enc == VEDIT_ENC_X264 && !has_text(got, "hwupload"));
+    vedit_plan_free(p);
+}
+
 TEST(t_plan_hardware) {
     char err[256], got[8192], v[256], out[1024];
     VeditCaps c = hw_caps(true);
@@ -1899,7 +1916,7 @@ TEST(t_plan_hardware) {
     CHECK(p->steps[0].enc == VEDIT_ENC_HEVC_NVENC && chain_len(&p->steps[0]) == 2);
     join_step(&p->steps[0], got, sizeof got);
     CHECK(has_text(got, "-c:v hevc_nvenc ") && has_text(got, "-b:v 1548288 ") && has_text(got, "-tag:v hvc1 "));
-    CHECK(has_text(got, "-hwaccel d3d11va -ss 1.999500 -t 2.000000 -i C:\\vid\\clip.mp4"));
+    CHECK(has_text(got, "-hwaccel " VEDIT_HWDEC " -ss 1.999500 -t 2.000000 -i C:\\vid\\clip.mp4"));
     vedit_plan_free(p);
     free(p);
 
@@ -1907,7 +1924,7 @@ TEST(t_plan_hardware) {
     p = enc_hw(&c, VEDIT_AV1, false, VEDIT_ENC_NONE, "h264", 3840, 2160, err, true);
     CHECK(p->steps[0].enc == VEDIT_ENC_AV1_NVENC && p->steps[0].alt && p->steps[0].alt->enc == VEDIT_ENC_SVTAV1);
     join_step(&p->steps[0], got, sizeof got);
-    CHECK(has_text(got, "-c:v av1_nvenc ") && has_text(got, "-hwaccel d3d11va "));   /* H.264 at 4K: the card */
+    CHECK(has_text(got, "-c:v av1_nvenc ") && has_text(got, "-hwaccel " VEDIT_HWDEC " "));   /* H.264 at 4K: the card */
     if (p->steps[0].alt) {
         join_step(p->steps[0].alt, got, sizeof got);
         CHECK(has_text(got, "-c:v libsvtav1 -preset 8 -b:v "));
@@ -1993,6 +2010,7 @@ int main(void) {
     RUN(t_journal_round_trip);
     RUN(t_recover);
     RUN(t_enc_table);
+    RUN(t_plan_vaapi);
     RUN(t_pick_encoders);
     RUN(t_plan_hardware);
     RUN(t_ffmpeg_reason);
