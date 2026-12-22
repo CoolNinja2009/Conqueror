@@ -733,6 +733,9 @@ junction unchanged, and every clean that is not a permanent delete undoes cleanl
 
 ### Milestone 17: macOS port
 
+**On hold (owner, 2026-12-22).** A complete Linux version comes first. Its platform code stays as near to macOS as possible (POSIX, UTF-8
+paths). The owner then completes the macOS port on the Mac of a friend. This replaces "Linux comes after macOS" below.
+
 Conqueror runs on macOS 14 and later, on Apple silicon and Intel, with the same features where macOS permits them.
 Linux comes after macOS. This milestone adds the macOS implementation of the milestone 6 platform layer. It needs
 a Mac or a macOS CI runner, and the owner's Apple Developer account for signing.
