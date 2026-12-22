@@ -496,7 +496,7 @@ TEST(ascii_cells) {
 
 /* ---- the clock --------------------------------------------------------------------------------------------------- */
 
-TEST(clock) {
+TEST(vis_clock) {
     VisClock c = { 0 };
     double dt = 1.0 / 60, t = 3.0, worst = 0;
     /* mpv's reading moves in steps of 50 ms. */
@@ -564,6 +564,7 @@ TEST(cover_colours) {
 
 /* ---- options ----------------------------------------------------------------------------------------------------- */
 
+#ifdef _WIN32
 static wchar_t g_dir[MAX_PATH];
 
 static void write_bytes(const wchar_t *path, const void *data, DWORD n) {
@@ -905,12 +906,15 @@ TEST(feed_random_seeks) {
     vis_feed_free(f);
 }
 
+#endif
 int main(void) {
+#ifdef _WIN32
     wchar_t tmp[MAX_PATH];
     GetTempPathW(MAX_PATH, tmp);
     _snwprintf(g_dir, MAX_PATH, L"%lsconq-vis-%lu", tmp, GetCurrentProcessId());
     fx_remove_tree(g_dir);
     CreateDirectoryW(g_dir, NULL);
+#endif
 
     RUN(fft_impulse_and_sine);
     RUN(bands);
@@ -920,8 +924,9 @@ int main(void) {
     RUN(bass_and_beat);
     RUN(layouts);
     RUN(ascii_cells);
-    RUN(clock);
+    RUN(vis_clock);
     RUN(cover_colours);
+#ifdef _WIN32
     RUN(options);
     RUN(feed_windows_and_seeks);
     RUN(feed_end);
@@ -932,5 +937,6 @@ int main(void) {
 
     fx_remove_tree(g_dir);
     CHECK(GetFileAttributesW(g_dir) == INVALID_FILE_ATTRIBUTES);
+#endif
     return TEST_EXIT();
 }

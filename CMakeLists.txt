@@ -5,7 +5,10 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
-if(NOT WIN32)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    include(cmake/macos.cmake)
+    return()
+elseif(NOT WIN32)
     message(FATAL_ERROR "Conqueror is a Windows application")
 endif()
 

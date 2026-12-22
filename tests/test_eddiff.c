@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stdlib.h>
+#include <time.h>
 
 /* The ops cover a and b in order, with no gap; SAME ops have the same lines; ops next to each other differ in kind. */
 static bool covers(const uint64_t *a, int an, const uint64_t *b, int bn, const EdDiffOp *ops, int n) {
@@ -170,13 +171,23 @@ TEST(timing_500k) {
         }
         b[bn++] = a[i];
     }
+#ifdef _WIN32
     LARGE_INTEGER f, t0, t1;
     QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&t0);
+#else
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+#endif
     EdDiffOp *ops = NULL;
     int n = eddiff_lines(a, an, b, bn, &ops);
+#ifdef _WIN32
     QueryPerformanceCounter(&t1);
     double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
+#else
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double ms = (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+#endif
     CHECK(n > 0 && covers(a, an, b, bn, ops, n));
     CHECK(same_lines(ops, n) == an - 1000 + 333);   /* each change and delete loses a line; inserts keep it */
     printf("  500,000 lines, 1,000 edits: %d ops in %.1f ms (target: below 100 ms)\n", n, ms);

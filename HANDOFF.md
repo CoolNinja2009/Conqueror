@@ -9,6 +9,26 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-21, Codex, M17 macOS preview
+- Changed the Darwin build, the shared command table and the portable tests. Added the Mac browser, file functions,
+  media helpers, search, archive creation and tests, and the DMG scripts. See CLAUDE.md for the file map.
+  The native and Bare windows share the Mac tabs and actions. The Windows tab model still uses wide paths.
+- Checked the universal Release build on the Intel VMware guest with macOS 26.7.3 and a macOS 14 deployment target.
+  All nine CTest groups passed. The eight core groups passed with AddressSanitizer and UndefinedBehaviorSanitizer.
+  Both APFS images passed, including the batch of 1,000 files. A private pasteboard tested copy and conflicts.
+  The mpv test used a Unix socket test server. The libVLC 3.0.23 helper played a generated clip with software video.
+  The guest had no sound device. The native window showed a video thumbnail. A frame sequence shows tab changes,
+  nested and empty folders, Back, Forward and Up. The automated test also checks a missing folder.
+- Checked the DMG checksum, the ad hoc app signature and both architectures in all four executables.
+  Launched the mounted copy and ran its rg and 7zz. The signing and notarization steps need release credentials.
+  No update URL is set by default. The tests use local version data.
+- Windows Release and all 59 tests passed on the second full run. The first full run had a transient arc failure.
+  Set GIT_CONFIG_COUNT to zero for the build process to prevent an inherited Git configuration error in MSBuild.
+  For captures, isolate CONQUEROR_NET_DIR as well as CONQUEROR_STATE_DIR and set CONQUEROR_PORTABLE=1.
+  The first recording sent the fixture path to the network unlock prompt. It failed. The isolated rerun showed navigation.
+- Open work includes Apple silicon and Metal runtime checks, live mpv and audio, release signing, the real update feed,
+  and the remaining platform and feature ports. See README.md for limits. The preview does not meet the M17 exit criteria.
+
 ## 2026-12-21, claude, Window close took 3 seconds after Downloads was used (owner report)
 - Cause: `main.c` called `ui_download_quit` before `ui_remote_quit`. The download watcher thread waits in
   `remote_dl_watch` until `ConquerorRemote.exe` stops, and only `remote_quit` stops it. Thus the join waited its full

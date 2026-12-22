@@ -3,8 +3,10 @@
  * service of git.c) in a fixture repository; without git.exe they are skipped. */
 #include "test.h"
 #include "gitlog.h"
+#ifdef _WIN32
 #include "git.h"
 #include "util.h"
+#endif
 
 #include <math.h>
 #include <stdlib.h>
@@ -505,6 +507,7 @@ TEST(colours_and_words) {
 
 /* ---- check 9 and the log service: a real repository (needs git.exe) ---------------------------------------- */
 
+#ifdef _WIN32
 static int run_git_in(const wchar_t *dir, const wchar_t *args) {
     wchar_t cmd[4096];
     _snwprintf(cmd, 4096, L"cmd.exe /d /c \"cd /d \"%ls\" && git %ls >NUL 2>NUL\"", dir, args);
@@ -745,6 +748,7 @@ TEST(log_service) {
     CHECK(q < 2000);
 }
 
+#endif
 TEST(detail_and_changes) {
     /* git show -s --format=%H%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%P%x00%B */
     static const char d[] = "1111111111111111111111111111111111111111\0Asha Rao\0asha@example.invalid\0" "100\0"
@@ -804,7 +808,9 @@ TEST(detail_and_changes) {
     CHECK(bin && !cut);
 }
 
+#ifdef _WIN32
 static void on_wake(void) {}
+#endif
 
 int main(void) {
     RUN(diff_pairs);
@@ -819,6 +825,7 @@ int main(void) {
     RUN(view_and_motion);
     RUN(colours_and_words);
     RUN(detail_and_changes);
+#ifdef _WIN32
     fx_begin(L"gitlog");
     git_init(on_wake);
     if (git_available()) {
@@ -830,5 +837,6 @@ int main(void) {
     }
     git_quit();
     fx_end();
+#endif
     return TEST_EXIT();
 }

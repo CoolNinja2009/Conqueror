@@ -4,6 +4,17 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+#ifndef _WIN32
+static int prefix_compare(const char *a, const char *b, size_t n) {
+    for (size_t i = 0; i < n; ++i) {
+        int diff = tolower((unsigned char)a[i]) - tolower((unsigned char)b[i]);
+        if (diff || !a[i]) return diff;
+    }
+    return 0;
+}
+#else
+#define prefix_compare _strnicmp
+#endif
 
 /* ---- text helpers --------------------------------------------------------------------------------------------- */
 
@@ -193,7 +204,7 @@ int cli_parse_help(const char *text, CliOpt *out, int max) {
         }
         n_pending = 0;
 
-        if (e - p > 6 && !_strnicmp(p, "usage:", 6)) {   /* "usage: ffmpeg [options] [-i infile]": its options */
+        if (e - p > 6 && !prefix_compare(p, "usage:", 6)) {   /* "usage: ffmpeg [options] [-i infile]": its options */
             usage_line(&l, p + 6, e);
             line = next;
             continue;
@@ -270,7 +281,7 @@ int cli_match(const CliOpt *opts, int count, const char *prefix, bool subs, cons
     bool nocase = prefix[0] == '/';
     for (int i = 0; i < count && n < max; i++) {
         if (opts[i].sub != subs) continue;
-        if (nocase ? _strnicmp(opts[i].name, prefix, (size_t)pl) : strncmp(opts[i].name, prefix, (size_t)pl)) continue;
+        if (nocase ? prefix_compare(opts[i].name, prefix, (size_t)pl) : strncmp(opts[i].name, prefix, (size_t)pl)) continue;
         if (!strcmp(opts[i].name, prefix)) continue;   /* typed already */
         out[n++] = &opts[i];
     }

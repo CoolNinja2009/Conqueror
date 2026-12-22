@@ -12,8 +12,7 @@
 
 #include "app.h"
 
-#define IC_PLUGIN   0xEA86   /* Puzzle */
-#define IC_PORTABLE 0xE88E   /* USB */
+#include "command_icons.h"
 
 void ui_plugins_init(void);     /* after db_open and ui_commands_init: reads the plugin folder */
 void ui_plugins_update(void);   /* each frame: the script runs and the watch of the plugin folder */

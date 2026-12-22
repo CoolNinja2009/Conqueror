@@ -13,7 +13,7 @@
 
 #include "app.h"
 
-#define IC_AUTOMATION 0xE945u       /* the icon of rules (a lightning bolt in the icon font) */
+#include "command_icons.h"
 
 void ui_rules_init(void);           /* after ui_commands_init; the rules load 1 second after the first frame */
 void ui_rules_update(void);         /* each frame, after ui_xfer_update */

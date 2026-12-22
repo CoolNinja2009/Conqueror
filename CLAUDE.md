@@ -20,7 +20,10 @@ This map is only useful when it is correct. All agents must keep it correct.
 
 ## What Conqueror offers
 
-Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare`). The main features are:
+Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare`). The main features below
+describe Windows. The macOS 14 preview has a smaller set of features. See the macOS section of README.md.
+
+- **macOS preview.** Tabs, folder history, live refresh, search, copy, rename, Trash, Quick Look, media and ZIP or 7z creation and tests.
 
 - **Three appearances.** Liquid uses glass and Normal uses the Windows 11 Explorer layout. Both follow the Windows theme and accent colour.
   Nexus (`:appearance nexus`) has a dark workspace, a storage gauge, folder tiles, file cards and an Inspect pane.
@@ -120,6 +123,7 @@ ctest --test-dir build-msvc -C Release
 ```
 
 - Bare must be in `..\Bare`. Use `-DBARE_DIR=<path>` for a different folder.
+- On macOS, see README.md for the universal build, the tests and the `mac_dmg` target.
 - Use a separate build folder for each task (for example `build-m14-git`). Many build folders already exist.
 - The headless tests are `tests/test_<name>.c`. To add a test, add `<name>` to the `foreach` list near
   line 491 of `CMakeLists.txt`. The remote, video editor, visualiser and cover tests are in `cmake/*.cmake`.
@@ -191,6 +195,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `addr.c` | Classifies what was typed: path, command, program, protocol; suggestions |
 | `cmd.c` | The command registry, parser, completion and placeholders. It runs nothing |
 | `ui_commands.c` | The table of all commands and the code that runs them (`ui_cmd`) |
+| `command_icons.h` | Shared icon constants for the command table and the Windows UI |
 | `ui_cmdline.c` | The `:` dropdown, Ctrl+R history and the review sheet for several commands |
 | `ui_progline.c` | Completion for a program line in the address bar |
 | `cliargs.c` | Options and subcommands from a help text |
@@ -355,6 +360,21 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 | `media`, `quick`, `hash`, `http` | Media properties, preview handlers and codecs, BCrypt hashes and P-256 signatures, WinHTTP |
 | `safety`, `fm`, `hotkey` | Restart Manager, Recycle Bin, shadow copies, default file manager, hotkeys |
 | `ui`, `window` | UI requests outside the window, the window place on the screen, the hide of the window at quit |
+
+### macOS preview
+
+| File | Job |
+|---|---|
+| `cmake/macos.cmake` | Mac targets, tests, bundle and DMG |
+| `plat/mac/file.c` | UTF-8 paths, errors, file handles, volume space, file identity and bulk reads |
+| `plat/mac/browser.h`, `plat/mac/browser.m` | Tabs, history, file list, FSEvents, clipboard, file actions, updates and Mac `ui_cmd` for the shared registry |
+| `plat/mac/main.m` | Startup, Bare window and input on Metal |
+| `plat/mac/native.m` | AppKit window, sidebar, tabs, table, menu bar, drop targets and Quick Look thumbnails |
+| `plat/mac/tools.m` | Spotlight, fallback walk, ripgrep, Quick Look, mpv socket, VLC launch and 7zz |
+| `plat/mac/vlc.m` | ConquerorVLC with libVLC 3, including software video for a VM |
+| `tests/test_mac_files.c`, `tests/apfs.sh` | POSIX fixtures and two temporary APFS images |
+| `tests/test_mac_browser.m`, `tests/mac_helpers.sh` | Navigation, commands, search, change events, copies, mpv test server and archive checks |
+| `tools/mac_helpers.sh`, `tools/mac_package.sh` | Universal helpers, licenses, code signatures, optional notarization and DMG checks |
 
 ## Where the documents are
 

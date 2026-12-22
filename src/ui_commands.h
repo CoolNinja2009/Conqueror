@@ -5,7 +5,9 @@
 #ifndef CONQUEROR_UI_COMMANDS_H
 #define CONQUEROR_UI_COMMANDS_H
 
+#ifndef __APPLE__
 #include "app.h"
+#endif
 #include "cmd.h"
 
 typedef enum UiCmd {
@@ -94,12 +96,19 @@ typedef enum UiCmd {
     UC_DL_OPTIONS, UC_DL_AGAIN, UC_DL_LINK, UC_DL_PATH, UC_DL_DIR,
     UC_DL_NAME, UC_DL_ERROR, UC_DL_TOP, UC_DL_UP, UC_DL_DOWN,
     UC_DL_BOTTOM, UC_DL_REMOVE, UC_DL_CLEAR, UC_DL_LIMITS, UC_DL_RETRY_ALL, UC_DL_PASTE,
+#ifdef __APPLE__
+    UC_MAC_UPDATE,
+#endif
     UC_COUNT
 } UiCmd;
 
 /* The commands of plugins have ids from UC_PLUGIN_BASE (ui_plugins.c registers them with cmd_register_extra). */
 #define UC_PLUGIN_BASE 10000
 
+#ifdef __APPLE__
+const CmdDef *ui_command_def(UiCmd id);
+UiCmd ui_command_id(const char *text);
+#else
 /* Registers the table. Call once at start, before the first frame. */
 void ui_commands_init(void);
 
@@ -138,4 +147,5 @@ typedef enum UiNote { UI_NOTE_NONE, UI_NOTE_NOTHING_TO_DO, UI_NOTE_REFUSED } UiN
 void   ui_cmd_unattended_note(UiNote note, const char *why);
 UiNote ui_cmd_unattended_last(char *why, int cap);
 
+#endif
 #endif

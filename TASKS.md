@@ -734,6 +734,12 @@ a Mac or a macOS CI runner, and the owner's Apple Developer account for signing.
 
 "Cross-platform (macOS last)". Do the work in this order: the research note, Bare on macOS, the platform layer on
 Windows (with no change in behaviour), then the macOS backends. The Windows build must stay as it is at each step.
+
+The [macOS preview](README.md#macos-preview) builds on Intel with both architectures in the bundle.
+The preview has its own browser model. See HANDOFF.md for the tested subset and the release checks that remain.
+
+- [x] `[claude]` **Intel preview.** Build Bare and the Mac app. Check tabs, navigation, FSEvents, file identity,
+  file copies, Spotlight with a fallback walk, ripgrep, archive creation and the local DMG on the VMware guest.
 - [ ] `[deepseek]` **Core tests on macOS.** Make the tests in `tests/` run on macOS: POSIX fixture helpers (symbolic
   links, hard links, `chmod 000` folders), and case-sensitive and case-insensitive APFS volumes from `hdiutil` disk
   images. Leave failing cases in with `// FAILS:`.

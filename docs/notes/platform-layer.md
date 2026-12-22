@@ -1,8 +1,9 @@
 # The platform layer (src/plat/)
 
-Milestone 6 puts every Win32, COM and Shell call of Conqueror behind small C interfaces in `src/plat/`. Windows
-(`src/plat/win/`) is the only implementation now. Milestone 17 adds macOS as a second implementation of the same
-headers.
+Milestone 6 puts every Win32, COM and Shell call of Conqueror behind small C interfaces in `src/plat/`.
+Windows uses `src/plat/win/`. The milestone 17 preview uses `src/plat/mac/` for a subset of these interfaces.
+The Mac browser shares the command definitions and file interface. It has its own tab state and UI.
+The full Windows application still uses wide paths in many modules. See README.md for the current limits.
 
 ## The rules
 
