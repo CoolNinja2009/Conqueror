@@ -335,15 +335,18 @@ static void drain(PlatWatch *w) {
     if (read(w->timer, &ticks, sizeof ticks) > 0) w->overflow = true;
     _Alignas(struct inotify_event) char buf[32768];
     for (;;) {
-        ssize_t n = read(w->in, buf, sizeof buf - 4096);
+        ssize_t n = read(w->in, buf, sizeof buf / 2), seen = 0;
         if (n <= 0) break;
-        /* a rename is two events, and the second can come after this read: wait for it a short time */
+        /* A rename is two events, and the second can come after this read: wait for it a short time. What comes then can
+         * end with the first half of the next rename, so look again. */
         const struct inotify_event *last = NULL;
-        for (char *p = buf; p < buf + n; p += sizeof *last + last->len) last = (const struct inotify_event *)(const void *)p;
-        struct pollfd more = { .fd = w->in, .events = POLLIN };
-        if (w->items && (last->mask & IN_MOVED_FROM) && poll(&more, 1, 5) > 0) {
-            ssize_t m = read(w->in, buf + n, sizeof buf - (size_t)n);
-            if (m > 0) n += m;
+        while (w->items) {
+            for (; seen < n; seen += (ssize_t)(sizeof *last + last->len)) last = (const struct inotify_event *)(const void *)(buf + seen);
+            struct pollfd more = { .fd = w->in, .events = POLLIN };
+            if (!(last->mask & IN_MOVED_FROM) || (size_t)n + sizeof *last + NAME_MAX + 1 > sizeof buf || poll(&more, 1, 20) <= 0) break;
+            ssize_t m = read(w->in, buf + n, sizeof *last + NAME_MAX + 1);
+            if (m <= 0) break;
+            n += m;
         }
         for (char *p = buf; p < buf + n; ) {
             const struct inotify_event *e = (const struct inotify_event *)(const void *)p;

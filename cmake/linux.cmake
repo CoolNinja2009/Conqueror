@@ -70,3 +70,5 @@ foreach(name linux fileops)
     target_link_libraries(test_${name} PRIVATE splorer_core)
     add_test(NAME ${name} COMMAND test_${name})
 endforeach()
+
+include(cmake/instant.cmake)      # ConquerorInstant and its tests

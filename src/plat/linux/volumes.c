@@ -69,7 +69,7 @@ static bool system_type(const char *t) {
     static const char *const T[] = { "proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "ramfs", "cgroup", "cgroup2", "pstore", "bpf", "debugfs",
                                      "tracefs", "securityfs", "configfs", "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc",
                                      "efivarfs", "rpc_pipefs", "nsfs", "squashfs", "overlay", "selinuxfs", "fuse.portal",
-                                     "fuse.gvfsd-fuse", "fuse.snapfuse", "fuse.lxcfs", "rootfs", "nfsd", "dmaengine" };
+                                     "fuse.gvfsd-fuse", "fuse.conqueror", "fuse.snapfuse", "fuse.lxcfs", "rootfs", "nfsd", "dmaengine" };
     for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(t, T[i])) return true;
     return false;
 }

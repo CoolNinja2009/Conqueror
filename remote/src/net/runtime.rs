@@ -1414,7 +1414,15 @@ mod tests {
         assert_eq!(std::fs::read(got.join("sub").join("b.bin")).unwrap(), &big[..100_000]);
         assert_eq!(std::fs::read_to_string(got.join("many").join("f099.txt")).unwrap(), "99");
         assert!(got.join("Empty").is_dir());
-        assert!(!base.join("b").join("transfers").read_dir().map(|mut d| d.next().is_some()).unwrap_or(false));
+        // Bo removes the record after his last answer, so Ana can be done before that.
+        let record = || base.join("b").join("transfers").read_dir().map(|mut d| d.next().is_some()).unwrap_or(false);
+        for _ in 0..100 {
+            if !record() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!record());
 
         // The same folder after a break: the record names the folder and the file that arrived (index 1, a.txt).
         let tid = transfer_id(&b_pub, &collect(&fp).unwrap());

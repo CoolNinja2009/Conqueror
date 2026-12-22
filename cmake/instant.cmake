@@ -7,7 +7,9 @@ target_link_libraries(ConquerorInstant PRIVATE splorer_core)
 add_dependencies(Conqueror ConquerorInstant)
 if(WIN32)
     target_link_options(ConquerorInstant PRIVATE /ENTRY:mainCRTStartup)   # instant_helper.c has main
-    conqueror_version_info(ConquerorInstant "Conqueror instant copy")
+    if(COMMAND conqueror_version_info)     # version data of the programs, from milestone 20
+        conqueror_version_info(ConquerorInstant "Conqueror instant copy")
+    endif()
     install(TARGETS ConquerorInstant RUNTIME DESTINATION . COMPONENT app)
 else()
     conqueror_test_source(test_instant source)
