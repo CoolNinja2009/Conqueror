@@ -3,7 +3,6 @@
 use std::path::Path;
 use std::time::Duration;
 
-use super::tools::NO_WINDOW;
 
 /// What yt-dlp knows about a page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +30,8 @@ pub async fn probe(exe: &Path, url: &str) -> Option<Probe> {
     let mut c = tokio::process::Command::new(exe);
     c.args(["-J", "--flat-playlist", "--no-playlist", "--no-warnings", "--encoding", "utf-8", "--", url]);
     utf8(&mut c);
-    c.creation_flags(NO_WINDOW).kill_on_drop(true);
+    crate::win::background(&mut c);
+    c.kill_on_drop(true);
     c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
     let child = c.spawn().ok()?;
     let out = tokio::time::timeout(Duration::from_secs(60), child.wait_with_output()).await.ok()?.ok()?;

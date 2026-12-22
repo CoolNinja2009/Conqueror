@@ -434,13 +434,13 @@ static OpsJob *job_start(OpsJob *j) {
     /* Remote items: their locations must be connected now (the UI thread knows them); the worker uses the ids. */
     for (int i = 0; i < j->count; i++) {
         JobItem *it = &j->items[i];
-        char inner[8];
+        char inner[ADDR_MAX * 3];
         uint32_t caps;
         bool src = rpath_is_remote(it->path), dst = it->dir && rpath_is_remote(it->dir);
         if (!src && !dst) continue;
         j->remote = true;
-        if (src && !remoteview_target(it->path, &it->src_loc, &caps, inner, 0)) it->src_loc = 0;
-        if (dst && !remoteview_target(it->dir, &it->dst_loc, &caps, inner, 0)) it->dst_loc = 0;
+        if (src && !remoteview_target(it->path, &it->src_loc, &caps, inner, sizeof inner)) it->src_loc = 0;
+        if (dst && !remoteview_target(it->dir, &it->dst_loc, &caps, inner, sizeof inner)) it->dst_loc = 0;
     }
     j->thread = plat_thread_start(j->remote ? remote_worker : job_worker, j);
     if (!j->thread) { job_free(j); return NULL; }
@@ -529,11 +529,19 @@ bool ops_finished(OpsJob *j, OpsResult *r) {
     if (r) *r = j->result;
     return true;
 }
+static void parent_changed(const wchar_t *path) {
+    wchar_t parent[ADDR_MAX];
+    if (rpath_is_remote(path) && path_parent(path, parent, countof(parent))) remoteview_changed(parent);
+}
 
 void ops_free(OpsJob *j) {
     if (!j) return;
     plat_thread_join(j->thread, PLAT_FOREVER);
     plat_thread_free(j->thread);
+    for (int i = 0; j->remote && i < j->count; i++) {     /* nothing watches a remote folder */
+        parent_changed(j->items[i].path);
+        if (j->items[i].dir) remoteview_changed(j->items[i].dir);
+    }
     job_free(j);
 }
 
@@ -562,6 +570,7 @@ static uint32_t remote_new_folder(const wchar_t *full) {
     char inner[ADDR_MAX * 3];
     if (!remote_at(full, &loc, inner, sizeof inner)) return PLAT_ERR_NETWORK_UNREACHABLE;
     int rc = remote_mkdir(loc, inner, NULL);
+    parent_changed(full);
     return rc == REMOTE_OK ? 0 : rc == REMOTE_E_EXISTS ? PLAT_ERR_ALREADY_EXISTS : remoteview_error(rc);
 }
 
@@ -580,6 +589,7 @@ static uint32_t remote_new_data(const wchar_t *full, const void *data, uint32_t 
         if (size != (uint64_t)at + n) return PLAT_ERR_GEN_FAILURE;
         at += n;
     } while (at < count);
+    parent_changed(full);
     return 0;
 }
 
@@ -589,6 +599,8 @@ static uint32_t rq_rename(const wchar_t *path, const wchar_t *to) {
     if (!remote_at(path, &loc, from_in, sizeof from_in) || !remote_at(to, &loc2, to_in, sizeof to_in))
         return PLAT_ERR_NETWORK_UNREACHABLE;
     int rc = remote_rename(loc, from_in, to_in, NULL);
+    parent_changed(path);
+    parent_changed(to);
     return rc == REMOTE_OK ? 0 : rc == REMOTE_E_EXISTS ? PLAT_ERR_ALREADY_EXISTS : remoteview_error(rc);
 }
 

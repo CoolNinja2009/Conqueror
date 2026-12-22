@@ -74,12 +74,12 @@ static const wchar_t *first_token(const wchar_t *s, wchar_t *tok, int cap) {
     return s;
 }
 
+#ifdef _WIN32
 static bool has_ext(const wchar_t *name) {
     const wchar_t *dot = wcsrchr(name, L'.');
     return dot && dot != name && !wcschr(dot, PLAT_SEP);
 }
 
-#ifdef _WIN32
 /* App Paths, as the Run dialog and Explorer's address bar use them. */
 static bool app_path(const wchar_t *name, wchar_t *out, int cap) {
     wchar_t key[600], exe[300];

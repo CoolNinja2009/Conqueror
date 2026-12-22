@@ -45,13 +45,12 @@ pub struct Net {
     cfg: runtime::Config,
 }
 
-/// The folder of the network files: %LOCALAPPDATA%\Conqueror\net, or CONQUEROR_NET_DIR (tests and captures).
+/// The folder of the network files: "net" in win::state_dir, or CONQUEROR_NET_DIR (tests and captures).
 pub fn default_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("CONQUEROR_NET_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(d);
     }
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("Conqueror").join("net")
+    crate::win::state_dir().join("net")
 }
 
 fn err(code: u16, msg: impl Into<String>) -> Reply {
@@ -69,9 +68,9 @@ fn id_err(e: IdError) -> Reply {
 
 fn hello_err(e: hello::HelloError) -> Reply {
     match e {
-        hello::HelloError::Cancelled => err(proto::E_CANCELLED, "Windows Hello was cancelled."),
-        hello::HelloError::NotAvailable => err(proto::E_UNSUPPORTED, "Windows Hello is not available. Use the password."),
-        hello::HelloError::Failed(m) => err(proto::E_INTERNAL, format!("Windows Hello failed: {m}")),
+        hello::HelloError::Cancelled => err(proto::E_CANCELLED, format!("{} was cancelled.", hello::NAME)),
+        hello::HelloError::NotAvailable => err(proto::E_UNSUPPORTED, format!("{} is not available. Use the password.", hello::NAME)),
+        hello::HelloError::Failed(m) => err(proto::E_INTERNAL, format!("{} failed: {m}", hello::NAME)),
     }
 }
 
@@ -407,7 +406,7 @@ impl Net {
     }
 
     fn save(&self, id: &Identity) -> Result<(), Reply> {
-        std::fs::create_dir_all(&self.dir).map_err(|e| err(proto::E_INTERNAL, e.to_string()))?;
+        crate::win::private_dir(&self.dir).map_err(|e| err(proto::E_INTERNAL, e.to_string()))?;
         id.save(&self.id_path()).map_err(id_err)
     }
 
@@ -452,7 +451,7 @@ impl Net {
     pub async fn setup(&self, user: String, password: String, visibility: u8, private_only: bool, use_hello: bool) -> Reply {
         let password = Zeroizing::new(password);
         if self.st.lock().await.id.is_some() {
-            return err(proto::E_EXISTS, "This Windows user has a network identity. Reset it first.");
+            return err(proto::E_EXISTS, "This user has a network identity. Reset it first.");
         }
         let made = blocking(move || Identity::create(&user, &password, visibility, private_only, identity::KDF_PASSWORD)).await;
         let (mut id, key) = match made {
@@ -488,7 +487,7 @@ impl Net {
         };
         let key = if password.is_empty() {
             let Some((challenge, _)) = id.hello.clone() else {
-                return err(proto::E_UNSUPPORTED, "Windows Hello is not turned on for the Conqueror network.");
+                return err(proto::E_UNSUPPORTED, format!("{} is not turned on for the Conqueror network.", hello::NAME));
             };
             let sig = match blocking(move || hello::sign(&challenge)).await {
                 Ok(Ok(s)) => s,
@@ -497,7 +496,7 @@ impl Net {
             };
             match id.unlock_hello(&sig) {
                 Ok(k) => k,
-                Err(_) => return err(proto::E_AUTH, "The Windows Hello key does not open the identity. Use the password."),
+                Err(_) => return err(proto::E_AUTH, format!("{} does not open the identity. Use the password.", hello::NAME)),
             }
         } else {
             let id2 = id.clone();

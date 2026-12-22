@@ -1038,7 +1038,8 @@ static void general(const RemoteDlEvent *e) {
     if (e->send_to[0]) kv("Send to", ui_net_peer_name(e->send_to), L.text);
     if (e->state == REMOTE_DL_FINISHED || e->state == REMOTE_DL_SEEDING)
         kv("Mark", (e->flags & REMOTE_DLF_NO_MARK) ? "The disk did not take the mark of the internet." :
-                   "The files have the mark of the internet. " W_OS " asks before it runs them.", L.text);
+                   PLAT_ROOT_LEN == 1 ? "The files have the mark of the internet." :
+                   "The files have the mark of the internet. Windows asks before it runs them.", L.text);
     if (e->error[0]) kv("Error", e->error, L.danger);
 }
 

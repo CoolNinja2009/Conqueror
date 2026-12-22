@@ -331,6 +331,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `remote/src/net/` | The network: identity, peers, shares, sync, wire format |
 | `remote/src/dl/` | aria2 and yt-dlp downloads |
 | `remote/src/proto.rs`, `server.rs`, `win.rs` | The pipe protocol, the server loop and the only `unsafe` Windows code |
+| `remote/src/unix.rs` | `win.rs` for Linux: the socket, the keyring (Secret Service), the clipboard, mDNS, folders and processes |
 
 ### Context engine (`context/`, Rust)
 
@@ -391,6 +392,8 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `cmake/linux.cmake`, `cmake/linux_plat.cmake`, `cmake/linux_flags.cmake`, `cmake/linux_tests.cmake` | The Linux programs, libraries, flags and tests |
 | `cmake/linux_archives.cmake`, `plat/posix/arc7_posix.h`, `tests/posix/test_arclinks.c` | `7z.so`, `ConquerorArc`, and links and permissions in archives (`arc/engine.c`) |
 | `cmake/linux_tools.cmake` | `ConquerorDoc` with PDFium, and `ravager` |
+| `cmake/linux_rust.cmake`, `tools/linux/rust_notices.py` | `ConquerorRemote` with cargo, its tests and the licenses of its crates |
+| `tests/posix/test_servers.c`, `tools/linux/servers/`, `tools/linux/test_desktop.sh` | Remote locations against real servers in containers; the keyring, the clipboard and mDNS (by hand) |
 | `plat/plat_compat.h`, `plat/posix/compat.c` | The Microsoft C functions and the wide printf for Linux |
 | `plat/posix/` | Code for all POSIX systems: files, text, sync, time, processes, PTY, copy and move, pipes, hashes, signatures |
 | `plat/linux/system.c`, `volumes.c`, `known.c` | Futex, mounts, drives, volume labels and known folders |

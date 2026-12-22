@@ -12,10 +12,13 @@ bare=$top/Bare-linux; [ -d "$bare" ] || bare=$top/Bare
 # ravager is a static Go program: tools/ravager-<machine> is one that is already built (this container has no Go)
 tool=$top/tools/ravager-${ARCH:-x86_64}
 [ -f "$tool" ] && opts="$opts -DSPLORER_RAVAGER_EXE=$tool"
+if [ -d "$top/tools/rust" ]; then     # packaging/linux/rust.sh
+    export PATH="$top/tools/rust/bin:$PATH" CARGO_HOME="$top/cargo-home" CARGO_NET_OFFLINE=true
+fi
 mkdir -p "$work"
 # shellcheck disable=SC2086
 cmake -S "$src" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBARE_DIR="$bare" -DCONQUEROR_DEV_TOOLS=OFF $opts "$@" > "$work/cmake.log" 2>&1 || { tail -30 "$work/cmake.log"; exit 1; }
-programs="Conqueror ConquerorAdmin ConquerorArc ConquerorDoc"
+programs="Conqueror ConquerorAdmin ConquerorArc ConquerorDoc ConquerorRemote"
 for p in $CONQUEROR_PROGRAMS; do programs="$programs $p"; done
 # shellcheck disable=SC2086
 ninja -C "$work/build" $programs Ravager sevenzip_so > "$work/build.log" 2>&1 || { grep -E 'error|undefined' "$work/build.log" | head -40; exit 1; }
@@ -35,6 +38,7 @@ for d in "$work"/build/_deps/*-src "$top"/deps/*-src "$bare"; do
     done
 done
 cp -r "$work/build/bin/licenses/." "$work/stage/licenses/"
+python3 "$src/tools/linux/rust_notices.py" "$src/remote/Cargo.toml" "${ARCH:-x86_64}-unknown-linux-$([ -n "$MUSL" ] && echo musl || echo gnu)" "$work/stage/licenses/Rust crates (ConquerorRemote).txt"
 mkdir -p "$work/stage/licenses/7-Zip"
 for d in "$top/deps/sevenzip-src" "$work/build/_deps/sevenzip-src"; do [ -d "$d" ] && cp "$d"/DOC/License.txt "$d"/DOC/copying.txt "$d"/DOC/unRarLicense.txt "$work/stage/licenses/7-Zip/" && break; done
 [ -d "$top/tools/licenses" ] && cp -r "$top/tools/licenses/." "$work/stage/licenses/"   # the Go modules of ravager

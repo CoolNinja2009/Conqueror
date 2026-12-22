@@ -282,6 +282,17 @@ void remoteview_refresh(const wchar_t *path) {
     }
 }
 
+void remoteview_changed(const wchar_t *path) {
+    char url[1024], inner[ADDR_MAX * 3];
+    if (!rpath_is_remote(path) || !rpath_split(path, url, sizeof url, inner, sizeof inner)) return;
+    View *v = find_view(url);
+    Folder *f = v && v->pub.state == RV_READY && !v->pub.offline ? find_folder(v, inner, false) : NULL;
+    if (f && f->state != F_LISTING) {
+        f->state = f->items ? F_READY : F_WANTED;
+        list(v, f);
+    }
+}
+
 bool remoteview_home(const wchar_t *path, wchar_t *out, int cap) {
     char url[1024], inner[ADDR_MAX];
     if (!rpath_split(path, url, sizeof url, inner, sizeof inner) || strcmp(inner, "/") != 0) return false;

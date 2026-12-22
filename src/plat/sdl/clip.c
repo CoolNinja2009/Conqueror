@@ -46,6 +46,17 @@ bool sd_make_lazy(PlatClipData *d) {
 
 static int hex(int c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
 
+/* The length of the scheme when a URI names a remote location that Conqueror opens (rpath.c), else 0. A link to a web page is
+ * not a file. */
+static size_t remote_scheme(const char *p, size_t n) {
+    static const char *const names[] = { "sftp", "ftp", "ftps", "dav", "davs", "s3", "s3+http", "smb", "peer", "adb", "mtp", "test" };
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        size_t k = strlen(names[i]);
+        if (n > k + 3 && !strncmp(p, names[i], k) && !strncmp(p + k, "://", 3)) return k;
+    }
+    return 0;
+}
+
 int sd_read_uris(PlatClipData *d, const char *text, size_t n) {
     const char *p = text, *end = text + n;
     int before = d->count;
@@ -55,9 +66,10 @@ int sd_read_uris(PlatClipData *d, const char *text, size_t n) {
         while (p + k < end && p[k] && p[k] != '\n' && p[k] != '\r') k++;
         if (k == 4 && !strncmp(p, "copy", 4)) d->effect = PLAT_CLIP_EFFECT_COPY;
         else if (k == 3 && !strncmp(p, "cut", 3)) d->effect = PLAT_CLIP_EFFECT_MOVE;
-        else if (k > 7 && !strncmp(p, "file:", 5)) {
-            const char *s = p + 5, *e = p + k;
-            if (e - s > 2 && s[0] == '/' && s[1] == '/') { s += 2; while (s < e && *s != '/') s++; }   /* the host */
+        else if ((k > 7 && !strncmp(p, "file:", 5)) || remote_scheme(p, k)) {
+            bool remote = remote_scheme(p, k) > 0;
+            const char *s = remote ? p : p + 5, *e = p + k;
+            if (!remote && e - s > 2 && s[0] == '/' && s[1] == '/') { s += 2; while (s < e && *s != '/') s++; }   /* the host */
             size_t o = 0;
             for (; s < e && o + 1 < sizeof path; s++) {
                 int a, b;
@@ -65,7 +77,7 @@ int sd_read_uris(PlatClipData *d, const char *text, size_t n) {
                 else path[o++] = *s;
             }
             path[o] = 0;
-            if (path[0] == '/') sd_add_file(d, path);
+            if (remote || path[0] == '/') sd_add_file(d, path);
         } else if (k && p[0] == '/') { snprintf(path, sizeof path, "%.*s", (int)k, p); sd_add_file(d, path); }
         p += k;
         while (p < end && (*p == '\n' || *p == '\r')) p++;
@@ -80,7 +92,7 @@ char *sd_uris(const PlatClipData *d, const char *eol, const char *first, size_t 
     if (!b) return NULL;
     if (first) o += sprintf(o, "%s", first);
     for (int i = 0; i < d->count; i++) {
-        o += sprintf(o, "file://");
+        if (d->file[i][0] == '/') o += sprintf(o, "file://");      /* a remote path is a URI: only its odd signs change */
         for (const unsigned char *p = (const unsigned char *)d->file[i]; *p; p++) {
             if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || strchr("/-_.~!$&'()*+,;=:@", *p)) *o++ = (char)*p;
             else o += sprintf(o, "%%%02X", *p);

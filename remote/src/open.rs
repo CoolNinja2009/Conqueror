@@ -4,8 +4,9 @@
 //! s3://endpoint/bucket, smb://server/share. Its key (scheme, host, port and bucket or share, without the user)
 //! names its credential in Credential Manager, its host key and its cached listings.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use percent_encoding::percent_decode_str;
@@ -26,6 +27,7 @@ pub struct Target {
     pub region: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct Cred {
     pub user: String,
     pub secret: String,
@@ -128,28 +130,23 @@ impl Target {
         s
     }
 
-    /// The user to log in as: the URL's, else the saved credential's, else the Windows user name.
+    /// The user to log in as: the URL's, else the saved credential's, else the name of this user.
     pub fn user_or(&self, cred: Option<&Cred>) -> String {
         self.user
             .clone()
             .or_else(|| cred.map(|c| c.user.clone()))
-            .or_else(|| std::env::var("USERNAME").ok())
+            .or_else(win::user_name)
             .unwrap_or_default()
     }
 }
 
-/// %LOCALAPPDATA%\Conqueror\remote, or <CONQUEROR_STATE_DIR>\remote (portable mode and tests), made when missing.
+/// The folder "remote" in win::state_dir, or <CONQUEROR_STATE_DIR>\remote (portable mode and tests), made when missing.
 pub fn data_dir(sub: &str) -> PathBuf {
     let d = match std::env::var_os("CONQUEROR_STATE_DIR").filter(|d| !d.is_empty()) {
         Some(state) => PathBuf::from(state).join("remote").join(sub),
-        None => std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Conqueror")
-            .join("remote")
-            .join(sub),
+        None => win::state_dir().join("remote").join(sub),
     };
-    let _ = std::fs::create_dir_all(&d);
+    let _ = win::private_dir(&d);
     d
 }
 
@@ -164,26 +161,52 @@ pub fn user_key(t: &Target, user: &str) -> String {
     }
 }
 
+/// The passwords that stay in this process until it ends: those of a portable Conqueror, and on Linux those that no keyring
+/// takes.
+fn session() -> &'static Mutex<HashMap<String, Cred>> {
+    static M: OnceLock<Mutex<HashMap<String, Cred>>> = OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+pub fn session_put(key: &str, user: &str, secret: &str) {
+    session().lock().unwrap().insert(key.into(), Cred { user: user.into(), secret: secret.into() });
+}
+
+pub fn session_get(key: &str) -> Option<Cred> {
+    session().lock().unwrap().get(key).cloned()
+}
+
+fn read(key: &str) -> Option<Cred> {
+    session_get(key).or_else(|| win::cred_read(key).ok().flatten().map(|c| Cred { user: c.user, secret: c.secret }))
+}
+
+fn delete(key: &str) -> std::io::Result<()> {
+    session().lock().unwrap().remove(key);
+    win::cred_delete(key)
+}
+
 /// The saved credential of a location. A credential for another user than the URL's does not count.
 pub fn credential(t: &Target) -> Option<Cred> {
     if let Some(u) = &t.user {
-        if let Some(c) = win::cred_read(&user_key(t, u)).ok().flatten() {
-            return Some(Cred { user: c.user, secret: c.secret });
+        if let Some(c) = read(&user_key(t, u)) {
+            return Some(c);
         }
     }
     // Without a user name, or a password that an older version saved: the last user's password.
-    let c = win::cred_read(&t.key()).ok().flatten()?;
+    let c = read(&t.key())?;
     if t.user.as_ref().is_some_and(|u| *u != c.user) {
         return None;
     }
-    Some(Cred { user: c.user, secret: c.secret })
+    Some(c)
 }
 
 /// Saves a user's password for a location, and makes it the password for the address without a user name. A portable
 /// Conqueror (CONQUEROR_PORTABLE=1, docs/plans/m14-workspaces.md, section 4) saves no password: the Credential
-/// Manager keeps its files in the profile of the user, not next to the program.
+/// Manager keeps its files in the profile of the user, not next to the program. The password stays in memory for this run.
 pub fn save_credential(t: &Target, user: &str, secret: &str) -> std::io::Result<()> {
     if std::env::var_os("CONQUEROR_PORTABLE").is_some_and(|v| v == "1") {
+        session_put(&user_key(t, user), user, secret);
+        session_put(&t.key(), user, secret);
         return Ok(());
     }
     win::cred_write(&user_key(t, user), user, secret)?;
@@ -192,13 +215,13 @@ pub fn save_credential(t: &Target, user: &str, secret: &str) -> std::io::Result<
 
 /// Removes the password of the URL's user (or of the last user, when the URL has no user name).
 pub fn forget_credential(t: &Target) -> std::io::Result<()> {
-    let last = win::cred_read(&t.key()).ok().flatten().map(|c| c.user);
+    let last = read(&t.key()).map(|c| c.user);
     let user = t.user.clone().or_else(|| last.clone());
     if let Some(u) = &user {
-        win::cred_delete(&user_key(t, u))?;
+        delete(&user_key(t, u))?;
     }
     if t.user.is_none() || last == user {
-        win::cred_delete(&t.key())?;
+        delete(&t.key())?;
     }
     Ok(())
 }
@@ -386,6 +409,18 @@ pub async fn devices() -> String {
 #[cfg(test)]
 mod device_tests {
     use super::*;
+
+    #[test]
+    fn passwords_of_this_run() {
+        let t = Target::parse("sftp://ana@session.invalid/").unwrap();
+        session_put(&user_key(&t, "ana"), "ana", "one");
+        session_put(&t.key(), "ana", "one");
+        assert_eq!(credential(&t).unwrap().secret, "one");
+        assert_eq!(credential(&Target::parse("sftp://session.invalid/").unwrap()).unwrap().user, "ana");
+        assert!(credential(&Target::parse("sftp://bo@session.invalid/").unwrap()).is_none());
+        forget_credential(&t).unwrap();
+        assert!(credential(&t).is_none());
+    }
 
     #[test]
     fn device_addresses() {

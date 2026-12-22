@@ -220,7 +220,9 @@ pub mod hello {
     use windows::Security::Credentials::{KeyCredential, KeyCredentialCreationOption, KeyCredentialManager, KeyCredentialStatus};
     use windows::Security::Cryptography::CryptographicBuffer;
 
-    const NAME: &str = "Conqueror network";
+    /// The name in messages.
+    pub const NAME: &str = "Windows Hello";
+    const KEY: &str = "Conqueror network";
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum HelloError {
@@ -260,7 +262,7 @@ pub mod hello {
 
     /// Makes a new Hello key (it replaces an old one) and signs the challenge with it.
     pub fn create_and_sign(challenge: &[u8]) -> Result<Vec<u8>, HelloError> {
-        let r = KeyCredentialManager::RequestCreateAsync(&HSTRING::from(NAME), KeyCredentialCreationOption::ReplaceExisting)
+        let r = KeyCredentialManager::RequestCreateAsync(&HSTRING::from(KEY), KeyCredentialCreationOption::ReplaceExisting)
             .and_then(|op| op.join())
             .map_err(fail)?;
         status(r.Status().map_err(fail)?)?;
@@ -269,13 +271,13 @@ pub mod hello {
 
     /// Signs the challenge with the Hello key that exists.
     pub fn sign(challenge: &[u8]) -> Result<Vec<u8>, HelloError> {
-        let r = KeyCredentialManager::OpenAsync(&HSTRING::from(NAME)).and_then(|op| op.join()).map_err(fail)?;
+        let r = KeyCredentialManager::OpenAsync(&HSTRING::from(KEY)).and_then(|op| op.join()).map_err(fail)?;
         status(r.Status().map_err(fail)?)?;
         sign_with(&r.Credential().map_err(fail)?, challenge)
     }
 
     pub fn delete() {
-        let _ = KeyCredentialManager::DeleteAsync(&HSTRING::from(NAME)).and_then(|op| op.join());
+        let _ = KeyCredentialManager::DeleteAsync(&HSTRING::from(KEY)).and_then(|op| op.join());
     }
 }
 
@@ -317,6 +319,37 @@ pub fn downloads_dir() -> Option<std::path::PathBuf> {
         let s = p.to_string().ok();
         CoTaskMemFree(Some(p.0 as *const c_void));
         s.map(std::path::PathBuf::from)
+    }
+}
+
+/// The folder of the helper's files: %LOCALAPPDATA%\Conqueror.
+pub fn state_dir() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Conqueror")
+}
+
+/// Makes a folder that only this user reads. In the profile of the user, a new folder has that permission.
+pub fn private_dir(d: &std::path::Path) -> io::Result<()> {
+    std::fs::create_dir_all(d)
+}
+
+/// The name of the user on this computer.
+pub fn user_name() -> Option<String> {
+    std::env::var("USERNAME").ok()
+}
+
+/// A console program without a console window.
+pub fn background(c: &mut tokio::process::Command) {
+    c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+}
+
+/// Ends a process and all its children (yt-dlp is a launcher that starts a second process).
+pub async fn kill_tree(pid: u32) {
+    let mut c = tokio::process::Command::new("taskkill.exe");
+    c.args(["/PID", &pid.to_string(), "/T", "/F"]);
+    background(&mut c);
+    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    if let Ok(mut ch) = c.spawn() {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), ch.wait()).await;
     }
 }
 

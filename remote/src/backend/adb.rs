@@ -27,7 +27,7 @@ pub struct Adb {
     name: String,
 }
 
-/// adb.exe: on PATH, in ANDROID_HOME or ANDROID_SDK_ROOT, or in the default SDK folder.
+/// adb: on PATH, in ANDROID_HOME or ANDROID_SDK_ROOT, or in the default SDK folder.
 pub fn find_adb() -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     for v in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
@@ -38,10 +38,13 @@ pub fn find_adb() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("LOCALAPPDATA") {
         dirs.push(PathBuf::from(d).join("Android").join("Sdk").join("platform-tools"));
     }
+    if let Some(h) = std::env::var_os("HOME").filter(|_| cfg!(unix)) {
+        dirs.push(PathBuf::from(h).join("Android").join("Sdk").join("platform-tools"));
+    }
     if let Some(path) = std::env::var_os("PATH") {
         dirs.extend(std::env::split_paths(&path));
     }
-    dirs.into_iter().map(|d| d.join("adb.exe")).find(|p| p.is_file())
+    dirs.into_iter().map(|d| d.join(format!("adb{}", std::env::consts::EXE_SUFFIX))).find(|p| p.is_file())
 }
 
 /// A string as one word for the device's shell: 'it'\''s'.
@@ -51,8 +54,8 @@ pub fn quote(s: &str) -> String {
 
 fn command(exe: &Path) -> Command {
     let mut c = Command::new(exe);
-    // ConquerorRemote.exe has no console: without this flag, each adb.exe would open a console window.
-    c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    #[cfg(windows)] // ConquerorRemote.exe has no console: without this, each adb.exe would open a console window
+    crate::win::background(&mut c);
     c.stdin(Stdio::null()).kill_on_drop(true);
     c
 }
@@ -184,7 +187,11 @@ pub async fn open(t: &Target) -> Res<Adb> {
     let exe = find_adb().ok_or_else(|| {
         RError::new(
             proto::E_UNSUPPORTED,
-            "adb.exe was not found. Install the Android SDK Platform-Tools and add the folder to PATH.",
+            if cfg!(windows) {
+                "adb.exe was not found. Install the Android SDK Platform-Tools and add the folder to PATH."
+            } else {
+                "adb was not found. Install the Android platform tools (the package adb or android-tools)."
+            },
         )
     })?;
     let select = match t.host.as_str() {

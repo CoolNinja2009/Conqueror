@@ -43,6 +43,7 @@ The Mac player helper loads the user's libVLC 3 at run time. The bundle does not
 | [PDFium](https://pdfium.googlesource.com/pdfium/) Chromium 8206 | First PDF page in ConquerorDoc | BSD 3-clause and bundled licences | the Linux build of the project in the table above, `libpdfium.so` |
 | [7-Zip](https://www.7-zip.org/) 26.06 | `7z.so`, loaded only by ConquerorArc | as in the table above | built from the same source with its `makefile.gcc` files |
 | [ripgrep](https://github.com/BurntSushi/ripgrep) 16.0.0 | `rg`, the static Linux build of its project | MIT or Unlicense | `packaging/linux/helpers.sh` |
+| Rust crates only in the Linux `ConquerorRemote`: [secret-service](https://github.com/open-source-cooperative/secret-service-rs), [zbus](https://github.com/dbus2/zbus), [mdns-sd](https://github.com/keepsimple1/mdns-sd), [arboard](https://github.com/1Password/arboard), [rustix](https://github.com/bytecodealliance/rustix), [xattr](https://github.com/Stebalien/xattr) and their dependencies | The keyring, the search for other computers, the clipboard, attributes of files | MIT, Apache-2.0 or both | `remote/Cargo.lock`; the licenses are in `licenses/Rust crates (ConquerorRemote).txt` |
 | [AppImage type 2 runtime](https://github.com/AppImage/type2-runtime) | The start of the AppImage file | MIT, with libfuse (LGPL-2.1), squashfuse (BSD) and musl (MIT) | `packaging/linux/helpers.sh`, only in the `.AppImage` |
 
 From the system, not redistributed: Segoe UI and Segoe Fluent Icons (Segoe MDL2 Assets on older

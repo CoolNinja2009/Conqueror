@@ -5,8 +5,8 @@ the points for the owner. A session that continues the work reads this file firs
 
 ## State
 
-- Last finished step: phase 5, the tools.
-- Next step: phase 6, the Rust helpers.
+- Last finished step: phase 6, the Rust helpers.
+- Next step: phase 7, media and drag.
 
 ## Work folders
 
@@ -112,6 +112,18 @@ the points for the owner. A session that continues the work reads this file firs
 59. The drive list does not show a mount below a hidden folder, and a mount gets one second to answer. A mount that does not
     answer is not in the list until it answers.
 60. A list of files shows a line break or a wrong byte in a name as one sign (the tools, the delete sheet, the hashes).
+61. `remote/` has one module `win` with two files: `win.rs` and, on Linux, `unix.rs` with the same functions. So the other
+    modules are the same on both systems.
+62. The Secret Service keeps passwords. Without it, and in portable mode, a password stays in the process until the app closes.
+    Before this change, a portable Conqueror could not sign in with a password at all, also on Windows.
+63. The keyring takes the part of Windows Hello for the network: a random key in the Secret Service signs the challenge.
+64. mDNS has its own responder (`mdns-sd`) and works beside Avahi. It leaves out the bridges of containers and virtual machines.
+65. An open Wi-Fi network, or a connection in the firewall zone "public", is a public network (NetworkManager).
+66. A file from another computer or a download gets `user.xdg.origin.url`, as in browsers.
+67. The network keeps the name rules of Windows on Linux, because the other computer can have Windows.
+68. A share with a UNC path (`smb://`) and MTP are not in this version. The message tells the user to mount it with the system.
+69. `ConquerorRemote` is built with glibc in the old container, not as a static musl program: so `.local` names and the name
+    services of the system work.
 
 ## Gates
 
@@ -198,6 +210,30 @@ One real action with each tool, seen in a capture or on the disk. All folders we
   limit of 90 seconds, so it ran alone).
 - Not tried in the window: the Git history edits (their test `gitedit` passed), the batch rename, saving in the editor (`edfile`
   passed), and the sync of two folders (`compare` passed).
+
+### Phase 6, in the VM (23 December 2026)
+
+- `cargo test --locked`: `remote/` 55 of 55 passed (3 more need a desktop service, see below), `context/` passed. `ctest` runs
+  both, and `remote` and `net` (the C client against the real process) passed.
+- Real servers in containers (`tools/linux/servers/run.sh`): SFTP (OpenSSH), FTP (vsftpd), WebDAV (Apache) and S3 (rclone).
+  27, 25, 25 and 25 checks, no failure: host key, wrong password, sign-in, folder, upload of 3 MB in parts, a read from an
+  offset, rename, delete.
+- In the window: SFTP with the host key and the sign-in sheet, a file from this computer to the server, a folder to WebDAV,
+  a file from the server to this computer, New folder on the server. The files were on the disks.
+- `tools/linux/test_desktop.sh`: a password in a GNOME keyring (a private one), text to `xclip` in an Xvfb, and mDNS passed.
+- Downloads: aria2 loaded a 5 MB file, and yt-dlp loaded a video from a page. Both files have the mark of the internet.
+- Two computers of the network: only the Rust test (two identities on this computer: pair, send, share, sync). No second PC.
+- Not tried: ADB with a phone, and KDE Wallet.
+- Windows: 65 of 65 tests passed. The first build stopped at `cargo deny` (the license BSL-1.0 was not in the list). After the
+  correction the build had no error, and `ops`, `remote`, `net`, `remote_rust` and `context_rust` passed again.
+- The new packages started in Debian 12, Rocky Linux 9 and Arch, and all their libraries were there.
+
+Errors that this phase found, also in the Windows version:
+
+1. An upload to S3 always failed at the end, because the size came from the empty body of the answer to HEAD.
+2. A paste into a remote folder failed with error 0x4CF, because a buffer had the size 0.
+3. A remote folder did not show the result of a transfer or a delete until Refresh.
+4. A portable Conqueror could not sign in with a password (decision 62).
 
 ### The clock of the VM
 

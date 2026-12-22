@@ -347,6 +347,14 @@ WX BOOL SetEnvironmentVariableW(LPCWSTR name, LPCWSTR value) {
     free(v);
     return ok;
 }
+WX int _wputenv(const wchar_t *pair) {   /* "NAME=value", or "NAME=" to remove it */
+    wchar_t name[256];
+    const wchar_t *eq = wcschr(pair, L'=');
+    if (!eq || eq - pair >= 256) return -1;
+    wmemcpy(name, pair, (size_t)(eq - pair));
+    name[eq - pair] = 0;
+    return SetEnvironmentVariableW(name, eq[1] ? eq + 1 : NULL) ? 0 : -1;
+}
 WX DWORD GetEnvironmentVariableW(LPCWSTR name, LPWSTR out, DWORD cap) { return (DWORD)plat_env_get(wcscmp(name, L"USERPROFILE") ? name : L"HOME", out, (int)cap); }
 WX DWORD GetEnvironmentVariableA(const char *name, char *out, DWORD cap) {
     const char *v = getenv(name);

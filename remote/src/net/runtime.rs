@@ -1371,8 +1371,7 @@ mod tests {
         let inbox = base.join("b").join("in");
         assert_eq!(std::fs::read(inbox.join("big.bin")).unwrap(), big);
         assert_eq!(std::fs::read(inbox.join("ä.txt")).unwrap(), b"hello");
-        let motw = std::fs::read_to_string(format!("{}:Zone.Identifier", inbox.join("ä.txt").display())).unwrap();
-        assert!(motw.contains("ZoneId=3"));
+        assert!(crate::dl::tools::marked(&inbox.join("ä.txt")));
 
         // A resume: a part of the first file is there from an earlier try.
         let tid = transfer_id(&b_pub, &[Outgoing { path: src.join("big.bin"), name: "big.bin".into(), size: 200_000, folder: false }]);
@@ -1564,7 +1563,10 @@ mod tests {
 
         // A junction in the share to a folder outside of it is refused.
         let j = root.join("out");
+        #[cfg(windows)]
         let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&j).arg(base.join("b")).output().map(|o| o.status.success()).unwrap_or(false);
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(base.join("b"), &j).is_ok();
         eprintln!("junction test: {}", if made { "run" } else { "skipped (mklink failed)" });
         if made {
             let e = peer.list("/Pub/out").await.unwrap_err();
@@ -1575,7 +1577,7 @@ mod tests {
         ra.shared.shares.lock().unwrap().allow("Pub", &shares::who_device(&b_dev), "Bo", shares::PERM_WRITE).unwrap();
         peer.put("/Pub/up.txt", &base.join("up.txt"), 8).await.unwrap();
         assert_eq!(std::fs::read(root.join("up.txt")).unwrap(), b"uploaded");
-        assert!(std::fs::read_to_string(format!("{}:Zone.Identifier", root.join("up.txt").display())).unwrap().contains("ZoneId=3"));
+        assert!(crate::dl::tools::marked(&root.join("up.txt")));
         peer.mkdir("/Pub/new").await.unwrap();
         peer.rename("/Pub/up.txt", "/Pub/new/up2.txt").await.unwrap();
         assert!(root.join("new").join("up2.txt").exists());
