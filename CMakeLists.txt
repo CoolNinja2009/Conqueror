@@ -12,6 +12,17 @@ elseif(NOT WIN32)
     message(FATAL_ERROR "Conqueror is a Windows application")
 endif()
 
+# The developer tools: ConquerorContext.exe and the sample data of the network sheets (for captures). The installer
+# build sets this to OFF (tools/make_installer.ps1). The build folder keeps the last value.
+option(CONQUEROR_DEV_TOOLS "Build the developer tools and the sample data for captures (OFF for the installer)" ON)
+
+# The version data of a program: its Properties sheet and its row in Task Manager. src/version.rc.in is the template.
+set(CONQUEROR_COPYRIGHT "Copyright (C) 2026 CoolN. Licensed under AGPL-3.0-or-later.")
+function(conqueror_version_info target description)
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/version.rc.in ${CMAKE_BINARY_DIR}/version/${target}.rc @ONLY)
+    target_sources(${target} PRIVATE ${CMAKE_BINARY_DIR}/version/${target}.rc)
+endfunction()
+
 # Bare lives next to this repository by default (../Bare).
 set(BARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Bare" CACHE PATH "Path to the Bare framework")
 add_subdirectory(${BARE_DIR} bare)
@@ -253,6 +264,10 @@ add_executable(Conqueror WIN32
 )
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(Conqueror PRIVATE splorer_core bare conq_editor)
+conqueror_version_info(Conqueror "Conqueror")
+if(CONQUEROR_DEV_TOOLS)
+    target_compile_definitions(Conqueror PRIVATE CONQUEROR_DEV_TOOLS=1)
+endif()
 
 # Document previews run outside the file manager. PDFium is the build without V8 or XFA.
 if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
@@ -269,6 +284,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|a
 ")
     add_executable(ConquerorDoc src/doc_worker.c src/plat/win/apps/doc_pdf.c ${doczip_SOURCE_DIR}/miniz.c
         ${doczip_SOURCE_DIR}/miniz_zip.c ${doczip_SOURCE_DIR}/miniz_tinfl.c)
+    conqueror_version_info(ConquerorDoc "Conqueror document preview")
     target_compile_definitions(ConquerorDoc PRIVATE MINIZ_NO_STDIO MINIZ_NO_DEFLATE_APIS)
     FetchContent_GetProperties(stb)
     target_include_directories(ConquerorDoc PRIVATE src ${docpdf_SOURCE_DIR}/include ${doczip_SOURCE_DIR} ${doczip_BINARY_DIR} ${stb_SOURCE_DIR})
@@ -305,6 +321,7 @@ endif()
 add_executable(ConquerorPlayer WIN32 src/play/play.c src/play/ui.c src/play/mpvlib.c src/play/thumbs.c src/play/opts.c src/app.rc)
 target_compile_options(ConquerorPlayer PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorPlayer PRIVATE conqueror_plat bare)
+conqueror_version_info(ConquerorPlayer "Conqueror Player")
 # The executable icon is tracked. The optional in-app artwork is generated locally.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/Conqueror.ico")
     target_compile_definitions(Conqueror PRIVATE SPLORER_HAS_ICON)
@@ -453,6 +470,7 @@ endif()
 add_executable(ConquerorVLC WIN32 src/plat/win/apps/vlc_helper.c)
 target_compile_options(ConquerorVLC PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorVLC PRIVATE conqueror_plat)
+conqueror_version_info(ConquerorVLC "Conqueror VLC helper")
 if(NOT MSVC)
     target_link_options(ConquerorVLC PRIVATE -municode -mwindows)
 endif()
@@ -463,6 +481,7 @@ add_dependencies(Conqueror ConquerorVLC)
 add_executable(ConquerorOpen WIN32 src/plat/win/apps/fm_helper.c)
 target_compile_options(ConquerorOpen PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorOpen PRIVATE conqueror_plat)
+conqueror_version_info(ConquerorOpen "Conqueror folder launcher")
 if(NOT MSVC)
     target_link_options(ConquerorOpen PRIVATE -municode -mwindows)
 endif()
@@ -472,6 +491,7 @@ add_dependencies(Conqueror ConquerorOpen)
 add_executable(ConquerorAdmin WIN32 src/plat/win/apps/admin_helper.c)
 target_compile_options(ConquerorAdmin PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorAdmin PRIVATE splorer_core)
+conqueror_version_info(ConquerorAdmin "Conqueror administrator helper")
 if(NOT MSVC)
     target_link_options(ConquerorAdmin PRIVATE -municode -mwindows)
 endif()
@@ -509,8 +529,11 @@ add_dependencies(test_recover ConquerorAdmin)   # the test runs the elevated hel
 # The remote locations process (remote/, Rust) and its tests.
 include(cmake/remote.cmake)
 
-# The context engine ConquerorContext.exe (context/, Rust) and its tests. It has no network code.
-include(cmake/context.cmake)
+# The context engine ConquerorContext.exe (context/, Rust) and its tests. It has no network code. It is a developer
+# tool: no install rule names it.
+if(CONQUEROR_DEV_TOOLS)
+    include(cmake/context.cmake)
+endif()
 
 # The cleaner program ravager.exe (Go, ..\Ravager) for the Clean screen.
 include(cmake/ravager.cmake)
@@ -532,6 +555,14 @@ add_custom_target(check_plat ALL
 add_dependencies(splorer_core check_plat)
 add_test(NAME check_plat COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src
          -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plat.cmake)
+
+# The voice rules (docs/notes/product-voice.md) for text that a user reads. Every build checks them, and so does ctest.
+add_custom_target(check_text ALL
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src
+            -DNSIS=${CMAKE_CURRENT_SOURCE_DIR}/cmake/NSIS.template.in -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_text.cmake
+    COMMENT "Checking the text that users read" VERBATIM)
+add_test(NAME check_text COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src
+         -DNSIS=${CMAKE_CURRENT_SOURCE_DIR}/cmake/NSIS.template.in -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_text.cmake)
 
 # The archive engine (src/arc): src/plat/win/arc7/adapter.cpp is the only C++ file and the only one that sees
 # 7-Zip's headers. test_arcengine runs the engine in process. Its fixture part needs CONQ_ARC_FIXTURE (a folder
@@ -556,6 +587,7 @@ if(SPLORER_ARCHIVES)
     add_executable(ConquerorArc WIN32 src/arc/worker.c)
     target_compile_options(ConquerorArc PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(ConquerorArc PRIVATE conq_arcengine)
+    conqueror_version_info(ConquerorArc "Conqueror archive worker")
     target_link_options(ConquerorArc PRIVATE /STACK:8388608 /ENTRY:mainCRTStartup)   # worker.c has main
     add_dependencies(ConquerorArc sevenzip_dll)
     add_dependencies(Conqueror ConquerorArc)
