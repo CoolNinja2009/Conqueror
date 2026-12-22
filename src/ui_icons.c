@@ -3,7 +3,7 @@
  * folders' own icons away. The folders themselves are not changed (see icons.h). */
 #include "app.h"
 #include "icons.h"
-#include "plat/plat_shell.h"
+#include "picker.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -106,7 +106,7 @@ static void choose_picture(void) {
         { L"All files", L"*.*" },
     };
     wchar_t path[PLAT_PATH_MAX];
-    if (!plat_shell_pick(NULL, false, L"Choose a picture for the folder icon", types, countof(types), path, countof(path)))
+    if (!picker_one(NULL, false, L"Choose a picture for the folder icon", types, countof(types), path, countof(path)))
         return;
     char spec[PLAT_PATH_MAX * 3 + 8];
     int at = snprintf(spec, sizeof spec, "file:");

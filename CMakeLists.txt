@@ -190,6 +190,8 @@ target_link_libraries(splorer_core PUBLIC conq_covers)
 
 add_executable(Conqueror WIN32
     src/main.c
+    src/picker.c
+    src/ui_picker.c
     src/look.c
     src/shell.c
     src/icons.c

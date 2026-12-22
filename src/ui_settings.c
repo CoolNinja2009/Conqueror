@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "app.h"
+#include "picker.h"
 #include "icons.h"
 #include "sizes.h"
 #include "db.h"
@@ -380,6 +381,13 @@ static void startup(void) {
         if (action(BARE_ID("set_plugins"), "Plugins", "Commands, columns, previewers and sidebar sections that plugins add.",
                    "Show"))
             ui_cmd(UC_PLUGIN_SHOW, active_tab());
+    }
+    heading("File dialogs");
+    CARD() {
+        bool own_picker = picker_enabled();
+        if (toggle(BARE_ID("set_picker"), "Use Conqueror to choose files and folders",
+                   "For file and folder requests inside Conqueror. Other apps keep their own dialogs.", own_picker, !picker_active()))
+            db_set_bool("dialogs.conqueror", !own_picker);
     }
     heading("Default file manager");
     CARD() {   /* ui_fm.c, docs/plans/m14-default-fm.md */
