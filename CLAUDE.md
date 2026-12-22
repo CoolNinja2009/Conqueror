@@ -93,6 +93,8 @@ describe Windows. The macOS 14 preview has a smaller set of features. See the ma
   "Find space to clean here" is in the right-click menu of a folder and of a sidebar place. Home shows "Find space" on a full drive.
   A space bar, a history of the cleans, Settings > Clean, and "Clean this every week" (a rule with `:clean auto`, safe items only, with Undo).
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
+- **What you are (`:whoami`).** The status line shows a title for the user, for example "Vibecoder 71%", from 80 titles.
+  A local neural network gives it from file names, programs and commit subjects. The sheet shows the reasons and all titles.
 - **Workspaces, plugins and portable mode.** Named sets of tabs and panes (`:workspace`), Lua plugins that add
   commands, columns, previews and sidebar sections after a review (`:plugin`), and a portable mode that keeps all
   state next to the program (`:portable`).
@@ -271,6 +273,10 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `tools/make_git_fixture.ps1` | Makes a disposable Git repository under %TEMP% (authors, merge, tags, upstream, uncommitted changes; `-Commits`) |
 | `term.c`, `ui_term.c` | The terminal model and the terminal pane (ConPTY) |
 | `hashes.c`, `ui_hashes.c` | File hashes on a worker, and the Hashes sheet |
+| `persona.c`, `persona_scan.c` | "What you are": counts of names and commits, the network, the reasons (`tests/test_persona.c`), and the disk scan worker |
+| `persona_table.h`, `persona_weights.h` | Generated tables and weights of the network. Do not edit: see `docs/notes/persona.md` |
+| `ui_persona.c` | The "What you are" item of the status line (Liquid: the header trail), its sheet and settings |
+| `tools/persona/` | `spec.py` (titles, groups, words), `dataset.py` (training profiles), `train.py` (training, C headers) |
 | `ui_details.c` | The Details pane (Alt+Shift+P): properties of the selection, in the place of the preview pane |
 | `ui_fm.c` | The default file manager setting (Conqueror side), and the "Show in folder" item that the launcher posts |
 | `goz.c` | The goz pipe client (see `docs/notes/goz.md`) |

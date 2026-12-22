@@ -169,6 +169,8 @@ add_library(splorer_core STATIC
     src/treecache.c
     src/quick.c
     src/hashes.c
+    src/persona.c
+    src/persona_scan.c
     src/term.c
     src/git.c
     src/gitlog.c
@@ -235,6 +237,7 @@ add_executable(Conqueror WIN32
     src/ui_gitdiff.c
     src/ui_term.c
     src/ui_hashes.c
+    src/ui_persona.c
     src/ui_details.c
     src/ui_safety.c
     src/ui_workspace.c
@@ -495,7 +498,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr cliargs fs search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable side_tree clean clean_run)
+foreach(name addr cliargs fs search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable side_tree clean clean_run persona)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

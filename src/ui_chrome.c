@@ -9,6 +9,7 @@
 #include "remoteview.h"
 #include "rpath.h"
 #include "ui_git.h"
+#include "ui_persona.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -1004,6 +1005,10 @@ void ui_header(void) {
                 if (t->kind == LOC_DIR && !app.editing) {   /* the git branch (ui_git.c) */
                     bare_box(.width = 8);
                     ui_git_branch(t, true);
+                }
+                if (!app.editing && app.win.x >= 900) {     /* Liquid has no status line: "Vibecoder 71%" is here */
+                    bare_box(.width = BARE_GROW);
+                    ui_persona_chip();
                 }
             }
         }

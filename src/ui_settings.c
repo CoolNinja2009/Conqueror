@@ -15,6 +15,7 @@
 #include "ui_commands.h"
 #include "ui_tags.h"
 #include "ui_timeline.h"
+#include "ui_persona.h"
 #include "ui_fm.h"
 #include "portable.h"
 
@@ -217,6 +218,15 @@ static void layout(void) {
         if (toggle(BARE_ID("set_timeline"), "Show the Git timeline in repositories",
                    "A strip of the commits above the file list. Ctrl+Shift+G.", ui_timeline_on(), true))
             ui_timeline_set_on(!ui_timeline_on());
+        divider();
+        if (toggle(BARE_ID("set_persona"), "Show what you are in the status line",
+                   "A title such as Programmer or Binge watcher, from the names of your files. Nothing leaves this computer.",
+                   ui_persona_on(), true))
+            ui_persona_set_on(!ui_persona_on());
+        divider();
+        if (toggle(BARE_ID("set_persona_rude"), "Allow rude titles",
+                   "Titles such as Gooner, Pirate and Script kiddie can be the result.", ui_persona_rude(), ui_persona_on()))
+            ui_persona_set_rude(!ui_persona_rude());
         divider();
         if (toggle(BARE_ID("set_type_filter"), "Typing filters the folder",
                    "A letter typed in the list filters the folder. Off: it selects the first item with that name.",

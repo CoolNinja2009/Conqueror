@@ -428,6 +428,18 @@ int watch_count(void) {
     return n;
 }
 
+void watch_stats(int *videos, int *completed) {
+    plat_lock_shared(&W.lock);
+    int n = 0, done = 0;
+    for (int i = 0; i < W.count; i++) {
+        if (W.rows[i].completed || W.rows[i].position > 0) n++;
+        if (W.rows[i].completed) done++;
+    }
+    plat_unlock_shared(&W.lock);
+    if (videos) *videos = n;
+    if (completed) *completed = done;
+}
+
 void watch_set_private(bool on) {
     plat_lock(&W.lock);
     W.private_ = on;

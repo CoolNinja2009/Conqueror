@@ -11,6 +11,7 @@
 #include "sizes.h"
 #include "ui_term.h"
 #include "ui_hashes.h"
+#include "ui_persona.h"
 #include "ui_timeline.h"
 #include "ui_git.h"
 #include "ui_tags.h"
@@ -201,6 +202,7 @@ static void status_line(Tab *t) {
         if (tab_searching(t))
             bare_text("Ctrl+Enter opens the folder", .font = app.font, .size = 12, .color = L.faint, .nowrap = true);
         bare_box(.width = BARE_GROW);
+        if (app.win.x >= 760) ui_persona_chip();   /* "Vibecoder 71%" (ui_persona.c) */
         if (L.nexus && t->kind == LOC_DIR && t->path && !t->remote && app.win.x >= 1200) {
             Drive drives[26];
             int n = shell_drives(drives, countof(drives));
@@ -1042,6 +1044,7 @@ void ui_overlays(void) {
     ui_download_sheet();
     ui_tools_sheet();
     ui_hashes_sheet();
+    ui_persona_sheet();
     ui_ctx_overlay();
     ui_sizes_overlay();
     ui_palette();

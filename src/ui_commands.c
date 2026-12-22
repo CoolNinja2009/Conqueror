@@ -15,6 +15,7 @@
 #include "ui_quick.h"
 #include "ui_term.h"
 #include "ui_hashes.h"
+#include "ui_persona.h"
 #include "ui_timeline.h"
 #include "ui_gitdiff.h"
 #include "ui_safety.h"
@@ -50,6 +51,7 @@ static const char *const ui_choices[] = { "show", "hide", NULL };
 static const char *const label_choices[] = { "red", "orange", "yellow", "green", "blue", "purple", "gray", "none", NULL };
 static const char *const fm_scopes[] = { "all", NULL };
 static const char *const term_choices[] = { "open", "close", NULL };
+static const char *const whoami_choices[] = { "scan", NULL };
 static const char *const timeline_choices[] = { "open", "show", "hide", NULL };
 static const char *const portable_choices[] = { "on", "off", NULL };
 
@@ -541,6 +543,9 @@ static const CmdDef table[] = {
     { UC_HASH, "hash", NULL, "Hashes",
       "Shows the MD5, SHA-1 and SHA-256 hashes of a file. Paste a hash into the sheet to compare it with the file.", "",
       IC_LOCK, SEL, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_WHOAMI, "whoami", NULL, "What you are",
+      "Shows the title that Conqueror gives you from your files, your programs and your commits. scan: reads them again.", "",
+      IC_PERSON, 0, { { "action", CMD_ARG_CHOICE, true, false, whoami_choices } }, 1 },
     /* the Git timeline (ui_timeline.c) */
     { UC_GIT_SPLIT, "gitsplitdiff", NULL, "Side-by-side diff", "Switches between two columns and a unified patch.",
       "", IC_LIST, 0, { { 0 } }, 0 },
@@ -1141,6 +1146,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_RECYCLE_RESTORE: case UC_RECYCLE_PURGE: case UC_RECYCLE_EMPTY:
         ok = ui_safety_run(id, t, NULL, 0, NULL);
         break;
+    case UC_WHOAMI: ok = ui_persona_show(argc > 0 && !_stricmp(argv[0], "scan")); break;
     case UC_HASH:   /* the typed path, else the first selected file */
         items_get(&it, t, paths, n, argv, argc, 0);
         ok = ui_hashes_run(it.n ? it.list[0] : NULL);

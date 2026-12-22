@@ -21,6 +21,7 @@
 #include "ui_quick.h"
 #include "ui_term.h"
 #include "ui_hashes.h"
+#include "ui_persona.h"
 #include "ui_timeline.h"
 #include "ui_workspace.h"
 #include "ui_plugins.h"
@@ -506,7 +507,7 @@ bool app_sheet_open(void) {
     return ui_ops_sheet_open() || ui_xfer_sheet_open() || ui_arc_sheet_open() || ui_remote_sheet_open() || ui_history_sheet_open() ||
            ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || ui_icons_open_now() || app.review_open || ui_ctx_open() ||
            ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open() || ui_vedit_sheet_open() ||
-           ui_download_sheet_open() || ui_tools_sheet_open() || ui_quick_open_now() || ui_hashes_open() ||
+           ui_download_sheet_open() || ui_tools_sheet_open() || ui_quick_open_now() || ui_hashes_open() || ui_persona_open() ||
            ui_workspace_sheet_open() || ui_plugins_sheet_open() || ui_timeline_menu_open();
 }
 
@@ -951,6 +952,7 @@ int main(void) {
     views_load();
     history_load();
     watch_load();
+    ui_persona_init();   /* the title of the last scan, for the status line */
     tags_load();
     sizes_load(app_wake);
     treecache_load(app_wake);
@@ -1055,6 +1057,7 @@ int main(void) {
     ui_quick_quit();                /* the sound, the preview handler and a convert stop */
     ui_term_quit();                 /* the shell ends */
     ui_hashes_quit();               /* a hash job stops */
+    ui_persona_quit();              /* a scan for the "What you are" item stops; before git_quit */
     git_quit();                     /* the git worker stops */
     ui_files_quit();
     ui_arc_quit();                  /* stops archive jobs; their temporary files go */

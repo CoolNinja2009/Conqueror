@@ -9,6 +9,24 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-22, claude, "What you are" item of the status line
+- Changed: added the classifier that gives the user a title ("Vibecoder 40%") from 80 titles. `tools/persona/spec.py`
+  is the model (titles, 90 file groups, 947 name words, 187 commit words, 306 programs, 27 scalars).
+  `tools/persona/dataset.py` makes 400,000 training profiles from it. `tools/persona/train.py` trains an MLP
+  (1,737 inputs, 128, 64, 80) and writes `src/persona_table.h`, `src/persona_weights.h` (8-bit weights) and
+  `tests/persona_vectors.h`. `src/persona.c` has the counts, the inputs, the forward pass, the reasons and the saved
+  form. `src/persona_scan.c` is the scan worker. `src/ui_persona.c` has the item (status line in Normal and Nexus,
+  header trail in Liquid), the sheet and two settings. The command is `:whoami [scan]`. `watch.c` got `watch_stats`.
+  The note is `docs/notes/persona.md`. CLAUDE.md has the rows.
+- Checked: `test_persona` (112 checks), `commands`, `watch` and `check_plat` pass in `build-persona`. On generated
+  profiles that the network did not see, the first title is correct for 87% and is in the first three for 99.8%.
+  A real scan of this computer in the app read 396,839 files in about one minute and gave Vibecoder 40%, Systems
+  programmer 18%. Captures of Normal and Liquid show the item and the sheet. The commit has only the hunks of this
+  task: the tree of the commit alone was not compiled, because another session has changes in the same files.
+- Open: the data set is generated, not measured, so the titles are as good as `spec.py`. A file in a cloned
+  repository counts the same as a file of the user. No button to correct a wrong title. The macOS preview has no item.
+  The first scan starts only from the sheet ("Start the scan"); later scans start by themselves after seven days.
+
 ## 2026-12-22, claude, Milestone 20, Part A: voice note and string list
 - Changed: added `docs/notes/product-voice.md` (rules, form table, term list, how to change a line) and
   `tools/list_text.ps1` (a Sonnet agent wrote the tool). CLAUDE.md has the tool row and the note. Part A is marked
