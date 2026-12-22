@@ -88,6 +88,51 @@ PlatPipeClient *plat_pipe_client_open(const PlatChar *name, uint32_t wait_ms, bo
     return c;
 }
 
+/* ---- the server end -------------------------------------------------------------------------------------- */
+
+PlatPipeClient *plat_pipe_server_new(const PlatChar *name) {
+    HANDLE tok;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return NULL;
+    BYTE buf[256];
+    DWORD n = 0;
+    LPWSTR sid = NULL;
+    bool ok = GetTokenInformation(tok, TokenUser, buf, sizeof buf, &n) && ConvertSidToStringSidW(((TOKEN_USER *)buf)->User.Sid, &sid);
+    CloseHandle(tok);
+    if (!ok) return NULL;
+    wchar_t sddl[300];
+    swprintf(sddl, 300, L"D:P(A;;GA;;;%ls)", sid);   /* this user, and no one else */
+    LocalFree(sid);
+    SECURITY_ATTRIBUTES sa = { sizeof sa };
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL)) return NULL;
+    HANDLE h = CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 65536, 65536, 0, &sa);
+    LocalFree(sa.lpSecurityDescriptor);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    PlatPipeClient *c = calloc(1, sizeof *c);
+    if (!c) { CloseHandle(h); return NULL; }
+    c->pipe = h;
+    c->io_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    c->write_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    c->cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!c->io_event || !c->write_event || !c->cancel) { plat_pipe_client_close(c); return NULL; }
+    return c;
+}
+
+bool plat_pipe_server_accept(PlatPipeClient *c, uint32_t ms) {
+    OVERLAPPED ov = { 0 };
+    ov.hEvent = c->io_event;
+    DWORD got = 0;
+    if (ConnectNamedPipe(c->pipe, &ov)) return true;
+    DWORD e = GetLastError();
+    if (e == ERROR_PIPE_CONNECTED) return true;
+    if (e != ERROR_IO_PENDING) return false;
+    HANDLE wait[2] = { c->io_event, c->cancel };
+    if (WaitForMultipleObjects(2, wait, FALSE, ms ? ms : INFINITE) == WAIT_OBJECT_0 && GetOverlappedResult(c->pipe, &ov, &got, FALSE))
+        return true;
+    CancelIoEx(c->pipe, &ov);
+    return GetOverlappedResult(c->pipe, &ov, &got, TRUE) != FALSE;
+}
+
 /* ---- I/O ------------------------------------------------------------------------------------------------- */
 
 bool plat_pipe_client_io(PlatPipeClient *c, void *data, uint32_t n, bool write, bool *broken) {

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "app.h"
+#include "picker.h"
 #include "icons.h"
 #include "sizes.h"
 #include "db.h"
@@ -18,6 +19,7 @@
 #include "ui_persona.h"
 #include "ui_fm.h"
 #include "portable.h"
+#include "ui_theme.h"
 
 typedef enum Section { S_APPEARANCE, S_LAYOUT, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_CLEAN, S_COUNT } Section;
 
@@ -136,16 +138,12 @@ static bool player_offer_on(void) {
 
 static void appearance(void) {
     heading("Appearance");
+    ui_theme_page();
     CARD() {
-        static const char *const styles[] = { "Liquid", "Normal", "Nexus" };
-        int s = choice("set_style", "Style", "Nexus uses a dark workspace with color-coded folders.",
-                       styles, 3, (int)app.appear);
-        static const int actions[] = { UC_LIQUID, UC_NORMAL, UC_NEXUS };
-        if (s >= 0) ui_cmd(actions[s], active_tab());
-        divider();
         static const char *const themes[] = { "Follow Windows", "Dark", "Light" };
         int cur = app.follow_system_theme ? 0 : app.dark ? 1 : 2;
-        int th = choice("set_theme", "Theme", L.nexus ? "Applies to Liquid and Normal." : NULL, themes, 3, cur);
+        int th = choice("set_theme", "Dark or light", look_theme() && look_theme()->mode != THEME_MODE_ANY ? "The theme in use has one mode only."
+                        : !look_theme() && app.appear == APPEAR_NEXUS ? "Nexus is always dark." : NULL, themes, 3, cur);
         if (th == 0) { app.follow_system_theme = true; app.dark = shell_dark_mode(); look_update(); }
         else if (th > 0) { app.follow_system_theme = false; app.dark = th == 1; look_update(); }
         divider();
@@ -175,7 +173,7 @@ static void appearance(void) {
     }
     group_label("Liquid glass");
     CARD() {
-        bool liquid = app.appear == APPEAR_LIQUID;
+        bool liquid = L.liquid && L.part[TP_BACKDROP] == 0;
         static const char *const glass[] = { "Frosted", "Clear", "Opaque" };
         int g = choice("set_glass", "Glass",
                        !liquid ? "Only used by the Liquid style."
@@ -387,6 +385,45 @@ static void startup(void) {
         if (action(BARE_ID("set_plugins"), "Plugins", "Commands, columns, previewers and sidebar sections that plugins add.",
                    "Show"))
             ui_cmd(UC_PLUGIN_SHOW, active_tab());
+    }
+    heading("File dialogs");
+    CARD() {
+        bool own_picker = picker_enabled();
+        if (toggle(BARE_ID("set_picker"), "Use Conqueror to choose files and folders",
+                   "For the file and folder requests of Conqueror itself.", own_picker, !picker_active()))
+            db_set_bool("dialogs.conqueror", !own_picker);
+        divider();
+        UiFmState ds = ui_dialogs_state();
+        bool can = ui_dialogs_possible() || ds != UI_FM_OFF;
+        if (toggle(BARE_ID("set_dialogs"), "Use Conqueror to open and save files in other apps",
+                   !can ? (portable_env() ? "Not available in portable mode, because it writes nothing to the registry."
+                                          : "A part of Conqueror is missing. Install Conqueror again.")
+                   : ds == UI_FM_RESET ? "Another app changed this setting. Turn it on again."
+                                       : "Start an open app again to see the change. Apps that run as administrator keep the Windows dialogs.",
+                   ds == UI_FM_ON, can))
+            ui_dialogs_set(ds != UI_FM_ON);
+        if (ds != UI_FM_OFF) {
+            const wchar_t *exe[32];
+            bool failed[32];
+            int n = ui_dialogs_apps(exe, failed, 32), drop = -1;
+            for (int i = 0; i < n; i++) {
+                char *name = u8_dup_w(path_leaf(exe[i]));
+                divider();
+                bare_row(.width = BARE_GROW, .pad = { 10, 12, 10, 12 }, .gap = 16, .align = BARE_CENTER) {
+                    row_text(name ? name : "", failed[i] ? "Uses the Windows dialogs, because the Conqueror dialog failed twice in it."
+                                                         : "Uses the Windows dialogs.");
+                    if (ui_button_named(BARE_IDI("set_dlg_app", (uint32_t)i), 0, "Remove", name, true, false).clicked) drop = i;
+                }
+                free(name);
+            }
+            if (drop >= 0) ui_dialogs_exclude(exe[drop], false);
+            divider();
+            if (action(BARE_ID("set_dlg_add"), "Keep the Windows dialogs in an app", "The app uses the Windows dialogs from its next start.", "Choose")) {
+                static const PlatFileType types[] = { { L"Programs", L"*.exe" } };
+                wchar_t path[ADDR_MAX];
+                if (picker_one(NULL, false, L"Choose the app", types, 1, path, ADDR_MAX)) ui_dialogs_exclude(path, true);
+            }
+        }
     }
     heading("Default file manager");
     CARD() {   /* ui_fm.c, docs/plans/m14-default-fm.md */

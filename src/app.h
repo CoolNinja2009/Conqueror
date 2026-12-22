@@ -7,6 +7,7 @@
 #ifndef SPLORER_APP_H
 #define SPLORER_APP_H
 
+#include "theme.h"
 #include "plat/plat.h"
 
 #include "bare.h"
@@ -42,10 +43,13 @@ static inline BareState ui_input_(char *buf, int cap, BareInput *in, const char 
 
 /* ---- looks (look.c) --------------------------------------------------------------- */
 
-typedef enum Appearance { APPEAR_LIQUID = 0, APPEAR_NORMAL, APPEAR_NEXUS } Appearance;
+typedef enum Appearance { APPEAR_LIQUID = 0, APPEAR_NORMAL, APPEAR_NEXUS } Appearance;   /* the order of ThemeBase */
 
 typedef struct Look {
-    bool liquid, dark, nexus;
+    bool liquid, dark;              /* liquid: the layout of Liquid (panels), also for Nexus; else the one of Explorer */
+    int part[TP_COUNT];             /* the form of each part of the window (theme.h), from the theme */
+    BareColor search_glow, sel_glow;
+    BareColor gradient[4];          /* TP_BACKDROP gradient: the four corners */
     BareColor text, muted, faint, accent, on_accent;
     BareColor window;               /* Normal: the window; Liquid: the fallback behind the glass */
     BareColor chrome;               /* Normal: tab strip */
@@ -84,6 +88,12 @@ typedef struct Look {
 extern Look L;
 float ui_pivot(float at, float from, float size);   /* .pivot: where `at` is in a box from `from`, 0 to 1 */
 void look_choose(Appearance style);
+/* The look of an appearance with a theme over it (NULL: none). It changes nothing: the theme cards draw with it. */
+Look look_build(Appearance style, const Theme *theme);
+/* The theme over the appearance (ui_theme.c), or NULL. look_set_theme copies it; the look changes before the next frame. */
+const Theme *look_theme(void);
+void look_set_theme(const Theme *theme);
+int look_part(ThemePartId id);      /* also before the first look_update */
 void look_apply_pending(void);
 void look_update(void);             /* from app.appear, app.dark, accent, motion and contrast settings */
 void look_focus_ring(bool field);    /* field: the focused text field shows focus itself (no ring) */
@@ -980,7 +990,7 @@ void ui_clean_sheet(void);                      /* with the overlays (step 3) */
 bool ui_clean_scan(const wchar_t *folder);      /* folder NULL: the PC. False when a run works or it cannot start */
 bool ui_clean_dry_run(void);                    /* the dry run of the marked items, for the sheet "Move to Recycle Bin?"
                                                    (true also when it waits for the end of a feedback queue) */
-bool ui_clean_confirm(void);                    /* Move: the clean of the items of the dry run that still have a mark
+bool ui_clean_confirm(bool admin);                    /* Move: the clean of the items of the dry run that still have a mark
                                                    (it can wait for a queue, as ui_clean_dry_run) */
 void ui_clean_stop(void);                       /* Cancel or Stop of a scan, dry run or clean (a queue is not stopped) */
 void ui_clean_keep(int item);                   /* Keep: `feedback keep`, and the row goes (an index in the model) */

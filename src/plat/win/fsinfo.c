@@ -1,5 +1,6 @@
 /* fsinfo.c: file identity by handle and fast folder reads on Windows (plat_fsinfo.h). */
 #include "win.h"
+#include <winioctl.h>
 #include "../plat_fsinfo.h"
 
 #include <string.h>
@@ -47,5 +48,21 @@ bool plat_dir_next_id(const void *buf, size_t *pos, PlatDirIdEntry *out) {
     out->written = (uint64_t)d->LastWriteTime.QuadPart;
     out->id = (uint64_t)d->FileId.QuadPart;
     *pos = d->NextEntryOffset ? *pos + d->NextEntryOffset : SIZE_MAX;
+    return true;
+}
+
+bool plat_drive_bytes(PlatChar letter, uint64_t *rd, uint64_t *wr) {
+    WCHAR path[] = L"\\\\.\\A:";
+    path[4] = letter;
+    /* no access rights: the counters need none, so a normal user can read them */
+    HANDLE h = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DISK_PERFORMANCE p = { 0 };
+    DWORD got = 0;
+    BOOL ok = DeviceIoControl(h, IOCTL_DISK_PERFORMANCE, NULL, 0, &p, sizeof p, &got, NULL);
+    CloseHandle(h);
+    if (!ok) return false;
+    *rd = (uint64_t)p.BytesRead.QuadPart;
+    *wr = (uint64_t)p.BytesWritten.QuadPart;
     return true;
 }

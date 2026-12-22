@@ -10,6 +10,8 @@
  *   clean --dry-run  hello, would_clean for s1 and s2, done; exit 0
  *   clean            hello, cleaned for s1 (with bin_path), then a wait for the end of standard input. At the end it
  *                    appends "eof" to the marker file, prints kept/cancelled for s2 and done with stopped:true; exit 3
+ *   "admin" (dry run)  hello, would_clean for s1, kept/needs_admin for s2, done; exit 0
+ *   "admin" (clean)    the same as clean, and the marker file gets the number of lines of the --from file first
  *   feedback ...     appends "feedback <decision>" to the marker file, prints a feedback line; exit 0. With
  *                    "slowqueue" it waits 400 ms first
  *   feedback list    prints nothing; exit 0 */
@@ -83,11 +85,28 @@ int main(int argc, char **argv) {
         out(HELLO);
         if (has_arg(argc, argv, "--dry-run")) {
             out("{\"v\":1,\"type\":\"clean\",\"id\":\"s1\",\"path\":\"C:\\\\stub\\\\s1\",\"result\":\"would_clean\",\"size\":100}");
+            if (!strcmp(mode, "admin")) {
+                out("{\"v\":1,\"type\":\"clean\",\"id\":\"s2\",\"path\":\"C:\\\\stub\\\\s2\",\"result\":\"kept\",\"why\":\"needs_admin\",\"size\":100}");
+                out("{\"v\":1,\"type\":\"done\",\"dry_run\":true,\"cleaned\":0,\"would_clean\":1,\"kept\":1}");
+                return 0;
+            }
             out("{\"v\":1,\"type\":\"clean\",\"id\":\"s2\",\"path\":\"C:\\\\stub\\\\s2\",\"result\":\"would_clean\",\"size\":100}");
             out("{\"v\":1,\"type\":\"done\",\"dry_run\":true,\"cleaned\":0,\"would_clean\":2,\"kept\":0}");
             return 0;
         }
         if (!has_arg(argc, argv, "--stdin-cancel")) return 1;
+        if (!strcmp(mode, "admin")) {
+            char l[512];
+            int n = 0;
+            FILE *f = NULL;
+            for (int i = 1; i + 1 < argc; i++)
+                if (!strcmp(argv[i], "--from")) f = fopen(argv[i + 1], "rb");
+            while (f && fgets(l, sizeof l, f)) n += strchr(l, '\n') != NULL;
+            if (f) fclose(f);
+            const char *data = getenv("RAVAGER_DATA_DIR");
+            snprintf(l, sizeof l, "lines %d data %s", n, data && *data ? "yes" : "no");
+            mark(l);
+        }
         out("{\"v\":1,\"type\":\"clean\",\"id\":\"s1\",\"path\":\"C:\\\\stub\\\\s1\",\"result\":\"cleaned\",\"size\":100,"
             "\"bin_path\":\"C:\\\\$Recycle.Bin\\\\S-1-5-21-0\\\\$RSTUB1\"}");
         char buf[256];

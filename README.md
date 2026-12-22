@@ -14,6 +14,9 @@ You switch the appearance in the More menu of the dock, or with `:appearance`.
 - **Normal** uses the layout of Windows 11 File Explorer.
 - **Nexus** has a dark workspace, a storage gauge, folder tiles, file cards and an Inspect pane.
 
+*Settings > Appearance* also has the themes Compact, Ember and Paper, and can save, import and export a theme file. See
+[the Theme SDK](docs/theme-sdk/README.md).
+
 Liquid and Normal follow the theme and accent colour of Windows. All three respect reduced motion and high
 contrast.
 
@@ -104,6 +107,8 @@ These features need `ConquerorRemote.exe`, which the build makes with Rust (`car
 ### Windows integration and safety
 
 - An optional default file manager setting that opens folders in Conqueror.
+- An optional setting that shows Conqueror in place of the Open and Save windows of other apps. Some apps keep the
+  Windows version. See [the list](docs/notes/file-dialogs.md).
 - A terminal pane and a file hash sheet (MD5, SHA-1, SHA-256).
 - The names of processes that lock a file, an elevated helper for one operation, the Recycle Bin and previous
   versions.

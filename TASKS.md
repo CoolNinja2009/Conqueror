@@ -648,16 +648,18 @@ dependencies). No `unsafe` outside its Windows-API module.
 
 ### Milestone 15: Theme switcher and Theme SDK
 
-- [ ] `[claude]` The Appearance page (preview, import, apply, export, named variants, live switching that keeps tabs,
+- [~] `[claude]` The Appearance page (preview, import, apply, export, named variants, live switching that keeps tabs,
   selection, focus and jobs), the versioned theme package format with its schema, validation and last-working
   fallback, and the Theme SDK's component and command reference with starter themes.
-- [~] `[claude]` (Codex) **Nexus, the third built-in theme** (the user's reference: `docs/design/nexus-reference.webp`).
+  (2026-12-22: works, with 4 starter themes and `docs/theme-sdk/`. Not in it: component templates of an author, and themes for
+  ConquerorPlayer. The design is in `docs/plans/m15-themes.md`.)
+- [x] `[claude]` (Codex) **Nexus, the third built-in theme** (the user's reference: `docs/design/nexus-reference.webp`).
   Dark neon glass over a deep navy-to-teal backdrop. Tabs read as workspaces with an icon each; the breadcrumb is a
-  line of glowing nodes; a large rounded search field with a violet outline. Left: a "Storage orbit" card (a ring
+  line of glowing nodes; a large rounded search field with a violet outline. Left: a storage card (no heading, the owner removed it) (a ring
   gauge of the current drive, a read/write sparkline, other drives as small rings) above dynamic filter tag chips,
-  and a slim icon rail (home, workspaces, pins, cloud, git, history). Centre: "Folders & Collections" as large
+  and a slim icon rail (home, workspaces, pins, cloud, git, history). Centre: "Folders" as large
   colour-coded glowing folder tiles with a symbol per kind (design, code, media, 3D, audio, docs) and item counts,
-  then "Files & Documents" as cards with live previews (code, image, JSON, Markdown, waveform, archive). Right: a
+  then "Files" as cards with live previews (code, image, JSON, Markdown, waveform, archive). Right: a
   tilted "Inspect" panel with a code preview, size, lines, last edit, git branch, an activity sparkline, tags, and
   Launch in VS Code, Diff changes and Share. Bottom: a floating command dock (Add, Cut, Copy, Delete, Sort, Matrix
   view, Terminal, Settings) over a status strip (items, selection, free space, git sync). Built on the Theme SDK
@@ -666,6 +668,7 @@ dependencies). No `unsafe` outside its Windows-API module.
   isn't there, the theme hides that control rather than showing a dead one.
   (2026-12-19, Codex: the owner requested Nexus before the SDK. The built-in style works now.
   See HANDOFF.md for the remaining work.)
+  (2026-12-22: done as a theme file, with the drive graph, icon rail, waveforms, archive cards, sloped Inspect and commit graph.)
 
 ### Milestone 16: Cleaner
 
@@ -700,9 +703,10 @@ Part A is done in the separate project, not in this repository.
   `scan`, `explain`, `clean` (with a dry run, to the Recycle Bin), `feedback` and `rules`, the exclusion list, and
   JSON lines with a version number on standard output for a host program. (2026-12-20: done, steps 5 and 7 of
   `..\Ravager\DESIGN.md`. Ravager also runs on macOS and Linux.)
-- [ ] `[deepseek]` **Cleaner fixtures and tests.** A script that makes a fake profile and project folders under the
+- [x] `[deepseek]` **Cleaner fixtures and tests.** A script that makes a fake profile and project folders under the
   given path with seeded caches, build output, orphans, a junction, hard links and a protected set, plus
   `expected.json`. Then tests against it. Leave failing cases in with `// FAILS:`.
+  (2026-12-22: Ravager has them: `..\Ravager\tools\mkfixture` with its `expected.json` and tests.)
 
 Part B is done in this repository, after Part A meets the exit criteria of the plan.
 
@@ -710,7 +714,7 @@ Part B is done in this repository, after Part A meets the exit criteria of the p
   JSON lines and keep the candidate model in Conqueror. (2026-12-20: done. `cmake/ravager.cmake` builds
   `ravager.exe` with Go. 2026-12-21: the installer ships the license texts of the Go modules in
   `licenses/ravager`.)
-- [ ] `[claude]` **Cleaner view and clean.** `:clean`, `ui_clean.c`, the dry run, the clean through the transfer engine
+- [x] `[claude]` **Cleaner view and clean.** `:clean`, `ui_clean.c`, the dry run, the clean through the transfer engine
   with its journal and Undo, the quarantine with a retention time, the "owner app runs" skip, Keep always, the
   candidates on the disk space map, and the scheduled clean as an automation rule. Wording in
   `docs/notes/m16-cleaner-wording.md`. (2026-12-20: the first version is done: `:clean [folder]`, the dry run, the
@@ -722,11 +726,15 @@ Part B is done in this repository, after Part A meets the exit criteria of the p
   the screen, `:clean <level>`, `:clean auto <level>`, search, sort, Group by, menus, the history, the space bar,
   Settings > Clean, "Find space" on Home and "Clean this every week". Still open: the candidates on the disk space
   map, after the Tree view work lands, and an elevated clean.)
+  (2026-12-22: the marks on the Tree map and the elevated clean are done. A UAC prompt with a real person is not tested.)
 
 Exit when the Cleaner finds all seeded Safe items, offers no item of the protected set, leaves the target of a
 junction unchanged, and every clean that is not a permanent delete undoes cleanly.
 
 ### Milestone 17: macOS port
+
+**On hold (owner, 2026-12-22).** A complete Linux version comes first. Its platform code stays as near to macOS as possible (POSIX, UTF-8
+paths). The owner then completes the macOS port on the Mac of a friend. This replaces "Linux comes after macOS" below.
 
 Conqueror runs on macOS 14 and later, on Apple silicon and Intel, with the same features where macOS permits them.
 Linux comes after macOS. This milestone adds the macOS implementation of the milestone 6 platform layer. It needs
@@ -743,6 +751,8 @@ The preview has its own browser model. See HANDOFF.md for the tested subset and 
 - [ ] `[deepseek]` **Core tests on macOS.** Make the tests in `tests/` run on macOS: POSIX fixture helpers (symbolic
   links, hard links, `chmod 000` folders), and case-sensitive and case-insensitive APFS volumes from `hdiutil` disk
   images. Leave failing cases in with `// FAILS:`.
+  (2026-12-22: the themes, the Nexus pictures and the picker messages are also in the Mac tests. They compile and pass with GCC on
+  Windows. They did not run on a Mac. `.github/workflows/macos.yml` runs the core tests on Apple silicon and Intel. Start it by hand.)
 - [ ] `[claude]` **Search, media and archives on macOS.** The fallback walk and a Spotlight (`mdfind`) adapter in
   place of goz, ripgrep as a universal binary, mpv IPC over a Unix socket, the VLC helper with libVLC for macOS,
   and 7-Zip (`7zz`) built for arm64 and x86_64.
@@ -760,21 +770,27 @@ registration and a DLL that wraps the real dialog), for Save, Open file, Open se
 with all that the Windows dialog offers. This milestone comes after the macOS port, so that it covers both
 platforms. Do the steps in the order of section 10 of the design.
 
-- [ ] `[claude]` **Research and spike.** A pass-through DLL that only logs and calls the real dialog. Test which app
+- [x] `[claude]` **Research and spike.** A pass-through DLL that only logs and calls the real dialog. Test which app
   kinds it reaches (64-bit and 32-bit COM apps, `GetOpenFileName` apps, packaged apps, elevated apps, Office) and
   record each `FOS_*` flag and each IID that apps ask for. Output: `docs/notes/file-dialogs.md`. Tell the owner if
   the dialog classes reach much fewer apps than the design expects.
-- [ ] `[claude]` **The dialog DLL.** `src/plat/win/apps/dialog_shim.c`, x64 and x86: the proxy around the real
+  (2026-12-22: done. The table is in `docs/notes/file-dialogs.md`. Office, packaged and elevated apps are not tested.)
+- [x] `[claude]` **The dialog DLL.** `src/plat/win/apps/dialog_shim.c`, x64 and x86: the proxy around the real
   dialog with all its interfaces, the trace, the fault guards and the fallback to the Windows dialog.
-- [ ] `[deepseek]` **Dialog DLL tests.** `tests/test_dialog_shim.c`: load the DLL without a registration and drive
+  (2026-12-22: done, x64 and x86.)
+- [x] `[deepseek]` **Dialog DLL tests.** `tests/test_dialog_shim.c`: load the DLL without a registration and drive
   each interface, flag and event. Leave failing cases in with `// FAILS:`.
-- [ ] `[claude]` **Protocol and picker model.** `docs/notes/dialog-protocol.md` and `src/picker.c` (filters, default
+  (2026-12-22: done by claude in `tests/test_dialogs.c`, 95 checks, and `tools/test_dialogs.ps1`.)
+- [x] `[claude]` **Protocol and picker model.** `docs/notes/dialog-protocol.md` and `src/picker.c` (filters, default
   extension, name checks, results), with tests.
-- [ ] `[claude]` **The picker.** `Conqueror.exe --picker`, `src/ui_picker.c`, the warm picker in `ConquerorOpen.exe`:
+  (2026-12-22: done. The messages are in `src/pickmsg.c`, the pipe in `src/pickpipe.c`.)
+- [x] `[claude]` **The picker.** `Conqueror.exe --picker`, `src/ui_picker.c`, the warm picker in `ConquerorOpen.exe`:
   Open, Open several files, Select folder and Save, then the events, the app controls, the item filters and the
   Save properties. Wording in `docs/notes/m18-dialogs-wording.md`.
-- [ ] `[claude]` **Setting and safety.** The setting, the registration and its undo, the DLL files with the version in
+  (2026-12-22: done. There is no warm picker, see the note.)
+- [x] `[claude]` **Setting and safety.** The setting, the registration and its undo, the DLL files with the version in
   the name, the repair at start, the exclusion list and the uninstaller.
+  (2026-12-22: done. The installer steps are written, but no installer run tested them.)
 - [ ] `[claude]` **macOS dialog panel.** A Conqueror panel beside the system Open and Save panel (Accessibility API)
   that moves it to pinned, recent and open folders.
 
@@ -867,3 +883,10 @@ Exit when the criteria of section 7 of the design pass.
 
 - [x] `[claude]` Milestone 1 core: enumeration, tabs and history, selection, views, preview pane,
   address bar, Liquid and Normal appearances.
+
+### Milestone 21: Linux version
+
+Owner request, 2026-12-22. The plan is `docs/plans/m21-linux-port.md`. It is one unattended run of one lead session, with at most two other
+sessions. The Open and Save dialogs of other apps are not in it (owner). Before the run, the owner runs `tools/linux/prepare.ps1` one time.
+
+- [ ] `[claude]` **Linux version.** Phases 0 to 10 of the plan. The log of the run is `docs/notes/linux-log.md`.

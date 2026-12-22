@@ -1,0 +1,18 @@
+# The Mac core tests on Apple silicon and on Intel, without Bare. Started by hand (the Mac runners cost more).
+name: macOS core tests
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build-mac -DCMAKE_BUILD_TYPE=Release -DCONQUEROR_CORE_ONLY=ON
+      - run: cmake --build build-mac -j 4
+      - run: ctest --test-dir build-mac --output-on-failure

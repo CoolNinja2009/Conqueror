@@ -451,6 +451,63 @@ TEST(stop_scan) {
     CHECK(took < 3000);
 }
 
+/* The clean with administrator rights, with no prompt: a copy of ConquerorAdmin.exe that has the stub next to it as
+ * ravager.exe. The output and the cancel go through the pipes of plat_admin_pipe. */
+TEST(stub_admin_clean) {
+    wchar_t here[MAX_PATH * 2], admin[MAX_PATH * 2], rav[MAX_PATH * 2];
+    wcscpy(here, stub);
+    wchar_t *slash = wcsrchr(here, L'\\');
+    if (slash) wcscpy(slash + 1, L"ConquerorAdmin.exe");
+    fx_dir(L"adm");
+    fx_path(admin, L"adm\\ConquerorAdmin.exe");
+    fx_path(rav, L"adm\\ravager.exe");
+    CHECK(CopyFileW(here, admin, FALSE) && CopyFileW(stub, rav, FALSE));
+    DeleteFileW(marker);
+    stub_mode(L"admin");
+    CleanRun *r = clean_run_new(on_wake);
+    CHECK(r != NULL);
+    if (!r) return;
+    clean_run_set_exe(r, stub);
+    clean_run_set_admin(r, admin, true);
+    CHECK(clean_run_scan(r, NULL) && wait_idle(r, 10000));
+    CHECK(!clean_run_clean_admin(r, NULL));   /* no dry run yet */
+    CHECK(clean_run_dry(r) && wait_idle(r, 10000));
+    CleanModel *m = clean_run_lock(r);
+    uint64_t bytes = 0;
+    CHECK(clean_confirmed_count(m, NULL) == 1 && clean_admin_count(m, &bytes, NULL) == 1 && bytes == 100);
+    clean_run_unlock(r);
+    CHECK(clean_run_clean_admin(r, NULL));
+    for (int i = 0; i < 300; i++) {   /* the stub gives s1, then it waits for the cancel */
+        m = clean_run_lock(r);
+        int n = m->n_results;
+        clean_run_unlock(r);
+        if (n) break;
+        Sleep(20);
+    }
+    clean_run_stop(r);
+    CHECK(wait_idle(r, 10000));
+    clean_run_poll(r, &poll_buf);
+    printf("  admin clean: result %d, exit code %d, error \"%s\"\n", poll_buf.result, poll_buf.exit_code, poll_buf.error);
+    CHECK(poll_buf.result == CLEAN_RES_STOPPED && poll_buf.exit_code == 3);
+    m = clean_run_lock(r);
+    CHECK(m->clean_done && m->n_results == 2 && m->done_cleaned == 1);
+    clean_run_unlock(r);
+    clean_run_clean_handled(r);
+    char text[256] = "";
+    FILE *f = _wfopen(marker, L"rb");
+    if (f) { size_t n = fread(text, 1, sizeof text - 1, f); text[n] = 0; fclose(f); }
+    CHECK(strstr(text, "lines 2 data yes") != NULL && strstr(text, "eof") != NULL);
+    /* a helper that ends with no pipe gives an error, not a hang: the stub is not the helper */
+    CHECK(clean_run_scan(r, NULL) && wait_idle(r, 10000));
+    CHECK(clean_run_dry(r) && wait_idle(r, 10000));
+    clean_run_set_admin(r, stub, true);
+    CHECK(clean_run_clean_admin(r, NULL) && wait_idle(r, 10000));
+    clean_run_poll(r, &poll_buf);
+    CHECK(poll_buf.result == CLEAN_RES_FAILED && poll_buf.error[0]);
+    clean_run_free(r);
+    stub_mode(NULL);
+}
+
 int main(void) {
     fx_begin(L"clean_run");
     wchar_t state[MAX_PATH * 2];
@@ -469,6 +526,7 @@ int main(void) {
     RUN(stub_failures);
     RUN(stub_queue_stop);
     RUN(stub_quit);
+    RUN(stub_admin_clean);
     RUN(stub_data_dir_not_made);
     if (!fs_find_tool(L"CONQUEROR_RAVAGER", L"ravager.exe", ravager, 32768)) {
         printf("ravager.exe was not found: part 2 skipped\n");

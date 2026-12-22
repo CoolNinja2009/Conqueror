@@ -1,0 +1,19 @@
+{
+  "conqueror_theme": 1,
+  "id": "compact",
+  "name": "Compact",
+  "author": "Conqueror",
+  "version": "1.0",
+  "description": "Liquid with lower rows and smaller corners, to show more files. It keeps your accent colour.",
+  "base": "liquid",
+  "sizes": {
+    "row_height": 28,
+    "sidebar_row_height": 30,
+    "text_size": 12.5,
+    "title_size": 18,
+    "panel_radius": 10,
+    "card_radius": 8,
+    "control_radius": 6,
+    "motion_speed": 1.5
+  }
+}

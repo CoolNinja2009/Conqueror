@@ -5,15 +5,24 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const wchar_t *const op_names[] = { L"copy", L"move", L"recycle", L"delete", L"rename" };
+static const wchar_t *const op_names[] = { L"copy", L"move", L"recycle", L"delete", L"rename", L"restore", L"clean" };
+#define N_OPS ((int)(sizeof op_names / sizeof op_names[0]))
 static const wchar_t *const how_names[] = { L"keep", L"skip", L"replace" };
 
-static bool has_target(ElevOp op) { return op == ELEV_COPY || op == ELEV_MOVE || op == ELEV_RENAME; }
+static bool has_target(ElevOp op) { return op == ELEV_COPY || op == ELEV_MOVE || op == ELEV_RENAME || op == ELEV_CLEAN; }
+
+static bool count_ok(ElevOp op, int n) {
+    if (n <= 0) return false;
+    if (op == ELEV_RENAME) return n == 1;
+    if (op == ELEV_RESTORE) return n % 2 == 0;
+    if (op == ELEV_CLEAN) return n <= 2;
+    return true;
+}
 
 wchar_t *elev_build(const ElevJob *j) {
-    if (!j || j->count <= 0 || (unsigned)j->op > ELEV_RENAME || (unsigned)j->how > ELEV_REPLACE) return NULL;
+    if (!j || j->count <= 0 || (unsigned)j->op >= (unsigned)N_OPS || (unsigned)j->how > ELEV_REPLACE) return NULL;
     if (has_target(j->op) && (!j->target || !j->target[0])) return NULL;
-    if (j->op == ELEV_RENAME && j->count != 1) return NULL;
+    if (!count_ok(j->op, j->count)) return NULL;
     size_t cap = 64 + (j->target ? wcslen(j->target) * 2 + 4 : 0);
     for (int i = 0; i < j->count; i++) {
         if (!j->paths[i] || !j->paths[i][0]) return NULL;
@@ -27,6 +36,7 @@ wchar_t *elev_build(const ElevJob *j) {
     bool ok = win_arg_append(cmd, (int)cap, &n, op_names[j->op]);
     if (has_target(j->op)) ok = ok && win_arg_append(cmd, (int)cap, &n, j->target);
     if (j->op == ELEV_COPY || j->op == ELEV_MOVE) ok = ok && win_arg_append(cmd, (int)cap, &n, how_names[j->how]);
+    if (j->op == ELEV_CLEAN) ok = ok && win_arg_append(cmd, (int)cap, &n, j->review ? L"review" : L"safe");
     ok = ok && win_arg_append(cmd, (int)cap, &n, L"--");
     for (int i = 0; ok && i < j->count; i++) ok = win_arg_append(cmd, (int)cap, &n, j->paths[i]);
     if (!ok) { free(cmd); return NULL; }
@@ -45,7 +55,7 @@ bool elev_parse(int argc, const wchar_t *const *argv, ElevJob *out) {
     memset(out, 0, sizeof *out);
     if (argc < 3) return false;
     int op = -1;
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < N_OPS; i++)
         if (!wcscmp(argv[0], op_names[i])) op = i;
     if (op < 0) return false;
     out->op = (ElevOp)op;
@@ -63,10 +73,16 @@ bool elev_parse(int argc, const wchar_t *const *argv, ElevJob *out) {
         out->how = (ElevHow)how;
         k++;
     }
+    if (out->op == ELEV_CLEAN) {
+        bool safe = k < argc && !wcscmp(argv[k], L"safe");
+        out->review = k < argc && !wcscmp(argv[k], L"review");
+        if (!safe && !out->review) { elev_free(out); return false; }
+        k++;
+    }
     if (k >= argc || wcscmp(argv[k], L"--")) { elev_free(out); return false; }
     k++;
     int count = argc - k;
-    if (count <= 0 || (out->op == ELEV_RENAME && count != 1)) { elev_free(out); return false; }
+    if (!count_ok(out->op, count)) { elev_free(out); return false; }
     out->paths = calloc((size_t)count, sizeof *out->paths);
     if (!out->paths) { elev_free(out); return false; }
     for (int i = 0; i < count; i++) {

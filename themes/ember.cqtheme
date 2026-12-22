@@ -1,0 +1,33 @@
+{
+  "conqueror_theme": 1,
+  "id": "ember",
+  "name": "Ember",
+  "author": "Conqueror",
+  "version": "1.0",
+  "description": "Charcoal panels and an orange accent, with file cards and the sidebar on the right.",
+  "base": "nexus",
+  "mode": "dark",
+  "colors": {
+    "window": "#141110",
+    "panel": "#1A1615E6",
+    "sidebar": "#26201EF2",
+    "field": "#332B28EA",
+    "field_border": "#7A5A48",
+    "accent": "#FFA45C",
+    "marker": "#FF8A3D",
+    "selection": "#6B4028C8",
+    "selection_hover": "#7A4B30D2",
+    "selection_border": "#FFA45C",
+    "selection_glow": "#FF8A3D48",
+    "accent_soft": "#FFA45C2E",
+    "line": "#FFD9BF26",
+    "card": "#2E2724DB",
+    "card_border": "#FFD9BF26",
+    "muted": "#D9C8BC",
+    "faint": "#AD9C91",
+    "menu": "#231D1BF0",
+    "search_glow": "#00000000"
+  },
+  "parts": { "sidebar": "right", "path_marks": "arrows" },
+  "gradient": ["#3A2015", "#141110", "#141110", "#2B1420"]
+}

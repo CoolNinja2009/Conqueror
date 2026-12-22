@@ -58,6 +58,11 @@ typedef struct Work {
     VerList ver;
     int failed;
     uint32_t error, code;
+    /* W_ADMIN of ui_safety_restore_admin: list has the original paths */
+    bool restore;
+    void (*after)(void *ctx, const wchar_t *const *restored, int n);
+    void (*drop)(void *ctx);
+    void *ctx;
 } Work;
 
 /* The undo of a restore of a version: the restored file goes to the Recycle Bin, then the item comes back. */
@@ -155,6 +160,7 @@ static void work_free(Work *w) {
     free(w->exe);
     free(w->params);
     free_list(w->list, w->n);
+    if (w->ctx && w->drop) w->drop(w->ctx);
     rb_free(&w->bin);
     ver_free(&w->ver);
     free(w);
@@ -398,6 +404,54 @@ static void run_as_admin(void) {
     w->n = 0;
     S.act = work_start(W_ADMIN, w);
     if (S.act) { S.sheet = SH_NONE; failed_clear(); }
+}
+
+bool ui_safety_restore_admin(const wchar_t *const *bins, const wchar_t *const *to, int n,
+                             void (*after)(void *ctx, const wchar_t *const *restored, int n), void (*drop)(void *ctx), void *ctx) {
+    if (S.act || n <= 0) return false;
+    Work *w = calloc(1, sizeof *w);
+    wchar_t **pairs = calloc((size_t)n * 2, sizeof *pairs);
+    wchar_t exe[ADDR_MAX];
+    int len = plat_exe_path(exe, ADDR_MAX);
+    wchar_t *slash = len ? wcsrchr(exe, L'\\') : NULL;
+    bool ok = w && pairs && slash && (size_t)(slash - exe) + 24 < ADDR_MAX && (w->list = calloc((size_t)n, sizeof *w->list)) != NULL;
+    for (int i = 0; ok && i < n; i++) {
+        pairs[i * 2] = (wchar_t *)bins[i];
+        pairs[i * 2 + 1] = (wchar_t *)to[i];
+        w->list[i] = w_dup(to[i]);
+        w->n = i + 1;
+        ok = w->list[i] != NULL;
+    }
+    if (ok) {
+        ElevJob j = { .op = ELEV_RESTORE, .paths = pairs, .count = n * 2 };
+        wcscpy(slash + 1, L"ConquerorAdmin.exe");
+        w->exe = w_dup(exe);
+        w->params = elev_build(&j);
+        ok = w->exe && w->params;
+    }
+    free(pairs);
+    if (!ok) { if (w) work_free(w); return false; }
+    w->restore = true;
+    S.act = work_start(W_ADMIN, w);   /* a start that fails frees w; ctx is still with the caller */
+    if (!S.act) return false;
+    w->after = after;                 /* only the UI thread reads these three */
+    w->drop = drop;
+    w->ctx = ctx;
+    return true;
+}
+
+/* The end of ui_safety_restore_admin. */
+static void restore_admin_end(Work *w) {
+    const wchar_t **back = calloc((size_t)(w->n ? w->n : 1), sizeof *back);
+    int n = 0;
+    for (int i = 0; back && !w->error && i < w->n; i++)
+        if (plat_attrs(w->list[i]) != PLAT_ATTR_INVALID) back[n++] = w->list[i];
+    if (w->error == PLAT_ERR_CANCELLED) app_toast("The administrator step was canceled. The items stay in the Recycle Bin.");
+    else if (w->error) app_toast("Couldn't start the administrator step (error %u).", w->error);
+    else if (n == w->n) app_toast(n == 1 ? "Restored 1 item as an administrator." : "Restored %d items as an administrator.", n);
+    else app_toast("Restored %d of %d items as an administrator. The others stay in the Recycle Bin.", n, w->n);
+    if (n && w->after) w->after(w->ctx, back, n);
+    free(back);
 }
 
 /* ---- the Recycle Bin actions ------------------------------------------------------------------------------- */
@@ -677,7 +731,8 @@ static void take_act(void) {
         if (S.view == V_BIN) load();
         break;
     case W_ADMIN: {
-        if (w->error == PLAT_ERR_CANCELLED) app_toast("The administrator step was canceled. Nothing was changed.");
+        if (w->restore) restore_admin_end(w);
+        else if (w->error == PLAT_ERR_CANCELLED) app_toast("The administrator step was canceled. Nothing was changed.");
         else if (w->error) app_toast("Couldn't start the administrator step (error %u).", w->error);
         else if (w->code) {
             const char *r = reason_of(w->code);

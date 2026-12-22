@@ -2,7 +2,8 @@
  *
  * Conqueror starts it as an administrator (the UAC prompt) for one copy, move, delete or rename that failed with
  * "access denied". It does that one operation with the same engine as Conqueror (plat_fileop_run, the shell's
- * IFileOperation), shows no window and exits. The words are in elevate.h. The exit code is 0, or the first Win32
+ * IFileOperation), shows no window and exits. It also restores items from the Recycle Bin and runs the clean of
+ * ravager.exe with administrator rights. The words are in elevate.h. The exit code is 0, or the first Win32
  * error of an item (ERROR_INVALID_PARAMETER when the words are not a valid job).
  *
  * The helper does not need to run elevated: the test runs it as a normal process on a disposable folder. */
@@ -14,7 +15,10 @@
 
 #include "../../plat.h"
 #include "../../plat_fileop.h"
+#include "../../plat_safety.h"
+#include "../../plat_launch.h"
 #include "elevate.h"
+#include "util.h"
 
 typedef struct Run { uint32_t first_error; } Run;
 
@@ -67,7 +71,69 @@ static uint32_t rename_item(const wchar_t *path, const wchar_t *name) {
     return e;
 }
 
+/* Pairs: the path in the Recycle Bin and the original path. All pairs run. The first error is the result. */
+static uint32_t restore(const ElevJob *j) {
+    uint32_t first = 0;
+    for (int i = 0; i + 1 < j->count; i += 2) {
+        uint32_t e = plat_recycle_restore(j->paths[i], j->paths[i + 1]);
+        if (e && !first) first = e;
+    }
+    return first;
+}
+
+static bool arg(wchar_t *cmd, size_t cap, const wchar_t *text) {
+    int n = (int)wcslen(cmd);
+    return win_arg_append(cmd, (int)cap, &n, text);
+}
+
+/* Runs the ravager.exe that is next to this program. Its output goes to the pipe of Conqueror. */
+static uint32_t clean(const ElevJob *j) {
+    wchar_t name[256], exe[MAX_PATH * 4];
+    if (wcslen(j->target) + 5 >= 256) return ERROR_INVALID_NAME;
+    DWORD len = GetModuleFileNameW(NULL, exe, MAX_PATH * 4);
+    wchar_t *slash = len && len < MAX_PATH * 4 - 16 ? wcsrchr(exe, L'\\') : NULL;
+    if (!slash) return ERROR_PATH_NOT_FOUND;
+    wcscpy(slash + 1, L"ravager.exe");
+    if (j->count == 2 && !SetEnvironmentVariableW(L"RAVAGER_DATA_DIR", j->paths[1])) return GetLastError();
+    swprintf(name, 256, L"%ls-out", j->target);
+    PlatFile *out = plat_admin_pipe_open(name, true);
+    if (!out) return GetLastError();
+    swprintf(name, 256, L"%ls-in", j->target);
+    PlatFile *in = plat_admin_pipe_open(name, false);
+    uint32_t e = in ? 0 : GetLastError();
+    PlatFile *nul = plat_file_open(L"NUL", PLAT_OPEN_WRITE | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT);
+    size_t cap = 32000;
+    wchar_t *cmd = calloc(cap, sizeof *cmd);
+    if (!e && (!cmd || !nul)) e = ERROR_NOT_ENOUGH_MEMORY;
+    if (!e && !(arg(cmd, cap, exe) && arg(cmd, cap, L"clean") && arg(cmd, cap, L"--from") && arg(cmd, cap, j->paths[0]) &&
+                arg(cmd, cap, L"--json") && arg(cmd, cap, L"--stdin-cancel") && (!j->review || arg(cmd, cap, L"--review"))))
+        e = ERROR_FILENAME_EXCED_RANGE;
+    if (!e) {
+        PlatProcSpec spec = { .exe = exe, .cmdline = cmd, .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_INHERIT,
+                              .std_in = in, .std_out = out, .std_err = nul };
+        bool create_failed = false;
+        PlatProc *p = plat_launch_helper(&spec, &create_failed);
+        if (!p) e = GetLastError() ? GetLastError() : ERROR_GEN_FAILURE;
+        plat_file_close(out);   /* only ravager.exe keeps the pipes: they break when it ends */
+        plat_file_close(in);
+        out = in = NULL;
+        if (p) {
+            plat_wait(p, PLAT_FOREVER);
+            uint32_t code = 0;
+            e = plat_proc_exit_code(p, &code) ? code : ERROR_GEN_FAILURE;
+            plat_proc_free(p);
+        }
+    }
+    if (out) plat_file_close(out);
+    if (in) plat_file_close(in);
+    if (nul) plat_file_close(nul);
+    free(cmd);
+    return e;
+}
+
 static uint32_t run(const ElevJob *j) {
+    if (j->op == ELEV_RESTORE) return restore(j);
+    if (j->op == ELEV_CLEAN) return clean(j);
     if (j->op == ELEV_RENAME) return rename_item(j->paths[0], j->target);
     PlatFileOpItem *items = calloc((size_t)j->count, sizeof *items);
     if (!items) return ERROR_NOT_ENOUGH_MEMORY;

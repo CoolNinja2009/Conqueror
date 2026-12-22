@@ -7,6 +7,7 @@
 #define CONQUEROR_PLAT_SHELL_H
 
 #include "plat_base.h"
+#include "plat_proc.h"
 #include "plat_paths.h"
 
 /* ---- icons and type names ------------------------------------------------------------------------------------ */
@@ -33,6 +34,12 @@ unsigned char *plat_shell_icon_pixels(int index, bool big);
 bool plat_shell_link_target(const PlatChar *lnk, PlatChar *out, int cap);
 
 /* ---- file dialogs ------------------------------------------------------------------------------------------ */
+
+bool plat_shell_matches(const PlatChar *name, const PlatChar *pattern);
+/* True when Windows has a file type for ext (".txt"). */
+bool plat_shell_ext_known(const PlatChar *ext);
+bool plat_shell_result(const char *utf8);
+int plat_shell_dialog_wait(PlatProc *child, PlatFile *pipe, char **data);
 
 typedef struct PlatFileType { const PlatChar *name, *pattern; } PlatFileType;   /* "mpv executable", "mpv.exe" */
 

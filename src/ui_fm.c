@@ -4,6 +4,8 @@
 #include "ui_commands.h"
 #include "portable.h"
 #include "plat/plat_fm.h"
+#include "plat/plat_dialogs.h"
+#include "db.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -107,6 +109,73 @@ bool ui_fm_run(int id, bool all, const wchar_t *path) {
     return false;
 }
 
+/* ---- the Open and Save dialogs of other apps ------------------------------------------------------------------------- */
+
+#define DLG_APPS 32
+static wchar_t *dlg_app[DLG_APPS];
+static bool dlg_failed[DLG_APPS];
+static int dlg_apps = -1;          /* -1: read the list again */
+static int dlg_state = -1;
+
+static void dlg_add(void *ctx, const wchar_t *exe, bool failed) {
+    (void)ctx;
+    if (dlg_apps >= DLG_APPS || !(dlg_app[dlg_apps] = _wcsdup(exe))) return;
+    dlg_failed[dlg_apps++] = failed;
+}
+
+int ui_dialogs_apps(const wchar_t **exe, bool *failed, int max) {
+    if (dlg_apps < 0) {
+        for (int i = 0; i < DLG_APPS; i++) { free(dlg_app[i]); dlg_app[i] = NULL; }
+        dlg_apps = 0;
+        plat_dialogs_apps(dlg_add, NULL);
+    }
+    int n = dlg_apps < max ? dlg_apps : max;
+    for (int i = 0; i < n; i++) { exe[i] = dlg_app[i]; failed[i] = dlg_failed[i]; }
+    return n;
+}
+
+void ui_dialogs_exclude(const wchar_t *exe, bool on) {
+    if (plat_dialogs_exclude(exe, on) != PLAT_ERR_SUCCESS) app_toast("Couldn't save the setting.");
+    dlg_apps = -1;
+}
+
+bool ui_dialogs_possible(void) { return !portable_env() && plat_dialogs_available(); }
+
+UiFmState ui_dialogs_state(void) {
+    if (dlg_state < 0) dlg_state = (int)plat_dialogs_state();
+    return dlg_state == PLAT_DIALOGS_ON ? UI_FM_ON : dlg_state == PLAT_DIALOGS_RESET ? UI_FM_RESET : UI_FM_OFF;
+}
+
+void ui_dialogs_set(bool on) {
+    if (!ui_dialogs_possible() && on) return;
+    PlatErr e = on ? plat_dialogs_set() : plat_dialogs_undo();
+    dlg_state = -1;
+    if (e != PLAT_ERR_SUCCESS) app_toast("Couldn't change the file dialogs of other apps (error %u).", (unsigned)e);
+    else app_toast(on ? "Other apps now use Conqueror to open and save files. Start an open app again to see it."
+                      : "Other apps use the Windows dialogs again.");
+}
+
+/* At start: repairs the registration, and tells one time about a program in which the picker failed twice. */
+static void dialogs_start(void) {
+    plat_dialogs_repair();
+    const wchar_t *exe[DLG_APPS];
+    bool failed[DLG_APPS];
+    int n = ui_dialogs_state() == UI_FM_OFF ? 0 : ui_dialogs_apps(exe, failed, DLG_APPS);
+    for (int i = 0; i < n; i++) {
+        char *path = failed[i] ? u8_dup_w(exe[i]) : NULL, key[1200];
+        if (!path) continue;
+        snprintf(key, sizeof key, "dialog.told|%s", path);
+        free(path);
+        if (db_get_bool(key, false)) continue;
+        db_set_bool(key, true);
+        char *name = u8_dup_w(path_leaf(exe[i]));
+        app_toast("The Conqueror dialog failed in %s, so that app uses the Windows dialog. Settings > File dialogs changes it.",
+                  name ? name : "an app");
+        free(name);
+        return;
+    }
+}
+
 /* At start, Conqueror asks at most this many times (once in each start) whether folders open here. A choice in
  * Settings, with :fm or in setup stops the question. */
 #define FM_ASK_MAX 2
@@ -130,6 +199,7 @@ static void ask_default(void) {
 
 void ui_fm_start(void) {
     if (portable_env()) return;   /* no helper, no question: portable mode does not change the registry */
+    dialogs_start();
     if (any_option()) plat_fm_run_helper(L"--background", false, NULL);   /* exits at once when one already runs */
     UiFmState st = ui_fm_state(false);
     if (st == UI_FM_RESET)

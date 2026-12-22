@@ -9,6 +9,18 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-22, claude, Merge of branch `m15-18` into master
+- Changed: `master` now has the work of `m15-18` (themes, Nexus, the clean with administrator rights, the Tree map marks, the
+  file dialogs, the plan of the Linux version) together with milestone 20 and the "What you are" item. 14 conflicts in 11
+  files were resolved. The new text of the branch follows `docs/notes/product-voice.md`. The README text of the branch is
+  now in `docs/notes/features.md`, with a short line in README.md.
+- Checked: the full Release build. ctest: 67 of 67 tests pass, with `check_text` and `check_plat`. `tools/test_picker.ps1` passes.
+  `tools/test_dialogs.ps1`: 14 cases pass, and the 2 `legacy` cases fail on purpose. Captures of Normal, Nexus and Liquid
+  show the status line with both features. The start time is the same as before the merge (2.1 seconds with a capture).
+- Open: the build needs Ravager from the branch `conqueror-integration` (worktree `..\Ravager-conqueror`) for the clean levels and
+  the clean with administrator rights. That branch is not on `main` of Ravager. Use
+  `-DSPLORER_RAVAGER_DIR=<path>`. `ConquerorDialog-<version>.dll` has no version data yet.
+
 ## 2026-12-22, claude, Milestone 20, Parts B to F: production text
 - Changed: the text of the app (about 950 literals in `src/`, messages of `ConquerorRemote.exe`, test expectations,
   18 wording notes) follows `docs/notes/product-voice.md`. Home in Liquid shows the day of the week as its heading
@@ -43,6 +55,24 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: the data set is generated, not measured, so the titles are as good as `spec.py`. A file in a cloned
   repository counts the same as a file of the user. No button to correct a wrong title. The macOS preview has no item.
   The first scan starts only from the sheet ("Start the scan"); later scans start by themselves after seven days.
+
+## 2026-12-22, claude, M15 themes and Nexus, M16 rest, M17 tests, M18 Open and Save dialogs
+- Branch `m15-18`. It is not merged. The elevated clean needs the Ravager branch `conqueror-integration` in `..\Ravager`.
+- Changed M15: `theme.c`, `ui_theme.c`, `themes/`, `docs/theme-sdk/`, the Appearance page. Nexus is a theme file now. New: `ui_nexus.c`,
+  `cardfacts.c`. The design is in `docs/plans/m15-themes.md`.
+- Changed M16: the marks on the Tree map (`cleanmap.c`) and the elevated clean. See section 7 of `docs/plans/m16-clean-screen.md`.
+- Changed M17: three more tests in `cmake/macos.cmake` and a workflow for the core tests. No Objective-C changed.
+- Changed M18: the dialog DLL (64-bit and 32-bit), the pipe, the picker, the registration and the setting. See
+  `docs/notes/file-dialogs.md`.
+- Checked: the full Release build and `check_plat`. 64 of 65 tests passed in the parallel run. `cardfacts` ran out of time under load. With a longer
+  limit it passed under load. In that second, smaller run `treecache` failed one time (lines 147 and 149, a live change), and then
+  passed 6 times alone. This branch did not change it. `tools/test_picker.ps1` passed.
+  `tools/test_dialogs.ps1` passed with WinForms, WPF and a native app. Captures show the themes, the cards and Inspect.
+- Open M15: component templates of an author, and themes for ConquerorPlayer. High contrast with a theme was not checked by eye.
+- Open M16: a UAC prompt with a real person.
+- Open M17: the rest of the port. The VMware guest did not accept an SSH login of this PC, so no Mac build ran. Signing needs
+  the Apple developer account of the owner.
+- Open M18: Office, packaged apps, Chrome, Electron, Qt, Narrator, a warm picker and the macOS panel.
 
 ## 2026-12-22, claude, Milestone 20, Part A: voice note and string list
 - Changed: added `docs/notes/product-voice.md` (rules, form table, term list, how to change a line) and
@@ -149,6 +179,16 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   missing folders. Verified current and explicit destinations in downloads.json with invalid local torrent metadata.
 - Open for review. Automatic approval blocked the local HTTP fixture. No successful end-to-end network download
   verified in this run. Clipboard paste and bulk retry still need live testing.
+## 2026-12-21, Codex, M18 explicit file picker (partial)
+- Added picker.c/.h, ui_picker.c, startup and list routing, Shell process support, Settings and Setup options.
+  See README for the four modes, UTF-8 stdout, cancellation and fallback. No changes to global dialog classes.
+- Checked an isolated Release build, check_plat, 13 tools/test_picker.ps1 cases, Bare captures and a two-second
+  navigation recording. Verified Locate Code launches the picker from a fixture database and returns on Cancel.
+  Five repeated launches with a small folder took 274 to 291 ms to the second frame. Sampled peak private
+  memory with preview was 150 to 153 MiB. A first launch in the shared checkout took 991 ms.
+- Built the NSIS test package with existing Remote and Ravager binaries and without bundled 7-Zip, rg or FFmpeg.
+  Setup was not installed. System-wide replacement, host events and controls, full type and property support,
+  a resident warm picker, accessibility verification and the macOS panel remain open. Keep M18 unchecked.
 
 ## 2026-12-21, claude, Context engine: free reports and decision (milestone 19)
 - Changed:

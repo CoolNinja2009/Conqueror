@@ -25,6 +25,12 @@ typedef enum UiSafeOp { UI_SAFE_NONE = 0, UI_SAFE_COPY, UI_SAFE_MOVE, UI_SAFE_RE
  * administrator", and the function returns true. Else it returns false and shows nothing. */
 bool ui_safety_failed(UiSafeOp op, const wchar_t *const *paths, const uint32_t *errors, int n, const wchar_t *target);
 
+/* Undo of a delete: Windows refused to put these items back (bins[i] to to[i]). ConquerorAdmin.exe does it after the
+ * prompt of Windows. after(ctx, paths, n) gets the paths that are back, then drop(ctx) runs (both can be NULL). True when
+ * the step started: it owns ctx then. */
+bool ui_safety_restore_admin(const wchar_t *const *bins, const wchar_t *const *to, int n,
+                             void (*after)(void *ctx, const wchar_t *const *restored, int n), void (*drop)(void *ctx), void *ctx);
+
 /* The cloud state glyph of an item, after its name in the file list. Draws nothing for an item that is not a cloud
  * file. */
 void ui_safety_cloud_mark(const Tab *t, const FsEntry *e);

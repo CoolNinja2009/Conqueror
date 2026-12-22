@@ -14,6 +14,8 @@
 #include "ui_persona.h"
 #include "ui_timeline.h"
 #include "ui_git.h"
+#include "git.h"
+#include "ui_nexus.h"
 #include "ui_tags.h"
 #include "doc_preview.h"
 
@@ -201,7 +203,7 @@ static void status_line(Tab *t) {
         bare_text(text, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true);
         bare_box(.width = BARE_GROW);
         if (app.win.x >= 760) ui_persona_chip();   /* "Vibecoder 71%" (ui_persona.c) */
-        if (L.nexus && t->kind == LOC_DIR && t->path && !t->remote && app.win.x >= 1200) {
+        if (L.part[TP_STATUS] == 1 && t->kind == LOC_DIR && t->path && !t->remote && app.win.x >= 1200) {
             Drive drives[26];
             int n = shell_drives(drives, countof(drives));
             for (int i = 0; i < n; i++) {
@@ -211,6 +213,17 @@ static void status_line(Tab *t) {
                 snprintf(label, sizeof label, "%c: %s free", (char)drives[i].root[0], size);
                 bare_text(label, .font = app.font, .size = 12, .color = L.faint, .nowrap = true);
                 break;
+            }
+        }
+        if (L.part[TP_STATUS] == 1 && t->kind == LOC_DIR && t->path && !t->remote && !t->arc && git_available() && app.win.x >= 1200) {
+            char rel[8], label[64];      /* the state against the server */
+            const GitStatus *st = git_folder(t->path, rel, sizeof rel);
+            if (st && st->has_ab) {
+                if (!st->ahead && !st->behind) snprintf(label, sizeof label, "Git: up to date");
+                else if (!st->behind) snprintf(label, sizeof label, "Git: %d to push", st->ahead);
+                else if (!st->ahead) snprintf(label, sizeof label, "Git: %d to pull", st->behind);
+                else snprintf(label, sizeof label, "Git: %d to push, %d to pull", st->ahead, st->behind);
+                bare_text(label, .font = app.font, .size = 12, .color = L.faint, .nowrap = true);
             }
         }
         if (tab_lists(t)) {
@@ -260,8 +273,9 @@ static BareState dock_button_help(BareId id, uint32_t glyph, bool enabled, bool 
 static void dock_sep(void) { bare_box(.width = 1, .height = 24, .color = L.hairline); }
 
 static void dock(Tab *t, BareRect panel) {
+    if (L.part[TP_DOCK] == 2) return;   /* the theme hides it: the menus and the shortcuts have the same commands */
     bool dir = t->kind == LOC_DIR;
-    int selected = dir && !L.nexus ? t->sel.count : 0;
+    int selected = dir && L.part[TP_DOCK] == 0 ? t->sel.count : 0;
     bare_row(.position = BARE_ABSOLUTE, .y = panel.h > 0 ? panel.h - 66 : 0, .width = BARE_GROW, .justify = BARE_CENTER,
              .passthrough = true, .opacity = panel.h > 0 ? 1.0f : BARE_ZERO) {
         bare_row(.id = BARE_ID("dock"), .height = 50, .pad = { 0, 6, 0, 6 }, .gap = 2, .align = BARE_CENTER, .radius = 25,
@@ -314,7 +328,7 @@ static void dock(Tab *t, BareRect panel) {
                 BareState dd = dock_button_help(BARE_ID("cmd_arc_del"), IC_DELETE, ui_arc_can_delete(t), false, "Delete", del);
                 if (dd.clicked) ui_arc_delete(t);
                 ui_arc_tip(BARE_ID("cmd_arc_del"), dd, del);
-            } else if (L.nexus) {
+            } else if (L.part[TP_DOCK] == 1) {
                 if (dock_button(BARE_ID("cmd_new"), IC_ADD, ui_ops_can_new(t), false, "New folder").clicked) ui_cmd(UC_NEW_FOLDER, t);
                 if (panel.w > 470) {
                     if (dock_button(BARE_ID("cmd_cut"), IC_CUT, ui_xfer_can_copy(t), false, "Cut").clicked) ui_cmd(UC_CUT, t);
@@ -449,7 +463,7 @@ void ui_main(void) {
         else pane_content(t, 0);
         ui_term_pane();   /* the terminal, when it is open (ui_term.c) */
         panel.h -= ui_term_height();   /* the dock stays above the terminal */
-        if (L.nexus && !in_tree) {
+        if (L.part[TP_STATUS] == 1 && !in_tree) {
             status_line(t);
             panel.h -= 26;
         }
@@ -542,16 +556,21 @@ void ui_preview(void) {
         }
     }
     if (!L.liquid && show) bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);
+    static BareRect inspect_at;      /* the Inspect pane has edges that rise to the right: a picture draws them */
+    bool shaped = L.liquid && L.part[TP_PREVIEW] == 1 && L.part[TP_BACKDROP] != 0 && show && !det;
+    BareImage shape = shaped ? ui_inspect_shape(inspect_at.w, inspect_at.h) : 0;
     bare_column(.id = BARE_ID("preview"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
                 .a11y = { .role = show ? BARE_ROLE_PANE : BARE_ROLE_NONE, .label = det ? "Details" : "Preview" },
-                .radius = L.radius, .glass = L.liquid && show ? L.glass_panel : (BareGlass){ 0 },
-                .color = L.liquid ? (show ? (L.nexus ? L.side : L.panel) : BARE_CLEAR) : L.panel,
-                .border = L.liquid && show ? 1.0f : 0, .border_color = L.hairline,
-                .shadow = L.liquid && show ? L.float_shadow : (BareShadow){ 0 },
+                .radius = L.radius, .glass = L.liquid && show ? L.glass_panel : (BareGlass){ 0 }, .image = shape,
+                .color = shape ? BARE_CLEAR : L.liquid ? (show ? L.side : BARE_CLEAR) : L.panel,
+                .border = L.liquid && show && !shape ? 1.0f : 0, .border_color = L.hairline,
+                .shadow = L.liquid && show && !shape ? L.float_shadow : (BareShadow){ 0 },
                 .animate = L.panel_anim, .animate_layout = ui_edge_anim(UI_EDGE_PREVIEW, L.panel_anim)) {
+        inspect_at = bare_this().rect;
         if (show) ui_edge_panel(UI_EDGE_PREVIEW, bare_this().rect, L.liquid ? 10.0f : 0);
-        if (L.nexus && show && !det) {
-            bare_row(.width = BARE_GROW, .height = 40, .padding = 12, .gap = 8, .align = BARE_CENTER, .color = L.card) {
+        if (L.part[TP_PREVIEW] == 1 && show && !det) {
+            bare_row(.width = BARE_GROW, .height = shape ? 52.0f : 40.0f, .pad = { shape ? 18.0f : 4.0f, 16, 4, 18 }, .gap = 8, .align = BARE_CENTER,
+                     .color = shape ? BARE_CLEAR : L.card) {
                 ui_icon(IC_PREVIEW, 14, L.accent);
                 bare_text("INSPECT", .font = app.font, .size = 12, .letter_spacing = 1.6f, .color = L.text);
                 if (t && t->kind == LOC_DIR && !app.editing) ui_git_branch(t, true);
@@ -561,7 +580,7 @@ void ui_preview(void) {
             if (show) ui_details_draw_path(t, tree_combined ? NULL : e, in_tree ? tree_path : NULL, w);
         } else if (coder) ui_coder_preview_draw();
         else bare_column(.width = w, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .padding = 18, .gap = 14) {
-            if (!e && L.nexus && show && (in_tree || (t && t->kind == LOC_DIR))) {
+            if (!e && L.part[TP_PREVIEW] == 1 && show && (in_tree || (t && t->kind == LOC_DIR))) {
                 char summary[256];
                 const wchar_t *mdir = in_tree ? ui_tools_map_dir() : NULL;
                 char title_buf[NAME_MAX_U8];
@@ -685,7 +704,7 @@ void ui_preview(void) {
                     const wchar_t *one[1] = { wp };
                     bare_column(.width = BARE_GROW, .gap = 6) {
                         bare_row(.width = BARE_GROW, .gap = 6) {
-                            if (ui_button(BARE_ID("pv_open"), IC_OPEN, "Open", true, !L.nexus).clicked)
+                            if (ui_button(BARE_ID("pv_open"), IC_OPEN, "Open", true, !L.part[TP_PREVIEW] == 1).clicked)
                                 ui_cmd_on(UC_OPEN, active_tab(), one, 1);
                             if (!fs_is_dir(e) && ui_button(BARE_ID("pv_quick"), IC_EYE, "Quick look", true, false).clicked)
                                 ui_cmd_on(UC_QUICK, active_tab(), one, 1);
@@ -698,13 +717,19 @@ void ui_preview(void) {
         }
         bool nx_tree = in_tree && explicit_path && !tree_combined && e;
         bool nx_list = !in_tree && e && t && !t->remote && !t->arc && tab_selected(t, e->id) && t->sel.count == 1;
-        if (L.nexus && show && !det && (nx_tree || nx_list)) {
-            bare_column(.width = BARE_GROW, .padding = 12, .gap = 6, .color = L.card) {
+        if (L.part[TP_PREVIEW] == 1 && show && !det && (nx_tree || nx_list)) {
+            bare_column(.width = BARE_GROW, .pad = { 12, 14, shape ? 24.0f : 12.0f, 16 }, .gap = 6, .color = shape ? BARE_CLEAR : L.card) {
                 TagInfo tags = { 0 };
                 bool has_tags = nx_tree ? tree_tag_ok : ui_tags_of(t, e, &tags);
                 if (nx_tree) tags = tree_tag_info;
                 if (has_tags && tags.tags[0])
-                    bare_text(tags.tags, .font = app.font, .size = 12, .color = L.accent, .nowrap = true, .ellipsis = true);
+                    ui_tag_chips(tags.tags);
+                if (!fs_is_dir(e)) {      /* the commits of the file, below any kind of preview */
+                    wchar_t file[ADDR_MAX];
+                    if (nx_tree) { wcsncpy(file, tree_path, ADDR_MAX - 1); file[ADDR_MAX - 1] = 0; }
+                    else tab_entry_path(t, e, file, ADDR_MAX);
+                    ui_file_activity(file, w - 36);
+                }
                 const wchar_t *one[1] = { tree_path };
                 if (ui_button(BARE_ID("nx_code"), IC_CMD, "Open in VS Code", true, false).clicked) {
                     if (nx_tree) ui_cmd_on(UC_CODE, t, one, 1);
@@ -979,15 +1004,20 @@ static void review_sheet(void) {
 /* ---- the light behind the glass ------------------------------------------------------------------------- */
 
 void ui_backdrop(void) {
-    if (L.nexus) {
+    if (L.part[TP_BACKDROP] != 0) {
+        if (L.part[TP_BACKDROP] == 2) return;   /* solid: the window colour */
         static BareImage sky;
-        if (!sky) {
-            BareColor pixels[64][64];
+        static BareColor of[4];
+        if (!sky || memcmp(of, L.gradient, sizeof of)) {   /* the four corners of the theme, mixed */
+            static BareColor pixels[64][64];
+            memcpy(of, L.gradient, sizeof of);
             for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
-                int teal = (63 - x) * (63 - y) / 64, violet = x * y / 64;
-                pixels[y][x] = BARE_RGB(9 + violet / 2, 16 + teal, 31 + teal + violet);
+                float w[4] = { (63.0f - x) * (63 - y), x * (63.0f - y), (63.0f - x) * y, (float)x * y }, r = 0, g = 0, b = 0;
+                for (int i = 0; i < 4; i++) { r += of[i].r * w[i]; g += of[i].g * w[i]; b += of[i].b * w[i]; }
+                pixels[y][x] = BARE_RGB((int)(r / 3969 + 0.5f), (int)(g / 3969 + 0.5f), (int)(b / 3969 + 0.5f));
             }
-            sky = bare_image_from_pixels(64, 64, pixels);
+            if (sky) bare_image_update(sky, pixels);
+            else sky = bare_image_from_pixels(64, 64, pixels);
         }
         bare_box(.position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW, .image = sky, .passthrough = true);
         return;

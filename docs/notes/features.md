@@ -19,8 +19,9 @@ Contents:
 13. [Video editor and downloads](#video-editor-and-downloads)
 14. [Compare and duplicates](#compare-and-duplicates)
 15. [Default file manager](#default-file-manager)
-16. [Workspaces, plugins and portable mode](#workspaces-plugins-and-portable-mode)
-17. [Saved state](#saved-state)
+16. [File picker and file dialogs](#file-picker-and-file-dialogs)
+17. [Workspaces, plugins and portable mode](#workspaces-plugins-and-portable-mode)
+18. [Saved state](#saved-state)
 
 ## Appearances
 
@@ -39,6 +40,10 @@ You change the appearance in the More menu of the dock, or with `:appearance`.
 - **Normal** uses the layout of Windows 11 File Explorer.
 - **Nexus** (`:appearance nexus`) has a dark workspace, a storage gauge, folder tiles, file cards and an Inspect
   pane.
+
+*Settings > Appearance* also has the themes Compact, Ember and Paper. You can change the accent colour, the corners and
+the row height, save the result as your own theme, and import or export a theme file. The format is in
+[the Theme SDK](../theme-sdk/README.md).
 
 Liquid and Normal follow the light or dark theme and the accent colour of Windows. You can also select a theme.
 All three appearances respect reduced motion and high contrast. *Settings > Appearance > Motion* can also be
@@ -722,6 +727,34 @@ current folder in File Explorer.
   Explorer.
 
 [default-fm.md](default-fm.md) has the research on this.
+
+## File picker and file dialogs
+
+Both settings are in *Settings > File dialogs*.
+
+- **Use Conqueror to choose files and folders** is for the requests of Conqueror itself: a folder, files for an archive,
+  cover art, folder pictures and the place of a program. The installer component *Conqueror file and folder picker* gives
+  the first value. A saved setting has priority. If the picker cannot start, Conqueror opens the Windows dialog.
+- **Use Conqueror to open and save files in other apps** replaces the Open and Save dialogs of other apps. It is off until
+  you set it. Apps that use the old Windows functions, and apps that run as administrator, keep the Windows dialog. See
+  [the list](file-dialogs.md).
+
+An app can start the picker directly. Pass each argument separately and redirect standard output.
+
+```text
+Conqueror.exe --picker open --dir "C:\Projects" --filter "*.txt;*.md"
+Conqueror.exe --picker multi --title "Choose attachments"
+Conqueror.exe --picker folder --dir "C:\Projects"
+Conqueror.exe --picker save --dir "C:\Projects" --name "Draft" --ext txt
+```
+
+- The picker writes absolute paths in UTF-8, one for each line. Read the stream while the process runs. Use the result only
+  after exit code 0. Code 1 is Cancel. Code 2 is a bad request or a write failure.
+- Save checks the name, asks before a replacement and gives the path. The app that started the picker writes the file.
+- A filter is one group with semicolons. The type button changes between that group and all files.
+- Alt+N goes to the name, Ctrl+L to the location and Ctrl+F to the search. Alt+P shows or hides the preview.
+
+`tools\test_picker.ps1` and `tools\test_dialogs.ps1` do the checks of the keys and the results.
 
 ## Workspaces, plugins and portable mode
 

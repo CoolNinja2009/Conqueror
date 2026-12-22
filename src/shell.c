@@ -6,6 +6,7 @@
  * a background thread: a disconnected share or an empty card reader can block
  * for seconds, and the UI must not. */
 #include "app.h"
+#include "picker.h"
 #include "db.h"
 
 #include "plat/plat.h"
@@ -15,17 +16,30 @@
 #include <stdlib.h>
 #include <string.h>
 
-static bool pick_path(const wchar_t *initial, wchar_t *path, int cap, bool folders_only,
-                      const wchar_t *title, const PlatFileType *types, int type_count) {
+bool picker_one(const wchar_t *initial, bool folders_only, const wchar_t *title,
+                const PlatFileType *types, int type_count, wchar_t *path, int cap) {
+    wchar_t **items = NULL;
+    bool supported = type_count <= 1 || (type_count == 2 && !wcscmp(types[1].pattern, L"*.*"));
+    int count = !supported ? -1 : picker_run(folders_only ? L"folder" : L"open", initial, title,
+                                               type_count ? types[0].pattern : NULL, &items);
+    if (count >= 0) {
+        bool ok = count == 1 && (int)wcslen(items[0]) < cap;
+        if (ok) wcscpy(path, items[0]);
+        for (int i = 0; i < count; i++) free(items[i]);
+        free(items);
+        return ok;
+    }
     return plat_shell_pick(initial, folders_only, title, types, type_count, path, cap);
 }
 
 bool shell_pick_folder(const wchar_t *initial, wchar_t *path, int cap) {
-    return pick_path(initial, path, cap, true, NULL, NULL, 0);
+    return picker_one(initial, true, NULL, NULL, 0, path, cap);
 }
 
 /* Several files (and only files): their full paths in *out, a malloc'd array of malloc'd strings. */
 int shell_pick_files(const wchar_t *initial, const wchar_t *title, wchar_t ***out) {
+    int n = picker_run(L"multi", initial, title, NULL, out);
+    if (n >= 0) return n;
     return plat_shell_pick_files(initial, title, out);
 }
 
@@ -56,7 +70,7 @@ static bool code_path(wchar_t *out, int cap) {
 void ui_locate_code(void) {
     static const PlatFileType types[] = { { L"VS Code executable", L"Code.exe" } };
     wchar_t exe[ADDR_MAX];
-    if (!pick_path(NULL, exe, ADDR_MAX, false, L"Locate Code.exe", types, 1)) return;
+    if (!picker_one(NULL, false, L"Locate Code.exe", types, 1, exe, ADDR_MAX)) return;
     if (!code_executable(exe)) { app_toast("Select Code.exe from your VS Code installation."); return; }
     char path[ADDR_MAX * 3];
     u8_from_w(path, sizeof path, exe, -1);
@@ -67,7 +81,7 @@ void ui_locate_code(void) {
 void ui_locate_mpv(void) {
     static const PlatFileType types[] = { { L"mpv executable", L"mpv.exe;mpv.com;ConquerorPlayer.exe" } };
     wchar_t exe[ADDR_MAX];
-    if (!pick_path(NULL, exe, ADDR_MAX, false, L"Locate mpv.exe", types, 1)) return;
+    if (!picker_one(NULL, false, L"Locate mpv.exe", types, 1, exe, ADDR_MAX)) return;
     if (!player_set_mpv(exe)) { app_toast("Select an executable file, such as mpv.exe."); return; }
     app_toast("Saved the mpv location.");
 }

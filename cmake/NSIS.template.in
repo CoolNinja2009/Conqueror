@@ -324,12 +324,29 @@ FunctionEnd
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'   ; SHCNE_ASSOCCHANGED
 !macroend
 
+Var DialogsOn
 Section "${APP}" SecApp
   SectionIn RO
   Call WaitForClose
   ${If} ${Errors}
     Abort "${APP} is still open, so it couldn't be updated."
   ${EndIf}
+
+  ; The file dialogs of other apps (docs/plans/m18-file-dialogs.md): Windows gets them back before the old DLL goes, so no
+  ; app is without a dialog. The new version takes them again below.
+  StrCpy $DialogsOn 0
+  ClearErrors
+  EnumRegKey $0 HKCU "Software\Conqueror\Dialogs" 0
+  ${If} $0 == "Saved"
+  ${OrIf} $0 == "Apps"
+    ReadRegStr $1 HKCU "Software\Classes\CLSID\{DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7}\InprocServer32" ""
+    ${If} $1 != ""
+    ${AndIf} ${FileExists} "$INSTDIR\ConquerorOpen.exe"
+      StrCpy $DialogsOn 1
+      ExecWait '"$INSTDIR\ConquerorOpen.exe" --undo-dialogs'
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
 
   ; An earlier install: its own uninstaller has the list of the files it copied, so files that this version
   ; doesn't ship go too. It runs in place (_? keeps it from copying itself to %TEMP%, so ExecWait waits for
@@ -350,6 +367,7 @@ Section "${APP}" SecApp
   File /r /x player /x goz "${INST_DIR}\*.*"
   WriteUninstaller "$INSTDIR\${UNINSTALLER}"
 
+  Delete "$INSTDIR\picker.enabled"
   ; shortcuts and archive associations from an earlier install: the options below make them again if they're
   ; still wanted
   Delete "$SMPROGRAMS\${APP}.lnk"
@@ -378,6 +396,12 @@ SectionEnd
 ; Conqueror through ConquerorOpen.exe. It is chosen on a new install. After that, the option follows the choice of
 ; the user: PreselectFolders unchecks it when the user turned the setting off ("Decided").
 Var FmWasOn
+Section "-File dialogs"
+  ${If} $DialogsOn == 1
+    ExecWait '"$INSTDIR\ConquerorOpen.exe" --set-dialogs'
+  ${EndIf}
+SectionEnd
+
 Section "Open folders in ${APP}" SecFolders
   ExecWait '"$INSTDIR\ConquerorOpen.exe" --set user' $0
   ${If} $0 == 0
@@ -534,6 +558,11 @@ Function PreselectFirewall
 FunctionEnd
 !endif
 
+Section /o "Conqueror file and folder picker" SecPicker
+  FileOpen $0 "$INSTDIR\picker.enabled" w
+  FileClose $0
+SectionEnd
+
 Section /o "Open archives with Conqueror" SecArchives
   WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}" "" "Archive"
   WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}" "FriendlyTypeName" "Archive"
@@ -567,6 +596,7 @@ SectionEnd
 !ifdef CONQUEROR_REMOTE
   !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "Let other computers on your private networks find this PC and send files to it with Conqueror network. Windows asks for an administrator. Without it, Windows asks the first time you use Conqueror network."
 !endif
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecPicker} "Use Conqueror for its own file and folder requests. You can change this later in Settings."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecArchives} "Add ${APP} to Open with for ZIP, 7z, RAR, tar and other archives. Your default apps don't change."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "Find ${APP} in the Start menu and its search."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "An icon on your desktop."
@@ -596,6 +626,7 @@ Section "Uninstall"
   ${If} ${FileExists} "$INSTDIR\ConquerorOpen.exe"
     ExecWait '"$INSTDIR\ConquerorOpen.exe" --quit'
     ${If} $R5 == 0
+      ExecWait '"$INSTDIR\ConquerorOpen.exe" --undo-dialogs'
       ExecWait '"$INSTDIR\ConquerorOpen.exe" --undo user' $R3
       ${If} $R3 != 0
         StrCpy $R4 1
@@ -649,7 +680,10 @@ Section "Uninstall"
   !insertmacro ARC_FORGET
   !insertmacro AUD_FORGET
 
+  ; an open app can still have a dialog DLL loaded: then the file goes at the next start of Windows
+  Delete /REBOOTOK "$INSTDIR\ConquerorDialog*.dll"
   ; only what this installer copied (CPack's list), never the whole folder
+  Delete "$INSTDIR\picker.enabled"
 @CPACK_NSIS_DELETE_FILES@
 @CPACK_NSIS_DELETE_DIRECTORIES@
   Delete "$INSTDIR\${UNINSTALLER}"

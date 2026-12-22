@@ -22,6 +22,10 @@ bool plat_window_front(void);
 /* F11: switches full screen (the whole monitor, no frame) on or off. Returns true when it is on now. */
 bool plat_window_fullscreen(void);
 
+/* Makes the main window an owned window of owner (a window of another process) and centres it on it. With owner 0 the
+ * window goes to the middle of the monitor of the pointer. The window can still be hidden. */
+void plat_window_own(int64_t owner);
+
 /* Hides all visible windows of this thread at once (the main window and the windows that it owns). Call it when
  * the frame loop ends: the window leaves the screen while the quit steps still run. */
 void plat_window_hide(void);

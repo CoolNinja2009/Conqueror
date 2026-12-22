@@ -227,7 +227,7 @@ void views_apply(Tab *t) {
     t->view_from = from;
     if (v) show_view(t, v, false);
     else {
-        t->mode = app.appear == APPEAR_NEXUS ? VIEW_TILES : VIEW_DETAILS;
+        t->mode = look_part(TP_TILES) == 1 ? VIEW_TILES : VIEW_DETAILS;
         t->group = GROUP_NONE;
     }
 }

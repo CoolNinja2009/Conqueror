@@ -96,6 +96,11 @@ endif()
 # installed unchanged, with VLC's license next to them and plugins.dat made at build time.
 install(TARGETS ConquerorVLC RUNTIME DESTINATION . COMPONENT app)
 install(TARGETS ConquerorOpen RUNTIME DESTINATION . COMPONENT app)
+install(TARGETS ConquerorDialog LIBRARY DESTINATION . COMPONENT app)   # the file dialogs of other apps (dialogs.cmake)
+if(TARGET ConquerorDialog32)
+    install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<$<BOOL:${CMAKE_CONFIGURATION_TYPES}>:$<CONFIG>/>ConquerorDialog32-${PROJECT_VERSION}.dll"
+            DESTINATION . COMPONENT app)
+endif()
 install(TARGETS ConquerorAdmin RUNTIME DESTINATION . COMPONENT app)   # the elevated helper (admin_helper.c)
 if(TARGET Ravager)   # the cleaner program of the Clean screen (cmake/ravager.cmake)
     install(PROGRAMS "${ravager_built}" DESTINATION . COMPONENT app)
