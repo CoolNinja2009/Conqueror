@@ -140,7 +140,7 @@ if(WIN32)
 endif()
 if(WIN32)
     target_link_libraries(conqueror_plat PUBLIC shlwapi shell32 ole32 oleaut32 uuid advapi32 bcrypt windowscodecs gdi32
-        user32 comctl32 uxtheme dwmapi propsys)
+        user32 comctl32 uxtheme dwmapi propsys cldapi)
 else()
     include(cmake/linux_plat.cmake)       # the libraries of the platform layer
 endif()
@@ -201,6 +201,7 @@ add_library(splorer_core STATIC
     src/plugins.c
     src/portable.c
     src/elevate.c
+    src/instant.c
 )
 target_include_directories(splorer_core PUBLIC src)
 target_compile_options(splorer_core PRIVATE ${SPLORER_WARNINGS})
@@ -547,7 +548,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs)
+foreach(name instant addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
@@ -617,6 +618,15 @@ if(SPLORER_ARCHIVES)
     add_dependencies(Conqueror ConquerorArc)
     add_dependencies(test_arc ConquerorArc)
 endif()
+
+# ConquerorInstant.exe: the copies of instant files (src/instant.c). It lives on when Conqueror closes.
+add_executable(ConquerorInstant WIN32 src/instant_helper.c)
+target_compile_options(ConquerorInstant PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(ConquerorInstant PRIVATE splorer_core)
+target_link_options(ConquerorInstant PRIVATE /ENTRY:mainCRTStartup)   # instant_helper.c has main
+conqueror_version_info(ConquerorInstant "Conqueror instant copy")
+add_dependencies(Conqueror ConquerorInstant)
+install(TARGETS ConquerorInstant RUNTIME DESTINATION . COMPONENT app)
 
 # Large-folder benchmark: bench_fs <folder> (make one with tools/make_fixture.ps1).
 add_executable(bench_fs tests/bench_fs.c)

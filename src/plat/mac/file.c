@@ -135,6 +135,12 @@ bool plat_file_write(PlatFile *f, const void *buf, uint32_t n, uint32_t *put) {
     if (put) *put = r > 0 ? (uint32_t)r : 0;
     return r >= 0 || fail(errno);
 }
+bool plat_file_read_at(PlatFile *f, uint64_t offset, void *buf, uint32_t n, uint32_t *got) {
+    ssize_t r;
+    do r = pread(f->fd, buf, n, (off_t)offset); while (r < 0 && errno == EINTR);
+    if (got) *got = r > 0 ? (uint32_t)r : 0;
+    return r >= 0 || fail(errno);
+}
 bool plat_file_read_all(PlatFile *f, void *buf, size_t n) {
     unsigned char *p = buf;
     while (n) {

@@ -89,6 +89,14 @@ bool plat_file_write(PlatFile *f, const void *buf, uint32_t n, uint32_t *put) {
     return ok != 0;
 }
 
+bool plat_file_read_at(PlatFile *f, uint64_t offset, void *buf, uint32_t n, uint32_t *got) {
+    OVERLAPPED o = { .Offset = (DWORD)offset, .OffsetHigh = (DWORD)(offset >> 32) };
+    DWORD k = 0;
+    BOOL ok = f && ReadFile(f->h, buf, n, &k, &o);
+    if (got) *got = k;
+    return ok || (f && GetLastError() == ERROR_HANDLE_EOF);
+}
+
 bool plat_file_read_all(PlatFile *f, void *buf, size_t n) {
     uint8_t *p = buf;
     while (n) {

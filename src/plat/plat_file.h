@@ -89,6 +89,9 @@ bool      plat_file_write(PlatFile *f, const void *buf, uint32_t n, uint32_t *pu
 /* Reads or writes all n bytes (loops on short counts). */
 bool      plat_file_read_all(PlatFile *f, void *buf, size_t n);
 bool      plat_file_write_all(PlatFile *f, const void *buf, size_t n);
+/* Reads at an offset. Several threads can do this with one file. At the end it returns true with got 0. The position of
+ * the other calls can change. */
+bool      plat_file_read_at(PlatFile *f, uint64_t offset, void *buf, uint32_t n, uint32_t *got);
 bool      plat_file_size(PlatFile *f, uint64_t *size);
 typedef enum PlatSeek { PLAT_SEEK_SET, PLAT_SEEK_CUR, PLAT_SEEK_END } PlatSeek;
 bool      plat_file_seek(PlatFile *f, int64_t offset, PlatSeek from, uint64_t *pos);
