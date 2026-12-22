@@ -5,8 +5,8 @@ the points for the owner. A session that continues the work reads this file firs
 
 ## State
 
-- Last finished step: phase 3, the app starts and navigates on Linux.
-- Next step: phase 4, the daily work (file operations, clipboard, drives).
+- Last finished step: phase 4, the daily work.
+- Next step: the first packages, then phase 5, the tools.
 
 ## Work folders
 
@@ -90,6 +90,11 @@ the points for the owner. A session that continues the work reads this file firs
 44. One thread closes the folder watches: the kernel can need 0.6 seconds to close one, and the window must not wait.
 45. `check_plat` counts the lines with a fixed backslash in each file, against a list. A new one stops the build.
 46. The tests in the VM run while a loop with low priority keeps its CPUs awake (see "The clock of the VM").
+47. A copy writes to a file without a name (`O_TMPFILE`) where the file system can. A killed copy then leaves nothing. A move to
+    another drive removes the sources after the copies are on the disk, and a source that changed stays.
+48. Bare keeps the end of a key chord for the next frame. A slow frame saw Ctrl+C as "C" before.
+49. A drop from another program on the same drive moves the file, as on Windows. SDL gives the files at the end of a drop only,
+    so the window shows no mark during the drag (phase 7 changes this for X11).
 
 ## Gates
 
@@ -132,6 +137,16 @@ the points for the owner. A session that continues the work reads this file firs
 - With ASan and UBSan: see phase 3 below in this list.
 - Faults that the tests found, now corrected: a rename could show as "added" when the reader was between its two events,
   and the window could wait 0.6 seconds when it left a folder.
+
+### Phase 4, in the VM (22 December 2026)
+
+- `test_fileops` on tmpfs and on ext4: 1,686 checks, no failure in each. It kills a process during a copy and a move (17 and
+  16 of 36 processes were killed in their work): no file was lost and no half file was there. It fills a small disk, cancels
+  in a file of 200 MB, and copies links, a pipe, permissions, times, attributes, a sparse file and a name with wrong bytes.
+- In an X11 session (Xvfb and xfwm4) with real programs: copy and cut between Conqueror and Thunar, Files and Dolphin, in both
+  directions. A drop from Thunar. Paste of a plain file list and of text.
+- In the same session: rename, New folder, Trash, permanent delete, "Keep both", and Undo of each one that has it.
+- Not tested: eject and a removable drive (the VM has none), a share that disconnects, and `pkexec` (nobody can type a password).
 
 ### The clock of the VM
 
