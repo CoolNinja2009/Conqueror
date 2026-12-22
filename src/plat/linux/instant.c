@@ -1688,7 +1688,9 @@ PlatInstant *plat_instant_open(const PlatChar *root, uint64_t id, const PlatInst
     p->refs = 1;
     pthread_rwlockattr_t ra;
     pthread_rwlockattr_init(&ra);
+#ifdef __GLIBC__                         /* musl has no such choice: a writer can wait longer there */
     pthread_rwlockattr_setkind_np(&ra, PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP);
+#endif
     pthread_rwlock_init(&p->tree, &ra);
     pthread_rwlockattr_destroy(&ra);
     pthread_mutex_init(&p->table, NULL);

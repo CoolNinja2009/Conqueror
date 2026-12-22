@@ -655,6 +655,7 @@ Some features use a program or a library of the system. Without it, only that fe
 | Git | `git` |
 | Downloads | `aria2c`, `yt-dlp` |
 | Change files as administrator | `pkexec` (not in the AppImage) |
+| Use a large copy right away | `fuse3` (`fusermount3`) and `/dev/fuse`. Without them, the copy is an ordinary copy |
 | Saved passwords | a Secret Service, for example GNOME Keyring (tested) or KDE Wallet (not tested) |
 
 Differences from Windows:

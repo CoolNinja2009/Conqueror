@@ -10,6 +10,10 @@
 #include <sys/wait.h>
 #include <sys/xattr.h>
 
+#ifndef RENAME_NOREPLACE                 /* musl */
+#define RENAME_NOREPLACE 1
+#endif
+
 #define KB 1024u
 #define MB (1024u * 1024u)
 #define ID 0xC0FFEE1234ull

@@ -41,7 +41,8 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Changed: `src/plat/posix/`, `src/plat/linux/` and `src/plat/sdl/` have the platform layer. `remote/src/unix.rs` is the Linux part of
   `ConquerorRemote`. `packaging/linux/` makes the packages, and `tools/linux/` has the tests. The shared files use one separator and one
   path comparison. Bare has the bridge for screen readers (`src/backend/atspi_linux.c`).
-- Checked: Linux 66 of 66 tests, also with ASan and UBSan. Windows 66 of 66 tests. The packages installed and started on 15 systems in
+- Added later: the redesign of Liquid and the instant files (commits of `ui-redesign-liquid` and `instant-files`).
+- Checked: Linux 68 of 68 tests, 66 of 66 with ASan and UBSan. Windows 67 of 67 tests. The packages installed and started on 15 systems in
   containers. `docs/notes/linux-log.md` has the report, the decisions and each test.
 - Also corrected for Windows: an upload to S3, a paste into a remote folder, the refresh of a remote folder, and a sign-in with a
   password in portable mode.

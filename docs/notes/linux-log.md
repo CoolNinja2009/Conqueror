@@ -24,11 +24,11 @@ merged or pushed.
 
 | Test | Result |
 |---|---|
-| Linux `ctest` | 66 of 66 |
-| Linux `ctest` with ASan and UBSan | 64 of 64, no report of a memory error |
+| Linux `ctest` | 68 of 68 |
+| Linux `ctest` with ASan and UBSan | 66 of 66, no report of a memory error |
 | `cargo test` in `remote/` | 55 of 55, and 3 more with a desktop service |
 | Bare in the VM | 23 of 23 |
-| Windows `ctest` | 66 of 66, the build has no warning |
+| Windows `ctest` | 67 of 67, the build has no warning |
 | Session tests: open, look, drag in X11 and Wayland, screen reader | all passed |
 | Alpine container | 60 of 64. The causes of the other four are in "Phase 9" |
 
@@ -49,7 +49,7 @@ The gaps and their reasons are in "Gaps". The points for the owner are in "For t
 
 ## State
 
-- Last finished step: phase 10. The plan is done.
+- Last finished step: phase 10. The plan is done. After it, the branch took two other branches (see "After phase 10").
 - Next step: the merge (see TASKS.md, milestone 21), then a test on a real computer.
 
 ## Work folders
@@ -393,6 +393,31 @@ packages. It does not check real drivers, a real desktop or a real session.
 - The screen reader test changed the desktop settings of the VM user: `toolkit-accessibility` became true. The key is back at its
   default. Now the test scripts keep such settings in memory (`GSETTINGS_BACKEND=memory`), and the settings file did not change in a new run.
 - The build containers stay in the VM (`podman images`), so `all.sh` can run again. `~/build-conqueror` has the builds.
+
+### After phase 10 (23 December 2026)
+
+The branch took the commits of `ui-redesign-liquid` (also in Bare) and of `instant-files`, with the work of the sessions that made them.
+
+- Redesign, seen in captures on Vulkan: the glass, its edge, the liquid and the blur, in the dark and the light look. Also Clear, Frosted,
+  Compact, Ember, Paper, Nexus, Normal, Tree, thumbnails, and rows that scroll below the header. The desktop gives no picture to the
+  glass in these captures. After the waves, the CPU use falls from 110% to between 0 and 20%.
+- The level of the sidebar now uses the longest mount point of the path. A capture showed 3% for a mounted disk and 70% for `/`.
+  A drive that the list does not show (tmpfs) has the level of the drive above it.
+- Corrected, also for Windows: after a live change from Liquid to Normal or Paper, the rows started too low and had no headings.
+- Instant files: `instant` and `instant_fs` passed, and `tools/test_instant.py` passed with kills, a full disk and lost drives. In a
+  window, a copy of 72 MB from a source that was made slow showed all its files at once, the helper continued after the window closed,
+  and all files were equal.
+- Corrected in the watcher of Linux: under load, one rename could show as "removed" and "added" (2 of 32 copies of the test). Now 96 of
+  96 copies pass.
+- Corrected in a Rust test (`pair_and_send`): it looked for a record before the receiver removed it.
+- Linux `ctest`: 68 of 68, and 66 of 66 with ASan and UBSan. Windows: 67 of 67, and the build has no warning.
+- Not taken: the text "What you are" and `docs/notes/features.md` and `testing.md`, which are only in `master`, and the rows for `CLAUDE.md`
+  of the two branches.
+- All 11 packages are new, with `ConquerorInstant` and `fuse3` as a recommended package. They passed on the 15 systems (Gentoo and arm64
+  only with `--version`). The first build for Alpine failed, because musl has no lock that prefers the writer. The code now asks for it
+  only with glibc. On Alpine, `instant` and `instant_fs` then passed three times (with GNU `coreutils`, which the test needs for `df`).
+- The session tests passed with the new design: open, look, screen reader, and drag on X11 and Wayland.
+- Not tested: instant files from a camera, a phone or a server, the look "Opaque" of the glass, and a separate disk for `/home`.
 
 ### The clock of the VM
 
