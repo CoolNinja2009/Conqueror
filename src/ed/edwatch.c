@@ -513,8 +513,8 @@ int edwatch_take(EdWatch *w, EdWatchEvent *out, int cap) {
     if (!w || cap <= 0) return 0;
     plat_lock(&w->lock);
     int n = w->nev < cap ? w->nev : cap;
-    memcpy(out, w->ev, (size_t)n * sizeof *out);
-    memmove(w->ev, w->ev + n, (size_t)(w->nev - n) * sizeof *w->ev);
+    if (n) memcpy(out, w->ev, (size_t)n * sizeof *out);
+    if (n) memmove(w->ev, w->ev + n, (size_t)(w->nev - n) * sizeof *w->ev);
     w->nev -= n;
     plat_unlock(&w->lock);
     return n;

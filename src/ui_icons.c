@@ -235,7 +235,7 @@ static void header(void) {
                 if (!strcmp(icons_emblem(i)->key, S.emblem)) emblem = icons_emblem(i)->label;
             snprintf(choice, sizeof choice, emblem ? "%s, %s" : "%s", icons_colour(S.colour)->label, emblem);
             bare_text(choice, .font = app.font, .size = 13, .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true);
-            bare_text("Conqueror shows this icon. Windows and other apps show the standard icon.", .font = app.font,
+            bare_text("Conqueror shows this icon. " W_OS " and other apps show the standard icon.", .font = app.font,
                       .size = 12, .color = L.faint);
         }
     }

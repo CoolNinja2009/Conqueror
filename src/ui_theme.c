@@ -543,7 +543,7 @@ static void number(Theme *t, ThemeNumberId id, float v) { t->has_num[id] = true;
 static void change(void) {
     static const ThemeColour accents[] = { { 0, 0, 0, 0 }, { 0x3B, 0x82, 0xF6, 255 }, { 0x14, 0xA3, 0x8B, 255 }, { 0x4C, 0xA6, 0x3A, 255 },
                                            { 0xE0, 0x8A, 0x1E, 255 }, { 0xD9, 0x5B, 0x43, 255 }, { 0xD6, 0x4F, 0x8C, 255 }, { 0x8B, 0x6C, 0xF0, 255 } };
-    static const char *const accent_names[] = { "From Windows", "Blue", "Teal", "Green", "Amber", "Red", "Pink", "Violet" };
+    static const char *const accent_names[] = { "From " W_OS, "Blue", "Teal", "Green", "Amber", "Red", "Pink", "Violet" };
     Theme t = current();
     bool did = false;
     const ThemeColour *now = theme_colour(&t, TC_ACCENT, L.dark);
@@ -557,7 +557,7 @@ static void change(void) {
                        .a11y = { .role = BARE_ROLE_RADIO, .label = accent_names[i], .checked = on, .index = i + 1, .count = countof(accents) }) {
                 BareState s = bare_this();
                 bare_stack(.width = 20, .height = 20, .radius = 10, .color = c, .align = BARE_CENTER, .passthrough = true) {
-                    if (!i) bare_text("W", .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
+                    if (!i) bare_text(W_OS_LETTER, .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
                 }
                 if (s.clicked || (s.focused && (bare_key_pressed(BARE_KEY_ENTER) || bare_key_pressed(BARE_KEY_SPACE)))) {
                     did = true;
@@ -620,7 +620,7 @@ void ui_theme_page(void) {
     const Theme *now = look_theme();
     static const struct { const char *name, *note; int cmd; Appearance style; } styles[] = {
         { "Liquid", "Glass over the desktop", UC_LIQUID, APPEAR_LIQUID },
-        { "Normal", "The Explorer layout", UC_NORMAL, APPEAR_NORMAL },
+        { "Normal", W_NORMAL_IS, UC_NORMAL, APPEAR_NORMAL },
         { "Nexus", "A dark workspace", UC_NEXUS, APPEAR_NEXUS },
     };
     int total = 3 + countof(builtin_themes) + users, n = 0, built = 0;
@@ -680,7 +680,7 @@ void ui_theme_page(void) {
         }
     }
     if (app.high_contrast) {
-        bare_text("High contrast is on in Windows, so Conqueror uses its colours.", .font = app.font, .size = 12.5f, .color = L.muted);
+        bare_text("High contrast is on in " W_OS ", so Conqueror uses its colours.", .font = app.font, .size = 12.5f, .color = L.muted);
         return;
     }
     bare_column(.width = BARE_GROW, .padding = 14, .gap = 10, .radius = L.liquid ? 14.0f : 6.0f, .color = L.card, .border = 1, .border_color = L.card_border) {

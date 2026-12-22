@@ -423,6 +423,7 @@ WX BOOL GetExitCodeProcess(HANDLE h, DWORD *code) {
     return TRUE;
 }
 WX BOOL TerminateProcess(HANDLE h, UINT code) {
+    if (!h) _exit((int)code);                      /* GetCurrentProcess() */
     if (h->kind == 6) return syscall(SYS_pidfd_send_signal, h->fd, SIGKILL, NULL, 0) == 0;
     plat_proc_kill(h->object, code); return TRUE; }
 /* The process table, and another process by its id. */
@@ -504,7 +505,8 @@ WX wchar_t **CommandLineToArgvW(const wchar_t *cl, int *n) {
     return out;
 }
 WX wchar_t **wx_args(int argc, char **argv) {
-    wchar_t **w = calloc((size_t)argc + 1, sizeof *w);
+    static wchar_t **w;                     /* it stays for the life of the test */
+    w = calloc((size_t)argc + 1, sizeof *w);
     for (int i = 0; i < argc; i++) {
         size_t n = strlen(argv[i]) + 1;
         w[i] = calloc(n, sizeof **w);

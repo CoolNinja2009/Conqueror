@@ -805,16 +805,16 @@ static const char *reason(ArcItemState st, ArcWhy why, uint32_t detail, char *bu
         case ARC_PATH_ABSOLUTE: return "skipped because the path is an absolute path";
         case ARC_PATH_TOO_LONG: return "skipped because the path is too long";
         case ARC_PATH_EMPTY: return "skipped because the name is empty";
-        default: return "skipped because Windows doesn't allow this name";
+        default: return "skipped because " W_OS " doesn't allow this name";
         }
-    case ARC_WHY_ALT_STREAM: return "skipped because Windows doesn't allow this name";
+    case ARC_WHY_ALT_STREAM: return "skipped because " W_OS " doesn't allow this name";
     case ARC_WHY_LINK: return "skipped because links aren't extracted";
     case ARC_WHY_OUTSIDE: return "skipped because the link goes through another link outside the folder";
     case ARC_WHY_ANTI: return "skipped because it only marks a deleted entry";
     case ARC_WHY_NOT_A_FOLDER: return "failed because a file is in the place of one of its folders";
     case ARC_WHY_DATA: return "failed because its data is damaged or the password is wrong";
     case ARC_WHY_WIN32:
-        snprintf(buf, (size_t)cap, "failed because Windows reported error %u", detail);
+        snprintf(buf, (size_t)cap, "failed because " W_REPORTED " error %u", detail);
         return buf;
     default:
         return st == ARC_ITEM_SKIPPED ? "skipped" : "failed";
@@ -1413,7 +1413,7 @@ static const char *name_problem(OpsName k, const char *name, char *buf, int cap)
     switch (k) {
     case OPS_NAME_EMPTY: return "Enter a name.";
     case OPS_NAME_CHARS: return PLAT_ROOT_LEN == 1 ? "Names can't contain /. Choose another name." : "Names can't contain \\ / : * ? \" < > |. Choose another name.";
-    case OPS_NAME_RESERVED: snprintf(buf, (size_t)cap, "\"%s\" is reserved by Windows. Choose another name.", name); return buf;
+    case OPS_NAME_RESERVED: snprintf(buf, (size_t)cap, "\"%s\" is reserved by " W_OS ". Choose another name.", name); return buf;
     case OPS_NAME_DOTS: return PLAT_ROOT_LEN == 1 ? "Use a name other than . or .." : "Use a name other than . or .., and remove any space or period at the end.";
     case OPS_NAME_LONG: return "That name is too long. Use 255 characters or fewer.";
     default: return NULL;
@@ -2069,7 +2069,7 @@ static void delete_sheet(void) {
     SHEET("arc_dl", title, 480) {
         title_row(IC_DELETE, title, L.danger);
         body(line, L.muted);
-        note("Entries deleted from an archive don't go to the Recycle Bin. You can't undo this.", L.muted);
+        note("Entries deleted from an archive don't go to the " W_BIN ". You can't undo this.", L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool cancel = ui_button(BARE_ID("arc_dl_cancel"), 0, "Cancel", true, false).clicked;
             bool go = ui_button(BARE_ID("arc_dl_ok"), IC_DELETE, "Delete", true, true).clicked ||
@@ -2637,14 +2637,14 @@ static void outcome(const AJob *j, const char **title, char *text, int cap, bool
         } else if (r->done == 0 && r->failed == 0 && r->refused) {
             *title = "No entries were extracted";
             snprintf(text, (size_t)cap, "Every entry in \"%s\" was skipped because it could write outside %s or uses a "
-                                        "name Windows doesn't allow.", j->name, j->dest_u8);
+                                        "name " W_OS " doesn't allow.", j->name, j->dest_u8);
         } else if (r->failed == 0 && r->refused) {
             *title = r->refused == 1 ? "One entry was skipped" : "Some entries were skipped";
             if (r->refused == 1)
-                snprintf(text, (size_t)cap, "One entry in \"%s\" could write outside %s or uses a name Windows doesn't "
+                snprintf(text, (size_t)cap, "One entry in \"%s\" could write outside %s or uses a name " W_OS " doesn't "
                                             "allow. It was skipped. Review the transfer panel.", j->name, j->dest_u8);
             else
-                snprintf(text, (size_t)cap, "%u entries in \"%s\" could write outside %s or use names Windows doesn't "
+                snprintf(text, (size_t)cap, "%u entries in \"%s\" could write outside %s or use names " W_OS " doesn't "
                                             "allow. They were skipped. Other entries were extracted. Review the transfer "
                                             "panel.", r->refused, j->name, j->dest_u8);
         } else {
@@ -2718,7 +2718,7 @@ static void outcome(const AJob *j, const char **title, char *text, int cap, bool
             snprintf(text, (size_t)cap, "The original archive was kept and the temporary file was removed. Check free "
                                         "space and permissions in %s, then try again.", j->dest_u8);
         else
-            snprintf(text, (size_t)cap, "Windows reported error %u. Check the destination, then try again.", r->error);
+            snprintf(text, (size_t)cap, W_REPORTED " error %u. Check the destination, then try again.", r->error);
         return;
     }
 }
@@ -3043,7 +3043,7 @@ static const char *unsafe_reason_text(int check) {
     switch ((ArcPath)check) {
     case ARC_PATH_TRAVERSAL: return "Path traversal (..)";
     case ARC_PATH_ABSOLUTE:  return "Absolute or drive path";
-    case ARC_PATH_BAD_NAME:  return "Reserved or invalid Windows name";
+    case ARC_PATH_BAD_NAME:  return "Reserved or invalid " W_OS " name";
     case ARC_PATH_TOO_LONG:  return "Path too long";
     case ARC_PATH_EMPTY:     return "Empty path";
     default:                 return "Unsafe entry path";
@@ -3629,7 +3629,7 @@ static void bench_sheet(void) {
     int cpus = plat_cpu_count();
     SHEET("arc_bm", "Archive benchmark", 480) {
         title_row(IC_INFO, "7-Zip LZMA2 benchmark", L.accent);
-        body("Measures real compression and decompression speed using a 4 MiB sample inside ConquerorArc.exe.", L.muted);
+        body("Measures real compression and decompression speed using a 4 MiB sample inside ConquerorArc" W_EXE ".", L.muted);
         const char *thread_names[7] = { "Auto" };
         static const char *const counts[] = { "1", "2", "4", "8", "16", "32" };
         static const int count_v[] = { 1, 2, 4, 8, 16, 32 };

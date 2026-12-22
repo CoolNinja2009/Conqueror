@@ -89,7 +89,7 @@ static void offer_view(void) {
         bare_text("Play videos with Conqueror", .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text,
                   .shadow = L.text_shadow);
     }
-    para("This video opened in Windows' default player. With mpv or VLC, Conqueror remembers where you stopped, marks "
+    para("This video opened in " W_OS "' default player. With mpv or VLC, Conqueror remembers where you stopped, marks "
          "what you've watched and resumes with one click. Install one and Conqueror connects to it by itself.",
          L.muted);
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {

@@ -377,7 +377,7 @@ static void finish(void) {
     case NJ_SETUP:
         if (rc != REMOTE_OK) { snprintf(N.error, sizeof N.error, "%s", msg); break; }
         wipe_secrets();
-        if (N.hello && !N.st.hello) app_toast("Windows Hello was not turned on. Unlock the network with your password.");
+        if (N.hello && !N.st.hello) app_toast(W_HELLO " was not turned on. Unlock the network with your password.");
         open_sheet(NS_RECOVERY_OFFER);
         break;
     case NJ_UNLOCK:
@@ -1249,8 +1249,8 @@ static void setup_sheet(void) {
                  "a new identity, and your contacts must pair with you again. Save a recovery file after the setup.", L.text);
         }
         visibility_rows();
-        check_row(BARE_ID("net_hello"), N.st.hello_available ? "Unlock with Windows Hello"
-                                                             : "Unlock with Windows Hello (not set up on this computer)",
+        check_row(BARE_ID("net_hello"), N.st.hello_available ? "Unlock with " W_HELLO
+                                                             : "Unlock with " W_HELLO " (not set up on this computer)",
                   &N.hello, N.st.hello_available);
         error_line();
         int chars = 0;
@@ -1303,7 +1303,7 @@ static void unlock_sheet(void) {
             }
             bare_row(.width = BARE_GROW) {}
             bool later = ui_button(BARE_ID("net_unlock_later"), 0, "Not now", !N.busy, false).clicked;
-            bool hello = N.st.hello && ui_button(BARE_ID("net_unlock_hello"), 0, "Windows Hello", !N.busy, false).clicked;
+            bool hello = N.st.hello && ui_button(BARE_ID("net_unlock_hello"), 0, W_HELLO, !N.busy, false).clicked;
             bool ok = ui_button(BARE_ID("net_unlock_ok"), 0, "Unlock", N.pw[0] && !N.busy, true).clicked ||
                       (fp.submitted && N.pw[0] && !N.busy);
             if (later) { wipe_secrets(); N.sheet = NS_NONE; }
@@ -1358,7 +1358,7 @@ static void net_sheet(void) {
             }
         }
         visibility_rows();
-        check_row(BARE_ID("net_hello"), "Unlock with Windows Hello", &N.hello, N.st.hello_available || N.st.hello);
+        check_row(BARE_ID("net_hello"), "Unlock with " W_HELLO, &N.hello, N.st.hello_available || N.st.hello);
         bool ask = N.ask_at_start;
         check_row(BARE_ID("net_ask_start"), "Ask to unlock when Conqueror starts", &ask, true);
         if (ask != N.ask_at_start) {
@@ -1476,7 +1476,7 @@ static void restore_sheet(void) {
         BareBox pb = field_box(false);
         if (N.focus) { N.focus = false; bare_focus(N.path[0] ? BARE_ID("net_restore_code") : BARE_ID("net_restore_path")); }
         bare_input(N.path, sizeof N.path, .id = BARE_ID("net_restore_path"), .style = &pb, .width = BARE_GROW,
-                   .caret = L.accent, .label = "Recovery file", .placeholder = "C:\\...\\Conqueror recovery.cnrec");
+                   .caret = L.accent, .label = "Recovery file", .placeholder = W_EX_HOME W_EX_SEP "Conqueror recovery.cnrec");
         label("Recovery code");
         BareBox cb = field_box(false);
         bare_input(N.code, sizeof N.code, .id = BARE_ID("net_restore_code"), .style = &cb, .width = BARE_GROW,
@@ -1589,7 +1589,7 @@ static void offer_sheet(void) {
     SHEET("net_offer_in", title, 480) {
         title_row(IC_DOWNLOAD, title, L.accent);
         body(line, L.text);
-        body("The files go to your Downloads folder. Windows marks them as files from the internet. Open files only "
+        body("The files go to your Downloads folder. " W_OS " marks them as files from the internet. Open files only "
              "from people that you trust.", L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool no = ui_button(BARE_ID("net_offer_no"), 0, "Decline", !N.busy, false).clicked;
@@ -1678,7 +1678,7 @@ static void share_sheet(void) {
             bare_text(N.sh_name, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text);
         }
         label("Folder, or a remote location that this computer connects to (sftp://, smb://...)");
-        text_field(BARE_ID("net_share_root"), N.sh_root, sizeof N.sh_root, "Folder", "C:\\Users\\...\\Photos", &f);
+        text_field(BARE_ID("net_share_root"), N.sh_root, sizeof N.sh_root, "Folder", W_EX_HOME W_EX_SEP "Pictures", &f);
         label(N.row_count ? "Paired computers" : "Pair with a computer first, or give a guest code.");
         for (int i = 0; i < N.row_count; i++) {
             bare_row(.id = BARE_IDI("net_share_peer", (uint32_t)i), .width = BARE_GROW, .gap = 6, .align = BARE_CENTER) {

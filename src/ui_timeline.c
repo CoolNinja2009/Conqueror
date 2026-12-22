@@ -2893,7 +2893,7 @@ bool ui_timeline_run(int id, Tab *t, const char *const *argv, int argc) {
     const char *w = argc > 0 && argv[0] ? argv[0] : "";
     bool in_repo = ui_timeline_in_repo(t);
     if (!strcmp(w, "open")) {
-        if (!git_available()) { app_toast("Git is not installed. Conqueror needs git.exe on the search path."); return false; }
+        if (!git_available()) { app_toast("Git is not installed. Conqueror needs git" W_EXE " on the search path."); return false; }
         if (!in_repo) { app_toast("This folder is not in a Git repository."); return false; }
         if (!ui_timeline_on()) ui_timeline_set_on(true);
         GitLog *log = cur_log();
@@ -2902,7 +2902,7 @@ bool ui_timeline_run(int id, Tab *t, const char *const *argv, int argc) {
     }
     bool on = !strcmp(w, "show") ? true : !strcmp(w, "hide") ? false : !ui_timeline_on();
     ui_timeline_set_on(on);
-    if (on && !git_available()) app_toast("Git is not installed. Conqueror needs git.exe on the search path.");
+    if (on && !git_available()) app_toast("Git is not installed. Conqueror needs git" W_EXE " on the search path.");
     else if (on && !in_repo) app_toast("This folder is not in a Git repository.");
     return true;
 }

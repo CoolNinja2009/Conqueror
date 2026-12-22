@@ -1,4 +1,4 @@
-/* ui_clean.c: the Clean screen (docs/plans/m16-clean-screen.md). Ravager (ravager.exe) finds the candidates and moves
+/* ui_clean.c: the Clean screen (docs/plans/m16-clean-screen.md). Ravager (ravager" W_EXE ") finds the candidates and moves
  * the items to the Recycle Bin. Conqueror shows the list, makes the Undo record and writes the feedback.
  *
  * Part 1 (step 2) has no drawing: the one run object (clean.h), the end of each run, the Undo record of a clean and
@@ -319,17 +319,17 @@ static void clean_ended(CleanRunResult result) {
                            : "No item was cleaned. See the list for the reasons.");
         }
     } else if (result == CLEAN_RES_FAILED) {   /* the program ended with no `done` line: the counts are not sure */
-        app_toast("The cleaner program stopped. %d items are in the Recycle Bin.", n_cl);
+        app_toast("The cleaner program stopped. %d items are in the " W_BIN ".", n_cl);
     } else if (n_undo < n_cl) {               /* Undo cannot restore all the moved items */
-        app_toast("Moved %d items (%s) to the Recycle Bin. Undo can restore %d of them.", n_cl, size, n_undo);
+        app_toast("Moved %d items (%s) to the " W_BIN ". Undo can restore %d of them.", n_cl, size, n_undo);
     } else if (n_kept == 0 && n_cl == 1) {
-        app_toast("Moved \"%s\" (%s) to the Recycle Bin.", first, size);
+        app_toast("Moved \"%s\" (%s) to the " W_BIN ".", first, size);
     } else if (n_kept == 0) {
-        app_toast("Moved %d items (%s) to the Recycle Bin.", n_cl, size);
+        app_toast("Moved %d items (%s) to the " W_BIN ".", n_cl, size);
     } else if (rule) {
-        app_toast("Moved %d of %d items (%s) to the Recycle Bin. %d items stay.", n_cl, n_cl + n_kept, size, n_kept);
+        app_toast("Moved %d of %d items (%s) to the " W_BIN ". %d items stay.", n_cl, n_cl + n_kept, size, n_kept);
     } else {
-        app_toast("Moved %d of %d items to the Recycle Bin. %d items stay: see the list.", n_cl, n_cl + n_kept, n_kept);
+        app_toast("Moved %d of %d items to the " W_BIN ". %d items stay: see the list.", n_cl, n_cl + n_kept, n_kept);
     }
     if (n_undo > 0) {   /* docs/notes/m16-cleaner-wording.md: Undo on the toast; no record, no button */
         app.toast_undo = true;
@@ -517,7 +517,7 @@ bool ui_clean_problem_text(char *buf, int cap) {
     buf[0] = 0;
     switch (C.screen_result) {
     case CLEAN_RES_NOT_FOUND:
-        snprintf(buf, (size_t)cap, "The cleaner program (ravager.exe) is not next to Conqueror.");
+        snprintf(buf, (size_t)cap, "The cleaner program (ravager" W_EXE ") is not next to Conqueror.");
         return true;
     case CLEAN_RES_WRONG_VERSION:
         snprintf(buf, (size_t)cap, "This cleaner program is a different version. Update Conqueror.");
@@ -1566,9 +1566,9 @@ static void bin_line(void) {
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER, .pad = { 0, 14, 6, 14 }) {
         ui_icon(IC_INFO, 13, L.muted);
         bare_row(.width = BARE_GROW, .clip = true) {
-            small("Cleaned items go to the Recycle Bin. Disk space comes back when you empty it.", L.muted);
+            small("Cleaned items go to the " W_BIN ". Disk space comes back when you empty it.", L.muted);
         }
-        if (ui_button(BARE_ID("cl_bin"), IC_DELETE, "Open Recycle Bin", true, false).clicked) ui_cmd(UC_RECYCLE, active_tab());
+        if (ui_button(BARE_ID("cl_bin"), IC_DELETE, "Open " W_BIN, true, false).clicked) ui_cmd(UC_RECYCLE, active_tab());
     }
 }
 
@@ -1620,7 +1620,7 @@ static void bottom_bar(const Snap *sn, bool busy) {
             l += (size_t)snprintf(drives + l, sizeof drives - l, "%s%s on %s%s", i ? ", " : "Frees ", ds,
                                   net ? "network folders" : d[i], fs);
         }
-        if (l) snprintf(drives + l, sizeof drives - l, " after you empty the Recycle Bin.");
+        if (l) snprintf(drives + l, sizeof drives - l, " after you empty the " W_BIN ".");
     }
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER, .justify = BARE_END, .pad = { 8, 14, 10, 14 }) {
         bare_row(.width = BARE_GROW, .clip = true) { if (drives[0]) small(drives, L.muted); }
@@ -1876,7 +1876,7 @@ static void check_sheet(bool esc) {
 /* Move: only a click starts the clean. Enter and Space (on a button that has the focus) do not. */
 static void confirm_sheet(bool esc) {
     bool none = U.n_mv == 0;
-    const char *title = none ? "Nothing can be cleaned now" : "Move to Recycle Bin?";
+    const char *title = none ? "Nothing can be cleaned now" : "Move to " W_BIN "?";
     bool close = esc, move = false, admin = false;
     SHEET("cl_confirm", title, 620) {
         CleanModel *m = clean_run_lock(C.run);
@@ -1887,9 +1887,9 @@ static void confirm_sheet(bool esc) {
             fmt_size(sz, sizeof sz, U.mv_bytes);
             if (U.n_stay) {
                 count_text(stay, sizeof stay, U.n_stay);
-                snprintf(line, sizeof line, "%s, %s, will move to the Recycle Bin. %s will stay.", cnt, sz, stay);
+                snprintf(line, sizeof line, "%s, %s, will move to the " W_BIN ". %s will stay.", cnt, sz, stay);
             } else {
-                snprintf(line, sizeof line, "%s, %s, will move to the Recycle Bin. You can undo this.", cnt, sz);
+                snprintf(line, sizeof line, "%s, %s, will move to the " W_BIN ". You can undo this.", cnt, sz);
             }
             para(line, L.muted);
             if (U.mv_folded == 1)
@@ -1954,7 +1954,7 @@ static void confirm_sheet(bool esc) {
             char cnt[32], sz[32], line[300];
             count_text(cnt, sizeof cnt, U.n_admin);
             fmt_size(sz, sizeof sz, U.admin_bytes);
-            snprintf(line, sizeof line, "%s, %s, can move only with administrator rights. Windows asks for your permission.", cnt, sz);
+            snprintf(line, sizeof line, "%s, %s, can move only with administrator rights. " W_OS " asks for your permission.", cnt, sz);
             para(line, L.muted);
         }
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
@@ -1985,7 +1985,7 @@ static void confirm_sheet(bool esc) {
 static void stopped_sheet(bool esc) {
     char body[400], detail[1400], cnt[32];
     count_text(cnt, sizeof cnt, C.stopped_done);
-    snprintf(body, sizeof body, "Conqueror stopped the clean because a check after a move failed. %s %s in the Recycle Bin.", cnt,
+    snprintf(body, sizeof body, "Conqueror stopped the clean because a check after a move failed. %s %s in the " W_BIN ".", cnt,
              C.stopped_done == 1 ? "is" : "are");
     snprintf(detail, sizeof detail, "\"%s\": %s", C.stopped_name, C.stopped_text);
     bool close = esc, bin = false;
@@ -1994,7 +1994,7 @@ static void stopped_sheet(bool esc) {
         para(body, L.text);
         para(detail, L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
-            if (ui_button(BARE_ID("cl_stopped_bin"), IC_DELETE, "Open Recycle Bin", true, false).clicked) bin = true;
+            if (ui_button(BARE_ID("cl_stopped_bin"), IC_DELETE, "Open " W_BIN, true, false).clicked) bin = true;
             if (ui_button(BARE_ID("cl_stopped_close"), 0, "Close", true, true).clicked) close = true;
         }
     }
@@ -2357,7 +2357,7 @@ static void menu_draw(void) {
                 if (menu_row(BARE_ID("cl_m_lrule"), "Clean this every week", true, false)) pick = MA_RULE;
                 if (menu_row(BARE_ID("cl_m_lhist"), "History", true, false)) pick = MA_HISTORY;
                 if (menu_row(BARE_ID("cl_m_lkept"), "Kept items", true, false)) pick = MA_KEPT;
-                if (menu_row(BARE_ID("cl_m_lbin"), "Open Recycle Bin", true, false)) pick = MA_BIN;
+                if (menu_row(BARE_ID("cl_m_lbin"), "Open " W_BIN, true, false)) pick = MA_BIN;
             } else {
                 if (menu_row(BARE_ID("cl_m_mcopy"), "Copy the list", U.have, false)) pick = MA_COPY_LIST;
             }
@@ -2495,7 +2495,7 @@ static void history_sheet(bool esc) {
         char line[300], sz[32];
         fmt_size(sz, sizeof sz, (uint64_t)(tb > 0 ? tb : 0));
         if (tc > 0)
-            snprintf(line, sizeof line, "Conqueror moved %lld %s (%s) to the Recycle Bin in %lld %s. Undo does not change this total.",
+            snprintf(line, sizeof line, "Conqueror moved %lld %s (%s) to the " W_BIN " in %lld %s. Undo does not change this total.",
                      (long long)ti, ti == 1 ? "item" : "items", sz, (long long)tc, tc == 1 ? "clean" : "cleans");
         else
             snprintf(line, sizeof line, "No clean yet.");
@@ -2519,7 +2519,7 @@ static void history_sheet(bool esc) {
                         bare_column(.width = BARE_GROW, .gap = 1, .clip = true) {
                             bare_text(what, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .shadow = L.text_shadow);
                             char sub[700];
-                            snprintf(sub, sizeof sub, "%s. %s", kind, e->scope[0] ? e->scope : "This PC");
+                            snprintf(sub, sizeof sub, "%s. %s", kind, e->scope[0] ? e->scope : W_PC);
                             small(sub, L.faint);
                         }
                         small(when, L.muted);

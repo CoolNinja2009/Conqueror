@@ -1,5 +1,6 @@
 /* hashes.c: the hashes of a file on a worker thread, and the check of a pasted hash (see hashes.h). */
 #include "hashes.h"
+#include "words.h"
 #include "util.h"
 #include "plat/plat.h"
 #include "plat/plat_hash.h"
@@ -72,7 +73,7 @@ static unsigned job_main(void *arg) {
     uint64_t size = 0;
     if (!buf) snprintf(j->error, sizeof j->error, "There is not enough memory.");
     else if (!f) snprintf(j->error, sizeof j->error, "Conqueror can't open the file.");
-    else if (!open_all(h)) snprintf(j->error, sizeof j->error, "Windows can't make the hashes.");
+    else if (!open_all(h)) snprintf(j->error, sizeof j->error, W_OS " can't make the hashes.");
     else {
         plat_file_size(f, &size);
         plat_atomic_set64(&j->total, (int64_t)size);
@@ -84,7 +85,7 @@ static unsigned job_main(void *arg) {
             if (!got) { end = HASH_JOB_DONE; break; }
             bool ok = true;
             for (int k = 0; k < HASH_KINDS; k++) ok = plat_hash_add(h[k], buf, got) && ok;
-            if (!ok) { snprintf(j->error, sizeof j->error, "Windows can't make the hashes."); break; }
+            if (!ok) { snprintf(j->error, sizeof j->error, W_OS " can't make the hashes."); break; }
             done += got;
             plat_atomic_set64(&j->done, (int64_t)done);
             if (done >= next_wake) {
@@ -96,7 +97,7 @@ static unsigned job_main(void *arg) {
             if (done > size) plat_atomic_set64(&j->total, (int64_t)done);   /* the file grew while it was read */
             char hex[HASH_KINDS][65];
             if (finish_all(h, hex)) memcpy(j->hex, hex, sizeof hex);
-            else { end = HASH_JOB_FAILED; snprintf(j->error, sizeof j->error, "Windows can't make the hashes."); }
+            else { end = HASH_JOB_FAILED; snprintf(j->error, sizeof j->error, W_OS " can't make the hashes."); }
         }
     }
     for (int k = 0; k < HASH_KINDS; k++) plat_hash_free(h[k]);

@@ -9,6 +9,7 @@
 
 #include "theme.h"
 #include "plat/plat.h"
+#include "words.h"
 
 #include "bare.h"
 
@@ -127,6 +128,7 @@ void        shell_init(void);
 void        shell_quit(void);
 /* By folder / extension, cached. Never touches the file. */
 ShellType  *shell_type(const FsEntry *e);
+const char *shell_type_name(const FsEntry *e);   /* the text for the Type column */
 ShellType  *shell_folder_type(void);
 BareImage   shell_big_icon(const FsEntry *e);
 BareImage   shell_path_icon(const wchar_t *path, bool big);   /* special folders and drives, cached */

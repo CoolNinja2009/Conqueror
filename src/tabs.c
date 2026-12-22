@@ -400,7 +400,7 @@ static void update_sel_stats(Tab *t) {
 
 static void set_title(Tab *t) {
     if (t->kind == LOC_HOME) { strcpy(t->title, "Home"); t->path_u8[0] = 0; return; }
-    if (t->kind == LOC_THISPC) { strcpy(t->title, "This PC"); t->path_u8[0] = 0; return; }
+    if (t->kind == LOC_THISPC) { strcpy(t->title, W_PC); t->path_u8[0] = 0; return; }
     u8_from_w(t->path_u8, sizeof t->path_u8, t->path, -1);
     if (rpath_is_remote(t->path) && path_is_root(t->path)) {   /* "sftp://me@host/": "me@host" */
         const char *s = strstr(t->path_u8, "://");
@@ -485,7 +485,7 @@ static void start_search(Tab *t) {
         can_run = pattern[0] && fs_find_rg(rg, countof(rg));
         if (pattern[0] && !can_run)
             snprintf(t->search_err, sizeof t->search_err,
-                     "Searching inside files needs ripgrep. Put rg.exe next to Conqueror.exe or in a folder on PATH.");
+                     "Searching inside files needs ripgrep. Put rg" W_EXE " next to Conqueror or in a folder on PATH.");
         if (pattern[0] && can_run && t->kind == LOC_HOME) {
             can_run = false;
             snprintf(t->search_err, sizeof t->search_err,

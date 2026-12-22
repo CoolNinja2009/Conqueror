@@ -3,6 +3,12 @@
 #include "test.h"
 #include "posix.h"
 #include "plat/plat_watch.h"
+#include "plat/plat_apps.h"
+#include "plat/plat_font.h"
+#include "plat/plat_shell.h"
+#include "fs.h"
+#include "ops.h"
+#include "util.h"
 
 #include <dirent.h>
 
@@ -39,10 +45,173 @@ TEST(quiet_watch) {
     plat_watch_close(w);
 }
 
+/* Renames while the reader takes each event at once: both names always come as one rename. */
+static wchar_t ren_dir[MAX_PATH * 2];
+enum { RENAMES = 400 };
+static unsigned renamer(void *arg) {
+    (void)arg;
+    char a[4096], b[4096];
+    snprintf(a, sizeof a, "%s/one", wx(ren_dir));
+    snprintf(b, sizeof b, "%s/two", wx(ren_dir));
+    for (int i = 0; i < RENAMES; i++) {
+        if (rename(i & 1 ? b : a, i & 1 ? a : b)) break;
+        if (i % 4 == 0) plat_sleep(1);
+    }
+    return 0;
+}
+TEST(rename_pairs) {
+    fx_dir(L"ren");
+    fx_file(L"ren/one", "x");
+    fx_path(ren_dir, L"ren");
+    PlatWatch *w = plat_watch_items_start(ren_dir, false, PLAT_WATCH_FILE_NAME, 1 << 20);
+    CHECK(w != NULL);
+    PlatThread *t = plat_thread_start(renamer, NULL);
+    int olds = 0, news = 0, others = 0;
+    void *o[1] = { w };
+    while (w && news < RENAMES && plat_wait_any(o, 1, 2000) == 0) {
+        CHECK(plat_watch_result(w) == PLAT_WATCH_ITEMS);
+        size_t pos = 0;
+        const PlatChar *name;
+        int len;
+        PlatWatchAction a;
+        while (plat_watch_item_ex(w, &pos, &name, &len, &a)) {
+            if (a == PLAT_WATCH_RENAMED_OLD) olds++;
+            else if (a == PLAT_WATCH_RENAMED_NEW) news++;
+            else others++;
+        }
+        if (!plat_watch_next(w)) break;
+    }
+    CHECK(olds == RENAMES && news == RENAMES && others == 0);
+    if (others) printf("  %d old, %d new, %d others\n", olds, news, others);
+    plat_thread_join(t, 5000);
+    plat_thread_free(t);
+    plat_watch_close(w);
+}
+
+TEST(names_for_the_view) {
+    char b[64];
+    const char *good = "\xD0\x9A\xE6\x97\xA5\xF0\x9F\x98\x80.txt";
+    CHECK(name_for_view(good, b, sizeof b) == good);
+    CHECK(!strcmp(name_for_view("a\nb", b, sizeof b), "a\xEF\xBF\xBD" "b"));
+    CHECK(!strcmp(name_for_view("a\xFF.txt", b, sizeof b), "a\xEF\xBF\xBD.txt"));
+    CHECK(!strcmp(name_for_view("\xE6\x97", b, sizeof b), "\xEF\xBF\xBD\xEF\xBF\xBD"));      /* a cut character */
+    CHECK(!strcmp(name_for_view("\xED\xA0\x80", b, sizeof b), "\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD"));
+    CHECK(strlen(name_for_view("\n\n\n\n\n\n\n\n", b, 8)) < 8);
+}
+
+static uint32_t mode_of(const wchar_t *p) {
+    struct stat st;
+    return stat(wx(p), &st) ? 0xFFFF : st.st_mode & 07777;
+}
+
+TEST(permissions) {
+    wchar_t top[MAX_PATH * 2], file[MAX_PATH * 2], run[MAX_PATH * 2], sub[MAX_PATH * 2], link[MAX_PATH * 2], out[MAX_PATH * 2];
+    fx_dir(L"perm");
+    fx_dir(L"perm/sub");
+    fx_file(L"perm/file", "x");
+    fx_file(L"perm/sub/run", "x");
+    fx_file(L"outside", "x");
+    fx_path(top, L"perm"); fx_path(file, L"perm/file"); fx_path(run, L"perm/sub/run"); fx_path(sub, L"perm/sub");
+    fx_path(link, L"perm/link"); fx_path(out, L"outside");
+    CHECK(chmod(wx(top), 0755) == 0 && chmod(wx(sub), 0755) == 0 && chmod(wx(file), 0644) == 0 && chmod(wx(run), 0755) == 0 && chmod(wx(out), 0644) == 0);
+    char to[4096];
+    snprintf(to, sizeof to, "%s", wx(out));
+    CHECK(symlink(to, wx(link)) == 0);
+    PlatPerms p;
+    CHECK(plat_perms_get(file, &p) && p.mode == 0644 && p.own && !p.folder && !p.link && p.owner[0] && p.group[0] && p.modified);
+    CHECK(plat_perms_get(link, &p) && p.link && p.mode == 0644);
+    CHECK(plat_perms_set(file, 0, 0004, false) && mode_of(file) == 0640);
+    CHECK(plat_perms_set(file, 0111, 0111, false) && mode_of(file) == 0751);
+    CHECK(chmod(wx(file), 0644) == 0);
+    /* a folder with all its items: a file that was no program stays one, and a link and its target do not change */
+    CHECK(plat_perms_set(top, 0750, 0777, true));
+    CHECK(mode_of(top) == 0750 && mode_of(sub) == 0750 && mode_of(run) == 0750 && mode_of(file) == 0640 && mode_of(out) == 0644);
+    CHECK(!plat_perms_set(L"/nowhere/x", 0, 0777, false) && plat_last_error() != PLAT_ERR_SUCCESS);
+}
+
+static void put(const wchar_t *rel, const char *text) { fx_file(rel, text); }
+
+TEST(applications) {
+    wchar_t data[MAX_PATH * 2], conf[MAX_PATH * 2], f[MAX_PATH * 2];
+    fx_dir(L"data"); fx_dir(L"data/applications"); fx_dir(L"conf");
+    put(L"data/applications/one.desktop", "[Desktop Entry]\nType=Application\nName=One\nExec=true %f\nMimeType=text/x-conqueror;\n");
+    put(L"data/applications/two.desktop", "[Desktop Entry]\nType=Application\nName=Two\nExec=true %U\n");
+    put(L"data/applications/none.desktop", "[Desktop Entry]\nType=Application\nName=NoFile\nExec=true\n");
+    put(L"data/applications/gone.desktop", "[Desktop Entry]\nType=Application\nName=Gone\nTryExec=no-such-program\nExec=no-such-program %f\n");
+    put(L"data/applications/mimeinfo.cache", "[MIME Cache]\ntext/x-conqueror=one.desktop;\n");
+    fx_path(data, L"data"); fx_path(conf, L"conf");
+    setenv("XDG_DATA_HOME", wx(data), 1); setenv("XDG_CONFIG_HOME", wx(conf), 1); setenv("XDG_DATA_DIRS", "/nowhere", 1);
+    PlatApp *a;
+    int k = -1, n = plat_apps_for("text/x-conqueror", true, &a, &k);
+    bool two = false, none = false;               /* the system folders have more applications */
+    for (int i = 1; i < n; i++) {
+        two = two || !strcmp(a[i].name, "Two");
+        none = none || !strcmp(a[i].name, "NoFile") || !strcmp(a[i].name, "Gone");
+    }
+    CHECK(n >= 2 && k == 1 && !strcmp(a[0].name, "One") && two && !none);
+    free(a);
+    CHECK(plat_app_set_default("text/x-conqueror", "two.desktop"));
+    n = plat_apps_for("text/x-conqueror", false, &a, &k);
+    CHECK(n == 2 && k == 2 && !strcmp(a[0].name, "Two") && !strcmp(a[1].name, "One"));
+    free(a);
+    CHECK(plat_app_set_default("text/x-other", "one.desktop") && plat_app_set_default("text/x-conqueror", "one.desktop"));
+    n = plat_apps_for("text/x-conqueror", false, &a, &k);
+    CHECK(n == 2 && !strcmp(a[0].name, "One"));
+    free(a);
+    CHECK(!plat_app_set_default("text/x-conqueror", "a;b") && !plat_app_set_default("x\n[y]", "one.desktop"));
+    fx_file(L"open me.txt", "x");
+    fx_path(f, L"open me.txt");
+    const wchar_t *one[] = { f };
+    CHECK(plat_app_open("two.desktop", one, 1));
+    CHECK(!plat_app_open("not-there.desktop", one, 1));
+}
+
+TEST(links) {
+    wchar_t dir[MAX_PATH * 2], f[MAX_PATH * 2], made[MAX_PATH * 2], to[MAX_PATH * 2], again[MAX_PATH * 2];
+    fx_dir(L"ln");
+    fx_file(L"ln/a b.txt", "x");
+    fx_path(dir, L"ln"); fx_path(f, L"ln/a b.txt");
+    CHECK(ops_new_shortcut(dir, f, made, MAX_PATH * 2) == 0 && !wcscmp(path_leaf(made), L"a b.txt - Link"));
+    CHECK(plat_shell_link_target(made, to, MAX_PATH * 2) && !wcscmp(to, f));
+    CHECK(ops_new_shortcut(dir, f, again, MAX_PATH * 2) == 0 && !wcscmp(path_leaf(again), L"a b.txt - Link (2)"));
+}
+
+TEST(fonts) {
+    int n = 0;
+    const void *icons = plat_font_icons(&n);
+    CHECK(icons && n > 10000);
+    PlatChar p[PLAT_PATH_MAX];
+    CHECK(plat_font_for_char(0x65E5, false, p, PLAT_PATH_MAX) ? plat_attrs(p) != PLAT_ATTR_INVALID : 1);     /* no font: no picture, no crash */
+}
+
+/* CONQUEROR_BIG_DIR: a folder with many files. It shows the time until the first rows and until all rows. */
+TEST(big_folder) {
+    const char *big = getenv("CONQUEROR_BIG_DIR");
+    if (!big) { printf("CONQUEROR_BIG_DIR is not set: skipped\n"); return; }
+    wchar_t *w = px_wide(big);
+    FsOptions o = { .sort = FS_SORT_NAME };
+    FsListing *l = fs_open(w, &o);
+    FsSnap s;
+    do { s = fs_snap(l); Sleep(1); } while (s.status == FS_LOADING);
+    double first, all;
+    fs_timing(l, &first, &all);
+    printf("%d items: first rows after %.1f ms, all after %.1f ms\n", s.count, first, all);
+    CHECK(s.status == FS_READY && s.count > 0 && s.sorted);
+    fs_release(l);
+    free(w);
+}
+
 int main(void) {
     fx_begin(L"linux");
     RUN(protected_folders);
     RUN(quiet_watch);
+    RUN(rename_pairs);
+    RUN(names_for_the_view);
+    RUN(permissions);
+    RUN(applications);
+    RUN(links);
+    RUN(fonts);
+    RUN(big_folder);
     fx_end();
     return TEST_EXIT();
 }

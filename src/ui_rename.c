@@ -87,7 +87,7 @@ static void replan(void) {
 static const char *issue_text(RenameIssue k) {
     switch (k) {
     case RENAME_SAME: return "Stays the same";
-    case RENAME_INVALID: return "Windows doesn't allow this name";
+    case RENAME_INVALID: return W_OS " doesn't allow this name";
     case RENAME_DUPLICATE: return "Another item would get this name";
     case RENAME_TAKEN: return "Something there has this name";
     default: return "";
@@ -104,7 +104,7 @@ static const char *error_text(uint32_t e) {
     case PLAT_ERR_FILE_NOT_FOUND:
     case PLAT_ERR_PATH_NOT_FOUND: return "it was moved or deleted";
     case PLAT_ERR_WRITE_PROTECT: return "the drive is read-only";
-    default: return "Windows refused";
+    default: return W_OS " refused";
     }
 }
 

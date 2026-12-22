@@ -526,9 +526,9 @@ static void sync_finish(void) {
     if (u && (u->ncopies || u->nrec)) ui_undo_custom("the sync", su_run, su_drop, u);
     else su_free(u);
     if (copied < wanted)
-        app_toast("Sync: %d of %d items copied, %d to the Recycle Bin. Items that were in the way stayed. Ctrl+Z undoes it.",
+        app_toast("Sync: %d of %d items copied, %d to the " W_BIN ". Items that were in the way stayed. Ctrl+Z undoes it.",
                   copied, wanted, recycled);
-    else app_toast("Sync done: %d items copied, %d to the Recycle Bin. Ctrl+Z undoes it.", copied, recycled);
+    else app_toast("Sync done: %d items copied, %d to the " W_BIN ". Ctrl+Z undoes it.", copied, recycled);
     after_sync();
 }
 
@@ -580,8 +580,8 @@ static void undo_finish(void) {
     su_free(u);
     T.undo = NULL;
     T.phase = PH_IDLE;
-    if (!left) app_toast("Undid the sync: %d copies to the Recycle Bin, %d items back.", removed, back);
-    else app_toast("Undid the sync: %d items back. %d stay in the Recycle Bin (their names are in use, or they are not there).",
+    if (!left) app_toast("Undid the sync: %d copies to the " W_BIN ", %d items back.", removed, back);
+    else app_toast("Undid the sync: %d items back. %d stay in the " W_BIN " (their names are in use, or they are not there).",
                    back, left);
     after_sync();
 }
@@ -965,7 +965,7 @@ static void compare_view(void) {
     } else if (syncing) {
         OpsProgress p = { 0 };
         if (T.job) ops_progress(T.job, &p);
-        progress_line(T.phase == PH_COPY ? "Copying..." : T.phase == PH_RECYCLE ? "Moving the old items to the Recycle Bin..."
+        progress_line(T.phase == PH_COPY ? "Copying..." : T.phase == PH_RECYCLE ? "Moving the old items to the " W_BIN "..."
                                                                                   : "Undoing the sync...",
                       (float)p.fraction, T.phase != PH_UNDO_RECYCLE);
     } else if (T.have) {
@@ -2153,7 +2153,7 @@ static void sync_sheet(void) {
             snprintf(line, sizeof line, "Delete %d items on the right and %d on the left.", tt.del_right, tt.del_left);
             para(line, L.text);
         }
-        para("Items that the sync replaces or deletes go to the Recycle Bin first. Ctrl+Z undoes all of the sync.", L.muted);
+        para("Items that the sync replaces or deletes go to the " W_BIN " first. Ctrl+Z undoes all of the sync.", L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool cancel = ui_button(BARE_ID("cmp_sync_cancel"), 0, "Cancel", true, false).clicked;
             bool ok = ui_button(BARE_ID("cmp_sync_ok"), IC_REFRESH, "Sync", true, true).clicked;

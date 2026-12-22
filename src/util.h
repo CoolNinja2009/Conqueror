@@ -46,6 +46,9 @@ bool  win_arg_append(wchar_t *cmd, int cap, int *n, const wchar_t *arg);
 bool  path_is_unc(const wchar_t *p);
 
 /* Sizes and times for display. */
+/* A name as the UI shows it. A control character and a byte that is not UTF-8 (both can be in a Linux name) become
+ * U+FFFD. Returns s itself when it needs no change, else buf. Never use the result as a path. */
+const char *name_for_view(const char *s, char *buf, size_t cap);
 void  fmt_size(char *out, int cap, uint64_t bytes);   /* "12.4 GB"; decimal unless fmt_size_units(true) */
 void  fmt_size_units(bool binary);                      /* true: 1 KB is 1,024 bytes, as Explorer */
 bool  fmt_size_is_binary(void);

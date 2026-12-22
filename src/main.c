@@ -4,6 +4,7 @@
  * without one, Home. */
 #include "app.h"
 #include "picker.h"
+#include "plat/plat_font.h"
 #include "plat/plat_ui.h"
 #include "plat/plat_window.h"
 #include "ui_commands.h"
@@ -22,6 +23,7 @@
 #include "ui_quick.h"
 #include "ui_term.h"
 #include "ui_hashes.h"
+#include "ui_props.h"
 #include "ui_timeline.h"
 #include "ui_workspace.h"
 #include "ui_plugins.h"
@@ -370,11 +372,8 @@ void app_end_edit(void) {
 /* ---- start-up ------------------------------------------------------------------------------- */
 
 static BareFont load_font(const wchar_t *file) {
-    wchar_t dir[PLAT_PATH_MAX], path[PLAT_PATH_MAX];
-    plat_os_dir(dir, PLAT_PATH_MAX);
-    _snwprintf(path, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"Fonts" PLAT_SEPW L"%ls", dir, file);
-    path[PLAT_PATH_MAX - 1] = 0;
-    if (plat_attrs(path) == PLAT_ATTR_INVALID) return 0;
+    wchar_t path[PLAT_PATH_MAX];
+    if (!plat_font_file(file, path, PLAT_PATH_MAX)) return 0;
     char u8[PLAT_PATH_MAX * 3];
     u8_from_w(u8, sizeof u8, path, -1);
     return bare_font_load(u8);
@@ -385,7 +384,9 @@ static void load_fonts(void) {
      * font for text it can't draw. */
     app.font = 0;
     app.display = 0;
-    app.icons = load_font(L"SegoeIcons.ttf");
+    int size;
+    const void *icons = plat_font_icons(&size);
+    app.icons = icons ? bare_font_from_memory(icons, size) : load_font(L"SegoeIcons.ttf");
     if (!app.icons) app.icons = load_font(L"segmdl2.ttf");
 }
 
@@ -1098,6 +1099,7 @@ int main(void) {
     ui_vedit_quit();                /* the export, the probes, the scans and the preview stop; before ui_files_quit */
     ui_quick_quit();                /* the sound, the preview handler and a convert stop */
     ui_term_quit();                 /* the shell ends */
+    ui_props_quit();
     ui_hashes_quit();               /* a hash job stops */
     git_quit();                     /* the git worker stops */
     ui_files_quit();

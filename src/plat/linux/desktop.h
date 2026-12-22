@@ -23,6 +23,10 @@ bool lx_app_runs(const char *program);
 bool lx_app_default(const char *mime, LxApp *out);
 /* All applications for the type, the default first. Free the list with free(). */
 int  lx_apps_for(const char *mime, LxApp **out);
+/* All applications that show in a menu and take a file, by name. Free the list with free(). */
+int  lx_apps_all(LxApp **out);
+/* Makes the application the default for the type in the mimeapps.list of the user. */
+bool lx_app_set_default(const char *mime, const char *id);
 /* Starts the application with items (paths or addresses). dir can be NULL. False and the last error. */
 bool lx_app_start(const LxApp *a, const char *const *items, int n, const char *dir);
 /* Opens a path or an address with the default application, as a double-click does. */

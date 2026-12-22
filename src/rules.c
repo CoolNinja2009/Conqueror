@@ -3,6 +3,7 @@
  * The YAML text goes through the libyaml event parser into a small tree of our own (YNode), with the limits of the
  * plan. A second step makes Rule structures from the tree and checks them. Nothing here runs a command. */
 #include "rules.h"
+#include "words.h"
 
 #include "plat/plat_hotkey.h"
 #include "plat/plat_proc.h"
@@ -681,7 +682,7 @@ static RuleCond *parse_cond_map(Ctx *c, const YNode *m) {
             if (!s || !*s) { ERR_AT(c, v, RULE_ISSUE_FORMAT, "\"folder\" needs a folder."); }
             else {
                 char *e = expand_env(s);
-                if (!e || !is_abs(e)) ERR_AT(c, v, RULE_ISSUE_FORMAT, "The folder must be a full path, such as C:\\Users.");
+                if (!e || !is_abs(e)) ERR_AT(c, v, RULE_ISSUE_FORMAT, "The folder must be a full path, such as " W_EX_HOME ".");
                 else { k->strs = calloc(1, sizeof *k->strs); if (k->strs) { k->strs[0] = norm_path(e); k->nstrs = 1; } }
                 free(e);
             }
@@ -907,7 +908,7 @@ static bool parse_command(Ctx *c, const YNode *n, const char *src, RuleAction *a
         const CmdArg *ar = arg_for(d, i);
         bstr(canon, cp->argv[i]);
         if (ar && ar->type == CMD_ARG_CHOICE && ieq(cp->argv[i], "permanent")) {
-            ERR_AT(c, n, RULE_ISSUE_FORMAT, "A rule can't delete items permanently. They go to the Recycle Bin.");
+            ERR_AT(c, n, RULE_ISSUE_FORMAT, "A rule can't delete items permanently. They go to the " W_BIN ".");
             good = false;
             break;
         }
@@ -918,7 +919,7 @@ static bool parse_command(Ctx *c, const YNode *n, const char *src, RuleAction *a
         a->ph[a->argc] = strchr(w, '{') != NULL;
         a->argc++;
         if (path_word && !a->ph[a->argc - 1] && !is_abs(w)) {
-            ERR_AT(c, n, RULE_ISSUE_FORMAT, "\"%s\" must be a full path, such as C:\\Users\\Name\\Documents.", cp->argv[i]);
+            ERR_AT(c, n, RULE_ISSUE_FORMAT, "\"%s\" must be a full path, such as " W_EX_HOME W_EX_SEP "Documents.", cp->argv[i]);
             good = false;
         }
         bool q = strpbrk(w, " \t") != NULL;
@@ -1054,7 +1055,7 @@ static bool read_folder(Ctx *c, const YNode *v, char **path, char **raw) {
     char *e = expand_env(s);
     if (!e) return false;
     if (!is_abs(e)) {
-        ERR_AT(c, v, RULE_ISSUE_FORMAT, "The folder must be a full path, such as C:\\Users\\Name\\Downloads.");
+        ERR_AT(c, v, RULE_ISSUE_FORMAT, "The folder must be a full path, such as " W_EX_HOME W_EX_SEP "Downloads.");
         free(e);
         return false;
     }
@@ -1080,7 +1081,7 @@ static bool parse_trigger(Ctx *c, const YNode *m, RuleTrigger *t) {
     t->event = RULE_EV_CREATED;
     t->settle_ms = 2000;
     t->raw_path = sdup("");
-    if (m->kind != Y_MAP) { ERR_AT(c, m, RULE_ISSUE_FORMAT, "A trigger is a key and a value, such as folder: C:\\Downloads."); return false; }
+    if (m->kind != Y_MAP) { ERR_AT(c, m, RULE_ISSUE_FORMAT, "A trigger is a key and a value, such as folder: " W_EX_HOME W_EX_SEP "Downloads."); return false; }
     const char *kind = NULL;
     const YNode *kv = NULL;
     int kinds = 0;

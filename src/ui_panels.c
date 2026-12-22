@@ -11,6 +11,7 @@
 #include "sizes.h"
 #include "ui_term.h"
 #include "ui_hashes.h"
+#include "ui_props.h"
 #include "ui_timeline.h"
 #include "ui_git.h"
 #include "git.h"
@@ -184,8 +185,8 @@ void ui_summary(Tab *t, char *out, int cap) {
             plat_date_now(&st);
             char d8[128] = "";
             plat_format_date(d8, sizeof d8, &st, PLAT_DATE_LONG);
-            snprintf(out, (size_t)cap, "%s%s%d places  \xC2\xB7  %d drives", d8, d8[0] ? "  \xC2\xB7  " : "",
-                     app.place_count, dn);
+            snprintf(out, (size_t)cap, "%s%s%d places  \xC2\xB7  %d drive%s", d8, d8[0] ? "  \xC2\xB7  " : "",
+                     app.place_count, dn, dn == 1 ? "" : "s");
         } else {
             snprintf(out, (size_t)cap, dn == 1 ? "1 drive" : "%d drives", dn);
         }
@@ -687,7 +688,7 @@ void ui_preview(void) {
                     fmt_size(raw, sizeof raw, e->size);
                     snprintf(size, sizeof size, "%s (%.2f%%)", raw, tree_pct);
                 } else if (!fs_is_dir(e)) fmt_size(size, sizeof size, e->size);
-                meta("Type", shell_type(e)->name);
+                meta("Type", shell_type_name(e));
                 meta("Size", size);
                 meta("Modified", when);
                 meta("Location", where);
@@ -904,7 +905,7 @@ static void menu(Menu which, float width) {
             menu_sep();
 
             if (menu_item(BARE_ID("more_copy"), "Copy path", false, open && t->kind == LOC_DIR)) { ui_cmd(UC_COPY_PATH, t); app.menu = MENU_NONE; }
-            if (menu_item(BARE_ID("more_cmd"), "Open Command Prompt here", false, open && t->kind == LOC_DIR)) {
+            if (ui_cmd_here(UC_PROMPT) && menu_item(BARE_ID("more_cmd"), "Open Command Prompt here", false, open && t->kind == LOC_DIR)) {
                 ui_cmd(UC_PROMPT, t);
                 app.menu = MENU_NONE;
             }
@@ -1071,8 +1072,9 @@ void ui_overlays(void) {
     ui_download_sheet();
     ui_tools_sheet();
     ui_hashes_sheet();
+    ui_props_sheet();
     ui_ctx_overlay();
-    ui_sizes_overlay();
+    if (!ui_props_open()) ui_sizes_overlay();
     ui_palette();
     ui_dnd_overlay();
     toast();

@@ -44,7 +44,12 @@ int shell_pick_files(const wchar_t *initial, const wchar_t *title, wchar_t ***ou
 }
 
 static bool code_executable(const wchar_t *path) {
+#ifdef _WIN32
     return _wcsicmp(path_leaf(path), L"Code.exe") == 0 && plat_shell_is_program(path);
+#else
+    const wchar_t *leaf = path_leaf(path);          /* the packages of the systems have three names for it */
+    return (!wcscmp(leaf, L"code") || !wcscmp(leaf, L"code-oss") || !wcscmp(leaf, L"codium")) && plat_shell_is_program(path);
+#endif
 }
 
 static bool code_path(wchar_t *out, int cap) {
@@ -53,6 +58,12 @@ static bool code_path(wchar_t *out, int cap) {
         w_from_u8(out, cap, setting, -1);
         return code_executable(out);
     }
+#ifndef _WIN32
+    static const wchar_t *const names[] = { L"code", L"code-oss", L"codium" };
+    for (int i = 0; i < countof(names); i++)
+        if (fs_find_tool(L"CONQUEROR_CODE", names[i], out, cap) && code_executable(out)) return true;
+    return false;
+#else
     static const struct { PlatKnownFolder base; const wchar_t *leaf; } installs[] = {
         { PLAT_FOLDER_LOCAL_APPDATA, L"Programs\\Microsoft VS Code\\Code.exe" },
         { PLAT_FOLDER_PROGRAM_FILES, L"Microsoft VS Code" PLAT_SEPW L"Code.exe" },
@@ -65,13 +76,14 @@ static bool code_path(wchar_t *out, int cap) {
         if (found) return true;
     }
     return fs_find_tool(L"CONQUEROR_CODE", L"Code.exe", out, cap) && code_executable(out);
+#endif
 }
 
 void ui_locate_code(void) {
-    static const PlatFileType types[] = { { L"VS Code executable", L"Code.exe" } };
+    static const PlatFileType types[] = { { L"VS Code executable", W_WIDE(W_CODE) } };
     wchar_t exe[ADDR_MAX];
-    if (!picker_one(NULL, false, L"Locate Code.exe", types, 1, exe, ADDR_MAX)) return;
-    if (!code_executable(exe)) { app_toast("Select the Code.exe from your VS Code installation."); return; }
+    if (!picker_one(NULL, false, L"Locate " W_WIDE(W_CODE), types, 1, exe, ADDR_MAX)) return;
+    if (!code_executable(exe)) { app_toast("Select the program \"" W_CODE "\" from your VS Code installation."); return; }
     char path[ADDR_MAX * 3];
     u8_from_w(path, sizeof path, exe, -1);
     db_set_text("integrations.code", path);
@@ -79,10 +91,10 @@ void ui_locate_code(void) {
 }
 
 void ui_locate_mpv(void) {
-    static const PlatFileType types[] = { { L"mpv executable", L"mpv.exe;mpv.com;ConquerorPlayer.exe" } };
+    static const PlatFileType types[] = { { L"mpv executable", PLAT_SEPC == '/' ? L"mpv;ConquerorPlayer" : L"mpv.exe;mpv.com;ConquerorPlayer.exe" } };
     wchar_t exe[ADDR_MAX];
-    if (!picker_one(NULL, false, L"Locate mpv.exe", types, 1, exe, ADDR_MAX)) return;
-    if (!player_set_mpv(exe)) { app_toast("Select an executable file, such as mpv.exe."); return; }
+    if (!picker_one(NULL, false, L"Locate mpv" PLAT_EXE, types, 1, exe, ADDR_MAX)) return;
+    if (!player_set_mpv(exe)) { app_toast("Select an executable file, such as mpv" W_EXE "."); return; }
     app_toast("Saved the mpv location.");
 }
 
@@ -110,7 +122,7 @@ void ui_open_code(const wchar_t *const *paths, int n) {
     PlatProcSpec spec = { .exe = exe, .cmdline = cmd, .cwd = workdir };
     PlatProc *proc = plat_proc_start(&spec);
     if (!proc) {
-        app_toast("Couldn't open VS Code (Windows error %lu).", (unsigned long)plat_last_error());
+        app_toast("Couldn't open VS Code (" W_ERROR " %lu).", (unsigned long)plat_last_error());
         return;
     }
     plat_proc_free(proc);
@@ -260,6 +272,14 @@ static TypeSlot *slot_for(const FsEntry *e) {
 }
 
 ShellType *shell_type(const FsEntry *e) { return &slot_for(e)->type; }
+
+/* A symbolic link shows "Link" on Linux. On Windows Explorer shows the type of the name, and so does the list. */
+const char *shell_type_name(const FsEntry *e) {
+#ifndef _WIN32
+    if (e->attrs & FS_ATTR_REPARSE) return "Link";
+#endif
+    return shell_type(e)->name;
+}
 
 BareImage shell_big_icon(const FsEntry *e) {
     TypeSlot *s = slot_for(e);

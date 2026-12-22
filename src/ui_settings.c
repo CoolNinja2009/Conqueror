@@ -139,20 +139,20 @@ static void appearance(void) {
     heading("Appearance");
     ui_theme_page();
     CARD() {
-        static const char *const themes[] = { "Follow Windows", "Dark", "Light" };
+        static const char *const themes[] = { "Follow " W_OS, "Dark", "Light" };
         int cur = app.follow_system_theme ? 0 : app.dark ? 1 : 2;
         int th = choice("set_theme", "Dark or light", look_theme() && look_theme()->mode != THEME_MODE_ANY ? "The theme in use has one mode only."
                         : !look_theme() && app.appear == APPEAR_NEXUS ? "Nexus is always dark." : NULL, themes, 3, cur);
         if (th == 0) { app.follow_system_theme = true; app.dark = shell_dark_mode(); look_update(); }
         else if (th > 0) { app.follow_system_theme = false; app.dark = th == 1; look_update(); }
         divider();
-        static const char *const motions[] = { "Follow Windows", "Full", "Reduced" };
+        static const char *const motions[] = { "Follow " W_OS, "Full", "Reduced" };
         int mo = choice("set_motion", "Motion",
                         app.motion == MOTION_SYSTEM
-                            ? "Follow Windows uses Animation effects in Windows Settings > Accessibility > Visual effects."
+                            ? W_MOTION_FROM
                             : app.motion == MOTION_REDUCED
                                   ? "Reduced: panels, menus and indicators change at once, without movement."
-                                  : "Full: panels, menus and indicators move, whatever Windows' setting is.",
+                                  : "Full: panels, menus and indicators move, whatever " W_OS "' setting is.",
                         motions, 3, app.motion);
         if (mo >= 0) { app.motion = mo; app.reduced_motion = app_reduced_motion(); look_update(); }
         divider();
@@ -243,8 +243,8 @@ static void files(void) {
                    "folders are never scanned automatically.", sizes_auto(), true))
             sizes_set_auto(!sizes_auto());
         divider();
-        static const char *const units[] = { "1 KB = 1,000 bytes", "1 KB = 1,024 bytes, as Explorer" };
-        int u = choice("set_units", "Sizes", "Decimal reads 2 TB for a 2 TB drive. Explorer counts in 1,024s.",
+        static const char *const units[] = { "1 KB = 1,000 bytes", "1 KB = 1,024 bytes" };
+        int u = choice("set_units", "Sizes", "Decimal reads 2 TB for a 2 TB drive. " W_COUNTS,
                        units, 2, app.size_binary);
         if (u >= 0) app_size_units(u == 1);
     }
@@ -304,7 +304,7 @@ static void clean_page(void) {
                    "Home shows a Find space button on a drive that is 85% full or more.", home, true))
             db_set_bool("clean.home_button", !home);
         divider();
-        if (action(BARE_ID("set_clean_open"), "Clean", "Find caches, build output and old files that you can move to the Recycle Bin.",
+        if (action(BARE_ID("set_clean_open"), "Clean", "Find caches, build output and old files that you can move to the " W_BIN ".",
                    "Open")) {
             open_ = false;   /* the screen shows in the tab, under no sheet */
             ui_cmd(UC_CLEAN, active_tab());
@@ -313,7 +313,7 @@ static void clean_page(void) {
         int64_t tb = db_get_int("clean.total_bytes", 0), tc = db_get_int("clean.total_cleans", 0);
         char help[200], sz[32];
         fmt_size(sz, sizeof sz, (uint64_t)(tb > 0 ? tb : 0));
-        if (tc > 0) snprintf(help, sizeof help, "%lld %s, %s moved to the Recycle Bin.", (long long)tc, tc == 1 ? "clean" : "cleans", sz);
+        if (tc > 0) snprintf(help, sizeof help, "%lld %s, %s moved to the " W_BIN ".", (long long)tc, tc == 1 ? "clean" : "cleans", sz);
         else snprintf(help, sizeof help, "No clean yet.");
         if (action(BARE_ID("set_clean_hist"), "History of the cleans", help, "Clear") ) {
             db_unset("clean.history");
@@ -361,10 +361,10 @@ static void startup(void) {
             snprintf(help, sizeof help, "%s", next ? "Portable mode starts at the next start of Conqueror."
                                                    : "Portable mode stops at the next start of Conqueror.");
         else if (now)
-            snprintf(help, sizeof help, "The state is in %s. Conqueror writes nothing to the registry or to %%LOCALAPPDATA%%.", data);
+            snprintf(help, sizeof help, "The state is in %s. Conqueror writes %s.", data, W_NOTHING);
         else
             snprintf(help, sizeof help, "Keeps the state in the folder of the program, for a USB drive. Conqueror then "
-                                        "writes nothing to the registry or to %%LOCALAPPDATA%%.");
+                                        "writes %s.", W_NOTHING);
         if (toggle(BARE_ID("set_portable"), "Keep the state next to the program", help, next, true)) {
             const char *arg[1] = { next ? "off" : "on" };
             ui_cmd_run(UC_PORTABLE, active_tab(), arg, 1, NULL, 0);
@@ -385,6 +385,7 @@ static void startup(void) {
         if (toggle(BARE_ID("set_picker"), "Use Conqueror to choose files and folders",
                    "For the file and folder requests of Conqueror itself.", own_picker, !picker_active()))
             db_set_bool("dialogs.conqueror", !own_picker);
+#ifdef _WIN32      /* the dialogs of other apps: docs/notes/file-dialogs.md */
         divider();
         UiFmState ds = ui_dialogs_state();
         bool can = ui_dialogs_possible() || ds != UI_FM_OFF;
@@ -392,7 +393,7 @@ static void startup(void) {
                    !can ? (portable_env() ? "Not available in portable mode, because it writes nothing to the registry."
                                           : "ConquerorDialog.dll isn't next to Conqueror.")
                    : ds == UI_FM_RESET ? "Another program changed this setting. Turn it on again."
-                                       : "Start an open app again to see the change. Apps that run as administrator keep the Windows dialogs.",
+                                       : "Start an open app again to see the change. Apps that run as administrator keep the " W_OS " dialogs.",
                    ds == UI_FM_ON, can))
             ui_dialogs_set(ds != UI_FM_ON);
         if (ds != UI_FM_OFF) {
@@ -403,20 +404,21 @@ static void startup(void) {
                 char *name = u8_dup_w(path_leaf(exe[i]));
                 divider();
                 bare_row(.width = BARE_GROW, .pad = { 10, 12, 10, 12 }, .gap = 16, .align = BARE_CENTER) {
-                    row_text(name ? name : "", failed[i] ? "Uses the Windows dialogs, because the Conqueror dialog failed twice in it."
-                                                         : "Uses the Windows dialogs.");
+                    row_text(name ? name : "", failed[i] ? "Uses the " W_OS " dialogs, because the Conqueror dialog failed twice in it."
+                                                         : "Uses the " W_OS " dialogs.");
                     if (ui_button_named(BARE_IDI("set_dlg_app", (uint32_t)i), 0, "Remove", name, true, false).clicked) drop = i;
                 }
                 free(name);
             }
             if (drop >= 0) ui_dialogs_exclude(exe[drop], false);
             divider();
-            if (action(BARE_ID("set_dlg_add"), "Keep the Windows dialogs in an app", "Choose the program of the app.", "Choose")) {
+            if (action(BARE_ID("set_dlg_add"), "Keep the " W_OS " dialogs in an app", "Choose the program of the app.", "Choose")) {
                 static const PlatFileType types[] = { { L"Programs", L"*.exe" } };
                 wchar_t path[ADDR_MAX];
                 if (picker_one(NULL, false, L"Choose the program", types, 1, path, ADDR_MAX)) ui_dialogs_exclude(path, true);
             }
         }
+#endif
     }
     heading("Default file manager");
     CARD() {   /* ui_fm.c, docs/plans/m14-default-fm.md */
@@ -424,20 +426,21 @@ static void startup(void) {
         if (!fm_ok) {
             bare_row(.width = BARE_GROW, .pad = { 10, 12, 10, 12 }) {
                 row_text("Not available in portable mode",
-                         "Portable mode writes nothing to the registry, so folders from other apps can't open here.");
+                         "Portable mode writes " W_NOTHING_REG ", so folders from other apps can't open here.");
             }
             divider();
         }
         UiFmState st = ui_fm_state(false);
         if (toggle(BARE_ID("set_fm"), "Open folders in Conqueror",
-                   st == UI_FM_RESET ? "Windows reset this setting, so folders open in File Explorer. Turn it on again."
-                                     : "Folders on the desktop and in other apps open here. The Control Panel and the Recycle Bin stay in File Explorer.",
+                   st == UI_FM_RESET ? W_OS " reset this setting, so folders open in " W_FM ". Turn it on again."
+                                     : W_FM_HELP,
                    st == UI_FM_ON, fm_ok))
             ui_cmd(st == UI_FM_ON ? UC_FM_OFF : UC_FM_ON, active_tab());
+#ifdef _WIN32
         divider();
         UiFmState all = ui_fm_state(true);
         if (toggle(BARE_ID("set_fm_all"), "For every user of this PC",
-                   "The same for all accounts. Windows asks for an administrator.", all == UI_FM_ON, fm_ok)) {
+                   "The same for all accounts. " W_OS " asks for an administrator.", all == UI_FM_ON, fm_ok)) {
             const char *arg[1] = { "all" };
             ui_cmd_run(all == UI_FM_ON ? UC_FM_OFF : UC_FM_ON, active_tab(), arg, 1, NULL, 0);
         }
@@ -454,6 +457,7 @@ static void startup(void) {
         if (toggle(BARE_ID("set_fm_jump"), "Folder jump in Open and Save dialogs",
                    "Ctrl+G in an Open or Save dialog of another app goes to the folder you had open here last.", ui_fm_option(2), fm_ok))
             ui_fm_set_option(2, !ui_fm_option(2));
+#endif
     }
 }
 

@@ -332,6 +332,38 @@ int lx_apps_for(const char *mime, LxApp **out) {
     *out = a;
     return n;
 }
+typedef struct All { LxApp *a; int n, cap; } All;
+static bool dir_all(const char *dir, void *user) {
+    All *l = user;
+    char p[PATH_MAX];
+    snprintf(p, sizeof p, "%s/applications", dir);
+    DIR *d = opendir(p);
+    for (struct dirent *e; d && (e = readdir(d)) != NULL; ) {
+        size_t n = strlen(e->d_name);
+        bool have = n < 9 || n >= sizeof l->a->id || strcmp(e->d_name + n - 8, ".desktop");
+        for (int i = 0; i < l->n && !have; i++) have = !strcmp(l->a[i].id, e->d_name);
+        if (have) continue;
+        if (l->n == l->cap) {
+            LxApp *m = realloc(l->a, sizeof *m * (size_t)(l->cap ? l->cap * 2 : 64));
+            if (!m) break;
+            l->a = m;
+            l->cap = l->cap ? l->cap * 2 : 64;
+        }
+        LxApp *a = &l->a[l->n];
+        if (lx_app_read(e->d_name, a) && !a->hidden && strpbrk(a->exec, "%") &&
+            (strstr(a->exec, "%f") || strstr(a->exec, "%F") || strstr(a->exec, "%u") || strstr(a->exec, "%U"))) l->n++;
+    }
+    if (d) closedir(d);
+    return false;
+}
+static int by_name(const void *a, const void *b) { return strcasecmp(((const LxApp *)a)->name, ((const LxApp *)b)->name); }
+int lx_apps_all(LxApp **out) {
+    All l = { 0 };
+    each_data_dir(dir_all, &l);
+    if (l.n) qsort(l.a, (size_t)l.n, sizeof *l.a, by_name);
+    *out = l.a;
+    return l.n;
+}
 bool lx_app_default(const char *mime, LxApp *out) {
     LxApp *a;
     int n = lx_apps_for(mime, &a);

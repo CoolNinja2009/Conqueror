@@ -76,7 +76,7 @@ static int score(const char *label, const char *q) {
         if (k < n) continue;
         if (i == 0) return 1000 - (int)m;
         char before = label[i - 1];
-        if (before == ' ' || before == ':' || before == '(' || before == '\\') return 700 - (int)m;
+        if (before == ' ' || before == ':' || before == '(' || before == PLAT_SEPC) return 700 - (int)m;
         return 500 - (int)m;
     }
     /* the letters in order */
@@ -111,7 +111,7 @@ static void rank(void) {
     P.count = 0;
     P.go[0] = 0;
     /* a folder typed in full */
-    if (P.text[0] && (strchr(P.text, '\\') || strchr(P.text, ':'))) {
+    if (P.text[0] && (strchr(P.text, PLAT_SEPC) || strchr(P.text, ':'))) {
         wchar_t w[ADDR_MAX];
         w_from_u8(w, ADDR_MAX, P.text, -1);
         uint32_t a = plat_attrs(w);

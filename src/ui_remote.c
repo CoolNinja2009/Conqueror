@@ -368,7 +368,7 @@ static void sign_in_sheet(RemoteView *v) {
         BareState fp = bare_input(S.pw, sizeof S.pw, .id = BARE_ID("rm_auth_pw"), .style = &pb, .width = BARE_GROW,
                                   .caret = L.accent, .password = true, .label = "Password");
         if (fu.submitted) bare_focus(BARE_ID("rm_auth_pw"));
-        check_row(BARE_ID("rm_auth_save"), "Remember the password (in Windows Credential Manager)", &S.save);
+        check_row(BARE_ID("rm_auth_save"), "Remember the password (in " W_KEYS ")", &S.save);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool cancel = ui_button(BARE_ID("rm_auth_cancel"), 0, "Cancel", true, false).clicked;
             bool ok = ui_button(BARE_ID("rm_auth_ok"), 0, v->wrong ? "Try again" : "Sign in", S.user[0] != 0, true).clicked ||

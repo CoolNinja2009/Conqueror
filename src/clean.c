@@ -7,6 +7,7 @@
  * standard output to the model under its lock, and keeps the last bytes of standard error. It has no Bare code. All
  * Windows calls go through plat_*. */
 #include "clean.h"
+#include "words.h"
 
 #include "db.h"
 #include "elevate.h"
@@ -1233,7 +1234,7 @@ const char *clean_category_text(const char *code) {
 #define HOLDS_SECRET "It holds keys or passwords."
 #define SYSTEM_FOLDER "It is a system folder."
 #define BLOCK_AFTER "A check after the move failed."
-#define NO_BIN "Windows did not let it go to the Recycle Bin."
+#define NO_BIN W_OS " did not let it go to the " W_BIN "."
 
 static const Text whys[] = {
     {"missing", "It is not there now."},
@@ -1261,14 +1262,14 @@ static const Text whys[] = {
     {"ai_config", "It holds settings of an AI tool."},
     {"root", SYSTEM_FOLDER}, {"system", SYSTEM_FOLDER}, {"own_data", SYSTEM_FOLDER},
     {"not_fixed_drive", "It is not on a fixed drive of this PC."},
-    {"no_recycle_bin", "The Recycle Bin is off for this drive."},
-    {"too_large_for_bin", "It is larger than the Recycle Bin of this drive."},
-    {"bin_full", "The Recycle Bin of this drive has no room for it. Empty the Recycle Bin, then clean again."},
-    {"bin_unknown", "Conqueror could not read the size of the Recycle Bin of this drive."},
+    {"no_recycle_bin", "The " W_BIN " is off for this drive."},
+    {"too_large_for_bin", "It is larger than the " W_BIN " of this drive."},
+    {"bin_full", "The " W_BIN " of this drive has no room for it. Empty the " W_BIN ", then clean again."},
+    {"bin_unknown", "Conqueror could not read the size of the " W_BIN " of this drive."},
     {"permanent_delete", NO_BIN}, {"unexpected_item", NO_BIN},
-    {"path_too_long", "Its path is too long for the Recycle Bin."},
+    {"path_too_long", "Its path is too long for the " W_BIN "."},
     {"no_hold_link", "This drive cannot protect the file during the move."},
-    {"move_failed", "Windows could not move it."},
+    {"move_failed", W_OS " could not move it."},
     {"after_check", BLOCK_AFTER}, {"partial_move", BLOCK_AFTER},
 };
 
@@ -1617,7 +1618,7 @@ static PlatProc *admin_start(CleanRun *r, PlatFile **out_r, PlatFile **in_w, Pro
         if (s < 0 || ended) {
             po->exit_code = ended ? (int)code : -1;
             err_text(po, code == PLAT_ERR_ACCESS_DENIED
-                         ? "Use the administrator rights of your own Windows account. Another account has another Recycle Bin."
+                         ? "Use the administrator rights of your own account. Another account has another " W_BIN "."
                          : "The administrator step ended before the clean. Nothing was moved.");
             plat_proc_free(proc);   /* no kill: it has no pipe, so it ends */
             return NULL;

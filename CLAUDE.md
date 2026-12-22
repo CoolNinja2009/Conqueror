@@ -145,7 +145,7 @@ ctest --test-dir build-msvc -C Release
 - **Add a Windows call.** Declare a `plat_*` function in `src/plat/plat_<area>.h`. Write it in
   `src/plat/win/<area>.c`. The build finds a new file in `src/plat/win/` by itself.
 - **Add saved state.** Read the caller rules in `src/db.h`, then add the table to `src/db.c`.
-- **Add UI text.** Follow `docs/notes/product-voice.md` (rules and terms for all areas). Take the words from the
+- **Add UI text.** Take words that are different on each system from `src/words.h`. Follow `docs/notes/product-voice.md` (rules and terms for all areas). Take the words from the
   wording note of the area in `docs/notes/*-wording.md`. `tools/list_text.ps1` lists the text that is in the code.
 - **Add a setting.** Add it to its section in `src/ui_settings.c`.
 
@@ -184,6 +184,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_settings.c` | The Settings panel (Ctrl+comma) |
 | `ui_history.c` | The Clear history sheet |
 | `util.c` | Strings, UTF-16 and UTF-8, paths, sizes and dates |
+| `words.h` | The words of the UI that are different on each system (Recycle Bin or Trash, shortcut or link), examples of paths |
 | `json.c` | A small JSON reader |
 | `tools/list_text.ps1` | Lists the text that a user reads (string literals of the UI files and the installer), for `docs/notes/product-voice.md` |
 
@@ -393,6 +394,9 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `plat/linux/system.c`, `volumes.c`, `known.c` | Futex, mounts, drives, volume labels and known folders |
 | `plat/linux/watch.c`, `trash.c`, `safety.c`, `http.c` | inotify, the trash, users of a file and pkexec, libcurl |
 | `plat/linux/desktop.c`, `shell.c`, `shell_menu.c`, `launch.c`, `link.c` | MIME types and applications, type names, eject, open, links |
+| `plat/linux/apps.c`, `ui_props.c`, `ui_props.h` | Properties with permissions, and Open with (Linux only) |
+| `plat/plat_font.h`, `plat/linux/font.c`, `plat/win/font.c` | Installed fonts and the icon font of Linux |
+| `tools/linux/make_icon_font.py`, `res/icons-linux.ttf` | The icon font from Fluent UI System Icons. A new icon needs a row in the script |
 | `plat/linux/image.c`, `typeicon.c`, `appdata.c` | Pictures, own type icons and the data in the program |
 | `plat/linux/media.c`, `quick.c`, `hotkey.c`, `fm.c` | Media lengths, sound, EXIF and tags, hotkeys, default file manager |
 | `plat/sdl/clip.c`, `dnd.c`, `window.c` | Clipboard, drops and the window, through SDL3 |

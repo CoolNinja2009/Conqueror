@@ -1056,7 +1056,7 @@ static void ignore_line(Buf *b, const wchar_t *rel, int len, bool dir) {
     buf_putc(b, '/');
     for (int i = 0; i < n; i++) {
         char c = u8[i];
-        if (c == '\\') { buf_putc(b, '/'); continue; }
+        if (c == PLAT_SEPC) { buf_putc(b, '/'); continue; }
         if (strchr("*?[]{}!#\\", c) || (c == ' ' && i == n - 1)) buf_putc(b, '\\');
         buf_putc(b, c);
     }

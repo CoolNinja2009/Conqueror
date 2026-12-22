@@ -103,6 +103,13 @@ static void shell_cmdline(wchar_t *out, int cap) {
         snprintf(T.shell_name, sizeof T.shell_name, "%s", T.powershell ? "PowerShell" : "Shell");
         return;
     }
+#ifndef _WIN32
+    int k = 0;
+    out[0] = 0;
+    if (plat_env_get(PL("SHELL"), v, countof(v)) <= 0 || plat_attrs(v) == PLAT_ATTR_INVALID) wcscpy(v, L"/bin/sh");
+    win_arg_append(out, cap, &k, v);
+    u8_from_w(T.shell_name, sizeof T.shell_name, path_leaf(v), -1);
+#else
     wchar_t sys[ADDR_MAX], ps[ADDR_MAX];
     if (plat_system_dir(sys, ADDR_MAX) && path_join(ps, ADDR_MAX, sys, L"WindowsPowerShell" PLAT_SEPW L"v1.0" PLAT_SEPW L"powershell.exe") &&
         plat_attrs(ps) != PLAT_ATTR_INVALID) {
@@ -119,6 +126,7 @@ static void shell_cmdline(wchar_t *out, int cap) {
     if (plat_env_get(PL("ComSpec"), v, countof(v)) > 0) win_arg_append(out, cap, &n, v);
     else wcscpy(out, L"cmd.exe");
     snprintf(T.shell_name, sizeof T.shell_name, "Command Prompt");
+#endif
 }
 
 /* Ends the shell and the reader; the model stays (its text shows until a restart). */
@@ -153,8 +161,7 @@ static bool pty_start(void) {
     T.err[0] = 0;
     T.exited = false;
     if (!plat_pty_supported()) {
-        snprintf(T.err, sizeof T.err, "This version of Windows has no pseudo console. Windows 10 version 1809 and later "
-                                      "have it.");
+        snprintf(T.err, sizeof T.err, W_NO_PTY);
         return false;
     }
     int cols = T.want_cols > 0 ? T.want_cols : 100, rows = T.want_rows > 0 ? T.want_rows : 20;
@@ -440,6 +447,17 @@ static void follow_tab(void) {
     char p[ADDR_MAX * 3], cmd[ADDR_MAX * 6 + 64];
     u8_from_w(p, sizeof p, t->path, -1);
     int k = 0;
+#ifndef _WIN32
+    /* Ctrl+U removes what is typed. Single quotes, and each quote in the path outside them. The terminal acts on control
+     * characters, so the shell does not follow to a path that has one. */
+    for (const char *c = p; *c; c++) if ((unsigned char)*c < 32 || *c == 127) return;
+    k = snprintf(cmd, sizeof cmd, "\x15 cd -- '");
+    for (const char *c = p; *c && k < (int)sizeof cmd - 8; c++) {
+        if (*c == '\'') k += snprintf(cmd + k, sizeof cmd - (size_t)k, "'\\''");
+        else cmd[k++] = *c;
+    }
+    k += snprintf(cmd + k, sizeof cmd - (size_t)k, "'\r");
+#else
     if (T.powershell) {   /* single quotes, with each quote doubled */
         k = snprintf(cmd, sizeof cmd, "\x1bSet-Location -LiteralPath '");
         for (const char *c = p; *c && k < (int)sizeof cmd - 8; c++) {
@@ -450,6 +468,7 @@ static void follow_tab(void) {
     } else {
         k = snprintf(cmd, sizeof cmd, "\x1b" "cd /d \"%s\"\r", p);
     }
+#endif
     send(cmd, k);
 }
 
@@ -558,7 +577,7 @@ static void do_paste(void) { paste(); T.focus_next = true; }
 static void do_clear(void) {
     if (!T.term) return;
     term_clear(T.term);
-    send_str(T.powershell ? "\x1b" "Clear-Host\r" : "\x1b" "cls\r");
+    send_str(PLAT_SEPC == '/' ? "\x0c" : T.powershell ? "\x1b" "Clear-Host\r" : "\x1b" "cls\r");   /* Ctrl+L in a Linux shell */
     T.has_sel = false;
     T.focus_next = true;
 }

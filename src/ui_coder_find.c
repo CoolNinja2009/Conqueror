@@ -790,7 +790,7 @@ static const char *fail_reason(const EdReplaceResult *r) {
     case PLAT_ERR_WRITE_PROTECT: return "the drive is read-only";
     case PLAT_ERR_DISK_FULL: case PLAT_ERR_HANDLE_DISK_FULL: return "the disk is full";
     case PLAT_ERR_NOT_ENOUGH_MEMORY: return "there is not enough memory";
-    default: return "Windows refused the write";
+    default: return W_OS " refused the write";
     }
 }
 

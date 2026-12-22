@@ -226,6 +226,16 @@ static int same_folder(void) {
 }
 
 void ui_open_terminal(const wchar_t *dir) {
+#ifndef _WIN32
+    wchar_t sh[ADDR_MAX], cmd[ADDR_MAX + 8];
+    int k = 0;
+    if (plat_env_get(PL("SHELL"), sh, ADDR_MAX) <= 0 || plat_attrs(sh) == PLAT_ATTR_INVALID) wcscpy(sh, L"/bin/sh");
+    cmd[0] = 0;
+    win_arg_append(cmd, ADDR_MAX + 8, &k, sh);
+    PlatProc *p = plat_proc_start(&(PlatProcSpec){ .cmdline = cmd, .cwd = dir, .flags = PLAT_PROC_NEW_CONSOLE });
+    if (!p) app_toast("No terminal app was found. Set its name in the variable TERMINAL.");
+    plat_proc_free(p);
+#else
     /* Windows Terminal when it's there, else Command Prompt; both start in the folder */
     wchar_t args[ADDR_MAX + 16];
     int n = 0;   /* Windows quoting: a path that ends in a backslash ("C:\") keeps its closing quote */
@@ -237,6 +247,7 @@ void ui_open_terminal(const wchar_t *dir) {
     if (plat_ui_shell_open(NULL, L"wt.exe", args, dir, true)) return;
     if (!plat_ui_shell_open(NULL, L"cmd.exe", NULL, dir, true))
         app_toast("Couldn't open a terminal here");
+#endif
 }
 
 /* The shell's own menu, a frame after ours has gone. */
@@ -254,7 +265,7 @@ static void run_native(void) {
         r = shell_menu_show(NULL, (const wchar_t *const *)paths, same_folder());
     }
     if (r == SHELL_MENU_RENAME && k == CTX_ITEMS) ui_ops_rename(t);
-    else if (r == SHELL_MENU_FAILED) app_toast("The Windows menu isn't available for this item");
+    else if (r == SHELL_MENU_FAILED) app_toast("The " W_OS " menu isn't available for this item");
 }
 
 /* ---- drawing ----------------------------------------------------------------------------------------------- */
@@ -469,9 +480,9 @@ static void items_menu(Tab *t) {
         if (row("tree_delperm", IC_DELETE, "Delete permanently", "Shift+Del", true)) action = UC_DELETE_PERMANENT;
         if (!C.path_dir && row("tree_hash", IC_LOCK, "Hashes", "", true)) action = UC_HASH;
         if (!C.path_dir && row("tree_inuse", IC_LOCK, "Show what uses it", "", true)) action = UC_IN_USE;
-        if (row("tree_versions", IC_HISTORY, "Previous versions", "", true)) action = UC_VERSIONS;
+        if (ui_cmd_here(UC_VERSIONS) && row("tree_versions", IC_HISTORY, "Previous versions", "", true)) action = UC_VERSIONS;
         if (row("tree_props", IC_INFO, "Properties", "Alt+Enter", true)) action = UC_PROPERTIES;
-        if (row("tree_more", IC_MORE, "Show more options", "", true)) { C.native = CTX_PATH; close_menu(); }
+        if (ui_cmd_here(UC_MORE) && row("tree_more", IC_MORE, "Show more options", "", true)) { C.native = CTX_PATH; close_menu(); }
         if (action) { close_menu(); ui_cmd_on(action, t, one, 1); }
         return;
     }
@@ -736,7 +747,7 @@ static void items_menu(Tab *t) {
         return;
     }
     if (n > 0 && (!t || (!t->arc && !t->remote)) && !rpath_is_remote(paths[0]) &&
-        row("cx_lnk", IC_LINK, n > 1 ? "Create shortcuts" : "Create shortcut", "", true)) {
+        row("cx_lnk", IC_LINK, n > 1 ? "Create " W_SHORTCUT "s" : "Create " W_SHORTCUT, "", true)) {
         close_menu();
         ui_cmd_on(UC_SHORTCUT_CREATE, t, (const wchar_t *const *)paths, n);
         return;
@@ -778,7 +789,7 @@ static void items_menu(Tab *t) {
             ui_cmd_on(UC_IN_USE, t, (const wchar_t *const *)paths, 1);
             return;
         }
-        if (n == 1 && row("cx_versions", IC_HISTORY, "Previous versions", "", true)) {
+        if (n == 1 && ui_cmd_here(UC_VERSIONS) && row("cx_versions", IC_HISTORY, "Previous versions", "", true)) {
             close_menu();
             ui_cmd_on(UC_VERSIONS, t, (const wchar_t *const *)paths, 1);
             return;
@@ -816,6 +827,7 @@ static void items_menu(Tab *t) {
             row_indent = 0;
         }
     }
+    if (!ui_cmd_here(UC_MORE)) return;
     sep();
     if (row("cx_more", IC_MORE, "Show more options", C.kind == CTX_ITEMS ? "Shift+F10" : "", n > 0)) {
         C.native = C.kind;
@@ -842,7 +854,7 @@ static void space_menu(Tab *t) {
     if (row("cx_new", IC_ADD, "New folder", "Ctrl+Shift+N", ui_ops_can_new(t))) { close_menu(); ui_cmd(UC_NEW_FOLDER, t); return; }
     if (row("cx_new_txt", IC_DOC, "New text document", "", ui_ops_can_new(t))) { close_menu(); ui_ops_new_text_file(t); return; }
     if (row("cx_paste", IC_PASTE, "Paste", "Ctrl+V", ui_xfer_can_paste(t))) { close_menu(); ui_cmd(UC_PASTE, t); return; }
-    if (!t->remote && clip_has_files() && row("cx_paste_lnk", IC_LINK, "Paste shortcut", "", t->path != NULL)) {
+    if (!t->remote && clip_has_files() && row("cx_paste_lnk", IC_LINK, "Paste " W_SHORTCUT, "", t->path != NULL)) {
         close_menu();
         ui_cmd(UC_SHORTCUT_PASTE, t);
         return;
@@ -898,6 +910,7 @@ static void space_menu(Tab *t) {
     }
     if (row("cx_filter", IC_FILTER, "Filter this folder", "Ctrl+I", tab_lists(t))) { close_menu(); ui_cmd(UC_FILTER, t); return; }
     if (row("cx_prop", IC_INFO, "Properties", "", t->path != NULL)) { close_menu(); ui_cmd(UC_FOLDER_PROPERTIES, t); return; }
+    if (!ui_cmd_here(UC_MORE)) return;
     sep();
     if (row("cx_more", IC_MORE, "Show more options", "", t->path != NULL)) {
         C.native = CTX_SPACE;

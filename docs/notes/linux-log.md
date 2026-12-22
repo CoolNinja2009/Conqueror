@@ -5,8 +5,8 @@ the points for the owner. A session that continues the work reads this file firs
 
 ## State
 
-- Last finished step: all of `src/plat/` has a Linux part, and `Conqueror` links in the VM (phase 2, not yet all tests).
-- Next step: the headless tests on Linux, then the first window (phase 3).
+- Last finished step: phase 3, the app starts and navigates on Linux.
+- Next step: phase 4, the daily work (file operations, clipboard, drives).
 
 ## Work folders
 
@@ -73,6 +73,23 @@ the points for the owner. A session that continues the work reads this file firs
 34. A lock is `flock`: a writer without write sharing takes an exclusive lock, a reader takes a shared lock. Other programs
     do not see it, and it never stops a delete or a move.
 35. The tests can mark lines that the path converter must not change ("test-text: off" and "test-text: on").
+36. The icons of the window come from `res/icons-linux.ttf`. `tools/linux/make_icon_font.py` makes it from Fluent UI System
+    Icons (MIT, commit `acc9fdaa`). A new icon in the app needs a row in that script.
+37. The platform area "font" finds installed fonts with fontconfig, which it loads at run time. It gives one font for each
+    block of 256 characters that Inter does not have.
+38. `src/words.h` has the words that are different on each system: "Trash", "Computer", "link". The Windows text is the same
+    as before. Examples of paths come from there too.
+39. The platform area "apps" and `src/ui_props.c` give two sheets that Windows has in its shell: Properties (with the
+    permissions) and "Open with".
+40. The menus on Linux do not have: more options, the shell prompt, Share, previous versions and the two cloud actions. The
+    settings do not have: dialogs of other apps, all users, the capture of Explorer windows, the notification area and the
+    folder jump.
+41. The terminal pane starts `$SHELL`. "Follow folder" does not go to a path with control characters.
+42. A name with control characters or wrong bytes shows a replacement character. The name on the disk does not change.
+43. A captured picture needs no X server: SDL has an "offscreen" driver, and lavapipe draws.
+44. One thread closes the folder watches: the kernel can need 0.6 seconds to close one, and the window must not wait.
+45. `check_plat` counts the lines with a fixed backslash in each file, against a list. A new one stops the build.
+46. The tests in the VM run while a loop with low priority keeps its CPUs awake (see "The clock of the VM").
 
 ## Gates
 
@@ -92,20 +109,42 @@ the points for the owner. A session that continues the work reads this file firs
 - All programs build except `ConquerorPlayer`: its window functions come in phase 7.
 - `ctest`: 57 of 58 tests passed. `clean_run` is skipped after 75 correct checks, because `ravager` is not built yet.
 - Windows after the same changes: 65 of 65 tests passed.
-- The timers of the VM wake up to 0.5 seconds late (measured with a small program that only sleeps). So a test with a short
-  limit can fail there. `rules` failed for this reason in 1 of 48 runs. `engine_folder_settle` now waits longer.
+- `rules` failed in 1 of 48 runs. See "The clock of the VM".
 - Faults that the tests found, now corrected: characters above U+FFFF in the editor, a missing end mark in the text
   conversion, a crash in `plat_file_attr_tag`, the search index for `/`, and an empty hidden folder that an export left
   when it could not write to the target folder.
 
 ### Phase 0, in the VM
 
-- Bare builds, and 23 of 23 Bare tests passed. The capture under Xvfb waits for the end of the package setup.
+- Bare builds, and 23 of 23 Bare tests passed.
+- The package setup ended without an error. The VM started again with the new kernel (7.3.9), and the disk has 58 GB.
+- `podman run --rm debian:12 true` gave exit code 0.
+
+### Phase 3, in the VM (22 December 2026)
+
+- Seen in captures and correct: Home, Details, Thumbnails, Tree, Settings, Ctrl+K, Nexus (Home and a folder), Normal (dark
+  and light), the terminal pane, the right-click menu, Properties and "Open with".
+- Navigation, seen in captures: an empty folder, a nested folder, a typed path that is not there, a start with a missing
+  path (it shows Home), Back and Up. Names with a line break, a wrong byte, Cyrillic and Japanese are correct.
+- A folder with 100,000 files: the first rows after 90 to 94 ms, all rows after 179 to 192 ms (three runs of `test_linux`
+  with `CONQUEROR_BIG_DIR`).
+- `ctest`: 58 of 58 tests passed or skipped (`clean_run` waits for `ravager`).
+- With ASan and UBSan: see phase 3 below in this list.
+- Faults that the tests found, now corrected: a rename could show as "added" when the reader was between its two events,
+  and the window could wait 0.6 seconds when it left a folder.
+
+### The clock of the VM
+
+An idle CPU of this VM can wake late. A small program without code of Conqueror measured timers that were up to 192 ms late,
+and test copies side by side lost up to one second. The timers are exact (at most 11 ms late) while the CPUs have work. With
+CPUs that stay awake, 45 of 45 copies of `edwatch` and `rules` passed. Without that, about one of four failed. So this is a
+property of the VM.
 
 ## Gaps
 
 - `plat_path_from_id`: Linux has no call for this. The editor follows a renamed file by the names in the folder watch.
 - Preview handlers, the shell menu, previous versions, cloud marks: Linux has no such service.
+- Emoji have no picture: Bare draws outline fonts only, and the emoji fonts of Linux have pictures.
 - TIFF pictures: Conqueror reads their size, but it does not show them.
 - Metadata of PNG, TIFF and WebP pictures cannot be changed.
 

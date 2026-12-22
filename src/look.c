@@ -20,6 +20,7 @@
  * the shapes and drops the desktop behind them. */
 #include "app.h"
 #include "db.h"
+#include "plat/plat_font.h"
 #include "ui_theme.h"
 
 #include <math.h>
@@ -32,8 +33,7 @@
 static bool inter_has(uint32_t c) {
     return c < 0x100 || c == 0x131 || c == 0x152 || c == 0x153 || c == 0x2BB || c == 0x2BC || c == 0x2C6 ||
            c == 0x2DA || c == 0x2DC || (c >= 0x2000 && c <= 0x206F) || c == 0x2074 || c == 0x20AC || c == 0x2122 ||
-           (c >= 0x2190 && c <= 0x2193) || c == 0x2212 || c == 0x2215 || c == 0x2713 || c == 0x2715 || c == 0xFEFF ||
-           c == 0xFFFD;
+           (c >= 0x2190 && c <= 0x2193) || c == 0x2212 || c == 0x2215 || c == 0x2713 || c == 0x2715 || c == 0xFEFF;
 }
 
 static bool is_hangul(uint32_t c) { return (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F) || (c >= 0xAC00 && c <= 0xD7AF); }
@@ -51,24 +51,61 @@ static BareFont fallback(BareFont *slot, const wchar_t *r, const wchar_t *s, con
     return *slot == (BareFont)-1 ? 0 : *slot;
 }
 
+/* The font that the system prefers for a character (Linux). A font can draw the whole block of the character, so one
+ * font is kept for each block of 256 characters. */
+static BareFont system_fallback(uint32_t c) {
+    static struct { uint32_t block; BareFont font; } cache[32];
+    static struct { wchar_t path[PLAT_PATH_MAX]; BareFont font; } loaded[12];
+    static int n, nl;
+    for (int i = 0; i < n; i++) if (cache[i].block == c >> 8) return cache[i].font;
+    if (n == (int)countof(cache)) return 0;
+    wchar_t path[PLAT_PATH_MAX];
+    BareFont f = 0;
+    if (plat_font_for_char(c, false, path, PLAT_PATH_MAX)) {
+        int k = 0;
+        while (k < nl && wcscmp(loaded[k].path, path)) k++;
+        if (k < nl) f = loaded[k].font;
+        else if (nl < (int)countof(loaded)) {
+            char u8[PLAT_PATH_MAX * 3];
+            u8_from_w(u8, sizeof u8, path, -1);
+            f = bare_font_load(u8);
+            wchar_t bold[PLAT_PATH_MAX];
+            if (f && plat_font_for_char(c, true, bold, PLAT_PATH_MAX) && wcscmp(bold, path)) {
+                u8_from_w(u8, sizeof u8, bold, -1);
+                BareFont b = bare_font_load(u8);
+                if (b) bare_font_add_face(f, b, BARE_BOLD, false);
+            }
+            wcscpy(loaded[nl].path, path);
+            loaded[nl++].font = f;
+        }
+    }
+    cache[n].block = c >> 8;
+    return cache[n++].font = f;
+}
+
 BareFont ui_text_font(BareFont font, const char *text) {
     if (font != app.font && font != app.display) return font;   /* icons, mono, or a font chosen on purpose */
     if (!text) return font;
     bool other = false, cjk = false, hangul = false;
+    uint32_t miss = 0;      /* the first character of the most special script */
     for (const unsigned char *p = (const unsigned char *)text; *p;) {
         uint32_t c = *p;
         int n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
         if (n > 1) {
             c &= 0x3F >> (n - 1);
-            for (int i = 1; i < n && (p[i] & 0xC0) == 0x80; i++) c = (c << 6) | (p[i] & 0x3F);
+            int i = 1;
+            for (; i < n && (p[i] & 0xC0) == 0x80; i++) c = (c << 6) | (p[i] & 0x3F);
+            if (i < n || *p < 0xC2) { c = 0xFFFD; n = i; }   /* not UTF-8 */
         }
         for (int i = 0; i < n && *p; i++) p++;
         if (inter_has(c)) continue;
+        if (!miss || (!cjk && !hangul && (is_cjk(c) || is_hangul(c)))) miss = c;
         if (is_hangul(c)) hangul = true;
         else if (is_cjk(c)) cjk = true;
         else other = true;
     }
-    BareFont f = 0;
+    BareFont f = miss ? system_fallback(miss) : 0;
+    if (f) return f;
     if (hangul) f = fallback(&app.hangul, L"malgun.ttf", NULL, L"malgunbd.ttf");
     else if (cjk) f = fallback(&app.cjk, L"msyh.ttc", NULL, L"msyhbd.ttc");
     else if (other) f = fallback(&app.wide, L"segoeui.ttf", L"seguisb.ttf", L"segoeuib.ttf");

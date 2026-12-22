@@ -234,10 +234,10 @@ static void finish(VeditExportState s, const VeditResult *r) {
     char name[256] = "";
     if (r->done_path[0]) u8_from_w(name, sizeof name, path_leaf(r->done_path), -1);
     if (s == VEDIT_EXPORT_DONE && r->replaced && r->original_deleted) {
-        app_toast("Replaced %s. The original was too large for the Recycle Bin, and it was deleted.", name);
+        app_toast("Replaced %s. The original was too large for the " W_BIN ", and it was deleted.", name);
     } else if (s == VEDIT_EXPORT_DONE && r->replaced && r->recycled[0]) {
         ui_undo_replace(r->done_path, r->recycled, name);
-        app_toast("Replaced %s. The original is in the Recycle Bin.", name);
+        app_toast("Replaced %s. The original is in the " W_BIN ".", name);
         app.toast_undo = ui_undo_available();
         if (app.toast_undo) bare_wake_in(6.2f);
     } else if (s == VEDIT_EXPORT_DONE) {

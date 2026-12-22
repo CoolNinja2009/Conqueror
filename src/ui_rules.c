@@ -433,7 +433,7 @@ static void call_build(const ScriptCall *c, Step *s) {
     for (int i = 0; i < c->argc; i++) {
         const char *w = c->argv[i] ? c->argv[i] : "";
         if (!_stricmp(w, "permanent")) {
-            call_fail(s, "%s", "A script can't delete items permanently. They go to the Recycle Bin.");
+            call_fail(s, "%s", "A script can't delete items permanently. They go to the " W_BIN ".");
             continue;
         }
         Role ro = role_of(d->id, i, false);
@@ -441,7 +441,7 @@ static void call_build(const ScriptCall *c, Step *s) {
             if (s->argc < CMD_MAX_ARGS) s->argv[s->argc++] = _strdup(w);
             continue;
         }
-        if (!full_u8(w)) { call_fail(s, "\"%s\" must be a full path, such as C:\\Data.", w); continue; }
+        if (!full_u8(w)) { call_fail(s, "\"%s\" must be a full path, such as " W_EX_DATA ".", w); continue; }
         if (ro == ROLE_ITEM) {
             if (!step_path(s, w)) call_fail(s, "\"%s\" isn't a full path.", w);
             continue;
@@ -505,7 +505,7 @@ static void dry_step(const Step *s) {
     case UC_DELETE:
         for (int k = 0; k < s->n; k++) {
             u8_from_w(a, sizeof a, path_leaf(s->paths[k]), -1);
-            dry_line("Put %s in the Recycle Bin", a);
+            dry_line("Put %s in the " W_BIN, a);
         }
         break;
     case UC_TAB_NEW:
@@ -520,10 +520,10 @@ static void dry_step(const Step *s) {
         b[0] = 0;
         for (int k = 0; k < s->argc && n < (int)sizeof b; k++) n += snprintf(b + n, sizeof b - (size_t)n, "%s%s", k ? " " : "", s->argv[k]);
         if (s->id == UC_NOTIFY) dry_line("Show the message \"%s\"", b);
-        else if (s->id == UC_CLEAN_SAFE && b[0]) dry_line("Move the safe items in %s to the Recycle Bin", b);
-        else if (s->id == UC_CLEAN_SAFE) dry_line("Move the safe items of this PC to the Recycle Bin");
-        else if (s->id == UC_CLEAN_AUTO && s->argc > 1) dry_line("Move the safe items of the level %s in %s to the Recycle Bin", s->argv[0], s->argv[1]);
-        else if (s->id == UC_CLEAN_AUTO && s->argc > 0) dry_line("Move the safe items of the level %s on this PC to the Recycle Bin", s->argv[0]);
+        else if (s->id == UC_CLEAN_SAFE && b[0]) dry_line("Move the safe items in %s to the " W_BIN, b);
+        else if (s->id == UC_CLEAN_SAFE) dry_line("Move the safe items of this PC to the " W_BIN);
+        else if (s->id == UC_CLEAN_AUTO && s->argc > 1) dry_line("Move the safe items of the level %s in %s to the " W_BIN, s->argv[0], s->argv[1]);
+        else if (s->id == UC_CLEAN_AUTO && s->argc > 0) dry_line("Move the safe items of the level %s on this PC to the " W_BIN, s->argv[0]);
         else dry_line("Run %s %s", s->verb, b);
         break;
     }
@@ -658,7 +658,7 @@ static void finish(void) {
         if (R.moved) n += snprintf(msg + n, sizeof msg - (size_t)n, "%sMoved %d %s", n ? ". " : "", R.moved, items_word(R.moved));
         if (R.copied) n += snprintf(msg + n, sizeof msg - (size_t)n, "%sCopied %d %s", n ? ". " : "", R.copied, items_word(R.copied));
         if (R.deleted)
-            n += snprintf(msg + n, sizeof msg - (size_t)n, "%sPut %d %s in the Recycle Bin", n ? ". " : "", R.deleted, items_word(R.deleted));
+            n += snprintf(msg + n, sizeof msg - (size_t)n, "%sPut %d %s in the " W_BIN, n ? ". " : "", R.deleted, items_word(R.deleted));
         if (R.skipped) n += snprintf(msg + n, sizeof msg - (size_t)n, "%sSkipped %d %s", n ? ". " : "", R.skipped, items_word(R.skipped));
         if (!n) snprintf(msg, sizeof msg, "Done");
     }
@@ -678,7 +678,7 @@ static void finish(void) {
         if (R.moved) n += snprintf(t + n, sizeof t - (size_t)n, "%smoved %d %s", parts++ ? " and " : "", R.moved, items_word(R.moved));
         if (R.copied) n += snprintf(t + n, sizeof t - (size_t)n, "%scopied %d %s", parts++ ? " and " : "", R.copied, items_word(R.copied));
         if (R.deleted)
-            n += snprintf(t + n, sizeof t - (size_t)n, "%sput %d %s in the Recycle Bin", parts++ ? " and " : "", R.deleted, items_word(R.deleted));
+            n += snprintf(t + n, sizeof t - (size_t)n, "%sput %d %s in the " W_BIN, parts++ ? " and " : "", R.deleted, items_word(R.deleted));
         if (!parts) n += snprintf(t + n, sizeof t - (size_t)n, "changed no items");
         n += snprintf(t + n, sizeof t - (size_t)n, ".");
         if (R.skipped) n += snprintf(t + n, sizeof t - (size_t)n, " %d skipped.", R.skipped);
@@ -1410,7 +1410,7 @@ bool ui_rules_new(void) {
     }
     if (!free_name) { app_toast("Couldn't find a free name in the rules folder."); return false; }
     uint32_t e = ops_new_text(dir, name, new_rule_text);
-    if (e) { app_toast("Couldn't make the rules file (Windows error 0x%08X).", e); return false; }
+    if (e) { app_toast("Couldn't make the rules file (" W_ERROR " 0x%08X).", e); return false; }
     char u8[64];
     u8_from_w(u8, sizeof u8, name, -1);
     rules_mark_created(u8);
@@ -1436,7 +1436,7 @@ bool ui_rules_new_clean(const wchar_t *folder, const char *level) {
     }
     if (!free_name) { app_toast("Couldn't find a free name in the rules folder."); return false; }
     /* the folder in a YAML string in double quotes: \ for each \, and a command word in \" when it has a space */
-    char f8[ADDR_MAX * 3] = "", esc[ADDR_MAX * 6] = "", leaf[NAME_MAX_U8] = "This PC";
+    char f8[ADDR_MAX * 3] = "", esc[ADDR_MAX * 6] = "", leaf[NAME_MAX_U8] = W_PC;
     if (folder && folder[0]) {
         u8_from_w(f8, sizeof f8, folder, -1);
         size_t k = 0;
@@ -1453,7 +1453,7 @@ bool ui_rules_new_clean(const wchar_t *folder, const char *level) {
     }
     char text[ADDR_MAX * 8];
     snprintf(text, sizeof text,
-             "# Made by the Clean screen. Each Sunday at 10:00 it moves the safe items of the level %s to the Recycle Bin.\r\n"
+             "# Made by the Clean screen. Each Sunday at 10:00 it moves the safe items of the level %s to the " W_BIN ".\r\n"
              "# It never moves a \"Review first\" item. Before its first run, Conqueror shows what it will do. Undo puts the items back.\r\n"
              "name: Clean %s every week\r\n"
              "enabled: true\r\n"
@@ -1466,7 +1466,7 @@ bool ui_rules_new_clean(const wchar_t *folder, const char *level) {
     if (!wt) return false;
     uint32_t e = ops_new_text(dir, name, wt);
     free(wt);
-    if (e) { app_toast("Couldn't make the rules file (Windows error 0x%08X).", e); return false; }
+    if (e) { app_toast("Couldn't make the rules file (" W_ERROR " 0x%08X).", e); return false; }
     char u8[64];
     u8_from_w(u8, sizeof u8, name, -1);
     rules_mark_created(u8);
@@ -1535,8 +1535,8 @@ static void hk_remove_all(void) {
 
 static const char *hk_error_text(PlatErr e) {
     if (e == PLAT_ERR_HOTKEY_ALREADY_REGISTERED) return "Another program uses this hotkey.";
-    if (e == PLAT_ERR_INVALID_PARAMETER) return "Windows can't use this hotkey.";
-    return "Windows can't set this hotkey.";
+    if (e == PLAT_ERR_INVALID_PARAMETER) return W_OS " can't use this hotkey.";
+    return W_OS " can't set this hotkey.";
 }
 
 static bool hk_in(const HkFail *list, int n, const char *file, const char *name) {
@@ -1567,7 +1567,7 @@ static void hk_sync(void) {
             const char *why = NULL;
             if (!H.h) H.h = plat_hotkeys_start(hk_fired, NULL);
             if (!H.h) {
-                why = "Windows can't set hotkeys now.";
+                why = W_OS " can't set hotkeys now.";
             } else if (H.n >= HK_MAX) {
                 why = "Conqueror can set 64 hotkeys at most.";
             } else {

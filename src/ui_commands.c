@@ -11,6 +11,7 @@
 #include "arcview.h"
 #include "ui_rules.h"
 #include "ui_net.h"
+#include "ui_props.h"
 #include "ui_tags.h"
 #include "ui_fm.h"
 #include "ui_quick.h"
@@ -74,14 +75,14 @@ static const CmdDef table[] = {
     { UC_WINDOW_NEW, "window", "new", "New window", "Opens a new window at this folder, or at the folder you name.", "Ctrl+N", IC_OPEN, 0,
       { FOLDER_OPT("folder") }, 1 },
     { UC_FULLSCREEN, "window", "full", "Full screen", "Shows the window on the whole screen, or as it was.", "F11", IC_VIEW, 0, { { 0 } }, 0 },
-    { UC_SHORTCUT_CREATE, "shortcut", "create", "Create shortcut", "Makes a shortcut to each selected item, next to it.", "", IC_LINK, CHG,
+    { UC_SHORTCUT_CREATE, "shortcut", "create", "Create " W_SHORTCUT, "Makes a " W_SHORTCUT " to each selected item, next to it.", "", IC_LINK, CHG,
       { { 0 } }, 0 },
-    { UC_SHORTCUT_PASTE, "shortcut", "paste", "Paste shortcut", "Makes shortcuts here to the files on the clipboard.", "", IC_LINK, CHG,
+    { UC_SHORTCUT_PASTE, "shortcut", "paste", "Paste " W_SHORTCUT, "Makes " W_SHORTCUT "s here to the files on the clipboard.", "", IC_LINK, CHG,
       { { 0 } }, 0 },
     { UC_DRIVE_EJECT, "drive", "eject", "Eject", "Ejects a removable drive or disc, so you can remove it safely.", "", IC_DRIVE, 0,
       { FOLDER_OPT("drive") }, 1 },
     { UC_GO_HOME, "go", "home", "Go Home", "Shows Home.", "", IC_HOME, 0, { { 0 } }, 0 },
-    { UC_GO_PC, "go", "pc", "Go to This PC", "Shows This PC.", "", IC_PC, 0, { { 0 } }, 0 },
+    { UC_GO_PC, "go", "pc", "Go to " W_PC, "Shows " W_PC ".", "", IC_PC, 0, { { 0 } }, 0 },
     { UC_GO_UP, "go", "up", "Go up", "Opens the folder that contains this folder.", "Alt+Up", IC_UP, 0, { { 0 } }, 0 },
     { UC_GO_BACK, "go", "back", "Go back", "Goes back one place in the history of the tab.", "Alt+Left", IC_BACK, 0, { { 0 } }, 0 },
     { UC_GO_FORWARD, "go", "forward", "Go forward", "Goes forward one place in the history of the tab.", "Alt+Right", IC_FORWARD, 0, { { 0 } }, 0 },
@@ -101,7 +102,7 @@ static const CmdDef table[] = {
     { UC_TERMINAL, "terminal", NULL, "Open in Terminal", "Opens a terminal in this folder, or in the folder you name.", "", IC_CMD, 0,
       { FOLDER_OPT("folder") }, 1 },
     { UC_PROMPT, "prompt", NULL, "Open Command Prompt here", "Opens a Command Prompt in this folder.", "", IC_CMD, 0, { { 0 } }, 0 },
-    { UC_MORE, "more", NULL, "Show more options", "Shows the Windows menu for the selection, or for this folder.", "Shift+F10", IC_MORE, SEL,
+    { UC_MORE, "more", NULL, "Show more options", "Shows the " W_OS " menu for the selection, or for this folder.", "Shift+F10", IC_MORE, SEL,
       { { 0 } }, 0 },
     { UC_CUT, "clip", "cut", "Cut", "Puts the selection on the clipboard, to move it.", "Ctrl+X", IC_CUT, SEL, { { 0 } }, 0 },
     { UC_COPY, "clip", "copy", "Copy", "Puts the selection on the clipboard, to copy it.", "Ctrl+C", IC_COPY, SEL, { { 0 } }, 0 },
@@ -109,7 +110,7 @@ static const CmdDef table[] = {
     { UC_UNDO, "undo", NULL, "Undo", "Undoes the last change to files.", "Ctrl+Z", IC_BACK, CHG, { { 0 } }, 0 },
     { UC_NEW_FOLDER, "new", "folder", "New folder", "Makes a new folder here and lets you name it.", "Ctrl+Shift+N", IC_FOLDER, CHG, { { 0 } }, 0 },
     { UC_RENAME, "rename", NULL, "Rename", "Lets you type a new name for the selection.", "F2", IC_RENAME, CHG | SEL, { { 0 } }, 0 },
-    { UC_DELETE, "delete", NULL, "Delete", "Moves the selection, or the items you name, to the Recycle Bin, after it asks you.", "Del",
+    { UC_DELETE, "delete", NULL, "Delete", "Moves the selection, or the items you name, to the " W_BIN ", after it asks you.", "Del",
       IC_DELETE, CHG | SEL | CMD_IN_RULES, { PATHS("items") }, 1 },
     { UC_DELETE_PERMANENT, "delete", "permanent", "Delete permanently", "Deletes the selection, or the items you name, permanently, after it asks you.",
       "Shift+Del", IC_DELETE, CHG | SEL | CMD_NO_PALETTE, { PATHS("items") }, 1 },
@@ -127,10 +128,10 @@ static const CmdDef table[] = {
     { UC_COPY_PATH, "path", "copy", "Copy as path", "Copies the paths of the selection, or of this folder, as text.", "Ctrl+Shift+C", IC_LINK, SEL,
       { PATHS("items") }, 1 },
     { UC_COPY_FOLDER_PATH, "path", "folder", "Copy folder path", "Copies the path of this folder as text.", "", IC_LINK, 0, { { 0 } }, 0 },
-    { UC_PROPERTIES, "properties", NULL, "Properties", "Shows the Windows properties of the selection, or of this folder.", "Alt+Enter", IC_INFO, SEL,
+    { UC_PROPERTIES, "properties", NULL, "Properties", "Shows the " W_OS " properties of the selection, or of this folder.", "Alt+Enter", IC_INFO, SEL,
       { PATHS("items") }, 1 },
-    { UC_FOLDER_PROPERTIES, "properties", "folder", "Folder properties", "Shows the Windows properties of this folder.", "", IC_INFO, 0, { { 0 } }, 0 },
-    { UC_SHARE, "share", NULL, "Share the selection", "Shows the Windows share sheet for the selected files.", "", IC_SHARE, SEL, { { 0 } }, 0 },
+    { UC_FOLDER_PROPERTIES, "properties", "folder", "Folder properties", "Shows the " W_OS " properties of this folder.", "", IC_INFO, 0, { { 0 } }, 0 },
+    { UC_SHARE, "share", NULL, "Share the selection", "Shows the " W_OS " share sheet for the selected files.", "", IC_SHARE, SEL, { { 0 } }, 0 },
     { UC_PIN_ADD, "pin", "add", "Pin to sidebar", "Pins this folder, or the folder you name, to the sidebar.", "", IC_PIN, 0, { FOLDER_OPT("folder") }, 1 },
     { UC_PIN_REMOVE, "pin", "remove", "Unpin from sidebar", "Removes this folder, or the folder you name, from the sidebar.", "", IC_UNPIN, 0,
       { FOLDER_OPT("folder") }, 1 },
@@ -249,11 +250,11 @@ static const CmdDef table[] = {
     { UC_SIZE_AUTO, "sizes", "auto", "Calculate folder sizes automatically: on or off", "Sets whether folder sizes are calculated automatically.",
       "", IC_FOLDER, 0, { { 0 } }, 0 },
     { UC_SIZE_DEC, "sizes", "decimal", "Sizes: 1 KB = 1,000 bytes", "Shows sizes with 1 KB as 1,000 bytes.", "", IC_VIEW, 0, { { 0 } }, 0 },
-    { UC_SIZE_BIN, "sizes", "binary", "Sizes: 1 KB = 1,024 bytes, as Explorer", "Shows sizes with 1 KB as 1,024 bytes, as Explorer does.", "",
+    { UC_SIZE_BIN, "sizes", "binary", "Sizes: 1 KB = 1,024 bytes" W_AS_EXPLORER, "Shows sizes with 1 KB as 1,024 bytes" W_AS_EXPLORER ".", "",
       IC_VIEW, 0, { { 0 } }, 0 },
     { UC_LIQUID, "appearance", "liquid", "Appearance: Liquid", "Uses the Liquid appearance.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_NEXUS, "appearance", "nexus", "Appearance: Nexus", "Uses dark panels and luminous folder tiles.", "", IC_COLOR, 0, { { 0 } }, 0 },
-    { UC_NORMAL, "appearance", "normal", "Appearance: Normal (Explorer)", "Uses the Normal appearance, as Explorer.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_NORMAL, "appearance", "normal", "Appearance: Normal", "Uses the Normal appearance" W_AS_EXPLORER ".", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_THEME_USE, "appearance", "use", "Use a theme", "Uses a theme by its name: :appearance use Ember.", "", IC_COLOR, 0,
       { { "theme", CMD_ARG_TEXT, false, true, NULL } }, 1 },
     { UC_THEME_UNDO, "appearance", "back", "Go back to the appearance before", "Uses the appearance or the theme before the last change.",
@@ -271,7 +272,7 @@ static const CmdDef table[] = {
       { { 0 } }, 0 },
     { UC_DARK, "theme", "dark", "Theme: dark", "Uses the dark theme.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_LIGHT, "theme", "light", "Theme: light", "Uses the light theme.", "", IC_COLOR, 0, { { 0 } }, 0 },
-    { UC_FOLLOW, "theme", "system", "Theme: follow Windows", "Uses the theme of Windows.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_FOLLOW, "theme", "system", "Theme: follow " W_OS, "Uses the theme of " W_OS ".", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_CLEAR, "glass", "clear", "Glass: clear", "Makes the glass clear.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_FROST, "glass", "frosted", "Glass: frosted", "Makes the glass frosted.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_ICON_GRAPHITE, "icon", "graphite", "App icon: graphite", "Shows the graphite app icon.", "", IC_COLOR, 0, { { 0 } }, 0 },
@@ -476,13 +477,13 @@ static const CmdDef table[] = {
       "Shows the items of a folder as rectangles, with an area for each size. Without a folder, it uses the folder "
       "of the tab.", "", IC_TILES, 0, { FOLDER_OPT("folder") }, 1 },
     { UC_CLEAN, "clean", NULL, "Clean",
-      "Find caches, build output and old files that you can move to the Recycle Bin.", "", 0xEA99 /* Broom */, 0,
+      "Find caches, build output and old files that you can move to the " W_BIN ".", "", 0xEA99 /* Broom */, 0,
       { FOLDER_OPT("folder") }, 1 },
     { UC_CLEAN_SAFE, "clean", "safe", "Clean the safe items",
-      "Moves the safe items that no program uses to the Recycle Bin, with no list. For a rule. Undo puts them back.", "",
+      "Moves the safe items that no program uses to the " W_BIN ", with no list. For a rule. Undo puts them back.", "",
       0xEA99 /* Broom */, CMD_IN_RULES | CMD_RULE_DRY_RUN | CMD_NO_PALETTE, { FOLDER_OPT("folder") }, 1 },
     { UC_CLEAN_AUTO, "clean", "auto", "Clean the safe items of a level",
-      "Moves the safe items of a level (surface, mid, deep, extreme or all) that no program uses to the Recycle Bin, with "
+      "Moves the safe items of a level (surface, mid, deep, extreme or all) that no program uses to the " W_BIN ", with "
       "no list. For a rule. Undo puts them back.", "", 0xEA99 /* Broom */, CMD_IN_RULES | CMD_RULE_DRY_RUN | CMD_NO_PALETTE,
       { { "level", CMD_ARG_CHOICE, false, false, level_choices }, FOLDER_OPT("folder") }, 2 },
     { UC_CLEAN_SURFACE, "clean", "surface", "Clean: Surface (caches)",
@@ -525,17 +526,17 @@ static const CmdDef table[] = {
       IC_DELETE, 0, { { "name", CMD_ARG_TEXT, false, true, NULL } }, 1 },
     /* the default file manager (ui_fm.c) */
     { UC_FM_ON, "fm", "on", "Open folders in Conqueror",
-      "Folders on the desktop and in other apps open in Conqueror. \"all\" does it for every user of this PC (Windows "
+      "Folders on the desktop and in other apps open in Conqueror. \"all\" does it for every user of this PC (" W_OS " "
       "asks for an administrator).", "", IC_FOLDER, 0, { { "scope", CMD_ARG_CHOICE, true, false, fm_scopes } }, 1 },
-    { UC_FM_OFF, "fm", "off", "Open folders in File Explorer",
-      "Gives folder opens back to File Explorer, with the values from before \":fm on\". \"all\": for every user.", "",
+    { UC_FM_OFF, "fm", "off", "Open folders in " W_FM,
+      "Gives folder opens back to " W_FM ", with the values from before \":fm on\". \"all\": for every user.", "",
       IC_FOLDER, 0, { { "scope", CMD_ARG_CHOICE, true, false, fm_scopes } }, 1 },
-    { UC_EXPLORER, "explorer", NULL, "Open in File Explorer", "Opens this folder, or the folder you name, in File Explorer.",
+    { UC_EXPLORER, "explorer", NULL, "Open in " W_FM, "Opens this folder, or the folder you name, in " W_FM ".",
       "", IC_OPEN, 0, { FOLDER_OPT("folder") }, 1 },
     /* Quick look, metadata and the image convert (ui_quick.c) */
     { UC_QUICK, "look", NULL, "Quick look",
       "Shows the item in a large preview: pictures, videos, sound, fonts, archives, text, PDF and the other types that "
-      "Windows can preview. Space or Esc closes it. The arrow keys go to the next item.", "Space", IC_PREVIEW, SEL,
+      W_OS " can preview. Space or Esc closes it. The arrow keys go to the next item.", "Space", IC_PREVIEW, SEL,
       { { "item", CMD_ARG_PATH, true, false, NULL } }, 1 },
 #ifndef __APPLE__
     { UC_META, "meta", NULL, "Edit metadata",
@@ -607,15 +608,15 @@ static const CmdDef table[] = {
       "Shows the earlier versions of a file or folder from restore points and File History, with Open, Copy to and "
       "Restore. With no item, the versions of the folder of the tab.", "", IC_HISTORY, SEL,
       { { "item", CMD_ARG_PATH, true, false, NULL } }, 1 },
-    { UC_RECYCLE, "recycle", NULL, "Recycle Bin",
-      "Shows the items in the Recycle Bin with their original folder and delete date. With a folder, only the items "
+    { UC_RECYCLE, "recycle", NULL, W_BIN,
+      "Shows the items in the " W_BIN " with their original folder and delete date. With a folder, only the items "
       "that were deleted from it.", "", IC_DELETE, 0, { FOLDER_OPT("folder") }, 1 },
-    { UC_RECYCLE_RESTORE, "recycle", "restore", "Restore from the Recycle Bin",
-      "Puts the selected items of the Recycle Bin view back in their original folders.", "", 0xE7A7 /* Undo */, 0, { { 0 } }, 0 },
+    { UC_RECYCLE_RESTORE, "recycle", "restore", "Restore from the " W_BIN,
+      "Puts the selected items of the " W_BIN " view back in their original folders.", "", 0xE7A7 /* Undo */, 0, { { 0 } }, 0 },
     { UC_RECYCLE_PURGE, "recycle", "delete", "Delete for good",
-      "Deletes the selected items of the Recycle Bin view for good, after it asks you.", "", IC_DELETE, 0, { { 0 } }, 0 },
-    { UC_RECYCLE_EMPTY, "recycle", "empty", "Empty the Recycle Bin",
-      "Deletes all the items that the Recycle Bin view shows for good, after it asks you.", "", IC_DELETE, 0, { { 0 } }, 0 },
+      "Deletes the selected items of the " W_BIN " view for good, after it asks you.", "", IC_DELETE, 0, { { 0 } }, 0 },
+    { UC_RECYCLE_EMPTY, "recycle", "empty", "Empty the " W_BIN,
+      "Deletes all the items that the " W_BIN " view shows for good, after it asks you.", "", IC_DELETE, 0, { { 0 } }, 0 },
     { UC_KEEP, "keep", NULL, "Always keep on this device",
       "Keeps the selected files of a cloud folder (OneDrive and others) on this PC.", "", IC_PIN, SEL, { PATHS("items") }, 1 },
     { UC_FREE, "free", NULL, "Free up space",
@@ -649,8 +650,7 @@ static const CmdDef table[] = {
       "Makes a sample plugin with a command, a column, a previewer and a sidebar section, and opens its folder.", "",
       IC_ADD, 0, { { "plugin", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_PORTABLE, "portable", NULL, "Portable mode",
-      "Keeps the state of Conqueror in the folder of the program, and writes nothing to the registry or to "
-      "%LOCALAPPDATA%. The change takes effect at the next start.", "", IC_PORTABLE, 0,
+      "Keeps the state of Conqueror in the folder of the program, and writes " W_NOTHING ". The change takes effect at the next start.", "", IC_PORTABLE, 0,
       { { "state", CMD_ARG_CHOICE, true, false, portable_choices } }, 1 },
 };
 
@@ -674,7 +674,25 @@ UiCmd ui_command_id(const char *text) {
     return UC_NONE;
 }
 #else
-void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
+bool ui_cmd_here(int id) {
+#ifdef _WIN32
+    (void)id;
+    return true;
+#else
+    return id != UC_MORE && id != UC_PROMPT && id != UC_SHARE && id != UC_VERSIONS && id != UC_KEEP && id != UC_FREE;
+#endif
+}
+
+void ui_commands_init(void) {
+#ifdef _WIN32
+    cmd_register(table, (int)countof(table));
+#else
+    static CmdDef here[countof(table)];
+    int n = 0;
+    for (size_t i = 0; i < countof(table); i++) if (ui_cmd_here(table[i].id)) here[n++] = table[i];
+    cmd_register(here, n);
+#endif
+}
 
 /* ---- items ----------------------------------------------------------------------------------------------------- */
 
@@ -951,7 +969,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
             if (!open_folder_first(t)) { ok = false; break; }
             bool cut = false;
             clip_n = clip_get_files(&clip, &cut, plat_ui_owner());
-            if (clip_n <= 0) { app_toast("Copy files first, then paste a shortcut."); ok = false; break; }
+            if (clip_n <= 0) { app_toast("Copy files first, then paste a " W_SHORTCUT "."); ok = false; break; }
         } else {
             items_get(&it, t, paths, n, argv, argc, 0);
             if (!it.n) { app_toast("Select the items first"); ok = false; break; }
@@ -975,9 +993,9 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
             ui_undo_new_file(last, name);
             if (t->kind == LOC_DIR) tab_select_soon(t, name);
         }
-        if (made && !err) app_toast(made == 1 ? "Created a shortcut" : "Created %d shortcuts", made);
-        else if (made) app_toast("Created %d shortcuts. Some couldn't be made (Windows error %lu).", made, (unsigned long)err);
-        else { app_toast("Couldn't make the shortcut (Windows error %lu).", (unsigned long)err); ok = false; }
+        if (made && !err) app_toast(made == 1 ? "Created a " W_SHORTCUT : "Created %d " W_SHORTCUT "s", made);
+        else if (made) app_toast("Created %d " W_SHORTCUT "s. Some couldn't be made (" W_ERROR " %lu).", made, (unsigned long)err);
+        else { app_toast("Couldn't make the " W_SHORTCUT " (" W_ERROR " %lu).", (unsigned long)err); ok = false; }
         if (t->kind == LOC_DIR) tab_reload(t, true);
         break;
     }
@@ -1215,7 +1233,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_OPEN_WITH:
         items_get(&it, t, paths, n, argv, argc, 0);
         if (it.n != 1) { app_toast("Select one file first"); ok = false; break; }
-        if (!shell_verb("openas", NULL, it.list, 1)) { app_toast("Couldn't show the list of apps"); ok = false; }
+        if (!ui_openwith_run((const wchar_t *const *)it.list, 1)) { app_toast("Couldn't show the list of apps"); ok = false; }
         break;
     case UC_LOCATE: {
         if (!(paths && n) && !argc) {
@@ -1339,7 +1357,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_PROPERTIES: {
         items_get(&it, t, paths, n, argv, argc, 0);
         if (!it.n) {
-            if (dir && shell_properties(t->path)) break;
+            if (dir && ui_props_run((const wchar_t *const *)&t->path, 1)) break;
             app_toast(dir ? "Couldn't show the properties" : "Select the items first");
             ok = false;
             break;
@@ -1348,20 +1366,20 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         if (!list) { ok = false; break; }
         memcpy(list, it.list, sizeof *list * (size_t)it.n);
         int k = same_parent(list, it.n);
-        ok = k == 1 ? shell_properties(list[0]) : shell_verb("properties", NULL, list, k);
+        ok = ui_props_run(list, k);
         if (!ok) app_toast("Couldn't show the properties");
         free(list);
         break;
     }
     case UC_FOLDER_PROPERTIES:
         if (!open_folder_first(t)) { ok = false; break; }
-        if (!shell_properties(t->path)) { app_toast("Couldn't show the properties"); ok = false; }
+        if (!ui_props_run((const wchar_t *const *)&t->path, 1)) { app_toast("Couldn't show the properties"); ok = false; }
         break;
     case UC_SHARE:
-        if (paths && n) { bool okf = shell_can_share(); if (!okf) { app_toast("Share isn't available on this Windows"); ok = false; break; } for (int i = 0; i < n; i++) { uint32_t a = plat_attrs(paths[i]); if (a == PLAT_ATTR_INVALID || (a & PLAT_ATTR_DIRECTORY)) { okf = false; break; } } if (!okf) { app_toast("Folders can't be shared. Select files instead."); ok = false; break; } if (!shell_share(paths, n)) { app_toast("Couldn't open the share sheet"); ok = false; } } else if (t == active_tab() && ui_tools_map_shown()) { wchar_t tp[ADDR_MAX]; bool comb = false; FsEntry te = { 0 }; if (!shell_can_share()) { app_toast("Share isn't available on this Windows"); ok = false; } else if (ui_tools_map_preview(tp, countof(tp), &te, &comb, NULL) && !comb && tp[0] && !fs_is_dir(&te)) { const wchar_t *onep[1] = { tp }; if (!shell_share(onep, 1)) { app_toast("Couldn't open the share sheet"); ok = false; } } else { app_toast("Select a file to share first."); ok = false; } } else if (ui_ops_can_share(t)) ui_ops_share(t);
+        if (paths && n) { bool okf = shell_can_share(); if (!okf) { app_toast("Share isn't available on this " W_OS); ok = false; break; } for (int i = 0; i < n; i++) { uint32_t a = plat_attrs(paths[i]); if (a == PLAT_ATTR_INVALID || (a & PLAT_ATTR_DIRECTORY)) { okf = false; break; } } if (!okf) { app_toast("Folders can't be shared. Select files instead."); ok = false; break; } if (!shell_share(paths, n)) { app_toast("Couldn't open the share sheet"); ok = false; } } else if (t == active_tab() && ui_tools_map_shown()) { wchar_t tp[ADDR_MAX]; bool comb = false; FsEntry te = { 0 }; if (!shell_can_share()) { app_toast("Share isn't available on this " W_OS); ok = false; } else if (ui_tools_map_preview(tp, countof(tp), &te, &comb, NULL) && !comb && tp[0] && !fs_is_dir(&te)) { const wchar_t *onep[1] = { tp }; if (!shell_share(onep, 1)) { app_toast("Couldn't open the share sheet"); ok = false; } } else { app_toast("Select a file to share first."); ok = false; } } else if (ui_ops_can_share(t)) ui_ops_share(t);
         else {
             ok = false;
-            if (!shell_can_share()) app_toast("Share isn't available on this Windows");
+            if (!shell_can_share()) app_toast("Share isn't available on this " W_OS);
             else if (t->sel.count || t->focus) app_toast("Folders can't be shared. Select files instead.");
             else app_toast("Select files to share first");
         }

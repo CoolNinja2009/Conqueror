@@ -24,10 +24,10 @@ void ui_rail(void) {
     Tab *t = active_tab();
     bool folder = t && t->kind == LOC_DIR && !t->remote && !t->arc, repo = folder && ui_git_column_shown(t);
     const struct { uint32_t icon; const char *name; int cmd; bool on; } b[] = {
-        { IC_HOME, "Home", UC_GO_HOME, t && t->kind == LOC_HOME }, { IC_PC, "This PC", UC_GO_PC, t && t->kind == LOC_THISPC },
+        { IC_HOME, "Home", UC_GO_HOME, t && t->kind == LOC_HOME }, { IC_PC, W_PC, UC_GO_PC, t && t->kind == LOC_THISPC },
         { IC_TILES, "Workspaces", UC_WS_SHOW, false }, { IC_NETWORK, "Conqueror network", UC_NET, false },
         { IC_DOWNLOAD, "Downloads", UC_DOWNLOAD_UI, ui_download_shown() }, { IC_HISTORY, "Git timeline", UC_TIMELINE, false },
-        { IC_DELETE, "Recycle Bin", UC_RECYCLE, ui_safety_recycle_shown() },
+        { IC_DELETE, W_BIN, UC_RECYCLE, ui_safety_recycle_shown() },
     };
     bare_column(.id = BARE_ID("rail"), .width = 44, .height = BARE_GROW, .justify = BARE_CENTER,
                 .a11y = { .role = BARE_ROLE_GROUP, .label = "Shortcuts" }) {

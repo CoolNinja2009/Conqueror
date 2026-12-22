@@ -3,6 +3,7 @@
  * the shape of a real `ravager scan --json` of a fixture, with the folder prefix C:\fx. */
 #include "test.h"
 #include "clean.h"
+#include "words.h"
 
 #include <limits.h>
 #include <stdint.h>
@@ -357,7 +358,7 @@ TEST(apply_clean_run) {
     CHECK(c3 >= 0 && m.items[c3]->outcome == CLEAN_KEPT && strcmp(m.items[c3]->why, "bin_full") == 0);
     char buf[256];
     clean_item_why(m.items[c3], buf, sizeof buf);
-    CHECK(strcmp(buf, "The Recycle Bin of this drive has no room for it. Empty the Recycle Bin, then clean again. "
+    CHECK(strcmp(buf, "The " W_BIN " of this drive has no room for it. Empty the " W_BIN ", then clean again. "
                       "0x80070070") == 0);
     /* a kept item that a program blocks: it gets the name, and it loses its mark */
     int c4 = clean_find_id(&m, "c4");
@@ -479,7 +480,7 @@ TEST(why_texts) {
     clean_why_text("partial_move", NULL, buf, sizeof buf);
     CHECK(strcmp(buf, "A check after the move failed.") == 0);
     clean_why_text("permanent_delete", NULL, buf, sizeof buf);
-    CHECK(strcmp(buf, "Windows did not let it go to the Recycle Bin.") == 0);
+    CHECK(strcmp(buf, W_OS " did not let it go to the " W_BIN ".") == 0);
     clean_why_text("own_data", NULL, buf, sizeof buf);
     CHECK(strcmp(buf, "It is a system folder.") == 0);
     clean_why_text("zebra", NULL, buf, sizeof buf);

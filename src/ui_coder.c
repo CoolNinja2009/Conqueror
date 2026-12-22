@@ -711,7 +711,7 @@ static const char *err_reason(PlatErr e, bool write) {
     case PLAT_ERR_FILE_NOT_FOUND: case PLAT_ERR_PATH_NOT_FOUND: return "the file was moved or deleted";
     case PLAT_ERR_WRITE_PROTECT: return "the drive is read-only";
     case PLAT_ERR_DISK_FULL: case PLAT_ERR_HANDLE_DISK_FULL: return "the disk is full";
-    default: return write ? "Windows refused the write" : "Windows refused the read";
+    default: return write ? W_OS " refused the write" : W_OS " refused the read";
     }
 }
 

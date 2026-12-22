@@ -33,8 +33,8 @@
 /* ---- wording (docs/notes/m13-wording.md) ------------------------------------------------------------------------ */
 
 static const char *const T_TAB = "Video editor";
-static const char *const T_NO_FFMPEG = "Conqueror did not find ffmpeg. Put ffmpeg.exe and ffprobe.exe next to "
-                                       "Conqueror.exe or in a folder on PATH. Then use :edit again.";
+static const char *const T_NO_FFMPEG = "Conqueror did not find ffmpeg. Put ffmpeg" W_EXE " and ffprobe" W_EXE " next to "
+                                       "Conqueror or in a folder on PATH. Then use :edit again.";
 static const char *const T_ARCHIVE = "You can not edit a video in an archive. Extract it first.";
 static const char *const T_NO_LIBMPV = "Install Conqueror Player to see the video here.";
 static const char *const T_NO_EDIT = "Open a video with :edit first.";
@@ -54,7 +54,7 @@ static const char *const T_FULL_VIDEOS = "The editor opens 16 videos at most.";
 static const char *const T_NO_CLIPS = "The timeline has no clip.";
 static const char *const T_ORIGINAL = "The original file does not change.";
 static const char *const T_CHANGED = "The video changed on disk. Open it again with :edit.";
-static const char *const T_REPLACE_NOTE = "The original goes to the Recycle Bin. Undo puts it back.";
+static const char *const T_REPLACE_NOTE = "The original goes to the " W_BIN ". Undo puts it back.";
 static const char *const T_STOP_TITLE = "Stop the export?";
 static const char *const T_STOP_BODY = "An export runs. When you close the window, the export stops and no file is made.";
 
@@ -1579,9 +1579,9 @@ static const char *bad_name(const char *s) {
     size_t stem = strcspn(s, ".");
     while (stem > 0 && s[stem - 1] == ' ') stem--;
     for (size_t i = 0; i < sizeof reserved / sizeof *reserved; i++)
-        if (stem == 3 && !_strnicmp(s, reserved[i], 3)) return "Windows does not allow this name. Use another name.";
+        if (stem == 3 && !_strnicmp(s, reserved[i], 3)) return W_OS " does not allow this name. Use another name.";
     if (stem == 4 && (!_strnicmp(s, "com", 3) || !_strnicmp(s, "lpt", 3)) && s[3] >= '1' && s[3] <= '9')
-        return "Windows does not allow this name. Use another name.";
+        return W_OS " does not allow this name. Use another name.";
     /* The extension and a number can go after the name: keep room for them in the 255 units of a leaf. */
     int units = 0;
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
@@ -1793,7 +1793,7 @@ static void export_sheet(void) {
                         bool can = !V.caps_ok || vedit_pick_encoders(&V.caps, (VeditCodec)i, !X.no_gpu, pk, 2) > 0 ||
                                    (testing && !X.no_gpu);
                         const char *help = can ? NULL : X.no_gpu ? "The processor has no encoder for this format."
-                                                                 : "This PC has no encoder for this format.";
+                                                                 : W_PC " has no encoder for this format.";
                         if (chip(BARE_IDI("ve_codec", i), formats[i], X.codec == i, can, i + 1, VEDIT_CODECS, help))
                             X.codec = i;
                     }
@@ -1802,7 +1802,7 @@ static void export_sheet(void) {
                 bool gpu_ok = V.caps_ok && V.caps.hw_tested &&
                               vedit_pick_encoders(&V.caps, (VeditCodec)X.codec, true, hw, 1) == 1 && vedit_enc_hardware(hw[0]);
                 const char *gpu_why = gpu_ok ? NULL : testing ? "Conqueror tests the graphics card."
-                                                              : "This PC has no graphics card that can encode this format.";
+                                                              : W_PC " has no graphics card that can encode this format.";
                 bare_row(.gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Encoder" }) {
                     if (chip(BARE_ID("ve_gpu_on"), "Graphics card", !X.no_gpu && gpu_ok, gpu_ok, 1, 2, gpu_why))
                         X.no_gpu = false;

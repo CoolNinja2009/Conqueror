@@ -806,7 +806,7 @@ static void report_failures(const char *title) {
         if (!name[0] && X.from_name && X.from_name[i]) u8_from_w(name, sizeof name, X.from_name[i], -1);
         const char *w = s == OPS_ITEM_INTO_ITSELF ? "a folder can't go inside itself" : why(e);
         if (w) snprintf(R.line[R.lines++], sizeof R.line[0], "%s: %s", name, w);
-        else snprintf(R.line[R.lines++], sizeof R.line[0], "%s: Windows reported error 0x%08X", name, e);
+        else snprintf(R.line[R.lines++], sizeof R.line[0], "%s: " W_REPORTED " error 0x%08X", name, e);
     }
 }
 
@@ -905,7 +905,7 @@ static void stage_update(void) {
     V.preparing = false;
     if (V.cancelled || error || !tab_by_uid(V.tab)) {
         if (V.cancelled || error == PLAT_ERR_CANCELLED) app_toast("Paste cancelled.");
-        else if (error) app_toast("Couldn't read the files from the other app (Windows error 0x%08X).", error);
+        else if (error) app_toast("Couldn't read the files from the other app (" W_ERROR " 0x%08X).", error);
         stage_release();
         return;
     }
@@ -989,7 +989,7 @@ void ui_xfer_update(void) {
     if (copy || move) record_undo();
 
     if (X.what == DO_UNDO_COPY || X.what == DO_UNDO_MOVE) {
-        const char *done = X.what == DO_UNDO_COPY ? "Undid the copy: moved %d to the Recycle Bin" : "Moved %d back";
+        const char *done = X.what == DO_UNDO_COPY ? "Undid the copy: moved %d to the " W_BIN : "Moved %d back";
         if (r.done) snprintf(title, sizeof title, done, r.done);
         else snprintf(title, sizeof title, "Nothing could be undone");
         if (r.failed + r.skipped + X.left_alone) {
@@ -1163,12 +1163,12 @@ void ui_undo(void) {
             }
         }
         int left = u->count - back;
-        if (back == 1 && !left) app_toast("Restored \"%s\" from the Recycle Bin.", first);
-        else if (back && !left) app_toast("Restored %d items from the Recycle Bin.", back);
-        else if (back) app_toast("Restored %d of %d items. %d changed since or their names are in use, so they stay in the Recycle Bin.",
+        if (back == 1 && !left) app_toast("Restored \"%s\" from the " W_BIN ".", first);
+        else if (back && !left) app_toast("Restored %d items from the " W_BIN ".", back);
+        else if (back) app_toast("Restored %d of %d items. %d changed since or their names are in use, so they stay in the " W_BIN ".",
                                  back, u->count, left);
         else if (taken) app_toast("Nothing was restored: the original names are in use now.");
-        else app_toast("Nothing was restored. The items are not in the Recycle Bin now.");
+        else app_toast("Nothing was restored. The items are not in the " W_BIN " now.");
         if (back && t && tab_searching(t)) tab_reload(t, true);
         else if (back == 1 && !left && t && t->kind == LOC_DIR && t->path && parent_is(u->back_dir[0], t->path)) tab_select_soon(t, first);
         /* the hook of ui_undo_recycle_then (for example the unpack of the Clean screen); undo_free then drops ctx */
@@ -1201,7 +1201,7 @@ void ui_undo(void) {
         if (path_parent(u->now[0], dir, ADDR_MAX) && vedit_free_name(dir, stem, dot && dot != leaf ? dot : L"", fresh, ADDR_MAX))
             e = ops_rename(u->now[0], path_leaf(fresh));
         if (e) {
-            app_toast("Conqueror could not put the original back. Windows reported error %u.", e);
+            app_toast("Conqueror could not put the original back. " W_REPORTED " error %u.", e);
             break;
         }
         char fresh_u8[NAME_MAX_U8];
@@ -1212,9 +1212,9 @@ void ui_undo(void) {
             if (e == PLAT_ERR_ALREADY_EXISTS || e == PLAT_ERR_FILE_EXISTS)
                 snprintf(why, sizeof why, "Conqueror could not put the original back: \"%s\" is taken now.", name);
             else if (e == PLAT_ERR_FILE_NOT_FOUND || e == PLAT_ERR_PATH_NOT_FOUND)
-                snprintf(why, sizeof why, "Conqueror could not put the original back: it is not in the Recycle Bin now.");
+                snprintf(why, sizeof why, "Conqueror could not put the original back: it is not in the " W_BIN " now.");
             else
-                snprintf(why, sizeof why, "Conqueror could not put the original back. Windows reported error %u.", e);
+                snprintf(why, sizeof why, "Conqueror could not put the original back. " W_REPORTED " error %u.", e);
             if (ops_rename(fresh, leaf))   /* the new video stays at the free name */
                 app_toast("%s The new video is now \"%s\".", why, fresh_u8);
             else

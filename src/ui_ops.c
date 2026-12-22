@@ -472,7 +472,7 @@ static const char *name_problem(OpsName k, const char *name, char *buf, int cap)
     switch (k) {
     case OPS_NAME_EMPTY: return S.kind == SHEET_NEW || S.kind == SHEET_GROUP ? "Enter a folder name." : "Enter a name.";
     case OPS_NAME_CHARS: return PLAT_ROOT_LEN == 1 ? "Names can't contain /. Choose another name." : "Names can't contain \\ / : * ? \" < > |. Choose another name.";
-    case OPS_NAME_RESERVED: snprintf(buf, (size_t)cap, "\"%s\" is reserved by Windows. Choose another name.", name); return buf;
+    case OPS_NAME_RESERVED: snprintf(buf, (size_t)cap, "\"%s\" is reserved by " W_OS ". Choose another name.", name); return buf;
     case OPS_NAME_DOTS: return PLAT_ROOT_LEN == 1 ? "Use a name other than . or .." : "Use a name other than . or .., and remove any space or period at the end.";
     case OPS_NAME_LONG: return "That name is too long. Use 255 characters or fewer.";
     default: return NULL;
@@ -514,7 +514,7 @@ static void win_error(uint32_t e, const char *name) {
         snprintf(S.error, sizeof S.error, "Choose a parent folder outside the selected items.");
         break;
     default:
-        snprintf(S.error, sizeof S.error, "Windows reported error %u.", e);
+        snprintf(S.error, sizeof S.error, W_REPORTED " error %u.", e);
         break;
     }
 }
@@ -734,9 +734,9 @@ void ui_ops_update(void) {
         /* the sheet tells what failed */
     } else if (r.done == 0 && (r.aborted || r.failed == 0)) app_toast("Canceled. No items were changed.");
     else if (r.failed == 0 && r.count == 1)
-        app_toast(J.permanent ? "Permanently deleted \"%s\"" : "Moved \"%s\" to the Recycle Bin", J.first);
+        app_toast(J.permanent ? "Permanently deleted \"%s\"" : "Moved \"%s\" to the " W_BIN, J.first);
     else if (r.failed == 0)
-        app_toast(J.permanent ? "Permanently deleted %d items" : "Moved %d items to the Recycle Bin", r.done);
+        app_toast(J.permanent ? "Permanently deleted %d items" : "Moved %d items to the " W_BIN, r.done);
     else if (r.done == 0)
         app_toast(r.count == 1 ? "\"%s\" couldn't be deleted. It may be open in another app, or you may not have permission."
                                : "None of the items could be deleted. They may be open in another app, or you may not have permission.",
@@ -839,11 +839,11 @@ static void delete_sheet(void) {
     char title[96], line[NAME_MAX_U8 + 200];
     bool one = S.count == 1;
     if (!S.permanent) {
-        if (one) snprintf(title, sizeof title, S.is_dir ? "Move folder to Recycle Bin?" : "Move to Recycle Bin?");
-        else snprintf(title, sizeof title, "Move %d items to Recycle Bin?", S.count);
-        if (one) snprintf(line, sizeof line, S.is_dir ? "Move \"%s\" and its contents to the Recycle Bin?"
-                                                      : "Move \"%s\" to the Recycle Bin?", S.listed[0]);
-        else snprintf(line, sizeof line, "Move the selected items to the Recycle Bin?");
+        if (one) snprintf(title, sizeof title, S.is_dir ? "Move folder to " W_BIN "?" : "Move to " W_BIN "?");
+        else snprintf(title, sizeof title, "Move %d items to " W_BIN "?", S.count);
+        if (one) snprintf(line, sizeof line, S.is_dir ? "Move \"%s\" and its contents to the " W_BIN "?"
+                                                      : "Move \"%s\" to the " W_BIN "?", S.listed[0]);
+        else snprintf(line, sizeof line, "Move the selected items to the " W_BIN "?");
         sheet_title(IC_DELETE, title, L.accent);
         body(line, L.muted);
     } else {
@@ -851,7 +851,7 @@ static void delete_sheet(void) {
         else snprintf(title, sizeof title, "Delete %d items permanently?", S.count);
         if (one) snprintf(line, sizeof line, S.is_dir ? "Delete \"%s\" and its contents? This can't be undone."
                                                       : "Delete \"%s\"? This can't be undone.", S.listed[0]);
-        else snprintf(line, sizeof line, "Delete these items? This can't be undone. They don't go to the Recycle Bin.");
+        else snprintf(line, sizeof line, "Delete these items? This can't be undone. They don't go to the " W_BIN ".");
         sheet_title(IC_WARN, title, L.danger);
         body(line, L.muted);
         if (!one) {

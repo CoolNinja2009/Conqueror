@@ -346,7 +346,7 @@ static void breadcrumbs(Tab *t) {
         crumb(BARE_ID("crumb_net"), "Network", false, NULL);   /* remote locations have no page of their own yet */
         if (end > 0) path_node();
     } else if (show_from == 0) {
-        if (crumb(BARE_ID("crumb_pc"), "This PC", false, NULL)) tab_go(t, LOC_THISPC, NULL, NULL);
+        if (crumb(BARE_ID("crumb_pc"), W_PC, false, NULL)) tab_go(t, LOC_THISPC, NULL, NULL);
         if (end > 0) path_node();
     } else {
         if (crumb(BARE_ID("crumb_more"), "\xE2\x80\xA6", false, NULL)) app_begin_edit();
@@ -446,7 +446,7 @@ static void commit(Tab *t) {
         else { u8_from_w(msg, sizeof msg, err, -1); app_toast("%s", msg); }
         break;
     case ADDR_UNRESOLVED:
-        if (r.looks_like_path) app_toast("Windows can't find \"%s\". Check the spelling and try again.", app.addr);
+        if (r.looks_like_path) app_toast(W_OS " can't find \"%s\". Check the spelling and try again.", app.addr);
         break;   /* stays editable: the popup offers Search and Command Prompt */
     default:
         if (r.needs_folder) { app_toast("Select a search result or open a working folder first."); break; }
@@ -745,11 +745,11 @@ void ui_address_popup(void) {
             break;
         case ADDR_SHELL:
             snprintf(line, sizeof line, "Open %s", p8);
-            popup_row(BARE_ID("pop_main"), IC_OPEN, line, "through Windows", main_hi);
+            popup_row(BARE_ID("pop_main"), IC_OPEN, line, "through " W_OS, main_hi);
             break;
         case ADDR_CMD:
             snprintf(detail, sizeof detail, "in %s", where);
-            popup_row(BARE_ID("pop_main"), IC_CMD, "Open Command Prompt", detail, main_hi);
+            popup_row(BARE_ID("pop_main"), IC_CMD, "Open " W_SHELL, detail, main_hi);
             break;
         case ADDR_CMD_TAIL:
             snprintf(line, sizeof line, "cmd.exe %s", a8);
@@ -757,7 +757,7 @@ void ui_address_popup(void) {
             popup_row(BARE_ID("pop_main"), IC_CMD, line, detail, main_hi);
             break;
         case ADDR_CMD_PREFIX:
-            snprintf(line, sizeof line, "Run in Command Prompt: %s", a8);
+            snprintf(line, sizeof line, "Run in " W_SHELL ": %s", a8);
             snprintf(detail, sizeof detail, "in %s", where);
             popup_row(BARE_ID("pop_main"), IC_CMD, line, detail, main_hi);
             break;
@@ -778,7 +778,7 @@ void ui_address_popup(void) {
                 snprintf(t->filter, sizeof t->filter, "%s", app.addr);
                 app_end_edit();
             }
-            snprintf(line, sizeof line, "Run in Command Prompt: %s", app.addr);
+            snprintf(line, sizeof line, "Run in " W_SHELL ": %s", app.addr);
             if (popup_row(BARE_ID("pop_cmd"), IC_CMD, line, where, false)) ui_run_in_cmd();
             break;
         }

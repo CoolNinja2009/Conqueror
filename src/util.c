@@ -319,3 +319,30 @@ void fmt_time(char *out, int cap, uint64_t filetime) {
 }
 
 uint64_t now_ms(void) { return plat_ticks_ms(); }
+
+/* The length of the UTF-8 character at s, 0 when the bytes are not a character. */
+static int u8_len(const unsigned char *s) {
+    if (s[0] < 0x80) return 1;
+    int n = s[0] >= 0xC2 && s[0] < 0xE0 ? 2 : s[0] >= 0xE0 && s[0] < 0xF0 ? 3 : s[0] >= 0xF0 && s[0] < 0xF5 ? 4 : 0;
+    for (int i = 1; i < n; i++) if ((s[i] & 0xC0) != 0x80) return 0;
+    if ((s[0] == 0xE0 && s[1] < 0xA0) || (s[0] == 0xED && s[1] > 0x9F) || (s[0] == 0xF0 && s[1] < 0x90) || (s[0] == 0xF4 && s[1] > 0x8F)) return 0;
+    return n;
+}
+
+const char *name_for_view(const char *s, char *buf, size_t cap) {
+    const unsigned char *p = (const unsigned char *)s;
+    bool good = true;
+    for (int n; *p && good; p += n) {
+        n = u8_len(p);
+        good = n && *p >= 32 && *p != 127;
+    }
+    if (good || cap < 4) return s;
+    size_t o = 0;
+    for (p = (const unsigned char *)s; *p && o + 4 < cap; ) {
+        int n = u8_len(p);
+        if (n && *p >= 32 && *p != 127) { memcpy(buf + o, p, (size_t)n); o += (size_t)n; p += n; }
+        else { memcpy(buf + o, "\xEF\xBF\xBD", 3); o += 3; p++; }
+    }
+    buf[o] = 0;
+    return buf;
+}

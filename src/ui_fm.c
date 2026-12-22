@@ -44,7 +44,7 @@ bool ui_fm_option(int o) { return plat_fm_option((PlatFmOpt)o); }
  * (docs/plans/m14-workspaces.md, section 4). */
 static bool portable_refuses(void) {
     if (!portable_env()) return false;
-    app_toast("Portable mode is on, so Conqueror can't change the default file manager. It writes nothing to the registry.");
+    app_toast("Portable mode is on, so Conqueror can't change the default file manager. It writes " W_NOTHING_REG ".");
     return true;
 }
 
@@ -60,12 +60,12 @@ static void undo_run(void *ctx) { ui_fm_run((int)(intptr_t)ctx, false, NULL); }
 static bool set_user(bool on) {
     const wchar_t *l = launcher_path();
     if (on && (!l[0] || plat_attrs(l) == PLAT_ATTR_INVALID)) {
-        app_toast("ConquerorOpen.exe isn't next to Conqueror, so folders can't open here.");
+        app_toast("ConquerorOpen" W_EXE " isn't next to Conqueror, so folders can't open here.");
         return false;
     }
     PlatErr e = on ? plat_fm_set(PLAT_FM_USER, l) : plat_fm_undo(PLAT_FM_USER);
     if (e != PLAT_ERR_SUCCESS) {
-        app_toast(on ? "Couldn't make Conqueror open folders (error %u)." : "Couldn't give folders back to File Explorer (error %u).",
+        app_toast(on ? "Couldn't make Conqueror open folders (error %u)." : "Couldn't give folders back to " W_FM " (error %u).",
                   (unsigned)e);
         return false;
     }
@@ -75,8 +75,8 @@ static bool set_user(bool on) {
     plat_fm_set_option(PLAT_FM_OPT_DECIDED, true);
     helper_refresh();
     ui_undo_custom("the folder setting", undo_run, NULL, (void *)(intptr_t)(on ? UC_FM_OFF : UC_FM_ON));
-    app_toast(on ? "Folders open in Conqueror now. File Explorer still opens the Control Panel and the Recycle Bin."
-                 : "Folders open in File Explorer again.");
+    app_toast(on ? W_FM_NOW
+                 : "Folders open in " W_FM " again.");
     app.toast_undo = true;
     return true;
 }
@@ -84,7 +84,7 @@ static bool set_user(bool on) {
 static bool set_all(bool on) {
     uint32_t code = 1;
     if (!plat_fm_run_helper(on ? L"--set all" : L"--undo all", true, &code)) {
-        app_toast("Windows didn't give administrator rights, so nothing changed.");
+        app_toast(W_OS " didn't give administrator rights, so nothing changed.");
         return false;
     }
     if (code != 0) {
@@ -92,7 +92,7 @@ static bool set_all(bool on) {
         return false;
     }
     plat_fm_set_option(PLAT_FM_OPT_DECIDED, true);
-    app_toast(on ? "Folders open in Conqueror for every user of this PC." : "Folders open in File Explorer again for every user.");
+    app_toast(on ? "Folders open in Conqueror for every user of this PC." : "Folders open in " W_FM " again for every user.");
     return true;
 }
 
@@ -103,7 +103,7 @@ bool ui_fm_run(int id, bool all, const wchar_t *path) {
     case UC_FM_OFF: return all ? set_all(false) : set_user(false);
     case UC_EXPLORER:
         if (!path || !path[0]) { app_toast("Open a folder first."); return false; }
-        if (!plat_fm_open_in_explorer(path)) { app_toast("File Explorer didn't open."); return false; }
+        if (!plat_fm_open_in_explorer(path)) { app_toast(W_FM_FAILED); return false; }
         return true;
     }
     return false;
@@ -152,7 +152,7 @@ void ui_dialogs_set(bool on) {
     dlg_state = -1;
     if (e != PLAT_ERR_SUCCESS) app_toast("Couldn't change the file dialogs of other apps (error %u).", (unsigned)e);
     else app_toast(on ? "Other apps now use Conqueror to open and save files. Start an open app again to see it."
-                      : "Other apps use the Windows dialogs again.");
+                      : "Other apps use the " W_OS " dialogs again.");
 }
 
 /* At start: repairs the registration, and tells one time about a program in which the picker failed twice. */
@@ -169,7 +169,7 @@ static void dialogs_start(void) {
         if (db_get_bool(key, false)) continue;
         db_set_bool(key, true);
         char *name = u8_dup_w(path_leaf(exe[i]));
-        app_toast("The Conqueror dialog failed in %s, so that app uses the Windows dialog. Settings > File dialogs changes it.",
+        app_toast("The Conqueror dialog failed in %s, so that app uses the " W_OS " dialog. Settings > File dialogs changes it.",
                   name ? name : "an app");
         free(name);
         return;
@@ -203,7 +203,7 @@ void ui_fm_start(void) {
     if (any_option()) plat_fm_run_helper(L"--background", false, NULL);   /* exits at once when one already runs */
     UiFmState st = ui_fm_state(false);
     if (st == UI_FM_RESET)
-        app_toast("Windows reset the folder setting: folders open in File Explorer. Settings > Start-up sets it again.");
+        app_toast(W_OS " reset the folder setting: folders open in " W_FM ". Settings > Start-up sets it again.");
     else if (st == UI_FM_OFF)
         ask_default();
 }

@@ -338,13 +338,13 @@ static bool folder_state(Tab *t) {
     switch (s->status) {
     case FS_DENIED:
         state_card(IC_LOCK, "You don't have permission to open this folder",
-                   "Windows denied access. Ask the owner, or open it with an account that has access.", &action,
+                   W_OS " denied access. Ask the owner, or open it with an account that has access.", &action,
                    "Try again", "Go up");
         break;
     case FS_NOT_READY:
         state_card(IC_DRIVE, "This location isn't available",
                    "The drive has no disc or card, or the network share is disconnected. Reconnect it and try again.",
-                   &action, "Try again", "This PC");
+                   &action, "Try again", W_PC);
         break;
     case FS_NOT_FOUND:
         state_card(IC_WARN, "This folder doesn't exist", "It may have been moved, renamed or deleted.", &action,
@@ -352,7 +352,7 @@ static bool folder_state(Tab *t) {
         if (action) action += 10;
         break;
     case FS_FAILED:
-        snprintf(detail, sizeof detail, "Windows reported error %u while reading it.", s->error);
+        snprintf(detail, sizeof detail, W_REPORTED " error %u while reading it.", s->error);
         state_card(IC_WARN, "This folder couldn't be read", detail, &action, "Try again", "Go up");
         break;
     case FS_READY:
@@ -390,9 +390,12 @@ static FsSort col_order(const Tab *t, int c) { return c == 2 && tab_searching(t)
 /* The name as the list shows it: without the extension when "File name extensions" is off (folders and names
  * such as ".gitignore" keep theirs). */
 static const char *shown_name(const FsEntry *e, char *buf, size_t cap) {
-    if (app.show_ext || fs_is_dir(e) || e->ext <= 1 || e->ext >= e->name_len || (size_t)e->ext > cap) return e->name;
-    memcpy(buf, e->name, (size_t)e->ext - 1);
-    buf[e->ext - 1] = 0;
+    if (app.show_ext || fs_is_dir(e) || e->ext <= 1 || e->ext >= e->name_len || (size_t)e->ext > cap) return name_for_view(e->name, buf, cap);
+    char part[NAME_MAX_U8];
+    if ((size_t)e->ext > sizeof part) return name_for_view(e->name, buf, cap);
+    memcpy(part, e->name, (size_t)e->ext - 1);
+    part[e->ext - 1] = 0;
+    if (name_for_view(part, buf, cap) == part) memcpy(buf, part, (size_t)e->ext);
     return buf;
 }
 
@@ -504,7 +507,7 @@ static void fit_column(Tab *t, int c) {
         buf[0] = 0;
         if (c == COL_NAME) s = shown_name(e, buf, sizeof buf);
         else if (c == COL_MODIFIED) fmt_time(buf, sizeof buf, e->mtime);
-        else if (c == COL_TYPE) s = e->dir ? result_folder(t, e) : shell_type(e)->name;
+        else if (c == COL_TYPE) s = e->dir ? result_folder(t, e) : shell_type_name(e);
         else if (c == COL_SIZE && !fs_is_dir(e)) fmt_size(buf, sizeof buf, e->size);
         else continue;
         float x = bare_text_width(s, &st) + (c == COL_NAME ? 38.0f + 24.0f : c == COL_SIZE ? 30.0f : 20.0f);
@@ -765,7 +768,7 @@ static void spoken_details(Tab *t, const FsEntry *e, const WatchInfo *w, bool pl
     if (!fs_is_dir(e)) fmt_size(size, sizeof size, e->size);
     else ui_sizes_spoken(t, e, size, sizeof size);   /* ", 12.4 GB" */
     if (played) watch_label(w, watched, sizeof watched);
-    snprintf(out, (size_t)cap, "%s%s%s, modified %s%s%s", fs_is_dir(e) ? "Folder" : shell_type(e)->name,
+    snprintf(out, (size_t)cap, "%s%s%s, modified %s%s%s", fs_is_dir(e) ? "Folder" : shell_type_name(e),
              size[0] && !fs_is_dir(e) ? ", " : "", size, when, watched[0] ? ", " : "", watched);
     if (tab_searching(t) && e->dir && e->dir[0]) {
         size_t n = strlen(out);
@@ -846,7 +849,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                     bare_column(.width = BARE_GROW, .gap = 3) {
                         bare_text(shown_name(e, nbuf, sizeof nbuf), .font = app.font, .size = L.font, .color = L.text,
                                   .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
-                        bare_text(e->dir ? result_folder(t, e) : ty->name, .font = app.font, .size = L.font - 1, .color = L.muted,
+                        bare_text(e->dir ? result_folder(t, e) : shell_type_name(e), .font = app.font, .size = L.font - 1, .color = L.muted,
                                   .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
                     }
                 else
@@ -893,7 +896,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                     }
                     if (c == COL_TYPE)
                     bare_row(.width = t->col_w[COL_TYPE], .pad = { 0, 8, 0, 8 }, .a11y = { BARE_ROLE_CELL }) {
-                        bare_text(e->dir ? result_folder(t, e) : ty->name, .font = app.font, .size = L.font, .color = L.muted,
+                        bare_text(e->dir ? result_folder(t, e) : shell_type_name(e), .font = app.font, .size = L.font, .color = L.muted,
                                   .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
                     }
                     if (c == COL_SIZE)
@@ -955,7 +958,7 @@ static void group_heading(Tab *t, int g, float h) {
     int end = g + 1 < t->group_count ? t->group_start[g + 1] : tab_count(t);
     if (!label[0]) {   /* Group by type: the type name of the group's first file */
         const FsEntry *e = tab_at(t, first);
-        snprintf(label, sizeof label, "%s", e && e->ext > 1 ? shell_type(e)->name : "File");
+        snprintf(label, sizeof label, "%s", e && e->ext > 1 ? shell_type_name(e) : "File");
     }
     char text[200];
     snprintf(text, sizeof text, "%s (%d)", label, end - first);
@@ -1823,7 +1826,7 @@ void ui_places(Tab *t) {
         float w = bare_this().rect.w - 48;
         if (w < 200) w = app.win.x - 400;
         if (!L.liquid)   /* Liquid's header already names it */
-            bare_text(t->kind == LOC_HOME ? "Home" : "This PC", .font = app.font, .size = L.title,
+            bare_text(t->kind == LOC_HOME ? "Home" : W_PC, .font = app.font, .size = L.title,
                       .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true, .shadow = L.text_shadow);
         for (int pass = 0; pass < 2; pass++) {
             bool drives_first = t->kind == LOC_THISPC;

@@ -275,6 +275,7 @@ set(conqueror_ui_sources
     src/play/thumbs.c
 )
 if(NOT WIN32)
+    list(APPEND conqueror_ui_sources src/ui_props.c)      # Windows shows its own Properties and "Open with"
     include(cmake/linux.cmake)            # the programs and the tests of the Linux version
     return()
 endif()

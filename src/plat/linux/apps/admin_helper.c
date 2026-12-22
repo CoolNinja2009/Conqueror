@@ -75,5 +75,7 @@ int main(int argc, char **argv) {
         e = run(&j);
         elev_free(&j);
     }
+    for (int i = 1; w && i < argc; i++) free(w[i]);
+    free(w);
     return e > 125 && e != PLAT_ERR_ALREADY_EXISTS ? PLAT_ERR_GEN_FAILURE : (int)e;    /* 126 and 127 are answers of pkexec */
 }

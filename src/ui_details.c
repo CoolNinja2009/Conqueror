@@ -193,7 +193,7 @@ void ui_details_draw_path(Tab *t, const FsEntry *e, const wchar_t *explicit_path
                 }
             }
             bare_text(e->name, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text, .shadow = L.text_shadow);
-            row("Type", shell_type(e)->name);
+            row("Type", shell_type_name(e));
             char buf[160];
             if (dir) {
                 SizeInfo si;

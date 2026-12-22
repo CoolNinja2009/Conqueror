@@ -108,7 +108,7 @@ static BareFont mono_font(void) {
         mono = app_load_system_font(L"CascadiaMono.ttf", NULL, NULL);
         if (!mono) mono = app_load_system_font(L"consola.ttf", NULL, NULL);
     }
-    return mono ? mono : app.font;
+    return mono ? mono : BARE_MONO;
 }
 
 /* Fonts from files stay loaded (Bare frees no font): the last ones are kept by path, so a second look loads none. */
@@ -365,7 +365,7 @@ static void view_sound(void) {
         snprintf(by, sizeof by, "%s%s%s", Q.au_artist, Q.au_artist[0] && Q.au_album[0] ? "  \xC2\xB7  " : "", Q.au_album);
         if (by[0]) line(by, L.font, L.muted, false);
         if (st.failed) {
-            line("Windows cannot play this sound file.", L.font, L.danger, false);
+            line(W_OS " cannot play this sound file.", L.font, L.danger, false);
         } else {
             char a[32], b[32], t[80];
             fmt_clock(a, sizeof a, st.pos_ms);
@@ -476,7 +476,7 @@ static void view_info(Tab *t, const FsEntry *e) {
         line(Q.name, 18, L.text, true);
         if (Q.waiting) line("Extracting a copy from the archive", L.font, L.muted, false);
         else if (Q.kind == QK_OTHER && !Q.is_dir && !Q.info_only)
-            line("Windows has no preview for this type of file. Press Enter to open it.", L.font, L.muted, false);
+            line(W_OS " has no preview for this type of file. Press Enter to open it.", L.font, L.muted, false);
     }
 }
 
@@ -570,7 +570,7 @@ static void quick_sheet(void) {
                 if (!Q.is_dir) fmt_size(size, sizeof size, e->size);
             }
             if (Q.img_w > 0) snprintf(dims, sizeof dims, "%d \xC3\x97 %d", Q.img_w, Q.img_h);
-            snprintf(facts, sizeof facts, "%s%s%s%s%s%s%s", e ? shell_type(e)->name : "", size[0] ? "  \xC2\xB7  " : "", size,
+            snprintf(facts, sizeof facts, "%s%s%s%s%s%s%s", e ? shell_type_name(e) : "", size[0] ? "  \xC2\xB7  " : "", size,
                      dims[0] ? "  \xC2\xB7  " : "", dims, when[0] ? "  \xC2\xB7  " : "", when);
             bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER, .pad = { 0, 6, 0, 6 }) {
                 bare_row(.width = BARE_GROW, .clip = true) {
@@ -677,7 +677,7 @@ static bool meta_open(const wchar_t *path) {
     char name[NAME_MAX_U8];
     u8_from_w(name, sizeof name, path_leaf(path), -1);
     if (kind == QK_OTHER) {
-        app_toast("Windows can change the metadata of JPEG, TIFF and HEIC pictures and of MP3, FLAC, M4A and WMA files only.");
+        app_toast(W_OS " can change the metadata of JPEG, TIFF and HEIC pictures and of MP3, FLAC, M4A and WMA files only.");
         return false;
     }
     if (Q.open) content_free();   /* the sound player keeps the file open */
@@ -729,7 +729,7 @@ static void meta_save(void) {
     MetaUndo *u = (MetaUndo *)calloc(1, sizeof *u);
     if (!u || !props_write(M.path, props, vals, k, u)) {
         mu_free(u);
-        snprintf(M.err, sizeof M.err, "Windows could not write the metadata. Another program can have the file open.");
+        snprintf(M.err, sizeof M.err, W_OS " could not write the metadata. Another program can have the file open.");
         return;
     }
     char what[NAME_MAX_U8 + 32];
@@ -826,7 +826,7 @@ static bool meta_set(const char *field, const char *value, const wchar_t *const 
     mu_push(u, what);
     if (done && !failed && !other) app_toast(done == 1 ? "Changed the %s. Ctrl+Z undoes it." : "Changed the %s of %d files. Ctrl+Z undoes it.", f->name, done);
     else if (done) app_toast("Changed the %s of %d files. %d could not be changed.", f->name, done, failed + other);
-    else app_toast(other ? "No selected item has the field \"%s\"." : "Windows could not change the %s. Another program can have the files open.", f->name);
+    else app_toast(other ? "No selected item has the field \"%s\"." : W_OS " could not change the %s. Another program can have the files open.", f->name);
     return done > 0;
 }
 
@@ -879,8 +879,8 @@ static void cu_run(void *ctx) {
     free(items);
     Tab *t = active_tab();
     if (t && t->kind == LOC_DIR) tab_reload(t, true);
-    if (changed || failed) app_toast("%d new pictures went to the Recycle Bin. %d stayed: they changed or are in use.", k - failed, changed + failed);
-    else app_toast(k == 1 ? "The new picture went to the Recycle Bin." : "The %d new pictures went to the Recycle Bin.", k);
+    if (changed || failed) app_toast("%d new pictures went to the " W_BIN ". %d stayed: they changed or are in use.", k - failed, changed + failed);
+    else app_toast(k == 1 ? "The new picture went to the " W_BIN "." : "The %d new pictures went to the " W_BIN ".", k);
     cu_free(u);
 }
 
@@ -981,10 +981,10 @@ static void conv_finish(void) {
     if (C.failed)
         app_toast("Made %d new pictures. %d pictures could not be read or written.", C.nmade, C.failed);
     else if (stopped)
-        app_toast("Stopped. Made %d new pictures. Ctrl+Z moves them to the Recycle Bin.", C.nmade);
+        app_toast("Stopped. Made %d new pictures. Ctrl+Z moves them to the " W_BIN ".", C.nmade);
     else
-        app_toast(C.nmade == 1 ? "Made 1 new picture next to the old one. Ctrl+Z moves it to the Recycle Bin."
-                               : "Made %d new pictures next to the old ones. Ctrl+Z moves them to the Recycle Bin.", C.nmade);
+        app_toast(C.nmade == 1 ? "Made 1 new picture next to the old one. Ctrl+Z moves it to the " W_BIN "."
+                               : "Made %d new pictures next to the old ones. Ctrl+Z moves them to the " W_BIN ".", C.nmade);
     conv_free_items();
     C.open = false;
 }

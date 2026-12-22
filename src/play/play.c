@@ -22,6 +22,7 @@
 #include "ui.h"
 #include "vis.h"
 #include "../plat/plat.h"
+#include "../plat/plat_font.h"
 #include "../plat/plat_player_window.h"
 
 Player P;
@@ -470,11 +471,8 @@ void win_direct(bool on) {
 /* ---- main ---- */
 
 static BareFont load_system_font(const wchar_t *file) {
-    wchar_t dir[PLAT_PATH_MAX], path[PLAT_PATH_MAX * 2];
-    plat_os_dir(dir, PLAT_PATH_MAX);
-    _snwprintf(path, PLAT_PATH_MAX * 2, L"%ls" PLAT_SEPW L"Fonts" PLAT_SEPW L"%ls", dir, file);
-    path[PLAT_PATH_MAX * 2 - 1] = 0;
-    if (plat_attrs(path) == PLAT_ATTR_INVALID) return 0;
+    wchar_t path[PLAT_PATH_MAX];
+    if (!plat_font_file(file, path, PLAT_PATH_MAX)) return 0;
     char u8s[PLAT_PATH_MAX * 3];
     u8(path, u8s, sizeof u8s);
     return bare_font_load(u8s);
@@ -497,7 +495,9 @@ int main(int argc, char **argv) {
                           .min_width = 240, .min_height = 135, .no_snapshot = true))
         return 2;
     if (!attach_windows()) return 2;
-    P.icons = load_system_font(L"SegoeIcons.ttf");
+    int size;
+    const void *icons = plat_font_icons(&size);
+    P.icons = icons ? bare_font_from_memory(icons, size) : load_system_font(L"SegoeIcons.ttf");
     if (!P.icons) P.icons = load_system_font(L"segmdl2.ttf");
     if (!start_mpv()) {
         plat_playwin_warn(L"mpv couldn't start.");

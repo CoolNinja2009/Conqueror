@@ -291,7 +291,7 @@ static void nexus_storage(Tab *t, Drive *drives, int dn) {
         if (ui_icon_button(BARE_ID("nx_net"), IC_NETWORK, true, "Conqueror network").clicked) ui_cmd(UC_NET, t);
         if (ui_git_column_shown(t)) {
             if (ui_icon_button(BARE_ID("nx_git"), IC_HISTORY, true, "Git timeline").clicked) ui_cmd(UC_TIMELINE, t);
-        } else if (ui_icon_button(BARE_ID("nx_pc"), IC_PC, true, "This PC").clicked) ui_cmd(UC_GO_PC, t);
+        } else if (ui_icon_button(BARE_ID("nx_pc"), IC_PC, true, W_PC).clicked) ui_cmd(UC_GO_PC, t);
     }
     int here = shell_drive_of(drives, dn, t->path);
     for (int i = 0; i < dn; i++) {
@@ -379,7 +379,7 @@ void ui_sidebar(void) {
                              app.pins[i].glyph, icons_for_pin(app.pins[i].path, app.pins[i].like, 18), 0, true, -1, true,
                              .pin = i + 1, .drag = true, .tree = tree_kind(app.pins[i].path) };
     int pc_from = n;
-    items[n++] = (Item){ BARE_ID("side_pc"), LOC_THISPC, NULL, "This PC", IC_PC, icons_object("pc", 18), 0, true, -1 };
+    items[n++] = (Item){ BARE_ID("side_pc"), LOC_THISPC, NULL, W_PC, IC_PC, icons_object("pc", 18), 0, true, -1 };
     for (int i = 0; i < dn && n < SIDE_MAX - 2; i++)
         items[n++] = (Item){ BARE_IDI("side_drive", (uint32_t)i), LOC_DIR, drives[i].root, drives[i].label, IC_DRIVE,
                              icons_for_drive(drives[i].root, (int)drives[i].type, 18), 0, drives[i].ready || drives[i].type == 4,
@@ -388,7 +388,7 @@ void ui_sidebar(void) {
     int net_from = n;
     items[n++] = (Item){ BARE_ID("side_net"), LOC_HOME, NULL, "Network", IC_NETWORK, icons_object("network", 18), 0, false, -1 };
     int bin_at = n;   /* the Recycle Bin view (ui_safety.c), in place of the folder of the tab */
-    items[n++] = (Item){ BARE_ID("side_bin"), LOC_HOME, NULL, "Recycle Bin", IC_DELETE, 0, 0, true, -1, .bin = true };
+    items[n++] = (Item){ BARE_ID("side_bin"), LOC_HOME, NULL, W_BIN, IC_DELETE, 0, 0, true, -1, .bin = true };
 
     int sel = -1;
     if (ui_safety_recycle_shown()) sel = bin_at;

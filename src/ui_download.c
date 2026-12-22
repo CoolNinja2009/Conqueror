@@ -1038,7 +1038,7 @@ static void general(const RemoteDlEvent *e) {
     if (e->send_to[0]) kv("Send to", ui_net_peer_name(e->send_to), L.text);
     if (e->state == REMOTE_DL_FINISHED || e->state == REMOTE_DL_SEEDING)
         kv("Mark", (e->flags & REMOTE_DLF_NO_MARK) ? "The disk did not take the mark of the internet." :
-                   "The files have the mark of the internet. Windows asks before it runs them.", L.text);
+                   "The files have the mark of the internet. " W_OS " asks before it runs them.", L.text);
     if (e->error[0]) kv("Error", e->error, L.danger);
 }
 
@@ -1706,7 +1706,7 @@ static void remove_sheet(void) {
         snprintf(line, sizeof line, "Remove \"%s\" from the list?%s", e->name[0] ? e->name : e->url,
                  e->state == REMOTE_DL_FINISHED ? "" : " The download stops. The part that is on the disk stays.");
         para(line, L.muted);
-        if (can_delete) check_row(BARE_ID("dl_rm_files"), "Also put the downloaded files in the Recycle Bin", &S.audio);
+        if (can_delete) check_row(BARE_ID("dl_rm_files"), "Also put the downloaded files in the " W_BIN, &S.audio);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool cancel = ui_button(BARE_ID("dl_rm_cancel"), 0, "Cancel", true, false).clicked;
             bool ok = ui_button(BARE_ID("dl_rm_ok"), IC_DELETE, "Remove", true, true).clicked;

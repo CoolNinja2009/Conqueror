@@ -8,6 +8,7 @@
 
 #include <dirent.h>
 #include <poll.h>
+#include <pthread.h>
 #include <sys/epoll.h>
 #include <sys/inotify.h>
 #include <sys/timerfd.h>
@@ -17,6 +18,7 @@ typedef struct Item { char *name; PlatWatchAction action; } Item;
 
 struct PlatWatch {
     PxWait w;                                               /* the epoll descriptor */
+    PlatWatch *next;                                        /* in the list of the closed watches */
     int in, timer;
     char *root;
     bool subtree, items, gone;
@@ -141,6 +143,35 @@ static unsigned walk(void *arg) {
     return 0;
 }
 
+/* The kernel can need more than half a second to close an inotify descriptor. The window closes a watch at each change of
+ * the folder, so one thread closes them. A user can have 128 of these descriptors, so a new watch waits for that thread
+ * when there are no more. */
+static pthread_mutex_t old_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t old_less = PTHREAD_COND_INITIALIZER;
+static PlatWatch *old_first;
+static int old_count;
+static bool old_runs;
+static uint64_t old_wait_after;
+
+static int new_inotify(void) {
+    int fd;
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec++;                                         /* at most one second, and not again soon after that */
+    if (plat_ticks_ms() < __atomic_load_n(&old_wait_after, __ATOMIC_RELAXED)) until.tv_sec--;
+    while ((fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC)) < 0 && errno == EMFILE) {
+        pthread_mutex_lock(&old_lock);
+        int e = old_count ? pthread_cond_timedwait(&old_less, &old_lock, &until) : ETIMEDOUT;
+        pthread_mutex_unlock(&old_lock);
+        if (e) {
+            __atomic_store_n(&old_wait_after, plat_ticks_ms() + 10000, __ATOMIC_RELAXED);
+            errno = EMFILE;
+            break;
+        }
+    }
+    return fd;
+}
+
 /* ---- the interface ---- */
 
 static PlatWatch *start(const PlatChar *path, bool subtree, uint32_t what, uint32_t limit, bool items) {
@@ -162,7 +193,7 @@ static PlatWatch *start(const PlatChar *path, bool subtree, uint32_t what, uint3
     int e = 0;
     if (!w->root || stat(w->root, &st)) e = w->root ? errno : ENOMEM;
     else if (!S_ISDIR(st.st_mode)) e = ENOTDIR;
-    else if ((w->in = inotify_init1(IN_NONBLOCK | IN_CLOEXEC)) < 0) e = errno;
+    else if ((w->in = new_inotify()) < 0) e = errno;
     else if ((w->timer = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC)) < 0) e = errno;
     else if ((w->w.fd = epoll_create1(EPOLL_CLOEXEC)) < 0) e = errno;
     if (!e) {
@@ -201,9 +232,7 @@ static void clear(PlatWatch *w) {
     w->overflow = false;
 }
 
-void plat_watch_close(PlatWatch *w) {
-    if (!w) return;
-    w->stop = 1;
+static void end(PlatWatch *w) {
     if (w->walker) {
         plat_thread_join(w->walker, PLAT_FOREVER);
         plat_thread_free(w->walker);
@@ -218,6 +247,45 @@ void plat_watch_close(PlatWatch *w) {
     free(w->item);
     free(w->root);
     free(w);
+}
+
+static void *closer(void *arg) {
+    (void)arg;
+    pthread_mutex_lock(&old_lock);
+    while (old_first) {
+        PlatWatch *w = old_first;
+        old_first = w->next;
+        pthread_mutex_unlock(&old_lock);
+        end(w);
+        pthread_mutex_lock(&old_lock);
+        old_count--;
+        pthread_cond_broadcast(&old_less);
+    }
+    old_runs = false;
+    pthread_mutex_unlock(&old_lock);
+    return NULL;
+}
+
+void plat_watch_close(PlatWatch *w) {
+    if (!w) return;
+    w->stop = 1;
+    pthread_mutex_lock(&old_lock);
+    if (!old_runs) {
+        pthread_t t;
+        pthread_attr_t a;
+        pthread_attr_init(&a);
+        pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+        old_runs = pthread_create(&t, &a, closer, NULL) == 0;      /* it starts its work when this lock is free */
+        pthread_attr_destroy(&a);
+    }
+    bool given = old_runs;
+    if (given) {
+        w->next = old_first;
+        old_first = w;
+        old_count++;
+    }
+    pthread_mutex_unlock(&old_lock);
+    if (!given) end(w);
 }
 
 static void add_item(PlatWatch *w, const char *rel, const char *name, PlatWatchAction action) {
@@ -267,8 +335,16 @@ static void drain(PlatWatch *w) {
     if (read(w->timer, &ticks, sizeof ticks) > 0) w->overflow = true;
     _Alignas(struct inotify_event) char buf[32768];
     for (;;) {
-        ssize_t n = read(w->in, buf, sizeof buf);
+        ssize_t n = read(w->in, buf, sizeof buf - 4096);
         if (n <= 0) break;
+        /* a rename is two events, and the second can come after this read: wait for it a short time */
+        const struct inotify_event *last = NULL;
+        for (char *p = buf; p < buf + n; p += sizeof *last + last->len) last = (const struct inotify_event *)(const void *)p;
+        struct pollfd more = { .fd = w->in, .events = POLLIN };
+        if (w->items && (last->mask & IN_MOVED_FROM) && poll(&more, 1, 5) > 0) {
+            ssize_t m = read(w->in, buf + n, sizeof buf - (size_t)n);
+            if (m > 0) n += m;
+        }
         for (char *p = buf; p < buf + n; ) {
             const struct inotify_event *e = (const struct inotify_event *)(const void *)p;
             p += sizeof *e + e->len;

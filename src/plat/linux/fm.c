@@ -28,6 +28,8 @@ static void own_file(const char *leaf, char *out, size_t cap) {
     place("XDG_STATE_HOME", ".local/state", l, out, cap);
 }
 
+#define FOLDER "inode/directory"
+
 static char *load(const char *path) {
     FILE *f = fopen(path, "re");
     char *b = f ? malloc(1 << 20) : NULL;
@@ -53,8 +55,8 @@ static bool store(const char *path, const char *text) {
     return ok;
 }
 
-/* The line "inode/directory=" of [Default Applications]: *start and *len of its value. *where: the place for a new line. */
-static bool find(const char *t, size_t *start, size_t *len, size_t *where) {
+/* The line "<mime>=" of [Default Applications]: *start and *len of its value. *where: the place for a new line. */
+static bool find(const char *t, const char *mime, size_t *start, size_t *len, size_t *where) {
     bool in = false;
     *where = SIZE_MAX;
     for (const char *l = t; *l; ) {
@@ -62,7 +64,7 @@ static bool find(const char *t, size_t *start, size_t *len, size_t *where) {
         if (*l == '[') {
             in = !strncmp(l, "[Default Applications]", 22);
             if (in) *where = (size_t)(e - t) + (*e == '\n');
-        } else if (in && !strncmp(l, "inode/directory=", 16)) {
+        } else if (in && !strncmp(l, mime, strlen(mime)) && l[strlen(mime)] == '=') {
             *start = (size_t)(l - t);
             *len = (size_t)(e - l) + (*e == '\n');
             return true;
@@ -71,14 +73,14 @@ static bool find(const char *t, size_t *start, size_t *len, size_t *where) {
     }
     return false;
 }
-static bool put_line(const char *line) {                      /* "" removes it */
+static bool put_line(const char *mime, const char *line) {                      /* "" removes it */
     char path[PATH_MAX];
     list_file(path, sizeof path);
     char *t = load(path);
     size_t at = 0, n = 0, where, size = (t ? strlen(t) : 0);
     char *o = malloc(size + strlen(line) + 40);
     if (!o) { free(t); return px_fail(PLAT_ERR_NOT_ENOUGH_MEMORY); }
-    if (t && find(t, &at, &n, &where)) sprintf(o, "%.*s%s%s", (int)at, t, line, t + at + n);
+    if (t && find(t, mime, &at, &n, &where)) sprintf(o, "%.*s%s%s", (int)at, t, line, t + at + n);
     else if (t && where != SIZE_MAX) sprintf(o, "%.*s%s%s", (int)where, t, line, t + where);
     else sprintf(o, "%s%s%s%s", t ? t : "", size && t[size - 1] != '\n' ? "\n" : "", line[0] ? "[Default Applications]\n" : "", line);
     bool ok = store(path, o);
@@ -86,12 +88,12 @@ static bool put_line(const char *line) {                      /* "" removes it *
     free(t);
     return ok;
 }
-static bool current(char *out, size_t cap) {                  /* the whole line with its end, "" */
+static bool current(const char *mime, char *out, size_t cap) {                  /* the whole line with its end, "" */
     char path[PATH_MAX];
     list_file(path, sizeof path);
     char *t = load(path);
     size_t at, n, where;
-    bool ok = t && find(t, &at, &n, &where);
+    bool ok = t && find(t, mime, &at, &n, &where);
     snprintf(out, cap, "%.*s%s", ok ? (int)n : 0, ok ? t + at : "", ok && t[at + n - 1] != '\n' ? "\n" : "");
     free(t);
     return ok;
@@ -102,23 +104,36 @@ PlatFmState plat_fm_state(PlatFmScope scope, const PlatChar *launcher) {
     (void)launcher;
     if (scope == PLAT_FM_ALL) return PLAT_FM_OFF;
     own_file("folders-before", saved, sizeof saved);
-    current(line, sizeof line);
+    current(FOLDER, line, sizeof line);
     if (!strncmp(line, "inode/directory=" APP, 16 + strlen(APP))) return PLAT_FM_ON;
     return access(saved, F_OK) == 0 ? PLAT_FM_RESET : PLAT_FM_OFF;
 }
+bool lx_app_set_default(const char *mime, const char *id) {
+    char line[2048], next[2400], *save = NULL;
+    size_t k = strlen(mime);
+    if (k > 200 || strlen(id) > 199 || strpbrk(mime, "=\n[") || strpbrk(id, ";\n")) return px_fail(PLAT_ERR_INVALID_PARAMETER);
+    current(mime, line, sizeof line);
+    line[strcspn(line, "\n")] = 0;
+    size_t n = (size_t)snprintf(next, sizeof next, "%s=%s;", mime, id);
+    for (char *a = strlen(line) > k ? strtok_r(line + k + 1, ";", &save) : NULL; a; a = strtok_r(NULL, ";", &save))
+        if (strcmp(a, id) && n + strlen(a) + 3 < sizeof next) n += (size_t)sprintf(next + n, "%s;", a);
+    snprintf(next + n, sizeof next - n, "\n");
+    return put_line(mime, next);
+}
+
 PlatErr plat_fm_set(PlatFmScope scope, const PlatChar *launcher) {
     char line[2048], saved[PATH_MAX], next[2300], *save = NULL;
     (void)launcher;
     if (scope == PLAT_FM_ALL) return PLAT_ERR_NOT_SUPPORTED;
     own_file("folders-before", saved, sizeof saved);
-    current(line, sizeof line);
+    current(FOLDER, line, sizeof line);
     if (access(saved, F_OK) && !store(saved, line)) return plat_last_error();
     int n = snprintf(next, sizeof next, "inode/directory=" APP ";");
     line[strcspn(line, "\n")] = 0;
     for (char *a = strlen(line) > 16 ? strtok_r(line + 16, ";", &save) : NULL; a; a = strtok_r(NULL, ";", &save))
         if (strcmp(a, APP) && n + strlen(a) + 3 < sizeof next) n += sprintf(next + n, "%s;", a);
     snprintf(next + n, sizeof next - (size_t)n, "\n");
-    return put_line(next) ? PLAT_ERR_SUCCESS : plat_last_error();
+    return put_line(FOLDER, next) ? PLAT_ERR_SUCCESS : plat_last_error();
 }
 PlatErr plat_fm_undo(PlatFmScope scope) {
     char saved[PATH_MAX];
@@ -126,7 +141,7 @@ PlatErr plat_fm_undo(PlatFmScope scope) {
     own_file("folders-before", saved, sizeof saved);
     char *t = load(saved);
     if (!t) return PLAT_ERR_SUCCESS;
-    bool ok = put_line(t);
+    bool ok = put_line(FOLDER, t);
     free(t);
     if (!ok) return plat_last_error();
     unlink(saved);
