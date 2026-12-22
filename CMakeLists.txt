@@ -125,6 +125,9 @@ file(GLOB conqueror_plat_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/s
 add_library(conqueror_plat STATIC ${conqueror_plat_sources})
 target_include_directories(conqueror_plat PUBLIC src/plat)
 target_compile_options(conqueror_plat PRIVATE ${SPLORER_WARNINGS})
+if(WIN32)
+    set_source_files_properties(src/plat/win/dialogs.c PROPERTIES COMPILE_DEFINITIONS "CONQUEROR_VERSION_W=L\"${PROJECT_VERSION}\"")
+endif()
 target_link_libraries(conqueror_plat PUBLIC shlwapi shell32 ole32 oleaut32 uuid advapi32 bcrypt windowscodecs gdi32
     user32 comctl32 uxtheme dwmapi propsys)
 
@@ -175,6 +178,7 @@ add_library(splorer_core STATIC
     src/gitedit.c
     src/clean.c
     src/cleanmap.c
+    src/pickmsg.c
     src/nexus_art.c
     src/recover.c
     src/workspace.c
@@ -191,6 +195,7 @@ target_link_libraries(splorer_core PUBLIC conq_covers)
 add_executable(Conqueror WIN32
     src/main.c
     src/picker.c
+    src/pickpipe.c
     src/ui_picker.c
     src/look.c
     src/shell.c
@@ -477,6 +482,23 @@ if(NOT MSVC)
     target_link_options(ConquerorAdmin PRIVATE -municode -mwindows)
 endif()
 add_dependencies(Conqueror ConquerorAdmin)
+# ConquerorDialog.dll: the Open and Save dialogs of other apps, for 64-bit apps and for 32-bit apps.
+include(cmake/dialogs.cmake)
+add_dependencies(Conqueror ConquerorDialog)
+option(SPLORER_DIALOG32 "Build the dialog DLL for 32-bit apps (Visual Studio only)" ON)
+if(SPLORER_DIALOG32 AND CMAKE_GENERATOR MATCHES "Visual Studio" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    include(ExternalProject)
+    ExternalProject_Add(ConquerorDialog32
+        SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/cmake/dialog32
+        BINARY_DIR ${CMAKE_BINARY_DIR}/dialog32
+        CMAKE_GENERATOR "${CMAKE_GENERATOR}"
+        CMAKE_GENERATOR_PLATFORM Win32
+        CMAKE_ARGS -DDIALOG_VERSION=${PROJECT_VERSION} -DCMAKE_RUNTIME_OUTPUT_DIRECTORY=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+        BUILD_COMMAND ${CMAKE_COMMAND} --build . --config $<CONFIG>
+        BUILD_ALWAYS TRUE
+        INSTALL_COMMAND "")
+    add_dependencies(Conqueror ConquerorDialog32)
+endif()
 set(SPLORER_VLC_RUNTIME "" CACHE PATH "VLC 3.0 folder to ship as bin/vlc (empty: use an installed VLC)")
 if(SPLORER_VLC_RUNTIME)
     foreach(f libvlc.dll libvlccore.dll plugins COPYING.txt vlc-cache-gen.exe)
@@ -499,12 +521,17 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr cliargs fs search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable side_tree clean cleanmap clean_run nexus_art)
+foreach(name addr cliargs fs search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable side_tree clean cleanmap clean_run nexus_art pickmsg dialogs)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
     add_test(NAME ${name} COMMAND test_${name})
 endforeach()
+add_executable(dialog_host tests/dialog_host.c)   # the native app of tools/test_dialogs.ps1
+target_link_libraries(dialog_host PRIVATE ole32 shell32 comdlg32 uuid)
+target_compile_definitions(dialog_host PRIVATE UNICODE _UNICODE)
+target_compile_definitions(test_dialogs PRIVATE "DIALOG_VERSION=L\"${PROJECT_VERSION}\"")
+add_dependencies(test_dialogs ConquerorDialog)   # the test loads the DLL, and it is also the picker of the DLL
 add_dependencies(test_recover ConquerorAdmin)   # the test runs the elevated helper as a normal process
 
 # The remote locations process (remote/, Rust) and its tests.

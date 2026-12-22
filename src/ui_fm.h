@@ -30,6 +30,13 @@ typedef enum UiFmState { UI_FM_OFF, UI_FM_ON, UI_FM_RESET } UiFmState;
 UiFmState ui_fm_state(bool all);
 /* The options of the helper: 0 the Explorer watch (Win+E), 1 the tray icon, 2 the dialog jump (Ctrl+G). */
 bool ui_fm_option(int o);
+/* The Open and Save dialogs of other apps (plat/plat_dialogs.h). ui_dialogs_card draws the rows of Settings after the
+ * switch: the programs that keep the dialogs of Windows. */
+UiFmState ui_dialogs_state(void);
+bool ui_dialogs_possible(void);
+void ui_dialogs_set(bool on);
+int ui_dialogs_apps(const wchar_t **exe, bool *failed, int max);
+void ui_dialogs_exclude(const wchar_t *exe, bool on);
 void ui_fm_set_option(int o, bool on);
 
 #endif

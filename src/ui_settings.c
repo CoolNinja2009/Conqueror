@@ -386,8 +386,40 @@ static void startup(void) {
     CARD() {
         bool own_picker = picker_enabled();
         if (toggle(BARE_ID("set_picker"), "Use Conqueror to choose files and folders",
-                   "For file and folder requests inside Conqueror. Other apps keep their own dialogs.", own_picker, !picker_active()))
+                   "For the file and folder requests of Conqueror itself.", own_picker, !picker_active()))
             db_set_bool("dialogs.conqueror", !own_picker);
+        divider();
+        UiFmState ds = ui_dialogs_state();
+        bool can = ui_dialogs_possible() || ds != UI_FM_OFF;
+        if (toggle(BARE_ID("set_dialogs"), "Use Conqueror to open and save files in other apps",
+                   !can ? (portable_env() ? "Not available in portable mode, because it writes nothing to the registry."
+                                          : "ConquerorDialog.dll isn't next to Conqueror.")
+                   : ds == UI_FM_RESET ? "Another program changed this setting. Turn it on again."
+                                       : "Start an open app again to see the change. Apps that run as administrator keep the Windows dialogs.",
+                   ds == UI_FM_ON, can))
+            ui_dialogs_set(ds != UI_FM_ON);
+        if (ds != UI_FM_OFF) {
+            const wchar_t *exe[32];
+            bool failed[32];
+            int n = ui_dialogs_apps(exe, failed, 32), drop = -1;
+            for (int i = 0; i < n; i++) {
+                char *name = u8_dup_w(path_leaf(exe[i]));
+                divider();
+                bare_row(.width = BARE_GROW, .pad = { 10, 12, 10, 12 }, .gap = 16, .align = BARE_CENTER) {
+                    row_text(name ? name : "", failed[i] ? "Uses the Windows dialogs, because the Conqueror dialog failed twice in it."
+                                                         : "Uses the Windows dialogs.");
+                    if (ui_button_named(BARE_IDI("set_dlg_app", (uint32_t)i), 0, "Remove", name, true, false).clicked) drop = i;
+                }
+                free(name);
+            }
+            if (drop >= 0) ui_dialogs_exclude(exe[drop], false);
+            divider();
+            if (action(BARE_ID("set_dlg_add"), "Keep the Windows dialogs in an app", "Choose the program of the app.", "Choose")) {
+                static const PlatFileType types[] = { { L"Programs", L"*.exe" } };
+                wchar_t path[ADDR_MAX];
+                if (picker_one(NULL, false, L"Choose the program", types, 1, path, ADDR_MAX)) ui_dialogs_exclude(path, true);
+            }
+        }
     }
     heading("Default file manager");
     CARD() {   /* ui_fm.c, docs/plans/m14-default-fm.md */

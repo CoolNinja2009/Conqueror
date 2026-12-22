@@ -2,11 +2,29 @@
 #include "picker.h"
 #include "ui_commands.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+/* The list that a button of the footer opens: the types, a combo box, a menu or the menu of the Open button. */
+static struct {
+    BareId id;                     /* the button, or 0 */
+    BareRect at;
+    int ctl;                       /* the control in picker.req.ctls, or -1: the types */
+    int cursor;                    /* the row of the keyboard */
+    bool fresh;
+} pop;
+
+static void pop_open(BareId id, BareRect at, int ctl, int cursor) {
+    pop.id = id;
+    pop.at = at;
+    pop.ctl = ctl;
+    pop.cursor = cursor;
+    pop.fresh = true;
+}
 
 static void keys(Tab *t) {
     bool ctrl = bare_key_down(BARE_KEY_CTRL), alt = bare_key_down(BARE_KEY_ALT);
-    if (app_sheet_open() || ui_dnd_active()) return;
+    if (app_sheet_open() || ui_dnd_active() || pop.id || picker.waiting) return;
     if (app.menu && bare_key_pressed(BARE_KEY_ESCAPE)) { app.menu = MENU_NONE; return; }
     if (bare_mouse_back()) { ui_cmd(UC_GO_BACK, t); return; }
     if (bare_mouse_forward()) { ui_cmd(UC_GO_FORWARD, t); return; }
@@ -17,6 +35,7 @@ static void keys(Tab *t) {
         else bare_window_close();
     } else if (ctrl && bare_key_pressed(BARE_KEY_L)) app_begin_edit();
     else if (ctrl && bare_key_pressed(BARE_KEY_F)) bare_focus(BARE_ID("search"));
+    else if (alt && bare_key_pressed(BARE_KEY_D)) app_begin_edit();
     else if (alt && bare_key_pressed(BARE_KEY_N)) bare_focus(BARE_ID("pick_name"));
     else if (alt && bare_key_pressed(BARE_KEY_LEFT)) ui_cmd(UC_GO_BACK, t);
     else if (alt && bare_key_pressed(BARE_KEY_RIGHT)) ui_cmd(UC_GO_FORWARD, t);
@@ -61,6 +80,185 @@ static void completion(Tab *t, BareId id) {
     }
 }
 
+/* ---- the controls of the app (IFileDialogCustomize) ---------------------------------------------------------------- */
+
+static bool ctl_shown(const PickCtl *c) { return (c->state & PC_VISIBLE) != 0; }
+static bool ctl_on(const PickCtl *c) { return (c->state & PC_ENABLED) != 0; }
+
+static const char *item_label(const PickCtl *c, uint32_t id, char *out, size_t cap) {
+    out[0] = 0;
+    for (int i = 0; i < c->n_items; i++) if (c->items[i].id == id) pick_label(out, cap, c->items[i].label);
+    return out;
+}
+
+static void ctl_item(PickCtl *c, uint32_t item) {
+    if (c->kind != PC_MENU) c->selected = item;
+    picker_pipe_control("ctl_item", c->id, item, false);
+}
+
+/* A small mark and a label: a check button, or one radio button. */
+static bool mark_row(BareId id, const char *label, bool on, bool enabled, bool radio) {
+    bool hit = false;
+    bare_row(.id = id, .height = 28, .pad = { 0, 8, 0, 4 }, .gap = 7, .align = BARE_CENTER, .radius = L.liquid ? 8.0f : 4.0f,
+             .focusable = enabled, .hover = { .color = enabled ? L.hover : BARE_CLEAR }, .opacity = enabled ? 1.0f : 0.5f,
+             .a11y = { .role = radio ? BARE_ROLE_RADIO : BARE_ROLE_CHECKBOX, .label = label, .checked = on, .disabled = !enabled }) {
+        BareState s = bare_this();
+        hit = enabled && (s.clicked || (s.focused && bare_key_pressed(BARE_KEY_SPACE)));
+        bare_stack(.width = 16, .height = 16, .radius = radio ? 8.0f : 4.0f, .border = on ? 0.0f : 1.0f, .border_color = L.field_border,
+                   .color = on ? L.accent : L.field, .align = BARE_CENTER, .justify = BARE_CENTER, .passthrough = true) {
+            if (on && radio) bare_box(.width = 6, .height = 6, .radius = 3, .color = L.on_accent, .passthrough = true);
+            else if (on) ui_icon(IC_CHECK, 10, L.on_accent);
+        }
+        bare_text(label, .font = app.font, .size = 13, .color = L.text, .nowrap = true);
+    }
+    return hit;
+}
+
+static void control(int i) {
+    PickCtl *c = &picker.req.ctls[i];
+    char label[256];
+    BareId id = BARE_IDI("pick_ctl", (uint32_t)i);
+    if (!ctl_shown(c)) return;
+    pick_label(label, sizeof label, c->label);
+    bool on = ctl_on(c);
+    switch (c->kind) {
+    case PC_TEXT:
+        bare_text(label, .font = app.font, .size = 13, .color = on ? L.text : L.faint, .nowrap = true);
+        break;
+    case PC_SEPARATOR:
+        bare_box(.width = 1, .height = 20, .color = L.hairline);
+        break;
+    case PC_BUTTON:
+        if (ui_button(id, 0, label, on, false).clicked) picker_pipe_control("ctl_button", c->id, 0, false);
+        break;
+    case PC_CHECK:
+        if (mark_row(id, label, c->on, on, false)) {
+            c->on = !c->on;
+            picker_pipe_control("ctl_check", c->id, 0, c->on);
+        }
+        break;
+    case PC_RADIO:
+        for (int j = 0; j < c->n_items; j++) {
+            PickCtlItem *it = &c->items[j];
+            if (!(it->state & PC_VISIBLE)) continue;
+            pick_label(label, sizeof label, it->label);
+            if (mark_row(BARE_IDI("pick_radio", (uint32_t)(i * 256 + j)), label, c->selected == it->id, on && (it->state & PC_ENABLED), true)) {
+                ctl_item(c, it->id);
+                break;
+            }
+        }
+        break;
+    case PC_EDIT: {
+        BareBox box = { .padding = 6, .radius = L.liquid ? 10.0f : 4.0f, .color = L.field, .border = 1,
+                        .border_color = bare_focused() == id ? L.accent : L.hairline };
+        char old[sizeof c->text];
+        strcpy(old, c->text);
+        bare_input(c->text, sizeof c->text, .id = id, .style = &box, .width = 180, .caret = L.accent, .label = label[0] ? label : "Text");
+        if (!on) strcpy(c->text, old);
+        if (strcmp(old, c->text)) picker_pipe_text();
+        break;
+    }
+    case PC_COMBO:
+    case PC_MENU: {
+        char now[256];
+        int at = 0;
+        if (c->kind == PC_COMBO) {
+            item_label(c, c->selected, now, sizeof now);
+            for (int j = 0; j < c->n_items; j++) if (c->items[j].id == c->selected) at = j;
+        } else snprintf(now, sizeof now, "%s", label);
+        BareState s = ui_button(id, IC_CHEVRON_D, now[0] ? now : "Choose", on && c->n_items, false);
+        if (s.clicked && on) {
+            picker_pipe_control("ctl_active", c->id, 0, false);
+            pop_open(id, s.rect, i, at);
+        }
+        break;
+    }
+    default: break;
+    }
+}
+
+/* The controls, in the order of the app. Each visual group is one line with its label. */
+static void controls(void) {
+    PickRequest *r = &picker.req;
+    bool any = false;
+    for (int i = 0; i < r->n_ctls; i++) any = any || (ctl_shown(&r->ctls[i]) && !r->ctls[i].prominent && r->ctls[i].kind != PC_OPEN);
+    if (!any) return;
+    bare_column(.width = BARE_GROW, .max_height = 148, .gap = 6, .scroll = BARE_SCROLL_Y, .a11y = { .role = BARE_ROLE_GROUP, .label = "Options of the app" }) {
+        for (int i = 0; i < r->n_ctls;) {
+            PickCtl *c = &r->ctls[i];
+            uint32_t group = c->kind == PC_GROUP ? c->id : c->group;
+            char label[256] = "";
+            bool shown = true;
+            if (c->kind == PC_GROUP) {
+                pick_label(label, sizeof label, c->label);
+                shown = ctl_shown(c);
+                i++;
+            }
+            bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
+                if (label[0] && shown) bare_text(label, .font = app.font, .size = 13, .color = L.muted, .nowrap = true);
+                int in_row = 0;
+                for (; i < r->n_ctls && r->ctls[i].kind != PC_GROUP && r->ctls[i].group == group; i++) {
+                    if (!group && in_row >= 4) break;   /* no group: at most four on a line */
+                    if (r->ctls[i].kind == PC_OPEN || r->ctls[i].prominent || !shown) continue;
+                    if (ctl_shown(&r->ctls[i])) in_row++;
+                    control(i);
+                }
+            }
+        }
+    }
+}
+
+/* The open list, over the footer. */
+static void pop_draw(Tab *t) {
+    if (!pop.id) return;
+    PickRequest *r = &picker.req;
+    PickCtl *c = pop.ctl >= 0 && pop.ctl < r->n_ctls ? &r->ctls[pop.ctl] : NULL;
+    int n = c ? c->n_items : r->n_types, pick = -1;
+    if (pop.ctl >= 0 && !c) { pop.id = 0; return; }
+    float h = 12 + 30.0f * (float)(n < 10 ? n : 10), y = pop.at.y - h - 4;
+    if (bare_key_pressed(BARE_KEY_DOWN) && pop.cursor < n - 1) pop.cursor++;
+    if (bare_key_pressed(BARE_KEY_UP) && pop.cursor > 0) pop.cursor--;
+    if (!pop.fresh && bare_key_pressed(BARE_KEY_ENTER)) pick = pop.cursor;
+    bool close = bare_key_pressed(BARE_KEY_ESCAPE);
+    bare_stack(.id = BARE_ID("pick_pop_back"), .position = BARE_ABSOLUTE, .width = app.win.x, .height = app.win.y) {
+        BareState back = bare_this();
+        if (!pop.fresh && (back.clicked || back.right_clicked)) close = true;
+        float width = pop.at.w > 240 ? pop.at.w : 240, x = pop.at.x;
+        if (x + 460 > app.win.x) x = app.win.x - 468 > 8 ? app.win.x - 468 : 8;
+        bare_column(.id = BARE_ID("pick_pop"), .position = BARE_ABSOLUTE, .x = x, .y = y < 8 ? 8 : y, .min_width = width, .max_width = 460,
+                    .height = h, .padding = 6, .radius = L.liquid ? 14.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
+                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                    .shadow = L.float_shadow, .scroll = BARE_SCROLL_Y, .a11y = { .role = BARE_ROLE_MENU, .label = c ? "Options" : "File type" }) {
+            for (int i = 0; i < n; i++) {
+                char label[512];
+                bool enabled = !c || ((c->items[i].state & PC_ENABLED) != 0);
+                if (c && !(c->items[i].state & PC_VISIBLE)) continue;
+                if (c) pick_label(label, sizeof label, c->items[i].label);
+                else snprintf(label, sizeof label, "%s", r->types[i].name && r->types[i].name[0] ? r->types[i].name : r->types[i].spec);
+                bool on = c ? c->kind == PC_COMBO && c->selected == c->items[i].id : r->index == i + 1;
+                bare_row(.id = BARE_IDI("pick_pop_row", (uint32_t)i), .width = BARE_GROW, .height = 30, .pad = { 0, 12, 0, 8 }, .gap = 8,
+                         .align = BARE_CENTER, .radius = L.liquid ? 9.0f : 4.0f, .color = i == pop.cursor ? L.hover : BARE_CLEAR,
+                         .hover = { .color = L.hover }, .a11y = { .role = BARE_ROLE_MENU_ITEM, .label = label, .checked = on, .disabled = !enabled }) {
+                    if (bare_this().clicked && enabled) pick = i;
+                    bare_stack(.width = 14, .height = 16, .align = BARE_CENTER, .passthrough = true) { if (on) ui_icon(IC_CHECK, 11, L.accent); }
+                    bare_text(label, .font = app.font, .size = 13, .color = enabled ? L.text : L.faint, .nowrap = true, .ellipsis = true);
+                }
+            }
+        }
+    }
+    pop.fresh = false;
+    if (pick >= 0 && c && !(c->items[pick].state & PC_ENABLED)) pick = -1;
+    if (pick >= 0) {
+        pop.id = 0;
+        if (!c) { picker_set_type(t, pick + 1); picker_pipe_type(); }
+        else {
+            uint32_t item = c->items[pick].id;
+            ctl_item(c, item);
+            if (c->kind == PC_OPEN) { if (picker.replace[0]) picker_replace(t); else picker_accept(t); }
+        }
+    } else if (close) pop.id = 0;
+}
+
 static void footer(Tab *t) {
     static uint64_t prev;
     static unsigned nav;
@@ -97,7 +295,8 @@ static void footer(Tab *t) {
         completion(t, id);
         bool enter = false;
         bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER) {
-            const char *label = folder ? "Folder" : "File name";
+            char label[256];
+            pick_label(label, sizeof label, p->req.label && p->req.label[0] ? p->req.label : folder ? "Folder" : "File name");
             bare_text(label, .font = app.font, .size = 14, .color = L.text);
             char old[sizeof p->name];
             strcpy(old, p->name);
@@ -107,11 +306,17 @@ static void footer(Tab *t) {
                 p->edited = true;
                 p->error = NULL;
                 p->replace[0] = 0;
+                picker_pipe_text();
             }
             enter = field.submitted;
         }
+        if (p->pipe) controls();
         bare_row(.width = BARE_GROW, .gap = 9, .align = BARE_CENTER) {
-            if (!folder && (p->pattern[0] || p->wildcard[0])) {
+            if (p->pipe && !folder && p->req.n_types && !p->wildcard[0]) {
+                const PickSpec *now = &p->req.types[p->req.index - 1];
+                BareState s = ui_button(BARE_ID("pick_types"), IC_CHEVRON_D, now->name && now->name[0] ? now->name : now->spec, true, false);
+                if (s.clicked) pop_open(BARE_ID("pick_types"), s.rect, -1, p->req.index - 1);
+            } else if (!folder && ((p->pattern[0] && !p->pipe) || p->wildcard[0])) {
                 if (ui_button(BARE_ID("pick_type"), 0, p->wildcard[0] ? "Clear filter" :
                               p->all ? "All files" : strlen(p->type) > 32 ? "Matching files" : p->type, true, false).clicked) {
                     if (p->wildcard[0]) { p->wildcard[0] = 0; p->name[0] = 0; }
@@ -124,9 +329,25 @@ static void footer(Tab *t) {
                              p->mode == PICK_MANY ? "Ctrl or Shift to select multiple files" : "All files",
                              .font = app.font, .size = 13, .color = L.muted);
             bare_box(.width = BARE_GROW);
-            const char *ok = p->replace[0] ? "Replace" : folder ? "Select folder" : p->mode == PICK_SAVE ? "Save" : "Open";
-            if (ui_button(BARE_ID("pick_ok"), 0, ok, true, true).clicked || enter) picker_accept(t);
-            if (ui_button(BARE_ID("pick_cancel"), 0, "Cancel", true, false).clicked) bare_window_close();
+            int drop = -1;
+            for (int i = 0; p->pipe && i < p->req.n_ctls; i++) {
+                if (p->req.ctls[i].kind == PC_OPEN && p->req.ctls[i].n_items) drop = i;
+                else if (p->req.ctls[i].prominent) control(i);
+            }
+            char ok[256], cancel[256];
+            pick_label(ok, sizeof ok, p->replace[0] && !p->waiting ? (p->mode == PICK_SAVE ? "Replace" : "Create") :
+                       p->req.ok && p->req.ok[0] ? p->req.ok : folder ? "Select folder" : p->mode == PICK_SAVE ? "Save" : "Open");
+            pick_label(cancel, sizeof cancel, p->req.cancel && p->req.cancel[0] ? p->req.cancel : "Cancel");
+            bool ready = !p->waiting && (!(p->options & PO_OK_WAITS) || p->edited || t->sel.count);
+            if (ui_button(BARE_ID("pick_ok"), 0, ok, ready, true).clicked || (enter && ready)) {
+                if (p->replace[0] && p->pipe) picker_replace(t);
+                else picker_accept(t);
+            }
+            if (drop >= 0) {
+                BareState s = ui_button_named(BARE_ID("pick_drop"), IC_CHEVRON_D, NULL, "More ways to open", ready, false);
+                if (s.clicked && ready) pop_open(BARE_ID("pick_drop"), s.rect, drop, 0);
+            }
+            if (ui_button(BARE_ID("pick_cancel"), 0, cancel, true, false).clicked) bare_window_close();
         }
     }
 }
@@ -134,6 +355,8 @@ static void footer(Tab *t) {
 void picker_frame(void) {
     Tab *t = active_tab();
     if (!t) return;
+    picker_pipe_frame(t);
+    t = active_tab();
     keys(t);
     bare_stack(.width = app.win.x, .height = app.win.y, .color = L.window, .text_color = L.text) {
         bare_column(.width = BARE_GROW, .height = BARE_GROW, .gap = 5, .padding = L.liquid ? 8.0f : 0.0f) {
@@ -141,6 +364,14 @@ void picker_frame(void) {
             bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER, .padding = 4) {
                 if (ui_button(BARE_ID("pick_new"), 0, "New folder", t->kind == LOC_DIR, false).clicked)
                     ui_cmd(UC_NEW_FOLDER, t);
+                for (int i = 0; i < picker.req.n_places && i < 4; i++) {   /* the places of the app */
+                    const char *path = picker.req.places[i], *leaf = strrchr(path, '\\');
+                    if (ui_button(BARE_IDI("pick_place", (uint32_t)i), 0, leaf && leaf[1] ? leaf + 1 : path, true, false).clicked) {
+                        wchar_t *w = w_dup_u8(path);
+                        if (w) tab_go(t, LOC_DIR, w, NULL);
+                        free(w);
+                    }
+                }
                 bare_box(.width = BARE_GROW);
                 if (ui_button(BARE_ID("pick_details"), 0, "Details", true, false).clicked) ui_cmd(UC_VIEW_DETAILS, t);
                 if (ui_button(BARE_ID("pick_icons"), 0, "Thumbnails", true, false).clicked) ui_cmd(UC_ICONS_LARGE, t);
@@ -158,5 +389,6 @@ void picker_frame(void) {
             footer(t);
         }
         ui_overlays();
+        pop_draw(t);
     }
 }

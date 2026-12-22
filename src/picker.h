@@ -1,16 +1,20 @@
 /* One picker request per process. Paths stay wide until display or the UTF-8 result stream. */
 #pragma once
 #include "app.h"
+#include "pickmsg.h"
 #include "plat/plat_shell.h"
 
 typedef enum { PICK_NONE, PICK_OPEN, PICK_MANY, PICK_FOLDER, PICK_SAVE } PickMode;
 typedef struct {
     PickMode mode;
-    wchar_t dir[ADDR_MAX], ext[256], pattern[512], wildcard[512], replace[ADDR_MAX];
+    wchar_t dir[ADDR_MAX], ext[256], pattern[8192], wildcard[512], replace[ADDR_MAX];
     char title[512], name[ADDR_MAX * 3], type[1536];
     const char *error;
     bool all, edited, done;
     int result;
+    uint32_t options;              /* PO_ values: what the caller asked for */
+    bool pipe, waiting;            /* another app asks (pickpipe.c); waiting: the app decides about the result */
+    PickRequest req;               /* pipe: the request, with the changes of the app */
 } Picker;
 
 extern Picker picker;
@@ -26,6 +30,21 @@ void picker_frame(void);
 void picker_activate(Tab *t, const FsEntry *e);
 void picker_accept(Tab *t);
 int picker_result(void);
+/* The end of a pick: the paths go to the caller. For another app, its answer decides if the picker closes. */
+void picker_commit(Tab *t, wchar_t *const *paths, int n);
+void picker_replace(Tab *t);       /* the user or the app allowed the file in picker.replace */
+void picker_set_type(Tab *t, int index);   /* pipe: a type of the list, from 1 */
+
+/* pickpipe.c: the request of another app through ConquerorDialog.dll (docs/notes/dialog-protocol.md). */
+bool picker_pipe_begin(const wchar_t *name);   /* before the window: waits for the app and reads its request */
+void picker_pipe_window(void);                 /* after the window: its owner, its place and its size */
+void picker_pipe_frame(Tab *t);                /* each frame, before the UI: messages and events */
+void picker_pipe_accept(Tab *t, wchar_t *const *paths, int n);
+void picker_pipe_overwrite(Tab *t, const wchar_t *path);
+void picker_pipe_type(void);
+void picker_pipe_control(const char *event, uint32_t ctl, int64_t item, bool on);
+void picker_pipe_text(void);                   /* the name or an edit box changed */
+void picker_pipe_end(void);                    /* after the last frame, before the window goes */
 bool picker_enabled(void);
 bool picker_one(const wchar_t *initial, bool folders, const wchar_t *title,
                 const PlatFileType *types, int type_count, wchar_t *path, int cap);

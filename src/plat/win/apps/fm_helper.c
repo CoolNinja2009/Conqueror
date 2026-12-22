@@ -7,6 +7,8 @@
  *     ConquerorOpen.exe --undo user|all   puts the earlier values back (user: also turns off the watch)
  *     ConquerorOpen.exe --background      the background helper: the Explorer watch, the tray icon, the dialog jump
  *     ConquerorOpen.exe --quit            stops the background helper
+ *     ConquerorOpen.exe --set-dialogs     Conqueror for the Open and Save dialogs of other apps (plat_dialogs.h)
+ *     ConquerorOpen.exe --undo-dialogs    gives these dialogs back to Windows
  *
  * The exit code of --set and --undo is 0 or the Windows error. The launcher starts "Conqueror.exe --fm <target>"
  * (target: a folder, ":home" or ":pc"), or opens Explorer for the folders that Conqueror cannot show. If
@@ -34,6 +36,7 @@
 #include <wchar.h>
 
 #include "../../plat_fm.h"
+#include "../../plat_dialogs.h"
 
 /* ---- the log ---------------------------------------------------------------------------------------------- */
 
@@ -1035,6 +1038,7 @@ static int background(bool quit) {
     bg_wnd = CreateWindowExW(WS_EX_TOOLWINDOW, BG_CLASS, L"Conqueror helper", WS_POPUP, 0, 0, 0, 0, NULL, NULL,
                              wc.hInstance, NULL);
     if (!bg_wnd) return 1;
+    plat_dialogs_repair();
     taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     plat_fm_publish_folder(NULL);   /* keep the shared memory while the helper runs */
     if (!refresh()) { DestroyWindow(bg_wnd); }
@@ -1083,6 +1087,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR line, int show) {
         rc = (int)plat_fm_undo(scope);
         if (rc == 0 && scope == PLAT_FM_USER) user_options(false);
         logf_("undo %ls: %d", argc > 2 ? argv[2] : L"user", rc);
+    } else if (argc > 1 && _wcsicmp(argv[1], L"--set-dialogs") == 0) {
+        rc = (int)plat_dialogs_set();
+        logf_("set dialogs: %d", rc);
+    } else if (argc > 1 && _wcsicmp(argv[1], L"--undo-dialogs") == 0) {
+        rc = (int)plat_dialogs_undo();
+        logf_("undo dialogs: %d", rc);
     } else if (argc > 1 && (_wcsicmp(argv[1], L"--background") == 0 || _wcsicmp(argv[1], L"--quit") == 0)) {
         rc = background(_wcsicmp(argv[1], L"--quit") == 0);
     } else {

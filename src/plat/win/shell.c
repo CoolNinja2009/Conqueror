@@ -162,6 +162,14 @@ bool plat_shell_matches(const wchar_t *name, const wchar_t *pattern) {
     return PathMatchSpecW(name, pattern) != FALSE;
 }
 
+bool plat_shell_ext_known(const wchar_t *ext) {
+    HKEY h;
+    if (!ext || ext[0] != L'.' || !ext[1] || wcschr(ext, L'\\') || RegOpenKeyExW(HKEY_CLASSES_ROOT, ext, 0, KEY_READ, &h) != ERROR_SUCCESS)
+        return false;
+    RegCloseKey(h);
+    return true;
+}
+
 bool plat_shell_result(const char *utf8) {
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
     DWORD len = (DWORD)strlen(utf8), put;

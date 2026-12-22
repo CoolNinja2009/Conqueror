@@ -117,6 +117,8 @@ static bool clear_job(sqlite3 *db, void *ctx) {
     sqlite3_bind_text(st, 1, kind_name(k), -1, SQLITE_STATIC);
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     sqlite3_finalize(st);
+    if (k == HIST_LOCATION)   /* the last folder of each app in the file dialogs (pickpipe.c) */
+        ok = sqlite3_exec(db, "DELETE FROM settings WHERE key LIKE 'dialog.dir|%'", NULL, NULL, NULL) == SQLITE_OK && ok;
     return ok;
 }
 

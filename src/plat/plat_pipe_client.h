@@ -20,6 +20,12 @@ bool plat_service_installed(const PlatChar *name);
 PlatPipeClient *plat_pipe_client_open(const PlatChar *name, uint32_t wait_ms, bool allow_me, uint32_t *err);
 void            plat_pipe_client_close(PlatPipeClient *c);
 
+/* The server end of a pipe with one client (the picker for the dialogs of other apps, docs/notes/dialog-protocol.md).
+ * Only the current user can open it, and not from the network. NULL when the name is in use. Then accept waits for the
+ * client (false: no client in ms). plat_pipe_client_io, _cancel and _close work on it. */
+PlatPipeClient *plat_pipe_server_new(const PlatChar *name);
+bool            plat_pipe_server_accept(PlatPipeClient *c, uint32_t ms);
+
 /* Reads or writes exactly n bytes. Fails when the connection is cancelled, closed or broken. *broken is the
  * caller's flag for the connection: no I/O starts while it is set, and a failure sets it. Returns !*broken. */
 bool plat_pipe_client_io(PlatPipeClient *c, void *data, uint32_t n, bool write, bool *broken);

@@ -68,6 +68,34 @@ bool plat_window_front(void) {
     return GetForegroundWindow() == w;
 }
 
+static BOOL CALLBACK find_frame(HWND w, LPARAM out) {
+    if (GetWindow(w, GW_OWNER) || !(GetWindowLongPtrW(w, GWL_STYLE) & WS_THICKFRAME)) return TRUE;
+    *(HWND *)out = w;
+    return FALSE;
+}
+
+void plat_window_own(int64_t owner) {
+    HWND w = NULL, o = (HWND)(intptr_t)owner;
+    EnumThreadWindows(GetCurrentThreadId(), find_frame, (LPARAM)&w);
+    if (!w) return;
+    if (o && !IsWindow(o)) o = NULL;
+    if (o) SetWindowLongPtrW(w, GWLP_HWNDPARENT, (LONG_PTR)o);
+    RECT r, a;
+    POINT p;
+    GetCursorPos(&p);
+    MONITORINFO mi = { .cbSize = sizeof mi };
+    HMONITOR m = o ? MonitorFromWindow(o, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
+    if (!GetWindowRect(w, &r) || !GetMonitorInfoW(m, &mi)) return;
+    if (!o || IsIconic(o) || !GetWindowRect(o, &a)) a = mi.rcWork;
+    int width = r.right - r.left, height = r.bottom - r.top;
+    int x = (a.left + a.right - width) / 2, y = (a.top + a.bottom - height) / 2;
+    if (x + width > mi.rcWork.right) x = mi.rcWork.right - width;
+    if (y + height > mi.rcWork.bottom) y = mi.rcWork.bottom - height;
+    if (x < mi.rcWork.left) x = mi.rcWork.left;
+    if (y < mi.rcWork.top) y = mi.rcWork.top;
+    SetWindowPos(w, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 /* F11: the window covers its whole monitor with no frame, or goes back to where it was. */
 static struct { bool on; WINDOWPLACEMENT place; LONG_PTR style; } full;
 

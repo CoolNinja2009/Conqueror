@@ -998,6 +998,10 @@ int main(void) {
      * window's size in logical pixels (1280 x 800 at 200% is taller than many screens). */
     const char *zoom = getenv("CONQUEROR_ZOOM"), *win = getenv("CONQUEROR_WINDOW");
     int ww = picker_active() ? 1000 : 1280, wh = picker_active() ? 660 : 800;
+    if (picker.pipe) {              /* the size of the last dialog */
+        char size[32];
+        if (!db_get_text("dialog.size", size, sizeof size) || sscanf(size, "%dx%d", &ww, &wh) != 2) ww = 1000, wh = 660;
+    }
     if (win && sscanf(win, "%dx%d", &ww, &wh) != 2) ww = 1280, wh = 800;
     bare_window_with(.width = ww, .height = wh, .title = picker_active() ? picker_title() : "Conqueror", .frameless = !picker_active(), .min_width = 720,
                      .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0);
@@ -1010,7 +1014,8 @@ int main(void) {
     bare_edit_bind(BARE_KEY_DOWN, 0, BARE_EDIT_NONE);
     look_update();
     mark("look");
-    if (picker_active()) picker_start();
+    if (picker.pipe) picker_pipe_window();
+    else if (picker_active()) picker_start();
     else open_start();
     mark("open");
     if (db_problem()[0]) app_toast("%s", db_problem());
@@ -1054,6 +1059,7 @@ int main(void) {
     }
     if (ft) fclose(ft);
 
+    picker_pipe_end();              /* the app of the dialog gets its answer first */
     plat_window_hide();             /* the window goes at once: the quit steps below can wait for threads and helpers */
     if (!picker_active()) {
         ui_workspace_quit();        /* the open workspace keeps the tabs of now, before they are freed */
