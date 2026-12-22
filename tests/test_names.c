@@ -7,6 +7,7 @@
 #include "ops.h"
 #include "util.h"
 #include "plat/plat_fileop.h"
+#include "plat/plat_sync.h"
 
 #ifdef _WIN32
 #define SEP L"\\"
@@ -15,9 +16,10 @@
 #endif
 
 static const wchar_t *const good[] = {
-    L"two  spaces and more .txt", L" space at the start", L"\U0001F600 smile \U0001F468\u200D\U0001F469\u200D\U0001F467.txt", L"\u041F\u0440\u0438\u0432\u0435\u0442 \u65E5\u672C\u8A9E",
+    L"two  spaces and more .txt", L"\U0001F600 smile \U0001F468\u200D\U0001F469\u200D\U0001F467.txt", L"\u041F\u0440\u0438\u0432\u0435\u0442 \u65E5\u672C\u8A9E",
     L"\u00E9 one.txt", L"e\u0301 two.txt", L"100% & 'quotes' $HOME `x` ;.txt", L"-rf", L"#1 [a] {b} (c) ~!@^+=,.txt", L"\u202Eright to left.txt", L"no\u00A0break\u3000wide",
 #ifndef _WIN32
+    L" space at the start",   /* the Shell of Windows removes this space in a copy */
     L"line\nbreak\ttab", L"back\\slash", L"wrong \xDCFF byte \xDC80.txt", L"what? <a|b> \"c\" *: d.", L"trailing space ", L"CON", L"\x01\x1F control",
 #endif
 };
@@ -84,7 +86,9 @@ static int run(PlatFileOpKind kind, const wchar_t *from, const wchar_t *to) {
     PlatFileOpSink sink = { &bad, &cancel, queued, before, after, progress };
     if (to) fx_path(dir, to);
     for (int i = 0; i < N; i++) { at(path[i], from, good[i]); item[i].path = path[i]; item[i].dir = to ? dir : NULL; }
+    bool begun = plat_thread_os_begin(PLAT_APARTMENT_UI);   /* as each worker of the app: Windows wants COM */
     PlatResult r = plat_fileop_run(kind, false, false, NULL, item, N, &sink, &stopped);
+    if (begun) plat_thread_os_end();
     return bad + (r < 0) + stopped;
 }
 

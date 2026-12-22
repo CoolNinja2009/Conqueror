@@ -3,10 +3,54 @@
 The plan is `docs/plans/m21-linux-port.md`. This file has the state of the work, each decision, the gates, the gaps and
 the points for the owner. A session that continues the work reads this file first.
 
+## Report (23 December 2026)
+
+All phases (0 to 10) are done. The branch `linux-port` has the code, and the branch `linux` of Bare has the framework. Nothing is
+merged or pushed.
+
+**What works.** A test or a capture in the VM showed each of these. The details are in "Gates".
+
+- The window in X11 and in Wayland, all appearances, scale 1, 1.5 and 2, keyboard only, and the look of the desktop.
+- Files: list, live refresh, copy, move, rename, trash, Undo, clipboard and drags with other programs, unusual names. A killed copy
+  loses no file.
+- Search, folder sizes, Tree, archives (with links and permissions), document previews, Quick look, the editor, the Git timeline, the
+  terminal, tags, workspaces, rules, plugins and Clean.
+- Conqueror Player, the visualiser and the video editor.
+- SFTP, FTP, WebDAV and S3 against real servers, the keyring, downloads.
+- The setting for the default file manager, and "Show in folder" of other programs.
+- The tree for screen readers.
+
+**Tests.**
+
+| Test | Result |
+|---|---|
+| Linux `ctest` | 66 of 66 |
+| Linux `ctest` with ASan and UBSan | 64 of 64, no report of a memory error |
+| `cargo test` in `remote/` | 55 of 55, and 3 more with a desktop service |
+| Bare in the VM | 23 of 23 |
+| Windows `ctest` | 66 of 66, the build has no warning |
+| Session tests: open, look, drag in X11 and Wayland, screen reader | all passed |
+| Alpine container | 60 of 64. The causes of the other four are in "Phase 9" |
+
+**Systems where the package started.** With a picture of the window: Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04, Linux Mint 22,
+Fedora 43 and 44, openSUSE Tumbleweed, Rocky Linux 9, Arch, Void and Alpine. Only with `--version`: Gentoo and Debian 13 on arm64. These
+are containers with the kernel of the VM and a software renderer, so real drivers and real desktops are not tested.
+
+**Main decisions.** The full list is in "Decisions".
+
+- Vulkan is necessary, because Bare draws with it. Without a driver a message names the packages (53, 83).
+- One build in Ubuntu 22.04 for all systems with glibc 2.34 or later. Alpine has its own build (52, 88).
+- libmpv and ffmpeg come from the system. There is no VLC on Linux (71, 72).
+- The keyring keeps passwords. Without it a password stays only until the app closes (62).
+- Windows shares and MTP phones: the system mounts them (68).
+- Packages change no setting of the system. The default file manager is opt-in (78).
+
+The gaps and their reasons are in "Gaps". The points for the owner are in "For the owner".
+
 ## State
 
-- Last finished step: phase 9, the packages for all systems, and the bridge for screen readers.
-- Next step: phase 10, the last tests, the documents and the report.
+- Last finished step: phase 10. The plan is done.
+- Next step: the merge (see TASKS.md, milestone 21), then a test on a real computer.
 
 ## Work folders
 
@@ -280,7 +324,7 @@ Errors that this phase found, also in the Windows version:
   second Conqueror (move), and Esc. A tab into another window, and to the free desktop. In Wayland (KWin): files into a GTK 3
   program, a tab into another window, and to the free desktop. `tools/linux/test_drag.sh x11` and `wayland`: 2 of 2 drops each.
 - Windows: the build has no error, and 65 of 65 tests passed.
-- Not tried: the player in Wayland, and a drag from an archive to another program.
+- The player in Wayland and a drag from an archive came later: see phase 9.
 
 SDL3 forgot the release of the button when the pointer was over another program, and then it ignored the next click. The
 drag code sends SDL one more release (`drag_x11.c`).
@@ -336,6 +380,18 @@ packages. It does not check real drivers, a real desktop or a real session.
 - `:fm on` from the AppImage: the setting names the AppImage, and `ShowItems` through D-Bus opened a window with the item selected.
 - A double-click on a folder at scale 1.5 in Wayland opened that folder. The player in Wayland played, paused, moved and closed with Q.
 
+### Phase 10 (23 December 2026)
+
+- The numbers are in "Report". `edfixture` needs `CONQUEROR_TEXT_FIXTURE`. Without it, the test fails on each system.
+- `tests/test_names.c` first failed on Windows for two reasons. The test did not start COM. And the Shell of Windows removes a space
+  at the start of a name when it copies, as Explorer does, so the test uses that name only on Linux.
+- An old build folder of Bare did not compile SDL after an update of the C library. A new folder did.
+- A capture on Windows shows the same window as before.
+- `remote_rust` failed one time: a test waited 300 ms for a listener. It now waits until the listener answers. Two full runs passed.
+- The final packages were made again after the last change of the packages. Debian 13, Fedora 44, Arch, Void, Alpine and arm64 passed
+  with them. The other nine systems passed with the packages of phase 9, which have the same program code.
+- The build containers stay in the VM (`podman images`), so `all.sh` can run again. `~/build-conqueror` has the builds.
+
 ### The clock of the VM
 
 An idle CPU of this VM can wake late. A small program without code of Conqueror measured timers that were up to 192 ms late,
@@ -359,7 +415,16 @@ property of the VM.
 - ConquerorPlayer: one time in 32 closes in a virtual KWin it did not end after the desktop stopped. Its main thread
   waited in a futex, and the reason is not known. Four series (30 closes, some with a debugger) did not show it again.
 - Gentoo and arm64 have only a start with `--version`, no picture.
+- Not tried because there is no device or no second person: eject and a removable drive, a share that disconnects, `pkexec` with a
+  password, ADB with a phone, KDE Wallet, and the network between two computers (only its Rust test ran).
+- Not tried in the window, but their tests pass: Git history edits, batch rename, a save in the editor, the sync of two folders.
+- `vedit_cut` fails with ffmpeg 6.1 in Alpine (one MKV fixture).
+- In Alpine, `.local` names come from the own responder of Conqueror only.
 
 ## For the owner
 
-None yet.
+1. Merge `linux` into `main` of Bare, and `linux-port` after `m15-18` into `master`. A test merge with `master` at `f4af966` had 37 files
+   with conflicts.
+2. Start the package on a real computer with a real desktop. The packages are in `Conqueror-linux/dist-linux`, which is not in Git.
+3. Give a contact address for the packages. The `.deb` has `conqueror@localhost` as the maintainer now.
+4. With the setting "default file manager" on, turn it off before you remove a package.

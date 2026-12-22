@@ -48,7 +48,8 @@ The Mac player helper loads the user's libVLC 3 at run time. The bundle does not
 
 From the system, not redistributed: Segoe UI and Segoe Fluent Icons (Segoe MDL2 Assets on older
 Windows) are loaded from `%WINDIR%\Fonts` at run time. File icons, type names and thumbnails come from
-the Windows shell.
+the Windows shell. On Linux, these parts come from the system: glibc or musl, the Vulkan loader and its drivers, fontconfig, D-Bus, libcurl,
+the X11 and Wayland libraries, libmpv, ffmpeg, `git`, `aria2c` and `yt-dlp`. Conqueror finds most of them at run time.
 
 Build and development only, not shipped: CMake, Ninja, MSVC or MinGW-w64, Python with
 [Pillow](https://python-pillow.org/) (HPND licence) for `tools/make_icon.py` and `tools/make_installer_art.py`. FFmpeg

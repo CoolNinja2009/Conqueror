@@ -1497,7 +1497,16 @@ mod tests {
     }
     async fn http(port: u16, req: &str) -> (String, Vec<u8>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        // The listener can start late on a busy computer.
+        let mut tries = 0;
+        let mut s = loop {
+            match TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await {
+                Ok(s) => break s,
+                Err(e) => assert!(tries < 100, "{e}"),
+            }
+            tries += 1;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
         s.write_all(req.as_bytes()).await.unwrap();
         let mut all = Vec::new();
         s.read_to_end(&mut all).await.unwrap();

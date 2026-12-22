@@ -879,4 +879,10 @@ Exit when the criteria of section 7 of the design pass.
 Owner request, 2026-12-22. The plan is `docs/plans/m21-linux-port.md`. It is one unattended run of one lead session, with at most two other
 sessions. The Open and Save dialogs of other apps are not in it (owner). Before the run, the owner runs `tools/linux/prepare.ps1` one time.
 
-- [ ] `[claude]` **Linux version.** Phases 0 to 10 of the plan. The log of the run is `docs/notes/linux-log.md`.
+- [x] `[claude]` **Linux version.** Phases 0 to 10 of the plan, on the branch `linux-port` with the Bare branch `linux`. The log of the
+  run is `docs/notes/linux-log.md`: decisions, tests, gaps.
+- [ ] `[claude]` **Merge.** `linux` into Bare first, then `linux-port`. The branch comes from `m15-18`, which is not in `master` yet.
+  A test merge with `master` at `f4af966` had 37 files with conflicts, most in the `ui_*.c` files. The merge of `linux` into
+  Bare and of `m15-18` into `master` had none.
+- [ ] `[claude]` **Linux on real hardware.** A real desktop (GNOME, KDE), a real graphics card with VAAPI, two PCs in one network,
+  a phone, KDE Wallet and Orca. No test of the run covers these.

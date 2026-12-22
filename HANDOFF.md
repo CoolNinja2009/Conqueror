@@ -9,6 +9,18 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 21, the Linux version
+- Branches: `linux-port` (from `m15-18`) and `linux` in Bare. Nothing is merged or pushed.
+- Changed: `src/plat/posix/`, `src/plat/linux/` and `src/plat/sdl/` have the platform layer. `remote/src/unix.rs` is the Linux part of
+  `ConquerorRemote`. `packaging/linux/` makes the packages, and `tools/linux/` has the tests. The shared files use one separator and one
+  path comparison. Bare has the bridge for screen readers (`src/backend/atspi_linux.c`).
+- Checked: Linux 66 of 66 tests, also with ASan and UBSan. Windows 66 of 66 tests. The packages installed and started on 15 systems in
+  containers. `docs/notes/linux-log.md` has the report, the decisions and each test.
+- Also corrected for Windows: an upload to S3, a paste into a remote folder, the refresh of a remote folder, and a sign-in with a
+  password in portable mode.
+- Open: a real computer with a real desktop and card, two PCs, a phone, KDE Wallet and Orca. The merge with `master` has conflicts in
+  37 files. The full list of gaps is in the log.
+
 ## 2026-12-22, claude, M15 themes and Nexus, M16 rest, M17 tests, M18 Open and Save dialogs
 - Branch `m15-18`. It is not merged. The elevated clean needs the Ravager branch `conqueror-integration` in `..\Ravager`.
 - Changed M15: `theme.c`, `ui_theme.c`, `themes/`, `docs/theme-sdk/`, the Appearance page. Nexus is a theme file now. New: `ui_nexus.c`,
