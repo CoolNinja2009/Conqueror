@@ -2,6 +2,7 @@
  *
  * The UI thread changes the list of keys and takes the events under the lock. The watch thread copies the list
  * when it changed, and keeps its own state of each key and each folder. It reads the files outside the lock. */
+#include "../plat/plat_text.h"
 #include "edwatch.h"
 #include "plat/plat_watch.h"
 
@@ -26,7 +27,13 @@ static PlatChar *pc_dupn(const PlatChar *s, size_t n) {
 
 static PlatChar *pc_dup(const PlatChar *s) { return s ? pc_dupn(s, pc_len(s)) : NULL; }
 
-static PlatChar fold(PlatChar c) { return c >= 'A' && c <= 'Z' ? (PlatChar)(c - 'A' + 'a') : c == '/' ? '\\' : c; }
+static PlatChar fold(PlatChar c) {
+#ifdef _WIN32
+    return c >= 'A' && c <= 'Z' ? (PlatChar)(c - 'A' + 'a') : c == '/' ? PLAT_SEPC : c;
+#else
+    return c;
+#endif
+}
 
 /* Equal without the case of ASCII letters (a file name on Windows). */
 static bool pc_ieqn(const PlatChar *a, size_t an, const PlatChar *b, size_t bn) {
@@ -51,7 +58,7 @@ static bool pc_has(const PlatChar *s, const char *p) {
 /* The start of the last name of a path (after the last separator). */
 static size_t leaf_at(const PlatChar *p) {
     size_t n = pc_len(p), at = 0;
-    for (size_t i = 0; i < n; i++) if (p[i] == '\\' || p[i] == '/') at = i + 1;
+    for (size_t i = 0; i < n; i++) if (plat_is_sep(p[i])) at = i + 1;
     return at;
 }
 
@@ -67,11 +74,11 @@ static PlatChar *folder_of(const PlatChar *p) {
 /* folder + "\" + name. */
 static PlatChar *join(const PlatChar *folder, const PlatChar *name, size_t name_len) {
     size_t fn = pc_len(folder);
-    bool sep = fn && folder[fn - 1] != '\\' && folder[fn - 1] != '/';
+    bool sep = fn && !plat_is_sep(folder[fn - 1]);
     PlatChar *r = malloc((fn + sep + name_len + 1) * sizeof *r);
     if (!r) return NULL;
     memcpy(r, folder, fn * sizeof *r);
-    if (sep) r[fn] = '\\';
+    if (sep) r[fn] = PLAT_SEPC;
     memcpy(r + fn + sep, name, name_len * sizeof *r);
     r[fn + sep + name_len] = 0;
     return r;
@@ -86,7 +93,7 @@ static PlatChar *usual_form(const PlatChar *p) {
     for (int i = 0; i < 8 && has_unc; i++) if (fold(p[i]) != fold((PlatChar)unc[i])) has_unc = false;
     if (has_unc) {
         PlatChar *r = pc_dupn(p + 6, n - 6);   /* "\\?\UNC\s" -> "C\s": then the first character becomes "\" */
-        if (r) r[0] = '\\';
+        if (r) r[0] = PLAT_SEPC;
         return r;
     }
     if (has_pre && n >= 6 && p[5] == ':') return pc_dupn(p + 4, n - 4);

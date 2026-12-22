@@ -56,13 +56,13 @@ static wchar_t *norm_of(const wchar_t *p) {
         if (n + 1 > countof(tmp)) return NULL;
         wmemcpy(tmp, p, n + 1);
     }
-    for (wchar_t *c = tmp; *c; c++) if (*c == L'/') *c = L'\\';
+    for (wchar_t *c = tmp; *c; c++) if (*c == L'/') *c = PLAT_SEP;
     size_t len = wcslen(tmp);
-    while (len > 1 && tmp[len - 1] == L'\\') {
+    while (len > 1 && tmp[len - 1] == PLAT_SEP) {
         if (len == 3 && tmp[1] == L':') break;   /* keep "C:\" */
         tmp[--len] = 0;
     }
-    plat_lower(tmp, (int)len);
+    plat_path_fold(tmp, (int)len);
     return w_dup(tmp);
 }
 
@@ -83,9 +83,9 @@ static wchar_t *display_norm(const wchar_t *p) {
         if (n + 1 > countof(tmp)) return NULL;
         wmemcpy(tmp, p, n + 1);
     }
-    for (wchar_t *c = tmp; *c; c++) if (*c == L'/') *c = L'\\';
+    for (wchar_t *c = tmp; *c; c++) if (*c == L'/') *c = PLAT_SEP;
     size_t len = wcslen(tmp);
-    while (len > 1 && tmp[len - 1] == L'\\') {
+    while (len > 1 && tmp[len - 1] == PLAT_SEP) {
         if (len == 3 && tmp[1] == L':') break;
         tmp[--len] = 0;
     }
@@ -96,30 +96,30 @@ static wchar_t *join2(const wchar_t *dir, const wchar_t *name) {
     if (!dir) return w_dup(name ? name : L"");
     if (!name || !name[0]) return w_dup(dir);
     size_t a = wcslen(dir), b = wcslen(name);
-    bool slash = a > 0 && dir[a - 1] == L'\\';
+    bool slash = a > 0 && dir[a - 1] == PLAT_SEP;
     wchar_t *out = malloc((a + b + (slash ? 1 : 2)) * sizeof *out);
     if (!out) return NULL;
     wmemcpy(out, dir, a);
     size_t k = a;
-    if (!slash) out[k++] = L'\\';
+    if (!slash) out[k++] = PLAT_SEP;
     wmemcpy(out + k, name, b + 1);
     return out;
 }
 
 static wchar_t *norm_rel_n(const wchar_t *s, int len) {
-    while (len > 0 && (*s == L'\\' || *s == L'/')) { s++; len--; }
-    while (len > 0 && (s[len - 1] == L'\\' || s[len - 1] == L'/')) len--;
+    while (len > 0 && plat_is_sep(*s)) { s++; len--; }
+    while (len > 0 && plat_is_sep(s[len - 1])) len--;
     wchar_t *r = malloc(((size_t)len + 1) * sizeof *r);
     if (!r) return NULL;
-    for (int i = 0; i < len; i++) r[i] = s[i] == L'/' ? L'\\' : s[i];
+    for (int i = 0; i < len; i++) r[i] = s[i] == L'/' ? PLAT_SEP : s[i];
     r[len] = 0;
-    if (len > 0) plat_lower(r, len);
+    if (len > 0) plat_path_fold(r, len);
     return r;
 }
 
 static wchar_t *rel_parent_dup(const wchar_t *rel) {
     if (!rel || !rel[0]) return w_dup(L"");
-    const wchar_t *slash = wcsrchr(rel, L'\\');
+    const wchar_t *slash = wcsrchr(rel, PLAT_SEP);
     if (!slash) return w_dup(L"");
     return norm_rel_n(rel, (int)(slash - rel));
 }
@@ -129,7 +129,7 @@ static bool norm_inside(const wchar_t *norm_dir, const wchar_t *norm_child) {
     size_t n = wcslen(norm_dir);
     if (wcsncmp(norm_dir, norm_child, n) != 0) return false;
     if (norm_child[n] == 0) return true;
-    return (n > 0 && norm_dir[n - 1] == L'\\') || norm_child[n] == L'\\';
+    return (n > 0 && norm_dir[n - 1] == PLAT_SEP) || norm_child[n] == PLAT_SEP;
 }
 
 static uint64_t fnv1a_bytes(const void *data, size_t len, uint64_t h) {
@@ -144,7 +144,7 @@ static uint64_t fnv1a_bytes(const void *data, size_t len, uint64_t h) {
 static uint32_t hash_w_ci(const wchar_t *s) {
     uint32_t h = 2166136261u;
     for (; *s; s++) {
-        h ^= (uint32_t)towlower(*s);
+        h ^= (uint32_t)plat_path_fold_char(*s);
         h *= 16777619u;
     }
     return h;
@@ -245,7 +245,7 @@ wchar_t *treecache_node_rel_dup(const TreeSnap *s, uint32_t idx) {
         size_t len = wcslen(nm);
         wmemcpy(out + pos, nm, len);
         pos += len;
-        if (i > 0) out[pos++] = L'\\';
+        if (i > 0) out[pos++] = PLAT_SEP;
     }
     out[pos] = 0;
     free(dyn);
@@ -268,18 +268,18 @@ uint32_t treecache_find_rel(const TreeSnap *s, const wchar_t *rel, uint32_t *nea
     if (!rel || !rel[0]) return 0;
     uint32_t cur = 0;
     const wchar_t *p = rel;
-    while (*p == L'\\' || *p == L'/') p++;
+    while (plat_is_sep(*p)) p++;
     while (*p) {
         const wchar_t *e = p;
-        while (*e && *e != L'\\' && *e != L'/') e++;
+        while (*e && !plat_is_sep(*e)) e++;
         size_t len = (size_t)(e - p);
-        while (*e == L'\\' || *e == L'/') e++;
+        while (plat_is_sep(*e)) e++;
         const TreeNode *cn = &s->nodes[cur];
         uint32_t found = TREE_NONE;
         for (uint32_t k = 0; k < cn->kid_count; k++) {
             uint32_t kid = cn->first_kid + k;
             const wchar_t *nm = s->names + s->nodes[kid].name_off;
-            if (wcslen(nm) == len && _wcsnicmp(nm, p, len) == 0) {
+            if (wcslen(nm) == len && plat_path_ncmp(nm, p, len) == 0) {
                 found = kid;
                 break;
             }
@@ -511,7 +511,7 @@ static bool dirty_has_descendant(const DirtyBatch *b, const wchar_t *rel) {
         if (!n) {
             if (d[0]) return true;
         } else {
-            if (!wcsncmp(d, rel, n) && d[n] == L'\\') return true;
+            if (!wcsncmp(d, rel, n) && d[n] == PLAT_SEP) return true;
         }
     }
     return false;
@@ -928,7 +928,7 @@ static void collect_moved(const TreeSnap *old_snap, const DirtyBatch *batch, Mov
             if (kn->group != 0 || !kn->id || (kn->flags & TNODE_COMBINED)) continue;
             wchar_t *krel = treecache_node_rel_dup(old_snap, kid);
             if (!krel) continue;
-            plat_lower(krel, (int)wcslen(krel));
+            plat_path_fold(krel, (int)wcslen(krel));
             /* Never reuse an old subtree whose own contents were also dirty in this batch. */
             if (!dirty_is_exact(batch, krel) && !dirty_has_descendant(batch, krel))
                 moved_put(mm, kn->id, kid);
@@ -973,7 +973,7 @@ static bool patch_node(BuildTree *bt, uint32_t dst_idx, const TreeSnap *old_snap
             if (dkid == TREE_NONE) continue;
             if (okn->group == 0) {
                 wchar_t *sub_rel = rel_norm[0] ? join2(rel_norm, nm) : w_dup(nm);
-                if (sub_rel) plat_lower(sub_rel, (int)wcslen(sub_rel));
+                if (sub_rel) plat_path_fold(sub_rel, (int)wcslen(sub_rel));
                 wchar_t *sub_abs = join2(abs_path, nm);
                 if (sub_rel && sub_abs)
                     patch_node(bt, dkid, old_snap, okid, sub_abs, sub_rel, depth + 1, batch, mm);
@@ -1047,14 +1047,14 @@ static bool patch_node(BuildTree *bt, uint32_t dst_idx, const TreeSnap *old_snap
             for (uint32_t h = hash_w_ci(e->name) & mask; ht[h] != TREE_NONE; h = (h + 1) & mask) {
                 uint32_t okid = ht[h];
                 const TreeNode *okn = &old_snap->nodes[okid];
-                if (okn->group == 0 && !_wcsicmp(old_snap->names + okn->name_off, e->name)) {
+                if (okn->group == 0 && !plat_path_cmp(old_snap->names + okn->name_off, e->name)) {
                     if (!e->id || !okn->id || e->id == okn->id) match = okid;
                     break;
                 }
             }
         }
         wchar_t *sub_rel = rel_norm[0] ? join2(rel_norm, e->name) : w_dup(e->name);
-        if (sub_rel) plat_lower(sub_rel, (int)wcslen(sub_rel));
+        if (sub_rel) plat_path_fold(sub_rel, (int)wcslen(sub_rel));
         wchar_t *sub_abs = join2(abs_path, e->name);
         if (match != TREE_NONE && sub_rel && sub_abs) {
             patch_node(bt, dkid, old_snap, match, sub_abs, sub_rel, depth + 1, batch, mm);
@@ -1189,7 +1189,7 @@ static void verify_dir(VerifyCtx *vc, uint32_t idx, const wchar_t *abs_path, con
         }
         if (match == TREE_NONE) continue;
         wchar_t *sub_rel = rel_norm[0] ? join2(rel_norm, e->name) : w_dup(e->name);
-        if (sub_rel) plat_lower(sub_rel, (int)wcslen(sub_rel));
+        if (sub_rel) plat_path_fold(sub_rel, (int)wcslen(sub_rel));
         wchar_t *sub_abs = join2(abs_path, e->name);
         if (sub_rel && sub_abs) verify_dir(vc, match, sub_abs, sub_rel);
         free(sub_rel);
@@ -2172,7 +2172,7 @@ void treecache_invalidate_path(const wchar_t *path) {
         if (norm_inside(e->norm, norm)) {
             size_t base = wcslen(e->norm);
             const wchar_t *tail = norm + base;
-            while (*tail == L'\\') tail++;
+            while (*tail == PLAT_SEP) tail++;
             if (!tail[0]) {
                 record_dirty_locked(e, L"", false);
             } else {

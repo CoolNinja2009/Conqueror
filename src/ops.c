@@ -180,10 +180,10 @@ bool ops_taken(const wchar_t *dir, const wchar_t *leaf) {
 
 bool ops_inside(const wchar_t *dir, const wchar_t *path) {
     size_t n = wcslen(path);
-    while (n > 3 && (path[n - 1] == L'\\' || path[n - 1] == L'/')) n--;
-    if (_wcsnicmp(dir, path, n)) return false;
+    while (n > PLAT_ROOT_LEN && plat_is_sep(path[n - 1])) n--;
+    if (plat_path_ncmp(dir, path, n)) return false;
     wchar_t next = dir[n];
-    return next == 0 || next == L'\\' || next == L'/' || path[n - 1] == L'\\';
+    return next == 0 || plat_is_sep(next) || path[n - 1] == PLAT_SEP;
 }
 
 uint32_t ops_remove_new_folder(const wchar_t *path, OpsId id) {
@@ -240,7 +240,7 @@ static int item_of(OpsJob *j, const wchar_t *p) {
     int found = -1;
     if (p)
         for (int i = 0; i < j->count && found < 0; i++)
-            if (!_wcsicmp(p, j->items[i].path)) found = i;
+            if (!plat_path_cmp(p, j->items[i].path)) found = i;
     return found;
 }
 
@@ -333,7 +333,7 @@ static void precheck(OpsJob *j, JobItem *it) {
     uint32_t a = plat_attrs(api);
     if (a == PLAT_ATTR_INVALID) { it->state = OPS_ITEM_FAILED; it->error = plat_last_error(); return; }
     if ((a & PLAT_ATTR_DIRECTORY) && ops_inside(it->dir, it->path)) { it->state = OPS_ITEM_INTO_ITSELF; return; }
-    bool onto_itself = !_wcsicmp(target, it->path);
+    bool onto_itself = !plat_path_cmp(target, it->path);
     if (onto_itself && (j->kind == JOB_MOVE || j->how != OPS_KEEP_BOTH)) { it->state = OPS_ITEM_SKIPPED; return; }
     if (j->how == OPS_SKIP && exists(target)) { it->state = OPS_ITEM_SKIPPED; return; }
 }
@@ -379,7 +379,7 @@ static unsigned job_worker(void *arg) {
         }
         if (it->state == OPS_ITEM_DONE) {
             if (!it->now || !exists(it->now)) { it->state = OPS_ITEM_FAILED; it->error = PLAT_ERR_FILE_NOT_FOUND; }
-            else if (j->kind == JOB_MOVE && _wcsicmp(it->now, it->path) && exists(it->path)) {
+            else if (j->kind == JOB_MOVE && plat_path_cmp(it->now, it->path) && exists(it->path)) {
                 it->state = OPS_ITEM_FAILED;   /* a folder merged with one already there, with some of it left */
                 it->error = PLAT_ERR_DIR_NOT_EMPTY;
             } else {

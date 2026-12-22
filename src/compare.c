@@ -48,7 +48,7 @@ static wchar_t *join(const wchar_t *root, const wchar_t *rel) {
     wmemcpy(p, root, a);
     size_t n = a;
     if (b) {
-        if (n && p[n - 1] != L'\\') p[n++] = L'\\';
+        if (n && p[n - 1] != PLAT_SEP) p[n++] = PLAT_SEP;
         wmemcpy(p + n, rel, b);
         n += b;
     }
@@ -56,7 +56,7 @@ static wchar_t *join(const wchar_t *root, const wchar_t *rel) {
     return p;
 }
 
-static int ent_cmp(const void *a, const void *b) { return _wcsicmp(((const Ent *)a)->name, ((const Ent *)b)->name); }
+static int ent_cmp(const void *a, const void *b) { return plat_path_cmp(((const Ent *)a)->name, ((const Ent *)b)->name); }
 
 static bool is_link(uint32_t attrs) { return (attrs & PLAT_ATTR_REPARSE_POINT) != 0; }
 
@@ -171,7 +171,7 @@ static wchar_t *child(const wchar_t *rel, const wchar_t *name) {
     wchar_t *p = malloc((a + b + 2) * sizeof *p);
     if (!p) return NULL;
     wmemcpy(p, rel, a);
-    p[a] = L'\\';
+    p[a] = PLAT_SEP;
     wmemcpy(p + a + 1, name, b + 1);
     return p;
 }
@@ -195,7 +195,7 @@ static bool walk(Walk *w, const wchar_t *rel) {
     }
     int i = 0, j = 0;
     while (ok && (i < nl || j < nr) && !stopped(w)) {
-        int c = i >= nl ? 1 : j >= nr ? -1 : _wcsicmp(le[i].name, re[j].name);
+        int c = i >= nl ? 1 : j >= nr ? -1 : plat_path_cmp(le[i].name, re[j].name);
         const Ent *l = c <= 0 ? &le[i] : NULL, *r = c >= 0 ? &re[j] : NULL;
         wchar_t *crel = child(rel, (l ? l : r)->name);
         if (!crel) { ok = false; break; }
@@ -290,13 +290,13 @@ bool cmp_allowed(const CmpItem *it, CmpAction a) {
 static bool split(const wchar_t *path, wchar_t **dir, wchar_t **name) {
     const wchar_t *leaf = path_leaf(path);
     size_t dn = (size_t)(leaf - path);
-    while (dn > 0 && path[dn - 1] == L'\\') dn--;
+    while (dn > 0 && path[dn - 1] == PLAT_SEP) dn--;
     *name = w_dup(leaf);
     *dir = malloc((dn + 2) * sizeof **dir);
     if (!*name || !*dir) { free(*name); free(*dir); *name = *dir = NULL; return false; }
     wmemcpy(*dir, path, dn);
     (*dir)[dn] = 0;
-    if (dn == 2 && (*dir)[1] == L':') { (*dir)[2] = L'\\'; (*dir)[3] = 0; }   /* "C:" is the root "C:\\" */
+    if (dn == 2 && (*dir)[1] == L':') { (*dir)[2] = PLAT_SEP; (*dir)[3] = 0; }   /* "C:" is the root "C:\\" */
     return true;
 }
 

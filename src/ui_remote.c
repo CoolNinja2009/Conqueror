@@ -275,7 +275,7 @@ void ui_remote_open_entry(Tab *t, const FsEntry *e) {
     w_from_u8(leaf, countof(leaf), e->name, -1);
     path_join(src, ADDR_MAX, t->path, leaf);
     plat_temp_dir(tmp, PLAT_PATH_MAX);
-    _snwprintf(dest, ADDR_MAX, L"%lsConqueror-open\\r%08x", tmp, ++open_counter);
+    _snwprintf(dest, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"r%08x", tmp, ++open_counter);
     dest[ADDR_MAX - 1] = 0;
     PlatErr pe = plat_make_dirs(dest);
     if (pe != PLAT_ERR_SUCCESS && pe != PLAT_ERR_ALREADY_EXISTS) {

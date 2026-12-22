@@ -1,4 +1,5 @@
 /* cleanmap.c: see cleanmap.h. */
+#include "plat/plat_text.h"
 #include "cleanmap.h"
 #include "util.h"
 
@@ -14,15 +15,15 @@ void cleanmap_free(CleanMap *c) {
 /* The part of path below root. "" when path is root or a parent of root. NULL when path is in a different place. */
 static const wchar_t *below(const wchar_t *root, const wchar_t *path) {
     size_t r = wcslen(root), p = wcslen(path);
-    while (r && (root[r - 1] == L'\\' || root[r - 1] == L'/')) r--;
-    while (p && (path[p - 1] == L'\\' || path[p - 1] == L'/')) p--;
+    while (r && plat_is_sep(root[r - 1])) r--;
+    while (p && plat_is_sep(path[p - 1])) p--;
     size_t n = r < p ? r : p;
     for (size_t i = 0; i < n; i++) {
-        wchar_t a = root[i] == L'/' ? L'\\' : root[i], b = path[i] == L'/' ? L'\\' : path[i];
-        if (a != b && _wcsnicmp(&a, &b, 1)) return NULL;
+        wchar_t a = root[i] == L'/' ? PLAT_SEP : root[i], b = path[i] == L'/' ? PLAT_SEP : path[i];
+        if (a != b && plat_path_ncmp(&a, &b, 1)) return NULL;
     }
-    if (p <= r) return p == r || root[p] == L'\\' || root[p] == L'/' ? L"" : NULL;
-    return path[r] == L'\\' || path[r] == L'/' ? path + r + 1 : NULL;
+    if (p <= r) return p == r || plat_is_sep(root[p]) ? L"" : NULL;
+    return plat_is_sep(path[r]) ? path + r + 1 : NULL;
 }
 
 /* True when the snapshot does not list all the items of this folder. */

@@ -344,7 +344,7 @@ void ui_ops_group(Tab *t, const wchar_t *const *paths, int n) {
             return;
         }
         if (i == 0) wcscpy(S.dir, parent);
-        else if (_wcsicmp(S.dir, parent)) S.choose_parent = true;
+        else if (plat_path_cmp(S.dir, parent)) S.choose_parent = true;
     }
     wchar_t name[300] = L"New folder";
     if (!S.choose_parent) ops_free_name(S.dir, L"New folder", name, countof(name));
@@ -524,7 +524,7 @@ static void submit_group(Tab *t, const wchar_t *name) {
     if (S.choose_parent) {
         wchar_t input[ADDR_MAX];
         w_from_u8(input, ADDR_MAX, S.parent, -1);
-        bool absolute = path_is_unc(input) || (input[0] && input[1] == L':' && (input[2] == L'\\' || input[2] == L'/'));
+        bool absolute = plat_is_abs(input);
         if (!absolute || !path_normalize(S.dir, ADDR_MAX, input)) {
             snprintf(S.error, sizeof S.error, "Enter the full path to an existing destination folder.");
             return;

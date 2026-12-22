@@ -104,7 +104,7 @@ static void shell_cmdline(wchar_t *out, int cap) {
         return;
     }
     wchar_t sys[ADDR_MAX], ps[ADDR_MAX];
-    if (plat_system_dir(sys, ADDR_MAX) && path_join(ps, ADDR_MAX, sys, L"WindowsPowerShell\\v1.0\\powershell.exe") &&
+    if (plat_system_dir(sys, ADDR_MAX) && path_join(ps, ADDR_MAX, sys, L"WindowsPowerShell" PLAT_SEPW L"v1.0" PLAT_SEPW L"powershell.exe") &&
         plat_attrs(ps) != PLAT_ATTR_INVALID) {
         int n = 0;
         out[0] = 0;
@@ -435,7 +435,7 @@ static void pump(void) {
 static void follow_tab(void) {
     if (!T.follow || !T.pty || T.exited || term_alt_screen(T.term)) return;
     Tab *t = active_tab();
-    if (!t || t->kind != LOC_DIR || !t->path || t->arc || t->remote || !_wcsicmp(t->path, T.cwd)) return;
+    if (!t || t->kind != LOC_DIR || !t->path || t->arc || t->remote || !plat_path_cmp(t->path, T.cwd)) return;
     wcsncpy(T.cwd, t->path, ADDR_MAX - 1);
     char p[ADDR_MAX * 3], cmd[ADDR_MAX * 6 + 64];
     u8_from_w(p, sizeof p, t->path, -1);

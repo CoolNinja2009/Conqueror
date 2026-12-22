@@ -37,9 +37,9 @@ uint32_t arc_crc32_bytes(const void *data, size_t len) { return arc_crc32_update
 static bool glob_match_ci(const wchar_t *pat, size_t plen, const wchar_t *str, size_t slen) {
     size_t pi = 0, si = 0, star = (size_t)-1, match = 0;
     while (si < slen) {
-        wchar_t sc = str[si] == L'/' ? L'\\' : towlower(str[si]);
+        wchar_t sc = str[si] == L'/' ? PLAT_SEP : towlower(str[si]);
         if (pi < plen) {
-            wchar_t pc = pat[pi] == L'/' ? L'\\' : towlower(pat[pi]);
+            wchar_t pc = pat[pi] == L'/' ? PLAT_SEP : towlower(pat[pi]);
             if (pc == L'?') { pi++; si++; continue; }
             if (pc == L'*') { star = pi++; match = si; continue; }
             if (pc == sc) { pi++; si++; continue; }
@@ -65,7 +65,7 @@ bool arc_mask_match(const wchar_t *mask, const wchar_t *path, bool empty_val) {
     /* Find leaf name */
     const wchar_t *leaf = path;
     for (const wchar_t *q = path; *q; q++)
-        if (*q == L'\\' || *q == L'/') leaf = q + 1;
+        if (plat_is_sep(*q)) leaf = q + 1;
     size_t full_len = wcslen(path);
     size_t leaf_len = wcslen(leaf);
 
@@ -75,7 +75,7 @@ bool arc_mask_match(const wchar_t *mask, const wchar_t *path, bool empty_val) {
         const wchar_t *end = s;
         bool has_sep = false;
         while (*end && *end != L';') {
-            if (*end == L'\\' || *end == L'/') has_sep = true;
+            if (plat_is_sep(*end)) has_sep = true;
             end++;
         }
         const wchar_t *pe = end;
@@ -90,7 +90,7 @@ bool arc_mask_match(const wchar_t *mask, const wchar_t *path, bool empty_val) {
                 const wchar_t *cs = path;
                 while (*cs) {
                     const wchar_t *ce = cs;
-                    while (*ce && *ce != L'\\' && *ce != L'/') ce++;
+                    while (*ce && !plat_is_sep(*ce)) ce++;
                     if (ce > cs && glob_match_ci(s, plen, cs, (size_t)(ce - cs))) return true;
                     cs = *ce ? ce + 1 : ce;
                 }
@@ -174,7 +174,7 @@ const ArcFormatCaps *arc_caps_for_name(const wchar_t *name) {
     if (!name || !name[0]) return NULL;
     const wchar_t *leaf = name;
     for (const wchar_t *s = name; *s; s++)
-        if (*s == L'\\' || *s == L'/') leaf = s + 1;
+        if (plat_is_sep(*s)) leaf = s + 1;
     size_t n = wcslen(leaf);
     if (n < 3) return NULL;
     for (size_t i = 0; i < sizeof g_caps / sizeof g_caps[0]; i++) {
@@ -201,7 +201,7 @@ void arc_stem_of(const wchar_t *leaf, wchar_t *out, int cap) {
     out[0] = 0;
     if (!leaf) return;
     for (const wchar_t *s = leaf; *s; s++)
-        if (*s == L'\\' || *s == L'/') leaf = s + 1;
+        if (plat_is_sep(*s)) leaf = s + 1;
     size_t n = wcslen(leaf);
     for (size_t i = 0; i < sizeof g_caps / sizeof g_caps[0]; i++) {
         size_t el = wcslen(g_caps[i].ext);

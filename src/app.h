@@ -170,13 +170,16 @@ void settings_load(void);
 void settings_save(void);           /* every frame: writes only what changed */
 
 typedef struct Drive {
-    wchar_t root[8];                /* "C:\" */
+    wchar_t root[PLAT_PATH_MAX];    /* "C:\", or the folder of a mounted disk on Linux */
     char label[128];                /* "Local Disk (C:)" */
     uint64_t total, free;
     PlatDriveType type;             /* PLAT_DRIVE_FIXED ... */
     bool ready;
 } Drive;
+#define DRIVES_MAX 26
 int  shell_drives(Drive *out, int max);  /* the latest from the background refresh */
+int  shell_drive_of(const Drive *d, int n, const wchar_t *path);   /* the drive that holds path, -1 when none does */
+const char *shell_drive_tag(const Drive *d, char *out, int cap);   /* a short name: "C:", or the label on Linux */
 void shell_refresh_drives(void);         /* asks the worker for fresh numbers */
 BareImage shell_drive_icon(const wchar_t *root, bool big);   /* once the worker has read the drive */
 

@@ -381,7 +381,7 @@ static void norm(const wchar_t *path, wchar_t *out, int cap) {
 
 static int own_find(const wchar_t *n) {
     for (int i = 0; i < own_count; i++)
-        if (!_wcsicmp(own[i].path, n)) return i;
+        if (!plat_path_cmp(own[i].path, n)) return i;
     return -1;
 }
 
@@ -490,7 +490,7 @@ static bool copy_picture(const wchar_t *src, char *out, size_t cap) {
         return false;
     }
     plat_make_dirs(dir);
-    _snwprintf(dest, countof(dest), L"%ls\\%016llx%ls", dir, (unsigned long long)h, ext);
+    _snwprintf(dest, countof(dest), L"%ls" PLAT_SEPW L"%016llx%ls", dir, (unsigned long long)h, ext);
     dest[countof(dest) - 1] = 0;
     if (plat_attrs(dest) == PLAT_ATTR_INVALID) {
         PlatFile *w = plat_file_open(dest, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
@@ -546,7 +546,7 @@ void icons_moved(const wchar_t *from, const wchar_t *to) {
     for (int i = own_count - 1; i >= 0; i--) {
         if (i >= own_count) continue;
         const wchar_t *p = own[i].path;
-        if (_wcsnicmp(p, a, len) || (p[len] && p[len] != L'\\')) continue;
+        if (plat_path_ncmp(p, a, len) || (p[len] && p[len] != PLAT_SEP)) continue;
         wchar_t moved[ADDR_MAX];
         _snwprintf(moved, countof(moved), L"%ls%ls", b, p + len);
         moved[countof(moved) - 1] = 0;
@@ -575,24 +575,24 @@ bool icons_get(const wchar_t *path, char *spec, size_t cap) {
 
 static const char *place_emblem(const wchar_t *n) {
     for (int i = 0; i < app.place_count; i++)
-        if (!_wcsicmp(app.places[i].path, n) && app.places[i].key) return app.places[i].key;
+        if (!plat_path_cmp(app.places[i].path, n) && app.places[i].key) return app.places[i].key;
     return NULL;
 }
 
 static bool parent_is(const wchar_t *child, const wchar_t *dir, size_t dlen) {
-    if (_wcsnicmp(child, dir, dlen)) return false;
+    if (plat_path_ncmp(child, dir, dlen)) return false;
     const wchar_t *rest = child + dlen;
-    if (dlen && dir[dlen - 1] != L'\\') {
-        if (*rest != L'\\') return false;
+    if (dlen && dir[dlen - 1] != PLAT_SEP) {
+        if (*rest != PLAT_SEP) return false;
         rest++;
     }
-    return *rest && !wcschr(rest, L'\\');
+    return *rest && !wcschr(rest, PLAT_SEP);
 }
 
 bool icons_dir_special(const wchar_t *dir) {
     if (!dir) return false;
     size_t dlen = wcslen(dir);
-    while (dlen > 3 && dir[dlen - 1] == L'\\') dlen--;
+    while (dlen > PLAT_ROOT_LEN && dir[dlen - 1] == PLAT_SEP) dlen--;
     for (int i = 0; i < app.place_count; i++)
         if (parent_is(app.places[i].path, dir, dlen)) return true;
     for (int i = 0; i < own_count; i++)
@@ -663,11 +663,11 @@ BareImage icons_for_location(const wchar_t *path, float px) {
     if (!path) return 0;
     if (rpath_is_remote(path)) return path_is_root(path) ? icons_object("network", px) : icons_folder("blue", px);
     if (!path_is_root(path)) return icons_for_folder(path, px);
-    Drive drives[26];
+    Drive drives[DRIVES_MAX];
     int n = shell_drives(drives, countof(drives));
     int type = PLAT_DRIVE_FIXED;
     for (int i = 0; i < n; i++)
-        if (!_wcsicmp(drives[i].root, path)) type = (int)drives[i].type;
+        if (!plat_path_cmp(drives[i].root, path)) type = (int)drives[i].type;
     return icons_for_drive(path, type, px);
 }
 

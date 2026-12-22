@@ -372,7 +372,7 @@ void app_end_edit(void) {
 static BareFont load_font(const wchar_t *file) {
     wchar_t dir[PLAT_PATH_MAX], path[PLAT_PATH_MAX];
     plat_os_dir(dir, PLAT_PATH_MAX);
-    _snwprintf(path, PLAT_PATH_MAX, L"%ls\\Fonts\\%ls", dir, file);
+    _snwprintf(path, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"Fonts" PLAT_SEPW L"%ls", dir, file);
     path[PLAT_PATH_MAX - 1] = 0;
     if (plat_attrs(path) == PLAT_ATTR_INVALID) return 0;
     char u8[PLAT_PATH_MAX * 3];

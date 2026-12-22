@@ -30,6 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "plat/plat_text.h"
 #include "ui_rules.h"
 #include "ui_commands.h"
 #include "rules_engine.h"
@@ -399,9 +400,10 @@ static void plan_build(void) {
 
 /* A drive path (C:\...) or a UNC path (\\server\...). path_normalize alone accepts a relative path. */
 static bool full_u8(const char *p) {
-    bool drive = ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && (p[2] == '\\' || p[2] == '/');
-    bool unc = (p[0] == '\\' || p[0] == '/') && (p[1] == '\\' || p[1] == '/');
-    return drive || unc;
+#ifdef _WIN32
+    if (p[0] == '/' && plat_is_sep(p[1])) return true;   /* "//server/share", which path_normalize changes to "\\\\" */
+#endif
+    return plat_is_abs8(p);
 }
 
 static void call_fail(Step *s, const char *fmt, const char *word) {
@@ -478,7 +480,7 @@ static void dry_reset(void) {
 /* True when the dry run has a "Make the folder" line for this folder already. Else it keeps the folder. */
 static bool made_before(const wchar_t *dir) {
     for (int k = 0; k < R.nmade; k++)
-        if (!_wcsicmp(R.made[k], dir)) return true;
+        if (!plat_path_cmp(R.made[k], dir)) return true;
     if (R.nmade < MADE_MAX && (R.made[R.nmade] = w_dup(dir))) R.nmade++;
     return false;
 }

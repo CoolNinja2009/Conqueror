@@ -231,7 +231,7 @@ static bool take_select(void) {
     if (now > expect_until) { expect_until = 0; return false; }
     bare_wake_in(now - expect_from < EXPECT_FAST_MS ? 0.03f : 0.25f);   /* look again while the launcher can post */
     Tab *t = active_tab();
-    if (!t || t->kind != LOC_DIR || !t->path || _wcsicmp(t->path, expect_norm) != 0) return false;
+    if (!t || t->kind != LOC_DIR || !t->path || plat_path_cmp(t->path, expect_norm) != 0) return false;
     wchar_t name[NAME_MAX_U8];
     if (!plat_fm_take_select(expect_folder, name, NAME_MAX_U8)) return false;
     u8_from_w(t->pending_focus, NAME_MAX_U8, name, -1);

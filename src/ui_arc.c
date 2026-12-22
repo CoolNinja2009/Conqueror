@@ -435,7 +435,7 @@ static const char *change_refusal(const ArcView *v) {
 /* An update of this archive is running: one at a time, since each one starts from the archive as it is. */
 static bool updating(const wchar_t *archive) {
     for (int i = 0; i < MAX_JOBS; i++)
-        if (jobs[i].used && !jobs[i].ended && jobs[i].kind == J_UPDATE && !_wcsicmp(jobs[i].archive, archive)) return true;
+        if (jobs[i].used && !jobs[i].ended && jobs[i].kind == J_UPDATE && !plat_path_cmp(jobs[i].archive, archive)) return true;
     return false;
 }
 
@@ -484,8 +484,8 @@ static bool reaches_rules(const wchar_t *dest) {
     if (!dest || !dest[0] || !rf || !rf[0]) return false;
     if (rules_in_folder(dest)) return true;
     size_t n = wcslen(dest);
-    while (n > 0 && dest[n - 1] == L'\\') n--;
-    return n > 0 && wcslen(rf) > n && !_wcsnicmp(rf, dest, n) && rf[n] == L'\\';
+    while (n > 0 && dest[n - 1] == PLAT_SEP) n--;
+    return n > 0 && wcslen(rf) > n && !plat_path_ncmp(rf, dest, n) && rf[n] == PLAT_SEP;
 }
 
 static void extract_to(Tab *t, bool selected, const wchar_t *dest) {
@@ -614,7 +614,7 @@ int ui_arc_drag_files(ArcDrag *d, const wchar_t *const **paths) {
         d->done = true;
         wchar_t tmp[PLAT_PATH_MAX];
         plat_temp_dir(tmp, PLAT_PATH_MAX);
-        _snwprintf(d->dir, ADDR_MAX, L"%lsConqueror-open\\drag-%08x", tmp, next_job_id++);
+        _snwprintf(d->dir, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"drag-%08x", tmp, next_job_id++);
         d->dir[ADDR_MAX - 1] = 0;
         if (!make_dest(d->dir) || !(d->paths = calloc((size_t)d->name_count, sizeof *d->paths))) return 0;
         ArcRequest r;
@@ -689,7 +689,7 @@ void ui_arc_open_entry(Tab *t, const FsEntry *e) {
     if (arcview_indices(v, inner, &id, 1, NULL, 0, &idx) != 1) { free(idx); return; }
     wchar_t tmp[PLAT_PATH_MAX], dest[ADDR_MAX], leaf[NAME_MAX_U8];
     plat_temp_dir(tmp, PLAT_PATH_MAX);
-    _snwprintf(dest, ADDR_MAX, L"%lsConqueror-open\\%08x", tmp, next_job_id++);
+    _snwprintf(dest, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"%08x", tmp, next_job_id++);
     dest[ADDR_MAX - 1] = 0;
     if (!make_dest(dest)) { free(idx); app_toast("Couldn't make a temporary folder to open it."); return; }
     AJob *j = new_job(J_OPEN, archive);
@@ -741,7 +741,7 @@ const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e) {
     wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
     ArcView *v = view_of(t, archive, ADDR_MAX, inner, ADDR_MAX);
     if (!v || v->state != AV_READY || !e || fs_is_dir(e) || e->size > (16u << 20)) return NULL;
-    if (PV.id == e->id && PV.gen == v->gen && !_wcsicmp(PV.archive, archive)) return PV.ready ? PV.path : NULL;
+    if (PV.id == e->id && PV.gen == v->gen && !plat_path_cmp(PV.archive, archive)) return PV.ready ? PV.path : NULL;
     preview_forget();
     PV.id = e->id;
     PV.gen = v->gen;
@@ -752,7 +752,7 @@ const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e) {
     if (arcview_indices(v, inner, &id, 1, NULL, 0, &idx) != 1) { free(idx); return NULL; }
     wchar_t tmp[PLAT_PATH_MAX], leaf[NAME_MAX_U8];
     plat_temp_dir(tmp, PLAT_PATH_MAX);
-    _snwprintf(PV.dir, ADDR_MAX, L"%lsConqueror-open\\preview-%08x", tmp, next_job_id++);
+    _snwprintf(PV.dir, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"preview-%08x", tmp, next_job_id++);
     PV.dir[ADDR_MAX - 1] = 0;
     w_from_u8(leaf, countof(leaf), e->name, -1);
     AJob *j = make_dest(PV.dir) && path_join(PV.path, ADDR_MAX, PV.dir, leaf) ? new_job(J_PREVIEW, archive) : NULL;
@@ -781,7 +781,7 @@ const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e) {
 bool ui_arc_preview_busy(Tab *t, const FsEntry *e) {
     wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
     ArcView *v = e ? view_of(t, archive, ADDR_MAX, inner, ADDR_MAX) : NULL;
-    if (!v || PV.id != e->id || PV.gen != v->gen || _wcsicmp(PV.archive, archive) != 0) return false;
+    if (!v || PV.id != e->id || PV.gen != v->gen || plat_path_cmp(PV.archive, archive) != 0) return false;
     return !PV.ready && PV.job >= 0 && jobs[PV.job].used && jobs[PV.job].kind == J_PREVIEW;
 }
 
@@ -888,7 +888,7 @@ static void job_ended(AJob *j) {
         if (j->res.status == ARC_REFUSED && j->res.refusal == ARC_REFUSE_CHANGED) return;   /* the panel says so */
         if (ok) {
             Tab *t = active_tab();
-            if (j->select[0] && t && t->kind == LOC_DIR && t->path && !_wcsicmp(t->path, j->select_in))
+            if (j->select[0] && t && t->kind == LOC_DIR && t->path && !plat_path_cmp(t->path, j->select_in))
                 tab_select_soon(t, j->select);
             app_toast("Archive updated. Updated \"%s\" in %s.", j->name, j->dest_u8);
             job_drop(j);
@@ -958,7 +958,7 @@ static void job_ended(AJob *j) {
     }
     if (j->kind == J_CREATE && j->res.status == ARC_OK) {
         Tab *t = active_tab();
-        if (t && t->kind == LOC_DIR && t->path && !_wcsicmp(t->path, j->dest)) tab_select_soon(t, j->first);
+        if (t && t->kind == LOC_DIR && t->path && !plat_path_cmp(t->path, j->dest)) tab_select_soon(t, j->first);
     }
 }
 
@@ -1394,7 +1394,7 @@ static void free_paths(wchar_t ***list, int *n) {
 
 /* inner\leaf, or leaf at the archive's root */
 static bool inner_join(wchar_t *out, int cap, const wchar_t *inner, const wchar_t *leaf) {
-    int n = inner[0] ? _snwprintf(out, (size_t)cap, L"%ls\\%ls", inner, leaf) : _snwprintf(out, (size_t)cap, L"%ls", leaf);
+    int n = inner[0] ? _snwprintf(out, (size_t)cap, L"%ls" PLAT_SEPW L"%ls", inner, leaf) : _snwprintf(out, (size_t)cap, L"%ls", leaf);
     if (n < 0 || n >= cap) { out[0] = 0; return false; }
     return true;
 }
@@ -1404,7 +1404,7 @@ static bool taken_in(const ArcView *v, const wchar_t *path) {
     size_t n = wcslen(path);
     for (int i = 0; i < v->count; i++) {
         const wchar_t *p = v->ents[i].path;
-        if (!_wcsnicmp(p, path, n) && (p[n] == 0 || p[n] == L'\\')) return true;
+        if (!plat_path_ncmp(p, path, n) && (p[n] == 0 || p[n] == PLAT_SEP)) return true;
     }
     return false;
 }
@@ -1483,7 +1483,7 @@ static void rename_submit(void) {
         snprintf(R.error, sizeof R.error, "That name is too long. Use 255 characters or fewer.");
         return;
     }
-    if (_wcsicmp(wn, wo) && taken_in(v, to)) {   /* a change of case only is a rename of the same entry */
+    if (plat_path_cmp(wn, wo) && taken_in(v, to)) {   /* a change of case only is a rename of the same entry */
         snprintf(R.error, sizeof R.error, "An item named \"%s\" is already here. Choose another name.", R.name);
         return;
     }
@@ -1724,7 +1724,7 @@ static void conflict_sheet(void) {
             body(line, L.muted);
             note("Replace puts the archive entry in place of the existing file.", L.muted);
             char both_help[NAME_MAX_U8 + 120], stem[NAME_MAX_U8];
-            const char *leaf = strrchr(name, '\\') ? strrchr(name, '\\') + 1 : name;
+            const char *leaf = strrchr(name, PLAT_SEPC) ? strrchr(name, PLAT_SEPC) + 1 : name;
             snprintf(stem, sizeof stem, "%s", leaf);
             char *dot = strrchr(stem, '.');
             if (dot && dot != stem) *dot = 0;
@@ -1814,7 +1814,7 @@ static void toggle_row(const char *id, const char *label, bool *val) {
 static void extract_submit(void) {
     wchar_t raw[ADDR_MAX], base_dest[ADDR_MAX], a[ADDR_MAX], in[ADDR_MAX];
     w_from_u8(raw, ADDR_MAX, E.dest, -1);
-    bool absolute = (raw[0] && raw[1] == L':' && (raw[2] == L'\\' || raw[2] == L'/')) || (raw[0] == L'\\' && raw[1] == L'\\');
+    bool absolute = plat_is_abs(raw);
     if (!absolute || !path_normalize(base_dest, ADDR_MAX, raw) || arcview_split(base_dest, a, ADDR_MAX, in, ADDR_MAX)) {
         snprintf(E.error, sizeof E.error, "%s isn't available or you can't write there. Pick another folder, then try "
                                           "again.", E.dest[0] ? E.dest : "This destination");
@@ -2181,7 +2181,7 @@ static void compress_submit(void) {
     OpsName k = ops_check_name(out);
     if (k != OPS_NAME_OK) { compress_fail("Name not allowed", name_problem(k, out8, buf, sizeof buf)); return; }
     w_from_u8(raw, ADDR_MAX, K.dest, -1);
-    bool absolute = (raw[0] && raw[1] == L':' && (raw[2] == L'\\' || raw[2] == L'/')) || (raw[0] == L'\\' && raw[1] == L'\\');
+    bool absolute = plat_is_abs(raw);
     uint32_t at = absolute && path_normalize(dest, ADDR_MAX, raw) ? plat_attrs(dest) : PLAT_ATTR_INVALID;
     if (at == PLAT_ATTR_INVALID || !(at & PLAT_ATTR_DIRECTORY) || arcview_split(dest, a, ADDR_MAX, in, ADDR_MAX)) {
         snprintf(buf, sizeof buf, "%s isn't available or you can't write there. Pick another folder, then try again.",
@@ -3282,7 +3282,7 @@ static void repair_sheet(void) {
                 (f.submitted && RP.dest[0])) {
                 wchar_t dest_w[ADDR_MAX];
                 w_from_u8(dest_w, ADDR_MAX, RP.dest, -1);
-                if (!_wcsicmp(dest_w, RP.archive)) {
+                if (!plat_path_cmp(dest_w, RP.archive)) {
                     snprintf(RP.error, sizeof RP.error, "Choose a different file name than the original archive.");
                 } else {
                     AJob *j = new_job(J_REPAIR, RP.archive);

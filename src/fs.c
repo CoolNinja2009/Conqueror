@@ -487,7 +487,7 @@ enum { WALK_CAP = 32768 };
 /* Length without trailing backslashes. */
 static int trimmed_len(const wchar_t *p) {
     int n = (int)wcslen(p);
-    while (n && p[n - 1] == L'\\') n--;
+    while (n && p[n - 1] == PLAT_SEP) n--;
     return n;
 }
 
@@ -499,12 +499,12 @@ static bool skipped_dir(const FsListing *l, const wchar_t *base, const wchar_t *
     int n = bl + 1 + rl;
     if (n >= WALK_CAP) return false;
     memcpy(buf, base, sizeof(wchar_t) * (size_t)bl);
-    buf[bl] = L'\\';
+    buf[bl] = PLAT_SEP;
     memcpy(buf + bl + 1, rel, sizeof(wchar_t) * (size_t)rl);
     buf[n] = 0;
     for (int i = 0; i < l->skip_count; i++) {
         int sl = trimmed_len(l->skip[i]);
-        if (sl == n && _wcsnicmp(buf, l->skip[i], (size_t)n) == 0) return true;
+        if (sl == n && plat_path_ncmp(buf, l->skip[i], (size_t)n) == 0) return true;
     }
     return false;
 }
@@ -582,7 +582,7 @@ static void walk_step(FsListing *l, Walk *w, int max_dirs, WalkBufs *b, double *
             if (!l->opt.hidden && (attrs & PLAT_ATTR_HIDDEN)) continue;
             int rl = drl + (drl ? 1 : 0) + nl;
             if (rl >= WALK_CAP) { plat_atomic_inc(&l->skipped); continue; }
-            if (drl) { memcpy(b->rel, dir_rel, sizeof(wchar_t) * (size_t)drl); b->rel[drl] = L'\\'; }
+            if (drl) { memcpy(b->rel, dir_rel, sizeof(wchar_t) * (size_t)drl); b->rel[drl] = PLAT_SEP; }
             memcpy(b->rel + rl - nl, name, sizeof(wchar_t) * (size_t)(nl + 1));
             uint64_t size = fd.size;
             uint64_t mt = fd.written;
@@ -662,7 +662,7 @@ bool fs_walk_item(FsListing *l, const wchar_t *name, uint32_t attrs, uint64_t si
     if (!l->opt.hidden && (attrs & PLAT_ATTR_HIDDEN)) return true;
     int rl = drl + (drl ? 1 : 0) + nl;
     if (rl >= WALK_CAP) { plat_atomic_inc(&l->skipped); return true; }
-    if (drl) l->walk_rel[drl] = L'\\';
+    if (drl) l->walk_rel[drl] = PLAT_SEP;
     wmemcpy(l->walk_rel + rl - nl, name, (size_t)nl + 1);
     QueryItem it = { name, nl, l->walk_rel, rl, attrs, (attrs & PLAT_ATTR_DIRECTORY) ? 0 : size, mtime };
     int rank = QUERY_RANK_OTHER;
@@ -809,7 +809,7 @@ static bool indexed_dir_allowed(FsListing *l, DirMap *m, wchar_t *path, int root
     if (!parent) return false;
     if (parent->excluded >= 0) return !parent->excluded;
     for (int end = 1; end <= len; end++) {
-        if (end < len && rel[end] != L'\\') continue;
+        if (end < len && rel[end] != PLAT_SEP) continue;
         DirSeen *d = dir_slot(m, rel, end);
         if (!d) return false;
         if (d->excluded < 0) {
@@ -843,7 +843,7 @@ static bool indexed_relative_path(const wchar_t *rel, int len) {
     for (int end = 0; end <= len; end++) {
         wchar_t c = rel[end];
         if (end < len && (c < L' ' || wcschr(L"/:*?\"<>|", c))) return false;
-        if (end < len && c != L'\\') continue;
+        if (end < len && c != PLAT_SEP) continue;
         int n = end - component;
         if (!n || (n == 1 && rel[component] == L'.') ||
             (n == 2 && rel[component] == L'.' && rel[component + 1] == L'.')) return false;
@@ -855,20 +855,20 @@ static bool indexed_relative_path(const wchar_t *rel, int len) {
 /* The index supplies candidates. Publish only a current entry the user could see in a normal walk. */
 static bool indexed_result(FsListing *l, const wchar_t *root, int root_len, DirMap *m, bool absolute,
                            wchar_t *path, int n, wchar_t *full) {
-    if (n <= root_len + 1 || path[root_len] != L'\\' ||
-        !plat_equal_ci(path, root_len, root, root_len)) return true;
+    if (n <= root_len + 1 || path[root_len] != PLAT_SEP ||
+        !plat_path_equal(path, root_len, root, root_len)) return true;
     const wchar_t *rel = path + root_len + 1;
     int rl = n - root_len - 1;
     if (!indexed_relative_path(rel, rl)) return true;
-    const wchar_t *name = wcsrchr(rel, L'\\');
+    const wchar_t *name = wcsrchr(rel, PLAT_SEP);
     name = name ? name + 1 : rel;
     int nl = (int)(rel + rl - name);
     int dl = (int)(name - rel) - (name > rel ? 1 : 0);
     if (absolute && dl > 0) {
         for (int i = 0; i < l->skip_count; i++) {
             int prefix = trimmed_len(l->skip[i]);
-            if (prefix > root_len && prefix <= n - nl - 1 && path[prefix] == L'\\' &&
-                plat_equal_ci(path, prefix, l->skip[i], prefix)) return true;
+            if (prefix > root_len && prefix <= n - nl - 1 && path[prefix] == PLAT_SEP &&
+                plat_path_equal(path, prefix, l->skip[i], prefix)) return true;
         }
     }
     if (!indexed_dir_allowed(l, m, path, root_len, dl, full)) return true;
@@ -905,7 +905,7 @@ static bool goz_rows(FsListing *l, const GozPage *pg, DirMap *m, int root_len, w
 static bool cache_candidate(FsListing *l, const wchar_t *path, int n, int root_len) {
     if (n <= root_len + 1) return false;
     const wchar_t *rel = path + root_len + 1;
-    const wchar_t *name = wcsrchr(rel, L'\\');
+    const wchar_t *name = wcsrchr(rel, PLAT_SEP);
     name = name ? name + 1 : rel;
     QueryItem candidate = { .name = name, .name_len = (int)wcslen(name), .rel = rel, .rel_len = n - root_len - 1 };
     return query_path_candidate(l->query, &candidate);
@@ -1103,7 +1103,7 @@ static bool content_prewalk(FsListing *l, Buf *ignore, uint32_t *err) {
             if ((nl == 1 && name[0] == L'.') || (nl == 2 && name[0] == L'.' && name[1] == L'.')) continue;
             int rl = drl + (drl ? 1 : 0) + nl;
             if (rl >= CAP) continue;
-            if (drl) { memcpy(rel, dir_rel, sizeof(wchar_t) * (size_t)drl); rel[drl] = L'\\'; }
+            if (drl) { memcpy(rel, dir_rel, sizeof(wchar_t) * (size_t)drl); rel[drl] = PLAT_SEP; }
             memcpy(rel + rl - nl, name, sizeof(wchar_t) * (size_t)(nl + 1));
             uint32_t a = fd.attrs;
             bool dir = (a & PLAT_ATTR_DIRECTORY) != 0;
@@ -1267,16 +1267,16 @@ static void add_hit(FsListing *l, Hit *h, const char **dir_cache, wchar_t *dir_w
     wchar_t rel[32768], full[32768], api[32768];
     const char *p = h->path;
     int pn = h->path_len;
-    if (pn >= 2 && p[0] == '.' && (p[1] == '\\' || p[1] == '/')) { p += 2; pn -= 2; }
+    if (pn >= 2 && p[0] == '.' && plat_is_sep(p[1])) { p += 2; pn -= 2; }
     int rn = plat_utf8_to_utf16(p, pn, rel, countof(rel) - 1);
     if (rn <= 0) return;
     rel[rn] = 0;
-    for (int i = 0; i < rn; i++) if (rel[i] == L'/') rel[i] = L'\\';
+    for (int i = 0; i < rn; i++) if (rel[i] == L'/') rel[i] = PLAT_SEP;
     if (!path_join(full, countof(full), l->dir, rel)) return;
     path_for_api(api, countof(api), full);
     PlatStat fa;
     if (!plat_stat(api, &fa)) return;   /* gone since */
-    const wchar_t *slash = wcsrchr(rel, L'\\');
+    const wchar_t *slash = wcsrchr(rel, PLAT_SEP);
     int dn = slash ? (int)(slash - rel) : 0;
     const wchar_t *name = slash ? slash + 1 : rel;
     if (!*dir_cache || dn != *dir_wn || wcsncmp(dir_w, rel, (size_t)dn) != 0) {
@@ -1510,7 +1510,7 @@ bool fs_find_tool(const wchar_t *setting, const wchar_t *name, wchar_t *out, int
     if (n && n < cap && n < countof(p) && is_file(p)) { wcscpy(out, p); return true; }
     n = plat_exe_path(p, countof(p));
     if (n && n < countof(p)) {
-        wchar_t *slash = wcsrchr(p, L'\\');
+        wchar_t *slash = wcsrchr(p, PLAT_SEP);
         if (slash && (size_t)(slash - p) + 1 + wcslen(name) < countof(p)) {
             wcscpy(slash + 1, name);
             if (wcslen(p) < (size_t)cap && is_file(p)) { wcscpy(out, p); return true; }
@@ -1523,7 +1523,7 @@ bool fs_find_tool(const wchar_t *setting, const wchar_t *name, wchar_t *out, int
     for (wchar_t *ctx = NULL, *d = wcstok(path, L";", &ctx); d; d = wcstok(NULL, L";", &ctx)) {
         size_t dl = wcslen(d);
         if (dl >= 2 && d[0] == L'"' && d[dl - 1] == L'"') { d[dl - 1] = 0; d++; }
-        bool absolute = (d[0] && d[1] == L':' && (d[2] == L'\\' || d[2] == L'/')) || (d[0] == L'\\' && d[1] == L'\\');
+        bool absolute = plat_is_abs(d);
         if (!absolute) continue;   /* never the current folder, or one relative to it */
         if (path_join(p, countof(p), d, name) && wcslen(p) < (size_t)cap && is_file(p)) {
             wcscpy(out, p);

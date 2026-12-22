@@ -179,7 +179,7 @@ static void ffmpeg_folder(char *out, int cap) {
     wchar_t ffmpeg[PLAT_PATH_MAX], ffprobe[PLAT_PATH_MAX];
     vedit_tools(ffmpeg, ffprobe, PLAT_PATH_MAX);
     if (!ffmpeg[0]) return;
-    wchar_t *slash = wcsrchr(ffmpeg, L'\\');
+    wchar_t *slash = wcsrchr(ffmpeg, PLAT_SEP);
     if (slash) *slash = 0;
     u8_from_w(out, cap, ffmpeg, -1);
 }

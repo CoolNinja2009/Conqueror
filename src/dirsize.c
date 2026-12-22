@@ -22,7 +22,7 @@ static wchar_t *dup_n(const wchar_t *s, size_t n) {
     return d;
 }
 
-/* Absolute \\?\ form (long paths work), backslashes only, trailing backslash removed except for a drive root. */
+/* Absolute \\?\ form on Windows (long paths work), backslashes only, trailing backslash removed except for a drive root. */
 static wchar_t *to_extended(const wchar_t *root) {
     if (!root || !root[0]) return NULL;
     size_t n = wcslen(root);
@@ -30,8 +30,14 @@ static wchar_t *to_extended(const wchar_t *root) {
     wchar_t *work = dup_n(root, n);
     if (!work) return NULL;
     for (size_t i = 0; i < n; i++)
-        if (work[i] == L'/') work[i] = L'\\';
+        if (work[i] == L'/') work[i] = PLAT_SEP;
     wchar_t *out = NULL;
+#ifndef _WIN32
+    if (work[0] == PLAT_SEP) {   /* the system has no other form for a long path */
+        out = work;
+        work = NULL;
+    } else
+#endif
     if (wcsncmp(work, L"\\\\?\\", 4) == 0) {
         out = work;
         work = NULL;
@@ -56,7 +62,7 @@ static wchar_t *to_extended(const wchar_t *root) {
     free(work);
     if (out) {
         size_t on = wcslen(out);
-        while (on > 4 && out[on - 1] == L'\\') {
+        while (on > PLAT_ROOT_LEN && out[on - 1] == PLAT_SEP) {
             if (on == 7 && out[5] == L':' && out[6] == L'\\') break;
             out[--on] = 0;
         }
@@ -136,7 +142,7 @@ DirSizeStatus dirsize_scan(const wchar_t *root, PlatAtomic *cancel, void (*progr
         }
 
         size_t flen = wcslen(folder);
-        bool trail = flen && folder[flen - 1] == L'\\';
+        bool trail = flen && folder[flen - 1] == PLAT_SEP;
         wchar_t *pat = malloc((flen + (trail ? 2 : 3)) * sizeof *pat);
         if (!pat) {
             free(folder);
@@ -146,7 +152,7 @@ DirSizeStatus dirsize_scan(const wchar_t *root, PlatAtomic *cancel, void (*progr
         }
         size_t plen = flen;
         wmemcpy(pat, folder, flen);
-        if (!trail) pat[plen++] = L'\\';
+        if (!trail) pat[plen++] = PLAT_SEP;
         pat[plen++] = L'*';
         pat[plen] = 0;
 
@@ -219,7 +225,7 @@ DirSizeStatus dirsize_scan(const wchar_t *root, PlatAtomic *cancel, void (*progr
                             } else {
                                 size_t pos = flen;
                                 wmemcpy(child, folder, flen);
-                                if (!trail) child[pos++] = L'\\';
+                                if (!trail) child[pos++] = PLAT_SEP;
                                 wmemcpy(child + pos, fd.name, nl + 1);
                                 if (!push_frame(&stack, &count, &cap, child, false)) {
                                     free(child);

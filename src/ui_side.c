@@ -75,7 +75,7 @@ static void recent_update(void) {
         wchar_t *p = R.path[R.n];
         w_from_u8(p, ADDR_MAX, v, -1);
         if (!p[0] || path_is_root(p) || rpath_is_remote(p)) continue;
-        bool share = p[0] == L'\\' && p[1] == L'\\';
+        bool share = path_is_unc(p);
         if (!share) {
             uint32_t a = plat_attrs(p);
             if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) continue;
@@ -92,7 +92,7 @@ static BareColor with_alpha_c(BareColor c, int a) { c.a = (uint8_t)a; return c; 
 static bool here(const Tab *t, const Item *it) {
     if (!t || t->kind != it->kind) return false;
     if (it->kind != LOC_DIR) return true;
-    return t->path && it->path && _wcsicmp(t->path, it->path) == 0;
+    return t->path && it->path && plat_path_cmp(t->path, it->path) == 0;
 }
 
 /* A section label. Liquid: set in the display face, spaced out, with a hairline running to the edge. */
@@ -293,9 +293,10 @@ static void nexus_storage(Tab *t, Drive *drives, int dn) {
             if (ui_icon_button(BARE_ID("nx_git"), IC_HISTORY, true, "Git timeline").clicked) ui_cmd(UC_TIMELINE, t);
         } else if (ui_icon_button(BARE_ID("nx_pc"), IC_PC, true, "This PC").clicked) ui_cmd(UC_GO_PC, t);
     }
+    int here = shell_drive_of(drives, dn, t->path);
     for (int i = 0; i < dn; i++) {
         Drive *d = &drives[i];
-        if (!d->ready || !d->total || _wcsnicmp(d->root, t->path, 3)) continue;
+        if (i != here || !d->ready || !d->total) continue;
         int used = (int)(100.0 * (1.0 - (double)d->free / d->total) + 0.5);
         char pct[16], free_size[32], available[64];
         fmt_size(free_size, sizeof free_size, d->free);
@@ -352,7 +353,7 @@ void ui_sidebar(void) {
     Tab *t = active_tab();
     bool show = ui_sidebar_visible();
     float w = ui_edge_w(UI_EDGE_SIDEBAR);   /* the user drags its right edge (ui_edges.c) */
-    static Drive drives[26];
+    static Drive drives[DRIVES_MAX];
     int dn = shell_drives(drives, 26);
     side_tree_set_wake(app_wake);
     side_tree_frame();
@@ -400,7 +401,7 @@ void ui_sidebar(void) {
 
     /* A row of a tree takes the selection surface when no pinned or drive row shows the folder */
     bool tree_ok = t && t->kind == LOC_DIR && t->path && (sel < 0 || (sel >= recent_from && sel < recent_to));
-    bool use_tree = tree_ok && tree_rect.w > 0 && _wcsicmp(t->path, tree_path) == 0;
+    bool use_tree = tree_ok && tree_rect.w > 0 && plat_path_cmp(t->path, tree_path) == 0;
     tree_rect_now = (BareRect){ 0 };
     tree_path_now[0] = 0;
 

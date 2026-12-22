@@ -10,6 +10,7 @@
  * preview thread. The export queue (ui_vedit_export.c) has the export thread and the recovery thread. The edit does
  * not own an export: each export has its own copy of the plan, so the editor stays usable while exports run.
  * ui_vedit_quit stops and joins all threads. The texts come from docs/notes/m13-wording.md. */
+#include "plat/plat_text.h"
 #include "ui_vedit.h"
 #include "ui_commands.h"
 #include "db.h"
@@ -412,7 +413,7 @@ static int scan_percent(void) {
 
 /* ---- hooks for the export queue (ui_vedit_export.c) --------------------------------------------------------------- */
 
-static bool same_path(const wchar_t *a, const wchar_t *b) { return a && b && !_wcsicmp(a, b); }
+static bool same_path(const wchar_t *a, const wchar_t *b) { return a && b && !plat_path_cmp(a, b); }
 
 void vedit_let_go(const wchar_t *path) {
     if (!V.list) return;

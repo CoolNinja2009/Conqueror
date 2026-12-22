@@ -56,7 +56,7 @@ bool arcview_split(const wchar_t *path, wchar_t *archive, int archive_cap, wchar
     size_t n = wcslen(path);
     /* each component that ends in an archive name, from the left: the first one that is a file */
     for (size_t i = 0; i <= n; i++) {
-        if (i < n && path[i] != L'\\') continue;
+        if (i < n && path[i] != PLAT_SEP) continue;
         if (i < 3 || !format_of(path, i)) continue;
         if ((int)i >= archive_cap) return false;
         wchar_t *a = archive;
@@ -65,9 +65,9 @@ bool arcview_split(const wchar_t *path, wchar_t *archive, int archive_cap, wchar
         uint32_t attr = plat_attrs(a);
         if (attr == PLAT_ATTR_INVALID || (attr & PLAT_ATTR_DIRECTORY)) continue;
         const wchar_t *rest = path + i;
-        while (*rest == L'\\') rest++;
+        while (*rest == PLAT_SEP) rest++;
         size_t r = wcslen(rest);
-        while (r && rest[r - 1] == L'\\') r--;
+        while (r && rest[r - 1] == PLAT_SEP) r--;
         if ((int)r >= inner_cap) return false;
         memcpy(inner, rest, r * sizeof *inner);
         inner[r] = 0;
@@ -80,7 +80,7 @@ bool arcview_split(const wchar_t *path, wchar_t *archive, int archive_cap, wchar
 static uint64_t path_id(const wchar_t *p, size_t n) {
     uint64_t h = 1469598103934665603ull;
     for (size_t i = 0; i < n; i++) {
-        h ^= (uint64_t)towlower(p[i]);
+        h ^= (uint64_t)plat_path_fold_char(p[i]);
         h *= 1099511628211ull;
     }
     return h | 1ull << 63;
@@ -138,7 +138,7 @@ static void start_list(ArcView *v) {
 
 ArcView *arcview_find(const wchar_t *archive, bool open) {
     for (int i = 0; i < view_count; i++)
-        if (!_wcsicmp(views[i]->archive, archive)) {
+        if (!plat_path_cmp(views[i]->archive, archive)) {
             views[i]->used_at = now_ms();
             return views[i];
         }
@@ -350,7 +350,7 @@ void arcview_quit(void) {
 uint64_t arcview_touch(const wchar_t *path) {
     for (int i = 0; i < view_count; i++) {
         size_t n = wcslen(views[i]->archive);
-        if (!_wcsnicmp(path, views[i]->archive, n) && (path[n] == 0 || path[n] == L'\\')) {
+        if (!plat_path_ncmp(path, views[i]->archive, n) && (path[n] == 0 || path[n] == PLAT_SEP)) {
             views[i]->used_at = now_ms();
             return views[i]->gen;
         }
@@ -362,7 +362,7 @@ uint64_t arcview_touch(const wchar_t *path) {
 
 static bool under(const AvEntry *e, const wchar_t *inner, size_t n, const wchar_t **rest) {
     if (!n) { *rest = e->path; return true; }
-    if (_wcsnicmp(e->path, inner, n) || e->path[n] != L'\\') return false;
+    if (plat_path_ncmp(e->path, inner, n) || e->path[n] != PLAT_SEP) return false;
     *rest = e->path + n + 1;
     return true;
 }
@@ -392,11 +392,11 @@ FsListing *arcview_listing(const wchar_t *path, const FsOptions *o) {
             const AvEntry *e = &v->ents[i];
             const wchar_t *rest;
             if (!under(e, inner, n, &rest)) {
-                if (!found && e->is_dir && !_wcsicmp(e->path, inner)) found = true;
+                if (!found && e->is_dir && !plat_path_cmp(e->path, inner)) found = true;
                 continue;
             }
             found = true;
-            const wchar_t *sep = wcschr(rest, L'\\');
+            const wchar_t *sep = wcschr(rest, PLAT_SEP);
             bool dir = sep || e->is_dir;
             int len = sep ? (int)(sep - rest) : (int)wcslen(rest);
             if (!len) continue;
@@ -464,7 +464,7 @@ static int arcview_indices_sorted(ArcView *v, const wchar_t *inner, const uint64
         dirs[d] = malloc((n + 1 + (size_t)wn + 1) * sizeof(wchar_t));
         if (!dirs[d]) continue;
         size_t k = 0;
-        if (n) { memcpy(dirs[d], inner, n * sizeof(wchar_t)); k = n; dirs[d][k++] = L'\\'; }
+        if (n) { memcpy(dirs[d], inner, n * sizeof(wchar_t)); k = n; dirs[d][k++] = PLAT_SEP; }
         dirs[d][k + (size_t)plat_utf8_to_utf16(dir_names[d], -1, dirs[d] + k, wn)] = 0;
         dir_len[d] = wcslen(dirs[d]);
     }
@@ -474,8 +474,8 @@ static int arcview_indices_sorted(ArcView *v, const wchar_t *inner, const uint64
         bool take = false;
         if (nfiles && !e->is_dir) take = bsearch(&e->id, file_ids, (size_t)nfiles, sizeof *file_ids, cmp_u64) != NULL;
         for (int d = 0; d < ndirs && !take; d++)
-            take = dirs[d] && !_wcsnicmp(e->path, dirs[d], dir_len[d]) &&
-                   (e->path[dir_len[d]] == 0 || e->path[dir_len[d]] == L'\\');
+            take = dirs[d] && !plat_path_ncmp(e->path, dirs[d], dir_len[d]) &&
+                   (e->path[dir_len[d]] == 0 || e->path[dir_len[d]] == PLAT_SEP);
         if (take) idx[count++] = e->index;
     }
     for (int d = 0; d < ndirs; d++) free(dirs[d]);
@@ -510,14 +510,14 @@ bool arcview_smart_needs_dir(const ArcView *v) {
     for (int i = 0; i < v->count; i++) {
         const wchar_t *p = v->ents[i].path;
         if (!p || !p[0]) continue;
-        const wchar_t *sep = wcschr(p, L'\\');
+        const wchar_t *sep = wcschr(p, PLAT_SEP);
         size_t len = sep ? (size_t)(sep - p) : wcslen(p);
         if (len == 0) continue;
         if (len >= 256) len = 255;
         if (!first[0]) {
             memcpy(first, p, len * sizeof(wchar_t));
             first[len] = 0;
-        } else if (len != wcslen(first) || _wcsnicmp(first, p, len) != 0) {
+        } else if (len != wcslen(first) || plat_path_ncmp(first, p, len) != 0) {
             return true;   /* more than one top-level item */
         }
     }

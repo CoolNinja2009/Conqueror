@@ -357,7 +357,7 @@ static void run_map_mode(bool force_rescan) {
 static void run_map(void) { run_map_mode(true); }
 
 bool ui_tools_compare(Tab *t, const wchar_t *left, const wchar_t *right) {
-    if (!_wcsicmp(left, right)) { app_toast("Select two different folders."); return false; }
+    if (!plat_path_cmp(left, right)) { app_toast("Select two different folders."); return false; }
     uint32_t la = plat_attrs(left), ra = plat_attrs(right);
     if (la == PLAT_ATTR_INVALID || !(la & PLAT_ATTR_DIRECTORY) || ra == PLAT_ATTR_INVALID || !(ra & PLAT_ATTR_DIRECTORY)) {
         app_toast("Conqueror can compare two folders only. One of them does not exist.");
@@ -380,7 +380,7 @@ bool ui_tools_dupes(Tab *t, const wchar_t *root) {
 
 static bool open_map_internal(Tab *t, const wchar_t *root, bool from_view) {
     if (!root || !t || t->arc || t->remote) { app_toast("Choose a local folder for Tree view."); return false; }
-    if (T.tool == TOOL_MAP && T.tab == t->uid && T.map_dir && !_wcsicmp(T.map_dir, root)) {
+    if (T.tool == TOOL_MAP && T.tab == t->uid && T.map_dir && !plat_path_cmp(T.map_dir, root)) {
         T.map_from_view = from_view;
         treecache_request(T.map_dir, false);
         return true;
@@ -397,7 +397,7 @@ static bool open_map_internal(Tab *t, const wchar_t *root, bool from_view) {
 }
 
 bool ui_tools_map(Tab *t, const wchar_t *root) {
-    bool from_view = t && t->mode == VIEW_TREE && !t->tree_bypass && t->path && root && !_wcsicmp(t->path, root);
+    bool from_view = t && t->mode == VIEW_TREE && !t->tree_bypass && t->path && root && !plat_path_cmp(t->path, root);
     return open_map_internal(t, root, from_view);
 }
 
@@ -707,7 +707,7 @@ static void clean_map_frame(void) {
             T.clean_fresh = false;
         }
         bool want = T.clean_on && T.tool == TOOL_MAP && T.map_dir;
-        bool same = want && T.clean_dir && !_wcsicmp(T.clean_dir, T.map_dir);
+        bool same = want && T.clean_dir && !plat_path_cmp(T.clean_dir, T.map_dir);
         if (p.state != CLEAN_IDLE) {
             if (!same && !p.stopping) clean_run_stop(T.clean);
             return;
@@ -1043,7 +1043,7 @@ static const char *rel_of(const wchar_t *path, const wchar_t *root) {
     size_t n = wcslen(root);
     static char out[1024];
     const wchar_t *p = path;
-    if (!_wcsnicmp(path, root, n)) { p = path + n; while (*p == L'\\') p++; }
+    if (!plat_path_ncmp(path, root, n)) { p = path + n; while (*p == PLAT_SEP) p++; }
     u8_from_w(out, sizeof out, p, -1);
     return out;
 }
@@ -1790,15 +1790,16 @@ static void map_view(void) {
         if (T.snap->combined || (!T.file_view && T.ntile == MAP_TILES)) small("Some items combined", L.muted);
         bare_box(.width = BARE_GROW);
         if (wide) {
-            Drive drives[26];
+            Drive drives[DRIVES_MAX];
             int count = shell_drives(drives, countof(drives));
+            int here = shell_drive_of(drives, count, T.map_dir);
             for (int i = 0; i < count; i++) {
                 Drive d = drives[i];
-                if (!d.ready || !d.total || !T.map_dir || _wcsnicmp(d.root, T.map_dir, 3)) continue;
-                char total[48], avail[48];
+                if (i != here || !d.ready || !d.total) continue;
+                char total[48], avail[48], tag[128];
                 fmt_size(total, sizeof total, d.total);
                 fmt_size(avail, sizeof avail, d.free);
-                snprintf(line, sizeof line, "%c:   %s free of %s", (char)d.root[0], avail, total);
+                snprintf(line, sizeof line, "%s   %s free of %s", shell_drive_tag(&d, tag, sizeof tag), avail, total);
                 small(line, L.muted);
                 bare_row(.width = 105, .height = 6, .radius = 3, .color = L.hairline) {
                     bare_box(.width = 105.0f * (1.0f - (float)((double)d.free / (double)d.total)), .height = 6,

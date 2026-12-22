@@ -356,7 +356,7 @@ void ui_home(Tab *t) {
         shown_nav = t->nav;
         shown_at = bare_time();
     }
-    static Drive d[26];
+    static Drive d[DRIVES_MAX];
     int dn = shell_drives(d, 26);
     static Recent rec[8];
     int rn = shell_recent(rec, 8);

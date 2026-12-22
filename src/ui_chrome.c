@@ -327,10 +327,10 @@ static void breadcrumbs(Tab *t) {
             }
         } else if (i == depth - 1 && path_is_root(stack[i])) {
             label[n][0] = 0;
-            Drive d[26];
+            Drive d[DRIVES_MAX];
             int dn = shell_drives(d, 26);
             for (int k = 0; k < dn; k++)
-                if (_wcsicmp(d[k].root, stack[i]) == 0) strcpy(label[n], d[k].label);
+                if (plat_path_cmp(d[k].root, stack[i]) == 0) strcpy(label[n], d[k].label);
             if (!label[n][0]) u8_from_w(label[n], NAME_MAX_U8, stack[i], -1);
         } else {
             u8_from_w(label[n], NAME_MAX_U8, path_leaf(stack[i]), -1);
@@ -395,9 +395,9 @@ static void add_recent(Tab *t) {
     for (int i = 0; i < n && app.sugg_count < 6; i++) {
         if (cmd ? !strcmp(m[i], app.addr) : !_stricmp(m[i], app.addr)) continue;   /* what's typed already */
         w_from_u8(w, ADDR_MAX, m[i], -1);
-        if (!cmd && t && t->kind == LOC_DIR && t->path && !_wcsicmp(w, t->path)) continue;   /* here */
+        if (!cmd && t && t->kind == LOC_DIR && t->path && !plat_path_cmp(w, t->path)) continue;   /* here */
         bool dup = false;
-        for (int j = 0; j < app.sugg_count && !dup; j++) dup = !_wcsicmp(app.sugg[j], w);
+        for (int j = 0; j < app.sugg_count && !dup; j++) dup = !plat_path_cmp(app.sugg[j], w);
         if (dup) continue;
         wcscpy(app.sugg[app.sugg_count], w);
         snprintf(app.sugg_u8[app.sugg_count], sizeof app.sugg_u8[0], "%s", m[i]);
@@ -762,7 +762,7 @@ void ui_address_popup(void) {
             popup_row(BARE_ID("pop_main"), IC_CMD, line, detail, main_hi);
             break;
         case ADDR_EXEC: {   /* "Run ffmpeg -i clip.mp4", and where the program is */
-            const char *leaf = strrchr(p8, '\\');
+            const char *leaf = strrchr(p8, PLAT_SEPC);
             char name[260];
             snprintf(name, sizeof name, "%s", leaf ? leaf + 1 : p8);
             char *dot = strrchr(name, '.');

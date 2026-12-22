@@ -76,21 +76,21 @@ static int norm_path(const wchar_t *dir, int dir_len, const wchar_t *name, int n
     int n = 0;
     for (int i = 0; i < dir_len; i++) {
         if (n >= TAGS_PATH - 1) return -1;
-        out[n++] = dir[i] == L'/' ? L'\\' : dir[i];
+        out[n++] = dir[i] == L'/' ? PLAT_SEP : dir[i];
     }
     if (name && name_len > 0) {
-        if (n > 0 && out[n - 1] != L'\\') {
+        if (n > 0 && out[n - 1] != PLAT_SEP) {
             if (n >= TAGS_PATH - 1) return -1;
-            out[n++] = L'\\';
+            out[n++] = PLAT_SEP;
         }
         for (int i = 0; i < name_len; i++) {
             if (n >= TAGS_PATH - 1) return -1;
             out[n++] = name[i];
         }
     }
-    while (n > 3 && out[n - 1] == L'\\') n--;
+    while (n > PLAT_ROOT_LEN && out[n - 1] == PLAT_SEP) n--;
     out[n] = 0;
-    if (n > 0) plat_lower(out, n);
+    if (n > 0) plat_path_fold(out, n);
     return n;
 }
 

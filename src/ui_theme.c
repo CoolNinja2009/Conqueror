@@ -47,7 +47,7 @@ const wchar_t *ui_theme_folder(void) {
     static wchar_t dir[ADDR_MAX];
     if (!dir[0]) {
         db_state_dir(dir, ADDR_MAX - 16);
-        wcscat(dir, L"\\themes");
+        wcscat(dir, PLAT_SEPW L"themes");
     }
     plat_make_dirs(dir);
     return dir;
@@ -149,7 +149,7 @@ static void read_list(void) {
         if ((e.attrs & PLAT_ATTR_DIRECTORY) || n < 9 || _wcsicmp(e.name + n - 8, L".cqtheme")) continue;
         Entry *u = calloc(1, sizeof *u);
         if (!u) break;
-        swprintf(u->file, ADDR_MAX, L"%ls\\%ls", ui_theme_folder(), e.name);
+        swprintf(u->file, ADDR_MAX, L"%ls" PLAT_SEPW L"%ls", ui_theme_folder(), e.name);
         u->ok = load_file(u->file, &u->t, &u->issues);
         if (!u->t.name[0]) u8_from_w(u->t.name, sizeof u->t.name, e.name, -1);
         user[users++] = u;
@@ -160,7 +160,7 @@ static void read_list(void) {
 static void path_of(const char *id, wchar_t *out) {
     wchar_t w[THEME_ID_MAX];
     w_from_u8(w, THEME_ID_MAX, id, -1);
-    swprintf(out, ADDR_MAX, L"%ls\\%ls.cqtheme", ui_theme_folder(), w);
+    swprintf(out, ADDR_MAX, L"%ls" PLAT_SEPW L"%ls.cqtheme", ui_theme_folder(), w);
 }
 
 static bool id_taken(const char *id) {
@@ -255,7 +255,7 @@ bool ui_theme_try(const wchar_t *path) {
     static Theme t;
     trying.ok = load_file(path, &t, &trying.issues);
     PlatStat st;
-    if (_wcsicmp(trying.path, path)) remember();
+    if (plat_path_cmp(trying.path, path)) remember();
     wcsncpy(trying.path, path, ADDR_MAX - 1);
     trying.written = plat_stat(path, &st) ? st.written : 0;
     trying.next = bare_time() + 0.5;
@@ -319,8 +319,8 @@ bool ui_theme_export(void) {
     w_from_u8(id, THEME_ID_MAX, t.id, -1);
     bool ok = dir && text && theme_write(&t, text, THEME_FILE_MAX);
     for (int i = 1; ok && i < 1000; i++) {
-        if (i == 1) swprintf(path, ADDR_MAX, L"%ls\\%ls.cqtheme", dir, id);
-        else swprintf(path, ADDR_MAX, L"%ls\\%ls (%d).cqtheme", dir, id, i);
+        if (i == 1) swprintf(path, ADDR_MAX, L"%ls" PLAT_SEPW L"%ls.cqtheme", dir, id);
+        else swprintf(path, ADDR_MAX, L"%ls" PLAT_SEPW L"%ls (%d).cqtheme", dir, id, i);
         if (plat_attrs(path) == PLAT_ATTR_INVALID) { ok = write_file(path, text); break; }
     }
     char leaf[128];

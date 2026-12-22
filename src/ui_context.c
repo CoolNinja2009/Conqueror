@@ -218,7 +218,7 @@ static int same_folder(void) {
     if (!path_parent(paths[0], a, ADDR_MAX)) return 1;
     int n = 1;
     for (int i = 1; i < path_count; i++) {
-        if (!path_parent(paths[i], b, ADDR_MAX) || _wcsicmp(a, b) != 0) continue;
+        if (!path_parent(paths[i], b, ADDR_MAX) || plat_path_cmp(a, b) != 0) continue;
         if (n != i) { wchar_t *x = paths[n]; paths[n] = paths[i]; paths[i] = x; }
         n++;
     }

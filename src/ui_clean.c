@@ -85,7 +85,7 @@ static CleanRun *run(void) {
 }
 
 static void leaf8(char *out, size_t cap, const char *path) {
-    const char *s = path ? strrchr(path, '\\') : NULL;
+    const char *s = path ? strrchr(path, PLAT_SEPC) : NULL;
     snprintf(out, cap, "%s", s ? s + 1 : (path ? path : ""));
 }
 
@@ -190,7 +190,7 @@ static void after_undo(void *ctx, const wchar_t *const *restored, int n) {
     if (!u) return;
     for (int i = 0; i < n; i++) {
         for (int k = 0; k < u->n; k++) {
-            if (!u->paths[k] || _wcsicmp(u->paths[k], restored[i]) != 0 || u->folded[k] <= 0) continue;
+            if (!u->paths[k] || plat_path_cmp(u->paths[k], restored[i]) != 0 || u->folded[k] <= 0) continue;
             char *p = u8_dup_w(restored[i]);
             if (p) pend_add(CLEAN_RUN_UNFOLD, NULL, p);
             free(p);
@@ -737,7 +737,7 @@ static int by_size_desc(const void *a, const void *b) {
 }
 static int by_name(const void *a, const void *b) {
     const char *x = sort_results[*(const int *)a].path, *y = sort_results[*(const int *)b].path;
-    const char *lx = x ? strrchr(x, '\\') : NULL, *ly = y ? strrchr(y, '\\') : NULL;
+    const char *lx = x ? strrchr(x, PLAT_SEPC) : NULL, *ly = y ? strrchr(y, PLAT_SEPC) : NULL;
     return _stricmp(lx ? lx + 1 : (x ? x : ""), ly ? ly + 1 : (y ? y : ""));
 }
 
@@ -803,11 +803,11 @@ static bool screen_has(const wchar_t *const *paths, int n) {
     if (!U.have) return false;
     if (!U.scope) return true;
     size_t len = wcslen(U.scope);
-    bool slash = len > 0 && U.scope[len - 1] == L'\\';
+    bool slash = len > 0 && U.scope[len - 1] == PLAT_SEP;
     for (int i = 0; i < n; i++) {
         if (!paths[i]) continue;
-        if (!_wcsicmp(paths[i], U.scope)) return true;
-        if (_wcsnicmp(paths[i], U.scope, len) == 0 && (slash || paths[i][len] == L'\\')) return true;
+        if (!plat_path_cmp(paths[i], U.scope)) return true;
+        if (plat_path_ncmp(paths[i], U.scope, len) == 0 && (slash || paths[i][len] == PLAT_SEP)) return true;
     }
     return false;
 }
@@ -903,7 +903,7 @@ bool ui_clean_open(Tab *t, const wchar_t *folder) {
         uint32_t a = plat_attrs(folder);
         if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) { app_toast("There is no folder with this path."); return false; }
     }
-    bool same = U.have && ((!folder && !U.scope) || (folder && U.scope && !_wcsicmp(folder, U.scope)));
+    bool same = U.have && ((!folder && !U.scope) || (folder && U.scope && !plat_path_cmp(folder, U.scope)));
     if (same) {
         if (!clean_run_busy(C.run)) {   /* the result of the earlier scan: remove what is not there now */
             CleanModel *m = clean_run_lock(C.run);
@@ -974,7 +974,7 @@ static void folder_of(char *out, size_t cap, const char *path, const char *leaf)
 }
 
 static const char *leaf_of(const char *path) {
-    const char *s = path ? strrchr(path, '\\') : NULL;
+    const char *s = path ? strrchr(path, PLAT_SEPC) : NULL;
     return s ? s + 1 : (path ? path : "");
 }
 
@@ -986,7 +986,7 @@ static void tail_fit(char *out, size_t cap, const char *s, float size, float max
     if (maxw <= 0 || bare_text_width(out, &st) <= maxw) return;
     const char *p = s;
     for (;;) {
-        const char *b = strchr(p, '\\');
+        const char *b = strchr(p, PLAT_SEPC);
         if (!b || !b[1]) break;
         p = b + 1;
         snprintf(out, cap, ELL "\\%s", p);
@@ -1324,8 +1324,8 @@ static void title_bar(bool busy) {
         char f[ADDR_MAX * 3];
         u8_from_w(f, sizeof f, U.scope, -1);
         size_t l = strlen(f);
-        while (l > 3 && f[l - 1] == '\\') f[--l] = 0;   /* "C:\" keeps its text */
-        const char *name = strrchr(f, '\\');
+        while (l > PLAT_ROOT_LEN && f[l - 1] == PLAT_SEPC) f[--l] = 0;   /* "C:\" keeps its text */
+        const char *name = strrchr(f, PLAT_SEPC);
         snprintf(title, sizeof title, "Clean: %s", name && name[1] ? name + 1 : f);
         snprintf(full, sizeof full, "Clean: %s", f);
     } else {

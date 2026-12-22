@@ -7,6 +7,7 @@
  * The ffmpeg source starts ffmpeg.exe (no window, below normal priority, in a job object that ends it with this
  * process). The child gets three handles only (plat_launch_helper, as src/vedit/run.c does): NUL as standard input,
  * a pipe of 64 KB as standard output, and NUL as standard error. */
+#include "../plat/plat_text.h"
 #include "vis_feed.h"
 #include "vis_dsp.h"
 #include "plat_file.h"
@@ -538,16 +539,16 @@ static bool is_file(const wchar_t *p) {
 }
 
 static bool is_absolute(const wchar_t *d) {
-    return (d[0] && d[1] == L':' && (d[2] == L'\\' || d[2] == L'/')) || (d[0] == L'\\' && d[1] == L'\\');
+    return plat_is_abs(d);
 }
 
 /* dir + "\ffmpeg.exe" into out when that file exists. */
 static bool try_dir(const wchar_t *dir, size_t len, wchar_t *out, int cap) {
     static const wchar_t name[] = L"ffmpeg.exe";
-    while (len && (dir[len - 1] == L'\\' || dir[len - 1] == L'/')) len--;
+    while (len && plat_is_sep(dir[len - 1])) len--;
     if (!len || len + 1 + wcslen(name) + 1 > (size_t)cap) return false;
     wmemcpy(out, dir, len);
-    out[len] = L'\\';
+    out[len] = PLAT_SEP;
     wcscpy(out + len + 1, name);
     return is_file(out);
 }
@@ -571,13 +572,13 @@ bool vis_find_ffmpeg(wchar_t *out, int cap) {
     }
     if (!found) {
         n = plat_exe_path(p, PATH_CAP);
-        wchar_t *slash = n > 0 && n < PATH_CAP ? wcsrchr(p, L'\\') : NULL;
+        wchar_t *slash = n > 0 && n < PATH_CAP ? wcsrchr(p, PLAT_SEP) : NULL;
         if (slash) {
             size_t dir_len = (size_t)(slash - p);
             found = try_dir(p, dir_len, out, cap);
             if (!found) {   /* the installed layout: <app>\player\ConquerorPlayer.exe and <app>\ffmpeg.exe */
                 *slash = 0;
-                wchar_t *up = wcsrchr(p, L'\\');
+                wchar_t *up = wcsrchr(p, PLAT_SEP);
                 if (up && same_name(up + 1, wcslen(up + 1), L"player")) found = try_dir(p, (size_t)(up - p), out, cap);
             }
         }

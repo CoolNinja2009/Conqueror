@@ -1,4 +1,5 @@
 /* A compact window with the file manager's navigation, file list and preview. */
+#include "plat/plat_text.h"
 #include "picker.h"
 #include "ui_commands.h"
 #include <stdio.h>
@@ -365,7 +366,7 @@ void picker_frame(void) {
                 if (ui_button(BARE_ID("pick_new"), 0, "New folder", t->kind == LOC_DIR, false).clicked)
                     ui_cmd(UC_NEW_FOLDER, t);
                 for (int i = 0; i < picker.req.n_places && i < 4; i++) {   /* the places of the app */
-                    const char *path = picker.req.places[i], *leaf = strrchr(path, '\\');
+                    const char *path = picker.req.places[i], *leaf = strrchr(path, PLAT_SEPC);
                     if (ui_button(BARE_IDI("pick_place", (uint32_t)i), 0, leaf && leaf[1] ? leaf + 1 : path, true, false).clicked) {
                         wchar_t *w = w_dup_u8(path);
                         if (w) tab_go(t, LOC_DIR, w, NULL);

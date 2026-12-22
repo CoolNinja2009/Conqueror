@@ -358,8 +358,8 @@ static int migrate(sqlite3 *db, int *version) {
 
 static bool on_network(const wchar_t *file) {
     if (path_is_unc(file)) return true;
-    wchar_t root[4] = { file[0], L':', L'\\', 0 };
-    return file[0] && file[1] == L':' && plat_drive_type(root) == PLAT_DRIVE_REMOTE;
+    wchar_t root[PLAT_PATH_MAX];
+    return plat_drive_root(file, root, PLAT_PATH_MAX) && plat_drive_type(root) == PLAT_DRIVE_REMOTE;
 }
 
 typedef enum Opened { OPENED, DAMAGED, READ_ONLY, NEWER, FAILED } Opened;
@@ -445,10 +445,10 @@ static void state_dir(wchar_t *out, int cap) {
     out[0] = 0;
     wchar_t *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, 0);
     if (local) {
-        _snwprintf(out, cap, L"%ls\\Conqueror", local);
+        _snwprintf(out, cap, L"%ls" PLAT_SEPW L"Conqueror", local);
         /* the app was called BareSplorer: its folder moves over once, while there's no Conqueror folder yet */
         wchar_t old[PLAT_PATH_MAX];
-        _snwprintf(old, PLAT_PATH_MAX, L"%ls\\BareSplorer", local);
+        _snwprintf(old, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"BareSplorer", local);
         old[PLAT_PATH_MAX - 1] = 0;
         if (plat_attrs(out) == PLAT_ATTR_INVALID && plat_attrs(old) != PLAT_ATTR_INVALID)
             plat_move(old, out, PLAT_MOVE_COPY_ALLOWED);   /* as MoveFileW */
@@ -721,7 +721,7 @@ DbStatus db_open(void) {
     D.version = 0;
     wchar_t dir[900];
     state_dir(dir, countof(dir));
-    _snwprintf(D.file, countof(D.file), L"%ls\\state.db", dir);
+    _snwprintf(D.file, countof(D.file), L"%ls" PLAT_SEPW L"state.db", dir);
     D.file[countof(D.file) - 1] = 0;
 
     sqlite3 *db = NULL;

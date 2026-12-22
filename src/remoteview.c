@@ -548,7 +548,7 @@ static uint32_t search_walk(FsListing *l, void *arg) {
                 SearchDir n = { malloc(il), malloc(sizeof(wchar_t) * wl) };
                 if (!n.inner || !n.rel) { free(n.inner); free(n.rel); continue; }
                 snprintf(n.inner, il, "%s%s%s", d.inner, strcmp(d.inner, "/") ? "/" : "", e->name);
-                _snwprintf(n.rel, wl, L"%ls%ls%ls", d.rel, d.rel[0] ? L"\\" : L"", name);
+                _snwprintf(n.rel, wl, L"%ls%ls%ls", d.rel, d.rel[0] ? PLAT_SEPW : L"", name);
                 n.rel[wl - 1] = 0;
                 q[tail++] = n;
             }

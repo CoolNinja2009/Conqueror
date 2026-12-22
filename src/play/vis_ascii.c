@@ -33,7 +33,7 @@ static BareFont load_cascadia(void) {
     cascadia_tried = true;
     PlatChar dir[PLAT_PATH_MAX], path[PLAT_PATH_MAX * 2];
     if (plat_os_dir(dir, PLAT_PATH_MAX) <= 0) return 0;
-    if (swprintf(path, PLAT_PATH_MAX * 2, L"%ls\\Fonts\\CascadiaMono.ttf", dir) < 0) return 0;
+    if (swprintf(path, PLAT_PATH_MAX * 2, L"%ls" PLAT_SEPW L"Fonts" PLAT_SEPW L"CascadiaMono.ttf", dir) < 0) return 0;
     if (plat_attrs(path) == PLAT_ATTR_INVALID) return 0;
     char u8[PLAT_PATH_MAX * 6];
     if (plat_utf16_to_utf8(path, -1, u8, (int)sizeof u8) <= 0) return 0;

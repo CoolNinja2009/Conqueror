@@ -100,7 +100,7 @@ static void fmt_time(char *out, size_t cap, double s) {
 }
 
 static const char *base_name(const char *path) {
-    const char *a = strrchr(path, '\\'), *b = strrchr(path, '/');
+    const char *a = strrchr(path, PLAT_SEPC), *b = strrchr(path, '/');
     const char *s = a > b ? a : b;
     return s ? s + 1 : path;
 }

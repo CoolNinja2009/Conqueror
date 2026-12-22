@@ -689,7 +689,7 @@ bool edopenset_has(EdOpenSet *s, const PlatChar *path, const PlatFileInfo *info)
     plat_lock(&s->lock);
     for (int i = 0; i < s->count && !has; i++) {
         const EdOpenEntry *e = &s->items[i];
-        if (path && e->path[0] && plat_equal_ci(e->path, -1, path, -1)) has = true;
+        if (path && e->path[0] && plat_path_equal(e->path, -1, path, -1)) has = true;
         else if (info && known_id(e) && e->volume == info->volume && !memcmp(e->id, info->id, sizeof e->id))
             has = true;
     }

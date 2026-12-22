@@ -299,7 +299,7 @@ static void make_root_key(void) {
     u[n < (int)sizeof u ? n : (int)sizeof u - 1] = 0;
     for (char *p = u; *p; p++) {
         if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - 'A' + 'a');
-        if (*p == '/') *p = '\\';
+        if (*p == '/') *p = PLAT_SEPC;
     }
     snprintf(TL.root_key, sizeof TL.root_key, "timeline.range:%s", u);
 }
@@ -2334,9 +2334,9 @@ static void open_file(Tab *t, const char *rel) {
     int n = (int)wcslen(TL.root);
     if (n + 2 >= 2048) return;
     wcscpy(w, TL.root);
-    if (n && w[n - 1] != L'\\') w[n++] = L'\\';
+    if (n && w[n - 1] != PLAT_SEP) w[n++] = PLAT_SEP;
     w_from_u8(w + n, 2048 - n, rel, -1);
-    for (wchar_t *c = w; *c; c++) if (*c == L'/') *c = L'\\';
+    for (wchar_t *c = w; *c; c++) if (*c == L'/') *c = PLAT_SEP;
     if (plat_attrs(w) == PLAT_ATTR_INVALID) { app_toast("This file is not on the disk now."); return; }
     if (!t || !path_parent(w, folder, 2048)) return;
     char name[NAME_MAX_U8];

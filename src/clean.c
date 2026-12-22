@@ -411,7 +411,7 @@ static CleanSort sort_by;   /* clean_rows_build sets it before qsort (one thread
 static CleanBy sort_heads;
 
 static const char *leaf_name(const char *p) {
-    const char *s = p ? strrchr(p, '\\') : NULL;
+    const char *s = p ? strrchr(p, PLAT_SEPC) : NULL;
     return s ? s + 1 : (p ? p : "");
 }
 
@@ -878,7 +878,7 @@ int clean_find_id(const CleanModel *m, const char *id) {
 }
 
 static char fold_ch(char c) {
-    if (c == '/') return '\\';
+    if (c == '/') return PLAT_SEPC;
     if (c >= 'A' && c <= 'Z') return (char)(c - 'A' + 'a');
     return c;
 }
@@ -1364,8 +1364,7 @@ static void run_wake(CleanRun *r) {
 
 static bool path_absolute(const wchar_t *p) {
     if (!p) return false;
-    bool drive = ((p[0] >= L'A' && p[0] <= L'Z') || (p[0] >= L'a' && p[0] <= L'z')) && p[1] == L':' && p[2] == L'\\';
-    return drive || (p[0] == L'\\' && p[1] == L'\\');
+    return plat_is_abs(p);
 }
 
 /* Keeps the last bytes of standard error in tail (a C string). */
@@ -1561,7 +1560,7 @@ static PlatProc *admin_start(CleanRun *r, PlatFile **out_r, PlatFile **in_w, Pro
     if (exe && r->admin_override && wcslen(r->admin_override) < EXE_CAP) wcscpy(exe, r->admin_override);
     else if (exe) {
         int len = plat_exe_path(exe, EXE_CAP - 24);
-        wchar_t *slash = len ? wcsrchr(exe, L'\\') : NULL;
+        wchar_t *slash = len ? wcsrchr(exe, PLAT_SEP) : NULL;
         if (slash) wcscpy(slash + 1, L"ConquerorAdmin.exe");
         else exe[0] = 0;
     }

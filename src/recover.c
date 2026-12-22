@@ -81,9 +81,9 @@ size_t rb_make_info(void *out, size_t cap, const wchar_t *original, uint64_t siz
 
 bool rb_under(const wchar_t *path, const wchar_t *folder) {
     size_t n = wcslen(folder);
-    while (n > 3 && (folder[n - 1] == L'\\' || folder[n - 1] == L'/')) n--;
-    if (!n || _wcsnicmp(path, folder, n)) return false;
-    return !path[n] || path[n] == L'\\' || folder[n - 1] == L'\\';
+    while (n > PLAT_ROOT_LEN && plat_is_sep(folder[n - 1])) n--;
+    if (!n || plat_path_ncmp(path, folder, n)) return false;
+    return !path[n] || path[n] == PLAT_SEP || folder[n - 1] == PLAT_SEP;
 }
 
 static bool rb_add(RbList *l, int *cap, const RbItem *it) {
@@ -101,7 +101,7 @@ static bool rb_add(RbList *l, int *cap, const RbItem *it) {
 static int by_deleted(const void *a, const void *b) {
     const RbItem *x = a, *y = b;
     if (x->deleted != y->deleted) return x->deleted < y->deleted ? 1 : -1;
-    return _wcsicmp(x->original, y->original);
+    return plat_path_cmp(x->original, y->original);
 }
 
 /* Reads a whole small file. NULL when it cannot, or when it is larger than max. */
@@ -253,9 +253,9 @@ static int by_time(const void *a, const void *b) {
 static const wchar_t *below_volume(const wchar_t *path, const wchar_t *volume) {
     if (!wcsncmp(path, L"\\\\?\\", 4) && path[4] && path[5] == L':') path += 4;
     size_t n = wcslen(volume);
-    if (!n || _wcsnicmp(path, volume, n)) return NULL;
+    if (!n || plat_path_ncmp(path, volume, n)) return NULL;
     const wchar_t *rel = path + n;
-    while (*rel == L'\\') rel++;
+    while (*rel == PLAT_SEP) rel++;
     return rel;
 }
 
@@ -283,7 +283,7 @@ int ver_list_roots(const wchar_t *path, const wchar_t *volume, const wchar_t *co
         /* the folder of the item, below the volume root */
         size_t rl = wcslen(rel), ll = wcslen(leaf);
         size_t keep = rl > ll ? rl - ll : 0;
-        while (keep && rel[keep - 1] == L'\\') keep--;
+        while (keep && rel[keep - 1] == PLAT_SEP) keep--;
         if (keep < PLAT_PATH_MAX) {
             memcpy(parent_rel, rel, keep * sizeof *parent_rel);
             parent_rel[keep] = 0;
@@ -294,7 +294,7 @@ int ver_list_roots(const wchar_t *path, const wchar_t *volume, const wchar_t *co
                     wchar_t item[PLAT_PATH_MAX], p[PLAT_PATH_MAX];
                     uint64_t when = 0;
                     if ((e.attrs & PLAT_ATTR_DIRECTORY) || !ver_fh_name(e.name, item, PLAT_PATH_MAX, &when)) continue;
-                    if (_wcsicmp(item, leaf) || !path_join(p, PLAT_PATH_MAX, dir, e.name)) continue;
+                    if (plat_path_cmp(item, leaf) || !path_join(p, PLAT_PATH_MAX, dir, e.name)) continue;
                     VerItem it = { .time = e.written, .size = e.size, .taken = when, .source = VER_FILE_HISTORY };
                     if (!(it.path = w_dup(p)) || !ver_add(out, &cap, &it)) {
                         free(it.path);
@@ -336,7 +336,7 @@ bool ver_fh_data(const char *xml, const wchar_t *user, const wchar_t *pc, wchar_
     wchar_t url[PLAT_PATH_MAX];
     if (!w_from_u8(url, PLAT_PATH_MAX, url8, -1)) return false;
     size_t n = wcslen(url);
-    while (n > 3 && url[n - 1] == L'\\') url[--n] = 0;
+    while (n > PLAT_ROOT_LEN && url[n - 1] == PLAT_SEP) url[--n] = 0;
     wchar_t c[PLAT_PATH_MAX];
     /* first "<target>\<user>\<pc>\Data", then "<target>\Data" */
     if (user && pc && user[0] && pc[0]) {
@@ -358,7 +358,7 @@ static bool fh_data_of_user(wchar_t *out, int cap) {
     PlatChar *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, 0);
     if (!local) return false;
     wchar_t cfg[PLAT_PATH_MAX];
-    bool ok = path_join(cfg, PLAT_PATH_MAX, local, L"Microsoft\\Windows\\FileHistory\\Configuration\\Config1.xml");
+    bool ok = path_join(cfg, PLAT_PATH_MAX, local, L"Microsoft" PLAT_SEPW L"Windows" PLAT_SEPW L"FileHistory" PLAT_SEPW L"Configuration" PLAT_SEPW L"Config1.xml");
     free(local);
     size_t n = 0;
     uint8_t *data = ok ? read_small(cfg, 1 << 20, &n) : NULL;
@@ -401,7 +401,7 @@ int ver_list(const wchar_t *path, VerList *out) {
             if (!(e.attrs & PLAT_ATTR_DIRECTORY) || e.name[0] == L'.') continue;
             wchar_t r[PLAT_PATH_MAX];
             if (!path_join(r, PLAT_PATH_MAX - 1, test, e.name)) continue;
-            wcscat(r, L"\\");
+            wcscat(r, PLAT_SEPW);
             PlatChar **more = realloc(roots, (size_t)(n + 1) * sizeof *more);
             if (!more) break;
             roots = more;

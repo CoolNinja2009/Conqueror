@@ -1,5 +1,6 @@
 /* ui_tags.c: tags, color labels, the folder filter and smart folders in the window (ui_tags.h,
  * docs/plans/m14-tags.md). */
+#include "plat/plat_text.h"
 #include "ui_tags.h"
 #include "ui_commands.h"
 #include "db.h"
@@ -436,7 +437,7 @@ void ui_tags_side(void) {
         SmartFolder f;
         if (!smart_get(i, &f)) continue;
         bool here = t && !strcmp(t->filter, f.query) &&
-                    (f.folder[0] ? t->kind == LOC_DIR && t->path && !_wcsicmp(t->path, f.folder) : t->kind == LOC_HOME);
+                    (f.folder[0] ? t->kind == LOC_DIR && t->path && !plat_path_cmp(t->path, f.folder) : t->kind == LOC_HOME);
         bare_row(.id = BARE_IDI("side_smart", (uint32_t)i), .width = BARE_GROW, .height = L.side_row_h,
                  .pad = { 0, 10, 0, 12 }, .gap = 10, .align = BARE_CENTER, .radius = L.liquid ? L.r_control : 4,
                  .color = here ? L.accent_soft : BARE_CLEAR, .hover = { .color = L.hover }, .focusable = true,

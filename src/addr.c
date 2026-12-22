@@ -25,13 +25,13 @@ static void trim_copy(wchar_t *out, int cap, const wchar_t *s) {
 }
 
 static bool is_absolute(const wchar_t *p) {
-    return (iswalpha(p[0]) && p[1] == L':') || (p[0] == L'\\' && p[1] == L'\\');
+    return plat_has_root(p);
 }
 
 /* Has the shape of a path rather than a command name. */
 static bool path_shaped(const wchar_t *p) {
     if (is_absolute(p)) return true;
-    if (wcschr(p, L'\\') || wcschr(p, L'/')) return true;
+    if (wcschr(p, PLAT_SEP) || wcschr(p, L'/')) return true;
     return wcscmp(p, L".") == 0 || wcscmp(p, L"..") == 0 || (p[0] == L'%' && wcschr(p + 1, L'%'));
 }
 
@@ -46,7 +46,7 @@ static bool resolve_path(const wchar_t *p, const wchar_t *cwd, wchar_t *out, int
     if (is_absolute(expanded)) {
         wcsncpy(joined, expanded, countof(joined) - 1);
         joined[countof(joined) - 1] = 0;
-    } else if (expanded[0] == L'\\' && cwd && iswalpha(cwd[0]) && cwd[1] == L':') {
+    } else if (expanded[0] == PLAT_SEP && cwd && plat_has_root(cwd)) {   /* an absolute path on Linux: not here */
         _snwprintf(joined, countof(joined), L"%c:%ls", cwd[0], expanded);   /* "\Windows": the drive's root */
         joined[countof(joined) - 1] = 0;
     } else if (cwd) {
@@ -73,7 +73,7 @@ static const wchar_t *first_token(const wchar_t *s, wchar_t *tok, int cap) {
 
 static bool has_ext(const wchar_t *name) {
     const wchar_t *dot = wcsrchr(name, L'.');
-    return dot && dot != name && !wcschr(dot, L'\\');
+    return dot && dot != name && !wcschr(dot, PLAT_SEP);
 }
 
 /* App Paths, as the Run dialog and Explorer's address bar use them. */
@@ -240,8 +240,8 @@ void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *r) {
 
 static void system_cmd(wchar_t *out, int cap) {
     wchar_t sys[PLAT_PATH_MAX];
-    if (!plat_system_dir(sys, countof(sys))) wcscpy(sys, L"C:\\Windows\\System32");
-    _snwprintf(out, (size_t)cap, L"%ls\\cmd.exe", sys);
+    if (!plat_system_dir(sys, countof(sys))) wcscpy(sys, L"C:" PLAT_SEPW L"Windows" PLAT_SEPW L"System32");
+    _snwprintf(out, (size_t)cap, L"%ls" PLAT_SEPW L"cmd.exe", sys);
     out[cap - 1] = 0;
 }
 
@@ -360,8 +360,8 @@ int addr_suggest(const wchar_t *text, const wchar_t *cwd, wchar_t out[][ADDR_MAX
     wchar_t t[ADDR_MAX];
     trim_copy(t, countof(t), text);
     if (!t[0] || t[0] == L'>' || t[0] == L'"') return 0;
-    for (wchar_t *p = t; *p; p++) if (*p == L'/') *p = L'\\';
-    wchar_t *slash = wcsrchr(t, L'\\');
+    for (wchar_t *p = t; *p; p++) if (*p == L'/') *p = PLAT_SEP;
+    wchar_t *slash = wcsrchr(t, PLAT_SEP);
     if (!slash) return 0;   /* a bare word is a command or a name: no folder list */
     wchar_t prefix[PLAT_PATH_MAX];
     wcsncpy(prefix, slash + 1, countof(prefix) - 1);
@@ -369,7 +369,7 @@ int addr_suggest(const wchar_t *text, const wchar_t *cwd, wchar_t out[][ADDR_MAX
     slash[1] = 0;
     wchar_t parent[ADDR_MAX];
     if (!resolve_path(t, cwd, parent, countof(parent))) return 0;
-    if (path_is_unc(parent) && path_is_root(parent) && !wcschr(parent + 2, L'\\')) return 0;   /* "\\server": no shares list */
+    if (path_is_unc(parent) && path_is_root(parent) && !wcschr(parent + 2, PLAT_SEP)) return 0;   /* "\\server": no shares list */
     wchar_t pattern[ADDR_MAX + PLAT_PATH_MAX], api[ADDR_MAX + 8];
     path_for_api(api, countof(api), parent);
     if (!path_join(pattern, countof(pattern), api, prefix)) return 0;

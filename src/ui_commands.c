@@ -3,6 +3,7 @@
  * The palette, the right-click menus, the toolbar menus and the address bar's ":" line run their actions here. A
  * command gets its items from a menu (the item that was clicked), from the words typed after it (paths, relative
  * to the folder of the tab) or from the selection, in that order. */
+#include "plat/plat_text.h"
 #include "ui_commands.h"
 #ifdef __APPLE__
 #include "command_icons.h"
@@ -681,7 +682,7 @@ void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
 static bool full_path(const Tab *t, const char *word, wchar_t *out, int cap) {
     wchar_t w[ADDR_MAX], joined[ADDR_MAX];
     w_from_u8(w, ADDR_MAX, word, -1);
-    bool absolute = (iswalpha(w[0]) && w[1] == L':') || (w[0] == L'\\' && w[1] == L'\\');
+    bool absolute = plat_has_root(w);
     if (absolute) wcscpy(joined, w);
     else if (t && t->kind == LOC_DIR && t->path) { if (!path_join(joined, ADDR_MAX, t->path, w)) return false; }
     else return false;
@@ -753,7 +754,7 @@ static int same_parent(const wchar_t **list, int n) {
     if (!path_parent(list[0], a, ADDR_MAX)) return 1;
     int k = 1;
     for (int i = 1; i < n; i++) {
-        if (!path_parent(list[i], b, ADDR_MAX) || _wcsicmp(a, b) != 0) continue;
+        if (!path_parent(list[i], b, ADDR_MAX) || plat_path_cmp(a, b) != 0) continue;
         const wchar_t *x = list[k]; list[k] = list[i]; list[i] = x;
         k++;
     }

@@ -32,9 +32,9 @@ static void leaf_u8(char *out, int cap, const wchar_t *path) { u8_from_w(out, ca
 
 static bool same_dir(const wchar_t *a, const wchar_t *b) {
     size_t na = wcslen(a), nb = wcslen(b);
-    while (na > 3 && a[na - 1] == L'\\') na--;
-    while (nb > 3 && b[nb - 1] == L'\\') nb--;
-    return na == nb && !_wcsnicmp(a, b, na);
+    while (na > PLAT_ROOT_LEN && a[na - 1] == PLAT_SEP) na--;
+    while (nb > PLAT_ROOT_LEN && b[nb - 1] == PLAT_SEP) nb--;
+    return na == nb && !plat_path_ncmp(a, b, na);
 }
 
 static bool parent_is(const wchar_t *path, const wchar_t *dir) {
@@ -344,13 +344,13 @@ bool ui_xfer_is_cut(const Tab *t, const FsEntry *e) {
         wchar_t name[NAME_MAX_U8];
         w_from_u8(name, NAME_MAX_U8, e->name, -1);
         for (int i = 0; i < C.count; i++)
-            if (!_wcsicmp(path_leaf(C.paths[i]), name) && parent_is(C.paths[i], t->path)) return true;
+            if (!plat_path_cmp(path_leaf(C.paths[i]), name) && parent_is(C.paths[i], t->path)) return true;
         return false;
     }
     wchar_t p[ADDR_MAX];
     tab_entry_path(t, e, p, ADDR_MAX);
     for (int i = 0; i < C.count; i++)
-        if (!_wcsicmp(C.paths[i], p)) return true;
+        if (!plat_path_cmp(C.paths[i], p)) return true;
     return false;
 }
 
@@ -674,7 +674,7 @@ void ui_xfer_to_pane(bool move) {
 static void destination_confirm(void) {
     wchar_t input[ADDR_MAX], dest[ADDR_MAX], api[ADDR_MAX + 16];
     w_from_u8(input, ADDR_MAX, T.dest_u8, -1);
-    bool absolute = path_is_unc(input) || (input[0] && input[1] == L':' && (input[2] == L'\\' || input[2] == L'/'));
+    bool absolute = plat_is_abs(input);
     if (!absolute || !path_normalize(dest, ADDR_MAX, input)) {
         snprintf(T.error, sizeof T.error, "Enter a full folder path or choose Browse.");
         return;

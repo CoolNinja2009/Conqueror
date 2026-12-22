@@ -62,13 +62,13 @@ static Row *add_row(RowKind k, uint32_t icon, const char *title, const char *det
 /* Items of a folder whose names start with the word ("sub\na" lists "sub" for "na"). */
 static void path_rows(const CmdContext *ctx, const char *word, bool folders_only) {
     char dir_part[1024] = "";
-    const char *slash = strrchr(word, '\\');
+    const char *slash = strrchr(word, PLAT_SEPC);
     if (!slash) slash = strrchr(word, '/');
     const char *prefix = slash ? slash + 1 : word;
     if (slash) snprintf(dir_part, sizeof dir_part, "%.*s", (int)(slash - word + 1), word);
     wchar_t w_dir[ADDR_MAX], base[ADDR_MAX], pattern[ADDR_MAX + 8], api[ADDR_MAX + 8];
     w_from_u8(w_dir, ADDR_MAX, dir_part, -1);
-    bool absolute = (iswalpha(w_dir[0]) && w_dir[1] == L':') || (w_dir[0] == L'\\' && w_dir[1] == L'\\');
+    bool absolute = plat_has_root(w_dir);
     if (absolute) wcscpy(base, w_dir);
     else if (ctx->dir) {
         wchar_t here[ADDR_MAX];
@@ -79,7 +79,7 @@ static void path_rows(const CmdContext *ctx, const char *word, bool folders_only
     wchar_t w_prefix[512];
     w_from_u8(w_prefix, 512, prefix, -1);
     size_t bl = wcslen(base);
-    _snwprintf(pattern, ADDR_MAX + 8, L"%ls%ls%ls*", base, bl && base[bl - 1] == L'\\' ? L"" : L"\\", w_prefix);
+    _snwprintf(pattern, ADDR_MAX + 8, L"%ls%ls%ls*", base, bl && base[bl - 1] == PLAT_SEP ? L"" : PLAT_SEPW, w_prefix);
     pattern[ADDR_MAX + 7] = 0;
     path_for_api(api, ADDR_MAX + 8, pattern);
     PlatDir *d = plat_dir_open(api, PLAT_DIR_PATTERN);

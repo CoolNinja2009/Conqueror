@@ -39,7 +39,7 @@ static wchar_t *wdup(const wchar_t *s) {
 static const wchar_t *leaf_of(const wchar_t *p) {
     const wchar_t *l = p;
     for (const wchar_t *s = p; *s; s++)
-        if (*s == L'\\' || *s == L'/') l = s + 1;
+        if (plat_is_sep(*s)) l = s + 1;
     return l;
 }
 
@@ -51,11 +51,11 @@ static bool ends_ci(const wchar_t *s, const wchar_t *tail) {
 /* The archive path with "\" separators and no leading or trailing separator. */
 static void norm_sep(wchar_t *p) {
     for (wchar_t *s = p; *s; s++)
-        if (*s == L'/') *s = L'\\';
+        if (*s == L'/') *s = PLAT_SEP;
     size_t n = wcslen(p);
-    while (n && p[n - 1] == L'\\') p[--n] = 0;
+    while (n && p[n - 1] == PLAT_SEP) p[--n] = 0;
     size_t k = 0;
-    while (p[k] == L'\\') k++;
+    while (p[k] == PLAT_SEP) k++;
     if (k) memmove(p, p + k, (wcslen(p + k) + 1) * sizeof *p);
 }
 
@@ -70,8 +70,8 @@ static void long_path(wchar_t *out, size_t cap, const wchar_t *p) {
 static void join(wchar_t *out, size_t cap, const wchar_t *a, const wchar_t *b) {
     size_t n = wcslen(a);
     if (!b || !b[0]) swprintf(out, cap, L"%ls", a);
-    else if (n && (a[n - 1] == L'\\' || a[n - 1] == L'/')) swprintf(out, cap, L"%ls%ls", a, b);
-    else swprintf(out, cap, L"%ls\\%ls", a, b);
+    else if (n && plat_is_sep(a[n - 1])) swprintf(out, cap, L"%ls%ls", a, b);
+    else swprintf(out, cap, L"%ls" PLAT_SEPW L"%ls", a, b);
 }
 
 static bool exists(const wchar_t *p, uint32_t *attr) {
@@ -539,7 +539,7 @@ static uint64_t free_space(const wchar_t *path) {
     swprintf(dir, LONGP, L"%ls", path);
     for (;;) {
         if (plat_disk_space(dir, &avail, NULL, NULL)) return avail;
-        wchar_t *cut = wcsrchr(dir, L'\\');
+        wchar_t *cut = wcsrchr(dir, PLAT_SEP);
         if (!cut || cut == dir) return UINT64_MAX;
         *cut = 0;
     }
@@ -688,7 +688,7 @@ static ArcStatus open_archive(Job *j, const wchar_t *const *paths, int n, const 
 static ArcStatus open_request(Job *j, Opened *o, bool *split) {
     const wchar_t *name = j->r->archive;
     swprintf(j->arc_dir, LONGP, L"%ls", name);
-    wchar_t *cut = wcsrchr(j->arc_dir, L'\\');
+    wchar_t *cut = wcsrchr(j->arc_dir, PLAT_SEP);
     if (cut) *cut = 0;
     wchar_t **vols = NULL;
     int nv = split_volumes(name, &vols);
@@ -895,7 +895,7 @@ static bool make_folders(Ex *x, const wchar_t *rel, bool whole, ArcWhy *why, uin
     wchar_t part[LONGP];
     size_t n = wcslen(rel);
     for (size_t i = 0; i <= n; i++) {
-        if (rel[i] != L'\\' && rel[i] != 0) continue;
+        if (rel[i] != PLAT_SEP && rel[i] != 0) continue;
         if (rel[i] == 0 && !whole) break;
         swprintf(part, LONGP, L"%.*ls", (int)i, rel);
         wchar_t path[LONGP], lp[LONGP];
@@ -943,9 +943,9 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
     }
     if (x->base_len) {   /* written without the base folder's part */
         size_t n = wcslen(x->rel);
-        bool in = n > x->base_len && x->rel[x->base_len] == L'\\' && !_wcsnicmp(x->rel, x->base, x->base_len);
+        bool in = n > x->base_len && x->rel[x->base_len] == PLAT_SEP && !plat_path_ncmp(x->rel, x->base, x->base_len);
         if (!in) {   /* the base folder itself, or an item outside it */
-            bool self = n == x->base_len && !_wcsnicmp(x->rel, x->base, n);
+            bool self = n == x->base_len && !plat_path_ncmp(x->rel, x->base, n);
             report(j, index, p, self ? ARC_ITEM_DONE : ARC_ITEM_SKIPPED, ARC_WHY_NONE, 0);
             arc7_item_free(&it);
             return false;
@@ -1084,7 +1084,7 @@ static void ex_end(void *u, uint32_t index, int result) {
     if (x->keep_both) {
         wchar_t dir[LONGP], name[PLAT_PATH_MAX];
         swprintf(dir, LONGP, L"%ls", x->final);
-        wchar_t *cut = wcsrchr(dir, L'\\');
+        wchar_t *cut = wcsrchr(dir, PLAT_SEP);
         if (cut) *cut = 0;
         if (free_name(dir, leaf_of(x->final), name, PLAT_PATH_MAX)) join(x->final, LONGP, dir, name);
     }
@@ -1436,7 +1436,7 @@ static ArcStatus op_create(Job *j) {
     if (!final || !final[0] || !r->source_count) { j->res->refusal = ARC_REFUSE_DEST; return ARC_REFUSED; }
     wchar_t dir[LONGP];
     swprintf(dir, LONGP, L"%ls", final);
-    wchar_t *cut = wcsrchr(dir, L'\\');
+    wchar_t *cut = wcsrchr(dir, PLAT_SEP);
     uint32_t a = 0;
     if (cut) *cut = 0;
     if (!cut || !exists(dir, &a) || !(a & PLAT_ATTR_DIRECTORY)) {
@@ -1618,7 +1618,7 @@ static ArcStatus op_create(Job *j) {
 static bool under(const wchar_t *p, const wchar_t *path, const wchar_t **rest) {
     size_t n = wcslen(path);
     /* The view merges folder names without case, so the edit does the same. */
-    if (_wcsnicmp(p, path, n) || (p[n] && p[n] != L'\\')) return false;
+    if (plat_path_ncmp(p, path, n) || (p[n] && p[n] != PLAT_SEP)) return false;
     if (rest) *rest = p + n;
     return true;
 }
@@ -1730,7 +1730,7 @@ static ArcStatus op_update(Job *j) {
     for (int a2 = 0; st == ARC_OK && a2 < l.n; a2++)
         if (l.v[a2].props)
             for (int b2 = 0; b2 < l.n; b2++)
-                if (b2 != a2 && !_wcsicmp(l.v[a2].path, l.v[b2].path)) { st = ARC_EXISTS; break; }
+                if (b2 != a2 && !plat_path_cmp(l.v[a2].path, l.v[b2].path)) { st = ARC_EXISTS; break; }
     /* the added items replace old items with the same path */
     int first_new = l.n;
     for (int e = 0; st == ARC_OK && e < ne; e++) {

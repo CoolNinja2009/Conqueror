@@ -273,8 +273,8 @@ static bool recovery_path(char *out, int cap) {
     wchar_t path[PLAT_PATH_MAX];
     bool ok = false;
     for (int i = 1; i < 100 && !ok; i++) {
-        if (i == 1) swprintf(path, PLAT_PATH_MAX, L"%ls\\Conqueror recovery.cnrec", docs);
-        else swprintf(path, PLAT_PATH_MAX, L"%ls\\Conqueror recovery (%d).cnrec", docs, i);
+        if (i == 1) swprintf(path, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"Conqueror recovery.cnrec", docs);
+        else swprintf(path, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"Conqueror recovery (%d).cnrec", docs, i);
         ok = plat_attrs(path) == PLAT_ATTR_INVALID;
     }
     free(docs);
@@ -289,8 +289,8 @@ static void recovery_guess(char *out, int cap) {
     if (!docs) return;
     wchar_t path[PLAT_PATH_MAX], last[PLAT_PATH_MAX] = L"";
     for (int i = 1; i < 100; i++) {
-        if (i == 1) swprintf(path, PLAT_PATH_MAX, L"%ls\\Conqueror recovery.cnrec", docs);
-        else swprintf(path, PLAT_PATH_MAX, L"%ls\\Conqueror recovery (%d).cnrec", docs, i);
+        if (i == 1) swprintf(path, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"Conqueror recovery.cnrec", docs);
+        else swprintf(path, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"Conqueror recovery (%d).cnrec", docs, i);
         if (plat_attrs(path) == PLAT_ATTR_INVALID) break;
         wcscpy(last, path);
     }

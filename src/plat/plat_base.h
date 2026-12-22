@@ -2,11 +2,13 @@
  *
  * All Win32, COM and Shell calls of Conqueror are in src/plat/. Code outside src/plat/ includes only these
  * headers, never <windows.h> or another Windows SDK header (tools/check_plat.cmake checks this in each build).
- * Windows uses src/plat/win/. The macOS preview implements a subset in src/plat/mac/.
+ * Windows uses src/plat/win/. Linux uses src/plat/posix/ (the parts that macOS can share) and src/plat/linux/. The
+ * macOS preview implements a subset in src/plat/mac/.
  *
- * Paths: a PlatChar is wchar_t (UTF-16) on Windows and char (UTF-8) on other systems. Conqueror's own code keeps
- * wchar_t paths below the UI on Windows, and they pass to these functions as they are. PL("x") makes a PlatChar
- * literal.
+ * Paths: a PlatChar is wchar_t on Windows (UTF-16) and on Linux (UTF-32), and char (UTF-8) in the macOS preview.
+ * Conqueror's own code keeps wchar_t paths below the UI, and they pass to these functions as they are. On Linux the
+ * layer changes a path to UTF-8 at the system call. A byte of a name that is not valid UTF-8 (0x80 to 0xFF) is
+ * U+DC80 to U+DCFF in the wide text, so each name goes there and back with no loss. PL("x") makes a PlatChar literal.
  *
  * Handles: each kind of object is an opaque pointer (PlatFile, PlatEvent, PlatThread, PlatProc). NULL is "no
  * object". A function that fails returns NULL or false and sets the last error (plat_last_error). */
@@ -18,20 +20,76 @@
 #include <stdint.h>
 #include <wchar.h>
 
-#ifdef _WIN32
-typedef wchar_t PlatChar;
-#define PL_(s) L##s
-#define PLAT_SEP L'\\'
-#else
+#if defined(__APPLE__)
 typedef char PlatChar;
 #define PL_(s) s
-#define PLAT_SEP '/'
+#else
+typedef wchar_t PlatChar;
+#define PL_(s) L##s
 #endif
 #define PL(s) PL_(s)
 
 #define PLAT_PATH_MAX 260           /* a short path buffer (Windows MAX_PATH) */
 #define PLAT_LONG_PATH_MAX 32768    /* the longest path the system accepts */
 #define PLAT_FOREVER 0xFFFFFFFFu    /* a wait with no time limit */
+
+/* ---- separators and roots -------------------------------------------------------------------------------------- */
+
+/* The separator between the parts of a path: as a wide character, as a char, and as string literals that a longer
+ * literal can hold (L"%ls" PLAT_SEPW L"%ls"). tools/check_plat.cmake stops a fixed L'\\' in new code. */
+#ifdef _WIN32
+#define PLAT_SEP  L'\\'
+#define PLAT_SEPC '\\'
+#define PLAT_SEPW L"\\"
+#define PLAT_SEPS "\\"
+#define PLAT_ROOT_LEN 3             /* "C:\": a path that is not longer keeps its separator at the end */
+#else
+#ifdef __APPLE__
+#define PLAT_SEP '/'
+#else
+#define PLAT_SEP  L'/'
+#endif
+#define PLAT_SEPC '/'
+#define PLAT_SEPW L"/"
+#define PLAT_SEPS "/"
+#define PLAT_ROOT_LEN 1             /* "/" */
+#endif
+
+/* True for a character that separates the parts of a path. Windows takes both slashes. On other systems a backslash
+ * is a usual character of a name. */
+static inline bool plat_is_sep(wchar_t c) {
+#ifdef _WIN32
+    return c == L'\\' || c == L'/';
+#else
+    return c == L'/';
+#endif
+}
+
+/* True when a path starts at a root and does not depend on the current folder: "C:\x" or "\\server\x" on Windows,
+ * "/x" on other systems. The form for UTF-8 text is plat_is_abs8. */
+static inline bool plat_is_abs(const wchar_t *p) {
+#ifdef _WIN32
+    if (((p[0] >= L'A' && p[0] <= L'Z') || (p[0] >= L'a' && p[0] <= L'z')) && p[1] == L':' && plat_is_sep(p[2])) return true;
+    return p[0] == L'\\' && p[1] == L'\\';
+#else
+    return p[0] == L'/';
+#endif
+}
+static inline bool plat_is_abs8(const char *p) {
+#ifdef _WIN32
+    if (((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && (p[2] == '\\' || p[2] == '/')) return true;
+    return p[0] == '\\' && p[1] == '\\';
+#else
+    return p[0] == '/';
+#endif
+}
+/* As plat_is_abs, and also true for a drive without a separator after it ("C:", "C:x"). */
+static inline bool plat_has_root(const wchar_t *p) {
+#ifdef _WIN32
+    if (((p[0] >= L'A' && p[0] <= L'Z') || (p[0] >= L'a' && p[0] <= L'z')) && p[1] == L':') return true;
+#endif
+    return plat_is_abs(p);
+}
 
 /* ---- errors ---------------------------------------------------------------------------------------------------- */
 

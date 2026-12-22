@@ -8,6 +8,8 @@
 #include <stdint.h>
 #include <wchar.h>
 
+#include "plat/plat_text.h"   /* PLAT_SEP, plat_is_sep, plat_path_cmp */
+
 #define countof(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 /* UTF-16 -> UTF-8 into out (always NUL-terminated). len < 0: up to the NUL. Returns bytes written. */

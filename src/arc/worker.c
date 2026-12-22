@@ -278,7 +278,7 @@ int main(void) {   /* a window program without a window: CMakeLists.txt gives th
 
     wchar_t dll[PLAT_PATH_MAX];
     int n = plat_exe_path(dll, PLAT_PATH_MAX);
-    wchar_t *cut = n ? wcsrchr(dll, L'\\') : NULL;
+    wchar_t *cut = n ? wcsrchr(dll, PLAT_SEP) : NULL;
     if (!cut || wcscpy_s(cut + 1, PLAT_PATH_MAX - (size_t)(cut + 1 - dll), L"7z.dll") != 0 || !arc_engine_load(dll)) {
         proto_free_request(&r);
         done_with(ARC_NOT_AVAILABLE);

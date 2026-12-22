@@ -177,7 +177,7 @@ void ui_summary(Tab *t, char *out, int cap) {
             if (loading && k < cap) snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  loading\xE2\x80\xA6");
         }
     } else {
-        Drive d[26];
+        Drive d[DRIVES_MAX];
         int dn = shell_drives(d, 26);
         if (t->kind == LOC_HOME) {
             PlatDate st;
@@ -204,15 +204,14 @@ static void status_line(Tab *t) {
             bare_text("Ctrl+Enter opens the folder", .font = app.font, .size = 12, .color = L.faint, .nowrap = true);
         bare_box(.width = BARE_GROW);
         if (L.part[TP_STATUS] == 1 && t->kind == LOC_DIR && t->path && !t->remote && app.win.x >= 1200) {
-            Drive drives[26];
+            Drive drives[DRIVES_MAX];
             int n = shell_drives(drives, countof(drives));
-            for (int i = 0; i < n; i++) {
-                if (!drives[i].ready || _wcsnicmp(t->path, drives[i].root, 3)) continue;
-                char size[32], label[64];
+            int i = shell_drive_of(drives, n, t->path);
+            if (i >= 0 && drives[i].ready) {
+                char size[32], label[200], tag[128];
                 fmt_size(size, sizeof size, drives[i].free);
-                snprintf(label, sizeof label, "%c: %s free", (char)drives[i].root[0], size);
+                snprintf(label, sizeof label, "%s %s free", shell_drive_tag(&drives[i], tag, sizeof tag), size);
                 bare_text(label, .font = app.font, .size = 12, .color = L.faint, .nowrap = true);
-                break;
             }
         }
         if (L.part[TP_STATUS] == 1 && t->kind == LOC_DIR && t->path && !t->remote && !t->arc && git_available() && app.win.x >= 1200) {

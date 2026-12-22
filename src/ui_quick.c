@@ -5,6 +5,7 @@
  * the tab, so the list shows the same item after the close. The kind of the item (quick.c) chooses the view: a
  * picture, the sound player, a font sample, the entries of an archive, the start of a text, or the preview handler
  * of the system (src/plat/win/quick.c) for PDF, Office and the other types that have one. */
+#include "plat/plat_text.h"
 #include "ui_quick.h"
 #include "ui_plugins.h"
 #include "ui_commands.h"
@@ -1150,7 +1151,7 @@ static bool look_run(Tab *t, const wchar_t *const *items, int n) {
             for (int i = 0; i < tab_count(t) && !e; i++) {
                 const FsEntry *x = tab_at(t, i);
                 tab_entry_path(t, x, p, ADDR_MAX);
-                if (_wcsicmp(p, items[0]) == 0) e = x;
+                if (plat_path_cmp(p, items[0]) == 0) e = x;
             }
         } else {
             int p = t->focus ? tab_find(t, t->focus) : -1;

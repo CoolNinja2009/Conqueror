@@ -308,7 +308,7 @@ static void load_user_scripts(void) {
     wchar_t dir[PLAT_PATH_MAX], pattern[PLAT_PATH_MAX + 4];
     bool ok = out.format == MPV_FORMAT_STRING && w16(out.u.string, dir, PLAT_PATH_MAX);
     M.mpv_free_node_contents(&out);
-    if (!ok || _snwprintf(pattern, PLAT_PATH_MAX + 4, L"%ls\\*", dir) < 0) return;
+    if (!ok || _snwprintf(pattern, PLAT_PATH_MAX + 4, L"%ls" PLAT_SEPW L"*", dir) < 0) return;
     pattern[PLAT_PATH_MAX + 3] = 0;
     PlatDirEntry fd;
     PlatDir *h = plat_dir_open(pattern, PLAT_DIR_PATTERN);
@@ -319,7 +319,7 @@ static void load_user_scripts(void) {
         if (!folder && !script_file(fd.name)) continue;
         wchar_t path[PLAT_PATH_MAX * 2];
         char u8s[PLAT_PATH_MAX * 6];
-        if (_snwprintf(path, PLAT_PATH_MAX * 2, L"%ls\\%ls", dir, fd.name) < 0) continue;
+        if (_snwprintf(path, PLAT_PATH_MAX * 2, L"%ls" PLAT_SEPW L"%ls", dir, fd.name) < 0) continue;
         path[PLAT_PATH_MAX * 2 - 1] = 0;
         if (u8(path, u8s, sizeof u8s)) mpv_cmd("load-script", u8s, NULL);
     }
@@ -472,7 +472,7 @@ void win_direct(bool on) {
 static BareFont load_system_font(const wchar_t *file) {
     wchar_t dir[PLAT_PATH_MAX], path[PLAT_PATH_MAX * 2];
     plat_os_dir(dir, PLAT_PATH_MAX);
-    _snwprintf(path, PLAT_PATH_MAX * 2, L"%ls\\Fonts\\%ls", dir, file);
+    _snwprintf(path, PLAT_PATH_MAX * 2, L"%ls" PLAT_SEPW L"Fonts" PLAT_SEPW L"%ls", dir, file);
     path[PLAT_PATH_MAX * 2 - 1] = 0;
     if (plat_attrs(path) == PLAT_ATTR_INVALID) return 0;
     char u8s[PLAT_PATH_MAX * 3];

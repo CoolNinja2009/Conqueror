@@ -14,6 +14,7 @@
  *
  * The export thread wakes the UI through app_wake. The engine calls the wake at most 4 times in a second, and at each
  * change of state. The texts come from docs/notes/m13-wording.md, section "Export". */
+#include "plat/plat_text.h"
 #include "ui_vedit.h"
 #include "ui_commands.h"
 #include "db.h"
@@ -199,7 +200,7 @@ bool vx_busy(void) { return Q.x != NULL || Q.nwait > 0; }
 int vx_count(void) { return (Q.x ? 1 : 0) + Q.nwait; }
 
 bool vx_holding(const wchar_t *path) {
-    return Q.x && Q.holding && path && Q.original[0] && !_wcsicmp(path, Q.original);
+    return Q.x && Q.holding && path && Q.original[0] && !plat_path_cmp(path, Q.original);
 }
 
 bool vx_stop(bool all) {

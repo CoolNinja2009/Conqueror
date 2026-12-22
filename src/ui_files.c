@@ -1814,7 +1814,7 @@ static void heading(const char *text) {
 
 void ui_places(Tab *t);
 void ui_places(Tab *t) {
-    static Drive d[26];
+    static Drive d[DRIVES_MAX];
     int dn = shell_drives(d, 26);
     BareId places_id = PIDI("places", t->uid * 4096u + (t->nav & 4095u));
     bare_column(.id = places_id, .width = BARE_GROW, .height = BARE_GROW,

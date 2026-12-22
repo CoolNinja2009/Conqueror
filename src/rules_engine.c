@@ -513,7 +513,7 @@ static bool guard_has(const wchar_t *path) {
     recent_prune(now);
     int len = (int)wcslen(path);
     for (int i = 0; i < S.nrecent && !found; i++)
-        found = plat_equal_ci(S.recent[i].path, -1, path, len);
+        found = plat_path_equal(S.recent[i].path, -1, path, len);
     plat_unlock(&S.lock);
     return found;
 }
@@ -687,7 +687,7 @@ static bool run_has_path(const RuleRun *run, const char *path) {
     w_from_u8(a, PATH_CAP, path, -1);
     for (int i = 0; i < run->npaths; i++) {
         w_from_u8(b, PATH_CAP, run->paths[i], -1);
-        if (plat_equal_ci(a, -1, b, -1)) return true;
+        if (plat_path_equal(a, -1, b, -1)) return true;
     }
     return false;
 }
@@ -793,7 +793,7 @@ static bool is_partial(const wchar_t *leaf) {
 }
 
 static const wchar_t *leaf_w(const wchar_t *p) {
-    const wchar_t *s = wcsrchr(p, L'\\');
+    const wchar_t *s = wcsrchr(p, PLAT_SEP);
     return s ? s + 1 : p;
 }
 
@@ -923,7 +923,7 @@ static void rebuild(Thread *t, EngSet *es, uint64_t version) {
             w_from_u8(w, PATH_CAP, tr->path, -1);
             if (!path_normalize(n, PATH_CAP, w)) continue;
             int k = 0;
-            while (k < nwant && !plat_equal_ci(want[k].path, -1, n, -1)) k++;
+            while (k < nwant && !plat_path_equal(want[k].path, -1, n, -1)) k++;
             if (k == nwant) {
                 if (nwant == RULES_MAX_WATCHES) {
                     if (st) snprintf(st->msg, sizeof st->msg, "Conqueror can watch %d folders at most.", RULES_MAX_WATCHES);
@@ -950,7 +950,7 @@ static void rebuild(Thread *t, EngSet *es, uint64_t version) {
             wcscpy(nw[k].path, want[k].path);
             nw[k].subtree = want[k].subtree;
             for (int o = 0; o < t->nw; o++) {
-                if (t->w[o].w && t->w[o].subtree == want[k].subtree && plat_equal_ci(t->w[o].path, -1, want[k].path, -1)) {
+                if (t->w[o].w && t->w[o].subtree == want[k].subtree && plat_path_equal(t->w[o].path, -1, want[k].path, -1)) {
                     nw[k].w = t->w[o].w;
                     t->w[o].w = NULL;
                     break;
@@ -991,7 +991,7 @@ static Pending *pending_find(Thread *t, const wchar_t *path, int rule, int trig)
 static void pending_drop_path(Thread *t, const wchar_t *path) {
     int k = 0;
     for (int i = 0; i < t->npend; i++) {
-        if (plat_equal_ci(t->pend[i].path, -1, path, -1)) free(t->pend[i].path);
+        if (plat_path_equal(t->pend[i].path, -1, path, -1)) free(t->pend[i].path);
         else t->pend[k++] = t->pend[i];
     }
     t->npend = k;
@@ -1025,7 +1025,7 @@ static void on_item(Thread *t, int k, const wchar_t *rel, int len, PlatWatchActi
     if (act == PLAT_WATCH_RENAMED_OLD) return;
     if (is_partial(leaf_w(full))) return;
     if (guard_has(full)) return;
-    bool nested = wcschr(r, L'\\') != NULL;
+    bool nested = wcschr(r, PLAT_SEP) != NULL;
     for (int i = 0; i < t->nft; i++) {
         const FolderTrig *f = &t->ft[i];
         if (f->watch != k) continue;
@@ -1444,7 +1444,7 @@ static void find_folder(wchar_t *out, int cap) {
     if (plat_env_get(L"CONQUEROR_STATE_DIR", dir, PATH_CAP) > 0 && dir[0]) { path_join(out, cap, dir, L"rules"); return; }
     wchar_t *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, 0);
     if (local) {
-        _snwprintf(out, (size_t)cap, L"%ls\\Conqueror\\rules", local);
+        _snwprintf(out, (size_t)cap, L"%ls" PLAT_SEPW L"Conqueror" PLAT_SEPW L"rules", local);
         out[cap - 1] = 0;
         free(local);
     }
@@ -1905,8 +1905,8 @@ bool rules_in_folder(const wchar_t *path) {
     wchar_t n[PATH_CAP];
     if (!path_normalize(n, PATH_CAP, path)) return false;
     int fl = (int)wcslen(S.folder), nl = (int)wcslen(n);
-    if (nl < fl || !plat_equal_ci(n, fl, S.folder, fl)) return false;
-    return nl == fl || n[fl] == L'\\' || (fl > 0 && S.folder[fl - 1] == L'\\');
+    if (nl < fl || !plat_path_equal(n, fl, S.folder, fl)) return false;
+    return nl == fl || n[fl] == PLAT_SEP || (fl > 0 && S.folder[fl - 1] == PLAT_SEP);
 }
 
 char *rules_script_read(const char *name, size_t *len) {

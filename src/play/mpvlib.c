@@ -1,6 +1,7 @@
 /* mpvlib.c: see mpvlib.h. */
 #include <stdio.h>
 
+#include "../plat/plat_text.h"
 #include "mpvlib.h"
 #include "../plat/plat_file.h"
 #include "../plat/plat_proc.h"
@@ -9,7 +10,7 @@ MpvLib M;
 
 static PlatLib *try_dir(const wchar_t *dir) {
     wchar_t dll[PLAT_PATH_MAX * 2];
-    if (_snwprintf(dll, PLAT_PATH_MAX * 2, L"%ls\\libmpv-2.dll", dir) < 0) return NULL;
+    if (_snwprintf(dll, PLAT_PATH_MAX * 2, L"%ls" PLAT_SEPW L"libmpv-2.dll", dir) < 0) return NULL;
     if (plat_attrs(dll) == PLAT_ATTR_INVALID) return NULL;
     return plat_lib_open(dll, PLAT_LIB_DLL_DIR | PLAT_LIB_DEFAULT);
 }
@@ -20,12 +21,12 @@ static bool load_dir(const wchar_t *dir) {
     else {
         wchar_t exe[PLAT_PATH_MAX * 2], here[PLAT_PATH_MAX * 2 + 8];
         if (!plat_exe_path(exe, PLAT_PATH_MAX * 2)) return false;
-        wchar_t *slash = wcsrchr(exe, L'\\');
+        wchar_t *slash = wcsrchr(exe, PLAT_SEP);
         if (!slash) return false;
         *slash = 0;
         lib = try_dir(exe);
         if (!lib) {
-            _snwprintf(here, PLAT_PATH_MAX * 2 + 8, L"%ls\\mpv", exe);
+            _snwprintf(here, PLAT_PATH_MAX * 2 + 8, L"%ls" PLAT_SEPW L"mpv", exe);
             here[PLAT_PATH_MAX * 2 + 7] = 0;
             lib = try_dir(here);
         }

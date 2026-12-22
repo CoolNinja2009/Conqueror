@@ -739,9 +739,9 @@ bool git_root_of(const wchar_t *folder, wchar_t *root, int cap) {
 static void relative(const wchar_t *folder, const wchar_t *root, char *rel, int cap) {
     size_t n = wcslen(root);
     const wchar_t *r = folder + n;
-    while (*r == L'\\') r++;
+    while (*r == PLAT_SEP) r++;
     u8_from_w(rel, cap, r, -1);
-    for (char *c = rel; *c; c++) if (*c == '\\') *c = '/';
+    for (char *c = rel; *c; c++) if (*c == PLAT_SEPC) *c = '/';
 }
 
 const GitStatus *git_folder(const wchar_t *folder, char *rel, int cap) {

@@ -390,7 +390,7 @@ static void run_as_admin(void) {
     free(j.paths);
     wchar_t exe[ADDR_MAX];
     int len = plat_exe_path(exe, ADDR_MAX);
-    wchar_t *slash = len ? wcsrchr(exe, L'\\') : NULL;
+    wchar_t *slash = len ? wcsrchr(exe, PLAT_SEP) : NULL;
     Work *w = calloc(1, sizeof *w);
     if (!params || !slash || !w || (size_t)(slash - exe) + 24 >= ADDR_MAX) {
         free(params);
@@ -413,7 +413,7 @@ bool ui_safety_restore_admin(const wchar_t *const *bins, const wchar_t *const *t
     wchar_t **pairs = calloc((size_t)n * 2, sizeof *pairs);
     wchar_t exe[ADDR_MAX];
     int len = plat_exe_path(exe, ADDR_MAX);
-    wchar_t *slash = len ? wcsrchr(exe, L'\\') : NULL;
+    wchar_t *slash = len ? wcsrchr(exe, PLAT_SEP) : NULL;
     bool ok = w && pairs && slash && (size_t)(slash - exe) + 24 < ADDR_MAX && (w->list = calloc((size_t)n, sizeof *w->list)) != NULL;
     for (int i = 0; ok && i < n; i++) {
         pairs[i * 2] = (wchar_t *)bins[i];
@@ -561,7 +561,7 @@ static void open_version(const VerItem *v) {
     /* a file: a read-only copy in the temp folder, so every app can open it */
     wchar_t tmp[ADDR_MAX], dir[ADDR_MAX], name[300], to[ADDR_MAX];
     if (!plat_temp_dir(tmp, ADDR_MAX)) return;
-    _snwprintf(dir, ADDR_MAX, L"%lsConqueror versions\\%llu", tmp, (unsigned long long)now_ms());
+    _snwprintf(dir, ADDR_MAX, L"%lsConqueror versions" PLAT_SEPW L"%llu", tmp, (unsigned long long)now_ms());
     dir[ADDR_MAX - 1] = 0;
     wchar_t item_name[300];
     uint64_t when;
@@ -1380,7 +1380,7 @@ void ui_safety_sheet(void) {
 
 bool ui_safety_cloud_here(const Tab *t) {
     if (!t || t->kind != LOC_DIR || !t->path || t->arc || t->remote) return false;
-    if (!S.cloud_dir || _wcsicmp(S.cloud_dir, t->path)) {
+    if (!S.cloud_dir || plat_path_cmp(S.cloud_dir, t->path)) {
         free(S.cloud_dir);
         S.cloud_dir = w_dup(t->path);
         S.cloud_in = plat_cloud_root(t->path);

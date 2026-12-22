@@ -470,7 +470,7 @@ static bool repo_state(const wchar_t *root, char *branch, size_t bcap, char *why
         wchar_t p[2200];
         snprintf(p8, sizeof p8, "%s/%s", line[0], busy[i].file);
         wide(p, 2200, p8);
-        for (wchar_t *c = p; *c; c++) if (*c == L'/') *c = L'\\';
+        for (wchar_t *c = p; *c; c++) if (*c == L'/') *c = PLAT_SEP;
         if (plat_attrs(p) != PLAT_ATTR_INVALID) snprintf(why, wcap, "%s is in progress. Finish it or stop it first.", busy[i].what);
     }
     if (ok && !why[0] && !strncmp(line[1], "sha256", 6))

@@ -244,7 +244,7 @@ static void link_drop(wchar_t *const *paths, int count, const wchar_t *dir) {
     else if (made) app_toast("Created %d shortcuts. Some couldn't be made (Windows error %lu).", made, (unsigned long)err);
     else app_toast("Couldn't make the shortcut (Windows error %lu).", (unsigned long)err);
     for (int i = 0; i < app.tab_count; i++)
-        if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !_wcsicmp(app.tabs[i]->path, dir)) tab_reload(app.tabs[i], false);
+        if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !plat_path_cmp(app.tabs[i]->path, dir)) tab_reload(app.tabs[i], false);
 }
 
 /* A web link in plain text: one line that starts with a scheme such as "https://". */
@@ -281,7 +281,7 @@ static void text_drop(const wchar_t *text, bool url, const wchar_t *dir) {
             base[n] = 0;
         }
         for (wchar_t *p = base; *p; p++)
-            if (wcschr(L"<>:\"/\\|?*", *p)) *p = L'_';
+            if (wcschr(L"<>:\"/" PLAT_SEPW L"|?*", *p)) *p = L'_';
     }
     if (!free_file_name(dir, base, url ? L".url" : L".txt", name, (int)countof(name))) {
         app_toast("Couldn't find a free name for the file.");
@@ -310,7 +310,7 @@ static void text_drop(const wchar_t *text, bool url, const wchar_t *dir) {
     if (path_join(full, ADDR_MAX, dir, name)) ui_undo_new_file(full, leaf);
     app_toast(url ? "Saved the link as %s" : "Saved the text as %s", leaf);
     for (int i = 0; i < app.tab_count; i++)
-        if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !_wcsicmp(app.tabs[i]->path, dir)) {
+        if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !plat_path_cmp(app.tabs[i]->path, dir)) {
             tab_reload(app.tabs[i], false);
             if (i == app.active) tab_select_soon(app.tabs[i], leaf);
         }
@@ -324,16 +324,16 @@ static void pin_drop(wchar_t *const *paths, int count, int at) {
 static bool same_volume(const wchar_t *a, const wchar_t *b) {
     wchar_t va[PLAT_PATH_MAX], vb[PLAT_PATH_MAX];
     if (!plat_volume_root(a, va, PLAT_PATH_MAX) || !plat_volume_root(b, vb, PLAT_PATH_MAX)) return false;
-    return _wcsicmp(va, vb) == 0;
+    return plat_path_cmp(va, vb) == 0;
 }
 
 static bool parent_is(const wchar_t *path, const wchar_t *dir) {
     wchar_t parent[ADDR_MAX];
     if (!path_parent(path, parent, ADDR_MAX)) return false;
     size_t na = wcslen(parent), nb = wcslen(dir);
-    while (na > 3 && parent[na - 1] == L'\\') na--;
-    while (nb > 3 && dir[nb - 1] == L'\\') nb--;
-    return na == nb && !_wcsnicmp(parent, dir, na);
+    while (na > PLAT_ROOT_LEN && parent[na - 1] == PLAT_SEP) na--;
+    while (nb > PLAT_ROOT_LEN && dir[nb - 1] == PLAT_SEP) nb--;
+    return na == nb && !plat_path_ncmp(parent, dir, na);
 }
 
 /* Shortcuts can go in this folder: a folder on this PC, not in an archive, and not of archive entries. */

@@ -57,9 +57,9 @@ static bool state_folder(wchar_t folder[PLAT_PATH_MAX]) {
     if (!n) {
         wchar_t app[PLAT_PATH_MAX];
         if (!plat_playwin_app_data(app)) return false;
-        if (swprintf(folder, PLAT_PATH_MAX, L"%ls\\Conqueror", app) < 0) return false;
+        if (swprintf(folder, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"Conqueror", app) < 0) return false;
         wchar_t old[PLAT_PATH_MAX];
-        if (swprintf(old, PLAT_PATH_MAX, L"%ls\\BareSplorer", app) >= 0 &&
+        if (swprintf(old, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"BareSplorer", app) >= 0 &&
             plat_attrs(folder) == PLAT_ATTR_INVALID && plat_attrs(old) != PLAT_ATTR_INVALID)
             plat_move(old, folder, PLAT_MOVE_COPY_ALLOWED);   /* as MoveFileW */
     }
@@ -70,7 +70,7 @@ static bool state_folder(wchar_t folder[PLAT_PATH_MAX]) {
 bool opts_state_file(const wchar_t *name, wchar_t *out) {
     wchar_t folder[PLAT_PATH_MAX];
     if (!state_folder(folder)) return false;
-    int n = swprintf(out, PLAT_PATH_MAX, L"%ls\\%ls", folder, name);
+    int n = swprintf(out, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"%ls", folder, name);
     if (n < 0 || n >= PLAT_PATH_MAX) { out[0] = 0; return false; }
     return true;
 }

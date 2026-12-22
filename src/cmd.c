@@ -165,7 +165,7 @@ static bool is_name(const char *s) {
 static uint32_t attrs_of(const char *s, const CmdContext *ctx) {
     static wchar_t w[CMD_LINE_MAX], full[CMD_LINE_MAX], dir[CMD_LINE_MAX], api[CMD_LINE_MAX + 8];
     w_from_u8(w, CMD_LINE_MAX, s, -1);
-    bool absolute = (iswalpha(w[0]) && w[1] == L':') || (w[0] == L'\\' && w[1] == L'\\');
+    bool absolute = plat_has_root(w);
     if (absolute) wcscpy(full, w);
     else if (ctx && ctx->dir && ctx->dir[0]) {
         w_from_u8(dir, CMD_LINE_MAX, ctx->dir, -1);

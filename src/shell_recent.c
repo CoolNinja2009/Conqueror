@@ -29,7 +29,7 @@ static void refresh(void) {
     wchar_t *dir = plat_known_folder(PLAT_FOLDER_RECENT, 0);
     if (!dir) return;
     wchar_t pattern[PLAT_PATH_MAX + 8];
-    _snwprintf(pattern, PLAT_PATH_MAX + 8, L"%ls\\*.lnk", dir);
+    _snwprintf(pattern, PLAT_PATH_MAX + 8, L"%ls" PLAT_SEPW L"*.lnk", dir);
     pattern[PLAT_PATH_MAX + 7] = 0;
     int cap = 4096, n = 0;
     Lnk *all = malloc(sizeof *all * (size_t)cap);
@@ -53,11 +53,11 @@ static void refresh(void) {
     if (all) qsort(all, (size_t)n, sizeof *all, newest_first);
     for (int i = 0; i < n && cache_count < (int)countof(cache) && i < 40; i++) {
         Recent *r = &cache[cache_count];
-        _snwprintf(r->lnk, countof(r->lnk), L"%ls\\%ls", dir, all[i].name);
+        _snwprintf(r->lnk, countof(r->lnk), L"%ls" PLAT_SEPW L"%ls", dir, all[i].name);
         r->lnk[countof(r->lnk) - 1] = 0;
         if (!plat_shell_link_target(r->lnk, r->target, countof(r->target))) continue;
         /* a target without an extension is a folder (or a shell item); Home lists files */
-        const wchar_t *base = wcsrchr(r->target, L'\\');
+        const wchar_t *base = wcsrchr(r->target, PLAT_SEP);
         base = base ? base + 1 : r->target;
         if (!wcschr(base, L'.')) continue;
         u8_from_w(r->name, sizeof r->name, base, -1);

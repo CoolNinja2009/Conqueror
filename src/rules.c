@@ -170,8 +170,7 @@ bool rules_script_name_ok(const char *name) {
 /* ---- paths ----------------------------------------------------------------------------------------------------- */
 
 static bool is_abs(const char *s) {
-    if (isalpha((unsigned char)s[0]) && s[1] == ':' && (s[2] == '\\' || s[2] == '/')) return true;
-    return s[0] == '\\' && s[1] == '\\';
+    return plat_is_abs8(s);
 }
 
 /* %NAME% expanded. A text that has none is copied. */
@@ -200,7 +199,7 @@ static char *norm_path(const char *s) {
 
 static const char *leaf_of(const char *p) {
     const char *l = p;
-    for (; *p; p++) if (*p == '\\' || *p == '/') l = p + 1;
+    for (; *p; p++) if (plat_is_sep(*p)) l = p + 1;
     return l;
 }
 
@@ -759,13 +758,13 @@ static bool cond_eval(const RuleCond *c, const Ev *e) {
         size_t n = (size_t)(e->name - it->path);   /* the path up to the name, with its separator */
         const char *f = c->strs[0];
         size_t fl = strlen(f);
-        while (fl > 0 && n > 0 && (f[fl - 1] == '\\' || f[fl - 1] == '/') && fl > 3) fl--;
-        while (n > 0 && (it->path[n - 1] == '\\' || it->path[n - 1] == '/') && n > 3) n--;
+        while (fl > 0 && n > 0 && plat_is_sep(f[fl - 1]) && fl > PLAT_ROOT_LEN) fl--;
+        while (n > 0 && plat_is_sep(it->path[n - 1]) && n > PLAT_ROOT_LEN) n--;
         if (n != fl) return false;
         for (size_t i = 0; i < n; i++) {
             char a = it->path[i], b = f[i];
-            if (a == '/') a = '\\';
-            if (b == '/') b = '\\';
+            if (a == '/') a = PLAT_SEPC;
+            if (b == '/') b = PLAT_SEPC;
             if (tolower((unsigned char)a) != tolower((unsigned char)b)) return false;
         }
         return true;

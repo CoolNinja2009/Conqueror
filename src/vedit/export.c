@@ -130,13 +130,13 @@ static bool plan_ok(const VeditPlan *p, bool replace) {
         const wchar_t *out = plain(s->argv[s->argc - 1], buf, COUNT(buf));
         bool found = false;
         for (int t = 0; t < p->ntemp; t++)
-            if (!_wcsicmp(out, p->temp_files[t])) found = true;
+            if (!plat_path_cmp(out, p->temp_files[t])) found = true;
         if (!found) return false;
         }
     for (int i = 0; i < p->nsources; i++) {
-        if (!_wcsicmp(p->sources[i].path, p->final_path)) return false;
+        if (!plat_path_cmp(p->sources[i].path, p->final_path)) return false;
         for (int t = 0; t < p->ntemp; t++)
-            if (!_wcsicmp(p->sources[i].path, p->temp_files[t])) return false;
+            if (!plat_path_cmp(p->sources[i].path, p->temp_files[t])) return false;
     }
     if (p->list_index >= 0 && (p->list_index >= p->ntemp || !p->list_text ||
                                wcscmp(path_leaf(p->temp_files[p->list_index]), L"list.ffconcat") != 0))

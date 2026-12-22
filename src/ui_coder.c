@@ -397,7 +397,7 @@ static bool has_identity(const EdFileInfo *i) {
 static bool same_file(const EdDoc *a, const EdDoc *b) {
     if (a->loaded && b->loaded && has_identity(&a->info) && has_identity(&b->info))
         return plat_same_file(&a->info.disk, &b->info.disk);
-    return _wcsicmp(a->path, b->path) == 0;
+    return plat_path_cmp(a->path, b->path) == 0;
 }
 
 static int doc_index(const EdDoc *d) {
@@ -406,7 +406,7 @@ static int doc_index(const EdDoc *d) {
 }
 
 static int find_path(const wchar_t *path) {
-    for (int i = 0; i < W.count; i++) if (!_wcsicmp(W.docs[i]->path, path)) return i;
+    for (int i = 0; i < W.count; i++) if (!plat_path_cmp(W.docs[i]->path, path)) return i;
     return -1;
 }
 
@@ -786,8 +786,8 @@ int ui_coder_unsaved_paths(const wchar_t **out, int cap) {
 
 void ui_coder_reload(const wchar_t *path) {
     for (int i = 0; i < W.count; i++)
-        if (!modified(W.docs[i]) && !_wcsicmp(W.docs[i]->path, path)) reload(W.docs[i]);
-    if (P.doc && P.owned && !modified(P.doc) && !_wcsicmp(P.doc->path, path)) reload(P.doc);
+        if (!modified(W.docs[i]) && !plat_path_cmp(W.docs[i]->path, path)) reload(W.docs[i]);
+    if (P.doc && P.owned && !modified(P.doc) && !plat_path_cmp(P.doc->path, path)) reload(P.doc);
 }
 
 /* "Save all" of the close-window sheet: saves each document, then closes the window. */
@@ -1312,7 +1312,7 @@ bool ui_coder_open(const wchar_t *path) {
     int i = find_path(path);
     if (i >= 0) {
         W.active = i;
-    } else if (P.doc && P.owned && !_wcsicmp(P.doc->path, path)) {
+    } else if (P.doc && P.owned && !plat_path_cmp(P.doc->path, path)) {
         preview_to_workspace(false);
     } else {
         if (W.count >= ED_DOCS_MAX) { app_toast("Close a document first. The editor opens 32 documents at most."); return false; }

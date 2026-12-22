@@ -248,7 +248,7 @@ static bool start(void) {
     if (!exe[0]) {   /* ConquerorRemote.exe beside this program */
         wchar_t self[PLAT_PATH_MAX];
         int n = plat_exe_path(self, PLAT_PATH_MAX);
-        while (n > 0 && self[n - 1] != L'\\') n--;
+        while (n > 0 && self[n - 1] != PLAT_SEP) n--;
         self[n] = 0;
         if (!n || !path_join(exe, PLAT_PATH_MAX, self, L"ConquerorRemote.exe")) { plat_lock(&R.lock); return false; }
     }
@@ -776,7 +776,7 @@ bool remote_net_identity_exists(void) {
     } else {
         wchar_t *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, PLAT_KNOWN_DONT_VERIFY);
         if (!local) return false;
-        int n = swprintf(path, PLAT_PATH_MAX, L"%ls\\Conqueror\\net\\identity.cnid", local);
+        int n = swprintf(path, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"Conqueror" PLAT_SEPW L"net" PLAT_SEPW L"identity.cnid", local);
         free(local);
         if (n <= 0) return false;
     }
@@ -1204,11 +1204,11 @@ bool remote_dl_pending(void) {
     if (dir && dir[0]) {
         if (!path_join(path, PLAT_PATH_MAX, dir, L"active")) return false;
     } else if (state && state[0]) {
-        if (swprintf(path, PLAT_PATH_MAX, L"%ls\\downloads\\active", state) <= 0) return false;
+        if (swprintf(path, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"downloads" PLAT_SEPW L"active", state) <= 0) return false;
     } else {
         wchar_t *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, PLAT_KNOWN_DONT_VERIFY);
         if (!local) return false;
-        int n = swprintf(path, PLAT_PATH_MAX, L"%ls\\Conqueror\\downloads\\active", local);
+        int n = swprintf(path, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"Conqueror" PLAT_SEPW L"downloads" PLAT_SEPW L"active", local);
         free(local);
         if (n <= 0) return false;
     }

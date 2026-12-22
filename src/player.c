@@ -57,9 +57,9 @@ bool player_find_mpv(wchar_t *out, int cap) {
         wchar_t dll[PLAT_PATH_MAX * 2];
         if (path_join(out, cap, dir, L"ConquerorPlayer.exe") && is_file(out) &&
             ((path_join(dll, countof(dll), dir, L"libmpv-2.dll") && is_file(dll)) ||
-             (path_join(dll, countof(dll), dir, L"mpv\\libmpv-2.dll") && is_file(dll))))
+             (path_join(dll, countof(dll), dir, L"mpv" PLAT_SEPW L"libmpv-2.dll") && is_file(dll))))
             return true;
-        static const wchar_t *const beside[] = { L"mpv.exe", L"mpv\\mpv.exe" };
+        static const wchar_t *const beside[] = { L"mpv.exe", L"mpv" PLAT_SEPW L"mpv.exe" };
         for (int i = 0; i < countof(beside); i++)
             if (path_join(out, cap, dir, beside[i]) && is_file(out)) return true;
     }
@@ -131,10 +131,10 @@ PlayerKind player_preferred(void) {
 
 PlayerKind player_default_app(const wchar_t *path) {
     const wchar_t *ext = path ? wcsrchr(path, L'.') : NULL;
-    if (!ext || wcschr(ext, L'\\')) return PLAYER_PREFERRED;
+    if (!ext || wcschr(ext, PLAT_SEP)) return PLAYER_PREFERRED;
     wchar_t exe[PLAT_PATH_MAX];
     if (!plat_player_open_with(ext, exe, PLAT_PATH_MAX)) return PLAYER_PREFERRED;
-    const wchar_t *leaf = wcsrchr(exe, L'\\');
+    const wchar_t *leaf = wcsrchr(exe, PLAT_SEP);
     leaf = leaf ? leaf + 1 : exe;
     if (!_wcsicmp(leaf, L"vlc.exe") || !_wcsicmp(leaf, L"ConquerorVLC.exe")) return PLAYER_VLC;
     if (!_wcsicmp(leaf, L"mpv.exe") || !_wcsicmp(leaf, L"mpv.com") || !_wcsicmp(leaf, L"ConquerorPlayer.exe")) return PLAYER_MPV;
@@ -145,7 +145,7 @@ PlayerKind player_default_app(const wchar_t *path) {
 static void ext_of(const wchar_t *path, char *out, int cap) {
     out[0] = 0;
     const wchar_t *ext = path ? wcsrchr(path, L'.') : NULL;
-    if (!ext || wcschr(ext, L'\\') || wcschr(ext, L'/')) return;
+    if (!ext || wcschr(ext, PLAT_SEP) || wcschr(ext, L'/')) return;
     int n = 0;
     for (const wchar_t *p = ext + 1; *p; p++) {
         if (n + 1 >= cap || *p > 127) { out[0] = 0; return; }
@@ -311,7 +311,7 @@ static void begin(Track *t, const wchar_t *path) {
 }
 
 static bool same_path(const Track *t, const wchar_t *p) {
-    return t->have_key && plat_equal_ci(t->key.path, -1, p, -1);
+    return t->have_key && plat_path_equal(t->key.path, -1, p, -1);
 }
 
 /* One message from mpv. False: stop following. */
@@ -325,7 +325,7 @@ static bool handle(Track *t, const char *msg, const wchar_t *dir) {
             wchar_t p[WATCH_PATH], full[WATCH_PATH];
             if (!jwstr(data, p, WATCH_PATH)) return true;
             /* mpv gives the path as it was opened; a relative one is against its working folder */
-            if (!(p[0] && p[1] == L':') && !(p[0] == L'\\' && p[1] == L'\\') && dir[0]) {
+            if (!plat_has_root(p) && dir[0]) {
                 wchar_t joined[WATCH_PATH];
                 if (path_join(joined, WATCH_PATH, dir, p)) wcscpy(p, joined);
             }

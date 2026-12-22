@@ -534,6 +534,23 @@ bool plat_disk_space(const PlatChar *path, uint64_t *avail, uint64_t *total, uin
     return true;
 }
 
+bool plat_drive_root(const PlatChar *path, PlatChar *out, int cap) {
+    if (cap < 4 || !path || !plat_has_root(path) || path[1] != L':') return false;
+    out[0] = path[0]; out[1] = L':'; out[2] = L'\\'; out[3] = 0;
+    return true;
+}
+
+int plat_drive_roots(PlatChar *out, int cap, int max) {
+    uint32_t mask = plat_drive_mask();
+    int n = 0;
+    for (int i = 0; i < 26 && n < max && cap >= 4; i++) {
+        if (!(mask & (1u << i))) continue;
+        wchar_t *r = out + (size_t)n++ * (size_t)cap;
+        r[0] = (wchar_t)(L'A' + i); r[1] = L':'; r[2] = L'\\'; r[3] = 0;
+    }
+    return n;
+}
+
 uint32_t plat_drive_mask(void) { return GetLogicalDrives(); }
 
 bool plat_volume_root(const PlatChar *path, PlatChar *out, int cap) {

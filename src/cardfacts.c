@@ -30,7 +30,7 @@ static uint32_t le16(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8; }
 static void add_name(CardFacts *f, const char *name, size_t len) {
     f->count++;
     size_t n = 0;
-    while (n < len && name[n] != '/' && name[n] != '\\') n++;
+    while (n < len && !plat_is_sep(name[n])) n++;
     if (!n || (n == 1 && name[0] == '.')) return;
     if (n > sizeof f->name[0] - 1) {
         n = sizeof f->name[0] - 1;

@@ -189,6 +189,12 @@ bool     plat_disk_space(const PlatChar *path, uint64_t *avail, uint64_t *total,
 uint32_t plat_drive_mask(void);                       /* bit 0: A:, bit 2: C:, ... */
 /* The root of the volume that holds path ("C:\", "\\server\share\", a mounted folder). */
 bool     plat_volume_root(const PlatChar *path, PlatChar *out, int cap);
+/* The root of the drive that holds path, with no access to the disk. Windows: "C:\\" from the letter in the path, and
+ * false for a network share or a mounted folder. Linux: the folder where the volume is mounted, from the mount table. */
+bool     plat_drive_root(const PlatChar *path, PlatChar *out, int cap);
+/* The roots of all drives that the user can open, with cap characters for each root in out. Returns how many (max at
+ * most). Windows: "C:\\" and the others. Linux: "/" and the mounted disks, not the system's own mounts. */
+int      plat_drive_roots(PlatChar *out, int cap, int max);
 /* While on, the system shows no dialog for a missing disk (Windows: SEM_FAILCRITICALERRORS). Returns the earlier
  * mode, to give back to plat_quiet_errors_end. */
 uint32_t plat_quiet_errors_begin(void);

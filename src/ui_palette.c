@@ -41,7 +41,7 @@ static struct {
     uint64_t frame, opened_frame;
     Cand cands[MAX_CANDS];
     int count;
-    Drive drives[26];
+    Drive drives[DRIVES_MAX];
     int drive_count;
     wchar_t go[ADDR_MAX];           /* the text, as a folder that exists */
 } P;

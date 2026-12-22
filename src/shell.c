@@ -55,7 +55,7 @@ static bool code_path(wchar_t *out, int cap) {
     }
     static const struct { PlatKnownFolder base; const wchar_t *leaf; } installs[] = {
         { PLAT_FOLDER_LOCAL_APPDATA, L"Programs\\Microsoft VS Code\\Code.exe" },
-        { PLAT_FOLDER_PROGRAM_FILES, L"Microsoft VS Code\\Code.exe" },
+        { PLAT_FOLDER_PROGRAM_FILES, L"Microsoft VS Code" PLAT_SEPW L"Code.exe" },
     };
     for (int i = 0; i < countof(installs); i++) {
         wchar_t *base = plat_known_folder(installs[i].base, PLAT_KNOWN_DONT_VERIFY);
@@ -292,7 +292,7 @@ static int path_index(const wchar_t *path) {
 
 static PathIcon *path_icon_find(const wchar_t *path) {
     for (int i = 0; i < path_icon_count; i++)
-        if (_wcsicmp(path_icons[i].path, path) == 0) return &path_icons[i];
+        if (plat_path_cmp(path_icons[i].path, path) == 0) return &path_icons[i];
     return NULL;
 }
 
@@ -375,9 +375,9 @@ int shell_places(Place *out, int max) {
 /* ---- drives (background) -------------------------------------------------------------------- */
 
 static PlatLock drive_lock = PLAT_LOCK_INIT;
-static Drive drives[26];
-static int drive_icon_index[26];
-static BareImage drive_icons[26][2];
+static Drive drives[DRIVES_MAX];
+static int drive_icon_index[DRIVES_MAX];
+static BareImage drive_icons[DRIVES_MAX][2];
 static int drive_count;
 static PlatEvent *drive_event;
 static PlatThread *drive_thread;
@@ -387,16 +387,16 @@ static unsigned drive_worker(void *arg) {
     (void)arg;
     bool com = plat_thread_os_begin(PLAT_APARTMENT_SINGLE);
     while (!drive_stop) {
-        Drive found[26];
-        int idx[26];
+        static Drive found[DRIVES_MAX];   /* only this thread */
+        static wchar_t roots[DRIVES_MAX][PLAT_PATH_MAX];
+        int idx[DRIVES_MAX];
         int n = 0;
-        uint32_t mask = plat_drive_mask();
         uint32_t old_mode = plat_quiet_errors_begin();
-        for (int i = 0; i < 26 && !drive_stop; i++) {
-            if (!(mask & (1u << i))) continue;
+        int count = plat_drive_roots(roots[0], PLAT_PATH_MAX, DRIVES_MAX);
+        for (int i = 0; i < count && !drive_stop; i++) {
             Drive *d = &found[n];
             memset(d, 0, sizeof *d);
-            _snwprintf(d->root, countof(d->root), L"%c:\\", 'A' + i);
+            wcscpy(d->root, roots[i]);
             d->type = (uint32_t)plat_drive_type(d->root);
             uint64_t total, freeb;
             d->ready = plat_disk_space(d->root, NULL, &total, &freeb);
@@ -405,7 +405,11 @@ static unsigned drive_worker(void *arg) {
             idx[n] = -1;
             if (plat_shell_item(d->root, name, countof(name), &idx[n]))
                 u8_from_w(d->label, sizeof d->label, name, -1);
-            if (!d->label[0]) snprintf(d->label, sizeof d->label, "Drive (%c:)", 'A' + i);
+            if (!d->label[0]) {
+                char root8[100];
+                u8_from_w(root8, sizeof root8, d->root, -1);
+                snprintf(d->label, sizeof d->label, "Drive (%s)", root8);
+            }
             n++;
         }
         plat_quiet_errors_end(old_mode);
@@ -434,6 +438,29 @@ int shell_drives(Drive *out, int max) {
     return n;
 }
 
+int shell_drive_of(const Drive *d, int n, const wchar_t *path) {
+    int best = -1;
+    size_t len = 0;
+    for (int i = 0; path && i < n; i++) {
+        size_t k = wcslen(d[i].root);
+        if (k > PLAT_ROOT_LEN && plat_is_sep(d[i].root[k - 1])) k--;
+        if (k <= len || plat_path_ncmp(path, d[i].root, k)) continue;
+        if (path[k] && !plat_is_sep(path[k]) && !plat_is_sep(d[i].root[k - 1])) continue;
+        best = i;
+        len = k;
+    }
+    return best;
+}
+
+const char *shell_drive_tag(const Drive *d, char *out, int cap) {
+#ifdef _WIN32
+    snprintf(out, (size_t)cap, "%c:", (char)d->root[0]);
+#else
+    snprintf(out, (size_t)cap, "%s", d->label);
+#endif
+    return out;
+}
+
 void shell_refresh_drives(void) { if (drive_event) plat_event_set(drive_event); }
 
 BareImage shell_drive_icon(const wchar_t *root, bool big) {
@@ -441,7 +468,7 @@ BareImage shell_drive_icon(const wchar_t *root, bool big) {
     int idx = -1, slot = -1;
     plat_lock_shared(&drive_lock);
     for (int i = 0; i < drive_count; i++)
-        if (_wcsicmp(drives[i].root, root) == 0) {
+        if (plat_path_cmp(drives[i].root, root) == 0) {
             slot = i;
             idx = drive_icon_index[i];
             img = drive_icons[i][big ? 1 : 0];
