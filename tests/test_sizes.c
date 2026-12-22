@@ -296,7 +296,7 @@ TEST(text) {
     char size[32], want[1024];
     fmt_size(size, sizeof size, 1234567);
     snprintf(want, sizeof want, "Docs\n%s\nExact size: 1,234,567 bytes\n1 file, 2 folders\nCalculation time: 0.8 s\n"
-             "Cached result. Choose Recalculate to update it.\nCounts every listed file inside; a file with several "
+             "Cached result. Choose Recalculate to update it.\nCounts every listed file inside. A file with several "
              "hard links counts once for each name. Junction and symlink folders aren't followed or counted.", size);
     CHECK(!strcmp(out, want));
     s.recalculating = true;

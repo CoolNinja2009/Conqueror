@@ -189,7 +189,7 @@ impl Backend for Ftp {
 
     async fn rename(&self, from: &str, to: &str) -> Res<()> {
         if self.stat(to).await.is_ok() {
-            return Err(RError::new(proto::E_EXISTS, "An item with this name exists."));
+            return Err(RError::new(proto::E_EXISTS, "An item with this name already exists."));
         }
         self.control.lock().await.rename(from, to).await.map_err(err)
     }

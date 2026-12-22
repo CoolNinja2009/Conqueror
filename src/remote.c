@@ -1174,23 +1174,23 @@ int remote_net_localsend(bool on, RemoteError *err) {
 
 const char *remote_error_text(int code) {
     switch (code) {
-    case REMOTE_E_NOT_FOUND: return "The item does not exist.";
+    case REMOTE_E_NOT_FOUND: return "The item doesn't exist.";
     case REMOTE_E_DENIED: return "Access to the item is denied.";
     case REMOTE_E_AUTH: return "The server refused the user name or the password.";
     case REMOTE_E_OFFLINE: return "The location is offline.";
-    case REMOTE_E_UNSUPPORTED: return "This location does not support this operation.";
-    case REMOTE_E_EXISTS: return "An item with this name exists.";
-    case REMOTE_E_CANCELLED: return "Cancelled.";
-    case REMOTE_E_BAD_URL: return "The address is not valid.";
-    case REMOTE_E_NO_LOCATION: return "The location is not open.";
-    case REMOTE_E_HOST_KEY: return "The server's key is not the trusted key.";
-    case REMOTE_E_NEEDS_PASSWORD: return "Type your password again to make this change.";
+    case REMOTE_E_UNSUPPORTED: return "This location doesn't support this operation.";
+    case REMOTE_E_EXISTS: return "An item with this name already exists.";
+    case REMOTE_E_CANCELLED: return "Canceled.";
+    case REMOTE_E_BAD_URL: return "The address isn't valid.";
+    case REMOTE_E_NO_LOCATION: return "The location isn't open.";
+    case REMOTE_E_HOST_KEY: return "The server's key isn't the trusted key.";
+    case REMOTE_E_NEEDS_PASSWORD: return "Enter your password again to make this change.";
     case REMOTE_E_LOCKED: return "The Conqueror network is locked.";
-    case REMOTE_E_INVALID: return "The value is not valid.";
-    case REMOTE_E_GONE: return "The remote locations process stopped.";
-    case REMOTE_E_NO_MEMORY: return "There is not enough memory.";
+    case REMOTE_E_INVALID: return "The value isn't valid.";
+    case REMOTE_E_GONE: return "Remote locations stopped working.";
+    case REMOTE_E_NO_MEMORY: return "There isn't enough memory.";
     case REMOTE_E_NEEDS_AUTH: return "The location asks for a user name and a password.";
-    case REMOTE_E_NEEDS_TRUST: return "The server's key is not known.";
+    case REMOTE_E_NEEDS_TRUST: return "The server's key isn't known.";
     default: return "The remote operation failed.";
     }
 }

@@ -114,9 +114,9 @@ void vis_message(int argc, const char **argv) {
 bool vis_chars_available(VisChars chars) { return vis_ascii_chars_available(chars); }
 
 const char *vis_feed_state_text(void) {
-    if (!V.ffmpeg_found) return "ffmpeg was not found. The visualiser cannot follow the sound.";
+    if (!V.ffmpeg_found) return "ffmpeg wasn't found. The visualizer can't follow the sound.";
     if (V.active && V.feed_open && (!V.feed_local || vis_feed_info(V.feed).state == VIS_FEED_FAILED))
-        return "The visualiser cannot follow this source.";
+        return "The visualizer can't follow this source.";
     return NULL;
 }
 
@@ -605,7 +605,7 @@ void vis_view(BareVec2 size) {
 
     t0 = plat_perf_counter();
     bare_stack(.position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = size.x, .height = size.y, .passthrough = true,
-               .clip = true, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Visualiser" }) {
+               .clip = true, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Visualizer" }) {
         VisFrame f = {
             .audio = &V.audio, .opt = &V.opt, .size = size, .scale = bare_pixel_scale(), .time = t, .dt = dt,
             .idle = idle, .cover = &V.colours, .cover_image = V.cover, .animations = V.animations,

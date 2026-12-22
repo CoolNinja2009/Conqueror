@@ -63,7 +63,7 @@ static struct {
     CleanRunKind screen_last;
     CleanRunResult screen_result;
     char screen_error[CLEAN_ERR_CAP];
-    bool stopped_sheet;            /* an `error` line stopped the last clean: step 3 shows the sheet "Clean stopped" */
+    bool stopped_sheet;            /* an `error` line stopped the last clean: step 3 shows the sheet "Cleanup stopped" */
     int stopped_done;              /* the items that the stopped clean moved to the Recycle Bin */
     char stopped_name[NAME_MAX_U8];/* the name of the item of the `error` line */
     char stopped_text[512];        /* the text of its why code */
@@ -140,7 +140,7 @@ static void unmark_add(const char *path) {
 static void toast_unpack_failed(const char *path) {
     char name[NAME_MAX_U8];
     leaf8(name, sizeof name, path);
-    app_toast("\"%s\" is back, but some long paths are still packed in its \".ravager-long\" folder.", name);
+    app_toast("\"%s\" is back, but some files with very long paths are still packed inside it.", name);
 }
 
 static void check_end(void);
@@ -311,11 +311,11 @@ static void clean_ended(CleanRunResult result) {
             char text[CLEAN_ERR_CAP + 64];
             if (ui_clean_problem_text(text, (int)sizeof text)) app_toast("%s", text);
         } else {
-            app_toast(rule ? "The rule cleaned no item. Open Clean to see the reasons."
-                           : "No item was cleaned. See the list for the reasons.");
+            app_toast(rule ? "The rule didn't clean anything. Open Clean to see why."
+                           : "Nothing was cleaned. The list shows why.");
         }
     } else if (result == CLEAN_RES_FAILED) {   /* the program ended with no `done` line: the counts are not sure */
-        app_toast("The cleaner program stopped. %d items are in the Recycle Bin.", n_cl);
+        app_toast("Clean stopped unexpectedly. Items moved to the Recycle Bin: %d.", n_cl);
     } else if (n_undo < n_cl) {               /* Undo cannot restore all the moved items */
         app_toast("Moved %d items (%s) to the Recycle Bin. Undo can restore %d of them.", n_cl, size, n_undo);
     } else if (n_kept == 0 && n_cl == 1) {
@@ -323,9 +323,9 @@ static void clean_ended(CleanRunResult result) {
     } else if (n_kept == 0) {
         app_toast("Moved %d items (%s) to the Recycle Bin.", n_cl, size);
     } else if (rule) {
-        app_toast("Moved %d of %d items (%s) to the Recycle Bin. %d items stay.", n_cl, n_cl + n_kept, size, n_kept);
+        app_toast("Moved %d of %d items (%s) to the Recycle Bin. The other %d stayed.", n_cl, n_cl + n_kept, size, n_kept);
     } else {
-        app_toast("Moved %d of %d items to the Recycle Bin. %d items stay: see the list.", n_cl, n_cl + n_kept, n_kept);
+        app_toast("Moved %d of %d items to the Recycle Bin. The list shows the other %d.", n_cl, n_cl + n_kept, n_kept);
     }
     if (n_undo > 0) {   /* docs/notes/m16-cleaner-wording.md: Undo on the toast; no record, no button */
         app.toast_undo = true;
@@ -396,8 +396,8 @@ static bool screen_open(void);    /* part 2: the screen is open in a tab */
 
 static void auto_fail(const char *what) {
     char text[CLEAN_ERR_CAP + 64];
-    if (ui_clean_problem_text(text, (int)sizeof text)) app_toast("The rule did not clean. %s", text);
-    else app_toast("The rule did not clean. %s", what);
+    if (ui_clean_problem_text(text, (int)sizeof text)) app_toast("The rule didn't run. %s", text);
+    else app_toast("The rule didn't run. %s", what);
 }
 
 /* The next step of a rule clean when the step in work ended. check_end ran first, so the end of a clean is handled. */
@@ -420,7 +420,7 @@ static void auto_frame(void) {
         clean_run_unlock(C.run);
         if (n == 0) { app_toast("The rule found nothing to clean."); return; }
         if (clean_run_dry(C.run)) C.auto_stage = CLEAN_RUN_DRY;
-        else { check_end(); auto_fail("The check of the items did not start."); }
+        else { check_end(); auto_fail("Couldn't check the items."); }
         return;
     }
     /* the dry run ended: clean the items that it gave as would_clean */
@@ -439,14 +439,14 @@ bool ui_clean_safe(const wchar_t *folder, int level, char *why, int cap) {
     if (!why || cap <= 0) return false;
     if (level < 0 || level >= CLEAN_LEVELS) level = CLEAN_LEVEL_ALL;
     why[0] = 0;
-    if (!run()) { snprintf(why, (size_t)cap, "Conqueror can't start the cleaner program."); return false; }
+    if (!run()) { snprintf(why, (size_t)cap, "Couldn't start Clean."); return false; }
     check_end();
     if (folder && folder[0]) {
         uint32_t a = plat_attrs(folder);
-        if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) { snprintf(why, (size_t)cap, "There is no folder with this path."); return false; }
+        if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) { snprintf(why, (size_t)cap, "Couldn't find that folder."); return false; }
     }
     if (C.auto_stage != CLEAN_IDLE || C.want != CLEAN_IDLE || clean_run_busy(C.run) || clean_run_clean_ended(C.run)) {
-        snprintf(why, (size_t)cap, "A scan or a clean works now. The rule did not clean.");
+        snprintf(why, (size_t)cap, "A scan or a cleanup is running, so the rule didn't run.");
         return false;
     }
     if (screen_open()) {
@@ -455,7 +455,7 @@ bool ui_clean_safe(const wchar_t *folder, int level, char *why, int cap) {
     }
     hist_set_scope(folder);
     char *f = folder && folder[0] ? u8_dup_w(folder) : NULL;
-    if (folder && folder[0] && !f) { snprintf(why, (size_t)cap, "Conqueror can't start the cleaner program."); return false; }
+    if (folder && folder[0] && !f) { snprintf(why, (size_t)cap, "Couldn't start Clean."); return false; }
     C.stopped_sheet = false;
     C.rescan = false;
     screen_drop();   /* the scan resets the model */
@@ -469,7 +469,7 @@ bool ui_clean_safe(const wchar_t *folder, int level, char *why, int cap) {
     free(f);
     if (!ok) {
         check_end();
-        if (!ui_clean_problem_text(why, cap)) snprintf(why, (size_t)cap, "The cleaner program did not start.");
+        if (!ui_clean_problem_text(why, cap)) snprintf(why, (size_t)cap, "Clean didn't start.");
         return false;
     }
     C.auto_stage = CLEAN_RUN_SCAN;
@@ -509,13 +509,13 @@ bool ui_clean_problem_text(char *buf, int cap) {
     buf[0] = 0;
     switch (C.screen_result) {
     case CLEAN_RES_NOT_FOUND:
-        snprintf(buf, (size_t)cap, "The cleaner program (ravager.exe) is not next to Conqueror.");
+        snprintf(buf, (size_t)cap, "Clean isn't installed. Install Conqueror again.");
         return true;
     case CLEAN_RES_WRONG_VERSION:
-        snprintf(buf, (size_t)cap, "This cleaner program is a different version. Update Conqueror.");
+        snprintf(buf, (size_t)cap, "Clean doesn't match this version of Conqueror. Update Conqueror.");
         return true;
     case CLEAN_RES_FAILED:
-        snprintf(buf, (size_t)cap, "The cleaner program stopped: %s", C.screen_error);
+        snprintf(buf, (size_t)cap, "Clean couldn't finish. %s", C.screen_error);
         return true;
     default:
         return false;
@@ -528,7 +528,7 @@ static bool not_busy(void) {
     check_end();
     if (!run()) return false;
     if (clean_run_busy(C.run) || C.want != CLEAN_IDLE) {
-        app_toast("Wait until the current scan or clean is complete.");
+        app_toast("Wait until the current scan or cleanup finishes.");
         return false;
     }
     return true;
@@ -592,7 +592,7 @@ static void keep_item(int item, const char *decision) {
     clean_run_poll(C.run, p);
     bool blocked = p->state == CLEAN_RUN_DRY || p->state == CLEAN_RUN_CLEAN || C.want != CLEAN_IDLE;
     free(p);
-    if (blocked) { app_toast("Wait until the current scan or clean is complete."); return; }
+    if (blocked) { app_toast("Wait until the current scan or cleanup finishes."); return; }
     CleanModel *m = clean_run_lock(C.run);
     char *path = NULL;
     if (item >= 0 && item < m->n_items && m->items[item]->path) {
@@ -883,10 +883,10 @@ static void set_by(CleanBy b) { U.by = b; db_set_int("clean.group_by", b); view_
 bool ui_clean_open(Tab *t, const wchar_t *folder) {
     if (!t || !run()) return false;
     view_load();
-    if (C.auto_stage != CLEAN_IDLE) { app_toast("A rule cleans now. Wait until it is complete."); return false; }
+    if (C.auto_stage != CLEAN_IDLE) { app_toast("A rule is cleaning. Wait until it finishes."); return false; }
     if (folder && folder[0]) {
         uint32_t a = plat_attrs(folder);
-        if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) { app_toast("There is no folder with this path."); return false; }
+        if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) { app_toast("Couldn't find that folder."); return false; }
     }
     bool same = U.have && ((!folder && !U.scope) || (folder && U.scope && !_wcsicmp(folder, U.scope)));
     if (same) {
@@ -1070,7 +1070,7 @@ static void group_row(const CleanModel *m, int g, Act *act, bool busy) {
     const CleanGroupInfo *gi = &m->groups[g];
     const char *name = g == CLEAN_SAFE ? "Safe to clean" : "Review first";
     const char *help = g == CLEAN_SAFE ? "Apps make these items again when they need them."
-                                       : "Old or left items. Look at each one before you clean it.";
+                                       : "Old or leftover items. Check each one before you clean it.";
     char cnt[32], sz[32], label[160];
     count_text(cnt, sizeof cnt, gi->count);
     fmt_size(sz, sizeof sz, gi->size);
@@ -1149,7 +1149,7 @@ static void item_row(const CleanModel *m, int index, Act *act, bool busy) {
     if (it->shared > 0) {
         char ss[32];
         fmt_size(ss, sizeof ss, it->shared);
-        snprintf(shared, sizeof shared, "Other folders also use %s of these files. That space stays.", ss);
+        snprintf(shared, sizeof shared, "Other folders also use %s of these files, so that space isn't freed.", ss);
     }
     char tip_blocked[300] = "";
     if (blocked) snprintf(tip_blocked, sizeof tip_blocked, "Close %s, then scan again.", it->blocked_by[0]);
@@ -1279,10 +1279,10 @@ static void list_view(const Snap *sn) {
             bare_column(.width = BARE_GROW, .pad = { 40, 0, 0, 0 }, .align = BARE_CENTER, .gap = 6) {
                 if (sn->all_items > 0 && U.filter[0]) {
                     ui_icon(IC_SEARCH, 28, L.muted);
-                    text("No item matches the search.", L.muted, 0);
+                    text("No items match the search.", L.muted, 0);
                 } else if (sn->all_items > 0) {
                     ui_icon(IC_INFO, 28, L.muted);
-                    text("No item has this level. Choose a deeper level.", L.muted, 0);
+                    text("Nothing at this level. Choose a deeper level.", L.muted, 0);
                 } else {
                     ui_icon(IC_CHECK, 28, L.muted);
                     text("Nothing to clean here.", L.muted, 0);
@@ -1372,7 +1372,7 @@ static void view_bar(bool busy) {
         bool ex = U.level == CLEAN_LEVEL_EXTREME;
         char line[300];
         if (ex)
-            snprintf(line, sizeof line, "%s They are in \"Review first\" with no mark. Look at each one before you clean it.",
+            snprintf(line, sizeof line, "%s They're unmarked under \"Review first\", so check each one before you clean it.",
                      clean_level_help(U.level));
         else snprintf(line, sizeof line, "%s", clean_level_help(U.level));
         if (U.have && U.level < CLEAN_LEVEL_ALL) {   /* what a deeper level adds */
@@ -1446,10 +1446,10 @@ static void status_line(const Snap *sn) {
         snprintf(line, sizeof line, "%s, %s. %s is safe to clean.", cnt, sz, sz2);
     }
     if (!run_scan && !run_clean) {
-        if (sn->unread > 0) snprintf(extra, sizeof extra, sn->unread == 1 ? "%d folder could not be read." : "%d folders could not be read.", sn->unread);
+        if (sn->unread > 0) snprintf(extra, sizeof extra, sn->unread == 1 ? "%d folder couldn't be read." : "%d folders couldn't be read.", sn->unread);
         if (U.scan_cut) {
             size_t l = strlen(extra);
-            snprintf(extra + l, sizeof extra - l, "%sThe scan was stopped. The list is not complete.", l ? " " : "");
+            snprintf(extra + l, sizeof extra - l, "%sThe scan stopped early, so the list isn't complete.", l ? " " : "");
         }
     }
     bare_row(.width = BARE_GROW, .height = 40, .gap = 10, .align = BARE_CENTER, .pad = { 2, 14, 2, 14 }) {
@@ -1596,7 +1596,7 @@ static void bottom_bar(const Snap *sn, bool busy) {
                 if (c_free[slot]) {
                     char f2[32];
                     fmt_size(f2, sizeof f2, c_free[slot]);
-                    snprintf(fs, sizeof fs, " (%s free now)", f2);
+                    snprintf(fs, sizeof fs, " (%s free)", f2);
                 }
             }
             l += (size_t)snprintf(drives + l, sizeof drives - l, "%s%s on %s%s", i ? ", " : "Frees ", ds,
@@ -1641,7 +1641,7 @@ static void details_strip(void) {
             if (it->shared > 0) {
                 char ss[32];
                 fmt_size(ss, sizeof ss, it->shared);
-                snprintf(meta + l, sizeof meta - l, "%sOther folders also use %s of these files. That space stays.", l ? ". " : "", ss);
+                snprintf(meta + l, sizeof meta - l, "%sOther folders also use %s of these files, so that space isn't freed.", l ? ". " : "", ss);
             }
         }
         clean_run_unlock(C.run);
@@ -1734,7 +1734,7 @@ static bool busy_now(void) { return U.P.state != CLEAN_IDLE || C.want != CLEAN_I
 static void marks_toast(int changed, const char *what) {
     char cnt[32];
     count_text(cnt, sizeof cnt, changed);
-    if (changed == 0) app_toast("No mark changed.");
+    if (changed == 0) app_toast("No marks changed.");
     else app_toast("%s: %s changed.", what, cnt);
 }
 
@@ -1858,7 +1858,7 @@ static void check_sheet(bool esc) {
 /* Move: only a click starts the clean. Enter and Space (on a button that has the focus) do not. */
 static void confirm_sheet(bool esc) {
     bool none = U.n_mv == 0;
-    const char *title = none ? "Nothing can be cleaned now" : "Move to Recycle Bin?";
+    const char *title = none ? "Nothing can be cleaned" : "Move to Recycle Bin?";
     bool close = esc, move = false;
     SHEET("cl_confirm", title, 620) {
         CleanModel *m = clean_run_lock(C.run);
@@ -1956,12 +1956,12 @@ static void confirm_sheet(bool esc) {
 static void stopped_sheet(bool esc) {
     char body[400], detail[1400], cnt[32];
     count_text(cnt, sizeof cnt, C.stopped_done);
-    snprintf(body, sizeof body, "Conqueror stopped the clean because a check after a move failed. %s %s in the Recycle Bin.", cnt,
+    snprintf(body, sizeof body, "The cleanup stopped because a check after a move failed. %s %s in the Recycle Bin.", cnt,
              C.stopped_done == 1 ? "is" : "are");
     snprintf(detail, sizeof detail, "\"%s\": %s", C.stopped_name, C.stopped_text);
     bool close = esc, bin = false;
-    SHEET("cl_stopped", "Clean stopped", 520) {
-        sheet_title(IC_WARN, "Clean stopped", L.warn);
+    SHEET("cl_stopped", "Cleanup stopped", 520) {
+        sheet_title(IC_WARN, "Cleanup stopped", L.warn);
         para(body, L.text);
         para(detail, L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
@@ -1981,11 +1981,11 @@ static void kept_sheet(bool esc) {
     char *forget = NULL;
     SHEET("cl_kept_sheet", "Kept items", 620) {
         sheet_title(IC_LOCK, "Kept items", L.accent);
-        para("Conqueror never offers these items or anything in them.", L.muted);
+        para("Clean never offers these items or anything in them.", L.muted);
         CleanModel *m = clean_run_lock(C.run);
         int n = m->n_excludes;
         if (!n && U.P.state == CLEAN_IDLE) {
-            bare_column(.width = BARE_GROW, .pad = { 12, 0, 12, 0 }, .align = BARE_CENTER) { text("No item is on the list.", L.muted, 0); }
+            bare_column(.width = BARE_GROW, .pad = { 12, 0, 12, 0 }, .align = BARE_CENTER) { text("The list is empty.", L.muted, 0); }
         } else if (n) {
             int rows = n < 8 ? n : 8;
             bare_column(.id = BARE_ID("cl_ex_list"), .width = BARE_GROW, .height = (float)(rows * 40), .scroll = BARE_SCROLL_Y,
@@ -2093,7 +2093,7 @@ static void open_tab_u8(const char *path) {
     if (!w) return;
     uint32_t a = plat_attrs(w);
     if (a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY)) app_new_tab(LOC_DIR, w, true);
-    else app_toast("The folder is not there now.");
+    else app_toast("That folder is gone.");
     free(w);
 }
 
@@ -2182,7 +2182,7 @@ static void menu_do(int pick, const MenuInfo *mi) {
             Tab *nt = active_tab();
             if (nt) ui_cmd_on(UC_DISKMAP, nt, one, 1);
         } else {
-            app_toast("The folder is not there now.");
+            app_toast("That folder is gone.");
         }
         free(w);
         break;
@@ -2202,7 +2202,7 @@ static void menu_do(int pick, const MenuInfo *mi) {
     case MA_EXPAND_ALL: all_open(true); break;
     case MA_COLLAPSE_ALL: all_open(false); break;
     default: {
-        if (busy) { app_toast("Wait until the current scan or clean is complete."); break; }
+        if (busy) { app_toast("Wait until the current scan or cleanup finishes."); break; }
         CleanModel *m = clean_run_lock(C.run);
         int n = -1;
         const char *what = NULL;
@@ -2360,22 +2360,22 @@ static void reason_text(const char *r, char *out, size_t cap) {
     memcpy(key, r, kl);
     key[kl] = 0;
     v = v ? v + 1 : "";
-    if (!strcmp(key, "detector")) snprintf(out, cap, "A built-in check of Ravager found it.");
-    else if (!strcmp(key, "regenerable")) snprintf(out, cap, "A program can make it again.");
+    if (!strcmp(key, "detector")) snprintf(out, cap, "A built-in check found it.");
+    else if (!strcmp(key, "regenerable")) snprintf(out, cap, "An app can rebuild it.");
     else if (!strcmp(key, "project")) snprintf(out, cap, "It is in a %s project.", v);
     else if (!strcmp(key, "marker")) snprintf(out, cap, "The project has %s.", v);
     else if (!strcmp(key, "age_days")) snprintf(out, cap, "Not changed for %s days.", v);
-    else if (!strcmp(key, "bulk_access")) snprintf(out, cap, "Its files were read all at one time (a tool, not a person).");
+    else if (!strcmp(key, "bulk_access")) snprintf(out, cap, "A tool, not a person, read its files all at once.");
     else if (!strcmp(key, "rule")) snprintf(out, cap, "The rule \"%s\" found it.", v);
     else if (!strcmp(key, "app")) snprintf(out, cap, "It belongs to %s.", v);
     else if (!strcmp(key, "stale")) snprintf(out, cap, "Not used for a long time.");
-    else if (!strcmp(key, "orphan")) snprintf(out, cap, "The app that made it is not installed now.");
-    else if (!strcmp(key, "active_project")) snprintf(out, cap, "The project changed in the last days.");
+    else if (!strcmp(key, "orphan")) snprintf(out, cap, "The app that made it isn't installed.");
+    else if (!strcmp(key, "active_project")) snprintf(out, cap, "The project changed recently.");
     else if (!strcmp(key, "proof")) snprintf(out, cap, "The folder above has %s, so it is build output.", v);
-    else if (!strcmp(key, "git_untracked")) snprintf(out, cap, "Git does not track it.");
-    else if (!strcmp(key, "last_access")) snprintf(out, cap, "The age comes from the last access to its files.");
+    else if (!strcmp(key, "git_untracked")) snprintf(out, cap, "Git doesn't track it.");
+    else if (!strcmp(key, "last_access")) snprintf(out, cap, "Its age is based on when its files were last opened.");
     else if (!strcmp(key, "feedback")) snprintf(out, cap, "Your earlier choices changed its place in the list.");
-    else if (!strcmp(key, "in_use")) snprintf(out, cap, "A program uses a file in it.");
+    else if (!strcmp(key, "in_use")) snprintf(out, cap, "An app is using a file in it.");
     else if (!strncmp(key, "model", 5)) {   /* model:<feature>:+ or - */
         char f[64];
         const char *sign = strrchr(v, ':');
@@ -2387,7 +2387,7 @@ static void reason_text(const char *r, char *out, size_t cap) {
                          : !strcmp(f, "p_config") ? "it looks like settings" : !strcmp(f, "p_user_work") ? "it looks like your work"
                          : !strcmp(f, "source_safe") ? "its rule is safe" : !strcmp(f, "detector") ? "a built-in check found it" : f;
         bool plus = sign && sign[1] == '+';
-        snprintf(out, cap, "The ranker: %s (%s).", what, plus ? "for a clean" : "against a clean");
+        snprintf(out, cap, "Ranking: %s, %s.", what, plus ? "in favor of cleaning" : "against cleaning");
     }
     else snprintf(out, cap, "%s", r);
 }
@@ -2412,9 +2412,9 @@ static void why_sheet(bool esc) {
             snprintf(text_line, sizeof text_line, "%s", it->text ? it->text : "");
             snprintf(info[0], sizeof info[0], "%s, %s%s", sz, it->group == CLEAN_SAFE ? "Safe to clean" : "Review first",
                      it->marked ? ", marked" : "");
-            snprintf(info[1], sizeof info[1], "Level: %s. Category: %s.", clean_level_text(it->level), clean_category_text(it->category));
+            snprintf(info[1], sizeof info[1], "Level: %s  \xC2\xB7  Category: %s", clean_level_text(it->level), clean_category_text(it->category));
             snprintf(info[2], sizeof info[2], "%s%s%s%s", it->app && it->app[0] ? "App: " : "", it->app ? it->app : "",
-                     it->rule && it->rule[0] ? (it->app && it->app[0] ? ". Rule: " : "Rule: ") : "", it->rule ? it->rule : "");
+                     it->rule && it->rule[0] ? (it->app && it->app[0] ? "  \xC2\xB7  Rule: " : "Rule: ") : "", it->rule ? it->rule : "");
             if (it->project && it->project[0]) snprintf(info[3], sizeof info[3], "Project: %s", it->project);
             for (int k = 0; k < it->n_reasons && nr < 16; k++) reason_text(it->reasons[k], reasons[nr++], sizeof reasons[0]);
         }
@@ -2466,10 +2466,10 @@ static void history_sheet(bool esc) {
         char line[300], sz[32];
         fmt_size(sz, sizeof sz, (uint64_t)(tb > 0 ? tb : 0));
         if (tc > 0)
-            snprintf(line, sizeof line, "Conqueror moved %lld %s (%s) to the Recycle Bin in %lld %s. Undo does not change this total.",
-                     (long long)ti, ti == 1 ? "item" : "items", sz, (long long)tc, tc == 1 ? "clean" : "cleans");
+            snprintf(line, sizeof line, "Moved %lld %s (%s) to the Recycle Bin in %lld %s. Undo doesn't change this total.",
+                     (long long)ti, ti == 1 ? "item" : "items", sz, (long long)tc, tc == 1 ? "cleanup" : "cleanups");
         else
-            snprintf(line, sizeof line, "No clean yet.");
+            snprintf(line, sizeof line, "No cleanups yet.");
         para(line, L.muted);
         if (nh > 0) {
             int rows = nh < 8 ? nh : 8;
@@ -2482,7 +2482,7 @@ static void history_sheet(bool esc) {
                     fmt_time(when, sizeof when, ((uint64_t)e->when + 11644473600ULL) * 10000000ULL);
                     fmt_size(s2, sizeof s2, e->bytes);
                     const char *kind = !strcmp(e->kind, "rule") ? "Rule" : !strcmp(e->kind, "undo") ? "Undo" : "Clean screen";
-                    if (!strcmp(e->kind, "undo")) snprintf(what, sizeof what, e->items == 1 ? "Undo put back 1 item" : "Undo put back %d items", e->items);
+                    if (!strcmp(e->kind, "undo")) snprintf(what, sizeof what, e->items == 1 ? "Restored 1 item" : "Restored %d items", e->items);
                     else snprintf(what, sizeof what, e->items == 1 ? "Moved 1 item (%s)" : "Moved %d items (%s)", e->items, s2);
                     if (e->items == 1 && strcmp(e->kind, "undo")) snprintf(what, sizeof what, "Moved 1 item (%s)", s2);
                     bare_row(.id = BARE_IDI("cl_hist", (uint32_t)k), .width = BARE_GROW, .height = 44, .gap = 10, .align = BARE_CENTER,
@@ -2490,7 +2490,7 @@ static void history_sheet(bool esc) {
                         bare_column(.width = BARE_GROW, .gap = 1, .clip = true) {
                             bare_text(what, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .shadow = L.text_shadow);
                             char sub[700];
-                            snprintf(sub, sizeof sub, "%s. %s", kind, e->scope[0] ? e->scope : "This PC");
+                            snprintf(sub, sizeof sub, "%s  \xC2\xB7  %s", kind, e->scope[0] ? e->scope : "This PC");
                             small(sub, L.faint);
                         }
                         small(when, L.muted);
@@ -2499,7 +2499,7 @@ static void history_sheet(bool esc) {
             }
         }
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
-            if (ui_button(BARE_ID("cl_hist_clear"), IC_DELETE, "Clear the history", nh > 0 || tc > 0, false).clicked) clear = true;
+            if (ui_button(BARE_ID("cl_hist_clear"), IC_DELETE, "Clear history", nh > 0 || tc > 0, false).clicked) clear = true;
             if (ui_button(BARE_ID("cl_hist_close"), 0, "Close", true, true).clicked) close = true;
         }
     }
@@ -2509,7 +2509,7 @@ static void history_sheet(bool esc) {
         db_unset("clean.total_items");
         db_unset("clean.total_cleans");
         nh = -1;
-        app_toast("The history of the cleans is clear.");
+        app_toast("Cleanup history cleared.");
     }
     if (close) { U.sheet = SH_NONE; nh = -1; }
 }

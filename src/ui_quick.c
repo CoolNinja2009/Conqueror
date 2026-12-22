@@ -328,9 +328,9 @@ static void view_picture(void) {
             bare_box(.width = w, .height = h, .image = img, .radius = L.liquid ? 10.0f : 2.0f,
                      .shadow = { 0, 8, 24, 0, BARE_RGBA(0, 0, 0, 70) });
         } else if (bare_picture_failed(Q.path8, (BarePictureOptions){ .width = dw })) {
-            centered_note(IC_PICTURES, "Conqueror cannot show this picture.");
+            centered_note(IC_PICTURES, "Couldn't show this picture.");
         } else {
-            centered_note(0, "Loading the picture");
+            centered_note(0, "Loading the picture\xE2\x80\xA6");
         }
     }
 }
@@ -364,7 +364,7 @@ static void view_sound(void) {
         snprintf(by, sizeof by, "%s%s%s", Q.au_artist, Q.au_artist[0] && Q.au_album[0] ? "  \xC2\xB7  " : "", Q.au_album);
         if (by[0]) line(by, L.font, L.muted, false);
         if (st.failed) {
-            line("Windows cannot play this sound file.", L.font, L.danger, false);
+            line("Windows can't play this sound file.", L.font, L.danger, false);
         } else {
             char a[32], b[32], t[80];
             fmt_clock(a, sizeof a, st.pos_ms);
@@ -397,7 +397,7 @@ static void view_sound(void) {
 
 static void view_font(void) {
     BareFont f = font_of(Q.path8);
-    if (!f) { centered_note(IC_FONT, "Conqueror cannot read this font."); return; }
+    if (!f) { centered_note(IC_FONT, "Couldn't read this font."); return; }
     static const float sizes[] = { 12, 16, 24, 36, 48, 72 };
     bare_column(.id = BARE_ID("ql_font"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .padding = 24,
                 .gap = 14, .clip = true) {
@@ -437,9 +437,9 @@ static void view_text(void) {
 static void view_archive(void) {
     arcview_touch(Q.path);
     ArcView *v = arcview_find(Q.path, true);
-    if (!v || v->state == AV_LISTING) { bare_wake_in(0.2f); centered_note(IC_ZIP, "Reading the archive"); return; }
-    if (v->state == AV_LOCKED) { centered_note(IC_LOCK, "This archive has a password. Open it to type the password."); return; }
-    if (v->state == AV_FAILED) { centered_note(IC_WARN, "Conqueror cannot read this archive."); return; }
+    if (!v || v->state == AV_LISTING) { bare_wake_in(0.2f); centered_note(IC_ZIP, "Reading the archive\xE2\x80\xA6"); return; }
+    if (v->state == AV_LOCKED) { centered_note(IC_LOCK, "This archive has a password. Open it to enter the password."); return; }
+    if (v->state == AV_FAILED) { centered_note(IC_WARN, "Couldn't read this archive."); return; }
     char head[96];
     snprintf(head, sizeof head, v->count == 1 ? "1 item" : "%d items", v->count);
     line(head, 12, L.muted, false);
@@ -473,9 +473,9 @@ static void view_info(Tab *t, const FsEntry *e) {
         if (big) bare_box(.width = 160, .height = 160, .image = big, .radius = 8);
         else ui_icon(Q.is_dir ? IC_FOLDER : IC_DOC, 64, L.faint);
         line(Q.name, 18, L.text, true);
-        if (Q.waiting) line("Extracting a copy from the archive", L.font, L.muted, false);
+        if (Q.waiting) line("Extracting a copy from the archive\xE2\x80\xA6", L.font, L.muted, false);
         else if (Q.kind == QK_OTHER && !Q.is_dir && !Q.info_only)
-            line("Windows has no preview for this type of file. Press Enter to open it.", L.font, L.muted, false);
+            line("Windows has no preview for this type of file.", L.font, L.muted, false);
     }
 }
 
@@ -490,7 +490,7 @@ static void view_handler(void) {
     }
     if (Q.kind == QK_TEXT) { view_text(); return; }
     if (!Q.handler_on && Q.handler_tried) { view_info(NULL, NULL); return; }
-    centered_note(0, Q.handler_tried ? "" : "Loading the preview");
+    centered_note(0, Q.handler_tried ? "" : "Loading the preview\xE2\x80\xA6");
 }
 
 /* ---- the Quick look sheet ------------------------------------------------------------------------------------- */
@@ -576,8 +576,6 @@ static void quick_sheet(void) {
                     bare_text(facts, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true,
                               .shadow = L.text_shadow);
                 }
-                bare_text(count > 1 ? "Arrows: next item   Space or Esc: close   Enter: open" : "Space or Esc: close   Enter: open",
-                          .font = app.font, .size = 11.5f, .color = L.faint, .nowrap = true, .shadow = L.text_shadow);
             }
         }
     }
@@ -653,7 +651,7 @@ static void mu_run(void *ctx) {
         if (!props_write(u->v[i].path, props, vals, k, NULL)) failed++;
         i = j;
     }
-    if (failed) app_toast("The old metadata of %d of %d files could not be written back.", failed, files);
+    if (failed) app_toast("Couldn't restore the old metadata of %d of %d files.", failed, files);
     else app_toast(files == 1 ? "The metadata change was undone." : "The metadata change of %d files was undone.", files);
     if (Q.open) Q.loaded = false;
     mu_free(u);
@@ -676,7 +674,7 @@ static bool meta_open(const wchar_t *path) {
     char name[NAME_MAX_U8];
     u8_from_w(name, sizeof name, path_leaf(path), -1);
     if (kind == QK_OTHER) {
-        app_toast("Windows can change the metadata of JPEG, TIFF and HEIC pictures and of MP3, FLAC, M4A and WMA files only.");
+        app_toast("You can edit metadata only in JPEG, TIFF, HEIC, MP3, FLAC, M4A and WMA files.");
         return false;
     }
     if (Q.open) content_free();   /* the sound player keeps the file open */
@@ -687,7 +685,7 @@ static bool meta_open(const wchar_t *path) {
     PlatProps *p = plat_props_open(path, true);
     if (!p) { p = plat_props_open(path, false); M.read_only = true; }
     if (!p) {
-        app_toast("Conqueror cannot read the metadata of %s.", name);
+        app_toast("Couldn't read the metadata of \"%s\".", name);
         if (Q.open) Q.loaded = false;
         return false;
     }
@@ -728,13 +726,13 @@ static void meta_save(void) {
     MetaUndo *u = (MetaUndo *)calloc(1, sizeof *u);
     if (!u || !props_write(M.path, props, vals, k, u)) {
         mu_free(u);
-        snprintf(M.err, sizeof M.err, "Windows could not write the metadata. Another program can have the file open.");
+        snprintf(M.err, sizeof M.err, "Couldn't save the metadata. Another app might have the file open.");
         return;
     }
     char what[NAME_MAX_U8 + 32];
     snprintf(what, sizeof what, "the metadata of %s", M.name);
     mu_push(u, what);
-    app_toast("Saved the metadata of %s. Ctrl+Z undoes it.", M.name);
+    app_toast("Saved the metadata of \"%s\". Ctrl+Z undoes it.", M.name);
     meta_close();
 }
 
@@ -761,7 +759,7 @@ static void meta_sheet(void) {
             bare_text(M.name, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true, .ellipsis = true,
                       .shadow = L.text_shadow);
             if (M.read_only)
-                bare_text("The file is read-only, or another program has it open. You can read the values only.",
+                bare_text("This file is read-only or open in another app, so you can't change its values.",
                           .font = app.font, .size = L.font, .color = L.text, .shadow = L.text_shadow);
             for (int i = 0; i < M.n; i += 2) {
                 bare_row(.width = BARE_GROW, .gap = 12) {
@@ -805,10 +803,10 @@ static void meta_sheet(void) {
 /* :meta FIELD VALUE on the items, with no sheet. */
 static bool meta_set(const char *field, const char *value, const wchar_t *const *items, int n) {
     const QkField *f = quick_field_find(field, QK_OTHER);
-    if (!f) { app_toast("Type a field: %s.", "title, artist, album, year, track, genre, keywords, rating, ..."); return false; }
+    if (!f) { app_toast("Enter a field name, such as %s.", "title, artist, album or rating"); return false; }
     char norm[1024];
     const char *why = NULL;
-    if (!quick_field_value(f, value, norm, sizeof norm, &why)) { app_toast("%s", why ? why : "The value is not correct."); return false; }
+    if (!quick_field_value(f, value, norm, sizeof norm, &why)) { app_toast("%s", why ? why : "That value isn't valid."); return false; }
     MetaUndo *u = (MetaUndo *)calloc(1, sizeof *u);
     if (!u) return false;
     int done = 0, failed = 0, other = 0;
@@ -824,8 +822,8 @@ static bool meta_set(const char *field, const char *value, const wchar_t *const 
     snprintf(what, sizeof what, "the %s of %d files", f->name, done);
     mu_push(u, what);
     if (done && !failed && !other) app_toast(done == 1 ? "Changed the %s. Ctrl+Z undoes it." : "Changed the %s of %d files. Ctrl+Z undoes it.", f->name, done);
-    else if (done) app_toast("Changed the %s of %d files. %d could not be changed.", f->name, done, failed + other);
-    else app_toast(other ? "No selected item has the field \"%s\"." : "Windows could not change the %s. Another program can have the files open.", f->name);
+    else if (done) app_toast("Changed the %s of %d files. %d couldn't be changed.", f->name, done, failed + other);
+    else app_toast(other ? "No selected item has the field \"%s\"." : "Couldn't change the %s. Another app might have the files open.", f->name);
     return done > 0;
 }
 
@@ -878,8 +876,8 @@ static void cu_run(void *ctx) {
     free(items);
     Tab *t = active_tab();
     if (t && t->kind == LOC_DIR) tab_reload(t, true);
-    if (changed || failed) app_toast("%d new pictures went to the Recycle Bin. %d stayed: they changed or are in use.", k - failed, changed + failed);
-    else app_toast(k == 1 ? "The new picture went to the Recycle Bin." : "The %d new pictures went to the Recycle Bin.", k);
+    if (changed || failed) app_toast("Moved %d new pictures to the Recycle Bin. %d stayed because they changed or are in use.", k - failed, changed + failed);
+    else app_toast(k == 1 ? "Moved the new picture to the Recycle Bin." : "Moved the %d new pictures to the Recycle Bin.", k);
     cu_free(u);
 }
 
@@ -927,16 +925,16 @@ static unsigned conv_main(void *arg) {
 static bool conv_check(void) {
     C.err[0] = 0;
     if (!quick_size_parse(C.size, &C.sz)) {
-        snprintf(C.err, sizeof C.err, "Type a size as 50%%, 1920x1080, 800 (the long side), 800x or x600.");
+        snprintf(C.err, sizeof C.err, "Enter a size as 50%%, 1920x1080, 800 (the long side), 800x or x600.");
         return false;
     }
     C.q = 0;
     if (C.quality[0]) {
         C.q = atoi(C.quality);
-        if (C.q < 1 || C.q > 100) { snprintf(C.err, sizeof C.err, "Type a JPEG quality from 1 to 100."); return false; }
+        if (C.q < 1 || C.q > 100) { snprintf(C.err, sizeof C.err, "Enter a JPEG quality from 1 to 100."); return false; }
     }
     if (C.fmt == QK_FMT_KEEP && C.sz.mode == QK_SIZE_NONE) {
-        snprintf(C.err, sizeof C.err, "Choose a new format, or type a new size.");
+        snprintf(C.err, sizeof C.err, "Choose a new format, or enter a new size.");
         return false;
     }
     return true;
@@ -950,7 +948,7 @@ static void conv_start(void) {
     C.made = NULL;
     C.finished = false;
     C.th = plat_thread_start(conv_main, NULL);
-    if (!C.th) { snprintf(C.err, sizeof C.err, "Conqueror could not start the convert."); return; }
+    if (!C.th) { snprintf(C.err, sizeof C.err, "Couldn't start the conversion."); return; }
     C.running = true;
 }
 
@@ -978,7 +976,7 @@ static void conv_finish(void) {
     if (t && t->kind == LOC_DIR) tab_reload(t, true);
     bool stopped = plat_atomic_get(&C.cancel) != 0;
     if (C.failed)
-        app_toast("Made %d new pictures. %d pictures could not be read or written.", C.nmade, C.failed);
+        app_toast("Made %d new pictures. %d pictures couldn't be read or saved.", C.nmade, C.failed);
     else if (stopped)
         app_toast("Stopped. Made %d new pictures. Ctrl+Z moves them to the Recycle Bin.", C.nmade);
     else
@@ -989,7 +987,7 @@ static void conv_finish(void) {
 }
 
 static bool conv_open(Tab *t, const wchar_t *const *items, int n, bool resize) {
-    if (C.running) { app_toast("A convert runs now. Wait for it to end."); return false; }
+    if (C.running) { app_toast("A conversion is running. Wait for it to finish."); return false; }
     conv_free_items();
     memset(&C, 0, sizeof C);
     C.items = (wchar_t **)calloc((size_t)(n > 0 ? n : 1), sizeof *C.items);
@@ -1034,8 +1032,8 @@ static void conv_sheet(void) {
                     .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
             char title[96], sub[200];
             snprintf(title, sizeof title, C.n == 1 ? "%s 1 picture" : "%s %d pictures", C.resize ? "Resize" : "Convert", C.n);
-            snprintf(sub, sizeof sub, "The new files go next to the old files. The old files do not change.%s",
-                     C.skipped ? " Items that are not pictures are not included." : "");
+            snprintf(sub, sizeof sub, "The new files go next to the old files. The old files don't change.%s",
+                     C.skipped ? " Items that aren't pictures are left out." : "");
             bare_row(.gap = 10, .align = BARE_CENTER) {
                 ui_icon(IC_PICTURES, 18, L.accent);
                 bare_text(title, .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text, .shadow = L.text_shadow);
@@ -1053,7 +1051,7 @@ static void conv_sheet(void) {
                 BareBox box = { .padding = 8, .radius = L.liquid ? 10.0f : 4.0f, .color = L.field, .border = 1,
                                 .border_color = L.field_border };
                 bare_column(.width = BARE_GROW, .gap = 4) {
-                    bare_text("Size (50%, 1920x1080, 800, x600; empty: keep)", .font = app.font, .size = L.font - 1,
+                    bare_text("Size, such as 50%, 1920x1080, 800 or x600 (empty to keep)", .font = app.font, .size = L.font - 1,
                               .color = L.muted, .nowrap = true, .shadow = L.text_shadow);
                     enter |= bare_input(C.size, sizeof C.size, .id = BARE_ID("conv_size"), .style = &box, .width = BARE_GROW,
                                         .caret = L.accent, .placeholder = "Keep the size", .label = "Size").submitted;
@@ -1191,7 +1189,7 @@ bool ui_quick_run(int id, Tab *t, const char *const *argv, int argc, const wchar
         } else {
             C.fmt = quick_format_parse(argv[0]);
             if (C.fmt == QK_FMT_KEEP && _stricmp(argv[0], "keep") != 0) {
-                app_toast("Type a format: jpg, png, bmp, tiff or gif.");
+                app_toast("Enter a format: jpg, png, bmp, tiff or gif.");
                 conv_free_items();
                 C.open = false;
                 return false;

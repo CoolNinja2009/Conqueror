@@ -59,16 +59,16 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:go home` | Shows Home. |  |  |
 | `:go pc` | Shows This PC. |  |  |
 | `:go up` | Opens the folder that contains this folder. | Alt+Up |  |
-| `:go back` | Goes back one place in the history of the tab. | Alt+Left |  |
-| `:go forward` | Goes forward one place in the history of the tab. | Alt+Right |  |
+| `:go back` | Goes back one step in the tab's history. | Alt+Left |  |
+| `:go forward` | Goes forward one step in the tab's history. | Alt+Right |  |
 | `:go <folder>` | Opens the folder you name. |  | not in Ctrl+K |
 | `:refresh` | Reads the folder again. | F5 |  |
-| `:address` | Selects the address so that you can type a new one. | Ctrl+L |  |
+| `:address` | Selects the address so you can enter a new one. | Ctrl+L |  |
 | `:open [items...]` | Opens the selection, or the items you name. | Enter |  |
 | `:openwith [file]` | Shows the apps that can open a file. |  |  |
 | `:locate [file]` | Opens the folder of a file, with the file selected. | Ctrl+Enter |  |
 | `:code [items...]` | Opens the selection, or this folder, in Visual Studio Code. |  |  |
-| `:code locate` | Lets you choose where Visual Studio Code is. |  |  |
+| `:code locate` | Chooses the Visual Studio Code app to use. |  |  |
 | `:terminal [folder]` | Opens a terminal in this folder, or in the folder you name. |  |  |
 | `:prompt` | Opens a Command Prompt in this folder. |  |  |
 | `:more` | Shows the Windows menu for the selection, or for this folder. | Shift+F10 |  |
@@ -77,9 +77,9 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:paste` | Pastes the clipboard into this folder. | Ctrl+V | changes files |
 | `:undo` | Undoes the last change to files. | Ctrl+Z | changes files |
 | `:new folder` | Makes a new folder here and lets you name it. | Ctrl+Shift+N | changes files |
-| `:rename` | Lets you type a new name for the selection. | F2 | changes files |
-| `:delete [items...]` | Moves the selection, or the items you name, to the Recycle Bin, after it asks you. | Del | changes files, can run in a rule |
-| `:delete permanent [items...]` | Deletes the selection, or the items you name, permanently, after it asks you. | Shift+Del | changes files, not in Ctrl+K, never in a rule |
+| `:rename` | Lets you enter a new name for the selection. | F2 | changes files |
+| `:delete [items...]` | Moves the selection, or the items you name, to the Recycle Bin. Asks first. | Del | changes files, can run in a rule |
+| `:delete permanent [items...]` | Permanently deletes the selection, or the items you name. Asks first. | Shift+Del | changes files, not in Ctrl+K, never in a rule |
 | `:group [items...]` | Moves the selection into a new folder. |  | changes files |
 | `:move [destination] [items...]` | Moves the selection, or the items you name, to a folder. |  | changes files |
 | `:copy [destination] [items...]` | Copies the selection, or the items you name, to a folder. |  | changes files |
@@ -98,27 +98,27 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:pin remove [folder]` | Removes this folder, or the folder you name, from the sidebar. |  |  |
 | `:pin up [folder]` | Moves a pinned folder up in the sidebar. |  | not in Ctrl+K |
 | `:pin down [folder]` | Moves a pinned folder down in the sidebar. |  | not in Ctrl+K |
-| `:pin replace [folder]` | Puts a different folder in the place of a pinned folder in the sidebar. |  | not in Ctrl+K |
-| `:icon [folders]` | Gives the selected folders, or this folder, an icon in Conqueror. Opens the Change icon sheet. |  |  |
+| `:pin replace [folder]` | Replaces a pinned folder in the sidebar with a different folder. |  | not in Ctrl+K |
+| `:icon [folders]` | Changes the icon of the selected folders, or this folder, in Conqueror. Opens the Change icon sheet. |  |  |
 | `:cover add [songs]` | Shows a picture as the cover of the selected songs, in Conqueror and in its player. Opens a picture dialog. |  |  |
 | `:cover remove [songs]` | Removes the cover art that you added to the selected songs. |  |  |
-| `:archive zip` | Puts the selection in a new ZIP file, after a review. |  | changes files |
-| `:archive 7z` | Puts the selection in a new 7z file, after a review. |  | changes files |
-| `:archive compress` | Shows every option to make an archive of the selection. |  | changes files |
+| `:archive zip` | Puts the selection in a new ZIP file after you review it. |  | changes files |
+| `:archive 7z` | Puts the selection in a new 7z file after you review it. |  | changes files |
+| `:archive compress` | Shows all options for a new archive of the selection. |  | changes files |
 | `:archive add` | Adds files to the open ZIP or 7z archive. |  | changes files |
-| `:archive extract` | Extracts the open archive, after it asks for the destination. |  | changes files |
+| `:archive extract` | Asks for a destination, then extracts the open archive. |  | changes files |
 | `:archive extract-selected` | Extracts the selected entries of the open archive. |  | changes files |
 | `:archive test` | Reads every entry of the open archive to find damage. |  |  |
 | `:archive rename` | Renames the selected entry of the open archive. |  | changes files, not in Ctrl+K |
-| `:archive delete` | Deletes the selected entries of the open archive, after it asks you. |  | changes files, not in Ctrl+K |
+| `:archive delete` | Deletes the selected entries of the open archive. Asks first. |  | changes files, not in Ctrl+K |
 | `:search here [text...]` | Searches this folder for the text. | Ctrl+F |  |
-| `:search everywhere [text...]` | Searches the folders of global search for the text. | Ctrl+Shift+F |  |
+| `:search everywhere [text...]` | Searches the global search folders for the text. | Ctrl+Shift+F |  |
 | `:search contents` | Searches the text inside the files of this folder. |  |  |
-| `:search cloud` | Searches inside online-only files too, after it asks you. |  |  |
+| `:search cloud` | Searches inside online-only files too. Asks first. |  |  |
 | `:search include [folder]` | Adds this folder, or the folder you name, to global search. |  | not in Ctrl+K |
 | `:search exclude [folder]` | Removes this folder, or the folder you name, from global search. |  | not in Ctrl+K |
 | `:index pause` | Pauses or resumes the local search index. |  |  |
-| `:index rebuild` | Makes the local search index again. |  |  |
+| `:index rebuild` | Builds the local search index again. |  |  |
 | `:index remove` | Removes the local search index and pauses indexing. |  |  |
 | `:view details` | Shows the items as rows with columns. |  |  |
 | `:view list` | Shows the items as a compact list. |  |  |
@@ -135,20 +135,20 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:sort ascending` | Keeps the sort column and sorts from low to high. |  |  |
 | `:sort descending` | Keeps the sort column and sorts from high to low. |  |  |
 | `:show preview` | Shows or hides the preview pane. | Alt+P |  |
-| `:show sidebar` | Shows or hides the navigation pane. |  |  |
+| `:show sidebar` | Shows or hides the sidebar. |  |  |
 | `:show hidden` | Shows or hides hidden items. |  |  |
 | `:show length` | Shows or hides the video Length column. |  |  |
-| `:show unfinished` | Shows only the videos you did not finish, or all items. |  |  |
+| `:show unfinished` | Shows only the videos you didn't finish, or all items. |  |  |
 | `:restore` | Sets whether your tabs open again when Conqueror starts. |  |  |
-| `:settings` | Opens the settings. | Ctrl+, |  |
+| `:settings` | Opens Settings. | Ctrl+, |  |
 | `:history clear` | Lets you clear recent locations, searches, closed tabs and commands. |  |  |
 | `:sizes calculate` | Calculates the sizes of the selected folders. |  |  |
 | `:sizes recalculate` | Calculates the sizes of the selected folders again. |  |  |
 | `:sizes auto` | Sets whether folder sizes are calculated automatically. |  |  |
 | `:sizes decimal` | Shows sizes with 1 KB as 1,000 bytes. |  |  |
-| `:sizes binary` | Shows sizes with 1 KB as 1,024 bytes, as Explorer does. |  |  |
+| `:sizes binary` | Shows sizes with 1 KB as 1,024 bytes, as File Explorer does. |  |  |
 | `:appearance liquid` | Uses the Liquid appearance. |  |  |
-| `:appearance normal` | Uses the Normal appearance, as Explorer. |  |  |
+| `:appearance normal` | Uses the Normal appearance, which looks like File Explorer. |  |  |
 | `:theme dark` | Uses the dark theme. |  |  |
 | `:theme light` | Uses the light theme. |  |  |
 | `:theme system` | Uses the theme of Windows. |  |  |
@@ -162,13 +162,13 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:private` | Sets whether new videos are kept out of Continue watching. |  |  |
 | `:player mpv` | Plays videos in mpv. |  |  |
 | `:player vlc` | Plays videos in VLC. |  |  |
-| `:player locate` | Lets you choose where mpv is. |  |  |
+| `:player locate` | Chooses the mpv app to use. |  |  |
 | `:watched mark` | Marks the selected videos as watched. |  |  |
-| `:watched clear` | Removes the progress of the selected videos. |  |  |
+| `:watched clear` | Clears the watch progress of the selected videos. |  |  |
 | `:run <rule>` | Runs the rule that you name now. It shows the dry run first when the rule needs it. |  | changes files, not in Ctrl+K |
 | `:rules show` | Opens the Rules sheet. |  |  |
 | `:rules log` | Opens the Rules sheet on the Run log. |  |  |
-| `:rules pause` | Pauses all rules. Their events are not kept. |  |  |
+| `:rules pause` | Pauses all rules. Their events aren't kept. |  |  |
 | `:rules resume` | Lets the rules run again. |  |  |
 | `:rules reload` | Reads the rules folder again. |  |  |
 | `:rules folder` | Opens the rules folder in a new tab. |  |  |
@@ -176,7 +176,7 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:notify <text>` | Shows the text as a message. |  | can run in a rule, not in Ctrl+K |
 | `:coder [file]` | Opens the editor, or opens the file that you name in it. |  |  |
 | `:coder save` | Saves the document. | Ctrl+S | editor keys |
-| `:coder close` | Closes the document. It asks first when the document has changes. | Ctrl+W | editor keys |
+| `:coder close` | Closes the document. Asks first if the document has changes. | Ctrl+W | editor keys |
 | `:coder next` | Shows the next document. | Ctrl+PgDn | editor keys |
 | `:coder previous` | Shows the previous document. | Ctrl+PgUp | editor keys |
 | `:coder find` | Opens the find bar of the document. | Ctrl+F | editor keys |
@@ -200,14 +200,14 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:edit cut` | Removes the selected clip and keeps it for Paste. | Ctrl+X | video editor keys |
 | `:edit copy` | Keeps a copy of the selected clip for Paste. | Ctrl+C | video editor keys |
 | `:edit paste` | Puts the kept clip at the playhead. | Ctrl+V | video editor keys |
-| `:edit delete` | Removes the selected clip from the timeline. The file does not change. | Delete | video editor keys |
+| `:edit delete` | Removes the selected clip from the timeline. The file doesn't change. | Delete | video editor keys |
 | `:edit undo` | Undoes the last change to the timeline. | Ctrl+Z | video editor keys |
 | `:edit redo` | Does the undone change again. | Ctrl+Y | video editor keys |
 | `:edit play` | Plays the edit from the playhead, or pauses it. | Space | video editor keys |
 | `:edit keyframes` | Sets whether each cut moves to a keyframe. | K | video editor keys |
 | `:edit zoom <in / out / fit>` | Shows more or less time in the timeline. | +, -, 0 | video editor keys |
 | `:edit filters` | Shows or hides the filters. | F | video editor keys |
-| `:edit crop [width height left top]` | Keeps a rectangle of the picture. Without numbers, it removes the crop. |  |  |
+| `:edit crop [width height left top]` | Crops the picture to a rectangle. Without numbers, removes the crop. |  |  |
 | `:edit rotate [0 / 90 / 180 / 270]` | Turns the picture clockwise. Without a value, it shows the filters. |  |  |
 | `:edit speed [number]` | Sets the speed, from 0.25 to 4. Without a value, it shows the filters. |  |  |
 | `:edit color [brightness contrast saturation]` | Sets the brightness (-1 to 1), the contrast (0.5 to 2) and the saturation (0 to 3). Without values, it shows the filters. |  |  |
@@ -215,19 +215,19 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:edit fade [in out]` | Sets the seconds of the fade at the start and at the end, from 0 to 10. Without values, it shows the filters. |  |  |
 | `:edit reset` | Removes all filters. |  |  |
 | `:edit export` | Shows the export options and makes a new video file. The export runs in the background, and up to 8 exports wait. The original file does not change, except with "Replace the original": then the original goes to the Recycle Bin, and Undo puts it back. | Ctrl+E | video editor keys, changes files |
-| `:edit close` | Closes the edit. It asks first when the edit has changes. | Ctrl+W | video editor keys |
-| `:edit stop [all]` | Stops the export that runs and removes its temporary files. With "all", the exports that wait also stop. Without an export, it shows "No export runs.". |  |  |
-| `:net` | Shows your network identity and who can see you. Before the setup, it sets up the network. |  |  |
-| `:net lock` | Locks your network identity until you type the password. |  |  |
-| `:net recovery` | Saves a recovery file for your network identity in Documents, after it asks for the password. |  |  |
+| `:edit close` | Closes the edit. Asks first if the edit has changes. | Ctrl+W | video editor keys |
+| `:edit stop [all]` | Stops the running export and removes its temporary files. With "all", queued exports stop too. Without an export, it shows "No export is running.". |  |  |
+| `:net` | Shows your network identity and who can see you. The first time, sets up the network. |  |  |
+| `:net lock` | Locks your network identity until you enter the password. |  |  |
+| `:net recovery` | Saves a recovery file for your network identity in Documents. Asks for the password first. |  |  |
 | `:net restore` | Restores your network identity from a recovery file and its code, with a new password. |  |  |
-| `:net reset` | Removes your network identity, after it asks you. Your contacts must pair again. |  |  |
-| `:net forget <computer>` | Removes a computer from your contacts, after it asks for the password. To send again, pair again. |  |  |
-| `:send <computer> [files...]` | Sends the selection, or the files you name, to a paired computer of the Conqueror network. It accepts or declines. |  | `docs/notes/network-protocol.md` |
-| `:net share` | Shares this folder with paired computers and guests. You select who can read it and who can change it. |  | `docs/notes/network-protocol.md` |
+| `:net reset` | Removes your network identity. Your contacts must pair again. Asks first. |  |  |
+| `:net forget <computer>` | Removes a computer from your contacts. To send to it again, pair again. Asks for the password first. |  |  |
+| `:send <computer> [files...]` | Sends the selection, or the files you name, to a paired computer on the Conqueror network. It can accept or decline. |  | `docs/notes/network-protocol.md` |
+| `:net share` | Shares this folder with paired computers and guests. You choose who can read it and who can change it. |  | `docs/notes/network-protocol.md` |
 | `:net join [computer] [code...]` | Opens a share of another computer with the guest code that its owner gave you. |  |  |
-| `:net add [address]` | Finds a Conqueror computer at an address, for example on Tailscale or ZeroTier, where discovery does not reach. |  |  |
-| `:on <computer> <command...>` | Sends a command to a paired computer. It runs the command only if you let this computer run it there. "command @computer" does the same. |  | rules can run it |
+| `:net add [address]` | Finds a Conqueror computer by its address when discovery can't reach it, for example on Tailscale or ZeroTier. |  |  |
+| `:on <computer> <command...>` | Sends a command to a paired computer. It runs only if you've allowed this PC to run it there. "command @computer" does the same. |  | rules can run it |
 | `:download [link] [folder]` | Adds a download, or shows the Add sheet. |  | rules can run it |
 | `:download ui` | Shows the Downloads tab. |  |  |
 | `:download pause` | Pauses all downloads. |  | rules can run it |
@@ -244,7 +244,7 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:smart save <name...>` | Puts the search of the tab in the sidebar as a smart folder. |  |  |
 | `:smart open <name...>` | Opens the folder of the smart folder and runs its search. |  |  |
 | `:smart remove <name...>` | Removes the smart folder from the sidebar. |  |  |
-| `:fm on [all]` | Folders on the desktop and in other apps open in Conqueror. "all" does it for every user of this PC (Windows asks for an administrator). |  |  |
+| `:fm on [all]` | Folders on the desktop and in other apps open in Conqueror. Use "all" for every user of this PC, which needs an administrator. |  |  |
 | `:fm off [all]` | Gives folder opens back to File Explorer, with the values from before ":fm on". |  |  |
 | `:explorer [folder]` | Opens this folder, or the folder you name, in File Explorer. |  |  |
 | `:look [item]` | Shows the item in a large preview (Quick look). Space or Esc closes it. The arrow keys go to the next item. | Space |  |
@@ -252,21 +252,21 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:image convert [format] [size] [quality]` | Makes a copy of the selected pictures in jpg, png, bmp, tiff or gif. The size can be 50%, 1920x1080, 800, 800x or x600. With no words, it opens the convert sheet. |  |  |
 | `:image resize [size] [quality]` | Makes a smaller copy of the selected pictures in the same format. With no words, it opens the resize sheet. |  |  |
 | `:term [state] (open / close)` | Opens or closes the terminal at the bottom of the window. The terminal starts in the folder of the tab. | Ctrl+` |  |
-| `:hash [file]` | Shows the MD5, SHA-1 and SHA-256 hashes of a file. Paste a hash into the sheet to compare it with the file. |  |  |
-| `:inuse [file]` | Shows the programs that have a file open, with Switch to and Close. Close asks first. |  |  |
-| `:versions [item]` | Shows the earlier versions of a file or folder from restore points and File History, with Open, Copy to and Restore. With no item, the versions of the folder of the tab. Ctrl+Z undoes a restore. |  | tool view |
-| `:recycle [folder]` | Shows the items in the Recycle Bin with their original folder and delete date. With a folder, only the items that were deleted from it. The sidebar has a Recycle Bin row for it. |  | tool view |
+| `:hash [file]` | Shows the MD5, SHA-1 and SHA-256 hashes of a file. Paste a hash to compare it with the file. |  |  |
+| `:inuse [file]` | Shows the apps that have a file open, with Switch to and Close. Close asks first. |  |  |
+| `:versions [item]` | Shows the earlier versions of a file or folder from restore points and File History, with Open, Copy to and Restore. With no item, shows the versions of the tab's folder. Ctrl+Z undoes a restore. |  | tool view |
+| `:recycle [folder]` | Shows the items in the Recycle Bin with their original folder and delete date. With a folder, shows only the items deleted from it. The sidebar has a Recycle Bin row for it. |  | tool view |
 | `:recycle restore` | Puts the selected items of the Recycle Bin view back in their original folders. Ctrl+Z undoes it. |  |  |
-| `:recycle delete` | Deletes the selected items of the Recycle Bin view for good, after it asks you. |  |  |
-| `:recycle empty` | Deletes all the items that the Recycle Bin view shows for good, after it asks you. |  |  |
-| `:keep [items]` | Keeps the selected files of a cloud folder (OneDrive and others) on this PC. |  |  |
+| `:recycle delete` | Permanently deletes the selected items of the Recycle Bin view. Asks first. |  |  |
+| `:recycle empty` | Permanently deletes all the items that the Recycle Bin view shows. Asks first. |  |  |
+| `:keep [items]` | Keeps the selected files of a cloud folder, such as OneDrive, on this PC. |  |  |
 | `:free [items]` | Removes the local copy of the selected files of a cloud folder. They stay online. |  |  |
 | `:workspace save [name...]` | Saves the open tabs, the split view and the panes as a workspace. With no name, it opens the Workspaces sheet. |  |  |
 | `:workspace open [name...]` | Saves the workspace that is open, then opens the tabs of the workspace you name. Ctrl+Shift+T opens the tabs of before. |  |  |
-| `:workspace delete <name...>` | Deletes a saved workspace. Its folders and files do not change. |  |  |
+| `:workspace delete <name...>` | Deletes a saved workspace. Its folders and files don't change. |  |  |
 | `:workspace show` | Shows the Workspaces sheet, with Open, Delete and Save. |  |  |
 | `:plugin show` | Shows the plugins and their state, with Review and Turn off. |  |  |
-| `:plugin review [plugin]` | Shows what a plugin adds and its files, with Trust this version, Trust the publisher and Keep off. With no name, the first plugin that needs a review. |  |  |
+| `:plugin review [plugin]` | Shows what a plugin adds and its files, with Trust this version, Trust the publisher and Keep off. With no name, the shows the first plugin that needs a review. |  |  |
 | `:plugin off <plugin>` | Turns off a plugin until you review it again. |  |  |
 | `:plugin reload` | Reads the plugin folder again. A change in the folder also reads it again. |  |  |
 | `:plugin folder` | Opens the plugin folder in a new tab. |  |  |

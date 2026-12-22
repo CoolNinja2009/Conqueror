@@ -232,7 +232,7 @@ static void tree_rows(const wchar_t *path, int depth, Tab *t, bool can_select) {
     if (n == 0 && st == SIDE_TREE_LOADING) {
         bare_row(.width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 2 + indent + 12 + 10 + 18 + 10 },
                  .align = BARE_CENTER) {
-            bare_text("Loading...", .font = app.font, .size = L.font, .nowrap = true, .color = L.faint);
+            bare_text("Loading\xE2\x80\xA6", .font = app.font, .size = L.font, .nowrap = true, .color = L.faint);
         }
         return;
     }

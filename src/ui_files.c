@@ -232,8 +232,8 @@ static bool archive_state(Tab *t, const FsSnap *s) {
         state_card(IC_WARN, "Can't open this archive", detail, &action, "Retry", "Close");
         break;
     case PLAT_ERR_MOD_NOT_FOUND:
-        state_card(IC_WARN, "Archive engine missing", "The 7-Zip engine isn't installed with this copy of Conqueror. "
-                   "Install Conqueror again, then try again.", &action, "Retry", "Close");
+        state_card(IC_WARN, "Archive engine missing", "7-Zip is missing from this copy of Conqueror. "
+                   "Install Conqueror again.", &action, "Retry", "Close");
         break;
     case PLAT_ERR_PROCESS_ABORTED:
         snprintf(detail, sizeof detail, "7-Zip stopped while reading \"%s\". Try again.", name);
@@ -278,7 +278,7 @@ static bool folder_state(Tab *t) {
     }
     if (t->kind == LOC_HOME && !searching) {   /* Home has no folder of its own to show meanwhile */
         if (tab_search_pending(t)) searching_dots("Searching selected folders");
-        else state_card(IC_SEARCH, "Search selected folders", "Type part of a name, or use filters like ext:pdf or size:>10mb.",
+        else state_card(IC_SEARCH, "Search selected folders", "Enter part of a name, or use filters like ext:pdf or size:>10mb.",
                         &action, NULL, NULL);
         return true;
     }
@@ -339,7 +339,7 @@ static bool folder_state(Tab *t) {
         if (action) action += 10;
         break;
     case FS_FAILED:
-        snprintf(detail, sizeof detail, "Windows reported error %u while reading it.", s->error);
+        snprintf(detail, sizeof detail, "Windows couldn't read it (error %u).", s->error);
         state_card(IC_WARN, "This folder couldn't be read", detail, &action, "Try again", "Go up");
         break;
     case FS_READY:

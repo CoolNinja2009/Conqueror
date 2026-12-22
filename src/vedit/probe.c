@@ -75,14 +75,14 @@ static void text_add(void *user, const char *b, int n) {
 bool vedit_probe_source(const wchar_t *ffprobe, const wchar_t *path, VeditSource *out, volatile long *stop,
                         char *err, int cap) {
     set_err(err, cap, "");
-    if (!ffprobe || !ffprobe[0]) { set_err(err, cap, "Conqueror did not find ffmpeg."); return false; }
-    if (!path || !path[0] || wcslen(path) >= VEDIT_PATH) { set_err(err, cap, "Conqueror could not read this video."); return false; }
+    if (!ffprobe || !ffprobe[0]) { set_err(err, cap, "ffmpeg wasn't found."); return false; }
+    if (!path || !path[0] || wcslen(path) >= VEDIT_PATH) { set_err(err, cap, "Couldn't read this video."); return false; }
 
     wchar_t api[VEDIT_PATH + 8];
     path_for_api(api, COUNT(api), path);
     PlatStat st;
     if (!plat_stat(api, &st) || (st.attrs & PLAT_ATTR_DIRECTORY)) {
-        set_err(err, cap, "Conqueror could not read this video.");
+        set_err(err, cap, "Couldn't read this video.");
         return false;
     }
 
@@ -98,11 +98,11 @@ bool vedit_probe_source(const wchar_t *ffprobe, const wchar_t *path, VeditSource
     int rc = vedit_run(ffprobe, argv, COUNT(argv), NULL, text_add, &t, stop, tail, (int)sizeof tail);
     bool ok = false;
     if (rc != 0 || t.bad || !t.p) {
-        set_err(err, cap, "Conqueror could not read this video.");
+        set_err(err, cap, "Couldn't read this video.");
     } else if (!vedit_parse_source(t.p, out)) {
         set_err(err, cap, "This file has no video.");
     } else if (out->duration_us <= 0) {
-        set_err(err, cap, "Conqueror could not read this video.");
+        set_err(err, cap, "Couldn't read this video.");
     } else {
         wcscpy(out->path, path);
         out->size = st.size;

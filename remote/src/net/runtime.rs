@@ -322,7 +322,7 @@ impl Shared {
     pub fn cancel_transfer(&self, id: u32) -> bool {
         if let Some(h) = self.transfers.lock().unwrap().remove(&id) {
             h.abort();
-            self.emit(NetEvent { kind: proto::EV_TRANSFER_DONE, id, text: "Cancelled.".into(), ..Default::default() });
+            self.emit(NetEvent { kind: proto::EV_TRANSFER_DONE, id, text: "Canceled.".into(), ..Default::default() });
             return true;
         }
         self.answer(id, false)
@@ -624,7 +624,7 @@ async fn incoming(sh: Arc<Shared>, stream: TcpStream, addr: SocketAddr) {
         wire::P_PAIR => {
             if sh.me.visibility == identity::VIS_HIDDEN && sh.book.lock().unwrap().by_key(&shook.remote_key).is_none() {
                 let mut link = shook.link;
-                let _ = link.send(&Msg::Error { text: "This computer does not accept pairing now.".into() }).await;
+                let _ = link.send(&Msg::Error { text: "This computer isn't accepting pairing.".into() }).await;
                 return;
             }
             pair(sh, shook, device, name, false).await
@@ -683,7 +683,7 @@ async fn probe_saved(sh: Arc<Shared>) {
 
 /// Starts a pairing with a peer that discovery found. Its result comes as EV_PAIR_CODE and EV_PAIR_DONE.
 pub fn start_pair(sh: &Arc<Shared>, device: [u8; 16]) -> Result<(), String> {
-    let (addr, _) = sh.address_of(&device).ok_or("This computer is not on the network now.")?;
+    let (addr, _) = sh.address_of(&device).ok_or("This computer isn't on the network.")?;
     let s = sh.clone();
     tokio::spawn(async move {
         let fail = |text: String| NetEvent { kind: proto::EV_PAIR_DONE, device: dev_hex(&device), text, flags: proto::PF_MINE, ..Default::default() };
@@ -863,7 +863,7 @@ pub fn start_send(sh: &Arc<Shared>, device: [u8; 16], paths: &[String]) -> Resul
         return Err(too_many());
     }
     let files = collect(paths)?;
-    let (addr, _) = sh.address_of(&device).ok_or_else(|| format!("{} is not on the network now.", peer.name))?;
+    let (addr, _) = sh.address_of(&device).ok_or_else(|| format!("{} isn't on the network.", peer.name))?;
     let id = sh.id();
     let s = sh.clone();
     let task = tokio::spawn(async move {

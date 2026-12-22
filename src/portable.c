@@ -130,18 +130,18 @@ bool portable_set(bool want, char *why, int cap) {
     wchar_t marker[PLAT_PATH_MAX], data[PLAT_PATH_MAX];
     if (!exe_dir[0] || !path_join(marker, PLAT_PATH_MAX, exe_dir, PORTABLE_MARKER) ||
         !path_join(data, PLAT_PATH_MAX, exe_dir, PORTABLE_DATA)) {
-        if (why) snprintf(why, (size_t)cap, "Conqueror can't find its own folder.");
+        if (why) snprintf(why, (size_t)cap, "Couldn't find the Conqueror folder.");
         return false;
     }
     if (!want) {
         if (plat_attrs(marker) == PLAT_ATTR_INVALID || plat_delete_file(marker)) return true;
-        if (why) snprintf(why, (size_t)cap, "Conqueror can't change its own folder. Remove the file Conqueror.portable.");
+        if (why) snprintf(why, (size_t)cap, "Couldn't change the Conqueror folder. Remove the file Conqueror.portable.");
         return false;
     }
     if (plat_attrs(marker) == PLAT_ATTR_INVALID) {
         PlatFile *f = plat_file_open(marker, PLAT_OPEN_WRITE | PLAT_CREATE_NEW);
         if (!f) {
-            if (why) snprintf(why, (size_t)cap, "Conqueror can't write in its own folder. Put it in a folder that you can change.");
+            if (why) snprintf(why, (size_t)cap, "Couldn't write to the Conqueror folder. Move Conqueror to a folder that you can change.");
             return false;
         }
         static const char text[] = "Conqueror keeps its state in the folder ConquerorData next to this file.\r\n";
@@ -152,7 +152,7 @@ bool portable_set(bool want, char *why, int cap) {
     PlatErr e = plat_make_dirs(data);
     if (e && e != PLAT_ERR_ALREADY_EXISTS) {
         plat_delete_file(marker);
-        if (why) snprintf(why, (size_t)cap, "Conqueror can't make the folder ConquerorData.");
+        if (why) snprintf(why, (size_t)cap, "Couldn't create the folder ConquerorData.");
         return false;
     }
     if (!on) copy_state(data);

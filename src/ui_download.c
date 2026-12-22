@@ -305,8 +305,8 @@ static const char *state_text(const RemoteDlEvent *e) {
     case REMOTE_DL_CHECKING: return "Checking the link";
     case REMOTE_DL_QUEUED:
         if (D.have_all && (e->kind == REMOTE_DLK_FILE || e->kind == REMOTE_DLK_TORRENT) && !(D.all.flags & REMOTE_DLT_ARIA2))
-            return "Waits for aria2";
-        if (D.have_all && e->kind == REMOTE_DLK_VIDEO && !(D.all.flags & REMOTE_DLT_YTDLP)) return "Waits for yt-dlp";
+            return "Waiting for aria2";
+        if (D.have_all && e->kind == REMOTE_DLK_VIDEO && !(D.all.flags & REMOTE_DLT_YTDLP)) return "Waiting for yt-dlp";
         return "Waiting";
     case REMOTE_DL_ACTIVE:
         if (e->kind == REMOTE_DLK_TORRENT && !e->total) return "Getting the torrent data";
@@ -401,7 +401,7 @@ static void finished(const RemoteDlEvent *e) {
         const wchar_t *p = path;
         ui_net_send(e->send_to, &p, 1);
     } else if (!D.shown) {
-        app_toast("Downloaded \"%s\".%s", e->name, (e->flags & REMOTE_DLF_NO_MARK) ? " The disk did not take the mark of the internet." : "");
+        app_toast("Downloaded \"%s\".%s", e->name, (e->flags & REMOTE_DLF_NO_MARK) ? " Windows couldn't mark this file as downloaded from the internet." : "");
     }
 }
 
@@ -477,10 +477,10 @@ void ui_download_frame(void) {
         done = d->next;
         switch (d->kind) {
         case J_ADD:
-            if (d->rc != REMOTE_OK) app_toast("Conqueror could not add the download. %s", d->msg);
+            if (d->rc != REMOTE_OK) app_toast("Couldn't add the download. %s", d->msg);
             else {
                 if (d->show_choose) D.choose_next = d->id;
-                if (!D.shown) app_toast("Download queued. Type :download ui show to see progress.");
+                if (!D.shown) app_toast("Download queued. Enter :download ui show to see progress.");
                 D.sel = d->id;
             }
             break;
@@ -518,8 +518,8 @@ void ui_download_frame(void) {
         plat_proc_exit_code(D.install, &code);
         plat_proc_free(D.install);
         D.install = NULL;
-        if (code) app_toast("winget stopped before %s was installed (code %lu). Its window said why.", D.install_name, (unsigned long)code);
-        else app_toast("%s is installed. The downloads that wait for it start in a few seconds.", D.install_name);
+        if (code) app_toast("winget stopped before it installed %s (code %lu).", D.install_name, (unsigned long)code);
+        else app_toast("%s is installed. Downloads waiting for it start in a few seconds.", D.install_name);
     }
 }
 
@@ -595,7 +595,7 @@ static bool add(const char *url, const char *folder, uint32_t flags, uint64_t at
     char dir[1024];
     if (folder && folder[0]) snprintf(dir, sizeof dir, "%s", folder);
     else default_folder(dir, sizeof dir);
-    if (!dir[0]) { app_toast("Conqueror can not find the Downloads folder. Type a folder."); return false; }
+    if (!dir[0]) { app_toast("Couldn't find your Downloads folder. Enter a folder."); return false; }
     Job *j = calloc(1, sizeof *j);
     if (!j) return false;
     j->kind = J_ADD;
@@ -659,7 +659,7 @@ static unsigned wait_install(void *arg) {
 }
 
 static void install(const char *name, const wchar_t *id) {
-    if (D.install) { app_toast("winget installs %s now. Wait until it ends.", D.install_name); return; }
+    if (D.install) { app_toast("winget is installing %s. Wait until it finishes.", D.install_name); return; }
     wchar_t cmd[256];
     swprintf(cmd, 256, L"winget.exe install --exact --id %ls --source winget", id);
     PlatProcSpec spec = { .cmdline = cmd, .flags = PLAT_PROC_NEW_CONSOLE };
@@ -673,7 +673,7 @@ static void install(const char *name, const wchar_t *id) {
     D.install_name = name;
     plat_atomic_set(&D.install_done, 0);
     plat_thread_detach(wait_install, p);
-    app_toast("winget installs %s in its own window. Answer it there if it asks anything.", name);
+    app_toast("winget is installing %s in its own window. Answer any questions there.", name);
 }
 
 /* ---- commands ------------------------------------------------------------------------------------------------- */
@@ -698,7 +698,7 @@ bool ui_download_run(int id, Tab *t, const char *const *argv, int argc) {
         if (folder) {
             wchar_t w[PLAT_PATH_MAX];
             if (w_from_u8(w, PLAT_PATH_MAX, folder, -1) <= 0 || !(plat_attrs(w) != PLAT_ATTR_INVALID && (plat_attrs(w) & PLAT_ATTR_DIRECTORY))) {
-                app_toast("The folder \"%s\" does not exist.", folder);
+                app_toast("The folder \"%s\" doesn't exist.", folder);
                 return false;
             }
         }
@@ -712,7 +712,7 @@ bool ui_download_run(int id, Tab *t, const char *const *argv, int argc) {
     case UC_DOWNLOAD_RESUME: ctrl(0, REMOTE_DLO_RESUME, 0); return true;
     case UC_DOWNLOAD_LIMIT: {
         int64_t v = argc ? parse_speed(argv[0]) : 0;
-        if (v < 0) { app_toast("Type a speed, for example 500K or 2M. 0 removes the limit."); return false; }
+        if (v < 0) { app_toast("Enter a speed, such as 500K or 2M. Enter 0 to remove the limit."); return false; }
         db_set_int("download.down", v);
         send_settings();
         if (v) {
@@ -1037,8 +1037,8 @@ static void general(const RemoteDlEvent *e) {
     if (e->limit) { fmt_speed(e->limit, a, sizeof a); kv("Speed limit", a, L.text); }
     if (e->send_to[0]) kv("Send to", ui_net_peer_name(e->send_to), L.text);
     if (e->state == REMOTE_DL_FINISHED || e->state == REMOTE_DL_SEEDING)
-        kv("Mark", (e->flags & REMOTE_DLF_NO_MARK) ? "The disk did not take the mark of the internet." :
-                   "The files have the mark of the internet. Windows asks before it runs them.", L.text);
+        kv("Mark", (e->flags & REMOTE_DLF_NO_MARK) ? "Windows couldn't mark this file as downloaded from the internet." :
+                   "Windows marked the files as downloaded from the internet and asks before it runs them.", L.text);
     if (e->error[0]) kv("Error", e->error, L.danger);
 }
 
@@ -1147,7 +1147,7 @@ static bool queue_action(int id) {
     if (copy) {
         wchar_t w[2048];
         if (w_from_u8(w, 2048, copy, -1) <= 0 || !plat_shell_clip_text(w)) {
-            app_toast("Could not copy. Try again.");
+            app_toast("Couldn't copy. Try again.");
             return false;
         }
         app_toast("Copied to the clipboard.");
@@ -1249,7 +1249,7 @@ static void detail_pane(void) {
         bare_column(.width = BARE_GROW, .height = BARE_GROW, .gap = 2) {
             if (!e) {
                 small(D.count ? "Select a download to see its details." :
-                      "No downloads. Select Add, or type :download and a link in the address bar.", L.muted);
+                      "No downloads. Select Add, or enter :download and a link in the address bar.", L.muted);
             } else {
                 actions(e);
                 if ((D.detail_tab == 2 || D.detail_tab == 3) && e->kind != REMOTE_DLK_TORRENT) D.detail_tab = 0;
@@ -1345,7 +1345,7 @@ static void workspace_body(void) {
             bare_column(.width = BARE_GROW, .pad = { 40, 20, 20, 20 }, .gap = 8, .align = BARE_CENTER) {
                 ui_icon(IC_DOWNLOAD, 32, L.muted);
                 text(Q.started && !D.have_all ? "Starting\xE2\x80\xA6" : "No downloads", L.muted, 0);
-                small("Add links of files, torrents, magnet links and video pages. A page shows the links that it has.", L.muted);
+                small("Add links to files, torrents, magnets or video pages. For a web page, you can choose from its links.", L.muted);
             }
         }
     }
@@ -1474,8 +1474,8 @@ static BareState field(BareId id, char *buf, int cap, const char *lbl, const cha
 
 static bool submit_add(void) {
     int64_t at = parse_clock(S.start), lim = parse_speed(S.limit);
-    if (at < 0) { snprintf(S.error, sizeof S.error, "Type the start time as HH:MM, for example 23:30."); return false; }
-    if (lim < 0) { snprintf(S.error, sizeof S.error, "Type the speed limit in KB/s, for example 500, or 2M."); return false; }
+    if (at < 0) { snprintf(S.error, sizeof S.error, "Enter the start time as HH:MM, for example 23:30."); return false; }
+    if (lim < 0) { snprintf(S.error, sizeof S.error, "Enter the speed limit in KB/s, such as 500, or 2M."); return false; }
     char dev[40] = "";
     if (S.peer[0]) {
         const char *d = ui_net_peer_device(S.peer);
@@ -1485,7 +1485,7 @@ static bool submit_add(void) {
     wchar_t w[PLAT_PATH_MAX];
     uint32_t a = 0;
     if (w_from_u8(w, PLAT_PATH_MAX, S.folder, -1) <= 0 || (a = plat_attrs(w)) == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) {
-        snprintf(S.error, sizeof S.error, "The folder does not exist.");
+        snprintf(S.error, sizeof S.error, "That folder doesn't exist.");
         return false;
     }
     /* Links separated by spaces or line ends: each one is a download. */
@@ -1499,7 +1499,7 @@ static bool submit_add(void) {
             added++;
     }
     free(copy);
-    if (!added) { snprintf(S.error, sizeof S.error, "Type a link."); return false; }
+    if (!added) { snprintf(S.error, sizeof S.error, "Enter a link."); return false; }
     db_set_text("download.folder", S.folder);
     return true;
 }
@@ -1508,7 +1508,7 @@ static void add_sheet(void) {
     if (escape) { sheet_close(); return; }
     SHEET("dl_add_sheet", "Add a download", 560) {
         title_row(IC_DOWNLOAD, "Add a download");
-        label("Links (separate them with spaces): http, https, ftp, magnet, a .torrent file, or a video page");
+        label("http, https, ftp, magnet, .torrent or video page links, separated by spaces");
         if (S.focus) { S.focus = false; bare_focus(BARE_ID("dl_add_url")); }
         BareState fu = field(BARE_ID("dl_add_url"), S.url, sizeof S.url, "Links", "https://example.com/file.zip", S.error[0] != 0);
         if (fu.changed) S.error[0] = 0;
@@ -1516,17 +1516,17 @@ static void add_sheet(void) {
         field(BARE_ID("dl_add_folder"), S.folder, sizeof S.folder, "Folder", "", false);
         bare_row(.width = BARE_GROW, .gap = 10) {
             bare_column(.width = BARE_GROW, .gap = 4) {
-                label("Start at (HH:MM, empty: now)");
+                label("Start time in HH:MM (empty to start right away)");
                 field(BARE_ID("dl_add_start"), S.start, sizeof S.start, "Start at", "now", false);
             }
             bare_column(.width = BARE_GROW, .gap = 4) {
-                label("Speed limit (KB/s, empty: none)");
+                label("Speed limit in KB/s (empty for none)");
                 field(BARE_ID("dl_add_limit"), S.limit, sizeof S.limit, "Speed limit", "none", false);
             }
         }
-        label("Send to a paired computer at the end (its name, empty: no)");
+        label("Send to a paired computer when done (enter its name, or leave empty)");
         field(BARE_ID("dl_add_peer"), S.peer, sizeof S.peer, "Send to", "", false);
-        check_row(BARE_ID("dl_add_audio"), "Video pages: keep the sound only", &S.audio);
+        check_row(BARE_ID("dl_add_audio"), "For video pages, keep only the sound", &S.audio);
         check_row(BARE_ID("dl_add_paused"), "Add paused", &S.paused);
         if (S.error[0]) para(S.error, L.danger);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
@@ -1586,7 +1586,7 @@ static void choose_sheet(void) {
     SHEET("dl_choose_sheet", "Select links", 660) {
         title_row(IC_LIST, "Select links");
         char line[2300];
-        snprintf(line, sizeof line, "Conqueror knows no video on %s. Select the links of the page to download.", e ? e->url : "the page");
+        snprintf(line, sizeof line, "No video found on %s. Select the links to download.", e ? e->url : "the page");
         para(line, L.muted);
         int picked = 0;
         for (int i = 0; i < S.link_count; i++) picked += S.pick[i];
@@ -1635,10 +1635,10 @@ static void limits_sheet(void) {
     if (escape) { sheet_close(); return; }
     SHEET("dl_limits_sheet", "Speed limits", 440) {
         title_row(IC_SPEED, "Speed limits");
-        label("Download limit of all downloads (KB/s, empty: none)");
+        label("Download limit for all downloads, in KB/s (empty for none)");
         if (S.focus) { S.focus = false; bare_focus(BARE_ID("dl_lim_down")); }
         field(BARE_ID("dl_lim_down"), S.down, sizeof S.down, "Download limit", "none", false);
-        label("Upload limit of all downloads (KB/s, empty: none)");
+        label("Upload limit for all downloads, in KB/s (empty for none)");
         field(BARE_ID("dl_lim_up"), S.up, sizeof S.up, "Upload limit", "none", false);
         label("Downloads at the same time (1 to 20)");
         field(BARE_ID("dl_lim_active"), S.active, sizeof S.active, "Downloads at the same time", "3", false);
@@ -1650,8 +1650,8 @@ static void limits_sheet(void) {
             else if (ok) {
                 int64_t dn = parse_speed(S.down), up = parse_speed(S.up);
                 int act = atoi(S.active);
-                if (dn < 0 || up < 0) snprintf(S.error, sizeof S.error, "Type a speed in KB/s, for example 500, or 2M.");
-                else if (act < 1 || act > 20) snprintf(S.error, sizeof S.error, "Type a number from 1 to 20.");
+                if (dn < 0 || up < 0) snprintf(S.error, sizeof S.error, "Enter a speed in KB/s, such as 500, or 2M.");
+                else if (act < 1 || act > 20) snprintf(S.error, sizeof S.error, "Enter a number from 1 to 20.");
                 else {
                     db_set_int("download.down", dn);
                     db_set_int("download.up", up);
@@ -1671,10 +1671,10 @@ static void schedule_sheet(void) {
     SHEET("dl_sched_sheet", "Start time and speed limit", 440) {
         title_row(IC_CLOCK, "Start time and speed limit");
         small(e->name, L.muted);
-        label("Start at (HH:MM, empty: no change)");
+        label("Start time in HH:MM (empty for no change)");
         if (S.focus) { S.focus = false; bare_focus(BARE_ID("dl_sch_start")); }
         field(BARE_ID("dl_sch_start"), S.start, sizeof S.start, "Start at", "", false);
-        label("Speed limit of this download (KB/s, empty: none)");
+        label("Speed limit for this download, in KB/s (empty for none)");
         field(BARE_ID("dl_sch_limit"), S.limit, sizeof S.limit, "Speed limit", "none", false);
         if (S.error[0]) para(S.error, L.danger);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
@@ -1683,8 +1683,8 @@ static void schedule_sheet(void) {
             if (cancel) sheet_close();
             else if (ok) {
                 int64_t at = parse_clock(S.start), lim = parse_speed(S.limit);
-                if (at < 0) snprintf(S.error, sizeof S.error, "Type the start time as HH:MM, for example 23:30.");
-                else if (lim < 0) snprintf(S.error, sizeof S.error, "Type a speed in KB/s, for example 500, or 2M.");
+                if (at < 0) snprintf(S.error, sizeof S.error, "Enter the start time as HH:MM, for example 23:30.");
+                else if (lim < 0) snprintf(S.error, sizeof S.error, "Enter a speed in KB/s, such as 500, or 2M.");
                 else {
                     if ((uint64_t)lim != e->limit) ctrl(e->id, REMOTE_DLO_LIMIT, (uint64_t)lim);
                     if (at > 0) ctrl(e->id, REMOTE_DLO_SCHEDULE, (uint64_t)at);
@@ -1704,7 +1704,7 @@ static void remove_sheet(void) {
         title_row(IC_DELETE, "Remove the download");
         char line[800];
         snprintf(line, sizeof line, "Remove \"%s\" from the list?%s", e->name[0] ? e->name : e->url,
-                 e->state == REMOTE_DL_FINISHED ? "" : " The download stops. The part that is on the disk stays.");
+                 e->state == REMOTE_DL_FINISHED ? "" : " The download stops, and the part already on disk stays.");
         para(line, L.muted);
         if (can_delete) check_row(BARE_ID("dl_rm_files"), "Also put the downloaded files in the Recycle Bin", &S.audio);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {

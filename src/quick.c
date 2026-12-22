@@ -206,7 +206,7 @@ bool quick_field_value(const QkField *f, const char *in, char *out, int cap, con
     }
     case QK_T_YEAR: {
         int n = (int)strlen(t);
-        if (n != 4 || !all_digits(t, 4) || atoi(t) < 1000) { *why = "Type a year with four digits, for example 1999."; return false; }
+        if (n != 4 || !all_digits(t, 4) || atoi(t) < 1000) { *why = "Enter a year with four digits, for example 1999."; return false; }
         snprintf(out, (size_t)cap, "%d", atoi(t));
         return true;
     }
@@ -215,13 +215,13 @@ bool quick_field_value(const QkField *f, const char *in, char *out, int cap, con
         while (isdigit((unsigned char)t[n])) n++;
         bool tail = t[n] == 0 || (t[n] == '/' && all_digits(t + n + 1, (int)strlen(t + n + 1)));
         int v = n > 0 && n <= 4 ? atoi(t) : 0;
-        if (!tail || v < 1) { *why = "Type a number from 1 to 9999, for example 3 or 3/12."; return false; }
+        if (!tail || v < 1) { *why = "Enter a number from 1 to 9999, for example 3 or 3/12."; return false; }
         snprintf(out, (size_t)cap, "%d", v);
         return true;
     }
     case QK_T_RATING: {
         static const int raw[] = { 0, 1, 25, 50, 75, 99 };
-        if (strlen(t) != 1 || t[0] < '0' || t[0] > '5') { *why = "Type a rating from 0 to 5 stars."; return false; }
+        if (strlen(t) != 1 || t[0] < '0' || t[0] > '5') { *why = "Enter a rating from 0 to 5 stars."; return false; }
         int stars = t[0] - '0';
         if (stars) snprintf(out, (size_t)cap, "%d", raw[stars]);   /* 0 stars: no rating (empty) */
         return true;
@@ -229,7 +229,7 @@ bool quick_field_value(const QkField *f, const char *in, char *out, int cap, con
     case QK_T_DATE:
         if (!parse_date(t, out, cap)) {
             out[0] = 0;
-            *why = "Type a date as YYYY-MM-DD, or YYYY-MM-DD HH:MM.";
+            *why = "Enter a date as YYYY-MM-DD, or YYYY-MM-DD HH:MM.";
             return false;
         }
         return true;

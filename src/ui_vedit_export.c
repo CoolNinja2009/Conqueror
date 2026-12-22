@@ -30,11 +30,11 @@
 
 /* ---- wording (docs/notes/m13-wording.md, section "Export") ------------------------------------------------------- */
 
-static const char *const T_START = "Conqueror starts the export.";
-static const char *const T_CHECK = "Conqueror checks the new video.";
+static const char *const T_START = "Starting the export\xE2\x80\xA6";
+static const char *const T_CHECK = "Checking the new video\xE2\x80\xA6";
 static const char *const T_STARTED = "The export started.";
-static const char *const T_FULL = "Eight exports wait. Wait for one to end.";
-static const char *const T_NONE = "No export runs.";
+static const char *const T_FULL = "Eight exports are waiting. Wait for one to finish.";
+static const char *const T_NONE = "No export is running.";
 static const char *const T_FAILED = "The export failed. No file was made.";
 static const char *const T_STOPPED = "The export stopped. No file was made.";
 static const char *const T_LABEL = "Video export";
@@ -113,8 +113,8 @@ static void rec_frame(void) {
     char name[256];
     snprintf(name, sizeof name, "%s", Q.rec_name);
     plat_unlock(&Q.rec_lock);
-    if (published) app_toast("Conqueror finished an export that was cut off: %s.", name);
-    else if (cleaned) app_toast("Conqueror removed the temporary files of an export that was cut off.");
+    if (published) app_toast("Finished an interrupted export: %s.", name);
+    else if (cleaned) app_toast("Removed the temporary files of an interrupted export.");
 }
 
 void vx_init(void) {
@@ -188,8 +188,8 @@ bool vx_enqueue(VeditPlan *plan, bool replace, const wchar_t *ffprobe) {
     Q.nwait++;
     start_next();
     if (before == 0) app_toast("%s", T_STARTED);   /* or in a moment, when the recovery ends */
-    else if (before == 1) app_toast("The export waits for 1 other export.");
-    else app_toast("The export waits for %d other exports.", before);
+    else if (before == 1) app_toast("The export starts after 1 other export.");
+    else app_toast("The export starts after %d other exports.", before);
     app_wake();
     return true;
 }
@@ -233,7 +233,7 @@ static void finish(VeditExportState s, const VeditResult *r) {
     char name[256] = "";
     if (r->done_path[0]) u8_from_w(name, sizeof name, path_leaf(r->done_path), -1);
     if (s == VEDIT_EXPORT_DONE && r->replaced && r->original_deleted) {
-        app_toast("Replaced %s. The original was too large for the Recycle Bin, and it was deleted.", name);
+        app_toast("Replaced %s. The original was too large for the Recycle Bin, so it was deleted permanently.", name);
     } else if (s == VEDIT_EXPORT_DONE && r->replaced && r->recycled[0]) {
         ui_undo_replace(r->done_path, r->recycled, name);
         app_toast("Replaced %s. The original is in the Recycle Bin.", name);
@@ -318,13 +318,13 @@ static void progress_line(char *out, int cap) {
     int n = snprintf(out, (size_t)cap, "%s of %s", done, total);
     if (n < 0 || n >= cap) return;
     if (Q.prog.speed > 0) {
-        int m = snprintf(out + n, (size_t)(cap - n), " \xC2\xB7 %.1f\xC3\x97", Q.prog.speed);
+        int m = snprintf(out + n, (size_t)(cap - n), "  \xC2\xB7  %.1f\xC3\x97", Q.prog.speed);
         if (m > 0 && m < cap - n) n += m;
     }
     if (Q.prog.left_us >= 0) {
         char left[32];
         vedit_fmt_time(left, sizeof left, (Q.prog.left_us + 999999) / 1000000 * 1000000);
-        snprintf(out + n, (size_t)(cap - n), " \xC2\xB7 About %s left", left);
+        snprintf(out + n, (size_t)(cap - n), "  \xC2\xB7  About %s left", left);
     }
 }
 
@@ -391,11 +391,11 @@ void ui_vedit_panel(void) {
             bar(CARD_W - 2 * 16, title);
             int more = Q.x ? Q.nwait : Q.nwait - 1;
             bare_row(.width = BARE_GROW, .align = BARE_CENTER) {
-                if (more == 1) bare_text("1 more export waits.", .font = app.font, .size = 12.5f, .color = L.muted,
+                if (more == 1) bare_text("1 more export is waiting.", .font = app.font, .size = 12.5f, .color = L.muted,
                                          .shadow = L.text_shadow);
                 else if (more > 1) {
                     char q[64];
-                    snprintf(q, sizeof q, "%d more exports wait.", more);
+                    snprintf(q, sizeof q, "%d more exports are waiting.", more);
                     bare_text(q, .font = app.font, .size = 12.5f, .color = L.muted, .shadow = L.text_shadow);
                 }
                 bare_box(.width = BARE_GROW);

@@ -111,7 +111,7 @@ bool plugins_parse_manifest(const char *text, size_t len, Plugin *p, char *err, 
     JsonNode *root = json_parse(text, len);
     if (!root || root->type != JSON_OBJECT) {
         json_free(root);
-        say(err, cap, "%s", "The file plugin.json is not valid JSON.");
+        say(err, cap, "%s", "The file plugin.json isn't valid JSON.");
         return false;
     }
     bool ok = false, bad = false;
@@ -140,7 +140,7 @@ bool plugins_parse_manifest(const char *text, size_t len, Plugin *p, char *err, 
         const char *w = json_get_str(c, "word");
         if (!word_ok(w)) { say(err, cap, "%s", "A command word must have 1 to 32 characters a-z, 0-9 and -."); goto done; }
         for (int k = 0; k < p->ncmd; k++)
-            if (!strcmp(p->cmd[k].word, w)) { say(err, cap, "The command word \"%s\" is there two times.", w); goto done; }
+            if (!strcmp(p->cmd[k].word, w)) { say(err, cap, "The command word \"%s\" appears twice.", w); goto done; }
         snprintf(pc->word, sizeof pc->word, "%s", w);
         if (!copy_field(pc->label, sizeof pc->label, json_get_str(c, "label"), true) ||
             !copy_field(pc->help, sizeof pc->help, json_get_str(c, "help"), false)) {
@@ -201,7 +201,7 @@ bool plugins_parse_manifest(const char *text, size_t len, Plugin *p, char *err, 
         p->nside++;
     }
     if (!p->ncmd && !p->ncol && !p->nprev && !p->nside) {
-        say(err, cap, "%s", "The plugin adds nothing: it has no commands, columns, previewers or sidebar sections.");
+        say(err, cap, "%s", "The plugin adds nothing. It has no commands, columns, previewers or sidebar sections.");
         goto done;
     }
     ok = true;
@@ -523,7 +523,7 @@ static void read_plugin(const wchar_t *dir, Plugin *p, bool (*taken)(const char 
         if (!text) {
             if (p->state != PLUGIN_ERROR) {
                 p->state = PLUGIN_ERROR;
-                snprintf(p->error, sizeof p->error, big ? "The file %s is too big." : "Conqueror can't read the file %s.", name);
+                snprintf(p->error, sizeof p->error, big ? "The file %s is too big." : "Couldn't read the file %s.", name);
             }
             continue;
         }
@@ -545,7 +545,7 @@ static void read_plugin(const wchar_t *dir, Plugin *p, bool (*taken)(const char 
     qsort(p->files, (size_t)p->nfiles, sizeof p->files[0], by_lower);
     if (!plugins_digest(p->files, p->nfiles, p->digest) && p->state != PLUGIN_ERROR) {
         p->state = PLUGIN_ERROR;
-        snprintf(p->error, sizeof p->error, "Conqueror can't make the digest of the files.");
+        snprintf(p->error, sizeof p->error, "Couldn't make the digest of the files.");
     }
     if (sig) {
         p->has_sig = true;
@@ -569,7 +569,7 @@ static void read_plugin(const wchar_t *dir, Plugin *p, bool (*taken)(const char 
                                                          : p->side[i - p->ncmd - p->ncol - p->nprev].script;
         if (!has_file(p, s)) {
             p->state = PLUGIN_ERROR;
-            snprintf(p->error, sizeof p->error, "The script %s is not in the plugin folder.", s);
+            snprintf(p->error, sizeof p->error, "The script %s isn't in the plugin folder.", s);
             return;
         }
     }
@@ -580,7 +580,7 @@ static void read_plugin(const wchar_t *dir, Plugin *p, bool (*taken)(const char 
     }
     if (p->has_sig && !p->sig_ok) {
         p->state = PLUGIN_BAD_SIGNATURE;
-        snprintf(p->error, sizeof p->error, "The signature does not match the files. A file changed after the signature.");
+        snprintf(p->error, sizeof p->error, "The signature doesn't match the files. A file changed after the signature.");
     }
 }
 
@@ -672,9 +672,9 @@ bool plugins_write_sample(const wchar_t *dir, const char *id, char *why, int cap
     }
     wchar_t wid[PLUGIN_ID_MAX], sub[PLAT_PATH_MAX];
     w_from_u8(wid, PLUGIN_ID_MAX, id, -1);
-    if (!dir || !path_join(sub, PLAT_PATH_MAX, dir, wid)) { say(why, cap, "%s", "The plugins folder is not known."); return false; }
-    if (plat_attrs(sub) != PLAT_ATTR_INVALID) { say(why, cap, "The folder \"%s\" is in the plugins folder already.", id); return false; }
-    if (plat_make_dirs(sub)) { say(why, cap, "%s", "Conqueror can't make the plugin folder."); return false; }
+    if (!dir || !path_join(sub, PLAT_PATH_MAX, dir, wid)) { say(why, cap, "%s", "The plugins folder isn't known."); return false; }
+    if (plat_attrs(sub) != PLAT_ATTR_INVALID) { say(why, cap, "The folder \"%s\" is already in the plugins folder.", id); return false; }
+    if (plat_make_dirs(sub)) { say(why, cap, "%s", "Couldn't create the plugin folder."); return false; }
     char manifest[2048];
     snprintf(manifest, sizeof manifest,
              "{\n"
@@ -727,6 +727,6 @@ bool plugins_write_sample(const wchar_t *dir, const char *id, char *why, int cap
     bool ok = write_text(sub, L"plugin.json", manifest) && write_text(sub, L"count.lua", count_lua) &&
               write_text(sub, L"age.lua", age_lua) && write_text(sub, L"csv.lua", csv_lua) &&
               write_text(sub, L"places.lua", places_lua);
-    if (!ok) say(why, cap, "%s", "Conqueror can't write the files of the plugin.");
+    if (!ok) say(why, cap, "%s", "Couldn't write the plugin files.");
     return ok;
 }

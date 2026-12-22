@@ -228,7 +228,7 @@ impl Backend for Sftp {
 
     async fn rename(&self, from: &str, to: &str) -> Res<()> {
         if self.sftp.try_exists(to).await.map_err(err)? {
-            return Err(RError::new(proto::E_EXISTS, "An item with this name exists."));
+            return Err(RError::new(proto::E_EXISTS, "An item with this name already exists."));
         }
         self.sftp.rename(from, to).await.map_err(err)
     }

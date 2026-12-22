@@ -436,7 +436,7 @@ CloudState cloud_state(uint32_t attrs, bool in_root) {
 
 const char *cloud_state_name(CloudState s) {
     switch (s) {
-    case CLOUD_ONLINE: return "Online only";
+    case CLOUD_ONLINE: return "Online-only";
     case CLOUD_LOCAL: return "On this PC";
     case CLOUD_PINNED: return "Always keep on this device";
     case CLOUD_FREEING: return "Free up space: waiting for the provider";

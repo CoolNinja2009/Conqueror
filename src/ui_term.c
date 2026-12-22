@@ -153,14 +153,13 @@ static bool pty_start(void) {
     T.err[0] = 0;
     T.exited = false;
     if (!plat_pty_supported()) {
-        snprintf(T.err, sizeof T.err, "This version of Windows has no pseudo console. Windows 10 version 1809 and later "
-                                      "have it.");
+        snprintf(T.err, sizeof T.err, "The terminal needs Windows 10 version 1809 or later.");
         return false;
     }
     int cols = T.want_cols > 0 ? T.want_cols : 100, rows = T.want_rows > 0 ? T.want_rows : 20;
     if (!T.term) T.term = term_new(cols, rows, SCROLLBACK);
     else term_resize(T.term, cols, rows);
-    if (!T.term) { snprintf(T.err, sizeof T.err, "There is not enough memory for the terminal."); return false; }
+    if (!T.term) { snprintf(T.err, sizeof T.err, "There isn't enough memory for the terminal."); return false; }
     wchar_t *cmd = malloc(sizeof(wchar_t) * 4096);
     if (!cmd) return false;
     shell_cmdline(cmd, 4096);
@@ -168,7 +167,7 @@ static bool pty_start(void) {
     T.pty = plat_pty_start(cmd, T.cwd[0] ? T.cwd : NULL, cols, rows);
     free(cmd);
     if (!T.pty) {
-        snprintf(T.err, sizeof T.err, "%s did not start (error %lu).", T.shell_name, (unsigned long)plat_last_error());
+        snprintf(T.err, sizeof T.err, "%s didn't start (error %lu).", T.shell_name, (unsigned long)plat_last_error());
         return false;
     }
     T.reader = plat_thread_start(reader_main, T.pty);
@@ -229,7 +228,7 @@ static void open_pane(void) {
     load_settings();
     T.open = true;
     T.focus_next = true;
-    if (!T.pty && !pty_start()) app_toast("%s", T.err[0] ? T.err : "The terminal did not start.");
+    if (!T.pty && !pty_start()) app_toast("%s", T.err[0] ? T.err : "The terminal didn't start.");
 }
 
 static void close_pane(void) {
@@ -553,7 +552,7 @@ static void bar_button(BareId id, uint32_t icon, const char *tip, bool enabled, 
     if (ui_icon_button(id, icon, enabled, tip).clicked && fn) fn();
 }
 
-static void do_copy(void) { if (!copy_selection()) app_toast("Select text in the terminal first"); }
+static void do_copy(void) { if (!copy_selection()) app_toast("Select text in the terminal first."); }
 static void do_paste(void) { paste(); T.focus_next = true; }
 static void do_clear(void) {
     if (!T.term) return;

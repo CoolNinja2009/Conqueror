@@ -240,7 +240,7 @@ static void close_tool_user(void) {
 
 static bool open_tool(Tab *t, Tool kind) {
     if (!t || t->kind != LOC_DIR || !t->path) { app_toast("Open a folder first."); return false; }
-    if (T.phase != PH_IDLE) { app_toast("Wait for the sync to end."); return false; }
+    if (T.phase != PH_IDLE) { app_toast("Wait until the sync finishes."); return false; }
     close_tool();
     ui_clean_close();   /* the Clean screen would hide the tool */
     T.tool = kind;
@@ -310,12 +310,12 @@ static void set_str(wchar_t **dst, const wchar_t *src) {
 
 static void run_compare(void) {
     clear_results();
-    if (!work_start(TOOL_COMPARE, T.left, T.right, T.content ? CMP_CONTENT : 0)) app_toast("Conqueror could not start the compare.");
+    if (!work_start(TOOL_COMPARE, T.left, T.right, T.content ? CMP_CONTENT : 0)) app_toast("Couldn't start the comparison. Try again.");
 }
 
 static void run_dupes(void) {
     clear_results();
-    if (!work_start(TOOL_DUPES, T.root, NULL, 0)) app_toast("Conqueror could not start the search.");
+    if (!work_start(TOOL_DUPES, T.root, NULL, 0)) app_toast("Couldn't start the search. Try again.");
 }
 
 void ui_tree_changed_path(const wchar_t *path) {
@@ -329,7 +329,7 @@ void ui_tree_changed(void) {
 }
 
 static void run_map_mode(bool force_rescan) {
-    if (!T.map_dir) { close_tool(); app_toast("Conqueror could not read the folder."); return; }
+    if (!T.map_dir) { close_tool(); app_toast("Couldn't read that folder."); return; }
     T.pressed_idx = TREE_NONE;
     if (force_rescan) {
         T.tc_rev = 0;
@@ -349,7 +349,7 @@ bool ui_tools_compare(Tab *t, const wchar_t *left, const wchar_t *right) {
     if (!_wcsicmp(left, right)) { app_toast("Select two different folders."); return false; }
     uint32_t la = plat_attrs(left), ra = plat_attrs(right);
     if (la == PLAT_ATTR_INVALID || !(la & PLAT_ATTR_DIRECTORY) || ra == PLAT_ATTR_INVALID || !(ra & PLAT_ATTR_DIRECTORY)) {
-        app_toast("Conqueror can compare two folders only. One of them does not exist.");
+        app_toast("Couldn't compare. One of the folders doesn't exist.");
         return false;
     }
     if (!open_tool(t, TOOL_COMPARE)) return false;
@@ -451,14 +451,14 @@ static void take_result(void) {
     Work *w = T.w;
     if (!w || !plat_atomic_get(&w->done) || w->kind == TOOL_MAP) return;
     if (w->kind == TOOL_COMPARE) {
-        if (!w->ok) app_toast("Conqueror could not read one of the folders.");
+        if (!w->ok) app_toast("Couldn't read one of the folders.");
         T.cmp = w->cmp;
         memset(&w->cmp, 0, sizeof w->cmp);
         T.have = w->ok;
         cmp_set_mode(&T.cmp, T.mode);
         filter_rows();
     } else if (w->kind == TOOL_DUPES) {
-        if (!w->ok) app_toast("Conqueror could not read the folder.");
+        if (!w->ok) app_toast("Couldn't read that folder.");
         T.dup = w->dup;
         memset(&w->dup, 0, sizeof w->dup);
         T.have = w->ok;
@@ -490,7 +490,7 @@ static void su_free(SyncUndo *u) {
 static void su_drop(void *ctx) { su_free(ctx); }
 
 static void su_run(void *ctx) {
-    if (T.undo) { su_free(ctx); app_toast("An undo runs now. Try again when it ends."); return; }
+    if (T.undo) { su_free(ctx); app_toast("An undo is running. Try again when it finishes."); return; }
     T.undo = ctx;   /* the frame starts it when nothing else runs */
 }
 
@@ -515,7 +515,7 @@ static void sync_finish(void) {
     if (u && (u->ncopies || u->nrec)) ui_undo_custom("the sync", su_run, su_drop, u);
     else su_free(u);
     if (copied < wanted)
-        app_toast("Sync: %d of %d items copied, %d to the Recycle Bin. Items that were in the way stayed. Ctrl+Z undoes it.",
+        app_toast("Sync copied %d of %d items and moved %d to the Recycle Bin. Items in the way stayed. Ctrl+Z undoes the sync.",
                   copied, wanted, recycled);
     else app_toast("Sync done: %d items copied, %d to the Recycle Bin. Ctrl+Z undoes it.", copied, recycled);
     after_sync();
@@ -526,19 +526,19 @@ static void sync_copy(void) {
     for (int i = 0; i < T.plan.n_copy; i++) plat_make_dirs(T.plan.dst_dir[i]);   /* a folder of the other side */
     T.job = ops_transfer((const wchar_t *const *)T.plan.src, (const wchar_t *const *)T.plan.dst_dir,
                          (const wchar_t *const *)T.plan.dst_name, T.plan.n_copy, false, OPS_SKIP, plat_ui_owner(), wake_ui);
-    if (!T.job) { app_toast("Conqueror could not start the copy."); sync_finish(); return; }
+    if (!T.job) { app_toast("Couldn't start the copy. Try again."); sync_finish(); return; }
     T.phase = PH_COPY;
 }
 
 static void sync_start(void) {
     if (T.phase != PH_IDLE || !T.have) return;
-    if (!cmp_plan(&T.cmp, T.left, T.right, &T.plan)) { app_toast("Conqueror could not make the plan of the sync."); return; }
+    if (!cmp_plan(&T.cmp, T.left, T.right, &T.plan)) { app_toast("Couldn't plan the sync. Refresh both folders, then try again."); return; }
     if (!T.plan.n_copy && !T.plan.n_recycle) { cmp_plan_free(&T.plan); app_toast("Nothing to sync."); return; }
     T.su = calloc(1, sizeof *T.su);
     if (!T.su) { cmp_plan_free(&T.plan); return; }
     if (!T.plan.n_recycle) { sync_copy(); return; }
     T.job = ops_delete((const wchar_t *const *)T.plan.recycle, T.plan.n_recycle, true, plat_ui_owner(), wake_ui);
-    if (!T.job) { app_toast("Conqueror could not start the sync."); su_free(T.su); T.su = NULL; cmp_plan_free(&T.plan); return; }
+    if (!T.job) { app_toast("Couldn't start the sync. Try again."); su_free(T.su); T.su = NULL; cmp_plan_free(&T.plan); return; }
     T.phase = PH_RECYCLE;
 }
 
@@ -569,8 +569,8 @@ static void undo_finish(void) {
     su_free(u);
     T.undo = NULL;
     T.phase = PH_IDLE;
-    if (!left) app_toast("Undid the sync: %d copies to the Recycle Bin, %d items back.", removed, back);
-    else app_toast("Undid the sync: %d items back. %d stay in the Recycle Bin (their names are in use, or they are not there).",
+    if (!left) app_toast("Undid the sync. Moved %d copies to the Recycle Bin and restored %d items.", removed, back);
+    else app_toast("Restored %d items from the sync. Couldn't restore %d, because their names are taken or they're gone.",
                    back, left);
     after_sync();
 }
@@ -872,7 +872,7 @@ static void compare_view(void) {
     char l[1024], r[1024], sub[2200];
     path_u8(T.left, l, sizeof l);
     path_u8(T.right, r, sizeof r);
-    snprintf(sub, sizeof sub, "Left: %s    Right: %s", l, r);
+    snprintf(sub, sizeof sub, "Left: %s  \xC2\xB7  Right: %s", l, r);
     title_bar(IC_VIEW, "Compare folders", sub);
     bool busy = work_busy(), syncing = T.phase != PH_IDLE;
     /* the direction and the options */
@@ -899,20 +899,20 @@ static void compare_view(void) {
     }
     if (busy) {
         char line[96];
-        snprintf(line, sizeof line, "Comparing... %llu items", (unsigned long long)T.w->n1);
+        snprintf(line, sizeof line, "Comparing\xE2\x80\xA6 %llu items", (unsigned long long)T.w->n1);
         progress_line(line, -1, true);
     } else if (syncing) {
         OpsProgress p = { 0 };
         if (T.job) ops_progress(T.job, &p);
-        progress_line(T.phase == PH_COPY ? "Copying..." : T.phase == PH_RECYCLE ? "Moving the old items to the Recycle Bin..."
-                                                                                  : "Undoing the sync...",
+        progress_line(T.phase == PH_COPY ? "Copying\xE2\x80\xA6" : T.phase == PH_RECYCLE ? "Moving the old items to the Recycle Bin\xE2\x80\xA6"
+                                                                                  : "Undoing the sync\xE2\x80\xA6",
                       (float)p.fraction, T.phase != PH_UNDO_RECYCLE);
     } else if (T.have) {
         char line[400];
         snprintf(line, sizeof line, "%d same, %d left only, %d right only, %d newer on the left, %d newer on the right, %d different%s",
                  T.cmp.counts[CMP_SAME], T.cmp.counts[CMP_LEFT_ONLY], T.cmp.counts[CMP_RIGHT_ONLY], T.cmp.counts[CMP_LEFT_NEWER],
                  T.cmp.counts[CMP_RIGHT_NEWER], T.cmp.counts[CMP_DIFFERENT] + T.cmp.counts[CMP_TYPE],
-                 T.cmp.skipped ? ". Some folders could not be read." : "");
+                 T.cmp.skipped ? ". Some folders couldn't be read." : "");
         bare_row(.width = BARE_GROW, .pad = { 2, 14, 6, 14 }) { small(line, L.muted); }
     }
     /* the header */
@@ -929,7 +929,7 @@ static void compare_view(void) {
             bare_column(.width = BARE_GROW, .pad = { 40, 0, 0, 0 }, .align = BARE_CENTER, .gap = 6) {
                 ui_icon(IC_CHECK, 28, L.muted);
                 text(T.cmp.count ? "The folders are the same." : "The folders are empty.", L.muted, 0);
-                if (T.cmp.count) small("Select \"Show same items\" to see them.", L.muted);
+                if (T.cmp.count) small("Select Show same items to see them.", L.muted);
             }
         }
         bare_visible(k, T.nshown, ROW_H) {
@@ -1017,8 +1017,8 @@ static void dupes_view(void) {
         }
     }
     if (busy) {
-        static const char *stage[] = { "Listing the files...", "Reading the start of the files...", "Reading the files...",
-                                       "Checking the bytes..." };
+        static const char *stage[] = { "Listing the files\xE2\x80\xA6", "Reading the start of the files\xE2\x80\xA6", "Reading the files\xE2\x80\xA6",
+                                       "Checking the bytes\xE2\x80\xA6" };
         long s = T.w->stage;
         char line[128];
         if (s == DUP_LIST) snprintf(line, sizeof line, "%s %llu", stage[0], (unsigned long long)T.w->n1);
@@ -1030,7 +1030,7 @@ static void dupes_view(void) {
         fmt_size(w, sizeof w, T.dup.waste);
         snprintf(line, sizeof line, "%d groups, %d files. Deleting all but one of each frees %s. %llu files searched.%s",
                  T.dup.ngroups, T.dup.nfiles, w, (unsigned long long)T.dup.scanned,
-                 T.dup.skipped ? " Some files or folders could not be read." : "");
+                 T.dup.skipped ? " Some files or folders couldn't be read." : "");
         bare_row(.width = BARE_GROW, .pad = { 2, 14, 6, 14 }) { small(line, L.muted); }
     }
     bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
@@ -1065,7 +1065,7 @@ static void dupes_view(void) {
                     char d[64];
                     fmt_time(d, sizeof d, f->time);
                     text(d, L.muted, 150);
-                    if (ui_icon_button(BARE_IDI("dup_show", v), IC_FOLDER, true, "Show in its folder").clicked) {
+                    if (ui_icon_button(BARE_IDI("dup_show", v), IC_FOLDER, true, "Show in folder").clicked) {
                         const wchar_t *p = f->path;
                         ui_cmd_on(UC_LOCATE, active_tab(), &p, 1);
                     }
@@ -1077,7 +1077,7 @@ static void dupes_view(void) {
 
 /* ---- disk map (Tree view) ------------------------------------------------------------------------------------ */
 
-static const char *const groups[] = { "Folders", "Video", "Audio", "Images", "Archives", "Documents", "Apps", "Other", "Code", "Combined" };
+static const char *const groups[] = { "Folders", "Video", "Audio", "Pictures", "Archives", "Documents", "Apps", "Other", "Code", "Combined" };
 
 /* High-contrast, WCAG-checked palettes: dark fills with crisp white ink; light tints with deep ink. */
 static const BareColor file_fill_dark[10] = {
@@ -1585,7 +1585,7 @@ static void map_view(void) {
     if (T.tool != TOOL_MAP) return;
     if (!T.snap) {
         if (T.tc_state == TREE_FAILED) {
-            small(T.tc_err == PLAT_ERR_ACCESS_DENIED ? "You do not have permission to read this folder."
+            small(T.tc_err == PLAT_ERR_ACCESS_DENIED ? "You don't have permission to read this folder."
                                                      : "Couldn't read this folder.", L.muted);
             if (ui_button(BARE_ID("map_retry"), IC_REFRESH, "Scan again", true, false).clicked) ui_cmd(UC_MAP_SCAN, active_tab());
             bare_box(.height = BARE_GROW);
@@ -1594,9 +1594,9 @@ static void map_view(void) {
         }
         fmt_size(size, sizeof size, T.tc_prog_bytes);
         if (T.tc_state == TREE_LOADING_CACHE)
-            snprintf(line, sizeof line, "Loading cached tree...");
+            snprintf(line, sizeof line, "Loading cached tree\xE2\x80\xA6");
         else
-            snprintf(line, sizeof line, "Scanning   %llu files    %llu folders    %s",
+            snprintf(line, sizeof line, "Scanning\xE2\x80\xA6 %llu files  \xC2\xB7  %llu folders  \xC2\xB7  %s",
                      (unsigned long long)T.tc_prog_files, (unsigned long long)T.tc_prog_dirs, size);
         progress_line(line, -1, T.tc_state != TREE_LOADING_CACHE);
         bare_box(.height = BARE_GROW);
@@ -1656,18 +1656,18 @@ static void map_view(void) {
         if (T.filter) {
             char match[48];
             fmt_size(match, sizeof match, T.match_bytes);
-            snprintf(line, sizeof line, "%s    %s in %d files", groups[T.filter], match, T.matches);
+            snprintf(line, sizeof line, "%s  \xC2\xB7  %s in %d files", groups[T.filter], match, T.matches);
         } else if (root->parent != TREE_NONE) {
             double pct = T.snap->nodes[0].size ? (100.0 * (double)root->size / (double)T.snap->nodes[0].size) : 0.0;
-            snprintf(line, sizeof line, "%u items   %.1f%% of scan", root->kid_count, pct);
-        } else snprintf(line, sizeof line, "%llu files    %llu folders",
+            snprintf(line, sizeof line, "%u items  \xC2\xB7  %.1f%% of scan", root->kid_count, pct);
+        } else snprintf(line, sizeof line, "%llu files  \xC2\xB7  %llu folders",
                         (unsigned long long)T.snap->total_files, (unsigned long long)T.snap->total_dirs);
         small(line, L.muted);
         if (T.tc_verifying) {
-            small("Cached \xC2\xB7 Verifying...", L.accent);
+            small("Cached  \xC2\xB7  Verifying\xE2\x80\xA6", L.accent);
             bare_wake_in(0.2f);
         } else if (T.tc_updating) {
-            small("Updating...", L.accent);
+            small("Updating\xE2\x80\xA6", L.accent);
             bare_wake_in(0.2f);
         } else if (T.tc_watched) {
             small("Live", L.good);
@@ -1686,7 +1686,7 @@ static void map_view(void) {
                 char total[48], avail[48];
                 fmt_size(total, sizeof total, d.total);
                 fmt_size(avail, sizeof avail, d.free);
-                snprintf(line, sizeof line, "%c:   %s free of %s", (char)d.root[0], avail, total);
+                snprintf(line, sizeof line, "%c: %s free of %s", (char)d.root[0], avail, total);
                 small(line, L.muted);
                 bare_row(.width = 105, .height = 6, .radius = 3, .color = L.hairline) {
                     bare_box(.width = 105.0f * (1.0f - (float)((double)d.free / (double)d.total)), .height = 6,
@@ -1850,9 +1850,7 @@ static void map_view(void) {
             map_info(show_idx, &gctx, info, sizeof info);
             small(info, L.text);
         } else if (T.file_view) {
-            small("Largest files first. Double-click a file to open it. Space for Quick look. Ctrl+Enter shows it in its folder.", L.muted);
-        } else {
-            small("Double-click a file to open it or a folder to zoom. Space for Quick look. Alt+P for preview. Right-click for actions.", L.muted);
+            small("Largest files first.", L.muted);
         }
     }
     if (L.liquid) bare_box(.height = 66);   /* clear the floating dock */
@@ -2005,7 +2003,7 @@ static void sync_sheet(void) {
             snprintf(line, sizeof line, "Delete %d items on the right and %d on the left.", tt.del_right, tt.del_left);
             para(line, L.text);
         }
-        para("Items that the sync replaces or deletes go to the Recycle Bin first. Ctrl+Z undoes all of the sync.", L.muted);
+        para("Replaced and deleted items go to the Recycle Bin first, so you can undo the whole sync.", L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool cancel = ui_button(BARE_ID("cmp_sync_cancel"), 0, "Cancel", true, false).clicked;
             bool ok = ui_button(BARE_ID("cmp_sync_ok"), IC_REFRESH, "Sync", true, true).clicked;

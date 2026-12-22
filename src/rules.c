@@ -261,7 +261,7 @@ bool rules_hotkey_parse(const char *text, uint32_t *mods, uint32_t *key, char *e
     }
     if (!k) { snprintf(err, (size_t)err_cap, "A hotkey needs a key, such as Ctrl+Alt+I."); return false; }
     if (!(m & (PLAT_MOD_CTRL | PLAT_MOD_ALT | PLAT_MOD_WIN))) {
-        snprintf(err, (size_t)err_cap, "A hotkey needs Ctrl, Alt or Win, or a key of a program would not work.");
+        snprintf(err, (size_t)err_cap, "A hotkey needs Ctrl, Alt or Win, or a key of an app would stop working.");
         return false;
     }
     *mods = m;
@@ -668,7 +668,7 @@ static RuleCond *parse_cond_map(Ctx *c, const YNode *m) {
         } else if (ieq(key, "tags") || ieq(key, "tag")) {
             k = cond_new(RC_TAGS, v->line);
             if (k && read_list(c, v, k, "\"tags\"", false, false, false) && !tag_reader)
-                WARN_AT(c, v, RULE_ISSUE_FORMAT, "Tags come in a later version. This condition matches nothing now.");
+                WARN_AT(c, v, RULE_ISSUE_FORMAT, "Tags come in a later version. This condition matches nothing.");
         } else if (ieq(key, "from") || ieq(key, "peer")) {
             k = cond_new(RC_FROM, v->line);
             if (!k) continue;
@@ -833,7 +833,7 @@ static int check_placeholders(Ctx *c, const YNode *n, const char *s) {
         }
         if (in_names(ph_item, p + 1, len)) item++;
         else if (!in_names(ph_run, p + 1, len)) {
-            ERR_AT(c, n, RULE_ISSUE_FORMAT, "There is no placeholder {%.*s}. Use {file}, {name}, {stem}, {ext}, {dir}, {year}, {month}, {day}, {date}, {time} or {rule}.", (int)len, p + 1);
+            ERR_AT(c, n, RULE_ISSUE_FORMAT, "There's no placeholder {%.*s}. Use {file}, {name}, {stem}, {ext}, {dir}, {year}, {month}, {day}, {date}, {time} or {rule}.", (int)len, p + 1);
             return -1;
         }
         p = e;
@@ -969,7 +969,7 @@ static bool parse_action(Ctx *c, const YNode *n, RuleAction *a, Buf *canon) {
         bstr(canon, f);
         return true;
     }
-    ERR_AT(c, n, RULE_ISSUE_FORMAT, "An action is a command, such as \":move ...\".");
+    ERR_AT(c, n, RULE_ISSUE_FORMAT, "An action is a command, such as \":move \xE2\x80\xA6\".");
     return false;
 }
 
@@ -1288,7 +1288,7 @@ static void convert_rule(Ctx *c, FileState *fs, const YNode *m) {
                     uint32_t mm, kk;
                     char why[64];
                     if (d->keys && d->keys[0] && rules_hotkey_parse(d->keys, &mm, &kk, why, sizeof why) && mm == t.mods && kk == t.key) {
-                        WARN_AT(c, tn, RULE_ISSUE_FORMAT, "This hotkey is the shortcut of \"%s\". The hotkey of the rule wins, in all programs.", d->label);
+                        WARN_AT(c, tn, RULE_ISSUE_FORMAT, "This hotkey is the shortcut of \"%s\". The hotkey of the rule wins, in all apps.", d->label);
                         break;
                     }
                 }
@@ -1382,7 +1382,7 @@ int rules_parse_file(const char *text, size_t len, const char *file_name, RuleSe
         yaml_event_t ev;
         if (!yaml_parser_parse(&p, &ev)) {
             issue_at(&c, (int)p.problem_mark.line + 1, (int)p.problem_mark.column + 1, RULE_ISSUE_YAML, false,
-                     "%s.", p.problem ? p.problem : "The YAML text is not correct");
+                     "%s.", p.problem ? p.problem : "The YAML text isn't correct");
             break;
         }
         int line = (int)ev.start_mark.line + 1, col = (int)ev.start_mark.column + 1;
@@ -1501,7 +1501,7 @@ static bool ph_value(const Rule *r, const RuleItem *item, const PlatDate *d, con
         return true;
     }
     #undef IS
-    snprintf(err, (size_t)cap, "There is no placeholder {%.*s}.", (int)len, name);
+    snprintf(err, (size_t)cap, "There's no placeholder {%.*s}.", (int)len, name);
     return false;
 }
 
@@ -1509,7 +1509,7 @@ bool rules_expand(const Rule *r, const RuleAction *a, const RuleItem *item, uint
                   char *err, int err_cap) {
     out->argc = 0;
     if (err_cap > 0) err[0] = 0;
-    if (a->kind != RULE_ACT_COMMAND) { snprintf(err, (size_t)err_cap, "This action is not a command."); return false; }
+    if (a->kind != RULE_ACT_COMMAND) { snprintf(err, (size_t)err_cap, "This action isn't a command."); return false; }
     PlatDate d = { 0 };
     plat_time_to_local(run_time, &d);
     for (int i = 0; i < a->argc; i++) {

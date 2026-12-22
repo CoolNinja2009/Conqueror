@@ -377,7 +377,7 @@ static void finish(void) {
     case NJ_SETUP:
         if (rc != REMOTE_OK) { snprintf(N.error, sizeof N.error, "%s", msg); break; }
         wipe_secrets();
-        if (N.hello && !N.st.hello) app_toast("Windows Hello was not turned on. Unlock the network with your password.");
+        if (N.hello && !N.st.hello) app_toast("Couldn't turn on Windows Hello. Unlock the network with your password.");
         open_sheet(NS_RECOVERY_OFFER);
         break;
     case NJ_UNLOCK:
@@ -412,7 +412,7 @@ static void finish(void) {
         N.vis = N.st.visibility;
         N.po = N.st.private_only;
         N.hello = N.st.hello;
-        app_toast("The network settings are saved.");
+        app_toast("Network settings saved.");
         break;
     case NJ_RECOVERY:
         if (rc != REMOTE_OK) { app_toast("Couldn't save the recovery file. %s", msg); break; }
@@ -425,12 +425,12 @@ static void finish(void) {
         if (rc != REMOTE_OK) { snprintf(N.error, sizeof N.error, "%s", msg); break; }
         wipe_secrets();
         N.sheet = NS_NONE;
-        app_toast("Your network identity is restored. Your contacts know you as before.");
+        app_toast("Network identity restored. Your contacts still know you.");
         break;
     case NJ_RESET:
         N.sheet = NS_NONE;
         if (rc != REMOTE_OK) app_toast("%s", msg);
-        else app_toast("The network identity is removed. Set up the network again to use it.");
+        else app_toast("Network identity removed. Set up the network again to use it.");
         break;
     case NJ_PAIR:
         if (rc != REMOTE_OK) app_toast("Couldn't pair. %s", msg);
@@ -444,7 +444,7 @@ static void finish(void) {
         break;
     case NJ_FORGET:
         if (rc != REMOTE_OK) app_toast("Couldn't forget the computer. %s", msg);
-        else app_toast("The computer is not a contact now.");
+        else app_toast("The computer is no longer a contact.");
         break;
     case NJ_SHARES:
         if (rc != REMOTE_OK) { snprintf(N.error, sizeof N.error, "%s", msg); break; }
@@ -460,7 +460,7 @@ static void finish(void) {
             bool removed = op_count == 1 && ops[0].kind == NJ_SHARE_SET && !ops[0].root[0];
             op_count = 0;
             if (N.sheet == NS_SHARE) N.sheet = NS_SHARES;
-            app_toast(removed ? "The folder is not shared now." : "The share is saved.");
+            app_toast(removed ? "The folder is no longer shared." : "Share saved.");
             start(NJ_SHARES);
         }
         break;
@@ -474,17 +474,17 @@ static void finish(void) {
         if (rc != REMOTE_OK) { snprintf(N.error, sizeof N.error, "%s", msg); N.focus = true; break; }
         wipe_secrets();
         N.sheet = NS_NONE;
-        app_toast("You joined a share of %s. Select %s in the sidebar to open the shares.", J.text, J.text);
+        app_toast("You joined a share from %s. Select %s in the sidebar to open it.", J.text, J.text);
         break;
     case NJ_SYNC_SET:
         if (rc != REMOTE_OK) { snprintf(N.error, sizeof N.error, "%s", msg); break; }
         if (N.sheet == NS_PEER) N.sheet = NS_NET;
-        app_toast("The settings of the computer are saved.");
+        app_toast("Computer settings saved.");
         break;
     case NJ_PROGRESS: break;   /* the next change tries again */
     case NJ_COMMAND:
-        if (rc != REMOTE_OK) app_toast("The command did not run. %s", msg);
-        else app_toast("%s took the command.", ui_net_peer_name(J.device));
+        if (rc != REMOTE_OK) app_toast("The command didn't run. %s", msg);
+        else app_toast("%s received the command.", ui_net_peer_name(J.device));
         break;
     case NJ_STREAM:
         if (rc != REMOTE_OK) { app_toast("Couldn't play the video. %s", msg); break; }
@@ -493,13 +493,13 @@ static void finish(void) {
             w_from_u8(url, countof(url), J.text, -1);
             PlayerResult pr = player_play(url, 0, (PlayerKind)J.player);
             if (pr == PLAYER_MISSING) app_toast("Install mpv or VLC to play a video from another computer.");
-            else if (pr != PLAYER_STARTED) app_toast("The player couldn't start");
+            else if (pr != PLAYER_STARTED) app_toast("The player couldn't start.");
         }
         break;
     case NJ_ADD:
         if (rc != REMOTE_OK) { snprintf(N.error, sizeof N.error, "%s", msg); N.focus = true; break; }
         N.sheet = NS_NONE;
-        app_toast("%s is on the list of computers now. To send files to %s, pair first.", J.text, J.text);
+        app_toast("Added %s to the list of computers. Pair with %s to send files.", J.text, J.text);
         break;
     case NJ_LOCALSEND:
         if (rc != REMOTE_OK) app_toast("%s", msg);
@@ -678,24 +678,24 @@ static void run_peer_command(const RemoteNetEvent *e) {
     NetPeer *p = peer_of(e->device);
     Tab *t = active_tab();
     if (!p || !(p->flags & REMOTE_PF_PAIRED) || !(p->opts & REMOTE_OPT_COMMANDS) || !t) return;
-    if (strpbrk(e->text, ";\r\n{")) { app_toast("%s sent a command that Conqueror does not run: \"%s\".", p->name, e->text); return; }
+    if (strpbrk(e->text, ";\r\n{")) { app_toast("%s sent a command that Conqueror doesn't run: \"%s\".", p->name, e->text); return; }
     static CmdParse cp;
     CmdContext ctx;
     ui_cmd_context(t, &ctx);
-    if (!cmd_parse(e->text, &ctx, &cp) || cp.peer[0]) { app_toast("%s sent a command that is not valid. %s", p->name, cp.error); return; }
+    if (!cmd_parse(e->text, &ctx, &cp) || cp.peer[0]) { app_toast("%s sent a command that isn't valid. %s", p->name, cp.error); return; }
     /* the allowlist has the name of the command (its first word) */
     bool allowed = false;
     char list[512];
     snprintf(list, sizeof list, "%s", p->allow);
     for (char *w = strtok(list, " "); w && !allowed; w = strtok(NULL, " ")) allowed = !_stricmp(w, cp.def->name);
-    if (!allowed) { app_toast("%s can not run :%s on this computer.", p->name, cp.def->name); return; }
+    if (!allowed) { app_toast("%s can't run :%s on this PC.", p->name, cp.def->name); return; }
     ui_cmd_unattended_begin(OPS_KEEP_BOTH);
     bool ok = ui_cmd_run(cp.def->id, t, cp.argv, cp.argc, NULL, 0);
     char why[200] = "";
     UiNote note = ui_cmd_unattended_last(why, sizeof why);
     ui_cmd_unattended_end();
-    if (ok && note != UI_NOTE_REFUSED) app_toast("%s ran \"%s\" on this computer.", p->name, e->text);
-    else app_toast("%s tried to run \"%s\". It did not run. %s", p->name, e->text, why);
+    if (ok && note != UI_NOTE_REFUSED) app_toast("%s ran \"%s\" on this PC.", p->name, e->text);
+    else app_toast("%s couldn't run \"%s\" on this PC. %s", p->name, e->text, why);
 }
 
 static void show_next_offer(void) {
@@ -722,8 +722,8 @@ static void on_event_ui(const RemoteNetEvent *e) {
     case REMOTE_EV_PAIR_DONE:
         if (N.sheet == NS_PAIR && (pairing.id == e->id || !e->id)) N.sheet = NS_NONE;
         if (pairing_held && (pairing.id == e->id || !e->id)) pairing_held = false;
-        if (e->flags & REMOTE_PF_OK) app_toast("%s is a contact now. You can send files to each other.", e->name);
-        else app_toast("The pairing did not complete. %s", e->text);
+        if (e->flags & REMOTE_PF_OK) app_toast("%s is now a contact. You can send files to each other.", e->name);
+        else app_toast("The pairing didn't finish. %s", e->text);
         show_next_offer();
         break;
     case REMOTE_EV_OFFER:
@@ -791,8 +791,11 @@ void ui_net_init(void) {
     plat_lock_init(&J.lock);
     plat_lock_init(&W.lock);
     N.exists = remote_net_identity_exists();
-    /* For captures: CONQUEROR_NET_SHEET=setup|unlock|confirm|net|offer|recovery|restore|reset|pair|incoming opens that sheet. */
+    /* For captures: CONQUEROR_NET_SHEET=setup|unlock|confirm|net|offer|recovery|restore|reset|pair|incoming opens that
+       sheet with sample data (only a build with CONQUEROR_DEV_TOOLS has it). In every build, "none" opens no sheet at
+       the start. */
     const char *sheet = getenv("CONQUEROR_NET_SHEET");
+#ifdef CONQUEROR_DEV_TOOLS
     if (sheet && sheet[0]) {
         static const char *const names[] = { "", "setup", "unlock", "confirm", "net", "offer", "recovery", "restore", "reset",
                                              "pair", "incoming", "shares", "share", "peer", "join", "code", "add" };
@@ -860,12 +863,13 @@ void ui_net_init(void) {
         if (N.sheet == NS_ADD) snprintf(N.address, sizeof N.address, "100.64.0.2");
         return;
     }
+#endif
     /* With an identity, the network starts with the app: ask the process for the state (it unlocks then). A
        capture run without CONQUEROR_NET_SHEET does not ask. With "Do not ask when Conqueror starts", the process
        does not start: the sidebar shows the network as locked, and :net unlocks it. */
     N.ask_at_start = db_get_bool(ASK_KEY, true);
     const char *capture = getenv("BARE_CAPTURE");
-    if (N.exists && N.ask_at_start && !(capture && capture[0])) start(NJ_STATUS);
+    if (N.exists && N.ask_at_start && !(capture && capture[0]) && !(sheet && !strcmp(sheet, "none"))) start(NJ_STATUS);
 }
 
 void ui_net_quit(void) {
@@ -896,7 +900,7 @@ bool ui_net_unlocked(void) { return N.have && N.st.unlocked; }
 void ui_net_open(const char *sub) {
     if (sub && !strcmp(sub, "lock")) {
         if (N.have && N.st.unlocked) start(NJ_LOCK);
-        else app_toast("The Conqueror network is not unlocked.");
+        else app_toast("The Conqueror network isn't unlocked.");
         return;
     }
     if (sub && !strcmp(sub, "reset")) { N.understood = false; open_sheet(NS_RESET); return; }
@@ -959,7 +963,7 @@ bool ui_net_send(const char *peer, const wchar_t *const *paths, int n) {
         app_toast("The key of %s changed. Do not send until you know why. To trust the new key, forget the computer and pair again.", p->name);
         return false;
     }
-    if (!(p->flags & REMOTE_PF_ONLINE)) { app_toast("%s is not on the network now.", p->name); return false; }
+    if (!(p->flags & REMOTE_PF_ONLINE)) { app_toast("%s isn't on the network.", p->name); return false; }
     if (J.thread) { app_toast("Wait a moment and try again."); return false; }
     char **list = calloc((size_t)n, sizeof *list);
     if (!list) return false;
@@ -1077,7 +1081,7 @@ bool ui_net_command(const char *peer, const char *line) {
     if (!N.have || !N.st.unlocked) { app_toast("Unlock the Conqueror network first (:net)."); return false; }
     NetPeer *p = find_peer(peer);
     if (!p) { app_toast("No paired computer has the name \"%s\".", peer); return false; }
-    if (!(p->flags & REMOTE_PF_ONLINE)) { app_toast("%s is not on the network now.", p->name); return false; }
+    if (!(p->flags & REMOTE_PF_ONLINE)) { app_toast("%s isn't on the network.", p->name); return false; }
     if (J.thread) { app_toast("Wait a moment and try again."); return false; }
     while (*line == ' ' || *line == ':') line++;
     snprintf(J.line, sizeof J.line, ":%s", line);
@@ -1092,7 +1096,7 @@ bool ui_net_play_peer(const wchar_t *path, int player_kind) {
     char u8[ADDR_MAX * 3];
     u8_from_w(u8, sizeof u8, path + 7, -1);
     char *slash = strchr(u8, '/');
-    if (!slash || slash - u8 >= 40) { app_toast("The address of the video is not valid."); return true; }
+    if (!slash || slash - u8 >= 40) { app_toast("The address of the video isn't valid."); return true; }
     if (J.thread) { app_toast("Wait a moment and try again."); return true; }
     snprintf(N.dev, sizeof N.dev, "%.*s", (int)(slash - u8), u8);
     snprintf(J.root, sizeof J.root, "%s", slash);
@@ -1182,14 +1186,14 @@ static void radio_row(BareId id, const char *text, const char *note, int value, 
 }
 
 static void visibility_rows(void) {
-    label("Who can see this computer");
+    label("Who can see this PC");
     radio_row(BARE_ID("net_vis_all"), "Everyone on this network", "People on the same network can find you and ask to pair.",
               REMOTE_VIS_EVERYONE, &N.vis);
-    radio_row(BARE_ID("net_vis_contacts"), "Only my contacts", "Only the devices that you paired can find you.",
+    radio_row(BARE_ID("net_vis_contacts"), "Only my contacts", "Only the computers you paired with can find you.",
               REMOTE_VIS_CONTACTS, &N.vis);
     radio_row(BARE_ID("net_vis_hidden"), "Nobody", "Nobody can find you. You can still send to your contacts.",
               REMOTE_VIS_HIDDEN, &N.vis);
-    check_row(BARE_ID("net_private"), "Only on private networks (not in caf\xC3\xA9s or airports)", &N.po, true);
+    check_row(BARE_ID("net_private"), "Only on private networks, not in caf\xC3\xA9s or airports", &N.po, true);
 }
 
 /* The avatar: the first letter of the user name on a circle in the key's color. Bare has no color emoji, so the
@@ -1227,30 +1231,30 @@ static void setup_sheet(void) {
     if (N.escape && !N.busy) { wipe_secrets(); N.sheet = NS_NONE; return; }
     SHEET("net_setup", "Set up the Conqueror network", 520) {
         title_row(IC_NETWORK, "Set up the Conqueror network", L.accent);
-        body("Conqueror computers on the same network can find each other and send files. Each transfer is "
+        body("Computers with Conqueror on the same network can find each other and send files. Each transfer is "
              "encrypted from one computer to the other.", L.muted);
-        label("User name (other people see it)");
+        label("User name, visible to other people");
         BareBox ub = field_box(false);
         if (N.focus) { N.focus = false; bare_focus(BARE_ID("net_setup_user")); }
         BareState fu = bare_input(N.user, sizeof N.user, .id = BARE_ID("net_setup_user"), .style = &ub,
                                   .width = BARE_GROW, .caret = L.accent, .label = "User name", .placeholder = "Your name");
         if (fu.submitted) bare_focus(BARE_ID("net_setup_pw"));
-        label("Password (12 characters or more)");
+        label("Password, at least 12 characters");
         BareState fp, fp2;
         password_field("pw", BARE_ID("net_setup_pw"), N.pw, sizeof N.pw, "Password", false, &fp);
         if (fp.submitted) bare_focus(BARE_ID("net_setup_pw2"));
-        label("Type the password again");
+        label("Enter the password again");
         bool differ = N.pw2[0] && strcmp(N.pw, N.pw2) != 0;
-        password_field("pw2", BARE_ID("net_setup_pw2"), N.pw2, sizeof N.pw2, "Type the password again", differ, &fp2);
+        password_field("pw2", BARE_ID("net_setup_pw2"), N.pw2, sizeof N.pw2, "Enter the password again", differ, &fp2);
         bare_row(.width = BARE_GROW, .padding = 10, .gap = 10, .radius = L.liquid ? 12.0f : 4.0f, .color = L.field,
                  .border = 1, .border_color = L.hairline, .align = BARE_START) {
             ui_icon(IC_WARN, 16, L.danger);
-            body("Nobody can recover a forgotten password: no server keeps a copy. Without the password, you must make "
-                 "a new identity, and your contacts must pair with you again. Save a recovery file after the setup.", L.text);
+            body("No server keeps a copy of your password, so nobody can recover it. Without it, you must make a new "
+                 "identity, and your contacts must pair with you again. Save a recovery file after the setup.", L.text);
         }
         visibility_rows();
         check_row(BARE_ID("net_hello"), N.st.hello_available ? "Unlock with Windows Hello"
-                                                             : "Unlock with Windows Hello (not set up on this computer)",
+                                                             : "Windows Hello isn't set up on this PC",
                   &N.hello, N.st.hello_available);
         error_line();
         int chars = 0;
@@ -1267,8 +1271,8 @@ static void setup_sheet(void) {
                 start(NJ_SETUP);
             }
         }
-        if (!N.busy && N.pw[0] && chars < 12) body("Use 12 characters or more for the password.", L.muted);
-        else if (differ) body("The two passwords are not the same.", L.danger);
+        if (!N.busy && N.pw[0] && chars < 12) body("Use at least 12 characters for the password.", L.muted);
+        else if (differ) body("The passwords don't match.", L.danger);
     }
 }
 
@@ -1280,7 +1284,7 @@ static void unlock_sheet(void) {
             avatar(&N.st, 40);
             bare_column(.gap = 2) {
                 bare_text(N.st.user, .font = app.font, .size = 15, .weight = BARE_SEMIBOLD, .color = L.text);
-                label("Type your password to find your contacts and to receive files.");
+                label("Enter your password to find your contacts and to receive files.");
             }
         }
         label("Password");
@@ -1289,7 +1293,7 @@ static void unlock_sheet(void) {
         password_field("pw", BARE_ID("net_unlock_pw"), N.pw, sizeof N.pw, "Password", N.error[0] != 0, &fp);
         error_line();
         bool dont_ask = !N.ask_at_start;
-        check_row(BARE_ID("net_unlock_dont_ask"), "Do not ask when Conqueror starts", &dont_ask, true);
+        check_row(BARE_ID("net_unlock_dont_ask"), "Don't ask when Conqueror starts", &dont_ask, true);
         if (dont_ask == N.ask_at_start) {
             N.ask_at_start = !dont_ask;
             db_set_bool(ASK_KEY, N.ask_at_start);
@@ -1320,9 +1324,9 @@ static void unlock_sheet(void) {
 
 static void confirm_sheet(void) {
     if (N.escape && !N.busy) { wipe_secrets(); N.after = AFTER_NONE; N.sheet = N.back; return; }
-    SHEET("net_confirm", "Type your password", 440) {
-        title_row(IC_LOCK, "Type your password", L.accent);
-        body("This change needs your password again. This stops other people at your computer from changing "
+    SHEET("net_confirm", "Enter your password", 440) {
+        title_row(IC_LOCK, "Enter your password", L.accent);
+        body("This change needs your password again. This stops other people at this PC from changing "
              "who can connect to you.", L.muted);
         if (N.focus) { N.focus = false; bare_focus(BARE_ID("net_confirm_pw")); }
         BareState fp;
@@ -1351,7 +1355,7 @@ static void net_sheet(void) {
             avatar(&N.st, 48);
             bare_column(.width = BARE_GROW, .gap = 3) {
                 bare_text(N.st.user, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text);
-                label("Your fingerprint. Your contacts see the same one:");
+                label("Your fingerprint, as your contacts see it:");
                 bare_row(.a11y = { .role = BARE_ROLE_TEXT, .label = "Fingerprint", .value = N.st.fingerprint }) {
                     bare_text(N.st.fingerprint, .font = app.font, .size = 12.5f, .color = L.text);
                 }
@@ -1426,7 +1430,7 @@ static void recovery_offer_sheet(void) {
             bare_text(N.st.user, .font = app.font, .size = 15, .weight = BARE_SEMIBOLD, .color = L.text);
         }
         body("Save a recovery file now. With the file and its recovery code, you can set a new password if you "
-             "forget the password. Keep the file and the code in different places.", L.muted);
+             "forget yours. Keep the file and the code in different places.", L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END, .align = BARE_CENTER) {
             if (N.busy) body("Wait\xE2\x80\xA6", L.muted);
             bool later = ui_button(BARE_ID("net_offer_later"), 0, "Not now", !N.busy, false).clicked;
@@ -1441,14 +1445,14 @@ static void recovery_code_sheet(void) {
     if (N.escape) { plat_secure_zero(N.shown_code, sizeof N.shown_code); N.sheet = NS_NONE; return; }
     SHEET("net_code", "Your recovery code", 500) {
         title_row(IC_LOCK, "Write down your recovery code", L.accent);
-        body("Conqueror saved the recovery file. The file opens only with this code. Write the code on paper and "
-             "keep it away from the computer. Conqueror does not show the code again.", L.muted);
+        body("The recovery file opens only with this code. Write the code on paper and keep it away from this PC. "
+             "You will not see the code again.", L.muted);
         bare_row(.width = BARE_GROW, .padding = 14, .justify = BARE_CENTER, .radius = L.liquid ? 12.0f : 4.0f,
                  .color = L.field, .border = 1, .border_color = L.accent,
                  .a11y = { .role = BARE_ROLE_TEXT, .label = "Recovery code", .value = N.shown_code }) {
             bare_text(N.shown_code, .font = app.font, .size = 20, .weight = BARE_SEMIBOLD, .color = L.text);
         }
-        label("The recovery file:");
+        label("Saved recovery file:");
         bare_text(N.shown_path, .font = app.font, .size = 12.5f, .color = L.text);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool show = ui_button(BARE_ID("net_code_show"), IC_FOLDER, "Show the file", true, false).clicked;
@@ -1470,8 +1474,8 @@ static void restore_sheet(void) {
     if (N.escape && !N.busy) { wipe_secrets(); N.sheet = NS_NONE; return; }
     SHEET("net_restore", "Restore from a recovery file", 520) {
         title_row(IC_RESTORE, "Restore from a recovery file", L.accent);
-        body("Type where the recovery file is, the recovery code and a new password. Your contacts know you as "
-             "before. Without the file and the code, reset the identity.", L.muted);
+        body("Enter the location of the recovery file, the recovery code and a new password. Your contacts still "
+             "know you. If you don't have the file and the code, reset the identity.", L.muted);
         label("Recovery file");
         BareBox pb = field_box(false);
         if (N.focus) { N.focus = false; bare_focus(N.path[0] ? BARE_ID("net_restore_code") : BARE_ID("net_restore_path")); }
@@ -1481,13 +1485,13 @@ static void restore_sheet(void) {
         BareBox cb = field_box(false);
         bare_input(N.code, sizeof N.code, .id = BARE_ID("net_restore_code"), .style = &cb, .width = BARE_GROW,
                    .caret = L.accent, .label = "Recovery code", .placeholder = "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX");
-        label("New password (12 characters or more)");
+        label("New password, at least 12 characters");
         BareState fp, fp2;
         password_field("pw", BARE_ID("net_restore_pw"), N.pw, sizeof N.pw, "New password", false, &fp);
-        label("Type the new password again");
+        label("Enter the new password again");
         bool differ = N.pw2[0] && strcmp(N.pw, N.pw2) != 0;
-        password_field("pw2", BARE_ID("net_restore_pw2"), N.pw2, sizeof N.pw2, "Type the new password again", differ, &fp2);
-        if (differ) body("The two passwords are not the same.", L.danger);
+        password_field("pw2", BARE_ID("net_restore_pw2"), N.pw2, sizeof N.pw2, "Enter the new password again", differ, &fp2);
+        if (differ) body("The passwords don't match.", L.danger);
         error_line();
         bool ok_input = N.path[0] && N.code[0] && N.pw[0] && !strcmp(N.pw, N.pw2);
         bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
@@ -1508,8 +1512,8 @@ static void reset_sheet(void) {
     if (N.escape && !N.busy) { N.sheet = NS_NONE; return; }
     SHEET("net_reset", "Reset the network identity", 480) {
         title_row(IC_WARN, "Reset the network identity", L.danger);
-        body("The reset removes your identity key from this computer. Your contacts can not connect to you until "
-             "you set up the network again and pair with each contact again. You can not undo the reset.", L.muted);
+        body("The reset removes your identity key from this PC. Your contacts cannot connect to you until you "
+             "set up the network again and pair with each contact again. You cannot undo the reset.", L.muted);
         check_row(BARE_ID("net_reset_ok_check"), "I understand that my contacts must pair again", &N.understood, true);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END, .align = BARE_CENTER) {
             if (N.busy) body("Wait\xE2\x80\xA6", L.muted);
@@ -1537,8 +1541,8 @@ static void pair_sheet(void) {
         snprintf(line, sizeof line, "Look at the screen of %s. Select \"They match\" only when it shows the same numbers.",
                  pairing.name);
     else
-        snprintf(line, sizeof line, "%s asks to pair with you. Ask that person to read the numbers on their screen. "
-                 "Select \"They match\" only when they are the same as these numbers.", pairing.name);
+        snprintf(line, sizeof line, "%s asks to pair with you. Ask that person to read the numbers on their screen. Select "
+                 "\"They match\" only if they are the same as these numbers.", pairing.name);
     SHEET("net_pair", title, 480) {
         title_row(IC_LINK, title, L.accent);
         body(line, L.muted);
@@ -1547,14 +1551,14 @@ static void pair_sheet(void) {
                  .a11y = { .role = BARE_ROLE_TEXT, .label = "Pairing numbers", .value = pairing.text }) {
             bare_text(pairing.text, .font = app.font, .size = 34, .weight = BARE_SEMIBOLD, .color = L.text);
         }
-        label("Fingerprint of the other computer:");
+        label("The other computer's fingerprint:");
         bare_text(pairing.extra, .font = app.font, .size = 12.5f, .color = L.text);
         if (!(pairing.flags & REMOTE_PF_MINE))
-            body("Pair only with people that you know. A contact can send you files (you accept each transfer).", L.muted);
+            body("Pair only with people you know. A contact can send you files, and you accept each transfer.", L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END, .align = BARE_CENTER) {
             if (N.busy) body("Waiting for the other computer\xE2\x80\xA6", L.muted);
             /* No is the primary button: Enter does not pair. */
-            bool no = ui_button(BARE_ID("net_pair_no"), 0, "They do not match", !N.busy, true).clicked;
+            bool no = ui_button(BARE_ID("net_pair_no"), 0, "They don't match", !N.busy, true).clicked;
             bool yes = ui_button(BARE_ID("net_pair_yes"), IC_CHECK, "They match", !N.busy, false).clicked;
             if (no) pair_answer(false);
             else if (yes) pair_answer(true);
@@ -1589,8 +1593,8 @@ static void offer_sheet(void) {
     SHEET("net_offer_in", title, 480) {
         title_row(IC_DOWNLOAD, title, L.accent);
         body(line, L.text);
-        body("The files go to your Downloads folder. Windows marks them as files from the internet. Open files only "
-             "from people that you trust.", L.muted);
+        body("The files go to your Downloads folder. Windows marks them as downloaded from the internet. Open files "
+             "only from people you trust.", L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool no = ui_button(BARE_ID("net_offer_no"), 0, "Decline", !N.busy, false).clicked;
             bool yes = ui_button(BARE_ID("net_offer_yes"), 0, "Accept", !N.busy, true).clicked;
@@ -1614,10 +1618,10 @@ static void shares_sheet(void) {
     if (N.escape && !N.busy) { N.sheet = NS_NET; return; }
     SHEET("net_shares", "Shared folders", 560) {
         title_row(IC_SHARE, "Shared folders", L.accent);
-        body("Paired computers and guests open your shared folders as tabs. For each folder, you select who can read "
-             "it and who can change it. Nobody else can see the folders.", L.muted);
+        body("Paired computers and guests open your shared folders as tabs. For each folder, you choose who can "
+             "read it and who can change it. Nobody else can see the folders.", L.muted);
         if (!shares_have) body("Wait\xE2\x80\xA6", L.muted);
-        else if (!shares_l.count) body("You share no folders now.", L.text);
+        else if (!shares_l.count) body("You haven't shared any folders.", L.text);
         for (int i = 0; i < shares_l.count; i++) {
             const RemoteShare *s = &shares_l.shares[i];
             int who = 0;
@@ -1637,8 +1641,8 @@ static void shares_sheet(void) {
         bool ls = shares_l.localsend;
         check_row(BARE_ID("net_localsend"), "Receive files from LocalSend apps (not verified)", &ls, shares_have && !N.busy);
         if (ls != shares_l.localsend && !J.thread) { N.pok = ls; start(NJ_LOCALSEND); }
-        label("LocalSend apps on phones and other computers can then send files to this computer. LocalSend does not "
-              "verify who sends: you accept each transfer.");
+        label("LocalSend apps on phones and other computers can then send files to this PC. LocalSend doesn't "
+              "verify the sender, so you accept each transfer.");
         error_line();
         bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
             bool share = ui_button(BARE_ID("net_share_new"), IC_ADD, "Share the current folder\xE2\x80\xA6", !N.busy, false).clicked;
@@ -1669,7 +1673,7 @@ static void share_sheet(void) {
     else snprintf(title, sizeof title, "Share \"%s\"", N.sh_name);
     SHEET("net_share", title, 560) {
         title_row(IC_SHARE, title, L.accent);
-        label("Name (other computers see it)");
+        label("Name, visible to other computers");
         BareState f;
         if (is_new) {
             if (N.focus) { N.focus = false; bare_focus(BARE_ID("net_share_name")); }
@@ -1677,7 +1681,7 @@ static void share_sheet(void) {
         } else {
             bare_text(N.sh_name, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text);
         }
-        label("Folder, or a remote location that this computer connects to (sftp://, smb://...)");
+        label("Folder, or a remote location such as sftp:// or smb://");
         text_field(BARE_ID("net_share_root"), N.sh_root, sizeof N.sh_root, "Folder", "C:\\Users\\...\\Photos", &f);
         label(N.row_count ? "Paired computers" : "Pair with a computer first, or give a guest code.");
         for (int i = 0; i < N.row_count; i++) {
@@ -1722,7 +1726,7 @@ static void share_sheet(void) {
                     start(NJ_GUEST_CODE);
                 }
             }
-            label("A guest code lets a computer that is not paired open this share. It works one time, for 10 minutes.");
+            label("A guest code lets an unpaired computer open this share. It works once, for 10 minutes.");
         }
         error_line();
         bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
@@ -1768,20 +1772,20 @@ static void peer_settings_sheet(void) {
     snprintf(title, sizeof title, "Sync with %s", name);
     snprintf(t1, sizeof t1, "Sync the clipboard text with %s", name);
     snprintf(t2, sizeof t2, "Sync how far you watched each video with %s", name);
-    snprintf(t3, sizeof t3, "%s can run commands on this computer", name);
+    snprintf(t3, sizeof t3, "%s can run commands on this PC", name);
     SHEET("net_peer", title, 520) {
         title_row(IC_SETTINGS, title, L.accent);
-        body("Each sync works only when both computers turn it on. All of it goes directly between the two "
+        body("A sync works only when both computers turn it on. The data goes directly between the two "
              "computers, encrypted.", L.muted);
         check_row(BARE_ID("net_peer_clip"), t1, &N.p_clip, !N.busy);
         check_row(BARE_ID("net_peer_prog"), t2, &N.p_prog, !N.busy);
         check_row(BARE_ID("net_peer_cmd"), t3, &N.p_cmd, !N.busy);
         if (N.p_cmd) {
-            label("The commands that it can run (their names, with spaces between them)");
+            label("Commands it can run, as names separated by spaces");
             BareState f;
             text_field(BARE_ID("net_peer_allow"), N.p_allow, sizeof N.p_allow, "Commands", "play fetch notify", &f);
             body("Only commands that rules can run work from another computer. Conqueror shows each command that "
-                 "runs. A change to this list asks for your password.", L.muted);
+                 "runs. Changing this list needs your password.", L.muted);
         }
         error_line();
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END, .align = BARE_CENTER) {
@@ -1802,7 +1806,7 @@ static void join_sheet(void) {
     if (N.escape && !N.busy) { wipe_secrets(); N.sheet = NS_NONE; return; }
     SHEET("net_join", "Join with a guest code", 500) {
         title_row(IC_LINK, "Join with a guest code", L.accent);
-        body("The owner of a share can give you a guest code. Select the computer of the owner, and type the code.", L.muted);
+        body("Get a guest code from the owner of the share. Select their computer, then enter the code.", L.muted);
         int online = 0;
         for (int i = 0; i < peer_count; i++) {
             NetPeer *p = &peers[i];
@@ -1813,7 +1817,7 @@ static void join_sheet(void) {
             radio_row(BARE_IDI("net_join_peer", (uint32_t)i), p->name, p->fingerprint, 1, &at);
             if (at == 1 && !on) snprintf(N.join_dev, sizeof N.join_dev, "%s", p->device);
         }
-        if (!online) body("No other computers are on the network now.", L.text);
+        if (!online) body("No other computers are on the network.", L.text);
         label("Guest code (9 digits)");
         if (N.focus) { N.focus = false; bare_focus(BARE_ID("net_join_code")); }
         BareState f;
@@ -1839,14 +1843,14 @@ static void code_sheet(void) {
     snprintf(title, sizeof title, "A guest code for \"%s\"", N.shown_path);
     SHEET("net_code_guest", title, 480) {
         title_row(IC_LINK, title, L.accent);
-        body("Give this code to the guest. On the computer of the guest, select Conqueror network, then Join with a "
-             "guest code. The code works one time, for 10 minutes.", L.muted);
+        body("Give this code to the guest. On their computer, they select Conqueror network, then Join with a "
+             "guest code. The code works once, for 10 minutes.", L.muted);
         bare_row(.width = BARE_GROW, .padding = 16, .justify = BARE_CENTER, .radius = L.liquid ? 12.0f : 4.0f,
                  .color = L.field, .border = 1, .border_color = L.accent,
                  .a11y = { .role = BARE_ROLE_TEXT, .label = "Guest code", .value = N.shown_code }) {
             bare_text(N.shown_code, .font = app.font, .size = 30, .weight = BARE_SEMIBOLD, .color = L.text);
         }
-        body("Give the code only to a person that you know. Say it, or show it: do not post it.", L.muted);
+        body("Give the code only to a person you know. Say it or show it, but do not post it.", L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             if (ui_button(BARE_ID("net_code_guest_done"), 0, "Done", true, true).clicked) {
                 plat_secure_zero(N.shown_code, sizeof N.shown_code);
@@ -1861,9 +1865,9 @@ static void add_sheet(void) {
     if (N.escape && !N.busy) { N.sheet = NS_NONE; return; }
     SHEET("net_add", "Add a computer by address", 480) {
         title_row(IC_NETWORK, "Add a computer by address", L.accent);
-        body("Use this for a computer that discovery does not find, for example on Tailscale or ZeroTier. Conqueror "
-             "network must run on that computer.", L.muted);
-        label("Address (an IP address or a host name, and a port if it is not 43217)");
+        body("Use this for a computer that discovery doesn't find, for example on Tailscale or ZeroTier. The "
+             "Conqueror network must be running on that computer.", L.muted);
+        label("IP address or host name, with the port if it isn't 43217");
         if (N.focus) { N.focus = false; bare_focus(BARE_ID("net_add_address")); }
         BareState f;
         text_field(BARE_ID("net_add_address"), N.address, sizeof N.address, "Address", "100.64.0.2", &f);
@@ -1946,13 +1950,13 @@ void ui_net_side(void) {
             if (paired && online && !(p->flags & REMOTE_PF_KEY_CHANGED)) ui_dnd_peer_zone(id, bare_this().rect, p->device);
             if (bare_this().clicked) {
                 if (p->flags & REMOTE_PF_KEY_CHANGED)
-                    app_toast("The key of %s changed. Another computer can pretend to be %s. If %s reset the network, "
+                    app_toast("The key of %s changed, so another computer might be pretending to be %s. If %s reset the network, "
                               "forget the computer (:net forget) and pair again.", p->name, p->name, p->name);
                 else if (p->flags & REMOTE_PF_NAME_CHANGED)
-                    app_toast("%s was \"%s\" at the pairing. The key is the same.", p->name, p->old_name);
+                    app_toast("%s was named \"%s\" when you paired. The key is the same.", p->name, p->old_name);
                 else if ((paired || host) && online) open_peer_tab(p);   /* its shared folders */
                 else if (!paired && online) pair_with(p);
-                else app_toast("%s is not on the network now.", p->name);
+                else app_toast("%s isn't on the network.", p->name);
             }
             RemoteNetState look = { .color = p->color };
             snprintf(look.user, sizeof look.user, "%s", p->name);

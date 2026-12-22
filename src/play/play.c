@@ -490,7 +490,7 @@ int main(int argc, char **argv) {
     P.plpos = -1;
     P.chapter = -1;
     if (!mpvlib_load(NULL)) {
-        plat_playwin_warn(L"libmpv-2.dll is missing next to ConquerorPlayer.exe. Reinstall Conqueror with its player.");
+        plat_playwin_warn(L"A part of the player is missing. Install Conqueror again with its player.");
         return 2;
     }
     if (!bare_window_with(.width = 960, .height = 540, .title = "Conqueror Player", .frameless = true,

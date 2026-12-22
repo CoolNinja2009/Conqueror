@@ -217,7 +217,7 @@ bool pins_replace(int i, const wchar_t *path) {
     int other = pins_find(norm);
     if (other == i) return false;
     if (other >= 0) {
-        app_toast("This folder is pinned already");
+        app_toast("This folder is already pinned");
         return false;
     }
     char name[128];
@@ -241,7 +241,7 @@ void pins_remove(int i) {
     memmove(&app.pins[i], &app.pins[i + 1], sizeof app.pins[0] * (size_t)(app.pin_count - i - 1));
     app.pin_count--;
     save();
-    app_toast("Removed %s from the sidebar. The folder was not changed.", name);
+    app_toast("Removed %s from the sidebar. The folder wasn't changed.", name);
 }
 
 /* Windows' known folders can be moved while Conqueror runs (Properties > Location): read them again now and

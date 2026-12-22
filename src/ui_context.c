@@ -453,8 +453,8 @@ static void items_menu(Tab *t) {
         if (row("tree_copy", IC_COPY, "Copy", "Ctrl+C", true)) action = UC_COPY;
         if (C.path_dir && row("tree_paste", IC_PASTE, "Paste into folder", "Ctrl+V", clip_has_files())) action = UC_PASTE;
         if (row("tree_path", IC_LINK, "Copy as path", "Ctrl+Shift+C", true)) action = UC_COPY_PATH;
-        if (row("tree_move", IC_CUT, "Move to folder...", "", true)) action = UC_MOVE_TO;
-        if (row("tree_copyto", IC_COPY, "Copy to folder...", "", true)) action = UC_COPY_TO;
+        if (row("tree_move", IC_CUT, "Move to folder\xE2\x80\xA6", "", true)) action = UC_MOVE_TO;
+        if (row("tree_copyto", IC_COPY, "Copy to folder\xE2\x80\xA6", "", true)) action = UC_COPY_TO;
         sep();
         if (row("tree_code", IC_OPEN, "Open with Code", "", true)) action = UC_CODE;
         if (!C.path_dir && row("tree_coder", IC_DOC, "Open in editor", "", true)) action = UC_CODER;
@@ -571,17 +571,17 @@ static void items_menu(Tab *t) {
             ui_cmd_on(UC_CODER, t, (const wchar_t *const *)paths, n);
             return;
         }
-        if (row("cx_group", IC_FOLDER, "Add to New Folder\xE2\x80\xA6", "", true)) {
+        if (row("cx_group", IC_FOLDER, "Add to new folder\xE2\x80\xA6", "", true)) {
             close_menu();
             ui_cmd_on(UC_GROUP, t, (const wchar_t *const *)paths, n);
             return;
         }
-        if (row("cx_move_to", IC_CUT, "Move to Folder\xE2\x80\xA6", "", true)) {
+        if (row("cx_move_to", IC_CUT, "Move to folder\xE2\x80\xA6", "", true)) {
             close_menu();
             ui_cmd_on(UC_MOVE_TO, t, (const wchar_t *const *)paths, n);
             return;
         }
-        if (row("cx_copy_to", IC_COPY, "Copy to Folder\xE2\x80\xA6", "", true)) {
+        if (row("cx_copy_to", IC_COPY, "Copy to folder\xE2\x80\xA6", "", true)) {
             close_menu();
             ui_cmd_on(UC_COPY_TO, t, (const wchar_t *const *)paths, n);
             return;

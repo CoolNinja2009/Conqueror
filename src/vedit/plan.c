@@ -155,10 +155,10 @@ int vedit_video_filters(const VeditFilters *f, char *out, int cap) {
 
 const char *vedit_copy_check_text(VeditCopyCheck c) {
     switch (c) {
-    case VEDIT_COPY_FILTERS: return "Copy is not available: the filters change the picture or the sound.";
-    case VEDIT_COPY_NOT_KEY: return "Copy is not available: a cut is not on a keyframe.";
-    case VEDIT_COPY_FORMATS: return "Copy is not available: the clips have different formats.";
-    case VEDIT_COPY_SCAN:    return "Copy is not available: Conqueror still reads the keyframes.";
+    case VEDIT_COPY_FILTERS: return "Copy isn't available because the filters change the picture or the sound.";
+    case VEDIT_COPY_NOT_KEY: return "Copy isn't available because a cut isn't on a keyframe.";
+    case VEDIT_COPY_FORMATS: return "Copy isn't available because the clips have different formats.";
+    case VEDIT_COPY_SCAN:    return "Copy isn't available because Conqueror is still reading the keyframes.";
     case VEDIT_COPY_EMPTY:   return "The timeline has no clip.";
     default:                 return "";
     }
@@ -207,8 +207,8 @@ static const wchar_t *file_ext(const wchar_t *leaf);
 
 const char *vedit_replace_check_text(VeditReplaceCheck c) {
     switch (c) {
-    case VEDIT_REPLACE_CLIPS:  return "Replace is not available: the clips come from more than one video.";
-    case VEDIT_REPLACE_FORMAT: return "Replace is not available: Encode again makes an MP4 file, and the original is not MP4.";
+    case VEDIT_REPLACE_CLIPS:  return "Replace isn't available because the clips come from more than one video.";
+    case VEDIT_REPLACE_FORMAT: return "Replace isn't available because Encode again makes an MP4 file, and the original isn't MP4.";
     case VEDIT_REPLACE_EMPTY:  return "The timeline has no clip.";
     default:                   return "";
     }
@@ -414,7 +414,7 @@ static bool build_copy(const VeditList *l, VeditPlan *p, const wchar_t *ext, cha
         const VeditClip *c = &l->clips[i];
         const VeditSource *s = &l->sources[c->source];
         Cut cut;
-        if (!clip_cut(l, c, &cut)) { set_err(err, cap, "A cut is not on a keyframe."); free(list.p); return false; }
+        if (!clip_cut(l, c, &cut)) { set_err(err, cap, "A cut isn't on a keyframe."); free(list.p); return false; }
         Args a = { 0 };
         char t1[48], t2[48];
         a_common(&a);
@@ -807,7 +807,7 @@ bool vedit_plan_build(const VeditList *l, const VeditOptions *o, const VeditCaps
     memset(p, 0, sizeof *p);
     p->list_index = -1;
     if (l->nclips == 0) { set_err(err, cap, "The timeline has no clip."); return false; }
-    if (!ffmpeg || !ffmpeg[0] || wcslen(ffmpeg) >= VEDIT_PATH) { set_err(err, cap, "The path of ffmpeg is not valid."); return false; }
+    if (!ffmpeg || !ffmpeg[0] || wcslen(ffmpeg) >= VEDIT_PATH) { set_err(err, cap, "The path of ffmpeg isn't valid."); return false; }
     wcscpy(p->ffmpeg, ffmpeg);
     if (!o->encode) {
         VeditCopyCheck cc = vedit_copy_check(l);
@@ -821,7 +821,7 @@ bool vedit_plan_build(const VeditList *l, const VeditOptions *o, const VeditCaps
     const VeditSource *s0 = &l->sources[l->clips[0].source];
     wchar_t folder[VEDIT_PATH];
     if (o->folder && o->folder[0]) { wcsncpy(folder, o->folder, VEDIT_PATH - 1); folder[VEDIT_PATH - 1] = 0; }
-    else if (!path_parent(s0->path, folder, VEDIT_PATH)) { set_err(err, cap, "The folder of the video is not valid."); return false; }
+    else if (!path_parent(s0->path, folder, VEDIT_PATH)) { set_err(err, cap, "The folder of the video isn't valid."); return false; }
 
     const wchar_t *leaf = path_leaf(s0->path);
     const wchar_t *src_ext = file_ext(leaf);
@@ -855,7 +855,7 @@ bool vedit_plan_build(const VeditList *l, const VeditOptions *o, const VeditCaps
     }
 
     wchar_t guid[39], dir[100];
-    if (!plat_guid_text(guid)) { set_err(err, cap, "Conqueror could not make a name for the folder."); return false; }
+    if (!plat_guid_text(guid)) { set_err(err, cap, "Couldn't make a name for the folder."); return false; }
     guid[37] = 0;
     _snwprintf(dir, 99, L".conqueror-edit-%ls", guid + 1);
     dir[99] = 0;
@@ -864,14 +864,14 @@ bool vedit_plan_build(const VeditList *l, const VeditOptions *o, const VeditCaps
     int n = l->nclips;
     p->steps = calloc((size_t)n + 2, sizeof *p->steps);
     p->temp_files = calloc((size_t)n + 3, sizeof *p->temp_files);
-    if (!p->steps || !p->temp_files) { vedit_plan_free(p); set_err(err, cap, "Conqueror is out of memory."); return false; }
+    if (!p->steps || !p->temp_files) { vedit_plan_free(p); set_err(err, cap, "There isn't enough memory."); return false; }
     for (int i = 0; i < n; i++) note_source(p, &l->sources[l->clips[i].source]);
     p->copy = !o->encode;
     p->nclips = n;
 
     bool ok = o->encode ? build_encode(l, o, caps, p, err, cap) : build_copy(l, p, ext, err, cap);
     if (!ok) {
-        if (err && cap > 0 && !err[0]) set_err(err, cap, "Conqueror could not make the plan.");
+        if (err && cap > 0 && !err[0]) set_err(err, cap, "Couldn't plan the export.");
         vedit_plan_free(p);
         return false;
     }

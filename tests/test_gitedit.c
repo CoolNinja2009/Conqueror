@@ -292,7 +292,7 @@ TEST(real_edits) {
     CHECK(ge_undo(repo, &r, err, sizeof err));
     tip(t1);
     CHECK(!strcmp(t1, t0));
-    CHECK(!ge_undo(repo, &r, err, sizeof err) && strstr(err, "can not undo"));
+    CHECK(!ge_undo(repo, &r, err, sizeof err) && strstr(err, "Couldn't undo"));
     CHECK(ge_redo(repo, &r, err, sizeof err));
     tip(t1);
     CHECK(!strcmp(t1, r.new_tip));
@@ -349,7 +349,7 @@ TEST(real_edits) {
     wid(w, o[1]);
     gout(lone, sizeof lone, L"commit-tree", L"HEAD^{tree}", L"-p", w, L"-m", L"lone", NULL);
     snprintf(rq->oid, sizeof rq->oid, "%s", lone);
-    CHECK(ge_check(repo, rq, &c) && c.refused && strstr(c.reason, "not in the history of main"));
+    CHECK(ge_check(repo, rq, &c) && c.refused && strstr(c.reason, "isn't in the history of main"));
     snprintf(rq->oid, sizeof rq->oid, "%s", o[3]);
     snprintf(rq->message, sizeof rq->message, " \n ");
     CHECK(ge_check(repo, rq, &c) && c.refused && strstr(c.reason, "empty"));

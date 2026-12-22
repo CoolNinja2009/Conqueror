@@ -95,10 +95,10 @@ void ui_git_branch(Tab *t, bool small) {
         else snprintf(ab, sizeof ab, "\xE2\x86\x93%d", st->behind);
     }
     if (st->upstream[0])
-        snprintf(help, sizeof help, "Branch %s: %d commits ahead of %s and %d behind. Click to read the status again.",
+        snprintf(help, sizeof help, "Branch %s: %d commits ahead of %s and %d behind. Click to refresh.",
                  name, st->ahead, st->upstream, st->behind);
     else
-        snprintf(help, sizeof help, "Branch %s, with no upstream branch. Click to read the status again.", name);
+        snprintf(help, sizeof help, "Branch %s has no upstream branch. Click to refresh.", name);
     GitState all = git_state(st, "", true);
     float h = small ? 20.0f : 24.0f;
     bare_row(.id = BARE_ID("git_branch"), .height = h, .pad = { 0, small ? 7.0f : 9.0f, 0, small ? 7.0f : 8.0f },

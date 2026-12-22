@@ -166,11 +166,11 @@ CleanLevel clean_level_default(const char *category, const char *rule) {
 static const char *const level_words[CLEAN_LEVELS] = { "surface", "mid", "deep", "extreme", "all" };
 static const char *const level_texts[CLEAN_LEVELS] = { "Surface", "Mid-level", "Deep", "Extreme", "All" };
 static const char *const level_helps[CLEAN_LEVELS] = {
-    "Caches that apps make again by themselves.",
+    "Caches that apps rebuild on their own.",
     "Also package caches, old installers and crash dumps.",
     "Also the build output and the dependencies of projects.",
-    "Also virtual environments, AI models, and old or left items.",
-    "All the items that the scan found.",
+    "Also virtual environments, AI models, and old or leftover items.",
+    "Everything the scan found.",
 };
 
 bool clean_level_parse(const char *word, CleanLevel *out) {
@@ -1190,25 +1190,25 @@ const char *clean_category_text(const char *code) {
 #define HOLDS_SECRET "It holds keys or passwords."
 #define SYSTEM_FOLDER "It is a system folder."
 #define BLOCK_AFTER "A check after the move failed."
-#define NO_BIN "Windows did not let it go to the Recycle Bin."
+#define NO_BIN "Windows didn't let it go to the Recycle Bin."
 
 static const Text whys[] = {
-    {"missing", "It is not there now."},
-    {"blocked", "{app} uses it now. Close {app}, then scan again."},
-    {"in_use", "A program uses a file in it."},
-    {"cancelled", "You stopped the clean."},
+    {"missing", "It's gone."},
+    {"blocked", "{app} is using it. Close {app}, then scan again."},
+    {"in_use", "An app is using a file in it."},
+    {"cancelled", "You stopped the cleanup."},
     {"inside_other", "It is in another item of this list."},
     {"id_mismatch", CHANGED}, {"not_candidate", CHANGED}, {"rule_changed", CHANGED}, {"group_changed", CHANGED},
     {"kind_changed", CHANGED}, {"review_needs_flag", CHANGED}, {"no_rule", CHANGED}, {"empty", CHANGED},
     {"too_small", CHANGED}, {"no_proof", CHANGED}, {"rule_inside", CHANGED}, {"no_evidence", CHANGED},
     {"system_folder", CHANGED},
-    {"too_new", "It was used a short time ago."},
-    {"app_installed", "Its app is installed now."},
-    {"online_only", "It has files that are only in the cloud."},
+    {"too_new", "It was used recently."},
+    {"app_installed", "Its app is installed."},
+    {"online_only", "It has online-only files."},
     {"reparse", "It is a link, or a folder above it is a link."},
     {"mount", "A drive is mounted in it."},
     {"excluded", "It is on your Always keep list."},
-    {"contains_excluded", "It holds an item of your Always keep list."},
+    {"contains_excluded", "It holds an item on your Always keep list."},
     {"user_work", HOLDS_FILES}, {"contains_protected", HOLDS_FILES},
     {"secret", HOLDS_SECRET}, {"contains_secret", HOLDS_SECRET},
     {"git", "It holds tracked files of a Git repository."},
@@ -1216,15 +1216,15 @@ static const Text whys[] = {
     {"vm_disk", "It holds a virtual machine disk."},
     {"ai_config", "It holds settings of an AI tool."},
     {"root", SYSTEM_FOLDER}, {"system", SYSTEM_FOLDER}, {"own_data", SYSTEM_FOLDER},
-    {"not_fixed_drive", "It is not on a fixed drive of this PC."},
+    {"not_fixed_drive", "It isn't on a fixed drive of this PC."},
     {"no_recycle_bin", "The Recycle Bin is off for this drive."},
     {"too_large_for_bin", "It is larger than the Recycle Bin of this drive."},
     {"bin_full", "The Recycle Bin of this drive has no room for it. Empty the Recycle Bin, then clean again."},
-    {"bin_unknown", "Conqueror could not read the size of the Recycle Bin of this drive."},
+    {"bin_unknown", "Couldn't read the size of the Recycle Bin on this drive."},
     {"permanent_delete", NO_BIN}, {"unexpected_item", NO_BIN},
     {"path_too_long", "Its path is too long for the Recycle Bin."},
-    {"no_hold_link", "This drive cannot protect the file during the move."},
-    {"move_failed", "Windows could not move it."},
+    {"no_hold_link", "This drive can't protect the file during the move."},
+    {"move_failed", "Windows couldn't move it."},
     {"after_check", BLOCK_AFTER}, {"partial_move", BLOCK_AFTER},
 };
 
@@ -1236,7 +1236,7 @@ void clean_why_text(const char *code, const char *blocked_by_first, char *buf, s
     for (size_t i = 0; i < sizeof whys / sizeof whys[0]; i++) {
         if (strcmp(whys[i].code, code) != 0) continue;
         if (strcmp(code, "blocked") == 0 && !app) {
-            snprintf(buf, cap, "A program uses it now. Close it, then scan again.");
+            snprintf(buf, cap, "An app is using it. Close it, then scan again.");
             return;
         }
         /* copy the text and replace each {app} */
@@ -1252,7 +1252,7 @@ void clean_why_text(const char *code, const char *blocked_by_first, char *buf, s
         buf[o] = 0;
         return;
     }
-    snprintf(buf, cap, "It could not be cleaned (%s).", code);
+    snprintf(buf, cap, "It couldn't be cleaned (%s).", code);
 }
 
 void clean_item_why(const CleanItem *it, char *buf, size_t cap) {
@@ -1559,11 +1559,11 @@ static void run_process(CleanRun *r, CleanRunKind kind, const wchar_t *const *ar
             char why[256] = "";
             plat_error_text(plat_last_error(), why, (int)sizeof why);
             char text[320];
-            snprintf(text, sizeof text, "The program did not start%s%s", why[0] ? ": " : ".", why);
+            snprintf(text, sizeof text, "It didn't start%s%s", why[0] ? ". " : ".", why);
             err_text(po, text);
         }
     } else if (!po->err_len) {
-        err_text(po, "Conqueror could not make the pipes for the program.");
+        err_text(po, "Couldn't connect to Clean.");
     }
     /* Only the child keeps these ends now: the pipes break when it ends. */
     if (out_w) plat_file_close(out_w);
@@ -1649,11 +1649,11 @@ static CleanRunResult judge(CleanRun *r, CleanRunKind kind, const ProcOut *po, c
     if (good) return kind == CLEAN_RUN_CLEAN && po->user_stop ? CLEAN_RES_STOPPED : CLEAN_RES_OK;
     last_line(po->err, err, cap);
     if (!err[0]) {
-        if (bad_dir) snprintf(err, cap, "its data folder is not valid (bad_data_dir).");
-        else if (po->released) snprintf(err, cap, "Conqueror closed before it ended.");
+        if (bad_dir) snprintf(err, cap, "Its data folder isn't valid.");
+        else if (po->released) snprintf(err, cap, "Conqueror closed before it finished.");
         else if (!hello && kind != CLEAN_RUN_FEEDBACK && kind != CLEAN_RUN_LIST)
-            snprintf(err, cap, "it gave no output (exit code %d).", po->exit_code);
-        else snprintf(err, cap, "it ended before its work was complete (exit code %d).", po->exit_code);
+            snprintf(err, cap, "It returned no results (error %d).", po->exit_code);
+        else snprintf(err, cap, "It ended before it finished (error %d).", po->exit_code);
     }
     return CLEAN_RES_FAILED;
 }
@@ -1666,7 +1666,7 @@ static unsigned worker_main(void *arg) {
     int exit_code = -1;
     bool dry_ready = false;
     if (!po) {
-        snprintf(err, sizeof err, "Conqueror has no memory for the run.");
+        snprintf(err, sizeof err, "There isn't enough memory.");
     } else if (r->kind == CLEAN_RUN_SCAN || r->kind == CLEAN_RUN_DRY || r->kind == CLEAN_RUN_CLEAN) {
         const wchar_t *args[8];
         int n = 0;
@@ -1847,8 +1847,8 @@ static bool begin(CleanRun *r, CleanRunKind kind) {
     r->env = child_env(&need);
     if (need && !r->env) {
         free_work(r);
-        end_now(r, kind, CLEAN_RES_FAILED, "Conqueror could not make the path of the data folder of the cleaner program (portable mode or "
-                                         "CONQUEROR_STATE_DIR). Nothing was changed.");
+        end_now(r, kind, CLEAN_RES_FAILED, "Couldn't set up the data folder from portable mode or "
+                                         "CONQUEROR_STATE_DIR. Nothing was changed.");
         return false;
     }
     plat_atomic_set(&r->stop, 0);
@@ -1866,7 +1866,7 @@ static bool launch(CleanRun *r, CleanRunKind kind) {
         plat_atomic_set(&r->busy, 0);
         if (r->list_file) plat_delete_file(r->list_file);
         free_work(r);
-        end_now(r, kind, CLEAN_RES_FAILED, "Conqueror could not start a thread for the run.");
+        end_now(r, kind, CLEAN_RES_FAILED, "Windows couldn't start the task.");
         return false;
     }
     run_wake(r);
@@ -1906,7 +1906,7 @@ bool clean_run_dry(CleanRun *r) {
     plat_unlock(&r->lock);
     if (!r->list_file) {
         free_work(r);
-        end_now(r, CLEAN_RUN_DRY, CLEAN_RES_FAILED, "Conqueror could not write the list of items.");
+        end_now(r, CLEAN_RUN_DRY, CLEAN_RES_FAILED, "Couldn't write the list of items.");
         return false;
     }
     return launch(r, CLEAN_RUN_DRY);
@@ -1927,7 +1927,7 @@ bool clean_run_clean(CleanRun *r) {
     plat_unlock(&r->lock);
     if (!r->list_file) {
         free_work(r);
-        end_now(r, CLEAN_RUN_CLEAN, CLEAN_RES_FAILED, "Conqueror could not write the list of items.");
+        end_now(r, CLEAN_RUN_CLEAN, CLEAN_RES_FAILED, "Couldn't write the list of items.");
         return false;
     }
     return launch(r, CLEAN_RUN_CLEAN);

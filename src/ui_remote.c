@@ -242,7 +242,7 @@ static bool connect_to(const char *text, char *err, int cap) {
         return false;
     }
     if (!rpath_normalize(w, path, countof(path))) {
-        snprintf(err, (size_t)cap, "This address has no server, or it has no bucket or share where it needs one.");
+        snprintf(err, (size_t)cap, "The address is missing a server, bucket or share name.");
         return false;
     }
     char url[1024], inner[ADDR_MAX];
@@ -279,7 +279,7 @@ void ui_remote_open_entry(Tab *t, const FsEntry *e) {
     dest[ADDR_MAX - 1] = 0;
     PlatErr pe = plat_make_dirs(dest);
     if (pe != PLAT_ERR_SUCCESS && pe != PLAT_ERR_ALREADY_EXISTS) {
-        app_toast("Couldn't make a temporary folder to open it.");
+        app_toast("Couldn't create a temporary folder to open the file.");
         return;
     }
     const wchar_t *paths[1] = { src }, *dirs[1] = { dest };
@@ -368,7 +368,7 @@ static void sign_in_sheet(RemoteView *v) {
         BareState fp = bare_input(S.pw, sizeof S.pw, .id = BARE_ID("rm_auth_pw"), .style = &pb, .width = BARE_GROW,
                                   .caret = L.accent, .password = true, .label = "Password");
         if (fu.submitted) bare_focus(BARE_ID("rm_auth_pw"));
-        check_row(BARE_ID("rm_auth_save"), "Remember the password (in Windows Credential Manager)", &S.save);
+        check_row(BARE_ID("rm_auth_save"), "Remember the password in Windows Credential Manager", &S.save);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool cancel = ui_button(BARE_ID("rm_auth_cancel"), 0, "Cancel", true, false).clicked;
             bool ok = ui_button(BARE_ID("rm_auth_ok"), 0, v->wrong ? "Try again" : "Sign in", S.user[0] != 0, true).clicked ||
@@ -387,13 +387,13 @@ static void trust_sheet(RemoteView *v) {
     if (v->changed) {
         title = "The server's key changed";
         snprintf(line, sizeof line,
-                 "%s sent a key that is not the key it had before. Another computer can be between you and the server. "
-                 "Do not continue unless the administrator of the server told you that the key changed.", who);
+                 "%s sent a different key than before. Another computer might be between you and the server. "
+                 "Do not continue unless the server's administrator told you that the key changed.", who);
     } else {
         title = "Unknown server";
         snprintf(line, sizeof line,
-                 "Conqueror did not connect to %s before. Compare this fingerprint with the fingerprint that the "
-                 "administrator of the server gives you.", who);
+                 "This is your first connection to %s. Compare this fingerprint with the one from the server's "
+                 "administrator.", who);
     }
     SHEET("rm_key", title, 500) {
         title_row(IC_WARN, title, v->changed ? L.danger : L.accent);
@@ -418,7 +418,7 @@ static void connect_sheet(void) {
     if (escape) { C.open = false; return; }
     SHEET("rm_connect", "Connect to a server", 520) {
         title_row(IC_NETWORK, "Connect to a server", L.accent);
-        body("Type the address of the server. For example: sftp://me@example.com, ftps://example.com, "
+        body("Enter the server address, for example sftp://me@example.com, ftps://example.com, "
              "davs://example.com/files, s3://example.com:9000/bucket or smb://server/share.", L.muted);
         BareBox box = field_box(C.error[0] != 0);
         if (C.focus) { C.focus = false; bare_focus(BARE_ID("rm_connect_url")); }

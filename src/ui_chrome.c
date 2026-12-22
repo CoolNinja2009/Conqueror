@@ -727,7 +727,7 @@ void ui_address_popup(void) {
     u8_from_w(a8, sizeof a8, app.cls.args, -1);
     char where[ADDR_MAX * 3];
     if (address_workdir()) u8_from_w(where, sizeof where, address_workdir(), -1);
-    else snprintf(where, sizeof where, "no working folder (select a result or open a folder)");
+    else snprintf(where, sizeof where, "no working folder");
     bare_column(.id = BARE_ID("addr_popup"), .position = BARE_ABSOLUTE, .x = addr_rect.x,
                 .y = addr_rect.y + addr_rect.h + 6, .width = addr_rect.w, .padding = 6, .gap = 2,
                 .radius = L.liquid ? 18.0f : 6.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
@@ -816,7 +816,7 @@ static const Example name_examples[] = {
     { "date:week", "Changed in the last 7 days" },
     { "\"annual report\"", "A phrase, as typed" },
     { "report -draft", "report, but not draft" },
-    { "folder:", "Only folders (file: for files)" },
+    { "folder:", "Only folders, or file: for files" },
     { "regex:^img_\\d+", "A regular expression" },
 };
 static const Example content_examples[] = {
@@ -887,7 +887,7 @@ void ui_search_menu(void) {
             }
         }
         bare_row(.width = BARE_GROW, .pad = { 4, 6, 4, 6 }) { bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline); }
-        const char *hint = t->kind == LOC_HOME ? "Folder background menu: Include in global search"
+        const char *hint = t->kind == LOC_HOME ? "Include in global search is in each folder's menu"
                          : content           ? "The page button switches back to names"
                                              : "Ctrl+Shift+F searches the folders you included";
         bare_row(.width = BARE_GROW, .pad = { 2, 10, 4, 10 }) {
@@ -948,12 +948,6 @@ static void search_pill(Tab *t, float w) {
     }
 }
 
-static const char *greeting(void) {
-    PlatDate st;
-    plat_date_now(&st);
-    return st.hour < 5 ? "Good night" : st.hour < 12 ? "Good morning" : st.hour < 18 ? "Good afternoon" : "Good evening";
-}
-
 void ui_header(void) {
     Tab *t = active_tab();
     if (!t) return;
@@ -984,8 +978,7 @@ void ui_header(void) {
                     BareState s = bare_this();
                     addr_rect = s.rect;
                     tab_glyph(t, 26, L.text);
-                    /* Home's greeting lives in its dashboard; the header names the place */
-                    const char *title = t->kind == LOC_HOME ? (tab_lists(t) ? greeting() : "Home") : t->title;
+                    const char *title = t->kind == LOC_HOME ? "Home" : t->title;
                     bare_text(title, .font = app.display, .size = 27, .color = L.text, .letter_spacing = -0.2f,
                               .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
                     if (s.clicked) app_begin_edit();

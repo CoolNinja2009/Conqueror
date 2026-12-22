@@ -73,7 +73,7 @@ static const CmdDef table[] = {
     { UC_TAB_REOPEN, "tab", "reopen", "Reopen closed tab", "Opens the tab that you closed last.", "Ctrl+Shift+T", IC_BACK, 0, { { 0 } }, 0 },
     { UC_WINDOW_NEW, "window", "new", "New window", "Opens a new window at this folder, or at the folder you name.", "Ctrl+N", IC_OPEN, 0,
       { FOLDER_OPT("folder") }, 1 },
-    { UC_FULLSCREEN, "window", "full", "Full screen", "Shows the window on the whole screen, or as it was.", "F11", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_FULLSCREEN, "window", "full", "Full screen", "Turns full screen on or off.", "F11", IC_VIEW, 0, { { 0 } }, 0 },
     { UC_SHORTCUT_CREATE, "shortcut", "create", "Create shortcut", "Makes a shortcut to each selected item, next to it.", "", IC_LINK, CHG,
       { { 0 } }, 0 },
     { UC_SHORTCUT_PASTE, "shortcut", "paste", "Paste shortcut", "Makes shortcuts here to the files on the clipboard.", "", IC_LINK, CHG,
@@ -83,12 +83,12 @@ static const CmdDef table[] = {
     { UC_GO_HOME, "go", "home", "Go Home", "Shows Home.", "", IC_HOME, 0, { { 0 } }, 0 },
     { UC_GO_PC, "go", "pc", "Go to This PC", "Shows This PC.", "", IC_PC, 0, { { 0 } }, 0 },
     { UC_GO_UP, "go", "up", "Go up", "Opens the folder that contains this folder.", "Alt+Up", IC_UP, 0, { { 0 } }, 0 },
-    { UC_GO_BACK, "go", "back", "Go back", "Goes back one place in the history of the tab.", "Alt+Left", IC_BACK, 0, { { 0 } }, 0 },
-    { UC_GO_FORWARD, "go", "forward", "Go forward", "Goes forward one place in the history of the tab.", "Alt+Right", IC_FORWARD, 0, { { 0 } }, 0 },
+    { UC_GO_BACK, "go", "back", "Go back", "Goes back one step in the tab's history.", "Alt+Left", IC_BACK, 0, { { 0 } }, 0 },
+    { UC_GO_FORWARD, "go", "forward", "Go forward", "Goes forward one step in the tab's history.", "Alt+Right", IC_FORWARD, 0, { { 0 } }, 0 },
     { UC_GO_TO, "go", NULL, "Go to a folder", "Opens the folder you name.", "", IC_FOLDER, CMD_NO_PALETTE,
       { { "folder", CMD_ARG_FOLDER, false, false, NULL } }, 1 },
     { UC_REFRESH, "refresh", NULL, "Refresh", "Reads the folder again.", "F5", IC_REFRESH, 0, { { 0 } }, 0 },
-    { UC_ADDRESS, "address", NULL, "Edit the address", "Selects the address so that you can type a new one.", "Ctrl+L", IC_RENAME, 0, { { 0 } }, 0 },
+    { UC_ADDRESS, "address", NULL, "Edit the address", "Selects the address so you can enter a new one.", "Ctrl+L", IC_RENAME, 0, { { 0 } }, 0 },
 
     /* items */
     { UC_OPEN, "open", NULL, "Open", "Opens the selection, or the items you name.", "Enter", IC_OPEN, SEL, { PATHS("items") }, 1 },
@@ -97,7 +97,7 @@ static const CmdDef table[] = {
     { UC_LOCATE, "locate", NULL, "Open file location", "Opens the folder of a file, with the file selected.", "Ctrl+Enter", IC_FOLDER, SEL,
       { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
     { UC_CODE, "code", NULL, "Open with Code", "Opens the selection, or this folder, in Visual Studio Code.", "", IC_OPEN, SEL, { PATHS("items") }, 1 },
-    { UC_CODE_LOCATE, "code", "locate", "Locate Code", "Lets you choose where Visual Studio Code is.", "", IC_OPEN, 0, { { 0 } }, 0 },
+    { UC_CODE_LOCATE, "code", "locate", "Locate Code", "Chooses the Visual Studio Code app to use.", "", IC_OPEN, 0, { { 0 } }, 0 },
     { UC_TERMINAL, "terminal", NULL, "Open in Terminal", "Opens a terminal in this folder, or in the folder you name.", "", IC_CMD, 0,
       { FOLDER_OPT("folder") }, 1 },
     { UC_PROMPT, "prompt", NULL, "Open Command Prompt here", "Opens a Command Prompt in this folder.", "", IC_CMD, 0, { { 0 } }, 0 },
@@ -108,18 +108,18 @@ static const CmdDef table[] = {
     { UC_PASTE, "paste", NULL, "Paste", "Pastes the clipboard into this folder.", "Ctrl+V", IC_PASTE, CHG, { { 0 } }, 0 },
     { UC_UNDO, "undo", NULL, "Undo", "Undoes the last change to files.", "Ctrl+Z", IC_BACK, CHG, { { 0 } }, 0 },
     { UC_NEW_FOLDER, "new", "folder", "New folder", "Makes a new folder here and lets you name it.", "Ctrl+Shift+N", IC_FOLDER, CHG, { { 0 } }, 0 },
-    { UC_RENAME, "rename", NULL, "Rename", "Lets you type a new name for the selection.", "F2", IC_RENAME, CHG | SEL, { { 0 } }, 0 },
-    { UC_DELETE, "delete", NULL, "Delete", "Moves the selection, or the items you name, to the Recycle Bin, after it asks you.", "Del",
+    { UC_RENAME, "rename", NULL, "Rename", "Lets you enter a new name for the selection.", "F2", IC_RENAME, CHG | SEL, { { 0 } }, 0 },
+    { UC_DELETE, "delete", NULL, "Delete", "Moves the selection, or the items you name, to the Recycle Bin. Asks first.", "Del",
       IC_DELETE, CHG | SEL | CMD_IN_RULES, { PATHS("items") }, 1 },
-    { UC_DELETE_PERMANENT, "delete", "permanent", "Delete permanently", "Deletes the selection, or the items you name, permanently, after it asks you.",
+    { UC_DELETE_PERMANENT, "delete", "permanent", "Delete permanently", "Permanently deletes the selection, or the items you name. Asks first.",
       "Shift+Del", IC_DELETE, CHG | SEL | CMD_NO_PALETTE, { PATHS("items") }, 1 },
-    { UC_GROUP, "group", NULL, "Add to New Folder\xE2\x80\xA6", "Moves the selection into a new folder.", "", IC_FOLDER, CHG | SEL, { PATHS("items") }, 1 },
-    { UC_MOVE_TO, "move", NULL, "Move to Folder\xE2\x80\xA6", "Moves the selection, or the items you name, to a folder.", "", IC_CUT,
+    { UC_GROUP, "group", NULL, "Add to new folder\xE2\x80\xA6", "Moves the selection into a new folder.", "", IC_FOLDER, CHG | SEL, { PATHS("items") }, 1 },
+    { UC_MOVE_TO, "move", NULL, "Move to folder\xE2\x80\xA6", "Moves the selection, or the items you name, to a folder.", "", IC_CUT,
       CHG | SEL | CMD_IN_RULES, { FOLDER_OPT("destination"), PATHS("items") }, 2 },
-    { UC_COPY_TO, "copy", NULL, "Copy to Folder\xE2\x80\xA6", "Copies the selection, or the items you name, to a folder.", "", IC_COPY,
+    { UC_COPY_TO, "copy", NULL, "Copy to folder\xE2\x80\xA6", "Copies the selection, or the items you name, to a folder.", "", IC_COPY,
       CHG | SEL | CMD_IN_RULES, { FOLDER_OPT("destination"), PATHS("items") }, 2 },
-    { UC_PANE_COPY, "pane", "copy", "Copy the selection to the other pane", "Copies the selection into the folder of the other pane.", "", IC_COPY, CHG, { { 0 } }, 0 },
-    { UC_PANE_MOVE, "pane", "move", "Move the selection to the other pane", "Moves the selection into the folder of the other pane.", "", IC_CUT, CHG, { { 0 } }, 0 },
+    { UC_PANE_COPY, "pane", "copy", "Copy to the other pane", "Copies the selection into the folder of the other pane.", "", IC_COPY, CHG, { { 0 } }, 0 },
+    { UC_PANE_MOVE, "pane", "move", "Move to the other pane", "Moves the selection into the folder of the other pane.", "", IC_CUT, CHG, { { 0 } }, 0 },
     { UC_PANE_OTHER, "pane", "other", "Switch to the other pane", "Moves the focus to the other pane of split view.", "F6", IC_SIDEBAR, 0, { { 0 } }, 0 },
     { UC_SPLIT, "split", NULL, "Split view: open or close the second pane", "Opens or closes the second pane.", "", IC_SIDEBAR, 0, { { 0 } }, 0 },
     { UC_SELECT_ALL, "select", "all", "Select all", "Selects every item.", "Ctrl+A", IC_CHECK, 0, { { 0 } }, 0 },
@@ -138,69 +138,70 @@ static const CmdDef table[] = {
       { FOLDER_OPT("folder") }, 1 },
     { UC_PIN_DOWN, "pin", "down", "Move the pinned folder down", "Moves a pinned folder down in the sidebar.", "", IC_CHEVRON_D, CMD_NO_PALETTE,
       { FOLDER_OPT("folder") }, 1 },
-    { UC_PIN_REPLACE, "pin", "replace", "Replace the pinned folder", "Puts a different folder in the place of a pinned folder in the sidebar.", "",
+    { UC_PIN_REPLACE, "pin", "replace", "Replace the pinned folder", "Replaces a pinned folder in the sidebar with a different folder.", "",
       IC_REFRESH, CMD_NO_PALETTE, { FOLDER_OPT("folder") }, 1 },
 
     /* archives */
-    { UC_FOLDER_ICON, "icon", NULL, "Change icon\xE2\x80\xA6", "Gives the selected folders, or this folder, an icon in Conqueror.",
+    { UC_FOLDER_ICON, "icon", NULL, "Change icon\xE2\x80\xA6", "Changes the icon of the selected folders, or this folder, in Conqueror.",
       "", IC_COLOR, SEL, { PATHS("folders") }, 1 },
     { UC_COVER_ADD, "cover", "add", "Add cover art\xE2\x80\xA6",
-      "Shows a picture as the cover of the selected songs, in Conqueror and in its player. The music files do not change.", "", IC_PICTURES, SEL, { PATHS("songs") }, 1 },
+      "Shows a picture as the cover of the selected songs, in Conqueror and in its player. The music files don't change.", "", IC_PICTURES, SEL, { PATHS("songs") }, 1 },
     { UC_COVER_REMOVE, "cover", "remove", "Remove cover art", "Removes the cover art that you added to the selected songs.",
       "", IC_DELETE, SEL, { PATHS("songs") }, 1 },
-    { UC_ARC_ZIP, "archive", "zip", "Quick ZIP", "Puts the selection in a new ZIP file, after a review.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
-    { UC_ARC_7Z, "archive", "7z", "Quick 7z", "Puts the selection in a new 7z file, after a review.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
-    { UC_ARC_COMPRESS, "archive", "compress", "Compress\xE2\x80\xA6", "Shows every option to make an archive of the selection.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
+    { UC_ARC_ZIP, "archive", "zip", "Quick ZIP", "Puts the selection in a new ZIP file after you review it.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
+    { UC_ARC_7Z, "archive", "7z", "Quick 7z", "Puts the selection in a new 7z file after you review it.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
+    { UC_ARC_COMPRESS, "archive", "compress", "Compress\xE2\x80\xA6", "Shows all options for a new archive of the selection.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
     { UC_ARC_ADD, "archive", "add", "Add files\xE2\x80\xA6", "Adds files to the open ZIP or 7z archive.", "", IC_ADD, CHG, { { 0 } }, 0 },
-    { UC_ARC_EXTRACT, "archive", "extract", "Extract all\xE2\x80\xA6", "Extracts the open archive, after it asks for the destination.", "", IC_DOWNLOAD, CHG, { { 0 } }, 0 },
+    { UC_ARC_EXTRACT, "archive", "extract", "Extract all\xE2\x80\xA6", "Asks for a destination, then extracts the open archive.", "", IC_DOWNLOAD, CHG, { { 0 } }, 0 },
     { UC_ARC_EXTRACT_SEL, "archive", "extract-selected", "Extract selected\xE2\x80\xA6", "Extracts the selected entries of the open archive.", "", IC_DOWNLOAD, CHG | SEL, { { 0 } }, 0 },
     { UC_ARC_TEST, "archive", "test", "Test integrity", "Reads every entry of the open archive to find damage.", "", IC_CHECK, 0, { { 0 } }, 0 },
     { UC_ARC_RENAME, "archive", "rename", "Rename entry", "Renames the selected entry of the open archive.", "", IC_RENAME, CHG | SEL | CMD_NO_PALETTE, { { 0 } }, 0 },
-    { UC_ARC_DELETE, "archive", "delete", "Delete entries", "Deletes the selected entries of the open archive, after it asks you.", "", IC_DELETE,
+    { UC_ARC_DELETE, "archive", "delete", "Delete entries", "Deletes the selected entries of the open archive. Asks first.", "", IC_DELETE,
       CHG | SEL | CMD_NO_PALETTE, { { 0 } }, 0 },
-    { UC_ARC_EXTRACT_HERE, "archive", "extract-here", "Extract here", "Extracts the archive directly into its folder.", "", IC_DOWNLOAD, CHG, { { 0 } }, 0 },
+    { UC_ARC_EXTRACT_HERE, "archive", "extract-here", "Extract here", "Extracts the archive into the folder that contains it.", "", IC_DOWNLOAD, CHG, { { 0 } }, 0 },
     { UC_ARC_EXTRACT_TO, "archive", "extract-to", "Extract to subfolder", "Extracts the archive into a folder with the archive's name.", "", IC_DOWNLOAD, CHG, { { 0 } }, 0 },
-    { UC_ARC_EXTRACT_SMART, "archive", "extract-smart", "Smart extract", "Extracts directly when there is one top-level item, or into a subfolder otherwise.", "", IC_DOWNLOAD, CHG, { { 0 } }, 0 },
-    { UC_ARC_CONVERT, "archive", "convert", "Convert archive\xE2\x80\xA6", "Converts the archive to another format (ZIP, 7z, tar.gz, tar.bz2, tar.xz).", "", IC_ZIP, CHG, { { 0 } }, 0 },
+    { UC_ARC_EXTRACT_SMART, "archive", "extract-smart", "Smart extract", "Extracts here if the archive has one top-level item. Otherwise, extracts into a subfolder.", "", IC_DOWNLOAD, CHG, { { 0 } }, 0 },
+    { UC_ARC_CONVERT, "archive", "convert", "Convert archive\xE2\x80\xA6", "Converts the archive to ZIP, 7z, tar.gz, tar.bz2 or tar.xz.", "", IC_ZIP, CHG, { { 0 } }, 0 },
     { UC_ARC_INFO, "archive", "info", "Archive info\xE2\x80\xA6", "Shows format, compression ratio, encryption, comments, and safety details for the archive.", "", IC_INFO, 0, { { 0 } }, 0 },
     { UC_ARC_COMMENT, "archive", "comment", "Archive comment\xE2\x80\xA6", "Views or edits the comment stored in a ZIP archive.", "", IC_DOC, CHG, { { 0 } }, 0 },
-    { UC_ARC_REPAIR, "archive", "repair", "Repair ZIP archive\xE2\x80\xA6", "Rebuilds the central directory of a damaged ZIP into a new file.", "", IC_WARN, CHG, { { 0 } }, 0 },
+    { UC_ARC_REPAIR, "archive", "repair", "Repair ZIP archive\xE2\x80\xA6", "Rebuilds the file list of a damaged ZIP in a new file.", "", IC_WARN, CHG, { { 0 } }, 0 },
     { UC_ARC_MKDIR, "archive", "mkdir", "New folder in archive", "Creates an empty folder inside the open ZIP, 7z, or tar archive.", "", IC_ADD, CHG, { { 0 } }, 0 },
-    { UC_ARC_SPLIT, "archive", "split", "Split file\xE2\x80\xA6", "Splits a file into .001, .002, ... parts of a chosen size.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
-    { UC_ARC_COMBINE, "archive", "combine", "Combine files\xE2\x80\xA6", "Joins .001, .002, ... split parts back into one file.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
-    { UC_ARC_BENCHMARK, "archive", "benchmark", "Archive benchmark\xE2\x80\xA6", "Measures 7-Zip LZMA2 compression and decompression speed on this PC.", "", IC_INFO, 0, { { 0 } }, 0 },
-    { UC_ARC_PASSWORDS, "archive", "passwords", "Session passwords\xE2\x80\xA6", "Manages passwords kept in memory for this session only.", "", IC_LOCK, 0, { { 0 } }, 0 },
-    { UC_ARC_HASH, "archive", "hash", "Checksums and hashes", "Opens the hash view (MD5, SHA-1, SHA-256) for the archive or selection.", "", IC_CHECK, 0, { { 0 } }, 0 },
+    { UC_ARC_SPLIT, "archive", "split", "Split file\xE2\x80\xA6", "Splits a file into .001, .002 and later parts of a size you choose.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
+    { UC_ARC_COMBINE, "archive", "combine", "Combine files\xE2\x80\xA6", "Joins the .001, .002 and later parts back into one file.", "", IC_ZIP, CHG | SEL, { { 0 } }, 0 },
+    { UC_ARC_BENCHMARK, "archive", "benchmark", "Archive benchmark\xE2\x80\xA6", "Measures how fast 7-Zip LZMA2 compresses and decompresses on this PC.", "", IC_INFO, 0, { { 0 } }, 0 },
+    { UC_ARC_PASSWORDS, "archive", "passwords", "Session passwords\xE2\x80\xA6", "Manages the passwords kept until Conqueror closes.", "", IC_LOCK, 0, { { 0 } }, 0 },
+    { UC_ARC_HASH, "archive", "hash", "Checksums and hashes", "Shows the MD5, SHA-1 and SHA-256 hashes of the archive or selection.", "", IC_CHECK, 0, { { 0 } }, 0 },
 
     /* search */
     { UC_FIND, "search", "here", "Search this folder", "Searches this folder for the text.", "Ctrl+F", IC_SEARCH, 0,
       { { "text", CMD_ARG_TEXT, true, true, NULL } }, 1 },
-    { UC_EVERYWHERE, "search", "everywhere", "Search selected folders globally", "Searches the folders of global search for the text.", "Ctrl+Shift+F",
+    { UC_EVERYWHERE, "search", "everywhere", "Search selected folders", "Searches the global search folders for the text.", "Ctrl+Shift+F",
       IC_SEARCH, 0, { { "text", CMD_ARG_TEXT, true, true, NULL } }, 1 },
     { UC_CONTENTS, "search", "contents", "Search inside files", "Searches the text inside the files of this folder.", "", IC_DOC, 0, { { 0 } }, 0 },
-    { UC_SEARCH_CLOUD, "search", "cloud", "Search online-only files too", "Searches inside online-only files too, after it asks you.", "", IC_SEARCH, 0,
+    { UC_SEARCH_CLOUD, "search", "cloud", "Search online-only files too", "Searches inside online-only files too. Asks first.", "", IC_SEARCH, 0,
       { { 0 } }, 0 },
     { UC_SEARCH_INCLUDE, "search", "include", "Include this folder in global search", "Adds this folder, or the folder you name, to global search.",
       "", IC_SEARCH, CMD_NO_PALETTE, { FOLDER_OPT("folder") }, 1 },
     { UC_SEARCH_EXCLUDE, "search", "exclude", "Remove from global search", "Removes this folder, or the folder you name, from global search.",
       "", IC_SEARCH, CMD_NO_PALETTE, { FOLDER_OPT("folder") }, 1 },
     { UC_INDEX_PAUSE, "index", "pause", "Pause or resume local indexing", "Pauses or resumes the local search index.", "", IC_SEARCH, 0, { { 0 } }, 0 },
-    { UC_INDEX_REBUILD, "index", "rebuild", "Rebuild local search index", "Makes the local search index again.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_INDEX_REBUILD, "index", "rebuild", "Rebuild local search index", "Builds the local search index again.", "", IC_REFRESH, 0, { { 0 } }, 0 },
     { UC_INDEX_REMOVE, "index", "remove", "Remove local search index", "Removes the local search index and pauses indexing.", "", IC_DELETE, 0,
       { { 0 } }, 0 },
 
     /* view */
     { UC_VIEW_DETAILS, "view", "details", "View as details", "Shows the items as rows with columns.", "", IC_LIST, 0, { { 0 } }, 0 },
     { UC_VIEW_LIST, "view", "list", "View as list", "Shows the items as a compact list.", "", IC_LIST, 0, { { 0 } }, 0 },
-    { UC_MAP_FILES, "tree", "files", "Tree: toggle file list", "Switch between the map and files by size.", "", IC_LIST, 0, { { 0 } }, 0 },
-    { UC_MAP_LESS, "tree", "less", "Tree: fewer levels", "Show fewer folder levels.", "", IC_TILES, 0, { { 0 } }, 0 },
-    { UC_MAP_MORE, "tree", "more", "Tree: more levels", "Show more folder levels.", "", IC_TILES, 0, { { 0 } }, 0 },
-    { UC_MAP_UP, "tree", "up", "Tree: up one level", "Show the parent folder.", "", IC_UP, 0, { { 0 } }, 0 },
-    { UC_MAP_RESET, "tree", "reset", "Tree: reset zoom", "Return to the scanned folder.", "", IC_HOME, 0, { { 0 } }, 0 },
-    { UC_MAP_ZOOM, "tree", "zoom", "Tree: zoom in", "Zoom into the selected folder.", "", IC_SEARCH, 0, { { 0 } }, 0 },
-    { UC_MAP_REVEAL, "tree", "reveal", "Tree: show in folder", "Locate the selected item in the tab.", "", IC_OPEN, 0, { { 0 } }, 0 },
-    { UC_MAP_SCAN, "tree", "scan", "Tree: scan again", "Refresh disk usage.", "", IC_REFRESH, 0, { { 0 } }, 0 },
-    { UC_VIEW_TREE, "view", "tree", "Tree view", "Explore disk usage by folder, file size and type.", "", IC_TILES, 0, { { 0 } }, 0 },
+    { UC_MAP_FILES, "tree", "files", "Tree: toggle file list", "Switches between the map and files by size.", "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_MAP_LESS, "tree", "less", "Tree: fewer levels", "Shows fewer folder levels.", "", IC_TILES, 0, { { 0 } }, 0 },
+    { UC_MAP_MORE, "tree", "more", "Tree: more levels", "Shows more folder levels.", "", IC_TILES, 0, { { 0 } }, 0 },
+    { UC_MAP_UP, "tree", "up", "Tree: up one level", "Shows the parent folder.", "", IC_UP, 0, { { 0 } }, 0 },
+    { UC_MAP_RESET, "tree", "reset", "Tree: reset zoom", "Goes back to the scanned folder.", "", IC_HOME, 0, { { 0 } }, 0 },
+    { UC_MAP_ZOOM, "tree", "zoom", "Tree: zoom in", "Zooms into the selected folder.", "", IC_SEARCH, 0, { { 0 } }, 0 },
+    { UC_MAP_REVEAL, "tree", "reveal", "Tree: show in folder", "Shows the selected item in the tab.", "", IC_OPEN, 0, { { 0 } }, 0 },
+    { UC_MAP_SCAN, "tree", "scan", "Tree: scan again", "Scans the folder again to update disk usage.", "", IC_REFRESH,
+      0, { { 0 } }, 0 },
+    { UC_VIEW_TREE, "view", "tree", "Tree view", "Shows disk usage by folder, file size and type.", "", IC_TILES, 0, { { 0 } }, 0 },
     { UC_VIEW_TILES, "view", "thumbnails", "View as thumbnails", "Shows the items as thumbnails.", "", IC_TILES, 0, { { 0 } }, 0 },
     { UC_VIEW_CONTENT, "view", "content", "View as content", "Shows each item with its type, date and size on two lines.", "",
       IC_LIST, 0, { { 0 } }, 0 },
@@ -208,11 +209,11 @@ static const CmdDef table[] = {
     { UC_ICONS_LARGE, "view", "large", "Large icons", "Shows the items as thumbnails with large pictures.", "", IC_TILES, 0, { { 0 } }, 0 },
     { UC_ICONS_EXTRA_LARGE, "view", "extralarge", "Extra large icons", "Shows the items as thumbnails with extra large pictures.", "",
       IC_TILES, 0, { { 0 } }, 0 },
-    { UC_GROUP_NONE, "group", "none", "Group by: (None)", "Shows the items in one list, with no groups.", "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_GROUP_NONE, "group", "none", "Group by: none", "Shows the items in one list, with no groups.", "", IC_LIST, 0, { { 0 } }, 0 },
     { UC_GROUP_NAME, "group", "name", "Group by name", "Puts the items in groups by the first letter of the name.", "", IC_LIST, 0,
       { { 0 } }, 0 },
     { UC_GROUP_TYPE, "group", "type", "Group by type", "Puts the items in groups by their type.", "", IC_LIST, 0, { { 0 } }, 0 },
-    { UC_GROUP_DATE, "group", "date", "Group by date modified", "Puts the items in groups by when they changed.", "", IC_LIST, 0,
+    { UC_GROUP_DATE, "group", "date", "Group by date modified", "Puts the items in groups by the date they changed.", "", IC_LIST, 0,
       { { 0 } }, 0 },
     { UC_GROUP_SIZE, "group", "size", "Group by size", "Puts the items in groups by their size.", "", IC_LIST, 0, { { 0 } }, 0 },
     { UC_CHECK_BOXES, "show", "checkboxes", "Item check boxes", "Shows or hides a check box on each item, to select items.", "",
@@ -232,15 +233,15 @@ static const CmdDef table[] = {
     { UC_SORT_DESC, "sort", "descending", "Sort descending", "Keeps the sort column and sorts from high to low.", "", IC_SORT, 0, { { 0 } }, 0 },
     { UC_SHOW_PREVIEW, "show", "preview", "Show or hide the preview pane", "Shows or hides the preview pane.", "Alt+P", IC_PREVIEW, 0, { { 0 } }, 0 },
     { UC_SHOW_DETAILS, "show", "details", "Show or hide the details pane", "Shows or hides the details pane.", "Alt+Shift+P", IC_INFO, 0, { { 0 } }, 0 },
-    { UC_SHOW_SIDEBAR, "show", "sidebar", "Show or hide the navigation pane", "Shows or hides the navigation pane.", "", IC_SIDEBAR, 0, { { 0 } }, 0 },
+    { UC_SHOW_SIDEBAR, "show", "sidebar", "Show or hide the sidebar", "Shows or hides the sidebar.", "", IC_SIDEBAR, 0, { { 0 } }, 0 },
     { UC_SHOW_HIDDEN, "show", "hidden", "Show or hide hidden items", "Shows or hides hidden items.", "", IC_EYE, 0, { { 0 } }, 0 },
     { UC_SHOW_EXT, "show", "extensions", "Show or hide file name extensions", "Shows or hides the extensions of file names, such as .txt.", "", IC_DOC, 0, { { 0 } }, 0 },
     { UC_SHOW_LENGTH, "show", "length", "Show or hide the video Length column", "Shows or hides the video Length column.", "", IC_VIEW, 0, { { 0 } }, 0 },
-    { UC_SHOW_UNFINISHED, "show", "unfinished", "Continue watching: show or hide unfinished videos", "Shows only the videos you did not finish, or all items.",
+    { UC_SHOW_UNFINISHED, "show", "unfinished", "Continue watching: show or hide unfinished videos", "Shows only the videos you didn't finish, or all items.",
       "", IC_PLAY, 0, { { 0 } }, 0 },
     { UC_RESTORE, "restore", NULL, "Restore previous session at start: on or off", "Sets whether your tabs open again when Conqueror starts.",
       "", IC_REFRESH, 0, { { 0 } }, 0 },
-    { UC_SETTINGS, "settings", NULL, "Settings", "Opens the settings.", "Ctrl+,", IC_SETTINGS, 0, { { 0 } }, 0 },
+    { UC_SETTINGS, "settings", NULL, "Settings", "Opens Settings.", "Ctrl+,", IC_SETTINGS, 0, { { 0 } }, 0 },
     { UC_HISTORY_CLEAR, "history", "clear", "Clear history: recent locations, searches, closed tabs, commands",
       "Lets you clear recent locations, searches, closed tabs and commands.", "", IC_HISTORY, 0, { { 0 } }, 0 },
     { UC_SIZE_CALC, "sizes", "calculate", "Calculate now", "Calculates the sizes of the selected folders.", "", IC_REFRESH, 0, { { 0 } }, 0 },
@@ -248,11 +249,11 @@ static const CmdDef table[] = {
     { UC_SIZE_AUTO, "sizes", "auto", "Calculate folder sizes automatically: on or off", "Sets whether folder sizes are calculated automatically.",
       "", IC_FOLDER, 0, { { 0 } }, 0 },
     { UC_SIZE_DEC, "sizes", "decimal", "Sizes: 1 KB = 1,000 bytes", "Shows sizes with 1 KB as 1,000 bytes.", "", IC_VIEW, 0, { { 0 } }, 0 },
-    { UC_SIZE_BIN, "sizes", "binary", "Sizes: 1 KB = 1,024 bytes, as Explorer", "Shows sizes with 1 KB as 1,024 bytes, as Explorer does.", "",
+    { UC_SIZE_BIN, "sizes", "binary", "Sizes: 1 KB = 1,024 bytes, as File Explorer", "Shows sizes with 1 KB as 1,024 bytes, as File Explorer does.", "",
       IC_VIEW, 0, { { 0 } }, 0 },
     { UC_LIQUID, "appearance", "liquid", "Appearance: Liquid", "Uses the Liquid appearance.", "", IC_COLOR, 0, { { 0 } }, 0 },
-    { UC_NEXUS, "appearance", "nexus", "Appearance: Nexus", "Uses dark panels and luminous folder tiles.", "", IC_COLOR, 0, { { 0 } }, 0 },
-    { UC_NORMAL, "appearance", "normal", "Appearance: Normal (Explorer)", "Uses the Normal appearance, as Explorer.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_NEXUS, "appearance", "nexus", "Appearance: Nexus", "Uses dark panels and bright folder tiles.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_NORMAL, "appearance", "normal", "Appearance: Normal", "Uses the Normal appearance, which looks like File Explorer.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_DARK, "theme", "dark", "Theme: dark", "Uses the dark theme.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_LIGHT, "theme", "light", "Theme: light", "Uses the light theme.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_FOLLOW, "theme", "system", "Theme: follow Windows", "Uses the theme of Windows.", "", IC_COLOR, 0, { { 0 } }, 0 },
@@ -270,19 +271,19 @@ static const CmdDef table[] = {
       { { 0 } }, 0 },
     { UC_PLAYER_MPV, "player", "mpv", "Play videos in mpv", "Plays videos in mpv.", "", IC_PLAY, 0, { { 0 } }, 0 },
     { UC_PLAYER_VLC, "player", "vlc", "Play videos in VLC", "Plays videos in VLC.", "", IC_PLAY, 0, { { 0 } }, 0 },
-    { UC_PLAYER_LOCATE, "player", "locate", "Locate mpv", "Lets you choose where mpv is.", "", IC_PLAY, 0, { { 0 } }, 0 },
+    { UC_PLAYER_LOCATE, "player", "locate", "Locate mpv", "Chooses the mpv app to use.", "", IC_PLAY, 0, { { 0 } }, 0 },
     { UC_WATCHED, "watched", "mark", "Mark watched", "Marks the selected videos as watched.", "", IC_CHECK, SEL, { { 0 } }, 0 },
-    { UC_UNWATCH, "watched", "clear", "Clear progress", "Removes the progress of the selected videos.", "", IC_HISTORY, SEL, { { 0 } }, 0 },
+    { UC_UNWATCH, "watched", "clear", "Clear progress", "Clears the watch progress of the selected videos.", "", IC_HISTORY, SEL, { { 0 } }, 0 },
 
     { UC_HELP, "help", NULL, "Help", "Shows the commands, or the help of one command.", "", IC_INFO, CMD_NO_PALETTE,
       { { "command", CMD_ARG_TEXT, true, false, NULL } }, 1 },
 
     /* rules (ui_rules.c) */
-    { UC_RUN, "run", NULL, "Run a rule now", "Runs the rule you name now, after its dry run when it needs one.", "", IC_PLAY,
+    { UC_RUN, "run", NULL, "Run a rule now", "Runs the rule you name. If the rule needs a dry run, shows it first.", "", IC_PLAY,
       CHG | CMD_NO_PALETTE, { { "rule", CMD_ARG_TEXT, false, true, NULL } }, 1 },
     { UC_RULES_SHOW, "rules", "show", "Show rules", "Shows the rules and their state.", "", IC_LIST, 0, { { 0 } }, 0 },
     { UC_RULES_LOG, "rules", "log", "Show the run log of rules", "Shows what the rules did.", "", IC_HISTORY, 0, { { 0 } }, 0 },
-    { UC_RULES_PAUSE, "rules", "pause", "Pause all rules", "Pauses all rules. Their events are not kept.", "", IC_PLAY, 0, { { 0 } }, 0 },
+    { UC_RULES_PAUSE, "rules", "pause", "Pause all rules", "Pauses all rules. Their events aren't kept.", "", IC_PLAY, 0, { { 0 } }, 0 },
     { UC_RULES_RESUME, "rules", "resume", "Resume all rules", "Lets the rules run again.", "", IC_PLAY, 0, { { 0 } }, 0 },
     { UC_RULES_RELOAD, "rules", "reload", "Reload rules", "Reads the rules folder again.", "", IC_REFRESH, 0, { { 0 } }, 0 },
     { UC_RULES_FOLDER, "rules", "folder", "Open the rules folder", "Opens the rules folder in a new tab.", "", IC_FOLDER, 0, { { 0 } }, 0 },
@@ -295,7 +296,7 @@ static const CmdDef table[] = {
     { UC_CODER, "coder", NULL, "Open the editor", "Opens the editor, or opens the file that you name in it.", "", IC_DOC, 0,
       { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
     { UC_CODER_SAVE, "coder", "save", "Save", "Saves the document.", "Ctrl+S", IC_DOC, 0, { { 0 } }, 0 },
-    { UC_CODER_CLOSE, "coder", "close", "Close document", "Closes the document. It asks first when the document has changes.",
+    { UC_CODER_CLOSE, "coder", "close", "Close document", "Closes the document. Asks first if the document has changes.",
       "Ctrl+W", IC_CLOSE, 0, { { 0 } }, 0 },
     { UC_CODER_NEXT, "coder", "next", "Next document", "Shows the next document.", "Ctrl+PgDn", IC_FORWARD, 0, { { 0 } }, 0 },
     { UC_CODER_PREVIOUS, "coder", "previous", "Previous document", "Shows the previous document.", "Ctrl+PgUp", IC_BACK, 0,
@@ -319,7 +320,7 @@ static const CmdDef table[] = {
       IC_REFRESH, 0, { { "encoding", CMD_ARG_CHOICE, true, false, encoding_choices } }, 1 },
     { UC_CODER_EOL, "coder", "eol", "Line endings", "Sets the line endings that the next save uses.", "", IC_DOC, 0,
       { { "eol", CMD_ARG_CHOICE, true, false, eol_choices } }, 1 },
-    { UC_CODER_RELOAD, "coder", "reload", "Reload from disk", "Shows the text of the file on disk. Undo gives back your text.",
+    { UC_CODER_RELOAD, "coder", "reload", "Reload from disk", "Shows the text of the file on disk. Undo gets your text back.",
       "", IC_REFRESH, 0, { { 0 } }, 0 },
     { UC_CODER_COMPARE, "coder", "compare", "Compare with the file on disk",
       "Shows the differences between the file on disk and the editor.", "", IC_DOC, 0, { { 0 } }, 0 },
@@ -339,7 +340,7 @@ static const CmdDef table[] = {
     { UC_EDIT_COPY, "edit", "copy", "Copy clip", "Keeps a copy of the selected clip for Paste.", "Ctrl+C", IC_COPY, 0,
       { { 0 } }, 0 },
     { UC_EDIT_PASTE, "edit", "paste", "Paste clip", "Puts the kept clip at the playhead.", "Ctrl+V", IC_PASTE, 0, { { 0 } }, 0 },
-    { UC_EDIT_DELETE, "edit", "delete", "Delete clip", "Removes the selected clip from the timeline. The file does not change.",
+    { UC_EDIT_DELETE, "edit", "delete", "Delete clip", "Removes the selected clip from the timeline. The file doesn't change.",
       "Delete", IC_DELETE, 0, { { 0 } }, 0 },
     { UC_EDIT_UNDO, "edit", "undo", "Undo edit", "Undoes the last change to the timeline.", "Ctrl+Z", IC_BACK, 0, { { 0 } }, 0 },
     { UC_EDIT_REDO, "edit", "redo", "Redo edit", "Does the undone change again.", "Ctrl+Y", IC_FORWARD, 0, { { 0 } }, 0 },
@@ -350,7 +351,7 @@ static const CmdDef table[] = {
     { UC_EDIT_ZOOM, "edit", "zoom", "Zoom the timeline", "Shows more or less time in the timeline.", "", IC_SEARCH, 0,
       { { "zoom", CMD_ARG_CHOICE, false, false, zoom_choices } }, 1 },
     { UC_EDIT_FILTERS, "edit", "filters", "Filters", "Shows or hides the filters.", "F", IC_VIEW, 0, { { 0 } }, 0 },
-    { UC_EDIT_CROP, "edit", "crop", "Crop", "Keeps a rectangle of the picture. Without numbers, it removes the crop.", "",
+    { UC_EDIT_CROP, "edit", "crop", "Crop", "Crops the picture to a rectangle. Without numbers, removes the crop.", "",
       IC_VIEW, 0, { { "width", CMD_ARG_NUMBER, true, false, NULL }, { "height", CMD_ARG_NUMBER, true, false, NULL },
                     { "left", CMD_ARG_NUMBER, true, false, NULL }, { "top", CMD_ARG_NUMBER, true, false, NULL } }, 4 },
     { UC_EDIT_ROTATE, "edit", "rotate", "Rotate", "Turns the picture clockwise.", "", IC_REFRESH, 0,
@@ -367,55 +368,55 @@ static const CmdDef table[] = {
     { UC_EDIT_RESET, "edit", "reset", "Reset filters", "Removes all filters.", "", IC_REFRESH, 0, { { 0 } }, 0 },
     { UC_EDIT_EXPORT, "edit", "export", "Export video", "Shows the export options and makes a new video file.", "Ctrl+E",
       IC_DOWNLOAD, CHG, { { 0 } }, 0 },
-    { UC_EDIT_CLOSE, "edit", "close", "Close the video editor", "Closes the edit. It asks first when the edit has changes.",
+    { UC_EDIT_CLOSE, "edit", "close", "Close the video editor", "Closes the edit. Asks first if the edit has changes.",
       "Ctrl+W", IC_CLOSE, 0, { { 0 } }, 0 },
     { UC_EDIT_STOP, "edit", "stop", "Stop export",
-      "Stops the export that runs and removes its temporary files. With \"all\", the exports that wait also stop.", "",
+      "Stops the running export and removes its temporary files. With \"all\", queued exports stop too.", "",
       IC_CLOSE, 0, { { "all", CMD_ARG_CHOICE, true, false, stop_choices } }, 1 },
 
     /* remote locations (ui_remote.c) */
     { UC_CONNECT, "connect", NULL, "Connect to a server",
-      "Opens a server (SFTP, FTP, FTPS, WebDAV, S3 or SMB) in a new tab. Without an address, it asks for one.", "",
+      "Opens an SFTP, FTP, FTPS, WebDAV, S3 or SMB server in a new tab. Without an address, asks for one.", "",
       IC_NETWORK, 0, { { "address", CMD_ARG_URL, true, false, NULL } }, 1 },
 
     /* the Conqueror network (ui_net.c) */
     { UC_NET, "net", NULL, "Conqueror network",
-      "Shows your network identity and who can see you. Before the setup, it sets up the network.", "", IC_NETWORK, 0,
+      "Shows your network identity and who can see you. The first time, sets up the network.", "", IC_NETWORK, 0,
       { { 0 } }, 0 },
-    { UC_NET_LOCK, "net", "lock", "Lock the network", "Locks your network identity until you type the password.", "",
+    { UC_NET_LOCK, "net", "lock", "Lock the network", "Locks your network identity until you enter the password.", "",
       IC_LOCK, 0, { { 0 } }, 0 },
     { UC_NET_RECOVERY, "net", "recovery", "Save a network recovery file",
-      "Saves a recovery file for your network identity in Documents, after it asks for the password.", "", IC_LOCK, 0,
+      "Saves a recovery file for your network identity in Documents. Asks for the password first.", "", IC_LOCK, 0,
       { { 0 } }, 0 },
     { UC_NET_RESTORE, "net", "restore", "Restore the network identity",
       "Restores your network identity from a recovery file and its code, with a new password.", "", IC_RESTORE, 0,
       { { 0 } }, 0 },
     { UC_NET_RESET, "net", "reset", "Reset the network identity",
-      "Removes your network identity, after it asks you. Your contacts must pair again.", "", IC_WARN, 0, { { 0 } }, 0 },
+      "Removes your network identity. Your contacts must pair again. Asks first.", "", IC_WARN, 0, { { 0 } }, 0 },
     { UC_NET_FORGET, "net", "forget", "Forget a paired computer",
-      "Removes a computer from your contacts, after it asks for the password. To send again, pair again.", "", IC_DELETE, 0,
+      "Removes a computer from your contacts. To send to it again, pair again. Asks for the password first.", "", IC_DELETE, 0,
       { { "computer", CMD_ARG_TEXT, false, true, NULL } }, 1 },
     { UC_SEND, "send", NULL, "Send to a paired computer",
-      "Sends the selection, or the files you name, to a paired computer of the Conqueror network. It accepts or declines.",
+      "Sends the selection, or the files you name, to a paired computer on the Conqueror network. It can accept or decline.",
       "", IC_SHARE, SEL, { { "computer", CMD_ARG_TEXT, false, false, NULL }, PATHS("files") }, 2 },
     { UC_NET_SHARE, "net", "share", "Share a folder on the network",
-      "Shares this folder with paired computers and guests. You select who can read it and who can change it.", "",
+      "Shares this folder with paired computers and guests. You choose who can read it and who can change it.", "",
       IC_SHARE, 0, { { 0 } }, 0 },
     { UC_NET_JOIN, "net", "join", "Join a share with a guest code",
       "Opens a share of another computer with the guest code that its owner gave you.", "", IC_LINK, 0,
       { { "computer", CMD_ARG_TEXT, true, false, NULL }, { "code", CMD_ARG_TEXT, true, true, NULL } }, 2 },
     { UC_NET_ADD, "net", "add", "Add a computer by its address",
-      "Finds a Conqueror computer at an address, for example on Tailscale or ZeroTier, where discovery does not reach.",
+      "Finds a Conqueror computer by its address when discovery can't reach it, for example on Tailscale or ZeroTier.",
       "", IC_NETWORK, 0, { { "address", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_ON, "on", NULL, "Run a command on a paired computer",
-      "Sends a command to a paired computer. It runs the command only if you let this computer run it there. "
+      "Sends a command to a paired computer. It runs only if you've allowed this PC to run it there. "
       "\"command @computer\" does the same.", "", IC_NETWORK, CMD_IN_RULES,
       { { "computer", CMD_ARG_TEXT, false, false, NULL }, { "command", CMD_ARG_TEXT, false, true, NULL } }, 2 },
 
     /* downloads (ui_download.c) */
     { UC_DOWNLOAD, "download", NULL, "Download",
-      "Saves the download in the current folder unless you specify another folder. A page shows its links to select. Without a "
-      "link, it opens the add sheet.", "", IC_DOWNLOAD, CMD_IN_RULES,
+      "Downloads to the current folder unless you name another. For a web page, shows its links to choose from. Without a "
+      "link, opens the add sheet.", "", IC_DOWNLOAD, CMD_IN_RULES,
       { { "link", CMD_ARG_TEXT, true, false, NULL }, { "folder", CMD_ARG_TEXT, true, false, NULL } }, 2 },
     { UC_DL_OPEN, NULL, NULL, "Open file", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_LOCATE, NULL, NULL, "Show in folder", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
@@ -423,21 +424,22 @@ static const CmdDef table[] = {
     { UC_DL_TOGGLE, NULL, NULL, "Pause, resume, retry or choose links", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_NOW, NULL, NULL, "Start now", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_OPTIONS, NULL, NULL, "Schedule and speed limit", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
-    { UC_DL_AGAIN, NULL, NULL, "Download again...", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_AGAIN, NULL, NULL, "Download again\xE2\x80\xA6", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE,
+      { { 0 } }, 0 },
     { UC_DL_LINK, NULL, NULL, "Copy link", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_PATH, NULL, NULL, "Copy saved path", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
-    { UC_DL_DIR, NULL, NULL, "Copy folder path", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_DIR, NULL, NULL, "Copy destination folder path", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_NAME, NULL, NULL, "Copy file name", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_ERROR, NULL, NULL, "Copy error", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_TOP, NULL, NULL, "Move to top", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_UP, NULL, NULL, "Move up", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_DOWN, NULL, NULL, "Move down", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_BOTTOM, NULL, NULL, "Move to bottom", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
-    { UC_DL_REMOVE, NULL, NULL, "Remove...", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_REMOVE, NULL, NULL, "Remove\xE2\x80\xA6", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_RETRY_ALL, "download", "retry", "Retry all failed downloads", "Tries all failed downloads again.", "", IC_REFRESH, 0, { { 0 } }, 0 },
-    { UC_DL_PASTE, "download", "paste", "Paste download links", "Opens clipboard links for review before downloading.", "", IC_LINK, 0, { { 0 } }, 0 },
-    { UC_DL_CLEAR, "download", "clear", "Clear finished and failed downloads", "Clear finished and failed downloads in Downloads.", "", IC_DOWNLOAD, 0, { { 0 } }, 0 },
-    { UC_DL_LIMITS, "download", "limits", "Queue and speed limits", "Queue and speed limits in Downloads.", "", IC_DOWNLOAD, 0, { { 0 } }, 0 },
+    { UC_DL_PASTE, "download", "paste", "Paste download links", "Shows the links on the clipboard so you can check them before they download.", "", IC_LINK, 0, { { 0 } }, 0 },
+    { UC_DL_CLEAR, "download", "clear", "Clear finished and failed downloads", "Removes finished and failed downloads from the Downloads list.", "", IC_DOWNLOAD, 0, { { 0 } }, 0 },
+    { UC_DL_LIMITS, "download", "limits", "Queue and speed limits", "Opens the queue and speed limits of Downloads.", "", IC_DOWNLOAD, 0, { { 0 } }, 0 },
     { UC_DOWNLOAD_UI, "download", "ui", "Show downloads", "Shows the Downloads tab, or hides it with \"hide\".", "",
       IC_DOWNLOAD, 0, { { "show", CMD_ARG_CHOICE, true, false, ui_choices } }, 1 },
     { UC_DOWNLOAD_PAUSE, "download", "pause", "Pause all downloads", "Pauses all downloads.", "", IC_DOWNLOAD,
@@ -450,39 +452,40 @@ static const CmdDef table[] = {
 
     /* the tools of a tab (ui_tools.c) */
     { UC_COMPARE, "compare", NULL, "Compare folders",
-      "Compares two folders and shows what a sync copies and deletes. With one folder, it compares the folder of the "
-      "tab with it. With no folder, it compares the two panes of split view.", "", IC_VIEW, 0,
+      "Compares two folders and shows what a sync would copy and delete. With one folder, compares it with the folder "
+      "of the tab. With no folder, compares the two panes of split view.", "", IC_VIEW, 0,
       { FOLDER_OPT("folder"), FOLDER_OPT("other") }, 2 },
     { UC_DUPLICATES, "duplicates", NULL, "Find duplicate files",
-      "Finds the files with the same content in a folder and the folders in it. Without a folder, it uses the folder "
+      "Finds files with the same content in a folder and its subfolders. Without a folder, uses the folder "
       "of the tab.", "", IC_COPY, 0, { FOLDER_OPT("folder") }, 1 },
     { UC_DISKMAP, "diskmap", NULL, "Disk map",
-      "Shows the items of a folder as rectangles, with an area for each size. Without a folder, it uses the folder "
+      "Shows the items of a folder as rectangles sized by the space they use. Without a folder, uses the folder "
       "of the tab.", "", IC_TILES, 0, { FOLDER_OPT("folder") }, 1 },
     { UC_CLEAN, "clean", NULL, "Clean",
-      "Find caches, build output and old files that you can move to the Recycle Bin.", "", 0xEA99 /* Broom */, 0,
+      "Finds caches, build output and old files that you can move to the Recycle Bin.", "", 0xEA99 /* Broom */, 0,
       { FOLDER_OPT("folder") }, 1 },
     { UC_CLEAN_SAFE, "clean", "safe", "Clean the safe items",
-      "Moves the safe items that no program uses to the Recycle Bin, with no list. For a rule. Undo puts them back.", "",
+      "Moves safe items that no app is using to the Recycle Bin, without a list. For rules. Undo puts them back.", "",
       0xEA99 /* Broom */, CMD_IN_RULES | CMD_RULE_DRY_RUN | CMD_NO_PALETTE, { FOLDER_OPT("folder") }, 1 },
     { UC_CLEAN_AUTO, "clean", "auto", "Clean the safe items of a level",
-      "Moves the safe items of a level (surface, mid, deep, extreme or all) that no program uses to the Recycle Bin, with "
-      "no list. For a rule. Undo puts them back.", "", 0xEA99 /* Broom */, CMD_IN_RULES | CMD_RULE_DRY_RUN | CMD_NO_PALETTE,
+      "Moves the safe items of a level (surface, mid, deep, extreme or all) that no app is using to the Recycle Bin, "
+      "without a list. For rules. Undo puts them back.", "", 0xEA99 /* Broom */, CMD_IN_RULES | CMD_RULE_DRY_RUN | CMD_NO_PALETTE,
       { { "level", CMD_ARG_CHOICE, false, false, level_choices }, FOLDER_OPT("folder") }, 2 },
     { UC_CLEAN_SURFACE, "clean", "surface", "Clean: Surface (caches)",
-      "Opens Clean at the Surface level: caches that apps make again by themselves.", "", 0xEA99 /* Broom */, 0,
+      "Opens Clean at the Surface level, with caches that apps rebuild on their own.", "", 0xEA99 /* Broom */, 0,
       { FOLDER_OPT("folder") }, 1 },
     { UC_CLEAN_MID, "clean", "mid", "Clean: Mid-level",
-      "Opens Clean at the Mid-level: also package caches, old installers and crash dumps.", "", 0xEA99 /* Broom */, 0,
+      "Opens Clean at the Mid-level, which adds package caches, old installers and crash dumps.", "",
+        0xEA99 /* Broom */, 0,
       { FOLDER_OPT("folder") }, 1 },
     { UC_CLEAN_DEEP, "clean", "deep", "Clean: Deep (build output)",
-      "Opens Clean at the Deep level: also the build output and the dependencies of projects.", "", 0xEA99 /* Broom */, 0,
+      "Opens Clean at the Deep level, which adds build output and project dependencies.", "", 0xEA99 /* Broom */, 0,
       { FOLDER_OPT("folder") }, 1 },
     { UC_CLEAN_EXTREME, "clean", "extreme", "Clean: Extreme (virtual environments)",
-      "Opens Clean at the Extreme level: also virtual environments, AI models, and old or left items.", "",
+      "Opens Clean at the Extreme level, which adds virtual environments, AI models, and old or leftover items.", "",
       0xEA99 /* Broom */, 0, { FOLDER_OPT("folder") }, 1 },
     { UC_CLEAN_ALL, "clean", "all", "Clean: All",
-      "Opens Clean with all the items that the scan finds.", "", 0xEA99 /* Broom */, 0, { FOLDER_OPT("folder") }, 1 },
+      "Opens Clean with every item the scan finds.", "", 0xEA99 /* Broom */, 0, { FOLDER_OPT("folder") }, 1 },
 
     /* tags, labels, the folder filter and smart folders (ui_tags.c) */
     { UC_TAG, "tag", NULL, "Add tags",
@@ -495,13 +498,13 @@ static const CmdDef table[] = {
       "Gives the items, or the selection, a color label. \"none\" removes the label.", "", IC_COLOR,
       SEL | CMD_IN_RULES, { { "color", CMD_ARG_CHOICE, false, false, label_choices }, PATHS("items") }, 2 },
     { UC_FILTER, "filter", NULL, "Filter this folder",
-      "Shows only the items of the folder that match the text, as in search (tag:work, ext:pdf, size:>1mb). It does "
-      "not search the subfolders. With no text, it opens the filter bar.", "Ctrl+I", IC_FILTER, 0,
+      "Shows only the items of the folder that match the text, as in search (tag:work, ext:pdf, size:>1mb). It "
+      "doesn't search subfolders. With no text, opens the filter bar.", "Ctrl+I", IC_FILTER, 0,
       { { "text", CMD_ARG_TEXT, true, true, NULL } }, 1 },
     { UC_FILTER_CLEAR, "filter", "clear", "Remove the folder filter", "Shows all the items of the folder again.", "",
       IC_FILTER, 0, { { 0 } }, 0 },
     { UC_SMART_SAVE, "smart", "save", "Save the search as a smart folder",
-      "Puts the search of the tab in the sidebar with the name. A click on it runs the search again.", "", IC_SEARCH, 0,
+      "Saves the search of this tab in the sidebar under that name.", "", IC_SEARCH, 0,
       { { "name", CMD_ARG_TEXT, false, true, NULL } }, 1 },
     { UC_SMART_OPEN, "smart", "open", "Open a smart folder", "Opens the folder of the smart folder and runs its search.",
       "", IC_SEARCH, 0, { { "name", CMD_ARG_TEXT, false, true, NULL } }, 1 },
@@ -509,39 +512,40 @@ static const CmdDef table[] = {
       IC_DELETE, 0, { { "name", CMD_ARG_TEXT, false, true, NULL } }, 1 },
     /* the default file manager (ui_fm.c) */
     { UC_FM_ON, "fm", "on", "Open folders in Conqueror",
-      "Folders on the desktop and in other apps open in Conqueror. \"all\" does it for every user of this PC (Windows "
-      "asks for an administrator).", "", IC_FOLDER, 0, { { "scope", CMD_ARG_CHOICE, true, false, fm_scopes } }, 1 },
+      "Folders on the desktop and in other apps open in Conqueror. Use \"all\" for every user of this PC, which needs "
+      "an administrator.", "", IC_FOLDER, 0, { { "scope", CMD_ARG_CHOICE, true, false, fm_scopes } }, 1 },
     { UC_FM_OFF, "fm", "off", "Open folders in File Explorer",
-      "Gives folder opens back to File Explorer, with the values from before \":fm on\". \"all\": for every user.", "",
+      "Opens folders in File Explorer again, with the settings from before \":fm on\". Use \"all\" for every user.", "",
       IC_FOLDER, 0, { { "scope", CMD_ARG_CHOICE, true, false, fm_scopes } }, 1 },
     { UC_EXPLORER, "explorer", NULL, "Open in File Explorer", "Opens this folder, or the folder you name, in File Explorer.",
       "", IC_OPEN, 0, { FOLDER_OPT("folder") }, 1 },
     /* Quick look, metadata and the image convert (ui_quick.c) */
     { UC_QUICK, "look", NULL, "Quick look",
-      "Shows the item in a large preview: pictures, videos, sound, fonts, archives, text, PDF and the other types that "
-      "Windows can preview. Space or Esc closes it. The arrow keys go to the next item.", "Space", IC_PREVIEW, SEL,
+      "Shows a large preview of a picture, video, audio file, font, archive, text file, PDF or any other type that "
+      "Windows can preview.", "Space", IC_PREVIEW, SEL,
       { { "item", CMD_ARG_PATH, true, false, NULL } }, 1 },
 #ifndef __APPLE__
     { UC_META, "meta", NULL, "Edit metadata",
-      "Edits the details of a picture (EXIF) or the tags of a sound file (ID3). With a field and a value, it sets the "
-      "field of the selected files, for example :meta artist Nina Simone. With no value, it clears the field.", "",
+      "Edits the details of a picture (EXIF) or the tags of an audio file (ID3). With a field and a value, sets that "
+      "field on the selected files, for example :meta artist Nina Simone. With no value, clears the field.", "",
       IC_RENAME, SEL, { { "field", CMD_ARG_CHOICE, true, false, quick_field_words }, { "value", CMD_ARG_TEXT, true, true, NULL } }, 2 },
     { UC_IMAGE_CONVERT, "image", "convert", "Convert pictures",
-      "Makes a copy of the selected pictures in another format, and can make it smaller: :image convert png 50%. The "
-      "size can be 50%, 1920x1080, 800 (the long side), 800x or x600. The old files do not change.", "", IC_PICTURES, SEL,
+      "Copies the selected pictures to another format and can make them smaller, for example :image convert png 50%. "
+      "The "
+      "size can be 50%, 1920x1080, 800 (the long side), 800x or x600. The original files don't change.", "", IC_PICTURES, SEL,
       { { "format", CMD_ARG_CHOICE, true, false, quick_format_words }, { "size", CMD_ARG_TEXT, true, false, NULL },
         { "quality", CMD_ARG_TEXT, true, false, NULL } }, 3 },
 #endif
     { UC_IMAGE_RESIZE, "image", "resize", "Resize pictures",
-      "Makes a smaller copy of the selected pictures in the same format: :image resize 1920x1080. The old files do not "
-      "change.", "", IC_PICTURES, SEL,
+      "Makes smaller copies of the selected pictures in the same format, for example :image resize 1920x1080. The "
+      "original files don't change.", "", IC_PICTURES, SEL,
       { { "size", CMD_ARG_TEXT, true, false, NULL }, { "quality", CMD_ARG_TEXT, true, false, NULL } }, 2 },
     /* the terminal pane and file hashes (ui_term.c, ui_hashes.c) */
     { UC_TERM_PANE, "term", NULL, "Terminal pane",
       "Opens or closes the terminal at the bottom of the window. The terminal starts in the folder of the tab.",
       "Ctrl+`", IC_CMD, 0, { { "state", CMD_ARG_CHOICE, true, false, term_choices } }, 1 },
     { UC_HASH, "hash", NULL, "Hashes",
-      "Shows the MD5, SHA-1 and SHA-256 hashes of a file. Paste a hash into the sheet to compare it with the file.", "",
+      "Shows the MD5, SHA-1 and SHA-256 hashes of a file. Paste a hash to compare it with the file.", "",
       IC_LOCK, SEL, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
     { UC_WHOAMI, "whoami", NULL, "What you are",
       "Shows the title that Conqueror gives you from your files, your programs and your commits. scan: reads them again.", "",
@@ -551,29 +555,30 @@ static const CmdDef table[] = {
       "", IC_LIST, 0, { { 0 } }, 0 },
     { UC_GIT_WORDS, "gitwords", NULL, "Word diff", "Shows changed words in the selected patch.",
       "", IC_DOC, 0, { { 0 } }, 0 },
-    { UC_GIT_SPACE, "gitspace", NULL, "Ignore whitespace", "Toggles whitespace comparison for the selected patch.",
+    { UC_GIT_SPACE, "gitspace", NULL, "Ignore whitespace", "Ignores or shows whitespace changes in the selected patch.",
       "", IC_VIEW, 0, { { 0 } }, 0 },
     { UC_GIT_NEXT, "gitnext", NULL, "Next change", "Moves to the next hunk in the selected patch.",
       "", IC_CHEVRON_D, 0, { { 0 } }, 0 },
     { UC_GIT_PREV, "gitprev", NULL, "Previous change", "Moves to the previous hunk in the selected patch.",
       "", IC_CHEVRON_U, 0, { { 0 } }, 0 },
-    { UC_GIT_EXPORT, "gitcopy", NULL, "Save historical file", "Saves a new file from the read-only Git snapshot.",
+    { UC_GIT_EXPORT, "gitcopy", NULL, "Save historical file",
+      "Saves a copy of the file from the read-only Git snapshot.",
       "", IC_COPY, 0, { { 0 } }, 0 },
     { UC_GIT_ANCESTRY, "gitancestry", NULL, "Show ancestors", "Shows history from the selected commit.",
       "", IC_HISTORY, 0, { { 0 } }, 0 },
     { UC_GIT_FILE_LOG, "gitfilelog", NULL, "File history", "Follows the selected file through earlier commits and renames.",
       "", IC_HISTORY, 0, { { 0 } }, 0 },
-    { UC_GIT_BRANCH, "gitbranch", NULL, "Create branch", "Names a new local branch at the selected commit.",
+    { UC_GIT_BRANCH, "gitbranch", NULL, "Create branch", "Creates a local branch at the selected commit.",
       "", IC_HISTORY, 0, { { 0 } }, 0 },
-    { UC_GIT_TAG, "gittag", NULL, "Create tag", "Names a new lightweight tag at the selected commit.",
+    { UC_GIT_TAG, "gittag", NULL, "Create tag", "Creates a lightweight tag at the selected commit.",
       "", IC_HISTORY, 0, { { 0 } }, 0 },
-    { UC_GIT_MEDIA, "gitmedia", NULL, "Play historical media", "Play or stop a selected snapshot file.",
+    { UC_GIT_MEDIA, "gitmedia", NULL, "Play historical media", "Plays or stops the selected snapshot file.",
       "", IC_HISTORY, 0, { { 0 } }, 0 },
-    { UC_GIT_TOOLS, "gittools", NULL, "Git tools", "Open repository tools in the timeline.",
+    { UC_GIT_TOOLS, "gittools", NULL, "Git tools", "Opens the repository tools in the timeline.",
       "", IC_LIST, 0, { { 0 } }, 0 },
-    { UC_GIT_OLDER, "gitolder", NULL, "Older commits", "Read the next page of history.",
+    { UC_GIT_OLDER, "gitolder", NULL, "Older commits", "Shows the next page of older commits.",
       "", IC_HISTORY, 0, { { 0 } }, 0 },
-    { UC_GIT_NEWER, "gitnewer", NULL, "Newer commits", "Read the previous page of history.",
+    { UC_GIT_NEWER, "gitnewer", NULL, "Newer commits", "Goes back a page to newer commits.",
       "", IC_HISTORY, 0, { { 0 } }, 0 },
     { UC_GIT_GRAPH, "gitgraph", NULL, "Commit graph", "Switches between the graph and the time scale in the timeline.",
       "", IC_LIST, 0, { { 0 } }, 0 },
@@ -588,23 +593,23 @@ static const CmdDef table[] = {
       "Ctrl+Shift+G", IC_HISTORY, 0, { { "action", CMD_ARG_CHOICE, true, false, timeline_choices } }, 1 },
     /* safety and recovery (ui_safety.c) */
     { UC_IN_USE, "inuse", NULL, "Show what uses it",
-      "Shows the programs that have a file open, with Switch to and Close.", "", IC_LOCK, SEL,
+      "Shows the apps that have a file open, with Switch to and Close.", "", IC_LOCK, SEL,
       { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
     { UC_VERSIONS, "versions", NULL, "Previous versions",
       "Shows the earlier versions of a file or folder from restore points and File History, with Open, Copy to and "
-      "Restore. With no item, the versions of the folder of the tab.", "", IC_HISTORY, SEL,
+      "Restore. With no item, shows the versions of the tab's folder.", "", IC_HISTORY, SEL,
       { { "item", CMD_ARG_PATH, true, false, NULL } }, 1 },
     { UC_RECYCLE, "recycle", NULL, "Recycle Bin",
-      "Shows the items in the Recycle Bin with their original folder and delete date. With a folder, only the items "
-      "that were deleted from it.", "", IC_DELETE, 0, { FOLDER_OPT("folder") }, 1 },
+      "Shows the items in the Recycle Bin with their original folder and delete date. With a folder, shows only the "
+      "items deleted from it.", "", IC_DELETE, 0, { FOLDER_OPT("folder") }, 1 },
     { UC_RECYCLE_RESTORE, "recycle", "restore", "Restore from the Recycle Bin",
       "Puts the selected items of the Recycle Bin view back in their original folders.", "", 0xE7A7 /* Undo */, 0, { { 0 } }, 0 },
-    { UC_RECYCLE_PURGE, "recycle", "delete", "Delete for good",
-      "Deletes the selected items of the Recycle Bin view for good, after it asks you.", "", IC_DELETE, 0, { { 0 } }, 0 },
+    { UC_RECYCLE_PURGE, "recycle", "delete", "Delete permanently from the Recycle Bin",
+      "Permanently deletes the selected items of the Recycle Bin view. Asks first.", "", IC_DELETE, 0, { { 0 } }, 0 },
     { UC_RECYCLE_EMPTY, "recycle", "empty", "Empty the Recycle Bin",
-      "Deletes all the items that the Recycle Bin view shows for good, after it asks you.", "", IC_DELETE, 0, { { 0 } }, 0 },
+      "Permanently deletes all the items that the Recycle Bin view shows. Asks first.", "", IC_DELETE, 0, { { 0 } }, 0 },
     { UC_KEEP, "keep", NULL, "Always keep on this device",
-      "Keeps the selected files of a cloud folder (OneDrive and others) on this PC.", "", IC_PIN, SEL, { PATHS("items") }, 1 },
+      "Keeps the selected files of a cloud folder, such as OneDrive, on this PC.", "", IC_PIN, SEL, { PATHS("items") }, 1 },
     { UC_FREE, "free", NULL, "Free up space",
       "Removes the local copy of the selected files of a cloud folder. They stay online.", "", IC_UNPIN, SEL,
       { PATHS("items") }, 1 },
@@ -613,10 +618,10 @@ static const CmdDef table[] = {
       "Saves the open tabs, the split and the panes as a workspace with the name you give: :workspace save Work.", "",
       IC_WORKSPACE, 0, { { "name", CMD_ARG_TEXT, true, true, NULL } }, 1 },
     { UC_WS_OPEN, "workspace", "open", "Open a workspace",
-      "Opens the tabs, the split and the panes of a workspace. It saves the workspace that is open first.", "",
+      "Opens the tabs, the split and the panes of a workspace. Saves the open workspace first.", "",
       IC_WORKSPACE, 0, { { "name", CMD_ARG_TEXT, true, true, NULL } }, 1 },
     { UC_WS_DELETE, "workspace", "delete", "Delete a workspace",
-      "Deletes a saved workspace. Its folders and files do not change.", "", IC_DELETE, 0,
+      "Deletes a saved workspace. Its folders and files don't change.", "", IC_DELETE, 0,
       { { "name", CMD_ARG_TEXT, false, true, NULL } }, 1 },
     { UC_WS_SHOW, "workspace", "show", "Show workspaces", "Shows the saved workspaces, with Open and Delete.", "",
       IC_WORKSPACE, 0, { { 0 } }, 0 },
@@ -624,7 +629,8 @@ static const CmdDef table[] = {
       IC_PLUGIN, 0, { { 0 } }, 0 },
     { UC_PLUGIN_REVIEW, "plugin", "review", "Review a plugin",
       "Shows what a plugin adds and the text of its files, with Trust this version and Keep off. With no name, the "
-      "first plugin that needs a review.", "", IC_PLUGIN, 0, { { "plugin", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+      "shows the first plugin that needs a review.", "", IC_PLUGIN, 0, { { "plugin", CMD_ARG_TEXT, true, false,
+        NULL } }, 1 },
     { UC_PLUGIN_OFF, "plugin", "off", "Turn off a plugin",
       "Turns off a plugin. Its commands, columns, previewers and sidebar sections go away until you trust it again.",
       "", IC_PLUGIN, 0, { { "plugin", CMD_ARG_TEXT, false, false, NULL } }, 1 },
@@ -636,8 +642,8 @@ static const CmdDef table[] = {
       "Makes a sample plugin with a command, a column, a previewer and a sidebar section, and opens its folder.", "",
       IC_ADD, 0, { { "plugin", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_PORTABLE, "portable", NULL, "Portable mode",
-      "Keeps the state of Conqueror in the folder of the program, and writes nothing to the registry or to "
-      "%LOCALAPPDATA%. The change takes effect at the next start.", "", IC_PORTABLE, 0,
+      "Keeps Conqueror's data in the app folder and writes nothing to the registry or "
+      "%LOCALAPPDATA%. Takes effect the next time Conqueror starts.", "", IC_PORTABLE, 0,
       { { "state", CMD_ARG_CHOICE, true, false, portable_choices } }, 1 },
 };
 
@@ -828,8 +834,8 @@ static bool cover_art(const Items *it, bool add) {
         result = covers_set_own(songs[i], picture);
         if (result > 0) done++;
     }
-    if (result == 0) app_toast("Conqueror cannot read this picture");
-    else if (done < k) app_toast(done ? "Conqueror could not add the cover art to some songs" : "Conqueror could not use this picture");
+    if (result == 0) app_toast("Can't read this picture");
+    else if (done < k) app_toast(done ? "Couldn't add the cover art to some songs" : "Couldn't use this picture");
     else app_toast(k == 1 ? "Added the cover art" : "Added the cover art to %d songs", k);
     app_wake();
     return done > 0;
@@ -963,15 +969,15 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
             if (t->kind == LOC_DIR) tab_select_soon(t, name);
         }
         if (made && !err) app_toast(made == 1 ? "Created a shortcut" : "Created %d shortcuts", made);
-        else if (made) app_toast("Created %d shortcuts. Some couldn't be made (Windows error %lu).", made, (unsigned long)err);
-        else { app_toast("Couldn't make the shortcut (Windows error %lu).", (unsigned long)err); ok = false; }
+        else if (made) app_toast("Created %d shortcuts. Some couldn't be created (error %lu).", made, (unsigned long)err);
+        else { app_toast("Couldn't create the shortcut (error %lu).", (unsigned long)err); ok = false; }
         if (t->kind == LOC_DIR) tab_reload(t, true);
         break;
     }
     case UC_DRIVE_EJECT: {
         if (!one_folder(t, paths, n, argv, argc, folder) || !path_is_root(folder)) { app_toast("Choose a drive first"); ok = false; break; }
         const wchar_t *one[] = { folder };
-        if (plat_shell_menu_verb("eject", NULL, one, 1)) app_toast("Ejected %lc:. You can remove it now.", folder[0]);
+        if (plat_shell_menu_verb("eject", NULL, one, 1)) app_toast("Ejected %lc:. It's safe to remove.", folder[0]);
         else { app_toast("Couldn't eject %lc:. Close the files that are open on it, then try again.", folder[0]); ok = false; }
         shell_refresh_drives();
         break;
@@ -1024,14 +1030,14 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_CLEAN: {   /* the screen does not need a folder in the tab. The folder of a menu, else the typed folder, else the PC */
         wchar_t cf[ADDR_MAX];
         if (paths && n == 1 && paths[0] && wcslen(paths[0]) < ADDR_MAX) wcscpy(cf, paths[0]);   /* "Find space to clean here" */
-        else if (argc > 0 && !full_path(t, argv[0], cf, ADDR_MAX)) { app_toast("Type the full path of a folder."); ok = false; break; }
+        else if (argc > 0 && !full_path(t, argv[0], cf, ADDR_MAX)) { app_toast("Enter the full path of a folder."); ok = false; break; }
         ok = ui_clean_open(t, (paths && n == 1) || argc > 0 ? cf : NULL);
         break;
     }
     case UC_CLEAN_SURFACE: case UC_CLEAN_MID: case UC_CLEAN_DEEP: case UC_CLEAN_EXTREME: case UC_CLEAN_ALL: {
         wchar_t cf[ADDR_MAX];
         if (paths && n == 1 && paths[0] && wcslen(paths[0]) < ADDR_MAX) wcscpy(cf, paths[0]);
-        else if (argc > 0 && !full_path(t, argv[0], cf, ADDR_MAX)) { app_toast("Type the full path of a folder."); ok = false; break; }
+        else if (argc > 0 && !full_path(t, argv[0], cf, ADDR_MAX)) { app_toast("Enter the full path of a folder."); ok = false; break; }
         ui_clean_level((int)(id - UC_CLEAN_SURFACE));   /* before the open: the first marks of the scan follow the level */
         ok = ui_clean_open(t, (paths && n == 1) || argc > 0 ? cf : NULL);
         break;
@@ -1039,8 +1045,8 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_CLEAN_SAFE: {   /* `:clean safe [folder]`: a scan, then a clean of the safe items, in the background */
         wchar_t cf[ADDR_MAX];
         if (argc > 0 && !full_path(t, argv[0], cf, ADDR_MAX)) {
-            app_toast("Type the full path of a folder.");
-            ui_cmd_unattended_note(UI_NOTE_REFUSED, "Type the full path of a folder.");
+            app_toast("Enter the full path of a folder.");
+            ui_cmd_unattended_note(UI_NOTE_REFUSED, "Enter the full path of a folder.");
             ok = false;
             break;
         }
@@ -1054,8 +1060,8 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         for (int k = 0; level_choices[k]; k++) if (argc > 0 && !_stricmp(argv[0], level_choices[k])) level = k;
         wchar_t cf[ADDR_MAX];
         if (argc > 1 && !full_path(t, argv[1], cf, ADDR_MAX)) {
-            app_toast("Type the full path of a folder.");
-            ui_cmd_unattended_note(UI_NOTE_REFUSED, "Type the full path of a folder.");
+            app_toast("Enter the full path of a folder.");
+            ui_cmd_unattended_note(UI_NOTE_REFUSED, "Enter the full path of a folder.");
             ok = false;
             break;
         }
@@ -1084,11 +1090,11 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
                 wcscpy(a, app.pane == 0 ? t->path : o->path);
                 wcscpy(b, app.pane == 0 ? o->path : t->path);
             } else {
-                app_toast("Type a folder to compare with (:compare FOLDER), or open split view.");
+                app_toast("Enter a folder to compare with, as in :compare FOLDER, or open split view.");
                 break;
             }
         }
-        if (!ok) { app_toast("Open a folder, or type the path of a folder."); break; }
+        if (!ok) { app_toast("Open a folder, or enter the path of one."); break; }
         ok = ui_tools_run(id, t, a, b);
         break;
     }
@@ -1139,7 +1145,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     case UC_RECYCLE: {   /* the typed folder only: no folder shows all the items */
         wchar_t under[ADDR_MAX];
-        if (argc > 0 && !full_path(t, argv[0], under, ADDR_MAX)) { app_toast("Type the full path of a folder."); ok = false; break; }
+        if (argc > 0 && !full_path(t, argv[0], under, ADDR_MAX)) { app_toast("Enter the full path of a folder."); ok = false; break; }
         ok = ui_safety_run(id, t, NULL, 0, argc > 0 ? under : NULL);
         break;
     }
@@ -1166,14 +1172,14 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         char text[CMD_LINE_MAX];
         ok = argc >= 2;
         if (ok && !join_quoted(argv + 1, argc - 1, text, (int)sizeof text)) {
-            app_toast("A word of the command has a quote (\"), or the command is too long.");
+            app_toast("A word in the command has a quote mark, or the command is too long.");
             ok = false;
         }
         if (ok) ok = ui_net_command(argv[0], text);
         break;
     }
     case UC_SEND: {
-        if (argc < 1) { app_toast("Type the name of a paired computer: :send NAME"); ok = false; break; }
+        if (argc < 1) { app_toast("Enter the name of a paired computer, as in :send NAME"); ok = false; break; }
         items_get(&it, t, paths, n, argv, argc, 1);
         if (!it.n) { app_toast("Select the files to send first."); ok = false; break; }
         ok = ui_net_send(argv[0], it.list, it.n);
@@ -1346,10 +1352,10 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         if (!shell_properties(t->path)) { app_toast("Couldn't show the properties"); ok = false; }
         break;
     case UC_SHARE:
-        if (paths && n) { bool okf = shell_can_share(); if (!okf) { app_toast("Share isn't available on this Windows"); ok = false; break; } for (int i = 0; i < n; i++) { uint32_t a = plat_attrs(paths[i]); if (a == PLAT_ATTR_INVALID || (a & PLAT_ATTR_DIRECTORY)) { okf = false; break; } } if (!okf) { app_toast("Folders can't be shared. Select files instead."); ok = false; break; } if (!shell_share(paths, n)) { app_toast("Couldn't open the share sheet"); ok = false; } } else if (t == active_tab() && ui_tools_map_shown()) { wchar_t tp[ADDR_MAX]; bool comb = false; FsEntry te = { 0 }; if (!shell_can_share()) { app_toast("Share isn't available on this Windows"); ok = false; } else if (ui_tools_map_preview(tp, countof(tp), &te, &comb, NULL) && !comb && tp[0] && !fs_is_dir(&te)) { const wchar_t *onep[1] = { tp }; if (!shell_share(onep, 1)) { app_toast("Couldn't open the share sheet"); ok = false; } } else { app_toast("Select a file to share first."); ok = false; } } else if (ui_ops_can_share(t)) ui_ops_share(t);
+        if (paths && n) { bool okf = shell_can_share(); if (!okf) { app_toast("Sharing isn't available in this version of Windows"); ok = false; break; } for (int i = 0; i < n; i++) { uint32_t a = plat_attrs(paths[i]); if (a == PLAT_ATTR_INVALID || (a & PLAT_ATTR_DIRECTORY)) { okf = false; break; } } if (!okf) { app_toast("Folders can't be shared. Select files instead."); ok = false; break; } if (!shell_share(paths, n)) { app_toast("Couldn't open the share sheet"); ok = false; } } else if (t == active_tab() && ui_tools_map_shown()) { wchar_t tp[ADDR_MAX]; bool comb = false; FsEntry te = { 0 }; if (!shell_can_share()) { app_toast("Sharing isn't available in this version of Windows"); ok = false; } else if (ui_tools_map_preview(tp, countof(tp), &te, &comb, NULL) && !comb && tp[0] && !fs_is_dir(&te)) { const wchar_t *onep[1] = { tp }; if (!shell_share(onep, 1)) { app_toast("Couldn't open the share sheet"); ok = false; } } else { app_toast("Select a file to share first."); ok = false; } } else if (ui_ops_can_share(t)) ui_ops_share(t);
         else {
             ok = false;
-            if (!shell_can_share()) app_toast("Share isn't available on this Windows");
+            if (!shell_can_share()) app_toast("Sharing isn't available in this version of Windows");
             else if (t->sel.count || t->focus) app_toast("Folders can't be shared. Select files instead.");
             else app_toast("Select files to share first");
         }
@@ -1358,7 +1364,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         if (!one_folder(t, paths, n, argv, argc, folder)) { app_toast("Open a folder first"); ok = false; break; }
         int pin = pins_find(folder);
         if (id == UC_PIN_ADD) {
-            if (pin >= 0) { app_toast("This folder is pinned already"); ok = false; }
+            if (pin >= 0) { app_toast("This folder is already pinned"); ok = false; }
             else ok = pins_add(folder);
         } else if (pin < 0) {
             app_toast("This folder isn't pinned");
@@ -1531,7 +1537,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         if (!one_folder(t, paths, n, argv, argc, folder)) { app_toast("Open a folder first"); ok = false; break; }
         bool in = search_root_contains(folder);
         if (in == (id == UC_SEARCH_INCLUDE)) {
-            app_toast(in ? "This folder is in global search already" : "This folder isn't in global search");
+            app_toast(in ? "This folder is already in global search" : "This folder isn't in global search");
             ok = false;
         } else {
             search_root_toggle(folder);
@@ -1596,7 +1602,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         else { app_toast("Open a folder first."); ok = false; }
         break;
     case UC_SORT_ASC: case UC_SORT_DESC:
-        if (t->last_watched) { app_toast("Last watched has one order."); ok = false; }
+        if (t->last_watched) { app_toast("Last watched has only one sort order."); ok = false; }
         else tab_set_sort(t, tab_sort(t), id == UC_SORT_DESC);
         break;
     case UC_SHOW_PREVIEW: app.preview = !app.preview; if (app.preview) app.details = false; break;
@@ -1683,7 +1689,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         char text[512];
         join_words(argv, argc, text, (int)sizeof text);
         if (text[0]) app_toast("%s", text);
-        else { app_toast("Type the text to show."); ok = false; }
+        else { app_toast("Enter the text to show."); ok = false; }
         break;
     }
 
@@ -1789,7 +1795,7 @@ bool ui_cmd_run_expanded(const char *expanded, Tab *t, char *err, int cap) {
     int starts[64], lens[64];
     int count = cmd_split(expanded, starts, lens, 64);
     if (count > 64) {
-        if (err && cap) snprintf(err, (size_t)cap, "Too many commands (64 at most).");
+        if (err && cap) snprintf(err, (size_t)cap, "Too many commands. The limit is 64.");
         return false;
     }
     static char one[CMD_LINE_MAX];

@@ -367,7 +367,7 @@ TEST(apply_clean_run) {
     c4 = clean_find_id(&m, "c4");
     CHECK(m.items[c4]->n_blocked == 1 && !m.items[c4]->marked);
     clean_item_why(m.items[c4], buf, sizeof buf);
-    CHECK(strcmp(buf, "Code.exe uses it now. Close Code.exe, then scan again.") == 0);
+    CHECK(strcmp(buf, "Code.exe is using it. Close Code.exe, then scan again.") == 0);
     CHECK(m.results[3].app && strcmp(m.results[3].app, "Code.exe") == 0);
     /* a path that is not in the list is recorded, and nothing else happens */
     feed_line(&m, "{\"v\":1,\"type\":\"clean\",\"id\":\"cz\",\"path\":\"C:\\\\other\",\"size\":9,\"result\":\"cleaned\"}");
@@ -458,15 +458,15 @@ TEST(why_texts) {
     };
     for (size_t i = 0; i < sizeof codes / sizeof codes[0]; i++) {
         clean_why_text(codes[i], "App.exe", buf, sizeof buf);
-        CHECK(buf[0] != 0 && strncmp(buf, "It could not be cleaned", 23) != 0);
+        CHECK(buf[0] != 0 && strncmp(buf, "It couldn't be cleaned", 22) != 0);
         CHECK(strstr(buf, "{app}") == NULL);
     }
     clean_why_text("missing", NULL, buf, sizeof buf);
-    CHECK(strcmp(buf, "It is not there now.") == 0);
+    CHECK(strcmp(buf, "It's gone.") == 0);
     clean_why_text("blocked", "Code.exe", buf, sizeof buf);
-    CHECK(strcmp(buf, "Code.exe uses it now. Close Code.exe, then scan again.") == 0);
+    CHECK(strcmp(buf, "Code.exe is using it. Close Code.exe, then scan again.") == 0);
     clean_why_text("blocked", "", buf, sizeof buf);
-    CHECK(strstr(buf, "{app}") == NULL && strncmp(buf, "A program", 9) == 0);
+    CHECK(strstr(buf, "{app}") == NULL && strncmp(buf, "An app", 6) == 0);
     clean_why_text("rule_changed", NULL, buf, sizeof buf);
     CHECK(strcmp(buf, "It changed after the scan. Scan again.") == 0);
     clean_why_text("contains_secret", NULL, buf, sizeof buf);
@@ -474,13 +474,13 @@ TEST(why_texts) {
     clean_why_text("partial_move", NULL, buf, sizeof buf);
     CHECK(strcmp(buf, "A check after the move failed.") == 0);
     clean_why_text("permanent_delete", NULL, buf, sizeof buf);
-    CHECK(strcmp(buf, "Windows did not let it go to the Recycle Bin.") == 0);
+    CHECK(strcmp(buf, "Windows didn't let it go to the Recycle Bin.") == 0);
     clean_why_text("own_data", NULL, buf, sizeof buf);
     CHECK(strcmp(buf, "It is a system folder.") == 0);
     clean_why_text("zebra", NULL, buf, sizeof buf);
-    CHECK(strcmp(buf, "It could not be cleaned (zebra).") == 0);
+    CHECK(strcmp(buf, "It couldn't be cleaned (zebra).") == 0);
     clean_why_text(NULL, NULL, buf, sizeof buf);
-    CHECK(strcmp(buf, "It could not be cleaned ().") == 0);
+    CHECK(strcmp(buf, "It couldn't be cleaned ().") == 0);
     char small[12];   /* a small buffer: the text is cut and ends with 0 */
     clean_why_text("bin_full", NULL, small, sizeof small);
     CHECK(strlen(small) == 11);
@@ -562,7 +562,7 @@ TEST(hostile_values) {
     char buf[256];
     clean_item_why(m.items[0], buf, sizeof buf);
     printf("  why of a blocked_by that is a string: \"%s\"\n", buf);
-    CHECK(strcmp(buf, "A program uses it now. Close it, then scan again.") == 0);
+    CHECK(strcmp(buf, "An app is using it. Close it, then scan again.") == 0);
 
     /* a NUL in a path: the candidate, the clean line and the exclude line are refused and counted */
     int bad = m.bad_lines;

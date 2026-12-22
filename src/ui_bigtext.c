@@ -227,7 +227,7 @@ static void results(UiBig *v, const EdBigInfo *in) {
             else snprintf(v->note, sizeof v->note, "Not found.");
             bare_announce(v->note, false);
         } else if (in->find == ED_BIG_FIND_FAILED) {
-            snprintf(v->note, sizeof v->note, "The file could not be read.");
+            snprintf(v->note, sizeof v->note, "Couldn't read the file.");
         } else if (in->find == ED_BIG_FIND_STOPPED) {
             v->note[0] = 0;
         }
@@ -246,7 +246,7 @@ static void results(UiBig *v, const EdBigInfo *in) {
                 if (cut) app_toast("Copied the first 1 MB of line %s.", n);
                 else app_toast("Copied line %s.", n);
             } else {
-                app_toast("Line %s could not be read.", n);
+                app_toast("Couldn't read line %s.", n);
             }
             free(t);
         }
@@ -342,7 +342,7 @@ static bool draw_view(UiBig *v, bool preview) {
                     v->note[0] = 0;
                     show_line(v, line - 1, &in);
                 } else {
-                    snprintf(v->note, sizeof v->note, "Type a line number, for example 5000000.");
+                    snprintf(v->note, sizeof v->note, "Enter a line number, for example 5000000.");
                 }
             }
             bare_box(.width = 1, .height = 22, .color = L.hairline);
@@ -362,7 +362,7 @@ static bool draw_view(UiBig *v, bool preview) {
                 v->note[0] = 0;
                 v->find_seq = edbig_find(v->b, v->query, v->match_case, from);
                 v->find_seen = ED_BIG_FIND_RUNNING;
-                if (!v->find_seq) snprintf(v->note, sizeof v->note, "Type one line of text to find.");
+                if (!v->find_seq) snprintf(v->note, sizeof v->note, "Enter one line of text to find.");
             }
             bare_box(.width = BARE_GROW);
             if (ui_button(BARE_IDI("big_hex", v->uid), 0, "Show in hex view", true, false).clicked) hex = true;
@@ -401,7 +401,7 @@ static bool draw_view(UiBig *v, bool preview) {
                 }
                 if (in.failed && !in.ready) {
                     bare_row(.width = BARE_GROW, .height = BIG_ROW_H, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER) {
-                        bare_text("The file could not be read.", .font = app.font, .size = 12, .color = L.text);
+                        bare_text("Couldn't read the file.", .font = app.font, .size = 12, .color = L.text);
                     }
                 }
                 char digits[32];
@@ -418,7 +418,7 @@ static bool draw_view(UiBig *v, bool preview) {
                     uint64_t full = 0;
                     int r = edbig_line(v->b, line, text, sizeof text, &full);
                     if (r >= 0) row_text(v, text, r, full, cols, shown, sizeof shown);
-                    else if (r == ED_BIG_FAILED) snprintf(shown, sizeof shown, "The line could not be read.");
+                    else if (r == ED_BIG_FAILED) snprintf(shown, sizeof shown, "Couldn't read the line.");
                     else snprintf(shown, sizeof shown, "\xE2\x80\xA6");
                     if (r == ED_BIG_WAIT && i < rows) all = false;
                     char num[32];

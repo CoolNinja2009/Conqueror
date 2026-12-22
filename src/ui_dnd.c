@@ -241,8 +241,8 @@ static void link_drop(wchar_t *const *paths, int count, const wchar_t *dir) {
         else made++;
     }
     if (made && !err) app_toast(made == 1 ? "Created a shortcut" : "Created %d shortcuts", made);
-    else if (made) app_toast("Created %d shortcuts. Some couldn't be made (Windows error %lu).", made, (unsigned long)err);
-    else app_toast("Couldn't make the shortcut (Windows error %lu).", (unsigned long)err);
+    else if (made) app_toast("Created %d shortcuts. Some couldn't be created (error %lu).", made, (unsigned long)err);
+    else app_toast("Couldn't create the shortcut (error %lu).", (unsigned long)err);
     for (int i = 0; i < app.tab_count; i++)
         if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !_wcsicmp(app.tabs[i]->path, dir)) tab_reload(app.tabs[i], false);
 }
@@ -303,12 +303,12 @@ static void text_drop(const wchar_t *text, bool url, const wchar_t *dir) {
     char leaf[NAME_MAX_U8];
     u8_from_w(leaf, sizeof leaf, name, -1);
     if (err) {
-        app_toast("Couldn't save %s (Windows error %lu).", leaf, (unsigned long)err);
+        app_toast("Couldn't save \"%s\" (error %lu).", leaf, (unsigned long)err);
         return;
     }
     wchar_t full[ADDR_MAX];
     if (path_join(full, ADDR_MAX, dir, name)) ui_undo_new_file(full, leaf);
-    app_toast(url ? "Saved the link as %s" : "Saved the text as %s", leaf);
+    app_toast(url ? "Saved the link as \"%s\"" : "Saved the text as \"%s\"", leaf);
     for (int i = 0; i < app.tab_count; i++)
         if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !_wcsicmp(app.tabs[i]->path, dir)) {
             tab_reload(app.tabs[i], false);
@@ -387,7 +387,7 @@ static void peer_drop(const wchar_t *device, wchar_t *const *paths, int count) {
 static void open_with_drop(const wchar_t *program, wchar_t *const *paths, int count) {
     enum { LIMIT = 32767 };
     wchar_t *args = calloc(LIMIT, sizeof *args);
-    if (!args) { app_toast("Couldn't prepare the files for this program."); return; }
+    if (!args) { app_toast("Couldn't prepare the files for this app."); return; }
     size_t at = 0;
     for (int i = 0; i < count; i++) {
         const wchar_t *p = paths[i];
@@ -395,7 +395,7 @@ static void open_with_drop(const wchar_t *program, wchar_t *const *paths, int co
         while (trailing < n && p[n - trailing - 1] == L'\\') trailing++;
         if (at + n + trailing + 4 >= LIMIT) {
             free(args);
-            app_toast("Too many paths for one program launch.");
+            app_toast("Too many files to open at once. Select fewer, then try again.");
             return;
         }
         if (i) args[at++] = L' ';
@@ -408,7 +408,7 @@ static void open_with_drop(const wchar_t *program, wchar_t *const *paths, int co
     wchar_t workdir[ADDR_MAX];
     bool has_dir = path_parent(program, workdir, countof(workdir));
     if (!plat_shell_run(program, args, has_dir ? workdir : NULL))
-        app_toast("Couldn't open these files with the program (Windows error %lu).", (unsigned long)plat_last_error());
+        app_toast("Couldn't open these files with the app (error %lu).", (unsigned long)plat_last_error());
     free(args);
 }
 

@@ -146,7 +146,7 @@ static void start_search(const wchar_t *root, const char *query, int flags) {
     EdFindSpec spec = { .folder = K.root, .query = K.s_query, .flags = flags, .show_hidden = app.show_hidden };
     char why[320] = "";
     K.find = edfind_start(&spec, wake, NULL, why, sizeof why);
-    if (!K.find) snprintf(K.err, sizeof K.err, "The pattern is not valid: %s", why);
+    if (!K.find) snprintf(K.err, sizeof K.err, "The pattern isn't valid: %s", why);
 }
 
 /* The search of the fields. */
@@ -157,8 +157,8 @@ static void search_now(void) {
     uint32_t a = typed[0] && path_normalize(root, ADDR_MAX, typed) ? plat_attrs(root) : PLAT_ATTR_INVALID;
     if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) {
         stop_search();
-        if (K.folder[0]) snprintf(K.err, sizeof K.err, "\"%s\" is not a folder.", K.folder);
-        else snprintf(K.err, sizeof K.err, "Type the folder to search.");
+        if (K.folder[0]) snprintf(K.err, sizeof K.err, "\"%s\" isn't a folder.", K.folder);
+        else snprintf(K.err, sizeof K.err, "Enter the folder to search.");
         return;
     }
     u8_from_w(K.folder, sizeof K.folder, root, -1);
@@ -173,7 +173,7 @@ bool ui_coder_find_open(const wchar_t *folder) {
         if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) {
             char name[ADDR_MAX * 3];
             u8_from_w(name, sizeof name, folder, -1);
-            app_toast("\"%s\" is not a folder.", name);
+            app_toast("\"%s\" isn't a folder.", name);
             return false;
         }
         u8_from_w(K.folder, sizeof K.folder, folder, -1);
@@ -496,7 +496,7 @@ static void review_open(void) {
     }
     R.sel = malloc((size_t)files);
     R.rows = calloc((size_t)rows, sizeof *R.rows);
-    if (!R.sel || !R.rows) { review_free(); app_toast("There is not enough memory for the review."); return; }
+    if (!R.sel || !R.rows) { review_free(); app_toast("There isn't enough memory for the review."); return; }
     memset(R.sel, 1, (size_t)files);
     R.files = files;
     for (int i = 0; i < files; i++) {
@@ -533,7 +533,7 @@ static void make_after(RvRow *r) {
     int n = edregex_substitute(R.re, m->text, m->text_len, s, R.with, small, sizeof small);
     if (n < 0) {
         char why[256];
-        if (edregex_error(R.re, why, sizeof why)) snprintf(R.bad, sizeof R.bad, "The replacement is not valid: %s", why);
+        if (edregex_error(R.re, why, sizeof why)) snprintf(R.bad, sizeof R.bad, "The replacement isn't valid: %s", why);
         return;
     }
     char *out = malloc((size_t)n + 1);
@@ -546,7 +546,7 @@ static void make_after(RvRow *r) {
         if (k < 0 || k > n) {
             char why[256];
             if (edregex_error(R.re, why, sizeof why))
-                snprintf(R.bad, sizeof R.bad, "The replacement is not valid: %s", why);
+                snprintf(R.bad, sizeof R.bad, "The replacement isn't valid: %s", why);
             free(out);
             return;
         }
@@ -669,7 +669,7 @@ static void run_job(void) {
     if (!n || !K.find) return;
     EdReplaceFile *files = calloc((size_t)n, sizeof *files);
     wchar_t **paths = calloc((size_t)n, sizeof *paths);
-    if (!files || !paths) { free(files); free(paths); app_toast("There is not enough memory for the replace."); return; }
+    if (!files || !paths) { free(files); free(paths); app_toast("There isn't enough memory for the replace."); return; }
     int k = 0;
     for (int i = 0; i < R.files && k < n; i++) {
         const EdFindFile *f = edfind_file(K.find, i);
@@ -689,7 +689,7 @@ static void run_job(void) {
     if (!job) {
         for (int i = 0; i < k; i++) free(paths[i]);
         free(paths);
-        app_toast("The replace did not start: %s.", why[0] ? why : "there is not enough memory");
+        app_toast("The replace didn't start: %s.", why[0] ? why : "there isn't enough memory");
         return;
     }
     review_free();
@@ -776,7 +776,7 @@ static void review_sheet(bool top) {
 /* ---- the result sheet --------------------------------------------------------------------------------------------- */
 
 static const char *fail_reason(const EdReplaceResult *r) {
-    if (r->why == ED_WHY_REPLACEMENT) return "the replacement is not valid";
+    if (r->why == ED_WHY_REPLACEMENT) return "the replacement isn't valid";
     if (r->why == ED_WHY_SLOW) return "the pattern is too slow";
     if (r->save == ED_SAVE_READ_ONLY) return "the file is read-only";
     if (r->save == ED_SAVE_TOO_LARGE) return "the text is larger than 16 MB";
@@ -785,11 +785,11 @@ static const char *fail_reason(const EdReplaceResult *r) {
                "folder";
     switch (r->err) {
     case PLAT_ERR_SHARING_VIOLATION: case PLAT_ERR_LOCK_VIOLATION: return "another app has the file open";
-    case PLAT_ERR_ACCESS_DENIED: return "you do not have permission";
+    case PLAT_ERR_ACCESS_DENIED: return "you don't have permission";
     case PLAT_ERR_FILE_NOT_FOUND: case PLAT_ERR_PATH_NOT_FOUND: return "the file was moved or deleted";
     case PLAT_ERR_WRITE_PROTECT: return "the drive is read-only";
     case PLAT_ERR_DISK_FULL: case PLAT_ERR_HANDLE_DISK_FULL: return "the disk is full";
-    case PLAT_ERR_NOT_ENOUGH_MEMORY: return "there is not enough memory";
+    case PLAT_ERR_NOT_ENOUGH_MEMORY: return "there isn't enough memory";
     default: return "Windows refused the write";
     }
 }
@@ -906,7 +906,7 @@ void ui_coder_find_frame(void) {
     if (R.job && !R.open_failed && !edreplace_finished(R.job) && !open_fill(false)) {
         R.open_failed = true;
         edreplace_cancel(R.job);   /* the set can be out of date: stop before a file with changes gets written */
-        app_toast("The replace stopped: there is not enough memory.");
+        app_toast("The replace stopped because there isn't enough memory.");
     }
     if (R.kind == SH_RESULT && R.job && !R.reloaded && edreplace_finished(R.job)) {
         R.reloaded = true;   /* the open documents without changes that the job changed load again */

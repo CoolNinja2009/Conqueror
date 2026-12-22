@@ -42,7 +42,7 @@ bool ui_fm_option(int o) { return plat_fm_option((PlatFmOpt)o); }
  * (docs/plans/m14-workspaces.md, section 4). */
 static bool portable_refuses(void) {
     if (!portable_env()) return false;
-    app_toast("Portable mode is on, so Conqueror can't change the default file manager. It writes nothing to the registry.");
+    app_toast("You can't change the default file manager in portable mode, which writes nothing to the registry.");
     return true;
 }
 
@@ -58,7 +58,7 @@ static void undo_run(void *ctx) { ui_fm_run((int)(intptr_t)ctx, false, NULL); }
 static bool set_user(bool on) {
     const wchar_t *l = launcher_path();
     if (on && (!l[0] || plat_attrs(l) == PLAT_ATTR_INVALID)) {
-        app_toast("ConquerorOpen.exe isn't next to Conqueror, so folders can't open here.");
+        app_toast("A part of Conqueror is missing, so folders can't open here. Install Conqueror again.");
         return false;
     }
     PlatErr e = on ? plat_fm_set(PLAT_FM_USER, l) : plat_fm_undo(PLAT_FM_USER);
@@ -73,7 +73,7 @@ static bool set_user(bool on) {
     plat_fm_set_option(PLAT_FM_OPT_DECIDED, true);
     helper_refresh();
     ui_undo_custom("the folder setting", undo_run, NULL, (void *)(intptr_t)(on ? UC_FM_OFF : UC_FM_ON));
-    app_toast(on ? "Folders open in Conqueror now. File Explorer still opens the Control Panel and the Recycle Bin."
+    app_toast(on ? "Folders open in Conqueror. File Explorer still opens the Control Panel and the Recycle Bin."
                  : "Folders open in File Explorer again.");
     app.toast_undo = true;
     return true;
@@ -122,7 +122,7 @@ static void ask_default(void) {
     const wchar_t *l = launcher_path();
     if (!l[0] || plat_attrs(l) == PLAT_ATTR_INVALID) return;   /* a build with no helper can't do it */
     plat_fm_set_option_value(PLAT_FM_OPT_ASKED, asked + 1);
-    app_toast("Open folders from the desktop and other apps in Conqueror? Settings > Start-up changes it later.");
+    app_toast("Open folders from the desktop and other apps in Conqueror? You can change this in Settings > Startup.");
     app.toast_cmd = UC_FM_ON;
     app.toast_cmd_label = "Make default";
     bare_wake_in(12.2f);
@@ -133,7 +133,7 @@ void ui_fm_start(void) {
     if (any_option()) plat_fm_run_helper(L"--background", false, NULL);   /* exits at once when one already runs */
     UiFmState st = ui_fm_state(false);
     if (st == UI_FM_RESET)
-        app_toast("Windows reset the folder setting: folders open in File Explorer. Settings > Start-up sets it again.");
+        app_toast("Windows reset the folder setting, so folders open in File Explorer. Set it again in Settings > Startup.");
     else if (st == UI_FM_OFF)
         ask_default();
 }

@@ -307,7 +307,7 @@ Other rules of direct mode:
 The options are in `player-visualiser.conf` in the state folder (`opts_state_file`, the same folder as
 `player.conf`). `vis_init` reads the file. Each change from the tab or from a script message writes the file.
 
-The tab "Visualiser" of the options panel is `vis_options_tab` (`src/play/vis_ui.c`). The words are in
+The tab "Visualizer" of the options panel is `vis_options_tab` (`src/play/vis_ui.c`). The words are in
 `docs/notes/player-visualiser-wording.md`. Each row is a label and a group of chips with the role radio
 (`opts_chip` in `src/play/opts.c`). The chips take the keyboard focus, and Enter or Space selects a chip.
 

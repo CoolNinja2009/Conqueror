@@ -38,7 +38,7 @@ fn status_err(s: StatusCode) -> RError {
         StatusCode::UNAUTHORIZED => RError::new(proto::E_AUTH, "The server asks for a user name and a password."),
         StatusCode::FORBIDDEN => RError::new(proto::E_DENIED, "The server refused access."),
         StatusCode::PRECONDITION_FAILED | StatusCode::CONFLICT => {
-            RError::new(proto::E_EXISTS, "An item with this name exists, or the folder above it does not exist.")
+            RError::new(proto::E_EXISTS, "An item with this name already exists, or the folder above it doesn't exist.")
         }
         StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED => RError::unsupported(),
         s => RError::new(proto::E_INTERNAL, format!("The server answered {s}.")),
@@ -260,7 +260,7 @@ impl Backend for Dav {
         let m = Method::from_bytes(b"MKCOL").expect("a valid method");
         let resp = self.req(m, path).send().await.map_err(http_err)?;
         match resp.status() {
-            StatusCode::METHOD_NOT_ALLOWED => Err(RError::new(proto::E_EXISTS, "An item with this name exists.")),
+            StatusCode::METHOD_NOT_ALLOWED => Err(RError::new(proto::E_EXISTS, "An item with this name already exists.")),
             s if s.is_success() => Ok(()),
             s => Err(status_err(s)),
         }

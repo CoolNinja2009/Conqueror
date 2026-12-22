@@ -57,7 +57,7 @@ void ui_locate_code(void) {
     static const PlatFileType types[] = { { L"VS Code executable", L"Code.exe" } };
     wchar_t exe[ADDR_MAX];
     if (!pick_path(NULL, exe, ADDR_MAX, false, L"Locate Code.exe", types, 1)) return;
-    if (!code_executable(exe)) { app_toast("Select the Code.exe from your VS Code installation."); return; }
+    if (!code_executable(exe)) { app_toast("Select Code.exe from your VS Code installation."); return; }
     char path[ADDR_MAX * 3];
     u8_from_w(path, sizeof path, exe, -1);
     db_set_text("integrations.code", path);
@@ -76,7 +76,7 @@ void ui_open_code(const wchar_t *const *paths, int n) {
     if (!paths || n <= 0) { app_toast("Select files or open a folder first."); return; }
     wchar_t exe[ADDR_MAX], workdir[ADDR_MAX];
     if (!code_path(exe, ADDR_MAX) || !path_parent(exe, workdir, ADDR_MAX)) {
-        app_toast("VS Code is unavailable. Use Locate Code in Ctrl+K to choose its executable.");
+        app_toast("VS Code is unavailable. Use Locate Code in Ctrl+K to choose Code.exe.");
         return;
     }
     wchar_t cmd[32767];
@@ -96,7 +96,7 @@ void ui_open_code(const wchar_t *const *paths, int n) {
     PlatProcSpec spec = { .exe = exe, .cmdline = cmd, .cwd = workdir };
     PlatProc *proc = plat_proc_start(&spec);
     if (!proc) {
-        app_toast("Couldn't open VS Code (Windows error %lu).", (unsigned long)plat_last_error());
+        app_toast("Couldn't open VS Code (error %lu).", (unsigned long)plat_last_error());
         return;
     }
     plat_proc_free(proc);

@@ -17,29 +17,29 @@ enum { IT_LOCATIONS, IT_SEARCHES, IT_CLOSED, IT_COMMANDS, IT_PLAYBACK, IT_THUMBN
 
 static const Item items[IT_COUNT] = {
     { "Clear recent locations",
-      "Remove Conqueror's recent locations. Keep pinned folders, saved views, open tabs, and playback history.",
+      "Removes recent locations but keeps pinned folders.",
       "Clear recent locations?",
-      "Conqueror's recent locations will be removed. Pinned folders and open tabs will stay.",
+      "Removes all recent locations. Pinned folders and open tabs stay.",
       "Recent locations cleared.", "1 location", "%d locations" },
     { "Clear searches",
-      "Remove recent search queries. Keep pinned searches, pinned folders, saved views, and playback history.",
-      "Clear searches?", "Recent search queries will be removed. Pinned searches will stay.",
+      "Removes recent searches but keeps pinned searches.",
+      "Clear searches?", "Removes all recent searches. Pinned searches stay.",
       "Searches cleared.", "1 search", "%d searches" },
     { "Clear closed tabs",
-      "Remove the list used by Ctrl+Shift+T. Keep open tabs, the previous-session preference, pins, and saved views.",
-      "Clear closed tabs?", "You will not be able to reopen tabs from the closed-tab list. Open tabs will stay.",
+      "Removes the Ctrl+Shift+T list but keeps open tabs.",
+      "Clear closed tabs?", "Removes the closed-tab list, so you can't reopen those tabs. Open tabs stay.",
       "Closed tabs cleared.", "1 closed tab", "%d closed tabs" },
     { "Clear command history",
-      "Remove previously entered commands. Keep folders, tabs, searches, and saved views.",
-      "Clear command history?", "Previously entered commands will be removed. Your folders and tabs will stay.",
+      "Removes entered commands but keeps folders and tabs.",
+      "Clear command history?", "Removes all entered commands. Your folders and tabs stay.",
       "Command history cleared.", "1 command", "%d commands" },
     { "Clear playback history",
-      "Remove saved video positions and watched status. Keep thumbnails, pins, saved views, and files.",
-      "Clear playback history?", "Saved positions and watched status will be removed. Video files and thumbnails will stay.",
+      "Removes video positions and watched status but keeps video files.",
+      "Clear playback history?", "Removes saved positions and watched status. Video files and thumbnails stay.",
       "Playback history cleared.", "1 video", "%d videos" },
     { "Clear thumbnails",
-      "Remove the video lengths Conqueror saved for thumbnails. Keep playback history, pins, saved views, and files.",
-      "Clear thumbnails?", "Remove saved video lengths and Conqueror's fallback posters. They will be read again when shown.",
+      "Removes saved video lengths and posters but keeps playback history.",
+      "Clear thumbnails?", "Removes saved video lengths and posters. They're read again when shown.",
       "Thumbnails cleared.", "1 video length", "%d video lengths" },
 };
 
@@ -105,7 +105,7 @@ static bool check_row(BareId id, const char *label, bool on) {
 
 static void list_view(void) {
     title_row("Clear history");
-    para("Each list is cleared on its own. Your files, pinned folders and saved views stay as they are.", L.font, L.muted);
+    para("Clearing a list keeps your files, pinned folders and saved views.", L.font, L.muted);
     for (int i = 0; i < IT_COUNT; i++) {
         int n = kept(i);
         char count[64];
@@ -124,7 +124,7 @@ static void list_view(void) {
                     history_keep_commands(!history_keeps_commands());
             }
             char name[96];
-            snprintf(name, sizeof name, "Clear %s", items[i].title);
+            snprintf(name, sizeof name, "%s", items[i].title);
             if (ui_button_named(BARE_IDI("hist_clear", (uint32_t)i), 0, "Clear", name, n > 0, false).clicked) asking = i;
         }
     }
@@ -158,7 +158,7 @@ void ui_history_sheet(void) {
         else { open_ = false; return; }
     }
     bare_stack(.id = BARE_ID("hist_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
-               .a11y = { .role = BARE_ROLE_DIALOG, .label = "Playback history" },
+               .a11y = { .role = BARE_ROLE_DIALOG, .label = "Clear history" },
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("hist_sheet"), .width = asking >= 0 ? 440.0f : 540.0f, .padding = 22, .gap = 12,
                     .radius = L.liquid ? 26.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },

@@ -199,7 +199,7 @@ async fn request(sh: &Arc<Shared>, st: &Arc<Mutex<State>>, fp: &str, mut s: TcpS
             let sid = r.query.get("sessionId").cloned().unwrap_or_default();
             let gone = st.lock().unwrap().sessions.remove(&sid);
             if let Some(g) = gone {
-                done(sh, &g, false, "The other device cancelled the transfer.");
+                done(sh, &g, false, "The other device canceled the transfer.");
             }
             reply(&mut s, "200 OK", None).await
         }

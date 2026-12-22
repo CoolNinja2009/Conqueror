@@ -479,7 +479,7 @@ impl Backend for S3 {
             return Err(RError::new(proto::E_UNSUPPORTED, "Folders in S3 storage can not be renamed."));
         }
         if self.stat(to).await.is_ok() {
-            return Err(RError::new(proto::E_EXISTS, "An item with this name exists."));
+            return Err(RError::new(proto::E_EXISTS, "An item with this name already exists."));
         }
         let source = format!("/{}/{}", enc(&self.bucket), key(from).split('/').map(enc).collect::<Vec<_>>().join("/"));
         let extra = [("x-amz-copy-source".to_string(), source)];

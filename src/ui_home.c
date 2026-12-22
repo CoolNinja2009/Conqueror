@@ -1,6 +1,6 @@
 /* ui_home.c: Home, as a dashboard (Liquid).
  *
- * Asymmetric on purpose: a hero with the greeting and what deserves attention (a drive running out of room)
+ * Asymmetric on purpose: a hero with the date and what deserves attention (a drive running out of room)
  * beside one storage instrument for the whole PC; the quick-access folders as a strip of compact tiles; then
  * the drives as a column of meters next to the files you opened lately. Content surfaces are flat tints with
  * a hairline; glass stays with navigation, the dock and menus. Meters grow in when Home opens (instantly with
@@ -34,20 +34,15 @@ static float grow(float delay) {
 
 /* ---- pieces ------------------------------------------------------------------------------------------------ */
 
-static const char *greeting(void) {
-    PlatDate st;
-    plat_date_now(&st);
-    return st.hour < 5 ? "Good night" : st.hour < 12 ? "Good morning" : st.hour < 18 ? "Good afternoon" : "Good evening";
-}
-
-static void eyebrow(char *out, int cap) {
+/* Writes the date without the weekday to `out` and returns the name of the weekday. */
+static const char *eyebrow(char *out, int cap) {
     PlatDate st;
     plat_date_now(&st);
     static const char *days[7] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
     static const char *months[12] = { "January", "February", "March", "April", "May", "June", "July", "August",
                                       "September", "October", "November", "December" };
-    snprintf(out, (size_t)cap, "%s  \xC2\xB7  %d %s %d", days[st.weekday % 7], st.day, months[(st.month + 11) % 12],
-             st.year);
+    snprintf(out, (size_t)cap, "%d %s %d", st.day, months[(st.month + 11) % 12], st.year);
+    return days[st.weekday % 7];
 }
 
 static void ago(char *out, int cap, uint64_t ft) {
@@ -76,7 +71,7 @@ static bool counted(const Drive *d) { return d->ready && d->total && d->type != 
 
 static void hero_text(const Drive *d, int dn) {
     char line[160] = "", date[96];
-    eyebrow(date, sizeof date);
+    const char *weekday = eyebrow(date, sizeof date);
     int online = 0, worst = -1, over = 0;
     for (int i = 0; i < dn; i++) {
         if (!counted(&d[i])) continue;
@@ -91,20 +86,19 @@ static void hero_text(const Drive *d, int dn) {
             snprintf(line, sizeof line, "%s is %d%% full, %s left. %d more drive%s over 90%% full.", d[worst].label,
                      (int)(used_of(&d[worst]) * 100 + 0.5f), f, over - 1, over == 2 ? " is" : "s are");
         else
-            snprintf(line, sizeof line, "%s is %d%% full, %s left. Everything else has room to spare.", d[worst].label,
+            snprintf(line, sizeof line, "%s is %d%% full, %s left.", d[worst].label,
                      (int)(used_of(&d[worst]) * 100 + 0.5f), f);
-    } else if (online) {
-        snprintf(line, sizeof line, "%d drive%s online, all with room to spare.", online, online == 1 ? "" : "s");
-    } else {
+    } else if (!online) {
         snprintf(line, sizeof line, "Reading your drives.");
     }
     bare_column(.width = BARE_GROW, .gap = 6, .pad = { 6, 0, 0, 2 }) {
         bare_text(date, .font = app.display, .size = 11.5f, .color = L.accent, .nowrap = true,
                   .transform = BARE_UPPERCASE, .letter_spacing = 1.8f, .shadow = L.text_shadow);
-        bare_text(greeting(), .font = app.display, .size = 46, .color = L.text, .nowrap = true, .letter_spacing = -0.5f,
+        bare_text(weekday, .font = app.display, .size = 46, .color = L.text, .nowrap = true, .letter_spacing = -0.5f,
                   .line_height = 1.05f, .shadow = L.text_shadow);
-        bare_text(line, .font = app.font, .size = 14, .color = L.muted, .max_lines = 2, .ellipsis = true,
-                  .shadow = L.text_shadow);
+        if (line[0])   /* only when a drive needs attention, or before the drives are read */
+            bare_text(line, .font = app.font, .size = 14, .color = L.muted, .max_lines = 2, .ellipsis = true,
+                      .shadow = L.text_shadow);
     }
 }
 
@@ -368,7 +362,7 @@ void ui_home(Tab *t) {
         if (w < 300) w = app.win.x - 420;
         bool wide = w >= 820;
 
-        /* the hero: the greeting and what needs attention, beside the storage instrument */
+        /* the hero: the date and what needs attention, beside the storage instrument */
         if (wide) {
             bare_row(.width = BARE_GROW, .gap = 28, .align = BARE_END) {
                 hero_text(d, dn);

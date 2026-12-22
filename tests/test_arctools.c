@@ -225,7 +225,7 @@ static void test_password_vault(void) {
     wchar_t buf[64];
     CHECK(arc_vault_get(0, buf, 64) && wcscmp(buf, L"alpha") == 0);
     char lbl[64];
-    CHECK(arc_vault_label(1, lbl, 64) && strstr(lbl, "8 chars") != NULL && strstr(lbl, "beta") == NULL);
+    CHECK(arc_vault_label(1, lbl, 64) && strstr(lbl, "8 characters") != NULL && strstr(lbl, "beta") == NULL);
     arc_vault_remove(0);
     CHECK(arc_vault_count() == 1);
     CHECK(arc_vault_get(0, buf, 64) && wcscmp(buf, L"beta-123") == 0);

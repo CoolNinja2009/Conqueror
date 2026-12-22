@@ -168,7 +168,7 @@ void ui_summary(Tab *t, char *out, int cap) {
         /* in split view, the focused pane says so while it has nothing else to report */
         if (app.split && t == active_tab() && !searching && !t->sel.count && k < cap)
             k += snprintf(out + k, (size_t)(cap - k),
-                          "  \xC2\xB7  Commands act on the focused pane. Click a pane or press F6 to switch.");
+                          "  \xC2\xB7  Commands act on the focused pane (F6 switches)");
         if (tab_search_pending(t) && k < cap) {
             snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  searching\xE2\x80\xA6");
         } else {
@@ -199,8 +199,6 @@ static void status_line(Tab *t) {
     bare_row(.id = BARE_ID("status"), .width = BARE_GROW, .height = 26, .pad = { 0, 14, 0, 16 }, .gap = 14,
              .align = BARE_CENTER, .color = L.panel) {
         bare_text(text, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true);
-        if (tab_searching(t))
-            bare_text("Ctrl+Enter opens the folder", .font = app.font, .size = 12, .color = L.faint, .nowrap = true);
         bare_box(.width = BARE_GROW);
         if (app.win.x >= 760) ui_persona_chip();   /* "Vibecoder 71%" (ui_persona.c) */
         if (L.nexus && t->kind == LOC_DIR && t->path && !t->remote && app.win.x >= 1200) {
@@ -845,7 +843,7 @@ static void menu(Menu which, float width) {
                 ui_cmd_run(UC_TIMELINE, t, arg, 1, NULL, 0);
                 app.menu = MENU_NONE;
             }
-            if (menu_item(BARE_ID("view_side"), "Navigation pane", app.sidebar, open)) ui_cmd(UC_SHOW_SIDEBAR, t);
+            if (menu_item(BARE_ID("view_side"), "Sidebar", app.sidebar, open)) ui_cmd(UC_SHOW_SIDEBAR, t);
             if (menu_item(BARE_ID("view_prev"), "Preview pane", app.preview, open)) ui_cmd(UC_SHOW_PREVIEW, t);
             if (menu_item(BARE_ID("view_details_pane"), "Details pane", app.details && !app.preview, open)) ui_cmd(UC_SHOW_DETAILS, t);
             if (menu_item(BARE_ID("view_split"), "Split view", app.split, open)) { ui_cmd(UC_SPLIT, t); app.menu = MENU_NONE; }

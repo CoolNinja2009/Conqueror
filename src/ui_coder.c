@@ -466,7 +466,7 @@ static void preview_to_workspace(bool toast) {
     if (!docs_add(P.doc)) return;   /* no memory: it stays the preview's, so nothing is lost */
     P.owned = false;
     P.doc->opened_at = bare_time();
-    if (toast) app_toast("\"%s\" has changes that are not saved. It stays open in the editor.", P.doc->name);
+    if (toast) app_toast("\"%s\" has unsaved changes. It stays open in the editor.", P.doc->name);
 }
 
 /* The focus left the file of the preview. The sniff of the file stops. */
@@ -618,7 +618,7 @@ static const char *f_prepare(void *user, const char *query, int flags) {
         F.slow = F.told = false;
         char why[256] = "";
         F.re = edregex_compile(query, flags, why, sizeof why);
-        if (!F.re) snprintf(F.err, sizeof F.err, "The pattern is not valid: %s", why);
+        if (!F.re) snprintf(F.err, sizeof F.err, "The pattern isn't valid: %s", why);
     }
     if (!F.re) return F.err;
     F.replacing = replacing;
@@ -666,9 +666,9 @@ static const char *f_failed(void *user) {
     if (F.re && edregex_stopped(F.re)) return "The pattern is too slow. Nothing was replaced.";
     if (F.sub_failed) {
         if (F.sub_err[0])
-            snprintf(F.failed, sizeof F.failed, "The replacement is not valid: %s. Nothing was replaced.", F.sub_err);
+            snprintf(F.failed, sizeof F.failed, "The replacement isn't valid: %s. Nothing was replaced.", F.sub_err);
         else
-            snprintf(F.failed, sizeof F.failed, "The replacement is not valid. Nothing was replaced.");
+            snprintf(F.failed, sizeof F.failed, "The replacement isn't valid. Nothing was replaced.");
         return F.failed;
     }
     return NULL;
@@ -690,7 +690,7 @@ static void open_sheet(int kind, uint32_t doc, int then) {
 
 static const char *read_only_reason(uint32_t ro) {
     if (ro & RO_COMPARE) return "Read-only: this is a comparison, not a file.";
-    if (ro & ED_RO_ENCODING) return "Read-only: the editor cannot keep the bytes of this file unchanged.";
+    if (ro & ED_RO_ENCODING) return "Read-only: the editor can't keep the bytes of this file unchanged.";
     if (ro & ED_RO_ATTR) return "Read-only: the file has the read-only attribute.";
     if (ro & ED_RO_LINKS) return "Read-only: the file has more than one hard link.";
     if (ro & ED_RO_COPY) return "Read-only: this is a copy from the archive.";
@@ -699,7 +699,7 @@ static const char *read_only_reason(uint32_t ro) {
 
 static const char *save_reason_ro(uint32_t ro) {
     if (ro & RO_COMPARE) return "it is a comparison, not a file";
-    if (ro & ED_RO_ENCODING) return "the editor cannot keep the bytes of this file unchanged";
+    if (ro & ED_RO_ENCODING) return "the editor can't keep the bytes of this file unchanged";
     if (ro & ED_RO_COPY) return "it is a copy from the archive";
     return "the file is read-only";
 }
@@ -707,7 +707,7 @@ static const char *save_reason_ro(uint32_t ro) {
 static const char *err_reason(PlatErr e, bool write) {
     switch (e) {
     case PLAT_ERR_SHARING_VIOLATION: case PLAT_ERR_LOCK_VIOLATION: return "another app has the file open";
-    case PLAT_ERR_ACCESS_DENIED: return "you do not have permission";
+    case PLAT_ERR_ACCESS_DENIED: return "you don't have permission";
     case PLAT_ERR_FILE_NOT_FOUND: case PLAT_ERR_PATH_NOT_FOUND: return "the file was moved or deleted";
     case PLAT_ERR_WRITE_PROTECT: return "the drive is read-only";
     case PLAT_ERR_DISK_FULL: case PLAT_ERR_HANDLE_DISK_FULL: return "the disk is full";
@@ -716,7 +716,7 @@ static const char *err_reason(PlatErr e, bool write) {
 }
 
 static void save_failed(const EdDoc *d, const char *reason) {
-    app_toast("\"%s\" was not saved: %s. The file on disk did not change.", d->name, reason);
+    app_toast("\"%s\" wasn't saved because %s. The file on disk didn't change.", d->name, reason);
 }
 
 /* Saves one document. force: "Overwrite" after "changed on disk", or "Save again" after "no longer on the disk"
@@ -754,7 +754,7 @@ static int save_doc(EdDoc *d, bool force, int then) {
     case ED_SAVE_READ_ONLY: save_failed(d, "the file is read-only"); return SAVE_FAILED;
     case ED_SAVE_TOO_LARGE: save_failed(d, "the text is larger than 16 MB"); return SAVE_FAILED;
     case ED_SAVE_KEPT:
-        app_toast("\"%s\" was not saved: %s. The file is no longer on the disk. The new text is in the file "
+        app_toast("\"%s\" wasn't saved because %s, and the file is gone from the disk. The new text is in "
                   "\"%s.~conq-<numbers>.tmp\" in the same folder.", d->name, err_reason(err, true), d->name);
         return SAVE_FAILED;
     default: save_failed(d, err_reason(err, true)); return SAVE_FAILED;
@@ -838,7 +838,7 @@ static void bar_text(const EdDoc *d, char *out, int cap) {
     if (d->bar == BAR_CHANGED && d->big) {   /* the large-file view has no changes */
         snprintf(out, (size_t)cap, "\"%s\" changed on disk.", d->name);
     } else if (d->bar == BAR_CHANGED) {
-        snprintf(out, (size_t)cap, "\"%s\" changed on disk. Your changes are not saved.", d->name);
+        snprintf(out, (size_t)cap, "\"%s\" changed on disk. Your changes aren't saved.", d->name);
     } else if (d->bar == BAR_MOVED) {
         char to[2048];
         u8_from_w(to, sizeof to, d->moved_to ? d->moved_to : L"", -1);
@@ -878,7 +878,7 @@ static void check_request(EdDoc *d, int want) {
                     : edload_request_as(W.loader, api, d->load_flags, d->enc_as);
     d->check_want = want;
     if (!d->check_ticket && want != CHECK_AUTO)
-        app_toast("\"%s\" could not be read: %s.", d->name, err_reason(PLAT_ERR_NOT_ENOUGH_MEMORY, false));
+        app_toast("Couldn't read \"%s\" because %s.", d->name, err_reason(PLAT_ERR_NOT_ENOUGH_MEMORY, false));
 }
 
 /* Shows the text of the file on disk (r: owned; the caller took it from d->disk first). A document with text gets
@@ -889,7 +889,7 @@ static void apply_reload(EdDoc *d, EdLoad *r) {
     if (as_text && r->info.read_only && modified(d)) {
         /* A read-only document blocks Undo in Bare, so Ctrl+Z could not give back the user's text. Keep the text
          * and the change bar: Compare and Keep my changes still work. */
-        app_toast("\"%s\" on disk now opens read-only. Reload would lose your changes, so your changes stay.", d->name);
+        app_toast("\"%s\" now opens read-only, so reloading would lose your changes. Your changes stay.", d->name);
         if (d->check_ticket && W.loader) edload_cancel(W.loader, d->check_ticket);
         d->check_ticket = 0;
         d->recheck = false;
@@ -902,7 +902,7 @@ static void apply_reload(EdDoc *d, EdLoad *r) {
     d->last_reload = bare_time();
     if (!as_text) {
         if (modified(d)) {   /* never drop the user's text: the document stays as it is */
-            app_toast("\"%s\" changed on disk, and the editor cannot show it as text. Your changes stay.", d->name);
+            app_toast("\"%s\" changed on disk, and the editor can't show it as text. Your changes stay.", d->name);
             edload_free(r);
             return;
         }
@@ -1108,7 +1108,7 @@ static void compare_open(EdDoc *d, const EdLoad *r) {
 static void on_check(EdDoc *d, EdLoad *r, int want) {
     if (r->info.kind == ED_KIND_ERROR) {   /* the watch tells when the file is gone */
         if (want != CHECK_AUTO) {
-            app_toast("\"%s\" could not be read: %s.", d->name, err_reason(r->err, false));
+            app_toast("Couldn't read \"%s\" because %s.", d->name, err_reason(r->err, false));
         } else {
             /* For example, the writer still has the file open without read sharing. The watch posts this state one
              * time only, so the check tries again, with a longer gap each time. */
@@ -1307,7 +1307,7 @@ bool ui_coder_open(const wchar_t *path) {
     uint32_t a = plat_attrs(path);
     char name[NAME_MAX_U8];
     u8_from_w(name, sizeof name, path_leaf(path), -1);
-    if (a == PLAT_ATTR_INVALID) { app_toast("\"%s\" is not there.", name); return false; }
+    if (a == PLAT_ATTR_INVALID) { app_toast("Can't find \"%s\".", name); return false; }
     if (a & PLAT_ATTR_DIRECTORY) { app_toast("Name a file to open it in the editor."); return false; }
     int i = find_path(path);
     if (i >= 0) {
@@ -1583,7 +1583,7 @@ static bool hex_show(EdDoc *d) {
     if (!d->hex) {
         d->hex = ui_hex_open(d->path, d->uid);
         if (!d->hex) {
-            app_toast("\"%s\" could not be read: %s.", d->name, err_reason(plat_last_error(), false));
+            app_toast("Couldn't read \"%s\" because %s.", d->name, err_reason(plat_last_error(), false));
             return false;
         }
     }
@@ -1722,7 +1722,7 @@ static bool picker_read(EdDoc *d) {
     if (step != 0) {
         if (plat_ticks_ms() >= Y.until) {
             picker_close(d);
-            app_toast("The symbols are not ready. Try again.");
+            app_toast("The symbols aren't ready. Try again.");
             return false;
         }
         bare_wake();
@@ -1780,7 +1780,7 @@ static void picker(bool top) {
                     if (Y.frames <= 2) bare_focus(BARE_ID("sym_field"));
                     BareState f = bare_input(Y.text, sizeof Y.text, .id = BARE_ID("sym_field"), .style = &plain,
                                              .text_style = &ts, .width = BARE_GROW, .caret = L.accent,
-                                             .placeholder = "Type a part of the name", .label = label);
+                                             .placeholder = "Enter part of the name", .label = label);
                     if (f.submitted && Y.nhits) chosen = &Y.all[Y.hits[Y.hot < Y.nhits ? Y.hot : 0].sym];
                     bare_stack(.height = 22, .pad = { 0, 7, 0, 7 }, .radius = L.r_chip, .align = BARE_CENTER,
                                .border = 1, .border_color = L.hairline) {
@@ -1911,7 +1911,7 @@ static bool enc_usable(const EdDoc *d, const EncChoice *c) {
     return c->enc != ED_ENC_ANSI || plat_ansi_code_page() != 65001 || d->info.encoding == ED_ENC_ANSI;
 }
 
-static const char *const NO_ANSI = "ANSI is not available: the system code page is UTF-8.";
+static const char *const NO_ANSI = "ANSI isn't available because the system code page is UTF-8.";
 
 /* The save uses this encoding from now on. The text does not change. */
 static void set_encoding(EdDoc *d, const EncChoice *c) {
@@ -2021,7 +2021,7 @@ bool ui_coder_run(int id, const char *const *argv, int argc) {
         const EolChoice *oc = NULL;
         for (int i = 0; id == UC_CODER_EOL && argc && i < EOL_COUNT; i++)
             if (_stricmp(argv[0], EOLS[i].arg) == 0) oc = &EOLS[i];
-        if (argc && !ec && !oc) { app_toast("\"%s\" is not a choice here.", argv[0]); return false; }
+        if (argc && !ec && !oc) { app_toast("\"%s\" isn't a choice here.", argv[0]); return false; }
         to_workspace(d);
         if (!argc) { menu_open(id == UC_CODER_ENCODING ? MENU_C_ENCODING : MENU_C_EOL, d); return true; }
         if (ec && !enc_usable(d, ec)) { app_toast("%s", NO_ANSI); return false; }
@@ -2040,7 +2040,7 @@ bool ui_coder_run(int id, const char *const *argv, int argc) {
             return true;
         }
         const EncChoice *ec = enc_find(argv[0]);
-        if (!ec) { app_toast("\"%s\" is not a choice here.", argv[0]); return false; }
+        if (!ec) { app_toast("\"%s\" isn't a choice here.", argv[0]); return false; }
         if (!enc_usable(d, ec)) { app_toast("%s", NO_ANSI); return false; }
         d->enc_as = ec->enc;
         reload(d);
@@ -2106,7 +2106,7 @@ static void notice(EdDoc *d, bool preview) {
     switch (d->info.kind) {
     case ED_KIND_LARGE_LINE: case ED_KIND_TOO_LARGE:
         if (d->big && ui_big_binary(d->big)) {   /* the first 64 KB are not text */
-            snprintf(msg, sizeof msg, "\"%s\" is not a text file.", d->name);
+            snprintf(msg, sizeof msg, "\"%s\" isn't a text file.", d->name);
             hex = true;
             break;
         }
@@ -2116,14 +2116,14 @@ static void notice(EdDoc *d, bool preview) {
         hex = !preview;   /* the workspace shows this only when the large-file view could not start */
         break;
     case ED_KIND_HEX:
-        snprintf(msg, sizeof msg, "\"%s\" is not a text file.", d->name);
+        snprintf(msg, sizeof msg, "\"%s\" isn't a text file.", d->name);
         hex = true;
         break;
     case ED_KIND_ONLINE_ONLY:
         snprintf(msg, sizeof msg, "\"%s\" is online-only. Download it to open it here.", d->name);
         break;
     default:
-        snprintf(msg, sizeof msg, "\"%s\" could not be read: %s.", d->name, err_reason(d->err, false));
+        snprintf(msg, sizeof msg, "Couldn't read \"%s\" because %s.", d->name, err_reason(d->err, false));
         break;
     }
     bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 18, .gap = 12, .align = BARE_CENTER,
@@ -2180,7 +2180,7 @@ static void body(EdDoc *d, bool preview) {
         d->hex = ui_hex_open(d->path, d->uid);
         if (!d->hex) {
             d->hex_on = false;
-            app_toast("\"%s\" could not be read: %s.", d->name, err_reason(plat_last_error(), false));
+            app_toast("Couldn't read \"%s\" because %s.", d->name, err_reason(plat_last_error(), false));
         }
     }
     if (!d->loaded) {
@@ -2652,7 +2652,7 @@ static void big_status(EdDoc *d, char *out, int cap) {
     EdBigInfo in;
     ui_big_info(d->big, &in);
     if (!in.ready) {
-        snprintf(out, (size_t)cap, "%s", in.failed ? "The file could not be read." : "");
+        snprintf(out, (size_t)cap, "%s", in.failed ? "Couldn't read the file." : "");
         return;
     }
     char first[64], enc[64], eol[40] = "", num[32], digits[32];
@@ -2727,7 +2727,8 @@ static void empty_workspace(void) {
     bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 12,
                 .padding = 24) {
         ui_icon(IC_DOC, 30, L.faint);
-        bare_text("Select a text file and choose \"Open in editor\", or type :coder and a file name.", .font = app.font,
+        bare_text("Select a text file and choose \"Open in editor\", or enter :coder "
+                  "and a file name.", .font = app.font,
                   .size = L.font, .color = L.muted, .align = BARE_CENTER, .shadow = L.text_shadow);
     }
 }
@@ -2929,8 +2930,8 @@ static void save_sheet(void) {
     } else if (S.kind == SHEET_WINDOW) {
         int n = ui_coder_unsaved();
         if (!n) { S.kind = SHEET_NONE; bare_window_close(); return; }
-        if (n == 1) snprintf(title, sizeof title, "1 document has changes that are not saved.");
-        else snprintf(title, sizeof title, "%d documents have changes that are not saved.", n);
+        if (n == 1) snprintf(title, sizeof title, "1 document has unsaved changes.");
+        else snprintf(title, sizeof title, "%d documents have unsaved changes.", n);
         b1 = "Save all", b2 = "Don't save";
     } else if (S.kind == SHEET_GONE) {
         snprintf(title, sizeof title, "\"%s\" is no longer on the disk.", d->name);
@@ -2938,7 +2939,8 @@ static void save_sheet(void) {
     } else if (S.kind == SHEET_ENCODING) {
         char enc[64];
         encoding_name(enc, sizeof enc, &d->info);
-        snprintf(title, sizeof title, "\"%s\" has characters that %s cannot store. The first one is on line %d.", d->name,
+        snprintf(title, sizeof title, "\"%s\" has characters that %s can't store. The first one is on line %d.",
+                 d->name,
                  enc, S.bad_line + 1);
         b1 = "Save as UTF-8";
     } else {

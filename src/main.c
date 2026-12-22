@@ -115,7 +115,7 @@ static void insert_tab(Tab *t, bool activate) {
 }
 
 void app_new_tab(LocKind kind, const wchar_t *path, bool activate) {
-    if (app.tab_count >= MAX_TABS) { app_toast("You have %d tabs open: close one first", MAX_TABS); return; }
+    if (app.tab_count >= MAX_TABS) { app_toast("You have %d tabs open. Close one first.", MAX_TABS); return; }
     Tab *t = tab_new(kind, path);
     if (!t) return;
     Tab *cur = active_tab();
@@ -223,7 +223,7 @@ void app_move_tab_to_window(void) { app_move_tab_to_window_at(app.active, false,
 /* Moves tab i to a new window. at: the new window opens with its first tab under the screen point (sx, sy). */
 void app_move_tab_to_window_at(int i, bool at, int sx, int sy) {
     if (moving_tab.event || i < 0 || i >= app.tab_count) return;
-    if (db_status() == DB_NOT_SAVED) { app_toast("Moving a tab to a new window needs writable saved state."); return; }
+    if (db_status() == DB_NOT_SAVED) { app_toast("Can't move a tab to a new window because Conqueror can't save changes."); return; }
     wchar_t exe[32768], args[32860], token[40], name[70];
     int n = plat_exe_path(exe, countof(exe));
     if (!n || !plat_guid_text(token)) {
@@ -313,7 +313,7 @@ void app_await_tab_move(PlatEvent *done, const char *token, int i) {
 /* A tab from another window, at position at of the tab bar (active). */
 void app_adopt_tab(Tab *t, int at) {
     if (!t) return;
-    if (app.tab_count >= MAX_TABS) { tab_free(t); app_toast("You have %d tabs open: close one first", MAX_TABS); return; }
+    if (app.tab_count >= MAX_TABS) { tab_free(t); app_toast("You have %d tabs open. Close one first.", MAX_TABS); return; }
     if (at < 0 || at > app.tab_count) at = app.tab_count;
     memmove(app.tabs + at + 1, app.tabs + at, sizeof(Tab *) * (size_t)(app.tab_count - at));
     app.tabs[at] = t;
@@ -325,7 +325,7 @@ void app_adopt_tab(Tab *t, int at) {
 
 void app_reopen_tab(void) {
     if (!app.closed_count) return;
-    if (app.tab_count >= MAX_TABS) { app_toast("You have %d tabs open: close one first", MAX_TABS); return; }
+    if (app.tab_count >= MAX_TABS) { app_toast("You have %d tabs open. Close one first.", MAX_TABS); return; }
     TabState s = app.closed[--app.closed_count];
     Tab *t = tab_restore(&s);
     tabstate_free(&s);
@@ -422,7 +422,7 @@ static void open_start(void) {
         }
         if (place) plat_window_place((int)wcstol(argv[4], NULL, 10), (int)wcstol(argv[5], NULL, 10), 110.0f, 18.0f);   /* the tab under the pointer */
         plat_args_free(argv);
-        if (!tab) { app_new_tab(LOC_HOME, NULL, true); app_toast("The tab couldn't be restored in this window."); }
+        if (!tab) { app_new_tab(LOC_HOME, NULL, true); app_toast("Couldn't restore the tab in this window."); }
         return;   /* the other window still owns the shared startup session */
     }
     bool fm_select = argv && argc == 5 && !wcscmp(argv[1], L"--fm") && !wcscmp(argv[3], L"--select");
