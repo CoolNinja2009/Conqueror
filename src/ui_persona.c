@@ -22,6 +22,7 @@
 static struct {
     PersonaRaw *raw;               /* the profile of the last finished scan, NULL when none */
     float *shares;                 /* its share for each title */
+    float *applies;                /* 0..1 for each title: it applies to the user (0.5 and more), also with a small share */
     int *order;                    /* the titles, largest share first */
     int64_t scanned_at;            /* Unix ms */
     PersonaScan *scan;             /* a scan that runs now */
@@ -45,14 +46,15 @@ static void classify(void) {
     int n = persona_titles();
     if (!P.shares) P.shares = calloc((size_t)n, sizeof *P.shares);
     if (!P.order) P.order = calloc((size_t)n, sizeof *P.order);
-    if (!P.shares || !P.order) return;
-    persona_classify(P.raw, P.shares, ui_persona_rude());
+    if (!P.applies) P.applies = calloc((size_t)n, sizeof *P.applies);
+    if (!P.shares || !P.order || !P.applies) return;
+    persona_classify_all(P.raw, P.shares, P.applies, ui_persona_rude());
     for (int t = 0; t < n; t++) P.order[t] = t;
     qsort(P.order, (size_t)n, sizeof *P.order, cmp_share);
     P.pick = -1;
 }
 
-static bool have(void) { return P.raw && P.shares && P.order; }
+static bool have(void) { return P.raw && P.shares && P.order && P.applies; }
 
 void ui_persona_set_rude(bool on) {
     db_set_bool("persona.rude", on);
@@ -117,6 +119,7 @@ void ui_persona_quit(void) {
     stop();
     persona_raw_free(P.raw);
     free(P.shares);
+    free(P.applies);
     free(P.order);
     memset(&P, 0, sizeof P);
 }
@@ -191,11 +194,13 @@ static void share_row(int t, bool picked) {
     bare_row(.id = BARE_IDI("persona_row", (uint32_t)t), .width = BARE_GROW, .height = 28, .pad = { 0, 8, 0, 8 }, .gap = 12,
              .align = BARE_CENTER, .radius = L.liquid ? 8.0f : 4.0f, .color = picked ? L.hover : BARE_CLEAR,
              .hover = { .color = L.hover }, .focusable = true,
-             .a11y = { .role = BARE_ROLE_BUTTON, .label = persona_title_name(t), .help = pct }, .animate = L.fast) {
+             .a11y = { .role = BARE_ROLE_BUTTON, .label = persona_title_name(t), .help = pct, .checked = P.applies[t] >= 0.5f },
+             .animate = L.fast) {
         BareState s = bare_this();
         if (s.clicked || (s.focused && bare_key_pressed(BARE_KEY_ENTER))) P.pick = t;
-        bare_row(.width = 190) {
+        bare_row(.width = 190, .gap = 7, .align = BARE_CENTER) {
             bare_text(persona_title_name(t), .font = app.font, .size = 13, .color = L.text, .nowrap = true);
+            if (P.applies[t] >= 0.5f) ui_icon(IC_CHECK, 9, L.accent);   /* this title applies to the user */
         }
         bare_row(.width = BARE_GROW, .height = 6, .radius = 3, .color = L.track) {
             bare_box(.width = BARE_PERCENT(f * 100), .height = 6, .radius = 3, .color = L.accent, .animate = L.ui);
@@ -234,20 +239,29 @@ static void result_view(void) {
         snprintf(line, sizeof line, "%d%%", (int)(P.shares[first] * 100 + 0.5f));
         bare_text(line, .font = app.display, .size = 30, .color = L.accent, .nowrap = true);
     }
-    text(persona_title_blurb(shown), 13, L.muted);
+    text(persona_title_blurb(first), 13, L.muted);   /* always of the first title: it is below its name */
+    text("The shares divide 100% between all titles. A check mark shows each title that applies to you.", 12, L.faint);
     if (P.all) all_titles();
     else bare_column(.width = BARE_GROW, .gap = 2) {
-        for (int i = 0; i < TOP && i < persona_titles(); i++) {
-            if (i && P.shares[P.order[i]] < 0.005f) break;
-            share_row(P.order[i], shown == P.order[i]);
+        /* the titles with the largest shares, then the titles that apply with a small share (a second hobby) */
+        int rows = 0;
+        for (int i = 0; i < persona_titles() && rows < TOP + 4; i++) {
+            int t = P.order[i];
+            bool by_share = i < TOP && (!i || P.shares[t] >= 0.005f);
+            if (!by_share && P.applies[t] < 0.5f) continue;
+            share_row(t, shown == t);
+            rows++;
         }
     }
-    /* the reasons for the title that is picked */
+    /* what the scan found for the title that is picked */
     char lines[6][112];
     int n = persona_evidence(P.raw, shown, lines, 6);
+    bool applies = P.applies[shown] >= 0.5f || shown == first;
     bare_column(.width = BARE_GROW, .gap = 3, .padding = 12, .radius = L.liquid ? 12.0f : 4.0f, .color = L.field) {
-        snprintf(line, sizeof line, "Why %s", persona_title_name(shown));
+        if (applies) snprintf(line, sizeof line, "Why %s", persona_title_name(shown));
+        else snprintf(line, sizeof line, "%s does not apply to you. The scan found:", persona_title_name(shown));
         bare_text(line, .font = app.font, .size = 12, .weight = BARE_SEMIBOLD, .color = L.muted, .nowrap = true);
+        if (shown != first) text(persona_title_blurb(shown), 13, L.muted);
         if (!n) text("The scan found nothing that is typical for this title.", 13, L.muted);
         for (int i = 0; i < n; i++) text(lines[i], 13, L.text);
     }

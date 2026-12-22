@@ -8,7 +8,8 @@ Usage:
   python dataset.py [--n 400000] [--seed 7] [--out data] [--jobs 12]
 
 Output (in --out, not in Git):
-  shard-NNN.npz   x: float16 inputs (the same values that persona_features() makes in C), y: float16 labels
+  shard-NNN.npz   x: float16 inputs (the same values that persona_features() makes in C), y: float16 shares,
+                  z: 1 for each title that applies to the person
   sample.jsonl    the first 300 raw profiles as readable text
 """
 import argparse
@@ -89,15 +90,25 @@ def logn(rng, sigma):
 def make_profile(rng):
     """One person. Returns the raw profile and the label."""
     primary = int(rng.choice(NT, p=FREQ))
-    k = 1 if TID[primary] in ALONE else int(rng.choice([1, 2, 3], p=[0.45, 0.4, 0.15]))
+    # Most persons have one to three titles. Some do many things: their disk has a full amount of files for each.
+    k = 1 if TID[primary] in ALONE else int(rng.choice(8, p=[0.30, 0.27, 0.17, 0.10, 0.07, 0.05, 0.03, 0.01])) + 1
     ids = [primary]
     while len(ids) < k:
         j = int(rng.choice(NT, p=FREQ2))
         if j not in ids:
             ids.append(j)
-    w = np.sort(rng.dirichlet([4.0, 2.0, 1.2][:k]))[::-1] if k > 1 else np.array([1.0])
-    strength = logn(rng, 0.6)                      # how much of a hobby this person has in total
-    acts = [1.6 * (wi ** 1.2) * strength * logn(rng, 0.35) for wi in w]
+    # The amount of each title comes first: 1 is the full amount of the title, and the first title has the most.
+    # The share of a title is its part of the total amount. Thus a second title does not make the first one smaller
+    # on the disk: a person with five full hobbies has five times the files, and 20% for each.
+    strength = logn(rng, 0.6)                      # how much this person keeps
+    part = np.sort(np.concatenate([[1.0], rng.uniform(0.04, 1.0, k - 1) ** 1.6]))[::-1]
+    w = part / part.sum()
+    acts = [1.6 * pi * strength * logn(rng, 0.35) for pi in part]
+    # One title can have many more files than its weight tells: clones of repositories, a mirror, a sample library.
+    # The label does not change, so the network learns that a large count of one kind does not remove the other titles.
+    bulk = [1.0] * k
+    if rng.random() < 0.2:
+        bulk[int(rng.integers(k))] = float(rng.uniform(4.0, 40.0))
 
     gc = np.zeros(NG)
     gb = np.zeros(NG)
@@ -111,6 +122,8 @@ def make_profile(rng):
     partial = rng.random() < 0.1 and TID[primary] not in NOT_SECOND
     if partial:
         bgm *= 0.02                                # a scan of the hobby folders only (a second drive, a fixture)
+        small = float(rng.uniform(0.02, 1.0))      # such a folder can be small: some hundred files
+        acts = [a * small for a in acts]
 
     # ---- the files that all persons have
     video_mb = 0.0
@@ -128,21 +141,24 @@ def make_profile(rng):
         gc[GI["game_install"]] += rng.poisson(6 * logn(rng, 0.9))
 
     # ---- the files of each title
-    for t_i, a in zip(ids, acts):
+    for t_i, a, bk in zip(ids, acts, bulk):
         t = spec.TITLES[t_i]
         groups = dict(t["groups"])
         if "games" in t["scal"]:
             groups["game_install"] = t["scal"]["games"]
         for n_g, (g, mean) in enumerate(groups.items()):
-            if rng.random() < (0.02 if n_g < 2 else 0.12):
+            if rng.random() < (0.02, 0.1)[n_g] if n_g < 2 else rng.random() < 0.25:
                 continue                                   # this person does not have this kind of file
-            n = rng.poisson(mean * a * logn(rng, 0.7))
+            n = rng.poisson(mean * a * bk * logn(rng, 0.7))
             gc[GI[g]] += n
             if g == "video":
                 video_mb += n * t["scal"].get("videomb", 300.0) * logn(rng, 0.5)
         for lex, mean in t["lex"].items():
             idx = LEX_IDX[lex]
-            hits = rng.poisson(mean * a * logn(rng, 0.6))
+            hits = mean * a * bk * logn(rng, 0.6)
+            if rng.random() < 0.3:
+                hits *= rng.uniform(0.0, 0.15)             # this person gives neutral names to the files
+            hits = rng.poisson(hits)
             if hits:
                 nw[idx] += rng.multinomial(hits, rng.dirichlet(np.full(len(idx), 0.6)))
         for lex, p in t["apps"].items():
@@ -278,12 +294,20 @@ def make_profile(rng):
     y = np.zeros(NT)
     for t_i, wi in zip(ids, w):
         y[t_i] += wi
-    if strength < 0.3 and TID[primary] not in NOT_SECOND:
+    if strength < 0.3 and not partial and TID[primary] not in NOT_SECOND:
         # so little of the hobby is on the disk that the person is mostly an ordinary user
         move = 0.6 * (1.0 - strength / 0.3)
         y *= 1.0 - move
         y[TI["casual"]] += move
-    return dict(gc=gc, gb=gb, nw=nw, cw=cw, ap=ap, sc=sc), y
+    # The second label: 1 for each title that applies to the person, also a small one. The share above divides 100%
+    # between the titles, so a second hobby gets a small share. This label does not divide.
+    z = np.zeros(NT)
+    for t_i, wi, a in zip(ids, w, acts):
+        if a >= 0.1 or (partial and t_i == primary):   # a tenth of the full amount and more: the title applies
+            z[t_i] = 1.0
+    if y[TI["casual"]] >= 0.3:
+        z[TI["casual"]] = 1.0
+    return dict(gc=gc, gb=gb, nw=nw, cw=cw, ap=ap, sc=sc), y, z
 
 
 def features(p):
@@ -335,14 +359,16 @@ def make_shard(args):
     rng = np.random.default_rng([seed, index])
     x = np.zeros((n, NIN), np.float16)
     y = np.zeros((n, NT), np.float16)
+    z = np.zeros((n, NT), np.uint8)
     lines = []
     for i in range(n):
-        p, lab = make_profile(rng)
+        p, lab, applies = make_profile(rng)
         x[i] = features(p)
         y[i] = lab
+        z[i] = applies
         if index == 0 and i < 300:
             lines.append(json.dumps(readable(p, lab)))
-    np.savez_compressed(os.path.join(out, f"shard-{index:03d}.npz"), x=x, y=y)
+    np.savez_compressed(os.path.join(out, f"shard-{index:03d}.npz"), x=x, y=y, z=z)
     if lines:
         with open(os.path.join(out, "sample.jsonl"), "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(lines) + "\n")

@@ -42,7 +42,11 @@ background priority.
 
 - Inputs: three values for each file group (count, share of the files, share of the bytes), one for each name word,
   one for each commit word, one for each program and one for each scalar.
-- Layers: inputs, 128, 64, titles. ReLU. Softmax at the output.
+- Layers: inputs, 192, 96, two values for each title. ReLU.
+- The first value of a title is its share (softmax). The shares divide 100% between all titles, so a second hobby
+  gets a small share.
+- The second value tells if the title applies to the user at all (sigmoid, 0.5 and more). It does not divide. The
+  sheet shows a check mark for such a title, and lists it also when its share is small.
 - Weights: 8-bit integers with one scale for each layer. The forward pass is plain C.
 - `persona_features` in C must be the same as `features` in `dataset.py`. `tests/test_persona.c` compares the two
   with the profiles in `tests/persona_vectors.h`.
@@ -51,12 +55,16 @@ background priority.
 
 No data set of real disks with a known title exists. `dataset.py` makes one from `spec.py`:
 
-1. It draws one to three titles for a person, with a weight for each.
-2. It adds the files, name words, programs and commits that each title has, in proportion to the weight.
+1. It draws one to eight titles for a person, and an amount for each (1 is the full amount of the title).
+   The share of a title is its part of the total amount. A person with five full hobbies has 20% for each.
+2. It adds the files, name words, programs and commits that each title has, in proportion to the amount.
+   Some persons give neutral names to their files, and some do not have a secondary kind of file.
 3. It adds the files that all persons have, files of programs that a scan reads by accident, and noise.
 4. It removes some signals, and it makes some profiles as partial scans.
 
 The label is the weight of each title. A person with little of the hobby on the disk becomes partly "Casual user".
+A second label is 1 for each title that applies to the person. In some profiles one title has 4 to 40 times more
+files than its weight tells (clones of repositories, a sample library), and the labels do not change.
 
 Thus the knowledge of the network comes from `spec.py`. To change what a title means, change `spec.py`, then make the
 data set and train again.
@@ -85,6 +93,8 @@ the first titles with their reasons and writes the profile to the file.
 | Sheet title | What you are |
 | Buttons | Start the scan, Scan again, Stop the scan, Show all titles, Show the first titles, Close |
 | Reasons heading | Why `<Title>` |
+| Reasons heading, title does not apply | `<Title>` does not apply to you. The scan found: |
+| Below the blurb | The shares divide 100% between all titles. A check mark shows each title that applies to you. |
 | No reasons | The scan found nothing that is typical for this title. |
 | Footer | From the names of `<count>` files, scanned today. |
 | Settings | Show what you are in the status line; Allow rude titles |

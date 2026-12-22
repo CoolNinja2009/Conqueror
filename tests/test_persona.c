@@ -184,6 +184,12 @@ TEST(rude_titles) {
         PersonaRaw *r = raw_of(&pv_cases[i]);
         persona_classify(r, shares, true);
         CHECK(top_of(shares) == gooner);
+        float *applies = malloc(sizeof(float) * (size_t)persona_titles());
+        persona_classify_all(r, shares, applies, true);
+        CHECK(applies[gooner] >= 0.5f);
+        persona_classify_all(r, shares, applies, false);
+        CHECK(applies[gooner] == 0);
+        free(applies);
         persona_classify(r, shares, false);
         CHECK(shares[gooner] == 0);
         CHECK(!persona_title_rude(top_of(shares)));
@@ -247,9 +253,13 @@ TEST(scan_of_a_fixture) {
         CHECK(count(r, "configuration files") == 0);                /* a program folder is not read */
         CHECK(r->sc[persona_scalar_find("files")] == 520);
         float *shares = malloc(sizeof(float) * (size_t)persona_titles());
-        persona_classify(r, shares, true);
+        float *applies = malloc(sizeof(float) * (size_t)persona_titles());
+        persona_classify_all(r, shares, applies, true);
         printf("  the fixture is a %s (%.0f%%)\n", persona_title_name(top_of(shares)), shares[top_of(shares)] * 100);
         CHECK(top_of(shares) == persona_title_find("beatmaker"));
+        CHECK(applies[persona_title_find("beatmaker")] >= 0.5f);
+        CHECK(applies[persona_title_find("accountant")] < 0.5f);
+        free(applies);
         free(shares);
     }
     persona_scan_free(s);
@@ -270,7 +280,14 @@ static int real_disk(const char *out_path) {
     if (!r) return 1;
     printf("%llu files in %.1f s\n", (unsigned long long)files, (GetTickCount() - t0) / 1000.0);
     float *shares = malloc(sizeof(float) * (size_t)persona_titles());
-    persona_classify(r, shares, true);
+    float *applies = malloc(sizeof(float) * (size_t)persona_titles());
+    persona_classify_all(r, shares, applies, true);
+    printf("applies:");
+    for (int t = 0; t < persona_titles(); t++)
+        if (applies[t] >= 0.5f) printf(" %s (%.2f, share %.1f%%);", persona_title_name(t), applies[t], shares[t] * 100);
+    printf("\naudiophile: applies %.2f, share %.1f%%\n", applies[persona_title_find("audiophile")],
+           shares[persona_title_find("audiophile")] * 100);
+    free(applies);
     for (int k = 0; k < 8; k++) {
         int top = top_of(shares);
         printf("%5.1f%%  %s\n", shares[top] * 100, persona_title_name(top));

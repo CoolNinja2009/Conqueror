@@ -57,6 +57,22 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   changed: "Sidebar" (was "Navigation pane"), "Startup" (was "Start-up"), "cleanup" as the noun of Clean,
   "Delete permanently" (was "Delete for good"). The Git history keeps two old assistant trailers.
 
+## 2026-12-22, claude, "What you are": titles that apply, and persons with many titles
+
+- Cause: the owner saw "Audiophile <1%" with 2,380 lossless files. Two faults. The generator made persons with
+  one to three titles only, so a disk with full material for many titles was outside the training data and the
+  result was not stable. The reasons called 80 KB sound files "songs".
+- Changed: `tools/persona/dataset.py` makes one to eight titles with an amount for each, neutral names, and small
+  partial scans. A second label tells if a title applies. `train.py` trains two values for each title (share and
+  applies) with 192 and 96 hidden units. `persona_classify_all` in `src/persona.c` gives both.
+- Changed: the sheet (`src/ui_persona.c`) shows a check mark for each title that applies, lists such titles also
+  with a small share, keeps the blurb of the first title below its name, and uses the heading "<Title> does not
+  apply to you. The scan found:" for a title that does not apply. The reasons show the mean file size.
+- Checks: `test_persona` 116 checks pass. On generated profiles: first title correct 70% (a person has up to eight
+  titles now), applies found 92%, right 94%. This computer: Systems programmer 19%, then Beat maker, Open source
+  maintainer, Modder, Vibecoder; Audiophile does not apply (its lossless files are 80 KB each).
+- Not done: the Liquid and Nexus looks were not captured again.
+
 ## 2026-12-22, claude, "What you are" item of the status line
 - Changed: added the classifier that gives the user a title ("Vibecoder 40%") from 80 titles. `tools/persona/spec.py`
   is the model (titles, 90 file groups, 947 name words, 187 commit words, 306 programs, 27 scalars).
