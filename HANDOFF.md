@@ -23,7 +23,9 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   go away, and captures of the app (copy, reopen after a kill of the helper).
 - ctest on Windows: 59 of 59 tests pass. The tests for the network, the remote program, the context engine, the archive engine
   and the video editor were not built in this folder and did not run. The change does not touch their files.
-- For the merge with `linux-port`: `git cherry-pick` of the commits after ae26259 gives four small conflicts in the code.
+- For the merge with `linux-port` (tested on 0c21c93): `git cherry-pick ae26259..instant-files` stops at three commits. The first
+  two have four small conflicts in the code. The last one has only documents: `HANDOFF.md`, and three files under `docs/notes/`
+  that `linux-port` does not have yet (`features.md`, `testing.md`, `instant-files.md`).
   1. `CMakeLists.txt`: keep the Linux side. Add `cldapi` to the Windows library list and `instant` to the `foreach` of the tests.
   2. `src/ui_commands.c`, `UC_DRIVE_EJECT`: keep the Linux code, and put the two lines with `ui_instant_uses_drive` before it.
   3. `src/ui_safety.c`: keep `plat_path_cmp`, and put the line with `ui_instant_covers` before it.
