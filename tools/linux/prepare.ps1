@@ -1,7 +1,7 @@
 # prepare.ps1: the one-time setup before the unattended Linux build (docs/plans/m21-linux-port.md).
 # It asks for the password of the VM: ssh and sudo read it, this script does not see it.
 param([Parameter(Mandatory)][string]$User, [string]$Vm = 'Arch', [int]$Port = 2222,
-      [int]$DiskGB = 0)      # -DiskGB 60: makes the disk of the VM larger before the snapshot
+      [int]$DiskGB = 0)      # -DiskGB 60: makes the disk of the VM larger
 $ErrorActionPreference = 'Stop'
 if ($User -cne $User.ToLowerInvariant()) { $User = $User.ToLowerInvariant(); Write-Host "Linux user names have small letters. Using $User." }
 $box = Join-Path $env:ProgramFiles 'Oracle\VirtualBox\VBoxManage.exe'
@@ -38,13 +38,9 @@ if ($DiskGB) {
     }
 }
 if (!(Test-Running)) {
-    if (!((& $box snapshot $Vm list --machinereadable) -match '="before-linux-port"')) {
-        & $box snapshot $Vm take before-linux-port
-        if ($LASTEXITCODE) { throw 'VirtualBox did not make the snapshot.' }
-    }
     & $box startvm $Vm --type headless
     if ($LASTEXITCODE) { throw 'VirtualBox did not start the VM.' }
-} else { Write-Warning 'The VM runs already, so this script makes no snapshot.' }
+}
 Wait-Ssh 180
 
 ssh -o BatchMode=yes -p $Port "$User@127.0.0.1" true

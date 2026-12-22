@@ -37,7 +37,7 @@ One lead session does this plan without the owner. The owner is away: nobody ans
 | Source in the VM | `git init --bare` in `~/conqueror.git`, then push from Windows. Build in `~/build-conqueror`. Edit on Windows only |
 | Disk | Keep 5 GB free. Use one distribution container at a time and remove its image after the test |
 
-Change nothing else in the VM and nothing in the VirtualBox settings. The snapshot `before-linux-port` is for the owner. Do not restore it.
+Change nothing else in the VM and nothing in the VirtualBox settings. Make no snapshots (owner).
 Do not run a Windows build and a VM build at the same time: the PC has 32 GB for both.
 
 ## 3. Decisions
