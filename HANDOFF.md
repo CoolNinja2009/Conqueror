@@ -28,9 +28,9 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked: the full Release build. ctest: 67 of 67 tests pass, with `check_text` and `check_plat`. `tools/test_picker.ps1` passes.
   `tools/test_dialogs.ps1`: 14 cases pass, and the 2 `legacy` cases fail on purpose. Captures of Normal, Nexus and Liquid
   show the status line with both features. The start time is the same as before the merge (2.1 seconds with a capture).
-- Open: the build needs Ravager from the branch `conqueror-integration` (worktree `..\Ravager-conqueror`) for the clean levels and
-  the clean with administrator rights. That branch is not on `main` of Ravager. Use
-  `-DSPLORER_RAVAGER_DIR=<path>`. `ConquerorDialog-<version>.dll` has no version data yet.
+- Ravager: its branch `conqueror-integration` is now on `main` of `..\Ravager` (8f15d1a, not pushed). A default build has the
+  clean levels and the clean with administrator rights.
+- Open: `ConquerorDialog-<version>.dll` has no version data yet.
 
 ## 2026-12-22, claude, Milestone 20, Parts B to F: production text
 - Changed: the text of the app (about 950 literals in `src/`, messages of `ConquerorRemote.exe`, test expectations,
