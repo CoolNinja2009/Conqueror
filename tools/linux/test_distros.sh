@@ -18,7 +18,7 @@ fedora44|registry.fedoraproject.org/fedora:44|rpm|dnf -y -q install xorg-x11-ser
 tumbleweed|registry.opensuse.org/opensuse/tumbleweed:latest|zypper|zypper -n -q install xvfb-run libvulkan_lvp
 rocky9|docker.io/library/rockylinux:9|rpm|dnf -y -q install xorg-x11-server-Xvfb mesa-vulkan-drivers
 arch|docker.io/library/archlinux:latest|arch|pacman -Sy --noconfirm --needed xorg-server-xvfb vulkan-swrast
-void|ghcr.io/void-linux/void-glibc:latest|tar|xbps-install -Syu xbps; xbps-install -y xorg-server-xvfb mesa-vulkan-lavapipe vulkan-loader
+void|ghcr.io/void-linux/void-glibc:latest|tar|xbps-install -y xorg-server-xvfb mesa-vulkan-lavapipe vulkan-loader libX11 libXext libXcursor libXi libXrandr libXfixes
 gentoo|docker.io/gentoo/stage3:latest|tar|
 alpine|docker.io/library/alpine:latest|musl|apk add xvfb mesa-vulkan-swrast vulkan-loader font-dejavu
 arm64|docker.io/library/debian:13|arm64|
@@ -39,6 +39,7 @@ rpm)    dnf -y -q --setopt=install_weak_deps=False install "$(one '/pack/conquer
 zypper) zypper -n -q install --no-recommends --allow-unsigned-rpm "$(one '/pack/conqueror-*.x86_64.rpm')" > /tmp/log 2>&1 || { tail -5 /tmp/log; exit 3; } ;;
 arch)   pacman -Sy --noconfirm > /dev/null 2>&1; pacman -U --noconfirm "$(one '/pack/conqueror-*-x86_64.pkg.tar.zst')" > /tmp/log 2>&1 || { tail -5 /tmp/log; exit 3; } ;;
 tar|musl)
+    command -v xbps-install > /dev/null && { xbps-install -Syu xbps > /tmp/log 2>&1; xbps-install -Sy tar gzip > /tmp/log 2>&1 || { tail -5 /tmp/log; exit 4; }; }   # Void has no tar at first
     s=; [ $kind = musl ] && s=-musl
     mkdir -p /opt; tar -xzf "$(one "/pack/conqueror-*-linux-x86_64$s.tar.gz")" -C /opt || exit 3
     d=$(echo /opt/conqueror-*); sh "$d/install.sh" || exit 3

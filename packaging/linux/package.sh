@@ -45,7 +45,7 @@ Priority: optional
 Maintainer: Conqueror <conqueror@localhost>
 Installed-Size: $(du -sk "$r/usr" | cut -f1)
 Depends: libc6 (>= $(needs)), libstdc++6, libgcc-s1, libvulkan1
-Recommends: mesa-vulkan-drivers | vulkan-icd, libfontconfig1, libdbus-1-3, libcurl4 | libcurl4t64, shared-mime-info, xdg-utils, libmpv2 | mpv, ffmpeg, fonts-noto-color-emoji
+Recommends: mesa-vulkan-drivers | vulkan-icd, libfontconfig1, libdbus-1-3, libcurl4 | libcurl4t64, shared-mime-info, xdg-utils, libmpv2 | mpv, ffmpeg
 Suggests: git, policykit-1 | pkexec
 Description: File manager with tabs, search and archives
  Conqueror has tabs, split panes, a command palette, name and content search,

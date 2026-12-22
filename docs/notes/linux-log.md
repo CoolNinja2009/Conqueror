@@ -5,8 +5,8 @@ the points for the owner. A session that continues the work reads this file firs
 
 ## State
 
-- Last finished step: phase 8, the desktop.
-- Next step: phase 9, the packages for all systems.
+- Last finished step: phase 9, the packages for all systems, and the bridge for screen readers.
+- Next step: phase 10, the last tests, the documents and the report.
 
 ## Work folders
 
@@ -150,6 +150,14 @@ the points for the owner. A session that continues the work reads this file firs
 84. The administrator step is not in the UI for the Trash, for a clean and in an AppImage (root cannot read its files).
 85. Error texts have words on Linux ("The disk is full") and not the number of Windows.
 86. "Recent" on Home reads `recently-used.xbel`, the list that GTK and Qt programs write.
+87. arm64 has a cross-build: the same Ubuntu 22.04 container with the cross compiler and the arm64 libraries. No emulator builds.
+88. Alpine: Conqueror is built in an Alpine 3.22 container. `ConquerorRemote` is one static program there, because the Rust compiler of
+    the other container cannot start in Alpine. Its `.local` names come from its own responder, not from the system.
+89. The threads of the musl build have a stack of 8 MB (a link option). The default is 128 KB, and 7-Zip crashed with it.
+90. `packaging/linux/all.sh` makes all packages with one command.
+91. Screen readers: `src/backend/atspi_linux.c` in Bare gives the same tree as on Windows (UI Automation) to AT-SPI. It starts only when the
+    desktop says that a screen reader is there, so without one it only waits for a message.
+92. A list gives only the items on the screen to a screen reader, each with its position and the size of the list.
 
 ## Gates
 
@@ -292,6 +300,42 @@ drag code sends SDL one more release (`drag_x11.c`).
 A virtual KWin ignores its own `--scale`: it only makes the output larger. `kwin_session.sh` sets the scale with
 `kscreen-doctor`.
 
+### Phase 9, in the VM (23 December 2026)
+
+`packaging/linux/all.sh` made 11 packages: `.tar.gz`, AppImage, `.deb`, `.rpm` and an Arch package for x86_64 and for arm64, and a
+`.tar.gz` for Alpine. The programs for glibc need 2.34 at most.
+
+`tools/linux/test_distros.sh` installs each package in a container, starts the app under Xvfb, makes a picture and removes the package.
+A container uses the kernel of the VM, and the picture comes from the software renderer of Mesa. So this checks the libraries and the
+packages. It does not check real drivers, a real desktop or a real session.
+
+| System | Package | Result |
+|---|---|---|
+| Debian 12, Debian 13 | `.deb` | installed, picture of the window, removed |
+| Ubuntu 22.04, 24.04, 26.04 | `.deb` | installed, picture of the window, removed |
+| Linux Mint 22 | `.deb` | installed, picture of the window, removed |
+| Fedora 43, Fedora 44 | `.rpm` | installed, picture of the window, removed |
+| openSUSE Tumbleweed | `.rpm` | installed, picture of the window, removed |
+| Rocky Linux 9 | `.rpm` | installed, picture of the window, removed |
+| Arch Linux | Arch package | installed, picture of the window, removed |
+| Void | `.tar.gz` and AppImage | installed, a picture of each, removed |
+| Gentoo | `.tar.gz` and AppImage | only the start with `--version`: the image has no Xvfb, and a build of it takes hours |
+| Alpine | musl `.tar.gz` | installed, picture of the window, removed |
+| Debian 13 on arm64 (qemu-user) | `.deb` | installed, only the start with `--version`, removed |
+
+- Void failed two times first. Its container has no `tar`, no `gzip` and no X11 client libraries. The test installs them now, and
+  README.md names the libraries for the `.tar.gz`.
+- Tests of the C code in an Alpine container: 60 of 64 passed. `vedit_cut`: ffmpeg 6.1 writes the key times of one MKV fixture 21 ms
+  late, and the limit of the test is 2 ms. `commands`: Alpine has no `/usr/bin/true`. `edfixture`: its variable for the fixture was not
+  set. `clean_run`: the scan ended before the test could stop it.
+- Screen readers: `tools/linux/test_a11y.sh` passed. It reads the tree, names, states and positions, selects and opens an item,
+  presses Back, and reads and changes the text of the palette.
+- Unusual names (`tests/test_names.c`): line breaks, bytes that are not UTF-8, names that Windows refuses, and more. They pass
+  through list, copy, rename, the state database and delete on Arch and Alpine.
+- A drag of a file out of an archive into a GTK program: the program got the right bytes (X11).
+- `:fm on` from the AppImage: the setting names the AppImage, and `ShowItems` through D-Bus opened a window with the item selected.
+- A double-click on a folder at scale 1.5 in Wayland opened that folder. The player in Wayland played, paused, moved and closed with Q.
+
 ### The clock of the VM
 
 An idle CPU of this VM can wake late. A small program without code of Conqueror measured timers that were up to 192 ms late,
@@ -303,15 +347,18 @@ property of the VM.
 
 - `plat_path_from_id`: Linux has no call for this. The editor follows a renamed file by the names in the folder watch.
 - Preview handlers, the shell menu, previous versions, cloud marks: Linux has no such service.
-- AT-SPI (screen readers) is not done yet. The plan puts it after phase 9.
+- Screen readers: the test uses the library that Orca uses, not Orca itself. The rectangle of a single character in a text field is not there.
 - When a user removes the package with the setting on, the D-Bus file stays, and "Show in folder" of other programs finds no
   program. Turn the setting off first. `install.sh remove` of the `.tar.gz` removes the file itself.
-- Emoji have no picture: Bare draws outline fonts only, and the emoji fonts of Linux have pictures.
+- Emoji show as an empty box, as on Windows: Bare draws outline fonts only.
 - TIFF pictures: Conqueror reads their size, but it does not show them.
 - Metadata of PNG, TIFF and WebP pictures cannot be changed.
 - VAAPI: this VM has no card with it. The tests check the arguments and the change to the processor, not a real encode.
 - A drag with the right button drops like the left button, without the menu (Move here, Copy here): SDL has no menu for this.
 - In Wayland, Esc during the drag of a tab opens the tab in a new window: Wayland does not tell Esc from a drop on nothing.
+- ConquerorPlayer: one time in 32 closes in a virtual KWin it did not end after the desktop stopped. Its main thread
+  waited in a futex, and the reason is not known. Four series (30 closes, some with a debugger) did not show it again.
+- Gentoo and arm64 have only a start with `--version`, no picture.
 
 ## For the owner
 

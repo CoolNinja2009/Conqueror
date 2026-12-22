@@ -21,8 +21,9 @@ This map is only useful when it is correct. All agents must keep it correct.
 ## What Conqueror offers
 
 Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare`). The main features below
-describe Windows. The macOS 14 preview has a smaller set of features. See the macOS section of README.md.
+describe Windows. The Linux version has nearly all of them. The macOS 14 preview has a smaller set of features. See the macOS section of README.md.
 
+- **Linux.** The features of Windows in X11 and Wayland, with packages for the common systems. The Linux section of README.md has the differences.
 - **macOS preview.** Tabs, folder history, live refresh, search, copy, rename, Trash, Quick Look, media and ZIP or 7z creation and tests.
 
 - **Appearances and themes.** Liquid uses glass and Normal uses the Windows 11 Explorer layout. Both follow the Windows theme and accent colour.
@@ -129,6 +130,8 @@ ctest --test-dir build-msvc -C Release
 ```
 
 - Bare must be in `..\Bare`. Use `-DBARE_DIR=<path>` for a different folder.
+- On Linux: `cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release`, `ninja -C build-linux`, `ctest --test-dir build-linux`. Packages:
+  `packaging/linux/all.sh`. See the Linux section of README.md.
 - On macOS, see README.md for the universal build, the tests and the `mac_dmg` target.
 - Use a separate build folder for each task (for example `build-m14-git`). Many build folders already exist.
 - The headless tests are `tests/test_<name>.c`. To add a test, add `<name>` to the `foreach` list near
@@ -415,7 +418,9 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `plat/linux/recent.c` | The files that programs opened lately (`recently-used.xbel`), for Home |
 | `plat/linux/apps/admin_helper.c` | `ConquerorAdmin` for Linux, which `pkexec` starts |
 | `tests/posix/`, `tools/linux/test_source.py` | The Win32 calls of the test fixtures, `test_linux.c`, `test_fileops.c` (killed copies, full disk), and the path separators in tests |
-| `packaging/linux/` | The Linux packages: `Containerfile`, `build.sh`, `helpers.sh` (programs of other projects), `package.sh`, `PKGBUILD`, the desktop files |
+| `packaging/linux/` | The Linux packages: `all.sh` (all of them), the containers (`Containerfile*`: old glibc, arm64, Alpine), `build.sh`, `helpers.sh` (programs of other projects), `package.sh`, `PKGBUILD`, the desktop files |
+| `tools/linux/test_a11y.sh` | A test that reads and uses the window as a screen reader (AT-SPI). The bridge is `src/backend/atspi_linux.c` in Bare |
+| `tests/test_names.c` | Unusual file names through each part, on both systems |
 | `tools/linux/test_distros.sh` | Installs the packages in a container of each system, makes a capture and removes them |
 
 ### macOS preview
