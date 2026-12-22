@@ -46,6 +46,12 @@ tar|musl)
 esac
 say "installed"
 $prog --version || exit 5
+bad=0
+dir=/usr/lib/conqueror; [ -n "$d" ] && dir=$d
+for f in "$dir"/*; do   # each program and library finds its libraries
+    case $f in *.txt|*.sh) continue ;; esac
+    [ -f "$f" ] && ldd "$f" 2>/dev/null | grep 'not found' | sed "s|^|== $(basename "$f"): |" > /tmp/missing && [ -s /tmp/missing ] && { cat /tmp/missing; bad=1; }
+done
 [ -n "$tools" ] && { sh -c "$tools" > /tmp/log 2>&1 || { tail -5 /tmp/log; exit 4; }; }
 capture() {   # name, program
     mkdir -p "/tmp/$1/net" /tmp/run /tmp/files/folder; chmod 700 /tmp/run; echo text > /tmp/files/text.txt
@@ -54,7 +60,6 @@ capture() {   # name, program
     n=$(gzip -c "/out/$name-$1.png" 2>/dev/null | wc -c); say "$1: a picture of $((n / 1024)) KB after gzip"   # an empty picture has about 4 KB
     [ "$n" -gt 60000 ]
 }
-bad=0
 if [ $kind != arm64 ]; then
     if command -v Xvfb > /dev/null; then
         Xvfb :9 -screen 0 1280x800x24 > /dev/null 2>&1 & sleep 2

@@ -1,6 +1,6 @@
 #!/bin/sh
 # helpers.sh <work folder> <download folder> [fetch]: the programs of other projects in the package. "fetch" downloads them and
-# checks their SHA-256. Without "fetch" it copies them to <work>/stage. ARCH is x86_64 (default) or aarch64.
+# checks their SHA-256, and builds ravager with Go to <work>/../tools (static, so it needs no old system). Without "fetch" it copies them to <work>/stage. ARCH is x86_64 (default) or aarch64.
 set -e
 work=$1; down=$2; arch=${ARCH:-x86_64}
 case $arch in
@@ -20,6 +20,15 @@ if [ "$3" = fetch ]; then
     aarch64) sum=9a72a744d221576c9347ec074243acc5c3c7568896b12714e0e82e9f0bf47900 ;;
     esac
     get "runtime-$arch" "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-$arch" $sum
+    top=$(cd "$work/.." && pwd); mkdir -p "$top/tools/licenses"
+    case $arch in x86_64) go=amd64 ;; aarch64) go=arm64 ;; esac
+    (cd "$top/Ravager"
+     CGO_ENABLED=0 GOOS=linux GOARCH=$go go build -trimpath -ldflags=-s -o "$top/tools/ravager-$arch" ./cmd/ravager
+     go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' ./cmd/ravager | sort -u | while read -r mod dir; do
+         for l in "$dir"/LICENSE* "$dir"/NOTICE*; do
+             [ -f "$l" ] && install -m 644 "$l" "$top/tools/licenses/ravager-$(echo "$mod" | tr / -)-$(basename "$l").txt"
+         done
+     done)
     get "$rg.tar.gz" "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/$rg.tar.gz" "$rgsum"
     exit
 fi
