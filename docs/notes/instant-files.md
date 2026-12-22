@@ -77,7 +77,7 @@ Windows Search, backup programs or a restart of Windows during a copy.
 ## Limits and hazards
 
 1. **The target must be NTFS on this PC.** A copy to an exFAT USB stick or into a OneDrive folder stays an ordinary
-   copy. A copy from those places is instant. ([Microsoft](https://learn.microsoft.com/en-us/windows/win32/cfapi/build-a-cloud-file-sync-engine))
+   copy. A copy from those places can be instant, but this is not tested. ([Microsoft](https://learn.microsoft.com/en-us/windows/win32/cfapi/build-a-cloud-file-sync-engine))
 2. **An open gets the whole file first.** In the probe, each open for read caused a request for all bytes of that file.
    When the probe refused that request, the open succeeded and the program got only the 4 KB that it read. The
    probable cause is the real-time scan of Defender. This is not proved. One small file is quick, but a video of
