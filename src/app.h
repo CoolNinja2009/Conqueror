@@ -133,8 +133,8 @@ BareImage   shell_path_icon(const wchar_t *path, bool big);   /* special folders
 void        shell_path_icon_prefetch(const wchar_t *path);   /* the slow shell lookup now, before the window */
 
 typedef struct Place {
-    wchar_t path[260];             /* PLAT_PATH_MAX; where Windows (and Explorer) has the folder now */
-    wchar_t def[260];              /* its default place (C:\Users\<name>\Music), "" if unknown */
+    wchar_t path[PLAT_PATH_MAX];   /* where Windows (and Explorer) has the folder now */
+    wchar_t def[PLAT_PATH_MAX];    /* its default place (C:\Users\<name>\Music), "" if unknown */
     const char *key;               /* "music": what a pinned known folder is stored as, so it follows a move */
     char name[128];
     uint32_t glyph;

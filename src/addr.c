@@ -32,6 +32,9 @@ static bool is_absolute(const wchar_t *p) {
 static bool path_shaped(const wchar_t *p) {
     if (is_absolute(p)) return true;
     if (wcschr(p, PLAT_SEP) || wcschr(p, L'/')) return true;
+#ifndef _WIN32
+    if (!wcscmp(p, L"~") || (p[0] == L'$' && p[1])) return true;
+#endif
     return wcscmp(p, L".") == 0 || wcscmp(p, L"..") == 0 || (p[0] == L'%' && wcschr(p + 1, L'%'));
 }
 
@@ -41,7 +44,7 @@ static bool resolve_path(const wchar_t *p, const wchar_t *cwd, wchar_t *out, int
     /* 0 is a failure, or an empty result: only "" gives an empty result here */
     if (!plat_env_expand(p, expanded, countof(expanded)) && p[0]) return false;
     if (wcschr(expanded, L'%') && wcschr(wcschr(expanded, L'%') + 1, L'%')) return false;   /* unknown variable */
-    if (wcspbrk(expanded, L"<>|\"?*")) return false;
+    if (PLAT_ROOT_LEN > 1 && wcspbrk(expanded, L"<>|\"?*")) return false;   /* on Linux a name can have them */
     wchar_t joined[ADDR_MAX];
     if (is_absolute(expanded)) {
         wcsncpy(joined, expanded, countof(joined) - 1);
@@ -76,6 +79,7 @@ static bool has_ext(const wchar_t *name) {
     return dot && dot != name && !wcschr(dot, PLAT_SEP);
 }
 
+#ifdef _WIN32
 /* App Paths, as the Run dialog and Explorer's address bar use them. */
 static bool app_path(const wchar_t *name, wchar_t *out, int cap) {
     wchar_t key[600], exe[300];
@@ -133,6 +137,28 @@ static bool is_script(const wchar_t *p) {
     return dot && (_wcsicmp(dot, L".bat") == 0 || _wcsicmp(dot, L".cmd") == 0);
 }
 
+static bool shell_word(const wchar_t *tok, const wchar_t *tail) {
+    (void)tail;
+    return _wcsicmp(tok, L"cmd") == 0 || _wcsicmp(tok, L"cmd.exe") == 0;
+}
+#else
+static bool executable_ext(const wchar_t *path) {   /* the permission says it, not the name */
+    wchar_t found[ADDR_MAX];
+    return plat_search_path(NULL, path, NULL, found, countof(found)) > 0;
+}
+static bool find_program(const wchar_t *name, wchar_t *out, int cap) {
+    return plat_search_path(NULL, name, NULL, out, cap) > 0;
+}
+static bool is_script(const wchar_t *p) { (void)p; return false; }
+
+/* The word that opens a terminal here: "terminal", "cmd", or a shell with no arguments. */
+static bool shell_word(const wchar_t *tok, const wchar_t *tail) {
+    static const wchar_t *const S[] = { L"terminal", L"cmd", L"sh", L"bash", L"zsh", L"fish", L"dash" };
+    for (int i = 0; !*tail && i < countof(S); i++) if (!wcscmp(tok, S[i])) return true;
+    return false;
+}
+#endif
+
 void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *r) {
     memset(r, 0, sizeof *r);
     wchar_t t[ADDR_MAX];
@@ -171,8 +197,14 @@ void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *r) {
     }
     if (cand[0] != L'"') {
         wchar_t full[ADDR_MAX];
-        if (resolve_path(cand, cwd, full, countof(full))) {
-            FsKind k = fs_kind(full, NULL);
+        FsKind asis = FS_KIND_NONE;
+        if (PLAT_ROOT_LEN == 1 && wcspbrk(cand, L"$%")) {   /* a name with "$" on the disk wins over a variable */
+            if (is_absolute(cand)) wcscpy(full, cand);
+            else if (!cwd || !path_join(full, countof(full), cwd, cand)) full[0] = 0;
+            if (full[0] && path_normalize(full, countof(full), full)) asis = fs_kind(full, NULL);
+        }
+        if (asis != FS_KIND_NONE || resolve_path(cand, cwd, full, countof(full))) {
+            FsKind k = asis != FS_KIND_NONE ? asis : fs_kind(full, NULL);
             if (k != FS_KIND_NONE) {
                 r->kind = k == FS_KIND_DIR ? ADDR_FOLDER : ADDR_FILE;
                 wcscpy(r->path, full);
@@ -203,7 +235,7 @@ void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *r) {
     wchar_t tok[ADDR_MAX];
     const wchar_t *rest = first_token(t, tok, countof(tok));
     const wchar_t *tail = skip_space(rest);
-    if (_wcsicmp(tok, L"cmd") == 0 || _wcsicmp(tok, L"cmd.exe") == 0) {
+    if (shell_word(tok, tail)) {
         r->needs_folder = !cwd;
         if (!*tail) { r->kind = ADDR_CMD; return; }
         r->kind = ADDR_CMD_TAIL;
@@ -238,6 +270,7 @@ void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *r) {
     r->kind = ADDR_UNRESOLVED;
 }
 
+#ifdef _WIN32
 static void system_cmd(wchar_t *out, int cap) {
     wchar_t sys[PLAT_PATH_MAX];
     if (!plat_system_dir(sys, countof(sys))) wcscpy(sys, L"C:" PLAT_SEPW L"Windows" PLAT_SEPW L"System32");
@@ -312,8 +345,54 @@ bool addr_build(const AddrResult *r, const wchar_t *cwd, AddrLaunch *o) {
         return false;
     }
     o->cmdline[cap - 1] = 0;
+    o->console = _wcsicmp(path_leaf(o->app), L"cmd.exe") == 0;
     return true;
 }
+#else
+/* The user's shell in a terminal window. A program in it leaves the shell open, so its output stays on the screen. */
+bool addr_build(const AddrResult *r, const wchar_t *cwd, AddrLaunch *o) {
+    memset(o, 0, sizeof *o);
+    if (!cwd || r->needs_folder) return false;
+    wcsncpy(o->workdir, cwd, countof(o->workdir) - 1);
+    wchar_t shell[1024];
+    if (!plat_env_get(L"SHELL", shell, countof(shell)) || shell[0] != L'/') wcscpy(shell, L"/bin/sh");
+    int cap = countof(o->cmdline), n = 0;
+    wchar_t text[ADDR_MAX * 2 + 600];
+    switch (r->kind) {
+    case ADDR_CMD:
+        wcscpy(o->app, shell);
+        o->console = true;
+        return win_arg_append(o->cmdline, cap, &n, shell);
+    case ADDR_CMD_PREFIX:
+        _snwprintf(text, countof(text), L"%ls\nexec %ls", r->args, shell);
+        break;
+    case ADDR_EXEC:
+        o->console = plat_launch_in_terminal(r->path);
+        if (!o->console) {
+            wcsncpy(o->app, r->path, countof(o->app) - 1);
+            _snwprintf(o->cmdline, (size_t)cap, r->args[0] ? L"\"%ls\" %ls" : L"\"%ls\"", r->path, r->args);
+            o->cmdline[cap - 1] = 0;
+            return true;
+        } else {   /* the arguments go to the shell as typed, so its quotes, "*" and "$NAME" work */
+            wchar_t quoted[ADDR_MAX];
+            int q = 0;
+            quoted[q++] = L'\'';
+            for (const wchar_t *p = r->path; *p && q < countof(quoted) - 6; p++)
+                if (*p == L'\'') q += _snwprintf(quoted + q, 5, L"'\\''"); else quoted[q++] = *p;
+            quoted[q++] = L'\'';
+            quoted[q] = 0;
+            _snwprintf(text, countof(text), L"%ls %ls\nexec %ls", quoted, r->args, shell);
+        }
+        break;
+    default:
+        return false;
+    }
+    text[countof(text) - 1] = 0;
+    wcscpy(o->app, shell);
+    o->console = true;
+    return win_arg_append(o->cmdline, cap, &n, shell) && win_arg_append(o->cmdline, cap, &n, L"-c") && win_arg_append(o->cmdline, cap, &n, text);
+}
+#endif
 
 static void win_error(wchar_t *err, int cap, const wchar_t *what, uint32_t code) {
     char text[512 * 3];
@@ -325,7 +404,7 @@ static void win_error(wchar_t *err, int cap, const wchar_t *what, uint32_t code)
 
 bool addr_open(const wchar_t *path, wchar_t *err, int err_cap) {
     wchar_t dir[ADDR_MAX];
-    bool has_dir = (iswalpha(path[0]) && path[1] == L':') || path_is_unc(path);
+    bool has_dir = plat_has_root(path);
     if (has_dir) has_dir = path_parent(path, dir, countof(dir));
     if (plat_launch_open(path, has_dir ? dir : NULL)) return true;
     if (err) win_error(err, err_cap, L"Couldn't open", plat_last_error());
@@ -344,9 +423,8 @@ bool addr_run(const AddrResult *r, const wchar_t *cwd, wchar_t *err, int err_cap
         }
         return false;
     }
-    bool console = _wcsicmp(path_leaf(l.app), L"cmd.exe") == 0;
     PlatProcSpec spec = { .exe = l.app, .cmdline = l.cmdline, .cwd = l.workdir,
-                          .flags = PLAT_PROC_UNICODE_ENV | (console ? PLAT_PROC_NEW_CONSOLE : 0) };
+                          .flags = PLAT_PROC_UNICODE_ENV | (l.console ? PLAT_PROC_NEW_CONSOLE : 0) };
     PlatProc *p = plat_proc_start(&spec);
     if (!p) {
         if (err) win_error(err, err_cap, L"Couldn't start", plat_last_error());
@@ -379,7 +457,7 @@ int addr_suggest(const wchar_t *text, const wchar_t *cwd, wchar_t out[][ADDR_MAX
     int n = 0;
     PlatDirEntry fd;
     for (bool more = plat_dir_next(f, &fd); more; more = n < max && plat_dir_next(f, &fd)) {
-        if (!(fd.attrs & PLAT_ATTR_DIRECTORY) || (fd.attrs & PLAT_ATTR_HIDDEN)) continue;
+        if (!(fd.attrs & PLAT_ATTR_DIRECTORY) || ((fd.attrs & PLAT_ATTR_HIDDEN) && prefix[0] != L'.')) continue;
         if (wcscmp(fd.name, L".") == 0 || wcscmp(fd.name, L"..") == 0) continue;
         if (path_join(out[n], ADDR_MAX, parent, fd.name)) n++;
     }

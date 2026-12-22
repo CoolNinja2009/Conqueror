@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -65,6 +66,7 @@ enum { ERROR_SUCCESS = 0, ERROR_FILE_NOT_FOUND = 2, ERROR_PATH_NOT_FOUND = 3, ER
 #define FILE_LIST_DIRECTORY 1u
 #define FILE_ADD_FILE 2u
 #define FILE_APPEND_DATA 4u
+#define FILE_FLAG_SEQUENTIAL_SCAN 0u
 #define FILE_SHARE_READ 1u
 #define FILE_SHARE_WRITE 2u
 #define FILE_SHARE_DELETE 4u
@@ -124,7 +126,7 @@ WX const char *wx(const wchar_t *w) {
 /* ---- files ---- */
 
 WX HANDLE CreateFileW(LPCWSTR path, DWORD access, DWORD share, void *sec, DWORD how, DWORD flags, HANDLE like) {
-    (void)share; (void)sec; (void)like;
+    (void)sec; (void)like;
     struct stat st;
     bool there = stat(wx(path), &st) == 0, write = (access & (GENERIC_WRITE | FILE_APPEND_DATA)) != 0;
     int f = write ? (access & GENERIC_READ ? O_RDWR : O_WRONLY) : O_RDONLY;
@@ -136,6 +138,13 @@ WX HANDLE CreateFileW(LPCWSTR path, DWORD access, DWORD share, void *sec, DWORD 
     else if (how == TRUNCATE_EXISTING) f |= O_TRUNC;
     int fd = open(wx(path), f | O_CLOEXEC, flags & FILE_ATTRIBUTE_READONLY ? 0444 : 0666);
     if (fd < 0) { wx_result(-1); return INVALID_HANDLE_VALUE; }
+    /* the rule of plat_file_open (src/plat/posix/file.c) */
+    if (!(share & FILE_SHARE_WRITE) && access && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+        flock(fd, (write || !share ? LOCK_EX : LOCK_SH) | LOCK_NB) && errno == EWOULDBLOCK) {
+        close(fd);
+        plat_set_last_error(PLAT_ERR_SHARING_VIOLATION);
+        return INVALID_HANDLE_VALUE;
+    }
     HANDLE h = wx_handle(1, fd, NULL);
     h->dir = (f & O_DIRECTORY) != 0;
     return h;
@@ -328,8 +337,17 @@ WX int WideCharToMultiByte(UINT cp, DWORD f, LPCWSTR w, int n, char *out, int ca
     return plat_utf16_to_utf8(w, all, out, cap);
 }
 WX int MultiByteToWideChar(UINT cp, DWORD f, const char *s, int n, LPWSTR out, int cap) { (void)cp; (void)f; return plat_utf8_to_utf16(s, n < 0 ? (int)strlen(s) + 1 : n, out, cap); }
-WX BOOL SetEnvironmentVariableW(LPCWSTR name, LPCWSTR v) { return wx_result(v ? setenv(wx(name), wx(v), 1) : unsetenv(wx(name))); }
-WX DWORD GetEnvironmentVariableW(LPCWSTR name, LPWSTR out, DWORD cap) { return (DWORD)plat_env_get(name, out, (int)cap); }
+WX BOOL SetEnvironmentVariableW(LPCWSTR name, LPCWSTR value) {
+    if (!value) return wx_result(unsetenv(wx(name)));
+    size_t cap = wcslen(value) * 4 + 1;
+    char *v = malloc(cap);
+    int k = plat_utf16_to_utf8(value, (int)wcslen(value), v, (int)cap - 1);
+    v[k > 0 ? k : 0] = 0;
+    BOOL ok = wx_result(setenv(wx(name), v, 1));
+    free(v);
+    return ok;
+}
+WX DWORD GetEnvironmentVariableW(LPCWSTR name, LPWSTR out, DWORD cap) { return (DWORD)plat_env_get(wcscmp(name, L"USERPROFILE") ? name : L"HOME", out, (int)cap); }
 WX DWORD GetEnvironmentVariableA(const char *name, char *out, DWORD cap) {
     const char *v = getenv(name);
     if (!v) return 0;
@@ -443,6 +461,17 @@ WX HANDLE OpenProcess(DWORD access, BOOL inherit, DWORD pid) {
     int fd = (int)syscall(SYS_pidfd_open, (pid_t)pid, 0);
     return fd < 0 ? NULL : wx_handle(6, fd, (void *)(intptr_t)pid);
 }
+WX BOOL QueryFullProcessImageNameW(HANDLE h, DWORD how, LPWSTR out, DWORD *cap) {
+    char link[64], path[PATH_MAX];
+    (void)how;
+    snprintf(link, sizeof link, "/proc/%d/exe", (int)(intptr_t)h->object);
+    ssize_t n = readlink(link, path, sizeof path - 1);
+    if (n < 0) return wx_result(-1);
+    path[n] = 0;
+    int k = plat_utf8_to_utf16(path, -1, out, (int)*cap);
+    *cap = (DWORD)k;
+    return k > 0;
+}
 WX BOOL GetProcessTimes(HANDLE h, FILETIME *c, FILETIME *e, FILETIME *k, FILETIME *u) {
     char name[64];
     int parent;
@@ -457,6 +486,7 @@ WX HANDLE OpenThread(DWORD access, BOOL inherit, DWORD id) {
     char p[64];
     (void)access; (void)inherit;
     snprintf(p, sizeof p, "/proc/self/task/%u", id);
+    for (int i = 0; i < 100 && access_ok(p); i++) plat_sleep(5);    /* the system removes an ended thread a moment later */
     return access_ok(p) ? wx_handle(7, -1, (void *)(uintptr_t)id) : NULL;
 }
 

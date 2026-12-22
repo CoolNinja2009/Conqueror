@@ -1571,9 +1571,10 @@ bool ui_vedit_sheet_open(void) { return V.sheet != SHEET_NONE; }
 /* NULL when the name is good. Otherwise the message for the sheet. */
 static const char *bad_name(const char *s) {
     static const char *const reserved[] = { "con", "prn", "aux", "nul" };
-    if (!s[0]) return "A name can not have these characters: \\ / : * ? \" < > |";
+    if (!s[0]) return PLAT_ROOT_LEN == 1 ? "Enter a name that does not have the character /" : "A name can not have these characters: \\ / : * ? \" < > |";
     for (const char *p = s; *p; p++)
-        if (strchr("\\/:*?\"<>|", *p)) return "A name can not have these characters: \\ / : * ? \" < > |";
+        if (strchr(PLAT_NAME_BAD, *p)) return PLAT_ROOT_LEN == 1 ? "A name can not have the character /" : "A name can not have these characters: \\ / : * ? \" < > |";
+    if (PLAT_ROOT_LEN == 1) return NULL;
     /* The stem is the text before the first dot. Windows does not allow a device name as a stem. */
     size_t stem = strcspn(s, ".");
     while (stem > 0 && s[stem - 1] == ' ') stem--;

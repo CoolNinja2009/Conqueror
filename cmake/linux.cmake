@@ -28,6 +28,11 @@ include(cmake/vedit.cmake)
 
 include(cmake/linux_tests.cmake)
 # The headless tests. The list has no test of a part that only Windows has (goz, fm, dialogs).
+add_executable(ConquerorAdmin src/plat/linux/apps/admin_helper.c)      # one operation with pkexec
+target_compile_options(ConquerorAdmin PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(ConquerorAdmin PRIVATE splorer_core)
+add_dependencies(Conqueror ConquerorAdmin)
+
 foreach(name addr cliargs fs search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg)
     conqueror_test_source(test_${name} source)
     add_executable(test_${name} ${source})
@@ -44,5 +49,11 @@ add_executable(clean_stub ${source})
 target_include_directories(clean_stub PRIVATE tests tests/posix)
 target_link_libraries(clean_stub PRIVATE conqueror_plat)
 add_dependencies(test_clean_run clean_stub)
+add_dependencies(test_recover ConquerorAdmin)
 conqueror_test_convert(test_covers test_vis test_vis_ffmpeg test_vedit test_vedit_cut test_vedit_export vedit_fake_ffmpeg)
 target_link_libraries(vedit_fake_ffmpeg PRIVATE conqueror_plat)
+add_executable(test_linux tests/posix/test_linux.c)
+target_include_directories(test_linux PRIVATE tests tests/posix src/plat/posix src/plat/linux)
+target_compile_options(test_linux PRIVATE ${SPLORER_WARNINGS} -Wno-format)
+target_link_libraries(test_linux PRIVATE splorer_core)
+add_test(NAME linux COMMAND test_linux)

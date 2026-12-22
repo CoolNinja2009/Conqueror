@@ -31,12 +31,27 @@ uint64_t px_index(const PxStat *s) {
     return s->ino ^ (h >> 40 << 40);
 }
 
+/* The last error from errno. As on Windows, a missing folder of the path is a different error than a missing item. */
+static bool px_missing(const char *path) {
+    int e = errno;
+    const char *slash = strrchr(path, '/');
+    struct stat st;
+    if (e == ENOENT && slash > path) {
+        char *dir = strndup(path, (size_t)(slash - path));
+        bool gone = dir && stat(dir, &st) && errno == ENOENT;
+        free(dir);
+        if (gone) return px_fail(PLAT_ERR_PATH_NOT_FOUND);
+    }
+    errno = e;
+    return px_errno();
+}
+
 uint32_t plat_attrs(const PlatChar *path) {
     PxPath p;
     PxStat s;
     if (!px_path(&p, path)) return PLAT_ATTR_INVALID;
     bool ok = px_stat_at(AT_FDCWD, p.s, false, &s);
-    if (!ok) px_errno();
+    if (!ok) px_missing(p.s);
     px_path_free(&p);
     return ok ? s.attrs : PLAT_ATTR_INVALID;
 }
@@ -134,8 +149,10 @@ PlatFile *plat_file_open(const PlatChar *path, uint32_t flags) {
         if (S_ISDIR(st.st_mode) && !(flags & PLAT_OPEN_DIR)) e = EACCES;
         else if (data && (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode)) && !(flags & PLAT_OPEN_ASYNC)) e = ENOTSUP;
         else if (S_ISREG(st.st_mode) && data) {
-            /* An open that lets nobody in: the other parts of Conqueror and its helpers get an error, as on Windows. */
-            if (!(flags & PLAT_SHARE_ALL) && flock(fd, LOCK_EX | LOCK_NB) && errno == EWOULDBLOCK) e = EBUSY;
+            /* An open that lets no other writer in: the other parts of Conqueror and its helpers get an error, as on
+             * Windows. A reader that lets only readers in takes a shared lock. An open with PLAT_SHARE_WRITE takes none. */
+            int lock = !(flags & PLAT_SHARE_ALL) || (flags & PLAT_OPEN_WRITE) ? LOCK_EX : LOCK_SH;
+            if (!(flags & PLAT_SHARE_WRITE) && flock(fd, lock | LOCK_NB) && errno == EWOULDBLOCK) e = EBUSY;
             else if ((flags & PLAT_CREATE_ALWAYS) && st.st_size && ftruncate(fd, 0)) e = errno;
 #if defined(POSIX_FADV_SEQUENTIAL)
             if (!e && (flags & PLAT_OPEN_SEQUENTIAL)) posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
@@ -147,7 +164,10 @@ PlatFile *plat_file_open(const PlatChar *path, uint32_t flags) {
     PlatFile *f = NULL;
     if (e) {
         if (fd >= 0) close(fd);
-        px_fail(e == ENOTDIR && (flags & PLAT_OPEN_DIR) ? PLAT_ERR_PATH_NOT_FOUND : px_err_of(e));
+        errno = e;
+        if (e == EEXIST) px_fail(PLAT_ERR_FILE_EXISTS);
+        else if (e == ENOTDIR && (flags & PLAT_OPEN_DIR)) px_fail(PLAT_ERR_PATH_NOT_FOUND);
+        else px_missing(name);
     } else f = px_file(fd, name, flags);
     px_path_free(&p);
     return f;
@@ -389,8 +409,8 @@ bool plat_file_id128(PlatFile *f, uint64_t *volume, uint8_t id[16]) {
 bool plat_file_attr_tag(PlatFile *f, uint32_t *attrs, uint32_t *tag) {
     PlatFileInfo i;
     if (!plat_file_info(f, &i)) return false;
-    *attrs = i.attrs;
-    *tag = i.reparse_tag;
+    if (attrs) *attrs = i.attrs;
+    if (tag) *tag = i.reparse_tag;
     return true;
 }
 
@@ -429,7 +449,10 @@ bool plat_make_dir(const PlatChar *path) {
 bool plat_remove_dir(const PlatChar *path) {
     PxPath p;
     if (!px_path(&p, path)) return false;
-    bool ok = rmdir(p.s) == 0;
+    struct stat st;
+    /* A link to a folder: the link goes away, as on Windows. */
+    bool ok = rmdir(p.s) == 0 || (errno == ENOTDIR && lstat(p.s, &st) == 0 && S_ISLNK(st.st_mode) && stat(p.s, &st) == 0 &&
+                                  S_ISDIR(st.st_mode) && unlink(p.s) == 0);
     if (!ok) px_fail(errno == EEXIST ? PLAT_ERR_DIR_NOT_EMPTY : px_err_of(errno));
     px_path_free(&p);
     return ok;

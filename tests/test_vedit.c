@@ -737,12 +737,14 @@ TEST(t_plan_copy_many) {
     for (char *c = fwd1; *c; c++) if (*c == '\\') *c = '/';
     for (char *c = fwd2; *c; c++) if (*c == '\\') *c = '/';
     esc1[0] = esc2[0] = 0;
+    /* test-text: off */
     for (const char *c = fwd1; *c; c++) { if (*c == '\'') strcat(esc1, "'\\''"); else strncat(esc1, c, 1); }
     for (const char *c = fwd2; *c; c++) { if (*c == '\'') strcat(esc2, "'\\''"); else strncat(esc2, c, 1); }
     snprintf(listexp, sizeof listexp, "ffconcat version 1.0\nfile '%s'\nduration 2.000000\nfile '%s'\nduration 2.000000\n", esc1, esc2);
     CHECK(!strcmp(p->list_text, listexp));
     if (strcmp(p->list_text, listexp)) printf("    got:\n%s    exp:\n%s", p->list_text, listexp);
     CHECK(has_text(p->list_text, "it'\\''s a dir/.conqueror-edit-"));
+    /* test-text: on */
     vedit_plan_free(p);
     free(p);
 
@@ -871,7 +873,7 @@ TEST(t_plan_encode_graph) {
     cases[n++] = (Case){ "rotate90", "transpose=1", NULL };
     cases[n++] = (Case){ "rotate180", "hflip,vflip", NULL };
     cases[n++] = (Case){ "rotate270", "transpose=2", NULL };
-    cases[n++] = (Case){ "color", "lutyuv=y=clip((val-(minval+maxval)/2)*1.5+(minval+maxval)/2+0.2*(maxval-minval)\\,minval\\,maxval),hue=s=0", NULL };
+    cases[n++] = (Case){ "color", "lutyuv=y=clip((val-(minval+maxval)/2)*1.5+(minval+maxval)/2+0.2*(maxval-minval)\\,minval\\,maxval),hue=s=0", NULL };      /* no regex: as it is */
     cases[n++] = (Case){ "speed", "setpts=PTS/2", "atempo=2" };
     cases[n++] = (Case){ "gain", NULL, "volume=6dB" };
     cases[n++] = (Case){ "fades", "fade=t=in:st=0:d=1,fade=t=out:st=0.5:d=1.5", "afade=t=in:st=0:d=1,afade=t=out:st=0.5:d=1.5" };
@@ -915,10 +917,12 @@ TEST(t_plan_encode_graph) {
     f.fade_in_s = 0.25; f.fade_out_s = 0.5;
     p = enc1(&f, VEDIT_BALANCED, 0, &x264, g, sizeof g, 320, 240, true);
     CHECK(p->length_us == 1000000 && p->steps[0].length_us == 1000000);
+    /* test-text: off */
     CHECK(!strcmp(g, G_V "[vc];" G_A "[ac];[vc]crop=100:80:4:6,transpose=2,"
                   "lutyuv=y=clip((val-(minval+maxval)/2)*1.2+(minval+maxval)/2-0.1*(maxval-minval)\\,minval\\,maxval),hue=s=1.5,"
                   "setpts=PTS/2,fade=t=in:st=0:d=0.25,fade=t=out:st=0.5:d=0.5[v];"
                   "[ac]atempo=2,volume=-3.5dB,afade=t=in:st=0:d=0.25,afade=t=out:st=0.5:d=0.5[a]"));
+    /* test-text: on */
     if (strcmp(g, G_V "[vc];" G_A "[ac];[vc]crop=100:80:4:6,transpose=2,"
                   "lutyuv=y=clip((val-(minval+maxval)/2)*1.2+(minval+maxval)/2-0.1*(maxval-minval)\\,minval\\,maxval),hue=s=1.5,"
                   "setpts=PTS/2,fade=t=in:st=0:d=0.25,fade=t=out:st=0.5:d=0.5[v];"
@@ -1357,8 +1361,12 @@ TEST(t_journal_valid) {
     wcscpy(e->original, L"C:\\Windows\\clip.mp4");
     CHECK(!vedit_journal_valid(e));
     *e = *d;
-    wcscpy(e->original, L"C:\\VID\\clip.mp4");   /* case is not important */
+    wcscpy(e->original, L"C:\\VID\\clip.mp4");   /* case is not important on Windows */
+#ifdef _WIN32
     CHECK(vedit_journal_valid(e));
+#else
+    CHECK(!vedit_journal_valid(e));
+#endif
     /* Two "out" leaves, the same leaf two times, no leaf. */
     *e = *d;
     wcscpy(e->leaves[1], L"out.mkv");
@@ -1381,10 +1389,12 @@ TEST(t_journal_valid) {
     CHECK(vedit_journal_valid(e));
     e->state = 5;
     CHECK(!vedit_journal_valid(e));
+#ifdef _WIN32
     /* A UNC folder. */
     free(d);
     d = jd_new(L"\\\\server\\share\\vid", GUID_A);
     CHECK(vedit_journal_valid(d));
+#endif
     free(d);
     free(e);
 }

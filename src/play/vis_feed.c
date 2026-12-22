@@ -544,7 +544,7 @@ static bool is_absolute(const wchar_t *d) {
 
 /* dir + "\ffmpeg.exe" into out when that file exists. */
 static bool try_dir(const wchar_t *dir, size_t len, wchar_t *out, int cap) {
-    static const wchar_t name[] = L"ffmpeg.exe";
+    static const wchar_t name[] = L"ffmpeg" PLAT_EXE;
     while (len && plat_is_sep(dir[len - 1])) len--;
     if (!len || len + 1 + wcslen(name) + 1 > (size_t)cap) return false;
     wmemcpy(out, dir, len);
@@ -587,7 +587,7 @@ bool vis_find_ffmpeg(wchar_t *out, int cap) {
         n = plat_env_get(L"PATH", p, PATH_CAP);
         if (n > 0 && n < PATH_CAP) {
             for (wchar_t *d = p; !found && *d;) {
-                wchar_t *end = wcschr(d, L';');
+                wchar_t *end = wcschr(d, PLAT_PATH_LIST[0]);
                 size_t len = end ? (size_t)(end - d) : wcslen(d);
                 wchar_t *dir = d;
                 if (len >= 2 && dir[0] == L'"' && dir[len - 1] == L'"') dir++, len -= 2;

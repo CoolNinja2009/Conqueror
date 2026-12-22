@@ -1582,9 +1582,9 @@ static void bottom_bar(const Snap *sn, bool busy) {
     } else {
         snprintf(label, sizeof label, "Clean");
     }
-    char drives[200] = "";
+    char drives[400] = "";
     if (sn->n_marked > 0) {
-        char d[8][8];
+        char d[8][CLEAN_DRIVE];
         uint64_t b[8];
         CleanModel *m = clean_run_lock(C.run);
         int nd = clean_drive_totals(m, d, b, 8);
@@ -1593,9 +1593,9 @@ static void bottom_bar(const Snap *sn, bool busy) {
         for (int i = 0; i < nd && l < sizeof drives - 60; i++) {
             char ds[32], fs[32] = "";
             fmt_size(ds, sizeof ds, b[i]);
-            bool net = !strcmp(d[i], "\\\\");
+            bool net = !d[i][0];
             if (!net) {   /* the free space of the drive now (a cache: it changes slowly) */
-                static char c_drive[8][8];
+                static char c_drive[8][CLEAN_DRIVE];
                 static uint64_t c_free[8], c_at[8];
                 int slot = -1;
                 for (int k = 0; k < 8; k++) if (!strcmp(c_drive[k], d[i])) { slot = k; break; }
@@ -1603,8 +1603,9 @@ static void bottom_bar(const Snap *sn, bool busy) {
                 if (slot < 0) slot = 0;
                 uint64_t now = plat_ticks_ms();
                 if (strcmp(c_drive[slot], d[i]) || now - c_at[slot] > 3000) {
-                    wchar_t root[8];
-                    swprintf(root, 8, L"%c:\\", d[i][0]);
+                    wchar_t root[CLEAN_DRIVE + 2];
+                    int rn = w_from_u8(root, CLEAN_DRIVE, d[i], -1);
+                    if (rn == 2 && PLAT_ROOT_LEN == 3) { root[2] = PLAT_SEP; root[3] = 0; }      /* "C:" */
                     uint64_t avail = 0;
                     c_free[slot] = plat_disk_space(root, &avail, NULL, NULL) ? avail : 0;
                     c_at[slot] = now;
@@ -2326,7 +2327,7 @@ static void menu_draw(void) {
             menu_line();
             if (menu_row(BARE_ID("cl_m_hexp"), "Expand all", true, false)) pick = MA_EXPAND_ALL;
             if (menu_row(BARE_ID("cl_m_hcol"), "Collapse all", true, false)) pick = MA_COLLAPSE_ALL;
-            if (menu_row(BARE_ID("cl_m_hopen"), "Open the folder", U.by == CLEAN_BY_PROJECT && mi.head[0] && mi.head[1] == ':', false))
+            if (menu_row(BARE_ID("cl_m_hopen"), "Open the folder", U.by == CLEAN_BY_PROJECT && mi.head[0] && (mi.head[0] == PLAT_SEPC || mi.head[1] == ':'), false))
                 pick = MA_OPEN_HEAD;
             break;
         case CM_GROUP:

@@ -432,8 +432,13 @@ TEST(remove_items) {
     CleanModel m;
     clean_init(&m);
     make_scan(&m);
+#ifdef _WIN32
     /* ASCII case and the slash do not matter */
     CHECK(clean_remove_path(&m, "c:/FX/s/one") == 1);
+#else
+    CHECK(clean_remove_path(&m, "/C/FX/s/one") == 0);
+    CHECK(clean_remove_path(&m, "/C/fx/s/one") == 1);
+#endif
     CHECK(m.n_items == 6 && clean_find_id(&m, "c1") < 0 && m.n_marked == 3);
     CHECK(clean_remove_path(&m, "C:\\fx\\nothing") == 0);
     CHECK(clean_remove_missing(&m, exists_cb, NULL) == 3);   /* c2 and c5 (safe), c7 (review) */
@@ -792,7 +797,9 @@ TEST(filter_sort_and_headings) {
             d |= !strcmp(t, "D:");
             net |= !strcmp(t, "Network");
         }
+#ifdef _WIN32
     CHECK(c && d && net);
+#endif
     clean_set_by(&m, CLEAN_BY_APP);
     bool rust = false;
     for (int k = 0; k < m.n_rows; k++)
@@ -815,11 +822,15 @@ TEST(filter_sort_and_headings) {
     CHECK(clean_mark_older(&m, 180, now) == 2 && m.items[0]->marked && m.items[3]->marked && !m.items[1]->marked);
     CHECK(clean_mark_group_safe(&m) == 2 && m.n_marked == 4 && !m.items[4]->marked);
     /* the bytes for each drive */
-    char dr[8][8];
+    char dr[8][CLEAN_DRIVE];
     uint64_t by[8];
     clean_mark_item(&m, 4, true);
     int nd = clean_drive_totals(&m, dr, by, 8);
+#ifdef _WIN32
     CHECK(nd == 3);
+#else
+    CHECK(nd == 1 && !strcmp(dr[0], "/"));
+#endif
     uint64_t sum = 0;
     for (int i = 0; i < nd; i++) {
         sum += by[i];

@@ -126,9 +126,9 @@ int main(void) {
     fx_file(L"file2.txt", "01");
     fx_file(L"b.txt", "0");
     fx_file(L"Zeta.TXT", "");
-    fx_file(L"hidden.txt", "h");
+    fx_file(FX_DOT L"hidden.txt", "h");
     wchar_t h[MAX_PATH * 2];
-    fx_path(h, L"hidden.txt");
+    fx_path(h, FX_DOT L"hidden.txt");
     SetFileAttributesW(h, FILE_ATTRIBUTE_HIDDEN);
     RUN(empty_folder_is_ready_with_nothing);
     RUN(invalid_paths_fail_distinctly);

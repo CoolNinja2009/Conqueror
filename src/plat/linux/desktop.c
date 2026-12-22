@@ -444,3 +444,36 @@ bool lx_open(const char *item, const char *dir) {
     }
     return px_fail(1155);                              /* ERROR_NO_ASSOCIATION */
 }
+
+typedef struct Runs { const char *program; bool window; } Runs;
+static bool dir_runs(const char *dir, void *user) {
+    Runs *r = user;
+    char p[PATH_MAX], line[2048];
+    snprintf(p, sizeof p, "%s/applications", dir);
+    DIR *d = opendir(p);
+    for (struct dirent *e; d && !r->window && (e = readdir(d)) != NULL; ) {
+        size_t n = strlen(e->d_name);
+        if (n < 9 || strcmp(e->d_name + n - 8, ".desktop") || snprintf(p, sizeof p, "%s/applications/%s", dir, e->d_name) >= (int)sizeof p) continue;
+        FILE *f = fopen(p, "re");
+        bool same = false, terminal = false, head = false;
+        while (f && fgets(line, sizeof line, f)) {
+            if (line[0] == '[') { if (head) break; head = !strncmp(line, "[Desktop Entry]", 15); }
+            else if (head && !strncmp(line, "Terminal=true", 13)) terminal = true;
+            else if (head && !strncmp(line, "Exec=", 5)) {
+                char *w = line + 5, end = ' ';
+                if (*w == '"') { w++; end = '"'; }
+                w[strcspn(w, end == '"' ? "\"\n" : " \n")] = 0;
+                const char *a = strrchr(w, '/'), *b = strrchr(r->program, '/');
+                same = w[0] == '/' ? !strcmp(w, r->program) : !strcmp(a ? a + 1 : w, b ? b + 1 : r->program);
+            }
+        }
+        if (f) fclose(f);
+        r->window = same && !terminal;
+    }
+    if (d) closedir(d);
+    return r->window;
+}
+bool lx_app_runs(const char *program) {
+    Runs r = { program, false };
+    return each_data_dir(dir_runs, &r);
+}

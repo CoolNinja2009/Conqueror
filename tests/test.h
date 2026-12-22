@@ -6,9 +6,12 @@
 #ifdef _WIN32
 #include <windows.h>
 #define FX_SEP L"\\"
+#define FX_DOT L""       /* before a name that the test hides */
 #else
 #include "posix/win.h"
+#include <locale.h>
 #define FX_SEP L"/"
+#define FX_DOT L"."      /* a name with a dot is hidden */
 #endif
 #include <stdio.h>
 #include <string.h>
@@ -60,6 +63,9 @@ static void fx_remove_tree(const wchar_t *dir) {
 
 /* A fresh fixture folder for this run: %TEMP%\Conqueror-<name>-<pid>. */
 static void fx_begin(const wchar_t *name) {
+#ifndef _WIN32
+    setlocale(LC_CTYPE, "C.UTF-8");      /* printf stops at wide text without it */
+#endif
     wchar_t tmp[MAX_PATH];
     GetTempPathW(MAX_PATH, tmp);
     _snwprintf(fixture_root, MAX_PATH, L"%lsConqueror-%ls-%lu", tmp, name, GetCurrentProcessId());

@@ -100,10 +100,16 @@ static bool have_git;
 
 static int run_in(const wchar_t *dir, const wchar_t *args) {
     wchar_t cmd[4096];
+    const wchar_t *cwd = NULL;
+#ifdef _WIN32
     _snwprintf(cmd, 4096, L"cmd.exe /d /c \"cd /d \"%ls\" && git %ls >NUL 2>NUL\"", dir, args);
+#else
+    _snwprintf(cmd, 4096, L"git %ls", args);
+    cwd = dir;
+#endif
     STARTUPINFOW si = { sizeof si };
     PROCESS_INFORMATION pi;
-    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) return -1;
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, cwd, &si, &pi)) return -1;
     WaitForSingleObject(pi.hProcess, 60000);
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);

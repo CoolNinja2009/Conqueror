@@ -15,6 +15,7 @@
 
 /* ---- names ----------------------------------------------------------------------------------------------- */
 
+#ifdef _WIN32
 static bool reserved_stem(const wchar_t *name) {
     static const wchar_t *const fixed[] = { L"CON", L"PRN", L"AUX", L"NUL" };
     size_t n = 0;
@@ -28,18 +29,26 @@ static bool reserved_stem(const wchar_t *name) {
     if (digit && (!_wcsnicmp(name, L"COM", 3) || !_wcsnicmp(name, L"LPT", 3))) return true;
     return false;
 }
+#endif
 
 OpsName ops_check_name(const wchar_t *name) {
     if (!name) return OPS_NAME_EMPTY;
     size_t n = wcslen(name), spaces = 0;
     while (spaces < n && name[spaces] == L' ') spaces++;
     if (spaces == n) return OPS_NAME_EMPTY;
+#ifndef _WIN32
+    /* Only the separator is not possible, and a name has at most 255 bytes. */
+    if (wcschr(name, PLAT_SEP)) return OPS_NAME_CHARS;
+    if (!wcscmp(name, L".") || !wcscmp(name, L"..")) return OPS_NAME_DOTS;
+    return plat_utf16_to_utf8(name, (int)n, NULL, 0) > 255 ? OPS_NAME_LONG : OPS_NAME_OK;
+#else
     for (size_t i = 0; i < n; i++)
         if (name[i] < 32 || wcschr(L"\\/:*?\"<>|", name[i])) return OPS_NAME_CHARS;
     if (!wcscmp(name, L".") || !wcscmp(name, L"..") || name[n - 1] == L' ' || name[n - 1] == L'.') return OPS_NAME_DOTS;
     if (reserved_stem(name)) return OPS_NAME_RESERVED;
     if (n > 255) return OPS_NAME_LONG;
     return OPS_NAME_OK;
+#endif
 }
 
 static bool remote_exists(const wchar_t *path);

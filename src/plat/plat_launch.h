@@ -10,6 +10,10 @@
  * (Windows: ShellExecuteExW with SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI.) */
 bool plat_launch_open(const PlatChar *path, const PlatChar *dir);
 
+/* The program writes its output to a terminal, so it needs a terminal window. (Windows makes a console for such a
+ * program itself, so the answer is false. Linux: no application of the desktop starts this program without one.) */
+bool plat_launch_in_terminal(const PlatChar *program);
+
 /* Starts a helper program as plat_proc_start does with PLAT_PROC_INHERIT, but the child gets only the std handles
  * of the spec and no other handle that Conqueror lets children get. Thus a pipe of another helper does not stay
  * open in this child. std_out and std_err can be one pipe. NULL and the last error on failure; *create_failed is true when the system refused to start

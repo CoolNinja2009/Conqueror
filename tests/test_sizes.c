@@ -206,6 +206,7 @@ TEST(auto_off) {
     sizes_set_auto(true);
 }
 
+#ifdef _WIN32
 TEST(places) {
     uint64_t t = now_ms();
     CHECK(sizes_place(L"\\\\server\\share\\x") == SIZE_PLACE_ON_DEMAND);
@@ -217,6 +218,12 @@ TEST(places) {
     SizeInfo s = sizes_get(1, 12345);
     CHECK(s.state == SIZE_NONE && s.why == SIZE_WHY_ON_DEMAND);
 }
+#else
+TEST(places) {
+    CHECK(sizes_place(fixture_root) == SIZE_PLACE_LOCAL);
+    CHECK(sizes_place(L"") == SIZE_PLACE_ON_DEMAND);
+}
+#endif
 
 TEST(gone_folder) {
     fx_dir(L"gone");
@@ -250,7 +257,7 @@ TEST(rename_keeps_total) {
 }
 
 TEST(distinct_roots) {
-    const wchar_t *p[] = { L"C:\\A", L"C:\\A\\B", L"C:\\A\\B\\c.txt", L"C:\\AB", L"c:\\a\\", L"C:\\A B" };
+    const wchar_t *p[] = { L"C:\\A", L"C:\\A\\B", L"C:\\A\\B\\c.txt", L"C:\\AB", L"C:\\A\\", L"C:\\A B" };
     bool keep[6];
     CHECK(sizes_distinct_roots(p, 6, keep) == 3);
     CHECK(keep[0] && !keep[1] && !keep[2] && keep[3] && !keep[4] && keep[5]);

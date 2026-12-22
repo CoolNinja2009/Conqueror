@@ -18,6 +18,8 @@ typedef struct LxApp {
 } LxApp;
 bool lx_app_read(const char *id_or_file, LxApp *out);
 /* The application that opens the type. False when there is none. */
+/* An application of the desktop starts this program, and not in a terminal. */
+bool lx_app_runs(const char *program);
 bool lx_app_default(const char *mime, LxApp *out);
 /* All applications for the type, the default first. Free the list with free(). */
 int  lx_apps_for(const char *mime, LxApp **out);

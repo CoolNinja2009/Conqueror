@@ -318,6 +318,18 @@ static int transfer(Run *r, const char *from, const char *to, int depth) {
     return e;
 }
 
+/* A path that no delete and no move can have, whatever the caller says: "/", the home folder and a mounted volume. Each
+ * spelling of such a path counts, thus the test is on the folder and not on its name. */
+bool px_protected(const char *path) {
+    struct stat st, at;
+    if (!path || !path[0]) return true;
+    if (lstat(path, &st) || !S_ISDIR(st.st_mode)) return false;
+    if (stat("/", &at) == 0 && same_item(&st, &at)) return true;
+    const char *home = getenv("HOME");
+    if (home && home[0] == '/' && stat(home, &at) == 0 && same_item(&st, &at)) return true;
+    return px_is_mount(path);
+}
+
 /* The folder dir is the folder path or in it, also by a link. */
 static bool in_itself(const char *path, const char *dir) {
     char a[PATH_MAX], b[PATH_MAX];
@@ -338,15 +350,16 @@ static PlatResult one(Run *r, PlatFileOpKind kind, bool recycle, const PlatFileO
     if (!px_path(&p, it->path)) return PLAT_RESULT_FROM_ERR(plat_last_error());
     size_t n = strlen(p.s);
     while (n > 1 && p.s[n - 1] == '/') p.s[--n] = 0;
+    if (kind != PLAT_FILEOP_COPY && px_protected(p.s)) { px_path_free(&p); return result_of(EACCES); }
     if (kind == PLAT_FILEOP_DELETE) {
         int e = recycle ? px_trash(p.s, r->cb->cancel, bytes, r, made) : px_delete_tree(AT_FDCWD, p.s);
         px_path_free(&p);
         return result_of(e);
     }
     if (!px_path(&dir, it->dir)) { px_path_free(&p); return PLAT_RESULT_FROM_ERR(plat_last_error()); }
-    if (!px_path(&name, it->name ? it->name : L"")) { px_path_free(&p); px_path_free(&dir); return PLAT_RESULT_FROM_ERR(plat_last_error()); }
+    if (!px_path(&name, it->name && it->name[0] ? it->name : L".")) { px_path_free(&p); px_path_free(&dir); return PLAT_RESULT_FROM_ERR(plat_last_error()); }
     const char *leaf = strrchr(p.s, '/');
-    char *to = joined(dir.s, it->name ? name.s : leaf ? leaf + 1 : p.s);
+    char *to = joined(dir.s, it->name && it->name[0] ? name.s : leaf ? leaf + 1 : p.s);
     struct stat st, d;
     int e = !to ? ENOMEM : stat(dir.s, &d) ? errno : !S_ISDIR(d.st_mode) ? ENOTDIR : in_itself(p.s, dir.s) ? EINVAL : lstat(p.s, &st) ? errno : 0;
     if (!e && r->keep_both) {

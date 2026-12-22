@@ -350,10 +350,16 @@ TEST(invalid_names) {
 
     rel[0] = L"invalid\\colon.txt";
     rule.find = L"colon";
-    rule.replace = L"bad:name";
+#ifdef _WIN32
+#define BAD L"bad:name"
+#else
+#define BAD L"bad/name"
+#endif
+    rule.replace = BAD;
     CHECK(plan_rel(rel, 1, &rule, out, issue) == 0);
-    CHECK(issue[0] == RENAME_INVALID && out[0] && !wcscmp(out[0], L"bad:name.txt"));
+    CHECK(issue[0] == RENAME_INVALID && out[0] && !wcscmp(out[0], BAD L".txt"));
     free_names(out, 1);
+#ifdef _WIN32
 
     memset(&rule, 0, sizeof rule);
     rule.name = L"CON";
@@ -370,8 +376,10 @@ TEST(invalid_names) {
     CHECK(plan_rel(rel, 1, &rule, out, issue) == 0);
     CHECK(issue[0] == RENAME_INVALID && out[0] && !wcscmp(out[0], L"dot."));
     free_names(out, 1);
+#endif
 }
 
+#ifdef _WIN32
 TEST(locked_item) {
     fx_dir(L"locked");
     fx_file(L"locked\\one.txt", "1");
@@ -403,6 +411,7 @@ TEST(locked_item) {
     free_names(out, 3);
     free_names(now, 3);
 }
+#endif
 
 TEST(two_folders) {
     fx_dir(L"two");
@@ -446,7 +455,9 @@ int main(void) {
     RUN(chain);
     RUN(case_only_change);
     RUN(invalid_names);
+#ifdef _WIN32
     RUN(locked_item);
+#endif
     RUN(two_folders);
     fx_end();
     return TEST_EXIT();

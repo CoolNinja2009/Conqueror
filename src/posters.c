@@ -99,7 +99,7 @@ static bool regular_video(const PosterRequest *r, const wchar_t *video) {
 static bool decode(const PosterRequest *r, const wchar_t *dest, uint32_t generation) {
     if (!P.tried) {
         P.tried = true;
-        fs_find_tool(L"CONQUEROR_FFMPEG", L"ffmpeg.exe", P.ffmpeg, countof(P.ffmpeg));
+        fs_find_tool(L"CONQUEROR_FFMPEG", L"ffmpeg" PLAT_EXE, P.ffmpeg, countof(P.ffmpeg));
     }
     if (!P.ffmpeg[0]) return false;
     wchar_t video[POSTER_PATH + 16];

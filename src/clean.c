@@ -333,14 +333,27 @@ static bool matches_filter(const CleanItem *it, const char *f) {
            has_text(clean_category_text(it->category), f) || has_text(it->category, f);
 }
 
+/* The drive of an item: "C:", or the mounted volume on Linux. "" for a network folder. */
+static const char *drive_of(const CleanItem *it, char *buf, size_t cap) {
+    buf[0] = 0;
+    if (!it->path) return buf;
+#ifdef _WIN32
+    if (it->path[0] && it->path[1] == ':') snprintf(buf, cap, "%c:", toupper((unsigned char)it->path[0]));
+#else
+    wchar_t *p = w_dup_u8(it->path), root[PLAT_PATH_MAX];
+    if (p && plat_drive_root(p, root, PLAT_PATH_MAX) && plat_drive_type(root) != PLAT_DRIVE_REMOTE) u8_from_w(buf, (int)cap, root, -1);
+    free(p);
+#endif
+    return buf;
+}
+
 /* The key of the heading of an item for the view (it->category, the app, the drive, the project or the level). */
 static const char *cat_key(const CleanModel *m, const CleanItem *it, char *buf, size_t cap) {
     switch (m->view.by) {
     case CLEAN_BY_APP:
         return it->app && it->app[0] ? it->app : it->rule && it->rule[0] ? it->rule : "Other";
     case CLEAN_BY_DRIVE:
-        if (it->path && it->path[0] && it->path[1] == ':') { snprintf(buf, cap, "%c:", toupper((unsigned char)it->path[0])); return buf; }
-        return "Network";
+        return drive_of(it, buf, cap)[0] ? buf : "Network";
     case CLEAN_BY_PROJECT:
         return it->project && it->project[0] ? it->project : "No project";
     case CLEAN_BY_LEVEL:
@@ -748,19 +761,18 @@ int clean_history_parse(const char *text, CleanHist *out, int cap) {
     return n;
 }
 
-int clean_drive_totals(const CleanModel *m, char drive[][8], uint64_t *bytes, int cap) {
+int clean_drive_totals(const CleanModel *m, char drive[][CLEAN_DRIVE], uint64_t *bytes, int cap) {
     int n = 0;
     for (int i = 0; i < m->n_items; i++) {
         const CleanItem *it = m->items[i];
         if (!it->marked || it->hidden) continue;
-        char d[8];
-        if (it->path[0] && it->path[1] == ':') snprintf(d, sizeof d, "%c:", toupper((unsigned char)it->path[0]));
-        else snprintf(d, sizeof d, "\\\\");
+        char d[CLEAN_DRIVE];
+        drive_of(it, d, sizeof d);
         int k = 0;
         while (k < n && strcmp(drive[k], d)) k++;
         if (k == n) {
             if (n >= cap) continue;
-            snprintf(drive[n], 8, "%s", d);
+            snprintf(drive[n], CLEAN_DRIVE, "%s", d);
             bytes[n++] = 0;
         }
         bytes[k] += it->size;
@@ -880,7 +892,7 @@ int clean_find_id(const CleanModel *m, const char *id) {
 
 static char fold_ch(char c) {
     if (c == '/') return PLAT_SEPC;
-    if (c >= 'A' && c <= 'Z') return (char)(c - 'A' + 'a');
+    if (PLAT_ROOT_LEN > 1 && c >= 'A' && c <= 'Z') return (char)(c - 'A' + 'a');
     return c;
 }
 
@@ -1562,7 +1574,7 @@ static PlatProc *admin_start(CleanRun *r, PlatFile **out_r, PlatFile **in_w, Pro
     else if (exe) {
         int len = plat_exe_path(exe, EXE_CAP - 24);
         wchar_t *slash = len ? wcsrchr(exe, PLAT_SEP) : NULL;
-        if (slash) wcscpy(slash + 1, L"ConquerorAdmin.exe");
+        if (slash) wcscpy(slash + 1, L"ConquerorAdmin" PLAT_EXE);
         else exe[0] = 0;
     }
     clean_data_dir(data, countof(data), &wanted);
@@ -1946,7 +1958,7 @@ static bool begin(CleanRun *r, CleanRunKind kind) {
             found = a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY) && wcslen(r->exe_override) < EXE_CAP;
             if (found) wcscpy(r->exe, r->exe_override);
         } else {
-            found = fs_find_tool(L"CONQUEROR_RAVAGER", L"ravager.exe", r->exe, EXE_CAP);
+            found = fs_find_tool(L"CONQUEROR_RAVAGER", L"ravager" PLAT_EXE, r->exe, EXE_CAP);
         }
     }
     if (!found) {

@@ -170,9 +170,11 @@ TEST(sandbox) {
         "assert(require == nil and dofile == nil and loadfile == nil and collectgarbage == nil)\n"
         "assert(string.dump == nil and ('').dump == nil)\n"
         "assert(load('return 1')() == 1)\n"
+/* test-text: off */
         "local f, e = load('\\27Lua\\84\\0')\n"
         "assert(f == nil and e == \"Scripts can't load bytecode.\", e)\n"
         "local parts = { '\\27Lua', '\\84\\0' }\n"
+/* test-text: on */
         "local g, e2 = load(function() return table.remove(parts, 1) end)\n"
         "assert(g == nil and e2:find('binary'), e2)\n"
         "assert(not pcall(setmetatable, {}, { __gc = function() end }))\n"
@@ -471,6 +473,7 @@ TEST(items) {
 
 /* ---- the log --------------------------------------------------------------------------------------------------- */
 
+/* test-text: off */
 TEST(log_lines) {
     Run *r = new_run("for i = 1, 105 do print('line ' .. i) end");
     run(r);
@@ -493,6 +496,7 @@ TEST(log_lines) {
     CHECK(strcmp(r->log[4], "Warning: hello world") == 0);
     free(r);
 }
+/* test-text: on */
 
 /* ---- script_free, threads and leaks ---------------------------------------------------------------------------- */
 

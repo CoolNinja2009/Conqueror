@@ -29,7 +29,11 @@ typedef wchar_t PlatChar;
 #endif
 #define PL(s) PL_(s)
 
+#ifdef _WIN32
 #define PLAT_PATH_MAX 260           /* a short path buffer (Windows MAX_PATH) */
+#else
+#define PLAT_PATH_MAX 1024          /* a path of Linux can have 4,096 bytes; longer paths use PLAT_LONG_PATH_MAX */
+#endif
 #define PLAT_LONG_PATH_MAX 32768    /* the longest path the system accepts */
 #define PLAT_FOREVER 0xFFFFFFFFu    /* a wait with no time limit */
 
@@ -42,7 +46,10 @@ typedef wchar_t PlatChar;
 #define PLAT_SEPC '\\'
 #define PLAT_SEPW L"\\"
 #define PLAT_SEPS "\\"
+#define PLAT_EXE L".exe"           /* the end of the name of a program */
+#define PLAT_PATH_LIST L";"         /* between the folders of PATH */
 #define PLAT_ROOT_LEN 3             /* "C:\": a path that is not longer keeps its separator at the end */
+#define PLAT_NAME_BAD  "\\/:*?\"<>|"          /* the characters that no name can have */
 #else
 #ifdef __APPLE__
 #define PLAT_SEP '/'
@@ -52,7 +59,10 @@ typedef wchar_t PlatChar;
 #define PLAT_SEPC '/'
 #define PLAT_SEPW L"/"
 #define PLAT_SEPS "/"
+#define PLAT_EXE L""
+#define PLAT_PATH_LIST L":"
 #define PLAT_ROOT_LEN 1             /* "/" */
+#define PLAT_NAME_BAD  "/"          /* the characters that no name can have */
 #endif
 
 /* True for a character that separates the parts of a path. Windows takes both slashes. On other systems a backslash

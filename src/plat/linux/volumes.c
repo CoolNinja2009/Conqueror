@@ -151,6 +151,11 @@ bool plat_drive_root(const PlatChar *path, PlatChar *out, int cap) {
     px_path_free(&p);
     return ok;
 }
+bool px_is_mount(const char *path) {
+    char real[PATH_MAX];
+    LxMount m;
+    return realpath(path, real) && with_mount(real, &m) && !strcmp(m.path, real);
+}
 bool plat_volume_root(const PlatChar *path, PlatChar *out, int cap) {
     PxPath p;
     LxMount m;
@@ -195,7 +200,6 @@ PlatDriveType plat_drive_type(const PlatChar *root) {
     if (!ok || (strcmp(m.path, p.s) && access(p.s, F_OK))) { px_path_free(&p); return PLAT_DRIVE_NONE; }
     px_path_free(&p);
     if (lx_is_network(m.type)) return PLAT_DRIVE_REMOTE;
-    if (!strcmp(m.type, "tmpfs") || !strcmp(m.type, "ramfs")) return PLAT_DRIVE_RAMDISK;
     if (!strcmp(m.type, "iso9660") || !strcmp(m.type, "udf")) return PLAT_DRIVE_CDROM;
     char disk[PATH_MAX], f[PATH_MAX + 32];
     if (strcmp(m.path, "/") && lx_disk_dir(&m, disk, sizeof disk)) {

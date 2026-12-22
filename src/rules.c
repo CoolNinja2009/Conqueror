@@ -1470,7 +1470,7 @@ void rules_argv_free(RuleArgv *v) {
 
 static bool name_ok(const char *s) {
     if (!*s || !strcmp(s, ".") || !strcmp(s, "..")) return false;
-    return !strpbrk(s, "\\/:*?\"<>|");
+    return !strpbrk(s, PLAT_NAME_BAD);
 }
 
 /* The value of one placeholder into b. */

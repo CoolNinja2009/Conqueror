@@ -11,6 +11,9 @@
  * "test_edfile --child-save <path> <seed>" is the child of the crash test: it saves two texts in turn, without
  * end, until the parent kills it. */
 #include "test.h"
+#ifndef _WIN32
+#include <sys/xattr.h>
+#endif
 #include "edfile.h"
 #include "edhex.h"
 
@@ -693,14 +696,22 @@ TEST(locked_target) {
     EdLoad *r = edload_read(p, 0, NULL);
     CHECK(r != NULL);
     if (!r) return;
+#ifdef _WIN32
     HANDLE h = CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);   /* no sharing */
     CHECK(h != INVALID_HANDLE_VALUE);
+#else
+    CHECK(chmod(wx(fixture_root), 0555) == 0);       /* no right to make or replace a file */
+#endif
     Lines l = split(r->text, r->len);
     set_line(&l, 0, "changed");
     PlatErr err = 0;
     EdSave s = save_lines(p, &r->info, &l, false, &err, NULL);
     CHECK(s == ED_SAVE_FAILED && err != PLAT_ERR_SUCCESS);
+#ifdef _WIN32
     CloseHandle(h);
+#else
+    CHECK(chmod(wx(fixture_root), 0755) == 0);
+#endif
     CHECK(same_bytes(p, "original\n", 9));
     CHECK(tmp_files() == 0);
     lines_free(&l);
@@ -711,8 +722,13 @@ TEST(zone_identifier_survives) {
     wchar_t p[MAX_PATH * 2], s[MAX_PATH * 2];
     fx_path(p, L"downloaded.txt");
     CHECK(write_bytes(p, "from the internet\n", 18));
+#ifdef _WIN32
     _snwprintf(s, MAX_PATH * 2, L"%ls:Zone.Identifier", p);
     CHECK(write_bytes(s, "[ZoneTransfer]\r\nZoneId=3\r\n", 26));
+#else
+    (void)s;
+    CHECK(setxattr(wx(p), "user.xdg.origin.url", "https://example.com/", 20, 0) == 0);
+#endif
     CHECK(plat_zone_id(p) == 3);
     EdLoad *r = edload_read(p, 0, NULL);
     CHECK(r != NULL);
@@ -1138,6 +1154,7 @@ TEST(fail_replace_removed_target) {
     case_end(&c);
 }
 
+#ifdef _WIN32
 TEST(fail_target_held_open) {
     Case c;
     CHECK(case_begin(&c, L"held", 4000));
@@ -1150,6 +1167,7 @@ TEST(fail_target_held_open) {
     case_intact(&c, "held open, after the close");
     case_end(&c);
 }
+#endif
 
 TEST(fail_stop_before_replace) {
     Case c;
@@ -1717,7 +1735,9 @@ int main(void) {
     RUN(fail_changed_on_disk);
     RUN(fail_replace_refused);
     RUN(fail_replace_removed_target);
+#ifdef _WIN32
     RUN(fail_target_held_open);
+#endif
     RUN(fail_stop_before_replace);
     RUN(crash_during_save);
     RUN(loader_tickets);

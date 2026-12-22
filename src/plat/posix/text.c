@@ -40,6 +40,7 @@ int plat_utf16_to_utf8(const wchar_t *w, int len, char *out, int cap) {
         }
         o += (size_t)k;
     }
+    if (len < 0 && !count && o < (size_t)cap) out[o] = 0;
     return o > INT_MAX ? 0 : (int)o;
 }
 
@@ -75,6 +76,7 @@ int plat_utf8_to_utf16(const char *s, int len, wchar_t *out, int cap) {
         o++;
         i += (size_t)k;
     }
+    if (len < 0 && !count && o < cap) out[o] = 0;
     return o;
 }
 

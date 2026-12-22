@@ -143,6 +143,7 @@ TEST(live_watch_incremental_updates) {
     fx_path(from, L"tc_root\\alpha\\deep");
     fx_path(to, L"tc_root\\beta\\deep");
     CHECK(MoveFileW(from, to) != 0);
+    Sleep(300);   /* the size of the tree stays the same, so it says nothing about the event */
     CHECK(wait_ready(root, true, 5000, true, &info));
     CHECK(treecache_find_rel(info.snap, L"alpha\\deep", NULL) == TREE_NONE);
     uint32_t moved = treecache_find_rel(info.snap, L"beta\\deep", NULL);

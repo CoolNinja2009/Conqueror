@@ -197,12 +197,35 @@ static unsigned char *turned(unsigned char *px, int *w, int *h, int turn) {
     return (unsigned char *)out;
 }
 
+/* The size from the first directory of a TIFF file, which stb_image does not read. */
+static uint32_t tiff_num(const unsigned char *p, int n, bool big) {
+    uint32_t v = 0;
+    for (int i = 0; i < n; i++) v |= (uint32_t)p[big ? n - 1 - i : i] << (8 * i);
+    return v;
+}
+static bool tiff_size(const unsigned char *d, size_t n, int *w, int *h) {
+    if (n < 8 || (memcmp(d, "II*\0", 4) && memcmp(d, "MM\0*", 4))) return false;
+    bool big = d[0] == 'M';
+    uint32_t at = tiff_num(d + 4, 4, big), size[2] = { 0, 0 };
+    if (at > n - 2) return false;
+    uint32_t count = tiff_num(d + at, 2, big);
+    for (uint32_t i = 0; i < count && at + 2 + (i + 1) * 12 <= n; i++) {
+        const unsigned char *e = d + at + 2 + i * 12;
+        uint32_t tag = tiff_num(e, 2, big), type = tiff_num(e + 2, 2, big);
+        if (tag == 256 || tag == 257) size[tag - 256] = tiff_num(e + 8, type == 3 ? 2 : 4, big);
+    }
+    if (!size[0] || !size[1] || size[0] > INT32_MAX || size[1] > INT32_MAX) return false;
+    *w = (int)size[0];
+    *h = (int)size[1];
+    return true;
+}
+
 bool plat_image_size(const PlatChar *path, int *w, int *h) {
     char *p = px_u8(path);
     size_t n = 0;
     int c;
     unsigned char *d = p ? read_all(p, &n) : NULL;
-    bool ok = d && stbi_info_from_memory(d, (int)n, w, h, &c);
+    bool ok = d && (stbi_info_from_memory(d, (int)n, w, h, &c) || tiff_size(d, n, w, h));
     if (ok && lx_jpeg_turn(d, n) > 4) { int t = *w; *w = *h; *h = t; }
     free(d);
     free(p);

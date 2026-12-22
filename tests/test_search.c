@@ -283,9 +283,20 @@ TEST(walker_cancels_promptly) {
     fs_release(l);
 }
 
+#ifdef _WIN32
+#define HIDDEN_NAME "secret.txt"
+#else
+#define HIDDEN_NAME ".secret.txt"
+#endif
+
 /* ---- content search (ripgrep) ----------------------------------------------------------------------------- */
 
 static wchar_t rg[32768];
+#ifdef _WIN32
+#define CLOUD_FILES 1
+#else
+#define CLOUD_FILES 0      /* no attribute for files that are only online */
+#endif
 
 static void fx_bytes(const wchar_t *rel, const void *data, DWORD n) {
     wchar_t p[MAX_PATH * 2];
@@ -321,12 +332,12 @@ TEST(content_finds_lines_with_snippets) {
     CHECK(i >= 0);
     CHECK(find(l, &s, "secret.txt", NULL) < 0 && find(l, &s, "blob.bin", NULL) < 0);
     FsSearchProgress p = fs_search_progress(l);
-    CHECK(!p.error[0] && p.cloud == 1);   /* offline.txt, an online-only file */
+    CHECK(!p.error[0] && p.cloud == CLOUD_FILES);   /* offline.txt, an online-only file */
     fs_release(l);
 
     l = grep("budget", false, true);   /* with hidden items */
     s = wait_done(l);
-    CHECK(s.count == 4 && find(l, &s, "secret.txt", "") >= 0);
+    CHECK(s.count == 4 && find(l, &s, HIDDEN_NAME, "") >= 0);
     fs_release(l);
 
     l = grep("caf\xC3\xA9", false, false);   /* UTF-16 with a BOM, found through its text */
@@ -343,6 +354,7 @@ TEST(content_finds_lines_with_snippets) {
 
 /* An online-only file (FILE_ATTRIBUTE_OFFLINE stands in for a cloud placeholder) is counted and left out, unless
  * the search was told to include it after asking. */
+#ifdef _WIN32
 TEST(content_online_only_files_only_when_asked) {
     FsListing *l = grep("cloudword", false, false);
     FsSnap s = wait_done(l);
@@ -357,6 +369,7 @@ TEST(content_online_only_files_only_when_asked) {
     CHECK(s.status == FS_READY && s.count == 1 && p.cloud == 0 && find(l, &s, "offline.txt", "") >= 0);
     fs_release(l);
 }
+#endif
 
 TEST(content_long_lines_are_cut_around_the_match) {
     FsListing *l = grep("needle", false, false);
@@ -373,7 +386,7 @@ TEST(content_long_lines_are_cut_around_the_match) {
 }
 
 TEST(content_regex_and_its_errors) {
-    FsListing *l = grep("bud[a-z]+t\\s+for", true, false);
+    FsListing *l = grep("bud[a-z]+t\\s+for", true, false);      /* a regex */
     FsSnap s = wait_done(l);
     CHECK(s.count == 1 && find(l, &s, "plan.txt", "") >= 0);
     fs_release(l);
@@ -424,10 +437,10 @@ int main(void) {
     fx_file(L"a\\b\\notes.txt", "123");
     fx_file(L"a\\b\\c\\meeting notes.txt", "1234567890");
     fx_file(L"a\\b\\c\\other.txt", "1");
-    fx_file(L"a\\hidden notes.txt", "1");
+    fx_file(L"a\\" FX_DOT L"hidden notes.txt", "1");
     {
         wchar_t p[MAX_PATH * 2];
-        fx_path(p, L"a\\hidden notes.txt");
+        fx_path(p, L"a\\" FX_DOT L"hidden notes.txt");
         SetFileAttributesW(p, FILE_ATTRIBUTE_HIDDEN);
     }
     RUN(walker_finds_nested_matches_with_their_folders);
@@ -448,10 +461,10 @@ int main(void) {
     fx_file(L"x\\[x] #1 !.txt", "a budget line\n");
     fx_file(L"none.txt", "nothing to see\n");
     fx_file(L"flag.txt", "use -v for more\n");
-    fx_file(L"secret.txt", "budget hidden\n");
+    fx_file(FX_DOT L"secret.txt", "budget hidden\n");
     {
         wchar_t p[MAX_PATH * 2];
-        fx_path(p, L"secret.txt");
+        fx_path(p, FX_DOT L"secret.txt");
         SetFileAttributesW(p, FILE_ATTRIBUTE_HIDDEN);
     }
     fx_bytes(L"blob.bin", "budget\0\0\0binary", 16);
@@ -469,7 +482,9 @@ int main(void) {
         fx_file(L"long.txt", longline);
     }
     RUN(content_finds_lines_with_snippets);
+#ifdef _WIN32
     RUN(content_online_only_files_only_when_asked);
+#endif
     RUN(content_long_lines_are_cut_around_the_match);
     RUN(content_regex_and_its_errors);
     {

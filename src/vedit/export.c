@@ -320,7 +320,8 @@ static bool clean_up(const VeditPlan *p, bool made_dir, bool keep_out) {
     wchar_t dir[VEDIT_PATH + 8];
     api_of(dir, COUNT(dir), p->temp_dir);
     while (!plat_remove_dir(dir)) {
-        if (plat_attrs(dir) == PLAT_ATTR_INVALID || !all || plat_ticks_ms() >= deadline) break;
+        if (plat_attrs(dir) == PLAT_ATTR_INVALID || !all) break;
+        if (plat_ticks_ms() >= deadline) { all = false; break; }   /* the journal lets the next start remove it */
         plat_sleep(DELETE_WAIT_MS);
     }
     return all;

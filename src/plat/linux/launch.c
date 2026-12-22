@@ -12,3 +12,10 @@ bool plat_launch_open(const PlatChar *path, const PlatChar *dir) {
     plat_set_last_error(e);
     return ok;
 }
+
+bool plat_launch_in_terminal(const PlatChar *program) {
+    char *p = px_u8(program);
+    bool window = p && lx_app_runs(p);
+    free(p);
+    return !window;
+}

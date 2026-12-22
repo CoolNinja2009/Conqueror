@@ -158,7 +158,7 @@ static bool is_url(const char *s) {
 
 static bool is_name(const char *s) {
     if (!*s || !strcmp(s, ".") || !strcmp(s, "..")) return false;
-    return !strpbrk(s, "\\/:*?\"<>|");
+    return !strpbrk(s, PLAT_NAME_BAD);
 }
 
 /* The item at `s`, full or relative to ctx->dir. */

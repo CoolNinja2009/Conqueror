@@ -33,14 +33,14 @@ static bool is_file(const wchar_t *path) {
 bool vedit_tools(wchar_t *ffmpeg, wchar_t *ffprobe, int cap) {
     if (!ffmpeg || !ffprobe || cap < 1) return false;
     ffmpeg[0] = ffprobe[0] = 0;
-    bool have_ffmpeg = fs_find_tool(L"CONQUEROR_FFMPEG", L"ffmpeg.exe", ffmpeg, cap);
+    bool have_ffmpeg = fs_find_tool(L"CONQUEROR_FFMPEG", L"ffmpeg" PLAT_EXE, ffmpeg, cap);
     if (!have_ffmpeg) ffmpeg[0] = 0;
-    bool have_ffprobe = fs_find_tool(L"CONQUEROR_FFPROBE", L"ffprobe.exe", ffprobe, cap);
+    bool have_ffprobe = fs_find_tool(L"CONQUEROR_FFPROBE", L"ffprobe" PLAT_EXE, ffprobe, cap);
     if (!have_ffprobe) {
         ffprobe[0] = 0;
         /* ffprobe in the folder of the found ffmpeg */
         wchar_t dir[VEDIT_PATH], p[VEDIT_PATH];
-        if (have_ffmpeg && path_parent(ffmpeg, dir, VEDIT_PATH) && path_join(p, VEDIT_PATH, dir, L"ffprobe.exe") &&
+        if (have_ffmpeg && path_parent(ffmpeg, dir, VEDIT_PATH) && path_join(p, VEDIT_PATH, dir, L"ffprobe" PLAT_EXE) &&
             wcslen(p) < (size_t)cap && is_file(p)) {
             wcscpy(ffprobe, p);
             have_ffprobe = true;

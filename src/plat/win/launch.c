@@ -14,6 +14,8 @@ bool plat_launch_open(const PlatChar *path, const PlatChar *dir) {
     return ShellExecuteExW(&sei) != 0;
 }
 
+bool plat_launch_in_terminal(const PlatChar *program) { (void)program; return false; }
+
 PlatProc *plat_launch_helper(const PlatProcSpec *spec, bool *create_failed) {
     *create_failed = false;
     PlatProc *p = calloc(1, sizeof *p);

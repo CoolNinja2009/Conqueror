@@ -1412,9 +1412,9 @@ static bool taken_in(const ArcView *v, const wchar_t *path) {
 static const char *name_problem(OpsName k, const char *name, char *buf, int cap) {
     switch (k) {
     case OPS_NAME_EMPTY: return "Enter a name.";
-    case OPS_NAME_CHARS: return "Names can't contain \\ / : * ? \" < > |. Choose another name.";
+    case OPS_NAME_CHARS: return PLAT_ROOT_LEN == 1 ? "Names can't contain /. Choose another name." : "Names can't contain \\ / : * ? \" < > |. Choose another name.";
     case OPS_NAME_RESERVED: snprintf(buf, (size_t)cap, "\"%s\" is reserved by Windows. Choose another name.", name); return buf;
-    case OPS_NAME_DOTS: return "Use a name other than . or .., and remove any space or period at the end.";
+    case OPS_NAME_DOTS: return PLAT_ROOT_LEN == 1 ? "Use a name other than . or .." : "Use a name other than . or .., and remove any space or period at the end.";
     case OPS_NAME_LONG: return "That name is too long. Use 255 characters or fewer.";
     default: return NULL;
     }

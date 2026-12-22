@@ -56,6 +56,23 @@ the points for the owner. A session that continues the work reads this file firs
 23. Global hotkeys work on X11. Wayland does not let a program take keys, so the call reports "not supported" there.
 24. The tests use the same files on both systems. `tests/posix/win.h` has the Win32 calls that the fixtures need, and
     `tools/linux/test_source.py` changes the backslash in test paths. A test of a Windows part stays in `#ifdef _WIN32`.
+25. A Linux name can have all characters but `/`. The names "." and "..", a name of only spaces and a name of more than
+    255 bytes are refused. `PLAT_NAME_BAD` has the characters that the system refuses.
+26. The address bar opens a terminal for "terminal", "cmd" or the name of a shell. `>text` runs the text in a terminal with
+    `$SHELL`. A program that is not a desktop application also runs in a terminal, which stays open. `~` and `$NAME` are
+    parts of a path.
+27. tmpfs is a fixed local drive. A move between two watched folders is a removed item and a new item.
+28. Conqueror refuses to delete or move `/`, the home folder and each mount point.
+29. `PLAT_EXE`, `PLAT_PATH_LIST` and `PLAT_PATH_MAX` in `plat_base.h` have the program ending, the separator of `PATH` and the
+    usual length of a path (1024 on Linux).
+30. Clean groups "by drive" with the mounted volume of the item.
+31. `ConquerorAdmin` on Linux copies, moves, deletes and renames only. The trash of root is not the trash of the user, so
+    the UI must not offer "as administrator" for the trash and for Clean.
+32. `plat_remove_dir` on a link to a folder removes the link. A path with a missing folder gives "path not found".
+33. A download has the zone "internet" when it has the attribute `user.xdg.origin.url`.
+34. A lock is `flock`: a writer without write sharing takes an exclusive lock, a reader takes a shared lock. Other programs
+    do not see it, and it never stops a delete or a move.
+35. The tests can mark lines that the path converter must not change ("test-text: off" and "test-text: on").
 
 ## Gates
 
@@ -70,6 +87,17 @@ the points for the owner. A session that continues the work reads this file firs
 
 - Build: no error. `ctest` in three parts: 65 of 65 tests passed.
 
+### Phase 2, in the VM (22 December 2026)
+
+- All programs build except `ConquerorPlayer`: its window functions come in phase 7.
+- `ctest`: 57 of 58 tests passed. `clean_run` is skipped after 75 correct checks, because `ravager` is not built yet.
+- Windows after the same changes: 65 of 65 tests passed.
+- The timers of the VM wake up to 0.5 seconds late (measured with a small program that only sleeps). So a test with a short
+  limit can fail there. `rules` failed for this reason in 1 of 48 runs. `engine_folder_settle` now waits longer.
+- Faults that the tests found, now corrected: characters above U+FFFF in the editor, a missing end mark in the text
+  conversion, a crash in `plat_file_attr_tag`, the search index for `/`, and an empty hidden folder that an export left
+  when it could not write to the target folder.
+
 ### Phase 0, in the VM
 
 - Bare builds, and 23 of 23 Bare tests passed. The capture under Xvfb waits for the end of the package setup.
@@ -78,6 +106,7 @@ the points for the owner. A session that continues the work reads this file firs
 
 - `plat_path_from_id`: Linux has no call for this. The editor follows a renamed file by the names in the folder watch.
 - Preview handlers, the shell menu, previous versions, cloud marks: Linux has no such service.
+- TIFF pictures: Conqueror reads their size, but it does not show them.
 - Metadata of PNG, TIFF and WebP pictures cannot be changed.
 
 ## For the owner

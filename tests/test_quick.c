@@ -173,7 +173,13 @@ TEST(formats_and_names) {
     CHECK_WSTR(out, L"C:\\p\\photo.png");
     CHECK(quick_out_path(L"C:\\p\\photo.jpg", QK_FMT_KEEP, taken, (void *)none, out, 260));   /* not the old file */
     CHECK_WSTR(out, L"C:\\p\\photo (2).jpg");
+#ifdef _WIN32
     CHECK(quick_out_path(L"C:\\p\\photo.JPG", QK_FMT_JPEG, taken, (void *)none, out, 260));
+#else
+    CHECK(quick_out_path(L"C:\\p\\photo.JPG", QK_FMT_JPEG, taken, (void *)none, out, 260));   /* a different name */
+    CHECK_WSTR(out, L"C:\\p\\photo.jpg");
+    CHECK(quick_out_path(L"C:\\p\\photo.jpg", QK_FMT_JPEG, taken, (void *)none, out, 260));
+#endif
     CHECK_WSTR(out, L"C:\\p\\photo (2).jpg");
     const wchar_t *used[] = { L"C:\\p\\photo.png", L"C:\\p\\photo (2).png", NULL };
     CHECK(quick_out_path(L"C:\\p\\photo.jpg", QK_FMT_PNG, taken, (void *)used, out, 260));

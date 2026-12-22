@@ -398,7 +398,7 @@ static void run_as_admin(void) {
         app_toast("Couldn't start the administrator step.");
         return;
     }
-    wcscpy(slash + 1, L"ConquerorAdmin.exe");
+    wcscpy(slash + 1, L"ConquerorAdmin" PLAT_EXE);
     w->exe = w_dup(exe);
     w->params = params;
     w->n = 0;
@@ -424,7 +424,7 @@ bool ui_safety_restore_admin(const wchar_t *const *bins, const wchar_t *const *t
     }
     if (ok) {
         ElevJob j = { .op = ELEV_RESTORE, .paths = pairs, .count = n * 2 };
-        wcscpy(slash + 1, L"ConquerorAdmin.exe");
+        wcscpy(slash + 1, L"ConquerorAdmin" PLAT_EXE);
         w->exe = w_dup(exe);
         w->params = elev_build(&j);
         ok = w->exe && w->params;

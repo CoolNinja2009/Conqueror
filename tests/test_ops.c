@@ -46,6 +46,7 @@ TEST(names) {
     CHECK(ops_check_name(L"") == OPS_NAME_EMPTY);
     CHECK(ops_check_name(L"   ") == OPS_NAME_EMPTY);
     CHECK(ops_check_name(NULL) == OPS_NAME_EMPTY);
+#ifdef _WIN32
     const wchar_t *bad[] = { L"a\\b", L"a/b", L"a:b", L"a*b", L"a?b", L"a\"b", L"a<b", L"a>b", L"a|b", L"tab\there" };
     for (int i = 0; i < countof(bad); i++) CHECK(ops_check_name(bad[i]) == OPS_NAME_CHARS);
     CHECK(ops_check_name(L"CON") == OPS_NAME_RESERVED);
@@ -61,10 +62,15 @@ TEST(names) {
     CHECK(ops_check_name(L"COM\x00B9") == OPS_NAME_RESERVED);
     CHECK(ops_check_name(L"COM\x00B2") == OPS_NAME_RESERVED);
     CHECK(ops_check_name(L"LPT\x00B3.tar.gz") == OPS_NAME_RESERVED);
-    CHECK(ops_check_name(L".") == OPS_NAME_DOTS);
-    CHECK(ops_check_name(L"..") == OPS_NAME_DOTS);
     CHECK(ops_check_name(L"trailing.") == OPS_NAME_DOTS);
     CHECK(ops_check_name(L"trailing ") == OPS_NAME_DOTS);
+#else
+    CHECK(ops_check_name(L"a/b") == OPS_NAME_CHARS);
+    const wchar_t *good[] = { L"a:b", L"a*b?", L"a\"b", L"a<b>|", L"line\nbreak", L"CON", L"nul.txt", L"trailing.", L"trailing " };
+    for (int i = 0; i < countof(good); i++) CHECK(ops_check_name(good[i]) == OPS_NAME_OK);
+#endif
+    CHECK(ops_check_name(L".") == OPS_NAME_DOTS);
+    CHECK(ops_check_name(L"..") == OPS_NAME_DOTS);
     wchar_t long_name[300];
     for (int i = 0; i < 256; i++) long_name[i] = L'a';
     long_name[256] = 0;
@@ -80,7 +86,9 @@ TEST(new_folder_and_free_names) {
     CHECK(ops_new_folder(fixture_root, name) == 0);
     CHECK(is_dir(L"New folder"));
     CHECK(ops_new_folder(fixture_root, L"New folder") == ERROR_ALREADY_EXISTS);
+#ifdef _WIN32
     CHECK(ops_new_folder(fixture_root, L"new FOLDER") == ERROR_ALREADY_EXISTS);   /* names ignore case */
+#endif
     CHECK(ops_free_name(fixture_root, L"New folder", name, countof(name)));
     CHECK_WSTR(name, L"New folder (2)");
     CHECK(ops_new_folder(fixture_root, name) == 0);
@@ -88,9 +96,11 @@ TEST(new_folder_and_free_names) {
     CHECK_WSTR(name, L"New folder (3)");
     fx_file(L"taken.txt", "x");
     CHECK(ops_new_folder(fixture_root, L"taken.txt") == ERROR_ALREADY_EXISTS);   /* a file has the name */
+#ifdef _WIN32
     CHECK(ops_new_folder(fixture_root, L"bad:name") == ERROR_INVALID_NAME);
     CHECK(!there(L"bad"));
     CHECK(ops_new_folder(fixture_root, L"CON") == ERROR_INVALID_NAME);
+#endif
     wchar_t missing[MAX_PATH * 2];
     fx_path(missing, L"no such folder");
     CHECK(ops_new_folder(missing, L"x") != 0);
@@ -111,9 +121,11 @@ TEST(renames) {
     CHECK_WSTR(got, L"Final.TXT");
     fx_path(p, L"Final.TXT");
     CHECK(ops_rename(p, L"Final.TXT") == 0);                     /* unchanged */
-    CHECK(ops_rename(p, L"a|b.txt") == ERROR_INVALID_NAME);
+    CHECK(ops_rename(p, L"a/b|c.txt") == ERROR_INVALID_NAME);
     CHECK(ops_rename(p, L"") == ERROR_INVALID_NAME);
+#ifdef _WIN32
     CHECK(ops_rename(L"C:\\", L"x") == ERROR_ACCESS_DENIED);     /* a drive isn't renamed */
+#endif
     fx_dir(L"Folder");
     fx_file(L"Folder\\inside.txt", "z");
     fx_path(p, L"Folder");
@@ -129,6 +141,7 @@ TEST(renames) {
     fx_path(p, L"mine");
     CHECK(ops_rename(p, L"taken folder") == ERROR_ALREADY_EXISTS);   /* never replaces a folder */
     CHECK(there(L"mine") && there(L"taken folder"));
+#ifdef _WIN32
     /* open elsewhere without sharing delete: the rename is refused, the file stays */
     fx_file(L"locked.txt", "l");
     fx_path(p, L"locked.txt");
@@ -137,6 +150,7 @@ TEST(renames) {
     CHECK(ops_rename(p, L"unlocked.txt") == ERROR_SHARING_VIOLATION);
     CloseHandle(h);
     CHECK(there(L"locked.txt"));
+#endif
 }
 
 TEST(long_name_folder) {
@@ -204,6 +218,7 @@ TEST(delete_permanently) {
     fx_file(L"free.txt", "e");
     fx_path(a, L"busy.txt");
     fx_path(b, L"free.txt");
+#ifdef _WIN32
     HANDLE h = CreateFileW(a, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     r = wait_job(ops_delete(paths, 2, false, NULL, NULL));
     CloseHandle(h);
@@ -212,6 +227,18 @@ TEST(delete_permanently) {
 
     const wchar_t *root[] = { L"C:\\" };
     CHECK(ops_delete(root, 1, false, NULL, NULL) == NULL);   /* never a whole drive */
+#else   /* here a folder without the write permission keeps its files. No test asks for a delete of "/": test_util has the rule */
+    wchar_t lock[MAX_PATH * 2];
+    fx_dir(L"keep");
+    fx_file(L"keep/busy.txt", "d");
+    fx_path(lock, L"keep");
+    fx_path(a, L"keep/busy.txt");
+    CHECK(chmod(wx(lock), 0555) == 0);
+    r = wait_job(ops_delete(paths, 2, false, NULL, NULL));
+    chmod(wx(lock), 0755);
+    CHECK(r.failed == 1 && r.done == 1);
+    CHECK(there(L"keep/busy.txt") && !there(L"free.txt"));
+#endif
     CHECK(ops_delete(paths, 0, false, NULL, NULL) == NULL);
 }
 
@@ -236,6 +263,15 @@ static bool job_done(OpsJob *j, OpsResult *r) {
     return false;
 }
 
+#ifndef _WIN32
+/* The form "<trash>/files/<name>", with "<trash>/info/<name>.trashinfo". */
+static bool bin_form(const wchar_t *p, wchar_t *info) {
+    const wchar_t *files = wcsstr(p, L"/files/"), *leaf = wcsrchr(p, L'/');
+    if (!files || files + 6 != leaf) return false;
+    _snwprintf(info, MAX_PATH, L"%.*ls/info/%ls.trashinfo", (int)(files - p), p, leaf + 1);
+    return true;
+}
+#else
 /* Checks the form "<root>\$Recycle.Bin\<SID>\$R..." and writes the path of the "$I" file of the same item. */
 static bool bin_form(const wchar_t *p, wchar_t *info) {
     const wchar_t *leaf = wcsrchr(p, L'\\'), *bin = wcsstr(p, L"\\$Recycle.Bin\\");
@@ -244,6 +280,7 @@ static bool bin_form(const wchar_t *p, wchar_t *info) {
     info[leaf - p + 2] = L'I';
     return true;
 }
+#endif
 
 /* Removes a fixture item from the Recycle Bin when a check failed before its restore. Only the "$R" and "$I"
  * names that the delete of this test gave are touched. */
@@ -377,7 +414,9 @@ TEST(recycle_and_restore_long_path) {
     CHECK(wcslen(to) >= 260);
     if (bin[0]) {
         path_for_api(api, countof(api), to);
+#ifdef _WIN32
         CHECK(!wcsncmp(api, L"\\\\?\\", 4));
+#endif
         CHECK(plat_recycle_restore(bin, api) == 0);
         CHECK(GetFileAttributesW(api) != INVALID_FILE_ATTRIBUTES);
         CHECK(!exists_w(bin) && !exists_w(info));
@@ -487,7 +526,7 @@ TEST(kill_tree) {
         else plat_proc_kill_tree(p, 7);
         CHECK(plat_wait(p, 5000));
         uint32_t code = 0;
-        CHECK(plat_proc_exit_code(p, &code) && code == 7);
+        CHECK(plat_proc_exit_code(p, &code) && (code == 7 || (how == 2 && FX_SEP[0] == L'/' && code)));   /* by id: a signal */
         for (int i = 0; i < n; i++) {
             if (!h[i]) continue;
             CHECK(WaitForSingleObject(h[i], 5000) == WAIT_OBJECT_0);

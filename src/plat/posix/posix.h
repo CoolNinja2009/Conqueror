@@ -90,6 +90,9 @@ uint64_t px_index(const PxStat *s);
 uint64_t px_volume_id(uint64_t dev, const char *path, int fd);
 /* Deletes the item at path with all its items. It does not follow links. 0 or an errno value of the first failure. */
 int px_delete_tree(int dirfd, const char *name);
+/* "/", the home folder or a mounted volume, in any spelling: never deleted or moved. */
+bool px_protected(const char *path);
+bool px_is_mount(const char *path);
 /* Renames without a replace. 0 or an errno value (EEXIST when the target is there). */
 int px_rename_new(const char *from, const char *to);
 /* A copy of one file with its mode, times and extended attributes. cancel can be NULL. on_bytes can be NULL.

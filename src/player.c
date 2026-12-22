@@ -56,15 +56,15 @@ bool player_find_mpv(wchar_t *out, int cap) {
     if (plat_exe_path(exe, countof(exe)) > 0 && path_parent(exe, dir, countof(dir))) {
         /* our own player (libmpv in a Conqueror window), when it was installed with its libmpv */
         wchar_t dll[PLAT_PATH_MAX * 2];
-        if (path_join(out, cap, dir, L"ConquerorPlayer.exe") && is_file(out) &&
+        if (path_join(out, cap, dir, L"ConquerorPlayer" PLAT_EXE) && is_file(out) &&
             ((path_join(dll, countof(dll), dir, L"libmpv-2.dll") && is_file(dll)) ||
              (path_join(dll, countof(dll), dir, L"mpv" PLAT_SEPW L"libmpv-2.dll") && is_file(dll))))
             return true;
-        static const wchar_t *const beside[] = { L"mpv.exe", L"mpv" PLAT_SEPW L"mpv.exe" };
+        static const wchar_t *const beside[] = { L"mpv" PLAT_EXE, L"mpv" PLAT_SEPW L"mpv" PLAT_EXE };
         for (int i = 0; i < countof(beside); i++)
             if (path_join(out, cap, dir, beside[i]) && is_file(out)) return true;
     }
-    if (plat_search_path(NULL, L"mpv.exe", NULL, out, cap) > 0 && is_file(out)) return true;
+    if (plat_search_path(NULL, L"mpv" PLAT_EXE, NULL, out, cap) > 0 && is_file(out)) return true;
     /* winget installs mpv as a portable app with a link in its Links folder, which joins PATH only for programs
      * started after it */
     static const wchar_t *const links[] = { L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\mpv.exe",
@@ -111,7 +111,7 @@ bool player_find_vlc(wchar_t *helper, int hcap, wchar_t *vlc_dir, int dcap) {
     wchar_t dir[WATCH_PATH];
     if (!app_dir(dir, WATCH_PATH)) return false;
     if (!(plat_env_get(L"CONQUEROR_VLC_HELPER", helper, hcap) > 0 && is_file(helper)) &&
-        !(path_join(helper, hcap, dir, L"ConquerorVLC.exe") && is_file(helper)))
+        !(path_join(helper, hcap, dir, L"ConquerorVLC" PLAT_EXE) && is_file(helper)))
         return false;
     /* LibVLC: the copy shipped in our vlc folder, CONQUEROR_VLC_DIR, then an installed VLC */
     if (path_join(vlc_dir, dcap, dir, L"vlc") && has_libvlc(vlc_dir)) return true;
@@ -137,8 +137,8 @@ PlayerKind player_default_app(const wchar_t *path) {
     if (!plat_player_open_with(ext, exe, PLAT_PATH_MAX)) return PLAYER_PREFERRED;
     const wchar_t *leaf = wcsrchr(exe, PLAT_SEP);
     leaf = leaf ? leaf + 1 : exe;
-    if (!_wcsicmp(leaf, L"vlc.exe") || !_wcsicmp(leaf, L"ConquerorVLC.exe")) return PLAYER_VLC;
-    if (!_wcsicmp(leaf, L"mpv.exe") || !_wcsicmp(leaf, L"mpv.com") || !_wcsicmp(leaf, L"ConquerorPlayer.exe")) return PLAYER_MPV;
+    if (!_wcsicmp(leaf, L"vlc" PLAT_EXE) || !_wcsicmp(leaf, L"ConquerorVLC" PLAT_EXE)) return PLAYER_VLC;
+    if (!_wcsicmp(leaf, L"mpv" PLAT_EXE) || !_wcsicmp(leaf, L"mpv.com") || !_wcsicmp(leaf, L"ConquerorPlayer" PLAT_EXE)) return PLAYER_MPV;
     return PLAYER_PREFERRED;
 }
 

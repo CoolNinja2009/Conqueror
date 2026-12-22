@@ -18,6 +18,7 @@
 #include "cliargs.h"
 #include "plat/plat_file.h"
 #include "plat/plat_launch.h"
+#include "plat/plat_shell.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -205,6 +206,7 @@ static bool has_row(RowKind k, const char *with) {
     return false;
 }
 
+#ifdef _WIN32
 static bool executable(const wchar_t *name, const wchar_t *pathext) {
     const wchar_t *dot = wcsrchr(name, L'.');
     if (!dot) return false;
@@ -218,16 +220,20 @@ static bool executable(const wchar_t *name, const wchar_t *pathext) {
     }
     return false;
 }
+#endif
 
 /* Programs on the search path whose names start with word. */
 static void program_rows(const char *word, int limit) {
     static wchar_t path[32767];
-    wchar_t pathext[512], prefix[512];
+    wchar_t prefix[512];
     if (!word[0] || strpbrk(word, "\\/:\"") || !plat_env_get(L"PATH", path, (int)countof(path))) return;
+#ifdef _WIN32
+    wchar_t pathext[512];
     if (!plat_env_get(L"PATHEXT", pathext, (int)countof(pathext))) wcscpy(pathext, L".COM;.EXE;.BAT;.CMD");
+#endif
     w_from_u8(prefix, (int)countof(prefix), word, -1);
     wchar_t *ctx = NULL;
-    for (wchar_t *dir = wcstok_s(path, L";", &ctx); dir && P.count < limit; dir = wcstok_s(NULL, L";", &ctx)) {
+    for (wchar_t *dir = wcstok_s(path, PLAT_PATH_LIST, &ctx); dir && P.count < limit; dir = wcstok_s(NULL, PLAT_PATH_LIST, &ctx)) {
         size_t dl = wcslen(dir);
         if (dl >= 2 && dir[0] == L'"' && dir[dl - 1] == L'"') { dir[dl - 1] = 0; dir++; dl -= 2; }
         if (!dl || dl > ADDR_MAX - 600) continue;
@@ -237,10 +243,16 @@ static void program_rows(const char *word, int limit) {
         PlatDir *d = plat_dir_open(pattern, PLAT_DIR_PATTERN);
         PlatDirEntry e;
         while (d && P.count < limit && plat_dir_next(d, &e)) {
-            if ((e.attrs & PLAT_ATTR_DIRECTORY) || !executable(e.name, pathext)) continue;
+            if (e.attrs & PLAT_ATTR_DIRECTORY) continue;
+#ifdef _WIN32
+            if (!executable(e.name, pathext)) continue;
+#else
+            wchar_t full[ADDR_MAX];
+            if (!path_join(full, ADDR_MAX, dir, e.name) || !plat_shell_is_program(full)) continue;
+#endif
             char name[NAME_MAX_U8], where[ADDR_MAX];
             u8_from_w(name, sizeof name, e.name, -1);
-            char *dot = strrchr(name, '.');
+            char *dot = PLAT_ROOT_LEN > 1 ? strrchr(name, '.') : NULL;
             if (dot) *dot = 0;   /* typed without the extension, as the search path finds it */
             if (!_stricmp(name, word) || has_row(ROW_PROGRAM, name)) continue;
             u8_from_w(where, sizeof where, dir, -1);

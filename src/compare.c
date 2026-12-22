@@ -296,7 +296,8 @@ static bool split(const wchar_t *path, wchar_t **dir, wchar_t **name) {
     if (!*name || !*dir) { free(*name); free(*dir); *name = *dir = NULL; return false; }
     wmemcpy(*dir, path, dn);
     (*dir)[dn] = 0;
-    if (dn == 2 && (*dir)[1] == L':') { (*dir)[2] = PLAT_SEP; (*dir)[3] = 0; }   /* "C:" is the root "C:\\" */
+    if (!dn && path[0] == PLAT_SEP) { (*dir)[0] = PLAT_SEP; (*dir)[1] = 0; }     /* "/" of Linux */
+    if (PLAT_ROOT_LEN > 1 && dn == 2 && (*dir)[1] == L':') { (*dir)[2] = PLAT_SEP; (*dir)[3] = 0; }   /* "C:" is the root "C:\\" */
     return true;
 }
 

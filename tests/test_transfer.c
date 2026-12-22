@@ -184,6 +184,8 @@ TEST(refusals_and_failures) {
     CHECK(!ops_inside(a, b));   /* "outer2" isn't inside "outer" */
     CHECK(ops_inside(L"C:\\Windows", L"C:\\"));
 
+    OpsResult r;
+#ifdef _WIN32
     /* a file another program holds without sharing: it fails, and the other one still goes */
     fx_path(a, L"r\\held.txt");
     HANDLE h = CreateFileW(a, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
@@ -191,13 +193,26 @@ TEST(refusals_and_failures) {
     const wchar_t *two[] = { L"r\\held.txt", L"r\\free.txt" };
     j = run(two, 2, L"r\\to", true, OPS_KEEP_BOTH);
     CloseHandle(h);
-    OpsResult r;
     uint32_t err = 0;
     CHECK(ops_finished(j, &r) && r.done == 1 && r.failed == 1);
     CHECK(ops_item(j, 0, NULL, &err, NULL) == OPS_ITEM_FAILED && err != 0);
     CHECK(ops_item(j, 1, NULL, NULL, NULL) == OPS_ITEM_DONE);
     CHECK(has(L"r\\held.txt", "held") && !there(L"r\\to\\held.txt") && has(L"r\\to\\free.txt", "free"));
     ops_free(j);
+#else
+    /* a file that the user cannot read: its copy fails, and the other one still goes */
+    fx_path(a, L"r/held.txt");
+    CHECK(chmod(wx(a), 0) == 0);
+    const wchar_t *two[] = { L"r/held.txt", L"r/free.txt" };
+    j = run(two, 2, L"r/to", false, OPS_KEEP_BOTH);
+    chmod(wx(a), 0644);
+    uint32_t err = 0;
+    CHECK(ops_finished(j, &r) && r.done == 1 && r.failed == 1);
+    CHECK(ops_item(j, 0, NULL, &err, NULL) == OPS_ITEM_FAILED && err != 0);
+    CHECK(ops_item(j, 1, NULL, NULL, NULL) == OPS_ITEM_DONE);
+    CHECK(has(L"r/held.txt", "held") && !there(L"r/to/held.txt") && has(L"r/to/free.txt", "free"));
+    ops_free(j);
+#endif
 
     /* missing source, bad arguments */
     const wchar_t *missing[] = { L"r\\not here.txt" };

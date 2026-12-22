@@ -842,7 +842,7 @@ static bool indexed_relative_path(const wchar_t *rel, int len) {
     int component = 0;
     for (int end = 0; end <= len; end++) {
         wchar_t c = rel[end];
-        if (end < len && (c < L' ' || wcschr(L"/:*?\"<>|", c))) return false;
+        if (end < len && (PLAT_ROOT_LEN > 1 && (c < L' ' || wcschr(L"/:*?\"<>|", c)))) return false;
         if (end < len && c != PLAT_SEP) continue;
         int n = end - component;
         if (!n || (n == 1 && rel[component] == L'.') ||
@@ -883,7 +883,7 @@ static bool indexed_result(FsListing *l, const wchar_t *root, int root_len, DirM
     int rank = QUERY_RANK_OTHER;
     if (!query_match(l->query, &qi, &rank)) return true;
     if (l->total >= FS_SEARCH_MAX) { plat_atomic_set(&l->truncated, 1); return false; }
-    int full_parent = dl ? root_len + 1 + dl : root_len + (root_len == 2 && root[1] == L':');
+    int full_parent = dl ? root_len + 1 + dl : root_len + ((root_len == 2 && root[1] == L':') || !root_len);
     const char *du = absolute ? dir_u8(l, m, path, full_parent) : dir_u8(l, m, rel, dl);
     uint64_t id = absolute ? hash_name(path, n) : hash_name(rel, rl);
     return du && add_entry(l, name, nl, attrs, size, mtime, id, du, rank);
@@ -1520,7 +1520,7 @@ bool fs_find_tool(const wchar_t *setting, const wchar_t *name, wchar_t *out, int
     wchar_t *path = malloc(sizeof(wchar_t) * PATH_CAP);
     n = path ? plat_env_get(L"PATH", path, PATH_CAP) : 0;
     if (!n || n >= PATH_CAP) { free(path); return false; }
-    for (wchar_t *ctx = NULL, *d = wcstok(path, L";", &ctx); d; d = wcstok(NULL, L";", &ctx)) {
+    for (wchar_t *ctx = NULL, *d = wcstok(path, PLAT_PATH_LIST, &ctx); d; d = wcstok(NULL, PLAT_PATH_LIST, &ctx)) {
         size_t dl = wcslen(d);
         if (dl >= 2 && d[0] == L'"' && d[dl - 1] == L'"') { d[dl - 1] = 0; d++; }
         bool absolute = plat_is_abs(d);
@@ -1535,7 +1535,7 @@ bool fs_find_tool(const wchar_t *setting, const wchar_t *name, wchar_t *out, int
     return false;
 }
 
-bool fs_find_rg(wchar_t *out, int cap) { return fs_find_tool(L"CONQUEROR_RG", L"rg.exe", out, cap); }
+bool fs_find_rg(wchar_t *out, int cap) { return fs_find_tool(L"CONQUEROR_RG", L"rg" PLAT_EXE, out, cap); }
 
 static FsListing *start(const wchar_t *dir, const FsOptions *options, Query *query, PlatThreadFn fn) {
     FsListing *l = calloc(1, sizeof *l);

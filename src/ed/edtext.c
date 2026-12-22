@@ -80,6 +80,26 @@ static int w_to_text(EdCodec *c, int units) {
     return k;
 }
 
+/* Where a wchar_t has 32 bits: each surrogate pair becomes one character, and a lone surrogate becomes U+FFFD (the
+ * platform layer keeps some of them for bytes that are not UTF-8). Returns the new length. */
+static int join_pairs(wchar_t *w, int n) {
+    if (sizeof(wchar_t) == 2) return n;
+    int o = 0;
+    for (int i = 0; i < n; i++) {
+        uint32_t u = (uint32_t)w[i];
+        if (u >= 0xD800 && u < 0xDC00 && i + 1 < n && (uint32_t)w[i + 1] >= 0xDC00 && (uint32_t)w[i + 1] < 0xE000)
+            u = 0x10000 + ((u - 0xD800) << 10) + ((uint32_t)w[++i] - 0xDC00);
+        else if (u >= 0xD800 && u < 0xE000) u = 0xFFFD;
+        w[o++] = (wchar_t)u;
+    }
+    return o;
+}
+
+static void put_unit(uint8_t *out, unsigned u, bool le) {
+    out[0] = (uint8_t)(le ? u & 0xFF : u >> 8);
+    out[1] = (uint8_t)(le ? u >> 8 : u & 0xFF);
+}
+
 int ed_decode_line(EdCodec *c, const uint8_t *s, int n, bool *exact) {
     *exact = true;
     if (n < 0) return -1;
@@ -104,6 +124,7 @@ int ed_decode_line(EdCodec *c, const uint8_t *s, int n, bool *exact) {
         if (!ROOM_W(c, (size_t)units)) return -1;
         for (int i = 0; i < units; i++)
             c->w[i] = le ? (wchar_t)(s[2 * i] | s[2 * i + 1] << 8) : (wchar_t)(s[2 * i] << 8 | s[2 * i + 1]);
+        units = join_pairs(c->w, units);
         k = w_to_text(c, units);
     } else {   /* ED_ENC_ANSI */
         int units = n ? plat_cp_to_utf16(c->code_page, (const char *)s, n, NULL, 0) : 0;
@@ -174,13 +195,19 @@ int ed_encode_line(EdCodec *c, const char *s, int n, int *bad_col) {
     if (n && units <= 0) return -1;
     if (is_utf16(c->enc)) {
         bool le = c->enc == ED_ENC_UTF16LE;
-        if (!ROOM_BYTES(c, (size_t)units * 2)) return -1;
+        if (!ROOM_BYTES(c, (size_t)units * 4)) return -1;
+        int got = 0;
         for (int i = 0; i < units; i++) {
-            unsigned u = (unsigned)c->w[i];
-            c->bytes[2 * i] = (uint8_t)(le ? u & 0xFF : u >> 8);
-            c->bytes[2 * i + 1] = (uint8_t)(le ? u >> 8 : u & 0xFF);
+            uint32_t u = (uint32_t)c->w[i];
+            if (u > 0xFFFF) {                          /* only where a wchar_t has 32 bits */
+                put_unit(c->bytes + got, 0xD800 + ((u - 0x10000) >> 10), le);
+                got += 2;
+                u = 0xDC00 + ((u - 0x10000) & 0x3FF);
+            }
+            put_unit(c->bytes + got, u, le);
+            got += 2;
         }
-        return units * 2;
+        return got;
     }
     /* ANSI */
     if (!units) return 0;

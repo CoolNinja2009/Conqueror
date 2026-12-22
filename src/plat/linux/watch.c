@@ -293,10 +293,10 @@ static void drain(PlatWatch *w) {
                 PlatWatchAction a = e->mask & IN_CREATE ? PLAT_WATCH_ADDED : e->mask & IN_DELETE ? PLAT_WATCH_REMOVED
                                   : e->mask & IN_MOVED_FROM ? PLAT_WATCH_RENAMED_OLD : e->mask & IN_MOVED_TO ? PLAT_WATCH_RENAMED_NEW
                                   : PLAT_WATCH_MODIFIED;
-                /* a rename is two events with one number; one alone is a move out of the folder or into it */
+                /* a rename is two events with one number; one alone, or with a different folder, is a move (as on Windows) */
                 if (a == PLAT_WATCH_RENAMED_OLD) {
                     const struct inotify_event *next = (const struct inotify_event *)(const void *)p;
-                    if (p >= buf + n || !(next->mask & IN_MOVED_TO) || next->cookie != e->cookie) a = PLAT_WATCH_REMOVED;
+                    if (p >= buf + n || !(next->mask & IN_MOVED_TO) || next->cookie != e->cookie || next->wd != e->wd) a = PLAT_WATCH_REMOVED;
                 } else if (a == PLAT_WATCH_RENAMED_NEW) {
                     if (!w->item_n || w->item[w->item_n - 1].action != PLAT_WATCH_RENAMED_OLD) a = PLAT_WATCH_ADDED;
                 }

@@ -249,9 +249,18 @@ static unsigned reader(void *arg) {
     return 0;
 }
 
+#ifdef _WIN32
+#define PTY_ECHO L"cmd.exe /d /c echo conqueror-pty & cd"
+#define PTY_WAITS L"cmd.exe /d /q /k prompt $G"
+#define PTY_TYPE "echo typed-%COMSPEC:~0,1%\r"
+#else
+#define PTY_ECHO L"/bin/sh -c \"echo conqueror-pty; pwd\""
+#define PTY_WAITS L"/bin/sh -i"
+#define PTY_TYPE "echo typed-$((1+1))\r"
+#endif
 TEST(conpty) {
     if (!plat_pty_supported()) { printf("  (no ConPTY on this Windows: skipped)\n"); return; }
-    wchar_t cmd[] = L"cmd.exe /d /c echo conqueror-pty & cd";
+    wchar_t cmd[] = PTY_ECHO;
     PlatPty *p = plat_pty_start(cmd, fixture_root, 80, 25);
     CHECK(p != NULL);
     if (!p) return;
@@ -280,14 +289,14 @@ TEST(conpty) {
     free(r.out);
 
     /* a program that waits for input: the input goes in, resize works, close ends it */
-    wchar_t cmd2[] = L"cmd.exe /d /q /k prompt $G";
+    wchar_t cmd2[] = PTY_WAITS;
     p = plat_pty_start(cmd2, NULL, 40, 10);
     CHECK(p != NULL);
     if (!p) return;
     Reader r2 = { p, NULL, calloc(1, 65536), 0, 65536, 0 };
     th = plat_thread_start(reader, &r2);
     CHECK(plat_pty_resize(p, 60, 12));
-    const char *in = "echo typed-%COMSPEC:~0,1%\r";
+    const char *in = PTY_TYPE;
     CHECK(plat_pty_write(p, in, (int)strlen(in)));
     for (int i = 0; i < 300 && !strstr(r2.out, "typed-"); i++) Sleep(10);
     CHECK(strstr(r2.out, "typed-") != NULL);

@@ -473,7 +473,8 @@ void plat_proc_kill_tree(PlatProc *p, uint32_t code) {
 }
 bool plat_proc_kill_tree_id(uint32_t pid, uint32_t code) {
     (void)code;
-    if (pid <= 1 || kill((pid_t)pid, 0)) return pid > 1 ? px_errno() : px_fail(PLAT_ERR_INVALID_PARAMETER);
+    if (pid <= 1 || pid > 0x7FFFFFFFu || (pid_t)pid == getpid()) return px_fail(PLAT_ERR_INVALID_PARAMETER);
+    if (kill((pid_t)pid, 0)) return px_errno();
     px_kill_tree((pid_t)pid);
     return true;
 }
@@ -718,8 +719,11 @@ int plat_search_path(const PlatChar *dir, const PlatChar *name, const PlatChar *
     int k = 0;
     if (cap > 0) out[0] = 0;
     if (n && d) {
-        snprintf(full, sizeof full, "%s/%s", d, n);
-        k = px_find_program(full, found, sizeof found);
+        for (const char *s = d; *s && !k; s += *s == ':') {          /* one folder, or a list as in PATH */
+            int one = (int)strcspn(s, ":");
+            if (one && snprintf(full, sizeof full, "%.*s/%s", one, s, n) < (int)sizeof full) k = px_find_program(full, found, sizeof found);
+            s += one;
+        }
     } else if (n) k = px_find_program(n, found, sizeof found);
     if (k) k = px_wide_into(out, cap, found);
     else px_fail(PLAT_ERR_FILE_NOT_FOUND);

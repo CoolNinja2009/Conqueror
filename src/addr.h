@@ -32,7 +32,7 @@ typedef struct AddrResult {
     AddrKind kind;
     wchar_t path[ADDR_MAX];   /* FOLDER / FILE: the full path; EXEC: the resolved program */
     wchar_t args[ADDR_MAX];   /* EXEC: arguments; CMD_TAIL: the tail after "cmd"; CMD_PREFIX, COMMAND: the command */
-    bool script;              /* EXEC: a .bat / .cmd, run through cmd.exe */
+    bool script;              /* EXEC: a .bat / .cmd, run through cmd.exe (Windows) */
     bool keep_open;           /* CMD_TAIL: /k (stays) rather than /c (closes) */
     bool looks_like_path;     /* UNRESOLVED: it was a path that doesn't exist */
     bool needs_folder;        /* a command, but the location has no working folder (Home, This PC) */
@@ -46,6 +46,7 @@ void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *out);
  * share with pushd and reports a failure. False for results that don't
  * start a process (folders, files, unresolved) or need a folder. */
 typedef struct AddrLaunch {
+    bool console;             /* in a new console or terminal window */
     wchar_t app[1024];
     wchar_t cmdline[ADDR_MAX * 2 + 1024];
     wchar_t workdir[ADDR_MAX];

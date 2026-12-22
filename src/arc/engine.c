@@ -408,7 +408,7 @@ static bool vol_close(VolOut *o) {
 /* The volume callback: one leaf name with no separator or wildcard, checked, in the archive's own folder. */
 static bool open_volume(void *u, const wchar_t *leaf, Arc7In *in) {
     Job *j = u;
-    if (!leaf || !leaf[0] || wcspbrk(leaf, L"\\/:*?\"<>|")) return false;
+    if (!leaf || !leaf[0] || (PLAT_ROOT_LEN > 1 && wcspbrk(leaf, L"\\/:*?\"<>|"))) return false;
     wchar_t checked[PLAT_PATH_MAX];
     if (arc_path_check(leaf, checked, PLAT_PATH_MAX, NULL) != ARC_PATH_OK || wcscmp(checked, leaf)) return false;
     wchar_t path[LONGP];

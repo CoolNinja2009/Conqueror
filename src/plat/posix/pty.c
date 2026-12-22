@@ -9,7 +9,7 @@
 
 #include "../plat_pty.h"
 
-struct PlatPty { int master, stop; pid_t pid; bool ended; uint32_t code; PlatLock lock; };
+struct PlatPty { int master, stop; pid_t pid; bool ended, closed; uint32_t code; PlatLock lock; };
 
 bool plat_pty_supported(void) { return true; }
 
@@ -78,6 +78,7 @@ int plat_pty_read(PlatPty *p, void *buf, int cap) {
 
 bool plat_pty_write(PlatPty *p, const void *data, int n) {
     const char *d = data;
+    if (p->closed) return px_fail(PLAT_ERR_BROKEN_PIPE);
     while (n > 0) {
         ssize_t k = write(p->master, d, (size_t)n);
         if (k < 0) { if (errno == EINTR || errno == EAGAIN) continue; return px_errno(); }
@@ -114,6 +115,7 @@ void plat_pty_close(PlatPty *p) {
         if (!plat_pty_exited(p, &c)) { px_kill_tree(p->pid); kill(-p->pid, SIGKILL); }
         for (int i = 0; i < 200 && !plat_pty_exited(p, &c); i++) plat_sleep(5);
     }
+    p->closed = true;
     px_signal_set(p->stop);
 }
 void plat_pty_free(PlatPty *p) {

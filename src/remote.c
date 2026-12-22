@@ -250,7 +250,7 @@ static bool start(void) {
         int n = plat_exe_path(self, PLAT_PATH_MAX);
         while (n > 0 && self[n - 1] != PLAT_SEP) n--;
         self[n] = 0;
-        if (!n || !path_join(exe, PLAT_PATH_MAX, self, L"ConquerorRemote.exe")) { plat_lock(&R.lock); return false; }
+        if (!n || !path_join(exe, PLAT_PATH_MAX, self, L"ConquerorRemote" PLAT_EXE)) { plat_lock(&R.lock); return false; }
     }
     /* A name that nobody can guess: a process that wants to pretend to be the remote process must make the pipe
        before it, and the check of the server's process id below refuses that too. */

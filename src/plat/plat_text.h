@@ -8,7 +8,7 @@
 
 /* Wide text to UTF-8 and back, as the system converts (bad surrogates become U+FFFD). The wide text is UTF-16 on
  * Windows and UTF-32 on Linux, where U+DC80 to U+DCFF stand for the bytes that are not valid UTF-8 (plat_base.h). len < 0: up to the NUL.
- * out NULL or cap 0: returns the length that the result needs. Returns the units written (no NUL is added),
+ * out NULL or cap 0: returns the length that the result needs. Returns the units written without the NUL (with len < 0 a NUL follows them when there is room),
  * 0 when out is too small or on failure. */
 int plat_utf16_to_utf8(const wchar_t *w, int len, char *out, int cap);
 int plat_utf8_to_utf16(const char *s, int len, wchar_t *out, int cap);

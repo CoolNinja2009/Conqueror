@@ -242,9 +242,8 @@ void path_disk_case(wchar_t *p, int cap) {
 }
 
 void path_for_api(wchar_t *out, int cap, const wchar_t *p) {
-
     size_t n = wcslen(p);
-    if (n < 240 || wcsncmp(p, L"\\\\?\\", 4) == 0) {
+    if (PLAT_ROOT_LEN == 1 || n < 240 || wcsncmp(p, L"\\\\?\\", 4) == 0) {
         wcsncpy(out, p, (size_t)cap - 1);
         out[cap - 1] = 0;
         return;
