@@ -812,8 +812,8 @@ Owner request, 2026-12-22. The design, the audit and the voice rules are in `doc
 The text of the app, the installer and README.md gets one voice, and the production build contains no development
 material. This milestone changes text and package contents only. Part B needs Part A. Part F comes last.
 
-- [ ] `[claude]` **Part A: voice note and string list.** `docs/notes/product-voice.md` (the rules of section 4 and
-  the term list) and `tools/list_text.ps1`.
+- [x] `[claude]` **Part A: voice note and string list.** `docs/notes/product-voice.md` (the rules of section 4 and
+  the term list) and `tools/list_text.ps1`. (2026-12-22: done.)
 - [ ] `[claude]` **Part B: the text of the app.** The eight areas of section 5, one commit for each area, with the
   wording note of the area in the same commit. Text only: no command word, argument name or format specifier
   changes. Mark each area here when it is done:

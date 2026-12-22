@@ -9,6 +9,17 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-22, claude, Milestone 20, Part A: voice note and string list
+- Changed: added `docs/notes/product-voice.md` (rules, form table, term list, how to change a line) and
+  `tools/list_text.ps1` (a Sonnet agent wrote the tool). CLAUDE.md has the tool row and the note. Part A is marked
+  in TASKS.md. The plan now gives the count of the tool.
+- Checked: the tool lists 5,190 entries in about 5 seconds and ends with exit code 0. `-All` lists 10,535
+  literals. Joined literals, comments and short labels ("New", "Cut") are correct on a sample. No app code
+  changed, so no build ran.
+- Open: Part B can start. Known limits of the tool: it does not join literals through a macro, it lists some
+  strings that are not UI text (key names, sample codes of `ui_net.c`), and it reads only some line types of the
+  NSIS template. The label "Settings > Start-up" keeps its spelling until Part B decides it.
+
 ## 2026-12-22, claude, Milestone 20 plan: production text
 - Changed: added `docs/plans/m20-production-text.md` (audit, decisions, voice rules, parts A to F, exit criteria)
   and the milestone 20 tasks in TASKS.md. No code changed.

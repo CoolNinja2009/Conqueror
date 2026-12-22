@@ -33,7 +33,7 @@ The numbers below come from `grep` on the work tree. They are a start list, not 
 
 ### 2.1 Text in the app
 
-`src/ui_*.c` and `src/play/ui.c` have about 3,500 string literals with words. The command table in
+`tools/list_text.ps1` lists 5,190 text entries in the app and the installer. The command table in
 `src/ui_commands.c` has the largest share. The text has no sales words and no exclamation marks. The defects are
 of a different kind: the text has two voices, and some lines are not natural English.
 
@@ -204,7 +204,7 @@ Rules for the pass:
   change.
 - **A shorter text loses a safety fact.** The reviewer reads each changed line of a delete, an overwrite, a
   network key or a plugin sheet against the old line.
-- **The work is large.** About 3,500 literals. Part B is eight commits, so each review stays small.
+- **The work is large.** 5,190 entries. Part B is eight commits, so each review stays small.
 
 ## 7. Exit criteria
 
