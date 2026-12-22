@@ -24,6 +24,10 @@
 #include <wchar.h>
 #include <wctype.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 int plat_vswprintf(wchar_t *out, size_t cap, const wchar_t *fmt, va_list ap);
 int plat_swprintf(wchar_t *out, size_t cap, const wchar_t *fmt, ...);
 #undef swprintf
@@ -65,6 +69,7 @@ int plat_strncpy_s(char *out, size_t cap, const char *s, size_t n);
 #define wcsncpy_s plat_wcsncpy_s
 #define strncpy_s plat_strncpy_s
 #define wcscpy_s(out, cap, s) plat_wcsncpy_s((out), (cap), (s), (size_t)-2)
+#define wcscat_s(out, cap, s) plat_wcsncpy_s((out) + wcslen(out), (cap) - wcslen(out), (s), (size_t)-2)
 #define strcpy_s(out, cap, s) plat_strncpy_s((out), (cap), (s), (size_t)-2)
 
 /* The Microsoft order of the arguments: the result comes first. */
@@ -73,6 +78,10 @@ static inline int plat_gmtime_s(struct tm *out, const time_t *t) { return gmtime
 #define localtime_s plat_localtime_s
 #define gmtime_s plat_gmtime_s
 #define _mkgmtime timegm
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
 #endif

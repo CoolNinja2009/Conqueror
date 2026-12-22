@@ -673,11 +673,16 @@ TEST(create_refusals) {
     CHECK(_wsystem(cmd) == 0);
     T lt = { 0 };
     r = create(L"l.zip", ARC_KIND_ZIP, &lt, L"lsrc");
+#ifdef _WIN32
     CHECK(r.status == ARC_PARTIAL);
     CHECK(lt.refused_link == 1);
+#else                              /* Linux keeps the link as a link (tests/posix/test_arclinks.c) */
+    CHECK(r.status == ARC_OK);
+    CHECK(lt.refused_link == 0);
+#endif
     T ll = { 0 };
     CHECK(list(L"l.zip", &ll).status == ARC_OK);
-    CHECK(ll.entries == 2);   /* tree and tree\real.txt */
+    CHECK(ll.entries == (PLAT_ROOT_LEN == 1 ? 3 : 2));   /* tree and tree\real.txt */
     RemoveDirectoryW(link);
 
     T na = { 0 };

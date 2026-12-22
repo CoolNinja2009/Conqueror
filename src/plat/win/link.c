@@ -31,3 +31,7 @@ uint32_t plat_link_create(const PlatChar *lnk, const PlatChar *target) {
     if (SUCCEEDED(hr)) return 0;
     return HRESULT_FACILITY(hr) == FACILITY_WIN32 ? (uint32_t)HRESULT_CODE(hr) : (uint32_t)hr;
 }
+
+uint32_t plat_link_hard(const PlatChar *name, const PlatChar *existing) {
+    return CreateHardLinkW(name, existing, NULL) ? 0 : GetLastError();
+}

@@ -15,9 +15,10 @@ LITERAL = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n
 def literal(s):
     if "\\\\" not in s or r"\x1b" in s:
         return s
-    if ('\\"' in s and "\\\\\\\\" in s) or re.search(r'[\w: ]\\{4}\w', s):      # JSON or YAML in C: four backslashes are one
+    quote = re.search(r'(?<!\\)(?:\\\\)*\\"', s[1:-1])     # \" in the text, and not a \\ at its end
+    if (quote and "\\\\\\\\" in s) or re.search(r'[\w: ]\\{4}\w', s):      # JSON or YAML in C: four backslashes are one
         s = s.replace("\\\\\\\\", "/")
-    elif '\\"' in s:                                     # JSON escapes (\\n, \\u, \\") stay
+    elif quote:                                     # JSON escapes (\\n, \\u, \\") stay
         s = re.sub(r'\\(?:\\(?!\\"|n|t|u[0-9a-fA-F]{4})|.)', lambda m: "/" if m.group(0) == "\\\\" and
                    not re.match(r'\\"|n|t|u[0-9a-fA-F]{4}', s[m.end():]) else m.group(0), s)
     else:

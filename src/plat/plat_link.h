@@ -11,4 +11,7 @@
  * code (PLAT_ERR_* or the system's code). */
 uint32_t plat_link_create(const PlatChar *lnk, const PlatChar *target);
 
+/* Makes name a second name of the file existing. Returns 0 or an error code. */
+uint32_t plat_link_hard(const PlatChar *name, const PlatChar *existing);
+
 #endif

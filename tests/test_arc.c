@@ -291,7 +291,11 @@ TEST(views) {
     }
     CHECK(arcview_indices(v, L"tree", ids, 2, NULL, 0, &idx) == 2);
     free(idx);
+#ifdef _WIN32
     CHECK(arcview_dir_id(L"TREE\\A") == arcview_dir_id(L"tree\\a"));   /* the row id of a folder ignores case */
+#else
+    CHECK(arcview_dir_id(L"TREE/A") != arcview_dir_id(L"tree/a"));
+#endif
 
     /* encrypted names: canceled gives a locked view, the right password opens it and is kept */
     fx_path(arc, L"p.7z");
@@ -426,7 +430,7 @@ int main(void) {
     fx_path(journal, L"journal");
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(NULL, exe, MAX_PATH);
-    wcscpy(wcsrchr(exe, L'\\') + 1, L"ConquerorArc.exe");
+    wcscpy(wcsrchr(exe, L'\\') + 1, L"ConquerorArc" PLAT_EXE);
     if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) {
         ArcRequest r = req(ARC_OP_LIST, L"C:\\nothing.zip");
         ArcJob *j = arc_start(&r, NULL, NULL);

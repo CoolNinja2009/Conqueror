@@ -15,6 +15,17 @@ uint32_t plat_link_create(const PlatChar *lnk, const PlatChar *target) {
     return e;
 }
 
+uint32_t plat_link_hard(const PlatChar *name, const PlatChar *existing) {
+    PxPath n, x;
+    uint32_t e = 0;
+    if (!px_path(&n, name)) return plat_last_error();
+    if (!px_path(&x, existing)) { px_path_free(&n); return plat_last_error(); }
+    if (link(x.s, n.s)) e = px_err_of(errno);
+    px_path_free(&n);
+    px_path_free(&x);
+    return e;
+}
+
 bool plat_shell_link_target(const PlatChar *lnk, PlatChar *out, int cap) {
     PxPath l;
     char b[PATH_MAX];

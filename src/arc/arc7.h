@@ -68,7 +68,7 @@ typedef struct Arc7Item {
     wchar_t *link_target;     /* malloc'd copy; NULL when not a link */
     wchar_t method[32];       /* "LZMA2:24", "Deflate", "AES-256", etc. */
     wchar_t host_os[32];
-    bool is_dir, encrypted, link, alt_stream, anti;
+    bool is_dir, encrypted, link, hard_link, alt_stream, anti;
     bool has_size, has_mtime, has_ctime, has_atime, has_attrib, has_posix, has_crc, has_block;
     uint64_t size, pack_size, block;
     uint64_t mtime, ctime, atime; /* FILETIME */
@@ -132,7 +132,8 @@ typedef struct Arc7UpdateItem {
     const wchar_t *path;      /* stays valid until the update ends */
     bool is_dir;
     uint64_t size, mtime;
-    uint32_t attrib;
+    uint32_t attrib;          /* with 0x8000: the high half has the Unix mode and type */
+    const wchar_t *link_target;   /* a symbolic link: its target, also the data of the item (UTF-8); else NULL */
 } Arc7UpdateItem;
 
 typedef struct Arc7Update {
