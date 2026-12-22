@@ -315,6 +315,84 @@ uint32_t plat_run_elevated(const PlatChar *exe, const PlatChar *params, void *ow
     return e;
 }
 
+PlatProc *plat_start_elevated(const PlatChar *exe, const PlatChar *params, void *owner, bool plain, uint32_t *err) {
+    HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    SHELLEXECUTEINFOW si = { sizeof si };
+    si.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    si.hwnd = (HWND)owner;
+    si.lpVerb = plain ? L"open" : L"runas";
+    si.lpFile = exe;
+    si.lpParameters = params;
+    si.nShow = SW_HIDE;
+    DWORD e = 0;
+    PlatProc *p = NULL;
+    if (!ShellExecuteExW(&si)) e = GetLastError();
+    else if (!si.hProcess) e = ERROR_GEN_FAILURE;
+    else if ((p = calloc(1, sizeof *p)) != NULL) {
+        p->h = si.hProcess;
+        p->pid = GetProcessId(si.hProcess);
+    } else {
+        CloseHandle(si.hProcess);   /* the helper ends by itself: no server takes its pipes */
+        e = ERROR_NOT_ENOUGH_MEMORY;
+    }
+    if (SUCCEEDED(com)) CoUninitialize();
+    if (err) *err = e;
+    return p;
+}
+
+/* The pipe is in the no-wait mode until its client is there, so a test for the client never blocks. */
+PlatFile *plat_admin_pipe(const PlatChar *name, bool host_reads) {
+    HANDLE h = CreateNamedPipeW(name, (host_reads ? PIPE_ACCESS_INBOUND : PIPE_ACCESS_OUTBOUND) | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 1 << 16,
+                                1 << 16, 0, NULL);
+    return h == INVALID_HANDLE_VALUE ? NULL : win_file(h);
+}
+
+int plat_admin_pipe_ready(PlatFile *pipe, uint32_t pid) {
+    if (!pipe) return -1;
+    if (!ConnectNamedPipe(pipe->h, NULL)) {
+        DWORD e = GetLastError();
+        if (e == ERROR_PIPE_LISTENING) return 0;
+        if (e != ERROR_PIPE_CONNECTED && e != ERROR_NO_DATA) return -1;   /* no data: the client came and went */
+    } else {
+        return 0;   /* the no-wait mode: the pipe now listens */
+    }
+    ULONG client = 0;
+    if (!GetNamedPipeClientProcessId(pipe->h, &client) || client != pid) return -1;
+    DWORD mode = PIPE_READMODE_BYTE | PIPE_WAIT;
+    return SetNamedPipeHandleState(pipe->h, &mode, NULL, NULL) ? 1 : -1;
+}
+
+/* True when the process has the user of this process. */
+static bool same_user(DWORD pid) {
+    BYTE a[SECURITY_MAX_SID_SIZE + sizeof(TOKEN_USER)], b[SECURITY_MAX_SID_SIZE + sizeof(TOKEN_USER)];
+    bool same = false;
+    DWORD n = 0;
+    HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid), theirs = NULL, mine = NULL;
+    if (proc && OpenProcessToken(proc, TOKEN_QUERY, &theirs) && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mine) &&
+        GetTokenInformation(theirs, TokenUser, a, sizeof a, &n) && GetTokenInformation(mine, TokenUser, b, sizeof b, &n))
+        same = EqualSid(((TOKEN_USER *)a)->User.Sid, ((TOKEN_USER *)b)->User.Sid) != 0;
+    if (mine) CloseHandle(mine);
+    if (theirs) CloseHandle(theirs);
+    if (proc) CloseHandle(proc);
+    return same;
+}
+
+PlatFile *plat_admin_pipe_open(const PlatChar *name, bool host_reads) {
+    if (wcsncmp(name, L"\\\\.\\pipe\\", 9)) { SetLastError(ERROR_INVALID_NAME); return NULL; }   /* never a file */
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+    HANDLE h = CreateFileW(name, host_reads ? GENERIC_WRITE : GENERIC_READ, 0, &sa, OPEN_EXISTING,
+                           SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, NULL);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    ULONG server = 0;
+    if (!GetNamedPipeServerProcessId(h, &server) || !same_user(server)) {
+        CloseHandle(h);
+        SetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+    return win_file(h);
+}
+
 bool plat_is_elevated(void) {
     HANDLE token = NULL;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;

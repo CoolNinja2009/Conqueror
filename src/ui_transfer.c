@@ -1141,7 +1141,9 @@ void ui_undo(void) {
     case UNDO_RECYCLE: {
         /* Each item that is still in the Recycle Bin goes back to its path. A path that is taken now keeps its item,
          * and the deleted item stays in the Recycle Bin. */
-        int back = 0, taken = 0;
+        int back = 0, taken = 0, denied = 0;
+        const wchar_t **dbin = calloc((size_t)(u->count ? u->count : 1), sizeof *dbin);
+        const wchar_t **dto = calloc((size_t)(u->count ? u->count : 1), sizeof *dto);
         char first[NAME_MAX_U8] = "";
         const wchar_t **restored = u->after ? calloc((size_t)u->count, sizeof *restored) : NULL;
         /* the long form (path_for_api): an item path can have 260 characters or more */
@@ -1155,6 +1157,10 @@ void ui_undo(void) {
                 if (restored) restored[back] = u->back_dir[i];
                 back++;
             } else if (e == PLAT_ERR_ALREADY_EXISTS || e == PLAT_ERR_FILE_EXISTS) taken++;
+            else if (e == PLAT_ERR_ACCESS_DENIED && dbin && dto) {   /* its folder belongs to an administrator */
+                dbin[denied] = u->now[i];
+                dto[denied++] = u->back_dir[i];
+            }
         }
         int left = u->count - back;
         if (back == 1 && !left) app_toast("Restored \"%s\" from the Recycle Bin.", first);
@@ -1167,6 +1173,12 @@ void ui_undo(void) {
         else if (back == 1 && !left && t && t->kind == LOC_DIR && t->path && parent_is(u->back_dir[0], t->path)) tab_select_soon(t, first);
         /* the hook of ui_undo_recycle_then (for example the unpack of the Clean screen); undo_free then drops ctx */
         if (u->after && restored && back) u->after(u->ctx, restored, back);
+        if (denied && ui_safety_restore_admin(dbin, dto, denied, u->after, u->drop, u->ctx)) {
+            app_toast(denied == 1 ? "1 item needs administrator rights to come back." : "%d items need administrator rights to come back.", denied);
+            u->ctx = NULL;   /* the administrator step has it now */
+        }
+        free(dbin);
+        free(dto);
         free(restored);
         free(api);
         break;

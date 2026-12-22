@@ -228,6 +228,10 @@ bool clean_marked_has_review(const CleanModel *m);   /* a marked item is in the 
  * clean_confirmed_count gives their number, and has_review (can be NULL) tells if one is in the group `review`. */
 bool clean_write_confirmed(const CleanModel *m, CleanWriteFn fn, void *user);
 int clean_confirmed_count(const CleanModel *m, bool *has_review);
+/* The same for a clean with administrator rights: also the marked items that the dry run kept with `needs_admin`.
+ * clean_admin_count gives the number of these items only, and their bytes (can be NULL). */
+bool clean_write_confirmed_admin(const CleanModel *m, CleanWriteFn fn, void *user);
+int clean_admin_count(const CleanModel *m, uint64_t *bytes, bool *has_review);
 
 /* A `clean` line: cleaned (the item leaves the list), would_clean and kept (the item keeps its row). An `error`
  * line sets run_stopped. A `done` line of a clean gives the sums and `stopped`. clean_feed calls this for each
@@ -376,6 +380,12 @@ bool clean_run_scan(CleanRun *r, const char *folder);
 bool clean_run_dry(CleanRun *r);
 bool clean_run_clean(CleanRun *r);
 bool clean_run_queue(CleanRun *r, const CleanJob *jobs, int n);
+/* The clean with administrator rights: ConquerorAdmin.exe (one prompt of Windows) starts ravager.exe. The list has the
+ * items of clean_run_clean and the items that the dry run kept with the code `needs_admin`. When the user says no at the
+ * prompt, nothing moves and the result is STOPPED. owner: the window of the prompt, or NULL. */
+bool clean_run_clean_admin(CleanRun *r, void *owner);
+/* The helper to use, in place of ConquerorAdmin.exe next to Conqueror. plain: start it with no prompt (tests). */
+void clean_run_set_admin(CleanRun *r, const wchar_t *exe, bool plain);
 bool clean_run_list(CleanRun *r);                     /* a queue of one list job */
 
 void clean_run_stop(CleanRun *r);                     /* see STOP above; returns at once */

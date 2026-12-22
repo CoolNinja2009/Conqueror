@@ -67,6 +67,7 @@ static struct {
     int stopped_done;              /* the items that the stopped clean moved to the Recycle Bin */
     char stopped_name[NAME_MAX_U8];/* the name of the item of the `error` line */
     char stopped_text[512];        /* the text of its why code */
+    bool admin;                    /* the clean that starts next runs with administrator rights */
     CleanRunKind want;             /* a dry run or a clean that waits for the end of a queue; CLEAN_IDLE: none */
     bool rescan;                   /* an Undo restored items of the screen: scan again when the queue has ended */
     char **unmark;                 /* UTF-8 paths that an Undo restored: the first scan after it gives them no mark */
@@ -310,6 +311,8 @@ static void clean_ended(CleanRunResult result) {
         if (result == CLEAN_RES_FAILED || result == CLEAN_RES_NOT_FOUND || result == CLEAN_RES_WRONG_VERSION) {
             char text[CLEAN_ERR_CAP + 64];
             if (ui_clean_problem_text(text, (int)sizeof text)) app_toast("%s", text);
+        } else if (result == CLEAN_RES_STOPPED && C.screen_error[0]) {
+            app_toast("%s", C.screen_error);   /* the user said no at the prompt of Windows */
         } else {
             app_toast(rule ? "The rule cleaned no item. Open Clean to see the reasons."
                            : "No item was cleaned. See the list for the reasons.");
@@ -375,13 +378,17 @@ static void check_end(void) {
 
 static bool queue_works(CleanRunKind k) { return k == CLEAN_RUN_FEEDBACK || k == CLEAN_RUN_LIST || k == CLEAN_RUN_UNFOLD; }
 
+static bool start_clean(void) {
+    return C.admin ? clean_run_clean_admin(C.run, plat_ui_owner()) : clean_run_clean(C.run);
+}
+
 /* Starts the dry run or the clean that waited for a queue. A start that fails shows its text through check_end and
  * the screen. */
 static void start_wanted(void) {
     if (C.want == CLEAN_IDLE || clean_run_busy(C.run)) return;
     CleanRunKind k = C.want;
     C.want = CLEAN_IDLE;
-    bool ok = k == CLEAN_RUN_DRY ? clean_run_dry(C.run) : clean_run_clean(C.run);
+    bool ok = k == CLEAN_RUN_DRY ? clean_run_dry(C.run) : start_clean();
     if (!ok && k == CLEAN_RUN_CLEAN && !clean_run_clean_ended(C.run)) app_toast("There is nothing to clean.");
     check_end();
 }
@@ -560,14 +567,15 @@ static bool start_or_wait(CleanRunKind k) {
         }
     }
     if (!not_busy()) return false;
-    bool ok = k == CLEAN_RUN_DRY ? clean_run_dry(C.run) : clean_run_clean(C.run);
+    bool ok = k == CLEAN_RUN_DRY ? clean_run_dry(C.run) : start_clean();
     check_end();
     return ok;
 }
 
 bool ui_clean_dry_run(void) { return start_or_wait(CLEAN_RUN_DRY); }
 
-bool ui_clean_confirm(void) {
+bool ui_clean_confirm(bool admin) {
+    C.admin = admin;
     C.stopped_sheet = false;
     return start_or_wait(CLEAN_RUN_CLEAN);
 }
@@ -640,6 +648,7 @@ void ui_clean_open_list(void) {
 
 #define ELL "\xE2\x80\xA6"             /* the ellipsis of the wording note */
 #define IC_BROOM 0xEA99u               /* Broom */
+#define IC_SHIELD 0xEA18u              /* Shield: an administrator step */
 #define ROW_H 44                       /* all rows of the list have this height (the list is virtual) */
 #define SROW_H 30                      /* a row of a list in a sheet */
 #define APP_W 150                      /* the column of the app name, and of the buttons of a hovered row */
@@ -663,6 +672,8 @@ static struct {
     int *mv, *stay;                /* the sheet "Move to Recycle Bin?": indexes in CleanModel.results */
     int n_mv, n_stay, mv_folded;
     uint64_t mv_bytes;
+    int n_admin;                   /* the items of `stay` that a clean with administrator rights can move */
+    uint64_t admin_bytes;
     int btn_hot, btn_hot_now;      /* the button of a hovered row that has the mouse (1 to 3), of last frame and now */
     CleanPoll P;                   /* the poll of this frame */
     char sel_id[40];               /* the item row that the user clicked (an id, not an index) */
@@ -694,6 +705,8 @@ static void sheet_reset(void) {
     U.mv = U.stay = NULL;
     U.n_mv = U.n_stay = U.mv_folded = 0;
     U.mv_bytes = 0;
+    U.n_admin = 0;
+    U.admin_bytes = 0;
     U.sheet = SH_NONE;
 }
 
@@ -744,6 +757,7 @@ static void enter_confirm(void) {
         qsort(U.stay, (size_t)U.n_stay, sizeof *U.stay, by_name);
         U.mv_bytes = 0;
         clean_result_stats(m, CLEAN_WOULD_CLEAN, &U.mv_bytes, &U.mv_folded);
+        U.n_admin = clean_admin_count(m, &U.admin_bytes, NULL);
     }
     clean_run_unlock(C.run);
     U.sheet = SH_CONFIRM;
@@ -1859,7 +1873,7 @@ static void check_sheet(bool esc) {
 static void confirm_sheet(bool esc) {
     bool none = U.n_mv == 0;
     const char *title = none ? "Nothing can be cleaned now" : "Move to Recycle Bin?";
-    bool close = esc, move = false;
+    bool close = esc, move = false, admin = false;
     SHEET("cl_confirm", title, 620) {
         CleanModel *m = clean_run_lock(C.run);
         sheet_title(none ? IC_WARN : IC_BROOM, title, none ? L.warn : L.accent);
@@ -1932,7 +1946,18 @@ static void confirm_sheet(bool esc) {
             }
         }
         clean_run_unlock(C.run);
+        if (U.n_admin) {
+            char cnt[32], sz[32], line[300];
+            count_text(cnt, sizeof cnt, U.n_admin);
+            fmt_size(sz, sizeof sz, U.admin_bytes);
+            snprintf(line, sizeof line, "%s, %s, can move only with administrator rights. Windows asks for your permission.", cnt, sz);
+            para(line, L.muted);
+        }
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+            if (U.n_admin) {
+                BareState b = ui_button(BARE_ID("cl_confirm_admin"), IC_SHIELD, none ? "Move as administrator" : "Move all as administrator", true, false);
+                if (b.clicked && !bare_key_pressed(BARE_KEY_ENTER) && !bare_key_pressed(BARE_KEY_SPACE)) move = admin = true;
+            }
             if (none) {
                 if (ui_button(BARE_ID("cl_confirm_close"), 0, "Close", true, true).clicked) close = true;
             } else {
@@ -1944,10 +1969,10 @@ static void confirm_sheet(bool esc) {
     }
     if (move) {
         CleanModel *m = clean_run_lock(C.run);
-        U.clean_total = clean_confirmed_count(m, NULL);
+        U.clean_total = clean_confirmed_count(m, NULL) + (admin ? U.n_admin : 0);
         clean_run_unlock(C.run);
         sheet_reset();
-        ui_clean_confirm();
+        ui_clean_confirm(admin);
     } else if (close) {
         sheet_reset();
     }

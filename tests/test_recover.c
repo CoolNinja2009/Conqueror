@@ -323,6 +323,18 @@ TEST(helper_words) {
     const wchar_t *w4[] = { L"recycle", L"--", L"C:\\a", L"C:\\b" };
     CHECK(elev_parse(4, w4, &back) && back.op == ELEV_RECYCLE && back.count == 2 && !back.target);
     elev_free(&back);
+    /* restore takes pairs; clean takes a pipe, a group word, the list and an optional data folder */
+    ElevJob rs = { .op = ELEV_RESTORE, .paths = paths, .count = 3 };
+    CHECK(elev_build(&rs) == NULL);
+    rs.count = 2;
+    cmd = elev_build(&rs);
+    CHECK(cmd != NULL);
+    free(cmd);
+    const wchar_t *w5[] = { L"clean", L"\\\\.\\pipe\\x", L"review", L"--", L"C:\\list.jsonl", L"C:\\data" };
+    CHECK(elev_parse(6, w5, &back) && back.op == ELEV_CLEAN && back.review && back.count == 2);
+    elev_free(&back);
+    w5[2] = L"all";
+    CHECK(!elev_parse(6, w5, &back));
 }
 
 static DWORD run_helper(const wchar_t *params) {
@@ -390,6 +402,9 @@ TEST(helper_runs) {
     CHECK(cmd && run_helper(cmd) == 0);
     free(cmd);
     CHECK(!exists(p));
+    /* restore: a path that is not in the Recycle Bin is refused. clean: the pipe must be a pipe, not a file */
+    CHECK(run_helper(L"restore -- C:\\Windows\\notepad.exe C:\\x.exe") == ERROR_INVALID_PARAMETER);
+    CHECK(run_helper(L"clean C:\\x safe -- C:\\list.jsonl") == ERROR_INVALID_NAME);
     /* words that are not a job */
     CHECK(run_helper(L"format -- C:\\") == ERROR_INVALID_PARAMETER);
     CHECK(run_helper(L"") == ERROR_INVALID_PARAMETER);

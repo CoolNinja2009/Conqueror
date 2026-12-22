@@ -9,13 +9,16 @@
 #include "clean.h"
 
 #include "db.h"
+#include "elevate.h"
 #include "fs.h"
 #include "portable.h"
 #include "util.h"
 #include "plat/plat_base.h"
 #include "plat/plat_file.h"
 #include "plat/plat_launch.h"
+#include "plat/plat_paths.h"
 #include "plat/plat_proc.h"
+#include "plat/plat_safety.h"
 #include "plat/plat_sync.h"
 #include "plat/plat_time.h"
 
@@ -826,6 +829,33 @@ bool clean_write_confirmed(const CleanModel *m, CleanWriteFn fn, void *user) {
     return true;
 }
 
+static bool needs_admin(const CleanItem *it) {
+    return it->marked && !it->hidden && it->n_blocked == 0 && it->outcome == CLEAN_KEPT && !strcmp(it->why, "needs_admin");
+}
+
+bool clean_write_confirmed_admin(const CleanModel *m, CleanWriteFn fn, void *user) {
+    for (int i = 0; i < m->n_items; i++) {
+        const CleanItem *it = m->items[i];
+        if (!confirmed(it) && !needs_admin(it)) continue;
+        if (!fn(it->raw, strlen(it->raw), user) || !fn("\n", 1, user)) return false;
+    }
+    return true;
+}
+
+int clean_admin_count(const CleanModel *m, uint64_t *bytes, bool *has_review) {
+    int n = 0;
+    if (bytes) *bytes = 0;
+    if (has_review) *has_review = false;
+    for (int i = 0; i < m->n_items; i++) {
+        const CleanItem *it = m->items[i];
+        if (!needs_admin(it)) continue;
+        n++;
+        if (bytes) *bytes += it->size;
+        if (has_review && it->group == CLEAN_REVIEW) *has_review = true;
+    }
+    return n;
+}
+
 int clean_confirmed_count(const CleanModel *m, bool *has_review) {
     int n = 0;
     bool review = false;
@@ -1196,6 +1226,7 @@ static const Text whys[] = {
     {"missing", "It is not there now."},
     {"blocked", "{app} uses it now. Close {app}, then scan again."},
     {"in_use", "A program uses a file in it."},
+    {"needs_admin", "Only an administrator can move it."},
     {"cancelled", "You stopped the clean."},
     {"inside_other", "It is in another item of this list."},
     {"id_mismatch", CHANGED}, {"not_candidate", CHANGED}, {"rule_changed", CHANGED}, {"group_changed", CHANGED},
@@ -1294,6 +1325,8 @@ struct CleanRun {
     CleanModel model;
     void (*wake)(void);
     wchar_t *exe_override;
+    wchar_t *admin_override;       /* clean_run_set_admin */
+    bool admin_plain;
     PlatThread *thread;
     PlatAtomic busy;               /* the CleanRunKind of the run in work, 0 when none */
     PlatAtomic stop, quit, rev, ended;
@@ -1306,6 +1339,8 @@ struct CleanRun {
     wchar_t *folder;               /* a scan of one folder */
     wchar_t *list_file;            /* the file of --from */
     bool review;
+    bool admin;                    /* a clean through ConquerorAdmin.exe */
+    void *owner;                   /* the window of the prompt */
     RunJob *jobs;
     int n_jobs;
 
@@ -1445,7 +1480,7 @@ static void sweep_lists(const wchar_t *dir) {
 }
 
 /* Writes the list for --from into a new file <state folder>\clean\run-<number>.jsonl. Call with the lock held. */
-static wchar_t *write_list(CleanRun *r, bool confirmed_only) {
+static wchar_t *write_list(CleanRun *r, bool confirmed_only, bool admin) {
     wchar_t state[PLAT_LONG_PATH_MAX], dir[PLAT_LONG_PATH_MAX];
     db_state_dir(state, countof(state));
     if (!state[0] || !path_join(dir, countof(dir), state, L"clean")) return NULL;
@@ -1462,7 +1497,8 @@ static wchar_t *write_list(CleanRun *r, bool confirmed_only) {
             if (plat_last_error() == PLAT_ERR_FILE_EXISTS || plat_last_error() == PLAT_ERR_ALREADY_EXISTS) continue;
             return NULL;
         }
-        bool ok = confirmed_only ? clean_write_confirmed(&r->model, write_file_fn, f)
+        bool ok = admin ? clean_write_confirmed_admin(&r->model, write_file_fn, f)
+                : confirmed_only ? clean_write_confirmed(&r->model, write_file_fn, f)
                                  : clean_write_list(&r->model, write_file_fn, f);
         ok = plat_file_flush(f) && ok;
         plat_file_close(f);
@@ -1514,11 +1550,78 @@ static void err_text(ProcOut *po, const char *text) {
     tail_add(po->err, CLEAN_ERR_CAP, &po->err_len, text, (int)strlen(text));
 }
 
+/* Starts ConquerorAdmin.exe for the clean of r->list_file (elevate.h) and waits until it is the client of the two pipes.
+ * NULL on failure, with the text in po. When the user says no at the prompt, po->user_stop is set. */
+static PlatProc *admin_start(CleanRun *r, PlatFile **out_r, PlatFile **in_w, ProcOut *po) {
+    wchar_t base[80], name[96], data[PLAT_LONG_PATH_MAX];
+    uint64_t rnd[2];
+    PlatProc *proc = NULL;
+    wchar_t *params = NULL, *exe = calloc(EXE_CAP, sizeof *exe);
+    bool wanted = false;
+    if (exe && r->admin_override && wcslen(r->admin_override) < EXE_CAP) wcscpy(exe, r->admin_override);
+    else if (exe) {
+        int len = plat_exe_path(exe, EXE_CAP - 24);
+        wchar_t *slash = len ? wcsrchr(exe, L'\\') : NULL;
+        if (slash) wcscpy(slash + 1, L"ConquerorAdmin.exe");
+        else exe[0] = 0;
+    }
+    clean_data_dir(data, countof(data), &wanted);
+    if (exe && exe[0] && plat_random(rnd, sizeof rnd)) {
+        swprintf(base, countof(base), L"\\\\.\\pipe\\ConquerorClean-%016llx%016llx", (unsigned long long)rnd[0],
+                 (unsigned long long)rnd[1]);
+        wchar_t *paths[2] = { r->list_file, data };
+        ElevJob j = { .op = ELEV_CLEAN, .target = base, .review = r->review, .paths = paths, .count = wanted ? 2 : 1 };
+        params = elev_build(&j);
+        swprintf(name, countof(name), L"%ls-out", base);
+        *out_r = plat_admin_pipe(name, true);
+        swprintf(name, countof(name), L"%ls-in", base);
+        *in_w = plat_admin_pipe(name, false);
+    }
+    if (!params || !*out_r || !*in_w) {
+        err_text(po, "Conqueror could not prepare the administrator step.");
+    } else {
+        uint32_t e = 0;
+        proc = plat_start_elevated(exe, params, r->owner, r->admin_plain, &e);
+        if (!proc && e == PLAT_ERR_CANCELLED) {
+            po->user_stop = true;
+            err_text(po, "You did not give administrator permission. Nothing was moved.");
+        } else if (!proc) {
+            char why[256] = "", text[320];
+            plat_error_text(e, why, (int)sizeof why);
+            snprintf(text, sizeof text, "The administrator step did not start%s%s", why[0] ? ": " : ".", why);
+            err_text(po, text);
+        }
+    }
+    free(params);
+    free(exe);
+    if (!proc) return NULL;
+    /* the helper connects at once. It never moves an item before both pipes are open. */
+    uint32_t pid = plat_proc_id(proc), code = 0;
+    PlatFile *pipes[2] = { *out_r, *in_w };
+    for (int i = 0; i < 2;) {
+        int s = plat_admin_pipe_ready(pipes[i], pid);
+        if (s > 0) { i++; continue; }
+        bool ended = plat_proc_exit_code(proc, &code);
+        if (s < 0 || ended) {
+            po->exit_code = ended ? (int)code : -1;
+            err_text(po, code == PLAT_ERR_ACCESS_DENIED
+                         ? "Use the administrator rights of your own Windows account. Another account has another Recycle Bin."
+                         : "The administrator step ended before the clean. Nothing was moved.");
+            plat_proc_free(proc);   /* no kill: it has no pipe, so it ends */
+            return NULL;
+        }
+        void *obj = proc;
+        plat_wait_any(&obj, 1, 10);
+    }
+    return proc;
+}
+
 /* Runs ravager.exe with the arguments and reads its output to the end. See STOP in clean.h for what a stop does. */
 static void run_process(CleanRun *r, CleanRunKind kind, const wchar_t *const *args, int nargs, ProcOut *po) {
     memset(po, 0, sizeof *po);
     po->exit_code = -1;
     bool is_clean = kind == CLEAN_RUN_CLEAN;
+    bool admin = is_clean && r->admin;
     bool killable = kind == CLEAN_RUN_SCAN || kind == CLEAN_RUN_DRY || kind == CLEAN_RUN_LIST;
 
     wchar_t *cl = malloc(sizeof(wchar_t) * CMD_CAP);
@@ -1533,8 +1636,12 @@ static void run_process(CleanRun *r, CleanRunKind kind, const wchar_t *const *ar
         for (int i = 0; ok && i < nargs; i++) ok = win_arg_append(cl, CMD_CAP, &n, args[i]);
         if (!ok) err_text(po, "The command line is too long.");
     }
-    if (ok) ok = plat_pipe(&out_r, &out_w, PIPE_SIZE, false, true) && plat_pipe(&err_r, &err_w, PIPE_SIZE, false, true);
-    if (ok) {
+    if (ok && admin) {
+        proc = admin_start(r, &out_r, &in_w, po);
+        ok = proc != NULL;
+    }
+    if (ok && !admin) ok = plat_pipe(&out_r, &out_w, PIPE_SIZE, false, true) && plat_pipe(&err_r, &err_w, PIPE_SIZE, false, true);
+    if (ok && !admin) {
         if (is_clean) {
             /* the child reads in_r; Conqueror keeps in_w and closes it to cancel (--stdin-cancel) */
             ok = plat_pipe(&in_r, &in_w, 4096, true, false);
@@ -1543,7 +1650,9 @@ static void run_process(CleanRun *r, CleanRunKind kind, const wchar_t *const *ar
             ok = nul != NULL;
         }
     }
-    if (ok) {
+    if (admin) {
+        /* admin_start did the start, or it wrote the error */
+    } else if (ok) {
         /* NEVER PLAT_PROC_KILL_ON_CLOSE for a clean, a feedback or an unfold: a move or a write can be in work */
         uint32_t flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_INHERIT | (killable ? PLAT_PROC_KILL_ON_CLOSE : 0) |
                          (r->env ? PLAT_PROC_UNICODE_ENV : 0);
@@ -1578,7 +1687,7 @@ static void run_process(CleanRun *r, CleanRunKind kind, const wchar_t *const *ar
         uint64_t deadline = 0;
         for (;;) {
             uint32_t n = drain_out(r, out_r, buf);
-            n += drain_err(err_r, buf, po);
+            if (err_r) n += drain_err(err_r, buf, po);
             plat_lock(&r->lock);
             bool wrong = r->model.wrong_version;
             plat_unlock(&r->lock);
@@ -1598,7 +1707,7 @@ static void run_process(CleanRun *r, CleanRunKind kind, const wchar_t *const *ar
             }
             uint32_t code = 0;
             if (plat_proc_exit_code(proc, &code)) {
-                while (drain_out(r, out_r, buf) + drain_err(err_r, buf, po)) {}
+                while (drain_out(r, out_r, buf) + (err_r ? drain_err(err_r, buf, po) : 0)) {}
                 po->exit_code = code > 0x7FFFFFFFu ? 0x7FFFFFFF : (int)code;
                 break;
             }
@@ -1627,7 +1736,7 @@ static CleanRunResult judge(CleanRun *r, CleanRunKind kind, const ProcOut *po, c
     err[0] = 0;
     if (!po->started) {
         last_line(po->err, err, cap);
-        return CLEAN_RES_FAILED;
+        return po->user_stop ? CLEAN_RES_STOPPED : CLEAN_RES_FAILED;   /* the user said no at the prompt */
     }
     plat_lock(&r->lock);
     const CleanModel *m = &r->model;
@@ -1798,6 +1907,8 @@ static void free_work(CleanRun *r) {
     r->jobs = NULL;
     r->n_jobs = 0;
     r->review = false;
+    r->admin = false;
+    r->owner = NULL;
 }
 
 /* A start that ends at once (no program, no list file, no thread). */
@@ -1901,7 +2012,7 @@ bool clean_run_dry(CleanRun *r) {
     plat_lock(&r->lock);
     r->dry_ready = false;
     r->review = clean_marked_has_review(&r->model);
-    r->list_file = write_list(r, false);
+    r->list_file = write_list(r, false, false);
     if (r->list_file) clean_begin_run(&r->model);
     plat_unlock(&r->lock);
     if (!r->list_file) {
@@ -1912,17 +2023,25 @@ bool clean_run_dry(CleanRun *r) {
     return launch(r, CLEAN_RUN_DRY);
 }
 
-bool clean_run_clean(CleanRun *r) {
+static bool start_clean(CleanRun *r, bool admin, void *owner) {
     if (!r || plat_atomic_get(&r->busy) || !results_free(r)) return false;
     bool review = false;
     plat_lock(&r->lock);
-    bool ready = r->dry_ready && clean_confirmed_count(&r->model, &review) > 0;
+    int count = clean_confirmed_count(&r->model, &review);
+    if (admin) {
+        bool review2 = false;
+        count += clean_admin_count(&r->model, NULL, &review2);
+        review = review || review2;
+    }
+    bool ready = r->dry_ready && count > 0;
     plat_unlock(&r->lock);
     if (!ready || !begin(r, CLEAN_RUN_CLEAN)) return false;
     plat_lock(&r->lock);
     r->dry_ready = false;   /* one confirmation gives one clean */
     r->review = review;
-    r->list_file = write_list(r, true);   /* before clean_begin_run: it clears the outcomes of the dry run */
+    r->admin = admin;
+    r->owner = owner;
+    r->list_file = write_list(r, true, admin);   /* before clean_begin_run: it clears the outcomes of the dry run */
     if (r->list_file) clean_begin_run(&r->model);
     plat_unlock(&r->lock);
     if (!r->list_file) {
@@ -1931,6 +2050,15 @@ bool clean_run_clean(CleanRun *r) {
         return false;
     }
     return launch(r, CLEAN_RUN_CLEAN);
+}
+
+bool clean_run_clean(CleanRun *r) { return start_clean(r, false, NULL); }
+bool clean_run_clean_admin(CleanRun *r, void *owner) { return start_clean(r, true, owner); }
+
+void clean_run_set_admin(CleanRun *r, const wchar_t *exe, bool plain) {
+    free(r->admin_override);
+    r->admin_override = exe ? w_dup(exe) : NULL;
+    r->admin_plain = plain;
 }
 
 static bool decision_ok(const char *d) {
@@ -2054,6 +2182,7 @@ void clean_run_free(CleanRun *r) {
     }
     free_work(r);
     free(r->exe_override);
+    free(r->admin_override);
     for (int i = 0; i < r->n_unfold_bad; i++) free(r->unfold_bad[i]);
     free(r->unfold_bad);
     clean_free(&r->model);

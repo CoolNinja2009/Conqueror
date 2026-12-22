@@ -993,7 +993,7 @@ void ui_clean_sheet(void);                      /* with the overlays (step 3) */
 bool ui_clean_scan(const wchar_t *folder);      /* folder NULL: the PC. False when a run works or it cannot start */
 bool ui_clean_dry_run(void);                    /* the dry run of the marked items, for the sheet "Move to Recycle Bin?"
                                                    (true also when it waits for the end of a feedback queue) */
-bool ui_clean_confirm(void);                    /* Move: the clean of the items of the dry run that still have a mark
+bool ui_clean_confirm(bool admin);                    /* Move: the clean of the items of the dry run that still have a mark
                                                    (it can wait for a queue, as ui_clean_dry_run) */
 void ui_clean_stop(void);                       /* Cancel or Stop of a scan, dry run or clean (a queue is not stopped) */
 void ui_clean_keep(int item);                   /* Keep: `feedback keep`, and the row goes (an index in the model) */

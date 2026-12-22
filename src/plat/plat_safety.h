@@ -5,6 +5,8 @@
 #define CONQUEROR_PLAT_SAFETY_H
 
 #include "plat_base.h"
+#include "plat_file.h"
+#include "plat_proc.h"
 
 /* ---- the programs that use a file ------------------------------------------------------------------------------ */
 
@@ -65,6 +67,18 @@ uint32_t plat_copy_version(const PlatChar *from, const PlatChar *to);
  * NULL. Returns 0 when the program ran, PLAT_ERR_CANCELLED when the user said no, or another error. */
 uint32_t plat_run_elevated(const PlatChar *exe, const PlatChar *params, void *owner, uint32_t *exit_code);
 
+/* The same start, with no wait: the process, or NULL and *err (PLAT_ERR_CANCELLED when the user said no). The call
+ * blocks while the prompt shows. plain: start it with no prompt and no new rights (tests). */
+PlatProc *plat_start_elevated(const PlatChar *exe, const PlatChar *params, void *owner, bool plain, uint32_t *err);
+/* One end of a pipe for a helper that cannot inherit handles (an elevated process). Conqueror is the server: this
+ * process reads (host_reads) or only holds the write end. One client only, on this PC only. plat_admin_pipe_ready
+ * gives 1 when the process pid is the client, 0 while no client is there, and -1 when another process connected or
+ * the pipe failed. After 1, plat_pipe_available, plat_file_read and plat_file_close work as for plat_pipe. */
+PlatFile *plat_admin_pipe(const PlatChar *name, bool host_reads);
+int plat_admin_pipe_ready(PlatFile *pipe, uint32_t pid);
+/* In the helper: opens the client end as an inheritable handle. It fails with PLAT_ERR_ACCESS_DENIED when the server
+ * is a process of a different user (an administrator account that is not the account of the user). */
+PlatFile *plat_admin_pipe_open(const PlatChar *name, bool host_reads);
 /* True when this process runs as an administrator (elevated). */
 bool plat_is_elevated(void);
 
