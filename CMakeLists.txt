@@ -174,6 +174,8 @@ add_library(splorer_core STATIC
     src/gitlog.c
     src/gitedit.c
     src/clean.c
+    src/cleanmap.c
+    src/nexus_art.c
     src/recover.c
     src/workspace.c
     src/plugins.c
@@ -495,7 +497,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr cliargs fs search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable side_tree clean clean_run)
+foreach(name addr cliargs fs search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable side_tree clean cleanmap clean_run nexus_art)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

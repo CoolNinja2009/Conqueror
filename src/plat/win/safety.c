@@ -342,7 +342,8 @@ PlatProc *plat_start_elevated(const PlatChar *exe, const PlatChar *params, void 
 
 /* The pipe is in the no-wait mode until its client is there, so a test for the client never blocks. */
 PlatFile *plat_admin_pipe(const PlatChar *name, bool host_reads) {
-    HANDLE h = CreateNamedPipeW(name, (host_reads ? PIPE_ACCESS_INBOUND : PIPE_ACCESS_OUTBOUND) | FILE_FLAG_FIRST_PIPE_INSTANCE,
+    (void)host_reads;   /* two directions: the end of a one-way pipe that only reads cannot change its wait mode below */
+    HANDLE h = CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
                                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 1 << 16,
                                 1 << 16, 0, NULL);
     return h == INVALID_HANDLE_VALUE ? NULL : win_file(h);

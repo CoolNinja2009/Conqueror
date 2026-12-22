@@ -653,11 +653,11 @@ dependencies). No `unsafe` outside its Windows-API module.
   fallback, and the Theme SDK's component and command reference with starter themes.
 - [~] `[claude]` (Codex) **Nexus, the third built-in theme** (the user's reference: `docs/design/nexus-reference.webp`).
   Dark neon glass over a deep navy-to-teal backdrop. Tabs read as workspaces with an icon each; the breadcrumb is a
-  line of glowing nodes; a large rounded search field with a violet outline. Left: a "Storage orbit" card (a ring
+  line of glowing nodes; a large rounded search field with a violet outline. Left: a storage card (no heading, the owner removed it) (a ring
   gauge of the current drive, a read/write sparkline, other drives as small rings) above dynamic filter tag chips,
-  and a slim icon rail (home, workspaces, pins, cloud, git, history). Centre: "Folders & Collections" as large
+  and a slim icon rail (home, workspaces, pins, cloud, git, history). Centre: "Folders" as large
   colour-coded glowing folder tiles with a symbol per kind (design, code, media, 3D, audio, docs) and item counts,
-  then "Files & Documents" as cards with live previews (code, image, JSON, Markdown, waveform, archive). Right: a
+  then "Files" as cards with live previews (code, image, JSON, Markdown, waveform, archive). Right: a
   tilted "Inspect" panel with a code preview, size, lines, last edit, git branch, an activity sparkline, tags, and
   Launch in VS Code, Diff changes and Share. Bottom: a floating command dock (Add, Cut, Copy, Delete, Sort, Matrix
   view, Terminal, Settings) over a status strip (items, selection, free space, git sync). Built on the Theme SDK

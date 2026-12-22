@@ -5,7 +5,9 @@
  * dirsize.c). The UI thread never waits for the disk. A sync and its undo run through the transfer engine (ops.h)
  * on the UI thread's frame, one step after the other: first the Recycle Bin, then the copies. */
 #include "app.h"
+#include "cleanmap.h"
 #include "compare.h"
+#include "db.h"
 #include "diskmap.h"
 #include "dirsize.h"
 #include "dupes.h"
@@ -100,6 +102,13 @@ static struct {
     int matches, cursor;
     uint64_t match_bytes;
     BareImage sheen[2][10];
+    /* "Space to clean": a scan of Ravager for the folder of the map. It only reads. */
+    bool clean_on, clean_fresh, clean_have;
+    CleanRun *clean;
+    wchar_t *clean_dir;       /* the folder of the scan that runs or ended */
+    long clean_ended;
+    CleanRunResult clean_res;
+    CleanMap cmap;
     /* sync and its undo */
     int phase;
     OpsJob *job;
@@ -201,6 +210,8 @@ static void clear_results(void) {
 }
 
 static void drop_snap(void) {
+    cleanmap_free(&T.cmap);
+    T.clean_fresh = false;
     treecache_snap_release(T.snap);
     T.snap = NULL;
     T.tc_rev = 0;
@@ -667,6 +678,8 @@ static void sync_map_cache(void) {
             T.pick_idx = TREE_NONE;
         }
         T.pressed_idx = TREE_NONE;
+        cleanmap_free(&T.cmap);
+        T.clean_fresh = false;
         free(zoom_rel);
         free(pick_rel);
         T.ntile = 0;
@@ -681,9 +694,55 @@ static void sync_map_cache(void) {
     treecache_snap_release(info.snap);
 }
 
+/* "Space to clean": starts the scan for the folder of the map and puts its items on the snapshot. The level is the one of
+ * the Clean screen, so the map marks what that screen shows. */
+static void clean_map_frame(void) {
+    CleanPoll p;
+    if (T.clean) {
+        clean_run_poll(T.clean, &p);
+        if (p.ended != T.clean_ended) {
+            T.clean_ended = p.ended;
+            T.clean_res = p.result;
+            T.clean_have = p.result == CLEAN_RES_OK;
+            T.clean_fresh = false;
+        }
+        bool want = T.clean_on && T.tool == TOOL_MAP && T.map_dir;
+        bool same = want && T.clean_dir && !_wcsicmp(T.clean_dir, T.map_dir);
+        if (p.state != CLEAN_IDLE) {
+            if (!same && !p.stopping) clean_run_stop(T.clean);
+            return;
+        }
+        if (!want) return;
+        if (!same) {
+            char dir[ADDR_MAX * 3];
+            free(T.clean_dir);
+            T.clean_dir = w_dup(T.map_dir);
+            T.clean_have = T.clean_fresh = false;
+            T.clean_res = CLEAN_RES_NONE;
+            cleanmap_free(&T.cmap);
+            u8_from_w(dir, sizeof dir, T.map_dir, -1);
+            clean_run_scan(T.clean, dir);
+            return;
+        }
+        if (T.clean_have && T.snap && !T.clean_fresh) {
+            int64_t l = db_get_int("clean.level", CLEAN_LEVEL_ALL);
+            CleanModel *m = clean_run_lock(T.clean);
+            clean_set_level(m, l >= 0 && l < CLEAN_LEVELS ? (CleanLevel)l : CLEAN_LEVEL_ALL);
+            cleanmap_build(&T.cmap, m, T.snap);
+            clean_run_unlock(T.clean);
+            T.clean_fresh = true;
+        }
+    } else if (T.clean_on && T.tool == TOOL_MAP && T.map_dir) {
+        T.clean = clean_run_new(wake_ui);
+        if (!T.clean) T.clean_on = false;
+        app_wake();
+    }
+}
+
 void ui_tools_frame(void) {
     ui_safety_frame();
     step_sync();
+    clean_map_frame();
     Tab *active = active_tab();
     bool want_tree_view = !ui_safety_shown() && !ui_clean_shown() && active && active->kind == LOC_DIR &&
                           active->path && !active->arc && !active->remote && !tab_searching(active) &&
@@ -730,6 +789,8 @@ void ui_tools_quit(void) {
     T.su = T.undo = NULL;
     clear_results();
     drop_snap();
+    clean_run_free(T.clean);
+    free(T.clean_dir);
     free(T.filtered);
     T.filtered = NULL;
     T.filtered_cap = 0;
@@ -1254,6 +1315,13 @@ static void map_action(int id) {
     } else if (id == UC_MAP_FILES) {
         T.file_view = !T.file_view;
         map_filter();
+    } else if (id == UC_MAP_CLEAN) {
+        T.clean_on = !T.clean_on;
+        if (T.clean_on && T.clean_res != CLEAN_RES_OK) {   /* also after a failure or a stop: scan again */
+            free(T.clean_dir);
+            T.clean_dir = NULL;
+        }
+        T.clean_fresh = false;   /* the level can be different now */
     } else if (id == UC_MAP_RESET) map_zoom(0);
     else if (id == UC_MAP_UP) {
         if (zn->parent != TREE_NONE) map_zoom(zn->parent);
@@ -1539,6 +1607,40 @@ static void map_tile(const MapTile *tile, const TreeGitCtx *gctx, bool has_tags)
     }
 }
 
+static bool clean_shown(void) { return T.clean_on && T.snap && T.cmap.kind && T.cmap.count == T.snap->node_count; }
+
+/* The marks of "Space to clean" on top of the tiles: a frame, a light colour and, on a large tile, the words. A folder
+ * that has such items deeper than the levels on the map gets a small mark. */
+static void clean_tile(const MapTile *tile) {
+    MapRect r = tile->r;
+    int kind = T.cmap.kind[tile->idx];
+    float gap = (r.w < 7 || r.h < 7) ? 0.0f : (r.w < 16 || r.h < 16) ? 1.0f : 2.0f;
+    float bw = r.w - gap, bh = r.h - gap;
+    if (bw < 3 || bh < 3) return;
+    if (!kind) {
+        const TreeNode *n = &T.snap->nodes[tile->idx];
+        if (n->group || !T.cmap.bytes[tile->idx] || bw < 18 || bh < 18) return;
+        if (n->kid_count && tile->depth < T.depth) return;   /* the tiles in it show it */
+        bare_box(.position = BARE_ABSOLUTE, .x = r.x + 3, .y = r.y + bh - 9, .width = bw - 6, .height = 4, .radius = 2,
+                 .color = L.good, .passthrough = true);
+        return;
+    }
+    BareColor c = kind == CMAP_SAFE ? L.good : L.warn, fill = c;
+    fill.a = app.high_contrast ? 0 : L.dark ? 60 : 48;
+    const char *word = kind == CMAP_SAFE ? "Safe to clean" : "Review first";
+    bare_stack(.position = BARE_ABSOLUTE, .x = r.x, .y = r.y, .width = bw, .height = bh, .color = fill,
+               .border = bw > 12 && bh > 12 ? 2.0f : 1.0f, .border_color = c, .passthrough = true, .clip = true,
+               .radius = bw > 24 && bh > 24 ? 3.0f : 0.0f) {
+        if (bw >= 108 && bh >= 66)
+            bare_row(.position = BARE_ABSOLUTE, .x = 6, .y = bh - 25, .height = 19, .pad = {0, 7, 0, 7}, .radius = 9.5f,
+                     .align = BARE_CENTER, .color = L.dark ? BARE_RGBA(9,11,16,235) : BARE_RGBA(255,255,255,240),
+                     .border = 1, .border_color = c, .passthrough = true) {
+                bare_text(word, .font = app.font, .size = 10.5f, .weight = BARE_SEMIBOLD, .nowrap = true,
+                          .color = L.dark ? BARE_RGBA(248,250,252,255) : BARE_RGBA(17,24,39,255));
+            }
+    }
+}
+
 static void map_info(uint32_t idx, const TreeGitCtx *gctx, char *out, int cap) {
     if (!T.snap || idx >= T.snap->node_count) { out[0] = 0; return; }
     const TreeNode *m = &T.snap->nodes[idx];
@@ -1560,7 +1662,15 @@ static void map_info(uint32_t idx, const TreeGitCtx *gctx, char *out, int cap) {
         ep += snprintf(extra + ep, (size_t)(sizeof extra - ep), "    %s", tags_label_title(tlabel));
     if (has_tag && tags_u8[0] && ep < (int)sizeof extra - 1)
         snprintf(extra + ep, (size_t)(sizeof extra - ep), "    %s", tags_u8);
-    snprintf(out, (size_t)cap, "%s    %.2f%%    %s%s    %s", size, pct, m->group ? groups[m->group] : "Folder", extra, name);
+    char clean[80] = "";
+    if (clean_shown()) {
+        int kind = cleanmap_kind(&T.cmap, T.snap, idx);
+        char amount[48];
+        fmt_size(amount, sizeof amount, T.cmap.bytes[idx]);
+        if (kind) snprintf(clean, sizeof clean, "    %s", kind == CMAP_SAFE ? "Safe to clean" : "Review first");
+        else if (T.cmap.bytes[idx]) snprintf(clean, sizeof clean, "    %s to clean", amount);
+    }
+    snprintf(out, (size_t)cap, "%s    %.2f%%    %s%s%s    %s", size, pct, m->group ? groups[m->group] : "Folder", clean, extra, name);
 }
 
 static void map_view(void) {
@@ -1630,6 +1740,7 @@ static void map_view(void) {
     bool wide = app.win.x > 990;
     Tab *tab = active_tab();
     int action = 0;
+    bool clean_here = false;
     uint32_t open_idx = TREE_NONE;
     bare_row(.width = BARE_GROW, .align = BARE_CENTER, .gap = 5, .pad = {2,12,5,12}) {
         if (ui_icon_button(BARE_ID("map_up"), IC_UP, root->parent != TREE_NONE || !path_is_root(T.map_dir), "Up (Backspace)").clicked)
@@ -1638,6 +1749,7 @@ static void map_view(void) {
         if (ui_button(BARE_ID("map_zoom"), IC_SEARCH, "Zoom", T.pick_idx != TREE_NONE, false).clicked) action = UC_MAP_ZOOM;
         if (ui_button(BARE_ID("map_open"), IC_OPEN, "Show in folder", true, false).clicked) action = UC_MAP_REVEAL;
         bare_box(.width = BARE_GROW);
+        if (ui_button(BARE_ID("map_clean"), IC_DELETE, "Space to clean", true, T.clean_on).clicked) action = UC_MAP_CLEAN;
         if (ui_button(BARE_ID("map_files_toggle"), T.file_view ? IC_TILES : IC_LIST,
                       T.file_view ? "Tree" : "Files", T.snap->file_count > 0, T.file_view).clicked) action = UC_MAP_FILES;
         if (!T.file_view) {
@@ -1710,6 +1822,34 @@ static void map_view(void) {
                 }
                 bare_box(.width = 10, .height = 10, .radius = 3, .color = group_swatch(g));
                 small(groups[g], T.filter == g ? L.text : L.muted);
+            }
+        }
+    }
+    if (T.clean_on) {
+        bare_row(.id = BARE_ID("map_clean_bar"), .width = BARE_GROW, .gap = 10, .align = BARE_CENTER, .pad = {0,16,7,16}) {
+            CleanPoll p = { 0 };
+            if (T.clean) clean_run_poll(T.clean, &p);
+            if (p.state != CLEAN_IDLE || !T.clean_dir) {
+                small("Conqueror looks for space to clean...", L.accent);
+                bare_wake_in(0.2f);
+            } else if (T.clean_res == CLEAN_RES_NOT_FOUND) {
+                small("The cleaner program is not there. Install Conqueror again.", L.warn);
+            } else if (T.clean_res != CLEAN_RES_OK) {
+                small("Conqueror could not find the space to clean in this folder.", L.warn);
+            } else if (clean_shown()) {
+                char safe[48], review[48];
+                uint64_t here = T.cmap.bytes[T.zoom_idx];
+                fmt_size(safe, sizeof safe, T.cmap.safe);
+                fmt_size(review, sizeof review, T.cmap.review);
+                bare_box(.width = 10, .height = 10, .radius = 3, .color = L.good);
+                snprintf(line, sizeof line, "Safe to clean: %s", safe);
+                small(line, L.text);
+                bare_box(.width = 10, .height = 10, .radius = 3, .color = L.warn);
+                snprintf(line, sizeof line, "Review first: %s", review);
+                small(line, L.text);
+                if (cleanmap_kind(&T.cmap, T.snap, T.zoom_idx)) small("This folder is one of these items.", L.muted);
+                bare_box(.width = BARE_GROW);
+                if (ui_button(BARE_ID("map_clean_go"), IC_DELETE, "Open Clean here", here > 0, false).clicked) clean_here = true;
             }
         }
     }
@@ -1808,6 +1948,8 @@ static void map_view(void) {
                 }
                 map_tile(&T.tiles[i], &gctx, has_tags);
             }
+            if (clean_shown())
+                for (int i = 0; i < T.ntile; i++) clean_tile(&T.tiles[i]);
             map_drag(hot >= 0 ? T.tiles[hot].idx : TREE_NONE, BARE_ID("map_area"), s);
             if (ui_dnd_active()) hot = drop;
             if (hot >= 0 && !ui_dnd_swallow() && !ui_dnd_active()) {
@@ -1856,7 +1998,12 @@ static void map_view(void) {
         }
     }
     if (L.liquid) bare_box(.height = 66);   /* clear the floating dock */
-    if (open_idx != TREE_NONE) map_activate(open_idx);
+    if (clean_here) {
+        wchar_t *folder = treecache_node_path_dup(T.snap, T.zoom_idx);
+        const wchar_t *one[] = { folder };
+        if (folder) ui_cmd_on(UC_CLEAN, tab, one, 1);
+        free(folder);
+    } else if (open_idx != TREE_NONE) map_activate(open_idx);
     else if (action) ui_cmd(action, tab);
 }
 
@@ -2031,10 +2178,14 @@ bool ui_tools_run(int id, Tab *t, const wchar_t *a, const wchar_t *b) {
     case UC_COMPARE: return a && b && ui_tools_compare(t, a, b);
     case UC_DUPLICATES: return a && ui_tools_dupes(t, a);
     case UC_DISKMAP: return a && ui_tools_map(t, a);
-    case UC_MAP_FILES: case UC_MAP_LESS: case UC_MAP_MORE:
+    case UC_MAP_FILES: case UC_MAP_LESS: case UC_MAP_MORE: case UC_MAP_CLEAN:
     case UC_MAP_UP: case UC_MAP_RESET: case UC_MAP_REVEAL: case UC_MAP_ZOOM: case UC_MAP_SCAN:
         if (T.tool != TOOL_MAP || !t || t->uid != T.tab) return false;
-        if (id == UC_MAP_SCAN) run_map();
+        if (id == UC_MAP_SCAN) {
+            free(T.clean_dir);   /* scan for the space to clean again too */
+            T.clean_dir = NULL;
+            run_map();
+        }
         else if (!T.snap) return false;
         else map_action(id);
         return true;

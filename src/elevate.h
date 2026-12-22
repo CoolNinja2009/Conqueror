@@ -26,9 +26,9 @@ typedef struct ElevJob {
     ElevOp op;
     ElevHow how;              /* copy, move: when the name is taken */
     wchar_t *target;          /* copy, move: the folder; rename: the new name; clean: the pipe name; else NULL */
-    bool review;              /* clean: the list has items of the group "review" */
     wchar_t **paths;
     int count;
+    bool review;              /* clean: the list has items of the group "review" */
 } ElevJob;
 
 /* The parameters for the helper (after its own name), from malloc. NULL when the job is not valid (no items, a

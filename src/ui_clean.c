@@ -34,6 +34,7 @@
 #include "ui_commands.h"
 #include "ui_rules.h"
 #include "util.h"
+#include "plat/plat_ui.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1517,16 +1518,18 @@ static void space_bar(void) {
     clean_run_unlock(C.run);
     if (total == 0 || np == 0) return;
     const BareColor *pc = bar_colors();
-    float bw = (U.list_w > 200 ? U.list_w : 900) - 24;
     bare_column(.width = BARE_GROW, .gap = 5, .pad = { 0, 14, 6, 14 }, .a11y = { .role = BARE_ROLE_GROUP, .label = "Space by heading" }) {
-        bare_row(.width = bw, .height = 8, .radius = 4, .clip = true, .color = L.field) {
-            for (int i = 0; i < np; i++) {
+        bare_stack(.id = BARE_ID("cl_bars"), .width = BARE_GROW, .height = 8, .radius = 4, .clip = true, .color = L.field) {
+            float bw = bare_this().rect.w, x = 0;   /* absolute parts: they never make the page wider */
+            for (int i = 0; i < np && bw > 0; i++) {
                 float w = bw * (float)((double)size[i] / (double)total);
                 if (w < 2) w = 2;
-                if (bare_box(.id = BARE_IDI("cl_bar", (uint32_t)i), .width = w, .height = 8, .color = pc[i % 8]).clicked) go = cat[i];
+                if (bare_box(.id = BARE_IDI("cl_bar", (uint32_t)i), .position = BARE_ABSOLUTE, .x = x, .y = 0, .width = w,
+                             .height = 8, .color = pc[i % 8]).clicked) go = cat[i];
+                x += w;
             }
         }
-        bare_row(.width = BARE_GROW, .gap = 14, .clip = true, .align = BARE_CENTER) {
+        bare_row(.width = BARE_GROW, .gap = 14, .scroll = BARE_SCROLL_X, .align = BARE_CENTER) {   /* never wider than the page */
             for (int i = 0; i < np; i++) {
                 char sz[32], lab[220];
                 fmt_size(sz, sizeof sz, size[i]);

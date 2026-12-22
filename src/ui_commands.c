@@ -191,6 +191,7 @@ static const CmdDef table[] = {
     { UC_VIEW_DETAILS, "view", "details", "View as details", "Shows the items as rows with columns.", "", IC_LIST, 0, { { 0 } }, 0 },
     { UC_VIEW_LIST, "view", "list", "View as list", "Shows the items as a compact list.", "", IC_LIST, 0, { { 0 } }, 0 },
     { UC_MAP_FILES, "tree", "files", "Tree: toggle file list", "Switch between the map and files by size.", "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_MAP_CLEAN, "tree", "clean", "Tree: space to clean", "Mark the items that Clean can remove.", "", IC_DELETE, 0, { { 0 } }, 0 },
     { UC_MAP_LESS, "tree", "less", "Tree: fewer levels", "Show fewer folder levels.", "", IC_TILES, 0, { { 0 } }, 0 },
     { UC_MAP_MORE, "tree", "more", "Tree: more levels", "Show more folder levels.", "", IC_TILES, 0, { { 0 } }, 0 },
     { UC_MAP_UP, "tree", "up", "Tree: up one level", "Show the parent folder.", "", IC_UP, 0, { { 0 } }, 0 },
@@ -1545,7 +1546,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_VIEW_DETAILS: t->tree_bypass = false; views_set_mode(t, VIEW_DETAILS); break;
     case UC_VIEW_LIST: t->tree_bypass = false; views_set_mode(t, VIEW_LIST); break;
     case UC_VIEW_CONTENT: t->tree_bypass = false; views_set_mode(t, VIEW_CONTENT); break;
-    case UC_MAP_FILES: case UC_MAP_LESS: case UC_MAP_MORE:
+    case UC_MAP_FILES: case UC_MAP_LESS: case UC_MAP_MORE: case UC_MAP_CLEAN:
     case UC_MAP_UP: case UC_MAP_RESET: case UC_MAP_ZOOM: case UC_MAP_REVEAL: case UC_MAP_SCAN:
         return ui_tools_run(id, t, NULL, NULL);
     case UC_VIEW_TREE:

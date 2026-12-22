@@ -296,7 +296,6 @@ static void nexus_storage(Tab *t, Drive *drives, int dn) {
         snprintf(available, sizeof available, "%s free", free_size);
         bare_column(.width = BARE_GROW, .padding = 10, .gap = 5, .radius = 12, .color = L.card,
                     .align = BARE_CENTER, .border = 1, .border_color = L.hairline) {
-            bare_text("STORAGE ORBIT", .font = app.font, .size = 11, .letter_spacing = 1.4f, .color = L.muted);
             bare_stack(.width = 116, .height = 116, .align = BARE_CENTER, .image = orbit_ring(0, used)) {
                 bare_column(.align = BARE_CENTER, .gap = 2) {
                     bare_text(pct, .font = app.display, .size = 23, .color = L.text);
