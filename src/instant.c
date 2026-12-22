@@ -1285,24 +1285,35 @@ static void drop_old(const wchar_t *state_dir, uint64_t id) {
         plat_time_now() - s.when > 7ull * 24 * 3600 * PLAT_FILETIME_PER_SECOND) instant_forget(state_dir, id);
 }
 
+/* The setup program asks for the end. An old request, from a setup that did not end well, does not count. */
+static bool wants_end(const wchar_t *path) {
+    PlatStat st;
+    if (!plat_stat(path, &st)) return false;
+    if (plat_time_now() - st.written < 60ull * PLAT_FILETIME_PER_SECOND) return true;
+    plat_delete_file(path);
+    return false;
+}
+
 int instant_serve(const wchar_t *state_dir, const InstantOptions *o) {
     static const InstantOptions plain = { 0 };
     if (!o) o = &plain;
     wchar_t *dir = job_path_new(state_dir, 0, NULL), *lock_path = job_path_new(state_dir, 0, L"lock");
-    wchar_t *args = malloc(PATH_CAP * sizeof *args);
+    wchar_t *end_path = job_path_new(state_dir, 0, L"end"), *args = malloc(PATH_CAP * sizeof *args);
     int an = 0;
-    if (!dir || !lock_path || !args || !folder_ready(dir) || !helper_args(args, PATH_CAP, &an, state_dir)) {
+    if (!dir || !lock_path || !end_path || !args || !folder_ready(dir) || !helper_args(args, PATH_CAP, &an, state_dir)) {
         free(dir);
         free(lock_path);
+        free(end_path);
         free(args);
         return 1;
     }
     Job *jobs = NULL;
     void *lock = NULL;
     uint64_t ids[256], idle = plat_ticks_ms();
-    bool signed_in = false;
+    int signed_in = -1;                              /* not known: an earlier helper could leave the entry behind */
+    bool quit = false;
     /* The lock is free for a short time at the end. A job that Conqueror wrote then is found by the look after it. */
-    for (int last = 0; last < 2; last++) {
+    for (int last = 0; last < 2 && !quit; last++) {
         lock = plat_instant_lock(lock_path);
         if (!lock) break;
         for (bool first = true;; first = false) {
@@ -1314,7 +1325,7 @@ int instant_serve(const wchar_t *state_dir, const InstantOptions *o) {
                 else if (!j && first) drop_old(state_dir, ids[i]);
                 if (j && !plat_atomic_get(&j->stop) && wants_stop(state_dir, j->id)) plat_atomic_set(&j->stop, 1);
             }
-            bool quit = o->quit && plat_atomic_get(o->quit);
+            quit = quit || (o->quit && plat_atomic_get(o->quit)) || wants_end(end_path);
             for (Job **at = &jobs; *at;) {
                 Job *j = *at;
                 if (quit) plat_atomic_set(&j->quit, 1);
@@ -1322,19 +1333,78 @@ int instant_serve(const wchar_t *state_dir, const InstantOptions *o) {
                 status_write(j);
                 at = &j->link;
             }
-            if (o->exe && (jobs != NULL) != signed_in && !quit) {
-                signed_in = jobs != NULL;
-                plat_instant_at_sign_in(o->exe, args, signed_in);
+            int need = jobs != NULL || (quit && instant_unended(state_dir) > 0);
+            if (o->exe && need != signed_in) {
+                signed_in = need;
+                plat_instant_at_sign_in(o->exe, args, need);
             }
             if (jobs || plat_instant_in_use()) idle = plat_ticks_ms();
             if (!jobs && (quit || last || plat_ticks_ms() - idle >= (o->idle_ms ? o->idle_ms : 3000))) break;
             plat_sleep(last || quit ? 20 : 100);
         }
         plat_instant_unlock(lock);
-        if (o->quit && plat_atomic_get(o->quit)) break;
     }
     free(dir);
     free(lock_path);
+    free(end_path);
     free(args);
     return 0;
+}
+
+/* ---- for the setup program ------------------------------------------------------------------------------------------- */
+
+int instant_unended(const wchar_t *state_dir) {
+    uint64_t ids[256];
+    int n = instant_jobs(state_dir, ids, countof(ids)), left = 0;
+    InstantStatus s;
+    for (int i = 0; i < n; i++) left += !instant_status(state_dir, ids[i], &s) || !instant_ended(s.state);
+    return left;
+}
+
+bool instant_end_helper(const wchar_t *state_dir, uint32_t wait_ms) {
+    wchar_t *dir = job_path_new(state_dir, 0, NULL), *lock_path = job_path_new(state_dir, 0, L"lock");
+    wchar_t *end_path = job_path_new(state_dir, 0, L"end");
+    bool ended = dir && plat_attrs(dir) == PLAT_ATTR_INVALID;       /* no job was ever here */
+    if (!ended && dir && lock_path && end_path) {
+        uint64_t stop = plat_ticks_ms() + wait_ms;
+        bool asked = false;
+        for (;; plat_sleep(50)) {
+            void *lock = plat_instant_lock(lock_path);
+            if (lock) { plat_instant_unlock(lock); ended = true; }
+            if (ended || plat_ticks_ms() >= stop) break;
+            if (asked) continue;
+            PlatFile *f = plat_file_open(end_path, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS | PLAT_SHARE_ALL);
+            if (f) plat_file_close(f);
+            asked = f != NULL;
+        }
+        if (asked) plat_delete_file(end_path);
+    }
+    free(dir);
+    free(lock_path);
+    free(end_path);
+    return ended;
+}
+
+typedef struct Serving { const wchar_t *state_dir; InstantOptions o; } Serving;
+static unsigned serve_all(void *a) { Serving *s = a; return (unsigned)instant_serve(s->state_dir, &s->o); }
+
+int instant_stop_all(const wchar_t *state_dir, const InstantOptions *o, uint32_t wait_ms) {
+    uint64_t ids[256], end = plat_ticks_ms() + wait_ms;
+    PlatAtomic quit = { 0 };
+    Serving s = { .state_dir = state_dir };
+    if (o) s.o = *o;
+    s.o.quit = &quit;
+    s.o.idle_ms = 200;
+    InstantStatus st;
+    int n = instant_jobs(state_dir, ids, countof(ids)), left;
+    for (int i = 0; i < n; i++)
+        if (!instant_status(state_dir, ids[i], &st) || !instant_ended(st.state)) instant_stop(state_dir, ids[i]);
+    while ((left = instant_unended(state_dir)) > 0 && plat_ticks_ms() < end) {
+        PlatThread *t = plat_thread_start(serve_all, &s);           /* it ends at once when a helper runs: that one does the work */
+        if (!t) break;
+        while (!plat_thread_join(t, 50)) if (plat_ticks_ms() >= end) plat_atomic_set(&quit, 1);
+        plat_thread_free(t);
+        plat_sleep(50);
+    }
+    return left;
 }

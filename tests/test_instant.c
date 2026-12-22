@@ -407,6 +407,37 @@ static int script(int argc) {
     return 2;
 }
 
+TEST(the_setup_can_end_it) {
+    tree();
+    fx_dir(L"out");
+    CHECK(instant_unended(state) == 0 && instant_stop_all(state, NULL, 1000) == 0);
+    CHECK(instant_end_helper(state, 100));                   /* no helper runs */
+    const wchar_t *top = L"src\\trip";
+    uint64_t id = submit(&top, 1, L"out");
+    CHECK(id != 0 && instant_unended(state) == 1);
+    Serve s;
+    serve_start(&s, 1500);
+    until(id, INSTANT_COPYING, 10000);
+    CHECK(waits(L"out\\trip\\day 1\\clip.mp4"));
+    CHECK(instant_end_helper(state, 20000));                 /* an update: the job stays */
+    serve_end(&s, false);
+    CHECK(instant_unended(state) == 1);
+    CHECK(!there(L"state\\instant\\end"));
+    serve_start(&s, 1500);                                   /* the next helper continues */
+    plat_sleep(500);
+    CHECK(instant_stop_all(state, NULL, 20000) == 0);        /* a removal, while a helper runs */
+    serve_end(&s, false);
+    CHECK(instant_unended(state) == 0 && ended_as(id, INSTANT_STOPPED));
+    CHECK(!waits(L"out\\trip\\day 1\\clip.mp4"));
+    CHECK(!there(L"out\\trip\\day 1\\clip.mp4") || made(L"out\\trip\\day 1\\clip.mp4", 3, 6 * KB * KB + 3));
+    CHECK(made(L"src\\trip\\day 1\\clip.mp4", 3, 6 * KB * KB + 3));
+
+    fx_dir(L"out2");
+    id = submit(&top, 1, L"out2");
+    CHECK(id != 0 && instant_stop_all(state, NULL, 20000) == 0);   /* a removal without a helper */
+    CHECK(ended_as(id, INSTANT_STOPPED) && !waits(L"out2\\trip\\a.jpg"));
+}
+
 int main(int argc, char **argv) {
     if (argc > 2 && (!strcmp(argv[1], "--submit") || !strcmp(argv[1], "--status"))) return script(argc);
     if (argc == 5) {                          /* the other program */
@@ -432,13 +463,15 @@ int main(int argc, char **argv) {
     static void (*const all[])(void) = { finds_the_items, folder_is_ready_at_once, loose_files_leave_the_others_alone,
                                          continues_after_an_end_of_the_helper, stop_keeps_only_complete_files,
                                          changes_of_the_source_and_the_target, the_source_gets_a_new_name, a_program_keeps_a_file_open,
+                                         the_setup_can_end_it,
 #ifndef _WIN32
                                          the_linux_cases,
 #endif
     };
     static const char *const names[] = { "finds_the_items", "folder_is_ready_at_once", "loose_files_leave_the_others_alone",
                                          "continues_after_an_end_of_the_helper", "stop_keeps_only_complete_files",
-                                         "changes_of_the_source_and_the_target", "the_source_gets_a_new_name", "a_program_keeps_a_file_open", "the_linux_cases" };
+                                         "changes_of_the_source_and_the_target", "the_source_gets_a_new_name", "a_program_keeps_a_file_open",
+                                         "the_setup_can_end_it", "the_linux_cases" };
     for (int i = 0; i < countof(all); i++) {
         if (argc == 2 && strcmp(argv[1], names[i])) continue;
         broken = false;

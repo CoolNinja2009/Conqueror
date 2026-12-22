@@ -448,7 +448,11 @@ static PlatErr part_need(PlatInstant *p, uint32_t item, Part *q, uint64_t off, u
 
 static mode_t virt_mode(PlatInstant *p, uint32_t item) {
     Virt *v = &p->v[item];
-    if (!v->mode) v->mode = source_mode(p, item, 0644) | S_IFREG;
+    if (!v->mode) {
+        mode_t m = source_mode(p, item, 0);
+        if (!m) return 0644 | S_IFREG;               /* the drive of the source is away: ask again later */
+        v->mode = m | S_IFREG;
+    }
     return v->mode;
 }
 
@@ -1845,6 +1849,7 @@ PlatErr plat_instant_renew(PlatInstant *p, uint32_t item, const PlatInstantItem 
 PlatErr plat_instant_settle(PlatInstant *p) {
     if (plat_instant_left(p, NULL, 0) != 0 || !unmount_now(p)) return PLAT_ERR_BUSY;
     parts_remove(p);
+    syncfs(p->base);                                 /* the user can now erase the source: also the names must be on the disk */
     p->settled = true;
     return PLAT_ERR_SUCCESS;
 }

@@ -12,6 +12,8 @@
  *   moves    items that a program moved before they were complete (Linux)
  *   stop     a request of Conqueror to stop
  *
+ * The file <state folder>/instant/end asks the helper itself to end (instant_end_helper).
+ *
  * Any problem that instant_scan finds makes an ordinary copy of the job. All code here is portable: the part that the
  * system does is in plat/plat_instant.h. */
 #ifndef CONQUEROR_INSTANT_H
@@ -89,5 +91,16 @@ typedef struct InstantOptions {
 } InstantOptions;
 /* Does the jobs in state_dir until none is left. Returns at once when another helper works on this folder. */
 int instant_serve(const wchar_t *state_dir, const InstantOptions *o);
+
+/* ---- for the setup program ---------------------------------------------------------------------------------------- */
+
+/* The number of jobs that have not ended. */
+int  instant_unended(const wchar_t *state_dir);
+/* Ends the helper, so that its program file can be replaced. The jobs continue when a helper starts again, and until then
+ * no program can open the files that have no bytes. False when the helper still runs after wait_ms. */
+bool instant_end_helper(const wchar_t *state_dir, uint32_t wait_ms);
+/* Stops all jobs and does the work of the stop. The complete files stay. Returns the number of jobs that could not end in
+ * wait_ms, for example because the drive of the target is away. */
+int  instant_stop_all(const wchar_t *state_dir, const InstantOptions *o, uint32_t wait_ms);
 
 #endif

@@ -184,6 +184,41 @@ FunctionEnd
 !insertmacro WAIT_FOR_CLOSE ""
 !insertmacro WAIT_FOR_CLOSE "un."
 
+; ConquerorInstant.exe does the copies of instant files, also after Conqueror closes (docs/plans/m22-instant-files.md).
+; It ends here, so that its file can be replaced or removed. A copy that is not complete continues when it starts again.
+!macro END_INSTANT
+  ${If} ${FileExists} "$INSTDIR\ConquerorInstant.exe"
+    ExecWait '"$INSTDIR\ConquerorInstant.exe" --state "$LOCALAPPDATA\${APP}" --quit'
+    StrCpy $R8 0
+    ${Do}   ; the process is there for a moment after its work
+      ClearErrors
+      FileOpen $R9 "$INSTDIR\ConquerorInstant.exe" a
+      ${IfNot} ${Errors}
+        FileClose $R9
+        ${ExitDo}
+      ${EndIf}
+      Sleep 100
+      IntOp $R8 $R8 + 1
+    ${LoopUntil} $R8 >= 50
+    ClearErrors
+  ${EndIf}
+!macroend
+
+; An uninstall stops the copies. The complete files stay. A file without its bytes would never open again.
+!macro STOP_INSTANT
+  ${If} ${FileExists} "$INSTDIR\ConquerorInstant.exe"
+    ExecWait '"$INSTDIR\ConquerorInstant.exe" --state "$LOCALAPPDATA\${APP}" --jobs' $R9
+    ${If} $R9 > 0
+      MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "${APP} is still copying files. If you remove it now, the copy stops. Finished files stay, and the originals don't change." /SD IDOK IDOK +2
+      Abort "${APP} wasn't removed."
+      ExecWait '"$INSTDIR\ConquerorInstant.exe" --state "$LOCALAPPDATA\${APP}" --stop-all' $R9
+      ${If} $R9 > 0
+        MessageBox MB_OK|MB_ICONINFORMATION "One copy couldn't be stopped because its drive isn't connected. Delete its unfinished files there, then copy them again." /SD IDOK
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 ; $R0 = 1 when the "goz" Windows service is registered, else 0. Asks the service manager only: no rights needed.
 !macro GOZ_SERVICE_INSTALLED prefix
 Function ${prefix}GozServiceInstalled
@@ -355,6 +390,7 @@ Section "${APP}" SecApp
   ${If} ${FileExists} "$INSTDIR\ConquerorOpen.exe"
     ExecWait '"$INSTDIR\ConquerorOpen.exe" --quit'
   ${EndIf}
+  !insertmacro END_INSTANT
   ${If} ${FileExists} "$INSTDIR\${UNINSTALLER}"
     ExecWait '"$INSTDIR\${UNINSTALLER}" /S /UPDATE _?=$INSTDIR'
   ${EndIf}
@@ -422,6 +458,9 @@ SectionEnd
 ; stops at once. Before an update, SecApp stopped it.
 Section "-Start the helper"
   Exec '"$INSTDIR\ConquerorOpen.exe" --background'
+  ${If} ${FileExists} "$LOCALAPPDATA\${APP}\instant\*.*"   ; a copy that was not complete before an update
+    Exec '"$INSTDIR\ConquerorInstant.exe" --state "$LOCALAPPDATA\${APP}"'
+  ${EndIf}
 SectionEnd
 
 Function PreselectFolders
@@ -621,6 +660,10 @@ Section "Uninstall"
   ${IfNot} ${Errors}
     StrCpy $R5 1
   ${EndIf}
+  ${If} $R5 == 0
+    !insertmacro STOP_INSTANT
+  ${EndIf}
+  !insertmacro END_INSTANT
   ${If} ${FileExists} "$INSTDIR\ConquerorOpen.exe"
     ExecWait '"$INSTDIR\ConquerorOpen.exe" --quit'
     ${If} $R5 == 0
