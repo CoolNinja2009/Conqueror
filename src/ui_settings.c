@@ -269,13 +269,13 @@ static void playback(void) {
     heading("Playback");
     CARD() {
         static const char *const players[] = { "mpv", "VLC" };
-        int p = choice("set_player", "Play videos and music in", "The other player is used when this one is missing.",
+        int p = !player_has_vlc() ? -1 : choice("set_player", "Play videos and music in", "The other player is used when this one is missing.",
                        players, 2, player_preferred() == PLAYER_VLC);
         if (p >= 0) player_set_preferred(p ? PLAYER_VLC : PLAYER_MPV);
-        divider();
+        if (player_has_vlc()) divider();
         bool offer = player_offer_on();
         if (toggle(BARE_ID("set_offer"), "Offer to install a player",
-                   "When no player is found, offer mpv or VLC in one click.", offer, true))
+                   "When no player is found, offer " W_PLAYERS " in one click.", offer, true))
             db_set_text("player.offer", offer ? "off" : "on");
         divider();
         bool covers = covers_enabled();

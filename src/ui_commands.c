@@ -280,7 +280,7 @@ static const CmdDef table[] = {
     { UC_ICON_TEAL, "icon", "teal", "App icon: teal", "Shows the teal app icon.", "", IC_COLOR, 0, { { 0 } }, 0 },
 
     /* video */
-    { UC_PLAY, "play", NULL, "Play or resume the video", "Plays the selected video from where you stopped, in mpv or VLC.", "", IC_PLAY, SEL,
+    { UC_PLAY, "play", NULL, "Play or resume the video", "Plays the selected video from where you stopped, in " W_PLAYERS ".", "", IC_PLAY, SEL,
       { { "player", CMD_ARG_CHOICE, true, false, player_choices } }, 1 },
     { UC_PLAY_OVER, "play", "over", "Start the video over", "Plays the selected video from the start.", "", IC_START_OVER, SEL, { { 0 } }, 0 },
     { UC_PRIVATE, "private", NULL, "Private playback: on or off", "Sets whether new videos are kept out of Continue watching.", "", IC_PLAY, 0,
@@ -679,7 +679,8 @@ bool ui_cmd_here(int id) {
     (void)id;
     return true;
 #else
-    return id != UC_MORE && id != UC_PROMPT && id != UC_SHARE && id != UC_VERSIONS && id != UC_KEEP && id != UC_FREE;
+    return id != UC_MORE && id != UC_PROMPT && id != UC_SHARE && id != UC_VERSIONS && id != UC_KEEP && id != UC_FREE &&
+           id != UC_PLAYER_VLC;
 #endif
 }
 

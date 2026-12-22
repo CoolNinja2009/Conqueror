@@ -332,7 +332,7 @@ endif()
 # Conqueror Player (src/play): libmpv with controls drawn by Bare. It loads libmpv-2.dll at run time from next to
 # itself, so it builds without it; SPLORER_LIBMPV_DIR (a folder with libmpv-2.dll, such as shinchiro's
 # mpv-dev-x86_64 build) is copied next to it, and the installer ships it.
-add_executable(ConquerorPlayer WIN32 src/play/play.c src/play/ui.c src/play/mpvlib.c src/play/thumbs.c src/play/opts.c src/app.rc)
+add_executable(ConquerorPlayer WIN32 src/play/play.c src/play/ui.c src/play/mpvlib.c src/play/thumbs.c src/play/opts.c src/play/picture.c src/app.rc)
 target_compile_options(ConquerorPlayer PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorPlayer PRIVATE conqueror_plat bare)
 # The executable icon is tracked. The optional in-app artwork is generated locally.

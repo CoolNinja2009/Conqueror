@@ -492,7 +492,7 @@ static void finish(void) {
             static wchar_t url[1200];
             w_from_u8(url, countof(url), J.text, -1);
             PlayerResult pr = player_play(url, 0, (PlayerKind)J.player);
-            if (pr == PLAYER_MISSING) app_toast("Install mpv or VLC to play a video from another computer.");
+            if (pr == PLAYER_MISSING) app_toast("Install " W_PLAYERS " to play a video from another computer.");
             else if (pr != PLAYER_STARTED) app_toast("The player couldn't start");
         }
         break;

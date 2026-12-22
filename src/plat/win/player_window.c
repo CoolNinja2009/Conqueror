@@ -566,6 +566,8 @@ void plat_playwin_hide_cursor(bool hide) {
     if (hide) SetCursor(NULL);
 }
 
+void plat_playwin_keep_awake(bool on) { (void)on; }
+
 bool plat_playwin_mouse_inside(void) {
     POINT cp;
     GetCursorPos(&cp);

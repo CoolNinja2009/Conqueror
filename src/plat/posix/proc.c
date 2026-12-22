@@ -584,6 +584,31 @@ PlatLib *plat_lib_open(const PlatChar *path, uint32_t flags) {
     free(p);
     return l;
 }
+/* Without a load: a library such as libmpv brings more than one hundred others. The cache of the linker has the names. */
+bool plat_lib_present(const PlatChar *name) {
+    static const char *const dirs[] = { "/usr/lib", "/usr/lib64", "/usr/local/lib", "/lib", "/lib64" };
+    char *n = px_u8(name), p[PATH_MAX];
+    bool there = false;
+    for (size_t i = 0; n && !there && i < sizeof dirs / sizeof *dirs; i++) {
+        snprintf(p, sizeof p, "%s/%s", dirs[i], n);
+        there = access(p, R_OK) == 0;
+    }
+    FILE *f = n && !there ? fopen("/etc/ld.so.cache", "rb") : NULL;
+    if (f) {
+        char b[65536 + 256];
+        size_t have = 0, k = strlen(n) + 1, got;
+        while (!there && (got = fread(b + have, 1, sizeof b - have, f)) > 0) {
+            have += got;
+            there = memmem(b, have, n, k) != NULL;
+            size_t keep = have < k ? have : k;
+            memmove(b, b + have - keep, keep);
+            have = keep;
+        }
+        fclose(f);
+    }
+    free(n);
+    return there;
+}
 void *plat_lib_symbol(PlatLib *l, const char *name) {
     void *s = l ? dlsym(l->h, name) : NULL;
     if (!s) px_fail(PLAT_ERR_PROC_NOT_FOUND);

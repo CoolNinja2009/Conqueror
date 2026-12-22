@@ -8,9 +8,15 @@
 
 MpvLib M;
 
+#ifdef _WIN32
+#define LIBMPV L"libmpv-2.dll"
+#else
+#define LIBMPV L"libmpv.so.2"
+#endif
+
 static PlatLib *try_dir(const wchar_t *dir) {
     wchar_t dll[PLAT_PATH_MAX * 2];
-    if (_snwprintf(dll, PLAT_PATH_MAX * 2, L"%ls" PLAT_SEPW L"libmpv-2.dll", dir) < 0) return NULL;
+    if (_snwprintf(dll, PLAT_PATH_MAX * 2, L"%ls" PLAT_SEPW LIBMPV, dir) < 0) return NULL;
     if (plat_attrs(dll) == PLAT_ATTR_INVALID) return NULL;
     return plat_lib_open(dll, PLAT_LIB_DLL_DIR | PLAT_LIB_DEFAULT);
 }
@@ -30,10 +36,16 @@ static bool load_dir(const wchar_t *dir) {
             here[PLAT_PATH_MAX * 2 + 7] = 0;
             lib = try_dir(here);
         }
+#ifndef _WIN32
+        if (!lib) lib = plat_lib_open(LIBMPV, 0);
+#endif
     }
     if (!lib) return false;
 #define LOAD(r, n, a) if (!(M.n = (r (*) a)(void (*)(void))plat_lib_symbol(lib, #n))) return false;
     MPVLIB_FUNCS(LOAD)
+#undef LOAD
+#define LOAD(r, n, a) M.n = (r (*) a)(void (*)(void))plat_lib_symbol(lib, #n);
+    MPVLIB_RENDER_FUNCS(LOAD)
 #undef LOAD
     return M.mpv_client_api_version() >= MPV_MAKE_VERSION(2, 0);
 }

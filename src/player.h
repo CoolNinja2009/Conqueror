@@ -44,6 +44,8 @@ typedef enum PlayerKind {
 bool player_find_mpv(wchar_t *out, int cap);
 /* Saves path as the mpv executable to use (player.mpv). False if it isn't a Windows executable. */
 bool player_set_mpv(const wchar_t *path);
+/* True when this version of Conqueror has the VLC helper (always on Windows). Without it, no text offers VLC. */
+bool player_has_vlc(void);
 /* ConquerorVLC.exe and the folder with libvlc.dll, or false. */
 bool player_find_vlc(wchar_t *helper, int hcap, wchar_t *vlc_dir, int dcap);
 bool player_available(PlayerKind k);        /* PLAYER_MPV or PLAYER_VLC; cheap enough to ask every frame */

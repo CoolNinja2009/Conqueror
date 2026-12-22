@@ -55,6 +55,10 @@ bool player_find_mpv(wchar_t *out, int cap) {
     wchar_t exe[PLAT_PATH_MAX * 2], dir[PLAT_PATH_MAX * 2];
     if (plat_exe_path(exe, countof(exe)) > 0 && path_parent(exe, dir, countof(dir))) {
         /* our own player (libmpv in a Conqueror window), when it was installed with its libmpv */
+#ifndef _WIN32
+        /* the packages of the system bring libmpv */
+        if (path_join(out, cap, dir, L"ConquerorPlayer") && is_file(out) && plat_lib_present(L"libmpv.so.2")) return true;
+#endif
         wchar_t dll[PLAT_PATH_MAX * 2];
         if (path_join(out, cap, dir, L"ConquerorPlayer" PLAT_EXE) && is_file(out) &&
             ((path_join(dll, countof(dll), dir, L"libmpv-2.dll") && is_file(dll)) ||
@@ -105,6 +109,16 @@ static bool app_dir(wchar_t *dir, int cap) {
 static bool has_libvlc(const wchar_t *dir) {
     wchar_t dll[WATCH_PATH];
     return dir[0] && path_join(dll, WATCH_PATH, dir, L"libvlc.dll") && is_file(dll);
+}
+
+bool player_has_vlc(void) {
+#ifdef _WIN32
+    return true;
+#else
+    wchar_t dir[WATCH_PATH], helper[WATCH_PATH];
+    return plat_env_get(L"CONQUEROR_VLC_HELPER", helper, WATCH_PATH) > 0 ||
+           (app_dir(dir, WATCH_PATH) && path_join(helper, WATCH_PATH, dir, L"ConquerorVLC") && is_file(helper));
+#endif
 }
 
 bool player_find_vlc(wchar_t *helper, int hcap, wchar_t *vlc_dir, int dcap) {

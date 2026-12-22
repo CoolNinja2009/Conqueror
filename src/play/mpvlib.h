@@ -1,4 +1,4 @@
-/* mpvlib.h: libmpv-2.dll, loaded at run time (third_party/mpv/client.h for the types). Every call goes through M. */
+/* mpvlib.h: libmpv (libmpv-2.dll, libmpv.so.2), loaded at run time (third_party/mpv/client.h for the types). Every call goes through M. */
 #ifndef PLAY_MPVLIB_H
 #define PLAY_MPVLIB_H
 
@@ -30,11 +30,23 @@
     X(void, mpv_wakeup, (mpv_handle *)) \
     X(void, mpv_set_wakeup_callback, (mpv_handle *, void (*)(void *), void *))
 
+/* Only for picture.c: a libmpv without them is no error. */
+struct mpv_render_context;
+struct mpv_render_param;
+#define MPVLIB_RENDER_FUNCS(X) \
+    X(int, mpv_render_context_create, (struct mpv_render_context **, mpv_handle *, struct mpv_render_param *)) \
+    X(void, mpv_render_context_set_update_callback, (struct mpv_render_context *, void (*)(void *), void *)) \
+    X(uint64_t, mpv_render_context_update, (struct mpv_render_context *)) \
+    X(int, mpv_render_context_render, (struct mpv_render_context *, struct mpv_render_param *)) \
+    X(void, mpv_render_context_report_swap, (struct mpv_render_context *)) \
+    X(void, mpv_render_context_free, (struct mpv_render_context *))
+
 #define MPVLIB_DECLARE(r, n, a) r (*n) a;
-typedef struct MpvLib { MPVLIB_FUNCS(MPVLIB_DECLARE) } MpvLib;
+typedef struct MpvLib { MPVLIB_FUNCS(MPVLIB_DECLARE) MPVLIB_RENDER_FUNCS(MPVLIB_DECLARE) } MpvLib;
 extern MpvLib M;
 
-/* Loads libmpv-2.dll from dir (NULL: next to this exe, then its mpv folder). False if it isn't there or too old. */
+/* Loads libmpv from dir (NULL: next to this exe, then its mpv folder, then the libraries of the system except on Windows).
+ * False if it isn't there or too old. */
 bool mpvlib_load(const wchar_t *dir);
 
 #endif

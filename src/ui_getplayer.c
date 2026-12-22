@@ -93,8 +93,8 @@ static void offer_view(void) {
         bare_text("Play videos with Conqueror", .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text,
                   .shadow = L.text_shadow);
     }
-    para("This video opened in " W_OS_OWN " default player. With mpv or VLC, Conqueror remembers where you stopped, marks "
-         "what you've watched and resumes with one click. Install one and Conqueror connects to it by itself.",
+    para("This video opened in " W_OS_OWN " default player. With " W_PLAYERS ", Conqueror remembers where you stopped, marks "
+         "what you've watched and resumes with one click. Install " W_ONE_PLAYER " and Conqueror connects to it by itself.",
          L.muted);
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
         bare_row(.id = BARE_ID("gp_never"), .gap = 8, .align = BARE_CENTER, .pad = { 2, 6, 2, 2 }, .radius = L.liquid ? 8.0f : 3.0f,
@@ -108,7 +108,7 @@ static void offer_view(void) {
         }
         bare_box(.width = BARE_GROW);
         bool close = ui_button(BARE_ID("gp_close"), 0, "Not now", true, false).clicked;
-        bool vlc = ui_button(BARE_ID("gp_vlc"), IC_DOWNLOAD, "Install VLC", true, false).clicked;
+        bool vlc = player_has_vlc() && ui_button(BARE_ID("gp_vlc"), IC_DOWNLOAD, "Install VLC", true, false).clicked;
         bool mpv = ui_button(BARE_ID("gp_mpv"), IC_DOWNLOAD, "Install mpv", true, true).clicked;
         if (close || vlc || mpv) {
             if (G.never) db_set_text("player.offer", "off");
