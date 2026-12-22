@@ -27,6 +27,25 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   the Apple developer account of the owner.
 - Open M18: Office, packaged apps, Chrome, Electron, Qt, Narrator, a warm picker and the macOS panel.
 
+## 2026-12-22, claude, Milestone 20, Part A: voice note and string list
+- Changed: added `docs/notes/product-voice.md` (rules, form table, term list, how to change a line) and
+  `tools/list_text.ps1` (a Sonnet agent wrote the tool). CLAUDE.md has the tool row and the note. Part A is marked
+  in TASKS.md. The plan now gives the count of the tool.
+- Checked: the tool lists 5,190 entries in about 5 seconds and ends with exit code 0. `-All` lists 10,535
+  literals. Joined literals, comments and short labels ("New", "Cut") are correct on a sample. No app code
+  changed, so no build ran.
+- Open: Part B can start. Known limits of the tool: it does not join literals through a macro, it lists some
+  strings that are not UI text (key names, sample codes of `ui_net.c`), and it reads only some line types of the
+  NSIS template. The label "Settings > Start-up" keeps its spelling until Part B decides it.
+
+## 2026-12-22, claude, Milestone 20 plan: production text
+- Changed: added `docs/plans/m20-production-text.md` (audit, decisions, voice rules, parts A to F, exit criteria)
+  and the milestone 20 tasks in TASKS.md. No code changed.
+- Checked: the audit used `grep` on the work tree only. No build and no test ran, because no code changed.
+- Open: all tasks of milestone 20. The owner must give the name for the copyright line (Part C). Three decisions
+  need an owner look: Home loses its greeting, app text uses contractions, and the Git history keeps its two old
+  assistant trailers.
+
 ## 2026-12-21, Codex, M17 macOS preview
 - Changed the Darwin build, the shared command table and the portable tests. Added the Mac browser, file functions,
   media helpers, search, archive creation and tests, and the DMG scripts. See CLAUDE.md for the file map.

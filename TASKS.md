@@ -819,6 +819,32 @@ reduction. A run that costs API money needs the approval of the owner first.
 
 The milestone is closed with the decision of section 7.4, except the two open items above.
 
+### Milestone 20: Production text
+
+Owner request, 2026-12-22. The design, the audit and the voice rules are in `docs/plans/m20-production-text.md`.
+The text of the app, the installer and README.md gets one voice, and the production build contains no development
+material. This milestone changes text and package contents only. Part B needs Part A. Part F comes last.
+
+- [x] `[claude]` **Part A: voice note and string list.** `docs/notes/product-voice.md` (the rules of section 4 and
+  the term list) and `tools/list_text.ps1`. (2026-12-22: done.)
+- [ ] `[claude]` **Part B: the text of the app.** The eight areas of section 5, one commit for each area, with the
+  wording note of the area in the same commit. Text only: no command word, argument name or format specifier
+  changes. Mark each area here when it is done:
+  commands, archives, file operations, Settings and Home, Clean and Git, media, network and downloads, editors and rules.
+- [ ] `[claude]` **Part C: installer and program properties.** `src/app.rc`, a version resource for each helper
+  program, `cmake/NSIS.template.in`. The owner gives the name for the copyright line.
+- [ ] `[claude]` **Part D: contents of the production build.** The `CONQUEROR_DEV_TOOLS` option
+  (`ConquerorContext.exe`, the sample data of `src/ui_net.c`), `export-ignore` lines in `.gitattributes`, the search
+  of the staged install folder, and the commit trailer rule in AGENTS.md.
+- [ ] `[claude]` **Part E: README.md.** Write it for a user: no milestone numbers, 250 lines or fewer. Move the
+  design detail to `docs/notes/` and keep each fact.
+- [ ] `[deepseek]` **Part F, step 1: the text check.** `tools/check_text.cmake` and the `check_text` test, on the
+  pattern of `tools/check_plat.cmake`. The list of forbidden text is in section 5 of the design.
+- [ ] `[claude]` **Part F, steps 2 and 3: captures and clean machine.** Captures of each main screen in the three
+  appearances, and the install of the production build on a clean machine.
+
+Exit when the criteria of section 7 of the design pass.
+
 ## Distribution
 
 - [x] `[claude]` Per-user setup wizard with CPack and NSIS (`cmake/packaging.cmake`, `cmake/NSIS.template.in`,

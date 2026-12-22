@@ -145,7 +145,8 @@ ctest --test-dir build-msvc -C Release
 - **Add a Windows call.** Declare a `plat_*` function in `src/plat/plat_<area>.h`. Write it in
   `src/plat/win/<area>.c`. The build finds a new file in `src/plat/win/` by itself.
 - **Add saved state.** Read the caller rules in `src/db.h`, then add the table to `src/db.c`.
-- **Add UI text.** Take the words from the wording note of the area in `docs/notes/*-wording.md`.
+- **Add UI text.** Follow `docs/notes/product-voice.md` (rules and terms for all areas). Take the words from the
+  wording note of the area in `docs/notes/*-wording.md`. `tools/list_text.ps1` lists the text that is in the code.
 - **Add a setting.** Add it to its section in `src/ui_settings.c`.
 
 ## Code map
@@ -184,6 +185,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_history.c` | The Clear history sheet |
 | `util.c` | Strings, UTF-16 and UTF-8, paths, sizes and dates |
 | `json.c` | A small JSON reader |
+| `tools/list_text.ps1` | Lists the text that a user reads (string literals of the UI files and the installer), for `docs/notes/product-voice.md` |
 
 ### Folders, tabs and state
 
@@ -397,6 +399,7 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 ## Where the documents are
 
 - `docs/plans/m<N>-<topic>.md`: the design of each milestone feature. Read the plan before you change a feature.
+- `docs/notes/product-voice.md`: the voice rules and the term list for all text that a user reads.
 - `docs/notes/*-wording.md`: the UI words of each area.
 - `docs/notes/`: technical notes (for example `schema.md`, `commands.md`, `transfer-engine.md`, `rules.md`).
 - `docs/agents/`: the instructions for each assistant. `docs/agents/claude-models.md` tells how Claude divides
