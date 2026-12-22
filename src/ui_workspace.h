@@ -5,7 +5,7 @@
 
 #include "app.h"
 
-#define IC_WORKSPACE IC_TILES
+#include "command_icons.h"
 
 bool ui_workspace_save(const char *name);     /* :workspace save <name> */
 bool ui_workspace_open(const char *name);     /* :workspace open <name>: saves the open workspace first */

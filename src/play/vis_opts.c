@@ -198,11 +198,21 @@ bool vis_opts_save(const VisOpts *o, const PlatChar *file) {
     char text[2048];
     int n = vis_opts_format(o, text, (int)sizeof text);
     if (n <= 0) return false;
+#ifdef _WIN32
     size_t flen = wcslen(file);
+#else
+    size_t flen = strlen(file);
+#endif
     PlatChar *tmp = malloc((flen + 32) * sizeof(PlatChar));
     if (!tmp) return false;
+#ifdef _WIN32
     swprintf(tmp, flen + 32, L"%ls.%lu.tmp", file, (unsigned long)plat_process_id());
     PlatFile *f = plat_file_open(tmp, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
+#else
+    snprintf(tmp, flen + 32, "%s.%lu.tmp", file, (unsigned long)plat_process_id());
+    PlatFile *f = plat_file_open(tmp, PLAT_OPEN_WRITE | PLAT_CREATE_NEW);
+    if (!f) { free(tmp); return false; }
+#endif
     bool ok = f != NULL;
     if (ok) {
         ok = plat_file_write_all(f, text, (size_t)n) && plat_file_flush(f);

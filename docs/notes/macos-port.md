@@ -2,7 +2,7 @@
 
 Milestone 6 puts each Windows call of Conqueror behind a small C interface in `src/plat/`. The calls in this note
 now live in the files that the tables name, and they will move into `src/plat/`, one subsystem at a time. Milestone
-16 adds a macOS implementation of the same interface. This note lists each Win32, COM and Shell call in `src/`
+17 adds a macOS implementation of the same interface. This note lists each Win32, COM and Shell call in `src/`
 (with `src/arc/`, `src/play/` and `src/plat/win/apps/vlc_helper.c`) and the installer, by subsystem. For each call, it gives the
 macOS equivalent and the features that have no equivalent.
 

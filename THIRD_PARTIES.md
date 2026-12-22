@@ -4,6 +4,10 @@ Conqueror is AGPL-3.0-or-later. It builds on the components below; their licence
 
 ## Used now
 
+The macOS preview ships universal ripgrep 16.0.0 and 7zz 26.06. The script `tools/mac_helpers.sh`
+checks the downloads, builds 7zz from source and collects the notices in `Contents/Resources/Licenses`.
+The Mac player helper loads the user's libVLC 3 at run time. The bundle does not include VLC or mpv.
+
 | Component | What for | Licence | Where |
 |---|---|---|---|
 | [PDFium](https://pdfium.googlesource.com/pdfium/) Chromium 8206 | First PDF page in ConquerorDoc.exe | BSD 3-clause and bundled licences | [Windows x64 build](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium/8206) without V8 or XFA, MIT packaging, pdfium.dll and licenses/pdfium/ |

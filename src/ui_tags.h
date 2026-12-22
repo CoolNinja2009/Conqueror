@@ -6,8 +6,7 @@
 #include "app.h"
 #include "tags.h"
 
-#define IC_TAG 0xE8EC
-#define IC_FILTER 0xE71C
+#include "command_icons.h"
 
 /* Runs the commands UC_TAG, UC_UNTAG, UC_LABEL (on paths), UC_FILTER, UC_FILTER_CLEAR, UC_SMART_SAVE,
  * UC_SMART_OPEN and UC_SMART_REMOVE (argv[0]: the text or the name). Called by ui_cmd_run only. */

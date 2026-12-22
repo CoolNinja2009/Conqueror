@@ -4,6 +4,9 @@
  * command gets its items from a menu (the item that was clicked), from the words typed after it (paths, relative
  * to the folder of the tab) or from the selection, in that order. */
 #include "ui_commands.h"
+#ifdef __APPLE__
+#include "command_icons.h"
+#else
 #include "arcview.h"
 #include "ui_rules.h"
 #include "ui_net.h"
@@ -29,6 +32,7 @@
 #include "plat/plat_window.h"
 #include "clip.h"
 #include "ops.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,6 +60,9 @@ static const char *const portable_choices[] = { "on", "off", NULL };
 #define CHG CMD_CHANGES_FILES
 
 static const CmdDef table[] = {
+#ifdef __APPLE__
+    { UC_MAC_UPDATE, "update", "check", "Check for updates", "Checks for a new release.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+#endif
     /* tabs and places */
     { UC_TAB_NEW, "tab", "new", "New tab", "Opens a new tab here, or a tab for each folder you name.", "Ctrl+T", IC_ADD, CMD_IN_RULES,
       { { "folders", CMD_ARG_FOLDER, true, true, NULL } }, 1 },
@@ -512,6 +519,7 @@ static const CmdDef table[] = {
       "Shows the item in a large preview: pictures, videos, sound, fonts, archives, text, PDF and the other types that "
       "Windows can preview. Space or Esc closes it. The arrow keys go to the next item.", "Space", IC_PREVIEW, SEL,
       { { "item", CMD_ARG_PATH, true, false, NULL } }, 1 },
+#ifndef __APPLE__
     { UC_META, "meta", NULL, "Edit metadata",
       "Edits the details of a picture (EXIF) or the tags of a sound file (ID3). With a field and a value, it sets the "
       "field of the selected files, for example :meta artist Nina Simone. With no value, it clears the field.", "",
@@ -521,6 +529,7 @@ static const CmdDef table[] = {
       "size can be 50%, 1920x1080, 800 (the long side), 800x or x600. The old files do not change.", "", IC_PICTURES, SEL,
       { { "format", CMD_ARG_CHOICE, true, false, quick_format_words }, { "size", CMD_ARG_TEXT, true, false, NULL },
         { "quality", CMD_ARG_TEXT, true, false, NULL } }, 3 },
+#endif
     { UC_IMAGE_RESIZE, "image", "resize", "Resize pictures",
       "Makes a smaller copy of the selected pictures in the same format: :image resize 1920x1080. The old files do not "
       "change.", "", IC_PICTURES, SEL,
@@ -627,6 +636,26 @@ static const CmdDef table[] = {
       { { "state", CMD_ARG_CHOICE, true, false, portable_choices } }, 1 },
 };
 
+#ifdef __APPLE__
+const CmdDef *ui_command_def(UiCmd id) {
+    for (size_t i = 0; i < sizeof table / sizeof *table; i++)
+        if (table[i].id == (int)id) return &table[i];
+    return NULL;
+}
+
+/* Only a complete command matches. The address field calls this on Enter. */
+UiCmd ui_command_id(const char *text) {
+    for (size_t i = 0; i < sizeof table / sizeof *table; i++) {
+        const CmdDef *d = &table[i];
+        if (!d->name || (d->flags & CMD_NO_LINE)) continue;
+        size_t n = strlen(d->name);
+        if (strncmp(text, d->name, n)) continue;
+        if (d->sub ? text[n] == ' ' && !strcmp(text+n+1, d->sub) : !text[n])
+            return (UiCmd)d->id;
+    }
+    return UC_NONE;
+}
+#else
 void ui_commands_init(void) { cmd_register(table, (int)countof(table)); }
 
 /* ---- items ----------------------------------------------------------------------------------------------------- */
@@ -1804,3 +1833,4 @@ bool ui_cmd_run_text(const char *text, Tab *t, char *err, int cap) {
     if (!cmd_expand(text, &ctx, expanded, sizeof expanded, err, cap)) return false;
     return ui_cmd_run_expanded(expanded, t, err, cap);
 }
+#endif

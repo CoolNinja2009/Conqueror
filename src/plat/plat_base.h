@@ -2,7 +2,7 @@
  *
  * All Win32, COM and Shell calls of Conqueror are in src/plat/. Code outside src/plat/ includes only these
  * headers, never <windows.h> or another Windows SDK header (tools/check_plat.cmake checks this in each build).
- * Windows (src/plat/win/) is the only implementation now; macOS gets a second one in milestone 16.
+ * Windows uses src/plat/win/. The macOS preview implements a subset in src/plat/mac/.
  *
  * Paths: a PlatChar is wchar_t (UTF-16) on Windows and char (UTF-8) on other systems. Conqueror's own code keeps
  * wchar_t paths below the UI on Windows, and they pass to these functions as they are. PL("x") makes a PlatChar

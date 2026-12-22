@@ -3,6 +3,8 @@
 A Windows 11 file manager written in C11 on the [Bare](../Bare) UI framework. See
 [PRODUCT_SPEC.md](PRODUCT_SPEC.md) for what it is meant to become.
 
+Milestone 17 also has a [macOS preview](#macos-preview). The feature list below describes Windows.
+
 It has two appearances, switched from the dock's More menu:
 
 - **Liquid** (the default) is its own design. Glass is kept for what floats or navigates: the window sheet,
@@ -550,6 +552,48 @@ and other shell folders to File Explorer. `:explorer` opens the current folder i
   `Conqueror.exe` and copies the state to `ConquerorData`. At the next start, Conqueror and its helpers keep all
   state there and write nothing to the registry or to `%LOCALAPPDATA%`. The default file manager setting is not
   available in portable mode. See `docs/plans/m14-workspaces.md`.
+
+## macOS preview
+
+Use macOS 14 or later, the Xcode command line tools, CMake 3.24 or later and Bare in `../Bare`.
+The default build downloads the pinned versions of SDL, stb, ripgrep and the 7-Zip source.
+Run these commands from the Conqueror folder on a Mac.
+
+```sh
+cmake -S . -B build-mac -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+cmake --build build-mac -j 4
+ctest --test-dir build-mac --output-on-failure
+cmake --build build-mac --target mac_dmg
+open build-mac/Conqueror.app
+```
+
+The app uses Bare on Metal. The native window works on a VM without Metal.
+Use `CONQUEROR_NATIVE=1 build-mac/Conqueror.app/Contents/MacOS/Conqueror "$folder"` to select the native window for one run.
+Use `:appearance normal` or `:appearance liquid` and restart to save the choice.
+
+Both windows support tabs, history, a path or command on Enter, folder refresh, name search and file selection.
+The native window also has the menu bar, drag and drop, file promises, Quick Look thumbnails and file actions.
+Use Command+T for a tab, Command+L for the address and Command+F for search.
+Use the Edit menu to search inside files with the text in the search field.
+The Tools menu creates ZIP and 7z archives. The File menu tests them.
+Install mpv or VLC 3 separately for Play. Double-click uses the default app.
+
+The preview shares the command table and part of the file interface. It has its own tab model.
+It does not yet load Windows sessions, settings or saved views. The other Windows workspaces, archive browsing,
+transfer queue, Undo, and most commands still need a port. Large folder reads and copies can block the window.
+
+For the core tests alone, configure a separate build with `-DCONQUEROR_CORE_ONLY=ON`. It does not need Bare.
+The APFS test creates and detaches two temporary disk images. Run it as a regular user to test denied access.
+The Git timeline and visualizer tests cover their portable parts. The Windows service and feed checks still run on Windows.
+For an app build without the bundled tools or the DMG target, set `-DCONQUEROR_MAC_HELPERS=OFF`.
+
+The default DMG uses an ad hoc app signature for local tests. It is not a public release.
+For a release, set `DEVELOPER_ID_APPLICATION` to a signing identity and `NOTARY_PROFILE` to a Keychain profile
+before the `mac_dmg` step. The script signs the helpers and the app, signs the disk image, submits it to Apple,
+and staples and checks the ticket. Use Xcode with `notarytool` and `stapler` for this step.
+The optional `-DCONQUEROR_UPDATE_URL=https://example.invalid/version.json` shows the format for a release feed.
+Replace the example URL with a real HTTPS endpoint that returns `{"version":"0.2.1"}`.
+Only the Check for updates command reads it. The app does not download or install a release.
 
 ## Build
 

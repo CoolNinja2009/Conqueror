@@ -2,7 +2,9 @@
 #ifndef SPLORER_TEST_H
 #define SPLORER_TEST_H
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -17,6 +19,7 @@ static int test_failures, test_checks;
 #define RUN(name) do { printf("%s\n", #name); name(); } while (0)
 #define TEST_EXIT() (printf("%d checks, %d failed\n", test_checks, test_failures), test_failures ? 1 : 0)
 
+#ifdef _WIN32
 static wchar_t fixture_root[MAX_PATH];
 
 static void fx_path(wchar_t *out, const wchar_t *rel) {
@@ -63,5 +66,6 @@ static void fx_begin(const wchar_t *name) {
     wcscpy(fixture_root, full);
 }
 static void fx_end(void) { fx_remove_tree(fixture_root); }
+#endif
 
 #endif
