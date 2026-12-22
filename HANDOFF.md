@@ -9,6 +9,23 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-22, claude, Milestone 20, Parts B to F: production text
+- Changed: the text of the app (about 950 literals in `src/`, messages of `ConquerorRemote.exe`, test expectations,
+  18 wording notes) follows `docs/notes/product-voice.md`. Home in Liquid shows the day of the week as its heading
+  and has no greeting. Five instruction lines for standard gestures are gone. New: `src/version.rc.in` (version
+  data for each C program), the option `CONQUEROR_DEV_TOOLS` (OFF in `tools/make_installer.ps1`: no
+  `ConquerorContext.exe`, no sample data of `CONQUEROR_NET_SHEET`), `export-ignore` lines, `tools/check_text.cmake`
+  with the `check_text` target and test, README.md for a user (191 lines) with `docs/notes/features.md`, `build.md`
+  and `testing.md`. Sonnet agents wrote the changes, Opus wrote the installer part and reviewed the text.
+- Checked: a clean worktree with only these changes (the shared folder had unfinished work of a second session).
+  Release build with no error. ctest: 61 of 61 tests pass. `check_text` and `check_plat`
+  pass. Both configurations of `CONQUEROR_DEV_TOOLS` configure. The version data of six programs is correct.
+  Captures of Home and Settings in Liquid and Normal show no cut text.
+- Open: the tasks that milestone 20 lists as open in TASKS.md. Not checked on a screen: most sheets and toasts
+  (their text changed, their layout did not), Nexus, the installer wizard and the Mac build. The label terms
+  changed: "Sidebar" (was "Navigation pane"), "Startup" (was "Start-up"), "cleanup" as the noun of Clean,
+  "Delete permanently" (was "Delete for good"). The Git history keeps two old assistant trailers.
+
 ## 2026-12-22, claude, "What you are" item of the status line
 - Changed: added the classifier that gives the user a title ("Vibecoder 40%") from 80 titles. `tools/persona/spec.py`
   is the model (titles, 90 file groups, 947 name words, 187 commit words, 306 programs, 27 scalars).

@@ -85,7 +85,7 @@ describe Windows. The macOS 14 preview has a smaller set of features. See the ma
 - **Safety and recovery.** The names of processes that lock a file, an elevated helper for one operation,
   the Recycle Bin, previous versions and the cloud file state.
 - **Default file manager.** An opt-in setting that opens folders in Conqueror in place of Explorer
-  (`ConquerorOpen.exe`). It is off by default and one click turns it off. "Show in folder" of other apps
+  (`ConquerorOpen.exe`). It is off in the app until the user sets it, the installer offers it, and one click turns it off. "Show in folder" of other apps
   selects the file in Conqueror.
 - **Clean (`:clean [folder]`).** Ravager finds caches, build output and old files. Five levels (Surface, Mid-level, Deep, Extreme, All; keys 1 to 5),
   search, sort, Group by (category, app, drive, project, level), right-click menus, "Why is it here?" and keys. A dry run and a
@@ -113,7 +113,7 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
 | `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename |
 | `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
-| `ConquerorContext.exe` | `context/src/` (Rust), through `cmake/context.cmake` | The context engine: `profile` reads AI agent session traces and reports tokens, cost and their causes. No network code |
+| `ConquerorContext.exe` | `context/src/` (Rust), through `cmake/context.cmake` (only with `CONQUEROR_DEV_TOOLS=ON`) | The context engine: `profile` reads AI agent session traces and reports tokens, cost and their causes. No network code |
 | `ravager.exe` | `..\Ravager` (Go), through `cmake/ravager.cmake` | The cleaner tool behind the Clean screen: scan, clean to the Recycle Bin, feedback |
 
 ## Build and test
@@ -131,6 +131,9 @@ ctest --test-dir build-msvc -C Release
   line 491 of `CMakeLists.txt`. The remote, video editor, visualiser and cover tests are in `cmake/*.cmake`.
 - `tests/test.h` has the test macros. The `tools/make_*_fixture.ps1` scripts make disposable fixture folders.
 - The `check_plat` target fails the build when code outside `src/plat/` includes a Windows header.
+- The `check_text` target and test fail when app text breaks a rule of `docs/notes/product-voice.md`.
+- `-DCONQUEROR_DEV_TOOLS=OFF` makes a production build: no `ConquerorContext.exe` and no sample data for captures.
+  `tools/make_installer.ps1` sets it.
 - `-DSPLORER_ARCHIVES=OFF` builds without 7-Zip. `-DSPLORER_SHIP_FFMPEG=OFF` downloads no ffmpeg.
 
 ## How to do common changes
@@ -172,6 +175,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `util.c` | Strings, UTF-16 and UTF-8, paths, sizes and dates |
 | `json.c` | A small JSON reader |
 | `tools/list_text.ps1` | Lists the text that a user reads (string literals of the UI files and the installer), for `docs/notes/product-voice.md` |
+| `tools/check_text.cmake` | The `check_text` build check: forbidden words and forms in string literals and in the installer text |
+| `app.rc`, `version.rc.in` | The manifest, icons and images of the app, and the version data template for each C program (`conqueror_version_info` in `CMakeLists.txt`) |
 
 ### Folders, tabs and state
 
@@ -388,6 +393,7 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 
 - `docs/plans/m<N>-<topic>.md`: the design of each milestone feature. Read the plan before you change a feature.
 - `docs/notes/product-voice.md`: the voice rules and the term list for all text that a user reads.
+- `docs/notes/features.md`, `build.md`, `testing.md`: the feature detail, the build options and the test procedures that README.md refers to.
 - `docs/notes/*-wording.md`: the UI words of each area.
 - `docs/notes/`: technical notes (for example `schema.md`, `commands.md`, `transfer-engine.md`, `rules.md`).
 - `docs/agents/`: the instructions for each assistant. `docs/agents/claude-models.md` tells how Claude divides

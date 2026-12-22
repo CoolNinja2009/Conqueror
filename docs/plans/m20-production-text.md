@@ -1,6 +1,7 @@
 # Milestone 20: Production text (design)
 
-Owner request, 2026-12-22. Tasks: TASKS.md, milestone 20. Status: plan. No code changed yet.
+Owner request, 2026-12-22. Tasks: TASKS.md, milestone 20. Status: Parts A to E and the text check are done
+(2026-12-22). TASKS.md lists what is open. Section 2 records the state before the work.
 
 ## 1. Intent
 
