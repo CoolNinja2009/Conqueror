@@ -820,6 +820,12 @@ void ui_dnd_frame(void) {
 
 void ui_dnd_after_frame(void) {
     if (!D.to_ole) return;
+#ifndef _WIN32
+    /* the drag loop draws nothing, and the frame without the label can still wait for the screen */
+    static int frames;
+    if (++frames < 3) { bare_wake(); return; }
+    frames = 0;
+#endif
     D.to_ole = false;
     zones_publish();
     drag_out();

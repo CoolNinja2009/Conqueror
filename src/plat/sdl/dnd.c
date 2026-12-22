@@ -2,10 +2,13 @@
  * the position and the files come with the drop. */
 #include "sdl.h"
 
+#define TAB_PATH "/conqueror-tab/"        /* no real folder: other programs find nothing there */
+
 static const PlatDropTarget *target;
 static PlatClipData *coming;
 static float at_x, at_y;
 static bool inside;
+static int own = -1;                       /* what this window did with a drop of its own drag */
 
 static uint32_t keys(void) {
     SDL_Keymod m = SDL_GetModState();
@@ -48,11 +51,18 @@ static bool SDLCALL drop_event(void *user, SDL_Event *e) {
         if (e->drop.x || e->drop.y) { at_x = e->drop.x * k; at_y = e->drop.y * k; }
         if (coming && (coming->count || coming->text)) {
             int x = (int)at_x, y = (int)at_y;
+            size_t k = strlen(TAB_PATH);
+            if (coming->count == 1 && !strncmp(coming->file[0], TAB_PATH, k)) {
+                snprintf(coming->token, sizeof coming->token, "%s", coming->file[0] + k);
+                coming->count = 0;
+                free(coming->file[0]);
+            }
             target->enter(coming, keys(), x, y, all);
             target->over(keys(), x, y, all);
             uint32_t effect = target->drop_at(keys(), x, y, all);
-            if (effect) target->drop(coming, effect);
+            if (effect) effect = target->drop(coming, effect);
             else target->leave();
+            own = (int)effect;
         }
         plat_clip_data_release(coming);
         coming = NULL;
@@ -66,6 +76,7 @@ bool plat_dnd_register(const PlatDropTarget *t) {
     static bool on;
     if (!sd_window()) return false;
     target = t;
+    sd_wayland_watch();
     if (!on) on = SDL_AddEventWatch(drop_event, NULL);
     return on;
 }
@@ -109,13 +120,26 @@ static bool wait_release(void) {
         SDL_Delay(10);
     }
 }
-uint32_t plat_dnd_drag_out(PlatDragData *d, uint32_t allowed) {
-    (void)allowed;
-    wait_release();
+static uint32_t drag(PlatDragData *d, uint32_t allowed, bool *cancelled) {
+    uint32_t effect = PLAT_DROP_NONE;
+    bool stop = false;
+    SDL_Window *w = sd_window();
+    if (!d) return effect;
+    own = -1;
+    if (w && !sd_x11_drag(w, d, allowed, &effect, &stop) && !sd_wayland_drag(w, d, allowed, &effect, &stop)) stop = wait_release();
+    if (cancelled) *cancelled = stop;
+    if (own >= 0) effect = (uint32_t)own;
     plat_clip_data_release(d);
-    return PLAT_DROP_NONE;
+    return effect;
 }
-void plat_dnd_end_button(void) {}
+uint32_t plat_dnd_drag_out(PlatDragData *d, uint32_t allowed) { return drag(d, allowed, NULL); }
+/* Wayland keeps the release of a drag for itself. */
+void plat_dnd_end_button(void) {
+    SDL_Window *w = sd_window();
+    if (!w || !(SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK)) return;
+    SDL_Event e = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_UP, .windowID = SDL_GetWindowID(w), .button = SDL_BUTTON_LEFT, .x = -1, .y = -1 } };
+    SDL_PushEvent(&e);
+}
 void plat_dnd_cursor(int *x, int *y) {
     float gx = 0, gy = 0;
     int wx = 0, wy = 0;
@@ -143,9 +167,12 @@ bool plat_dnd_tab_token(PlatDragData *d, char *out, int cap) {
     if (!d || !d->token[0]) return false;
     return snprintf(out, (size_t)cap, "%s", d->token) < cap;
 }
+/* The other window is a Conqueror too. The file name in the drag is the token (sd_add_file knows it). */
 uint32_t plat_dnd_drag_tab(PlatDragData *d, bool *cancelled) {
-    bool esc = wait_release();
-    if (cancelled) *cancelled = esc;
-    plat_clip_data_release(d);
-    return PLAT_DROP_NONE;
+    if (d) {
+        char p[sizeof d->token + 32];
+        snprintf(p, sizeof p, TAB_PATH "%s", d->token);
+        sd_add_file(d, p);
+    }
+    return drag(d, PLAT_DROP_MOVE, cancelled);
 }

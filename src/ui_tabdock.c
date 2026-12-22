@@ -209,6 +209,11 @@ void ui_tabdock_overlay(void) {
 
 void ui_tabdock_after_frame(void) {
     if (!S.to_ole) return;
+#ifndef _WIN32
+    static int frames;            /* as in ui_dnd_after_frame */
+    if (++frames < 3) { bare_wake(); return; }
+    frames = 0;
+#endif
     int i = index_of(S.uid);
     BareVec2 press = S.press;
     reset();

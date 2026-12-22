@@ -31,6 +31,11 @@ int           sd_read_uris(PlatClipData *d, const char *text, size_t n);
 char         *sd_uris(const PlatClipData *d, const char *eol, const char *first, size_t *n);
 bool          sd_make_lazy(PlatClipData *d);                /* makes the files of a lazy drag now */
 
+/* A drag out of the window, until the drop or the stop. False: this is not the system, or the drag cannot start. */
+bool          sd_x11_drag(SDL_Window *w, PlatClipData *d, uint32_t allowed, uint32_t *effect, bool *cancelled);
+bool          sd_wayland_drag(SDL_Window *w, PlatClipData *d, uint32_t allowed, uint32_t *effect, bool *cancelled);
+void          sd_wayland_watch(void);
+
 SDL_Window *sd_window(void);                                /* the main window, or NULL */
 float       sd_density(void);                               /* window pixels for one SDL unit */
 
