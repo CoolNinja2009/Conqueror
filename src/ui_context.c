@@ -958,7 +958,7 @@ void ui_ctx_overlay(void) {
                 .max_width = app.win.x - 16, .padding = 6,
                 .a11y = { .role = BARE_ROLE_MENU, .label = "Actions" },
                 .gap = 1, .radius = 14, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                 .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO, .scale = shown ? 1.0f : 0.94f,
                 /* it grows out of the pointer: above it when the menu opened upwards */
                 .pivot = { ui_pivot(C.at.x, x, w), y < C.at.y ? 1.0f : BARE_ZERO },

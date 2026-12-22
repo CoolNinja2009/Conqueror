@@ -1362,8 +1362,8 @@ void ui_download_workspace(void) {
         return;
     }
     bare_column(.id = BARE_ID("dl_ws"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
-                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.hairline,
-                .shadow = L.float_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
+                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.panel_edge,
+                .shadow = L.panel_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
                 .a11y = { .role = BARE_ROLE_PANE, .label = T_TAB }) {
         workspace_body();
     }
@@ -1427,7 +1427,7 @@ static bool escape;
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110))                                                     \
         bare_column(.id = BARE_ID(idv), .width = (w), .padding = 22, .gap = 10, .radius = L.liquid ? 26.0f : 8.0f,   \
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },                                            \
-                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,      \
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,      \
                     .shadow = L.float_shadow, .animate = L.ui)
 
 static void title_row(uint32_t glyph, const char *t) {

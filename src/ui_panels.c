@@ -270,17 +270,32 @@ static BareState dock_button_help(BareId id, uint32_t glyph, bool enabled, bool 
     return st;
 }
 
-static void dock_sep(void) { bare_box(.width = 1, .height = 24, .color = L.hairline); }
+static void dock_sep(void) {
+    if (L.glassy) bare_box(.width = 10);   /* space makes the groups */
+    else bare_box(.width = 1, .height = 24, .color = L.hairline);
+}
+
+void ui_more_menu(BareRect at) { open_menu(MENU_MORE, at); }
+
+/* The dock fills with the liquid of the glass as a copy or a move goes on, and drains after it. */
+static BareGlass dock_glass(void) {
+    static UiVessel v;
+    BareGlass g = L.glass_dock;
+    float done = 0;
+    bool busy = ui_xfer_fraction(&done);
+    if (L.glassy) ui_vessel(&v, &g, busy ? 0.08f + 0.92f * done : 0, L.accent, 0.12f, false);
+    return g;
+}
 
 static void dock(Tab *t, BareRect panel) {
     if (L.part[TP_DOCK] == 2) return;   /* the theme hides it: the menus and the shortcuts have the same commands */
     bool dir = t->kind == LOC_DIR;
     int selected = dir && L.part[TP_DOCK] == 0 ? t->sel.count : 0;
-    bare_row(.position = BARE_ABSOLUTE, .y = panel.h > 0 ? panel.h - 66 : 0, .width = BARE_GROW, .justify = BARE_CENTER,
+    bare_row(.position = BARE_ABSOLUTE, .y = panel.h > 0 ? panel.h - (L.glassy ? 60 : 66) : 0, .width = BARE_GROW, .justify = BARE_CENTER,
              .passthrough = true, .opacity = panel.h > 0 ? 1.0f : BARE_ZERO) {
         bare_row(.id = BARE_ID("dock"), .height = 50, .pad = { 0, 6, 0, 6 }, .gap = 2, .align = BARE_CENTER, .radius = 25,
-                 .glass = L.glass_menu, .color = L.dark ? BARE_RGBA(40, 42, 58, 60) : BARE_RGBA(255, 255, 255, 90),
-                 .border = 1, .border_color = L.hairline, .shadow = { 0, 14, 34, -6, BARE_RGBA(0, 0, 0, L.dark ? 140 : 70) },
+                 .glass = dock_glass(), .color = L.glassy ? BARE_CLEAR : L.dark ? BARE_RGBA(40, 42, 58, 60) : BARE_RGBA(255, 255, 255, 90),
+                 .border = 1, .border_color = L.edge, .shadow = { 0, 14, 34, -6, BARE_RGBA(0, 0, 0, L.dark ? 140 : L.glassy ? 50 : 70) },
                  .animate = L.ui, .animate_layout = L.ui) {
             /* the selection chip, when there is one */
             bare_row(.id = BARE_ID("dock_sel"), .width = selected ? BARE_FIT : BARE_ZERO, .height = 38, .clip = true,
@@ -451,17 +466,35 @@ void ui_main(void) {
         }
         return;
     }
+    /* The rows of a folder scroll under the header, which is drawn after them (L.glass_strip). A split view, an archive and
+     * the disk map have bars of their own between the header and the rows, so there the header is above them. */
+    bool over = L.glassy && !in_tree && !split && tab_lists(t) && !t->arc;
+    static float top_h;
+    if (top_h <= 0) top_h = L.compact ? 60.0f : 130.0f;
+    ui_list_top = over ? top_h : 0;
     bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
-                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.hairline,
-                .shadow = L.float_shadow, .animate = L.panel_anim,
+                .glass = L.glass_panel, .color = L.panel, .border = L.glassy ? 0.0f : 1.0f, .border_color = L.panel_edge,
+                .shadow = L.panel_shadow, .animate = L.panel_anim,
                 .a11y = in_tree ? (BareA11y){ .role = BARE_ROLE_PANE, .label = "Disk map" } : (BareA11y){ 0 }) {
         BareRect panel = bare_this().rect;
-        ui_header();
-        ui_timeline_strip(t);   /* the Git timeline, when the folder is in a repository (ui_timeline.c) */
+        if (!over) {
+            ui_header();
+            ui_timeline_strip(t);   /* the Git timeline, when the folder is in a repository (ui_timeline.c) */
+        }
         if (in_tree) ui_tools_map_body();
         else if (split) panes();
         else pane_content(t, 0);
         ui_term_pane();   /* the terminal, when it is open (ui_term.c) */
+        if (over) {
+            bare_column(.id = BARE_ID("header_strip"), .position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = BARE_GROW,
+                        .pad = { 0, 0, L.glass_strip.fade * 0.5f, 0 }, .glass = t->scroll_y > 0.5f ? L.glass_strip : (BareGlass){ 0 }, .animate = L.fast) {
+                float h = bare_this().rect.h;
+                if (h > 0 && fabsf(h - top_h) > 0.5f) { top_h = h; bare_wake_in(0); }
+                ui_header();
+                ui_timeline_strip(t);
+                ui_folder_bars(t);
+            }
+        }
         panel.h -= ui_term_height();   /* the dock stays above the terminal */
         if (L.part[TP_STATUS] == 1 && !in_tree) {
             status_line(t);
@@ -562,12 +595,12 @@ void ui_preview(void) {
     bare_column(.id = BARE_ID("preview"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
                 .a11y = { .role = show ? BARE_ROLE_PANE : BARE_ROLE_NONE, .label = det ? "Details" : "Preview" },
                 .radius = L.radius, .glass = L.liquid && show ? L.glass_panel : (BareGlass){ 0 }, .image = shape,
-                .color = shape ? BARE_CLEAR : L.liquid ? (show ? L.side : BARE_CLEAR) : L.panel,
-                .border = L.liquid && show && !shape ? 1.0f : 0, .border_color = L.hairline,
-                .shadow = L.liquid && show && !shape ? L.float_shadow : (BareShadow){ 0 },
+                .color = shape ? BARE_CLEAR : L.glassy ? (show ? L.card : BARE_CLEAR) : L.liquid ? (show ? L.side : BARE_CLEAR) : L.panel,
+                .border = L.liquid && show && !shape && !L.glassy ? 1.0f : 0, .border_color = L.panel_edge,
+                .shadow = L.liquid && show && !shape ? L.panel_shadow : (BareShadow){ 0 },
                 .animate = L.panel_anim, .animate_layout = ui_edge_anim(UI_EDGE_PREVIEW, L.panel_anim)) {
         inspect_at = bare_this().rect;
-        if (show) ui_edge_panel(UI_EDGE_PREVIEW, bare_this().rect, L.liquid ? 10.0f : 0);
+        if (show) ui_edge_panel(UI_EDGE_PREVIEW, bare_this().rect, L.liquid ? L.gap : 0);
         if (L.part[TP_PREVIEW] == 1 && show && !det) {
             bare_row(.width = BARE_GROW, .height = shape ? 52.0f : 40.0f, .pad = { shape ? 18.0f : 4.0f, 16, 4, 18 }, .gap = 8, .align = BARE_CENTER,
                      .color = shape ? BARE_CLEAR : L.card) {
@@ -820,7 +853,7 @@ static void menu(Menu which, float width) {
                 .min_width = min_width, .max_width = app.win.x - 16, .padding = 6, .gap = 1,
                 .radius = L.liquid ? 18.0f : 8.0f,
                 .glass = L.liquid && shown ? L.glass_menu : (BareGlass){ 0 },
-                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                 .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO, .scale = shown ? 1.0f : 0.92f,
                 /* it grows out of its button: the pivot is the button's centre, on the menu's near edge */
                 .pivot = { ui_pivot(at.x + at.w * 0.5f, x, width), up ? 1.0f : BARE_ZERO },
@@ -935,7 +968,7 @@ static void toast(void) {
              .passthrough = true) {
         bare_row(.id = BARE_ID("toast"), .max_width = 640, .pad = { 10, 18, 10, 16 }, .gap = 10, .align = BARE_CENTER,
                  .radius = L.liquid ? 20.0f : 8.0f, .glass = L.liquid && shown ? L.glass_menu : (BareGlass){ 0 },
-                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                  .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO,
                  .offset = { 0, shown ? 0.0f : -12.0f }, .scale = shown ? 1.0f : 0.92f,
                  .passthrough = !(shown && button), .animate = L.ui) {
@@ -970,7 +1003,7 @@ static void review_sheet(void) {
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("review"), .width = 560, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             app.suggest_hovered = true;   /* keeps the address bar in edit mode behind the sheet */
             bare_row(.gap = 10, .align = BARE_CENTER) {
                 ui_icon(IC_CMD, 18, L.accent);
@@ -1003,14 +1036,22 @@ static void review_sheet(void) {
 
 /* ---- the light behind the glass ------------------------------------------------------------------------- */
 
+static BareColor toward(BareColor a, BareColor b, float k) {
+    return BARE_RGB((int)(a.r + (b.r - a.r) * k), (int)(a.g + (b.g - a.g) * k), (int)(a.b + (b.b - a.b) * k));
+}
+
 void ui_backdrop(void) {
-    if (L.part[TP_BACKDROP] != 0) {
+    if (L.part[TP_BACKDROP] != 0 || app.opaque_glass) {
         if (L.part[TP_BACKDROP] == 2) return;   /* solid: the window colour */
+        /* Liquid with Opaque glass: the window colour, with a little of the accent where the light comes from */
+        BareColor sky_of[4] = { toward(L.window, L.accent, L.dark ? 0.07f : 0.07f), toward(L.window, L.hue[0], L.dark ? 0.05f : 0.04f),
+                                toward(L.window, BARE_BLACK, L.dark ? 0.10f : 0.01f), toward(L.window, L.hue[5], L.dark ? 0.06f : 0.05f) };
+        const BareColor *want = L.part[TP_BACKDROP] == 1 ? L.gradient : sky_of;
         static BareImage sky;
         static BareColor of[4];
-        if (!sky || memcmp(of, L.gradient, sizeof of)) {   /* the four corners of the theme, mixed */
+        if (!sky || memcmp(of, want, sizeof of)) {   /* the four corners, mixed */
             static BareColor pixels[64][64];
-            memcpy(of, L.gradient, sizeof of);
+            memcpy(of, want, sizeof of);
             for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
                 float w[4] = { (63.0f - x) * (63 - y), x * (63.0f - y), (63.0f - x) * y, (float)x * y }, r = 0, g = 0, b = 0;
                 for (int i = 0; i < 4; i++) { r += of[i].r * w[i]; g += of[i].g * w[i]; b += of[i].b * w[i]; }

@@ -250,6 +250,14 @@ static struct {
 
 bool ui_xfer_busy(void) { return X.job != NULL || V.preparing; }
 
+bool ui_xfer_fraction(float *done) {
+    if (!X.job) return false;
+    OpsProgress p = { 0 };
+    ops_progress(X.job, &p);
+    *done = (float)p.fraction;
+    return true;
+}
+
 static void job_clear(void) {
     free_list(X.from_dir, X.count);
     free_list(X.from_name, X.count);
@@ -732,7 +740,7 @@ static void pane_sheet(void) {
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("pane_sheet"), .width = 520, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             title_row(T.move ? IC_CUT : IC_COPY, title, L.accent);
             bool submitted = false;
             if (T.choose) {
@@ -1280,7 +1288,7 @@ static void question_sheet(void) {
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("xfer_sheet"), .width = 520, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             title_row(IC_WARN, title, L.accent);
             if (Q.taken_count > 1) names_box(Q.taken, Q.taken_count < LISTED ? Q.taken_count : LISTED, Q.taken_count);
             if (Q.taken_count == 1)
@@ -1329,14 +1337,15 @@ static void transfer_panel(void) {
         else snprintf(sub, sizeof sub, "To %s", X.dest_u8);
     }
     bare_column(.position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW, .justify = BARE_END,
-                .align = BARE_END, .padding = 18, .gap = 10, .passthrough = true) {
+                .align = BARE_END, .pad = { 18, 18, L.glassy && L.part[TP_DOCK] != 2 ? 74.0f : 18.0f, 18 },   /* above the dock */
+                .gap = 10, .passthrough = true) {
         ui_arc_panel();   /* archive jobs share the panel, above a file transfer */
         ui_vedit_panel();   /* the video exports too (ui_vedit_export.c) */
         if (running || R.open)
         bare_column(.id = BARE_ID("xfer_panel"), .width = 380, .padding = 16, .gap = 9, .radius = L.liquid ? 20.0f : 8.0f,
                     .a11y = { .role = BARE_ROLE_GROUP, .label = running ? title : R.title },
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             if (running) {
                 bare_text(title, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text,
                           .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);

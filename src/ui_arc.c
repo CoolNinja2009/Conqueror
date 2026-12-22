@@ -1638,7 +1638,7 @@ static BareBox field_box(bool error) {
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110))                                                     \
         bare_column(.id = BARE_ID(idv), .width = (w), .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,   \
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },                                            \
-                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,      \
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,      \
                     .shadow = L.float_shadow, .animate = L.ui)
 
 static void password_answer(bool give) {
@@ -3683,7 +3683,7 @@ void ui_arc_panel(void) {
         bare_column(.id = BARE_IDI("arc_job", (uint32_t)i), .width = 380, .padding = 16, .gap = 9,
                     .radius = L.liquid ? 20.0f : 8.0f, .a11y = { .role = BARE_ROLE_GROUP, .label = label },
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             if (j->ended) ended_row(j, i);
             else running_row(j, i);
         }

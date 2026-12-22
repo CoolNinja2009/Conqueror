@@ -1150,7 +1150,7 @@ static BareBox field_box(bool error) {
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110))                                                     \
         bare_column(.id = BARE_ID(idv), .width = (w), .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,   \
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },                                            \
-                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,      \
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,      \
                     .shadow = L.float_shadow, .animate = L.ui)
 
 static void check_row(BareId id, const char *text, bool *on, bool enabled) {

@@ -21,6 +21,24 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: a real computer with a real desktop and card, two PCs, a phone, KDE Wallet and Orca. The merge with `master` has conflicts in
   37 files. The full list of gaps is in the log.
 
+## 2026-12-22, claude, New design of Liquid and a very small Compact (branch `ui-redesign-liquid`)
+- Changed: the branch `ui-redesign-liquid` of this repository and of `..\Bare`. The two branches belong together, because
+  `BareGlass` has new fields (`fade`, `level`, `slosh`, `ripple`, `liquid`) and the shaders are new.
+  - Bare: `shaders/glass.glsl` has a new model. A lens bends the edge, the lit edge is 1 pixel wide, and a slab can hold
+    liquid with two waves.
+  - `look.c`: `liquid_glass` sets the glass, and `ui_vessel` moves the liquid. The sidebar shows how full the drive is, and
+    the dock shows the progress of a copy. The files have no frame, and they scroll below the header and the dock.
+  - Theme part `density` (`normal`, `compact`) is new. Row heights can be 20. Compact 2.0 uses both.
+  - A built-in theme in the saved state now always uses the text of this version (`ui_theme_load`).
+  - `res/brand*.png` are now in Git. `.gitignore` excluded them, so other checkouts drew a green outline as the app icon.
+- Checked: the full Release build. ctest: 67 of 67 tests pass, with `check_text` and `check_plat`. Bare: 23 of 23. Captures of
+  Liquid (Opaque, Frosted, Clear; dark and light), Compact, Nexus, Ember, Paper, Normal and high contrast: folder, Home, This
+  PC, empty folder, path that does not exist, thumbnails, split view, archive, Git folder, menus, Settings and the palette.
+  Recordings of a drive change (with and without Reduced motion) and of a copy. A live window makes 200 frames per
+  second during the waves (the rate of the screen) and no frames after them.
+- Open: master and the installed app do not have this work. The owner did not see it yet. Not tested: a
+  scale other than 100%, a high load of the GPU by a game, and the Diligent renderer of Bare (changed, but not built).
+
 ## 2026-12-22, claude, M15 themes and Nexus, M16 rest, M17 tests, M18 Open and Save dialogs
 - Branch `m15-18`. It is not merged. The elevated clean needs the Ravager branch `conqueror-integration` in `..\Ravager`.
 - Changed M15: `theme.c`, `ui_theme.c`, `themes/`, `docs/theme-sdk/`, the Appearance page. Nexus is a theme file now. New: `ui_nexus.c`,

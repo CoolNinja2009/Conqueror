@@ -162,7 +162,7 @@ void ui_history_sheet(void) {
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("hist_sheet"), .width = asking >= 0 ? 440.0f : 540.0f, .padding = 22, .gap = 12,
                     .radius = L.liquid ? 26.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                     .shadow = L.float_shadow, .animate = L.ui) {
             if (asking >= 0) ask_view();
             else list_view();

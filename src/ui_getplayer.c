@@ -160,7 +160,7 @@ void ui_getplayer_sheet(void) {
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("gp_sheet"), .width = 520, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1,
-                    .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             if (G.stage == OFFER) offer_view();
             else status_view();
         }

@@ -1035,7 +1035,7 @@ void ui_plugins_sheet(void) {
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("plugin_sheet"), .width = rp ? 680.0f : 600.0f, .padding = 22, .gap = 10,
                     .radius = L.liquid ? 26.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                     .shadow = L.float_shadow, .animate = L.ui) {
             if (rp) review_sheet(rp);
             else list_sheet();

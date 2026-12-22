@@ -101,8 +101,8 @@ A colour is `#RGB`, `#RRGGBB` or `#RRGGBBAA` (AA: 00 is clear, FF is solid). An 
 | `card_radius` | 0 to 24 | Corners of cards |
 | `control_radius` | 0 to 18 | Corners of buttons and rows |
 | `chip_radius` | 0 to 14 | Corners of small labels |
-| `row_height` | 24 to 56 | A row in Details |
-| `sidebar_row_height` | 26 to 56 | A row in the navigation pane |
+| `row_height` | 20 to 56 | A row in Details |
+| `sidebar_row_height` | 20 to 56 | A row in the navigation pane |
 | `text_size` | 10 to 18 | Main text |
 | `caption_size` | 10 to 16 | Small text |
 | `title_size` | 14 to 32 | Titles |
@@ -130,6 +130,7 @@ A colour is `#RGB`, `#RRGGBB` or `#RRGGBBAA` (AA: 00 is clear, FF is solid). An 
 | `preview` | `plain`, `inspect` | The preview pane, or the Inspect pane with Git and tags |
 | `backdrop` | `desktop`, `gradient`, `solid` | What is behind the panels |
 | `icon_rail` | `hide`, `show` | A column of icons between the navigation pane and the files |
+| `density` | `normal`, `compact` | The size of the controls: tabs, buttons, fields and spaces |
 
 The first choice is the one of Liquid. With the base `normal`, only `sidebar`, `drives`, `tab_icons`, `path_marks`, `tiles` and
 `preview` have an effect. The backdrop `gradient` needs `"gradient": [top left, top right, bottom left, bottom right]`.

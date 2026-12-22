@@ -953,7 +953,7 @@ void ui_timeline_strip(Tab *t) {
         bare_row(.width = BARE_GROW, .pad = { 6, 10, 2, 10 }) {
             bare_row(.id = BARE_ID("tl_strip"), .width = BARE_GROW, .height = STRIP_H, .pad = { 0, 10, 0, 10 },
                      .gap = 2, .align = BARE_CENTER, .radius = STRIP_H * 0.5f, .glass = L.glass_bar,
-                     .color = BARE_CLEAR, .border = 1, .border_color = L.hairline) {
+                     .color = BARE_CLEAR, .border = 1, .border_color = L.edge) {
                 strip_body(t, log);
             }
         }
@@ -1323,7 +1323,7 @@ static void peek_card(const GitLog *log) {
     BareColor bg = L.liquid ? BARE_CLEAR : L.bar;
     bare_column(.id = BARE_ID("tl_peek"), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = PEEK_W, .padding = 12,
                 .gap = 7, .radius = L.liquid ? 14.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                .color = bg, .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .passthrough = true,
+                .color = bg, .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .passthrough = true,
                 .a11y = { .role = BARE_ROLE_NONE }) {
         if (TL.peek == TL_NOW) {
             char s[96];
@@ -1376,7 +1376,7 @@ static void menu(const GitLog *log) {
     int pick = -2;
     bare_column(.id = BARE_ID("tl_menu"), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = w, .padding = 6,
                 .radius = L.liquid ? 18.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge,
                 .shadow = L.float_shadow, .a11y = { .role = BARE_ROLE_MENU, .label = "Git timeline" }) {
         if (TL.menu == MENU_MARK) {
             if (menu_row(BARE_ID("tl_m_open"), "Open", false)) pick = 100;
@@ -1865,7 +1865,7 @@ static void confirm_sheet(BareRect panel) {
     bare_column(.id = BARE_ID("tl_confirm"), .position = BARE_ABSOLUTE, .x = panel.x + (panel.w - w) * 0.5f,
                 .y = panel.y + panel.h * 0.12f, .width = w, .pad = { 20, 22, 18, 22 }, .gap = 10,
                 .radius = L.liquid ? 22.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge,
                 .shadow = L.float_shadow, .a11y = { .role = BARE_ROLE_DIALOG, .label = title }) {
         bare_row(.gap = 10, .align = BARE_CENTER) {
             ui_icon(IC_WARN, 18, L.warn);
@@ -1902,7 +1902,7 @@ static void view_toast_draw(BareRect panel) {
              .justify = BARE_CENTER, .passthrough = true) {
         bare_row(.id = BARE_ID("tl_vtoast"), .pad = { 8, 10, 8, 16 }, .gap = 12, .align = BARE_CENTER,
                  .radius = L.liquid ? 18.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                 .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                 .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge,
                  .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO,
                  .offset = { 0, shown ? 0.0f : 10.0f }, .passthrough = !shown, .animate = L.ui,
                  .a11y = { .label = TL.vt }) {
@@ -2752,7 +2752,7 @@ static void big_view(GitLog *log) {
     Tab *t = active_tab();
     bare_column(.id = BARE_ID("tl_big"), .position = BARE_ABSOLUTE, .x = r.x, .y = r.y, .width = r.w, .height = r.h,
                 .radius = r0 + (r1 - r0) * e, .clip = true, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                .color = L.liquid ? BARE_CLEAR : L.panel, .border = 1, .border_color = L.hairline,
+                .color = L.liquid ? BARE_CLEAR : L.panel, .border = 1, .border_color = L.edge,
                 .shadow = L.float_shadow, .a11y = { .role = BARE_ROLE_DIALOG, .label = "Git timeline" }) {
         /* The content has its final size and place from the start; the panel that grows shows more of it. */
         if (TL.big) {

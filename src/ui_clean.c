@@ -1712,8 +1712,8 @@ void ui_clean_view(void) {
         return;
     }
     bare_column(.id = BARE_ID("clean_ws"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
-                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.hairline,
-                .shadow = L.float_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
+                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.panel_edge,
+                .shadow = L.panel_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
                 .a11y = { .role = BARE_ROLE_PANE, .label = label }) {
         screen_body();
     }
@@ -1857,7 +1857,7 @@ bool ui_clean_keys(void) {
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110))                                                     \
         bare_column(.id = BARE_ID(idv), .width = (w), .padding = 22, .gap = 10, .radius = L.liquid ? 26.0f : 8.0f,   \
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },                                            \
-                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,      \
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,      \
                     .shadow = L.float_shadow, .animate = L.ui)
 
 static void sheet_title(uint32_t glyph, const char *s, BareColor c) {
@@ -2300,7 +2300,7 @@ static void menu_draw(void) {
     char t1[200], t2[200];
     bare_column(.id = BARE_ID("cl_menu"), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = w, .padding = 6,
                 .radius = L.liquid ? 18.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline, .shadow = L.float_shadow,
+                .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge, .shadow = L.float_shadow,
                 .a11y = { .role = BARE_ROLE_MENU, .label = "Clean" }) {
         switch (U.menu) {
         case CM_ITEM:

@@ -70,6 +70,16 @@ typedef struct Look {
     BareGlass glass_bar;            /* tool bar, tabs */
     BareGlass glass_knob;           /* sliding indicators */
     BareGlass glass_menu;
+    BareGlass glass_side;           /* the sidebar: a slab over the window */
+    BareGlass glass_dock;           /* the dock: the rows below it show through */
+    BareGlass glass_strip;          /* the header, over rows that scroll under it: frost that dissolves downward */
+    bool glassy;                    /* Liquid itself, not a theme with flat panels (Nexus): content has no frame */
+    bool compact;                   /* TP_DENSITY: small controls */
+    BareColor edge;                 /* the border of a glass surface. Clear in dark Liquid: the glass draws its own edge */
+    BareColor panel_edge;           /* the border of a content panel */
+    BareShadow panel_shadow;
+    float gap;                      /* around and between the panels */
+    float ctl, btn;                 /* the height of a capsule or a field, and of a button in it */
     float radius;                   /* panels */
     float row_h, side_row_h;
     float font, caption, title;       /* text sizes */
@@ -87,6 +97,16 @@ typedef struct Look {
 } Look;
 
 extern Look L;
+/* The liquid in a piece of glass: the level, and the waves that go on after a change of it. */
+typedef struct UiVessel { float level, target, slosh, slosh_v, ripple, ripple_v; float rgb[3]; double at; bool set; } UiVessel;
+/* Fills *g to a level from 0 (empty) to 1. push: the liquid gets a push although the level is the same.
+ * force: the size of the waves, 1 for a tall panel and less for a thin bar. */
+void ui_vessel(UiVessel *v, BareGlass *g, float level, BareColor colour, float force, bool push);
+bool ui_xfer_fraction(float *done);     /* true while a copy or a move runs; *done: 0 to 1 */
+extern float ui_list_top;          /* the height of the header that lies over the rows of the folder (ui_main), or 0 */
+typedef struct Tab Tab;
+void ui_folder_bars(Tab *t); /* the bars of the folder in that header: the filter and the columns (ui_files.c) */
+void ui_more_menu(BareRect at);     /* the More menu, at a button */
 float ui_pivot(float at, float from, float size);   /* .pivot: where `at` is in a box from `from`, 0 to 1 */
 void look_choose(Appearance style);
 /* The look of an appearance with a theme over it (NULL: none). It changes nothing: the theme cards draw with it. */

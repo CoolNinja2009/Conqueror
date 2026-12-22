@@ -228,7 +228,7 @@ static void pop_draw(Tab *t) {
         if (x + 460 > app.win.x) x = app.win.x - 468 > 8 ? app.win.x - 468 : 8;
         bare_column(.id = BARE_ID("pick_pop"), .position = BARE_ABSOLUTE, .x = x, .y = y < 8 ? 8 : y, .min_width = width, .max_width = 460,
                     .height = h, .padding = 6, .radius = L.liquid ? 14.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge,
                     .shadow = L.float_shadow, .scroll = BARE_SCROLL_Y, .a11y = { .role = BARE_ROLE_MENU, .label = c ? "Options" : "File type" }) {
             for (int i = 0; i < n; i++) {
                 char label[512];

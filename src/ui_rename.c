@@ -236,7 +236,7 @@ void ui_rename_sheet(void) {
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("ren_sheet"), .width = 600, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             bare_row(.gap = 10, .align = BARE_CENTER) {
                 ui_icon(IC_RENAME, 18, L.accent);
                 bare_text(title, .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text,

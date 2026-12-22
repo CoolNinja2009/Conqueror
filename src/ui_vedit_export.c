@@ -363,7 +363,7 @@ void ui_vedit_panel(void) {
     bare_column(.id = BARE_ID("vedit_export_card"), .width = CARD_W, .padding = 16, .gap = 9,
                 .radius = L.liquid ? 20.0f : 8.0f, .a11y = { .role = BARE_ROLE_GROUP, .label = T_LABEL },
                 .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
-                .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
         if (!busy_card()) {   /* the card of a failed export */
             bare_row(.width = BARE_GROW, .gap = 8) {
                 ui_icon(IC_WARN, 16, L.danger);

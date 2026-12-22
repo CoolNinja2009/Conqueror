@@ -362,6 +362,10 @@ void ui_theme_load(void) {
         if (plat_attrs(path) != PLAT_ATTR_INVALID && !(ok = load_file(path, &t, &is)))
             snprintf(notice, sizeof notice, "The theme file %s has an error, so Conqueror uses the last one that worked.", id);
     }
+    /* A built-in theme is always the one of this version. The saved text can be from an older version. (A changed
+     * theme has an ID of its own, so nothing that the user set is lost.) */
+    const Theme *own = !ok && theme_id_ok(id) ? ui_theme_builtin(id) : NULL;
+    if (own) { t = *own; ok = true; }
     if (!ok) ok = theme_parse(text, strlen(text), &t, &is);
     if (ok) { look_set_theme(&t); look_apply_pending(); }
 }
@@ -415,20 +419,23 @@ static void line(float w, BareColor c) { bare_box(.width = w, .height = 4, .radi
 static void picture(const Look *l, float w) {
     BareColor win = l->part[TP_BACKDROP] == 1 && l->liquid ? l->gradient[0] : l->window;
     win.a = 255;
-    BareColor side = solid(l->liquid && l->part[TP_BACKDROP] == 0 ? l->glass_panel.tint : l->side, win);
-    BareColor panel = solid(l->liquid && l->part[TP_BACKDROP] == 0 ? l->glass_panel.tint : l->panel, win);
+    BareColor side = solid(l->glassy ? l->glass_side.tint : l->liquid && l->part[TP_BACKDROP] == 0 ? l->glass_panel.tint : l->side, win);
+    BareColor panel = l->glassy ? win : solid(l->liquid && l->part[TP_BACKDROP] == 0 ? l->glass_panel.tint : l->panel, win);
     float r = l->liquid ? l->radius / 3 : 0, gap = l->liquid ? 5.0f : 0;
     bool right = l->part[TP_SIDEBAR] == 1;
     bare_row(.width = w, .height = 92, .padding = gap, .gap = l->liquid ? gap : 1, .radius = 8, .clip = true, .color = win, .passthrough = true) {
         for (int k = 0; k < 2; k++) {
             if ((k == 0) != right) {
-                bare_column(.width = 42, .height = BARE_GROW, .padding = 6, .gap = 6, .radius = r, .color = side) {
+                bare_column(.width = l->compact ? 34.0f : 42.0f, .height = BARE_GROW, .padding = l->compact ? 5.0f : 6.0f, .gap = l->compact ? 4.0f : 6.0f, .radius = r, .color = side) {
+                    if (l->glassy)      /* the liquid in the glass */
+                        bare_box(.position = BARE_ABSOLUTE, .anchor = BARE_BOTTOM_LEFT, .width = l->compact ? 34.0f : 42.0f, .height = 52,
+                                 .radius = r, .color = solid(BARE_RGBA(l->accent.r, l->accent.g, l->accent.b, 60), side));
                     if (l->part[TP_DRIVES] == 1)
                         bare_box(.width = 18, .height = 18, .radius = 9, .border = 3, .border_color = l->accent);
-                    for (int i = 0; i < 3; i++) line(i == 1 ? 24.0f : 30.0f, i == 1 ? l->accent : l->muted);
+                    for (int i = 0; i < (l->compact ? 7 : 3); i++) line(i == 1 ? 18.0f : 24.0f, i == 1 ? l->accent : l->muted);
                 }
             } else {
-                bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 7, .gap = 6, .radius = r, .color = panel) {
+                bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 7, .gap = l->compact ? 2.0f : 6.0f, .radius = r, .color = panel) {
                     line(44, l->text);
                     if (l->part[TP_TILES] == 1) {
                         bare_row(.gap = 5) for (int i = 0; i < 3; i++) bare_box(.width = 25, .height = 19, .radius = 4, .color = l->hue[i * 2]);
@@ -436,10 +443,10 @@ static void picture(const Look *l, float w) {
                             bare_box(.width = 25, .height = 19, .radius = 4, .color = solid(l->card, panel), .border = 1,
                                      .border_color = i == 1 ? l->accent : l->hairline);
                     } else {
-                        for (int i = 0; i < 4; i++) {
-                            bare_row(.width = BARE_GROW, .height = 12, .pad = { 0, 4, 0, 4 }, .gap = 5, .align = BARE_CENTER,
+                        for (int i = 0; i < (l->compact ? 7 : 4); i++) {
+                            bare_row(.width = BARE_GROW, .height = l->compact ? 7.0f : 12.0f, .pad = { 0, 4, 0, 4 }, .gap = 5, .align = BARE_CENTER,
                                      .radius = l->r_control / 2, .color = i == 1 ? solid(l->sel, panel) : BARE_CLEAR) {
-                                bare_box(.width = 7, .height = 7, .radius = 2, .color = l->hue[i]);
+                                bare_box(.width = l->compact ? 4.0f : 7.0f, .height = l->compact ? 4.0f : 7.0f, .radius = 2, .color = l->hue[i % 5]);
                                 line(i % 2 ? 40.0f : 54.0f, l->text);
                             }
                         }

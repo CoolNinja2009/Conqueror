@@ -72,8 +72,10 @@ static bool tile_headed(int row, int split, int n, int cols) {
 
 static float tile_top(int row, int split, int n, int cols) {
     int heads = !CARDS || !row ? 0 : 1 + (split > 0 && split < n && row > (split + cols - 1) / cols);
-    return 10 + (float)row * (TILE_H + TILE_GAP_Y) + (float)heads * TILE_HEAD;
+    return 10 + ui_list_top + (float)row * (TILE_H + TILE_GAP_Y) + (float)heads * TILE_HEAD;
 }
+
+float ui_list_top;             /* see app.h */
 
 static bool kb_focus;          /* show the focus ring: the keyboard moved it */
 
@@ -197,12 +199,12 @@ static void click_select(Tab *t, const FsEntry *e, int pos) {
 
 static void state_card(uint32_t glyph, const char *title, const char *detail, int *action, const char *a1,
                        const char *a2) {
-    bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER) {
+    bare_column(.width = BARE_GROW, .height = BARE_GROW, .pad = { ui_list_top, 0, 0, 0 }, .align = BARE_CENTER, .justify = BARE_CENTER) {
         bare_column(.id = PID("state"), .max_width = 440, .pad = { 28, 32, 26, 32 }, .gap = 10,
                     .align = BARE_CENTER, .radius = L.liquid ? 26.0f : 8.0f,
-                    .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
-                    .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 10 : 60) : BARE_CLEAR,
-                    .border = L.liquid ? 1.0f : 0, .border_color = L.hairline, .animate = L.ui) {
+                    .glass = L.liquid && !L.glassy ? L.glass_knob : (BareGlass){ 0 },
+                    .color = L.glassy ? BARE_CLEAR : L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 10 : 60) : BARE_CLEAR,
+                    .border = L.liquid && !L.glassy ? 1.0f : 0, .border_color = L.edge, .animate = L.ui) {
             ui_icon(glyph, 34, L.muted);
             bare_box(.height = 2);
             bare_text(title, .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text,
@@ -518,12 +520,23 @@ static void fit_column(Tab *t, int c) {
     views_changed(t);
 }
 
+/* The name column gives up space when the pane is too narrow for all columns: Size does not go out of sight. */
+static float name_w(const Tab *t) {
+    float w = t->col_w[COL_NAME], room = t->view_w;
+    if (!L.glassy || room <= 0 || w != 320) return w;   /* 320: the user did not drag it (main.c) */
+    room -= 16;
+    for (int c = 0; c < COL_COUNT; c++)
+        if (c != COL_NAME && col_shown(t, c)) room -= t->col_w[c];
+    if (w > room) w = room > 180 ? room : w > 180 ? 180 : w;
+    return w;
+}
+
 static void header(Tab *t) {
     static int drag_col = -1;
     static float drag_x, drag_w;
     int qf_before = qf_press;
     qf_press = -1;
-    bare_row(.id = PID("header"), .width = BARE_GROW, .height = 30, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER,
+    bare_row(.id = PID("header"), .width = BARE_GROW, .height = L.compact ? 22.0f : 30.0f, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER,
              .clip = true, .a11y = { .role = BARE_ROLE_HEADER, .label = "Columns" }) {
         int order[COL_COUNT], nc = col_list(order);
         static int move_col = -1;            /* the header that the user drags to a new place */
@@ -538,7 +551,7 @@ static void header(Tab *t) {
             if (!col_shown(t, c)) continue;
             bool sortable = c != COL_LENGTH && c != COL_TAGS && c != COL_GIT;
             bool on = sortable && !t->last_watched && tab_sort(t) == col_order(t, c);
-            bare_row(.id = PIDI("col", c), .width = t->col_w[c], .height = 28, .align = BARE_CENTER,
+            bare_row(.id = PIDI("col", c), .width = c == COL_NAME ? name_w(t) : t->col_w[c], .height = L.compact ? 20.0f : 28.0f, .align = BARE_CENTER,
                      .a11y = { .role = BARE_ROLE_HEADER_ITEM, .label = col_name(t, c), .disabled = !sortable,
                                .status = on ? (tab_desc(t) ? "Sorted descending" : "Sorted ascending") : NULL },
                      .pad = { 0, 0, 0, c == 0 ? (app.check_boxes ? 64.0f : 38.0f) : 8.0f }, .radius = L.liquid ? 8.0f : 0.0f,
@@ -576,11 +589,11 @@ static void header(Tab *t) {
                     }
                 }
                 /* Liquid: quiet small capitals, so the names below carry the page */
-                bare_text(col_name(t, c), .font = app.font, .size = L.liquid ? 10.5f : 12.0f,
+                bare_text(col_name(t, c), .font = app.font, .size = L.compact ? 10.5f : L.glassy ? 11.5f : L.liquid ? 10.5f : 12.0f,
                           .color = on ? L.text : L.liquid ? L.faint : L.muted, .nowrap = true, .ellipsis = true,
                           .weight = L.liquid ? BARE_SEMIBOLD : BARE_REGULAR,
-                          .transform = L.liquid ? BARE_UPPERCASE : BARE_TRANSFORM_NONE,
-                          .letter_spacing = L.liquid ? 0.7f : 0, .shadow = L.text_shadow);
+                          .transform = L.liquid && !L.glassy ? BARE_UPPERCASE : BARE_TRANSFORM_NONE,
+                          .letter_spacing = L.liquid && !L.glassy ? 0.7f : 0, .shadow = L.text_shadow);
                 if (on) { bare_box(.width = 6); ui_icon(tab_desc(t) ? IC_CHEVRON_D : IC_CHEVRON_U, 8, L.muted); }
                 if (col_right(c) && ui_tags_column_filters(c)) bare_box(.width = 4);
                 column_filter(t, c, cell_hovered);
@@ -590,7 +603,7 @@ static void header(Tab *t) {
                                        .width = 8, .height = 28, .cursor = BARE_CURSOR_RESIZE_EW);
                 if (g.double_clicked) fit_column(t, c);
                 if (g.pressed) {
-                    if (drag_col != c) { drag_col = c; drag_x = bare_mouse().x; drag_w = t->col_w[c]; }
+                    if (drag_col != c) { drag_col = c; drag_x = bare_mouse().x; drag_w = c == COL_NAME ? name_w(t) : t->col_w[c]; }
                     float w = drag_w + bare_mouse().x - drag_x;
                     t->col_w[c] = w < 60 ? 60 : w > 1200 ? 1200 : w;
                     app.col_w[c] = t->col_w[c];   /* what new tabs start with */
@@ -820,7 +833,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
         BareState s = bare_this();
         if (e->id == t->focus) focus_rect = s.rect;
         if (size_help[0] && item_has_focus(t, e)) ui_sizes_tip(e->id, s, true, size_help);
-        if (s.hovered) { band_under = true; band_under_name = !details || bare_mouse().x < s.rect.x + t->col_w[COL_NAME]; }
+        if (s.hovered) { band_under = true; band_under_name = !details || bare_mouse().x < s.rect.x + name_w(t); }
         drag_source(t, e, pos, s, rid);
         if (s.clicked && (band_busy(t) || ui_dnd_swallow() || box_press == e->id)) *row_clicked = true;
         else if (s.clicked) { *row_clicked = true; click_select(t, e, pos); }
@@ -832,14 +845,14 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
         if (s.double_clicked && box_press != e->id) open = true;
         if (box_press == e->id && !s.pressed && !s.clicked) box_press = 0;
         /* Liquid: the accent rail marks a selected row, as it marks the current place in the sidebar */
-        if (sel && L.liquid)
+        if (sel && L.liquid && !L.glassy)
             bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = rh / 2 - 8, .width = 3, .height = 16, .radius = 1.5f,
                      .color = L.rail, .passthrough = true);
         bare_row(.width = BARE_GROW, .height = content ? rh : rh > L.row_h ? L.row_h - 6 : L.row_h, .align = BARE_CENTER) {
-            bare_row(.width = details ? t->col_w[COL_NAME] : BARE_GROW, .gap = 10,
+            bare_row(.width = details ? name_w(t) : BARE_GROW, .gap = 10,
                      .pad = { 0, 8, 0, 10 }, .align = BARE_CENTER, .a11y = { .role = details ? BARE_ROLE_CELL : 0 }) {
                 if (app.check_boxes) item_box(t, e, sel, sel || s.hovered, 0, 0, false);
-                float is = content ? 40.0f : L.liquid ? 24.0f : 20.0f;
+                float is = content ? 40.0f : L.compact ? 16.0f : L.liquid && !L.glassy ? 24.0f : 20.0f;
                 BareImage folder = icons_for_entry(t, e, is);
                 if (folder) bare_box(.width = is, .height = is, .image = folder);
                 else if (ty->icon) bare_box(.width = is, .height = is, .image = ty->icon);
@@ -980,14 +993,14 @@ static void group_heading(Tab *t, int g, float h) {
         bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
     }
 }
-#define DOCK_CLEAR (L.liquid ? 76.0f : 0.0f)   /* Liquid: the last rows scroll up clear of the dock */
+#define DOCK_CLEAR (L.liquid && L.part[TP_DOCK] != 2 ? 76.0f : 0.0f)   /* Liquid: the last rows scroll up clear of the dock */
 
 static void reveal(Tab *t, float item_y, float item_h) {
     if (!t->reveal) return;
     if (t->view_h <= 0) return;   /* not laid out yet (the first frame of a new window): the next frame reveals */
     t->reveal = false;
-    float top = t->scroll_y, bottom = t->scroll_y + t->view_h - DOCK_CLEAR;   /* Liquid: not under the dock */
-    if (item_y < top) bare_scroll_to(tab_list_id(t), -1, item_y - list_pad, false);
+    float top = t->scroll_y + ui_list_top, bottom = t->scroll_y + t->view_h - DOCK_CLEAR;   /* Liquid: not under the dock */
+    if (item_y < top) bare_scroll_to(tab_list_id(t), -1, item_y - list_pad - ui_list_top, false);
     else if (item_y + item_h > bottom)
         bare_scroll_to(tab_list_id(t), -1, item_y + item_h - t->view_h + DOCK_CLEAR + list_pad, false);
 }
@@ -1005,7 +1018,7 @@ static void band_hits(Tab *t, BareRect r, int n, int cols, int *first, int *last
     {
         if (t->mode == VIEW_TILES) {
             int split = tile_break(t, n), gap = tile_gap(split, n, cols);
-            int r0 = (int)floorf((r.y - 10 - 2 * TILE_HEAD) / (TILE_H + TILE_GAP_Y)), r1 = (int)floorf((r.y + r.h - 10) / (TILE_H + TILE_GAP_Y));
+            int r0 = (int)floorf((r.y - ui_list_top - 10 - 2 * TILE_HEAD) / (TILE_H + TILE_GAP_Y)), r1 = (int)floorf((r.y + r.h - ui_list_top - 10) / (TILE_H + TILE_GAP_Y));
             if (r0 < 0) r0 = 0;
             for (int row = r0; row <= r1; row++) {
                 float ty = tile_top(row, split, n, cols) + (tile_headed(row, split, n, cols) ? TILE_HEAD : 0);
@@ -1026,7 +1039,7 @@ static void band_hits(Tab *t, BareRect r, int n, int cols, int *first, int *last
             }
         } else {
             float rh = row_height(t);
-            int a = (int)floorf((r.y - list_pad) / rh), b = (int)floorf((r.y + r.h - list_pad) / rh);
+            int a = (int)floorf((r.y - list_pad - ui_list_top) / rh), b = (int)floorf((r.y + r.h - list_pad - ui_list_top) / rh);
             if (a < 0) a = 0;
             if (b > n + groups_shown(t) - 1) b = n + groups_shown(t) - 1;
             for (int row = a; row <= b; row++) {
@@ -1094,7 +1107,7 @@ static void band_update(Tab *t, BareState s, int n, int cols, float content_h) {
         if (app.split && app.pane != (int)ui_pane) ui_focus_pane((int)ui_pane);
     }
     /* near an edge: scroll that way, faster the further out */
-    float top = s.rect.y + 28, bottom = s.rect.y + s.rect.h - 28 - DOCK_CLEAR * 0.5f, step = 0;
+    float top = s.rect.y + ui_list_top + 28, bottom = s.rect.y + s.rect.h - 28 - DOCK_CLEAR * 0.5f, step = 0;
     if (m.y < top) step = -(top - m.y) * 0.4f - 4;
     else if (m.y > bottom) step = (m.y - bottom) * 0.4f + 4;
     if (step != 0) {
@@ -1126,7 +1139,7 @@ static void drag_autoscroll(Tab *t, BareState s, float content_h) {
     BareVec2 at;
     if (!ui_dnd_pointer(&at)) return;
     if (at.x < s.rect.x || at.x >= s.rect.x + s.rect.w || at.y < s.rect.y || at.y >= s.rect.y + s.rect.h) return;
-    float top = s.rect.y + 28, bottom = s.rect.y + s.rect.h - 28, step = 0;
+    float top = s.rect.y + ui_list_top + 28, bottom = s.rect.y + s.rect.h - 28, step = 0;
     if (at.y < top) step = -(top - at.y) * 0.4f - 3;
     else if (at.y > bottom) step = (at.y - bottom) * 0.4f + 3;
     if (step == 0) return;
@@ -1163,15 +1176,18 @@ static void spring_flush(Tab *t) {
     tab_go(t, LOC_DIR, spring_path, NULL);
 }
 
+static bool columns_over;
+
 static void details(Tab *t) {
     bool columns = t->mode == VIEW_DETAILS;
-    if (columns) header(t);
+    if (columns && ui_list_top > 0) columns_over = true;   /* ui_folder_bars draws them, over the rows */
+    else if (columns) header(t);
     int n = tab_count(t);
     bool row_clicked = false;
     bare_column(.id = tab_list_id(t), .width = BARE_GROW, .height = BARE_GROW,
                 .a11y = { .role = columns ? BARE_ROLE_TABLE : BARE_ROLE_LIST, .label = t->title, .multiple = true },
                 .scroll = columns ? BARE_SCROLL_BOTH : BARE_SCROLL_Y,
-                .pad = { list_pad, 8, list_pad + 4 + DOCK_CLEAR, 8 }) {
+                .pad = { list_pad + ui_list_top, 8, list_pad + 4 + DOCK_CLEAR, 8 }) {
         BareState s = bare_this();
         t->scroll_y = s.scroll.y;
         t->view_h = s.rect.h;
@@ -1188,15 +1204,15 @@ static void details(Tab *t) {
         }
         ui_dnd_unclip();
         bool banded = band_busy(t);
-        band_update(t, s, n, 1, list_pad + rows * row_height(t) + list_pad + 4 + DOCK_CLEAR);
-        drag_autoscroll(t, s, list_pad + rows * row_height(t) + list_pad + 4 + DOCK_CLEAR);
+        band_update(t, s, n, 1, ui_list_top + list_pad + rows * row_height(t) + list_pad + 4 + DOCK_CLEAR);
+        drag_autoscroll(t, s, ui_list_top + list_pad + rows * row_height(t) + list_pad + 4 + DOCK_CLEAR);
         ctrl_wheel(t, s);
         if (s.clicked && !row_clicked && !banded && !ui_dnd_swallow()) { tab_select_none(t); kb_focus = false; }
         if (s.right_clicked && !row_clicked && t->kind == LOC_DIR) { tab_select_none(t); ui_ctx_space(); }
     }
     if (t->reveal) {
         int p = tab_find(t, t->focus);
-        if (p >= 0) reveal(t, list_pad + item_row(t, p) * row_height(t), row_height(t));
+        if (p >= 0) reveal(t, ui_list_top + list_pad + item_row(t, p) * row_height(t), row_height(t));
         else t->reveal = false;
     }
 }
@@ -1657,7 +1673,7 @@ static void tiles(Tab *t) {
     bool row_clicked = false;
     bare_column(.id = tab_list_id(t), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y,
                 .a11y = { .role = BARE_ROLE_LIST, .label = t->title, .multiple = true },
-                .pad = { 10, 12, 12 + DOCK_CLEAR, 12 }) {
+                .pad = { 10 + ui_list_top, 12, 12 + DOCK_CLEAR, 12 }) {
         BareState s = bare_this();
         t->scroll_y = s.scroll.y;
         t->view_h = s.rect.h;
@@ -1668,11 +1684,11 @@ static void tiles(Tab *t) {
         band_under = band_under_name = false;
         /* only the rows on the screen, and one more on each side. The rows with a heading are higher. */
         float unit = TILE_H + TILE_GAP_Y, seen = s.rect.h > 0 ? s.rect.h : app.win.y;
-        int r0 = (int)((s.scroll.y - 10 - 2 * TILE_HEAD) / unit) - 1, r1 = (int)((s.scroll.y + seen) / unit) + 2;
+        int r0 = (int)((s.scroll.y - ui_list_top - 10 - 2 * TILE_HEAD) / unit) - 1, r1 = (int)((s.scroll.y + seen - ui_list_top) / unit) + 2;
         if (r1 > rows) r1 = rows;
         if (r0 > r1) r0 = r1;
         if (r0 < 0) r0 = 0;
-        if (r0) bare_box(.height = tile_top(r0, split, n, cols) - 10);
+        if (r0) bare_box(.height = tile_top(r0, split, n, cols) - 10 - ui_list_top);
         for (int r = r0; r < r1; r++) {
             bool headed = tile_headed(r, split, n, cols);
             int first = r * cols;
@@ -1717,11 +1733,17 @@ void ui_folder(Tab *t);
 void ui_folder(Tab *t) {
     ui_tags_tick();
     ui_git_tick();   /* new git results (ui_git.c) */
-    ui_tags_filter_bar(t);   /* the folder filter (ui_tags.c) */
+    columns_over = false;
+    if (ui_list_top <= 0) ui_tags_filter_bar(t);   /* the folder filter (ui_tags.c) */
     if (folder_state(t)) return;
     if (t->mode == VIEW_TILES) tiles(t);
     else details(t);
     spring_flush(t);
+}
+
+void ui_folder_bars(Tab *t) {
+    ui_tags_filter_bar(t);
+    if (columns_over) header(t);
 }
 
 /* ---- Home and This PC ------------------------------------------------------------------------------------ */
@@ -1740,8 +1762,8 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
     bare_row(.id = id, .width = w, .height = 84, .pad = { 0, 16, 0, 14 }, .gap = 14,
              .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = d->label, .value = spoken, .focused = ring },
              .align = BARE_CENTER, .radius = L.liquid ? 20.0f : 6.0f,
-             .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
-             .color = hot ? L.accent_soft : (L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR),
+             .glass = L.liquid && !L.glassy ? L.glass_knob : (BareGlass){ 0 },
+             .color = hot ? L.accent_soft : (L.glassy ? L.card : L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR),
              .border = ring || hot ? 2.0f : 1.0f, .border_color = ring || hot ? L.accent : L.liquid ? L.hairline : BARE_CLEAR,
              .hover = { .color = L.hover, .offset = { 0, L.liquid ? -2.0f : 0 } },
              .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui) {
@@ -1788,8 +1810,8 @@ static void place_card(Tab *t, const Place *p, int i, float w) {
     bare_row(.id = id, .width = w, .height = 64, .pad = { 0, 14, 0, 12 }, .gap = 12,
              .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = p->name, .value = spoken_path, .focused = ring },
              .align = BARE_CENTER, .radius = L.liquid ? 18.0f : 6.0f,
-             .glass = L.liquid ? L.glass_knob : (BareGlass){ 0 },
-             .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
+             .glass = L.liquid && !L.glassy ? L.glass_knob : (BareGlass){ 0 },
+             .color = L.glassy ? L.card : L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
              .border = ring ? 2.0f : 1.0f, .border_color = ring ? L.accent : L.liquid ? L.hairline : BARE_CLEAR,
              .hover = { .color = L.hover, .offset = { 0, L.liquid ? -2.0f : 0 } },
              .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui) {

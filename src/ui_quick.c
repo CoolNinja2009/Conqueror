@@ -551,7 +551,7 @@ static void quick_sheet(void) {
             close = true;
         bare_column(.id = BARE_ID("ql_panel"), .width = pw, .height = ph, .padding = 14, .gap = 10,
                     .radius = L.liquid ? 24.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge,
                     .shadow = L.float_shadow, .animate = L.ui) {
             bare_row(.width = BARE_GROW, .height = 34, .gap = 10, .align = BARE_CENTER, .pad = { 0, 4, 0, 6 }) {
                 uint32_t ic = Q.is_dir ? IC_FOLDER : Q.kind == QK_IMAGE ? IC_PICTURES : Q.kind == QK_VIDEO ? IC_VIDEO
@@ -783,7 +783,7 @@ static void meta_sheet(void) {
                .a11y = { .role = BARE_ROLE_DIALOG, .label = "Edit metadata" }) {
         bare_column(.id = BARE_ID("meta_sheet"), .width = 620, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             bare_row(.gap = 10, .align = BARE_CENTER) {
                 ui_icon(M.kind == QK_AUDIO ? IC_MUSIC : IC_PICTURES, 18, L.accent);
                 bare_text(M.kind == QK_AUDIO ? "Edit the tags" : "Edit the photo details", .font = app.font, .size = 17,
@@ -1062,7 +1062,7 @@ static void conv_sheet(void) {
                .a11y = { .role = BARE_ROLE_DIALOG, .label = "Convert pictures" }) {
         bare_column(.id = BARE_ID("conv_sheet"), .width = 560, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             char title[96], sub[200];
             snprintf(title, sizeof title, C.n == 1 ? "%s 1 picture" : "%s %d pictures", C.resize ? "Resize" : "Convert", C.n);
             snprintf(sub, sizeof sub, "The new files go next to the old files. The old files do not change.%s",

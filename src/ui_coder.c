@@ -1770,7 +1770,7 @@ static void picker(bool top) {
         bare_column(.width = BARE_GROW, .align = BARE_CENTER, .pad = { app.win.y * 0.14f, 0, 0, 0 }, .passthrough = true) {
             bare_column(.id = BARE_IDI("sym_picker", Y.seq), .width = w, .padding = 8, .gap = 2, .radius = 18,
                         .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar,
-                        .border = 1, .border_color = L.hairline, .shadow = L.float_shadow,
+                        .border = 1, .border_color = L.edge, .shadow = L.float_shadow,
                         .opacity = shown ? 1.0f : BARE_ZERO, .scale = shown ? 1.0f : 0.96f,
                         .offset = { 0, shown ? 0.0f : -10.0f }, .animate = L.ui) {
                 bare_row(.width = BARE_GROW, .height = 50, .pad = { 0, 12, 0, 14 }, .gap = 12, .align = BARE_CENTER) {
@@ -2764,8 +2764,8 @@ void ui_coder_workspace(void) {
         return;
     }
     bare_column(.id = BARE_ID("coder_ws"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
-                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.hairline,
-                .shadow = L.float_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
+                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.panel_edge,
+                .shadow = L.panel_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
                 .a11y = { .role = BARE_ROLE_PANE, .label = "Editor" }) {
         workspace_body();
     }
@@ -2864,7 +2864,7 @@ static void status_menu(bool top) {
                     .a11y = { .role = BARE_ROLE_MENU, .label = M.kind == MENU_C_ENCODING ? "Encoding" : "Line endings" },
                     .min_width = width, .padding = 6, .gap = 1, .radius = L.liquid ? 18.0f : 8.0f,
                     .glass = L.liquid && shown ? L.glass_menu : (BareGlass){ 0 },
-                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                     .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO, .scale = shown ? 1.0f : 0.92f,
                     .pivot = { 0.2f, 1.0f }, .offset = { 0, shown ? 0.0f : 10.0f }, .animate = L.ui) {
             M.h = bare_this().rect.h;
@@ -2954,7 +2954,7 @@ static void save_sheet(void) {
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("coder_sheet"), .width = 480, .padding = 22, .gap = 16, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             ui_icon(risky ? IC_WARN : IC_SAVE, 20, L.accent);
             bare_text(title, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,
                       .shadow = L.text_shadow);

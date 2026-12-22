@@ -27,11 +27,24 @@ static void caption_buttons(void) {
     const char *names[3] = { "Minimize", bare_window_maximized() ? "Restore" : "Maximize", "Close" };
     struct { uint32_t glyph; int what; } b[3] = {
         { IC_MIN, 0 }, { bare_window_maximized() ? IC_RESTORE : IC_MAX, 1 }, { IC_CLOSE, 2 } };
-    bare_row(.height = L.liquid ? 32.0f : 40.0f, .gap = L.liquid ? 6.0f : 0.0f, .align = BARE_CENTER) {
+    /* Liquid: one capsule of glass with three quiet marks. The mark under the mouse gets its colour. */
+    float ch = L.compact ? 24.0f : 32.0f;
+    bare_row(.height = L.glassy ? ch : L.liquid ? 32.0f : 40.0f, .gap = L.liquid && !L.glassy ? 6.0f : 0.0f, .align = BARE_CENTER,
+             .radius = L.glassy ? ch / 2 : 0, .glass = L.glassy ? L.glass_knob : (BareGlass){ 0 },
+             .border = L.glassy ? 1.0f : 0, .border_color = L.edge) {
         for (int i = 0; i < 3; i++) {
             bool close = b[i].what == 2;
             BareState s = { 0 };
-            if (L.liquid) {
+            if (L.glassy) {
+                static const BareColor hue[3] = { { 255, 189, 46, 255 }, { 48, 209, 88, 255 }, { 255, 69, 58, 255 } };
+                BareColor c = hue[b[i].what];
+                bare_stack(.id = BARE_IDI("cap", i), .width = ch + 4, .height = ch - 2, .radius = ch / 2 - 1, .align = BARE_CENTER,
+                           .a11y = { .role = BARE_ROLE_BUTTON, .label = names[b[i].what] },
+                           .hover = { .color = c }, .press = { .scale = 0.92f }, .animate = L.fast) {
+                    s = bare_this();
+                    ui_icon(b[i].glyph, L.compact ? 8.0f : 10.0f, s.hovered ? (close ? BARE_WHITE : BARE_RGB(20, 20, 24)) : L.muted);
+                }
+            } else if (L.liquid) {
                 /* each button has its colour: amber, green, red. At rest a tinted ring and glyph; under the
                  * mouse it fills, so the colour says what it does before the click */
                 static const BareColor hue[3] = { { 255, 189, 46, 255 }, { 48, 209, 88, 255 }, { 255, 69, 58, 255 } };
@@ -92,15 +105,15 @@ void ui_titlebar(void) {
     int slots = app.tab_count + (coder_tab ? 1 : 0) + (vedit_tab ? 1 : 0) + (dl_tab ? 1 : 0);
     float avail = app.win.x - (L.liquid ? 200.0f : 230.0f);
     float tab_w = slots ? avail / (float)slots : 200;
-    if (tab_w > 240) tab_w = 240;
+    if (tab_w > (L.compact ? 160 : 240)) tab_w = L.compact ? 160.0f : 240.0f;
     if (tab_w < 64) tab_w = 64;
-    float h = 34.0f;
+    float h = L.compact ? 24.0f : 34.0f;
     if (L.part[TP_TABS] == 1 && tab_w > 198) tab_w = 198;
 
-    bare_row(.id = BARE_ID("titlebar"), .width = BARE_GROW, .height = L.liquid ? 36.0f : 40.0f, .align = BARE_END,
+    bare_row(.id = BARE_ID("titlebar"), .width = BARE_GROW, .height = L.compact ? 26.0f : L.liquid ? 36.0f : 40.0f, .align = BARE_END,
              .pad = { 0, 0, 0, L.liquid ? 2.0f : 8.0f }, .gap = 4, .window_drag = true,
              .color = L.liquid ? BARE_CLEAR : L.chrome) {
-        bare_row(.id = BARE_ID("tabstrip"), .height = L.liquid ? 36.0f : 40.0f, .align = L.liquid ? BARE_CENTER : BARE_END,
+        bare_row(.id = BARE_ID("tabstrip"), .height = L.compact ? 26.0f : L.liquid ? 36.0f : 40.0f, .align = L.liquid ? BARE_CENTER : BARE_END,
                  .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Tabs" },
                  .gap = L.liquid ? 4.0f : 2.0f) {
             BareRect strip = bare_this().rect;
@@ -110,8 +123,8 @@ void ui_titlebar(void) {
                 if (L.liquid) {
                     bare_box(.id = BARE_ID("tab_knob"), .position = BARE_ABSOLUTE, .x = r.x - strip.x, .y = r.y - strip.y,
                              .width = r.w, .height = r.h, .radius = L.part[TP_TABS] == 1 ? L.r_control - 1 : r.h / 2, .glass = L.glass_knob,
-                             .color = L.dark ? BARE_RGBA(255, 255, 255, 18) : BARE_RGBA(255, 255, 255, 110),
-                             .border = 1, .border_color = L.hairline, .shadow = { 0, 6, 18, -4, BARE_RGBA(0, 0, 0, 70) },
+                             .color = L.glassy ? BARE_CLEAR : L.dark ? BARE_RGBA(255, 255, 255, 18) : BARE_RGBA(255, 255, 255, 110),
+                             .border = 1, .border_color = L.edge, .shadow = { 0, 5, 16, -5, BARE_RGBA(0, 0, 0, L.dark ? 80 : 40) },
                              .passthrough = true, .animate_layout = L.slide, .animate = L.ui);
                 } else {
                     bare_box(.id = BARE_ID("tab_knob"), .position = BARE_ABSOLUTE, .x = r.x - strip.x, .y = r.y - strip.y,
@@ -152,7 +165,7 @@ void ui_titlebar(void) {
                         }
                     }
                     ui_tabdock_tab(i, s);   /* drag: a new place, a new window, or another window */
-                    tab_glyph(t, 16, on ? L.text : L.muted);
+                    tab_glyph(t, L.compact ? 14.0f : 16.0f, on ? L.text : L.muted);
                     bare_text(t->title, .font = app.font, .size = L.font, .color = on ? L.text : L.muted,
                               .weight = on && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .nowrap = true, .ellipsis = true,
                               .shadow = L.text_shadow, .animate = L.fast);
@@ -247,6 +260,7 @@ void ui_titlebar(void) {
 
 /* ---- breadcrumbs ---------------------------------------------------------------------------- */
 
+static bool tight;   /* the header has no space for a long trail: the panes beside it are open */
 static bool trail;   /* the Liquid header's trail: smaller crumbs under the title */
 
 static bool crumb_middle;   /* the last crumb() call: the segment got a middle-click */
@@ -256,7 +270,7 @@ static bool crumb(BareId id, const char *label, bool last, const wchar_t *dir) {
     bool clicked = false;
     bool hot = dir && ui_dnd_hot(id);
     crumb_middle = false;
-    bare_row(.id = id, .height = trail ? 22.0f : L.liquid ? 28.0f : 26.0f, .pad = { 0, trail ? 6.0f : 7.0f, 0, trail ? 6.0f : 7.0f },
+    bare_row(.id = id, .height = trail || L.compact ? 22.0f : L.liquid ? 28.0f : 26.0f, .pad = { 0, trail ? 6.0f : 7.0f, 0, trail ? 6.0f : 7.0f },
              .a11y = { .role = BARE_ROLE_BUTTON, .help = last ? "Edit the address" : "Go to this folder" },
              .align = BARE_CENTER, .radius = L.liquid ? 14.0f : 4.0f, .hover = { .color = L.hover },
              .color = hot ? L.accent_soft : BARE_CLEAR, .border = hot ? 1.0f : 0, .border_color = L.accent,
@@ -338,7 +352,7 @@ static void breadcrumbs(Tab *t) {
         n++;
     }
     /* Long paths: the last few, after an ellipsis that opens the address for editing. */
-    int limit = (L.part[TP_HEADER] == 1) ? (app.win.x < 1200 ? 1 : 3) : 5;
+    int limit = (L.part[TP_HEADER] == 1) ? (app.win.x < 1200 && !L.compact ? 1 : 3) : L.glassy ? (tight ? 2 : 3) : 5;
     int show_from = n > limit ? n - limit : 0;
     /* the trail under Liquid's title leaves out the folder itself: the title names it */
     int end = trail ? n - 1 : n;
@@ -606,6 +620,7 @@ static void contents_toggle(Tab *t) {
 
 static void search_placeholder(const Tab *t, char *ph, int cap) {
     if (t->kind == LOC_HOME) snprintf(ph, (size_t)cap, "Search selected folders");
+    else if (L.compact && !t->content) snprintf(ph, (size_t)cap, "Search");   /* the field is short, and the path is next to it */
     else snprintf(ph, (size_t)cap, t->content ? "Search inside files in %s" : "Search %s", t->title);
 }
 
@@ -632,7 +647,7 @@ void ui_toolbar(void) {
     bare_row(.id = BARE_ID("toolbar"), .width = BARE_GROW, .height = liquid ? 50.0f : 48.0f, .radius = liquid ? 25.0f : 0.0f,
              .pad = { 0, liquid ? 8.0f : 8.0f, 0, liquid ? 8.0f : 8.0f }, .gap = liquid ? 4.0f : 4.0f, .align = BARE_CENTER,
              .glass = liquid ? L.glass_bar : (BareGlass){ 0 }, .color = liquid ? L.panel : L.bar,
-             .border = liquid ? 1.0f : 0, .border_color = L.hairline, .shadow = liquid ? L.float_shadow : (BareShadow){ 0 },
+             .border = liquid ? 1.0f : 0, .border_color = L.edge, .shadow = liquid ? L.float_shadow : (BareShadow){ 0 },
              .animate = L.panel_anim) {
         if (ui_icon_button(BARE_ID("back"), IC_BACK, t->pos > 0, "Back").clicked) { app_end_edit(); tab_back(t); }
         if (ui_icon_button(BARE_ID("fwd"), IC_FORWARD, t->pos + 1 < t->hist_count, "Forward").clicked) {
@@ -730,7 +745,7 @@ void ui_address_popup(void) {
     bare_column(.id = BARE_ID("addr_popup"), .position = BARE_ABSOLUTE, .x = addr_rect.x,
                 .y = addr_rect.y + addr_rect.h + 6, .width = addr_rect.w, .padding = 6, .gap = 2,
                 .radius = L.liquid ? 18.0f : 6.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                 .shadow = L.float_shadow, .animate = L.ui) {
         app.suggest_hovered = bare_this().hovered;
         if (ui_cmdline_on()) { ui_cmdline_popup(t); goto done; }
@@ -838,7 +853,7 @@ void ui_search_menu(void) {
     bare_column(.id = BARE_ID("search_menu"), .position = BARE_ABSOLUTE, .x = search_rect.x + search_rect.w - w,
                 .y = search_rect.y + search_rect.h + 6, .width = w, .padding = 6, .gap = 0,
                 .radius = L.liquid ? 18.0f : 6.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                 .shadow = L.float_shadow, .animate = L.ui) {
         hovered = bare_this().hovered;
         const char *recent[4];
@@ -904,9 +919,9 @@ void ui_search_menu(void) {
 
 
 static void nav_capsule(Tab *t) {
-    bare_row(.id = BARE_ID("nav"), .height = 40, .pad = { 0, 3, 0, 3 }, .gap = 0, .align = BARE_CENTER, .radius = 20,
-             .glass = L.glass_knob, .color = L.dark ? BARE_RGBA(255, 255, 255, 10) : BARE_RGBA(255, 255, 255, 120),
-             .border = 1, .border_color = L.hairline, .animate = L.ui) {
+    bare_row(.id = BARE_ID("nav"), .height = L.ctl, .pad = { 0, 3, 0, 3 }, .gap = 0, .align = BARE_CENTER, .radius = L.ctl / 2,
+             .glass = L.glass_knob, .color = L.glassy ? BARE_CLEAR : L.dark ? BARE_RGBA(255, 255, 255, 10) : BARE_RGBA(255, 255, 255, 120),
+             .border = 1, .border_color = L.edge, .animate = L.ui) {
         if (ui_icon_button(BARE_ID("back"), IC_BACK, t->pos > 0, "Back").clicked) { app_end_edit(); tab_back(t); }
         if (ui_icon_button(BARE_ID("fwd"), IC_FORWARD, t->pos + 1 < t->hist_count, "Forward").clicked) {
             app_end_edit();
@@ -919,13 +934,14 @@ static void nav_capsule(Tab *t) {
 
 static void search_pill(Tab *t, float w) {
     bool focused = bare_focused() == BARE_ID("search");
-    bare_row(.id = BARE_ID("searchbox"), .width = focused || t->filter[0] ? w + 60 : w, .height = 40, .radius = 20,
-             .pad = { 0, 8, 0, 14 }, .gap = 8, .align = BARE_CENTER, .clip = true,
-             .color = L.field, .border = 1, .border_color = focused ? L.accent : L.field_border,
+    bare_row(.id = BARE_ID("searchbox"), .width = focused || t->filter[0] ? w + 60 : w, .height = L.ctl, .radius = L.ctl / 2,
+             .pad = { 0, L.compact ? 3.0f : 8.0f, 0, L.compact ? 9.0f : 14.0f }, .gap = L.compact ? 5.0f : 8.0f, .align = BARE_CENTER, .clip = true,
+             .glass = L.glassy ? L.glass_knob : (BareGlass){ 0 }, .color = L.glassy ? BARE_CLEAR : L.field,
+             .border = 1, .border_color = focused ? L.accent : L.glassy ? L.edge : L.field_border,
              .shadow = L.search_glow.a ? (BareShadow){ 0, 0, 16, 0, L.search_glow } : (BareShadow){0},
              .animate = L.fast, .animate_layout = L.ui) {
         search_rect = bare_this().rect;
-        ui_icon(IC_SEARCH, 13, focused ? L.accent : L.muted);
+        ui_icon(IC_SEARCH, L.compact ? 11.0f : 13.0f, focused ? L.accent : L.muted);
         char ph[NAME_MAX_U8 + 32];
         search_placeholder(t, ph, sizeof ph);
         BareBox plain = { .color = { 0, 0, 0, 0 }, .border = 0 };
@@ -959,37 +975,39 @@ void ui_header(void) {
     fields_focus();
     char summary[256];
     ui_summary(t, summary, sizeof summary);
-    bare_row(.id = BARE_ID("folder_header"), .width = BARE_GROW, .pad = { 16, 16, 10, 18 }, .gap = 14,
-             .align = BARE_START) {
+    bare_row(.id = BARE_ID("folder_header"), .width = BARE_GROW, .pad = { L.compact ? 5.0f : L.glassy ? 10.0f : 16.0f, L.compact ? 6.0f : L.glassy ? 10.0f : 16.0f, L.compact ? 3.0f : L.glassy ? 4.0f : 10.0f, L.compact ? 6.0f : L.glassy ? 10.0f : 18.0f },
+             .gap = L.compact ? 6.0f : 14.0f, .align = BARE_START) {
         nav_capsule(t);
         bare_column(.width = BARE_GROW, .gap = 2) {
             if (app.editing) {
-                bare_row(.id = BARE_ID("addrbox"), .width = BARE_GROW, .height = 40, .radius = 20,
+                bare_row(.id = BARE_ID("addrbox"), .width = BARE_GROW, .height = L.ctl, .radius = L.ctl / 2,
                          .pad = { 0, 8, 0, 12 }, .gap = 4, .align = BARE_CENTER, .clip = true, .color = L.field,
                          .border = 1, .border_color = L.accent, .animate = L.fast) {
                     addr_rect = bare_this().rect;
                     address_field(t);
                 }
             } else if ((L.part[TP_HEADER] == 1)) {
-                bare_row(.id = BARE_ID("title"), .height = 40, .width = BARE_GROW, .align = BARE_CENTER, .clip = true) {
+                bare_row(.id = BARE_ID("title"), .height = L.ctl, .width = BARE_GROW, .align = BARE_CENTER, .clip = true) {
                     addr_rect = bare_this().rect;
                     breadcrumbs(t);
+                    if (L.glassy && bare_box(.id = BARE_ID("addr_empty"), .width = BARE_GROW, .height = L.ctl, .cursor = BARE_CURSOR_TEXT).clicked)
+                        app_begin_edit();   /* the empty end of the path edits it, as in Normal */
                     if (t->kind == LOC_DIR && !(app.preview && app.win.x >= 900)) ui_git_branch(t, true);
                 }
             } else {
                 /* the title: a click edits the location */
-                bare_row(.id = BARE_ID("title"), .height = 40, .pad = { 0, 10, 0, 4 }, .gap = 10, .align = BARE_CENTER,
+                bare_row(.id = BARE_ID("title"), .height = L.ctl, .pad = { 0, 10, 0, 4 }, .gap = L.glassy ? 8.0f : 10.0f, .align = BARE_CENTER,
                          .radius = 12, .hover = { .color = L.hover }, .cursor = BARE_CURSOR_TEXT, .animate = L.fast) {
                     BareState s = bare_this();
                     addr_rect = s.rect;
-                    tab_glyph(t, 26, L.text);
-                    /* Home's greeting lives in its dashboard; the header names the place */
+                    tab_glyph(t, L.glassy ? 22.0f : 26.0f, L.text);
                     const char *title = t->kind == LOC_HOME ? (tab_lists(t) ? greeting() : "Home") : t->title;
-                    bare_text(title, .font = app.display, .size = 27, .color = L.text, .letter_spacing = -0.2f,
+                    bare_text(title, .font = app.display, .size = L.glassy ? L.title : 27.0f, .color = L.text, .letter_spacing = -0.2f,
                               .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
                     if (s.clicked) app_begin_edit();
                 }
             }
+            tight = L.glassy && app.win.x - (app.preview || app.details ? 310 : 0) - (ui_sidebar_visible() ? 250 : 0) < 900;
             if (!(L.part[TP_HEADER] == 1)) bare_row(.id = BARE_ID("trail"), .width = BARE_GROW, .height = 22, .gap = 0, .align = BARE_CENTER,
                      .clip = true, .opacity = app.editing ? 0.35f : 1.0f, .animate = L.fast) {
                 if (t->kind == LOC_DIR) {
@@ -1007,6 +1025,13 @@ void ui_header(void) {
                 }
             }
         }
-        search_pill(t, (L.part[TP_HEADER] == 1) && app.win.x < 1200 ? 150.0f : app.win.x > 1100 ? 240.0f : 180.0f);
+        search_pill(t, L.compact ? 150.0f : (L.part[TP_HEADER] == 1) && app.win.x < 1200 ? 150.0f : app.win.x > 1100 ? 240.0f : 180.0f);
+        if (L.glassy && L.part[TP_DOCK] == 2) {   /* no dock: its More button is here, with the sort and the view in it */
+            BareState m = { 0 };
+            bare_stack(.width = L.ctl, .height = L.ctl, .radius = L.ctl / 2, .align = BARE_CENTER, .glass = L.glass_knob,
+                       .border = 1, .border_color = L.edge)
+                m = ui_icon_button(BARE_ID("cmd_more"), IC_MORE, true, "More");
+            if (m.clicked) ui_more_menu(m.rect);
+        }
     }
 }

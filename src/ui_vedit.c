@@ -1557,7 +1557,7 @@ void ui_vedit_workspace(void) {
         return;
     }
     bare_column(.id = BARE_ID("vedit_ws"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
-                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.hairline,
+                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.panel_edge,
                 .shadow = L.float_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
                 .a11y = { .role = BARE_ROLE_PANE, .label = T_TAB }) {
         workspace_body();
@@ -1766,7 +1766,7 @@ static void export_sheet(void) {
                .justify = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("vedit_sheet"), .width = 520, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             bare_text("Export video", .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,
                       .shadow = L.text_shadow);
             bool copy_ok = X.check == VEDIT_COPY_OK;
@@ -1875,7 +1875,7 @@ static void stop_sheet(void) {
                .justify = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("vedit_stop_sheet"), .width = 460, .padding = 22, .gap = 14,
                     .radius = L.liquid ? 26.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge,
                     .shadow = L.float_shadow, .animate = L.ui) {
             ui_icon(IC_WARN, 20, L.accent);
             bare_text(T_STOP_TITLE, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,
@@ -1902,7 +1902,7 @@ static void close_sheet(void) {
                .justify = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("vedit_close_sheet"), .width = 460, .padding = 22, .gap = 14,
                     .radius = L.liquid ? 26.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge,
                     .shadow = L.float_shadow, .animate = L.ui) {
             ui_icon(IC_WARN, 20, L.accent);
             bare_text("Close the video editor?", .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,

@@ -905,19 +905,18 @@ static void frame(void) {
     bare_stack(.id = BARE_ID("root"), .width = app.win.x, .height = app.win.y,
                .image = app.backdrop, .color = L.liquid ? (app.backdrop ? BARE_CLEAR : L.window) : L.window,
                .text_color = L.text) {
-        if (behind && !app.backdrop) ui_backdrop();
-        if (L.liquid && L.part[TP_BACKDROP] != 0) ui_backdrop();
-        else if (L.liquid)
+        if (L.liquid && !app.backdrop) ui_backdrop();
+        if (behind)
             bare_box(.id = BARE_ID("window_glass"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
                      .glass = L.glass_window, .passthrough = true, .animate = L.panel_anim);
         if (L.liquid) {
             /* Liquid: the navigation pane runs the window's height; tabs sit over the folder they show,
              * whose panel carries its own header and dock. */
-            bare_row(.width = BARE_GROW, .height = BARE_GROW, .padding = 10, .gap = 10) {
+            bare_row(.width = BARE_GROW, .height = BARE_GROW, .padding = L.gap, .gap = L.gap) {
                 if (L.part[TP_SIDEBAR] == 0) { ui_sidebar(); ui_rail(); }
-                bare_column(.width = BARE_GROW, .height = BARE_GROW, .gap = 8) {
+                bare_column(.width = BARE_GROW, .height = BARE_GROW, .gap = L.compact ? 2.0f : L.glassy ? 4.0f : 8.0f) {
                     ui_titlebar();
-                    bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = 10) {
+                    bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = L.gap) {
                         ui_main();
                         ui_preview();
                     }

@@ -501,7 +501,7 @@ void ui_settings_sheet(void) {
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_row(.id = BARE_ID("set_sheet"), .width = w, .height = h, .padding = 14, .gap = 6,
                  .radius = L.liquid ? 26.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                  .shadow = L.float_shadow, .animate = L.ui) {
             nav();
             bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);

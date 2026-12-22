@@ -224,7 +224,7 @@ void ui_palette(void) {
         bare_column(.width = BARE_GROW, .align = BARE_CENTER, .pad = { app.win.y * 0.14f, 0, 0, 0 }, .passthrough = true) {
             bare_column(.id = BARE_IDI("palette", P.seq), .width = w, .padding = 8, .gap = 2, .radius = 18,
                         .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
-                        .border = 1, .border_color = L.hairline, .shadow = L.float_shadow,
+                        .border = 1, .border_color = L.edge, .shadow = L.float_shadow,
                         .opacity = shown ? 1.0f : BARE_ZERO, .scale = shown ? 1.0f : 0.96f,
                         .offset = { 0, shown ? 0.0f : -10.0f }, .animate = L.ui) {
                 /* the field */
