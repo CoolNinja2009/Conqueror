@@ -450,7 +450,7 @@ property of the VM.
 
 ## For the owner
 
-1. Merge `linux` into `main` of Bare, and `linux-port` after `m15-18` into `master`. A test merge with `master` at `f4af966` had 37 files
+1. Merge `linux` into `main` of Bare, and `linux-port` into `master`. A test merge with `master` at `f4af966` had 40 files
    with conflicts.
 2. Start the package on a real computer with a real desktop. The packages are in `Conqueror-linux/dist-linux`, which is not in Git.
 3. Give a contact address for the packages. The `.deb` has `conqueror@localhost` as the maintainer now.

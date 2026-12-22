@@ -47,7 +47,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Also corrected for Windows: an upload to S3, a paste into a remote folder, the refresh of a remote folder, and a sign-in with a
   password in portable mode.
 - Open: a real computer with a real desktop and card, two PCs, a phone, KDE Wallet and Orca. The merge with `master` has conflicts in
-  37 files. The full list of gaps is in the log.
+  40 files. The full list of gaps is in the log.
 
 ## 2026-12-22, claude, New design of Liquid and a very small Compact (branch `ui-redesign-liquid`)
 - Changed: the branch `ui-redesign-liquid` of this repository and of `..\Bare`. The two branches belong together, because
