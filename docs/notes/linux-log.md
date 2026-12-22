@@ -5,8 +5,8 @@ the points for the owner. A session that continues the work reads this file firs
 
 ## State
 
-- Last finished step: phase 4, the daily work.
-- Next step: the first packages, then phase 5, the tools.
+- Last finished step: the first packages (`packaging/linux/`), after phase 4.
+- Next step: phase 5, the tools.
 
 ## Work folders
 
@@ -95,6 +95,13 @@ the points for the owner. A session that continues the work reads this file firs
 48. Bare keeps the end of a key chord for the next frame. A slow frame saw Ctrl+C as "C" before.
 49. A drop from another program on the same drive moves the file, as on Windows. SDL gives the files at the end of a drop only,
     so the window shows no mark during the drag (phase 7 changes this for X11).
+50. A delete stops at a folder where another drive is mounted, and keeps the files of that drive.
+51. The install sheets start the package manager with `sudo` or `doas` in a terminal window. The user types the password there.
+52. The packages come from a container with Ubuntu 22.04, but no program can need more than glibc 2.34 (Rocky Linux 9). `build.sh`
+    stops when a program needs more.
+53. The packages need the Vulkan loader, because Bare draws with the GPU interface of SDL, which is Vulkan on Linux.
+54. The app identity is `conqueror`. The project has no internet domain, so the AppStream name is `conqueror.desktop`.
+55. ripgrep comes with the packages (the static build of its project). `helpers.sh` checks each download with SHA-256.
 
 ## Gates
 
@@ -147,6 +154,11 @@ the points for the owner. A session that continues the work reads this file firs
   directions. A drop from Thunar. Paste of a plain file list and of text.
 - In the same session: rename, New folder, Trash, permanent delete, "Keep both", and Undo of each one that has it.
 - Not tested: eject and a removable drive (the VM has none), a share that disconnects, and `pkexec` (nobody can type a password).
+
+### The first packages (22 December 2026)
+
+`tar.gz` 9.0 MB, AppImage 9.3 MB, `.deb` 7.1 MB, `.rpm` 7.7 MB, Arch 9.1 MB. `tools/linux/test_distros.sh` passed on Debian 12, Rocky
+Linux 9 and Arch: install, `--version`, a capture with the list of files, removal. The other systems follow in phase 9.
 
 ### The clock of the VM
 

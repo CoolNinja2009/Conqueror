@@ -44,8 +44,8 @@ Section: utils
 Priority: optional
 Maintainer: Conqueror <conqueror@localhost>
 Installed-Size: $(du -sk "$r/usr" | cut -f1)
-Depends: libc6 (>= $(needs))
-Recommends: libgl1 | libvulkan1, libfontconfig1, libcurl4 | libcurl4t64, xdg-utils, fonts-noto-color-emoji
+Depends: libc6 (>= $(needs)), libvulkan1
+Recommends: mesa-vulkan-drivers | vulkan-icd, libfontconfig1, libcurl4 | libcurl4t64, xdg-utils, fonts-noto-color-emoji
 Suggests: mpv, ffmpeg, git, policykit-1 | pkexec
 Description: File manager with tabs, search and archives
  Conqueror has tabs, split panes, a command palette, name and content search,
@@ -66,6 +66,11 @@ Version: $version
 Release: 1
 Summary: File manager with tabs, search and archives
 License: AGPL-3.0-or-later
+%if "%{_target_cpu}" == "x86_64" || "%{_target_cpu}" == "aarch64"
+Requires: libvulkan.so.1()(64bit)
+%endif
+Recommends: mesa-vulkan-drivers
+Recommends: libvulkan_lvp
 Recommends: xdg-utils
 %description
 Conqueror has tabs, split panes, a command palette, name and content search,

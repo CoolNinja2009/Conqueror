@@ -10,6 +10,7 @@ add_test(NAME check_plat COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_D
          -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plat.cmake)
 
 add_executable(Conqueror ${conqueror_ui_sources})
+target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${PROJECT_VERSION}\"")
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(Conqueror PRIVATE splorer_core conqueror_sdl bare conq_editor)
 bare_add_shaders(Conqueror OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/generated/timeline_shaders.h SOURCES

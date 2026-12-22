@@ -402,6 +402,8 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `plat/sdl/clip.c`, `dnd.c`, `window.c` | Clipboard, drops and the window, through SDL3 |
 | `plat/linux/apps/admin_helper.c` | `ConquerorAdmin` for Linux, which `pkexec` starts |
 | `tests/posix/`, `tools/linux/test_source.py` | The Win32 calls of the test fixtures, `test_linux.c`, `test_fileops.c` (killed copies, full disk), and the path separators in tests |
+| `packaging/linux/` | The Linux packages: `Containerfile`, `build.sh`, `helpers.sh` (programs of other projects), `package.sh`, `PKGBUILD`, the desktop files |
+| `tools/linux/test_distros.sh` | Installs the packages in a container of each system, makes a capture and removes them |
 | `tools/linux/x11_session.sh` | An X11 session under Xvfb for tests with other programs. Source it in `dbus-run-session` |
 
 ### macOS preview

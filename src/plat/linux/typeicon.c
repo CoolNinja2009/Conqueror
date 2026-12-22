@@ -7,22 +7,24 @@
 typedef struct Pen { float *px; int size; float k; } Pen;   /* px: premultiplied RGBA; k: pixels for one unit of a 48 x 48 grid */
 typedef float (*Shape)(float x, float y, const float *a);
 
+/* hypotf needs glibc 2.35, and Rocky Linux 9 has 2.34 */
+static float length2(float x, float y) { return sqrtf(x * x + y * y); }
 static float box(float x, float y, const float *a) {       /* x, y, w, h, radius */
     float cx = a[0] + a[2] / 2, cy = a[1] + a[3] / 2, r = a[4];
     float dx = fabsf(x - cx) - a[2] / 2 + r, dy = fabsf(y - cy) - a[3] / 2 + r;
-    return hypotf(dx > 0 ? dx : 0, dy > 0 ? dy : 0) + fminf(fmaxf(dx, dy), 0) - r;
+    return length2(dx > 0 ? dx : 0, dy > 0 ? dy : 0) + fminf(fmaxf(dx, dy), 0) - r;
 }
-static float ring(float x, float y, const float *a) { return fabsf(hypotf(x - a[0], y - a[1]) - a[2]) - a[3]; }   /* centre, radius, half width */
-static float disc(float x, float y, const float *a) { return hypotf(x - a[0], y - a[1]) - a[2]; }
+static float ring(float x, float y, const float *a) { return fabsf(length2(x - a[0], y - a[1]) - a[2]) - a[3]; }   /* centre, radius, half width */
+static float disc(float x, float y, const float *a) { return length2(x - a[0], y - a[1]) - a[2]; }
 static float line(float x, float y, const float *a) {      /* from, to, half width */
     float px = x - a[0], py = y - a[1], bx = a[2] - a[0], by = a[3] - a[1], t = (px * bx + py * by) / (bx * bx + by * by);
     t = t < 0 ? 0 : t > 1 ? 1 : t;
-    return hypotf(px - bx * t, py - by * t) - a[4];
+    return length2(px - bx * t, py - by * t) - a[4];
 }
 static float triangle(float x, float y, const float *a) {  /* three points in clockwise order */
     float d = -1e9f;
     for (int i = 0; i < 3; i++) {
-        float ax = a[i * 2], ay = a[i * 2 + 1], bx = a[(i * 2 + 2) % 6], by = a[(i * 2 + 3) % 6], l = hypotf(bx - ax, by - ay);
+        float ax = a[i * 2], ay = a[i * 2 + 1], bx = a[(i * 2 + 2) % 6], by = a[(i * 2 + 3) % 6], l = length2(bx - ax, by - ay);
         d = fmaxf(d, ((by - ay) * (x - ax) - (bx - ax) * (y - ay)) / l);
     }
     return d;

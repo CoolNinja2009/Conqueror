@@ -945,6 +945,7 @@ int main(void) {
         int n = 0;
         wchar_t **args = plat_args(&n);
         if (args && n == 3 && !wcscmp(args[1], L"--check-theme")) return ui_theme_check_file(args[2]);
+        if (args && n == 2 && !wcscmp(args[1], L"--version")) { puts("Conqueror " CONQUEROR_VERSION); return 0; }
         if (args) plat_args_free(args);
     }
     if (!picker_parse()) return 2;

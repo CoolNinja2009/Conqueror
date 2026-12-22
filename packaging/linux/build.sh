@@ -33,6 +33,8 @@ cp "$bare/assets/fonts/OFL.txt" "$work/stage/licenses/Inter (OFL).txt"
 cp "$bare/assets/fonts/OFL-JetBrainsMono.txt" "$work/stage/licenses/JetBrains Mono (OFL).txt"
 [ -f "$work/build/notices/lua.txt" ] && cp "$work/build/notices/lua.txt" "$work/stage/licenses/lua.txt"
 sh "$src/packaging/linux/helpers.sh" "$work" "$top/downloads"
-echo "Highest version of the C library that the programs need:"
-for f in "$work"/stage/*; do [ -f "$f" ] && ${OBJDUMP:-objdump} -T "$f" 2>/dev/null; done | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
-ls -la "$work/stage" "$work/stage/licenses" | awk '{print $5, $9, $10, $11}'
+# Rocky Linux 9 has glibc 2.34, the oldest one of the supported systems
+high=$(for f in "$work"/stage/*; do [ -f "$f" ] && ${OBJDUMP:-objdump} -T "$f" 2>/dev/null; done | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+echo "The programs need $high."
+case $high in GLIBC_2.3[5-9]*|GLIBC_2.[4-9]?*|GLIBC_[3-9]*) echo "Too new: the limit is GLIBC_2.34."; [ -n "$MUSL" ] || exit 1 ;; esac
+du -sh "$work/stage"
