@@ -15,6 +15,14 @@ command -v cargo >/dev/null || want="$want rust"
 
 sudo -v || { echo "sudo did not accept the password."; exit 1; }
 sudo pacman -Sy >/dev/null || { echo "pacman cannot read its package lists. Is the network on?"; exit 1; }
+# prepare.ps1 -DiskGB made the disk larger: give the new space to the root partition when it is the last one
+root=$(findmnt -no SOURCE /); disk=/dev/$(lsblk -no PKNAME "$root" | head -1); part=$(cat "/sys/class/block/${root##*/}/partition")
+last=$(lsblk -lnpo NAME,TYPE "$disk" | awk '$2=="part"{n=$1} END{print n}')
+if [ "$(findmnt -no FSTYPE /)" = ext4 ] && [ "$root" = "$last" ] &&
+   [ $(( $(lsblk -bdno SIZE "$disk") - $(lsblk -bno SIZE "$disk" | tail -n +2 | awk '{s+=$1} END{print s}') )) -gt 5000000000 ]; then
+    echo "Making $root larger."
+    sudo pacman -S --needed --noconfirm cloud-guest-utils && sudo growpart "$disk" "$part" && sudo resize2fs "$root"
+fi
 have=""
 for p in $want; do
     if pacman -Si "$p" >/dev/null 2>&1 || pacman -Sg "$p" >/dev/null 2>&1; then have="$have $p"; else echo "Not in the package lists, skipped: $p"; fi

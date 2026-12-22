@@ -1,7 +1,9 @@
 # prepare.ps1: the one-time setup before the unattended Linux build (docs/plans/m21-linux-port.md).
 # It asks for the password of the VM: ssh and sudo read it, this script does not see it.
-param([Parameter(Mandatory)][string]$User, [string]$Vm = 'Arch', [int]$Port = 2222)
+param([Parameter(Mandatory)][string]$User, [string]$Vm = 'Arch', [int]$Port = 2222,
+      [int]$DiskGB = 0)      # -DiskGB 60: makes the disk of the VM larger before the snapshot
 $ErrorActionPreference = 'Stop'
+if ($User -cne $User.ToLowerInvariant()) { $User = $User.ToLowerInvariant(); Write-Host "Linux user names have small letters. Using $User." }
 $box = Join-Path $env:ProgramFiles 'Oracle\VirtualBox\VBoxManage.exe'
 $ssh = Join-Path $env:USERPROFILE '.ssh'
 $key = Join-Path $ssh 'id_ed25519'
@@ -25,6 +27,16 @@ function Wait-Ssh([int]$Seconds) {
     throw "The VM did not answer on port $Port."
 }
 
+if ($DiskGB) {
+    if (Test-Running) { throw 'Shut down the VM first. Its disk can change only when it is off.' }
+    $disk = (& $box showvminfo $Vm --machinereadable | Select-String '="(.*\.vdi)"' | Select-Object -First 1).Matches[0].Groups[1].Value.Replace('\\', '\')
+    $now = [int](& $box showmediuminfo disk $disk | Select-String '^Capacity:\s+(\d+)').Matches[0].Groups[1].Value
+    if ($now -lt $DiskGB * 1024) {
+        if ((& $box snapshot $Vm list --machinereadable) -match '^SnapshotName') { throw 'The VM has a snapshot, so VirtualBox cannot make its disk larger. Run the script without -DiskGB.' }
+        & $box modifymedium disk $disk --resize ($DiskGB * 1024)
+        if ($LASTEXITCODE) { throw 'VirtualBox did not make the disk larger.' }
+    }
+}
 if (!(Test-Running)) {
     if (!((& $box snapshot $Vm list --machinereadable) -match '="before-linux-port"')) {
         & $box snapshot $Vm take before-linux-port
@@ -35,10 +47,13 @@ if (!(Test-Running)) {
 } else { Write-Warning 'The VM runs already, so this script makes no snapshot.' }
 Wait-Ssh 180
 
+ssh -o BatchMode=yes -p $Port "$User@127.0.0.1" true
+if ($LASTEXITCODE) {      # the key is not in the VM yet
 Write-Host "`nType the password of $User in the VM when ssh asks for it."
 $public = (Get-Content -LiteralPath "$key.pub" -Raw).Trim()
 ssh -p $Port "$User@127.0.0.1" "umask 077; mkdir -p ~/.ssh; grep -qxF '$public' ~/.ssh/authorized_keys 2>/dev/null || echo '$public' >> ~/.ssh/authorized_keys"
 if ($LASTEXITCODE) { throw 'The login did not work. Check the user name and the password.' }
+}
 
 $text = if (Test-Path -LiteralPath $config) { [IO.File]::ReadAllText($config) } else { '' }
 if ($text -notmatch '(?m)^\s*Host\s+conqueror-arch\s*$') {
