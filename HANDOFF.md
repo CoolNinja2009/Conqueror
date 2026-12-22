@@ -9,6 +9,31 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 22: instant files (branch `instant-files`)
+- Changed: a large copy shows all its files at once, and any program can open them before their bytes are there. New files:
+  `src/instant.c`, `src/instant_helper.c`, `src/ui_instant.c`, `src/plat/plat_instant.h`, `src/plat/win/instant.c`,
+  `src/plat/linux/instant.c`, `src/plat/posix/file_at.c`, `cmake/instant.cmake`, two test programs and
+  `tools/test_instant.py`. Paste, the transfer panel, Settings > Files, Eject, Delete, the cloud marks and the setup program
+  know these copies. The design, the results and the list of what is not tested are in `docs/plans/m22-instant-files.md`.
+- Checked, Windows: the Release build of `Conqueror` and `ConquerorInstant` without warnings, `test_instant` (9 groups), ctest
+  (see below), 40 kills of the helper, a source that goes away, and captures of the app (copy, reopen, Undo, Stop, the
+  guard for Delete, the setting on and off). The two setup macros ran in small test installers, not in the full installer.
+- Checked, Linux (Arch virtual machine, on top of `linux-port` 0c21c93): the build of `Conqueror`, `test_instant` (10 groups),
+  `test_instant_fs` (12 groups), the address and thread sanitizers, more than 40 kills, a full disk, a source and a target that
+  go away, and captures of the app (copy, reopen after a kill of the helper).
+- ctest on Windows: 59 of 59 tests pass. The tests for the network, the remote program, the context engine, the archive engine
+  and the video editor were not built in this folder and did not run. The change does not touch their files.
+- For the merge with `linux-port`: `git cherry-pick` of the commits after ae26259 gives four small conflicts in the code.
+  1. `CMakeLists.txt`: keep the Linux side. Add `cldapi` to the Windows library list and `instant` to the `foreach` of the tests.
+  2. `src/ui_commands.c`, `UC_DRIVE_EJECT`: keep the Linux code, and put the two lines with `ui_instant_uses_drive` before it.
+  3. `src/ui_safety.c`: keep `plat_path_cmp`, and put the line with `ui_instant_covers` before it.
+  4. `src/ui_settings.c`: keep the unit texts of Linux, and put the toggle `set_instant` before them.
+
+  Then make three additions. Put `include(cmake/instant.cmake)` at the end of `cmake/linux.cmake`. Put `"fuse.conqueror"` in the
+  list of hidden mounts in `src/plat/linux/volumes.c`. Put `ConquerorInstant` in `programs` of `packaging/linux/build.sh`, and make
+  the package `fuse3` a recommended dependency.
+- Open: see "Milestone 22" in TASKS.md. The branch is not merged into `master` and not pushed.
+
 ## 2026-12-23, claude, Milestone 21, the Linux version
 - Branches: `linux-port` (from `m15-18`) and `linux` in Bare. Nothing is merged or pushed.
 - Changed: `src/plat/posix/`, `src/plat/linux/` and `src/plat/sdl/` have the platform layer. `remote/src/unix.rs` is the Linux part of
