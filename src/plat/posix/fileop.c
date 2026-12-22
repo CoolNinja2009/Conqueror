@@ -2,7 +2,10 @@
  *
  * A copy writes to a temporary name in the target folder and takes the final name at the end, so a stopped copy leaves no
  * half file with a real name. A folder that comes onto a folder merges with it. The error of the first item that failed in
- * a folder becomes the error of the folder, and the source of a move stays when one of its items failed. */
+ * a folder becomes the error of the folder, and the source of a move stays when one of its items failed.
+ *
+ * A move to another file system is a copy first. The sources go away after the copies are on the disk (syncfs), and a source
+ * that changed since its copy stays. */
 #include "posix.h"
 
 #include <dirent.h>
@@ -23,6 +26,32 @@ static void temp_name(const char *target, char *out, size_t cap) {
     const char *leaf = strrchr(target, '/');
     int dir = leaf ? (int)(leaf + 1 - target) : 0;
     snprintf(out, cap, "%.*s.conqueror-%d-%ld.tmp", dir, target, (int)getpid(), plat_atomic_inc(&temp_number));
+}
+
+/* A new file in the folder of target. Without a name (fd only, temp is empty) where the file system can: then a program that
+ * is killed leaves nothing. px_give_name makes it visible. */
+static int new_file(const char *target, char *temp, size_t cap) {
+#ifdef O_TMPFILE
+    char dir[PATH_MAX];
+    const char *leaf = strrchr(target, '/');
+    snprintf(dir, sizeof dir, "%.*s", leaf && leaf > target ? (int)(leaf - target) : 1, leaf ? target : ".");
+    int fd = open(dir, O_TMPFILE | O_RDWR | O_CLOEXEC, 0600);
+    if (fd >= 0 && access("/proc/self/fd", X_OK) == 0) { temp[0] = 0; return fd; }
+    if (fd >= 0) close(fd);
+#endif
+    temp_name(target, temp, cap);
+    return open(temp, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+}
+
+static int give_name(int fd, char *temp, size_t cap, const char *to, bool replace) {
+    if (!temp[0]) {
+        char self[64];
+        snprintf(self, sizeof self, "/proc/self/fd/%d", fd);
+        if (!replace) return linkat(AT_FDCWD, self, AT_FDCWD, to, AT_SYMLINK_FOLLOW) ? errno : 0;
+        temp_name(to, temp, cap);                      /* a link cannot replace a name */
+        if (linkat(AT_FDCWD, self, AT_FDCWD, temp, AT_SYMLINK_FOLLOW)) { int e = errno; temp[0] = 0; return e; }
+    }
+    return replace ? (rename(temp, to) ? errno : 0) : px_rename_new(temp, to);
 }
 
 static void copy_attributes(int in, int out) {
@@ -138,7 +167,7 @@ int px_copy_file(const char *from, const char *to, bool replace, PlatAtomic *can
         struct stat t;
         if (lstat(to, &t) == 0) return EEXIST;
     }
-    temp_name(to, temp, sizeof temp);
+    if (!S_ISREG(st.st_mode)) temp_name(to, temp, sizeof temp);
     if (S_ISLNK(st.st_mode)) {
         char target[PATH_MAX];
         ssize_t n = readlink(from, target, sizeof target - 1);
@@ -152,13 +181,20 @@ int px_copy_file(const char *from, const char *to, bool replace, PlatAtomic *can
     } else {
         int in = open(from, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
         if (in < 0) return errno;
-        int out = open(temp, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        int out = new_file(to, temp, sizeof temp);
         if (out < 0) { e = errno; close(in); return e; }
         if (fstat(in, &st)) e = errno;
         if (!e) e = copy_bytes(in, out, (uint64_t)st.st_size, cancel, on, user);
         if (!e) copy_stamp(in, out, &st);
         close(in);
+        if (!e && !temp[0]) {                          /* a network file system can report an error here, and it has names */
+            e = give_name(out, temp, sizeof temp, to, replace);
+            if (e && temp[0]) unlink(temp);
+            close(out);
+            return e;
+        }
         if (close(out) && !e) e = errno;
+        if (e && !temp[0]) return e;
     }
     if (!e) e = replace ? (rename(temp, to) ? errno : 0) : px_rename_new(temp, to);
     if (e) unlink(temp);
@@ -167,11 +203,14 @@ int px_copy_file(const char *from, const char *to, bool replace, PlatAtomic *can
 
 /* ---- the engine ---- */
 
+typedef struct Later { char *path; struct stat st; } Later;     /* a source that a copy replaces */
 typedef struct Run {
     const PlatFileOpSink *cb;
     bool move, keep_both;
     uint64_t total, done, shown;                       /* bytes, and 4 KB for each item */
     uint64_t next_report;
+    Later *later;
+    size_t later_n, later_cap;
 } Run;
 
 struct PlatFileOpMade { const char *path; };
@@ -225,6 +264,56 @@ static char *free_name(const char *target, bool dir) {
     }
     free(p);
     return NULL;
+}
+
+/* The sources of the finished copies go away, after the copies are on the disk. to: a path on the target file system. */
+static int remove_sources(Run *r, const char *to) {
+    int first = 0;
+    if (!r->later_n) return 0;
+#ifdef __linux__
+    int fd = open(to, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) {
+        char dir[PATH_MAX];
+        snprintf(dir, sizeof dir, "%.*s", (int)(strrchr(to, '/') - to + 1), to);
+        fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    }
+    if (fd < 0 || syncfs(fd)) first = errno;
+    if (fd >= 0) close(fd);
+#else
+    (void)to;
+    sync();
+#endif
+    bool safe = !first;                                /* without that, each source stays */
+    for (size_t i = 0; i < r->later_n; i++) {
+        Later *l = &r->later[i];
+        struct stat now;
+        int e = 0;
+        if (!safe) e = first;
+        else if (S_ISDIR(l->st.st_mode)) e = rmdir(l->path) ? errno : 0;
+        else if (lstat(l->path, &now)) e = errno;
+        else if (now.st_ino != l->st.st_ino || now.st_size != l->st.st_size || now.st_mtime != l->st.st_mtime) e = EBUSY;
+        else e = unlink(l->path) ? errno : 0;
+        if (e && !first) first = e;
+        free(l->path);
+    }
+    r->later_n = 0;
+    return first;
+}
+
+static int remove_later(Run *r, const char *from, const struct stat *st, const char *to) {
+    enum { MOST = 4096 };                              /* a long move gives its space back in parts */
+    int e = r->later_n >= MOST ? remove_sources(r, to) : 0;
+    if (r->later_n == r->later_cap) {
+        size_t cap = r->later_cap ? r->later_cap * 2 : 64;
+        Later *m = realloc(r->later, sizeof *m * cap);
+        if (!m) return ENOMEM;
+        r->later = m;
+        r->later_cap = cap;
+    }
+    char *p = strdup(from);
+    if (!p) return ENOMEM;
+    r->later[r->later_n++] = (Later){ p, *st };
+    return e;
 }
 
 static int transfer(Run *r, const char *from, const char *to, int depth);
@@ -296,7 +385,7 @@ static int transfer(Run *r, const char *from, const char *to, int depth) {
         int e = px_copy_file(from, to, there, r->cb->cancel, bytes, r);
         r->done += ITEM_COST;
         report(r, false);
-        if (!e && r->move && unlink(from)) e = errno;
+        if (!e && r->move) e = remove_later(r, from, &s, to);
         return e;
     }
     bool made = false;
@@ -314,7 +403,7 @@ static int transfer(Run *r, const char *from, const char *to, int depth) {
     }
     r->done += ITEM_COST;
     report(r, false);
-    if (!e && r->move && rmdir(from)) e = errno;
+    if (!e && r->move) e = remove_later(r, from, &s, to);
     return e;
 }
 
@@ -370,7 +459,11 @@ static PlatResult one(Run *r, PlatFileOpKind kind, bool recycle, const PlatFileO
             if (!(to = f)) e = EEXIST;
         }
     }
-    if (!e) e = transfer(r, p.s, to, 0);
+    if (!e) {
+        e = transfer(r, p.s, to, 0);
+        int k = remove_sources(r, to);
+        if (!e) e = k;
+    }
     res = result_of(e);
     if (!e) *made = to;
     else free(to);
@@ -422,6 +515,7 @@ PlatResult plat_fileop_run(PlatFileOpKind kind, bool recycle, bool keep_both, vo
         if (PLAT_FAILED(q) && q != PLAT_RESULT_CANCELLED && !all) all = q;
         if (next == PLAT_RESULT_CANCELLED) break;
     }
+    free(r.later);
     if (stopped(&r)) *aborted = true;
     return stopped(&r) ? PLAT_RESULT_CANCELLED : all;
 }

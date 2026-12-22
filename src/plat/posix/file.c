@@ -471,6 +471,8 @@ bool plat_move(const PlatChar *from, const PlatChar *to, uint32_t flags) {
         else if (S_ISDIR(st.st_mode)) e = EXDEV;               /* only a file goes to another volume, as on Windows */
         else {
             e = px_copy_file(a.s, b.s, (flags & PLAT_MOVE_REPLACE) != 0, NULL, NULL, NULL);
+            int fd = e ? -1 : open(b.s, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+            if (fd >= 0) { if (fsync(fd) && errno != EINVAL) e = errno; close(fd); }      /* the copy is on the disk first */
             if (!e && unlink(a.s)) { e = errno; unlink(b.s); }
         }
     }
