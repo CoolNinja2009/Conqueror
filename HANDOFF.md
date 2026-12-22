@@ -9,6 +9,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-22, claude, Milestone 20 plan: production text
+- Changed: added `docs/plans/m20-production-text.md` (audit, decisions, voice rules, parts A to F, exit criteria)
+  and the milestone 20 tasks in TASKS.md. No code changed.
+- Checked: the audit used `grep` on the work tree only. No build and no test ran, because no code changed.
+- Open: all tasks of milestone 20. The owner must give the name for the copyright line (Part C). Three decisions
+  need an owner look: Home loses its greeting, app text uses contractions, and the Git history keeps its two old
+  assistant trailers.
+
 ## 2026-12-21, Codex, M17 macOS preview
 - Changed the Darwin build, the shared command table and the portable tests. Added the Mac browser, file functions,
   media helpers, search, archive creation and tests, and the DMG scripts. See CLAUDE.md for the file map.
