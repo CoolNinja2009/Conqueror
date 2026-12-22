@@ -81,7 +81,7 @@ static void command_bar(Tab *t) {
             if (ui_icon_button(BARE_ID("cmd_copy"), IC_COPY, ui_xfer_can_copy(t), "Copy (Ctrl+C)").clicked) ui_xfer_copy(t, false);
             if (ui_icon_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), "Paste (Ctrl+V)").clicked) ui_xfer_paste(t);
             if (ui_icon_button(BARE_ID("cmd_rename"), IC_RENAME, ui_ops_can_rename(t), "Rename (F2)").clicked) ui_ops_rename(t);
-            if (ui_icon_button(BARE_ID("cmd_share"), IC_SHARE, ui_ops_can_share(t), "Share").clicked) ui_ops_share(t);
+            if (ui_cmd_here(UC_SHARE) && ui_icon_button(BARE_ID("cmd_share"), IC_SHARE, ui_ops_can_share(t), "Share").clicked) ui_ops_share(t);
             if (ui_icon_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), "Delete (Shift+Delete: permanently)").clicked)
                 ui_ops_delete(t, bare_key_down(BARE_KEY_SHIFT));
             sep();
@@ -346,7 +346,7 @@ static void dock(Tab *t, BareRect panel) {
                 if (dock_button(BARE_ID("cmd_copy"), IC_COPY, ui_xfer_can_copy(t), false, "Copy").clicked) ui_xfer_copy(t, false);
                 if (dock_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), false, "Paste").clicked) ui_xfer_paste(t);
                 if (dock_button(BARE_ID("cmd_rename"), IC_RENAME, ui_ops_can_rename(t), false, "Rename").clicked) ui_ops_rename(t);
-                if (dock_button(BARE_ID("cmd_share"), IC_SHARE, ui_ops_can_share(t), false, "Share").clicked) ui_ops_share(t);
+                if (ui_cmd_here(UC_SHARE) && dock_button(BARE_ID("cmd_share"), IC_SHARE, ui_ops_can_share(t), false, "Share").clicked) ui_ops_share(t);
                 if (dock_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), false, "Delete").clicked)
                     ui_ops_delete(t, bare_key_down(BARE_KEY_SHIFT));
                 if (dock_button(BARE_ID("cmd_qzip"), IC_ZIP, ui_arc_can_compress(t), false, "Quick ZIP").clicked)
