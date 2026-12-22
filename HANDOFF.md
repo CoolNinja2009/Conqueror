@@ -9,6 +9,17 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-22, claude, Launch video
+- Changed: `promo/launch/` is new. It has the source of `Conqueror-Launch.mp4` (66 seconds, 2560 x 1440, 60 frames per second):
+  the disposable folder, the scripted recordings, the motion design (three.js), the soundtrack (numpy) and a README.md.
+  The video is in the root of the repository and is not in Git. CLAUDE.md has a line for the folder.
+- Checked: the finished file decodes without errors. It has 3,960 frames, and the soundtrack is at -13.6 LUFS. The hits at 8 and 53
+  seconds agree with the cuts to one frame. All cuts and a contact sheet of the full video were examined. No app code changed, so there
+  was no build. No person listened to the soundtrack yet.
+- Open: the video says "Coming soon", because there is no public release. Change the end card in `scenes.js` when there is one.
+  Possible defect: when `:coder` opens the editor from a folder in a Git repository, the Git strip is drawn over the first
+  lines of the editor.
+
 ## 2026-12-22, claude, Merge of branch `m15-18` into master
 - Changed: `master` now has the work of `m15-18` (themes, Nexus, the clean with administrator rights, the Tree map marks, the
   file dialogs, the plan of the Linux version) together with milestone 20 and the "What you are" item. 14 conflicts in 11

@@ -409,6 +409,7 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 
 ## Where the documents are
 
+- `promo/launch/`: the source of the launch video (app recordings, three.js motion design, numpy soundtrack). Read its `README.md`.
 - `docs/plans/m<N>-<topic>.md`: the design of each milestone feature. Read the plan before you change a feature.
 - `docs/plans/m21-linux-port.md`: the plan of the Linux version. `tools/linux/prepare.ps1` and `tools/linux/vm_setup.sh` prepare the Arch VM for it.
 - `docs/notes/product-voice.md`: the voice rules and the term list for all text that a user reads.
