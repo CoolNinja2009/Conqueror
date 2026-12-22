@@ -9,6 +9,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-22, claude, Search for a headline feature
+- Changed: `docs/notes/instant-files.md` is new. It has the selected feature (files that are ready to use before their bytes
+  are there), the ten candidates, the prior art, the measurements and the limits. No app code changed.
+- Checked: throwaway probes of the Windows Cloud Files API in a disposable folder, without administrator rights. The note
+  has the results. The probes removed their registrations and test files. The code of the probes is not in the repository.
+- Open: the cause of the whole-file request at each open is not proved (probably Defender). A copy from a slow drive, a phone or
+  a server, and a restart of Windows during a copy, are not tested.
+
 ## 2026-12-22, claude, Launch video
 - Changed: `promo/launch/` is new. It has the source of `Conqueror-Launch.mp4` (66 seconds, 2560 x 1440, 60 frames per second):
   the disposable folder, the scripted recordings, the motion design (three.js), the soundtrack (numpy) and a README.md.
