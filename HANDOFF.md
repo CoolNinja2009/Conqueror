@@ -9,6 +9,24 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-22, claude, M15 themes and Nexus, M16 rest, M17 tests, M18 Open and Save dialogs
+- Branch `m15-18`. It is not merged. The elevated clean needs the Ravager branch `conqueror-integration` in `..\Ravager`.
+- Changed M15: `theme.c`, `ui_theme.c`, `themes/`, `docs/theme-sdk/`, the Appearance page. Nexus is a theme file now. New: `ui_nexus.c`,
+  `cardfacts.c`. The design is in `docs/plans/m15-themes.md`.
+- Changed M16: the marks on the Tree map (`cleanmap.c`) and the elevated clean. See section 7 of `docs/plans/m16-clean-screen.md`.
+- Changed M17: three more tests in `cmake/macos.cmake` and a workflow for the core tests. No Objective-C changed.
+- Changed M18: the dialog DLL (64-bit and 32-bit), the pipe, the picker, the registration and the setting. See
+  `docs/notes/file-dialogs.md`.
+- Checked: the full Release build and `check_plat`. 64 of 65 tests passed in the parallel run. `cardfacts` ran out of time under load. With a longer
+  limit it passed under load. In that second, smaller run `treecache` failed one time (lines 147 and 149, a live change), and then
+  passed 6 times alone. This branch did not change it. `tools/test_picker.ps1` passed.
+  `tools/test_dialogs.ps1` passed with WinForms, WPF and a native app. Captures show the themes, the cards and Inspect.
+- Open M15: component templates of an author, and themes for ConquerorPlayer. High contrast with a theme was not checked by eye.
+- Open M16: a UAC prompt with a real person.
+- Open M17: the rest of the port. The VMware guest did not accept an SSH login of this PC, so no Mac build ran. Signing needs
+  the Apple developer account of the owner.
+- Open M18: Office, packaged apps, Chrome, Electron, Qt, Narrator, a warm picker and the macOS panel.
+
 ## 2026-12-21, Codex, M17 macOS preview
 - Changed the Darwin build, the shared command table and the portable tests. Added the Mac browser, file functions,
   media helpers, search, archive creation and tests, and the DMG scripts. See CLAUDE.md for the file map.

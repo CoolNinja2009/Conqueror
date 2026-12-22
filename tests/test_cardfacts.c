@@ -78,13 +78,13 @@ TEST(sound) {
     wav(L"s.wav");
     PlatStat st;
     CHECK(plat_stat(at(L"s.wav"), &st));
-    const CardFacts *f = NULL;
-    for (int i = 0; i < 400 && !f; i++) { f = cardfacts(at(L"s.wav"), st.written, st.size, CARD_SOUND); if (!f) plat_sleep(20); }
+    const CardFacts *f = NULL;       /* the worker has background priority: a busy PC makes it slow */
+    for (int i = 0; i < 3000 && !f; i++) { f = cardfacts(at(L"s.wav"), st.written, st.size, CARD_SOUND); if (!f) plat_sleep(20); }
     CHECK(f && f->has);
     if (f && f->has) CHECK(f->bar[3] < 5 && f->bar[CARD_BARS - 6] > 80);
     save(L"bad.wav", "RIFFxxxx", 8);
     f = NULL;
-    for (int i = 0; i < 400 && !f; i++) { f = cardfacts(at(L"bad.wav"), 1, 8, CARD_SOUND); if (!f) plat_sleep(20); }
+    for (int i = 0; i < 3000 && !f; i++) { f = cardfacts(at(L"bad.wav"), 1, 8, CARD_SOUND); if (!f) plat_sleep(20); }
     CHECK(f && !f->has);
 }
 

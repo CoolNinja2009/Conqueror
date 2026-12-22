@@ -748,6 +748,8 @@ The preview has its own browser model. See HANDOFF.md for the tested subset and 
 - [ ] `[deepseek]` **Core tests on macOS.** Make the tests in `tests/` run on macOS: POSIX fixture helpers (symbolic
   links, hard links, `chmod 000` folders), and case-sensitive and case-insensitive APFS volumes from `hdiutil` disk
   images. Leave failing cases in with `// FAILS:`.
+  (2026-12-22: the themes, the Nexus pictures and the picker messages are also in the Mac tests. They compile and pass with GCC on
+  Windows. They did not run on a Mac. `.github/workflows/macos.yml` runs the core tests on Apple silicon and Intel. Start it by hand.)
 - [ ] `[claude]` **Search, media and archives on macOS.** The fallback walk and a Spotlight (`mdfind`) adapter in
   place of goz, ripgrep as a universal binary, mpv IPC over a Unix socket, the VLC helper with libVLC for macOS,
   and 7-Zip (`7zz`) built for arm64 and x86_64.

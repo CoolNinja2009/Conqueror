@@ -5,7 +5,7 @@ A Windows 11 file manager written in C11 on the [Bare](../Bare) UI framework. Se
 
 Milestone 17 also has a [macOS preview](#macos-preview). The feature list below describes Windows.
 
-It has two appearances, switched from the dock's More menu:
+It has three appearances, switched from the dock's More menu:
 
 - **Liquid** (the default) is its own design. Glass is kept for what floats or navigates: the window sheet,
   the navigation pane, the command dock, menus and the command palette. Content sits on flat tinted surfaces
@@ -17,6 +17,13 @@ It has two appearances, switched from the dock's More menu:
   room), one storage meter for the whole PC split into each drive's share, the known folders as a strip of
   tiles, the drives as meters that grow in, and the files you opened lately (from Windows's Recent list).
 - **Normal** reproduces Windows 11 Explorer's layout, as the spec asks.
+- **Nexus** is a dark workspace with a storage gauge, coloured folders, file cards and an Inspect pane.
+
+Settings > Appearance also has the themes Compact, Ember and Paper. You can change the accent colour, the corners and the row height,
+save the result as your own theme, and import or export a theme file. The format is in [the Theme SDK](docs/theme-sdk/README.md).
+
+Conqueror can also replace the Open and Save dialogs of other apps (Settings, "File dialogs", off by default). Apps that use the old
+Windows functions, and apps that run as administrator, keep the Windows dialog. See [the list](docs/notes/file-dialogs.md).
 
 Both follow the Windows light/dark theme, accent colour, reduced motion and high contrast settings, or
 a theme you pick. Settings > Appearance > Motion can also be set to Full or Reduced, and Liquid's glass can be

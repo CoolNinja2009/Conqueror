@@ -157,3 +157,12 @@ those files. Do not commit.
 - Checks before the task is done: the build of the Conqueror target, ctest, `check_plat`, a capture of the screen
   in Liquid and in Normal with a fixture scan, a short recording of scan, marks, dry run sheet and Cancel, and
   by hand: one clean of fixture items, Undo, and a folded item (a fixture with a long path) with Undo.
+
+## 7. The elevated clean and the marks on the Tree map (2026-12-22)
+
+- Ravager gives `needs_admin` for an item that this user can not move. The result sheet then offers "Move as administrator".
+- Conqueror starts `ConquerorAdmin.exe` one time for the clean. Windows asks for permission. The helper starts `ravager.exe`
+  with the same list, and the same checks run again before each move. The Undo of these items also needs administrator rights.
+- The Tree map has the switch "Space to clean". It starts a scan that only reads. `cleanmap.c` adds the sizes below each tile.
+  A tile shows "Safe to clean" or "Review first". "Open Clean here" opens the Clean screen for that folder.
+- This work needs Ravager from the branch `conqueror-integration` (84ca62a or later).

@@ -377,3 +377,11 @@ These are claude's decisions. The owner can change them.
 - The timeouts, the batch sizes and the details of the JSON fields.
 - How the picker reuses `ui_files.c`, `ui_side.c` and `ui_chrome.c` (a mode of `App`, or a small window of its own).
 - The exact layout of the app controls in the bottom area, in the limits of section 6.
+
+## 13. What is different from this design (2026-12-22)
+
+- `GetOpenFileName` and `GetSaveFileName` do not go through the registered classes. Those apps keep the Windows dialog, and Ctrl+G helps there.
+- A cold picker is ready in 0.4 to 1.3 seconds. The 300 ms of section 11 needs a warm picker, which is not made.
+- Office, packaged apps, Chrome, Electron and Qt are not tested. Narrator with the picker is not tested.
+- The macOS panel is not made. It needs a Mac for the tests.
+- `docs/notes/file-dialogs.md` has the full table of what works.

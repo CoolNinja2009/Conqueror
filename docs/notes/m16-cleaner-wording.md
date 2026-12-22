@@ -331,3 +331,14 @@ one. For a code that is not in the table, show: It could not be cleaned ({code})
 | `no_hold_link` | This drive cannot protect the file during the move. |
 | `move_failed` | Windows could not move it. |
 | `after_check`, `partial_move` | A check after the move failed. |
+
+## Administrator rights and the Tree map (2026-12-22)
+
+| Where | Words |
+|---|---|
+| Reason `needs_admin` | Only an administrator can move it. |
+| Sheet after the dry run | <n> items, <size>, can move only with administrator rights. Windows asks for your permission. |
+| Its buttons | Move as administrator (when all items need it), Move all as administrator |
+| Switch on the Tree map | Space to clean |
+| Marks on a tile | Safe to clean, Review first |
+| Menu of a tile | Open Clean here |

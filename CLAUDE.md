@@ -383,7 +383,7 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 
 | File | Job |
 |---|---|
-| `cmake/macos.cmake` | Mac targets, tests, bundle and DMG |
+| `cmake/macos.cmake`, `.github/workflows/macos.yml` | Mac targets, tests, bundle and DMG, and the core tests on Mac runners (by hand) |
 | `plat/mac/file.c` | UTF-8 paths, errors, file handles, volume space, file identity and bulk reads |
 | `plat/mac/browser.h`, `plat/mac/browser.m` | Tabs, history, file list, FSEvents, clipboard, file actions, updates and Mac `ui_cmd` for the shared registry |
 | `plat/mac/main.m` | Startup, Bare window and input on Metal |
