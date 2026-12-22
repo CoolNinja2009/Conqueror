@@ -1008,6 +1008,8 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         int nd = shell_drives(ds, 32), at = shell_drive_of(ds, nd, folder);
         if (at >= 0) shell_drive_tag(&ds[at], tag, sizeof tag);
         else snprintf(tag, sizeof tag, "%lc:", folder[0]);
+        const char *copy = ui_instant_uses_drive(folder);
+        if (copy) { app_toast("%s is still needed to copy %s. Wait until the copy finishes.", tag, copy); ok = false; break; }
         if (plat_shell_menu_verb("eject", NULL, one, 1)) app_toast("Ejected %s. You can remove it now.", tag);
         else { app_toast("Couldn't eject %s. Close the files that are open on it, then try again.", tag); ok = false; }
         shell_refresh_drives();

@@ -1140,6 +1140,7 @@ int main(void) {
     ui_hashes_quit();               /* a hash job stops */
     git_quit();                     /* the git worker stops */
     ui_files_quit();
+    ui_instant_quit();              /* the instant copies go on in their own process */
     ui_arc_quit();                  /* stops archive jobs; their temporary files go */
     ui_download_stop();             /* the download threads take no more work; they end after ui_remote_quit */
     ui_tools_quit();                /* the tool worker stops (a sync that runs is cancelled) */

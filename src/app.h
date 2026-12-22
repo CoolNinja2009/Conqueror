@@ -749,7 +749,25 @@ bool ui_ops_last(UiJobOutcome *out);          /* delete */
 
 /* A sheet, a menu or the palette is open (main.c): the keys go there, and rules wait. */
 bool app_sheet_open(void);
+/* Instant files (ui_instant.c): a large copy shows all its files at once, and the bytes follow. */
+bool ui_instant_enabled(void);
+void ui_instant_set_enabled(bool on);
+bool ui_instant_offer(const wchar_t *const *paths, int n, const wchar_t *dest, uint32_t tab);   /* true: ask for the answer */
+int  ui_instant_answer(void);                 /* 0: not yet, 1: it is an instant job, -1: make an ordinary copy */
+void ui_instant_update(void);                 /* each frame */
+void ui_instant_quit(void);                   /* the jobs go on */
+bool ui_instant_undo(void);                   /* stops a copy that is the last thing that the user did */
+bool ui_instant_needs(const wchar_t *const *paths, int n);   /* a job uses one of the items: tells the user */
+const char *ui_instant_uses_drive(const wchar_t *root);      /* the name of the copy, or NULL */
+bool ui_instant_covers(const wchar_t *dir);   /* items of dir can be files that still wait for their bytes */
+bool ui_instant_panel_wanted(void);
+void ui_instant_panel(void);                  /* in the transfer panel */
+void ui_xfer_plain_copy(const wchar_t *const *paths, int n, const wchar_t *dest, uint32_t tab);   /* never an instant copy */
+
 bool ui_undo_available(void);
+uint32_t ui_undo_mark(void);                  /* changes with each new Undo record */
+bool ui_undo_copies(const wchar_t *const *to, int n, const char *what);   /* false: none of the items is there */
+void ui_undo_toast(void);                     /* the toast on the screen offers Undo */
 void ui_undo(void);
 void ui_undo_new_folder(const wchar_t *path, const char *name);
 void ui_undo_new_file(const wchar_t *path, const char *name);

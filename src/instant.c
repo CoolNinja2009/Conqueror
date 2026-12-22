@@ -35,7 +35,11 @@ typedef struct JobHead {
     uint64_t dest_volume;
 } JobHead;
 typedef struct JobRoot { uint32_t path, first, count, made; } JobRoot;   /* made: the root is a new folder of this job */
-typedef struct JobTop { uint32_t from, to, volume_root, slow; uint64_t volume; } JobTop;
+typedef struct JobTop {
+    uint32_t from, to, volume_root, slow;
+    uint64_t volume;
+    uint8_t id[16];                    /* the file id of the source: a renamed or deleted (Recycle Bin) source is found */
+} JobTop;
 typedef struct JobItem {
     uint32_t rel, top;                 /* the path below the root; the source that it belongs to */
     uint32_t src, skip;                /* the first value of rel; its characters that are in the path of the source */
@@ -222,6 +226,8 @@ InstantPlan *instant_scan(const wchar_t *const *from, int n, const wchar_t *dest
             t.to = put_text(p, buf, NULL);
             if (!p->why && plat_attrs(buf) != PLAT_ATTR_INVALID) p->why = PLAT_ERR_ALREADY_EXISTS;
             if (!p->why && !volume_of(long_from, vol, PATH_CAP, &t.volume)) p->why = plat_last_error();
+            PlatFileInfo fi;
+            if (!p->why && plat_path_info(long_from, true, &fi)) memcpy(t.id, fi.id, 16);
             if (p->why) break;
             t.volume_root = put_text(p, vol, NULL);
             PlatDriveType kind = plat_drive_type(vol);
@@ -498,6 +504,7 @@ struct Job {
     Root *roots;
     uint8_t *state, *tries;
     uint64_t *got;
+    wchar_t **from;                    /* for each source: its path now (lock) */
     PlatAtomic *read_error;            /* for each item: the last error of a read of its source */
     PlatLock lock;                     /* all that follows */
     PlatCond change;
@@ -520,11 +527,14 @@ struct Job {
 static const wchar_t *txt(const Job *j, uint32_t at) { return j->plan->pool + at; }
 
 /* The path of the source of an item. */
-static bool source_path(const Job *j, uint32_t g, wchar_t *out, int cap) {
+static bool source_path(Job *j, uint32_t g, wchar_t *out, int cap) {
     const JobItem *it = &j->plan->items[g];
-    const wchar_t *from = txt(j, j->plan->tops[it->top].from), *rest = txt(j, it->src) + it->skip;
+    const wchar_t *rest = txt(j, it->src) + it->skip;
     if (*rest == PLAT_SEP) rest++;
+    plat_lock_shared(&j->lock);
+    const wchar_t *from = j->from[it->top];
     int n = *rest ? swprintf(out, (size_t)cap, L"%ls" PLAT_SEPW L"%ls", from, rest) : swprintf(out, (size_t)cap, L"%ls", from);
+    plat_unlock_shared(&j->lock);
     return n > 0 && n < cap;
 }
 
@@ -683,6 +693,35 @@ static bool host_from(void *user, uint32_t item, PlatChar *out, int cap) {
     return source_path(r->job, r->first + item, out, cap);
 }
 
+/* The user renamed, moved or deleted a source during the copy. When it is on the same volume, also in the Recycle Bin, its
+ * file id still finds it, and nothing is lost. True when the path is a new one. */
+static bool source_find(Job *j, uint32_t top) {
+    static const uint8_t none[16] = { 0 };
+    const JobTop *t = &j->plan->tops[top];
+    PlatFileInfo fi;
+    if (!memcmp(t->id, none, 16)) return false;
+    plat_lock_shared(&j->lock);
+    wchar_t *old = w_dup(j->from[top]);
+    plat_unlock_shared(&j->lock);
+    wchar_t *now = malloc(PATH_CAP * sizeof *now), *api = malloc(PATH_CAP * sizeof *api);
+    bool there = old && plat_path_info(old, true, &fi) && !memcmp(fi.id, t->id, 16), ok = false;
+    if (now && api && old && !there && plat_path_from_id(txt(j, t->volume_root), t->id, now, PATH_CAP)) {
+        path_for_api(api, PATH_CAP, now);
+        ok = plat_path_info(api, true, &fi) && fi.volume == t->volume && !memcmp(fi.id, t->id, 16);
+        wchar_t *keep = ok ? w_dup(api) : NULL;
+        if (keep) {
+            plat_lock(&j->lock);
+            free(j->from[top]);
+            j->from[top] = keep;
+            plat_unlock(&j->lock);
+        } else ok = false;
+    }
+    free(old);
+    free(now);
+    free(api);
+    return ok;
+}
+
 /* ---- the items */
 
 /* An item that needs no more work. The log lets a job continue. */
@@ -796,6 +835,7 @@ static void fill_item(Job *j, uint32_t g) {
             }
         }
         bool gone = src == PLAT_ERR_FILE_NOT_FOUND || src == PLAT_ERR_PATH_NOT_FOUND;
+        if (gone && source_find(j, j->plan->items[g].top)) continue;
         if (++j->tries[g] < (gone ? 2 : 5)) { rest(j, gone ? 300 : 1000); continue; }
         plat_instant_drop(r->p, g - r->first);
         finish(j, g, IT_FAILED);
@@ -1078,6 +1118,8 @@ static void job_free(Job *j) {
     if (j->moves) plat_file_close(j->moves);
     if (j->status_file) plat_file_close(j->status_file);
     if (j->ids) plat_file_close(j->ids);
+    for (uint32_t i = 0; j->from && i < j->plan->h.tops; i++) free(j->from[i]);
+    free(j->from);
     free(j->roots);
     free(j->state);
     free(j->tries);
@@ -1141,6 +1183,7 @@ static Job *job_new(const wchar_t *state_dir, uint64_t id, const InstantOptions 
     j->state_dir = state_dir;
     j->id = id;
     j->roots = calloc(h->roots + 1u, sizeof *j->roots);
+    j->from = calloc(h->tops + 1u, sizeof *j->from);
     j->state = calloc(h->items + 1u, 1);
     j->tries = calloc(h->items + 1u, 1);
     j->got = calloc(h->items + 1u, sizeof *j->got);
@@ -1150,7 +1193,7 @@ static Job *job_new(const wchar_t *state_dir, uint64_t id, const InstantOptions 
     j->log = job_file(j, L"done");
     j->moves = job_file(j, L"moves");
     j->ids = job_file(j, L"roots");
-    bool ok = j->roots && j->state && j->tries && j->got && j->read_error && j->queue && j->status_file && j->log && j->moves && j->ids;
+    bool ok = j->from && j->roots && j->state && j->tries && j->got && j->read_error && j->queue && j->status_file && j->log && j->moves && j->ids;
     if (ok) {
         j->st.total = h->bytes;
         j->st.files_total = h->files;
@@ -1162,6 +1205,7 @@ static Job *job_new(const wchar_t *state_dir, uint64_t id, const InstantOptions 
         ok = logs_read(j);
         j->st.state = known ? old.state : INSTANT_NONE;
     }
+    for (uint32_t i = 0; ok && i < h->tops; i++) ok = (j->from[i] = w_dup(txt(j, j->plan->tops[i].from))) != NULL;
     for (uint32_t i = 0; ok && i < h->roots; i++) {
         const JobRoot *jr = &j->plan->roots[i];
         Root *r = &j->roots[i];

@@ -255,6 +255,7 @@ set(conqueror_ui_sources
     src/ui_clean.c
     src/ui_tags.c
     src/ui_fm.c
+    src/ui_instant.c
     src/ui_quick.c
     src/ui_git.c
     src/ui_timeline.c

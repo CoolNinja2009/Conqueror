@@ -69,6 +69,7 @@ typedef struct Undo {
 #define UNDO_MAX 16
 static Undo undo[UNDO_MAX];
 static int undo_count;
+static uint32_t undo_mark;    /* the number of records that were made */
 
 static void undo_free(Undo *u) {
     free_list(u->now, u->count);
@@ -96,8 +97,11 @@ static Undo *undo_push(UndoKind kind, int count) {
     u->ids = calloc((size_t)count, sizeof *u->ids);
     if (!u->now || !u->back_dir || !u->back_name || !u->ids) { undo_free(u); return NULL; }
     undo_count++;
+    undo_mark++;
     return u;
 }
+
+uint32_t ui_undo_mark(void) { return undo_mark; }
 
 bool ui_undo_available(void) { return undo_count > 0; }
 
@@ -114,6 +118,18 @@ static void undo_new(const wchar_t *path, const char *name, UndoKind kind) {
 
 void ui_undo_new_folder(const wchar_t *path, const char *name) { undo_new(path, name, UNDO_NEW); }
 void ui_undo_new_file(const wchar_t *path, const char *name) { undo_new(path, name, UNDO_COPY); }
+
+bool ui_undo_copies(const wchar_t *const *to, int n, const char *what) {
+    Undo *u = n > 0 ? undo_push(UNDO_COPY, n) : NULL;
+    if (!u) return false;
+    for (int i = 0; i < n; i++) {
+        if (!ops_identity(to[i], &u->ids[u->count])) continue;
+        u->now[u->count++] = w_dup(to[i]);
+    }
+    if (!u->count) { undo_free(u); undo_count--; return false; }
+    snprintf(u->what, sizeof u->what, "%s", what);
+    return true;
+}
 
 void ui_undo_renames(const wchar_t *const *now, const wchar_t *const *old_names, int n) {
     if (n <= 0) return;
@@ -248,7 +264,15 @@ static struct {
     OpsId destination;
 } V;
 
-bool ui_xfer_busy(void) { return X.job != NULL || V.preparing; }
+/* A copy that waits for the answer of ui_instant.c. */
+static struct {
+    wchar_t **paths, *dest;
+    OpsId *ids, destination;
+    int count;
+    uint32_t tab;
+} W;
+
+bool ui_xfer_busy(void) { return X.job != NULL || V.preparing || W.paths; }
 
 bool ui_xfer_fraction(float *done) {
     if (!X.job) return false;
@@ -461,6 +485,39 @@ static void paste_start(wchar_t **paths, int n, bool move, bool from_cut, uint32
     free(dirs);
 }
 
+/* A copy without a conflict: ui_instant.c can take it. True when it looks at the sources now; W has the copy then. */
+static bool instant_try(wchar_t **list, int n, const wchar_t *dest, uint32_t tab, OpsId *ids, OpsId destination) {
+    if (!ui_instant_offer((const wchar_t *const *)list, n, dest, tab)) return false;
+    W.dest = w_dup(dest);
+    W.paths = list;
+    W.ids = ids;
+    W.destination = destination;
+    W.count = n;
+    W.tab = tab;
+    bare_wake_in(0.02f);
+    return true;
+}
+
+static void instant_wait(void) {
+    if (!W.paths) return;
+    int a = ui_instant_answer();
+    if (!a) { bare_wake_in(0.02f); return; }
+    wchar_t **list = W.paths, *dest = W.dest;
+    OpsId *ids = W.ids;
+    int n = W.count;
+    W.paths = NULL;                          /* not busy, so that the ordinary copy can start */
+    if (a < 0 && dest) paste_start(list, n, false, false, 0, dest, W.tab, OPS_KEEP_BOTH, ids, W.destination);
+    free_list(list, n);
+    free(ids);
+    free(dest);
+    memset(&W, 0, sizeof W);
+}
+
+void ui_xfer_plain_copy(const wchar_t *const *paths, int n, const wchar_t *dest, uint32_t tab) {
+    if (ui_xfer_busy() || ui_ops_busy() || n < 1) return;
+    paste_start((wchar_t **)paths, n, false, false, 0, dest, tab, OPS_KEEP_BOTH, NULL, (OpsId){ 0 });
+}
+
 /* Copies or moves list into dest: refuses a folder into itself, asks when names are taken there, then starts.
  * Takes the list over. from_cut: it came off the clipboard as a cut (seq: the clipboard then). */
 static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint32_t seq, const wchar_t *dest,
@@ -483,6 +540,12 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
             taken++;
         }
     }
+    if (move && ui_instant_needs((const wchar_t *const *)list, n)) {
+        ui_cmd_unattended_note(UI_NOTE_REFUSED, "The item is still being copied.");
+        free_list(list, n);
+        free(ids);
+        return;
+    }
     if (move && here == n) {
         app_toast(n == 1 ? "It's already in this folder." : "They're already in this folder.");
         ui_cmd_unattended_note(UI_NOTE_NOTHING_TO_DO, "It's already in this folder.");
@@ -493,6 +556,7 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
     OpsConflict rule_how;
     bool unattended = ui_cmd_unattended(&rule_how);
     if (!taken || unattended) {   /* a copy into its own folder gets "name - Copy", as in Explorer */
+        if (!move && !taken && !here && !unattended && instant_try(list, n, dest, tab, ids, destination)) return;
         /* a rule gives its own answer (conflict:) and no sheet opens */
         paste_start(list, n, move, from_cut, seq, dest, tab, taken ? rule_how : OPS_KEEP_BOTH, ids, destination);
         free_list(list, n);
@@ -989,6 +1053,8 @@ bool ui_xfer_last(UiJobOutcome *out) {
 void ui_xfer_update(void) {
     if (C.count && clip_seq() != C.seq) cut_clear();   /* something else went on the clipboard */
     stage_update();
+    instant_wait();
+    ui_instant_update();
     if (!X.job) return;
     OpsResult r;
     if (!ops_finished(X.job, &r)) { bare_wake_in(0.1f); return; }
@@ -1049,7 +1115,10 @@ void ui_xfer_update(void) {
 
 /* ---- Undo ------------------------------------------------------------------------------------------------- */
 
+void ui_undo_toast(void) { toast_undo(); }
+
 void ui_undo(void) {
+    if (!X.job && ui_instant_undo()) return;
     if (X.job || ui_ops_busy()) { app_toast("Wait for the current transfer to finish, then undo."); return; }
     if (!undo_count) { app_toast("There's nothing to undo."); return; }
     Undo *u = &undo[undo_count - 1];
@@ -1319,7 +1388,8 @@ static void transfer_panel(void) {
     bool running = X.job && (bare_time() - X.started > 0.4 || X.cancelling);
     bool archives = ui_arc_panel_wanted();
     bool videos = ui_vedit_panel_wanted();   /* the exports of the video editor */
-    if (!running && !R.open && !archives && !videos) {
+    bool instant = ui_instant_panel_wanted();
+    if (!running && !R.open && !archives && !videos && !instant) {
         ui_arc_panel();   /* draws nothing yet; keeps the wake for a job that shows soon */
         return;
     }
@@ -1341,6 +1411,7 @@ static void transfer_panel(void) {
                 .gap = 10, .passthrough = true) {
         ui_arc_panel();   /* archive jobs share the panel, above a file transfer */
         ui_vedit_panel();   /* the video exports too (ui_vedit_export.c) */
+        ui_instant_panel();   /* and the copies whose files are ready before their bytes (ui_instant.c) */
         if (running || R.open)
         bare_column(.id = BARE_ID("xfer_panel"), .width = 380, .padding = 16, .gap = 9, .radius = L.liquid ? 20.0f : 8.0f,
                     .a11y = { .role = BARE_ROLE_GROUP, .label = running ? title : R.title },

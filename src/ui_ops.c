@@ -417,6 +417,7 @@ void ui_ops_delete(Tab *t, bool permanent) {
     }
     free(es);
     if (!S.count) { close_sheet(); return; }
+    if (ui_instant_needs((const wchar_t *const *)S.paths, S.count)) { close_sheet(); return; }
     S.kind = SHEET_DELETE;
     S.permanent = permanent || rpath_is_remote(S.paths[0]);   /* a remote location has no Recycle Bin */
     S.tab = t->uid;
@@ -460,6 +461,11 @@ static void delete_paths(const wchar_t *const *paths, int n, bool permanent, boo
         S.count++;
     }
     if (!S.count) { close_sheet(); return; }
+    if (ui_instant_needs((const wchar_t *const *)S.paths, S.count)) {
+        ui_cmd_unattended_note(UI_NOTE_REFUSED, "The item is still being copied.");
+        close_sheet();
+        return;
+    }
     S.permanent = permanent || rpath_is_remote(S.paths[0]);   /* a remote location has no Recycle Bin */
     S.tab = t->uid;
     S.kind = SHEET_DELETE;

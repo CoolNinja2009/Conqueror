@@ -243,6 +243,11 @@ static void files(void) {
                    "folders are never scanned automatically.", sizes_auto(), true))
             sizes_set_auto(!sizes_auto());
         divider();
+        bool instant = ui_instant_enabled();
+        if (toggle(BARE_ID("set_instant"), "Use large copies right away",
+                   "Shows every file at once and copies the rest in the background, even after you close Conqueror.", instant, true))
+            ui_instant_set_enabled(!instant);
+        divider();
         static const char *const units[] = { "1 KB = 1,000 bytes", "1 KB = 1,024 bytes" };
         int u = choice("set_units", "Sizes", "Decimal reads 2 TB for a 2 TB drive. " W_COUNTS,
                        units, 2, app.size_binary);

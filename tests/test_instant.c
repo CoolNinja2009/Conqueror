@@ -297,6 +297,23 @@ TEST(changes_of_the_source_and_the_target) {
     CHECK(instant_status(state, id, &st) && st.failed == 1 && !wcscmp(st.failed_name, L"gone.bin"));
 }
 
+TEST(the_source_gets_a_new_name) {
+    tree();
+    fx_dir(L"out");
+    const wchar_t *list[] = { L"src\\trip" };
+    uint64_t id = submit(list, 1, L"out");
+    wchar_t p[MAX_PATH * 2], q[MAX_PATH * 2];
+    fx_path(p, L"src\\trip"); fx_path(q, L"src\\old trip");
+    CHECK(plat_move(p, q, 0));
+    Serve s;
+    serve_start(&s, 0);
+    CHECK(ended_as(id, INSTANT_DONE));
+    serve_end(&s, false);
+    InstantStatus st;
+    CHECK(instant_status(state, id, &st) && !st.failed);
+    CHECK(made(L"out\\trip\\day 1\\clip.mp4", 3, 6 * KB * KB + 3) && made(L"out\\trip\\a.jpg", 1, 300 * KB + 17));
+}
+
 TEST(a_program_keeps_a_file_open) {
     tree();
     fx_dir(L"out");
@@ -333,10 +350,10 @@ int main(int argc, char **argv) {
     plat_exe_path(self, countof(self));
     static void (*const all[])(void) = { finds_the_items, folder_is_ready_at_once, loose_files_leave_the_others_alone,
                                          continues_after_an_end_of_the_helper, stop_keeps_only_complete_files,
-                                         changes_of_the_source_and_the_target, a_program_keeps_a_file_open };
+                                         changes_of_the_source_and_the_target, the_source_gets_a_new_name, a_program_keeps_a_file_open };
     static const char *const names[] = { "finds_the_items", "folder_is_ready_at_once", "loose_files_leave_the_others_alone",
                                          "continues_after_an_end_of_the_helper", "stop_keeps_only_complete_files",
-                                         "changes_of_the_source_and_the_target", "a_program_keeps_a_file_open" };
+                                         "changes_of_the_source_and_the_target", "the_source_gets_a_new_name", "a_program_keeps_a_file_open" };
     for (int i = 0; i < countof(all); i++) {
         if (argc == 2 && strcmp(argv[1], names[i])) continue;
         broken = false;

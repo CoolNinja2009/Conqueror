@@ -1392,6 +1392,7 @@ void ui_safety_sheet(void) {
 
 bool ui_safety_cloud_here(const Tab *t) {
     if (!t || t->kind != LOC_DIR || !t->path || t->arc || t->remote) return false;
+    if (ui_instant_covers(t->path)) return false;   /* our own copy, not a cloud */
     if (!S.cloud_dir || plat_path_cmp(S.cloud_dir, t->path)) {
         free(S.cloud_dir);
         S.cloud_dir = w_dup(t->path);
@@ -1404,6 +1405,13 @@ void ui_safety_cloud_mark(const Tab *t, const FsEntry *e) {
     const uint32_t direct = PLAT_ATTR_PINNED | PLAT_ATTR_UNPINNED | PLAT_ATTR_RECALL_ON_DATA_ACCESS |
                             PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_OFFLINE;
     if (!t || t->arc || t->remote) return;
+    if (ui_instant_covers(t->path)) {   /* a file of a copy that waits for its bytes (ui_instant.c) */
+        if (!(e->attrs & (PLAT_ATTR_RECALL_ON_DATA_ACCESS | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_OFFLINE))) return;
+        bare_stack(.width = 14, .height = 14, .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Still copying" }) {
+            ui_icon(IC_SYNC, 12, L.muted);
+        }
+        return;
+    }
     bool in_root = !(e->attrs & direct) && ui_safety_cloud_here(t);
     CloudState s = cloud_state(e->attrs, in_root);
     if (s == CLOUD_NONE) return;
