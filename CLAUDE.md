@@ -272,6 +272,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_getplayer.c` | The sheet when Play finds no player (winget) |
 | `play/play.c`, `play/ui.c` | `ConquerorPlayer.exe` and its controls |
 | `play/mpvlib.c`, `play/opts.c`, `play/thumbs.c` | libmpv load, mpv options and seek thumbnails |
+| `play/picture.c` | Linux: the thread that takes the picture of libmpv from memory, for one window |
 | `play/vis*.c`, `play/shaders/` | The audio visualiser (analysis, sample feed, styles, options) |
 
 ### Quick look, tags and power tools
@@ -405,6 +406,9 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `plat/linux/image.c`, `typeicon.c`, `appdata.c` | Pictures, own type icons and the data in the program |
 | `plat/linux/media.c`, `quick.c`, `hotkey.c`, `fm.c` | Media lengths, sound, EXIF and tags, hotkeys, default file manager |
 | `plat/sdl/clip.c`, `dnd.c`, `window.c` | Clipboard, drops and the window, through SDL3 |
+| `plat/sdl/drag_x11.c`, `drag_wayland.c` | Drags out of the window (files and tabs) in X11 (XDND) and Wayland |
+| `plat/sdl/player_window.c` | The window, keys and wheel of the player for libmpv |
+| `tools/linux/test_drag.sh`, `x11_session.sh`, `kwin_session.sh`, `kwin_input.c`, `kwin_shot.py` | A drag test, and the X11 and Wayland sessions without a screen for tests |
 | `plat/linux/apps/admin_helper.c` | `ConquerorAdmin` for Linux, which `pkexec` starts |
 | `tests/posix/`, `tools/linux/test_source.py` | The Win32 calls of the test fixtures, `test_linux.c`, `test_fileops.c` (killed copies, full disk), and the path separators in tests |
 | `packaging/linux/` | The Linux packages: `Containerfile`, `build.sh`, `helpers.sh` (programs of other projects), `package.sh`, `PKGBUILD`, the desktop files |

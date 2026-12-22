@@ -18,7 +18,7 @@ fi
 mkdir -p "$work"
 # shellcheck disable=SC2086
 cmake -S "$src" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBARE_DIR="$bare" -DCONQUEROR_DEV_TOOLS=OFF $opts "$@" > "$work/cmake.log" 2>&1 || { tail -30 "$work/cmake.log"; exit 1; }
-programs="Conqueror ConquerorAdmin ConquerorArc ConquerorDoc ConquerorRemote"
+programs="Conqueror ConquerorAdmin ConquerorArc ConquerorDoc ConquerorPlayer ConquerorRemote"
 for p in $CONQUEROR_PROGRAMS; do programs="$programs $p"; done
 # shellcheck disable=SC2086
 ninja -C "$work/build" $programs Ravager sevenzip_so > "$work/build.log" 2>&1 || { grep -E 'error|undefined' "$work/build.log" | head -40; exit 1; }

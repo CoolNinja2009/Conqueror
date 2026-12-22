@@ -8,4 +8,4 @@ Source code:
   mpv, at the commit this build was made from:  https://github.com/mpv-player/mpv/tree/afd386480c
   the build recipe and the libraries in it:      https://github.com/shinchiro/mpv-winbuild-cmake
 
-client.h, the header Conqueror compiles against, is mpv's own (ISC license, at its top).
+client.h and render.h, the headers Conqueror compiles against, are mpv's own (ISC license, at their top).

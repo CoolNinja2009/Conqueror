@@ -5,8 +5,8 @@ the points for the owner. A session that continues the work reads this file firs
 
 ## State
 
-- Last finished step: phase 6, the Rust helpers.
-- Next step: phase 7, media and drag.
+- Last finished step: phase 7, media and drag.
+- Next step: phase 8, the desktop.
 
 ## Work folders
 
@@ -124,6 +124,19 @@ the points for the owner. A session that continues the work reads this file firs
 68. A share with a UNC path (`smb://`) and MTP are not in this version. The message tells the user to mount it with the system.
 69. `ConquerorRemote` is built with glibc in the old container, not as a static musl program: so `.local` names and the name
     services of the system work.
+70. The player has one window on Linux. libmpv draws the picture into memory (`mpv/render.h`), one thread in `src/play/picture.c`
+    takes it, and Bare shows it as an image. This works in X11 and in Wayland. The cost: the processor scales the picture.
+71. libmpv comes from the system (`libmpv.so.2`, mpv 0.35 or later). Ubuntu 22.04 and Rocky Linux 9 do not have it. There,
+    the sheet of Play offers to install mpv, and each `mpv` program works.
+72. No VLC on Linux: the helper needs a window inside a window, which Wayland does not have. The settings do not show VLC.
+73. "Up next" of the player ignores subfolders (`directory-mode=ignore`), on both systems.
+74. The hardware encoders of the video editor also use VAAPI (H.264, HEVC, AV1), on the first card.
+75. SDL3 can only receive a drag. `src/plat/sdl/drag_x11.c` (XDND 5) and `drag_wayland.c` (a data source with its own pointer
+    and event queue) start one. Both load the system libraries at run time, as SDL does.
+76. A tab goes to another window as a file with a name that does not exist (`/conqueror-tab/<token>`), because SDL gives a
+    program only files and text. In X11 only a window of Conqueror can get it. In Wayland another program can get it too,
+    but it finds no file, and the tab stays where it is.
+77. A virtual KWin tests Wayland with a real pointer, because Weston 16 has no X11 backend.
 
 ## Gates
 
@@ -235,6 +248,22 @@ Errors that this phase found, also in the Windows version:
 3. A remote folder did not show the result of a transfer or a delete until Refresh.
 4. A portable Conqueror could not sign in with a password (decision 62).
 
+### Phase 7, in the VM (23 December 2026)
+
+- `ctest` for media, player, covers, visualiser and video editor: 8 of 8 passed. `vedit_export` makes H.264, HEVC and AV1
+  files with the ffmpeg of the system (510 checks).
+- The player in Xvfb (`--mute=yes`): a moving picture (25 frames each second, 0 dropped), the controls over it, pause, keys,
+  full screen and back, picture in picture, the options, and the visualiser with a song. The file list shows the progress.
+- The video editor: a click on Export made `clip (edited).mp4` (H.264, 640x360, 4.0 s, AAC). `ffprobe` read it.
+- Drag out of the window in X11: a file into Thunar (move), into a GTK 3 program (copy, name with spaces and "ä"), into a
+  second Conqueror (move), and Esc. A tab into another window, and to the free desktop. In Wayland (KWin): files into a GTK 3
+  program, a tab into another window, and to the free desktop. `tools/linux/test_drag.sh x11` and `wayland`: 2 of 2 drops each.
+- Windows: the build has no error, and 65 of 65 tests passed.
+- Not tried: the player in Wayland, and a drag from an archive to another program.
+
+SDL3 forgot the release of the button when the pointer was over another program, and then it ignored the next click. The
+drag code sends SDL one more release (`drag_x11.c`).
+
 ### The clock of the VM
 
 An idle CPU of this VM can wake late. A small program without code of Conqueror measured timers that were up to 192 ms late,
@@ -249,6 +278,9 @@ property of the VM.
 - Emoji have no picture: Bare draws outline fonts only, and the emoji fonts of Linux have pictures.
 - TIFF pictures: Conqueror reads their size, but it does not show them.
 - Metadata of PNG, TIFF and WebP pictures cannot be changed.
+- VAAPI: this VM has no card with it. The tests check the arguments and the change to the processor, not a real encode.
+- A drag with the right button drops like the left button, without the menu (Move here, Copy here): SDL has no menu for this.
+- In Wayland, Esc during the drag of a tab opens the tab in a new window: Wayland does not tell Esc from a drop on nothing.
 
 ## For the owner
 
