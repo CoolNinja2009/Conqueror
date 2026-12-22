@@ -11,6 +11,11 @@
 #include <sys/vfs.h>
 #include <time.h>
 
+#ifndef STATX_ATTR_COMPRESSED      /* musl has statx, but not all its flags */
+#define STATX_ATTR_COMPRESSED 0x4
+#define STATX_ATTR_ENCRYPTED 0x800
+#endif
+
 /* ---- waits ---- */
 
 bool px_word_wait(uint32_t *word, uint32_t value, uint32_t ms) {

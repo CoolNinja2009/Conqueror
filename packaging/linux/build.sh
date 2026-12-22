@@ -23,6 +23,7 @@ if [ "$ONLY" = remote ]; then        # musl: the target has its own C library an
     export CC_x86_64_unknown_linux_musl=gcc CFLAGS_x86_64_unknown_linux_musl="-U_FORTIFY_SOURCE -fno-stack-protector" CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=gcc
     cargo build --release --locked --quiet --manifest-path "$src/remote/Cargo.toml" --target-dir "$work/cargo" --target x86_64-unknown-linux-musl
     strip -o "$top/tools/ConquerorRemote-$arch$LIBC" "$work/cargo/x86_64-unknown-linux-musl/release/ConquerorRemote"
+    python3 "$src/tools/linux/rust_notices.py" "$src/remote/Cargo.toml" x86_64-unknown-linux-musl "$top/tools/ConquerorRemote-$arch$LIBC.txt"
     file "$top/tools/ConquerorRemote-$arch$LIBC"
     exit
 fi
@@ -54,7 +55,8 @@ for d in "$work"/build/_deps/*-src "$top"/deps/*-src "$bare"; do
     done
 done
 cp -r "$work/build/bin/licenses/." "$work/stage/licenses/"
-python3 "$src/tools/linux/rust_notices.py" "$src/remote/Cargo.toml" "$arch-unknown-linux-$([ -n "$LIBC" ] && echo musl || echo gnu)" "$work/stage/licenses/Rust crates (ConquerorRemote).txt"
+notices="$work/stage/licenses/Rust crates (ConquerorRemote).txt"
+if [ -n "$LIBC" ]; then cp "$top/tools/ConquerorRemote-$arch$LIBC.txt" "$notices"; else python3 "$src/tools/linux/rust_notices.py" "$src/remote/Cargo.toml" "$arch-unknown-linux-gnu" "$notices"; fi
 mkdir -p "$work/stage/licenses/7-Zip"
 for d in "$top/deps/sevenzip-src" "$work/build/_deps/sevenzip-src"; do [ -d "$d" ] && cp "$d"/DOC/License.txt "$d"/DOC/copying.txt "$d"/DOC/unRarLicense.txt "$work/stage/licenses/7-Zip/" && break; done
 [ -d "$top/tools/licenses" ] && cp -r "$top/tools/licenses/." "$work/stage/licenses/"   # the Go modules of ravager

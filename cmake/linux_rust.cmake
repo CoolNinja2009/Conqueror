@@ -3,14 +3,21 @@
 set(SPLORER_REMOTE_EXE "" CACHE FILEPATH "A ConquerorRemote that is already built (then cargo is not necessary)")
 set(CONQUEROR_CARGO_DIR "${CMAKE_BINARY_DIR}/cargo" CACHE PATH "Cargo's target folder")
 find_program(CARGO cargo HINTS "$ENV{HOME}/.cargo/bin" "$ENV{CARGO_HOME}/bin")
+set(CONQUEROR_RUST_TARGET "" CACHE STRING "The Rust target of a cross build, for example aarch64-unknown-linux-gnu")
+set(cargo_target)
+set(cargo_out ${CONQUEROR_CARGO_DIR}/release)
+if(CONQUEROR_RUST_TARGET)
+    set(cargo_target --target ${CONQUEROR_RUST_TARGET})
+    set(cargo_out ${CONQUEROR_CARGO_DIR}/${CONQUEROR_RUST_TARGET}/release)
+endif()
 set(remote_exe ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ConquerorRemote)
 if(SPLORER_REMOTE_EXE)
     add_custom_command(OUTPUT ${remote_exe} COMMAND ${CMAKE_COMMAND} -E copy ${SPLORER_REMOTE_EXE} ${remote_exe} DEPENDS ${SPLORER_REMOTE_EXE} VERBATIM)
 elseif(CARGO)
     file(GLOB_RECURSE remote_sources CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/remote/src/*.rs")
     add_custom_command(OUTPUT ${remote_exe}
-        COMMAND ${CARGO} build --release --locked --quiet --manifest-path ${CMAKE_SOURCE_DIR}/remote/Cargo.toml --target-dir ${CONQUEROR_CARGO_DIR}
-        COMMAND ${CMAKE_COMMAND} -E copy ${CONQUEROR_CARGO_DIR}/release/ConquerorRemote ${remote_exe}
+        COMMAND ${CARGO} build --release --locked --quiet --manifest-path ${CMAKE_SOURCE_DIR}/remote/Cargo.toml --target-dir ${CONQUEROR_CARGO_DIR} ${cargo_target}
+        COMMAND ${CMAKE_COMMAND} -E copy ${cargo_out}/ConquerorRemote ${remote_exe}
         DEPENDS ${remote_sources} ${CMAKE_SOURCE_DIR}/remote/Cargo.toml ${CMAKE_SOURCE_DIR}/remote/Cargo.lock
         COMMENT "Building ConquerorRemote (cargo)" USES_TERMINAL VERBATIM)
 else()

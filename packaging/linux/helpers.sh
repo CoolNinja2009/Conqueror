@@ -12,6 +12,7 @@ get() {   # name, address, SHA-256
     echo "$3  $down/$1" | sha256sum -c --quiet
 }
 if [ "$3" = fetch ]; then
+    mkdir -p "$work"
     mkdir -p "$down"
     get appimagetool-x86_64.AppImage https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage \
         e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03
