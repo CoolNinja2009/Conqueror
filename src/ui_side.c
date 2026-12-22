@@ -363,11 +363,17 @@ static BareGlass side_glass(const Tab *t, const Drive *drives, int dn) {
     float used = 0;
     const wchar_t *path = t && t->kind == LOC_DIR && !t->remote ? t->path : NULL;
     if (!t || !t->remote)
-        for (int i = 0; i < dn; i++)       /* Home and This PC: the first drive, where Windows is */
-            if (drives[i].ready && drives[i].total && (!path || !_wcsnicmp(drives[i].root, path, 3))) {
-                used = 1.0f - (float)((double)drives[i].free / (double)drives[i].total);
-                break;
+        for (int i = 0, longest = 0; i < dn; i++) {   /* Home and This PC: the first drive, where the system is */
+            int n = (int)wcslen(drives[i].root);
+            if (!drives[i].ready || !drives[i].total) continue;
+            if (path) {   /* the longest root that has the path: "/home" before "/" */
+                bool whole = n && plat_is_sep(drives[i].root[n - 1]);
+                if (n <= longest || plat_path_ncmp(drives[i].root, path, n) || !(whole || !path[n] || plat_is_sep(path[n]))) continue;
             }
+            used = 1.0f - (float)((double)drives[i].free / (double)drives[i].total);
+            longest = n;
+            if (!path) break;
+        }
     uint32_t at = path ? hash_path(path) : 1;
     used = roundf(used * 200) / 200;      /* a small file moves nothing */
     ui_vessel(&v, &g, used, ui_fill_color(used), 1, folder && at != folder);

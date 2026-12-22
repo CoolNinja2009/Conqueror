@@ -513,7 +513,7 @@ void ui_props_sheet(void) {
                .a11y = { .role = BARE_ROLE_DIALOG, .label = props ? "Properties" : "Open with" }, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("props_sheet"), .width = props ? 480.0f : 440.0f, .padding = 22, .gap = 10, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1,
-                    .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             if (props) props_view();
             else apps_view();
             if (S.open) bare_row(.width = BARE_GROW, .justify = BARE_END, .gap = 8, .pad = { 6, 0, 0, 0 }) {

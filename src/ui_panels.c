@@ -454,6 +454,7 @@ void ui_main(void) {
     bool in_tree = ui_tools_map_shown();
     bool split = app.split && app.pane2 && !in_tree;
     if (!L.liquid) {
+        ui_list_top = 0;   /* Liquid could set it before a change of the appearance */
         bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel,
                     .a11y = in_tree ? (BareA11y){ .role = BARE_ROLE_PANE, .label = "Disk map" } : (BareA11y){ 0 }) {
             ui_timeline_strip(t);   /* the Git timeline, when the folder is in a repository (ui_timeline.c) */
