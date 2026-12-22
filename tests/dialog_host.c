@@ -6,6 +6,7 @@
 #include <commdlg.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <wchar.h>
 

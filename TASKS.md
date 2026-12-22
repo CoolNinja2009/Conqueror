@@ -700,9 +700,10 @@ Part A is done in the separate project, not in this repository.
   `scan`, `explain`, `clean` (with a dry run, to the Recycle Bin), `feedback` and `rules`, the exclusion list, and
   JSON lines with a version number on standard output for a host program. (2026-12-20: done, steps 5 and 7 of
   `..\Ravager\DESIGN.md`. Ravager also runs on macOS and Linux.)
-- [ ] `[deepseek]` **Cleaner fixtures and tests.** A script that makes a fake profile and project folders under the
+- [x] `[deepseek]` **Cleaner fixtures and tests.** A script that makes a fake profile and project folders under the
   given path with seeded caches, build output, orphans, a junction, hard links and a protected set, plus
   `expected.json`. Then tests against it. Leave failing cases in with `// FAILS:`.
+  (2026-12-22: Ravager has them: `..\Ravager\tools\mkfixture` with its `expected.json` and tests.)
 
 Part B is done in this repository, after Part A meets the exit criteria of the plan.
 
@@ -710,7 +711,7 @@ Part B is done in this repository, after Part A meets the exit criteria of the p
   JSON lines and keep the candidate model in Conqueror. (2026-12-20: done. `cmake/ravager.cmake` builds
   `ravager.exe` with Go. 2026-12-21: the installer ships the license texts of the Go modules in
   `licenses/ravager`.)
-- [ ] `[claude]` **Cleaner view and clean.** `:clean`, `ui_clean.c`, the dry run, the clean through the transfer engine
+- [x] `[claude]` **Cleaner view and clean.** `:clean`, `ui_clean.c`, the dry run, the clean through the transfer engine
   with its journal and Undo, the quarantine with a retention time, the "owner app runs" skip, Keep always, the
   candidates on the disk space map, and the scheduled clean as an automation rule. Wording in
   `docs/notes/m16-cleaner-wording.md`. (2026-12-20: the first version is done: `:clean [folder]`, the dry run, the
@@ -722,6 +723,7 @@ Part B is done in this repository, after Part A meets the exit criteria of the p
   the screen, `:clean <level>`, `:clean auto <level>`, search, sort, Group by, menus, the history, the space bar,
   Settings > Clean, "Find space" on Home and "Clean this every week". Still open: the candidates on the disk space
   map, after the Tree view work lands, and an elevated clean.)
+  (2026-12-22: the marks on the Tree map and the elevated clean are done. A UAC prompt with a real person is not tested.)
 
 Exit when the Cleaner finds all seeded Safe items, offers no item of the protected set, leaves the target of a
 junction unchanged, and every clean that is not a permanent delete undoes cleanly.
@@ -760,21 +762,27 @@ registration and a DLL that wraps the real dialog), for Save, Open file, Open se
 with all that the Windows dialog offers. This milestone comes after the macOS port, so that it covers both
 platforms. Do the steps in the order of section 10 of the design.
 
-- [ ] `[claude]` **Research and spike.** A pass-through DLL that only logs and calls the real dialog. Test which app
+- [x] `[claude]` **Research and spike.** A pass-through DLL that only logs and calls the real dialog. Test which app
   kinds it reaches (64-bit and 32-bit COM apps, `GetOpenFileName` apps, packaged apps, elevated apps, Office) and
   record each `FOS_*` flag and each IID that apps ask for. Output: `docs/notes/file-dialogs.md`. Tell the owner if
   the dialog classes reach much fewer apps than the design expects.
-- [ ] `[claude]` **The dialog DLL.** `src/plat/win/apps/dialog_shim.c`, x64 and x86: the proxy around the real
+  (2026-12-22: done. The table is in `docs/notes/file-dialogs.md`. Office, packaged and elevated apps are not tested.)
+- [x] `[claude]` **The dialog DLL.** `src/plat/win/apps/dialog_shim.c`, x64 and x86: the proxy around the real
   dialog with all its interfaces, the trace, the fault guards and the fallback to the Windows dialog.
-- [ ] `[deepseek]` **Dialog DLL tests.** `tests/test_dialog_shim.c`: load the DLL without a registration and drive
+  (2026-12-22: done, x64 and x86.)
+- [x] `[deepseek]` **Dialog DLL tests.** `tests/test_dialog_shim.c`: load the DLL without a registration and drive
   each interface, flag and event. Leave failing cases in with `// FAILS:`.
-- [ ] `[claude]` **Protocol and picker model.** `docs/notes/dialog-protocol.md` and `src/picker.c` (filters, default
+  (2026-12-22: done by claude in `tests/test_dialogs.c`, 95 checks, and `tools/test_dialogs.ps1`.)
+- [x] `[claude]` **Protocol and picker model.** `docs/notes/dialog-protocol.md` and `src/picker.c` (filters, default
   extension, name checks, results), with tests.
-- [ ] `[claude]` **The picker.** `Conqueror.exe --picker`, `src/ui_picker.c`, the warm picker in `ConquerorOpen.exe`:
+  (2026-12-22: done. The messages are in `src/pickmsg.c`, the pipe in `src/pickpipe.c`.)
+- [x] `[claude]` **The picker.** `Conqueror.exe --picker`, `src/ui_picker.c`, the warm picker in `ConquerorOpen.exe`:
   Open, Open several files, Select folder and Save, then the events, the app controls, the item filters and the
   Save properties. Wording in `docs/notes/m18-dialogs-wording.md`.
-- [ ] `[claude]` **Setting and safety.** The setting, the registration and its undo, the DLL files with the version in
+  (2026-12-22: done. There is no warm picker, see the note.)
+- [x] `[claude]` **Setting and safety.** The setting, the registration and its undo, the DLL files with the version in
   the name, the repair at start, the exclusion list and the uninstaller.
+  (2026-12-22: done. The installer steps are written, but no installer run tested them.)
 - [ ] `[claude]` **macOS dialog panel.** A Conqueror panel beside the system Open and Save panel (Accessibility API)
   that moves it to pinned, recent and open folders.
 

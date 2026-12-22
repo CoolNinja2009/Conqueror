@@ -3,7 +3,7 @@
 #   tools\test_dialogs.ps1 -Bin build\bin\Release [-X86] [-Capture folder -Frames 40]
 # It registers the DLL for this user for the time of the test and undoes it at the end. The files are in a new folder under
 # %TEMP%, and Conqueror uses a state folder there. BARE_EVENTS gives the picker its keys.
-param([Parameter(Mandatory)][string]$Bin, [switch]$X86, [string]$Capture, [int]$Frames = 200, [int]$AtOnce = 3)
+param([Parameter(Mandatory)][string]$Bin, [switch]$X86, [string]$Capture, [int]$Frames = 200, [int]$AtOnce = 3, [string]$Only = '.')
 $ErrorActionPreference = 'Stop'
 $Bin = (Resolve-Path $Bin).Path
 $root = Join-Path $env:TEMP ("Conqueror-dialogs-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -14,7 +14,7 @@ Set-Content "$dir\pic.png" 'x' -NoNewline
 $shell = if ($X86) { "$env:WINDIR\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" } else { "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" }
 $shots = if ($Capture) { (New-Item -ItemType Directory -Force $Capture).FullName } else { $root }
 $cases = New-Object Collections.ArrayList
-function Test-Dialog($name, $events, $code, $expect) { [void]$cases.Add(@{ name = $name; events = $events; code = $code; expect = $expect.Trim() }) }
+function Test-Dialog($name, $events, $code, $expect) { if ($name -match $Only) { [void]$cases.Add(@{ name = $name; events = $events; code = $code; expect = $expect.Trim() }) } }
 function Start-Case($c) {
     $script = "Add-Type -AssemblyName System.Windows.Forms, PresentationFramework; [Windows.Forms.Application]::EnableVisualStyles(); `$dir = '$dir'; $($c.code)"
     $script = "`$ProgressPreference = 'SilentlyContinue'; " + $script
