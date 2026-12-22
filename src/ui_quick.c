@@ -7,6 +7,7 @@
  * of the system (src/plat/win/quick.c) for PDF, Office and the other types that have one. */
 #include "plat/plat_text.h"
 #include "ui_quick.h"
+#include "doc_preview.h"
 #include "ui_plugins.h"
 #include "ui_commands.h"
 #include "quick.h"
@@ -19,6 +20,7 @@
 #include "plat/plat_fileop.h"
 #include "plat/plat_ui.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -271,7 +273,7 @@ static void quick_show(Tab *t, const FsEntry *e, const wchar_t *path) {
     Q.name[0] = 0;
     if (!e && path) {
         wcsncpy(Q.item, path, ADDR_MAX - 1);
-        u8_from_w(Q.name, sizeof Q.name, path_leaf(path), -1);
+        u8_for_view(Q.name, sizeof Q.name, path_leaf(path));
         Q.is_dir = plat_attrs(path) != PLAT_ATTR_INVALID && (plat_attrs(path) & FS_ATTR_DIR);
     }
     app.menu = MENU_NONE;
@@ -451,7 +453,7 @@ static void view_archive(void) {
         bare_visible(i, v->count, rh) {
             const AvEntry *a = &v->ents[i];
             char name[ADDR_MAX * 3], size[32] = "";
-            u8_from_w(name, sizeof name, a->path, -1);
+            u8_for_view(name, sizeof name, a->path);
             if (!a->is_dir) fmt_size(size, sizeof size, a->size);
             bare_row(.height = rh, .width = BARE_GROW, .gap = 8, .align = BARE_CENTER, .pad = { 0, 8, 0, 8 }) {
                 ui_icon(a->is_dir ? IC_FOLDER : a->encrypted ? IC_LOCK : IC_DOC, 13, L.muted);
@@ -478,6 +480,34 @@ static void view_info(Tab *t, const FsEntry *e) {
         else if (Q.kind == QK_OTHER && !Q.is_dir && !Q.info_only)
             line(W_OS " has no preview for this type of file. Press Enter to open it.", L.font, L.muted, false);
     }
+}
+
+/* Without a preview handler: page one or the first text from ConquerorDoc (doc_preview.c). false: it has nothing to show. */
+static bool view_doc(const FsEntry *e) {
+#ifdef CONQUEROR_DOC_PREVIEW
+    const DocPreview *doc = e && !e->size ? NULL : doc_preview(Q.path, e ? e->size : 0, e ? e->mtime : 0);
+    BareVec2 d = doc && doc->image ? bare_image_size(doc->image) : (BareVec2){ 0 };
+    if (d.x > 0 && d.y > 0 && Q.body.w > 40 && Q.body.h > 40) {
+        float k = fminf(Q.body.w / d.x, Q.body.h / d.y);
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER) {
+            bare_box(.width = d.x * k, .height = d.y * k, .radius = 4, .image = doc->image);
+        }
+        return true;
+    }
+    if (doc && doc->text[0]) {
+        bare_column(.id = BARE_ID("ql_doc"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .padding = 18, .radius = 8, .color = L.panel) {
+            bare_text(doc->text, .font = app.font, .size = 15, .color = L.text);
+        }
+        return true;
+    }
+#else
+    (void)e;
+#endif
+    return false;
+}
+
+bool ui_quick_shows_doc(void) {
+    return Q.open && !Q.waiting && !Q.info_only && !Q.is_dir && (Q.kind == QK_PDF || Q.kind == QK_OTHER);
 }
 
 /* The preview handler: it opens once the content area has a size, and follows it. */
@@ -558,7 +588,7 @@ static void quick_sheet(void) {
                     case QK_TEXT: view_text(); break;
                     case QK_PDF: case QK_OTHER:
                         if (plat_qprev_available(Q.path) || Q.handler_tried) view_handler();
-                        else view_info(t, e);
+                        else if (!view_doc(e)) view_info(t, e);
                         break;
                     default: view_info(t, e); break;
                 }

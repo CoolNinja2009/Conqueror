@@ -264,7 +264,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | File | Job |
 |---|---|
 | `media.c` | Video lengths, with a cache |
-| `doc_preview.c`, `doc_preview.h` | Preview process, pipe replies and the selected page or excerpt |
+| `doc_preview.c`, `doc_preview.h` | Preview process, pipe replies and the selected page or excerpt (preview pane, and Quick look without a preview handler) |
 | `doc_worker.c` | Reads the selected document, extracts Office and OpenDocument text and requests PDF page one |
 | `posters.c` | Video posters when Windows and Bare cannot make a thumbnail |
 | `covers.c` | Cover art for songs: online search, pictures next to songs, covers that the user chose (cache) |
@@ -389,6 +389,8 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | File | Job |
 |---|---|
 | `cmake/linux.cmake`, `cmake/linux_plat.cmake`, `cmake/linux_flags.cmake`, `cmake/linux_tests.cmake` | The Linux programs, libraries, flags and tests |
+| `cmake/linux_archives.cmake`, `plat/posix/arc7_posix.h`, `tests/posix/test_arclinks.c` | `7z.so`, `ConquerorArc`, and links and permissions in archives (`arc/engine.c`) |
+| `cmake/linux_tools.cmake` | `ConquerorDoc` with PDFium, and `ravager` |
 | `plat/plat_compat.h`, `plat/posix/compat.c` | The Microsoft C functions and the wide printf for Linux |
 | `plat/posix/` | Code for all POSIX systems: files, text, sync, time, processes, PTY, copy and move, pipes, hashes, signatures |
 | `plat/linux/system.c`, `volumes.c`, `known.c` | Futex, mounts, drives, volume labels and known folders |

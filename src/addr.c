@@ -198,7 +198,8 @@ void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *r) {
     if (cand[0] != L'"') {
         wchar_t full[ADDR_MAX];
         FsKind asis = FS_KIND_NONE;
-        if (PLAT_ROOT_LEN == 1 && wcspbrk(cand, L"$%")) {   /* a name with "$" on the disk wins over a variable */
+        bool one_root = PLAT_ROOT_LEN == 1;
+        if (one_root && wcspbrk(cand, L"$%")) {   /* a name with "$" on the disk wins over a variable */
             if (is_absolute(cand)) wcscpy(full, cand);
             else if (!cwd || !path_join(full, countof(full), cwd, cand)) full[0] = 0;
             if (full[0] && path_normalize(full, countof(full), full)) asis = fs_kind(full, NULL);

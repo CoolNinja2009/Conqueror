@@ -346,3 +346,10 @@ const char *name_for_view(const char *s, char *buf, size_t cap) {
     buf[o] = 0;
     return buf;
 }
+
+void u8_for_view(char *out, int cap, const wchar_t *w) {
+    char b[1024];
+    u8_from_w(out, cap, w, -1);
+    const char *s = name_for_view(out, b, sizeof b);
+    if (s != out) snprintf(out, (size_t)cap, "%s", s);
+}

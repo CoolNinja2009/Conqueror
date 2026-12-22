@@ -2,6 +2,7 @@
 #include "linux.h"
 
 #include <dirent.h>
+#include <sys/statvfs.h>
 #include <sys/sysmacros.h>
 
 /* A field of mountinfo: spaces and other signs are octal (\040). */
@@ -79,6 +80,7 @@ static bool below(const char *path, const char *dir) {
 static bool system_place(const char *p) {
     static const char *const D[] = { "/boot", "/efi", "/proc", "/sys", "/dev", "/snap", "/var/snap", "/var/lib", "/usr", "/etc", "/nix/store", "/sysroot", "/ostree" };
     for (size_t i = 0; i < sizeof D / sizeof D[0]; i++) if (below(p, D[i])) return true;
+    if (strstr(p, "/.")) return true;                         /* below a hidden folder: a program uses it, not the user */
     return below(p, "/run") && !below(p, "/run/media");
 }
 
@@ -108,13 +110,67 @@ static bool shown(const LxMount *m, int n, int i) {
     return true;
 }
 
+/* A mount whose server or program is gone does not answer: a call for it can wait for hours, and it must not stop the list of
+ * the other drives. So a thread asks each mount, and the list waits one second at most. A mount that did not answer is not in
+ * the list until its thread comes back. */
+typedef struct Probe { char path[PATH_MAX]; dev_t dev; bool done; } Probe;
+static pthread_mutex_t probe_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t probe_done = PTHREAD_COND_INITIALIZER;
+static Probe *probes[32];
+
+static void *probe_run(void *arg) {
+    Probe *p = arg;
+    struct statvfs v;
+    struct stat st;
+    int r = statvfs(p->path, &v) | stat(p->path, &st);
+    (void)r;
+    pthread_mutex_lock(&probe_lock);
+    p->done = true;
+    pthread_cond_broadcast(&probe_done);
+    pthread_mutex_unlock(&probe_lock);
+    return NULL;
+}
+
+static bool answers(const LxMount *m) {
+    int slot = -1;
+    bool ok = false;
+    struct timespec end;
+    clock_gettime(CLOCK_REALTIME, &end);
+    end.tv_sec += 1;
+    pthread_mutex_lock(&probe_lock);
+    for (int i = 0; i < 32; i++) {
+        if (probes[i] && probes[i]->done) { free(probes[i]); probes[i] = NULL; }
+        if (!probes[i]) slot = i;
+        else if (probes[i]->dev == m->dev) { pthread_mutex_unlock(&probe_lock); return false; }
+    }
+    Probe *p = slot >= 0 ? calloc(1, sizeof *p) : NULL;
+    pthread_t t;
+    pthread_attr_t a;
+    if (p) {
+        snprintf(p->path, sizeof p->path, "%s", m->path);
+        p->dev = m->dev;
+        pthread_attr_init(&a);
+        pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+        pthread_attr_setstacksize(&a, 128 << 10);
+        if (pthread_create(&t, &a, probe_run, p)) free(p);
+        else {
+            probes[slot] = p;
+            while (!p->done && pthread_cond_timedwait(&probe_done, &probe_lock, &end) == 0) {}
+            ok = p->done;
+        }
+        pthread_attr_destroy(&a);
+    }
+    pthread_mutex_unlock(&probe_lock);
+    return ok;
+}
+
 int plat_drive_roots(PlatChar *out, int cap, int max) {
     LxMount *m;
     int n = lx_mounts(&m), r = 0;
     for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < n && r < max; i++) {
             bool root = !strcmp(m[i].path, "/");
-            if (root != (pass == 0) || !shown(m, n, i)) continue;
+            if (root != (pass == 0) || !shown(m, n, i) || (!root && !answers(&m[i]))) continue;
             if (px_wide_into(out + (size_t)r * (size_t)cap, cap, m[i].path)) r++;
         }
     if (!r && max > 0 && cap > 1) { out[0] = L'/'; out[1] = 0; r = 1; }

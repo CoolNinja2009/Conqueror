@@ -49,6 +49,8 @@ bool  path_is_unc(const wchar_t *p);
 /* A name as the UI shows it. A control character and a byte that is not UTF-8 (both can be in a Linux name) become
  * U+FFFD. Returns s itself when it needs no change, else buf. Never use the result as a path. */
 const char *name_for_view(const char *s, char *buf, size_t cap);
+/* u8_from_w and name_for_view: a name that is only shown. */
+void u8_for_view(char *out, int cap, const wchar_t *w);
 void  fmt_size(char *out, int cap, uint64_t bytes);   /* "12.4 GB"; decimal unless fmt_size_units(true) */
 void  fmt_size_units(bool binary);                      /* true: 1 KB is 1,024 bytes, as Explorer */
 bool  fmt_size_is_binary(void);

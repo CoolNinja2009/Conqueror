@@ -510,7 +510,7 @@ void ui_preview(void) {
     bool coder = !tree_combined && ui_coder_preview_wants_path(t, e, explicit_path, show && !det, copy, copy_busy);
 #ifdef CONQUEROR_DOC_PREVIEW
     bool try_doc = show && !det && !coder && !tree_combined && e && !fs_is_dir(e) && (in_tree || (t && !t->remote));
-    if (!try_doc) doc_preview_clear();
+    if (!try_doc && !ui_quick_shows_doc()) doc_preview_clear();
 #endif
     bool tree_tag_ok = false;
     TagInfo tree_tag_info = { 0 };

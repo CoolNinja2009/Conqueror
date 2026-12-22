@@ -5,8 +5,8 @@ the points for the owner. A session that continues the work reads this file firs
 
 ## State
 
-- Last finished step: the first packages (`packaging/linux/`), after phase 4.
-- Next step: phase 5, the tools.
+- Last finished step: phase 5, the tools.
+- Next step: phase 6, the Rust helpers.
 
 ## Work folders
 
@@ -102,6 +102,16 @@ the points for the owner. A session that continues the work reads this file firs
 53. The packages need the Vulkan loader, because Bare draws with the GPU interface of SDL, which is Vulkan on Linux.
 54. The app identity is `conqueror`. The project has no internet domain, so the AppStream name is `conqueror.desktop`.
 55. ripgrep comes with the packages (the static build of its project). `helpers.sh` checks each download with SHA-256.
+56. `7z.so` comes from the 7-Zip source with its own makefile, without assembler files: the C code of 7-Zip has the same
+    functions. The adapter stays one file for both systems (`src/plat/win/arc7/adapter.cpp`).
+57. Linux extracts links and Unix permissions, and writes both in ZIP, 7z and tar. Windows still refuses links. A link is made
+    after all files, and only when its target stays in the target folder. The rule is stricter than necessary for some
+    correct links (`a/../b`): the result names each link that was refused.
+58. Quick look shows page one of a PDF and the text of an Office file through `ConquerorDoc`, because Linux has no preview
+    handlers. This also helps Windows when no preview handler is there.
+59. The drive list does not show a mount below a hidden folder, and a mount gets one second to answer. A mount that does not
+    answer is not in the list until it answers.
+60. A list of files shows a line break or a wrong byte in a name as one sign (the tools, the delete sheet, the hashes).
 
 ## Gates
 
@@ -159,6 +169,35 @@ the points for the owner. A session that continues the work reads this file firs
 
 `tar.gz` 9.0 MB, AppImage 9.3 MB, `.deb` 7.1 MB, `.rpm` 7.7 MB, Arch 9.1 MB. `tools/linux/test_distros.sh` passed on Debian 12, Rocky
 Linux 9 and Arch: install, `--version`, a capture with the list of files, removal. The other systems follow in phase 9.
+
+### Phase 5, in the VM (22 December 2026)
+
+One real action with each tool, seen in a capture or on the disk. All folders were disposable.
+
+| Tool | Action | Result |
+|---|---|---|
+| Archives | Opened a ZIP and a tar.gz as folders, made `Projects.zip`, extracted the tar.gz | The files are on the disk |
+| Search | `ext:jpg view`; "hello" in contents with ripgrep | 8 pictures; `main.c`, line 4 |
+| Sizes, Tree | Folder sizes in the list, `:view tree` | Correct for the fixture |
+| Terminal | `echo $((6*7)) && pwd` | 42 and the folder |
+| Editor | `:coder main.c` | Colours, line numbers, LF, UTF-8 |
+| Git | Column, strip, a commit with its diff, Tools > Dashboard | Correct for the fixture |
+| Compare, duplicates, hashes | Two folders, 7 equal files, one file | Correct; MD5, SHA-1 and SHA-256 shown |
+| Tags, workspaces | A tag with a red label; `:workspace save work` | Shown |
+| Rules and Lua | A rule for new `*.txt` files with a Lua step, after the review and the check | The file moved, the log has "Moved 1 item" |
+| Plugins | `:plugin new` | The Age column of the sample shows |
+| Quick look | A picture, text, a song (it plays), a PDF, an ODT | Shown |
+| Photo details | A title for a JPEG | `ffprobe` reads the new title |
+| Image convert | A JPEG at 100% | The second file is there |
+| Document preview | PDF and DOCX | Shown |
+| Clean | A scan of a fixture with `node_modules` and `target`, then Clean | Both folders are in the Trash of that drive |
+
+- `ctest`: 61 of 61 tests passed. New: `arcengine`, `arclinks` (88 checks: links and permissions against the `tar` program, and
+  links that try to leave the folder), and a mount without an answer in `linux`. `clean_run` now runs with the real `ravager`.
+- Windows after this phase: the build has no error, and 65 of 65 tests passed (`gitedit` needs 112 seconds, more than my first
+  limit of 90 seconds, so it ran alone).
+- Not tried in the window: the Git history edits (their test `gitedit` passed), the batch rename, saving in the editor (`edfile`
+  passed), and the sync of two folders (`compare` passed).
 
 ### The clock of the VM
 

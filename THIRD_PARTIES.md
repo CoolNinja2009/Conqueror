@@ -34,6 +34,17 @@ The Mac player helper loads the user's libVLC 3 at run time. The bundle does not
 | mpv's `client.h` | The libmpv API Conqueror compiles against | ISC | `third_party/mpv/client.h` |
 | [mpv](https://mpv.io/) (mpv.exe) | Tracked playback in an mpv the user installed (or winget installed from the get-a-player sheet) | GPL-2.0-or-later or LGPL-2.1-or-later, depending on the build | installed by the user, not shipped |
 
+### Only in the Linux packages
+
+| Component | What for | Licence | Where |
+|---|---|---|---|
+| [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) | The icons of the window, in place of the icon font of Windows | MIT | `res/icons-linux.ttf`, a part of the font that `tools/linux/make_icon_font.py` makes |
+| [mbedTLS](https://github.com/Mbed-TLS/mbedtls) | Signatures and hashes, in place of BCrypt | Apache-2.0 or GPL-2.0-or-later | fetched by CMake, static |
+| [PDFium](https://pdfium.googlesource.com/pdfium/) Chromium 8206 | First PDF page in ConquerorDoc | BSD 3-clause and bundled licences | the Linux build of the project in the table above, `libpdfium.so` |
+| [7-Zip](https://www.7-zip.org/) 26.06 | `7z.so`, loaded only by ConquerorArc | as in the table above | built from the same source with its `makefile.gcc` files |
+| [ripgrep](https://github.com/BurntSushi/ripgrep) 16.0.0 | `rg`, the static Linux build of its project | MIT or Unlicense | `packaging/linux/helpers.sh` |
+| [AppImage type 2 runtime](https://github.com/AppImage/type2-runtime) | The start of the AppImage file | MIT, with libfuse (LGPL-2.1), squashfuse (BSD) and musl (MIT) | `packaging/linux/helpers.sh`, only in the `.AppImage` |
+
 From the system, not redistributed: Segoe UI and Segoe Fluent Icons (Segoe MDL2 Assets on older
 Windows) are loaded from `%WINDIR%\Fonts` at run time. File icons, type names and thumbnails come from
 the Windows shell.

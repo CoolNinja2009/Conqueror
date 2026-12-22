@@ -845,7 +845,7 @@ static ArcStatus test_items(Job *j, Opened *o, const uint32_t *indices, uint32_t
 
 /* Links in archives. Windows refuses them. Linux makes them, because its archives often have links: after all files, so that no
  * file goes through a link of the archive, and only when the target stays in the target folder (link_target_ok). */
-#define LINKS (PLAT_ROOT_LEN == 1)
+static const bool links_on = PLAT_ROOT_LEN == 1;
 #define LINK_MAX_BYTES 4096
 typedef struct Link {
     uint32_t index;
@@ -1083,7 +1083,7 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
     if (pc != ARC_PATH_OK) { why = ARC_WHY_PATH; detail = (uint32_t)pc; }
     else if (it.alt_stream) why = ARC_WHY_ALT_STREAM;
     else if (it.anti) why = ARC_WHY_ANTI;
-    else if (!LINKS && is_link(&it)) why = ARC_WHY_LINK;
+    else if (!links_on && is_link(&it)) why = ARC_WHY_LINK;
     else ok = true;
     if (!ok) {
         report(j, index, p, ARC_ITEM_REFUSED, why, detail);
@@ -1117,7 +1117,7 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
         const wchar_t *lf = leaf_of(x->rel);
         if (lf != x->rel) memmove(x->rel, lf, (wcslen(lf) + 1) * sizeof(wchar_t));
     }
-    if (LINKS && is_link(&it)) {
+    if (links_on && is_link(&it)) {
         bool data = false;
         if (it.link_target && it.link_target[0]) {
             if (!add_link(x, index, p, it.link_target, it.hard_link)) job_stop(j, STOP_IO, PLAT_ERR_NOT_ENOUGH_MEMORY);
@@ -1270,14 +1270,14 @@ static void ex_end(void *u, uint32_t index, int result) {
     if (x->replace) plat_set_attrs(lf, PLAT_ATTR_NORMAL);
     uint32_t flags = PLAT_MOVE_WRITE_THROUGH | (x->replace ? PLAT_MOVE_REPLACE : 0);
     plat_set_attrs(lt, PLAT_ATTR_NORMAL);
-    if (LINKS && x->mode) set_mode(lt, x->mode);
+    if (links_on && x->mode) set_mode(lt, x->mode);
     if (!plat_move(lt, lf, flags)) {
         uint32_t e = plat_last_error();
         plat_delete_file(lt);
         report(j, index, p, ARC_ITEM_FAILED, ARC_WHY_WIN32, e);
     } else {
         if (x->has_attrib) {
-            uint32_t a = x->attrib & ((LINKS && x->mode ? 0 : PLAT_ATTR_READONLY) | PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM | PLAT_ATTR_ARCHIVE);
+            uint32_t a = x->attrib & ((links_on && x->mode ? 0 : PLAT_ATTR_READONLY) | PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM | PLAT_ATTR_ARCHIVE);
             if (a) plat_set_attrs(lf, a);
         }
         report(j, index, p, ARC_ITEM_DONE, ARC_WHY_NONE, 0);
@@ -1416,7 +1416,7 @@ static ArcStatus walk_in(Job *j, List *l, const wchar_t *disk, const wchar_t *na
     if (!plat_stat(lp, &d)) { j->res->error = plat_last_error(); return ARC_IO; }
     wchar_t target[LINK_MAX_BYTES];
     bool link = (d.attrs & PLAT_ATTR_REPARSE_POINT) != 0;
-    if (link && (!LINKS || !plat_shell_link_target(lp, target, LINK_MAX_BYTES))) {
+    if (link && (!links_on || !plat_shell_link_target(lp, target, LINK_MAX_BYTES))) {
         report(j, (uint32_t)l->n, name, ARC_ITEM_REFUSED, ARC_WHY_LINK, 0);
         return ARC_OK;
     }
@@ -1447,7 +1447,7 @@ static ArcStatus walk_in(Job *j, List *l, const wchar_t *disk, const wchar_t *na
             if (!it->link || !u8_from_w(u8, sizeof u8, target, -1)) return ARC_IO;
             it->size = strlen(u8);
             it->attrib = 0x8000 | 0120777u << 16;
-        } else if (LINKS && plat_perms_get(lp, &pm)) {
+        } else if (links_on && plat_perms_get(lp, &pm)) {
             it->attrib |= 0x8000 | ((is_dir ? 0040000u : 0100000u) | pm.mode) << 16;
         }
         if (!it->path || !it->disk) return ARC_IO;

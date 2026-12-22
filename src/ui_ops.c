@@ -452,7 +452,7 @@ static void delete_paths(const wchar_t *const *paths, int n, bool permanent, boo
     S.paths = calloc((size_t)n, sizeof *S.paths);
     for (int i = 0; S.paths && i < n; i++) {
         if (!paths[i] || !paths[i][0] || !(S.paths[S.count] = w_dup(paths[i]))) continue;
-        if (S.count < DELETE_LISTED) u8_from_w(S.listed[S.count], NAME_MAX_U8, path_leaf(paths[i]), -1);
+        if (S.count < DELETE_LISTED) u8_for_view(S.listed[S.count], NAME_MAX_U8, path_leaf(paths[i]));
         if (S.count == 0) {
             uint32_t a = plat_attrs(paths[i]);
             S.is_dir = a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY);

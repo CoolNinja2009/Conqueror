@@ -68,7 +68,7 @@ bool ui_hashes_run(const wchar_t *path) {
     close_sheet();
     H.path = w_dup(path);
     if (!H.path) return false;
-    u8_from_w(H.name, sizeof H.name, path_leaf(path), -1);
+    u8_for_view(H.name, sizeof H.name, path_leaf(path));
     H.size = st.size;
     H.pasted[0] = 0;
     H.copied_at = -10;

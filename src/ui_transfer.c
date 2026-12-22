@@ -28,7 +28,7 @@ static void free_list(wchar_t **list, int n) {
     free(list);
 }
 
-static void leaf_u8(char *out, int cap, const wchar_t *path) { u8_from_w(out, cap, path_leaf(path), -1); }
+static void leaf_u8(char *out, int cap, const wchar_t *path) { u8_for_view(out, cap, path_leaf(path)); }
 
 static bool same_dir(const wchar_t *a, const wchar_t *b) {
     size_t na = wcslen(a), nb = wcslen(b);

@@ -11,6 +11,9 @@
 #include "util.h"
 
 #include <dirent.h>
+#include <sched.h>
+#include <sys/mount.h>
+#include <sys/wait.h>
 
 TEST(protected_folders) {
     static const char *const P[] = { "/", "//", "/.", "/tmp/..", "/proc", "/sys/", "" };
@@ -201,6 +204,45 @@ TEST(big_folder) {
     free(w);
 }
 
+/* A FUSE mount with no program behind it: each call for it waits. The list of drives must come all the same. */
+static bool write_id(const char *file, const char *text) {
+    int fd = open(file, O_WRONLY);
+    bool ok = fd >= 0 && write(fd, text, strlen(text)) == (ssize_t)strlen(text);
+    if (fd >= 0) close(fd);
+    return ok;
+}
+static int hung_mount(void) {
+    char ids[2][64], dir[PATH_MAX], opt[128];
+    snprintf(ids[0], 64, "0 %u 1", (unsigned)getuid());
+    snprintf(ids[1], 64, "0 %u 1", (unsigned)getgid());
+    if (unshare(CLONE_NEWUSER | CLONE_NEWNS) || !write_id("/proc/self/setgroups", "deny") || !write_id("/proc/self/uid_map", ids[0]) || !write_id("/proc/self/gid_map", ids[1])) return 77;
+    snprintf(dir, sizeof dir, "%s/hung", wx(fixture_root));
+    int fd = open("/dev/fuse", O_RDWR);
+    snprintf(opt, sizeof opt, "fd=%d,rootmode=40000,user_id=0,group_id=0", fd);
+    if (fd < 0 || mkdir(dir, 0755) || mount("nobody", dir, "fuse", MS_NOSUID | MS_NODEV, opt)) return 77;
+    static wchar_t roots[32][PLAT_PATH_MAX];
+    int bad = 0;
+    for (int turn = 0; turn < 2; turn++) {
+        uint64_t t = plat_ticks_ms();
+        int n = plat_drive_roots(roots[0], PLAT_PATH_MAX, 32);
+        t = plat_ticks_ms() - t;
+        bad |= n < 1 || wcscmp(roots[0], L"/") || t > (turn ? 500 : 2500);
+        for (int i = 0; i < n; i++) bad |= wcsstr(roots[i], L"/hung") != NULL;
+        printf("  %d drives in %d ms\n", n, (int)t);
+    }
+    fflush(stdout);
+    return bad;
+}
+TEST(mount_without_answer) {
+    fflush(stdout);
+    pid_t pid = fork();
+    if (!pid) _exit(hung_mount());
+    int st = 0;
+    waitpid(pid, &st, 0);
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 77) printf("  this system permits no FUSE mount in a user namespace: skipped\n");
+    else CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+}
+
 int main(void) {
     fx_begin(L"linux");
     RUN(protected_folders);
@@ -212,6 +254,7 @@ int main(void) {
     RUN(links);
     RUN(fonts);
     RUN(big_folder);
+    RUN(mount_without_answer);
     fx_end();
     return TEST_EXIT();
 }

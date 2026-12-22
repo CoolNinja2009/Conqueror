@@ -400,7 +400,9 @@ TEST(scan_and_dry_run) {
     char line[MAX_PATH * 8], esc[MAX_PATH * 8];
     size_t k = 0;
     for (const char *c = proj8; *c && k + 2 < sizeof esc; c++) {
+        /* test-text: off (a JSON escape, not a path) */
         if (*c == '\\' || *c == '"') esc[k++] = '\\';
+        /* test-text: on */
         esc[k++] = *c;
     }
     esc[k] = 0;

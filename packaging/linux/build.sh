@@ -9,16 +9,21 @@ for d in "$top"/deps/*-src; do
     [ -d "$d" ] && opts="$opts -DFETCHCONTENT_SOURCE_DIR_$(basename "$d" -src | tr a-z A-Z)=$d"
 done
 bare=$top/Bare-linux; [ -d "$bare" ] || bare=$top/Bare
+# ravager is a static Go program: tools/ravager-<machine> is one that is already built (this container has no Go)
+tool=$top/tools/ravager-${ARCH:-x86_64}
+[ -f "$tool" ] && opts="$opts -DSPLORER_RAVAGER_EXE=$tool"
 mkdir -p "$work"
 # shellcheck disable=SC2086
 cmake -S "$src" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBARE_DIR="$bare" -DCONQUEROR_DEV_TOOLS=OFF $opts "$@" > "$work/cmake.log" 2>&1 || { tail -30 "$work/cmake.log"; exit 1; }
-programs="Conqueror ConquerorAdmin"
+programs="Conqueror ConquerorAdmin ConquerorArc ConquerorDoc"
 for p in $CONQUEROR_PROGRAMS; do programs="$programs $p"; done
 # shellcheck disable=SC2086
-ninja -C "$work/build" $programs > "$work/build.log" 2>&1 || { grep -E 'error|undefined' "$work/build.log" | head -40; exit 1; }
+ninja -C "$work/build" $programs Ravager sevenzip_so > "$work/build.log" 2>&1 || { grep -E 'error|undefined' "$work/build.log" | head -40; exit 1; }
 rm -rf "$work/stage"; mkdir -p "$work/stage/licenses"
 strip=${STRIP:-strip}
 for p in $programs; do $strip -o "$work/stage/$p" "$work/build/bin/$p"; chmod 755 "$work/stage/$p"; done
+cp "$work/build/bin/ravager" "$work/stage/"; chmod 755 "$work/stage/ravager"
+for f in 7z.so libpdfium.so; do $strip -o "$work/stage/$f" "$work/build/bin/$f"; chmod 644 "$work/stage/$f"; done
 cp "$src/LICENSE" "$work/stage/LICENSE.txt"
 cp "$src/THIRD_PARTIES.md" "$work/stage/licenses/"
 # the license text of each library that is in the programs
@@ -29,6 +34,12 @@ for d in "$work"/build/_deps/*-src "$top"/deps/*-src "$bare"; do
         [ -f "$d/$f" ] && cp "$d/$f" "$work/stage/licenses/$n.txt" && break
     done
 done
+cp -r "$work/build/bin/licenses/." "$work/stage/licenses/"
+mkdir -p "$work/stage/licenses/7-Zip"
+for d in "$top/deps/sevenzip-src" "$work/build/_deps/sevenzip-src"; do [ -d "$d" ] && cp "$d"/DOC/License.txt "$d"/DOC/copying.txt "$d"/DOC/unRarLicense.txt "$work/stage/licenses/7-Zip/" && break; done
+[ -d "$top/tools/licenses" ] && cp -r "$top/tools/licenses/." "$work/stage/licenses/"   # the Go modules of ravager
+[ -d "$top/Ravager" ] && cp "$top/Ravager/LICENSE" "$work/stage/licenses/ravager.txt" && cp "$top/Ravager/NOTICE.md" "$work/stage/licenses/ravager-NOTICE.md"
+cp "$src/packaging/linux/fluent-icons-license.txt" "$work/stage/licenses/Fluent UI System Icons.txt"
 cp "$bare/assets/fonts/OFL.txt" "$work/stage/licenses/Inter (OFL).txt"
 cp "$bare/assets/fonts/OFL-JetBrainsMono.txt" "$work/stage/licenses/JetBrains Mono (OFL).txt"
 [ -f "$work/build/notices/lua.txt" ] && cp "$work/build/notices/lua.txt" "$work/stage/licenses/lua.txt"

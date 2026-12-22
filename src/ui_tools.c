@@ -807,6 +807,8 @@ void ui_tools_quit(void) {
 /* ---- drawing helpers ----------------------------------------------------------------------------------------- */
 
 static void text(const char *s, BareColor c, float w) {
+    char b[1024];
+    s = name_for_view(s, b, sizeof b);
     if (w > 0) {
         bare_row(.width = w, .clip = true) {
             bare_text(s, .font = app.font, .size = L.font, .color = c, .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
@@ -1044,7 +1046,7 @@ static const char *rel_of(const wchar_t *path, const wchar_t *root) {
     static char out[1024];
     const wchar_t *p = path;
     if (!plat_path_ncmp(path, root, n)) { p = path + n; while (*p == PLAT_SEP) p++; }
-    u8_from_w(out, sizeof out, p, -1);
+    u8_for_view(out, sizeof out, p);
     return out;
 }
 
