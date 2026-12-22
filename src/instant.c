@@ -286,7 +286,7 @@ InstantTotals instant_totals(const InstantPlan *p) {
 
 bool instant_worth(const InstantTotals *t) {
     if (t->slow_source) return t->bytes >= 32 * MB || t->files >= 500;
-    return t->bytes >= 1024 * MB || t->files >= 5000;
+    return t->bytes >= 2048 * MB || t->files >= 20000;   /* an ordinary copy of less takes a few seconds */
 }
 
 /* ---- the job folder ----------------------------------------------------------------------------------------------------- */
@@ -488,7 +488,7 @@ bool instant_launch(const wchar_t *exe, const wchar_t *state_dir) {
 /* ---- the work ------------------------------------------------------------------------------------------------------------- */
 
 enum { IT_WAIT, IT_BUSY, IT_DONE, IT_AWAY, IT_FAILED };   /* AWAY: the user deleted or moved it */
-enum { SOURCES = 8, WORKERS = 4, WANTED = 16 };
+enum { SOURCES = 8, WORKERS = 10, WORKERS_SLOW = 4, WANTED = 16 };
 
 typedef struct Source { uint32_t item; int refs; uint64_t used; PlatFile *f; } Source;
 
@@ -904,7 +904,9 @@ static unsigned work(void *arg) {
 
 static void run_queue(Job *j) {
     PlatThread *t[WORKERS] = { 0 };
-    for (int i = 1; i < WORKERS && (uint32_t)i < j->queued; i++) t[i] = plat_thread_start(work, j);
+    int workers = WORKERS;                           /* a stick or a share gets slower with many reads at a time */
+    for (uint32_t i = 0; i < j->plan->h.tops; i++) if (j->plan->tops[i].slow) workers = WORKERS_SLOW;
+    for (int i = 1; i < workers && (uint32_t)i < j->queued; i++) t[i] = plat_thread_start(work, j);
     work(j);
     for (int i = 1; i < WORKERS; i++)
         if (t[i]) { plat_thread_join(t[i], PLAT_FOREVER); plat_thread_free(t[i]); }
