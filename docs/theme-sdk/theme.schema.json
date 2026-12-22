@@ -1,0 +1,632 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "Conqueror theme, format 1",
+ "type": "object",
+ "required": [
+  "conqueror_theme",
+  "name"
+ ],
+ "additionalProperties": false,
+ "properties": {
+  "$schema": {
+   "type": "string"
+  },
+  "conqueror_theme": {
+   "const": 1
+  },
+  "id": {
+   "type": "string",
+   "pattern": "^[a-z0-9][a-z0-9-]{1,39}$"
+  },
+  "name": {
+   "type": "string",
+   "minLength": 1,
+   "maxLength": 80
+  },
+  "author": {
+   "type": "string",
+   "maxLength": 80
+  },
+  "version": {
+   "type": "string",
+   "maxLength": 24
+  },
+  "description": {
+   "type": "string",
+   "maxLength": 300
+  },
+  "base": {
+   "enum": [
+    "liquid",
+    "normal",
+    "nexus"
+   ],
+   "default": "liquid"
+  },
+  "mode": {
+   "enum": [
+    "both",
+    "dark",
+    "light"
+   ],
+   "default": "both"
+  },
+  "colors": {
+   "$ref": "#/$defs/colours"
+  },
+  "dark": {
+   "$ref": "#/$defs/colours"
+  },
+  "light": {
+   "$ref": "#/$defs/colours"
+  },
+  "sizes": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "panel_radius": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 28.0,
+     "description": "Corners of the panels"
+    },
+    "card_radius": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 24.0,
+     "description": "Corners of cards"
+    },
+    "control_radius": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 18.0,
+     "description": "Corners of buttons and rows"
+    },
+    "chip_radius": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 14.0,
+     "description": "Corners of small labels"
+    },
+    "row_height": {
+     "type": "number",
+     "minimum": 24.0,
+     "maximum": 56.0,
+     "description": "A row in Details"
+    },
+    "sidebar_row_height": {
+     "type": "number",
+     "minimum": 26.0,
+     "maximum": 56.0,
+     "description": "A row in the navigation pane"
+    },
+    "text_size": {
+     "type": "number",
+     "minimum": 10.0,
+     "maximum": 18.0,
+     "description": "Main text"
+    },
+    "caption_size": {
+     "type": "number",
+     "minimum": 10.0,
+     "maximum": 16.0,
+     "description": "Small text"
+    },
+    "title_size": {
+     "type": "number",
+     "minimum": 14.0,
+     "maximum": 32.0,
+     "description": "Titles"
+    },
+    "shadow": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 2.0,
+     "description": "Strength of shadows. 1 is the one of the base"
+    },
+    "glass_blur": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 40.0,
+     "description": "How soft the desktop is behind the glass"
+    },
+    "glass_refraction": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 1.0,
+     "description": "How much the edge bends the picture"
+    },
+    "glass_dispersion": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 1.0,
+     "description": "Colour at the bent edge"
+    },
+    "glass_shine": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 2.0,
+     "description": "Light on the edge"
+    },
+    "motion_speed": {
+     "type": "number",
+     "minimum": 0.5,
+     "maximum": 2.0,
+     "description": "2 is two times as fast. Reduced motion in Windows turns movement off"
+    }
+   }
+  },
+  "parts": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "sidebar": {
+     "enum": [
+      "left",
+      "right"
+     ],
+     "description": "The side of the navigation pane"
+    },
+    "drives": {
+     "enum": [
+      "meter",
+      "gauge"
+     ],
+     "description": "A thin meter for each drive, or a ring and a storage gauge"
+    },
+    "app_name": {
+     "enum": [
+      "show",
+      "hide"
+     ],
+     "description": "The name plate at the top of the navigation pane"
+    },
+    "tab_shape": {
+     "enum": [
+      "round",
+      "square"
+     ],
+     "description": "The form of the tabs"
+    },
+    "tab_icons": {
+     "enum": [
+      "pictures",
+      "lines"
+     ],
+     "description": "Folder pictures or line icons in the tabs"
+    },
+    "header": {
+     "enum": [
+      "title",
+      "path"
+     ],
+     "description": "A large title with the path below it, or the path only"
+    },
+    "path_marks": {
+     "enum": [
+      "arrows",
+      "nodes"
+     ],
+     "description": "What is between the folders of a path"
+    },
+    "tiles": {
+     "enum": [
+      "icons",
+      "cards"
+     ],
+     "description": "Thumbnails view: icons, or large folders and file cards"
+    },
+    "dock": {
+     "enum": [
+      "full",
+      "short",
+      "hide"
+     ],
+     "description": "The floating command bar. hide: the menus and shortcuts have the same commands"
+    },
+    "status_line": {
+     "enum": [
+      "hide",
+      "show"
+     ],
+     "description": "The line with item counts below the files"
+    },
+    "preview": {
+     "enum": [
+      "plain",
+      "inspect"
+     ],
+     "description": "The preview pane, or the Inspect pane with Git and tags"
+    },
+    "backdrop": {
+     "enum": [
+      "desktop",
+      "gradient",
+      "solid"
+     ],
+     "description": "What is behind the panels"
+    },
+    "icon_rail": {
+     "enum": [
+      "hide",
+      "show"
+     ],
+     "description": "A column of icons between the navigation pane and the files"
+    }
+   }
+  },
+  "gradient": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/colour"
+   },
+   "minItems": 4,
+   "maxItems": 4,
+   "description": "top left, top right, bottom left, bottom right"
+  },
+  "fonts": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "text": {
+     "type": "string",
+     "pattern": "^[^\\\\/:*?\"<>|]+\\.(ttf|otf|ttc)$"
+    },
+    "display": {
+     "type": "string",
+     "pattern": "^[^\\\\/:*?\"<>|]+\\.(ttf|otf|ttc)$"
+    }
+   }
+  },
+  "icons": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "back": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "forward": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "up": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "refresh": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "search": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "home": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "add": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "cut": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "copy": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "paste": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "rename": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "share": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "delete": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "sort": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "view": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "more": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "arrow_right": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "arrow_down": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "close": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "pin": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "folder": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "document": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "drive": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "pc": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "network": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "list": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "tiles": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "preview": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "terminal": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "info": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "warning": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "lock": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "check": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "desktop": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "download": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "pictures": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "music": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "video": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "eye": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "link": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "open": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "star": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "play": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "history": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "settings": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    },
+    "archive": {
+     "type": "string",
+     "pattern": "^[EeFf][0-9A-Fa-f]{3}$"
+    }
+   }
+  }
+ },
+ "$defs": {
+  "colour": {
+   "type": "string",
+   "pattern": "^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"
+  },
+  "colours": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "text": {
+     "$ref": "#/$defs/colour",
+     "description": "File names and all main text"
+    },
+    "muted": {
+     "$ref": "#/$defs/colour",
+     "description": "Second lines, dates and sizes"
+    },
+    "faint": {
+     "$ref": "#/$defs/colour",
+     "description": "Headings, hints and inactive text"
+    },
+    "accent": {
+     "$ref": "#/$defs/colour",
+     "description": "Marks, active icons and links"
+    },
+    "on_accent": {
+     "$ref": "#/$defs/colour",
+     "description": "Text on a filled accent button"
+    },
+    "window": {
+     "$ref": "#/$defs/colour",
+     "description": "Behind all panels, and the window in Normal"
+    },
+    "tab_strip": {
+     "$ref": "#/$defs/colour",
+     "description": "The tab strip (Normal)"
+    },
+    "toolbar": {
+     "$ref": "#/$defs/colour",
+     "description": "The tool bar and the active tab (Normal)"
+    },
+    "panel": {
+     "$ref": "#/$defs/colour",
+     "description": "The file list and the preview"
+    },
+    "sidebar": {
+     "$ref": "#/$defs/colour",
+     "description": "The navigation pane"
+    },
+    "field": {
+     "$ref": "#/$defs/colour",
+     "description": "The address and search fields"
+    },
+    "field_border": {
+     "$ref": "#/$defs/colour",
+     "description": "Their edge"
+    },
+    "line": {
+     "$ref": "#/$defs/colour",
+     "description": "Thin lines and edges of panels"
+    },
+    "hover": {
+     "$ref": "#/$defs/colour",
+     "description": "Below the pointer"
+    },
+    "press": {
+     "$ref": "#/$defs/colour",
+     "description": "While a button is down"
+    },
+    "selection": {
+     "$ref": "#/$defs/colour",
+     "description": "Selected rows and cards"
+    },
+    "selection_hover": {
+     "$ref": "#/$defs/colour",
+     "description": "A selected row below the pointer"
+    },
+    "selection_border": {
+     "$ref": "#/$defs/colour",
+     "description": "The edge of a selection"
+    },
+    "card": {
+     "$ref": "#/$defs/colour",
+     "description": "Cards and file cards"
+    },
+    "card_hover": {
+     "$ref": "#/$defs/colour",
+     "description": "A card below the pointer"
+    },
+    "card_border": {
+     "$ref": "#/$defs/colour",
+     "description": "The edge of a card"
+    },
+    "accent_soft": {
+     "$ref": "#/$defs/colour",
+     "description": "A light accent fill, for example a chip that is on"
+    },
+    "marker": {
+     "$ref": "#/$defs/colour",
+     "description": "The short bar at the current place"
+    },
+    "meter_track": {
+     "$ref": "#/$defs/colour",
+     "description": "The empty part of a meter"
+    },
+    "danger": {
+     "$ref": "#/$defs/colour",
+     "description": "Delete and errors"
+    },
+    "warning": {
+     "$ref": "#/$defs/colour",
+     "description": "A drive that is nearly full"
+    },
+    "good": {
+     "$ref": "#/$defs/colour",
+     "description": "Done"
+    },
+    "glass": {
+     "$ref": "#/$defs/colour",
+     "description": "The tint of the glass panels (desktop background only)"
+    },
+    "menu": {
+     "$ref": "#/$defs/colour",
+     "description": "Menus, sheets and the dock"
+    },
+    "search_glow": {
+     "$ref": "#/$defs/colour",
+     "description": "Light around the search field"
+    },
+    "selection_glow": {
+     "$ref": "#/$defs/colour",
+     "description": "Light around a selected card"
+    },
+    "place_desktop": {
+     "$ref": "#/$defs/colour",
+     "description": "Desktop"
+    },
+    "place_downloads": {
+     "$ref": "#/$defs/colour",
+     "description": "Downloads"
+    },
+    "place_documents": {
+     "$ref": "#/$defs/colour",
+     "description": "Documents"
+    },
+    "place_pictures": {
+     "$ref": "#/$defs/colour",
+     "description": "Pictures"
+    },
+    "place_music": {
+     "$ref": "#/$defs/colour",
+     "description": "Music"
+    },
+    "place_videos": {
+     "$ref": "#/$defs/colour",
+     "description": "Videos"
+    }
+   }
+  }
+ }
+}

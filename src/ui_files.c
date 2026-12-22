@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include "app.h"
 #include "nexus_art.h"
+#include "cardfacts.h"
 #include "covers.h"
 #include "sizes.h"
 #include "ed/edfile.h"
@@ -35,19 +36,20 @@ static BareRect focus_rect;    /* where the focused item was last drawn: a menu 
 /* Thumbnails come in three icon sizes (app.icon_size): Medium, Large and Extra large. TK scales the picture of a
  * tile; the name under it keeps its size. tiles() sets TK each frame. */
 static float TK = 1.0f;
-#define TILE_W ((L.nexus ? 144.0f : 172.0f) * TK)
-#define TILE_H ((L.nexus ? 62.0f : 104.0f) + PIC_H)
-#define PIC_W (L.nexus ? TILE_W - 16.0f : 156.0f * TK)
-#define PIC_H ((L.nexus ? 96.0f : 124.0f) * TK)
-#define TEXT_W (L.nexus ? PIC_W : 148.0f * TK)
-#define TILE_GAP_X (L.nexus ? 10.0f : 16.0f)
-#define TILE_GAP_Y (L.nexus ? 10.0f : 14.0f)
-#define TILE_HEAD (L.nexus ? 32.0f : 0.0f)
+#define CARDS (L.part[TP_TILES] == 1)     /* folders as large pictures and files as cards (Nexus) */
+#define TILE_W ((CARDS ? 144.0f : 172.0f) * TK)
+#define TILE_H ((CARDS ? 62.0f : 104.0f) + PIC_H)
+#define PIC_W (CARDS ? TILE_W - 16.0f : 156.0f * TK)
+#define PIC_H ((CARDS ? 96.0f : 124.0f) * TK)
+#define TEXT_W (CARDS ? PIC_W : 148.0f * TK)
+#define TILE_GAP_X (CARDS ? 10.0f : 16.0f)
+#define TILE_GAP_Y (CARDS ? 10.0f : 14.0f)
+#define TILE_HEAD (CARDS ? 32.0f : 0.0f)
 
 /* A partial folder row has empty cells before the first file. Keep those cells
  * out of the model, selection, scroll targets and arrow-key navigation. */
 static int tile_break(Tab *t, int n) {
-    if (!L.nexus || tab_searching(t) || t->group != GROUP_NONE) return n;
+    if (!CARDS || tab_searching(t) || t->group != GROUP_NONE) return n;
     int lo = 0, hi = n;
     while (lo < hi) {
         int mid = lo + (hi - lo) / 2;
@@ -65,11 +67,11 @@ static int tile_gap(int split, int n, int cols) {
 /* The top of a row of tiles in the content of the list, with its heading. Nexus has a heading over the first row and over the
  * first row of files; the other rows have none. row can be the number of rows: then it is the end of the last one. */
 static bool tile_headed(int row, int split, int n, int cols) {
-    return L.nexus && (!row || (split < n && row == (split + cols - 1) / cols));
+    return CARDS && (!row || (split < n && row == (split + cols - 1) / cols));
 }
 
 static float tile_top(int row, int split, int n, int cols) {
-    int heads = !L.nexus || !row ? 0 : 1 + (split > 0 && split < n && row > (split + cols - 1) / cols);
+    int heads = !CARDS || !row ? 0 : 1 + (split > 0 && split < n && row > (split + cols - 1) / cols);
     return 10 + (float)row * (TILE_H + TILE_GAP_Y) + (float)heads * TILE_HEAD;
 }
 
@@ -808,9 +810,9 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 .a11y = { .role = details ? BARE_ROLE_ROW : BARE_ROLE_LIST_ITEM, .label = e->name, .value = spoken,
                           .help = size_help[0] ? size_help : NULL,
                           .selected = sel, .focused = item_has_focus(t, e), .index = pos + 1, .count = tab_count(t) },
-                .radius = L.liquid ? L.r_control : 4.0f, .color = hot ? L.accent_soft : sel ? L.sel : L.nexus && !fs_is_dir(e) ? L.card : BARE_CLEAR, .border = 1,
-                .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : L.nexus && !fs_is_dir(e) ? L.hairline : BARE_CLEAR,
-                .shadow = L.nexus && sel ? (BareShadow){0,0,15,0,BARE_RGBA(84,216,255,82)} : (BareShadow){0},
+                .radius = L.liquid ? L.r_control : 4.0f, .color = hot ? L.accent_soft : sel ? L.sel : CARDS && !fs_is_dir(e) ? L.card : BARE_CLEAR, .border = 1,
+                .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : CARDS && !fs_is_dir(e) ? L.hairline : BARE_CLEAR,
+                .shadow = CARDS && sel ? (BareShadow){0,0,15,0,L.sel_glow} : (BareShadow){0},
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = ui_xfer_is_cut(t, e) ? 0.45f : hidden ? 0.6f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
         if (e->id == t->focus) focus_rect = s.rect;
@@ -1415,6 +1417,41 @@ static int nexus_document(Tab *t, const FsEntry *e) {
         }
         return snippet->lines;
     }
+    CardKind kind = card_kind(ext);
+    const CardFacts *facts = NULL;
+    if (kind != CARD_NOTHING && t->list && t->path && !t->remote && !t->arc && sizes_place(t->path) == SIZE_PLACE_LOCAL &&
+        !(e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN | FS_ATTR_REPARSE))) {
+        wchar_t p[ADDR_MAX];
+        tab_entry_path(t, e, p, ADDR_MAX);
+        facts = cardfacts(p, e->mtime, e->size, kind);
+    }
+    if (facts && facts->has && kind == CARD_SOUND) {   /* the wave of the sound */
+        bare_row(.width = PIC_W, .height = PIC_H, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 2 * TK, .radius = 9,
+                 .color = L.panel, .border = 1, .border_color = L.hairline) {
+            for (int i = 0; i < CARD_BARS; i++) {
+                float m = i / (CARD_BARS - 1.0f);
+                BareColor a = L.hue[4], b = L.warn;
+                bare_box(.width = 2 * TK, .height = 3 + facts->bar[i] * PIC_H * 0.0062f, .radius = TK,
+                         .color = BARE_RGB((int)(a.r + (b.r - a.r) * m), (int)(a.g + (b.g - a.g) * m), (int)(a.b + (b.b - a.b) * m)));
+            }
+        }
+        return 0;
+    }
+    if (facts && facts->has && kind == CARD_ARCHIVE && facts->names) {   /* the first things in the archive */
+        char more[40];
+        bare_column(.width = PIC_W, .height = PIC_H, .padding = 9, .gap = 4 * TK, .radius = 9, .clip = true, .color = L.panel,
+                    .border = 1, .border_color = L.hairline) {
+            int fit = (int)((PIC_H - 34 * TK) / (16 * TK));
+            for (int i = 0; i < facts->names && i < fit; i++)
+                bare_row(.width = BARE_GROW, .gap = 5, .align = BARE_CENTER) {
+                    ui_icon(IC_DOC, 9, L.hue[2]);
+                    bare_text(facts->name[i], .font = app.font, .size = 10.5f, .color = L.muted, .nowrap = true, .ellipsis = true);
+                }
+            snprintf(more, sizeof more, facts->count >= 4000 ? "%d or more items" : facts->count == 1 ? "%d item" : "%d items", facts->count);
+            bare_text(more, .font = app.font, .size = 11, .color = L.faint, .nowrap = true);
+        }
+        return 0;
+    }
     BareColor ink = json ? L.warn : audio ? L.hue[4] : code ? L.accent : L.hue[2];
     bare_column(.width = PIC_W, .height = PIC_H, .align = BARE_CENTER, .justify = BARE_CENTER,
                 .gap = 6, .radius = 9, .color = L.panel, .border = 1, .border_color = L.hairline) {
@@ -1438,12 +1475,12 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
     if (is_video(e)) video_length(t, e, &spoken_len);
     char spoken[512];
     spoken_details(t, e, &spoken_w, watch_of(t, e, &spoken_w, spoken_len), spoken, sizeof spoken);
-    bare_column(.id = rid, .width = TILE_W, .height = TILE_H, .padding = 8, .gap = L.nexus ? 3.0f : 8.0f,
+    bare_column(.id = rid, .width = TILE_W, .height = TILE_H, .padding = 8, .gap = CARDS ? 3.0f : 8.0f,
                 .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = e->name, .value = spoken, .selected = sel,
                           .focused = item_has_focus(t, e), .index = pos + 1, .count = tab_count(t) },
-                .align = BARE_CENTER, .radius = L.liquid ? 16.0f : 6.0f, .color = hot ? L.accent_soft : sel ? L.sel : L.nexus && !fs_is_dir(e) ? L.card : BARE_CLEAR, .border = 1,
-                .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : L.nexus && !fs_is_dir(e) ? L.hairline : BARE_CLEAR,
-                .shadow = L.nexus && sel ? (BareShadow){0,0,15,0,BARE_RGBA(84,216,255,82)} : (BareShadow){0},
+                .align = BARE_CENTER, .radius = L.liquid ? 16.0f : 6.0f, .color = hot ? L.accent_soft : sel ? L.sel : CARDS && !fs_is_dir(e) ? L.card : BARE_CLEAR, .border = 1,
+                .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : CARDS && !fs_is_dir(e) ? L.hairline : BARE_CLEAR,
+                .shadow = CARDS && sel ? (BareShadow){0,0,15,0,L.sel_glow} : (BareShadow){0},
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .press = { .scale = L.liquid ? 0.97f : 0 },
                 .opacity = ui_xfer_is_cut(t, e) ? 0.45f : 1.0f, .animate = L.fast) {
         BareState s = bare_this();
@@ -1501,7 +1538,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                     bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = PIC_H - 3, .width = PIC_W * frac, .height = 3, .color = L.accent,
                              .passthrough = true);
                 }
-            } else if (L.nexus) {
+            } else if (CARDS) {
                 if (fs_is_dir(e)) nexus_folder(t, e);
                 else lines = nexus_document(t, e);
             } else {
@@ -1570,9 +1607,9 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         if (fs_is_dir(e)) {   /* folder sizes (ui_sizes.c) */
             ui_sizes_cell(t, e, tile_size, sizeof tile_size);
             ui_sizes_help(t, e, tile_help, sizeof tile_help);
-            if (!L.nexus && item_has_focus(t, e)) ui_sizes_tip(e->id, s, true, tile_help);
+            if (!CARDS && item_has_focus(t, e)) ui_sizes_tip(e->id, s, true, tile_help);
         }
-        if (L.nexus) {
+        if (CARDS) {
             SizeInfo info;
             if (lines) snprintf(tile_size, sizeof tile_size, "%d %s", lines, lines == 1 ? "line" : "lines");
             else if (!fs_is_dir(e)) fmt_size(tile_size, sizeof tile_size, e->size);
@@ -1581,15 +1618,15 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                 snprintf(tile_size, sizeof tile_size, "%llu %s", total, total == 1 ? "item" : "items");
             }
         }
-        bare_column(.width = TEXT_W, .height = L.nexus ? 36.0f : 68.0f, .clip = true, .align = L.nexus ? BARE_START : BARE_CENTER) {
+        bare_column(.width = TEXT_W, .height = CARDS ? 36.0f : 68.0f, .clip = true, .align = CARDS ? BARE_START : BARE_CENTER) {
             char nbuf[NAME_MAX_U8];
             bare_text(shown_name(e, nbuf, sizeof nbuf), .font = app.font, .size = 12.5f, .color = L.text,
-                      .weight = L.nexus ? BARE_SEMIBOLD : 0, .nowrap = L.nexus,
-                      .max_lines = L.nexus ? 1 : tile_size[0] ? 3 : 4,
-                      .ellipsis = true, .word_ellipsis = !L.nexus,
-                      .align = L.nexus ? BARE_START : BARE_CENTER, .shadow = L.text_shadow);
+                      .weight = CARDS ? BARE_SEMIBOLD : 0, .nowrap = CARDS,
+                      .max_lines = CARDS ? 1 : tile_size[0] ? 3 : 4,
+                      .ellipsis = true, .word_ellipsis = !CARDS,
+                      .align = CARDS ? BARE_START : BARE_CENTER, .shadow = L.text_shadow);
             if (tile_size[0])
-                bare_row(.width = TEXT_W, .justify = L.nexus ? BARE_START : BARE_CENTER) {
+                bare_row(.width = TEXT_W, .justify = CARDS ? BARE_START : BARE_CENTER) {
                     bare_text(tile_size, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true,
                               .ellipsis = true, .align = BARE_CENTER, .shadow = L.text_shadow);
                     if (fs_is_dir(e)) ui_sizes_tip(e->id, bare_this(), false, tile_help);
@@ -1604,7 +1641,7 @@ static void tiles(Tab *t) {
     TK = app.icon_size == ICONS_MEDIUM ? 0.75f : app.icon_size == ICONS_EXTRA_LARGE ? 1.5f : 1.0f;
     int n = tab_count(t);
     float w = t->view_w > 0 ? t->view_w - 24 : app.win.x - 400;
-    if (L.nexus) {   /* the tiles fill the row: the smallest width for each icon size, then the rest of the row is divided */
+    if (CARDS) {   /* the tiles fill the row: the smallest width for each icon size, then the rest of the row is divided */
         float least = app.icon_size == ICONS_MEDIUM ? 122.0f : app.icon_size == ICONS_EXTRA_LARGE ? 190.0f : 146.0f;
         int across = (int)((w + TILE_GAP_X) / (least + TILE_GAP_X));
         TK = across > 0 ? fminf(least * 1.2f, (w + TILE_GAP_X) / (float)across - TILE_GAP_X) / 144 : least / 144;
@@ -1908,7 +1945,7 @@ void ui_files_keys(void) {
     else if (bare_key_pressed(BARE_KEY_PAGE_UP)) to = cur - page * cols;
     else if (bare_key_pressed(BARE_KEY_HOME)) to = 0;
     else if (bare_key_pressed(BARE_KEY_END)) to = n - 1;
-    if (L.nexus && t->mode == VIEW_TILES && cur >= 0) {
+    if (CARDS && t->mode == VIEW_TILES && cur >= 0) {
         int split = tile_break(t, n), gap = tile_gap(split, n, cols);
         if (gap && (bare_key_pressed(BARE_KEY_DOWN) || bare_key_pressed(BARE_KEY_PAGE_DOWN)) && cur < split && to >= split)
             to = to - gap < split ? split : to - gap;

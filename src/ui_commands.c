@@ -19,6 +19,7 @@
 #include "ui_gitdiff.h"
 #include "ui_safety.h"
 #include "ui_workspace.h"
+#include "ui_theme.h"
 #include "ui_plugins.h"
 #include "portable.h"
 #include "quick.h"
@@ -252,6 +253,21 @@ static const CmdDef table[] = {
     { UC_LIQUID, "appearance", "liquid", "Appearance: Liquid", "Uses the Liquid appearance.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_NEXUS, "appearance", "nexus", "Appearance: Nexus", "Uses dark panels and luminous folder tiles.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_NORMAL, "appearance", "normal", "Appearance: Normal (Explorer)", "Uses the Normal appearance, as Explorer.", "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_THEME_USE, "appearance", "use", "Use a theme", "Uses a theme by its name: :appearance use Ember.", "", IC_COLOR, 0,
+      { { "theme", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_THEME_UNDO, "appearance", "back", "Go back to the appearance before", "Uses the appearance or the theme before the last change.",
+      "", IC_COLOR, 0, { { 0 } }, 0 },
+    { UC_THEME_SAVE, "appearance", "save", "Save the appearance as a theme", "Saves the appearance with your changes as a theme with this name.",
+      "", IC_COLOR, 0, { { "name", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_THEME_IMPORT, "appearance", "import", "Import a theme", "Checks a theme file, copies it to your themes and uses it.", "",
+      IC_COLOR, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_THEME_EXPORT, "appearance", "export", "Export the theme", "Writes the theme in use as a file in Downloads.", "", IC_COLOR, 0,
+      { { 0 } }, 0 },
+    { UC_THEME_TRY, "appearance", "try", "Try a theme file",
+      "Uses a theme file where it is and reads it again each time you save it. A restart goes back to your theme.", "", IC_COLOR, 0,
+      { { "file", CMD_ARG_PATH, false, false, NULL } }, 1 },
+    { UC_THEME_FOLDER, "appearance", "folder", "Open the themes folder", "Opens the folder with your themes.", "", IC_FOLDER, 0,
+      { { 0 } }, 0 },
     { UC_DARK, "theme", "dark", "Theme: dark", "Uses the dark theme.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_LIGHT, "theme", "light", "Theme: light", "Uses the light theme.", "", IC_COLOR, 0, { { 0 } }, 0 },
     { UC_FOLLOW, "theme", "system", "Theme: follow Windows", "Uses the theme of Windows.", "", IC_COLOR, 0, { { 0 } }, 0 },
@@ -1621,9 +1637,26 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_SIZE_AUTO: ui_sizes_toggle_auto(); break;
     case UC_SIZE_DEC: app_size_units(false); break;
     case UC_SIZE_BIN: app_size_units(true); break;
-    case UC_LIQUID: look_choose(APPEAR_LIQUID); break;
-    case UC_NEXUS: look_choose(APPEAR_NEXUS); break;
-    case UC_NORMAL: look_choose(APPEAR_NORMAL); break;
+    case UC_LIQUID: ui_theme_off(); look_choose(APPEAR_LIQUID); break;
+    case UC_NEXUS: ui_theme_off(); look_choose(APPEAR_NEXUS); break;
+    case UC_NORMAL: ui_theme_off(); look_choose(APPEAR_NORMAL); break;
+    case UC_THEME_USE: case UC_THEME_SAVE: {
+        char name[256];
+        join_words(argv, argc, name, (int)sizeof name);
+        ok = id == UC_THEME_USE ? ui_theme_use(name) : ui_theme_save(name);
+        break;
+    }
+    case UC_THEME_UNDO: ok = ui_theme_undo(); break;
+    case UC_THEME_EXPORT: ok = ui_theme_export(); break;
+    case UC_THEME_IMPORT: case UC_THEME_TRY: {
+        wchar_t file[ADDR_MAX];
+        bool given = n > 0 || argc > 0;
+        if (n > 0) wcsncpy(file, paths[0], ADDR_MAX - 1), file[ADDR_MAX - 1] = 0;
+        else if (argc > 0) w_from_u8(file, ADDR_MAX, argv[0], -1);
+        ok = id == UC_THEME_TRY ? given && ui_theme_try(file) : ui_theme_import(given ? file : NULL);
+        break;
+    }
+    case UC_THEME_FOLDER: app_new_tab(LOC_DIR, ui_theme_folder(), true); break;
     case UC_DARK: app.follow_system_theme = false; app.dark = true; look_update(); break;
     case UC_LIGHT: app.follow_system_theme = false; app.dark = false; look_update(); break;
     case UC_FOLLOW: app.follow_system_theme = true; app.dark = shell_dark_mode(); look_update(); break;

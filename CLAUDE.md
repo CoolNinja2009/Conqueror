@@ -25,9 +25,11 @@ describe Windows. The macOS 14 preview has a smaller set of features. See the ma
 
 - **macOS preview.** Tabs, folder history, live refresh, search, copy, rename, Trash, Quick Look, media and ZIP or 7z creation and tests.
 
-- **Three appearances.** Liquid uses glass and Normal uses the Windows 11 Explorer layout. Both follow the Windows theme and accent colour.
+- **Appearances and themes.** Liquid uses glass and Normal uses the Windows 11 Explorer layout. Both follow the Windows theme and accent colour.
   Nexus (`:appearance nexus`) has a dark workspace, a storage gauge, folder tiles, file cards and an Inspect pane.
-  All three respect reduced motion and high contrast.
+  All respect reduced motion and high contrast. Nexus also has an icon rail, a drive graph, sound waves and archive names on cards, and the commits of a file.
+  Settings > Appearance shows the themes (also Compact, Ember, Paper) and changes the accent, corners, row height and more. A theme is one
+  `.cqtheme` file without code: `:appearance use|try|import|export|save|back|folder`, `Conqueror.exe --check-theme <file>`. The SDK is `docs/theme-sdk/`.
 - **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up (also the mouse side buttons), a
   breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a folder tree under
   drives and pins (chevrons), a Recent section of the folders opened last, This PC, saved folder views (a layout
@@ -84,6 +86,8 @@ describe Windows. The macOS 14 preview has a smaller set of features. See the ma
   Edit message, Edit author (with an optional UTC date) and Squash preserve the work tree. Ctrl+Z undoes and Ctrl+Y redoes a local edit.
 - **Safety and recovery.** The names of processes that lock a file, an elevated helper for one operation,
   the Recycle Bin, previous versions and the cloud file state.
+- **Open and Save dialogs of other apps.** An opt-in setting (Settings, "File dialogs") shows the Conqueror picker in place of the Windows dialog.
+  Without an answer from the picker, the app gets the Windows dialog. See `docs/notes/file-dialogs.md`.
 - **File picker.** Optional file and folder selection inside Conqueror. Explicit callers use `--picker open|multi|folder|save`.
 - **Default file manager.** An opt-in setting that opens folders in Conqueror in place of Explorer
   (`ConquerorOpen.exe`). It is off by default and one click turns it off. "Show in folder" of other apps
@@ -109,6 +113,7 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `ConquerorArc.exe` | `src/arc/worker.c`, `src/arc/engine.c` | One archive job in its own process, with `7z.dll` |
 | `ConquerorPlayer.exe` | `src/play/` | Conqueror's own video player (libmpv) and the visualiser |
 | `ConquerorVLC.exe` | `src/plat/win/apps/vlc_helper.c` | The VLC playback helper (LibVLC 3.0) |
+| `ConquerorDialog.dll` | `src/plat/win/apps/dialog_shim.c` | The Open and Save dialogs of other apps (64-bit and 32-bit) |
 | `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
 | `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename |
 | `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
@@ -154,6 +159,11 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 |---|---|
 | `main.c` | The window, the frame loop, global shortcuts and the command line (`Conqueror [folder]`) |
 | `app.h` | The shared app state (`App`, `Tab`) that all `ui_*.c` files use |
+| `theme.c`, `theme.h` | The theme format: the lists of colours, sizes and parts, parse, write and contrast (`tests/test_theme.c`) |
+| `ui_theme.c`, `themes/`, `cmake/themes.cmake` | Built-in and own themes, the start guard, the `:appearance` commands and the Appearance page of Settings |
+| `ui_nexus.c` | The icon rail, the drive graph, the shape of Inspect, the commit graph of a file and tag chips (theme parts) |
+| `cardfacts.c`, `cardfacts.h` | The worker for file cards: sound waves, names in ZIP and TAR, and the speed of a drive (`tests/test_cardfacts.c`) |
+| `nexus_art.c`, `nexus_art.h` | Pixels of the Nexus folder, graphs and the sloped panel, and the kind of a folder (`tests/test_nexus_art.c`) |
 | `look.c` | Liquid, Normal and Nexus: style changes between frames, colours, glass, motion and shared widgets |
 | `ui_chrome.c` | The tab strip, the window buttons, the tool bar and the address field |
 | `ui_panels.c` | The main panel, dock, command bar, status line, menus and preview pane (Inspect in Nexus) |
@@ -165,6 +175,10 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_edges.c` | Panel edges that the user drags |
 | `ui_tabdock.c` | Tabs that the user drags in the tab bar and between windows |
 | `ui_context.c` | The right-click menus |
+| `pickmsg.c`, `pickpipe.c`, `docs/notes/dialog-protocol.md` | The messages and the pipe between the dialog DLL and `Conqueror.exe --picker --pipe` (`tests/test_pickmsg.c`) |
+| `plat/win/dialogs.c` | The per-user registration of the dialog DLL, and its state for Settings |
+| `plat/win/apps/dialog_shim.c`, `cmake/dialogs.cmake`, `cmake/dialog32/` | `ConquerorDialog.dll` (64-bit and 32-bit): the proxy around the Windows dialog, with its fallback |
+| `tests/test_dialogs.c`, `tests/dialog_host.c`, `tools/test_dialogs.ps1` | The DLL without a registration, a native test app, and tests with WinForms and WPF |
 | `picker.c`, `picker.h`, `ui_picker.c` | Picker arguments, filters, results, subprocess client and the Bare file dialog |
 | `ui_settings.c` | The Settings panel (Ctrl+comma) |
 | `ui_history.c` | The Clear history sheet |
@@ -238,6 +252,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `sizes.c`, `ui_sizes.c` | Folder sizes in the list, and their settings |
 | `diskmap.c` | The squarified treemap layout |
 | `treecache.c`, `treecache.h` | Smart Tree view cache: immutable ref-counted snapshots, `.ctree` disk cache, live `PlatWatch` incremental subtree updates and offline reconciliation (`tests/test_treecache.c`) |
+| `cleanmap.c`, `cleanmap.h` | The space to clean below each folder, for the marks on the Tree map (`tests/test_cleanmap.c`) |
 | `clean.c`, `clean.h` | The model of the Clean screen (Ravager JSON lines, rows, marks, the levels and the view (`CleanView`: level, filter, sort, headings), the list for `clean --from`, results) and `CleanRun`: the runs of `ravager.exe` on a worker, stop, quit, `RAVAGER_DATA_DIR` (`tests/test_clean.c`, `tests/test_clean_run.c` with the fake program `tests/clean_stub.c`). `cmake/ravager.cmake` builds `ravager.exe` |
 | `ui_clean.c` | The Clean screen: the run object, the Undo record of a clean (`ui_undo_recycle_then`), feedback jobs, the rule clean (`ui_clean_safe` with a level), the history; the screen (`:clean`, through `ui_tools_*`): the level bar, search, sort, Group by, the menus, the Why sheet, the sheets and keys |
 

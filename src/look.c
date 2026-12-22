@@ -20,8 +20,10 @@
  * the shapes and drops the desktop behind them. */
 #include "app.h"
 #include "db.h"
+#include "ui_theme.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 /* ---- text fallback ----------------------------------------------------------------------------------------- */
@@ -93,9 +95,33 @@ static double contrast(BareColor a, BareColor b) {
  * one layout so that Bare gets each navigation control exactly once. */
 static bool pending;
 static Appearance requested;
+static Theme custom, requested_theme;      /* the theme of the user over the appearance (ui_theme.c) */
+static bool has_custom, requested_has;
+
+const Theme *look_theme(void) { return has_custom ? &custom : NULL; }
+
+/* The values of a part, from the most special one: the theme, Nexus when it is the base, then the base itself. */
+static int part_of(Appearance style, const Theme *theme, ThemePartId id) {
+    if (app.high_contrast) return 0;
+    if (theme && theme->part[id] >= 0) return theme->part[id];
+    const Theme *nexus = style == APPEAR_NEXUS ? ui_theme_builtin("nexus") : NULL;
+    if (nexus && nexus->part[id] >= 0) return nexus->part[id];
+    return 0;
+}
+
+int look_part(ThemePartId id) { return part_of(app.appear, look_theme(), id); }
 
 void look_choose(Appearance style) {
     requested = style;
+    requested_has = false;      /* a built-in appearance has no theme over it */
+    pending = true;
+    app_wake();
+}
+
+void look_set_theme(const Theme *theme) {
+    requested_has = theme != NULL;
+    if (theme) requested_theme = *theme;
+    requested = theme ? (Appearance)theme->base : app.appear;
     pending = true;
     app_wake();
 }
@@ -103,11 +129,15 @@ void look_choose(Appearance style) {
 void look_apply_pending(void) {
     if (!pending) return;
     pending = false;
-    if (requested == app.appear) return;
-    bool nexus = requested == APPEAR_NEXUS;
-    if ((app.appear == APPEAR_NEXUS) != nexus) {
-        if (!app.details)
-            app.preview = nexus ? db_get_bool("nexus_inspect", true) : db_get_bool("preview_pane", false);
+    if (requested == app.appear && !requested_has && !has_custom) return;
+    bool was = look_part(TP_TILES) == 1, inspect_was = look_part(TP_PREVIEW) == 1;
+    has_custom = requested_has;
+    if (has_custom) custom = requested_theme;
+    app.appear = requested;
+    bool nexus = look_part(TP_TILES) == 1, inspect = look_part(TP_PREVIEW) == 1;
+    if (inspect != inspect_was && !app.details)
+        app.preview = inspect ? db_get_bool("nexus_inspect", true) : db_get_bool("preview_pane", false);
+    if (was != nexus) {
         /* The theme default never overwrites a saved folder view. */
         for (int i = 0; i <= app.tab_count; i++) {
             Tab *t = i == app.tab_count ? app.pane2 : app.tabs[i];
@@ -117,16 +147,101 @@ void look_apply_pending(void) {
             }
         }
     }
-    app.appear = requested;
     look_update();
 }
 
+static BareColor of(ThemeColour c) { return BARE_RGBA(c.r, c.g, c.b, c.a); }
+
+/* The colours and the sizes of a theme over a finished look. A theme that changes the accent also gets the colours that
+ * come from the accent, when it does not name them. */
+static void apply_theme(Look *l, const Theme *t) {
+    const ThemeColour *c;
+    if ((c = theme_colour(t, TC_ACCENT, l->dark)) != NULL) {
+        l->accent = l->rail = of(*c);
+        l->accent_soft = with_alpha(l->accent, 44);
+        l->sel = with_alpha(l->accent, l->dark ? 52 : 44);
+        l->sel_hover = with_alpha(l->accent, l->dark ? 68 : 60);
+        l->sel_border = with_alpha(l->accent, 90);
+        l->on_accent = luminance(l->accent) > 0.32 ? BARE_BLACK : BARE_WHITE;
+    }
+    struct { ThemeColourId id; BareColor *to; } map[] = {
+        { TC_TEXT, &l->text }, { TC_MUTED, &l->muted }, { TC_FAINT, &l->faint }, { TC_ON_ACCENT, &l->on_accent },
+        { TC_WINDOW, &l->window }, { TC_CHROME, &l->chrome }, { TC_BAR, &l->bar }, { TC_PANEL, &l->panel },
+        { TC_SIDE, &l->side }, { TC_FIELD, &l->field }, { TC_FIELD_BORDER, &l->field_border },
+        { TC_HAIRLINE, &l->hairline }, { TC_HOVER, &l->hover }, { TC_PRESS, &l->press }, { TC_SEL, &l->sel },
+        { TC_SEL_HOVER, &l->sel_hover }, { TC_SEL_BORDER, &l->sel_border }, { TC_CARD, &l->card },
+        { TC_CARD_HOVER, &l->card_hover }, { TC_CARD_BORDER, &l->card_border }, { TC_ACCENT_SOFT, &l->accent_soft },
+        { TC_RAIL, &l->rail }, { TC_TRACK, &l->track }, { TC_DANGER, &l->danger }, { TC_WARN, &l->warn },
+        { TC_GOOD, &l->good }, { TC_GLASS, &l->glass_panel.tint }, { TC_MENU, &l->glass_menu.tint },
+        { TC_SEARCH_GLOW, &l->search_glow }, { TC_SEL_GLOW, &l->sel_glow }, { TC_DESKTOP, &l->hue[0] },
+        { TC_DOWNLOADS, &l->hue[1] }, { TC_DOCUMENTS, &l->hue[2] }, { TC_PICTURES, &l->hue[3] },
+        { TC_MUSIC, &l->hue[4] }, { TC_VIDEOS, &l->hue[5] },
+    };
+    for (int i = 0; i < (int)countof(map); i++) if ((c = theme_colour(t, map[i].id, l->dark)) != NULL) *map[i].to = of(*c);
+    struct { ThemeNumberId id; float *to; } sizes[] = {
+        { TN_RADIUS, &l->radius }, { TN_R_CARD, &l->r_card }, { TN_R_CONTROL, &l->r_control }, { TN_R_CHIP, &l->r_chip },
+        { TN_ROW, &l->row_h }, { TN_SIDE_ROW, &l->side_row_h }, { TN_FONT, &l->font }, { TN_CAPTION, &l->caption },
+        { TN_TITLE, &l->title },
+    };
+    for (int i = 0; i < (int)countof(sizes); i++) if (t->has_num[sizes[i].id]) *sizes[i].to = t->num[sizes[i].id];
+    if (l->liquid && l->radius < 1 && t->has_num[TN_RADIUS]) l->radius = 1;   /* Bare reads 0 as "not set" */
+    if (t->has_num[TN_SHADOW]) l->float_shadow.color.a = (uint8_t)fminf(255, l->float_shadow.color.a * t->num[TN_SHADOW]);
+    if (!app.opaque_glass) {
+        BareGlass *all[] = { &l->glass_panel, &l->glass_window, &l->glass_bar, &l->glass_menu };
+        for (int i = 0; i < 4; i++) {
+            if (t->has_num[TN_BLUR]) all[i]->blur = t->num[TN_BLUR] > 0 ? t->num[TN_BLUR] : BARE_ZERO;
+            if (t->has_num[TN_REFRACTION]) all[i]->refraction = t->num[TN_REFRACTION] > 0 ? t->num[TN_REFRACTION] : BARE_ZERO;
+            if (t->has_num[TN_DISPERSION]) all[i]->dispersion = t->num[TN_DISPERSION] > 0 ? t->num[TN_DISPERSION] : BARE_ZERO;
+            if (t->has_num[TN_SHINE]) all[i]->shine = t->num[TN_SHINE];
+        }
+    }
+    if (t->has_gradient) for (int i = 0; i < 4; i++) l->gradient[i] = of(t->gradient[i]);
+}
+
+/* The fonts of the theme. A font stays in memory after its first use. */
+static BareFont theme_font(const char *file) {
+    static struct { char file[64]; BareFont font; } cache[8];
+    static int n;
+    if (!file[0]) return 0;
+    for (int i = 0; i < n; i++) if (!strcmp(cache[i].file, file)) return cache[i].font;
+    if (n == (int)countof(cache)) return 0;
+    wchar_t w[64];
+    w_from_u8(w, 64, file, -1);
+    snprintf(cache[n].file, sizeof cache[n].file, "%s", file);
+    return cache[n++].font = app_load_system_font(w, NULL, NULL);
+}
+
 void look_update(void) {
+    static BareFont inter, inter_display;
+    static bool know_fonts;
+    if (!know_fonts && app.icons) { know_fonts = true; inter = app.font; inter_display = app.display; }
+    if (know_fonts) {
+        const Theme *t = app.high_contrast ? NULL : look_theme();
+        BareFont f = t ? theme_font(t->text_font) : 0, d = t ? theme_font(t->display_font) : 0;
+        app.font = f ? f : inter;
+        app.display = d ? d : inter_display;
+    }
+    L = look_build(app.appear, look_theme());
+    bare_background(L.window);
+    {   /* Text fields take the theme's body text: Conqueror's font and size, not Bare's 16 px default, so a field's
+         * text matches the labels around it. The selection in a field is the accent. */
+        BareTheme th = *bare_theme_dark();
+        th.body = (BareTextStyle){ .font = app.font, .size = L.font, .color = L.text };
+        th.selection = with_alpha(L.accent, L.dark ? 110 : 80);
+        bare_set_theme(&th);
+    }
+    look_focus_ring(false);
+}
+
+Look look_build(Appearance style, const Theme *theme) {
     Look l;
     memset(&l, 0, sizeof l);
-    l.nexus = app.appear == APPEAR_NEXUS && !app.high_contrast;
-    l.liquid = (app.appear == APPEAR_LIQUID || l.nexus) && !app.high_contrast;
-    l.dark = l.nexus || app.dark;
+    if (app.high_contrast) theme = NULL;
+    const Theme *nexus = style == APPEAR_NEXUS && !app.high_contrast ? ui_theme_builtin("nexus") : NULL;
+    for (int i = 0; i < TP_COUNT; i++) l.part[i] = part_of(style, theme, (ThemePartId)i);
+    l.liquid = style != APPEAR_NORMAL && !app.high_contrast;
+    ThemeMode mode = theme && theme->mode != THEME_MODE_ANY ? theme->mode : nexus ? nexus->mode : THEME_MODE_ANY;
+    l.dark = mode == THEME_MODE_ANY ? app.dark : mode == THEME_MODE_DARK;
     BareColor accent = shell_accent();
 
     if (l.liquid) {
@@ -283,41 +398,24 @@ void look_update(void) {
             l.track = mix(shell_contrast()->window, l.text, 0.25f);
         }
     }
-    if (l.nexus) {
-        l.window = rgba(9, 14, 23, 255);
-        l.panel = rgba(10, 16, 25, 222);
-        l.side = rgba(23, 33, 45, 242);
-        l.field = rgba(37, 47, 64, 234);
-        l.field_border = rgba(175, 143, 255, 225);
-        l.accent = l.rail = l.sel_border = rgba(104, 227, 254, 255);
-        l.sel = rgba(43, 92, 117, 200);
-        l.sel_hover = rgba(54, 105, 134, 210);
-        l.accent_soft = rgba(112, 185, 254, 48);
-        l.hairline = l.card_border = rgba(158, 196, 225, 56);
-        l.card = rgba(36, 48, 62, 219);
-        l.muted = rgba(190, 209, 225, 255);
-        l.faint = rgba(151, 172, 194, 255);
-        l.radius = 14;
+    if (l.liquid && l.part[TP_BACKDROP] != 0) {   /* the desktop is not behind the panels: they are flat */
         l.glass_panel = l.glass_bar = l.glass_knob = (BareGlass){ 0 };
-        l.glass_menu.tint = rgba(19, 28, 42, 235);
-        l.float_shadow = (BareShadow){ 0, 7, 24, 0, rgba(0, 0, 0, 88) };
-    }
+        l.text_shadow = (BareShadow){ 0 };
+        l.float_shadow = (BareShadow){ 0, 7, 24, 0, rgba(0, 0, 0, l.dark ? 88 : 40) };
+        l.panel = l.dark ? rgba(20, 23, 32, 240) : rgba(255, 255, 255, 240);
+        l.side = l.panel;
+    } else if (l.liquid) l.side = l.panel;
+    if (nexus) apply_theme(&l, nexus);
+    if (theme) apply_theme(&l, theme);
     bool calm = app.reduced_motion;
-    l.fast = calm ? BARE_INSTANT : BARE_EASE(0.12f, BARE_EASE_OUT);
-    l.ui = calm ? BARE_INSTANT : BARE_SPRING(0.18f, 0.86f);
-    l.panel_anim = calm ? BARE_INSTANT : BARE_SPRING(0.22f, 0.9f);
-    l.slide = calm ? BARE_INSTANT : BARE_SPRING(0.2f, 0.78f);
-    L = l;
-    bare_background(L.window);
-    {   /* Text fields take the theme's body text: Conqueror's font and size, not Bare's 16 px default, so a field's
-         * text matches the labels around it. The selection in a field is the accent. */
-        BareTheme th = *bare_theme_dark();
-        th.body = (BareTextStyle){ .font = app.font, .size = L.font, .color = L.text };
-        th.selection = with_alpha(L.accent, L.dark ? 110 : 80);
-        bare_set_theme(&th);
-    }
-    look_focus_ring(false);
+    float slow = theme && theme->has_num[TN_SPEED] ? 1 / theme->num[TN_SPEED] : 1;
+    l.fast = calm ? BARE_INSTANT : BARE_EASE(0.12f * slow, BARE_EASE_OUT);
+    l.ui = calm ? BARE_INSTANT : BARE_SPRING(0.18f * slow, 0.86f);
+    l.panel_anim = calm ? BARE_INSTANT : BARE_SPRING(0.22f * slow, 0.9f);
+    l.slide = calm ? BARE_INSTANT : BARE_SPRING(0.2f * slow, 0.78f);
+    return l;
 }
+
 
 /* The focus ring: always in high contrast, else for the keyboard only. field: the focused element is a text field
  * whose box already shows focus with an accent border, so a second ring inside it is left out (not in high
@@ -382,6 +480,8 @@ BareTextStyle ui_text(float size, BareColor color) {
 
 BareState ui_icon(uint32_t cp, float size, BareColor color) {
     char s[5];
+    for (int i = 0; has_custom && !app.high_contrast && i < custom.icons; i++)
+        if (custom.icon[i].from == cp) { cp = custom.icon[i].to; break; }
     utf8(cp, s);
     return bare_text(s, .font = app.icons, .size = size, .color = color, .line_height = 1.0f, .nowrap = true,
                      .shadow = L.liquid ? L.text_shadow : (BareShadow){ 0 });

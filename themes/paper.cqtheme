@@ -1,0 +1,28 @@
+{
+  "conqueror_theme": 1,
+  "id": "paper",
+  "name": "Paper",
+  "author": "Conqueror",
+  "version": "1.0",
+  "description": "Warm white surfaces, dark ink and a rust accent, in the layout of Normal.",
+  "base": "normal",
+  "mode": "light",
+  "colors": {
+    "text": "#2B2622",
+    "muted": "#5F564E",
+    "faint": "#7A7067",
+    "accent": "#A8431F",
+    "window": "#F1EBE1",
+    "tab_strip": "#E8E0D3",
+    "toolbar": "#F7F2EA",
+    "panel": "#FDFAF4",
+    "sidebar": "#F7F2EA",
+    "field": "#FFFEFB",
+    "field_border": "#D9CFC0",
+    "line": "#DDD3C4",
+    "selection": "#F3DDD0",
+    "selection_hover": "#EED0BF",
+    "card": "#FFFEFB"
+  },
+  "sizes": { "row_height": 32, "text_size": 13, "card_radius": 8, "control_radius": 6 }
+}

@@ -22,4 +22,11 @@ void nexus_emblem_place(int w, int h, float *x, float *y, float *size);
 /* The space between the left edge of the picture and the folder, as a part of w. */
 float nexus_folder_inset(int w, int h);
 
+/* A graph of one or two lines (b can be NULL) with n points each, from left to right. The top is the largest value, or
+ * least when all values are lower. A light fill is below each line. Straight alpha. */
+void nexus_graph_pixels(uint8_t *rgba, int w, int h, const float *a, const float *b, int n, float least,
+                        const uint8_t ink_a[3], const uint8_t ink_b[3]);
+/* A panel with round corners whose top and bottom edges rise to the right, by slope pixels. */
+void nexus_panel_pixels(uint8_t *rgba, int w, int h, float slope, float radius, float line, const uint8_t fill[4], const uint8_t edge[4]);
+
 #endif

@@ -244,7 +244,7 @@ static void close_tool_user(void) {
         Tab *t = app_tab_by_uid(tab_id);
         if (t && t->mode == VIEW_TREE) {
             t->tree_bypass = false;
-            views_set_mode(t, app.appear == APPEAR_NEXUS ? VIEW_TILES : VIEW_DETAILS);
+            views_set_mode(t, look_part(TP_TILES) == 1 ? VIEW_TILES : VIEW_DETAILS);
         }
     }
 }

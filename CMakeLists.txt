@@ -180,6 +180,8 @@ add_library(splorer_core STATIC
     src/cleanmap.c
     src/pickmsg.c
     src/nexus_art.c
+    src/theme.c
+    src/cardfacts.c
     src/recover.c
     src/workspace.c
     src/plugins.c
@@ -248,6 +250,8 @@ add_executable(Conqueror WIN32
     src/ui_safety.c
     src/ui_workspace.c
     src/ui_plugins.c
+    src/ui_theme.c
+    src/ui_nexus.c
     src/ui_rules.c
     src/ui_coder.c
     src/ui_coder_find.c
@@ -352,6 +356,8 @@ endif()
 include(cmake/vis.cmake)
 # Cover art from the internet for the player and the file list.
 include(cmake/covers.cmake)
+include(cmake/themes.cmake)
+target_include_directories(Conqueror PRIVATE ${CMAKE_BINARY_DIR}/generated)
 
 # ripgrep (MIT or Unlicense) for searching inside files: Conqueror runs rg.exe from beside Conqueror.exe, and the
 # installer ships it with its license files. By default CMake fetches ripgrep's official Windows release, checked
@@ -521,7 +527,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr cliargs fs search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable side_tree clean cleanmap clean_run nexus_art pickmsg dialogs)
+foreach(name addr cliargs fs search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
@@ -530,6 +536,8 @@ endforeach()
 add_executable(dialog_host tests/dialog_host.c)   # the native app of tools/test_dialogs.ps1
 target_link_libraries(dialog_host PRIVATE ole32 shell32 comdlg32 uuid)
 target_compile_definitions(dialog_host PRIVATE UNICODE _UNICODE)
+target_include_directories(test_theme PRIVATE ${CMAKE_BINARY_DIR}/generated)
+target_compile_definitions(test_theme PRIVATE "THEME_SCHEMA=\"${CMAKE_SOURCE_DIR}/docs/theme-sdk/theme.schema.json\"")
 target_compile_definitions(test_dialogs PRIVATE "DIALOG_VERSION=L\"${PROJECT_VERSION}\"")
 add_dependencies(test_dialogs ConquerorDialog)   # the test loads the DLL, and it is also the picker of the DLL
 add_dependencies(test_recover ConquerorAdmin)   # the test runs the elevated helper as a normal process

@@ -18,6 +18,7 @@
 #include "ui_timeline.h"
 #include "ui_fm.h"
 #include "portable.h"
+#include "ui_theme.h"
 
 typedef enum Section { S_APPEARANCE, S_LAYOUT, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_CLEAN, S_COUNT } Section;
 
@@ -136,16 +137,12 @@ static bool player_offer_on(void) {
 
 static void appearance(void) {
     heading("Appearance");
+    ui_theme_page();
     CARD() {
-        static const char *const styles[] = { "Liquid", "Normal", "Nexus" };
-        int s = choice("set_style", "Style", "Nexus uses a dark workspace with colour-coded folders.",
-                       styles, 3, (int)app.appear);
-        static const int actions[] = { UC_LIQUID, UC_NORMAL, UC_NEXUS };
-        if (s >= 0) ui_cmd(actions[s], active_tab());
-        divider();
         static const char *const themes[] = { "Follow Windows", "Dark", "Light" };
         int cur = app.follow_system_theme ? 0 : app.dark ? 1 : 2;
-        int th = choice("set_theme", "Theme", L.nexus ? "Applies to Liquid and Normal." : NULL, themes, 3, cur);
+        int th = choice("set_theme", "Dark or light", look_theme() && look_theme()->mode != THEME_MODE_ANY ? "The theme in use has one mode only."
+                        : !look_theme() && app.appear == APPEAR_NEXUS ? "Nexus is always dark." : NULL, themes, 3, cur);
         if (th == 0) { app.follow_system_theme = true; app.dark = shell_dark_mode(); look_update(); }
         else if (th > 0) { app.follow_system_theme = false; app.dark = th == 1; look_update(); }
         divider();
@@ -175,7 +172,7 @@ static void appearance(void) {
     }
     group_label("Liquid glass");
     CARD() {
-        bool liquid = app.appear == APPEAR_LIQUID;
+        bool liquid = L.liquid && L.part[TP_BACKDROP] == 0;
         static const char *const glass[] = { "Frosted", "Clear", "Opaque" };
         int g = choice("set_glass", "Glass",
                        !liquid ? "Only used by the Liquid style."

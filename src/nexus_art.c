@@ -151,3 +151,56 @@ int nexus_name_colour(const char *name) {
     for (const char *p = name; *p; p++) h = (h ^ (uint32_t)tolower((unsigned char)*p)) * 16777619u;
     return (int)((h ^ (h >> 15)) % NEXUS_COLOURS);
 }
+
+/* ---- graph and panel ---- */
+
+static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+static void lay(uint8_t *p, const uint8_t c[3], float a) {   /* over what is there, straight alpha */
+    float under = p[3] / 255.0f, out = a + under * (1 - a);
+    if (out <= 0) return;
+    for (int i = 0; i < 3; i++) p[i] = (uint8_t)((c[i] * a + p[i] * under * (1 - a)) / out + 0.5f);
+    p[3] = (uint8_t)(out * 255 + 0.5f);
+}
+
+void nexus_graph_pixels(uint8_t *px, int w, int h, const float *a, const float *b, int n, float least,
+                        const uint8_t ink_a[3], const uint8_t ink_b[3]) {
+    memset(px, 0, (size_t)w * (size_t)h * 4);
+    if (n < 2 || w < 8 || h < 8) return;
+    float top = least;
+    for (int i = 0; i < n; i++) { if (a[i] > top) top = a[i]; if (b && b[i] > top) top = b[i]; }
+    float thick = h / 34.0f < 1 ? 1 : h / 34.0f, pad = thick + 1, usable = h - 2 * pad;
+    for (int s = b ? 1 : 0; s >= 0; s--) {
+        const float *v = s ? b : a;
+        const uint8_t *ink = s ? ink_b : ink_a;
+        for (int x = 0; x < w; x++) {
+            float at = (float)x / (w - 1) * (n - 1);
+            int i = (int)at;
+            if (i > n - 2) i = n - 2;
+            float f = at - i, e = f * f * (3 - 2 * f);       /* no overshoot below zero */
+            float y = h - pad - (top > 0 ? (v[i] + (v[i + 1] - v[i]) * e) / top : 0) * usable;
+            float slope = (top > 0 ? (v[i + 1] - v[i]) / top : 0) * usable * 6 * f * (1 - f) * (n - 1) / w;
+            float reach = thick * sqrtf(1 + slope * slope);    /* a steep line keeps its width */
+            for (int k = 0; k < h; k++) {
+                uint8_t *p = px + ((size_t)k * w + x) * 4;
+                if (k > y) lay(p, ink, 0.20f * (1 - (k - y) / (h - y + 1)));
+                lay(p, ink, clamp01(reach / 2 + 0.5f - fabsf(k + 0.5f - y)));
+            }
+        }
+    }
+}
+
+void nexus_panel_pixels(uint8_t *px, int w, int h, float slope, float radius, float line, const uint8_t fill[4], const uint8_t edge[4]) {
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        float up = slope * (1 - (x + 0.5f) / w);               /* 0 at the right edge */
+        float top = up, bottom = h - up;                       /* both edges go in at the left */
+        float qx = fabsf(x + 0.5f - w / 2.0f) - (w / 2.0f - radius), cy = (top + bottom) / 2;
+        float qy = fabsf(y + 0.5f - cy) - ((bottom - top) / 2 - radius);
+        float ax = qx > 0 ? qx : 0, ay = qy > 0 ? qy : 0, inside = qx > qy ? qx : qy;
+        float d = sqrtf(ax * ax + ay * ay) + (inside < 0 ? inside : 0) - radius;
+        uint8_t *p = px + ((size_t)y * w + x) * 4;
+        p[0] = p[1] = p[2] = p[3] = 0;
+        lay(p, fill, clamp01(0.5f - d) * fill[3] / 255.0f);
+        lay(p, edge, clamp01(0.5f - d) * clamp01(d + line + 0.5f) * edge[3] / 255.0f);
+    }
+}

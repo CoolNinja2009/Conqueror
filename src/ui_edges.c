@@ -88,12 +88,15 @@ static void save(UiEdge e) {
     db_set_float(defs[e].key, E.now[e]);
 }
 
+/* A theme can put the navigation pane on the right: then its edge is at its left. */
+static float side_of(UiEdge e) { return e == UI_EDGE_SIDEBAR && L.part[TP_SIDEBAR] == 1 ? -1 : defs[e].side; }
+
 /* The x of the edge, in window pixels. */
 static float edge_x(UiEdge e) {
     BareRect r = E.rect[e];
     float g = E.gap[e] / 2;
     if (e == UI_EDGE_SPLIT) return r.x + (r.w - E.gap[e]) * ui_edge_w(e) + g;
-    return defs[e].side > 0 ? r.x + r.w + g : r.x - g;
+    return side_of(e) > 0 ? r.x + r.w + g : r.x - g;
 }
 
 static void grip(UiEdge e) {
@@ -125,7 +128,7 @@ static void grip(UiEdge e) {
                 E.drag_x = m.x;
                 E.drag_w = ui_edge_w(e) * span;
             }
-            float w = E.drag_w + (m.x - E.drag_x) * defs[e].side;
+            float w = E.drag_w + (m.x - E.drag_x) * side_of(e);
             if (e == UI_EDGE_SPLIT) w = span > 0 ? w / span : 0.5f;
             w = clamp_w(e, w);
             if (w != ui_edge_w(e)) E.now[e] = w;

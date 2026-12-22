@@ -9,6 +9,7 @@
 #include "icons.h"
 #include "ui_tags.h"
 #include "ui_git.h"
+#include "ui_nexus.h"
 #include "db.h"
 #include "rpath.h"
 #include "side_tree.h"
@@ -179,7 +180,7 @@ static bool item(const Item *it, int index, bool selected) {
             if (it->pinned) ui_ctx_pin(it->path);
             else ui_ctx_path(it->path, true);
         }
-        if (L.nexus && it->used >= 0 && it->path && it->path[0] >= L'A' && it->path[0] <= L'Z') {
+        if ((L.part[TP_DRIVES] == 1) && it->used >= 0 && it->path && it->path[0] >= L'A' && it->path[0] <= L'Z') {
             int used = (int)(it->used * 100 + 0.5f);
             bare_box(.width = 22, .height = 22, .image = orbit_ring(it->path[0] - L'A' + 1, used));
         } else if (it->image) bare_box(.width = 18, .height = 18, .image = it->image);
@@ -197,7 +198,7 @@ static bool item(const Item *it, int index, bool selected) {
                               .color = it->used > 0.85f ? ui_fill_color(it->used) : L.faint, .shadow = L.text_shadow);
                 }
             }
-            if (L.liquid && !L.nexus && it->used >= 0) {   /* how full the drive is, at a glance: a hairline meter */
+            if (L.liquid && !(L.part[TP_DRIVES] == 1) && it->used >= 0) {   /* how full the drive is, at a glance: a hairline meter */
                 BareColor fill = ui_fill_color(it->used);
                 bare_row(.width = BARE_GROW, .height = 2, .radius = 1, .color = L.track) {
                     bare_box(.width = BARE_PERCENT(it->used * 100), .height = 2, .radius = 1, .color = fill);
@@ -256,8 +257,12 @@ static void tree_rows(const wchar_t *path, int depth, Tab *t, bool can_select) {
 static BareImage orbit_ring(int slot, int used) {
     static BareImage rings[27];
     static int previous[27];
+    static BareColor ink[27][2];
+    BareColor from = L.hue[5], to = L.accent;   /* the ring goes from the violet of the theme to its accent */
     BareImage ring = rings[slot];
-    if (ring && previous[slot] == used) return ring;
+    if (ring && previous[slot] == used && !memcmp(ink[slot], (BareColor[2]){ from, to }, sizeof ink[0])) return ring;
+    ink[slot][0] = from;
+    ink[slot][1] = to;
     static BareColor px[192][192];
     for (int y = 0; y < 192; y++) for (int x = 0; x < 192; x++) {
         float u = x - 95.5f, v = y - 95.5f;
@@ -265,7 +270,8 @@ static BareImage orbit_ring(int slot, int used) {
         float a = atan2f(u, -v) / 6.2831853f;
         if (a < 0) a += 1;
         bool lit = a * 100 < used;
-        BareColor c = lit ? BARE_RGB(178 - 100*a, 137 + 108*a, 255) : BARE_RGB(55, 71, 88);
+        BareColor c = lit ? BARE_RGB((int)(from.r + (to.r - from.r) * a), (int)(from.g + (to.g - from.g) * a), (int)(from.b + (to.b - from.b) * a))
+                          : L.dark ? BARE_RGB(55, 71, 88) : BARE_RGB(205, 212, 220);
         c.a = d <= 5 ? 255 : d < 6 ? (uint8_t)((6-d)*255) : lit && d < 12 ? (uint8_t)((12-d)*7) : 0;
         px[y][x] = c;
     }
@@ -278,7 +284,8 @@ static BareImage orbit_ring(int slot, int used) {
 
 static void nexus_storage(Tab *t, Drive *drives, int dn) {
     if (!t || t->kind != LOC_DIR || !t->path) return;
-    bare_row(.width = BARE_GROW, .height = 42, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 4) {
+    if (ui_rail_visible()) bare_box(.height = 8);
+    else bare_row(.width = BARE_GROW, .height = 42, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 4) {
         if (ui_icon_button(BARE_ID("nx_home"), IC_HOME, true, "Home").clicked) ui_cmd(UC_GO_HOME, t);
         if (ui_icon_button(BARE_ID("nx_spaces"), IC_TILES, true, "Workspaces").clicked) ui_cmd(UC_WS_SHOW, t);
         if (ui_icon_button(BARE_ID("nx_net"), IC_NETWORK, true, "Conqueror network").clicked) ui_cmd(UC_NET, t);
@@ -303,6 +310,7 @@ static void nexus_storage(Tab *t, Drive *drives, int dn) {
                 }
             }
             bare_text(d->label, .font = app.font, .size = 12, .color = L.text, .nowrap = true, .ellipsis = true);
+            ui_drive_graph(d->root[0], ui_edge_w(UI_EDGE_SIDEBAR) - 52);
         }
         break;
     }
@@ -314,7 +322,7 @@ static void nexus_storage(Tab *t, Drive *drives, int dn) {
             revision = tags_revision();
             count = tags_all(names, NULL, 4);
         }
-        if (count) bare_text("Filter tags", .font = app.font, .size = 12, .color = L.muted);
+        if (count) bare_row(.pad = { 10, 0, 4, 10 }) bare_text("Filter tags", .font = app.font, .size = 12, .color = L.muted);
         for (int i = 0; i < count; i++) {
             char term[96], label[96];
             snprintf(term, sizeof term, strchr(names[i], ' ') ? "tag:\"%s\"" : "tag:%s", names[i]);
@@ -334,7 +342,7 @@ static void nexus_storage(Tab *t, Drive *drives, int dn) {
 bool ui_sidebar_visible(void) {
     if (!app.sidebar || app.win.x < 820) return false;
     /* Leave enough space for the address field when Inspect is open. */
-    if (L.nexus && (app.preview || app.details) && app.win.x >= 900 && !ui_coder_shown() &&
+    if (L.part[TP_HEADER] == 1 && (app.preview || app.details) && app.win.x >= 900 && !ui_coder_shown() &&
         !ui_vedit_shown() && !ui_download_shown() && (!ui_tools_shown() || ui_tools_map_shown()))
         return app.win.x >= 1080;
     return true;
@@ -399,12 +407,12 @@ void ui_sidebar(void) {
     bool more_below = false;   /* the list runs past the foot of the pane */
     bare_column(.id = BARE_ID("sidebar"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
                 .radius = L.radius, .glass = L.liquid && show ? L.glass_panel : (BareGlass){ 0 },
-                .color = L.liquid ? (show ? (L.nexus ? L.side : L.panel) : BARE_CLEAR) : L.side,
+                .color = L.liquid ? (show ? L.side : BARE_CLEAR) : L.side,
                 .border = L.liquid && show ? 1.0f : 0, .border_color = L.hairline,
                 .shadow = L.liquid && show ? L.float_shadow : (BareShadow){ 0 },
                 .animate = L.panel_anim, .animate_layout = ui_edge_anim(UI_EDGE_SIDEBAR, L.panel_anim)) {
         if (show) ui_edge_panel(UI_EDGE_SIDEBAR, bare_this().rect, L.liquid ? 10.0f : 0);
-        if (L.liquid && !L.nexus) {
+        if (L.liquid && L.part[TP_BRAND] == 0) {
             /* The wordmark: the tile and the name in capitals on a plate, the same width as the selection pills
              * below. The tile's centre lines up with the nav icons, and the name with their labels, so the header
              * and the list share one grid. Like the tab strip beside it, it drags the window. */
@@ -448,7 +456,7 @@ void ui_sidebar(void) {
             more_below = item_rects[last].h > 0 && item_rects[last].y + item_rects[last].h > col.y + col.h + 1;
             ui_nav_reveal(NAV_SIDE, BARE_ID("side_scroll"));
             ui_dnd_clip(col);
-            if (L.nexus && show) nexus_storage(t, drives, dn);
+            if ((L.part[TP_DRIVES] == 1) && show) nexus_storage(t, drives, dn);
             /* the selection surface, behind the items: it slides when the location changes */
             if (use_tree || (sel >= 0 && item_rects[sel].w > 0)) {
                 BareRect r = use_tree ? tree_rect : item_rects[sel];

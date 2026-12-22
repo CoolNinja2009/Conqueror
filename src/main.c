@@ -26,6 +26,9 @@
 #include "ui_workspace.h"
 #include "ui_plugins.h"
 #include "portable.h"
+#include "ui_theme.h"
+#include "ui_nexus.h"
+#include "cardfacts.h"
 #include "git.h"
 
 #include <stdarg.h>
@@ -718,6 +721,7 @@ void settings_load(void) {
     if (db_get_text("motion", v, sizeof v))
         app.motion = !strcmp(v, "full") ? MOTION_FULL : !strcmp(v, "reduced") ? MOTION_REDUCED : MOTION_SYSTEM;
     app.reduced_motion = app_reduced_motion();
+    ui_theme_load();
     app.show_hidden = db_get_bool("hidden_items", app.show_hidden);
     app.show_ext = db_get_bool("file_extensions", true);
     app.col_hidden = (uint32_t)db_get_int("columns.hidden", 0);
@@ -725,7 +729,7 @@ void settings_load(void) {
     if (app.icon_size < ICONS_MEDIUM || app.icon_size > ICONS_EXTRA_LARGE) app.icon_size = ICONS_LARGE;
     app.check_boxes = db_get_bool("item_checkboxes", false);
     ui_files_load_columns();
-    app.preview = app.appear == APPEAR_NEXUS ? db_get_bool("nexus_inspect", true) : db_get_bool("preview_pane", app.preview);
+    app.preview = look_part(TP_PREVIEW) == 1 ? db_get_bool("nexus_inspect", true) : db_get_bool("preview_pane", app.preview);
     app.details = db_get_bool("details_pane", app.details) && !app.preview;
     app.sidebar = db_get_bool("navigation_pane", app.sidebar);
     app.restore_session = db_get_bool("restore_session", app.restore_session);
@@ -762,7 +766,7 @@ void settings_save(void) {
     if (s.motion != saved.motion)
         db_set_text("motion", s.motion == MOTION_FULL ? "full" : s.motion == MOTION_REDUCED ? "reduced" : "system");
     if (s.show_hidden != saved.show_hidden) db_set_bool("hidden_items", s.show_hidden);
-    if (s.preview != saved.preview) db_set_bool(s.appear == APPEAR_NEXUS ? "nexus_inspect" : "preview_pane", s.preview);
+    if (s.preview != saved.preview) db_set_bool(look_part(TP_PREVIEW) == 1 ? "nexus_inspect" : "preview_pane", s.preview);
     if (s.details != saved.details) db_set_bool("details_pane", s.details);
     if (s.sidebar != saved.sidebar) db_set_bool("navigation_pane", s.sidebar);
     if (s.restore != saved.restore) db_set_bool("restore_session", s.restore);
@@ -859,13 +863,14 @@ static void frame(void) {
     bare_window_guard_close(ui_coder_unsaved() > 0 || ui_vedit_dirty() || ui_vedit_exporting());
     if (bare_window_close_asked()) ui_vedit_window_close();
     shortcuts();
+    ui_theme_frame();
     update_title();
     settings_save();
     session_save(false);
     pins_follow_places();
     /* Liquid's glass: live (out of screenshots, follows everything behind at once) or resting (in screenshots,
      * a quick look every 2 s and when windows behind move). Normal captures nothing at all. */
-    bool behind = L.liquid && !L.nexus && !app.opaque_glass;   /* opaque surfaces: the desktop isn't read at all */
+    bool behind = L.liquid && L.part[TP_BACKDROP] == 0 && !app.opaque_glass;   /* opaque surfaces: the desktop isn't read at all */
     bare_window_backdrop_mode(!behind ? BARE_BACKDROP_OFF : app.live_glass ? BARE_BACKDROP_LIVE : BARE_BACKDROP_RESTING,
                               2.0f);
     app.backdrop = behind ? bare_window_backdrop() : 0;
@@ -874,7 +879,7 @@ static void frame(void) {
                .image = app.backdrop, .color = L.liquid ? (app.backdrop ? BARE_CLEAR : L.window) : L.window,
                .text_color = L.text) {
         if (behind && !app.backdrop) ui_backdrop();
-        if (L.nexus) ui_backdrop();
+        if (L.liquid && L.part[TP_BACKDROP] != 0) ui_backdrop();
         else if (L.liquid)
             bare_box(.id = BARE_ID("window_glass"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
                      .glass = L.glass_window, .passthrough = true, .animate = L.panel_anim);
@@ -882,7 +887,7 @@ static void frame(void) {
             /* Liquid: the navigation pane runs the window's height; tabs sit over the folder they show,
              * whose panel carries its own header and dock. */
             bare_row(.width = BARE_GROW, .height = BARE_GROW, .padding = 10, .gap = 10) {
-                ui_sidebar();
+                if (L.part[TP_SIDEBAR] == 0) { ui_sidebar(); ui_rail(); }
                 bare_column(.width = BARE_GROW, .height = BARE_GROW, .gap = 8) {
                     ui_titlebar();
                     bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = 10) {
@@ -890,6 +895,7 @@ static void frame(void) {
                         ui_preview();
                     }
                 }
+                if (L.part[TP_SIDEBAR] == 1) { ui_rail(); ui_sidebar(); }
             }
         } else {
             /* Normal: Explorer's arrangement, top to bottom. */
@@ -898,9 +904,10 @@ static void frame(void) {
                 ui_toolbar();
                 ui_commandbar();
                 bare_row(.width = BARE_GROW, .height = BARE_GROW) {
-                    ui_sidebar();
+                    if (L.part[TP_SIDEBAR] == 0) ui_sidebar();
                     ui_main();
                     ui_preview();
+                    if (L.part[TP_SIDEBAR] == 1) ui_sidebar();
                 }
             }
         }
@@ -933,6 +940,12 @@ static void mark(const char *name) {
 
 int main(void) {
     mark("main");
+    {   /* Conqueror --check-theme <file>: the report of a theme author, on standard output */
+        int n = 0;
+        wchar_t **args = plat_args(&n);
+        if (args && n == 3 && !wcscmp(args[1], L"--check-theme")) return ui_theme_check_file(args[2]);
+        if (args) plat_args_free(args);
+    }
     if (!picker_parse()) return 2;
     if (picker_active()) saving = false;
     portable_apply();               /* portable mode: the state folder next to the program, before Bare and db_open */
@@ -968,6 +981,7 @@ int main(void) {
     tags_load();
     sizes_load(app_wake);
     treecache_load(app_wake);
+    cardfacts_set_wake(app_wake);
     mark("loads");
     ui_commands_init();
     if (!picker_active()) {
@@ -989,7 +1003,12 @@ int main(void) {
     if (appear && appear[0]) {
         saving = false;             /* a forced look is for this run only, never saved over the user's choice */
         app.appear = strstr(appear, "normal") ? APPEAR_NORMAL : strstr(appear, "nexus") ? APPEAR_NEXUS : APPEAR_LIQUID;
-        if (app.appear == APPEAR_NEXUS && !app.details) app.preview = db_get_bool("nexus_inspect", true);
+        if (!strncmp(appear, "theme-", 6)) {   /* theme-ember: a theme of themes/ */
+            const Theme *t = ui_theme_builtin(appear + 6);
+            app.appear = APPEAR_LIQUID;
+            if (t) { look_set_theme(t); look_apply_pending(); }
+        }
+        if (look_part(TP_PREVIEW) == 1 && !app.details) app.preview = db_get_bool("nexus_inspect", true);
         if (strstr(appear, "light")) { app.dark = false; app.follow_system_theme = false; }
         if (strstr(appear, "dark")) { app.dark = true; app.follow_system_theme = false; }
     }
@@ -1085,6 +1104,7 @@ int main(void) {
     ui_arc_quit();                  /* stops archive jobs; their temporary files go */
     ui_download_stop();             /* the download threads take no more work; they end after ui_remote_quit */
     ui_tools_quit();                /* the tool worker stops (a sync that runs is cancelled) */
+    cardfacts_stop();
     treecache_free();               /* before db_close */
     ui_clean_quit();                /* a clean gets its pipe closed; at most 5 s of wait; ravager.exe is never killed then */
     ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */
@@ -1102,6 +1122,7 @@ int main(void) {
     doc_preview_clear();
 #endif
 
+    ui_theme_quit();
     db_close();                     /* writes whatever is still queued */
     shell_quit();
     clip_flush();

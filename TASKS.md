@@ -648,10 +648,12 @@ dependencies). No `unsafe` outside its Windows-API module.
 
 ### Milestone 15: Theme switcher and Theme SDK
 
-- [ ] `[claude]` The Appearance page (preview, import, apply, export, named variants, live switching that keeps tabs,
+- [~] `[claude]` The Appearance page (preview, import, apply, export, named variants, live switching that keeps tabs,
   selection, focus and jobs), the versioned theme package format with its schema, validation and last-working
   fallback, and the Theme SDK's component and command reference with starter themes.
-- [~] `[claude]` (Codex) **Nexus, the third built-in theme** (the user's reference: `docs/design/nexus-reference.webp`).
+  (2026-12-22: works, with 4 starter themes and `docs/theme-sdk/`. Not in it: component templates of an author, and themes for
+  ConquerorPlayer. The design is in `docs/plans/m15-themes.md`.)
+- [x] `[claude]` (Codex) **Nexus, the third built-in theme** (the user's reference: `docs/design/nexus-reference.webp`).
   Dark neon glass over a deep navy-to-teal backdrop. Tabs read as workspaces with an icon each; the breadcrumb is a
   line of glowing nodes; a large rounded search field with a violet outline. Left: a storage card (no heading, the owner removed it) (a ring
   gauge of the current drive, a read/write sparkline, other drives as small rings) above dynamic filter tag chips,
@@ -666,6 +668,7 @@ dependencies). No `unsafe` outside its Windows-API module.
   isn't there, the theme hides that control rather than showing a dead one.
   (2026-12-19, Codex: the owner requested Nexus before the SDK. The built-in style works now.
   See HANDOFF.md for the remaining work.)
+  (2026-12-22: done as a theme file, with the drive graph, icon rail, waveforms, archive cards, sloped Inspect and commit graph.)
 
 ### Milestone 16: Cleaner
 

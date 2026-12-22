@@ -45,4 +45,8 @@ bool plat_dir_read_ids(PlatFile *dir, void *buf, uint32_t size, bool restart);
 /* The items in buf after a read, one at a time. Set *pos to 0 after each read. False after the last item. */
 bool plat_dir_next_id(const void *buf, size_t *pos, PlatDirIdEntry *out);
 
+/* All bytes that the drive of a letter read and wrote since the PC started. False when the system does not count them
+ * (a network drive). A sleeping disk can block the call, so do not use it on the UI thread. */
+bool plat_drive_bytes(PlatChar letter, uint64_t *read, uint64_t *written);
+
 #endif

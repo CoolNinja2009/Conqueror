@@ -149,6 +149,13 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:sizes binary` | Shows sizes with 1 KB as 1,024 bytes, as Explorer does. |  |  |
 | `:appearance liquid` | Uses the Liquid appearance. |  |  |
 | `:appearance normal` | Uses the Normal appearance, as Explorer. |  |  |
+| `:appearance use <theme>` | Uses a theme by its name. |  |  |
+| `:appearance back` | Uses the appearance or the theme before the last change. |  |  |
+| `:appearance save <name>` | Saves the appearance with your changes as a theme. |  |  |
+| `:appearance import <file>` | Checks a theme file, copies it to your themes and uses it. |  |  |
+| `:appearance export` | Writes the theme in use as a file in Downloads. |  |  |
+| `:appearance try [file]` | Uses a theme file where it is and reads it again after each change. |  |  |
+| `:appearance folder` | Opens the folder with your themes. |  |  |
 | `:theme dark` | Uses the dark theme. |  |  |
 | `:theme light` | Uses the light theme. |  |  |
 | `:theme system` | Uses the theme of Windows. |  |  |

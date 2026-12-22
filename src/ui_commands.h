@@ -75,6 +75,7 @@ typedef enum UiCmd {
     /* safety and recovery (ui_safety.c) */
     UC_IN_USE, UC_VERSIONS, UC_RECYCLE, UC_RECYCLE_RESTORE, UC_RECYCLE_PURGE, UC_RECYCLE_EMPTY, UC_KEEP, UC_FREE,
     /* workspaces, plugins and portable mode (ui_workspace.c, ui_plugins.c; docs/plans/m14-workspaces.md) */
+    UC_THEME_USE, UC_THEME_TRY, UC_THEME_IMPORT, UC_THEME_EXPORT, UC_THEME_SAVE, UC_THEME_UNDO, UC_THEME_FOLDER,
     UC_WS_SAVE, UC_WS_OPEN, UC_WS_DELETE, UC_WS_SHOW,
     UC_PLUGIN_SHOW, UC_PLUGIN_REVIEW, UC_PLUGIN_OFF, UC_PLUGIN_RELOAD, UC_PLUGIN_FOLDER, UC_PLUGIN_NEW, UC_PORTABLE,
     /* windows */
