@@ -4,10 +4,18 @@
 
 #include "plat_base.h"
 
+/* The name of Conqueror's own folder in PLAT_FOLDER_LOCAL_APPDATA and PLAT_FOLDER_CACHE. */
+#ifdef _WIN32
+#define PLAT_APP_FOLDER L"Conqueror"
+#else
+#define PLAT_APP_FOLDER L"conqueror"
+#endif
+
 typedef enum PlatKnownFolder {
     PLAT_FOLDER_DESKTOP, PLAT_FOLDER_DOWNLOADS, PLAT_FOLDER_DOCUMENTS, PLAT_FOLDER_PICTURES, PLAT_FOLDER_MUSIC,
     PLAT_FOLDER_VIDEOS,
-    PLAT_FOLDER_LOCAL_APPDATA,      /* the user's data for this computer only (Windows: %LOCALAPPDATA%) */
+    PLAT_FOLDER_LOCAL_APPDATA,      /* the user's data for this computer only (Windows: %LOCALAPPDATA%, Linux: $XDG_STATE_HOME) */
+    PLAT_FOLDER_CACHE,              /* data that Conqueror can make again (Windows: %LOCALAPPDATA%, Linux: $XDG_CACHE_HOME) */
     PLAT_FOLDER_PROGRAM_FILES, PLAT_FOLDER_RECENT
 } PlatKnownFolder;
 enum {

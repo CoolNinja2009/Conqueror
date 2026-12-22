@@ -157,7 +157,12 @@ static void storage_card(const Drive *d, int dn, float w) {
                         bare_box(.width = sw * u * grow(0.1f + 0.05f * (float)i), .height = 10, .radius = 2.5f,
                                  .color = ui_fill_color(u));
                     }
-                    char letter[4] = { (char)d[i].root[0], 0 };
+                    char letter[8] = { (char)d[i].root[0], 0 };
+                    if (!d[i].root[1] || d[i].root[1] != L':') {        /* no drive letters: the first letter of the name */
+                        int bytes = 1;
+                        while (bytes < 5 && ((unsigned char)d[i].label[bytes] & 0xC0) == 0x80) bytes++;
+                        snprintf(letter, sizeof letter, "%.*s", bytes, d[i].label);
+                    }
                     if (sw >= 14)
                         bare_text(letter, .font = app.display, .size = 10.5f, .color = u > 0.85f ? ui_fill_color(u) : L.faint,
                                   .nowrap = true, .shadow = L.text_shadow);

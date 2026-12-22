@@ -10,6 +10,7 @@
 #include "vis.h"
 #include "../plat/plat.h"
 #include "../plat/plat_media.h"
+#include "../plat/plat_paths.h"
 
 #define ACCENT BARE_RGB(72, 160, 255)
 #define DIM BARE_RGBA(255, 255, 255, 165)
@@ -57,7 +58,7 @@ static bool state_folder(wchar_t folder[PLAT_PATH_MAX]) {
     if (!n) {
         wchar_t app[PLAT_PATH_MAX];
         if (!plat_playwin_app_data(app)) return false;
-        if (swprintf(folder, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"Conqueror", app) < 0) return false;
+        if (swprintf(folder, PLAT_PATH_MAX, L"%ls" PLAT_SEPW PLAT_APP_FOLDER, app) < 0) return false;
         wchar_t old[PLAT_PATH_MAX];
         if (swprintf(old, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"BareSplorer", app) >= 0 &&
             plat_attrs(folder) == PLAT_ATTR_INVALID && plat_attrs(old) != PLAT_ATTR_INVALID)

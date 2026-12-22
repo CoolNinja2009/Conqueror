@@ -381,6 +381,23 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 | `safety`, `fm`, `hotkey` | Restart Manager, Recycle Bin, shadow copies, default file manager, hotkeys |
 | `ui`, `window` | UI requests outside the window, the window place on the screen, the hide of the window at quit |
 
+### Linux version
+
+Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat/sdl/`. The state is in `docs/notes/linux-log.md`.
+
+| File | Job |
+|---|---|
+| `cmake/linux.cmake`, `cmake/linux_plat.cmake`, `cmake/linux_flags.cmake`, `cmake/linux_tests.cmake` | The Linux programs, libraries, flags and tests |
+| `plat/plat_compat.h`, `plat/posix/compat.c` | The Microsoft C functions and the wide printf for Linux |
+| `plat/posix/` | Code for all POSIX systems: files, text, sync, time, processes, PTY, copy and move, pipes, hashes, signatures |
+| `plat/linux/system.c`, `volumes.c`, `known.c` | Futex, mounts, drives, volume labels and known folders |
+| `plat/linux/watch.c`, `trash.c`, `safety.c`, `http.c` | inotify, the trash, users of a file and pkexec, libcurl |
+| `plat/linux/desktop.c`, `shell.c`, `shell_menu.c`, `launch.c`, `link.c` | MIME types and applications, type names, eject, open, links |
+| `plat/linux/image.c`, `typeicon.c`, `appdata.c` | Pictures, own type icons and the data in the program |
+| `plat/linux/media.c`, `quick.c`, `hotkey.c`, `fm.c` | Media lengths, sound, EXIF and tags, hotkeys, default file manager |
+| `plat/sdl/clip.c`, `dnd.c`, `window.c` | Clipboard, drops and the window, through SDL3 |
+| `tests/posix/`, `tools/linux/test_source.py` | The Win32 calls of the test fixtures, and the path separators in tests |
+
 ### macOS preview
 
 | File | Job |

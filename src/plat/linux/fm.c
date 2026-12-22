@@ -1,0 +1,273 @@
+/* fm.c: Conqueror as the application for folders (plat_fm.h). The choice is the line for inode/directory in mimeapps.list. The
+ * launcher (ConquerorOpen) also answers org.freedesktop.FileManager1, which other programs use for "Show in folder". */
+#include "desktop.h"
+
+#include <time.h>
+
+#include "../plat_dialogs.h"
+#include "../plat_fm.h"
+
+#define APP "conqueror.desktop"
+
+static char test_dir[PATH_MAX];
+void plat_fm_test_root(const PlatChar *root) {
+    char *r = px_u8(root);
+    snprintf(test_dir, sizeof test_dir, "%s", r ? r : "");
+    free(r);
+}
+static void place(const char *var, const char *fallback, const char *leaf, char *out, size_t cap) {
+    char b[PATH_MAX];
+    if (test_dir[0]) snprintf(b, sizeof b, "%s", test_dir);
+    else px_xdg(var, fallback, b, sizeof b);
+    snprintf(out, cap, "%s/%s", b, leaf);
+}
+static void list_file(char *out, size_t cap) { place("XDG_CONFIG_HOME", ".config", "mimeapps.list", out, cap); }
+static void own_file(const char *leaf, char *out, size_t cap) {
+    char l[100];
+    snprintf(l, sizeof l, "conqueror/%s", leaf);
+    place("XDG_STATE_HOME", ".local/state", l, out, cap);
+}
+
+static char *load(const char *path) {
+    FILE *f = fopen(path, "re");
+    char *b = f ? malloc(1 << 20) : NULL;
+    size_t n = b ? fread(b, 1, (1 << 20) - 1, f) : 0;
+    if (b) b[n] = 0;
+    if (f) fclose(f);
+    return b;
+}
+static bool store(const char *path, const char *text) {
+    char tmp[PATH_MAX + 20], dir[PATH_MAX];
+    snprintf(dir, sizeof dir, "%.*s", (int)(strrchr(path, '/') - path), path);
+    px_make_dirs(dir, 0700);
+    char real[PATH_MAX];
+    if (realpath(path, real)) path = real;                    /* a dotfile manager can keep the list behind a link */
+    snprintf(tmp, sizeof tmp, "%s.%d.tmp", path, (int)getpid());
+    FILE *f = fopen(tmp, "we");
+    if (!f) return px_errno();
+    bool ok = fputs(text, f) >= 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
+    if (!ok) px_errno();
+    if (fclose(f) && ok) ok = px_errno();
+    if (ok && rename(tmp, path)) ok = px_errno();
+    if (!ok) unlink(tmp);
+    return ok;
+}
+
+/* The line "inode/directory=" of [Default Applications]: *start and *len of its value. *where: the place for a new line. */
+static bool find(const char *t, size_t *start, size_t *len, size_t *where) {
+    bool in = false;
+    *where = SIZE_MAX;
+    for (const char *l = t; *l; ) {
+        const char *e = strchrnul(l, '\n');
+        if (*l == '[') {
+            in = !strncmp(l, "[Default Applications]", 22);
+            if (in) *where = (size_t)(e - t) + (*e == '\n');
+        } else if (in && !strncmp(l, "inode/directory=", 16)) {
+            *start = (size_t)(l - t);
+            *len = (size_t)(e - l) + (*e == '\n');
+            return true;
+        }
+        l = *e ? e + 1 : e;
+    }
+    return false;
+}
+static bool put_line(const char *line) {                      /* "" removes it */
+    char path[PATH_MAX];
+    list_file(path, sizeof path);
+    char *t = load(path);
+    size_t at = 0, n = 0, where, size = (t ? strlen(t) : 0);
+    char *o = malloc(size + strlen(line) + 40);
+    if (!o) { free(t); return px_fail(PLAT_ERR_NOT_ENOUGH_MEMORY); }
+    if (t && find(t, &at, &n, &where)) sprintf(o, "%.*s%s%s", (int)at, t, line, t + at + n);
+    else if (t && where != SIZE_MAX) sprintf(o, "%.*s%s%s", (int)where, t, line, t + where);
+    else sprintf(o, "%s%s%s%s", t ? t : "", size && t[size - 1] != '\n' ? "\n" : "", line[0] ? "[Default Applications]\n" : "", line);
+    bool ok = store(path, o);
+    free(o);
+    free(t);
+    return ok;
+}
+static bool current(char *out, size_t cap) {                  /* the whole line with its end, "" */
+    char path[PATH_MAX];
+    list_file(path, sizeof path);
+    char *t = load(path);
+    size_t at, n, where;
+    bool ok = t && find(t, &at, &n, &where);
+    snprintf(out, cap, "%.*s%s", ok ? (int)n : 0, ok ? t + at : "", ok && t[at + n - 1] != '\n' ? "\n" : "");
+    free(t);
+    return ok;
+}
+
+PlatFmState plat_fm_state(PlatFmScope scope, const PlatChar *launcher) {
+    char line[2048], saved[PATH_MAX];
+    (void)launcher;
+    if (scope == PLAT_FM_ALL) return PLAT_FM_OFF;
+    own_file("folders-before", saved, sizeof saved);
+    current(line, sizeof line);
+    if (!strncmp(line, "inode/directory=" APP, 16 + strlen(APP))) return PLAT_FM_ON;
+    return access(saved, F_OK) == 0 ? PLAT_FM_RESET : PLAT_FM_OFF;
+}
+PlatErr plat_fm_set(PlatFmScope scope, const PlatChar *launcher) {
+    char line[2048], saved[PATH_MAX], next[2300], *save = NULL;
+    (void)launcher;
+    if (scope == PLAT_FM_ALL) return PLAT_ERR_NOT_SUPPORTED;
+    own_file("folders-before", saved, sizeof saved);
+    current(line, sizeof line);
+    if (access(saved, F_OK) && !store(saved, line)) return plat_last_error();
+    int n = snprintf(next, sizeof next, "inode/directory=" APP ";");
+    line[strcspn(line, "\n")] = 0;
+    for (char *a = strlen(line) > 16 ? strtok_r(line + 16, ";", &save) : NULL; a; a = strtok_r(NULL, ";", &save))
+        if (strcmp(a, APP) && n + strlen(a) + 3 < sizeof next) n += sprintf(next + n, "%s;", a);
+    snprintf(next + n, sizeof next - (size_t)n, "\n");
+    return put_line(next) ? PLAT_ERR_SUCCESS : plat_last_error();
+}
+PlatErr plat_fm_undo(PlatFmScope scope) {
+    char saved[PATH_MAX];
+    if (scope == PLAT_FM_ALL) return PLAT_ERR_NOT_SUPPORTED;
+    own_file("folders-before", saved, sizeof saved);
+    char *t = load(saved);
+    if (!t) return PLAT_ERR_SUCCESS;
+    bool ok = put_line(t);
+    free(t);
+    if (!ok) return plat_last_error();
+    unlink(saved);
+    return PLAT_ERR_SUCCESS;
+}
+
+PlatFmTarget plat_fm_classify(const PlatChar *path) {
+    struct stat st;
+    PxPath p;
+    if (!path || !path[0]) return PLAT_FM_TO_HOME;
+    if (!px_path(&p, path)) return PLAT_FM_TO_EXPLORER;
+    bool folder = stat(p.s, &st) == 0 && S_ISDIR(st.st_mode);
+    px_path_free(&p);
+    return folder ? PLAT_FM_TO_FOLDER : PLAT_FM_TO_EXPLORER;
+}
+
+/* The first file manager for folders that is not Conqueror. */
+bool plat_fm_open_in_explorer(const PlatChar *path) {
+    LxApp *a = NULL;
+    char *p = px_u8(path);
+    int n = lx_apps_for("inode/directory", &a);
+    bool ok = false;
+    for (int i = 0; p && i < n && !ok; i++)
+        if (strcmp(a[i].id, APP)) { const char *one[] = { p }; ok = lx_app_start(&a[i], one, 1, NULL); }
+    free(a);
+    free(p);
+    return ok || px_fail(PLAT_ERR_NOT_FOUND);
+}
+bool plat_fm_explorer_marked(const PlatChar *path) { (void)path; return false; }
+bool plat_fm_explorer_recent(void) { return false; }
+
+void plat_fm_publish_folder(const PlatChar *path) {
+    char f[PATH_MAX], *p = px_u8(path);
+    own_file("last-folder", f, sizeof f);
+    if (p) store(f, p);
+    free(p);
+}
+bool plat_fm_last_folder(PlatChar *out, int cap) {
+    char f[PATH_MAX];
+    own_file("last-folder", f, sizeof f);
+    char *t = load(f);
+    bool ok = t && t[0] == '/' && px_wide_into(out, cap, t) > 0;
+    free(t);
+    return ok;
+}
+
+/* The item to select waits in a file of the runtime folder: the folder, "//" (which no path has) and the name. */
+static void select_file(char *out, size_t cap) {
+    if (test_dir[0]) snprintf(out, cap, "%s/select", test_dir);
+    else {
+        char d[PATH_MAX - 10];
+        if (px_runtime_dir(d, sizeof d)) snprintf(out, cap, "%s/select", d);
+        else snprintf(out, cap, "/dev/null");
+    }
+}
+void plat_fm_post_select(const PlatChar *folder, const PlatChar *name) {
+    char f[PATH_MAX], *d = px_u8(folder), *n = px_u8(name), t[PATH_MAX * 2];
+    select_file(f, sizeof f);
+    if (d && n && snprintf(t, sizeof t, "%s//%s", d, n) < (int)sizeof t) store(f, t);
+    free(d);
+    free(n);
+}
+bool plat_fm_select_taken(void) {
+    char f[PATH_MAX];
+    select_file(f, sizeof f);
+    return access(f, F_OK) != 0;
+}
+bool plat_fm_take_select(const PlatChar *folder, PlatChar *name, int cap) {
+    char f[PATH_MAX], *d = px_u8(folder);
+    struct stat st;
+    select_file(f, sizeof f);
+    if (!d || stat(f, &st) || time(NULL) - st.st_mtime > 15) { free(d); return false; }
+    char *t = load(f), *s = t ? strstr(t, "//") : NULL;
+    size_t n = strlen(d);
+    while (n > 1 && d[n - 1] == '/') d[--n] = 0;
+    bool ok = false;
+    if (s) {
+        *s = 0;
+        ok = (!strcmp(t, d) || (!t[0] && !strcmp(d, "/"))) && unlink(f) == 0 && px_wide_into(name, cap, s + 2) > 0;
+    }
+    free(t);
+    free(d);
+    return ok;
+}
+
+bool plat_fm_launcher_path(PlatChar *out, int cap) {
+    if (!plat_exe_path(out, cap)) return false;
+    PlatChar *s = wcsrchr(out, L'/');
+    if (!s || s - out + 16 > cap) return px_fail(PLAT_ERR_INSUFFICIENT_BUFFER);
+    wcscpy(s + 1, L"ConquerorOpen");
+    PxPath p;
+    bool ok = px_path(&p, out) && access(p.s, X_OK) == 0;
+    px_path_free(&p);
+    return ok || px_fail(PLAT_ERR_FILE_NOT_FOUND);
+}
+bool plat_fm_run_helper(const PlatChar *args, bool elevated, uint32_t *exit_code) {
+    PlatChar exe[PATH_MAX];
+    if (exit_code) *exit_code = 0;
+    if (elevated || !plat_fm_launcher_path(exe, PATH_MAX)) return px_fail(PLAT_ERR_NOT_SUPPORTED);
+    char *e = px_u8(exe);
+    int n = 0;
+    char **v = px_argv(args, &n), *a[8] = { e };
+    for (int i = 0; v && i < n && i < 6; i++) a[i + 1] = v[i];
+    bool ok = e && lx_start(a, NULL, false);
+    free(v);
+    free(e);
+    return ok;
+}
+
+/* The options are lines "name=number" in one file. */
+static const char *const opt_name[] = { "watch", "tray", "jump", "decided", "asked" };
+uint32_t plat_fm_option_value(PlatFmOpt o) {
+    char f[PATH_MAX], key[32];
+    own_file("default-fm", f, sizeof f);
+    char *t = load(f), *s = NULL;
+    snprintf(key, sizeof key, "\n%s=", opt_name[o]);
+    s = t ? strstr(t, key) : NULL;
+    uint32_t v = s ? (uint32_t)strtoul(s + strlen(key), NULL, 10) : 0;
+    free(t);
+    return v;
+}
+PlatErr plat_fm_set_option_value(PlatFmOpt o, uint32_t v) {
+    char f[PATH_MAX], t[400] = "# Conqueror, default file manager\n";
+    for (int i = 0; i < 5; i++) snprintf(t + strlen(t), sizeof t - strlen(t), "%s=%u\n", opt_name[i], i == (int)o ? v : plat_fm_option_value((PlatFmOpt)i));
+    own_file("default-fm", f, sizeof f);
+    return store(f, t) ? PLAT_ERR_SUCCESS : plat_last_error();
+}
+bool plat_fm_option(PlatFmOpt o) { return plat_fm_option_value(o) != 0; }
+PlatErr plat_fm_set_option(PlatFmOpt o, bool on) { return plat_fm_set_option_value(o, on); }
+
+/* D-Bus starts the launcher when a program asks for it, so nothing has to start at sign-in. */
+PlatErr plat_fm_set_autostart(bool on) { return on ? PLAT_ERR_NOT_SUPPORTED : PLAT_ERR_SUCCESS; }
+bool plat_fm_autostart(void) { return false; }
+
+/* ---- the Open and Save dialogs of other programs: not on Linux (plat_dialogs.h) ---- */
+
+void plat_dialogs_test_root(const PlatChar *root) { (void)root; }
+PlatDialogsState plat_dialogs_state(void) { return PLAT_DIALOGS_OFF; }
+PlatErr plat_dialogs_set(void) { return PLAT_ERR_NOT_SUPPORTED; }
+PlatErr plat_dialogs_undo(void) { return PLAT_ERR_SUCCESS; }
+void plat_dialogs_repair(void) {}
+bool plat_dialogs_available(void) { return false; }
+void plat_dialogs_apps(PlatDialogsApp fn, void *ctx) { (void)fn; (void)ctx; }
+PlatErr plat_dialogs_exclude(const PlatChar *exe, bool on) { (void)exe; (void)on; return PLAT_ERR_NOT_SUPPORTED; }

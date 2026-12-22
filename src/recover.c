@@ -118,12 +118,30 @@ static uint8_t *read_small(const wchar_t *path, size_t max, size_t *n) {
     return buf;
 }
 
+typedef struct RbTake { RbList *out; int *cap; const wchar_t *under; bool failed; } RbTake;
+
+/* One item of a trash that the system reads (plat_recycle_list). */
+static bool rb_take(void *user, const PlatRecycled *r) {
+    RbTake *t = user;
+    if (t->under && !rb_under(r->original, t->under)) return true;
+    RbItem it = { w_dup(r->recycled), w_dup(r->original), r->size, r->deleted, r->dir };
+    if (it.recycled && it.original && rb_add(t->out, t->cap, &it)) return true;
+    free(it.recycled);
+    free(it.original);
+    t->failed = true;
+    return false;
+}
+
 int rb_list_bins(const wchar_t *const *bins, int nbins, const wchar_t *under, RbList *out) {
     memset(out, 0, sizeof *out);
     int cap = 0;
     wchar_t *orig = malloc(32769 * sizeof *orig);
     if (!orig) return -1;
     for (int b = 0; b < nbins; b++) {
+        RbTake take = { out, &cap, under, false };
+        int read = plat_recycle_list(bins[b], rb_take, &take);
+        if (take.failed) { rb_free(out); free(orig); return -1; }
+        if (read >= 0) continue;
         PlatDir *d = plat_dir_open(bins[b], 0);
         if (!d) continue;
         PlatDirEntry e;

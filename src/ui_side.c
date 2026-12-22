@@ -311,7 +311,7 @@ static void nexus_storage(Tab *t, Drive *drives, int dn) {
                 }
             }
             bare_text(d->label, .font = app.font, .size = 12, .color = L.text, .nowrap = true, .ellipsis = true);
-            ui_drive_graph(d->root[0], ui_edge_w(UI_EDGE_SIDEBAR) - 52);
+            ui_drive_graph(d->root, ui_edge_w(UI_EDGE_SIDEBAR) - 52);
         }
         break;
     }

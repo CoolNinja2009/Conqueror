@@ -2511,8 +2511,8 @@ static void history_sheet(bool esc) {
                     fmt_size(s2, sizeof s2, e->bytes);
                     const char *kind = !strcmp(e->kind, "rule") ? "Rule" : !strcmp(e->kind, "undo") ? "Undo" : "Clean screen";
                     if (!strcmp(e->kind, "undo")) snprintf(what, sizeof what, e->items == 1 ? "Undo put back 1 item" : "Undo put back %d items", e->items);
-                    else snprintf(what, sizeof what, e->items == 1 ? "Moved 1 item (%s)" : "Moved %d items (%s)", e->items, s2);
-                    if (e->items == 1 && strcmp(e->kind, "undo")) snprintf(what, sizeof what, "Moved 1 item (%s)", s2);
+                    else if (e->items == 1) snprintf(what, sizeof what, "Moved 1 item (%s)", s2);
+                    else snprintf(what, sizeof what, "Moved %d items (%s)", e->items, s2);
                     bare_row(.id = BARE_IDI("cl_hist", (uint32_t)k), .width = BARE_GROW, .height = 44, .gap = 10, .align = BARE_CENTER,
                              .pad = { 0, 10, 0, 10 }, .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = what }) {
                         bare_column(.width = BARE_GROW, .gap = 1, .clip = true) {

@@ -5,7 +5,9 @@
 # GET is in the platform layer (src/plat/win/http.c, WinHTTP). The player searches; Conqueror shows the cache in its
 # file list and has the setting. The test covers sends no requests.
 
-target_link_libraries(conqueror_plat PUBLIC winhttp)
+if(WIN32)
+    target_link_libraries(conqueror_plat PUBLIC winhttp)
+endif()
 
 add_library(conq_covers STATIC src/json.c src/covers.c)
 target_include_directories(conq_covers PUBLIC src)

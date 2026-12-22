@@ -459,7 +459,13 @@ static bool has_exe(const DWORD *ids, int n, const wchar_t *exe) {
 /* cmd starts cmd, and that cmd starts ping: a tree of depth 3. 0: no job, 1: a job, 2: by process id only. */
 TEST(kill_tree) {
     for (int how = 0; how < 3; how++) {
+#ifdef _WIN32
         wchar_t cmd[] = L"cmd.exe /d /c cmd.exe /d /c ping.exe -n 120 127.0.0.1";
+        const wchar_t *last = L"ping.exe";
+#else
+        wchar_t cmd[] = L"sh -c \"sh -c 'sleep 120; :'; :\"";
+        const wchar_t *last = L"sleep";
+#endif
         PlatProcSpec s = { 0 };
         s.cmdline = cmd;
         s.flags = PLAT_PROC_NO_WINDOW | (how == 1 ? PLAT_PROC_KILL_ON_CLOSE : 0);
@@ -470,10 +476,10 @@ TEST(kill_tree) {
         int n = 0;
         for (int i = 0; i < 500; i++) {
             n = descendants(plat_proc_id(p), ids, 16);
-            if (has_exe(ids, n, L"ping.exe")) break;
+            if (has_exe(ids, n, last)) break;
             Sleep(10);
         }
-        CHECK(has_exe(ids, n, L"ping.exe"));
+        CHECK(has_exe(ids, n, last));
         HANDLE h[16];
         for (int i = 0; i < n; i++)
             h[i] = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ids[i]);

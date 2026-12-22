@@ -255,10 +255,12 @@ static bool start(void) {
     /* A name that nobody can guess: a process that wants to pretend to be the remote process must make the pipe
        before it, and the check of the server's process id below refuses that too. */
     uint8_t rnd[12];
-    wchar_t pipe_name[128], arg[64];
+    wchar_t pipe_name[PLAT_PIPE_MAX], arg[64];
     if (!plat_random(rnd, sizeof rnd)) { plat_lock(&R.lock); return false; }
-    int pn = swprintf(pipe_name, 128, L"\\\\.\\pipe\\ConquerorRemote-%u-", plat_process_id());
-    for (int i = 0; i < (int)sizeof rnd; i++) pn += swprintf(pipe_name + pn, 128 - (size_t)pn, L"%02x", rnd[i]);
+    wchar_t leaf[80];
+    int pn = swprintf(leaf, 80, L"ConquerorRemote-%u-", plat_process_id());
+    for (int i = 0; i < (int)sizeof rnd; i++) pn += swprintf(leaf + pn, 80 - (size_t)pn, L"%02x", rnd[i]);
+    if (!plat_pipe_name(leaf, pipe_name, countof(pipe_name))) { plat_lock(&R.lock); return false; }
 
     wchar_t cmd[PLAT_PATH_MAX * 2 + 512];
     int cn = 0;
@@ -776,7 +778,7 @@ bool remote_net_identity_exists(void) {
     } else {
         wchar_t *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, PLAT_KNOWN_DONT_VERIFY);
         if (!local) return false;
-        int n = swprintf(path, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"Conqueror" PLAT_SEPW L"net" PLAT_SEPW L"identity.cnid", local);
+        int n = swprintf(path, PLAT_PATH_MAX, L"%ls" PLAT_SEPW PLAT_APP_FOLDER PLAT_SEPW L"net" PLAT_SEPW L"identity.cnid", local);
         free(local);
         if (n <= 0) return false;
     }
@@ -1208,7 +1210,7 @@ bool remote_dl_pending(void) {
     } else {
         wchar_t *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, PLAT_KNOWN_DONT_VERIFY);
         if (!local) return false;
-        int n = swprintf(path, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"Conqueror" PLAT_SEPW L"downloads" PLAT_SEPW L"active", local);
+        int n = swprintf(path, PLAT_PATH_MAX, L"%ls" PLAT_SEPW PLAT_APP_FOLDER PLAT_SEPW L"downloads" PLAT_SEPW L"active", local);
         free(local);
         if (n <= 0) return false;
     }

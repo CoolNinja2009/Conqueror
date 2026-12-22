@@ -8,12 +8,15 @@ set(CMAKE_C_EXTENSIONS OFF)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     include(cmake/macos.cmake)
     return()
-elseif(NOT WIN32)
-    message(FATAL_ERROR "Conqueror is a Windows application")
+elseif(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "Conqueror builds for Windows, Linux and macOS")
 endif()
 
 # Bare lives next to this repository by default (../Bare).
 set(BARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Bare" CACHE PATH "Path to the Bare framework")
+if(NOT WIN32)
+    include(cmake/linux_flags.cmake)      # before Bare: the flags are for all code
+endif()
 add_subdirectory(${BARE_DIR} bare)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
@@ -26,7 +29,9 @@ else()
         -Wno-format-truncation   # display strings are cut on purpose (snprintf into fixed buffers)
         -Werror=implicit-function-declaration)
 endif()
-add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+if(WIN32)
+    add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+endif()
 
 # SQLite for saved state (settings, pins, tabs, views, history), fetched at configure time and checked
 # against the SHA3-256 that sqlite.org publishes. To update: take the new zip's path and hash from the
@@ -44,7 +49,7 @@ target_compile_definitions(sqlite3 PRIVATE
     SQLITE_THREADSAFE=2 SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0 SQLITE_DEFAULT_WAL_SYNCHRONOUS=1
     SQLITE_DEFAULT_FOREIGN_KEYS=1 SQLITE_LIKE_DOESNT_MATCH_BLOBS SQLITE_MAX_EXPR_DEPTH=0
     SQLITE_OMIT_DEPRECATED SQLITE_OMIT_SHARED_CACHE SQLITE_OMIT_LOAD_EXTENSION
-    SQLITE_USE_ALLOCA SQLITE_WIN32_MALLOC)
+    SQLITE_USE_ALLOCA $<$<BOOL:${WIN32}>:SQLITE_WIN32_MALLOC>)
 if(MSVC)
     target_compile_options(sqlite3 PRIVATE /W0 /utf-8)
 else()
@@ -121,15 +126,24 @@ file(WRITE ${CMAKE_BINARY_DIR}/notices/lua.txt "${lua_notice}\n")
 # The platform layer (src/plat/): every Win32, COM and Shell call of Conqueror, behind small C interfaces. Each
 # subsystem adds its Windows file to src/plat/win/; the glob takes it in. tools/check_plat.cmake fails the build
 # when a file outside src/plat/ includes a Windows header.
-file(GLOB conqueror_plat_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/plat/win/*.c)
+if(WIN32)
+    file(GLOB conqueror_plat_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/plat/win/*.c)
+else()
+    file(GLOB conqueror_plat_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/plat/posix/*.c
+         ${CMAKE_CURRENT_SOURCE_DIR}/src/plat/linux/*.c)
+endif()
 add_library(conqueror_plat STATIC ${conqueror_plat_sources})
 target_include_directories(conqueror_plat PUBLIC src/plat)
 target_compile_options(conqueror_plat PRIVATE ${SPLORER_WARNINGS})
 if(WIN32)
     set_source_files_properties(src/plat/win/dialogs.c PROPERTIES COMPILE_DEFINITIONS "CONQUEROR_VERSION_W=L\"${PROJECT_VERSION}\"")
 endif()
-target_link_libraries(conqueror_plat PUBLIC shlwapi shell32 ole32 oleaut32 uuid advapi32 bcrypt windowscodecs gdi32
-    user32 comctl32 uxtheme dwmapi propsys)
+if(WIN32)
+    target_link_libraries(conqueror_plat PUBLIC shlwapi shell32 ole32 oleaut32 uuid advapi32 bcrypt windowscodecs gdi32
+        user32 comctl32 uxtheme dwmapi propsys)
+else()
+    include(cmake/linux_plat.cmake)       # the libraries of the platform layer
+endif()
 
 # Everything below the UI: filesystem, shell, address bar. No Bare, so the
 # headless tests link it without a window.
@@ -194,7 +208,7 @@ target_link_libraries(splorer_core PUBLIC conqueror_plat sqlite3 yaml lua54)
 # The JSON reader (src/json.c, in conq_covers of cmake/covers.cmake) reads the manifests of plugins (src/plugins.c).
 target_link_libraries(splorer_core PUBLIC conq_covers)
 
-add_executable(Conqueror WIN32
+set(conqueror_ui_sources
     src/main.c
     src/picker.c
     src/pickpipe.c
@@ -259,8 +273,12 @@ add_executable(Conqueror WIN32
     src/ui_bigtext.c
     src/play/mpvlib.c
     src/play/thumbs.c
-    src/app.rc
 )
+if(NOT WIN32)
+    include(cmake/linux.cmake)            # the programs and the tests of the Linux version
+    return()
+endif()
+add_executable(Conqueror WIN32 ${conqueror_ui_sources} src/app.rc)
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(Conqueror PRIVATE splorer_core bare conq_editor)
 

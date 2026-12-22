@@ -120,19 +120,20 @@ static bool stop;
 static void (*wake)(void);
 static Slot slots[SLOTS];
 static uint64_t clock_;
-static struct { wchar_t letter; uint64_t wanted; bool ok, first; uint64_t at, rd, wr; float r[DRIVE_POINTS], w[DRIVE_POINTS]; int n; } drive;
+static struct { wchar_t root[PLAT_PATH_MAX]; uint64_t wanted; bool ok, first; uint64_t at, rd, wr; float r[DRIVE_POINTS], w[DRIVE_POINTS]; int n; } drive;
 
 void cardfacts_set_wake(void (*fn)(void)) { wake = fn; }
 
 static void sample_drive(void) {        /* the lock is held at the start and at the end */
     uint64_t now = plat_ticks_ms();
-    if (!drive.letter || now - drive.wanted > 3000 || now - drive.at < 1000) return;
-    wchar_t letter = drive.letter;
+    if (!drive.root[0] || now - drive.wanted > 3000 || now - drive.at < 1000) return;
+    wchar_t root[PLAT_PATH_MAX];
+    wcscpy(root, drive.root);
     plat_unlock(&lock);
     uint64_t rd = 0, wr = 0;
-    bool ok = plat_drive_bytes(letter, &rd, &wr);
+    bool ok = plat_drive_bytes(root, &rd, &wr);
     plat_lock(&lock);
-    if (letter != drive.letter) return;
+    if (wcscmp(root, drive.root)) return;
     float seconds = (now - drive.at) / 1000.0f;
     drive.ok = ok;
     if (ok && !drive.first && seconds < 5 && rd >= drive.rd && wr >= drive.wr) {
@@ -158,7 +159,7 @@ static unsigned run(void *arg) {
         Slot *s = NULL;
         for (int i = 0; i < SLOTS; i++) if (slots[i].state == WAITS && (!s || slots[i].used > s->used)) s = &slots[i];   /* what is on the screen comes first */
         if (!s) {
-            bool ticks = drive.letter && plat_ticks_ms() - drive.wanted <= 3000;
+            bool ticks = drive.root[0] && plat_ticks_ms() - drive.wanted <= 3000;
             plat_unlock(&lock);
             plat_wait(work, ticks ? 250 : PLAT_FOREVER);
             plat_lock(&lock);
@@ -213,14 +214,14 @@ const CardFacts *cardfacts(const wchar_t *path, uint64_t mtime, uint64_t size, C
     return out;                         /* only the UI thread replaces a slot, so the pointer is good for this frame */
 }
 
-bool drive_speed(wchar_t letter, float *rd, float *wr) {
-    if (!start()) return false;
+bool drive_speed(const wchar_t *root, float *rd, float *wr) {
+    if (wcslen(root) >= PLAT_PATH_MAX || !start()) return false;
     plat_lock(&lock);
     uint64_t now = plat_ticks_ms();
     bool asleep = now - drive.wanted > 3000;
-    if (drive.letter != letter) {
+    if (wcscmp(drive.root, root)) {
         memset(&drive, 0, sizeof drive);
-        drive.letter = letter;
+        wcscpy(drive.root, root);
         drive.first = true;
     }
     drive.wanted = now;

@@ -17,6 +17,7 @@
 #include "plat/plat_file.h"
 #include "plat/plat_launch.h"
 #include "plat/plat_paths.h"
+#include "plat/plat_pipe_client.h"
 #include "plat/plat_proc.h"
 #include "plat/plat_safety.h"
 #include "plat/plat_sync.h"
@@ -1552,7 +1553,7 @@ static void err_text(ProcOut *po, const char *text) {
 /* Starts ConquerorAdmin.exe for the clean of r->list_file (elevate.h) and waits until it is the client of the two pipes.
  * NULL on failure, with the text in po. When the user says no at the prompt, po->user_stop is set. */
 static PlatProc *admin_start(CleanRun *r, PlatFile **out_r, PlatFile **in_w, ProcOut *po) {
-    wchar_t base[80], name[96], data[PLAT_LONG_PATH_MAX];
+    wchar_t base[PLAT_PIPE_MAX], name[PLAT_PIPE_MAX], data[PLAT_LONG_PATH_MAX];
     uint64_t rnd[2];
     PlatProc *proc = NULL;
     wchar_t *params = NULL, *exe = calloc(EXE_CAP, sizeof *exe);
@@ -1566,8 +1567,8 @@ static PlatProc *admin_start(CleanRun *r, PlatFile **out_r, PlatFile **in_w, Pro
     }
     clean_data_dir(data, countof(data), &wanted);
     if (exe && exe[0] && plat_random(rnd, sizeof rnd)) {
-        swprintf(base, countof(base), L"\\\\.\\pipe\\ConquerorClean-%016llx%016llx", (unsigned long long)rnd[0],
-                 (unsigned long long)rnd[1]);
+        swprintf(name, countof(name), L"ConquerorClean-%016llx%016llx", (unsigned long long)rnd[0], (unsigned long long)rnd[1]);
+        if (!plat_pipe_name(name, base, countof(base) - 4)) base[0] = 0;
         wchar_t *paths[2] = { r->list_file, data };
         ElevJob j = { .op = ELEV_CLEAN, .target = base, .review = r->review, .paths = paths, .count = wanted ? 2 : 1 };
         params = elev_build(&j);

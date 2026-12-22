@@ -15,6 +15,9 @@
 #include "edhex.h"
 
 #include <aclapi.h>
+#ifndef _WIN32
+#include <sys/xattr.h>
+#endif
 #include <stdlib.h>
 #undef small   /* rpcndr.h (through aclapi.h) defines it; the loader test uses the name */
 
@@ -724,6 +727,7 @@ TEST(zone_identifier_survives) {
     edload_free(r);
 }
 
+#ifdef _WIN32
 /* The save keeps the hidden attribute, the creation time and the Zone.Identifier stream. */
 TEST(save_keeps_metadata) {
     wchar_t p[MAX_PATH * 2], s[MAX_PATH * 2];
@@ -773,6 +777,35 @@ TEST(save_keeps_metadata) {
     lines_free(&l);
     edload_free(r);
 }
+
+#else
+/* The save keeps the mode and the extended attributes, also the address of a download. A symbolic link stays a link. */
+TEST(save_keeps_metadata) {
+    wchar_t p[MAX_PATH * 2], ln[MAX_PATH * 2];
+    fx_path(p, L".hidden.txt");
+    fx_path(ln, L"link.txt");
+    CHECK(write_bytes(p, "hidden text\r\n", 13));
+    CHECK(chmod(wx(p), 0750) == 0);
+    CHECK(symlink(".hidden.txt", wx(ln)) == 0);
+    bool xattrs = setxattr(wx(p), "user.xdg.origin.url", "https://example.org/x", 21, 0) == 0;
+    CHECK(xattrs && plat_zone_id(p) == 3);
+    EdLoad *r = edload_read(ln, 0, NULL);
+    CHECK(r && r->info.kind == ED_KIND_TEXT && r->info.read_only == 0);
+    if (!r) return;
+    Lines l = split(r->text, r->len);
+    set_line(&l, 0, "hidden text, edited");
+    PlatErr err;
+    CHECK(save_lines(ln, &r->info, &l, false, &err, NULL) == ED_SAVE_OK);
+    CHECK(same_bytes(p, "hidden text, edited\r\n", 21));
+    struct stat st;
+    CHECK(lstat(wx(ln), &st) == 0 && S_ISLNK(st.st_mode));
+    CHECK(stat(wx(p), &st) == 0 && (st.st_mode & 07777) == 0750);
+    CHECK(plat_zone_id(p) == 3);
+    CHECK(tmp_files() == 0);
+    lines_free(&l);
+    edload_free(r);
+}
+#endif
 
 /* Another program (a virus scanner) has the file open with delete sharing during the save. ReplaceFileW then
  * renames the file away first ("<name>~RF<hex>.TMP"), and a crash at that time leaves no file at the path. The

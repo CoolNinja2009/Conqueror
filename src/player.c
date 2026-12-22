@@ -10,6 +10,7 @@
 #include "util.h"
 #include "watch.h"
 #include "plat/plat.h"
+#include "plat/plat_pipe_client.h"
 #include "plat/plat_player_ipc.h"
 
 #define CONNECT_MS 10000       /* mpv has this long to open its pipe */
@@ -18,7 +19,7 @@
 typedef struct Player {
     PlatProc *process;         /* NULL in tests */
     const char *name;          /* "mpv" or "vlc", for watch history */
-    wchar_t pipe[96];
+    wchar_t pipe[PLAT_PIPE_MAX];
     wchar_t file[WATCH_PATH];
     PlatThread *thread;
     struct Player *next;
@@ -510,8 +511,10 @@ PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind)
     pl->name = vlc ? "vlc" : "mpv";
     uint8_t r[16];
     if (!plat_random(r, sizeof r)) { free(pl); return PLAYER_FAILED; }
-    int n = swprintf(pl->pipe, countof(pl->pipe), L"\\\\.\\pipe\\conqueror-%hs-", pl->name);
-    for (int i = 0; i < 16; i++) n += swprintf(pl->pipe + n, countof(pl->pipe) - (size_t)n, L"%02x", r[i]);
+    wchar_t leaf[64];
+    int n = swprintf(leaf, countof(leaf), L"conqueror-%hs-", pl->name);
+    for (int i = 0; i < 16; i++) n += swprintf(leaf + n, countof(leaf) - (size_t)n, L"%02x", r[i]);
+    if (!plat_pipe_name(leaf, pl->pipe, countof(pl->pipe))) { free(pl); return PLAYER_FAILED; }
     wcsncpy(pl->file, path, WATCH_PATH - 1);
 
     size_t cap = WATCH_PATH * 3 + 512;

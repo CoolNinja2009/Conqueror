@@ -1933,8 +1933,8 @@ static void extract_sheet(void) {
         wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
         ArcView *v = view_of(t, archive, ADDR_MAX, inner, ADDR_MAX);
         u8_from_w(name, sizeof name, path_leaf(archive), -1);
-        if (E.selected) snprintf(line, sizeof line, E.count == 1 ? "Extract 1 selected item from \"%s\"."
-                                                                 : "Extract %d selected items from \"%s\".", E.count, name);
+        if (E.selected && E.count == 1) snprintf(line, sizeof line, "Extract 1 selected item from \"%s\".", name);
+        else if (E.selected) snprintf(line, sizeof line, "Extract %d selected items from \"%s\".", E.count, name);
         else snprintf(line, sizeof line, "Extract all %d %s from \"%s\".", v ? v->count : 0,
                       plural(v ? v->count : 0, "entry", "entries"), name);
     }

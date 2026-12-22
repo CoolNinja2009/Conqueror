@@ -5,8 +5,8 @@ the points for the owner. A session that continues the work reads this file firs
 
 ## State
 
-- Last finished step: the shared path code of phase 1 builds and passes on Windows.
-- Next step: `src/plat/posix/` and `src/plat/linux/` (phase 2), and phase 0 in the VM after its package setup ends.
+- Last finished step: all of `src/plat/` has a Linux part, and `Conqueror` links in the VM (phase 2, not yet all tests).
+- Next step: the headless tests on Linux, then the first window (phase 3).
 
 ## Work folders
 
@@ -15,7 +15,7 @@ the points for the owner. A session that continues the work reads this file firs
 | `Conqueror-linux` | `linux-port`, from `m15-18` at `d6d3e64` | The code |
 | `Bare-linux` | `linux`, from `main` at `0c22c74` | The framework |
 | `Conqueror-linux/build-win` | not in Git | The Windows build of this branch |
-| VM `~/conqueror.git`, `~/bare.git` | bare repositories | The target of `git push vm` |
+| VM `~/build-conqueror` | copies of the two folders | The Linux build. `~/src` is the owner's folder: do not change it |
 
 ## Decisions
 
@@ -32,6 +32,30 @@ the points for the owner. A session that continues the work reads this file firs
 6. The Microsoft C functions come from `src/plat/plat_compat.h`, which the build includes before each file. The wide printf
    is Conqueror's own code. glibc refuses a wide text with U+DC80 to U+DCFF, and musl has other rules for `%s`.
 7. A search in the history ignores the case on Linux too. Only the locations keep it.
+8. The platform layer has three Linux folders. `posix/` has the code that macOS can use too. `linux/` has the code for Linux.
+   `sdl/` has the code that needs the window (clipboard, drops, window place). The headless tests do not link `sdl/`.
+9. A lock is a futex word, an event is an eventfd, and a named event is a FIFO in the runtime folder. Each object that a
+   thread can wait for has one file descriptor, so `poll` waits for all of them.
+10. The id of a file is its inode mixed with its birth time. The id of a volume comes from its UUID. A path from an id
+    is not possible, so `plat_path_from_id` reports "not supported".
+11. An item is hidden when its name starts with a dot. A file is read-only when nobody has the write permission. A
+    symbolic link is a link item. "Create shortcut" makes a symbolic link.
+12. A copy goes to a temporary name in the target folder, and a rename puts it in place. The copy keeps the mode, the times,
+    the ACL and the extended attributes.
+13. The trash follows the freedesktop rules: the home trash, `.Trash/<uid>` and `.Trash-<uid>` on other volumes.
+14. Pipes between the processes are Unix sockets in the runtime folder (mode 0600), and the server checks the user.
+15. Child processes that must end with Conqueror get `PR_SET_PDEATHSIG` from one permanent thread.
+16. A folder watch uses inotify. When the kernel has no free watches, and for network folders, a timer reads the folder.
+17. Caches are in `$XDG_CACHE_HOME/conqueror`, and all other state is in `$XDG_STATE_HOME/conqueror`.
+18. libcurl, libmpv, libX11 and D-Bus are loaded at run time. mbedTLS (signatures) and SDL3 are built in.
+19. The pictures of file types are Conqueror's own, from a small painter. The names of the types come from
+    shared-mime-info.
+20. Metadata: ffprobe and ffmpeg for songs and videos, own code for the EXIF data of a JPEG. Other pictures are read-only.
+21. Quick look plays sound with libmpv.
+22. The setting for the default file manager is the line for `inode/directory` in `mimeapps.list`. The earlier line is saved.
+23. Global hotkeys work on X11. Wayland does not let a program take keys, so the call reports "not supported" there.
+24. The tests use the same files on both systems. `tests/posix/win.h` has the Win32 calls that the fixtures need, and
+    `tools/linux/test_source.py` changes the backslash in test paths. A test of a Windows part stays in `#ifdef _WIN32`.
 
 ## Gates
 
@@ -42,9 +66,19 @@ the points for the owner. A session that continues the work reads this file firs
   alone (`gitedit` needs 53 seconds). `vis` passed 4 of 4 times on this branch and on `m15-18`: its pause test has a time
   race.
 
+### Phase 2, on Windows (22 December 2026)
+
+- Build: no error. `ctest` in three parts: 65 of 65 tests passed.
+
+### Phase 0, in the VM
+
+- Bare builds, and 23 of 23 Bare tests passed. The capture under Xvfb waits for the end of the package setup.
+
 ## Gaps
 
-None yet.
+- `plat_path_from_id`: Linux has no call for this. The editor follows a renamed file by the names in the folder watch.
+- Preview handlers, the shell menu, previous versions, cloud marks: Linux has no such service.
+- Metadata of PNG, TIFF and WebP pictures cannot be changed.
 
 ## For the owner
 

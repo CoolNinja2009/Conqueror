@@ -81,10 +81,10 @@ static void speed_text(const char *what, float now, BareColor ink) {
     }
 }
 
-void ui_drive_graph(wchar_t letter, float width) {
+void ui_drive_graph(const wchar_t *root, float width) {
     static Graph g;
     float r[DRIVE_POINTS], w[DRIVE_POINTS];
-    if (!drive_speed(letter, r, w)) return;
+    if (!drive_speed(root, r, w)) return;
     bare_wake_in(1.0f);
     BareImage img = graph(&g, width, 34, r, w, DRIVE_POINTS, 1024 * 1024);   /* below 1 MB/s it stays low: a quiet drive looks quiet */
     bare_box(.width = width, .height = 34, .image = img, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Read and write speed of the drive in the last 40 seconds" });

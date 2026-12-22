@@ -102,6 +102,7 @@ static void expect_fail(const char *text, const ScriptLimits *lim, const char *p
     free(r);
 }
 
+#ifdef _WIN32
 /* True when the thread starts in the code of this program (the main thread and the threads of plat_thread_start).
  * The threads of the Windows thread pool and of the loader start in ntdll.dll, and Windows starts and ends them at
  * any time: under load one of them ended while the script thread still ran, and the leak check ran too early. */
@@ -137,6 +138,16 @@ static int thread_count(void) {
     CloseHandle(snap);
     return n;
 }
+
+#else
+static int thread_count(void) {
+    DIR *d = opendir("/proc/self/task");
+    int n = -2;                                  /* "." and ".." */
+    while (d && readdir(d)) n++;
+    if (d) closedir(d);
+    return n;
+}
+#endif
 
 /* True when the thread count falls to `before` or less within ms. */
 static bool threads_back(int before, DWORD ms) {

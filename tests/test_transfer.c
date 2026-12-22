@@ -263,6 +263,7 @@ TEST(undo_new_folder) {
     CHECK(!ops_same(zero, zero));
 }
 
+#ifdef _WIN32
 TEST(hdrop_lists) {
     const wchar_t *paths[] = { L"C:\\Temp\\a.txt", L"C:\\Temp\\\x0444\x0430\x0439\x043B \xD83D\xDE00.txt",
                                L"\\\\server\\share\\dir" };
@@ -278,6 +279,7 @@ TEST(hdrop_lists) {
     CHECK(clip_hdrop_make(empty, 1) == NULL && clip_hdrop_make(paths, 0) == NULL);
     CHECK(clip_hdrop_read(NULL, &list) == 0 && list == NULL);
 }
+#endif
 
 TEST(checked_move_leaves_a_replacement_in_place) {
     fx_dir(L"checked destination");
@@ -320,6 +322,7 @@ TEST(clipboard_text_creates_utf8_and_keeps_existing_file) {
     CHECK(ops_new_text(folder, L"..\\unsafe.txt", L"x") == ERROR_INVALID_NAME);
 }
 
+#ifdef _WIN32   /* the OLE data objects; on Linux the clipboard needs a window (tools/linux/test_ui.sh) */
 TEST(shell_file_data_object) {
     HRESULT ole = OleInitialize(NULL);
     CHECK(SUCCEEDED(ole));
@@ -391,6 +394,7 @@ TEST(clipboard_screenshot_encodes_a_png) {
     }
     OleUninitialize();
 }
+#endif
 
 TEST(into_itself_and_onto_itself) {
     /* a folder moved into a folder inside it: refused, and nothing on disk changes */
@@ -541,10 +545,16 @@ int main(void) {
     RUN(cancelling);
     RUN(undo_new_folder);
     RUN(checked_move_leaves_a_replacement_in_place);
+#ifdef _WIN32
     RUN(hdrop_lists);
+#endif
+#ifdef _WIN32
     RUN(shell_file_data_object);
+#endif
     RUN(clipboard_text_creates_utf8_and_keeps_existing_file);
+#ifdef _WIN32
     RUN(clipboard_screenshot_encodes_a_png);
+#endif
     RUN(into_itself_and_onto_itself);
     RUN(multi_folder_move);
     RUN(non_latin_move_and_back);

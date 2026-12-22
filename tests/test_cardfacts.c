@@ -90,10 +90,11 @@ TEST(sound) {
 
 TEST(drive) {
     float r[DRIVE_POINTS], w[DRIVE_POINTS];
-    wchar_t home[600];
+    wchar_t home[600], root[PLAT_PATH_MAX];
     plat_temp_dir(home, 600);
+    CHECK(plat_drive_root(home, root, PLAT_PATH_MAX));
     bool ok = false;
-    for (int i = 0; i < 40 && !ok; i++) { ok = drive_speed(home[0], r, w); plat_sleep(50); }
+    for (int i = 0; i < 40 && !ok; i++) { ok = drive_speed(root, r, w); plat_sleep(50); }
     printf("drive counters: %s\n", ok ? "yes" : "no");      /* a virtual PC can have none */
     for (int i = 0; i < DRIVE_POINTS; i++) CHECK(r[i] >= 0 && w[i] >= 0);
 }

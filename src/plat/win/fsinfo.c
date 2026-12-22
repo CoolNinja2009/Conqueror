@@ -51,9 +51,9 @@ bool plat_dir_next_id(const void *buf, size_t *pos, PlatDirIdEntry *out) {
     return true;
 }
 
-bool plat_drive_bytes(PlatChar letter, uint64_t *rd, uint64_t *wr) {
+bool plat_drive_bytes(const PlatChar *root, uint64_t *rd, uint64_t *wr) {
     WCHAR path[] = L"\\\\.\\A:";
-    path[4] = letter;
+    path[4] = root[0];
     /* no access rights: the counters need none, so a normal user can read them */
     HANDLE h = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) return false;

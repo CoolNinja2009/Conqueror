@@ -445,7 +445,7 @@ static void state_dir(wchar_t *out, int cap) {
     out[0] = 0;
     wchar_t *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, 0);
     if (local) {
-        _snwprintf(out, cap, L"%ls" PLAT_SEPW L"Conqueror", local);
+        _snwprintf(out, cap, L"%ls" PLAT_SEPW PLAT_APP_FOLDER, local);
         /* the app was called BareSplorer: its folder moves over once, while there's no Conqueror folder yet */
         wchar_t old[PLAT_PATH_MAX];
         _snwprintf(old, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"BareSplorer", local);
@@ -459,6 +459,17 @@ static void state_dir(wchar_t *out, int cap) {
 
 void db_state_dir(wchar_t *out, int cap) {
     if (out && cap > 0) state_dir(out, cap);
+}
+
+void db_cache_dir(wchar_t *out, int cap) {
+    if (!out || cap <= 0) return;
+    state_dir(out, cap);
+    wchar_t own[8];
+    if (plat_env_get(L"CONQUEROR_STATE_DIR", own, 8)) return;
+    wchar_t *base = plat_known_folder(PLAT_FOLDER_CACHE, 0);
+    if (base) _snwprintf(out, cap, L"%ls" PLAT_SEPW PLAT_APP_FOLDER, base);
+    out[cap - 1] = 0;
+    free(base);
 }
 
 /* ---- settings cache ---- */

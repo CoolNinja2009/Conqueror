@@ -1444,7 +1444,7 @@ static void find_folder(wchar_t *out, int cap) {
     if (plat_env_get(L"CONQUEROR_STATE_DIR", dir, PATH_CAP) > 0 && dir[0]) { path_join(out, cap, dir, L"rules"); return; }
     wchar_t *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, 0);
     if (local) {
-        _snwprintf(out, (size_t)cap, L"%ls" PLAT_SEPW L"Conqueror" PLAT_SEPW L"rules", local);
+        _snwprintf(out, (size_t)cap, L"%ls" PLAT_SEPW PLAT_APP_FOLDER PLAT_SEPW L"rules", local);
         out[cap - 1] = 0;
         free(local);
     }

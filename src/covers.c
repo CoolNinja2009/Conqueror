@@ -556,7 +556,7 @@ bool covers_folder(wchar_t *out, int cap) {
         int n = plat_env_get(L"CONQUEROR_STATE_DIR", base, PATH_CAP);
         if (n <= 0 || n >= PATH_CAP) {
             wchar_t *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, 0);
-            n = local ? swprintf(base, PATH_CAP, L"%ls" PLAT_SEPW L"Conqueror", local) : -1;
+            n = local ? swprintf(base, PATH_CAP, L"%ls" PLAT_SEPW PLAT_APP_FOLDER, local) : -1;
             free(local);
         }
         if (n > 0 && swprintf(folder, PATH_CAP, L"%ls" PLAT_SEPW L"covers", base) > 0) {

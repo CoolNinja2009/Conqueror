@@ -1223,7 +1223,7 @@ typedef struct DiskHeader {
 
 static bool disk_dir(wchar_t *out, int cap) {
     wchar_t base[1024];
-    db_state_dir(base, countof(base));
+    db_cache_dir(base, countof(base));
     if (!base[0]) return false;
     return path_join(out, cap, base, L"treecache");
 }

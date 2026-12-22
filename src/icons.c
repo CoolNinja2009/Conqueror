@@ -653,7 +653,7 @@ BareImage icons_for_drive(const wchar_t *root, int type, float px) {
     case PLAT_DRIVE_REMOTE: name = "drive-network"; break;
     case PLAT_DRIVE_CDROM: name = "drive-optical"; break;
     default:
-        if (towupper(n[0]) == system_drive) name = "drive-system";
+        if ((wchar_t)towupper(n[0]) == system_drive && (PLAT_ROOT_LEN > 1 || !n[1])) name = "drive-system";
         break;
     }
     return icons_object(name, px);
