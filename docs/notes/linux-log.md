@@ -390,6 +390,8 @@ packages. It does not check real drivers, a real desktop or a real session.
 - `remote_rust` failed one time: a test waited 300 ms for a listener. It now waits until the listener answers. Two full runs passed.
 - The final packages were made again after the last change of the packages. Debian 13, Fedora 44, Arch, Void, Alpine and arm64 passed
   with them. The other nine systems passed with the packages of phase 9, which have the same program code.
+- The screen reader test changed the desktop settings of the VM user: `toolkit-accessibility` became true. The key is back at its
+  default. Now the test scripts keep such settings in memory (`GSETTINGS_BACKEND=memory`), and the settings file did not change in a new run.
 - The build containers stay in the VM (`podman images`), so `all.sh` can run again. `~/build-conqueror` has the builds.
 
 ### The clock of the VM

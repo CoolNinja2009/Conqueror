@@ -2,7 +2,7 @@
 # test_open.sh: the default file manager setting with real programs, on an X11 session and a D-Bus of its own. Conqueror turns the
 # setting on and off (":fm on"), and gdbus and gio ask for folders and items as other programs do. All settings are in /tmp.
 export XDG_DATA_HOME=/tmp/cq-open-data
-[ -n "$INSIDE" ] || { rm -rf /tmp/cq-open-data; mkdir -p /tmp/cq-open-data; INSIDE=1 exec dbus-run-session -- bash "$0" "$@"; }
+[ -n "$INSIDE" ] || { rm -rf /tmp/cq-open-data; mkdir -p /tmp/cq-open-data; INSIDE=1 GSETTINGS_BACKEND=memory exec dbus-run-session -- bash "$0" "$@"; }
 . "$(cd "$(dirname "$0")" && pwd)/x11_session.sh"
 unset CONQUEROR_PORTABLE                       # portable mode refuses the setting
 bad=0

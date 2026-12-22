@@ -1,7 +1,7 @@
 #!/bin/bash
 # test_a11y.sh: a screen reader reads and uses Conqueror. The test uses the Atspi library, as Orca does, on a private bus: the
 # tree, names, states and positions, the events of the focus and of the text, a press, a double click and a text in a field.
-[ -n "$INSIDE" ] || INSIDE=1 exec env -u AT_SPI_BUS_ADDRESS -u NO_AT_BRIDGE dbus-run-session -- bash "$0" "$@"
+[ -n "$INSIDE" ] || INSIDE=1 GSETTINGS_BACKEND=memory exec env -u AT_SPI_BUS_ADDRESS -u NO_AT_BRIDGE dbus-run-session -- bash "$0" "$@"
 . "$(cd "$(dirname "$0")" && pwd)/x11_session.sh"
 rmdir "$R/from here" "$R/to"; mkdir -p "$R/folder a"; echo one > "$R/one.txt"; echo two > "$R/two ünï.txt"; echo in > "$R/folder a/inside.txt"
 # Conqueror starts first: it must find the screen reader that comes later

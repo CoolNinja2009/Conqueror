@@ -1,7 +1,7 @@
 #!/bin/bash
 # test_look.sh: Conqueror follows the look of the desktop. A small program answers as the desktop portal does and tells changes:
 # dark, light, an accent colour, high contrast and no motion. The test reads the colours from the pictures.
-[ -n "$INSIDE" ] || INSIDE=1 exec dbus-run-session -- bash "$0" "$@"
+[ -n "$INSIDE" ] || INSIDE=1 GSETTINGS_BACKEND=memory exec dbus-run-session -- bash "$0" "$@"
 . "$(cd "$(dirname "$0")" && pwd)/x11_session.sh"
 cat > /tmp/xs-portal.py <<'PY'
 import sys

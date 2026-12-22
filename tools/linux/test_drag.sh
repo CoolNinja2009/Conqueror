@@ -1,7 +1,7 @@
 #!/bin/bash
 # test_drag.sh x11|wayland: drags a file out of the window of Conqueror into a GTK 3 program, twice (the second time shows that
 # the button is free again after the first drag). It needs GTK 3 for Python, and xdotool with Xvfb and xfwm4, or KWin.
-[ -n "$INSIDE" ] || INSIDE=1 exec dbus-run-session -- bash "$0" "$@"
+[ -n "$INSIDE" ] || INSIDE=1 GSETTINGS_BACKEND=memory exec dbus-run-session -- bash "$0" "$@"
 dir=$(cd "$(dirname "$0")" && pwd)
 case $1 in x11) . "$dir/x11_session.sh" ;; wayland) . "$dir/kwin_session.sh" ;; *) echo "x11 or wayland?"; exit 2 ;; esac
 export CONQUEROR_DND_LOG=/tmp/xs-dnd.log
