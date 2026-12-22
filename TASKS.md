@@ -873,3 +873,10 @@ Exit when the criteria of section 7 of the design pass.
 
 - [x] `[claude]` Milestone 1 core: enumeration, tabs and history, selection, views, preview pane,
   address bar, Liquid and Normal appearances.
+
+### Milestone 21: Linux version
+
+Owner request, 2026-12-22. The plan is `docs/plans/m21-linux-port.md`. It is one unattended run of one lead session, with at most two other
+sessions. The Open and Save dialogs of other apps are not in it (owner). Before the run, the owner runs `tools/linux/prepare.ps1` one time.
+
+- [ ] `[claude]` **Linux version.** Phases 0 to 10 of the plan. The log of the run is `docs/notes/linux-log.md`.
