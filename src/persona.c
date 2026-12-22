@@ -24,7 +24,7 @@ enum {
 
 /* The weights must be for these tables. */
 typedef char persona_w1_size[sizeof persona_w1 == (size_t)PERSONA_H1 * N_INPUTS ? 1 : -1];
-typedef char persona_w3_size[sizeof persona_w3 == (size_t)N_TITLES * PERSONA_H2 ? 1 : -1];
+typedef char persona_w3_size[sizeof persona_w3 == (size_t)2 * N_TITLES * PERSONA_H2 ? 1 : -1];
 
 int persona_titles(void) { return N_TITLES; }
 int persona_groups(void) { return PG_COUNT; }
@@ -458,15 +458,23 @@ static void layer(const signed char *w, const float *bias, float scale, const fl
     }
 }
 
-void persona_classify(const PersonaRaw *r, float *shares, bool rude) {
+void persona_classify(const PersonaRaw *r, float *shares, bool rude) { persona_classify_all(r, shares, NULL, rude); }
+
+void persona_classify_all(const PersonaRaw *r, float *shares, float *applies, bool rude) {
     float *x = malloc(sizeof(float) * N_INPUTS);
-    float h1[PERSONA_H1], h2[PERSONA_H2];
-    if (!x) { memset(shares, 0, sizeof(float) * N_TITLES); return; }
+    float h1[PERSONA_H1], h2[PERSONA_H2], out[2 * N_TITLES];
+    memset(shares, 0, sizeof(float) * N_TITLES);
+    if (applies) memset(applies, 0, sizeof(float) * N_TITLES);
+    if (!x) return;
     persona_features(r, x);
     layer(persona_w1, persona_b1, persona_s1, x, N_INPUTS, h1, PERSONA_H1, true);
     layer(persona_w2, persona_b2, persona_s2, h1, PERSONA_H1, h2, PERSONA_H2, true);
-    layer(persona_w3, persona_b3, persona_s3, h2, PERSONA_H2, shares, N_TITLES, false);
+    /* the first half of the output is the share of each title, the second half tells if the title applies */
+    layer(persona_w3, persona_b3, persona_s3, h2, PERSONA_H2, out, 2 * N_TITLES, false);
     free(x);
+    memcpy(shares, out, sizeof(float) * N_TITLES);
+    for (int t = 0; applies && t < N_TITLES; t++)
+        applies[t] = !rude && pt_titles[t].rude ? 0 : (float)(1.0 / (1.0 + exp(-(double)out[N_TITLES + t])));
     float top = -1e30f, sum = 0;
     for (int t = 0; t < N_TITLES; t++)
         if ((rude || !pt_titles[t].rude) && shares[t] > top) top = shares[t];
@@ -499,7 +507,13 @@ int persona_evidence(const PersonaRaw *r, int title, char lines[][112], int max)
         if (r->gc[t->groups[i]] <= 0) continue;
         char num[32];
         commas(num, sizeof num, r->gc[t->groups[i]]);
-        snprintf(lines[n++], 112, "%s %s", num, pt_group_labels[t->groups[i]]);
+        /* the mean size tells the kind: a lossless file of 80 KB is a sound effect, not a song */
+        double mb = r->gb[t->groups[i]] / r->gc[t->groups[i]];
+        if (r->gc[t->groups[i]] < 2) snprintf(lines[n++], 112, "%s %s", num, pt_group_labels[t->groups[i]]);
+        else if (mb >= 100) snprintf(lines[n++], 112, "%s %s, %.0f MB each", num, pt_group_labels[t->groups[i]], mb);
+        else if (mb >= 1) snprintf(lines[n++], 112, "%s %s, %.1f MB each", num, pt_group_labels[t->groups[i]], mb);
+        else if (mb * 1024 >= 1) snprintf(lines[n++], 112, "%s %s, %.0f KB each", num, pt_group_labels[t->groups[i]], mb * 1024);
+        else snprintf(lines[n++], 112, "%s %s", num, pt_group_labels[t->groups[i]]);
         shown++;
     }
     /* the three words of the title that are in the most names */

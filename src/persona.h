@@ -85,6 +85,10 @@ void persona_features(const PersonaRaw *r, float *x);
 /* The share of each title, 0..1; the sum is 1. shares has persona_titles() values. rude false: the rude titles get 0
  * and the other titles share their part. */
 void persona_classify(const PersonaRaw *r, float *shares, bool rude);
+/* As persona_classify, and also tells for each title if it applies to the user at all, 0..1 (0.5 and more: it
+ * applies). The shares divide 100% between the titles, so a second hobby has a small share; this value does not
+ * divide. applies has persona_titles() values and can be NULL. A rude title gets 0 when rude is false. */
+void persona_classify_all(const PersonaRaw *r, float *shares, float *applies, bool rude);
 /* The reasons for a title, as short lines ("1,204 Python files"). They have counts, words and program names only,
  * never a file name. Returns the number of lines, at most max. */
 int persona_evidence(const PersonaRaw *r, int title, char lines[][112], int max);

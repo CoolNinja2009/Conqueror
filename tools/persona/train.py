@@ -9,8 +9,9 @@ Output:
   src/persona_weights.h    the weights as 8-bit integers with one scale for each layer
   tests/persona_vectors.h  a small number of raw profiles with the expected result, for tests/test_persona.c
 
-The network is a small MLP: inputs -> 128 -> 64 -> titles, with ReLU. The loss is the cross entropy against the
-weights of the titles in the mix, so the output is a share for each title.
+The network is a small MLP: inputs -> 128 -> 64 -> two values for each title, with ReLU. The first value is the
+share of the title (softmax, the loss is the cross entropy against the weights of the titles in the mix). The
+second value tells if the title applies to the person at all (sigmoid): a second hobby has a small share but applies.
 """
 import argparse
 import glob
@@ -25,16 +26,17 @@ import gen_tables
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-H1, H2 = 128, 64
+H1, H2 = 192, 96
 
 
 def load(folder):
-    xs, ys = [], []
+    xs, ys, zs = [], [], []
     for f in sorted(glob.glob(os.path.join(folder, "shard-*.npz"))):
-        z = np.load(f)
-        xs.append(z["x"])
-        ys.append(z["y"])
-    return np.concatenate(xs), np.concatenate(ys)
+        d = np.load(f)
+        xs.append(d["x"])
+        ys.append(d["y"])
+        zs.append(d["z"])
+    return np.concatenate(xs), np.concatenate(ys), np.concatenate(zs)
 
 
 def quantize(w):
@@ -49,9 +51,10 @@ def forward_q(layers, x):
         h = (h @ q.T.astype(np.float32)) * np.float32(scale) + b
         if i < len(layers) - 1:
             h = np.maximum(h, 0)
-    h = h - h.max(axis=-1, keepdims=True)
-    e = np.exp(h)
-    return e / e.sum(axis=-1, keepdims=True)
+    share, applies = h[:, :D.NT], h[:, D.NT:]
+    share = share - share.max(axis=-1, keepdims=True)
+    e = np.exp(share)
+    return e / e.sum(axis=-1, keepdims=True), 1.0 / (1.0 + np.exp(-applies))
 
 
 def c_array(name, ctype, values, per_line=24, fmt="{}"):
@@ -84,11 +87,11 @@ def write_vectors(layers, path):
     rows = []
     want = ["vibecoder", "beatmaker", "bingewatcher", "minimalist", "photographer", "gooner"]
     while want:
-        p, y = D.make_profile(rng)
+        p, y, _ = D.make_profile(rng)
         tid = D.TID[int(np.argmax(y))]
         if tid not in want or y.max() < 0.95:
             continue
-        probs = forward_q(layers, D.features(p)[None])[0]
+        probs = forward_q(layers, D.features(p)[None])[0][0]
         if D.TID[int(np.argmax(probs))] != tid:
             continue
         want.remove(tid)
@@ -123,14 +126,16 @@ def main():
     np.random.seed(a.seed)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
 
-    x, y = load(a.data)
+    x, y, z = load(a.data)
     assert x.shape[1] == D.NIN and y.shape[1] == D.NT, "the data set is from an older spec.py: run dataset.py again"
     n_val = min(20000, len(x) // 10)
     xv, yv = torch.tensor(x[:n_val], dtype=torch.float32, device=dev), torch.tensor(y[:n_val], dtype=torch.float32, device=dev)
     xt, yt = torch.tensor(x[n_val:], dtype=torch.float32, device=dev), torch.tensor(y[n_val:], dtype=torch.float32, device=dev)
+    zv = torch.tensor(z[:n_val], dtype=torch.float32, device=dev)
+    zt = torch.tensor(z[n_val:], dtype=torch.float32, device=dev)
     print(f"{len(xt)} training profiles, {n_val} validation profiles, {D.NIN} inputs, {D.NT} titles, {dev}")
 
-    net = nn.Sequential(nn.Linear(D.NIN, H1), nn.ReLU(), nn.Linear(H1, H2), nn.ReLU(), nn.Linear(H2, D.NT)).to(dev)
+    net = nn.Sequential(nn.Linear(D.NIN, H1), nn.ReLU(), nn.Linear(H1, H2), nn.ReLU(), nn.Linear(H2, 2 * D.NT)).to(dev)
     opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=2e-4)
     batch = 512
     steps = a.epochs * (len(xt) // batch)
@@ -143,11 +148,14 @@ def main():
         total = 0.0
         for i in range(0, len(perm) - batch + 1, batch):
             idx = perm[i:i + batch]
-            xb, yb = xt[idx], yt[idx]
+            xb, yb, zb = xt[idx], yt[idx], zt[idx]
             xb = xb * (torch.rand_like(xb) > 0.06)                       # some signals are missing
             drop = (torch.rand(len(idx), 1, device=dev) < 0.1).float()
             xb = torch.cat([xb[:, :o_apps], xb[:, o_apps:o_apps + D.NA] * (1 - drop), xb[:, o_apps + D.NA:]], 1)
-            loss = -(yb * torch.log_softmax(net(xb), -1)).sum(-1).mean()
+            out = net(xb)
+            # the first half is the share of each title (softmax), the second half tells if a title applies (sigmoid)
+            loss = -(yb * torch.log_softmax(out[:, :D.NT], -1)).sum(-1).mean()
+            loss = loss + D.NT * 0.25 * nn.functional.binary_cross_entropy_with_logits(out[:, D.NT:], zb)
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -155,18 +163,24 @@ def main():
             total += float(loss)
         net.eval()
         with torch.no_grad():
-            out = net(xv)
+            both = net(xv)
+            out, app = both[:, :D.NT], both[:, D.NT:] > 0
             top1 = (out.argmax(-1) == yv.argmax(-1)).float().mean().item()
             top3 = (out.topk(3, -1).indices == yv.argmax(-1, keepdim=True)).any(-1).float().mean().item()
-        print(f"epoch {epoch + 1}: loss {total / (len(perm) // batch):.4f}  first title correct {top1:.3f}  in the first three {top3:.3f}",
-              flush=True)
+            found = ((app & (zv > 0)).sum() / (zv > 0).sum()).item()          # titles that apply and the network says so
+            right = ((app & (zv > 0)).sum() / app.sum().clamp(min=1)).item()  # titles the network names that do apply
+        print(f"epoch {epoch + 1}: loss {total / (len(perm) // batch):.4f}  first title correct {top1:.3f}  in the first three {top3:.3f}"
+              f"  applies: found {found:.3f}, right {right:.3f}", flush=True)
 
     lin = [m for m in net if isinstance(m, nn.Linear)]
     layers = []
     for m in lin:
         q, scale = quantize(m.weight.detach().cpu().numpy())
         layers.append((q, scale, m.bias.detach().cpu().numpy().astype(np.float32)))
-    probs = forward_q(layers, x[:n_val].astype(np.float32))
+    probs, applies = forward_q(layers, x[:n_val].astype(np.float32))
+    zq = z[:n_val] > 0
+    print(f"with 8-bit weights, applies: found {((applies > 0.5) & zq).sum() / zq.sum():.3f}, "
+          f"right {((applies > 0.5) & zq).sum() / max(1, (applies > 0.5).sum()):.3f}")
     yv_np = y[:n_val].astype(np.float32)
     top1q = float((probs.argmax(-1) == yv_np.argmax(-1)).mean())
     print(f"with 8-bit weights: first title correct {top1q:.3f}")
