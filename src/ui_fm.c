@@ -225,6 +225,7 @@ void ui_fm_expect_select(const wchar_t *folder) {
 
 /* An item for the folder of this window: the active tab selects it. True when it came. The window takes it only
  * while the active tab shows that folder; else the launcher opens a new window for it. */
+#ifndef __linux__
 static bool take_select(void) {
     if (!expect_until) return false;
     uint64_t now = now_ms();
@@ -238,10 +239,40 @@ static bool take_select(void) {
     bare_wake();
     return true;
 }
+#endif
+
+#ifdef __linux__
+/* The launcher asks each window. A tab that shows the folder becomes the active tab and selects the item. */
+static bool take_asked(void) {
+    static bool started;
+    static wchar_t folder[ADDR_MAX], name[NAME_MAX_U8];
+    if (!started) { started = true; plat_fm_listen(bare_wake); }
+    if (!plat_fm_asked(folder, ADDR_MAX, name, NAME_MAX_U8)) return false;
+    Tab *t = NULL;
+    for (int k = -1; k < app.tab_count && !t; k++) {              /* the active tab goes first */
+        Tab *c = k < 0 ? active_tab() : app.tabs[k];
+        if (!c || c->kind != LOC_DIR || !c->path || plat_path_cmp(c->path, folder) != 0) continue;
+        t = c;
+        if (k >= 0) { app.active = k; app.pane = 0; app_show_files(); }
+    }
+    if (t && name[0]) {
+        char u[NAME_MAX_U8];
+        u8_from_w(u, sizeof u, name, -1);
+        tab_select_soon(t, u);
+        bare_wake();
+    }
+    plat_fm_answer(t != NULL);
+    return t != NULL;
+}
+#endif
 
 bool ui_fm_tick(void) {
     static wchar_t last[ADDR_MAX];
+#ifdef __linux__
+    bool front = take_asked();
+#else
     bool front = take_select();
+#endif
     Tab *t = active_tab();
     if (!t || t->kind != LOC_DIR || !t->path || !t->path[0]) return front;
     if (wcscmp(last, t->path) == 0) return front;

@@ -5,14 +5,19 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 data=${XDG_DATA_HOME:-$HOME/.local/share}; bin=$HOME/.local/bin
 if [ "$1" = remove ]; then
-    rm -f "$data/applications/conqueror.desktop" "$data/icons/hicolor/256x256/apps/conqueror.png" "$data/icons/hicolor/scalable/apps/conqueror.svg"
+    rm -f "$data/applications/conqueror.desktop" "$data/applications/conqueror-player.desktop" "$data/icons/hicolor/256x256/apps/conqueror.png" "$data/icons/hicolor/scalable/apps/conqueror.svg"
+    bus=$data/dbus-1/services/org.freedesktop.FileManager1.service        # the setting "Open folders in Conqueror" made it
+    grep -qs "made by Conqueror" "$bus" && rm -f "$bus"
     [ "$(readlink "$bin/conqueror")" = "$here/Conqueror" ] && rm -f "$bin/conqueror"
     echo "Conqueror is not in the menu now. You can delete this folder."
 else
     mkdir -p "$data/applications" "$data/icons/hicolor/256x256/apps" "$data/icons/hicolor/scalable/apps" "$bin"
-    # "Exec" needs quotes, and \ ` $ and " in the path need a backslash
-    p=$(printf '%s' "$here/Conqueror" | sed 's/[\\"`$]/\\\\&/g; s/%/%%/g')
-    awk -v p="$p" '/^Exec=/ { print "Exec=\"" p "\" %f"; next } { print }' "$here/share/conqueror.desktop" > "$data/applications/conqueror.desktop"
+    # A path with special characters needs quotes in "Exec", and \ ` $ and " need a backslash. xdg-mime knows no quotes.
+    word() { case $1 in *[!A-Za-z0-9/._+-]*) printf '"%s"' "$(printf '%s' "$1" | sed 's/[\\"`$]/\\\\&/g; s/%/%%/g')" ;; *) printf '%s' "$1" ;; esac; }
+    for f in conqueror:Conqueror:"--open " conqueror-player:ConquerorPlayer:; do
+        name=${f%%:*}; f=${f#*:}
+        P=$(word "$here/${f%%:*}") O=${f#*:} awk '/^Exec=/ { print "Exec=" ENVIRON["P"] " " ENVIRON["O"] "%f"; next } { print }' "$here/share/$name.desktop" > "$data/applications/$name.desktop"
+    done
     cp "$here/share/graphite.png" "$data/icons/hicolor/256x256/apps/conqueror.png"
     cp "$here/share/graphite.svg" "$data/icons/hicolor/scalable/apps/conqueror.svg"
     ln -sf "$here/Conqueror" "$bin/conqueror"

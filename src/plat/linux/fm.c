@@ -2,6 +2,12 @@
  * launcher (ConquerorOpen) also answers org.freedesktop.FileManager1, which other programs use for "Show in folder". */
 #include "desktop.h"
 
+#include <dirent.h>
+#include <errno.h>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/un.h>
 #include <time.h>
 
 #include "../plat_dialogs.h"
@@ -121,10 +127,77 @@ bool lx_app_set_default(const char *mime, const char *id) {
     return put_line(mime, next);
 }
 
+/* The D-Bus file that starts the launcher for "Show in folder". The folder of the user goes before the folders of the system. */
+#define BUS_FILE "dbus-1/services/org.freedesktop.FileManager1.service"
+#define MARK "# made by Conqueror"
+
+/* A path as one word of an "Exec" line. A .desktop file reads the text two times, and "%" has a meaning there. */
+static bool word(char *out, size_t cap, const char *p, bool desktop) {
+    size_t n = 0;
+    if (cap < 4) return false;
+    if (!p[strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+")]) return snprintf(out, cap, "%s", p) < (int)cap;   /* xdg-mime knows no quotes */
+    out[n++] = '"';
+    for (; *p && n + 7 < cap; p++) {
+        if (strchr("\"\\`$", *p)) {
+            out[n++] = '\\';
+            if (desktop) out[n++] = '\\';
+            if (desktop && *p == '\\') out[n++] = '\\';
+        }
+        out[n++] = *p;
+        if (*p == '%' && desktop) out[n++] = '%';
+    }
+    out[n++] = '"';
+    out[n] = 0;
+    return !*p;
+}
+static bool ours(const char *path) {
+    char *t = load(path);
+    bool yes = t && strstr(t, MARK);
+    free(t);
+    return yes;
+}
+static PlatErr join_desktop(const PlatChar *launcher) {
+    char path[PATH_MAX], exec[PATH_MAX + 200], text[PATH_MAX * 2 + 600], *l = px_u8(launcher), exe[PATH_MAX];
+    const char *image = getenv("APPIMAGE");
+    if (!l) return PLAT_ERR_INVALID_PARAMETER;
+    snprintf(exe, sizeof exe, "%s", image && image[0] == '/' ? image : l);
+    free(l);
+    if (!word(exec, sizeof exec, exe, false)) return PLAT_ERR_INVALID_PARAMETER;
+    snprintf(text, sizeof text, MARK "\n[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=%s %s\n", exec, image && image[0] == '/' ? "--file-manager-service" : "--service");
+    place("XDG_DATA_HOME", ".local/share", BUS_FILE, path, sizeof path);
+    if (access(path, F_OK) == 0 && !ours(path)) {      /* one that the user made: keep it, and put it back later */
+        char keep[PATH_MAX + 20];
+        snprintf(keep, sizeof keep, "%s.before-conqueror", path);
+        if (rename(path, keep)) { px_errno(); return plat_last_error(); }
+    }
+    if (!store(path, text)) return plat_last_error();
+    /* An AppImage and an unpacked folder have no file in the menu, and the list of applications needs one. */
+    LxApp a;
+    if (!test_dir[0] && lx_app_read(APP, &a)) return PLAT_ERR_SUCCESS;
+    if (!(image && image[0] == '/')) strcpy(strrchr(exe, '/') + 1, "Conqueror");
+    if (!word(exec, sizeof exec, exe, true)) return PLAT_ERR_INVALID_PARAMETER;
+    snprintf(text, sizeof text, MARK "\n[Desktop Entry]\nType=Application\nName=Conqueror\nGenericName=File manager\nExec=%s --open %%f\nIcon=conqueror\n"
+             "Terminal=false\nStartupNotify=true\nStartupWMClass=conqueror\nCategories=System;FileTools;FileManager;Utility;\nMimeType=inode/directory;\n", exec);
+    place("XDG_DATA_HOME", ".local/share", "applications/" APP, path, sizeof path);
+    return store(path, text) ? PLAT_ERR_SUCCESS : plat_last_error();
+}
+static void leave_desktop(void) {
+    char path[PATH_MAX], keep[PATH_MAX + 20];
+    place("XDG_DATA_HOME", ".local/share", BUS_FILE, path, sizeof path);
+    if (ours(path)) {
+        unlink(path);
+        snprintf(keep, sizeof keep, "%s.before-conqueror", path);
+        if (rename(keep, path)) {}                     /* usually there is none */
+    }
+    place("XDG_DATA_HOME", ".local/share", "applications/" APP, path, sizeof path);
+    if (ours(path)) unlink(path);
+}
+
 PlatErr plat_fm_set(PlatFmScope scope, const PlatChar *launcher) {
     char line[2048], saved[PATH_MAX], next[2300], *save = NULL;
-    (void)launcher;
     if (scope == PLAT_FM_ALL) return PLAT_ERR_NOT_SUPPORTED;
+    PlatErr e = join_desktop(launcher);
+    if (e != PLAT_ERR_SUCCESS) return e;
     own_file("folders-before", saved, sizeof saved);
     current(FOLDER, line, sizeof line);
     if (access(saved, F_OK) && !store(saved, line)) return plat_last_error();
@@ -139,6 +212,7 @@ PlatErr plat_fm_undo(PlatFmScope scope) {
     char saved[PATH_MAX];
     if (scope == PLAT_FM_ALL) return PLAT_ERR_NOT_SUPPORTED;
     own_file("folders-before", saved, sizeof saved);
+    leave_desktop();
     char *t = load(saved);
     if (!t) return PLAT_ERR_SUCCESS;
     bool ok = put_line(FOLDER, t);
@@ -236,6 +310,121 @@ bool plat_fm_launcher_path(PlatChar *out, int cap) {
     bool ok = px_path(&p, out) && access(p.s, X_OK) == 0;
     px_path_free(&p);
     return ok || px_fail(PLAT_ERR_FILE_NOT_FOUND);
+}
+/* ---- "Show in folder" in a window that shows the folder: one socket "show-<pid>" for each window ---- */
+
+#define ASK_MS 500
+static struct {
+    pthread_mutex_t lock;
+    pthread_cond_t answered;
+    void (*wake)(void);
+    char text[PATH_MAX + 300];         /* the folder, 0, the name, 0 */
+    enum { NOTHING, ASKED, TAKEN, SHOWN, REFUSED } state;
+    int fd;
+    char path[108];
+} asked = { .lock = PTHREAD_MUTEX_INITIALIZER, .answered = PTHREAD_COND_INITIALIZER, .fd = -1 };
+
+static void stop_listen(void) { if (asked.path[0]) unlink(asked.path); }
+static void *listen_thread(void *arg) {
+    (void)arg;
+    for (;;) {
+        int c = accept4(asked.fd, NULL, NULL, SOCK_CLOEXEC);
+        if (c < 0) {
+            if (errno == EINTR || errno == ECONNABORTED) continue;
+            return NULL;
+        }
+        struct ucred who;
+        socklen_t k = sizeof who;
+        struct timeval wait = { 1, 0 };
+        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
+        char text[sizeof asked.text];
+        ssize_t n = getsockopt(c, SOL_SOCKET, SO_PEERCRED, &who, &k) || who.uid != getuid() ? -1 : recv(c, text, sizeof text - 1, 0);
+        if (n > 2 && text[n - 1] == 0 && memchr(text, 0, (size_t)n - 1)) {
+            struct timespec until;
+            clock_gettime(CLOCK_REALTIME, &until);
+            until.tv_nsec += ASK_MS * 1000000L;
+            if (until.tv_nsec >= 1000000000L) { until.tv_nsec -= 1000000000L; until.tv_sec++; }
+            pthread_mutex_lock(&asked.lock);
+            memcpy(asked.text, text, (size_t)n);
+            asked.state = ASKED;
+            asked.wake();
+            while (asked.state < SHOWN && !pthread_cond_timedwait(&asked.answered, &asked.lock, &until)) {}
+            char yes = asked.state == SHOWN ? 'y' : 'n';
+            asked.state = NOTHING;
+            pthread_mutex_unlock(&asked.lock);
+            if (send(c, &yes, 1, MSG_NOSIGNAL) < 0) {}
+        }
+        close(c);
+    }
+}
+static bool show_address(struct sockaddr_un *a, const char *leaf) {
+    char d[PATH_MAX - 40];
+    *a = (struct sockaddr_un){ .sun_family = AF_UNIX };
+    return px_runtime_dir(d, sizeof d) && snprintf(a->sun_path, sizeof a->sun_path, "%s/%s", d, leaf) < (int)sizeof a->sun_path;
+}
+bool plat_fm_listen(void (*wake)(void)) {
+    struct sockaddr_un a;
+    char leaf[40];
+    pthread_t t;
+    snprintf(leaf, sizeof leaf, "show-%d", (int)getpid());
+    if (asked.fd >= 0 || !show_address(&a, leaf)) return false;
+    asked.wake = wake;
+    unlink(a.sun_path);                          /* of an earlier process with this number */
+    asked.fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    if (asked.fd < 0 || bind(asked.fd, (struct sockaddr *)&a, sizeof a) || listen(asked.fd, 8)) return px_errno();
+    strcpy(asked.path, a.sun_path);
+    atexit(stop_listen);
+    if (pthread_create(&t, NULL, listen_thread, NULL)) return px_fail(PLAT_ERR_NOT_ENOUGH_MEMORY);
+    pthread_detach(t);
+    return true;
+}
+bool plat_fm_asked(PlatChar *folder, int cap, PlatChar *name, int name_cap) {
+    pthread_mutex_lock(&asked.lock);
+    bool yes = asked.state == ASKED;
+    if (yes) {
+        asked.state = TAKEN;
+        yes = px_wide_into(folder, cap, asked.text) > 0;
+        const char *n = asked.text + strlen(asked.text) + 1;
+        name[0] = 0;
+        if (n[0]) px_wide_into(name, name_cap, n);
+    }
+    pthread_mutex_unlock(&asked.lock);
+    return yes;
+}
+void plat_fm_answer(bool shown) {
+    pthread_mutex_lock(&asked.lock);
+    if (asked.state == TAKEN) { asked.state = shown ? SHOWN : REFUSED; pthread_cond_signal(&asked.answered); }
+    pthread_mutex_unlock(&asked.lock);
+}
+bool plat_fm_ask_windows(const char *folder, const char *name) {
+    char d[PATH_MAX - 40], text[PATH_MAX + 300];
+    size_t f = strlen(folder) + 1, n = strlen(name ? name : "") + 1;
+    if (f + n > sizeof text - 1 || !px_runtime_dir(d, sizeof d)) return false;
+    memcpy(text, folder, f);
+    memcpy(text + f, name ? name : "", n);
+    DIR *dir = opendir(d);
+    bool shown = false;
+    for (struct dirent *e; dir && !shown && (e = readdir(dir)) != NULL; ) {
+        struct sockaddr_un a;
+        if (strncmp(e->d_name, "show-", 5) || !show_address(&a, e->d_name)) continue;
+        int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+        struct timeval wait = { 0, (ASK_MS + 200) * 1000 };
+        char yes = 0;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
+        if (connect(s, (struct sockaddr *)&a, sizeof a) == 0) shown = send(s, text, f + n, MSG_NOSIGNAL) > 0 && recv(s, &yes, 1, 0) == 1 && yes == 'y';
+        else if (errno == ECONNREFUSED) unlink(a.sun_path);          /* its window ended without a clean exit */
+        close(s);
+    }
+    if (dir) closedir(dir);
+    return shown;
+}
+
+int plat_fm_service(void) {
+    PlatChar exe[PATH_MAX];
+    PxPath p;
+    if (!plat_fm_launcher_path(exe, PATH_MAX) || !px_path(&p, exe)) return 2;
+    execl(p.s, p.s, "--service", (char *)NULL);
+    return 2;
 }
 bool plat_fm_run_helper(const PlatChar *args, bool elevated, uint32_t *exit_code) {
     PlatChar exe[PATH_MAX];

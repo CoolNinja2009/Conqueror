@@ -17,20 +17,20 @@ tree() {
     cp -a "$work/stage/." "$1/usr/lib/conqueror/"
     mv "$1/usr/lib/conqueror/licenses" "$1/usr/lib/conqueror/LICENSE.txt" "$1/usr/share/doc/conqueror/"
     ln -s ../lib/conqueror/Conqueror "$1/usr/bin/conqueror"
-    install -m 644 "$here/conqueror.desktop" "$1/usr/share/applications/"
+    install -m 644 "$here/conqueror.desktop" "$here/conqueror-player.desktop" "$1/usr/share/applications/"
     install -m 644 "$here/conqueror.policy" "$1/usr/share/polkit-1/actions/"
     install -m 644 "$src/res/icon/graphite.png" "$1/usr/share/icons/hicolor/256x256/apps/conqueror.png"
     install -m 644 "$src/res/icon/graphite.svg" "$1/usr/share/icons/hicolor/scalable/apps/conqueror.svg"
     sed "s/@VERSION@/$version/; s/@DATE@/$date/" "$here/conqueror.metainfo.xml.in" > "$1/usr/share/metainfo/conqueror.metainfo.xml"
     find "$1" -type d -exec chmod 755 {} +
 }
-needs() { for f in "$work"/stage/*; do [ -f "$f" ] && objdump -T "$f" 2>/dev/null; done | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1 | cut -d_ -f2; }
+needs() { for f in "$work"/stage/*; do [ -f "$f" ] && ${OBJDUMP:-objdump} -T "$f" 2>/dev/null; done | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1 | cut -d_ -f2; }
 
 tar_() {
     d=$work/tar/conqueror-$version; rm -rf "$work/tar"; mkdir -p "$d/share"
     cp -a "$work/stage/." "$d/"
     cp "$here/install.sh" "$d/"; chmod 755 "$d/install.sh"
-    cp "$here/conqueror.desktop" "$src/res/icon/graphite.png" "$src/res/icon/graphite.svg" "$d/share/"
+    cp "$here/conqueror.desktop" "$here/conqueror-player.desktop" "$src/res/icon/graphite.png" "$src/res/icon/graphite.svg" "$d/share/"
     tar --owner=0 --group=0 --numeric-owner --sort=name -C "$work/tar" -czf "$out/conqueror-$version-linux-$arch$LIBC.tar.gz" "conqueror-$version"
 }
 deb() {
@@ -45,7 +45,7 @@ Priority: optional
 Maintainer: Conqueror <conqueror@localhost>
 Installed-Size: $(du -sk "$r/usr" | cut -f1)
 Depends: libc6 (>= $(needs)), libstdc++6, libgcc-s1, libvulkan1
-Recommends: mesa-vulkan-drivers | vulkan-icd, libfontconfig1, libcurl4 | libcurl4t64, xdg-utils, libmpv2 | mpv, ffmpeg, fonts-noto-color-emoji
+Recommends: mesa-vulkan-drivers | vulkan-icd, libfontconfig1, libdbus-1-3, libcurl4 | libcurl4t64, xdg-utils, libmpv2 | mpv, ffmpeg, fonts-noto-color-emoji
 Suggests: git, policykit-1 | pkexec
 Description: File manager with tabs, search and archives
  Conqueror has tabs, split panes, a command palette, name and content search,
@@ -72,6 +72,7 @@ Requires: libvulkan.so.1()(64bit)
 Recommends: mesa-vulkan-drivers
 Recommends: libvulkan_lvp
 Recommends: xdg-utils
+Recommends: libdbus-1.so.3()(64bit)
 Recommends: (mpv-libs or libmpv2 or mpv)
 Recommends: /usr/bin/ffmpeg
 %description
@@ -83,6 +84,7 @@ cp -a $r/tree/. %{buildroot}/
 /usr/bin/conqueror
 /usr/lib/conqueror
 /usr/share/applications/conqueror.desktop
+/usr/share/applications/conqueror-player.desktop
 /usr/share/metainfo/conqueror.metainfo.xml
 /usr/share/polkit-1/actions/conqueror.policy
 /usr/share/icons/hicolor/256x256/apps/conqueror.png
@@ -94,7 +96,7 @@ END
 }
 appimage() {
     r=$work/AppDir; rm -rf "$r"; tree "$r"
-    rm -rf "$r/usr/share/polkit-1"
+    rm -rf "$r/usr/share/polkit-1" "$r/usr/share/applications/conqueror-player.desktop"
     cp "$here/conqueror.desktop" "$r/"; cp "$src/res/icon/graphite.png" "$r/conqueror.png"; ln -s conqueror.png "$r/.DirIcon"
     ln -s usr/lib/conqueror/Conqueror "$r/AppRun"
     [ -d "$work/appimagetool" ] || (mkdir -p "$work/appimagetool"; cd "$work/appimagetool"; cp "$top/downloads/appimagetool-x86_64.AppImage" t; chmod 755 t; ./t --appimage-extract > /dev/null)

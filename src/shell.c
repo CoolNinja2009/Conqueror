@@ -516,6 +516,18 @@ BareImage shell_drive_icon(const wchar_t *root, bool big) {
 
 /* ---- system settings ------------------------------------------------------------------------ */
 
+#ifdef __linux__
+static PlatLook desktop(void) {
+    PlatLook l;
+    plat_shell_look(&l);
+    return l;
+}
+bool shell_dark_mode(void) { return desktop().dark; }
+BareColor shell_accent(void) {
+    PlatLook l = desktop();
+    return l.has_accent ? BARE_RGB(l.accent[0], l.accent[1], l.accent[2]) : BARE_RGB(0, 120, 212);
+}
+#else
 bool shell_dark_mode(void) {
     uint32_t v = 1;
     if (!plat_reg_dword(PLAT_REG_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
@@ -530,6 +542,7 @@ BareColor shell_accent(void) {
         return BARE_RGB(v & 255, (v >> 8) & 255, (v >> 16) & 255);   /* stored as 0xAABBGGRR */
     return BARE_RGB(0, 120, 212);
 }
+#endif
 
 bool shell_reduced_motion(void) {
     return !plat_shell_animations();
@@ -539,10 +552,29 @@ bool shell_reduced_motion(void) {
 static BareContrast last_contrast;
 
 bool shell_high_contrast(void) {
-    return bare_system_contrast(&last_contrast);
+    if (bare_system_contrast(&last_contrast)) return true;
+#ifdef __linux__
+    /* A Linux desktop only says that the user wants more contrast. The colours are black and white, with a clear selection. */
+    PlatLook l = desktop();
+    if (l.contrast && !getenv("BARE_CONTRAST")) {
+        BareColor white = BARE_RGB(255, 255, 255), black = BARE_RGB(0, 0, 0);
+        last_contrast = (BareContrast){ .on = true, .window = l.dark ? black : white, .text = l.dark ? white : black,
+            .hot = l.dark ? BARE_RGB(255, 255, 0) : BARE_RGB(0, 0, 160), .gray = l.dark ? BARE_RGB(170, 170, 170) : BARE_RGB(85, 85, 85),
+            .highlight = l.dark ? BARE_RGB(26, 235, 255) : BARE_RGB(55, 0, 110), .highlight_text = l.dark ? black : white,
+            .button = l.dark ? black : white, .button_text = l.dark ? white : black };
+        return true;
+    }
+#endif
+    return false;
 }
 
 const BareContrast *shell_contrast(void) { return &last_contrast; }
+
+const char *shell_error_text(uint32_t error) {
+    static char text[300];
+    if (plat_error_text(error, text, (int)sizeof text) <= 0) snprintf(text, sizeof text, "error %u", error);
+    return text;
+}
 
 void shell_copy_paths(const wchar_t *const *paths, int count) {
     size_t chars = 1;

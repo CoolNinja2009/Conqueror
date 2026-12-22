@@ -40,6 +40,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define W_CLEAN_ADMIN " " W_OS " asks for your permission."
+#else
+#define W_CLEAN_ADMIN ""        /* no such step on Linux: as administrator, the items would go to the Trash of root */
+#endif
+
 /* ==== Part 1 (step 2): the runs, the Undo record and the feedback. No drawing. ==================================== */
 
 typedef struct PendJob {
@@ -1954,11 +1960,11 @@ static void confirm_sheet(bool esc) {
             char cnt[32], sz[32], line[300];
             count_text(cnt, sizeof cnt, U.n_admin);
             fmt_size(sz, sizeof sz, U.admin_bytes);
-            snprintf(line, sizeof line, "%s, %s, can move only with administrator rights. " W_OS " asks for your permission.", cnt, sz);
+            snprintf(line, sizeof line, "%s, %s, can move only with administrator rights." W_CLEAN_ADMIN, cnt, sz);
             para(line, L.muted);
         }
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
-            if (U.n_admin) {
+            if (U.n_admin && W_CLEAN_ADMIN[0]) {
                 BareState b = ui_button(BARE_ID("cl_confirm_admin"), IC_SHIELD, none ? "Move as administrator" : "Move all as administrator", true, false);
                 if (b.clicked && !bare_key_pressed(BARE_KEY_ENTER) && !bare_key_pressed(BARE_KEY_SPACE)) move = admin = true;
             }

@@ -20,6 +20,7 @@
 #include "doc_preview.h"
 #include "ui_tags.h"
 #include "ui_fm.h"
+#include "plat/plat_fm.h"
 #include "ui_quick.h"
 #include "ui_term.h"
 #include "ui_hashes.h"
@@ -446,13 +447,30 @@ static void open_start(void) {
         plat_args_free(argv);
         return;
     }
+    /* --open [path]: the menu and the desktop of Linux. A path gives a window of its own, like --fm. */
+    bool desk = argv && argc > 1 && !wcscmp(argv[1], L"--open");
+    if (desk && argc == 3) {
+        wchar_t cwd[ADDR_MAX], dir[ADDR_MAX];
+        plat_current_dir(cwd, countof(cwd));
+        AddrResult r;
+        addr_classify(argv[2], cwd, &r);
+        bool folder = r.kind == ADDR_FOLDER || (r.kind == ADDR_FILE && arcview_is_archive_name(r.path));
+        if (folder || (r.kind == ADDR_FILE && path_parent(r.path, dir, countof(dir)))) {
+            app_new_tab(LOC_DIR, folder ? r.path : dir, true);
+            if (!folder) u8_from_w(active_tab()->pending_focus, NAME_MAX_U8, path_leaf(r.path), -1);
+            want_front_until = precise_ms() + 2000;
+            plat_args_free(argv);
+            return;
+        }
+    }
+    int first = desk ? 2 : 1;       /* the argument that is a path */
     int restored = saving ? session_load() : 0;   /* a forced-look capture run neither restores nor saves tabs */
     bool opened = false;
-    if (argv && argc > 1) {
+    if (argv && argc > first) {
         wchar_t cwd[ADDR_MAX], full[ADDR_MAX];
         plat_current_dir(cwd, countof(cwd));
         AddrResult r;
-        addr_classify(argv[1], cwd, &r);
+        addr_classify(argv[first], cwd, &r);
         if (r.kind == ADDR_FOLDER || (r.kind == ADDR_FILE && arcview_is_archive_name(r.path))) {
             app_new_tab(LOC_DIR, r.path, true);   /* an archive opens as a folder (the opt-in association) */
             opened = true;
@@ -463,7 +481,7 @@ static void open_start(void) {
         }
     }
     char missing[ADDR_MAX * 3] = "";
-    if (argv && argc > 1 && !opened) u8_from_w(missing, sizeof missing, path_leaf(argv[1]), -1);
+    if (argv && argc > first && !opened) u8_from_w(missing, sizeof missing, path_leaf(argv[first]), -1);
     plat_args_free(argv);
     if (!opened && !restored) app_new_tab(LOC_HOME, NULL, true);
     if (missing[0]) app_toast("Couldn't find \"%s\". Opened Home instead.", missing);
@@ -787,9 +805,17 @@ bool app_reduced_motion(void) {
     return app.motion == MOTION_SYSTEM ? shell_reduced_motion() : app.motion == MOTION_REDUCED;
 }
 
+#ifdef __linux__
+static PlatAtomic look_news;     /* the desktop told a change (another thread) */
+static void on_look(void) { plat_atomic_set(&look_news, 1); bare_wake(); }
+#endif
+
 static void settings_follow_system(void) {
     /* Cheap registry reads, but not every frame: once a second is plenty for theme changes. */
     static double next;
+#ifdef __linux__
+    if (plat_atomic_set(&look_news, 0)) next = 0;
+#endif
     if (bare_time() < next) return;
     next = bare_time() + 1.0;
     bool dark = app.follow_system_theme ? shell_dark_mode() : app.dark;
@@ -946,6 +972,9 @@ int main(void) {
         wchar_t **args = plat_args(&n);
         if (args && n == 3 && !wcscmp(args[1], L"--check-theme")) return ui_theme_check_file(args[2]);
         if (args && n == 2 && !wcscmp(args[1], L"--version")) { puts("Conqueror " CONQUEROR_VERSION); return 0; }
+#ifdef __linux__
+        if (args && n == 2 && !wcscmp(args[1], L"--file-manager-service")) return plat_fm_service();
+#endif
         if (args) plat_args_free(args);
     }
     if (!picker_parse()) return 2;
@@ -961,6 +990,9 @@ int main(void) {
     app.dark = shell_dark_mode();
     app.reduced_motion = shell_reduced_motion();
     app.high_contrast = shell_high_contrast();
+#ifdef __linux__
+    plat_shell_look_changed(on_look);
+#endif
     app.sidebar = true;
     app.restore_session = true;
     app.col_w[COL_NAME] = 320; app.col_w[COL_MODIFIED] = 170; app.col_w[COL_TYPE] = 150;
@@ -1024,8 +1056,13 @@ int main(void) {
         if (!db_get_text("dialog.size", size, sizeof size) || sscanf(size, "%dx%d", &ww, &wh) != 2) ww = 1000, wh = 660;
     }
     if (win && sscanf(win, "%dx%d", &ww, &wh) != 2) ww = 1280, wh = 800;
-    bare_window_with(.width = ww, .height = wh, .title = picker_active() ? picker_title() : "Conqueror", .frameless = !picker_active(), .min_width = 720,
-                     .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0);
+    if (!bare_window_with(.width = ww, .height = wh, .title = picker_active() ? picker_title() : "Conqueror", .frameless = !picker_active(), .min_width = 720,
+                     .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0)) {
+#ifdef __linux__
+        plat_window_failed("Conqueror");
+#endif
+        return 1;
+    }
     mark("window");
     if (app.app_icon != APP_ICON_GRAPHITE) shell_app_icon_set(app.app_icon);   /* the .exe has graphite */
     load_fonts();

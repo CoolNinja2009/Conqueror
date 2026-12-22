@@ -83,7 +83,10 @@ static int w_to_text(EdCodec *c, int units) {
 /* Where a wchar_t has 32 bits: each surrogate pair becomes one character, and a lone surrogate becomes U+FFFD (the
  * platform layer keeps some of them for bytes that are not UTF-8). Returns the new length. */
 static int join_pairs(wchar_t *w, int n) {
-    if (sizeof(wchar_t) == 2) return n;
+#if WCHAR_MAX <= 0xFFFF
+    (void)w;
+    return n;
+#else
     int o = 0;
     for (int i = 0; i < n; i++) {
         uint32_t u = (uint32_t)w[i];
@@ -93,6 +96,7 @@ static int join_pairs(wchar_t *w, int n) {
         w[o++] = (wchar_t)u;
     }
     return o;
+#endif
 }
 
 static void put_unit(uint8_t *out, unsigned u, bool le) {

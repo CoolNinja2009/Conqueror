@@ -243,9 +243,50 @@ TEST(mount_without_answer) {
     else CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
 }
 
-int main(void) {
+static void seen(void *ctx, const PlatChar *path, uint64_t at) {
+    PlatChar *out = ctx;
+    (void)at;
+    if (wcslen(out) + wcslen(path) < 800) wcscat(wcscat(out, wcsrchr(path, L'/') + 1), L"|");
+}
+static void recent_files(void) {
+    PlatChar at_dir[PATH_MAX];
+    fx_path(at_dir, L"data");
+    char *dir = px_u8(at_dir), line[2000], file[1100];
+    CHECK(dir && mkdir(dir, 0700) == 0);
+    const char *old = getenv("XDG_DATA_HOME");
+    char *keep = old ? strdup(old) : NULL;
+    setenv("XDG_DATA_HOME", dir, 1);
+    static const char *const name[] = { "a & \xC3\xA4.txt", "b.txt" };
+    for (int i = 0; i < 2; i++) { snprintf(file, sizeof file, "%s/%s", dir, name[i]); fclose(fopen(file, "w")); }
+    snprintf(file, sizeof file, "%s/recently-used.xbel", dir);
+    snprintf(line, sizeof line, "<?xml version=\"1.0\"?>\n<xbel>\n"
+             "<bookmark href=\"file://%s/b.txt\" added=\"2026-01-01T10:00:00Z\" modified=\"2026-01-01T10:00:00Z\" visited=\"2026-01-01T10:00:00.5Z\">\n</bookmark>\n"
+             "<bookmark href=\"file://%s/gone.txt\" visited=\"2026-01-03T10:00:00Z\"/>\n<bookmark href=\"https://example.org/\" visited=\"2026-01-04T10:00:00Z\"/>\n"
+             "<bookmark href=\"file://%s/a%%20&amp;%%20%%C3%%A4.txt\" visited=\"2026-01-02T10:00:00Z\"/>\n</xbel>\n", dir, dir, dir);
+    FILE *f = fopen(file, "w");
+    fputs(line, f);
+    fclose(f);
+    PlatChar got[900] = L"";
+    plat_shell_recent(10, seen, got);
+    CHECK(!wcscmp(got, L"a & \u00E4.txt|b.txt|"));
+    got[0] = 0;
+    plat_shell_recent(1, seen, got);
+    CHECK(!wcscmp(got, L"a & \u00E4.txt|"));
+    if (keep) setenv("XDG_DATA_HOME", keep, 1); else unsetenv("XDG_DATA_HOME");
+    free(keep);
+    free(dir);
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "look")) {       /* for tools/linux/test_look.sh */
+        PlatLook l;
+        plat_shell_look(&l);
+        printf("dark=%d accent=%d,%d,%d,%d contrast=%d animations=%d\n", l.dark, l.has_accent, l.accent[0], l.accent[1], l.accent[2], l.contrast, l.animations);
+        return 0;
+    }
     fx_begin(L"linux");
     RUN(protected_folders);
+    RUN(recent_files);
     RUN(quiet_watch);
     RUN(rename_pairs);
     RUN(names_for_the_view);

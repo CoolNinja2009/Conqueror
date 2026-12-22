@@ -9,6 +9,8 @@
 #ifdef _WIN32
 #define W_OS       "Windows"            /* the system, for example "Windows can't set hotkeys now." */
 #define W_OS_LETTER "W"
+#define W_ERR_TEXT "Windows reported error %u"   /* its argument: W_ERR_ARG(code) */
+#define W_ERR_ARG(e) (e)
 #define W_REPORTED "Windows reported"   /* at the start of a sentence, before "error 5" */
 #define W_ERROR    "Windows error"      /* in brackets, before a number */
 #define W_BIN      "Recycle Bin"
@@ -40,6 +42,8 @@
 #else
 #define W_OS       "Linux"
 #define W_OS_LETTER "A"               /* automatic: the accent colour of the desktop */
+#define W_ERR_TEXT "The system reported: %s"
+#define W_ERR_ARG(e) shell_error_text(e)     /* "No space left on device" */
 #define W_REPORTED "The system reported"
 #define W_ERROR    "system error"
 #define W_BIN      "Trash"

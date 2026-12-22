@@ -33,6 +33,10 @@ add_executable(ConquerorAdmin src/plat/linux/apps/admin_helper.c)      # one ope
 target_compile_options(ConquerorAdmin PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorAdmin PRIVATE splorer_core)
 add_dependencies(Conqueror ConquerorAdmin)
+add_executable(ConquerorOpen src/plat/linux/apps/open_helper.c)        # folders and "Show in folder" of other programs (D-Bus)
+target_compile_options(ConquerorOpen PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(ConquerorOpen PRIVATE conqueror_plat)
+add_dependencies(Conqueror ConquerorOpen)
 
 foreach(name addr cliargs fs search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg)
     conqueror_test_source(test_${name} source)

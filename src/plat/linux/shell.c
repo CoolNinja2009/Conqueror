@@ -198,15 +198,3 @@ bool plat_player_open_with(const PlatChar *ext, PlatChar *out, int cap) {
     a.exec[k] = 0;
     return px_find_program(a.exec, prog, sizeof prog) && px_wide_into(out, cap, prog) > 0;
 }
-
-/* GNOME and GTK desktops have the setting. The answer is the same for the life of the program. */
-bool plat_shell_animations(void) {
-    static int on = -1;
-    if (on < 0) {
-        char prog[PATH_MAX], *o = NULL;
-        char *v[] = { prog, (char *)"get", (char *)"org.gnome.desktop.interface", (char *)"enable-animations", NULL };
-        on = !(px_find_program("gsettings", prog, sizeof prog) && px_run(v, &o, 1500) == 0 && o && starts(o, "false"));
-        free(o);
-    }
-    return on;
-}

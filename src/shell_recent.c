@@ -1,9 +1,9 @@
 /* shell_recent.c: the files you opened lately, from Windows's Recent folder (the same list as Explorer's
  * Home and the Start menu), for Home's "Recent" column.
  *
- * Each entry there is a shortcut named after its target. Only the newest few are opened to read their
- * target; folders (names without an extension) are left out. The folder is read again at most every few
- * seconds, so Home can ask every frame. */
+ * On Linux the list comes from the desktop (plat_shell_recent). On Windows, each entry is a shortcut named after
+ * its target. Only the newest few are opened to read their target. Folders (names without an extension) are left
+ * out. The list is read again at most every few seconds, so Home can ask every frame. */
 #include "app.h"
 
 #include "plat/plat.h"
@@ -13,11 +13,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct Lnk { wchar_t name[PLAT_PATH_MAX]; uint64_t mtime; } Lnk;
-
 static Recent cache[12];
 static int cache_count;
 static double cache_at = -100;
+
+#ifdef _WIN32
+typedef struct Lnk { wchar_t name[PLAT_PATH_MAX]; uint64_t mtime; } Lnk;
 
 static int newest_first(const void *a, const void *b) {
     uint64_t x = ((const Lnk *)a)->mtime, y = ((const Lnk *)b)->mtime;
@@ -70,6 +71,24 @@ static void refresh(void) {
     free(all);
     free(dir);
 }
+#else
+static void add(void *ctx, const wchar_t *path, uint64_t at) {
+    (void)ctx;
+    Recent *r = &cache[cache_count];
+    wchar_t parent[PLAT_PATH_MAX];
+    if (cache_count == (int)countof(cache) || wcslen(path) >= countof(r->target)) return;
+    wcscpy(r->target, path);
+    u8_from_w(r->name, sizeof r->name, path_leaf(path), -1);
+    r->folder[0] = 0;
+    if (path_parent(path, parent, PLAT_PATH_MAX)) u8_from_w(r->folder, sizeof r->folder, parent, -1);
+    r->mtime = at;
+    cache_count++;
+}
+static void refresh(void) {
+    cache_count = 0;
+    plat_shell_recent((int)countof(cache), add, NULL);
+}
+#endif
 
 int shell_recent(Recent *out, int max) {
     if (bare_time() - cache_at > 5.0) {

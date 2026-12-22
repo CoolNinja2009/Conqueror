@@ -352,7 +352,7 @@ static bool folder_state(Tab *t) {
         if (action) action += 10;
         break;
     case FS_FAILED:
-        snprintf(detail, sizeof detail, W_REPORTED " error %u while reading it.", s->error);
+        snprintf(detail, sizeof detail, W_ERR_TEXT " while reading it.", W_ERR_ARG(s->error));
         state_card(IC_WARN, "This folder couldn't be read", detail, &action, "Try again", "Go up");
         break;
     case FS_READY:

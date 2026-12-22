@@ -75,6 +75,19 @@ void plat_window_hide(void) {
     SDL_free(w);
 }
 
+void plat_window_failed(const char *app) {
+    char why[1200], text[2000];
+    snprintf(why, sizeof why, "%s", SDL_GetError());
+    bool screen = SDL_WasInit(SDL_INIT_VIDEO) || SDL_Init(SDL_INIT_VIDEO);
+    if (screen) snprintf(text, sizeof text, "%s needs a graphics driver with Vulkan, and this computer has none that works.\n\n"
+                         "Install the Vulkan driver of your graphics card. The package mesa-vulkan-drivers has the drivers\n"
+                         "for AMD and Intel cards, and a driver that needs no card. On Arch Linux, install vulkan-radeon,\n"
+                         "vulkan-intel, nvidia-utils or vulkan-swrast.", app);
+    else snprintf(text, sizeof text, "%s found no screen. Start it in a desktop session (Wayland or X11).", app);
+    fprintf(stderr, "%s\n(%s)\n", text, why);
+    if (screen) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, app, text, NULL);
+}
+
 /* ---- the user interface ---- */
 
 void plat_ui_thread_begin(void) {

@@ -114,7 +114,7 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `ConquerorPlayer.exe` | `src/play/` | Conqueror's own video player (libmpv) and the visualiser |
 | `ConquerorVLC.exe` | `src/plat/win/apps/vlc_helper.c` | The VLC playback helper (LibVLC 3.0) |
 | `ConquerorDialog.dll` | `src/plat/win/apps/dialog_shim.c` | The Open and Save dialogs of other apps (64-bit and 32-bit) |
-| `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
+| `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c`, Linux: `src/plat/linux/apps/open_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
 | `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename |
 | `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
 | `ConquerorContext.exe` | `context/src/` (Rust), through `cmake/context.cmake` | The context engine: `profile` reads AI agent session traces and reports tokens, cost and their causes. No network code |
@@ -200,7 +200,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `history.c` | Recent folders, searches and commands |
 | `db.c` | All saved state in SQLite, and the state folder (`db_state_dir`) |
 | `shell.c` | File and folder picker routing, shell icons and type names, known folders, drives, theme settings |
-| `shell_recent.c` | Recent files from the Windows Recent folder, for Home |
+| `shell_recent.c` | Recent files from the Windows Recent folder or the desktop list of Linux, for Home |
 | `shell_menu.c` | The Windows shell context menu ("Show more options") and its verbs |
 | `icons.c`, `icons_table.h`, `ui_icons.c` | Conqueror's folder icons (`res/icons.pack`) and the Change icon sheet |
 | `watch.c` | Watch history of videos (by volume and file ID) |
@@ -409,11 +409,14 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `plat/sdl/drag_x11.c`, `drag_wayland.c` | Drags out of the window (files and tabs) in X11 (XDND) and Wayland |
 | `plat/sdl/player_window.c` | The window, keys and wheel of the player for libmpv |
 | `tools/linux/test_drag.sh`, `x11_session.sh`, `kwin_session.sh`, `kwin_input.c`, `kwin_shot.py` | A drag test, and the X11 and Wayland sessions without a screen for tests |
+| `plat/linux/apps/open_helper.c`, `tools/linux/test_open.sh` | `ConquerorOpen` for Linux: folders and "Show in folder" of other programs (D-Bus `org.freedesktop.FileManager1`), and its test |
+| `plat/linux/fm.c` | The setting for folders on Linux (`mimeapps.list`, the D-Bus file), and the sockets that find a window for "Show in folder" |
+| `plat/linux/look.c`, `dbus.c`, `tools/linux/test_look.sh` | The look of the desktop (dark, accent, contrast, motion) from the portal or `gsettings`, libdbus at run time, and a test |
+| `plat/linux/recent.c` | The files that programs opened lately (`recently-used.xbel`), for Home |
 | `plat/linux/apps/admin_helper.c` | `ConquerorAdmin` for Linux, which `pkexec` starts |
 | `tests/posix/`, `tools/linux/test_source.py` | The Win32 calls of the test fixtures, `test_linux.c`, `test_fileops.c` (killed copies, full disk), and the path separators in tests |
 | `packaging/linux/` | The Linux packages: `Containerfile`, `build.sh`, `helpers.sh` (programs of other projects), `package.sh`, `PKGBUILD`, the desktop files |
 | `tools/linux/test_distros.sh` | Installs the packages in a container of each system, makes a capture and removes them |
-| `tools/linux/x11_session.sh` | An X11 session under Xvfb for tests with other programs. Source it in `dbus-run-session` |
 
 ### macOS preview
 

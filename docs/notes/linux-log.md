@@ -5,8 +5,8 @@ the points for the owner. A session that continues the work reads this file firs
 
 ## State
 
-- Last finished step: phase 7, media and drag.
-- Next step: phase 8, the desktop.
+- Last finished step: phase 8, the desktop.
+- Next step: phase 9, the packages for all systems.
 
 ## Work folders
 
@@ -137,6 +137,19 @@ the points for the owner. A session that continues the work reads this file firs
     program only files and text. In X11 only a window of Conqueror can get it. In Wayland another program can get it too,
     but it finds no file, and the tab stays where it is.
 77. A virtual KWin tests Wayland with a real pointer, because Weston 16 has no X11 backend.
+78. `ConquerorOpen` is the launcher on Linux too. D-Bus starts it as `org.freedesktop.FileManager1`, and it stops after two
+    minutes without a call. The setting writes one D-Bus file and one line of `mimeapps.list` in the folders of the user, and
+    `:fm off` puts the old line back. No package puts a D-Bus file in the system: the setting is opt-in.
+79. "Show in folder" first asks each open window (`show-<pid>` sockets in the runtime folder). A window that shows the folder
+    selects the item and comes to the front. Only when no window has the folder, a new window opens.
+80. The menu and the desktop start `conqueror --open <path>`. A path opens a window of its own and leaves the saved tabs alone.
+81. The dark look, the accent colour, high contrast and "no motion" come from the desktop portal, and from `gsettings` when
+    there is no portal. "No preference" is light, except with a GTK theme with a dark name. With no answer, Conqueror is dark.
+82. Linux has no palette for high contrast, so Conqueror uses black and white with a strong colour for the selection.
+83. Conqueror draws with Vulkan only. Without a Vulkan driver, a message names the packages to install.
+84. The administrator step is not in the UI for the Trash, for a clean and in an AppImage (root cannot read its files).
+85. Error texts have words on Linux ("The disk is full") and not the number of Windows.
+86. "Recent" on Home reads `recently-used.xbel`, the list that GTK and Qt programs write.
 
 ## Gates
 
@@ -264,6 +277,21 @@ Errors that this phase found, also in the Windows version:
 SDL3 forgot the release of the button when the pointer was over another program, and then it ignored the next click. The
 drag code sends SDL one more release (`drag_x11.c`).
 
+### Phase 8, in the VM (23 December 2026)
+
+- `tools/linux/test_open.sh`: 17 of 17 checks. The setting goes on and off, `xdg-mime` knows it, D-Bus starts the service,
+  `ShowItems` and `ShowFolders` open windows, a second item goes to the same window, and `gio open` and `xdg-open` work.
+- `tools/linux/test_look.sh`: 6 of 6 checks with a small portal program: dark, light, accent, high contrast and motion change
+  while Conqueror runs.
+- Scale 1, 1.5 and 2: captures in X11 (Xvfb, `Xft.dpi`) and in Wayland (virtual KWin). The text is sharp and the window has
+  the same logical size. Weston 16 (headless): captures at 1 and 2. Weston has no scale of 1.5.
+- Keys only: open, back, select, the context menu, the sidebar, Settings, rename and the palette.
+- Windows: the build has no error and no warning, and 65 of 65 tests passed.
+- Without a Vulkan driver a message shows. Without a screen, the message goes to the standard error.
+
+A virtual KWin ignores its own `--scale`: it only makes the output larger. `kwin_session.sh` sets the scale with
+`kscreen-doctor`.
+
 ### The clock of the VM
 
 An idle CPU of this VM can wake late. A small program without code of Conqueror measured timers that were up to 192 ms late,
@@ -275,6 +303,9 @@ property of the VM.
 
 - `plat_path_from_id`: Linux has no call for this. The editor follows a renamed file by the names in the folder watch.
 - Preview handlers, the shell menu, previous versions, cloud marks: Linux has no such service.
+- AT-SPI (screen readers) is not done yet. The plan puts it after phase 9.
+- When a user removes the package with the setting on, the D-Bus file stays, and "Show in folder" of other programs finds no
+  program. Turn the setting off first. `install.sh remove` of the `.tar.gz` removes the file itself.
 - Emoji have no picture: Bare draws outline fonts only, and the emoji fonts of Linux have pictures.
 - TIFF pictures: Conqueror reads their size, but it does not show them.
 - Metadata of PNG, TIFF and WebP pictures cannot be changed.

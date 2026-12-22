@@ -10,9 +10,12 @@ export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=
 printf "[Windows]\nPlacement=Smart\n" > /tmp/xs-conf/kwinrc
 gcc -o /tmp/xs-input "$here/kwin_input.c" -lwayland-client || exit 1
 unset DISPLAY WAYLAND_DISPLAY
-kwin_wayland --virtual --socket way-x --width ${KW:-1900} --height ${KH:-1000} --scale ${KS:-1} > /tmp/xs-kwin.log 2>&1 & KWIN=$!
+kwin_wayland --virtual --socket way-x --width ${KW:-1900} --height ${KH:-1000} > /tmp/xs-kwin.log 2>&1 & KWIN=$!
 for i in $(seq 100); do [ -S /tmp/xs-run/way-x ] && break; sleep .1; done; sleep 1
-export WAYLAND_DISPLAY=way-x GDK_BACKEND=wayland SDL_VIDEODRIVER=wayland QT_QPA_PLATFORM=wayland
+export WAYLAND_DISPLAY=way-x
+# "--scale" of a virtual KWin only makes the output larger, so the factor is set as the desktop settings do it
+[ "${KS:-1}" = 1 ] || { QT_QPA_PLATFORM=wayland timeout 10 kscreen-doctor output.Virtual-0.scale.$KS >/tmp/xs-kscreen.log 2>&1; sleep .5; }
+export GDK_BACKEND=wayland SDL_VIDEODRIVER=wayland QT_QPA_PLATFORM=wayland
 B=${BIN:-~/build-conqueror/build-linux/bin/Conqueror}; R=/tmp/xs-fix; mkdir -p "$R/from here" $R/to
 pic() { python3 "$here/kwin_shot.py" /tmp/xs-pic/$1.png; }
 inp() { echo "$1" | tr ";" "\n" | /tmp/xs-input; }

@@ -806,7 +806,11 @@ static void report_failures(const char *title) {
         if (!name[0] && X.from_name && X.from_name[i]) u8_from_w(name, sizeof name, X.from_name[i], -1);
         const char *w = s == OPS_ITEM_INTO_ITSELF ? "a folder can't go inside itself" : why(e);
         if (w) snprintf(R.line[R.lines++], sizeof R.line[0], "%s: %s", name, w);
+#ifdef _WIN32
         else snprintf(R.line[R.lines++], sizeof R.line[0], "%s: " W_REPORTED " error 0x%08X", name, e);
+#else
+        else snprintf(R.line[R.lines++], sizeof R.line[0], "%s: " W_ERR_TEXT, name, W_ERR_ARG(plat_fileop_err_of((PlatResult)e)));
+#endif
     }
 }
 
@@ -1201,7 +1205,7 @@ void ui_undo(void) {
         if (path_parent(u->now[0], dir, ADDR_MAX) && vedit_free_name(dir, stem, dot && dot != leaf ? dot : L"", fresh, ADDR_MAX))
             e = ops_rename(u->now[0], path_leaf(fresh));
         if (e) {
-            app_toast("Conqueror could not put the original back. " W_REPORTED " error %u.", e);
+            app_toast("Conqueror could not put the original back. " W_ERR_TEXT ".", W_ERR_ARG(e));
             break;
         }
         char fresh_u8[NAME_MAX_U8];
@@ -1214,7 +1218,7 @@ void ui_undo(void) {
             else if (e == PLAT_ERR_FILE_NOT_FOUND || e == PLAT_ERR_PATH_NOT_FOUND)
                 snprintf(why, sizeof why, "Conqueror could not put the original back: it is not in the " W_BIN " now.");
             else
-                snprintf(why, sizeof why, "Conqueror could not put the original back. " W_REPORTED " error %u.", e);
+                snprintf(why, sizeof why, "Conqueror could not put the original back. " W_ERR_TEXT ".", W_ERR_ARG(e));
             if (ops_rename(fresh, leaf))   /* the new video stays at the free name */
                 app_toast("%s The new video is now \"%s\".", why, fresh_u8);
             else

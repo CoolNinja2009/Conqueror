@@ -514,7 +514,7 @@ static void win_error(uint32_t e, const char *name) {
         snprintf(S.error, sizeof S.error, "Choose a parent folder outside the selected items.");
         break;
     default:
-        snprintf(S.error, sizeof S.error, W_REPORTED " error %u.", e);
+        snprintf(S.error, sizeof S.error, W_ERR_TEXT ".", W_ERR_ARG(e));
         break;
     }
 }

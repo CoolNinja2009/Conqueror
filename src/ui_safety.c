@@ -357,7 +357,7 @@ static void retry(void) {
             app_toast("It still couldn't be renamed.");
             return;   /* the sheet stays */
         }
-        if (e) { app_toast("Couldn't rename to \"%s\". " W_REPORTED " error %u.", name, e); break; }
+        if (e) { app_toast("Couldn't rename to \"%s\". " W_ERR_TEXT ".", name, W_ERR_ARG(e)); break; }
         wchar_t parent[ADDR_MAX], now[ADDR_MAX];
         if (path_parent(S.paths[0], parent, ADDR_MAX) && path_join(now, ADDR_MAX, parent, S.target)) {
             ui_undo_rename(now, path_leaf(S.paths[0]));
@@ -373,6 +373,16 @@ static void retry(void) {
     }
     S.sheet = SH_NONE;
     failed_clear();
+}
+
+/* On Linux the helper refuses the Trash, because it would be the Trash of root. And root cannot read the files of an AppImage. */
+static bool admin_possible(void) {
+#ifdef _WIN32
+    return S.denied;
+#else
+    wchar_t v[8];
+    return S.denied && S.op != UI_SAFE_RECYCLE && plat_env_get(L"APPIMAGE", v, 8) == 0;
+#endif
 }
 
 /* "Try as administrator": ConquerorAdmin.exe does the operation for the items that were denied. */
@@ -447,7 +457,7 @@ static void restore_admin_end(Work *w) {
     for (int i = 0; back && !w->error && i < w->n; i++)
         if (plat_attrs(w->list[i]) != PLAT_ATTR_INVALID) back[n++] = w->list[i];
     if (w->error == PLAT_ERR_CANCELLED) app_toast("You did not give administrator permission. The items stay in the " W_BIN ".");
-    else if (w->error) app_toast("Couldn't start the administrator step. " W_REPORTED " error %u.", w->error);
+    else if (w->error) app_toast("Couldn't start the administrator step. " W_ERR_TEXT ".", W_ERR_ARG(w->error));
     else if (n == w->n) app_toast(n == 1 ? "Restored 1 item as an administrator." : "Restored %d items as an administrator.", n);
     else app_toast("Restored %d of %d items as an administrator. The others stay in the " W_BIN ".", n, w->n);
     if (n && w->after) w->after(w->ctx, back, n);
@@ -506,7 +516,7 @@ static void restore_marked(void) {
                 leaf8(name, sizeof name, it->original);
                 const char *r = reason_of(e);
                 if (r) snprintf(why, sizeof why, "\"%s\": %s.", name, r);
-                else snprintf(why, sizeof why, "\"%s\": " W_REPORTED " error %u.", name, e);
+                else snprintf(why, sizeof why, "\"%s\": " W_ERR_TEXT ".", name, W_ERR_ARG(e));
             }
             continue;
         }
@@ -726,17 +736,17 @@ static void take_act(void) {
     switch (w->kind) {
     case W_PURGE:
         if (!w->failed) app_toast(w->n == 1 ? "Deleted 1 item for good" : "Deleted %d items for good", w->n);
-        else app_toast("Deleted %d of %d items for good. " W_REPORTED " error %u.", w->n - w->failed, w->n, w->error);
+        else app_toast("Deleted %d of %d items for good. " W_ERR_TEXT ".", w->n - w->failed, w->n, W_ERR_ARG(w->error));
         if (S.view == V_BIN) load();
         break;
     case W_ADMIN: {
         if (w->restore) restore_admin_end(w);
         else if (w->error == PLAT_ERR_CANCELLED) app_toast("Nothing was changed: the administrator step was canceled.");
-        else if (w->error) app_toast("Couldn't start the administrator step. " W_REPORTED " error %u.", w->error);
+        else if (w->error) app_toast("Couldn't start the administrator step. " W_ERR_TEXT ".", W_ERR_ARG(w->error));
         else if (w->code) {
             const char *r = reason_of(w->code);
             if (r) app_toast("It didn't work as an administrator either: %s.", r);
-            else app_toast("It didn't work as an administrator either. " W_REPORTED " error %u.", w->code);
+            else app_toast("It didn't work as an administrator either. " W_ERR_TEXT ".", W_ERR_ARG(w->code));
         } else app_toast("Done as an administrator.");
         Tab *t = active_tab();
         if (t && t->kind == LOC_DIR) tab_reload(t, true);
@@ -751,7 +761,7 @@ static void take_act(void) {
         break;
     }
     case W_OPEN:
-        if (w->error) app_toast("Couldn't make a copy to open. " W_REPORTED " error %u.", w->error);
+        if (w->error) app_toast("Couldn't make a copy to open. " W_ERR_TEXT ".", W_ERR_ARG(w->error));
         else {
             plat_set_attrs(w->b, PLAT_ATTR_READONLY);
             const wchar_t *one[1] = { w->b };
@@ -1251,7 +1261,7 @@ static void failed_sheet(void) {
                     leaf8(nm, sizeof nm, S.paths[i]);
                     const char *r = reason_of(S.errors[i]);
                     if (r) snprintf(line, sizeof line, "%s: %s", nm, r);
-                    else snprintf(line, sizeof line, "%s: " W_REPORTED " error %u", nm, S.errors[i]);
+                    else snprintf(line, sizeof line, "%s: " W_ERR_TEXT, nm, W_ERR_ARG(S.errors[i]));
                     small(line, L.text);
                 }
                 if (S.n > LISTED) {
@@ -1266,7 +1276,9 @@ static void failed_sheet(void) {
                  "These programs use the items. Close the items there, or close the programs, then choose Retry.", L.muted);
             lockers_box();
         }
-        if (S.denied)
+        if (S.denied && !admin_possible())
+            para(W_OS " didn't give you permission. The owner of the items or an administrator can change the permissions.", L.muted);
+        else if (S.denied)
             para(W_OS " didn't give you permission. \"Try as administrator\" does this one operation as an "
                  "administrator. " W_OS " asks you first.", L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
@@ -1277,7 +1289,7 @@ static void failed_sheet(void) {
                 else if (done) { S.sheet = SH_NONE; failed_clear(); }
             } else {
                 bool skip = ui_button(BARE_ID("safe_skip"), 0, "Skip", true, false).clicked;
-                bool admin = S.denied && ui_button(BARE_ID("safe_admin"), IC_SHIELD, "Try as administrator", !S.act, false).clicked;
+                bool admin = admin_possible() && ui_button(BARE_ID("safe_admin"), IC_SHIELD, "Try as administrator", !S.act, false).clicked;
                 bool again = ui_button(BARE_ID("safe_retry"), IC_REFRESH, "Retry", true, true).clicked ||
                              bare_key_pressed(BARE_KEY_ENTER);
                 if (skip) { S.sheet = SH_NONE; failed_clear(); }
@@ -1415,7 +1427,7 @@ static void pin(const wchar_t *const *items, int n, bool keep) {
     const char *what = keep ? "Always keep on this device" : "Free up space";
     if (!failed) app_toast(done == 1 ? "%s: 1 item" : "%s: %d items", what, done);
     else if (first == 376) app_toast("%s works only for the files of a cloud folder, such as OneDrive.", what);
-    else app_toast("%s: %d of %d items. " W_REPORTED " error %u.", what, done, n, first);
+    else app_toast("%s: %d of %d items. " W_ERR_TEXT ".", what, done, n, W_ERR_ARG(first));
     Tab *t = active_tab();
     if (t && done) tab_reload(t, true);
 }

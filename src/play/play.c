@@ -27,6 +27,9 @@
 #include "../plat/plat.h"
 #include "../plat/plat_font.h"
 #include "../plat/plat_player_window.h"
+#ifdef __linux__
+#include "../plat/plat_window.h"
+#endif
 
 Player P;
 
@@ -510,8 +513,12 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (!bare_window_with(.width = 960, .height = 540, .title = "Conqueror Player", .frameless = true,
-                          .min_width = 240, .min_height = 135, .no_snapshot = true))
+                          .min_width = 240, .min_height = 135, .no_snapshot = true)) {
+#ifdef __linux__
+        plat_window_failed("Conqueror Player");
+#endif
         return 2;
+    }
     if (!attach_windows()) return 2;
     int size;
     const void *icons = plat_font_icons(&size);

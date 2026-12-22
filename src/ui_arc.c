@@ -814,7 +814,7 @@ static const char *reason(ArcItemState st, ArcWhy why, uint32_t detail, char *bu
     case ARC_WHY_NOT_A_FOLDER: return "failed because a file is in the place of one of its folders";
     case ARC_WHY_DATA: return "failed because its data is damaged or the password is wrong";
     case ARC_WHY_WIN32:
-        snprintf(buf, (size_t)cap, "failed because " W_REPORTED " error %u", detail);
+        snprintf(buf, (size_t)cap, "failed because " W_ERR_TEXT, W_ERR_ARG(detail));
         return buf;
     default:
         return st == ARC_ITEM_SKIPPED ? "skipped" : "failed";
@@ -2718,7 +2718,7 @@ static void outcome(const AJob *j, const char **title, char *text, int cap, bool
             snprintf(text, (size_t)cap, "The original archive was kept and the temporary file was removed. Check free "
                                         "space and permissions in %s, then try again.", j->dest_u8);
         else
-            snprintf(text, (size_t)cap, W_REPORTED " error %u. Check the destination, then try again.", r->error);
+            snprintf(text, (size_t)cap, W_ERR_TEXT ". Check the destination, then try again.", W_ERR_ARG(r->error));
         return;
     }
 }

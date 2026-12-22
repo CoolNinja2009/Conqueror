@@ -68,6 +68,17 @@ bool plat_fm_select_taken(void);
 
 /* The full path of ConquerorOpen.exe next to the running program. */
 bool plat_fm_launcher_path(PlatChar *out, int cap);
+/* Linux: "Show in folder" goes to a window that already shows the folder. plat_fm_listen starts a thread that takes the requests of
+ * the launcher. wake asks the window for a frame. The window reads the request with plat_fm_asked (name "" for a folder without an
+ * item) and must answer: true when it shows the item. The launcher waits for half a second for the answer. */
+bool plat_fm_listen(void (*wake)(void));
+bool plat_fm_asked(PlatChar *folder, int cap, PlatChar *name, int name_cap);
+void plat_fm_answer(bool shown);
+/* The side of the launcher: true when a window took the item. */
+bool plat_fm_ask_windows(const char *folder, const char *name);
+/* Linux: this process becomes the D-Bus service of the launcher. D-Bus cannot start a program inside an AppImage, so it starts
+ * the AppImage with --file-manager-service. It returns only when that failed. */
+int  plat_fm_service(void);
 /* Starts the helper with the arguments (for example L"--background"). elevated: ask for an administrator (UAC);
  * then it waits for the helper and returns its exit code in *exit_code. False when it could not start (or the user
  * said no to UAC). */

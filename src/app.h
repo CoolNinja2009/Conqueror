@@ -186,8 +186,10 @@ const char *shell_drive_tag(const Drive *d, char *out, int cap);   /* a short na
 void shell_refresh_drives(void);         /* asks the worker for fresh numbers */
 BareImage shell_drive_icon(const wchar_t *root, bool big);   /* once the worker has read the drive */
 
+const char *shell_error_text(uint32_t error);   /* "The disk is full"; the text stays until the next call (UI thread) */
+
 typedef struct Recent {
-    wchar_t lnk[PLAT_PATH_MAX];          /* the shortcut in the Recent folder */
+    wchar_t lnk[PLAT_PATH_MAX];          /* the shortcut in the Recent folder (Windows) */
     wchar_t target[PLAT_PATH_MAX];
     char name[256];                 /* the target's name */
     char folder[PLAT_PATH_MAX * 3];      /* ... and its folder */
