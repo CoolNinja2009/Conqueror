@@ -272,6 +272,8 @@ The group "Erase and start" on the page Tools has two tiles. The sheets have the
   check passed. An overwrite is "Clear".
 - A stick from the files of a disc: "The stick starts PCs with UEFI. Each PC for Windows 11 has it." A file that can't start: "A PC can't start from this file. Choose another file." A packed Windows file: "The file is packed.
   Unpack it, then choose the file in it."
+- **Answers for Windows Setup** (feature 269): "Answer some questions of Windows Setup", then "Use an account on the PC, not a Microsoft account", "Turn off the optional data for Microsoft" and "Let Windows 11 install on a PC
+  without TPM 2.0 or Secure Boot". The file never chooses a disk and never accepts the license terms. It has no password.
 - **Start stick.** Only USB and removable disks show until "Show all disks". The right-click menu of an ISO or IMG file has "Make a start stick…".
 
 ## Recover

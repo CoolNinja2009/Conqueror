@@ -59,7 +59,9 @@ typedef struct WriteMedia {
     int keep_gb;                       /* Linux: the partition for the files of the user */
     char host[64], user[33], password[128], ssid[33], psk[64], country[3];
     bool ssh;
+    bool answers, local, quiet, any_pc;                /* Windows: a file with answers for its setup. local: an account on the PC with the name `user` */
 } WriteMedia;
+char *write_answer_file(const WriteMedia *m);          /* `autounattend.xml` for these choices, malloc. NULL: no choice. It never chooses a disk or accepts terms */
 
 /* A repair of the first sectors of a disk or of a partition, from a copy that is on the same disk. The writer saves the old sectors in `undo` first,
  * and FIX_BACK puts them back. */

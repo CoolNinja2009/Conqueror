@@ -164,6 +164,14 @@ static void media_body(WriteAsk *a, float w, bool reading, bool *all) {
     if (m->info.kind == MEDIA_WINDOWS) {
         if (m->info.uefi && !m->info.bios) para("The stick starts PCs with UEFI. Each PC for Windows 11 has it.", L.muted);
         if (m->info.bios && (hit = pick("dm_table", "Partition table", 2, tables, m->mbr)) >= 0) m->mbr = hit == 1;
+        dk_check(BARE_ID("dm_ans"), "Answer some questions of Windows Setup", &m->answers);
+        if (m->answers) bare_column(.width = BARE_GROW, .gap = 8, .pad = { 0, 0, 0, 27 }) {
+            dk_check(BARE_ID("dm_local"), "Use an account on the PC, not a Microsoft account", &m->local);
+            if (m->local) { field("dm_user", "User name", "", m->user, sizeof m->user, 240, false); dk_label("Windows asks for a password at the first sign-in."); }
+            dk_check(BARE_ID("dm_quiet"), "Turn off the optional data for Microsoft", &m->quiet);
+            dk_check(BARE_ID("dm_any"), "Let Windows 11 install on a PC without TPM 2.0 or Secure Boot", &m->any_pc);
+            if (m->any_pc) dk_label("Microsoft doesn't support these PCs. Some updates can be missing.");
+        }
         if (m->info.split) para("One file is larger than FAT32 permits. Conqueror splits it, and Windows Setup knows how to join it.", L.muted);
     } else if (m->info.kind == MEDIA_LINUX) {
         if (m->info.persist[0] && !m->files) {

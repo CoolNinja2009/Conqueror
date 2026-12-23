@@ -461,6 +461,25 @@ TEST(media) {
     write_target(&a, &small, true);
     CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "too small"));
     write_target(&a, &small, false);
+    a.media.answers = true;                                                    /* a choice in the group, not the group itself, makes a file */
+    CHECK(!write_answer_file(&a.media) && json_has(&a, "\"scheme\":\"gpt\"}"));
+    a.media.any_pc = a.media.quiet = true;
+    char *x = write_answer_file(&a.media);
+    CHECK(x && strstr(x, "BypassTPMCheck") && strstr(x, "<ProtectYourPC>3<") && !strstr(x, "LocalAccount") && !strstr(x, "DiskConfiguration") && !strstr(x, "AcceptEula") && !strstr(x, "HideEULAPage"));
+    free(x);
+    a.media.local = true;
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "user name"));
+    static const char *const no[] = { "Administrator", "a&b", "a\"b", "a<b", " a", "a.", "123456789012345678901", "a%b", "..." };
+    for (int i = 0; i < (int)(sizeof no / sizeof *no); i++) { snprintf(a.media.user, sizeof a.media.user, "%s", no[i]); CHECK(write_ask_wrong(&a, why, sizeof why)); }
+    snprintf(a.media.user, sizeof a.media.user, "Ann \xC3\xA9");
+    snprintf(a.media.info.arch, sizeof a.media.info.arch, "arm64");
+    CHECK(!write_ask_wrong(&a, why, sizeof why));
+    x = write_answer_file(&a.media);
+    CHECK(x && strstr(x, "<Name>Ann \xC3\xA9</Name>") && strstr(x, "net user &quot;Ann \xC3\xA9&quot; /logon") && strstr(x, "processorArchitecture=\"arm64\"") && !strstr(x, "amd64"));
+    free(x);
+    CHECK(json_has(&a, ",\"unattend\":\"<?xml version=\\\"1.0\\\""));
+    a.media.answers = false;
+    CHECK(!write_answer_file(&a.media));
     snprintf(a.media.sum, sizeof a.media.sum, "12");
     CHECK(write_ask_wrong(&a, why, sizeof why));
 

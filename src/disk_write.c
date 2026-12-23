@@ -256,6 +256,18 @@ static bool user_ok(const char *s) {
     size_t n = strlen(s);
     return n > 0 && n < 33 && s[0] >= 'a' && s[0] <= 'z' && strspn(s, "abcdefghijklmnopqrstuvwxyz0123456789_-") == n && strcmp(s, "root");
 }
+/* A local account of Windows: 1 to 20 characters. Without the signs that Windows or the answer file can't have. */
+static bool account_ok(const char *s) {
+    static const char *const taken[] = { "administrator", "guest", "system", "defaultaccount", "wdagutilityaccount", "none", "con", "nul", "aux", "prn" };
+    size_t n = 0, letters = 0;
+    for (const char *c = s; *c; c++) {
+        if ((unsigned char)*c < 0x20 || strchr("\"/[]:;|=,+*?<>@%&'^!()`", *c) || *c == 0x5C) return false;
+        if ((*c & 0xC0) != 0x80) n++;
+        letters += *c != ' ' && *c != '.';
+    }
+    for (size_t i = 0; i < sizeof taken / sizeof *taken; i++) if (!_stricmp(s, taken[i])) return false;
+    return n > 0 && n <= 20 && letters && s[0] != ' ' && s[strlen(s) - 1] != ' ' && s[strlen(s) - 1] != '.';
+}
 static bool media_wrong(const WriteAsk *a, char *why, size_t cap) {
     const WriteMedia *m = &a->media;
     bool raw = m->info.kind != MEDIA_WINDOWS && !m->files, starts = m->info.uefi || m->info.bios || m->info.kind == MEDIA_PI;
@@ -265,6 +277,7 @@ static bool media_wrong(const WriteAsk *a, char *why, size_t cap) {
     else if (m->info.kind != MEDIA_PI && !m->info.hybrid && !starts) snprintf(why, cap, "A PC can't start from this file. Choose another file.");
     else if (m->info.kind == MEDIA_OTHER && !m->info.hybrid) snprintf(why, cap, "Conqueror can't make a start stick from this file. Choose another file.");
     else if (m->sum[0] && !sum_ok(m->sum)) snprintf(why, cap, "A SHA-256 has 64 digits, from 0 to 9 and A to F.");
+    else if (m->info.kind == MEDIA_WINDOWS && m->answers && m->local && !account_ok(m->user)) snprintf(why, cap, "Enter a user name of 1 to 20 letters, digits and spaces.");
     else if (m->info.kind == MEDIA_PI && !host_ok(m->host)) snprintf(why, cap, "The name of the device can have letters, digits and hyphens.");
     else if (m->info.kind == MEDIA_PI && (m->user[0] || m->password[0]) && !user_ok(m->user)) snprintf(why, cap, "A user name has small letters and digits, and starts with a letter.");
     else if (m->info.kind == MEDIA_PI && m->user[0] && !m->password[0]) snprintf(why, cap, "Give the user a password.");
@@ -578,11 +591,52 @@ static void add_erase(Buf *b, const WriteAsk *a) {
     if (e->how < ERASE_OWN) add(b, ",\"passes\":%d,\"verify\":\"%s\"", e->how == ERASE_TEST ? 1 : e->passes, check[e->how == ERASE_TEST ? ERASE_ALL : e->check]);
     if (e->what == ERASE_PART) add(b, ",\"number\":%d,\"start\":%llu", a->into, (unsigned long long)a->place);
 }
+char *write_answer_file(const WriteMedia *m) {
+    if (m->info.kind != MEDIA_WINDOWS || !m->answers || (!m->local && !m->quiet && !m->any_pc)) return NULL;
+    const char *arch = !strcmp(m->info.arch, "arm64") ? "arm64" : !strcmp(m->info.arch, "x86") ? "x86" : "amd64";
+    char part[300];
+    Buf b = { 0 };
+    int n = 0;
+#define COMPONENT(name) (snprintf(part, sizeof part, "<component name=\"" name "\" processorArchitecture=\"%s\" language=\"neutral\" publicKeyToken=\"31bf3856ad364e35\" versionScope=\"nonSxS\">\r\n", arch), part)
+#define COMMAND "<RunSynchronousCommand wcm:action=\"add\"><Order>%d</Order><Path>%s</Path></RunSynchronousCommand>\r\n"
+    add(&b, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<unattend xmlns=\"urn:schemas-microsoft-com:unattend\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\">\r\n");
+    if (m->any_pc) {
+        static const char *const t[] = { "BypassTPMCheck", "BypassSecureBootCheck", "BypassRAMCheck" };
+        add(&b, "<settings pass=\"windowsPE\">%s<RunSynchronous>\r\n", COMPONENT("Microsoft-Windows-Setup"));
+        for (int i = 0; i < 3; i++) { char c[160]; snprintf(c, sizeof c, "reg add HKLM\\SYSTEM\\Setup\\LabConfig /v %s /t REG_DWORD /d 1 /f", t[i]); add(&b, COMMAND, i + 1, c); }
+        add(&b, "</RunSynchronous></component></settings>\r\n");
+    }
+    if (m->local) {
+        add(&b, "<settings pass=\"specialize\">%s<RunSynchronous>\r\n", COMPONENT("Microsoft-Windows-Deployment"));
+        add(&b, COMMAND, 1, "reg add HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\OOBE /v BypassNRO /t REG_DWORD /d 1 /f");
+        add(&b, "</RunSynchronous></component></settings>\r\n");
+    }
+    if (m->local || m->quiet) {
+        add(&b, "<settings pass=\"oobeSystem\">%s", COMPONENT("Microsoft-Windows-Shell-Setup"));
+        add(&b, "<OOBE>%s%s</OOBE>\r\n", m->local ? "<HideOnlineAccountScreens>true</HideOnlineAccountScreens>" : "", m->quiet ? "<ProtectYourPC>3</ProtectYourPC>" : "");
+        if (m->local) {
+            /* no password in the file: it's plain text on the stick. Windows asks for one at the first sign-in */
+            add(&b, "<UserAccounts><LocalAccounts><LocalAccount wcm:action=\"add\"><Name>%s</Name><DisplayName>%s</DisplayName><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>\r\n", m->user, m->user);
+            add(&b, "<FirstLogonCommands><SynchronousCommand wcm:action=\"add\"><Order>%d</Order><CommandLine>net user &quot;%s&quot; /logonpasswordchg:yes</CommandLine></SynchronousCommand></FirstLogonCommands>\r\n", ++n, m->user);
+        }
+        add(&b, "</component></settings>\r\n");
+    }
+    add(&b, "</unattend>\r\n");
+#undef COMPONENT
+#undef COMMAND
+    if (b.bad) { free(b.s); return NULL; }
+    return b.s;
+}
 static void add_media(Buf *b, const WriteAsk *a) {
     const WriteMedia *m = &a->media;
     add_text(b, "file", a->file);
     if (m->info.kind == MEDIA_WINDOWS || m->files) add_text(b, "label", m->label);
-    if (m->info.kind == MEDIA_WINDOWS) add(b, ",\"scheme\":\"%s\"", m->mbr ? "mbr" : "gpt");
+    if (m->info.kind == MEDIA_WINDOWS) {
+        char *x = write_answer_file(m);
+        add(b, ",\"scheme\":\"%s\"", m->mbr ? "mbr" : "gpt");
+        if (x) add_text(b, "unattend", x);
+        free(x);
+    }
     else if (m->info.kind == MEDIA_LINUX && !m->files && m->keep_gb) { add(b, ",\"persist\":%llu", (unsigned long long)m->keep_gb << 30); add_text(b, "kind", m->info.persist); }
     else if (m->info.kind == MEDIA_PI) {
         add_text(b, "host", m->host);
