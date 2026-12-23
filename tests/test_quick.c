@@ -69,7 +69,7 @@ TEST(fields) {
     const QkField *list[32];
     int ni = quick_fields(QK_IMAGE, list, 32), na = quick_fields(QK_AUDIO, NULL, 0);
     CHECK(ni == 7);
-    CHECK(na == 8);
+    CHECK(na == 9);
     CHECK(strcmp(list[0]->name, "title") == 0);
     CHECK(quick_field_find("artist", QK_IMAGE) == NULL);
     CHECK(quick_field_find("ARTIST", QK_AUDIO) != NULL);

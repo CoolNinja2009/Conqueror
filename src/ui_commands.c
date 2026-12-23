@@ -53,6 +53,7 @@ static const char *const rotate_choices[] = { "0", "90", "180", "270", NULL };
 static const char *const stop_choices[] = { "all", NULL };
 static const char *const ui_choices[] = { "show", "hide", NULL };
 static const char *const label_choices[] = { "red", "orange", "yellow", "green", "blue", "purple", "gray", "none", NULL };
+static const char *const star_choices[] = { "0", "1", "2", "3", "4", "5", NULL };
 static const char *const fm_scopes[] = { "all", NULL };
 static const char *const term_choices[] = { "open", "close", NULL };
 static const char *const whoami_choices[] = { "scan", NULL };
@@ -221,6 +222,10 @@ static const CmdDef table[] = {
     { UC_GROUP_DATE, "group", "date", "Group by date modified", "Puts the items in groups by the date they changed.", "", IC_LIST, 0,
       { { 0 } }, 0 },
     { UC_GROUP_SIZE, "group", "size", "Group by size", "Puts the items in groups by their size.", "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_GROUP_RATING, "group", "rating", "Group by rating", "Puts the items in groups by their star rating.", "", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_GROUP_TAKEN, "group", "taken", "Group by date taken", "Puts photos and videos in groups by the month they were taken.", "",
+      IC_LIST, 0, { { 0 } }, 0 },
     { UC_CHECK_BOXES, "show", "checkboxes", "Item check boxes", "Shows or hides a check box on each item, to select items.", "",
       IC_CHECK, 0, { { 0 } }, 0 },
     { UC_VIEWS_FOLDER, "views", "folder", "Save view for this folder", "Keeps this view for this folder.", "", IC_VIEW, 0, { { 0 } }, 0 },
@@ -233,6 +238,9 @@ static const CmdDef table[] = {
     { UC_SORT_DATE, "sort", "date", "Sort by date modified", "Sorts the items by the date they changed.", "", IC_SORT, 0, { ORDER }, 1 },
     { UC_SORT_TYPE, "sort", "type", "Sort by type", "Sorts the items by type.", "", IC_SORT, 0, { ORDER }, 1 },
     { UC_SORT_SIZE, "sort", "size", "Sort by size", "Sorts the items by size.", "", IC_SORT, 0, { ORDER }, 1 },
+    { UC_SORT_RATING, "sort", "rating", "Sort by rating", "Sorts the items by their star rating.", "", IC_SORT, 0, { ORDER }, 1 },
+    { UC_SORT_DIMS, "sort", "dimensions", "Sort by dimensions", "Sorts pictures and videos by their number of pixels.", "", IC_SORT, 0, { ORDER }, 1 },
+    { UC_SORT_TAKEN, "sort", "taken", "Sort by date taken", "Sorts photos and videos by the date they were taken.", "", IC_SORT, 0, { ORDER }, 1 },
     { UC_SORT_WATCHED, "sort", "watched", "Sort by last watched", "Puts the videos you watched last first.", "", IC_SORT, 0, { { 0 } }, 0 },
     { UC_SORT_ASC, "sort", "ascending", "Sort ascending", "Keeps the sort column and sorts from low to high.", "", IC_SORT, 0, { { 0 } }, 0 },
     { UC_SORT_DESC, "sort", "descending", "Sort descending", "Keeps the sort column and sorts from high to low.", "", IC_SORT, 0, { { 0 } }, 0 },
@@ -242,6 +250,9 @@ static const CmdDef table[] = {
     { UC_SHOW_HIDDEN, "show", "hidden", "Show or hide hidden items", "Shows or hides hidden items.", "", IC_EYE, 0, { { 0 } }, 0 },
     { UC_SHOW_EXT, "show", "extensions", "Show or hide file name extensions", "Shows or hides the extensions of file names, such as .txt.", "", IC_DOC, 0, { { 0 } }, 0 },
     { UC_SHOW_LENGTH, "show", "length", "Show or hide the video Length column", "Shows or hides the video Length column.", "", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_SHOW_RATING, "show", "rating", "Show or hide the Rating column", "Shows or hides the star rating of pictures, videos and songs in Details.", "", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_SHOW_DIMS, "show", "dimensions", "Show or hide the Dimensions column", "Shows or hides the size in pixels of pictures and videos in Details.", "", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_SHOW_TAKEN, "show", "taken", "Show or hide the Date taken column", "Shows or hides the date of photos and videos in Details.", "", IC_VIEW, 0, { { 0 } }, 0 },
     { UC_SHOW_UNFINISHED, "show", "unfinished", "Continue watching: show or hide unfinished videos", "Shows only the videos you didn't finish, or all items.",
       "", IC_PLAY, 0, { { 0 } }, 0 },
     { UC_RESTORE, "restore", NULL, "Restore previous session at start: on or off", "Sets whether your tabs open again when Conqueror starts.",
@@ -549,6 +560,9 @@ static const CmdDef table[] = {
       "Edits the details of a picture (EXIF) or the tags of an audio file (ID3). With a field and a value, sets that "
       "field on the selected files, for example :meta artist Nina Simone. With no value, clears the field.", "",
       IC_RENAME, SEL, { { "field", CMD_ARG_CHOICE, true, false, quick_field_words }, { "value", CMD_ARG_TEXT, true, true, NULL } }, 2 },
+    { UC_RATE, "rate", NULL, "Set the star rating",
+      "Gives the items, or the selection, a rating from 0 to 5 stars. 0 removes the rating. The rating is in the file, so "
+      "other apps show it too.", "", IC_STAR, SEL, { { "stars", CMD_ARG_CHOICE, false, false, star_choices }, PATHS("items") }, 2 },
     { UC_IMAGE_CONVERT, "image", "convert", "Convert pictures",
       "Copies the selected pictures to another format and can make them smaller, for example :image convert png 50%. "
       "The "
@@ -1222,6 +1236,10 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         items_get(&it, t, paths, n, NULL, 0, 0);
         ok = ui_quick_run(id, t, argv, argc, it.list, it.n);
         break;
+    case UC_RATE:
+        items_get(&it, t, paths, n, argv, argc, 1);
+        ok = ui_quick_run(id, t, argv, argc, it.list, it.n);
+        break;
     case UC_FILTER: case UC_FILTER_CLEAR: case UC_SMART_SAVE: case UC_SMART_OPEN: case UC_SMART_REMOVE: {
         char text[512];   /* the filter keeps its quotes ("annual report"); a name is the words */
         if (id != UC_FILTER || !join_quoted(argv, argc, text, (int)sizeof text)) join_words(argv, argc, text, (int)sizeof text);
@@ -1639,6 +1657,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         views_set_mode(t, VIEW_TILES);
         break;
     case UC_GROUP_NONE: case UC_GROUP_NAME: case UC_GROUP_TYPE: case UC_GROUP_DATE: case UC_GROUP_SIZE:
+    case UC_GROUP_RATING: case UC_GROUP_TAKEN:
         if (!open_folder_first(t)) { ok = false; break; }
         views_set_group(t, (GroupBy)(id - UC_GROUP_NONE));
         break;
@@ -1658,6 +1677,9 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_SORT_DATE: sort_by(t, FS_SORT_DATE, true, argv, argc); break;
     case UC_SORT_TYPE: sort_by(t, FS_SORT_TYPE, false, argv, argc); break;
     case UC_SORT_SIZE: sort_by(t, FS_SORT_SIZE, true, argv, argc); break;
+    case UC_SORT_RATING: sort_by(t, FS_SORT_RATING, true, argv, argc); break;
+    case UC_SORT_DIMS: sort_by(t, FS_SORT_DIMS, true, argv, argc); break;
+    case UC_SORT_TAKEN: sort_by(t, FS_SORT_TAKEN, true, argv, argc); break;
     case UC_SORT_WATCHED:
         if (tab_lists(t)) tab_watch_sort(t, true);
         else { app_toast("Open a folder first."); ok = false; }
@@ -1679,6 +1701,9 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         app_toast(app.show_ext ? "Showing file name extensions" : "Hiding file name extensions");
         break;
     case UC_SHOW_LENGTH: app.show_length = !app.show_length; break;
+    case UC_SHOW_RATING: ui_files_column_toggle(COL_RATING); break;
+    case UC_SHOW_DIMS: ui_files_column_toggle(COL_DIMS); break;
+    case UC_SHOW_TAKEN: ui_files_column_toggle(COL_TAKEN); break;
     case UC_SHOW_UNFINISHED:
         if (tab_lists(t)) tab_watch_filter(t, !t->continue_watching);
         else { app_toast("Open a folder first."); ok = false; }

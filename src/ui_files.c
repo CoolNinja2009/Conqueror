@@ -384,8 +384,11 @@ static bool folder_state(Tab *t) {
 
 /* ---- details --------------------------------------------------------------------------------------- */
 
-static const char *col_names[COL_COUNT] = { "Name", "Date modified", "Type", "Size", "Length", "Tags", "Git" };
-static const FsSort col_sort[4] = { FS_SORT_NAME, FS_SORT_DATE, FS_SORT_TYPE, FS_SORT_SIZE };
+static const char *col_names[COL_COUNT] = { "Name", "Date modified", "Type", "Size", "Length", "Tags", "Git",
+                                              "Rating", "Dimensions", "Date taken" };
+static const FsSort col_sort[COL_COUNT] = { [COL_NAME] = FS_SORT_NAME, [COL_MODIFIED] = FS_SORT_DATE, [COL_TYPE] = FS_SORT_TYPE,
+                                            [COL_SIZE] = FS_SORT_SIZE, [COL_RATING] = FS_SORT_RATING, [COL_DIMS] = FS_SORT_DIMS,
+                                            [COL_TAKEN] = FS_SORT_TAKEN };
 /* search results show where each one is in place of its type */
 static const char *col_name(const Tab *t, int c) { return c == 2 && tab_searching(t) ? "Folder" : col_names[c]; }
 static FsSort col_order(const Tab *t, int c) { return c == 2 && tab_searching(t) ? FS_SORT_FOLDER : col_sort[c]; }
@@ -410,45 +413,49 @@ static bool col_shown(const Tab *t, int c) {
 }
 static bool col_right(int c) { return c == COL_SIZE || c == COL_LENGTH; }
 
-/* The order of the columns: Name, then Date modified, Type, Size and Length in the order of app.col_seq (the user
- * drags a header to move it), then Tags and Git. Saved as the digits of one number ("columns.order"). */
+/* The order of the columns: Name, then the columns that the user can drag in the order of app.col_seq, then Tags and
+ * Git. Saved as the digits of one number ("columns.order", cols.h). */
 void ui_files_load_columns(void) {
-    int v = (int)db_get_int("columns.order", 1234), seen = 0;
-    for (int k = 3; k >= 0; k--, v /= 10) {
-        int c = v % 10;
-        if (c < COL_MODIFIED || c > COL_LENGTH || (seen & (1 << c))) { v = -1; break; }
-        app.col_seq[k] = c;
-        seen |= 1 << c;
-    }
-    if (v != 0)
-        for (int k = 0; k < 4; k++) app.col_seq[k] = COL_MODIFIED + k;
+    cols_order_read(db_get_int("columns.order", 0), app.col_seq);
 }
 
 static int col_list(int out[COL_COUNT]) {
     int n = 0;
     out[n++] = COL_NAME;
-    for (int k = 0; k < 4; k++) out[n++] = app.col_seq[k];
+    for (int k = 0; k < COLS_MOVABLE; k++) out[n++] = app.col_seq[k];
     out[n++] = COL_TAGS;
     out[n++] = COL_GIT;
     return n;
 }
 
-/* Moves column c (one of the four) to place k of app.col_seq, and saves the order. */
+/* Moves column c to place k of app.col_seq, and saves the order. */
 static void col_move(int c, int k) {
-    int from = -1;
-    for (int i = 0; i < 4; i++)
-        if (app.col_seq[i] == c) from = i;
-    if (from < 0 || k < 0) return;
-    if (k > from) k--;   /* the place counts the column itself */
-    if (k > 3) k = 3;
-    if (k == from) return;
-    int seq[4], n = 0;
-    for (int i = 0; i < 4; i++)
-        if (i != from) seq[n++] = app.col_seq[i];
-    for (int i = 3; i > k; i--) seq[i] = seq[i - 1];
-    seq[k] = c;
-    memcpy(app.col_seq, seq, sizeof seq);
-    db_set_int("columns.order", app.col_seq[0] * 1000 + app.col_seq[1] * 100 + app.col_seq[2] * 10 + app.col_seq[3]);
+    if (cols_order_move(app.col_seq, c, k)) db_set_int("columns.order", cols_order_write(app.col_seq));
+}
+
+/* Shows or hides a column, in all folders. */
+void ui_files_column_toggle(int c) {
+    app.col_hidden ^= 1u << c;
+    db_set_int("columns.hidden", cols_hidden_write(app.col_hidden));   /* the columns of older versions */
+    db_set_int("columns.extra", cols_extra_write(app.col_hidden));
+}
+
+/* ---- photo columns (photo.h) ---- */
+
+/* The stars of a rating, from the icon font. all: also the empty ones, so that the ratings of a column are easy to compare. */
+static void stars(int n, float size, float gap, BareColor on, BareColor off, bool all) {
+    char label[24];
+    photo_stars_text(n, label, sizeof label);
+    bare_row(.gap = gap, .align = BARE_CENTER, .passthrough = true, .a11y = { .role = BARE_ROLE_TEXT, .label = label })
+        for (int i = 0; i < (all ? 5 : n); i++) ui_icon(i < n ? IC_STAR_FULL : IC_STAR, size, i < n ? on : off);
+}
+
+/* The text of Dimensions or Date taken: "" when it is not known. */
+static const char *photo_text(const PhotoInfo *p, int c, char *buf, int cap) {
+    buf[0] = 0;
+    if (c == COL_DIMS) photo_dims_text(p, buf, cap);
+    else if (c == COL_TAKEN && p->taken) fmt_time(buf, cap, p->taken);
+    return buf;
 }
 
 /* ---- item check boxes ---- */
@@ -514,7 +521,11 @@ static void fit_column(Tab *t, int c) {
         else if (c == COL_MODIFIED) fmt_time(buf, sizeof buf, e->mtime);
         else if (c == COL_TYPE) s = e->dir ? result_folder(t, e) : shell_type_name(e);
         else if (c == COL_SIZE && !fs_is_dir(e)) fmt_size(buf, sizeof buf, e->size);
-        else continue;
+        else if (c == COL_DIMS || c == COL_TAKEN) {   /* what is read already */
+            PhotoInfo p;
+            tab_photo(t, e, false, &p);
+            photo_text(&p, c, buf, sizeof buf);
+        } else continue;
         float x = bare_text_width(s, &st) + (c == COL_NAME ? 38.0f + 24.0f : c == COL_SIZE ? 30.0f : 20.0f);
         if (x > w) w = x;
     }
@@ -545,14 +556,14 @@ static void header(Tab *t) {
         static int move_col = -1;            /* the header that the user drags to a new place */
         static float move_x;                 /* where the press began */
         static bool moved;                   /* the drag went far enough: the release is no click */
-        float edge_x[COL_COUNT + 1];         /* the left edge of each of the four columns, and the end */
+        float edge_x[COL_COUNT + 1];         /* the left edge of each column that can move, and the end */
         int edge_k[COL_COUNT + 1], edges = 0;
         float right_edge = 0;
         bool any_pressed = false;
         for (int o = 0; o < nc; o++) {
             int c = order[o];
             if (!col_shown(t, c)) continue;
-            bool sortable = c != COL_LENGTH && c != COL_TAGS && c != COL_GIT;
+            bool sortable = c == COL_NAME || col_sort[c] != FS_SORT_NAME;
             bool on = sortable && !t->last_watched && tab_sort(t) == col_order(t, c);
             bare_row(.id = PIDI("col", c), .width = c == COL_NAME ? name_w(t) : t->col_w[c], .height = L.compact ? 20.0f : 28.0f, .align = BARE_CENTER,
                      .a11y = { .role = BARE_ROLE_HEADER_ITEM, .label = col_name(t, c), .disabled = !sortable,
@@ -563,7 +574,7 @@ static void header(Tab *t) {
                      .hover = { .color = sortable ? L.hover : BARE_CLEAR }, .animate = L.fast) {
                 BareState cell = bare_this();
                 bool cell_hovered = cell.hovered;
-                bool movable = c >= COL_MODIFIED && c <= COL_LENGTH;
+                bool movable = cols_movable(c);
                 if (movable) {
                     edge_x[edges] = cell.rect.x;
                     edge_k[edges++] = o - 1;
@@ -575,7 +586,7 @@ static void header(Tab *t) {
                     if (fabsf(bare_mouse().x - move_x) > 8) moved = true;
                 }
                 if (sortable && cell.clicked && drag_col < 0 && qf_before != c && !(moved && move_col == c))
-                    tab_set_sort(t, col_order(t, c), on ? !tab_desc(t) : false);
+                    tab_set_sort(t, col_order(t, c), on ? !tab_desc(t) : c == COL_RATING);   /* the best first */
                 if (c == COL_NAME && app.check_boxes) {   /* select all, or none */
                     int n = tab_count(t);
                     bool all = n > 0 && t->sel.count >= n;
@@ -620,7 +631,7 @@ static void header(Tab *t) {
         /* a header that the user drags: an accent line shows its new place; the release moves it */
         if (move_col >= 0 && moved && edges) {
             float mx = bare_mouse().x, line = right_edge;
-            int place = 4;
+            int place = COLS_MOVABLE;
             for (int i = 0; i < edges; i++)
                 if (mx < edge_x[i] + (i + 1 < edges ? edge_x[i + 1] - edge_x[i] : right_edge - edge_x[i]) / 2) {
                     line = edge_x[i];
@@ -823,6 +834,8 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
     bool open = false;
     BareId rid = row_id("row", e->id);
     bool hot = ui_dnd_hot(rid);
+    PhotoInfo photo = { 0 };
+    if (details && (col_shown(t, COL_RATING) || col_shown(t, COL_DIMS) || col_shown(t, COL_TAKEN))) tab_photo(t, e, true, &photo);
     char spoken[512];
     spoken_details(t, e, &w, played, spoken, sizeof spoken);
     bare_column(.id = rid, .width = BARE_GROW, .height = rh, .justify = BARE_CENTER,
@@ -902,7 +915,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                     }
                 }
             if (details) {
-                for (int k = 0; k < 4; k++) {   /* in the order of the header (app.col_seq) */
+                for (int k = 0; k < COLS_MOVABLE; k++) {   /* in the order of the header (app.col_seq) */
                     int c = app.col_seq[k];
                     if (!col_shown(t, c)) continue;
                     if (c == COL_MODIFIED)
@@ -927,6 +940,15 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                              .a11y = { BARE_ROLE_CELL }) {
                         bare_text(length, .font = app.font, .size = L.font, .color = L.muted, .nowrap = true,
                                   .shadow = L.text_shadow);
+                    }
+                    if (c == COL_RATING)
+                    bare_row(.width = t->col_w[c], .pad = { 0, 8, 0, 8 }, .clip = true, .align = BARE_CENTER, .a11y = { BARE_ROLE_CELL })
+                        if (photo.stars) stars(photo.stars, 12, 3, L.warn, L.faint, true);
+                    if (c == COL_DIMS || c == COL_TAKEN)
+                    bare_row(.width = t->col_w[c], .pad = { 0, 8, 0, 8 }, .a11y = { BARE_ROLE_CELL }) {
+                        char fact[64];
+                        bare_text(photo_text(&photo, c, fact, sizeof fact), .font = app.font, .size = L.font, .color = L.muted,
+                                  .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
                     }
                 }
                 if (ui_tags_column_shown()) ui_tags_cell(tagged ? tag.tags : "", t->col_w[COL_TAGS]);
@@ -1597,6 +1619,12 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                     bare_text(at, .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = BARE_RGB(255, 255, 255), .nowrap = true);
                 }
             }
+            PhotoInfo rated;
+            if (!video && !fs_is_dir(e) && photo_kind_u8(e->name + e->ext) != PHOTO_AUDIO && tab_photo(t, e, true, &rated) && rated.stars)
+                /* a rated picture: its stars, bottom left. A picture without a rating shows nothing. */
+                bare_row(.position = BARE_ABSOLUTE, .x = 6, .y = PIC_H - 6 - 18.0f, .height = 18, .pad = { 0, 6, 0, 6 }, .radius = 9,
+                         .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, 150), .passthrough = true)
+                    stars(rated.stars, 9, 2, BARE_RGB(255, 205, 80), BARE_CLEAR, false);
             TagInfo tag;
             if (ui_tags_of(t, e, &tag) && tag.label)   /* the color label, top left */
                 bare_box(.position = BARE_ABSOLUTE, .x = 8, .y = 8, .width = 12, .height = 12, .radius = 6,

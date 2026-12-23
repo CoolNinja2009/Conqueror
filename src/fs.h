@@ -50,7 +50,9 @@ typedef enum FsStatus {
     FS_FAILED               /* anything else: see the error code */
 } FsStatus;
 
-typedef enum FsSort { FS_SORT_NAME = 0, FS_SORT_DATE, FS_SORT_TYPE, FS_SORT_SIZE, FS_SORT_RELEVANCE, FS_SORT_FOLDER } FsSort;
+typedef enum FsSort { FS_SORT_NAME = 0, FS_SORT_DATE, FS_SORT_TYPE, FS_SORT_SIZE, FS_SORT_RELEVANCE, FS_SORT_FOLDER,
+               FS_SORT_RATING, FS_SORT_DIMS, FS_SORT_TAKEN   /* by name here: tabs.c puts them in order (photo.h) */
+} FsSort;
 
 typedef struct FsOptions {
     bool hidden;            /* include hidden and system items */

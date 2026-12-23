@@ -134,6 +134,46 @@ TEST(filters) {
     CHECK(mf("c:\\users", L"c:\\users"));                               /* an unknown key is plain text */
 }
 
+static int stars_asked;
+static int fake_stars(const QueryItem *it) {   /* a.jpg has 4 stars, b.jpg none, all other files can't have a rating */
+    stars_asked++;
+    return it->name[0] == L'a' ? 4 : it->name[0] == L'b' ? 0 : -1;
+}
+
+TEST(ratings) {
+    uint64_t now = now_ft();
+    CHECK(!mf("rating:4", L"a.jpg"));                 /* nobody can tell the rating */
+    query_stars = fake_stars;
+    CHECK(mf("rating:4", L"a.jpg") && !mf("rating:3", L"a.jpg"));
+    CHECK(mf("stars:>=4", L"a.jpg") && !mf("rating:>4", L"a.jpg"));
+    CHECK(mf("rating:3..5", L"a.jpg") && !mf("rating:1..3", L"a.jpg"));
+    CHECK(mf("rating:", L"a.jpg") && !mf("rating:", L"b.jpg"));       /* any rating */
+    CHECK(mf("rating:none", L"b.jpg") && mf("rating:0", L"b.jpg") && !mf("rating:none", L"a.jpg"));
+    CHECK(!mf("rating:none", L"notes.txt") && !mf("rating:<3", L"notes.txt"));
+    CHECK(mf("-rating:>=4", L"b.jpg") && mf("-rating:>=4", L"notes.txt") && !mf("-rating:>=4", L"a.jpg"));
+    CHECK(!m("rating:4", L"a", FILE_ATTRIBUTE_DIRECTORY, 0, now, NULL));
+    CHECK(parse_fails("rating:6") && parse_fails("rating:good"));
+
+    stars_asked = 0;
+    CHECK(!mf("ext:png rating:4", L"a.jpg") && !mf("rating:4 beach", L"a.jpg"));
+    CHECK(stars_asked == 0);                          /* a file that another term rejects is not read */
+
+    char err[200];
+    Query *q = query_parse("rating:>=4", now, err, sizeof err), *no = query_parse("-rating:>=4", now, err, sizeof err);
+    Query *plain = query_parse("beach", now, err, sizeof err);
+    CHECK(query_needs_stars(q) && query_needs_stars(no) && !query_needs_stars(plain));
+    QueryItem it = { L"x.jpg", 5, L"x.jpg", 5, 0, 1, now };
+    it.stars = 5 + 1;
+    CHECK(query_match(q, &it, NULL) && !query_match(no, &it, NULL));   /* the caller knows it */
+    it.stars = QUERY_STARS_UNKNOWN;
+    CHECK(!query_match(q, &it, NULL) && !query_match(no, &it, NULL));  /* not read yet: it waits */
+    CHECK(stars_asked == 0);
+    query_free(q);
+    query_free(no);
+    query_free(plain);
+    query_stars = NULL;
+}
+
 TEST(regular_expressions) {
     CHECK(mf("regex:^img_\\d+\\.jpg$", L"IMG_0042.jpg"));
     CHECK(!mf("regex:^img_\\d+\\.jpg$", L"IMG_0042.jpg.bak"));
@@ -421,6 +461,7 @@ int main(void) {
     RUN(query_edge_cases);
     RUN(wildcards_and_paths);
     RUN(filters);
+    RUN(ratings);
     RUN(regular_expressions);
     RUN(syntax_errors_are_reported);
     RUN(ranking);
