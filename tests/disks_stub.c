@@ -118,6 +118,7 @@ int main(void) {
             job = id;
             event("progress", id, "\"phase\":\"format\",\"step\":1,\"steps\":1,\"done\":50,\"total\":100,\"rate\":10");
             if (is("job_error")) event("error", id, "\"code\":\"io\",\"message\":\"write failed\"");
+            else if (is("job_check")) event("error", id, "\"code\":\"check\",\"message\":\"no\",\"check\":\"unreadable\"");
             else if (is("job_end")) return 0;
             else if (is("job_end_code")) return 5;
             else if (is("job_broken")) { out("{\"event\":\"do"); event("done", id, "\"seconds\":1"); }

@@ -466,6 +466,15 @@ TEST(engine_jobs) {
     line_of(&r, "{\"event\":\"done\",\"seconds\":1}");
     CHECK(strstr(end_of(&r, 0), "\"event\":\"error\""));                  /* an error is never a success */
 
+    /* a refusal before the first change keeps the id of its check, but only an id */
+    r = (WdRun) { .op = DISK_OP_ALLOCATE, .id = 5 };
+    line_of(&r, "{\"event\":\"error\",\"message\":\"pre-check failed [unreadable]: read at 5 failed (Win32 error 23)\",\"check\":\"unreadable\"}");
+    CHECK(strstr(end_of(&r, 1), "\"code\":\"check\"") && strstr(end_of(&r, 1), ",\"check\":\"unreadable\"}"));
+    r = (WdRun) { .op = DISK_OP_ALLOCATE, .id = 5 };
+    line_of(&r, "{\"event\":\"error\",\"message\":\"no\",\"check\":\"a\\\"b\"}");
+    CHECK(!strstr(end_of(&r, 1), "\"check\""));
+    CHECK(strstr(line_of(&(WdRun) { .op = DISK_OP_ALLOCATE, .id = 5 }, "{\"event\":\"progress\",\"phase\":\"examine\",\"done\":1,\"total\":2,\"rate\":0}"), "\"phase\":\"examine\""));
+
     CHECK(!strcmp(wd_code_of("journal C:\\x exists: an earlier operation is unfinished"), "busy"));
     CHECK(!strcmp(wd_code_of("cannot lock \\\\.\\HarddiskVolume4 (files open? pagefile?): x (Win32 error 5)"), "locked"));
     CHECK(!strcmp(wd_code_of("open disk failed (Win32 error 5)"), "denied"));
@@ -477,9 +486,9 @@ TEST(engine_jobs) {
 
 TEST(journals) {
     WdJournal j;
-    const char *move = "disk=5\ndisk_guid=" G_DISK "\npart_id=" G_PART1 "\nold_start=1\nnew_start=2\nlength=1000\nchunk=1\nphase=copy\ndone=250\n";
+    const char *move = "disk=5\ndisk_guid=" G_DISK "\npart_id=" G_PART1 "\nold_start=1\nnew_start=2\nlength=1000\nchunk=1\nphase=copy\ndone=250\nend\n";
     CHECK(wd_journal_parse(move, &j) && j.kind == WD_JOURNAL_MOVE && j.disk == 5 && j.done == 250 && j.total == 1000 && !strcmp(j.guid, G_DISK));
-    const char *alloc = "kind=alloc\r\ndisk=5\r\ndisk_guid=" G_DISK "\r\nsize=1\r\ndone=1\r\nsteps=3\r\ns0=x\r\n";
+    const char *alloc = "kind=alloc\r\ndisk=5\r\ndisk_guid=" G_DISK "\r\nsize=1\r\ndone=1\r\nsteps=3\r\ns0=x\r\nend\n";
     CHECK(wd_journal_parse(alloc, &j) && j.kind == WD_JOURNAL_ALLOC && j.done == 1 && j.total == 3);
     CHECK(wd_journal_parse("kind=merge\ndisk=5\ndisk_guid=" G_DISK "\ndone=1\n", &j) && j.kind == WD_JOURNAL_OTHER);
     CHECK(!wd_journal_parse("", &j) && !wd_journal_parse("disk=5\n", &j) && !wd_journal_parse("disk=-5\ndisk_guid=" G_DISK "\ndone=0\nlength=1\n", &j));
@@ -490,6 +499,13 @@ TEST(journals) {
     CHECK(t && !strncmp(t, "kind=alloc\r\ndisk=0\r\ndisk_guid=", 30) && strlen(t) == strlen(alloc));
     free(t);
     CHECK(!wd_journal_renumber("x", 1));
+    /* a journal that lost its end is refused, and never written again */
+    char cut[512];
+    for (size_t n = 0; n < strlen(move); n++) {
+        snprintf(cut, sizeof cut, "%.*s", (int)n, move);
+        CHECK(!wd_journal_parse(cut, &j) && !wd_journal_renumber(cut, 12));
+    }
+    CHECK(!wd_journal_parse("kind=alloc\ndisk=5\ndisk_guid=" G_DISK "\nsize=1\ndone=1\nsteps=3\ns0=x\n", &j));
 }
 
 TEST(mbr_tables) {
@@ -855,7 +871,7 @@ TEST(session_clone) {
     end();
 }
 
-#define JOURNAL_TEXT(disk, guid) "kind=alloc\ndisk=" disk "\ndisk_guid=" guid "\nsize=1048576\ntarget=" G_PART1 "\ndonor=" G_PART2 "\ndone=1\nsteps=2\ns0=a:b\ns1=c:d\n"
+#define JOURNAL_TEXT(disk, guid) "kind=alloc\ndisk=" disk "\ndisk_guid=" guid "\nsize=1048576\ntarget=" G_PART1 "\ndonor=" G_PART2 "\ndone=1\nsteps=2\ns0=a:b\ns1=c:d\nend\n"
 
 TEST(session_resume) {
     if (!begin()) return;

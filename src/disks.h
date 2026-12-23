@@ -96,6 +96,7 @@ typedef struct DiskJobView {
     int step;                  /* from 1 */
     uint64_t done, total, rate;
     char code[24];             /* the code of an error of the protocol; "cancelled": no to the UAC prompt */
+    char check[24];            /* the check that refused the job before its first change, or "" */
     char *message;             /* the text of the engine, for "More details" */
     char *warnings;            /* one in each line, or NULL */
 } DiskJobView;

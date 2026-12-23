@@ -1,0 +1,209 @@
+Read back each piece of a move, and compare it, before the journal counts it.
+
+A piece with another content stops the move, and its source is still whole. A boot sector, which has no second copy, is
+written up to three times.
+
+diff --git a/src/engine.rs b/src/engine.rs
+index 3b16dae..b923e59 100644
+--- a/src/engine.rs
++++ b/src/engine.rs
+@@ -493,15 +493,15 @@ fn copy<D: Dev, S: JournalStore>(
+         return Err("journal's done is not on a copy boundary".into());
+     }
+     let mut buf = d.buffer(j.chunk as usize);
++    let mut back = d.buffer(j.chunk as usize);
+     let mut chunks = 0u64;
+     for &(off, n) in &pieces[start_at..] {
+         let b = &mut buf.as_mut()[..n as usize];
+         d.read_at(j.old_start + off, b)?;
+-        d.write_at(j.new_start + off, b)?;
+-        // the piece must be on the media before the journal says so: a journal that
+-        // runs ahead of the data skips this piece on resume, and its source may
+-        // already be overwritten by then
+-        d.flush()?;
++        // the piece must be on the media, and correct, before the journal says so: a journal
++        // that runs ahead of the data skips this piece on resume, and its source may
++        // already be overwritten by then. After an error here the source is still whole
++        write_checked(d, j.new_start + off, b, back.as_mut())?;
+         j.done += n;
+         store.save(j)?;
+         chunks += 1;
+@@ -518,6 +518,37 @@ fn copy<D: Dev, S: JournalStore>(
+     Ok(())
+ }
+ 
++const VERIFY_FAILED: &str = "verify failed";
++
++/// Write `b`, make it durable, and compare what the disk gives back. The handle of a job has
++/// FILE_FLAG_NO_BUFFERING, so the read passes the cache of Windows. The cache of the disk itself
++/// can still answer: no request of a normal handle passes that one.
++fn write_checked<D: Dev>(d: &D, at: u64, b: &[u8], back: &mut [u8]) -> Result<(), String> {
++    let back = &mut back[..b.len()];
++    d.write_at(at, b)?;
++    d.flush()?;
++    d.read_at(at, back)?;
++    if back != b {
++        let bad = back.iter().zip(b).position(|(x, y)| x != y).unwrap_or(0);
++        return Err(format!("{VERIFY_FAILED}: the disk gives other data than was written at {}", at + bad as u64));
++    }
++    Ok(())
++}
++
++/// The same for one sector that a move changes in place: no other copy of it exists, so a wrong
++/// result is written again from memory before the run gives up.
++fn write_sector_checked<D: Dev>(d: &D, at: u64, b: &[u8]) -> Result<(), String> {
++    let mut back = d.buffer(b.len());
++    let mut r = write_checked(d, at, b, back.as_mut());
++    for _ in 0..2 {
++        match r {
++            Err(e) if e.starts_with(VERIFY_FAILED) => r = write_checked(d, at, b, back.as_mut()),
++            _ => break,
++        }
++    }
++    r
++}
++
+ /// NTFS boot sectors record the partition start ("hidden sectors", u32 at 0x1C). Windows does not
+ /// read it for data volumes (mount, chkdsk and Repair-Volume all accept a wrong value), but the
+ /// boot code of a BIOS-booted volume does. format writes the low 32 bits of the start LBA, so do
+@@ -534,9 +565,9 @@ fn finish_boot_sector<D: Dev>(d: &D, j: &Journal, at: u64) -> Result<(), String>
+     unmask(b);
+     if &b[3..11] == NTFS_OEM {
+         b[0x1C..0x20].copy_from_slice(&lba32.to_le_bytes());
+-        d.write_at(at, b)?;
++        write_sector_checked(d, at, b)?;
+     } else if was_masked {
+-        d.write_at(at, b)?;
++        write_sector_checked(d, at, b)?;
+     }
+     Ok(())
+ }
+@@ -562,7 +593,7 @@ fn mask_boot<D: Dev>(d: &D, start: u64, length: u64) -> Result<(), String> {
+         d.read_at(at, b)?;
+         if let Some((_, m)) = MASKS.iter().find(|(s, _)| &b[3..11] == *s) {
+             b[3..11].copy_from_slice(*m);
+-            d.write_at(at, b)?;
++            write_sector_checked(d, at, b)?;
+         }
+     }
+     d.flush()
+diff --git a/tests/alloc_pbt.rs b/tests/alloc_pbt.rs
+index 5d55aca..b063712 100644
+--- a/tests/alloc_pbt.rs
++++ b/tests/alloc_pbt.rs
+@@ -491,8 +491,11 @@ impl World {
+             MemOps { layout: self.dev.layout.clone(), winre_on: self.winre_on.clone(), fault: self.dev.fault.clone() };
+         let r = alloc::run(&self.dev, &mut store, &mut ops, j, alloc::Crash { step: None, chunks }, &mut |_, _, _| {}, &mut |_, _, _| {});
+         self.dev.fault.budget.set(None);
+-        // also after a stop or a complete run: what the tool reported must be on the media
+-        self.dev.power_cut();
++        // also after a complete run: what the tool reported must be on the media. After a failed
++        // run it can also be only the tool that died: then the cache lives on for the next run
++        if r.is_ok() || self.dev.fault.coin() {
++            self.dev.power_cut();
++        }
+         r
+     }
+ 
+diff --git a/tests/pbt.rs b/tests/pbt.rs
+index 8b29093..f29e758 100644
+--- a/tests/pbt.rs
++++ b/tests/pbt.rs
+@@ -198,6 +198,8 @@ struct MemDev {
+     mounted: Cell<Option<(u64, u64)>>,
+     /// writes refused that way
+     denied: Cell<u64>,
++    /// the media changes one bit of the nth write from now (0: of the next one)
++    flip: Cell<Option<u64>>,
+ }
+ 
+ impl MemDev {
+@@ -281,6 +283,13 @@ impl Dev for MemDev {
+                 d[at..at + ss as usize].copy_from_slice(sector);
+             }
+         }
++        match self.flip.get() {
++            Some(0) => {
++                d[off as usize + buf.len() / 2] ^= 0x10;
++                self.flip.set(None);
++            }
++            n => self.flip.set(n.map(|n| n - 1)),
++        }
+         if crash { Err(CRASH.into()) } else { Ok(()) }
+     }
+ 
+@@ -423,6 +432,7 @@ impl World {
+                 written: Cell::new(0),
+                 mounted: Cell::new(None),
+                 denied: Cell::new(0),
++                flip: Cell::new(None),
+             },
+             journal: Rc::new(RefCell::new(None)),
+             orig_disk: disk,
+@@ -482,8 +492,11 @@ impl World {
+         let mut store = MemStore { text: self.journal.clone(), fault: self.dev.fault.clone() };
+         let r = engine::run(&self.dev, &mut store, j, None, &mut |_, _| {});
+         self.dev.fault.budget.set(None);
+-        // also after a stop or a complete run: what the tool reported must be on the media
+-        self.dev.power_cut();
++        // also after a complete run: what the tool reported must be on the media. After a failed
++        // run it can also be only the tool that died: then the cache lives on for the next run
++        if r.is_ok() || self.dev.fault.coin() {
++            self.dev.power_cut();
++        }
+         r
+     }
+ 
+@@ -912,6 +925,52 @@ fn moves_both_directions_and_fixes_ntfs() {
+     }
+ }
+ 
++#[test]
++fn a_write_that_the_disk_changed_stops_the_move() {
++    // each write of the move in turn lands with one wrong bit. A piece: the run says so, the
++    // journal does not count it, and a resume copies it again from its whole source. A boot
++    // sector, which has no other copy: the run writes it again
++    for right in [true, false] {
++        let mut stopped = 0;
++        for n in 0.. {
++            let w = World::new(&simple_geo(right));
++            w.dev.flip.set(Some(n));
++            let r = w.attempt(None);
++            if w.dev.flip.get().is_some() {
++                r.unwrap();
++                break;
++            }
++            if let Err(e) = r {
++                assert!(e.contains("verify failed"), "write {n} (right {right}): {e}");
++                stopped += 1;
++            }
++            w.check();
++            w.attempt(None).unwrap();
++            assert!(w.done());
++            w.check();
++        }
++        assert_eq!(stopped, 8, "each of the eight pieces");
++    }
++}
++
++#[test]
++fn two_crashes_at_each_place_never_expose_a_half_moved_volume() {
++    // the tool dies, runs again and loses the power: a sector that the first run wrote and the
++    // second one finds "already done" must still become durable before anything relies on it
++    for right in [true, false] {
++        for (a, b, seed) in (0..80).flat_map(|a| (0..14).flat_map(move |b| (0..16).map(move |s| (a, b, s)))) {
++            let w = World::new(&simple_geo(right));
++            w.dev.fault.rng.set(seed * 0x9E37_79B9 + 1);
++            for budget in [Some(a), Some(b), Some(30), None] {
++                let r = w.attempt(budget);
++                assert!(r.is_ok() || budget.is_some());
++                w.check();
++            }
++            assert!(w.done());
++        }
++    }
++}
++
+ #[test]
+ fn simulated_crash_after_chunks() {
+     let w = World::new(&simple_geo(true));

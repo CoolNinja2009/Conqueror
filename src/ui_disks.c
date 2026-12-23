@@ -880,7 +880,13 @@ static void done_text(char *out, size_t cap) {
 }
 
 /* running: the job wrote already, so a text must not promise that nothing changed. The target of a clone is empty from its start on. */
-static const char *code_text(const char *code, bool running) {
+static const char *known_check(const char *id);
+static const char *code_text(const char *code, const char *check, bool running) {
+    if (known_check(check)) {                       /* refused before the first change, also when the job ran already */
+        static char out[sizeof S.end];
+        snprintf(out, sizeof out, "%s Nothing changed.", known_check(check));
+        return out;
+    }
     static const struct { const char *code, *text; } late[] = {
         { "protocol", "Conqueror lost the connection to the disk job, so the result isn't known. Look at the disk before you use it." },
         { "identity", "The disk changed or was replaced, so the job stopped. Look at the disk before you use it." },
@@ -925,7 +931,7 @@ static void job_frame(void) {
     if (st == DISK_JOB_FAILED) {
         read_start();
         S.quit_after = S.ask = false;
-        end_with(false, code_text(S.v.code, S.step == STEP_RUN));
+        end_with(false, code_text(S.v.code, S.v.check, S.step == STEP_RUN));
     } else if (S.step == STEP_PLAN && st == DISK_JOB_PLANNED) {
         if (S.op == DISK_OP_RESIZE && S.v.max) {   /* the engine knows the limits better */
             S.lo = S.v.min;
@@ -1381,12 +1387,22 @@ static const struct { const char *id, *text; } check_texts[] = {
     { "contents", "The disk is part of a group that the system manages." },
     { "battery", "The battery is low. Connect the charger first." }, { "power", "The battery is low. Connect the charger first." },
     { "mounted", "Another app is using this drive. Close its files first." }, { "busy", "Another app is using this drive. Close its files first." },
+    { "unreadable", "The disk has an area that can't be read." },
+    { "in_use", "A file is open on a partition that must move. Close the apps that use it." },
+    { "move_fs", "A partition between these two can't move, because it doesn't use NTFS." },
+    { "length", "A partition has an uneven size. Make it a little smaller or larger first." },
     { "identity", "The disk doesn't have a clear identity." }, { "serial", "The disk doesn't have a clear identity." },
 };
 
+static const char *known_check(const char *id) {
+    for (int i = 0; i < countof(check_texts); i++) if (!strcmp(check_texts[i].id, id)) return check_texts[i].text;
+    return NULL;
+}
+
 /* The text of a check. false: an id that the view does not know, so *out has the text of the engine. */
 static bool check_text(const DiskCheck *c, const char **out) {
-    for (int i = 0; i < countof(check_texts); i++) if (!strcmp(check_texts[i].id, c->id)) { *out = check_texts[i].text; return true; }
+    *out = known_check(c->id);
+    if (*out) return true;
     *out = c->detail && c->detail[0] ? c->detail : c->id;
     return false;
 }
@@ -1533,6 +1549,7 @@ static const char *stop_text(void) {
 static const char *phase_text(void) {
     const char *p = S.v.phase;
     if (S.v.state == DISK_JOB_STOPPING) return "Stopping at a safe place" ELL;
+    if (!strcmp(p, "examine")) return "Checking the disk";
     if (!strcmp(p, "format")) return "Formatting";
     if (!strcmp(p, "copy")) return S.op == DISK_OP_ALLOCATE || S.op == DISK_OP_RESUME ? "Moving" : "Copying";
     if (!strcmp(p, "move")) return "Moving";
