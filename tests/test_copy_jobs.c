@@ -87,12 +87,81 @@ TEST(ask_and_json) {
     CHECK(!a.n_sources && !a.n_targets);
 }
 
+/* A mirror and "Only changes" never ask to skip a changed file, and a camera card keeps both files of one name. */
+TEST(json_of_each_mode) {
+    for (int m = 0; m < COPY_MODES; m++) {
+        CopyAsk a;
+        copy_ask_init(&a);
+        copy_ask_source(&a, "D:\\a");
+        copy_ask_target(&a, "E:\\b");
+        a.mode = (CopyMode)m;
+        char *s = copy_ask_json(&a);
+        JsonNode *o = s ? json_parse(s, strlen(s)) : NULL;
+        CHECK(o);
+        CHECK_STR(json_get_str(o, "mode"), copy_mode_word[m]);
+        if (m == COPY_MIRROR || m == COPY_CHANGES) CHECK(!json_get(o, "conflict"));
+        else CHECK_STR(json_get_str(o, "conflict"), m == COPY_CARD ? "keep_both" : "skip");
+        json_free(o);
+        free(s);
+        a.clash = CLASH_NEWER;
+        a.clash_chosen = true;
+        s = copy_ask_json(&a);
+        o = s ? json_parse(s, strlen(s)) : NULL;
+        if (m == COPY_MIRROR || m == COPY_CHANGES) CHECK(!json_get(o, "conflict"));
+        else CHECK_STR(json_get_str(o, "conflict"), "newer");
+        json_free(o);
+        free(s);
+        copy_ask_free(&a);
+    }
+}
+
 static bool row(CopyJobs *l, const char *s) {
     JsonNode *o = json_parse(s, strlen(s));
     bool ok = copy_job_row(l, o);
     json_free(o);
     return ok;
 }
+/* "Copy again" fills the form with the whole request, also with lists that come in more rows. */
+TEST(the_request_fills_the_form) {
+    CopyAsk a;
+    copy_ask_init(&a);
+    copy_ask_source(&a, "D:\\a");
+    copy_ask_source(&a, "D:\\b");
+    copy_ask_target(&a, "E:\\t");
+    a.check = COPY_WRITE;
+    a.clash = CLASH_DIFFERENT;
+    a.clash_chosen = true;
+    a.hash = HASH_MD5;
+    a.hash_file = a.fill = a.rights = a.eject = true;
+    snprintf(a.only, sizeof a.only, "*.jpg;*.cr3");
+    snprintf(a.leave, sizeof a.leave, "cache/");
+    snprintf(a.least, sizeof a.least, "10 KB");
+    snprintf(a.most, sizeof a.most, "4 GB");
+    snprintf(a.after, sizeof a.after, "2026-01-02");
+    snprintf(a.before, sizeof a.before, "2026-03-29");       /* a day with a change of the clock */
+    char *request = copy_ask_json(&a);
+    CHECK(request);
+    size_t n = strlen(request) + 300;
+    char *s = malloc(n);
+    snprintf(s, n, "{\"job\":\"0123456789abcdef\",\"mode\":\"copy\",\"state\":\"done\",\"sources\":[\"D:\\\\a\"],\"targets\":[\"E:\\\\t\"],\"request\":%s}", request);
+    CopyJobs l = { 0 };
+    CHECK(row(&l, s));
+    CHECK(row(&l, "{\"job\":\"0123456789abcdef\",\"list\":\"sources\",\"values\":[\"D:\\\\b\"]}"));
+    CHECK(!row(&l, "{\"job\":\"fedcba9876543210\",\"list\":\"sources\",\"values\":[\"x\"]}"));
+    CHECK(l.n == 1 && l.v[0].sources == 2);
+    CopyAsk b = l.v[0].ask;
+    for (int i = 0; i < l.v[0].sources; i++) copy_ask_source(&b, l.v[0].source[i]);
+    copy_ask_target(&b, l.v[0].target[0]);
+    char *again = copy_ask_json(&b);
+    CHECK_STR(again, request);
+    copy_ask_free(&b);
+    copy_ask_free(&a);
+    copy_jobs_free(&l);
+    free(again);
+    free(request);
+    free(s);
+}
+
 TEST(rows_and_texts) {
     CopyJobs l = { 0 };
     char t[400];
@@ -104,7 +173,7 @@ TEST(rows_and_texts) {
     CHECK_STR(l.v[0].source[0], "D:\\Photos");
     CHECK(!row(&l, "{\"job\":\"0123456789abcdef\",\"mode\":\"copy\",\"state\":\"done\",\"sources\":[],\"targets\":[\"E:\\\\a\"]}"));
     copy_job_text(&l.v[0], t, sizeof t);
-    CHECK_STR(t, "Not finished: 1,000 of 1,204 files. 1 file failed.");
+    CHECK_STR(t, "Not finished: 1,000 of 1,204 files. 1 item failed.");
     copy_jobs_free(&l);
 
     CopyPlan p = { .files = 1204, .bytes = 38000000000ull, .same = 1, .deletes = 2, .delete_bytes = 5000 };
@@ -123,7 +192,25 @@ TEST(rows_and_texts) {
     e.failed = 1;
     e.checked = 9;
     copy_end_text(&e, COPY_COPY, COPY_READ_BACK, t, sizeof t);
-    CHECK_STR(t, "10 files copied. 9 files checked. 1 file failed.");
+    CHECK_STR(t, "10 files copied. 9 files checked. 1 item failed.");
+    /* skipped files are always told, and "already there" only when it is true */
+    e = (CopyEnd){ .skipped = 3, .same = 3 };
+    copy_end_text(&e, COPY_COPY, COPY_READ_BACK, t, sizeof t);
+    CHECK_STR(t, "Everything was already there. 3 files skipped.");
+    e.same = 2;
+    copy_end_text(&e, COPY_COPY, COPY_READ_BACK, t, sizeof t);
+    CHECK_STR(t, "No files copied. 3 files skipped.");
+    e = (CopyEnd){ .copied = 2, .checked = 2, .skipped = 1 };
+    copy_end_text(&e, COPY_CARD, COPY_READ_BACK, t, sizeof t);
+    CHECK_STR(t, "2 files copied and checked. 1 file skipped.");
+    e = (CopyEnd){ 0 };
+    copy_end_text(&e, COPY_COPY, COPY_READ_BACK, t, sizeof t);
+    CHECK_STR(t, "No files to copy.");
+    copy_bin_text(3, 0, 2, t, sizeof t);
+    CHECK(strstr(t, "3 items moved to the ") && strstr(t, "2 items stayed in the mirror.") && !strstr(t, "permanently"));
+    copy_bin_text(0, 1, 0, t, sizeof t);
+    CHECK(strstr(t, "1 item deleted permanently") && !strstr(t, "moved"));
+    CHECK(strcmp(copy_code_text("taken"), copy_code_text("odd")));
     copy_left_text(0, t, sizeof t); CHECK_STR(t, "");
     copy_left_text(125000, t, sizeof t); CHECK_STR(t, "about 2 min left");
     copy_left_text(3725000, t, sizeof t); CHECK_STR(t, "about 1 h 2 min left");
@@ -196,6 +283,8 @@ int main(void) {
     SetEnvironmentVariableW(L"CONQUEROR_STATE_DIR", p);
     RUN(sizes_and_dates);
     RUN(ask_and_json);
+    RUN(json_of_each_mode);
+    RUN(the_request_fills_the_form);
     RUN(rows_and_texts);
     RUN(real_copy);
     fx_end();

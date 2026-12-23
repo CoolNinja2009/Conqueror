@@ -189,7 +189,7 @@ impl Copier {
     }
 
     /// Writes a new job.
-    fn create(&self, request: &serde_json::Map<String, Value>, targets: &[Value], totals: &Value, items: &[Item]) -> Result<String, Fail> {
+    fn create(&self, request: &serde_json::Map<String, Value>, targets: &[Value], sources: &[Value], totals: &Value, items: &[Item]) -> Result<String, Fail> {
         let write = |e: io::Error| fail_of(&e, "write");
         let mut plan = Vec::new();
         for i in items {
@@ -206,7 +206,7 @@ impl Copier {
                 Err(e) => return Err(write(e)),
             }
             write_whole(&dir.join("plan.jsonl"), &plan).map_err(write)?;
-            let meta = json!({"v": 1, "job": id, "state": "planned", "made": now_ms(), "ended": null, "request": request, "targets": targets, "totals": totals});
+            let meta = json!({"v": 1, "job": id, "state": "planned", "made": now_ms(), "ended": null, "request": request, "targets": targets, "sources": sources, "totals": totals});
             write_job(&dir, &meta).map_err(write)?;
             return Ok(id);
         }
@@ -233,23 +233,37 @@ impl Copier {
             };
             let log = read_log(&dir).unwrap_or_default();
             let (mut done_files, mut done_bytes, mut failed, mut in_use) = (0u64, 0u64, 0u64, 0u64);
-            for i in read_plan(&dir).unwrap_or_default().iter().filter(|i| matches!(i.what, What::File | What::Link)) {
+            for i in read_plan(&dir).unwrap_or_default().iter().filter(|i| i.what != What::Delete) {
                 let writes = i.dest.iter().enumerate().filter(|(_, d)| d.action.writes());
                 if (0..i.dest.len()).any(|t| log.of(i.n, t).is_some_and(|s| s.state == "failed")) {
                     failed += 1;
                     in_use += u64::from((0..i.dest.len()).any(|t| log.of(i.n, t).is_some_and(|s| s.state == "failed" && s.code == "in_use")));
-                } else if writes.clone().count() > 0 && writes.clone().all(|(t, _)| log.done(i.n, t)) {
+                } else if i.what != What::Folder && writes.clone().count() > 0 && writes.clone().all(|(t, _)| log.done(i.n, t)) {
                     done_files += 1;
                     done_bytes += i.size;
                 }
             }
             let r = &meta["request"];
             let text = |k: &str, d: &str| r[k].as_str().unwrap_or(d).to_string();
-            job.row(clip(json!({"job": id, "title": text("title", ""), "mode": text("mode", "copy"), "state": state, "sources": r["sources"],
-                "targets": r["targets"], "files": meta["totals"]["files"], "bytes": meta["totals"]["bytes"], "done_files": done_files,
+            // The whole request comes back. A long list goes in more rows, so that each line stays short.
+            let mut request = r.as_object().cloned().unwrap_or_default();
+            let mut more = Vec::new();
+            let sources = first_part(request.remove("sources"), "sources", &mut more);
+            let targets = request.remove("targets").unwrap_or_default();
+            for name in ["include", "exclude"] {
+                if let Some(v) = request.remove(name) {
+                    let first = first_part(Some(v), name, &mut more);
+                    request.insert(name.into(), first);
+                }
+            }
+            job.row(json!({"job": id, "title": clip(json!(text("title", ""))), "mode": text("mode", "copy"), "state": state, "sources": sources,
+                "targets": targets, "request": request, "files": meta["totals"]["files"], "bytes": meta["totals"]["bytes"], "done_files": done_files,
                 "done_bytes": done_bytes, "failed": failed, "in_use": in_use, "deletes": meta["totals"]["deletes"], "made": made, "ended": meta["ended"],
                 "eject": r["eject"] == true, "check": if r["mode"] == "move" { "read_back".into() } else { text("check", "read_back") },
-                "hash_file": r["hash_file"] == true})));
+                "hash_file": r["hash_file"] == true}));
+            for (name, values) in more {
+                job.row(json!({"job": id, "list": name, "values": values}));
+            }
         }
         Ok(json!({"count": all.len()}))
     }
@@ -260,7 +274,7 @@ impl Copier {
         let from = job.num("from", 0)?;
         let count = job.num("count", 1000)?.min(1000);
         let show = job.args.get("show").and_then(Value::as_str).unwrap_or("all");
-        if !["all", "failed", "conflict", "same", "delete"].contains(&show) {
+        if !["all", "failed", "conflict", "same", "delete", "remove"].contains(&show) {
             return Err(Fail::protocol("show is not valid."));
         }
         let meta = read_job(&dir).ok_or_else(|| fail("gone"))?;
@@ -279,6 +293,8 @@ impl Copier {
                 "conflict" => i.dest.iter().any(|d| matches!(d.action.name(), "replace" | "keep_both") || (d.action.name() == "skip" && d.code.is_none())),
                 "same" => i.dest.iter().any(|d| d.action.name() == "same") && i.what != What::Folder,
                 "delete" => i.what == What::Delete,
+                // what the end of a mirror run proved: only these go
+                "remove" => i.what == What::Delete && log.of(i.n, i.target).is_some_and(|s| s.state == "confirmed"),
                 _ => true,
             };
             if !wanted {
@@ -306,7 +322,7 @@ impl Copier {
             let to = format!("{root}{}{}", std::path::MAIN_SEPARATOR, rel.replace('/', std::path::MAIN_SEPARATOR_STR));
             let code = failed.map(|s| s.code.clone()).or_else(|| planned.map(str::to_string)).unwrap_or_default();
             job.row(clip(json!({"n": i.n, "kind": i.what.name(), "path": i.path, "to": to, "size": i.size, "time": i.mtime.div_euclid(1_000_000),
-                "action": dest(t).action.name(), "state": state, "code": code, "hash": logged.map_or("", |s| s.hash.as_str())})));
+                "action": dest(t).action.name(), "state": state, "code": code, "hash": logged.map_or("", |s| s.hash.as_str()), "folder": i.folder || i.what == What::Folder})));
         }
         Ok(json!({"total": total}))
     }
@@ -341,9 +357,11 @@ impl Copier {
         let _ticket = Ticket::new(self, &id)?;
         let meta = read_job(&dir).ok_or_else(|| fail("gone"))?;
         let roots: Vec<Option<PathBuf>> = meta["targets"].as_array().into_iter().flatten().map(|t| t["path"].as_str().and_then(sys::long)).collect();
-        let sources: Vec<PathBuf> = meta["request"]["sources"].as_array().into_iter().flatten().filter_map(|s| s.as_str().and_then(sys::long)).collect();
+        let items = read_plan(&dir).map_err(|e| fail_of(&e, "read"))?;
+        // the names first: the job stays until each source has its own name again
+        give_back(&meta, &dir, &id, &items)?;
         let mut parts = 0u64;
-        for i in read_plan(&dir).map_err(|e| fail_of(&e, "read"))?.iter().filter(|i| matches!(i.what, What::File | What::Link)) {
+        for i in items.iter().filter(|i| matches!(i.what, What::File | What::Link)) {
             for (t, d) in i.dest.iter().enumerate() {
                 let Some(Some(root)) = roots.get(t) else { continue };
                 let Ok(to) = safe_path(root, &d.to, false) else { continue };
@@ -351,12 +369,6 @@ impl Copier {
                 if sys::stat(&part).is_ok_and(|s| s.kind != Kind::Folder) {
                     file::remove_part(&part);
                     parts += u64::from(sys::stat(&part).is_err());
-                }
-            }
-            if let Some(source) = sys::long(&i.path).filter(|p| sources.iter().any(|s| p.starts_with(s))) {
-                let aside = beside(&source, &id, i.n, "moved");
-                if sys::stat(&source).is_err() && sys::stat(&aside).is_ok() {
-                    let _ = sys::rename(&aside, &source, false);
                 }
             }
         }
@@ -372,6 +384,59 @@ impl Copier {
         let _ = fs::remove_dir(&dir);
         Ok(json!({"parts": parts}))
     }
+}
+
+/// The first part of a list of texts. The other parts go to `more`. A row of the protocol must stay below 64 KiB.
+fn first_part(list: Option<Value>, name: &'static str, more: &mut Vec<(&'static str, Vec<Value>)>) -> Value {
+    const PART: usize = 12 * 1024;
+    let mut parts: Vec<Vec<Value>> = vec![Vec::new()];
+    let mut size = 0;
+    for v in list.as_ref().and_then(Value::as_array).into_iter().flatten() {
+        let n = v.to_string().len() + 1;
+        if size + n > PART && size > 0 {
+            parts.push(Vec::new());
+            size = 0;
+        }
+        size += n;
+        parts.last_mut().unwrap().push(v.clone());
+    }
+    let mut parts = parts.into_iter();
+    let first = parts.next().unwrap_or_default();
+    more.extend(parts.map(|p| (name, p)));
+    Value::Array(first)
+}
+
+/// A move that a stop or a crash cut can have left a source with the name `.cq-<job>-<n>.moved`. It gets its name back. An
+/// error when that is not possible now: the source or its drive is away, or the name is taken.
+fn give_back(meta: &Value, dir: &Path, id: &str, items: &[Item]) -> Result<(), Fail> {
+    // a run that never started and a run that came to its end left no source with another name
+    if meta["request"]["mode"] != "move" || meta["state"] == "planned" || meta["state"] == "done" {
+        return Ok(());
+    }
+    let log = read_log(dir).map_err(|e| fail_of(&e, "read"))?;
+    let away = || Fail::new("gone", "A source or its drive isn't there. The copy stays in the list until it is back.");
+    let marks: Vec<(PathBuf, Option<u64>)> =
+        meta["sources"].as_array().into_iter().flatten().filter_map(|m| Some((m["path"].as_str().and_then(sys::long)?, m["serial"].as_u64()))).collect();
+    for i in items.iter().filter(|i| matches!(i.what, What::File | What::Link)) {
+        let Some(source) = sys::long(&i.path) else { continue };
+        let Some((_, serial)) = marks.iter().find(|m| source.starts_with(&m.0)) else { continue };
+        let there = source.ancestors().skip(1).find(|a| sys::stat(a).is_ok()).and_then(|a| sys::volume(a).ok());
+        if serial.is_some() && there.map(|v| v.serial) != *serial {
+            return Err(away());
+        }
+        let aside = beside(&source, id, i.n, "moved");
+        match (sys::stat(&source).is_ok(), sys::stat(&aside).is_ok()) {
+            (false, true) => sys::rename(&aside, &source, false).map_err(|e| {
+                let f = fail_of(&e, "write");
+                Fail::new(f.code, format!("The source has the name {} and can't get its name back: {}", sys::show(&aside), f.text))
+            })?,
+            (true, true) => return Err(Fail::new("changed", format!("A new file has the name of a source. The source is {}.", sys::show(&aside)))),
+            // the move removes a source only after all its copies
+            (false, false) if !i.dest.iter().enumerate().all(|(t, d)| !d.action.writes() || log.done(i.n, t)) => return Err(away()),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// The loop of `ConquerorDisk copy`.

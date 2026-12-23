@@ -352,7 +352,21 @@ fn examine(want: &Want, final_path: &Path, source: &Path, src: &Info, rules: &Ru
     if copy != hash {
         return Err(Fail::new("changed", "A file with this name came after the plan."));
     }
-    Ok(Place::There(Done { checked: rules.read_back && uncached, hash, size: src.size, mtime: src.mtime, ..Default::default() }))
+    let mut done = Done { checked: rules.read_back && uncached, hash, size: src.size, mtime: src.mtime, ..Default::default() };
+    // the earlier run can have left out what the target can't keep, and its line for the log did not come
+    if extras_missing(source, final_path, want.volume, rules.permissions) {
+        done.warnings.push("The copy does not have all the extra data of this file.".into());
+        done.keep_source = true;
+    }
+    Ok(Place::There(done))
+}
+
+/// The copy does not have some of the extra data of the source.
+fn extras_missing(source: &Path, copy: &Path, volume: &Volume, all: bool) -> bool {
+    let Ok(extras) = sys::extras(source, all) else { return true };
+    // the mark of a download is not worth a kept source
+    let mut worth = extras.iter().filter(|x| x.name != ":Zone.Identifier:$DATA");
+    worth.any(|x| !volume.streams || !sys::same_extra(source, copy, &x.name))
 }
 
 /// Gives the part file what the source has beside its bytes.
@@ -462,7 +476,7 @@ fn put(part: &Path, final_path: &Path, want: &Want, damaged: bool) -> Result<Str
     let mut replace = false;
     if want.replace {
         match sys::stat(final_path) {
-            Ok(i) if i.kind == Kind::File && want.old == Some((i.size, i.mtime)) => replace = true,
+            Ok(i) if i.kind == Kind::File && want.old == Some((i.size, i.mtime)) && sys::named(final_path) => replace = true,
             Ok(_) => return Err(changed()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(fail_of(&e, "write")),
@@ -530,17 +544,22 @@ pub fn copy_file(source: &Path, n: u32, wants: &[Want], rules: &Rules, meter: &m
         open.retain(|&k| {
             let w = &wants[k];
             let ready = (|| -> Ready {
-                let final_path = safe_path(w.root, &w.to, true).map_err(Err)?;
+                let final_path = safe_path(w.root, &w.to, true).and_then(|p| own_name(p, before.size, before.mtime, w.volume.step)).map_err(Err)?;
+                let other = renamed(&w.to, &final_path);
                 let part = beside(&final_path, rules.job, n, "part");
                 match examine(w, &final_path, source, &before, rules).map_err(Err)? {
-                    Place::There(done) => {
+                    Place::There(mut done) => {
+                        done.to = other.clone();
                         remove_part(&part);
                         return Err(Ok(done));
                     }
                     Place::Free => {}
                 }
                 if let Some(r) = hard_link(w, &final_path, &part, &before, rules) {
-                    return Err(r);
+                    return Err(r.map(|mut d| {
+                        d.to = other.clone();
+                        d
+                    }));
                 }
                 let file = open_part(&part, sparse && w.volume.sparse).map_err(Err)?;
                 Ok(Some((final_path, part, file)))
@@ -645,7 +664,7 @@ pub fn copy_file(source: &Path, n: u32, wants: &[Want], rules: &Rules, meter: &m
             });
             match result {
                 Ok(to) => {
-                    done.to = to;
+                    done.to = if to.is_empty() { renamed(&w.to, final_path) } else { to };
                     if let Some(up) = final_path.parent() {
                         sys::sync_folder(up);
                     }

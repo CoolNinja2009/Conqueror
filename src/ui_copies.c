@@ -38,7 +38,7 @@ typedef enum Kind { K_NONE = 0, K_FORM, K_PLAN, K_FILES, K_HASH } Kind;
 typedef enum Show { SHOW_ALL = 0, SHOW_FAILED, SHOW_CLASH, SHOW_SAME, SHOW_DELETE, SHOWS } Show;
 static const char *const show_word[SHOWS] = { "all", "failed", "conflict", "same", "delete" };
 
-typedef struct Item { char *path; uint64_t size; int64_t time; int n; char kind, action, state; char code[14]; } Item;
+typedef struct Item { char *path; uint64_t size; int64_t time; int n; char kind, action, state; bool folder; char code[14]; } Item;
 typedef struct Page { Item *v; int n; bool asked; } Page;
 typedef struct Items { char job[24]; Show show; int total; Page page[PAGES]; DiskRead *read; int read_page; bool failed; } Items;
 
@@ -58,15 +58,21 @@ typedef struct Run {
     double started;
 } Run;
 
-/* The files that a mirror removes, on their way to the Recycle Bin. */
+/* What a mirror removes, on its way to the Recycle Bin: the files first, then the folders that are empty then. */
+typedef struct Away { wchar_t *path; int item; } Away;
+typedef struct Aways { Away *v; int n, cap; } Aways;
 typedef struct Bin {
     char id[24], title[200];
     DiskRead *read;
     int total, from;
-    wchar_t **path;
-    int *item;                 /* their numbers in the plan */
-    int n, cap;
+    Aways files, dirs;         /* from the list of the engine; `item` is the number in the plan */
+    Aways now;                 /* what `job` removes */
     OpsJob *job;
+    wchar_t **was, **at;       /* what is gone: its path, and its place in the Recycle Bin (NULL: deleted for good) */
+    int gone, gone_cap;
+    uint64_t listed;           /* all that the mirror had to remove */
+    char *told;                /* the members of copy_deleted */
+    size_t told_len, told_cap;
 } Bin;
 
 static struct {
@@ -253,17 +259,38 @@ static bool run_start(const char *id, const char *title, CopyMode mode, CopyChec
     return true;
 }
 
+static bool away_add(Aways *a, wchar_t *path, int item) {
+    if (a->n == a->cap) {
+        int cap = a->cap ? a->cap * 2 : 256;
+        Away *v = realloc(a->v, (size_t)cap * sizeof *v);
+        if (!v) { free(path); return false; }
+        a->v = v;
+        a->cap = cap;
+    }
+    a->v[a->n++] = (Away){ path, item };
+    return true;
+}
+static void away_free(Aways *a) {
+    for (int i = 0; i < a->n; i++) free(a->v[i].path);
+    free(a->v);
+    memset(a, 0, sizeof *a);
+}
 static void bin_free(void) {
     disk_read_free(C.bin.read);
     if (C.bin.job) ops_free(C.bin.job);
-    for (int i = 0; i < C.bin.n; i++) free(C.bin.path[i]);
-    free(C.bin.path);
-    free(C.bin.item);
+    away_free(&C.bin.files);
+    away_free(&C.bin.dirs);
+    away_free(&C.bin.now);
+    for (int i = 0; i < C.bin.gone; i++) { free(C.bin.was[i]); free(C.bin.at[i]); }
+    free(C.bin.was);
+    free(C.bin.at);
+    free(C.bin.told);
     memset(&C.bin, 0, sizeof C.bin);
 }
 static void bin_page(void) {
     char more[80];
-    snprintf(more, sizeof more, ",\"from\":%d,\"count\":%d,\"show\":\"delete\"", C.bin.from, PAGE);
+    /* only what the end of the run examined again */
+    snprintf(more, sizeof more, ",\"from\":%d,\"count\":%d,\"show\":\"remove\"", C.bin.from, PAGE);
     C.bin.read = ask_job("copy_items", C.bin.id, more);
 }
 
@@ -307,9 +334,13 @@ static void run_end(Run *r) {
         if (e.deletes && !e.failed && !C.bin.id[0]) {
             snprintf(C.bin.id, sizeof C.bin.id, "%s", r->id);
             snprintf(C.bin.title, sizeof C.bin.title, "%s", r->title);
+            C.bin.listed = e.deletes + e.kept;
             bin_page();
-        } else if (e.deletes && e.failed) app_toast("%s: %s Because of that, no files were removed from the mirror.", r->title, t);
-        else if (r->eject && !e.failed) eject(r);
+        } else if ((e.deletes || e.kept) && e.failed) app_toast("%s: %s Because of that, no files were removed from the mirror.", r->title, t);
+        else if (e.deletes || e.kept) {
+            copy_bin_text(0, 0, e.deletes + e.kept, t, sizeof t);
+            app_toast("%s: %s", r->title, t);
+        } else if (r->eject && !e.failed) eject(r);
     } else if (r->i.state == DISK_READ_FAILED) {
         app_toast("%s: %s", r->title, fail_text(&r->i));
         app.toast_cmd = UC_DISKS_COPIES;
@@ -334,6 +365,104 @@ static bool still_same(const wchar_t *path, uint64_t size, int64_t time) {
     int64_t ms = ((int64_t)f.written - 116444736000000000ll) / 10000;
     return !(f.attrs & PLAT_ATTR_DIRECTORY) && f.size == size && ms - time < 2001 && time - ms < 2001;      /* FAT counts in steps of 2 seconds */
 }
+/* A real folder, not a link, that holds nothing. */
+static bool empty_folder(const wchar_t *path) {
+    PlatStat f;
+    if (!plat_stat(path, &f) || !(f.attrs & PLAT_ATTR_DIRECTORY) || (f.attrs & PLAT_ATTR_REPARSE_POINT)) return false;
+    PlatDir *d = plat_dir_open(path, 0);
+    if (!d) return false;
+    PlatDirEntry e;
+    bool empty = true;
+    while (empty && plat_dir_next(d, &e)) empty = !wcscmp(e.name, L".") || !wcscmp(e.name, L"..");
+    plat_dir_close(d);
+    return empty;
+}
+static void bin_tell(const char *more) {
+    size_t n = strlen(more);
+    if (C.bin.told_len + n + 1 > C.bin.told_cap) {
+        size_t cap = (C.bin.told_cap + n) * 2 + 256;
+        char *v = realloc(C.bin.told, cap);
+        if (!v) return;
+        C.bin.told = v;
+        C.bin.told_cap = cap;
+    }
+    memcpy(C.bin.told + C.bin.told_len, more, n + 1);
+    C.bin.told_len += n;
+}
+/* Takes what the job removed. */
+static void bin_take(void) {
+    for (int x = 0; x < C.bin.now.n; x++) {
+        const wchar_t *at = NULL;
+        bool ok = ops_item(C.bin.job, x, &at, NULL, NULL) == OPS_ITEM_DONE;
+        char one[64];
+        snprintf(one, sizeof one, "%s{\"n\":%d,\"ok\":%s}", C.bin.told_len ? "," : "", C.bin.now.v[x].item, ok ? "true" : "false");
+        bin_tell(one);
+        if (!ok) continue;
+        if (C.bin.gone == C.bin.gone_cap) {
+            int cap = C.bin.gone_cap ? C.bin.gone_cap * 2 : 256;
+            wchar_t **w = realloc(C.bin.was, (size_t)cap * sizeof *w);
+            if (w) C.bin.was = w;
+            wchar_t **t = realloc(C.bin.at, (size_t)cap * sizeof *t);
+            if (t) C.bin.at = t;
+            if (!w || !t) continue;
+            C.bin.gone_cap = cap;
+        }
+        C.bin.was[C.bin.gone] = C.bin.now.v[x].path;
+        C.bin.at[C.bin.gone++] = at ? w_dup(at) : NULL;
+        C.bin.now.v[x].path = NULL;
+    }
+    ops_free(C.bin.job);
+    C.bin.job = NULL;
+    away_free(&C.bin.now);
+}
+static void bin_end(void) {
+    int n = C.bin.gone, binned = 0;
+    /* the folders that went last were the outer ones: Undo restores them first */
+    for (int i = 0; i < n / 2; i++) {
+        wchar_t *w = C.bin.was[i], *t = C.bin.at[i];
+        C.bin.was[i] = C.bin.was[n - 1 - i];
+        C.bin.at[i] = C.bin.at[n - 1 - i];
+        C.bin.was[n - 1 - i] = w;
+        C.bin.at[n - 1 - i] = t;
+    }
+    for (int i = 0; i < n; i++) binned += C.bin.at[i] != NULL;
+    size_t cap = C.bin.told_len + 80;
+    char *a = malloc(cap);
+    if (a) {
+        snprintf(a, cap, "{\"job\":\"%s\",\"items\":[%s]}", C.bin.id, C.bin.told ? C.bin.told : "");
+        if (!C.small) C.small = ask("copy_deleted", a);
+        free(a);
+    }
+    char what[260], text_[500];
+    snprintf(what, sizeof what, binned == 1 ? "%d item from %s" : "%d items from %s", binned, C.bin.title);
+    bool undo = binned && ui_undo_recycle((const wchar_t *const *)C.bin.was, (const wchar_t *const *)C.bin.at, n, what);
+    if (n) ui_seeds_changed((const wchar_t *const *)C.bin.was, n, false);
+    copy_bin_text((uint64_t)binned, (uint64_t)(n - binned), C.bin.listed > (uint64_t)n ? C.bin.listed - (uint64_t)n : 0, text_, sizeof text_);
+    if (text_[0]) app_toast("%s: %s", C.bin.title, text_);
+    if (undo) ui_undo_toast();
+    bin_free();
+}
+/* Removes the next part: all files, then, one level after the other, the folders that are empty now. */
+static void bin_next(void) {
+    if (C.bin.files.n) {
+        C.bin.now = C.bin.files;
+        memset(&C.bin.files, 0, sizeof C.bin.files);
+    } else {
+        int left = 0;
+        for (int i = 0; i < C.bin.dirs.n; i++) {
+            Away d = C.bin.dirs.v[i];
+            if (empty_folder(d.path)) away_add(&C.bin.now, d.path, d.item);
+            else C.bin.dirs.v[left++] = d;
+        }
+        C.bin.dirs.n = left;
+    }
+    if (!C.bin.now.n) { bin_end(); return; }
+    const wchar_t **p = calloc((size_t)C.bin.now.n, sizeof *p);
+    for (int i = 0; p && i < C.bin.now.n; i++) p[i] = C.bin.now.v[i].path;
+    C.bin.job = p ? ops_delete(p, C.bin.now.n, true, plat_ui_owner(), app_wake) : NULL;
+    free(p);
+    if (!C.bin.job) bin_end();
+}
 static void bin_step(void) {
     DiskReadInfo i;
     if (C.bin.read) {
@@ -341,54 +470,30 @@ static void bin_step(void) {
         if (i.state < DISK_READ_DONE) return;
         for (JsonNode *o; (o = disk_read_row(C.bin.read)) != NULL; json_free(o)) {
             const char *to = json_get_str(o, "to");
+            const JsonNode *folder = json_get(o, "folder");
             wchar_t *w = to ? w_dup_u8(to) : NULL;
-            if (w && still_same(w, (uint64_t)json_get_num(o, "size", 0), (int64_t)json_get_num(o, "time", 0))) {
-                if (C.bin.n == C.bin.cap) {
-                    int cap = C.bin.cap ? C.bin.cap * 2 : 256;
-                    wchar_t **p = realloc(C.bin.path, (size_t)cap * sizeof *p);
-                    if (p) C.bin.path = p;
-                    int *q = realloc(C.bin.item, (size_t)cap * sizeof *q);
-                    if (q) C.bin.item = q;
-                    if (!p || !q) { free(w); continue; }
-                    C.bin.cap = cap;
-                }
-                C.bin.item[C.bin.n] = (int)json_get_num(o, "n", 0);
-                C.bin.path[C.bin.n++] = w;
-            } else free(w);
+            int n = (int)json_get_num(o, "n", 0);
+            if (w && folder && folder->type == JSON_TRUE) away_add(&C.bin.dirs, w, n);
+            else if (w && still_same(w, (uint64_t)json_get_num(o, "size", 0), (int64_t)json_get_num(o, "time", 0))) away_add(&C.bin.files, w, n);
+            else free(w);
         }
         C.bin.total = i.state == DISK_READ_DONE ? (int)json_get_num(disk_read_result(C.bin.read), "total", 0) : 0;
         disk_read_free(C.bin.read);
         C.bin.read = NULL;
         C.bin.from += PAGE;
         if (C.bin.from < C.bin.total) { bin_page(); return; }
-        if (!C.bin.n) { bin_free(); return; }
-        if (ui_seeds_needs((const wchar_t *const *)C.bin.path, C.bin.n)) { app_toast("Seeds need some of the files, so nothing was removed from the mirror."); bin_free(); return; }
-        C.bin.job = ops_delete((const wchar_t *const *)C.bin.path, C.bin.n, true, plat_ui_owner(), app_wake);
-        if (!C.bin.job) bin_free();
+        const wchar_t **p = C.bin.files.n ? calloc((size_t)C.bin.files.n, sizeof *p) : NULL;
+        for (int k = 0; p && k < C.bin.files.n; k++) p[k] = C.bin.files.v[k].path;
+        bool needed = p && ui_seeds_needs(p, C.bin.files.n);
+        free(p);
+        if (needed) { app_toast("Seeds need some of the files, so nothing was removed from the mirror."); bin_free(); return; }
+        bin_next();
         return;
     }
     OpsResult r;
     if (!C.bin.job || !ops_finished(C.bin.job, &r)) return;
-    const wchar_t **at = calloc((size_t)C.bin.n, sizeof *at);
-    size_t cap = (size_t)C.bin.n * 40 + 80, k = 0;
-    char *a = malloc(cap);
-    if (a) k = (size_t)snprintf(a, cap, "{\"job\":\"%s\",\"items\":[", C.bin.id);
-    for (int x = 0; at && x < C.bin.n; x++) {
-        bool ok = ops_item(C.bin.job, x, &at[x], NULL, NULL) == OPS_ITEM_DONE;
-        if (!ok) at[x] = NULL;
-        if (a) k += (size_t)snprintf(a + k, cap - k, "%s{\"n\":%d,\"ok\":%s}", x ? "," : "", C.bin.item[x], ok ? "true" : "false");
-    }
-    if (a) { snprintf(a + k, cap - k, "]}"); if (!C.small) C.small = ask("copy_deleted", a); }
-    free(a);
-    char what[260];
-    snprintf(what, sizeof what, r.done == 1 ? "%d file from %s" : "%d files from %s", r.done, C.bin.title);
-    bool undo = at && r.done && ui_undo_recycle((const wchar_t *const *)C.bin.path, at, C.bin.n, what);
-    if (r.done) ui_seeds_changed((const wchar_t *const *)C.bin.path, C.bin.n, false);
-    if (r.failed) app_toast(r.done == 1 ? "%d file moved to the " W_BIN ". %d couldn't be moved." : "%d files moved to the " W_BIN ". %d couldn't be moved.", r.done, r.failed);
-    else if (r.done) app_toast(r.done == 1 ? "%d file moved to the " W_BIN : "%d files moved to the " W_BIN, r.done);
-    if (undo) ui_undo_toast();
-    free(at);
-    bin_free();
+    bin_take();
+    bin_next();
 }
 
 /* ---- the items of a copy -------------------------------------------------------------------------------------------------- */
@@ -447,6 +552,8 @@ static void items_step(void) {
             x->kind = letter(json_get_str(o, "kind"), kinds, countof(kinds));
             x->action = letter(json_get_str(o, "action"), actions, countof(actions));
             x->state = letter(json_get_str(o, "state"), states, countof(states));
+            const JsonNode *folder = json_get(o, "folder");
+            x->folder = folder && folder->type == JSON_TRUE;
             snprintf(x->code, sizeof x->code, "%s", c ? c : "");
             p->n++;
         }
@@ -487,8 +594,8 @@ static void items_list(float h) {
                 char z[32] = "";
                 bool bad = x->state == 3 || (x->code[0] && x->action == 3);
                 const char *what = bad ? copy_code_text(x->code) : x->state ? state_text[(int)x->state] : action_text[(int)x->action];
-                if (x->kind == 0 || x->kind == 3) fmt_size(z, sizeof z, x->size);
-                ui_icon(bad ? IC_WARN : x->kind == 1 ? IC_FOLDER : x->kind == 2 ? IC_LINK : x->kind == 3 ? IC_DELETE : IC_DOC, 12, bad ? L.danger : L.muted);
+                if (!x->folder && (x->kind == 0 || x->kind == 3)) fmt_size(z, sizeof z, x->size);
+                ui_icon(bad ? IC_WARN : x->folder || x->kind == 1 ? IC_FOLDER : x->kind == 2 ? IC_LINK : x->kind == 3 ? IC_DELETE : IC_DOC, 12, bad ? L.danger : L.muted);
                 bare_row(.width = BARE_GROW, .clip = true) text(x->path, L.font, L.text, false);
                 if (w > 460) bare_row(.width = 74, .justify = BARE_END) text(z, 12, L.muted, false);
                 bare_row(.width = bad ? w * 0.4f : 130, .clip = true) text(what, 12, bad ? L.danger : x->action == 1 || x->action == 5 ? L.warn : L.muted, false);
@@ -592,7 +699,7 @@ static void plan_step(void) {
     else S.kind = K_FORM;
     disk_read_free(S.read);
     S.read = NULL;
-    if (S.planned) items_show(S.plan.job, S.plan.deletes ? SHOW_DELETE : S.plan.clashes ? SHOW_CLASH : SHOW_ALL);
+    if (S.planned) items_show(S.plan.job, S.plan.deletes || S.plan.delete_folders ? SHOW_DELETE : S.plan.clashes ? SHOW_CLASH : SHOW_ALL);
 }
 
 static void run_plan(void) {
@@ -730,8 +837,8 @@ static void form(float w, float most) {
             text("Files with the same name", L.font, L.text, true);
             if (a->mode == COPY_MIRROR || a->mode == COPY_CHANGES) label("A file with another size or date replaces the one in the target.");
             else {
-                int m = dk_chips("cp_clash", "Files with the same name", w, CLASHES, clash_chip, (int)a->clash);
-                if (m >= 0) a->clash = (CopyClash)m;
+                int m = dk_chips("cp_clash", "Files with the same name", w, CLASHES, clash_chip, (int)copy_ask_clash(a));
+                if (m >= 0) { a->clash = (CopyClash)m; a->clash_chosen = true; }
             }
         }
         if (ui_button(BARE_ID("cp_more"), S.more ? IC_CHEVRON_U : IC_CHEVRON_D, S.more ? "Fewer options" : "More options", true, false).clicked) S.more = !S.more;
@@ -769,7 +876,7 @@ static void form(float w, float most) {
 static void filter_chips(bool plan) {
     static const char *const t[SHOWS] = { "All files", "Failed", "Same name", "Already there", "To remove" };
     bare_row(.gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Files" }) for (int i = 0; i < SHOWS; i++) {
-        if (plan && i == SHOW_FAILED ? !S.plan.errors : plan && i == SHOW_CLASH ? !S.plan.clashes : plan && i == SHOW_SAME ? !S.plan.same : plan && i == SHOW_DELETE ? !S.plan.deletes : !plan && i > SHOW_FAILED) continue;
+        if (plan && i == SHOW_FAILED ? !S.plan.errors : plan && i == SHOW_CLASH ? !S.plan.clashes : plan && i == SHOW_SAME ? !S.plan.same : plan && i == SHOW_DELETE ? !S.plan.deletes && !S.plan.delete_folders : !plan && i > SHOW_FAILED) continue;
         if (chip(BARE_IDI("cp_show", (uint32_t)i), t[i], t[i], (int)S.items.show == i, true, 0) && (int)S.items.show != i) items_show(plan ? S.plan.job : S.job, (Show)i);
     }
 }
@@ -817,7 +924,7 @@ static void plan_view(float most) {
 static const char *start_word(void) {
     switch (S.a.mode) {
     case COPY_MOVE: return "Start move";
-    case COPY_MIRROR: return S.plan.deletes ? "Start mirror" : "Start copy";
+    case COPY_MIRROR: return S.plan.deletes || S.plan.delete_folders ? "Start mirror" : "Start copy";
     default: return "Start copy";
     }
 }
@@ -995,7 +1102,7 @@ void dk_copy_sheet(bool esc) {
                 if (ui_button(BARE_ID("cp_next"), 0, "Continue", true, true).clicked || enter) plan_start();
             } else if (S.kind == K_PLAN) {
                 if (ui_button(BARE_ID("cp_back"), 0, S.read ? "Stop" : "Back", true, false).clicked) { disk_read_free(S.read); S.read = NULL; plan_drop(true); S.error[0] = 0; S.kind = K_FORM; }
-                else if (S.planned && (S.plan.files || S.plan.deletes || S.plan.folders)) { if (ui_button(BARE_ID("cp_start"), 0, start_word(), true, true).clicked || enter) run_plan(); }
+                else if (S.planned && (S.plan.files || S.plan.deletes || S.plan.delete_folders || S.plan.folders)) { if (ui_button(BARE_ID("cp_start"), 0, start_word(), true, true).clicked || enter) run_plan(); }
                 else if (!S.read && ui_button(BARE_ID("cp_done"), 0, "Close", true, true).clicked) close = true;
             } else if (S.read) { if (ui_button(BARE_ID("cp_stop"), 0, "Stop", true, false).clicked) disk_read_stop(S.read); }
             else if (ui_button(BARE_ID("cp_close"), 0, "Close", true, true).clicked || enter) close = true;
@@ -1077,11 +1184,14 @@ static void job_card(CopyJob *j, int k) {
 #endif
                 } else if (ui_button(BARE_IDI("cp_repeat", (uint32_t)k), IC_REFRESH, "Copy again" ELL, true, false).clicked) {
                     form_open(j->mode);
+                    copy_ask_free(&S.a);
+                    S.a = j->ask;       /* the choices only: it has no lists */
                     for (int i = 0; i < j->sources; i++) copy_ask_source(&S.a, j->source[i]);
                     for (int i = 0; i < j->targets; i++) copy_ask_target(&S.a, j->target[i]);
-                    S.a.eject = j->eject;
+                    /* a filter must not hide behind "More options" */
+                    S.more = S.a.only[0] || S.a.leave[0] || S.a.least[0] || S.a.most[0] || S.a.after[0] || S.a.before[0] || S.a.fill || S.a.rights || S.a.hash_file;
                 }
-                if (go) { run_start(j->id, j->title, j->mode, COPY_READ_BACK, 0, j->eject, retry, shadow, j->source, j->sources, j->target, j->targets); app_wake(); }
+                if (go) { run_start(j->id, j->title, j->mode, j->mode == COPY_MOVE ? COPY_READ_BACK : j->ask.check, 0, j->eject, retry, shadow, j->source, j->sources, j->target, j->targets); app_wake(); }
                 if (ui_button(BARE_IDI("cp_files", (uint32_t)k), 0, "Files", true, false).clicked) {
                     sheet_close();
                     S.kind = K_FILES;

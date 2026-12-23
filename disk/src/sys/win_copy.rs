@@ -11,6 +11,7 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{LocalFree, FILETIME, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, SYSTEMTIME};
 use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SetNamedSecurityInfoW, SE_FILE_OBJECT};
 use windows_sys::Win32::Security::{ACL, DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
+use windows_sys::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL};
 use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows_sys::Win32::System::IO::DeviceIoControl;
@@ -116,6 +117,43 @@ fn ns(t: FILETIME) -> i64 {
     if v == 0 { 0 } else { v.saturating_sub(EPOCH).saturating_mul(100) }
 }
 
+/// The volume of an open file: its GUID path and its serial number. A clone of a drive has the same serial number, but
+/// another GUID path. A share of the network has no GUID path.
+fn volume_of(h: HANDLE, serial: u64) -> u64 {
+    let mut name = [0u16; 1024];
+    // SAFETY: the buffer lives until the call ends.
+    let n = unsafe { GetFinalPathNameByHandleW(h, name.as_mut_ptr(), name.len() as u32, VOLUME_NAME_GUID) } as usize;
+    let text = String::from_utf16_lossy(&name[..if n < name.len() { n } else { 0 }]);
+    match text.find('}') {
+        Some(end) => xxhash_rust::xxh64::xxh64(text[..=end].to_ascii_lowercase().as_bytes(), serial),
+        None => serial,
+    }
+}
+
+/// The number of an open file. ReFS has numbers of 128 bits, and only `FileIdInfo` gives them.
+fn number_of(h: HANDLE, old: u64) -> u64 {
+    // SAFETY: the structure lives until the call ends.
+    let id = unsafe {
+        let mut i: FILE_ID_INFO = std::mem::zeroed();
+        if GetFileInformationByHandleEx(h, FileIdInfo, (&raw mut i).cast(), size_of::<FILE_ID_INFO>() as u32) == 0 {
+            return old;
+        }
+        i.FileId.Identifier
+    };
+    short_id(u128::from_le_bytes(id))
+}
+
+/// A number of 128 bits in 64 bits. All zeros and all ones stay what they are: they tell nothing.
+fn short_id(id: u128) -> u64 {
+    if id == u128::MAX {
+        return u64::MAX;
+    }
+    match u64::try_from(id) {
+        Ok(small) => small,
+        Err(_) => xxhash_rust::xxh64::xxh64(&id.to_le_bytes(), 0),
+    }
+}
+
 fn info_of(f: &File) -> io::Result<Info> {
     let h = f.as_raw_handle() as HANDLE;
     // SAFETY: the structures live until the calls end.
@@ -142,7 +180,7 @@ fn info_of(f: &File) -> io::Result<Info> {
         atime: ns(b.ftLastAccessTime),
         born: ns(b.ftCreationTime),
         attrs: b.dwFileAttributes,
-        id: (u64::from(b.dwVolumeSerialNumber), (u64::from(b.nFileIndexHigh) << 32) | u64::from(b.nFileIndexLow)),
+        id: (volume_of(h, u64::from(b.dwVolumeSerialNumber)), number_of(h, (u64::from(b.nFileIndexHigh) << 32) | u64::from(b.nFileIndexLow))),
         links: u64::from(b.nNumberOfLinks),
         sparse: b.dwFileAttributes & SPARSE != 0,
         uid: 0,
@@ -375,15 +413,15 @@ pub fn volume(p: &Path) -> io::Result<Volume> {
     let real = std::fs::canonicalize(p)?;
     let w = wide(real.as_os_str());
     let mut root = vec![0u16; 1024];
-    let mut v = Volume { folds: true, ..Default::default() };
+    // the same value as in `Info::id` of the files on it
+    let mount = stat(&real)?.id.0;
+    let mut v = Volume { folds: true, stable_ids: true, serial: mount, mount, ..Default::default() };
     // SAFETY: all buffers live until the calls end, and their lengths are correct.
     unsafe {
         check(GetVolumePathNameW(w.as_ptr(), root.as_mut_ptr(), root.len() as u32))?;
         let (mut serial, mut flags) = (0u32, 0u32);
         let mut fs = [0u16; 64];
         check(GetVolumeInformationW(root.as_ptr(), null_mut(), 0, &mut serial, null_mut(), &mut flags, fs.as_mut_ptr(), fs.len() as u32))?;
-        v.serial = u64::from(serial);
-        v.mount = v.serial;
         v.fs = String::from_utf16_lossy(&fs[..fs.iter().position(|c| *c == 0).unwrap_or(0)]);
         v.streams = flags & 0x0004_0000 != 0;
         v.hard_links = flags & 0x0040_0000 != 0;
@@ -417,6 +455,27 @@ pub fn volume(p: &Path) -> io::Result<Volume> {
     }
     v.rules();
     Ok(v)
+}
+
+/// The last name of `p`, which exists, is its real name. A short name of 8.3 form names another file, which has a long name.
+pub fn named(p: &Path) -> bool {
+    let (Some(want), w) = (p.file_name(), wide(p.as_os_str())) else { return true };
+    // SAFETY: `d` lives until the call ends, and both texts end with 0.
+    unsafe {
+        let mut d: WIN32_FIND_DATAW = std::mem::zeroed();
+        let h = FindFirstFileW(w.as_ptr(), &mut d);
+        if h == INVALID_HANDLE_VALUE {
+            return true;
+        }
+        FindClose(h);
+        let want = wide(want);
+        CompareStringOrdinal(want.as_ptr(), -1, d.cFileName.as_ptr(), -1, 1) == CSTR_EQUAL
+    }
+}
+
+/// The extra data `name` of `a` is at `b` too, with the same bytes.
+pub fn same_extra(a: &Path, b: &Path, name: &OsStr) -> bool {
+    matches!((std::fs::read(stream_path(a, name)), std::fs::read(stream_path(b, name))), (Ok(x), Ok(y)) if x == y)
 }
 
 /// The lock of a job folder: a file that no other process can open.

@@ -89,7 +89,12 @@ impl Request {
             check = Check::ReadBack;
         }
         // "only the changes" has no sense when a changed file stays as it is
-        let update = if matches!(mode, Mode::Changes | Mode::Mirror) { "replace" } else { "skip" };
+        // two cards have the same names for different pictures
+        let update = match mode {
+            Mode::Changes | Mode::Mirror => "replace",
+            Mode::Card => "keep_both",
+            _ => "skip",
+        };
         let conflict = match text("conflict", update)?.as_str() {
             "skip" => Conflict::Skip,
             "replace" => Conflict::Replace,

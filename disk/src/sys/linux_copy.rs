@@ -202,6 +202,29 @@ pub fn copy_extra(from: &Path, to: &Path, name: &OsStr) -> io::Result<()> {
     Ok(())
 }
 
+/// The extra data `name` of `a` is at `b` too, with the same bytes.
+pub fn same_extra(a: &Path, b: &Path, name: &OsStr) -> bool {
+    let get = |p: &Path| -> Option<Vec<u8>> {
+        let (path, n) = (cstr(p.as_os_str()).ok()?, cstr(name).ok()?);
+        let mut v = vec![0u8; 64 * 1024];
+        // SAFETY: the buffer has the length of the call.
+        let len = unsafe { libc::lgetxattr(path.as_ptr(), n.as_ptr(), v.as_mut_ptr().cast(), v.len()) };
+        v.truncate(usize::try_from(len).ok()?);
+        Some(v)
+    };
+    matches!((get(a), get(b)), (Some(x), Some(y)) if x == y)
+}
+
+/// The last name of `p`, which exists, is its real name. A vfat or NTFS volume can have a short name for another file.
+pub fn named(p: &Path) -> bool {
+    let (Some(up), Some(name)) = (p.parent(), p.file_name().and_then(|n| n.to_str())) else { return true };
+    if !name.contains('~') {
+        return true;
+    }
+    let want = name.to_uppercase();
+    fs::read_dir(up).map_or(true, |d| d.flatten().any(|e| e.file_name().to_string_lossy().to_uppercase() == want))
+}
+
 /// Gives the target the owner and the group of the source, as far as the rights permit.
 pub fn copy_rights(from: &Path, to: &Path) -> io::Result<()> {
     let i = stat(from)?;
@@ -248,7 +271,7 @@ fn disk_of(dev: u64) -> Option<(String, bool)> {
 pub fn volume(p: &Path) -> io::Result<Volume> {
     let real = fs::canonicalize(p)?;
     let dev = fs::metadata(&real)?.dev();
-    let mut v = Volume { serial: dev, mount: dev, streams: true, hard_links: true, sparse: true, ..Default::default() };
+    let mut v = Volume { serial: dev, mount: dev, streams: true, hard_links: true, sparse: true, stable_ids: true, ..Default::default() };
     let path = cstr(real.as_os_str())?;
     // SAFETY: the call fills the structure.
     unsafe {
@@ -279,11 +302,15 @@ pub fn volume(p: &Path) -> io::Result<Volume> {
         v.hard_links = false;
         v.sparse = false;
     }
-    // the number of a device can change when the drive comes back, the UUID of the file system does not
+    // these file systems give a file another number at each mount
+    if matches!(v.fs.as_str(), "vfat" | "msdos" | "exfat" | "cifs" | "smb3" | "fuse.sshfs") {
+        v.stable_ids = false;
+    }
+    // the mark: the number of the device, and the UUID of the file system when it is there
     if let Ok(m) = fs::metadata(&source) {
         let uuid = fs::read_dir("/dev/disk/by-uuid").into_iter().flatten().flatten().find(|e| fs::metadata(e.path()).is_ok_and(|u| u.rdev() == m.rdev() && m.rdev() != 0));
         if let Some(u) = uuid {
-            v.serial = xxhash_rust::xxh64::xxh64(u.file_name().as_bytes(), 0);
+            v.serial = xxhash_rust::xxh64::xxh64(u.file_name().as_bytes(), dev);
         }
     }
     // btrfs has its own device numbers: then the device of the mount tells the disk

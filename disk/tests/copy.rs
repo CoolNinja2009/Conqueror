@@ -174,13 +174,15 @@ fn changes_and_mirror() {
     assert_eq!(plan.done["deletes"], 2, "{:?}", plan.events);
     let job = plan.done["job"].as_str().unwrap();
     let done = env.run(job);
-    assert_eq!(done.done["deletes"], 2);
+    assert_eq!(plan.done["delete_folders"], 1);
+    assert_eq!(done.done["deletes"], 3);
     // nothing is deleted: Conqueror does that
     assert!(env.exists("t/s/gone.txt") && env.exists("t/s/old/deep.txt"));
     assert_eq!(env.read("t/s/older.txt"), b"source is older");
     let list = env.items(job, "delete");
     let paths: Vec<&str> = list.iter().map(|i| i["path"].as_str().unwrap()).collect();
-    assert_eq!(paths, ["s/gone.txt", "s/old"]);
+    assert_eq!(paths, ["s/gone.txt", "s/old/deep.txt", "s/old"]);
+    assert_eq!(env.items(job, "remove").len(), 3);
     let n = list[0]["n"].as_u64().unwrap();
     assert_eq!(env.call("copy_deleted", json!({"job": job, "items": [{"n": n, "ok": true, "text": ""}]})).done["count"], 1);
     assert_eq!(env.items(job, "delete")[0]["state"], "deleted");

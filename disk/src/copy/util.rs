@@ -51,6 +51,7 @@ pub fn text_of(code: &str, doing: &str, e: &io::Error) -> String {
         "different" => "The copy is different from the source.".into(),
         "changed" => "This changed while Conqueror worked with it.".into(),
         "name" => "The target doesn't permit this name.".into(),
+        "taken" => "Another kind of item has this name in the target.".into(),
         "too_large" => "The file is too large for the target.".into(),
         "gone" => "The file or its drive is no longer there.".into(),
         _ => format!("The system can't {doing} this: {e}"),
@@ -98,7 +99,9 @@ pub fn safe_path(root: &Path, rel: &str, make: bool) -> Result<PathBuf, Fail> {
 pub fn folder_at(at: &Path, make: bool) -> Result<(), Fail> {
     for _ in 0..2 {
         match sys::stat(at) {
-            Ok(i) if i.kind == Kind::Folder => return Ok(()),
+            Ok(i) if i.kind == Kind::Folder && sys::named(at) => return Ok(()),
+            // the short name of another folder: nothing goes into that one
+            Ok(i) if i.kind == Kind::Folder => return Err(Fail::new("name", "Another item has this short name.")),
             Ok(_) => return Err(Fail::new("changed", "A link or a file is where a folder must be.")),
             Err(e) if e.kind() == io::ErrorKind::NotFound && make => match std::fs::create_dir(at) {
                 Ok(()) => return Ok(()),
@@ -185,6 +188,39 @@ pub fn clip(mut v: Value) -> Value {
 
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The mark of the volume of a source: a folder has its own, a file and a link have the one of their folder. None: the system
+/// does not tell it. `seen` keeps the answers, because a selection has many files of one folder.
+pub fn source_volume(path: &Path, folder: bool, seen: &mut std::collections::HashMap<PathBuf, Option<(u64, bool)>>) -> Option<(u64, bool)> {
+    let at = if folder { path } else { path.parent().unwrap_or(path) };
+    *seen.entry(at.to_path_buf()).or_insert_with(|| sys::volume(at).ok().map(|v| (v.serial, v.stable_ids)))
+}
+
+/// The place for a file that must go to `path`. When the name is the short name of another file, the file gets the next free
+/// name. A numbered file with this size and time counts as free: an earlier run can have made it.
+pub fn own_name(path: PathBuf, size: u64, mtime: i64, step: i64) -> Result<PathBuf, Fail> {
+    if sys::stat(&path).is_err() || sys::named(&path) {
+        return Ok(path);
+    }
+    let name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| fail("name"))?.to_string();
+    for k in 2..1000 {
+        let next = path.with_file_name(numbered(&name, k));
+        match sys::stat(&next) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(next),
+            Err(e) => return Err(fail_of(&e, "write")),
+            Ok(i) if sys::named(&next) && i.kind != Kind::Folder && i.size == size && i.mtime.abs_diff(mtime) < step.max(1) as u64 => return Ok(next),
+            Ok(_) => {}
+        }
+    }
+    Err(fail("name"))
+}
+
+/// The path below the target of `rel`, when `path` took another name.
+pub fn renamed(rel: &str, path: &Path) -> String {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let folder = rel.rsplit_once('/').map_or("", |x| x.0);
+    if rel.rsplit('/').next() == Some(name) { String::new() } else { join_rel(folder, name) }
 }
 
 /// `.cq-<job>-<n>.<end>` in the folder of `beside`.

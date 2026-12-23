@@ -97,12 +97,23 @@ The names of file systems, tables and connections stay as they are (NTFS, GPT, N
 | Buttons above the list | `New copy` · `Camera card` · `Check with a hash file` · `Make a hash file` |
 | No copies | `No copies yet.` · `Conqueror can check each file after it copies it, and continue after a restart.` |
 | A copy, not finished | `Not finished: {n} of {n} files.` · button `Continue` |
-| A copy, finished | `{n} of {n} files finished.` · with failures `{n} failed.` · buttons `Try failed files`, `Files in use`, `Copy again…`, `Files` |
+| A copy, finished | `{n} of {n} files finished.` · with failures `{n} items failed.` · buttons `Try failed files`, `Files in use`, `Copy again…`, `Files` |
 | A copy in work | `Pause` · `Continue` · `Start next` · `Stop` |
 | `Files in use`, tip | `Copies files that programs use, from a snapshot of the drive. Windows asks for administrator rights.` |
 | No snapshot | `Windows couldn't make a snapshot of the drive. Close the programs that use the files, then try again.` |
 
 A **snapshot** is a shadow copy (Volume Shadow Copy Service). Do not write "shadow copy" or "VSS" in the app.
+
+## The end of a copy
+
+| Part | Words |
+|---|---|
+| Copied | `{n} files copied and checked.` · `{n} files copied.` · `{n} files moved and checked.` |
+| Nothing copied | `Everything was already there.` (only when each skipped file is in the target) · `No files copied.` · `No files to copy.` |
+| Skipped, failed | `{n} files skipped.` · `{n} items failed.` (files and folders) |
+| Mirror, removes | `{n} items moved to the Recycle Bin.` · `{n} items deleted permanently, because the drive has no Recycle Bin.` · `{n} items stayed in the mirror.` |
+| Mirror, only folders | `{n} empty folders aren't in the source any more.` |
+| A file in the place of a folder | `The target has a file in the place of a folder, or a folder in the place of a file.` |
 
 ## The sheet of a copy
 
