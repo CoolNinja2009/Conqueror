@@ -34,6 +34,7 @@ bool ui_seeds_is_packet(const wchar_t *path);
 
 /* For the lists and the menus. */
 bool ui_seeds_has(const wchar_t *const *paths, int n);                    /* a seed is at one of the paths, or below it */
+bool ui_seeds_links(const wchar_t *const *paths, int n);                   /* a seed at or below a path has a link, so a packet can have it */
 bool ui_seeds_can(Tab *t);                                                /* the selection has a folder or a file that could be a seed */
 bool ui_seeds_near(const wchar_t *dir);                                   /* dir is in a folder with seeds, or such a folder is below it */
 bool ui_seeds_covers(const wchar_t *dir);                                 /* the files of dir are not in a cloud */

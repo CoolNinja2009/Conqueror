@@ -4,6 +4,7 @@
  * The view shows in place of the folder of one tab, as the Games view does (ui_tools.c calls it). */
 #include "ui_seeds.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -155,7 +156,9 @@ void sd_fault_text(const SeedJob *j, char *out, int cap) {
     const char *s = "";
     switch (j->fault) {
     case FAULT_NONE: break;
-    case FAULT_SYSTEM: snprintf(out, (size_t)cap, W_OS " couldn't do it (" W_ERR_TEXT ").", W_ERR_ARG(j->error)); return;
+    case FAULT_SYSTEM:
+        if (j->error == PLAT_ERR_SEEDS_OTHER) { s = "Another copy of Conqueror has seeds in this folder. Use that copy here."; break; }
+        snprintf(out, (size_t)cap, W_OS " couldn't do it (" W_ERR_TEXT ").", W_ERR_ARG(j->error)); return;
     case FAULT_PLACE: s = sd_no_text((PlatSeedNo)j->error); break;
     case FAULT_SMALL: s = "It's smaller than 1 MB."; break;
     case FAULT_NO_SOURCE: s = "No source has the same content."; break;
@@ -267,8 +270,11 @@ void ui_seeds_frame(void) {
     if (seedview_exported(&x)) {
         char name[NAME_MAX_U8];
         leaf_text(name, sizeof name, x.file);
-        if (x.ok && x.written && x.skipped) app_toast("Saved %s with %d files. %d have no link and were left out.", name, x.written, x.skipped);
-        else if (x.ok && x.written) app_toast(x.written == 1 ? "Saved %s with %d file." : "Saved %s with %d files.", name, x.written);
+        if (x.ok && x.written) {
+            char left[80] = "";
+            if (x.skipped) snprintf(left, sizeof left, x.skipped == 1 ? " %d has no link and was left out." : " %d have no link and were left out.", x.skipped);
+            app_toast(x.written == 1 ? "Saved %s with %d file.%s" : "Saved %s with %d files.%s", name, x.written, left);
+        }
         else if (x.skipped) app_toast("None of these seeds has a link, so another PC couldn't make them.");
         else app_toast("Couldn't save the packet (" W_ERR_TEXT ").", W_ERR_ARG(x.error));
     }
@@ -291,6 +297,16 @@ bool ui_seeds_has(const wchar_t *const *paths, int n) {
     for (int k = 0; k < U.v->n; k++) {
         if (!on_disk(&U.v->seed[k])) continue;
         for (int i = 0; i < n; i++) if (seeds_below(U.v->seed[k].path, paths[i])) return true;
+    }
+    return false;
+}
+
+bool ui_seeds_links(const wchar_t *const *paths, int n) {
+    for (int k = 0; U.v && k < U.v->n; k++) {
+        const Seed *s = &U.v->seed[k];
+        bool link = false;
+        for (int i = 0; on_disk(s) && i < s->nsrc; i++) link |= s->src[i].kind == SEED_LINK;
+        for (int i = 0; link && i < n && i < 64; i++) if (seeds_below(s->path, paths[i])) return true;
     }
     return false;
 }
@@ -703,7 +719,7 @@ static void menu_open(const Seed *s, float x, float y) {
 
 /* ---- the parts of the view --------------------------------------------------------------------------------------------------------------------------------------------------- */
 
-static void title_bar(void) {
+static void title_bar(float w) {
     char sum[120] = "", size[32], count[32];
     const int n = U.v ? U.v->count[0] + U.v->count[1] + U.v->count[2] : 0;
     if (n) {
@@ -714,11 +730,11 @@ static void title_bar(void) {
     bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER, .pad = { 8, 10, 4, 14 }) {
         ui_icon(IC_SEED, 18, L.accent);
         sd_text("Seeds", 16, L.text, true);
-        sd_text(sum, 12.5f, L.muted, false);
+        if (w > 760) sd_text(sum, 12.5f, L.muted, false);
         bare_box(.width = BARE_GROW);
         if (U.v && U.v->n) {
             BareBox fb = { .padding = 7, .radius = L.liquid ? 12.0f : 4.0f, .color = L.field, .border = 1, .border_color = L.hairline };
-            if (bare_input(U.filter, sizeof U.filter, .id = BARE_ID("sd_filter"), .style = &fb, .width = 190, .caret = L.accent,
+            if (bare_input(U.filter, sizeof U.filter, .id = BARE_ID("sd_filter"), .style = &fb, .width = w > 760 ? 190.0f : 150.0f, .caret = L.accent,
                            .placeholder = "Search seeds", .label = "Search seeds").changed) U.stale = true;
         }
         if (ui_button_named(BARE_ID("sd_plant"), 0, "Plant" ELL, "Plant a seed packet", true, false).clicked) ui_seeds_plant(NULL);
@@ -731,7 +747,7 @@ static void title_bar(void) {
 static void safety_bar(float w) {
     static const char *const help[3] = { "Two or more sources", "Keep the source of these files", "Their sources are missing or changed" };
     if (!U.v || U.page != PAGE_ON || !U.counts[PAGE_ON]) return;
-    const float cw = (w - 28 - 20) / 3;
+    const float cw = floorf((w - 28 - 20) / 3);
     uint64_t all = U.v->bytes[0] + U.v->bytes[1] + U.v->bytes[2];
     bare_row(.width = BARE_GROW, .pad = { 4, 14, 6, 14 }, .gap = 10, .a11y = { .role = BARE_ROLE_GROUP, .label = "Safety" }) {
         for (int h = 0; h < 3; h++) {
@@ -879,7 +895,7 @@ static void event_row(const SeedEvent *e, int k) {
 }
 
 static void list_view(float w, Act *act, const Seed **on) {
-    const Cols c = { .from = w > 640, .safe = w > 520, .used = w > 860, .acts = w > 460 };
+    const Cols c = { .from = w > 640, .safe = w > 520 && U.page == PAGE_ON, .used = w > 860, .acts = w > 460 };
     const float row_h = L.compact ? 44.0f : 54.0f, side = L.liquid ? 6.0f : 4.0f;
     if (U.page != PAGE_LOG && U.n)
         bare_row(.width = BARE_GROW, .pad = { 0, side + 14, 2, side + 12 }, .gap = 12, .align = BARE_CENTER) {
@@ -983,7 +999,7 @@ static void body(void) {
     if (w < 200) w = app.win.x - 300;
     Act act = ACT_NONE;
     const Seed *on = NULL;
-    title_bar();
+    title_bar(w);
     if (U.v && U.v->restored)
         bare_row(.width = BARE_GROW, .pad = { 2, 14, 4, 14 }) { sd_text("The list was damaged, so this is its last backup. Check the sources.", 12.5f, L.warn, false); }
     if (U.v && U.v->n) { pages_bar(); if (U.stale) make_order(); }

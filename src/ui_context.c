@@ -831,7 +831,7 @@ static void items_menu(Tab *t) {
     }
     if (n > 0 && ui_seeds_has((const wchar_t *const *)paths, n)) {
         if (row("cx_seed_back", IC_UNDO, "Bring back", "", true)) { close_menu(); ui_cmd_on(UC_SEEDS_BACK, t, (const wchar_t *const *)paths, n); return; }
-        if (row("cx_seed_pack", IC_SEED, "Save seed packet", "", true)) { close_menu(); ui_cmd_on(UC_SEEDS_PACK, t, (const wchar_t *const *)paths, n); return; }
+        if (ui_seeds_links((const wchar_t *const *)paths, n) && row("cx_seed_pack", IC_SEED, "Save seed packet", "", true)) { close_menu(); ui_cmd_on(UC_SEEDS_PACK, t, (const wchar_t *const *)paths, n); return; }
     }
     if (row("cx_path", IC_LINK, n > 1 ? "Copy as paths" : "Copy as path", C.kind == CTX_ITEMS ? "Ctrl+Shift+C" : "", n > 0)) {
         close_menu();

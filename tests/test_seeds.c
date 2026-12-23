@@ -616,6 +616,38 @@ TEST(it_finds_sources) {
     CHECK(other(L"--read", L"game" FX_SEP L"data" FX_SEP L"one.bin", NULL, 1) == 0 && other(L"--read", L"game" FX_SEP L"data" FX_SEP L"twin.bin", NULL, 1) == 0);
 }
 
+/* The last bytes of a small file and the end of the job come at the same time: the job must not tell of an error. */
+TEST(small_files_come_back) {
+    enum { FILES = 12, ROUNDS = 6 };
+    wchar_t rel[FILES][40], from[40], p[LONG];
+    fx_dir(L"a");
+    fx_dir(L"b");
+    for (int i = 0; i < FILES; i++) {
+        swprintf(rel[i], 40, L"a" FX_SEP L"small %d.bin", i);
+        swprintf(from, 40, L"b" FX_SEP L"small %d.bin", i);
+        make(rel[i], 40 + (uint64_t)i, MB + 5000 * (uint32_t)i);
+        make(from, 40 + (uint64_t)i, MB + 5000 * (uint32_t)i);
+        CHECK(shrink(rel[i], copy_of(from)));
+    }
+    for (int round = 0; round < ROUNDS; round++) {
+        for (int pass = 0; pass < 2; pass++) {
+            SeedJob j[FILES];
+            const int64_t group = seedsdb_group(D);
+            for (int i = 0; i < FILES; i++) {
+                at(p, rel[i]);
+                j[i] = (SeedJob){ .kind = pass ? JOB_AGAIN : JOB_BACK, .seed = id_of(rel[i]), .path = p, .group = group };
+                CHECK(seedsdb_job_add(D, &j[i]));
+            }
+            seeds_wake(state);
+            for (int i = 0; i < FILES; i++) {
+                const bool ok = wait_job(j[i].id);
+                if (!ok) printf("  round %d, file %d: fault %d, error %u\n", round, i, (int)done.fault, (unsigned)done.error);
+                CHECK(ok);
+            }
+        }
+    }
+}
+
 /* ---- the model of the window (seedview.h), with the service of this test ---- */
 static const SeedView *view_until(bool (*good)(const SeedView *v)) {
     for (int i = 0; i < 500; i++) {
@@ -729,7 +761,7 @@ int main(int argc, char **argv) {
         { "a_source_is_gone", a_source_is_gone }, { "programs_copy_move_change_and_delete", programs_copy_move_change_and_delete },
         { "the_user_needs_a_source", the_user_needs_a_source }, { "a_new_start_continues", a_new_start_continues },
         { "it_shrinks_again", it_shrinks_again }, { "a_job_stops", a_job_stops }, { "packets", packets }, { "it_finds_sources", it_finds_sources },
-        { "the_window_follows", the_window_follows },
+        { "small_files_come_back", small_files_come_back }, { "the_window_follows", the_window_follows },
     };
     for (int i = 0; i < countof(all); i++) {
         if (argc == 2 && strcmp(argv[1], all[i].name)) continue;

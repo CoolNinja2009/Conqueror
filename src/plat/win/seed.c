@@ -739,6 +739,15 @@ static bool complete(HANDLE h) {
            ((const CF_PLACEHOLDER_STANDARD_INFO *)info)->OnDiskDataSize.QuadPart >= size.QuadPart;
 }
 
+/* The open file was a seed, and now it is an ordinary file: on_fetch finished it. */
+static bool ordinary(HANDLE h, uint64_t size) {
+    BYTE info[sizeof(CF_PLACEHOLDER_STANDARD_INFO) + 512];
+    DWORD got = 0;
+    LARGE_INTEGER now;
+    return CfGetPlaceholderInfo(h, CF_PLACEHOLDER_INFO_STANDARD, info, sizeof info, &got) == HRESULT_FROM_WIN32(ERROR_NOT_A_CLOUD_FILE) &&
+           GetFileSizeEx(h, &now) && (uint64_t)now.QuadPart == size;
+}
+
 /* Opens the seed at path. *e: why not. PLAT_ERR_SUCCESS with no handle: an ordinary file is there. */
 static HANDLE open_seed(const wchar_t *path, const PlatSeedId *id, DWORD access, PlatErr *e) {
     PlatSeedId is;
@@ -777,7 +786,7 @@ PlatErr plat_seeds_fill(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id
     HANDLE look = open_seed(path, id, FILE_WRITE_ATTRIBUTES, &e);
     if (look == INVALID_HANDLE_VALUE) return e;
     wchar_t *s = cloud_long_path(path);
-    for (int again = 0; s && again < 4 && !complete(look); again++) {
+    for (int again = 0; s && again < 4 && !complete(look) && !ordinary(look, id->size); again++) {
         HANDLE h = CreateFileW(s, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, SHARE_ALL, NULL, OPEN_EXISTING,
                                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OVERLAPPED, NULL);
         OVERLAPPED *ov = calloc(1, sizeof *ov);              /* it stays when Windows can still use it */
@@ -809,10 +818,12 @@ PlatErr plat_seeds_fill(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id
         if (!kept) { CloseHandle(ov->hEvent); free(ov); }
         if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED)) break;
     }
-    const bool all = complete(look);
-    CloseHandle(look);
     free(s);
-    if (!all) return FAILED(hr) ? cloud_err(hr) : PLAT_ERR_IO_INCOMPLETE;
-    e = plat_seeds_finish(p, path, id);
-    return e == PLAT_ERR_BUSY ? PLAT_ERR_SUCCESS : e;        /* the close of the program finishes it */
+    if (complete(look)) e = plat_seeds_finish(p, path, id);
+    else e = FAILED(hr) ? cloud_err(hr) : PLAT_ERR_IO_INCOMPLETE;
+    if (e == PLAT_ERR_BUSY) e = PLAT_ERR_SUCCESS;            /* the close of the program finishes it */
+    /* on_fetch can finish the file between two of these steps: then a step finds an ordinary file */
+    if (e && ordinary(look, id->size)) e = PLAT_ERR_SUCCESS;
+    CloseHandle(look);
+    return e;
 }
