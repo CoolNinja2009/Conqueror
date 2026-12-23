@@ -19,6 +19,9 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   stays. Only a new `state.db` gets the panel, and only at a start without a folder. The network sheet waits for the answer.
 - Corrected on the way: Home in a pane below 300 px used the width of the window. The first frame of a list used an estimated
   width, so tiles moved. The status line jumped up while a folder was read.
+- Corrected after a crash report: a command in the address bar (`:split`, `:profile none`) closed the second pane while the frame still drew it, in
+  Liquid and Nexus. `app_split` now closes the pane before the next frame, for each caller. Look at the exit code of a capture run: a
+  picture can exist after a crash.
 - Checked: the Release build has no compiler warnings and all 80 tests pass on Windows. Captures of the panel, Settings and Home for each
   profile and three pairs in Liquid, Normal and Nexus, high contrast, 720x460, and real first starts. Recordings of a folder change.
 - Open: no Linux build. No run with a screen reader or with reduced motion on.
