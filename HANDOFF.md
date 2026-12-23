@@ -37,17 +37,16 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: see "Milestone 22" in TASKS.md. The branch is not merged into `master` and not pushed.
 
 ## 2026-12-23, claude, Milestone 21, the Linux version
-- Branches: `linux-port` (from `m15-18`) and `linux` in Bare. Nothing is merged or pushed.
+- Branches: `linux-port` (from `m15-18`) and `linux` in Bare. Merged into `master` and `main` on 2026-12-23. Nothing is pushed.
 - Changed: `src/plat/posix/`, `src/plat/linux/` and `src/plat/sdl/` have the platform layer. `remote/src/unix.rs` is the Linux part of
   `ConquerorRemote`. `packaging/linux/` makes the packages, and `tools/linux/` has the tests. The shared files use one separator and one
   path comparison. Bare has the bridge for screen readers (`src/backend/atspi_linux.c`).
 - Added later: the redesign of Liquid and the instant files (commits of `ui-redesign-liquid` and `instant-files`).
-- Checked: Linux 68 of 68 tests, 66 of 66 with ASan and UBSan. Windows 67 of 67 tests. The packages installed and started on 15 systems in
+- Checked after the merge: Linux 70 of 70 tests, 68 of 68 with ASan and UBSan. Windows 69 of 69 tests. The packages installed and started on 15 systems in
   containers. `docs/notes/linux-log.md` has the report, the decisions and each test.
 - Also corrected for Windows: an upload to S3, a paste into a remote folder, the refresh of a remote folder, and a sign-in with a
   password in portable mode.
-- Open: a real computer with a real desktop and card, two PCs, a phone, KDE Wallet and Orca. The merge with `master` has conflicts in
-  40 files. The full list of gaps is in the log.
+- Open: a real computer with a real desktop and card, two PCs, a phone, KDE Wallet and Orca. The full list of gaps is in the log.
 
 ## 2026-12-22, claude, New design of Liquid and a very small Compact (branch `ui-redesign-liquid`)
 - Changed: the branch `ui-redesign-liquid` of this repository and of `..\Bare`. The two branches belong together, because

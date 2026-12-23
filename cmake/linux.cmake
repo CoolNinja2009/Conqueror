@@ -54,6 +54,7 @@ foreach(name addr cliargs fs names search roots ops transfer rename arcpath arct
 endforeach()
 target_include_directories(test_theme PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_compile_definitions(test_theme PRIVATE "THEME_SCHEMA=\"${CMAKE_SOURCE_DIR}/docs/theme-sdk/theme.schema.json\"")
+set_tests_properties(edsyntax PROPERTIES RUN_SERIAL TRUE)      # it measures milliseconds
 set_tests_properties(clean_run PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 include(cmake/linux_archives.cmake)
 include(cmake/linux_tools.cmake)

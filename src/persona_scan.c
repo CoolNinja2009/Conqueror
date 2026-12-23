@@ -301,7 +301,7 @@ static unsigned scan_main(void *arg) {
                                                 PLAT_FOLDER_PICTURES, PLAT_FOLDER_MUSIC,     PLAT_FOLDER_VIDEOS };
         for (int i = 0; i < 6; i++) s->known[i] = plat_known_folder(ids[i], 0);
         wchar_t home[PATH_CAP];
-        if (plat_env_get(L"USERPROFILE", home, PATH_CAP) > 0) s->profile = w_dup(home);
+        if (plat_env_expand(L"%USERPROFILE%", home, PATH_CAP) > 0 && home[0] != L'%') s->profile = w_dup(home);
         if (s->profile) {
             wcscpy(s->path, s->profile);
             walk(s, (int)wcslen(s->path), 0, "", true, false);
