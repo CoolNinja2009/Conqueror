@@ -60,7 +60,20 @@ static void found(WdUsers *u, DWORD pid, int where, bool writes) {
 
 /* ---- handles --------------------------------------------------------------------------------------------------------- */
 
-/* The name of some handles (a pipe that waits for a read) never comes. A thread reads the names. When it does not go on, the caller
+typedef struct Attributes { ULONG length; HANDLE root; NtName *name; ULONG flags; void *security, *quality; } Attributes;
+typedef LONG(NTAPI *OpenFileFn)(HANDLE *, ULONG, Attributes *, void *, ULONG, ULONG);
+
+/* A second handle for the same file, folder or volume. The first one can have a call in work (a service that waits for changes of a
+ * folder), and a question about its name then waits as long as that call. A new handle has no such call. */
+static HANDLE again(OpenFileFn open, HANDLE h) {
+    NtName none = { 0, 0, L"" };
+    Attributes a = { sizeof a, h, &none, 0x40, NULL, NULL };                 /* OBJ_CASE_INSENSITIVE */
+    ULONG_PTR status[2];
+    HANDLE n = NULL;
+    return open && open(&n, FILE_READ_ATTRIBUTES, &a, status, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0x4000) >= 0 ? n : NULL;
+}
+
+/* Without a second handle, the question can still wait for all time. A thread reads the names. When it does not go on, the caller
  * leaves it behind with its memory and starts another one after that handle. */
 typedef struct Scan {
     HandleTable *table;
@@ -75,6 +88,7 @@ typedef struct Scan {
 static DWORD WINAPI scan_thread(void *arg) {
     Scan *s = arg;
     QueryObjectFn query = (QueryObjectFn)nt("NtQueryObject");
+    OpenFileFn open = (OpenFileFn)nt("NtOpenFile");
     HANDLE process = NULL, self = GetCurrentProcess();
     ULONG_PTR pid = 0;
     static const size_t cap = 66000;
@@ -91,7 +105,9 @@ static DWORD WINAPI scan_thread(void *arg) {
         HANDLE h = NULL;
         if (!process || !DuplicateHandle(process, (HANDLE)r->handle, self, &h, 0, FALSE, DUPLICATE_SAME_ACCESS)) continue;
         ULONG got = 0;
-        if (GetFileType(h) == FILE_TYPE_DISK && query(h, 1, text, (ULONG)cap - 2, &got) >= 0) {
+        bool disk = GetFileType(h) == FILE_TYPE_DISK;                        /* this question never waits */
+        HANDLE second = disk ? again(open, h) : NULL;
+        if (disk && query(second ? second : h, 1, text, (ULONG)cap - 2, &got) >= 0) {
             const NtName *n = (const NtName *)(void *)text;
             if (n->text && n->length) {
                 n->text[n->length / 2] = 0;
@@ -99,6 +115,7 @@ static DWORD WINAPI scan_thread(void *arg) {
                 if (where && !s->left) found(&s->users, (DWORD)r->pid, where, (r->access & WRITES) != 0);
             }
         }
+        if (second) CloseHandle(second);
         CloseHandle(h);
     }
     if (process) CloseHandle(process);

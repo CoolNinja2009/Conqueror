@@ -432,7 +432,12 @@ static HANDLE lock_volume(const wchar_t *name, int disk, WdErr *e) {
     WdErr why = { 0 };
     for (int i = 0;; i++) {
         HANDLE h = open_volume(name, GENERIC_READ | GENERIC_WRITE);
-        if (h == INVALID_HANDLE_VALUE) { fail_win(e, "The open of the volume", GetLastError()); return h; }
+        if (h == INVALID_HANDLE_VALUE) {
+            DWORD open_err = GetLastError();
+            if (open_err == ERROR_NOT_READY && i < 45) { Sleep(100); continue; }     /* for a moment after a dismount */
+            fail_win(e, "The open of the volume", open_err);
+            return h;
+        }
         if (ioctl(h, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, NULL)) return h;
         DWORD err = GetLastError();
         CloseHandle(h);
@@ -441,8 +446,10 @@ static HANDLE lock_volume(const wchar_t *name, int disk, WdErr *e) {
             else wd_fail(e, "locked", "A program uses files on the partition (Win32 error %lu). Close it, then try again.", err);
             return INVALID_HANDLE_VALUE;
         }
-        why.code = NULL;
-        if (i % 15 == 9 && wd_release_volume(wd_volume_number(name), disk, &why)) continue;      /* after 1, 2.5 and 4 seconds */
+        if (i % 15 == 9) {                                   /* after 1, 2.5 and 4 seconds */
+            why.code = NULL;
+            if (wd_release_volume(wd_volume_number(name), disk, &why)) continue;
+        }
         Sleep(100);
     }
 }
@@ -582,10 +589,17 @@ static bool format_volume(WdDisk *d, const wchar_t *name, uint64_t start, const 
     if (ok) {
         wcscpy(root, name);
         root[wcslen(root) - 1] = 0;                          /* the volume. With a backslash at its end, the name is its root folder */
-        memset(&fmt_state, 0, sizeof fmt_state);
-        fmt_state.fn = fn;
-        fmt_state.user = user;
-        format(root, d->removable ? 11 : 12, system, text, !full, 0, on_format);       /* FMIFS_REMOVABLE, FMIFS_HARDDISK */
+        /* a quick format fails for a moment while another program looks at the volume, most of all when the volume is new */
+        for (int i = 0; ok; i++) {
+            memset(&fmt_state, 0, sizeof fmt_state);
+            fmt_state.fn = fn;
+            fmt_state.user = user;
+            format(root, d->removable ? 11 : 12, system, text, !full, 0, on_format);   /* FMIFS_REMOVABLE, FMIFS_HARDDISK */
+            if ((fmt_state.ended && fmt_state.ok) || full || i == 5 || (fmt_state.why && fmt_state.last != 8)) break;
+            Sleep(1000);
+            ok = same_volume(name, d->number, start, e);     /* d is open, so its number is still this disk */
+        }
+        if (!ok) { FreeLibrary(m); return false; }
         if (!fmt_state.ended || !fmt_state.ok)
             ok = fmt_state.why ? wd_fail(e, "engine", "The format failed. %s", fmt_state.why)
                                : wd_fail(e, "engine", "The format failed (Windows gave the code %lu).", fmt_state.last);

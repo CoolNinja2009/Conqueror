@@ -1,0 +1,259 @@
+Try again after a fault that passes: the list of the volumes, the open of a dismounted volume and a quick format.
+
+A volume of another disk can go away while the list is read. A volume is not ready for a moment after a dismount. A quick
+format fails while another program looks at a new volume. The disk and the volume are compared before each try.
+
+diff --git a/src/fake.rs b/src/fake.rs
+index f58ba22..2ebbdc1 100644
+--- a/src/fake.rs
++++ b/src/fake.rs
+@@ -82,6 +82,8 @@ struct World {
+     before_first_write: Option<u64>,
+     /// swap `disk` after this many identities
+     swap: Option<(u64, u32, Change)>,
++    /// this many formats fail as they do while another program looks at the volume
++    bad_formats: u32,
+ }
+ 
+ thread_local! {
+@@ -97,6 +99,10 @@ pub fn reset(disks: Vec<(u32, FakeDisk)>) {
+     WORLD.with(|w| *w.borrow_mut() = World { on: true, disks: disks.into_iter().collect(), ..World::default() });
+ }
+ 
++pub fn fail_formats(n: u32) {
++    WORLD.with(|w| w.borrow_mut().bad_formats = n);
++}
++
+ pub fn swap_after(identities: u64, disk: u32, change: Change) {
+     WORLD.with(|w| w.borrow_mut().swap = Some((identities, disk, change)));
+ }
+@@ -352,6 +358,16 @@ pub fn label(dev: &str, text: &str) -> Result<(), String> {
+ }
+ 
+ pub fn format(root: &str) -> Result<(), String> {
++    let bad = WORLD.with(|w| {
++        let left = &mut w.borrow_mut().bad_formats;
++        let bad = *left > 0;
++        *left = left.saturating_sub(1);
++        bad
++    });
++    if bad {
++        log(format!("bad format {root}"));
++        return Err("the file system driver failed to write the volume".into());
++    }
+     log(format!("format {root}"));
+     Ok(())
+ }
+diff --git a/src/fmt.rs b/src/fmt.rs
+index d0116cc..c2fd91a 100644
+--- a/src/fmt.rs
++++ b/src/fmt.rs
+@@ -70,10 +70,10 @@ extern "system" fn on_cmd(cmd: u32, _sub: u32, info: *mut c_void) -> u8 {
+         }
+         DONE => {
+             if info.is_null() || unsafe { *(info as *const u8) } == 0 {
+-                reason("the file system driver failed to write the volume");
++                reason(DRIVER_FAILED);
+             }
+         }
+-        VOLUMEINUSE => reason("the volume is in use (files are open on it)"),
++        VOLUMEINUSE => reason(IN_USE),
+         FSNOTSUPPORTED => reason("this file system is not supported on the volume"),
+         INSUFFICIENTRIGHTS => reason("insufficient rights (run elevated)"),
+         CLUSTERSIZETOOSMALL => reason("the cluster size is too small"),
+@@ -100,6 +100,30 @@ fn wide(s: &str) -> Vec<u16> {
+     s.encode_utf16().chain(Some(0)).collect()
+ }
+ 
++/// A quick format fails for a moment while another program looks at the volume, most of all right
++/// after Windows found a new one. Try it again some times. `proven` runs before each try: the disk
++/// and the volume must still be the ones of the plan. A full format runs one time only.
++pub fn with_tries(
++    quick: bool,
++    mut proven: impl FnMut() -> Result<(), String>,
++    mut once: impl FnMut() -> Result<(), String>,
++) -> Result<(), String> {
++    let mut tries = 0;
++    loop {
++        proven()?;
++        match once() {
++            Err(e) if quick && tries < 5 && (e.starts_with(DRIVER_FAILED) || e.starts_with(IN_USE)) => {
++                tries += 1;
++                std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) { 1 } else { 1000 }));
++            }
++            r => return r,
++        }
++    }
++}
++
++const DRIVER_FAILED: &str = "the file system driver failed to write the volume";
++const IN_USE: &str = "the volume is in use (files are open on it)";
++
+ /// Format `root` ("X:" or a \\?\Volume{guid} path — FormatEx resolves mount points
+ /// itself) as `fs` ("NTFS" | "FAT32" | "EXFAT"), quick or full. `removable` picks the
+ /// FMIFS media flag. Calls `progress(0..100)` as the driver reports, then resolves the
+diff --git a/src/identity_tests.rs b/src/identity_tests.rs
+index 3294e97..2c1dc41 100644
+--- a/src/identity_tests.rs
++++ b/src/identity_tests.rs
+@@ -614,3 +614,22 @@ fn a_restore_writes_the_first_sector_last() {
+     }
+     assert!(late > 0);
+ }
++
++/// A quick format that fails while another program looks at the volume runs again. A full one does not.
++#[test]
++fn a_quick_format_runs_again() {
++    let _g = lock();
++    let formats = || fake::writes().iter().filter(|w| w.contains("format ")).count();
++    let create: (Cmd, &[&str]) = (crate::cmd_create, &["7", "--size", "8M", "--fs", "exfat", "--no-letter"]);
++    let quick: (Cmd, &[&str]) = (crate::cmd_format, &["7", "2", "--fs", "ntfs"]);
++    let full: (Cmd, &[&str]) = (crate::cmd_format, &["7", "2", "--fs", "ntfs", "--full"]);
++    for ((cmd, args), bad, ok, runs) in [(create, 2, true, 3), (quick, 2, true, 3), (create, 99, false, 6), (quick, 99, false, 6), (full, 2, false, 1)] {
++        fake::reset(world());
++        let expect = fake::expectation(DISK);
++        fake::reset(world());
++        fake::fail_formats(bad);
++        let r = run(cmd, args, Some(&expect));
++        assert_eq!(r.is_ok(), ok, "{args:?} with {bad}: {r:?}");
++        assert_eq!(formats(), runs, "{args:?} with {bad}: {:?}", fake::writes());
++    }
++}
+diff --git a/src/main.rs b/src/main.rs
+index 84d233a..1b254c8 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -4834,14 +4834,28 @@ fn run_create(
+         let dev = dev
+             .as_deref()
+             .ok_or("partition created, but Windows never surfaced its volume")?;
+-        fmt::format(
+-            &fmt_root(dev),
+-            name,
+-            plan.label.as_deref(),
++        // other programs look at a new volume too: wait until it is free
++        d.try_lock(np.start, np.length)?;
++        fmt::with_tries(
+             true,
+-            removable,
+-            0,
+-            fmt_progress(),
++            || {
++                // our handle keeps the number of the disk
++                if win::volume_at(disk, np.start)?.as_deref() != Some(dev) {
++                    return Err("the volume of the new partition changed; it was not formatted".into());
++                }
++                Ok(())
++            },
++            || {
++                fmt::format(
++                    &fmt_root(dev),
++                    name,
++                    plan.label.as_deref(),
++                    true,
++                    removable,
++                    0,
++                    fmt_progress(),
++                )
++            },
+         )?;
+         if !json::enabled() {
+             eprintln!();
+@@ -5037,18 +5051,26 @@ fn cmd_format(args: &[String]) -> Result<(), String> {
+     let t0 = std::time::Instant::now();
+     // FormatEx takes a volume path, not our handle: the disk and the volume on it are compared
+     // with the plan here
+-    win::prove_disk(disk)?;
+-    if win::volume_at(disk, p.start)?.as_deref() != Some(vol.as_str()) {
+-        return Err("the volume of the partition changed since the plan; nothing was written".into());
+-    }
+-    fmt::format(
+-        &fmt_root(&vol),
+-        fs.format_name().unwrap(),
+-        label.as_deref(),
++    fmt::with_tries(
+         quick,
+-        id.removable,
+-        0,
+-        fmt_progress(),
++        || {
++            win::prove_disk(disk)?;
++            if win::volume_at(disk, p.start)?.as_deref() != Some(vol.as_str()) {
++                return Err("the volume of the partition changed since the plan; nothing was written".into());
++            }
++            Ok(())
++        },
++        || {
++            fmt::format(
++                &fmt_root(&vol),
++                fs.format_name().unwrap(),
++                label.as_deref(),
++                quick,
++                id.removable,
++                0,
++                fmt_progress(),
++            )
++        },
+     )?;
+     if !json::enabled() {
+         eprintln!();
+diff --git a/src/win.rs b/src/win.rs
+index 8dfd846..5d8e820 100644
+--- a/src/win.rs
++++ b/src/win.rs
+@@ -49,6 +49,7 @@ fn last_err(what: &str) -> String {
+ 
+ const ERROR_FILE_NOT_FOUND: u32 = 2;
+ const ERROR_ACCESS_DENIED: u32 = 5;
++const ERROR_NOT_READY: u32 = 21;
+ const ERROR_SHARING_VIOLATION: u32 = 32;
+ const ERROR_PATH_NOT_FOUND: u32 = 3;
+ const ERROR_INVALID_FUNCTION: u32 = 1;
+@@ -669,6 +670,21 @@ pub fn volumes() -> Result<Vec<Volume>, String> {
+     if fake::on() {
+         return Ok(fake::volumes());
+     }
++    // a volume of another disk can go away while we read the list: the whole list again, and
++    // never a list without the volume that failed
++    let mut tries = 0;
++    loop {
++        match volumes_once() {
++            Err(_) if tries < 4 => {
++                tries += 1;
++                std::thread::sleep(std::time::Duration::from_millis(200));
++            }
++            r => return r,
++        }
++    }
++}
++
++fn volumes_once() -> Result<Vec<Volume>, String> {
+     let mut out = Vec::new();
+     let mut name = [0u16; 64];
+     let fh = unsafe { FindFirstVolumeW(name.as_mut_ptr(), name.len() as u32) };
+@@ -918,12 +934,22 @@ fn lock_volumes_overlapping(disk: u32, start: u64, len: u64) -> Result<Vec<Handl
+         // can then dismount it. That makes older handles invalid, so each try opens its own.
+         let mut tries = 0;
+         let h = loop {
+-            let h = Handle::open(&dev, true, 0)?;
++            let h = match Handle::open(&dev, true, 0) {
++                Ok(h) => h,
++                // for a moment after a dismount
++                Err(e) if tries < 150 && err_code(&e) == Some(ERROR_NOT_READY) => {
++                    tries += 1;
++                    std::thread::sleep(std::time::Duration::from_millis(100));
++                    continue;
++                }
++                Err(e) => return Err(e),
++            };
+             match h.ioctl(FSCTL_LOCK_VOLUME, &[], &mut []) {
+                 Ok(_) => break h,
+-                Err(e) if tries < 100 && matches!(err_code(&e), Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)) => {
++                Err(e) if tries < 150 && matches!(err_code(&e), Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)) => {
+                     drop(h);
+-                    if tries % 30 == 5 && partmove::json::enabled() {
++                    // seconds apart: the caller looks at all programs of the PC for each one
++                    if tries % 55 == 5 && partmove::json::enabled() {
+                         partmove::json::emit(&partmove::json::busy_event(n));
+                     }
+                     tries += 1;
