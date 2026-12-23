@@ -477,6 +477,7 @@ bool ui_clean_safe(const wchar_t *folder, int level, char *why, int cap) {
         CleanModel *m = clean_run_lock(C.run);
         m->view.level = (CleanLevel)level;
         m->view.filter[0] = 0;
+        m->view.mark_review = false;   /* view_apply sets it again for the screen */
         clean_run_unlock(C.run);
     }
     bool ok = clean_run_scan(C.run, f);
@@ -677,8 +678,8 @@ static struct {
     int check_count;               /* the items of the dry run in work */
     int clean_total;               /* the items of the clean in work */
     int *mv, *stay;                /* the sheet "Move to Recycle Bin?": indexes in CleanModel.results */
-    int n_mv, n_stay, mv_folded;
-    uint64_t mv_bytes;
+    int n_mv, n_stay, mv_folded, mv_review;
+    uint64_t mv_bytes, mv_review_bytes;   /* mv_review: the items of Review first in `mv` */
     int n_admin;                   /* the items of `stay` that a clean with administrator rights can move */
     uint64_t admin_bytes;
     int btn_hot, btn_hot_now;      /* the button of a hovered row that has the mouse (1 to 3), of last frame and now */
@@ -710,8 +711,8 @@ static void sheet_reset(void) {
     free(U.mv);
     free(U.stay);
     U.mv = U.stay = NULL;
-    U.n_mv = U.n_stay = U.mv_folded = 0;
-    U.mv_bytes = 0;
+    U.n_mv = U.n_stay = U.mv_folded = U.mv_review = 0;
+    U.mv_bytes = U.mv_review_bytes = 0;
     U.n_admin = 0;
     U.admin_bytes = 0;
     U.sheet = SH_NONE;
@@ -756,7 +757,10 @@ static void enter_confirm(void) {
     U.stay = calloc((size_t)(n ? n : 1), sizeof *U.stay);
     if (U.mv && U.stay) {
         for (int i = 0; i < n; i++) {
-            if (m->results[i].outcome == CLEAN_WOULD_CLEAN) U.mv[U.n_mv++] = i;
+            if (m->results[i].outcome == CLEAN_WOULD_CLEAN) {
+                U.mv[U.n_mv++] = i;
+                if (m->results[i].group == CLEAN_REVIEW) { U.mv_review++; U.mv_review_bytes += m->results[i].size; }
+            }
             else if (m->results[i].outcome == CLEAN_KEPT) U.stay[U.n_stay++] = i;
         }
         sort_results = m->results;
@@ -830,9 +834,12 @@ static void set_scope(const wchar_t *folder) {
     U.scope = folder && folder[0] ? w_dup(folder) : NULL;
 }
 
+static void view_apply(void);
+
 /* A scan of the folder (NULL: the PC). False when a run works now. */
 static bool scan_now(const wchar_t *folder) {
     wchar_t *keep = folder ? w_dup(folder) : NULL;   /* `folder` can be U.scope itself */
+    view_apply();   /* before the scan: the first marks follow the level */
     bool ok = ui_clean_scan(keep);
     bool busy = !ok && clean_run_busy(C.run);
     if (!busy) {
@@ -863,9 +870,9 @@ static void rescan_frame(void) {
 static void view_load(void) {
     if (U.view_loaded) return;
     U.view_loaded = true;
-    int64_t l = db_get_int("clean.level", CLEAN_LEVEL_ALL), s = db_get_int("clean.sort", CLEAN_SORT_SIZE),
+    int64_t l = db_get_int("clean.level", CLEAN_LEVEL_FIRST), s = db_get_int("clean.sort", CLEAN_SORT_SIZE),
             b = db_get_int("clean.group_by", CLEAN_BY_CATEGORY);
-    U.level = l >= 0 && l < CLEAN_LEVELS ? (CleanLevel)l : CLEAN_LEVEL_ALL;
+    U.level = l >= 0 && l < CLEAN_LEVELS ? (CleanLevel)l : CLEAN_LEVEL_FIRST;
     U.sort = s >= 0 && s < CLEAN_SORTS ? (CleanSort)s : CLEAN_SORT_SIZE;
     U.by = b >= 0 && b < CLEAN_BYS ? (CleanBy)b : CLEAN_BY_CATEGORY;
     U.filter[0] = 0;
@@ -876,6 +883,7 @@ static void view_load(void) {
 static void view_apply(void) {
     if (!C.run || C.auto_stage != CLEAN_IDLE) return;
     CleanModel *m = clean_run_lock(C.run);
+    m->view.mark_review = true;   /* a level marks all that it shows: the button gives the size of the level */
     if (m->view.level != U.level) clean_set_level(m, U.level);
     if (m->view.sort != U.sort) clean_set_sort(m, U.sort);
     if (m->view.by != U.by) clean_set_by(m, U.by);
@@ -884,7 +892,13 @@ static void view_apply(void) {
 }
 
 static void set_level(CleanLevel l) {
-    if (l == U.level) return;
+    if (l == U.level) {   /* the level again: all its marks come back */
+        if (!C.run || C.auto_stage != CLEAN_IDLE) return;
+        CleanModel *m = clean_run_lock(C.run);
+        clean_mark_level(m);
+        clean_run_unlock(C.run);
+        return;
+    }
     U.level = l;
     db_set_int("clean.level", l);
     view_apply();
@@ -1250,6 +1264,7 @@ static void item_row(const CleanModel *m, int index, Act *act, bool busy) {
 
 typedef struct Snap {
     int n_items, all_items, n_rows, n_marked, unread, results;
+    int review_marked, in_use;     /* the marked items of Review first; the items that a program uses (no mark) */
     uint64_t dirs, bytes_seen, marked_size, safe_size, total_size;
     bool scan_done;
 } Snap;
@@ -1268,6 +1283,8 @@ static void snapshot(Snap *s) {
     s->bytes_seen = m->bytes_seen;
     s->safe_size = m->groups[CLEAN_SAFE].size;
     s->total_size = m->groups[CLEAN_SAFE].size + m->groups[CLEAN_REVIEW].size;
+    s->review_marked = m->groups[CLEAN_REVIEW].n_marked;
+    s->in_use = s->n_items - m->groups[CLEAN_SAFE].n_markable - m->groups[CLEAN_REVIEW].n_markable;
     s->scan_done = m->scan_done;
     clean_run_unlock(C.run);
 }
@@ -1386,14 +1403,14 @@ static void level_bar(bool busy) {
     }
 }
 
-static void view_bar(bool busy) {
+static void view_bar(const Snap *sn, bool busy) {
     bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER, .pad = { 2, 14, 4, 14 }) {
         level_bar(busy);
         /* what the level offers */
-        bool ex = U.level == CLEAN_LEVEL_EXTREME;
-        char line[300];
+        bool ex = U.have && sn->review_marked > 0;
+        char line[400];
         if (ex)
-            snprintf(line, sizeof line, "%s They're unmarked under \"Review first\", so check each one before you clean it.",
+            snprintf(line, sizeof line, "%s The items under \"Review first\" are marked too, so check them before you clean.",
                      clean_level_help(U.level));
         else snprintf(line, sizeof line, "%s", clean_level_help(U.level));
         if (U.have && U.level < CLEAN_LEVEL_ALL) {   /* what a deeper level adds */
@@ -1464,7 +1481,9 @@ static void status_line(const Snap *sn) {
         fmt_size(sz2, sizeof sz2, sn->safe_size);
         char cnt[32];
         count_text(cnt, sizeof cnt, sn->n_items);
-        snprintf(line, sizeof line, "%s, %s. %s is safe to clean.", cnt, sz, sz2);
+        int ln = snprintf(line, sizeof line, "%s, %s. %s is safe to clean.", cnt, sz, sz2);
+        if (sn->in_use > 0 && ln > 0 && ln < (int)sizeof line)   /* why the button has fewer items than the list */
+            snprintf(line + ln, sizeof line - (size_t)ln, sn->in_use == 1 ? " %d item is in use." : " %d items are in use.", sn->in_use);
     }
     if (!run_scan && !run_clean) {
         if (sn->unread > 0) snprintf(extra, sizeof extra, sn->unread == 1 ? "%d folder couldn't be read." : "%d folders couldn't be read.", sn->unread);
@@ -1691,7 +1710,7 @@ static void screen_body(void) {
     /* the primary button also works while a queue (feedback) runs: the dry run waits for it */
     bool run_busy = U.P.state == CLEAN_RUN_SCAN || U.P.state == CLEAN_RUN_DRY || U.P.state == CLEAN_RUN_CLEAN || C.want != CLEAN_IDLE;
     title_bar(busy);
-    view_bar(run_busy);
+    view_bar(&sn, run_busy);
     status_line(&sn);
     if (U.have && sn.n_items > 0) space_bar();
     bin_line();
@@ -1898,6 +1917,13 @@ static void confirm_sheet(bool esc) {
                 snprintf(line, sizeof line, "%s, %s, will move to the " W_BIN ". You can undo this.", cnt, sz);
             }
             para(line, L.muted);
+            if (U.mv_review) {
+                count_text(cnt, sizeof cnt, U.mv_review);
+                fmt_size(sz, sizeof sz, U.mv_review_bytes);
+                snprintf(line, sizeof line, U.mv_review == 1 ? "%s, %s, is from \"Review first\". Check it before you move it."
+                                                             : "%s, %s, are from \"Review first\". Check them before you move them.", cnt, sz);
+                para(line, L.warn);
+            }
             if (U.mv_folded == 1)
                 para("1 folder has a very long path. Conqueror packs it before the move and unpacks it when you undo.", L.muted);
             else if (U.mv_folded > 1) {

@@ -33,6 +33,7 @@ typedef enum CleanLevel {
     CLEAN_LEVEL_SURFACE = 0, CLEAN_LEVEL_MID, CLEAN_LEVEL_DEEP, CLEAN_LEVEL_EXTREME, CLEAN_LEVEL_ALL
 } CleanLevel;
 #define CLEAN_LEVELS 5
+#define CLEAN_LEVEL_FIRST CLEAN_LEVEL_SURFACE   /* the level of the screen until the user chooses one */
 typedef enum CleanSort { CLEAN_SORT_SIZE = 0, CLEAN_SORT_NAME, CLEAN_SORT_AGE, CLEAN_SORT_APP } CleanSort;
 #define CLEAN_SORTS 4
 typedef enum CleanBy { CLEAN_BY_CATEGORY = 0, CLEAN_BY_APP, CLEAN_BY_DRIVE, CLEAN_BY_PROJECT, CLEAN_BY_LEVEL } CleanBy;
@@ -44,6 +45,7 @@ typedef struct CleanView {
     CleanSort sort;            /* the order in a heading */
     CleanBy by;                /* the headings in a group */
     char filter[128];          /* a part of the name, folder, app, rule or reason (no case); empty: all */
+    bool mark_review;          /* the first marks also take the review items (the screen). false: only the safe items (a rule) */
 } CleanView;
 
 /* One candidate of a scan. The strings belong to the model. */
@@ -263,9 +265,12 @@ const char *clean_level_word(CleanLevel l);   /* "surface" ... "all" */
 const char *clean_level_text(CleanLevel l);   /* "Surface" ... "All" (the wording note) */
 const char *clean_level_help(CleanLevel l);   /* one sentence for the level */
 int64_t clean_time_parse(const char *iso);    /* "2026-11-21T07:54:16Z" to seconds since 1970, 0 when bad */
-/* The view setters build the rows again. clean_set_level gives each item that the level now shows its first mark (a
- * safe item that no program uses), and it removes the mark of each item that the level now hides. */
+/* The view setters build the rows again. clean_set_level gives each item that the level now shows its first mark (an
+ * item that no program uses; a review item only with view.mark_review), and it removes the mark of each item that the
+ * level now hides. The items that the level showed before keep their marks. */
 void clean_set_level(CleanModel *m, CleanLevel level);
+/* The first marks again for each item that the view shows. Returns the number of items whose mark changed. */
+int clean_mark_level(CleanModel *m);
 void clean_set_filter(CleanModel *m, const char *text);
 void clean_set_sort(CleanModel *m, CleanSort sort);
 void clean_set_by(CleanModel *m, CleanBy by);

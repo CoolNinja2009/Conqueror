@@ -579,6 +579,11 @@ static void cats_clear(CleanModel *m) {
     m->n_cats = 0;
 }
 
+/* The mark that an item gets when the view starts to show it. */
+static bool first_mark(const CleanModel *m, const CleanItem *it) {
+    return it->n_blocked == 0 && it->outcome != CLEAN_KEPT && (it->group == CLEAN_SAFE || m->view.mark_review);
+}
+
 void clean_set_level(CleanModel *m, CleanLevel level) {
     if (level < 0 || level >= CLEAN_LEVELS) level = CLEAN_LEVEL_ALL;
     CleanLevel was = m->view.level;
@@ -587,7 +592,7 @@ void clean_set_level(CleanModel *m, CleanLevel level) {
         CleanItem *it = m->items[i];
         bool shown_before = it->level <= was, shown_now = it->level <= level;
         if (shown_before && !shown_now) it->marked = false;   /* a hidden item never moves */
-        else if (!shown_before && shown_now) it->marked = it->group == CLEAN_SAFE && it->n_blocked == 0 && it->outcome != CLEAN_KEPT;
+        else if (!shown_before && shown_now) it->marked = first_mark(m, it);
     }
     clean_rows_build(m);
 }
@@ -633,6 +638,14 @@ int clean_mark_visible(CleanModel *m, bool on) {
     int n = 0;
     for (int i = 0; i < m->n_items; i++)
         if (!m->items[i]->hidden) n += mark_set(m, m->items[i], on);
+    clean_recount(m);
+    return n;
+}
+
+int clean_mark_level(CleanModel *m) {
+    int n = 0;
+    for (int i = 0; i < m->n_items; i++)
+        if (!m->items[i]->hidden) n += mark_set(m, m->items[i], first_mark(m, m->items[i]));
     clean_recount(m);
     return n;
 }
@@ -965,9 +978,9 @@ static bool add_candidate(CleanModel *m, const JsonNode *o, const char *raw, siz
         item_free(it);
         return false;
     }
-    /* A safe item that no program uses gets its mark when it arrives. The `done` line does not mark again, so a
-     * change of the user during the scan stays. */
-    it->marked = it->group == CLEAN_SAFE && it->n_blocked == 0 && it->level <= m->view.level;
+    /* An item gets its first mark when it arrives. The `done` line does not mark again, so a change of the user during
+     * the scan stays. */
+    it->marked = it->level <= m->view.level && first_mark(m, it);
     m->items[m->n_items++] = it;
     return true;
 }
