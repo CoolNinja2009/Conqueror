@@ -3,7 +3,8 @@
 # CMakeLists.txt after cmake/ravager.cmake.
 #
 # The source is the archive of exactly one commit, checked against its SHA-256. cmake/patches/disk-manage/*.patch
-# change it: 0001 compares the target disk before each write, 0002 stops a long job when standard input ends. The
+# change it: 0001 compares the target disk before each write, 0002 stops a long job when standard input ends, 0003
+# plans a clone for a target that Conqueror erases first. The
 # patched source and cargo's target folder are in SPLORER_DEPS_CACHE. The name of the folder has a hash of the
 # patches, so a changed patch gives a new folder, and all build folders share one.
 #
