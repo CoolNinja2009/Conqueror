@@ -272,9 +272,13 @@ Steps 1 and 2 are useful alone and carry no risk for data. They can go out befor
 
 Examine these points in the step that needs them.
 
-- The engines are built, and their tests pass on disks in memory. No elevated run of `tools/test_disks.ps1` was made yet: neither on virtual
-  disks nor on a real one. The run must also show that Windows can detach a virtual disk during a copy, and that it makes a disk with
-  4096-byte sectors (`CreateVirtualDisk`, because `diskpart` has no such choice).
+- The engines are built, and their tests pass on disks in memory. The first elevated run of `tools/test_disks.ps1` (2026-12-23, virtual disks)
+  proved the refusals for the disk of the running Windows, and that Windows makes a disk with 4096-byte sectors. All other cases stopped at
+  the setup, because the helper did not know a blank disk. That is corrected. The second run must show all other operations, and that
+  Windows can detach a virtual disk during a copy. No run used a real disk yet.
+- A Windows that starts from a VHDX file: the disk with that file is not marked as a disk of Windows. A job that needs the lock of its
+  volume must fail, because the file is open. Nobody tested this. The label and the letter need no lock.
+- A disk behind a RAID controller gets the same rules as other disks, because Windows shows it as one disk. Nobody tested this.
 - "Set up this disk" through the Storage Management API: the exact methods, and the behavior with a USB stick (step 4).
 - Sleep during a job (step 5). `win.rs` has no call that prevents it, so the helper must do this (rule 9).
 - A resize of NTFS and exFAT through UDisks2 on the systems that we support (step 7).
