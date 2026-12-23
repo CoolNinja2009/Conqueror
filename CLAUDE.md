@@ -149,6 +149,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   A list of planned changes runs more than one change of a disk after one confirmation.
   Erase (`:disks erase`) writes over a disk, a partition or free space, checks it and saves a certificate. `:disks erasefiles` and `:disks erasefree` overwrite files and the free space of a drive. Start stick (`:disks stick`) makes a stick for Windows, Linux or a Raspberry Pi from an ISO file or an image.
   Rescue (`:disks rescue`) copies all that a damaged disk can still read into an image. Recover files (`:disks recover`) finds deleted and lost files and lost partitions, and copies the files to another disk.
+  On Linux, Encryption (`:disks encrypt`) unlocks and locks LUKS and BitLocker drives and changes a LUKS password, and Format can encrypt a drive with a password (LUKS2).
   Before each change, Conqueror saves the partition table. Tools > Partition table > Restore puts it back.
   Tools > Disk jobs (`:disks log`) is the log of each change, step by step. Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
