@@ -1165,7 +1165,7 @@ TEST(care_programs) {
     swprintf(cmd, MAX_PATH + 100, L"\"%ls\" -n 120 127.0.0.1", exe);
     HANDLE stop = CreateEventW(NULL, TRUE, TRUE, NULL);
     DWORD from = GetTickCount();
-    CHECK(!wd_tool_run(exe, cmd, stop, NULL, NULL, &code, &e) && !strcmp(e.code, "stopped") && GetTickCount() - from < 30000);
+    CHECK(!wd_tool_run(exe, cmd, stop, NULL, NULL, &code, &e) && !strcmp(e.code, "stopped") && GetTickCount() - from < 15000);      /* Ctrl+C did it: a kill comes after 20 seconds */
     CloseHandle(stop);
     swprintf(exe, MAX_PATH + 20, L"%ls\\not-there.exe", sys);
     CHECK(!wd_tool_run(exe, exe, NULL, NULL, NULL, &code, &e) && !strcmp(e.code, "engine"));

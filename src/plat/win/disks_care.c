@@ -157,6 +157,7 @@ int wd_defrag_percent(const char *text) {
 /* Ctrl+C to the console of the program, as a person would: it ends its own work. After 20 seconds it ends in any case. */
 static void interrupt(PlatProc *p) {
     FreeConsole();
+    plat_wait(p, 500);                          /* a program that just started has no console and no handler yet */
     if (AttachConsole(plat_proc_id(p))) {
         SetConsoleCtrlHandler(NULL, TRUE);      /* not this process */
         GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
@@ -174,6 +175,7 @@ bool wd_tool_run(const wchar_t *exe, const wchar_t *cmd, void *stop, void (*part
     PlatProc *p = NULL;
     *code = 1;
     if (line && nul && plat_pipe(&out_r, &out_w, 1 << 16, false, true)) {
+        SetConsoleCtrlHandler(NULL, FALSE);     /* the program inherits this: a parent can have set "no Ctrl+C", and then no stop reaches it */
         /* no input: a question of the program gets its end, and the program stops */
         PlatProcSpec spec = { .exe = exe, .cmdline = line, .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_INHERIT | PLAT_PROC_LOW_PRIORITY,
                               .std_in = nul, .std_out = out_w, .std_err = out_w };
