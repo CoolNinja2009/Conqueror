@@ -97,6 +97,7 @@ older process replies `ERROR` with `E_PROTOCOL` to these kinds.
 | 65 | `NET_STREAM` | device string, path string (`/share/a/b.mkv`) | `NET_TEXT` with an `http://127.0.0.1` URL |
 | 66 | `NET_ADD_ADDRESS` | address string | `NET_TEXT` with the name of the computer |
 | 67 | `NET_LOCALSEND` | on `bool` | `OK` |
+| 68 | `NET_NOTICE` | text string (see "Notices") | `OK` at once. `E_INVALID` for a text that is not valid |
 
 | Kind | Reply | Payload |
 |---|---|---|
@@ -129,12 +130,13 @@ behind gets the full list again.
 | 9 | `PROGRESS_SYNC` | device, name, text = key, a = position, b = duration (ms), extra = time (Unix ms). The start of `NET_WATCH` sends the kept records without a device. |
 | 10 | `COMMAND` | device, name, text = the command line |
 | 11 | `GUEST` | name = the guest, text = the share |
+| 12 | `NOTICE` | device, name, text = a message about a finished job |
 
 Flags: `PAIRED` 1, `ONLINE` 2, `KEY_CHANGED` 4, `NAME_CHANGED` 8, `MINE` 16, `OK` 32, `HOST` 64 (this computer
 joined a share of that computer with a guest code; it is not paired).
 
 Sync options: `CLIP` 1 (the clipboard text), `PROGRESS` 2 (watch progress), `COMMANDS` 4 (the computer can run
-the commands of its allowlist here).
+the commands of its allowlist here), `NOTICES` 8 (messages about finished backups and disk jobs, in both directions).
 
 ## On the network
 
@@ -322,6 +324,28 @@ purpose 5). The receiver runs the command only when:
 
 The app shows each command that a peer runs. A rule uses `:on` (the parser refuses `@` in a rule). The paths in
 the command are paths on the other computer: the sender checks only the words of the command.
+
+### Notices
+
+A paired computer gets a short message when a backup, a clone, a restore or an erase ends on this computer
+(`Notice` message, number 21, purpose 5). The text is, for example, `Backup "Photos" is done` or `The clone isn't
+complete`. It has no path, serial number or error detail.
+
+The sender sends it only to the paired computers that are online and have the `NOTICES` option on. It sends nothing
+when the network is locked. It does not try again later, and it does not tell the user if a computer didn't take it.
+
+The receiver checks the message:
+
+- The text has 1 to 500 bytes of UTF-8 in one line, without control characters, line separators or marks that
+  change the direction of text. A text that breaks this rule is not a valid message.
+- The sender is paired, and the `NOTICES` option is on for it on the receiver.
+- At most 10 messages in one minute from one computer. The receiver answers `Error` for the others and drops them.
+
+The app shows the text in a toast, with the name of the computer in front. It never runs or opens anything from it.
+
+A version of Conqueror without this message does not know the number 21. Its parser refuses the message and closes
+the connection without an answer. The sender ignores this error. Such a version also removes the `NOTICES` bit from
+the options.
 
 ### Video streams
 

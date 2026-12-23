@@ -66,7 +66,7 @@ A frame that does not parse stops the connection. The process never trusts a len
 | 21 | `TRUST_HOST_KEY` | URL string, fingerprint string |
 | 22 | `DEVICES` | nothing. The reply is `NET_TEXT`: one line for each device, the address, a tab and the name |
 
-Kinds 40 to 67 are the Conqueror network requests. See `docs/notes/network-protocol.md`. Kinds 70 to 75 are the
+Kinds 40 to 68 are the Conqueror network requests. See `docs/notes/network-protocol.md`. Kinds 70 to 75 are the
 download requests (`DL_ADD`, `DL_WATCH`, `DL_CTRL`, `DL_DETAIL`, `DL_SET`, `DL_CHOOSE`), and kind 130 is their event
 reply (`DL_EVENT`). See `docs/plans/m12-downloads.md`. `OPEN` of a
 `peer://<device>/` URL opens the shared folders of a computer of the Conqueror network.

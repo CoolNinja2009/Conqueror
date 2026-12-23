@@ -26,6 +26,8 @@ pub const OPT_CLIP: u32 = 1;
 pub const OPT_PROGRESS: u32 = 2;
 /// The peer can run the commands of its allowlist here.
 pub const OPT_COMMANDS: u32 = 4;
+/// Notices about finished backups and disk jobs, in both directions.
+pub const OPT_NOTICES: u32 = 8;
 /// The most commands in an allowlist.
 pub const MAX_ALLOW: usize = 32;
 
@@ -96,7 +98,7 @@ impl Book {
                 let allow = hex::decode(a).ok().and_then(|x| String::from_utf8(x).ok()).unwrap_or_default();
                 if let (Some(device), Ok(opts)) = (device, o.parse::<u32>()) {
                     if let Some(p) = b.peers.iter_mut().find(|p| p.device == device) {
-                        p.opts = opts & (OPT_CLIP | OPT_PROGRESS | OPT_COMMANDS);
+                        p.opts = opts & (OPT_CLIP | OPT_PROGRESS | OPT_COMMANDS | OPT_NOTICES);
                         p.allow = clean_allow(&allow);
                     }
                 }
@@ -166,7 +168,7 @@ mod tests {
         assert_eq!(b.peers.len(), 2);
         assert_eq!(b.by_device(&[1; 16]).unwrap().public, [9; 32]);
         assert!(b.by_key(&[2; 32]).is_none());
-        b.peers[1].opts = OPT_CLIP | OPT_COMMANDS;
+        b.peers[1].opts = OPT_CLIP | OPT_COMMANDS | OPT_NOTICES;
         b.peers[1].allow = clean_allow("play,download  RM! -rf toast play");
         assert_eq!(b.peers[1].allow, "play download toast");
         assert!(b.peers[1].allows("play") && !b.peers[1].allows("rm") && !b.peers[0].allows("play"));

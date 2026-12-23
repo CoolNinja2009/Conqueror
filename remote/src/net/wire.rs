@@ -40,7 +40,7 @@ pub const P_SEND: u8 = 2;
 pub const P_FILES: u8 = 3;
 /// A guest code (SPAKE2 in Pake messages), then file requests.
 pub const P_GUEST: u8 = 4;
-/// One Clip, Progress or Command message, and its answer.
+/// One Clip, Progress, Command or Notice message, and its answer.
 pub const P_SYNC: u8 = 5;
 /// Only the handshake: the initiator learns the device, key and name at an address (a computer added by address).
 pub const P_PROBE: u8 = 6;
@@ -63,6 +63,16 @@ pub const FS_RENAME: u8 = 8;
 pub const FS_BATCH: usize = 50;
 /// The longest text in a Clip message.
 pub const MAX_CLIP: usize = 60_000;
+/// The longest text in a Notice message, in bytes.
+pub const MAX_NOTICE: usize = 500;
+
+/// A text that a Notice can carry: 1 to MAX_NOTICE bytes of plain text in one line. It has no control character,
+/// no line separator and no mark that changes the direction of text.
+pub fn good_notice(t: &str) -> bool {
+    !t.is_empty()
+        && t.len() <= MAX_NOTICE
+        && !t.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet {
@@ -163,6 +173,8 @@ pub enum Msg {
     Progress { key: String, pos: u64, dur: u64, at: u64 },
     /// A command line for the other computer, which runs it only if its allowlist for this computer has it.
     Command { line: String },
+    /// A short message about a finished job. The other computer only shows it (good_notice).
+    Notice { text: String },
 }
 
 const M_HELLO: u8 = 1;
@@ -185,6 +197,7 @@ const M_PAKE: u8 = 17;
 const M_CLIP: u8 = 18;
 const M_PROGRESS: u8 = 19;
 const M_COMMAND: u8 = 20;
+const M_NOTICE: u8 = 21;
 
 pub fn write_msg(m: &Msg) -> Vec<u8> {
     let mut w = Writer::default();
@@ -263,6 +276,9 @@ pub fn write_msg(m: &Msg) -> Vec<u8> {
         Msg::Command { line } => {
             w.u8(M_COMMAND).str(line);
         }
+        Msg::Notice { text } => {
+            w.u8(M_NOTICE).str(text);
+        }
     }
     w.buf
 }
@@ -337,6 +353,13 @@ pub fn parse_msg(b: &[u8]) -> Result<Msg, BadMessage> {
         }
         M_PROGRESS => Msg::Progress { key: r.str()?, pos: r.u64()?, dur: r.u64()?, at: r.u64()? },
         M_COMMAND => Msg::Command { line: r.str()? },
+        M_NOTICE => {
+            let text = r.str()?;
+            if !good_notice(&text) {
+                return Err(BadMessage);
+            }
+            Msg::Notice { text }
+        }
         _ => return Err(BadMessage),
     };
     r.end()?;
@@ -575,6 +598,7 @@ mod tests {
             Msg::Clip { text: "copied".into() },
             Msg::Progress { key: "film.mkv|1000".into(), pos: 5, dur: 10, at: 11 },
             Msg::Command { line: "download https://example.com/a".into() },
+            Msg::Notice { text: "Backup \"Fotos ä\" is done".into() },
         ];
         for m in all {
             let b = write_msg(&m);
@@ -590,6 +614,24 @@ mod tests {
         let over = Msg::Accept { more: false, offsets: vec![(0, 0); BATCH + 1] };
         assert!(parse_msg(&write_msg(&over)).is_err());
         assert!(parse_msg(&[0xEE]).is_err());
+    }
+
+    #[test]
+    fn notices() {
+        for ok in ["x".to_string(), "Backup \"Photos\" is done".into(), "ä".repeat(MAX_NOTICE / 2), "x".repeat(MAX_NOTICE)] {
+            assert!(good_notice(&ok), "{ok}");
+            let m = Msg::Notice { text: ok };
+            assert_eq!(parse_msg(&write_msg(&m)), Ok(m.clone()));
+        }
+        let long = "x".repeat(MAX_NOTICE + 1);
+        for bad in ["", long.as_str(), "a\nb", "a\rb", "a\tb", "a\0b", "a\u{1b}[31m", "a\u{7f}", "a\u{85}", "a\u{2028}b", "a\u{202e}b", "a\u{2067}b"] {
+            assert!(!good_notice(bad), "{bad:?}");
+            assert!(parse_msg(&write_msg(&Msg::Notice { text: bad.into() })).is_err(), "{bad:?}");
+        }
+        // Bytes that are not UTF-8.
+        assert!(parse_msg(&[M_NOTICE, 2, 0, 0, 0, 0xC3, 0x28]).is_err());
+        // A version without this message has no number for it: such a parser refuses the message.
+        assert!(parse_msg(&[M_NOTICE + 1]).is_err());
     }
 
     #[test]

@@ -271,6 +271,7 @@ impl Server {
             Request::NetSyncSet { device, opts, allow } => self.net.sync_set(device, opts, allow).await,
             Request::NetProgressPut { key, pos, dur, at } => self.net.progress_put(key, pos, dur, at).await,
             Request::NetCommand { device, line } => self.net.command(device, line).await,
+            Request::NetNotice { text } => self.net.notice(text).await,
             Request::NetStream { device, path } => self.net.stream(device, path).await,
             Request::NetAddAddress { address } => self.net.add_address(address).await,
             Request::NetLocalSend { on } => self.net.localsend(on).await,
