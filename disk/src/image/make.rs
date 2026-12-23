@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
+use super::chain::Base;
 use super::cqimg::{self, Codec, CqWriter, Packed, BLOCK};
 use super::out::{space, Outputs};
 use super::{is_zero, vhd, vhdx, Hole, Shared};
@@ -147,6 +148,8 @@ pub struct Target<'a> {
     pub password: Option<&'a str>,
     pub level: i32,
     pub part_size: u64,
+    /// The earlier image of an incremental image.
+    pub base: Option<&'a Base>,
 }
 
 impl Target<'_> {
@@ -156,6 +159,8 @@ impl Target<'_> {
         let (free, fat32) = space(folder)?;
         let need = match self.format {
             _ if self.fixed => size,
+            // nobody knows how much changed before the read
+            _ if self.base.is_some() => 1 << 20,
             // compression is not known before: a third is the least that is likely
             "cqimg" if self.level > 0 => used / 3,
             "vhd" | "vhdx" => used.saturating_add(4 << 20),
@@ -177,7 +182,9 @@ impl Target<'_> {
 
     fn sink(&self, out: &mut Outputs, size: u64, sector: u32, meta: &serde_json::Value) -> Result<Sink, Fail> {
         if self.format == "cqimg" {
-            let o = cqimg::Options { size, sector, level: self.level, part_size: self.part_size, password: self.password, meta };
+            let source = super::chain::source_id(&meta["disk"]);
+            let origin = self.base.map_or_else(|| cqimg::Origin { source, ..Default::default() }, |b| b.origin(source));
+            let o = cqimg::Options { size, sector, level: self.level, part_size: self.part_size, password: self.password, meta, origin };
             return Ok(Sink::Cq(CqWriter::new(out, self.path, &o)?));
         }
         let w: Box<dyn DiskWriter> = match self.format {
@@ -308,6 +315,9 @@ pub struct Made {
     /// Ranges (offset, length) of the source that could not be read.
     pub bad: Vec<(u64, u64)>,
     pub hash: String,
+    /// A Conqueror image: its UUID, and the bytes of the source that it took from the earlier image.
+    pub uuid: Option<[u8; 16]>,
+    pub same: u64,
 }
 
 /// One block on its way: its number, its kind and its data.
@@ -364,6 +374,7 @@ struct Pipe<'a> {
     job: &'a Job,
     source: &'a Source,
     skip_bad: bool,
+    base: Option<&'a Base>,
     paused: &'a (dyn Fn() -> bool + Sync),
 }
 
@@ -431,12 +442,15 @@ impl Pipe<'_> {
                 let (work, to_write) = (work.clone(), to_write.clone());
                 s.spawn(move || loop {
                     let item = work.lock().unwrap_or_else(|p| p.into_inner()).recv();
-                    let Ok((i, kind, data)) = item else { break };
+                    let Ok((i, mut kind, data)) = item else { break };
                     let hash = match (&data, kind) {
                         (Some(d), cqimg::DATA) => *blake3::hash(d).as_bytes(),
                         (_, cqimg::UNREAD) => [0; 32],
                         _ => zero_hash(i),
                     };
+                    if kind == cqimg::DATA && self.base.is_some_and(|b| b.has(i, &hash)) {
+                        kind = cqimg::PARENT;
+                    }
                     let body = match codec {
                         Some(c) => c.pack(i, kind, data.as_deref(), hash).map(Body::Cq),
                         None => Ok(Body::Plain(data.filter(|d| !is_zero(d)))),
@@ -499,7 +513,11 @@ pub fn make(job: &Job, source: &Source, target: &Target, meta: &serde_json::Valu
     target.room(virtual_size, source.used_bytes())?;
     let mut out = Outputs::default();
     let mut sink = target.sink(&mut out, virtual_size, sector, meta)?;
-    let (hashes, bad) = Pipe { job, source, skip_bad, paused }.run(&mut sink, &mut out)?;
+    let (hashes, bad) = Pipe { job, source, skip_bad, base: target.base, paused }.run(&mut sink, &mut out)?;
+    let (uuid, same) = match &sink {
+        Sink::Cq(w) => (Some(w.uuid()), w.same()),
+        Sink::Disk(_) => (None, 0),
+    };
     let parts = match sink {
         Sink::Cq(w) => w.finish(&mut out)?,
         Sink::Disk(w) => {
@@ -512,12 +530,15 @@ pub fn make(job: &Job, source: &Source, target: &Target, meta: &serde_json::Valu
     }
     let file_size = out.bytes();
     job.alive()?;
+    if let Some(b) = target.base {
+        b.still()?;
+    }
     out.commit()?;
     let mut all = blake3::Hasher::new();
     hashes.iter().for_each(|h| {
         all.update(h);
     });
-    Ok(Made { size, file_size, parts, checked: check, bad, hash: all.finalize().to_hex().to_string() })
+    Ok(Made { size, file_size, parts, checked: check, bad, hash: all.finalize().to_hex().to_string(), uuid, same })
 }
 
 /// Reads the new files again, past the cache of the system, and compares each block.
@@ -537,7 +558,8 @@ fn verify_new(job: &Job, out: &Outputs, target: &Target, hashes: &[[u8; 32]], si
             if image.hash_of(i) != hashes[i as usize] {
                 return Err(different(i));
             }
-            if image.kind_of(i) != cqimg::UNREAD {
+            // a block of the earlier image was compared by its hash: it is not in the new file
+            if !matches!(image.kind_of(i), cqimg::UNREAD | cqimg::PARENT) {
                 image.load(i)?;
             }
             Ok(length(i))

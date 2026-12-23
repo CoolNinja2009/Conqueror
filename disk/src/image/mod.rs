@@ -15,6 +15,7 @@ use crate::dev::{Aligned, Dev};
 use crate::job::{Fail, Job};
 
 pub mod browse;
+pub mod chain;
 pub mod cqimg;
 pub mod iso;
 pub mod make;
@@ -62,6 +63,10 @@ pub trait Image: Dev {
     fn info(&self) -> Info;
     /// Some when the whole range has no data in the file.
     fn hole(&self, _offset: u64, _length: u64) -> Option<Hole> {
+        None
+    }
+    /// Some for a Conqueror image: it has the hash of each block, and the images that it needs.
+    fn chained(&self) -> Option<&cqimg::CqImage> {
         None
     }
 }

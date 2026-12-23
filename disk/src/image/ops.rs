@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 use super::make::{self, Source, Target};
 use super::source::{self, Overlay};
-use super::{browse, cqimg, iso, vdisk, verify, Shared, Spec};
+use super::{browse, chain, cqimg, hex, iso, vdisk, verify, Shared, Spec};
 use crate::job::{DiskRef, Fail, Job};
 use crate::sys;
 
@@ -25,6 +25,7 @@ pub fn operation(name: &str, serve: bool) -> Option<Run> {
         ("image_compare", true) => |j| compare(j, true),
         (_, true) => return None,
         ("image_verify", _) => run_verify,
+        ("image_join", _) => join,
         ("image_list", _) => list,
         ("image_extract", _) => extract,
         ("vdisk_new", _) => vdisk_new,
@@ -208,15 +209,16 @@ fn info(job: &Job) -> Result<Value, Fail> {
         }
         crate::table::read(&*dev).style.name()
     };
-    let meta = if info.meta.to_string().len() > 40_000 { Value::Null } else { info.meta };
+    let chain = image.chained().map_or(Value::Null, chain::describe);
+    let meta = if info.meta.to_string().len() + chain.to_string().len() > 50_000 { Value::Null } else { info.meta };
     Ok(json!({
         "format": info.format, "kind": info.kind, "size": image.size(), "file_size": info.file_size, "parts": info.parts, "block": info.block,
-        "sector": image.sector(), "encrypted": info.encrypted, "time": info.time, "meta": meta, "uuid": info.uuid, "parent": info.parent, "style": style,
+        "sector": image.sector(), "encrypted": info.encrypted, "time": info.time, "meta": meta, "uuid": info.uuid, "parent": info.parent, "style": style, "chain": chain,
     }))
 }
 
 fn make_image(job: &Job, serve: bool) -> Result<Value, Fail> {
-    job.only(&["source", "target", "mode", "check", "skip_bad"])?;
+    job.only(&["source", "target", "mode", "check", "skip_bad", "base", "base_kind"])?;
     let start = Instant::now();
     let t = object(job.args.get("target"), "target", &["path", "format", "kind", "password", "level", "part_size"])?;
     let path = absolute(text(t, "path")?)?;
@@ -252,12 +254,27 @@ fn make_image(job: &Job, serve: bool) -> Result<Value, Fail> {
         "all" => false,
         _ => return Err(Fail::protocol("mode is \"used\" or \"all\".")),
     };
+    let full = match text(&job.args, "base_kind")? {
+        None | Some("last") => false,
+        Some("full") => true,
+        Some(_) => return Err(Fail::protocol("base_kind is \"last\" or \"full\".")),
+    };
+    let base = text(&job.args, "base")?.map(|b| absolute(Some(b))).transpose()?;
+    if base.is_some() && format != "cqimg" {
+        return Err(Fail::protocol("Only a Conqueror image can be incremental."));
+    }
+    let secret = password.as_ref().map(|p| p.as_str());
+    let base = base.map(|b| chain::base(job, &b, full, &path, secret)).transpose()?;
     let check = flag(&job.args, "check", true)?;
     let skip_bad = flag(&job.args, "skip_bad", false)?;
     let mut o = open_source(job, serve, path.parent())?;
     o.source.unused = make::unused_ranges(job, &o.source.dev, o.only.as_deref(), &o.settled, by_use)?;
-    let meta = if format == "cqimg" { facts(job, &o)? } else { Value::Null };
-    let target = Target { path: &path, format, fixed, password: password.as_ref().map(|p| p.as_str()), level: level as i32, part_size };
+    let mut meta = if format == "cqimg" { facts(job, &o)? } else { Value::Null };
+    if let Some(b) = &base {
+        b.fits(job, &*o.source.dev, &meta["disk"])?;
+        meta["base"] = json!({"kind": if full { "full" } else { "last" }, "uuid": hex(&b.parent.uuid), "file": b.parent.name});
+    }
+    let target = Target { path: &path, format, fixed, password: secret, level: level as i32, part_size, base: base.as_ref() };
     let made = make::make(job, &o.source, &target, &meta, check, skip_bad, &|| job.control.paused.load(Ordering::Relaxed))?;
     for (offset, length) in made.bad.iter().take(10_000) {
         job.row(json!({"offset": offset, "length": length}));
@@ -265,7 +282,21 @@ fn make_image(job: &Job, serve: bool) -> Result<Value, Fail> {
     Ok(json!({
         "written": true, "size": made.size, "file_size": made.file_size, "parts": made.parts, "checked": made.checked,
         "bad": made.bad.len(), "seconds": start.elapsed().as_secs_f64(), "hash": made.hash, "live": o.locks.live,
+        "uuid": made.uuid.map(|u| hex(&u)), "parent": base.map(|b| b.parent.name), "unchanged": made.same,
     }))
+}
+
+fn join(job: &Job) -> Result<Value, Fail> {
+    job.only(&["image", "from", "target"])?;
+    let s = spec(job.args.get("image"), "image")?;
+    let from = text(&job.args, "from")?.map(|f| absolute(Some(f))).transpose()?;
+    let t = object(job.args.get("target"), "target", &["path", "part_size"])?;
+    let part_size = number(t, "part_size", 0)?;
+    if part_size > 0 && part_size < cqimg::LEAST_PART {
+        return Err(Fail::protocol("The size of a part is out of range."));
+    }
+    let target = absolute(text(t, "path")?)?;
+    chain::join(job, &s.path, from.as_deref(), &target, s.password.as_ref().map(|p| p.as_str()), part_size, &|| job.control.paused.load(Ordering::Relaxed))
 }
 
 fn compare(job: &Job, serve: bool) -> Result<Value, Fail> {
@@ -385,7 +416,7 @@ fn iso_read(job: &Job) -> Result<Value, Fail> {
     }
     let dev: Arc<dyn crate::dev::Dev> = Arc::new(crate::dev::Window::new(raw, 0, size));
     let source = Source { dev, image: None, unused: Vec::new() };
-    let target = Target { path: &path, format: "raw", fixed: true, password: None, level: 0, part_size: 0 };
+    let target = Target { path: &path, format: "raw", fixed: true, password: None, level: 0, part_size: 0, base: None };
     let made = make::make(job, &source, &target, &Value::Null, flag(&job.args, "check", true)?, true, &|| job.control.paused.load(Ordering::Relaxed))?;
     for (offset, length) in made.bad.iter().take(10_000) {
         job.row(json!({"offset": offset, "length": length}));

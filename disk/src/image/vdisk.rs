@@ -133,7 +133,7 @@ pub fn compact(job: &Job, spec: &Spec, target: &Path, check: bool) -> Result<Val
     let mut source = Source::image(image.clone());
     source.unused = make::unused_ranges(job, &source.dev, None, &[], true)?;
     let meta = info.meta.clone();
-    let t = Target { path: target, format: info.format, fixed: false, password: spec.password.as_ref().map(|p| p.as_str()), level: 3, part_size: 0 };
+    let t = Target { path: target, format: info.format, fixed: false, password: spec.password.as_ref().map(|p| p.as_str()), level: 3, part_size: 0, base: None };
     let made = make::make(job, &source, &t, &meta, check, false, &|| false)?;
     Ok(json!({"before": info.file_size, "after": made.file_size}))
 }
