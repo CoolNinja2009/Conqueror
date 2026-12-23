@@ -52,7 +52,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Archives.** Archives open as folders. Extract, test, add, Quick ZIP and Quick 7z run through 7-Zip in a
   separate process (`ConquerorArc.exe`) with a recovery journal.
 - **Folder sizes.** Folder sizes in the list and Tree (View > Tree, `:view tree`, `:diskmap`), a saved per-folder nested disk map with smart caching and live watch updates, file open (double-click/Enter), Quick look (Space), Preview/Details/Inspect pane, zoom, type filters, files by size, right-click actions and drag and drop.
-- **Media.** Video posters and lengths, watch history with Continue watching, and mpv, VLC or Conqueror
+- **Media.** Video posters and lengths, watch history with Continue watching (also a block on Home), and mpv, VLC or Conqueror
   Player (`ConquerorPlayer.exe`, libmpv with an audio visualiser). Cover art for songs: from the file, a picture
   next to it, the internet, or "Add cover art" in the right-click menu.
 - **Document previews (Alt+P, Windows x64).** Page one of a PDF, a presentation cover or an Office or OpenDocument excerpt.
@@ -182,6 +182,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_side.c` | The navigation pane: Home, Recent, pins, This PC, drives, Network, the folder tree, Nexus storage rings and tag filters |
 | `side_tree.c` | The model of the sidebar folder tree: open nodes, subfolders read on a worker, natural sort |
 | `ui_home.c` | The Home dashboard (Liquid), with "Find space" on a full drive |
+| `ui_continue.c`, `ui_continue.h` | Continue watching on Home (switch `home.continue`), a check of the file before play (`ui_play_checked`), the picture of a video |
 | `ui_files.c` | The file list: details, list, content, thumbnails, group headings, check boxes, folder states, This PC, Nexus folder tiles and file previews |
 | `ui_nav.c` | Keyboard movement in the sidebar, Home, This PC and the menus |
 | `ui_edges.c` | Panel edges that the user drags |
@@ -217,7 +218,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `shell_recent.c` | Recent files from the Windows Recent folder or the desktop list of Linux, for Home |
 | `shell_menu.c` | The Windows shell context menu ("Show more options") and its verbs |
 | `icons.c`, `icons_table.h`, `ui_icons.c` | Conqueror's folder icons (`res/icons.pack`) and the Change icon sheet |
-| `watch.c` | Watch history of videos (by volume and file ID) |
+| `watch.c` | Watch history of videos (by volume and file ID), and the videos that Home shows (`watch_unfinished`) |
+| `recheck.c`, `recheck.h` | A worker that finds the files of saved videos again, so a drive that is away never blocks a frame (`tests/test_watch.c`) |
 | `workspace.c`, `ui_workspace.c` | Workspaces: saved sets of tabs, the split view and the panes, and the Workspaces sheet |
 | `portable.c` | Portable mode: the marker file, the data folder and the environment for the helpers |
 
@@ -337,6 +339,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `script.c` | The Lua runtime for rules |
 | `ui_rules.c` | Rule runs, the dry run sheet and the Rules sheet (also the runs of plugin commands), and the weekly clean rule file (`ui_rules_new_clean`) |
 | `plugins.c`, `ui_plugins.c` | Plugins: manifest, digest, signature and trust; their commands, columns, previews, sidebar and review sheet |
+| `tools/make_media_fixture.py` | Makes a disposable folder of films, series and music, and a watch history for captures (`--history <state folder>`) |
 | `tools/test_picker.ps1` | Exercises file picker modes, prompts and return values in a disposable directory |
 | `tools/sign_plugin.ps1` | Makes a signing key and signs a plugin (`plugin.sig`) |
 

@@ -9,6 +9,7 @@
 #include "db.h"
 #include "icons.h"
 #include "ui_commands.h"
+#include "ui_continue.h"
 #include "plat/plat_ui.h"
 
 #include <math.h>
@@ -386,6 +387,8 @@ void ui_home(Tab *t) {
                 }
             }
         }
+
+        ui_continue_home(t, w);   /* the videos that the user did not finish (ui_continue.c) */
 
         /* the drives as meters, and the files opened lately */
         float left = wide ? w * 0.56f : w, right = wide ? w - left - 22 : w;

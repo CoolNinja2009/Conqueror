@@ -9,6 +9,18 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 23, part 1: Continue watching on Home
+- Changed: Home shows the videos that the user did not finish, after Quick access, in all appearances. New files: `src/ui_continue.c`,
+  `src/recheck.c`, `tools/make_media_fixture.py` and the plan `docs/plans/m23-media-library.md`. `src/watch.c` has
+  `watch_unfinished` and `watch_hide` (setting `watch.hidden`, no migration). `ui_ops_play_file` in `src/ui_ops.c` plays one path. The
+  switch is `home.continue` in Settings > Layout, group "Home".
+- Checked: the Release build without warnings, `test_watch` (78 checks), ctest, and captures of Home in Liquid, Normal and Nexus (empty,
+  full, Show all, hover, keys, Remove, Private playback, Settings). A click started Conqueror Player at the saved point. A file on
+  a drive that is away does not show.
+- ctest: 68 of 69 tests pass. `edsearch` fails on a time limit (`tests/test_edsearch.c:339`) while other builds use the processor. This
+  change does not touch that code.
+- Open: the Linux build did not run. The code uses only `plat_*` calls.
+
 ## 2026-12-23, claude, Milestone 22: instant files (branch `instant-files`)
 - Changed: a large copy shows all its files at once, and any program can open them before their bytes are there. New files:
   `src/instant.c`, `src/instant_helper.c`, `src/ui_instant.c`, `src/plat/plat_instant.h`, `src/plat/win/instant.c`,

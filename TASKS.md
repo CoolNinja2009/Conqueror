@@ -907,3 +907,10 @@ Owner request, 2026-12-22: a copy whose files are ready to use at once, on Windo
   target drive on Windows, Windows Search and a backup program during a copy.
 - [ ] `[claude]` **Extract at once.** The files of a ZIP are in the folder before they are extracted (same engine, new `read`).
 - [ ] `[claude]` **Seeds.** Files that Conqueror makes again from their source when a program opens them (same system interface).
+
+### Milestone 23: Home blocks and the media library
+
+The media part of the work for a later profile menu. The plan is `docs/plans/m23-media-library.md`.
+
+- [x] `[claude]` **Continue watching on Home.** The block, its switch, Remove, the check of the files on a worker and the tests.
+- [~] `[claude]` **Media library.** Films, Series and Music from the folders that the user chooses.
