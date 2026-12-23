@@ -212,7 +212,7 @@ static void store_open(void) {
 }
 
 /* The one job on this PC. Users have no access to the file, so no user can hold it. */
-static HANDLE job_lock(WdErr *e) {
+void *wd_job_lock(WdErr *e) {
     PSECURITY_DESCRIPTOR sd = NULL;
     SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, FALSE };
     if (plat_is_elevated()) {
@@ -439,8 +439,8 @@ static const DiskInfo *disk_number(const DiskList *l, int number) {
 }
 
 /* The disk of the request, read by this process, with the values that the user saw. */
-static bool same_disk(Facts *f, const WdDiskRef *ref, const DiskInfo **info, WdId *id, WdErr *e) {
-    const DiskInfo *d = disk_number(f->list, ref->number);
+bool wd_same_disk(const DiskList *l, const WdDiskRef *ref, const DiskInfo **info, WdId *id, WdErr *e) {
+    const DiskInfo *d = disk_number(l, ref->number);
     if (!d) return wd_fail(e, "identity", "Disk %d isn't connected.", ref->number);
     if (d->error) return wd_fail(e, d->error == ERROR_ACCESS_DENIED ? "denied" : "io", "Disk %d can't be read (Win32 error %u).", ref->number, d->error);
     WdDisk *h = wd_open(ref->number, false, e);
@@ -455,7 +455,7 @@ static bool same_disk(Facts *f, const WdDiskRef *ref, const DiskInfo **info, WdI
     return true;
 }
 
-static bool can(DiskWhyNot why, WdErr *e) {
+bool wd_can(DiskWhyNot why, WdErr *e) {
     switch (why) {
     case DISK_CAN: return true;
     case DISK_NOT_SYSTEM: return wd_fail(e, "check", "The disk has the running Windows.");
@@ -472,6 +472,29 @@ static bool can(DiskWhyNot why, WdErr *e) {
     }
 }
 
+/* A disk that this process does not know, or a second disk with the same identity, never gets a write. */
+bool wd_no_twin(const DiskList *l, const DiskInfo *mine, WdErr *e) {
+    for (int i = 0; i < l->count; i++) {
+        const DiskInfo *d = &l->disks[i];
+        if (d != mine && d->size == mine->size && !strcmp(d->serial, mine->serial) && !strcmp(d->guid, mine->guid) && !strcmp(d->model, mine->model))
+            return wd_fail(e, "identity", "Two disks have the same %s%ssize and model%s. Disconnect one of them.", mine->serial[0] ? "serial number, " : "",
+                           mine->guid[0] ? "GUID, " : "", mine->serial[0] || mine->guid[0] ? "" : ", and no serial number or GUID");
+    }
+    return true;
+}
+
+/* An interrupted move has the only copy of some data: its disk waits for its end. */
+bool wd_no_journal(const WdId *id, WdErr *e) {
+    Facts *f = calloc(1, sizeof *f);
+    if (!f) return wd_fail(e, "engine", "Not enough memory.");
+    read_journal(f);
+    bool waits = f->bad_journal || (f->has_journal && !strcmp(f->journal.guid, id->guid));
+    free(f);
+    return !waits || wd_fail(e, "busy", "An interrupted job has to continue first.");
+}
+
+const WdErr *wd_store_error(void) { return S.store.code ? &S.store : NULL; }
+
 /* Reads the disks and applies all rules. A plan and its apply both start with it. NULL and *e when the operation must not run. */
 static Facts *examine(const WdReq *r, WdErr *e) {
     if (S.store.code) { *e = S.store; return NULL; }
@@ -480,11 +503,11 @@ static Facts *examine(const WdReq *r, WdErr *e) {
     uint32_t err = 0;
     f->list = wd_list(&err);
     if (!f->list) { wd_fail(e, "engine", "The disks can't be read (Win32 error %u).", err); goto bad; }
-    if (!same_disk(f, &r->disk, &f->disk, &f->id, e)) goto bad;
+    if (!wd_same_disk(f->list, &r->disk, &f->disk, &f->id, e)) goto bad;
     if (r->op == DISK_OP_CLONE) {
-        if (!same_disk(f, &r->target, &f->target_disk, &f->target, e)) goto bad;
+        if (!wd_same_disk(f->list, &r->target, &f->target_disk, &f->target, e)) goto bad;
         if (f->target_disk->system) { wd_fail(e, "check", "The target has the running Windows."); goto bad; }
-        if (!f->target.serial[0] && !f->target.guid[0]) { can(DISK_NOT_IDENTITY, e); goto bad; }
+        if (!f->target.serial[0] && !f->target.guid[0]) { wd_can(DISK_NOT_IDENTITY, e); goto bad; }
     }
     if (r->has_part) {
         if (!wd_id_part(&f->id, &r->part)) { wd_fail(e, "identity", "The partition isn't the partition of the request."); goto bad; }
@@ -492,21 +515,12 @@ static Facts *examine(const WdReq *r, WdErr *e) {
             if (f->disk->parts[i].number == r->part.number && f->disk->parts[i].start == r->part.start) f->part = &f->disk->parts[i];
         if (!f->part) { wd_fail(e, "identity", "The partition isn't the partition of the request."); goto bad; }
     }
-    /* a disk that this process does not know, or a second disk with the same identity, never gets a write */
-    if (r->op != DISK_OP_BACKUP)
-        for (int i = 0; i < f->list->count; i++) {
-            const DiskInfo *d = &f->list->disks[i], *mine = r->op == DISK_OP_CLONE ? f->target_disk : f->disk;
-            if (d != mine && d->size == mine->size && !strcmp(d->serial, mine->serial) && !strcmp(d->guid, mine->guid) && !strcmp(d->model, mine->model)) {
-                wd_fail(e, "identity", "Two disks have the same %s%ssize and model%s. Disconnect one of them.", mine->serial[0] ? "serial number, " : "",
-                        mine->guid[0] ? "GUID, " : "", mine->serial[0] || mine->guid[0] ? "" : ", and no serial number or GUID");
-                goto bad;
-            }
-        }
+    if (r->op != DISK_OP_BACKUP && !wd_no_twin(f->list, r->op == DISK_OP_CLONE ? f->target_disk : f->disk, e)) goto bad;
 
     /* the rules of the shared model, on what this process read */
     DiskSeg seg = { f->part, r->has_part ? r->part.start : r->offset, r->has_part ? r->part.length : r->size ? r->size : DISK_FREE_MIN, 0, 0 };
     bool in_disk = r->has_part || r->op == DISK_OP_CREATE || r->op == DISK_OP_RESTORE;
-    if (!can(disk_can(f->disk, in_disk ? &seg : NULL, r->op), e)) goto bad;
+    if (!wd_can(disk_can(f->disk, in_disk ? &seg : NULL, r->op), e)) goto bad;
     if (r->op != DISK_OP_RESUME) {
         DiskRequest q = { .op = r->op, .disk = f->disk, .part = f->part, .target = f->target_disk, .offset = r->offset, .size = r->size,
                           .from = r->from, .full = r->full, .grow = r->grow };
@@ -527,7 +541,7 @@ static Facts *examine(const WdReq *r, WdErr *e) {
         if (!f->has_journal) { wd_fail(e, "check", "No interrupted job is on this PC."); goto bad; }
         if (f->journal.kind == WD_JOURNAL_OTHER) { wd_fail(e, "unsupported", "The interrupted job is of another program."); goto bad; }
         if (strcmp(f->journal.guid, f->id.guid)) { wd_fail(e, "identity", "The interrupted job is on another disk."); goto bad; }
-        if (f->disk->system && f->journal.kind != WD_JOURNAL_ALLOC) { can(DISK_NOT_SYSTEM, e); goto bad; }
+        if (f->disk->system && f->journal.kind != WD_JOURNAL_ALLOC) { wd_can(DISK_NOT_SYSTEM, e); goto bad; }
         for (int i = 0; i < f->list->count; i++)
             if (&f->list->disks[i] != f->disk && !strcmp(f->list->disks[i].guid, f->journal.guid)) {
                 wd_fail(e, "identity", "Two disks have the GUID of the interrupted job. Disconnect the other one.");
@@ -555,7 +569,7 @@ static bool is_long(const WdReq *r) {
            (r->op == DISK_OP_FORMAT && r->full);
 }
 
-static bool battery_low(int *percent) {
+bool wd_battery_low(int *percent) {
     SYSTEM_POWER_STATUS s;
     if (wd_fixture() || !GetSystemPowerStatus(&s) || s.ACLineStatus != 0 || s.BatteryLifePercent > 100) return false;
     *percent = s.BatteryLifePercent;
@@ -645,7 +659,7 @@ static bool engine_plan(const WdReq *r, Facts *f, WdRun *run, WdErr *e) {
     if (!exe) return false;
     if (r->op == DISK_OP_RESUME && f->journal.disk != r->disk.number) {
         /* a job of another session can use this journal: change it only with the lock, and read it again first */
-        HANDLE lock = job_lock(e);
+        HANDLE lock = wd_job_lock(e);
         if (lock == INVALID_HANDLE_VALUE) return false;
         char guid[sizeof f->journal.guid];
         memcpy(guid, f->journal.guid, sizeof guid);
@@ -693,7 +707,7 @@ static void do_plan(const WdReq *r) {
         run.disk = &f->id;
         run.target = &f->target;
         int percent = 0;
-        if (is_long(r) && battery_low(&percent)) {
+        if (is_long(r) && wd_battery_low(&percent)) {
             char text[120];
             snprintf(text, sizeof text, "The battery has %d%%. This job needs 50%% or a power supply.", percent);
             wd_check(&run.checks, "battery", DISK_CHECK_FAIL, text, "Connect the power supply.");
@@ -844,9 +858,9 @@ static void do_apply(const WdReq *a) {
     if ((p->req.op == DISK_OP_RESUME) != (a->kind == WD_RESUME)) { wd_fail(&e, "protocol", "The plan is for another request."); job_error(a->id, &e); return; }
     if (stopped_now(a->id)) return;
     int percent = 0;
-    if (is_long(&p->req) && battery_low(&percent)) { wd_fail(&e, "check", "The battery has %d%%. Connect the power supply.", percent); job_error(a->id, &e); return; }
+    if (is_long(&p->req) && wd_battery_low(&percent)) { wd_fail(&e, "check", "The battery has %d%%. Connect the power supply.", percent); job_error(a->id, &e); return; }
 
-    HANDLE lock = S.store.code ? INVALID_HANDLE_VALUE : job_lock(&e);
+    HANDLE lock = S.store.code ? INVALID_HANDLE_VALUE : wd_job_lock(&e);
     if (S.store.code) e = S.store;
     Facts *f = lock != INVALID_HANDLE_VALUE ? examine(&p->req, &e) : NULL;
     if (f) {
@@ -965,10 +979,11 @@ static bool on_request(const char *line) {
     WdErr e = { 0 };
     JsonNode *o = json_parse(line, strlen(line));
     const char *word = json_get_str(o, "req");
-    if (word && (!strcmp(word, "read") || !strcmp(word, "read_stop"))) {
+    if (word && (!strcmp(word, "read") || !strcmp(word, "read_stop") || !strcmp(word, "read_say"))) {
         plat_lock(&S.lock);
         int busy = !S.job ? -1 : S.job_op == DISK_OP_CLONE ? -2 : S.job_disk;      /* a clone has two disks */
         plat_unlock(&S.lock);
+        if (wd_writer_writes()) busy = -2;
         wd_reader_request(o, line, busy);
         json_free(o);
         return true;
@@ -991,7 +1006,7 @@ static bool on_request(const char *line) {
     } else {
         bool job = r->kind == WD_APPLY || r->kind == WD_RESUME;
         plat_lock(&S.lock);
-        if (S.job) wd_fail(&e, "busy", "A disk job is in work.");
+        if (S.job || wd_writer_writes()) wd_fail(&e, "busy", "A disk job is in work.");
         else if (S.n_queue == QUEUE) wd_fail(&e, "busy", "Too many requests wait.");
         else {
             if (r->kind == WD_PLAN) {
@@ -1061,6 +1076,17 @@ static void test_hashes(void) {
 #endif
 }
 
+static const uint8_t *writer_hash(const uint8_t *built) {
+    static uint8_t stub[32];
+    WdHashes real = S.hashes;
+    memset(&S.hashes, 0, sizeof S.hashes);
+    test_hashes();
+    memcpy(stub, S.hashes.partmove, sizeof stub);
+    S.hashes = real;
+    for (int i = 0; i < 32; i++) if (stub[i]) return stub;
+    return built;
+}
+
 static bool find_engines(const WdHashes *hashes) {
     static const uint8_t none[32] = { 0 };
     S.hashes = *hashes;
@@ -1078,7 +1104,7 @@ static bool find_engines(const WdHashes *hashes) {
     return true;
 }
 
-uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t reader[32]) {
+uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t reader[32], const uint8_t disk_writer[32]) {
     wchar_t name[256];
     if (wcslen(pipe) + 5 >= 256) return ERROR_INVALID_NAME;
     swprintf(name, 256, L"%ls-out", pipe);
@@ -1093,7 +1119,7 @@ uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t r
     wd_fixture_init();
     if (!find_engines(hashes)) return ERROR_PATH_NOT_FOUND;
     store_open();
-    wd_reader_init(reader, S.dir, emit);
+    wd_reader_init(reader, writer_hash(disk_writer), S.dir, emit);
     PlatThread *t = plat_thread_start(worker, NULL);
     char *b = malloc(WD_LINE_CAP);
     if (!t || !b) return ERROR_NOT_ENOUGH_MEMORY;

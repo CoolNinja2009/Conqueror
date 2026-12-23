@@ -848,6 +848,159 @@ TEST(session_shadow) {
     end();
 }
 
+#define JOURNAL_TEXT(disk, guid) "kind=alloc\ndisk=" disk "\ndisk_guid=" guid "\nsize=1048576\ntarget=" G_PART1 "\ndonor=" G_PART2 "\ndone=1\nsteps=2\ns0=a:b\ns1=c:d\nend\n"
+
+static HANDLE lock_try(void) {
+    wchar_t p[MAX_PATH * 3];
+    swprintf(p, MAX_PATH * 3, L"%ls\\job.lock", dir);
+    return CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_ALWAYS, 0, NULL);
+}
+
+/* The end of the job of a helper that has no session any more. */
+static bool lock_free(void) {
+    for (int i = 0; i < 200; i++) {
+        HANDLE h = lock_try();
+        if (h != INVALID_HANDLE_VALUE) { CloseHandle(h); return true; }
+        plat_sleep(100);
+    }
+    return false;
+}
+
+/* ---- clones and restores through ConquerorDiskWrite (disks_writer.c), with the stub in its place ---- */
+
+#define LAYOUT "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+#define W_HASH "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+#define SEEN(serial, size, guid) "{\"event\":\"done\",\"serials\":[\"" serial " \",\"" serial "\"],\"model\":\"Test Disk\",\"size\":" size ",\"sector\":512,\"guid\":\"" guid "\",\"style\":\"gpt\",\"layout\":\"" LAYOUT "\"}\n"
+#define G_USED "99999999-2222-3333-4444-555555555555"
+#define W_REF "{\"number\":907,\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":4294967296,\"guid\":\"" G_DISK "\",\"style\":\"gpt\"}"
+#define W_PLAN_IN(id, op, source, targets, rest) "{\"v\":1,\"id\":" id ",\"req\":\"read\",\"op\":\"write_plan\",\"args\":{\"op\":\"" op "\",\"source\":" source ",\"targets\":[" targets "]" rest "}}"
+#define W_PLAN(id) W_PLAN_IN(id, "clone", "{\"disk\":" W_REF "}", T_USED, ",\"options\":{\"mode\":\"used\",\"check\":true}")
+#define W_APPLY(id, plan) "{\"v\":1,\"id\":" id ",\"req\":\"read\",\"op\":\"write_apply\",\"args\":{\"write\":" plan "}}"
+#define W_READY(can, checks) "{\"event\":\"plan\",\"plan\":\"" W_HASH "\",\"loses_data\":true,\"can_apply\":" can ",\"min\":1048576,\"parts\":[],\"steps\":[],\"checks\":[" checks "]}\n"
+
+static void writer_files(void) {
+    remove_file(L"writer.log");
+    put(L"identify-907.txt", SEEN("SN1", "4294967296", G_DISK));
+    put(L"identify-908.txt", SEEN("SN2", "8589934592", G_USED));
+    put(L"write_plan.txt", W_READY("true", "{\"id\":\"target\",\"status\":\"warn\",\"detail\":\"x\"}"));
+    put(L"write_apply.txt", "{\"event\":\"progress\",\"phase\":\"copy\",\"done\":1,\"total\":4}\n{\"event\":\"warning\",\"message\":\"One bad sector.\"}\n{\"event\":\"done\",\"targets\":[{\"n\":1,\"ok\":true}]}\n");
+}
+
+TEST(session_writer) {
+    if (!begin()) return;
+    writer_files();
+    CHECK(has(ask(W_PLAN("1"), 1), "{\"event\":\"done\",\"id\":1,\"write\":1,\"can_apply\":true,") && has(got, "\"plan\":{\"event\":\"plan\",\"plan\":\"" W_HASH "\""));
+    const char *log = text_file(L"writer.log");
+    CHECK(has(log, "{\"v\":1,\"do\":\"identify\",\"path\":\"\\\\\\\\.\\\\PhysicalDrive907\"}\n"));
+#define W_BODY "\"op\":\"clone\",\"source\":{\"path\":\"\\\\\\\\.\\\\PhysicalDrive907\",\"expect\":{\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":4294967296,\"sector\":512,\"guid\":\"" G_DISK \
+        "\",\"style\":\"gpt\",\"layout\":\"" LAYOUT "\"}},\"targets\":[{\"path\":\"\\\\\\\\.\\\\PhysicalDrive908\",\"expect\":{\"serial\":\"SN2\",\"model\":\"Test Disk\",\"size\":8589934592,\"sector\":512,\"guid\":\"" G_USED \
+        "\",\"style\":\"gpt\",\"layout\":\"" LAYOUT "\"}}],\"options\":{\"mode\":\"used\",\"check\":true}}\n"
+    CHECK(has(log, "{\"v\":1,\"do\":\"plan\"," W_BODY) && !strstr(log, "\"do\":\"apply\""));
+    CHECK(has(ask(W_APPLY("2", "1"), 2), "{\"id\":2,\"event\":\"progress\",\"phase\":\"copy\",\"done\":1,\"total\":4}"));
+    CHECK(has(next(2), "{\"event\":\"row\",\"id\":2,\"warning\":\"One bad sector.\"}"));
+    CHECK(has(next(2), "{\"event\":\"done\",\"id\":2,\"seconds\":") && has(got, "\"result\":{\"event\":\"done\",\"targets\":[{\"n\":1,\"ok\":true}]}}"));
+    CHECK(has(text_file(L"writer.log"), "{\"v\":1,\"do\":\"apply\",\"plan\":\"" W_HASH "\"," W_BODY));
+    CHECK(lock_free());
+    /* a plan works one time, and only the newest one */
+    CHECK(has(ask(W_APPLY("3", "1"), 3), "\"code\":\"protocol\""));
+    remove_file(L"writer.log");
+    CHECK(has(ask(W_PLAN("4"), 4), "\"write\":2,") && has(ask(W_PLAN("5"), 5), "\"write\":3,") && has(ask(W_APPLY("6", "2"), 6), "\"code\":\"protocol\""));
+    /* a plan that fails takes the plan before it away */
+    CHECK(has(ask(W_PLAN_IN("7", "erase", "{}", T_USED, ""), 7), "\"code\":\"protocol\"") && has(ask(W_APPLY("8", "3"), 8), "\"code\":\"protocol\""));
+    CHECK(!strstr(text_file(L"writer.log"), "\"do\":\"apply\""));
+    end();
+}
+
+/* Pause and resume go to the program, a stop closes its input, and nothing else touches a disk while it works. */
+TEST(session_writer_work) {
+    if (!begin()) return;
+    writer_files();
+    put(L"write_apply.txt", "{\"event\":\"progress\",\"done\":1,\"total\":4}\n@line\n@line\n{\"event\":\"progress\",\"done\":2,\"total\":4}\n@wait\n{\"event\":\"stopped\"}\n@exit 3\n");
+    CHECK(has(ask(W_PLAN("1"), 1), "\"write\":1,") && has(ask(W_APPLY("2", "1"), 2), "\"done\":1,"));
+    CHECK(lock_try() == INVALID_HANDLE_VALUE);        /* another Conqueror starts no job */
+    CHECK(has(ask(FORMAT("3"), 3), "\"code\":\"busy\"") && has(ask(W_PLAN("4"), 4), "\"code\":\"busy\""));
+    CHECK(has(ask("{\"v\":1,\"id\":5,\"req\":\"read\",\"op\":\"users\"," DISK "}", 5), "\"code\":\"busy\""));
+    CHECK(plat_disks_send(s, "{\"v\":1,\"id\":2,\"req\":\"read_say\",\"word\":\"erase\"}"));     /* not a word for the program */
+    CHECK(plat_disks_send(s, "{\"v\":1,\"id\":2,\"req\":\"read_say\",\"word\":\"pause\",\"value\":0}"));
+    CHECK(has(ask("{\"v\":1,\"id\":2,\"req\":\"read_say\",\"word\":\"resume\"}", 2), "\"done\":2,"));
+    CHECK(has(text_file(L"writer.log"), "\npause\nresume\n") && !strstr(text_file(L"writer.log"), "erase"));
+    CHECK(has(ask("{\"v\":1,\"id\":2,\"req\":\"read_stop\"}", 2), "{\"id\":2,\"event\":\"stopped\"}") && lock_free());
+    put(L"plan.txt", E_FORMAT(E_SAME) "\n{\"event\":\"dry_run\"}\n");
+    CHECK(has(ask(FORMAT("6"), 6), "\"can_apply\":true"));
+    /* the end of the session stops the program in the same way */
+    CHECK(has(ask(W_PLAN("7"), 7), "\"write\":2,") && has(ask(W_APPLY("8", "2"), 8), "\"done\":1,"));
+    end();
+    CHECK(lock_free());
+}
+
+TEST(session_writer_rules) {
+    if (!begin()) return;
+    writer_files();
+#define W_SYS "{\"number\":907,\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":4294967296,\"guid\":\"" G_DISK "\",\"style\":\"gpt\"}"
+#define W_SRC(ref) "{\"disk\":" ref "}"
+#define W_OPT ",\"options\":{\"mode\":\"used\"}"
+    static const struct { const char *line, *code; } no[] = {
+        { W_PLAN_IN("1", "clone", W_SRC(W_REF), W_REF, W_OPT), "check" },                                      /* the source is the target */
+        { W_PLAN_IN("1", "clone", W_SRC(W_REF), T_USED "," T_USED, W_OPT), "protocol" },
+        { W_PLAN_IN("1", "clone", W_SRC(W_REF), "", W_OPT), "protocol" },
+        { W_PLAN_IN("1", "clone", W_SRC(W_REF), "{\"number\":908,\"serial\":\"OLD\",\"model\":\"Test Disk\",\"size\":8589934592,\"guid\":\"" G_USED "\",\"style\":\"gpt\"}", W_OPT), "identity" },
+        { W_PLAN_IN("1", "clone", W_SRC(W_REF), "{\"number\":909,\"serial\":\"\",\"model\":\"No Name\",\"size\":4294967296,\"guid\":null,\"style\":\"blank\"}", W_OPT), "identity" },      /* nothing tells who it is */
+        { W_PLAN_IN("1", "clone", W_SRC(W_REF), T_USED, ""), "protocol" },
+        { W_PLAN_IN("1", "clone", W_SRC(W_REF), T_USED, W_OPT ",\"force\":true"), "protocol" },
+        { W_PLAN_IN("1", "clone", W_SRC(W_REF), T_USED, ",\"options\":{\"mode\":\"used\",\"force\":true}"), "protocol" },
+        { W_PLAN_IN("1", "clone", W_SRC(W_REF), T_USED, ",\"options\":{\"mode\":\"used\",\"check\":1}"), "protocol" },
+        { W_PLAN_IN("1", "clone", W_SRC(W_REF), T_USED, W_OPT ",\"parts\":[{\"from\":1,\"start\":-1,\"length\":5}]"), "protocol" },
+        { W_PLAN_IN("1", "clone", W_SRC(W_REF), T_USED, W_OPT ",\"volumes\":[{\"number\":1,\"path\":\"\\\\\\\\.\\\\PhysicalDrive0\"}]"), "protocol" },
+        { W_PLAN_IN("1", "restore", W_SRC(W_REF), T_USED, W_OPT), "protocol" },
+        { W_PLAN_IN("1", "restore", "{\"image\":{\"path\":\"\\\\\\\\.\\\\PhysicalDrive0\"}}", T_USED, W_OPT), "protocol" },
+        { W_PLAN_IN("1", "restore", "{\"image\":{\"path\":\"a.vhdx\"}}", T_USED, W_OPT), "protocol" },
+        { W_PLAN_IN("1", "clone", "{\"image\":{\"path\":\"C:\\\\a.vhdx\"}}", T_USED, W_OPT), "protocol" },
+        { W_PLAN_IN("1", "table_write", "{\"table\":\"C:\\\\Windows\\\\win.ini\"}", T_USED, W_OPT), "format" },
+        { W_PLAN_IN("1", "table_write", W_SRC(W_REF), T_USED, W_OPT), "protocol" },
+    };
+    for (int i = 0; i < (int)(sizeof no / sizeof *no); i++) {
+        char want[40];
+        snprintf(want, sizeof want, "\"code\":\"%s\"", no[i].code);
+        CHECK(has(ask(no[i].line, 1), want));
+    }
+    CHECK(!text_file(L"writer.log")[0]);              /* the program did not even start */
+    CHECK(has(ask(W_PLAN_IN("2", "restore", "{\"image\":{\"path\":\"C:\\\\a b.vhdx\",\"password\":\"p\\\"w\"}}", T_USED, W_OPT), 2), "\"can_apply\":true"));
+    CHECK(has(text_file(L"writer.log"), "\"source\":{\"image\":{\"path\":\"C:\\\\a b.vhdx\",\"password\":\"p\\\"w\"}},\"targets\":[{\"path\":"));
+    CHECK(has(ask(W_PLAN_IN("3", "clone", W_SRC(W_REF), T_USED, W_OPT ",\"volumes\":[{\"number\":1,\"path\":\"\\\\\\\\?\\\\GLOBALROOT\\\\Device\\\\HarddiskVolumeShadowCopy12\"}],\"parts\":[{\"from\":1,\"start\":1048576,\"length\":0}],\"grow\":1"), 3), "\"can_apply\":true"));
+    CHECK(has(text_file(L"writer.log"), "\"volumes\":[{\"number\":1,\"path\":\"\\\\\\\\?\\\\GLOBALROOT\\\\Device\\\\HarddiskVolumeShadowCopy12\"}]},\"targets\"") &&
+          has(text_file(L"writer.log"), ",\"parts\":[{\"from\":1,\"start\":1048576,\"length\":0}],\"grow\":1,\"options\""));
+
+    /* the program sees another disk, has a failed check, gives no plan, or ends early */
+    put(L"identify-908.txt", SEEN("SN3", "8589934592", G_USED));
+    CHECK(has(ask(W_PLAN("4"), 4), "\"code\":\"identity\""));
+    put(L"identify-908.txt", SEEN("SN2", "8589934592", G_DISK));
+    CHECK(has(ask(W_PLAN("5"), 5), "\"code\":\"identity\""));
+    writer_files();
+    put(L"write_plan.txt", W_READY("true", "{\"id\":\"fit\",\"status\":\"fail\",\"detail\":\"x\"}"));
+    CHECK(has(ask(W_PLAN("6"), 6), "\"can_apply\":false") && has(ask(W_APPLY("7", "3"), 7), "\"code\":\"check\""));
+    put(L"write_plan.txt", "{\"event\":\"plan\",\"plan\":\"\",\"can_apply\":true,\"checks\":[]}\n");
+    CHECK(has(ask(W_PLAN("8"), 8), "\"code\":\"engine\""));
+    put(L"write_plan.txt", "@exit 4\n");
+    CHECK(has(ask(W_PLAN("9"), 9), "\"code\":\"engine\""));
+    put(L"write_plan.txt", "{\"event\":\"error\",\"code\":\"unsupported\",\"message\":\"no\"}\n@exit 1\n");
+    CHECK(has(ask(W_PLAN("10"), 10), "\"code\":\"unsupported\""));
+    writer_files();
+    put(L"write_apply.txt", "{\"event\":\"progress\",\"done\":1,\"total\":4}\n@exit 9\n");
+    CHECK(has(ask(W_PLAN("11"), 11), "\"write\":4,") && has(ask(W_APPLY("12", "4"), 12), "\"progress\"") && has(next(12), "\"code\":\"engine\""));
+    /* another disk between the plan and the apply; the running Windows; an interrupted job */
+    remove_file(L"writer.log");
+    CHECK(has(ask(W_PLAN("13"), 13), "\"write\":5,"));
+    put(L"disks.json", "{\"disks\":[" F_GPT("SN1", "false") "," F_GPT("SN2", "false") "]}");
+    CHECK(has(ask(W_APPLY("14", "5"), 14), "\"code\":\"identity\"") && !strstr(text_file(L"writer.log"), "\"do\":\"apply\""));
+    put(L"disks.json", "{\"disks\":[" F_GPT("SN1", "true") "," F_USED "]}");
+    CHECK(has(ask(W_PLAN("15"), 15), "\"can_apply\":true"));                                              /* as the source it is in order */
+    CHECK(has(ask(W_PLAN_IN("16", "clone", W_SRC(T_USED), W_SYS, W_OPT), 16), "\"code\":\"check\""));
+    put(L"partmove.journal", JOURNAL_TEXT("908", G_USED));
+    CHECK(has(ask(W_PLAN("17"), 17), "\"code\":\"busy\""));
+    remove_file(L"partmove.journal");
+    end();
+}
+
 /* Nothing here is attached: each request has a fault, or a file that is no virtual disk. */
 TEST(session_vdisk) {
     static char line[2000], path[1400];
@@ -965,7 +1118,6 @@ TEST(session_clone) {
     end();
 }
 
-#define JOURNAL_TEXT(disk, guid) "kind=alloc\ndisk=" disk "\ndisk_guid=" guid "\nsize=1048576\ntarget=" G_PART1 "\ndonor=" G_PART2 "\ndone=1\nsteps=2\ns0=a:b\ns1=c:d\nend\n"
 
 TEST(session_resume) {
     if (!begin()) return;
@@ -1204,22 +1356,6 @@ TEST(session_no_serial) {
     end();
 }
 
-static HANDLE lock_try(void) {
-    wchar_t p[MAX_PATH * 3];
-    swprintf(p, MAX_PATH * 3, L"%ls\\job.lock", dir);
-    return CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_ALWAYS, 0, NULL);
-}
-
-/* The end of the job of a helper that has no session any more. */
-static bool lock_free(void) {
-    for (int i = 0; i < 200; i++) {
-        HANDLE h = lock_try();
-        if (h != INVALID_HANDLE_VALUE) { CloseHandle(h); return true; }
-        plat_sleep(100);
-    }
-    return false;
-}
-
 /* A stop, or the end of Conqueror, while the apply examines the disk: nothing is written, also no erase before a clone. */
 TEST(session_early_stop) {
     static const char *const clone_plan = "{\"event\":\"plan\",\"source\":" E_SAME ",\"target\":" E_USED ",\"partitions\":[]}\n{\"event\":\"dry_run\"}\n";
@@ -1302,8 +1438,8 @@ static bool prepare(void) {
     fx_path(dir, L"h");
     swprintf(from, MAX_PATH * 2, L"%ls\\disks_engine_stub.exe", bin);
     if (!hash_variable(from)) return false;
-    static const wchar_t *const files[][2] = { { L"ConquerorAdmin.exe", L"ConquerorAdmin.exe" }, { L"disks_engine_stub.exe", L"partmove.exe" }, { L"disks_engine_stub.exe", L"ssdclone.exe" } };
-    for (int i = 0; i < 3; i++) {
+    static const wchar_t *const files[][2] = { { L"ConquerorAdmin.exe", L"ConquerorAdmin.exe" }, { L"disks_engine_stub.exe", L"partmove.exe" }, { L"disks_engine_stub.exe", L"ssdclone.exe" }, { L"disks_engine_stub.exe", L"ConquerorDiskWrite.exe" } };
+    for (int i = 0; i < 4; i++) {
         swprintf(from, MAX_PATH * 2, L"%ls\\%ls", bin, files[i][0]);
         swprintf(to, MAX_PATH * 3, L"%ls\\%ls", dir, files[i][1]);
         if (!CopyFileW(from, to, FALSE)) return false;
@@ -1507,6 +1643,9 @@ int wmain(int argc, wchar_t **argv) {
         RUN(session_rules);
         RUN(session_shadow);
         RUN(session_vdisk);
+        RUN(session_writer);
+        RUN(session_writer_work);
+        RUN(session_writer_rules);
         RUN(session_native);
         RUN(session_clone);
         RUN(session_resume);

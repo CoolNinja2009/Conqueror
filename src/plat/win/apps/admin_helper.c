@@ -136,7 +136,7 @@ static uint32_t clean(const ElevJob *j) {
 static uint32_t run(const ElevJob *j) {
     if (j->op == ELEV_RESTORE) return restore(j);
     if (j->op == ELEV_CLEAN) return clean(j);
-    if (j->op == ELEV_DISKS) return wd_session(j->target, &wd_engine_hashes, wd_reader_hash);
+    if (j->op == ELEV_DISKS) return wd_session(j->target, &wd_engine_hashes, wd_reader_hash, wd_writer_hash);
     if (j->op == ELEV_RENAME) return rename_item(j->paths[0], j->target);
     PlatFileOpItem *items = calloc((size_t)j->count, sizeof *items);
     if (!items) return ERROR_NOT_ENOUGH_MEMORY;

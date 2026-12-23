@@ -117,6 +117,8 @@ static bool disk_of(const JsonNode *o, const char *what, WdDiskRef *d, WdErr *e)
     return true;
 }
 
+bool wd_ref_read(const JsonNode *o, WdDiskRef *d, WdErr *e) { return disk_of(o, "The disk", d, e); }
+
 static bool fs_of(const JsonNode *o, WdReq *r, WdErr *e) {
     if (!str_of(o, "fs", r->fs, sizeof r->fs, e)) return false;
     if (strcmp(r->fs, "NTFS") && strcmp(r->fs, "exFAT") && strcmp(r->fs, "FAT32"))
