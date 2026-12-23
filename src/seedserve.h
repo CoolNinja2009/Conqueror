@@ -9,7 +9,7 @@ typedef struct SeedServeOptions {
     PlatAtomic *quit;              /* ends the work when it is not 0. The seeds stay. Can be NULL */
     const wchar_t *exe;            /* this program, for the start at sign-in while there are seeds. NULL: no such start */
     uint32_t idle_ms;              /* without seeds and jobs it ends after this time (0: 5 seconds) */
-    uint64_t keep_free;            /* so much space stays free (0: SEEDS_FREE) */
+    uint64_t keep_free;            /* so much space stays free (0: SEEDS_FREE, but at most 2% of the drive) */
     uint32_t again_ms;             /* for tests: "shrink again" after this time in place of the days */
 } SeedServeOptions;
 

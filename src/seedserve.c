@@ -236,9 +236,10 @@ static bool give_put(void *to, uint32_t block, const void *bytes, uint32_t n) {
 
 static bool room_for(Serve *s, const wchar_t *path, uint64_t bytes, uint64_t keep) {
     wchar_t dir[SEEDS_PATH];
-    uint64_t avail = 0;
-    (void)s;
-    return !path_parent(path, dir, countof(dir)) || !plat_disk_space(dir, &avail, NULL, NULL) || avail >= bytes + keep;
+    uint64_t avail = 0, total = 0;
+    if (!path_parent(path, dir, countof(dir)) || !plat_disk_space(dir, &avail, &total, NULL)) return true;
+    if (!s->o->keep_free && total) keep = SEEDS_MIN(keep, total / 50);       /* a small drive has less than SEEDS_FREE in all */
+    return avail >= bytes + keep;
 }
 static uint64_t keep_free(const Serve *s) { return s->o->keep_free ? s->o->keep_free : SEEDS_FREE; }
 
