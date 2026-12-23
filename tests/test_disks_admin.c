@@ -977,6 +977,34 @@ TEST(session_writer) {
     end();
 }
 
+/* The changes without a source: their members go to the program, and nothing else. The disk of Windows, a second disk and a wrong member stop them. */
+TEST(session_writer_change) {
+    if (!begin()) return;
+    writer_files();
+    put(L"write_apply.txt", "{\"event\":\"done\",\"targets\":[{\"path\":\"x\",\"parts\":[{\"from\":0,\"number\":1,\"start\":1048576,\"length\":1073741824,\"fs\":\"ntfs\",\"fs_size\":536870912}]}]}\n");
+#define CHANGE(id, op, targets, rest) "{\"v\":1,\"id\":" id ",\"req\":\"read\",\"op\":\"write_plan\",\"args\":{\"op\":\"" op "\",\"targets\":[" targets "]" rest "}}"
+#define EDITS ",\"edits\":[{\"number\":1,\"name\":\"A \\\"b\\\"\",\"hidden\":true,\"attributes\":{\"set\":[\"read_only\"],\"clear\":[]}}]"
+    CHECK(has(ask(CHANGE("1", "edit", T_USED, EDITS), 1), "\"write\":1,\"can_apply\":true"));
+    const char *log = text_file(L"writer.log");
+    CHECK(has(log, "{\"v\":1,\"do\":\"plan\",\"op\":\"edit\",\"targets\":[{\"path\":\"\\\\\\\\.\\\\PhysicalDrive908\"") && has(log, "}]" EDITS "}") && !strstr(log, "\"source\""));
+    remove_file(L"disks.json.log");
+    CHECK(has(ask(W_APPLY("2", "1"), 2), "\"event\":\"progress\""));
+    for (int i = 0; i < 9 && !strstr(got, "\"event\":\"done\""); i++) next(2);
+    CHECK(has(got, "\"event\":\"done\",\"id\":2,"));
+    log = text_file(L"disks.json.log");
+    CHECK(!log || !strstr(log, "grow"));                    /* a change is no clone */
+    CHECK(has(ask(CHANGE("3", "layout", T_USED, ",\"style\":\"gpt\",\"parts\":[{\"type\":\"data\"}]"), 3), "\"write\":2,"));
+    CHECK(has(ask(CHANGE("4", "clear", T_USED, ",\"style\":\"gpt\",\"force\":true"), 4), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("5", "clear", "", ",\"style\":\"gpt\""), 5), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("6", "serial", T_USED "," W_REF, ",\"number\":1,\"serial\":\"new\""), 6), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("7", "clear", T_OTHER, ",\"style\":\"gpt\""), 7), "\"code\":\"identity\""));
+    CHECK(has(ask(CHANGE("8", "layout", T_USED, ",\"from_table\":\"t.json\""), 8), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("9", "serial", T_USED, ",\"number\":-1,\"serial\":\"new\""), 9), "\"code\":\"protocol\""));
+    put(L"disks.json", "{\"disks\":[" F_GPT("SN1", "true") "]}");
+    CHECK(has(ask(CHANGE("10", "edit", W_REF, EDITS), 10), "\"code\":\"check\""));
+    end();
+}
+
 /* After a clone, an NTFS that is smaller than its new partition grows. Other file systems, full partitions and a failed target stay as they are. */
 TEST(session_writer_grow) {
     if (!begin()) return;
@@ -1736,6 +1764,7 @@ int wmain(int argc, wchar_t **argv) {
         RUN(session_care);
         RUN(session_vdisk);
         RUN(session_writer);
+        RUN(session_writer_change);
         RUN(session_writer_grow);
         RUN(session_writer_work);
         RUN(session_writer_rules);

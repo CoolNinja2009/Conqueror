@@ -1531,6 +1531,10 @@ void dk_tools_page(float w) {
                 if (!some) break;
             }
         }
+#ifdef _WIN32
+        bare_row(.pad = { 10, 0, 0, 2 }) text("Change", L.font + 0.5f, L.text, true);
+        dk_change_tiles(tw, cols);
+#endif
         bare_row(.pad = { 10, 0, 0, 2 }) text("Care", L.font + 0.5f, L.text, true);
         dk_care_tiles(tw, cols);
         bare_row(.pad = { 10, 0, 0, 2 }) text("Guides", L.font + 0.5f, L.text, true);

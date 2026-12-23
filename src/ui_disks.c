@@ -451,7 +451,7 @@ static bool can(const DiskInfo *d, const DiskSeg *g, DiskOp op, char *why, size_
 }
 
 typedef struct ActDef { int cmd; int op; uint32_t glyph; const char *label, *menu; bool line; } ActDef;
-enum { OP_OPEN = -1, OP_HEALTH = -2, OP_FACTS = -3, OP_CLONE_PART = -4, OP_COMPARE = -5 };
+enum { OP_OPEN = -1, OP_HEALTH = -2, OP_FACTS = -3, OP_CLONE_PART = -4, OP_COMPARE = -5, OP_MORE = -6 };
 /* In the order of the menu. */
 static const ActDef acts[] = {
     { UC_NONE, OP_OPEN, IC_OPEN, "Open", "Open", false },
@@ -474,6 +474,7 @@ static const ActDef acts[] = {
     { UC_DISKS_COMPARE, OP_COMPARE, IC_SEARCH, "Compare", "Compare with another disk" ELL, false },
 #endif
     { UC_DISKS_SETUP, DISK_OP_SETUP, IC_SETTINGS, "Set up disk", "Set up disk" ELL, false },
+    { UC_DISKS_TOOLS, OP_MORE, IC_TILES, "More changes", "More changes" ELL, false },
     { UC_DISKS_FACTS, OP_FACTS, IC_INFO, "Facts", "Facts" ELL, true },
     { UC_DISKS_HEALTH, OP_HEALTH, 0xEB51 /* Heart */, "Health", "Health", false },
 };
@@ -481,7 +482,7 @@ static const ActDef acts[] = {
 /* The actions that belong to this segment. An action that belongs here but is not possible now shows disabled. */
 static bool belongs(const ActDef *a, const DiskInfo *d, const DiskSeg *g, bool whole) {
     const DiskPartInfo *p = g ? g->part : NULL;
-    if (a->op == OP_HEALTH || a->op == OP_FACTS || a->op == DISK_OP_SETUP) return true;
+    if (a->op == OP_HEALTH || a->op == OP_FACTS || a->op == OP_MORE || a->op == DISK_OP_SETUP) return true;
     if (a->op == DISK_OP_CLONE || a->op == OP_COMPARE) return d->style != DISK_BLANK;
     if (a->op == OP_CLONE_PART) return p && !whole;
     if (whole || !g || d->style == DISK_BLANK) return false;
@@ -494,7 +495,7 @@ static bool belongs(const ActDef *a, const DiskInfo *d, const DiskSeg *g, bool w
 static bool act_can(const ActDef *a, const DiskInfo *d, const DiskSeg *g, char *why, size_t cap) {
     why[0] = 0;
     if (a->op == OP_OPEN) { if (g && g->part && g->part->locked) snprintf(why, cap, "This drive is locked. Unlock it first."); return !why[0]; }
-    if (a->op == OP_HEALTH || a->op == OP_FACTS) return true;
+    if (a->op == OP_HEALTH || a->op == OP_FACTS || a->op == OP_MORE) return true;
     if (a->op == OP_COMPARE || a->op == OP_CLONE_PART) {
         if (S.open || dk_clone_runs() || dk_planned_runs()) snprintf(why, cap, "Another disk job is running. Wait until it finishes.");
         else if (planned(d)) snprintf(why, cap, "This disk has planned changes. Run them or clear the list first.");
@@ -2368,7 +2369,7 @@ static bool cmd_run(int cmd) {
     if (cmd == UC_DISKS_COPIES) { dk_page(DK_COPY); return true; }
     if (cmd == UC_DISKS_IMAGES) { dk_page(DK_IMAGES); return true; }
     if (cmd == UC_DISKS_IMAGE) { ui_image_cmd(cmd, NULL); return true; }
-    if (planned(disk_now()) && (cmd == UC_DISKS_CLONE_PART || cmd == UC_DISKS_COMPARE || cmd == UC_DISKS_CLONE)) { app_toast("This disk has planned changes. Run them or clear the list first."); return true; }
+    if (planned(disk_now()) && (cmd == UC_DISKS_CLONE_PART || cmd == UC_DISKS_COMPARE || cmd == UC_DISKS_CLONE || dk_edit_op(cmd) >= 0)) { app_toast("This disk has planned changes. Run them or clear the list first."); return true; }
     if (dk_clone_cmd(cmd)) return true;
     if (dk_is_tool(cmd)) return dk_tool_cmd(cmd, U.want_file[0] ? U.want_file : NULL);
     if (dk_is_care(cmd)) return dk_care_cmd(cmd);

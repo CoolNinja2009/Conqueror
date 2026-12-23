@@ -85,6 +85,15 @@ void dk_clone_card(void);                          /* the job in work, above eac
 void dk_clone_frame(void);
 void dk_clone_quit(void);
 
+/* ---- ui_disks_edit.c: what the user chooses for a change without a source. The sheet is the one of ui_clone.c ---- */
+
+struct WriteAsk;
+int dk_edit_op(int cmd);                           /* the WriteOp of a command, -1: none */
+bool dk_edit_part(int op);                         /* it changes one partition */
+bool dk_edit_can(int cmd, const DiskInfo *d, const DiskPartInfo *p, char *why, size_t cap);
+void dk_edit_body(struct WriteAsk *a, float w);
+void dk_change_tiles(float w, int cols);
+
 /* ---- ui_disks_list.c: the planned changes ---- */
 
 const DiskQueue *dk_planned(void);
@@ -114,6 +123,7 @@ bool dk_care_cmd(int cmd);                         /* opens the sheet. False: it
 void dk_care_sheet(bool esc);
 bool dk_care_open(void);
 void dk_care_tiles(float w, int cols);
+bool dk_tile(BareId id, uint32_t glyph, const char *name, const char *line, const char *why, bool shield, float w);
 void dk_care_free(void);
 
 /* ---- ui_disks_health.c ---- */

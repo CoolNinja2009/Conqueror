@@ -204,6 +204,20 @@ The group Care on the page Tools. None of these changes a file, so there is no p
 | Noise and power | Levels of a hard disk | Some hard disks have levels for noise and power. Many disks go back to their own levels when the PC restarts. | Read levels, Change | The disk has its new levels. |
 | Stop the motor | For a hard disk at rest | Conqueror writes the cache of the disk first, then the motor stops. It starts again when an app opens a file on the disk. | Stop motor | The motor stops. |
 
+## Changes of the partition table
+
+The group Change on the page Tools has five tiles: Partition values, Serial number, Format with FAT32, New layout, Remove all partitions. The menu of a disk has "More changes…", which opens
+this page. The steps Plan, Confirm, Run and End are those of a clone, without "You can stop it": a change of a table ends in a second.
+
+- **Partition values.** "What it's for" has chips: Files, Start of the PC (EFI), Recovery, Linux, Linux swap, Linux LVM. The marks: Hidden, Read-only, Needed by the PC, Active (MBR). "Read values"
+  has the shield. Without a change: "Nothing is different yet."
+- **Serial number.** An empty field means that Conqueror makes one. The note tells that some apps ask for their license again.
+- **Format with FAT32.** The note tells the limit of 4 GB for a file. "Write zeros to all of it" is the full format.
+- **New layout.** One partition, Equal partitions, Start partition and files, From a file. The disk writer makes FAT32 only. For another file system the user formats the partition later.
+- **Remove all partitions.** The table that stays: GPT, MBR, for older devices, or None.
+- The buttons: Change, Format, Make partitions, Remove all. The ends: "The partition has its new values.", "The drive has its new serial number.", "The drive is ready.", "The partitions are
+  ready.", "The disk has no partitions."
+
 ## The guides
 
 Tiles: `Move Windows to a new SSD` · `Save a failing disk` · `Make space on C:` · `Sell or give away this PC`. The texts of the steps are in `src/ui_disks_guide.c`. The name of a step tells what to do, and its text tells why it

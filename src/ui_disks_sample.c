@@ -205,6 +205,13 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
     else if (!strncmp(op, "image_", 6) || !strncmp(op, "vdisk_", 6) || !strncmp(op, "iso_", 4)) ms = sample_image(&l, op, args);
     else if (!strcmp(op, "write_plan")) {
         ms = 60;
+        const char *what = args ? args : "";
+        bool layout = strstr(what, "\"op\":\"layout\"") != NULL;
+        if (layout || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"") || strstr(what, "\"op\":\"clear\"") || strstr(what, "\"op\":\"format_fat32\"")) {      /* ui_disks_edit.c */
+            bool keeps = strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"");
+            line(&l, "{\"event\":\"done\",\"write\":1,\"can_apply\":true,\"battery\":-1,\"plan\":{\"loses_data\":%s,\"min\":0,\"steps\":[],\"parts\":[%s],\"checks\":[{\"id\":\"read_only\",\"status\":\"ok\"},{\"id\":\"table\",\"status\":\"ok\"}]}}",
+                 keeps ? "false" : "true", layout ? "{\"target\":0,\"from\":0,\"number\":1,\"start\":1048576,\"length\":64019759104,\"min\":0}" : "");
+        } else
         line(&l, "{\"event\":\"done\",\"write\":1,\"can_apply\":%s,\"battery\":-1,\"plan\":{\"loses_data\":%s,\"min\":0,\"steps\":[{\"kind\":\"copy\",\"length\":561000000000}],\"parts\":[],\"checks\":[{\"id\":\"same_disk\",\"status\":\"ok\"},{\"id\":\"unique\",\"status\":\"%s\"},"
              "{\"id\":\"read_only\",\"status\":\"ok\"},{\"id\":\"sector\",\"status\":\"ok\"},{\"id\":\"fit\",\"status\":\"ok\"}%s]}}", disks_sample_has("fail") ? "false" : "true", args && strstr(args, "\"compare\"") ? "false" : "true",
              disks_sample_has("fail") ? "fail" : "ok", args && !strstr(args, "new_ids") && strstr(args, "\"clone\"") ? ",{\"id\":\"same_ids\",\"status\":\"warn\"}" : "");
@@ -238,7 +245,7 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
             line(&l, "{\"event\":\"row\",\"area\":\"%s\",\"name\":\"Disk ID\",\"value\":\"%s\",\"offset\":%llu,\"length\":16}", area[k], d->guid, at + 56);
         }
         for (int i = 0; i < d->n_parts; i++)
-            line(&l, "{\"event\":\"row\",\"area\":\"entry\",\"n\":%d,\"type\":\"\",\"type_name\":\"Basic data\",\"guid\":\"%s\",\"first\":%llu,\"last\":%llu,\"flags\":\"0x0000000000000000\",\"name\":\"%s\"}", d->parts[i].number, d->parts[i].guid,
+            line(&l, "{\"event\":\"row\",\"area\":\"entry\",\"n\":%d,\"type\":\"ebd0a0a2-b9e5-4433-87c0-68b6b72699c7\",\"type_name\":\"Basic data\",\"guid\":\"%s\",\"first\":%llu,\"last\":%llu,\"flags\":\"0x0000000000000000\",\"name\":\"%s\"}", d->parts[i].number, d->parts[i].guid,
                  (unsigned long long)(d->parts[i].start / 512), (unsigned long long)((d->parts[i].start + d->parts[i].length) / 512 - 1), d->parts[i].label);
         line(&l, "{\"event\":\"done\",\"style\":\"gpt\",\"main\":\"ok\",\"copy\":\"ok\",\"differences\":[],\"saved\":\"{}\"}");
     } else if (!strcmp(op, "boot")) {

@@ -115,7 +115,7 @@ Both need administrator rights.
 
 | `op` | `args` | `done` |
 |---|---|---|
-| `write_plan` | `op`, `source`, `targets`, and as options `volumes`, `parts`, `grow`, `options`. A disk is the identity of `disks-read-protocol.md`, not a path. A saved table is the full path of its file: `{"table": "C:\\t.json"}` | `write` (the number of the plan), `can_apply`, `battery` (the percent when it is too low, else -1), `plan` (the event `plan` of the writer) |
+| `write_plan` | An operation without a source has `op`, `targets` and the members of the section "Operations without a source". They go to the writer as they are, and `from_table` is the full path of the file. The others have `op`, `source`, `targets`, and as options `volumes`, `parts`, `grow`, `options`. A disk is the identity of `disks-read-protocol.md`, not a path. A saved table is the full path of its file: `{"table": "C:\\t.json"}` | `write` (the number of the plan), `can_apply`, `battery` (the percent when it is too low, else -1), `plan` (the event `plan` of the writer) |
 | `write_apply` | `write`: the number of the last plan | `seconds`, `result` (the event `done` of the writer) |
 
 1. The helper finds each disk again by its identity, and makes the paths and the `expect` of the request itself. A request with a path of a disk is not valid.

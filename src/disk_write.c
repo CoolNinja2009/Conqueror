@@ -12,11 +12,11 @@
 #define MIB 1048576ull
 #define DOT "  \xC2\xB7  "
 
-const char *const write_op_word[WRITE_OPS] = { "clone", "clone_part", "restore", "restore_part", "compare", "table_write" };
+const char *const write_op_word[WRITE_OPS] = { "clone", "clone_part", "restore", "restore_part", "compare", "table_write", "edit", "serial", "clear", "layout", "format_fat32" };
 
 static uint64_t up(uint64_t v) { return (v + MIB - 1) / MIB * MIB; }
 static uint64_t down(uint64_t v) { return v / MIB * MIB; }
-static bool one_part(const WriteAsk *a) { return a->op == WRITE_CLONE_PART || a->op == WRITE_RESTORE_PART; }
+static bool one_part(const WriteAsk *a) { return a->op == WRITE_CLONE_PART || a->op == WRITE_RESTORE_PART || a->op == WRITE_EDIT || a->op == WRITE_SERIAL || a->op == WRITE_FAT32; }
 static bool has_layout(const WriteAsk *a) { return a->op == WRITE_CLONE || a->op == WRITE_RESTORE; }
 static bool is_fs(const char *fs, const char *name) { return u8_starts_with_ci(fs, name) && strlen(fs) == strlen(name); }
 
@@ -113,6 +113,111 @@ bool write_ask_image(WriteAsk *a, const ImageInfo *i, const char *password, int 
     return a->size > 0;
 }
 
+/* ---- the changes without a source ------------------------------------------------------------------------------------------------- */
+
+bool write_is_edit(WriteOp op) { return op >= WRITE_EDIT && op < WRITE_OPS; }
+static bool diff_ci(const char *a, const char *b) { return !is_fs(a, b); }
+static bool edits_part(const WriteAsk *a) { return a->op == WRITE_EDIT || a->op == WRITE_SERIAL || a->op == WRITE_FAT32; }
+
+static const struct { const char *guid, *mbr, *name; } types[] = {
+    { "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "0x07", "Files" },
+    { NULL, "0x0c", "Files (FAT32)" },
+    { "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0xef", "Start of the PC (EFI)" },
+    { "de94bba4-06d1-4d40-a16a-bfd50179d6ac", "0x27", "Recovery" },
+    { "0fc63daf-8483-4772-8e79-3d69d8477de4", "0x83", "Linux" },
+    { "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f", "0x82", "Linux swap" },
+    { "e6d6d379-f507-44c2-a23c-238f2a3df928", "0x8e", "Linux LVM" },
+};
+bool write_type_at(int i, bool mbr, const char **type, const char **name) {
+    for (size_t k = 0; k < sizeof types / sizeof *types; k++) {
+        const char *t = mbr ? types[k].mbr : types[k].guid;
+        if (!t || i--) continue;
+        *type = t;
+        *name = types[k].name;
+        return true;
+    }
+    return false;
+}
+const char *write_type_name(const char *type) {
+    for (size_t k = 0; k < sizeof types / sizeof *types; k++) if ((types[k].guid && !diff_ci(types[k].guid, type)) || !diff_ci(types[k].mbr, type)) return types[k].name;
+    return NULL;
+}
+static bool hex_only(const char *s, size_t n) { return strlen(s) == n && strspn(s, "0123456789abcdefABCDEF") == n; }
+bool write_type_ok(const char *type, bool mbr) {
+    if (mbr) return !strncmp(type, "0x", 2) && hex_only(type + 2, 2) && strcmp(type + 2, "00");
+    if (strlen(type) != 36) return false;
+    for (int i = 0; i < 36; i++) if ((i == 8 || i == 13 || i == 18 || i == 23) ? type[i] != '-' : !strchr("0123456789abcdefABCDEF", type[i])) return false;
+    return true;
+}
+
+void write_ask_edit(WriteAsk *a, WriteOp op, const DiskInfo *d, int part) {
+    write_ask_free(a);
+    a->op = op;
+    a->edit.number = part;
+    a->edit.count = 2;
+    a->edit.mbr = op != WRITE_CLEAR && op != WRITE_LAYOUT && d->style == DISK_MBR;
+    write_target(a, d, true);
+    for (int i = 0; i < d->n_parts; i++) if (part && d->parts[i].number == part) {
+        a->into = part;
+        a->place = d->parts[i].start;
+        a->room = d->parts[i].length;
+        snprintf(a->edit.was.type, sizeof a->edit.was.type, "%s", d->parts[i].type);
+        snprintf(a->edit.was.name, sizeof a->edit.was.name, "%s", d->parts[i].name);
+        snprintf(a->edit.label, sizeof a->edit.label, "%.11s", d->parts[i].label);
+        for (const char *c = a->edit.label; *c; c++) if (*c & 0x80) { a->edit.label[0] = 0; break; }
+        a->edit.now = a->edit.was;
+    }
+}
+
+void write_values_row(WriteAsk *a, const JsonNode *row) {
+    WriteEdit *e = &a->edit;
+    const char *area = json_get_str(row, "area"), *type = json_get_str(row, "type"), *flags = json_get_str(row, "flags"), *name = json_get_str(row, "name");
+    if (!area || strcmp(area, "entry") || (int)json_get_num(row, "n", 0) != e->number || !type || !flags) return;
+    uint64_t f = strtoull(flags, NULL, 0);
+    memset(&e->was, 0, sizeof e->was);
+    snprintf(e->was.type, sizeof e->was.type, "%s", type);
+    snprintf(e->was.name, sizeof e->was.name, "%s", name ? name : "");
+    if (e->mbr) {
+        unsigned long t = strtoul(type, NULL, 0);
+        e->was.active = f == 0x80;
+        e->was.hidden = t == 0x11 || t == 0x14 || t == 0x16 || t == 0x17 || t == 0x1B || t == 0x1C || t == 0x1E;
+    } else {
+        e->was.required = f & 1;
+        e->was.read_only = f >> 60 & 1;
+        e->was.hidden = (f >> 62 & 3) != 0;                 /* hidden, or without a letter */
+    }
+    e->now = e->was;
+    e->known = true;
+}
+
+static bool same_values(const WriteValues *x, const WriteValues *y) {
+    return !diff_ci(x->type, y->type) && !strcmp(x->name, y->name) && x->hidden == y->hidden && x->active == y->active && x->read_only == y->read_only && x->required == y->required;
+}
+/* The number of UTF-16 units, as a GPT has them. */
+static int units(const char *s) {
+    int n = 0;
+    for (; *s; s++) n += (*s & 0xC0) == 0x80 ? 0 : (*s & 0xF8) == 0xF0 ? 2 : 1;
+    return n;
+}
+static bool serial_ok(const char *s) {
+    int n = 0;
+    for (; *s; s++) if (strchr("0123456789abcdefABCDEF", *s)) n++; else if (*s != '-') return false;
+    return n == 0 || n == 8 || n == 16 || n == 32;
+}
+static bool edit_wrong(const WriteAsk *a, char *why, size_t cap) {
+    const WriteEdit *e = &a->edit;
+    why[0] = 0;
+    if (!a->n_targets) snprintf(why, cap, "Select a disk first.");
+    else if (a->op == WRITE_EDIT && e->known && !write_type_ok(e->now.type, e->mbr)) snprintf(why, cap, e->mbr ? "A type looks like 0x07." : "A type has 32 digits in 5 groups.");
+    else if (a->op == WRITE_EDIT && units(e->now.name) > 36) snprintf(why, cap, "The name can have at most 36 characters.");
+    else if (a->op == WRITE_EDIT && e->mbr && e->now.hidden != e->was.hidden && diff_ci(e->now.type, e->was.type)) snprintf(why, cap, "Change the type or hide the partition, not both at once.");
+    else if (a->op == WRITE_EDIT && e->known && !e->new_guid && same_values(&e->was, &e->now)) snprintf(why, cap, "Nothing is different yet.");
+    else if (a->op == WRITE_SERIAL && !serial_ok(e->serial)) snprintf(why, cap, "A serial number has 8, 16 or 32 digits, from 0 to 9 and A to F.");
+    else if (a->op == WRITE_LAYOUT && e->layout == LAYOUT_SAVED && !a->file[0]) snprintf(why, cap, "Choose the file with the layout.");
+    else if (a->op == WRITE_LAYOUT && e->layout == LAYOUT_EQUAL && (e->count < 2 || e->count > (e->mbr ? 4 : 16))) snprintf(why, cap, e->mbr ? "An MBR disk can have 2 to 4 equal partitions." : "Choose 2 to 16 partitions.");
+    return why[0] != 0;
+}
+
 /* ---- the targets --------------------------------------------------------------------------------------------------------------- */
 
 static bool same_disk(const DiskInfo *a, const DiskInfo *b) { return a && b && a->number == b->number && a->size == b->size && !strcmp(a->path, b->path) && !strcmp(a->serial, b->serial); }
@@ -144,7 +249,7 @@ void write_target(WriteAsk *a, const DiskInfo *d, bool on) {
             break;
         }
     } else if (!write_has_target(a, d) && !write_target_no(a, d)) {
-        if (!has_layout(a)) targets_free(a);
+        if (!has_layout(a) && a->op != WRITE_CLEAR && a->op != WRITE_LAYOUT) targets_free(a);
         if (a->n_targets < WRITE_TARGETS && (a->target[a->n_targets] = disk_info_copy(d)) != NULL) a->n_targets++;
     }
     for (int i = 0; i < a->n; i++) a->part[i].want = 0;         /* sizes of another disk */
@@ -283,6 +388,7 @@ static bool say(char *why, size_t cap, const char *fmt, ...) {
 }
 
 bool write_ask_wrong(const WriteAsk *a, char *why, size_t cap) {
+    if (write_is_edit(a->op)) return edit_wrong(a, why, cap);
     int on = 0;
     char z[32];
     why[0] = 0;
@@ -335,8 +441,60 @@ static void add(Buf *b, const char *fmt, ...) {
 }
 static void add_owned(Buf *b, char *s) { if (s) add(b, "%s", s); else b->bad = true; free(s); }
 
+static void add_edit(Buf *b, const WriteAsk *a) {
+    const WriteEdit *e = &a->edit;
+    const WriteValues *x = &e->was, *y = &e->now;
+    if (a->op == WRITE_EDIT) {
+        add(b, ",\"edits\":[{\"number\":%d", e->number);
+        if (diff_ci(x->type, y->type)) add(b, ",\"type\":\"%s\"", y->type);
+        if (!e->mbr && strcmp(x->name, y->name)) { add(b, ",\"name\":"); add_owned(b, image_quote(y->name)); }
+        if (!e->mbr && e->new_guid) add(b, ",\"guid\":\"new\"");
+        if (e->mbr && x->active != y->active) add(b, ",\"active\":%s", y->active ? "true" : "false");
+        if (x->hidden != y->hidden) add(b, ",\"hidden\":%s", y->hidden ? "true" : "false");
+        if (!e->mbr && (x->read_only != y->read_only || x->required != y->required)) {
+            bool ro = x->read_only != y->read_only, rq = x->required != y->required, both;
+            add(b, ",\"attributes\":{\"set\":[");
+            both = ro && y->read_only && rq && y->required;
+            add(b, "%s%s%s],\"clear\":[", ro && y->read_only ? "\"read_only\"" : "", both ? "," : "", rq && y->required ? "\"required\"" : "");
+            both = ro && !y->read_only && rq && !y->required;
+            add(b, "%s%s%s]}", ro && !y->read_only ? "\"read_only\"" : "", both ? "," : "", rq && !y->required ? "\"required\"" : "");
+        }
+        add(b, "}]");
+    } else if (a->op == WRITE_SERIAL) add(b, ",\"number\":%d,\"serial\":\"%s\"", e->number, e->serial[0] ? e->serial : "new");
+    else if (a->op == WRITE_CLEAR) add(b, ",\"style\":\"%s\"", e->none ? "none" : e->mbr ? "mbr" : "gpt");
+    else if (a->op == WRITE_FAT32) {
+        add(b, ",\"number\":%d,\"cluster\":%d,\"full\":%s", e->number, e->cluster, e->full ? "true" : "false");
+        if (e->label[0]) { add(b, ",\"label\":"); add_owned(b, image_quote(e->label)); }
+    } else if (e->layout == LAYOUT_SAVED) { add(b, ",\"from_table\":"); add_owned(b, image_quote(a->file)); }
+    else {
+        const char *fs = e->plain ? "" : ",\"fs\":\"fat32\"";
+        add(b, ",\"style\":\"%s\",\"parts\":[", e->mbr ? "mbr" : "gpt");
+        if (e->layout == LAYOUT_START) add(b, "{\"size\":536870912,\"type\":\"efi\",\"fs\":\"fat32\"},");
+        for (int i = 0; i < (e->layout == LAYOUT_EQUAL ? e->count : 1); i++) {
+            add(b, "%s{\"type\":\"data\"%s", i ? "," : "", fs);
+            if (!e->plain && e->label[0]) {
+                char l[32];
+                if (e->layout == LAYOUT_EQUAL) snprintf(l, sizeof l, "%.9s%d", e->label, i + 1); else snprintf(l, sizeof l, "%s", e->label);
+                add(b, ",\"label\":");
+                add_owned(b, image_quote(l));
+            }
+            add(b, "}");
+        }
+        add(b, "]");
+    }
+}
+
 char *write_ask_json(const WriteAsk *a) {
     Buf b = { 0 };
+    if (write_is_edit(a->op)) {
+        add(&b, "{\"op\":\"%s\",\"targets\":[", write_op_word[a->op]);
+        for (int i = 0; i < a->n_targets; i++) { add(&b, i ? "," : ""); add_owned(&b, disk_ref_json(a->target[i])); }
+        add(&b, "]");
+        add_edit(&b, a);
+        add(&b, "}");
+        if (b.bad) { free(b.s); return NULL; }
+        return b.s;
+    }
     add(&b, "{\"op\":\"%s\",\"source\":{", write_op_word[a->op]);
     if (a->disk) { add(&b, "\"disk\":"); add_owned(&b, disk_ref_json(a->disk)); }
     else if (a->op == WRITE_TABLE) { add(&b, "\"table\":"); add_owned(&b, image_quote(a->file)); }
@@ -371,7 +529,8 @@ char *write_ask_json(const WriteAsk *a) {
 }
 
 DiskInfo *write_after(const WriteAsk *a) {
-    if (!a->n_targets || (!has_layout(a) && !one_part(a))) return NULL;
+    bool whole = a->op == WRITE_CLEAR || a->op == WRITE_LAYOUT;
+    if (!a->n_targets || edits_part(a) || (!has_layout(a) && !one_part(a) && !whole)) return NULL;
     int small = 0;
     for (int i = 1; i < a->n_targets; i++) if (a->target[i]->size < a->target[small]->size) small = i;
     DiskInfo *d = disk_info_copy(a->target[small]);
@@ -435,7 +594,19 @@ bool write_plan_read(WritePlan *p, WriteAsk *a, const JsonNode *done) {
         snprintf(c->fix, sizeof c->fix, "%s", f ? f : "");
         if (c->status == DISK_CHECK_FAIL) p->can_apply = false;
     }
-    for (const JsonNode *x = parts ? parts->child : NULL; x; x = x->next)
+    if (a->op == WRITE_CLEAR || a->op == WRITE_LAYOUT) {          /* the layout that the first disk gets, for its picture */
+        a->n = 0;
+        for (const JsonNode *x = parts ? parts->child : NULL; x && a->n < WRITE_PARTS; x = x->next) {
+            if (num(x, "target") || !num(x, "length")) continue;
+            WritePart *w = &a->part[a->n++];
+            memset(w, 0, sizeof *w);
+            w->number = (int)num(x, "number");
+            w->to = num(x, "start");
+            w->size = num(x, "length");
+            w->on = true;
+            if (!a->edit.plain && a->edit.layout != LAYOUT_SAVED) snprintf(w->fs, sizeof w->fs, "FAT32");
+        }
+    } else for (const JsonNode *x = parts ? parts->child : NULL; x; x = x->next)
         for (int i = 0; i < a->n; i++) if (a->part[i].number == (int)json_get_num(x, "from", -1) && a->part[i].on) {
             if (num(x, "min")) a->part[i].min = num(x, "min");
             if (num(x, "length")) { a->part[i].to = num(x, "start"); a->part[i].size = num(x, "length"); }
@@ -457,6 +628,15 @@ void write_check_text(const WriteCheck *c, char *out, size_t cap) {
         { "size", "The target is too small.", false },
         { "same_ids", "The copy gets the same disk ID as the source. Don't connect both at the same time, or turn on \"New IDs\".", false },
         { "boot", "With new IDs, a system on the copy may not start.", false },
+        { "number", "This partition isn't on the disk anymore. Read the disks again.", false },
+        { "style", "The partition table of this disk can't have this value.", false },
+        { "guid_used", "Another partition has this ID.", false },
+        { "active", "Only a primary partition can be active.", false },
+        { "serial_form", "NTFS needs 16 digits, FAT32 and exFAT need 8, and ext4 needs 32.", false },
+        { "uuid_sums", "This file system uses its number for its own checks. Conqueror can't change it.", false },
+        { "fs", "This file system has no serial number that Conqueror can change.", false },
+        { "cluster", "This cluster size doesn't work here. Choose Automatic.", false },
+        { "count", "There are too many partitions.", false },
     };
     out[0] = 0;
     if (c->status != DISK_CHECK_OK) for (size_t i = 0; i < sizeof t / sizeof *t; i++) if (!t[i].more && !strcmp(c->id, t[i].id)) { snprintf(out, cap, "%s", t[i].text); return; }
@@ -497,6 +677,13 @@ void write_end_text(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap)
         return;
     }
     if (a->op == WRITE_TABLE) { snprintf(out, cap, "The partition table is back."); return; }
+    if (write_is_edit(a->op)) {
+        static const char *const t[] = { "The partition has its new values.", "The drive has its new serial number.", "The disk has no partitions.", "The partitions are ready.", "The drive is ready." };
+        if (e->failed && !e->good) snprintf(out, cap, "%s", e->why);
+        else if (e->good > 1) snprintf(out, cap, "%d disks are ready.%s%s", e->good, e->failed ? " " : "", e->failed ? e->why : "");
+        else snprintf(out, cap, "%s%s%s", a->op == WRITE_LAYOUT && (a->edit.plain || a->edit.layout == LAYOUT_SAVED) ? "The partitions are ready. Format each one before you use it." : t[a->op - WRITE_EDIT], e->failed ? " " : "", e->failed ? e->why : "");
+        return;
+    }
     bool restore = a->op == WRITE_RESTORE || a->op == WRITE_RESTORE_PART;
     const char *what = restore ? "Restored" : "Cloned";
     if (e->failed && !e->good) { snprintf(out, cap, "%s", e->why); return; }

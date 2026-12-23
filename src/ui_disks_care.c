@@ -248,26 +248,32 @@ void dk_care_sheet(bool esc) {
 
 /* ---- the tiles, for the page Tools ----------------------------------------------------------------------------------------------- */
 
+/* One tile of the page. True: the user opens it. why: the reason that it is not possible now, or "". */
+bool dk_tile(BareId id, uint32_t glyph, const char *name, const char *line, const char *why, bool shield, float w) {
+    BareState s = { 0 };
+    char all[500];
+    bool ok = !why[0];
+    snprintf(all, sizeof all, "%s. %s", name, ok ? line : why);
+    bare_row(.id = id, .width = w, .height = 58, .pad = { 0, 12, 0, 14 }, .gap = 13, .align = BARE_CENTER, .radius = L.liquid ? 14.0f : 5.0f, .color = L.field, .border = 1,
+             .border_color = app.high_contrast ? L.edge : BARE_CLEAR, .hover = { .color = ok ? L.hover : L.field }, .focus = { .border_color = L.accent }, .focusable = ok,
+             .cursor = ok ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .animate = L.fast, .a11y = { .role = BARE_ROLE_BUTTON, .label = all, .disabled = !ok }) {
+        s = bare_this();
+        ui_icon(glyph, 17, ok ? L.accent : L.faint);
+        bare_column(.width = BARE_GROW, .gap = 2, .clip = true) {
+            text(name, L.font, ok ? L.text : L.faint, true);
+            text(line, 12, ok ? L.muted : L.faint, false);
+        }
+        if (shield) ui_icon(IC_SHIELD, 12, L.faint);
+    }
+    if (!ok) ui_arc_tip(id, s, why); else if (shield) ui_arc_tip(id, s, T_ASK_RIGHTS);
+    return ok && (s.clicked || (s.focused && (bare_key_pressed(BARE_KEY_ENTER) || bare_key_pressed(BARE_KEY_SPACE))));
+}
+
 void dk_care_tiles(float w, int cols) {
     for (int i = 0; i < countof(cares);) bare_row(.width = BARE_GROW, .gap = 8) for (int k = 0; k < cols && i < countof(cares); k++, i++) {
         const Care *c = &cares[i];
-        BareState s = { 0 };
-        char why[260], all[400];
-        bool ok = possible(c, why, sizeof why), shield = !dk_rights();
-        BareId id = BARE_IDI("dc_tile", (uint32_t)i);
-        snprintf(all, sizeof all, "%s. %s", c->name, why[0] ? why : c->line);
-        bare_row(.id = id, .width = w, .height = 58, .pad = { 0, 12, 0, 14 }, .gap = 13, .align = BARE_CENTER, .radius = L.liquid ? 14.0f : 5.0f, .color = L.field, .border = 1,
-                 .border_color = app.high_contrast ? L.edge : BARE_CLEAR, .hover = { .color = ok ? L.hover : L.field }, .focus = { .border_color = L.accent }, .focusable = ok,
-                 .cursor = ok ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .animate = L.fast, .a11y = { .role = BARE_ROLE_BUTTON, .label = all, .disabled = !ok }) {
-            s = bare_this();
-            ui_icon(c->glyph, 17, ok ? L.accent : L.faint);
-            bare_column(.width = BARE_GROW, .gap = 2, .clip = true) {
-                text(c->name, L.font, ok ? L.text : L.faint, true);
-                text(c->line, 12, ok ? L.muted : L.faint, false);
-            }
-            if (shield) ui_icon(IC_SHIELD, 12, L.faint);
-        }
-        if (!ok) ui_arc_tip(id, s, why); else if (shield) ui_arc_tip(id, s, T_ASK_RIGHTS);
-        if (ok && (s.clicked || (s.focused && (bare_key_pressed(BARE_KEY_ENTER) || bare_key_pressed(BARE_KEY_SPACE))))) dk_care_cmd(c->cmd);
+        char why[260];
+        possible(c, why, sizeof why);
+        if (dk_tile(BARE_IDI("dc_tile", (uint32_t)i), c->glyph, c->name, c->line, why, !dk_rights(), w)) ui_cmd(c->cmd, active_tab());
     }
 }
