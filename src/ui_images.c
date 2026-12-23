@@ -484,7 +484,7 @@ static void job_end(Job *j) {
         }
         case W_ATTACH: { const char *m = json_get_str(o, "mount"); if (m && *m) snprintf(t, sizeof t, "Attached as %s", m); else snprintf(t, sizeof t, "Attached. Its disk is in Disks."); break; }
         case W_DETACH: snprintf(t, sizeof t, "Detached"); break;
-    } else if (j->i.state == DISK_READ_STOPPED) snprintf(t, sizeof t, "Stopped. No file is left.");
+    } else if (j->i.state == DISK_READ_STOPPED) snprintf(t, sizeof t, j->work == W_EXTRACT ? "Stopped. The files copied so far stay in the folder." : "Stopped. No file is left.");
     else snprintf(t, sizeof t, "%s", j->disk ? disk_fail_text(j->i.code, j->i.message) : image_fail_text(j->i.code, j->i.message));
     if (j->done) {
         if (j->i.state == DISK_READ_DONE) recent_put(j->file, true);

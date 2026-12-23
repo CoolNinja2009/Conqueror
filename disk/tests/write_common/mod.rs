@@ -35,6 +35,8 @@ pub struct Disk {
     pub lies: Vec<u64>,
     /// Each write from this call on fails.
     pub fail_from: Option<usize>,
+    /// The first sector of a write that fails is still new on the disk.
+    pub tears: bool,
     /// A write in these ranges fails.
     pub bad_writes: Vec<(u64, u64)>,
     /// A read through the writer in these ranges fails.
@@ -233,6 +235,10 @@ impl WriteDev for Target {
         let calls = self.fake.faults.lock().unwrap().calls;
         let mut d = self.disk.lock().unwrap();
         if d.fail_from.is_some_and(|n| calls >= n) {
+            if d.tears {
+                let n = d.sector as usize;
+                d.data[offset as usize..offset as usize + n].copy_from_slice(&buf[..n]);
+            }
             return Err(io::Error::other("a write fault"));
         }
         d.gone(calls)?;

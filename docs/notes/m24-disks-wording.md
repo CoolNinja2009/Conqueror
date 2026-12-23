@@ -145,7 +145,7 @@ Write "hash", not "checksum" or "digest", for the value of a file. The partition
 | Buttons of an image | Files, Check, Attach, Detach, Convert…, Larger…, Compact, Restore… |
 | A good check | The image is complete, and all its data is right. |
 | A bad check | This image is damaged: 3 of 900 blocks are wrong. |
-| A stop | Stopped. No file is left. |
+| A stop | Stopped. No file is left. A copy of files: Stopped. The files copied so far stay in the folder. |
 
 Say "image" for a file with the content of a disk, and "virtual disk" for a VHD or VHDX that Windows or a virtual PC uses. Say "attach" and "detach", not "mount".
 Say "snapshot", not "shadow copy".
