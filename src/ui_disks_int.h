@@ -80,7 +80,7 @@ void dk_tank(float f, const char *title, const char *line, const char *left);
 
 /* ---- ui_clone.c ---- */
 
-bool dk_clone_cmd(int cmd);                        /* a command that opens its sheet for the selected disk. False: not one of them, or the sheet of ui_disks.c does it */
+bool dk_clone_cmd(int cmd, const char *arg);                        /* a command that opens its sheet for the selected disk. False: not one of them, or the sheet of ui_disks.c does it */
 bool dk_clone_table(const DiskInfo *d, const char *file);      /* a saved partition table goes back to the disk. False: it can't start */
 void dk_clone_image(const ImageInfo *i, const char *password, int part);      /* the restore of an image. part 0: the full disk */
 void dk_clone_sheet(bool esc);
@@ -102,6 +102,14 @@ bool dk_edit_part(int op);                         /* it changes one partition *
 bool dk_edit_can(int cmd, const DiskInfo *d, const DiskPartInfo *p, char *why, size_t cap);
 void dk_edit_body(struct WriteAsk *a, float w);
 void dk_change_tiles(float w, int cols);
+
+/* ---- ui_disks_media.c: an erase, and a stick that starts a PC. The sheet is the one of ui_clone.c too ---- */
+
+int dk_media_op(int cmd);                          /* the WriteOp of a command, -1: none */
+void dk_media_body(struct WriteAsk *a, float w, bool reading, bool *all);
+void dk_media_file(const char *file);              /* the user chose a file: ui_clone.c reads it */
+void dk_media_tiles(float w, int cols);
+void dk_disks_choice(struct WriteAsk *a, bool sticks, bool *all);
 
 /* ---- ui_disks_list.c: the planned changes ---- */
 

@@ -8,7 +8,7 @@
 
 enum { WRITE_PARTS = 128, WRITE_TARGETS = 8 };
 typedef enum WriteOp { WRITE_CLONE = 0, WRITE_CLONE_PART, WRITE_RESTORE, WRITE_RESTORE_PART, WRITE_COMPARE, WRITE_TABLE,
-    WRITE_EDIT, WRITE_SERIAL, WRITE_CLEAR, WRITE_LAYOUT, WRITE_FAT32, WRITE_OPS } WriteOp;
+    WRITE_EDIT, WRITE_SERIAL, WRITE_CLEAR, WRITE_LAYOUT, WRITE_FAT32, WRITE_ERASE, WRITE_MEDIA, WRITE_OPS } WriteOp;
 extern const char *const write_op_word[WRITE_OPS];
 
 typedef struct WritePart {
@@ -40,6 +40,25 @@ typedef struct WriteEdit {
     bool full;
 } WriteEdit;
 
+/* The erase of a disk, of a partition, or of the space without a partition. The ways from ERASE_OWN on are commands and keys, not overwrites. */
+typedef enum EraseWhat { ERASE_DISK = 0, ERASE_PART, ERASE_GAPS } EraseWhat;
+typedef enum EraseHow { ERASE_ZEROS = 0, ERASE_RANDOM, ERASE_TEST, ERASE_OWN, ERASE_BITLOCKER, ERASE_LUKS, ERASE_HOWS } EraseHow;
+typedef enum EraseCheck { ERASE_NO_CHECK = 0, ERASE_SAMPLES, ERASE_ALL } EraseCheck;
+typedef struct WriteErase { EraseWhat what; EraseHow how; int passes; EraseCheck check; } WriteErase;
+
+/* A stick that starts a PC, from a file. info comes from the read `media_info`. */
+typedef enum MediaKind { MEDIA_OTHER = 0, MEDIA_WINDOWS, MEDIA_LINUX, MEDIA_PI } MediaKind;
+typedef struct MediaInfo { MediaKind kind; char name[128], version[64], arch[32], label[40], persist[16], sum[65]; uint64_t size; bool uefi, bios, secure, hybrid, split; } MediaInfo;
+typedef struct WriteMedia {
+    MediaInfo info;
+    bool known;
+    char label[16], sum[72];           /* sum: the SHA-256 that the file must have, "": none */
+    bool mbr, files;                   /* files: copy the files of a Linux image in place of its bytes */
+    int keep_gb;                       /* Linux: the partition for the files of the user */
+    char host[64], user[33], password[128], ssid[33], psk[64], country[3];
+    bool ssh;
+} WriteMedia;
+
 typedef struct WriteAsk {
     WriteOp op;
     DiskInfo *disk;                /* the source, or NULL: */
@@ -59,6 +78,8 @@ typedef struct WriteAsk {
     bool all, clean, new_ids, no_check, delta, skip_bad, eject;
     ImageSnap snap[32]; int n_snap;
     WriteEdit edit;
+    WriteErase erase;
+    WriteMedia media;
 } WriteAsk;
 
 void write_ask_init(WriteAsk *a, WriteOp op);
@@ -68,6 +89,9 @@ void write_ask_table(WriteAsk *a, const char *file, const DiskInfo *d);  /* a sa
 bool write_ask_image(WriteAsk *a, const ImageInfo *i, const char *password, int part);
 bool write_is_edit(WriteOp op);                                        /* it has no source */
 void write_ask_edit(WriteAsk *a, WriteOp op, const DiskInfo *d, int part);
+void write_ask_media(WriteAsk *a, const char *file);
+bool write_media_info(WriteMedia *m, const JsonNode *done);              /* the end of the read `media_info` */
+bool write_one_part(const WriteAsk *a);                                /* the job is about one partition of its target */
 void write_values_row(WriteAsk *a, const JsonNode *row);               /* a row of the read `table` (docs/notes/disks-read-protocol.md) */
 const char *write_type_name(const char *type);                         /* NULL: a type that the user does not see often */
 /* The types that the sheet offers for this style. i from 0. False: there are no more. */
@@ -100,7 +124,7 @@ typedef struct WritePlan {
 bool write_plan_read(WritePlan *p, WriteAsk *a, const JsonNode *done); /* it also puts the places and the limits of the plan into a */
 void write_check_text(const WriteCheck *c, char *out, size_t cap);     /* one sentence for the user */
 
-typedef struct WriteEnd { uint64_t written, bad, different, seconds; bool checked, same; int good, failed, start_left; char why[300]; } WriteEnd;   /* start_left: start files that still have the old IDs */
+typedef struct WriteEnd { uint64_t written, bad, different, seconds; bool checked, same, purge; int good, failed, start_left; char why[300]; } WriteEnd;   /* start_left: start files that still have the old IDs */
 void write_end_read(WriteEnd *e, const WriteAsk *a, const JsonNode *done);
 void write_end_text(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap);
 const char *write_fail_text(const char *code, const char *message);

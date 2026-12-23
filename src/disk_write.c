@@ -12,11 +12,18 @@
 #define MIB 1048576ull
 #define DOT "  \xC2\xB7  "
 
-const char *const write_op_word[WRITE_OPS] = { "clone", "clone_part", "restore", "restore_part", "compare", "table_write", "edit", "serial", "clear", "layout", "format_fat32" };
+const char *const write_op_word[WRITE_OPS] = { "clone", "clone_part", "restore", "restore_part", "compare", "table_write", "edit", "serial", "clear", "layout", "format_fat32", "erase", "media_raw" };
 
 static uint64_t up(uint64_t v) { return (v + MIB - 1) / MIB * MIB; }
 static uint64_t down(uint64_t v) { return v / MIB * MIB; }
-static bool one_part(const WriteAsk *a) { return a->op == WRITE_CLONE_PART || a->op == WRITE_RESTORE_PART || a->op == WRITE_EDIT || a->op == WRITE_SERIAL || a->op == WRITE_FAT32; }
+static bool one_part(const WriteAsk *a) {
+    return a->op == WRITE_CLONE_PART || a->op == WRITE_RESTORE_PART || a->op == WRITE_EDIT || a->op == WRITE_SERIAL || a->op == WRITE_FAT32 ||
+           (a->op == WRITE_ERASE && a->erase.what == ERASE_PART);
+}
+bool write_one_part(const WriteAsk *a) { return one_part(a); }
+static bool many(const WriteAsk *a) {                                          /* more than one target at the same time */
+    return a->op == WRITE_CLONE || a->op == WRITE_RESTORE || a->op == WRITE_CLEAR || a->op == WRITE_LAYOUT || a->op == WRITE_MEDIA || (a->op == WRITE_ERASE && a->erase.what == ERASE_DISK);
+}
 static bool has_layout(const WriteAsk *a) { return a->op == WRITE_CLONE || a->op == WRITE_RESTORE; }
 static bool is_fs(const char *fs, const char *name) { return u8_starts_with_ci(fs, name) && strlen(fs) == strlen(name); }
 
@@ -44,7 +51,7 @@ static void targets_free(WriteAsk *a) {
 void write_ask_free(WriteAsk *a) {
     targets_free(a);
     disk_info_free(a->disk);
-    memset(a, 0, sizeof *a);
+    memset(a, 0, sizeof *a);                                   /* also the passwords */
 }
 
 static void part_add(WriteAsk *a, int number, uint64_t start, uint64_t length, uint64_t used, const char *fs, const char *label, const char *mount, bool on) {
@@ -155,6 +162,7 @@ void write_ask_edit(WriteAsk *a, WriteOp op, const DiskInfo *d, int part) {
     a->op = op;
     a->edit.number = part;
     a->edit.count = 2;
+    a->erase = (WriteErase){ part ? ERASE_PART : ERASE_DISK, ERASE_ZEROS, 1, ERASE_SAMPLES };
     a->edit.mbr = op != WRITE_CLEAR && op != WRITE_LAYOUT && d->style == DISK_MBR;
     write_target(a, d, true);
     for (int i = 0; i < d->n_parts; i++) if (part && d->parts[i].number == part) {
@@ -167,6 +175,71 @@ void write_ask_edit(WriteAsk *a, WriteOp op, const DiskInfo *d, int part) {
         for (const char *c = a->edit.label; *c; c++) if (*c & 0x80) { a->edit.label[0] = 0; break; }
         a->edit.now = a->edit.was;
     }
+}
+
+void write_ask_media(WriteAsk *a, const char *file) {
+    write_ask_free(a);
+    a->op = WRITE_MEDIA;
+    snprintf(a->file, sizeof a->file, "%s", file);
+    snprintf(a->media.host, sizeof a->media.host, "raspberrypi");
+}
+static void copy_str(char *out, size_t cap, const JsonNode *o, const char *key) { const char *s = json_get_str(o, key); snprintf(out, cap, "%s", s ? s : ""); }
+static bool is_true(const JsonNode *o, const char *key) { const JsonNode *x = json_get(o, key); return x && x->type == JSON_TRUE; }
+bool write_media_info(WriteMedia *m, const JsonNode *done) {
+    MediaInfo *i = &m->info;
+    const char *k = json_get_str(done, "kind");
+    memset(i, 0, sizeof *i);
+    if (!k) return false;
+    i->kind = !strcmp(k, "windows") ? MEDIA_WINDOWS : !strcmp(k, "linux") ? MEDIA_LINUX : !strcmp(k, "pi") ? MEDIA_PI : MEDIA_OTHER;
+    copy_str(i->name, sizeof i->name, done, "name");
+    copy_str(i->version, sizeof i->version, done, "version");
+    copy_str(i->arch, sizeof i->arch, done, "arch");
+    copy_str(i->label, sizeof i->label, done, "label");
+    copy_str(i->persist, sizeof i->persist, done, "persist");
+    copy_str(i->sum, sizeof i->sum, done, "sum");
+    i->size = (uint64_t)json_get_num(done, "size", 0);
+    i->uefi = is_true(done, "uefi");
+    i->bios = is_true(done, "bios");
+    i->secure = is_true(done, "secure");
+    i->hybrid = is_true(done, "hybrid");
+    i->split = is_true(done, "needs_split");
+    int n = 0;                                                 /* FAT32: 11 characters, and only simple ones */
+    for (const char *c = i->label; *c && n < 11; c++) if ((*c >= '0' && *c <= '9') || (*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || *c == '_' || *c == '-') m->label[n++] = *c;
+    m->label[n] = 0;
+    m->files = i->kind == MEDIA_LINUX && !i->hybrid;
+    if (!m->sum[0]) snprintf(m->sum, sizeof m->sum, "%s", i->sum);
+    return m->known = true;
+}
+/* The SHA-256 as a page shows it can have spaces and a name after it. */
+static bool sum_ok(const char *s) { return strspn(s, "0123456789abcdefABCDEF") == 64 && !s[64]; }
+static bool host_ok(const char *s) {
+    size_t n = strlen(s);
+    return n > 0 && n < 64 && strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") == n && s[0] != '-' && s[n - 1] != '-';
+}
+static bool user_ok(const char *s) {
+    size_t n = strlen(s);
+    return n > 0 && n < 33 && s[0] >= 'a' && s[0] <= 'z' && strspn(s, "abcdefghijklmnopqrstuvwxyz0123456789_-") == n && strcmp(s, "root");
+}
+static bool media_wrong(const WriteAsk *a, char *why, size_t cap) {
+    const WriteMedia *m = &a->media;
+    bool raw = m->info.kind != MEDIA_WINDOWS && !m->files;
+    if (!a->file[0]) snprintf(why, cap, "Choose a file first.");
+    else if (!m->known) snprintf(why, cap, "Conqueror reads the file first.");
+    else if (m->sum[0] && !sum_ok(m->sum)) snprintf(why, cap, "A SHA-256 has 64 digits, from 0 to 9 and A to F.");
+    else if (m->info.kind == MEDIA_PI && !host_ok(m->host)) snprintf(why, cap, "The name of the device can have letters, digits and hyphens.");
+    else if (m->info.kind == MEDIA_PI && (m->user[0] || m->password[0]) && !user_ok(m->user)) snprintf(why, cap, "A user name has small letters and digits, and starts with a letter.");
+    else if (m->info.kind == MEDIA_PI && m->user[0] && !m->password[0]) snprintf(why, cap, "Give the user a password.");
+    else if (m->info.kind == MEDIA_PI && m->ssid[0] && m->psk[0] && strlen(m->psk) < 8) snprintf(why, cap, "A Wi-Fi password has at least 8 characters.");
+    else if (m->info.kind == MEDIA_PI && m->ssid[0] && strlen(m->country) != 2) snprintf(why, cap, "Wi-Fi needs the two letters of your country, for example US.");
+    else if (!a->n_targets) snprintf(why, cap, "Choose a stick.");
+    else for (int i = 0; i < a->n_targets; i++) if (a->target[i]->size < m->info.size + (raw ? (uint64_t)m->keep_gb << 30 : m->info.size / 50 + 64 * MIB)) {
+        char t[160], z[32];
+        disk_title(a->target[i], t, sizeof t);
+        disk_size_text(m->info.size + ((uint64_t)m->keep_gb << 30), z, sizeof z);
+        snprintf(why, cap, "%s is too small. This needs %s.", t, z);
+        break;
+    }
+    return why[0] != 0;
 }
 
 void write_values_row(WriteAsk *a, const JsonNode *row) {
@@ -208,7 +281,9 @@ static bool serial_ok(const char *s) {
 static bool edit_wrong(const WriteAsk *a, char *why, size_t cap) {
     const WriteEdit *e = &a->edit;
     why[0] = 0;
+    if (a->op == WRITE_MEDIA) return media_wrong(a, why, cap);
     if (!a->n_targets) snprintf(why, cap, "Select a disk first.");
+    else if (a->op == WRITE_ERASE && a->erase.what == ERASE_PART && !a->into) snprintf(why, cap, "Choose a partition.");
     else if (a->op == WRITE_EDIT && e->known && !write_type_ok(e->now.type, e->mbr)) snprintf(why, cap, e->mbr ? "A type looks like 0x07." : "A type has 32 digits in 5 groups.");
     else if (a->op == WRITE_EDIT && units(e->now.name) > 36) snprintf(why, cap, "The name can have at most 36 characters.");
     else if (a->op == WRITE_EDIT && e->mbr && e->now.hidden != e->was.hidden && diff_ci(e->now.type, e->was.type)) snprintf(why, cap, "Change the type or hide the partition, not both at once.");
@@ -250,7 +325,7 @@ void write_target(WriteAsk *a, const DiskInfo *d, bool on) {
             break;
         }
     } else if (!write_has_target(a, d) && !write_target_no(a, d)) {
-        if (!has_layout(a) && a->op != WRITE_CLEAR && a->op != WRITE_LAYOUT) targets_free(a);
+        if (!many(a)) targets_free(a);
         if (a->n_targets < WRITE_TARGETS && (a->target[a->n_targets] = disk_info_copy(d)) != NULL) a->n_targets++;
     }
     for (int i = 0; i < a->n; i++) a->part[i].want = 0;         /* sizes of another disk */
@@ -442,7 +517,37 @@ static void add(Buf *b, const char *fmt, ...) {
 }
 static void add_owned(Buf *b, char *s) { if (s) add(b, "%s", s); else b->bad = true; free(s); }
 
+static void add_text(Buf *b, const char *key, const char *s) { if (s[0]) { add(b, ",\"%s\":", key); add_owned(b, image_quote(s)); } }
+static void add_erase(Buf *b, const WriteAsk *a) {
+    static const char *const how[ERASE_HOWS] = { "zeros", "random", "test", "auto", "bitlocker_key", "luks_key" }, *const what[] = { "disk", "partition", "gaps" }, *const check[] = { "none", "sample", "full" };
+    const WriteErase *e = &a->erase;
+    add(b, ",\"what\":\"%s\",\"method\":\"%s\"", what[e->what], how[e->how]);
+    if (e->how < ERASE_OWN) add(b, ",\"passes\":%d,\"verify\":\"%s\"", e->how == ERASE_TEST ? 1 : e->passes, check[e->how == ERASE_TEST ? ERASE_ALL : e->check]);
+    if (e->what == ERASE_PART) add(b, ",\"number\":%d,\"start\":%llu", a->into, (unsigned long long)a->place);
+}
+static void add_media(Buf *b, const WriteAsk *a) {
+    const WriteMedia *m = &a->media;
+    add_text(b, "file", a->file);
+    if (m->info.kind == MEDIA_WINDOWS || m->files) add_text(b, "label", m->label);
+    if (m->info.kind == MEDIA_WINDOWS) add(b, ",\"scheme\":\"%s\"", m->mbr ? "mbr" : "gpt");
+    else if (m->info.kind == MEDIA_LINUX && !m->files && m->keep_gb) { add(b, ",\"persist\":%llu", (unsigned long long)m->keep_gb << 30); add_text(b, "kind", m->info.persist); }
+    else if (m->info.kind == MEDIA_PI) {
+        add_text(b, "host", m->host);
+        if (m->user[0]) { add_text(b, "user", m->user); add_text(b, "password", m->password); }
+        if (m->ssid[0]) { add_text(b, "ssid", m->ssid); add_text(b, "psk", m->psk); add_text(b, "country", m->country); }
+        add(b, ",\"ssh\":%s", m->ssh ? "true" : "false");
+    }
+    add_text(b, "sha256", m->sum);
+}
+static const char *op_word(const WriteAsk *a) {
+    const WriteMedia *m = &a->media;
+    if (a->op == WRITE_ERASE && a->erase.how >= ERASE_OWN) return "purge";
+    if (a->op != WRITE_MEDIA) return write_op_word[a->op];
+    return m->info.kind == MEDIA_WINDOWS ? "media_windows" : m->info.kind == MEDIA_PI ? "media_pi" : m->files ? "media_files" : m->info.kind == MEDIA_LINUX && m->keep_gb ? "media_linux" : "media_raw";
+}
 static void add_edit(Buf *b, const WriteAsk *a) {
+    if (a->op == WRITE_ERASE) { add_erase(b, a); return; }
+    if (a->op == WRITE_MEDIA) { add_media(b, a); return; }
     const WriteEdit *e = &a->edit;
     const WriteValues *x = &e->was, *y = &e->now;
     if (a->op == WRITE_EDIT) {
@@ -488,12 +593,12 @@ static void add_edit(Buf *b, const WriteAsk *a) {
 char *write_ask_json(const WriteAsk *a) {
     Buf b = { 0 };
     if (write_is_edit(a->op)) {
-        add(&b, "{\"op\":\"%s\",\"targets\":[", write_op_word[a->op]);
+        add(&b, "{\"op\":\"%s\",\"targets\":[", op_word(a));
         for (int i = 0; i < a->n_targets; i++) { add(&b, i ? "," : ""); add_owned(&b, disk_ref_json(a->target[i])); }
         add(&b, "]");
         add_edit(&b, a);
         add(&b, "}");
-        if (b.bad) { free(b.s); return NULL; }
+        if (b.bad) { if (b.s) memset(b.s, 0, b.n); free(b.s); return NULL; }
         return b.s;
     }
     add(&b, "{\"op\":\"%s\",\"source\":{", write_op_word[a->op]);
@@ -530,8 +635,8 @@ char *write_ask_json(const WriteAsk *a) {
 }
 
 DiskInfo *write_after(const WriteAsk *a) {
-    bool whole = a->op == WRITE_CLEAR || a->op == WRITE_LAYOUT;
-    if (!a->n_targets || edits_part(a) || (!has_layout(a) && !one_part(a) && !whole)) return NULL;
+    bool erased = a->op == WRITE_ERASE && a->erase.what == ERASE_DISK, whole = a->op == WRITE_CLEAR || a->op == WRITE_LAYOUT || erased;
+    if (!a->n_targets || edits_part(a) || (a->op == WRITE_ERASE && !erased) || (!has_layout(a) && !one_part(a) && !whole)) return NULL;
     int small = 0;
     for (int i = 1; i < a->n_targets; i++) if (a->target[i]->size < a->target[small]->size) small = i;
     DiskInfo *d = disk_info_copy(a->target[small]);
@@ -562,6 +667,7 @@ DiskInfo *write_after(const WriteAsk *a) {
     d->parts = now;
     d->n_parts = n;
     if (has_layout(a)) d->style = a->style;
+    if (erased) d->style = DISK_BLANK;
     return d;
 }
 
@@ -652,6 +758,7 @@ void write_end_read(WriteEnd *e, const WriteAsk *a, const JsonNode *done) {
     e->seconds = num(done, "seconds");
     e->written = num(o, "written");
     e->checked = yes(o, "checked");
+    e->purge = json_get_str(o, "level") && !strcmp(json_get_str(o, "level"), "purge");
     e->same = yes(o, "same");
     e->different = num(o, "different");
     for (const JsonNode *x = bad ? bad->child : NULL; x; x = x->next) e->bad += num(x, "length");
@@ -668,6 +775,22 @@ void write_end_read(WriteEnd *e, const WriteAsk *a, const JsonNode *done) {
     }
 }
 
+static void erase_end(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap) {
+    char z[32];
+    if (e->failed && !e->good) { snprintf(out, cap, "%s", e->why); return; }
+    if (a->erase.what == ERASE_GAPS) snprintf(out, cap, "The unallocated space is erased");
+    else if (a->erase.what == ERASE_PART) snprintf(out, cap, "The partition is erased");
+    else if (e->good > 1) snprintf(out, cap, "%d disks are erased", e->good);
+    else snprintf(out, cap, "The disk is erased");
+    size_t n = strlen(out);
+    n += (size_t)snprintf(out + n, cap - n, e->checked ? " and checked." : ".");
+    if (e->bad) {
+        disk_size_text(e->bad, z, sizeof z);
+        n += (size_t)snprintf(out + n, cap - n, " %s couldn't be written, so old data can still be there.", z);
+    }
+    if (e->failed && n < cap) snprintf(out + n, cap - n, " %s", e->why);
+}
+
 void write_end_text(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap) {
     char z[32], line[500];
     disk_size_text(e->written, z, sizeof z);
@@ -679,7 +802,16 @@ void write_end_text(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap)
     }
     if (a->op == WRITE_TABLE) { snprintf(out, cap, "The partition table is back."); return; }
     if (write_is_edit(a->op)) {
-        static const char *const t[] = { "The partition has its new values.", "The drive has its new serial number.", "The disk has no partitions.", "The partitions are ready.", "The drive is ready." };
+        static const char *const t[] = { "The partition has its new values.", "The drive has its new serial number.", "The disk has no partitions.", "The partitions are ready.", "The drive is ready.", "", "" };
+        if (a->op == WRITE_ERASE) { erase_end(e, a, out, cap); return; }
+        if (a->op == WRITE_MEDIA && e->good) {
+            bool pi = a->media.info.kind == MEDIA_PI;
+            if (e->good > 1) snprintf(out, cap, "%d %s are ready and checked.", e->good, pi ? "cards" : "sticks");
+            else snprintf(out, cap, pi ? "The card is ready and checked. Put it in the Raspberry Pi." : "The stick is ready and checked. To start from it, open the boot menu of the PC.");
+            size_t n = strlen(out);
+            if (e->failed) snprintf(out + n, cap - n, " %s", e->why);
+            return;
+        }
         if (e->failed && !e->good) snprintf(out, cap, "%s", e->why);
         else if (e->good > 1) snprintf(out, cap, "%d disks are ready.%s%s", e->good, e->failed ? " " : "", e->failed ? e->why : "");
         else snprintf(out, cap, "%s%s%s", a->op == WRITE_LAYOUT && (a->edit.plain || a->edit.layout == LAYOUT_SAVED) ? "The partitions are ready. Format each one before you use it." : t[a->op - WRITE_EDIT], e->failed ? " " : "", e->failed ? e->why : "");

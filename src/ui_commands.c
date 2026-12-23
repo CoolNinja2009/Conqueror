@@ -645,6 +645,10 @@ static const CmdDef table[] = {
       "Removes all partitions of one or more disks.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_LAYOUT, "disks", "layout", "New layout for disks",
       "Makes the same new partitions on one or more disks.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_ERASE, "disks", "erase", "Erase a disk\xE2\x80\xA6",
+      "Overwrites a disk, a partition or free space, and checks it.", "", IC_DELETE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_STICK, "disks", "stick", "Start stick\xE2\x80\xA6",
+      "Makes a stick that starts a PC from an ISO file or an image.", "", IC_DRIVE, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
     { UC_DISKS_MOVE, "disks", "move", "Move a partition",
       "Moves a partition to the free space next to it.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_SPLIT, "disks", "split", "Split a partition",
@@ -1355,7 +1359,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DISKS_SECTOR: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
     case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_PLANNED:
     case UC_DISKS_TRIM: case UC_DISKS_STATE: case UC_DISKS_FOLDER: case UC_DISKS_LEVELS: case UC_DISKS_PARK: case UC_DISKS_VALUES_EDIT: case UC_DISKS_SERIAL: case UC_DISKS_FAT32:
-    case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: {
+    case UC_DISKS_ERASE: case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: {
         char drive[ADDR_MAX * 3] = "";
         if (paths && n == 1) u8_from_w(drive, sizeof drive, paths[0], -1);
         else if (argc > 0) snprintf(drive, sizeof drive, "%s", argv[0]);
@@ -1380,6 +1384,13 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     }
     case UC_DISKS_VDISK: ui_image_cmd(id, NULL); break;
+    case UC_DISKS_STICK: {
+        wchar_t wf[ADDR_MAX];
+        bool some = ((paths && n) || argc > 0) && one_folder(t, paths, n, argv, argc, wf);
+        if (some && rpath_is_remote(wf)) { app_toast("Copy these files to this PC first."); ok = false; break; }
+        ok = ui_disks_stick(t, some ? wf : NULL);
+        break;
+    }
     case UC_DISKS_IMAGE_OPEN: case UC_DISKS_ISO: {
         wchar_t wf[ADDR_MAX];
         bool some = ((paths && n) || argc > 0) && one_folder(t, paths, n, argv, argc, wf);

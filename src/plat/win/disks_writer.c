@@ -341,30 +341,40 @@ static bool place(const JsonNode *o, Plan *p, WdErr *e) {
 
 /* A change without a source: `edit`, `serial`, `clear`, `layout` and `format_fat32`. 0: another operation. -1: *e. */
 static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
-    static const struct { const char *op; bool part; const char *known[7]; int n; } all[] = {
+    static const struct { const char *op; bool part; const char *known[12]; int n; } all[] = {
         { "edit", true, { "op", "targets", "edits" }, 3 }, { "serial", true, { "op", "targets", "number", "start", "serial" }, 5 }, { "clear", false, { "op", "targets", "style" }, 3 },
         { "layout", false, { "op", "targets", "style", "parts", "from_table" }, 5 }, { "format_fat32", true, { "op", "targets", "number", "start", "label", "cluster", "full" }, 7 },
+        { "erase", false, { "op", "targets", "what", "method", "passes", "verify", "number", "start" }, 8 }, { "purge", false, { "op", "targets", "what", "method", "number", "start" }, 6 },
+        { "media_raw", false, { "op", "targets", "file", "sha256" }, 4 }, { "media_files", false, { "op", "targets", "file", "sha256", "label" }, 5 },
+        { "media_windows", false, { "op", "targets", "file", "sha256", "label", "scheme" }, 6 }, { "media_linux", false, { "op", "targets", "file", "sha256", "persist", "kind" }, 6 },
+        { "media_pi", false, { "op", "targets", "file", "sha256", "host", "user", "password", "ssid", "psk", "country", "ssh" }, 11 },
     };
     const char *op = json_get_str(a, "op");
     const JsonNode *t = json_get(a, "targets");
+    const int count = (int)(sizeof all / sizeof *all);
     int k = 0;
-    while (k < 5 && (!op || strcmp(op, all[k].op))) k++;
-    if (k == 5) return 0;
+    while (k < count && (!op || strcmp(op, all[k].op))) k++;
+    if (k == count) return 0;
     if (!only(a, all[k].known, all[k].n, e)) return -1;
-    if (!t || t->type != JSON_ARRAY || t->count < 1 || t->count > (all[k].part ? 1 : TARGETS)) { wd_fail(e, "protocol", "The request has no targets, or too many."); return -1; }
+    const char *what = json_get_str(a, "what");
+    bool erase = k == 5 || k == 6, part = all[k].part || (erase && what && !strcmp(what, "partition"));
+    if (!t || t->type != JSON_ARRAY || t->count < 1 || t->count > (part || (erase && what && strcmp(what, "disk")) ? 1 : TARGETS)) { wd_fail(e, "protocol", "The request has no targets, or too many."); return -1; }
     for (const JsonNode *x = t->child; x; x = x->next) if (!ref_ok(x, &p->target_ref[p->n++], e)) return -1;
     p->image = p->change = true;
-    p->one_part = all[k].part;
+    p->one_part = part || (erase && what && !strcmp(what, "gaps"));      /* the disk keeps its other partitions */
+    if (erase && !part && (json_get(a, "number") || json_get(a, "start"))) { wd_fail(e, "protocol", "Only the erase of a partition has a number."); return -1; }
+    if (k > 6 && !full_path(json_get_str(a, "file"))) { wd_fail(e, "protocol", "The file needs a full path."); return -1; }
     if (k == 0) {
         const JsonNode *l = json_get(a, "edits");
         for (const JsonNode *x = l && l->type == JSON_ARRAY ? l->child : NULL; x; x = x->next) if (!place(x, p, e)) return -1;
         if (!p->n_places) { wd_fail(e, "protocol", "The request has no partition."); return -1; }
-    } else if (all[k].part && !place(a, p, e)) return -1;
+    } else if (part && !place(a, p, e)) return -1;
     for (int i = 2; i < all[k].n; i++) {
         const JsonNode *x = json_get(a, all[k].known[i]);
         if (!x) continue;
         wd_put(rest, ",\"%s\":", all[k].known[i]);
         if (!strcmp(all[k].known[i], "from_table")) { if (!table_text(json_str(x), rest, e)) return -1; }
+        else if (!strcmp(all[k].known[i], "file")) wd_str(rest, json_str(x), 32768);
         else if (!copy_json(rest, x, 0)) { wd_fail(e, "protocol", "The request isn't valid."); return -1; }
     }
     return 1;

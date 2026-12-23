@@ -1192,7 +1192,21 @@ TEST(session_writer_change) {
     CHECK(has(ask(CHANGE("12", "format_fat32", T_USED, ",\"number\":2,\"start\":1048576"), 12), "\"code\":\"identity\""));
     CHECK(has(ask(CHANGE("13", "edit", T_USED, ",\"edits\":[]"), 13), "\"code\":\"protocol\""));
     CHECK(has(ask(CHANGE("14", "format_fat32", T_USED, ",\"number\":1,\"start\":1048576,\"label\":\"X\""), 14), "\"can_apply\":true"));
+    /* erases and start media */
+    CHECK(has(ask(CHANGE("20", "erase", T_USED, ",\"what\":\"disk\",\"method\":\"zeros\",\"passes\":1,\"verify\":\"sample\""), 20), "\"can_apply\":true"));
+    CHECK(has(text_file(L"writer.log"), "}],\"what\":\"disk\",\"method\":\"zeros\",\"passes\":1,\"verify\":\"sample\"}"));
+    CHECK(has(ask(CHANGE("21", "erase", T_USED, ",\"what\":\"partition\",\"method\":\"zeros\",\"passes\":1,\"verify\":\"none\",\"number\":1"), 21), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("22", "erase", T_USED, ",\"what\":\"partition\",\"method\":\"zeros\",\"passes\":1,\"verify\":\"none\",\"number\":1,\"start\":2097152"), 22), "\"code\":\"identity\""));
+    CHECK(has(ask(CHANGE("23", "erase", T_USED, ",\"what\":\"disk\",\"method\":\"zeros\",\"passes\":1,\"verify\":\"none\",\"number\":1,\"start\":1048576"), 23), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("24", "erase", T_USED "," W_REF, ",\"what\":\"gaps\",\"method\":\"zeros\",\"passes\":1,\"verify\":\"none\""), 24), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("25", "purge", T_USED, ",\"what\":\"disk\",\"method\":\"auto\",\"passes\":1"), 25), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("26", "media_windows", T_USED, ",\"file\":\"C:\\\\i\\\\w.iso\",\"label\":\"WIN\",\"scheme\":\"gpt\""), 26), "\"can_apply\":true"));
+    CHECK(has(text_file(L"writer.log"), "\"op\":\"media_windows\"") && has(text_file(L"writer.log"), "}],\"file\":\"C:\\\\i\\\\w.iso\",\"label\":\"WIN\",\"scheme\":\"gpt\"}"));
+    CHECK(has(ask(CHANGE("27", "media_raw", T_USED, ",\"file\":\"w.iso\""), 27), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("28", "media_raw", T_USED, ",\"file\":\"\\\\\\\\.\\\\PhysicalDrive0\""), 28), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("29", "media_pi", T_USED, ",\"file\":\"C:\\\\i\\\\p.img\",\"root\":true"), 29), "\"code\":\"protocol\""));
     put(L"disks.json", "{\"disks\":[" F_GPT("SN1", "true") "]}");
+    CHECK(has(ask(CHANGE("30", "erase", W_REF, ",\"what\":\"disk\",\"method\":\"zeros\",\"passes\":1,\"verify\":\"none\""), 30), "\"code\":\"check\""));      /* the running Windows */
     CHECK(has(ask(CHANGE("10", "edit", W_REF, EDITS), 10), "\"code\":\"check\""));
     end();
 }

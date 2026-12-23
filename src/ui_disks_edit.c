@@ -125,23 +125,7 @@ static void style_chips(WriteAsk *a, bool with_none) {
     }
 }
 
-/* The disks of a clear and a layout: one or more. */
-static void disks_body(WriteAsk *a) {
-    const DiskList *l = dk_list();
-    head("Disks");
-    bare_column(.width = BARE_GROW, .gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Disks" }) for (int i = 0; l && i < l->count; i++) {
-        const DiskInfo *d = &l->disks[i];
-        char name[200], note[200], z[40];
-        const char *no = write_target_no(a, d);
-        bool on = write_has_target(a, d), free = on || (!no && a->n_targets < WRITE_TARGETS);
-        disk_title(d, name, sizeof name);
-        disk_size_text(d->size, z, sizeof z);
-        snprintf(note, sizeof note, "%s", z);
-        snprintf(z, sizeof z, d->n_parts == 1 ? "1 partition" : d->n_parts ? "%d partitions" : "Empty", d->n_parts);
-        dk_join(note, sizeof note, no ? no : z);
-        if (dk_choice(BARE_IDI("de_disk", (uint32_t)i), IC_DRIVE, name, note, on, free)) write_target(a, d, !on);
-    }
-}
+static void disks_body(WriteAsk *a) { head("Disks"); dk_disks_choice(a, false, NULL); }
 
 static void layout_body(WriteAsk *a) {
     static const struct { const char *name, *line; } t[LAYOUTS] = {

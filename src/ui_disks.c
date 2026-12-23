@@ -2592,7 +2592,7 @@ static bool cmd_run(int cmd) {
     if (cmd == UC_DISKS_IMAGES) { dk_page(DK_IMAGES); return true; }
     if (cmd == UC_DISKS_IMAGE) { ui_image_cmd(cmd, NULL); return true; }
     if (planned(disk_now()) && (cmd == UC_DISKS_CLONE_PART || cmd == UC_DISKS_COMPARE || cmd == UC_DISKS_CLONE || dk_edit_op(cmd) >= 0)) { app_toast("This disk has planned changes. Run them or clear the list first."); return true; }
-    if (dk_clone_cmd(cmd)) return true;
+    if (dk_clone_cmd(cmd, U.want_file[0] ? U.want_file : NULL)) return true;
     if (dk_is_tool(cmd)) return dk_tool_cmd(cmd, U.want_file[0] ? U.want_file : NULL);
     if (dk_is_care(cmd)) return dk_care_cmd(cmd);
     if (cmd == UC_DISKS_PLANNED) { dk_page(DK_DISKS); return dk_planned_show(); }
@@ -2650,11 +2650,13 @@ bool ui_disks_guide(Tab *t, const char *word) {
     return dk_guide_open();
 }
 
-bool ui_disks_where(Tab *t, const wchar_t *file) {
+static bool run_file(int cmd, Tab *t, const wchar_t *file) {
     U.want_file[0] = 0;
     if (file) u8_from_w(U.want_file, sizeof U.want_file, file, -1);
-    return ui_disks_run(UC_DISKS_WHERE, t, NULL);
+    return ui_disks_run(cmd, t, NULL);
 }
+bool ui_disks_where(Tab *t, const wchar_t *file) { return run_file(UC_DISKS_WHERE, t, file); }
+bool ui_disks_stick(Tab *t, const wchar_t *file) { return run_file(UC_DISKS_STICK, t, file); }
 
 bool ui_disks_on(const Tab *t) { return U.open && t && t->uid == U.tab && t->nav == U.nav; }
 void ui_disks_close(const Tab *t) { if (ui_disks_on(t)) close_view(); }

@@ -298,6 +298,103 @@ static bool json_has(const WriteAsk *a, const char *want) {
 }
 #define T_FILES "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
 
+static bool info_of(WriteAsk *a, const char *text) {
+    JsonNode *o = json_parse(text, strlen(text));
+    bool ok = o && write_media_info(&a->media, o);
+    json_free(o);
+    return ok;
+}
+
+TEST(erases) {
+    static WriteAsk a;
+    char why[200];
+    DiskInfo d = disk(3, 100 * GIB), e = disk(4, 200 * GIB);
+    d.parts = parts;
+    d.n_parts = 1;
+    parts[0] = part(1, MIB, 50 * GIB, "NTFS", GIB);
+    write_ask_edit(&a, WRITE_ERASE, &d, 0);
+    CHECK(a.erase.what == ERASE_DISK && !write_one_part(&a) && !write_ask_wrong(&a, why, sizeof why));
+    CHECK(json_has(&a, "{\"op\":\"erase\",") && json_has(&a, ",\"what\":\"disk\",\"method\":\"zeros\",\"passes\":1,\"verify\":\"sample\"}"));
+    write_target(&a, &e, true);
+    CHECK(a.n_targets == 2);
+    DiskInfo *after = write_after(&a);
+    CHECK(after && after->n_parts == 0 && after->style == DISK_BLANK);
+    disk_info_free(after);
+    a.erase.how = ERASE_TEST;
+    a.erase.passes = 3;
+    CHECK(json_has(&a, "\"method\":\"test\",\"passes\":1,\"verify\":\"full\"}"));        /* the test reads all that it wrote */
+    a.erase.how = ERASE_OWN;
+    CHECK(json_has(&a, "{\"op\":\"purge\",") && json_has(&a, ",\"what\":\"disk\",\"method\":\"auto\"}"));
+
+    write_ask_edit(&a, WRITE_ERASE, &d, 1);
+    CHECK(a.erase.what == ERASE_PART && write_one_part(&a) && a.into == 1);
+    a.erase.how = ERASE_RANDOM;
+    a.erase.check = ERASE_ALL;
+    a.erase.passes = 3;
+    CHECK(json_has(&a, "\"what\":\"partition\",\"method\":\"random\",\"passes\":3,\"verify\":\"full\",\"number\":1,\"start\":1048576}"));
+    write_target(&a, &e, true);
+    CHECK(a.n_targets == 1);                                   /* one partition is on one disk */
+    write_ask_edit(&a, WRITE_ERASE, &d, 0);
+    a.erase.what = ERASE_PART;
+    CHECK(write_ask_wrong(&a, why, sizeof why));               /* no partition is chosen */
+    d.system = true;
+    write_ask_edit(&a, WRITE_ERASE, &d, 0);
+    CHECK(a.n_targets == 0 && write_ask_wrong(&a, why, sizeof why));
+    write_ask_free(&a);
+}
+
+TEST(media) {
+    static WriteAsk a;
+    char why[200];
+    DiskInfo d = disk(3, 32 * GIB), e = disk(4, 32 * GIB), small = disk(5, 4 * GIB);
+    write_ask_media(&a, "C:\\i\\w.iso");
+    CHECK(write_ask_wrong(&a, why, sizeof why));               /* the file is not read yet */
+    CHECK(info_of(&a, "{\"kind\":\"windows\",\"name\":\"Windows 11\",\"label\":\"CCCOMA_X64FRE EN\",\"size\":5000000000,\"uefi\":true,\"needs_split\":true,\"sum\":null}"));
+    CHECK_STR(a.media.label, "CCCOMA_X64F");
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "stick"));
+    write_target(&a, &d, true);
+    write_target(&a, &e, true);
+    CHECK(a.n_targets == 2 && !write_ask_wrong(&a, why, sizeof why));
+    CHECK(json_has(&a, "{\"op\":\"media_windows\"") && json_has(&a, ",\"file\":\"C:\\\\i\\\\w.iso\",\"label\":\"CCCOMA_X64F\",\"scheme\":\"gpt\"}"));
+    write_target(&a, &small, true);
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "too small"));
+    write_target(&a, &small, false);
+    snprintf(a.media.sum, sizeof a.media.sum, "12");
+    CHECK(write_ask_wrong(&a, why, sizeof why));
+
+    write_ask_media(&a, "/i/u.iso");
+    CHECK(info_of(&a, "{\"kind\":\"linux\",\"size\":3000000000,\"hybrid\":true,\"persist\":\"casper\",\"sum\":\"aa\"}") && !a.media.files);
+    a.media.sum[0] = 0;
+    write_target(&a, &d, true);
+    CHECK(json_has(&a, "\"op\":\"media_raw\"") && json_has(&a, ",\"file\":\"/i/u.iso\"}"));
+    a.media.keep_gb = 8;
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"op\":\"media_linux\"") && json_has(&a, ",\"persist\":8589934592,\"kind\":\"casper\"}"));
+    a.media.keep_gb = 64;
+    CHECK(write_ask_wrong(&a, why, sizeof why));
+    CHECK(info_of(&a, "{\"kind\":\"linux\",\"size\":3000000000,\"hybrid\":false}") && a.media.files);
+    a.media.keep_gb = 0;
+    CHECK(json_has(&a, "\"op\":\"media_files\""));
+
+    write_ask_media(&a, "/i/p.img");
+    CHECK(info_of(&a, "{\"kind\":\"pi\",\"size\":3000000000}"));
+    write_target(&a, &d, true);
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, ",\"host\":\"raspberrypi\",\"ssh\":false}"));
+    snprintf(a.media.user, sizeof a.media.user, "ann");
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "password"));
+    snprintf(a.media.password, sizeof a.media.password, "a\"b");
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"user\":\"ann\",\"password\":\"a\\\"b\",\"ssh\""));
+    snprintf(a.media.user, sizeof a.media.user, "root");
+    CHECK(write_ask_wrong(&a, why, sizeof why));
+    snprintf(a.media.user, sizeof a.media.user, "ann");
+    snprintf(a.media.ssid, sizeof a.media.ssid, "Home");
+    snprintf(a.media.psk, sizeof a.media.psk, "12345678");
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "country"));
+    snprintf(a.media.country, sizeof a.media.country, "IN");
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"ssid\":\"Home\",\"psk\":\"12345678\",\"country\":\"IN\",\"ssh\":false}"));
+    write_ask_free(&a);
+    CHECK(!a.media.password[0]);
+}
+
 TEST(edits) {
     static WriteAsk a;
     char why[200];
@@ -408,6 +505,8 @@ TEST(edits) {
 
 int main(void) {
     RUN(edits);
+    RUN(erases);
+    RUN(media);
     RUN(layout);
     RUN(drag);
     RUN(one_partition);

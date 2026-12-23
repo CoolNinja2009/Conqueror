@@ -47,13 +47,15 @@ static struct {
 } S;
 
 static const char *const titles[WRITE_OPS] = { "Clone a disk", "Clone a partition", "Restore an image", "Restore a partition", "Compare disks", "Restore the partition table",
-    "Partition values", "Serial number", "Remove all partitions", "New layout", "Format with FAT32" };
+    "Partition values", "Serial number", "Remove all partitions", "New layout", "Format with FAT32", "Erase", "Start stick" };
 
 static void check_go(void);
 static void note(const char *s) { bare_text(s, .font = app.font, .size = 12, .color = L.muted); }
 static void head_of(const char *s) { text(s, L.font, L.text, true); }
 static bool restores(void) { return S.a.op == WRITE_RESTORE || S.a.op == WRITE_RESTORE_PART; }
-static bool one_part(void) { return S.a.op == WRITE_CLONE_PART || S.a.op == WRITE_RESTORE_PART || dk_edit_part(S.a.op); }
+static bool one_part(void) { return write_one_part(&S.a); }
+static bool erases(void) { return S.a.op == WRITE_ERASE; }
+static bool media(void) { return S.a.op == WRITE_MEDIA; }
 static bool edits(void) { return write_is_edit(S.a.op); }
 static void step_set(Step s) { S.step = s; S.at = bare_time(); S.up = false; S.details = false; }
 
@@ -107,6 +109,15 @@ static void values_go(void) {
     if (!S.read) snprintf(S.error, sizeof S.error, "The disk couldn't be read.");
 }
 static void values_step(void) {
+    if (media()) {
+        for (JsonNode *o; (o = disk_read_row(S.read)) != NULL;) json_free(o);
+        disk_read_info(S.read, &S.i);
+        if (S.i.state < DISK_READ_DONE) return;
+        if (S.i.state != DISK_READ_DONE || !write_media_info(&S.a.media, disk_read_result(S.read))) snprintf(S.error, sizeof S.error, "%s", write_fail_text("format", NULL));
+        disk_read_free(S.read);
+        S.read = NULL;
+        return;
+    }
     for (JsonNode *o; (o = disk_read_row(S.read)) != NULL; json_free(o)) write_values_row(&S.a, o);
     disk_read_info(S.read, &S.i);
     if (S.i.state < DISK_READ_DONE) return;
@@ -119,7 +130,9 @@ static void edit_open(int op, const DiskInfo *d, const DiskPartInfo *p) {
     if (dk_edit_part(op) && !p) { app_toast("Select a partition first."); return; }
     if (!dk_can_write(d, why, sizeof why) && dk_edit_part(op)) { app_toast("%s", why); return; }
     open_for((WriteOp)op);
-    write_ask_edit(&S.a, (WriteOp)op, d, dk_edit_part(op) ? p->number : 0);
+    int number = p && (dk_edit_part(op) || (op == WRITE_ERASE && p->kind == DISK_PART_DATA)) ? p->number : 0;      /* an erase starts with the smaller choice */
+    write_ask_edit(&S.a, (WriteOp)op, d, number);
+    if (op == WRITE_ERASE && number && !S.a.n_targets) write_ask_edit(&S.a, WRITE_ERASE, d, 0);
     if (!S.a.n_targets && dk_edit_part(op)) {
         const char *no = write_target_no(&S.a, d);
         snprintf(why, sizeof why, "Conqueror can't write to this disk. %s.", no ? no : "Try again");
@@ -130,19 +143,44 @@ static void edit_open(int op, const DiskInfo *d, const DiskPartInfo *p) {
     if (op == WRITE_EDIT && dk_rights()) values_go();
 }
 
-bool dk_clone_cmd(int cmd) {
+/* The file of a stick: what is in it decides what the sheet asks. */
+void dk_media_file(const char *file) {
+    DiskInfo *keep[WRITE_TARGETS];
+    int n = S.a.n_targets;
+    char *q = image_quote(file), *args = q ? malloc(strlen(q) + 16) : NULL;
+    for (int i = 0; i < n; i++) { keep[i] = S.a.target[i]; S.a.target[i] = NULL; }
+    S.a.n_targets = 0;
+    write_ask_media(&S.a, file);
+    for (int i = 0; i < n; i++) { write_target(&S.a, keep[i], true); disk_info_free(keep[i]); }
+    disk_read_free(S.read);
+    S.read = NULL;
+    S.error[0] = 0;
+    if (args) { sprintf(args, "{\"file\":%s}", q); S.read = dk_read("media_info", NULL, NULL, args, false); }
+    if (!S.read) snprintf(S.error, sizeof S.error, "Conqueror can't read this file.");
+    free(args);
+    free(q);
+}
+
+bool dk_clone_cmd(int cmd, const char *arg) {
 #ifndef _WIN32
     (void)cmd;
+    (void)arg;
     return false;                        /* Linux has the clone of ui_disks.c */
 #else
     const DiskInfo *d = dk_disk();
     int op = dk_edit_op(cmd);
+    if (op < 0) op = dk_media_op(cmd);
     if (op < 0 && cmd != UC_DISKS_CLONE && cmd != UC_DISKS_CLONE_PART && cmd != UC_DISKS_COMPARE) return false;
     if (!d) { app_toast("Disks isn't ready yet. Try again."); return true; }
     if (cmd == UC_DISKS_CLONE && d->system) return false;
     if (S.step == C_RUN) { S.hidden = false; return true; }
     if (dk_change_open()) { app_toast("Another disk job is running. Wait until it finishes."); return true; }
     const DiskPartInfo *p = dk_part();
+    if (op == WRITE_MEDIA) {
+        open_for(WRITE_MEDIA);
+        if (arg && arg[0]) dk_media_file(arg);
+        return true;
+    }
     if (op >= 0) { edit_open(op, d, p); return true; }
     if (cmd == UC_DISKS_CLONE_PART && !p) { app_toast("Select a partition first."); return true; }
     open_for(cmd == UC_DISKS_COMPARE ? WRITE_COMPARE : cmd == UC_DISKS_CLONE_PART ? WRITE_CLONE_PART : WRITE_CLONE);
@@ -357,7 +395,7 @@ static void run_done(void) {
     } else {
         bool stopped = S.i.state == DISK_READ_STOPPED;
         S.again = S.a.op != WRITE_COMPARE && !edits() && !one_part() && (stopped || (strcmp(S.i.code, "identity") && strcmp(S.i.code, "changed") && strcmp(S.i.code, "cancelled")));
-        if (stopped) snprintf(t, sizeof t, S.a.op == WRITE_COMPARE ? "Stopped." : edits() ? "Stopped. Look at the disk, then start again." : "Stopped. The target isn't complete.");
+        if (stopped) snprintf(t, sizeof t, S.a.op == WRITE_COMPARE ? "Stopped." : erases() ? "Stopped. Only a part is erased. Start again to erase all of it." : edits() ? "Stopped. Look at the disk, then start again." : "Stopped. The target isn't complete.");
         else snprintf(t, sizeof t, "%s", write_fail_text(S.i.code, S.i.message));
     }
     if (!dk_sample() && S.n_root) ui_seeds_changed((const wchar_t *const *)S.root, S.n_root, true);
@@ -653,6 +691,7 @@ static void words_body(void) {
         disk_title(d, name, sizeof name);
         if (S.a.op == WRITE_CLEAR && !d->n_parts) snprintf(line, sizeof line, "%s gets a new, empty partition table.", name);
         else if (S.a.op == WRITE_TABLE) snprintf(line, sizeof line, "The saved table takes the place of the partition table of %s. You can't open files on partitions that the saved table doesn't have.", name);
+        else if (erases() && S.a.erase.what == ERASE_GAPS) snprintf(line, sizeof line, "Conqueror overwrites the unallocated space of %s. Its partitions stay as they are. Nobody can recover deleted partitions from there after it.", name);
         else if (one_part() && !p) snprintf(line, sizeof line, "A new partition goes to the empty space of %s. Its other partitions stay as they are.", name);
         else dk_loss_text(d, p, line, sizeof line);
         dk_loss_box(line, i ? "" : more);
@@ -661,7 +700,7 @@ static void words_body(void) {
 }
 
 static const char *start_word(void) {
-    static const char *const t[] = { "Change", "Change", "Remove all", "Make partitions", "Format" };
+    static const char *const t[] = { "Change", "Change", "Remove all", "Make partitions", "Format", "Erase", "Write" };
     return edits() ? t[S.a.op - WRITE_EDIT] : restores() || S.a.op == WRITE_TABLE ? "Restore" : "Clone";
 }
 static const char *phase_word(void) {
@@ -669,6 +708,7 @@ static const char *phase_word(void) {
     if (S.paused) return "Paused";
     if (S.a.op == WRITE_COMPARE) return "Comparing";
     if (!strcmp(S.i.phase, "check")) return "Checking";
+    if (erases()) return "Erasing";
     if (edits()) return "Writing";
     return S.i.total ? restores() || S.a.op == WRITE_TABLE ? "Restoring" : "Cloning" : "Starting";
 }
@@ -737,7 +777,7 @@ void dk_clone_sheet(bool esc) {
     bool words = S.step == C_CONFIRM && S.p.can_apply && S.p.loses_data;
     SHEET("cl_sheet", title, w) {
         bare_row(.width = BARE_GROW, .gap = 11, .align = BARE_CENTER) {
-            ui_icon(edits() ? IC_DRIVE : restores() || S.a.op == WRITE_TABLE ? IC_HISTORY : IC_COPY, 18, L.accent);
+            ui_icon(erases() ? IC_DELETE : edits() ? IC_DRIVE : restores() || S.a.op == WRITE_TABLE ? IC_HISTORY : IC_COPY, 18, L.accent);
             bare_row(.width = BARE_GROW, .clip = true) text(title, 17, L.text, true);
             if (S.a.op != WRITE_COMPARE) bare_row(.pad = { 4, 10, 4, 10 }, .radius = L.liquid ? 11.0f : 4.0f, .color = dk_alpha(L.warn, L.dark ? 40 : 50), .border = app.high_contrast ? 1.0f : 0, .border_color = L.warn)
                 text("Experimental", 11.5f, L.text, true);
@@ -746,7 +786,7 @@ void dk_clone_sheet(bool esc) {
         bare_column(.id = BARE_IDI("cl_body", (uint32_t)S.step), .width = BARE_GROW, .max_height = most < 90 ? 90 : most, .pad = { 3, 8, 4, 3 }, .gap = S.step == C_CHOOSE ? 15.0f : 10.0f, .scroll = BARE_SCROLL_Y) switch (S.step) {
             case C_CHOOSE:
                 if (edits()) {
-                    dk_edit_body(&S.a, w - 60);
+                    if (erases() || media()) dk_media_body(&S.a, w - 60, S.read != NULL, &S.more); else dk_edit_body(&S.a, w - 60);
                     if (!dk_rights()) note(T_ASK_RIGHTS);
                     break;
                 }
@@ -767,9 +807,9 @@ void dk_clone_sheet(bool esc) {
             case C_RUN:
                 run_text(t, sizeof t);
                 dk_tank(run_part(), phase_word(), t, "");
-                dk_label(edits() ? "Conqueror checks each write." : S.a.op == WRITE_COMPARE ? "This changes nothing." : "You can stop it. The target isn't complete until the end.");
+                dk_label(erases() ? "You can stop it. What is erased by then stays erased." : media() ? "You can stop it. The stick doesn't start a PC until the end." : edits() ? "Conqueror checks each write." : S.a.op == WRITE_COMPARE ? "This changes nothing." : "You can stop it. The target isn't complete until the end.");
                 dk_label("Keep this PC on and the disks connected.");
-                if (!edits()) dk_check(BARE_ID("cl_off"), "Turn off this PC at the end", &S.off);
+                if (!edits() || erases()) dk_check(BARE_ID("cl_off"), "Turn off this PC at the end", &S.off);
                 break;
             default:
                 bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_START, .pad = { 6, 0, 6, 0 }) {
