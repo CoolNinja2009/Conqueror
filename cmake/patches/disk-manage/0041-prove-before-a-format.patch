@@ -1,0 +1,89 @@
+Prove the disk and the volume before a program or a format writes to it.
+
+chkdsk, convert, mbr2gpt and FormatEx find the volume by its name. The engine now compares the disk and the place of the
+volume right before each of them.
+
+diff --git a/src/main.rs b/src/main.rs
+index 5b40071..b733610 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -112,6 +112,18 @@ fn remove_journal(path: &Path) -> Result<(), String> {
+     }
+ }
+ 
++/// Right before a program or FormatEx writes to the volume `name` (a volume path or a
++/// letter), which it finds without a handle of ours: `disk` is the confirmed disk and `name` is still
++/// the volume at `start`.
++fn prove_volume(disk: u32, start: u64, name: &str) -> Result<(), String> {
++    win::prove_disk(disk)?;
++    let same = |a: &str| a.trim_end_matches('\\').eq_ignore_ascii_case(name.trim_end_matches('\\'));
++    if !win::volume_at(disk, start)?.is_some_and(|v| same(&v) || win::volume_letters(&v).iter().any(|l| same(l))) {
++        return Err("the volume of the partition changed since the plan; nothing was written".into());
++    }
++    Ok(())
++}
++
+ struct FileJournal<'a>(&'a Path);
+ 
+ impl JournalStore for FileJournal<'_> {
+@@ -2425,6 +2437,7 @@ impl splitmerge::Ops for SmHostOps {
+         // a crash between the entry and the format leaves a RAW volume: format it now.
+         // Nothing has moved yet at this point (moves start only after this step is done).
+         if win::volume_info(&dev).map(|(_, fs)| fs) != Some("NTFS".to_string()) {
++            prove_volume(self.disk, start, &dev)?;
+             fmt::format(&fmt_root(&dev), "NTFS", (!label.is_empty()).then_some(label), true, false, 0, fmt_progress())?;
+             if !json::enabled() {
+                 eprintln!();
+@@ -2992,6 +3005,7 @@ impl recluster::Ops for RcHostOps {
+     }
+     fn format(&mut self, part: &guid::Guid, cluster: u64, label: &str) -> Result<(), String> {
+         let root = self.root(part)?;
++        prove_volume(self.disk, self.layout()?.find_id(part).ok_or("partition gone")?.start, &root)?;
+         fmt::format(&fmt_root(&root), "NTFS", (!label.is_empty()).then_some(label), true, self.removable, cluster as u32, fmt_progress())?;
+         if !json::enabled() {
+             eprintln!();
+@@ -4619,6 +4633,7 @@ fn run_sysconvert(disk: u32, plan: &sysconvert::Plan, suspended: &[String], ss:
+     let exe = win::mbr2gpt_path().map(|p| p.display().to_string()).unwrap_or_else(|| "mbr2gpt.exe".into());
+     runlog::note(&[format!("running: {} {}", exe, args.join(" "))]);
+     let t0 = std::time::Instant::now();
++    win::prove_disk(disk)?; // mbr2gpt takes the disk number
+     let (rc, out) = win::mbr2gpt(&args)?;
+     let secs = t0.elapsed().as_secs();
+     let tail = out_tail(&out);
+@@ -5060,11 +5075,7 @@ fn cmd_format(args: &[String]) -> Result<(), String> {
+     fmt::with_tries(
+         quick,
+         || {
+-            win::prove_disk(disk)?;
+-            if win::volume_at(disk, p.start)?.as_deref() != Some(vol.as_str()) {
+-                return Err("the volume of the partition changed since the plan; nothing was written".into());
+-            }
+-            Ok(())
++            prove_volume(disk, p.start, &vol)
+         },
+         || {
+             fmt::format(
+@@ -9028,6 +9039,7 @@ fn cmd_check(args: &[String]) -> Result<(), String> {
+     }
+     confirm::gate("partmove", &[("target", &id)], std::slice::from_ref(&plan_line))?;
+     let t0 = std::time::Instant::now();
++    prove_volume(disk, p.start, &target)?;
+     let (v, summary) = chkdsk(&target, true)?;
+     if json::enabled() {
+         json::emit(&json::check_result(true, &target, v, &summary));
+@@ -9712,6 +9724,7 @@ fn cmd_fsconvert(args: &[String]) -> Result<(), String> {
+     // codepage (a labelled volume with no answer fails the label check); /x
+     // answers the force-dismount question by doing it
+     let input = win::oem_bytes(&format!("{}\r\n", label.unwrap_or_default()));
++    prove_volume(disk, p.start, &target)?;
+     let mut c = Command::new(win::system_tool("convert"));
+     c.arg(&target).arg("/fs:ntfs").arg("/x");
+     let out = partmove::deadline::output_in(&mut c, &input, None).map_err(|e| format!("convert {target}: {e}"))?;
+@@ -9791,6 +9804,7 @@ impl fsconvert::FcOps for FcHostOps {
+     }
+     fn format(&mut self, part: &guid::Guid, label: &str) -> Result<(), String> {
+         let root = self.root(part)?;
++        prove_volume(self.disk, self.layout()?.find_id(part).ok_or("partition gone")?.start, &root)?;
+         fmt::format(&fmt_root(&root), "FAT32", (!label.is_empty()).then_some(label), true, self.removable, 0, fmt_progress())?;
+         if !json::enabled() {
+             eprintln!();
