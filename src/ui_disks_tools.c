@@ -1402,7 +1402,8 @@ void dk_tool_sheet(bool esc) {
 #ifdef _WIN32
             if (t->cmd == UC_DISKS_TABLE && T.ended && ui_button(BARE_ID("dt_back"), IC_HISTORY, "Restore" ELL, true, false).clicked) {
                 wchar_t **v = NULL;
-                int n = shell_pick_files(NULL, L"Choose a saved partition table", &v);
+                wchar_t dir[ADDR_MAX];
+                int n = shell_pick_files(dk_tables_folder(dir, ADDR_MAX) && plat_attrs(dir) != PLAT_ATTR_INVALID ? dir : NULL, L"Choose a saved partition table", &v);
                 char *file = n > 0 ? u8_dup_w(v[0]) : NULL;
                 for (int i = 0; i < n; i++) free(v[i]);
                 free(v);

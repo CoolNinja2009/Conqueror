@@ -363,7 +363,7 @@ static void left_amount(char *out, size_t cap) {
     char a[32], b[32];
     out[0] = 0;
     if (U.left.unreadable || !U.left.total) return;
-    if (U.left.op == DISK_OP_ALLOCATE) { snprintf(out, cap, "%d of %d steps", (int)U.left.done, (int)U.left.total); return; }
+    if ((U.left.op == DISK_OP_ALLOCATE || U.left.op > DISK_OP_MOVE)) { snprintf(out, cap, "%d of %d steps", (int)U.left.done, (int)U.left.total); return; }
     size_text(U.left.done, a, sizeof a);
     size_text(U.left.total, b, sizeof b);
     snprintf(out, cap, "%s of %s", a, b);
@@ -1027,7 +1027,9 @@ static void log_begin(void) {
     op_glyph_title(title, sizeof title, &glyph);
     disk_name(S.disk, disk, sizeof disk);
     if (S.target) { size_t n = strlen(disk); snprintf(disk + n, sizeof disk - n, " to "); n += 4; if (n < sizeof disk) disk_name(S.target, disk + n, sizeof disk - n); }
-    size_t cap = (size_t)(S.v.n_steps + 1) * sizeof line, n = 0;
+    char saved[1300];
+    dk_table_write(saved, sizeof saved);
+    size_t cap = (size_t)(S.v.n_steps + 1) * sizeof line + sizeof saved, n = 0;
     char *all = malloc(cap);
     if (!all) return;
     all[0] = 0;
@@ -1035,6 +1037,7 @@ static void log_begin(void) {
         if (S.v.n_steps) step_text(&S.v.steps[i], line, sizeof line); else plain_step(line, sizeof line);
         n += (size_t)snprintf(all + n, cap - n, "%s%s", i ? "\n" : "", line);
     }
+    snprintf(all + n, cap - n, "%s", saved);
     S.log = disks_hist_job_begin(disk, title, all);
     free(all);
 }
@@ -1148,6 +1151,8 @@ static void job_frame(void) {
             S.hi = S.v.max;
         }
         roots_find();
+        dk_table_forget();
+        if (S.op != DISK_OP_LABEL && S.op != DISK_OP_LETTER && S.op != DISK_OP_REPAIR) { dk_table_read(S.disk); dk_table_read(S.target); }
         set_step(STEP_CONFIRM);
         bare_announce(S.v.can_apply ? "Check the plan, then confirm." : "This can't start.", false);
     } else if (S.step == STEP_PLAN && st == DISK_JOB_STOPPED) set_step(STEP_CHOOSE);
@@ -2146,7 +2151,7 @@ static void op_sheet(bool esc) {
             case STEP_CONFIRM:
                 if (ui_button(BARE_ID("dk_cancel"), 0, "Cancel", true, false).clicked) cancel = true;
                 if (!S.v.can_apply) again = ui_button(BARE_ID("dk_again"), IC_REFRESH, "Check again", true, true).clicked && armed;
-                else start = dk_start_button(BARE_ID("dk_start"), start_word(), S.v.loses_data, armed && (!S.v.loses_data || disk_confirm_ok(loss_disk(), S.word)));
+                else start = dk_start_button(BARE_ID("dk_start"), start_word(), S.v.loses_data, armed && !dk_table_waits() && (!S.v.loses_data || disk_confirm_ok(loss_disk(), S.word)));
                 break;
             case STEP_RUN:
                 if (can_stop() && ui_button(BARE_ID("dk_stop"), 0, "Stop", S.v.state == DISK_JOB_RUNNING, false).clicked) j_stop();
@@ -2690,6 +2695,7 @@ void ui_disks_frame(void) {
 }
 
 void ui_disks_quit(void) {
+    dk_table_forget();
     ui_copies_quit();
     dk_planned_quit();
     dk_clone_quit();                           /* before the snapshots of the images: it stops a clone at a safe place */

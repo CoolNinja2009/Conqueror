@@ -141,6 +141,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   layout (`:disks layout`) or removes all partitions (`:disks clear`). Its group Care has TRIM, offline and read-only, a drive in a folder, noise and power, and the stop of the motor.
   `:disks move|split|merge|cluster|convertfs|convert` change partitions and keep their files, and `:disks repair` corrects a file system.
   A list of planned changes runs more than one change of a disk after one confirmation.
+  Before each change, Conqueror saves the partition table. Tools > Partition table > Restore puts it back.
   Tools > Disk jobs (`:disks log`) is the log of each change, step by step. Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
 - **What you are (`:whoami`).** The status line shows a title for the user, for example "Vibecoder 71%", from 80 titles.
@@ -342,6 +343,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `disks_queue.c`, `disks_queue.h`, `ui_disks_list.c` | The list of planned changes of a disk: the states, the order, the check of the real disk before each change; its sheet and its run (`tests/test_disks_queue.c`) |
 | `ui_disks_tools.c` | The page Tools: the table of the tools (`tools[]`), the sheet of a tool, the maps, the hex view, the document in a sheet, save and copy |
 | `ui_disks_health.c` | The page Health: values, graphs over time, the life of an SSD |
+| `ui_disks_saved.c` | A copy of the partition table before each change, in the folder `tables` of the state folder |
 | `ui_disks_watch.c` | The disks in the background: the history, and the messages about a new disk, a full drive and worse health |
 | `disks_sess.c`, `disks_sess.h` | One session with a disk program over pipes: lines, end, exit code |
 | `disks_read.c`, `disks_read.h` | Reads of disks (`disk_read_start`): one session with rights, one without, and one for the copies, shared by all reads and changes (`docs/notes/disks-read-protocol.md`, `tests/test_disks_read.c`) |

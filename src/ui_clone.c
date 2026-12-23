@@ -41,9 +41,13 @@ static struct {
     double at;
     int part;                            /* the chip of the source: 0 the full disk, else a place in a.part + 1 */
     bool up, more, details, hidden, ask, quit_after, paused, stopping, good, again;
+    int64_t log;                         /* the row of the log, or 0 */
     bool off;                            /* the PC turns off at the end */
     double off_at;
 } S;
+
+static const char *const titles[WRITE_OPS] = { "Clone a disk", "Clone a partition", "Restore an image", "Restore a partition", "Compare disks", "Restore the partition table",
+    "Partition values", "Serial number", "Remove all partitions", "New layout", "Format with FAT32" };
 
 static void check_go(void);
 static void note(const char *s) { bare_text(s, .font = app.font, .size = 12, .color = L.muted); }
@@ -79,6 +83,8 @@ void dk_clone_ask(void) { S.ask = true; }
 static void end_with(bool good, const char *s) {
     snprintf(S.end, sizeof S.end, "%s", s);
     S.good = good;
+    if (S.log) disks_hist_job_end(S.log, good ? "done" : S.i.state == DISK_READ_STOPPED ? "stopped" : "failed", s);
+    S.log = 0;
     reads_free();
     memset(S.typed, 0, sizeof S.typed);
     step_set(C_END);
@@ -263,6 +269,24 @@ static void roots_find(void) {
     if (S.n_root && !dk_sample()) S.seeds = ui_seeds_lost((const wchar_t *const *)S.root, S.n_root);
 }
 
+/* The row of the log, with the copies of the partition tables. A comparison changes nothing, so it has none. */
+static void log_begin(void) {
+    char disks[1400] = "", line[1800];
+    S.log = 0;
+    if (dk_sample() || S.a.op == WRITE_COMPARE) return;
+    if (S.a.disk) disk_title(S.a.disk, disks, 200);
+    else if (S.a.op == WRITE_RESTORE || S.a.op == WRITE_RESTORE_PART) snprintf(disks, sizeof disks, "An image");
+    for (int i = 0; i < S.a.n_targets; i++) {
+        char t[200];
+        size_t n = strlen(disks);
+        disk_title(S.a.target[i], t, sizeof t);
+        snprintf(disks + n, sizeof disks - n, "%s%s", !n ? "" : i ? ", " : " to ", t);
+    }
+    int n = snprintf(line, sizeof line, "%s", titles[S.a.op]);
+    if (n > 0) dk_table_write(line + n, sizeof line - (size_t)n);
+    S.log = disks_hist_job_begin(disks, titles[S.a.op], line);
+}
+
 static void apply_go(void) {
     char *args = malloc(40);
     if (args) snprintf(args, 40, "{\"write\":%d}", S.p.number);
@@ -271,6 +295,7 @@ static void apply_go(void) {
     memset(&S.i, 0, sizeof S.i);
     S.paused = S.stopping = false;
     if (S.read) step_set(C_RUN); else end_with(false, "Couldn't start. Nothing changed.");
+    if (S.read) log_begin();
 }
 static void stop_go(void) {
     if (S.paused) disk_read_say(S.read, "resume", 0);
@@ -313,6 +338,8 @@ static void plan_done(void) {
     S.after = write_after(&S.a);
     roots_find();
     if (S.a.op == WRITE_COMPARE && S.p.can_apply && !S.p.loses_data) { apply_go(); return; }      /* a comparison changes nothing */
+    dk_table_forget();
+    for (int i = 0; i < S.a.n_targets; i++) dk_table_read(S.a.target[i]);
     step_set(C_CONFIRM);
     bare_announce(S.p.can_apply ? "Check the plan, then confirm." : "This can't start.", false);
 }
@@ -696,8 +723,6 @@ static void ask_sheet(void) {
 }
 
 void dk_clone_sheet(bool esc) {
-    static const char *const titles[WRITE_OPS] = { "Clone a disk", "Clone a partition", "Restore an image", "Restore a partition", "Compare disks", "Restore the partition table",
-        "Partition values", "Serial number", "Remove all partitions", "New layout", "Format with FAT32" };
     if (S.ask) { if (esc) S.ask = false; else ask_sheet(); return; }
     const char *title = titles[S.a.op];
     if (!bare_key_down(BARE_KEY_ENTER) && !bare_key_down(BARE_KEY_SPACE)) S.up = true;      /* the key of the last step is no answer for this one */
@@ -777,7 +802,7 @@ void dk_clone_sheet(bool esc) {
                 if (ui_button(BARE_ID("cl_next"), 0, S.a.op == WRITE_COMPARE ? "Compare" : "Continue", !wrong, true).clicked && armed) check = true; check = check || (go && !wrong); break;
             case C_CONFIRM:
                 if (!S.p.can_apply) check = ui_button(BARE_ID("cl_again"), IC_REFRESH, "Check again", true, true).clicked && armed;
-                else start = dk_start_button(BARE_ID("cl_start"), start_word(), S.p.loses_data, armed && words_ok());
+                else start = dk_start_button(BARE_ID("cl_start"), start_word(), S.p.loses_data, armed && !dk_table_waits() && words_ok());
                 break;
             case C_RUN: run_buttons(0); if (ui_button(BARE_ID("cl_hide"), 0, "Hide", true, false).clicked) S.hidden = true; break;
             case C_END:

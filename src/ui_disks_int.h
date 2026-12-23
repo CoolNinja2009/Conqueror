@@ -52,6 +52,12 @@ DkPage dk_page_now(void);
 void dk_check(BareId id, const char *s, bool *on);                     /* a check box with its text */
 /* A read for the view: from the disk, or made up for a capture. */
 DiskRead *dk_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin);
+/* ui_disks_saved.c: a copy of the partition table before a change. Read it with the plan, wait for it, then write it when the change starts */
+void dk_table_read(const DiskInfo *d);
+bool dk_table_waits(void);
+void dk_table_write(char *out, size_t cap);                            /* out: lines for the log of the job, each after a line end */
+void dk_table_forget(void);
+bool dk_tables_folder(wchar_t *out, int cap);
 bool dk_rights(void);                                                  /* a read with rights asks no question */
 
 /* The parts of a sheet that changes a disk. tone: 0 plain, 1 it goes away, 2 new, 3 quiet. */
