@@ -243,8 +243,10 @@ Steps 1 and 2 are useful alone and carry no risk for data. They can go out befor
 | A fault in disk-manage destroys data | One fixed version, our own tests before each update, no `--force-system`, the label "Experimental" for large jobs |
 | The project stops. It is two months old and has almost one author | We have the source of a fixed commit and the license permits our own copy |
 | The two patches do not fit a new version | They are small, and their tests fail when a command ignores the identity |
-| A security program blocks a tool that writes to disks | The programs are separate files with our signature. The map does not need them |
+| A security program blocks a tool that writes to disks | The programs are separate files. They have no signature, because the helper compares their hash. The map does not need them |
 | The user stops the PC in the middle of a move | The journal continues. The next start of Conqueror shows "A disk job didn't finish" with Continue |
+| Another program replaces `partmove.exe` or `ssdclone.exe` in the folder of Conqueror, which a normal process can write in a per-user installation | `ConquerorAdmin.exe` has their SHA-256 and starts no other file. They need no DLL of that folder |
+| Another program replaces `ConquerorAdmin.exe` itself, or `vcruntime140.dll` beside it, in a per-user installation | Open. The next UAC prompt then gives the rights to that program. The same is true for each program that a user installs for one account. Only an installation in Program Files prevents it |
 | Rust or the download is missing | As with Ravager: a warning, no engine, and the view shows only the map and the health |
 
 ## 12. Not verified yet

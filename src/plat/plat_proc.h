@@ -28,6 +28,8 @@ typedef struct PlatProcSpec {
     const void     *env;         /* an environment block, NULL: this process's environment */
     uint32_t        flags;
     PlatFile       *std_in, *std_out, *std_err;   /* with PLAT_PROC_INHERIT: the child's ends (made inheritable) */
+    PlatFile       *keep;        /* Windows only: one more handle that stays open until the child ends, also when this process ends
+                                    first. The child does not know it. NULL: none */
 } PlatProcSpec;
 
 /* NULL and the last error on failure. */

@@ -351,6 +351,18 @@ const char *wd_id_diff_ref(const WdId *id, const WdDiskRef *ref) {
     return NULL;
 }
 
+bool wd_id_known(const WdId *id) { return id->serial[0] || id->guid[0] || id->path[0]; }
+
+WdVolume wd_volume_where(uint32_t open_err, uint32_t extents_err, uint32_t number_err, uint32_t type, uint32_t number, int disk) {
+    enum { CD_ROM = 2, DISK = 7, DVD = 0x33 };        /* FILE_DEVICE_* */
+    if (open_err) return WD_VOLUME_UNKNOWN;
+    if (!extents_err) return WD_VOLUME_PLACED;
+    /* a CD drive has no places, and an empty card reader has no disk. Only the number of its device proves that it is another one. */
+    if (number_err) return WD_VOLUME_UNKNOWN;
+    if (type == CD_ROM || type == DVD) return WD_VOLUME_ELSEWHERE;
+    return type == DISK && number != (uint32_t)disk ? WD_VOLUME_ELSEWHERE : WD_VOLUME_UNKNOWN;
+}
+
 const WdEntry *wd_id_part(const WdId *id, const WdPartRef *p) {
     for (int i = 0; i < id->n; i++) {
         const WdEntry *w = &id->e[i];
