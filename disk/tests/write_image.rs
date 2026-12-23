@@ -97,3 +97,66 @@ fn an_image_on_the_target() {
     let plan = f.plan(request("restore_part", json!([{"from": 1, "start": first.0, "length": first.1}])));
     assert!(!refused(&plan), "{plan}");
 }
+
+/// A restore from a chain with `delta`: only the blocks that the target does not have are written, and the disk is right.
+#[test]
+fn only_the_changed_blocks_of_a_chain_come_back() {
+    for password in [None, Some("pass")] {
+        let t = Tmp::new();
+        let mut now = source_disk();
+        let parts = partitions(&now, 512);
+        let mut rng = common::Rng(31);
+        let mut times = vec![now.clone()];
+        let image = |i: usize| json!({"path": t.path(&format!("g{i}.cqimg")), "password": password});
+        for i in 0..5 {
+            if i > 0 {
+                // new bytes in the partition without a file system, and in a file of the first one
+                for _ in 0..3 {
+                    let at = (parts[2].0 + rng.below(parts[2].1 - 5000)) as usize;
+                    now[at..at + 5000].iter_mut().for_each(|b| *b = rng.next() as u8);
+                }
+                times.push(now.clone());
+            }
+            let raw = t.write("source.img", &now);
+            let mut args = json!({"source": disk(&raw, 512), "target": image(i), "mode": "all"});
+            if i > 0 {
+                args["base"] = json!(t.path(&format!("g{}.cqimg", i - 1)));
+            }
+            ask("image_make", args).done();
+        }
+        let f = fake(32);
+        let restore = |i: usize, delta: bool| {
+            let done = f.apply(json!({"op": "restore", "source": {"image": image(i)}, "targets": [f.request_disk("target")], "options": {"mode": "all", "delta": delta}}));
+            assert_eq!((done["event"].as_str(), done["checked"].as_bool()), (Some("done"), Some(true)), "{done}");
+            let have = f.data("target");
+            for (p, q) in parts.iter().zip(partitions(&have, 512)) {
+                assert!(times[i][p.0 as usize..(p.0 + p.1) as usize] == have[q.0 as usize..(q.0 + p.1) as usize], "generation {i}, the partition at {}", p.0);
+            }
+            done["written"].as_u64().unwrap()
+        };
+        let all = restore(0, false);
+        // forward to the newest one, back to an old one, and the same one again
+        for (i, blocks) in [(4, 2), (1, 2), (2, 2), (2, 0)] {
+            let n = restore(i, true);
+            eprintln!("generation {i}: {n} of {all} bytes");
+            assert!(n <= blocks * MIB + 3 * 128 * 1024 && n < all, "generation {i}: {n} of {all}");
+        }
+        // a stop in the middle, then the same restore again
+        let mut f = fake(32);
+        f.faults.lock().unwrap().stop_at = Some(9);
+        let request = json!({"op": "restore", "source": {"image": image(3)}, "targets": [f.request_disk("target")], "options": {"mode": "all"}});
+        assert_ne!(f.apply(request)["event"], "done");
+        f.again();
+        let done = f.apply(json!({"op": "restore", "source": {"image": image(3)}, "targets": [f.request_disk("target")], "options": {"mode": "all", "delta": true}}));
+        assert_eq!(done["event"], "done", "{done}");
+        let (p, have) = (parts[2], f.data("target"));
+        let q = partitions(&have, 512)[2];
+        assert!(times[3][p.0 as usize..(p.0 + p.1) as usize] == have[q.0 as usize..(q.0 + p.1) as usize]);
+        // a chain with a missing image changes nothing on the target
+        std::fs::remove_file(t.path("g1.cqimg")).unwrap();
+        let before = f.data("target");
+        let plan = f.plan(json!({"op": "restore", "source": {"image": image(3)}, "targets": [f.request_disk("target")]}));
+        assert_eq!((plan["event"].as_str(), plan["code"].as_str()), (Some("error"), Some("parent_gone")), "{plan}");
+        assert!(before == f.data("target"));
+    }
+}

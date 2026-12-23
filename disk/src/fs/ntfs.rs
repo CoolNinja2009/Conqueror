@@ -551,7 +551,7 @@ impl Ntfs {
             // the parts move out, so the node table stays free for the path and the memory shrinks
             let mut parts = std::mem::take(&mut node.parts);
             let (folder, used, parent, times) = (node.folder, node.used, node.parent, node.times);
-            let (attributes, link) = (node.attributes, node.link);
+            let (attributes, link, seq) = (node.attributes, node.link, node.seq);
             let more = if all_names { std::mem::take(&mut node.more) } else { Vec::new() };
             let name = node.name.clone();
             let mut system = number < RESERVED as usize && number != ROOT as usize;
@@ -568,6 +568,7 @@ impl Ntfs {
             }
             let base = Entry {
                 id: number as u64,
+                seq,
                 created: time(times[0]),
                 modified: time(times[1]),
                 accessed: time(times[2]),

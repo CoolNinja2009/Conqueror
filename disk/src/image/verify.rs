@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use super::cqimg::{self, BLOCK};
 use super::make::{add_range, each_block, Meter, Source};
-use super::{Hole, Shared, Spec};
+use super::{hex, Hole, Shared, Spec};
 use crate::dev::Dev;
 use crate::job::{Fail, Job};
 
@@ -45,12 +45,13 @@ pub fn verify(job: &Job, spec: &Spec) -> Result<Value, Fail> {
         }
         Ok(len)
     })?;
+    let file = |i: u64| cq.as_ref().filter(|c| c.layer_of(i) > 0).map(|c| c.file_of(i));
     let (bad, mut list) = faults.into_inner().unwrap_or_else(|p| p.into_inner());
     list.sort();
     for (i, text) in list {
-        job.row(json!({"block": i, "offset": i * block, "text": text}));
+        job.row(json!({"block": i, "offset": i * block, "text": text, "file": file(i)}));
     }
-    Ok(json!({"result": if bad == 0 { "ok" } else { "damaged" }, "blocks": count, "bad": bad}))
+    Ok(json!({"result": if bad == 0 { "ok" } else { "damaged" }, "blocks": count, "bad": bad, "uuid": cq.map(|c| hex(&c.head().uuid))}))
 }
 
 /// The ranges where the image and the source differ. What the image left out as unused does not count.
