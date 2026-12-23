@@ -101,6 +101,7 @@ typedef enum UiCmd {
     UC_DL_BOTTOM, UC_DL_REMOVE, UC_DL_CLEAR, UC_DL_LIMITS, UC_DL_RETRY_ALL, UC_DL_PASTE,
     /* the repositories of Home (ui_repos.c) */
     UC_REPOS, UC_REPOS_REMOVE,
+    UC_LIBRARY, UC_LIBRARY_FOLDERS, UC_LIBRARY_SCAN,   /* the media library (ui_library.c) */
 #ifdef __APPLE__
     UC_MAC_UPDATE,
 #endif

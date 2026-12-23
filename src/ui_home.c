@@ -10,6 +10,7 @@
 #include "icons.h"
 #include "ui_commands.h"
 #include "ui_repos.h"
+#include "ui_continue.h"
 #include "plat/plat_ui.h"
 
 #include <math.h>
@@ -388,6 +389,7 @@ void ui_home(Tab *t) {
             }
         }
 
+        ui_continue_home(t, w);   /* the videos that the user did not finish (ui_continue.c) */
         ui_repos_home(t, w);
 
         /* the drives as meters, and the files opened lately */

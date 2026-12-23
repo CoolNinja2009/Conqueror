@@ -935,3 +935,10 @@ Owner request, 2026-12-23: the profile "Student or office" needs a content searc
 - [ ] `[claude]` **Linux.** The code is shared, but no Linux build ran with it. Build it, run `test_docsearch`, and check that
   PDFium works with the memory limit (`RLIMIT_DATA`).
 - [ ] `[claude]` **Dates in sheets.** A date is a number in the file, so a search for the date on the screen finds nothing.
+
+### Milestone 23: Home blocks and the media library
+
+The media part of the work for a later profile menu. The plan is `docs/plans/m23-media-library.md`.
+
+- [x] `[claude]` **Continue watching on Home.** The block, its switch, Remove, the check of the files on a worker and the tests.
+- [x] `[claude]` **Media library.** Films, Series and Music from the folders that the user chooses.

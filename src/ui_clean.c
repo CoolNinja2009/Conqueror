@@ -36,6 +36,7 @@
 #include "ui_safety.h"
 #include "util.h"
 #include "plat/plat_ui.h"
+#include "ui_library.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -936,6 +937,7 @@ bool ui_clean_open(Tab *t, const wchar_t *folder) {
     }
     app_show_files();    /* the Editor, the Video editor or Downloads would hide the screen, and so would the Recycle Bin */
     ui_safety_close();
+    ui_library_close();   /* one screen in a tab */
     U.open = true;
     U.tab = t->uid;
     U.nav = t->nav;

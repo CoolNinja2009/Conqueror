@@ -67,6 +67,21 @@ int  watch_count(void);                 /* videos with progress or watched */
 /* The videos with progress or watched, and how many of them were played to the end. Either can be NULL. */
 void watch_stats(int *videos, int *completed);
 
+/* Continue watching (Home): an unfinished video. key.path is the saved path, in lower case on Windows. */
+typedef struct WatchItem {
+    int64_t id;
+    WatchKey key;
+    WatchInfo info;
+} WatchItem;
+
+/* True when a video belongs in Continue watching on Home: at least 30 seconds or 5% played, less than 95% played, and
+ * not watched to the end. */
+bool watch_worth_resuming(const WatchInfo *w);
+/* The unfinished videos from memory, the last watched first, without the ones that the user removed. Returns how many. */
+int  watch_unfinished(WatchItem *out, int max);
+/* Remove from Continue watching: the position stays, and a new playback of the video brings it back. */
+void watch_hide(int64_t id);
+
 void watch_set_private(bool on);
 bool watch_private(void);
 
