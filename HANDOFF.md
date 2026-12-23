@@ -9,6 +9,21 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, The test `storescan` failed at times: a slow drive stopped the storage graph
+- Cause: a real fault, and the same one for both failures. The state thread of `src/storescan.c` opened each drive of the PC at the start and every 5
+  minutes. The same thread starts the scans of the folders. At 19:12:54 and at 19:16:25 a different task changed the partitions of the USB flash
+  disk, and Windows mounted M: again only after 10.4 s and 9.7 s (the NTFS event log). A call on M: waited for that time. The first period is the failure
+  at line 263. The second is the 8 failures at line 335: they were run 2 of each of the eight copies, and all ended in the same millisecond.
+- Changed: a short thread for each drive (`DriveRead`) reads the type, the identity and the space. The state thread only takes the answers. A drive
+  that did not answer is not asked again. An order for such a drive (limit, note, daily record) waits for it. This PC waits one second for new
+  drives, then it shows the drives that answered. A drive that comes or goes gives no message of the limit of This PC.
+- Changed: `store_idle` (tests) does not wait for a drive that no window shows. `store_slow_drives` (tests) makes all drives slow. No time limit changed.
+- Checked: the new test `a_slow_drive_stops_nothing` fails with the old code (`scans` and `store_idle`, as in the report) and passes now. Three stress
+  loops with eight copies (40, 32 and 32 runs, two of them with a build or the tests of a different session at the same time) had no failure.
+  `ctest`: 83 of 83.
+- Open: not pushed. Not measured: a hard disk that sleeps, and the Linux build. A folder on a slow drive still holds the state thread while it loads
+  (`load`), but only when the user opens it. The app window was not examined, because no UI file changed.
+
 ## 2026-12-23, claude, Launch video: the features of December
 - Changed: the video is now 92 seconds. Instant files are the headline (10 to 24 s). New scenes: Seeds (24 s), the storage graph (50 s) and the disk
   manager (54 s, with the label "coming later", because it is only on the branch `disk-manager`). The short clips have the Library, Games and the

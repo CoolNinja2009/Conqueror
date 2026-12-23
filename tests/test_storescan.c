@@ -294,6 +294,42 @@ TEST(drives) {
     }
 }
 
+/* A disk that sleeps, or a volume that is mounted again, holds a call for many seconds. The folders must not wait for it. */
+TEST(a_slow_drive_stops_nothing) {
+    wchar_t dr[PLAT_PATH_MAX], p[600];
+    StoreInfo in, drive;
+    CHECK(plat_drive_root(fixture_root, dr, PLAT_PATH_MAX));
+    fx_path(p, L"renamed");
+    store_free();
+    store_slow_drives(60000);
+    store_load(NULL);
+    CHECK(scans(p, &in));
+    store_data_free(in.data);
+    CHECK(store_idle(10000));
+    CHECK(!store_get(STORE_DRIVE, dr, &drive));         /* no drive answered yet */
+    store_show(1, STORE_PC, NULL, false);
+    CHECK(store_idle(10000));                           /* This PC shows what is there */
+    store_show(1, STORE_DRIVE, dr, false);
+    plat_sleep(300);
+    CHECK(store_get(STORE_DRIVE, dr, &drive) && drive.loading && !drive.data);
+    uint64_t t = now_ms();
+    store_free();                                       /* the end does not wait for the drive */
+    CHECK(now_ms() - t < 3000);
+
+    /* an order for a drive waits for the drive, and is not lost */
+    store_slow_drives(1500);
+    store_load(NULL);
+    store_show(1, STORE_DRIVE, dr, false);
+    store_set_limit(STORE_DRIVE, dr, 1);
+    store_set_limit(STORE_DRIVE, dr, 12345);
+    CHECK(store_idle(20000));
+    CHECK(store_get(STORE_DRIVE, dr, &drive) && drive.data && drive.data->limit == 12345 && drive.data->used > 0);
+    store_data_free(drive.data);
+    store_set_limit(STORE_DRIVE, dr, 0);
+    CHECK(store_idle(20000));
+    store_slow_drives(0);
+}
+
 TEST(only_the_folder_on_the_screen) {
     wchar_t p[600];
     fx_path(p, L"many");
@@ -358,6 +394,7 @@ int main(void) {
     RUN(a_daily_record_stays_in_memory);
     RUN(after_a_restart_and_a_rename);
     RUN(drives);
+    RUN(a_slow_drive_stops_nothing);
     RUN(only_the_folder_on_the_screen);
     RUN(old_rows_become_fewer);
     store_free();
