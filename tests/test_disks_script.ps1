@@ -20,6 +20,7 @@ $script:lost = $null
 $script:caseName = 'test'
 function Write-Line([string]$s) { }
 function Start-Sleep { }
+function Update-Disk { param($Number, $ErrorAction) }      # without it, PowerShell loads the real functions over the false ones
 function Get-Disk { param($Number) if ($script:diskError) { throw 'no answer' }; $script:disks | Where-Object { $null -eq $Number -or $_.Number -eq $Number } }
 function Get-Partition {
     [CmdletBinding()] param($DiskNumber, $DriveLetter)
@@ -295,6 +296,20 @@ Confirm-That 'a new process with the same number is not the engine' ($null -eq (
 $script:process.StartTime = $now
 $script:process.MainModule.FileName = 'C:\x\partmove.exe'
 Confirm-That 'also not one with another file' ($null -eq (Get-Engine))
+
+# ---- the rounds and their end ----
+foreach ($name in 'plan', 'rounds') {
+    $q = $tree.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$name" }.GetNewClosure(), $false)
+    . ([scriptblock]::Create($q.Extent.Text))
+}
+$all = @($rounds | ForEach-Object { $_ })
+Confirm-That 'each case is in one round' (((@($plan.Keys) | Sort-Object) -join ' ') -eq (($all | Sort-Object) -join ' ') -and $rounds.Count -eq 3)
+Reset-World
+$script:detached = New-Object Collections.ArrayList
+function Set-Attached($t, [bool]$on) { [void]$script:detached.Add($t.file); if ($t.file -eq 'Z:\run\b') { throw 'diskpart failed' } }
+$script:disks = @('a', 'b', 'd' | ForEach-Object { [pscustomobject]@{ Number = 1; Location = "Z:\run\$_" } })
+Remove-Attached @('a', 'b', 'c', 'd' | ForEach-Object { @{ file = "Z:\run\$_" } })
+Confirm-That 'a disk that is away already gets no detach, and an error stops no other one' (($script:detached -join ' ') -eq 'Z:\run\a Z:\run\b Z:\run\d')
 
 # ---- a break in the middle of a copy ----
 function New-Work { @{ size = 1 } }
