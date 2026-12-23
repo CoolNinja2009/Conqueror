@@ -12,12 +12,11 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 ## 2026-12-23, claude, Photos upright by their EXIF orientation
 - Cause: `bare_picture` (`src/picture.c` in Bare) gives the pixels of a JPEG as the camera stored them. stb_image and WIC do not
   turn them. All thumbnails, the file cards, the preview pane, the Details pane and Quick look use this function.
-- Changed in Bare (the repository of Bare must get this change first): the new file `src/orient.h` reads the orientation and turns the pixels, and
-  `src/picture.c` uses it on the decode threads, after it makes the picture small. The new test is `tests/test_orient.c`.
+- Changed in Bare (commit `d414f48` on `main`, not pushed): the new file `src/orient.h` reads the orientation and turns the pixels,
+  and `src/picture.c` uses it on the decode threads, after it makes the picture small. The new test is `tests/test_orient.c`.
 - Changed here: `tools/make_orientation_fixture.py`, `docs/notes/testing.md`, `docs/notes/features.md` and the map. No code of
   Conqueror changed.
-- Checked with a copy of Bare that has the change: the Release build without compiler warnings, all 69 tests, and all 24 tests of
-  Bare. Captures before and after: Thumbnails in Liquid, Normal and Nexus, and the preview pane and Quick look with all eight
+- Checked with that commit of Bare: the Release build without compiler warnings, all 69 tests, and all 24 tests of Bare. Captures before and after: Thumbnails in Liquid, Normal and Nexus, and the preview pane and Quick look with all eight
   orientations in Normal, one each in Liquid and Nexus. Photos with bad EXIF data show as they are stored.
 - Scroll in 10,000 photos (four runs each, hidden window, 700 frames): the UI pass was 0.38 ms before and 0.37 ms after. The time
   between frames was 10.5 ms before and 9.8 ms after. The difference is noise. A turn takes less than 0.05 ms on a decode thread.
