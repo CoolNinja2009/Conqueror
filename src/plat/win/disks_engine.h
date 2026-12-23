@@ -185,6 +185,7 @@ typedef void (*WdProgress)(void *user, const char *phase, uint64_t done, uint64_
 bool wd_label(WdDisk *d, const WdId *want, const WdPartRef *p, const char *label, WdErr *e);
 bool wd_letter(WdDisk *d, const WdId *want, const WdPartRef *p, const char *letter, WdErr *e);        /* "E", "auto", "none" */
 bool wd_letter_free(char letter);
+bool wd_thin(WdDisk *d);   /* a full NTFS format is not possible on this disk */
 bool wd_format(WdDisk *d, const WdId *want, const WdPartRef *p, const char *fs, const char *label, bool full, WdProgress fn, void *user, WdErr *e);
 bool wd_delete(WdDisk *d, const WdId *want, const WdPartRef *p, WdErr *e);
 bool wd_create(WdDisk *d, const WdId *want, uint64_t start, uint64_t length, const char *fs, const char *label, const char *letter,

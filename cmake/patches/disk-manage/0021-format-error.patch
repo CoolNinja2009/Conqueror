@@ -1,4 +1,4 @@
-Run a full format again when it did not start to write, and tell the steps of a failed format.
+Give the Windows error of a failed format, and run a full format again when it did not start to write.
 
 A full format can take hours, so it does not run again after its first progress.
 
@@ -35,7 +35,7 @@ index 2ebbdc1..928e6ba 100644
      WORLD.with(|w| w.borrow_mut().swap = Some((identities, disk, change)));
  }
 diff --git a/src/fmt.rs b/src/fmt.rs
-index 90157b5..ab5279b 100644
+index 90157b5..b56722f 100644
 --- a/src/fmt.rs
 +++ b/src/fmt.rs
 @@ -9,7 +9,7 @@
@@ -51,24 +51,23 @@ index 90157b5..ab5279b 100644
      static ON_PROGRESS: RefCell<Box<dyn FnMut(u32)>> = RefCell::new(Box::new(|_| {}));
      static LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
      static REASON: RefCell<Option<String>> = const { RefCell::new(None) };
-+    // the commands of the callback in their order, without the many PROGRESS ones
-+    static SEEN: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
++    // the Windows error that DONE gives beside its flag
++    static CODE: Cell<u32> = const { Cell::new(0) };
 +    // the last format told a percentage above 0, so it wrote to the volume
 +    static WROTE: Cell<bool> = const { Cell::new(false) };
  }
  
  fn reason(msg: &str) {
-@@ -59,6 +63,9 @@ fn reason(msg: &str) {
+@@ -58,7 +62,7 @@ fn reason(msg: &str) {
+     });
  }
  
- extern "system" fn on_cmd(cmd: u32, _sub: u32, info: *mut c_void) -> u8 {
-+    if cmd != PROGRESS {
-+        SEEN.with(|v| v.borrow_mut().push(cmd));
-+    }
+-extern "system" fn on_cmd(cmd: u32, _sub: u32, info: *mut c_void) -> u8 {
++extern "system" fn on_cmd(cmd: u32, sub: u32, info: *mut c_void) -> u8 {
      match cmd {
          PROGRESS => {
              let pct = if info.is_null() {
-@@ -66,6 +73,9 @@ extern "system" fn on_cmd(cmd: u32, _sub: u32, info: *mut c_void) -> u8 {
+@@ -66,10 +70,17 @@ extern "system" fn on_cmd(cmd: u32, _sub: u32, info: *mut c_void) -> u8 {
              } else {
                  unsafe { *(info as *const u32) }
              };
@@ -78,7 +77,15 @@ index 90157b5..ab5279b 100644
              ON_PROGRESS.with(|f| (f.borrow_mut())(pct.min(100)));
          }
          DONE => {
-@@ -102,7 +112,8 @@ fn wide(s: &str) -> Vec<u16> {
++            // { BOOLEAN Success; ULONG Error }; sub is its size, and an old Windows gives the flag only
+             if info.is_null() || unsafe { *(info as *const u8) } == 0 {
++                if !info.is_null() && sub >= 8 {
++                    CODE.set(unsafe { *(info as *const u32).add(1) });
++                }
+                 reason(DRIVER_FAILED);
+             }
+         }
+@@ -102,7 +113,8 @@ fn wide(s: &str) -> Vec<u16> {
  
  /// A quick format fails for a moment while another program looks at the volume, most of all right
  /// after Windows found a new one. Try it again some times. `proven` runs before each try: the disk
@@ -88,7 +95,7 @@ index 90157b5..ab5279b 100644
  pub fn with_tries(
      quick: bool,
      mut proven: impl FnMut() -> Result<(), String>,
-@@ -112,7 +123,7 @@ pub fn with_tries(
+@@ -112,7 +124,7 @@ pub fn with_tries(
      loop {
          proven()?;
          match once() {
@@ -97,7 +104,7 @@ index 90157b5..ab5279b 100644
                  tries += 1;
                  std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) { 1 } else { 1000 }));
              }
-@@ -159,6 +170,7 @@ pub fn format(
+@@ -159,6 +171,7 @@ pub fn format(
      };
      #[cfg(test)]
      if crate::win::fake::on() {
@@ -105,13 +112,12 @@ index 90157b5..ab5279b 100644
          return crate::win::fake::format(root);
      }
      let root = wide(&format_root(root));
-@@ -166,6 +178,9 @@ pub fn format(
+@@ -166,6 +179,8 @@ pub fn format(
      let lab = label.map(wide);
      LINES.with(|v| v.borrow_mut().clear());
      REASON.with(|r| *r.borrow_mut() = None);
-+    SEEN.with(|v| v.borrow_mut().clear());
++    CODE.set(0);
 +    WROTE.set(false);
-+    let t0 = std::time::Instant::now();
      ON_PROGRESS.with(|f| *f.borrow_mut() = Box::new(progress));
      unsafe {
          FormatEx(
@@ -120,7 +126,7 @@ index 90157b5..ab5279b 100644
          Some(e) => Err(match LINES.with(|v| v.borrow().last().cloned()) {
              Some(d) => format!("{e}: {d}"),
 -            None => e,
-+            None => format!("{e} (steps {:?}, {} ms)", SEEN.with(|v| v.borrow().clone()), t0.elapsed().as_millis()),
++            None => if CODE.get() != 0 { format!("{e} (Windows error {})", CODE.get()) } else { e },
          }),
      }
  }

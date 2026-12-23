@@ -1386,6 +1386,7 @@ static const struct { const char *id, *text; } check_texts[] = {
     { "guid", "A copy of this disk is already connected." }, { "style", "The layout of the disk doesn't permit this." },
     { "contents", "The disk is part of a group that the system manages." },
     { "battery", "The battery is low. Connect the charger first." }, { "power", "The battery is low. Connect the charger first." },
+    { "full", "Windows can't check this type of disk for bad sectors. Turn off that option." },
     { "mounted", "Another app is using this drive. Close its files first." }, { "busy", "Another app is using this drive. Close its files first." },
     { "unreadable", "The disk has an area that can't be read." },
     { "in_use", "A file is open on a partition that must move. Close the apps that use it." },

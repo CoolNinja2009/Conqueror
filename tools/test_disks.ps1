@@ -428,7 +428,14 @@ function Test-Style($t, [string]$style) {
         [void](Test-Op 'format FAT32' $t 'format' $two[0] ([ordered]@{ fs = 'FAT32'; label = 'FAT'; full = $false }))
         $v = Get-Vol $two[0]
         Test-That 'the partition has FAT32 and no files' ($v.FileSystem -eq 'FAT32' -and -not (Test-Path "$(Get-Root $t $two[0])data"))
-        [void](Test-Op 'format NTFS, full' $t 'format' $two[0] ([ordered]@{ fs = 'NTFS'; label = 'Full'; full = $true }))
+        # a virtual disk takes its space when it needs it, and Windows permits no full NTFS format there
+        $full = [ordered]@{ fs = 'NTFS'; label = 'Full'; full = $true }
+        if ($t.kind -eq 'vhd') {
+            $r = Invoke-Op $t 'format' $two[0] $full
+            Test-That 'the plan refuses a full NTFS format here' ($r.event -eq 'plan' -and @($r.checks | Where-Object { $_.id -eq 'full' -and $_.status -eq 'fail' }).Count -eq 1) (ConvertTo-Json $r -Compress -Depth 6)
+            $full.full = $false
+        }
+        [void](Test-Op "format NTFS, full: $($full.full)" $t 'format' $two[0] $full)
         Test-That 'the partition has NTFS' ((Get-Vol $two[0]).FileSystem -eq 'NTFS')
     } else {
         foreach ($op in 'format', 'delete') {
@@ -441,13 +448,25 @@ function Test-Style($t, [string]$style) {
     [void](Test-Op 'letter: none' $t 'letter' $two[0] @{ letter = $null })
     Test-That 'the letter is gone' (-not @(Get-Data $t | Where-Object { $_.Offset -eq $at })[0].DriveLetter)
     if ($named) {
-        [void](Test-Op 'format NTFS, full, without a letter' $t 'format' $two[0] ([ordered]@{ fs = 'NTFS'; label = 'Full 2'; full = $true }))
-        $v = Get-Vol @(Get-Data $t | Where-Object { $_.Offset -eq $at })[0]
-        Test-That 'it has the name of the full format, and no letter' ($v.FileSystem -eq 'NTFS' -and $v.FileSystemLabel -eq 'Full 2' -and -not $v.DriveLetter)
         [void](Test-Op 'delete' $t 'delete' $two[0] $null)
         Test-That 'the partition is gone' (@(Get-Parts $t | Where-Object { $_.Offset -eq $at }).Count -eq 0)
     }
     Test-Files 'the first partition has its files at the end' (Get-Root $t $p[0]) $files
+}
+
+# A full format reads all sectors. This disk has its full size from the start, so Windows permits it.
+function Test-Full($t) {
+    if (-not (New-Setup 'setup gpt' $t 'gpt' 'NTFS' 'First')) { return }
+    foreach ($letter in 'as it is', 'none') {
+        if ($letter -eq 'none') { [void](Test-Op 'letter: none' $t 'letter' @(Get-Data $t)[0] @{ letter = $null }) }
+        foreach ($fs in 'NTFS', 'exFAT', 'FAT32') {
+            $name = "FULL $($fs.Length)"
+            [void](Test-Op "format $fs, full, letter $letter" $t 'format' @(Get-Data $t)[0] ([ordered]@{ fs = $fs; label = $name; full = $true }))
+            $p = @(Get-Data $t)[0]
+            $v = Get-Vol $p
+            Test-That "it has $fs and its name, letter $letter" ($v.FileSystem -eq $fs -and $v.FileSystemLabel -eq $name -and [bool]$p.DriveLetter -eq ($letter -ne 'none'))
+        }
+    }
 }
 
 function Test-Blank($t) {
@@ -986,7 +1005,7 @@ public static class CqVhdx {
     }
     static Type Kind() { return new Type { Device = 3, Vendor = new Guid("EC984AEC-A0F9-47e9-901F-71415A66345B") }; }      /* VHDX, Microsoft */
     static void Good(int e) { if (e != 0) throw new System.ComponentModel.Win32Exception(e); }
-    public static void Create(string path, long size, int sector) {
+    public static void Create(string path, long size, int sector, bool whole) {
         var p = new byte[184];                                   /* CREATE_VIRTUAL_DISK_PARAMETERS, version 2, on a 64-bit Windows */
         BitConverter.GetBytes(2).CopyTo(p, 0);
         BitConverter.GetBytes(size).CopyTo(p, 24);
@@ -994,7 +1013,7 @@ public static class CqVhdx {
         BitConverter.GetBytes(4096).CopyTo(p, 40);               /* physical sectors */
         var t = Kind();
         SafeFileHandle h;
-        Good(CreateVirtualDisk(ref t, path, 0, IntPtr.Zero, 0, 0, p, IntPtr.Zero, out h));
+        Good(CreateVirtualDisk(ref t, path, 0, IntPtr.Zero, whole ? 1 : 0, 0, p, IntPtr.Zero, out h));          /* 1: the file has its full size at once */
         h.Dispose();
     }
     public static void Attach(string path, bool on) {
@@ -1009,7 +1028,7 @@ public static class CqVhdx {
 }
 function Test-OwnFile([string]$file) { if (-not $file.StartsWith($Run + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "The file $file isn't of this run." } }
 # diskpart always takes sectors of 512 bytes, so it cannot make the disk with 4096.
-function New-VhdFile($t, [int]$sector) { Test-OwnFile $t.file; Add-VhdxType; [CqVhdx]::Create($t.file, [long]$t.size, $sector) }
+function New-VhdFile($t, [int]$sector) { Test-OwnFile $t.file; Add-VhdxType; [CqVhdx]::Create($t.file, [long]$t.size, $sector, $t.whole) }
 function Set-Attached($t, [bool]$on) {
     Test-OwnFile $t.file
     $word = if ($on) { 'attach' } else { 'detach' }
@@ -1034,13 +1053,13 @@ function Remove-Attached($list) {
 }
 
 $plan = [ordered]@{ gpt = @(2048); mbr = @(2048); blank = @(2048); system = @(); swap = @(2048, 2048, 2048); allocate = @(4096); backup = @(2048); clone = @(2048, 3072)
-    kill = @(4096); detach = @(4096); refused = @(4096); cluster64 = @(4096); sector4k = @(4096); users = @(2048) }
+    kill = @(4096); detach = @(4096); refused = @(4096); cluster64 = @(4096); sector4k = @(4096); users = @(2048); full = @(512) }
 # The letters of one PC are not enough for all disks at the same time. No round needs more than 12 of them.
-$rounds = @('gpt', 'mbr', 'blank', 'system', 'swap', 'backup'), @('allocate', 'clone', 'refused', 'users'), @('kill', 'detach', 'cluster64', 'sector4k')
+$rounds = @('gpt', 'mbr', 'blank', 'system', 'swap', 'backup'), @('allocate', 'clone', 'refused', 'users', 'full'), @('kill', 'detach', 'cluster64', 'sector4k')
 # These disks have no serial number, and the helper refuses two blank disks with the same size. So each one has its own size, except in "swap".
 function New-VhdTarget([string]$case, [int]$i) {
     $more = 4 * [Array]::IndexOf(@($plan.Keys), $case) + $(if ($case -eq 'swap') { 0 } else { $i })
-    @{ kind = 'vhd'; file = "$Run\$case$i.vhdx"; size = [uint64]($plan[$case][$i] + $more) * $MiB }
+    @{ kind = 'vhd'; file = "$Run\$case$i.vhdx"; size = [uint64]($plan[$case][$i] + $more) * $MiB; whole = $case -eq 'full' }
 }
 
 function Invoke-Case([string]$case, [scriptblock]$code) {
@@ -1071,6 +1090,7 @@ if ($Worker) {
             'detach' { Test-Broken $t[0] 'detach' 3 }
             'refused' { Test-Refused $t[0] }
             'users' { Test-Users $t[0] }
+            'full' { Test-Full $t[0] }
             'cluster64' { Test-Allocate $t[0] ([Math]::Min($Stops, 3)) 40 65536 }
             'sector4k' {
                 $size = (Get-Target $t[0]).LogicalSectorSize

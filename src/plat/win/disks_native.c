@@ -544,16 +544,34 @@ bool wd_letter(WdDisk *d, const WdId *want, const WdPartRef *p, const char *lett
            set_letter(name, letter, e);
 }
 
+/* Windows permits no full NTFS format on a disk that gets its space when it needs it (IsThinlyProvisioned in ifsutil.dll, before untfs.dll writes).
+ * False also when Windows does not tell. */
+bool wd_thin(WdDisk *d) {
+    if (wd_fixture()) {
+        JsonNode *o = fixture_read();
+        const JsonNode *disks = json_get(o, "disks");
+        bool thin = false;
+        for (const JsonNode *j = disks ? disks->child : NULL; j; j = j->next)
+            if ((int)json_get_num(j, "number", 0) == d->number) thin = flag_of(j, "thin");
+        json_free(o);
+        return thin;
+    }
+    STORAGE_PROPERTY_QUERY q = { StorageDeviceLBProvisioningProperty, PropertyStandardQuery, { 0 } };
+    DEVICE_LB_PROVISIONING_DESCRIPTOR lb;
+    DWORD got = 0;
+    memset(&lb, 0, sizeof lb);
+    return ioctl(d->h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q, &lb, sizeof lb, &got) && got > 8 && lb.ThinProvisioningEnabled;
+}
+
 /* ---- format --------------------------------------------------------------------------------------------------------- */
 
 typedef void(WINAPI *FormatExFn)(PWSTR root, DWORD media, PWSTR fs, PWSTR label, BOOLEAN quick, DWORD cluster,
                                  BOOLEAN(WINAPI *callback)(DWORD, DWORD, void *));
 
 /* The callback gets no pointer of the caller. One format runs at a time: the helper has one job, and one lock on the PC. */
-static struct { WdProgress fn; void *user; bool ended, ok, wrote; DWORD last; const char *why; } fmt_state;
+static struct { WdProgress fn; void *user; bool ended, ok, wrote; DWORD last, error; const char *why; } fmt_state;
 
 static BOOLEAN WINAPI on_format(DWORD command, DWORD modifier, void *info) {
-    (void)modifier;
     if (command && command != 11) fmt_state.last = command;
     switch (command) {
     case 0:                                                  /* PROGRESS: percent */
@@ -571,6 +589,7 @@ static BOOLEAN WINAPI on_format(DWORD command, DWORD modifier, void *info) {
     case 11:                                                 /* DONE: BOOLEAN */
         fmt_state.ended = true;
         fmt_state.ok = info && *(BOOLEAN *)info;
+        if (info && modifier >= 8) fmt_state.error = ((DWORD *)info)[1];   /* BOOLEAN, DWORD: the error of Windows */
         break;
     default: break;
     }
@@ -604,7 +623,7 @@ static bool format_volume(WdDisk *d, const wchar_t *name, uint64_t start, const 
         if (!ok) { FreeLibrary(m); return false; }
         if (!fmt_state.ended || !fmt_state.ok)
             ok = fmt_state.why ? wd_fail(e, "engine", "The format failed. %s", fmt_state.why)
-                               : wd_fail(e, "engine", "The format failed (Windows gave the code %lu).", fmt_state.last);
+                               : wd_fail(e, "engine", "The format failed (Windows error %lu).", fmt_state.error);
     }
     if (m) FreeLibrary(m);
     if (!ok) return false;

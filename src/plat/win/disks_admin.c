@@ -694,9 +694,17 @@ static void do_plan(const WdReq *r) {
             snprintf(text, sizeof text, "The battery has %d%%. This job needs 50%% or a power supply.", percent);
             wd_check(&run.checks, "battery", DISK_CHECK_FAIL, text, "Connect the power supply.");
         }
+        if (r->op == DISK_OP_FORMAT && r->full && !strcmp(r->fs, "NTFS")) {
+            WdDisk *d = wd_open(r->disk.number, false, &e);
+            ok = d != NULL;
+            if (d && wd_thin(d))
+                wd_check(&run.checks, "full", DISK_CHECK_FAIL, "Windows can't check this disk for bad sectors, because the disk takes its space only when files need it.",
+                         "Turn off the check for bad sectors.");
+            wd_close(d);
+        }
         if (r->op == DISK_OP_BACKUP && file_there(r))
             wd_check(&run.checks, "file", DISK_CHECK_FAIL, "A file with this name is already there.", "Select another name.");
-        ok = (is_native(r) ? native_plan(r, f, &run, &e) : engine_plan(r, f, &run, &e));
+        ok = ok && (is_native(r) ? native_plan(r, f, &run, &e) : engine_plan(r, f, &run, &e));
     }
     WdBuf b = { 0 };
     if (ok) {
