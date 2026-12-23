@@ -47,6 +47,9 @@ bool found_view_marked(const Found *f);            /* all that show have the mar
  * NULL: no more. head: the members before `items`, without braces. */
 char *found_ask(const Found *f, int *next, int most, const char *head);
 FoundKind found_kind(const char *name);
+/* The members of a search by type: the formats of these kinds, and the filter, because one format can be more than one kind (a ZIP and a DOCX).
+ * kinds: bits. False: no kind that a format has. */
+bool found_types(unsigned kinds, char *out, size_t cap);
 
 /* ---- a lost partition (`find_partitions`) ---- */
 

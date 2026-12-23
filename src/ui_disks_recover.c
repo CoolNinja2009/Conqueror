@@ -42,7 +42,7 @@ static struct {                          /* the search */
     Find step;
     DiskInfo *disk;
     int part;                            /* a place in disk->parts, -1: a lost partition, -2: nothing is chosen */
-    char image[2300];                    /* an image in the place of the disk, or "" */
+    char image[2300], password[128];     /* an image in the place of the disk, or "" */
     ImageInfo *info;                     /* its partitions */
     LostPart lost[LOST]; int n_lost, on_lost;
     uint64_t start, length;              /* what the search reads */
@@ -314,7 +314,7 @@ void dk_rescue_sheet(bool esc) {
                     char file[2300];
                     snprintf(file, sizeof file, "%s", S.a.target);
                     rescue_free();
-                    dk_recover_open(file);
+                    dk_recover_open(file, NULL);
                     return;
                 }
                 if (ui_button(BARE_ID("dr_done"), 0, "Done", true, false).clicked) close = true;
@@ -351,7 +351,7 @@ bool dk_recover_runs(void) { return F.step == F_SAVE; }
 
 static void work_start(int work, const char *op, char *args, bool rights) {
     disk_read_free(F.read);
-    F.read = !args ? NULL : work == JOB_INFO && !dk_sample() ? disk_image_start(op, args, app_wake) : dk_read(op, F.image[0] ? NULL : F.disk, NULL, args, rights);
+    F.read = !args ? NULL : work == JOB_INFO && !dk_sample() ? disk_image_start(op, args, app_wake) : dk_read(op, F.image[0] ? NULL : F.disk, NULL, args, rights && !F.image[0]);      /* an image is a file of the user */
     free(args);
     F.work = work;
     F.error[0] = F.message[0] = 0;
@@ -360,7 +360,7 @@ static void work_start(int work, const char *op, char *args, bool rights) {
 }
 /* The members that say where the search reads: the image, and the partition. */
 static char *source(const char *more) {
-    char *r = F.image[0] ? image_ref_json(F.image, NULL, NULL) : NULL;
+    char *r = F.image[0] ? image_ref_json(F.image, F.password, NULL) : NULL;
     size_t n = (r ? strlen(r) : 0) + strlen(more) + 160;
     char *s = F.image[0] && !r ? NULL : malloc(n);
     if (s) snprintf(s, n, "%s%s%s\"part\":{\"start\":%llu,\"length\":%llu}%s%s", r ? "\"image\":" : "", r ? r : "", r ? "," : "", (unsigned long long)F.start, (unsigned long long)F.length, more[0] ? "," : "", more);
@@ -376,7 +376,7 @@ static char *braces(char *in) {
 }
 
 /* file: an image, or NULL for the selected disk. */
-void dk_recover_open(const char *file) {
+void dk_recover_open(const char *file, const char *password) {
     const DiskInfo *d = dk_disk();
     if (F.step == F_SAVE) return;
     if (!d && !(file && file[0])) { app_toast("Select a disk first."); return; }
@@ -389,8 +389,9 @@ void dk_recover_open(const char *file) {
     for (int i = 0; i < FOUND_OTHER; i++) F.kind[i] = true;
     if (file && file[0]) {
         snprintf(F.image, sizeof F.image, "%s", file);
+        snprintf(F.password, sizeof F.password, "%s", password ? password : "");
         F.info = calloc(1, sizeof *F.info);
-        char *r = F.info ? image_ref_json(file, NULL, NULL) : NULL, *a = r ? malloc(strlen(r) + 20) : NULL;
+        char *r = F.info ? image_ref_json(F.image, F.password, NULL) : NULL, *a = r ? malloc(strlen(r) + 20) : NULL;
         if (a) sprintf(a, "{\"image\":%s}", r);
         free(r);
         work_start(JOB_INFO, "image_info", a, false);
@@ -412,15 +413,15 @@ static bool where(void) {               /* what the user chose */
     return false;
 }
 static void files_start(void) {
-    static const char *const kinds[FOUND_OTHER] = { "pictures", "videos", "sounds", "documents", "archives" }, *const how[] = { "deleted", "all", "types" };
-    char more[200];
+    static const char *const how[] = { "deleted", "all", "types" };
+    char more[600];
     if (!where()) return;
-    int n = snprintf(more, sizeof more, "\"how\":\"%s\"", how[F.how]), some = 0;
+    int n = snprintf(more, sizeof more, "\"how\":\"%s\"", how[F.how]);
     if (F.how == HOW_TYPES) {
-        n += snprintf(more + n, sizeof more - (size_t)n, ",\"types\":[");
-        for (int i = 0; i < FOUND_OTHER; i++) if (F.kind[i]) n += snprintf(more + n, sizeof more - (size_t)n, "%s\"%s\"", some++ ? "," : "", kinds[i]);
-        snprintf(more + n, sizeof more - (size_t)n, "]");
-        if (!some) { snprintf(F.error, sizeof F.error, "Select a type of file."); return; }
+        unsigned kinds = 0;
+        for (int i = 0; i < FOUND_OTHER; i++) if (F.kind[i]) kinds |= 1u << i;
+        more[n++] = ',';
+        if (!found_types(kinds, more + n, sizeof more - (size_t)n)) { snprintf(F.error, sizeof F.error, "Select a type of file."); return; }
     }
     found_free(&F.f);
     peek_free();
@@ -432,7 +433,7 @@ static void files_start(void) {
 static void parts_start(void) {
     F.n_lost = 0;
     F.on_lost = -1;
-    char *r = F.image[0] ? image_ref_json(F.image, NULL, NULL) : NULL, *a = malloc((r ? strlen(r) : 0) + 60);
+    char *r = F.image[0] ? image_ref_json(F.image, F.password, NULL) : NULL, *a = malloc((r ? strlen(r) : 0) + 60);
     if (a && (r || !F.image[0])) sprintf(a, "{%s%s%s\"deep\":true}", r ? "\"image\":" : "", r ? r : "", r ? "," : "");
     free(r);
     work_start(JOB_PARTS, "find_partitions", a, true);
@@ -481,7 +482,7 @@ static void peek_ask(int i) {
     snprintf(more, sizeof more, "\"id\":%s", id);
     free(id);
     char *a = braces(source(more));
-    if (a) F.peek = dk_read("peek", F.image[0] ? NULL : F.disk, NULL, a, true);
+    if (a) F.peek = dk_read("peek", F.image[0] ? NULL : F.disk, NULL, a, !F.image[0]);
     free(a);
 }
 static void peek_take(void) {
@@ -826,7 +827,7 @@ static const struct { int cmd; uint32_t glyph; const char *name, *line; } cmds[]
 };
 bool dk_recover_cmd(int cmd, const char *file) {
     if (cmd == UC_DISKS_RESCUE) { rescue_open(); return true; }
-    if (cmd == UC_DISKS_RECOVER) { dk_recover_open(file); return true; }
+    if (cmd == UC_DISKS_RECOVER) { dk_recover_open(file, NULL); return true; }
     return false;
 }
 void dk_recover_tiles(float w, int cols) {

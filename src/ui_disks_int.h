@@ -135,7 +135,7 @@ void dk_wipe_frame(void);
 void dk_wipe_quit(void);
 
 bool dk_recover_cmd(int cmd, const char *file);    /* opens the sheet. False: not one of its commands */
-void dk_recover_open(const char *file);            /* file: an image, or NULL for the selected disk */
+void dk_recover_open(const char *file, const char *password);      /* file: an image, or NULL for the selected disk */
 void dk_recover_sheet(bool esc);
 bool dk_recover_shown(void);
 bool dk_recover_runs(void);                        /* it copies files now */

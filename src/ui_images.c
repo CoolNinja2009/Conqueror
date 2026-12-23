@@ -843,6 +843,14 @@ static void image_buttons(void) {
         snprintf(t, sizeof t, n ? "Extract %d" ELL : "Extract" ELL, n);
         if (ui_button(BARE_ID("im_back"), IC_BACK, "Image", true, false).clicked) { S.files = false; S.error[0] = 0; }
         if (ui_button(BARE_ID("im_extract"), IC_OPEN, t, n && !busy, true).clicked) extract();
+        if (i->format < IMAGE_ISO && ui_button(BARE_ID("im_lost"), IC_SEARCH, "Deleted files" ELL, !dk_recover_runs(), false).clicked) {
+            char path[2300], pass[128];
+            snprintf(path, sizeof path, "%s", S.path);
+            snprintf(pass, sizeof pass, "%s", S.password);
+            sheet_close();
+            dk_recover_open(path, pass);
+            memset(pass, 0, sizeof pass);
+        }
         return;
     }
     if (ui_button(BARE_ID("im_browse"), IC_FOLDER, "Files", i->n_parts > 0, false).clicked) { S.files = true; folder_open(""); }

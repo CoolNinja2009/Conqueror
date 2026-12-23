@@ -237,16 +237,33 @@ pub fn gpt(dev: &dyn Dev, t: &Table, edits: &[Edit], random: &mut Random) -> Res
             }
         }
     }
-    let sum = crc32(&list[..header.entry_count as usize * size]);
-    let stages = pair.into_iter().rev().map(|mut c| {
+    Ok((stages(pair, &list, header.entry_count as usize * size), again))
+}
+
+/// The writes of a new list: the copy, then the main table.
+fn stages(pair: [Copy; 2], list: &[u8], used: usize) -> Vec<Stage> {
+    let sum = crc32(&list[..used]);
+    let one = |mut c: Copy| {
         c.header[88..92].copy_from_slice(&sum.to_le_bytes());
         c.header[16..20].fill(0);
         let len = u32le(&c.header, 12) as usize;
         let own = crc32(&c.header[..len]);
         c.header[16..20].copy_from_slice(&own.to_le_bytes());
-        Stage::of(vec![Put::new(c.list_at, list.clone()), Put::new(c.header_at, c.header)])
-    });
-    Ok((stages.collect(), again))
+        Stage::of(vec![Put::new(c.list_at, list.to_vec()), Put::new(c.header_at, c.header)])
+    };
+    pair.into_iter().rev().map(one).collect()
+}
+
+/// Puts one more entry into a GPT. `fill` writes its bytes. The result has its number.
+pub fn gpt_add(dev: &dyn Dev, t: &Table, fill: impl Fn(&mut [u8])) -> Result<(Vec<Stage>, u32), Stop> {
+    let (pair, mut list, _) = copies(dev, t, &[])?;
+    let header = t.main.as_ref().map(|g| g.header.clone()).unwrap_or_default();
+    let size = header.entry_size as usize;
+    let used = header.entry_count as usize * size;
+    let Some(i) = list[..used].chunks_exact(size).position(|e| e[..16] == [0; 16]) else { return no("full", "The GPT has no free entry.", "") };
+    list[i * size..(i + 1) * size].fill(0);
+    fill(&mut list[i * size..(i + 1) * size]);
+    Ok((stages(pair, &list, used), i as u32 + 1))
 }
 
 /// The change of an MBR: the sectors of the logical partitions, then sector 0. Each sector is good by itself.

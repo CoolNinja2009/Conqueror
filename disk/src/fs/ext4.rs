@@ -1,7 +1,10 @@
 //! ext2, ext3 and ext4. The walk starts at the root folder, so it does not give inodes without a name.
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 use super::*;
+
+mod lost;
 
 const MOST_GROUPS: u64 = 1 << 22;
 const ROOT: u64 = 2;
@@ -29,6 +32,8 @@ struct Group {
     inode_bitmap: u64,
     table: u64,
     uninit: bool,
+    /// Inodes at the end of the table that were never in use.
+    unused: u64,
 }
 
 pub struct Ext {
@@ -52,6 +57,8 @@ pub struct Ext {
     per_desc_block: u64,
     backup: [u64; 2],
     groups: Vec<Group>,
+    /// The copies of blocks in the journal: block of the file system -> places in the partition, the newest one first.
+    old: OnceLock<HashMap<u64, Vec<u64>>>,
 }
 
 /// One piece of the inode table, so a walk does not read each inode with its own call.
@@ -133,9 +140,16 @@ impl Ext {
             per_desc_block: bs / desc,
             backup: [u64::from(u32le(&s, 588)), u64::from(u32le(&s, 592))],
             groups: Vec::new(),
+            old: OnceLock::new(),
         };
         fs.read_groups(count, desc)?;
         Ok(fs)
+    }
+
+    /// True when the root folder is where the group descriptors say.
+    // a folder with more than 65,000 folders has the link count 1
+    pub fn entry_ok(&self) -> bool {
+        self.inode(ROOT, &mut Cache::default()).is_some_and(|i| u16le(&i, 0) & 0xF000 == 0x4000 && u16le(&i, 26) > 0)
     }
 
     fn has_super(&self, g: u64) -> bool {
@@ -180,7 +194,8 @@ impl Ext {
             for d in data.chunks_exact(desc as usize).take((count - self.groups.len() as u64) as usize) {
                 let get = |lo: usize, hi: usize| u64::from(u32le(d, lo)) | if desc >= 64 { u64::from(u32le(d, hi)) << 32 } else { 0 };
                 let uninit = self.ro & (GDT_CSUM | METADATA_CSUM) != 0 && u16le(d, 18) & 2 != 0;
-                self.groups.push(Group { block_bitmap: get(0, 32), inode_bitmap: get(4, 36), table: get(8, 40), uninit });
+                let unused = if self.ro & (GDT_CSUM | METADATA_CSUM) != 0 { u64::from(u16le(d, 28)) | if desc >= 64 { u64::from(u16le(d, 50)) << 16 } else { 0 } } else { 0 };
+                self.groups.push(Group { block_bitmap: get(0, 32), inode_bitmap: get(4, 36), table: get(8, 40), uninit, unused });
             }
         }
         Ok(())
@@ -243,8 +258,9 @@ impl Ext {
     }
 
     /// A node of an extent tree. `seen` stops loops and shared nodes.
-    fn tree(&self, node: &[u8], depth: u16, seen: &mut Bits, next: &mut u64, list: &mut Vec<Extent>) {
+    fn tree(&self, node: &[u8], depth: u16, seen: &mut Bits, next: &mut u64, list: &mut Vec<Extent>, whole: &mut bool) {
         if u16le(node, 0) != 0xF30A || u16le(node, 6) != depth {
+            *whole = false;
             return;
         }
         let count = usize::from(u16le(node, 2)).min((node.len() - 12) / 12);
@@ -253,10 +269,12 @@ impl Ext {
             if depth > 0 {
                 let block = u64::from(u32le(e, 4)) | u64::from(u16le(e, 8)) << 32;
                 if block < self.blocks && seen.take(block) {
-                    if let Ok(child) = read_bytes(&*self.dev, block * self.bs, self.bs as usize) {
-                        self.tree(&child, depth - 1, seen, next, list);
+                    if let Some(child) = self.child(block, depth - 1) {
+                        self.tree(&child, depth - 1, seen, next, list, whole);
+                        continue;
                     }
                 }
+                *whole = false;
                 continue;
             }
             let mut len = u64::from(u16le(e, 4));
@@ -275,8 +293,20 @@ impl Ext {
                 *next = logical + len;
             } else {
                 *next = logical;
+                *whole = false;
             }
         }
+    }
+
+    /// A block of an extent tree. After `lost` read the journal, an older copy takes the place of a block that is empty or bad.
+    fn child(&self, block: u64, depth: u16) -> Option<Vec<u8>> {
+        let good = |b: &Vec<u8>| u16le(b, 0) == 0xF30A && u16le(b, 6) == depth && u16le(b, 2) > 0;
+        let now = read_bytes(&*self.dev, block * self.bs, self.bs as usize).ok();
+        if now.as_ref().is_some_and(good) {
+            return now;
+        }
+        let copies = self.old.get().and_then(|o| o.get(&block)).into_iter().flatten();
+        copies.filter_map(|at| read_bytes(&*self.dev, *at, self.bs as usize).ok()).find(good).or(now)
     }
 
     /// The old block map: direct and indirect blocks.
@@ -310,7 +340,7 @@ impl Ext {
     }
 
     /// The extents of an inode with blocks.
-    fn extents(&self, inode: &[u8], size: u64, seen: &mut Bits) -> Vec<Extent> {
+    fn extents(&self, inode: &[u8], size: u64, seen: &mut Bits, whole: &mut bool) -> Vec<Extent> {
         let mut list = Vec::new();
         let map = &inode[40..100];
         let end = size.div_ceil(self.bs);
@@ -318,7 +348,9 @@ impl Ext {
             let depth = u16le(map, 6);
             let mut next = 0;
             if depth <= 5 {
-                self.tree(map, depth, seen, &mut next, &mut list);
+                self.tree(map, depth, seen, &mut next, &mut list, whole);
+            } else {
+                *whole = false;
             }
             if end > next && end - next < u64::MAX / self.bs / 2 {
                 push(&mut list, next * self.bs, None, (end - next) * self.bs, false);
@@ -412,7 +444,9 @@ impl Ext {
         if flags & FL_INLINE != 0 || short {
             e.resident = true;
         } else if matches!(mode, 0x8000 | 0x4000 | 0xA000) {
-            e.extents = self.extents(inode, size, seen);
+            let mut whole = true;
+            e.extents = self.extents(inode, size, seen, &mut whole);
+            e.broken = !whole;
         }
         if !folder && matches!(mode, 0x8000 | 0xA000) {
             (e.size, e.valid) = (size, size);
@@ -551,6 +585,12 @@ impl Ext {
 }
 
 impl FileSystem for Ext {
+    fn lost(&self, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
+        self.lost_files(tick, visit)
+    }
+    fn entry(&self, id: u64, mark: u64) -> Option<Entry> {
+        self.lost_entry(id, mark)
+    }
     fn kind(&self) -> Kind {
         self.kind
     }
@@ -618,7 +658,8 @@ impl FileSystem for Ext {
         if offset >= entry.size || buf.is_empty() {
             return Ok(0);
         }
-        let inode = self.inode(entry.id, &mut Cache::default()).ok_or_else(|| damaged("the inode is missing"))?;
+        let inode = if entry.mark != 0 { read_bytes(&*self.dev, entry.mark, self.inode_size as usize).ok() } else { self.inode(entry.id, &mut Cache::default()) };
+        let inode = inode.ok_or_else(|| damaged("the inode is missing"))?;
         let (mut data, rest) = self.inline(&inode);
         data.extend_from_slice(&rest);
         let n = (entry.size - offset).min(buf.len() as u64) as usize;

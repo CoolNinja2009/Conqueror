@@ -567,6 +567,47 @@ fn start_media() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
+/// A repair of a GPT, and the old sectors back. Both keep the partitions of the disk.
+#[test]
+fn repairs() {
+    let pc = pc();
+    let mut c = Client::new(&pc);
+    let file = std::env::temp_dir().join(format!("cq-session-undo-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let path = file.to_str().unwrap();
+    let mut bad = pc.fake.data("source");
+    bad[512 + 56] ^= 0xFF; // the main header has a wrong checksum now
+    pc.fake.add("broken", bad.clone(), 512);
+    let ask = |op: &str, more: Value| {
+        let mut a = json!({"op": op, "targets": [shown(&pc, "broken")]});
+        a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        a
+    };
+    for wrong in [
+        ask("gpt_repair", json!({"keep": null})),
+        ask("gpt_repair", json!({"keep": null, "undo": "undo.json"})),
+        ask("gpt_repair", json!({"undo": path, "number": 1})),
+        ask("boot_repair", json!({"from": "backup", "undo": path})),
+        ask("undo", json!({"file": path})),
+        json!({"op": "gpt_repair", "undo": path, "targets": [shown(&pc, "broken"), shown(&pc, "target")]}),
+    ] {
+        assert_ne!(c.ask("write_plan", wrong.clone())["can_apply"], true, "{wrong}");
+    }
+    let mut run = |a: Value| {
+        let p = c.ask("write_plan", a);
+        assert!(p["event"] == "done" && p["can_apply"] == true && p["plan"]["loses_data"] == false, "{p}");
+        let done = c.ask("write_apply", json!({"write": p["write"]}));
+        assert!(done["event"] == "done" && done["result"]["checked"] == true, "{done}");
+    };
+    run(ask("gpt_repair", json!({"keep": null, "undo": path})));
+    assert!(pc.fake.data("broken") == pc.fake.data("source"));
+    run(ask("undo", json!({"file": path})));
+    assert!(pc.fake.data("broken") == bad);
+    pc.fake.disk("broken").lock().unwrap().facts.system = true;
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(code(&c.ask("write_plan", ask("gpt_repair", json!({"undo": path})))), "check");
+}
+
 /// TRIM, the state, the motor and the levels: the identity, the disk of the system and a stop.
 #[test]
 fn care() {

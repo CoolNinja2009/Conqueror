@@ -306,6 +306,8 @@ enum Scope {
     Parts,
     /// The free space between the partitions of one disk.
     Gaps,
+    /// A small part of one disk: a repair of its table or its start code.
+    One,
 }
 
 /// The members of the operations without a source, besides `op` and `targets`.
@@ -326,9 +328,15 @@ fn change_of(a: &Value, op: &str) -> Option<(Scope, &'static [&'static str])> {
         "purge" => (erased, &["method", "passes", "number", "start"]),
         "media_raw" => (Scope::Disks, &["file", "sha256"]),
         "media_files" => (Scope::Disks, &["file", "sha256", "label"]),
-        "media_windows" => (Scope::Disks, &["file", "sha256", "label", "scheme"]),
+        "media_windows" => (Scope::Disks, &["file", "sha256", "label", "scheme", "unattend"]),
         "media_linux" => (Scope::Disks, &["file", "sha256", "persist", "kind"]),
         "media_pi" => (Scope::Disks, &["file", "sha256", "host", "user", "password", "ssid", "psk", "country", "ssh"]),
+        "table_add" => (Scope::One, &["start", "length", "type", "undo"]),
+        "gpt_repair" => (Scope::One, &["keep", "undo"]),
+        "mbr_code" => (Scope::One, &["undo"]),
+        "boot_repair" => (Scope::Parts, &["number", "start", "from", "undo"]),
+        "mft_mirror" | "fat_repair" | "ext4_super" => (Scope::Parts, &["number", "start", "undo"]),
+        "undo" => (Scope::One, &["file"]),
         _ => return None,
     })
 }
@@ -377,6 +385,10 @@ fn plan_change(host: &dyn Host, a: &Value, op: &str, scope: Scope, known: &[&str
         (_, true) => vec![place(&Value::Object(a.clone()))?],
         _ => Vec::new(),
     };
+    // the old sectors go into this file before the first write
+    if known.contains(&"undo") {
+        full_path(a.get("undo").and_then(Value::as_str).unwrap_or_default())?;
+    }
     let mut body = Map::from_iter([("v".to_string(), json!(1)), ("op".to_string(), json!(op))]);
     for key in known.iter().filter(|k| a.contains_key(**k)) {
         let v = match (*key, a[*key].as_str().unwrap_or_default()) {

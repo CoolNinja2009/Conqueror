@@ -33,6 +33,8 @@ pub mod ntfs_fit;
 mod pi;
 mod plan;
 pub mod purge;
+mod repair;
+mod repair_fs;
 mod request;
 mod run;
 pub mod session;

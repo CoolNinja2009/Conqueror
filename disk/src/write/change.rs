@@ -1,9 +1,10 @@
-//! The operations without a source: `edit`, `serial`, `clear`, `layout`, `format_fat32`, `erase` and `purge`. This file has the parse of the
+//! The operations without a source: `edit`, `serial`, `clear`, `layout`, `format_fat32`, `erase`, `purge` and the repairs. This file has the parse of the
 //! request, the checks of each target, the plan and the run. `edit.rs` and `layout.rs` tell what an operation writes, in stages.
 //! `erase` and `purge` have a run of their own (`erase.rs`, `purge.rs`), behind the same checks.
 //!
 //! The plan and the run call the same function, `make_one`. The plan uses numbers that are not random and keeps only the ranges. The run
 //! reads the locked disk again, compares the ranges with the plan, and writes. The fence has the ranges of the plan.
+use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::{json, Map, Value};
@@ -13,7 +14,7 @@ use super::dev::{Facts, Fence, Reading, Sys};
 use super::plan::{self, Check};
 use super::request::{self, list, number, object, text, DiskReq, Op, Request, Source};
 use super::run::{Control, Progress, CHUNK};
-use super::{edit, erase, event, layout, purge, tables};
+use super::{edit, erase, event, layout, purge, repair, tables};
 use crate::dev::{Aligned, Dev};
 use crate::job::{Fail, Out};
 use crate::table::{self, Style};
@@ -33,6 +34,8 @@ pub enum Work {
     Format { number: u32, start: Option<u64>, label: Option<[u8; 11]>, cluster: u64, full: bool },
     Erase(erase::Erase),
     Purge(purge::Purge),
+    /// A repair from a copy, with the old bytes in a file.
+    Repair(repair::Repair),
 }
 
 #[derive(Debug, Clone)]
@@ -44,7 +47,7 @@ pub struct Change {
 }
 impl Change {
     fn loses_data(&self) -> bool {
-        !matches!(self.work, Work::Edit(_) | Work::Serial { .. })
+        !matches!(self.work, Work::Edit(_) | Work::Serial { .. } | Work::Repair(_))
     }
     /// The job owns the full disk, and not only some partitions of it.
     pub fn whole(&self) -> bool {
@@ -226,8 +229,8 @@ impl Dev for Part<'_> {
         self.dev.read_at(self.start + offset, buf)
     }
 }
-pub struct Behind<'a>(pub &'a Fence);
-impl Dev for Behind<'_> {
+pub struct Behind<F>(pub F);
+impl<F: std::ops::Deref<Target = Fence> + Send + Sync> Dev for Behind<F> {
     fn size(&self) -> u64 {
         self.0.size()
     }
@@ -263,7 +266,11 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
         Some("format_fat32") => ("format_fat32", &["number", "start", "label", "cluster", "full"]),
         Some("erase") => ("erase", &["what", "method", "passes", "verify", "number", "start"]),
         Some("purge") => ("purge", &["method", "passes", "number", "start"]),
-        _ => return Ok(None),
+        Some(op) => match repair::OPS.iter().find(|o| o.0 == op) {
+            Some(o) => *o,
+            None => return Ok(None),
+        },
+        None => return Ok(None),
     };
     let all = [&["v", "do", "op", "targets", "plan"], known].concat();
     let o = object(v, "the request", &all)?;
@@ -305,6 +312,7 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
             _ => return Err(Fail::protocol("`style` is not none, gpt or mbr.")),
         }),
         "layout" => Work::Layout(layout::parse(o)?),
+        _ if repair::OPS.iter().any(|r| r.0 == name) => Work::Repair(repair::parse(name, o)?),
         _ => Work::Format { number: part_number(&v["number"])?, start, label: layout::label(o.get("label"))?, cluster: cluster(o.get("cluster"))?, full: request::flag(o, "full", false)? },
     };
     let args: Map<String, Value> = known.iter().filter_map(|k| Some((k.to_string(), o.get(*k)?.clone()))).collect();
@@ -357,7 +365,8 @@ fn of_the_table(work: &Work, dev: &dyn Dev) -> Result<Work, Stop> {
 }
 
 /// What the operation does to this disk. It only reads.
-fn make_one(work: &Work, dev: &dyn Dev, random: &mut Random) -> Result<Made, Stop> {
+fn make_one(work: &Work, disk: &Arc<dyn Dev>, random: &mut Random) -> Result<Made, Stop> {
+    let dev = &**disk;
     let own = of_the_table(work, dev)?;
     let mut made = match &own {
         Work::Edit(list) => edit::edit(dev, list, random),
@@ -367,6 +376,7 @@ fn make_one(work: &Work, dev: &dyn Dev, random: &mut Random) -> Result<Made, Sto
         Work::Format { number, label, cluster, full, .. } => layout::format(dev, *number, *label, *cluster, *full, random),
         Work::Erase(e) => erase::make(dev, e),
         Work::Purge(p) => purge::make(dev, p),
+        Work::Repair(r) => repair::make(r, disk, random),
     }?;
     let zone = merge(made.zone.clone());
     if !made.ranges().iter().all(|r| zone.iter().any(|z| z.0 <= r.0 && r.0 + r.1 <= z.0.saturating_add(z.1)) && r.0 + r.1 <= dev.size()) {
@@ -437,7 +447,7 @@ fn make(sys: &dyn Sys, req: &Request, c: &Change) -> Result<Plan, Fail> {
             b[..n].copy_from_slice(&count.to_le_bytes()[..n]);
             Ok(())
         };
-        let made = match make_one(&c.work, &*dev, &mut dummy) {
+        let made = match make_one(&c.work, &dev, &mut dummy) {
             Ok(m) => Some(m),
             Err(Stop::No { id, detail, fix }) => {
                 plan.check(i, id, "fail", detail, &fix);
@@ -451,6 +461,11 @@ fn make(sys: &dyn Sys, req: &Request, c: &Change) -> Result<Plan, Fail> {
         }
         let known = made.is_some();
         let mut made = made.unwrap_or_default();
+        if let Work::Repair(r) = &c.work {
+            if let Some(text) = repair::refuse_file(r, sys, &d.path) {
+                plan.check(i, "undo", "fail", text, "Choose another place.");
+            }
+        }
         for (id, text) in &made.notes {
             plan.check(i, id, "warn", text.clone(), "");
         }
@@ -566,7 +581,7 @@ struct Result1 {
 }
 
 /// Opens one target for writing behind its fence, compares it with the request again and locks it. It writes nothing.
-pub fn opened(sys: &dyn Sys, d: &DiskReq, c: &Change, spot: &Spot) -> Result<(Fence, Made), Fail> {
+pub fn opened(sys: &dyn Sys, d: &DiskReq, c: &Change, spot: &Spot) -> Result<(Arc<Fence>, Made), Fail> {
     let dev = if c.whole() { sys.open_write(&d.path, d.expect.sector)? } else { sys.open_shared(&d.path, d.expect.sector)? };
     if dev.size() != d.expect.size || dev.sector() != d.expect.sector || tables::layout_hash(&Reading(&*dev))? != d.expect.layout {
         return Err(Fail::new("identity", "The target changed while the job started."));
@@ -577,10 +592,11 @@ pub fn opened(sys: &dyn Sys, d: &DiskReq, c: &Change, spot: &Spot) -> Result<(Fe
     if facts.twin || facts.system && !matches!(c.work, Work::Edit(_)) {
         return Err(Fail::new("identity", "The target changed while the job started."));
     }
-    let fence = Fence::new(dev, spot.ranges.clone());
+    let fence = Arc::new(Fence::new(dev, spot.ranges.clone()));
     fence.lock(&if c.whole() { vec![(0, fence.size())] } else { spot.made.locks.clone() })?;
     // the disk again: a file system can have saved its last values when it was dismounted
-    let made = make_one(&c.work, &Behind(&fence), &mut |b| sys.random(b))?;
+    let behind: Arc<dyn Dev> = Arc::new(Behind(fence.clone()));
+    let made = make_one(&c.work, &behind, &mut |b| sys.random(b))?;
     if made.ranges() != spot.ranges {
         return Err(Fail::new("changed", "The disk changed since the plan. Make a new plan."));
     }
@@ -594,6 +610,9 @@ fn one_target(sys: &dyn Sys, d: &DiskReq, c: &Change, spot: &Spot, index: usize,
     let mut copy = Progress::new(out, "copy", total, Some(index));
     let mut check = Progress::new(out, "check", total, Some(index));
     control.go()?;
+    if let Work::Repair(r) = &c.work {
+        repair::keep_old(r, &fence, &made)?;
+    }
     let mut written = 0;
     for stage in &made.stages {
         written += write_stage(&fence, stage, control, &mut copy, &mut check, written)?;

@@ -70,21 +70,43 @@ impl Exfat {
         let n = size.div_ceil(self.layout.cluster_size).min(self.layout.clusters - (c - 2));
         vec![Extent { file_offset: 0, offset: Some(self.place(c)), length: n * self.layout.cluster_size, unwritten: false }]
     }
+    fn free(&self, c: u64) -> bool {
+        u32le(&self.fat, c as usize * 4) == 0
+    }
+    /// The clusters of a deleted folder: they must have the entries of files. Empty: it is not a folder now.
+    fn lost_folder(&self, first: u64, size: u64, chained: bool, claimed: &mut Bits) -> Vec<Extent> {
+        let cs = self.layout.cluster_size;
+        let mut list = Vec::new();
+        let most = size.div_ceil(cs).clamp(1, 1024);
+        let mut c = first;
+        while self.valid(c) && c - first < most && !claimed.has(c) {
+            let Ok(head) = read_bytes(&*self.dev, self.place(c), 32) else { break };
+            // a file entry or a part of one, in use or deleted
+            if !matches!(head[0] & 0x7F, 0x05 | 0x40 | 0x41) || (chained && !self.free(c)) {
+                break;
+            }
+            claimed.take(c);
+            push(&mut list, (c - first) * cs, Some(self.place(c)), cs, false);
+            c += 1;
+        }
+        list
+    }
     fn extents(&self, c: u64, size: u64, no_chain: bool, claimed: &mut Bits) -> Vec<Extent> {
         if no_chain { self.run(c, size) } else { self.chain(c, size.div_ceil(self.layout.cluster_size), claimed) }
     }
 
-    /// Calls `f` for each 32-byte entry of a folder, until the end mark or until `f` gives false.
-    fn entries(&self, extents: &[Extent], f: &mut dyn FnMut(&[u8]) -> Result<bool, Fail>) -> Result<(), Fail> {
+    /// Calls `f` for each 32-byte entry of a folder and its place, until the end mark or until `f` gives false.
+    fn entries(&self, extents: &[Extent], f: &mut dyn FnMut(&[u8], u64) -> Result<bool, Fail>) -> Result<(), Fail> {
         for x in extents {
             let Some(start) = x.offset else { continue };
             let mut at = 0;
             while at < x.length {
                 let take = (x.length - at).min(64 * 1024);
                 let Ok(data) = read_bytes(&*self.dev, start + at, take as usize) else { return Ok(()) };
+                let place = start + at;
                 at += take;
-                for e in data.as_chunks::<32>().0 {
-                    if e[0] == 0 || !f(e)? {
+                for (i, e) in data.as_chunks::<32>().0.iter().enumerate() {
+                    if e[0] == 0 || !f(e, place + i as u64 * 32)? {
                         return Ok(());
                     }
                 }
@@ -105,6 +127,7 @@ struct Set {
     name: Vec<u8>,
     left: u8,
     deleted: bool,
+    place: u64,
 }
 
 impl FileSystem for Exfat {
@@ -116,7 +139,7 @@ impl FileSystem for Exfat {
         let mut label = String::new();
         let mut claimed = Bits::new(self.layout.clusters + 2);
         let root = self.root_extents(&mut claimed);
-        let _ = self.entries(&root, &mut |e| {
+        let _ = self.entries(&root, &mut |e, _| {
             if e[0] == 0x83 {
                 label = clean(utf16(&e[2..2 + usize::from(e[1].min(11)) * 2]));
             }
@@ -135,7 +158,7 @@ impl FileSystem for Exfat {
         let mut claimed = Bits::new(self.layout.clusters + 2);
         let root = self.root_extents(&mut claimed);
         let mut bitmap = None;
-        self.entries(&root, &mut |e| {
+        self.entries(&root, &mut |e, _| {
             // bit 0 of the flags names the second bitmap of TexFAT
             if e[0] == 0x81 && e[1] & 1 == 0 {
                 bitmap = Some((u64::from(u32le(e, 20)), u64le(e, 24)));
@@ -160,6 +183,23 @@ impl FileSystem for Exfat {
         runs.end(f)
     }
 
+    fn entry(&self, _id: u64, mark: u64) -> Option<Entry> {
+        // the stream entry is the next one. A set that goes on in another cluster is rare, and the walk finds it.
+        if (mark + 32).checked_sub(self.layout.first)?.is_multiple_of(self.layout.cluster_size) {
+            return None;
+        }
+        let e = read_bytes(&*self.dev, mark, 64).ok()?;
+        if e[0] & 0x7F != 0x05 || e[32] & 0x7F != 0x40 || e[4] & 0x10 != 0 {
+            return None;
+        }
+        let (first, size) = (u64::from(u32le(&e, 52)), u64le(&e, 56));
+        let deleted = e[0] & 0x80 == 0;
+        let extents = if deleted { self.run(first, size) } else { self.extents(first, size, e[33] & 2 != 0, &mut Bits::new(self.layout.clusters + 2)) };
+        let have: u64 = extents.iter().map(|x| x.length).sum();
+        let modified = dos_time(u16le(&e, 14), u16le(&e, 12));
+        Some(Entry { id: first, size, valid: u64le(&e, 40).min(size), extents, deleted, modified, attributes: u32::from(u16le(&e, 4)), mark, broken: have < size, ..Default::default() })
+    }
+
     fn walk(&self, what: Walk, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
         let total = self.layout.clusters;
         let cs = self.layout.cluster_size;
@@ -177,14 +217,23 @@ impl FileSystem for Exfat {
         }
         let root = self.root_extents(&mut claimed);
         visit(Entry { id: self.root, path: "/".into(), folder: true, extents: root.clone(), ..Default::default() })?;
-        let mut queue = vec![("/".to_string(), root, true)];
+        let mut queue = vec![("/".to_string(), root, true, false)];
+        // the deleted folders come after all others, so they can't claim a cluster of a folder that is there
+        let mut late: Vec<(String, u64, u64, bool)> = Vec::new();
         let mut done = 0u64;
-        while let Some((folder, extents, is_root)) = queue.pop() {
+        loop {
+            let Some((folder, extents, is_root, gone)) = queue.pop() else {
+                let Some((folder, first, size, chained)) = late.pop() else { break };
+                let extents = self.lost_folder(first, size, chained, &mut claimed);
+                queue.push((folder, extents, false, true));
+                continue;
+            };
             done += extents.iter().map(|x| x.length / cs).sum::<u64>();
             tick(done.min(total), total)?;
             let mut set: Option<Set> = None;
-            self.entries(&extents, &mut |e| {
-                let kind = e[0];
+            self.entries(&extents, &mut |e, place| {
+                // all that a deleted folder has is deleted
+                let kind = if gone { e[0] & 0x7F } else { e[0] };
                 if is_root && what.system && (kind == 0x81 || kind == 0x82) {
                     let (first, size) = (u64::from(u32le(e, 20)), u64le(e, 24));
                     let list = self.chain(first, size.div_ceil(cs), &mut claimed);
@@ -193,7 +242,7 @@ impl FileSystem for Exfat {
                 }
                 if kind & 0x7F == 0x05 {
                     let deleted = kind & 0x80 == 0;
-                    set = (!deleted || what.deleted).then(|| Set { file: e.try_into().unwrap_or([0; 32]), stream: None, name: Vec::new(), left: e[1], deleted });
+                    set = (!deleted || what.deleted).then(|| Set { file: e.try_into().unwrap_or([0; 32]), stream: None, name: Vec::new(), left: e[1], deleted, place });
                     return Ok(true);
                 }
                 let Some(s) = set.as_mut() else { return Ok(true) };
@@ -241,8 +290,11 @@ impl FileSystem for Exfat {
                             at += cs;
                         }
                     }
-                    queue.push((path.clone(), list, false));
+                    queue.push((path.clone(), list, false, false));
+                } else if is_folder && late.len() < 1 << 20 {
+                    late.push((path.clone(), first, size, !no_chain));
                 }
+                let have: u64 = extents.iter().map(|x| x.length).sum();
                 let time = |at: usize| dos_time(u16le(&s.file, at + 2), u16le(&s.file, at));
                 let size = if is_folder { 0 } else { size };
                 visit(Entry {
@@ -257,6 +309,8 @@ impl FileSystem for Exfat {
                     folder: is_folder,
                     deleted: s.deleted,
                     attributes: u32::from(u16le(&s.file, 4)),
+                    mark: s.place,
+                    broken: have < size,
                     ..Default::default()
                 })?;
                 Ok(true)

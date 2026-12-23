@@ -65,6 +65,7 @@ is `null`, and it is never 0 in its place.
 | `media_info` | no | `file`: a full path. The request has no `disk` | | What an image file is (section "Start media") |
 | `media_check` | yes | | | `uefi`, `bios`, `secure`, `reasons` (a list of texts): if a PC can start from this disk |
 
+- `find_partitions`, `find_files`, `peek` and `recover_files` are in `disks-recover-protocol.md`.
 - `smart` and `selftest`: an NVMe disk on Windows answers also without rights. The other disks give `denied`, and then the client asks for
   rights.
 - `map`: `clusters`, `used` and `largest_free` are counts of clusters. The cells cover the file system from the start of the partition. There

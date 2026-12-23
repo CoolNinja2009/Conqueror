@@ -8,6 +8,7 @@ const PIECE: u64 = 1 << 20;
 const MOST_RECORDS: u64 = 1 << 26;
 const MOST_VCN: u64 = 1 << 50;
 const MOST_DEPTH: usize = 256;
+const MOST_OLD: usize = 1 << 20;
 const ROOT: u32 = 5;
 /// Records below this number belong to the file system.
 const RESERVED: u32 = 24;
@@ -19,7 +20,14 @@ pub struct Ntfs {
     /// The place of the MFT.
     mft: Vec<Extent>,
     records: u64,
+    /// Not 0: the MFT is an older one, and the records below this number are from the newer one.
+    old_from: u64,
 }
+
+/// A mark in the `id` of an entry: its record is in an older MFT, which starts at the same place and is longer.
+const OLD: u64 = 1 << 62;
+/// The records without a sign of an older MFT that end the search.
+const MISSES: u64 = 1024;
 
 #[derive(Clone, Copy)]
 struct Run {
@@ -239,7 +247,7 @@ impl Ntfs {
         }
         let layout = Layout { cluster_size: cluster, clusters, first: 0 };
         let start = Extent { file_offset: 0, offset: Some(lcn * cluster), length: record.max(cluster), unwritten: false };
-        let mut fs = Ntfs { dev, layout, record: record as usize, mft: vec![start], records: 1 };
+        let mut fs = Ntfs { dev, layout, record: record as usize, mft: vec![start], records: 1, old_from: 0 };
         fs.find_mft()?;
         Ok(fs)
     }
@@ -327,13 +335,14 @@ impl Ntfs {
         parts.sort_by_key(|p| p.vcn);
         let cs = self.layout.cluster_size;
         let mut e = Entry::default();
-        let (mut next, mut found) = (0u64, false);
+        let (mut next, mut found, mut sparse) = (0u64, false, false);
         for p in parts.iter().filter(|p| p.kind == kind && &*p.name == name) {
             if p.vcn == 0 && !found {
                 e.size = p.size;
                 e.valid = p.valid.min(p.size);
                 e.resident = p.resident;
                 e.compressed = p.flags & 0xFF != 0;
+                sparse = p.flags & 0x80FF != 0;
                 e.encrypted = p.flags & 0x4000 != 0;
                 if e.compressed && p.unit > 0 && p.unit <= 8 && cs << p.unit <= 4 << 20 {
                     e.unit = (cs << p.unit) as u32;
@@ -353,17 +362,53 @@ impl Ntfs {
                 next = next.saturating_add(r.len);
             }
         }
+        // a file has a cluster for each of its bytes. Only a sparse or a compressed file has holes.
+        let have = e.extents.last().map_or(0, |x| x.file_offset.saturating_add(x.length));
+        e.broken = found && !e.resident && (have < e.size || (!sparse && holes(&e)));
         found.then_some(e)
     }
 
     /// One record of the MFT, with its fixups done.
     fn record_at(&self, n: u64) -> Result<Vec<u8>, Fail> {
-        let at = n.checked_mul(self.record as u64).ok_or_else(|| damaged("a record number is wrong"))?;
-        let mut r = read_stream(&*self.dev, &self.mft, at, self.record)?;
+        let wrong = || damaged("a record number is wrong");
+        let at = (n & !OLD).checked_mul(self.record as u64).ok_or_else(wrong)?;
+        let mut r = if n & OLD != 0 {
+            let start = self.mft.first().and_then(|x| x.offset).ok_or_else(wrong)?;
+            read_bytes(&*self.dev, start.checked_add(at).ok_or_else(wrong)?, self.record)?
+        } else {
+            read_stream(&*self.dev, &self.mft, at, self.record)?
+        };
         if !fixup(&mut r) {
             return Err(damaged("a file record is wrong"));
         }
         Ok(r)
+    }
+
+    /// The older MFT. A quick format writes a short MFT over the start of the old one, so the rest of the old one is still there.
+    fn older(&self, tick: &mut Tick) -> Result<Option<Ntfs>, Fail> {
+        let size = self.record as u64;
+        let Some(first) = self.mft.first().copied() else { return Ok(None) };
+        let Some(start) = first.offset else { return Ok(None) };
+        let from = first.length / size;
+        let limit = ((self.layout.end().min(self.dev.size()) - start) / size).min(MOST_RECORDS);
+        let (mut n, mut end) = (from, from);
+        while n < limit && n - end < MISSES {
+            tick(0, 1)?;
+            let count = (limit - n).min((PIECE / size).max(1)).min(MISSES);
+            let data = read_bytes(&*self.dev, start + n * size, (count * size) as usize).unwrap_or_default();
+            for (i, r) in data.chunks_exact(self.record).enumerate() {
+                // a record of NTFS 3.1 has its own number
+                if r.starts_with(b"FILE") && u64::from(u32le(r, 44)) == n + i as u64 {
+                    end = n + i as u64 + 1;
+                }
+            }
+            n += count;
+        }
+        if end == from {
+            return Ok(None);
+        }
+        let mft = vec![Extent { file_offset: 0, offset: Some(start), length: end * size, unwritten: false }];
+        Ok(Some(Ntfs { dev: self.dev.clone(), layout: self.layout, record: self.record, mft, records: end, old_from: from }))
     }
 
     /// Reads all records into nodes, one node for each file.
@@ -371,6 +416,7 @@ impl Ntfs {
         let size = self.record as u64;
         let each = (PIECE / size).max(1);
         let mut nodes: Vec<Option<Box<Node>>> = Vec::new();
+        let mut old: Vec<(u64, Vec<Part>)> = Vec::new();
         nodes.resize_with(self.records as usize, || None);
         let mut n = 0;
         while n < self.records {
@@ -396,8 +442,13 @@ impl Ntfs {
                 let number = n + i as u64;
                 let flags = u16le(r, 22);
                 let base = u64le(r, 32) & 0xFFFF_FFFF_FFFF;
-                // an extension record that is not in use is old data
+                // an extension record that is not in use is old data. It can belong to a deleted file.
                 if base != 0 && flags & 1 == 0 {
+                    if old.len() < MOST_OLD {
+                        let mut n = Box::<Node>::default();
+                        take(&mut n, r, self.layout.clusters);
+                        old.push((u64le(r, 32), n.parts));
+                    }
                     continue;
                 }
                 let target = if base == 0 { number } else { base };
@@ -413,6 +464,13 @@ impl Ntfs {
             }
             n += count;
         }
+        for (base, parts) in old {
+            let node = nodes.get_mut((base & 0xFFFF_FFFF_FFFF) as usize).and_then(Option::as_mut);
+            // Windows adds 1 to the sequence number of a record when it deletes the file
+            if let Some(node) = node.filter(|n| n.seen && !n.used && n.seq == ((base >> 48) as u16).wrapping_add(1)) {
+                node.parts.extend(parts);
+            }
+        }
         Ok(nodes)
     }
 
@@ -420,14 +478,16 @@ impl Ntfs {
     fn folder_path(nodes: &[Option<Box<Node>>], cache: &mut HashMap<u32, Arc<str>>, parent: u64, deleted: bool) -> Option<Arc<str>> {
         let mut chain: Vec<u32> = Vec::new();
         let mut at = parent;
+        // a deleted file keeps the folders that are known, below the place for lost files
+        let lost = |chain: &[u32]| (deleted && !chain.is_empty()).then(|| Arc::from("/$Orphan"));
         let base: Arc<str> = loop {
             let n = (at & 0xFFFF_FFFF_FFFF) as usize;
             let seq = (at >> 48) as u16;
-            let node = nodes.get(n)?.as_deref()?;
+            let Some(node) = nodes.get(n).and_then(Option::as_deref) else { break lost(&chain)? };
             // a deleted folder has a higher sequence number than its old children name
             let fits = seq == 0 || node.seq == seq || (deleted && !node.used && node.seq == seq.wrapping_add(1));
             if !node.seen || !node.folder || !fits || (!node.used && !deleted) {
-                return None;
+                break lost(&chain)?;
             }
             if n == ROOT as usize {
                 break "/".into();
@@ -436,7 +496,7 @@ impl Ntfs {
                 break p.clone();
             }
             if node.name.is_empty() || chain.len() >= MOST_DEPTH || chain.contains(&(n as u32)) {
-                return None;
+                break lost(&chain)?;
             }
             chain.push(n as u32);
             at = node.parent;
@@ -544,13 +604,16 @@ impl Ntfs {
             if number % 4096 == 0 {
                 tick(self.records, self.records)?;
             }
+            if (number as u64) < self.old_from {
+                continue;
+            }
             let Some(node) = nodes[number].as_deref_mut() else { continue };
             if !node.seen || (!node.used && !what.deleted) || (node.name.is_empty() && node.parts.is_empty()) {
                 continue;
             }
             // the parts move out, so the node table stays free for the path and the memory shrinks
             let mut parts = std::mem::take(&mut node.parts);
-            let (folder, used, parent, times) = (node.folder, node.used, node.parent, node.times);
+            let (folder, used, parent, times) = (node.folder, node.used && self.old_from == 0, node.parent, node.times);
             let (attributes, link, seq) = (node.attributes, node.link, node.seq);
             let more = if all_names { std::mem::take(&mut node.more) } else { Vec::new() };
             let name = node.name.clone();
@@ -567,7 +630,7 @@ impl Ntfs {
                 continue;
             }
             let base = Entry {
-                id: number as u64,
+                id: number as u64 | if self.old_from > 0 { OLD } else { 0 },
                 seq,
                 created: time(times[0]),
                 modified: time(times[1]),
@@ -577,6 +640,7 @@ impl Ntfs {
                 system,
                 attributes,
                 link,
+                mark: u64::from(seq),
                 ..Default::default()
             };
             // the streams of the file
@@ -591,6 +655,7 @@ impl Ntfs {
                 if !folder {
                     (main.size, main.valid, main.unit) = (s.size, s.valid, s.unit);
                     (main.resident, main.compressed, main.encrypted) = (s.resident, s.compressed, s.encrypted);
+                    main.broken = s.broken;
                 }
             }
             // Windows can keep a file compressed in a named stream (WOF). The main stream is then a hole, not the content.
@@ -617,7 +682,39 @@ impl Ntfs {
     }
 }
 
+fn holes(e: &Entry) -> bool {
+    e.extents.iter().any(|x| x.offset.is_none())
+}
+
 impl FileSystem for Ntfs {
+    fn entry(&self, id: u64, mark: u64) -> Option<Entry> {
+        let r = self.record_at(id).ok()?;
+        if u64::from(u16le(&r, 16)) != mark || u64le(&r, 32) != 0 {
+            return None;
+        }
+        let used = u16le(&r, 22) & 1 != 0;
+        if u16le(&r, 22) & 2 != 0 {
+            return None;
+        }
+        let mut node = Node::default();
+        take(&mut node, &r, self.layout.clusters);
+        for n in self.listed(&r).unwrap_or_default() {
+            let n = n | (id & OLD);
+            // the same rule as in `load`
+            let Ok(x) = self.record_at(n) else { continue };
+            let (base, in_use) = (u64le(&x, 32), u16le(&x, 22) & 1 != 0);
+            let seq = (base >> 48) as u16;
+            if base & 0xFFFF_FFFF_FFFF == id & !OLD && (in_use || (!used && u64::from(seq.wrapping_add(1)) == mark)) {
+                take(&mut node, &x, self.layout.clusters);
+            }
+        }
+        let wof = node.parts.iter().any(|p| &*p.name == "WofCompressedData");
+        let mut e = self.stream(&mut node.parts, 0x80, "")?;
+        if wof {
+            (e.compressed, e.unit) = (true, 0);
+        }
+        Some(Entry { id, mark, deleted: !used || id & OLD != 0, modified: time(node.times[1]), attributes: node.attributes, link: node.link, ..e })
+    }
     fn kind(&self) -> Kind {
         Kind::Ntfs
     }
@@ -629,6 +726,12 @@ impl FileSystem for Ntfs {
     }
     fn walk_names(&self, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
         self.entries(Walk::default(), true, tick, visit)
+    }
+    fn lost(&self, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
+        match self.older(tick)? {
+            Some(o) => o.entries(Walk { deleted: true, system: false }, false, tick, visit),
+            None => Ok(()),
+        }
     }
     fn label(&self) -> String {
         self.value_of(3, 0x60).map_or_else(String::new, |v| clean(utf16(&v)))

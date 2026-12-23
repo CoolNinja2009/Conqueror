@@ -88,6 +88,30 @@ These operations change a disk without a copy. The code is in `change.rs` (the c
   If they do not fit, the EFI, MSR, recovery and BIOS boot partitions keep their sizes and the others become smaller in proportion. If that is not possible, all become smaller.
 - `cluster`: 0 lets the program choose. Other values are powers of two from 512 to 65536. `full` writes zeros over all of the partition and reads them.
 
+### Repairs
+
+These operations put a damaged part of a table or of a file system right. The code is in `repair.rs` and `repair_fs.rs`. Each has one target, and `loses_data` is false. `undo` is
+the full path of a new file on a local disk that is not the target. The program saves the old bytes there before its first write.
+
+| `op` | Work | Members |
+|---|---|---|
+| `table_add` | A found partition becomes an entry of the table. A disk without a table gets a new one | `start`, `length`, `type` (optional: a GUID, or a number such as "0x07"), `undo` |
+| `gpt_repair` | One copy of a GPT from the other one, and the protective MBR | `keep`: null, "main" or "backup"; `undo` |
+| `boot_repair` | The boot sector of NTFS, FAT32 or exFAT from its copy, or a new one of NTFS or FAT32 from the MFT or the FATs | `number`, `start`, `from`: "backup" or "values"; `undo` |
+| `mbr_code` | New start code in sector 0 of an MBR disk with sectors of 512 bytes. The disk ID and the table stay | `undo` |
+| `mft_mirror` | The damaged ones of the first four records of the MFT from `$MFTMirr` | `number`, `start`, `undo` |
+| `fat_repair` | One FAT from the other one, when exactly one is right | `number`, `start`, `undo` |
+| `ext4_super` | The superblock and the group descriptors of ext2, ext3 or ext4 from a copy | `number`, `start`, `undo` |
+| `undo` | The old bytes of one of these repairs | `file`: the file that `undo` named |
+
+```
+{"v":1,"do":"plan","op":"table_add","targets":[{...}],"start":1048576,"length":104857600,"undo":"D:\\undo.json"}
+{"v":1,"do":"plan","op":"boot_repair","targets":[{...}],"number":1,"start":1048576,"from":"backup","undo":"D:\\undo.json"}
+{"v":1,"do":"plan","op":"undo","targets":[{...}],"file":"D:\\undo.json"}
+```
+
+The undo file is a saved table (`v`, `sector`, `size`, `areas`) with `kind` "undo", and each area also has `new`: the bytes of the repair. A sector that the disk could not read is not in it.
+
 ## Erase and purge
 
 The code is in `erase.rs`, `purge.rs` and `keys.rs`. Both operations have no source, and `loses_data` is true. An unknown member gives `protocol`.
@@ -272,6 +296,26 @@ The operations without a source also use these IDs. All can fail, and `table`, `
 | `cluster` | This cluster size gives no valid FAT32 in this partition |
 | `count` | Too many partitions: more than 4 on MBR, 128 on GPT, or 1024 on all targets together |
 
+The repairs also use these IDs. All in the first part fail:
+
+| ID | Meaning |
+|---|---|
+| `good` | There is nothing to repair. The plan has no writes |
+| `no_copy` | The copy is damaged or missing too |
+| `proof` | The new bytes do not lead to a file system that the program can read |
+| `keep` | Both copies of the GPT are complete and different, or the one of `keep` is damaged |
+| `unsure` | Both FATs are different, and both can be right |
+| `values` | `boot_repair` from "values": the program does not find the MFT or the FATs and folders at a usual place |
+| `boot` | The boot sector is damaged, and this repair needs it. Or the volume is of another type |
+| `fs` | `table_add`: no file system starts there, or it does not fit |
+| `place`, `full` | `table_add`: the range is not possible, or the table has no free entry |
+| `one_fat`, `meta_bg`, `size` | The repair does not work for this form of the file system. One repair changes at most 16 MiB |
+| `undo` | The file for the old bytes is there already, on the target, or in no folder |
+| `file`, `other_disk`, `changed` | `undo`: the file is damaged, from another disk, or the sectors changed after the repair |
+| `new_table`, `new_boot`, `old_code`, `active`, `records`, `groups`, `check_next` | Warnings. `check_next`: repair the file system next |
+
+The kinds of `steps` of the repairs: "table", "gpt_from_main", "gpt_from_backup", "boot", "start_code", "mft", "fat_1", "fat_2", "superblock", "undo" and "check".
+
 ## Rules
 
 1. The order of a run with a full disk as the target: (a) all checks with the open handles; (b) the lock and the dismount of each volume of the target;
@@ -344,6 +388,20 @@ Rules of the start media:
     the disc has signatures (`.sig`) of its GRUB files.
 25. `media_pi` writes to the start partition after the check of the image and before the table. The files depend on the image: `user-data` and `network-config`, or `custom.toml`, or `userconf.txt`,
     `ssh` and `wpa_supplicant.conf`.
+
+Rules of the repairs:
+
+26. A repair writes only the sectors that differ. A repair of a good part has no writes, and the plan refuses it (check `good`).
+27. A repair has a proof in another place before it writes: the MFT or its mirror, the FAT, the size of each file and its chain, the root folder, or a checksum. Without the proof it refuses.
+28. The undo file is on its own disk, saved, before the first write. When the file cannot be made, nothing changes. After a power loss each sector has the old or the new bytes, and `undo` accepts both.
+29. `undo` writes only when each sector has the bytes of the repair or the old ones. A later change of one sector refuses all of it.
+30. `gpt_repair` writes the damaged copy first. It refuses a disk with an MBR that has partitions, and a disk with one file system from its first sector: their GPT is an old one.
+31. `table_add` needs a file system that starts at `start` and is not longer than `length`. It adds no logical partition. Without `type`, the type is the usual one of the file system. A disk
+    without a table gets a GPT when there is room for it, or an MBR when `type` is a number. The first 440 bytes of sector 0 stay.
+32. `ext4_super` keeps each part that is good, because a copy is as old as the format. A superblock from a copy has the state "has errors", so the system checks the volume before it
+    writes. A descriptor from a copy loses the marks "not in use yet", because the program cannot know them.
+33. `boot_repair` from "values" gives a new serial number and no start code. It finds the MFT only at the places that the format of Windows uses.
+34. All repairs refuse the disk of the running system, and lock the volume (`gpt_repair` and `undo` of a table: all volumes of the disk).
 
 ## The session
 

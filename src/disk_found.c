@@ -170,6 +170,23 @@ bool found_view_marked(const Found *f) {
     return f->n_view > 0;
 }
 
+bool found_types(unsigned kinds, char *out, size_t cap) {
+    static const char *const name[FOUND_OTHER] = { "pictures", "videos", "sounds", "documents", "archives" };
+    static const struct { const char *end; unsigned kinds; } t[] = {
+        { "jpg", 1u << FOUND_PICTURES }, { "png", 1u << FOUND_PICTURES }, { "gif", 1u << FOUND_PICTURES }, { "webp", 1u << FOUND_PICTURES },
+        { "mp4", 1u << FOUND_PICTURES | 1u << FOUND_VIDEOS | 1u << FOUND_SOUNDS }, { "avi", 1u << FOUND_VIDEOS }, { "mkv", 1u << FOUND_VIDEOS },
+        { "mp3", 1u << FOUND_SOUNDS }, { "flac", 1u << FOUND_SOUNDS }, { "ogg", 1u << FOUND_SOUNDS }, { "wav", 1u << FOUND_SOUNDS },
+        { "pdf", 1u << FOUND_DOCUMENTS }, { "ole", 1u << FOUND_DOCUMENTS }, { "zip", 1u << FOUND_DOCUMENTS | 1u << FOUND_ARCHIVES }, { "7z", 1u << FOUND_ARCHIVES }, { "rar", 1u << FOUND_ARCHIVES },
+    };
+    int n = snprintf(out, cap, "\"types\":["), some = 0;
+    for (int i = 0; i < countof(t); i++) if (t[i].kinds & kinds) n += snprintf(out + n, cap - (size_t)n, "%s\"%s\"", some++ ? "," : "", t[i].end);
+    if (!some) return false;
+    n += snprintf(out + n, cap - (size_t)n, "],\"filter\":{\"kinds\":[");
+    some = 0;
+    for (int i = 0; i < FOUND_OTHER; i++) if (kinds >> i & 1) n += snprintf(out + n, cap - (size_t)n, "%s\"%s\"", some++ ? "," : "", name[i]);
+    return snprintf(out + n, cap - (size_t)n, "]}") + n < (int)cap;
+}
+
 char *found_ask(const Found *f, int *next, int most, const char *head) {
     size_t cap = strlen(head) + 64, len;
     int n = 0, i = *next;

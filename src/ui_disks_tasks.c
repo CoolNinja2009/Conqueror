@@ -357,7 +357,9 @@ static void run_step(void) {
     if (!R.phase || !R.read) return;
     DiskReadInfo i;
     for (JsonNode *o; (o = disk_read_row(R.read)) != NULL; json_free(o)) {
-        const char *s = json_get_str(o, "text"), *p = json_get_str(o, "path");
+        const char *s = json_get_str(o, "text"), *p = json_get_str(o, "path"), *act = json_get_str(o, "action");
+        DiskTask *j = R.phase == R_RULES && act && !strcmp(act, "joined") ? task_fresh(R.id) : NULL;
+        if (j) { task_checked(j, json_get_str(o, "uuid")); save(); }      /* the engine checked the joined image, and it has a new UUID */
         if (s && !R.bad[0] && R.phase != R_PLAN) snprintf(R.bad, sizeof R.bad, "%s%s%s", p ? p : "", p && *p ? ": " : "", s);
     }
     disk_read_info(R.read, &i);

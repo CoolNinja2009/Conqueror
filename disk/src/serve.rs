@@ -53,7 +53,7 @@ fn operation(name: &str) -> Option<Run> {
         "rescue_report" => crate::rescue::saved::report,
         "media_info" => crate::media::run_info,
         "media_check" => crate::media::run_check,
-        _ => return None,
+        _ => crate::recover::operation(name)?,
     };
     Some(Box::new(run))
 }
@@ -77,7 +77,8 @@ pub fn serve(input: impl Read, out: Out, images: bool) {
 
 /// The operations of the images. `disk`: only the ones that read a disk with rights.
 fn image_operation(name: &str, disk: bool) -> Option<Run> {
-    crate::image::ops::operation(name, disk).map(|run| Box::new(run) as Run)
+    // a recovery from an image needs no rights
+    crate::image::ops::operation(name, disk).or_else(|| crate::recover::operation(name)).map(|run| Box::new(run) as Run)
 }
 
 /// The loop of both modes. `image`: the mode of the images.

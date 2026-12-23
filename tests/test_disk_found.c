@@ -6,6 +6,11 @@
 
 #include "disk_found.h"
 #include "disks.h"
+#include "disks_read.h"
+#include "disk_images.h"
+#include "plat/plat_disks.h"
+#include "plat/plat_sync.h"
+#include "util.h"
 
 static Found f;
 #define NOW 134270000000000000ull               /* 2026-06-27 */
@@ -166,7 +171,62 @@ TEST(where_a_file_is) {
     CHECK(disk_holds(&d, "/mnt/x/a") && !disk_holds(&d, "/mnt/xy"));
 }
 
+/* The real ConquerorDisk finds a document in an image, and saves it. */
+static DiskReadInfo info;
+static DiskRead *go(const char *op, char *args, Found *f) {
+    DiskRead *r = args ? disk_read_start(op, NULL, NULL, args, false, NULL, NULL) : NULL;
+    free(args);
+    for (int i = 0; r && i < 6000; i++) {
+        for (JsonNode *o; (o = disk_read_row(r)) != NULL; json_free(o)) if (f) found_row(f, o);
+        disk_read_info(r, &info);
+        if (info.state >= DISK_READ_DONE) break;
+        plat_sleep(10);
+    }
+    if (r && info.state != DISK_READ_DONE) printf("  %s: %s, %s\n", op, info.code, info.message);
+    CHECK(r && info.state == DISK_READ_DONE);
+    return r;
+}
+TEST(real_engine) {
+    if (!disks_can_read(false)) { printf("  no ConquerorDisk\n"); return; }
+    static const char pdf[] = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\nxref\n0 3\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n"
+                              "trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n110\n%%EOF\n";
+    wchar_t p[MAX_PATH * 2];
+    fx_dir(L"out");
+    fx_path(p, L"card.img");
+    FILE *h = _wfopen(p, L"wb");
+    char *all = calloc(1, 4 << 20);
+    CHECK(h && all);
+    if (!h || !all) return;
+    memcpy(all + (2 << 20), pdf, sizeof pdf - 1);
+    fwrite(all, 1, 4 << 20, h);
+    fclose(h);
+    free(all);
+    char *path = u8_dup_w(p), *ref = image_ref_json(path, NULL, NULL), *to, head[2600], *a = malloc(3000);
+    fx_path(p, L"out");
+    free(path);
+    path = u8_dup_w(p);
+    to = image_quote(path);
+    Found f = { 0 };
+    char types[500];
+    CHECK(!found_types(0, types, sizeof types) && found_types(31, types, sizeof types) && found_types(1u << FOUND_DOCUMENTS, types, sizeof types));
+    snprintf(a, 3000, "{\"image\":%s,\"part\":{\"start\":0,\"length\":4194304},\"how\":\"types\",%s}", ref, types);
+    disk_read_free(go("find_files", a, &f));
+    found_view(&f, 0);
+    CHECK(f.n == 1 && f.n_view == 1 && f.file[0].kind == FOUND_DOCUMENTS);
+    found_mark_view(&f, true);
+    snprintf(head, sizeof head, "\"image\":%s,\"part\":{\"start\":0,\"length\":4194304},\"to\":%s,\"keep_folders\":true", ref, to);
+    int next = 0;
+    DiskRead *r = go("recover_files", found_ask(&f, &next, 100, head), NULL);
+    CHECK(r && json_get_num(disk_read_result(r), "files", 0) == 1);
+    disk_read_free(r);
+    disk_read_free(go("find_partitions", (a = malloc(3000)) ? (snprintf(a, 3000, "{\"image\":%s,\"deep\":true}", ref), a) : NULL, NULL));
+    found_free(&f);
+    free(path); free(ref); free(to);
+    disks_session_end(5000);
+}
+
 int main(void) {
+    fx_begin(L"disk-found");
     RUN(lost_partitions);
     RUN(rescue);
     RUN(where_a_file_is);
@@ -174,5 +234,7 @@ int main(void) {
     RUN(filter);
     RUN(marks);
     RUN(many);
+    RUN(real_engine);
+    fx_end();
     return TEST_EXIT();
 }

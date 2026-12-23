@@ -344,3 +344,40 @@ pub fn with_log(flags: u16, clean_log: bool) -> Vec<u8> {
     d[3 * 4096 + 1000 / 8] |= 3;
     d
 }
+
+/// The volume of `build` with what a real one has too: the first system files with their names, a mirror of the first four records at
+/// cluster 900, the stream $Bad, and the copy of the boot sector at the sector after the last one.
+pub fn whole() -> Image {
+    let mut i = build();
+    let mut v = Volume { bitmap: i.data[3 * CS..3 * CS + CLUSTERS / 8].to_vec(), data: std::mem::take(&mut i.data) };
+    p64(&mut v.data, 56, 900);
+    let one = |v: &mut Volume, n: usize, seq: u16, name: &str, data: Vec<Vec<u8>>| {
+        let mut list = vec![standard(), file_name(5, 5, name, 3)];
+        list.extend(data);
+        v.record(n, seq, 1, 0, &list);
+    };
+    let size = 4 * RECORD as u64;
+    one(&mut v, 1, 1, "$MFTMirr", vec![attr_runs(0x80, "", 0, 0, &[(Some(900), 1)], size, size, 0)]);
+    one(&mut v, 2, 2, "$LogFile", vec![attr(0x80, "", 0, b"log")]);
+    one(&mut v, 3, 3, "$Volume", vec![attr(0x60, "", 0, &utf16("whole"))]);
+    let clusters = CLUSTERS as u64 - 1;
+    one(&mut v, 8, 8, "$BadClus", vec![attr(0x80, "", 0, b""), attr_runs(0x80, "$Bad", 0, 0, &[(None, clusters)], clusters * CS as u64, 0, 0)]);
+    let mut root = vec![0u8; 32];
+    p32(&mut root, 0, 0x30);
+    p32(&mut root, 4, 1);
+    p32(&mut root, 8, CS as u32);
+    v.record(5, 5, 3, 0, &[standard(), file_name(5, 5, ".", 3), attr(0x90, "$I30", 0, &root), attr_runs(0xA0, "$I30", 0, 0, &[(Some(2), 1)], CS as u64, CS as u64, 0)]);
+    v.mark(900, 1);
+    let mirror = v.data[4 * CS..5 * CS].to_vec();
+    put(&mut v.data, 900 * CS, &mirror);
+    let bitmap = v.bitmap.clone();
+    put(&mut v.data, 3 * CS, &bitmap);
+    // 1023 clusters and one sector
+    p64(&mut v.data, 40, clusters * 8);
+    let boot = v.data[..512].to_vec();
+    put(&mut v.data, 1023 * CS, &boot);
+    v.data.truncate(1023 * CS + 512);
+    i.data = v.data;
+    i.meta.push((900 * CS as u64, size));
+    i
+}
