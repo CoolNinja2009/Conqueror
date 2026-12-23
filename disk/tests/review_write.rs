@@ -3,6 +3,7 @@
 mod common;
 mod write_common;
 
+use common::ntfs::with_log;
 use conqueror_disk::dev::MemDev;
 use conqueror_disk::table::{self, crc32};
 use serde_json::json;
@@ -37,47 +38,6 @@ fn free_place(volume: &[u8]) -> usize {
     (l.first + free * l.cluster_size) as usize
 }
 
-/// NTFS with a $Volume (its flags) and a $LogFile that is clean or not.
-fn ntfs(flags: u16, clean_log: bool) -> Vec<u8> {
-    use common::ntfs::{attr, attr_runs};
-    let mut d = common::ntfs::build().data;
-    let mut info = vec![0u8; 12];
-    info[8] = 3;
-    info[9] = 1;
-    info[10..12].copy_from_slice(&flags.to_le_bytes());
-    // the log is at cluster 1000, which the bitmap has as used after this
-    let log = [(Some(1000u64), 2u64)];
-    for (n, a) in [(2usize, attr_runs(0x80, "", 0, 0, &log, 8192, 8192, 0)), (3, attr(0x70, "", 0, &info))] {
-        let mut r = vec![0u8; 1024];
-        r[..4].copy_from_slice(b"FILE");
-        for (at, v) in [(4, 48u16), (6, 3), (16, 1), (18, 1), (20, 56), (22, 1)] {
-            r[at..at + 2].copy_from_slice(&v.to_le_bytes());
-        }
-        r[28..32].copy_from_slice(&1024u32.to_le_bytes());
-        r[56..56 + a.len()].copy_from_slice(&a);
-        let end = 56 + a.len();
-        r[end..end + 4].fill(0xFF);
-        r[24..28].copy_from_slice(&(end as u32 + 8).to_le_bytes());
-        // the update sequence: the number 1 at the end of each sector
-        r[48] = 1;
-        for (i, tail) in [510usize, 1022].into_iter().enumerate() {
-            let old = [r[tail], r[tail + 1]];
-            r[50 + i * 2..52 + i * 2].copy_from_slice(&old);
-            r[tail..tail + 2].copy_from_slice(&[1, 0]);
-        }
-        d[4 * 4096 + n * 1024..][..1024].copy_from_slice(&r);
-    }
-    for page in [1000 * 4096, 1001 * 4096] {
-        d[page..page + 4].copy_from_slice(b"RSTR");
-        d[page + 0x18] = 0x30;
-        d[page + 0x30] = 5;
-        // the list of the clients: empty when the log was closed
-        d[page + 0x30 + 12..page + 0x30 + 14].copy_from_slice(&(if clean_log { 0xFFFFu16 } else { 0 }).to_le_bytes());
-    }
-    d[3 * 4096 + 1000 / 8] |= 3;
-    d
-}
-
 /// The bitmap of a volume that was not closed well can miss clusters of files. Such a volume goes over with all its bytes.
 #[test]
 fn a_volume_that_was_not_closed_well_goes_over_in_full() {
@@ -98,11 +58,11 @@ fn a_volume_that_was_not_closed_well_goes_over_in_full() {
     assert!(mark_comes_over(d, b, false), "ext2 that was not unmounted");
 
     let at = 900 * 4096;
-    assert!(!mark_comes_over(ntfs(0, true), at, false), "a clean volume: only the used blocks");
-    assert!(mark_comes_over(ntfs(1, true), at, false), "NTFS with the dirty flag");
-    assert!(mark_comes_over(ntfs(0, false), at, false), "NTFS with changes in its log");
+    assert!(!mark_comes_over(with_log(0, true), at, false), "a clean volume: only the used blocks");
+    assert!(mark_comes_over(with_log(1, true), at, false), "NTFS with the dirty flag");
+    assert!(mark_comes_over(with_log(0, false), at, false), "NTFS with changes in its log");
     // Windows wrote the bitmap before the snapshot, but its log is open
-    assert!(!mark_comes_over(ntfs(0, false), at, true), "a snapshot of a mounted volume");
+    assert!(!mark_comes_over(with_log(0, false), at, true), "a snapshot of a mounted volume");
 }
 
 /// GRUB has its second part behind the MBR. A saved MBR must not write zeros there.
@@ -290,4 +250,118 @@ fn the_numbers_of_the_caller_name_partitions_by_their_start() {
     request["targets"] = json!([f.request_disk("target")]);
     request["source"]["numbers"] = json!([{"number": 1, "start": MIB}, {"number": 2, "start": 3 * MIB}]);
     assert_ne!(f.plan(request)["can_apply"], true);
+}
+
+/// A GPT disk of 16 MiB with one partition of 4 MiB at 4 MiB, with this type.
+fn one_part_of_type(kind: [u8; 16]) -> Vec<u8> {
+    let mut d = common::parts::gpt(16 * 2048, 512, &[(8192, 16383, "Mine")]);
+    for list in [2 * 512, (16 * 2048 - 33) * 512] {
+        d[list..list + 16].copy_from_slice(&kind);
+    }
+    let crc = crc32(&d[1024..1024 + 128 * 128]);
+    for h in [512, (16 * 2048 - 1) * 512] {
+        d[h + 88..h + 92].copy_from_slice(&crc.to_le_bytes());
+        d[h + 16..h + 20].fill(0);
+        let crc = crc32(&d[h..h + 92]);
+        d[h + 16..h + 20].copy_from_slice(&crc.to_le_bytes());
+    }
+    d
+}
+
+const LINUX: [u8; 16] = [0xAF, 0x3D, 0xC6, 0x0F, 0x83, 0x84, 0x72, 0x47, 0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4];
+const RECOVERY: [u8; 16] = [0xA4, 0xBB, 0x94, 0xDE, 0xD1, 0x06, 0x40, 0x4D, 0xA1, 0x6A, 0xBF, 0xD5, 0x01, 0x79, 0xD6, 0xAC];
+const EFI: [u8; 16] = [0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11, 0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B];
+
+/// A partition keeps its type when another file system comes into it only when that type fits. Windows offers to format a Linux
+/// file system in a partition of its own type, and it does not show NTFS in a Linux partition.
+#[test]
+fn an_existing_partition_gets_a_type_that_fits() {
+    use common::parts::BASIC;
+    let (exfat, ext, fat) = (common::exfat::build().data, common::ext::build().data, common::fat::build(16).data);
+    let mib = |v: &[u8]| (v.len() as u64).div_ceil(MIB);
+    for (name, volume, now, want) in [
+        ("exFAT into Linux", &exfat, LINUX, BASIC),
+        ("ext into a Windows partition", &ext, BASIC, LINUX),
+        ("ext into recovery", &ext, RECOVERY, LINUX),
+        ("exFAT into EFI", &exfat, EFI, BASIC),
+        ("exFAT into recovery", &exfat, RECOVERY, RECOVERY),
+        ("FAT into EFI", &fat, EFI, EFI),
+        ("exFAT into its own type", &exfat, BASIC, BASIC),
+    ] {
+        let f = Fake::default();
+        // the source is an MBR disk, so it does not tell a type of a GPT
+        let mut source = vec![0u8; ((mib(volume) + 1) * MIB) as usize];
+        source[440] = 5;
+        common::parts::mbr_entry(&mut source, 446, 0, 0x07, 2048, (mib(volume) * 2048) as u32);
+        source[510..512].copy_from_slice(&[0x55, 0xAA]);
+        source[MIB as usize..][..volume.len()].copy_from_slice(volume);
+        f.add("source", source, 512);
+        let mut disk = one_part_of_type(now);
+        assert!(mib(volume) <= 4, "{name}");
+        disk[2048 * 512..][..MARK.len()].copy_from_slice(MARK);
+        f.add("target", disk.clone(), 512);
+        let mut request = clone_request(&f, &["target"], json!({}));
+        request["op"] = json!("clone_part");
+        request["parts"] = json!([{"from": 1, "start": 4 * MIB, "length": 4 * MIB}]);
+        let done = f.apply(request);
+        assert_eq!(done["event"], "done", "{name}: {done}");
+        let after = f.data("target");
+        let dev = MemDev(after.clone(), 512);
+        let t = table::read(&dev);
+        assert!(t.differences(&dev).is_empty(), "{name}");
+        let e = &t.gpt().unwrap().entries[0];
+        assert_eq!((e.type_guid, e.guid, e.name.as_str(), e.first_lba, e.last_lba), (want, [1; 16], "Mine", 8192, 16383), "{name}");
+        // only the partition and the table have changes
+        assert!(after[34 * 512..4 * MIB as usize] == disk[34 * 512..4 * MIB as usize], "{name}");
+        assert!(after[8 * MIB as usize..(16 * 2048 - 33) * 512] == disk[8 * MIB as usize..(16 * 2048 - 33) * 512], "{name}");
+        if now == want {
+            assert!(after[..34 * 512] == disk[..34 * 512], "{name}: the table is as it was");
+        }
+    }
+}
+
+/// The same for a primary and a logical partition of an MBR.
+#[test]
+fn an_existing_partition_of_an_mbr_gets_a_type_that_fits() {
+    let ext = common::ext::build().data;
+    let mib = (ext.len() as u64).div_ceil(MIB);
+    let f = Fake::default();
+    f.add("source", gpt_disk(mib + 3, 512, &[(1, mib, &ext)]), 512);
+    let mut disk = vec![0u8; ((4 * mib + 4) * MIB) as usize];
+    disk[440] = 5;
+    let n = (mib * 2048) as u32;
+    common::parts::mbr_entry(&mut disk, 446, 0x80, 0x07, 2048, n);
+    let ebr = 2048 + n;
+    common::parts::mbr_entry(&mut disk, 462, 0, 0x0F, ebr, n + 4096);
+    disk[510..512].copy_from_slice(&[0x55, 0xAA]);
+    let at = ebr as usize * 512;
+    common::parts::mbr_entry(&mut disk[at..], 446, 0, 0x0B, 2048, n);
+    disk[at + 510..at + 512].copy_from_slice(&[0x55, 0xAA]);
+    disk[at + 512..][..MARK.len()].copy_from_slice(MARK);
+    f.add("target", disk.clone(), 512);
+    for (n, start) in [(1, MIB), (5, (u64::from(ebr) + 2048) * 512)] {
+        let mut request = clone_request(&f, &["target"], json!({}));
+        request["op"] = json!("clone_part");
+        request["parts"] = json!([{"from": 1, "start": start, "length": mib * MIB}]);
+        let done = f.apply(request);
+        assert_eq!((done["event"].as_str(), done["targets"][0]["parts"][0]["number"].as_u64()), (Some("done"), Some(n)), "{done}");
+    }
+    let after = f.data("target");
+    let t = table::read(&MemDev(after.clone(), 512));
+    let m = t.mbr.as_ref().unwrap();
+    assert_eq!((m.entries[0].kind, m.entries[0].boot, m.entries[1].kind, m.logical[0].entry.kind), (0x83, 0x80, 0x0F, 0x83));
+    assert_eq!((m.disk_signature, m.logical.len(), m.logical[0].first_lba), (5, 1, u64::from(ebr) + 2048));
+    assert!(after[at + 512..at + MIB as usize] == disk[at + 512..at + MIB as usize], "what is behind the EBR stays");
+}
+
+/// A short ID in a text must not match a part of a longer ID of another disk.
+#[test]
+fn an_id_inside_another_id_stays() {
+    use conqueror_disk::write::start::{Swaps, What};
+    let mut s = Swaps::default();
+    s.mbr((0xabcd1234, 0x0000beef), vec![]);
+    s.serial([0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0], [0xEF, 0xBE, 0xAD, 0xDE, 0, 0, 0, 0], false);
+    let other = "UUID=abcd1234-1111-2222-3333-444444444444 / ext4\nUUID=99999999-1234-5678-3333-444444444444 /home ext4\nUUID=99999999-1111-abcd1234-01\n";
+    assert!(s.find(What::Text, other.as_bytes()).is_empty(), "{:?}", s.find(What::Text, other.as_bytes()));
+    assert_eq!(s.find(What::Text, b"PARTUUID=abcd1234-05 UUID=1234-5678").len(), 2);
 }

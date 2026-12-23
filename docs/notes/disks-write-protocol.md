@@ -90,6 +90,8 @@ The IDs of the checks: `same_disk`, `image_here` (the image is on the target), `
 5. `used` copies the blocks that the file system uses, and all blocks of a partition with an unknown file system. The other blocks of the target stay as they are, or
    become zeros with `clean`. All blocks also go over when the file system was not closed well, because its map can miss blocks: the dirty flag of NTFS, exFAT or
    ext, a journal that waits, and entries in the NTFS log when the source has no snapshot and no lock.
+   A partition that is there keeps its place, its ID and its name, and its type when the type fits the new file system. A type that does not fit changes to the one of
+   the source or to the usual one (`disk/src/write/kinds.rs`): the entry of the GPT or the MBR, or the EBR of a logical partition, in the last writes of the job.
 6. `delta`: read the block of the target too, and write only when it is different. This is how a stopped clone continues: the source can have changed
    meanwhile, and the result is correct also then. No journal is necessary.
 7. A partition that becomes larger: the file system grows after the clone, with the functions of the system (the caller does this). A partition that becomes smaller: `min`

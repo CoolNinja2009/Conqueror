@@ -14,6 +14,7 @@ pub mod dev;
 #[cfg(any(feature = "devtools", test))]
 pub mod files;
 mod ids;
+mod kinds;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod ntfs_fit;

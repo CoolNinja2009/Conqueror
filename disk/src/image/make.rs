@@ -72,8 +72,8 @@ impl Dev for Same {
 }
 
 /// The ranges that an image of `dev` can leave out: the free clusters of each file system that the program reads (with
-/// `by_use`), and the partitions that are not in `only`.
-pub fn unused_ranges(job: &Job, dev: &Arc<dyn Dev>, only: Option<&[u32]>, by_use: bool) -> Result<Vec<(u64, u64)>, Fail> {
+/// `by_use`), and the partitions that are not in `only`. `settled`: the partitions whose content is from a snapshot or has a lock.
+pub fn unused_ranges(job: &Job, dev: &Arc<dyn Dev>, only: Option<&[u32]>, settled: &[u32], by_use: bool) -> Result<Vec<(u64, u64)>, Fail> {
     let table = table::read(&**dev);
     let mut parts: Vec<(u32, u64, u64)> = table.partitions(&**dev).iter().map(|p| (p.n, p.start, p.length)).collect();
     if table.style == table::Style::None {
@@ -101,7 +101,7 @@ pub fn unused_ranges(job: &Job, dev: &Arc<dyn Dev>, only: Option<&[u32]>, by_use
             continue;
         }
         let Ok(f) = fs::open(Arc::new(Window::new(dev.clone(), start, length))) else { continue };
-        if !f.clean() {
+        if !f.clean() || f.log_open() && !settled.contains(&n) {
             continue;
         }
         let l = f.layout();
