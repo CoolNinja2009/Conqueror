@@ -226,6 +226,26 @@ void plat_lib_safe_search(void) { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_S
 
 /* ---- the program and its environment ------------------------------------------------------------------------- */
 
+bool plat_proc_runs_in(const PlatChar *dir) {
+    size_t k = wcslen(dir);
+    while (k && dir[k - 1] == L'\\') k--;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (!k || snap == INVALID_HANDLE_VALUE) return false;
+    bool found = false;
+    wchar_t *path = malloc(32768 * sizeof *path);
+    PROCESSENTRY32W e = { sizeof e };
+    for (BOOL ok = path && Process32FirstW(snap, &e); ok && !found; ok = Process32NextW(snap, &e)) {
+        HANDLE h = e.th32ProcessID ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID) : NULL;
+        if (!h) continue;
+        DWORD n = 32768;
+        found = QueryFullProcessImageNameW(h, 0, path, &n) && n > k && path[k] == L'\\' && !_wcsnicmp(path, dir, k);
+        CloseHandle(h);
+    }
+    free(path);
+    CloseHandle(snap);
+    return found;
+}
+
 static int fit(DWORD n, PlatChar *out, int cap) {
     if (!n || n >= (DWORD)cap) { if (cap > 0) out[0] = 0; return 0; }
     return (int)n;

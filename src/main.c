@@ -890,6 +890,7 @@ static void frame(void) {
     ui_tools_frame();               /* the results of the tools and the steps of a sync, before the keys */
     ui_continue_frame();            /* a video of Continue watching or of the library plays after its check (ui_continue.c) */
     ui_library_frame();             /* a new result of the media library, before the keys (ui_library.c) */
+    ui_games_frame();               /* the Games view closes when its tab opens another folder */
     ui_clean_frame();               /* the end of a run of ravager.exe (the Undo record of a clean), the feedback jobs */
     static bool fm_started;         /* the default file manager helper (ui_fm.c), once */
     if (!fm_started) { fm_started = true; ui_fm_start(); }
@@ -1164,6 +1165,7 @@ int main(void) {
     ui_library_quit();
     library_free();
     treecache_free();               /* before db_close */
+    ui_games_quit();                /* the worker that looks for games; waits at most 2 s */
     ui_clean_quit();                /* a clean gets its pipe closed; at most 5 s of wait; ravager.exe is never killed then */
     ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */
     ui_download_quit();             /* after ui_remote_quit: the calls that wait end at once, so the join is short */

@@ -247,6 +247,9 @@ static void layout(void) {
         divider();
         if (toggle(BARE_ID("set_home_repos"), "Repositories", "The Git repositories that you used last.", ui_repos_on(), true))
             ui_repos_set_on(!ui_repos_on());
+        divider();
+        if (toggle(BARE_ID("set_home_games"), "Games", "The games you played last, or your largest games.", ui_games_home_on(), true))
+            ui_games_home_set(!ui_games_home_on());
     }
 }
 
@@ -322,6 +325,10 @@ static void playback(void) {
         if (toggle(BARE_ID("set_covers"), "Find cover art online",
                    "For a song with no cover, the player sends its artist and title to iTunes, Deezer and MusicBrainz.", covers, true))
             covers_set_enabled(!covers);
+        divider();
+        if (toggle(BARE_ID("set_games_online"), "Find game covers online",
+                   "Games sends the names of your games to the Steam store to get covers and details.", ui_games_online_on(), true))
+            ui_games_online_set(!ui_games_online_on());
     }
 }
 

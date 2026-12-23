@@ -9,6 +9,16 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 23: the five profile branches together (branch `profiles-merge`)
+- Changed: merged Programmer, Creator, Student or office, Media fan and Gamer, in this order. Migration 16 is the table of
+  repositories and migration 17 is the photo cache.
+- One full view shows in a tab: Clean, the Library, Games and the tools of `ui_tools.c` each hide the others when they open. The Library and
+  Games also hide the Editor, the Video editor, Downloads and the Recycle Bin.
+- Settings > Layout > Home has the three switches: Continue watching, Repositories and Games. Home shows the blocks in this order.
+- `db_cache_dir`: two branches corrected the same fault. The merge keeps one correction.
+- Checked: the Release build of all targets has no compiler warnings, and all 78 tests pass on Windows.
+- Open: see the entry of each branch below. No Linux build of the merged code.
+
 ## 2026-12-23, claude, Search in This PC
 - Cause: the search field in This PC took text, but no code started a search there. `tab_update` returned at once for
   `LOC_THISPC`, and `tab_lists` did not show results for it.
@@ -133,6 +143,22 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - ctest: 68 of 69 tests pass. `edsearch` fails on a time limit (`tests/test_edsearch.c:339`) while other builds use the processor. This
   change does not touch that code.
 - Open: the Linux build did not run. The code uses only `plat_*` calls.
+
+## 2026-12-23, claude, Milestone 23: Games view (branch `claude/profile-gamer-f809d0`)
+- Changed: `:games` shows the installed games of Steam, Epic Games, GOG and Xbox, and games without a launcher. New files:
+  `src/games.c`, `src/games_scan.c`, `src/games_online.c`, `src/games_play.c`, `src/ui_games.c`, their headers, `tests/test_games.c`,
+  `tests/test_games_online.c` and `tools/make_games_fixture.ps1`. The shared files have small additions only. The design, the wording and the
+  decisions are in `docs/plans/m23-games.md`.
+- The owner added three things to the task: games in any folder, a sheet to add a game by hand, and covers, details and play time. The covers
+  and the details come from the store service of Steam (one switch in Settings > Playback, on by default). It gets the names of games only.
+- To see the view with made-up games: run `tools/make_games_fixture.ps1` and set `CONQUEROR_GAMES_ROOT` to its folder (development build only).
+  Play and Uninstall then show a message and start nothing.
+- Checked: the Release build of all targets without warnings, ctest (71 of 71 tests), and 5 of these tests again after the last small changes. Captures
+  with made-up games: the full and the empty view, the menu, the sheets, Home and Settings in Liquid, Normal and Nexus, and a narrow window.
+  The cover and the details of two public game names came from the store service.
+- Open: see "Milestone 23" in TASKS.md. No real launcher and no real game was used. The Linux code is written, but not compiled.
+  When this branch meets the other profile branches: put the switch "Games on Home" in the group "Home" of Settings > Layout, and add
+  `ui_games_close()` next to `ui_clean_close()` in the views of the other branches.
 
 ## 2026-12-23, claude, Milestone 22: instant files (branch `instant-files`)
 - Changed: a large copy shows all its files at once, and any program can open them before their bytes are there. New files:

@@ -942,3 +942,12 @@ The media part of the work for a later profile menu. The plan is `docs/plans/m23
 
 - [x] `[claude]` **Continue watching on Home.** The block, its switch, Remove, the check of the files on a worker and the tests.
 - [x] `[claude]` **Media library.** Films, Series and Music from the folders that the user chooses.
+
+### Milestone 23: Games view
+
+Owner request, 2026-12-23. The plan is `docs/plans/m23-games.md`.
+
+- [x] `[claude]` **Games view.** Games of four launchers and games without a launcher, sizes, drives, actions, the Home block, a sheet to add and edit
+  a game, covers and details from the Steam store, and play time.
+- [ ] `[claude]` **Checks with real launchers.** Play, Uninstall and play time with real games of Steam, Epic Games, GOG Galaxy and Xbox, and
+  the build and a run on Linux.

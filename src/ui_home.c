@@ -391,6 +391,7 @@ void ui_home(Tab *t) {
 
         ui_continue_home(t, w);   /* the videos that the user did not finish (ui_continue.c) */
         ui_repos_home(t, w);
+        ui_games_home(t, w);   /* the games (ui_games.c); nothing when there are none */
 
         /* the drives as meters, and the files opened lately */
         float left = wide ? w * 0.56f : w, right = wide ? w - left - 22 : w;

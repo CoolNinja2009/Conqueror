@@ -54,6 +54,8 @@ set(slashes
     ed/edsearch.c=1
     elevate.c=3
     fs.c=1
+    games.c=4
+    games_scan.c=2
     rgline.c=2
     goz.c=2
     json.c=4
