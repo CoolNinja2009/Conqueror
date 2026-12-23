@@ -115,7 +115,7 @@ def one(mode):
             "-device", "virtio-serial", "-chardev", f"file,id=report,path={run}/report.txt",
             "-device", "virtserialport,chardev=report,name=org.conqueror.rescue",
             "-serial", f"file:{run}/serial.log", "-qmp", "unix:/tmp/qmp.sock,server=on,wait=off",
-            "-qmp", "unix:/tmp/qmp-hand.sock,server=on,wait=off"]      # a second one for a person who looks at a failed start + firmware(mode, run)
+            "-qmp", "unix:/tmp/qmp-hand.sock,server=on,wait=off"] + firmware(mode, run)     # the second socket: for a person
     start = time.time()
     with open(run + "/qemu.log", "w") as log:
         q = subprocess.Popen(args, stdout=log, stderr=log)
