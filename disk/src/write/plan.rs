@@ -15,7 +15,6 @@ use super::mkfat;
 use super::request::{DiskReq, Expect, Op, Part, Request, Source};
 use super::tables::{self, Entry};
 use crate::dev::{read_bytes, Dev, Window};
-use crate::fs::{u16le, u64le};
 use crate::job::Fail;
 use crate::table::{self, Partition, Style};
 
@@ -555,6 +554,14 @@ fn whole_disk(sys: &dyn Sys, req: &Request, from: &Origin, plan: &mut Plan) -> R
         return Err(Fail::protocol("The partition of `grow` is not in the source."));
     }
 
+    if let Some(m) = from.table.mbr.as_ref().filter(|m| from.table.style == Style::Mbr && (m.broken || m.entries.iter().any(|e| e.odd()))) {
+        let what = if m.broken { "The chain of the logical partitions on the source is damaged, or another program made it." } else { "An entry of the source's partition table has no length." };
+        if gpt || mixed {
+            plan.fail("table", format!("{what} A partition could be missing in the copy."), "Repair the table first, or copy the disk as it is.");
+        } else {
+            plan.check("table", "warn", format!("{what} Partitions that Conqueror can't see don't come to the copy."), "");
+        }
+    }
     if logical && mixed {
         plan.fail("logical", "The table of logical partitions counts in sectors, so Conqueror can't copy it to a disk with another sector size.", "Choose GPT for the copy.");
         return Ok(());
@@ -678,7 +685,8 @@ fn whole_disk(sys: &dyn Sys, req: &Request, from: &Origin, plan: &mut Plan) -> R
             for (i, x) in m.entries.iter().enumerate().filter(|(_, x)| x.used() && x.extended()) {
                 let (start, length) = (u64::from(x.first_lba) * sector, u64::from(x.sectors) * sector);
                 entries.push(Entry { n: i as u32 + 1, start, length, mbr_type: x.kind, boot: x.boot, ..Default::default() });
-                let mut at: Vec<u64> = m.logical.iter().map(|l| l.ebr_lba).collect();
+                // a sector of the chain without a partition is a link too
+                let mut at = m.chain.clone();
                 at.push(u64::from(x.first_lba));
                 at.sort_unstable();
                 at.dedup();
@@ -918,15 +926,16 @@ fn saved_table(from: &Origin, plan: &mut Plan) -> Result<(), Fail> {
     } else {
         let m = from.table.mbr.clone().unwrap_or_default();
         let mut ebrs = Vec::new();
+        if m.broken {
+            plan.fail("table", "The saved table misses a part of its logical partitions.", "");
+        } else if m.logical.is_empty() && m.entries.iter().any(|x| x.used() && x.extended()) {
+            plan.check("table", "warn", "The saved table has an extended partition without logical partitions.", "");
+        }
         entries.retain(|e| e.n <= 4);
         for (i, x) in m.entries.iter().enumerate().filter(|(_, x)| x.used() && x.extended()) {
             entries.push(Entry { n: i as u32 + 1, start: u64::from(x.first_lba) * sector, length: u64::from(x.sectors) * sector, mbr_type: x.kind, boot: x.boot, ..Default::default() });
-            for l in &m.logical {
-                let sector_bytes = read_bytes(&*from.dev, l.ebr_lba * sector, sector as usize)?;
-                if u16le(&sector_bytes, 510) != 0xAA55 || u64le(&sector_bytes, 446) == 0 {
-                    plan.fail("table", "The saved table misses a part of its logical partitions.", "");
-                }
-                ebrs.push((l.ebr_lba * sector, sector_bytes));
+            for at in m.chain.iter().map(|at| at * sector) {
+                ebrs.push((at, read_bytes(&*from.dev, at, sector as usize)?));
             }
         }
         NewTable::Mbr { signature: m.disk_signature, boot_code: boot_code(from), entries, ebrs, change: false }

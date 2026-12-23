@@ -164,3 +164,75 @@ fn partitions_that_can_t_be_logical() {
         assert!(untouched(&f, "disk"));
     }
 }
+
+/// A chain can have a sector without a partition: Windows leaves it when the user deletes a logical partition.
+fn with_empty_sectors(base: bool) -> Vec<u8> {
+    let mut d = mbr(40 * 2048, &[(0, 7, 2048, 2048), (1, 0x0F, 8 * 2048, 20 * 2048)]);
+    let per = 2048u32;
+    let at = |n: u32| (n * per) as usize;
+    if base {
+        ebr(&mut d, at(8), None, Some((4 * per, 4 * per)));
+    } else {
+        ebr(&mut d, at(8), Some((7, per, per)), Some((4 * per, 4 * per)));
+    }
+    ebr(&mut d, at(12), None, Some((8 * per, 4 * per)));
+    ebr(&mut d, at(16), Some((0x83, per, 2 * per)), None);
+    d[at(17) * 512..at(18) * 512].copy_from_slice(&common::content(9, 2048 * 512));
+    d
+}
+
+#[test]
+fn a_clone_has_the_empty_sectors_of_the_chain() {
+    for base in [false, true] {
+        let d = with_empty_sectors(base);
+        let f = Fake::default();
+        f.add("source", d.clone(), 512);
+        f.add("target", dirt(50 * MIB), 512);
+        let done = f.apply(clone_request(&f, &["target"], json!({})));
+        assert_eq!(done["event"], "done", "{done}");
+        assert_eq!(list(&f.data("target")), list(&d), "base {base}");
+    }
+}
+
+#[test]
+fn a_saved_table_has_the_empty_sectors_of_the_chain() {
+    for base in [false, true] {
+        let d = with_empty_sectors(base);
+        let f = fake(&d);
+        let saved = table::save(&MemDev(d.clone(), 512)).unwrap();
+        // somebody makes another table, with other data at the places of the chain
+        let mut other = mbr(40 * 2048, &[(0, 7, 2048, 30 * 2048)]);
+        other[2048 * 512..].copy_from_slice(&dirt(39 * MIB));
+        f.disk("disk").lock().unwrap().data = other;
+        let done = f.apply(json!({"op": "table_write", "source": {"table": saved}, "targets": [f.request_disk("disk")], "options": {}}));
+        assert_eq!(done["event"], "done", "{done}");
+        assert_eq!(list(&f.data("disk")), list(&d), "base {base}");
+    }
+}
+
+/// Partitions behind a damaged link don't come to the copy, so the plan must tell it.
+#[test]
+fn a_damaged_chain_is_not_a_silent_loss() {
+    let good = with_empty_sectors(false);
+    let at = 16 * MIB as usize;
+    let mut unsigned = good.clone();
+    unsigned[at + 510] = 0;
+    let mut circle = good.clone();
+    p32(&mut circle[12 * MIB as usize..], 462 + 8, 4 * 2048);
+    let mut odd = good.clone();
+    odd[446 + 48..446 + 64].copy_from_slice(&[0, 1, 1, 0, 6, 0xFE, 0x3F, 0x20, 0, 0, 0, 0, 0, 0, 0, 0]);
+    for (what, d) in [("unsigned", unsigned), ("circle", circle), ("odd", odd)] {
+        let f = Fake::default();
+        f.add("source", d, 512);
+        f.add("target", dirt(50 * MIB), 512);
+        f.add("large", dirt(52 * MIB), 4096);
+        assert_eq!(refused(&f.plan(clone_request(&f, &["target"], json!({"style": "gpt"})))), ["table"], "{what}");
+        assert!(refused(&f.plan(clone_request(&f, &["large"], json!({"style": "gpt"})))).contains(&"table".into()), "{what}");
+        let same = f.plan(clone_request(&f, &["target"], json!({})));
+        assert!(refused(&same).is_empty() && warned(&same, "table"), "{what}: {same}");
+    }
+    let f = Fake::default();
+    f.add("source", good, 512);
+    f.add("target", dirt(50 * MIB), 512);
+    assert!(!warned(&f.plan(clone_request(&f, &["target"], json!({}))), "table"));
+}
