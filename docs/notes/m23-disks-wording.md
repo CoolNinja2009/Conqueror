@@ -241,3 +241,47 @@ An unknown `id` shows the text of the engine alone.
 | `battery`, `power` | `Power` | `The battery is low. Connect the charger first.` |
 | `mounted`, `busy` | `Not in use` | `Another app is using this drive. Close its files first.` |
 | `identity`, `serial` | `Identity` | `The disk doesn't have a clear identity.` |
+
+## Other texts of the sheets
+
+Toasts and announcements:
+
+| When | Text |
+|---|---|
+| A command needs a selection | `Select a disk first.` |
+| The drive of a command isn't in the list | `Couldn't find {drive} in Disks.` |
+| `:disks continue` without a job | `No disk job is unfinished.` |
+| The journal is damaged | `The record of the job can't be read.` |
+| The disk of the job isn't here | `Connect the disk of the unfinished job first.` |
+| The job didn't start | `The disk job didn't start. Nothing changed.` |
+| The user refused the permission | `The system needs your permission to change a disk. Nothing changed.` |
+| A rename ended | `Renamed to "{name}".` or `The name is gone.` |
+| A mount ended (Linux) | `{drive} is mounted.` or `{drive} is unmounted.` |
+| The plan is ready (screen reader) | `Check the plan, then confirm.` |
+| A job stopped or failed halfway | `Finished before it stopped: {step}` |
+
+Choose:
+
+| Place | Text |
+|---|---|
+| Plan note on Linux and macOS | `Nothing changes yet. The system can ask for your password.` |
+| Size slider | `Space to add`, `Left and Right change the size.` |
+| File system ext4 | `For disks that stay with Linux.` |
+| Letter | `Choose the letter for me` |
+| Mount (Linux) | `Mount it, so it shows in the sidebar`, `Makes the files of this partition available.`, `The files aren't available until you mount it again.` |
+| More space | `Only empty space moves. Your files stay, but some of them move to a new place on the disk.` |
+| A drive that can't give space | `No space to give`, `A job on it didn't finish` |
+| Clone | `Choose the disk to clone to.`, and `Can't be a clone` on a disk that isn't possible |
+| Image | `Choose a place for the image.`, `Name of the image`, `Enter a name for the image.`, `No place yet`, `No image yet` |
+
+Steps in the words of the view, when it knows the names:
+
+| Step | Text |
+|---|---|
+| Rename | `Change the name to "{name}"`, `Remove the name` |
+| Letter | `Change the letter to {letter}:. Shortcuts and apps that use the old letter can't find it.`, `Remove the letter. Apps can't find files on this drive after that.` |
+| New, set up | `Make a partition of {size} and format it as {fs}`, `Make a new partition table and one partition with {fs}` |
+| Image | `Copy the content of {drive} to "{image}"`, `Copy the content of the image to the partition` |
+| Clone | `Copy all partitions to the new disk` |
+| More space | `Move {size} of empty space`, `Continue the move` |
+| Loss, when the used space isn't known | `Everything on {drive} ({size}) will be erased. There is no undo.` |
