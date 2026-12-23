@@ -34,6 +34,7 @@
 #include "ui_nexus.h"
 #include "cardfacts.h"
 #include "git.h"
+#include "repos.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -1011,6 +1012,7 @@ int main(void) {
     search_roots_load();
     views_load();
     history_load();
+    repos_init(app_wake);           /* the repositories of Home: a worker reads them */
     watch_load();
     ui_persona_init();   /* the title of the last scan, for the status line */
     tags_load();
@@ -1141,6 +1143,7 @@ int main(void) {
     ui_props_quit();
     ui_hashes_quit();               /* a hash job stops */
     ui_persona_quit();              /* a scan for the "What you are" item stops; before git_quit */
+    repos_quit();                   /* a git status of the list stops; before git_quit */
     git_quit();                     /* the git worker stops */
     ui_files_quit();
     ui_instant_quit();              /* the instant copies go on in their own process */

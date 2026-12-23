@@ -57,6 +57,8 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:tab window` | Moves the active tab into a new window. |  |  |
 | `:tab reopen` | Opens the tab that you closed last. | Ctrl+Shift+T |  |
 | `:go home` | Shows Home. |  |  |
+| `:repos [name]` | Shows your Git repositories on Home, or opens the one you name. |  |  |
+| `:repos remove [folder]` | Removes the repository of this folder, or of the folder you name, from Home. Its files stay. |  |  |
 | `:go pc` | Shows This PC. |  |  |
 | `:go up` | Opens the folder that contains this folder. | Alt+Up |  |
 | `:go back` | Goes back one step in the tab's history. | Alt+Left |  |

@@ -36,6 +36,9 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   drives and pins (chevrons), a Recent section of the folders opened last, This PC, saved folder views (a layout
   change is kept for its folder, as in Explorer), and the session restored at start. F11 shows the window on the
   whole screen. Removable drives have Eject.
+- **Repositories on Home.** The Git repositories used last, with the branch, the number of local changes and the age. A click opens
+  the folder. The right-click menu has Git timeline, Open with Code, Find in folder and Remove from this list. `:repos [name]`,
+  `:repos remove`, Settings > Layout > Home.
 - **List layouts.** Details, List, Content, and Thumbnails in three icon sizes. Group by (name, type, date, size),
   a column chooser (right-click the header), columns that the user drags to a new place, item check boxes, a
   Details pane (Alt+Shift+P), and a switch for file name extensions.
@@ -182,6 +185,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_side.c` | The navigation pane: Home, Recent, pins, This PC, drives, Network, the folder tree, Nexus storage rings and tag filters |
 | `side_tree.c` | The model of the sidebar folder tree: open nodes, subfolders read on a worker, natural sort |
 | `ui_home.c` | The Home dashboard (Liquid), with "Find space" on a full drive |
+| `repos.c`, `repos.h` | The repositories of Home: saved visits, the scan next to them, HEAD, `git status`, on two workers (`tests/test_repos.c`, `docs/plans/m23-home-repositories.md`) |
+| `ui_repos.c` | The block "Repositories" of Home (all looks), and `:repos` |
 | `ui_files.c` | The file list: details, list, content, thumbnails, group headings, check boxes, folder states, This PC, Nexus folder tiles and file previews |
 | `ui_nav.c` | Keyboard movement in the sidebar, Home, This PC and the menus |
 | `ui_edges.c` | Panel edges that the user drags |

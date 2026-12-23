@@ -6,6 +6,7 @@
 #include <string.h>
 #include "app.h"
 #include "posters.h"
+#include "repos.h"
 
 typedef struct Item {
     const char *title, *help;
@@ -17,9 +18,9 @@ enum { IT_LOCATIONS, IT_SEARCHES, IT_CLOSED, IT_COMMANDS, IT_PLAYBACK, IT_THUMBN
 
 static const Item items[IT_COUNT] = {
     { "Clear recent locations",
-      "Removes recent locations but keeps pinned folders.",
+      "Removes recent locations and the repositories on Home but keeps pinned folders.",
       "Clear recent locations?",
-      "Removes all recent locations. Pinned folders and open tabs stay.",
+      "Removes all recent locations and the repositories on Home. Pinned folders and open tabs stay.",
       "Recent locations cleared.", "1 location", "%d locations" },
     { "Clear searches",
       "Removes recent searches but keeps pinned searches.",
@@ -67,7 +68,7 @@ static int kept(int i) {
 
 static void clear(int i) {
     switch (i) {
-    case IT_LOCATIONS: history_clear(HIST_LOCATION); break;
+    case IT_LOCATIONS: history_clear(HIST_LOCATION); repos_clear(); break;
     case IT_SEARCHES: history_clear(HIST_SEARCH); break;
     case IT_CLOSED: history_clear_closed(); break;
     case IT_PLAYBACK: watch_clear_all(); break;

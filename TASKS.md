@@ -907,3 +907,10 @@ Owner request, 2026-12-22: a copy whose files are ready to use at once, on Windo
   target drive on Windows, Windows Search and a backup program during a copy.
 - [ ] `[claude]` **Extract at once.** The files of a ZIP are in the folder before they are extracted (same engine, new `read`).
 - [ ] `[claude]` **Seeds.** Files that Conqueror makes again from their source when a program opens them (same system interface).
+
+### Milestone 23: Home for each profile
+
+Owner request, 2026-12-23: the missing features of the profiles come first, and the profile menu comes later.
+
+- [x] `[claude]` **Programmer: repositories on Home.** The plan is `docs/plans/m23-home-repositories.md`.
+- [ ] `[claude]` **Repositories, open checks.** The build and the tests on Linux, and a repository on a real network drive.

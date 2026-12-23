@@ -99,6 +99,8 @@ typedef enum UiCmd {
     UC_DL_OPTIONS, UC_DL_AGAIN, UC_DL_LINK, UC_DL_PATH, UC_DL_DIR,
     UC_DL_NAME, UC_DL_ERROR, UC_DL_TOP, UC_DL_UP, UC_DL_DOWN,
     UC_DL_BOTTOM, UC_DL_REMOVE, UC_DL_CLEAR, UC_DL_LIMITS, UC_DL_RETRY_ALL, UC_DL_PASTE,
+    /* the repositories of Home (ui_repos.c) */
+    UC_REPOS, UC_REPOS_REMOVE,
 #ifdef __APPLE__
     UC_MAC_UPDATE,
 #endif

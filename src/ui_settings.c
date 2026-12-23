@@ -17,6 +17,7 @@
 #include "ui_tags.h"
 #include "ui_timeline.h"
 #include "ui_persona.h"
+#include "ui_repos.h"
 #include "ui_fm.h"
 #include "portable.h"
 #include "ui_theme.h"
@@ -230,6 +231,11 @@ static void layout(void) {
                    "A letter typed in the list filters the folder instead of selecting the first item with that name.",
                    ui_tags_typing_filters(), true))
             ui_tags_set_typing_filters(!ui_tags_typing_filters());
+    }
+    group_label("Home");
+    CARD() {
+        if (toggle(BARE_ID("set_home_repos"), "Repositories", "The Git repositories that you used last.", ui_repos_on(), true))
+            ui_repos_set_on(!ui_repos_on());
     }
 }
 

@@ -20,6 +20,7 @@
 #include "ui_persona.h"
 #include "ui_timeline.h"
 #include "ui_gitdiff.h"
+#include "ui_repos.h"
 #include "ui_safety.h"
 #include "ui_workspace.h"
 #include "ui_theme.h"
@@ -610,6 +611,12 @@ static const CmdDef table[] = {
     { UC_TIMELINE, "timeline", NULL, "Git timeline",
       "Shows or hides the timeline of the commits above the file list. :timeline open opens the large view.",
       "Ctrl+Shift+G", IC_HISTORY, 0, { { "action", CMD_ARG_CHOICE, true, false, timeline_choices } }, 1 },
+    /* the repositories of Home (ui_repos.c) */
+    { UC_REPOS, "repos", NULL, "Repositories", "Shows your Git repositories on Home, or opens the one you name.", "", IC_FOLDER, 0,
+      { { "name", CMD_ARG_TEXT, true, true, NULL } }, 1 },
+    { UC_REPOS_REMOVE, "repos", "remove", "Remove from the list of repositories",
+      "Removes the repository of this folder, or of the folder you name, from Home. Its files stay.", "", IC_CLOSE, 0,
+      { FOLDER_OPT("folder") }, 1 },
     /* safety and recovery (ui_safety.c) */
     { UC_IN_USE, "inuse", NULL, "Show what uses it",
       "Shows the apps that have a file open, with Switch to and Close.", "", IC_LOCK, SEL,
@@ -1183,6 +1190,16 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_COMMIT_COPY:
     case UC_BACK_LATEST:
     case UC_TIMELINE: ok = ui_timeline_run(id, t, argv, argc); break;
+    case UC_REPOS: {
+        char name[512];
+        join_words(argv, argc, name, (int)sizeof name);
+        ok = ui_repos_show(t, name);
+        break;
+    }
+    case UC_REPOS_REMOVE:
+        if (one_folder(t, paths, n, argv, argc, folder)) ok = ui_repos_remove(folder);
+        else { app_toast("Open a folder first"); ok = false; }
+        break;
     case UC_IN_USE: case UC_VERSIONS: case UC_KEEP: case UC_FREE:   /* the menu's items, the typed paths, the selection */
         items_get(&it, t, paths, n, argv, argc, 0);
         ok = ui_safety_run(id, t, it.list, it.n, NULL);

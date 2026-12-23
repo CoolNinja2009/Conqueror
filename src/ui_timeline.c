@@ -57,6 +57,7 @@ static const double range_span[R_COUNT] = { 7 * 86400.0, 30 * 86400.0, 91 * 8640
 static struct {
     bool loaded, on;                 /* the setting */
     uint64_t frame, shown_frame;     /* shown_frame == frame: the strip drew this frame */
+    uint32_t open_uid, open_nav;     /* ":timeline open" came before the log: this page opens the large view */
 
     /* the repository and its log */
     wchar_t root[1024];
@@ -942,6 +943,11 @@ void ui_timeline_strip(Tab *t) {
     scope_tick_all(log);
     TL.tmax = TL.now;
     TL.shown_frame = TL.frame;
+    if (TL.open_uid && (log || failed || TL.open_uid != t->uid || TL.open_nav != t->nav)) {
+        bool here = TL.open_uid == t->uid && TL.open_nav == t->nav;
+        TL.open_uid = 0;
+        if (log && here) ui_timeline_open(log->head >= 0 ? log->head : log->n ? log->n - 1 : -1);
+    }
 
     if (!L.liquid) {
         bare_row(.id = BARE_ID("tl_strip"), .width = BARE_GROW, .height = STRIP_H, .pad = { 0, 8, 0, 8 }, .gap = 2,
@@ -2897,6 +2903,13 @@ bool ui_timeline_run(int id, Tab *t, const char *const *argv, int argc) {
         if (!in_repo) { app_toast("This folder isn't in a Git repository."); return false; }
         if (!ui_timeline_on()) ui_timeline_set_on(true);
         GitLog *log = cur_log();
+        wchar_t root[1024];
+        if (!log || TL.shown_frame != TL.frame || !tab_root(t, root, countof(root)) || wcscmp(root, TL.root)) {   /* the folder opened now: the strip opens the view */
+            TL.open_uid = t->uid;
+            TL.open_nav = t->nav;
+            bare_wake();
+            return true;
+        }
         ui_timeline_open(log && log->head >= 0 ? log->head : log && log->n ? log->n - 1 : -1);
         return true;
     }
