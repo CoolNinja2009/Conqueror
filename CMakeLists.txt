@@ -293,6 +293,8 @@ set(conqueror_ui_sources
     src/ui_quick.c
     src/ui_git.c
     src/ui_repos.c
+    src/ui_profiles.c
+    src/ui_setup.c
     src/ui_timeline.c
     src/ui_gitdiff.c
     src/ui_term.c

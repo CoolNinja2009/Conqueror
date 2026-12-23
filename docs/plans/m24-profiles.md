@@ -10,8 +10,8 @@ than one profile, or none. The parts for the profiles are in `master` (`docs/pla
   their real order, columns and panes open. Each part has the colour of the profile that brings it. A list below the
   model says the same in words. Nothing changes before the user selects **Use these**. **Skip** gives Everyday.
 - **Settings > Profiles.** The same list and the same model. The user changes the choice, reads what will change and
-  what stays, and applies it. "Go back to earlier settings" returns to the values from before the first profile.
-- **Commands.** `:profile` opens the section. `:profile use|add|remove <names>`, `:profile none`, `:profile restore`.
+  what stays, and applies it. Without a marked profile, "Go back" returns to the values from before the first profile.
+- **Commands.** `:profile` opens the section. `:profile use|add|remove <names>`. `:profile none` goes back. `:profile setup` shows the panel.
 - **Home.** The blocks of the chosen profiles come first. The block Tools has buttons for the tools of the profiles.
 - **Views that match the content.** Settings > Files. A folder of mostly pictures and videos opens as large thumbnails.
   A folder of mostly songs opens in Content, with cover art.
@@ -30,7 +30,7 @@ than one profile, or none. The parts for the profiles are in `master` (`docs/pla
    with a different value than its record is the user's own. Without a record, a setting that is different from the start
    value of the app is the user's own. Settings > Profiles names these settings. "Also change what I set myself" is a
    switch of its own, off.
-6. **Go back returns each setting to its value from before the first profile**, except for what the user changed after it.
+6. **Go back** (an empty set) **returns each setting to its value from before the first profile**, except for what the user changed after it.
 7. **File name extensions stay on for all.** A hidden `.exe` after `.pdf` is a danger, so no profile hides them.
 8. **Cover art from the internet is not part of a profile.** It sends names to a server, so only the user turns it on.
    The start value is as before.
@@ -117,13 +117,14 @@ The panel is one sheet and not a wizard. It has a title, the list, the model, th
 - **Model.** A drawing of the real layout, from the same plan that the button applies. It is an image for a screen reader, and
   the words below it are the accessible form.
 - **Liquid.** The glass of the model holds liquid. Its level is the part of the optional parts that are on, and a caption
-  says it: "9 of 15 parts on". This is the same idea as the sidebar, where the level is the space of the drive. No other
+  says it: "9 of 17 optional parts are on". The liquid has the colour of the profile that the user marked last. This is the same idea as the sidebar, where the level is the space of the drive. No other
   gloss and no light border.
 - **Normal** draws the model flat, with the lines of Explorer. **Nexus** draws it with its panels and tiles.
 - **Keyboard.** Up and Down move in the list, Space selects, Enter on a row selects it too, Tab goes to the buttons, Ctrl+Enter applies.
-- **Screen reader.** A dialog with check boxes. Each change is announced, for example "Programmer on. 6 changes."
-- **Small window.** Below 780 px wide the model goes above the words and the list scrolls. The buttons always stay visible.
+- **Screen reader.** A dialog with check boxes. Each change is announced, for example "Programmer on. It adds 5 parts."
+- **Small window.** Below 800 px wide the list and the model get narrower and stay side by side, and the list scrolls. The buttons always stay visible.
 - **High contrast** uses the colours of the system, and the model marks each part with a word and not only with a colour.
+- **Own values.** The model shows a value that the user keeps, and not the value that the profile wants.
 - **Reduced motion** changes the model at once.
 
 `CONQUEROR_PROFILE_PANEL=none` never shows the panel. `=show` shows it at each start. A capture, a recording or a script of

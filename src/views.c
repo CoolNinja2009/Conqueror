@@ -3,7 +3,8 @@
  * A view is a sort order, a layout (details or thumbnails) and the details columns' widths, saved for one
  * folder, for a folder and everything below it, or for all folders. Entering a folder applies the nearest:
  * the folder's own view wins, then the subtree view saved closest above it, then the all-folders view. With
- * nothing saved, the folder shows Details, and the tab keeps its sort order and column widths.
+ * nothing saved, the folder shows Details, and the tab keeps its sort order and column widths. With "Views that match the
+ * content" on (viewrule.h), a folder of pictures or songs with nothing saved gets the view that fits.
  *
  * As in Explorer, a layout change is kept for its folder at once: it saves the folder's own view, with no
  * Save click. After that, a sort change or a column resize in that folder also updates its view. A folder
@@ -14,6 +15,7 @@
  * entering a folder never waits on the disk; changes are written in the background. */
 #include "app.h"
 #include "db.h"
+#include "viewrule.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -220,8 +222,11 @@ static void show_view(Tab *t, const SavedView *v, bool live) {
 
 static bool applying;   /* show_view sorts the tab: that is not a change of the user */
 
+static ViewMode look_mode(void) { return look_part(TP_TILES) == 1 ? VIEW_TILES : VIEW_DETAILS; }
+
 void views_apply(Tab *t) {
     t->view_from = VIEW_FROM_NONE;
+    t->view_fit = FIT_NONE;
     wchar_t key[ADDR_MAX];
     if (t->kind != LOC_DIR || !make_key(t->path, key, ADDR_MAX)) return;
     int from;
@@ -229,9 +234,57 @@ void views_apply(Tab *t) {
     t->view_from = from;
     if (v) show_view(t, v, false);
     else {
-        t->mode = look_part(TP_TILES) == 1 ? VIEW_TILES : VIEW_DETAILS;
+        t->mode = look_mode();
         t->group = GROUP_NONE;
     }
+}
+
+/* ---- views that match the content (viewrule.h) ---- */
+
+bool views_content_on(void) { return db_get_bool("views.content", false); }
+
+/* Local folders only: an archive and a remote folder open in the start view of the look. */
+void views_content_start(Tab *t) {
+    if (t->kind != LOC_DIR || t->arc || t->remote || t->view_from != VIEW_FROM_NONE || !views_content_on()) return;
+    t->view_fit = VIEW_FIT_WAIT;
+}
+
+void views_content_look(Tab *t) {
+    t->mode = t->view_fit == FIT_PICTURES ? VIEW_TILES : t->view_fit == FIT_SONGS ? VIEW_CONTENT : look_mode();
+}
+
+void views_content_update(Tab *t) {
+    if (t->view_fit != VIEW_FIT_WAIT) return;
+    if (t->shown != t->list) return;                    /* results of a search: the folder decides later */
+    uint32_t ms = (uint32_t)(now_ms() - t->opened_at);
+    bool complete = t->snap.status != FS_LOADING;
+    if (!viewrule_ready(complete, t->snap.count, ms)) {
+        bare_wake_in((float)viewrule_wait(t->snap.count, ms) / 1000.0f);
+        return;
+    }
+    ViewCount c = { 0 };
+    int step = 1 + (t->snap.count - 1) / FIT_SAMPLE;
+    for (int i = 0; i < t->snap.count; i += step < 1 ? 1 : step) {
+        const FsEntry *e = fs_at(t->list, &t->snap, i);
+        if (e) viewrule_add(&c, e->name, e->name + e->ext, e->size, fs_is_dir(e), (e->attrs & (FS_ATTR_HIDDEN | FS_ATTR_SYSTEM)) != 0);
+    }
+    t->view_fit = (int)viewrule_fit(&c);
+    views_content_look(t);
+    t->reveal = t->focus != 0;
+}
+
+/* The switch works at once: the open folders without a saved view decide again. */
+void views_content_set(bool on) {
+    if (on == views_content_on()) return;
+    db_set_bool("views.content", on);
+    for (int i = 0; i <= app.tab_count; i++) {
+        Tab *t = i == app.tab_count ? app.pane2 : app.tabs[i];
+        if (!t || t->kind != LOC_DIR || t->view_from != VIEW_FROM_NONE) continue;
+        t->view_fit = FIT_NONE;
+        views_content_start(t);
+        if (t->view_fit == FIT_NONE) views_content_look(t);
+    }
+    app_wake();
 }
 
 /* Writes what t shows now into the folder's own view. With create false, only a view that is there already. */
@@ -248,6 +301,7 @@ static void keep_own(Tab *t, bool create) {
     memcpy(v->col_w, t->col_w, sizeof v->col_w);
     write_row(v, false);
     t->view_from = VIEW_FROM_FOLDER;
+    t->view_fit = FIT_NONE;
 }
 
 void views_set_mode(Tab *t, ViewMode mode) {
@@ -275,7 +329,7 @@ static void refresh_tabs(void) {
         int from;
         const SavedView *v = resolve(key, &from);
         t->view_from = from;
-        if (v) show_view(t, v, true);
+        if (v) { t->view_fit = FIT_NONE; show_view(t, v, true); }
     }
     applying = false;
 }
@@ -327,7 +381,11 @@ const char *views_source(const Tab *t, char *buf, int cap) {
     if (t->kind != LOC_DIR || !make_key(t->path, key, ADDR_MAX)) return buf;
     int from;
     const SavedView *v = resolve(key, &from);
-    if (!v) return buf;
+    if (!v) {
+        if (t->view_fit == FIT_PICTURES) snprintf(buf, cap, "Fits the pictures and videos here");
+        else if (t->view_fit == FIT_SONGS) snprintf(buf, cap, "Fits the songs here");
+        return buf;
+    }
     if (from == VIEW_FROM_FOLDER) snprintf(buf, cap, "Saved for this folder");
     else if (from == VIEW_FROM_ALL) snprintf(buf, cap, "Saved for all folders");
     else {

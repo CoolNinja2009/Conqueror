@@ -19,6 +19,7 @@ bool ui_term_keys(void);
 /* The terminal's text field has the focus. */
 bool ui_term_focused(void);
 /* Ends the shell (Conqueror closes). */
+void ui_term_set_follow(bool on);       /* the setting `terminal.follow` */
 void ui_term_quit(void);
 
 #endif

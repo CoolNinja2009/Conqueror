@@ -93,6 +93,9 @@ a frame.
 
 - `BARE_CAPTURE`, `BARE_RECORD` and `BARE_EVENTS` of Bare work here. `BARE_EVENTS` gives mouse, wheel, keys and
   typed text by frame. In `text`, a backslash before a `;` types the `;`.
+- `CONQUEROR_PROFILE_PANEL=none` never shows the profile panel of the first start. `=show` shows it at each plain start. Without it, the
+  panel shows once with a new state folder. A run with `BARE_CAPTURE`, `BARE_RECORD` or `BARE_EVENTS` does not show it, unless
+  the value is `show`. The network sheet waits until the panel has an answer. `CONQUEROR_NET_SHEET=none` turns that sheet off.
 - `CONQUEROR_APPEARANCE` selects the appearance of one run: `liquid` or `normal`, with `dark` or `light`.
 
 ## Logs for diagnosis

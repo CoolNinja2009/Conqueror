@@ -10,6 +10,7 @@
 #include "icons.h"
 #include "ui_commands.h"
 #include "ui_repos.h"
+#include "ui_profiles.h"
 #include "ui_continue.h"
 #include "plat/plat_ui.h"
 
@@ -312,10 +313,9 @@ static void recent_row(const Recent *r, int i) {
     }
 }
 
-/* the drives as meters, and the files opened lately: side by side, or one above the other when narrow */
-static void lower(Tab *t, const Drive *d, int dn, const Recent *rec, int rn, float left, float right) {
-    bare_column(.width = left, .gap = 10) {
-        ui_section("02", "Drives");
+static void drives_block(Tab *t, const Drive *d, int dn, float w, const char *no) {
+    bare_column(.width = w, .gap = 10) {
+        ui_section(no, "Drives");
         bare_column(.width = BARE_GROW, .padding = 6, .gap = 2, .radius = L.r_card, .color = L.card, .border = 1,
                     .border_color = L.card_border, .a11y = { .role = BARE_ROLE_LIST, .label = "Drives" }) {
             int k = 0;
@@ -329,8 +329,13 @@ static void lower(Tab *t, const Drive *d, int dn, const Recent *rec, int rn, flo
             if (!dn) bare_text("Reading drives", .font = app.font, .size = 13, .color = L.faint);
         }
     }
-    bare_column(.width = right, .gap = 10) {
-        ui_section("03", "Recent");
+}
+
+static void recent_block(float w, const char *no) {
+    static Recent rec[8];
+    int rn = shell_recent(rec, 8);
+    bare_column(.width = w, .gap = 10) {
+        ui_section(no, "Recent");
         bare_column(.width = BARE_GROW, .padding = 6, .gap = 2, .radius = L.r_card, .color = L.card, .border = 1,
                     .border_color = L.card_border, .a11y = { .role = BARE_ROLE_LIST, .label = "Recent" }) {
             for (int i = 0; i < rn; i++) recent_row(&rec[i], i);
@@ -345,6 +350,23 @@ static void lower(Tab *t, const Drive *d, int dn, const Recent *rec, int rn, flo
     }
 }
 
+void ui_home_recent(Tab *t, float w) { if (t->kind == LOC_HOME && ui_home_recent_on()) recent_block(w, NULL); }
+
+/* quick access: one strip of compact tiles, or two rows when narrow */
+static void quick_block(Tab *t, float w, const char *no) {
+    bare_column(.width = BARE_GROW, .gap = 12, .a11y = { .role = BARE_ROLE_LIST, .label = "Quick access" }) {
+        ui_section(no, "Quick access");
+        int cols = w >= 6 * 128 + 5 * 10 ? 6 : 3;
+        float tw = (w - 10 * (float)(cols - 1)) / (float)cols;
+        for (int r = 0; r * cols < app.place_count; r++) {
+            bare_row(.id = BARE_IDI("qrow", (uint32_t)r), .gap = 10) {
+                for (int c = 0; c < cols && r * cols + c < app.place_count; c++)
+                    quick_tile(t, &app.places[r * cols + c], r * cols + c, tw);
+            }
+        }
+    }
+}
+
 /* ---- the page ---------------------------------------------------------------------------------------------- */
 
 void ui_home(Tab *t) {
@@ -355,14 +377,12 @@ void ui_home(Tab *t) {
     }
     static Drive d[DRIVES_MAX];
     int dn = shell_drives(d, 26);
-    static Recent rec[8];
-    int rn = shell_recent(rec, 8);
     BareId home_id = BARE_IDI("home", t->uid * 4096u + (t->nav & 4095u));
     bare_column(.id = home_id, .width = BARE_GROW, .height = BARE_GROW,
                 .scroll = BARE_SCROLL_Y, .pad = { 2, 26, 26 + 76, 26 }, .gap = 26) {
         ui_nav_reveal(NAV_PAGE + (int)ui_pane, home_id);
         float w = bare_this().rect.w - 52;
-        if (w < 300) w = app.win.x - 420;
+        if (w < 1) w = app.win.x - 420;     /* the first frame has no width yet. A pane can be narrow. */
         bool wide = w >= 820;
 
         /* the hero: the date and what needs attention, beside the storage instrument */
@@ -376,26 +396,36 @@ void ui_home(Tab *t) {
             storage_card(d, dn, w);
         }
 
-        /* quick access: one strip of compact tiles, or two rows when narrow */
-        bare_column(.width = BARE_GROW, .gap = 12, .a11y = { .role = BARE_ROLE_LIST, .label = "Quick access" }) {
-            ui_section("01", "Quick access");
-            int cols = w >= 6 * 128 + 5 * 10 ? 6 : 3;
-            float tw = (w - 10 * (float)(cols - 1)) / (float)cols;
-            for (int r = 0; r * cols < app.place_count; r++) {
-                bare_row(.id = BARE_IDI("qrow", (uint32_t)r), .gap = 10) {
-                    for (int c = 0; c < cols && r * cols + c < app.place_count; c++)
-                        quick_tile(t, &app.places[r * cols + c], r * cols + c, tw);
-                }
+        /* the blocks, in the order of the profiles. Drives and Recent stand side by side when they follow each other. */
+        HomeBlock order[HB_COUNT];
+        ui_home_order(order);
+        char no[3][4];
+        int k = 0;                  /* the numbers of the three sections that have one */
+        for (int i = 0; i < 3; i++) snprintf(no[i], sizeof no[i], "%02d", i + 1);
+        bool recent = ui_home_recent_on();
+        for (int i = 0; i < HB_COUNT; i++) {
+            HomeBlock b = order[i], next = i + 1 < HB_COUNT ? order[i + 1] : HB_COUNT;
+            switch (b) {
+            case HB_QUICK: quick_block(t, w, no[k++]); break;
+            case HB_TOOLS: ui_home_tools(t, w); break;
+            case HB_CONTINUE: ui_continue_home(t, w); break;   /* the videos that the user did not finish (ui_continue.c) */
+            case HB_REPOS: ui_repos_home(t, w); break;
+            case HB_GAMES: ui_games_home(t, w); break;         /* nothing when there are none */
+            case HB_DRIVES: case HB_RECENT:
+                if (b == HB_RECENT && !recent) break;
+                if (wide && recent && (next == HB_DRIVES || next == HB_RECENT)) {
+                    float left = w * 0.56f, right = w - left - 22;
+                    bare_row(.width = BARE_GROW, .gap = 22, .align = BARE_START) {
+                        drives_block(t, d, dn, left, no[k]);
+                        recent_block(right, no[k + 1]);
+                    }
+                    k += 2;
+                    i++;
+                } else if (b == HB_DRIVES) drives_block(t, d, dn, w, no[k++]);
+                else recent_block(w, no[k++]);
+                break;
+            default: break;
             }
         }
-
-        ui_continue_home(t, w);   /* the videos that the user did not finish (ui_continue.c) */
-        ui_repos_home(t, w);
-        ui_games_home(t, w);   /* the games (ui_games.c); nothing when there are none */
-
-        /* the drives as meters, and the files opened lately */
-        float left = wide ? w * 0.56f : w, right = wide ? w - left - 22 : w;
-        if (wide) bare_row(.width = BARE_GROW, .gap = 22, .align = BARE_START) { lower(t, d, dn, rec, rn, left, right); }
-        else bare_column(.width = BARE_GROW, .gap = 22) { lower(t, d, dn, rec, rn, left, right); }
     }
 }

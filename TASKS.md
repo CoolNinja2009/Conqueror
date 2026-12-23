@@ -895,6 +895,14 @@ sessions. The Open and Save dialogs of other apps are not in it (owner). Before 
 - [ ] `[claude]` **Linux on real hardware.** A real desktop (GNOME, KDE), a real graphics card with VAAPI, two PCs in one network,
   a phone, KDE Wallet and Orca. No test of the run covers these.
 
+### Milestone 24: Profiles
+
+Owner request, 2026-12-23. The plan is `docs/plans/m24-profiles.md`.
+
+- [x] `[claude]` **Profiles.** The panel of the first start, the table and the rule for more than one profile, Settings > Profiles, `:profile`,
+  the order of Home with the blocks Tools and Recent, and views that match the content.
+- [ ] `[claude]` **Checks.** The panel with a screen reader and with reduced motion on, and the build and a run on Linux.
+
 ### Milestone 23: Photo and media columns
 
 Owner request, 2026-12-23, for people who make photos and videos. The plan is `docs/plans/m23-photo-columns.md`.
