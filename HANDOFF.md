@@ -90,6 +90,11 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - In this run, two moves were complete and one stop came in the middle of a move. A second stop came before the first change. No session ended during a move.
 - The resize in MBR passed with the same requests that failed in the first run (`GetSupportedSize`, code 4). No change of the code explains this, so the
   cause is still not known. If it comes back, the script writes the answer of Windows to its log.
+- Master (with Seeds) is in this branch now. New: before an erase, the sheet tells how many seeds on other drives lose their last source
+  (`roots_find` in `src/ui_disks.c`, `ui_seeds_lost`). Before each job, the helper of the seeds closes its files on the disks. After it, the seeds
+  look at their sources again, or get the new letter. Capture word: `seeds`. The path with real seeds and a real job has no test yet.
+- Checked: Windows, all 91 tests passed on the merge. With the seed warning, 90 of 91: `plat` failed one time in the parallel run (`plat_replace_file`)
+  and passed 5 of 5 times alone. The cause is not known. The test now shows the error code.
 - Open: a real hard disk, a clone from a removable disk, a pulled cable and a power loss. The label "Experimental" stays.
 - Open: `ConquerorAdmin.exe` can be replaced in a per-user installation (plan, section 11).
 

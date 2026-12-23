@@ -919,6 +919,29 @@ TEST(the_window_follows) {
         CHECK(seedview_uses(&old, both, 1, &u, NULL) && u.lost == 1);
         other_one->file.written--;
     }
+#ifdef _WIN32
+    {   /* a full drive goes (a format in Disks): the seed is on another drive, or on the same one */
+        Seed lone = old.seed[0];
+        SeedSrc from = lone.src[0];
+        SeedView drive = old;
+        const wchar_t *q[] = { L"Q:\\" }, *r[] = { L"R:\\" };
+        lone.path = (wchar_t *)L"R:\\Films\\a.bin";
+        from.kind = SEED_COPY;
+        from.state = SRC_OK;
+        from.place = (wchar_t *)L"Q:\\Copy\\a.bin";
+        lone.src = &from;
+        lone.nsrc = 1;
+        drive.seed = &lone;
+        drive.n = 1;
+        CHECK(seedview_uses(&drive, q, 1, &u, NULL) && u.lost == 1 && u.first == &lone);
+        CHECK(!seedview_uses(&drive, r, 1, &u, NULL));
+        lone.path = (wchar_t *)L"Q:\\Films\\a.bin";
+        CHECK(!seedview_uses(&drive, q, 1, &u, NULL));
+        from.place = (wchar_t *)L"Q:\\a.bin";
+        lone.path = (wchar_t *)L"R:\\a.bin";
+        CHECK(seedview_uses(&drive, q, 1, &u, NULL) && u.lost == 1);
+    }
+#endif
     CHECK(seedview_touches(v, copy) && seedview_touches(v, a) && !seedview_touches(v, none));
     /* no link: no packet */
     const int64_t id = (int64_t)v->seed[0].id.seed;

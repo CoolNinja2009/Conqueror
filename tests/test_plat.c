@@ -434,7 +434,9 @@ static void replace_file(void) {
     PlatFileInfo before, after;
     CHECK(plat_path_info(t, false, &before) && (before.created == created || !KEEPS_BIRTH));
     CHECK(write_file(r, "new text, longer"));
-    CHECK(plat_replace_file(t, r) == PLAT_ERR_SUCCESS);
+    const uint32_t replaced = plat_replace_file(t, r);
+    if (replaced) printf("  plat_replace_file: error %u\n", (unsigned)replaced);
+    CHECK(replaced == PLAT_ERR_SUCCESS);
     CHECK(plat_attrs(r) == PLAT_ATTR_INVALID);
     CHECK(plat_path_info(t, false, &after) && after.size == 16 && (after.created == created || !KEEPS_BIRTH));
 #ifndef _WIN32

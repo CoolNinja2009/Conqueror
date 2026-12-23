@@ -135,6 +135,8 @@ A line about a loss tells the drive, its size and the disk, and that there is no
 | Loss, partition | `Everything on {part} will be erased. It is {size} on {disk}, with {size} of files. There is no undo.` |
 | Loss, disk | `Everything on {disk} ({size}) will be erased, with all its partitions: {parts}. There is no undo.` |
 | Loss, safe choice | `Copy the files that you want to keep to another disk first.` |
+| Loss, one seed needs a file here | `A seed on another drive needs a file here. Its content will be lost too. Bring the seed back first to keep it.` |
+| Loss, more seeds | `{n} seeds on other drives need files here. Their content will be lost too. Bring the seeds back first to keep them.` |
 | No loss | `Your files stay.` |
 | The word | `Enter {word} to confirm. It's the end of the serial number of {disk}.` · `Enter {word} to confirm. It's the model of the disk.` |
 | A check fails | `This can't start. Correct what is below, then check again.` |
