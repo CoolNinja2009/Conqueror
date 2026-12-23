@@ -464,8 +464,8 @@ void db_state_dir(wchar_t *out, int cap) {
 void db_cache_dir(wchar_t *out, int cap) {
     if (!out || cap <= 0) return;
     state_dir(out, cap);
-    wchar_t own[8];
-    if (plat_env_get(L"CONQUEROR_STATE_DIR", own, 8)) return;
+    wchar_t own[PLAT_PATH_MAX];            /* a value that does not fit reads as "not set" */
+    if (plat_env_get(L"CONQUEROR_STATE_DIR", own, PLAT_PATH_MAX)) return;
     wchar_t *base = plat_known_folder(PLAT_FOLDER_CACHE, 0);
     if (base) _snwprintf(out, cap, L"%ls" PLAT_SEPW PLAT_APP_FOLDER, base);
     out[cap - 1] = 0;
