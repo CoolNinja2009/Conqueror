@@ -154,41 +154,10 @@ static const DiskSeg *seg_now(void) {
     return &U.row[U.d].seg[U.s];
 }
 
-static void disk_name(const DiskInfo *d, char *out, size_t cap) {
-    if (d->model[0]) snprintf(out, cap, "%s", d->model);
-    else snprintf(out, cap, "Disk %d", d->number);
-}
-
-/* "Data (D:)", "Recovery", "Unallocated". */
-static void part_name(const DiskPartInfo *p, char *out, size_t cap) {
-    const char *n = p->label[0] ? p->label : NULL;
-    if (!n) switch (p->kind) {
-    case DISK_PART_EFI: n = "EFI system"; break;
-    case DISK_PART_MSR: n = "Microsoft reserved"; break;
-    case DISK_PART_RECOVERY: n = "Recovery"; break;
-    case DISK_PART_SWAP: n = "Swap"; break;
-    case DISK_PART_MOVING: n = "Unfinished move"; break;
-    case DISK_PART_OTHER: n = "Unknown partition"; break;
-    default: n = p->mount[0] ? "" : "No name"; break;
-    }
-    if (!p->mount[0]) snprintf(out, cap, "%s", n);
-    else if (!n[0]) snprintf(out, cap, "%s", p->mount);
-    else snprintf(out, cap, "%s (%s)", n, p->mount);
-}
-
-static const char *bus_name(DiskBus b) {
-    switch (b) {
-    case DISK_BUS_SATA: return "SATA";
-    case DISK_BUS_NVME: return "NVMe";
-    case DISK_BUS_USB: return "USB";
-    case DISK_BUS_SD: return "SD card";
-    case DISK_BUS_VIRTUAL: return "Virtual disk";
-    default: return "";
-    }
-}
-static const char *level_name(DiskLevel l) {
-    return l == DISK_HEALTH_GOOD ? "Healthy" : l == DISK_HEALTH_WATCH ? "Watch this disk" : l == DISK_HEALTH_FAILING ? "Failing" : "No health data";
-}
+#define disk_name disk_title
+#define part_name disk_part_title
+#define bus_name disk_bus_name
+#define level_name disk_level_name
 static BareColor level_color(DiskLevel l) {
     return l == DISK_HEALTH_GOOD ? L.good : l == DISK_HEALTH_WATCH ? L.warn : l == DISK_HEALTH_FAILING ? L.danger : L.faint;
 }

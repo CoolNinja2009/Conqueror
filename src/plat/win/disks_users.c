@@ -44,18 +44,31 @@ static int place(const wchar_t *name, const wchar_t *volume) {
     return name[n] == L'\\' ? 2 : 0;          /* HarddiskVolume1 is not HarddiskVolume12 */
 }
 
-static void found(WdUsers *u, DWORD pid, int where, bool writes) {
-    if (where == 1 && !writes) { u->watchers++; return; }
-    u->files++;
-    if (u->who[0]) return;
+static void program_name(DWORD pid, char *out, int cap) {
+    out[0] = 0;
     wchar_t path[1024];
     DWORD n = 1024;
     HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (p && QueryFullProcessImageNameW(p, 0, path, &n)) {
         wchar_t *name = wcsrchr(path, L'\\');
-        if (!WideCharToMultiByte(CP_UTF8, 0, name ? name + 1 : path, -1, u->who, sizeof u->who, NULL, NULL)) u->who[0] = 0;
+        if (!WideCharToMultiByte(CP_UTF8, 0, name ? name + 1 : path, -1, out, cap, NULL, NULL)) out[0] = 0;
     }
     if (p) CloseHandle(p);
+}
+
+static void found(WdUsers *u, DWORD pid, int where, bool writes) {
+    bool watches = where == 1 && !writes;
+    int k = 0;
+    while (k < u->n && u->program[k].pid != pid) k++;
+    if (k == u->n && k < (int)(sizeof u->program / sizeof *u->program)) {
+        u->program[k].pid = pid;
+        program_name(pid, u->program[k].name, sizeof u->program[k].name);
+        u->n++;
+    }
+    if (k < u->n) { if (watches) u->program[k].watchers++; else u->program[k].files++; }
+    if (watches) { u->watchers++; return; }
+    u->files++;
+    if (!u->who[0]) program_name(pid, u->who, sizeof u->who);
 }
 
 /* ---- handles --------------------------------------------------------------------------------------------------------- */
@@ -161,6 +174,14 @@ static bool scan_handles(const wchar_t *volume, WdUsers *u) {
         while ((wait = WaitForSingleObject(h, 400)) == WAIT_TIMEOUT && s->at != last) last = s->at;
         u->files += s->users.files;
         u->watchers += s->users.watchers;
+        for (int i = 0; i < s->users.n; i++) {
+            const WdProgram *p = &s->users.program[i];
+            int k = 0;
+            while (k < u->n && u->program[k].pid != p->pid) k++;
+            if (k == (int)(sizeof u->program / sizeof *u->program)) break;
+            if (k == u->n) { u->program[k] = *p; u->n++; }
+            else { u->program[k].files += p->files; u->program[k].watchers += p->watchers; }
+        }
         if (!u->who[0]) memcpy(u->who, s->users.who, sizeof u->who);
         if (wait == WAIT_OBJECT_0) {
             ok = s->complete;
@@ -213,6 +234,17 @@ bool wd_volume_users(const wchar_t *volume, WdUsers *u) {
     memset(u, 0, sizeof *u);
     if (wcslen(volume) < 8 || wcslen(volume) > 290) return false;
     return scan_handles(volume, u) && (u->files || scan_maps(volume, u));
+}
+
+static void debug_right(bool on);
+bool wd_volume_programs(const wchar_t *volume, WdUsers *u) {
+    memset(u, 0, sizeof *u);
+    if (wcslen(volume) < 8 || wcslen(volume) > 290) return false;
+    debug_right(true);
+    bool ok = scan_handles(volume, u);
+    ok = scan_maps(volume, u) && ok;
+    debug_right(false);
+    return ok;
 }
 
 /* ---- files of the system process -------------------------------------------------------------------------------------- */

@@ -42,6 +42,7 @@ pub fn run(images: bool) -> ExitCode {
 
 /// Reads requests until the end of the input. All reads stop before it returns.
 pub fn serve(input: impl Read, out: Out, images: bool) {
+    send(&out, &json!({"event": "ready", "v": 1, "engine": concat!("ConquerorDisk ", env!("CARGO_PKG_VERSION"))}));
     let running: Arc<Mutex<HashMap<i64, Arc<AtomicBool>>>> = Arc::default();
     let mut threads: Vec<std::thread::JoinHandle<()>> = Vec::new();
     let mut input = BufReader::new(input);

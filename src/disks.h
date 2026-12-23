@@ -66,11 +66,16 @@ DiskInfo *disk_info_copy(const DiskInfo *d);
 char *disk_request_json(const DiskRequest *r, int id);
 /* The JSON line of a health request (the client of the job uses it). A malloc string, NULL on failure. */
 char *disk_health_json(const DiskInfo *d, int id);
+char *disk_ref_json(const DiskInfo *d);                       /* the `disk` object of a request, for a read (disks_read.c) */
 
 bool disk_label_ok(const char *fs, const char *label);         /* the length and the characters that this file system permits */
 bool disk_fs_fits(const char *fs, uint64_t size);              /* for example FAT32: 32 MB to 2 TB */
 int disk_filesystems(const char **out, int max);               /* that this system can make; the usual one first */
 void disk_size_text(uint64_t bytes, char *out, int cap);       /* "1.8 TB", as in the file list */
+void disk_title(const DiskInfo *d, char *out, size_t cap);              /* the model, or "Disk 2" */
+void disk_part_title(const DiskPartInfo *p, char *out, size_t cap);     /* "Data (D:)", "Recovery" */
+const char *disk_bus_name(DiskBus b);                          /* "" when not known */
+const char *disk_level_name(DiskLevel l);
 
 /* ---- 2. a job ---- */
 

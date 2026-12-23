@@ -65,7 +65,7 @@ impl Dev for Raw {
         self.sector
     }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
-        if buf.as_ptr() as usize % 512 != 0 {
+        if !(buf.as_ptr() as usize).is_multiple_of(512) {
             // memory that the disk does not accept: read through a buffer that it accepts
             let mut a = Aligned::new(buf.len());
             self.read_at(offset, &mut a)?;

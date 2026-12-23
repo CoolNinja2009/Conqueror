@@ -432,6 +432,19 @@ The key is `vol:<volume>`, `dir:<volume>:<file id>` or `pc`. The times are Unix 
 
 ---
 
+## The history of the disks (`disk_*`)
+
+Migration 19. `src/disks_hist.c` owns the tables. `disk` is the key of `disk_key`: the model, serial number and size, or the GPT GUID and
+size. `at` is in milliseconds since 1970. A value of -1 is not known.
+
+- **disk_layouts** (`disk`, `at`, `json`): the partition layout. There is a new row only when the layout changes. 500 rows stay for each disk.
+- **disk_health** (`disk`, `at`, `level`, and the values of a `DiskHealthPoint`): one row for each 10 minutes. A change of the level or of an
+  error count gets its own row. Rows go after 3 years. Above 2,000 rows for a disk, old rows become one for each day, then one for each hour.
+- **disk_speed** (`id`, `disk`, `at`, `model`, `kind`, `block`, `depth`, `rate`, `iops`, `us_avg`, `us_99`): the results of the speed tests.
+  The newest 500 rows of all disks stay.
+
+---
+
 ## Seeds (`seeds/seeds.db`)
 
 Seeds have their own database in the state folder, because the helper `ConquerorSeeds` writes to it when Conqueror is closed.

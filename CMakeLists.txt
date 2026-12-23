@@ -261,6 +261,10 @@ add_library(splorer_core STATIC
     src/instant.c
     src/disks.c
     src/disks_job.c
+    src/disks_sess.c
+    src/disks_doc.c
+    src/disks_read.c
+    src/disks_hist.c
     src/seeds.c src/seedsrc.c src/seedfind.c src/seedserve.c src/seedpack.c src/seedview.c
 )
 target_include_directories(splorer_core PUBLIC src)
@@ -631,7 +635,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles viewrule disks disks_job)
+foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles viewrule disks disks_job disks_doc disks_read disks_hist)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
@@ -654,6 +658,9 @@ if(WIN32)
     target_link_libraries(test_disks_admin PRIVATE splorer_core)
     add_dependencies(test_disks_admin disks_engine_stub ConquerorAdmin)
     add_test(NAME disks_admin COMMAND test_disks_admin)
+    if(TARGET DiskReader)
+        add_dependencies(test_disks_read ConquerorAdmin DiskReader)
+    endif()
     # The test also gives the arguments of the helper to the real engines (cmake/disks.cmake), for a disk that no PC has.
     set_tests_properties(disks_admin PROPERTIES TIMEOUT 300 ENVIRONMENT "CONQUEROR_TEST_ENGINES=${CMAKE_BINARY_DIR}/disks")
     # The safety rules of tools/test_disks.ps1, with a false Windows: it asks for no disk of this PC
@@ -701,6 +708,8 @@ endif()
 
 # The disk engines partmove.exe and ssdclone.exe (Rust, disk-manage with our patches) for the disk manager.
 include(cmake/disks.cmake)
+# The disk reader ConquerorDisk (Rust, disk/): facts, health, scans and speed.
+include(cmake/disk_reader.cmake)
 
 # tests/disks_stub.c is a program in the place of the disk engine for test_disks_job: it writes to no disk. While
 # src/plat/ has no plat_disks_session, the test has its own (tests/disks_fake.c).
@@ -709,6 +718,7 @@ target_compile_options(disks_stub PRIVATE ${SPLORER_WARNINGS})
 add_dependencies(test_disks_job disks_stub)
 conqueror_disks_fake(test_disks_job tests/disks_fake.c)
 set_tests_properties(disks_job PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+set_tests_properties(disks_read PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 
 # The platform rule (AGENTS.md): only src/plat/ may include Windows headers. Every build checks it, and so does ctest.
 # Calls to Windows functions without their headers already fail the build (/we4013).

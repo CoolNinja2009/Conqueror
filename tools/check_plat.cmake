@@ -52,6 +52,8 @@ set(slashes
     arc/journal.c=1
     dirsize.c=3
     ed/edsearch.c=1
+    disks_doc.c=1
+    disks_hist.c=2
     elevate.c=3
     fs.c=1
     games.c=4

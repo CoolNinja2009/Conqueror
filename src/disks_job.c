@@ -1,5 +1,5 @@
 /* disks_job.c: part 2 of disks.h. One job is one worker thread that speaks the line protocol of docs/notes/disks-protocol.md with
- * the engine (plat_disks_session, or the program in CONQUEROR_DISKS_STUB). disks_left() reads the journal of an interrupted job.
+ * the engine (disks_sess.h). disks_left() reads the journal of an interrupted job.
  *
  * The job is the client of operations that can erase a disk. These rules hold:
  *   - `apply` goes out only from DISK_JOB_PLANNED with can_apply, with the plan number alone, and one time for each plan.
@@ -7,6 +7,7 @@
  *     screen, it ends the job and the session. While the engine writes, the job does not stop it: the line marks the job, and the
  *     job ends in DISK_JOB_FAILED. */
 #include "disks.h"
+#include "disks_sess.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,7 +22,7 @@
 #include "util.h"
 
 enum {
-    LINE_CAP = 65536,            /* one line of the protocol, with its end */
+    LINE_CAP = DISK_LINE_CAP,
     POLL_MS = 20,
     IDLE_MS = 100,
     READY_MS = 60000,            /* the wait for `ready` after the start of the engine */
@@ -29,145 +30,6 @@ enum {
     ITEMS_CAP = 512,             /* checks and steps of one plan */
     JOURNAL_CAP = 4 * 1024 * 1024,
 };
-
-/* ---- the session ------------------------------------------------------------------------------------------------ */
-
-/* The other side: a session of the platform layer, or a test program on its standard input and output. */
-typedef struct Sess {
-    PlatDiskSession *plat;
-    PlatProc *proc;
-    PlatFile *in, *out;          /* to the program, from the program */
-    char buf[LINE_CAP + 1];
-    size_t len;
-    bool skip;                   /* the rest of a line that was too long */
-} Sess;
-
-enum { RECV_LINE = 1, RECV_NONE = 0, RECV_END = -1, RECV_BROKEN = -2 };
-
-static void sess_close(Sess *s) {
-    if (!s) return;
-    if (s->plat) plat_disks_close(s->plat);
-    if (s->in) plat_file_close(s->in);      /* the program sees the end of its input and stops at a safe place */
-    if (s->out) plat_file_close(s->out);
-    if (s->proc) plat_proc_free(s->proc);   /* never a kill: it can be in a write */
-    free(s);
-}
-
-static Sess *sess_stub(const wchar_t *exe, uint32_t *err) {
-    Sess *s = calloc(1, sizeof *s);
-    wchar_t *cl = malloc(sizeof(wchar_t) * 2048);
-    PlatFile *in_r = NULL, *out_w = NULL, *nul = NULL;
-    int n = 0;
-    bool ok = s && cl;
-    if (ok) {
-        cl[0] = 0;
-        ok = win_arg_append(cl, 2048, &n, exe) && plat_pipe(&in_r, &s->in, LINE_CAP, true, false) &&
-             plat_pipe(&s->out, &out_w, LINE_CAP, false, true);
-    }
-    if (ok) {
-        nul = plat_file_open(PL("NUL"), PLAT_OPEN_WRITE | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT);
-        ok = nul != NULL;
-    }
-    if (ok) {
-        PlatProcSpec spec = { .exe = exe, .cmdline = cl, .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_INHERIT,
-                              .std_in = in_r, .std_out = out_w, .std_err = nul };
-        bool create_failed = false;
-        s->proc = plat_launch_helper(&spec, &create_failed);
-        ok = s->proc != NULL;
-    }
-    if (!ok && err) *err = plat_last_error();
-    if (in_r) plat_file_close(in_r);
-    if (out_w) plat_file_close(out_w);
-    if (nul) plat_file_close(nul);
-    free(cl);
-    if (ok) return s;
-    sess_close(s);
-    return NULL;
-}
-
-static Sess *sess_open(void *owner, uint32_t *err) {
-#ifdef CONQUEROR_DEV_TOOLS
-    wchar_t stub[1024];
-    int len = plat_env_get(PL("CONQUEROR_DISKS_STUB"), stub, countof(stub));
-    if (len > 0 && len < countof(stub)) return sess_stub(stub, err);
-#else
-    (void)sess_stub;
-#endif
-    Sess *s = calloc(1, sizeof *s);
-    if (!s) return NULL;
-    s->plat = plat_disks_session(owner, err);
-    if (s->plat) return s;
-    free(s);
-    return NULL;
-}
-
-static bool sess_send(Sess *s, const char *line) {
-    if (s->plat) return plat_disks_send(s->plat, line);
-    size_t n = strlen(line);
-    char *all = malloc(n + 1);
-    if (!all) return false;
-    memcpy(all, line, n);
-    all[n] = '\n';
-    size_t at = 0;
-    while (at <= n) {
-        uint32_t put = 0;
-        if (!plat_file_write(s->in, all + at, (uint32_t)(n + 1 - at), &put) || !put) break;
-        at += put;
-    }
-    free(all);
-    return at == n + 1;
-}
-
-/* The next line, without its end, in line[LINE_CAP + 1]. */
-static int sess_receive(Sess *s, char *line, uint32_t ms) {
-    if (s->plat) {
-        int r = plat_disks_receive(s->plat, line, LINE_CAP, ms);
-        if (r <= 0) return r < 0 ? RECV_END : RECV_NONE;
-        line[LINE_CAP - 1] = 0;
-        return strlen(line) >= LINE_CAP - 1 ? RECV_BROKEN : RECV_LINE;
-    }
-    uint64_t until = plat_ticks_ms() + ms;
-    for (;;) {
-        char *nl = memchr(s->buf, '\n', s->len);
-        if (nl) {
-            size_t n = (size_t)(nl - s->buf), rest = s->len - n - 1;
-            bool skipped = s->skip;
-            s->skip = false;
-            if (!skipped) {
-                memcpy(line, s->buf, n);
-                if (n && line[n - 1] == '\r') n--;
-                line[n] = 0;
-            }
-            memmove(s->buf, nl + 1, rest);
-            s->len = rest;
-            if (skipped) continue;
-            return memchr(line, 0, n) ? RECV_BROKEN : RECV_LINE;
-        }
-        if (s->len >= LINE_CAP) {
-            bool told = s->skip;
-            s->skip = true;
-            s->len = 0;
-            if (!told) return RECV_BROKEN;
-        }
-        uint32_t exit_code = 0, avail = 0, got = 0;
-        bool ended = plat_proc_exit_code(s->proc, &exit_code);    /* before the read: then its last bytes are there */
-        bool open = plat_pipe_available(s->out, &avail);
-        if (open && avail) {
-            uint32_t room = (uint32_t)(LINE_CAP - s->len);
-            if (plat_file_read(s->out, s->buf + s->len, avail < room ? avail : room, &got) && got) {
-                s->len += got;
-                continue;
-            }
-            open = false;
-        }
-        if (ended || !open) {
-            if (s->len && !s->skip) { s->len = 0; return RECV_BROKEN; }   /* a part of a line */
-            return RECV_END;
-        }
-        if (plat_ticks_ms() >= until) return RECV_NONE;
-        plat_sleep(2);
-    }
-}
 
 /* ---- the job ---------------------------------------------------------------------------------------------------- */
 
@@ -196,7 +58,7 @@ struct DisksJob {
     int step;
     char *message, *warnings;
 
-    int next_id;
+    int next_id, ids;            /* ids: the first number of this job in the shared session */
     int plan_id;                 /* the id of the plan request, 0 when no plan is valid */
     int job_id;                  /* the id of the apply, 0 when no apply */
     int health_id;
@@ -205,7 +67,7 @@ struct DisksJob {
     bool health_new, has_session;
 
     /* the worker only */
-    Sess *s;
+    DiskSess *s;
     bool ready, dirty;
     uint64_t ready_until;
     char ops[16][16];
@@ -569,7 +431,7 @@ static void session_ended(DisksJob *j) {
 
 /* Closes the session. Called with the lock held. */
 static void close_session(DisksJob *j, bool say_close) {
-    Sess *s = j->s;
+    DiskSess *s = j->s;
     j->s = NULL;
     j->has_session = false;
     j->ready = false;
@@ -580,17 +442,17 @@ static void close_session(DisksJob *j, bool say_close) {
     if (say_close) {
         char line[64];
         snprintf(line, sizeof line, "{\"v\":1,\"id\":%d,\"req\":\"close\"}", id);
-        sess_send(s, line);
+        disk_sess_send(s, line);
     }
-    sess_close(s);
+    disk_sess_close(s);
     plat_lock(&j->lock);
 }
 
 /* One receive, with the lock held on entry and exit. Returns the RECV value. */
 static int pump(DisksJob *j, char *line, uint32_t ms) {
-    Sess *s = j->s;
+    DiskSess *s = j->s;
     plat_unlock(&j->lock);
-    int r = sess_receive(s, line, ms);
+    int r = disk_sess_receive(s, line, ms);
     plat_lock(&j->lock);
     if (r == RECV_LINE) on_line(j, line);
     else if (r == RECV_BROKEN) violation(j, "The engine sent a broken line.");
@@ -607,9 +469,9 @@ static bool drain(DisksJob *j, char *line) {
 
 /* Sends one line, without the lock. A failure ends the session. */
 static bool send_line(DisksJob *j, const char *text) {
-    Sess *s = j->s;
+    DiskSess *s = j->s;
     plat_unlock(&j->lock);
-    bool ok = sess_send(s, text);
+    bool ok = disk_sess_send(s, text);
     plat_lock(&j->lock);
     if (!ok) session_ended(j);
     return ok;
@@ -624,9 +486,10 @@ static bool op_listed(const DisksJob *j, DiskOp op) {
 
 static void open_session(DisksJob *j) {
     void *owner = j->owner;
+    int ids = j->ids;
     plat_unlock(&j->lock);
     uint32_t err = 0;
-    Sess *s = sess_open(owner, &err);
+    DiskSess *s = disk_sess_changes(owner, ids, &err);
     plat_lock(&j->lock);
     if (!s) {
         const char *code = err == PLAT_ERR_CANCELLED ? "cancelled" : "engine";
@@ -770,6 +633,7 @@ DisksJob *disks_job_new(void (*wake)(void)) {
     plat_lock_init(&j->lock);
     plat_cond_init(&j->cond);
     j->wake = wake;
+    j->next_id = j->ids = disk_shared() ? disk_shared_ids() : 0;
     return j;
 }
 

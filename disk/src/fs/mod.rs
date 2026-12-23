@@ -1,1 +1,337 @@
-//! Readers of file systems.
+//! Readers of file systems. They only read. Each input can be damaged or hostile, so each reader checks all values before it uses them.
+//!
+//! All offsets of this module are bytes from the start of the partition (the device that `open` got).
+use std::io;
+use std::sync::Arc;
+
+use crate::dev::{read_bytes, Dev};
+use crate::job::Fail;
+
+pub mod exfat;
+pub mod ext4;
+pub mod fat;
+pub mod ntfs;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Ntfs,
+    Fat12,
+    Fat16,
+    Fat32,
+    Exfat,
+    Ext2,
+    Ext3,
+    Ext4,
+}
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Ntfs => "ntfs",
+            Kind::Fat12 => "fat12",
+            Kind::Fat16 => "fat16",
+            Kind::Fat32 => "fat32",
+            Kind::Exfat => "exfat",
+            Kind::Ext2 => "ext2",
+            Kind::Ext3 => "ext3",
+            Kind::Ext4 => "ext4",
+        }
+    }
+}
+
+/// The clusters of a file system. Cluster 0 starts at `first`. All bytes before `first` belong to the system.
+/// For FAT and exFAT, cluster 0 here is the cluster 2 of the disk. For ext, a cluster is a block (or a group of blocks with bigalloc).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Layout {
+    pub cluster_size: u64,
+    pub clusters: u64,
+    pub first: u64,
+}
+impl Layout {
+    /// The end of the last cluster.
+    pub fn end(&self) -> u64 {
+        self.first + self.clusters * self.cluster_size
+    }
+}
+
+/// One range of the content of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Extent {
+    pub file_offset: u64,
+    /// The place in the partition. None: a hole (sparse), which reads as zeros and uses no space.
+    pub offset: Option<u64>,
+    pub length: u64,
+    /// The space is reserved but not written. It reads as zeros.
+    pub unwritten: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Entry {
+    /// A number of the reader: the MFT record, the inode or the first cluster. `read_file` uses it.
+    pub id: u64,
+    /// The full path with "/" separators. The root is "/". A named stream of NTFS is "path:name".
+    pub path: String,
+    pub size: u64,
+    /// The bytes after this offset read as zeros.
+    pub valid: u64,
+    pub extents: Vec<Extent>,
+    /// Unix seconds. FAT has local time: it comes as if it were UTC.
+    pub created: Option<i64>,
+    pub modified: Option<i64>,
+    pub accessed: Option<i64>,
+    pub folder: bool,
+    /// A deleted entry. For FAT and exFAT, the extents are a guess: clusters in one piece from the first cluster.
+    pub deleted: bool,
+    /// The content is inside the record of the file (NTFS resident data, ext4 inline data, short links). It has no extents.
+    pub resident: bool,
+    pub compressed: bool,
+    pub encrypted: bool,
+    /// A part of the file system itself: an NTFS metafile, a FAT, the inode tables of ext and others.
+    pub system: bool,
+    /// NTFS compression unit in bytes. 0: not compressed.
+    pub unit: u32,
+}
+impl Entry {
+    /// The number of pieces on the disk. 0: no space on the disk. 1: in one piece.
+    pub fn pieces(&self) -> u64 {
+        let mut n = 0;
+        let mut next = None;
+        for e in &self.extents {
+            if let Some(o) = e.offset {
+                if next != Some(o) {
+                    n += 1;
+                }
+                next = o.checked_add(e.length);
+            }
+        }
+        n
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Walk {
+    /// Also give the deleted entries that are cheap to find.
+    pub deleted: bool,
+    /// Also give the parts of the file system itself.
+    pub system: bool,
+}
+
+/// Progress and stop of a long read: (done, total). An error ends the read with that error.
+pub type Tick<'a> = dyn FnMut(u64, u64) -> Result<(), Fail> + 'a;
+pub type Visit<'a> = dyn FnMut(Entry) -> Result<(), Fail> + 'a;
+
+pub trait FileSystem: Send + Sync {
+    fn kind(&self) -> Kind;
+    fn layout(&self) -> Layout;
+    /// The used clusters from the bitmap or the FAT, as (first cluster, count), in rising order and without overlap.
+    fn used(&self, f: &mut dyn FnMut(u64, u64) -> Result<(), Fail>) -> Result<(), Fail>;
+    /// Gives each file and folder one time. The order is not fixed. A damaged entry is skipped.
+    fn walk(&self, what: Walk, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail>;
+    /// Reads the content of an entry that `walk` gave. The result is the number of bytes: 0 at the end.
+    fn read_file(&self, entry: &Entry, offset: u64, buf: &mut [u8]) -> Result<usize, Fail>;
+}
+
+/// Opens the file system of a partition.
+pub fn open(dev: Arc<dyn Dev>) -> Result<Box<dyn FileSystem>, Fail> {
+    let head = read_bytes(&*dev, 0, dev.size().min(2048) as usize)?;
+    if head.len() >= 512 {
+        if &head[3..11] == b"NTFS    " {
+            return Ok(Box::new(ntfs::Ntfs::open(dev)?));
+        }
+        if &head[3..11] == b"EXFAT   " {
+            return Ok(Box::new(exfat::Exfat::open(dev)?));
+        }
+    }
+    if head.len() >= 2048 && u16le(&head, 1024 + 56) == 0xEF53 {
+        return Ok(Box::new(ext4::Ext::open(dev)?));
+    }
+    if head.len() >= 512 && fat::looks_like(&head) {
+        return Ok(Box::new(fat::Fat::open(dev)?));
+    }
+    Err(Fail::unsupported("Conqueror cannot read this file system."))
+}
+
+pub(crate) fn damaged(what: &str) -> Fail {
+    Fail::new("damaged", format!("The file system is damaged: {what}."))
+}
+
+// Little-endian numbers. A read past the end gives 0: the checks of the values then refuse it.
+pub(crate) fn u8at(b: &[u8], at: usize) -> u8 {
+    b.get(at).copied().unwrap_or(0)
+}
+pub(crate) fn u16le(b: &[u8], at: usize) -> u16 {
+    b.get(at..).and_then(|s| s.first_chunk()).map_or(0, |c| u16::from_le_bytes(*c))
+}
+pub(crate) fn u32le(b: &[u8], at: usize) -> u32 {
+    b.get(at..).and_then(|s| s.first_chunk()).map_or(0, |c| u32::from_le_bytes(*c))
+}
+pub(crate) fn u64le(b: &[u8], at: usize) -> u64 {
+    b.get(at..).and_then(|s| s.first_chunk()).map_or(0, |c| u64::from_le_bytes(*c))
+}
+
+/// The most UTF-8 bytes of one path. A longer path is damage.
+pub(crate) const PATH_MOST: usize = 32 * 1024;
+
+pub(crate) fn join(folder: &str, name: &str) -> String {
+    let mut p = String::with_capacity(folder.len() + name.len() + 1);
+    p.push_str(folder);
+    if !folder.ends_with('/') {
+        p.push('/');
+    }
+    p.push_str(name);
+    p
+}
+
+/// A name from the disk: it cannot contain a separator or a zero.
+pub(crate) fn clean(name: String) -> String {
+    if name.contains(['/', '\0']) { name.replace(['/', '\0'], "_") } else { name }
+}
+
+pub(crate) fn utf16(b: &[u8]) -> String {
+    char::decode_utf16(b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]]))).map(|c| c.unwrap_or('\u{fffd}')).collect()
+}
+
+/// Adds a range to a list of extents. It joins a range that continues the last one.
+pub(crate) fn push(list: &mut Vec<Extent>, file_offset: u64, offset: Option<u64>, length: u64, unwritten: bool) {
+    if length == 0 {
+        return;
+    }
+    if let Some(l) = list.last_mut() {
+        let follows = match (l.offset, offset) {
+            (Some(a), Some(b)) => a.checked_add(l.length) == Some(b),
+            (None, None) => true,
+            _ => false,
+        };
+        if follows && l.unwritten == unwritten && l.file_offset.checked_add(l.length) == Some(file_offset) {
+            l.length = l.length.saturating_add(length);
+            return;
+        }
+    }
+    list.push(Extent { file_offset, offset, length, unwritten });
+}
+
+/// The content of an entry from its extents. Holes and bytes without an extent are zeros.
+pub(crate) fn read_extents(dev: &dyn Dev, e: &Entry, offset: u64, buf: &mut [u8]) -> Result<usize, Fail> {
+    if offset >= e.size || buf.is_empty() {
+        return Ok(0);
+    }
+    let n = (e.size - offset).min(buf.len() as u64) as usize;
+    buf[..n].fill(0);
+    let end = (offset + n as u64).min(e.valid);
+    for x in &e.extents {
+        let Some(at) = x.offset else { continue };
+        let from = offset.max(x.file_offset);
+        let to = end.min(x.file_offset.saturating_add(x.length));
+        if x.unwritten || from >= to {
+            continue;
+        }
+        let disk = at.checked_add(from - x.file_offset).ok_or_else(|| damaged("an extent is past the end"))?;
+        let part = read_bytes(dev, disk, (to - from) as usize)?;
+        buf[(from - offset) as usize..(to - offset) as usize].copy_from_slice(&part);
+    }
+    Ok(n)
+}
+
+/// Reads a range of a stream that the extents describe (for example the MFT or a folder). The range must have no holes.
+pub(crate) fn read_stream(dev: &dyn Dev, extents: &[Extent], offset: u64, len: usize) -> io::Result<Vec<u8>> {
+    let bad = || io::Error::new(io::ErrorKind::UnexpectedEof, "a read past the end of a stream");
+    let mut out = Vec::with_capacity(len);
+    let mut at = offset;
+    let end = offset.checked_add(len as u64).ok_or_else(bad)?;
+    let mut i = extents.partition_point(|x| x.file_offset.saturating_add(x.length) <= offset);
+    while at < end {
+        let x = extents.get(i).filter(|x| x.file_offset <= at).ok_or_else(bad)?;
+        let disk = x.offset.ok_or_else(bad)?.checked_add(at - x.file_offset).ok_or_else(bad)?;
+        let take = (end - at).min(x.file_offset.saturating_add(x.length).saturating_sub(at));
+        if take == 0 {
+            return Err(bad());
+        }
+        out.extend_from_slice(&read_bytes(dev, disk, take as usize)?);
+        at += take;
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// One bit for each number below a limit.
+pub(crate) struct Bits(Vec<u64>);
+impl Bits {
+    pub fn new(count: u64) -> Bits {
+        Bits(vec![0; (count / 64 + 1) as usize])
+    }
+    /// Sets the bit. True when it was not set before and the number is below the limit.
+    pub fn take(&mut self, n: u64) -> bool {
+        let Some(w) = self.0.get_mut((n / 64) as usize) else { return false };
+        let bit = 1u64 << (n % 64);
+        let fresh = *w & bit == 0;
+        *w |= bit;
+        fresh
+    }
+}
+
+/// Collects set bits into runs.
+#[derive(Default)]
+pub(crate) struct Runs {
+    start: u64,
+    len: u64,
+}
+impl Runs {
+    /// Adds a used range. The ranges must come in rising order.
+    pub fn add(&mut self, at: u64, len: u64, f: &mut dyn FnMut(u64, u64) -> Result<(), Fail>) -> Result<(), Fail> {
+        if len == 0 {
+            return Ok(());
+        }
+        if self.len > 0 && self.start + self.len == at {
+            self.len += len;
+            return Ok(());
+        }
+        self.end(f)?;
+        (self.start, self.len) = (at, len);
+        Ok(())
+    }
+    /// The bits of a bitmap (lowest bit first). Bit 0 of `map` is `base`. Only `count` bits count.
+    pub fn bits(&mut self, map: &[u8], base: u64, count: u64, f: &mut dyn FnMut(u64, u64) -> Result<(), Fail>) -> Result<(), Fail> {
+        let count = count.min(map.len() as u64 * 8);
+        let mut i = 0u64;
+        while i < count {
+            let byte = map[(i / 8) as usize];
+            if i.is_multiple_of(8) && count - i >= 8 && (byte == 0 || byte == 0xff) {
+                if byte == 0xff {
+                    self.add(base + i, 8, f)?;
+                }
+                i += 8;
+                continue;
+            }
+            if byte >> (i % 8) & 1 != 0 {
+                self.add(base + i, 1, f)?;
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+    pub fn end(&mut self, f: &mut dyn FnMut(u64, u64) -> Result<(), Fail>) -> Result<(), Fail> {
+        if self.len > 0 {
+            f(self.start, self.len)?;
+            self.len = 0;
+        }
+        Ok(())
+    }
+}
+
+/// Days from 1970-01-01 of a date.
+fn days(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+}
+
+/// The time of a DOS date and time (FAT and exFAT).
+pub(crate) fn dos_time(date: u16, time: u16) -> Option<i64> {
+    let (d, m, y) = (i64::from(date & 31), i64::from(date >> 5 & 15), i64::from(date >> 9) + 1980);
+    if d == 0 || m == 0 || m > 12 {
+        return None;
+    }
+    let s = i64::from(time >> 11) * 3600 + i64::from(time >> 5 & 63) * 60 + i64::from(time & 31) * 2;
+    Some(days(y, m, d) * 86_400 + s)
+}

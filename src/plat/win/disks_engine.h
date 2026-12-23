@@ -5,6 +5,7 @@
  *   disks_smart.c   the health of SATA and USB disks (SMART); its interpretation is pure
  *   disks_native.c  the disks themselves: handles, identities, and the writes that the engine cannot do (MBR, blank disks)
  *   disks_users.c   who uses a volume, and the release of a volume that no file needs
+ *   disks_reader.c  the reads: it starts ConquerorDisk.exe and moves the lines (docs/notes/disks-read-protocol.md)
  *   disks_admin.c   the session with Conqueror, the plans, the jobs, the journal folder and the processes of the engine */
 #ifndef CONQUEROR_DISKS_ENGINE_H
 #define CONQUEROR_DISKS_ENGINE_H
@@ -172,6 +173,8 @@ typedef enum WdVolume { WD_VOLUME_PLACED = 0, WD_VOLUME_ELSEWHERE, WD_VOLUME_UNK
 WdVolume wd_volume_where(uint32_t open_err, uint32_t extents_err, uint32_t number_err, uint32_t type, uint32_t number, int disk);
 /* The number of volumes on a disk, or -1 and *e when Windows does not tell the place of each volume. It changes nothing. */
 int wd_volume_count(int disk, WdErr *e);
+/* fn gets the name "\\?\Volume{...}\" of each volume on a disk. */
+void wd_each_volume(int disk, void (*fn)(void *user, const wchar_t *name), void *user);
 bool wd_volume_gone(const wchar_t *name);                             /* the name "\\?\Volume{...}\" leads to a device that does not exist. false: not sure */
 
 /* An open disk. While it is open, Windows gives its number to no other disk. */
@@ -209,15 +212,35 @@ extern const WdHashes wd_engine_hashes;
  * handle, without links. NULL (*e says why): do not start it. */
 void *wd_engine_open(const wchar_t *path, const uint8_t want[32], wchar_t *run, int cap, WdErr *e);
 
+wchar_t *wd_engine_env(void);                 /* the environment of a program of this helper. A malloc block */
+
+/* ---- reads (disks_reader.c) ------------------------------------------------------------------------------------------ */
+
+extern const uint8_t wd_reader_hash[32];      /* the SHA-256 of ConquerorDisk.exe, from cmake/disk_reader.cmake. All 0: this build has none */
+void wd_reader_init(const uint8_t hash[32], void (*emit)(WdBuf *));
+/* A request `read` or `read_stop`. line: the text that o comes from. busy_disk: a job works on this disk, -1: none, -2: on an unknown one.
+ * The answers go to emit. */
+void wd_reader_request(const JsonNode *o, const char *line, int busy_disk);
+bool wd_reader_uses(int disk);                /* a read of this disk is in work */
+void wd_reader_end(void);                     /* the end of the session: all reads stop */
+
 /* The session of ConquerorAdmin.exe: pipe is the name without "-in" and "-out". The exit code. */
-uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes);
+uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t reader[32]);
 
 /* ---- who uses a volume (disks_users.c) ----------------------------------------------------------------------------- */
 
 /* files: files, mapped files and handles that can write. watchers: handles that only read the volume or its root folder. */
-typedef struct WdUsers { int files, watchers; char who[128]; } WdUsers;     /* who: the program of the first of the files */
+typedef struct WdProgram { uint32_t pid; int files, watchers; char name[128]; } WdProgram;
+typedef struct WdUsers {
+    int files, watchers;
+    char who[128];                /* the program of the first of the files */
+    WdProgram program[32];        /* the first ones that use the volume */
+    int n;
+} WdUsers;
 /* volume: "\Device\HarddiskVolumeN" (a test: any folder, as Windows names it). False: not known. */
 bool wd_volume_users(const wchar_t *volume, WdUsers *u);
+/* The same with all programs: wd_volume_users ends its search at the first file. */
+bool wd_volume_programs(const wchar_t *volume, WdUsers *u);
 /* Dismounts \Device\HarddiskVolume<number> on this disk, so handles that only watch it become invalid. False with a reason: a
  * file of it is in use. The caller then takes its lock at once, with a new handle. */
 bool wd_release_volume(int number, int disk, WdErr *e);

@@ -465,6 +465,44 @@ bool disk_label_ok(const char *fs, const char *label) {
 
 void disk_size_text(uint64_t bytes, char *out, int cap) { fmt_size(out, cap, bytes); }
 
+/* ---- names ---------------------------------------------------------------------------------------------------- */
+
+void disk_title(const DiskInfo *d, char *out, size_t cap) {
+    if (d->model[0]) snprintf(out, cap, "%s", d->model);
+    else snprintf(out, cap, "Disk %d", d->number);
+}
+
+/* "Data (D:)", "Recovery", "Unallocated". */
+void disk_part_title(const DiskPartInfo *p, char *out, size_t cap) {
+    const char *n = p->label[0] ? p->label : NULL;
+    if (!n) switch (p->kind) {
+    case DISK_PART_EFI: n = "EFI system"; break;
+    case DISK_PART_MSR: n = "Microsoft reserved"; break;
+    case DISK_PART_RECOVERY: n = "Recovery"; break;
+    case DISK_PART_SWAP: n = "Swap"; break;
+    case DISK_PART_MOVING: n = "Unfinished move"; break;
+    case DISK_PART_OTHER: n = "Unknown partition"; break;
+    default: n = p->mount[0] ? "" : "No name"; break;
+    }
+    if (!p->mount[0]) snprintf(out, cap, "%s", n);
+    else if (!n[0]) snprintf(out, cap, "%s", p->mount);
+    else snprintf(out, cap, "%s (%s)", n, p->mount);
+}
+
+const char *disk_bus_name(DiskBus b) {
+    switch (b) {
+    case DISK_BUS_SATA: return "SATA";
+    case DISK_BUS_NVME: return "NVMe";
+    case DISK_BUS_USB: return "USB";
+    case DISK_BUS_SD: return "SD card";
+    case DISK_BUS_VIRTUAL: return "Virtual disk";
+    default: return "";
+    }
+}
+const char *disk_level_name(DiskLevel l) {
+    return l == DISK_HEALTH_GOOD ? "Healthy" : l == DISK_HEALTH_WATCH ? "Watch this disk" : l == DISK_HEALTH_FAILING ? "Failing" : "No health data";
+}
+
 /* ---- the layout after a change ---------------------------------------------------------------------------------- */
 
 static int info_by_start(const void *x, const void *y) {
@@ -621,10 +659,15 @@ static void k_guid(Str *b, const char *k, const char *v) {
     else lit(b, "null");
 }
 
-static void disk_object(Str *b, const char *k, const DiskInfo *d) {
+static void disk_members(Str *b, const DiskInfo *d) {
     static const char *const styles[] = { "blank", "mbr", "gpt", "other" };
-    key(b, k);
     lit(b, "{");
+    if (!strcmp(d->path, "image:")) {      /* tests: the file `model` in the place of the disk. Only a reader without rights accepts it */
+        k_str(b, "image", d->model);
+        k_num(b, "sector", d->sector);
+        lit(b, "}");
+        return;
+    }
 #ifdef _WIN32
     k_num(b, "number", (uint64_t)(d->number < 0 ? 0 : d->number));
 #else
@@ -639,6 +682,11 @@ static void disk_object(Str *b, const char *k, const DiskInfo *d) {
     lit(b, "}");
 }
 
+static void disk_object(Str *b, const char *k, const DiskInfo *d) {
+    key(b, k);
+    disk_members(b, d);
+}
+
 static char *finish(Str *b) {
     if (b->bad || !b->s || b->n > 65535) { free(b->s); return NULL; }
     return b->s;
@@ -649,6 +697,12 @@ static void envelope(Str *b, int id, const char *req) {
     k_num(b, "v", 1);
     k_num(b, "id", (uint64_t)id);
     k_str(b, "req", req);
+}
+
+char *disk_ref_json(const DiskInfo *d) {
+    Str b = {0};
+    disk_members(&b, d);
+    return finish(&b);
 }
 
 char *disk_health_json(const DiskInfo *d, int id) {

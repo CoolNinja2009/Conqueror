@@ -285,7 +285,7 @@ static bool renumber_journal(int disk, WdErr *e) {
 /* ---- the engine ---------------------------------------------------------------------------------------------------- */
 
 /* The environment of the engine. Nothing of the environment of this process goes to it: a user can change that one. */
-static wchar_t *engine_env(void) {
+wchar_t *wd_engine_env(void) {
     wchar_t win[MAX_PATH], sys[MAX_PATH];
     PWSTR data = NULL, files = NULL;
     if (!GetSystemWindowsDirectoryW(win, MAX_PATH) || !GetSystemDirectoryW(sys, MAX_PATH)) return NULL;
@@ -371,7 +371,7 @@ static bool engine_run(const wchar_t *exe, wchar_t *cmd, HANDLE lock, WdRun *r, 
     PlatFile keep = { .h = lock };
     PlatFile *out_r = NULL, *out_w = NULL, *in_r = NULL, *in_w = NULL;
     PlatFile *nul = plat_file_open(L"NUL", PLAT_OPEN_WRITE | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT);
-    wchar_t *env = engine_env(), dir[MAX_PATH];
+    wchar_t *env = wd_engine_env(), dir[MAX_PATH];
     bool ok = nul && env && GetSystemDirectoryW(dir, MAX_PATH) && plat_pipe(&out_r, &out_w, 1 << 16, false, true) &&
               plat_pipe(&in_r, &in_w, 0, true, false);
     PlatProc *p = NULL;
@@ -851,8 +851,10 @@ static void do_apply(const WdReq *a) {
     Facts *f = lock != INVALID_HANDLE_VALUE ? examine(&p->req, &e) : NULL;
     if (f) {
         const char *diff = wd_id_diff(&p->id, &f->id);
+        bool reads = wd_reader_uses(f->id.number) || (p->req.op == DISK_OP_CLONE && wd_reader_uses(f->target.number));
         if (!diff && p->req.op == DISK_OP_CLONE) diff = wd_id_diff(&p->target, &f->target);
-        if (!diff && p->req.op == DISK_OP_BACKUP && file_there(&p->req)) wd_fail(&e, "check", "A file with this name is already there.");
+        if (reads) wd_fail(&e, "busy", "A read of this disk is in work.");
+        else if (!diff && p->req.op == DISK_OP_BACKUP && file_there(&p->req)) wd_fail(&e, "check", "A file with this name is already there.");
         else if (diff) wd_fail(&e, "identity", "The disk changed after the plan: the %s is different. Nothing was written.", diff);
         else {
             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
@@ -896,7 +898,7 @@ static void do_status(int id) {
     wd_put(&b, "{\"event\":\"status\",\"id\":%d,\"job\":", id);
     plat_lock(&S.lock);
     bool job = S.job;
-    if (job) wd_put(&b, "{\"op\":\"%s\",\"disk\":%d,\"part\":%d,\"done\":%llu,\"total\":%llu,\"error\":null}", disk_op_word(S.job_op), S.job_disk, S.job_part,
+    if (job) wd_put(&b, "{\"op\":\"%s\",\"disk\":%d,\"part\":%d,\"done\":%llu,\"total\":%llu,\"error\":null}", disk_op_word(S.job_op), S.job_disk < 0 ? 0 : S.job_disk, S.job_part,
                     (unsigned long long)S.job_done, (unsigned long long)S.job_total);
     plat_unlock(&S.lock);
     if (!job) {
@@ -961,6 +963,17 @@ static void stop_job(void) {
 /* One request. False: the session ends. */
 static bool on_request(const char *line) {
     WdErr e = { 0 };
+    JsonNode *o = json_parse(line, strlen(line));
+    const char *word = json_get_str(o, "req");
+    if (word && (!strcmp(word, "read") || !strcmp(word, "read_stop"))) {
+        plat_lock(&S.lock);
+        int busy = !S.job ? -1 : S.job_op == DISK_OP_CLONE ? -2 : S.job_disk;      /* a clone has two disks */
+        plat_unlock(&S.lock);
+        wd_reader_request(o, line, busy);
+        json_free(o);
+        return true;
+    }
+    json_free(o);
     WdReq *r = malloc(sizeof *r);
     if (!r) return false;
     bool go = true;
@@ -985,7 +998,7 @@ static bool on_request(const char *line) {
                 S.cancel_dry = S.working;         /* only the newest plan counts */
                 if (S.dry) plat_proc_kill(S.dry, 1);
             }
-            if (job) { S.job = true; S.job_id = r->id; S.stop = false; S.job_part = 0; }
+            if (job) { S.job = true; S.job_id = r->id; S.stop = false; S.job_part = 0; S.job_disk = -2; }
             S.queue[S.n_queue++] = *r;
             plat_cond_wake(&S.cond);
         }
@@ -1012,15 +1025,16 @@ void *wd_engine_open(const wchar_t *path, const uint8_t want[32], wchar_t *run, 
         wd_fail(e, "engine", "%ls can't be opened (Win32 error %lu).", name, GetLastError());
         return NULL;
     }
-    static uint8_t b[1 << 16];                    /* only the worker comes here */
-    uint8_t is[32];
+    enum { PIECE = 1 << 16 };
+    uint8_t *b = malloc(PIECE), is[32];          /* the worker and the reader can come here at the same time */
     DWORD got = 0;
     BY_HANDLE_FILE_INFORMATION info;
     PlatHash *hash = plat_hash_new(PLAT_HASH_SHA256);
-    bool ok = hash && GetFileInformationByHandle(h, &info) && !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
-    while (ok && (ok = ReadFile(h, b, sizeof b, &got, NULL) != 0) && got) ok = plat_hash_add(hash, b, got);
+    bool ok = b && hash && GetFileInformationByHandle(h, &info) && !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+    while (ok && (ok = ReadFile(h, b, PIECE, &got, NULL) != 0) && got) ok = plat_hash_add(hash, b, got);
     ok = ok && plat_hash_finish(hash, is, sizeof is) == 32;
     plat_hash_free(hash);
+    free(b);
     if (!ok) wd_fail(e, "engine", "%ls can't be read.", name);
     else if (memcmp(is, want, 32)) ok = wd_fail(e, "engine", "%ls isn't the file that belongs to this Conqueror, so it didn't start. Install Conqueror again.", name);
     else {
@@ -1064,7 +1078,7 @@ static bool find_engines(const WdHashes *hashes) {
     return true;
 }
 
-uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes) {
+uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t reader[32]) {
     wchar_t name[256];
     if (wcslen(pipe) + 5 >= 256) return ERROR_INVALID_NAME;
     swprintf(name, 256, L"%ls-out", pipe);
@@ -1079,6 +1093,7 @@ uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes) {
     wd_fixture_init();
     if (!find_engines(hashes)) return ERROR_PATH_NOT_FOUND;
     store_open();
+    wd_reader_init(reader, emit);
     PlatThread *t = plat_thread_start(worker, NULL);
     char *b = malloc(WD_LINE_CAP);
     if (!t || !b) return ERROR_NOT_ENOUGH_MEMORY;
@@ -1106,6 +1121,7 @@ uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes) {
             skip = true;
         }
     }
+    wd_reader_end();
     /* the end of the session: a dry run ends now, a job stops at a safe place and this process waits for it */
     plat_lock(&S.lock);
     S.closing = true;

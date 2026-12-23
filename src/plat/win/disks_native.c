@@ -441,6 +441,14 @@ int wd_volume_count(int disk, WdErr *e) {
     return n;
 }
 
+void wd_each_volume(int disk, void (*fn)(void *user, const wchar_t *name), void *user) {
+    WdErr e = { 0 };
+    Vol *v = calloc(MAX_VOLUMES, sizeof *v);
+    int n = v ? volumes_of(disk, v, MAX_VOLUMES, &e) : 0;
+    for (int i = 0; i < n; i++) if (!unnamed(&v[i])) fn(user, v[i].name);
+    free(v);
+}
+
 /* The volume of a partition. wait_ms: for a partition that is new. */
 static bool find_volume(int disk, uint64_t start, uint64_t length, DWORD wait_ms, wchar_t out[64], WdErr *e) {
     Vol *v = calloc(MAX_VOLUMES, sizeof *v);

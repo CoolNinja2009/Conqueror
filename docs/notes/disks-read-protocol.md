@@ -13,7 +13,8 @@
 | Without rights | Conqueror starts `ConquerorDisk serve` itself. Only the operations with "no" in the table below work there |
 | Tests | `ConquerorDisk serve --images`: a `disk` can be `{"image":"<path>","sector":512}`. A process with administrator rights refuses `--images` |
 
-`ConquerorDisk serve` reads requests from the standard input and writes events to the standard output. The end of the input stops all work
+`ConquerorDisk serve` reads requests from the standard input and writes events to the standard output. Its first line is
+`{"event":"ready","v":1,"engine":"ConquerorDisk 0.1.0"}`. The end of the input stops all work
 and ends the program.
 
 ## Requests
@@ -53,12 +54,21 @@ is `null`, and it is never 0 in its place.
 | `file` | no | `path` | `at` (in the file), `offset`, `length` | `size`, `pieces` |
 | `scan` | yes | `mode` ("read", "verify", "butterfly"), `offset`, `length`, `block` | `at`, `block`, `ms` (a list, -1: this block has an error) or `bad`: {`offset`, `length`} | `read`, `seconds`, `counts` (under 5, 20, 50, 150, 500 ms, more), `bad`, `bad_bytes` |
 | `speed` | yes | `kind` ("sequential", "random", "curve", "response"), `seconds`, `block`, `depth`, `points` | `curve`: `offset`, `rate` | `rate`, `iops`, `us_avg`, `us_50`, `us_95`, `us_99`, `us_max`, `slowest` (a list of `offset`, `us`) |
-| `speed_file` | no | `folder`, `size`, `seconds` | `kind` ("read", "write", "random_read", "random_write"), `rate`, `iops`, `us_avg` | `file_removed` |
+| `speed_file` | no | `folder`, `size`, `seconds` | `kind` ("read", "write", "random_read", "random_write"), `rate`, `iops`, `us_avg` | `file_removed`, `written` (bytes, for the wear of an SSD) |
 | `smart` | yes | | `n`, `name`, `value`, `worst`, `limit`, `raw`, `raw_text`, `state` ("ok", "watch", "bad") | the members of `DiskHealth`, `starts`, `bytes_read`, `cable_errors`, `spare_percent`, `life_left_percent`, `kind` ("ata", "nvme", "scsi"), `selftest`: {`running`, `percent_done`, `minutes_short`, `minutes_long`} |
 | `selftest` | yes | `action` ("start", "stop", "status"), `kind` ("short", "long") | `kind`, `result`, `ok`, `hours`, `offset` | `running`, `percent_done`, `minutes` |
 | `check` | yes | (needs `part`) | `text` | `result` ("ok", "errors", "unknown"), `exit_code` |
 | `events` | no | `days` | `time` (Unix seconds), `level` ("error", "warning", "info"), `source`, `code`, `text` | `count` |
 | `users` | yes | | `name`, `files`, `watchers`, `mount` | `count`. On Windows, `ConquerorAdmin` answers this one itself |
+
+- `smart` and `selftest`: an NVMe disk on Windows answers also without rights. The other disks give `denied`, and then the client asks for
+  rights.
+- `map`: `clusters`, `used` and `largest_free` are counts of clusters. The cells cover the file system from the start of the partition. There
+  are fewer cells than the request asks for when there are fewer clusters.
+- `table`: each `value` is text. In an `entry` row, `first` and `last` are sector numbers and `flags` is text.
+- `boot`: `fs` is "ntfs", "fat" (FAT12 and FAT16), "fat32", "exfat", "ext" or "none".
+- `who`: `part` is optional. It stops at 20,000 rows. A partition with a file system that the program cannot read gives "system".
+- `scan` with `mode` "verify": SATA, SCSI and most USB disks. An NVMe disk gives `unsupported`.
 
 `speed_file` is the only operation that writes. It writes one temporary file in the folder of the request through the file system, and
 removes it at the end, also after a stop.
