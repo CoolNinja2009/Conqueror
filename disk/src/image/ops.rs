@@ -89,6 +89,12 @@ fn image(job: &Job) -> Result<(Spec, Shared), Fail> {
     Ok((s, i))
 }
 
+/// The image of a request as a device, and its path.
+pub(crate) fn image_dev(job: &Job) -> Result<(String, Arc<dyn crate::dev::Dev>), Fail> {
+    let (s, i) = image(job)?;
+    Ok((s.path.to_string_lossy().into_owned(), Source::image(i).dev))
+}
+
 /// A source of `image_make` and `image_compare`: an image, or a disk with its locks.
 struct Opened {
     source: Source,

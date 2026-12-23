@@ -82,7 +82,7 @@ impl Fat {
     }
 
     /// The FAT entry of a cluster of the disk (2 or more).
-    fn entry(&self, c: u64) -> u64 {
+    fn next(&self, c: u64) -> u64 {
         let c = c as usize;
         match self.kind {
             Kind::Fat12 => {
@@ -108,7 +108,50 @@ impl Fat {
         while self.valid(c) && claimed.take(c) {
             push(&mut list, at, Some(self.place(c)), cs, false);
             at += cs;
-            c = self.entry(c);
+            c = self.next(c);
+        }
+        list
+    }
+
+    /// The first cluster of a deleted folder. Windows clears the high half of the number in the entry on FAT32, but the entry "." of the
+    /// folder has the full number.
+    fn folder_start(&self, first: u64, tries: &mut u32) -> u64 {
+        let own = |c: u64| {
+            let b = read_bytes(&*self.dev, self.place(c), 32).unwrap_or_default();
+            b.starts_with(b".          ") && u64::from(u16le(&b, 20)) << 16 | u64::from(u16le(&b, 26)) == c
+        };
+        if self.kind != Kind::Fat32 || first >> 16 != 0 || (self.valid(first) && own(first)) {
+            return first;
+        }
+        let mut c = first + (1 << 16);
+        while self.valid(c) && *tries > 0 {
+            *tries -= 1;
+            if self.next(c) == 0 && own(c) {
+                return c;
+            }
+            c += 1 << 16;
+        }
+        first
+    }
+
+    /// The clusters of a deleted folder: from its first cluster on, while the clusters are free and have entries. Empty: it is not a folder now.
+    fn lost_folder(&self, first: u64, claimed: &mut Bits) -> Vec<Extent> {
+        let cs = self.layout.cluster_size;
+        let mut list = Vec::new();
+        let mut c = first;
+        while self.valid(c) && self.next(c) == 0 && !claimed.has(c) {
+            let Ok(data) = read_bytes(&*self.dev, self.place(c), cs as usize) else { break };
+            let start = c == first;
+            if start && !(data.starts_with(b".          ") && data.get(32..43) == Some(b"..         ")) || !start && !folder_like(&data) {
+                break;
+            }
+            claimed.take(c);
+            push(&mut list, (c - first) * cs, Some(self.place(c)), cs, false);
+            // an entry that starts with 0 is the end of the folder
+            if data.as_chunks::<32>().0.iter().any(|e| e[0] == 0) || (c - first) >= 256 {
+                break;
+            }
+            c += 1;
         }
         list
     }
@@ -121,6 +164,20 @@ impl Fat {
         let n = size.div_ceil(self.layout.cluster_size).min(self.layout.clusters - (c - 2));
         vec![Extent { file_offset: 0, offset: Some(self.place(c)), length: n * self.layout.cluster_size, unwritten: false }]
     }
+}
+
+/// True when each entry of a cluster can be an entry of a folder.
+fn folder_like(data: &[u8]) -> bool {
+    let mut any = false;
+    for e in data.as_chunks::<32>().0.iter().take_while(|e| e[0] != 0) {
+        let long = e[11] == 0x0F && e[12] == 0 && e[26] == 0 && e[27] == 0;
+        let short = e[11] & 0xC0 == 0 && e[11] & 0x0F != 0x0F && e[1..11].iter().all(|c| *c >= b' ');
+        if !long && !short {
+            return false;
+        }
+        any = true;
+    }
+    any
 }
 
 /// The long name entries that wait for their short entry.
@@ -203,11 +260,26 @@ impl FileSystem for Fat {
     fn used(&self, f: &mut dyn FnMut(u64, u64) -> Result<(), Fail>) -> Result<(), Fail> {
         let mut runs = Runs::default();
         for i in 0..self.layout.clusters {
-            if self.entry(i + 2) != 0 {
+            if self.next(i + 2) != 0 {
                 runs.add(i, 1, f)?;
             }
         }
         runs.end(f)
+    }
+
+    fn entry(&self, _id: u64, mark: u64) -> Option<Entry> {
+        let e = read_bytes(&*self.dev, mark, 32).ok()?;
+        let high = if self.kind == Kind::Fat32 { u64::from(u16le(&e, 20)) << 16 } else { 0 };
+        let first = high | u64::from(u16le(&e, 26));
+        if matches!(e[0], 0 | b'.') || e[11] & 0x18 != 0 {
+            return None;
+        }
+        let size = u64::from(u32le(&e, 28));
+        // the cluster of an entry in a deleted folder is free also when the entry has no mark
+        let deleted = e[0] == 0xE5 || (self.valid(first) && self.next(first) == 0);
+        let extents = if deleted { self.guess(first, size) } else { self.chain(first, &mut Bits::new(self.layout.clusters + 2)) };
+        let have: u64 = extents.iter().map(|x| x.length).sum();
+        Some(Entry { id: first, size, valid: size, extents, deleted, modified: dos_time(u16le(&e, 24), u16le(&e, 22)), attributes: u32::from(e[11]), mark, broken: have < size, ..Default::default() })
     }
 
     fn walk(&self, what: Walk, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
@@ -227,8 +299,11 @@ impl FileSystem for Fat {
                 visit(system(&format!("/$FAT{}", i + 1), self.reserved + i * self.fat_bytes, self.fat_bytes))?;
             }
         }
-        // (path, extents) of the folders that wait
-        let mut queue: Vec<(String, Vec<Extent>)> = Vec::new();
+        // (path, extents, deleted) of the folders that wait
+        let mut queue: Vec<(String, Vec<Extent>, bool)> = Vec::new();
+        // the deleted folders come after all others, so they can't claim a cluster of a folder that is there
+        let mut late: Vec<(String, u64)> = Vec::new();
+        let mut tries = 1u32 << 16;
         let mut root = Entry { path: "/".into(), folder: true, ..Default::default() };
         root.extents = if self.kind == Kind::Fat32 {
             root.id = self.root_cluster;
@@ -236,10 +311,16 @@ impl FileSystem for Fat {
         } else {
             vec![Extent { file_offset: 0, offset: Some(self.root_at), length: self.root_bytes, unwritten: false }]
         };
-        queue.push(("/".into(), root.extents.clone()));
+        queue.push(("/".into(), root.extents.clone(), false));
         visit(root)?;
         let mut done = 0;
-        while let Some((folder, extents)) = queue.pop() {
+        loop {
+            let Some((folder, extents, gone)) = queue.pop() else {
+                let Some((folder, first)) = late.pop() else { break };
+                let extents = self.lost_folder(self.folder_start(first, &mut tries), &mut claimed);
+                queue.push((folder, extents, true));
+                continue;
+            };
             let mut long = Long::default();
             'folder: for x in &extents {
                 let Some(start) = x.offset else { continue };
@@ -247,14 +328,15 @@ impl FileSystem for Fat {
                 while at < x.length {
                     let take = (x.length - at).min(64 * 1024);
                     let Ok(data) = read_bytes(&*self.dev, start + at, take as usize) else { break 'folder };
+                    let place = start + at;
                     at += take;
                     done += take / self.layout.cluster_size;
                     tick(done.min(total), total)?;
-                    for e in data.as_chunks::<32>().0 {
+                    for (i, e) in data.as_chunks::<32>().0.iter().enumerate() {
                         if e[0] == 0 {
                             break 'folder;
                         }
-                        let deleted = e[0] == 0xE5;
+                        let deleted = gone || e[0] == 0xE5;
                         if e[11] & 0x3F == 0x0F {
                             long.add(e);
                             continue;
@@ -278,8 +360,11 @@ impl FileSystem for Fat {
                             self.chain(first, &mut claimed)
                         };
                         if is_folder && !deleted {
-                            queue.push((path.clone(), extents.clone()));
+                            queue.push((path.clone(), extents.clone(), false));
+                        } else if is_folder && late.len() < 1 << 20 {
+                            late.push((path.clone(), first));
                         }
+                        let have: u64 = extents.iter().map(|x| x.length).sum();
                         visit(Entry {
                             id: first,
                             path,
@@ -292,6 +377,8 @@ impl FileSystem for Fat {
                             folder: is_folder,
                             deleted,
                             attributes: u32::from(e[11]),
+                            mark: place + i as u64 * 32,
+                            broken: have < size,
                             ..Default::default()
                         })?;
                     }

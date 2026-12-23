@@ -10,6 +10,7 @@ pub mod ident;
 pub mod image;
 pub mod job;
 pub mod map;
+pub mod recover;
 pub mod rescue;
 pub mod scan;
 pub mod sectors;

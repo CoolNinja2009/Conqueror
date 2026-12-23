@@ -63,6 +63,7 @@ is `null`, and it is never 0 in its place.
 | `shadow` | no | `volumes`: drive letters, for example `["C:"]` | `volume`, `path` (the device of the shadow copy) | None. The read stays in work until `read_stop`, then `ConquerorAdmin` removes its shadow copies and answers `stopped`. Windows only, and `ConquerorAdmin` answers it itself |
 | `care` | yes | `do`: "trim", "state" (`offline`, `read_only`), "sleep", "power" (`apm`, `aam`: 0 is off, 1 to 254; without them it only reads), "folder" (`folder`, `on`). "trim" and "folder" need `part` | | `apm`, `aam` after "power" (-1: the disk has no such level). `ConquerorAdmin` does this one itself (`disks_care.c`). It changes no file and no partition. The code `folder`: not an empty folder on a local NTFS drive |
 
+- `find_partitions`, `find_files`, `peek` and `recover_files` are in `disks-recover-protocol.md`.
 - `smart` and `selftest`: an NVMe disk on Windows answers also without rights. The other disks give `denied`, and then the client asks for
   rights.
 - `map`: `clusters`, `used` and `largest_free` are counts of clusters. The cells cover the file system from the start of the partition. There

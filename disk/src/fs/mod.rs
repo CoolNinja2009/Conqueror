@@ -95,6 +95,11 @@ pub struct Entry {
     pub link: bool,
     /// A device, a pipe or a socket of ext.
     pub other: bool,
+    /// What finds the entry again together with `id`: the sequence number of an MFT record, the place of the folder entry of FAT and exFAT,
+    /// or the place of the inode of ext when it is not in the inode table. `FileSystem::entry` uses it.
+    pub mark: u64,
+    /// A part of the list of extents is missing, so the content is not complete.
+    pub broken: bool,
 }
 impl Entry {
     /// The number of pieces on the disk. 0: no space on the disk. 1: in one piece.
@@ -146,6 +151,14 @@ pub trait FileSystem: Send + Sync {
     /// The name of the volume. Empty: it has none.
     fn label(&self) -> String {
         String::new()
+    }
+    /// Gives deleted files that `walk` cannot give, because the file system keeps them in another place (the journal of ext).
+    fn lost(&self, _tick: &mut Tick, _visit: &mut Visit) -> Result<(), Fail> {
+        Ok(())
+    }
+    /// The entry with this `id` and `mark`, without a path. None: it is not there now.
+    fn entry(&self, _id: u64, _mark: u64) -> Option<Entry> {
+        None
     }
     /// As `walk` without deleted and system entries, but a file with more than one name (hard links) comes with each one.
     fn walk_names(&self, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
@@ -280,6 +293,9 @@ pub(crate) struct Bits(Vec<u64>);
 impl Bits {
     pub fn new(count: u64) -> Bits {
         Bits(vec![0; (count / 64 + 1) as usize])
+    }
+    pub fn has(&self, n: u64) -> bool {
+        self.0.get((n / 64) as usize).is_some_and(|w| w >> (n % 64) & 1 != 0)
     }
     /// Sets the bit. True when it was not set before and the number is below the limit.
     pub fn take(&mut self, n: u64) -> bool {
