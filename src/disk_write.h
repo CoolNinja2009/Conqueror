@@ -8,7 +8,7 @@
 
 enum { WRITE_PARTS = 128, WRITE_TARGETS = 8 };
 typedef enum WriteOp { WRITE_CLONE = 0, WRITE_CLONE_PART, WRITE_RESTORE, WRITE_RESTORE_PART, WRITE_COMPARE, WRITE_TABLE,
-    WRITE_EDIT, WRITE_SERIAL, WRITE_CLEAR, WRITE_LAYOUT, WRITE_FAT32, WRITE_ERASE, WRITE_MEDIA, WRITE_OPS } WriteOp;
+    WRITE_EDIT, WRITE_SERIAL, WRITE_CLEAR, WRITE_LAYOUT, WRITE_FAT32, WRITE_ERASE, WRITE_MEDIA, WRITE_FIX, WRITE_OPS } WriteOp;
 extern const char *const write_op_word[WRITE_OPS];
 
 typedef struct WritePart {
@@ -59,6 +59,16 @@ typedef struct WriteMedia {
     bool ssh;
 } WriteMedia;
 
+/* A repair of the first sectors of a disk or of a partition, from a copy that is on the same disk. The writer saves the old sectors in `undo` first,
+ * and FIX_BACK puts them back. */
+typedef enum WriteFix { FIX_TABLE_ADD = 0, FIX_GPT, FIX_MBR_CODE, FIX_BOOT, FIX_BOOT_NEW, FIX_MFT, FIX_FAT, FIX_EXT4, FIX_BACK, FIXES } WriteFix;
+typedef struct WriteRepair {
+    WriteFix what;
+    int keep;                          /* FIX_GPT with two different good tables: 0 not chosen, 1 the main one, 2 its copy */
+    char fs[24], label[128];           /* FIX_TABLE_ADD: of the lost partition */
+    char undo[2300];                   /* the file for the old sectors, on another disk. FIX_BACK: `file` of the ask */
+} WriteRepair;
+
 typedef struct WriteAsk {
     WriteOp op;
     DiskInfo *disk;                /* the source, or NULL: */
@@ -80,6 +90,7 @@ typedef struct WriteAsk {
     WriteEdit edit;
     WriteErase erase;
     WriteMedia media;
+    WriteRepair fix;
 } WriteAsk;
 
 void write_ask_init(WriteAsk *a, WriteOp op);
@@ -89,6 +100,11 @@ void write_ask_table(WriteAsk *a, const char *file, const DiskInfo *d);  /* a sa
 bool write_ask_image(WriteAsk *a, const ImageInfo *i, const char *password, int part);
 bool write_is_edit(WriteOp op);                                        /* it has no source */
 void write_ask_edit(WriteAsk *a, WriteOp op, const DiskInfo *d, int part);
+void write_ask_fix(WriteAsk *a, WriteFix what, const DiskInfo *d, int part);
+void write_ask_lost(WriteAsk *a, const DiskInfo *d, uint64_t start, uint64_t length, const char *fs, const char *label);      /* a lost partition goes back into the table */
+bool write_fix_part(WriteFix what);                                    /* it repairs one partition */
+/* NULL: this repair can help here. Else why not. p: the selected partition or NULL. */
+const char *write_fix_no(WriteFix what, const DiskInfo *d, const DiskPartInfo *p);
 void write_ask_media(WriteAsk *a, const char *file);
 bool write_media_info(WriteMedia *m, const JsonNode *done);              /* the end of the read `media_info` */
 bool write_one_part(const WriteAsk *a);                                /* the job is about one partition of its target */

@@ -1480,6 +1480,12 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
         enter = size_field();
         if (p && S.hi <= p->length) label("It has no space after it to grow into.");
         else label("The rest becomes unallocated space.");
+        if (p && (S.disk->bus == DISK_BUS_NVME || S.disk->health.wear_percent >= 0)) {      /* space that the SSD can use for itself (feature 152) */
+            uint64_t keep = S.disk->size / 10, now = S.hi > S.size ? S.hi - S.size : 0;
+            bool fits = S.hi > keep && S.hi - keep >= S.lo;
+            if (chip(BARE_ID("dk_spare"), "Leave 10% for the SSD", "Leave 10% for the SSD", fits && now >= keep && now < keep + keep / 10, fits, 0)) { size_set(S.hi - keep); size_to_text(); S.error[0] = 0; }
+            label(fits ? "Free space helps an SSD stay fast and last longer when the drive is almost full." : "The drive has too many files to leave 10% free.");
+        }
         break;
     case DISK_OP_SETUP:
         para("Makes one empty partition on the whole disk.", L.text);

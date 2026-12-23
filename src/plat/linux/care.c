@@ -6,6 +6,8 @@
 int plat_disk_seek(int number) { (void)number; return -1; }
 PlatWeekly plat_weekly_optimize(const char *mount) { (void)mount; return PLAT_WEEKLY_UNKNOWN; }
 void plat_kept_space(PlatKept *out) { *out = (PlatKept){ 0 }; out->hibernate_on = -1; }
+int plat_disks_sleep(void) { return -1; }
+bool plat_disks_sleep_set(int minutes) { (void)minutes; return false; }
 bool plat_care_page(PlatCarePage page) { (void)page; return false; }
 bool plat_pack_can(const PlatChar *folder, char *why, size_t cap) {
     (void)folder;

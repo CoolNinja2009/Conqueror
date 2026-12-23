@@ -110,6 +110,33 @@ void plat_kept_space(PlatKept *out) {
                         ? on != 0 : -1;
 }
 
+/* powrprof.dll loads only here. minutes < 0: only the read. */
+static int disks_sleep(int minutes) {
+    static const GUID group = { 0x0012ee47, 0x9041, 0x4b5d, { 0x9b, 0x77, 0x53, 0x5f, 0xba, 0x8b, 0x14, 0x42 } }, timeout = { 0x6738e2c4, 0xe8a5, 0x4a42, { 0xb1, 0x6a, 0xe0, 0x40, 0xe7, 0x69, 0x75, 0x6e } };
+    typedef DWORD (WINAPI *Active)(HKEY, GUID **);
+    typedef DWORD (WINAPI *Use)(HKEY, const GUID *);
+    typedef DWORD (WINAPI *Read)(HKEY, const GUID *, const GUID *, const GUID *, DWORD *);
+    typedef DWORD (WINAPI *Write)(HKEY, const GUID *, const GUID *, const GUID *, DWORD);
+    HMODULE m = LoadLibraryExW(L"powrprof.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    Active active = m ? (Active)(void (*)(void))GetProcAddress(m, "PowerGetActiveScheme") : NULL;
+    Use use = m ? (Use)(void (*)(void))GetProcAddress(m, "PowerSetActiveScheme") : NULL;
+    Read read = m ? (Read)(void (*)(void))GetProcAddress(m, "PowerReadACValueIndex") : NULL;
+    Write ac = m ? (Write)(void (*)(void))GetProcAddress(m, "PowerWriteACValueIndex") : NULL;
+    Write dc = m ? (Write)(void (*)(void))GetProcAddress(m, "PowerWriteDCValueIndex") : NULL;
+    GUID *plan = NULL;
+    DWORD v = 0;
+    int out = -1;
+    if (active && use && read && ac && dc && !active(NULL, &plan) && plan) {
+        if (minutes < 0) { if (!read(NULL, plan, &group, &timeout, &v)) out = (int)((v + 59) / 60); }
+        else if (!ac(NULL, plan, &group, &timeout, (DWORD)minutes * 60) && !dc(NULL, plan, &group, &timeout, (DWORD)minutes * 60) && !use(NULL, plan)) out = minutes;
+    }
+    LocalFree(plan);
+    if (m) FreeLibrary(m);
+    return out;
+}
+int plat_disks_sleep(void) { return disks_sleep(-1); }
+bool plat_disks_sleep_set(int minutes) { return minutes >= 0 && minutes <= 24 * 60 && disks_sleep(minutes) == minutes; }
+
 bool plat_care_page(PlatCarePage page) {
     static const wchar_t *const names[] = { L"dfrgui.exe", L"SystemPropertiesProtection.exe", L"SystemPropertiesPerformance.exe" };
     wchar_t path[MAX_PATH + 40];

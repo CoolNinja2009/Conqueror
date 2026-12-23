@@ -21,6 +21,11 @@ typedef struct PlatKept {
 } PlatKept;
 void plat_kept_space(PlatKept *out);
 
+/* The minutes without work after which Windows stops the motor of all hard disks (the power plan, with the power cable). 0: never. -1: not known or not
+ * there. The change is for cable and battery, and it needs no administrator. */
+int plat_disks_sleep(void);
+bool plat_disks_sleep_set(int minutes);
+
 typedef enum PlatCarePage { PLAT_PAGE_OPTIMIZE, PLAT_PAGE_RESTORE, PLAT_PAGE_PERFORMANCE } PlatCarePage;
 bool plat_care_page(PlatCarePage page);    /* opens the window of the system */
 

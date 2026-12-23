@@ -62,7 +62,7 @@ static struct {                          /* the search */
     double opened;
 } F;
 
-static struct { bool ask, quit; } Q;       /* the window closes */
+static struct { bool ask, quit, back; } Q;     /* the window closes */
 
 static uint64_t now_time(void) { return plat_time_now(); }
 static void head(const char *s) { text(s, L.font, L.text, true); }
@@ -564,8 +564,20 @@ static const char *kind_word(int i, char *b, size_t cap) {
     (void)b; (void)cap;
     return k[i];
 }
+/* The lost partition goes to the sheet of the repairs, which takes the place of this one. */
+static void put_back(void) {
+    LostPart p = F.lost[F.on_lost];
+    DiskInfo *d = disk_info_copy(F.disk);
+    char fs[24];
+    snprintf(fs, sizeof fs, "%s", p.fs);
+    for (char *c = fs; *c && strcmp(p.fs, "exfat"); c++) if (*c >= 'a' && *c <= 'z') *c -= 32;
+    recover_free();
+    if (d) dk_clone_lost(d, p.start, p.length, strcmp(p.fs, "exfat") ? fs : "exFAT", p.label);
+    disk_info_free(d);
+}
 static void choose_body(float w) {
     char t[400], z[32];
+    bool back = false;
     bool busy = F.read != NULL;
     para("Stop using this disk now. Each new file on it can overwrite a lost one. Conqueror only reads the disk, and it copies what it finds to another disk.", L.text);
     if (n_parts()) {
@@ -589,6 +601,12 @@ static void choose_body(float w) {
         if (ui_button(BARE_ID("dr_parts"), IC_SEARCH, F.n_lost ? "Look again" : "Look for lost partitions", !busy, false).clicked) parts_start();
         bare_row(.width = BARE_GROW) para("For a deleted partition, or a disk that shows as empty. It reads all of the disk.", L.muted);
     }
+    if (F.part == -1 && F.on_lost >= 0 && F.on_lost < F.n_lost && !F.info) bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
+        const LostPart *p = &F.lost[F.on_lost];
+        if (ui_button(BARE_ID("dr_back"), IC_HISTORY, "Put it back" ELL, !busy, false).clicked) back = true;
+        bare_row(.width = BARE_GROW) para(p->score >= 80 ? "Adds this partition to the table again. Copy the files that you need first." : "Conqueror isn't certain about this one. Copy its files before you add it to the table.", L.muted);
+    }
+    if (back) Q.back = true;
     head("What to look for");
     bare_column(.width = BARE_GROW, .gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "What to look for" }) {
         if (dk_choice(BARE_ID("dr_del"), IC_DELETE, "Deleted files", "With their names and folders. Takes minutes", F.how == HOW_DELETED, true)) F.how = HOW_DELETED;
@@ -795,6 +813,8 @@ void dk_recover_sheet(bool esc) {
         }
     }
     if (close) recover_free();
+    else if (Q.back) put_back();                           /* the other sheet takes the place of this one */
+    Q.back = false;
 }
 
 /* ---- for the view ------------------------------------------------------------------------------------------------------------------------- */
@@ -802,6 +822,7 @@ void dk_recover_sheet(bool esc) {
 static const struct { int cmd; uint32_t glyph; const char *name, *line; } cmds[] = {
     { UC_DISKS_RECOVER, IC_SEARCH, "Recover files", "Deleted or lost files" },
     { UC_DISKS_RESCUE, IC_DRIVE, "Rescue a damaged disk", "Copy what it still reads" },
+    { UC_DISKS_FIX, 0xE90F, "Repair damage", "Table, boot sector, file table" },
 };
 bool dk_recover_cmd(int cmd, const char *file) {
     if (cmd == UC_DISKS_RESCUE) { rescue_open(); return true; }
@@ -810,7 +831,7 @@ bool dk_recover_cmd(int cmd, const char *file) {
 }
 void dk_recover_tiles(float w, int cols) {
     for (int i = 0; i < countof(cmds);) bare_row(.width = BARE_GROW, .gap = 8) for (int k = 0; k < cols && i < countof(cmds); k++, i++)
-        if (dk_tile(BARE_IDI("dr_tile", (uint32_t)i), cmds[i].glyph, cmds[i].name, cmds[i].line, "", !dk_rights(), w)) ui_cmd(cmds[i].cmd, active_tab());
+        if (dk_tile(BARE_IDI("dr_tile", (uint32_t)i), cmds[i].glyph, cmds[i].name, cmds[i].line, "", !(cmds[i].cmd == UC_DISKS_FIX ? dk_write_rights() : dk_rights()), w)) ui_cmd(cmds[i].cmd, active_tab());
 }
 void dk_recover_ask(void) { Q.ask = true; }
 bool dk_recover_asks(void) { return Q.ask; }

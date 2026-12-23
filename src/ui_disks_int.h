@@ -104,6 +104,13 @@ bool dk_edit_can(int cmd, const DiskInfo *d, const DiskPartInfo *p, char *why, s
 void dk_edit_body(struct WriteAsk *a, float w);
 void dk_change_tiles(float w, int cols);
 
+/* ---- ui_disks_fix.c: repairs from the copies on the same disk. The sheet is the one of ui_clone.c ---- */
+
+bool dk_fix_start(struct WriteAsk *a, const DiskInfo *d, const DiskPartInfo *p);      /* the first choice. False: the disk can't be a target */
+void dk_fix_undo_file(struct WriteAsk *a);         /* sets a new file for the old sectors */
+void dk_fix_body(struct WriteAsk *a);
+void dk_clone_lost(const DiskInfo *d, uint64_t start, uint64_t length, const char *fs, const char *label);      /* ui_clone.c: a lost partition goes back into the table */
+
 /* ---- ui_disks_media.c: an erase, and a stick that starts a PC. The sheet is the one of ui_clone.c too ---- */
 
 int dk_media_op(int cmd);                          /* the WriteOp of a command, -1: none */

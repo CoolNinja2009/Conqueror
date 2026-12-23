@@ -242,9 +242,17 @@ this page. The steps Plan, Confirm, Run and End are those of a clone, without "Y
 - The buttons: Change, Format, Make partitions, Remove all. The ends: "The partition has its new values.", "The drive has its new serial number.", "The drive is ready.", "The partitions are
   ready.", "The disk has no partitions."
 
+## Sleep time of hard disks
+
+In "Noise and power" on Windows: `Stop the motor after` with `5 minutes` · `10 minutes` · `20 minutes` · `1 hour` · `Never`. Below: `For all hard disks of this PC. The change is immediate.`
+
+## Space for the SSD
+
+In Resize, for an SSD: the chip `Leave 10% for the SSD`. Below it: `Free space helps an SSD stay fast and last longer when the drive is almost full.` Without enough space: `The drive has too many files to leave 10% free.`
+
 ## The guides
 
-Tiles: `Move Windows to a new SSD` · `Save a failing disk` · `Make space on C:` · `Sell or give away this PC`. The texts of the steps are in `src/ui_disks_guide.c`. The name of a step tells what to do, and its text tells why it
+Tiles: `Move Windows to a new SSD` · `Save a failing disk` · `Make space on C:` · `Practice on a virtual disk` · `Sell or give away this PC`. The texts of the steps are in `src/ui_disks_guide.c`. The name of a step tells what to do, and its text tells why it
 comes now. A guide never says that a step has no risk. Below the steps: `Mark each step when it's done. Conqueror remembers the marks.`
 
 ## The log of disk jobs

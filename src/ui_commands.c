@@ -50,7 +50,7 @@
 #include <string.h>
 
 static const char *const order_choices[] = { "ascending", "descending", NULL };
-static const char *const guide_choices[] = { "ssd", "failing", "full", "sale", NULL };
+static const char *const guide_choices[] = { "ssd", "failing", "full", "practice", "sale", NULL };
 static const char *const player_choices[] = { "mpv", "vlc", NULL };
 static const char *const level_choices[] = { "surface", "mid", "deep", "extreme", "all", NULL };
 static const char *const encoding_choices[] = { "utf-8", "utf-8-bom", "utf-16le", "utf-16be", "ansi", NULL };
@@ -673,6 +673,8 @@ static const CmdDef table[] = {
       "Looks for deleted and lost files on a disk and copies them to another one.", "", IC_SEARCH, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_RESCUE, "disks", "rescue", "Rescue a damaged disk\xE2\x80\xA6",
       "Copies all that a damaged disk can still read into an image.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_FIX, "disks", "fix", "Repair damage\xE2\x80\xA6",
+      "Repairs a partition table, a boot sector or a file table from the copy on the same disk, and takes a repair back.", "", 0xE90F, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_MOVE, "disks", "move", "Move a partition",
       "Moves a partition to the free space next to it.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_SPLIT, "disks", "split", "Split a partition",
@@ -688,7 +690,7 @@ static const CmdDef table[] = {
     { UC_DISKS_CONVERT, "disks", "convert", "Change GPT or MBR",
       "Changes the partition table of a disk and keeps the files.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_GUIDE, "disks", "guide", "Guide for a disk",
-      "Shows the steps to move to a new SSD, to save a failing disk, to make space or to sell the PC.", "", IC_INFO, 0, { { "guide", CMD_ARG_CHOICE, false, false, guide_choices } }, 1 },
+      "Shows the steps to move to a new SSD, to save a failing disk, to make space, to practice or to sell the PC.", "", IC_INFO, 0, { { "guide", CMD_ARG_CHOICE, false, false, guide_choices } }, 1 },
 
     /* images and virtual disks (ui_images.c) */
     { UC_DISKS_IMAGES, "disks", "images", "Images and virtual disks",
@@ -1384,7 +1386,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DISKS_SECTOR: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
     case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_PLANNED:
     case UC_DISKS_TRIM: case UC_DISKS_STATE: case UC_DISKS_FOLDER: case UC_DISKS_LEVELS: case UC_DISKS_PARK: case UC_DISKS_DEFRAG: case UC_DISKS_CACHE: case UC_DISKS_COMPRESS: case UC_DISKS_KEEPS: case UC_DISKS_DEVDRIVE: case UC_DISKS_VALUES_EDIT: case UC_DISKS_SERIAL: case UC_DISKS_FAT32:
-    case UC_DISKS_WIPE_SPACE: case UC_DISKS_RECOVER: case UC_DISKS_RESCUE: case UC_DISKS_ERASE: case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: {
+    case UC_DISKS_WIPE_SPACE: case UC_DISKS_RECOVER: case UC_DISKS_RESCUE: case UC_DISKS_FIX: case UC_DISKS_ERASE: case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: {
         char drive[ADDR_MAX * 3] = "";
         if (paths && n == 1) u8_from_w(drive, sizeof drive, paths[0], -1);
         else if (argc > 0) snprintf(drive, sizeof drive, "%s", argv[0]);

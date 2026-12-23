@@ -138,7 +138,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   Clone (`:disks clone`, `:disks clonepart`) copies a disk or a partition to one or more disks, with new sizes and a check. An image goes back to a disk with Restore. `:disks compare` compares two disks.
   The group Care in Tools has TRIM (with the weekly optimization of Windows), defragmentation of a hard disk, the write cache, the compression of a folder,
   the space that Windows keeps (with hibernation) and Dev Drive (`:disks defrag|cache|compress|keeps|devdrive`, Windows).
-  "Partition table" in Tools saves the table as a file and puts it back. Four guides (`:disks guide`) show the steps to a new SSD, for a failing disk, a full C: and the sale of a PC.
+  "Partition table" in Tools saves the table as a file and puts it back. Five guides (`:disks guide`) show the steps to a new SSD, for a failing disk, a full C:, practice on a virtual disk and the sale of a PC.
   Tools also changes the type, name, marks and serial number of a partition (`:disks part`, `:disks serial`), formats large drives with FAT32 (`:disks fat32`), gives one or more disks a new
   layout (`:disks layout`) or removes all partitions (`:disks clear`). Its group Care has TRIM, offline and read-only, a drive in a folder, noise and power, and the stop of the motor.
   `:disks move|split|merge|cluster|convertfs|convert` change partitions and keep their files, and `:disks repair` corrects a file system.
@@ -341,7 +341,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `disks_job.c` | One disk job on a worker (plan, apply, stop, health), and the journal of an interrupted job (`docs/notes/disks-protocol.md`, `tests/test_disks_job.c` with the fake engine `tests/disks_stub.c`) |
 | `ui_disks.c` | The Disks view (through `ui_tools_*`), the menu, the sheets of each change (Choose, Plan, Confirm, Run), the health sheet, the banner of an interrupted job. The words are in `docs/notes/m23-disks-wording.md` |
 | `ui_disks_int.h` | What the files of the Disks view share |
-| `ui_disks_guide.c` | The guides on the page Tools (new SSD, failing disk, full C:, sale of the PC): `guides[]`, the sheet with its steps, `:disks guide` |
+| `ui_disks_guide.c` | The guides on the page Tools (new SSD, failing disk, full C:, practice on a virtual disk, sale of the PC): `guides[]`, the sheet with its steps, `:disks guide` |
 | `ui_disks_edit.c` | The group Change on the page Tools: partition values, serial number, FAT32, a new layout, no partitions. It draws what the user chooses; the sheet and its steps are in `ui_clone.c` |
 | `ui_disks_care.c`, `plat/win/disks_care.c` | The group Care on the page Tools: TRIM, offline and read-only, a drive in a folder, noise and power, the motor, defragmentation, the write cache, the space that Windows keeps, compression of a folder, Dev Drive. The second file does the work with rights in `ConquerorAdmin.exe` (request `care`) On Linux, `disk/src/write/care.rs` does it |
 | `ui_disks_media.c` | The group "Erase and start" on the page Tools: an erase with its certificate, and a stick that starts a PC. It draws what the user chooses; the sheet and its steps are in `ui_clone.c` |

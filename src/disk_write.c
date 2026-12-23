@@ -12,13 +12,13 @@
 #define MIB 1048576ull
 #define DOT "  \xC2\xB7  "
 
-const char *const write_op_word[WRITE_OPS] = { "clone", "clone_part", "restore", "restore_part", "compare", "table_write", "edit", "serial", "clear", "layout", "format_fat32", "erase", "media_raw" };
+const char *const write_op_word[WRITE_OPS] = { "clone", "clone_part", "restore", "restore_part", "compare", "table_write", "edit", "serial", "clear", "layout", "format_fat32", "erase", "media_raw", "gpt_repair" };
 
 static uint64_t up(uint64_t v) { return (v + MIB - 1) / MIB * MIB; }
 static uint64_t down(uint64_t v) { return v / MIB * MIB; }
 static bool one_part(const WriteAsk *a) {
     return a->op == WRITE_CLONE_PART || a->op == WRITE_RESTORE_PART || a->op == WRITE_EDIT || a->op == WRITE_SERIAL || a->op == WRITE_FAT32 ||
-           (a->op == WRITE_ERASE && a->erase.what == ERASE_PART);
+           (a->op == WRITE_ERASE && a->erase.what == ERASE_PART) || (a->op == WRITE_FIX && write_fix_part(a->fix.what));
 }
 bool write_one_part(const WriteAsk *a) { return one_part(a); }
 static bool many(const WriteAsk *a) {                                          /* more than one target at the same time */
@@ -126,7 +126,7 @@ bool write_ask_image(WriteAsk *a, const ImageInfo *i, const char *password, int 
 
 bool write_is_edit(WriteOp op) { return op >= WRITE_EDIT && op < WRITE_OPS; }
 static bool diff_ci(const char *a, const char *b) { return !is_fs(a, b); }
-static bool edits_part(const WriteAsk *a) { return a->op == WRITE_EDIT || a->op == WRITE_SERIAL || a->op == WRITE_FAT32; }
+static bool edits_part(const WriteAsk *a) { return a->op == WRITE_FIX || a->op == WRITE_EDIT || a->op == WRITE_SERIAL || a->op == WRITE_FAT32; }
 
 static const struct { const char *guid, *mbr, *name; } types[] = {
     { "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "0x07", "Files" },
@@ -137,6 +137,33 @@ static const struct { const char *guid, *mbr, *name; } types[] = {
     { "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f", "0x82", "Linux swap" },
     { "e6d6d379-f507-44c2-a23c-238f2a3df928", "0x8e", "Linux LVM" },
 };
+bool write_fix_part(WriteFix what) { return what >= FIX_BOOT && what <= FIX_EXT4; }
+const char *write_fix_no(WriteFix what, const DiskInfo *d, const DiskPartInfo *p) {
+    const char *fs = p ? p->fs : "";
+    bool raw = !fs[0] || is_fs(fs, "RAW");               /* the damage can be the reason why nobody knows the file system */
+    if (what == FIX_BACK) return NULL;
+    if (what == FIX_GPT) return d->style == DISK_MBR ? "This disk has an MBR table" : NULL;
+    if (what == FIX_MBR_CODE) return d->style != DISK_MBR ? "Only for MBR disks" : NULL;
+    if (what == FIX_TABLE_ADD) return NULL;
+    if (!p) return "Select a partition first";
+    if (p->encrypted) return "The partition is encrypted";
+    if (what == FIX_BOOT || what == FIX_BOOT_NEW) return raw || is_fs(fs, "NTFS") || is_fs(fs, "FAT32") || is_fs(fs, "exFAT") ? NULL : "For NTFS, FAT32 and exFAT";
+    if (what == FIX_MFT) return raw || is_fs(fs, "NTFS") ? NULL : "For NTFS";
+    if (what == FIX_FAT) return raw || is_fs(fs, "FAT32") || is_fs(fs, "FAT16") || is_fs(fs, "FAT12") || is_fs(fs, "FAT") ? NULL : "For FAT drives";
+    return raw || is_fs(fs, "ext4") || is_fs(fs, "ext3") || is_fs(fs, "ext2") ? NULL : "For ext4";
+}
+void write_ask_fix(WriteAsk *a, WriteFix what, const DiskInfo *d, int part) {
+    write_ask_edit(a, WRITE_FIX, d, write_fix_part(what) ? part : 0);
+    a->fix.what = what;
+    if (!a->n_targets) write_target(a, d, true);        /* a disk whose table is gone can be a target only for some repairs */
+}
+void write_ask_lost(WriteAsk *a, const DiskInfo *d, uint64_t start, uint64_t length, const char *fs, const char *label) {
+    write_ask_fix(a, FIX_TABLE_ADD, d, 0);
+    a->place = start;
+    a->room = length;
+    snprintf(a->fix.fs, sizeof a->fix.fs, "%s", fs);
+    snprintf(a->fix.label, sizeof a->fix.label, "%s", label);
+}
 bool write_type_at(int i, bool mbr, const char **type, const char **name) {
     for (size_t k = 0; k < sizeof types / sizeof *types; k++) {
         const char *t = mbr ? types[k].mbr : types[k].guid;
@@ -286,6 +313,15 @@ static bool edit_wrong(const WriteAsk *a, char *why, size_t cap) {
     if (a->op == WRITE_MEDIA) return media_wrong(a, why, cap);
     if (!a->n_targets) snprintf(why, cap, "Select a disk first.");
     else if (a->op == WRITE_ERASE && a->erase.what == ERASE_PART && !a->into) snprintf(why, cap, "Choose a partition.");
+    else if (a->op == WRITE_FIX) {
+        const DiskPartInfo *p = NULL;
+        for (int i = 0; i < a->target[0]->n_parts; i++) if (a->into && a->target[0]->parts[i].number == a->into) p = &a->target[0]->parts[i];
+        const char *no = write_fix_no(a->fix.what, a->target[0], p);
+        if (no) snprintf(why, cap, "%s.", no);
+        else if (a->fix.what == FIX_BACK && !a->file[0]) snprintf(why, cap, "Choose the file that Conqueror saved before the repair.");
+        else if (a->fix.what == FIX_TABLE_ADD && !a->room) snprintf(why, cap, "Look for lost partitions first.");
+        else if (a->fix.what != FIX_BACK && !a->fix.undo[0]) snprintf(why, cap, "Conqueror has no place to save the old sectors.");
+    }
     else if (a->op == WRITE_EDIT && e->known && !write_type_ok(e->now.type, e->mbr)) snprintf(why, cap, e->mbr ? "A type looks like 0x07." : "A type has 32 digits in 5 groups.");
     else if (a->op == WRITE_EDIT && units(e->now.name) > 36) snprintf(why, cap, "The name can have at most 36 characters.");
     else if (a->op == WRITE_EDIT && e->mbr && e->now.hidden != e->was.hidden && diff_ci(e->now.type, e->was.type)) snprintf(why, cap, "Change the type or hide the partition, not both at once.");
@@ -549,12 +585,23 @@ static void add_media(Buf *b, const WriteAsk *a) {
 static const char *op_word(const WriteAsk *a) {
     const WriteMedia *m = &a->media;
     if (a->op == WRITE_ERASE && a->erase.how >= ERASE_OWN) return "purge";
+    static const char *const fix[FIXES] = { "table_add", "gpt_repair", "mbr_code", "boot_repair", "boot_repair", "mft_mirror", "fat_repair", "ext4_super", "undo" };
+    if (a->op == WRITE_FIX) return fix[a->fix.what];
     if (a->op != WRITE_MEDIA) return write_op_word[a->op];
     return m->info.kind == MEDIA_WINDOWS ? "media_windows" : m->info.kind == MEDIA_PI ? "media_pi" : m->files ? "media_files" : m->info.kind == MEDIA_LINUX && m->keep_gb ? "media_linux" : "media_raw";
 }
 static void add_edit(Buf *b, const WriteAsk *a) {
     if (a->op == WRITE_ERASE) { add_erase(b, a); return; }
     if (a->op == WRITE_MEDIA) { add_media(b, a); return; }
+    if (a->op == WRITE_FIX) {
+        if (a->fix.what == FIX_BACK) { add_text(b, "file", a->file); return; }
+        if (a->fix.what == FIX_TABLE_ADD) add(b, ",\"start\":%llu,\"length\":%llu", (unsigned long long)a->place, (unsigned long long)a->room);
+        else if (write_fix_part(a->fix.what)) add(b, ",\"number\":%d,\"start\":%llu", a->into, (unsigned long long)a->place);
+        if (a->fix.what == FIX_BOOT || a->fix.what == FIX_BOOT_NEW) add(b, ",\"from\":\"%s\"", a->fix.what == FIX_BOOT ? "backup" : "values");
+        if (a->fix.what == FIX_GPT && a->fix.keep) add(b, ",\"keep\":\"%s\"", a->fix.keep == 1 ? "main" : "backup");
+        add_text(b, "undo", a->fix.undo);
+        return;
+    }
     const WriteEdit *e = &a->edit;
     const WriteValues *x = &e->was, *y = &e->now;
     if (a->op == WRITE_EDIT) {
@@ -820,7 +867,7 @@ void write_end_text(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap)
     }
     if (a->op == WRITE_TABLE) { snprintf(out, cap, "The partition table is back."); return; }
     if (write_is_edit(a->op)) {
-        static const char *const t[] = { "The partition has its new values.", "The drive has its new serial number.", "The disk has no partitions.", "The partitions are ready.", "The drive is ready.", "", "" };
+        static const char *const t[] = { "The partition has its new values.", "The drive has its new serial number.", "The disk has no partitions.", "The partitions are ready.", "The drive is ready.", "", "", "" };
         if (a->op == WRITE_ERASE) { erase_end(e, a, out, cap); return; }
         if (a->op == WRITE_MEDIA && e->good) {
             bool pi = a->media.info.kind == MEDIA_PI;
@@ -830,6 +877,9 @@ void write_end_text(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap)
             if (e->failed) snprintf(out + n, cap - n, " %s", e->why);
             return;
         }
+        static const char *const fixed[FIXES] = { "The partition is back in the table.", "Both partition tables are good again.", "The disk has new start code.", "The drive has its boot sector back.",
+            "The drive has a new boot sector.", "The start of the file table is repaired.", "The file table is repaired.", "The drive has its superblock back.", "The old sectors are back." };
+        if (a->op == WRITE_FIX && e->good) { snprintf(out, cap, "%s", fixed[a->fix.what]); return; }
         if (e->failed && !e->good) snprintf(out, cap, "%s", e->why);
         else if (e->good > 1) snprintf(out, cap, "%d disks are ready.%s%s", e->good, e->failed ? " " : "", e->failed ? e->why : "");
         else snprintf(out, cap, "%s%s%s", a->op == WRITE_LAYOUT && (a->edit.plain || a->edit.layout == LAYOUT_SAVED) ? "The partitions are ready. Format each one before you use it." : t[a->op - WRITE_EDIT], e->failed ? " " : "", e->failed ? e->why : "");

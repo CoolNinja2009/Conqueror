@@ -349,12 +349,16 @@ static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
         { "layout", false, { "op", "targets", "style", "parts", "from_table" }, 5 }, { "format_fat32", true, { "op", "targets", "number", "start", "label", "cluster", "full" }, 7 },
         { "erase", false, { "op", "targets", "what", "method", "passes", "verify", "number", "start" }, 8 }, { "purge", false, { "op", "targets", "method", "passes", "number", "start" }, 6 },
         { "media_raw", false, { "op", "targets", "file", "sha256" }, 4 }, { "media_files", false, { "op", "targets", "file", "sha256", "label" }, 5 },
-        { "media_windows", false, { "op", "targets", "file", "sha256", "label", "scheme" }, 6 }, { "media_linux", false, { "op", "targets", "file", "sha256", "persist", "kind" }, 6 },
+        { "media_windows", false, { "op", "targets", "file", "sha256", "label", "scheme", "unattend" }, 7 }, { "media_linux", false, { "op", "targets", "file", "sha256", "persist", "kind" }, 6 },
         { "media_pi", false, { "op", "targets", "file", "sha256", "host", "user", "password", "ssid", "psk", "country", "ssh" }, 11 },
+        { "table_add", false, { "op", "targets", "start", "length", "type", "undo" }, 6 }, { "gpt_repair", false, { "op", "targets", "keep", "undo" }, 4 }, { "mbr_code", false, { "op", "targets", "undo" }, 3 },
+        { "boot_repair", true, { "op", "targets", "number", "start", "from", "undo" }, 6 }, { "mft_mirror", true, { "op", "targets", "number", "start", "undo" }, 5 },
+        { "fat_repair", true, { "op", "targets", "number", "start", "undo" }, 5 }, { "ext4_super", true, { "op", "targets", "number", "start", "undo" }, 5 },
+        { "undo", false, { "op", "targets", "file" }, 3 },
     };
     const char *op = json_get_str(a, "op");
     const JsonNode *t = json_get(a, "targets");
-    const int count = (int)(sizeof all / sizeof *all);
+    const int count = (int)(sizeof all / sizeof *all), fixes = 12, back = 19;      /* from `fixes` on: repairs of a disk */
     int k = 0;
     while (k < count && (!op || strcmp(op, all[k].op))) k++;
     if (k == count) return 0;
@@ -362,13 +366,14 @@ static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
     const char *what = json_get_str(a, "what"), *method = json_get_str(a, "method");
     bool erase = k == 5 || k == 6, key = k == 6 && method && (!strcmp(method, "bitlocker_key") || !strcmp(method, "luks_key"));
     bool part = all[k].part || key || (erase && what && !strcmp(what, "partition"));
-    if (!t || t->type != JSON_ARRAY || t->count < 1 || t->count > (part || (erase && what && strcmp(what, "disk")) ? 1 : TARGETS)) { wd_fail(e, "protocol", "The request has no targets, or too many."); return -1; }
+    if (!t || t->type != JSON_ARRAY || t->count < 1 || t->count > (part || k >= fixes || (erase && what && strcmp(what, "disk")) ? 1 : TARGETS)) { wd_fail(e, "protocol", "The request has no targets, or too many."); return -1; }
     for (const JsonNode *x = t->child; x; x = x->next) if (!ref_ok(x, &p->target_ref[p->n++], e)) return -1;
     p->image = p->change = true;
-    p->one_part = part || (erase && what && !strcmp(what, "gaps"));      /* the disk keeps its other partitions */
+    p->one_part = part || (erase && what && !strcmp(what, "gaps")) || (k >= fixes && k != back);      /* the disk keeps its other partitions */
     if (erase && !part && (json_get(a, "number") || json_get(a, "start"))) { wd_fail(e, "protocol", "Only the erase of a partition has a number."); return -1; }
-    if (k > 6 && !full_path(json_get_str(a, "file"))) { wd_fail(e, "protocol", "The file needs a full path."); return -1; }
-    p->volume = part && k != 0 && !erase;            /* an erase removes the data of any partition, but not on the disk of Windows */
+    if (k >= fixes && k != back && !full_path(json_get_str(a, "undo"))) { wd_fail(e, "protocol", "The file for the old sectors needs a full path."); return -1; }
+    if (((k > 6 && k < fixes) || k == back) && !full_path(json_get_str(a, "file"))) { wd_fail(e, "protocol", "The file needs a full path."); return -1; }
+    p->volume = part && k != 0 && !erase && k < fixes;            /* an erase removes the data of any partition, but not on the disk of Windows */
     if (k == 0) {
         const JsonNode *l = json_get(a, "edits");
         for (const JsonNode *x = l && l->type == JSON_ARRAY ? l->child : NULL; x; x = x->next) if (!place(x, p, e)) return -1;
@@ -379,7 +384,8 @@ static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
         if (!x) continue;
         wd_put(rest, ",\"%s\":", all[k].known[i]);
         if (!strcmp(all[k].known[i], "from_table")) { if (!table_text(json_str(x), rest, e)) return -1; }
-        else if (!strcmp(all[k].known[i], "file")) wd_str(rest, json_str(x), 32768);
+        else if (!strcmp(all[k].known[i], "file") || !strcmp(all[k].known[i], "undo")) wd_str(rest, json_str(x), 32768);
+        else if (!strcmp(all[k].known[i], "unattend") && json_str(x)) wd_str(rest, json_str(x), 49152);
         else if (!copy_json(rest, x, 0)) { wd_fail(e, "protocol", "The request isn't valid."); return -1; }
     }
     return 1;

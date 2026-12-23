@@ -1,0 +1,113 @@
+/* ui_disks_fix.c: repairs of the first sectors of a disk or of a drive (docs/plans/m24-disk-suite.md, features 164 to 166 and 248 to 252): what
+ * the user chooses. Each repair uses a copy that the disk has of itself. The old sectors go into a file on another disk first, and
+ * "Take back a repair" puts them back. The sheet, the plan and the run are in ui_clone.c, the model is disk_write.c, the work is in
+ * disk/src/write/repair.rs. The words are in docs/notes/m24-disks-wording.md. */
+#include "ui_disks_int.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "disk_write.h"
+#include "plat/plat_file.h"
+#include "plat/plat_time.h"
+#include "ui_commands.h"
+#include "util.h"
+
+#define text(...) dk_text(__VA_ARGS__)
+#define para(...) dk_para(__VA_ARGS__)
+
+static const struct { WriteFix what; const char *name, *line; } fixes[] = {
+    { FIX_GPT, "Partition table", "The disk shows as empty, or its partitions are gone. Uses the second table at the end of the disk" },
+    { FIX_BOOT, "Boot sector", "The drive shows as RAW, or an app asks to format it. Uses the copy that the drive has" },
+    { FIX_BOOT_NEW, "New boot sector", "When the copy is damaged too. Conqueror calculates the values from the files on the drive" },
+    { FIX_MFT, "Start of the NTFS file table", "The drive has a boot sector but doesn't open. Uses the mirror of the first records" },
+    { FIX_FAT, "FAT table", "Files on a stick or a card have wrong content. Uses the second table when the first one is damaged" },
+    { FIX_EXT4, "Superblock of ext4", "A Linux drive doesn't mount. Uses one of its copies" },
+    { FIX_MBR_CODE, "Start code of an MBR disk", "An old PC doesn't start from this disk. The partitions stay as they are" },
+    { FIX_BACK, "Take back a repair", "Puts the old sectors back, from the file that Conqueror saved" },
+};
+
+/* "<state>/tables/repair-20261224-013355 Model.json". The disk of the system can't be a target, so this is another disk. */
+void dk_fix_undo_file(WriteAsk *a) {
+    wchar_t dir[ADDR_MAX];
+    char title[200], name[300];
+    PlatDate t;
+    a->fix.undo[0] = 0;
+    if (!a->n_targets || !dk_tables_folder(dir, ADDR_MAX) || !plat_make_dirs(dir)) return;
+    char *u = u8_dup_w(dir);
+    disk_title(a->target[0], title, sizeof title);
+    plat_date_now(&t);
+    snprintf(name, sizeof name, "repair-%04d%02d%02d-%02d%02d%02d %.100s.json", t.year, t.month, t.day, t.hour, t.minute, t.second, title);
+    for (char *c = name; *c; c++) if ((unsigned char)*c < 0x20 || strchr("\\/:*?\"<>|", *c)) *c = '_';
+    if (u) snprintf(a->fix.undo, sizeof a->fix.undo, "%s%c%s", u, PLAT_SEPC, name);
+    free(u);
+}
+
+bool dk_fix_start(WriteAsk *a, const DiskInfo *d, const DiskPartInfo *p) {
+    bool raw = p && (!p->fs[0] || !strcmp(p->fs, "RAW"));
+    WriteFix what = raw ? FIX_BOOT : d->style == DISK_MBR && !p ? FIX_MBR_CODE : FIX_GPT;
+    for (int i = 0; write_fix_no(what, d, p) && i < countof(fixes); i++) what = fixes[i].what;
+    write_ask_fix(a, what, d, p ? p->number : 0);
+    a->edit.number = p ? p->number : 0;                    /* the partition of the other choices */
+    dk_fix_undo_file(a);
+    return a->n_targets > 0;
+}
+
+void dk_fix_body(WriteAsk *a) {
+    if (!a->n_targets) return;
+    const DiskInfo *d = a->target[0];
+    const DiskPartInfo *p = NULL;
+    char line[600], z[32];
+    for (int i = 0; i < d->n_parts; i++) if (a->edit.number && d->parts[i].number == a->edit.number) p = &d->parts[i];
+    disk_title(d, line, sizeof line);
+    if (p) { char part[200]; disk_part_title(p, part, sizeof part); dk_join(line, sizeof line, part); }
+    text(line, 12.5f, L.muted, false);
+    dk_bar(d, a->place, 0, false, 0);
+    if (a->fix.what == FIX_TABLE_ADD) {
+        disk_size_text(a->room, z, sizeof z);
+        snprintf(line, sizeof line, "%s%s%s, %s, goes back into the partition table. Conqueror writes only the table, so the files on it stay as they are.", a->fix.label[0] ? a->fix.label : "The lost partition",
+                 a->fix.fs[0] ? ", " : "", a->fix.fs, z);
+        para(line, L.text);
+        para("Copy the files that you need first, with Recover files. Then this step has less to lose.", L.muted);
+        return;
+    }
+    int hit = -1;
+    text("What to repair", L.font, L.text, true);
+    bare_column(.width = BARE_GROW, .gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "What to repair" })
+        for (int i = 0; i < countof(fixes); i++) {
+            const char *no = write_fix_no(fixes[i].what, d, p);
+            if (no && write_fix_part(fixes[i].what) && p) continue;                        /* it isn't for this file system */
+            if (dk_choice(BARE_IDI("df_what", (uint32_t)i), fixes[i].what == FIX_BACK ? IC_HISTORY : IC_DRIVE, fixes[i].name, no ? no : fixes[i].line, a->fix.what == fixes[i].what, !no) && a->fix.what != fixes[i].what) hit = i;
+        }
+    if (hit >= 0) {
+        char undo[sizeof a->fix.undo];
+        int number = p ? p->number : 0;
+        DiskInfo *disk = disk_info_copy(d);
+        snprintf(undo, sizeof undo, "%s", a->fix.undo);
+        if (disk) write_ask_fix(a, fixes[hit].what, disk, number);
+        disk_info_free(disk);
+        a->edit.number = number;
+        snprintf(a->fix.undo, sizeof a->fix.undo, "%s", undo);
+        return;                                            /* the disk of this body is another object now */
+    }
+    if (a->fix.what == FIX_GPT) {
+        static const char *const k[] = { "The good one", "The main table", "The copy" };
+        dk_label("If both tables are good but different, keep");
+        bare_row(.gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Which table to keep" })
+            for (int i = 0; i < 3; i++) if (dk_chip(BARE_IDI("df_keep", (uint32_t)i), k[i], k[i], a->fix.keep == i, true, 0)) a->fix.keep = i;
+    }
+    if (a->fix.what == FIX_BACK) bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
+        bare_row(.width = BARE_GROW, .clip = true) text(a->file[0] ? a->file : "No file yet", L.font, a->file[0] ? L.text : L.muted, false);
+        if (ui_button(BARE_ID("df_file"), IC_FOLDER, "Choose file" ELL, true, !a->file[0]).clicked) {
+            wchar_t dir[ADDR_MAX] = L"", **v = NULL;
+            dk_tables_folder(dir, ADDR_MAX);
+            int n = shell_pick_files(dir, L"Choose the saved sectors", &v);
+            char *u = n > 0 ? u8_dup_w(v[0]) : NULL;
+            if (u) snprintf(a->file, sizeof a->file, "%s", u);
+            free(u);
+            for (int i = 0; i < n; i++) free(v[i]);
+            free(v);
+        }
+    } else para("Conqueror saves the old sectors in a file on another disk first, so you can take the repair back. Copy files that you have nowhere else before you repair their drive.", L.muted);
+}

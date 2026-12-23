@@ -182,10 +182,7 @@ fn saved_table(path: &str) -> Result<Value, Fail> {
 fn image_of(v: &Value) -> Result<Value, Fail> {
     let o = object(Some(v), "image", &["path", "format", "password"])?;
     let path = text(o, "path")?;
-    let real = std::fs::canonicalize(full_path(&path)?)?;
-    // Windows gives a path with `\\?\`, and only the tests come here
-    let path = if cfg!(windows) { path } else { real.to_str().ok_or_else(|| Fail::protocol("The path of the image is not UTF-8."))?.to_string() };
-    usual_file(full_path(&path)?)?;
+    let path = real_file(&path)?;
     let mut out = Map::new();
     out.insert("path".into(), json!(path));
     for key in ["format", "password"].into_iter().filter(|k| o.contains_key(*k)) {
@@ -300,16 +297,49 @@ fn part_name(all: &[String]) -> String {
 
 // ---- plan --------------------------------------------------------------------------------------------------------------------------
 
-/// The members of the operations without a source, besides `op` and `targets`. True: it is for some partitions of one disk.
-fn change_of(op: &str) -> Option<(bool, &'static [&'static str])> {
+/// What an operation without a source uses of its disk.
+#[derive(Clone, Copy, PartialEq)]
+enum Scope {
+    /// Full disks: up to `MOST_CHANGED`.
+    Disks,
+    /// The partitions that the request names, on one disk.
+    Parts,
+    /// The free space between the partitions of one disk.
+    Gaps,
+}
+
+/// The members of the operations without a source, besides `op` and `targets`.
+fn change_of(a: &Value, op: &str) -> Option<(Scope, &'static [&'static str])> {
+    let word = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or_default();
+    let erased = match (op, word("what"), word("method")) {
+        ("erase", "partition", _) | ("purge", _, "bitlocker_key" | "luks_key") => Scope::Parts,
+        ("erase", "gaps", _) => Scope::Gaps,
+        _ => Scope::Disks,
+    };
     Some(match op {
-        "edit" => (true, &["edits"]),
-        "serial" => (true, &["number", "start", "serial"]),
-        "clear" => (false, &["style"]),
-        "layout" => (false, &["style", "parts", "from_table"]),
-        "format_fat32" => (true, &["number", "start", "label", "cluster", "full"]),
+        "edit" => (Scope::Parts, &["edits"]),
+        "serial" => (Scope::Parts, &["number", "start", "serial"]),
+        "clear" => (Scope::Disks, &["style"]),
+        "layout" => (Scope::Disks, &["style", "parts", "from_table"]),
+        "format_fat32" => (Scope::Parts, &["number", "start", "label", "cluster", "full"]),
+        "erase" => (erased, &["what", "method", "passes", "verify", "number", "start"]),
+        "purge" => (erased, &["method", "passes", "number", "start"]),
+        "media_raw" => (Scope::Disks, &["file", "sha256"]),
+        "media_files" => (Scope::Disks, &["file", "sha256", "label"]),
+        "media_windows" => (Scope::Disks, &["file", "sha256", "label", "scheme"]),
+        "media_linux" => (Scope::Disks, &["file", "sha256", "persist", "kind"]),
+        "media_pi" => (Scope::Disks, &["file", "sha256", "host", "user", "password", "ssid", "psk", "country", "ssh"]),
         _ => return None,
     })
+}
+
+/// The real path of a file in a request.
+fn real_file(path: &str) -> Result<String, Fail> {
+    let real = std::fs::canonicalize(full_path(path)?)?;
+    // Windows gives a path with `\\?\`, and only the tests come here
+    let path = if cfg!(windows) { path } else { real.to_str().ok_or_else(|| Fail::protocol("The path of the file is not UTF-8."))? };
+    usual_file(full_path(path)?)?;
+    Ok(path.to_string())
 }
 
 /// The number and the start of a partition in a request. The start is necessary: a number alone can be another partition by now.
@@ -336,9 +366,10 @@ fn no_system(host: &dyn Host, k: &Known, sector: u32) -> Result<(), Fail> {
 }
 
 /// The targets and the body of an operation without a source: the rules of `parse_change` in src/plat/win/disks_writer.c.
-fn plan_change(host: &dyn Host, a: &Value, op: &str, part: bool, known: &[&str]) -> Result<(Saved, Value), Fail> {
+fn plan_change(host: &dyn Host, a: &Value, op: &str, scope: Scope, known: &[&str]) -> Result<(Saved, Value), Fail> {
     let a = object(Some(a), "args", &[&["op", "targets"], known].concat())?;
-    let most = if part { 1 } else { MOST_CHANGED };
+    let part = scope == Scope::Parts;
+    let most = if scope == Scope::Disks { MOST_CHANGED } else { 1 };
     let wanted = a.get("targets").and_then(Value::as_array).filter(|t| (1..=most).contains(&t.len())).ok_or_else(|| Fail::protocol("The request has no targets, or too many."))?;
     let targets = wanted.iter().map(|t| want_of(Some(t), host.images())).collect::<Result<Vec<_>, _>>()?;
     let places = match (op, part) {
@@ -348,7 +379,11 @@ fn plan_change(host: &dyn Host, a: &Value, op: &str, part: bool, known: &[&str])
     };
     let mut body = Map::from_iter([("v".to_string(), json!(1)), ("op".to_string(), json!(op))]);
     for key in known.iter().filter(|k| a.contains_key(**k)) {
-        let v = if *key == "from_table" { saved_table(a[*key].as_str().unwrap_or_default())? } else { a[*key].clone() };
+        let v = match (*key, a[*key].as_str().unwrap_or_default()) {
+            ("from_table", path) => saved_table(path)?,
+            ("file", path) => json!(real_file(path)?),
+            _ => a[*key].clone(),
+        };
         body.insert(key.to_string(), v);
     }
 
@@ -364,7 +399,7 @@ fn plan_change(host: &dyn Host, a: &Value, op: &str, part: bool, known: &[&str])
     let change = request.change.as_ref().ok_or_else(|| Fail::protocol("The operation isn't known."))?;
     let (mut plan, locks) = change::plan_json(&*host.sys(sector), &request, change)?;
     plan["event"] = json!("plan");
-    if part {
+    if scope != Scope::Disks {
         saved.area = Area::Shared(locks);
     }
     finish_plan(host, &mut saved, &mut plan)?;
@@ -391,8 +426,8 @@ fn finish_plan(host: &dyn Host, saved: &mut Saved, plan: &mut Value) -> Result<(
 /// The request for the engine, with its checks. The `plan` event of the engine is in the answer.
 fn make_plan(host: &dyn Host, args: Option<&Value>) -> Result<(Saved, Value), Fail> {
     if let Some((a, op)) = args.and_then(|a| Some((a, a.get("op")?.as_str()?))) {
-        if let Some((part, known)) = change_of(op) {
-            return plan_change(host, a, op, part, known);
+        if let Some((scope, known)) = change_of(a, op) {
+            return plan_change(host, a, op, scope, known);
         }
     }
     let a = object(args, "args", &["op", "source", "targets", "parts", "grow", "options"])?;

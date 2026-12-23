@@ -77,7 +77,7 @@ static void erase_body(WriteAsk *a) {
         a->edit.number = p ? p->number : 0;                /* the chip of the partition stays */
         keep.what = (EraseWhat)hit;
         if (keep.what != ERASE_DISK && keep.how == ERASE_OWN) keep.how = ERASE_ZEROS;
-        if (keep.what != ERASE_PART && keep.how == ERASE_BITLOCKER) keep.how = ERASE_ZEROS;
+        if (keep.what != ERASE_PART && (keep.how == ERASE_BITLOCKER || keep.how == ERASE_LUKS)) keep.how = ERASE_ZEROS;
         *e = keep;
     }
     if (e->what == ERASE_DISK) { head("Disks"); dk_disks_choice(a, false, NULL); }
@@ -92,10 +92,12 @@ static void erase_body(WriteAsk *a) {
     own = e->what == ERASE_DISK;                           /* Windows lets no program send these commands */
 #endif
     for (int i = 0; i < a->n_targets; i++) ssd = ssd || solid(a->target[i]);
+    bool luks = bits && strstr(p->fs, "LUKS");
     head("How");
     bare_column(.width = BARE_GROW, .gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "How" }) {
         if (own && dk_choice(BARE_ID("dm_own"), IC_DRIVE, "Command of the disk", "Fast. The disk erases itself, also the areas that no app can reach", e->how == ERASE_OWN, true)) e->how = ERASE_OWN;
-        if (bits && dk_choice(BARE_ID("dm_bits"), IC_LOCK, "Remove the BitLocker key", "Takes seconds. Nobody can decrypt the files after it, also not with the recovery key", e->how == ERASE_BITLOCKER, true)) e->how = ERASE_BITLOCKER;
+        if (luks && dk_choice(BARE_ID("dm_luks"), IC_LOCK, "Remove the key of the encryption", "Takes seconds. Nobody can decrypt the files after it, also not with the password", e->how == ERASE_LUKS, true)) e->how = ERASE_LUKS;
+        else if (bits && !luks && dk_choice(BARE_ID("dm_bits"), IC_LOCK, "Remove the BitLocker key", "Takes seconds. Nobody can decrypt the files after it, also not with the recovery key", e->how == ERASE_BITLOCKER, true)) e->how = ERASE_BITLOCKER;
         if (dk_choice(BARE_ID("dm_zero"), IC_DELETE, "Write zeros", "Enough for a disk that you sell or give away", e->how == ERASE_ZEROS, true)) e->how = ERASE_ZEROS;
         if (dk_choice(BARE_ID("dm_rand"), IC_DELETE, "Write random data", "Slower. For a disk that you encrypt later", e->how == ERASE_RANDOM, true)) e->how = ERASE_RANDOM;
         if (e->what == ERASE_DISK && dk_choice(BARE_ID("dm_test"), IC_CHECK, "Erase and test", "Writes a pattern, reads all of it, and lists each bad place", e->how == ERASE_TEST, true)) e->how = ERASE_TEST;

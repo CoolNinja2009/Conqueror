@@ -151,10 +151,18 @@ TEST(a_file_that_reads_differently) {
 #endif
 #endif
 
+static void sleep_test(void) {      /* only the read: the test changes no setting of the user */
+    int m = plat_disks_sleep();
+    CHECK(m >= -1 && m <= 366 * 24 * 60);
+    CHECK(!plat_disks_sleep_set(-1));
+    CHECK(!plat_disks_sleep_set(24 * 60 + 1));
+}
+
 int main(void) {
 #ifdef _WIN32
     fx_begin(L"compress");
     RUN(refusals);
+    RUN(sleep_test);
     RUN(compress_and_undo);
 #ifdef CONQUEROR_DEV_TOOLS
     RUN(a_file_that_reads_differently);

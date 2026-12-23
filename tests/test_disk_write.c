@@ -342,6 +342,54 @@ static bool info_of(WriteAsk *a, const char *text) {
     return ok;
 }
 
+TEST(repairs) {
+    static WriteAsk a;
+    char why[300], out[300];
+    DiskInfo disk3 = disk(3, 100 * GIB), *d = &disk3;
+    disk3.parts = parts;
+    disk3.n_parts = 1;
+    parts[0] = part(1, MIB, 4 * GIB, "NTFS", GIB);
+    write_ask_init(&a, WRITE_FIX);
+    write_ask_fix(&a, FIX_GPT, d, 1);
+    CHECK(a.n_targets == 1 && a.into == 0 && !write_one_part(&a));       /* it is for the full disk */
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "save the old sectors"));
+    snprintf(a.fix.undo, sizeof a.fix.undo, "C:\\x\\r.json");
+    CHECK(!write_ask_wrong(&a, why, sizeof why));
+    CHECK(json_has(&a, "{\"op\":\"gpt_repair\",") && json_has(&a, "],\"undo\":\"C:\\\\x\\\\r.json\"}"));
+    a.fix.keep = 2;
+    CHECK(json_has(&a, ",\"keep\":\"backup\",\"undo\""));
+
+    write_ask_fix(&a, FIX_BOOT, d, 1);
+    CHECK(write_one_part(&a) && a.into == 1 && a.place == d->parts[0].start && !a.fix.undo[0] && !a.fix.keep);
+    snprintf(a.fix.undo, sizeof a.fix.undo, "C:\\r.json");
+    CHECK(json_has(&a, "\"op\":\"boot_repair\"") && json_has(&a, ",\"number\":1,\"start\":") && json_has(&a, "\"from\":\"backup\""));
+    a.fix.what = FIX_BOOT_NEW;
+    CHECK(json_has(&a, "\"from\":\"values\""));
+    write_ask_fix(&a, FIX_BOOT, d, 0);
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "partition"));
+    write_ask_fix(&a, FIX_BACK, d, 0);
+    CHECK(write_ask_wrong(&a, why, sizeof why));
+    snprintf(a.file, sizeof a.file, "C:\\r.json");
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"op\":\"undo\"") && json_has(&a, ",\"file\":\"C:"));
+
+    write_ask_lost(&a, d, 5368709120ull, 1073741824ull, "NTFS", "Old");
+    snprintf(a.fix.undo, sizeof a.fix.undo, "C:\\r.json");
+    CHECK(!write_ask_wrong(&a, why, sizeof why));
+    CHECK(json_has(&a, "\"op\":\"table_add\"") && json_has(&a, ",\"start\":5368709120,\"length\":1073741824,\"undo\""));
+    WriteEnd e = (WriteEnd){ .good = 1 };
+    write_end_text(&e, &a, out, sizeof out);
+    CHECK(!strcmp(out, "The partition is back in the table."));
+
+    DiskPartInfo p = { .number = 1 };
+    snprintf(p.fs, sizeof p.fs, "NTFS");
+    CHECK(!write_fix_no(FIX_MFT, d, &p) && write_fix_no(FIX_FAT, d, &p) && write_fix_no(FIX_EXT4, d, &p) && write_fix_no(FIX_BOOT, d, NULL));
+    p.fs[0] = 0;                                                         /* RAW: each file system can be the one */
+    for (int i = FIX_BOOT; i <= FIX_EXT4; i++) CHECK(!write_fix_no((WriteFix)i, d, &p));
+    p.encrypted = true;
+    CHECK(write_fix_no(FIX_BOOT, d, &p) != NULL);
+    write_ask_free(&a);
+}
+
 TEST(erases) {
     static WriteAsk a;
     char why[200];
@@ -559,6 +607,7 @@ TEST(edits) {
 int main(void) {
     RUN(edits);
     RUN(erases);
+    RUN(repairs);
     RUN(media);
     RUN(layout);
     RUN(drag);

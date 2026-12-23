@@ -47,7 +47,7 @@ static const Guide guides[] = {
     { "failing", "Save a failing disk", "Get your files off it, in the right order", 0xEB51, {
         { "Stop all other work on the disk", "Each read and write can be the last one. Don't repair the file system and don't defragment.", NULL, 0, ON_NONE },
         { "Copy the files that you need most", "Start with the folders that you have nowhere else. Conqueror continues after a file that it can't read, and lists it at the end.", "Copy" ELL, UC_DISKS_COPY, ON_NONE },
-        { "Save the full disk as an image", "Select the disk first. Turn on the option to go on when a part can't be read. You can take files from the image later.", "Save an image" ELL, UC_DISKS_IMAGE, ON_NONE },
+        { "Rescue the full disk into an image", "Conqueror reads the good areas first and the difficult ones at the end. You can stop and continue, and take files from the image later.", "Rescue" ELL, UC_DISKS_RESCUE, ON_NONE },
         { "Look at its health", "The values tell how much time you have. Do this after the copies, not before.", "Show health", UC_DISKS_HEALTH, ON_NONE },
         { "Replace the disk", "Put your files or the image on a new disk. Don't use the old disk again, also when it seems to work.", "Show images", UC_DISKS_IMAGES, ON_NONE } } },
     { "full", "Make space on " SYS_DRIVE, "From the easy steps to the large ones", IC_DRIVE, {
@@ -56,6 +56,12 @@ static const Guide guides[] = {
         { "Empty the " W_BIN, "Files in it still use space.", "Show it", UC_RECYCLE, ON_NONE },
         { "Take space from another partition", "This works when the disk has free space, or a neighbor partition that isn't full.", "Give more space" ELL, UC_DISKS_SPACE, ON_DRIVE },
         { "Move to a larger SSD", "When nothing is left to remove, a larger disk is the lasting way.", "Open the guide", GO_NEW_SSD, ON_NONE } } },
+    { "practice", "Practice on a virtual disk", "Learn the tools without your real disks", 0xE7FC, {
+        { "Make a virtual disk", "It's a file that behaves like a disk. 10 GB are enough, and the file stays small until you copy something to it.", "New virtual disk" ELL, UC_DISKS_VDISK, ON_NONE },
+        { "Open it as a drive", "Open the file on the page Images. The disk then shows in Disks, next to your real ones.", "Show images", UC_DISKS_IMAGES, ON_NONE },
+        { "Look at the name before each change", "The virtual disk has its own name and size. Your real disks stay in the list, so select the right one each time.", "Show disks", UC_DISKS, ON_NONE },
+        { "Try what you want to learn", "Set it up, make partitions, copy some files to it, then split, move, clone or erase. A virtual disk can't show health, bad sectors or the erase command of a disk.", "Show disks", UC_DISKS, ON_NONE },
+        { "Close it and delete the file", "Eject the disk on the page Images. Then nothing of it is left but the file.", "Show images", UC_DISKS_IMAGES, ON_NONE } } },
     { "sale", "Sell or give away this PC", "Keep your files, and leave none behind", 0xE8D7, {
         { "Copy your files to another drive", "Conqueror reads each copy again, so you know that it's complete before the originals go.", "Copy" ELL, UC_DISKS_COPY, ON_NONE },
         { "Save an image of the disk of " SYS, "It helps when you miss a file next month. Keep it on another drive, with a password.", "Save an image" ELL, UC_DISKS_IMAGE, ON_SYSTEM },
@@ -69,7 +75,7 @@ static const Guide guides[] = {
 };
 
 static struct { const Guide *g; int done; double at; } G;
-static int marks[4] = { -1, -1, -1, -1 };                    /* the saved marks, read once */
+static int marks[5] = { -1, -1, -1, -1, -1 };                    /* the saved marks, read once */
 typedef char marks_fit[countof(guides) == countof(marks) ? 1 : -1];
 
 static void key_of(const Guide *g, char *k, size_t cap) { snprintf(k, cap, "disks.guide.%s", g->word); }

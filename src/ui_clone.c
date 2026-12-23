@@ -147,6 +147,24 @@ static void edit_open(int op, const DiskInfo *d, const DiskPartInfo *p) {
     if (op == WRITE_EDIT && dk_rights()) values_go();
 }
 
+static void fix_open(const DiskInfo *d, const DiskPartInfo *p) {
+    char why[300];
+    if (!dk_can_write(d, why, sizeof why)) { app_toast("%s", why); return; }
+    open_for(WRITE_FIX);
+    if (dk_fix_start(&S.a, d, p)) return;
+    const char *no = write_target_no(&S.a, d);
+    snprintf(why, sizeof why, "Conqueror can't write to this disk. %s.", no ? no : "Try again");
+    close_all();
+    app_toast("%s", why);
+}
+void dk_clone_lost(const DiskInfo *d, uint64_t start, uint64_t length, const char *fs, const char *label) {
+    if (S.step == C_RUN || dk_change_open()) { app_toast("Another disk job is running. Wait until it finishes."); return; }
+    fix_open(d, NULL);
+    if (S.step == C_NONE) return;
+    write_ask_lost(&S.a, d, start, length, fs, label);
+    dk_fix_undo_file(&S.a);
+}
+
 /* The file of a stick: what is in it decides what the sheet asks. */
 void dk_media_file(const char *file) {
     DiskInfo *keep[WRITE_TARGETS];
@@ -169,6 +187,7 @@ bool dk_clone_cmd(int cmd, const char *arg) {
     const DiskInfo *d = dk_disk();
     int op = dk_edit_op(cmd);
     if (op < 0) op = dk_media_op(cmd);
+    if (cmd == UC_DISKS_FIX) op = WRITE_FIX;
     if (op < 0 && cmd != UC_DISKS_CLONE && cmd != UC_DISKS_CLONE_PART && cmd != UC_DISKS_COMPARE) return false;
     if (!d) { app_toast("Disks isn't ready yet. Try again."); return true; }
     if (cmd == UC_DISKS_CLONE && d->system) return false;
@@ -180,6 +199,7 @@ bool dk_clone_cmd(int cmd, const char *arg) {
         if (arg && arg[0]) dk_media_file(arg);
         return true;
     }
+    if (op == WRITE_FIX) { fix_open(d, p); return true; }
     if (op >= 0) { edit_open(op, d, p); return true; }
     if (cmd == UC_DISKS_CLONE_PART && !p) { app_toast("Select a partition first."); return true; }
     open_for(cmd == UC_DISKS_COMPARE ? WRITE_COMPARE : cmd == UC_DISKS_CLONE_PART ? WRITE_CLONE_PART : WRITE_CLONE);
@@ -715,7 +735,7 @@ static void words_body(void) {
 }
 
 static const char *start_word(void) {
-    static const char *const t[] = { "Change", "Change", "Remove all", "Make partitions", "Format", "Erase", "Write" };
+    static const char *const t[] = { "Change", "Change", "Remove all", "Make partitions", "Format", "Erase", "Write", "Repair" };
     return edits() ? t[S.a.op - WRITE_EDIT] : restores() || S.a.op == WRITE_TABLE ? "Restore" : "Clone";
 }
 static const char *phase_word(void) {
@@ -724,6 +744,7 @@ static const char *phase_word(void) {
     if (S.a.op == WRITE_COMPARE) return "Comparing";
     if (!strcmp(S.i.phase, "check") || !strcmp(S.i.phase, "test_read") || !strcmp(S.i.phase, "before")) return "Checking";
     if (erases()) return "Erasing";
+    if (S.a.op == WRITE_FIX) return "Repairing";
     if (edits()) return "Writing";
     return S.i.total ? restores() || S.a.op == WRITE_TABLE ? "Restoring" : "Cloning" : "Starting";
 }
@@ -801,7 +822,7 @@ void dk_clone_sheet(bool esc) {
         bare_column(.id = BARE_IDI("cl_body", (uint32_t)S.step), .width = BARE_GROW, .max_height = most < 90 ? 90 : most, .pad = { 3, 8, 4, 3 }, .gap = S.step == C_CHOOSE ? 15.0f : 10.0f, .scroll = BARE_SCROLL_Y) switch (S.step) {
             case C_CHOOSE:
                 if (edits()) {
-                    if (erases() || media()) dk_media_body(&S.a, w - 60, S.read != NULL, &S.more); else dk_edit_body(&S.a, w - 60);
+                    if (erases() || media()) dk_media_body(&S.a, w - 60, S.read != NULL, &S.more); else if (S.a.op == WRITE_FIX) dk_fix_body(&S.a); else dk_edit_body(&S.a, w - 60);
                     if (!dk_rights()) note(T_ASK_RIGHTS);
                     break;
                 }

@@ -69,6 +69,7 @@ static struct {
     bool asks_levels, have_levels, ended, away;
     bool offline, read_only;
     int apm, aam, apm_was, aam_was;
+    int sleep;                 /* minutes, 0: never, -1: not known */
     char folder[ADDR_MAX * 3], error[300], more[300];
     bool cache, cache_was, have_cache;
     bool have_points;
@@ -323,6 +324,7 @@ bool dk_care_cmd(int cmd) {
         if (dk_sample()) C.kept = (PlatKept){ .hibernation = 13ull << 30, .page = 4864ull << 20, .swap = 256ull << 20, .hibernate_on = 1 };
     }
     if (part >= 0 && strlen(d->parts[part].mount) > 3 && cmd == UC_DISKS_FOLDER) { C.away = true; snprintf(C.folder, sizeof C.folder, "%s", d->parts[part].mount); }
+    C.sleep = cmd != UC_DISKS_LEVELS ? -1 : dk_sample() ? 20 : plat_disks_sleep();
     if (cmd == UC_DISKS_LEVELS && dk_write_rights()) start("{\"do\":\"power\"}", true);
     if (cmd == UC_DISKS_CACHE && dk_write_rights()) start("{\"do\":\"cache\"}", true);
     return true;
@@ -339,6 +341,22 @@ static void levels(const char *id, const char *name, const int *at, const char *
             bool on = i + 1 < n ? *v >= at[i] && *v < at[i + 1] : *v >= at[i];
             if (dk_chip(BARE_IDI(id, (uint32_t)i), names[i], names[i], on, !C.read, 0) && !on) *v = at[i];
         }
+}
+
+/* The sleep time of all hard disks is a setting of the user, so a click changes it at once (feature 215). */
+static void sleep_time(void) {
+    static const int at[] = { 5, 10, 20, 60, 0 };
+    static const char *const names[] = { "5 minutes", "10 minutes", "20 minutes", "1 hour", "Never" };
+    if (C.sleep < 0) return;
+    dk_label("Stop the motor after");
+    bare_row(.width = BARE_GROW, .gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Stop the motor after" })
+        for (int i = 0; i < countof(at); i++) {
+            bool on = C.sleep == at[i];
+            if (!dk_chip(BARE_IDI("dc_sleep", (uint32_t)i), names[i], names[i], on, true, 0) || on) continue;
+            if (dk_sample() || plat_disks_sleep_set(at[i])) C.sleep = at[i];
+            else snprintf(C.error, sizeof C.error, "Windows didn't change the sleep time.");
+        }
+    para("For all hard disks of this PC. The change is immediate.", L.muted);
 }
 
 static void size_line(const char *name, uint64_t bytes) {
@@ -548,9 +566,10 @@ void dk_care_sheet(bool esc) {
                         if (shell_pick_folder(NULL, got, ADDR_MAX)) { char *s = u8_dup_w(got); if (s) snprintf(C.folder, sizeof C.folder, "%s", s); free(s); C.error[0] = C.more[0] = 0; }
                     }
                 }
-            } else if (c->cmd == UC_DISKS_LEVELS && C.have_levels) {
-                levels("dc_aam", "Noise", aam, aam_names, countof(aam), &C.aam);
-                levels("dc_apm", "Power", apm, apm_names, countof(apm), &C.apm);
+            } else if (c->cmd == UC_DISKS_LEVELS) {
+                sleep_time();
+                if (C.have_levels) levels("dc_aam", "Noise", aam, aam_names, countof(aam), &C.aam);
+                if (C.have_levels) levels("dc_apm", "Power", apm, apm_names, countof(apm), &C.apm);
             }
         }
         if (C.error[0]) bare_column(.width = BARE_GROW, .gap = 3) {

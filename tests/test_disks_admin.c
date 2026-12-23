@@ -1396,6 +1396,11 @@ TEST(session_writer_change) {
     CHECK(has(ask(CHANGE("25", "purge", T_USED, ",\"what\":\"disk\",\"method\":\"auto\",\"passes\":1"), 25), "\"code\":\"protocol\""));
     CHECK(has(ask(CHANGE("30", "purge", T_USED, ",\"method\":\"bitlocker_key\""), 30), "\"code\":\"protocol\""));       /* the keys of which partition? */
     CHECK(has(ask(CHANGE("31", "purge", T_USED, ",\"method\":\"auto\",\"number\":1,\"start\":1048576"), 31), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("33", "gpt_repair", T_USED, ""), 33), "\"code\":\"protocol\""));                                  /* no place for the old sectors */
+    CHECK(has(ask(CHANGE("34", "gpt_repair", T_USED, ",\"undo\":\"r.json\""), 34), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("35", "boot_repair", T_USED, ",\"undo\":\"C:\\\\r.json\",\"from\":\"backup\""), 35), "\"code\":\"protocol\""));    /* which partition? */
+    CHECK(has(ask(CHANGE("36", "boot_repair", T_USED, ",\"undo\":\"C:\\\\r.json\",\"from\":\"backup\",\"number\":1,\"start\":2097152"), 36), "\"code\":\"identity\""));
+    CHECK(has(ask(CHANGE("37", "undo", T_USED, ""), 37), "\"code\":\"protocol\""));
     CHECK(has(ask(CHANGE("32", "purge", T_USED, ",\"method\":\"bitlocker_key\",\"number\":1,\"start\":2097152"), 32), "\"code\":\"identity\""));
     CHECK(has(ask(CHANGE("26", "media_windows", T_USED, ",\"file\":\"C:\\\\i\\\\w.iso\",\"label\":\"WIN\",\"scheme\":\"gpt\""), 26), "\"can_apply\":true"));
     CHECK(has(text_file(L"writer.log"), "\"op\":\"media_windows\"") && has(text_file(L"writer.log"), "}],\"file\":\"C:\\\\i\\\\w.iso\",\"label\":\"WIN\",\"scheme\":\"gpt\"}"));

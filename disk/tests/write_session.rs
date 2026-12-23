@@ -475,6 +475,62 @@ fn changes_of_full_disks() {
     untouched(&pc);
 }
 
+/// `erase` and `purge`: a full disk, a partition and the free space, each with only its own part of the disk.
+#[test]
+fn erases() {
+    let pc = pc();
+    let mut c = Client::new(&pc);
+    let places = partitions(&pc.fake.data("source"), 512);
+    let before = pc.fake.data("source");
+    let ask = |op: &str, name: &str, more: Value| {
+        let mut a = json!({"op": op, "targets": [shown(&pc, name)]});
+        a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        a
+    };
+    for bad in [
+        ask("erase", "source", json!({"what": "disk", "method": "zeros", "number": 1, "start": places[0].0})),
+        ask("erase", "source", json!({"what": "partition", "method": "zeros", "number": 1})),
+        ask("erase", "source", json!({"what": "all", "method": "zeros"})),
+        ask("erase", "source", json!({"what": "disk", "method": "zeros", "file": "/etc/passwd"})),
+        ask("purge", "source", json!({"method": "auto", "what": "disk"})),
+        ask("purge", "source", json!({"method": "luks_key"})),
+        json!({"op": "erase", "what": "gaps", "method": "zeros", "targets": [shown(&pc, "source"), shown(&pc, "target")]}),
+    ] {
+        assert_eq!(code(&c.ask("write_plan", bad.clone())), "protocol", "{bad}");
+    }
+    let one = |n: u32, start: u64| ask("erase", "source", json!({"what": "partition", "method": "zeros", "number": n, "start": start}));
+    assert_eq!(code(&c.ask("write_plan", one(2, places[1].0 + 512))), "identity");
+    assert!(pc.fake.disk("source").lock().unwrap().writes.is_empty() && pc.released.lock().unwrap().is_empty());
+
+    let run = |c: &mut Client, a: Value| {
+        let p = c.ask("write_plan", a);
+        assert!(p["event"] == "done" && p["can_apply"] == true && p["plan"]["loses_data"] == true, "{p}");
+        let done = c.ask("write_apply", json!({"write": p["write"]}));
+        assert!(done["event"] == "done" && done["result"]["event"] == "done", "{done}");
+    };
+    run(&mut c, one(2, places[1].0));
+    let after = pc.fake.data("source");
+    let (from, to) = (places[1].0 as usize, (places[1].0 + places[1].1) as usize);
+    assert!(after[from..to].iter().all(|b| *b == 0));
+    assert_eq!(files(&before, places[0].0, places[0].1), files(&after, places[0].0, places[0].1));
+    assert_eq!(*pc.released.lock().unwrap(), [("source".to_string(), Area::Shared(vec![places[1]]))]);
+    pc.released.lock().unwrap().clear();
+
+    run(&mut c, ask("erase", "source", json!({"what": "gaps", "method": "random", "verify": "full"})));
+    assert!(matches!(&pc.released.lock().unwrap()[0].1, Area::Shared(l) if places.iter().all(|p| !l.contains(p))));
+    pc.released.lock().unwrap().clear();
+    assert_eq!(files(&before, places[0].0, places[0].1), files(&pc.fake.data("source"), places[0].0, places[0].1));
+
+    run(&mut c, ask("erase", "target", json!({"what": "disk", "method": "zeros", "verify": "sample"})));
+    assert!(pc.fake.data("target").iter().all(|b| *b == 0));
+    assert_eq!(*pc.released.lock().unwrap(), [("target".to_string(), Area::Disk)]);
+
+    // the disk of the running system stays, also when the partition is one that the system does not use
+    pc.fake.disk("source").lock().unwrap().facts.system = true;
+    let last = *places.last().unwrap();
+    assert_eq!(code(&c.ask("write_plan", one(places.len() as u32, last.0))), "check");
+}
+
 /// TRIM, the state, the motor and the levels: the identity, the disk of the system and a stop.
 #[test]
 fn care() {
