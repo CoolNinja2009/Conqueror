@@ -12,6 +12,8 @@ use crate::job::Fail;
 /// The most memory of a decoder in KiB. `xz -9` needs 65 MiB.
 const MOST_MEMORY: u32 = 1 << 20;
 const MOST_INDEX: u64 = 64 << 20;
+/// The zeros behind the streams of a .xz file.
+const MOST_ZEROS: u64 = 1 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Pack {
@@ -196,12 +198,16 @@ impl Stream {
     fn xz_size(&self) -> Result<u64, Fail> {
         let bad = || damaged("the index of the .xz file is wrong");
         let mut end = self.file_size;
-        let mut total = 0u64;
+        let (mut total, mut zeros) = (0u64, 0);
         while end > 0 {
             let foot = self.vec(end.checked_sub(12).ok_or_else(bad)?, 12)?;
             if foot[8..] == [0; 4] {
-                // the padding behind a stream has whole groups of 4 zeros
+                // the padding behind a stream has whole groups of 4 zeros. Without a limit, a long row of zeros takes hours
                 end -= 4;
+                zeros += 4;
+                if zeros > MOST_ZEROS {
+                    return Err(damaged("it ends with zeros"));
+                }
                 continue;
             }
             if &foot[10..] != b"YZ" {

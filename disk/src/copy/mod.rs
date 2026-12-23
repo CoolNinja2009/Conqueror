@@ -62,10 +62,14 @@ pub struct Hooks {
     pub fence: Option<PathBuf>,
     /// One more place that the system needs.
     pub protected: Option<PathBuf>,
+    /// More places where something else is mounted.
+    pub mounts: Vec<PathBuf>,
+    /// The free space that no program can fill, with `room`.
+    pub kept: u64,
 }
 impl Default for Hooks {
     fn default() -> Hooks {
-        Hooks { block: 1 << 20, read: None, write: None, written: None, volume: None, room: None, fence: None, protected: None }
+        Hooks { block: 1 << 20, read: None, write: None, written: None, volume: None, room: None, fence: None, protected: None, mounts: Vec::new(), kept: 0 }
     }
 }
 

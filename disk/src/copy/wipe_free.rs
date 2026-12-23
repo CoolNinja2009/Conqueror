@@ -290,8 +290,10 @@ fn folder_name(id: &str) -> String {
 }
 
 /// The volume of the running system, or of the jobs of this program.
-fn of_the_system(copier: &Copier, v: &Volume) -> bool {
-    let mount = |p: &Path| fs::canonicalize(p).and_then(|p| sys::stat(&p)).is_ok_and(|i| i.id.0 == v.mount);
+fn of_the_system(copier: &Copier, real: &Path, v: &Volume) -> bool {
+    // the subvolumes of btrfs have different numbers, and one free space
+    let store = sys::store(real);
+    let mount = |p: &Path| fs::canonicalize(p).is_ok_and(|p| sys::stat(&p).is_ok_and(|i| i.id.0 == v.mount) || store.is_some() && sys::store(&p) == store);
     sys::system_roots().iter().any(|p| mount(p)) || mount(&copier.dir)
 }
 
@@ -313,7 +315,7 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
     if sys::remote(&real, &volume) {
         return Err(Fail::new("remote", "This is not a drive of this PC."));
     }
-    let system = copier.hooks.room.map_or_else(|| of_the_system(copier, &volume), |r| r.1);
+    let system = copier.hooks.room.map_or_else(|| of_the_system(copier, &real, &volume), |r| r.1);
     let mut raw = [0; 4];
     crate::image::random(&mut raw)?;
     let id = crate::image::hex(&raw);
@@ -349,8 +351,16 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
         }
         Ok(())
     };
-    let result = work();
+    let mut result = work();
     let left = room.free().unwrap_or(0);
+    // a quota, or the reserve of ext4: old data stays in the space that this program can't fill
+    let kept = match room.fake {
+        Some(_) => copier.hooks.kept,
+        None => sys::volume(&folder).map_or(0, |v| v.all_free.saturating_sub(v.free)),
+    };
+    if result.is_ok() && room.written < limit && kept > LAST {
+        result = Err(Fail::new("kept", format!("The file system keeps {} MB of the free space for itself or for other users, and old data can still be there.", kept / 1_000_000)));
+    }
     meter.phase = "remove";
     meter.say(true);
     let removed = match sys::stat(&folder) {

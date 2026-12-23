@@ -279,6 +279,7 @@ pub fn volume(p: &Path) -> io::Result<Volume> {
         check(libc::statvfs(path.as_ptr(), &mut s))?;
         v.cluster = s.f_frsize as u64;
         v.free = (s.f_bavail as u64).saturating_mul(s.f_frsize as u64);
+        v.all_free = (s.f_bfree as u64).saturating_mul(s.f_frsize as u64);
     }
     let mut source = PathBuf::new();
     let mut best = 0;
@@ -324,6 +325,15 @@ pub fn volume(p: &Path) -> io::Result<Volume> {
     }
     v.rules();
     Ok(v)
+}
+
+/// `store_of` on this system.
+pub fn store(p: &Path) -> Option<String> {
+    store_of(&fs::read_to_string("/proc/self/mountinfo").ok()?, &p.to_string_lossy())
+}
+/// The places where something is mounted. A folder of the same file system can be there too (`mount --bind`).
+pub fn mount_points() -> Vec<PathBuf> {
+    fs::read_to_string("/proc/self/mountinfo").unwrap_or_default().lines().filter_map(|l| l.split(' ').nth(4).map(mount_text)).collect()
 }
 
 /// The lock of a job folder.

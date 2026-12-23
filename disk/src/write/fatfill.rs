@@ -285,7 +285,8 @@ pub fn add(v: &Volume, files: &[(String, Vec<u8>)], time: i64) -> Result<Vec<Put
         }
         false => put(fat, c as usize * 2, &(n as u16).to_le_bytes()),
     };
-    let most = v.clusters as u32 + 2;
+    // the FAT can have fewer entries than the volume has clusters
+    let most = (v.clusters + 2).min(fat.len() as u64 / if wide { 4 } else { 2 }) as u32;
     let mut next = 2;
     let mut free = |fat: &mut [u8], count: usize| -> Option<Vec<u32>> {
         let mut list = Vec::with_capacity(count);
@@ -374,13 +375,20 @@ pub fn add(v: &Volume, files: &[(String, Vec<u8>)], time: i64) -> Result<Vec<Put
         let run = match slots(&root) {
             Some(r) => r,
             None if v.root_entries == 0 => {
-                let last = *v.chain(v.root_cluster, u64::MAX)?.last().ok_or_else(full)?;
-                let c = free(&mut fat, 1).ok_or_else(full)?[0];
                 // the chain in memory can be longer than the one on the disk
-                let mut end = last;
+                let mut end = v.root_cluster;
+                if !(2..most).contains(&end) {
+                    return Err(full());
+                }
+                let mut steps = 0;
                 while (2..most).contains(&get(&fat, end)) {
                     end = get(&fat, end);
+                    steps += 1;
+                    if steps > most {
+                        return Err(Fail::new("damaged", "The start partition of the image is damaged."));
+                    }
                 }
+                let c = free(&mut fat, 1).ok_or_else(full)?[0];
                 set(&mut fat, end, c);
                 root.push((v.place(c).ok_or_else(full)?, vec![0; v.cluster as usize]));
                 slots(&root).ok_or_else(full)?

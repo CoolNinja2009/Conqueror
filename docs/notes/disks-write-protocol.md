@@ -169,7 +169,7 @@ a write, the event is `error`. Each target:
 The order and the rules:
 
 1. All checks with the open handles, then the lock of the volumes, as for the other operations.
-2. The heads of the old volumes, the table and its backup become zeros first and are read back. A stop never leaves a table that points to empty partitions. An erase of a partition keeps its entry.
+2. The table and its backup and both ends of the range become zeros first and are read back. A stop never leaves a table that points to empty partitions. An erase of a partition keeps its entry.
 3. The passes. "random" is a ChaCha20 stream, and the check makes it again from its seed. The first and the last 64 KiB of the range get zeros, so no random data looks like a table.
 4. The check of the last pass past the cache. "sample" reads the first and the last 64 MiB and two places in each of 1000 equal parts (NIST SP 800-88).
 5. A bad place goes into the list and the work continues. The target stops after 100 bad ranges in a row or when the device is gone. Other targets continue.
