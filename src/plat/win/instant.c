@@ -5,9 +5,21 @@
  * Facts that this file depends on (measured on Windows 11 build 26300, docs/notes/instant-files.md):
  * - CfUnregisterSyncRoot deletes each placeholder without its bytes. So settle looks through the folder first.
  * - Windows accepts a sync root above another one, and the inner root then stops. So plat_instant_can refuses it.
- * - A security scan asks for all bytes of a file when a program opens it. For a large video or sound file on_fetch
- *   refuses that one request: the open succeeds, and the program gets the ranges that it reads. The scan is not lost.
- *   Windows scans the source file when this process opens it, and the finished file at its next open. */
+ * - A security scan asks for all bytes that a file does not have when a program opens it. For a large video or sound file
+ *   on_fetch refuses that request: the open succeeds, and the program gets the ranges that it reads. The scan is not lost.
+ *   Windows scans the source file when this process opens it, and the finished file at its next open.
+ * - Without VALIDATION_REQUIRED, Windows lets a read continue before its bytes are on the disk. The program then gets zeros
+ *   without an error, or error 327 (ERROR_OFFSET_ALIGNMENT_VIOLATION) for a place that is no multiple of 4 KB.
+ * - Two transfers for the same bytes at a time can lose the request of a program, and can stop all cloud files of the
+ *   computer until a restart of Windows. So on_fetch sends only the required range, and one worker at a time asks for the
+ *   bytes of an item (Play.owner). Windows also asks for the page after each such range, and does not wait for it. So the
+ *   ranges have one page between them, and the last pass of the copy gets the pages that are not there.
+ * - The end of a handle cancels its requests, and Windows can then lose a request that waits for the same bytes. hydrate
+ *   finds that and asks again.
+ * - A request for bytes that are on the disk already makes Windows validate each 4 KB of them, which is slow. So the copy
+ *   asks only for the holes.
+ * - CfDisconnectSyncRoot at the same time as an answer (CfExecute) stops the cloud files too. See root_disconnect.
+ * - All requests of one file have one transfer key. A refusal ends each of them, also the read of a different program. */
 #define NTDDI_VERSION 0x0A00000B   /* cfapi.h needs Windows 10 version 1709 or later */
 #include "win.h"
 
@@ -31,12 +43,29 @@
 #define CHUNK (1u << 20)
 #define FIRST_CHUNK (256u << 10)         /* the first bytes for a program that waits */
 #define SCAN_LIMIT (64ull << 20)         /* a video from this size on does not wait for a whole-file scan */
+#define SCAN_REST (16ll << 20)           /* a request for all bytes that are left, from this size on, is a scan */
+#define SLICE (4ll << 20)                /* the copy asks for this much at a time: a program waits only for one slice */
+#define PAGE 4096ll
+#define LOST_MS 500                      /* no callback in this time: Windows lost the request */
+#define LEAD (8ll << 20)                 /* a program that plays the file has this much before a scan is refused */
+#define PLAYS 8                          /* so many programs at a time have a read ahead */
+#define PLAYS_MS 1500                    /* a program that read the file in this time still plays it */
 #define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 #define KEPT_ATTRS (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE)
 #define NO_BYTES_ATTRS (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE)
 
 /* What each placeholder carries, so that a rename or a move inside the root changes nothing. */
 typedef struct ItemId { uint32_t magic, item; uint64_t root; } ItemId;
+
+/* A program that reads an item, and the thread that asks for its next bytes. Each program has its own place in the file. */
+typedef struct Ahead {
+    PlatInstant *p;
+    volatile LONG64 who;         /* the process and the item + 1, or 0 */
+    volatile LONG64 end, when;   /* the end of its last read, and the time */
+    volatile LONG started;
+    PlatEvent *go;
+    PlatThread *t;
+} Ahead;
 
 struct PlatInstant {
     PlatInstantHost host;
@@ -51,8 +80,24 @@ struct PlatInstant {
     bool streams;              /* the source can have named streams */
     volatile LONG *error;      /* for each item: the last error of host.read */
     volatile char *extras;     /* for each item: the named streams are copied */
+    struct Play *play;         /* for each item: where a program reads it now */
+    Ahead ahead[PLAYS];
+    volatile LONG inside;      /* so many callbacks run */
+    volatile LONG leaving;     /* the root disconnects (root_disconnect) */
+    volatile LONG64 fetched;   /* the time of the last fetch while it does */
+    volatile LONG hungry;      /* so many requests for the next bytes of a program are not complete */
+    volatile LONG quit;
     wchar_t **at;              /* for each item: its path below the root, when a program moved it (path_lock) */
 };
+
+typedef struct Play {
+    volatile LONG64 when;        /* the time of the last read of a program */
+    volatile LONG owner;         /* the worker that asks for bytes of the item: NOBODY, COPY or AHEAD */
+    volatile LONG open;          /* so many handles of programs are open */
+    volatile LONG busy;          /* so many callbacks send bytes of the item now */
+    volatile LONG64 seen;        /* the time of the last start or end of such a callback */
+} Play;
+enum { NOBODY, COPY, AHEAD };
 
 static PlatErr err_of(HRESULT hr) {
     if (SUCCEEDED(hr)) return PLAT_ERR_SUCCESS;
@@ -202,7 +247,7 @@ static HRESULT transfer(const CF_CALLBACK_INFO *ci, const void *buf, LONGLONG of
     oi.ConnectionKey = ci->ConnectionKey;
     oi.TransferKey = ci->TransferKey;
     op.ParamSize = CF_SIZE_OF_OP_PARAM(TransferData);
-    op.TransferData.CompletionStatus = failed ? (NTSTATUS)0xC000CF0BL : 0;   /* STATUS_CLOUD_FILE_UNSUCCESSFUL */
+    op.TransferData.CompletionStatus = failed ? (NTSTATUS)0xC000CF12L : 0;   /* STATUS_CLOUD_FILE_UNSUCCESSFUL */
     op.TransferData.Buffer = failed ? NULL : buf;
     op.TransferData.Offset.QuadPart = off;
     op.TransferData.Length.QuadPart = n;
@@ -218,44 +263,164 @@ static bool is_ours(const PlatInstant *p, const void *identity, DWORD n, uint32_
     return true;
 }
 
-static void CALLBACK on_fetch(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMETERS *cp) {
+static bool by_program(const CF_CALLBACK_INFO *ci) {
+    return !ci->ProcessInfo || ci->ProcessInfo->ProcessId != GetCurrentProcessId();
+}
+
+/* Bytes of the source to the file, from *off on. False: the request has its end. */
+static bool send_bytes(PlatInstant *p, const CF_CALLBACK_INFO *ci, uint32_t item, char *buf, LONGLONG *off, LONGLONG end,
+                       DWORD step, bool urgent) {
+    DWORD n = (DWORD)min(end - *off, (LONGLONG)step);
+    if (*off + n < ci->FileSize.QuadPart && n >= 4096) n &= ~4095u;   /* multiples of 4 KB, except at the end */
+    PlatErr e = p->host.read(p->host.user, item, (uint64_t)*off, buf, n, urgent);
+    if (e) {
+        InterlockedExchange(&p->error[item], (LONG)e);
+        transfer(ci, NULL, *off, end - *off, true);
+        return false;
+    }
+    if (FAILED(transfer(ci, buf, *off, n, false))) return false;      /* the program went away, or the disk is full */
+    *off += n;
+    return *off < end;
+}
+
+/* CfDisconnectSyncRoot and a CfExecute at the same time can wait for each other in the kernel, and then each cloud file of the
+ * computer waits until a restart. So the disconnect starts when no callback runs, and later callbacks do nothing. But Windows
+ * does not end a fetch without an answer: its program waits for about a minute. So first each fetch gets an error, until no
+ * new one comes for a short time. */
+enum { STAYS, REFUSES, SILENT };         /* PlatInstant.leaving */
+static bool enter(PlatInstant *p) {
+    InterlockedIncrement(&p->inside);
+    if (InterlockedCompareExchange(&p->leaving, 0, 0) != SILENT) return true;
+    InterlockedDecrement(&p->inside);
+    return false;
+}
+static void leave(PlatInstant *p) { InterlockedDecrement(&p->inside); }
+static HRESULT root_disconnect(PlatInstant *p) {
+    const ULONGLONG start = GetTickCount64();
+    InterlockedExchange64(&p->fetched, (LONG64)start);
+    InterlockedExchange(&p->leaving, REFUSES);
+    for (ULONGLONG now = start; now - start < 1000; now = GetTickCount64()) {
+        if (!InterlockedCompareExchange(&p->inside, 0, 0) && (LONG64)now - InterlockedCompareExchange64(&p->fetched, 0, 0) > 50) break;
+        Sleep(5);
+    }
+    InterlockedExchange(&p->leaving, SILENT);
+    while (InterlockedCompareExchange(&p->inside, 0, 0) > 0) Sleep(1);
+    const HRESULT hr = CfDisconnectSyncRoot(p->key);
+    if (SUCCEEDED(hr)) p->connected = false;
+    else InterlockedExchange(&p->leaving, STAYS);
+    return hr;
+}
+
+static unsigned read_ahead(void *arg);
+
+static bool recent(const volatile LONG64 *when) {
+    return GetTickCount64() - (ULONGLONG)InterlockedCompareExchange64((volatile LONG64 *)when, 0, 0) < PLAYS_MS;
+}
+static bool plays_now(PlatInstant *p, uint32_t item) { return recent(&p->play[item].when); }
+
+/* A program read up to end: its next bytes come before it asks for them. */
+static void plays(PlatInstant *p, uint32_t item, const CF_CALLBACK_INFO *ci, LONGLONG end) {
+    const LONG64 now = (LONG64)GetTickCount64(), who = (LONG64)(ci->ProcessInfo ? ci->ProcessInfo->ProcessId : 0) << 32 | (item + 1);
+    Ahead *a = NULL;
+    InterlockedExchange64(&p->play[item].when, now);
+    for (int i = 0; i < PLAYS && !a; i++) if (p->ahead[i].who == who) a = &p->ahead[i];
+    for (int i = 0; i < PLAYS && !a; i++) if (!InterlockedCompareExchange64(&p->ahead[i].who, who, 0)) a = &p->ahead[i];
+    if (!a || p->quit) return;                           /* without a thread, each read only waits longer */
+    InterlockedExchange64(&a->end, end);
+    InterlockedExchange64(&a->when, now);
+    if (!InterlockedCompareExchange(&a->started, 1, 0) && !(a->t = plat_thread_start(read_ahead, a))) a->started = 2;
+    plat_event_set(a->go);
+}
+
+/* A program uses an item that it can read in parts. */
+static bool in_parts(PlatInstant *p, uint32_t item) {
+    return p->items[item].size >= SCAN_LIMIT && plays_in_parts(p->items[item].rel) && (p->play[item].open > 0 || plays_now(p, item));
+}
+
+static void on_opened_in(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMETERS *cp) {
     PlatInstant *p = ci->CallbackContext;
-    LONGLONG off = cp->FetchData.RequiredFileOffset.QuadPart, left = cp->FetchData.RequiredLength.QuadPart;
-    const LONGLONG size = ci->FileSize.QuadPart, begin = off, asked = left;
     uint32_t item = 0;
-    if (!is_ours(p, ci->FileIdentity, ci->FileIdentityLength, &item) || (uint64_t)size != p->items[item].size) {
-        transfer(ci, NULL, off, left, true);
+    (void)cp;
+    if (by_program(ci) && is_ours(p, ci->FileIdentity, ci->FileIdentityLength, &item)) InterlockedIncrement(&p->play[item].open);
+}
+static void on_closed_in(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMETERS *cp) {
+    PlatInstant *p = ci->CallbackContext;
+    uint32_t item = 0;
+    (void)cp;
+    if (!by_program(ci) || !is_ours(p, ci->FileIdentity, ci->FileIdentityLength, &item)) return;
+    const LONG left = InterlockedDecrement(&p->play[item].open);
+    if (left < 0) InterlockedIncrement(&p->play[item].open);     /* opened before this process */
+    if (left <= 0) InterlockedExchange64(&p->play[item].when, 0);
+}
+
+static void on_fetch_in(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMETERS *cp) {
+    PlatInstant *p = ci->CallbackContext;
+    LONGLONG off = cp->FetchData.RequiredFileOffset.QuadPart;
+    const LONGLONG size = ci->FileSize.QuadPart, end = off + cp->FetchData.RequiredLength.QuadPart;
+    uint32_t item = 0;
+    char *buf = NULL;
+    if (p->leaving) {
+        InterlockedExchange64(&p->fetched, (LONG64)GetTickCount64());
+        transfer(ci, NULL, off, end - off, true);
         return;
     }
-    bool urgent = !ci->ProcessInfo || ci->ProcessInfo->ProcessId != GetCurrentProcessId();
-    if (urgent && asked == size && (uint64_t)size >= SCAN_LIMIT && plays_in_parts(ci->NormalizedPath)) {
-        transfer(ci, NULL, off, left, true);
-        return;
-    }
-    /* A program that reads in small steps gets a full chunk, when the system permits more than it needs. */
-    LONGLONG opt_end = cp->FetchData.OptionalFileOffset.QuadPart + cp->FetchData.OptionalLength.QuadPart;
-    if (urgent && left < CHUNK && cp->FetchData.OptionalFileOffset.QuadPart == off + left && opt_end > off + left)
-        left = min((LONGLONG)CHUNK, opt_end - off);
-    char *buf = VirtualAlloc(NULL, CHUNK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    if (!buf) { transfer(ci, NULL, off, left, true); return; }
-    DWORD step = urgent ? FIRST_CHUNK : CHUNK;
-    while (left > 0) {
-        DWORD n = (DWORD)min(left, (LONGLONG)step);
-        if (off + n < size) n &= ~4095u;             /* offsets and lengths are multiples of 4 KB, except at the end */
-        if (!n) n = (DWORD)min(left, 4096);
-        PlatErr e = p->host.read(p->host.user, item, (uint64_t)off, buf, n, urgent);
-        if (e) {
-            InterlockedExchange(&p->error[item], (LONG)e);
-            /* the bytes after the required range are a gift: their failure is not an error of the program */
-            if (off < begin + asked) transfer(ci, NULL, off, begin + asked - off, true);
-            break;
+    if (is_ours(p, ci->FileIdentity, ci->FileIdentityLength, &item) && (uint64_t)size == p->items[item].size)
+        buf = VirtualAlloc(NULL, CHUNK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!buf) { transfer(ci, NULL, off, end - off, true); return; }
+    Play *play = &p->play[item];
+    InterlockedIncrement(&play->busy);
+    InterlockedExchange64(&play->seen, (LONG64)GetTickCount64());
+    const bool program = by_program(ci), urgent = program || plays_now(p, item);
+    bool more = true;
+    if (program && end - off >= SCAN_REST && !cp->FetchData.OptionalLength.QuadPart && (uint64_t)size >= SCAN_LIMIT &&
+        plays_in_parts(ci->NormalizedPath)) {
+        /* While this request waits, Windows adds the reads of other programs to it and does not tell. So a program that plays
+         * the file gets its next bytes first, and the refusal comes when it does not wait. */
+        for (int i = 0; i < PLAYS && more; i++) {
+            const Ahead *a = &p->ahead[i];
+            LONGLONG next = off;
+            while (more && (uint32_t)a->who == item + 1 && recent(&a->when)) {
+                const LONGLONG at = a->end & ~(PAGE - 1);
+                if (at > next) next = at;                /* it is after the first missing byte, or it moved */
+                if (at + LEAD <= next || next >= end) break;
+                more = send_bytes(p, ci, item, buf, &next, end, CHUNK, true) || next >= end;
+            }
         }
-        if (FAILED(transfer(ci, buf, off, n, false))) break;   /* the program went away, or the disk is full */
-        off += n;
-        left -= n;
-        step = CHUNK;
+        if (more) transfer(ci, NULL, off, end - off, true);
+        more = false;
+    } else if (program && (uint64_t)size > SLICE) plays(p, item, ci, end);
+    for (DWORD step = urgent ? FIRST_CHUNK : CHUNK; more; step = CHUNK) {
+        if (p->leaving) { transfer(ci, NULL, off, end - off, true); break; }
+        /* the request of the copy for the complete file, and now a program opened it: the copy goes on in slices */
+        if (!program && end - off > SLICE && in_parts(p, item)) { transfer(ci, NULL, off, end - off, true); break; }
+        /* a program waits for bytes of the same disk: the copy gets only a small part of the time */
+        for (int ms = 0; !urgent && p->hungry > 0 && !p->leaving && ms < 250; ms += 10) Sleep(10);
+        more = send_bytes(p, ci, item, buf, &off, end, step, urgent);
     }
+    InterlockedExchange64(&play->seen, (LONG64)GetTickCount64());
+    InterlockedDecrement(&play->busy);
     VirtualFree(buf, 0, MEM_RELEASE);
+}
+
+/* The bytes that a program reads are on the disk now. They came from this process, so there is nothing to compare. */
+static void on_validate_in(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMETERS *cp) {
+    PlatInstant *p = ci->CallbackContext;
+    CF_OPERATION_INFO oi = { 0 };
+    CF_OPERATION_PARAMETERS op = { 0 };
+    uint32_t item = 0;
+    oi.StructSize = sizeof oi;
+    oi.Type = CF_OPERATION_TYPE_ACK_DATA;
+    oi.ConnectionKey = ci->ConnectionKey;
+    oi.TransferKey = ci->TransferKey;
+    op.ParamSize = CF_SIZE_OF_OP_PARAM(AckData);
+    op.AckData.CompletionStatus = 0;
+    op.AckData.Offset = cp->ValidateData.RequiredFileOffset;
+    op.AckData.Length = cp->ValidateData.RequiredLength;
+    if (by_program(ci) && is_ours(p, ci->FileIdentity, ci->FileIdentityLength, &item)) {
+        const LONGLONG end = op.AckData.Offset.QuadPart + op.AckData.Length.QuadPart;
+        if (p->items[item].size > SLICE) plays(p, item, ci, end);
+    }
+    CfExecute(&oi, &op);
 }
 
 /* ---- the items ------------------------------------------------------------------------------------------------------------ */
@@ -454,7 +619,7 @@ static HRESULT root_register(PlatInstant *p) {
     r.SyncRootIdentityLength = sizeof id;
     pol.StructSize = sizeof pol;
     pol.Hydration.Primary = CF_HYDRATION_POLICY_PROGRESSIVE;
-    pol.Hydration.Modifier = CF_HYDRATION_POLICY_MODIFIER_NONE;
+    pol.Hydration.Modifier = CF_HYDRATION_POLICY_MODIFIER_VALIDATION_REQUIRED;   /* no read before its bytes are on the disk */
     pol.Population.Primary = CF_POPULATION_POLICY_ALWAYS_FULL;
     pol.InSync = CF_INSYNC_POLICY_NONE;
     pol.HardLink = CF_HARDLINK_POLICY_NONE;
@@ -464,8 +629,25 @@ static HRESULT root_register(PlatInstant *p) {
     return hr;
 }
 
+static void ahead_end(PlatInstant *p);
+
+#define CALLBACK_OF(name)                                                                                  \
+    static void CALLBACK name(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMETERS *cp) {              \
+        if (!enter(ci->CallbackContext)) return;                                                           \
+        name##_in(ci, cp);                                                                                 \
+        leave(ci->CallbackContext);                                                                        \
+    }
+CALLBACK_OF(on_fetch)
+CALLBACK_OF(on_validate)
+CALLBACK_OF(on_opened)
+CALLBACK_OF(on_closed)
+
 static HRESULT root_connect(PlatInstant *p) {
-    const CF_CALLBACK_REGISTRATION cb[] = { { CF_CALLBACK_TYPE_FETCH_DATA, on_fetch }, CF_CALLBACK_REGISTRATION_END };
+    const CF_CALLBACK_REGISTRATION cb[] = { { CF_CALLBACK_TYPE_FETCH_DATA, on_fetch }, { CF_CALLBACK_TYPE_VALIDATE_DATA, on_validate },
+                                            { CF_CALLBACK_TYPE_NOTIFY_FILE_OPEN_COMPLETION, on_opened },
+                                            { CF_CALLBACK_TYPE_NOTIFY_FILE_CLOSE_COMPLETION, on_closed },
+                                            CF_CALLBACK_REGISTRATION_END };
+    InterlockedExchange(&p->leaving, STAYS);
     HRESULT hr = CfConnectSyncRoot(p->root, cb, p, CF_CONNECT_FLAG_REQUIRE_PROCESS_INFO | CF_CONNECT_FLAG_REQUIRE_FULL_FILE_PATH,
                                    &p->key);
     p->connected = SUCCEEDED(hr);
@@ -500,8 +682,15 @@ PlatInstant *plat_instant_open(const PlatChar *root, uint64_t id, const PlatInst
     p->root = long_form(root);
     p->error = calloc((size_t)count + 1, sizeof *p->error);
     p->extras = calloc((size_t)count + 1, 1);
+    p->play = calloc((size_t)count + 1, sizeof *p->play);
     p->at = calloc((size_t)count + 1, sizeof *p->at);
-    HRESULT hr = p->root && p->error && p->extras && p->at ? S_OK : E_OUTOFMEMORY;
+    bool events = true;
+    for (int i = 0; i < PLAYS; i++) {
+        p->ahead[i].p = p;
+        p->ahead[i].go = plat_event_new(false, false);
+        events &= p->ahead[i].go != NULL;
+    }
+    HRESULT hr = p->root && p->error && p->extras && p->play && p->at && events ? S_OK : E_OUTOFMEMORY;
     if (SUCCEEDED(hr)) {
         p->dir = CreateFileW(p->root, FILE_READ_ATTRIBUTES, SHARE_ALL, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
         if (p->dir == INVALID_HANDLE_VALUE) hr = HRESULT_FROM_WIN32(GetLastError());
@@ -519,7 +708,7 @@ PlatInstant *plat_instant_open(const PlatChar *root, uint64_t id, const PlatInst
     PlatErr e = err_of(hr);
     /* A new root goes back to what it was: the items that this call made have no bytes, and the end of the registration
      * deletes exactly these. A root that continues keeps its registration, so that nothing is lost. */
-    if (p->connected) CfDisconnectSyncRoot(p->key);
+    if (p->connected) root_disconnect(p);
     p->connected = false;
     if (registered && start == PLAT_INSTANT_NEW) CfUnregisterSyncRoot(p->root);
     plat_instant_close(p);
@@ -581,13 +770,171 @@ static bool complete(HANDLE h, uint64_t size) {
     return (uint64_t)s->OnDiskDataSize.QuadPart >= size;
 }
 
+/* Two handles of an item: ask is overlapped, for hydrate only. look is an ordinary one. */
+typedef struct Hands { HANDLE ask, look; } Hands;
+
+static bool hands_open(Hands *h, const wchar_t *path) {
+    const DWORD access = FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES;
+    h->look = CreateFileW(path, access, SHARE_ALL, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    h->ask = h->look == INVALID_HANDLE_VALUE ? NULL : CreateFileW(path, access, SHARE_ALL, NULL, OPEN_EXISTING,
+                                                                  FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OVERLAPPED, NULL);
+    if (h->look != INVALID_HANDLE_VALUE && h->ask != INVALID_HANDLE_VALUE) return true;
+    const DWORD e = GetLastError();
+    if (h->look != INVALID_HANDLE_VALUE) CloseHandle(h->look);
+    *h = (Hands){ 0 };
+    SetLastError(e);
+    return false;
+}
+static void hands_close(Hands *h) {
+    if (h->ask) CloseHandle(h->ask);
+    if (h->look) CloseHandle(h->look);
+    *h = (Hands){ 0 };
+}
+
+/* Ends each request of the item that waits, with an error. A request can wait for an answer of a helper that is not there
+ * any more, and each later request for the same bytes then waits too. */
+static void end_requests(PlatInstant *p, const Hands *h) {
+    CF_CALLBACK_INFO ci = { 0 };
+    if (!GetFileSizeEx(h->look, &ci.FileSize) || FAILED(CfGetTransferKey(h->look, &ci.TransferKey))) return;
+    ci.ConnectionKey = p->key;
+    transfer(&ci, NULL, 0, ci.FileSize.QuadPart, true);
+    CfReleaseTransferKey(h->look, &ci.TransferKey);
+}
+
+/* Asks Windows for a range of an item, and waits for it. */
+static HRESULT hydrate(PlatInstant *p, uint32_t item, const Hands *h, LONGLONG at, LONGLONG n) {
+    Play *play = &p->play[item];
+    LARGE_INTEGER from, len;
+    OVERLAPPED *ov = calloc(1, sizeof *ov);
+    if (!ov) return E_OUTOFMEMORY;
+    ov->hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!ov->hEvent) { free(ov); return HRESULT_FROM_WIN32(GetLastError()); }
+    from.QuadPart = at;
+    len.QuadPart = n;
+    InterlockedExchange64(&play->seen, (LONG64)GetTickCount64());
+    HRESULT hr = CfHydratePlaceholder(h->ask, from, len, CF_HYDRATE_FLAG_NONE, ov);
+    if (hr == HRESULT_FROM_WIN32(ERROR_IO_PENDING)) {
+        DWORD got = 0;
+        int lost = 0;
+        while (WaitForSingleObject(ov->hEvent, 200) == WAIT_TIMEOUT) {
+            /* Windows can write the result of a cancelled request and not set its event. It can still use the memory: ov stays */
+            if (lost > 1 && HasOverlappedIoCompleted(ov)) return HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED);
+            if (play->busy || GetTickCount64() - (ULONGLONG)play->seen <= LOST_MS) continue;
+            if (!lost++) end_requests(p, h);
+            else CancelIoEx(h->ask, ov);
+        }
+        hr = GetOverlappedResult(h->ask, ov, &got, FALSE) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+    }
+    CloseHandle(ov->hEvent);
+    free(ov);
+    return hr;
+}
+/* The request ended because of another one: the refusal of a scan, the end of a program, or a request that Windows lost. It is
+ * no error of the source or the target. */
+static bool ask_again(HRESULT hr) {
+    return hr == HRESULT_FROM_WIN32(ERROR_CLOUD_FILE_UNSUCCESSFUL) || hr == HRESULT_FROM_WIN32(ERROR_CLOUD_FILE_REQUEST_CANCELED) ||
+           hr == HRESULT_FROM_WIN32(ERROR_CLOUD_FILE_REQUEST_ABORTED) || hr == HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED);
+}
+
+/* The first bytes from *at on that are not on the disk: [*at, *end). False: all are there. */
+static bool next_hole(HANDLE h, LONGLONG *at, LONGLONG *end, LONGLONG size) {
+    while (*at < size) {
+        CF_FILE_RANGE there[2] = { 0 };
+        LARGE_INTEGER from, len;
+        DWORD got = 0;
+        from.QuadPart = *at;
+        len.QuadPart = CF_EOF;
+        *end = size;
+        const HRESULT hr = CfGetPlaceholderRangeInfo(h, CF_PLACEHOLDER_RANGE_INFO_ONDISK, from, len, there, sizeof there, &got);
+        if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_MORE_DATA)) return true;      /* nothing after *at is on the disk */
+        const DWORD n = got / (DWORD)sizeof *there;
+        if (!n) return true;
+        if (there[0].StartingOffset.QuadPart > *at) { *end = min(there[0].StartingOffset.QuadPart, size); return true; }
+        *at = max(*at, there[0].StartingOffset.QuadPart + there[0].Length.QuadPart);
+        if (n > 1 && there[1].StartingOffset.QuadPart > *at) {
+            *end = min(there[1].StartingOffset.QuadPart, size);
+            return *at < size;
+        }
+    }
+    return false;
+}
+
+/* From at to the free page at the end of its block. */
+static LONGLONG to_free_page(LONGLONG at, LONGLONG block, LONGLONG size) {
+    const LONGLONG end = (at / block + 1) * block;
+    return end >= size ? size - at : end - PAGE - at;
+}
+
+/* The bytes that a program needs next. *next: where the last call was. False: it has enough. */
+static bool ahead_step(PlatInstant *p, uint32_t item, const Hands *h, LONGLONG end_of_read, LONGLONG *next) {
+    const LONGLONG size = (LONGLONG)p->items[item].size, at = end_of_read & ~(PAGE - 1);
+    if (at > *next || at + LEAD < *next) *next = at;             /* it goes on, or it went to a different place */
+    if (*next >= size || *next >= at + LEAD) return false;
+    LONGLONG end;
+    if (!next_hole(h->look, next, &end, size)) { *next = size; return false; }
+    if (*next >= at + LEAD) return false;
+    const LONGLONG n = min(end - *next, to_free_page(*next, SLICE, size));
+    if (n > 0) {
+        InterlockedIncrement(&p->hungry);
+        const HRESULT hr = hydrate(p, item, h, *next, n);
+        InterlockedDecrement(&p->hungry);
+        if (FAILED(hr)) return false;
+    }
+    *next += n > 0 ? n : PAGE;
+    return true;
+}
+
+/* All bytes to the disk. One request for the complete file is much faster than slices. But it holds each program that reads or
+ * opens the file until the copy comes to its place, so a video that a program uses gets slices. */
+static HRESULT fill_bytes(PlatInstant *p, uint32_t item, const wchar_t *path) {
+    Play *play = &p->play[item];
+    Hands h;
+    LARGE_INTEGER now;
+    if (!hands_open(&h, path)) return HRESULT_FROM_WIN32(GetLastError());
+    const LONGLONG size = GetFileSizeEx(h.look, &now) ? now.QuadPart : (LONGLONG)p->items[item].size;   /* a program can write */
+    while (InterlockedCompareExchange(&play->owner, COPY, NOBODY) != NOBODY) Sleep(5);
+    HRESULT hr = S_OK;
+    LONGLONG next[PLAYS] = { 0 };
+    int again = 0;
+    bool last = false;                                           /* the last pass gets the free pages */
+    for (LONGLONG at = 0;;) {
+        const bool parts = in_parts(p, item);
+        LONGLONG end;
+        if (!parts) { at = 0; last = true; }
+        for (bool more = parts; more;) {
+            more = false;
+            for (int i = 0; i < PLAYS; i++)
+                if ((uint32_t)p->ahead[i].who == item + 1 && recent(&p->ahead[i].when)) more |= ahead_step(p, item, &h, p->ahead[i].end, &next[i]);
+        }
+        if (!next_hole(h.look, &at, &end, size)) {
+            if (last) break;
+            last = true;
+            at = 0;
+            continue;
+        }
+        LONGLONG n = min(end - at, to_free_page(at, SLICE, size));
+        if (!parts) n = CF_EOF;
+        else if (last) n = min(end - at, SLICE);
+        if (n <= 0 && parts) { at += PAGE; continue; }
+        hr = hydrate(p, item, &h, at, n);
+        if (SUCCEEDED(hr)) {
+            again = parts ? 0 : again + 1;                       /* all bytes, or a program wrote to the file */
+            if (parts) at += n;
+            if (again < 5) continue;
+            break;
+        }
+        if (!ask_again(hr) || p->error[item] || ++again > 500) break;
+        Sleep(10);
+    }
+    InterlockedExchange(&play->owner, NOBODY);
+    hands_close(&h);
+    return hr;
+}
+
 static PlatErr fill_open(PlatInstant *p, uint32_t item, HANDLE h, const wchar_t *path) {
-    const LARGE_INTEGER zero = { 0 };
-    LARGE_INTEGER all;
-    all.QuadPart = CF_EOF;
     copy_extras(p, item, path);
     InterlockedExchange(&p->error[item], 0);
-    HRESULT hr = CfHydratePlaceholder(h, zero, all, CF_HYDRATE_FLAG_NONE, NULL);
+    HRESULT hr = fill_bytes(p, item, path);
     PlatErr e = (PlatErr)InterlockedExchange(&p->error[item], 0);
     if (FAILED(hr)) return e ? e : err_of(hr);
     if (!complete(h, p->items[item].size)) return e ? e : PLAT_ERR_IO_INCOMPLETE;
@@ -603,6 +950,57 @@ static PlatErr fill_open(PlatInstant *p, uint32_t item, HANDLE h, const wchar_t 
         }
     }
     return PLAT_ERR_SUCCESS;
+}
+
+/* The next bytes of a file that a program plays, when the copy does not work on it. The handles stay open for a short time after
+ * the last request, so that their end cancels nothing. */
+static unsigned read_ahead(void *arg) {
+    Ahead *a = arg;
+    PlatInstant *p = a->p;
+    Hands h = { 0 };
+    LONG64 of = 0;
+    LONGLONG next = 0;
+    ULONGLONG used = 0;
+    while (!p->quit) {
+        const LONG64 me = a->who;
+        if (h.ask && (me != of || GetTickCount64() - used > 500)) hands_close(&h);
+        if (me != of) next = 0;
+        of = me;
+        if (!me) { plat_wait(a->go, PLAT_FOREVER); continue; }
+        const uint32_t item = (uint32_t)me - 1;
+        bool more = false;
+        if (!recent(&a->when) || !p->play[item].when) {
+            if (!h.ask) { InterlockedExchange64(&a->who, 0); continue; }
+        } else if (InterlockedCompareExchange(&p->play[item].owner, AHEAD, NOBODY) == NOBODY) {
+            HANDLE is;
+            wchar_t *path;
+            bool ordinary;
+            if (!h.ask && !item_open(p, item, 0, &is, &path, &ordinary)) {
+                if (hands_open(&h, path)) used = GetTickCount64();
+                CloseHandle(is);
+                free(path);
+            }
+            more = h.ask && ahead_step(p, item, &h, a->end, &next);
+            if (more) used = GetTickCount64();
+            InterlockedExchange(&p->play[item].owner, NOBODY);
+        }
+        if (!more) plat_wait(a->go, 20);
+    }
+    hands_close(&h);
+    return 0;
+}
+
+static void ahead_end(PlatInstant *p) {
+    InterlockedExchange(&p->quit, 1);
+    for (int i = 0; i < PLAYS; i++) {
+        Ahead *a = &p->ahead[i];
+        if (!a->started) continue;
+        while (!a->t && a->started == 1) Sleep(1);       /* plays starts it now */
+        plat_event_set(a->go);
+        if (a->t) { plat_thread_join(a->t, PLAT_FOREVER); plat_thread_free(a->t); }
+        a->t = NULL;
+        a->started = 0;
+    }
 }
 
 PlatErr plat_instant_fill(PlatInstant *p, uint32_t item) {
@@ -690,6 +1088,9 @@ int plat_instant_left(PlatInstant *p, uint32_t *out, int cap) {
 /* ---- the end ---------------------------------------------------------------------------------------------------------------------- */
 
 static bool delete_open(HANDLE h) {
+    /* the name goes away now, also when a program has the file open. Else a stop waits for the end of a player */
+    FILE_DISPOSITION_INFO_EX now = { FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS };
+    if (SetFileInformationByHandle(h, FileDispositionInfoEx, &now, sizeof now)) return true;
     FILE_DISPOSITION_INFO d = { TRUE };
     return SetFileInformationByHandle(h, FileDispositionInfo, &d, sizeof d) != 0;
 }
@@ -731,10 +1132,10 @@ PlatErr plat_instant_renew(PlatInstant *p, uint32_t item, const PlatInstantItem 
 
 PlatErr plat_instant_settle(PlatInstant *p) {
     if (plat_instant_left(p, NULL, 0) != 0) return PLAT_ERR_BUSY;
+    ahead_end(p);                                       /* all bytes are there */
     if (p->connected) {
-        HRESULT hr = CfDisconnectSyncRoot(p->key);
+        HRESULT hr = root_disconnect(p);
         if (FAILED(hr)) return err_of(hr);
-        p->connected = false;
     }
     /* no program can take bytes away again, so the walk above is still correct */
     HRESULT hr = CfUnregisterSyncRoot(p->root);
@@ -748,13 +1149,17 @@ PlatErr plat_instant_settle(PlatInstant *p) {
 
 void plat_instant_close(PlatInstant *p) {
     if (!p) return;
-    if (p->connected) CfDisconnectSyncRoot(p->key);
+    ahead_end(p);
+    if (p->connected) root_disconnect(p);               /* no callback runs after this */
+    ahead_end(p);                                       /* a callback can have started a thread */
+    for (int i = 0; i < PLAYS; i++) if (p->ahead[i].go) plat_event_free(p->ahead[i].go);
     if (p->dir != INVALID_HANDLE_VALUE) CloseHandle(p->dir);
     free(p->root);
     free((void *)p->error);
     free((void *)p->extras);
     for (uint32_t i = 0; p->at && i < p->count; i++) free(p->at[i]);
     free(p->at);
+    free(p->play);
     free(p);
 }
 
