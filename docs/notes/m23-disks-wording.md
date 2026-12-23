@@ -173,6 +173,13 @@ A line about a loss tells the drive, its size and the disk, and that there is no
 | `protocol`, after the start | `Conqueror lost the connection to the disk job, so the result isn't known. Look at the disk before you use it.` |
 | `identity`, after the start | `The disk changed or was replaced, so the job stopped. Look at the disk before you use it.` |
 | `check`, after the start | `A check failed, so the job stopped. Look at the disk before you use it.` |
+| `busy`, after the start | `Another app used the disk, so the job stopped. Look at the disk before you use it.` |
+| `locked`, after the start | `The drive is locked, so the job stopped. Look at the disk before you use it.` |
+| `denied`, after the start | `The system didn't allow a change, so the job stopped. Look at the disk before you use it.` |
+| `unsupported`, after the start | `The disk didn't accept a change, so the job stopped. Look at the disk before you use it.` |
+| `io`, after the start | `The disk couldn't read or write some data, so the job stopped. It may be failing, so copy your files from it.` |
+| Other codes, after the start | `The disk job failed. Look at the disk before you use it.` |
+| A clone, at the end of each text after the start | `The disk that you cloned to can be empty now.` |
 
 ### Close the window during a job
 
