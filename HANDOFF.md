@@ -84,7 +84,13 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   Our message to the mount manager probably made the name, so `wd_wake_volumes` sends none now. Both engines skip a name only when its link leads to a
   device that does not exist (`wd_volume_gone`, patch 0023). The list of volumes also has the volumes without a name. The setup writes the new table over
   the old one, so the disk is never without a table.
-- Open: a fifth run on the stick (cases gpt, mbr, backup, allocate). After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
+- **The fifth run on the stick** passed: 119 checks, 0 failed, 14 minutes, with the programs of commit `14cb744`. It did not read the full disk before the
+  tests, because the first run did. The setup in GPT and MBR (12 to 16 seconds), the change of a letter, no letter, the backup with a lock, two
+  restores and the setup at the end are now proved on a removable disk. The disk had one online volume with a name after each setup.
+- In this run, two moves were complete and one stop came in the middle of a move. A second stop came before the first change. No session ended during a move.
+- The resize in MBR passed with the same requests that failed in the first run (`GetSupportedSize`, code 4). No change of the code explains this, so the
+  cause is still not known. If it comes back, the script writes the answer of Windows to its log.
+- Open: a real hard disk, a clone from a removable disk, a pulled cable and a power loss. The label "Experimental" stays.
 - Open: `ConquerorAdmin.exe` can be replaced in a per-user installation (plan, section 11).
 
 ## 2026-12-23, claude, Crash on Home after a folder with groups (branch `disk-manager`)

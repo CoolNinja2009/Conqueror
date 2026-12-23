@@ -277,7 +277,8 @@ Examine these points in the step that needs them.
   the setup, because the helper did not know a blank disk. That is corrected. The third run proved setup, format, names and letters, and
   the exchange of a disk between the plan and the job. The fifth run proved all other operations on virtual disks, with stops, a killed
   engine and a disk that goes away in the middle of a move. Only a format without a drive letter failed (patch 0020, proved by the sixth run). A full NTFS format is not possible on a disk that takes its space when it needs it (a rule of Windows, found by the seventh run). A real disk must give the proof of a full NTFS format. The first run on a real disk (a USB stick) found faults
-  that virtual disks do not show. HANDOFF.md has the list.
+  that virtual disks do not show. HANDOFF.md has the list. The fifth run on that stick proved the corrections (119 checks, 0 failed). A real hard
+  disk, a clone from a removable disk, a pulled cable and a power loss are not tested.
 - **Programs that watch a volume.** Everything (the search program) keeps a read-only handle to each NTFS volume, for all time. Then
   `FSCTL_LOCK_VOLUME` fails, and with it each job on that volume. `format.com /x` and Disk Management dismount such a volume by force.
   The helper does the same (`disks_users.c`), but only when it finds no file, folder or mapped file of the volume in use, no handle that can write,
@@ -287,7 +288,6 @@ Examine these points in the step that needs them.
 - A Windows that starts from a VHDX file: the disk with that file is not marked as a disk of Windows. A job that needs the lock of its
   volume must fail, because the file is open. Nobody tested this. The label and the letter need no lock.
 - A disk behind a RAID controller gets the same rules as other disks, because Windows shows it as one disk. Nobody tested this.
-- "Set up this disk" through the Storage Management API: the exact methods, and the behavior with a USB stick (step 4).
 - Sleep during a job (step 5). `win.rs` has no call that prevents it, so the helper must do this (rule 9).
 - A resize of NTFS and exFAT through UDisks2 on the systems that we support (step 7).
 - The `asr` program for clones on macOS (after step 9).

@@ -966,15 +966,15 @@ Owner request, 2026-12-23. The plan is `docs/plans/m23-games.md`.
 Owner request, 2026-12-23: our own UI, with disk-manage below it on Windows and a strong engine on each other system. The plan is
 `docs/plans/m23-disk-manager.md`. Read its safety rules (section 6) before each step. Never use a real disk in a test
 without a permission of the owner for that disk. The code of the Windows engine, of the daily work and of the large jobs is complete. Its
-test with administrator rights on virtual disks is open.
+tests with administrator rights passed on virtual disks and on one USB stick (2026-12-23). A real hard disk is open.
 
 - [x] `[claude]` **Disk map and health.** Steps 1 and 2: `:disks`, the bars, health. No administrator rights and no write code.
-- [ ] `[claude]` **The Windows engine.** Step 3: the fixed version of disk-manage, two patches, the elevated session, the stub tests.
-- [ ] `[claude]` **Daily work.** Step 4: format, rename, letter, create, delete, resize, and the setup of blank and MBR disks.
-- [ ] `[claude]` **Large jobs.** Steps 5 and 6: more space for a partition, clone, image and restore, with the label "Experimental".
+- [x] `[claude]` **The Windows engine.** Step 3: the fixed version of disk-manage, two patches, the elevated session, the stub tests.
+- [x] `[claude]` **Daily work.** Step 4: format, rename, letter, create, delete, resize, and the setup of blank and MBR disks.
+- [x] `[claude]` **Large jobs.** Steps 5 and 6: more space for a partition, clone, image and restore, with the label "Experimental".
 - [x] `[claude]` **Linux.** Steps 7 and 8: UDisks2, `partclone`, and a trial of the move engine (tested on virtual disks only).
 - [ ] `[claude]` **macOS.** Step 9: `diskutil`. It waits for the end of the hold of the port.
-- [ ] `[claude]` **Checks on real hardware.** A spare SSD and a USB stick from the owner (section 10).
+- [ ] `[claude]` **Checks on real hardware.** The USB stick is done. Open: a hard disk, a clone from a stick, a pulled cable and a power loss (section 10).
 
 ### Milestone 24: Disk suite
 
