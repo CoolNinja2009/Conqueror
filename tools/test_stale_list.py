@@ -1,10 +1,14 @@
-"""Regression test: a menu on Home after a folder with groups or a filter must not read the old list.
+"""Regression test: the app must not read the old list or the old tab after the user leaves a folder or closes a tab.
 
     python tools/test_stale_list.py <Conqueror.exe> [--keep]
 
 The view of a tab (its groups, filter or order) holds positions in the list of the folder. Home has no list.
 Before the correction, the view stayed after the tab went to Home, and a right-click on a sidebar folder read an
 item that was not there (access violation in first_selected, src/ui_context.c).
+
+A command in the address bar of Liquid runs while the frame draws the tab. Before the correction, ":tab close" released
+the tab at once, and the rest of the frame read it. The debug heap of Windows writes over released memory, so the fault
+shows in about half of the runs. Thus this case runs many times.
 
 The program runs on its own hidden desktop with its own state folder, so no window and no error dialog shows.
 Each case is one run with played input. A case passes when the program ends with code 0 and the menu is open in its
@@ -98,12 +102,15 @@ def typed(frame, text):
 
 SIDE = (90, 320)   # Desktop, the first pinned folder of the sidebar, in the Normal look
 CASES = {
-    # name: (the steps in the folder, right-click on Home)
+    # name: (the steps in the folder, right-click on Home). They run in the Normal look
     'Home without a menu': ([], False),
     'no groups, menu': ([], True),
     'groups by type, no menu': (typed(400, ':group type'), False),
     'groups by type, menu': (typed(400, ':group type'), True),
 }
+
+
+CLOSES = 12   # runs of ":tab close" in Liquid
 
 
 def main():
@@ -133,8 +140,17 @@ def main():
         code, crash = run(exe, [folder], env, name, 90)
         return title, menu, code, crash, shot
 
+    def close(i):
+        state = os.path.join(root, f'close{i}')
+        os.mkdir(state)
+        env = {'CONQUEROR_STATE_DIR': state, 'CONQUEROR_NET_SHEET': 'none', 'CONQUEROR_APPEARANCE': 'liquid dark',
+               'BARE_EVENTS': '; '.join(typed(400, ':tab new') + typed(800, ':tab close')),
+               'BARE_CAPTURE': os.path.join(state, 'a.bmp'), 'BARE_CAPTURE_FRAMES': '1100'}
+        return run(exe, [folder], env, name, 90)[0]
+
     with ThreadPoolExecutor(4) as pool:
         results = list(pool.map(case, enumerate(CASES.items())))
+        closes = list(pool.map(close, range(CLOSES)))
     bad, plain = 0, results[0][4]
     for title, menu, code, crash, shot in results:
         why = 'did not stop' if code is None else f'exit 0x{code:08X}'
@@ -147,6 +163,9 @@ def main():
             why += f', menu {"open" if ok else "NOT open"} ({part:.1%} of the picture)'
         bad += not ok
         print(f'{"ok  " if ok else "FAIL"} {title}: {why}')
+    good = closes.count(0)
+    bad += good != CLOSES
+    print(f'{"ok  " if good == CLOSES else "FAIL"} tab close in Liquid: {good} of {CLOSES} runs ended correctly')
     if '--keep' in sys.argv:
         print('kept:', root)
     else:

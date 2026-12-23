@@ -140,8 +140,31 @@ void app_new_tab(LocKind kind, const wchar_t *path, bool activate) {
 
 }
 
+/* The tabs that closed in this frame. A command in the address bar or the dock can close a tab while the frame draws it,
+ * so the memory goes before the next frame (closed_tabs_free). */
+static Tab **gone;
+static int gone_count, gone_cap;
+
+static void closed_tabs_free(void) {
+    for (int i = 0; i < gone_count; i++) tab_free(gone[i]);
+    gone_count = 0;
+}
+
+static void tab_free_later(Tab *t) {
+    if (!t) return;
+    if (gone_count == gone_cap) {
+        int cap = gone_cap ? gone_cap * 2 : 16;
+        Tab **g = realloc(gone, sizeof *g * (size_t)cap);
+        if (!g) return;   /* no memory: the tab stays, which is safe */
+        gone = g;
+        gone_cap = cap;
+    }
+    gone[gone_count++] = t;
+    app_wake();
+}
+
 static void remove_tab(int i) {
-    tab_free(app.tabs[i]);
+    tab_free_later(app.tabs[i]);
     memmove(app.tabs + i, app.tabs + i + 1, sizeof(Tab *) * (size_t)(app.tab_count - i - 1));
     app.tab_count--;
     if (app.tab_count == 0) { app_new_tab(LOC_HOME, NULL, true); return; }
@@ -171,7 +194,7 @@ void app_replace_tabs(Tab *const *tabs, int n, int active) {
     if (app.split && app.pane2) {
         app.split = false;
         app.pane = 0;
-        tab_free(app.pane2);
+        tab_free_later(app.pane2);
         app.pane2 = NULL;
     }
     for (int i = app.tab_count - 1; i >= 0; i--) {
@@ -182,7 +205,7 @@ void app_replace_tabs(Tab *const *tabs, int n, int active) {
         }
         tab_capture(app.tabs[i], &app.closed[app.closed_count]);
         if (app.closed[app.closed_count].count) app.closed_count++;
-        tab_free(app.tabs[i]);
+        tab_free_later(app.tabs[i]);
         app.tabs[i] = NULL;
     }
     app.tab_count = 0;
@@ -853,6 +876,7 @@ static void update_title(void) {
 
 static void frame(void) {
     look_apply_pending();
+    closed_tabs_free();
     move_tab_update();
     static uint32_t index_revision;
     uint32_t current_index = catalog_revision();
@@ -1140,6 +1164,7 @@ int main(void) {
     plat_event_free(tab_arrival_event);
     for (int i = 0; i < app.tab_count; i++) tab_free(app.tabs[i]);
     if (app.pane2) tab_free(app.pane2);
+    closed_tabs_free();
     for (int i = 0; i < app.closed_count; i++) tabstate_free(&app.closed[i]);
 
     settings_save();

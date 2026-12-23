@@ -15,8 +15,11 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Changed: `close_listing` also removes the view. New test `tools/test_stale_list.py <Conqueror.exe>`.
 - Checked: the test crashes without the change (`ui_cmd_context`) and passes with it. The full `ctest` run had 78 of 79 passes. `edsearch`
   failed in the parallel run and passed 3 of 3 times alone. Its cause is not known.
-- Open: a second crash, not corrected here. In Liquid, `:split` that closes a split view crashes: `folder_panel` reads `split` before
-  `ui_header()`, the command there frees `app.pane2`, and `panes()` draws it. The session of the profile panel has the details.
+- A second crash of the same type: in Liquid, `:tab close` released the tab while the frame still drew it. `remove_tab` and
+  `app_replace_tabs` (`src/main.c`) now put the tab in a list, and `closed_tabs_free` releases it before the next frame. With the debug
+  heap, 0 of 12 runs ended correctly before the change, and 12 of 12 after it.
+- A third one, `:split` that closes a split view, is corrected in a98c5a2 (branch `claude/determined-franklin-c7b9fe`), not here.
+- Open: the two branches both change `src/main.c`, `CMakeLists.txt`, `cmake/linux.cmake` and this file. Expect conflicts at the merge.
 
 ## 2026-12-23, claude, Milestone 23: plan of the disk manager
 - Changed: `docs/plans/m23-disk-manager.md` (new) and its tasks in TASKS.md. No code.
