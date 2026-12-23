@@ -944,7 +944,9 @@ Owner request, 2026-12-23: the profile "Student or office" needs a content searc
 - [x] `[claude]` **Text in PDF, Office and OpenDocument files.** The text mode of `ConquerorDoc`, the search of documents, the
   text cache, the switches in Settings > Search, the clear row, the tests and the measurement.
 - [x] `[claude]` **Linux.** The build and `test_docsearch` pass in the Arch VM, with the memory limit (`RLIMIT_DATA`).
-- [ ] `[claude]` **Dates in sheets.** A date is a number in the file, so a search for the date on the screen finds nothing.
+- [x] `[claude]` **Dates in sheets.** A date is a number in the file, so a search for the date on the screen finds nothing.
+  (2026-12-23: done for XLSX. The names of months and days are English, so a sheet that shows them in another language
+  still needs the English name. Tested with made workbooks, not with a file of Excel.)
 
 ### Milestone 23: Home blocks and the media library
 
