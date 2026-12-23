@@ -486,6 +486,185 @@ TEST(engine_jobs) {
     CHECK(!strcmp(wd_code_of("something"), "engine"));
 }
 
+/* ---- move, split, merge, cluster, convert, convert_fs, repair ---- */
+
+#define P_HEAD(op) "{\"event\":\"plan\",\"op\":\"" op "\",\"disk\":907,"
+#define P_TAIL "\"checks\":[],\"apply\":false,\"target\":" E_SAME "}"
+#define P_PART "\"partition\":1,\"part_id\":\"" G_PART1 "\",\"start\":1048576,\"length\":1073741824,"
+#define P_MOVE(to) "{\"event\":\"plan\",\"disk\":907,\"partition\":1,\"part_id\":\"" G_PART1 "\",\"from\":1048576,\"to\":" to ",\"length\":1073741824," P_TAIL
+#define P_SPLIT(name) P_HEAD("split") "\"steps\":[{\"n\":1,\"kind\":\"resize\",\"partition\":1,\"part_id\":\"" G_PART1 "\",\"new_length\":536870912}," \
+    "{\"n\":2,\"kind\":\"create\",\"partition\":null,\"part_id\":\"x\",\"start\":537919488,\"length\":536870912,\"label\":\"P\",\"letter\":null}," \
+    "{\"n\":3,\"kind\":\"move\",\"partition\":1,\"src\":\"" name "\",\"to_partition\":null,\"dst\":\"" name "\"}],\"files\":12,\"bytes\":3456,\"problems\":[]," P_TAIL
+#define P_MERGE(b) P_HEAD("merge") "\"steps\":[{\"n\":1,\"kind\":\"move\",\"partition\":" b ",\"src\":\"\",\"to_partition\":1,\"dst\":\"_merged_2\"}," \
+    "{\"n\":2,\"kind\":\"delete\",\"partition\":" b "},{\"n\":3,\"kind\":\"resize\",\"partition\":1,\"part_id\":\"" G_PART1 "\",\"new_length\":3220176896}]," \
+    "\"files\":2,\"bytes\":3,\"problems\":[]," P_TAIL
+#define RC_STEPS "\"steps\":[{\"n\":1,\"kind\":\"stage\",\"partition\":1},{\"n\":2,\"kind\":\"format\",\"partition\":1},{\"n\":3,\"kind\":\"restore\",\"partition\":1}],\"files\":1,\"bytes\":2,"
+#define P_CLUSTER(size, stage) P_HEAD("recluster") "\"partition\":1,\"stage\":\"" stage "\",\"cluster_from\":4096,\"cluster_to\":" size "," RC_STEPS P_TAIL
+#define P_FAT(stage, loss) P_HEAD("fsconvert") "\"to\":\"fat32\",\"partition\":1,\"stage\":\"" stage "\"," RC_STEPS "\"losses\":[],\"accept_loss\":" loss "," P_TAIL
+#define P_NTFS P_HEAD("fsconvert") P_PART "\"to\":\"ntfs\"," P_TAIL
+#define P_CONVERT(to) P_HEAD("convert") "\"from\":\"gpt\",\"to\":\"" to "\",\"already\":false,\"parts\":[],\"dropped\":[{\"number\":3,\"start\":4194304,\"length\":16777216}]," P_TAIL
+#define P_CHECK P_HEAD("check") P_PART "\"surface\":false,\"repair\":true," P_TAIL
+#define E_CHECK(code, text) "{\"event\":\"check\",\"target\":\"E:\",\"repair\":true,\"code\":" code ",\"verdict\":\"x\",\"seconds\":1,\"summary\":[\"" text "\"]}"
+#define DRY "{\"event\":\"dry_run\"}"
+
+#define A_MOVE "," PART1 ",\"args\":{\"offset\":3148873728}"
+#define A_MOVE_1M "," PART1 ",\"args\":{\"offset\":2097152}"
+#define A_SPLIT "," PART1 ",\"args\":{\"folders\":[\"Photos\"],\"label\":\"P\",\"letter\":\"auto\"}"
+#define A_MERGE "," PART1 ",\"args\":{\"from\":2}"
+#define A_CLUSTER "," PART1 ",\"args\":{\"size\":65536,\"stage\":\"F:\\\\Stage\"}"
+#define A_CONVERT ",\"args\":{\"style\":\"mbr\"}"
+#define A_FAT "," PART1 ",\"args\":{\"fs\":\"fat32\",\"stage\":\"F:\\\\Stage\",\"accept_loss\":true}"
+#define A_NTFS "," PART1 ",\"args\":{\"fs\":\"ntfs\"}"
+#define A_REPAIR "," PART1 ",\"args\":{}"
+
+TEST(new_requests) {
+    WdReq r;
+    CHECK(req_ok(PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"\",\"full\":false,\"cluster\":65536}"), &r) && r.cluster == 65536);
+    CHECK(req_ok(PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"\",\"full\":false,\"cluster\":0}"), &r) && r.cluster == 0);
+    CHECK(req_ok(PLAN("move", A_MOVE), &r) && r.op == DISK_OP_MOVE && r.offset == 3148873728ull);
+    CHECK(req_ok(PLAN("split", "," PART1 ",\"args\":{\"folders\":[\"A b\",\"\xc3\xa9\"],\"label\":\"\",\"letter\":\"K\"}"), &r) && r.n_folders == 2 && !strcmp(r.folders[0], "A b") &&
+          !strcmp(r.folders[1], "\xc3\xa9") && !strcmp(r.letter, "K"));
+    CHECK(req_ok(PLAN("merge", A_MERGE), &r) && r.from == 2);
+    CHECK(req_ok(PLAN("cluster", A_CLUSTER), &r) && r.cluster == 65536 && !strcmp(r.stage, "F:\\Stage"));
+    CHECK(req_ok(PLAN("convert", A_CONVERT), &r) && !r.has_part && r.style == DISK_MBR);
+    CHECK(req_ok(PLAN("convert_fs", A_FAT), &r) && r.accept_loss && !strcmp(r.fs, "fat32") && !strcmp(r.stage, "F:\\Stage"));
+    CHECK(req_ok(PLAN("convert_fs", A_NTFS), &r) && !r.accept_loss && !r.stage[0]);
+    CHECK(req_ok(PLAN("repair", A_REPAIR), &r) && r.op == DISK_OP_REPAIR);
+
+    BAD(PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"\",\"full\":false,\"cluster\":3000}"));
+    BAD(PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"\",\"full\":false,\"cluster\":131072}"));
+    BAD(PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"\",\"cluster\":4096}"));                /* full stays necessary */
+    BAD(PLAN("move", "," PART1 ",\"args\":{}"));
+    BAD(PLAN("move", ",\"args\":{\"offset\":3148873728}"));
+    BAD(PLAN("move", "," PART1 ",\"args\":{\"offset\":3148873728,\"to\":1}"));
+#define NAMES(list) PLAN("split", "," PART1 ",\"args\":{\"folders\":" list ",\"label\":\"\",\"letter\":\"auto\"}")
+    BAD(NAMES("[]"));
+    BAD(NAMES("\"Photos\""));
+    BAD(NAMES("[1]"));
+    BAD(NAMES("[\"--force-system\"]"));
+    BAD(NAMES("[\"..\"]"));
+    BAD(NAMES("[\"C:\\\\Users\"]"));
+    BAD(NAMES("[\"a\\u0000b\"]"));
+    BAD(NAMES("[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\",\"j\",\"k\",\"l\",\"m\",\"n\",\"o\",\"p\",\"q\"]"));
+    BAD(PLAN("split", "," PART1 ",\"args\":{\"folders\":[\"a\"],\"label\":\"--apply\",\"letter\":\"auto\"}"));
+    BAD(PLAN("split", "," PART1 ",\"args\":{\"folders\":[\"a\"],\"label\":\"\",\"letter\":\"k\"}"));
+    BAD(PLAN("merge", "," PART1 ",\"args\":{\"from\":1}"));
+    BAD(PLAN("merge", "," PART1 ",\"args\":{\"from\":0}"));
+    BAD(PLAN("cluster", "," PART1 ",\"args\":{\"size\":0,\"stage\":\"F:\\\\Stage\"}"));
+    BAD(PLAN("cluster", "," PART1 ",\"args\":{\"size\":4096}"));
+    BAD(PLAN("cluster", "," PART1 ",\"args\":{\"size\":4096,\"stage\":\"Stage\"}"));
+    BAD(PLAN("cluster", "," PART1 ",\"args\":{\"size\":4096,\"stage\":\"\\\\\\\\server\\\\x\\\\y\"}"));
+    BAD(PLAN("cluster", "," PART1 ",\"args\":{\"size\":4096,\"stage\":\"F:\\\\a\\\\..\\\\b\"}"));
+    BAD(PLAN("convert", ",\"args\":{\"style\":\"raw\"}"));
+    BAD(PLAN("convert", "," PART1 ",\"args\":{\"style\":\"mbr\"}"));
+    BAD(PLAN("convert_fs", "," PART1 ",\"args\":{\"fs\":\"exfat\"}"));
+    BAD(PLAN("convert_fs", "," PART1 ",\"args\":{\"fs\":\"fat32\"}"));
+    BAD(PLAN("convert_fs", "," PART1 ",\"args\":{\"fs\":\"ntfs\",\"accept_loss\":true}"));
+    BAD(PLAN("convert_fs", "," PART1 ",\"args\":{\"fs\":\"fat32\",\"stage\":\"F:\\\\Stage\",\"accept_loss\":1}"));
+    BAD(PLAN("repair", ",\"args\":{}"));
+    BAD(PLAN("repair", "," PART1 ",\"args\":{\"surface\":true}"));
+}
+
+TEST(new_command_lines) {
+    static WdId id;
+    CHECK(make_id(&id, gpt()));
+#define DRY_IS(op, args, want) do { const char *c = command(PLAN(op, args), false, &id, NULL, false, false, false); CHECK(!strcmp(c, EXE want)); if (strcmp(c, EXE want)) printf("  %s\n", c); } while (0)
+#define RUN_IS(op, args, want, journal) do { const char *c = command(PLAN(op, args), true, &id, NULL, false, false, false); \
+        CHECK(!strcmp(c, EXE want journal APPLY)); if (strcmp(c, EXE want journal APPLY)) printf("  %s\n", c); } while (0)
+    RUN_IS("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"x\",\"full\":true,\"cluster\":65536}", "format 907 2 --fs ntfs --label x --full --cluster 65536 --json", "");
+    DRY_IS("move", A_MOVE, "move 907 1 --to 3148873728 --json" JOURNAL);
+    RUN_IS("move", A_MOVE, "move 907 1 --to 3148873728 --json", JOURNAL);
+    RUN_IS("split", A_SPLIT, "split 907 1 --dir Photos --label P --json", JOURNAL);
+    RUN_IS("split", "," PART1 ",\"args\":{\"folders\":[\"My photos\",\"-b\"],\"label\":\"\",\"letter\":\"none\"}", "split 907 1 --dir \"My photos\" --dir -b --label \"\" --no-letter --json", JOURNAL);
+    RUN_IS("split", "," PART1 ",\"args\":{\"folders\":[\"a\"],\"label\":\"\",\"letter\":\"K\"}", "split 907 1 --dir a --label \"\" --letter K --json", JOURNAL);
+    RUN_IS("merge", A_MERGE, "merge 907 1 2 --json", JOURNAL);
+    RUN_IS("cluster", A_CLUSTER, "recluster 907 1 --cluster 65536 --stage F:\\Stage --json", JOURNAL);
+    RUN_IS("convert", A_CONVERT, "convert 907 --to mbr --json", "");
+    RUN_IS("convert_fs", A_NTFS, "fsconvert 907 1 --to ntfs --json", "");
+    RUN_IS("convert_fs", A_FAT, "fsconvert 907 1 --to fat32 --stage F:\\Stage --accept-loss --json", JOURNAL);
+    RUN_IS("repair", A_REPAIR, "check 907 1 --repair --json", "");
+    /* the system disk gets its switch only for the change to GPT */
+    CHECK(strstr(command(PLAN("convert", ",\"args\":{\"style\":\"gpt\"}"), true, &id, NULL, true, false, false), "--allow-system-disk"));
+    static const char *const no[] = { PLAN("convert", A_CONVERT), PLAN("move", A_MOVE), PLAN("split", A_SPLIT), PLAN("merge", A_MERGE), PLAN("cluster", A_CLUSTER), PLAN("convert_fs", A_NTFS),
+                                      PLAN("convert_fs", A_FAT), PLAN("repair", A_REPAIR) };
+    for (int i = 0; i < 8; i++) {
+        const char *c = command(no[i], true, &id, NULL, true, true, true);
+        CHECK(c[0] && !strstr(c, "--allow-system-disk") && !strstr(c, "force"));
+    }
+}
+
+/* The plan of the engine must be the plan of the request, for each new job. */
+TEST(new_engine_plans) {
+    WdRun r;
+#define GOOD(op, args, line, steps_n) do { r = run_of(PLAN(op, args), LINES(line, DRY), true); CHECK(r.has_plan && r.has_dry_run && !r.error.code && r.n_steps == steps_n); \
+        if (r.error.code) printf("  %s: %s\n", r.error.code, r.error.text); } while (0)
+#define WRONG(op, args, line) do { r = run_of(PLAN(op, args), LINES(line, DRY), true); CHECK(r.error.code && !strcmp(r.error.code, "engine")); wd_run_free(&r); } while (0)
+    GOOD("move", A_MOVE_1M, P_MOVE("2097152"), 1);
+    CHECK(!strcmp(r.steps.s, "{\"n\":1,\"kind\":\"move\",\"partition\":1,\"from\":1048576,\"to\":2097152,\"length\":1073741824}"));
+    wd_run_free(&r);
+    WRONG("move", A_MOVE_1M, P_MOVE("3145728"));
+    WRONG("move", A_MOVE_1M, P_NTFS);
+    GOOD("split", A_SPLIT, P_SPLIT("Photos"), 3);
+    CHECK(r.files == 12 && r.bytes == 3456 && strstr(r.steps.s, "\"kind\":\"resize\",\"partition\":1,\"from\":1073741824,\"to\":536870912,\"length\":536870912}"));
+    CHECK(strstr(r.steps.s, "\"kind\":\"create\",\"partition\":0,\"from\":537919488,\"to\":537919488,\"length\":536870912}") && strstr(r.steps.s, "\"kind\":\"files\",\"partition\":1,"));
+    wd_run_free(&r);
+    WRONG("split", A_SPLIT, P_SPLIT("Music"));
+    WRONG("split", A_SPLIT, P_MERGE("2"));
+    WRONG("split", A_SPLIT, P_MOVE("2097152"));
+    GOOD("merge", A_MERGE, P_MERGE("2"), 3);
+    CHECK(strstr(r.steps.s, "\"kind\":\"files\",\"partition\":2,") && strstr(r.steps.s, "\"kind\":\"delete\",\"partition\":2,"));
+    wd_run_free(&r);
+    WRONG("merge", A_MERGE, P_MERGE("3"));
+    GOOD("cluster", A_CLUSTER, P_CLUSTER("65536", "F:\\\\Stage"), 3);
+    CHECK(strstr(r.steps.s, "\"kind\":\"stage\"") && strstr(r.steps.s, "\"kind\":\"restore\""));
+    wd_run_free(&r);
+    WRONG("cluster", A_CLUSTER, P_CLUSTER("4096", "F:\\\\Stage"));
+    WRONG("cluster", A_CLUSTER, P_CLUSTER("65536", "F:\\\\Other"));
+    WRONG("cluster", A_CLUSTER, P_FAT("F:\\\\Stage", "true"));
+    GOOD("convert", A_CONVERT, P_CONVERT("mbr"), 2);
+    CHECK(strstr(r.steps.s, "\"kind\":\"delete\",\"partition\":3,\"from\":4194304,\"to\":4194304,\"length\":16777216}") && strstr(r.steps.s, "\"kind\":\"convert\",\"partition\":0,"));
+    wd_run_free(&r);
+    WRONG("convert", A_CONVERT, P_CONVERT("gpt"));
+    GOOD("convert_fs", A_FAT, P_FAT("F:\\\\Stage", "true"), 3);
+    wd_run_free(&r);
+    WRONG("convert_fs", A_FAT, P_FAT("F:\\\\Stage", "false"));                        /* files would go away without the consent, or the reverse */
+    WRONG("convert_fs", A_FAT, P_NTFS);
+    GOOD("convert_fs", A_NTFS, P_NTFS, 1);
+    wd_run_free(&r);
+    WRONG("convert_fs", A_NTFS, P_FAT("F:\\\\Stage", "false"));
+    GOOD("repair", A_REPAIR, P_CHECK, 1);
+    wd_run_free(&r);
+    WRONG("repair", A_REPAIR, P_NTFS);
+    /* another disk */
+    r = run_of(PLAN("repair", A_REPAIR), LINES(P_HEAD("check") P_PART "\"surface\":false,\"repair\":true,\"checks\":[],\"target\":" E_TARGET("SN9", "4294967296", "1048576") "}"), true);
+    CHECK(r.error.code && !strcmp(r.error.code, "identity"));
+    wd_run_free(&r);
+}
+
+/* The engine ends a repair with the code of chkdsk. */
+TEST(the_end_of_a_repair) {
+    static const struct { const char *line; uint32_t code; bool good; } ends[] = {
+        { E_CHECK("0", "ok"), 0, true }, { E_CHECK("1", "fixed"), 1, true }, { E_CHECK("2", "later"), 2, true }, { E_CHECK("3", "no"), 3, false },
+        { E_CHECK("50", "no"), 50, false }, { E_CHECK("0", "ok"), 1, false }, { "{\"event\":\"vss\"}", 0, false }, { E_CHECK("null", "?"), 0, false },
+    };
+    for (int i = 0; i < (int)(sizeof ends / sizeof *ends); i++) {
+        WdRun r = { .op = DISK_OP_REPAIR, .id = 5 };
+        CHECK(!line_of(&r, ends[i].line)[0]);
+        line_of(&r, "{\"event\":\"done\",\"seconds\":2}");
+        const char *e = end_of(&r, ends[i].code);
+        CHECK(strstr(e, ends[i].good ? "\"event\":\"done\"" : "\"event\":\"error\"") != NULL);
+        if (!strstr(e, ends[i].good ? "\"event\":\"done\"" : "\"event\":\"error\"")) printf("  %d: %s\n", i, e);
+    }
+    WdRun r = { .op = DISK_OP_REPAIR, .id = 5 };
+    line_of(&r, E_CHECK("0", "ok"));
+    CHECK(strstr(end_of(&r, 0), "\"event\":\"error\""));                             /* no `done`: no success */
+    r = (WdRun) { .op = DISK_OP_FORMAT, .id = 5 };
+    line_of(&r, "{\"event\":\"done\",\"seconds\":2}");
+    CHECK(strstr(end_of(&r, 1), "\"event\":\"error\""));                             /* only a repair has these codes */
+    r = (WdRun) { .op = DISK_OP_SPLIT, .id = 5 };
+    CHECK(strstr(line_of(&r, "{\"event\":\"progress\",\"step\":3,\"files\":1,\"files_total\":9,\"done\":5,\"total\":10,\"rate\":7}"), "\"phase\":\"files\""));
+}
+
 /* ---- journal, tables, health ---------------------------------------------------------------------------------------- */
 
 TEST(journals) {
@@ -494,7 +673,16 @@ TEST(journals) {
     CHECK(wd_journal_parse(move, &j) && j.kind == WD_JOURNAL_MOVE && j.disk == 5 && j.done == 250 && j.total == 1000 && !strcmp(j.guid, G_DISK));
     const char *alloc = "kind=alloc\r\ndisk=5\r\ndisk_guid=" G_DISK "\r\nsize=1\r\ndone=1\r\nsteps=3\r\ns0=x\r\nend\n";
     CHECK(wd_journal_parse(alloc, &j) && j.kind == WD_JOURNAL_ALLOC && j.done == 1 && j.total == 3);
-    CHECK(wd_journal_parse("kind=merge\ndisk=5\ndisk_guid=" G_DISK "\ndone=1\n", &j) && j.kind == WD_JOURNAL_OTHER);
+    CHECK(wd_journal_parse("kind=other\ndisk=5\ndisk_guid=" G_DISK "\ndone=1\n", &j) && j.kind == WD_JOURNAL_OTHER);
+    static const struct { const char *kind; WdJournalKind k; DiskOp op; } files[] = { { "split", WD_JOURNAL_FILES, DISK_OP_SPLIT }, { "merge", WD_JOURNAL_FILES, DISK_OP_MERGE },
+        { "recluster", WD_JOURNAL_STAGE, DISK_OP_CLUSTER }, { "fsconvert", WD_JOURNAL_STAGE, DISK_OP_CONVERT_FS } };
+    for (int i = 0; i < 4; i++) {
+        char b[300];
+        snprintf(b, sizeof b, "kind=%s\ndisk=5\ndisk_guid=" G_DISK "\ndone=1\nsteps=3\ns0=x:\nend\n", files[i].kind);
+        CHECK(wd_journal_parse(b, &j) && j.kind == files[i].k && j.op == files[i].op && j.done == 1 && j.total == 3);
+        b[strlen(b) - 4] = 0;                        /* without its end */
+        CHECK(!wd_journal_parse(b, &j) && !wd_journal_renumber(b, 12));
+    }
     CHECK(!wd_journal_parse("", &j) && !wd_journal_parse("disk=5\n", &j) && !wd_journal_parse("disk=-5\ndisk_guid=" G_DISK "\ndone=0\nlength=1\n", &j));
     char *t = wd_journal_renumber(move, 12);
     CHECK(t && !strncmp(t, "disk=12\ndisk_guid=", 18) && !strcmp(t + 7, move + 6));
@@ -1596,6 +1784,188 @@ static bool output_of(const wchar_t *exe, wchar_t *cmd, char *out, DWORD cap) {
     return true;
 }
 
+#ifdef CONQUEROR_DEV_TOOLS
+#define STAGE_DISK "{\"number\":908,\"serial\":\"SN2\",\"model\":\"Test Disk\",\"size\":8589934592,\"sector\":512,\"guid\":\"99999999-2222-3333-4444-555555555555\",\"style\":\"gpt\",\"bus\":\"usb\"," \
+    "\"parts\":[{\"number\":1,\"start\":1048576,\"length\":1073741824,\"guid\":\"aaaaaaaa-0000-0000-0000-000000000009\",\"type\":\"" G_DATA "\",\"fs\":\"NTFS\",\"mount\":\"F:\"}]}"
+#define FOLDERS(files) "\"folders\":[{\"disk\":907,\"part\":1,\"path\":\"Photos\"},{\"disk\":908,\"part\":1,\"path\":\"F:\\\\Stage\",\"files\":" files "}," \
+    "{\"disk\":907,\"part\":2,\"path\":\"G:\\\\Stage\"}]"
+#define F_JOBS(files) "{\"disks\":[" F_GPT("SN1", "false") "," STAGE_DISK "," F_MBR("0x07") "]," FOLDERS(files) "}"
+#define OTHER_GUID "77777777-2222-3333-4444-555555555555"
+#define JOB_JOURNAL(kind, guid) "kind=" kind "\ndisk=5\ndisk_guid=" guid "\ndone=1\nsteps=2\ns0=a:b\ns1=c:d\nend\n"
+#define GO(id, plan) ask("{\"v\":1,\"id\":" id ",\"req\":\"apply\",\"plan\":" plan "}", atoi(id))
+
+/* Each new job from its request to its end, with a program in the place of the engine. */
+TEST(session_new_jobs) {
+    if (!begin()) return;
+    CHECK(has(got, "\"move\",\"split\",\"merge\",\"cluster\",\"convert\",\"convert_fs\",\"repair\""));
+    static const struct { const char *op, *args, *plan, *call; bool loses; } jobs[] = {
+        { "move", A_MOVE_1M, P_MOVE("2097152"), "[move] [907] [1] [--to] [2097152] [--json] [--journal]", false },
+        { "merge", A_MERGE, P_MERGE("2"), "[merge] [907] [1] [2] [--json] [--journal]", false },
+        { "cluster", A_CLUSTER, P_CLUSTER("65536", "F:\\\\Stage"), "[recluster] [907] [1] [--cluster] [65536] [--stage] [F:\\Stage] [--json] [--journal]", false },
+        { "convert", A_CONVERT, P_CONVERT("mbr"), "[convert] [907] [--to] [mbr] [--json]", false },
+        { "convert_fs", A_FAT, P_FAT("F:\\\\Stage", "true"), "[fsconvert] [907] [1] [--to] [fat32] [--stage] [F:\\Stage] [--accept-loss] [--json] [--journal]", true },
+    };
+    int plan = 0;
+    for (int i = 0; i < 5; i++) {
+        char b[3000];
+        put(L"disks.json", F_JOBS("0"));
+        snprintf(b, sizeof b, "%s\n" DRY "\n", jobs[i].plan);
+        put(L"plan.txt", b);
+        put(L"apply.txt", "{\"event\":\"step\",\"n\":1,\"of\":3,\"kind\":\"move\",\"state\":\"start\"}\n{\"event\":\"progress\",\"step\":1,\"done\":1,\"total\":2,\"rate\":3}\n@wait\n{\"event\":\"stopped\",\"resumable\":true}\n@exit 98\n");
+        remove_file(L"calls.log");
+        int id = 100 + i * 10;
+        snprintf(b, sizeof b, "{\"v\":1,\"id\":%d,\"req\":\"plan\",\"op\":\"%s\"," DISK "%s}", id, jobs[i].op, jobs[i].args);
+        CHECK(has(ask(b, id), "\"can_apply\":true") && has(got, jobs[i].loses ? "\"loses_data\":true" : "\"loses_data\":false"));
+        snprintf(b, sizeof b, "\"op\":\"%s\"", jobs[i].op);
+        CHECK(has(got, b));
+        plan++;
+        CHECK(has(text_file(L"calls.log"), jobs[i].call) && !strstr(text_file(L"calls.log"), "--apply"));
+        /* the apply, and a stop at a safe place */
+        snprintf(b, sizeof b, "{\"v\":1,\"id\":%d,\"req\":\"apply\",\"plan\":%d}", id + 1, plan);
+        CHECK(has(ask(b, id + 1), "\"event\":\"progress\""));
+        CHECK(has(text_file(L"calls.log"), "[--apply] [--yes] [--stdin-stop]") && has(text_file(L"calls.log"), "[--expect-device] [" EXPECT "]"));
+        snprintf(b, sizeof b, "{\"v\":1,\"id\":%d,\"req\":\"stop\"}", id + 1);
+        CHECK(has(ask(b, id + 1), "\"event\":\"stopped\"") && has(got, "\"resumable\":true"));
+    }
+    end();
+}
+
+/* A split needs more than the 1 GB of the other tests. */
+#define BIG "\"start\":1048576,\"length\":2146435072,"
+#define PART_BIG "\"part\":{\"number\":1," BIG "\"guid\":\"" G_PART1 "\"}"
+#define F_BIG "{\"disks\":[{\"number\":907,\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":4294967296,\"sector\":512,\"guid\":\"" G_DISK "\",\"style\":\"gpt\",\"bus\":\"usb\"," \
+    "\"parts\":[{\"number\":1," BIG "\"guid\":\"" G_PART1 "\",\"type\":\"" G_DATA "\",\"fs\":\"NTFS\",\"mount\":\"E:\"}]}," STAGE_DISK "]," FOLDERS("0") "}"
+#define E_BIG "{\"number\":907,\"model\":\"Test Disk\",\"serial\":\"SN1\",\"size\":4294967296,\"disk_guid\":\"" G_DISK "\"," \
+    "\"parts\":[{\"number\":1," BIG "\"kind\":\"data\",\"id\":\"" G_PART1 "\",\"mount\":\"E:\"}]}"
+#define SPLIT_BIG(id, names, letter) REQ(id, "split", DISK, "," PART_BIG ",\"args\":{\"folders\":[" names "],\"label\":\"P\",\"letter\":\"" letter "\"}")
+TEST(session_split) {
+    if (!begin()) return;
+    put(L"disks.json", F_BIG);
+    CHECK(has(ask(SPLIT_BIG("1", "\"Photos\",\"Music\"", "auto"), 1), "\"code\":\"check\"") && has(got, "Music"));
+    CHECK(has(ask(SPLIT_BIG("2", "\"Photos\"", "C"), 2), "\"code\":\"check\"") && has(got, "C: is in use"));
+    CHECK(!text_file(L"calls.log")[0]);
+    put(L"plan.txt", P_HEAD("split") "\"steps\":[{\"n\":1,\"kind\":\"resize\",\"partition\":1,\"part_id\":\"" G_PART1 "\",\"new_length\":1072693248},"
+                     "{\"n\":2,\"kind\":\"create\",\"partition\":null,\"start\":1073741824,\"length\":1073741824},"
+                     "{\"n\":3,\"kind\":\"move\",\"partition\":1,\"src\":\"Photos\",\"to_partition\":null,\"dst\":\"Photos\"}],\"files\":12,\"bytes\":3456,"
+                     "\"checks\":[],\"target\":" E_BIG "}\n" DRY "\n");
+    put(L"apply.txt", "{\"event\":\"step\",\"n\":3,\"of\":3,\"kind\":\"move\",\"state\":\"start\"}\n{\"event\":\"progress\",\"step\":3,\"files\":1,\"files_total\":2,\"done\":1,\"total\":2,\"rate\":3}\n"
+                      "@wait\n{\"event\":\"stopped\",\"resumable\":true}\n@exit 98\n");
+    CHECK(has(ask(SPLIT_BIG("3", "\"Photos\"", "auto"), 3), "\"loses_data\":false,\"can_apply\":true") && has(got, "\"files\":12,\"bytes\":3456"));
+    CHECK(has(text_file(L"calls.log"), "[split] [907] [1] [--dir] [Photos] [--label] [P] [--json] [--journal]"));
+    CHECK(has(GO("4", "1"), "\"phase\":\"files\",\"step\":3,\"steps\":3,\"done\":1,\"total\":2,\"rate\":3}"));
+    CHECK(has(ask("{\"v\":1,\"id\":4,\"req\":\"stop\"}", 4), "{\"event\":\"stopped\",\"id\":4,\"resumable\":true}"));
+    put(L"partmove.journal", JOB_JOURNAL("split", OTHER_GUID));
+    CHECK(has(ask(SPLIT_BIG("5", "\"Photos\"", "auto"), 5), "\"code\":\"busy\""));
+    end();
+}
+
+/* The folders of a request: there, on the correct volume, and empty when the engine wants an empty one. */
+TEST(session_folders) {
+    if (!begin()) return;
+    put(L"disks.json", F_JOBS("0"));
+    CHECK(has(ask(REQ("3", "cluster", DISK, "," PART1 ",\"args\":{\"size\":65536,\"stage\":\"E:\\\\Stage\"}"), 3), "\"code\":\"check\""));                    /* on itself */
+    CHECK(has(ask(REQ("4", "cluster", DISK, "," PART1 ",\"args\":{\"size\":65536,\"stage\":\"Q:\\\\Stage\"}"), 4), "\"code\":\"check\""));                    /* on no disk */
+    CHECK(has(ask(REQ("5", "cluster", DISK, "," PART1 ",\"args\":{\"size\":65536,\"stage\":\"F:\\\\Other\"}"), 5), "\"code\":\"check\""));
+    put(L"disks.json", F_JOBS("3"));
+    CHECK(has(ask(REQ("6", "cluster", DISK, A_CLUSTER), 6), "\"code\":\"check\"") && has(got, "empty"));
+    CHECK(has(ask(REQ("7", "convert_fs", DISK, A_FAT), 7), "\"code\":\"check\""));
+    CHECK(!text_file(L"calls.log")[0]);
+    /* the folder gets a file after the plan: the apply examines it again */
+    put(L"disks.json", F_JOBS("0"));
+    put(L"plan.txt", P_CLUSTER("65536", "F:\\\\Stage") "\n" DRY "\n");
+    CHECK(has(ask(REQ("8", "cluster", DISK, A_CLUSTER), 8), "\"can_apply\":true"));
+    put(L"disks.json", F_JOBS("1"));
+    CHECK(has(GO("9", "1"), "\"code\":\"check\"") && !strstr(text_file(L"calls.log"), "--apply"));
+    end();
+}
+
+TEST(session_job_journals) {
+    if (!begin()) return;
+    put(L"disks.json", F_JOBS("0"));
+    /* a split of this disk: it can continue, and its disk waits */
+    static const struct { const char *kind, *word; } kinds[] = { { "split", "split" }, { "merge", "merge" }, { "recluster", "cluster" }, { "fsconvert", "convert_fs" } };
+    for (int i = 0; i < 4; i++) {
+        char b[600], want[80];
+        snprintf(b, sizeof b, "kind=%s\ndisk=5\ndisk_guid=" G_DISK "\ndone=1\nsteps=2\ns0=a:b\ns1=c:d\nend\n", kinds[i].kind);
+        put(L"partmove.journal", b);
+        snprintf(want, sizeof want, "\"job\":{\"op\":\"%s\",\"disk\":5,\"part\":null,\"done\":1,\"total\":2,", kinds[i].word);
+        CHECK(has(ask("{\"v\":1,\"id\":1,\"req\":\"status\"}", 1), want));
+        CHECK(has(ask(FORMAT("2"), 2), "\"code\":\"busy\""));
+        CHECK(has(ask(REQ("3", "repair", DISK, A_REPAIR), 3), "\"code\":\"busy\""));
+        put(L"plan.txt", P_HEAD("split") "\"steps\":[{\"n\":1,\"kind\":\"resize\",\"partition\":1,\"part_id\":\"" G_PART1 "\",\"new_length\":5}],\"files\":1,\"bytes\":2,"
+                         "\"problems\":[],\"checks\":[],\"apply\":false,\"resume\":true,\"done_steps\":1,\"target\":" E_SAME "}\n" DRY "\n");
+        CHECK(has(ask(REQ("4", "resume", DISK, ",\"args\":{}"), 4), "\"op\":\"resume\"") && has(got, "\"can_apply\":true"));
+        CHECK(strstr(text_file(L"partmove.journal"), "\ndisk=907\n") != NULL);
+    }
+    /* of another disk: jobs with a journal wait. A job with a folder for the files stops all disks, because that folder can be on any of them */
+#define D_TWO "\"disk\":" T_USED
+#define FORMAT_TWO(id) REQ(id, "format", D_TWO, ",\"part\":{\"number\":1,\"start\":1048576,\"length\":1073741824,\"guid\":\"aaaaaaaa-0000-0000-0000-000000000009\"},\"args\":{\"fs\":\"NTFS\",\"label\":\"New\",\"full\":false}")
+    put(L"plan.txt", E_FORMAT(E_SAME) "\n" DRY "\n");
+    put(L"partmove.journal", JOB_JOURNAL("split", OTHER_GUID));
+    CHECK(has(ask(FORMAT("11"), 11), "\"can_apply\":true"));
+    CHECK(has(ask(REQ("12", "move", DISK, A_MOVE_1M), 12), "\"code\":\"busy\""));
+    CHECK(has(ask(REQ("14", "merge", DISK, A_MERGE), 14), "\"code\":\"busy\"") && has(ask(REQ("15", "cluster", DISK, A_CLUSTER), 15), "\"code\":\"busy\""));
+    CHECK(has(ask(REQ("16", "convert_fs", DISK, A_FAT), 16), "\"code\":\"busy\"") && has(ask(REQ("17", "resume", DISK, ",\"args\":{}"), 17), "\"code\":\"identity\""));
+    put(L"partmove.journal", JOB_JOURNAL("recluster", OTHER_GUID));
+    CHECK(has(ask(FORMAT("18"), 18), "\"code\":\"busy\"") && has(ask(FORMAT_TWO("19"), 19), "\"code\":\"busy\""));
+    CHECK(has(ask(REQ("20", "label", DISK, "," PART1 ",\"args\":{\"label\":\"x\"}"), 20), "\"code\":\"busy\""));
+    CHECK(!strstr(text_file(L"calls.log"), "--apply"));
+    end();
+}
+
+/* The system disk: only the change from MBR to GPT. */
+TEST(session_system_disk) {
+    if (!begin()) return;
+    put(L"disks.json", "{\"disks\":[" F_GPT("SN1", "true") "," STAGE_DISK "]," FOLDERS("0") "}");
+    static const char *const no[] = { REQ("1", "move", DISK, A_MOVE_1M), REQ("1", "split", DISK, A_SPLIT), REQ("1", "merge", DISK, A_MERGE), REQ("1", "cluster", DISK, A_CLUSTER),
+                                      REQ("1", "convert", DISK, A_CONVERT), REQ("1", "convert_fs", DISK, A_FAT), REQ("1", "repair", DISK, A_REPAIR) };
+    for (int i = 0; i < 7; i++) CHECK(has(ask(no[i], 1), "\"event\":\"error\",\"id\":1,\"code\":\"check\""));
+    put(L"partmove.journal", JOB_JOURNAL("split", G_DISK));
+    CHECK(has(ask(REQ("2", "resume", DISK, ",\"args\":{}"), 2), "\"code\":\"check\""));
+    CHECK(!text_file(L"calls.log")[0]);
+    end();
+}
+
+TEST(session_repair) {
+    if (!begin()) return;
+    put(L"disks.json", F_JOBS("0"));
+    put(L"plan.txt", P_CHECK "\n" DRY "\n");
+#define LOOK(code) "{\"event\":\"plan\",\"op\":\"check\",\"disk\":907," P_PART "\"surface\":false,\"repair\":false," P_TAIL "\n" E_CHECK(code, "12 KB in bad sectors.") "\n{\"event\":\"done\",\"seconds\":1}\n@exit " code "\n"
+    put(L"check.txt", LOOK("0"));
+    CHECK(has(ask(REQ("1", "repair", DISK, A_REPAIR), 1), "\"loses_data\":false,\"can_apply\":true") && has(got, "{\"id\":\"errors\",\"status\":\"ok\""));
+    CHECK(has(text_file(L"calls.log"), "[check] [907] [1] [--repair] [--json]\n") && has(text_file(L"calls.log"), "[check] [907] [1] [--json]\n"));
+    put(L"check.txt", LOOK("3"));
+    CHECK(has(ask(REQ("2", "repair", DISK, A_REPAIR), 2), "\"can_apply\":true") && has(got, "{\"id\":\"errors\",\"status\":\"warn\"") && has(got, "bad sectors"));
+    put(L"apply.txt", E_CHECK("1", "fixed") "\n{\"event\":\"done\",\"seconds\":7}\n@exit 1\n");
+    CHECK(has(GO("3", "2"), "{\"event\":\"done\",\"id\":3,\"seconds\":7}"));
+    CHECK(has(ask(REQ("4", "repair", DISK, A_REPAIR), 4), "\"plan\":3"));
+    put(L"apply.txt", E_CHECK("3", "no") "\n{\"event\":\"done\",\"seconds\":7}\n@exit 3\n");
+    CHECK(has(GO("5", "3"), "\"code\":\"engine\""));
+    put(L"check.txt", "@exit 5\n");                                                  /* the check did not run */
+    CHECK(has(ask(REQ("6", "repair", DISK, A_REPAIR), 6), "\"can_apply\":false"));
+    /* an MBR disk: chkdsk of Windows from this process, here from the fixture */
+    remove_file(L"calls.log");
+    CHECK(has(ask(REQ("7", "repair", D_MBR, "," P_MBR ",\"args\":{}"), 7), "\"plan\":5") && has(got, "\"can_apply\":true"));
+    CHECK(has(GO("8", "5"), "\"phase\":\"repair\"") && has(next(8), "\"event\":\"done\"") && has(text_file(L"disks.json.log"), "chkdsk 910 1\nchkdsk 910 1 repair\n"));
+    put(L"disks.json", "{\"disks\":[" F_MBR("0x07") "],\"chkdsk\":3,\"chkdsk_repair\":3}");
+    CHECK(has(ask(REQ("9", "repair", D_MBR, "," P_MBR ",\"args\":{}"), 9), "\"can_apply\":true") && has(got, "{\"id\":\"errors\",\"status\":\"warn\""));
+    CHECK(has(GO("10", "6"), "\"phase\":\"repair\"") && has(next(10), "\"code\":\"engine\""));
+    CHECK(!text_file(L"calls.log")[0]);
+    end();
+}
+
+/* The cluster size: the engine on GPT, this process on MBR. */
+TEST(session_cluster_of_a_format) {
+    if (!begin()) return;
+    CHECK(has(ask(REQ("1", "format", DISK, "," PART1 ",\"args\":{\"fs\":\"NTFS\",\"label\":\"New\",\"full\":false,\"cluster\":65536}"), 1), "\"can_apply\":true"));
+    CHECK(has(text_file(L"calls.log"), "[--label] [New] [--cluster] [65536] [--json]\n"));
+    CHECK(has(ask(REQ("2", "format", D_MBR, "," P_MBR ",\"args\":{\"fs\":\"NTFS\",\"label\":\"OLD\",\"full\":true,\"cluster\":4096}"), 2), "\"can_apply\":true"));
+    CHECK(has(GO("3", "2"), "\"event\":\"progress\"") && has(next(3), "\"event\":\"done\"") && has(text_file(L"disks.json.log"), "format 910 1 NTFS OLD 4096\n"));
+    CHECK(has(ask(REQ("4", "format", DISK, "," PART1 ",\"args\":{\"fs\":\"FAT32\",\"label\":\"New\",\"full\":false,\"cluster\":65536}"), 4), "\"code\":\"check\""));    /* too few clusters */
+    end();
+}
+#endif
+
 /* The real engines read each command line up to the disk, and no PC has the disk 907. A stub accepts all arguments, so only this
  * test finds a value that the engine does not know. */
 TEST(real_engine_arguments) {
@@ -1616,6 +1986,9 @@ TEST(real_engine_arguments) {
         PLAN("delete", "," PART ",\"args\":{}"),
         PLAN("resize", "," PART ",\"args\":{\"size\":536870912}"),
         PLAN("allocate", "," PART ",\"args\":{\"from\":3,\"size\":1048576}"),
+        PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"x\",\"full\":true,\"cluster\":65536}"),
+        PLAN("move", A_MOVE), PLAN("split", A_SPLIT), PLAN("merge", A_MERGE), PLAN("cluster", A_CLUSTER), PLAN("convert", A_CONVERT), PLAN("convert_fs", A_NTFS),
+        PLAN("convert_fs", A_FAT), PLAN("repair", A_REPAIR),
     };
     for (int i = 0; i < (int)(sizeof all / sizeof *all); i++) {
         for (int apply = 0; apply < 2; apply++) {
@@ -1646,6 +2019,10 @@ int wmain(int argc, wchar_t **argv) {
     RUN(command_lines);
     RUN(engine_plans);
     RUN(engine_jobs);
+    RUN(new_requests);
+    RUN(new_command_lines);
+    RUN(new_engine_plans);
+    RUN(the_end_of_a_repair);
     RUN(journals);
     RUN(mbr_tables);
     RUN(smart);
@@ -1661,6 +2038,13 @@ int wmain(int argc, wchar_t **argv) {
         RUN(session_format);
         RUN(session_swapped);
         RUN(session_rules);
+        RUN(session_new_jobs);
+        RUN(session_split);
+        RUN(session_folders);
+        RUN(session_job_journals);
+        RUN(session_system_disk);
+        RUN(session_repair);
+        RUN(session_cluster_of_a_format);
         RUN(session_shadow);
         RUN(session_vdisk);
         RUN(session_writer);

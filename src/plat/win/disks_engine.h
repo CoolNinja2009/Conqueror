@@ -42,11 +42,15 @@ typedef struct WdReq {
     WdPartRef part;
     char fs[8], label[128];
     char letter[8];               /* "E", "auto", "none" */
-    DiskStyle style;              /* setup */
+    DiskStyle style;              /* setup, convert */
     char file[1024];
     uint64_t offset, size;        /* size 0 for a resize: only the range */
     int from;
-    bool full, grow;
+    uint32_t cluster;             /* format (0: Windows selects it), cluster */
+    char stage[1024];             /* cluster, convert_fs to FAT32 */
+    char folders[DISK_FOLDERS][256];
+    int n_folders;                /* split */
+    bool full, grow, accept_loss;
 } WdReq;
 
 /* Only the requests and members of the protocol, each one time and with its type. out->id is set when the line has one. */
@@ -96,6 +100,7 @@ typedef struct WdPaths { const wchar_t *exe, *journal, *log; } WdPaths;
  * go to a command line. It never gives --force-system. */
 wchar_t *wd_command(const WdReq *r, const WdPaths *p, bool apply, const WdId *id, const WdId *target, bool system,
                     bool alloc_journal, bool used_target);
+wchar_t *wd_command_check(const WdReq *r, const WdPaths *p, const WdId *id);   /* the check of a file system that only reads */
 
 /* ---- JSON output -------------------------------------------------------------------------------------------------- */
 
@@ -126,8 +131,13 @@ typedef struct WdRun {
     WdBuf steps;
     int n_steps, step, steps_of;
     uint64_t min, max, seconds;
+    uint64_t files, bytes;        /* what a job with files moves, from its plan */
+    int verdict;                  /* a check of the file system, from its last line: WD_NO_VERDICT or a WdVerdict */
+    char summary[400];            /* and what Windows said */
     int busy;                     /* N of \Device\HarddiskVolumeN that the engine cannot lock now. The reader sets it back to 0 */
 } WdRun;
+/* 1 and higher, so that a WdRun of zeros has none. ERRORS: errors stay, or the check did not run to its end. */
+typedef enum WdVerdict { WD_NO_VERDICT = 0, WD_CLEAN, WD_REPAIRED, WD_CLEANUP, WD_ERRORS } WdVerdict;
 /* One line of the engine. True: out has a line for Conqueror (progress, warning). The last events wait for the end of the process. */
 bool wd_run_line(WdRun *r, const char *line, WdBuf *out);
 /* The end of a job after the process ended: done, stopped or error. */
@@ -137,8 +147,9 @@ const char *wd_code_of(const char *message);                          /* the cod
 
 /* ---- the journal ------------------------------------------------------------------------------------------------- */
 
-typedef enum WdJournalKind { WD_JOURNAL_OTHER = 0, WD_JOURNAL_MOVE, WD_JOURNAL_ALLOC } WdJournalKind;
-typedef struct WdJournal { WdJournalKind kind; int disk; char guid[40]; uint64_t done, total; } WdJournal;
+/* FILES: a split or a merge. STAGE: a new cluster size or FAT32. Then the only copy of some files can be in a folder on another disk. */
+typedef enum WdJournalKind { WD_JOURNAL_OTHER = 0, WD_JOURNAL_MOVE, WD_JOURNAL_ALLOC, WD_JOURNAL_FILES, WD_JOURNAL_STAGE } WdJournalKind;
+typedef struct WdJournal { WdJournalKind kind; DiskOp op; int disk; char guid[40]; uint64_t done, total; } WdJournal;   /* op: RESUME for a move */
 bool wd_journal_parse(const char *text, WdJournal *out);
 /* The same journal for another disk number. A malloc string. */
 char *wd_journal_renumber(const char *text, int disk);
@@ -191,7 +202,17 @@ bool wd_label(WdDisk *d, const WdId *want, const WdPartRef *p, const char *label
 bool wd_letter(WdDisk *d, const WdId *want, const WdPartRef *p, const char *letter, WdErr *e);        /* "E", "auto", "none" */
 bool wd_letter_free(char letter);
 bool wd_thin(WdDisk *d);   /* a full NTFS format is not possible on this disk */
-bool wd_format(WdDisk *d, const WdId *want, const WdPartRef *p, const char *fs, const char *label, bool full, WdProgress fn, void *user, WdErr *e);
+bool wd_format(WdDisk *d, const WdId *want, const WdPartRef *p, const char *fs, const char *label, bool full, uint32_t cluster, WdProgress fn,
+               void *user, WdErr *e);
+/* chkdsk of Windows on the volume of a partition of an MBR disk, which the engine does not take. repair false: it only reads. The volume needs a
+ * drive letter. A repair has no stop. lock: chkdsk keeps the lock of the job. cancel: ends only a check that reads, NULL: nothing does. */
+bool wd_chkdsk(WdDisk *d, const WdId *want, const WdPartRef *p, bool repair, void *lock, const volatile bool *cancel, WdVerdict *verdict, WdErr *e);
+/* False: a program has files open on the volume. For the programs of Windows that take a volume away from all others (chkdsk /x, convert /x). */
+bool wd_quiet(WdDisk *d, const WdId *want, const WdPartRef *p, WdErr *e);
+WdVerdict wd_verdict_of(uint32_t chkdsk_exit);
+/* A folder of a request: it is there, it is not a link, and it is on this partition. empty: it must have nothing in it. On an error: the code
+ * "check". path: "E:\\Stage"; or only a name in the root of the volume. */
+bool wd_folder(int disk, const WdPartRef *p, const char *path, bool empty, WdErr *e);
 bool wd_delete(WdDisk *d, const WdId *want, const WdPartRef *p, WdErr *e);
 bool wd_create(WdDisk *d, const WdId *want, uint64_t start, uint64_t length, const char *fs, const char *label, const char *letter,
                WdProgress fn, void *user, WdErr *e);
