@@ -9,6 +9,7 @@ use serde_json::{json, Map, Value};
 
 use crate::job::{Fail, Out};
 
+pub mod care;
 mod change;
 mod content;
 pub mod dev;
@@ -22,12 +23,15 @@ mod kinds;
 mod layout;
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(target_os = "linux")]
+pub mod linux_host;
 mod mkfat;
 pub mod ntfs_fit;
 mod plan;
 pub mod purge;
 mod request;
 mod run;
+pub mod session;
 mod source;
 pub mod start;
 pub mod tables;
@@ -74,9 +78,26 @@ fn end(out: &Out, e: &Fail) {
     event(out, "error", body);
 }
 
+/// The event `plan` of a request.
+fn plan_event(sys: &dyn dev::Sys, request: &Request) -> Result<Value, Fail> {
+    let plan = plan::make(sys, request)?;
+    let checks: Vec<Value> = plan.checks.iter().map(|c| json!({"id": c.id, "status": c.status, "detail": c.detail, "fix": c.fix})).collect();
+    Ok(json!({
+        "event": "plan",
+        "op": request.op.name(),
+        "plan": plan.hash(request),
+        "can_apply": plan.can_apply(),
+        "loses_data": plan.loses_data() && request.op != request::Op::Compare,
+        "steps": plan.steps_json(request),
+        "parts": plan.parts_json(),
+        "min": plan.min,
+        "checks": checks,
+    }))
+}
+
 fn answer(sys: &dyn dev::Sys, request: &Request, control: &Control, out: &Out) -> Result<(), Fail> {
     if let Some(c) = &request.change {
-        let (name, body) = if request.apply { ("done", change::apply(sys, request, c, control, out)?) } else { ("plan", change::plan_json(sys, request, c)?) };
+        let (name, body) = if request.apply { ("done", change::apply(sys, request, c, control, out)?) } else { ("plan", change::plan_json(sys, request, c)?.0) };
         event(out, name, body);
     } else if request.op == request::Op::Identify {
         event(out, "done", plan::identify(sys, &request.targets[0].path)?);
@@ -84,19 +105,7 @@ fn answer(sys: &dyn dev::Sys, request: &Request, control: &Control, out: &Out) -
         let done = run::job(sys, request, control, out)?;
         event(out, "done", done);
     } else {
-        let plan = plan::make(sys, request)?;
-        let checks: Vec<Value> = plan.checks.iter().map(|c| json!({"id": c.id, "status": c.status, "detail": c.detail, "fix": c.fix})).collect();
-        let body = json!({
-            "op": request.op.name(),
-            "plan": plan.hash(request),
-            "can_apply": plan.can_apply(),
-            "loses_data": plan.loses_data() && request.op != request::Op::Compare,
-            "steps": plan.steps_json(request),
-            "parts": plan.parts_json(),
-            "min": plan.min,
-            "checks": checks,
-        });
-        event(out, "plan", body);
+        event(out, "plan", plan_event(sys, request)?);
     }
     Ok(())
 }

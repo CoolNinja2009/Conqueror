@@ -23,7 +23,7 @@ typedef struct Texts { Text *first, *last; int n; } Texts;
 typedef struct Row { struct Row *next; JsonNode *json; } Row;
 
 typedef struct Hub {
-    const bool admin, copy, image;
+    const bool admin, copy, image, write;
     PlatLock lock;
     PlatCond cond;
     PlatThread *thread;
@@ -62,7 +62,8 @@ struct DiskRead {
 };
 
 static char *request(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, int id, size_t most);
-static Hub hubs[4] = { { .admin = false }, { .admin = true }, { .copy = true }, { .image = true } };
+/* The last one is for Linux: on Windows, the session with rights has the disk writer too (disks_writer.c). */
+static Hub hubs[5] = { { .admin = false }, { .admin = true }, { .copy = true }, { .image = true }, { .admin = true, .write = true } };
 static PlatAtomic keep, seq, read_ids;
 
 /* ---- texts ------------------------------------------------------------------------------------------------------- */
@@ -146,17 +147,17 @@ static void read_event(DiskRead *r, JsonNode *o) {
 
 /* ---- the worker of a session --------------------------------------------------------------------------------------- */
 
-static bool program(wchar_t *out, int cap) {
+static bool program(bool write, wchar_t *out, int cap) {
 #ifdef CONQUEROR_DEV_TOOLS
-    int set = plat_env_get(PL("CONQUEROR_DISKS_READER"), out, cap);      /* a test runs from another folder */
+    int set = plat_env_get(write ? PL("CONQUEROR_DISKS_WRITER") : PL("CONQUEROR_DISKS_READER"), out, cap);      /* a test runs from another folder */
     if (set > 0 && set < cap) return true;
 #endif
     int n = plat_exe_path(out, cap);
     wchar_t *slash = n > 0 && n < cap ? wcsrchr(out, PLAT_SEP) : NULL;
 #ifdef _WIN32
-    const wchar_t *name = L"ConquerorDisk.exe";
+    const wchar_t *name = write ? L"ConquerorDiskWrite.exe" : L"ConquerorDisk.exe";
 #else
-    const wchar_t *name = L"ConquerorDisk";
+    const wchar_t *name = write ? L"ConquerorDiskWrite" : L"ConquerorDisk";
 #endif
     if (!slash || (slash - out) + (int)wcslen(name) + 2 > cap) return false;
     wcscpy(slash + 1, name);
@@ -170,7 +171,12 @@ static DiskSess *hub_open(Hub *h, void *owner, uint32_t *err) {
 #endif
     (void)owner;
     wchar_t exe[1024];
-    if (!program(exe, countof(exe))) { *err = PLAT_ERR_FILE_NOT_FOUND; return NULL; }
+    if (!program(h->write, exe, countof(exe))) { *err = PLAT_ERR_FILE_NOT_FOUND; return NULL; }
+#ifdef CONQUEROR_DEV_TOOLS
+    wchar_t images[8];
+    bool files = plat_env_get(PL("CONQUEROR_DISKS_IMAGES"), images, countof(images)) == 1;      /* a test: files in the place of disks, no rights */
+    if (h->write && files) return disk_sess_program(exe, PL("session"), err);
+#endif
     if (h->image) return disk_sess_program(exe, PL("image"), err);
     if (h->copy) {
         wchar_t dir[1024], args[1100];
@@ -182,15 +188,25 @@ static DiskSess *hub_open(Hub *h, void *owner, uint32_t *err) {
     if (h->admin && !plat_is_elevated()) {   /* pkexec asks, and the program then has our pipes */
         wchar_t tool[1024], args[1200];
         if (!plat_search_path(NULL, L"pkexec", NULL, tool, countof(tool))) { *err = PLAT_ERR_NOT_SUPPORTED; return NULL; }
-        swprintf(args, countof(args), L"\"%ls\" serve", exe);
+        swprintf(args, countof(args), L"\"%ls\" %ls", exe, h->write ? L"session" : L"serve");
         return disk_sess_program(tool, args, err);
     }
+    if (h->write) return disk_sess_program(exe, L"session", err);
 #endif
 #ifdef CONQUEROR_DEV_TOOLS
-    wchar_t images[8];
-    if (plat_env_get(PL("CONQUEROR_DISKS_IMAGES"), images, countof(images)) == 1) return disk_sess_program(exe, PL("serve --images"), err);
+    if (files) return disk_sess_program(exe, PL("serve --images"), err);
 #endif
     return disk_sess_program(exe, PL("serve"), err);
+}
+
+/* Why the session did not open, for the user. */
+static void why_text(const Hub *h, uint32_t err, char *out, size_t cap) {
+    (void)h;
+#ifndef _WIN32
+    if (h->admin && err == PLAT_ERR_NOT_SUPPORTED) { snprintf(out, cap, "The program pkexec isn't installed. The system needs it to ask for your password."); return; }
+#endif
+    if (err == PLAT_ERR_FILE_NOT_FOUND) { snprintf(out, cap, "A part of Conqueror is missing. Install Conqueror again."); return; }
+    plat_error_text(err, out, (int)cap);
 }
 
 /* With the lock held: the session is not there any more. */
@@ -211,6 +227,9 @@ static void hub_line(Hub *h, const char *line) {
             for (DiskChannel *c = h->channels; c; c = c->next) push(&c->in, line, 0);
             plat_cond_wake_all(&h->cond);
         }
+    } else if (h->write && !h->ready && e && !strcmp(e, "error")) {       /* the writer refused to start */
+        const char *code = json_get_str(o, "code"), *text = json_get_str(o, "message");
+        hub_lost(h, code ? code : "engine", text);
     } else if (id >= FIRST_READ) {
         for (DiskRead *r = h->reads; r; r = r->next)
             if (r->id == id) { read_event(r, o); o = NULL; break; }
@@ -259,8 +278,8 @@ static unsigned hub_worker(void *arg) {
 #endif
             if (!s) {
                 char why[256] = "";
-                if (err != PLAT_ERR_CANCELLED) plat_error_text(err, why, (int)sizeof why);
-                hub_lost(h, err == PLAT_ERR_CANCELLED ? "cancelled" : "engine", why);
+                if (err != PLAT_ERR_CANCELLED) why_text(h, h->err, why, sizeof why);
+                hub_lost(h, err == PLAT_ERR_CANCELLED ? "cancelled" : h->write ? "unsupported" : "engine", why);      /* "unsupported" shows the text */
             }
         } else if (h->quit || h->drop || (!hub_users(h) && !h->out.first && !plat_atomic_get(&keep))) {
             h->open = h->ready = false;
@@ -287,8 +306,9 @@ static unsigned hub_worker(void *arg) {
             plat_lock(&h->lock);
             if (got == RECV_LINE || got == RECV_BROKEN) hub_line(h, got == RECV_LINE ? line : "broken");
             else if (got == RECV_END) {
-                /* pkexec: 126 the user said no */
+                /* pkexec: 126 the user said no, 127 no agent asked or the password was not correct */
                 if (h->admin && code == 126) hub_lost(h, "cancelled", "");
+                else if (h->write && !h->ready && code == 127) hub_lost(h, "denied", "The system gave no administrator rights.");
                 h->drop = true;
             } else {
                 if (!h->ready && plat_ticks_ms() > ready_until) h->drop = true;
@@ -424,6 +444,9 @@ static DiskRead *start(Hub *h, const char *op, const DiskInfo *d, const DiskPart
     return r;
 }
 DiskRead *disk_read_start(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin, void *owner, void (*wake)(void)) {
+#ifndef _WIN32
+    if (admin && op && (!strcmp(op, "write_plan") || !strcmp(op, "write_apply") || !strcmp(op, "care"))) return start(&hubs[4], op, d, p, args, owner, wake);
+#endif
     return start(&hubs[admin], op, d, p, args, owner, wake);
 }
 DiskRead *disk_image_start(const char *op, const char *args, void (*wake)(void)) { return start(&hubs[3], op, NULL, NULL, args, NULL, wake); }
@@ -547,11 +570,10 @@ bool disks_can_read(bool admin) {
 #else
     (void)admin;
 #endif
-    return program(exe, countof(exe));
+    return program(false, exe, countof(exe));
 }
 
-bool disks_have_rights(void) {
-    Hub *h = &hubs[1];
+static bool have_rights(Hub *h) {
 #ifndef _WIN32
     if (plat_is_elevated()) return true;
 #endif
@@ -559,6 +581,14 @@ bool disks_have_rights(void) {
     bool ok = h->open && h->ready && !h->drop;
     plat_unlock(&h->lock);
     return ok;
+}
+bool disks_have_rights(void) { return have_rights(&hubs[1]); }
+bool disks_can_write_now(void) {
+#ifdef _WIN32
+    return have_rights(&hubs[1]);
+#else
+    return have_rights(&hubs[4]);        /* the writer has its own session and its own question */
+#endif
 }
 
 void disks_session_keep(bool on) {

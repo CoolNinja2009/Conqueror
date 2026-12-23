@@ -199,5 +199,5 @@ static const struct { int cmd, op; uint32_t glyph; const char *name, *line; } cm
 int dk_media_op(int cmd) { for (int i = 0; i < countof(cmds); i++) if (cmds[i].cmd == cmd) return cmds[i].op; return -1; }
 void dk_media_tiles(float w, int cols) {
     for (int i = 0; i < countof(cmds);) bare_row(.width = BARE_GROW, .gap = 8) for (int k = 0; k < cols && i < countof(cmds); k++, i++)
-        if (dk_tile(BARE_IDI("dm_tile", (uint32_t)i), cmds[i].glyph, cmds[i].name, cmds[i].line, "", !dk_rights(), w)) ui_cmd(cmds[i].cmd, active_tab());
+        if (dk_tile(BARE_IDI("dm_tile", (uint32_t)i), cmds[i].glyph, cmds[i].name, cmds[i].line, "", !dk_write_rights(), w)) ui_cmd(cmds[i].cmd, active_tab());
 }

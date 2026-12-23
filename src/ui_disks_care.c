@@ -26,18 +26,24 @@
 
 #ifdef _WIN32
 #define ON_WINDOWS true
+#define CARE_WEEK "Windows does this each week."
+#define CARE_STATE "Offline or read-only", "", ""
+#define CARE_AWAY ""
 #else
 #define ON_WINDOWS false
+#define CARE_WEEK "Many Linux systems do this each week."
+#define CARE_STATE "Read-only or not", "", "The disk is writable again after a restart, or when you connect it again."
+#define CARE_AWAY " Its drives unmount first."
 #endif
 
 /* system: also for the disk of the system. win: only Windows has it. */
 typedef struct Care { int cmd; const char *word; uint32_t glyph; const char *name, *line, *about, *more, *button, *done; bool part, system, win; } Care;
 static const Care cares[] = {
-    { UC_DISKS_TRIM, "trim", 0xE945, "TRIM", "Keeps an SSD fast", "Tells the SSD which space is free, so it can prepare that space for new files. Your files don't change.", W_OS " does this each week. Use it after you deleted a lot.",
+    { UC_DISKS_TRIM, "trim", 0xE945, "TRIM", "Keeps an SSD fast", "Tells the SSD which space is free, so it can prepare that space for new files. Your files don't change.", CARE_WEEK " Use it after you deleted a lot.",
       "Run TRIM", "The SSD knows which space is free.", true, true },
-    { UC_DISKS_STATE, "state", IC_LOCK, "Disk state", "Offline or read-only", "", "", "Change", "The disk has its new state.", false, false },
+    { UC_DISKS_STATE, "state", IC_LOCK, "Disk state", CARE_STATE, "Change", "The disk has its new state.", false, false },
     { UC_DISKS_FOLDER, "folder", IC_FOLDER, "Show in a folder", "A drive without a letter", "The drive shows in an empty folder on another drive. It keeps its letter too.", "The folder must be on an NTFS drive in this PC.",
-      "Show there", "The drive shows in the folder.", true, false },
+      "Show there", "The drive shows in the folder.", true, false, true },
     { UC_DISKS_LEVELS, "power", 0xE767, "Noise and power", "Levels of a hard disk", "Some hard disks have levels for noise and power. Many disks go back to their own levels when the PC restarts.", "",
       "Change", "The disk has its new levels.", false, true },
     { UC_DISKS_PARK, "sleep", 0xE708, "Stop the motor", "For a hard disk at rest", "Conqueror writes the cache of the disk first, then the motor stops. It starts again when an app opens a file on the disk.", "",
@@ -134,7 +140,9 @@ static bool look(const DiskInfo *d, const DiskPartInfo *p) {
     return same && K.ready;
 }
 
-static const Care *care_of(int cmd) { for (int i = 0; i < countof(cares); i++) if (cares[i].cmd == cmd) return &cares[i]; return NULL; }
+/* Linux has the care of disk/src/write/care.rs. */
+static bool care_here(const Care *c) { const bool windows = ON_WINDOWS; return windows || !c->win; }
+static const Care *care_of(int cmd) { for (int i = 0; i < countof(cares); i++) if (cares[i].cmd == cmd && care_here(&cares[i])) return &cares[i]; return NULL; }
 bool dk_is_care(int cmd) { return care_of(cmd) != NULL; }
 bool dk_care_open(void) { return C.care != NULL; }
 /* A format can't stop: its sheet and its read stay until it ends. */
@@ -315,8 +323,8 @@ bool dk_care_cmd(int cmd) {
         if (dk_sample()) C.kept = (PlatKept){ .hibernation = 13ull << 30, .page = 4864ull << 20, .swap = 256ull << 20, .hibernate_on = 1 };
     }
     if (part >= 0 && strlen(d->parts[part].mount) > 3 && cmd == UC_DISKS_FOLDER) { C.away = true; snprintf(C.folder, sizeof C.folder, "%s", d->parts[part].mount); }
-    if (cmd == UC_DISKS_LEVELS && dk_rights()) start("{\"do\":\"power\"}", true);
-    if (cmd == UC_DISKS_CACHE && dk_rights()) start("{\"do\":\"cache\"}", true);
+    if (cmd == UC_DISKS_LEVELS && dk_write_rights()) start("{\"do\":\"power\"}", true);
+    if (cmd == UC_DISKS_CACHE && dk_write_rights()) start("{\"do\":\"cache\"}", true);
     return true;
 }
 
@@ -353,7 +361,7 @@ static void keeps_body(bool busy, bool armed, bool *ask_points) {
         else if (C.most == 0) snprintf(line, sizeof line, "Restore points: none");
         else snprintf(line, sizeof line, "Restore points: %s of at most %s", used, most);
         text(line, L.font, L.text, false);
-    } else if (ui_button(BARE_ID("dc_points"), dk_rights() ? 0 : IC_SHIELD, "Read the restore points", !busy, false).clicked && armed) *ask_points = true;
+    } else if (ui_button(BARE_ID("dc_points"), dk_write_rights() ? 0 : IC_SHIELD, "Read the restore points", !busy, false).clicked && armed) *ask_points = true;
     bare_row(.width = BARE_GROW, .gap = 8) {
         if (ui_button(BARE_ID("dc_restore"), 0, "Restore point settings", !dk_sample(), false).clicked && armed) plat_care_page(PLAT_PAGE_RESTORE);
         if (ui_button(BARE_ID("dc_perf"), 0, "Page file settings", !dk_sample(), false).clicked && armed) plat_care_page(PLAT_PAGE_PERFORMANCE);
@@ -522,10 +530,12 @@ void dk_care_sheet(bool esc) {
                 dk_word_field(BARE_ID("dc_word"), C.disk, C.word, sizeof C.word);
             }
             if (c->cmd == UC_DISKS_STATE) {
+#ifdef _WIN32
                 dk_check(BARE_ID("dc_off"), "Offline", &C.offline);
                 bare_row(.width = BARE_GROW, .pad = { 0, 0, 6, 27 }) para("The drives of the disk go away until you turn this off. Close your files on it first.", L.muted);
+#endif
                 dk_check(BARE_ID("dc_ro"), "Read-only", &C.read_only);
-                bare_row(.width = BARE_GROW, .pad = { 0, 0, 6, 27 }) para("No app can change or delete a file on the disk.", L.muted);
+                bare_row(.width = BARE_GROW, .pad = { 0, 0, 6, 27 }) para("No app can change or delete a file on the disk." CARE_AWAY, L.muted);
             } else if (c->cmd == UC_DISKS_FOLDER) {
                 bare_row(.width = BARE_GROW, .gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "What to do" }) {
                     if (dk_chip(BARE_ID("dc_show"), "Show", "Show", !C.away, !busy, 0)) C.away = false;
@@ -553,7 +563,7 @@ void dk_care_sheet(bool esc) {
             else if (c->cmd == UC_DISKS_KEEPS) {
                 if (C.hibernate >= 0) {
                     if (ui_button(BARE_ID("dc_back"), 0, "Cancel", !busy, false).clicked) C.hibernate = -1;
-                    if (ui_button(BARE_ID("dc_go"), dk_rights() ? 0 : IC_SHIELD, C.hibernate == 1 ? "Turn on hibernation" : "Turn off hibernation", !busy, true).clicked && armed) run = true;
+                    if (ui_button(BARE_ID("dc_go"), dk_write_rights() ? 0 : IC_SHIELD, C.hibernate == 1 ? "Turn on hibernation" : "Turn off hibernation", !busy, true).clicked && armed) run = true;
                 } else if (ui_button(BARE_ID("dc_close"), 0, "Close", !busy, true).clicked) close = true;
             } else {
                 bool read = (c->cmd == UC_DISKS_LEVELS && !C.have_levels) || (c->cmd == UC_DISKS_CACHE && !C.have_cache), none = C.have_levels && C.apm < 0 && C.aam < 0;
@@ -566,7 +576,7 @@ void dk_care_sheet(bool esc) {
                 if (busy && (c->cmd == UC_DISKS_TRIM || c->cmd == UC_DISKS_DEFRAG)) { if (ui_button(BARE_ID("dc_stop"), 0, "Stop", true, false).clicked) disk_read_stop(C.read); }
                 else if (ui_button(BARE_ID("dc_close"), 0, none ? "Close" : "Cancel", !busy, none).clicked) close = true;
                 if (c->cmd == UC_DISKS_DEVDRIVE) { if (dk_start_button(BARE_ID("dc_go"), c->button, true, ready) && armed) run = true; }
-                else if (!none && ui_button(BARE_ID("dc_go"), dk_rights() ? 0 : IC_SHIELD, read ? (c->cmd == UC_DISKS_CACHE ? "Read the setting" : "Read levels") : C.away ? "Remove" : c->button, ready, true).clicked && armed)
+                else if (!none && ui_button(BARE_ID("dc_go"), dk_write_rights() ? 0 : IC_SHIELD, read ? (c->cmd == UC_DISKS_CACHE ? "Read the setting" : "Read levels") : C.away ? "Remove" : c->button, ready, true).clicked && armed)
                     run = true;
             }
         }
@@ -605,8 +615,7 @@ bool dk_tile(BareId id, uint32_t glyph, const char *name, const char *line, cons
 
 void dk_care_tiles(float w, int cols) {
     int shown[32], n = 0;
-    const bool windows = ON_WINDOWS;
-    for (int i = 0; i < countof(cares); i++) if (windows || !cares[i].win) shown[n++] = i;
+    for (int i = 0; i < countof(cares); i++) if (care_here(&cares[i])) shown[n++] = i;
     for (int i = 0; i < n;) bare_row(.width = BARE_GROW, .gap = 8) for (int k = 0; k < cols && i < n; k++, i++) {
         const Care *c = &cares[shown[i]];
         char why[260];
@@ -615,7 +624,7 @@ void dk_care_tiles(float w, int cols) {
         if (c->cmd == UC_DISKS_TRIM && ON_WINDOWS && look(dk_disk(), dk_part()))
             line = K.weekly == PLAT_WEEKLY_ON ? "Weekly optimization: on" : K.weekly == PLAT_WEEKLY_OFF ? "Weekly optimization: off"
                  : K.weekly == PLAT_WEEKLY_NOT_THIS_DRIVE ? "Weekly optimization: not this drive" : c->line;
-        bool shield = !dk_rights() && c->cmd != UC_DISKS_COMPRESS && c->cmd != UC_DISKS_KEEPS;
+        bool shield = !dk_write_rights() && c->cmd != UC_DISKS_COMPRESS && c->cmd != UC_DISKS_KEEPS;
         if (dk_tile(BARE_IDI("dc_tile", (uint32_t)shown[i]), c->glyph, c->name, line, why, shield, w)) ui_cmd(c->cmd, active_tab());
     }
 }

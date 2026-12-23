@@ -47,7 +47,7 @@ impl Change {
         !matches!(self.work, Work::Edit(_) | Work::Serial { .. })
     }
     /// The job owns the full disk, and not only some partitions of it.
-    fn whole(&self) -> bool {
+    pub fn whole(&self) -> bool {
         match &self.work {
             Work::Clear(_) | Work::Layout(_) => true,
             Work::Erase(e) => e.what == erase::What::Disk,
@@ -461,8 +461,8 @@ fn make(sys: &dyn Sys, req: &Request, c: &Change) -> Result<Plan, Fail> {
         };
         plan.checks.extend(more.into_iter().map(|c| (i, c)));
         for m in f.mounted.iter().filter(|m| !refused && made.locks.iter().any(|l| overlap(*l, (m.start, m.length)))) {
-            match sys.lock_source(&d.path, m) {
-                Ok(_) => plan.check(i, "mounted", "warn", format!("Conqueror locks {} during the change. Programs can't use it then.", m.name), ""),
+            match sys.free_target(&d.path, m) {
+                Ok(text) => plan.check(i, "mounted", "warn", text, ""),
                 Err(_) => plan.check(i, "mounted", "fail", format!("{} is in use.", m.name), "Close the programs that use it, or unmount it."),
             }
         }
@@ -480,9 +480,10 @@ fn parts_json(spots: &[Spot]) -> Value {
     json!(spots.iter().enumerate().take(MOST_TARGETS).flat_map(|(i, s)| s.made.parts.iter().map(move |p| (i, p))).take(MOST_PARTS).map(one).collect::<Vec<_>>())
 }
 
-/// The event `plan`.
-pub fn plan_json(sys: &dyn Sys, req: &Request, c: &Change) -> Result<Value, Fail> {
+/// The event `plan`, and the ranges of the first target that no program can use during the change.
+pub fn plan_json(sys: &dyn Sys, req: &Request, c: &Change) -> Result<(Value, Vec<(u64, u64)>), Fail> {
     let plan = make(sys, req, c)?;
+    let locks = plan.spots.first().map(|s| s.made.locks.clone()).unwrap_or_default();
     let steps = plan.spots.first().map(|s| &s.made.steps[..]).unwrap_or_default().iter().take(300);
     let mut out = json!({
         "op": c.name,
@@ -504,7 +505,7 @@ pub fn plan_json(sys: &dyn Sys, req: &Request, c: &Change) -> Result<Value, Fail
         }
         _ => {}
     }
-    Ok(out)
+    Ok((out, locks))
 }
 
 fn some(text: &str) -> Option<&str> {

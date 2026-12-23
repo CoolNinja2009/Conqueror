@@ -47,8 +47,7 @@ one object in each line, 64 KiB or less). The view does not know which engine wo
 
 ## Jobs that keep the files
 
-These are `move`, `split`, `merge`, `cluster`, `convert`, `convert_fs` and `repair`. They work only on Windows. Linux answers `unsupported`, and
-they are not in its `ops`. `disk_can` in `src/disks.c` has all rules of the table. The helper uses the same function on the disk that it read.
+These are `move`, `split`, `merge`, `cluster`, `convert`, `convert_fs` and `repair`. Linux has only `repair`. It answers `unsupported` to the others. `disk_can` in `src/disks.c` has all rules of the table. The helper uses the same function on the disk that it read.
 
 | `op` | Which partition | Not possible |
 |---|---|---|
@@ -79,6 +78,13 @@ check `errors` (`ok` or `warn`) or `cleanup` (`warn`). A `warn` does not stop th
 errors, and with `engine` when errors stay.
 
 The partition of the running Windows gets no repair. Windows can do it only at its next start, and Conqueror does not order that.
+
+On Linux, `repair` is for ext2, ext3, ext4, XFS, exFAT and FAT, through `Filesystem.Repair` of UDisks2 (`e2fsck`, `xfs_repair`, `fsck.exfat`, `fsck.fat`).
+The steps are `unmount`, `repair` and `mount`. A mounted partition is mounted again also after an error. There is no dry run. `check` with the id `tool`
+tells about a missing program. NTFS has no repair there, because `ntfsfix` only removes the mark that makes Windows examine the volume. Btrfs has none,
+because `btrfs check --repair` can make the damage larger.
+
+`format` and `create` on Linux also know `f2fs` and `swap`. A swap partition gets its partition type and is not mounted. `setup` refuses `swap`.
 
 ### An interrupted job
 

@@ -1399,7 +1399,6 @@ void dk_tool_sheet(bool esc) {
                 snprintf(n, sizeof n, "Partition table of %s", d);
                 save_text(T.saved, n, ".json");
             }
-#ifdef _WIN32
             if (t->cmd == UC_DISKS_TABLE && T.ended && ui_button(BARE_ID("dt_back"), IC_HISTORY, "Restore" ELL, true, false).clicked) {
                 wchar_t **v = NULL;
                 wchar_t dir[ADDR_MAX];
@@ -1411,7 +1410,6 @@ void dk_tool_sheet(bool esc) {
                 free(file);
                 if (on) { dk_tool_free(); return; }
             }
-#endif
             bare_box(.width = BARE_GROW);
             if (t->cmd == UC_DISKS_SCAN && T.ended && T.n_bad && ui_button(BARE_ID("dt_files"), IC_SEARCH, "Files there", true, false).clicked) {   /* the list of the scan goes to the other tool */
                 Range *bad = T.bad;
@@ -1534,14 +1532,10 @@ void dk_tools_page(float w) {
         }
         bare_row(.pad = { 10, 0, 0, 2 }) text("Recover", L.font + 0.5f, L.text, true);
         dk_recover_tiles(tw, cols);
-#ifdef _WIN32
         bare_row(.pad = { 10, 0, 0, 2 }) text("Change", L.font + 0.5f, L.text, true);
         dk_change_tiles(tw, cols);
         bare_row(.pad = { 10, 0, 0, 2 }) text("Erase and start", L.font + 0.5f, L.text, true);
         dk_media_tiles(tw, cols);
-#else
-        bare_row(.pad = { 10, 0, 0, 2 }) text("Erase", L.font + 0.5f, L.text, true);
-#endif
         dk_wipe_tiles(tw, cols);
         bare_row(.pad = { 10, 0, 0, 2 }) text("Care", L.font + 0.5f, L.text, true);
         dk_care_tiles(tw, cols);

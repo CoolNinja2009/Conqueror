@@ -178,6 +178,7 @@ void dk_pick(int disk, uint64_t start) {
 }
 bool dk_change_open(void) { return S.open; }
 bool dk_rights(void) { return sample() ? !disks_sample_has("ask") : disks_have_rights(); }
+bool dk_write_rights(void) { return sample() ? !disks_sample_has("ask") : disks_can_write_now(); }
 DiskRead *dk_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin) {
 #ifdef CONQUEROR_DEV_TOOLS
     if (sample()) return disks_sample_read(op, d, p, args, app_wake);
@@ -481,10 +482,8 @@ static const ActDef acts[] = {
     { UC_DISKS_RESTORE, DISK_OP_RESTORE, IC_HISTORY, "Restore image", "Restore image" ELL, false },
     { UC_DISKS_DELETE, DISK_OP_DELETE, IC_DELETE, "Delete", "Delete" ELL, true },
     { UC_DISKS_CLONE, DISK_OP_CLONE, IC_COPY, "Clone disk", "Clone disk" ELL, true },
-#ifdef _WIN32
     { UC_DISKS_CLONE_PART, OP_CLONE_PART, IC_COPY, "Clone partition", "Clone partition" ELL, false },
     { UC_DISKS_COMPARE, OP_COMPARE, IC_SEARCH, "Compare", "Compare with another disk" ELL, false },
-#endif
     { UC_DISKS_SETUP, DISK_OP_SETUP, IC_SETTINGS, "Set up disk", "Set up disk" ELL, false },
     { UC_DISKS_TOOLS, OP_MORE, IC_TILES, "More changes", "More changes" ELL, false },
     { UC_DISKS_FACTS, OP_FACTS, IC_INFO, "Facts", "Facts" ELL, true },
@@ -502,14 +501,20 @@ static const struct { int cmd; DiskOp op; uint32_t glyph; const char *name, *lin
     { UC_DISKS_CONVERT_FS, DISK_OP_CONVERT_FS, IC_REFRESH, "Change the file system", "FAT32 to NTFS, or back" },
     { UC_DISKS_CONVERT, DISK_OP_CONVERT, IC_REFRESH, "GPT or MBR", "The disk keeps its files" },
 };
+static int more_act(int n) {      /* the row of tile n. Linux has only some of them */
+    int i = 0;
+    while (i < countof(more_acts) && (!ui_cmd_here(more_acts[i].cmd) || n-- > 0)) i++;
+    return i;
+}
 void dk_more_tile_run(int i, float w) {
     const DiskInfo *d = disk_now();
     char why[300];
+    i = more_act(i);
     can(d, seg_now(), more_acts[i].op, why, sizeof why);
     if (!why[0] && planned(d)) snprintf(why, sizeof why, "This disk has planned changes. Run them or clear the list first.");
-    if (dk_tile(BARE_IDI("dk_mtile", (uint32_t)i), more_acts[i].glyph, more_acts[i].name, more_acts[i].line, why, !dk_rights(), w)) ui_cmd(more_acts[i].cmd, active_tab());
+    if (dk_tile(BARE_IDI("dk_mtile", (uint32_t)i), more_acts[i].glyph, more_acts[i].name, more_acts[i].line, why, !dk_write_rights(), w)) ui_cmd(more_acts[i].cmd, active_tab());
 }
-int dk_more_tiles(void) { return countof(more_acts); }
+int dk_more_tiles(void) { int n = 0; for (int i = 0; i < countof(more_acts); i++) n += ui_cmd_here(more_acts[i].cmd); return n; }
 
 static bool belongs(const ActDef *a, const DiskInfo *d, const DiskSeg *g, bool whole) {
     const DiskPartInfo *p = g ? g->part : NULL;
@@ -1338,6 +1343,7 @@ static void fs_chips(uint64_t size) {
     label("File system");
     bare_row(.gap = 8, .a11y = { .role = BARE_ROLE_GROUP, .label = "File system" })
         for (int i = 0; i < n; i++) {
+            if (S.op == DISK_OP_SETUP && !strcmp(fs[i], "swap")) continue;
             bool fits = disk_fs_fits(fs[i], size);
             if (!fits && !strcmp(S.fs, fs[i])) snprintf(S.fs, sizeof S.fs, "%s", fs[0]);
             if (chip(BARE_IDI("dk_fs", (uint32_t)i), fs[i], fs[i], !strcmp(S.fs, fs[i]), fits, 0)) snprintf(S.fs, sizeof S.fs, "%s", fs[i]);
@@ -1345,7 +1351,8 @@ static void fs_chips(uint64_t size) {
     static const struct { const char *fs, *note; } notes[] = {
         { "NTFS", "For disks that stay with Windows." }, { "exFAT", "Works with Windows, macOS, Linux, cameras and TVs." },
         { "FAT32", "For old devices. Files can't be larger than 4 GB." }, { "ext4", "For disks that stay with Linux." },
-        { "btrfs", "For disks that stay with Linux." }, { "XFS", "For disks that stay with Linux." } };
+        { "btrfs", "For disks that stay with Linux." }, { "xfs", "For disks that stay with Linux." },
+        { "f2fs", "For memory cards and SSDs that stay with Linux." }, { "swap", "Linux moves memory there when it is full. It holds no files." } };
     for (int i = 0; i < countof(notes); i++) if (!strcmp(S.fs, notes[i].fs)) label(notes[i].note);
 }
 
@@ -1553,9 +1560,15 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
         } else label("Windows does this. It can't go back without another drive.");
         break;
     case DISK_OP_REPAIR:
-        snprintf(line, sizeof line, "Windows looks for errors in the file system of %s and corrects them.", name);
+        snprintf(line, sizeof line, W_OS " looks for errors in the file system of %s and corrects them.", name);
         para(line, L.text);
+#ifdef _WIN32
         para("The drive isn't available meanwhile. Damaged files can end up in a folder with the name found.000.", L.muted);
+#else
+        /* the programs for FAT and exFAT have no such folder */
+        para(p && (!strncmp(p->fs, "ext", 3) || !strcmp(p->fs, "xfs")) ? "The drive isn't available meanwhile. Damaged files can end up in a folder with the name lost+found."
+                                                                       : "The drive isn't available meanwhile. Damaged files can get new names.", L.muted);
+#endif
         break;
     case DISK_OP_CLONE: {
         label("Clone to");

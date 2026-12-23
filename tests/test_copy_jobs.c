@@ -13,8 +13,10 @@
 
 #ifdef _WIN32
 #define SEP "\\"
+#define WSEP L"\\"
 #else
 #define SEP "/"
+#define WSEP L"/"
 #endif
 #define CHECK_STR(a, b) CHECK((a) && !strcmp((a), (b)))
 static bool there(const wchar_t *leaf) {
@@ -233,8 +235,8 @@ TEST(real_copy) {
     if (!disks_can_read(false)) { printf("  no ConquerorDisk\n"); return; }
     fx_dir(L"from");
     fx_dir(L"to");
-    fx_file(L"from\\a.txt", "one");
-    fx_file(L"from\\b.txt", "two");
+    fx_file(L"from" WSEP L"a.txt", "one");
+    fx_file(L"from" WSEP L"b.txt", "two");
     CopyAsk a;
     copy_ask_init(&a);
     char *from = here(L"from"), *to = here(L"to");
@@ -256,7 +258,7 @@ TEST(real_copy) {
     if (i.state == DISK_READ_DONE) copy_end_read(&e, disk_read_result(r));
     CHECK(e.copied == 2 && e.checked == 2 && !e.failed);
     disk_read_free(r);
-    CHECK(there(L"to\\from\\a.txt") && there(L"to\\from\\b.txt"));
+    CHECK(there(L"to" WSEP L"from" WSEP L"a.txt") && there(L"to" WSEP L"from" WSEP L"b.txt"));
     r = disk_copy_start("copy_jobs", NULL, NULL);
     CHECK(wait_end(r, &i) == DISK_READ_DONE);
     CopyJobs l = { 0 };

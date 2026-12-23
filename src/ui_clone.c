@@ -1,8 +1,9 @@
 /* ui_clone.c: the sheet of a clone, a restore and a comparison (docs/plans/m24-disk-suite.md, groups D and E). The model is disk_write.c. The
- * elevated helper starts the disk writer (docs/notes/disks-write-protocol.md), which examines all of it again.
+ * elevated helper starts the disk writer (docs/notes/disks-write-protocol.md), which examines all of it again. On Linux, the writer has
+ * its own session.
  *
- * Steps: Choose, a snapshot of the volumes in use, Plan, Confirm with a word for each target, Run, End. There is one job at a time.
- * The clone of the disk that Windows runs from stays in ui_disks.c, with its own engine. */
+ * Steps: Choose, a snapshot of the volumes in use (Windows), Plan, Confirm with a word for each target, Run, End. There is one job at a
+ * time. The clone of the disk that the system runs from stays in ui_disks.c, with its own engine. */
 #include "ui_disks_int.h"
 
 #include <math.h>
@@ -36,7 +37,7 @@ static struct {
     int volumes;                         /* the snapshots that are not here yet */
     DiskInfo *after;
     char typed[WRITE_TARGETS][160];
-    char error[400], end[900], message[300];
+    char error[400], end[900], message[300], warning[300];      /* warning: the last one of a job */
     wchar_t **root; int n_root, seeds;   /* the drives that are erased, and the seeds that need them */
     double at;
     int part;                            /* the chip of the source: 0 the full disk, else a place in a.part + 1 */
@@ -165,11 +166,6 @@ void dk_media_file(const char *file) {
 }
 
 bool dk_clone_cmd(int cmd, const char *arg) {
-#ifndef _WIN32
-    (void)cmd;
-    (void)arg;
-    return false;                        /* Linux has the clone of ui_disks.c */
-#else
     const DiskInfo *d = dk_disk();
     int op = dk_edit_op(cmd);
     if (op < 0) op = dk_media_op(cmd);
@@ -188,7 +184,8 @@ bool dk_clone_cmd(int cmd, const char *arg) {
     if (cmd == UC_DISKS_CLONE_PART && !p) { app_toast("Select a partition first."); return true; }
     open_for(cmd == UC_DISKS_COMPARE ? WRITE_COMPARE : cmd == UC_DISKS_CLONE_PART ? WRITE_CLONE_PART : WRITE_CLONE);
     write_ask_disk(&S.a, d, cmd == UC_DISKS_CLONE_PART ? p->number : 0);
-    if (cmd == UC_DISKS_CLONE_PART) S.part = (int)(p - d->parts) + 1;
+    if (cmd == UC_DISKS_CLONE_PART && S.a.n) S.part = (int)(p - d->parts) + 1;
+    else if (cmd == UC_DISKS_CLONE_PART) S.a.op = WRITE_CLONE;      /* a disk without a table goes over as it is */
 #ifdef CONQUEROR_DEV_TOOLS
     if (dk_sample()) {                   /* a capture has no mouse: the target is chosen */
         const DiskList *l = dk_list();
@@ -197,7 +194,6 @@ bool dk_clone_cmd(int cmd, const char *arg) {
     }
 #endif
     return true;
-#endif
 }
 bool dk_clone_table(const DiskInfo *d, const char *file) {
     if (S.step == C_RUN || dk_change_open()) { app_toast("Another disk job is running. Wait until it finishes."); return false; }
@@ -270,10 +266,18 @@ static bool disks_fresh(void) {
         DiskInfo **d = k < 0 ? &S.a.disk : &S.a.target[k];
         const DiskInfo *now = NULL;
         if (!*d) continue;
+#ifdef _WIN32
         for (int i = 0; i < l->count; i++) {
             const DiskInfo *x = &l->disks[i];
             if (x->number == (*d)->number && x->size == (*d)->size && !strcmp(x->serial, (*d)->serial) && !strcmp(x->model, (*d)->model)) now = x;
         }
+#else
+        /* the number is only a place in the list there */
+        for (int i = 0; i < l->count; i++) {
+            const DiskInfo *x = &l->disks[i];
+            if (!strcmp(x->path, (*d)->path) && x->size == (*d)->size && !strcmp(x->serial, (*d)->serial) && !strcmp(x->model, (*d)->model)) now = x;
+        }
+#endif
         DiskInfo *copy = now ? disk_info_copy(now) : NULL;
         if (!copy) return false;
         disk_info_free(*d);
@@ -335,6 +339,7 @@ static void apply_go(void) {
     S.read = ask("write_apply", args);
     memset(&S.i, 0, sizeof S.i);
     S.paused = S.stopping = false;
+    S.warning[0] = 0;
     if (S.read) step_set(C_RUN); else end_with(false, "Couldn't start. Nothing changed.");
     if (S.read) log_begin();
 }
@@ -393,6 +398,9 @@ static void run_done(void) {
         WriteEnd e;
         write_end_read(&e, &S.a, disk_read_result(S.read));
         write_end_text(&e, &S.a, t, sizeof t);
+#ifndef _WIN32
+        if (!e.failed && S.warning[0]) { size_t n = strlen(t); snprintf(t + n, sizeof t - n, " %s", S.warning); }
+#endif
         good = S.a.op == WRITE_COMPARE ? e.same : !e.failed && !e.bad;
         S.again = e.failed > 0 && !edits();
         if (erases()) { doc_clear(&S.cert); doc_erase(&S.cert, json_get(disk_read_result(S.read), "result")); }
@@ -450,7 +458,10 @@ void dk_clone_frame(void) {
     if (S.shadow) shadow_step();
     if (S.read && S.step == C_CHOOSE) values_step();
     else if (S.read) {
-        for (JsonNode *o; (o = disk_read_row(S.read)) != NULL;) json_free(o);
+        for (JsonNode *o; (o = disk_read_row(S.read)) != NULL; json_free(o)) {
+            const char *w = json_get_str(o, "warning");
+            if (w) snprintf(S.warning, sizeof S.warning, "%s", w);
+        }
         disk_read_info(S.read, &S.i);
         if (S.i.state >= DISK_READ_DONE) { if (S.step == C_PLAN) plan_done(); else if (S.step == C_RUN) run_done(); }
     }
@@ -799,7 +810,7 @@ void dk_clone_sheet(bool esc) {
                 to_body();
                 if (one_part()) place_body(); else if (S.a.op != WRITE_COMPARE) parts_body();
                 if (S.a.op != WRITE_COMPARE) options_body();
-                if (!dk_rights()) note(T_ASK_RIGHTS);
+                if (!dk_write_rights()) note(T_ASK_RIGHTS);
                 break;
             case C_SNAPSHOT: case C_PLAN:
                 bare_row(.gap = 12, .align = BARE_CENTER, .pad = { 10, 0, 10, 0 }) {

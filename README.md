@@ -179,8 +179,9 @@ Some features use a program or a library of the system. Without it, only that fe
 | Git | `git` |
 | Downloads | `aria2c`, `yt-dlp` |
 | Change files as administrator | `pkexec` (not in the AppImage) |
-| Disk manager: format, label, mount, create, delete, resize | `udisks2`, and the tools of each file system: `e2fsprogs`, `dosfstools`, `exfatprogs`, `btrfs-progs`, `xfsprogs`, `ntfs-3g` |
-| Disk manager: clone, backup and restore | `partclone`, `sfdisk` (in `util-linux` or `fdisk`) and `pkexec` |
+| Disk manager: format, label, mount, create, delete, resize, repair | `udisks2`, and the tools of each file system: `e2fsprogs`, `dosfstools`, `exfatprogs`, `btrfs-progs`, `xfsprogs`, `f2fs-tools`, `ntfs-3g` |
+| Disk manager: clone, restore and compare | `pkexec` (not in the AppImage), and `e2fsprogs` for an ext file system that becomes larger |
+| Disk manager: clone of the system disk, and restore of an old backup | `partclone`, `sfdisk` (in `util-linux` or `fdisk`) and `pkexec` |
 | Use a large copy right away | `fuse3` (`fusermount3`) and `/dev/fuse`. Without them, the copy is an ordinary copy |
 | Saved passwords | a Secret Service, for example GNOME Keyring (tested) or KDE Wallet (not tested) |
 

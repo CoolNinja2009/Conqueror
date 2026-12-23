@@ -211,6 +211,9 @@ The group Care on the page Tools. Only Dev Drive changes files: it formats, so i
 
 The tile TRIM has the second line "Weekly optimization: on", "off" or "not this drive". Its sheet tells the same and has "Open Optimize Drives". Conqueror makes no schedule of its own.
 
+On Linux, "Show in a folder" isn't there, and Disk state has only Read-only: "No app can change or delete a file on the disk. Its drives unmount first." and
+"The disk is writable again after a restart, or when you connect it again." TRIM says "Many Linux systems do this each week."
+
 ## Changes of the partition table
 
 The group Change on the page Tools has twelve tiles. Move, Split, Merge, Repair, Cluster size, Change the file system, and GPT or MBR use the sheets of `ui_disks.c`. Partition values, Serial
@@ -225,7 +228,9 @@ this page. The steps Plan, Confirm, Run and End are those of a clone, without "Y
   a name that FAT32 doesn't permit. With the choice, the sheet asks for the word, and the loss box says: "What FAT32 can't keep on {part} will be deleted: links, encrypted
   files, and files and folders with a name that FAT32 doesn't permit. There is no undo." It never says that all is erased. A file of 4 GB or more stops the plan in each case.
 - **Stop.** Move, Split and Merge say "Stop waits for a safe place. You can continue later.", and the question at the close of the window offers "Stop and continue later".
-- **Repair.** Windows does it. "This can take a while and can't stop halfway."
+- **Repair.** Windows does it. "This can take a while and can't stop halfway." On Linux: "Linux looks for errors…". The folder is lost+found for ext and xfs; for FAT and exFAT: "Damaged files can get new names."
+- **Linux** has Repair and the five tiles of the disk writer. Its file systems have two more notes: f2fs "For memory cards and SSDs that stay with Linux.", swap "Linux moves
+  memory there when it is full. It holds no files."
 - **GPT or MBR.** For the disk of Windows only to GPT, with the note about UEFI.
 - The buttons: Move, Split, Merge, Repair, Change. All have "Experimental", except Repair.
 - **Partition values.** "What it's for" has chips: Files, Start of the PC (EFI), Recovery, Linux, Linux swap, Linux LVM. The marks: Hidden, Read-only, Needed by the PC, Active (MBR). "Read values"

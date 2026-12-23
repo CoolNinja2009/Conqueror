@@ -59,6 +59,7 @@ void dk_table_write(char *out, size_t cap);                            /* out: l
 void dk_table_forget(void);
 bool dk_tables_folder(wchar_t *out, int cap);
 bool dk_rights(void);                                                  /* a read with rights asks no question */
+bool dk_write_rights(void);                                            /* a clone or a restore asks no question */
 
 /* The parts of a sheet that changes a disk. tone: 0 plain, 1 it goes away, 2 new, 3 quiet. */
 BareColor dk_well(void);

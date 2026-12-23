@@ -737,7 +737,6 @@ static void image_buttons(void) {
         S.result[0] = 0;
         job_run(W_CHECK, "image_verify", a, leaf_of(S.path), S.path);
     }
-#ifdef _WIN32
     if (i->format != IMAGE_ISO && ui_button(BARE_ID("im_restore"), 0, "Restore" ELL, !busy && i->size > 0 && !dk_clone_runs(), false).clicked) {
         ImageInfo *copy = malloc(sizeof *copy);
         char pass[128];
@@ -751,7 +750,6 @@ static void image_buttons(void) {
         free(copy);
         return;
     }
-#endif
     wchar_t *wp = w_dup_u8(S.path);
     bool can = wp && plat_vdisk_can(wp, NULL);
     free(wp);

@@ -79,6 +79,10 @@ pub trait Sys: Sync {
     fn commands(&self, _path: &str) -> Result<Wire, Fail> {
         Err(Fail::unsupported("The system doesn't let programs send this command to the disk."))
     }
+    /// What happens with a mounted file system of a target before a change of its partition. An error: a program needs it.
+    fn free_target(&self, path: &str, mount: &Mount) -> Result<String, Fail> {
+        self.lock_source(path, mount).map(|_| format!("Conqueror locks {} during the change. Programs can't use it then.", mount.name))
+    }
     /// Fills `buf` with random bytes.
     fn random(&self, buf: &mut [u8]) -> Result<(), Fail>;
 }

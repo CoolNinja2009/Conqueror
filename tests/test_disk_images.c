@@ -14,9 +14,11 @@
 #define CHECK_STR(a, b) CHECK((a) && !strcmp((a), (b)))
 #ifdef _WIN32
 #define DIR "E:\\Images"
+#define WSEP L"\\"
 #define J_FILE "\"E:\\\\Images\\\\"
 #else
 #define DIR "/mnt/Images"
+#define WSEP L"/"
 #define J_FILE "\"/mnt/Images/"
 #endif
 
@@ -32,7 +34,7 @@ static DiskInfo disk_of(void) {
     parts[1].used = 200000000;
     return d;
 }
-static JsonNode *read(const char *s) { return json_parse(s, strlen(s)); }
+static JsonNode *parse(const char *s) { return json_parse(s, strlen(s)); }
 
 /* A partition that the model has no place for must not become an image of the full disk. */
 TEST(partition_behind_the_last_place) {
@@ -71,7 +73,7 @@ TEST(request) {
     CHECK(image_ask_size(&a) == 4000000000ull);
     a.all = false;
     char *j = image_ask_json(&a);
-    JsonNode *o = j ? read(j) : NULL;
+    JsonNode *o = j ? parse(j) : NULL;
     CHECK(o != NULL);
     const JsonNode *src = json_get(o, "source"), *to = json_get(o, "target");
     CHECK_STR(json_get_str(json_get(src, "disk"), "serial"), "SN1");
@@ -100,7 +102,7 @@ TEST(request) {
     a.n_snap = 1;
     a.live = true;
     j = image_ask_json(&a);
-    o = j ? read(j) : NULL;
+    o = j ? parse(j) : NULL;
     src = json_get(o, "source");
     to = json_get(o, "target");
     CHECK(json_get(src, "parts") && json_get(src, "parts")->count == 1 && json_num(json_at(json_get(src, "parts"), 0), 0) == 2);
@@ -175,23 +177,23 @@ TEST(files) {
 
 TEST(answers) {
     ImageInfo i = { 0 };
-    JsonNode *o = read("{\"number\":2,\"start\":1048576,\"length\":1000,\"fs\":\"NTFS\",\"label\":\"Data\",\"used\":500}"), *bad = read("{\"start\":1}");
+    JsonNode *o = parse("{\"number\":2,\"start\":1048576,\"length\":1000,\"fs\":\"NTFS\",\"label\":\"Data\",\"used\":500}"), *bad = parse("{\"start\":1}");
     CHECK(image_info_part(&i, o) && !image_info_part(&i, bad) && i.n_parts == 1);
     CHECK_STR(i.part[0].fs, "NTFS");
     for (int k = 0; k < 200; k++) image_info_part(&i, o);
     CHECK(i.n_parts == 128);
     json_free(o);
     json_free(bad);
-    o = read("{\"format\":\"cqimg\",\"kind\":\"dynamic\",\"size\":4000000000,\"file_size\":1000000,\"parts\":2,\"encrypted\":true,\"time\":1798000000000,\"parent\":null,\"meta\":{\"disk\":{\"model\":\"Test Disk\"}}}");
+    o = parse("{\"format\":\"cqimg\",\"kind\":\"dynamic\",\"size\":4000000000,\"file_size\":1000000,\"parts\":2,\"encrypted\":true,\"time\":1798000000000,\"parent\":null,\"meta\":{\"disk\":{\"model\":\"Test Disk\"}}}");
     CHECK(image_info_read(&i, o) && i.format == IMAGE_CQ && i.dynamic && i.encrypted && !i.has_parent && i.files == 2 && i.size == 4000000000ull);
     CHECK_STR(i.from, "Test Disk");
     json_free(o);
-    o = read("{\"format\":\"new\",\"size\":5}");
+    o = parse("{\"format\":\"new\",\"size\":5}");
     CHECK(!image_info_read(&i, o));
     json_free(o);
     ImageEnd e;
     char t[300];
-    o = read("{\"written\":true,\"checked\":true,\"file_size\":1000000,\"bad\":4096}");
+    o = parse("{\"written\":true,\"checked\":true,\"file_size\":1000000,\"bad\":4096}");
     image_end_read(&e, o);
     image_end_text(&e, t, sizeof t);
     CHECK(e.checked && strstr(t, "checked") && strstr(t, "couldn't be read"));
@@ -312,9 +314,9 @@ TEST(real_engine) {
     CHECK(end_info.state == DISK_READ_DONE);
     free(path); free(q);
 
-    fx_dir(L"tree"); fx_dir(L"tree\\sub"); fx_dir(L"out");
-    fx_file(L"tree\\sub\\one.txt", "hello");
-    fx_file(L"tree\\two.txt", "two");
+    fx_dir(L"tree"); fx_dir(L"tree" WSEP L"sub"); fx_dir(L"out");
+    fx_file(L"tree" WSEP L"sub" WSEP L"one.txt", "hello");
+    fx_file(L"tree" WSEP L"two.txt", "two");
     char *dir = here(L"tree"), *iso = here(L"tree.iso"), *out = here(L"out"), *qd = image_quote(dir), *qi = image_quote(iso), *qo = image_quote(out), names[200] = "";
     a = malloc(strlen(qd) + strlen(qi) + 60);
     sprintf(a, "{\"folder\":%s,\"path\":%s,\"label\":\"Tree\"}", qd, qi);
@@ -334,7 +336,7 @@ TEST(real_engine) {
     r = go("image_extract", a, NULL, NULL);
     CHECK(end_info.state == DISK_READ_DONE && json_get_num(disk_read_result(r), "files", 0) == 1);
     disk_read_free(r);
-    CHECK(same_file(L"tree\\sub\\one.txt", L"out\\one.txt"));
+    CHECK(same_file(L"tree" WSEP L"sub" WSEP L"one.txt", L"out" WSEP L"one.txt"));
     free(dir); free(iso); free(out); free(qd); free(qi); free(qo);
     disks_session_end(5000);
 }

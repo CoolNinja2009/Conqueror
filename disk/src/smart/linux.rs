@@ -88,6 +88,12 @@ impl Port for Sg {
     }
 }
 
+/// SCSI commands to an open disk, without the gate. Only the care of a disk (write/care.rs) uses it.
+#[cfg(feature = "write")]
+pub fn port(f: Arc<File>) -> Box<dyn Port> {
+    Box::new(Sg(f))
+}
+
 #[repr(C)]
 #[derive(Default)]
 struct NvmeCmd {

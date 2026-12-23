@@ -7,6 +7,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use super::dev::{Facts, Mount, Sys, WriteDev};
 use super::purge::{Admin, NvmePort, Wire};
@@ -23,7 +24,7 @@ const BLKFLSBUF: libc::c_ulong = 0x1261;
 pub struct Linux;
 
 /// "/dev/<name>" of a whole disk that /sys/block knows.
-fn disk_name(path: &str) -> Result<&str, Fail> {
+pub(super) fn disk_name(path: &str) -> Result<&str, Fail> {
     let name = path.strip_prefix("/dev/").filter(|n| !n.is_empty() && !n.contains(['/', '.', '\0']));
     name.ok_or_else(|| Fail::protocol("The path of the disk is not valid."))
 }
@@ -50,12 +51,29 @@ fn mount_lines(mounts: &str, swaps: &str) -> Vec<(String, String)> {
     list
 }
 
-fn of_the_system(point: &str) -> bool {
-    matches!(point, "/" | "/boot" | "/boot/efi" | "/efi" | "/usr" | "/var" | "swap")
+/// The folders of the running system, as lx_system_devs in src/plat/linux/disks.c has them.
+pub(super) fn of_the_system(point: &str) -> bool {
+    const LIST: [&str; 21] = [
+        "/", "/boot", "/boot/efi", "/efi", "/usr", "/home", "/var", "/etc", "/opt", "/root", "/srv", "/nix", "/sysroot", "/gnu", "/run/archiso/bootmnt",
+        "/run/live/medium", "/run/initramfs/live", "/cdrom", "/lib/live/mount/medium", "/tmp", "swap",
+    ];
+    LIST.contains(&point)
+}
+
+/// Where the desktop puts the disks of the user.
+fn user_place(point: &str) -> bool {
+    ["/run/media/", "/media/", "/mnt/"].iter().any(|d| point.starts_with(d)) || matches!(point, "/media" | "/mnt")
+}
+
+/// The other devices of a mounted btrfs. The list of the mounts has only one of them.
+pub(super) fn btrfs_devices(name: &str) -> Vec<String> {
+    let names = |d: PathBuf| -> Vec<String> { fs::read_dir(d).map(|all| all.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default() };
+    let all = names("/sys/fs/btrfs".into()).into_iter().map(|u| names(PathBuf::from(format!("/sys/fs/btrfs/{u}/devices"))));
+    all.into_iter().filter(|d| d.iter().any(|n| n == name)).flatten().collect()
 }
 
 /// The names in /sys/class/block of a device and of all devices under it (dm-crypt, LVM, RAID).
-fn under(name: &str, list: &mut BTreeSet<String>) {
+pub(super) fn under(name: &str, list: &mut BTreeSet<String>) {
     if list.len() > 256 || !list.insert(name.to_string()) {
         return;
     }
@@ -67,12 +85,12 @@ fn under(name: &str, list: &mut BTreeSet<String>) {
 }
 
 /// The name in /sys/class/block of a device path.
-fn class_name(device: &str) -> Option<String> {
+pub(super) fn class_name(device: &str) -> Option<String> {
     let real = fs::canonicalize(device).ok()?;
     real.starts_with("/dev").then(|| real.file_name().map(|n| n.to_string_lossy().into_owned()))?
 }
 
-fn number(dir: &Path, name: &str) -> u64 {
+pub(super) fn number(dir: &Path, name: &str) -> u64 {
     sys_text(dir, name).and_then(|t| t.parse().ok()).unwrap_or(0)
 }
 
@@ -81,7 +99,7 @@ fn model(dir: &Path) -> String {
 }
 
 /// (name, start, length) of each partition of a disk.
-fn partitions(name: &str) -> Vec<(String, u64, u64)> {
+pub(super) fn partitions(name: &str) -> Vec<(String, u64, u64)> {
     let dir = PathBuf::from(format!("/sys/block/{name}"));
     let Ok(all) = fs::read_dir(&dir) else { return Vec::new() };
     all.flatten()
@@ -143,11 +161,17 @@ impl WriteDev for Disk {
     fn lock(&self, ranges: &[(u64, u64)]) -> Result<(), Fail> {
         // O_EXCL holds the disk: the open fails when a file system on it is mounted
         let Some(name) = &self.shared else { return Ok(()) };
-        for (part, start, length) in partitions(name) {
+        let parts = partitions(name);
+        if parts.is_empty() {
+            // a file system without a partition table is on the disk itself
+            let file = flags(&format!("/dev/{name}"), false, libc::O_EXCL | libc::O_NOFOLLOW).map_err(|e| Fail::new("locked", format!("/dev/{name} is in use: {e}")))?;
+            self.held.lock().unwrap().push(file);
+        }
+        for (part, start, length) in parts {
             if !ranges.iter().any(|r| r.0 < start.saturating_add(length) && start < r.0.saturating_add(r.1)) {
                 continue;
             }
-            let file = flags(&format!("/dev/{part}"), false, libc::O_EXCL | libc::O_NOFOLLOW).map_err(|e| Fail::new("locked", format!("/dev/{part} is in use: {e}")))?;
+            let file = patient(5, || flags(&format!("/dev/{part}"), false, libc::O_EXCL | libc::O_NOFOLLOW)).map_err(|e| Fail::new("locked", format!("/dev/{part} is in use: {e}")))?;
             self.held.lock().unwrap().push(file);
         }
         Ok(())
@@ -161,14 +185,16 @@ impl WriteDev for Disk {
             // SAFETY: the call has no argument.
             unsafe { libc::ioctl(f.as_raw_fd(), BLKFLSBUF as _) };
         }
-        // SAFETY: the call has no argument.
-        if unsafe { libc::ioctl(self.file.as_raw_fd(), BLKRRPART as _) } != 0 {
-            let e = io::Error::last_os_error();
+        // udev can have a new partition open for a moment, and then the kernel says EBUSY
+        let done = patient(if self.shared.is_some() { 1 } else { 5 }, || {
+            // SAFETY: the call has no argument.
+            if unsafe { libc::ioctl(self.file.as_raw_fd(), BLKRRPART as _) } != 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+        });
+        done.map_err(|e| {
             // places and sizes are the same as before. udev reads the new names and types when the disk closes
             let busy = self.shared.is_some() && e.raw_os_error() == Some(libc::EBUSY);
-            return Err(Fail::new(if busy { "busy" } else { "io" }, format!("Linux didn't read the table again: {e}")));
-        }
-        Ok(())
+            Fail::new(if busy { "busy" } else { "io" }, format!("Linux didn't read the table again: {e}"))
+        })
     }
 }
 
@@ -201,8 +227,26 @@ impl Dev for Source {
     }
 }
 
-fn flags(path: &str, write: bool, extra: i32) -> io::Result<File> {
+pub(super) fn flags(path: &str, write: bool, extra: i32) -> io::Result<File> {
     OpenOptions::new().read(true).write(write).custom_flags(extra | libc::O_CLOEXEC).open(path)
+}
+
+/// Tries a call again for some seconds while the answer is "busy".
+fn patient<T>(seconds: u64, mut call: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let start = Instant::now();
+    loop {
+        match call() {
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EBUSY | libc::EWOULDBLOCK)) && start.elapsed() < Duration::from_secs(seconds) => std::thread::sleep(Duration::from_millis(100)),
+            other => return other,
+        }
+    }
+}
+
+/// udev looks at no disk that has this lock (systemd: "Locking Block Device Access"), so it opens no partition during the job.
+fn quiet(file: &File) -> Result<(), Fail> {
+    // SAFETY: the call takes an open file and a number.
+    patient(5, || if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 { Err(io::Error::last_os_error()) } else { Ok(()) })
+        .map_err(|e| Fail::new("locked", format!("Another program works on the target: {e}")))
 }
 
 impl Sys for Linux {
@@ -233,12 +277,17 @@ impl Sys for Linux {
         let root = fs::metadata("/")?.dev();
         let root = fs::canonicalize(format!("/sys/dev/block/{}:{}", libc::major(root), libc::minor(root))).ok();
         let root = root.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        // the disk of "/" is not known (a system in memory, ZFS): each disk that is mounted in a place of the system counts
+        let unknown = root.is_none() && !lines.iter().any(|l| l.1 == "/" && class_name(&l.0).is_some());
         for (device, point) in lines.iter().cloned().chain(root.map(|r| (format!("/dev/{r}"), "/".into()))) {
             let Some(class) = class_name(&device) else { continue };
             let mut all = BTreeSet::new();
             under(&class, &mut all);
+            for other in btrfs_devices(&class) {
+                under(&other, &mut all);
+            }
             for hit in all.iter().filter(|d| mine.contains(d.as_str())) {
-                if of_the_system(&point) {
+                if of_the_system(&point) || unknown && !user_place(&point) {
                     system.push(parts.iter().find(|p| &p.0 == hit).map_or((0, facts.size), |p| (p.1, p.2)));
                 }
                 used.insert(hit.clone());
@@ -275,10 +324,11 @@ impl Sys for Linux {
 
     fn open_write(&self, path: &str, sector: u32) -> Result<Box<dyn WriteDev>, Fail> {
         disk_name(path)?;
-        let file = flags(path, true, libc::O_EXCL | libc::O_DIRECT | libc::O_NOFOLLOW).map_err(|e| match e.raw_os_error() {
-            Some(libc::EBUSY) => Fail::new("busy", "The target is in use. Unmount all of its file systems first."),
+        let file = patient(5, || flags(path, true, libc::O_EXCL | libc::O_DIRECT | libc::O_NOFOLLOW)).map_err(|e| match e.raw_os_error() {
+            Some(libc::EBUSY) => Fail::new("locked", "The target is in use. Unmount all of its file systems first."),
             _ => e.into(),
         })?;
+        quiet(&file)?;
         let size = ioctl_size(&file)?;
         Ok(Box::new(Disk { file, size, sector, shared: None, held: Mutex::new(Vec::new()) }))
     }
@@ -286,6 +336,7 @@ impl Sys for Linux {
     fn open_shared(&self, path: &str, sector: u32) -> Result<Box<dyn WriteDev>, Fail> {
         let name = disk_name(path)?.to_string();
         let file = flags(path, true, libc::O_DIRECT | libc::O_NOFOLLOW)?;
+        quiet(&file)?;
         let size = ioctl_size(&file)?;
         Ok(Box::new(Disk { file, size, sector, shared: Some(name), held: Mutex::new(Vec::new()) }))
     }
@@ -338,6 +389,15 @@ impl Sys for Linux {
         Err(Fail::new("locked", format!("{} is mounted.", mount.name)))
     }
 
+    /// The session unmounts it before the first write. A partition that LUKS, LVM or RAID holds stays in use.
+    fn free_target(&self, _: &str, mount: &Mount) -> Result<String, Fail> {
+        let name = mount.name.strip_prefix("/dev/").unwrap_or_default();
+        match fs::read_dir(format!("/sys/class/block/{name}/holders")).is_ok_and(|mut h| h.next().is_none()) {
+            true => Ok(format!("Conqueror unmounts {} for the change.", mount.name)),
+            false => Err(Fail::new("locked", format!("{} is in use.", mount.name))),
+        }
+    }
+
     fn random(&self, buf: &mut [u8]) -> Result<(), Fail> {
         super::system_random(buf)
     }
@@ -364,6 +424,7 @@ mod tests {
         assert!(list.contains(&("/dev/sdb1".into(), "/mnt/a b".into())));
         assert!(list.contains(&("/dev/sdc1".into(), "swap".into())));
         assert!(list.contains(&("/dev/sdb1".into(), "swap".into())));
-        assert!(of_the_system("/") && of_the_system("swap") && !of_the_system("/mnt/a b"));
+        assert!(of_the_system("/") && of_the_system("swap") && of_the_system("/home") && !of_the_system("/mnt/a b"));
+        assert!(user_place("/mnt/a b") && user_place("/run/media/me/USB") && !user_place("/data") && !user_place("/mnt2"));
     }
 }
