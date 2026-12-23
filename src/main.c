@@ -80,8 +80,12 @@ void app_size_units(bool binary) {
     bare_wake();
 }
 
+static bool split_closes;       /* the second pane closes before the next frame */
+
+/* A command can close the pane while a frame draws, and that frame still uses its tab. So the tab goes in split_frame. */
 void app_split(bool on) {
     app_end_edit();
+    if (on && split_closes) { split_closes = false; return; }
     if (on && !app.split) {
         Tab *cur = active_tab();
         if (!app.pane2) app.pane2 = tab_new(cur ? cur->kind : LOC_HOME, cur ? cur->path : NULL);
@@ -89,12 +93,19 @@ void app_split(bool on) {
         app.split = true;
         app.pane = 1;   /* the new pane has focus, ready to go somewhere else */
         app_toast("Split view opened. The second pane has focus.");
-    } else if (!on && app.split) {
-        app.split = false;
-        app.pane = 0;
-        if (app.pane2) { tab_free(app.pane2); app.pane2 = NULL; }
+    } else if (!on && app.split && !split_closes) {
+        split_closes = true;
         app_toast("Split view closed. The first pane has focus.");
+        app_wake();
     }
+}
+
+static void split_frame(void) {
+    if (!split_closes) return;
+    split_closes = false;
+    app.split = false;
+    app.pane = 0;
+    if (app.pane2) { tab_free(app.pane2); app.pane2 = NULL; }
 }
 
 void app_wake(void) { bare_wake(); }
@@ -169,6 +180,7 @@ void app_close_tab(int i) {
 void app_replace_tabs(Tab *const *tabs, int n, int active) {
     if (n <= 0) return;
     app_end_edit();
+    split_closes = false;
     if (app.split && app.pane2) {
         app.split = false;
         app.pane = 0;
@@ -857,6 +869,7 @@ static void update_title(void) {
 
 static void frame(void) {
     look_apply_pending();
+    split_frame();
     move_tab_update();
     static uint32_t index_revision;
     uint32_t current_index = catalog_revision();

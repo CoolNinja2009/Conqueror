@@ -565,7 +565,7 @@ extern App app;
 extern uint32_t ui_pane;            /* the pane being drawn (0 or 1): keeps the two panes' element IDs apart */
 BareFont app_load_system_font(const wchar_t *regular, const wchar_t *semibold, const wchar_t *bold);   /* Windows\Fonts; 0 if missing */
 void app_size_units(bool binary);   /* 1 KB is 1,024 bytes (binary) or 1,000; saved, every size redrawn */
-void app_split(bool on);            /* opens the second pane on the focused tab's folder, or closes it */
+void app_split(bool on);            /* opens the second pane on the focused tab's folder, or closes it before the next frame */
 void ui_focus_pane(int pane);       /* split view: the pane the keys and commands act on */
 Tab *app_other_pane(void);          /* the pane without focus, when split */
 Tab *app_tab_by_uid(uint32_t uid);  /* a tab in the strip or the second pane */
