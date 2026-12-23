@@ -4,8 +4,8 @@ FROM docker.io/library/debian:trixie-slim
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 RUN sed -i 's/^Components: main.*/Components: main non-free-firmware/' /etc/apt/sources.list.d/debian.sources
 # initramfs-tools makes the initramfs one time, at the end
-RUN apt-get update && apt-get install -y --no-install-recommends initramfs-tools zstd && \
-    printf 'MODULES=most\nCOMPRESS=zstd\n' > /etc/initramfs-tools/conf.d/rescue && echo 'RESUME=none' > /etc/initramfs-tools/conf.d/resume && \
+RUN apt-get update && apt-get install -y --no-install-recommends initramfs-tools busybox zstd && \
+    printf 'MODULES=most\nCOMPRESS=zstd\nBUSYBOX=y\n' > /etc/initramfs-tools/conf.d/rescue && echo 'RESUME=none' > /etc/initramfs-tools/conf.d/resume && \
     printf 'loop\nsquashfs\noverlay\nvfat\nnls_cp437\nnls_ascii\nusb_storage\nuas\nnvme\nahci\nvmd\nsd_mod\nmmc_block\nsdhci_pci\nxhci_pci\n' >> /etc/initramfs-tools/modules
 # the kernel, the system and the disk tools
 RUN apt-get install -y --no-install-recommends linux-image-amd64 systemd systemd-sysv udev dbus dbus-user-session libpam-systemd \
