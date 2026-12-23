@@ -140,6 +140,45 @@ TEST(lost_saved_copy) {
     RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Conqueror\\Test");
 }
 
+static DWORD separate_now(void) {   /* 99: no value */
+    DWORD v = 0, size = sizeof v;
+    return RegGetValueW(HKEY_CURRENT_USER, ROOT L"\\Advanced", L"SeparateProcess", RRF_RT_REG_DWORD, NULL, &v, &size) == ERROR_SUCCESS
+               ? v : 99;
+}
+static void separate_put(DWORD v) {
+    CHECK(RegSetKeyValueW(HKEY_CURRENT_USER, ROOT L"\\Advanced", L"SeparateProcess", REG_DWORD, &v, sizeof v) == ERROR_SUCCESS);
+}
+
+/* The option of File Explorer for a separate process: the earlier value comes back, and a later choice of the user stays. */
+TEST(separate_process) {
+    RegDeleteTreeW(HKEY_CURRENT_USER, ROOT);
+    CHECK(plat_fm_set_separate(false) == PLAT_ERR_SUCCESS);   /* nothing is saved: nothing changes */
+    CHECK(separate_now() == 99);
+    /* no value before */
+    CHECK(plat_fm_set_separate(true) == PLAT_ERR_SUCCESS);
+    CHECK(separate_now() == 1);
+    CHECK(plat_fm_set_separate(false) == PLAT_ERR_SUCCESS);
+    CHECK(separate_now() == 99);
+    /* 0 and 1 before; a second "on" must not save our own value */
+    for (DWORD before = 0; before < 2; before++) {
+        separate_put(before);
+        CHECK(plat_fm_set_separate(true) == PLAT_ERR_SUCCESS);
+        CHECK(plat_fm_set_separate(true) == PLAT_ERR_SUCCESS);
+        CHECK(separate_now() == 1);
+        CHECK(plat_fm_set_separate(false) == PLAT_ERR_SUCCESS);
+        CHECK(separate_now() == before);
+    }
+    /* the user turns it off in Folder Options: the next start of the helper and the undo leave it off */
+    separate_put(1);
+    CHECK(plat_fm_set_separate(true) == PLAT_ERR_SUCCESS);
+    separate_put(0);
+    CHECK(plat_fm_set_separate(true) == PLAT_ERR_SUCCESS);
+    CHECK(separate_now() == 0);
+    CHECK(plat_fm_set_separate(false) == PLAT_ERR_SUCCESS);
+    CHECK(separate_now() == 0);
+    RegDeleteTreeW(HKEY_CURRENT_USER, ROOT);
+}
+
 int main(void) {
     fx_begin(L"fm");
     fx_dir(L"folder");
@@ -150,6 +189,7 @@ int main(void) {
     RUN(no_earlier_keys);
     RUN(shared_memory);
     RUN(option_values);
+    RUN(separate_process);
     RUN(lost_saved_copy);
     plat_fm_test_root(NULL);
     fx_end();

@@ -98,6 +98,12 @@ PlatErr plat_fm_set_option(PlatFmOpt o, bool on);
 uint32_t plat_fm_option_value(PlatFmOpt o);
 PlatErr plat_fm_set_option_value(PlatFmOpt o, uint32_t v);
 
+/* Windows only: the option of File Explorer "Launch folder windows in a separate process". Without it, a folder window that opens
+ * through the shell leaves about 40 MB in the process of the taskbar until the next restart (docs/plans/m26-explorer-relief.md).
+ * on: saves the earlier value and turns the option on, one time only, so a later choice of the user stays. off: puts the earlier
+ * value back, but only when the option is still on. The helper calls it with the state of PLAT_FM_OPT_WATCH. */
+PlatErr plat_fm_set_separate(bool on);
+
 /* The value "ConquerorOpen" under the per-user Run key, which starts the helper at sign-in. */
 PlatErr plat_fm_set_autostart(bool on);
 bool plat_fm_autostart(void);

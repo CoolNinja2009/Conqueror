@@ -190,18 +190,18 @@ static void force_front(HWND h) {
 /* The launcher for a path that only Explorer shows: when explorer.exe started us and one of its windows shows the
  * Control Panel or a parent of the path (a click inside that window), navigate that window. Else a new window. */
 static bool launched_by_explorer(void) {
-    DWORD shell_pid = 0;
-    GetWindowThreadProcessId(GetShellWindow(), &shell_pid);
-    if (!shell_pid) return false;
-    /* the parent process id, from the process list */
+    /* A folder window can have its own explorer.exe (plat_fm_set_separate), so look at the name of the parent, not only at the shell. */
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return false;
     PROCESSENTRY32W pe = { sizeof pe };
-    bool hit = false;
+    DWORD parent = 0, mine = 0, theirs = 0;
     for (BOOL more = Process32FirstW(snap, &pe); more; more = Process32NextW(snap, &pe))
-        if (pe.th32ProcessID == GetCurrentProcessId()) { hit = pe.th32ParentProcessID == shell_pid; break; }
+        if (pe.th32ProcessID == GetCurrentProcessId()) { parent = pe.th32ParentProcessID; break; }
+    bool hit = false;
+    for (BOOL more = parent && Process32FirstW(snap, &pe); more; more = Process32NextW(snap, &pe))
+        if (pe.th32ProcessID == parent) { hit = _wcsicmp(pe.szExeFile, L"explorer.exe") == 0; break; }
     CloseHandle(snap);
-    return hit;
+    return hit && ProcessIdToSessionId(GetCurrentProcessId(), &mine) && ProcessIdToSessionId(parent, &theirs) && mine == theirs;
 }
 
 static bool navigate_existing(const wchar_t *path) {
@@ -621,6 +621,7 @@ static int launcher(const wchar_t *path) {
         plat_fm_undo(PLAT_FM_USER);
         plat_fm_undo(PLAT_FM_ALL);   /* works only with an administrator; the user keys win for this user anyway */
         plat_fm_set_autostart(false);
+        plat_fm_set_separate(false);
         logf_("no Conqueror.exe: undo");
         plat_fm_open_in_explorer(path && path[0] ? path : L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}");
         return 0;
@@ -650,7 +651,9 @@ static int launcher(const wchar_t *path) {
 #define WM_BG_REFRESH (WM_APP + 1)
 #define WM_BG_TRAY    (WM_APP + 2)
 #define TIMER_WATCH   1
+#define TIMER_CONNECT 2   /* the watch looks for the new Explorer after a restart */
 #define WM_BG_JUMP    (WM_APP + 3)
+#define WM_BG_SHELL   (WM_APP + 4)   /* the Explorer process of the taskbar ended */
 #define MAX_SEEN      256
 
 static HWND bg_wnd;
@@ -660,6 +663,8 @@ static HHOOK jump_hook;
 static IShellWindows *shell_windows;
 static IConnectionPoint *cp;
 static DWORD cp_cookie;
+static int connect_tries;
+static HANDLE shell_proc, shell_wait;   /* the Explorer process of the taskbar, and the wait for its end */
 
 /* The Explorer windows: the ones we already know (seen), and the new ones that we hid until we know their folder. */
 static HWND seen[MAX_SEEN];
@@ -951,9 +956,49 @@ static void tray(bool show) {
     nid.uCallbackMessage = WM_BG_TRAY;
     nid.hIcon = icon ? icon : LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
     wcscpy_s(nid.szTip, 128, L"Conqueror");
-    tray_shown = Shell_NotifyIconW(tray_shown ? NIM_MODIFY : NIM_ADD, &nid) != 0;
+    tray_shown = (tray_shown && Shell_NotifyIconW(NIM_MODIFY, &nid)) || Shell_NotifyIconW(NIM_ADD, &nid);   /* a new Explorer has no icon */
     if (icon) DestroyIcon(icon);
     logf_("tray icon: %d", tray_shown);
+}
+
+/* The end of the Explorer process of the taskbar. The message TaskbarCreated is not sufficient: it did not come in a real restart
+ * on build 26300 (docs/plans/m26-explorer-relief.md). The wait uses no CPU time. */
+static void CALLBACK shell_ended(void *ctx, BOOLEAN timeout) {
+    (void)ctx; (void)timeout;
+    PostMessageW(bg_wnd, WM_BG_SHELL, 0, 0);   /* another thread: only tell the window */
+}
+
+static void shell_unfollow(void) {
+    if (shell_wait) { UnregisterWaitEx(shell_wait, INVALID_HANDLE_VALUE); shell_wait = NULL; }
+    if (shell_proc) { CloseHandle(shell_proc); shell_proc = NULL; }
+}
+
+/* False when there is no taskbar process now. */
+static bool shell_follow(void) {
+    if (shell_wait) return true;
+    DWORD pid = 0;
+    HWND w = GetShellWindow();
+    if (w) GetWindowThreadProcessId(w, &pid);
+    shell_proc = pid ? OpenProcess(SYNCHRONIZE, FALSE, pid) : NULL;
+    if (shell_proc && RegisterWaitForSingleObject(&shell_wait, shell_proc, shell_ended, NULL, INFINITE, WT_EXECUTEONLYONCE)) return true;
+    shell_wait = NULL;
+    shell_unfollow();
+    return false;
+}
+
+/* Connects to the new Explorer. The window list and its events belong to the old process. The new one can need a moment before it
+ * answers: try each second, and after 30 times each 5 seconds. */
+static void shell_again(void) {
+    bool ok = shell_follow();
+    if (ok && opt_watch) {
+        watch_stop();
+        watch_start();
+        ok = shell_windows && cp;
+    }
+    if (!ok) { SetTimer(bg_wnd, TIMER_CONNECT, ++connect_tries < 30 ? 1000 : 5000, NULL); return; }
+    KillTimer(bg_wnd, TIMER_CONNECT);
+    if (opt_tray) tray(true);
+    logf_("connected to the new Explorer after %d more tries", connect_tries);
 }
 
 static void tray_menu(void) {
@@ -977,7 +1022,10 @@ static bool refresh(void) {
     opt_jump = plat_fm_option(PLAT_FM_OPT_JUMP);
     if (opt_watch) watch_start();
     else watch_stop();
+    PlatErr sep = plat_fm_set_separate(opt_watch);   /* the caught windows leave no memory in the process of the taskbar */
+    if (sep != PLAT_ERR_SUCCESS) logf_("separate process: error %u", (unsigned)sep);
     tray(opt_tray);
+    if (!shell_follow()) SetTimer(bg_wnd, TIMER_CONNECT, 1000, NULL);
     if (opt_jump && !jump_hook) {
         jump_hook = SetWindowsHookExW(WH_KEYBOARD_LL, jump_key, GetModuleHandleW(NULL), 0);
         if (!jump_hook) logf_("no keyboard hook (%lu)", GetLastError());
@@ -991,7 +1039,7 @@ static bool refresh(void) {
 
 static LRESULT CALLBACK bg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == taskbar_created && taskbar_created) {   /* Explorer started again: add the icon again */
-        tray_shown = false;
+        logf_("taskbar created");
         if (opt_tray) tray(true);
         return 0;
     }
@@ -1002,6 +1050,13 @@ static LRESULT CALLBACK bg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == TIMER_WATCH && !scan_windows(false)) KillTimer(h, TIMER_WATCH);
         else if (wp == TIMER_WATCH) SetTimer(h, TIMER_WATCH, 15, NULL);
+        else if (wp == TIMER_CONNECT) shell_again();
+        return 0;
+    case WM_BG_SHELL:
+        logf_("Explorer ended");
+        shell_unfollow();
+        connect_tries = 0;
+        SetTimer(h, TIMER_CONNECT, 1000, NULL);
         return 0;
     case WM_BG_JUMP:
         dialog_jump();
@@ -1011,6 +1066,7 @@ static LRESULT CALLBACK bg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         else if (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_CONTEXTMENU) tray_menu();
         return 0;
     case WM_DESTROY:
+        shell_unfollow();
         watch_stop();
         tray(false);
         if (jump_hook) { UnhookWindowsHookEx(jump_hook); jump_hook = NULL; }
@@ -1086,6 +1142,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR line, int show) {
         PlatFmScope scope = scope_arg(argc, argv);
         rc = (int)plat_fm_undo(scope);
         if (rc == 0 && scope == PLAT_FM_USER) user_options(false);
+        if (scope == PLAT_FM_USER) plat_fm_set_separate(false);   /* the uninstaller stops the helper, so do it here */
         logf_("undo %ls: %d", argc > 2 ? argv[2] : L"user", rc);
     } else if (argc > 1 && _wcsicmp(argv[1], L"--set-dialogs") == 0) {
         rc = (int)plat_dialogs_set();

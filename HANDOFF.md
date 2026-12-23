@@ -9,6 +9,15 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 26: separate folder windows, and the watch after a restart of Explorer
+- Changed: `plat_fm_set_separate` in `src/plat/win/fm.c` turns on the Windows option "Launch folder windows in a separate process" with the
+  Explorer watch, and puts the earlier value back. `fm_helper.c` waits for the end of the taskbar process and connects again.
+  `launched_by_explorer` accepts each `explorer.exe` of the session. New text for "Catch File Explorer windows" in Settings.
+- Checked: `fm`, `dialogs`, `check_plat` and `check_text` pass. Live on build 26300: one folder window through the shell left 40 MB in
+  Explorer before and 1 to 3 MB after. After a real restart of Explorer, the new helper connected in 1 s and caught a folder window.
+- Open: the installed Conqueror has the old helper until the next install. A click inside the Control Panel, the uninstaller and the CPU
+  time on a quiet PC are not tested. The plan is `docs/plans/m26-explorer-relief.md`.
+
 ## 2026-12-23, claude, Milestone 25: the bug check of the storage graph, and the merge into master
 - Method: a full read of the new code, a build with AddressSanitizer (five test programs and ten scripts with input in the app), and edge cases.
   AddressSanitizer found no memory fault. The read and the app found these faults. Each one is corrected:
