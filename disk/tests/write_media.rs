@@ -223,6 +223,25 @@ fn what_can_t_go_to_a_stick() {
 }
 
 #[test]
+fn a_disc_with_a_file_system_of_its_own() {
+    let t = Tmp::new();
+    // TempleOS: a disc without a root folder
+    let own = |mut d: Vec<u8>| {
+        d[32768 + 156..32768 + 190].fill(0);
+        d
+    };
+    let f = system(&[60]);
+    let p = t.write("t.iso", &own(iso("T", &[("a", b"b")])));
+    refused(&f.run(&request(&f, "media_raw", &p, json!({}))).pop().unwrap(), "not_hybrid");
+    let e = f.run(&request(&f, "media_files", &p, json!({}))).pop().unwrap();
+    assert!(e["event"] == "error" && e["code"] == "damaged", "{e}");
+    let ask = common::serve(&json!({"v": 1, "id": 1, "req": "read", "op": "media_info", "args": {"file": p}}).to_string()).pop().unwrap();
+    assert!(ask["event"] == "done" && ask["kind"] == "other" && ask["hybrid"] == false && ask["by_files"].is_null() && ask["reasons"][0].as_str().is_some_and(|r| r.starts_with("The files")), "{ask}");
+    // with a table it goes to the stick as it is
+    done(&f, request(&f, "media_raw", &t.write("h.iso", &own(ubuntu())), json!({})));
+}
+
+#[test]
 fn wrong_requests() {
     let t = Tmp::new();
     let p = t.write("a.img", b"x");

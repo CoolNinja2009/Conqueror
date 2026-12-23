@@ -173,6 +173,8 @@ pub struct Info {
     pub persist: Option<Persist>,
     /// The files of a disc image that is not packed.
     pub disc: Option<Arc<Disc>>,
+    /// Why the files of a disc image can't be read. Some systems put a file system of their own into a disc image.
+    pub fault: Option<Fail>,
     pub is_disc: bool,
     /// A disc that starts only from a real disc by UEFI or BIOS (El Torito).
     pub torito: (bool, bool),
@@ -346,8 +348,16 @@ pub fn info(s: &Stream, tick: &mut dyn FnMut() -> Result<(), Fail>) -> Result<In
     if info.is_disc {
         info.torito = torito(&*dev);
         if whole.is_some() {
-            let disc = Arc::new(udf::read_any(&*dev, tick)?.0);
-            disc_info(&dev, &disc, &mut info);
+            match udf::read_any(&*dev, tick) {
+                Ok(d) => disc_info(&dev, &Arc::new(d.0), &mut info),
+                Err(e) if matches!(e.code, "damaged" | "unsupported") => {
+                    if !info.hybrid {
+                        info.boot.reasons = vec![format!("The files of the disc can't be read. {}", e.text)];
+                    }
+                    info.fault = Some(e);
+                }
+                Err(e) => return Err(e),
+            }
         } else {
             let v = read_bytes(&*dev, 32768, 2048)?;
             info.label = String::from_utf8_lossy(&v[40..72]).trim().to_string();

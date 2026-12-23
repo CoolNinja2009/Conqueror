@@ -384,7 +384,11 @@ fn casper_label(info: &Info) -> &'static str {
 fn prepare(w: &Wanted, control: &Control, out: &Out) -> Result<From, Stop> {
     let mut stream = Stream::open(&w.file)?;
     let info = media::info(&stream, &mut || control.go())?;
-    if info.is_disc && info.disc.is_none() && (w.files() || matches!(w.what, What::Linux { .. })) {
+    let by_files = w.files() || matches!(w.what, What::Linux { .. });
+    if let (true, Some(e)) = (by_files, &info.fault) {
+        return Err(e.clone().into());
+    }
+    if by_files && info.is_disc && info.disc.is_none() {
         return no("packed", "Conqueror can't read the files in a packed image.", "Unpack the file first.");
     }
     // a `.gz` file does not tell how much comes, so this progress has no total
