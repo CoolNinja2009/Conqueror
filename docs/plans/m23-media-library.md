@@ -47,6 +47,7 @@ This plan is for people who watch films and series and collect music. It uses th
   file that the library hides looks like an error.
 - Songs use the tags. Without tags, the names of the file and its folders are used ("Artist/Album/01 - Title.mp3").
 - The album artist groups an album. An album with different artists and no album artist is under "Various artists".
+- "Continue" on the page of a series plays the episode that played last, or the one after it when that one is watched.
 - Posters are pictures from the video, in 16:9, from the code that exists. Nothing comes from the internet. The cover art setting
   does not change: the library shows what the file list shows.
 - A click plays the item with the player that the user chose. A video continues at its saved position.

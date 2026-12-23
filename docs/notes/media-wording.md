@@ -76,6 +76,24 @@ The thin bar under a video tile fills to `position / duration`; a completed vide
 | Toast when the file is not there | Couldn't find "%s". It may have moved, or its drive isn't connected. |
 | Settings > Layout, group Home | Continue watching: The videos you didn't finish. Private playback hides them. |
 
+### Library
+
+| Where it appears | Text |
+| --- | --- |
+| Sidebar row, title of the view, command | Library |
+| Pages | Films / Series / Music |
+| Heading below the films | Other videos |
+| Season 0 | Specials |
+| A song without an artist, songs without an album | Unknown artist / Songs without an album |
+| No folder yet | Your films, series and music in one place |
+| Buttons for folders | Add Videos / Add Music / Choose a folder… |
+| Button of a series | Continue S01E02 / Play S01E01 |
+| Sort button | By name / Newest first |
+| Status while the worker reads | Reading tags and lengths: %d of %d files… |
+| Status when a folder is away | %d folder isn't connected. Its files come back with it. |
+| Folder sheet | Library folders. When you remove a folder here, its files stay. |
+| Settings > Layout | Library in the sidebar: The films, series and music in the folders you choose. |
+
 ### Watching, clearing and private playback
 
 | Where it appears | Text |

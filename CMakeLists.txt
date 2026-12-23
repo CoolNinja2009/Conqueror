@@ -262,6 +262,7 @@ set(conqueror_ui_sources
     src/ui_net.c
     src/ui_home.c
     src/ui_continue.c
+    src/ui_library.c
     src/ui_context.c
     src/ui_palette.c
     src/ui_commands.c

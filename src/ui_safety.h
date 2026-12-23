@@ -10,6 +10,7 @@
 void ui_safety_frame(void);          /* each frame: the results of the workers and the steps of a restore */
 void ui_safety_quit(void);
 bool ui_safety_shown(void);          /* the active tab shows the Recycle Bin or Previous Versions */
+void ui_safety_close(void);          /* another screen opens in the tab */
 void ui_safety_view(void);           /* in place of the folder */
 bool ui_safety_keys(void);           /* Esc, F5; true when one was used */
 bool ui_safety_sheet_open(void);

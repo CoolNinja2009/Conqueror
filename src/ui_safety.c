@@ -199,6 +199,8 @@ static void close_view(void) {
     S.tab = 0;
 }
 
+void ui_safety_close(void) { if (S.view != V_NONE) close_view(); }
+
 bool ui_safety_shown(void) {
     Tab *t = active_tab();
     return S.view != V_NONE && t && t->uid == S.tab;

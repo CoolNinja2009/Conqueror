@@ -36,6 +36,8 @@
 #include "plat/plat_window.h"
 #include "clip.h"
 #include "ops.h"
+#include "library.h"
+#include "ui_library.h"
 #endif
 
 #include <stdio.h>
@@ -54,6 +56,7 @@ static const char *const ui_choices[] = { "show", "hide", NULL };
 static const char *const label_choices[] = { "red", "orange", "yellow", "green", "blue", "purple", "gray", "none", NULL };
 static const char *const fm_scopes[] = { "all", NULL };
 static const char *const term_choices[] = { "open", "close", NULL };
+static const char *const library_choices[] = { "films", "series", "music", NULL };
 static const char *const whoami_choices[] = { "scan", NULL };
 static const char *const timeline_choices[] = { "open", "show", "hide", NULL };
 static const char *const portable_choices[] = { "on", "off", NULL };
@@ -569,6 +572,13 @@ static const CmdDef table[] = {
     { UC_WHOAMI, "whoami", NULL, "What you are",
       "Shows the title that Conqueror gives you from your files, your programs and your commits. scan: reads them again.", "",
       IC_PERSON, 0, { { "action", CMD_ARG_CHOICE, true, false, whoami_choices } }, 1 },
+    { UC_LIBRARY, "library", NULL, "Library",
+      "Shows the films, series and music of the folders that you chose.", "", 0xE8F1 /* Library */, 0,
+      { { "page", CMD_ARG_CHOICE, true, false, library_choices } }, 1 },
+    { UC_LIBRARY_FOLDERS, "library", "folders", "Library folders",
+      "Adds folders to the library, or removes them from it. The files don't change.", "", IC_FOLDER, 0, { {0} }, 0 },
+    { UC_LIBRARY_SCAN, "library", "scan", "Read the library again",
+      "Looks for new and changed files in the folders of the library.", "", IC_REFRESH, 0, { {0} }, 0 },
     /* the Git timeline (ui_timeline.c) */
     { UC_GIT_SPLIT, "gitsplitdiff", NULL, "Side-by-side diff", "Switches between two columns and a unified patch.",
       "", IC_LIST, 0, { { 0 } }, 0 },
@@ -1078,6 +1088,14 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         ok = ui_clean_open(t, (paths && n == 1) || argc > 0 ? cf : NULL);
         break;
     }
+    case UC_LIBRARY: {
+        LibPage page = LIB_PAGE_LAST;
+        for (int k = 0; argc > 0 && k < LIB_PAGES; k++) if (!_stricmp(argv[0], library_choices[k])) page = (LibPage)k;
+        ok = ui_library_open(t, page);
+        break;
+    }
+    case UC_LIBRARY_FOLDERS: ui_library_open_folders(t); break;
+    case UC_LIBRARY_SCAN: ok = ui_library_open(t, LIB_PAGE_LAST); if (ok) library_rescan(); break;
     case UC_CLEAN_SURFACE: case UC_CLEAN_MID: case UC_CLEAN_DEEP: case UC_CLEAN_EXTREME: case UC_CLEAN_ALL: {
         wchar_t cf[ADDR_MAX];
         if (paths && n == 1 && paths[0] && wcslen(paths[0]) < ADDR_MAX) wcscpy(cf, paths[0]);

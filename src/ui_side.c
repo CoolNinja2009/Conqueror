@@ -13,6 +13,7 @@
 #include "db.h"
 #include "rpath.h"
 #include "side_tree.h"
+#include "ui_library.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -396,6 +397,11 @@ void ui_sidebar(void) {
     Item items[SIDE_MAX];   /* Home, Recent and 8 folders, 32 pins, This PC, 26 drives, Network, Recycle Bin */
     int n = 0;
     items[n++] = (Item){ BARE_ID("side_home"), LOC_HOME, NULL, "Home", IC_HOME, icons_object("home", 18), 0, true, -1 };
+    int lib_at = -1;        /* the media library (ui_library.c), in place of the folder of the tab */
+    if (ui_library_side_on()) {
+        lib_at = n;
+        items[n++] = (Item){ BARE_ID("side_library"), LOC_HOME, NULL, "Library", 0xE8F1, 0, 0, true, -1 };
+    }
     int recent_at = n;
     items[n++] = (Item){ BARE_ID("side_recent"), LOC_HOME, NULL, "Recent", IC_HISTORY, icons_object("clock", 18), 0, true,
                          -1, .expander = recent_open ? 2 : 1 };
@@ -424,8 +430,9 @@ void ui_sidebar(void) {
 
     int sel = -1;
     if (ui_safety_recycle_shown()) sel = bin_at;
+    else if (ui_library_shown()) sel = lib_at;
     for (int i = 0; i < n && sel < 0; i++)
-        if (i != net_from && i != bin_at && i != recent_at && (i < recent_from || i >= recent_to) && here(t, &items[i]))
+        if (i != net_from && i != bin_at && i != lib_at && i != recent_at && (i < recent_from || i >= recent_to) && here(t, &items[i]))
             sel = i;
     /* a folder that is also pinned or a drive is marked there; a recent row marks only a folder that is not */
     for (int i = recent_from; i < recent_to && sel < 0; i++)
@@ -535,12 +542,13 @@ void ui_sidebar(void) {
                 if (item(&items[i], i, i == sel)) {
                     app_end_edit();
                     if (i == bin_at) ui_cmd(UC_RECYCLE, t);
+                    else if (i == lib_at) ui_cmd(UC_LIBRARY, t);
                     else if (i == recent_at) {   /* opens or closes the section; it goes nowhere */
                         recent_open = !recent_open;
                         db_set_bool("side.recent_open", recent_open);
                         R.head = NULL;   /* read the list again when it opens */
                     }
-                    else if (t) tab_go(t, items[i].kind, items[i].path, NULL);
+                    else if (t) { ui_library_close(); tab_go(t, items[i].kind, items[i].path, NULL); }
                 }
                 if (items[i].tree && (i < recent_from || i >= recent_to)) tree_rows(items[i].path, 1, t, tree_ok);
             }
