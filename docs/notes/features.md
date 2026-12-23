@@ -150,6 +150,7 @@ default app of Windows. [code-editor.md](code-editor.md) describes text files in
 
 Press Ctrl+L, Alt+D or F4, or click the title (Liquid) or the current folder in the breadcrumb. The address bar
 works as the one in File Explorer does.
+In Clean, the Editor, Downloads and the other full views, the field shows above the view. In a document, Ctrl+L selects the line.
 
 - A folder path or a file path opens it.
 - `cmd`, `cmd /k …`, `cmd /c …` and `>command` run in the current folder.

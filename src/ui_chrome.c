@@ -964,6 +964,24 @@ static void search_pill(Tab *t, float w) {
     }
 }
 
+/* Liquid: the field while the address is edited, in the header or above a full view. */
+static void address_box(Tab *t) {
+    bare_row(.id = BARE_ID("addrbox"), .width = BARE_GROW, .height = L.ctl, .radius = L.ctl / 2,
+             .pad = { 0, 8, 0, 12 }, .gap = 4, .align = BARE_CENTER, .clip = true, .color = L.field,
+             .border = 1, .border_color = L.accent, .animate = L.fast) {
+        addr_rect = bare_this().rect;
+        address_field(t);
+    }
+}
+
+/* Liquid: a full view (Clean, the Editor, ...) hides the header. The field then shows above the view. */
+void ui_address_strip(void) {
+    Tab *t = active_tab();
+    if (!t) return;
+    fields_focus();   /* also when no edit is on: it gives the focus and ends an edit that lost it */
+    if (app.editing) address_box(t);
+}
+
 void ui_header(void) {
     Tab *t = active_tab();
     if (!t) return;
@@ -975,12 +993,7 @@ void ui_header(void) {
         nav_capsule(t);
         bare_column(.width = BARE_GROW, .gap = 2) {
             if (app.editing) {
-                bare_row(.id = BARE_ID("addrbox"), .width = BARE_GROW, .height = L.ctl, .radius = L.ctl / 2,
-                         .pad = { 0, 8, 0, 12 }, .gap = 4, .align = BARE_CENTER, .clip = true, .color = L.field,
-                         .border = 1, .border_color = L.accent, .animate = L.fast) {
-                    addr_rect = bare_this().rect;
-                    address_field(t);
-                }
+                address_box(t);
             } else if ((L.part[TP_HEADER] == 1)) {
                 bare_row(.id = BARE_ID("title"), .height = L.ctl, .width = BARE_GROW, .align = BARE_CENTER, .clip = true) {
                     addr_rect = bare_this().rect;

@@ -797,6 +797,7 @@ void ui_rename_sheet(void);
 void ui_run_in_cmd(void);            /* runs the typed text in a Command Prompt */
 void ui_review_run(void);            /* the review sheet's Run */
 void ui_header(void);                /* Liquid: the folder title, trail, navigation and search */
+void ui_address_strip(void);         /* Liquid: the address field above a full view, while it is edited */
 void ui_home(Tab *t);                /* Liquid: Home as a dashboard (ui_home.c) */
 /* A section label (Liquid): an index and a name in the display face, with a hairline running on ("01  QUICK
  * ACCESS ----"). */
