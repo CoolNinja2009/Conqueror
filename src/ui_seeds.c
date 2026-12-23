@@ -350,6 +350,7 @@ bool ui_seeds_line(const wchar_t *path, char *out, int cap) {
     if (!s) return false;
     char from[NAME_MAX_U8 + 40] = "";
     if (s->nsrc) sd_place_text(&s->src[0], from, sizeof from);
+    if (!strncmp(from, "In ", 3) || !strncmp(from, "Copy in ", 8)) from[0] += 'a' - 'A';      /* "Seed, in Films.zip" */
     if (s->nsrc > 1) snprintf(out, (size_t)cap, "Seed, %s and %d more", from, s->nsrc - 1);
     else snprintf(out, (size_t)cap, s->nsrc ? "Seed, %s" : "Seed without a source%s", from);
     return true;

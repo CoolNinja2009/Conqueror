@@ -19,12 +19,18 @@
 #define SLOW_DEEP 300
 #define SAMPLE 4096
 
+#define STREAM (16ull << 20)               /* a compressed stream above this size comes last */
+#define LATER 256
+
 typedef struct Priv {
     int *slot, mask;                       /* the wants by size: index + 1 */
     int slow;                              /* so many more archives of the slow kind */
     uint64_t smallest;
     wchar_t **seen;                        /* the folders that the fast part looked at */
     int nseen;
+    wchar_t *later[LATER];                 /* the large streams */
+    int nlater;
+    bool no_streams;                       /* leave the large streams of this folder to the deep part */
 } Priv;
 
 static bool stopped(const SeedFind *f) { return f->cancel && plat_atomic_get(f->cancel); }
@@ -165,6 +171,14 @@ static void look_at_item(SeedFind *f, const wchar_t *archive, const PlatFileInfo
     }
 }
 
+/* A compressed stream has no list of its items: the list needs all its bytes. */
+static bool is_stream(const wchar_t *path) {
+    static const wchar_t *const ext[] = { L".xz", L".gz", L".bz2", L".zst", L".lzma", L".tgz", L".txz", L".tbz2", L".tzst" };
+    const size_t n = wcslen(path);
+    for (int i = 0; i < countof(ext); i++) { const size_t k = wcslen(ext[i]); if (n > k && !_wcsicmp(path + n - k, ext[i])) return true; }
+    return false;
+}
+
 static void look_in_archive(SeedFind *f, const wchar_t *path) {
     Priv *p = f->priv;
     SeedSrc a = { .kind = SEED_ARCHIVE, .place = (wchar_t *)(uintptr_t)path };
@@ -203,7 +217,7 @@ static bool skipped(const SeedFind *f, const wchar_t *path, const wchar_t *name)
 
 /* Looks at the items of dir, and below it when deep. */
 static void look_in(SeedFind *f, const wchar_t *dir, int deep, bool archives) {
-    const Priv *p = f->priv;
+    Priv *p = f->priv;
     wchar_t api[SEEDS_PATH], c[SEEDS_PATH];
     path_for_api(api, countof(api), dir);
     PlatDir *d = plat_dir_open(api, PLAT_DIR_LARGE_FETCH);
@@ -225,7 +239,8 @@ static void look_in(SeedFind *f, const wchar_t *dir, int deep, bool archives) {
         const bool arc = archives && e.size > 1024 && arc_is_archive_ext(e.name);
         if ((!arc && e.size < p->smallest) || !path_join(c, countof(c), dir, e.name)) continue;
         if (e.size >= p->smallest) look_at_file(f, c, e.size);
-        if (arc) look_in_archive(f, c);
+        if (arc && !(e.size > STREAM && is_stream(c))) look_in_archive(f, c);
+        else if (arc && !p->no_streams && p->nlater < LATER && (p->later[p->nlater] = w_dup(c)) != NULL) p->nlater++;
     }
     if (d) plat_dir_close(d);
     for (int i = 0; i < nsub; i++) { if (!stopped(f)) look_in(f, sub[i], deep, archives); free(sub[i]); }
@@ -295,6 +310,18 @@ static void end(SeedFind *f) {
     }
 }
 
+/* The large streams, only while a file has no source. */
+static void look_later(SeedFind *f) {
+    Priv *p = f->priv;
+    for (int k = 0; k < p->nlater; k++) {
+        bool open = false;
+        for (int i = 0; i < f->n && !open; i++) open = usable(&f->want[i]) && !f->want[i].nsrc;
+        if (open && !stopped(f)) look_in_archive(f, p->later[k]);
+        free(p->later[k]);
+    }
+    p->nlater = 0;
+}
+
 static void near_dir(SeedFind *f, const wchar_t *dir) {
     Priv *p = f->priv;
     for (int i = 0; i < p->nseen; i++) if (seeds_same_path(p->seen[i], dir)) return;
@@ -316,7 +343,9 @@ void seedfind_near(SeedFind *f) {
                 if (ok) near_dir(f, dir);
             }
         wchar_t *down = plat_known_folder(PLAT_FOLDER_DOWNLOADS, PLAT_KNOWN_DONT_VERIFY);
+        ((Priv *)f->priv)->no_streams = true;                       /* the user waits, and a list of such a file takes many seconds */
         if (down && !stopped(f)) near_dir(f, down);
+        ((Priv *)f->priv)->no_streams = false;
         free(down);
         for (int i = 0; i < f->nplaces && !stopped(f); i++) look_in(f, f->places[i], 1, true);
         for (int i = 0; i < f->n && !stopped(f); i++) {
@@ -326,6 +355,7 @@ void seedfind_near(SeedFind *f) {
             u8_from_w(leaf, sizeof leaf, path_leaf(w->path), -1);
             if (seedsrc_link_from(url, page, leaf, link, sizeof link)) seedfind_link(w, link);
         }
+        look_later(f);
     }
     end(f);
 }
@@ -341,6 +371,7 @@ void seedfind_deep(SeedFind *f) {
         }
         free(roots);
         for (int i = 0; i < f->nplaces && !stopped(f); i++) look_in(f, f->places[i], 1, true);
+        look_later(f);
     }
     end(f);
 }
