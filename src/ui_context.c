@@ -26,7 +26,7 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef enum Kind { CTX_NONE = 0, CTX_ITEMS, CTX_PATH, CTX_SPACE, CTX_COLUMN, CTX_SMART, CTX_COLUMNS } Kind;
+typedef enum Kind { CTX_NONE = 0, CTX_ITEMS, CTX_PATH, CTX_SPACE, CTX_COLUMN, CTX_SMART, CTX_COLUMNS, CTX_VIEW } Kind;
 
 static struct {
     Kind kind;
@@ -46,6 +46,7 @@ static struct {
     double closed_at;
     int column;                     /* CTX_COLUMN: the column of the quick filters */
     char smart[TAG_NAME];           /* CTX_SMART: the name of the smart folder */
+    int view;                       /* CTX_VIEW: the command that opens the view */
 } C;
 
 static int row_indent;               /* extra left space of a row in the Rules list */
@@ -122,6 +123,11 @@ void ui_ctx_column(int col) {
 }
 
 void ui_ctx_columns(void) { open_at(CTX_COLUMNS); }
+
+void ui_ctx_view(int cmd) {
+    C.view = cmd;
+    open_at(CTX_VIEW);
+}
 
 void ui_ctx_smart(const char *name) {
     snprintf(C.smart, sizeof C.smart, "%s", name ? name : "");
@@ -280,6 +286,7 @@ static void run_native(void) {
 /* ---- drawing ----------------------------------------------------------------------------------------------- */
 
 static int row_index;
+static float menu_scroll;           /* how far a menu higher than the window has moved */
 static bool mouse_moved;            /* this frame: hovering takes the highlight back from the keyboard */
 
 /* One row: an icon, the label, its shortcut. Returns true when chosen (click, or Enter on it). */
@@ -295,6 +302,9 @@ static bool row(const char *id, uint32_t icon, const char *label, const char *ke
              .cursor = enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .animate = L.fast) {
         BareState s = bare_this();
         if (s.hovered && mouse_moved) { C.hot = me; C.keyed = false; }
+        float under = s.rect.y + s.rect.h + 6 - (C.box.y + C.box.h), over = C.box.y + 6 - s.rect.y;
+        if (hot && s.rect.h > 0 && (under > 0.5f || over > 0.5f))     /* the arrows went to a row that is not on the screen */
+            bare_scroll_to(BARE_IDI("ctx_menu", C.seq), -1, menu_scroll + (under > 0.5f ? under : -over), true);
         chosen = enabled && (s.clicked || (hot && bare_key_pressed(BARE_KEY_ENTER)));
         bare_stack(.width = 16, .align = BARE_CENTER) {
             if (icon) ui_icon(icon, 14, enabled ? L.muted : L.faint);
@@ -487,6 +497,13 @@ static void columns_menu(Tab *t) {
         }
     }
     if (row("cx_col_len", app.show_length ? IC_CHECK : 0, "Length", "", true)) { close_menu(); ui_cmd(UC_SHOW_LENGTH, t); return; }
+}
+
+/* A view in the sidebar or the icon rail (Home, Library, Downloads). */
+static void view_menu(Tab *t) {
+    int cmd = C.view;
+    if (row("cx_view_open", IC_OPEN, "Open", "", true)) { close_menu(); ui_cmd(cmd, t); return; }
+    if (row("cx_view_tab", IC_ADD, "Open in new tab", "", true)) { close_menu(); ui_cmd_new_tab(cmd, false); return; }
 }
 
 /* A smart folder in the sidebar: open it, or remove it. */
@@ -836,6 +853,11 @@ static void items_menu(Tab *t) {
         ui_cmd_on(UC_CLEAN, t, (const wchar_t *const *)paths, 1);
         return;
     }
+    if (one_dir && n == 1 && (C.kind == CTX_PATH || !t || (!t->arc && !t->remote)) && !rpath_is_remote(paths[0]) && row("cx_storage", IC_DRIVE, "Storage graph", "", true)) {
+        close_menu();
+        ui_cmd_on(UC_STORAGE_OF, t, (const wchar_t *const *)paths, 1);
+        return;
+    }
     const char *size_action = C.kind == CTX_ITEMS ? ui_sizes_action(t) : NULL;   /* folder sizes */
     if (size_action && row("cx_size", IC_REFRESH, size_action, "", true)) { close_menu(); ui_cmd(UC_SIZE_CALC, t); return; }
     if (row("cx_prop", IC_INFO, "Properties", C.kind == CTX_ITEMS ? "Alt+Enter" : "", n > 0)) {
@@ -939,6 +961,12 @@ static void space_menu(Tab *t) {
         ui_cmd_on(UC_CLEAN, t, one, 1);
         return;
     }
+    if (!t->remote && !t->arc && row("cx_storage_here", IC_DRIVE, "Storage graph", "", t->path != NULL)) {
+        const wchar_t *one[] = { t->path };
+        close_menu();
+        ui_cmd_on(UC_STORAGE_OF, t, one, 1);
+        return;
+    }
     if (row("cx_code_here", IC_OPEN, "Open with Code", "", t->path != NULL)) {
         const wchar_t *one[] = { t->path };
         close_menu();
@@ -1024,7 +1052,7 @@ void ui_ctx_overlay(void) {
     bool shown = C.frame != C.opened_frame;
     row_index = 0;
     bare_column(.id = BARE_IDI("ctx_menu", C.seq), .position = BARE_ABSOLUTE, .x = x, .y = y, .min_width = min_w,
-                .max_width = app.win.x - 16, .padding = 6,
+                .max_width = app.win.x - 16, .padding = 6, .max_height = app.win.y - 16, .scroll = BARE_SCROLL_Y,   /* a low window */
                 .a11y = { .role = BARE_ROLE_MENU, .label = "Actions" },
                 .gap = 1, .radius = 14, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
@@ -1033,10 +1061,12 @@ void ui_ctx_overlay(void) {
                 .pivot = { ui_pivot(C.at.x, x, w), y < C.at.y ? 1.0f : BARE_ZERO },
                 .offset = { 0, shown ? 0.0f : y < C.at.y ? 6.0f : -6.0f }, .animate = L.ui) {
         C.box = bare_this().rect;
+        menu_scroll = bare_this().scroll.y;
         if (C.kind == CTX_SPACE) space_menu(t);
         else if (C.kind == CTX_COLUMN) column_menu(t);
         else if (C.kind == CTX_COLUMNS) columns_menu(t);
         else if (C.kind == CTX_SMART) smart_menu(t);
+        else if (C.kind == CTX_VIEW) view_menu(t);
         else items_menu(t);
     }
     C.rows = row_index;

@@ -185,6 +185,29 @@ TEST(visit_scan_and_order) {
     close_state();
 }
 
+/* The temp folder is full of the copies and fixtures of other programs. A visit in it counts, but the scan does not go there. */
+TEST(no_scan_of_the_temp_folder) {
+    static const wchar_t *const names[] = { L"TMP", L"TEMP", L"TMPDIR" };
+    wchar_t old[3][MAX_PATH * 2], tmp[MAX_PATH * 2];
+    bool had[3];
+    int n;
+    fx_dir(L"tmp");
+    fx_repo(L"tmp\\mine", "ref: refs/heads/main\n");
+    fx_repo(L"tmp\\other", "ref: refs/heads/main\n");
+    fx_path(tmp, L"tmp");
+    for (int i = 0; i < 3; i++) {
+        DWORD k = GetEnvironmentVariableW(names[i], old[i], MAX_PATH * 2);
+        had[i] = k > 0 && k < MAX_PATH * 2;
+        SetEnvironmentVariableW(names[i], tmp);
+    }
+    open_state(L"state_temp");
+    visit(L"tmp\\mine");
+    look(false, &n);
+    CHECK(n == 1 && row_of(L"tmp\\mine") == 0);
+    close_state();
+    for (int i = 0; i < 3; i++) SetEnvironmentVariableW(names[i], had[i] ? old[i] : NULL);
+}
+
 TEST(remove_and_return) {
     int n;
     wchar_t root[MAX_PATH * 2], want[MAX_PATH * 2], p[MAX_PATH * 2];
@@ -348,6 +371,7 @@ int main(void) {
     RUN(git_files);
     RUN(empty_list);
     RUN(visit_scan_and_order);
+    RUN(no_scan_of_the_temp_folder);
     RUN(remove_and_return);
     RUN(deleted_and_missing_places);
     RUN(history_and_clear);

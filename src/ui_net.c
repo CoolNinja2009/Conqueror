@@ -10,6 +10,7 @@
 #include "app.h"
 #include "remote.h"
 #include "ui_net.h"
+#include "ui_profiles.h"
 #include "ui_commands.h"
 #include "db.h"
 #include "cmd.h"
@@ -868,8 +869,12 @@ void ui_net_init(void) {
        capture run without CONQUEROR_NET_SHEET does not ask. With "Do not ask when Conqueror starts", the process
        does not start: the sidebar shows the network as locked, and :net unlocks it. */
     N.ask_at_start = db_get_bool(ASK_KEY, true);
-    const char *capture = getenv("BARE_CAPTURE");
-    if (N.exists && N.ask_at_start && !(capture && capture[0]) && !(sheet && !strcmp(sheet, "none"))) start(NJ_STATUS);
+    if (!ui_profiles_waiting()) ui_net_ask_start();
+}
+
+void ui_net_ask_start(void) {
+    const char *sheet = getenv("CONQUEROR_NET_SHEET"), *capture = getenv("BARE_CAPTURE");
+    if (N.exists && N.ask_at_start && !(capture && capture[0]) && !(sheet && sheet[0])) start(NJ_STATUS);
 }
 
 void ui_net_quit(void) {

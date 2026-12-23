@@ -8,6 +8,7 @@
 #include "plat/plat_ui.h"
 #include "plat/plat_window.h"
 #include "ui_commands.h"
+#include "ui_profiles.h"
 #include "ui_rules.h"
 #include "ui_continue.h"
 #include "ui_library.h"
@@ -31,6 +32,7 @@
 #include "ui_hashes.h"
 #include "ui_props.h"
 #include "ui_persona.h"
+#include "ui_storage.h"
 #include "ui_timeline.h"
 #include "ui_workspace.h"
 #include "ui_plugins.h"
@@ -79,8 +81,12 @@ void app_size_units(bool binary) {
     bare_wake();
 }
 
+static bool split_closes;       /* the second pane closes before the next frame */
+
+/* A command can close the pane while a frame draws, and that frame still uses its tab. So the tab goes in split_frame. */
 void app_split(bool on) {
     app_end_edit();
+    if (on && split_closes) { split_closes = false; return; }
     if (on && !app.split) {
         Tab *cur = active_tab();
         if (!app.pane2) app.pane2 = tab_new(cur ? cur->kind : LOC_HOME, cur ? cur->path : NULL);
@@ -88,12 +94,19 @@ void app_split(bool on) {
         app.split = true;
         app.pane = 1;   /* the new pane has focus, ready to go somewhere else */
         app_toast("Split view opened. The second pane has focus.");
-    } else if (!on && app.split) {
-        app.split = false;
-        app.pane = 0;
-        if (app.pane2) { tab_free(app.pane2); app.pane2 = NULL; }
+    } else if (!on && app.split && !split_closes) {
+        split_closes = true;
         app_toast("Split view closed. The first pane has focus.");
+        app_wake();
     }
+}
+
+static void split_frame(void) {
+    if (!split_closes) return;
+    split_closes = false;
+    app.split = false;
+    app.pane = 0;
+    if (app.pane2) { tab_free(app.pane2); app.pane2 = NULL; }
 }
 
 void app_wake(void) { bare_wake(); }
@@ -191,6 +204,7 @@ void app_close_tab(int i) {
 void app_replace_tabs(Tab *const *tabs, int n, int active) {
     if (n <= 0) return;
     app_end_edit();
+    split_closes = false;
     if (app.split && app.pane2) {
         app.split = false;
         app.pane = 0;
@@ -436,7 +450,8 @@ static bool saving;                 /* settings_load: off for a run whose look w
 static double precise_ms(void);
 static double want_front_until;   /* --fm: bring the window to the front once it is on the screen (until this time) */
 
-static void open_start(void) {
+/* True for a start without a folder or a file: the profile panel can show then (ui_profiles.c). */
+static bool open_start(void) {
     int argc = 0;
     wchar_t **argv = plat_args(&argc);
     bool place = argv && argc == 6 && !wcscmp(argv[3], L"--at");   /* where the user released the tab */
@@ -457,7 +472,7 @@ static void open_start(void) {
         if (place) plat_window_place((int)wcstol(argv[4], NULL, 10), (int)wcstol(argv[5], NULL, 10), 110.0f, 18.0f);   /* the tab under the pointer */
         plat_args_free(argv);
         if (!tab) { app_new_tab(LOC_HOME, NULL, true); app_toast("Couldn't restore the tab in this window."); }
-        return;   /* the other window still owns the shared startup session */
+        return false;   /* the other window still owns the shared startup session */
     }
     bool fm_select = argv && argc == 5 && !wcscmp(argv[1], L"--fm") && !wcscmp(argv[3], L"--select");
     if (argv && (argc == 3 || fm_select) && !wcscmp(argv[1], L"--fm")) {
@@ -474,7 +489,7 @@ static void open_start(void) {
         }
         want_front_until = precise_ms() + 2000;
         plat_args_free(argv);
-        return;
+        return false;
     }
     /* --open [path]: the menu and the desktop of Linux. A path gives a window of its own, like --fm. */
     bool desk = argv && argc > 1 && !wcscmp(argv[1], L"--open");
@@ -489,10 +504,11 @@ static void open_start(void) {
             if (!folder) u8_from_w(active_tab()->pending_focus, NAME_MAX_U8, path_leaf(r.path), -1);
             want_front_until = precise_ms() + 2000;
             plat_args_free(argv);
-            return;
+            return false;
         }
     }
     int first = desk ? 2 : 1;       /* the argument that is a path */
+    bool plain = !(argv && argc > first);
     int restored = saving ? session_load() : 0;   /* a forced-look capture run neither restores nor saves tabs */
     bool opened = false;
     if (argv && argc > first) {
@@ -514,6 +530,7 @@ static void open_start(void) {
     plat_args_free(argv);
     if (!opened && !restored) app_new_tab(LOC_HOME, NULL, true);
     if (missing[0]) app_toast("Couldn't find \"%s\". Opened Home instead.", missing);
+    return plain;
 }
 
 /* ---- shortcuts ------------------------------------------------------------------------------------ */
@@ -559,7 +576,7 @@ bool app_sheet_open(void) {
            ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || ui_icons_open_now() || app.review_open || ui_ctx_open() ||
            ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open() || ui_vedit_sheet_open() ||
            ui_download_sheet_open() || ui_tools_sheet_open() || ui_quick_open_now() || ui_hashes_open() || ui_persona_open() ||
-           ui_workspace_sheet_open() || ui_plugins_sheet_open() || ui_timeline_menu_open();
+           ui_workspace_sheet_open() || ui_plugins_sheet_open() || ui_timeline_menu_open() || ui_storage_menu_open() || ui_setup_open_now();
 }
 
 static void shortcuts(void) {
@@ -567,11 +584,11 @@ static void shortcuts(void) {
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
         !ui_history_sheet_open() && !ui_settings_open_now() && !ui_getplayer_open() && !ui_rename_open_now() && !ui_icons_open_now() &&
         !ui_arc_sheet_open() && !ui_remote_sheet_open() && !ui_rules_sheet_open() && !ui_coder_sheet_open() && !ui_vedit_sheet_open() &&
-        !ui_download_sheet_open() && !ui_tools_sheet_open() && !ui_workspace_sheet_open() && !ui_plugins_sheet_open()) {
+        !ui_download_sheet_open() && !ui_tools_sheet_open() && !ui_workspace_sheet_open() && !ui_plugins_sheet_open() && !ui_setup_open_now()) {
         ui_palette_toggle();
         return;
     }
-    if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_COMMA) && !ui_settings_open_now()) {
+    if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_COMMA) && !ui_settings_open_now() && !ui_setup_open_now()) {
         ui_settings_open();
         return;
     }
@@ -610,6 +627,7 @@ static void shortcuts(void) {
     if (!in_field && ui_download_keys()) return;
     /* The Git timeline strip (when its axis has the focus): Esc, Left, Right, Enter before any tool handles Esc. */
     if (!in_field && ui_timeline_keys()) return;
+    if (!in_field && ui_storage_keys()) return;    /* the storage graph, in the same way */
     /* A tool of the tab (ui_tools.c): Esc, F5, Backspace. */
     if (!in_field && ui_tools_keys()) return;
 
@@ -710,6 +728,7 @@ static void shortcuts(void) {
     if (bare_key_pressed(BARE_KEY_ESCAPE) && app.menu) { app.menu = MENU_NONE; return; }
     if (ctrl() && shift() && bare_key_pressed(BARE_KEY_N)) { app_end_edit(); ui_ops_new_folder(t); return; }
     if (ctrl() && shift() && bare_key_pressed(BARE_KEY_G)) { ui_cmd(UC_TIMELINE, t); return; }
+    if (ctrl() && shift() && bare_key_pressed(BARE_KEY_U)) { ui_cmd(UC_STORAGE, t); return; }
     if (ctrl() && !shift() && bare_key_pressed(BARE_KEY_N)) { app_end_edit(); ui_cmd(UC_WINDOW_NEW, t); return; }
     if (!in_field && ctrl() && !shift() && bare_key_pressed(BARE_KEY_Z)) { ui_undo(); return; }
     if (in_field) return;
@@ -877,6 +896,7 @@ static void update_title(void) {
 static void frame(void) {
     look_apply_pending();
     closed_tabs_free();
+    split_frame();
     move_tab_update();
     static uint32_t index_revision;
     uint32_t current_index = catalog_revision();
@@ -975,6 +995,7 @@ static void frame(void) {
         ui_overlays();
         ui_workspace_sheet();       /* the Workspaces sheet (ui_workspace.c) */
         ui_plugins_sheet();         /* the Plugins sheet and the review of a plugin (ui_plugins.c) */
+        ui_setup_sheet();           /* the panel of the first start (ui_setup.c) */
         ui_rules_sheet();           /* the dry run of a rule, above the other sheets */
         ui_tabdock_overlay();       /* a dragged tab, above everything */
     }
@@ -1050,11 +1071,13 @@ int main(void) {
     tags_load();
     sizes_load(app_wake);
     treecache_load(app_wake);
+    store_load(app_wake);
     library_load(app_wake);         /* the media library: its folders only. The worker starts when the view opens */
     cardfacts_set_wake(app_wake);
     mark("loads");
     ui_commands_init();
     if (!picker_active()) {
+        ui_profiles_init();             /* before the network, which waits for the panel of the first start */
         ui_rules_init();                /* the rules load 1 second after the first frame */
         ui_plugins_init();              /* the plugin folder, after the commands of Conqueror (plugin ids can't take them) */
         ui_coder_init();                /* picker starts this on demand for the preview */
@@ -1112,7 +1135,11 @@ int main(void) {
     mark("look");
     if (picker.pipe) picker_pipe_window();
     else if (picker_active()) picker_start();
-    else open_start();
+    else {
+        bool plain = open_start();
+        if (plain && saving && ui_start_split()) app_split(true);   /* "Start with two panes" */
+        ui_profiles_started(plain);
+    }
     mark("open");
     if (db_problem()[0]) app_toast("%s", db_problem());
 
@@ -1192,6 +1219,8 @@ int main(void) {
     library_free();
     treecache_free();               /* before db_close */
     ui_disks_quit();                /* a disk job stops at a safe place */
+    ui_storage_quit();
+    store_free();                   /* before db_close */
     ui_games_quit();                /* the worker that looks for games; waits at most 2 s */
     ui_clean_quit();                /* a clean gets its pipe closed; at most 5 s of wait; ravager.exe is never killed then */
     ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */

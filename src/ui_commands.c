@@ -18,9 +18,11 @@
 #include "ui_term.h"
 #include "ui_hashes.h"
 #include "ui_persona.h"
+#include "ui_storage.h"
 #include "ui_timeline.h"
 #include "ui_gitdiff.h"
 #include "ui_repos.h"
+#include "ui_profiles.h"
 #include "ui_safety.h"
 #include "ui_workspace.h"
 #include "ui_theme.h"
@@ -669,12 +671,44 @@ static const CmdDef table[] = {
     { UC_TIMELINE, "timeline", NULL, "Git timeline",
       "Shows or hides the timeline of the commits above the file list. :timeline open opens the large view.",
       "Ctrl+Shift+G", IC_HISTORY, 0, { { "action", CMD_ARG_CHOICE, true, false, timeline_choices } }, 1 },
+    /* the storage graph (ui_storage.c) */
+    { UC_STORAGE, "storage", NULL, "Storage graph",
+      "Shows or hides the graph of the used space above the file list. :storage open opens the large view.",
+      "Ctrl+Shift+U", IC_DRIVE, 0, { { "action", CMD_ARG_CHOICE, true, false, timeline_choices } }, 1 },
+    { UC_STORAGE_OF, "storage", "of", "Storage graph of a folder",
+      "Opens the storage graph of a folder or a drive in the large view. Without a folder, uses the folder of the tab.", "", IC_DRIVE, 0,
+      { FOLDER_OPT("folder") }, 1 },
+    { UC_STORAGE_CALC, "storage", "calculate", "Calculate the storage graph again",
+      "Reads the dates of the files again and makes a new estimate of the past.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_STORAGE_TRACK, "storage", "track", "Daily record of this folder",
+      "Turns a daily record of the size of this folder on or off, also when you don't open the folder.", "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_STORAGE_LIMIT, "storage", "limit", "Storage limit",
+      "Tells you when this folder or drive passes a size, for example 500GB. 0 removes the limit.", "", IC_WARN, 0,
+      { { "size", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_STORAGE_EXPORT, "storage", "export", "Export the storage graph",
+      "Saves the period on the screen as a table (CSV) in a folder. Without a folder, asks for it.", "", IC_SHARE, 0,
+      { FOLDER_OPT("folder") }, 1 },
+    { UC_STORAGE_CLEAR, "storage", "clear", "Clear the storage history",
+      "Removes the recorded sizes of all folders and drives. Your limits and notes stay.", "", IC_DELETE, 0, { { 0 } }, 0 },
     /* the repositories of Home (ui_repos.c) */
     { UC_REPOS, "repos", NULL, "Repositories", "Shows your Git repositories on Home, or opens the one you name.", "", IC_FOLDER, 0,
       { { "name", CMD_ARG_TEXT, true, true, NULL } }, 1 },
     { UC_REPOS_REMOVE, "repos", "remove", "Remove from the list of repositories",
       "Removes the repository of this folder, or of the folder you name, from Home. Its files stay.", "", IC_CLOSE, 0,
       { FOLDER_OPT("folder") }, 1 },
+    /* the profiles (ui_profiles.c) */
+    { UC_PROFILE, "profile", NULL, "Profiles", "Shows what Conqueror is set up for, in Settings.", "", IC_PERSON, 0, { { 0 } }, 0 },
+    { UC_PROFILE_USE, "profile", "use", "Use profiles",
+      "Sets Conqueror up for the profiles you name: everyday, programmer, media, creator, office, gamer or power.", "", IC_PERSON, 0,
+      { { "profiles", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_PROFILE_ADD, "profile", "add", "Add a profile", "Adds profiles to the ones that are on.", "", IC_ADD, 0,
+      { { "profiles", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_PROFILE_REMOVE, "profile", "remove", "Remove a profile", "Removes profiles and keeps what you set yourself.", "", IC_CLOSE, 0,
+      { { "profiles", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_PROFILE_NONE, "profile", "none", "Use no profile", "Removes all profiles and brings back the settings from before.", "",
+      IC_BACK, 0, { { 0 } }, 0 },
+    { UC_PROFILE_SETUP, "profile", "setup", "Choose what you use this PC for", "Shows the panel of the first start again.", "",
+      IC_PERSON, 0, { { 0 } }, 0 },
     /* safety and recovery (ui_safety.c) */
     { UC_IN_USE, "inuse", NULL, "Show what uses it",
       "Shows the apps that have a file open, with Switch to and Close.", "", IC_LOCK, SEL,
@@ -1273,12 +1307,26 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_COMMIT_COPY:
     case UC_BACK_LATEST:
     case UC_TIMELINE: ok = ui_timeline_run(id, t, argv, argc); break;
+    case UC_STORAGE: case UC_STORAGE_CALC: case UC_STORAGE_TRACK: case UC_STORAGE_LIMIT: case UC_STORAGE_CLEAR:
+        ok = ui_storage_run(id, t, argv, argc, NULL);
+        break;
+    case UC_STORAGE_OF: case UC_STORAGE_EXPORT: {
+        wchar_t place[ADDR_MAX];
+        if (n > 0 && paths && paths[0]) ok = ui_storage_run(id, t, NULL, 0, paths[0]);
+        else if (argc >= 1) ok = full_path(t, argv[0], place, ADDR_MAX) && ui_storage_run(id, t, NULL, 0, place);
+        else ok = ui_storage_run(id, t, NULL, 0, NULL);
+        break;
+    }
     case UC_REPOS: {
         char name[512];
         join_words(argv, argc, name, (int)sizeof name);
         ok = ui_repos_show(t, name);
         break;
     }
+    case UC_PROFILE: ui_settings_open_profiles(); break;
+    case UC_PROFILE_USE: case UC_PROFILE_ADD: case UC_PROFILE_REMOVE: case UC_PROFILE_NONE: case UC_PROFILE_SETUP:
+        ok = ui_profiles_run(id, argv, argc);
+        break;
     case UC_REPOS_REMOVE:
         if (one_folder(t, paths, n, argv, argc, folder)) ok = ui_repos_remove(folder);
         else { app_toast("Open a folder first"); ok = false; }
@@ -1923,6 +1971,65 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     }
     items_free(&it);
     return ok;
+}
+
+/* ---- a view in a new tab ---------------------------------------------------------------------------------------- */
+
+bool ui_cmd_has_view(int id) {
+    switch (id) {
+    case UC_GO_HOME: case UC_GO_PC: case UC_DOWNLOAD_UI: case UC_LIBRARY: case UC_RECYCLE: case UC_GAMES: case UC_CLEAN:
+    case UC_CLEAN_SURFACE: case UC_CLEAN_MID: case UC_CLEAN_DEEP: case UC_CLEAN_EXTREME: case UC_CLEAN_ALL:
+    case UC_DUPLICATES: case UC_DISKMAP: case UC_DISKS:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* The tab t has the tool of the command. */
+static bool has_tool(int id, const Tab *t) {
+    switch (id) {
+    case UC_LIBRARY: return ui_library_on(t);
+    case UC_RECYCLE: return ui_safety_bin_on(t);
+    case UC_GAMES: return ui_games_on(t);
+    case UC_CLEAN: return ui_clean_on(t);
+    case UC_DISKS: return ui_disks_on(t);
+    default: return false;
+    }
+}
+
+bool ui_cmd_new_tab(int id, bool front) {
+    Tab *cur = active_tab();
+    if (!cur || !ui_cmd_has_view(id)) return false;
+    if (id == UC_DOWNLOAD_UI) {
+        if (front) { ui_download_show(true); return true; }
+        ui_download_tab_add();
+        app_toast("Opened in a new tab");
+        return true;
+    }
+    for (int i = 0; i < app.tab_count; i++) {
+        if (!has_tool(id, app.tabs[i])) continue;
+        app_end_edit();
+        app.active = i;
+        app.pane = 0;
+        app_show_files();
+        app_toast("%s is already open in this tab", cmd_by_id(id)->label);
+        return true;
+    }
+    if (app.tab_count >= MAX_TABS) { app_new_tab(LOC_HOME, NULL, front); return false; }   /* it tells why */
+    /* Duplicate files and the disk map read the folder of the tab. The others need no folder. */
+    bool folder = id == UC_DUPLICATES || id == UC_DISKMAP;
+    if (folder && cur->kind != LOC_DIR) return ui_cmd(id, cur);   /* it tells why it can't start */
+    int count = app.tab_count, at = app.active + 1;
+    app_new_tab(folder ? cur->kind : id == UC_GO_PC ? LOC_THISPC : LOC_HOME, folder ? cur->path : NULL, front);
+    if (app.tab_count == count) return false;
+    bool ok = id == UC_GO_HOME || id == UC_GO_PC || ui_cmd(id, app.tabs[at]);
+    if (ok && !front) app_toast("Opened in a new tab");
+    return ok;
+}
+
+bool ui_cmd_click(int id, Tab *t) {
+    return bare_key_down(BARE_KEY_CTRL) && ui_cmd_has_view(id) ? ui_cmd_new_tab(id, true) : ui_cmd(id, t);
 }
 
 /* ---- the ":" line ---------------------------------------------------------------------------------------------- */

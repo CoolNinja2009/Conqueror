@@ -479,8 +479,13 @@ static void scan(void) {
     }
     uint32_t gen = S.gen;
     plat_unlock(&lock);
+    wchar_t temp[REPOS_PATH];
+    int nt = np ? plat_temp_dir(temp, countof(temp)) : 0;
+    if (nt > 1 && nt < countof(temp) && plat_is_sep(temp[nt - 1])) temp[nt - 1] = 0;
     for (int i = 0; i < np; i++) {
         wchar_t root[REPOS_PATH], api[REPOS_PATH + 8];
+        /* other programs keep copies and test repositories in the temp folder: they are not projects of the user */
+        if (nt > 1 && nt < countof(temp) && !plat_path_cmp(parent[i], temp)) continue;
         if (!plat_drive_root(parent[i], root, countof(root)) || plat_drive_type(root) != PLAT_DRIVE_FIXED) continue;
         path_for_api(api, countof(api), parent[i]);
         PlatDir *d = plat_dir_open(api, 0);

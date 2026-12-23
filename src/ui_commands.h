@@ -93,6 +93,7 @@ typedef enum UiCmd {
     /* the Details pane (ui_details.c) */
     UC_SHOW_DETAILS,
     /* the Git timeline (ui_timeline.c) */
+    UC_STORAGE, UC_STORAGE_OF, UC_STORAGE_CALC, UC_STORAGE_TRACK, UC_STORAGE_LIMIT, UC_STORAGE_EXPORT, UC_STORAGE_CLEAR,
     UC_TIMELINE, UC_COMMIT_COPY, UC_BACK_LATEST, UC_GIT_BRANCH, UC_GIT_TAG, UC_GIT_MEDIA, UC_GIT_TOOLS, UC_GIT_OLDER, UC_GIT_NEWER, UC_GIT_GRAPH, UC_GIT_SNAPSHOT, UC_GIT_ANCESTRY, UC_GIT_FILE_LOG, UC_GIT_EXPORT,
     UC_GIT_SPLIT, UC_GIT_WORDS, UC_GIT_SPACE, UC_GIT_NEXT, UC_GIT_PREV,
     UC_NEXUS,
@@ -105,6 +106,7 @@ typedef enum UiCmd {
     /* the repositories of Home (ui_repos.c) */
     UC_REPOS, UC_REPOS_REMOVE,
     UC_LIBRARY, UC_LIBRARY_FOLDERS, UC_LIBRARY_SCAN,   /* the media library (ui_library.c) */
+    UC_PROFILE, UC_PROFILE_USE, UC_PROFILE_ADD, UC_PROFILE_REMOVE, UC_PROFILE_NONE, UC_PROFILE_SETUP,   /* ui_profiles.c */
 #ifdef __APPLE__
     UC_MAC_UPDATE,
 #endif
@@ -131,6 +133,13 @@ static inline bool ui_cmd(int id, Tab *t) { return ui_cmd_run(id, t, NULL, 0, NU
 static inline bool ui_cmd_on(int id, Tab *t, const wchar_t *const *paths, int n) {
     return ui_cmd_run(id, t, NULL, 0, paths, n);
 }
+
+/* The commands that open a view in place of the folder of a tab (Home, Library, Clean), and Downloads, which has a tab of
+ * its own. ui_cmd_new_tab opens the view in a new tab. front false: the tab opens behind the current one. A tool can be in
+ * one tab only: when a tab has it already, that tab comes to the front. */
+bool ui_cmd_has_view(int id);
+bool ui_cmd_new_tab(int id, bool front);
+bool ui_cmd_click(int id, Tab *t);   /* after a click or Enter on a row or a button: a new tab when Ctrl is down */
 
 /* The context for cmd_parse and cmd_expand from a tab (its folder, its selection and the clipboard text). The
  * strings stay until the next call. */

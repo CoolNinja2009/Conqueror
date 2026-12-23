@@ -79,11 +79,10 @@ Windows Search, backup programs or a restart of Windows during a copy.
 
 1. **The target must be NTFS on this PC.** A copy to an exFAT USB stick or into a OneDrive folder stays an ordinary
    copy. A copy from those places can be instant, but this is not tested. ([Microsoft](https://learn.microsoft.com/en-us/windows/win32/cfapi/build-a-cloud-file-sync-engine))
-2. **An open gets the whole file first.** In the probe, each open for read caused a request for all bytes of that file.
-   When the probe refused that request, the open succeeded and the program got only the 4 KB that it read. The
-   probable cause is the real-time scan of Defender. This is not proved. One small file is quick, but a video of
-   20 GB waits. Refuse the request only for video and audio. Never refuse it for programs, scripts, documents or
-   archives, because the scan protects the user.
+2. **An open gets the whole file first.** A security scan (Defender) asks for all bytes that are not there when a
+   program opens a file. A small file is quick, but a video of 20 GB waits. So the helper refuses this request for video
+   and audio of 64 MB or more, when at least 16 MB are not there. The program then gets the ranges that it reads. Never
+   refuse it for programs, scripts, documents or archives, because the scan protects the user.
 3. **`CfUnregisterSyncRoot` deletes the files that have no bytes yet.** ([Microsoft](https://learn.microsoft.com/en-us/windows/win32/api/cfapi/nf-cfapi-cfunregistersyncroot))
    Never call it before each file is complete. An uninstall must complete or cancel the copies first.
 4. **Do not register a folder above a registered folder.** In the probe Windows permitted it, and the inner folder
@@ -95,6 +94,26 @@ Windows Search, backup programs or a restart of Windows during a copy.
 8. **A size change needs the `FULL` policy.** Paste as needs it, and range reads need `PROGRESSIVE`. Thus the two use
    different folders. ([Microsoft](https://learn.microsoft.com/en-us/windows/win32/api/cfapi/ns-cfapi-cf_operation_parameters))
 9. **Do not use the `PARTIAL` policy.** Microsoft does not support it. ([Microsoft](https://learn.microsoft.com/en-us/windows/win32/api/cfapi/ne-cfapi-cf_hydration_policy_primary))
+10. **The root needs the `VALIDATION_REQUIRED` modifier.** Without it, Windows lets a read continue before its bytes are on
+    the disk. The program gets zeros without an error, or error 327 when it reads from a place that is no multiple of
+    4 KB. Players and `ffmpeg` do that. With the modifier, the helper must answer each `VALIDATE_DATA` callback.
+11. **Send each byte once.** Two transfers for the same bytes at one time can lose the request of a program. They can also
+    stop all cloud files of the computer until a restart. So the helper sends only the required range.
+12. **Do not answer during a disconnect.** `CfDisconnectSyncRoot` and `CfExecute` at the same time can wait for each other
+    in the kernel. The effect is the same as in item 11. So the helper waits for its callbacks before it disconnects.
+    Windows also does not end a fetch without an answer. Its program waits for about a minute, and so does each later
+    request for the same bytes. So the helper refuses each fetch before it disconnects.
+13. **One request for a complete file holds its readers.** A read or an open then waits until the copy comes to its place.
+    So a video that a program uses is copied in parts of 4 MB, and the next 8 MB of each program come first.
+14. **A memory map of a large video can fail during the copy.** `CreateFileMapping` asks for all bytes, and the helper
+    refuses that request as in item 2. The error is 389. Players read with `ReadFile`, so this limit does not affect them.
+15. **Delete with POSIX semantics.** The ordinary delete keeps the name until the last program closes the file. Then a stop
+    waits for a player.
+16. **A copy by another program needs complete files.** `CopyFile` (Explorer, robocopy) reads in the kernel. It fails with
+    error 379 when a file is only partly on the disk, with and without `VALIDATION_REQUIRED`. The policy `FULL` has no such
+    error, because each read waits for the complete file. So a copy without a large video or sound file (64 MB) uses `FULL`.
+    A copy with one stays `PROGRESSIVE`, so that the video plays at once. In such a folder, a copy by another program can
+    still fail until the files are complete.
 
 ## Order of work
 

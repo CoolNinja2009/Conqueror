@@ -7,6 +7,9 @@
 #include <wchar.h>
 
 void ui_net_init(void);
+/* The question for the key at the start. ui_net_init asks, except while the profile panel waits (ui_profiles.c): then the
+ * panel calls this when it closes. */
+void ui_net_ask_start(void);
 void ui_net_quit(void);                 /* after remote_quit: a waiting call ends then */
 void ui_net_update(void);               /* each frame */
 bool ui_net_sheet_open(void);

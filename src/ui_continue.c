@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "db.h"
+#include "libname.h"
 #include "media.h"
 #include "player.h"
 #include "posters.h"
@@ -31,8 +32,8 @@ static struct {
     int files;
     uint32_t version;
     uint64_t revision, drives;
-    uint32_t tab, nav;                 /* the visit of Home that asked last */
-    bool started, all;
+    struct { uint32_t tab, nav; bool all; } seen[2];   /* the visit of Home in each pane, and its "Show all" */
+    bool started, again;               /* again: look at all of them again */
 } H;
 
 bool ui_continue_on(void) { return db_get_bool("home.continue", true); }
@@ -91,7 +92,7 @@ void ui_continue_frame(void) {
     char name[NAME_MAX_U8];
     u8_for_view(name, sizeof name, path_leaf(k.path));
     app_toast("Couldn't find \"%s\". It may have moved, or its drive isn't connected.", name);
-    H.nav = 0;   /* look at all of them again */
+    H.again = true;
 }
 
 void ui_continue_quit(void) { recheck_stop(); }
@@ -134,8 +135,9 @@ static void refresh(const Tab *t) {
     static WatchItem now[RECHECK_MAX];
     start();
     uint64_t revision = watch_revision(), drives = drives_now();
-    bool opened = t->uid != H.tab || t->nav != H.nav;
-    if (opened) H.all = false;
+    int pane = ui_pane ? 1 : 0;        /* one visit for both panes would start a check in each frame */
+    bool opened = H.again || t->uid != H.seen[pane].tab || t->nav != H.seen[pane].nav;
+    if (opened && !H.again) H.seen[pane].all = false;
     if (opened || revision != H.revision || drives != H.drives) {
         int n = take(now);
         bool ask = opened || drives != H.drives || !same_files(now, n, H.item, H.count);
@@ -143,8 +145,9 @@ static void refresh(const Tab *t) {
         H.count = n;
         H.revision = revision;
         H.drives = drives;
-        H.tab = t->uid;
-        H.nav = t->nav;
+        H.seen[pane].tab = t->uid;
+        H.seen[pane].nav = t->nav;
+        H.again = false;
         if (ask) recheck_ask(H.item, H.count);
     }
     uint32_t version = recheck_version();
@@ -181,10 +184,9 @@ static bool picture_button(BareId id, uint32_t glyph, const char *name) {
 }
 
 static void card(const WatchItem *it, const RecheckResult *f, int i, float w) {
-    char name[NAME_MAX_U8], left[48] = "", spoken[96], button[NAME_MAX_U8 + 48];
-    u8_for_view(name, sizeof name, path_leaf(f->key.path));
-    char *dot = strrchr(name, '.');
-    if (dot && dot != name) *dot = 0;
+    char path[ADDR_MAX * 3], name[NAME_MAX_U8], left[48] = "", spoken[96], button[NAME_MAX_U8 + 48];
+    u8_for_view(path, sizeof path, f->key.path);
+    libname_label(path, name, sizeof name);   /* the title that the Library shows, not "The.Glass.Harbor.2019.1080p" */
     WatchInfo info = it->info;
     int64_t length;
     if (info.duration_ms <= 0 && media_duration(f->key.path, f->key.size, f->key.mtime, f->attrs, &length)) info.duration_ms = length;
@@ -232,8 +234,9 @@ static void card(const WatchItem *it, const RecheckResult *f, int i, float w) {
 }
 
 void ui_continue_home(Tab *t, float w) {
-    if (!ui_continue_on() || watch_private()) { H.nav = 0; return; }
+    if (!ui_continue_on() || watch_private()) { H.again = true; return; }
     refresh(t);
+    bool *all = &H.seen[ui_pane ? 1 : 0].all;
     const RecheckResult *f[RECHECK_MAX];
     const WatchItem *it[RECHECK_MAX];
     int n = 0;
@@ -244,11 +247,11 @@ void ui_continue_home(Tab *t, float w) {
     if (cols < 1) cols = 1;
     if (cols > 6) cols = 6;
     float cw = floorf((w - GAP * (float)(cols - 1)) / (float)cols);
-    int shown = H.all || n <= cols ? n : cols;
+    int shown = *all || n <= cols ? n : cols;
     bare_column(.width = BARE_GROW, .gap = GAP, .a11y = { .role = BARE_ROLE_LIST, .label = "Continue watching" }) {
         bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
             bare_column(.width = BARE_GROW) ui_section(NULL, "Continue watching");
-            if (n > cols && ui_button(PID("cont_all", 0), 0, H.all ? "Show less" : "Show all", true, false).clicked) H.all = !H.all;
+            if (n > cols && ui_button(PID("cont_all", 0), 0, *all ? "Show less" : "Show all", true, false).clicked) *all = !*all;
         }
         for (int r = 0; r * cols < shown; r++)
             bare_row(.id = PID("cont_row", r), .gap = GAP)

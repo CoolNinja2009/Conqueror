@@ -861,6 +861,7 @@ static void enter(Tab *t) {
         t->remote_home = t->remote && path_is_root(t->path) &&
                          !(before && before->path && rpath_root_len(before->path) == rpath_root_len(t->path) &&
                            wcsncmp(before->path, t->path, (size_t)rpath_root_len(t->path)) == 0);
+        views_content_start(t);
         t->list = open_listing(t);
         if (!t->arc && !t->remote) {   /* an archive is checked for changes by arcview, a remote folder on Refresh */
             t->watch = fs_watch_start(t->path, app_wake);
@@ -1197,34 +1198,47 @@ BareId tab_list_id(const Tab *t) { return BARE_IDI("files", t->uid * 4096u + (t-
 
 /* ---- per frame ---------------------------------------------------------------------------- */
 
-/* A program that writes a file by a replace (a new file, then a rename over the old one) gives it a new file ID.
- * The selection and the focus go by ID, so they find the item again by its name in the new listing ns.
- * Only for a small selection: the work is (selected items) x (new listing). */
+typedef struct Kept { uint64_t id; const char *name; bool found; } Kept;
+
+static int kept_by_id(const void *a, const void *b) {
+    uint64_t x = ((const Kept *)a)->id, y = ((const Kept *)b)->id;
+    return (x > y) - (x < y);
+}
+static int kept_by_name(const void *a, const void *b) { return _stricmp(((const Kept *)a)->name, ((const Kept *)b)->name); }
+
+/* A program that writes a file by a replace (a new file, then a rename over the old one) gives it a new file ID. A star
+ * rating does this too. The selection and the focus go by ID, so they find the item again by its name in the new listing ns. */
 static void keep_replaced(Tab *t, const FsSnap *ns) {
-    enum { KEEP = 16 };
-    if (!t->list || t->sel.count < 1 || t->sel.count > KEEP) return;
-    struct { uint64_t id, now; const char *name; bool found; } k[KEEP];
-    int nk = 0;
+    if (!t->list || t->sel.count < 1) return;
+    Kept *k = malloc(sizeof *k * (size_t)t->sel.count);
+    if (!k) return;
+    int nk = 0, lost = 0;
     FsSnap os = fs_snap(t->list);
     for (int i = 0; i < os.count && nk < t->sel.count; i++) {
         const FsEntry *e = fs_at(t->list, &os, i);
-        if (e && tab_selected(t, e->id)) { k[nk].id = e->id; k[nk].now = 0; k[nk].name = e->name; k[nk].found = false; nk++; }
+        if (e && tab_selected(t, e->id)) k[nk++] = (Kept){ e->id, e->name, false };
     }
-    if (!nk) return;
-    for (int i = 0; i < ns->count; i++) {
+    qsort(k, (size_t)nk, sizeof *k, kept_by_id);
+    for (int i = 0; i < ns->count && nk; i++) {
         const FsEntry *e = fs_at(t->next, ns, i);
-        if (!e) continue;
-        for (int j = 0; j < nk; j++) {
-            if (e->id == k[j].id) k[j].found = true;
-            else if (!k[j].now && _stricmp(e->name, k[j].name) == 0) k[j].now = e->id;
-        }
+        if (!e || !tab_selected(t, e->id)) continue;
+        Kept key = { e->id, NULL, false }, *hit = bsearch(&key, k, (size_t)nk, sizeof *k, kept_by_id);
+        if (hit) hit->found = true;
     }
-    for (int j = 0; j < nk; j++) {
-        if (k[j].found || !k[j].now) continue;
-        tab_select(t, k[j].id, false);
-        tab_select(t, k[j].now, true);
-        if (t->focus == k[j].id) t->focus = k[j].now;
+    for (int i = 0; i < nk; i++)
+        if (!k[i].found) k[lost++] = k[i];
+    qsort(k, (size_t)lost, sizeof *k, kept_by_name);
+    for (int i = 0; i < ns->count && lost; i++) {
+        const FsEntry *e = fs_at(t->next, ns, i);
+        if (!e || tab_selected(t, e->id)) continue;
+        Kept key = { 0, e->name, false }, *hit = bsearch(&key, k, (size_t)lost, sizeof *k, kept_by_name);
+        if (!hit || hit->found) continue;
+        hit->found = true;
+        tab_select(t, hit->id, false);
+        tab_select(t, e->id, true);
+        if (t->focus == hit->id) t->focus = e->id;
     }
+    free(k);
 }
 
 void tab_update(Tab *t) {
@@ -1274,6 +1288,7 @@ void tab_update(Tab *t) {
 
     choose_shown(t);
     t->snap = fs_snap(t->shown);
+    if (t->view_fit == VIEW_FIT_WAIT) views_content_update(t);
     if (tab_searching(t)) t->progress = fs_search_progress(t->shown);
     if (t->search && t->shown == t->search && t->progress.error[0] && !t->search_err[0])
         snprintf(t->search_err, sizeof t->search_err, "%s", t->progress.error);   /* rg refused the pattern */
@@ -1353,7 +1368,7 @@ void tab_update(Tab *t) {
         }
     }
     /* only on screen: a background tab's list isn't laid out, so the scroll would be lost (a restored session) */
-    if (t->pending_scroll >= 0 && t->snap.status != FS_LOADING && t->snap.sorted && !waiting && t == active_tab()) {
+    if (t->pending_scroll >= 0 && t->view_fit != VIEW_FIT_WAIT && t->snap.status != FS_LOADING && t->snap.sorted && !waiting && t == active_tab()) {
 
         bare_scroll_to(tab_list_id(t), -1, t->pending_scroll, true);
         t->pending_scroll = -1;

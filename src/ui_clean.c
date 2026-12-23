@@ -728,14 +728,9 @@ static void close_screen(void) {
     U.tab = 0;
 }
 
-void ui_clean_close(void) {
-    if (U.open) close_screen();
-}
-
-bool ui_clean_shown(void) {
-    Tab *t = active_tab();
-    return U.open && t && t->uid == U.tab;
-}
+bool ui_clean_on(const Tab *t) { return U.open && t && t->uid == U.tab; }
+void ui_clean_close(const Tab *t) { if (ui_clean_on(t)) close_screen(); }
+bool ui_clean_shown(void) { return ui_clean_on(active_tab()); }
 
 bool ui_clean_sheet_open(void) { return ui_clean_shown() && (U.sheet != SH_NONE || U.menu != CM_NONE); }
 
@@ -935,11 +930,11 @@ bool ui_clean_open(Tab *t, const wchar_t *folder) {
     } else if (!scan_now(folder)) {
         return false;
     }
-    app_show_files();    /* the Editor, the Video editor or Downloads would hide the screen, and so would the Recycle Bin */
-    ui_safety_close();
-    ui_library_close();   /* one screen in a tab */
-    ui_games_close();
-    ui_disks_close();
+    if (t == active_tab()) app_show_files();   /* the Editor, the Video editor or Downloads would hide the screen, and so would the Recycle Bin */
+    ui_safety_close(t);
+    ui_library_close(t);   /* one screen in a tab */
+    ui_games_close(t);
+    ui_disks_close(t);
     U.open = true;
     U.tab = t->uid;
     U.nav = t->nav;

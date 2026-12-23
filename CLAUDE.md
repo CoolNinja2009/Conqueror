@@ -31,17 +31,23 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   All respect reduced motion and high contrast. Nexus also has an icon rail, a drive graph, sound waves and archive names on cards, and the commits of a file.
   Settings > Appearance shows the themes (also Compact, Ember, Paper) and changes the accent, corners, row height and more. A theme is one
   `.cqtheme` file without code: `:appearance use|try|import|export|save|back|folder`, `Conqueror.exe --check-theme <file>`. The SDK is `docs/theme-sdk/`.
+- **Profiles.** At the first start a panel asks what the PC is for: Everyday, Programmer, Media fan, Creator, Student or office, Gamer, Power user,
+  one or more. A profile sets start values, columns, panes and the order of Home, and removes no feature. Settings > Profiles shows what
+  changes, keeps what the user set, and goes back. `:profile [use|add|remove|none|setup]`. Home has a block Tools for the profiles.
 - **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up (also the mouse side buttons), a
   breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a folder tree under
   drives and pins (chevrons), a Recent section of the folders opened last, This PC, saved folder views (a layout
   change is kept for its folder, as in Explorer), and the session restored at start. F11 shows the window on the
-  whole screen. Removable drives have Eject.
+  whole screen. Removable drives have Eject. Ctrl+click, middle-click and the right-click menu open a folder or a tool
+  (Library, Recycle Bin, Downloads) in a new tab, and Ctrl+Enter does it in the palette. Each tab keeps its own tool.
 - **Repositories on Home.** The Git repositories used last, with the branch, the number of local changes and the age. A click opens
   the folder. The right-click menu has Git timeline, Open with Code, Find in folder and Remove from this list. `:repos [name]`,
   `:repos remove`, Settings > Layout > Home.
 - **List layouts.** Details, List, Content, and Thumbnails in three icon sizes. Group by (name, type, date, size),
   a column chooser (right-click the header), columns that the user drags to a new place, item check boxes, a
   Details pane (Alt+Shift+P), and a switch for file name extensions.
+- **Views that match the content.** A folder of mostly pictures or videos opens as thumbnails and a folder of songs with covers, when it has no saved
+  view (Settings > Files, off until a profile or the user turns it on).
 - **Photo columns.** Rating (stars), Dimensions and Date taken in Details (off until the user selects them in the header menu),
   with Sort and Group by. Stars in the right-click menu and `:rate 0..5` write the rating to the file, with Undo. Thumbnails show
   the stars, and `rating:>=4` works in search and in the folder filter.
@@ -60,6 +66,10 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Archives.** Archives open as folders. Extract, test, add, Quick ZIP and Quick 7z run through 7-Zip in a
   separate process (`ConquerorArc.exe`) with a recovery journal.
 - **Folder sizes.** Folder sizes in the list and Tree (View > Tree, `:view tree`, `:diskmap`), a saved per-folder nested disk map with smart caching and live watch updates, file open (double-click/Enter), Quick look (Space), Preview/Details/Inspect pane, zoom, type filters, files by size, right-click actions and drag and drop.
+- **Storage graph (Ctrl+Shift+U, `:storage`).** A row above the file list with the used space over time, for the open folder, a drive (with its
+  maximum) and This PC. In a repository, a drop-down changes between it and the Git timeline (Git is first for Programmer, the graph for Power user). The past is an
+  estimate from file dates (dashed), then a record. The large view has Total, Folders, Types, Changes and Calendar, a log, periods, a
+  forecast, a limit, notes, a daily record and a CSV export.
 - **Media.** Video posters and lengths, watch history with Continue watching (also a block on Home), and mpv, VLC or Conqueror
   Player (`ConquerorPlayer.exe`, libmpv with an audio visualiser). Cover art for songs: from the file, a picture
   next to it, the internet, or "Add cover art" in the right-click menu.
@@ -215,6 +225,9 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `tests/test_dialogs.c`, `tests/dialog_host.c`, `tools/test_dialogs.ps1` | The DLL without a registration, a native test app, and tests with WinForms and WPF |
 | `picker.c`, `picker.h`, `ui_picker.c` | Picker arguments, filters, results, subprocess client and the Bare file dialog |
 | `ui_settings.c` | The Settings panel (Ctrl+comma) |
+| `profiles.c`, `profiles.h` | The profiles: the table of settings, the rules for more than one profile (share, or the first in `profile_order`), own values, go back, the order of Home (`tests/test_profiles.c`, `docs/plans/m24-profiles.md`) |
+| `ui_profiles.c`, `ui_profiles.h` | The profiles in the app: read and write of the settings, `:profile`, Undo, the first start, the block Tools of Home |
+| `ui_setup.c` | The panel of the first start and Settings > Profiles, with the model of the window |
 | `ui_history.c` | The Clear history sheet |
 | `util.c` | Strings, UTF-16 and UTF-8, paths, sizes and dates |
 | `words.h` | The words of the UI that are different on each system (Recycle Bin or Trash, shortcut or link), examples of paths |
@@ -232,6 +245,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `tabs.c` | A tab: location, history, listing, filter, search, sort, Group by order and selection (by file ID) |
 | `session.c` | The open and closed tabs, saved so a restart continues |
 | `views.c` | Saved folder views: sort, layout, Group by, column widths |
+| `viewrule.c`, `viewrule.h` | The view that matches the content of a folder: counts, limits, time (`tests/test_viewrule.c`). `views.c` uses it |
 | `pins.c` | The pinned folders of the sidebar |
 | `history.c` | Recent folders, searches and commands |
 | `db.c` | All saved state in SQLite, and the state folder (`db_state_dir`) |
@@ -321,6 +335,11 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `arcview.c`, `ui_arc.c` | Archives as folders, the Extract bar, right-click archive actions, and full WinRAR/7-Zip archive sheets |
 | `dirsize.c` | The recursive folder size scanner |
 | `sizes.c`, `ui_sizes.c` | Folder sizes in the list, and their settings |
+| `storehist.c`, `storehist.h` | The model of the storage graph: points, the estimate from file dates, periods, jumps, forecast, CSV (`tests/test_storehist.c`, `docs/plans/m25-storage-graph.md`) |
+| `storescan.c`, `storescan.h` | The workers of the storage graph: the scan by date, samples of the drives, saved points, watch, limits and notes (`tests/test_storescan.c`) |
+| `ui_storage.c`, `ui_storage.h`, `ui_storage_int.h` | The strip of the storage graph, the drop-down Git or Storage, its menus, the `:storage` commands and the hover card |
+| `ui_storage_big.c` | The large view of the storage graph: forms, figures, log and lists, periods, notes, limit, export |
+| `ui_storage_draw.c`, `ui_storage_draw.h`, `shaders/storage.glsl` | The shapes of the storage graph (the shader is in the header of the timeline shaders) |
 | `diskmap.c` | The squarified treemap layout |
 | `treecache.c`, `treecache.h` | Smart Tree view cache: immutable ref-counted snapshots, `.ctree` disk cache, live `PlatWatch` incremental subtree updates and offline reconciliation (`tests/test_treecache.c`) |
 | `cleanmap.c`, `cleanmap.h` | The space to clean below each folder, for the marks on the Tree map (`tests/test_cleanmap.c`) |
@@ -528,6 +547,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 - `docs/notes/product-voice.md`: the voice rules and the term list for all text that a user reads.
 - `docs/notes/features.md`, `build.md`, `testing.md`: the feature detail, the build options and the test procedures that README.md refers to.
 - `docs/notes/*-wording.md`: the UI words of each area.
+- `docs/notes/m23-test-report.md`: the test matrix of Repositories, the Library, the photo columns, document search and Games, with the open points.
 - `docs/notes/`: technical notes (for example `schema.md`, `commands.md`, `transfer-engine.md`, `rules.md`).
 - `docs/agents/`: the instructions for each assistant. `docs/agents/claude-models.md` tells how Claude divides
   work between Opus and Sonnet (and Fable, for difficult design).

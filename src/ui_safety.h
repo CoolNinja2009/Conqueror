@@ -9,7 +9,9 @@
 
 void ui_safety_frame(void);          /* each frame: the results of the workers and the steps of a restore */
 void ui_safety_quit(void);
-void ui_safety_close(void);          /* hides the view (another tool opens in the tab) */
+bool ui_safety_on(const Tab *t);     /* the tab t has one of the two views */
+bool ui_safety_bin_on(const Tab *t); /* the tab t has the Recycle Bin */
+void ui_safety_close(const Tab *t);  /* hides the view when the tab t has it (another tool opens there) */
 bool ui_safety_shown(void);          /* the active tab shows the Recycle Bin or Previous Versions */
 void ui_safety_view(void);           /* in place of the folder */
 bool ui_safety_keys(void);           /* Esc, F5; true when one was used */

@@ -1,5 +1,5 @@
 /* ui_settings.c: the Settings panel (More > Settings..., Ctrl+comma, the sidebar's gear, or Ctrl+K). Every saved
- * preference is here, in sections down the left: Appearance, Layout, Files, Search, Playback, Privacy and
+ * preference is here, in sections down the left: Appearance, Profiles (drawn by ui_setup.c), Layout, Files, Search, Playback, Privacy and
  * Startup. Each change takes effect at once and is saved by its own owner (settings_save in main.c for the App
  * fields, history.c, watch.c, tabs.c, player.c, search_roots.c and db for the rest), so there is no Apply. The
  * View menu keeps its quick toggles for panes and hidden items; both change the same setting. */
@@ -18,17 +18,19 @@
 #include "ui_continue.h"
 #include "ui_library.h"
 #include "ui_tags.h"
+#include "ui_storage.h"
 #include "ui_timeline.h"
 #include "ui_persona.h"
 #include "ui_repos.h"
+#include "ui_profiles.h"
 #include "ui_fm.h"
 #include "portable.h"
 #include "ui_theme.h"
 
-typedef enum Section { S_APPEARANCE, S_LAYOUT, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_CLEAN, S_COUNT } Section;
+typedef enum Section { S_APPEARANCE, S_PROFILES, S_LAYOUT, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_CLEAN, S_COUNT } Section;
 
 static const struct { const char *name; uint32_t icon; } sections[S_COUNT] = {
-    { "Appearance", IC_COLOR }, { "Layout", IC_SIDEBAR }, { "Files", IC_FOLDER }, { "Search", IC_SEARCH },
+    { "Appearance", IC_COLOR }, { "Profiles", IC_PERSON }, { "Layout", IC_SIDEBAR }, { "Files", IC_FOLDER }, { "Search", IC_SEARCH },
     { "Playback", IC_PLAY }, { "Privacy", IC_LOCK }, { "Startup", IC_REFRESH }, { "Clean", 0xEA99 /* Broom */ },
 };
 
@@ -39,6 +41,11 @@ void ui_settings_open(void) {
     open_ = true;
     app.menu = MENU_NONE;
     app_end_edit();
+}
+
+void ui_settings_open_profiles(void) {
+    ui_settings_open();
+    at = S_PROFILES;
 }
 
 bool ui_settings_open_now(void) { return open_; }
@@ -225,6 +232,19 @@ static void layout(void) {
                    "A strip of the commits above the file list (Ctrl+Shift+G).", ui_timeline_on(), true))
             ui_timeline_set_on(!ui_timeline_on());
         divider();
+        if (toggle(BARE_ID("set_storage"), "Show the storage graph",
+                   "The used space over time, above the file list of folders, drives and " W_PC " (Ctrl+Shift+U).", ui_storage_on(), true))
+            ui_storage_set_on(!ui_storage_on());
+        divider();
+        if (toggle(BARE_ID("set_git_first"), "Start with the Git timeline in repositories",
+                   "The drop-down at the start of the strip changes it for one repository.", ui_storage_git_default(),
+                   ui_storage_on() && ui_timeline_on()))
+            ui_storage_git_default_set(!ui_storage_git_default());
+        divider();
+        if (toggle(BARE_ID("set_storage_past"), "Estimate the past from file dates",
+                   "The storage graph also shows the time before Conqueror kept a record.", store_past_on(), ui_storage_on()))
+            store_past_set(!store_past_on());
+        divider();
         if (toggle(BARE_ID("set_persona"), "Show what you are in the status line",
                    "A title such as Programmer or Binge watcher, from the names of your files. Nothing leaves this computer.",
                    ui_persona_on(), true))
@@ -240,7 +260,13 @@ static void layout(void) {
             ui_tags_set_typing_filters(!ui_tags_typing_filters());
     }
     group_label("Home");
-    CARD() {   /* the blocks of Home */
+    CARD() {   /* the blocks of Home. The profiles give their order (ui_profiles.c) */
+        if (toggle(BARE_ID("set_home_tools"), "Tools", "Buttons for the tools of your profiles.", ui_home_tools_on(), true))
+            ui_home_tools_set(!ui_home_tools_on());
+        divider();
+        if (toggle(BARE_ID("set_home_recent"), "Recent", "The files you opened last, in any app.", ui_home_recent_on(), true))
+            ui_home_recent_set(!ui_home_recent_on());
+        divider();
         if (toggle(BARE_ID("set_home_continue"), "Continue watching", "The videos you didn't finish. Private playback hides them.",
                    ui_continue_on(), true))
             ui_continue_set_on(!ui_continue_on());
@@ -270,6 +296,11 @@ static void files(void) {
         if (toggle(BARE_ID("set_sizes"), "Calculate folder sizes automatically",
                    "Measures folders as you browse, but never scans network, removable or cloud folders automatically.", sizes_auto(), true))
             sizes_set_auto(!sizes_auto());
+        divider();
+        if (toggle(BARE_ID("set_content"), "Views that match the content",
+                   "Shows a folder of pictures or videos as thumbnails and a folder of songs with covers, unless you saved a view for it.",
+                   views_content_on(), true))
+            views_content_set(!views_content_on());
         divider();
         bool instant = ui_instant_enabled();
         if (toggle(BARE_ID("set_instant"), "Use large copies right away",
@@ -397,6 +428,9 @@ static void startup(void) {
         if (toggle(BARE_ID("set_restore"), "Restore previous session",
                    "Reopen last time's tabs when Conqueror starts.", app.restore_session, true))
             app.restore_session = !app.restore_session;
+        divider();
+        if (toggle(BARE_ID("set_split"), "Start with two panes", "Shows two folders side by side when Conqueror starts.", ui_start_split(), true))
+            ui_start_split_set(!ui_start_split());
     }
     heading("Portable mode");
     CARD() {   /* portable.c, docs/plans/m14-workspaces.md, section 4 */
@@ -537,6 +571,10 @@ static void nav(void) {
 }
 
 void ui_settings_sheet(void) {
+    static bool profiles_shown;
+    bool profiles = open_ && at == S_PROFILES;
+    if (profiles && !profiles_shown) ui_profiles_page_reset();
+    profiles_shown = profiles;
     if (!open_) return;
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { open_ = false; return; }
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_TAB))
@@ -559,6 +597,7 @@ void ui_settings_sheet(void) {
                             .scroll = BARE_SCROLL_Y, .pad = { 0, 18, 18, 14 }, .gap = 10) {
                     switch (at) {
                     case S_APPEARANCE: appearance(); break;
+                    case S_PROFILES: ui_profiles_page(); break;
                     case S_LAYOUT: layout(); break;
                     case S_FILES: files(); break;
                     case S_SEARCH: search(); break;

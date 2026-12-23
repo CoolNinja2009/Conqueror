@@ -33,6 +33,93 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: `allocate` gives `unsupported`. The trial of the move engine passed on files, with limits (see `docs/notes/linux-log.md`).
 - Open: SMART of a real SATA disk, the password question on a desktop, a real USB stick, and the Disks view with this engine.
 
+## 2026-12-23, claude, Milestone 25: the bug check of the storage graph, and the merge into master
+- Method: a full read of the new code, a build with AddressSanitizer (five test programs and ten scripts with input in the app), and edge cases.
+  AddressSanitizer found no memory fault. The read and the app found these faults. Each one is corrected:
+  1. The marks of the Git strip were over the large view. `ui_overlays` now draws the storage graph after the timeline.
+  2. The scan of a drive ran in the background mode of Windows while the user waited for it. In 40 s it read 15,000 files, and now 419,000.
+  3. `:storage limit 500 MB` set 500 GB, and "1,500 GB" was 1.5 GB.
+  4. A folder with a daily record left the memory after 24 other folders, and its record stopped until the next start.
+  5. "Estimate the past from file dates" had no effect until the size changed.
+  6. A size near the limit gave a message again and again.
+  7. The large view could use the data of the place before, for one frame, when a click brought new data.
+  8. Smaller: labels over each other near the limit, "0" four times for an empty folder, "Past day" before the first data, the filter of a
+     folder after a new scan, a long folder name in the export, a drive that goes away during a scan, no text for a deleted folder.
+- Checked: all 82 tests pass on Windows, with 66 new checks for items 3 to 6 (most of them in loops). "Copy a summary", a network path, a split view and Undo of a profile are correct.
+- Open: no Linux build and no macOS build. The recorded line has only one day of data. Not pushed.
+
+## 2026-12-23, claude, Milestone 25: Power user starts with the storage graph, and the order of the profiles
+- Changed: `src/profiles.c` has two rules. Settings that fit together give each profile its part, as before. A setting with room for one goes to the
+  first profile in `profile_order`: Programmer, Media fan, Gamer, Student or office, Creator, Power user, Everyday. The user's own choice always wins.
+- Power user has the storage graph first and the Git timeline in the drop-down. With Programmer, Git is first in a repository. The panel and
+  Settings > Profiles name the winner. `table_update` gives the new values one time to profiles that are already in use.
+- Checked: all 82 tests pass on Windows. Captures of both cases, of the panel, and of an older Power user state after the update.
+- Open: the same as the entry below.
+
+## 2026-12-23, claude, Milestone 25: the storage graph (branch `storage-graph`)
+- Changed: the model is `src/storehist.c`, the workers and the saved state are `src/storescan.c` (migration 18). `src/ui_storage.c` draws the
+  strip and has the commands, `src/ui_storage_big.c` is the large view, and `src/ui_storage_draw.c` draws the shapes. Two new values in the profiles.
+- Decisions: only the open folder is read. The past is an estimate from the creation dates, and "Removed" counts only recorded time.
+  Sparse and compressed files count with their space on the disk (new `plat_file_disk_size`). Git is first without a profile, too.
+- Also changed: the right-click menu and the Sort, View and More menus stay in a low window and scroll.
+- Checked: the Release build has no compiler warnings and all 82 tests pass on Windows. Captures in Liquid, Normal, Nexus and high contrast, a short
+  recording, and an export. A scan of all 8 drives took about 85 s in the background. The median time to build a frame did not change (0.4 ms).
+- Open: no Linux build and no macOS build. The changes in `src/plat/posix/file.c` and `src/plat/mac/file.c` were not compiled.
+  The recorded line has only one day of data.
+
+## 2026-12-23, claude, Instant files: another program can copy a file before its bytes are there
+- The fix below is in `master` (merge 08a4469). A new test then found one more fault: `CopyFile` of a file that waits failed with
+  error 379 in about 4 of 12 copies. It is an old fault, and the fix below did not cause it.
+- Changed: `src/plat/win/instant.c` uses the policy `FULL` when the copy has no large video or sound file, and
+  `tests/test_instant.c` has the new test `a_program_copies_a_file_that_waits`. Item 16 of `docs/notes/instant-files.md` has the reason.
+- Checked, Windows: the full build, and 79 of 80 tests. `instant` failed one time while other programs used the disk, and then passed
+  three times in a row with the change.
+- Open: in a copy with a large video, another program can still get error 379 until the files are complete.
+
+## 2026-12-23, claude, Instant files: programs that read during the copy (branch `claude/instant-read-327-737d33`)
+- Changed: `src/plat/win/instant.c`, `tests/test_instant.c` (four new tests) and `docs/notes/instant-files.md` (items 2 and 10 to 15).
+  The errors were only in the Windows part. Each one is corrected:
+  1. **Error 327, or zeros without an error.** Windows let a read continue before its bytes were on the disk. The root now has
+     `CF_HYDRATION_POLICY_MODIFIER_VALIDATION_REQUIRED`, and the helper answers `VALIDATE_DATA`.
+  2. **Two transfers for the same bytes.** They lost requests of programs. The helper sends only the required range now.
+  3. **A jam of all cloud files of the computer.** `CfDisconnectSyncRoot` at the same time as an answer of the helper blocked the
+     driver until a restart. The helper now ends its answers before it disconnects (`root_disconnect`).
+  4. **A program that waited for a minute** after the end of the helper. Its request now gets an error first. After a new start, the
+     helper ends old requests that hold the copy (`end_requests`).
+  5. **A jump or an open waited for the copy.** A video of 64 MB or more that a program uses is copied in parts, and the next 8 MB
+     of each program come first.
+  6. **An open waited when some bytes were there.** The rule for the refusal of a security scan did not find that case.
+  7. **A stop waited for the player.** The delete now removes the name at once.
+  8. **The refusal had the wrong error number** (380, and 389 is correct).
+- Checked, Windows: the Release build without warnings. `ctest`: 68 of 69 tests pass, and `clean_run` is skipped, because
+  `ravager.exe` is not in this build folder. The new test for the end of the helper ran 21 times without an error. `ffmpeg` and the muted
+  `ConquerorPlayer.exe` read videos of 60 Mbit/s during a copy at 90 MB/s, with correct bytes and no error in the log. Quit, kill and
+  stop with an open video, 12 rounds of `tools/test_instant.py` and its `--drives` test pass. An earlier state of the fix copied 1 GB
+  to a hard disk in 16.6 s, and the old helper needed 17.6 s.
+- Checked, Linux (Arch virtual machine): no change of the Linux code. `ctest`: 70 of 70 tests pass, with the four new tests. 12 rounds of
+  `tools/test_instant.py` pass, and `ffmpeg` read videos during a copy with correct bytes.
+- Not proved: item 3 comes from the call stacks of the blocked processes. A test without the correction would jam the computer again.
+- Open: a memory map of a video of 64 MB or more fails with error 389 during the copy (item 14 of the note). A read at the exact
+  moment of a disconnect can still wait for about a minute. A stop with an open video took 4 to 8 seconds.
+
+## 2026-12-23, claude, Milestone 24: the profile panel and the fixes of the feature test are in master
+- Changed: merged the fixes of the feature test, the profile panel and "Open tools in a new tab", in this order. Only `HANDOFF.md` and
+  `TASKS.md` had conflicts.
+- Checked: the Release build has no compiler warnings and all 80 tests pass on Windows. Captures: the panel at a first start, Home with two
+  pairs of profiles, the Library and Games in two tabs, and `:split` two times in Liquid.
+- Open: no Linux build of this merge. The branch `disk-manager` has the fixes for a crash of Home and for a crash of `:tab close` in
+  Liquid. At its merge, keep `split_frame()` and `closed_tabs_free()` in `frame()` of `src/main.c`.
+
+## 2026-12-23, claude, Tools in a new tab
+- Fault: a tool that opened closed each other tool, also in the other tabs. The `ui_*_close` calls did not look at the tab.
+  Also, no row or button of a tool could open a new tab, and a jump to a tab from the palette stayed behind Downloads.
+- Changed: `ui_clean_close`, `ui_library_close`, `ui_games_close` and `ui_safety_close` get the tab and close only there. New
+  `ui_*_on(tab)`. `ui_cmd_has_view`, `ui_cmd_new_tab` and `ui_cmd_click` (`src/ui_commands.c`) open a view in a new tab.
+  The sidebar, the icon rail, the palette and "Show all" of Games use them. `ui_tools_tab_title` gives a tab the name of its tool.
+- Checked: captures of six pairs of tools in two tabs (four failed before), the menu, Ctrl+click, the palette and the rail.
+- Open: compare, duplicates and the Tree share one state (`T` in `src/ui_tools.c`), so only one of these three can be open.
+  The middle click has no capture, because `BARE_EVENTS` has no middle button.
+
 ## 2026-12-23, claude, Milestone 23: plan of the disk manager
 - Changed: `docs/plans/m23-disk-manager.md` (new) and its tasks in TASKS.md. No code.
 - Decision: our own view on all systems. Windows uses disk-manage 0.6.6 with two patches, and Windows itself for MBR and blank disks.
@@ -40,6 +127,33 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked: the source and the documents of disk-manage. A normal process can read the disk layout and the NVMe health on this PC.
   `move`, `allocate`, `create`, `delete`, `format` and `resize` ignore `--expect-device`, so patch 1 is necessary before any write.
 - Open: disk-manage was not built and not started. Section 12 of the plan has the points that are not verified.
+
+## 2026-12-23, claude, Milestone 23: test of the five profile features
+- The report is `docs/notes/m23-test-report.md`: a matrix of the promises, the measurements, ten points for a decision and what was not tested.
+- Repaired: Continue watching drew without a stop in split view and showed raw file names. `:repos` gave the keys to the wrong
+  row. A rating of more than 16 files lost the selection. The Library took files below a hidden folder. The scan of repositories
+  read the temp folder. `:games add` took any file. The Enter of `:filter` selected a file that the filter hides.
+- Repaired for Linux: a developer build knows `CONQUEROR_DEV_TOOLS`, and two checks of `test_games` are correct there.
+- Checked: the Release build has no compiler warnings and all 78 tests pass on Windows. In the Arch VM, the build of the merged code
+  passes all 76 tests, and captures show the five features.
+- Open: section 10 (decisions of the owner) and section 11 (real devices, launchers and camera files) of the report.
+
+## 2026-12-23, claude, Milestone 24: profiles, the first-start panel and views that match the content
+- Changed: the model is in `src/profiles.c` (table, rule, own values, Home order). `src/ui_profiles.c` connects it to the settings and has `:profile`,
+  Undo, the first start and the block Tools. `src/ui_setup.c` draws the panel and Settings > Profiles. `src/viewrule.c` is the rule for the
+  content, and `src/views.c` uses it.
+- Home of all looks draws its blocks in the order of `ui_home_order`. New switches in Settings: Tools and Recent (Layout > Home), "Views that match
+  the content" (Files). Without a profile, all is as before.
+- Decisions: the highest wish wins, so the order of the clicks has no effect. An empty set goes back. A value that the user changed
+  stays. Only a new `state.db` gets the panel, and only at a start without a folder. The network sheet waits for the answer.
+- Corrected on the way: Home in a pane below 300 px used the width of the window. The first frame of a list used an estimated
+  width, so tiles moved. The status line jumped up while a folder was read.
+- Corrected after a crash report: a command in the address bar (`:split`, `:profile none`) closed the second pane while the frame still drew it, in
+  Liquid and Nexus. `app_split` now closes the pane before the next frame, for each caller. Look at the exit code of a capture run: a
+  picture can exist after a crash.
+- Checked: the Release build has no compiler warnings and all 80 tests pass on Windows. Captures of the panel, Settings and Home for each
+  profile and three pairs in Liquid, Normal and Nexus, high contrast, 720x460, and real first starts. Recordings of a folder change.
+- Open: no Linux build. No run with a screen reader or with reduced motion on.
 
 ## 2026-12-23, claude, Milestone 23: the five profile branches together (branch `profiles-merge`)
 - Changed: merged Programmer, Creator, Student or office, Media fan and Gamer, in this order. Migration 16 is the table of
