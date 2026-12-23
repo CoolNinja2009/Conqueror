@@ -20,7 +20,11 @@ list is empty.
   and `plan`: the SHA-256 of the canonical plan with the identities. An `apply` makes the plan again and compares: another value gives `identity` or `changed`,
   and it writes nothing.
 - `source`: {`path`, `expect`} for a disk, or {`image`} with an image object of `disks-image-protocol.md`. `volumes` is optional: a list of {`number`, `path`}. The content
-  of the partition `number` then comes from `path`: a shadow copy, or a file system that the caller locked.
+  of the partition `number` then comes from `path`: a shadow copy, or a file system that the caller locked. It must have
+  the boot sector or the serial number of that partition (check `volume`), except when the partition has BitLocker.
+  `numbers` is optional: a list of {`number`, `start`} with the partition numbers of the caller. Then `volumes`, `parts`, `grow` and each `from` of the
+  answers use these numbers. Windows counts the partitions of an MBR without the empty entries and the extended partition, so its number 3 can be the
+  number 5 of the table. Without `numbers`, all numbers are those of the table: the place in the GPT list, 1 to 4 in an MBR, 5 and more for logical ones.
 - `targets`: a list of {`path`, `expect`}. `expect` has `serial`, `model`, `size`, `sector`, `guid`, `style`, and `layout`: the SHA-256 of the table areas of the disk
   as the caller read them. All members must agree with the open handle. `style` is "blank", "mbr" or "gpt". `guid` is the disk ID of a GPT, the
   signature of an MBR (8 hex digits), or null. All members are necessary.
@@ -59,7 +63,7 @@ A saved table: {`v`: 1, `sector`, `size` (of the disk that it came from), `areas
 - `error`: `code`, `message`, and `check` when a check refused. Codes of this program also: `changed` (the plan is not the same), `read` (a bad
   block of the source), `verify` (the target gives other data than the source).
 
-The IDs of the checks: `same_disk`, `image_here` (the image is on the target), `system_disk`, `twice`, `unique`, `read_only`, `sector`, `table`, `mounted`, `size`, `fs_size`, `fit`,
+The IDs of the checks: `same_disk`, `image_here` (the image is on the target), `system_disk`, `twice`, `unique`, `read_only`, `sector`, `table`, `volume`, `mounted`, `size`, `fs_size`, `fit`,
 `alignment`, `overlap`, `logical` (all can fail), and `same_ids`, `boot` (warnings).
 
 ## Rules
@@ -74,6 +78,9 @@ The IDs of the checks: `same_disk`, `image_here` (the image is on the target), `
    write the backup GPT before the main GPT. A run that stopped between the two leaves two copies that differ only in that entry, or one damaged
    copy. The next run accepts this and writes both copies again. All other differences refuse the run (check `table`). A partition that gets the
    same partition GUID as one of the target gets a new one, made from the two IDs, so each run gives the same value.
+   After the open for writing, the writer reads the serial number, the model and the table again. `table_write` of an MBR writes zeros to sector 1 and to the
+   last sector only when a GPT header is there. The lists of a GPT are always at sector 2 and at the end of the disk: a table that has no room there, and a new
+   partition on a target with its list at another place, are refused (check `table`).
 2. `clone_part` and `restore_part` write only inside the range of the target partition, and one table entry when the partition is new. The writer has
    a fence: a list of the ranges that the plan permits. A write outside of it is a fault of the program: it does not go to the disk, and the job ends with `engine`.
 3. The program refuses: a target that is the source, the disk of the running system or a disk with its page file; two targets with the same path; a target with an
@@ -81,7 +88,8 @@ The IDs of the checks: `same_disk`, `image_here` (the image is on the target), `
 4. A source is open for reading only. A source partition with a mounted file system needs `volumes` or a lock. Without both, the plan has a check with `fail`.
    The writer takes the lock itself, with a handle without write access (the plan too, and it ends it at once). Linux has no such lock.
 5. `used` copies the blocks that the file system uses, and all blocks of a partition with an unknown file system. The other blocks of the target stay as they are, or
-   become zeros with `clean`.
+   become zeros with `clean`. All blocks also go over when the file system was not closed well, because its map can miss blocks: the dirty flag of NTFS, exFAT or
+   ext, a journal that waits, and entries in the NTFS log when the source has no snapshot and no lock.
 6. `delta`: read the block of the target too, and write only when it is different. This is how a stopped clone continues: the source can have changed
    meanwhile, and the result is correct also then. No journal is necessary.
 7. A partition that becomes larger: the file system grows after the clone, with the functions of the system (the caller does this). A partition that becomes smaller: `min`

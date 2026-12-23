@@ -29,6 +29,7 @@ typedef struct Plan {
     int number;                   /* 0: none, or used */
     bool can_apply;
     bool image, one_part;         /* the source is a file (an image or a saved table); the rest of the target stays */
+    bool compare;                 /* it writes nothing, so the target needs no lock */
     Seen source, target[TARGETS];
     WdDiskRef source_ref, target_ref[TARGETS];
     int n;
@@ -133,7 +134,8 @@ static bool run(const char *request, bool apply, HANDLE keep, LineFn fn, void *u
 }
 
 static const char *known_code(const char *c) {
-    static const char *const all[] = { "protocol", "identity", "denied", "locked", "busy", "check", "io", "unsupported", "engine", "format", "password", "damaged", "space" };
+    static const char *const all[] = { "protocol", "identity", "denied", "locked", "busy", "check", "io", "unsupported", "engine", "format", "password", "damaged", "space",
+                                       "changed", "read", "verify" };
     for (size_t i = 0; c && i < sizeof all / sizeof *all; i++) if (!strcmp(c, all[i])) return all[i];
     return "engine";
 }
@@ -206,6 +208,15 @@ static void expect(WdBuf *b, const Seen *s) {
     else if (s->id.style == DISK_MBR) wd_put(b, "\"%08x\"", s->id.signature);
     else wd_put(b, "null");
     wd_put(b, ",\"style\":\"%s\",\"layout\":\"%s\"}", style_word(s->id.style), s->layout);
+}
+
+/* Where Windows has each partition. It counts them without the empty entries of the table, so the program can have another number. */
+static void numbers(WdBuf *b, const WdId *id) {
+    int n = 0;
+    wd_put(b, ",\"numbers\":[");
+    for (int i = 0; i < id->n; i++)
+        if (id->e[i].number) wd_put(b, "%s{\"number\":%u,\"start\":%llu}", n++ ? "," : "", id->e[i].number, (unsigned long long)id->e[i].start);
+    wd_put(b, "]");
 }
 
 static bool ref_ok(const JsonNode *o, WdDiskRef *r, WdErr *e) {
@@ -303,6 +314,7 @@ static bool parse(const JsonNode *a, Plan *p, WdBuf *image, WdBuf *volumes, WdBu
     if (k == 6) return wd_fail(e, "protocol", "The operation isn't known.");
     p->image = i || table;
     p->one_part = strstr(op, "_part") != NULL;
+    p->compare = !strcmp(op, "compare");
     if ((k == 5) != (table != NULL) || ((k == 2 || k == 3) != (i != NULL) && k != 4)) return wd_fail(e, "protocol", "The source doesn't agree with the operation.");
     if (table) {
         wd_put(image, "\"table\":");
@@ -369,7 +381,7 @@ static bool make_plan(const Job *j, WdBuf *out, WdErr *e) {
     if (ok) {
         wd_put(&body, "\"op\":\"%s\",\"source\":{", json_get_str(a, "op"));
         if (p->image) wd_put(&body, "%s", image.s);
-        else expect(&body, &p->source);
+        else { expect(&body, &p->source); numbers(&body, &p->source.id); }
         if (volumes.n) wd_put(&body, ",\"volumes\":[%s]", volumes.s);
         wd_put(&body, "},\"targets\":[");
         for (int i = 0; i < p->n; i++) { wd_put(&body, "%s{", i ? "," : ""); expect(&body, &p->target[i]); wd_put(&body, "}"); }
@@ -491,7 +503,8 @@ static bool run_apply(const Job *j, WdBuf *out, WdErr *e) {
     if (ok && !p->image && wd_reader_uses(p->source.id.number)) ok = wd_fail(e, "busy", "A read of this disk is in work.");
     for (int i = 0; ok && i < p->n; i++) {
         if (wd_reader_uses(p->target[i].id.number)) ok = wd_fail(e, "busy", "A read of this disk is in work.");
-        else if (!wd_fixture() && !p->one_part) {
+        else if (!wd_fixture() && !p->one_part && !p->compare) {
+            wd_wake_volumes(p->target[i].id.number);         /* a disk without a table can have an offline volume that stops each write */
             Free f = { p->target[i].id.number, { 0 } };
             wd_each_volume(f.disk, release_one, &f);
             if (f.e.code) { *e = f.e; ok = false; }
