@@ -9,6 +9,17 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 25: the storage graph (branch `storage-graph`)
+- Changed: the model is `src/storehist.c`, the workers and the saved state are `src/storescan.c` (migration 18). `src/ui_storage.c` draws the
+  strip and has the commands, `src/ui_storage_big.c` is the large view, and `src/ui_storage_draw.c` draws the shapes. Two new values in the profiles.
+- Decisions: only the open folder is read. The past is an estimate from the creation dates, and "Removed" counts only recorded time.
+  Sparse and compressed files count with their space on the disk (new `plat_file_disk_size`). Git is first without a profile, too.
+- Also changed: the right-click menu and the Sort, View and More menus stay in a low window and scroll.
+- Checked: the Release build has no compiler warnings and all 82 tests pass on Windows. Captures in Liquid, Normal, Nexus and high contrast, a short
+  recording, and an export. A scan of all 8 drives took about 85 s in the background. The median time to build a frame did not change (0.4 ms).
+- Open: no Linux build and no macOS build. The changes in `src/plat/posix/file.c` and `src/plat/mac/file.c` were not compiled.
+  The recorded line has only one day of data. "Copy a summary" was not run in the app. Not pushed and not merged.
+
 ## 2026-12-23, claude, Milestone 24: the profile panel and the fixes of the feature test are in master
 - Changed: merged the fixes of the feature test, the profile panel and "Open tools in a new tab", in this order. Only `HANDOFF.md` and
   `TASKS.md` had conflicts.

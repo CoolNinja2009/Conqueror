@@ -66,6 +66,10 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Archives.** Archives open as folders. Extract, test, add, Quick ZIP and Quick 7z run through 7-Zip in a
   separate process (`ConquerorArc.exe`) with a recovery journal.
 - **Folder sizes.** Folder sizes in the list and Tree (View > Tree, `:view tree`, `:diskmap`), a saved per-folder nested disk map with smart caching and live watch updates, file open (double-click/Enter), Quick look (Space), Preview/Details/Inspect pane, zoom, type filters, files by size, right-click actions and drag and drop.
+- **Storage graph (Ctrl+Shift+U, `:storage`).** A row above the file list with the used space over time, for the open folder, a drive (with its
+  maximum) and This PC. In a repository, a drop-down changes between it and the Git timeline (Git is first for Programmer). The past is an
+  estimate from file dates (dashed), then a record. The large view has Total, Folders, Types, Changes and Calendar, a log, periods, a
+  forecast, a limit, notes, a daily record and a CSV export.
 - **Media.** Video posters and lengths, watch history with Continue watching (also a block on Home), and mpv, VLC or Conqueror
   Player (`ConquerorPlayer.exe`, libmpv with an audio visualiser). Cover art for songs: from the file, a picture
   next to it, the internet, or "Add cover art" in the right-click menu.
@@ -306,6 +310,9 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `sizes.c`, `ui_sizes.c` | Folder sizes in the list, and their settings |
 | `storehist.c`, `storehist.h` | The model of the storage graph: points, the estimate from file dates, periods, jumps, forecast, CSV (`tests/test_storehist.c`, `docs/plans/m25-storage-graph.md`) |
 | `storescan.c`, `storescan.h` | The workers of the storage graph: the scan by date, samples of the drives, saved points, watch, limits and notes (`tests/test_storescan.c`) |
+| `ui_storage.c`, `ui_storage.h`, `ui_storage_int.h` | The strip of the storage graph, the drop-down Git or Storage, its menus, the `:storage` commands and the hover card |
+| `ui_storage_big.c` | The large view of the storage graph: forms, figures, log and lists, periods, notes, limit, export |
+| `ui_storage_draw.c`, `ui_storage_draw.h`, `shaders/storage.glsl` | The shapes of the storage graph (the shader is in the header of the timeline shaders) |
 | `diskmap.c` | The squarified treemap layout |
 | `treecache.c`, `treecache.h` | Smart Tree view cache: immutable ref-counted snapshots, `.ctree` disk cache, live `PlatWatch` incremental subtree updates and offline reconciliation (`tests/test_treecache.c`) |
 | `cleanmap.c`, `cleanmap.h` | The space to clean below each folder, for the marks on the Tree map (`tests/test_cleanmap.c`) |
