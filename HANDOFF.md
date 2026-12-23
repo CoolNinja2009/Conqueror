@@ -24,8 +24,13 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked: Windows, 89 of 89 tests. Linux VM: `edfixture` has no fixture there and `clean_run` is skipped, as before. `edsyntax` failed one
   time in the parallel run and passed 3 of 3 times after it. `linux_disks` failed one time because of a mount of another test. Its test is
   corrected and passes next to `instant`.
-- Open: the second run with rights. Until it passes, format, setup, create, delete, resize, move, clone, backup and restore have no test
-  on a disk of Windows. After it: a USB stick, then a real hard disk. Do not merge this branch before the second run passes.
+- The second run (62 checks, 16 failed) wrote only to its virtual disks. The blank disk fault is gone. It showed two more points. The test
+  disks had one size and no serial number, so the helper refused them as equal disks. That rule is correct and stays: the test disks now
+  have different sizes, and a new check proves the rule. One setup came to its format, and `FormatEx` failed after a moment. The name of the volume had a
+  backslash at its end, so it was the root folder and not the volume. That is the probable cause, and only the next run can prove it.
+- When our setup fails, the script now lets Windows prepare its virtual disk, so one run tests all operations.
+- Open: the third run with rights. Until it passes, format, setup, create, delete, resize, move, clone, backup and restore have no test
+  on a disk of Windows. After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
 - Open: `ConquerorAdmin.exe` can be replaced in a per-user installation (plan, section 11).
 
 ## 2026-12-23, claude, Crash on Home after a folder with groups (branch `disk-manager`)
