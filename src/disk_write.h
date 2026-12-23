@@ -71,7 +71,7 @@ typedef struct WritePlan {
 bool write_plan_read(WritePlan *p, WriteAsk *a, const JsonNode *done); /* it also puts the places and the limits of the plan into a */
 void write_check_text(const WriteCheck *c, char *out, size_t cap);     /* one sentence for the user */
 
-typedef struct WriteEnd { uint64_t written, bad, different, seconds; bool checked, same; int good, failed; char why[300]; } WriteEnd;
+typedef struct WriteEnd { uint64_t written, bad, different, seconds; bool checked, same; int good, failed, start_left; char why[300]; } WriteEnd;   /* start_left: start files that still have the old IDs */
 void write_end_read(WriteEnd *e, const WriteAsk *a, const JsonNode *done);
 void write_end_text(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap);
 const char *write_fail_text(const char *code, const char *message);

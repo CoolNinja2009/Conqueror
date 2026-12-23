@@ -34,7 +34,7 @@ list is empty.
 
 | `op` | Work | `options` |
 |---|---|---|
-| `clone` | The disk or the chosen partitions to one or more targets | `mode` ("used", "all"), `new_ids`, `check`, `delta`, `start_files`, `skip_bad` |
+| `clone` | The disk or the chosen partitions to one or more targets | `mode` ("used", "all"), `new_ids`, `check`, `delta`, `skip_bad` |
 | `clone_part` | One partition into a partition or into free space of the target. The rest of the target stays as it is | the same |
 | `restore` | An image of a disk to a disk | the same |
 | `restore_part` | One partition of an image into a partition or into free space | the same |
@@ -88,13 +88,31 @@ The IDs of the checks: `same_disk`, `image_here` (the image is on the target), `
    is the limit. For NTFS, the writer moves the clusters behind the new end during the copy, only in the target (`ntfs_fit.rs`). For FAT, the last used
    cluster and the smallest number of clusters of its type are the limit: the writer changes the number of sectors. exFAT, ext2, ext3 and ext4 and
    other file systems cannot become smaller than the file system is. A caller that wants a smaller ext file system uses `resize2fs` before the clone.
-8. `new_ids`: a new disk GUID (or MBR signature), new partition GUIDs, and new serial numbers of NTFS, FAT and exFAT volumes. `start_files` (new values in the BCD store of the
-   clone) does not work yet: true gives `unsupported`. Without `new_ids`, the check `same_ids` warns that both disks cannot be connected at the
+8. `new_ids`: a new disk GUID (or MBR signature), new partition GUIDs, and new serial numbers of NTFS, FAT and exFAT volumes. A copy of
+   a full disk gets the new values in its start files too: the BCD store, the drive letters in the hive `SYSTEM`, `fstab`, `crypttab` and the files of GRUB, systemd-boot and
+   rEFInd (`disk/src/write/start.rs`). Each new value has the length of the old one. `done` gives `start_files` for each target: `changed` (a number of files) and `left` (the files
+   that need new values and did not get them). Without `new_ids`, the check `same_ids` warns that both disks cannot be connected at the
    same time. With it, the check `boot` warns that a system disk may not start.
 9. A bad block of the source: `read` ends the job, or with `skip_bad` the block of the target becomes zeros and it is in the list `bad`. The result is then
    not "checked" for this range.
 10. More than one target: one read of the source, one writer for each target. A target that fails leaves the others in work.
 11. The result says "written" and "checked" as two things.
+
+## The session
+
+Conqueror does not start the writer. `ConquerorAdmin.exe` does, in the session of `disks-read-protocol.md` (`src/plat/win/disks_writer.c`). Two operations of the session go to it.
+Both need administrator rights.
+
+| `op` | `args` | `done` |
+|---|---|---|
+| `write_plan` | `op`, `source`, `targets`, and as options `volumes`, `parts`, `grow`, `options`. A disk is the identity of `disks-read-protocol.md`, not a path. A saved table is the full path of its file: `{"table": "C:\\t.json"}` | `write` (the number of the plan), `can_apply`, `battery` (the percent when it is too low, else -1), `plan` (the event `plan` of the writer) |
+| `write_apply` | `write`: the number of the last plan | `seconds`, `result` (the event `done` of the writer) |
+
+1. The helper finds each disk again by its identity, and makes the paths and the `expect` of the request itself. A request with a path of a disk is not valid.
+2. A plan is good for one apply. A new plan replaces the old one.
+3. The helper compares the SHA-256 of the program before each start.
+4. `read_stop`, `pause` and `resume` go to the writer. The helper never ends the process by force.
+5. After a good apply, NTFS volumes that are smaller than their partition grow to its size. A failure there is a `warning`, because the copy itself is good.
 
 ## Tests without a disk
 

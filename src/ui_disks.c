@@ -2018,11 +2018,12 @@ void ui_disks_sheet(void) {
     if (S.open && !S.hidden) { op_sheet(esc); return; }
     if (dk_tool_open()) { dk_tool_sheet(esc); return; }
     if (dk_clone_open()) { dk_clone_sheet(esc); return; }
+    if (dk_guide_open()) { dk_guide_sheet(esc); return; }
     if (dk_image_open()) { dk_image_sheet(esc); return; }
     if (dk_copy_open()) { dk_copy_sheet(esc); return; }
     if (U.menu) { if (ui_disks_shown()) menu_sheet(esc); else U.menu = false; }
 }
-bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_copy_open() || dk_image_open() || dk_clone_open() || (S.open && (!S.hidden || S.ask)); }
+bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_copy_open() || dk_image_open() || dk_clone_open() || dk_guide_open() || (S.open && (!S.hidden || S.ask)); }
 
 /* ---- the view ------------------------------------------------------------------------------------------------------------ */
 
@@ -2395,6 +2396,12 @@ bool ui_disks_run(int cmd, Tab *t, const char *drive) {
     }
     if (U.read && !R.thread) want_apply();
     return true;
+}
+
+bool ui_disks_guide(Tab *t, const char *word) {
+    if (!ui_disks_run(UC_DISKS_TOOLS, t, NULL)) return false;
+    dk_guide_show(word);
+    return dk_guide_open();
 }
 
 bool ui_disks_where(Tab *t, const wchar_t *file) {

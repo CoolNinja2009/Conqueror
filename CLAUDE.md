@@ -136,6 +136,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   The page Images (`:disks images`) saves a disk or a partition as one file (Conqueror image, VHDX, VHD or raw), also while Windows runs, shows its files, copies
   single files from it, checks and converts it. It makes virtual disks and ISO files. "Open image" is in the right-click menu of an image file.
   Clone (`:disks clone`, `:disks clonepart`) copies a disk or a partition to one or more disks, with new sizes and a check. An image goes back to a disk with Restore. `:disks compare` compares two disks.
+  "Partition table" in Tools saves the table as a file and puts it back. Four guides (`:disks guide`) show the steps to a new SSD, for a failing disk, a full C: and the sale of a PC.
   Tools > Disk jobs (`:disks log`) is the log of each change, step by step. Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
 - **What you are (`:whoami`).** The status line shows a title for the user, for example "Vibecoder 71%", from 80 titles.
@@ -331,6 +332,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `disks_job.c` | One disk job on a worker (plan, apply, stop, health), and the journal of an interrupted job (`docs/notes/disks-protocol.md`, `tests/test_disks_job.c` with the fake engine `tests/disks_stub.c`) |
 | `ui_disks.c` | The Disks view (through `ui_tools_*`), the menu, the sheets of each change (Choose, Plan, Confirm, Run), the health sheet, the banner of an interrupted job. The words are in `docs/notes/m23-disks-wording.md` |
 | `ui_disks_int.h` | What the files of the Disks view share |
+| `ui_disks_guide.c` | The guides on the page Tools (new SSD, failing disk, full C:, sale of the PC): `guides[]`, the sheet with its steps, `:disks guide` |
 | `ui_disks_tools.c` | The page Tools: the table of the tools (`tools[]`), the sheet of a tool, the maps, the hex view, the document in a sheet, save and copy |
 | `ui_disks_health.c` | The page Health: values, graphs over time, the life of an SSD |
 | `ui_disks_watch.c` | The disks in the background: the history, and the messages about a new disk, a full drive and worse health |
@@ -347,7 +349,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `disks_hist.c`, `disks_hist.h` | The history of the disks in SQLite, what changed, what became worse, the life of an SSD (`tests/test_disks_hist.c`) |
 | `disk/src/` | `ConquerorDisk` (Rust): `serve.rs` and `job.rs` (the protocol), `dev.rs`, `ident.rs` and `sys/` (disks and images), `fs/`, `map.rs` and `boot.rs` (file systems), `table.rs`, `smart/`, `scan.rs`, `speed.rs`, `facts.rs`, `check.rs`, `events.rs`. `copy/` is the copy engine (`ConquerorDisk copy`), which works only through the file system. Tests: `disk/tests/` |
 | `disk/src/image/` | Images and virtual disks (`ConquerorDisk image`, and `image_make` of a disk in `serve`): one file for each format, the pipeline, browse and extract, `source.rs` (shadow copies, locks). `docs/notes/disks-image-protocol.md`, tests `disk/tests/image*.rs`, references of `qemu-img` in `disk/tests/data/` |
-| `disk/src/write/`, `disk/src/bin/ConquerorDiskWrite.rs` | `ConquerorDiskWrite` (cargo feature `write`): `plan.rs` (identity, checks, layout), `content.rs`, `ntfs_fit.rs` (a smaller NTFS), `run.rs` (the copy), `tables.rs`, `win.rs`, `linux.rs` (`docs/notes/disks-write-protocol.md`, `disk/tests/write*.rs`, `tools/linux/test_disk_write.py` with real file systems in a container). CMake does not build it yet |
+| `disk/src/write/`, `disk/src/bin/ConquerorDiskWrite.rs` | `ConquerorDiskWrite` (cargo feature `write`): `plan.rs` (identity, checks, layout), `content.rs`, `ntfs_fit.rs` (a smaller NTFS), `run.rs` (the copy), `start.rs` (the start files after new IDs), `tables.rs`, `win.rs`, `linux.rs` (`docs/notes/disks-write-protocol.md`, `disk/tests/write*.rs`, `tools/linux/test_disk_write.py` with real file systems in a container). |
 | `plat/win/disks_reader.c`, `cmake/disk_reader.cmake`, `cmake/disk_reader_hash.cmake` | In `ConquerorAdmin.exe`: the start of `ConquerorDisk.exe` with rights after a check of its SHA-256. The build of the reader |
 | `plat/win/disks_writer.c` | In `ConquerorAdmin.exe`: the plans and runs of `ConquerorDiskWrite.exe`: identities, locks, pause, stop, and the growth of NTFS after a clone |
 | `plat/plat_vdisk.h`, `plat/win/vdisk.c`, `plat/linux/vdisk.c` | Open and close a virtual disk or an ISO file as a drive |

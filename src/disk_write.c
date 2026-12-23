@@ -474,7 +474,8 @@ void write_end_read(WriteEnd *e, const WriteAsk *a, const JsonNode *done) {
     for (const JsonNode *x = bad ? bad->child : NULL; x; x = x->next) e->bad += num(x, "length");
     int i = 0;
     for (const JsonNode *x = all ? all->child : NULL; x; x = x->next, i++) {
-        const JsonNode *f = json_get(x, "failed");
+        const JsonNode *f = json_get(x, "failed"), *left = json_get(json_get(x, "start_files"), "left");
+        for (const JsonNode *l = left ? left->child : NULL; l; l = l->next) if (l->type == JSON_STRING && l->string[0] == '/') e->start_left++;
         if (!f || f->type != JSON_OBJECT) { e->good++; continue; }
         e->failed++;
         if (e->why[0]) continue;
@@ -504,6 +505,10 @@ void write_end_text(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap)
     if (e->bad) {
         disk_size_text(e->bad, z, sizeof z);
         snprintf(out + n, cap - n, " %s of the source couldn't be read. It's empty in the copy.", z);
+        n = strlen(out);
+    }
+    if (e->start_left) {
+        snprintf(out + n, cap - n, " Its start files still have the old IDs, so the copy may not start.");
         n = strlen(out);
     }
     if (e->failed) snprintf(out + n, cap - n, " %s", e->why);

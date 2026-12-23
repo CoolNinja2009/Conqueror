@@ -1531,6 +1531,8 @@ void dk_tools_page(float w) {
                 if (!some) break;
             }
         }
+        bare_row(.pad = { 10, 0, 0, 2 }) text("Guides", L.font + 0.5f, L.text, true);
+        dk_guide_tiles(tw, cols);
     }
     if (run >= 0) ui_cmd(tools[run].cmd, active_tab());
 }

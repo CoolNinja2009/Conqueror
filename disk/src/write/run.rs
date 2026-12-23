@@ -13,6 +13,7 @@ use super::dev::{Fence, Reading, Sys};
 use super::plan::{self, Job, NewTable, Plan};
 use super::request::{Op, Request};
 use super::tables::{self, Entry, Stages};
+use super::start::{self, Swaps};
 use super::{event, ids};
 use crate::dev::Aligned;
 use crate::fs::{u16le, Kind};
@@ -206,6 +207,8 @@ struct Ids {
     signature: Option<u32>,
     /// One for each job.
     serials: Vec<Option<[u8; 8]>>,
+    /// The values that the start files of a copy of a full disk need.
+    swaps: Swaps,
 }
 
 fn random<const N: usize>(sys: &dyn Sys) -> Result<[u8; N], Fail> {
@@ -228,7 +231,7 @@ fn as_guid(mut g: [u8; 16]) -> [u8; 16] {
 /// Gives the new table its IDs.
 fn new_ids(sys: &dyn Sys, req: &Request, plan: &mut Plan) -> Result<Ids, Fail> {
     let fresh = req.new_ids && req.op != Op::TableWrite;
-    let mut out = Ids { disk: None, signature: None, serials: vec![None; plan.jobs.len()] };
+    let mut out = Ids { disk: None, signature: None, serials: vec![None; plan.jobs.len()], swaps: Swaps::default() };
     if fresh {
         for (i, job) in plan.jobs.iter().enumerate() {
             if job.partition {
@@ -240,22 +243,32 @@ fn new_ids(sys: &dyn Sys, req: &Request, plan: &mut Plan) -> Result<Ids, Fail> {
         NewTable::Gpt { entries, disk_guid, change, .. } => {
             let added = if change.is_some() { entries.len().saturating_sub(1) } else { 0 };
             if fresh && change.is_none() {
-                out.disk = Some(guid(sys)?);
-                *disk_guid = out.disk.unwrap_or_default();
+                let new = guid(sys)?;
+                out.swaps.guid(*disk_guid, new);
+                out.disk = Some(new);
+                *disk_guid = new;
             }
             for i in added..entries.len() {
                 let old = entries[i].guid;
                 if fresh || old == [0; 16] {
                     entries[i].guid = guid(sys)?;
+                    if change.is_none() {
+                        out.swaps.guid(old, entries[i].guid);
+                    }
                 } else if entries[..i].iter().any(|e| e.guid == old) {
                     // the same ID in each run, so a run after a stop gives the same disk
                     entries[i].guid = as_guid(Sha256::new().chain_update(old).chain_update(*disk_guid).chain_update(entries[i].n.to_le_bytes()).finalize()[..16].try_into().unwrap_or_default());
                 }
             }
         }
-        NewTable::Mbr { signature, change, .. } if fresh && !*change => {
-            *signature = u32::from_le_bytes(random(sys)?).max(1);
-            out.signature = Some(*signature);
+        NewTable::Mbr { signature, change, .. } if !*change && req.op != Op::TableWrite => {
+            let old = *signature;
+            if fresh {
+                *signature = u32::from_le_bytes(random(sys)?).max(1);
+                out.signature = Some(*signature);
+            }
+            let sector = u64::from(plan.sector);
+            out.swaps.mbr((old, *signature), plan.jobs.iter().filter(|j| j.partition).map(|j| (j.old_first * sector, j.start)).collect());
         }
         _ => {}
     }
@@ -419,11 +432,16 @@ fn run_targets(sys: &dyn Sys, req: &Request, plan: &mut Plan, targets: &[Target]
     control.go()?;
 
     // from here the job does not stop: the heads and the table take a moment
+    let start_files: Mutex<Vec<Option<start::Done>>> = Mutex::new(targets.iter().map(|_| None).collect());
     each(targets, out, |t| {
+        let mut swaps = ids.swaps.clone();
         for ((job, parts), serial) in plan.jobs.iter().zip(&held).zip(&ids.serials) {
             let mut parts = parts.clone();
             if let (true, Some((head, rest))) = (job.partition && req.op != Op::TableWrite, parts.split_first_mut()) {
                 let tail = rest.first_mut().filter(|_| job.content.kind == Some(Kind::Ntfs));
+                if let (Some(new), Some(old)) = (serial, ids::serial(head)) {
+                    swaps.serial(old, *new, job.content.kind == Some(Kind::Ntfs));
+                }
                 ids::apply(head, tail.map(Vec::as_mut_slice), *serial, (job.old_first, job.start / sector));
             }
             for ((at, _), data) in job.content.held.iter().zip(&parts) {
@@ -436,6 +454,21 @@ fn run_targets(sys: &dyn Sys, req: &Request, plan: &mut Plan, targets: &[Target]
                     t.verify(job.start + at, data)?;
                 }
             }
+        }
+        if whole && !swaps.is_empty() {
+            let disk = sys.open(&t.path, plan.sector)?;
+            let mut done = start::Done::default();
+            for job in plan.jobs.iter().filter(|j| j.partition && j.content.kind.is_some()) {
+                // the copy is complete without this: a volume that cannot be read here stays as it is
+                if let Err(e) = start::correct(disk.clone(), job.start, job.length, &swaps, &start::start_file, &t.fence, &mut done) {
+                    if matches!(e.code, "io" | "verify" | "engine") {
+                        return Err(e);
+                    }
+                    done.left.push(format!("partition {}", job.number));
+                }
+            }
+            t.fence.flush()?;
+            start_files.lock().unwrap()[t.index] = Some(done);
         }
         let stages = stages(plan, req, t.size);
         for stage in &stages {
@@ -461,7 +494,10 @@ fn run_targets(sys: &dyn Sys, req: &Request, plan: &mut Plan, targets: &[Target]
     let results: Vec<Value> = targets
         .iter()
         .map(|t| match t.failed.lock().unwrap().as_ref() {
-            None => json!({"path": t.path, "written": true, "checked": req.check && bad.is_empty(), "parts": parts}),
+            None => {
+                let start = start_files.lock().unwrap()[t.index].take().map(|d| json!({"changed": d.files, "left": d.left}));
+                json!({"path": t.path, "written": true, "checked": req.check && bad.is_empty(), "parts": parts, "start_files": start})
+            }
             Some(e) => json!({"path": t.path, "written": false, "checked": false, "failed": {"code": e.code, "message": e.text}}),
         })
         .collect();

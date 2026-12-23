@@ -168,6 +168,18 @@ Say "snapshot", not "shadow copy".
 
 Say "the target", not "the destination disk". Say "New IDs", not "GUIDs" or "signature". A clone shows `Experimental` until it has a test with real disks.
 
+At the end: `Turn off this PC at the end` · `This PC turns off in {n} seconds.` · `Keep it on` · `Eject`. Start files that did not change: `Its start files still have the old IDs, so the copy may not start.`
+
+## A saved partition table
+
+Buttons in the tool `Partition table`: `Save table…` · `Restore…`. Before the start: `The saved table takes the place of the partition table of {disk}. You can't open files on partitions that the saved table
+doesn't have.` The end: `The partition table is back.`
+
+## The guides
+
+Tiles: `Move Windows to a new SSD` · `Save a failing disk` · `Make space on C:` · `Sell or give away this PC`. The texts of the steps are in `src/ui_disks_guide.c`. The name of a step tells what to do, and its text tells why it
+comes now. A guide never says that a step has no risk. Below the steps: `Mark each step when it's done. Conqueror remembers the marks.`
+
 ## The log of disk jobs
 
 Tile `Disk jobs`: `What Conqueror changed, step by step`. Rows: `Disk` · `Started` · `Step {n}` · `Result` · `Time`. A job without an end: `Not finished, or

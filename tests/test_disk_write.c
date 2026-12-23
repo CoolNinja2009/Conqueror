@@ -245,6 +245,12 @@ TEST(plan_and_end) {
     write_end_text(&e, &a, t, sizeof t);
     CHECK_STR(t, "Cloned to 2 disks and checked. 5 GB written.");
     json_free(o);
+    static const char left[] = "{\"result\":{\"written\":5000000000,\"checked\":true,\"targets\":[{\"start_files\":{\"changed\":1,\"left\":[\"/boot/bcd\",\"partition 3\"]}},{\"start_files\":null}]}}";
+    o = json_parse(left, sizeof left - 1);
+    write_end_read(&e, &a, o);
+    write_end_text(&e, &a, t, sizeof t);
+    CHECK(e.start_left == 1 && e.good == 2 && strstr(t, "may not start"));
+    json_free(o);
     static const char half[] = "{\"result\":{\"written\":5000000000,\"checked\":false,\"bad\":[{\"length\":1000000}],\"targets\":[{},{\"failed\":{\"code\":\"verify\",\"message\":\"m\"}}]}}";
     o = json_parse(half, sizeof half - 1);
     write_end_read(&e, &a, o);

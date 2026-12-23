@@ -210,16 +210,13 @@ pub fn parse(line: &str) -> Result<Request, Fail> {
     let none = Map::new();
     let options = match o.get("options") {
         None | Some(Value::Null) => &none,
-        Some(x) => object(x, "options", &["mode", "clean", "new_ids", "check", "delta", "start_files", "skip_bad"])?,
+        Some(x) => object(x, "options", &["mode", "clean", "new_ids", "check", "delta", "skip_bad"])?,
     };
     let used = match options.get("mode").map(|m| m.as_str()) {
         None | Some(Some("used")) => true,
         Some(Some("all")) => false,
         _ => return Err(Fail::protocol("`mode` is not used or all.")),
     };
-    if flag(options, "start_files", false)? {
-        return Err(Fail::unsupported("Conqueror can't change the start files of a clone yet."));
-    }
     let request = Request {
         apply,
         op,

@@ -854,7 +854,7 @@ pub fn make(sys: &dyn Sys, req: &Request) -> Result<Plan, Fail> {
             plan.check("same_ids", "warn", "The copy has the same IDs as the source. Don't connect both disks at the same time.", "Turn on new IDs.");
         }
         if from.facts.as_ref().is_some_and(|f| f.system) {
-            let detail = if req.new_ids { "With new IDs, the copy of this system disk may not start." } else { "The copy of a system disk may need a repair of its start files." };
+            let detail = if req.new_ids { "The copy gets the new IDs in its start files. Try a start from it before you erase this disk." } else { "The copy of a system disk may need a repair of its start files." };
             plan.check("boot", "warn", detail, "");
         }
     }

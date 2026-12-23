@@ -50,6 +50,7 @@
 #include <string.h>
 
 static const char *const order_choices[] = { "ascending", "descending", NULL };
+static const char *const guide_choices[] = { "ssd", "failing", "full", "sale", NULL };
 static const char *const player_choices[] = { "mpv", "vlc", NULL };
 static const char *const level_choices[] = { "surface", "mid", "deep", "extreme", "all", NULL };
 static const char *const encoding_choices[] = { "utf-8", "utf-8-bom", "utf-16le", "utf-16be", "ansi", NULL };
@@ -622,6 +623,8 @@ static const CmdDef table[] = {
       "Shows when the partitions of a disk changed, and saves the layout.", "", IC_HISTORY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_LOG, "disks", "log", "Log of disk jobs",
       "Shows each change that Conqueror made to a disk, with its steps and its end.", "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_DISKS_GUIDE, "disks", "guide", "Guide for a disk",
+      "Shows the steps to move to a new SSD, to save a failing disk, to make space or to sell the PC.", "", IC_INFO, 0, { { "guide", CMD_ARG_CHOICE, false, false, guide_choices } }, 1 },
 
     /* images and virtual disks (ui_images.c) */
     { UC_DISKS_IMAGES, "disks", "images", "Images and virtual disks",
@@ -1321,6 +1324,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         ok = ui_disks_run((int)id, t, drive[0] ? drive : NULL);
         break;
     }
+    case UC_DISKS_GUIDE: ok = argc > 0 && ui_disks_guide(t, argv[0]); break;
     case UC_DISKS_COPY: case UC_DISKS_CARD: case UC_DISKS_MIRROR: {
         const wchar_t *one[1] = { folder };
         bool view = ui_disks_shown() && !(paths && n) && !argc;      /* a button of the view: the files behind it do not count */

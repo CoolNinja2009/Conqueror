@@ -1103,6 +1103,7 @@ void ui_games_quit(void);
 bool ui_disks_run(int cmd, Tab *t, const char *drive);   /* a UC_DISKS_* command: opens the view or a sheet, and never starts a change */
 bool ui_disks_messages(void);                         /* messages about disks while the user does other work (ui_disks_watch.c) */
 void ui_disks_set_messages(bool on);
+bool ui_disks_guide(Tab *t, const char *word);         /* a guide on the page Tools: "ssd", "failing", "full" or "sale" */
 bool ui_disks_where(Tab *t, const wchar_t *file);     /* the sheet that shows the sectors of a file. NULL: the user chooses it */
 bool ui_disks_on(const Tab *t);                  /* the tab t has the view */
 void ui_disks_close(const Tab *t);              /* hides the view when the tab t has it */

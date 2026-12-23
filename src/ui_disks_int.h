@@ -78,6 +78,13 @@ void dk_clone_card(void);                          /* the job in work, above eac
 void dk_clone_frame(void);
 void dk_clone_quit(void);
 
+/* ---- ui_disks_guide.c ---- */
+
+void dk_guide_show(const char *word);              /* "ssd", "failing", "full" or "sale" */
+void dk_guide_sheet(bool esc);
+bool dk_guide_open(void);
+void dk_guide_tiles(float w, int cols);
+
 /* ---- ui_disks_health.c ---- */
 
 void dk_health_page(float w);

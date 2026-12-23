@@ -332,6 +332,7 @@ set(conqueror_ui_sources
     src/ui_images.c
     src/ui_clone.c
     src/ui_disks_tools.c
+    src/ui_disks_guide.c
     src/ui_disks_watch.c
     src/ui_seeds.c src/ui_seeds_sheet.c
     src/ui_tags.c

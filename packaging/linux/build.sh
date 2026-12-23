@@ -20,11 +20,14 @@ fi
 mkdir -p "$work"
 [ -f "$top/tools/ConquerorRemote-$arch$LIBC" ] && [ -z "$ONLY" ] && opts="$opts -DSPLORER_REMOTE_EXE=$top/tools/ConquerorRemote-$arch$LIBC"
 [ -f "$top/tools/ConquerorDisk-$arch$LIBC" ] && [ -z "$ONLY" ] && opts="$opts -DCONQUEROR_DISK_EXE=$top/tools/ConquerorDisk-$arch$LIBC"
+[ -f "$top/tools/ConquerorDiskWrite-$arch$LIBC" ] && [ -z "$ONLY" ] && opts="$opts -DCONQUEROR_DISK_WRITE_EXE=$top/tools/ConquerorDiskWrite-$arch$LIBC"
 if [ "$ONLY" = remote ]; then        # musl: the target has its own C library and start files, so the compiler of the container only makes objects
     export CC_x86_64_unknown_linux_musl=gcc CFLAGS_x86_64_unknown_linux_musl="-U_FORTIFY_SOURCE -fno-stack-protector" CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=gcc
-    for p in remote/ConquerorRemote disk/ConquerorDisk; do
+    for p in remote/ConquerorRemote disk/ConquerorDisk disk/ConquerorDiskWrite; do
         crate=${p%/*}; exe=${p#*/}
-        cargo build --release --locked --quiet --manifest-path "$src/$crate/Cargo.toml" --target-dir "$work/cargo/$crate" --target x86_64-unknown-linux-musl
+        [ "$exe" = ConquerorDiskWrite ] && features="--features write" || features=""
+        # shellcheck disable=SC2086
+        cargo build --release --locked --quiet --bin "$exe" $features --manifest-path "$src/$crate/Cargo.toml" --target-dir "$work/cargo/$crate" --target x86_64-unknown-linux-musl
         strip -o "$top/tools/$exe-$arch$LIBC" "$work/cargo/$crate/x86_64-unknown-linux-musl/release/$exe"
         python3 "$src/tools/linux/rust_notices.py" "$src/$crate/Cargo.toml" x86_64-unknown-linux-musl "$top/tools/$exe-$arch$LIBC.txt"
         file "$top/tools/$exe-$arch$LIBC"
@@ -39,7 +42,7 @@ if [ "$arch" = aarch64 ]; then
 fi
 # shellcheck disable=SC2086
 cmake -S "$src" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBARE_DIR="$bare" -DCONQUEROR_DEV_TOOLS=OFF $opts "$@" > "$work/cmake.log" 2>&1 || { tail -30 "$work/cmake.log"; exit 1; }
-programs="Conqueror ConquerorAdmin ConquerorArc ConquerorDisk ConquerorDoc ConquerorInstant ConquerorOpen ConquerorPlayer ConquerorRemote ConquerorSeeds"
+programs="Conqueror ConquerorAdmin ConquerorArc ConquerorDisk ConquerorDiskWrite ConquerorDoc ConquerorInstant ConquerorOpen ConquerorPlayer ConquerorRemote ConquerorSeeds"
 for p in $CONQUEROR_PROGRAMS; do programs="$programs $p"; done
 # shellcheck disable=SC2086
 ninja -C "$work/build" $programs Ravager sevenzip_so > "$work/build.log" 2>&1 || { grep -E 'error|undefined' "$work/build.log" | head -40; exit 1; }
