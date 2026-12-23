@@ -2656,8 +2656,8 @@ void ui_disks_close(const Tab *t) { if (ui_disks_on(t)) close_view(); }
 bool ui_disks_shown(void) { return ui_disks_on(active_tab()); }
 
 /* A change is in work: the window must not close, and a drive must not go. */
-bool ui_disks_busy(void) { return job_runs() || dk_clone_runs() || dk_planned_runs(); }
-void ui_disks_window_close(void) { if (dk_clone_runs()) dk_clone_ask(); else if (dk_planned_runs()) dk_planned_ask(); else S.ask = true; }
+bool ui_disks_busy(void) { return job_runs() || dk_clone_runs() || dk_planned_runs() || dk_care_writes(); }
+void ui_disks_window_close(void) { if (dk_care_writes()) app_toast("A format is in work. Close Conqueror after it ends."); else if (dk_clone_runs()) dk_clone_ask(); else if (dk_planned_runs()) dk_planned_ask(); else S.ask = true; }
 
 void ui_disks_frame(void) {
     static bool started;
@@ -2697,7 +2697,7 @@ void ui_disks_quit(void) {
     if (S.job) disks_job_free(S.job, 30000);   /* a job in work stops at a safe place first */
     S.job = NULL;
     sheet_close();
-    dk_tool_free(); dk_care_free();
+    dk_tool_free(); dk_care_free(); dk_care_quit();
     dk_health_free();
     dk_watch_quit();
     disks_session_end(5000);

@@ -136,6 +136,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   The page Images (`:disks images`) saves a disk or a partition as one file (Conqueror image, VHDX, VHD or raw), also while Windows runs, shows its files, copies
   single files from it, checks and converts it. It makes virtual disks and ISO files. "Open image" is in the right-click menu of an image file.
   Clone (`:disks clone`, `:disks clonepart`) copies a disk or a partition to one or more disks, with new sizes and a check. An image goes back to a disk with Restore. `:disks compare` compares two disks.
+  The group Care in Tools has TRIM (with the weekly optimization of Windows), defragmentation of a hard disk, the write cache, the compression of a folder,
+  the space that Windows keeps (with hibernation) and Dev Drive (`:disks defrag|cache|compress|keeps|devdrive`, Windows).
   "Partition table" in Tools saves the table as a file and puts it back. Four guides (`:disks guide`) show the steps to a new SSD, for a failing disk, a full C: and the sale of a PC.
   Tools also changes the type, name, marks and serial number of a partition (`:disks part`, `:disks serial`), formats large drives with FAT32 (`:disks fat32`), gives one or more disks a new
   layout (`:disks layout`) or removes all partitions (`:disks clear`). Its group Care has TRIM, offline and read-only, a drive in a folder, noise and power, and the stop of the motor.
@@ -338,7 +340,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_disks_int.h` | What the files of the Disks view share |
 | `ui_disks_guide.c` | The guides on the page Tools (new SSD, failing disk, full C:, sale of the PC): `guides[]`, the sheet with its steps, `:disks guide` |
 | `ui_disks_edit.c` | The group Change on the page Tools: partition values, serial number, FAT32, a new layout, no partitions. It draws what the user chooses; the sheet and its steps are in `ui_clone.c` |
-| `ui_disks_care.c`, `plat/win/disks_care.c` | The group Care on the page Tools: TRIM, offline and read-only, a drive in a folder, noise and power, the motor. The second file does it in `ConquerorAdmin.exe` (request `care`) |
+| `ui_disks_care.c`, `plat/win/disks_care.c` | The group Care on the page Tools: TRIM, offline and read-only, a drive in a folder, noise and power, the motor, defragmentation, the write cache, the space that Windows keeps, compression of a folder, Dev Drive. The second file does the work with rights in `ConquerorAdmin.exe` (request `care`) |
 | `disks_queue.c`, `disks_queue.h`, `ui_disks_list.c` | The list of planned changes of a disk: the states, the order, the check of the real disk before each change; its sheet and its run (`tests/test_disks_queue.c`) |
 | `ui_disks_tools.c` | The page Tools: the table of the tools (`tools[]`), the sheet of a tool, the maps, the hex view, the document in a sheet, save and copy |
 | `ui_disks_health.c` | The page Health: values, graphs over time, the life of an SSD |

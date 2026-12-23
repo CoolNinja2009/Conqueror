@@ -270,8 +270,11 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
         line(&l, "{\"event\":\"done\",\"size\":28400120,\"pieces\":2}");
     } else if (!strcmp(op, "care")) {
         ms = 40;
-        for (int i = 0; i < (disks_sample_has("slow") ? 4000 : 10); i++) line(&l, "{\"event\":\"progress\",\"phase\":\"care\",\"done\":0,\"total\":0}");
+        bool defrag = args && strstr(args, "\"do\":\"defrag\""), keeps = args && strstr(args, "\"do\":\"keeps\""), cache = args && strstr(args, "\"do\":\"cache\"");
+        for (int i = 0; i < (disks_sample_has("slow") ? 4000 : 10); i++) line(&l, "{\"event\":\"progress\",\"phase\":\"care\",\"done\":%d,\"total\":%d}", defrag ? 42 : 0, defrag ? 100 : 0);
         if (disks_sample_has("ioerror")) line(&l, "{\"event\":\"error\",\"code\":\"locked\",\"message\":\"The volume is in use.\"}");
+        else if (keeps) line(&l, "{\"event\":\"done\",\"used\":8400000000,\"most\":20000000000}");
+        else if (cache) line(&l, "{\"event\":\"done\",\"on\":%s}", strstr(args, "\"on\":false") ? "false" : "true");
         else line(&l, "{\"event\":\"done\",\"apm\":%d,\"aam\":%d}", args && strstr(args, "\"apm\":1}") ? 1 : 128, args && strstr(args, "\"aam\":128") ? 128 : 254);
     } else if (!strcmp(op, "users")) {
         line(&l, "{\"event\":\"row\",\"name\":\"Code.exe\",\"files\":12,\"watchers\":0,\"mount\":\"D:\"}");
