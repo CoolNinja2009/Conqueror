@@ -1105,6 +1105,15 @@ TEST(volume_places) {
     CHECK(wd_volume_where(0, ERROR_IO_DEVICE, ERROR_IO_DEVICE, 0, 0, 3) == WD_VOLUME_UNKNOWN);
     CHECK(wd_volume_where(0, ERROR_MORE_DATA, ERROR_INVALID_FUNCTION, 0, 0, 3) == WD_VOLUME_UNKNOWN);
     CHECK(wd_volume_where(0, ERROR_INVALID_FUNCTION, 0, FILE_DEVICE_VIRTUAL_DISK, 9, 3) == WD_VOLUME_UNKNOWN);
+    /* a name that the mount manager kept, and its device is gone */
+    wchar_t link[64], old[80], win[64];
+    swprintf(link, 64, L"Volume{00000000-0000-4000-8000-%012lx}", GetCurrentProcessId());
+    swprintf(old, 80, L"\\\\?\\%ls\\", link);
+    CHECK(!wd_volume_gone(old));                             /* no link: not sure */
+    CHECK(DefineDosDeviceW(DDD_RAW_TARGET_PATH, link, L"\\Device\\HarddiskVolume999983"));
+    CHECK(wd_volume_gone(old));
+    DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION, link, L"\\Device\\HarddiskVolume999983");
+    CHECK(GetVolumeNameForVolumeMountPointW(L"C:\\", win, 64) && !wd_volume_gone(win));
     /* the volumes of this PC: this disk does not exist, so there are none on it, or an error says why it is not known */
     WdErr e = { 0 };
     int n = wd_volume_count(0x7ffffff0, &e);

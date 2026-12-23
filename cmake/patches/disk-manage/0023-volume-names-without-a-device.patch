@@ -1,0 +1,58 @@
+Skip the name of a volume that is gone.
+
+The mount manager can keep the name of a volume whose device does not exist any more, until Windows starts again. Each
+operation on each disk failed then. The name is skipped only when its link leads to a device that is not there.
+
+diff --git a/src/win.rs b/src/win.rs
+index 5d8e820..6751b5e 100644
+--- a/src/win.rs
++++ b/src/win.rs
+@@ -696,13 +696,46 @@ fn volumes_once() -> Result<Vec<Volume>, String> {
+     r.map(|_| out)
+ }
+ 
++/// The name `\\?\Volume{guid}` leads to a device that does not exist. False when that is not sure.
++fn device_gone(dev: &str) -> bool {
++    let Some(link) = dev.strip_prefix(r"\\?\") else { return false };
++    let mut b = [0u16; 512];
++    if unsafe { QueryDosDeviceW(wide(link).as_ptr(), b.as_mut_ptr(), b.len() as u32) } == 0 {
++        return false;
++    }
++    let target = String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]);
++    target.starts_with(r"\Device\")
++        && matches!(Handle::open_query(&format!(r"\\?\GLOBALROOT{target}"), 0), Err(e) if err_code(&e) == Some(ERROR_FILE_NOT_FOUND))
++}
++
++#[test]
++fn only_a_name_without_a_device_is_gone() {
++    use windows_sys::Win32::Storage::FileSystem::{DefineDosDeviceW, DDD_RAW_TARGET_PATH, DDD_REMOVE_DEFINITION};
++    let link = format!("Volume{{00000000-0000-4000-8000-{:012x}}}", std::process::id());
++    let dev = format!(r"\\?\{link}");
++    assert!(!device_gone(&dev)); // no link: not sure
++    let (l, t) = (wide(&link), wide(r"\Device\HarddiskVolume999983"));
++    assert_ne!(unsafe { DefineDosDeviceW(DDD_RAW_TARGET_PATH, l.as_ptr(), t.as_ptr()) }, 0);
++    let gone = device_gone(&dev);
++    unsafe { DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION, l.as_ptr(), t.as_ptr()) };
++    assert!(gone);
++    // each volume that this PC lists has a device, also when an old name is in the list
++    for v in volumes().unwrap() {
++        assert!(!device_gone(&v.dev), "{}", v.dev);
++    }
++}
++
+ fn collect_volumes(fh: HANDLE, name: &mut [u16; 64], out: &mut Vec<Volume>) -> Result<(), String> {
+     loop {
+         let len = name.iter().position(|c| *c == 0).unwrap_or(0);
+         let dev = String::from_utf16_lossy(&name[..len]).trim_end_matches('\\').to_string();
+         // access 0: the extents IOCTL is FILE_ANY_ACCESS and works on volumes we may not read
+-        let h = Handle::open_query(&dev, 0)?;
+-        out.push(Volume { dev, extents: disk_extents(&h)? });
++        match Handle::open_query(&dev, 0) {
++            Ok(h) => out.push(Volume { extents: disk_extents(&h)?, dev }),
++            // the mount manager can keep the name of a volume that is gone, until Windows starts again
++            Err(e) if err_code(&e) == Some(ERROR_FILE_NOT_FOUND) && device_gone(&dev) => {}
++            Err(e) => return Err(e),
++        }
+         if unsafe { FindNextVolumeW(fh, name.as_mut_ptr(), name.len() as u32) } == 0 {
+             let e = unsafe { GetLastError() };
+             return if e == ERROR_NO_MORE_FILES { Ok(()) } else { Err(last_err("FindNextVolume")) };

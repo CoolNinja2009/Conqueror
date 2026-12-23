@@ -11,7 +11,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ## 2026-12-23, claude, Milestone 23: the Windows disk manager, its reviews and the first test with rights (branch `disk-manager`)
 - Changed: the Disks view (`src/ui_disks.c`), the session with `ConquerorAdmin.exe` (`src/plat/win/disks*.c`), the engines `partmove.exe` and
-  `ssdclone.exe` with 22 patches (`cmake/patches/disk-manage/`), and `tools/test_disks.ps1`. Two safety reviews gave corrections and tests.
+  `ssdclone.exe` with 23 patches (`cmake/patches/disk-manage/`), and `tools/test_disks.ps1`. Two safety reviews gave corrections and tests.
 - After the merge of master, Disks is a tool of one tab. Captures show it in its tab, not in a new tab, and again after Ctrl+Tab and Ctrl+W.
 - The first run of `tools/test_disks.ps1` as an administrator used only virtual disks: 62 checks, 16 failed. All 16 have one cause. For a
   blank disk, `IOCTL_DISK_GET_DRIVE_LAYOUT_EX` says MBR with no partition and no signature, and the helper then refused each operation as
@@ -77,9 +77,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   point 4 above was not correct. Without a table, Windows gives a removable disk one volume for the full disk. Here this volume (`HarddiskVolume371`) had no
   `\\?\Volume{...}\` name, so our list did not have it, and it was offline (`IOCTL_VOLUME_IS_OFFLINE`). `volmgr.sys` answers
   `STATUS_DEVICE_OFF_LINE` for such a volume, and that is error 21. Not proved: that a write through the disk gets its error from there.
-  `wd_wake_volumes` tells the mount manager about such volumes and brings them online before a setup (also of the target of a clone) and before a format. When the write still
+  `wd_wake_volumes` brings such volumes online before a setup (also of the target of a clone) and before a format. When the write still
   fails with error 21, the setup writes the new table first, then the zeros. The script logs the volumes of the disk after each operation.
-- Open: a fourth run on the stick (cases gpt, mbr, backup, allocate). After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
+- **The fourth run on the stick** made the new table and the partition, then stopped. The mount manager still listed the name of the removed volume, and
+  its device did not exist (error 2). Such a name stays until Windows starts again, and both engines then refused each operation on each disk.
+  Our message to the mount manager probably made the name, so `wd_wake_volumes` sends none now. Both engines skip a name only when its link leads to a
+  device that does not exist (`wd_volume_gone`, patch 0023). The list of volumes also has the volumes without a name. The setup writes the new table over
+  the old one, so the disk is never without a table.
+- Open: a fifth run on the stick (cases gpt, mbr, backup, allocate). After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
 - Open: `ConquerorAdmin.exe` can be replaced in a per-user installation (plan, section 11).
 
 ## 2026-12-23, claude, Crash on Home after a folder with groups (branch `disk-manager`)

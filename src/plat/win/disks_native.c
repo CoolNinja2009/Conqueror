@@ -350,6 +350,34 @@ static int place_of(const wchar_t *name, int disk, Vol *v, DWORD *err) {
 }
 
 /* All volumes on this disk. -1: the list is not complete, so nobody may think that a partition has no volume. */
+/* The names of all devices, as a list that ends with an empty text. */
+static wchar_t *volume_devices(void) {
+    wchar_t *all = malloc(65536 * sizeof *all);
+    if (all && !QueryDosDeviceW(NULL, all, 65536)) { free(all); all = NULL; }
+    return all;
+}
+
+/* "HarddiskVolume12" gives "\\.\HarddiskVolume12\". false: another device. */
+static bool device_name(const wchar_t *p, wchar_t name[64]) {
+    if (_wcsnicmp(p, L"HarddiskVolume", 14) || p[14] < L'0' || p[14] > L'9' || wcslen(p) > 30) return false;
+    swprintf(name, 64, L"\\\\.\\%ls\\", p);
+    return true;
+}
+static bool unnamed(const Vol *v) { return v->name[2] == L'.'; }
+
+bool wd_volume_gone(const wchar_t *name) {
+    wchar_t link[64], path[320] = L"\\\\?\\GLOBALROOT";
+    size_t n = wcslen(name), at = wcslen(path);
+    if (n < 6 || n >= 64 || wcsncmp(name, L"\\\\?\\", 4)) return false;
+    wcscpy(link, name + 4);
+    if (link[n - 5] == L'\\') link[n - 5] = 0;
+    if (!QueryDosDeviceW(link, path + at, 300) || wcsncmp(path + at, L"\\Device\\", 8)) return false;
+    HANDLE h = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD err = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    return err == ERROR_FILE_NOT_FOUND;
+}
+
 static int volumes_once(int disk, Vol *out, int cap, WdErr *e) {
     wchar_t name[64];
     int n = 0;
@@ -362,6 +390,7 @@ static int volumes_once(int disk, Vol *out, int cap, WdErr *e) {
     do {
         Vol v;
         int k = place_of(name, disk, &v, &err);
+        if (k < 0 && err == ERROR_FILE_NOT_FOUND && wd_volume_gone(name)) k = 0;
         if (k < 0) {
             wd_fail(e, "engine", "Windows doesn't tell on which disk the volume %.48ls is (Win32 error %lu). Disconnect it, then try again.", name, err);
             n = -1;
@@ -376,6 +405,20 @@ static int volumes_once(int disk, Vol *out, int cap, WdErr *e) {
         fail_win(e, "The list of the volumes", err);
         n = -1;
     }
+    if (n < 0) return n;
+    /* volumes without a name of the mount manager */
+    wchar_t *all = volume_devices();
+    if (!all) { wd_fail(e, "engine", "Windows didn't list its devices."); return -1; }
+    for (const wchar_t *p = all; n >= 0 && *p; p += wcslen(p) + 1) {
+        Vol v;
+        if (!device_name(p, name) || place_of(name, disk, &v, &err) <= 0) continue;     /* a device can go away at any time */
+        bool known = false;
+        for (int i = 0; i < n; i++) known = known || (out[i].start == v.start && out[i].length == v.length);
+        if (known) continue;
+        if (n == cap) { wd_fail(e, "engine", "The disk has too many volumes."); n = -1; }
+        else out[n++] = v;
+    }
+    free(all);
     return n;
 }
 
@@ -409,7 +452,7 @@ static bool find_volume(int disk, uint64_t start, uint64_t length, DWORD wait_ms
         why.code = NULL;
         int n = volumes_of(disk, v, MAX_VOLUMES, &why);
         for (int i = 0; i < n && !found; i++)
-            if (v[i].start == start && v[i].length <= length && !v[i].spanned) { wcscpy(out, v[i].name); found = true; }
+            if (v[i].start == start && v[i].length <= length && !v[i].spanned && !unnamed(&v[i])) { wcscpy(out, v[i].name); found = true; }
         if (found || GetTickCount64() >= end) break;
         Sleep(200);
     }
@@ -661,30 +704,20 @@ static void set_mbr_type(const wchar_t *name, uint8_t type) {
 
 /* A volume can be there without a "\\?\Volume{guid}\" name: Windows gives a removable disk without a table one volume for the full disk, and
  * the mount manager sometimes misses it. Such a volume stays offline, and each write to its place fails with ERROR_NOT_READY, also through
- * the disk. This tells the mount manager about it and brings it online. The caller locks it: what has a name now is in the usual list. */
+ * the disk. This brings it online. The mount manager gets no message: a name that it makes so stays after the volume is gone. */
 void wd_wake_volumes(int disk) {
     if (wd_fixture()) return;
-    wchar_t *all = malloc(65536 * sizeof *all);
-    if (!all) return;
-    DWORD len = QueryDosDeviceW(NULL, all, 65536);
-    for (const wchar_t *p = all; len && *p; p += wcslen(p) + 1) {
-        if (_wcsnicmp(p, L"HarddiskVolume", 14) || p[14] < L'0' || p[14] > L'9' || wcslen(p) > 30) continue;
+    wchar_t *all = volume_devices();
+    for (const wchar_t *p = all; p && *p; p += wcslen(p) + 1) {
         wchar_t name[64];
         Vol v;
         DWORD err;
-        swprintf(name, 64, L"\\\\.\\%ls\\", p);
+        if (!device_name(p, name)) continue;
         if (place_of(name, disk, &v, &err) <= 0) continue;
         HANDLE q = open_volume(name, 0);
         bool offline = q != INVALID_HANDLE_VALUE && ioctl(q, VOLUME_IS_OFFLINE, NULL, 0, NULL, 0, NULL);
         if (q != INVALID_HANDLE_VALUE) CloseHandle(q);
         if (!offline) continue;
-        struct { USHORT bytes; wchar_t text[64]; } target;                    /* MOUNTMGR_TARGET_NAME */
-        target.bytes = (USHORT)(swprintf(target.text, 64, L"\\Device\\%ls", p) * sizeof(wchar_t));
-        HANDLE m = CreateFileW(L"\\\\.\\MountPointManager", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-        if (m != INVALID_HANDLE_VALUE) {
-            ioctl(m, CTL_CODE('m', 11, METHOD_BUFFERED, FILE_READ_ACCESS), &target, sizeof target.bytes + target.bytes, NULL, 0, NULL);  /* ..._VOLUME_ARRIVAL_NOTIFICATION */
-            CloseHandle(m);
-        }
         q = open_volume(name, GENERIC_READ | GENERIC_WRITE);
         if (q == INVALID_HANDLE_VALUE) continue;
         ioctl(q, IOCTL_VOLUME_ONLINE, NULL, 0, NULL, 0, NULL);
@@ -803,6 +836,15 @@ static bool ready_again(WdDisk *d, uint64_t size, DWORD count, int *tries) {
     return false;
 }
 
+/* The new table in the place of the old one, without a moment in which the disk has no table. */
+static bool new_table(WdDisk *d, CREATE_DISK *make, uint64_t size, bool counted, DWORD count, int *tries, WdErr *e) {
+    while (!ioctl(d->h, IOCTL_DISK_CREATE_DISK, make, sizeof *make, NULL, 0, NULL)) {
+        DWORD err = GetLastError();
+        if (!counted || !ready_again(d, size, count, tries)) return fail_win(e, "The write of the new partition table", err);
+    }
+    return true;
+}
+
 bool wd_erase(WdDisk *d, const WdId *want, DiskStyle style, WdId *now, WdErr *e) {
     if (!wd_prove(d, want, e)) return false;
     if (style != DISK_GPT && style != DISK_MBR) return wd_fail(e, "protocol", "The style isn't valid.");
@@ -838,25 +880,23 @@ bool wd_erase(WdDisk *d, const WdId *want, DiskStyle style, WdId *now, WdErr *e)
             DWORD count = 0;
             int tries = 0;
             bool counted = media_count(d->h, &count);
-            bool table = want->style != DISK_BLANK && !(want->n && !want->e[0].start);
-            bool fresh = false;                              /* the new table is there already */
             ok = zero_at(d->h, 0, e) && zero_at(d->h, last, e);
             if (!ok && GetLastError() == ERROR_NOT_READY && ioctl(d->h, IOCTL_DISK_CREATE_DISK, &make, sizeof make, NULL, 0, NULL)) {
                 /* a volume that stays offline keeps the full disk. The new table removes it, then the zeros are possible. */
                 DWORD now_count = 0;
                 e->code = NULL;
-                fresh = true;
                 while (!(ok = media_count(d->h, &now_count) && (!counted || now_count == count) && zero_at(d->h, 0, e) && zero_at(d->h, last, e)) &&
                        counted && ready_again(d, want->size, count, &tries)) e->code = NULL;
                 if (!ok && !e->code) wd_fail(e, "identity", "The disk changed during the erase.");
             }
-            while (ok && !fresh && !ioctl(d->h, IOCTL_DISK_DELETE_DRIVE_LAYOUT, NULL, 0, NULL, 0, NULL) && table) {
-                DWORD err = GetLastError();
-                if (!counted || !ready_again(d, want->size, count, &tries)) ok = fail_win(e, "The removal of the partition table", err);
-            }
-            while (ok && !ioctl(d->h, IOCTL_DISK_CREATE_DISK, &make, sizeof make, NULL, 0, NULL)) {
-                DWORD err = GetLastError();
-                if (!counted || !ready_again(d, want->size, count, &tries)) ok = fail_win(e, "The write of the new partition table", err);
+            ok = ok && new_table(d, &make, want->size, counted, count, &tries, e);
+            if (ok) {
+                WdErr no = { 0 };
+                ioctl(d->h, IOCTL_DISK_UPDATE_PROPERTIES, NULL, 0, NULL, 0, NULL);
+                if (!wd_read_id(d, id, &no) || id->style != style || id->n) {        /* the old partitions are still there */
+                    ioctl(d->h, IOCTL_DISK_DELETE_DRIVE_LAYOUT, NULL, 0, NULL, 0, NULL);
+                    ok = new_table(d, &make, want->size, counted, count, &tries, e);
+                }
             }
         }
         unlock_all(&l);
