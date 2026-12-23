@@ -382,3 +382,33 @@ fn the_rule_of_one_pc_leaves_the_versions_of_another() {
     left.sort();
     assert_eq!(left, [&ids[0][..], &ids[1], &ids[3]]);
 }
+
+/// The files of the versions are gone, but their blocks are there. "All files of all 0 backups are right" would be wrong.
+#[test]
+fn a_check_tells_about_lost_versions() {
+    let e = copy_common::Env::with("lost-versions", Default::default());
+    let store = json!({"store": e.text("store")});
+    let run = |text: &str| {
+        e.write("s/a.txt", text.as_bytes());
+        let a = e.call("backup_run", json!({"store": e.text("store"), "sources": [e.text("s")]}));
+        assert!(a.error.is_none(), "{:?}", a.error);
+        a.done["version"].as_str().unwrap().to_string()
+    };
+    let ids = [run("one"), run("two")];
+    assert_eq!(e.call("backup_check", store.clone()).done["result"], "ok");
+    let gone = |id: &str| {
+        let p = e.path(&format!("store/versions/{id}.cqv"));
+        let mut m = std::fs::metadata(&p).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        m.set_readonly(false);
+        std::fs::set_permissions(&p, m).unwrap();
+        std::fs::remove_file(&p).unwrap();
+    };
+    gone(&ids[1]);
+    assert_eq!(e.call("backup_check", store.clone()).done["result"], "repair");
+    gone(&ids[0]);
+    let a = e.call("backup_check", store.clone());
+    assert_eq!(a.done["result"], "repair", "{:?}", a.rows());
+    assert_eq!(e.call("backup_repair", store.clone()).done["versions_restored"], 2);
+    assert_eq!(e.call("backup_check", store).done["result"], "ok");
+}

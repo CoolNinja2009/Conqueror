@@ -269,6 +269,17 @@ pub fn check(copier: &Copier, job: &Job) -> Result<Value, Fail> {
         rows.say("version", b"", &v.id, "The file of this version is damaged. \"Repair\" can make it again.");
     }
 
+    // the packs also have the record of each version. A record that is newer than all versions tells that the file of its version is lost
+    let newest = versions.last().map_or(0, |v| v.n);
+    let mut lost = 0u64;
+    for e in ix.entries.iter().filter(|e| e.kind == kind::RECORD) {
+        alive()?;
+        if let Some(v) = r.read(&ix, e).ok().and_then(|b| Version::of(&b)).filter(|v| v.n > newest) {
+            lost += 1;
+            rows.say("version", b"", &v.id, "The file of this version is missing. \"Repair\" can make it again.");
+        }
+    }
+
     // the bytes of the packs
     let order = pack_order(&ix);
     let mut packs: Vec<u32> = (0..ix.packs.len() as u32).collect();
@@ -396,7 +407,7 @@ pub fn check(copier: &Copier, job: &Job) -> Result<Value, Fail> {
     let result = match good == versions.len() as u64 {
         false => "damaged",
         // all files are good, but a repair has work
-        true if damaged > 0 || !ix.notes.is_empty() || !lists.is_empty() => "repair",
+        true if lost > 0 || damaged > 0 || !ix.notes.is_empty() || !lists.is_empty() => "repair",
         true => "ok",
     };
     Ok(json!({"result": result, "versions": versions.len(), "versions_good": good, "packs": ix.packs.len(), "packs_read": packs.len(), "blocks": ix.entries.len(),
