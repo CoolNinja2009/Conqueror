@@ -9,6 +9,32 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Instant files: programs that read during the copy (branch `claude/instant-read-327-737d33`)
+- Changed: `src/plat/win/instant.c`, `tests/test_instant.c` (four new tests) and `docs/notes/instant-files.md` (items 2 and 10 to 15).
+  The errors were only in the Windows part. Each one is corrected:
+  1. **Error 327, or zeros without an error.** Windows let a read continue before its bytes were on the disk. The root now has
+     `CF_HYDRATION_POLICY_MODIFIER_VALIDATION_REQUIRED`, and the helper answers `VALIDATE_DATA`.
+  2. **Two transfers for the same bytes.** They lost requests of programs. The helper sends only the required range now.
+  3. **A jam of all cloud files of the computer.** `CfDisconnectSyncRoot` at the same time as an answer of the helper blocked the
+     driver until a restart. The helper now ends its answers before it disconnects (`root_disconnect`).
+  4. **A program that waited for a minute** after the end of the helper. Its request now gets an error first. After a new start, the
+     helper ends old requests that hold the copy (`end_requests`).
+  5. **A jump or an open waited for the copy.** A video of 64 MB or more that a program uses is copied in parts, and the next 8 MB
+     of each program come first.
+  6. **An open waited when some bytes were there.** The rule for the refusal of a security scan did not find that case.
+  7. **A stop waited for the player.** The delete now removes the name at once.
+  8. **The refusal had the wrong error number** (380, and 389 is correct).
+- Checked, Windows: the Release build without warnings. `ctest`: 68 of 69 tests pass, and `clean_run` is skipped, because
+  `ravager.exe` is not in this build folder. The new test for the end of the helper ran 21 times without an error. `ffmpeg` and the muted
+  `ConquerorPlayer.exe` read videos of 60 Mbit/s during a copy at 90 MB/s, with correct bytes and no error in the log. Quit, kill and
+  stop with an open video, 12 rounds of `tools/test_instant.py` and its `--drives` test pass. An earlier state of the fix copied 1 GB
+  to a hard disk in 16.6 s, and the old helper needed 17.6 s.
+- Checked, Linux (Arch virtual machine): no change of the Linux code. `ctest`: 70 of 70 tests pass, with the four new tests. 12 rounds of
+  `tools/test_instant.py` pass, and `ffmpeg` read videos during a copy with correct bytes.
+- Not proved: item 3 comes from the call stacks of the blocked processes. A test without the correction would jam the computer again.
+- Open: a memory map of a video of 64 MB or more fails with error 389 during the copy (item 14 of the note). A read at the exact
+  moment of a disconnect can still wait for about a minute. A stop with an open video took 4 to 8 seconds.
+
 ## 2026-12-23, claude, Milestone 22: instant files (branch `instant-files`)
 - Changed: a large copy shows all its files at once, and any program can open them before their bytes are there. New files:
   `src/instant.c`, `src/instant_helper.c`, `src/ui_instant.c`, `src/plat/plat_instant.h`, `src/plat/win/instant.c`,
