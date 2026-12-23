@@ -901,7 +901,8 @@ Owner request, 2026-12-23. The plan is `docs/plans/m24-profiles.md`.
 
 - [x] `[claude]` **Profiles.** The panel of the first start, the table and the rule for more than one profile, Settings > Profiles, `:profile`,
   the order of Home with the blocks Tools and Recent, and views that match the content.
-- [ ] `[claude]` **Checks.** The panel with a screen reader and with reduced motion on, and the build and a run on Linux.
+- [x] `[claude]` **Linux.** The build, `test_profiles`, and captures of the panel, of Settings > Profiles and of `:profile use` in the Arch VM.
+- [ ] `[claude]` **Checks.** The panel with a screen reader and with reduced motion on.
 
 ### Milestone 23: Photo and media columns
 
@@ -999,7 +1000,7 @@ numbered features in nine stages. The work starts when Milestone 23 is in master
 Owner request, 2026-12-23. The plan is `docs/plans/m25-storage-graph.md`.
 
 - [x] `[claude]` **Storage graph.** The strip, the drop-down with the Git timeline, the large view, the record, the commands and the settings.
-- [ ] `[claude]` **Checks on Linux.** Build `master` in the Arch VM, run the tests and look at captures.
+- [x] `[claude]` **Checks on Linux.** The build, `test_storehist`, `test_storescan`, and captures of the strip and the large view in the Arch VM.
 - [ ] `[claude]` **Checks with a real record.** Look at the solid line, "Removed" and the daily record after some days of use.
 
 ### Milestone 26: Less work for File Explorer
@@ -1023,3 +1024,13 @@ is `seeds`. It is in `master` since 2026-12-23.
   a backup program, OneDrive next to a folder with seeds.
 - [ ] `[claude]` **A real setup.** An update and an uninstall with seeds, with the complete setup program and with the Linux packages.
 - [ ] `[claude]` **Later.** Recipes (a build output or a converted video), a git remote as a source, `:shrink` in rules.
+
+### Milestone 28: Sidebar groups and changed lines
+
+Owner request, 2026-12-23. The plan is `docs/plans/m28-ui-upgrade.md`. It needs the branch `ui-upgrade` of Bare (`BareEditor.marks`, `overview`).
+
+- [x] `[claude]` **Sidebar groups.** Groups that collapse, move and hide, the group Tools, Settings > Sidebar, tools and width for each profile.
+- [x] `[claude]` **Changed lines.** Marks in the code editor and the preview against the last commit.
+- [x] `[claude]` **High contrast.** The headers have the text colour. Before, they had the colour of disabled text.
+- [ ] `[claude]` **Disks in the group Tools.** The disk manager came into `master` after this branch started, so Tools has no row for `:disks`.
+- [ ] `[claude]` **Checks.** The new headers with a screen reader.
