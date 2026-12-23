@@ -1,4 +1,4 @@
-# The soundtrack of the launch video, made from nothing but numpy: 120 BPM, 37 bars, one bar = 2 s.
+# The soundtrack of the launch video, made from nothing but numpy: 120 BPM, 46 bars, one bar = 2 s.
 # Each sound effect plays one time only: the typing at the start, one whoosh before the title, one tape rewind.
 #
 #   python promo\launch\music.py out.wav <work folder>\typing.json
@@ -9,7 +9,7 @@ import numpy as np
 from scipy.signal import butter, fftconvolve, sosfilt
 
 SR, BEAT, BAR = 48000, .5, 2.0
-LEN = 74.0
+LEN = 92.0
 N = int(LEN * SR)
 rng = np.random.default_rng(11)
 SWING = .022          # the off 16ths come late, as a person plays them
@@ -143,33 +143,33 @@ def beat_bar(b, k=True, c=True, h=True, fill=False, oh=True):
             put(drums, step(b, s), C, .55 * v, -.15)
 
 
-def chord_bar(b, g=1.0, sus=False):
-    notes, _ = CH[b % 4]
+def chord_bar(b, g=1.0, sus=False, c=None):
+    notes, _ = CH[(b if c is None else c) % 4]
     for s, d in ([(0, 14)] if sus else STAB):
         t = human(step(b, s), .004)
         for j, m in enumerate(notes):
             put(chords, t + j * .004, keys(m + (12 if m < 55 else 0), d * BEAT / 4, rng.uniform(.75, 1.0)), g * .62)
 
 
-def bass_bar(b, g=1.0, simple=False):
-    _, root = CH[b % 4]
+def bass_bar(b, g=1.0, simple=False, c=None):
+    _, root = CH[(b if c is None else c) % 4]
     for s, iv, d in (BASS[:1] + BASS[3:4] if simple else BASS):
         put(low, human(step(b, s), .003), bass(root + iv, d * BEAT / 4, rng.uniform(.85, 1)), g)
 
 
-def lead_bar(b, g=1.0, up=0):
-    for s, m in MEL[b % 4]:
+def lead_bar(b, g=1.0, up=0, c=None):
+    for s, m in MEL[(b if c is None else c) % 4]:
         put(lead, human(step(b, s), .005), pluck(m + up, vel=rng.uniform(.8, 1.05)), g, rng.uniform(-.2, .3))
 
 
-def arp_bar(b, g=.5):
-    notes, _ = CH[b % 4]
+def arp_bar(b, g=.5, c=None):
+    notes, _ = CH[(b if c is None else c) % 4]
     seq = [notes[i % 4] + 24 + (12 if i % 8 > 4 else 0) for i in (0, 1, 2, 3, 1, 2, 3, 5, 0, 2, 1, 3, 2, 5, 3, 1)]
     for s, m in enumerate(seq):
         put(lead, human(step(b, s), .003), pluck(m, .15, rng.uniform(.5, .95)), g, np.sin(s * .8) * .7)
 
 
-for b in range(36):
+for b in range(45):
     if b < 3:                       # 0 s: a quiet room
         chord_bar(b, .9)
         beat_bar(b, c=b > 0, h=b > 1)
@@ -187,45 +187,64 @@ for b in range(36):
         chord_bar(b); beat_bar(b, fill=True); bass_bar(b); arp_bar(b, .4)
     elif b < 12:                    # 16 s: the number, then the last video plays
         chord_bar(b); beat_bar(b, fill=b == 11); bass_bar(b); lead_bar(b); arp_bar(b, .25)
-    elif b < 15:                    # 24 s: the address bar and the Tree view
-        chord_bar(b); beat_bar(b, c=b > 12); bass_bar(b)
-        if b > 12: lead_bar(b, .8)
-    elif b < 18:                    # 30 s: Clean
-        chord_bar(b, .9, sus=b == 15); beat_bar(b, k=b > 15, c=b > 15); bass_bar(b, 1, b == 15)
-        if b > 15: arp_bar(b, .3)
-    elif b < 21:                    # 36 s: the wrong file, and Ctrl+Z
+    elif b < 14:                    # 24 s: the old projects. The drums sit down for a moment
+        chord_bar(b, .85, sus=b == 12); beat_bar(b, c=False, h=b > 12, oh=False); bass_bar(b, .9, b == 12); arp_bar(b, .35)
+    elif b == 14:                   # 28 s: the number falls into a seed, and at 29 s the seed lands
+        bass_bar(b, .8, True)
+        for s, m in enumerate((93, 88, 84, 81, 76, 72, 69, 64)):
+            put(lead, step(b, 0) + s * .07, pluck(m, .16, 1), .9, .6 - s * .16)
+        put(drums, 29.0, K, 1); kicks.append(29.0)
+        for s, m in ((9, 81), (10, 88)):
+            put(lead, step(b, s), pluck(m, .4, .9), 1)
+        for s, v in ((12, .6), (13, .7), (14, .85), (15, 1)):
+            put(drums, step(b, s), C, .55 * v, -.15)
+    elif b == 15:                   # 30 s: the seeds
+        chord_bar(b); beat_bar(b, fill=True); bass_bar(b); lead_bar(b); arp_bar(b, .25)
+    elif b < 19:                    # 32 s: the address bar and the Tree view
+        chord_bar(b); beat_bar(b, c=b > 16); bass_bar(b)
+        if b > 16: lead_bar(b, .8)
+    elif b < 22:                    # 38 s: Clean
+        chord_bar(b, .9, sus=b == 19); beat_bar(b, k=b > 19, c=b > 19); bass_bar(b, 1, b == 19)
+        if b > 19: arp_bar(b, .3)
+    elif b < 25:                    # 44 s: the wrong file, and Ctrl+Z
         chord_bar(b); beat_bar(b); bass_bar(b)
-        if b == 20: lead_bar(b)
-    elif b < 24:                    # 42 s: Git
-        chord_bar(b, .85); beat_bar(b, c=b > 21, fill=b == 23); bass_bar(b); arp_bar(b, .55)
-    elif b < 27:                    # 48 s: the short clips
-        chord_bar(b); beat_bar(b); bass_bar(b); lead_bar(b, 1, 12 if b == 26 else 0)
-    elif b < 29:                    # 54 s: the appearances
-        chord_bar(b); beat_bar(b, fill=b == 28); bass_bar(b); lead_bar(b, .8); arp_bar(b, .3)
-    elif b == 29:                   # 58 s: "is it vibecoded slop?" Almost nothing plays
+        if b == 24: lead_bar(b)
+    elif b < 27:                    # 50 s: the storage graph
+        chord_bar(b, .9); beat_bar(b); bass_bar(b); arp_bar(b, .45)
+    elif b < 29:                    # 54 s: the disk manager
+        chord_bar(b); beat_bar(b, fill=b == 28); bass_bar(b); lead_bar(b, .9, 12)
+    elif b < 32:                    # 58 s: Git
+        chord_bar(b, .85); beat_bar(b, c=b > 29, fill=b == 31); bass_bar(b); arp_bar(b, .55)
+    elif b < 36:                    # 64 s: the short clips
+        chord_bar(b); beat_bar(b); bass_bar(b); lead_bar(b, 1, 12 if b > 33 else 0)
+    elif b < 38:                    # 72 s: the appearances
+        chord_bar(b); beat_bar(b, fill=b == 37); bass_bar(b); lead_bar(b, .8); arp_bar(b, .3)
+    elif b == 38:                   # 76 s: "is it vibecoded slop?" Almost nothing plays
         put(low, step(b, 0), bass(38, .5), .8)
         put(tops, step(b, 8), rim(), .22); put(tops, step(b, 12), rim(), .22); put(tops, step(b, 14), rim(), .16)
-    elif b == 30:                   # 60 s: silence, then "no." at 61 s
-        put(drums, 61.0, K, 1.1); put(drums, 61.0, C, .9); put(dirty, 61.0, rage(38, .42), 1.0); kicks.append(61.0)
-    elif b == 31:                   # 62 s: rage-prompted craft
+    elif b == 39:                   # 78 s: silence, then "no." at 79 s
+        put(drums, 79.0, K, 1.1); put(drums, 79.0, C, .9); put(dirty, 79.0, rage(38, .42), 1.0); kicks.append(79.0)
+    elif b == 40:                   # 80 s: rage-prompted craft
         beat_bar(b, h=True, oh=True)
         for s, m, d in ((0, 38, .3), (3, 38, .12), (4, 41, .22), (7, 38, .12), (8, 43, .3), (11, 44, .12), (12, 43, .2), (14, 41, .2)):
             put(dirty, step(b, s), rage(m, d), 1.15)
             put(low, step(b, s), bass(m - 0, d, 1, 3), .7)
-    elif b == 32:                   # 64 s: the app has another opinion
+    elif b == 41:                   # 82 s: the app has another opinion
         chord_bar(2, 0)
         for s, m in ((0, 76), (3, 74), (6, 71), (8, 67)):
             put(lead, step(b, s), pluck(m, .4), 1.2)
         for m in (52, 59, 62, 67):
             put(chords, step(b, 8), keys(m, 1.0, .8), .6)
         beat_bar(b, k=False, c=False)
-    elif b < 35:                    # 66 s: the end card
-        chord_bar(b); beat_bar(b, fill=b == 34); bass_bar(b); lead_bar(b, 1.0); arp_bar(b, .2)
-    else:                           # 70 s: the last chord
-        put(drums, 70.0, K, 1.0); put(drums, 70.0, C, .7); kicks.append(70.0)
+    elif b < 44:                    # 84 s: the end card. The chords lead to the last one
+        beat_bar(b, fill=b == 43)
+        for f, g in ((chord_bar, 1.0), (bass_bar, 1.0), (lead_bar, 1.0), (arp_bar, .2)):
+            f(b, g, c=b - 9)
+    else:                           # 88 s: the last chord
+        put(drums, 88.0, K, 1.0); put(drums, 88.0, C, .7); kicks.append(88.0)
         for j, m in enumerate((48, 55, 59, 64, 67, 71, 74)):
-            put(chords, 70.0 + j * .018, keys(m, 3.2, .95), .62)
-        put(low, 70.0, bass(36, 1.6), 1.0)
+            put(chords, 88.0 + j * .018, keys(m, 3.2, .95), .62)
+        put(low, 88.0, bass(36, 1.6), 1.0)
 
 # ---- effects, one time each ------------------------------------------------------------------------------------
 KEY_TIMES = json.load(open(sys.argv[2]))   # render.js writes this file, so each click is on its letter
@@ -271,14 +290,14 @@ music = filt(filt(music, 420), 700) * .8 * (1 - mix) + music * mix
 music *= np.clip(tt / .4, 0, 1)[:, None]
 
 # Silence before the title and before "no.".
-for a, z in ((7.82, 8.0), (60.0, 60.995)):
+for a, z in ((7.82, 8.0), (78.0, 78.995)):
     g = np.ones(N)
     i, j = int(a * SR), int(z * SR)
     g[i:j] = np.exp(-np.arange(j - i) / SR * 45)
     music *= g[:, None]
 
-# Ctrl+Z at 39.5 s: the tape goes back for one second. The song starts again on the bar at 40.5 -> 40.0 + a beat.
-a, z = int(39.5 * SR), int(40.5 * SR)
+# Ctrl+Z at 47.5 s: the tape goes back for one second.
+a, z = int(47.5 * SR), int(48.5 * SR)
 span = z - a
 pos = np.cumsum(np.interp(np.linspace(0, 1, span), [0, .12, .5, .9, 1], [1.0, -1.2, -3.6, -2.2, -.4]))
 src = np.clip(a + pos, 0, N - 1).astype(int)

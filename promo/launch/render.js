@@ -1,6 +1,6 @@
 // Renders the launch video in headless Edge, frame by frame. The clock is the frame number, so nothing drops.
 //   node render.js --work <folder> --times 1,2.5,9            stills in <work>/stills
-//   node render.js --work <folder> --out a.mp4 [--from 0] [--to 74] [--size 1920x1080] [--sub 10]
+//   node render.js --work <folder> --out a.mp4 [--from 0] [--to 92] [--size 1920x1080] [--sub 10]
 // <work> has frames/<take>/00001.jpg, frames.json and glyphs.json (see README.md).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';

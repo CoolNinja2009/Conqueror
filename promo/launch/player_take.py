@@ -54,8 +54,10 @@ if not os.stat(VIDEO).st_file_attributes & 0x400000:
 player = subprocess.Popen([str(APP / 'ConquerorPlayer.exe'), '--mute=yes', VIDEO],
                           env=dict(os.environ, CONQUEROR_STATE_DIR=str(tmp / 'state')))
 try:
-    time.sleep(1)
-    found = windows(player.pid)
+    start = time.time()
+    while not (found := windows(player.pid)) and player.poll() is None and time.time() - start < 12:
+        time.sleep(.02)
+    print('the window came after %.1f s' % (time.time() - start))
     for h, _ in reversed(found):
         u.SetWindowPos(h, -1, 0, 0, 0, 0, 0x13)      # on top, without the focus
     x, y, cw, ch = max((r for _, r in found), key=lambda r: r[2] * r[3])

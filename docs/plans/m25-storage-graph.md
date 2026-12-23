@@ -54,6 +54,10 @@ Sparse, compressed and large files count with their space on the disk, not with 
 The date of a file is its creation date (when it came to this disk). Without one, or with a date in the future, it is the
 date of the last change.
 
+Each sample of a drive comes from a short thread of its own (`DriveRead`). A disk that sleeps, or a volume that Windows mounts
+again, can hold a call for 10 seconds. The state thread must not wait for it, because it also starts the scans of the folders. A
+drive that did not answer is not asked again. This PC waits one second for a new drive, then it shows the drives that answered.
+
 ## 5. Saved state (migration 18)
 
 - `storage_points`: key, time, used, total, files, source (0 estimate, 1 recorded).
