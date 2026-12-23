@@ -10,6 +10,9 @@
  * (Windows: ShellExecuteExW with SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI.) */
 bool plat_launch_open(const PlatChar *path, const PlatChar *dir);
 
+/* Turns the computer off, as the start menu does: a program with unsaved work can stop it. False: the system refused. */
+bool plat_power_off(void);
+
 /* The command line that installs a tool with the package manager of the system: winget on Windows. On Linux it is a shell line with
  * sudo and the package manager, for a new console (PLAT_PROC_NEW_CONSOLE), where the user types the password. False: the
  * system has no package manager that this function knows. */

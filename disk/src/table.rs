@@ -500,8 +500,32 @@ fn gpt_fields(job: &Job, area: &str, g: &Gpt, at: u64) {
     f("Entries CRC", crc(g.entries_ok, h.entries_crc), 88, 4);
 }
 
+/// A saved table goes in one line of the answer. A usual GPT needs 35 KB for all its areas.
+const MOST_SAVED: u64 = 256 << 10;
+
+/// The ranges of a disk that describe its table: sector 0, sector 1, the last sector and each place of the table.
+pub fn areas(dev: &dyn Dev) -> Vec<(u64, u64)> {
+    let sector = u64::from(dev.sector().max(1));
+    let size = dev.size() / sector * sector;
+    let mut list = read(dev).areas(dev);
+    list.extend([(0, sector), (sector, sector), (size.saturating_sub(sector), sector)]);
+    list.retain(|(at, len)| *len > 0 && *len <= 8 << 20 && at.checked_add(*len).is_some_and(|e| e <= size));
+    list.sort_unstable();
+    list.dedup();
+    list
+}
+
+/// The saved form of the table of a disk.
+pub fn save(dev: &dyn Dev) -> Result<Value, Fail> {
+    let mut list = Vec::new();
+    for (at, len) in areas(dev) {
+        list.push(json!({"offset": at, "data": crate::image::hex(&read_bytes(dev, at, len as usize)?)}));
+    }
+    Ok(json!({"v": 1, "sector": dev.sector(), "size": dev.size(), "areas": list}))
+}
+
 pub fn run(job: &Job) -> Result<Value, Fail> {
-    job.only(&[])?;
+    job.only(&["save"])?;
     let dev = job.open()?;
     let sector = u64::from(dev.sector());
     // a read error of sector 0 is an error of the read, not "no table"
@@ -545,5 +569,10 @@ pub fn run(job: &Job) -> Result<Value, Fail> {
         Some(_) => "bad",
     };
     let main = if t.style == Style::Mbr { "ok" } else { state(&t.main) };
-    Ok(json!({"style": t.style.name(), "main": main, "copy": state(&t.copy), "differences": t.differences(&*dev)}))
+    let mut done = json!({"style": t.style.name(), "main": main, "copy": state(&t.copy), "differences": t.differences(&*dev)});
+    // the saved form is a text, so the caller can write it to a file as it is
+    if job.args.get("save") == Some(&json!(true)) && t.style != Style::None && areas(&*dev).iter().map(|a| a.1).sum::<u64>() <= MOST_SAVED {
+        done["saved"] = json!(save(&*dev)?.to_string());
+    }
+    Ok(done)
 }

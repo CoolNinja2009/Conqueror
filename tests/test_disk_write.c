@@ -142,6 +142,25 @@ TEST(one_partition) {
     write_ask_free(&a);
 }
 
+TEST(saved_table) {
+    WriteAsk a;
+    char why[300];
+    DiskInfo t = disk(3, 500 * GIB), blank = disk(6, 500 * GIB), windows = disk(7, 500 * GIB);
+    blank.style = DISK_BLANK;
+    windows.system = true;
+    write_ask_init(&a, WRITE_TABLE);
+    write_ask_table(&a, "C:\\t \"1\".json", &t);
+    CHECK(a.op == WRITE_TABLE && a.n_targets == 1 && !write_ask_wrong(&a, why, sizeof why));
+    char *s = write_ask_json(&a);
+    CHECK(s && strstr(s, "{\"op\":\"table_write\",\"source\":{\"table\":\"C:\\\\t \\\"1\\\".json\"},\"targets\":[{") && !strstr(s, "\"parts\""));
+    free(s);
+    write_ask_table(&a, "C:\\t.json", &blank);           /* a disk that lost its table is the usual case */
+    CHECK(a.n_targets == 1);
+    write_ask_table(&a, "C:\\t.json", &windows);
+    CHECK(!a.n_targets);
+    write_ask_free(&a);
+}
+
 TEST(targets) {
     WriteAsk a;
     DiskInfo s = source(), t = disk(3, 500 * GIB);
@@ -246,6 +265,7 @@ int main(void) {
     RUN(layout);
     RUN(drag);
     RUN(one_partition);
+    RUN(saved_table);
     RUN(targets);
     RUN(images);
     RUN(plan_and_end);

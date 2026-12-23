@@ -46,7 +46,7 @@ is `null`, and it is never 0 in its place.
 |---|---|---|---|---|
 | `facts` | no, more with rights | | | `firmware`, `rpm` (0: no moving parts), `link`: {`now`, `max`, `slow`}, `trim`, `native_size` (with the hidden area), `dco_size`, `hpa`, `bridge` |
 | `identify` | yes | | `part`, `start`, `kind`, `text` (what the first sectors of each partition are: `luks`, `bitlocker`, `lvm`, `mdraid`, `zfs`, `random` ...) | `count` |
-| `table` | yes | | `area` ("mbr", "gpt", "gpt_copy"), `name`, `value`, `offset`, `length`; or `area` "entry" with `n`, `type`, `type_name`, `guid`, `first`, `last`, `flags`, `name` | `style`, `main` ("ok", "bad", "none"), `copy` (the same), `differences` (a list of texts) |
+| `table` | yes | | `area` ("mbr", "gpt", "gpt_copy"), `name`, `value`, `offset`, `length`; or `area` "entry" with `n`, `type`, `type_name`, `guid`, `first`, `last`, `flags`, `name` | `style`, `main` ("ok", "bad", "none"), `copy` (the same), `differences` (a list of texts), and with `args` {`save`: true} `saved`: a text with the saved table of `disks-write-protocol.md` |
 | `boot` | yes | (needs `part`) | `area` ("boot"), `name`, `value`, `offset`, `length` | `fs`, `main`, `copy` ("same", "different", "bad", "none") |
 | `sectors` | yes | `offset`, `length` (whole sectors, at most 16 KiB) | | `offset`, `hex` |
 | `map` | yes | `cells` (at most 8192), needs `part` | `at` (first cell), `used`, `system`, `broken` (lists, 0 to 100 percent for each cell; `broken`: in files with more than one piece) | `fs`, `cluster`, `clusters`, `used`, `files`, `fragmented`, `pieces`, `largest_free`, `worst` (a list of `path`, `pieces`) |

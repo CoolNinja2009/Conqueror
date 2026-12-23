@@ -14,6 +14,17 @@ path = "src/lib.rs"
 name = "ConquerorDisk"
 path = "src/main.rs"
 
+[[bin]]
+name = "ConquerorDiskWrite"
+path = "src/bin/ConquerorDiskWrite.rs"
+required-features = ["write"]
+
+[features]
+# All code that writes to a disk. ConquerorDisk is built without it.
+write = ["windows-sys/Win32_Security_Cryptography"]
+# A build for tests: a usual file can stand for a disk, without administrator rights only.
+devtools = ["write"]
+
 [dependencies]
 serde_json = "1"
 sha2 = "0.11"
@@ -36,7 +47,6 @@ libc = "0.2"
 
 [dev-dependencies]
 flate2 = "1"
-sha2 = "0.11"
 
 [profile.release]
 lto = "thin"

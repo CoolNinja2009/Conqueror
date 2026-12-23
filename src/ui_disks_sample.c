@@ -240,7 +240,7 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
         for (int i = 0; i < d->n_parts; i++)
             line(&l, "{\"event\":\"row\",\"area\":\"entry\",\"n\":%d,\"type\":\"\",\"type_name\":\"Basic data\",\"guid\":\"%s\",\"first\":%llu,\"last\":%llu,\"flags\":\"0x0000000000000000\",\"name\":\"%s\"}", d->parts[i].number, d->parts[i].guid,
                  (unsigned long long)(d->parts[i].start / 512), (unsigned long long)((d->parts[i].start + d->parts[i].length) / 512 - 1), d->parts[i].label);
-        line(&l, "{\"event\":\"done\",\"style\":\"gpt\",\"main\":\"ok\",\"copy\":\"ok\",\"differences\":[]}");
+        line(&l, "{\"event\":\"done\",\"style\":\"gpt\",\"main\":\"ok\",\"copy\":\"ok\",\"differences\":[],\"saved\":\"{}\"}");
     } else if (!strcmp(op, "boot")) {
         static const char *const f[][2] = { { "OEM name", "NTFS" }, { "Bytes in a sector", "512" }, { "Sectors in a cluster", "8" }, { "First cluster of the MFT", "786432" }, { "Serial number", "8C2A-11F0-7731-0A4E" } };
         for (int i = 0; i < 5; i++) line(&l, "{\"event\":\"row\",\"area\":\"boot\",\"name\":\"%s\",\"value\":\"%s\",\"offset\":%llu,\"length\":8}", f[i][0], f[i][1], (unsigned long long)((p ? p->start : 0) + 3 + (unsigned)i * 11));

@@ -68,6 +68,7 @@ void dk_tank(float f, const char *title, const char *line, const char *left);
 /* ---- ui_clone.c ---- */
 
 bool dk_clone_cmd(int cmd);                        /* a command that opens its sheet for the selected disk. False: not one of them, or the sheet of ui_disks.c does it */
+bool dk_clone_table(const DiskInfo *d, const char *file);      /* a saved partition table goes back to the disk. False: it can't start */
 void dk_clone_image(const ImageInfo *i, const char *password, int part);      /* the restore of an image. part 0: the full disk */
 void dk_clone_sheet(bool esc);
 bool dk_clone_open(void);

@@ -3,7 +3,7 @@
 #
 # The crate also has ConquerorDiskWrite, the only program of it that writes to disks (docs/notes/disks-write-protocol.md).
 # As with the disk engines, ConquerorAdmin has the SHA-256 of both programs and starts no other file, so nothing may sign, strip or change
-# the program after the build. Without cargo there is no program: the view then shows only what needs no reader.
+# the program after the build. The reader has no code that writes to a disk: only the cargo feature `write` adds it. Without cargo there is no program: the view then shows only what needs no reader.
 
 set(CONQUEROR_DISK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/disk")
 set(CONQUEROR_DISK_TARGET_DIR "${CONQUEROR_DISK_DIR}/target" CACHE PATH "Cargo's target folder for ConquerorDisk")
@@ -27,7 +27,9 @@ set(reader_cargo "${CMAKE_COMMAND}" -E env "RUSTFLAGS=-Ctarget-feature=+crt-stat
 file(GLOB_RECURSE reader_sources CONFIGURE_DEPENDS "${CONQUEROR_DISK_DIR}/src/*.rs")
 add_custom_command(
     OUTPUT "${reader_own}/ConquerorDisk.exe" "${reader_own}/ConquerorDiskWrite.exe" "${reader_own}/reader_hash.c"
-    COMMAND ${reader_cargo} build --release --locked --quiet
+    COMMAND ${reader_cargo} build --release --locked --quiet --bin ConquerorDisk
+            --manifest-path "${CONQUEROR_DISK_DIR}/Cargo.toml" --target-dir "${CONQUEROR_DISK_TARGET_DIR}"
+    COMMAND ${reader_cargo} build --release --locked --quiet --bin ConquerorDiskWrite --features write
             --manifest-path "${CONQUEROR_DISK_DIR}/Cargo.toml" --target-dir "${CONQUEROR_DISK_TARGET_DIR}"
     COMMAND "${CMAKE_COMMAND}" "-DFROM=${CONQUEROR_DISK_TARGET_DIR}/release" "-DTO=${reader_own}" -P "${CMAKE_CURRENT_LIST_DIR}/disk_reader_hash.cmake"
     DEPENDS ${reader_sources} "${CONQUEROR_DISK_DIR}/Cargo.toml" "${CONQUEROR_DISK_DIR}/Cargo.lock" "${CMAKE_CURRENT_LIST_DIR}/disk_reader_hash.cmake"
@@ -49,7 +51,7 @@ add_test(NAME disk_reader_hash COMMAND "${CMAKE_COMMAND}" "-DFROM=${reader_out}"
 
 # The tests of the reader: readers of file systems, tables, health, scans. They open no disk.
 add_test(NAME disk_reader
-         COMMAND ${reader_cargo} test --release --locked --quiet
+         COMMAND ${reader_cargo} test --release --locked --quiet --features devtools
                  --manifest-path "${CONQUEROR_DISK_DIR}/Cargo.toml" --target-dir "${CONQUEROR_DISK_TARGET_DIR}")
 set_tests_properties(disk_reader PROPERTIES TIMEOUT 900)
 

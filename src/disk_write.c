@@ -83,6 +83,13 @@ void write_ask_disk(WriteAsk *a, const DiskInfo *d, int part) {
     }
 }
 
+void write_ask_table(WriteAsk *a, const char *file, const DiskInfo *d) {
+    write_ask_free(a);
+    a->op = WRITE_TABLE;
+    snprintf(a->file, sizeof a->file, "%s", file);
+    if (d) { a->sector = d->sector; write_target(a, d, true); }
+}
+
 bool write_ask_image(WriteAsk *a, const ImageInfo *i, const char *password, int part) {
     disk_info_free(a->disk);
     a->disk = NULL;
@@ -438,6 +445,7 @@ bool write_plan_read(WritePlan *p, WriteAsk *a, const JsonNode *done) {
 void write_check_text(const WriteCheck *c, char *out, size_t cap) {
     static const struct { const char *id, *text; bool more; } t[] = {        /* more: the text of the writer has a name or a number that helps */
         { "same_disk", "The target is the source.", false },
+        { "image_here", "The image is on the target. Copy it to another disk first.", false },
         { "system_disk", "This PC runs from the target.", false },
         { "twice", "The same disk is in the list two times.", false },
         { "unique", "Two disks look the same. Disconnect one of them, then check again.", false },

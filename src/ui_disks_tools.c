@@ -95,6 +95,7 @@ static struct {
     int part;                  /* index in disk->parts, -1: the full disk */
     DiskRead *read;
     DiskReadInfo info;
+    char *saved;               /* the partition table as a file, from the read */
     JsonNode *prev;            /* the last row, for the headings */
     char op[16];
     bool up;                   /* the Enter key that opened the sheet is up again */
@@ -161,6 +162,7 @@ void dk_tool_free(void) {
     if (img) bare_image_free(img);
     sg_free(&T.canvas);
     free(T.bad);
+    free(T.saved);
     disk_info_free(T.disk);
     memset(&T, 0, sizeof T);
 }
@@ -806,6 +808,12 @@ static void on_done(const JsonNode *o) {
         const DiskPartInfo *p = &T.disk->parts[i];
         if (disk_pool_name(p)[0]) doc_fact(&T.sum, DOC_PLAIN, p->encrypted ? "Encrypted" : "Part of a pool", "Partition %d: %s%s", p->number, disk_pool_name(p), p->locked ? ", locked" : p->encrypted ? ", unlocked" : "");
     }
+    if (!strcmp(T.op, "table")) {
+        const char *s = json_get_str(o, "saved");
+        free(T.saved);
+        T.saved = s ? malloc(strlen(s) + 1) : NULL;
+        if (T.saved) strcpy(T.saved, s);
+    }
     doc_answer_end(&T.sum, T.op, T.disk, o);
 }
 
@@ -922,6 +930,7 @@ static void tool_start(void) {
             log_rows(j, 2);
         } else T.hist = disks_hist_ask(NULL, app_wake);
         break;
+    case UC_DISKS_TABLE: begin("table", "{\"save\":true}", admin); break;
     default: begin(T.tool->op, NULL, admin); break;
     }
 }
@@ -1384,6 +1393,24 @@ void dk_tool_sheet(bool esc) {
                 bare_set_clipboard(all);
                 app_toast("Copied");
             }
+            if (t->cmd == UC_DISKS_TABLE && T.saved && ui_button(BARE_ID("dt_keep"), 0xE74E, "Save table" ELL, true, false).clicked) {
+                char n[300], d[200];
+                disk_title(T.disk, d, sizeof d);
+                snprintf(n, sizeof n, "Partition table of %s", d);
+                save_text(T.saved, n, ".json");
+            }
+#ifdef _WIN32
+            if (t->cmd == UC_DISKS_TABLE && T.ended && ui_button(BARE_ID("dt_back"), IC_HISTORY, "Restore" ELL, true, false).clicked) {
+                wchar_t **v = NULL;
+                int n = shell_pick_files(NULL, L"Choose a saved partition table", &v);
+                char *file = n > 0 ? u8_dup_w(v[0]) : NULL;
+                for (int i = 0; i < n; i++) free(v[i]);
+                free(v);
+                bool on = file && dk_clone_table(T.disk, file);
+                free(file);
+                if (on) { dk_tool_free(); return; }
+            }
+#endif
             bare_box(.width = BARE_GROW);
             if (t->cmd == UC_DISKS_SCAN && T.ended && T.n_bad && ui_button(BARE_ID("dt_files"), IC_SEARCH, "Files there", true, false).clicked) {   /* the list of the scan goes to the other tool */
                 Range *bad = T.bad;

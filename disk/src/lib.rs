@@ -17,3 +17,5 @@ pub mod smart;
 pub mod speed;
 pub mod sys;
 pub mod table;
+#[cfg(feature = "write")]
+pub mod write;

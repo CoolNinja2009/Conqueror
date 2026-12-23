@@ -16,6 +16,7 @@
 #include "ui_disks_sample.h"
 #include "ui_seeds.h"
 #include "util.h"
+#include "plat/plat_launch.h"
 #include "plat/plat_ui.h"
 
 #define text(...) dk_text(__VA_ARGS__)
@@ -40,8 +41,11 @@ static struct {
     double at;
     int part;                            /* the chip of the source: 0 the full disk, else a place in a.part + 1 */
     bool up, more, details, hidden, ask, quit_after, paused, stopping, good, again;
+    bool off;                            /* the PC turns off at the end */
+    double off_at;
 } S;
 
+static void check_go(void);
 static void note(const char *s) { bare_text(s, .font = app.font, .size = 12, .color = L.muted); }
 static void head_of(const char *s) { text(s, L.font, L.text, true); }
 static bool restores(void) { return S.a.op == WRITE_RESTORE || S.a.op == WRITE_RESTORE_PART; }
@@ -113,6 +117,21 @@ bool dk_clone_cmd(int cmd) {
 #endif
     return true;
 #endif
+}
+bool dk_clone_table(const DiskInfo *d, const char *file) {
+    if (S.step == C_RUN || dk_change_open()) { app_toast("Another disk job is running. Wait until it finishes."); return false; }
+    char why[400];
+    open_for(WRITE_TABLE);
+    write_ask_table(&S.a, file, d);
+    if (!S.a.n_targets) {
+        const char *no = write_target_no(&S.a, d);
+        snprintf(why, sizeof why, "Conqueror can't write to this disk. %s.", no ? no : "Try again");
+        close_all();
+        app_toast("%s", why);
+        return false;
+    }
+    check_go();
+    return true;
 }
 void dk_clone_image(const ImageInfo *i, const char *password, int part) {
     if (S.step == C_RUN || dk_change_open()) { app_toast("Another disk job is running. Wait until it finishes."); return; }
@@ -282,8 +301,10 @@ static void run_done(void) {
     }
     if (!dk_sample() && S.n_root) ui_seeds_changed((const wchar_t *const *)S.root, S.n_root, true);
     bool hidden = S.hidden;
-    S.ask = S.quit_after = S.hidden = false;
+    bool off = S.off && good && !quit;
+    S.ask = S.quit_after = S.hidden = S.off = false;
     end_with(good, t);
+    if (off) { S.off_at = bare_time() + 60; hidden = false; bare_announce("This PC turns off in 60 seconds.", false); }
     dk_refresh();
     shell_refresh_drives();
     if (quit) { close_all(); ui_vedit_window_close(); }       /* the close of the window that waited for this */
@@ -295,8 +316,34 @@ static void run_done(void) {
     }
 }
 
+/* The first drive of a target that a user can take away. NULL: none has a drive letter. */
+static const char *drive_to_eject(void) {
+    const DiskList *l = dk_list();
+    for (int i = 0; l && i < S.a.n_targets; i++) for (int k = 0; k < l->count; k++) {
+        const DiskInfo *d = &l->disks[k], *t = S.a.target[i];
+        if (d->bus != DISK_BUS_USB || d->number != t->number || d->size != t->size || strcmp(d->serial, t->serial)) continue;
+        for (int m = 0; m < d->n_parts; m++) if (d->parts[m].mount[0]) return d->parts[m].mount;
+    }
+    return NULL;
+}
+static void eject_go(const char *mount) {
+    wchar_t w[300];
+    int n = w_from_u8(w, 296, mount, -1);
+    if (n < 1) return;
+    if (!plat_is_sep(w[n - 1])) { w[n] = PLAT_SEPC; w[n + 1] = 0; }
+    const wchar_t *one[1] = { w };
+    ui_cmd_on(UC_DRIVE_EJECT, active_tab(), one, 1);
+}
+static void power_step(void) {
+    if (S.off_at <= 0) return;
+    if (bare_time() < S.off_at) { bare_wake_in(0.5f); return; }
+    S.off_at = 0;
+    if (!dk_sample() && !plat_power_off()) app_toast("Couldn't turn off this PC.");
+}
+
 void dk_clone_frame(void) {
     if (S.step == C_NONE) return;
+    power_step();
     if (S.shadow) shadow_step();
     if (S.read) {
         for (JsonNode *o; (o = disk_read_row(S.read)) != NULL;) json_free(o);
@@ -542,7 +589,8 @@ static void words_body(void) {
         const DiskPartInfo *p = part_lost(d);
         char name[160];
         disk_title(d, name, sizeof name);
-        if (one_part() && !p) snprintf(line, sizeof line, "A new partition goes to the empty space of %s. Its other partitions stay as they are.", name);
+        if (S.a.op == WRITE_TABLE) snprintf(line, sizeof line, "The saved table takes the place of the partition table of %s. You can't open files on partitions that the saved table doesn't have.", name);
+        else if (one_part() && !p) snprintf(line, sizeof line, "A new partition goes to the empty space of %s. Its other partitions stay as they are.", name);
         else dk_loss_text(d, p, line, sizeof line);
         dk_loss_box(line, i ? "" : more);
         dk_word_field(BARE_IDI("cl_word", (uint32_t)i), d, S.typed[i], sizeof S.typed[i]);
@@ -554,7 +602,7 @@ static const char *phase_word(void) {
     if (S.paused) return "Paused";
     if (S.a.op == WRITE_COMPARE) return "Comparing";
     if (!strcmp(S.i.phase, "check")) return "Checking";
-    return S.i.total ? restores() ? "Restoring" : "Cloning" : "Starting";
+    return S.i.total ? restores() || S.a.op == WRITE_TABLE ? "Restoring" : "Cloning" : "Starting";
 }
 static float run_part(void) { return S.i.total ? (float)((double)S.i.done / (double)S.i.total) : 0; }
 static void run_text(char *out, size_t cap) {
@@ -622,7 +670,7 @@ void dk_clone_sheet(bool esc) {
     bool words = S.step == C_CONFIRM && S.p.can_apply && S.p.loses_data;
     SHEET("cl_sheet", title, w) {
         bare_row(.width = BARE_GROW, .gap = 11, .align = BARE_CENTER) {
-            ui_icon(restores() ? IC_HISTORY : IC_COPY, 18, L.accent);
+            ui_icon(restores() || S.a.op == WRITE_TABLE ? IC_HISTORY : IC_COPY, 18, L.accent);
             bare_row(.width = BARE_GROW, .clip = true) text(title, 17, L.text, true);
             if (S.a.op != WRITE_COMPARE) bare_row(.pad = { 4, 10, 4, 10 }, .radius = L.liquid ? 11.0f : 4.0f, .color = dk_alpha(L.warn, L.dark ? 40 : 50), .border = app.high_contrast ? 1.0f : 0, .border_color = L.warn)
                 text("Experimental", 11.5f, L.text, true);
@@ -649,6 +697,7 @@ void dk_clone_sheet(bool esc) {
                 dk_tank(run_part(), phase_word(), t, "");
                 dk_label(S.a.op == WRITE_COMPARE ? "This changes nothing." : "You can stop it. The target isn't complete until the end.");
                 dk_label("Keep this PC on and the disks connected.");
+                dk_check(BARE_ID("cl_off"), "Turn off this PC at the end", &S.off);
                 break;
             default:
                 bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_START, .pad = { 6, 0, 6, 0 }) {
@@ -656,13 +705,19 @@ void dk_clone_sheet(bool esc) {
                     bare_row(.width = BARE_GROW) para(S.end, L.text);
                 }
                 if (S.details) dk_label(S.message);
+                if (S.off_at > 0) bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER) {
+                    int left = (int)(S.off_at - bare_time()) + 1;
+                    snprintf(t, sizeof t, left == 1 ? "This PC turns off in 1 second." : "This PC turns off in %d seconds.", left);
+                    bare_row(.width = BARE_GROW) para(t, L.text);
+                    if (ui_button(BARE_ID("cl_stay"), 0, "Keep it on", true, false).clicked) S.off_at = 0;
+                }
                 break;
         }
         if (S.step == C_NONE) return;
         if (S.error[0]) para(S.error, L.danger);
         else if (wrong && S.a.n_targets) para(why, L.danger);
         bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
-            if (S.step == C_CONFIRM && ui_button(BARE_ID("cl_back"), 0, "Back", true, false).clicked) back = true;
+            if (S.step == C_CONFIRM && S.a.op != WRITE_TABLE && ui_button(BARE_ID("cl_back"), 0, "Back", true, false).clicked) back = true;
             if (S.step == C_END && !S.good && S.message[0] && ui_button(BARE_ID("cl_details"), 0, S.details ? "Less details" : "More details", true, false).clicked) S.details = !S.details;
             bare_box(.width = BARE_GROW, .height = 1);
             if (S.step < C_RUN && ui_button(BARE_ID("cl_cancel"), 0, "Cancel", true, false).clicked) close = true;
@@ -670,11 +725,12 @@ void dk_clone_sheet(bool esc) {
             case C_CHOOSE: if (ui_button(BARE_ID("cl_next"), 0, S.a.op == WRITE_COMPARE ? "Compare" : "Continue", !wrong, true).clicked && armed) check = true; check = check || (go && !wrong); break;
             case C_CONFIRM:
                 if (!S.p.can_apply) check = ui_button(BARE_ID("cl_again"), IC_REFRESH, "Check again", true, true).clicked && armed;
-                else start = dk_start_button(BARE_ID("cl_start"), restores() ? "Restore" : "Clone", S.p.loses_data, armed && words_ok());
+                else start = dk_start_button(BARE_ID("cl_start"), restores() || S.a.op == WRITE_TABLE ? "Restore" : "Clone", S.p.loses_data, armed && words_ok());
                 break;
             case C_RUN: run_buttons(0); if (ui_button(BARE_ID("cl_hide"), 0, "Hide", true, false).clicked) S.hidden = true; break;
             case C_END:
                 if (S.again && ui_button(BARE_ID("cl_go_on"), 0, "Continue", true, false).clicked && armed) { S.a.delta = true; check = true; }
+                if (S.good && S.a.op != WRITE_COMPARE && drive_to_eject() && ui_button(BARE_ID("cl_eject"), IC_DRIVE, "Eject", true, false).clicked) eject_go(drive_to_eject());
                 if (ui_button(BARE_ID("cl_done"), 0, "Done", true, true).clicked || go) close = true;
                 break;
             default: break;

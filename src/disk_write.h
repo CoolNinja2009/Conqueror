@@ -42,6 +42,7 @@ typedef struct WriteAsk {
 void write_ask_init(WriteAsk *a, WriteOp op);
 void write_ask_free(WriteAsk *a);                                      /* it also clears the password */
 void write_ask_disk(WriteAsk *a, const DiskInfo *d, int part);         /* part: the number of one partition, 0: the disk */
+void write_ask_table(WriteAsk *a, const char *file, const DiskInfo *d);  /* a saved partition table goes back to this disk */
 bool write_ask_image(WriteAsk *a, const ImageInfo *i, const char *password, int part);
 /* NULL: this disk can be a target. Else a short reason, for its row. */
 const char *write_target_no(const WriteAsk *a, const DiskInfo *d);

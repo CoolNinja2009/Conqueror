@@ -13,6 +13,12 @@ bool plat_launch_open(const PlatChar *path, const PlatChar *dir) {
     return ok;
 }
 
+bool plat_power_off(void) {
+    char prog[PATH_MAX];
+    char *argv[] = { prog, "poweroff", NULL };
+    return (px_find_program("loginctl", prog, sizeof prog) || px_find_program("systemctl", prog, sizeof prog)) && lx_start(argv, NULL, false);
+}
+
 bool plat_launch_in_terminal(const PlatChar *program) {
     char *p = px_u8(program);
     bool window = p && lx_app_runs(p);

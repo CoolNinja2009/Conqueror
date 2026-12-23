@@ -51,8 +51,8 @@ pub fn sys_text(dir: &Path, name: &str) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// The text is one of the serial numbers that the system knows for this disk (as lx_sys_serial_is in src/plat/linux/disks.c).
-fn serial_is(dir: &Path, want: &str) -> bool {
+/// Each serial number that the system knows for this disk (as lx_sys_serial_is in src/plat/linux/disks.c).
+pub fn serials(dir: &Path) -> Vec<String> {
     let mut known: Vec<String> = ["serial", "device/serial", "device/wwid"].iter().filter_map(|n| sys_text(dir, n)).collect();
     // USB: the folder of the device is above the one of the disk
     let mut up = dir.to_path_buf();
@@ -77,6 +77,12 @@ fn serial_is(dir: &Path, want: &str) -> bool {
             }
         }
     }
+    known
+}
+
+/// The text is one of those serial numbers.
+fn serial_is(dir: &Path, want: &str) -> bool {
+    let known = serials(dir);
     if known.is_empty() { want.is_empty() || dir.join("loop").exists() } else { known.iter().any(|k| k == want) }
 }
 
