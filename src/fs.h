@@ -57,6 +57,7 @@ typedef struct FsOptions {
     FsSort sort;
     bool desc;
     bool local_index;       /* for configured global roots, try the per-user index */
+    bool goz;               /* several roots: ask goz for each one, and walk only the roots that it can't answer */
     bool include_cloud;     /* content searches: read online-only files too, which downloads them */
     void (*wake)(void);     /* called (on the worker) when there's something new to show */
 } FsOptions;
@@ -102,8 +103,8 @@ FsListing *fs_search(const wchar_t *root, struct Query *q, const FsOptions *opti
 
 /* The same search answered by goz (goz.h) when it's running and has every volume indexed: no walk, so a whole
  * drive takes as long as a folder. The first 100 matches arrive in a page of their own. Results are filtered
- * and ranked exactly as the walk's are, hidden folders and links included. If goz isn't there or fails before
- * any result, the folders are walked instead. */
+ * and ranked exactly as the walk's are, hidden folders and links included. If goz isn't there, fails before
+ * any result or has no item at all below root (a drive that it doesn't index), the folders are walked instead. */
 FsListing *fs_search_indexed(const wchar_t *root, struct Query *q, const FsOptions *options);
 
 /* A search of several folders and everything below each (Ctrl+Shift+F). Results carry their folder's full

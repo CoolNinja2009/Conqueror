@@ -12,7 +12,9 @@
 
 /* ---- the fake goz ---------------------------------------------------------------------------------------- */
 
-enum { SERVE, STALL, REFUSE };
+enum { SERVE, STALL, REFUSE, REFUSE_ONE, NO_MATCH, UNKNOWN };
+/* REFUSE_ONE: refuses only a scope with "walked" in it. NO_MATCH: nothing for a text, all items for no text.
+ * UNKNOWN: nothing at all, as goz answers for a drive that it does not index. */
 
 static wchar_t pipe_name[128];
 static volatile LONG mode = SERVE;
@@ -68,14 +70,15 @@ static uint32_t num_field(const char *json, const char *key) {
 
 /* Pages of three rows, so `more` gets used. */
 static bool results(HANDLE h, uint32_t offset, uint32_t limit) {
-    int from = (int)offset, to = limit ? (int)(offset + limit) : item_count;
-    if (to > item_count) to = item_count;
+    int have = mode == UNKNOWN || (mode == NO_MATCH && seen_text[0]) ? 0 : item_count;
+    int from = (int)offset, to = limit ? (int)(offset + limit) : have;
+    if (to > have) to = have;
     if (from > to) from = to;
     do {
         int end = from + 3 < to ? from + 3 : to;
         static uint8_t b[65536];
         int n = 0;
-        uint64_t total = (uint64_t)item_count, gen = 0;
+        uint64_t total = (uint64_t)have, gen = 0;
         uint8_t flags = end < to ? 1 : 0;
         uint32_t count = (uint32_t)(end - from);
         b[n++] = 1;
@@ -118,7 +121,7 @@ static DWORD WINAPI serve(void *arg) {
         if (q < 8) { seen_offset[q] = num_field(req, "\"offset\":"); seen_limit[q] = num_field(req, "\"limit\":"); }
         str_field(req, "\"query\":", seen_text, sizeof seen_text);
         str_field(req, "\"scope\":", seen_scope, sizeof seen_scope);
-        if (mode == REFUSE) { json_reply(h, "{\"t\":\"Error\",\"code\":\"BadQuery\",\"message\":\"no\"}"); continue; }
+        if (mode == REFUSE || (mode == REFUSE_ONE && strstr(seen_scope, "walked"))) { json_reply(h, "{\"t\":\"Error\",\"code\":\"BadQuery\",\"message\":\"no\"}"); continue; }
         if (mode == STALL) {   /* never answers: the client must give up by closing the pipe */
             char c;
             if (!rd(h, &c, 1)) InterlockedIncrement(&closed_while_stalled);
@@ -349,6 +352,111 @@ TEST(falls_back_to_walking) {
     InterlockedExchange(&mode, SERVE);
 }
 
+/* goz says "no matches, complete" for a drive that it does not index (FAT32, exFAT). That is not an answer. */
+TEST(walks_what_goz_does_not_index) {
+    fx_file(L"lonely.txt", "x");
+    item_count = 0;
+    serve_path(L"report.txt");
+    InterlockedExchange(&mode, UNKNOWN);
+    FsListing *l = search("lonely", false);
+    FsSnap s = wait_done(l);
+    CHECK(s.status == FS_READY && s.count == 1);
+    CHECK(!fs_search_progress(l).indexed);
+    fs_release(l);
+
+    InterlockedExchange(&mode, NO_MATCH);   /* a folder that goz knows: its "no matches" stands, without a walk */
+    l = search("lonely", false);
+    s = wait_done(l);
+    CHECK(s.status == FS_READY && s.count == 0);
+    CHECK(fs_search_progress(l).indexed);
+    fs_release(l);
+    InterlockedExchange(&mode, SERVE);
+}
+
+/* A search of several drives (This PC): goz answers for each one, and a drive that it refuses is walked alone. */
+static FsListing *search_two(const wchar_t *const *roots, const char *text) {
+    char err[200];
+    Query *q = query_parse(text, 0, err, sizeof err);
+    FsOptions o = { .sort = FS_SORT_NAME, .goz = true };
+    return fs_search_roots(roots, 2, q, &o);
+}
+
+TEST(several_roots) {
+    fx_dir(L"indexed");
+    fx_dir(L"walked");
+    fx_dir(L"walked\\in");
+    fx_file(L"indexed\\plan.txt", "x");
+    fx_file(L"indexed\\plan unlisted.txt", "x");   /* goz does not return it: it shows which root was walked */
+    fx_file(L"walked\\plan.txt", "x");
+    fx_file(L"walked\\in\\plan deep.txt", "x");
+    item_count = 0;
+    serve_path(L"indexed\\plan.txt");
+    serve_path(L"walked\\plan.txt");
+    wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2], in[MAX_PATH * 2];
+    char a8[MAX_PATH * 3], b8[MAX_PATH * 3], in8[MAX_PATH * 3];
+    fx_path(a, L"indexed");
+    fx_path(b, L"walked");
+    fx_path(in, L"walked\\in");
+    WideCharToMultiByte(CP_UTF8, 0, a, -1, a8, sizeof a8, NULL, NULL);
+    WideCharToMultiByte(CP_UTF8, 0, b, -1, b8, sizeof b8, NULL, NULL);
+    WideCharToMultiByte(CP_UTF8, 0, in, -1, in8, sizeof in8, NULL, NULL);
+    const wchar_t *roots[] = { b, a };   /* the refused root first: the next one must still get its answer */
+
+    InterlockedExchange(&mode, SERVE);
+    FsListing *l = search_two(roots, "plan");
+    FsSnap s = wait_done(l);
+    CHECK(s.status == FS_READY);
+    CHECK(s.count == 2);
+    CHECK(has_name(l, &s, "plan.txt", a8));
+    CHECK(has_name(l, &s, "plan.txt", b8));
+    CHECK(fs_search_progress(l).indexed);
+    fs_release(l);
+
+    InterlockedExchange(&mode, REFUSE_ONE);
+    l = search_two(roots, "plan");
+    s = wait_done(l);
+    CHECK(s.status == FS_READY);
+    CHECK(s.count == 3);
+    CHECK(has_name(l, &s, "plan.txt", a8));
+    CHECK(has_name(l, &s, "plan.txt", b8));
+    CHECK(has_name(l, &s, "plan deep.txt", in8));
+    CHECK(!has_name(l, &s, "plan unlisted.txt", NULL));
+    CHECK(!fs_search_progress(l).indexed);   /* a part came from the walk */
+    fs_release(l);
+
+    InterlockedExchange(&mode, REFUSE);
+    l = search_two(roots, "plan");
+    s = wait_done(l);
+    CHECK(s.count == 4);
+    CHECK(!fs_search_progress(l).indexed);
+    fs_release(l);
+    InterlockedExchange(&mode, SERVE);
+}
+
+/* The first page of each root comes before the rest of any root, and no row comes twice. */
+TEST(several_roots_pages) {
+    fx_dir(L"many");
+    fx_dir(L"few");
+    item_count = 0;
+    for (int i = 0; i < 150; i++) {
+        wchar_t rel[64];
+        _snwprintf(rel, 64, L"many\\page%03d.txt", i);
+        fx_file(rel, "x");
+        serve_path(rel);
+    }
+    wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2];
+    fx_path(a, L"many");
+    fx_path(b, L"few");
+    const wchar_t *roots[] = { a, b };
+    InterlockedExchange(&queries, 0);
+    FsListing *l = search_two(roots, "page");
+    FsSnap s = wait_done(l);
+    CHECK(s.count == 150);
+    CHECK(queries == 4);
+    CHECK(seen_offset[0] == 0 && seen_offset[1] == 0 && seen_offset[2] == 100 && seen_offset[3] == 100);
+    fs_release(l);
+}
+
 TEST(wtf8_paths) {
     wchar_t out[16];
     const char *lone = "a\xED\xA0\x80" "b";   /* an unpaired high surrogate */
@@ -375,6 +483,9 @@ int main(void) {
     RUN(cancel_closes_the_pipe);
     RUN(falls_back_to_walking);
     RUN(denied_directory_does_not_publish_indexed_names);
+    RUN(walks_what_goz_does_not_index);
+    RUN(several_roots);
+    RUN(several_roots_pages);
     RUN(wtf8_paths);
     (void)t;
     fx_end();

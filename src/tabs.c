@@ -469,6 +469,19 @@ static FsListing *search_everywhere(Query *q, const FsOptions *o) {
     return listing;
 }
 
+/* The folders of the kernel in the root of a Unix system: they hold no files of the user, and never end. */
+static const wchar_t *const kernel_dirs[] = { L"/proc", L"/sys", L"/dev", L"/run" };
+
+static FsListing *search_pc(Query *q, const FsOptions *o) {
+    static Drive drives[DRIVES_MAX];
+    const wchar_t *roots[DRIVES_MAX];
+    int n = search_pc_drives(drives, DRIVES_MAX);
+    for (int i = 0; i < n; i++) roots[i] = drives[i].root;
+    FsOptions options = *o;
+    options.goz = tabs_use_goz();
+    return fs_search_roots_except(roots, n, kernel_dirs, PLAT_ROOT_LEN == 1 ? countof(kernel_dirs) : 0, q, &options);
+}
+
 /* Runs typed as a search, keeping whatever is on screen until the new results arrive. */
 static void start_search(Tab *t) {
     strcpy(t->search_q, t->typed);
@@ -486,7 +499,7 @@ static void start_search(Tab *t) {
         if (pattern[0] && !can_run)
             snprintf(t->search_err, sizeof t->search_err,
                      "Searching inside files needs ripgrep. Put rg" W_EXE " next to Conqueror or in a folder on PATH.");
-        if (pattern[0] && can_run && t->kind == LOC_HOME) {
+        if (pattern[0] && can_run && t->kind != LOC_DIR) {
             can_run = false;
             snprintf(t->search_err, sizeof t->search_err,
                      "Open a folder to search inside its files.");
@@ -502,7 +515,13 @@ static void start_search(Tab *t) {
         if (can_run && t->kind == LOC_HOME && !search_root_count()) {
             can_run = false;
             snprintf(t->search_err, sizeof t->search_err,
-                     "Open a folder and choose Include in global search from its background menu.");
+                     "Open a folder and choose Include in global search from its background menu. "
+                     "To search all your drives, open " W_PC ".");
+        }
+        static Drive one;
+        if (can_run && t->kind == LOC_THISPC && !search_pc_drives(&one, 1)) {
+            can_run = false;
+            snprintf(t->search_err, sizeof t->search_err, "No drive is ready to search.");
         }
     }
     if (!can_run) {
@@ -523,6 +542,7 @@ static void start_search(Tab *t) {
     FsOptions o = { .hidden = app.show_hidden, .sort = t->search_sort, .desc = t->search_desc, .wake = app_wake,
                     .include_cloud = t->content && t->content_cloud };
     if (t->kind == LOC_HOME) t->search = search_everywhere(q, &o);
+    else if (t->kind == LOC_THISPC) t->search = search_pc(q, &o);
     else if (t->remote) {
         t->search = remoteview_search(t->path, q, &o);
         if (!t->search) snprintf(t->search_err, sizeof t->search_err, "Connect to the server to search it.");
@@ -541,7 +561,7 @@ bool tabs_use_goz(void) {
 }
 
 static void restart_name_search(Tab *t) {
-    if (t && t->kind == LOC_DIR && t->search && !t->content) {
+    if (t && t->kind != LOC_HOME && t->search && !t->content) {
         stop_search(t);
         start_search(t);
     }
@@ -581,6 +601,8 @@ static void search_update(Tab *t) {
     }
     if (t->arc) return;   /* an archive: the box filters the folder shown, and doesn't search below it */
     if (strcmp(t->typed, t->search_q) == 0 && t->content == t->search_content) return;
+    static Drive one;
+    if (t->kind == LOC_THISPC && t->typed[0] && !shell_drives(&one, 1)) return;   /* at start: shell.c wakes us with the drives */
     if (!t->typed[0]) { stop_search(t); t->search_content = t->content; return; }   /* cleared: the folder at once */
     uint64_t waited = now_ms() - t->typed_at, pause = t->content ? CONTENT_PAUSE_MS : SEARCH_PAUSE_MS;
     if (waited < pause) bare_wake_in((float)(pause - waited) / 1000.0f + 0.01f);
@@ -620,10 +642,11 @@ static void choose_shown(Tab *t) {
 bool tab_searching(const Tab *t) { return t->shown && t->shown != t->list; }
 bool tab_content_shown(const Tab *t) { return tab_searching(t) && fs_is_content(t->shown); }
 
-bool tab_lists(const Tab *t) { return t->kind == LOC_DIR || (t->kind == LOC_HOME && (t->filter[0] || tab_searching(t))); }
+/* Home and This PC list only the results of a search. */
+bool tab_lists(const Tab *t) { return t->kind == LOC_DIR || t->filter[0] || tab_searching(t); }
 
 bool tab_search_pending(const Tab *t) {
-    if (t->kind == LOC_THISPC || !t->filter[0]) return false;
+    if (!t->filter[0]) return false;
     if (strcmp(t->filter, t->search_q) != 0 || t->content != t->search_content) return true;
     return t->search && fs_snap(t->search).status == FS_LOADING;
 }
@@ -730,7 +753,7 @@ static void load_visit(Tab *t) {
     /* Only a folder searches inside files, and only a folder shows the Contents switch: elsewhere it must be off,
        or a name search on Home says "Open a folder to search inside its files". */
     if (t->kind != LOC_DIR) t->content = false;
-    if (v->search[0] && t->kind != LOC_THISPC) {
+    if (v->search[0]) {
         snprintf(t->filter, sizeof t->filter, "%s", v->search);
         t->content = v->content;
         t->search_sort = v->search_sort;
@@ -868,7 +891,7 @@ void tab_up(Tab *t) {
 }
 
 void tab_reload(Tab *t, bool keep_view) {
-    if (t->kind == LOC_HOME && t->search_q[0]) { start_search(t); return; }
+    if (t->kind != LOC_DIR && t->search_q[0]) { start_search(t); return; }
     if (t->kind != LOC_DIR) { shell_refresh_drives(); return; }
     if (t->remote) remoteview_refresh(t->path);   /* the location lists the folder again */
     if (!keep_view) {
@@ -1057,8 +1080,7 @@ static void keep_replaced(Tab *t, const FsSnap *ns) {
 }
 
 void tab_update(Tab *t) {
-    if (t->kind == LOC_THISPC) return;
-    if (t->kind == LOC_HOME && !t->filter[0] && !t->search && !t->search_q[0]) return;   /* the places */
+    if (t->kind != LOC_DIR && !t->filter[0] && !t->search && !t->search_q[0]) return;   /* the places */
     search_update(t);
     /* a background refresh finished: swap it in, keeping the view */
     if (t->next) {

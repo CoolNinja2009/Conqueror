@@ -291,9 +291,10 @@ static bool folder_state(Tab *t) {
         searching_dots("Searching inside files");
         return true;
     }
-    if (t->kind == LOC_HOME && !searching) {   /* Home has no folder of its own to show meanwhile */
-        if (tab_search_pending(t)) searching_dots("Searching selected folders");
-        else state_card(IC_SEARCH, "Search selected folders", "Enter part of a name, or use filters like ext:pdf or size:>10mb.",
+    if (t->kind != LOC_DIR && !searching) {   /* Home and This PC have no folder of their own to show meanwhile */
+        bool pc = t->kind == LOC_THISPC;
+        if (tab_search_pending(t)) searching_dots(pc ? "Searching your drives" : "Searching selected folders");
+        else state_card(IC_SEARCH, pc ? "Search your drives" : "Search selected folders", "Enter part of a name, or use filters like ext:pdf or size:>10mb.",
                         &action, NULL, NULL);
         return true;
     }
@@ -311,6 +312,7 @@ static bool folder_state(Tab *t) {
             k = snprintf(detail, sizeof detail, "No file in %s or its subfolders contains \"%s\".", t->title, t->filter);
         else
             k = t->kind == LOC_HOME ? snprintf(detail, sizeof detail, "Nothing in your selected folders matches \"%s\".", t->filter)
+              : t->kind == LOC_THISPC ? snprintf(detail, sizeof detail, "Nothing on your drives matches \"%s\".", t->filter)
               : snprintf(detail, sizeof detail, searching ? "Nothing in %s or its subfolders matches \"%s\"."
                                                           : "Nothing in %s has \"%s\" in its name.", t->title, t->filter);
         if (tab_content_shown(t) && t->progress.cloud && k > 0 && k < (int)sizeof detail)

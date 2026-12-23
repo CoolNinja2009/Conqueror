@@ -128,7 +128,19 @@ void ui_summary(Tab *t, char *out, int cap) {
             else snprintf(out, (size_t)cap, "Searching selected folders\xE2\x80\xA6");
             return;
         }
-        if (searching && t->kind == LOC_HOME) {
+        if (!searching && t->kind == LOC_THISPC) {
+            int folders = t->search ? fs_search_progress(t->search).folders : 0;
+            if (folders) snprintf(out, (size_t)cap, folders == 1 ? W_PC "  \xC2\xB7  1 folder read"
+                                                                 : W_PC "  \xC2\xB7  %d folders read", folders);
+            else snprintf(out, (size_t)cap, "Searching your drives\xE2\x80\xA6");
+            return;
+        }
+        if (searching && t->kind == LOC_THISPC) {
+            static Drive covered[DRIVES_MAX];
+            int drives = search_pc_drives(covered, DRIVES_MAX);
+            k += snprintf(out + k, (size_t)(cap - k), "%d %s on %d %s", n, n == 1 ? "result" : "results",
+                          drives, drives == 1 ? "drive" : "drives");
+        } else if (searching && t->kind == LOC_HOME) {
             int roots = search_root_count();
             k += snprintf(out + k, (size_t)(cap - k), "%d %s across %d selected %s", n, n == 1 ? "result" : "results",
                           roots, roots == 1 ? "folder" : "folders");

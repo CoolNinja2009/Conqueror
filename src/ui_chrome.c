@@ -844,7 +844,7 @@ void ui_search_menu(void) {
     static bool hovered;
     Tab *t = active_tab();
     bool focused = bare_focused() == BARE_ID("search");
-    bool show = t && t->kind != LOC_THISPC && !t->filter[0] && !app.editing && !app.menu && (focused || hovered) &&
+    bool show = t && !t->filter[0] && !app.editing && !app.menu && (focused || hovered) &&
                 search_rect.w > 0;
     if (!show) { hovered = false; return; }
     bool content = t->content && t->kind == LOC_DIR;

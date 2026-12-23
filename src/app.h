@@ -422,6 +422,7 @@ bool tabs_use_goz(void);
 void tabs_set_goz(bool on);
 void tabs_refresh_global_search(void);
 void tabs_catalog_updated(void);
+int  search_pc_drives(Drive *out, int max);   /* the drives that a search in This PC covers */
 void search_roots_load(void);
 void search_roots_free(void);
 int search_root_count(void);

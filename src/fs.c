@@ -74,6 +74,7 @@ struct FsListing {
     PlatAtomic folders, skipped, truncated;
     wchar_t **roots;                      /* a search of several folders (Ctrl+Shift+F); NULL: dir alone */
     int root_count;
+    bool *answered;                       /* ... the roots that goz has answered: the walk leaves them out */
     wchar_t **skip;                       /* ... folders never walked into: the other roots, and any excluded */
     int skip_count;
     char *pattern;                        /* content searches */
@@ -345,6 +346,7 @@ static void release(FsListing *l) {
     for (Order *o = l->old; o;) { Order *n = o->retired; free(o); o = n; }
     free(l->order);
     query_free(l->query);
+    free(l->answered);
     for (int i = 0; i < l->root_count; i++) free(l->roots[i]);
     free(l->roots);
     for (int i = 0; i < l->skip_count; i++) free(l->skip[i]);
@@ -718,7 +720,8 @@ static unsigned search_worker(void *arg) {
         int failed = 0;
         Walk *walks = calloc((size_t)l->root_count, sizeof *walks);
         if (!walks) err = PLAT_ERR_NOT_ENOUGH_MEMORY;
-        for (int i = 0; walks && i < l->root_count; i++) walk_begin(&walks[i], l->roots[i], true, &b);
+        for (int i = 0; walks && i < l->root_count; i++)   /* a walk that never began is a done one */
+            if (!l->answered || !l->answered[i]) walk_begin(&walks[i], l->roots[i], true, &b);
         for (bool more = walks != NULL; more && !full_stop && !l->stop;) {
             more = false;
             for (int i = 0; i < l->root_count && !full_stop && !l->stop; i++) {
@@ -889,13 +892,22 @@ static bool indexed_result(FsListing *l, const wchar_t *root, int root_len, DirM
     return du && add_entry(l, name, nl, attrs, size, mtime, id, du, rank);
 }
 
+/* One folder or drive that a search asks goz about. */
+typedef struct GozRoot {
+    const wchar_t *dir;
+    int len;                              /* without trailing separators */
+    DirMap dirs;
+    uint64_t total;
+    bool any;                             /* goz answered: its rows may be in the listing, so it isn't walked */
+    bool finished;                        /* ... to the end of the last query */
+} GozRoot;
+
 /* One page of goz's rows into the listing. False when the listing is full or out of memory. */
-static bool goz_rows(FsListing *l, const GozPage *pg, DirMap *m, int root_len, wchar_t *path, wchar_t *full,
-                     double *last) {
+static bool goz_rows(FsListing *l, const GozPage *pg, GozRoot *r, wchar_t *path, wchar_t *full, double *last) {
     for (int i = 0; i < pg->count && !l->stop; i++) {
         const GozItem *it = &pg->items[i];
         int n = goz_path(it->path, it->path_len, path, WALK_CAP);
-        if (!indexed_result(l, l->dir, root_len, m, false, path, n, full)) return false;
+        if (!indexed_result(l, r->dir, r->len, &r->dirs, l->roots != NULL, path, n, full)) return false;
         if ((i & 255) == 0) search_publish(l, last);
     }
     search_publish(l, last);
@@ -953,60 +965,109 @@ static unsigned local_index_worker(void *arg) {
 }
 
 /* One query to its last page. True when it ended normally, so the connection can serve another; false when it
- * failed, was cancelled, or the listing filled up and the rest was left unread. */
-static bool goz_run(FsListing *l, GozConn *c, const char *text, uint32_t offset, uint32_t limit, DirMap *m,
-                    int root_len, wchar_t *path, wchar_t *full, double *last, bool *any, bool *room, uint64_t *total) {
-    if (!goz_query(c, text, l->dir, offset, limit)) return false;
+ * failed, was cancelled, or the listing filled up (*room) and the rest was left unread. */
+static bool goz_run(FsListing *l, GozConn *c, const char *text, uint32_t offset, uint32_t limit, GozRoot *r,
+                    wchar_t *path, wchar_t *full, double *last, bool *room) {
+    if (!goz_query(c, text, r->dir, offset, limit)) return false;
     GozPage pg;
     char err[200];
     bool more = true;
     while (more && !l->stop) {
         if (goz_next(c, &pg, err, sizeof err) != 1) return false;
-        *any = true;
+        r->any = true;
         more = pg.more;
-        *total = pg.total;
+        r->total = pg.total;
         if (pg.incomplete) plat_atomic_set(&l->index_incomplete, 1);
-        if (!goz_rows(l, &pg, m, root_len, path, full, last)) { *room = false; return false; }
+        if (!goz_rows(l, &pg, r, path, full, last)) { *room = false; return false; }
     }
     return !more;
 }
 
-/* Runs the search on goz. Returns false, having added nothing, when goz can't answer (not running, not ready,
- * refused the query): the walk takes over. */
-static bool goz_search(FsListing *l, double *last) {
-    char text[4096];
-    if (!query_goz_text(l->query, text, sizeof text)) return false;
-    wchar_t root[WALK_CAP];
-    path_for_api(root, WALK_CAP, l->dir);
-    uint32_t attrs;
-    if (!listable(root, &attrs)) return false;
-    GozConn *c = goz_take(NULL);
-    if (!c) return false;
-    if (!goz_hello(c)->ready) { goz_give(c, true); return false; }
+/* False when goz has no item at all below the root: a drive that it doesn't index (FAT32, exFAT, left out in its
+ * settings) gets "no matches" from it, with nothing that says so. Such a root is walked. */
+static bool goz_knows(GozConn *c, GozRoot *r) {
+    GozPage pg = { .more = true };
+    char err[200];
+    uint64_t total = 0;
+    if (!goz_query(c, "", r->dir, 0, 1)) { r->finished = false; return false; }
+    while (pg.more) {
+        if (goz_next(c, &pg, err, sizeof err) != 1) { r->finished = false; return false; }
+        total = pg.total;
+    }
+    return total > 0;
+}
+
+/* The connection that fs_release closes to cancel the search. */
+static void goz_in_use(FsListing *l, GozConn *c) {
     plat_lock(&l->lock);
     l->goz = c;
     plat_unlock(&l->lock);
-    if (l->stop) goz_cancel(c);
+    if (c && l->stop) goz_cancel(c);
+}
 
-    wchar_t *path = malloc(sizeof(wchar_t) * 32768), *full = malloc(sizeof(wchar_t) * 32768);
-    DirMap m = { 0 };
-    int root_len = trimmed_len(l->dir);
-    bool any = false, room = path && full;
-    uint64_t total = 0;
-    /* the first page alone, so the first rows show quickly; then everything after it, in goz's own pages */
-    bool finished = room && goz_run(l, c, text, 0, GOZ_FIRST_PAGE, &m, root_len, path, full, last, &any, &room, &total);
-    if (finished && room && total > GOZ_FIRST_PAGE)
-        finished = goz_run(l, c, text, GOZ_FIRST_PAGE, 0, &m, root_len, path, full, last, &any, &room, &total);
-    plat_lock(&l->lock);
-    l->goz = NULL;
-    plat_unlock(&l->lock);
-    goz_give(c, finished);
+/* Runs the search on goz, for the folder or for each of the roots. Returns false when goz can't answer (not
+ * running, not ready, refused the query): the walk takes over, for the roots that l->answered doesn't have. */
+static bool goz_search(FsListing *l, double *last) {
+    char text[4096];
+    if (!query_goz_text(l->query, text, sizeof text)) return false;
+    int count = l->roots ? l->root_count : 1, answered = 0;
+    GozRoot *roots = calloc((size_t)count, sizeof *roots);
+    if (l->roots) l->answered = calloc((size_t)count, sizeof *l->answered);
+    wchar_t *path = malloc(sizeof(wchar_t) * WALK_CAP), *full = malloc(sizeof(wchar_t) * WALK_CAP);
+    bool room = true, usable = roots && path && full && (!l->roots || l->answered);
+    GozConn *c = NULL;
+    /* The first page of each root alone, so the first rows of every drive show quickly; then everything after it,
+     * in goz's own pages. A query that failed ends its connection: the next root gets a new one. */
+    for (int pass = 0; usable && pass < 2; pass++) {
+        for (int i = 0; i < count && room && usable && !l->stop; i++) {
+            GozRoot *r = &roots[i];
+            if (pass == 0) {
+                r->dir = l->roots ? l->roots[i] : l->dir;
+                r->len = trimmed_len(r->dir);
+                uint32_t attrs;
+                path_for_api(full, WALK_CAP, r->dir);
+                if (!listable(full, &attrs)) continue;
+            } else if (!r->finished || r->total <= GOZ_FIRST_PAGE) {
+                continue;
+            }
+            if (!c) {
+                c = goz_take(NULL);
+                if (!c || !goz_hello(c)->ready) {
+                    if (c) goz_give(c, true);
+                    c = NULL;
+                    usable = false;
+                    if (pass == 1) plat_atomic_set(&l->index_incomplete, 1);
+                    break;
+                }
+                goz_in_use(l, c);
+            }
+            r->finished = goz_run(l, c, text, pass ? GOZ_FIRST_PAGE : 0, pass ? 0 : GOZ_FIRST_PAGE, r, path, full,
+                                  last, &room);
+            if (pass == 0 && r->finished && !r->total && !l->stop) r->any = goz_knows(c, r);
+            if (!r->finished) {
+                goz_in_use(l, NULL);
+                goz_give(c, false);
+                c = NULL;
+            }
+        }
+    }
+    if (c) {
+        goz_in_use(l, NULL);
+        goz_give(c, !l->stop);
+    }
+    for (int i = 0; roots && i < count; i++) {
+        if (roots[i].any) {
+            answered++;
+            if (l->answered) l->answered[i] = true;
+            if (!roots[i].finished && !l->stop && !l->truncated) plat_atomic_set(&l->index_incomplete, 1);
+        }
+        for (int k = 0; k < roots[i].dirs.cap; k++) free(roots[i].dirs.slots[k].rel);
+        free(roots[i].dirs.slots);
+    }
+    free(roots);
     free(path);
     free(full);
-    for (int i = 0; i < m.cap; i++) free(m.slots[i].rel);
-    free(m.slots);
-    if (!any) return false;
-    if (!finished && !l->stop && !l->truncated) plat_atomic_set(&l->index_incomplete, 1);
+    if (answered < count && (room || !answered)) return false;   /* a full listing leaves nothing to walk for */
     plat_atomic_set(&l->indexed, 1);
     return true;
 }
@@ -1616,7 +1677,8 @@ FsListing *fs_search_roots_except(const wchar_t *const *roots, int count, const 
         if (!l->skip[i]) { l->refs = 1; release(l); return NULL; }
         l->skip_count = i + 1;
     }
-    l->thread = plat_thread_start(options->local_index ? local_index_worker : search_worker, l);
+    l->thread = plat_thread_start(options->local_index ? local_index_worker : options->goz ? indexed_worker
+                                                                                           : search_worker, l);
     if (!l->thread) { l->refs = 1; release(l); return NULL; }
     return l;
 }
