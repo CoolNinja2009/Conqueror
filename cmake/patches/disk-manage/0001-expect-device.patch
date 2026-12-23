@@ -1,0 +1,1605 @@
+Compare the target disk before each write.
+
+--expect-device was read by each command and compared only by wipe, restore and ssdclone. Now confirm::gate compares
+it for each command, refuses --json --apply without it (except resume, which its journal binds to the disk GUID and
+the partition GUID), and win.rs compares the disk again on each write handle: when it opens and right before its
+first write. Resize-Partition finds the partition by its GUID. ssdclone gets --expect-source. src/fake.rs has disks
+in memory, and src/identity_tests.rs proves for each command that a changed disk gets no write.
+
+diff --git a/docs/json-protocol.md b/docs/json-protocol.md
+index 59559d0..0d0a13d 100644
+--- a/docs/json-protocol.md
++++ b/docs/json-protocol.md
+@@ -35,6 +35,13 @@ The machine interface of `partmove` and `ssdclone`, for the GUI (`GUI-SPEC.md`,
+ - `--json --apply` requires `--yes`. Without it the command refuses with an error event and
+   exit code 1 **before any disk is opened for writing** (the GUI does the confirmation itself
+   and passes `--yes`).
++- `--json --apply` also requires `--expect-device v2:<size>:<serial as hex>:<disk GUID or ->:<parts or ->`
++  for every command that writes to a disk (and `backup`, for its source), with
++  `<number>,<start>,<length>,<partition GUID or ->` for each partition, separated by `;`. It is the
++  `target` of the confirmed plan. The command compares it before the confirmation, on each write
++  handle, and again right before the first write; on a difference it writes nothing. `resume` may
++  omit it: its journal names the disk GUID and the partition GUID. `ssdclone clone` also takes
++  `--expect-source`, in the same form.
+ - `progress` events are throttled to at most ~4 per second, plus always one at 100 %.
+ 
+ ## `partmove disks --json`
+diff --git a/src/bin/ssdclone.rs b/src/bin/ssdclone.rs
+index d2862ee..bb45122 100644
+--- a/src/bin/ssdclone.rs
++++ b/src/bin/ssdclone.rs
+@@ -16,6 +16,9 @@
+ mod win;
+ #[path = "../vss.rs"]
+ mod vss;
++#[cfg(test)]
++#[path = "../clone_identity_tests.rs"]
++mod clone_identity_tests;
+ 
+ use partmove::bitlocker;
+ use partmove::clone::{self, Extent, NtfsGeom};
+@@ -38,16 +41,17 @@ fn main() {
+         exit(2)
+     });
+     let flag = |f: &str| args.iter().any(|a| a == f);
+-    let expected_device = parse_expected_device(&args);
++    let expected_device = parse_expected_device(&args, "--expect-device");
++    let expected_source = parse_expected_device(&args, "--expect-source");
+     let pos: Vec<&String> = args
+         .iter()
+         .enumerate()
+-        .filter(|(i, a)| !a.starts_with("--") && args.get(i.saturating_sub(1)).is_none_or(|p| p != "--expect-device"))
++        .filter(|(i, a)| !a.starts_with("--") && args.get(i.saturating_sub(1)).is_none_or(|p| p != "--expect-device" && p != "--expect-source"))
+         .map(|(_, a)| a)
+         .collect();
+     let r = match pos.first().map(|s| s.as_str()) {
+         Some("clone") if pos.len() == 3 => match (pos[1].parse(), pos[2].parse()) {
+-            (Ok(s), Ok(d)) => expected_device.and_then(|expected_device| cmd_clone(
++            (Ok(s), Ok(d)) => expected_device.and_then(|e| Ok((e, expected_source?))).and_then(|(expected_device, expected_source)| cmd_clone(
+                 s,
+                 d,
+                 Opts {
+@@ -58,6 +62,7 @@ fn main() {
+                     grow_c: flag("--grow-c"),
+                     decrypt: flag("--decrypt"),
+                     expected_device,
++                    expected_source,
+                 },
+             )),
+             _ => Err("bad disk number".into()),
+@@ -89,18 +94,18 @@ fn main() {
+     }
+ }
+ 
+-/// `--expect-device` is an internal GUI apply guard.  Keep it out of the
+-/// positional parser; the other clone flags are valueless.
+-fn parse_expected_device(args: &[String]) -> Result<Option<confirm::ExpectedDevice>, String> {
++/// `--expect-device` (the target) and `--expect-source` are apply guards.  Keep them out of
++/// the positional parser; the other clone flags are valueless.
++fn parse_expected_device(args: &[String], name: &str) -> Result<Option<confirm::ExpectedDevice>, String> {
+     let mut out = None;
+     for (i, arg) in args.iter().enumerate() {
+-        if arg != "--expect-device" {
++        if arg != name {
+             continue;
+         }
+         if out.is_some() {
+-            return Err("--expect-device given more than once".into());
++            return Err(format!("{name} given more than once"));
+         }
+-        let value = args.get(i + 1).ok_or("--expect-device needs a value")?;
++        let value = args.get(i + 1).ok_or(format!("{name} needs a value"))?;
+         out = Some(confirm::ExpectedDevice::parse(value)?);
+     }
+     Ok(out)
+@@ -120,6 +125,7 @@ struct Opts {
+     grow_c: bool,
+     decrypt: bool,
+     expected_device: Option<confirm::ExpectedDevice>,
++    expected_source: Option<confirm::ExpectedDevice>,
+ }
+ 
+ enum Src {
+@@ -352,6 +358,8 @@ fn encrypted_partitions(src: &Disk, entries: &[gpt::Entry], ss: u64) -> Result<V
+ 
+ fn cmd_clone(src_no: u32, dst_no: u32, o: Opts) -> Result<(), String> {
+     let Opts { apply, vss, verify, grow_c, decrypt, ref expected_device, .. } = o;
++    confirm::expect_device(expected_device.clone());
++    confirm::expect_source(o.expected_source.clone());
+     if src_no == dst_no {
+         return Err("source and target are the same disk".into());
+     }
+diff --git a/src/clone_identity_tests.rs b/src/clone_identity_tests.rs
+new file mode 100644
+index 0000000..cf17b67
+--- /dev/null
++++ b/src/clone_identity_tests.rs
+@@ -0,0 +1,95 @@
++//! `ssdclone clone` writes only to the disk of `--expect-device` and reads only the disk of
++//! `--expect-source`; see identity_tests.rs for the method.
++
++use crate::win::fake::{self, FakeDisk, FakePart};
++use partmove::confirm::{self, ExpectedDevice};
++use partmove::guid::{self, Guid};
++
++const MIB: u64 = 1 << 20;
++
++fn world() -> Vec<(u32, FakeDisk)> {
++    let mut src = FakeDisk {
++        ss: 512,
++        size: 64 * MIB,
++        serial: "SRC".into(),
++        guid: Some(Guid([1; 16])),
++        parts: vec![FakePart {
++            number: 1,
++            start: MIB,
++            length: 8 * MIB,
++            ptype: guid::BASIC_DATA,
++            id: Guid([2; 16]),
++            attrs: 0,
++            letter: None,
++            label: String::new(),
++        }],
++        bytes: (0..64 * MIB).map(|i| (i % 249) as u8).collect(),
++    };
++    src.write_gpt();
++    let dst = FakeDisk {
++        ss: 512,
++        size: 80 * MIB,
++        serial: "DST".into(),
++        guid: Some(Guid([3; 16])),
++        parts: vec![],
++        bytes: vec![0; (80 * MIB) as usize],
++    };
++    vec![(3, src), (4, dst)]
++}
++
++fn clone(dst: Option<String>, src: Option<String>) -> Result<(), String> {
++    let parse = |e: Option<String>| e.map(|e| ExpectedDevice::parse(&e).unwrap());
++    crate::cmd_clone(
++        3,
++        4,
++        crate::Opts {
++            apply: true,
++            vss: true,
++            verify: true,
++            strict: false,
++            grow_c: false,
++            decrypt: false,
++            expected_device: parse(dst),
++            expected_source: parse(src),
++        },
++    )
++}
++
++#[test]
++fn a_clone_writes_only_to_the_expected_disk() {
++    let log = std::env::temp_dir().join(format!("ssdclone-identity-{}.log", std::process::id()));
++    confirm::init(["--json", "--yes", "--log", &log.display().to_string()].map(String::from).to_vec()).unwrap();
++    fake::reset(world());
++    let (src, dst) = (fake::expectation(3), fake::expectation(4));
++
++    assert!(clone(None, Some(src.clone())).unwrap_err().contains("requires --expect-device"));
++    assert!(fake::writes().is_empty());
++
++    // the control: everything is copied and the table is written (the table of the fake disk
++    // does not follow raw writes, so only the bytes count)
++    fake::reset(world());
++    clone(Some(dst.clone()), Some(src.clone())).unwrap();
++    let checks = fake::identities_before_first_write();
++    assert!(checks >= 3, "source, target and the write handle, got {checks}");
++
++    type Change = fn(&mut FakeDisk);
++    let changes: &[(&str, Change)] = &[
++        ("size", |d| d.size += MIB),
++        ("serial", |d| d.serial = "X".into()),
++        ("disk GUID", |d| d.guid = Some(Guid([9; 16]))),
++    ];
++    for (what, change) in changes {
++        for k in 0..checks {
++            fake::reset(world());
++            fake::swap_after(k, 4, Box::new(change));
++            assert!(clone(Some(dst.clone()), Some(src.clone())).is_err(), "target {what} after {k} of {checks}");
++            assert!(fake::writes().is_empty(), "target {what} after {k} of {checks}: {:?}", fake::writes());
++        }
++        fake::reset(world());
++        fake::swap_after(0, 3, Box::new(change));
++        let e = clone(Some(dst.clone()), Some(src.clone())).unwrap_err();
++        assert!(e.contains("source"), "source {what}: {e}");
++        assert!(fake::writes().is_empty(), "source {what}: {:?}", fake::writes());
++    }
++    let _ = std::fs::remove_file(log);
++}
+diff --git a/src/confirm.rs b/src/confirm.rs
+index 2965cb4..f183105 100644
+--- a/src/confirm.rs
++++ b/src/confirm.rs
+@@ -7,7 +7,7 @@ use crate::runlog;
+ use crate::guid::Guid;
+ use std::io::{IsTerminal, Write};
+ use std::path::PathBuf;
+-use std::sync::OnceLock;
++use std::sync::{Mutex, OnceLock};
+ 
+ /// `--yes`, `--log <file>` and `--json`, shared by both CLIs.
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
+@@ -200,6 +200,92 @@ impl ExpectedDevice {
+     }
+ }
+ 
++impl ExpectedDevice {
++    /// The device alone: after the first write of a run the partition table is expected to
++    /// differ from the plan, but the disk behind the number must still be the same one.
++    pub fn same_device(&self, actual: &DiskIdentity) -> Result<(), String> {
++        let mut now = Self::from_identity(actual);
++        now.parts.clone_from(&self.parts);
++        if self.disk_guid.is_none() {
++            now.disk_guid = None; // the run itself may have given the disk its first GPT
++        }
++        if self.size != now.size || self.serial.trim() != now.serial.trim() || self.disk_guid != now.disk_guid {
++            return Err("the target disk was replaced during the run; stopping".into());
++        }
++        Ok(())
++    }
++}
++
++/// What this run may write to. `--expect-device` fills `expected` before the plan; `gate`
++/// fills `approved` with the disk it let through; every write handle is compared with that.
++struct Guard {
++    expected: Option<ExpectedDevice>,
++    expected_source: Option<ExpectedDevice>,
++    /// `resume`: the journal names the disk GUID and the partition GUID instead
++    journal: bool,
++    approved: Option<(u32, ExpectedDevice)>,
++    /// the first write went out: from here on the table differs from the plan
++    started: bool,
++}
++
++static GUARD: Mutex<Guard> =
++    Mutex::new(Guard { expected: None, expected_source: None, journal: false, approved: None, started: false });
++
++fn guard() -> std::sync::MutexGuard<'static, Guard> {
++    GUARD.lock().unwrap_or_else(|e| e.into_inner())
++}
++
++/// Start a run: remember `--expect-device` and forget everything about an earlier one.
++pub fn expect_device(expected: Option<ExpectedDevice>) {
++    *guard() = Guard { expected, expected_source: None, journal: false, approved: None, started: false };
++}
++
++/// `--expect-source` (ssdclone): the disk the clone must read from.
++pub fn expect_source(expected: Option<ExpectedDevice>) {
++    guard().expected_source = expected;
++}
++
++/// `resume` proves its disk through the journal (the engines compare the disk GUID and the
++/// partition GUID before they write), so it may run without `--expect-device`.
++pub fn bound_to_journal() {
++    guard().journal = true;
++}
++
++/// The rule of `gate`: an unattended run (`--json --apply`) must say which disk it expects,
++/// and an expectation that was given must hold, whoever gave it.
++pub fn check_expected(
++    unattended: bool,
++    journal: bool,
++    expected: Option<&ExpectedDevice>,
++    target: &DiskIdentity,
++) -> Result<(), String> {
++    match expected {
++        Some(e) => e.matches(target).map_err(|e| format!("{e}; nothing was written")),
++        None if unattended && !journal => {
++            Err("--json with --apply requires --expect-device (the disk of the confirmed plan); nothing was written".into())
++        }
++        None => Ok(()),
++    }
++}
++
++/// Compare the disk that is about to be written with the one `gate` let through. win.rs calls
++/// it on each write handle: when it opens, and again right before its first write (`writing`).
++/// Before the first write of the run the whole table must match, afterwards the device.
++pub fn prove(number: u32, writing: bool, actual: impl FnOnce() -> DiskIdentity) -> Result<(), String> {
++    let mut g = guard();
++    let Some((n, approved)) = &g.approved else {
++        // a handle opened for the plan (wipe, clone); a write needs the gate first
++        return if writing && crate::json::enabled() { Err("internal: a write before the confirmation; refused".into()) } else { Ok(()) };
++    };
++    if *n != number {
++        return Err(format!("disk {number} is not the confirmed disk {n}; nothing was written to it"));
++    }
++    let now = actual();
++    if g.started { approved.same_device(&now)? } else { approved.matches(&now)? }
++    g.started |= writing;
++    Ok(())
++}
++
+ const GB: u64 = 1_000_000_000;
+ const MB: u64 = 1_000_000;
+ 
+@@ -363,11 +449,19 @@ pub fn gate(tool: &str, disks: &[(&str, &DiskIdentity)], plan: &[String]) -> Res
+     if crate::json::enabled() && !args.yes {
+         return Err("--json with --apply requires --yes (the GUI does the confirmation); nothing was written".into());
+     }
++    let &(role, target) = disks.last().ok_or("no target disk")?;
++    {
++        let g = guard();
++        check_expected(crate::json::enabled(), g.journal, g.expected.as_ref(), target)?;
++        if let Some(e) = &g.expected_source {
++            let (_, source) = disks.iter().find(|(r, _)| *r == "source").ok_or("no source disk")?;
++            e.matches(source).map_err(|e| format!("source: {}; nothing was written", e.replace("target", "source")))?;
++        }
++    }
+     let path = args.log.clone().unwrap_or_else(|| runlog::default_path(tool));
+     let argv: Vec<String> = std::env::args().collect();
+     runlog::begin(&path, &runlog::start_record(tool, env!("CARGO_PKG_VERSION"), &argv, disks, plan))?;
+     crate::json::info(&format!("run log: {}", path.display()));
+-    let &(role, target) = disks.last().ok_or("no target disk")?;
+     let interactive = std::io::stdin().is_terminal();
+     if interactive && !args.yes && !std::io::stdout().is_terminal() {
+         // stdout is redirected: make sure the identity is on screen next to the prompt
+@@ -375,6 +469,9 @@ pub fn gate(tool: &str, disks: &[(&str, &DiskIdentity)], plan: &[String]) -> Res
+     }
+     let how = confirm(target, args.yes, interactive, read_console_line)?;
+     runlog::note(&[format!("confirmed: {how}")]);
++    let mut g = guard();
++    g.approved = Some((target.number, ExpectedDevice::from_identity(target)));
++    g.started = false;
+     Ok(())
+ }
+ 
+diff --git a/src/fake.rs b/src/fake.rs
+new file mode 100644
+index 0000000..1742e1f
+--- /dev/null
++++ b/src/fake.rs
+@@ -0,0 +1,343 @@
++//! The disks of the tests. In a test build every open of a `PhysicalDrive`, every volume
++//! function and every PowerShell call of win.rs ends here, so a test can run a whole command
++//! (`cmd_delete`, `cmd_restore`, ...) and count what it would have written. Nothing here can
++//! reach a real disk: a number that no test made does not exist.
++
++use super::*;
++use partmove::confirm::ExpectedDevice;
++use std::collections::BTreeMap;
++use windows_sys::Win32::System::Ioctl::{IOCTL_STORAGE_QUERY_PROPERTY, PARTITION_STYLE_RAW};
++
++/// The disk of the running Windows in the tests. It cannot be opened.
++pub const SYSTEM: u32 = 61;
++/// Fake handles: no real handle has this value (they are small multiples of four).
++const TAG: usize = 0x5AFE_0000;
++
++#[derive(Clone)]
++pub struct FakePart {
++    pub number: u32,
++    pub start: u64,
++    pub length: u64,
++    pub ptype: Guid,
++    pub id: Guid,
++    pub attrs: u64,
++    pub letter: Option<String>,
++    pub label: String,
++}
++
++#[derive(Clone)]
++pub struct FakeDisk {
++    pub ss: u32,
++    pub size: u64,
++    pub serial: String,
++    /// None: no partition table
++    pub guid: Option<Guid>,
++    pub parts: Vec<FakePart>,
++    pub bytes: Vec<u8>,
++}
++
++impl FakeDisk {
++    /// Put the table into the raw sectors too, for the commands that read the GPT themselves.
++    pub fn write_gpt(&mut self) {
++        use partmove::gpt::{self, Entry, Header};
++        let (ss, lbas) = (self.ss as u64, self.size / self.ss as u64);
++        let mut raw = vec![0u8; 128 * 128];
++        for p in &self.parts {
++            let i = p.number - 1;
++            let e = Entry { index: i, ptype: p.ptype, id: p.id, first_lba: p.start / ss, last_lba: (p.start + p.length) / ss - 1, attrs: p.attrs };
++            e.write_into(&mut raw[i as usize * 128..][..128]);
++        }
++        let h = Header {
++            my_lba: 1,
++            alt_lba: lbas - 1,
++            first_usable: 34,
++            last_usable: lbas - 34,
++            disk_guid: self.guid.unwrap(),
++            entries_lba: 2,
++            num_entries: 128,
++            entry_size: 128,
++            entries_crc: gpt::crc32(&raw),
++        };
++        for (off, data) in gpt::build_target(&h, &raw, ss, lbas).unwrap() {
++            self.bytes[off as usize..off as usize + data.len()].copy_from_slice(&data);
++        }
++    }
++}
++
++type Change = Box<dyn FnOnce(&mut FakeDisk)>;
++
++#[derive(Default)]
++struct World {
++    on: bool,
++    disks: BTreeMap<u32, FakeDisk>,
++    /// everything that changed something, in order
++    writes: Vec<String>,
++    /// how often a disk was identified (each identity reads the device property once), and how
++    /// often before the first write
++    identities: u64,
++    before_first_write: Option<u64>,
++    /// swap `disk` after this many identities
++    swap: Option<(u64, u32, Change)>,
++}
++
++thread_local! {
++    static WORLD: RefCell<World> = RefCell::new(World::default());
++}
++
++/// Volume functions are answered here for a thread that made a world.
++pub fn on() -> bool {
++    WORLD.with(|w| w.borrow().on)
++}
++
++pub fn reset(disks: Vec<(u32, FakeDisk)>) {
++    WORLD.with(|w| *w.borrow_mut() = World { on: true, disks: disks.into_iter().collect(), ..World::default() });
++}
++
++pub fn swap_after(identities: u64, disk: u32, change: Change) {
++    WORLD.with(|w| w.borrow_mut().swap = Some((identities, disk, change)));
++}
++
++pub fn change(disk: u32, f: impl FnOnce(&mut FakeDisk)) {
++    WORLD.with(|w| f(w.borrow_mut().disks.get_mut(&disk).unwrap()));
++}
++
++pub fn writes() -> Vec<String> {
++    WORLD.with(|w| w.borrow().writes.clone())
++}
++
++pub fn identities_before_first_write() -> u64 {
++    WORLD.with(|w| w.borrow().before_first_write.unwrap_or(0))
++}
++
++fn wrote(w: &mut World, what: String) {
++    w.before_first_write.get_or_insert(w.identities);
++    w.writes.push(what);
++}
++
++/// `--expect-device` for a disk as it is now.
++pub fn expectation(disk: u32) -> String {
++    let id = Disk::open(disk, false).unwrap().identity();
++    let e = ExpectedDevice::from_identity(&id);
++    let parts: Vec<String> = e
++        .parts
++        .iter()
++        .map(|p| format!("{},{},{},{}", p.number, p.start, p.length, p.id.map_or("-".into(), |g| g.to_string())))
++        .collect();
++    format!(
++        "v2:{}:{}:{}:{}",
++        e.size,
++        e.serial.bytes().map(|b| format!("{b:02x}")).collect::<String>(),
++        e.disk_guid.map_or("-".into(), |g| g.to_string()),
++        if parts.is_empty() { "-".into() } else { parts.join(";") }
++    )
++}
++
++pub fn number(h: HANDLE) -> Option<u32> {
++    let v = h as usize;
++    (v & !0xFFFF == TAG).then_some((v & 0xFFFF) as u32)
++}
++
++pub fn open(path: &str) -> Option<Result<Handle, String>> {
++    let n = path.strip_prefix(r"\\.\PhysicalDrive")?.parse::<u32>().ok()?;
++    Some(WORLD.with(|w| {
++        if w.borrow().disks.contains_key(&n) {
++            Ok(Handle((TAG | n as usize) as HANDLE))
++        } else {
++            Err(format!("open {path} failed (Win32 error {ERROR_FILE_NOT_FOUND})"))
++        }
++    }))
++}
++
++fn put<T: Copy>(out: &mut [u8], off: usize, v: T) {
++    let n = std::mem::size_of::<T>();
++    assert!(off + n <= out.len());
++    unsafe { std::ptr::write_unaligned(out.as_mut_ptr().add(off) as *mut T, v) };
++}
++
++pub fn ioctl(n: u32, code: u32, input: &[u8], out: &mut [u8]) -> Result<usize, String> {
++    WORLD.with(|w| {
++        let w = &mut *w.borrow_mut();
++        if code == IOCTL_STORAGE_QUERY_PROPERTY && input[..4] == [0; 4] {
++            if w.swap.as_ref().is_some_and(|s| s.0 == w.identities) {
++                let (_, disk, change) = w.swap.take().unwrap();
++                change(w.disks.get_mut(&disk).unwrap());
++            }
++            w.identities += 1;
++        }
++        let d = w.disks.get_mut(&n).ok_or("the fake disk is gone")?;
++        match code {
++            IOCTL_DISK_GET_DRIVE_GEOMETRY_EX => {
++                let mut g: DISK_GEOMETRY_EX = unsafe { std::mem::zeroed() };
++                g.Geometry.BytesPerSector = d.ss;
++                g.DiskSize = d.size as i64;
++                put(out, 0, g);
++                Ok(std::mem::size_of::<DISK_GEOMETRY_EX>())
++            }
++            IOCTL_STORAGE_QUERY_PROPERTY if input[..4] == [0; 4] => {
++                // STORAGE_DEVICE_DESCRIPTOR: product at 40, serial at 80
++                let len = 80 + d.serial.len() + 1;
++                out[..len].fill(0);
++                put(out, 0, 40u32);
++                put(out, 4, len as u32);
++                put(out, 16, 40u32);
++                put(out, 24, if d.serial.is_empty() { 0u32 } else { 80 });
++                put(out, 28, 7u32);
++                out[40..49].copy_from_slice(b"Fake disk");
++                out[80..80 + d.serial.len()].copy_from_slice(d.serial.as_bytes());
++                Ok(len)
++            }
++            IOCTL_DISK_GET_DRIVE_LAYOUT_EX => {
++                let gpt = d.guid.is_some();
++                put(out, 0, if gpt { PARTITION_STYLE_GPT } else { PARTITION_STYLE_RAW } as u32);
++                put(out, 4, d.parts.len() as u32);
++                let mut h: DRIVE_LAYOUT_INFORMATION_GPT = unsafe { std::mem::zeroed() };
++                if let Some(g) = d.guid {
++                    h.DiskId = guid_to_win(g);
++                    h.StartingUsableOffset = 34 * d.ss as i64;
++                    h.UsableLength = d.size as i64 - 68 * d.ss as i64;
++                    h.MaxPartitionCount = 128;
++                }
++                put(out, 8, h);
++                for (i, p) in d.parts.iter().enumerate() {
++                    let mut e: PARTITION_INFORMATION_EX = unsafe { std::mem::zeroed() };
++                    e.PartitionStyle = PARTITION_STYLE_GPT;
++                    e.StartingOffset = p.start as i64;
++                    e.PartitionLength = p.length as i64;
++                    e.PartitionNumber = p.number;
++                    e.Anonymous.Gpt.PartitionType = guid_to_win(p.ptype);
++                    e.Anonymous.Gpt.PartitionId = guid_to_win(p.id);
++                    e.Anonymous.Gpt.Attributes = p.attrs;
++                    put(out, HEAD + i * ENTRY, e);
++                }
++                Ok(HEAD + d.parts.len() * ENTRY)
++            }
++            IOCTL_DISK_SET_DRIVE_LAYOUT_EX => {
++                let count = u32::from_le_bytes(input[4..8].try_into().unwrap()) as usize;
++                let old = std::mem::take(&mut d.parts);
++                for i in 0..count {
++                    let e = unsafe { std::ptr::read_unaligned(input[HEAD + i * ENTRY..].as_ptr() as *const PARTITION_INFORMATION_EX) };
++                    if e.PartitionLength == 0 {
++                        continue;
++                    }
++                    let id = guid_from_win(unsafe { &e.Anonymous.Gpt.PartitionId });
++                    let was = old.iter().find(|p| p.id == id);
++                    d.parts.push(FakePart {
++                        number: e.PartitionNumber,
++                        start: e.StartingOffset as u64,
++                        length: e.PartitionLength as u64,
++                        ptype: guid_from_win(unsafe { &e.Anonymous.Gpt.PartitionType }),
++                        id,
++                        attrs: unsafe { e.Anonymous.Gpt.Attributes },
++                        letter: was.and_then(|p| p.letter.clone()),
++                        label: was.map(|p| p.label.clone()).unwrap_or_default(),
++                    });
++                }
++                wrote(w, format!("table of disk {n}"));
++                Ok(0)
++            }
++            IOCTL_DISK_UPDATE_PROPERTIES => Ok(0),
++            _ => Err(format!("ioctl {code:#x} failed (Win32 error {ERROR_INVALID_FUNCTION})")),
++        }
++    })
++}
++
++pub fn read(n: u32, off: u64, buf: &mut [u8]) -> Result<(), String> {
++    WORLD.with(|w| {
++        let w = w.borrow();
++        let d = w.disks.get(&n).ok_or("the fake disk is gone")?;
++        let at = off as usize;
++        buf.copy_from_slice(d.bytes.get(at..at + buf.len()).ok_or("read past the end")?);
++        Ok(())
++    })
++}
++
++pub fn write(n: u32, off: u64, buf: &[u8]) -> Result<(), String> {
++    WORLD.with(|w| {
++        let w = &mut *w.borrow_mut();
++        let d = w.disks.get_mut(&n).ok_or("the fake disk is gone")?;
++        let at = off as usize;
++        d.bytes.get_mut(at..at + buf.len()).ok_or("write past the end")?.copy_from_slice(buf);
++        wrote(w, format!("{} bytes at {off} of disk {n}", buf.len()));
++        Ok(())
++    })
++}
++
++fn dev_of(id: &Guid) -> String {
++    format!(r"\\?\Volume{{{id}}}")
++}
++
++pub fn volumes() -> Vec<Volume> {
++    WORLD.with(|w| {
++        let w = w.borrow();
++        w.disks
++            .iter()
++            .flat_map(|(n, d)| d.parts.iter().map(|p| Volume { dev: dev_of(&p.id), extents: vec![(*n, p.start, p.length)] }))
++            .collect()
++    })
++}
++
++fn part<T>(dev: &str, f: impl FnOnce(&mut FakePart) -> T) -> Option<T> {
++    WORLD.with(|w| {
++        let w = &mut *w.borrow_mut();
++        w.disks.values_mut().flat_map(|d| d.parts.iter_mut()).find(|p| dev.trim_end_matches('\\') == dev_of(&p.id)).map(f)
++    })
++}
++
++pub fn letters(dev: &str) -> Vec<String> {
++    part(dev, |p| p.letter.clone().into_iter().collect()).unwrap_or_default()
++}
++
++pub fn info(dev: &str) -> Option<(String, String)> {
++    part(dev, |p| (p.label.clone(), "NTFS".to_string()))
++}
++
++fn log(what: String) {
++    WORLD.with(|w| wrote(&mut w.borrow_mut(), what));
++}
++
++pub fn mount(dev: &str, letter: Option<&str>) -> Result<(), String> {
++    log(format!("letter of {dev}"));
++    part(dev, |p| p.letter = letter.map(str::to_string)).ok_or("no such volume".into())
++}
++
++pub fn unmount(letter: &str) -> Result<(), String> {
++    let dev = volumes().into_iter().map(|v| v.dev).find(|d| letters(d).iter().any(|l| l == letter));
++    mount(&dev.ok_or("no such letter")?, None)
++}
++
++pub fn label(dev: &str, text: &str) -> Result<(), String> {
++    log(format!("label of {dev}"));
++    part(dev, |p| p.label = text.to_string()).ok_or("no such volume".into())
++}
++
++pub fn format(root: &str) -> Result<(), String> {
++    log(format!("format {root}"));
++    Ok(())
++}
++
++/// Resize-Partition as win.rs writes it, and the two queries; anything else is an error.
++pub fn powershell(script: &str) -> Result<String, String> {
++    let num = |key: &str| -> Option<u64> {
++        let rest = &script[script.find(key)? + key.len()..];
++        rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
++    };
++    if script.contains("Get-PartitionSupportedSize") {
++        return Ok(format!("{} {}", 1u64 << 20, 60u64 << 20));
++    }
++    if script.contains("IsSystem") {
++        return Ok("False False".into());
++    }
++    let (Some(disk), Some(pnum), Some(size)) = (num("-DiskNumber "), num("-PartitionNumber "), num("-Size ")) else {
++        return Err(format!("the tests do not run PowerShell: {script}"));
++    };
++    WORLD.with(|w| {
++        let w = &mut *w.borrow_mut();
++        let p = w.disks.get_mut(&(disk as u32)).and_then(|d| d.parts.iter_mut().find(|p| p.number == pnum as u32)).ok_or("no such partition")?;
++        if !script.contains(&format!("$p.Guid -ne '{{{}}}'", p.id)) {
++            return Err("not the partition of the plan".into());
++        }
++        p.length = size;
++        wrote(w, format!("resize of partition {pnum} of disk {disk} to {size}"));
++        Ok(String::new())
++    })
++}
+diff --git a/src/fmt.rs b/src/fmt.rs
+index f2267b5..1c34deb 100644
+--- a/src/fmt.rs
++++ b/src/fmt.rs
+@@ -118,6 +118,10 @@ pub fn format(
+         ok @ ("NTFS" | "FAT32" | "EXFAT") => ok.to_string(),
+         _ => return Err(format!("unsupported file system {fs:?}")),
+     };
++    #[cfg(test)]
++    if crate::win::fake::on() {
++        return crate::win::fake::format(root);
++    }
+     let root = wide(&format!("{}\\", root.trim_end_matches('\\')));
+     let fsn = wide(&fs);
+     let lab = label.map(wide);
+diff --git a/src/identity_tests.rs b/src/identity_tests.rs
+new file mode 100644
+index 0000000..7b1b397
+--- /dev/null
++++ b/src/identity_tests.rs
+@@ -0,0 +1,314 @@
++//! No command writes to a disk that is not the one of `--expect-device`. Each case runs a whole
++//! command against the fake disks of fake.rs. The control run must write; then the disk changes
++//! before the start, and after each identity check of the run up to its first write, and every
++//! one of these runs must end with an error and without a single write.
++
++use crate::win::fake::{self, FakeDisk, FakePart};
++use partmove::guid::{self, Guid};
++use partmove::confirm;
++use std::path::PathBuf;
++use std::sync::{Mutex, MutexGuard, OnceLock};
++
++const MIB: u64 = 1 << 20;
++const DISK: u32 = 7;
++const OTHER: u32 = 8;
++
++fn data(number: u32, start: u64, length: u64, tag: u8) -> FakePart {
++    FakePart {
++        number,
++        start: start * MIB,
++        length: length * MIB,
++        ptype: guid::BASIC_DATA,
++        id: Guid([tag; 16]),
++        attrs: 0,
++        letter: Some(format!("{}:", (b'P' + number as u8) as char)),
++        label: "OLD".into(),
++    }
++}
++
++/// #1 at 1..17 MiB, #2 at 17..33 MiB, then free space.
++fn disk(serial: &str, tag: u8) -> FakeDisk {
++    let mut bytes = vec![0u8; (64 * MIB) as usize];
++    for (i, b) in bytes.iter_mut().enumerate().skip(MIB as usize).step_by(4099) {
++        *b = (i / 7) as u8;
++    }
++    FakeDisk {
++        ss: 512,
++        size: 64 * MIB,
++        serial: serial.into(),
++        guid: Some(Guid([tag; 16])),
++        parts: vec![data(1, 1, 16, tag + 1), data(2, 17, 16, tag + 2)],
++        bytes,
++    }
++}
++
++fn world() -> Vec<(u32, FakeDisk)> {
++    vec![(DISK, disk("SN-7", 0x10)), (OTHER, disk("SN-8", 0x20))]
++}
++
++fn scratch() -> &'static PathBuf {
++    static DIR: OnceLock<PathBuf> = OnceLock::new();
++    DIR.get_or_init(|| {
++        let d = std::env::temp_dir().join(format!("partmove-identity-{}", std::process::id()));
++        std::fs::create_dir_all(&d).unwrap();
++        d
++    })
++}
++
++/// The commands share the state of the run (confirm.rs, json.rs), so one test runs at a time.
++fn lock() -> MutexGuard<'static, ()> {
++    static LOCK: Mutex<()> = Mutex::new(());
++    let g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
++    let log = scratch().join("run.log").display().to_string();
++    confirm::init(["--json", "--yes", "--log", &log].map(String::from).to_vec()).unwrap();
++    g
++}
++
++fn journal() -> String {
++    scratch().join("partmove.journal").display().to_string()
++}
++
++type Change = fn(&mut FakeDisk);
++const CHANGES: &[(&str, Change)] = &[
++    ("size", |d| d.size += MIB),
++    ("serial", |d| d.serial = "SN-X".into()),
++    ("disk GUID", |d| d.guid = Some(Guid([0xEE; 16]))),
++    ("partition GUID", |d| d.parts[0].id = Guid([0xDD; 16])),
++    ("partition start", |d| d.parts[1].start += MIB),
++    ("partition length", |d| d.parts[1].length -= MIB),
++    ("a partition less", |d| { d.parts.pop(); }),
++    ("a partition more", |d| d.parts.push(data(3, 40, 4, 0x77))),
++];
++
++type Cmd = fn(&[String]) -> Result<(), String>;
++
++fn run(cmd: Cmd, args: &[&str], expect: Option<&str>) -> Result<(), String> {
++    let mut a: Vec<String> = args.iter().map(|s| s.to_string()).collect();
++    a.push("--apply".into());
++    if let Some(e) = expect {
++        a.extend(["--expect-device".into(), e.into()]);
++    }
++    let _ = std::fs::remove_file(journal());
++    cmd(&a)
++}
++
++fn case(name: &str, cmd: Cmd, args: &[&str], world: fn() -> Vec<(u32, FakeDisk)>) {
++    let _g = lock();
++    fake::reset(world());
++    let expect = fake::expectation(DISK);
++
++    // without --expect-device nothing is written
++    fake::reset(world());
++    let e = run(cmd, args, None).unwrap_err();
++    assert!(e.contains("requires --expect-device"), "{name}: {e}");
++    assert!(fake::writes().is_empty(), "{name} without --expect-device: {:?}", fake::writes());
++
++    // the control: with the right disk the command writes
++    fake::reset(world());
++    let r = run(cmd, args, Some(&expect));
++    // convert writes raw sectors, which the table of the fake disk does not follow: its read-back fails
++    assert!(r.is_ok() || name == "convert", "{name}, control: {r:?} ({:?})", fake::writes());
++    assert!(!fake::writes().is_empty(), "{name}: the control wrote nothing");
++    let checks = fake::identities_before_first_write();
++    assert!(checks >= 2, "{name}: {checks} identity checks before the first write, want the plan and the write");
++
++    for (what, change) in CHANGES {
++        for k in 0..checks {
++            fake::reset(world());
++            fake::swap_after(k, DISK, Box::new(change));
++            let r = run(cmd, args, Some(&expect));
++            assert!(r.is_err(), "{name}: {what} after {k} of {checks} checks went through");
++            assert!(fake::writes().is_empty(), "{name}: {what} after {k} of {checks} checks wrote {:?}", fake::writes());
++        }
++    }
++}
++
++#[test]
++fn create() {
++    case("create", crate::cmd_create, &["7", "--size", "8M", "--label", "NEW", "--letter", "Z"], world);
++}
++#[test]
++fn delete() {
++    case("delete", crate::cmd_delete, &["7", "2"], world);
++}
++#[test]
++fn format() {
++    case("format", crate::cmd_format, &["7", "1", "--fs", "ntfs", "--label", "NEW"], world);
++}
++#[test]
++fn resize() {
++    case("resize", crate::cmd_resize, &["7", "2", "--size", "24M", "--journal", &journal()], world);
++}
++#[test]
++fn label() {
++    case("label", crate::cmd_label, &["7", "1", "NEW", "--journal", &journal()], world);
++}
++#[test]
++fn letter() {
++    case("letter", crate::cmd_letter, &["7", "1", "--set", "Z", "--journal", &journal()], world);
++    case("letter --remove", crate::cmd_letter, &["7", "1", "--remove", "--journal", &journal()], world);
++}
++#[test]
++fn set_type() {
++    case("set-type", crate::cmd_set_type, &["7", "1", "--type", "recovery", "--journal", &journal()], world);
++}
++#[test]
++fn set_attr() {
++    case("set-attr", crate::cmd_set_attr, &["7", "1", "--hidden", "on", "--journal", &journal()], world);
++}
++#[test]
++fn moves() {
++    case("move", crate::cmd_move, &["7", "2", "--to", "40M", "--journal", &journal()], world);
++}
++#[test]
++fn allocate() {
++    case("allocate", crate::cmd_allocate, &["7", "--from", "2", "--to", "1", "--size", "4M", "--journal", &journal()], world);
++}
++#[test]
++fn wipe() {
++    case("wipe of a partition", crate::cmd_wipe, &["7", "2"], world);
++    case("wipe of a disk", crate::cmd_wipe, &["7"], world);
++}
++#[test]
++fn convert() {
++    fn raw() -> Vec<(u32, FakeDisk)> {
++        let mut w = world();
++        w[0].1.write_gpt();
++        w
++    }
++    case("convert", crate::cmd_convert, &["7", "--to", "mbr"], raw);
++}
++
++/// A version-1 image of a 16 MiB partition with one extent of 1 MiB.
++fn image() -> String {
++    use partmove::image::{self, ExtentEnt, Head};
++    let head = Head {
++        version: 1,
++        compressed: false,
++        incremental: false,
++        sector_size: 512,
++        bps: 0,
++        cluster: 0,
++        total_sectors: 0,
++        disk_guid: Guid([0x31; 16]),
++        part_guid: Guid([0x32; 16]),
++        ptype: guid::BASIC_DATA,
++        attrs: 0,
++        part_length: 16 * MIB,
++        data_bytes: MIB,
++    };
++    let mut b = image::head_bytes(&head, 1);
++    b.extend(image::table_bytes(&[ExtentEnt { off: 4 * MIB, len: MIB, stored: MIB }]));
++    b.extend((0..MIB).map(|i| (i % 251) as u8));
++    let mut h = partmove::preos::Sha256::default();
++    h.update(&b);
++    b.extend(h.finish());
++    let file = scratch().join("part.pmimg");
++    std::fs::write(&file, b).unwrap();
++    file.display().to_string()
++}
++
++#[test]
++fn restore() {
++    let file = image();
++    case("restore to a new partition", crate::cmd_restore, &[&file, "7", "--new"], world);
++    case("restore over a partition", crate::cmd_restore, &[&file, "7", "--part", "2"], world);
++}
++
++#[test]
++fn copy() {
++    case("copy", crate::cmd_copy, &["8", "1", "7", "--no-vss"], world);
++}
++
++#[test]
++fn backup_proves_its_source() {
++    let _g = lock();
++    let file = scratch().join("source.pmimg").display().to_string();
++    // an NTFS boot sector: the checks of the plan must pass, or the run ends before the gate
++    let world = || {
++        let mut w = world();
++        let boot = &mut w[0].1.bytes[MIB as usize..][..512];
++        boot[3..11].copy_from_slice(b"NTFS    ");
++        boot[11..13].copy_from_slice(&512u16.to_le_bytes());
++        boot[13] = 8;
++        boot[40..48].copy_from_slice(&(16 * MIB / 512 - 1).to_le_bytes());
++        boot[510..512].copy_from_slice(&[0x55, 0xAA]);
++        w
++    };
++    fake::reset(world());
++    let expect = fake::expectation(DISK);
++    assert!(run(crate::cmd_backup, &["7", "1", "--to", &file], None).unwrap_err().contains("requires --expect-device"));
++    for (what, change) in CHANGES {
++        fake::reset(world());
++        fake::swap_after(0, DISK, Box::new(change));
++        let e = run(crate::cmd_backup, &["7", "1", "--to", &file], Some(&expect)).unwrap_err();
++        assert!(e.contains("changed since the plan"), "{what}: {e}");
++        assert!(!std::path::Path::new(&file).exists(), "{what}");
++    }
++}
++
++/// A stopped move or allocate continues without `--expect-device`: the journal names the disk
++/// GUID and the partition GUID. Another disk behind the number gets nothing.
++#[test]
++fn resume_is_bound_to_its_journal() {
++    let _g = lock();
++    let j = journal();
++    let bad: &[(&str, Change)] = &[
++        ("disk GUID", |d| d.guid = Some(Guid([0xEE; 16]))),
++        ("partition GUID", |d| d.parts[1].id = Guid([0xDD; 16])),
++        ("partition start", |d| d.parts[1].start += MIB),
++        ("partition type", |d| d.parts[1].ptype = guid::RECOVERY),
++        ("another disk", |d| *d = disk("SN-Y", 0x50)),
++    ];
++    let starts: &[(&str, Cmd, &[&str], &str)] = &[
++        ("move", crate::cmd_move, &["7", "2", "--to", "40M", "--journal", &j], "--crash-after"),
++        ("allocate", crate::cmd_allocate, &["7", "--from", "2", "--to", "1", "--size", "4M", "--journal", &j], "--crash-chunks"),
++    ];
++    for (name, cmd, args, crash) in starts {
++        let mut a = args.to_vec();
++        a.extend([*crash, "1"]);
++        let stop = || {
++            fake::reset(world());
++            let expect = fake::expectation(DISK);
++            let e = run(*cmd, &a, Some(&expect)).unwrap_err();
++            assert_eq!(e, partmove::engine::SIMULATED_CRASH, "{name}");
++            fake::writes().len()
++        };
++        let resume = |expect: Option<String>| {
++            let mut r = vec!["--journal".to_string(), j.clone(), "--apply".into()];
++            if let Some(e) = expect {
++                r.extend(["--expect-device".into(), e]);
++            }
++            crate::cmd_resume(&r)
++        };
++        for (what, change) in bad {
++            let before = stop();
++            fake::change(DISK, change);
++            resume(None).expect_err(what);
++            assert_eq!(fake::writes().len(), before, "{name}, {what}: {:?}", fake::writes());
++        }
++        // an expectation that was given is compared for a resume too
++        let before = stop();
++        let e = fake::expectation(OTHER);
++        resume(Some(e)).unwrap_err();
++        assert_eq!(fake::writes().len(), before, "{name}");
++        // and the right disk finishes
++        let before = stop();
++        let e = fake::expectation(DISK);
++        resume(Some(e)).unwrap();
++        assert!(fake::writes().len() > before, "{name}");
++        stop();
++        resume(None).unwrap();
++        assert!(!std::path::Path::new(&j).exists(), "{name}: the journal is gone after the last step");
++    }
++}
++
++#[test]
++fn a_dry_run_needs_no_expectation_and_writes_nothing() {
++    let _g = lock();
++    fake::reset(world());
++    for (cmd, args) in [(crate::cmd_delete as Cmd, vec!["7", "2"]), (crate::cmd_format, vec!["7", "1", "--fs", "exfat"])] {
++        cmd(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
++    }
++    assert!(fake::writes().is_empty());
++}
+diff --git a/src/main.rs b/src/main.rs
+index a912e4f..cc0e3e4 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -13,6 +13,8 @@
+ //! - copy chunk size never exceeds the move distance, so re-copying the chunk that was in flight
+ //!   when interrupted is idempotent; progress is journaled after every chunk (`resume`)
+ 
++#[cfg(test)]
++mod identity_tests;
+ #[cfg(test)]
+ mod preservation_tests;
+ mod fmt;
+@@ -384,12 +386,12 @@ fn parse_opts(args: &[String]) -> Result<(Opts, Vec<(String, String)>), String>
+         }
+         i += 1;
+     }
++    confirm::expect_device(o.expected_device.clone());
+     Ok((o, kv))
+ }
+ 
+-/// JSON apply requests from the GUI carry its dry-run identity.  Older JSON
+-/// callers keep working by comparing this process's plan-time and write-time
+-/// handles; interactive CLI invocations are also protected by `confirm::gate`.
++/// `confirm::gate` compares `--expect-device` for every command and win.rs compares every
++/// write handle. The commands with an own window between the two (wipe, restore) also call this.
+ fn check_expected_device(o: &Opts, planned: &confirm::DiskIdentity, actual: &confirm::DiskIdentity) -> Result<(), String> {
+     if o.apply {
+         match &o.expected_device {
+@@ -1626,7 +1628,7 @@ impl alloc::Ops for HostOps<'_> {
+             // the PreOS path splits the two deliberately.
+             return extend_fs_volume(self.d.number, p.start, new_len, self.d.sector_size as u64);
+         }
+-        win::resize_partition(self.d.number, p.number, new_len)
++        win::resize_partition(self.d.number, p.number, &p.id, new_len)
+     }
+     fn winre(&mut self, enable: bool, num: u32) -> Result<(), String> {
+         win::winre_set(enable, enable.then_some((self.d.number, num)))
+@@ -2234,6 +2236,7 @@ fn cmd_resume(args: &[String]) -> Result<(), String> {
+     if json::enabled() && o.apply && !confirm::yes() {
+         return Err("--json with --apply requires --yes (the GUI does the confirmation); nothing was written".into());
+     }
++    confirm::bound_to_journal();
+     let text = std::fs::read_to_string(&o.journal).map_err(|e| format!("{}: {e}", o.journal.display()))?;
+     if text.starts_with("kind=split") || text.starts_with("kind=merge") {
+         return resume_sm(splitmerge::SmJournal::from_text(&text)?, &o);
+@@ -2320,7 +2323,7 @@ impl splitmerge::Ops for SmHostOps {
+     fn resize(&mut self, part: &guid::Guid, new_len: u64) -> Result<(), String> {
+         let l = self.layout()?;
+         let p = l.find_id(part).ok_or("resize: partition gone")?;
+-        win::resize_partition(self.disk, p.number, new_len)?;
++        win::resize_partition(self.disk, p.number, &p.id, new_len)?;
+         runlog::note(&[format!("resized partition #{} to {new_len} bytes", p.number)]);
+         Ok(())
+     }
+@@ -3362,6 +3365,7 @@ fn cmd_letter(args: &[String]) -> Result<(), String> {
+         let dev = v.dev.clone();
+         let x = x.clone();
+         attr_tail(&o, "letter", &id, &plan, changed, move || {
++            win::prove_disk(disk)?;
+             // a volume takes one drive letter only (a second is refused with
+             // ERROR_DIR_NOT_EMPTY): take the old ones off first, and put the first one
+             // back if the new letter will not mount
+@@ -3404,6 +3408,7 @@ fn cmd_letter(args: &[String]) -> Result<(), String> {
+         }
+         let dev = v.dev.clone();
+         attr_tail(&o, "letter", &id, &plan, changed, move || {
++            win::prove_disk(disk)?;
+             for l in &letters {
+                 win::unmount_letter(l)?;
+             }
+@@ -3450,6 +3455,7 @@ fn cmd_label(args: &[String]) -> Result<(), String> {
+     }
+     let dev = v.dev.clone();
+     attr_tail(&o, "label", &id, &plan, changed, move || {
++        win::prove_disk(disk)?;
+         win::set_volume_label(&dev, &label)?;
+         let now = win::volume_info(&dev).map(|(l, _)| l).unwrap_or_default();
+         if now != stored {
+@@ -4944,6 +4950,12 @@ fn cmd_format(args: &[String]) -> Result<(), String> {
+     drop(d);
+     let vol = vol.ok_or("the partition's volume is gone")?;
+     let t0 = std::time::Instant::now();
++    // FormatEx takes a volume path, not our handle: the disk and the volume on it are compared
++    // with the plan here
++    win::prove_disk(disk)?;
++    if win::volume_at(disk, p.start)?.as_deref() != Some(vol.as_str()) {
++        return Err("the volume of the partition changed since the plan; nothing was written".into());
++    }
+     fmt::format(
+         &fmt_root(&vol),
+         fs.format_name().unwrap(),
+@@ -5100,7 +5112,7 @@ fn cmd_resize(args: &[String]) -> Result<(), String> {
+     let d = Disk::open(disk, false)?;
+     let l = d.layout()?;
+     if let Some(n) = resize::before_apply(&l, &plan)? {
+-        win::resize_partition(disk, n, plan.new_len)?;
++        win::resize_partition(disk, n, &plan.part_id, plan.new_len)?;
+         let now = d
+             .layout()?
+             .find_id(&plan.part_id)
+@@ -5483,7 +5495,7 @@ fn cmd_copy(args: &[String]) -> Result<(), String> {
+         if plan.grow_fs() {
+             // published at the source length; Resize-Partition grows the partition
+             // and the copied NTFS (boot sector total sectors) to the planned length
+-            win::resize_partition(dst_disk, np.number, plan.length)?;
++            win::resize_partition(dst_disk, np.number, &np.id, plan.length)?;
+             let b = win::read_sector(&dst_w, np.start, ss.max(512))?;
+             let g = NtfsGeom::parse(&b).ok_or("partition written, but the copied NTFS does not read back")?;
+             if g.total_sectors * g.bytes_per_sector + g.bytes_per_sector < plan.length {
+@@ -6431,7 +6443,7 @@ fn cmd_restore(args: &[String]) -> Result<(), String> {
+         dst_w.create_partition(&np)?;
+         runlog::note(&[plan_line, format!("created partition #{}: {} {} bytes at {}", np.number, np.ptype, np.length, np.start)]);
+         if plan.grow_fs(ntfs) {
+-            win::resize_partition(disk, np.number, plan.length)?;
++            win::resize_partition(disk, np.number, &np.id, plan.length)?;
+             let b = win::read_sector(&dst_w, np.start, ss.max(512))?;
+             let g = NtfsGeom::parse(&b).ok_or("partition written, but the restored NTFS does not read back")?;
+             if g.total_sectors * g.bytes_per_sector + g.bytes_per_sector < plan.length {
+@@ -8010,7 +8022,7 @@ fn preos_reserve_alloc(p: &alloc::Plan, disk: u32, l: &engine::Layout) -> Result
+             gib(from_len),
+             gib(new_len)
+         );
+-        win::resize_partition(disk, num, new_len).map_err(|e| {
++        win::resize_partition(disk, num, &part, new_len).map_err(|e| {
+             format!(
+                 "the online donor shrink failed: {e}\nnothing was queued or armed — the disk is unchanged; \
+                  retry `partmove allocate` online or reduce --size"
+diff --git a/src/win.rs b/src/win.rs
+index 1d42d20..5d7e54e 100644
+--- a/src/win.rs
++++ b/src/win.rs
+@@ -4,7 +4,7 @@
+ use partmove::engine::{Dev, Layout, Part};
+ use partmove::guid::Guid;
+ use partmove::support::{self, PartType, Style};
+-use std::cell::RefCell;
++use std::cell::{Cell, RefCell};
+ use std::ffi::c_void;
+ use std::path::{Path, PathBuf};
+ use std::ptr::{null, null_mut};
+@@ -27,6 +27,11 @@ use windows_sys::Win32::System::IO::DeviceIoControl;
+ // CTL_CODE(IOCTL_VOLUME_BASE, 0, METHOD_BUFFERED, FILE_ANY_ACCESS); not exported by windows-sys
+ const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x0056_0000;
+ 
++/// The disks of the tests: no test ever opens a real one.
++#[cfg(test)]
++#[path = "fake.rs"]
++pub mod fake;
++
+ fn wide(s: &str) -> Vec<u16> {
+     s.encode_utf16().chain(Some(0)).collect()
+ }
+@@ -93,12 +98,20 @@ pub struct Handle(HANDLE);
+ 
+ impl Drop for Handle {
+     fn drop(&mut self) {
++        #[cfg(test)]
++        if fake::number(self.0).is_some() {
++            return;
++        }
+         unsafe { CloseHandle(self.0) };
+     }
+ }
+ 
+ impl Handle {
+     pub fn open(path: &str, write: bool, flags: u32) -> Result<Handle, String> {
++        #[cfg(test)]
++        if let Some(r) = fake::open(path) {
++            return r;
++        }
+         let access = GENERIC_READ | if write { GENERIC_WRITE } else { 0 };
+         let h = unsafe {
+             CreateFileW(wide(path).as_ptr(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, null(), OPEN_EXISTING, flags, null_mut())
+@@ -122,6 +135,10 @@ impl Handle {
+     }
+ 
+     pub fn ioctl(&self, code: u32, input: &[u8], output: &mut [u8]) -> Result<usize, String> {
++        #[cfg(test)]
++        if let Some(n) = fake::number(self.0) {
++            return fake::ioctl(n, code, input, output);
++        }
+         let mut ret = 0u32;
+         let ok = unsafe {
+             DeviceIoControl(
+@@ -199,6 +216,14 @@ pub struct Disk {
+     pub size: u64,
+     /// volume locks held until the Disk is dropped
+     locks: RefCell<Vec<Handle>>,
++    /// this handle was compared with the confirmed disk right before its first write
++    proven: Cell<bool>,
++}
++
++/// Is disk `n` still the disk the user confirmed? For the changes that need no disk handle of
++/// ours (format, letters, labels, Resize-Partition): call it right before each of them.
++pub fn prove_disk(n: u32) -> Result<(), String> {
++    Disk::open(n, false)?.before_write()
+ }
+ 
+ const LAYOUT_BUF: usize = 64 * 1024;
+@@ -269,11 +294,57 @@ impl Disk {
+     pub fn open(n: u32, write: bool) -> Result<Disk, String> {
+         let flags = if write { FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH } else { 0 };
+         let h = Handle::open(&format!(r"\\.\PhysicalDrive{n}"), write, flags)?;
++        let geo = Self::geometry(&h)?;
++        let d = Disk {
++            h,
++            number: n,
++            sector_size: geo.Geometry.BytesPerSector,
++            size: geo.DiskSize as u64,
++            locks: RefCell::new(Vec::new()),
++            proven: Cell::new(false),
++        };
++        if write {
++            // before a volume on it is locked or dismounted
++            partmove::confirm::prove(n, false, || d.identity())?;
++        }
++        Ok(d)
++    }
++
++    fn geometry(h: &Handle) -> Result<DISK_GEOMETRY_EX, String> {
+         let mut g = vec![0u8; std::mem::size_of::<DISK_GEOMETRY_EX>() + 256];
+         h.ioctl(IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, &[], &mut g)?;
+         // Vec<u8> is only byte-aligned; copy the struct out rather than reference it
+-        let geo = unsafe { std::ptr::read_unaligned(g.as_ptr() as *const DISK_GEOMETRY_EX) };
+-        Ok(Disk { h, number: n, sector_size: geo.Geometry.BytesPerSector, size: geo.DiskSize as u64, locks: RefCell::new(Vec::new()) })
++        Ok(unsafe { std::ptr::read_unaligned(g.as_ptr() as *const DISK_GEOMETRY_EX) })
++    }
++
++    /// Called by everything that changes the disk through this handle. The handle binds the
++    /// physical device, so one comparison right before its first write is enough.
++    fn before_write(&self) -> Result<(), String> {
++        if !self.proven.get() {
++            partmove::confirm::prove(self.number, true, || self.identity())?;
++            self.proven.set(true);
++        }
++        Ok(())
++    }
++
++    /// The one place that writes a partition table: `bytes` is a whole DRIVE_LAYOUT_INFORMATION_EX.
++    fn write_layout(&self, bytes: &[u8]) -> Result<(), String> {
++        self.before_write()?;
++        self.h.ioctl(IOCTL_DISK_SET_DRIVE_LAYOUT_EX, bytes, &mut [])?;
++        self.flush_as("flush after layout change")?;
++        let _ = self.h.ioctl(IOCTL_DISK_UPDATE_PROPERTIES, &[], &mut []);
++        Ok(())
++    }
++
++    fn flush_as(&self, what: &str) -> Result<(), String> {
++        #[cfg(test)]
++        if fake::number(self.h.0).is_some() {
++            return Ok(());
++        }
++        if unsafe { FlushFileBuffers(self.h.0) } == 0 {
++            return Err(last_err(what));
++        }
++        Ok(())
+     }
+ 
+     /// `open(n, false)`, with Ok(None) when the drive number does not exist. For `disks`,
+@@ -347,11 +418,7 @@ impl Disk {
+         }
+         let size = HEAD + count * ENTRY;
+         let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, size) };
+-        self.h.ioctl(IOCTL_DISK_SET_DRIVE_LAYOUT_EX, bytes, &mut [])?;
+-        if unsafe { FlushFileBuffers(self.h.0) } == 0 {
+-            return Err(last_err("flush after layout change"));
+-        }
+-        let _ = self.h.ioctl(IOCTL_DISK_UPDATE_PROPERTIES, &[], &mut []);
++        self.write_layout(bytes)?;
+         // read the table back: the entry on disk must really carry the change
+         let (mut buf, got) = self.raw_layout()?;
+         let (_, entries) = Self::split_layout(&mut buf, got);
+@@ -453,6 +520,10 @@ impl Disk {
+     }
+ 
+     fn read_exact(&self, off: u64, buf: &mut [u8]) -> Result<(), String> {
++        #[cfg(test)]
++        if let Some(n) = fake::number(self.h.0) {
++            return fake::read(n, off, buf);
++        }
+         self.seek(off)?;
+         let mut n = 0u32;
+         if unsafe { ReadFile(self.h.0, buf.as_mut_ptr(), buf.len() as u32, &mut n, null_mut()) } == 0 || n as usize != buf.len() {
+@@ -521,6 +592,11 @@ impl Dev for Disk {
+     }
+ 
+     fn write_at(&self, off: u64, buf: &[u8]) -> Result<(), String> {
++        self.before_write()?;
++        #[cfg(test)]
++        if let Some(n) = fake::number(self.h.0) {
++            return fake::write(n, off, buf);
++        }
+         self.seek(off)?;
+         let mut n = 0u32;
+         if unsafe { WriteFile(self.h.0, buf.as_ptr(), buf.len() as u32, &mut n, null_mut()) } == 0 || n as usize != buf.len() {
+@@ -530,10 +606,7 @@ impl Dev for Disk {
+     }
+ 
+     fn flush(&self) -> Result<(), String> {
+-        if unsafe { FlushFileBuffers(self.h.0) } == 0 {
+-            return Err(last_err("flush the disk's write cache"));
+-        }
+-        Ok(())
++        self.flush_as("flush the disk's write cache")
+     }
+ 
+     fn lock_volume(&self, start: u64, len: u64) -> Result<(), String> {
+@@ -559,6 +632,10 @@ fn covers(v: &Volume, disk: u32, start: u64, len: u64) -> bool {
+ /// Every volume Windows knows about. Fails rather than silently skipping a volume it
+ /// cannot inspect: the callers make keep-out and system-disk decisions from this list.
+ pub fn volumes() -> Result<Vec<Volume>, String> {
++    #[cfg(test)]
++    if fake::on() {
++        return Ok(fake::volumes());
++    }
+     let mut out = Vec::new();
+     let mut name = [0u16; 64];
+     let fh = unsafe { FindFirstVolumeW(name.as_mut_ptr(), name.len() as u32) };
+@@ -616,6 +693,10 @@ const DISK_EXTENT_SIZE: usize = std::mem::size_of::<DISK_EXTENT>();
+ 
+ /// Disk number that holds the Windows directory.
+ pub fn system_disk() -> Result<u32, String> {
++    #[cfg(test)]
++    if fake::on() {
++        return Ok(fake::SYSTEM);
++    }
+     let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+     let letter = windir.get(..2).ok_or("cannot tell the system drive letter")?;
+     let h = Handle::open_query(&format!(r"\\.\{letter}"), 0)?;
+@@ -624,6 +705,10 @@ pub fn system_disk() -> Result<u32, String> {
+ 
+ /// Disk number and byte offset of the partition that holds the Windows directory (C:).
+ pub fn system_partition() -> Option<(u32, u64)> {
++    #[cfg(test)]
++    if fake::on() {
++        return Some((fake::SYSTEM, 1 << 20));
++    }
+     let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+     let h = Handle::open_query(&format!(r"\\.\{}", windir.get(..2)?), 0).ok()?;
+     disk_extents(&h).ok()?.first().map(|e| (e.0, e.1))
+@@ -637,6 +722,10 @@ pub fn find_volume(vols: &[Volume], disk: u32, start: u64) -> Option<&Volume> {
+ /// Drive letters ("C:") a volume is mounted at, for `dev` a GUID path like
+ /// \\?\Volume{guid}. Folder mount points are not letters and are left out.
+ pub fn volume_letters(dev: &str) -> Vec<String> {
++    #[cfg(test)]
++    if fake::on() {
++        return fake::letters(dev);
++    }
+     let mut buf = [0u16; 512];
+     let mut n = 0u32;
+     let vname = wide(&format!("{}\\", dev.trim_end_matches('\\')));
+@@ -656,6 +745,10 @@ pub fn volume_letters(dev: &str) -> Vec<String> {
+ /// (label, filesystem name) of the volume at `dev`; None when it cannot be queried
+ /// (RAW, no filesystem).
+ pub fn volume_info(dev: &str) -> Option<(String, String)> {
++    #[cfg(test)]
++    if fake::on() {
++        return fake::info(dev);
++    }
+     let root = wide(&format!("{}\\", dev.trim_end_matches('\\')));
+     let mut label = [0u16; 256];
+     let mut fs = [0u16; 64];
+@@ -701,6 +794,10 @@ pub fn volume_space(dev: &str) -> Option<(u64, u64)> {
+ /// SetVolumeMountPointW: mount the volume `dev` (\\?\Volume{guid}) at `letter`
+ /// ("X:"). Adds to the volume's mount points; it does not remove any.
+ pub fn mount_volume(dev: &str, letter: &str) -> Result<(), String> {
++    #[cfg(test)]
++    if fake::on() {
++        return fake::mount(dev, Some(letter));
++    }
+     let root = wide(&format!("{letter}\\"));
+     let vol = wide(&format!("{}\\", dev.trim_end_matches('\\')));
+     if unsafe { SetVolumeMountPointW(root.as_ptr(), vol.as_ptr()) } == 0 {
+@@ -711,6 +808,10 @@ pub fn mount_volume(dev: &str, letter: &str) -> Result<(), String> {
+ 
+ /// DeleteVolumeMountPointW on `X:\`: the letter goes away, the volume stays.
+ pub fn unmount_letter(letter: &str) -> Result<(), String> {
++    #[cfg(test)]
++    if fake::on() {
++        return fake::unmount(letter);
++    }
+     let root = wide(&format!("{letter}\\"));
+     if unsafe { DeleteVolumeMountPointW(root.as_ptr()) } == 0 {
+         return Err(last_err(&format!("remove {letter}")));
+@@ -720,6 +821,10 @@ pub fn unmount_letter(letter: &str) -> Result<(), String> {
+ 
+ /// SetVolumeLabelW on the volume `dev` (\\?\Volume{guid}); an empty label clears it.
+ pub fn set_volume_label(dev: &str, label: &str) -> Result<(), String> {
++    #[cfg(test)]
++    if fake::on() {
++        return fake::label(dev, label);
++    }
+     let root = wide(&format!("{}\\", dev.trim_end_matches('\\')));
+     let wname = wide(label);
+     let ptr = if label.is_empty() { null() } else { wname.as_ptr() };
+@@ -731,6 +836,11 @@ pub fn set_volume_label(dev: &str, label: &str) -> Result<(), String> {
+ 
+ /// Mount points (drive letters) of the volume covering disk/offset, for display.
+ pub fn volume_label_for(disk: u32, start: u64) -> Option<String> {
++    #[cfg(test)]
++    if fake::on() {
++        let v = fake::volumes().into_iter().find(|v| covers(v, disk, start, 1))?;
++        return Some(fake::letters(&v.dev).join(" "));
++    }
+     let v = volumes().ok()?.into_iter().find(|v| covers(v, disk, start, 1))?;
+     let mut buf = [0u16; 512];
+     let mut n = 0u32;
+@@ -753,6 +863,10 @@ pub fn volume_label_for(disk: u32, start: u64) -> Option<String> {
+ /// the MountManager enumeration. Absent numbers fail with ERROR_FILE_NOT_FOUND; anything
+ /// else that cannot be opened or queried is a hard error, never a silent skip.
+ fn lock_volumes_overlapping(disk: u32, start: u64, len: u64) -> Result<Vec<Handle>, String> {
++    #[cfg(test)]
++    if fake::on() {
++        return Ok(Vec::new());
++    }
+     let mut out = Vec::new();
+     for n in 1..=4096 {
+         let dev = format!(r"\\.\HarddiskVolume{n}");
+@@ -1051,11 +1165,7 @@ impl Disk {
+         g.PartitionId = guid_to_win(p.id);
+         g.Attributes = p.attrs;
+         let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, HEAD + n * ENTRY) };
+-        self.h.ioctl(IOCTL_DISK_SET_DRIVE_LAYOUT_EX, bytes, &mut [])?;
+-        if unsafe { FlushFileBuffers(self.h.0) } == 0 {
+-            return Err(last_err("flush after layout change"));
+-        }
+-        let _ = self.h.ioctl(IOCTL_DISK_UPDATE_PROPERTIES, &[], &mut []);
++        self.write_layout(bytes)?;
+         let (mut buf, got) = self.raw_layout()?;
+         let (_, entries) = Self::split_layout(&mut buf, got);
+         let e = entries
+@@ -1100,11 +1210,7 @@ impl Disk {
+             return Err(format!("partition {id} not in layout"));
+         }
+         let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, HEAD + count * ENTRY) };
+-        self.h.ioctl(IOCTL_DISK_SET_DRIVE_LAYOUT_EX, bytes, &mut [])?;
+-        if unsafe { FlushFileBuffers(self.h.0) } == 0 {
+-            return Err(last_err("flush after layout change"));
+-        }
+-        let _ = self.h.ioctl(IOCTL_DISK_UPDATE_PROPERTIES, &[], &mut []);
++        self.write_layout(bytes)?;
+         let (mut buf, got) = self.raw_layout()?;
+         let (_, entries) = Self::split_layout(&mut buf, got);
+         if entries.iter().any(|e| guid_from_win(unsafe { &e.Anonymous.Gpt.PartitionId }) == *id) {
+@@ -1181,6 +1287,10 @@ pub fn rename_durable(from: &Path, to: &Path) -> Result<(), String> {
+ /// folder mount point): every cached file and metadata write of that volume
+ /// reaches the disk. Needs an elevated process.
+ pub fn flush_volume_of(path: &Path) -> Result<(), String> {
++    #[cfg(test)]
++    if fake::on() {
++        return Ok(());
++    }
+     use std::os::windows::ffi::OsStrExt;
+     let p: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+     let mut root = [0u16; 1024];
+@@ -1393,6 +1503,7 @@ impl Disk {
+         let mut input = [0u8; RANGES + RLEN];
+         input[..HDR].copy_from_slice(unsafe { std::slice::from_raw_parts(&h as *const _ as *const u8, HDR) });
+         input[RANGES..].copy_from_slice(unsafe { std::slice::from_raw_parts(&r as *const _ as *const u8, RLEN) });
++        self.before_write()?;
+         self.h.ioctl(IOCTL_STORAGE_MANAGE_DATA_SET_ATTRIBUTES, &input, &mut [])?;
+         Ok(())
+     }
+@@ -1450,7 +1561,8 @@ impl Disk {
+             product: dev.product,
+             revision: dev.revision,
+             serial: dev.serial,
+-            size: self.size,
++            // read again: another card in the same reader keeps the disk number and its serial
++            size: Self::geometry(&self.h).map_or(self.size, |g| g.DiskSize as u64),
+             bus: confirm::bus_label(dev.bus_type, adapter),
+             removable: dev.removable,
+             system: system_disk().ok() == Some(self.number),
+@@ -1504,6 +1616,10 @@ pub fn diskpart(lines: &[String]) -> Result<String, String> {
+ 
+ /// `powershell`, killed after `limit` (a query, not long work like Resize-Partition).
+ pub fn powershell_within(script: &str, limit: Option<std::time::Duration>) -> Result<String, String> {
++    #[cfg(test)]
++    if fake::on() {
++        return fake::powershell(script);
++    }
+     use std::process::Command;
+     let mut last = String::new();
+     for exe in ["pwsh", "powershell"] {
+@@ -1530,6 +1646,10 @@ const MEMORY_MANAGEMENT: &str = "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Sess
+ /// PagingFiles registry entries it will use after the next boot. The two differ
+ /// after the setting was changed and before the reboot; src/pagefile.rs reads them.
+ pub fn pagefile_state() -> Result<(Vec<String>, Vec<String>), String> {
++    #[cfg(test)]
++    if fake::on() {
++        return Ok((Vec::new(), Vec::new()));
++    }
+     let out = powershell(&format!(
+         "$ErrorActionPreference = 'Stop'; \
+          Get-CimInstance Win32_PageFileUsage | ForEach-Object {{ 'U|' + $_.Name }}; \
+@@ -1588,6 +1708,10 @@ pub fn system_drive() -> Result<String, String> {
+ /// a volume root — evidence even where the WMI and registry queries cannot see it
+ /// (another Windows' files on a data volume).
+ pub fn root_file_exists(letter: &str, name: &str) -> bool {
++    #[cfg(test)]
++    if fake::on() {
++        return false;
++    }
+     Path::new(&format!("{letter}\\{name}")).exists()
+ }
+ 
+@@ -1601,6 +1725,10 @@ pub fn root_file_len(letter: &str, name: &str) -> Option<u64> {
+ /// Ok(None) when the file is absent; Err when it exists but cannot be read — a
+ /// moved partition with an unreadable hiberfil cannot be called safe.
+ pub fn hibernation_active(letter: &str) -> Result<Option<bool>, String> {
++    #[cfg(test)]
++    if fake::on() {
++        return Ok(Some(false));
++    }
+     Ok(hiberfil_header(letter)?.map(|sig| partmove::preos::hiber_image(&sig)))
+ }
+ 
+@@ -1674,10 +1802,15 @@ pub fn partition_supported_size(disk: u32, part: u32) -> Result<(u64, u64), Stri
+     }
+ }
+ 
+-/// Resize-Partition `part` to exactly `new_len` bytes (NTFS included).
+-pub fn resize_partition(disk: u32, part: u32, new_len: u64) -> Result<(), String> {
++/// Resize-Partition `part` to exactly `new_len` bytes (NTFS included). PowerShell takes a second
++/// to start, so the script itself looks up the partition by its GUID and resizes that object: a
++/// disk number that moved to another disk meanwhile finds no such partition.
++pub fn resize_partition(disk: u32, part: u32, id: &Guid, new_len: u64) -> Result<(), String> {
++    prove_disk(disk)?;
+     powershell(&format!(
+-        "Resize-Partition -DiskNumber {disk} -PartitionNumber {part} -Size {new_len} -ErrorAction Stop | Out-Null"
++        "$p = Get-Partition -DiskNumber {disk} -PartitionNumber {part} -ErrorAction Stop; \
++         if ($p.Guid -ne '{{{id}}}') {{ throw 'partition {part} of disk {disk} is not the partition of the plan; nothing was written' }}; \
++         $p | Resize-Partition -Size {new_len} -ErrorAction Stop | Out-Null"
+     ))
+     .map(|_| ())
+ }
+@@ -1975,6 +2108,10 @@ pub fn free_letters() -> Vec<char> {
+ /// takes one drive letter only (a second is refused with ERROR_DIR_NOT_EMPTY), and
+ /// automount may already have given a fresh volume one: that letter is taken off first.
+ pub fn assign_letter(dev: &str, letter: char) -> Result<(), String> {
++    #[cfg(test)]
++    if fake::on() {
++        return fake::mount(dev, Some(&format!("{letter}:")));
++    }
+     let want = format!("{}:", letter.to_ascii_uppercase());
+     let held = volume_letters(dev);
+     if held.iter().any(|l| l.eq_ignore_ascii_case(&want)) {
+diff --git a/tests/confirm.rs b/tests/confirm.rs
+index 7595f5e..f8291b2 100644
+--- a/tests/confirm.rs
++++ b/tests/confirm.rs
+@@ -278,6 +278,19 @@ fn expected_device_rejects_a_same_size_replacement_or_layout_change() {
+     };
+     assert!(expected.matches(&rewritten_table).unwrap_err().contains("partition table changed"));
+ 
++    // an unattended run needs an expectation, except a resume, and one that is given must hold
++    let ok = |unattended, journal, e: Option<&ExpectedDevice>| confirm::check_expected(unattended, journal, e, &planned).is_ok();
++    assert!(!ok(true, false, None));
++    assert!(ok(true, true, None) && ok(false, false, None) && ok(true, false, Some(&expected)));
++    let other = ExpectedDevice { size: 1, ..expected.clone() };
++    assert!(!ok(true, false, Some(&other)) && !ok(true, true, Some(&other)) && !ok(false, false, Some(&other)));
++
++    // after the first write the table may differ, the device may not
++    assert!(expected.same_device(&rewritten_table).is_ok());
++    assert!(expected.same_device(&same_size_other_disk).is_err());
++    assert!(expected.same_device(&DiskIdentity { size: 1, ..planned.clone() }).is_err());
++    assert!(expected.same_device(&DiskIdentity { disk_guid: Some(Guid([9; 16])), ..planned.clone() }).is_err());
++
+     // A malformed non-ASCII hex field is rejected rather than slicing in the
+     // middle of a UTF-8 character.
+     assert!(ExpectedDevice::parse("v2:1:é:-:-").is_err());

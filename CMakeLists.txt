@@ -632,6 +632,9 @@ if(TARGET Ravager)
     add_dependencies(test_clean_run Ravager)
 endif()
 
+# The disk engines partmove.exe and ssdclone.exe (Rust, disk-manage with our patches) for the disk manager.
+include(cmake/disks.cmake)
+
 # The platform rule (AGENTS.md): only src/plat/ may include Windows headers. Every build checks it, and so does ctest.
 # Calls to Windows functions without their headers already fail the build (/we4013).
 add_custom_target(check_plat ALL

@@ -1,14 +1,15 @@
 <#
-rust_notices.ps1: writes the license notices of the Rust crates in ConquerorRemote.exe to one text file.
+rust_notices.ps1: writes the license notices of the Rust crates in a program (ConquerorRemote.exe) to one text file.
 
-    tools\rust_notices.ps1 -Manifest remote\Cargo.toml -Out <file> [-Cargo <cargo.exe>]
+    tools\rust_notices.ps1 -Manifest remote\Cargo.toml -Out <file> [-Cargo <cargo.exe>] [-Program <name>]
 
 The list comes from "cargo tree": the normal dependencies for the Windows target, so build tools and test crates
 are not in it. For each crate, the file has its name, version and license, then the text of its license files
 (LICENSE*, COPYING*, NOTICE*, UNLICENSE*) from the cargo registry. cmake/remote.cmake runs this script when
 Cargo.lock changes, and the installer puts the file in licenses\.
 #>
-param([Parameter(Mandatory)][string]$Manifest, [Parameter(Mandatory)][string]$Out, [string]$Cargo = 'cargo')
+param([Parameter(Mandatory)][string]$Manifest, [Parameter(Mandatory)][string]$Out, [string]$Cargo = 'cargo',
+    [string]$Program = 'ConquerorRemote.exe')
 # exit codes are checked below: 'Stop' would make Windows PowerShell treat cargo's progress on stderr as a failure
 
 $tree = & $Cargo tree --manifest-path $Manifest --locked -e normal --target x86_64-pc-windows-msvc --prefix none `
@@ -24,7 +25,7 @@ $meta = (& $Cargo metadata --manifest-path $Manifest --locked --format-version 1
 if ($LASTEXITCODE) { throw 'cargo metadata failed' }
 
 $sb = New-Object System.Text.StringBuilder
-[void]$sb.AppendLine('ConquerorRemote.exe: the Rust crates that it contains, and their licenses.')
+[void]$sb.AppendLine("${Program}: the Rust crates in this program, and their licenses.")
 [void]$sb.AppendLine('Each crate is used under one of the licenses that it offers.')
 [void]$sb.AppendLine()
 $count = 0

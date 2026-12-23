@@ -1,5 +1,8 @@
 *.sh text eol=lf
 
+# The patches must match the LF source that they change (cmake/disks.cmake).
+/cmake/patches/**/*.patch -text
+
 # Files for the assistants and the work logs: not in an archive that git archive makes.
 /AGENTS.md export-ignore
 /CLAUDE.md export-ignore
