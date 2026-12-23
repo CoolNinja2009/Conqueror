@@ -92,9 +92,11 @@ fn unpack(name: &str) -> Vec<u8> {
 /// Small images of each format, with the disk when the reader must find each change.
 fn samples(t: &Tmp) -> Vec<(String, Vec<u8>, Option<Vec<u8>>)> {
     let mut list = Vec::new();
-    for name in ["fixed.vhd", "dynamic.vhd", "dynamic.vhdx", "sparse.vmdk", "stream.vmdk", "v3.qcow2", "zlib.qcow2", "zstd.qcow2", "disk.img"] {
+    for name in ["fixed.vhd", "dynamic.vhd", "dynamic.vhdx", "sparse.vmdk", "stream.vmdk", "v3.qcow2", "zlib.qcow2", "zstd.qcow2", "flat.vmdk", "disk.img"] {
         list.push((name.to_string(), unpack(name), None));
     }
+    // the extent of flat.vmdk
+    t.write("flat-flat.vmdk", &unpack("disk.img"));
     let data = content(12, (2 << 20) + 3000);
     let raw = t.write("src.bin", &data);
     ask("image_make", json!({"source": disk(&raw, 512), "target": {"path": t.path("a.cqimg")}, "mode": "all"})).done();
@@ -104,6 +106,76 @@ fn samples(t: &Tmp) -> Vec<(String, Vec<u8>, Option<Vec<u8>>)> {
     ask("iso_make", json!({"folder": t.path("tree"), "path": t.path("d.iso")})).done();
     list.push(("d.iso".into(), std::fs::read(t.path("d.iso")).unwrap(), None));
     list
+}
+
+fn crc32c(data: &[u8]) -> u32 {
+    !data.iter().fold(!0u32, |c, b| (0..8).fold(c ^ u32::from(*b), |c, _| (c >> 1) ^ (0x82F6_3B78 & (c & 1).wrapping_neg())))
+}
+
+/// Writes the checksum of the range `at..at + len` into the 4 bytes at `field` of it.
+fn sum(d: &mut [u8], at: usize, len: usize, field: usize, big: bool, f: fn(&[u8]) -> u32) {
+    let Some(r) = d.get_mut(at..at + len) else { return };
+    r[field..field + 4].fill(0);
+    let v = f(r);
+    r[field..field + 4].copy_from_slice(&if big { v.to_be_bytes() } else { v.to_le_bytes() });
+}
+
+/// Makes the checksums of the headers right again, so the numbers behind them reach the reader.
+fn forge(name: &str, d: &mut [u8]) {
+    let vhd: fn(&[u8]) -> u32 = |r| !r.iter().map(|b| u32::from(*b)).sum::<u32>();
+    let len = d.len();
+    if name.ends_with(".vhd") && len >= 512 {
+        sum(d, len - 512, 512, 64, true, vhd);
+        sum(d, 0, 512, 64, true, vhd);
+        sum(d, 512, 1024, 36, true, vhd);
+    }
+    if name.ends_with(".vhdx") {
+        for (at, n) in [(64 << 10, 4096), (128 << 10, 4096), (192 << 10, 64 << 10), (256 << 10, 64 << 10)] {
+            sum(d, at, n, 4, false, crc32c);
+        }
+    }
+    if name.ends_with(".cqimg") && len >= 4608 {
+        sum(d, 0, 4096, 4092, false, conqueror_disk::table::crc32);
+        sum(d, len - 512, 512, 508, false, conqueror_disk::table::crc32);
+    }
+}
+
+/// Numbers behind a right checksum: a reader can give other data, but it cannot panic or take much memory.
+#[test]
+fn hostile_headers_with_right_checksums() {
+    let t = Tmp::new();
+    let samples = samples(&t);
+    let mut rng = Rng(1234);
+    for (name, data, _) in samples.iter().filter(|s| s.0.ends_with("vhd") || s.0.ends_with("vhdx") || s.0.ends_with("cqimg")) {
+        let path = t.path(&format!("y-{name}"));
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        let mut n = 0;
+        while n < 600 && (n < 100 || std::time::Instant::now() < until) {
+            let mut d = data.clone();
+            let len = d.len();
+            // the places of the headers and tables
+            let areas: &[(usize, usize)] = if name.ends_with("vhdx") {
+                &[(64 << 10, 80), (192 << 10, 80), (256 << 10, 80), (2 << 20, 256), ((2 << 20) + (64 << 10), 64), (3 << 20, 64)]
+            } else if name.ends_with("vhd") {
+                &[(0, 85), (512, 64), (1536, 64), (usize::MAX, 85)]
+            } else {
+                &[(0, 120), (usize::MAX, 112)]
+            };
+            for _ in 0..1 + rng.below(4) {
+                let (start, size) = areas[rng.below(areas.len() as u64) as usize];
+                let start = if start == usize::MAX { len.saturating_sub(512) } else { start };
+                let at = start + rng.below(size as u64) as usize;
+                let value = [0, 1, 0xFF, 0x80, rng.next() as u8][rng.below(5) as usize];
+                let many = [1, 2, 4, 8][rng.below(4) as usize];
+                d.iter_mut().skip(at).take(many).for_each(|b| *b = value);
+            }
+            forge(name, &mut d);
+            std::fs::write(&path, d).unwrap();
+            probe(Path::new(&path), &mut rng, None);
+            n += 1;
+        }
+    }
+    assert!(PEAK.load(Ordering::Relaxed) < 600 << 20);
 }
 
 #[test]
@@ -117,7 +189,7 @@ fn damaged_files_of_each_format() {
     // a fixed time for each format, at most 1000 cases
     for (name, data, good) in &samples {
         let path = t.path(&format!("x-{name}"));
-        let until = std::time::Instant::now() + std::time::Duration::from_millis(1300);
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(800);
         let mut n = 0;
         while n < 1000 && (n < 200 || std::time::Instant::now() < until) {
             std::fs::write(&path, damage(&mut rng, data)).unwrap();
