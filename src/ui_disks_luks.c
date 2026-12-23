@@ -130,7 +130,7 @@ void dk_bl_sheet(bool esc) {
     bool close = false, armed = bare_time() - S.at > 0.25, sent = false, format = false, busy = S.job != NULL;
     bool bitlocker = !strcmp(part()->crypt, "BitLocker");
     int go = -1;
-    if (esc && !busy) close = true;
+    if (esc) close = true;      /* a job in work goes on to its end */
     SHEET("bl_sheet", "Encryption", 500) {
         bare_row(.width = BARE_GROW, .gap = 11, .align = BARE_CENTER) {
             ui_icon(IC_LOCK, 18, L.accent);
@@ -153,7 +153,7 @@ void dk_bl_sheet(bool esc) {
         bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
             bare_row(.width = BARE_GROW) if (busy) dk_label("Working" ELL);
             if (S.show == E_CHANGE) { if (ui_button(BARE_ID("bl_back"), 0, "Back", !busy, false).clicked && armed) { S.show = E_OPEN; S.at = bare_time(); S.error[0] = 0; wipe_fields(); } }
-            else if (ui_button(BARE_ID("bl_close"), 0, "Close", !busy, false).clicked) close = true;
+            else if (ui_button(BARE_ID("bl_close"), 0, "Close", true, false).clicked) close = true;
             if (S.show == E_LOCKED && ui_button(BARE_ID("bl_unlock"), 0, "Unlock", !busy && S.pass[0], true).clicked && armed) go = PLAT_CRYPT_UNLOCK;
             if (S.show == E_OPEN && !bitlocker && !S.disk->read_only && ui_button(BARE_ID("bl_change"), 0, "Change password" ELL, !busy, false).clicked && armed) { S.show = E_CHANGE; S.at = bare_time(); S.error[0] = 0; }
             if (S.show == E_OPEN && ui_button(BARE_ID("bl_lock"), 0, "Lock", !busy && !part()->system, true).clicked && armed) go = PLAT_CRYPT_LOCK;
