@@ -9,6 +9,15 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Instant files: another program can copy a file before its bytes are there
+- The fix below is in `master` (merge 08a4469). A new test then found one more fault: `CopyFile` of a file that waits failed with
+  error 379 in about 4 of 12 copies. It is an old fault, and the fix below did not cause it.
+- Changed: `src/plat/win/instant.c` uses the policy `FULL` when the copy has no large video or sound file, and
+  `tests/test_instant.c` has the new test `a_program_copies_a_file_that_waits`. Item 16 of `docs/notes/instant-files.md` has the reason.
+- Checked, Windows: the full build, and 79 of 80 tests. `instant` failed one time while other programs used the disk, and then passed
+  three times in a row with the change.
+- Open: in a copy with a large video, another program can still get error 379 until the files are complete.
+
 ## 2026-12-23, claude, Instant files: programs that read during the copy (branch `claude/instant-read-327-737d33`)
 - Changed: `src/plat/win/instant.c`, `tests/test_instant.c` (four new tests) and `docs/notes/instant-files.md` (items 2 and 10 to 15).
   The errors were only in the Windows part. Each one is corrected:

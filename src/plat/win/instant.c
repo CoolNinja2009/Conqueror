@@ -18,6 +18,9 @@
  *   finds that and asks again.
  * - A request for bytes that are on the disk already makes Windows validate each 4 KB of them, which is slow. So the copy
  *   asks only for the holes.
+ * - CopyFile (Explorer, robocopy) reads in the kernel. It fails with error 379 (ERROR_CLOUD_FILE_NOT_SUPPORTED) when a file is
+ *   only partly on the disk, with and without VALIDATION_REQUIRED. The policy FULL does not have this fault: each read waits
+ *   for the complete file. So only a root with a large video or sound file is PROGRESSIVE (PlatInstant.parts).
  * - CfDisconnectSyncRoot at the same time as an answer (CfExecute) stops the cloud files too. See root_disconnect.
  * - All requests of one file have one transfer key. A refusal ends each of them, also the read of a different program. */
 #define NTDDI_VERSION 0x0A00000B   /* cfapi.h needs Windows 10 version 1709 or later */
@@ -78,6 +81,7 @@ struct PlatInstant {
     CF_CONNECTION_KEY key;
     bool connected;
     bool streams;              /* the source can have named streams */
+    bool parts;                /* it has a large video or sound file, which a program can use before all its bytes are there */
     volatile LONG *error;      /* for each item: the last error of host.read */
     volatile char *extras;     /* for each item: the named streams are copied */
     struct Play *play;         /* for each item: where a program reads it now */
@@ -388,7 +392,7 @@ static void on_fetch_in(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMETERS
         }
         if (more) transfer(ci, NULL, off, end - off, true);
         more = false;
-    } else if (program && (uint64_t)size > SLICE) plays(p, item, ci, end);
+    } else if (program && p->parts && (uint64_t)size > SLICE) plays(p, item, ci, end);
     for (DWORD step = urgent ? FIRST_CHUNK : CHUNK; more; step = CHUNK) {
         if (p->leaving) { transfer(ci, NULL, off, end - off, true); break; }
         /* the request of the copy for the complete file, and now a program opened it: the copy goes on in slices */
@@ -418,7 +422,7 @@ static void on_validate_in(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMET
     op.AckData.Length = cp->ValidateData.RequiredLength;
     if (by_program(ci) && is_ours(p, ci->FileIdentity, ci->FileIdentityLength, &item)) {
         const LONGLONG end = op.AckData.Offset.QuadPart + op.AckData.Length.QuadPart;
-        if (p->items[item].size > SLICE) plays(p, item, ci, end);
+        if (p->parts && p->items[item].size > SLICE) plays(p, item, ci, end);
     }
     CfExecute(&oi, &op);
 }
@@ -618,7 +622,7 @@ static HRESULT root_register(PlatInstant *p) {
     r.SyncRootIdentity = &id;
     r.SyncRootIdentityLength = sizeof id;
     pol.StructSize = sizeof pol;
-    pol.Hydration.Primary = CF_HYDRATION_POLICY_PROGRESSIVE;
+    pol.Hydration.Primary = p->parts ? CF_HYDRATION_POLICY_PROGRESSIVE : CF_HYDRATION_POLICY_FULL;
     pol.Hydration.Modifier = CF_HYDRATION_POLICY_MODIFIER_VALIDATION_REQUIRED;   /* no read before its bytes are on the disk */
     pol.Population.Primary = CF_POPULATION_POLICY_ALWAYS_FULL;
     pol.InSync = CF_INSYNC_POLICY_NONE;
@@ -699,6 +703,8 @@ PlatInstant *plat_instant_open(const PlatChar *root, uint64_t id, const PlatInst
     if (SUCCEEDED(hr)) {
         root_refresh(p);
         p->streams = source_has_streams(p);
+        for (uint32_t i = 0; i < count && !p->parts; i++)
+            p->parts = !(items[i].attrs & PLAT_ATTR_DIRECTORY) && items[i].size >= SCAN_LIMIT && plays_in_parts(items[i].rel);
         hr = root_register(p);
         registered = SUCCEEDED(hr);
     }
