@@ -586,6 +586,10 @@ static bool loses_data(const WdReq *r) {
 static bool native_plan(const WdReq *r, const Facts *f, WdRun *run, WdErr *e) {
     char text[200];
     int part = r->has_part ? r->part.number : 0;
+    if (f->id.n && !f->id.e[0].start && (r->op == DISK_OP_CREATE || r->op == DISK_OP_DELETE || r->op == DISK_OP_RESIZE)) {
+        wd_check(&run->checks, "part", DISK_CHECK_FAIL, "The disk has a volume but no partition table.", "Set up the disk first.");
+        return true;
+    }
     switch (r->op) {
     case DISK_OP_LETTER:
         if (r->letter[0] && !r->letter[1] && !wd_letter_free(r->letter[0]) && !(f->part->mount[0] == r->letter[0] && f->part->mount[1] == ':')) {

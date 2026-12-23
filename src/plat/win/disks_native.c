@@ -651,6 +651,7 @@ static void set_mbr_type(const wchar_t *name, uint8_t type) {
     set.PartitionStyle = PARTITION_STYLE_MBR;
     set.Mbr.PartitionType = type;
     if (ioctl(h, IOCTL_DISK_GET_PARTITION_INFO_EX, NULL, 0, &now, sizeof now, NULL) && now.PartitionStyle == PARTITION_STYLE_MBR &&
+        now.StartingOffset.QuadPart &&                       /* 0: the disk has no table, so there is no type to write */
         now.Mbr.PartitionType != type)
         ioctl(h, IOCTL_DISK_SET_PARTITION_INFO_EX, &set, sizeof set, NULL, 0, NULL);
     CloseHandle(h);
@@ -795,8 +796,9 @@ bool wd_erase(WdDisk *d, const WdId *want, DiskStyle style, WdId *now, WdErr *e)
             DWORD count = 0;
             int tries = 0;
             bool counted = media_count(d->h, &count);
+            bool table = want->style != DISK_BLANK && !(want->n && !want->e[0].start);
             ok = zero_at(d->h, 0, e) && zero_at(d->h, last, e);
-            while (ok && !ioctl(d->h, IOCTL_DISK_DELETE_DRIVE_LAYOUT, NULL, 0, NULL, 0, NULL) && want->style != DISK_BLANK) {
+            while (ok && !ioctl(d->h, IOCTL_DISK_DELETE_DRIVE_LAYOUT, NULL, 0, NULL, 0, NULL) && table) {
                 DWORD err = GetLastError();
                 if (!counted || !ready_again(d, want->size, count, &tries)) ok = fail_win(e, "The removal of the partition table", err);
             }

@@ -219,7 +219,7 @@ bool win_disks_parse_layout(const uint8_t *b, size_t len, DiskInfo *d, uint64_t 
             }
             snprintf(q->type, sizeof q->type, "0x%02x", t);
             q->kind = mbr_kind(t, &other);
-            if (start == 0) other = true;                       /* a volume without a partition table */
+            /* start 0: a volume without a partition table, as on many USB sticks. Windows shows it as MBR with one partition, and so does Conqueror. */
             if (e.Mbr.BootIndicator && n < 64) act |= 1ull << n;
         }
         n++;

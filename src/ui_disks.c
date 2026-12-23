@@ -2160,7 +2160,8 @@ static void details_bar(float w) {
             for (int i = 0; i < countof(acts); i++) {
                 const ActDef *q = &acts[i];
                 if (q->op == OP_HEALTH || q->op == DISK_OP_CLONE || q->op == DISK_OP_BACKUP) continue;    /* in More */
-                if (q->op == DISK_OP_SETUP && d->style != DISK_BLANK && !d->error) continue;
+                /* also for a disk that has no table and no file system: Set up is all that it permits */
+                if (q->op == DISK_OP_SETUP && d->style != DISK_BLANK && !d->error && !(p && !p->start && !p->fs[0])) continue;
                 if (q->op == DISK_OP_RESTORE && p) continue;
                 if (d->error ? q->op != DISK_OP_SETUP : !belongs(q, d, g, false)) continue;
                 if (p && p->kind != DISK_PART_DATA && q->op == OP_OPEN) continue;
