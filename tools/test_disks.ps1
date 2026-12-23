@@ -177,6 +177,7 @@ function Get-PartsOf($d) {
         $count = (Get-Disk -Number $d.Number -ErrorAction Stop).NumberOfPartitions
         $p = @(try { Get-Partition -DiskNumber $d.Number -ErrorAction Stop | Sort-Object Offset } catch { if ("$($_.FullyQualifiedErrorId)" -notlike 'CmdletizationQuery_NotFound*') { throw } })
         if ($p.Count -eq $count) { return $p }
+        if ($i -eq 8) { try { Update-Disk -Number $d.Number -ErrorAction Stop } catch { } }      # Windows reads the table again. It writes nothing.
         Start-Sleep -Milliseconds 250                            # the table changed a moment ago
     }
     throw "Windows shows $($p.Count) partitions, but the disk $($d.Number) has $count."
@@ -903,9 +904,17 @@ function Set-Attached($t, [bool]$on) {
     throw "Windows didn't $(if ($on) { 'attach' } else { 'detach' }) the disk."
 }
 
+# A case can end with its disk already away (swap, or a failed detach), and diskpart gives an error for such a disk.
+function Remove-Attached($list) {
+    foreach ($t in @($list)) {
+        try { if (@(Get-Disk | Where-Object { $_.Location -eq $t.file }).Count) { Set-Attached $t $false } } catch { Test-That "detach $($t.file)" $false "$_" }
+    }
+}
+
 $plan = [ordered]@{ gpt = @(2048); mbr = @(2048); blank = @(2048); system = @(); swap = @(2048, 2048, 2048); allocate = @(4096); backup = @(2048); clone = @(2048, 3072)
     kill = @(4096); detach = @(4096); refused = @(4096); cluster64 = @(4096); sector4k = @(4096) }
-$second = 'kill', 'detach', 'refused', 'cluster64', 'sector4k'   # after the others: the letters of one PC are not enough for all disks
+# The letters of one PC are not enough for all disks at the same time. No round needs more than 12 of them.
+$rounds = @('gpt', 'mbr', 'blank', 'system', 'swap', 'backup'), @('allocate', 'clone', 'refused'), @('kill', 'detach', 'cluster64', 'sector4k')
 function New-VhdTarget([string]$case, [int]$i) { @{ kind = 'vhd'; file = "$Run\$case$i.vhdx"; size = [uint64]$plan[$case][$i] * $MiB } }
 
 function Invoke-Case([string]$case, [scriptblock]$code) {
@@ -1027,7 +1036,8 @@ $made = New-Object Collections.ArrayList
 $jobs = @()
 try {
     if (((New-Object IO.DriveInfo $Run.Substring(0, 1)).AvailableFreeSpace) -lt 10GB) { throw 'The drive of %TEMP% has less than 10 GB free.' }
-    foreach ($wave in @(, @($cases | Where-Object { $second -notcontains $_ })) + @(, @($cases | Where-Object { $second -contains $_ }))) {
+    foreach ($round in $rounds) {
+        $wave = @($cases | Where-Object { $round -contains $_ })
         if (-not $wave.Count) { continue }
         $skip = @()
         $made.Clear()
@@ -1069,7 +1079,7 @@ try {
         }
         Wait-Helpers
         Clear-Journal                                            # a case that failed must not stop the next ones
-        foreach ($t in $made) { Set-Attached $t $false }
+        Remove-Attached $made
     }
 } catch { $script:caseName = 'main'; Test-That 'the run' $false "$_ $($_.ScriptStackTrace)" }
 finally {
@@ -1077,9 +1087,7 @@ finally {
     foreach ($j in $jobs) { if (-not $j.p.HasExited) { $j.p.Kill() } }
     Wait-Helpers
     try { Clear-Journal } catch { Test-That 'the journal of this run is gone' $false "$_" }
-    foreach ($t in $made) {
-        try { if (@(Get-Disk | Where-Object { $_.Location -eq $t.file }).Count) { Set-Attached $t $false } } catch { Test-That "detach $($t.file)" $false "$_" }
-    }
+    Remove-Attached $made
     foreach ($f in Get-ChildItem -LiteralPath $Run -Filter *.log) { [IO.File]::AppendAllText($Log, [IO.File]::ReadAllText($f.FullName), $utf8) }
     foreach ($i in 1..10) { try { Remove-Item -LiteralPath $Run -Recurse -Force; break } catch { Start-Sleep 1 } }
     Test-That 'the virtual disks and the folder are gone' (-not (Test-Path -LiteralPath $Run) -and @(Get-Disk | Where-Object { $_.Location -like "$Run\*" }).Count -eq 0)
