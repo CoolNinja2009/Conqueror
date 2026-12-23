@@ -292,6 +292,8 @@ const char *image_fail_text(const char *code, const char *message) {
         { "no_space", "The target drive doesn't have enough space." },
         { "too_large", "The target drive can't hold a file of this size. Save the image in parts of 4 GB." },
         { "in_use", "Another program uses this file. Close it, then try again." },
+        { "attached", "It's attached already." },
+        { "not_attached", "It isn't attached." },
         { "denied", "Conqueror can't open this file. Check its permissions." },
         { "cancelled", "Nothing changed, because the question about rights got no yes." } };
     for (int i = 0; code && i < countof(t); i++) if (!strcmp(code, t[i].code)) return t[i].text;

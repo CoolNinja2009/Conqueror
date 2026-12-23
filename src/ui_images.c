@@ -20,6 +20,7 @@
 #include "plat/plat_disks.h"
 #include "plat/plat_sync.h"
 #include "plat/plat_ui.h"
+#include "plat/plat_vdisk.h"
 
 #define text(...) dk_text(__VA_ARGS__)
 #define para(...) dk_para(__VA_ARGS__)
@@ -32,10 +33,13 @@
 typedef enum Kind { K_NONE = 0, K_MAKE, K_IMAGE, K_NEW, K_GROW, K_ISO } Kind;
 typedef enum Work { W_MAKE = 0, W_CHECK, W_ISO, W_COMPACT, W_GROW, W_NEW, W_EXTRACT, W_ATTACH, W_DETACH } Work;
 
+typedef struct Local { PlatThread *thread; PlatAtomic done; bool attach; PlatVdiskEnd end; uint32_t err; char mount[600]; wchar_t *path; } Local;   /* an attach without more rights */
+
 typedef struct Job {
     Work work;
     char title[260], file[2300];
     DiskRead *read, *shadow;
+    Local *local;
     ImageAsk *ask;             /* waits for its snapshots */
     int volumes;
     DiskReadInfo i;
@@ -233,7 +237,14 @@ static Job *job_new(Work w, const char *title, const char *file) {
     snprintf(j->file, sizeof j->file, "%s", file);
     return j;
 }
+static void local_free(Local *l) {
+    if (!l) return;
+    if (l->thread) { plat_thread_join(l->thread, PLAT_FOREVER); plat_thread_free(l->thread); }
+    free(l->path);
+    free(l);
+}
 static void job_free(Job *j) {
+    local_free(j->local);
     disk_read_free(j->read);
     disk_read_free(j->shadow);
     if (j->ask) { image_ask_free(j->ask); free(j->ask); }
@@ -371,15 +382,33 @@ static void job_end(Job *j) {
     job_free(j);
 }
 
-/* An ISO file on Windows, and each virtual disk on Linux, needs no more rights. ConquerorAdmin attaches a VHD. */
+static unsigned local_run(void *arg) {
+    Local *l = arg;
+    l->end = l->attach ? plat_vdisk_attach(l->path, l->mount, sizeof l->mount, &l->err) : plat_vdisk_detach(l->path, &l->err);
+    plat_atomic_set(&l->done, 1);
+    app_wake();
+    return 0;
+}
+/* The end of the thread becomes a read, so all jobs end in one way. */
+static void local_step(Job *j) {
+    if (!plat_atomic_get(&j->local->done)) return;
+    char *m = image_quote(j->local->mount);
+    char line[3800];
+    if (j->local->end) snprintf(line, sizeof line, "{\"event\":\"error\",\"code\":\"%s\",\"message\":\"Error %u.\"}", plat_vdisk_code(j->local->end), j->local->err);
+    else snprintf(line, sizeof line, "{\"event\":\"done\",\"mount\":%s}", m ? m : "\"\"");
+    free(m);
+    const char *lines[1] = { line };
+    j->read = disk_read_canned(lines, 1, 0, app_wake);
+    local_free(j->local);
+    j->local = NULL;
+}
+/* An ISO file on Windows, and each image on Linux, needs no more rights. ConquerorAdmin attaches a VHD. */
 static void attach(bool on) {
     char title[260];
     snprintf(title, sizeof title, "%.200s", leaf_of(S.path));
-#ifdef _WIN32
-    bool rights = S.info.format != IMAGE_ISO;
-#else
+    wchar_t *path = w_dup_u8(S.path);
     bool rights = false;
-#endif
+    if (!path || !plat_vdisk_can(path, &rights)) { free(path); return; }
     char *q = image_quote(S.path);
     char *a = q ? malloc(strlen(q) + 60) : NULL;
     if (a) sprintf(a, "{\"path\":%s,\"attach\":%s}", q, on ? "true" : "false");
@@ -389,10 +418,18 @@ static void attach(bool on) {
 #ifdef CONQUEROR_DEV_TOOLS
         if (dk_sample()) j->read = ask("vdisk_attach", a); else
 #endif
-        j->read = rights ? disk_read_start("vdisk_attach", NULL, NULL, a, true, plat_ui_owner(), app_wake) : ask("vdisk_attach", a);
-        if (!j->read) { job_free(j); app_toast("Couldn't start. Try again."); }
+        if (rights) j->read = disk_read_start("vdisk_attach", NULL, NULL, a, true, plat_ui_owner(), app_wake);
+        else if ((j->local = calloc(1, sizeof *j->local)) != NULL) {
+            j->local->attach = on;
+            j->local->path = path;
+            path = NULL;
+            j->local->thread = plat_thread_start(local_run, j->local);
+            if (!j->local->thread) { local_free(j->local); j->local = NULL; }
+        }
+        if (!j->read && !j->local) { job_free(j); app_toast("Couldn't start. Try again."); }
     }
     free(a);
+    free(path);
     S.result[0] = 0;
 }
 
@@ -700,7 +737,10 @@ static void image_buttons(void) {
         S.result[0] = 0;
         job_run(W_CHECK, "image_verify", a, leaf_of(S.path), S.path);
     }
-    if (image_can_attach(i->format)) {
+    wchar_t *wp = w_dup_u8(S.path);
+    bool can = wp && plat_vdisk_can(wp, NULL);
+    free(wp);
+    if (can) {
         if (ui_button(BARE_ID("im_attach"), IC_DRIVE, "Attach", !busy, false).clicked) attach(true);
         if (ui_button(BARE_ID("im_detach"), 0, "Detach", !busy, false).clicked) attach(false);
     }
@@ -973,6 +1013,7 @@ void ui_images_frame(void) {
     for (int i = C.n - 1; i >= 0; i--) {
         Job *j = &C.job[i];
         if (j->shadow) { shadow_step(j); if (i >= C.n || j != &C.job[i]) continue; }
+        if (j->local) local_step(j);
         if (!j->read) continue;
         for (JsonNode *o; (o = disk_read_row(j->read)) != NULL;) json_free(o);
         disk_read_info(j->read, &j->i);

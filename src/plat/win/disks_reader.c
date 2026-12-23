@@ -3,7 +3,7 @@
  * It starts ConquerorDisk.exe one time, after a comparison of its SHA-256, and moves the lines between Conqueror and that program.
  * ConquerorDisk examines each request itself: it knows only operations that read. This file knows which reads are in work, so that a
  * change of a disk does not start during a read of it, and a read does not start during a change.
- * Two operations work here: `users` needs the code of disks_users.c, and `shadow` the one of disks_shadow.c. */
+ * Three operations work here: `users` needs the code of disks_users.c, `shadow` the one of disks_shadow.c, and `vdisk_attach` the one of vdisk.c. */
 #include "win.h"
 
 #include <stdio.h>
@@ -15,6 +15,7 @@
 #include "../plat_proc.h"
 #include "../plat_safety.h"
 #include "../plat_sync.h"
+#include "../plat_vdisk.h"
 #include "disks_engine.h"
 
 enum { MOST = 16, OUT_CAP = 1 << 17 };
@@ -188,6 +189,38 @@ static bool send(const char *line) {
 
 /* ---- users: the programs that use a disk --------------------------------------------------------------------------------- */
 
+/* ---- vdisk_attach: a VHD needs an administrator ---------------------------------------------------------------------------- */
+
+typedef struct Vdisk { int id; bool attach; wchar_t path[1]; } Vdisk;
+
+static unsigned vdisk_thread(void *arg) {
+    Vdisk *v = arg;
+    char mount[300] = "";
+    uint32_t err = 0;
+    PlatVdiskEnd r = v->attach ? plat_vdisk_attach(v->path, mount, sizeof mount, &err) : plat_vdisk_detach(v->path, &err);
+    WdErr e = { 0 };
+    if (r) wd_fail(&e, plat_vdisk_code(r), "Win32 error %lu.", (unsigned long)err);
+    WdBuf b = { 0 };
+    if (r) wd_error_line(&b, v->id, &e);
+    else { wd_put(&b, "{\"event\":\"done\",\"id\":%d,\"mount\":", v->id); wd_str(&b, mount, sizeof mount); wd_put(&b, "}"); }
+    if (forget(v->id)) R.emit(&b); else wd_buf_free(&b);
+    free(v);
+    return 0;
+}
+static bool vdisk_start(int id, const JsonNode *a, WdErr *e) {
+    const char *p = json_get_str(a, "path");
+    const JsonNode *on = json_get(a, "attach");
+    size_t n = p ? strlen(p) : 0;
+    Vdisk *v = n && n < 4000 && on && (on->type == JSON_TRUE || on->type == JSON_FALSE) ? calloc(1, sizeof *v + n * sizeof(wchar_t)) : NULL;
+    if (!v || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p, -1, v->path, (int)n + 1)) { free(v); return wd_fail(e, "protocol", "The request has no file."); }
+    v->id = id;
+    v->attach = on->type == JSON_TRUE;
+    PlatThread *t = plat_thread_start(vdisk_thread, v);
+    if (t) { plat_thread_free(t); return true; }
+    free(v);
+    return wd_fail(e, "engine", "No thread.");
+}
+
 typedef struct Users { int id, disk, count; WdDiskRef ref; } Users;
 
 static void users_of(void *user, const wchar_t *name) {
@@ -259,7 +292,7 @@ void wd_reader_request(const JsonNode *o, const char *line, int busy_disk) {
     }
     double dn = json_get_num(disk, "number", -1);
     int on = dn >= 0 && dn <= 1000 ? (int)dn : -1;
-    bool users = op && !strcmp(op, "users"), shadow = op && !strcmp(op, "shadow");
+    bool users = op && !strcmp(op, "users"), shadow = op && !strcmp(op, "shadow"), vdisk = op && !strcmp(op, "vdisk_attach");
     if (busy_disk == -2 || (busy_disk >= 0 && busy_disk == on)) wd_fail(&e, "busy", "A disk job is in work.");
     else {
         plat_lock(&R.lock);
@@ -267,12 +300,13 @@ void wd_reader_request(const JsonNode *o, const char *line, int busy_disk) {
         if (!e.code && R.n == MOST) wd_fail(&e, "busy", "Too many reads are in work.");
         if (!e.code) {
             R.read[R.n].id = id;
-            R.read[R.n++].disk = shadow ? -2000 : users ? -1 - on : on < 0 ? 1000000 : on;       /* `users` opens no disk, and it isn't in the program */
+            R.read[R.n++].disk = shadow || vdisk ? -2000 : users ? -1 - on : on < 0 ? 1000000 : on;       /* `users` opens no disk, and it isn't in the program */
         }
         plat_unlock(&R.lock);
     }
     if (e.code) { answer(id, &e); return; }
     if (shadow) wd_shadow_start(id, json_get(o, "args"), &e);
+    else if (vdisk) vdisk_start(id, json_get(o, "args"), &e);
     else if (users) {
         Users *u = calloc(1, sizeof *u);
         const char *serial = json_get_str(disk, "serial"), *model = json_get_str(disk, "model");

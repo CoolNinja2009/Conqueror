@@ -81,6 +81,7 @@ optionally `parts`: a list of partition numbers.
 
 ## Attach a virtual disk
 
-`vdisk_attach` has `path` (a VHD, VHDX or ISO file) and `attach` (true or false). `done` has `mount` (the drive or folder, "" when the system did not tell it).
-It works in `image` mode for what needs no more rights (an ISO file on Windows, each format that UDisks2 knows on Linux) and in `serve` mode with rights (VHD and VHDX on
-Windows). The file must be a full path to a usual file. The virtual disk stays attached after the program ends, until a detach or a restart.
+`src/plat/win/vdisk.c` and `src/plat/linux/vdisk.c` attach and detach. An ISO file on Windows and an image on Linux need no more rights, so Conqueror calls them on a
+worker. A VHD or VHDX on Windows needs an administrator: the read `vdisk_attach` of the session with rights has `path` and `attach` (true or false). `done` has `mount`
+(the drive, "" when there is none). The errors are `format`, `denied`, `in_use`, `attached`, `not_attached` and `io`. The path must be a full path of a usual file.
+A detach locks each volume first. A program with an open file gives `in_use`, and nothing changes. The virtual disk stays attached until a detach or a restart.

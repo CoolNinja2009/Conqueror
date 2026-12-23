@@ -848,6 +848,35 @@ TEST(session_shadow) {
     end();
 }
 
+/* Nothing here is attached: each request has a fault, or a file that is no virtual disk. */
+TEST(session_vdisk) {
+    static char line[2000], path[1400];
+    if (!begin()) return;
+    static const char *const no[] = { "{}", "{\"path\":\"\",\"attach\":true}", "{\"path\":\"C:\\\\a.vhdx\"}", "{\"path\":\"C:\\\\a.vhdx\",\"attach\":1}" };
+    for (int i = 0; i < 4; i++) {
+        snprintf(line, sizeof line, "{\"v\":1,\"id\":%d,\"req\":\"read\",\"op\":\"vdisk_attach\",\"args\":%s}", i + 1, no[i]);
+        CHECK(has(ask(line, i + 1), "\"code\":\"protocol\""));
+    }
+    static const char *const bad[] = { "\\\\\\\\.\\\\PhysicalDrive900.vhdx", "\\\\\\\\?\\\\C:\\\\a.vhdx", "a.vhdx", "C:\\\\Windows", "C:\\\\there is no such file.vhdx", "C:\\\\Windows\\\\win.ini" };
+    for (int i = 0; i < 6; i++) {
+        snprintf(line, sizeof line, "{\"v\":1,\"id\":%d,\"req\":\"read\",\"op\":\"vdisk_attach\",\"args\":{\"path\":\"%s\",\"attach\":%s}}", 10 + i, bad[i], i & 1 ? "false" : "true");
+        CHECK(has(ask(line, 10 + i), "\"code\":\"format\""));
+    }
+    put(L"x.vhdx", "this is no virtual disk");
+    wchar_t w[MAX_PATH * 2];
+    char u[1200] = "";
+    fx_path(w, L"x.vhdx");
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, u, sizeof u, NULL, NULL);
+    size_t n = 0;
+    for (const char *c = u; *c && n < sizeof path - 3; c++) { if (*c == '\\') path[n++] = '\\'; path[n++] = *c; }
+    path[n] = 0;
+    snprintf(line, sizeof line, "{\"v\":1,\"id\":20,\"req\":\"read\",\"op\":\"vdisk_attach\",\"args\":{\"path\":\"%s\",\"attach\":true}}", path);
+    CHECK(has(ask(line, 20), "\"event\":\"error\",\"id\":20,"));
+    printf("     %s\n", got);
+    CHECK(has(ask("{\"v\":1,\"id\":21,\"req\":\"status\"}", 21), "\"event\":\"status\""));
+    end();
+}
+
 TEST(session_rules) {
     if (!begin()) return;
     put(L"disks.json", "{\"disks\":[" F_GPT("SN1", "true") "," F_USED "]}");
@@ -1477,6 +1506,7 @@ int wmain(int argc, wchar_t **argv) {
         RUN(session_swapped);
         RUN(session_rules);
         RUN(session_shadow);
+        RUN(session_vdisk);
         RUN(session_native);
         RUN(session_clone);
         RUN(session_resume);
