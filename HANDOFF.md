@@ -9,6 +9,16 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 23: test of the five profile features
+- The report is `docs/notes/m23-test-report.md`: a matrix of the promises, the measurements, ten points for a decision and what was not tested.
+- Repaired: Continue watching drew without a stop in split view and showed raw file names. `:repos` gave the keys to the wrong
+  row. A rating of more than 16 files lost the selection. The Library took files below a hidden folder. The scan of repositories
+  read the temp folder. `:games add` took any file. The Enter of `:filter` selected a file that the filter hides.
+- Repaired for Linux: a developer build knows `CONQUEROR_DEV_TOOLS`, and two checks of `test_games` are correct there.
+- Checked: the Release build has no compiler warnings and all 78 tests pass on Windows. In the Arch VM, the build of the merged code
+  passes all 76 tests, and captures show the five features.
+- Open: section 10 (decisions of the owner) and section 11 (real devices, launchers and camera files) of the report.
+
 ## 2026-12-23, claude, Milestone 23: the five profile branches together (branch `profiles-merge`)
 - Changed: merged Programmer, Creator, Student or office, Media fan and Gamer, in this order. Migration 16 is the table of
   repositories and migration 17 is the photo cache.

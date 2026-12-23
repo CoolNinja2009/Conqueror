@@ -901,9 +901,9 @@ Owner request, 2026-12-23, for people who make photos and videos. The plan is `d
 
 - [x] `[claude]` **Columns and rating.** Rating, Dimensions and Date taken in Details with Sort and Group by, stars in the
   right-click menu and on thumbnails, `:rate`, and `rating:` in search and in the folder filter.
-- [ ] `[claude]` **Checks with real files.** RAW photos of real cameras (CR2, CR3, NEF, ARW, DNG), HEIC, a file that is only in the
-  cloud, and the Linux build.
-- [ ] `[claude]` **Thumbnails of photos on their side.** The thumbnail and the preview pane do not use the EXIF orientation.
+- [ ] `[claude]` **Checks with real files.** RAW photos of real cameras (CR2, CR3, NEF, ARW, DNG), HEIC, and a file that is only in the
+  cloud. The Linux build passed (`docs/notes/m23-test-report.md`).
+- [x] `[claude]` **Thumbnails of photos on their side.** Bare turns them upright. Thumbnails, the preview pane and Quick look are checked.
 
 ### Milestone 22: Instant files
 
@@ -923,7 +923,7 @@ Owner request, 2026-12-22: a copy whose files are ready to use at once, on Windo
 Owner request, 2026-12-23: the missing features of the profiles come first, and the profile menu comes later.
 
 - [x] `[claude]` **Programmer: repositories on Home.** The plan is `docs/plans/m23-home-repositories.md`.
-- [ ] `[claude]` **Repositories, open checks.** The build and the tests on Linux, and a repository on a real network drive.
+- [ ] `[claude]` **Repositories, open checks.** A repository on a real network drive. The build and the tests on Linux passed.
 
 ### Milestone 23: Text search in documents
 
@@ -932,8 +932,7 @@ Owner request, 2026-12-23: the profile "Student or office" needs a content searc
 
 - [x] `[claude]` **Text in PDF, Office and OpenDocument files.** The text mode of `ConquerorDoc`, the search of documents, the
   text cache, the switches in Settings > Search, the clear row, the tests and the measurement.
-- [ ] `[claude]` **Linux.** The code is shared, but no Linux build ran with it. Build it, run `test_docsearch`, and check that
-  PDFium works with the memory limit (`RLIMIT_DATA`).
+- [x] `[claude]` **Linux.** The build and `test_docsearch` pass in the Arch VM, with the memory limit (`RLIMIT_DATA`).
 - [ ] `[claude]` **Dates in sheets.** A date is a number in the file, so a search for the date on the screen finds nothing.
 
 ### Milestone 23: Home blocks and the media library
@@ -949,5 +948,5 @@ Owner request, 2026-12-23. The plan is `docs/plans/m23-games.md`.
 
 - [x] `[claude]` **Games view.** Games of four launchers and games without a launcher, sizes, drives, actions, the Home block, a sheet to add and edit
   a game, covers and details from the Steam store, and play time.
-- [ ] `[claude]` **Checks with real launchers.** Play, Uninstall and play time with real games of Steam, Epic Games, GOG Galaxy and Xbox, and
-  the build and a run on Linux.
+- [ ] `[claude]` **Checks with real launchers.** Play, Uninstall and play time with real games of Steam, Epic Games, GOG Galaxy and Xbox.
+  The build and a run with a made-up game on Linux passed.
