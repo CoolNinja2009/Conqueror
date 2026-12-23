@@ -1336,7 +1336,7 @@ int instant_serve(const wchar_t *state_dir, const InstantOptions *o) {
             int need = jobs != NULL || (quit && instant_unended(state_dir) > 0);
             if (o->exe && need != signed_in) {
                 signed_in = need;
-                plat_instant_at_sign_in(o->exe, args, need);
+                plat_instant_at_sign_in(L"Conqueror instant copy", o->exe, args, need);
             }
             if (jobs || plat_instant_in_use()) idle = plat_ticks_ms();
             if (!jobs && (quit || last || plat_ticks_ms() - idle >= (o->idle_ms ? o->idle_ms : 3000))) break;

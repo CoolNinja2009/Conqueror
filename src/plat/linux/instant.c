@@ -1897,7 +1897,7 @@ static void exec_word(FILE *f, const char *s) {
     fputc('"', f);
 }
 
-bool plat_instant_at_sign_in(const PlatChar *exe, const PlatChar *args, bool on) {
+bool plat_instant_at_sign_in(const PlatChar *label, const PlatChar *exe, const PlatChar *args, bool on) {
     char dir[PATH_MAX], path[PATH_MAX + 64];
     uint32_t hash = 2166136261u;                     /* one file for each state folder */
     for (const wchar_t *c = args; *c; c++) hash = (hash ^ (uint32_t)*c) * 16777619u;
@@ -1911,7 +1911,9 @@ bool plat_instant_at_sign_in(const PlatChar *exe, const PlatChar *args, bool on)
     int e = px_make_dirs(dir, 0700);
     FILE *f = a && prog && (!e || e == EEXIST) ? fopen(path, "we") : NULL;
     if (f) {
-        fputs("[Desktop Entry]\nType=Application\nName=Conqueror file copy\nNoDisplay=true\nExec=", f);
+        char *name = px_u8(label);
+        fprintf(f, "[Desktop Entry]\nType=Application\nName=%s\nNoDisplay=true\nExec=", name ? name : "Conqueror");
+        free(name);
         exec_word(f, prog);
         for (int i = 0; i < n; i++) exec_word(f, a[i]);
         fputc('\n', f);
