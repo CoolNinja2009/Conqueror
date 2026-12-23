@@ -947,6 +947,7 @@ void ui_coder_init(void);                       /* at start: the loader thread a
 void ui_coder_quit(void);                       /* at the end: frees the documents and stops the loader */
 void ui_coder_frame(void);                      /* each frame, before the keys: finished loads and the parse */
 bool ui_coder_shown(void);                      /* the workspace is shown */
+bool ui_coder_text_focused(void);                /* the caret is in the text of the editor or the preview: it needs no focus ring */
 void ui_coder_show(bool on);
 bool ui_coder_tab_wanted(void);                 /* the tab strip shows the Editor tab */
 bool ui_coder_open(const wchar_t *path);        /* opens a file in the workspace and shows it */
@@ -1036,6 +1037,7 @@ void ui_tools_frame(void);                      /* each frame, before the keys: 
 void ui_tools_quit(void);
 bool ui_tools_shown(void);                      /* the active tab shows a tool */
 bool ui_tools_map_shown(void);                  /* the active tab shows Tree view (disk map) */
+bool ui_tools_dupes_shown(void);                /* the active tab shows Duplicate files */
 const char *ui_tools_tab_title(const Tab *t, uint32_t *glyph);   /* the tool in place of the folder of t, for the tab bar (NULL: none) */
 /* Selected item in Tree view for Preview/Details/Inspect. Returns false if nothing is selected (or not in Tree). */
 bool ui_tools_map_preview(wchar_t *path, int cap, FsEntry *entry_out, bool *is_combined, double *pct_out);

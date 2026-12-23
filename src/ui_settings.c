@@ -18,6 +18,8 @@
 #include "ui_continue.h"
 #include "ui_library.h"
 #include "ui_tags.h"
+#include "ui_side.h"
+#include "ui_plugins.h"
 #include "ui_storage.h"
 #include "ui_timeline.h"
 #include "ui_persona.h"
@@ -28,10 +30,11 @@
 #include "portable.h"
 #include "ui_theme.h"
 
-typedef enum Section { S_APPEARANCE, S_PROFILES, S_LAYOUT, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_CLEAN, S_COUNT } Section;
+typedef enum Section { S_APPEARANCE, S_PROFILES, S_LAYOUT, S_SIDEBAR, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_CLEAN, S_COUNT } Section;
 
 static const struct { const char *name; uint32_t icon; } sections[S_COUNT] = {
-    { "Appearance", IC_COLOR }, { "Profiles", IC_PERSON }, { "Layout", IC_SIDEBAR }, { "Files", IC_FOLDER }, { "Search", IC_SEARCH },
+    { "Appearance", IC_COLOR }, { "Profiles", IC_PERSON }, { "Layout", IC_TILES }, { "Sidebar", IC_SIDEBAR },
+    { "Files", IC_FOLDER }, { "Search", IC_SEARCH },
     { "Playback", IC_PLAY }, { "Privacy", IC_LOCK }, { "Startup", IC_REFRESH }, { "Clean", 0xEA99 /* Broom */ },
 };
 
@@ -47,6 +50,11 @@ void ui_settings_open(void) {
 void ui_settings_open_profiles(void) {
     ui_settings_open();
     at = S_PROFILES;
+}
+
+void ui_settings_open_sidebar(void) {
+    ui_settings_open();
+    at = S_SIDEBAR;
 }
 
 bool ui_settings_open_now(void) { return open_; }
@@ -212,13 +220,6 @@ static void appearance(void) {
 static void layout(void) {
     heading("Layout");
     CARD() {
-        if (toggle(BARE_ID("set_side"), "Sidebar", "Pinned folders, places and drives on the left.", app.sidebar, true))
-            app.sidebar = !app.sidebar;
-        divider();
-        if (toggle(BARE_ID("set_side_library"), "Library in the sidebar", "The films, series and music in the folders you choose.",
-                   ui_library_side_on(), true))
-            ui_library_side_set(!ui_library_side_on());
-        divider();
         if (toggle(BARE_ID("set_prev"), "Preview pane", "A preview of the selected file on the right (Alt+P).", app.preview, true))
             { app.preview = !app.preview; if (app.preview) app.details = false; }
         divider();
@@ -277,6 +278,53 @@ static void layout(void) {
         divider();
         if (toggle(BARE_ID("set_home_games"), "Games", "The games you played last, or your largest games.", ui_games_home_on(), true))
             ui_games_home_set(!ui_games_home_on());
+    }
+}
+
+/* What the sidebar shows. A group or a tool that the user hid comes back here. */
+static void sidebar(void) {
+    heading("Sidebar");
+    CARD() {
+        if (toggle(BARE_ID("set_side"), "Show the sidebar", "Your places and tools beside the file list.", app.sidebar, true))
+            app.sidebar = !app.sidebar;
+        divider();
+        static const char *const names[] = { "Narrow", "Medium", "Wide", "Extra wide" };
+        static const int sizes[] = { SIDE_NARROW, SIDE_MEDIUM, SIDE_WIDE, SIDE_EXTRA_WIDE };
+        int now = ui_side_size(), cur = -1;
+        for (int i = 0; i < countof(sizes); i++) if (sizes[i] == now) cur = i;
+        int pick = choice("set_side_size", "Width", cur < 0 ? "You set the width by dragging the edge." : "You can also drag the edge of the sidebar.",
+                          names, countof(names), cur);
+        if (pick >= 0) ui_side_size_set(sizes[pick]);
+        divider();
+        if (action(BARE_ID("set_side_all"), "Bring everything back", "Shows every group and tool again.", "Show all")) side_show_all();
+    }
+    group_label("Groups");
+    bare_text("Right-click a group in the sidebar to move it or hide it.", .font = app.font, .size = 12, .color = L.muted, .shadow = L.text_shadow);
+    CARD() {
+        for (int p = 0; p < SIDE_TOOL_FIRST; p++) {
+            const SidePartInfo *i = side_part((SidePart)p);
+            if (!ui_side_can((SidePart)p)) continue;
+            if (p) divider();
+            if (toggle(BARE_IDI("set_side_part", (uint32_t)p), i->name, i->help, side_on((SidePart)p), true)) side_set((SidePart)p, !side_on((SidePart)p));
+        }
+        for (int i = 0; ui_plugins_side_label(i); i++) {
+            const char *name = ui_plugins_side_label(i);
+            divider();
+            if (toggle(BARE_IDI("set_side_plugin", (uint32_t)i), name, "A group from a plugin.", side_label_on(name), true))
+                side_label_set(name, !side_label_on(name));
+        }
+    }
+    group_label("Tools");
+    CARD() {
+        bool first = true;
+        for (int p = SIDE_TOOL_FIRST; p < SIDE_PARTS; p++) {
+            const SidePartInfo *i = side_part((SidePart)p);
+            if (!ui_side_can((SidePart)p)) continue;
+            if (!first) divider();
+            first = false;
+            if (toggle(BARE_IDI("set_side_part", (uint32_t)p), i->name, i->help, side_on((SidePart)p), side_on(SIDE_TOOLS)))
+                side_set((SidePart)p, !side_on((SidePart)p));
+        }
     }
 }
 
@@ -622,6 +670,7 @@ void ui_settings_sheet(void) {
                     case S_APPEARANCE: appearance(); break;
                     case S_PROFILES: ui_profiles_page(); break;
                     case S_LAYOUT: layout(); break;
+                    case S_SIDEBAR: sidebar(); break;
                     case S_FILES: files(); break;
                     case S_SEARCH: search(); break;
                     case S_PLAYBACK: playback(); break;
