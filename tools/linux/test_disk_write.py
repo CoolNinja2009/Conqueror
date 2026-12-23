@@ -10,12 +10,19 @@ starts it as user 1000, because it takes files only without administrator rights
 It makes a GPT disk with NTFS (fragmented, compressed, sparse, streams, many names), FAT32, FAT16 and ext4, clones it to the same,
 larger and smaller sizes, and proves each result with ntfsfix, ntfsresize, ntfsinfo, fsck.fat, e2fsck, sgdisk, sfdisk and the
 SHA-256 of all files.
+
+    test_disk_write.py <ConquerorDiskWrite> <work folder> --changes
+
+With --changes it tests only the operations without a source (edit, serial, clear, layout, format_fat32). They need no root and no mount:
+dosfstools, e2fsprogs, util-linux and ntfs-3g (its programs) are enough. sgdisk, parted and 7z are used when they are there. The
+work folder needs about 700 MB.
 """
 import hashlib, json, os, random, shutil, subprocess, sys
 
 MIB = 1 << 20
 BINARY, WORK = sys.argv[1], sys.argv[2]
-CLUSTERS = [int(c) for c in sys.argv[3:]] or [4096]
+ONLY_CHANGES = "--changes" in sys.argv
+CLUSTERS = [int(c) for c in sys.argv[3:] if c != "--changes"] or [4096]
 MNT = "/tmp/mnt"
 failures = []
 
@@ -164,7 +171,8 @@ def make_source(cluster):
 
 def writer(request):
     """One run of the writer: the request, then the events. Its input stays open, because the end of the input is a stop."""
-    p = subprocess.Popen(["setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", BINARY],
+    user = ["setpriv", "--reuid=1000", "--regid=1000", "--clear-groups"] if os.geteuid() == 0 else []
+    p = subprocess.Popen([*user, BINARY],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     p.stdin.write(json.dumps(request) + "\n")
     p.stdin.flush()
@@ -461,8 +469,261 @@ def other_ops(source, want):
         os.remove(path)
 
 
+def layout_hash(path, sector):
+    """The `layout` of `expect` for a blank disk or a GPT with 128 entries: `identify` reads a file only with sectors of 512 bytes."""
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        def read(at, n):
+            f.seek(at)
+            return f.read(n)
+        ranges = {(0, sector), (sector, sector), (size - sector, sector)}
+        gpt = read(sector, 8) == b"EFI PART"
+        if gpt:
+            ranges |= {(2 * sector, 16384), (size - sector - 16384, 16384)}
+        h = hashlib.sha256()
+        for at, n in sorted(ranges):
+            h.update(at.to_bytes(8, "little") + n.to_bytes(8, "little") + read(at, n))
+        g = read(sector + 56, 16) if gpt else None
+    guid = g and "-".join([g[3::-1].hex(), g[5:3:-1].hex(), g[7:5:-1].hex(), g[8:10].hex(), g[10:].hex()])
+    return {"path": path, "expect": {"serial": os.path.basename(path), "model": "file", "size": size, "sector": sector, "guid": guid,
+                                     "style": "gpt" if gpt else "blank", "layout": h.hexdigest()}}
+
+
+def change(op, disk, sector=512, **more):
+    """One operation without a source: plan, then apply. The result: the last event."""
+    paths = disk if isinstance(disk, list) else [disk]
+    targets = [layout_hash(p, sector) if sector != 512 else disk_of(p) for p in paths]
+    request = {"v": 1, "do": "plan", "op": op, "targets": targets, **more}
+    plan = writer(request)
+    if plan["event"] != "plan" or not plan["can_apply"]:
+        return plan
+    request.update(do="apply", plan=plan["plan"])
+    return writer(request)
+
+
+def refused(answer):
+    return [c["id"] for c in answer.get("checks", []) if c["status"] == "fail"]
+
+
+def extract(disk, start, length, out):
+    """A partition as a file. Only the places with data are copied, so a disk of 2 TB takes a moment."""
+    with open(disk, "rb") as f, open(out, "wb") as t:
+        t.truncate(length)
+        at = start
+        while at < start + length:
+            try:
+                at = os.lseek(f.fileno(), at, os.SEEK_DATA)
+            except OSError:
+                break
+            end = min(os.lseek(f.fileno(), at, os.SEEK_HOLE), start + length)
+            while at < end:
+                block = os.pread(f.fileno(), min(end - at, 16 * MIB), at)
+                if block.count(0) != len(block):
+                    os.pwrite(t.fileno(), block, at - start)
+                at += len(block)
+    return out
+
+
+def tables_good(name, disk, sector=512):
+    out = run("sfdisk", "--sector-size", str(sector), "--verify", disk)
+    check(f"{name}: sfdisk --verify", "No errors detected" in out, out)
+    if sector == 512:
+        for tool, args, want in (("sgdisk", ("-v",), "No problems found"), ("parted", ("-s", "-m"), "")):
+            if shutil.which(tool):
+                out = run(tool, *args, disk, *(("unit", "s", "print") if tool == "parted" else ()))
+                check(f"{name}: {tool}", want in out and "rror" not in out and "arning" not in out, out)
+    return json.loads(run("sfdisk", "--sector-size", str(sector), "--json", disk))["partitiontable"]
+
+
+def fat_good(name, disk, start, length, label):
+    part = extract(disk, start, length, f"{WORK}/part.img")
+    # its result is not 0 when it finds something to repair
+    p = subprocess.run(["fsck.fat", "-n", "-v", part], capture_output=True, text=True, errors="replace")
+    out = p.stdout + p.stderr
+    check(f"{name}: fsck.fat -n", p.returncode == 0, out)
+    print("     " + "; ".join(x.strip() for x in out.splitlines() if "bytes per cluster" in x or "clusters" in x and "/" in x), flush=True)
+    seen = run("blkid", "-p", "-o", "export", part)
+    check(f"{name}: blkid", "TYPE=vfat" in seen and "VERSION=FAT32" in seen and (f"LABEL={label}" in seen.replace("\\ ", " ") if label else "LABEL=" not in seen), seen)
+    if shutil.which("7z") and length < 1 << 32:
+        out = run("7z", "l", "-tFAT", part)
+        check(f"{name}: 7z reads it", "Errors" not in out and "File System = FAT32" in out, out)
+    os.remove(part)
+
+
+def uuid_of(part):
+    return run("blkid", "-p", "-o", "value", "-s", "UUID", part).strip()
+
+
+def changes():
+    disk, part = f"{WORK}/change.img", f"{WORK}/part.img"
+    basic, linux, efi = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", "0FC63DAF-8483-4772-8E79-3D69D8477DE4", "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
+
+    print("== edit", flush=True)
+    sparse(disk, 64 * MIB)
+    run("sfdisk", "-q", disk, input=f"label: gpt\nstart=2048, size=20480, type={basic}, name=one\nstart=24576, size=40960, type={linux}, name=two\nstart=65536, size=32768, type={basic}\n")
+    guid = "11223344-5566-4788-99AA-BBCCDDEEFF00"
+    before = tables_good("a GPT of sfdisk", disk)["partitions"]
+    done = change("edit", disk, edits=[{"number": 2, "type": efi.lower(), "name": "Daten \u00fc", "guid": guid.lower(), "attributes": {"set": ["required", "legacy_boot"]}}, {"number": 3, "hidden": True, "guid": "new"}])
+    check("edit of a GPT: written and checked", done["event"] == "done" and done["checked"], done)
+    after = tables_good("edit of a GPT", disk)["partitions"]
+    two, three = after[1], after[2]
+    check("edit: sfdisk reads the new values", (two["type"], two["name"], two["uuid"]) == (efi, "Daten \u00fc", guid) and "RequiredPartition" in two["attrs"] and "LegacyBIOSBootable" in two["attrs"], two)
+    check("edit: hidden and no letter", three["attrs"] == "GUID:62,63" and three["uuid"] != before[2]["uuid"], three)
+    check("edit: the other partition is the same", after[0] == before[0] and [p["start"] for p in after] == [p["start"] for p in before])
+    sparse(disk, 64 * MIB)
+    run("sfdisk", "-q", disk, input="label: dos\nstart=2048, size=20480, type=7, bootable\nstart=22528, type=5\nstart=24576, size=20480, type=83\nstart=47104, size=20480, type=c\n")
+    done = change("edit", disk, edits=[{"number": 1, "active": False, "hidden": True}, {"number": 5, "type": "0x8e"}, {"number": 6, "hidden": True}])
+    check("edit of an MBR: written and checked", done["event"] == "done" and done["checked"], done)
+    after = tables_good("edit of an MBR", disk)["partitions"]
+    check("edit: the types of the MBR", [p["type"] for p in after] == ["17", "5", "8e", "1c"] and "bootable" not in after[0], after)
+
+    print("== serial", flush=True)
+    kinds = [("fat32", ["mkfs.vfat", "-F", "32"], "11223344", "1122-3344"), ("fat16", ["mkfs.vfat", "-F", "16"], "AABBCCDD", "AABB-CCDD"),
+             ("ntfs", ["mkntfs", "-F", "-Q", "-p", "2048", "-H", "255", "-S", "63"], "0123456789ABCDEF", "0123456789ABCDEF")]
+    exts = [("ext2", ["-t", "ext2"]), ("ext2 with 1 KiB blocks", ["-t", "ext2", "-b", "1024"]), ("ext3", ["-t", "ext3"]),
+            ("ext4 with a seed", ["-t", "ext4", "-O", "metadata_csum_seed"]), ("ext4 with a seed and 1 KiB blocks", ["-t", "ext4", "-b", "1024", "-O", "metadata_csum_seed"]),
+            ("ext4 without checksums", ["-t", "ext4", "-O", "^metadata_csum,^uninit_bg"]), ("ext4 with two copies", ["-t", "ext4", "-O", "sparse_super2,metadata_csum_seed,^resize_inode"]),
+            ("ext4 with bigalloc", ["-t", "ext4", "-b", "1024", "-C", "4096", "-O", "bigalloc,metadata_csum_seed"])]
+    content = f"{WORK}/content"
+    shutil.rmtree(content, ignore_errors=True)
+    os.makedirs(f"{content}/sub")
+    for i in range(20):
+        with open(f"{content}/sub/file{i}", "wb") as f:
+            f.write(random.Random(i).randbytes(20000 + i))
+    kinds += [(n, ["mke2fs", "-q", "-F", "-d", content, *a], guid, guid.lower()) for n, a in exts]
+    for name, make, serial, want in kinds:
+        size = 32 * MIB if name == "fat16" else 600 * MIB
+        sparse(part, size)
+        run(*make, part)
+        sparse(disk, size + 2 * MIB)
+        run("sfdisk", "-q", disk, input=f"label: gpt\nstart=2048, size={size // 512}, type={basic}\n")
+        with open(part, "rb") as f, open(disk, "r+b") as t:
+            at = 0
+            while at < size:
+                try:
+                    at = os.lseek(f.fileno(), at, os.SEEK_DATA)
+                except OSError:
+                    break
+                end = os.lseek(f.fileno(), at, os.SEEK_HOLE)
+                os.pwrite(t.fileno(), os.pread(f.fileno(), end - at, at), MIB + at)
+                at = end
+        for value in ("new", serial):
+            done = change("serial", disk, number=1, serial=value)
+            check(f"serial of {name}, {value}: written and checked", done["event"] == "done" and done["checked"], done)
+            extract(disk, MIB, size, part)
+            seen = uuid_of(part)
+            check(f"serial of {name}, {value}: blkid", seen == want if value != "new" else seen not in ("", want), seen)
+            if name.startswith("fat"):
+                out = run("fsck.fat", "-n", part, ok=(0, 1))
+                check(f"serial of {name}: fsck.fat -n", out.count("\n") <= 2, out)
+            elif name == "ntfs":
+                out = run("ntfsresize", "--info", "--force", "--no-action", part, ok=(0, 1))
+                check("serial of ntfs: ntfsresize --info (consistency)", "ERROR" not in out and "You might resize" in out, out)
+                out = run("ntfsfix", "--no-action", part, ok=(0, 1))
+                check("serial of ntfs: ntfsfix --no-action", "successfully" in out, out)
+                with open(part, "rb") as f:
+                    first = f.read(512)
+                    f.seek((int.from_bytes(first[40:48], "little")) * 512)
+                    check("serial of ntfs: both boot sectors are the same", f.read(512) == first)
+            else:
+                out = run("e2fsck", "-fn", part, ok=(0, 4, 8))
+                check(f"serial of {name}: e2fsck -fn", "WARNING" not in out and "?" not in out, out)
+                info = run("dumpe2fs", part)
+                bs = int(next(x for x in info.splitlines() if x.startswith("Block size")).split()[-1])
+                copies = [x.split("superblock at ")[1].split(",")[0] for x in info.splitlines() if "Backup superblock at" in x]
+                good = [seen in run("dumpe2fs", "-h", "-o", f"superblock={c}", "-o", f"blocksize={bs}", part) for c in copies]
+                check(f"serial of {name}: {len(copies)} copies of the superblock", copies and all(good), good)
+        run("rm", part)
+    for name, args, want in (("ext4 with checksums and no seed", ["-t", "ext4", "-O", "metadata_csum,^metadata_csum_seed"], ["uuid_sums"]), ("ext4 with uninit_bg", ["-t", "ext4", "-O", "^metadata_csum,uninit_bg"], ["uuid_sums"])):
+        sparse(part, 64 * MIB)
+        run("mke2fs", "-q", "-F", *args, part)
+        before = sha(part)
+        done = change("serial", part, number=0, serial="new")
+        check(f"serial of {name}: refused", refused(done) == want and sha(part) == before, done)
+    sparse(part, 64 * MIB)
+    run("mke2fs", "-q", "-F", "-t", "ext4", "-O", "metadata_csum_seed", part)
+    done = change("serial", part, number=0, serial=guid)
+    check("serial of a volume without a table", done["event"] == "done" and uuid_of(part) == guid.lower(), done)
+    run("tune2fs", "-U", "random", part)
+    check("tune2fs works after it", uuid_of(part) != guid.lower() and "?" not in run("e2fsck", "-fn", part))
+    os.remove(part)
+
+    print("== format_fat32", flush=True)
+    for size, cluster, label in ((36 * MIB, 0, "small"), (200 * MIB, 0, ""), (300 * MIB, 0, "usb stick"), (300 * MIB, 512, "x"), (5 << 30, 65536, "BIG"), (40 << 30, 0, "forty"), (1 << 40, 0, "one tb"),
+                                 ((2 << 40), 65536, "TWO TB")):
+        sparse(disk, size + 2 * MIB)
+        run("sfdisk", "-q", disk, input=f"label: gpt\nstart=2048, size={size // 512}, type={linux}\n")
+        done = change("format_fat32", disk, number=1, label=label, cluster=cluster)
+        name = f"FAT32 of {size // MIB} MiB, clusters {cluster}"
+        check(f"{name}: written and checked", done["event"] == "done" and done["checked"], done)
+        check(f"{name}: the type of the partition", tables_good(name, disk)["partitions"][0]["type"] == basic)
+        fat_good(name, disk, MIB, size, label.upper())
+    sparse(disk, 40 * MIB)
+    with open(disk, "r+b") as f:
+        f.write(random.Random(1).randbytes(40 * MIB))
+    run("sfdisk", "-q", "--wipe=never", disk, input="label: dos\nstart=2048, size=77824, type=83\n")
+    done = change("format_fat32", disk, number=1, label="full", full=True)
+    check("FAT32 over old data, full, MBR: written and checked", done["event"] == "done" and done["checked"], done)
+    check("FAT32 on MBR: the type", tables_good("FAT32 on MBR", disk)["partitions"][0]["type"] == "c")
+    fat_good("FAT32 on MBR", disk, MIB, 38 * MIB, "FULL")
+
+    print("== layout and clear", flush=True)
+    parts = [{"size": 270 * MIB, "type": "efi", "name": "EFI", "fs": "fat32", "label": "efi"}, {"size": 16 * MIB, "type": "msr"}, {"share": 50, "type": "data", "fs": "fat32"}, {"type": "linux", "name": "root"}]
+    for sector in (512, 4096):
+        disks = [f"{WORK}/stick{i}.img" for i in range(3)]
+        for i, d in enumerate(disks):
+            sparse(d, (1000 + 100 * i) * MIB)
+        done = change("layout", disks, sector=sector, style="gpt", parts=parts)
+        check(f"layout on three disks, sectors of {sector}: written and checked", done["event"] == "done" and done["checked"], done)
+        ids = []
+        for i, d in enumerate(disks):
+            name = f"layout, sectors of {sector}, disk {i}"
+            t = tables_good(name, d, sector)
+            ids.append(t["id"])
+            have = [(p["start"] * sector // MIB, p["size"] * sector // MIB) for p in t["partitions"]]
+            left = 1000 + 100 * i - 2 - 286
+            check(f"{name}: the places", have == [(1, 270), (271, 16), (287, left // 2), (287 + left // 2, left - left // 2)], have)
+            fat_good(f"{name}, EFI", d, MIB, 270 * MIB, "EFI")
+            if left // 2 > 300 or sector == 512:
+                fat_good(f"{name}, data", d, 287 * MIB, left // 2 * MIB, "")
+        check("each disk has its own ID", len(set(ids)) == 3)
+        for d in disks[1:]:
+            os.remove(d)
+        if sector == 512:
+            areas = []
+            size = os.path.getsize(disks[0])
+            with open(disks[0], "rb") as f:
+                for at, length in ((0, 512), (512, 512), (1024, 128 * 128), (size - 512 - 128 * 128, 128 * 128), (size - 512, 512)):
+                    f.seek(at)
+                    areas.append({"offset": at, "data": f.read(length).hex()})
+            saved = {"v": 1, "sector": 512, "size": size, "areas": areas}
+            for mib, s in ((2000, 512), (500, 512), (600, 4096)):
+                sparse(disk, mib * MIB)
+                done = change("layout", disk, sector=s, from_table=saved)
+                name = f"a saved layout on {mib} MiB, sectors of {s}"
+                check(f"{name}: written and checked", done["event"] == "done" and done["checked"], done)
+                t = tables_good(name, disk, s)["partitions"]
+                print("     MiB:", [p["size"] * s // MIB for p in t], flush=True)
+                check(f"{name}: names and types", [(p["type"], p.get("name")) for p in t] == [(efi, "EFI"), ("E3C9E316-0B5C-4DB8-817D-F92DF00215AE", None), (basic, None), (linux, "root")], t)
+        done = change("clear", disks[0], sector=sector, style="none")
+        out = run("wipefs", "-n", disks[0]) + run("blkid", "-p", disks[0], ok=(0, 2))
+        check(f"clear, sectors of {sector}: nothing is left", done["event"] == "done" and not out.strip(), (done, out))
+        done = change("clear", disks[0], sector=sector, style="gpt")
+        t = tables_good("clear with a new GPT", disks[0], sector)
+        check("clear with a new GPT", done["event"] == "done" and t["label"] == "gpt" and not t.get("partitions"), t)
+        os.remove(disks[0])
+    done = change("clear", disk, style="mbr")
+    check("clear with a new MBR", done["event"] == "done" and tables_good("clear with a new MBR", disk)["label"] == "dos", done)
+    os.remove(disk)
+
+
 os.makedirs(WORK, exist_ok=True)
 os.chmod(WORK, 0o777)
+print("not here, so not used:", [t for t in ("sgdisk", "parted", "7z") if not shutil.which(t)], flush=True)
+changes()
+if ONLY_CHANGES:
+    print(f"{len(failures)} failures", failures)
+    sys.exit(1 if failures else 0)
 high_mft()
 for cluster in CLUSTERS:
     print(f"== NTFS clusters of {cluster}", flush=True)

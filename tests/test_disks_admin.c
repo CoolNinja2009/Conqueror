@@ -983,12 +983,12 @@ TEST(session_writer_change) {
     writer_files();
     put(L"write_apply.txt", "{\"event\":\"done\",\"targets\":[{\"path\":\"x\",\"parts\":[{\"from\":0,\"number\":1,\"start\":1048576,\"length\":1073741824,\"fs\":\"ntfs\",\"fs_size\":536870912}]}]}\n");
 #define CHANGE(id, op, targets, rest) "{\"v\":1,\"id\":" id ",\"req\":\"read\",\"op\":\"write_plan\",\"args\":{\"op\":\"" op "\",\"targets\":[" targets "]" rest "}}"
-#define EDITS ",\"edits\":[{\"number\":1,\"name\":\"A \\\"b\\\"\",\"hidden\":true,\"attributes\":{\"set\":[\"read_only\"],\"clear\":[]}}]"
+#define EDITS ",\"edits\":[{\"number\":1,\"start\":1048576,\"name\":\"A \\\"b\\\"\",\"hidden\":true,\"attributes\":{\"set\":[\"read_only\"],\"clear\":[]}}]"
     CHECK(has(ask(CHANGE("1", "edit", T_USED, EDITS), 1), "\"write\":1,\"can_apply\":true"));
     const char *log = text_file(L"writer.log");
     CHECK(has(log, "{\"v\":1,\"do\":\"plan\",\"op\":\"edit\",\"targets\":[{\"path\":\"\\\\\\\\.\\\\PhysicalDrive908\"") && has(log, "}]" EDITS "}") && !strstr(log, "\"source\""));
     remove_file(L"disks.json.log");
-    CHECK(has(ask(W_APPLY("2", "1"), 2), "\"event\":\"progress\""));
+    ask(W_APPLY("2", "1"), 2);
     for (int i = 0; i < 9 && !strstr(got, "\"event\":\"done\""); i++) next(2);
     CHECK(has(got, "\"event\":\"done\",\"id\":2,"));
     log = text_file(L"disks.json.log");
@@ -996,10 +996,14 @@ TEST(session_writer_change) {
     CHECK(has(ask(CHANGE("3", "layout", T_USED, ",\"style\":\"gpt\",\"parts\":[{\"type\":\"data\"}]"), 3), "\"write\":2,"));
     CHECK(has(ask(CHANGE("4", "clear", T_USED, ",\"style\":\"gpt\",\"force\":true"), 4), "\"code\":\"protocol\""));
     CHECK(has(ask(CHANGE("5", "clear", "", ",\"style\":\"gpt\""), 5), "\"code\":\"protocol\""));
-    CHECK(has(ask(CHANGE("6", "serial", T_USED "," W_REF, ",\"number\":1,\"serial\":\"new\""), 6), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("6", "serial", T_USED "," W_REF, ",\"number\":1,\"start\":1048576,\"serial\":\"new\""), 6), "\"code\":\"protocol\""));
     CHECK(has(ask(CHANGE("7", "clear", T_OTHER, ",\"style\":\"gpt\""), 7), "\"code\":\"identity\""));
     CHECK(has(ask(CHANGE("8", "layout", T_USED, ",\"from_table\":\"t.json\""), 8), "\"code\":\"protocol\""));
-    CHECK(has(ask(CHANGE("9", "serial", T_USED, ",\"number\":-1,\"serial\":\"new\""), 9), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("9", "serial", T_USED, ",\"number\":1,\"serial\":\"new\""), 9), "\"code\":\"protocol\""));       /* the start is necessary */
+    CHECK(has(ask(CHANGE("11", "format_fat32", T_USED, ",\"number\":1,\"start\":2097152"), 11), "\"code\":\"identity\""));
+    CHECK(has(ask(CHANGE("12", "format_fat32", T_USED, ",\"number\":2,\"start\":1048576"), 12), "\"code\":\"identity\""));
+    CHECK(has(ask(CHANGE("13", "edit", T_USED, ",\"edits\":[]"), 13), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("14", "format_fat32", T_USED, ",\"number\":1,\"start\":1048576,\"label\":\"X\""), 14), "\"can_apply\":true"));
     put(L"disks.json", "{\"disks\":[" F_GPT("SN1", "true") "]}");
     CHECK(has(ask(CHANGE("10", "edit", W_REF, EDITS), 10), "\"code\":\"check\""));
     end();

@@ -20,7 +20,7 @@
 #include "../plat_time.h"
 #include "disks_engine.h"
 
-enum { TARGETS = 8, LINE = 1 << 20, PARTS = 128 };
+enum { TARGETS = 8, LINE = 1 << 20, PARTS = 128, PLACES = 128 };
 
 /* The members of an `expect`, from the program, after a comparison with the identity that this process read. */
 typedef struct Seen { WdId id; char serial[128], layout[80]; } Seen;
@@ -30,6 +30,7 @@ typedef struct Plan {
     bool can_apply;
     bool image, one_part;         /* the source is a file (an image or a saved table); the rest of the target stays */
     bool change;                  /* it has no source at all */
+    struct { uint32_t number; uint64_t start; } places[PLACES]; int n_places;      /* the partitions that a change is for */
     bool compare;                 /* it writes nothing, so the target needs no lock */
     Seen source, target[TARGETS];
     WdDiskRef source_ref, target_ref[TARGETS];
@@ -242,6 +243,11 @@ static bool examine(Plan *p, WdErr *e) {
         else if (!p->target[i].id.serial[0] && !p->target[i].id.guid[0]) ok = wd_fail(e, "identity", "The target has no serial number and no GUID, so another disk can look the same.");
         else if (!p->image && p->target_ref[i].number == p->source_ref.number) ok = wd_fail(e, "check", "The target is the source.");
         else ok = (p->compare || wd_can(disk_can(d, NULL, DISK_OP_SETUP), e)) && wd_no_twin(l, d, e) && wd_no_journal(&p->target[i].id, e);
+        for (int k = 0; ok && k < p->n_places; k++) {          /* what the user saw is what Windows has now */
+            bool same = false;
+            for (int j = 0; j < p->target[i].id.n; j++) same = same || (p->target[i].id.e[j].number == p->places[k].number && p->target[i].id.e[j].start == p->places[k].start);
+            if (!same) ok = wd_fail(e, "identity", "The partition isn't at its place anymore.");
+        }
         for (int k = 0; ok && k < i; k++) if (p->target_ref[k].number == p->target_ref[i].number) ok = wd_fail(e, "protocol", "Two targets are one disk.");
     }
     if (ok && !p->image) ok = wd_no_journal(&p->source.id, e);
@@ -324,11 +330,20 @@ static bool copy_json(WdBuf *b, const JsonNode *o, int depth) {
     return true;
 }
 
+/* The partition that a change is for. The start is necessary, because the number of Windows is not always the one of the table. */
+static bool place(const JsonNode *o, Plan *p, WdErr *e) {
+    uint64_t number = 0, start = 0;
+    if (o->type != JSON_OBJECT || !whole(o, "number", &number) || !whole(o, "start", &start) || number > UINT32_MAX || p->n_places == PLACES) return wd_fail(e, "protocol", "The request has no partition, or too many.");
+    p->places[p->n_places].number = (uint32_t)number;
+    p->places[p->n_places++].start = start;
+    return true;
+}
+
 /* A change without a source: `edit`, `serial`, `clear`, `layout` and `format_fat32`. 0: another operation. -1: *e. */
 static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
-    static const struct { const char *op; bool part; const char *known[6]; int n; } all[] = {
-        { "edit", true, { "op", "targets", "edits" }, 3 }, { "serial", true, { "op", "targets", "number", "serial" }, 4 }, { "clear", false, { "op", "targets", "style" }, 3 },
-        { "layout", false, { "op", "targets", "style", "parts", "from_table" }, 5 }, { "format_fat32", true, { "op", "targets", "number", "label", "cluster", "full" }, 6 },
+    static const struct { const char *op; bool part; const char *known[7]; int n; } all[] = {
+        { "edit", true, { "op", "targets", "edits" }, 3 }, { "serial", true, { "op", "targets", "number", "start", "serial" }, 5 }, { "clear", false, { "op", "targets", "style" }, 3 },
+        { "layout", false, { "op", "targets", "style", "parts", "from_table" }, 5 }, { "format_fat32", true, { "op", "targets", "number", "start", "label", "cluster", "full" }, 7 },
     };
     const char *op = json_get_str(a, "op");
     const JsonNode *t = json_get(a, "targets");
@@ -340,6 +355,11 @@ static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
     for (const JsonNode *x = t->child; x; x = x->next) if (!ref_ok(x, &p->target_ref[p->n++], e)) return -1;
     p->image = p->change = true;
     p->one_part = all[k].part;
+    if (k == 0) {
+        const JsonNode *l = json_get(a, "edits");
+        for (const JsonNode *x = l && l->type == JSON_ARRAY ? l->child : NULL; x; x = x->next) if (!place(x, p, e)) return -1;
+        if (!p->n_places) { wd_fail(e, "protocol", "The request has no partition."); return -1; }
+    } else if (all[k].part && !place(a, p, e)) return -1;
     for (int i = 2; i < all[k].n; i++) {
         const JsonNode *x = json_get(a, all[k].known[i]);
         if (!x) continue;

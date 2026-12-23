@@ -308,15 +308,15 @@ TEST(edits) {
     snprintf(parts[0].type, sizeof parts[0].type, T_FILES);
     write_ask_edit(&a, WRITE_EDIT, &d, 1);
     CHECK(a.n_targets == 1 && !a.edit.known && a.into == 1);
-    row(&a, "{\"area\":\"entry\",\"n\":2,\"type\":\"x\",\"flags\":\"0x0\",\"name\":\"other\"}");
+    row(&a, "{\"area\":\"entry\",\"n\":1,\"first\":4096,\"type\":\"x\",\"flags\":\"0x0\",\"name\":\"other\"}");
     CHECK(!a.edit.known);
-    row(&a, "{\"area\":\"entry\",\"n\":1,\"type\":\"" T_FILES "\",\"flags\":\"0xd000000000000001\",\"name\":\"Data\"}");
+    row(&a, "{\"area\":\"entry\",\"n\":3,\"first\":2048,\"type\":\"" T_FILES "\",\"flags\":\"0xd000000000000001\",\"name\":\"Data\"}");
     CHECK(a.edit.known && a.edit.was.hidden && a.edit.was.read_only && a.edit.was.required && !a.edit.was.active);
     CHECK_STR(a.edit.now.name, "Data");
     CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "different"));
     a.edit.now.read_only = a.edit.now.required = a.edit.now.hidden = false;
     CHECK(!write_ask_wrong(&a, why, sizeof why));
-    CHECK(json_has(&a, "\"edits\":[{\"number\":1,\"hidden\":false,\"attributes\":{\"set\":[],\"clear\":[\"read_only\",\"required\"]}}]}"));
+    CHECK(json_has(&a, "\"edits\":[{\"number\":1,\"start\":1048576,\"hidden\":false,\"attributes\":{\"set\":[],\"clear\":[\"read_only\",\"required\"]}}]}"));
     a.edit.now = a.edit.was;
     snprintf(a.edit.now.name, sizeof a.edit.now.name, "A \"b\"");
     a.edit.new_guid = true;
@@ -330,16 +330,16 @@ TEST(edits) {
     d.guid[0] = 0;
     snprintf(parts[0].type, sizeof parts[0].type, "0x17");
     write_ask_edit(&a, WRITE_EDIT, &d, 1);
-    row(&a, "{\"area\":\"entry\",\"n\":1,\"type\":\"0x17\",\"flags\":\"0x80\",\"name\":\"\"}");
+    row(&a, "{\"area\":\"entry\",\"n\":1,\"first\":2048,\"type\":\"0x17\",\"flags\":\"0x80\",\"name\":\"\"}");
     CHECK(a.edit.known && a.edit.mbr && a.edit.was.hidden && a.edit.was.active);
     a.edit.now.hidden = a.edit.now.active = false;
-    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "{\"number\":1,\"active\":false,\"hidden\":false}"));
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "{\"number\":1,\"start\":1048576,\"active\":false,\"hidden\":false}"));
     snprintf(a.edit.now.type, sizeof a.edit.now.type, "0x07");
     CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "not both"));
     CHECK(!write_after(&a));
 
     write_ask_edit(&a, WRITE_SERIAL, &d, 1);
-    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"op\":\"serial\"") && json_has(&a, "\"number\":1,\"serial\":\"new\"}"));
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"op\":\"serial\"") && json_has(&a, "\"number\":1,\"start\":1048576,\"serial\":\"new\"}"));
     snprintf(a.edit.serial, sizeof a.edit.serial, "1A2B-3C4D");
     CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"serial\":\"1A2B-3C4D\"}"));
     snprintf(a.edit.serial, sizeof a.edit.serial, "1A2B-3C4");
@@ -350,7 +350,7 @@ TEST(edits) {
     write_ask_edit(&a, WRITE_FAT32, &d, 1);
     snprintf(a.edit.label, sizeof a.edit.label, "PHOTOS");
     a.edit.cluster = 32768;
-    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"op\":\"format_fat32\"") && json_has(&a, "\"number\":1,\"cluster\":32768,\"full\":false,\"label\":\"PHOTOS\"}"));
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"op\":\"format_fat32\"") && json_has(&a, "\"number\":1,\"start\":1048576,\"cluster\":32768,\"full\":false,\"label\":\"PHOTOS\"}"));
 
     write_ask_edit(&a, WRITE_CLEAR, &d, 0);
     CHECK(json_has(&a, "\"op\":\"clear\"") && json_has(&a, "\"style\":\"gpt\"}"));

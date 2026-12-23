@@ -172,7 +172,8 @@ void write_ask_edit(WriteAsk *a, WriteOp op, const DiskInfo *d, int part) {
 void write_values_row(WriteAsk *a, const JsonNode *row) {
     WriteEdit *e = &a->edit;
     const char *area = json_get_str(row, "area"), *type = json_get_str(row, "type"), *flags = json_get_str(row, "flags"), *name = json_get_str(row, "name");
-    if (!area || strcmp(area, "entry") || (int)json_get_num(row, "n", 0) != e->number || !type || !flags) return;
+    /* by its place: Windows can have another number for a partition than its table */
+    if (!area || strcmp(area, "entry") || !a->n_targets || num(row, "first") * a->target[0]->sector != a->place || !type || !flags) return;
     uint64_t f = strtoull(flags, NULL, 0);
     memset(&e->was, 0, sizeof e->was);
     snprintf(e->was.type, sizeof e->was.type, "%s", type);
@@ -445,7 +446,7 @@ static void add_edit(Buf *b, const WriteAsk *a) {
     const WriteEdit *e = &a->edit;
     const WriteValues *x = &e->was, *y = &e->now;
     if (a->op == WRITE_EDIT) {
-        add(b, ",\"edits\":[{\"number\":%d", e->number);
+        add(b, ",\"edits\":[{\"number\":%d,\"start\":%llu", e->number, (unsigned long long)a->place);
         if (diff_ci(x->type, y->type)) add(b, ",\"type\":\"%s\"", y->type);
         if (!e->mbr && strcmp(x->name, y->name)) { add(b, ",\"name\":"); add_owned(b, image_quote(y->name)); }
         if (!e->mbr && e->new_guid) add(b, ",\"guid\":\"new\"");
@@ -460,10 +461,10 @@ static void add_edit(Buf *b, const WriteAsk *a) {
             add(b, "%s%s%s]}", ro && !y->read_only ? "\"read_only\"" : "", both ? "," : "", rq && !y->required ? "\"required\"" : "");
         }
         add(b, "}]");
-    } else if (a->op == WRITE_SERIAL) add(b, ",\"number\":%d,\"serial\":\"%s\"", e->number, e->serial[0] ? e->serial : "new");
+    } else if (a->op == WRITE_SERIAL) add(b, ",\"number\":%d,\"start\":%llu,\"serial\":\"%s\"", e->number, (unsigned long long)a->place, e->serial[0] ? e->serial : "new");
     else if (a->op == WRITE_CLEAR) add(b, ",\"style\":\"%s\"", e->none ? "none" : e->mbr ? "mbr" : "gpt");
     else if (a->op == WRITE_FAT32) {
-        add(b, ",\"number\":%d,\"cluster\":%d,\"full\":%s", e->number, e->cluster, e->full ? "true" : "false");
+        add(b, ",\"number\":%d,\"start\":%llu,\"cluster\":%d,\"full\":%s", e->number, (unsigned long long)a->place, e->cluster, e->full ? "true" : "false");
         if (e->label[0]) { add(b, ",\"label\":"); add_owned(b, image_quote(e->label)); }
     } else if (e->layout == LAYOUT_SAVED) { add(b, ",\"from_table\":"); add_owned(b, image_quote(a->file)); }
     else {

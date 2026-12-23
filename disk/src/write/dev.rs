@@ -27,6 +27,8 @@ pub struct Facts {
     pub sector: u32,
     /// The disk of the running system, or a disk with its page file or swap.
     pub system: bool,
+    /// The ranges (offset, length) of this disk that the running system uses. None: not known.
+    pub system_parts: Option<Vec<(u64, u64)>>,
     pub read_only: bool,
     pub mounted: Vec<Mount>,
     /// Another disk of the system has the same identity.
@@ -54,6 +56,11 @@ pub trait Sys: Sync {
     /// Open for reading only.
     fn open(&self, path: &str, sector: u32) -> Result<Arc<dyn Dev>, Fail>;
     fn open_write(&self, path: &str, sector: u32) -> Result<Box<dyn WriteDev>, Fail>;
+    /// For a change of some partitions: the volumes of the other ones stay in use. `lock` gets the ranges of the change, and `reread` gives
+    /// the code "busy" when the system reads the table later.
+    fn open_shared(&self, path: &str, sector: u32) -> Result<Box<dyn WriteDev>, Fail> {
+        self.open_write(path, sector)
+    }
     /// A shadow copy or a locked file system in the place of a partition of the source. Open for reading only.
     fn open_volume(&self, path: &str, sector: u32) -> Result<Arc<dyn Dev>, Fail>;
     /// True when the two paths name one disk.
