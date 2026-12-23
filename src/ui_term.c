@@ -152,7 +152,7 @@ static void start_folder(wchar_t *out, int cap) {
     Tab *t = active_tab();
     if (t && t->kind == LOC_DIR && t->path && !t->arc && !t->remote && plat_attrs(t->path) != PLAT_ATTR_INVALID)
         wcsncpy(out, t->path, (size_t)cap - 1);
-    else if (plat_env_get(PL("USERPROFILE"), out, cap) <= 0)
+    else if (plat_env_expand(PL("%USERPROFILE%"), out, cap) <= 0 || out[0] == L'%')
         out[0] = 0;
     out[cap - 1] = 0;
 }

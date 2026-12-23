@@ -419,6 +419,16 @@ The branch took the commits of `ui-redesign-liquid` (also in Bare) and of `insta
 - The session tests passed with the new design: open, look, screen reader, and drag on X11 and Wayland.
 - Not tested: instant files from a camera, a phone or a server, the look "Opaque" of the glass, and a separate disk for `/home`.
 
+### The merge with master (23 December 2026)
+
+- `master` went into `linux-port` first. 40 files had conflicts. The texts have the wording of `master`, and the words of the system
+  come from `src/words.h`. An error text on Linux is now in brackets, for example "(No space left on device)".
+- "What you are" is new on Linux: it reads the home folder, other disks and the names of the applications in the menu. A scan in the VM
+  read 209,673 files and found a title. The first try found no files, because it did not know the home folder. The terminal had the same
+  fault when it started from Home. Both are corrected.
+- Corrected, also for Windows: the history of the cleans read a wrong value for a clean with one item, which can end the program.
+- `persona` and `check_text` now run on Linux too: 70 of 70 tests, and 68 of 68 with ASan and UBSan. Windows: 69 of 69.
+
 ### The clock of the VM
 
 An idle CPU of this VM can wake late. A small program without code of Conqueror measured timers that were up to 192 ms late,
@@ -450,8 +460,7 @@ property of the VM.
 
 ## For the owner
 
-1. Merge `linux` into `main` of Bare, and `linux-port` into `master`. A test merge with `master` at `f4af966` had 40 files
-   with conflicts.
+1. The merge into `master` is done (23 December 2026). The packages in `dist-linux` are from before the merge. Make them again.
 2. Start the package on a real computer with a real desktop. The packages are in `Conqueror-linux/dist-linux`, which is not in Git.
 3. Give a contact address for the packages. The `.deb` has `conqueror@localhost` as the maintainer now.
 4. With the setting "default file manager" on, turn it off before you remove a package.

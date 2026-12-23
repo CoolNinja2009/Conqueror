@@ -891,9 +891,7 @@ sessions. The Open and Save dialogs of other apps are not in it (owner). Before 
 
 - [x] `[claude]` **Linux version.** Phases 0 to 10 of the plan, on the branch `linux-port` with the Bare branch `linux`. The log of the
   run is `docs/notes/linux-log.md`: decisions, tests, gaps.
-- [ ] `[claude]` **Merge.** `linux` into Bare first, then `linux-port`..
-  A test merge with `master` at `f4af966` had 40 files with conflicts, most in the `ui_*.c` files. The merge of `linux` into
-  Bare and of `m15-18` into `master` had none.
+- [x] `[claude]` **Merge.** `linux` is in `main` of Bare, and `linux-port` is in `master`, with the redesign of Liquid and the instant files.
 - [ ] `[claude]` **Linux on real hardware.** A real desktop (GNOME, KDE), a real graphics card with VAAPI, two PCs in one network,
   a phone, KDE Wallet and Orca. No test of the run covers these.
 
