@@ -252,8 +252,9 @@ bool image_info_part(ImageInfo *i, const JsonNode *row) {
     p->start = whole(row, "start");
     p->length = whole(row, "length");
     p->used = whole(row, "used");
-    take(p->fs, sizeof p->fs, row, "fs");
-    snprintf(p->fs, sizeof p->fs, "%s", fs_shown(p->fs));
+    char fs[sizeof p->fs];
+    take(fs, sizeof fs, row, "fs");
+    snprintf(p->fs, sizeof p->fs, "%s", fs_shown(fs));
     take(p->label, sizeof p->label, row, "label");
     return true;
 }

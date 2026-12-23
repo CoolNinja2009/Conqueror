@@ -14,9 +14,11 @@
 #define CHECK_STR(a, b) CHECK((a) && !strcmp((a), (b)))
 #ifdef _WIN32
 #define DIR "E:\\Images"
+#define WSEP L"\\"
 #define J_FILE "\"E:\\\\Images\\\\"
 #else
 #define DIR "/mnt/Images"
+#define WSEP L"/"
 #define J_FILE "\"/mnt/Images/"
 #endif
 
@@ -288,9 +290,9 @@ TEST(real_engine) {
     CHECK(end_info.state == DISK_READ_DONE);
     free(path); free(q);
 
-    fx_dir(L"tree"); fx_dir(L"tree\\sub"); fx_dir(L"out");
-    fx_file(L"tree\\sub\\one.txt", "hello");
-    fx_file(L"tree\\two.txt", "two");
+    fx_dir(L"tree"); fx_dir(L"tree" WSEP L"sub"); fx_dir(L"out");
+    fx_file(L"tree" WSEP L"sub" WSEP L"one.txt", "hello");
+    fx_file(L"tree" WSEP L"two.txt", "two");
     char *dir = here(L"tree"), *iso = here(L"tree.iso"), *out = here(L"out"), *qd = image_quote(dir), *qi = image_quote(iso), *qo = image_quote(out), names[200] = "";
     a = malloc(strlen(qd) + strlen(qi) + 60);
     sprintf(a, "{\"folder\":%s,\"path\":%s,\"label\":\"Tree\"}", qd, qi);
@@ -310,7 +312,7 @@ TEST(real_engine) {
     r = go("image_extract", a, NULL, NULL);
     CHECK(end_info.state == DISK_READ_DONE && json_get_num(disk_read_result(r), "files", 0) == 1);
     disk_read_free(r);
-    CHECK(same_file(L"tree\\sub\\one.txt", L"out\\one.txt"));
+    CHECK(same_file(L"tree" WSEP L"sub" WSEP L"one.txt", L"out" WSEP L"one.txt"));
     free(dir); free(iso); free(out); free(qd); free(qi); free(qo);
     disks_session_end(5000);
 }
