@@ -193,6 +193,8 @@ hidden icons do not save 15 MB, do not build this part.
 
 ### 5.5 Stage 4: game mode
 
+**Dropped.** The owner does not want it (2026-12-23). The text stays only as a record.
+
 The setting "Close File Explorer while you play" is off by default. It is for games that the user starts from Conqueror. Games from
 Xbox are excluded, because packaged games need the shell.
 
@@ -267,7 +269,7 @@ Each stage ends with its tests and a commit, and is useful without the next one.
 1. Stage 1: folder windows and change reports.
 2. Stage 2: the memory keeper.
 3. Stage 3: drives, then the desktop folder if its measurement passes.
-4. Stage 4: game mode.
+4. Stage 4: game mode. Dropped, see 5.5.
 
 A full Windows shell needs its own plan. First test a bare shell in a separate Windows account. Continue only when it saves 120 MB of RAM
 or more, and when Settings, Store apps and notifications work or have a good substitute. On 2026-12-23, Explorer, Start, the search window
