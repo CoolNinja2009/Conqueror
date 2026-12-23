@@ -864,7 +864,7 @@ TEST(session_backup) {
     char line[2000], file[MAX_PATH * 4], *o = file;
     for (const wchar_t *p = dir; *p; p++) { if (*p == L'\\') *o++ = '\\'; *o++ = (char)*p; }
     strcpy(o, "\\\\b.pmimg");
-    put(L"plan.txt", "{\"event\":\"plan\",\"op\":\"backup\",\"partition\":1,\"part_id\":\"" G_PART1 "\",\"start\":1048576,\"length\":1073741824,\"checks\":[],\"target\":" E_SAME "}\n{\"event\":\"dry_run\"}\n");
+    put(L"plan.txt", "{\"event\":\"plan\",\"op\":\"backup\",\"partition\":1,\"part_id\":\"" G_PART1 "\",\"start\":1048576,\"length\":1073741824,\"checks\":[],\"source\":" E_SAME "}\n{\"event\":\"dry_run\"}\n");
     snprintf(line, sizeof line, REQ("%d", "backup", DISK, "," PART1 ",\"args\":{\"file\":\"%s\"}"), 1, file);
     CHECK(has(ask(line, 1), "\"loses_data\":false,\"can_apply\":true"));
     put(L"b.pmimg", "mine");
