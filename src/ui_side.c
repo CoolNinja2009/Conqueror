@@ -195,7 +195,8 @@ static bool head(SidePart p, const char *label, bool inside) {
     BareId id = bare_id_index(label ? "side_plug_head" : "side_head", hash_name(name));
     bool open = side_open(name), ring = app.nav_side && ui_nav_ring(NAV_SIDE, id), wide = L.liquid && !L.glassy;
     float over = !L.liquid ? 6.0f : L.compact ? 5.0f : 9.0f, h = L.compact ? 18.0f : 24.0f;
-    BareColor ink = !open && inside ? L.accent : L.faint;
+    /* in a contrast theme L.faint is the colour of disabled text, and a header is a button */
+    BareColor ink = !open && inside ? L.accent : app.high_contrast ? L.text : L.faint;
     /* the box around the header moves as the rows do when a group above opens or closes */
     bare_column(.id = bare_id_index("side_head_box", (uint32_t)id), .width = BARE_GROW, .pad = { over, 0, L.compact ? 0.0f : 1.0f, 0 }, .animate = L.fast) {
         bare_row(.id = id, .width = BARE_GROW, .height = h, .pad = { 0, L.compact ? 3.0f : 6.0f, 0, L.compact ? 6.0f : 12.0f },
