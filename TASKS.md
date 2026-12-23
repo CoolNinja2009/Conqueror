@@ -837,9 +837,12 @@ material. This milestone changes text and package contents only. Part B needs Pa
 - [x] `[claude]` **Part C: installer and program properties.** (2026-12-22: done for the C programs:
   `src/version.rc.in` and `conqueror_version_info`. The copyright line is "Copyright (C) 2026 CoolN", from the Git
   user name; change `CONQUEROR_COPYRIGHT` in `CMakeLists.txt` for a different name.)
-- [ ] `[claude]` **Part C, rest: version data for `ConquerorRemote.exe` and `ravager.exe`.** The Rust program needs a
-  `build.rs` with a resource crate, and `remote/Cargo.toml` says 0.1.0 and MIT (decide the values first). The Go
-  program needs a `.syso` resource in `..\Ravager`.
+- [x] `[claude]` **Part C, rest: version data for `ConquerorRemote.exe`.** (2026-12-23: done. `remote/build.rs` writes
+  the resource from `src/version.rc.in`, with no new crate. The values are those of the C programs.)
+- [ ] `[claude]` **Part C, rest: version data for `ravager.exe`.** The Go program needs a `.syso` resource in
+  `..\Ravager`.
+- [ ] `[owner]` **License of `ConquerorRemote`.** `remote/Cargo.toml` says MIT and 0.1.0. The version data says
+  AGPL-3.0-or-later and 0.2.0, as for the other programs. Decide the value of the `license` field.
 - [x] `[claude]` **Part D: contents of the production build.** (2026-12-22: done. `CONQUEROR_DEV_TOOLS`, the
   `export-ignore` lines and the commit rule in AGENTS.md.)
 - [ ] `[claude]` **Part D, rest.** `CONQUEROR_TEST_SNAPSHOTS` in `src/recover.c` can show false versions in a

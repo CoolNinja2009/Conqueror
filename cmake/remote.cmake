@@ -3,6 +3,7 @@
 #
 # Cargo builds the process into remote/target (one target folder for all build folders, so the dependencies compile
 # one time), and the build copies it beside Conqueror.exe. The lockfile pins every dependency (--locked).
+# remote/build.rs gives the program its version data, from src/version.rc.in and from CMakeLists.txt.
 # cargo deny and cargo audit check the dependencies each time Cargo.lock or deny.toml changes. Install them with
 # "cargo install --locked cargo-audit cargo-deny". Without them the build gives a warning and skips the check.
 
@@ -31,6 +32,8 @@ add_custom_command(
             --manifest-path "${CONQUEROR_REMOTE_DIR}/Cargo.toml" --target-dir "${CONQUEROR_REMOTE_TARGET_DIR}"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${remote_built}" "${remote_exe}"
     DEPENDS ${remote_sources} "${CONQUEROR_REMOTE_DIR}/Cargo.toml" "${CONQUEROR_REMOTE_DIR}/Cargo.lock"
+            "${CONQUEROR_REMOTE_DIR}/build.rs" "${CMAKE_CURRENT_SOURCE_DIR}/src/version.rc.in"
+            "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
     COMMENT "Building ConquerorRemote.exe (cargo)"
     USES_TERMINAL VERBATIM)
 add_custom_target(ConquerorRemote ALL DEPENDS "${remote_exe}")
@@ -60,6 +63,12 @@ add_test(NAME remote_rust
          COMMAND "${CARGO}" test --release --locked --quiet
                  --manifest-path "${CONQUEROR_REMOTE_DIR}/Cargo.toml" --target-dir "${CONQUEROR_REMOTE_TARGET_DIR}")
 set_tests_properties(remote_rust PROPERTIES TIMEOUT 1200)
+
+# The version data of the process agrees with the data of a C program.
+add_test(NAME remote_version COMMAND powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass
+         -File ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_remote_version.ps1 -Program "${remote_exe}"
+         -Reference "$<TARGET_FILE:ConquerorOpen>")
+set_tests_properties(remote_version PROPERTIES TIMEOUT 60)
 
 # The C client against the real process, with test:// locations in a fixture folder.
 add_executable(test_remote tests/test_remote.c)
