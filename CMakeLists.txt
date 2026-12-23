@@ -149,6 +149,11 @@ endif()
 add_library(conqueror_plat STATIC ${conqueror_plat_sources})
 target_include_directories(conqueror_plat PUBLIC src/plat)
 target_compile_options(conqueror_plat PRIVATE ${SPLORER_WARNINGS})
+# For all code of Conqueror. Without it, a program reads none of the variables that put a test program or a test file in the
+# place of the disk engine.
+if(CONQUEROR_DEV_TOOLS)
+    target_compile_definitions(conqueror_plat PUBLIC CONQUEROR_DEV_TOOLS=1)
+endif()
 if(WIN32)
     set_source_files_properties(src/plat/win/dialogs.c PROPERTIES COMPILE_DEFINITIONS "CONQUEROR_VERSION_W=L\"${PROJECT_VERSION}\"")
 endif()
@@ -342,9 +347,6 @@ target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${PROJECT_VERS
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(Conqueror PRIVATE splorer_core bare conq_editor)
 conqueror_version_info(Conqueror "Conqueror")
-if(CONQUEROR_DEV_TOOLS)
-    target_compile_definitions(Conqueror PRIVATE CONQUEROR_DEV_TOOLS=1)
-endif()
 
 # Document previews run outside the file manager. PDFium is the build without V8 or XFA.
 if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
@@ -638,6 +640,10 @@ if(WIN32)
     add_dependencies(test_disks_admin disks_engine_stub ConquerorAdmin)
     add_test(NAME disks_admin COMMAND test_disks_admin)
     set_tests_properties(disks_admin PROPERTIES TIMEOUT 300)
+    if(NOT CONQUEROR_DEV_TOOLS)
+        add_test(NAME disks_no_test_variables COMMAND ${CMAKE_COMMAND} "-DFILES=$<TARGET_FILE:Conqueror>;$<TARGET_FILE:ConquerorAdmin>"
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_disks_variables.cmake)
+    endif()
 endif()
 add_executable(dialog_host tests/dialog_host.c)   # the native app of tools/test_dialogs.ps1
 target_link_libraries(dialog_host PRIVATE ole32 shell32 comdlg32 uuid)
@@ -682,7 +688,7 @@ add_executable(disks_stub tests/disks_stub.c)
 target_compile_options(disks_stub PRIVATE ${SPLORER_WARNINGS})
 add_dependencies(test_disks_job disks_stub)
 conqueror_disks_fake(test_disks_job tests/disks_fake.c)
-set_tests_properties(disks_job PROPERTIES TIMEOUT 300)
+set_tests_properties(disks_job PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
 
 # The platform rule (AGENTS.md): only src/plat/ may include Windows headers. Every build checks it, and so does ctest.
 # Calls to Windows functions without their headers already fail the build (/we4013).

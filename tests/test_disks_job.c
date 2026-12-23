@@ -433,6 +433,10 @@ TEST(journals) {
 }
 
 int main(void) {
+#ifndef CONQUEROR_DEV_TOOLS
+    printf("this build has no test program for the disk engine\n");      /* a job would start the real helper */
+    return 77;
+#endif
     fx_begin(L"disks_job");
     GetModuleFileNameW(NULL, stub, MAX_PATH * 2);
     wchar_t *slash = wcsrchr(stub, FX_SEP[0]);

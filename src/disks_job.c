@@ -86,9 +86,13 @@ static Sess *sess_stub(const wchar_t *exe, uint32_t *err) {
 }
 
 static Sess *sess_open(void *owner, uint32_t *err) {
+#ifdef CONQUEROR_DEV_TOOLS
     wchar_t stub[1024];
     int len = plat_env_get(PL("CONQUEROR_DISKS_STUB"), stub, countof(stub));
     if (len > 0 && len < countof(stub)) return sess_stub(stub, err);
+#else
+    (void)sess_stub;
+#endif
     Sess *s = calloc(1, sizeof *s);
     if (!s) return NULL;
     s->plat = plat_disks_session(owner, err);
@@ -961,8 +965,12 @@ void disks_job_free(DisksJob *j, uint32_t wait_ms) {
 /* The journal of disk-manage (version 0.6.6) is text with one "key=value" on each line. engine.rs writes the journal of a move,
  * alloc.rs the journal of an allocate ("kind=alloc" first). Other kinds come from commands that Conqueror does not run. */
 static bool journal_path(wchar_t *out, int cap) {
-    int n = plat_env_get(PL("CONQUEROR_DISKS_JOURNAL"), out, cap);
+    int n = 0;
+#ifdef CONQUEROR_DEV_TOOLS
+    n = plat_env_get(PL("CONQUEROR_DISKS_JOURNAL"), out, cap);
     if (n > 0 && n < cap) return true;
+#endif
+    (void)n;
 #ifdef _WIN32
     wchar_t base[600];
     n = plat_env_get(PL("ProgramData"), base, countof(base));
