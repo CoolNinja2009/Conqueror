@@ -889,6 +889,7 @@ static void menu(Menu which, float width) {
                 .a11y = { .role = open ? BARE_ROLE_MENU : BARE_ROLE_NONE,
                           .label = which == MENU_SORT ? "Sort" : which == MENU_VIEW ? "View" : "More" },
                 .min_width = min_width, .max_width = app.win.x - 16, .padding = 6, .gap = 1,
+                .max_height = fmaxf(120, up ? at.y - 18 : app.win.y - y - 8), .scroll = BARE_SCROLL_Y,   /* a low window */
                 .radius = L.liquid ? 18.0f : 8.0f,
                 .glass = L.liquid && shown ? L.glass_menu : (BareGlass){ 0 },
                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
