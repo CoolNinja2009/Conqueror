@@ -1,0 +1,18 @@
+# The test of the text search in documents (src/docsearch.c). It makes ZIP packages with miniz, and ConquerorDoc reads them.
+add_library(doctest_zip STATIC ${doczip_SOURCE_DIR}/miniz.c ${doczip_SOURCE_DIR}/miniz_zip.c ${doczip_SOURCE_DIR}/miniz_tinfl.c
+    ${doczip_SOURCE_DIR}/miniz_tdef.c)
+target_include_directories(doctest_zip SYSTEM PUBLIC ${doczip_SOURCE_DIR} ${doczip_BINARY_DIR})
+target_compile_definitions(doctest_zip PUBLIC MINIZ_NO_STDIO)
+set(docsearch_test tests/test_docsearch.c)
+if(NOT WIN32)
+    conqueror_test_source(test_docsearch docsearch_test)
+endif()
+add_executable(test_docsearch ${docsearch_test})
+target_compile_options(test_docsearch PRIVATE ${SPLORER_WARNINGS})
+if(NOT WIN32)
+    target_include_directories(test_docsearch PRIVATE tests tests/posix)
+    target_compile_options(test_docsearch PRIVATE -Wno-format)
+endif()
+target_link_libraries(test_docsearch PRIVATE splorer_core doctest_zip)
+add_dependencies(test_docsearch ConquerorDoc)
+add_test(NAME docsearch COMMAND test_docsearch)

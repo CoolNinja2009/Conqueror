@@ -43,7 +43,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   of options from the help text, and `:` commands. Only Enter runs a command.
 - **Command palette (Ctrl+K).** All actions come from one command registry, with their shortcuts.
 - **Search.** Name search with a query syntax, filters and ranking, content search through `rg.exe`, and
-  search scopes.
+  search scopes. Content search also finds text in PDF, Office and OpenDocument files, with the page, slide or sheet
+  (Settings > Search). The text stays in a cache that the user can clear or turn off.
 - **File operations.** New folder, New text document, Rename, Delete, Cut, Copy, Paste with Explorer and other
   apps, drag and drop (with the right-button menu), shortcuts (Create shortcut, Paste shortcut, Alt-drag), conflict
   sheets, a transfer panel, bulk rename and Undo (Ctrl+Z).
@@ -114,7 +115,7 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | Program | Source | Job |
 |---|---|---|
 | `Conqueror.exe` | `src/main.c` and all of `src/` | The file manager |
-| `ConquerorDoc.exe` | `src/doc_worker.c`, `src/plat/win/apps/doc_pdf.c` | One document preview with miniz or PDFium |
+| `ConquerorDoc.exe` | `src/doc_worker.c`, `src/doc_text.c`, `src/plat/win/apps/doc_pdf.c` | One document preview, or the text of documents for the content search, with miniz or PDFium |
 | `ConquerorArc.exe` | `src/arc/worker.c`, `src/arc/engine.c` | One archive job in its own process, with `7z.dll` |
 | `ConquerorInstant.exe` | `src/instant_helper.c`, `src/instant.c`, through `cmake/instant.cmake` | The copies of instant files. It lives on when Conqueror closes |
 | `ConquerorPlayer.exe` | `src/play/` | Conqueror's own video player (libmpv) and the visualiser |
@@ -241,6 +242,11 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `query.c` | Query parse, filters, wildcards, regular expressions and ranking |
 | `search_roots.c` | The search scope (selected folders) |
 | `catalog.c` | The search index for a root (read on the search worker) |
+| `docsearch.c`, `docsearch.h` | The documents of a content search: helpers, time limits, one `rg` on a pipe (`tests/test_docsearch.c`, `cmake/docsearch.cmake`, `docs/plans/m23-document-search.md`) |
+| `doccache.c`, `doccache.h` | The cache of document text (`doctext.db`): size limit, prune, clear |
+| `doc_text.c`, `doc_text.h` | In `ConquerorDoc.exe`: the text of Office and OpenDocument files, and the protocol of the text mode |
+| `rgline.c`, `rgline.h` | Reads the lines of `rg --json` (for `fs.c` and `docsearch.c`) |
+| `tools/make_documents_fixture.py` | Makes about 1,000 documents to measure the search |
 
 ### File operations and clipboard
 
@@ -401,7 +407,7 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 | `instant` | Files that a folder shows before their bytes are there: Cloud Files API (`win/instant.c`), FUSE (`linux/instant.c`, `posix/file_at.c`, `tests/posix/test_instant_fs.c`) |
 | `link` | Shortcut files (.lnk) that Create shortcut, Paste shortcut and an Alt drop make |
 | `pipe_client`, `player_ipc`, `player_window` | Named pipes, the player pipe and the player windows |
-| `plat_doc_pdf.h`, `win/apps/doc_pdf.c` | PDFium rendering for the document preview helper |
+| `plat_doc_pdf.h`, `win/apps/doc_pdf.c` | PDFium in the document helper: the picture of page one, and the text of all pages |
 | `media`, `quick`, `hash`, `http` | Media properties, preview handlers and codecs, BCrypt hashes and P-256 signatures, WinHTTP |
 | `safety`, `fm`, `hotkey` | Restart Manager, Recycle Bin, shadow copies, default file manager, hotkeys |
 | `ui`, `window` | UI requests outside the window, the window place on the screen, the hide of the window at quit |

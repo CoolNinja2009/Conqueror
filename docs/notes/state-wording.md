@@ -35,6 +35,7 @@ Each Clear button opens the confirmation shown below. After completion, show the
 | Clear command history | Removes all entered commands. Your folders and tabs stay. | **Clear command history?** Removes all entered commands. Your folders and tabs stay. | Clear, Cancel | Command history cleared. |
 | Clear playback history | Removes video positions and watched status but keeps video files. | **Clear playback history?** Removes saved positions and watched status. Video files and thumbnails stay. | Clear, Cancel | Playback history cleared. |
 | Clear thumbnails | Removes saved video lengths and posters but keeps playback history. | **Clear thumbnails?** Removes saved video lengths and posters. They're read again when shown. | Clear, Cancel | Thumbnails cleared. |
+| Clear document text | Removes the text kept for searches inside documents but keeps the documents. | **Clear document text?** Removes the text kept from your documents. It's read again when you search. | Clear, Cancel | Document text cleared. |
 
 ## Manual test for S2 to S4
 

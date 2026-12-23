@@ -53,7 +53,8 @@ set(slashes
     dirsize.c=3
     ed/edsearch.c=1
     elevate.c=3
-    fs.c=3
+    fs.c=1
+    rgline.c=2
     goz.c=2
     json.c=4
     pickmsg.c=1

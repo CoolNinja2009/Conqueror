@@ -573,6 +573,16 @@ PlatProc *plat_worker_start(const PlatChar *exe, PlatChar *cmdline, PlatFile *ch
     return p;
 }
 
+bool plat_worker_limit(uint64_t memory) {
+#ifdef __linux__
+    struct rlimit r = { (rlim_t)memory, (rlim_t)memory };      /* private memory that can be written, not address space */
+    return setrlimit(RLIMIT_DATA, &r) == 0;
+#else
+    (void)memory;
+    return true;
+#endif
+}
+
 /* ---- libraries ---- */
 
 struct PlatLib { void *h; };
