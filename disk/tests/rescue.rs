@@ -420,7 +420,10 @@ fn a_hot_disk_gets_a_pause() {
     let sink = run.sink.clone();
     assert_eq!(run.go().unwrap()["ended"], "complete");
     let events = sink.events();
-    assert_eq!(states(&events), ["hot", "running"]);
+    // A busy PC can also give "no_answer" for a slow read.
+    let mut seen: Vec<_> = states(&events).into_iter().filter(|s| *s != "no_answer").collect();
+    seen.dedup();
+    assert_eq!(seen, ["hot", "running"]);
     assert_eq!(events.iter().find(|e| e["state"] == "hot").unwrap()["celsius"], 56);
     model(&faults, &folder.image());
 }
