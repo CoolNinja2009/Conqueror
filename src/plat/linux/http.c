@@ -8,7 +8,7 @@
 /* The part of curl.h that this file uses: the numbers are a part of the interface of libcurl.so.4. */
 enum { OPT_WRITEDATA = 10001, OPT_URL = 10002, OPT_USERAGENT = 10018, OPT_WRITEFUNCTION = 20011, OPT_FOLLOWLOCATION = 52, OPT_MAXREDIRS = 68,
        OPT_NOSIGNAL = 99, OPT_TIMEOUT_MS = 155, OPT_CONNECTTIMEOUT_MS = 156, OPT_LOW_SPEED_LIMIT = 19, OPT_LOW_SPEED_TIME = 20, OPT_PROTOCOLS = 181,
-       OPT_ACCEPT_ENCODING = 10102, OPT_REDIR_PROTOCOLS = 182, OPT_HTTPHEADER = 10023, OPT_HEADERDATA = 10029, OPT_HEADERFUNCTION = 20079,
+       OPT_ACCEPT_ENCODING = 10102, OPT_REDIR_PROTOCOLS = 182, OPT_HTTPHEADER = 10023, OPT_COPYPOSTFIELDS = 10165, OPT_HEADERDATA = 10029, OPT_HEADERFUNCTION = 20079,
        INFO_RESPONSE_CODE = 0x200002 };
 static struct {
     void *(*init)(void);
@@ -91,6 +91,34 @@ bool plat_http_get(const char *url, const char *agent, uint32_t timeout_ms, size
     out->body = b.p;
     out->size = b.n;
     return true;
+}
+
+static size_t drop(char *data, size_t size, size_t count, void *user) { (void)data; (void)user; return size * count; }
+bool plat_http_post_json(const char *url, const char *agent, const char *json, uint32_t timeout_ms, int *status) {
+    *status = 0;
+    if (strncmp(url, "https://", 8)) return px_fail(PLAT_ERR_INVALID_PARAMETER);
+    if (!load()) return px_fail(PLAT_ERR_MOD_NOT_FOUND);
+    void *c = C.init();
+    if (!c) return px_fail(PLAT_ERR_NOT_ENOUGH_MEMORY);
+    void *headers = C.append(NULL, "Content-Type: application/json");
+    long code = 0;
+    C.set(c, OPT_URL, url);
+    C.set(c, OPT_USERAGENT, agent);
+    C.set(c, OPT_FOLLOWLOCATION, 0L);
+    C.set(c, OPT_NOSIGNAL, 1L);
+    C.set(c, OPT_CONNECTTIMEOUT_MS, (long)timeout_ms);
+    C.set(c, OPT_TIMEOUT_MS, (long)timeout_ms * 3);
+    C.set(c, OPT_PROTOCOLS, 2L);                       /* https */
+    C.set(c, OPT_HTTPHEADER, headers);
+    C.set(c, OPT_COPYPOSTFIELDS, json);
+    C.set(c, OPT_WRITEFUNCTION, drop);
+    int r = C.perform(c);
+    C.info(c, INFO_RESPONSE_CODE, &code);
+    C.cleanup(c);
+    C.free_all(headers);
+    *status = (int)code;
+    if (r || !code) return px_fail(r == 28 ? PLAT_ERR_WAIT_TIMEOUT : r == 6 ? PLAT_ERR_BAD_NETPATH : PLAT_ERR_UNEXP_NET_ERR);
+    return code >= 200 && code < 300;
 }
 
 typedef struct Stream {

@@ -113,15 +113,25 @@ TEST(requests) {
     CHECK(s && strstr(s, "{\"include\":[\"*.jpg\"],\"exclude\":[") && strstr(s, "\"password\":\"a\\\"b\"}"));
     free(s);
     t.keep = (TaskKeep){ 5, 0, 8, 0, 1 };
-    s = task_prune_args(&t, NULL, 330);
-    CHECK_STR(s, "{\"store\":\"E:\\\\Backup\\\\Photos\",\"name\":\"Photos\",\"keep\":{\"last\":5,\"weeks\":8,\"years\":1},\"offset\":330}");
+    s = task_prune_args(&t, NULL, NULL, 330);
+    CHECK_STR(s, "{\"store\":\"E:\\\\Backup\\\\Photos\",\"name\":\"Photos\",\"keep\":{\"last\":5,\"weeks\":8,\"years\":1}}");
     free(s);
     t.keep = (TaskKeep){ 0 };
-    CHECK(!task_prune_args(&t, NULL, 0));                              /* without a rule, nothing goes away */
+    CHECK(!task_prune_args(&t, NULL, NULL, 0));                        /* without a rule, nothing goes away */
     t.kind = TASK_IMAGE;
     CHECK(!task_args(&t, NULL));
     t.keep.years = 3;
-    CHECK(!task_prune_args(&t, NULL, 0));                              /* images have no rule for years, so an empty rule must not go out */
+    CHECK(!task_prune_args(&t, NULL, NULL, 0));                        /* images have no rule for years, so an empty rule must not go out */
+    t.keep.last = 3;
+    for (int i = 0; i < TASK_CHECKED + 5; i++) { char u[37]; snprintf(u, sizeof u, "u%d", i); task_checked(&t, u); }
+    CHECK(t.n_checked == TASK_CHECKED && !strcmp(t.checked[0], "u104") && !strcmp(t.checked[TASK_CHECKED - 1], "u5"));
+    task_checked(&t, "u50");
+    CHECK(t.n_checked == TASK_CHECKED && !strcmp(t.checked[0], "u50") && !strcmp(t.checked[1], "u104"));
+    task_checked(&t, "");
+    t.n_checked = 2;
+    s = task_prune_args(&t, "p", "d1", -60);
+    CHECK_STR(s, "{\"folder\":\"E:\\\\Backup\\\\Photos\",\"password\":\"p\",\"keep\":{\"last\":3},\"utc_offset\":-60,\"one_source\":true,\"joins\":true,\"verified\":[\"u50\",\"u104\"],\"plan\":\"d1\"}");
+    free(s);
     char name[200];
     CHECK(task_image_name(&t, at(2026, 12, 24, 3, 5), name, sizeof name) && !strcmp(name, "Photos 2026-12-24 030500"));
     CHECK(task_image_full(&t));
@@ -166,6 +176,7 @@ TEST(list) {
     v[1].kind = TASK_IMAGE;
     v[1].disk.size = 1000204886016ull; v[1].disk.start[0] = 9007199254740993ull; v[1].disk.n = 1;      /* above 2^53 */
     snprintf(v[1].disk.serial, sizeof v[1].disk.serial, "S5GX");
+    task_checked(&v[1], "a"); task_checked(&v[1], "b");
     v[0].when = TASK_WEEKLY; v[0].connect = v[0].off = v[0].locked = true;
     snprintf(v[0].program, sizeof v[0].program, "C:\\x.exe"); snprintf(v[0].program_mark, sizeof v[0].program_mark, "m");
     v[0].last = 77; v[0].result = TASK_GOOD;

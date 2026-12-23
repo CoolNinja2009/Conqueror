@@ -11,7 +11,7 @@
 #include "disks.h"
 #include "json.h"
 
-enum { TASK_MOST = 50, TASK_SOURCES = 200, TASK_PARTS = 32 };
+enum { TASK_MOST = 50, TASK_SOURCES = 200, TASK_PARTS = 32, TASK_CHECKED = 100 };
 typedef enum TaskKind { TASK_FILES = 0, TASK_IMAGE, TASK_KINDS } TaskKind;
 typedef enum TaskWhen { TASK_BY_HAND = 0, TASK_DAILY, TASK_WEEKLY, TASK_MONTHLY, TASK_WHENS } TaskWhen;
 typedef enum TaskResult { TASK_NEVER = 0, TASK_GOOD, TASK_PART, TASK_FAILED, TASK_RESULTS } TaskResult;    /* PART: some files are missing in it */
@@ -41,6 +41,7 @@ typedef struct DiskTask {
     TaskResult result;
     char note[300];                    /* the result in words */
     char base[2300]; int small;        /* TASK_IMAGE: the last image, and the number of images since the last full one */
+    char checked[TASK_CHECKED][37]; int n_checked;      /* TASK_IMAGE: the UUIDs of the images that a check found good, the newest first. The newest one never goes */
 } DiskTask;
 
 typedef struct DiskTasks { DiskTask *v; int n; } DiskTasks;
@@ -64,7 +65,9 @@ bool task_due(const DiskTask *t, int64_t now);
 bool task_due_connect(const DiskTask *t, int64_t now);         /* its drive connected now */
 
 char *task_args(const DiskTask *t, const char *password);      /* the args of backup_run. malloc */
-char *task_prune_args(const DiskTask *t, const char *password, int offset);   /* backup_prune, or image_prune_plan. NULL: each backup stays. offset: minutes from UTC */
+/* backup_prune, or image_prune_plan (plan NULL) and image_prune. NULL: each backup stays. offset: minutes from UTC, for images. malloc */
+char *task_prune_args(const DiskTask *t, const char *password, const char *plan, int offset);
+void task_checked(DiskTask *t, const char *uuid);
 bool task_image_name(const DiskTask *t, int64_t now, char *out, size_t cap);  /* "Windows 2026-12-24 031500" */
 bool task_image_full(const DiskTask *t);                       /* the next image is a full one */
 void task_end(DiskTask *t, const JsonNode *done, int64_t now); /* the result of backup_run */

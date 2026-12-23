@@ -240,7 +240,7 @@ char *task_args(const DiskTask *t, const char *password) {
     put(&b, "}");
     return end(&b);
 }
-char *task_prune_args(const DiskTask *t, const char *password, int offset) {
+char *task_prune_args(const DiskTask *t, const char *password, const char *plan, int offset) {
     const TaskKeep *k = &t->keep;
     const struct { const char *name; int n; } v[] = { { "last", k->last }, { "days", k->days }, { "weeks", k->weeks }, { "months", k->months }, { "years", t->kind == TASK_FILES ? k->years : 0 } };
     Buf b = { 0 };
@@ -255,8 +255,24 @@ char *task_prune_args(const DiskTask *t, const char *password, int offset) {
     put(&b, ",\"keep\":{");
     any = false;
     for (int i = 0; i < 5; i++) if (v[i].n > 0) { say(&b, "%s\"%s\":%d", any ? "," : "", v[i].name, v[i].n); any = true; }
-    say(&b, "},\"offset\":%d}", offset);
+    put(&b, "}");
+    if (t->kind == TASK_IMAGE) {
+        say(&b, ",\"utc_offset\":%d,\"one_source\":true,\"joins\":true,\"verified\":[", offset);
+        for (int i = 0; i < t->n_checked; i++) { if (i) put(&b, ","); quoted(&b, t->checked[i]); }
+        put(&b, "]");
+        if (plan) member(&b, "plan", plan);
+    }
+    put(&b, "}");
     return end(&b);
+}
+void task_checked(DiskTask *t, const char *uuid) {
+    int at = 0;
+    if (!uuid || !uuid[0] || strlen(uuid) > 36) return;
+    while (at < t->n_checked && strcmp(t->checked[at], uuid)) at++;
+    if (at == TASK_CHECKED) at--;
+    if (at == t->n_checked) t->n_checked++;
+    memmove(t->checked[1], t->checked[0], (size_t)at * sizeof *t->checked);
+    snprintf(t->checked[0], sizeof t->checked[0], "%s", uuid);
 }
 bool task_image_name(const DiskTask *t, int64_t now, char *out, size_t cap) {
     PlatDate d;
@@ -322,6 +338,11 @@ char *tasks_write(const DiskTasks *l, bool share) {
             member(&b, "mark", t->program_mark);
             member(&b, "note", t->note);
             member(&b, "base", t->base);
+            if (t->n_checked) {
+                put(&b, ",\"checked\":[");
+                for (int k = 0; k < t->n_checked; k++) { if (k) put(&b, ","); quoted(&b, t->checked[k]); }
+                put(&b, "]");
+            }
             say(&b, ",\"small\":%d,\"made\":%lld,\"last\":%lld,\"result\":%d", t->small, (long long)t->made, (long long)t->last, (int)t->result);
         }
         put(&b, "}");
@@ -386,6 +407,8 @@ static bool task_read(DiskTask *t, const JsonNode *o, bool share) {
         text_of(o, "mark", t->program_mark, sizeof t->program_mark);
         text_of(o, "note", t->note, sizeof t->note);
         text_of(o, "base", t->base, sizeof t->base);
+        x = json_get(o, "checked");
+        for (int k = x && x->type == JSON_ARRAY ? x->count : 0; k-- > 0;) task_checked(t, json_str(json_at(x, k)));
         t->small = in((int)json_get_num(o, "small", 0), 0, 1000);
         t->made = (int64_t)json_get_num(o, "made", 0);
         t->last = (int64_t)json_get_num(o, "last", 0);

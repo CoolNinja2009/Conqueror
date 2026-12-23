@@ -23,8 +23,8 @@ static void http_close(Http *h) {
     if (h->session) WinHttpCloseHandle(h->session);
 }
 
-/* Sends a GET with more headers (can be NULL) and waits for the head of the answer. 0 or a Windows error. */
-static DWORD http_open(Http *h, const char *url, const char *user_agent, uint32_t timeout_ms, const wchar_t *headers, int *status) {
+/* Sends a GET, or a POST of `post`, with more headers (can be NULL) and waits for the head of the answer. 0 or a Windows error. */
+static DWORD http_open(Http *h, const char *url, const char *user_agent, uint32_t timeout_ms, const wchar_t *headers, const char *post, int *status) {
     memset(h, 0, sizeof *h);
     DWORD err = ERROR_SUCCESS;
     HINTERNET session = NULL, connect = NULL, request = NULL;
@@ -53,12 +53,12 @@ static DWORD http_open(Http *h, const char *url, const char *user_agent, uint32_
     }
     connect = WinHttpConnect(session, host, uc.nPort, 0);
     if (!connect) { err = GetLastError(); goto done; }
-    request = WinHttpOpenRequest(connect, L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+    request = WinHttpOpenRequest(connect, post ? L"POST" : L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                  uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
     if (!request) { err = GetLastError(); goto done; }
-    DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+    DWORD redirect = post ? WINHTTP_OPTION_REDIRECT_POLICY_NEVER : WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, body = post ? (DWORD)strlen(post) : 0;
     WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof redirect);
-    if (!WinHttpSendRequest(request, headers ? headers : WINHTTP_NO_ADDITIONAL_HEADERS, headers ? (DWORD)-1 : 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+    if (!WinHttpSendRequest(request, headers ? headers : WINHTTP_NO_ADDITIONAL_HEADERS, headers ? (DWORD)-1 : 0, post ? (LPVOID)post : WINHTTP_NO_REQUEST_DATA, body, body, 0) ||
         !WinHttpReceiveResponse(request, NULL)) {
         err = GetLastError();
         goto done;
@@ -85,7 +85,7 @@ bool plat_http_get(const char *url, const char *user_agent, uint32_t timeout_ms,
     char *body = NULL;
     Http h;
     int status = 0;
-    DWORD err = http_open(&h, url, user_agent, timeout_ms, NULL, &status);
+    DWORD err = http_open(&h, url, user_agent, timeout_ms, NULL, NULL, &status);
     if (err) goto done;
 
     size_t size = 0, cap = 16384;
@@ -121,6 +121,16 @@ done:
     return ok;
 }
 
+bool plat_http_post_json(const char *url, const char *user_agent, const char *json, uint32_t timeout_ms, int *status) {
+    Http h = { 0 };
+    *status = 0;
+    if (strncmp(url, "https://", 8)) { SetLastError(ERROR_INVALID_PARAMETER); return false; }
+    DWORD err = http_open(&h, url, user_agent, timeout_ms, L"Content-Type: application/json\r\n", json, status);
+    http_close(&h);
+    if (err) SetLastError(err);
+    return !err && *status >= 200 && *status < 300;
+}
+
 static bool header(HINTERNET request, DWORD which, wchar_t *out, DWORD cap) {
     DWORD bytes = cap * sizeof *out;
     out[0] = 0;
@@ -138,7 +148,7 @@ bool plat_http_stream(const char *url, const char *user_agent, uint32_t timeout_
     free(tag);
     Http h = { 0 };
     char *buf = malloc(PIECE);
-    DWORD err = buf ? http_open(&h, url, user_agent, timeout_ms, headers, &head->status) : ERROR_NOT_ENOUGH_MEMORY;
+    DWORD err = buf ? http_open(&h, url, user_agent, timeout_ms, headers, NULL, &head->status) : ERROR_NOT_ENOUGH_MEMORY;
     if (!err && (head->status == 200 || head->status == 206)) {
         if (header(h.request, WINHTTP_QUERY_CONTENT_LENGTH, text, 300)) head->length = _wcstoui64(text, NULL, 10);
         const uint64_t left = head->length;

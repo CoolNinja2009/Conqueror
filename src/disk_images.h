@@ -31,6 +31,7 @@ typedef struct ImageAsk {
     bool all, no_check, skip_bad;
     ImageSnap snap[32]; int n_snap;
     bool live;                     /* go on when a partition can't be locked */
+    char base[2300];               /* an earlier image in the same folder: the new one has only what changed. "": a full image */
 } ImageAsk;
 void image_ask_init(ImageAsk *a);
 void image_ask_free(ImageAsk *a);  /* it also clears the passwords */

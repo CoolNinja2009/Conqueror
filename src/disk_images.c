@@ -210,7 +210,9 @@ char *image_ask_json(const ImageAsk *a) {
         if (image_part_size[a->parts]) say(&b, ",\"part_size\":%" PRIu64, image_part_size[a->parts]);
         if (a->password[0]) { say(&b, ",\"password\":"); quoted(&b, a->password); }
     }
-    say(&b, "},\"mode\":\"%s\",\"check\":%s,\"skip_bad\":%s}", a->all ? "all" : "used", a->no_check ? "false" : "true", a->skip_bad ? "true" : "false");
+    say(&b, "}");
+    if (a->base[0] && a->format == IMAGE_CQ) { say(&b, ",\"base\":"); quoted(&b, a->base); }
+    say(&b, ",\"mode\":\"%s\",\"check\":%s,\"skip_bad\":%s}", a->all ? "all" : "used", a->no_check ? "false" : "true", a->skip_bad ? "true" : "false");
     return end(&b);
 }
 
