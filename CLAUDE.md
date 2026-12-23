@@ -139,6 +139,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   "Partition table" in Tools saves the table as a file and puts it back. Four guides (`:disks guide`) show the steps to a new SSD, for a failing disk, a full C: and the sale of a PC.
   Tools also changes the type, name, marks and serial number of a partition (`:disks part`, `:disks serial`), formats large drives with FAT32 (`:disks fat32`), gives one or more disks a new
   layout (`:disks layout`) or removes all partitions (`:disks clear`). Its group Care has TRIM, offline and read-only, a drive in a folder, noise and power, and the stop of the motor.
+  `:disks move|split|merge|cluster|convertfs|convert` change partitions and keep their files, and `:disks repair` corrects a file system.
   A list of planned changes runs more than one change of a disk after one confirmation.
   Tools > Disk jobs (`:disks log`) is the log of each change, step by step. Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.

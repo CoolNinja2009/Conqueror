@@ -645,6 +645,20 @@ static const CmdDef table[] = {
       "Removes all partitions of one or more disks.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_LAYOUT, "disks", "layout", "New layout for disks",
       "Makes the same new partitions on one or more disks.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_MOVE, "disks", "move", "Move a partition",
+      "Moves a partition to the free space next to it.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SPLIT, "disks", "split", "Split a partition",
+      "Moves folders to a new partition on the same disk.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_MERGE, "disks", "merge", "Merge two partitions",
+      "Joins a partition with the next one and keeps the files.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_REPAIR, "disks", "repair", "Repair a drive",
+      "Corrects errors in the file system of a drive.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CLUSTER, "disks", "cluster", "Cluster size of a drive",
+      "Changes the cluster size and keeps the files.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CONVERT_FS, "disks", "convertfs", "Change the file system",
+      "Changes FAT32 to NTFS, or NTFS to FAT32, and keeps the files.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CONVERT, "disks", "convert", "Change GPT or MBR",
+      "Changes the partition table of a disk and keeps the files.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_GUIDE, "disks", "guide", "Guide for a disk",
       "Shows the steps to move to a new SSD, to save a failing disk, to make space or to sell the PC.", "", IC_INFO, 0, { { "guide", CMD_ARG_CHOICE, false, false, guide_choices } }, 1 },
 
@@ -1341,7 +1355,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DISKS_SECTOR: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
     case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_PLANNED:
     case UC_DISKS_TRIM: case UC_DISKS_STATE: case UC_DISKS_FOLDER: case UC_DISKS_LEVELS: case UC_DISKS_PARK: case UC_DISKS_VALUES_EDIT: case UC_DISKS_SERIAL: case UC_DISKS_FAT32:
-    case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: {
+    case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: {
         char drive[ADDR_MAX * 3] = "";
         if (paths && n == 1) u8_from_w(drive, sizeof drive, paths[0], -1);
         else if (argc > 0) snprintf(drive, sizeof drive, "%s", argv[0]);

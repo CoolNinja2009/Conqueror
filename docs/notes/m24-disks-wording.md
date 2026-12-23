@@ -206,9 +206,17 @@ The group Care on the page Tools. None of these changes a file, so there is no p
 
 ## Changes of the partition table
 
-The group Change on the page Tools has five tiles: Partition values, Serial number, Format with FAT32, New layout, Remove all partitions. The menu of a disk has "More changes…", which opens
+The group Change on the page Tools has twelve tiles. Move, Split, Merge, Repair, Cluster size, Change the file system, and GPT or MBR use the sheets of `ui_disks.c`. Partition values, Serial
+number, Format with FAT32, New layout and Remove all partitions use the sheet of the disk writer. The menu of a disk has "More changes…", which opens
 this page. The steps Plan, Confirm, Run and End are those of a clone, without "You can stop it": a change of a table ends in a second.
 
+- **Move.** To the front, To the end, To a clean start (only when the start is not at a full MiB). "All its files move with it. For a large partition this takes hours."
+- **Split.** "Add folder…" takes folders in the root of the drive only: "Choose a folder directly on this drive, not inside another folder."
+- **Merge.** The next partition goes away: "[F:] gets the files and the space of [G:]."
+- **Cluster size** and **NTFS to FAT32** need an empty folder on another drive: "Folder for the files meanwhile".
+- **Repair.** Windows does it. "This can take a while and can't stop halfway."
+- **GPT or MBR.** For the disk of Windows only to GPT, with the note about UEFI.
+- The buttons: Move, Split, Merge, Repair, Change. All have "Experimental", except Repair.
 - **Partition values.** "What it's for" has chips: Files, Start of the PC (EFI), Recovery, Linux, Linux swap, Linux LVM. The marks: Hidden, Read-only, Needed by the PC, Active (MBR). "Read values"
   has the shield. Without a change: "Nothing is different yet."
 - **Serial number.** An empty field means that Conqueror makes one. The note tells that some apps ask for their license again.

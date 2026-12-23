@@ -85,6 +85,9 @@ void dk_clone_card(void);                          /* the job in work, above eac
 void dk_clone_frame(void);
 void dk_clone_quit(void);
 
+int dk_more_tiles(void);                           /* the changes of ui_disks.c on the page Tools */
+void dk_more_tile_run(int i, float w);
+
 /* ---- ui_disks_edit.c: what the user chooses for a change without a source. The sheet is the one of ui_clone.c ---- */
 
 struct WriteAsk;

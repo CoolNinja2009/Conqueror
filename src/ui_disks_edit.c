@@ -200,9 +200,12 @@ void dk_edit_body(WriteAsk *a, float w) {
 
 void dk_change_tiles(float w, int cols) {
     const DiskInfo *d = dk_disk();
-    for (int i = 0; i < countof(cmds);) bare_row(.width = BARE_GROW, .gap = 8) for (int k = 0; k < cols && i < countof(cmds); k++, i++) {
+    int more = dk_more_tiles(), all = more + countof(cmds);
+    for (int i = 0; i < all;) bare_row(.width = BARE_GROW, .gap = 8) for (int k = 0; k < cols && i < all; k++, i++) {
+        if (i < more) { dk_more_tile_run(i, w); continue; }
+        int n = i - more;
         char why[300];
-        dk_edit_can(cmds[i].cmd, d, dk_part(), why, sizeof why);
-        if (dk_tile(BARE_IDI("de_tile", (uint32_t)i), cmds[i].glyph, cmds[i].name, cmds[i].line, why, !dk_rights(), w)) ui_cmd(cmds[i].cmd, active_tab());
+        dk_edit_can(cmds[n].cmd, d, dk_part(), why, sizeof why);
+        if (dk_tile(BARE_IDI("de_tile", (uint32_t)n), cmds[n].glyph, cmds[n].name, cmds[n].line, why, !dk_rights(), w)) ui_cmd(cmds[n].cmd, active_tab());
     }
 }

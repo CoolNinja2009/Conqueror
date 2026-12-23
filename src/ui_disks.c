@@ -114,6 +114,11 @@ static struct {
     char fs[24], label[128], letter[8], style[8], word[160], size_text[48], file[1024];
     uint64_t size, lo, hi;
     bool full, grow, mount;
+    uint32_t cluster;          /* bytes, 0: automatic */
+    char stage[1024];          /* the folder that holds the files meanwhile */
+    char folders[DISK_FOLDERS][256]; int n_folders;      /* split */
+    bool accept_loss;
+    uint64_t to;               /* move: the new start */
     int from;                  /* index in disk->parts: the partition that gives the space */
     DisksJob *job;
     DiskJobView v;
@@ -407,9 +412,15 @@ static void why_text(DiskWhyNot w, const DiskInfo *d, const DiskPartInfo *p, Dis
         break;
     case DISK_NOT_KIND: s = "The system needs this partition, so it stays as it is."; break;
     case DISK_NOT_ROOM:
-        s = op == DISK_OP_ALLOCATE ? "No other partition on this disk has space to give." : "There isn't enough space for this.";
+        s = op == DISK_OP_ALLOCATE ? "No other partition on this disk has space to give." :
+            op == DISK_OP_MOVE ? "There's no free space next to this partition." :
+            op == DISK_OP_SPLIT ? "This partition doesn't have enough free space for a second one, or the disk can't have more partitions." :
+            op == DISK_OP_MERGE ? "The next partition must use NTFS, and its files must fit on this one." :
+            op == DISK_OP_CONVERT ? (d->style == DISK_GPT ? "MBR can have only 4 partitions and 2 TB." : "The partitions leave no room for the larger GPT table.") :
+            "There isn't enough space for this.";
         break;
     case DISK_NOT_READONLY: s = d->offline ? "This disk is offline." : "This disk is read-only."; break;
+    case DISK_NOT_ENCRYPTED: s = "BitLocker encrypts this drive. Turn off BitLocker first."; break;
     case DISK_NOT_HEALTH: s = "This disk is failing, and each change can be its last work. Copy your files, or save an image."; break;
     case DISK_NOT_IDENTITY: s = "This disk has no serial number, so a mix-up is possible. You can only set it up."; break;
     case DISK_NOT_MOVING: s = "A job on this disk didn't finish. Continue it first."; break;
@@ -439,7 +450,7 @@ static bool can(const DiskInfo *d, const DiskSeg *g, DiskOp op, char *why, size_
     why[0] = 0;
     if (!d) { snprintf(why, cap, "Select a disk first."); return false; }
     if (d->error) { snprintf(why, cap, "Couldn't read this disk (" W_ERR_TEXT ").", W_ERR_ARG(d->error)); return false; }
-    DiskWhyNot w = disk_can(d, op == DISK_OP_SETUP || op == DISK_OP_CLONE ? NULL : g, op);
+    DiskWhyNot w = disk_can(d, op == DISK_OP_SETUP || op == DISK_OP_CLONE || op == DISK_OP_CONVERT ? NULL : g, op);
     if (left_unknown()) { snprintf(why, cap, "A disk job didn't finish, and its disk isn't known. So no disk can change now."); return false; }
     if (is_left(d)) w = DISK_NOT_MOVING;
     if (w == DISK_CAN && !U.can) { no_engine_text(why, cap); return false; }
@@ -480,6 +491,25 @@ static const ActDef acts[] = {
 };
 
 /* The actions that belong to this segment. An action that belongs here but is not possible now shows disabled. */
+/* The changes on the page Tools. They keep the files, and they do not go into the list. */
+static const struct { int cmd; DiskOp op; uint32_t glyph; const char *name, *line; } more_acts[] = {
+    { UC_DISKS_MOVE, DISK_OP_MOVE, IC_TILES, "Move", "To the free space next to it" },
+    { UC_DISKS_SPLIT, DISK_OP_SPLIT, IC_ADD, "Split", "Folders get their own partition" },
+    { UC_DISKS_MERGE, DISK_OP_MERGE, IC_LINK, "Merge", "With the next partition" },
+    { UC_DISKS_REPAIR, DISK_OP_REPAIR, IC_CHECK, "Repair", "The file system of a drive" },
+    { UC_DISKS_CLUSTER, DISK_OP_CLUSTER, IC_SETTINGS, "Cluster size", "For large or small files" },
+    { UC_DISKS_CONVERT_FS, DISK_OP_CONVERT_FS, IC_REFRESH, "Change the file system", "FAT32 to NTFS, or back" },
+    { UC_DISKS_CONVERT, DISK_OP_CONVERT, IC_REFRESH, "GPT or MBR", "The disk keeps its files" },
+};
+void dk_more_tile_run(int i, float w) {
+    const DiskInfo *d = disk_now();
+    char why[300];
+    can(d, seg_now(), more_acts[i].op, why, sizeof why);
+    if (!why[0] && planned(d)) snprintf(why, sizeof why, "This disk has planned changes. Run them or clear the list first.");
+    if (dk_tile(BARE_IDI("dk_mtile", (uint32_t)i), more_acts[i].glyph, more_acts[i].name, more_acts[i].line, why, !dk_rights(), w)) ui_cmd(more_acts[i].cmd, active_tab());
+}
+int dk_more_tiles(void) { return countof(more_acts); }
+
 static bool belongs(const ActDef *a, const DiskInfo *d, const DiskSeg *g, bool whole) {
     const DiskPartInfo *p = g ? g->part : NULL;
     if (a->op == OP_HEALTH || a->op == OP_FACTS || a->op == OP_MORE || a->op == DISK_OP_SETUP) return true;
@@ -809,6 +839,28 @@ static bool gives(const DiskPartInfo *g) {   /* a partition that can give space 
     return g->kind == DISK_PART_DATA && g->has_space && !g->locked && !strcmp(g->fs, "NTFS") && g->free > 2 * GB_;
 }
 
+/* The new start of a move. 0: the start of the free space before it, 1: the end of the free space after it, 2: the next start at a full MiB.
+ * 0: not possible. */
+static uint64_t move_to(int where) {
+    const DiskPartInfo *p = part_of(S.part);
+    if (!p) return 0;
+    uint64_t lo = S.disk->usable_start, hi = S.disk->usable_end, mib = 1048576, at[2] = { 0 };
+    for (int i = 0; i < S.disk->n_parts; i++) {
+        const DiskPartInfo *q = &S.disk->parts[i];
+        if (q->start < p->start && q->start + q->length > lo) lo = q->start + q->length;
+        if (q->start > p->start && q->start < hi) hi = q->start;
+    }
+    if (hi < p->start + p->length) return 0;
+    if (where == 0) at[0] = mib_up(lo);
+    else if (where == 1) at[0] = mib_down(hi - p->length);
+    else if (p->start % mib) { at[0] = mib_down(p->start); at[1] = mib_up(p->start); }
+    for (int i = 0; i < 2; i++) {
+        uint64_t far = at[i] > p->start ? at[i] - p->start : p->start - at[i];
+        if (at[i] >= lo && at[i] + p->length <= hi && far >= (where == 2 ? 16384 : mib) && (where != 0 || at[i] < p->start) && (where != 1 || at[i] > p->start)) return at[i];
+    }
+    return 0;
+}
+
 static bool sheet_open(DiskOp op) {
     char why[260];
     const DiskInfo *d = disk_now();
@@ -835,7 +887,7 @@ static bool sheet_open(DiskOp op) {
     S.open = true;
     S.op = op;
     S.part = S.from = -1;
-    bool whole = op == DISK_OP_SETUP || op == DISK_OP_CLONE || op == DISK_OP_RESUME;
+    bool whole = op == DISK_OP_SETUP || op == DISK_OP_CLONE || op == DISK_OP_RESUME || op == DISK_OP_CONVERT;
     if (g && !whole) {
         S.start = g->start;
         S.length = g->length;
@@ -864,6 +916,12 @@ static bool sheet_open(DiskOp op) {
             if (i != S.part && gives(o) && o->free > most) { most = o->free; S.from = i; }
         }
     }
+    if (op == DISK_OP_MERGE) for (int i = 0; p && i < S.disk->n_parts; i++)          /* the next one */
+        if (S.disk->parts[i].start > p->start && (S.from < 0 || S.disk->parts[i].start < S.disk->parts[S.from].start)) S.from = i;
+    if (op == DISK_OP_CONVERT) snprintf(S.style, sizeof S.style, S.disk->style == DISK_MBR ? "gpt" : "mbr");
+    if (op == DISK_OP_CONVERT_FS && p) snprintf(S.fs, sizeof S.fs, "%s", strcmp(p->fs, "NTFS") ? "NTFS" : "FAT32");
+    if (op == DISK_OP_CLUSTER) S.cluster = 65536;
+    if (op == DISK_OP_MOVE && p) S.to = move_to(0) ? move_to(0) : move_to(1);
     size_bounds();
     set_step(STEP_CHOOSE);
     U.menu = false;
@@ -882,7 +940,12 @@ static void request(DiskRequest *r) {
     snprintf(r->letter, sizeof r->letter, "%s", S.letter);
     snprintf(r->style, sizeof r->style, "%s", S.style);
     snprintf(r->file, sizeof r->file, "%s", S.file);
-    r->offset = mib_up(S.start);
+    r->offset = S.op == DISK_OP_MOVE ? S.to : mib_up(S.start);
+    r->cluster = S.cluster;
+    r->accept_loss = S.accept_loss;
+    snprintf(r->stage, sizeof r->stage, "%s", S.stage);
+    memcpy(r->folders, S.folders, sizeof r->folders);
+    r->n_folders = S.n_folders;
     r->size = S.size;
     r->from = part_of(S.from) ? part_of(S.from)->number : 0;
     r->full = S.full;
@@ -1014,6 +1077,13 @@ static void done_text(char *out, size_t cap) {
     case DISK_OP_ALLOCATE: snprintf(out, cap, "%s has more space.", part); break;
     case DISK_OP_CLONE: snprintf(out, cap, "The clone is ready."); break;
     case DISK_OP_RESTORE: snprintf(out, cap, "The image is restored."); break;
+    case DISK_OP_MOVE: snprintf(out, cap, "%s is at its new place.", part); break;
+    case DISK_OP_SPLIT: snprintf(out, cap, "The folders are on their own partition."); break;
+    case DISK_OP_MERGE: snprintf(out, cap, "%s has the files and the space of both.", part); break;
+    case DISK_OP_CLUSTER: snprintf(out, cap, "%s has its new cluster size.", part); break;
+    case DISK_OP_CONVERT: snprintf(out, cap, "%s uses %s.", disk, !strcmp(S.style, "gpt") ? "GPT" : "MBR"); break;
+    case DISK_OP_CONVERT_FS: snprintf(out, cap, "%s uses %s.", part, S.fs); break;
+    case DISK_OP_REPAIR: snprintf(out, cap, "The file system of %s has no errors.", part); break;
     default: snprintf(out, cap, "The disk job is finished."); break;
     }
 }
@@ -1303,7 +1373,7 @@ static void letter_grid(bool automatic) {
     while (row <= 'Z') bare_row(.gap = 6) {
         for (int k = 0; k < 12 && row <= 'Z'; k++, row++) {
             char s[3] = { row, ':', 0 };
-            bool on = S.letter[0] == row && !S.letter[1], mine = own[0] == row;
+            bool on = S.letter[0] == row && !S.letter[1], mine = own[0] == row && S.op != DISK_OP_SPLIT;
             if (chip(BARE_IDI("dk_letter", (uint32_t)row), s, s, on, mine || !(used & (1u << (row - 'A'))), 38)) { S.letter[0] = row; S.letter[1] = 0; }
         }
     }
@@ -1312,6 +1382,50 @@ static void letter_grid(bool automatic) {
     (void)automatic; (void)letters_used;
     dk_check(BARE_ID("dk_mount"), "Mount it, so it shows in the sidebar", &S.mount);
 #endif
+}
+
+/* The cluster sizes for this file system. automatic: with the choice of Windows. */
+static void cluster_chips(const DiskPartInfo *p, bool automatic) {
+    static const uint32_t size[] = { 0, 4096, 8192, 16384, 32768, 65536 };
+    static const char *const names[] = { "Automatic", "4 KB", "8 KB", "16 KB", "32 KB", "64 KB" };
+    const char *fs = automatic ? S.fs : "NTFS";
+    if (automatic && !disk_cluster_ok(fs, p ? p->length : 0, S.disk->sector, S.cluster)) S.cluster = 0;
+    bare_column(.width = BARE_GROW, .gap = 6) {
+        label("Cluster size");
+        bare_row(.gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Cluster size" })
+            for (int i = automatic ? 0 : 1; i < countof(size); i++)
+                if (chip(BARE_IDI("dk_cl", (uint32_t)i), names[i], names[i], S.cluster == size[i], p && disk_cluster_ok(fs, p->length, S.disk->sector, size[i]), 0)) S.cluster = size[i];
+    }
+}
+/* The empty folder on another drive that holds the files while the partition gets a new file system. */
+static void stage_field(void) {
+    label("Folder for the files meanwhile");
+    bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
+        bare_row(.width = BARE_GROW, .clip = true) text(S.stage[0] ? S.stage : "No folder yet", L.font, S.stage[0] ? L.text : L.faint, false);
+        if (ui_button(BARE_ID("dk_stage"), IC_FOLDER, "Choose folder" ELL, true, !S.stage[0]).clicked) {
+            wchar_t w[ADDR_MAX];
+            if (sample()) snprintf(S.stage, sizeof S.stage, "D:%cStage", PLAT_SEPC);
+            else if (shell_pick_folder(NULL, w, ADDR_MAX)) u8_from_w(S.stage, sizeof S.stage, w, -1);
+            S.error[0] = 0;
+        }
+    }
+    para("An empty folder on another drive, with space for all files. Conqueror removes it at the end.", L.muted);
+}
+/* A folder in the root of the drive. */
+static void folder_add(const DiskPartInfo *p) {
+    wchar_t w[ADDR_MAX];
+    char path[1200];
+    if (sample()) snprintf(path, sizeof path, "%c:%c%s", p->mount[0], PLAT_SEPC, S.n_folders ? "Old projects" : "Photos");
+    else if (!shell_pick_folder(NULL, w, ADDR_MAX)) return;
+    else u8_from_w(path, sizeof path, w, -1);
+    const char *own = path + 3;
+    S.error[0] = 0;
+    if (!p || (path[0] | 32) != (p->mount[0] | 32) || path[1] != ':' || strlen(path) < 4 || strchr(own, PLAT_SEPC) || !disk_folder_ok(own)) {
+        snprintf(S.error, sizeof S.error, "Choose a folder directly on this drive, not inside another folder.");
+        return;
+    }
+    for (int i = 0; i < S.n_folders; i++) if (!strcmp(S.folders[i], own)) return;
+    snprintf(S.folders[S.n_folders++], sizeof S.folders[0], "%s", own);
 }
 
 static bool choose_body(void) {   /* true: Enter in a field, as Continue */
@@ -1324,6 +1438,9 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
     case DISK_OP_FORMAT:
         fs_chips(p ? p->length : 0);
         enter = name_field();
+#ifdef _WIN32
+        cluster_chips(p, true);
+#endif
         dk_check(BARE_ID("dk_full"), "Check the whole disk for bad sectors (slower)", &S.full);
         break;
     case DISK_OP_LABEL: enter = name_field(); break;
@@ -1369,6 +1486,64 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
         }
         if (part_of(S.from)) enter = size_field();
         label("Only empty space moves. Your files stay, but some of them move to a new place on the disk.");
+        break;
+    case DISK_OP_MOVE: {
+        static const struct { const char *name, *line; } t[] = { { "To the front", "The free space goes behind it" }, { "To the end", "The free space goes in front of it" }, { "To a clean start", "Faster on many SSDs" } };
+        label("Move the partition");
+        for (int i = 0; i < countof(t); i++) {
+            uint64_t to = move_to(i);
+            if (i == 2 && !to) continue;
+            if (choice(BARE_IDI("dk_move", (uint32_t)i), IC_DRIVE, t[i].name, to ? t[i].line : "No free space there", to && S.to == to, to != 0)) S.to = to;
+        }
+        para("All its files move with it. For a large partition this takes hours.", L.muted);
+        break;
+    }
+    case DISK_OP_SPLIT:
+        para("The folders that you choose move to a new partition behind this one.", L.text);
+        label("Folders");
+        for (int i = 0; i < S.n_folders; i++) bare_row(.width = BARE_GROW, .gap = 9, .align = BARE_CENTER) {
+            ui_icon(IC_FOLDER, 15, L.accent);
+            bare_row(.width = BARE_GROW, .clip = true) text(S.folders[i], L.font, L.text, false);
+            snprintf(line, sizeof line, "Remove %s", S.folders[i]);
+            if (ui_button(BARE_IDI("dk_unfold", (uint32_t)i), IC_CLOSE, "Remove", true, false).clicked) {
+                memmove(S.folders[i], S.folders[i + 1], sizeof S.folders[0] * (size_t)(S.n_folders - i - 1));
+                S.n_folders--;
+            }
+        }
+        bare_row(.width = BARE_GROW) if (ui_button(BARE_ID("dk_fold"), IC_ADD, "Add folder" ELL, S.n_folders < DISK_FOLDERS, !S.n_folders).clicked) folder_add(p);
+        enter = name_field();
+        letter_grid(true);
+        break;
+    case DISK_OP_MERGE:
+        if (part_of(S.from)) part_name(part_of(S.from), a, sizeof a); else a[0] = 0;
+        snprintf(line, sizeof line, "%s gets the files and the space of %s.", name, a);
+        para(line, L.text);
+        snprintf(line, sizeof line, "The files of %s go into a new folder. Its letter goes away.", a);
+        para(line, L.muted);
+        break;
+    case DISK_OP_CLUSTER:
+        cluster_chips(p, false);
+        para("Large clusters suit large files. Small clusters waste less space with many small files.", L.muted);
+        stage_field();
+        break;
+    case DISK_OP_CONVERT:
+        if (!strcmp(S.style, "gpt")) para(S.disk->system ? "Changes the disk of Windows from MBR to GPT. Then set the firmware of the PC to UEFI, or Windows doesn't start." :
+                                          "Changes the disk from MBR to GPT. All partitions and files stay.", L.text);
+        else para("Changes the disk from GPT to MBR. All partitions and files stay. A PC can't start from it in UEFI mode.", L.text);
+        break;
+    case DISK_OP_CONVERT_FS:
+        snprintf(line, sizeof line, "Changes %s from %s to %s and keeps the files.", name, p ? p->fs : "", S.fs);
+        para(line, L.text);
+        if (!strcmp(S.fs, "FAT32")) {
+            stage_field();
+            dk_check(BARE_ID("dk_lose"), "Leave out what FAT32 can't keep: permissions, links and hidden streams", &S.accept_loss);
+            para("Files above 4 GB don't fit on FAT32.", L.muted);
+        } else label("Windows does this. It can't go back without another drive.");
+        break;
+    case DISK_OP_REPAIR:
+        snprintf(line, sizeof line, "Windows looks for errors in the file system of %s and corrects them.", name);
+        para(line, L.text);
+        para("The drive isn't available meanwhile. Damaged files can end up in a folder with the name found.000.", L.muted);
         break;
     case DISK_OP_CLONE: {
         label("Clone to");
@@ -1448,6 +1623,16 @@ static void choose_next(bool later) {      /* later: into the list of planned ch
     }
     if (S.op == DISK_OP_CLONE && !S.target) e = "Choose the disk to clone to.";
     if (S.op == DISK_OP_RESTORE && !S.file[0]) e = "Choose an image.";
+    if (S.op == DISK_OP_SPLIT && !disk_label_ok("NTFS", S.label)) e = "The name is too long, or it has a character that NTFS doesn't permit.";
+    if (S.stage[0] && p && (S.stage[0] | 32) == (p->mount[0] | 32)) e = "Choose a folder on another drive.";
+    else if (S.stage[0] && strlen(S.stage) < 4) e = "Choose a folder, not a full drive.";
+    if (!e && S.op > DISK_OP_RESUME) {
+        DiskRequest r;
+        request(&r);
+        DiskInfo *after = disk_after(&r);
+        if (!after) e = "This change isn't possible here.";
+        disk_info_free(after);
+    }
     if (e) { snprintf(S.error, sizeof S.error, "%s", e); return; }
     if (later) {
         DiskRequest r;
@@ -1465,6 +1650,9 @@ static bool choose_ready(void) {
     if (S.op == DISK_OP_RESTORE) return S.file[0] != 0;
     if (S.op == DISK_OP_RESIZE) return part_of(S.part) && S.size != part_of(S.part)->length;
     if (S.op == DISK_OP_ALLOCATE) return S.size > 0;
+    if (S.op == DISK_OP_MOVE) return S.to != 0;
+    if (S.op == DISK_OP_SPLIT) return S.n_folders > 0;
+    if (S.op == DISK_OP_CLUSTER || (S.op == DISK_OP_CONVERT_FS && !strcmp(S.fs, "FAT32"))) return S.stage[0] != 0;
     if (S.op == DISK_OP_LETTER) {
         char own[8] = "";
         if (part_of(S.part)) letter_of(part_of(S.part), own, sizeof own);
@@ -1515,6 +1703,7 @@ static const struct { const char *id, *text; } check_texts[] = {
     { "in_use", "A file is open on a partition that must move. Close the apps that use it." },
     { "move_fs", "A partition between these two can't move, because it doesn't use NTFS." },
     { "length", "A partition has an uneven size. Make it a little smaller or larger first." },
+    { "errors", "The file system has errors. The repair corrects them." }, { "cleanup", "The file system has small leftovers. The repair removes them." },
     { "identity", "The disk doesn't have a clear identity." }, { "serial", "The disk doesn't have a clear identity." },
 };
 
@@ -1552,6 +1741,10 @@ static void step_text(const DiskStep *s, char *out, size_t cap) {
     else if (!strcmp(k, "table")) snprintf(out, cap, "Make a new partition table");
     else if (!strcmp(k, "copy")) { size_text(s->length, a, sizeof a); snprintf(out, cap, s->length ? "Copy %s" : "Copy the files", a); }
     else if (!strcmp(k, "verify")) snprintf(out, cap, "Check the copy");
+    else if (!strcmp(k, "files")) { size_text(s->length, a, sizeof a); snprintf(out, cap, s->length ? "Move %s of files, and check each one" : "Move the files, and check each one", a); }
+    else if (!strcmp(k, "stage")) snprintf(out, cap, "Copy the files to the other drive, and check each one");
+    else if (!strcmp(k, "restore")) snprintf(out, cap, "Copy the files back, and check each one");
+    else if (!strcmp(k, "convert")) snprintf(out, cap, S.op == DISK_OP_CONVERT ? "Change the partition table to %s" : "Change the file system to %s", S.op == DISK_OP_CONVERT ? !strcmp(S.style, "gpt") ? "GPT" : "MBR" : S.fs);
     else if (!strcmp(k, "label")) snprintf(out, cap, "Change the name");
     else if (!strcmp(k, "letter")) snprintf(out, cap, "Change the letter");
     else snprintf(out, cap, "%s", k);
@@ -1580,6 +1773,13 @@ static void plain_step(char *out, size_t cap) {
     case DISK_OP_RESTORE: snprintf(out, cap, "Copy the content of the image to the partition"); break;
     case DISK_OP_CLONE: snprintf(out, cap, "Copy all partitions to the new disk"); break;
     case DISK_OP_ALLOCATE: snprintf(out, cap, "Move %s of empty space", a); break;
+    case DISK_OP_MOVE: snprintf(out, cap, "Move %s, with its files", name); break;
+    case DISK_OP_SPLIT: snprintf(out, cap, "Make a partition, and move the folders to it"); break;
+    case DISK_OP_MERGE: snprintf(out, cap, "Move the files, then make %s larger", name); break;
+    case DISK_OP_CLUSTER: snprintf(out, cap, "Copy the files away, format %s, and copy them back", name); break;
+    case DISK_OP_CONVERT: snprintf(out, cap, "Change the partition table to %s", !strcmp(S.style, "gpt") ? "GPT" : "MBR"); break;
+    case DISK_OP_CONVERT_FS: snprintf(out, cap, "Change the file system to %s", S.fs); break;
+    case DISK_OP_REPAIR: snprintf(out, cap, "Correct the file system of %s", name); break;
     default: snprintf(out, cap, "Continue the move"); break;
     }
 }
@@ -1617,6 +1817,7 @@ static const char *op_glyph_title(char *out, size_t cap, uint32_t *glyph) {
     disk_name(S.disk, disk, sizeof disk);
     *glyph = IC_DRIVE;
     for (int i = 0; i < countof(acts); i++) if (acts[i].op == (int)S.op) *glyph = acts[i].glyph;
+    for (int i = 0; i < countof(more_acts); i++) if (more_acts[i].op == S.op) *glyph = more_acts[i].glyph;
     switch (S.op) {
     case DISK_OP_FORMAT: snprintf(out, cap, "Format %s", part); break;
     case DISK_OP_LABEL: snprintf(out, cap, "Rename %s", part); break;
@@ -1632,6 +1833,13 @@ static const char *op_glyph_title(char *out, size_t cap, uint32_t *glyph) {
     case DISK_OP_ALLOCATE: snprintf(out, cap, "Give %s more space", part); break;
     case DISK_OP_CLONE: snprintf(out, cap, "Clone %s", disk); break;
     case DISK_OP_RESTORE: snprintf(out, cap, "Restore an image"); break;
+    case DISK_OP_MOVE: snprintf(out, cap, "Move %s", part); break;
+    case DISK_OP_SPLIT: snprintf(out, cap, "Split %s", part); break;
+    case DISK_OP_MERGE: snprintf(out, cap, "Merge %s with the next partition", part); break;
+    case DISK_OP_CLUSTER: snprintf(out, cap, "Cluster size of %s", part); break;
+    case DISK_OP_CONVERT: snprintf(out, cap, "Change %s to %s", disk, !strcmp(S.style, "gpt") ? "GPT" : "MBR"); break;
+    case DISK_OP_CONVERT_FS: snprintf(out, cap, "Change %s to %s", part, S.fs); break;
+    case DISK_OP_REPAIR: snprintf(out, cap, "Repair %s", part); break;
     default: snprintf(out, cap, "Continue the disk job"); *glyph = IC_REFRESH; break;
     }
     return out;
@@ -1653,15 +1861,23 @@ static const char *start_word(void) {
     case DISK_OP_ALLOCATE: return "Move the space";
     case DISK_OP_CLONE: return "Erase and clone";
     case DISK_OP_RESTORE: return lose ? "Erase and restore" : "Restore";
+    case DISK_OP_MOVE: return "Move";
+    case DISK_OP_SPLIT: return "Split";
+    case DISK_OP_MERGE: return "Merge";
+    case DISK_OP_CLUSTER: case DISK_OP_CONVERT: case DISK_OP_CONVERT_FS: return "Change";
+    case DISK_OP_REPAIR: return "Repair";
     default: return "Continue";
     }
 }
 static bool experimental(DiskOp op) {
-    return op == DISK_OP_ALLOCATE || op == DISK_OP_CLONE || op == DISK_OP_RESTORE || op == DISK_OP_RESUME;
+    return op == DISK_OP_ALLOCATE || op == DISK_OP_CLONE || op == DISK_OP_RESTORE || op == DISK_OP_RESUME || (op > DISK_OP_RESUME && op != DISK_OP_REPAIR);
 }
-static bool can_stop(void) { return experimental(S.op); }   /* the other changes are one write */
+static bool by_windows(void) { return S.op == DISK_OP_REPAIR || S.op == DISK_OP_CONVERT || (S.op == DISK_OP_CONVERT_FS && !strcmp(S.fs, "NTFS")); }
+static bool can_stop(void) { return experimental(S.op) && !by_windows(); }   /* the other changes are one write, or a program of Windows does them */
 static const char *stop_text(void) {
     if (S.op == DISK_OP_ALLOCATE || S.op == DISK_OP_RESUME || S.v.resumable) return "Stop waits for a safe place. You can continue later.";
+    if (S.op == DISK_OP_CLUSTER || S.op == DISK_OP_CONVERT_FS) return can_stop() ? "Keep the folder with the files until the end. You can continue later." : "This can take a while and can't stop halfway.";
+    if (S.op == DISK_OP_REPAIR) return "This can take a while and can't stop halfway.";
     if (S.op == DISK_OP_CLONE) return "If you stop, the new disk isn't complete.";
     if (S.op == DISK_OP_RESTORE) return "If you stop, the partition isn't complete.";
     return "This takes a moment and can't stop halfway.";
@@ -1719,8 +1935,9 @@ static void details_text(void) {
 static void confirm_body(void) {
     char line[900];
     const DiskInfo *before = S.op == DISK_OP_CLONE && S.target ? S.target : S.disk;
-    Pic now = { before, S.start, S.v.loses_data ? TONE_ERASE : TONE_PLAIN, S.op == DISK_OP_SETUP || S.op == DISK_OP_CLONE, 1 };
-    Pic then = { S.after, S.op == DISK_OP_CREATE ? mib_up(S.start) : S.start, S.op == DISK_OP_DELETE ? TONE_PLAIN : TONE_NEW, S.op == DISK_OP_SETUP || S.op == DISK_OP_CLONE, 2 };
+    Pic now = { before, S.start, S.v.loses_data ? TONE_ERASE : TONE_PLAIN, S.op == DISK_OP_SETUP || S.op == DISK_OP_CLONE || S.op == DISK_OP_CONVERT, 1 };
+    Pic then = { S.after, S.op == DISK_OP_CREATE ? mib_up(S.start) : S.start, S.op == DISK_OP_DELETE ? TONE_PLAIN : TONE_NEW, S.op == DISK_OP_SETUP || S.op == DISK_OP_CLONE || S.op == DISK_OP_CONVERT, 2 };
+    if (S.op == DISK_OP_MOVE) then.start = S.to;
     if (S.op == DISK_OP_ALLOCATE && S.after) for (int i = 0; i < S.after->n_parts; i++) if (S.after->parts[i].number == part_of(S.part)->number) then.start = S.after->parts[i].start;
     bare_column(.width = BARE_GROW, .gap = 6) {
         bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) { bare_row(.width = 36) label("Now"); small_bar(&now, 0); }
@@ -2376,6 +2593,7 @@ static bool cmd_run(int cmd) {
     if (cmd == UC_DISKS_PLANNED) { dk_page(DK_DISKS); return dk_planned_show(); }
     if (cmd == UC_DISKS_CONTINUE) return sheet_open(DISK_OP_RESUME);
     for (int i = 0; i < countof(acts); i++) if (acts[i].cmd == cmd) return sheet_open((DiskOp)acts[i].op);
+    for (int i = 0; i < countof(more_acts); i++) if (more_acts[i].cmd == cmd) return sheet_open(more_acts[i].op);
     return false;
 }
 

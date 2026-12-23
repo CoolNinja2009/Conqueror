@@ -434,7 +434,7 @@ void disks_sample_apply(double now) { J.state = DISK_JOB_RUNNING; J.at = now; }
 void disks_sample_stop(double now) { J.state = DISK_JOB_STOPPING; J.at = now; }
 void disks_sample_end(void) { J.state = DISK_JOB_IDLE; }
 
-static bool large(void) { return J.op == DISK_OP_ALLOCATE || J.op == DISK_OP_CLONE || J.op == DISK_OP_BACKUP || J.op == DISK_OP_RESTORE || J.op == DISK_OP_RESUME; }
+static bool large(void) { return J.op == DISK_OP_ALLOCATE || J.op == DISK_OP_CLONE || J.op == DISK_OP_BACKUP || J.op == DISK_OP_RESTORE || J.op == DISK_OP_RESUME || (J.op > DISK_OP_RESUME && J.op != DISK_OP_REPAIR && J.op != DISK_OP_CONVERT); }
 
 static void step_time(double now) {
     double t = now - J.at;
@@ -497,6 +497,9 @@ void disks_sample_view(DiskJobView *v, double now) {
             add_step(v, "move", i, J.p.start, J.p.start - J.size, i == J.p.number && J.p.used ? J.p.used : GB);
         add_step(v, "extend", J.p.number, J.p.length, J.p.length + J.size, 0);
     }
+    if (J.op == DISK_OP_SPLIT) { add_step(v, "shrink", J.p.number, J.p.length, J.p.length - 100 * GB, 0); add_step(v, "create", 0, 0, 0, 100 * GB); add_step(v, "files", 0, 0, 0, 82 * GB); }
+    if (J.op == DISK_OP_MERGE) { add_step(v, "files", J.from.number, 0, 0, 96 * GB); add_step(v, "delete", J.from.number, 0, 0, 0); add_step(v, "extend", J.p.number, J.p.length, J.p.length + J.from.length, 0); }
+    if (J.op == DISK_OP_CLUSTER || J.op == DISK_OP_CONVERT_FS) { add_step(v, "stage", J.p.number, 0, 0, 0); add_step(v, "format", J.p.number, 0, 0, 0); add_step(v, "restore", J.p.number, 0, 0, 0); }
     if (J.op == DISK_OP_CLONE) { add_step(v, "table", 0, 0, 0, 0); add_step(v, "copy", 0, 0, 0, 1200 * GB); add_step(v, "verify", 0, 0, 0, 0); }
     if (J.state >= DISK_JOB_RUNNING) {
         double t = disks_sample_has("slow") ? 0.42 : (now - J.at) / (large() ? 6.0 : 1.0);

@@ -173,7 +173,7 @@ void write_values_row(WriteAsk *a, const JsonNode *row) {
     WriteEdit *e = &a->edit;
     const char *area = json_get_str(row, "area"), *type = json_get_str(row, "type"), *flags = json_get_str(row, "flags"), *name = json_get_str(row, "name");
     /* by its place: Windows can have another number for a partition than its table */
-    if (!area || strcmp(area, "entry") || !a->n_targets || num(row, "first") * a->target[0]->sector != a->place || !type || !flags) return;
+    if (!area || strcmp(area, "entry") || !a->n_targets || (uint64_t)json_get_num(row, "first", 0) * a->target[0]->sector != a->place || !type || !flags) return;
     uint64_t f = strtoull(flags, NULL, 0);
     memset(&e->was, 0, sizeof e->was);
     snprintf(e->was.type, sizeof e->was.type, "%s", type);
