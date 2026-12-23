@@ -240,8 +240,9 @@ void ui_tags_filter_bar(Tab *t) {
                                      .placeholder = "Filter this folder: a name, tag:work, label:red, ext:pdf",
                                      .width = BARE_GROW, .caret = L.accent, .label = "Filter this folder");
             if (had && esc_hit) clear = true;
-            /* Enter or Down: the keys go back to the list, at its first item */
-            if ((s.submitted || (had && bare_key_pressed(BARE_KEY_DOWN))) && tab_count(t) > 0) {
+            /* Enter or Down: the keys go back to the list, at its first item. The Enter that ran ":filter" comes here too, in
+             * the frame before the list has the filter: it would select a file that the filter then hides. */
+            if (had && (s.submitted || bare_key_pressed(BARE_KEY_DOWN)) && tab_count(t) > 0) {
                 bare_focus(0);
                 tab_select_none(t);
                 t->focus = tab_at(t, 0)->id;
