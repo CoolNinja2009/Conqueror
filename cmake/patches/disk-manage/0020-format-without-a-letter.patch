@@ -1,0 +1,39 @@
+Give FormatEx the name of a volume without its last backslash.
+
+With the backslash, the name of a volume without a drive letter is its root folder, and each format fails.
+
+diff --git a/src/fmt.rs b/src/fmt.rs
+index c2fd91a..90157b5 100644
+--- a/src/fmt.rs
++++ b/src/fmt.rs
+@@ -121,6 +121,21 @@ pub fn with_tries(
+     }
+ }
+ 
++/// The name FormatEx takes: `X:\`, or a volume without its last backslash. With it,
++/// `\\?\Volume{guid}\` is the root folder of the volume, and the format fails.
++fn format_root(root: &str) -> String {
++    let root = root.trim_end_matches('\\');
++    if root.starts_with(r"\\?\") { root.to_string() } else { format!("{root}\\") }
++}
++
++#[test]
++fn a_volume_has_no_last_backslash() {
++    assert_eq!(format_root("X:"), r"X:\");
++    assert_eq!(format_root(r"X:\"), r"X:\");
++    assert_eq!(format_root(r"\\?\Volume{1}"), r"\\?\Volume{1}");
++    assert_eq!(format_root(r"\\?\Volume{1}\"), r"\\?\Volume{1}");
++}
++
+ const DRIVER_FAILED: &str = "the file system driver failed to write the volume";
+ const IN_USE: &str = "the volume is in use (files are open on it)";
+ 
+@@ -146,7 +161,7 @@ pub fn format(
+     if crate::win::fake::on() {
+         return crate::win::fake::format(root);
+     }
+-    let root = wide(&format!("{}\\", root.trim_end_matches('\\')));
++    let root = wide(&format_root(root));
+     let fsn = wide(&fs);
+     let lab = label.map(wide);
+     LINES.with(|v| v.borrow_mut().clear());

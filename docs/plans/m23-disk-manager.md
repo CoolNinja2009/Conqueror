@@ -275,14 +275,15 @@ Examine these points in the step that needs them.
 - The engines are built, and their tests pass on disks in memory. The first elevated run of `tools/test_disks.ps1` (2026-12-23, virtual disks)
   proved the refusals for the disk of the running Windows, and that Windows makes a disk with 4096-byte sectors. All other cases stopped at
   the setup, because the helper did not know a blank disk. That is corrected. The third run proved setup, format, names and letters, and
-  the exchange of a disk between the plan and the job. It stopped at two faults (see "Programs that watch a volume" below), so create,
-  resize, move, clone and restore still have no complete test. No run used a real disk yet.
+  the exchange of a disk between the plan and the job. The fifth run proved all other operations on virtual disks, with stops, a killed
+  engine and a disk that goes away in the middle of a move. Only a format without a drive letter failed (patch 0020). No run used a real
+  disk yet.
 - **Programs that watch a volume.** Everything (the search program) keeps a read-only handle to each NTFS volume, for all time. Then
   `FSCTL_LOCK_VOLUME` fails, and with it each job on that volume. `format.com /x` and Disk Management dismount such a volume by force.
   The helper does the same (`disks_users.c`), but only when it finds no file, folder or mapped file of the volume in use, no handle that can write,
   no file that the network uses and no attached virtual disk on it. Else the job stops and names the program. Limit: Windows gives no
   program the handles of protected processes (the system, a virus scanner). The fourth run
-  showed that an open file stops format and delete with the name of the program. The fifth run must prove the release (case `users`).
+  showed that an open file stops format and delete with the name of the program. The fifth run proved the release (case `users`).
 - A Windows that starts from a VHDX file: the disk with that file is not marked as a disk of Windows. A job that needs the lock of its
   volume must fail, because the file is open. Nobody tested this. The label and the letter need no lock.
 - A disk behind a RAID controller gets the same rules as other disks, because Windows shows it as one disk. Nobody tested this.
