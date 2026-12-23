@@ -349,6 +349,14 @@ bool arc_zip_read_comment(const wchar_t *zip_path, wchar_t **out_comment, uint32
     return true;
 }
 
+/* A virus scanner opens a new file for a moment. Then the next step on it must wait, and not fail. */
+static bool held_for_a_moment(int *tries) {
+    uint32_t e = plat_last_error();
+    if ((e != PLAT_ERR_SHARING_VIOLATION && e != PLAT_ERR_LOCK_VIOLATION && e != PLAT_ERR_ACCESS_DENIED) || ++*tries > 20) return false;
+    plat_sleep(100);
+    return true;
+}
+
 bool arc_zip_set_comment(const wchar_t *zip_path, const wchar_t *comment, uint32_t *out_err) {
     if (out_err) *out_err = 0;
     char *u8 = NULL;
@@ -366,8 +374,11 @@ bool arc_zip_set_comment(const wchar_t *zip_path, const wchar_t *comment, uint32
         while (u8_len > 0 && u8[u8_len - 1] == 0) u8_len--;
     }
 
-    PlatFile *src = plat_file_open(zip_path, PLAT_OPEN_READ | PLAT_SHARE_READ);
-    if (!src) { free(u8); if (out_err) *out_err = plat_last_error(); return false; }
+    PlatFile *src;
+    int tries = 0;
+    do src = plat_file_open(zip_path, PLAT_OPEN_READ | PLAT_SHARE_READ);
+    while (!src && held_for_a_moment(&tries));
+    if (!src) { if (out_err) *out_err = plat_last_error(); free(u8); return false; }
     uint64_t fsz = 0, eocd_off = 0;
     uint16_t old_clen = 0;
     if (!plat_file_size(src, &fsz) || !find_eocd(src, fsz, &eocd_off, &old_clen)) {
@@ -414,7 +425,11 @@ bool arc_zip_set_comment(const wchar_t *zip_path, const wchar_t *comment, uint32
         return false;
     }
     plat_set_attrs(tmp, PLAT_ATTR_NORMAL);
-    if (!plat_move(tmp, zip_path, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH)) {
+    tries = 0;
+    bool moved;
+    do moved = plat_move(tmp, zip_path, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH);
+    while (!moved && held_for_a_moment(&tries));
+    if (!moved) {
         err = plat_last_error();
         plat_delete_file(tmp);
         if (out_err) *out_err = err;

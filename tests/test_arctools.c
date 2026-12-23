@@ -25,6 +25,13 @@ static bool write_bytes(const wchar_t *path, const void *data, uint32_t len) {
     return ok;
 }
 
+/* Another program that has the new file open for a moment, as a virus scanner does. */
+static unsigned hold_file(void *arg) {
+    plat_sleep(400);
+    plat_file_close(arg);
+    return 0;
+}
+
 static uint8_t *read_all(const wchar_t *path, uint32_t *len) {
     PlatFile *f = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_READ);
     if (!f) return NULL;
@@ -178,7 +185,13 @@ static void test_zip_comment_and_repair(const wchar_t *dir) {
     CHECK(rr.recovered == 2);
     CHECK(rr.skipped == 0);
     /* Repaired ZIP now has a valid EOCD and accepts a comment */
-    CHECK(arc_zip_set_comment(repaired_path, L"Recovered", &err));
+    PlatFile *held = plat_file_open(repaired_path, PLAT_OPEN_READ | PLAT_SHARE_READ);
+    PlatThread *t = held ? plat_thread_start(hold_file, held) : NULL;
+    CHECK(t != NULL);
+    bool set = arc_zip_set_comment(repaired_path, L"Recovered", &err);
+    if (!set) printf("  the comment failed with the error %u\n", err);
+    CHECK(set);
+    if (t) { CHECK(plat_thread_join(t, 5000)); plat_thread_free(t); }
     CHECK(arc_zip_read_comment(repaired_path, &cmt, &err));
     CHECK(cmt && wcscmp(cmt, L"Recovered") == 0);
     free(cmt);
