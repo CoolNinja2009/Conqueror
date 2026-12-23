@@ -817,10 +817,11 @@ reduction. A run that costs API money needs the approval of the owner first.
 - [ ] `[claude]` **Fix the profiler price model.** Add the higher price for long prompts, and a token estimate for image parts.
 - [ ] `[claude]` **Profiler in Conqueror (optional).** A `:context` command that runs `ConquerorContext profile` on a
   folder and shows the cost by source. Do this only on an owner request.
-- [ ] `[deepseek]` **Profiler tests.** More trace cases for `context/`: broken lines, unknown record types, a
-  thread with two compactions, a file with CRLF lines. Leave failing cases in with `// FAILS:`.
+- [x] `[deepseek]` (claude) **Profiler tests.** More trace cases for `context/`: broken lines, unknown record types, a
+  thread with two compactions, a file with CRLF lines. Leave failing cases in with `// FAILS:`. (2026-12-23: done. 4
+  cases in `context/tests/profiler.rs`, no case fails.)
 
-The milestone is closed with the decision of section 7.4, except the two open items above.
+The milestone is closed with the decision of section 7.4, except the open items above.
 
 ### Milestone 20: Production text
 
