@@ -123,6 +123,35 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: `allocate` gives `unsupported`. The trial of the move engine passed on files, with limits (see `docs/notes/linux-log.md`).
 - Open: SMART of a real SATA disk, the password question on a desktop, a real USB stick, and the Disks view with this engine.
 
+## 2026-12-23, claude, The test `storescan` failed at times: a slow drive stopped the storage graph
+- Cause: a real fault, and the same one for both failures. The state thread of `src/storescan.c` opened each drive of the PC at the start and every 5
+  minutes. The same thread starts the scans of the folders. At 19:12:54 and at 19:16:25 a different task changed the partitions of the USB flash
+  disk, and Windows mounted M: again only after 10.4 s and 9.7 s (the NTFS event log). A call on M: waited for that time. The first period is the failure
+  at line 263. The second is the 8 failures at line 335: they were run 2 of each of the eight copies, and all ended in the same millisecond.
+- Changed: a short thread for each drive (`DriveRead`) reads the type, the identity and the space. The state thread only takes the answers. A drive
+  that did not answer is not asked again. An order for such a drive (limit, note, daily record) waits for it. This PC waits one second for new
+  drives, then it shows the drives that answered. A drive that comes or goes gives no message of the limit of This PC.
+- Changed: `store_idle` (tests) does not wait for a drive that no window shows. `store_slow_drives` (tests) makes all drives slow. No time limit changed.
+- Checked: the new test `a_slow_drive_stops_nothing` fails with the old code (`scans` and `store_idle`, as in the report) and passes now. Three stress
+  loops with eight copies (40, 32 and 32 runs, two of them with a build or the tests of a different session at the same time) had no failure.
+  `ctest`: 83 of 83.
+- Open: not pushed. Not measured: a hard disk that sleeps, and the Linux build. A folder on a slow drive still holds the state thread while it loads
+  (`load`), but only when the user opens it. The app window was not examined, because no UI file changed.
+
+## 2026-12-23, claude, Launch video: the features of December
+- Changed: the video is now 92 seconds. Instant files are the headline (10 to 24 s). New scenes: Seeds (24 s), the storage graph (50 s) and the disk
+  manager (54 s, with the label "coming later", because it is only on the branch `disk-manager`). The short clips have the Library, Games and the
+  search in documents. All recordings come from `4c59382`, except the disk manager. The file name on the end card is gone.
+- Changed: `promo/launch/features.py` makes the new sample folders and removes them. `capture.py` can record a second take when all files are seeds,
+  and it brings all bytes back before it removes the state folder. The soundtrack has 46 bars.
+- Checked: the finished file has 5,520 frames at 2560 x 1440 and decodes without errors. The soundtrack is at -14.1 LUFS. The cuts at 8 and 79 s agree with
+  the sound to 8 ms. Contact sheets of the full video were examined. The player shot at 20 s is a real playback of a file that was not complete.
+  All five test seeds came back complete. No app code changed.
+- Changed after the first render: the headline at 54 s is "Move space between drives". A move of space to the C: drive of a running Windows has no test yet.
+  The sidebar and the BitLocker icon of the sample disk are out of the picture, and the label "Experimental" stays in it.
+- Open: no person listened to the soundtrack yet. When the disk manager is in `master`, remove "coming later" from `scenes.js`.
+  `ConquerorSeeds --bring-back-all` gives 0 while shrink jobs still wait, and these jobs then make new seeds. A separate session has this defect.
+
 ## 2026-12-23, claude, Installer script in a new build folder, and the labels of the storage strip
 - Changed: `tools/make_installer.ps1` builds the new target `installer_files` (`cmake/packaging.cmake`): Conqueror, `ConquerorRemote.exe` and
   `ravager.exe`. Before, it built only the Conqueror target. A new build folder had no `ravager.exe`, so CPack failed, and the installer could get

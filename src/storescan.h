@@ -2,8 +2,9 @@
  * drives, the saved points and the watch. The model is storehist.h.
  *
  * Two threads. The scan thread reads one folder or drive at a time. The state thread owns the places: it reads and writes the
- * database, takes the samples of the drives and joins a finished scan. The UI thread only gets finished data (StoreData), and
- * it never waits for a disk. */
+ * database, keeps the samples of the drives and joins a finished scan. The UI thread only gets finished data (StoreData), and
+ * it never waits for a disk. Each sample of a drive comes from a short thread of its own, because a disk that sleeps or a volume
+ * that is mounted again can hold a call for many seconds. */
 #ifndef CONQUEROR_STORESCAN_H
 #define CONQUEROR_STORESCAN_H
 
@@ -68,8 +69,9 @@ StScan *store_scan(const wchar_t *root, bool cloud, PlatAtomic *cancel, void (*p
 void store_scan_limit(int named);       /* tests: how many files keep their name (200,000) */
 /* Several scans as one: each is a part with the name of its root. */
 StScan *store_scan_merge(StScan *const *in, int n);
-/* Tests: waits until nothing is queued or running. */
+/* Tests: waits until nothing is queued or running. A drive that no window shows does not count. */
 bool store_idle(uint32_t ms);
 void store_tick_now(void);              /* tests: takes the samples of the drives now */
+void store_slow_drives(uint32_t ms);    /* tests: each drive answers only after this time */
 
 #endif
