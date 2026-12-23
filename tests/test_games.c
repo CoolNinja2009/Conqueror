@@ -581,6 +581,13 @@ static wchar_t free_drive(void) {
     return 0;
 }
 
+/* The saved games of a Windows game: in the folder of the user, and on Linux in the user folder that Proton makes for the game. */
+#ifdef _WIN32
+#define SAVES L"User\\Saved Games\\Lantern Harbor"
+#else
+#define SAVES L"Steam\\steamapps\\compatdata\\100\\pfx\\drive_c\\users\\steamuser\\Saved Games\\Lantern Harbor"
+#endif
+
 static void make_world(wchar_t letter) {
     char a[1024], b[1024];
     wchar_t p[MAX_PATH * 2];
@@ -650,7 +657,7 @@ static void make_world(wchar_t letter) {
     file_at(L"Xbox\\XboxGames\\Glass Reef\\Content\\MicrosoftGame.config", xbox_xml, sizeof xbox_xml - 1);
     fx_file(L"Xbox\\XboxGames\\Glass Reef\\Content\\big.png", "png");
 
-    dirs(L"User\\Saved Games\\Lantern Harbor");
+    dirs(SAVES);
 }
 
 static const Game *game(const GameList *l, GameStore store, const char *id) {
@@ -681,7 +688,7 @@ static void check_world(const GameList *l, wchar_t letter) {
         CHECK(is_path(g->dir, L"Steam\\steamapps\\common\\Lantern Harbor"));
         CHECK(g->played == games_time(1760000000));
         CHECK(is_path_u8(g->picture, L"Steam\\appcache\\librarycache\\100_library_600x900.jpg"));
-        CHECK(is_path(g->saves, L"User\\Saved Games\\Lantern Harbor"));
+        CHECK(is_path(g->saves, SAVES));
         CHECK(!g->mods);
         CHECK(g->play && !wcscmp(g->play, L"steam://rungameid/100"));
         CHECK(g->remove && !wcscmp(g->remove, L"steam://uninstall/100"));
@@ -734,7 +741,9 @@ static void check_world(const GameList *l, wchar_t letter) {
         CHECK(!strcmp(g->name, "Glass & Reef") && !g->size_known && g->file_id != 0);
         CHECK(is_path(g->dir, L"Xbox\\XboxGames\\Glass Reef"));
         CHECK(is_path_u8(g->picture, L"Xbox\\XboxGames\\Glass Reef\\Content\\big.png"));
+        /* test-text: off (a link of Windows, not a path) */
         CHECK(g->play && !wcscmp(g->play, L"shell:AppsFolder\\Studio.GlassReef_8wekyb3d8bbwe!Reef"));
+        /* test-text: on */
     }
 }
 
