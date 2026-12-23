@@ -6,6 +6,9 @@ target_link_libraries(conqueror_plat PUBLIC Threads::Threads m ${CMAKE_DL_LIBS})
 set(conqueror_compat -include ${CMAKE_CURRENT_SOURCE_DIR}/src/plat/plat_compat.h)
 target_compile_options(conqueror_plat PUBLIC ${conqueror_compat})
 
+# The disk manager (disks_session.c, disks_admin.c) reads JSON lines. ConquerorOpen links only this library, so the reader is here too.
+target_sources(conqueror_plat PRIVATE src/json.c)
+
 # stb (pictures) is the copy that Bare uses.
 FetchContent_GetProperties(stb)
 target_include_directories(conqueror_plat SYSTEM PRIVATE ${stb_SOURCE_DIR})

@@ -289,6 +289,10 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `disks.c`, `disks.h` | The model of the Disks view: the bar, what a user can do (`disk_can`), the layout after a change, the request JSON (`tests/test_disks.c`) |
 | `disks_job.c` | One disk job on a worker (plan, apply, stop, health), and the journal of an interrupted job (`docs/notes/disks-protocol.md`, `tests/test_disks_job.c` with the fake engine `tests/disks_stub.c`) |
 | `plat/plat_disks.h` | The reads of the disks and the sessions with the engine |
+| `plat/linux/disks.c`, `disks_lx.h` | Linux: the list from one UDisks2 call or from `/sys/block`, the devices of the running system, health, and the watch for changes |
+| `plat/linux/disks_session.c` | Linux: the engine: plans with checks, the identity check before each write, the UDisks2 calls, and the start of `ConquerorAdmin disks` |
+| `plat/linux/disks_admin.c` | Linux: clone, backup and restore as root with `partclone`, after a check of the open device |
+| `tests/posix/test_linux_disks.c`, `tools/linux/test_disks.sh`, `disks_guest.sh` | A small UDisks2 on a private bus; the real UDisks2 with loop devices; the same in a qemu guest without root on the PC |
 
 ### Archives and sizes
 
@@ -476,7 +480,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `tools/linux/test_drag.sh`, `x11_session.sh`, `kwin_session.sh`, `kwin_input.c`, `kwin_shot.py` | A drag test, and the X11 and Wayland sessions without a screen for tests |
 | `plat/linux/apps/open_helper.c`, `tools/linux/test_open.sh` | `ConquerorOpen` for Linux: folders and "Show in folder" of other programs (D-Bus `org.freedesktop.FileManager1`), and its test |
 | `plat/linux/fm.c` | The setting for folders on Linux (`mimeapps.list`, the D-Bus file), and the sockets that find a window for "Show in folder" |
-| `plat/linux/look.c`, `dbus.c`, `tools/linux/test_look.sh` | The look of the desktop (dark, accent, contrast, motion) from the portal or `gsettings`, libdbus at run time, and a test |
+| `plat/linux/look.c`, `dbus.c`, `tools/linux/test_look.sh` | The look of the desktop (dark, accent, contrast, motion) from the portal or `gsettings`, libdbus at run time (both buses, a reader for all values), and a test |
 | `plat/linux/recent.c` | The files that programs opened lately (`recently-used.xbel`), for Home |
 | `plat/linux/apps/admin_helper.c` | `ConquerorAdmin` for Linux, which `pkexec` starts |
 | `tests/posix/`, `tools/linux/test_source.py` | The Win32 calls of the test fixtures, `test_linux.c`, `test_fileops.c` (killed copies, full disk), and the path separators in tests |
