@@ -14,6 +14,9 @@
  *   computer until a restart of Windows. So on_fetch sends only the required range, and one worker at a time asks for the
  *   bytes of an item (Play.owner). Windows also asks for the page after each such range, and does not wait for it. So the
  *   ranges have one page between them, and the last pass of the copy gets the pages that are not there.
+ * - Windows asks for the page after a range at the same time as a program does. Then it gets that page two times, and sometimes
+ *   it never asks for its validation: the read of the program waits until something else asks for bytes of the file. So the
+ *   ranges of programs are in Due until their validation, and ahead_step asks again for one that is late.
  * - The end of a handle cancels its requests, and Windows can then lose a request that waits for the same bytes. hydrate
  *   finds that and asks again.
  * - A request for bytes that are on the disk already makes Windows validate each 4 KB of them, which is slow. So the copy
@@ -46,6 +49,9 @@
 #define LEAD (8ll << 20)                 /* a program that plays the file has this much before a scan is refused */
 #define PLAYS 8                          /* so many programs at a time have a read ahead */
 #define PLAYS_MS 1500                    /* a program that read the file in this time still plays it */
+#define FLYING 32                        /* so many requests of programs at a time can wait for each other */
+#define DUES 64
+#define LATE_MS 60                       /* the validation comes in less than 1 ms */
 #define KEPT_ATTRS (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE)
 
 /* What each placeholder carries, so that a rename or a move inside the root changes nothing. */
@@ -76,6 +82,10 @@ struct PlatInstant {
     volatile char *extras;     /* for each item: the named streams are copied */
     struct Play *play;         /* for each item: where a program reads it now */
     Ahead ahead[PLAYS];
+    SRWLOCK flying_lock;
+    struct Flying { uint32_t item; LONGLONG off, end; } flying[FLYING];     /* the small requests of programs that have no answer yet */
+    SRWLOCK due_lock;
+    struct Due { uint32_t item; LONGLONG off, end; ULONGLONG given; } due[DUES];      /* given: 0 while its bytes are not there */
     volatile LONG hungry;      /* so many requests for the next bytes of a program are not complete */
     volatile LONG quit;
     wchar_t **at;              /* for each item: its path below the root, when a program moved it (path_lock) */
@@ -187,9 +197,50 @@ static bool by_program(const CF_CALLBACK_INFO *ci) {
     return !ci->ProcessInfo || ci->ProcessInfo->ProcessId != GetCurrentProcessId();
 }
 
-/* Bytes of the source to the file, from *off on. False: the request has its end. */
+/* After the answer for a range, Windows asks for the page after it by itself. When a program waits for that page in a different
+ * request, the same bytes are then under way twice, and Windows forgets the next read of the program: it waits until the copy
+ * comes to this place. Windows makes such pairs: one page, and the rest of a read that does not start at a multiple of 4 KB.
+ * So the request of the rest gets its answer first. */
+static int flying_add(PlatInstant *p, uint32_t item, LONGLONG off, LONGLONG end) {
+    int at = -1;
+    AcquireSRWLockExclusive(&p->flying_lock);
+    for (int i = 0; i < FLYING && at < 0; i++) if (!p->flying[i].end) { p->flying[i] = (struct Flying){ item, off, end }; at = i; }
+    ReleaseSRWLockExclusive(&p->flying_lock);
+    return at;
+}
+static void flying_end(PlatInstant *p, int at) {
+    if (at < 0) return;
+    AcquireSRWLockExclusive(&p->flying_lock);
+    p->flying[at].end = 0;
+    ReleaseSRWLockExclusive(&p->flying_lock);
+}
+static bool flying_from(PlatInstant *p, uint32_t item, LONGLONG off) {
+    bool yes = false;
+    AcquireSRWLockShared(&p->flying_lock);
+    for (int i = 0; i < FLYING; i++) yes |= p->flying[i].end && p->flying[i].item == item && p->flying[i].off == off;
+    ReleaseSRWLockShared(&p->flying_lock);
+    return yes;
+}
+/* Before the last bytes of a range that ends at end. page: the other request of the pair comes at the same time, perhaps later. */
+static void after_the_next(PlatInstant *p, uint32_t item, LONGLONG end, bool page) {
+    LARGE_INTEGER hz, from, now;
+    QueryPerformanceFrequency(&hz);
+    QueryPerformanceCounter(&from);
+    for (bool seen = false; !p->link.leaving;) {
+        const bool there = flying_from(p, item, end);
+        QueryPerformanceCounter(&now);
+        const LONGLONG ms = (now.QuadPart - from.QuadPart) * 1000 / hz.QuadPart;
+        if (!there && (seen || !page || ms >= 2)) return;
+        if (there && ms > 3000) return;                      /* its source gives no bytes: this program does not wait for that */
+        seen |= there;
+        if (there) Sleep(1); else SwitchToThread();
+    }
+}
+
+/* Bytes of the source to the file, from *off on. first: the start of a small request of a program, else -1. False: the request
+ * has its end. */
 static bool send_bytes(PlatInstant *p, const CF_CALLBACK_INFO *ci, uint32_t item, char *buf, LONGLONG *off, LONGLONG end,
-                       DWORD step, bool urgent) {
+                       DWORD step, bool urgent, LONGLONG first) {
     DWORD n = (DWORD)min(end - *off, (LONGLONG)step);
     if (*off + n < ci->FileSize.QuadPart && n >= 4096) n &= ~4095u;   /* multiples of 4 KB, except at the end */
     PlatErr e = p->host.read(p->host.user, item, (uint64_t)*off, buf, n, urgent);
@@ -198,9 +249,52 @@ static bool send_bytes(PlatInstant *p, const CF_CALLBACK_INFO *ci, uint32_t item
         cloud_transfer(ci, NULL, *off, end - *off, true);
         return false;
     }
+    if (first >= 0 && *off + n >= end) after_the_next(p, item, end, end - first <= PAGE);
     if (FAILED(cloud_transfer(ci, buf, *off, n, false))) return false;      /* the program went away, or the disk is full */
     *off += n;
     return *off < end;
+}
+
+/* ---- the ranges of programs that Windows did not validate yet ---- */
+static void due_add(PlatInstant *p, uint32_t item, LONGLONG off, LONGLONG end) {
+    AcquireSRWLockExclusive(&p->due_lock);
+    for (int i = 0; i < DUES; i++) if (!p->due[i].end) { p->due[i] = (struct Due){ item, off, end, 0 }; break; }
+    ReleaseSRWLockExclusive(&p->due_lock);
+}
+static void due_given(PlatInstant *p, uint32_t item, LONGLONG off, LONGLONG end, bool ok) {
+    AcquireSRWLockExclusive(&p->due_lock);
+    for (int i = 0; i < DUES; i++) {
+        struct Due *d = &p->due[i];
+        if (!d->end || d->item != item || d->off < off || d->end > end) continue;
+        if (ok) d->given = GetTickCount64(); else d->end = 0;
+    }
+    ReleaseSRWLockExclusive(&p->due_lock);
+}
+static void due_valid(PlatInstant *p, uint32_t item, LONGLONG off, LONGLONG end) {
+    AcquireSRWLockExclusive(&p->due_lock);
+    for (int i = 0; i < DUES; i++) {
+        struct Due *d = &p->due[i];
+        if (!d->end || d->item != item || off >= d->end || end <= d->off) continue;
+        if (off <= d->off) d->off = end;                     /* its start, or all of it */
+        else d->end = off;                                   /* the rest is a different question of Windows */
+        if (d->off >= d->end) d->end = 0;
+    }
+    ReleaseSRWLockExclusive(&p->due_lock);
+}
+static bool due_late(PlatInstant *p, uint32_t item, LONGLONG *off, LONGLONG *end) {
+    const ULONGLONG now = GetTickCount64();
+    bool late = false;
+    AcquireSRWLockExclusive(&p->due_lock);
+    for (int i = 0; i < DUES && !late; i++) {
+        struct Due *d = &p->due[i];
+        if (!d->end || d->item != item || !d->given || now - d->given < LATE_MS) continue;
+        *off = d->off;
+        *end = d->end;
+        d->end = 0;                                          /* one time: the program can be away */
+        late = true;
+    }
+    ReleaseSRWLockExclusive(&p->due_lock);
+    return late;
 }
 
 static unsigned read_ahead(void *arg);
@@ -263,7 +357,10 @@ static void on_fetch_in(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMETERS
     InterlockedIncrement(&play->busy);
     InterlockedExchange64(&play->seen, (LONG64)GetTickCount64());
     const bool program = by_program(ci), urgent = program || plays_now(p, item);
-    bool more = true;
+    const LONGLONG first = off;
+    const bool brief = program && end - off <= CHUNK;
+    const int flies = brief ? flying_add(p, item, off, end) : -1;
+    bool more = true, due = false;
     if (program && end - off >= SCAN_REST && !cp->FetchData.OptionalLength.QuadPart && (uint64_t)size >= SCAN_LIMIT &&
         plays_in_parts(ci->NormalizedPath)) {
         /* While this request waits, Windows adds the reads of other programs to it and does not tell. So a program that plays
@@ -275,20 +372,26 @@ static void on_fetch_in(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMETERS
                 const LONGLONG at = a->end & ~(PAGE - 1);
                 if (at > next) next = at;                /* it is after the first missing byte, or it moved */
                 if (at + LEAD <= next || next >= end) break;
-                more = send_bytes(p, ci, item, buf, &next, end, CHUNK, true) || next >= end;
+                more = send_bytes(p, ci, item, buf, &next, end, CHUNK, true, -1) || next >= end;
             }
         }
         if (more) cloud_transfer(ci, NULL, off, end - off, true);
         more = false;
-    } else if (program && p->parts && (uint64_t)size > SLICE) plays(p, item, ci, end);
+    } else if (program && p->parts && (uint64_t)size > SLICE) {
+        due = end - off <= CHUNK / 4;                        /* the read of a program, and not a part of a scan */
+        if (due) due_add(p, item, off, end);
+        plays(p, item, ci, end);
+    }
     for (DWORD step = urgent ? FIRST_CHUNK : CHUNK; more; step = CHUNK) {
         if (p->link.leaving) { cloud_transfer(ci, NULL, off, end - off, true); break; }
         /* the request of the copy for the complete file, and now a program opened it: the copy goes on in slices */
         if (!program && end - off > SLICE && in_parts(p, item)) { cloud_transfer(ci, NULL, off, end - off, true); break; }
         /* a program waits for bytes of the same disk: the copy gets only a small part of the time */
         for (int ms = 0; !urgent && p->hungry > 0 && !p->link.leaving && ms < 250; ms += 10) Sleep(10);
-        more = send_bytes(p, ci, item, buf, &off, end, step, urgent);
+        more = send_bytes(p, ci, item, buf, &off, end, step, urgent, brief ? first : -1);
     }
+    flying_end(p, flies);
+    if (due) due_given(p, item, first, end, off >= end);
     InterlockedExchange64(&play->seen, (LONG64)GetTickCount64());
     InterlockedDecrement(&play->busy);
     VirtualFree(buf, 0, MEM_RELEASE);
@@ -308,9 +411,10 @@ static void on_validate_in(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMET
     op.AckData.CompletionStatus = 0;
     op.AckData.Offset = cp->ValidateData.RequiredFileOffset;
     op.AckData.Length = cp->ValidateData.RequiredLength;
-    if (by_program(ci) && is_ours(p, ci->FileIdentity, ci->FileIdentityLength, &item)) {
+    if (is_ours(p, ci->FileIdentity, ci->FileIdentityLength, &item)) {
         const LONGLONG end = op.AckData.Offset.QuadPart + op.AckData.Length.QuadPart;
-        if (p->parts && p->items[item].size > SLICE) plays(p, item, ci, end);
+        due_valid(p, item, op.AckData.Offset.QuadPart, end);
+        if (by_program(ci) && p->parts && p->items[item].size > SLICE) plays(p, item, ci, end);
     }
     CfExecute(&oi, &op);
 }
@@ -758,6 +862,11 @@ static LONGLONG to_free_page(LONGLONG at, LONGLONG block, LONGLONG size) {
 /* The bytes that a program needs next. *next: where the last call was. False: it has enough. */
 static bool ahead_step(PlatInstant *p, uint32_t item, const Hands *h, LONGLONG end_of_read, LONGLONG *next) {
     const LONGLONG size = (LONGLONG)p->items[item].size, at = end_of_read & ~(PAGE - 1);
+    LONGLONG from, to;
+    if (due_late(p, item, &from, &to)) {                       /* the bytes are there, so this makes only the validation */
+        hydrate(p, item, h, from, to - from);
+        return true;
+    }
     if (at > *next || at + LEAD < *next) *next = at;             /* it goes on, or it went to a different place */
     if (*next >= size || *next >= at + LEAD) return false;
     LONGLONG end;
