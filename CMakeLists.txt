@@ -323,7 +323,10 @@ set(conqueror_ui_sources
     src/ui_clean.c
     src/ui_games.c
     src/ui_disks.c
+    src/ui_disks_health.c
     src/ui_disks_sample.c
+    src/ui_disks_tools.c
+    src/ui_disks_watch.c
     src/ui_seeds.c src/ui_seeds_sheet.c
     src/ui_tags.c
     src/ui_fm.c

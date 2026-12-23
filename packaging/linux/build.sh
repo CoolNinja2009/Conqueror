@@ -19,12 +19,16 @@ if [ -d "$top/tools/rust" ]; then     # packaging/linux/rust.sh
 fi
 mkdir -p "$work"
 [ -f "$top/tools/ConquerorRemote-$arch$LIBC" ] && [ -z "$ONLY" ] && opts="$opts -DSPLORER_REMOTE_EXE=$top/tools/ConquerorRemote-$arch$LIBC"
+[ -f "$top/tools/ConquerorDisk-$arch$LIBC" ] && [ -z "$ONLY" ] && opts="$opts -DCONQUEROR_DISK_EXE=$top/tools/ConquerorDisk-$arch$LIBC"
 if [ "$ONLY" = remote ]; then        # musl: the target has its own C library and start files, so the compiler of the container only makes objects
     export CC_x86_64_unknown_linux_musl=gcc CFLAGS_x86_64_unknown_linux_musl="-U_FORTIFY_SOURCE -fno-stack-protector" CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=gcc
-    cargo build --release --locked --quiet --manifest-path "$src/remote/Cargo.toml" --target-dir "$work/cargo" --target x86_64-unknown-linux-musl
-    strip -o "$top/tools/ConquerorRemote-$arch$LIBC" "$work/cargo/x86_64-unknown-linux-musl/release/ConquerorRemote"
-    python3 "$src/tools/linux/rust_notices.py" "$src/remote/Cargo.toml" x86_64-unknown-linux-musl "$top/tools/ConquerorRemote-$arch$LIBC.txt"
-    file "$top/tools/ConquerorRemote-$arch$LIBC"
+    for p in remote/ConquerorRemote disk/ConquerorDisk; do
+        crate=${p%/*}; exe=${p#*/}
+        cargo build --release --locked --quiet --manifest-path "$src/$crate/Cargo.toml" --target-dir "$work/cargo/$crate" --target x86_64-unknown-linux-musl
+        strip -o "$top/tools/$exe-$arch$LIBC" "$work/cargo/$crate/x86_64-unknown-linux-musl/release/$exe"
+        python3 "$src/tools/linux/rust_notices.py" "$src/$crate/Cargo.toml" x86_64-unknown-linux-musl "$top/tools/$exe-$arch$LIBC.txt"
+        file "$top/tools/$exe-$arch$LIBC"
+    done
     exit
 fi
 [ -n "$LIBC" ] && opts="$opts -DCONQUEROR_MUSL=ON"
@@ -35,7 +39,7 @@ if [ "$arch" = aarch64 ]; then
 fi
 # shellcheck disable=SC2086
 cmake -S "$src" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBARE_DIR="$bare" -DCONQUEROR_DEV_TOOLS=OFF $opts "$@" > "$work/cmake.log" 2>&1 || { tail -30 "$work/cmake.log"; exit 1; }
-programs="Conqueror ConquerorAdmin ConquerorArc ConquerorDoc ConquerorInstant ConquerorOpen ConquerorPlayer ConquerorRemote ConquerorSeeds"
+programs="Conqueror ConquerorAdmin ConquerorArc ConquerorDisk ConquerorDoc ConquerorInstant ConquerorOpen ConquerorPlayer ConquerorRemote ConquerorSeeds"
 for p in $CONQUEROR_PROGRAMS; do programs="$programs $p"; done
 # shellcheck disable=SC2086
 ninja -C "$work/build" $programs Ravager sevenzip_so > "$work/build.log" 2>&1 || { grep -E 'error|undefined' "$work/build.log" | head -40; exit 1; }
@@ -55,8 +59,10 @@ for d in "$work"/build/_deps/*-src "$top"/deps/*-src "$bare"; do
     done
 done
 cp -r "$work/build/bin/licenses/." "$work/stage/licenses/"
-notices="$work/stage/licenses/Rust crates (ConquerorRemote).txt"
-if [ -n "$LIBC" ]; then cp "$top/tools/ConquerorRemote-$arch$LIBC.txt" "$notices"; else python3 "$src/tools/linux/rust_notices.py" "$src/remote/Cargo.toml" "$arch-unknown-linux-gnu" "$notices"; fi
+for p in remote/ConquerorRemote disk/ConquerorDisk; do
+    notices="$work/stage/licenses/Rust crates (${p#*/}).txt"
+    if [ -n "$LIBC" ]; then cp "$top/tools/${p#*/}-$arch$LIBC.txt" "$notices"; else python3 "$src/tools/linux/rust_notices.py" "$src/${p%/*}/Cargo.toml" "$arch-unknown-linux-gnu" "$notices"; fi
+done
 mkdir -p "$work/stage/licenses/7-Zip"
 for d in "$top/deps/sevenzip-src" "$work/build/_deps/sevenzip-src"; do [ -d "$d" ] && cp "$d"/DOC/License.txt "$d"/DOC/copying.txt "$d"/DOC/unRarLicense.txt "$work/stage/licenses/7-Zip/" && break; done
 [ -d "$top/tools/licenses" ] && cp -r "$top/tools/licenses/." "$work/stage/licenses/"   # the Go modules of ravager

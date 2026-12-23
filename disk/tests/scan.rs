@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use conqueror_disk::dev::{Dev, Faulty, MemDev};
 use conqueror_disk::job::{DiskRef, Fail, Job, Out, PartRef};
-use conqueror_disk::scan::{scan_dev, verifier, Verify};
+use conqueror_disk::scan::{scan_dev, Verify};
 use serde_json::{json, Value};
 
 const KIB: u64 = 1024;
@@ -259,10 +259,6 @@ fn verify_moves_no_data() {
 
     let (j, _) = job(json!({"mode": "verify"}), None);
     assert_eq!(scan_dev(&j, &dev, None).unwrap_err().code, "unsupported");
-    let out: Out = Arc::new(Mutex::new(Box::new(Vec::new())));
-    let real = Job::new(1, Some(DiskRef::default()), None, Default::default(), Arc::default(), out);
-    let dev: Arc<dyn Dev> = Arc::new(MemDev(vec![0; 512], 512));
-    assert_eq!(verifier(&real, &dev).err().unwrap().code, "unsupported");
 }
 
 #[test]

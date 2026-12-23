@@ -1,5 +1,5 @@
 #!/bin/sh
-# rust.sh <parent folder>: puts Rust in <parent>/tools/rust and the crates of remote/ in <parent>/cargo-home, for a build in the container
+# rust.sh <parent folder>: puts Rust in <parent>/tools/rust and the crates of remote/ and disk/ in <parent>/cargo-home, for a build in the container
 # without a network. The files come from static.rust-lang.org and crates.io (Cargo.lock has the SHA-256 of each crate).
 set -e
 src=$(cd "$(dirname "$0")/../.." && pwd); top=$(cd "$1" && pwd); v=1.100.1
@@ -21,3 +21,4 @@ rust-std-$v-aarch64-unknown-linux-gnu 0d3133492cb063e54073458f05dc59d7ec05a944f6
 rust-std-$v-x86_64-unknown-linux-musl 077a34ee391534782ff4b33e7d47f9517f694b92ae7c60e2a8526cce043da8ad
 END
 PATH=$top/tools/rust/bin:$PATH CARGO_HOME=$top/cargo-home cargo fetch --locked --manifest-path "$src/remote/Cargo.toml"
+PATH=$top/tools/rust/bin:$PATH CARGO_HOME=$top/cargo-home cargo fetch --locked --manifest-path "$src/disk/Cargo.toml"

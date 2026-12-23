@@ -12,6 +12,7 @@
 #include "disks.h"
 #include "picker.h"
 #include "ui_commands.h"
+#include "ui_disks_int.h"
 #include "ui_disks_sample.h"
 #include "ui_library.h"
 #include "ui_safety.h"
@@ -28,10 +29,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ELL "\xE2\x80\xA6"
-#define DOT "  \xC2\xB7  "
-#define IC_SHIELD 0xEA18u
-#define IC_USB 0xE88Eu
 #define SEG_GAP 4.0f
 #define SMALL_BAR 40.0f
 #define SLIDER_H 62.0f
@@ -49,6 +46,21 @@
 #define T_CANCELLED "The system needs your permission to change a disk. Nothing changed."
 #define IMAGE_EXT ".img"
 #endif
+
+#define disk_name(...) disk_title(__VA_ARGS__)
+#define part_name(...) disk_part_title(__VA_ARGS__)
+#define bus_name(...) disk_bus_name(__VA_ARGS__)
+#define level_name(...) disk_level_name(__VA_ARGS__)
+#define alpha(...) dk_alpha(__VA_ARGS__)
+#define text(...) dk_text(__VA_ARGS__)
+#define para(...) dk_para(__VA_ARGS__)
+#define label(...) dk_label(__VA_ARGS__)
+#define join(...) dk_join(__VA_ARGS__)
+#define level_color(...) dk_level_color(__VA_ARGS__)
+#define chip(...) dk_chip(__VA_ARGS__)
+#define choice(...) dk_choice(__VA_ARGS__)
+#define field_box(...) dk_field_box(__VA_ARGS__)
+#define sample(...) dk_sample(__VA_ARGS__)
 
 typedef enum Step { STEP_CHOOSE, STEP_PLAN, STEP_CONFIRM, STEP_RUN, STEP_END } Step;
 
@@ -68,6 +80,7 @@ typedef struct Row { DiskSeg *seg; int n; float w; } Row;   /* the segments of o
 
 static struct {
     bool open;
+    DkPage page;
     uint32_t tab, nav;         /* the tab of the view; it closes when the tab goes or navigates */
     DiskList *list;            /* the newest list, NULL before the first read ends or after an error */
     Row *row;                  /* one for each disk of the list */
@@ -81,6 +94,7 @@ static struct {
     int show;                  /* not 0: scroll to the selected disk */
     float list_h, scroll;
     BareRect sel_rect;
+    char want_file[ADDR_MAX * 3];   /* and the file of `:disks where` */
     char want[260];            /* a drive to select when the list comes: the argument of a command */
     int want_cmd;              /* and the command for it, 0: none */
     bool menu, menu_disk;      /* the menu of a segment, or of the full disk */
@@ -115,32 +129,24 @@ static struct {
     int n_root, erased;
 } S;
 
-static struct {
-    bool open, reading, failed, have;
-    DiskInfo *disk;
-    DiskHealth h;
-    DisksJob *job;
-    double at;
-} H;
-
 /* ---- small helpers -------------------------------------------------------------------------------------------- */
 
-static BareColor alpha(BareColor c, int a) { c.a = (uint8_t)a; return c; }
+BareColor dk_alpha(BareColor c, int a) { c.a = (uint8_t)a; return c; }
 
-static void text(const char *s, float size, BareColor c, bool strong) {
+void dk_text(const char *s, float size, BareColor c, bool strong) {
     char b[1024];
     bare_text(name_for_view(s, b, sizeof b), .font = app.font, .size = size, .weight = strong ? BARE_SEMIBOLD : BARE_REGULAR, .color = c,
               .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
 }
 
-static void para(const char *s, BareColor c) {
+void dk_para(const char *s, BareColor c) {
     char b[1024];
     bare_text(name_for_view(s, b, sizeof b), .font = app.font, .size = L.font, .color = c, .shadow = L.text_shadow);
 }
 
 static void size_text(uint64_t bytes, char *out, int cap) { disk_size_text(bytes, out, cap); }
 
-static bool sample(void) {
+bool dk_sample(void) {
 #ifdef CONQUEROR_DEV_TOOLS
     return disks_sample_on();
 #else
@@ -148,24 +154,39 @@ static bool sample(void) {
 #endif
 }
 
+const DiskList *dk_list(void) { return U.list; }
 static const DiskInfo *disk_now(void) { return U.list && U.d >= 0 && U.d < U.list->count ? &U.list->disks[U.d] : NULL; }
 static const DiskSeg *seg_now(void) {
     if (!disk_now() || !U.row || U.s < 0 || U.s >= U.row[U.d].n) return NULL;
     return &U.row[U.d].seg[U.s];
 }
 
-#define disk_name disk_title
-#define part_name disk_part_title
-#define bus_name disk_bus_name
-#define level_name disk_level_name
-static BareColor level_color(DiskLevel l) {
+const DiskInfo *dk_disk(void) { return disk_now(); }
+const DiskPartInfo *dk_part(void) { return disk_now() && seg_now() ? seg_now()->part : NULL; }
+void dk_pick(int disk, uint64_t start) {
+    if (!U.row || !U.list || disk < 0 || disk >= U.list->count) return;
+    U.d = disk;
+    U.s = 0;
+    for (int k = 0; k < U.row[disk].n; k++) if (U.row[disk].seg[k].start == start) U.s = k;
+    U.show = 1;
+}
+bool dk_change_open(void) { return S.open; }
+bool dk_rights(void) { return sample() ? !disks_sample_has("ask") : disks_have_rights(); }
+DiskRead *dk_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin) {
+#ifdef CONQUEROR_DEV_TOOLS
+    if (sample()) return disks_sample_read(op, d, p, args, app_wake);
+#endif
+    return disk_read_start(op, d, p, args, admin, plat_ui_owner(), app_wake);
+}
+
+BareColor dk_level_color(DiskLevel l) {
     return l == DISK_HEALTH_GOOD ? L.good : l == DISK_HEALTH_WATCH ? L.warn : l == DISK_HEALTH_FAILING ? L.danger : L.faint;
 }
 
 static const DiskPartInfo *part_of(int i) { return S.disk && i >= 0 && i < S.disk->n_parts ? &S.disk->parts[i] : NULL; }
 
 /* Joins two values with the middle dot. */
-static void join(char *line, size_t cap, const char *more) {
+void dk_join(char *line, size_t cap, const char *more) {
     size_t n = strlen(line);
     if (more[0] && n < cap) snprintf(line + n, cap - n, "%s%s", n ? DOT : "", more);
 }
@@ -257,6 +278,7 @@ static void read_take(void) {
     U.can = R.can;
     snprintf(U.missing, sizeof U.missing, "%s", R.missing);
     U.read = true;
+    if (U.list && !sample()) dk_watch_list(U.list);
     U.row = U.list && U.list->count ? calloc((size_t)U.list->count, sizeof *U.row) : NULL;
     U.d = d >= 0 ? d : 0;
     U.s = 0;
@@ -377,7 +399,7 @@ static bool can(const DiskInfo *d, const DiskSeg *g, DiskOp op, char *why, size_
 }
 
 typedef struct ActDef { int cmd; int op; uint32_t glyph; const char *label, *menu; bool line; } ActDef;
-enum { OP_OPEN = -1, OP_HEALTH = -2 };
+enum { OP_OPEN = -1, OP_HEALTH = -2, OP_FACTS = -3 };
 /* In the order of the menu. */
 static const ActDef acts[] = {
     { UC_NONE, OP_OPEN, IC_OPEN, "Open", "Open", false },
@@ -396,13 +418,14 @@ static const ActDef acts[] = {
     { UC_DISKS_DELETE, DISK_OP_DELETE, IC_DELETE, "Delete", "Delete" ELL, true },
     { UC_DISKS_CLONE, DISK_OP_CLONE, IC_COPY, "Clone disk", "Clone disk" ELL, true },
     { UC_DISKS_SETUP, DISK_OP_SETUP, IC_SETTINGS, "Set up disk", "Set up disk" ELL, false },
-    { UC_DISKS_HEALTH, OP_HEALTH, IC_INFO, "Health", "Health", true },
+    { UC_DISKS_FACTS, OP_FACTS, IC_INFO, "Facts", "Facts" ELL, true },
+    { UC_DISKS_HEALTH, OP_HEALTH, 0xEB51 /* Heart */, "Health", "Health", false },
 };
 
 /* The actions that belong to this segment. An action that belongs here but is not possible now shows disabled. */
 static bool belongs(const ActDef *a, const DiskInfo *d, const DiskSeg *g, bool whole) {
     const DiskPartInfo *p = g ? g->part : NULL;
-    if (a->op == OP_HEALTH || a->op == DISK_OP_SETUP) return true;
+    if (a->op == OP_HEALTH || a->op == OP_FACTS || a->op == DISK_OP_SETUP) return true;
     if (a->op == DISK_OP_CLONE) return d->style != DISK_BLANK;
     if (whole || !g || d->style == DISK_BLANK) return false;
     if (a->op == OP_OPEN) return p && p->mount[0];
@@ -414,7 +437,7 @@ static bool belongs(const ActDef *a, const DiskInfo *d, const DiskSeg *g, bool w
 static bool act_can(const ActDef *a, const DiskInfo *d, const DiskSeg *g, char *why, size_t cap) {
     why[0] = 0;
     if (a->op == OP_OPEN) { if (g && g->part && g->part->locked) snprintf(why, cap, "This drive is locked. Unlock it first."); return !why[0]; }
-    if (a->op == OP_HEALTH) return true;
+    if (a->op == OP_HEALTH || a->op == OP_FACTS) return true;
     return can(d, g, (DiskOp)a->op, why, cap);
 }
 
@@ -981,12 +1004,12 @@ static void job_frame(void) {
 
 /* ---- the parts of a sheet ------------------------------------------------------------------------------------------- */
 
-static BareBox field_box(void) {
+BareBox dk_field_box(void) {
     return (BareBox){ .padding = 8, .radius = L.liquid ? 12.0f : 4.0f, .color = L.field, .border = 1, .border_color = L.field_border };
 }
-static void label(const char *s) { text(s, 12, L.muted, false); }
+void dk_label(const char *s) { text(s, 12, L.muted, false); }
 
-static bool chip(BareId id, const char *s, const char *name, bool on, bool enabled, float w) {
+bool dk_chip(BareId id, const char *s, const char *name, bool on, bool enabled, float w) {
     BareState st = { 0 };
     bare_stack(.id = id, .width = w, .height = L.compact ? 26.0f : 30.0f, .pad = { 0, w > 0 ? 0.0f : 14.0f, 0, w > 0 ? 0.0f : 14.0f }, .align = BARE_CENTER, .justify = BARE_CENTER,
                .radius = L.liquid ? 10.0f : 4.0f, .color = on ? L.accent_soft : L.field, .border = 1, .border_color = on ? L.accent : BARE_CLEAR,
@@ -1012,7 +1035,7 @@ static void check_row(BareId id, const char *s, bool *on) {
 }
 
 /* A row of a list with one choice: a disk or a partition. */
-static bool choice(BareId id, uint32_t glyph, const char *name, const char *note, bool on, bool enabled) {
+bool dk_choice(BareId id, uint32_t glyph, const char *name, const char *note, bool on, bool enabled) {
     BareState st = { 0 };
     char all[700];
     snprintf(all, sizeof all, "%s, %s", name, note);
@@ -1740,12 +1763,6 @@ static void run_tank(void) {
     if (S.v.rate) bare_wake_in(0.25f);
 }
 
-#define SHEET(idv, lbl, w) bare_stack(.id = BARE_ID(idv "_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, \
-    .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110), .a11y = { .role = BARE_ROLE_DIALOG, .label = (lbl) }) \
-    bare_column(.id = BARE_ID(idv), .width = app.win.x < (w) + 24 ? app.win.x - 24 : (w), .padding = 22, .gap = 14, .radius = L.liquid ? 26.0f : 8.0f, \
-                .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge, \
-                .shadow = L.float_shadow, .animate = L.ui)
-
 /* The question when the window closes during a job. */
 static void ask_sheet(void) {
     bool resume = S.v.resumable || S.op == DISK_OP_ALLOCATE || S.op == DISK_OP_RESUME, stop = can_stop();
@@ -1854,118 +1871,6 @@ static void op_sheet(bool esc) {
     else if (next && S.step == STEP_CHOOSE && armed && choose_ready()) choose_next();
 }
 
-/* ---- the health sheet ------------------------------------------------------------------------------------------------- */
-
-static void health_close(void) {
-    if (H.job) disks_job_free(H.job, 0);
-    disk_info_free(H.disk);
-    memset(&H, 0, sizeof H);
-}
-static bool health_open(void) {
-    const DiskInfo *d = disk_now();
-    if (!d) { app_toast("Select a disk first."); return false; }
-    health_close();
-    H.disk = disk_info_copy(d);
-    if (!H.disk) return false;
-    H.h = d->health;
-    H.open = true;
-    U.menu = false;
-    app_end_edit();
-    return true;
-}
-static void health_frame(void) {
-    if (!H.reading) return;
-#ifdef CONQUEROR_DEV_TOOLS
-    if (sample()) {
-        bare_wake_in(0.1f);
-        if (bare_time() - H.at > 0.6) { H.h = disks_sample_health(); H.reading = false; }
-        return;
-    }
-#endif
-    DiskHealth h;
-    if (disks_job_health_result(H.job, &h)) { H.h = h; H.reading = false; H.failed = !h.detailed; return; }
-    DiskJobView v = { 0 };
-    disks_job_view(H.job, &v);
-    if (v.state == DISK_JOB_FAILED) { H.reading = false; H.failed = true; }
-    disk_view_free(&v);
-}
-static void health_read(void) {
-    H.failed = false;
-    H.at = bare_time();
-    H.reading = true;
-    if (sample()) return;
-    if (!H.job) H.job = disks_job_new(app_wake);
-    if (!H.job || !disks_job_health(H.job, H.disk, plat_ui_owner())) { H.reading = false; H.failed = true; }
-}
-
-static void fact(const char *name, const char *value) {
-    bare_row(.width = BARE_GROW, .height = 26, .gap = 10, .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_GROUP, .label = name, .value = value }) {
-        bare_row(.width = 190) text(name, L.font, L.muted, false);
-        bare_row(.width = BARE_GROW, .clip = true) text(value, L.font, L.text, false);
-    }
-}
-static void number(char *out, size_t cap, int64_t v, const char *after) {   /* 2,310 */
-    char raw[32], b[48];
-    if (v < 0) { snprintf(out, cap, "Not known"); return; }
-    int n = snprintf(raw, sizeof raw, "%lld", (long long)v), k = 0;
-    for (int i = 0; i < n && k < 46; i++) { if (i && (n - i) % 3 == 0) b[k++] = ','; b[k++] = raw[i]; }
-    b[k] = 0;
-    snprintf(out, cap, "%s%s", b, after);
-}
-
-static void health_sheet(bool esc) {
-    char disk[160], title[200], v[96];
-    const DiskInfo *d = H.disk;
-    const DiskHealth *h = &H.h;
-    disk_name(d, disk, sizeof disk);
-    snprintf(title, sizeof title, "Health of %s", disk);
-    if (esc) { health_close(); return; }
-    bool close = false;
-    SHEET("dk_health", title, 500) {
-        bare_row(.width = BARE_GROW, .gap = 11, .align = BARE_CENTER) { ui_icon(IC_DRIVE, 18, L.accent); bare_row(.width = BARE_GROW, .clip = true) text(title, 17, L.text, true); }
-        bare_row(.width = BARE_GROW, .pad = { 12, 14, 12, 14 }, .gap = 12, .align = BARE_CENTER, .radius = L.liquid ? 14.0f : 4.0f, .color = alpha(level_color(h->level), L.dark ? 34 : 28),
-                 .border = app.high_contrast ? 1.0f : 0, .border_color = level_color(h->level)) {
-            ui_icon(h->level == DISK_HEALTH_GOOD ? IC_CHECK : h->level == DISK_HEALTH_NONE ? IC_INFO : IC_WARN, 18, level_color(h->level));
-            bare_column(.width = BARE_GROW, .gap = 3) {
-                text(level_name(h->level), 15, L.text, true);
-                if (h->reason[0]) para(h->reason, L.text);
-                if (h->level >= DISK_HEALTH_WATCH) para("Copy the files that you want to keep to another disk.", L.text);
-            }
-        }
-        float most = app.win.y - 270;
-        bare_column(.id = BARE_ID("dk_facts"), .width = BARE_GROW, .max_height = most < 90 ? 90 : most, .scroll = BARE_SCROLL_Y) {
-            if (h->detailed) {
-                if (h->celsius >= 0) snprintf(v, sizeof v, "%d \xC2\xB0" "C", h->celsius); else snprintf(v, sizeof v, "Not known");
-                fact("Temperature", v);
-                number(v, sizeof v, h->wear_percent, "%"); fact("Life used", v);
-                number(v, sizeof v, h->hours, " hours"); fact("Time in use", v);
-                if (h->bytes_written >= 0) size_text((uint64_t)h->bytes_written, v, sizeof v); else snprintf(v, sizeof v, "Not known");
-                fact("Written in total", v);
-                if (h->bad_sectors >= 0) { number(v, sizeof v, h->bad_sectors, ""); fact("Bad sectors", v); }
-                if (h->media_errors >= 0) { number(v, sizeof v, h->media_errors, ""); fact("Read and write errors", v); }
-                if (h->unsafe_stops >= 0) { number(v, sizeof v, h->unsafe_stops, ""); fact("Unsafe shutdowns", v); }
-                bare_row(.width = BARE_GROW, .pad = { 6, 0, 6, 0 }) bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
-            } else {
-                label(T_ONLY_LEVEL);
-                bare_box(.width = 1, .height = 6);
-            }
-            fact("Serial number", d->serial[0] ? d->serial : "Not known");
-            fact("Connection", bus_name(d->bus)[0] ? bus_name(d->bus) : "Not known");
-            size_text(d->size, v, sizeof v);
-            fact("Size", v);
-            fact("Layout", d->style == DISK_GPT ? "GPT" : d->style == DISK_MBR ? "MBR" : d->style == DISK_BLANK ? "Not set up" : "Managed by the system");
-        }
-        if (H.failed) para("This disk doesn't give its health data.", L.danger);
-        bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
-            if (H.reading) label("Reading" ELL);
-            else if (h->needs_admin && !h->detailed && !S.open && ui_button(BARE_ID("dk_read"), IC_SHIELD, "Read details", U.can, false).clicked) health_read();
-            bare_box(.width = BARE_GROW);
-            if (ui_button(BARE_ID("dk_health_ok"), 0, "Close", true, true).clicked) close = true;
-        }
-    }
-    if (close) health_close();
-}
-
 /* ---- the menu ---------------------------------------------------------------------------------------------------------- */
 
 static void menu_open(float x, float y, bool whole) {
@@ -2040,14 +1945,22 @@ void ui_disks_sheet(void) {
     was_down = down;
     if (S.open && S.ask) { if (esc) S.ask = false; else ask_sheet(); return; }
     if (S.open && !S.hidden) { op_sheet(esc); return; }
-    if (H.open) { health_sheet(esc); return; }
+    if (dk_tool_open()) { dk_tool_sheet(esc); return; }
     if (U.menu) { if (ui_disks_shown()) menu_sheet(esc); else U.menu = false; }
 }
-bool ui_disks_sheet_open(void) { return U.menu || H.open || (S.open && (!S.hidden || S.ask)); }
+bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || (S.open && (!S.hidden || S.ask)); }
 
 /* ---- the view ------------------------------------------------------------------------------------------------------------ */
 
-static void close_view(void) { U.open = U.menu = false; }
+static void close_view(void) {
+    U.open = U.menu = false;
+    dk_health_free();
+    disks_session_keep(false);
+}
+void dk_page(DkPage page) {
+    U.page = page;
+    U.menu = false;
+}
 
 static void title_bar(void) {
     char sum[64] = "";
@@ -2056,7 +1969,11 @@ static void title_bar(void) {
     bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER, .pad = { 8, 10, 4, 14 }) {
         ui_icon(IC_DRIVE, 18, L.accent);
         text("Disks", 16, L.text, true);
-        text(sum, 12.5f, L.muted, false);
+        if (app.win.x > 900) text(sum, 12.5f, L.muted, false);
+        bare_row(.gap = 4, .pad = { 0, 0, 0, 8 }, .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Pages" }) {
+            static const char *const pages[DK_PAGES] = { "Disks", "Health", "Tools" };
+            for (int i = 0; i < DK_PAGES; i++) if (chip(BARE_IDI("dk_page", (uint32_t)i), pages[i], pages[i], (int)U.page == i, true, 0)) dk_page((DkPage)i);
+        }
         bare_box(.width = BARE_GROW);
         if (ui_icon_button(BARE_ID("dk_refresh"), IC_REFRESH, !R.thread, "Refresh (F5)").clicked) read_start();
         if (ui_icon_button(BARE_ID("dk_close"), IC_CLOSE, true, "Close (Esc)").clicked) close_view();
@@ -2190,7 +2107,7 @@ static void details_bar(float w) {
             BareState m = { 0 };
             for (int i = 0; i < countof(acts); i++) {
                 const ActDef *q = &acts[i];
-                if (q->op == OP_HEALTH || q->op == DISK_OP_CLONE || q->op == DISK_OP_BACKUP) continue;    /* in More */
+                if (q->op == OP_HEALTH || q->op == OP_FACTS || q->op == DISK_OP_CLONE || q->op == DISK_OP_BACKUP) continue;    /* in More */
                 /* also for a disk that has no table and no file system: Set up is all that it permits */
                 if (q->op == DISK_OP_SETUP && d->style != DISK_BLANK && !d->error && !(p && !p->start && !p->fs[0])) continue;
                 if (q->op == DISK_OP_RESTORE && p) continue;
@@ -2238,6 +2155,10 @@ static void body(void) {
             snprintf(s, sizeof s, "A disk job on %s didn't finish%s%s%s. Continue it before you change this disk.", n, t[0] ? " (" : "", t, t[0] ? ")" : "");
             notice(BARE_ID("dk_left"), IC_WARN, L.warn, s, "Continue", UC_DISKS_CONTINUE);
         }
+    }
+    if (U.page != DK_DISKS && U.read && U.list && U.list->count) {
+        if (U.page == DK_HEALTH) dk_health_page(w); else dk_tools_page(w);
+        return;
     }
     bare_column(.id = BARE_ID("dk_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .pad = { 2, side, 10, side }) {
         BareState ls = bare_this();
@@ -2306,6 +2227,12 @@ bool ui_disks_keys(void) {
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_view(); return true; }
     if (bare_key_pressed(BARE_KEY_F5)) { read_start(); return true; }
     if (!U.row) return false;
+    if (U.page != DK_DISKS) {   /* the disk of the page */
+        if (bare_focused()) return false;
+        if (bare_key_pressed(BARE_KEY_LEFT)) { go(U.d - 1, 0); return true; }
+        if (bare_key_pressed(BARE_KEY_RIGHT)) { go(U.d + 1, 0); return true; }
+        return false;
+    }
     if (bare_key_pressed(BARE_KEY_LEFT)) { go(U.d, U.s - 1); return true; }
     if (bare_key_pressed(BARE_KEY_RIGHT)) { go(U.d, U.s + 1); return true; }
     if (bare_key_pressed(BARE_KEY_UP)) { if (U.d > 0) go(U.d - 1, 0); return true; }
@@ -2337,7 +2264,9 @@ static bool same_mount(const char *mount, const char *want) {
 
 static bool cmd_run(int cmd) {
     if (cmd == UC_DISKS) return true;
-    if (cmd == UC_DISKS_HEALTH) return health_open();
+    if (cmd == UC_DISKS_HEALTH) { dk_page(DK_HEALTH); return true; }
+    if (cmd == UC_DISKS_TOOLS) { dk_page(DK_TOOLS); return true; }
+    if (dk_is_tool(cmd)) return dk_tool_cmd(cmd, U.want_file[0] ? U.want_file : NULL);
     if (cmd == UC_DISKS_CONTINUE) return sheet_open(DISK_OP_RESUME);
     for (int i = 0; i < countof(acts); i++) if (acts[i].cmd == cmd) return sheet_open((DiskOp)acts[i].op);
     return false;
@@ -2360,7 +2289,7 @@ static void want_apply(void) {
 /* Each command of the group `disks`. It opens the view or a sheet, and it never starts a change. drive: "D:", or NULL for the selection. */
 bool ui_disks_run(int cmd, Tab *t, const char *drive) {
     if (!t) return false;
-    if (S.open && S.hidden && cmd != UC_DISKS && cmd != UC_DISKS_HEALTH) { S.hidden = false; return true; }
+    if (S.open && S.hidden && cmd != UC_DISKS && cmd != UC_DISKS_HEALTH && cmd != UC_DISKS_TOOLS && !dk_is_tool(cmd)) { S.hidden = false; return true; }
     snprintf(U.want, sizeof U.want, "%s", drive ? drive : "");
     U.want_cmd = cmd == UC_DISKS ? 0 : cmd;
     if (!ui_disks_on(t)) {
@@ -2370,6 +2299,8 @@ bool ui_disks_run(int cmd, Tab *t, const char *drive) {
         ui_library_close(t);
         ui_games_close(t);
         U.open = true;
+        U.page = DK_DISKS;
+        disks_session_keep(true);
         U.tab = t->uid;
         U.nav = t->nav;
         U.menu = false;
@@ -2381,6 +2312,12 @@ bool ui_disks_run(int cmd, Tab *t, const char *drive) {
     }
     if (U.read && !R.thread) want_apply();
     return true;
+}
+
+bool ui_disks_where(Tab *t, const wchar_t *file) {
+    U.want_file[0] = 0;
+    if (file) u8_from_w(U.want_file, sizeof U.want_file, file, -1);
+    return ui_disks_run(UC_DISKS_WHERE, t, NULL);
 }
 
 bool ui_disks_on(const Tab *t) { return U.open && t && t->uid == U.tab && t->nav == U.nav; }
@@ -2396,7 +2333,9 @@ void ui_disks_frame(void) {
     U.frame++;
     read_take();
     job_frame();
-    health_frame();
+    dk_tool_frame();
+    dk_health_frame(ui_disks_shown() && U.page == DK_HEALTH);
+    dk_watch_frame();
     if (!started) {   /* once: tell about a disk job that did not finish. It reads one small file */
         started = true;
         DiskLeft left;
@@ -2410,7 +2349,7 @@ void ui_disks_frame(void) {
     if (U.again && !R.thread && !job_runs()) read_start();
     if (!U.open) return;
     Tab *t = app_tab_by_uid(U.tab);
-    if (!t || t->nav != U.nav) { close_view(); if (S.open && S.step != STEP_RUN) sheet_close(); health_close(); return; }   /* the tab went, or it opened another folder */
+    if (!t || t->nav != U.nav) { close_view(); if (S.open && S.step != STEP_RUN) sheet_close(); dk_tool_free(); return; }   /* the tab went, or it opened another folder */
     if (!ui_disks_shown()) return;
     if (!sample() && plat_disks_revision() != U.revision && bare_time() - U.read_at > 1.0) U.again = true;   /* a disk came, went or changed */
 }
@@ -2419,7 +2358,10 @@ void ui_disks_quit(void) {
     if (S.job) disks_job_free(S.job, 30000);   /* a job in work stops at a safe place first */
     S.job = NULL;
     sheet_close();
-    health_close();
+    dk_tool_free();
+    dk_health_free();
+    dk_watch_quit();
+    disks_session_end(5000);
     if (R.thread) {
         bool done = plat_thread_join(R.thread, 2000);   /* a disk that does not answer must not hold the end of the program */
         plat_thread_free(R.thread);

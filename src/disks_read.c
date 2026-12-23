@@ -54,7 +54,7 @@ struct DiskRead {
     JsonNode *result;
     void (*wake)(void);
     /* canned */
-    const char *const *line;
+    char **line;                /* a copy */
     int lines, at;
     uint32_t each;
     uint64_t from;
@@ -409,7 +409,14 @@ DiskRead *disk_read_start(const char *op, const DiskInfo *d, const DiskPartInfo 
 DiskRead *disk_read_canned(const char *const *lines, int n, uint32_t ms, void (*wake)(void)) {
     DiskRead *r = calloc(1, sizeof *r);
     if (!r) return NULL;
-    r->line = lines;
+    r->line = calloc(n > 0 ? (size_t)n : 1, sizeof *r->line);
+    if (!r->line) { free(r); return NULL; }
+    for (int i = 0; i < n; i++) {
+        size_t k = strlen(lines[i]) + 1;
+        r->line[i] = malloc(k);
+        if (!r->line[i]) { n = i; break; }      /* the read then ends with an error */
+        memcpy(r->line[i], lines[i], k);
+    }
     r->lines = n;
     r->each = ms;
     r->wake = wake;
@@ -490,6 +497,8 @@ void disk_read_free(DiskRead *r) {
         plat_cond_wake_all(&r->h->cond);
         plat_unlock(&r->h->lock);
     }
+    for (int i = 0; r->line && i < r->lines; i++) free(r->line[i]);
+    free(r->line);
     for (Row *w = r->first, *n; w; w = n) { n = w->next; json_free(w->json); free(w); }
     json_free(r->result);
     free(r);

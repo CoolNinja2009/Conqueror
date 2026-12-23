@@ -280,7 +280,7 @@ char *doc_export(const DiskDoc *d, const char *title, const char *when, DocForma
 
 /* ---- numbers and names --------------------------------------------------------------------------------------------- */
 
-static void grouped(char *out, size_t cap, uint64_t v) {   /* 2,310 */
+void disk_number_text(char *out, size_t cap, uint64_t v) {   /* 2,310 */
     char raw[32], b[48];
     snprintf(raw, sizeof raw, "%" PRIu64, v);
     size_t n = strlen(raw), k = 0;
@@ -294,7 +294,7 @@ static void grouped(char *out, size_t cap, uint64_t v) {   /* 2,310 */
 static void size_exact(char *out, size_t cap, uint64_t v) {   /* 2.00 TB (2,000,398,934,016 bytes) */
     char a[32], b[48];
     disk_size_text(v, a, sizeof a);
-    grouped(b, sizeof b, v);
+    disk_number_text(b, sizeof b, v);
     snprintf(out, cap, "%s (%s bytes)", a, b);
 }
 static uint64_t u64_of(const JsonNode *o, const char *key) {
@@ -310,7 +310,7 @@ static bool yes(const JsonNode *o, const char *key) { const JsonNode *n = json_g
 /* A number that can have a fraction: 3.4, 12, 1,240. */
 static void decimal(char *out, size_t cap, double v) {
     if (v < 10) snprintf(out, cap, "%.1f", v);
-    else grouped(out, cap, (uint64_t)(v + 0.5));
+    else disk_number_text(out, cap, (uint64_t)(v + 0.5));
 }
 
 uint64_t disk_label_capacity(const char *model) {
@@ -406,7 +406,7 @@ void doc_disk(DiskDoc *d, const DiskInfo *k) {
 
 static void part_place(char *out, size_t cap, uint64_t v, uint32_t sector) {
     char a[48];
-    grouped(a, sizeof a, v / (sector ? sector : 512));
+    disk_number_text(a, sizeof a, v / (sector ? sector : 512));
     snprintf(out, cap, "%s", a);
 }
 
@@ -459,7 +459,7 @@ void doc_parts(DiskDoc *d, const DiskInfo *k) {
 static void count_fact(DiskDoc *d, const char *name, int64_t v, bool zero_is_good, const char *after) {
     char a[48];
     if (v < 0) return;
-    grouped(a, sizeof a, (uint64_t)v);
+    disk_number_text(a, sizeof a, (uint64_t)v);
     doc_fact(d, zero_is_good && v > 0 ? DOC_WATCH : DOC_PLAIN, name, "%s%s", a, after);
 }
 void doc_health(DiskDoc *d, const DiskHealth *h) {
@@ -484,7 +484,7 @@ static void place(char *out, size_t cap, const JsonNode *o, const DiskInfo *disk
     uint64_t v = u64_of(o, "offset");
     uint32_t s = disk && disk->sector ? disk->sector : 512;
     char a[48];
-    grouped(a, sizeof a, v / s);
+    disk_number_text(a, sizeof a, v / s);
     if (v % s) snprintf(out, cap, "%s + %u", a, (unsigned)(v % s)); else snprintf(out, cap, "%s", a);
 }
 
@@ -496,8 +496,8 @@ static void table_row(DiskDoc *d, const DiskInfo *disk, const JsonNode *row, con
         char n[16], a[48], b[48];
         if (fresh) { doc_head(d, "Partitions in the table"); doc_cols(d, 7, "No.", "Name", "Type", "First sector", "Last sector", "Flags", "Partition ID"); }
         snprintf(n, sizeof n, "%d", (int)json_get_num(row, "n", 0));
-        grouped(a, sizeof a, u64_of(row, "first"));
-        grouped(b, sizeof b, u64_of(row, "last"));
+        disk_number_text(a, sizeof a, u64_of(row, "first"));
+        disk_number_text(b, sizeof b, u64_of(row, "last"));
         doc_row(d, DOC_PLAIN, 7, n, str(row, "name"), str(row, "type_name")[0] ? str(row, "type_name") : str(row, "type"), a, b, str(row, "flags"), str(row, "guid"));
         return;
     }
@@ -518,7 +518,7 @@ void doc_answer_row(DiskDoc *d, const char *op, const DiskInfo *disk, const Json
     if (!strcmp(op, "identify")) {
         if (!prev) doc_cols(d, 3, "Partition", "Content", "First sector");
         snprintf(a, sizeof a, "%d", (int)json_get_num(row, "part", 0));
-        grouped(b, sizeof b, u64_of(row, "start") / (disk && disk->sector ? disk->sector : 512));
+        disk_number_text(b, sizeof b, u64_of(row, "start") / (disk && disk->sector ? disk->sector : 512));
         doc_row(d, DOC_PLAIN, 3, a, str(row, "text"), b);
     } else if (!strcmp(op, "who")) {
         const char *what = str(row, "what");
@@ -530,7 +530,7 @@ void doc_answer_row(DiskDoc *d, const char *op, const DiskInfo *disk, const Json
                 : !strcmp(what, "table") ? "The partition table" : !strcmp(what, "unallocated") ? "Unallocated" : what, str(row, "path"));
     } else if (!strcmp(op, "file")) {
         if (!prev) doc_cols(d, 3, "Place in the file", "First sector", "Size");
-        grouped(a, sizeof a, u64_of(row, "at"));
+        disk_number_text(a, sizeof a, u64_of(row, "at"));
         place(b, sizeof b, row, disk);
         disk_size_text(u64_of(row, "length"), c, sizeof c);
         doc_row(d, DOC_PLAIN, 3, a, has(row, "offset") ? b : "No space on the disk", c);
@@ -543,13 +543,13 @@ void doc_answer_row(DiskDoc *d, const char *op, const DiskInfo *disk, const Json
         if (has(row, "worst")) snprintf(c, sizeof c, "%d", (int)json_get_num(row, "worst", 0));
         if (has(row, "limit")) snprintf(e, sizeof e, "%d", (int)json_get_num(row, "limit", 0));
         char raw[64] = "";
-        if (has(row, "raw")) grouped(raw, sizeof raw, u64_of(row, "raw"));
+        if (has(row, "raw")) disk_number_text(raw, sizeof raw, u64_of(row, "raw"));
         doc_row(d, tone_of(s), 7, json_get_num(row, "n", 0) ? a : "", str(row, "name"), b, c, e, str(row, "raw_text")[0] ? str(row, "raw_text") : raw,
                 !strcmp(s, "bad") ? "Bad" : !strcmp(s, "watch") ? "Watch" : "OK");
     } else if (!strcmp(op, "selftest")) {
         if (!prev) doc_cols(d, 4, "Test", "Result", "At", "First error");
         a[0] = b[0] = 0;
-        if (has(row, "hours")) { grouped(c, sizeof c, u64_of(row, "hours")); snprintf(a, sizeof a, "%s hours in use", c); }
+        if (has(row, "hours")) { disk_number_text(c, sizeof c, u64_of(row, "hours")); snprintf(a, sizeof a, "%s hours in use", c); }
         if (has(row, "offset")) { place(b, sizeof b, row, disk); }
         doc_row(d, yes(row, "ok") ? DOC_PLAIN : DOC_BAD, 4, !strcmp(str(row, "kind"), "long") ? "Long" : !strcmp(str(row, "kind"), "short") ? "Short" : "Other", str(row, "result"), a, b);
     } else if (!strcmp(op, "check")) {
@@ -558,7 +558,9 @@ void doc_answer_row(DiskDoc *d, const char *op, const DiskInfo *disk, const Json
         const char *level = str(row, "level");
         if (!prev) doc_cols(d, 4, "Time", "Kind", "Source", "Text");
         when_text(a, sizeof a, json_get_num(row, "time", 0));
-        doc_row(d, tone_of(level), 4, a, !strcmp(level, "error") ? "Error" : !strcmp(level, "warning") ? "Warning" : "Information", str(row, "source"), str(row, "text"));
+        const char *src = str(row, "source");
+        if (!strncmp(src, "Microsoft-Windows-", 18)) src += 18;
+        doc_row(d, tone_of(level), 4, a, !strcmp(level, "error") ? "Error" : !strcmp(level, "warning") ? "Warning" : "Information", src, str(row, "text"));
     } else if (!strcmp(op, "users")) {
         int files = (int)json_get_num(row, "files", 0), watch = (int)json_get_num(row, "watchers", 0);
         if (!prev) doc_cols(d, 3, "Program", "What it does", "Drive");
@@ -580,7 +582,7 @@ static void facts_end(DiskDoc *d, const DiskInfo *disk, const JsonNode *o) {
     if (str(o, "firmware")[0]) doc_fact(d, DOC_PLAIN, "Firmware", "%s", str(o, "firmware"));
     if (has(o, "rpm")) {
         int rpm = (int)json_get_num(o, "rpm", 0);
-        if (rpm) { grouped(a, sizeof a, (uint64_t)rpm); doc_fact(d, DOC_PLAIN, "Kind", "Hard disk, %s turns each minute", a); }
+        if (rpm) { disk_number_text(a, sizeof a, (uint64_t)rpm); doc_fact(d, DOC_PLAIN, "Kind", "Hard disk, %s turns each minute", a); }
         else doc_fact(d, DOC_PLAIN, "Kind", "No moving parts");
     }
     if (str(link, "now")[0]) {
@@ -601,17 +603,32 @@ static void facts_end(DiskDoc *d, const DiskInfo *disk, const JsonNode *o) {
     }
 }
 
+static DiskLevel level_of(const char *s) {
+    return !strcmp(s, "good") ? DISK_HEALTH_GOOD : !strcmp(s, "watch") ? DISK_HEALTH_WATCH : !strcmp(s, "failing") ? DISK_HEALTH_FAILING : DISK_HEALTH_NONE;
+}
+bool disk_point_of(const JsonNode *o, DiskHealthPoint *p) {
+    memset(p, 0, sizeof *p);
+    if (!o) return false;
+    p->level = level_of(str(o, "level"));
+    p->celsius = (int)json_get_num(o, "celsius", -1);
+    p->wear_percent = (int)json_get_num(o, "wear_percent", -1);
+    p->life_left_percent = (int)json_get_num(o, "life_left_percent", -1);
+    p->hours = (int64_t)json_get_num(o, "hours", -1);
+    p->starts = (int64_t)json_get_num(o, "starts", -1);
+    p->bad_sectors = (int64_t)json_get_num(o, "bad_sectors", -1);
+    p->media_errors = (int64_t)json_get_num(o, "media_errors", -1);
+    p->cable_errors = (int64_t)json_get_num(o, "cable_errors", -1);
+    p->unsafe_stops = (int64_t)json_get_num(o, "unsafe_stops", -1);
+    p->bytes_written = (int64_t)json_get_num(o, "bytes_written", -1);
+    p->bytes_read = (int64_t)json_get_num(o, "bytes_read", -1);
+    return p->level != DISK_HEALTH_NONE || p->celsius >= 0 || p->hours >= 0;
+}
+
 static void smart_end(DiskDoc *d, const JsonNode *o) {
-    const char *level = str(o, "level");
-    DiskHealth h = { .detailed = true };
-    h.level = !strcmp(level, "good") ? DISK_HEALTH_GOOD : !strcmp(level, "watch") ? DISK_HEALTH_WATCH : !strcmp(level, "failing") ? DISK_HEALTH_FAILING : DISK_HEALTH_NONE;
-    h.celsius = (int)json_get_num(o, "celsius", -1);
-    h.wear_percent = (int)json_get_num(o, "wear_percent", -1);
-    h.hours = (int64_t)json_get_num(o, "hours", -1);
-    h.bad_sectors = (int64_t)json_get_num(o, "bad_sectors", -1);
-    h.media_errors = (int64_t)json_get_num(o, "media_errors", -1);
-    h.unsafe_stops = (int64_t)json_get_num(o, "unsafe_stops", -1);
-    h.bytes_written = (int64_t)json_get_num(o, "bytes_written", -1);
+    DiskHealthPoint p;
+    disk_point_of(o, &p);
+    DiskHealth h = { .detailed = true, .level = p.level, .celsius = p.celsius, .wear_percent = p.wear_percent, .hours = p.hours, .bad_sectors = p.bad_sectors,
+                     .media_errors = p.media_errors, .unsafe_stops = p.unsafe_stops, .bytes_written = p.bytes_written };
     snprintf(h.reason, sizeof h.reason, "%s", str(o, "reason"));
     doc_health(d, &h);
     size_fact(d, "Read in total", o, "bytes_read");
@@ -650,14 +667,14 @@ void doc_answer_end(DiskDoc *d, const char *op, const DiskInfo *disk, const Json
     } else if (!strcmp(op, "map")) {
         uint64_t cluster = u64_of(o, "cluster"), clusters = u64_of(o, "clusters"), used = u64_of(o, "used"), files = u64_of(o, "files"), frag = u64_of(o, "fragmented");
         doc_fact(d, DOC_PLAIN, "File system", "%s", str(o, "fs"));
-        grouped(a, sizeof a, cluster);
+        disk_number_text(a, sizeof a, cluster);
         doc_fact(d, DOC_PLAIN, "Cluster size", "%s bytes", a);
         disk_size_text(used * cluster, a, sizeof a);
         disk_size_text(clusters * cluster, b, sizeof b);
         doc_fact(d, DOC_PLAIN, "Used", "%s of %s", a, b);
         if (has(o, "files")) {
-            grouped(a, sizeof a, frag);
-            grouped(b, sizeof b, files);
+            disk_number_text(a, sizeof a, frag);
+            disk_number_text(b, sizeof b, files);
             doc_fact(d, DOC_PLAIN, "Files in pieces", "%s of %s (%.1f%%)", a, b, files ? 100.0 * (double)frag / (double)files : 0.0);
         }
         if (has(o, "largest_free")) { disk_size_text(u64_of(o, "largest_free") * cluster, a, sizeof a); doc_fact(d, DOC_PLAIN, "Largest free space in one piece", "%s", a); }
@@ -665,12 +682,12 @@ void doc_answer_end(DiskDoc *d, const char *op, const DiskInfo *disk, const Json
         if (w && w->count) {
             doc_head(d, "Files with the most pieces");
             doc_cols(d, 2, "Pieces", "File");
-            for (w = w->child; w; w = w->next) { grouped(a, sizeof a, u64_of(w, "pieces")); doc_row(d, DOC_PLAIN, 2, a, str(w, "path")); }
+            for (w = w->child; w; w = w->next) { disk_number_text(a, sizeof a, u64_of(w, "pieces")); doc_row(d, DOC_PLAIN, 2, a, str(w, "path")); }
         }
     } else if (!strcmp(op, "file")) {
         size_exact(a, sizeof a, u64_of(o, "size"));
         doc_fact(d, DOC_PLAIN, "Size", "%s", a);
-        grouped(a, sizeof a, u64_of(o, "pieces"));
+        disk_number_text(a, sizeof a, u64_of(o, "pieces"));
         doc_fact(d, DOC_PLAIN, "Pieces on the disk", "%s", a);
         if (!u64_of(o, "pieces")) doc_note(d, DOC_FAINT, "The file has no place of its own: it's empty, very small or online only.");
     } else if (!strcmp(op, "scan")) {
@@ -686,7 +703,7 @@ void doc_answer_end(DiskDoc *d, const char *op, const DiskInfo *disk, const Json
         if (c) {
             doc_head(d, "Time of the blocks");
             doc_cols(d, 2, "Time", "Blocks");
-            for (int i = 0; i < 6 && i < c->count; i++) { grouped(b, sizeof b, (uint64_t)json_num(json_at(c, i), 0)); doc_row(d, i >= 4 && strcmp(b, "0") ? DOC_WATCH : DOC_PLAIN, 2, under[i], b); }
+            for (int i = 0; i < 6 && i < c->count; i++) { disk_number_text(b, sizeof b, (uint64_t)json_num(json_at(c, i), 0)); doc_row(d, i >= 4 && strcmp(b, "0") ? DOC_WATCH : DOC_PLAIN, 2, under[i], b); }
         }
     } else if (!strcmp(op, "check")) {
         const char *r = str(o, "result");
@@ -695,10 +712,10 @@ void doc_answer_end(DiskDoc *d, const char *op, const DiskInfo *disk, const Json
         else doc_fact(d, DOC_WATCH, "Result", "The check didn't give a clear answer");
     } else if (!strcmp(op, "speed")) {
         if (has(o, "rate")) { disk_size_text(u64_of(o, "rate"), a, sizeof a); doc_fact(d, DOC_PLAIN, "Speed", "%s/s", a); }
-        if (has(o, "iops")) { grouped(a, sizeof a, u64_of(o, "iops")); doc_fact(d, DOC_PLAIN, "Reads each second", "%s", a); }
+        if (has(o, "iops")) { disk_number_text(a, sizeof a, u64_of(o, "iops")); doc_fact(d, DOC_PLAIN, "Reads each second", "%s", a); }
         static const struct { const char *key, *name; } us[] = {
             { "us_avg", "Average time" }, { "us_50", "Half of the reads are under" }, { "us_95", "95% are under" }, { "us_99", "99% are under" }, { "us_max", "Longest time" } };
-        for (int i = 0; i < 5; i++) if (has(o, us[i].key)) { decimal(a, sizeof a, json_get_num(o, us[i].key, 0) / 1000); doc_fact(d, DOC_PLAIN, us[i].name, "%s ms", a); }
+        for (int i = 0; i < 5; i++) if (has(o, us[i].key)) { double v = json_get_num(o, us[i].key, 0) / 1000; if (v < 10) snprintf(a, sizeof a, "%.2f", v); else decimal(a, sizeof a, v); doc_fact(d, DOC_PLAIN, us[i].name, "%s ms", a); }
         const JsonNode *w = json_get(o, "slowest");
         if (w && w->count) {
             doc_head(d, "Slowest reads");

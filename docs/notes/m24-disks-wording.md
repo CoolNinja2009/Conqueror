@@ -1,0 +1,91 @@
+# Disks wording (milestone 24)
+
+The words of the disk suite: the pages of the Disks view and the tools. The code is `src/ui_disks_tools.c`, `src/ui_disks_health.c`,
+`src/ui_disks_watch.c` and `src/disks_doc.c`. The design is `docs/plans/m24-disk-suite.md`. The terms and the words of the changes are in
+`docs/notes/m23-disks-wording.md`. The rules for all areas are in `docs/notes/product-voice.md`. A name in braces is a value.
+
+## Terms
+
+| Use | Not | Meaning |
+| --- | --- | --- |
+| bad place, bad sector | defect, surface error | A part of a disk that can't be read |
+| piece | fragment, extent | One part of a file that is in one place on the disk |
+| life used | wear, percentage used | How much of the planned life of an SSD is gone |
+| health value | SMART attribute | A value that the disk counts |
+| self-test | DST | The disk tests itself |
+| copy of the GPT | secondary header | The second partition table at the end of a disk |
+| hidden area | HPA, DCO | A part of a disk that the disk does not show |
+| check | fsck, chkdsk | A look at a file system for errors |
+
+The names of file systems, tables and connections stay as they are (NTFS, GPT, NVMe, BitLocker, LVM).
+
+## The pages
+
+| Where | Text |
+| --- | --- |
+| Pages | `Disks` · `Health` · `Tools` |
+| Groups of tools | `Look` · `Test` · `Reports` |
+| Tools | `Facts` · `Partition table` · `Boot sector` · `Sector viewer` · `Map` · `What is in a sector` · `Where is a file` · `Pools and encryption` · `Programs` · `Largest files` · `Clean` · `Surface scan` · `Speed test` · `Self-test` · `All health values` · `Check the file system` · `System events` · `Report` · `Changes of the partitions` |
+| A tool that can't start | `Select a disk first.` · `Select a partition first.` · `Select a drive that you can open first.` · `This drive is locked. Unlock it first.` |
+
+## Rights
+
+| Where | Text |
+| --- | --- |
+| Why | `Conqueror needs to read the disk directly for this. It only reads.` |
+| The one question | `Windows asks for administrator rights once. They apply until you close Disks.` (Linux: `The system asks for your password once. …`) |
+| Buttons | `Continue` · in Health: `Read values` |
+| The user said no | `Without administrator rights, the disk can't be read directly.` |
+
+## A read that fails
+
+| Reason | Text |
+| --- | --- |
+| Another job | `The disk is busy with another job. Try again when it finishes.` |
+| Another disk | `This isn't the disk that was in the list. Refresh the disks.` |
+| No rights | `This disk can only be read with administrator rights.` |
+| Damaged data | `The data on the disk is damaged, so it can't be shown.` |
+| Gone | `The disk is gone. Connect it again.` |
+| Not possible | `This disk or its file system doesn't support that.` · USB: `This disk or its USB adapter doesn't support that.` |
+| No program | `The program that reads disks isn't here. Install Conqueror again.` |
+| No space | `There isn't enough free space for the test file.` |
+| Read error | `The disk couldn't be read.` |
+
+## Health
+
+| Where | Text |
+| --- | --- |
+| Card, watch or failing | the reason, then `Copy the files that you want to keep to another disk.` |
+| Graphs | `Temperature` · `Life used` · `Written` · `Bad sectors` · `Cable errors` |
+| No graph | `No values yet.` · `The graph starts with the next reading.` |
+| Life, from the history | `At the rate of the last months, the flash memory lasts from {time} to {time}.` · `… lasts about {time}.` · `… lasts more than {time}.` |
+| Life, from the average | `At the average rate since it was new, the flash memory lasts from {n} to {n} more hours of use.` |
+| No values | `This disk gives its values only with administrator rights.` · `This disk or its USB adapter doesn't give its health data.` |
+| Buttons | `All values` · `Self-test` · `Surface scan` · `Speed test` · `System events` · `Save report…` |
+
+## Tests
+
+| Where | Text |
+| --- | --- |
+| Scan, range | `Full disk` · `{part}` · `A range` · `From … GB to … GB` · error: `Enter two places in GB, the smaller one first.` |
+| Scan, how | `Read`: `Reads all data of the range, in order.` · `Verify`: `The disk checks itself and sends no data, so the cable can't slow it down.` · `Butterfly`: `Reads from both ends in turn. It moves the heads of a hard disk a lot.` |
+| Scan, legend | `Not read` · `Under 20 ms` · `20 to 50 ms` · `50 to 150 ms` · `Slower` · `Bad` |
+| Scan, result | `{n} bad places` · button `Files there` |
+| Speed | `Quick test`: `Reads for about 20 seconds. It writes nothing.` · `Full disk`: `Reads 128 places from the start to the end. A hard disk is slower at the end.` · `With a file`: `Writes and reads one file of 1 GB on this drive, then removes it.` |
+| Speed, results | `One large file` · `Small reads, one at a time` · `Small reads, 32 at a time` · `Response time` · `Earlier results` |
+| Self-test | `Short test` · `Long test` · `Stop the test` · `A self-test is running · {n}%` · `You can use the disk and close this sheet. The disk goes on by itself.` |
+| Check | `Reads the file system and changes nothing. You can use the drive meanwhile, and then the check can report small errors that aren't there.` |
+| Events | `Warnings and errors` · `All messages` · `No warnings in the last 90 days.` · `{n} messages of normal work aren't in the list.` |
+| Buttons | `Scan` · `Measure` · `Find` · `Check` · `Stop` · `Close` · `Copy` · `Save…` · `Text` · `HTML` · `JSON` |
+
+## Changes of the partitions
+
+`Partition {n} is new: {size}, {fs}` · `Partition {n} is gone: {size}, {label}` · `Partition {n} is at another place` · `Partition {n} is larger: {size}, before {size}` ·
+`Partition {n} is smaller: …` · `Partition {n} has a new name: {name}, before {name}` · `Partition {n} has a new file system: …` · `Partition {n} has another type` ·
+`The disk has a new partition table` · `No changes since {date}, when Conqueror saw this disk first.`
+
+## Messages while the user does other work
+
+`{disk} connected, {size}.` · `{disk} is gone.` · `{drive} is almost full: {size} free.` · `{disk} has new bad sectors. Copy the files that you want to keep.` ·
+`{disk} has new read or write errors. …` · `{disk} has new errors on its cable. Try a different cable or port.` · `{disk} used {n}% of its planned life.` ·
+`{disk} is hot: {n} °C.` · `{disk} is failing. Copy the files that you want to keep.` The button is `Show`. The switch is `Messages about disks` in Settings > Files.

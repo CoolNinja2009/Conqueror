@@ -574,6 +574,48 @@ static const CmdDef table[] = {
     { UC_DISKS_CONTINUE, "disks", "continue", "Continue a disk job",
       "Opens the sheet that continues a disk job that didn't finish.", "", IC_REFRESH, 0, { { 0 } }, 0 },
 
+    /* the tools (ui_disks_tools.c): they only read */
+    { UC_DISKS_TOOLS, "disks", "tools", "Disk tools",
+      "Shows all tools for your disks.", "", IC_SETTINGS, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_FACTS, "disks", "facts", "Facts of a disk",
+      "Shows the model, the connection, the sectors and the partition of a drive.", "", IC_INFO, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_TABLE, "disks", "table", "Partition table",
+      "Shows the fields of the partition table and compares it with its copy.", "", 0xE8FD /* BulletedList */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_BOOT, "disks", "boot", "Boot sector",
+      "Shows the fields of the boot sector of a drive.", "", 0xE8FD, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SECTORS, "disks", "sectors", "Sector viewer",
+      "Shows the bytes of a disk. It only reads.", "", 0xE943 /* Code */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_MAP, "disks", "map", "Map of a drive",
+      "Shows where the files are on a drive, and which files are in pieces.", "", 0xE80A /* GridView */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SECTOR, "disks", "sector", "What is in a sector",
+      "Finds the file that uses a sector.", "", IC_SEARCH, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_WHERE, "disks", "where", "Where is a file",
+      "Shows the sectors of a file.", "", IC_SEARCH, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_DISKS_POOLS, "disks", "pools", "Pools and encryption",
+      "Shows the partitions that belong to a pool, a RAID or a dynamic disk, or that are encrypted.", "", IC_TILES, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_PROGRAMS, "disks", "programs", "Programs that use a disk",
+      "Lists the programs with open files on a disk.", "", 0xE71D /* AllApps */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_LARGEST, "disks", "largest", "Largest files of a drive",
+      "Opens Tree for a drive.", "", IC_TILES, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CLEAN, "disks", "clean", "Clean a drive",
+      "Looks for files on a drive that you can remove.", "", 0xEA99, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SCAN, "disks", "scan", "Surface scan",
+      "Reads each block of a disk and shows the slow and bad ones.", "", 0xE9D9 /* Diagnostic */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SPEED, "disks", "speed", "Speed test",
+      "Measures how fast a disk reads and writes.", "", 0xEC4A /* SpeedHigh */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_VALUES, "disks", "values", "All health values",
+      "Shows each value that the disk counts, with its limit.", "", 0xEB51 /* Heart */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SELFTEST, "disks", "selftest", "Self-test of a disk",
+      "Lets the disk test itself.", "", 0xE9D9, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CHECK, "disks", "check", "Check a file system",
+      "Looks for errors in the file system of a drive and changes nothing.", "", IC_CHECK, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_EVENTS, "disks", "events", "System events of a disk",
+      "Shows what the system log says about a disk.", "", IC_HISTORY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_REPORT, "disks", "report", "Report of all disks",
+      "Makes a report of your disks as text, HTML or JSON.", "", 0xE8A5 /* Document */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_HISTORY, "disks", "history", "Changes of the partitions",
+      "Shows when the partitions of a disk changed, and saves the layout.", "", IC_HISTORY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+
     /* tags, labels, the folder filter and smart folders (ui_tags.c) */
     { UC_TAG, "tag", NULL, "Add tags",
       "Adds the tags to the selection. Put commas between two or more tags.", "", IC_TAG,
@@ -1237,11 +1279,19 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     }
     case UC_DISKS: case UC_DISKS_FORMAT: case UC_DISKS_RENAME: case UC_DISKS_LETTER: case UC_DISKS_NEW: case UC_DISKS_DELETE: case UC_DISKS_RESIZE:
     case UC_DISKS_SETUP: case UC_DISKS_SPACE: case UC_DISKS_CLONE: case UC_DISKS_IMAGE: case UC_DISKS_RESTORE: case UC_DISKS_HEALTH:
-    case UC_DISKS_CONTINUE: {
+    case UC_DISKS_CONTINUE: case UC_DISKS_TOOLS: case UC_DISKS_FACTS: case UC_DISKS_TABLE: case UC_DISKS_BOOT: case UC_DISKS_SECTORS: case UC_DISKS_MAP:
+    case UC_DISKS_SECTOR: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
+    case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: {
         char drive[ADDR_MAX * 3] = "";
         if (paths && n == 1) u8_from_w(drive, sizeof drive, paths[0], -1);
         else if (argc > 0) snprintf(drive, sizeof drive, "%s", argv[0]);
         ok = ui_disks_run((int)id, t, drive[0] ? drive : NULL);
+        break;
+    }
+    case UC_DISKS_WHERE: {
+        wchar_t wf[ADDR_MAX];
+        if (argc > 0 && !full_path(t, argv[0], wf, ADDR_MAX)) { app_toast("Enter the full path of a file."); ok = false; break; }
+        ok = ui_disks_where(t, argc > 0 ? wf : paths && n == 1 ? paths[0] : NULL);
         break;
     }
     case UC_CLEAN_SAFE: {   /* `:clean safe [folder]`: a scan, then a clean of the safe items, in the background */

@@ -982,9 +982,9 @@ Owner request, 2026-12-23: all features of the large disk managers and cloners. 
 numbered features in nine stages. The work starts when Milestone 23 is in master.
 
 - [x] Compare the feature list with the current products, and correct the plan
-- [ ] Administrator rights for speed (owner request, 2026-12-23): one question for the full session, never when the view opens, and the
+- [x] Administrator rights for speed (owner request, 2026-12-23): one question for the full session, never when the view opens, and the
   slower way without rights (section 1 of the plan). Stage 1 uses it first.
-- [ ] Stage 1: facts, health, scans, speed and reports (reads only)
+- [x] Stage 1: facts, health, scans, speed and reports (reads only). Open: the reads with rights on real disks (HANDOFF.md)
 - [ ] Stage 2: safe transfers with a check of each file
 - [ ] Stage 3: clones, images, virtual disks and the first rescue stick
 - [ ] Stage 4: partition work (cut, move, copy), the list of planned changes, care

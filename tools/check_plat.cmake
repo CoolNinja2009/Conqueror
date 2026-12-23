@@ -73,6 +73,7 @@ set(slashes
     treecache.c=2
     ui_dnd.c=2
     ui_net.c=1
+    ui_disks_tools.c=1
     ui_rules.c=3
     ui_term.c=1
     util.c=5

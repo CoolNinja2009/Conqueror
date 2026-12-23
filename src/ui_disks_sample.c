@@ -1,8 +1,10 @@
 /* ui_disks_sample.c: made-up disks and a made-up job for captures of the Disks view (ui_disks_sample.h). It has no system calls
  * for disks, and a release build compiles it to nothing. */
 #include "ui_disks_sample.h"
+#include "db.h"
 
 #ifdef CONQUEROR_DEV_TOOLS
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,9 +75,164 @@ static void disk(DiskInfo *d, int number, const char *model, const char *serial,
     d->health = (DiskHealth){ .celsius = -1, .wear_percent = -1, .hours = -1, .bad_sectors = -1, .media_errors = -1, .unsafe_stops = -1, .bytes_written = -1 };
 }
 
-DiskHealth disks_sample_health(void) {
-    return (DiskHealth){ .level = DISK_HEALTH_WATCH, .detailed = true, .celsius = 38, .wear_percent = 21, .hours = 18452, .bad_sectors = 3,
-                         .media_errors = 0, .unsafe_stops = 41, .bytes_written = 64 * (int64_t)TB, .reason = "3 bad sectors were replaced." };
+/* ---- the reads ---- */
+
+typedef struct Lines { char **v; int n, cap; } Lines;
+static void line(Lines *l, const char *fmt, ...) {
+    char b[16000];
+    va_list a;
+    va_start(a, fmt);
+    vsnprintf(b, sizeof b, fmt, a);
+    va_end(a);
+    if (l->n == l->cap) {
+        int cap = l->cap ? l->cap * 2 : 64;
+        char **v = realloc(l->v, (size_t)cap * sizeof *v);
+        if (!v) return;
+        l->v = v;
+        l->cap = cap;
+    }
+    l->v[l->n++] = dup(b);
+}
+static unsigned rnd(void) { static unsigned s = 77; s = s * 1664525u + 1013904223u; return s >> 8; }
+
+static void sample_map(Lines *l) {
+    for (int at = 0; at < 4096; at += 512) {
+        char u[2600] = "", s[2600] = "", b[2600] = "";
+        size_t n = 0, m = 0, k = 0;
+        for (int i = 0; i < 512; i++) {
+            int c = at + i, run = (c / 37) * 7919 % 100;
+            int used = c < 2400 ? run < 86 ? 100 - (int)(rnd() % 12) : (int)(rnd() % 40) : c < 3100 ? run < 40 ? 90 : 0 : run < 6 ? 60 : 0;
+            int sys = c < 40 || (c > 1300 && c < 1420) ? 100 : 0;
+            n += (size_t)snprintf(u + n, sizeof u - n, "%s%d", i ? "," : "", used);
+            m += (size_t)snprintf(s + m, sizeof s - m, "%s%d", i ? "," : "", sys);
+            k += (size_t)snprintf(b + k, sizeof b - k, "%s%d", i ? "," : "", used && run > 60 && run < 72 ? used * 3 / 4 : 0);
+        }
+        line(l, "{\"event\":\"row\",\"at\":%d,\"used\":[%s],\"system\":[%s],\"broken\":[%s]}", at, u, s, b);
+    }
+    line(l, "{\"event\":\"done\",\"fs\":\"NTFS\",\"cluster\":4096,\"clusters\":242000000,\"used\":151000000,\"files\":812431,\"fragmented\":20118,\"pieces\":918220,\"largest_free\":31000000,"
+            "\"worst\":[{\"path\":\"/Games/Library/world.pak\",\"pieces\":4120},{\"path\":\"/Videos/Trip to Iceland.mkv\",\"pieces\":988},{\"path\":\"/Users/Sam/mail.db\",\"pieces\":611}]}");
+}
+
+static void sample_scan(Lines *l, const DiskInfo *d, const char *args) {
+    const char *p = args ? strstr(args, "\"length\":") : NULL, *q = args ? strstr(args, "\"block\":") : NULL;
+    uint64_t length = p ? strtoull(p + 9, NULL, 10) : d->size, block = q ? strtoull(q + 8, NULL, 10) : 1048576, total = length / block;
+    bool part = disks_sample_has("slow");
+    uint64_t rows = 60, each = 900, end = part ? rows * 6 / 10 : rows;
+    for (uint64_t r = 0; r < end; r++) {
+        char b[9000];
+        size_t n = 0;
+        for (uint64_t i = 0; i < each; i++) {
+            double ms = 3 + rnd() % 60 / 10.0 + (rnd() % 60 == 0 ? 40 : 0) + (rnd() % 400 == 0 ? 180 : 0);
+            if (r == 17 && i > 300 && i < 340) ms = i > 315 && i < 326 ? -1 : 320;
+            n += (size_t)snprintf(b + n, sizeof b - n, "%s%.1f", i ? "," : "", ms);
+        }
+        /* each value stands for more blocks than one: the picture is the same */
+        line(l, "{\"event\":\"row\",\"at\":%llu,\"block\":%llu,\"ms\":[%s]}", (unsigned long long)(r * each), (unsigned long long)(block * (total / (rows * each) ? total / (rows * each) : 1)), b);
+        if (r == 17) for (int i = 0; i < 3; i++) line(l, "{\"event\":\"row\",\"bad\":{\"offset\":%llu,\"length\":%d}}", 298337652736ull + (unsigned long long)i * 1048576, 4096 << i);
+        line(l, "{\"event\":\"progress\",\"phase\":\"scan\",\"done\":%llu,\"total\":%llu,\"rate\":182000000}", (unsigned long long)(length / rows * (r + 1)), (unsigned long long)length);
+    }
+    if (part) for (int i = 0; i < 4000; i++) line(l, "{\"event\":\"progress\",\"phase\":\"scan\",\"done\":%llu,\"total\":%llu,\"rate\":182000000}", (unsigned long long)(length / rows * end), (unsigned long long)length);
+    line(l, "{\"event\":\"done\",\"read\":%llu,\"seconds\":10980,\"counts\":[1890300,16200,820,96,30,8],\"bad\":3,\"bad_bytes\":28672}", (unsigned long long)length);
+}
+
+DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, void (*wake)(void)) {
+    Lines l = { 0 };
+    uint32_t ms = 1;
+    if (!strcmp(op, "facts")) {
+        line(&l, d->bus == DISK_BUS_USB
+             ? "{\"event\":\"done\",\"firmware\":\"1.00\",\"rpm\":null,\"link\":{\"now\":\"USB 480 Mb/s\",\"max\":\"USB 5 Gb/s\",\"slow\":\"This disk can do USB 5 Gb/s. Use a faster port or cable.\"},\"trim\":false,\"native_size\":null,\"dco_size\":null,\"hpa\":null,\"bridge\":\"SAT\"}"
+             : "{\"event\":\"done\",\"firmware\":\"4B2QJXD7\",\"rpm\":0,\"link\":{\"now\":\"PCIe 4.0 x4\",\"max\":\"PCIe 4.0 x4\",\"slow\":null},\"trim\":true,\"native_size\":null,\"dco_size\":null,\"hpa\":null,\"bridge\":null}");
+    } else if (!strcmp(op, "smart")) {
+        static const char *const a[] = {
+            "1,\"name\":\"Read errors\",\"value\":100,\"worst\":100,\"limit\":50,\"raw\":0,\"raw_text\":\"0\",\"state\":\"ok\"", "5,\"name\":\"Replaced sectors\",\"value\":99,\"worst\":99,\"limit\":10,\"raw\":3,\"raw_text\":\"3\",\"state\":\"watch\"",
+            "9,\"name\":\"Time in use\",\"value\":96,\"worst\":96,\"limit\":0,\"raw\":18452,\"raw_text\":\"18,452 hours\",\"state\":\"ok\"", "12,\"name\":\"Starts\",\"value\":99,\"worst\":99,\"limit\":0,\"raw\":1204,\"raw_text\":\"1,204\",\"state\":\"ok\"",
+            "177,\"name\":\"Wear of the flash memory\",\"value\":79,\"worst\":79,\"limit\":0,\"raw\":412,\"raw_text\":\"412\",\"state\":\"ok\"", "194,\"name\":\"Temperature\",\"value\":62,\"worst\":45,\"limit\":0,\"raw\":38,\"raw_text\":\"38 C\",\"state\":\"ok\"",
+            "197,\"name\":\"Sectors that wait\",\"value\":100,\"worst\":100,\"limit\":0,\"raw\":0,\"raw_text\":\"0\",\"state\":\"ok\"", "199,\"name\":\"Errors of the cable\",\"value\":100,\"worst\":100,\"limit\":0,\"raw\":2,\"raw_text\":\"2\",\"state\":\"watch\"" };
+        for (size_t i = 0; i < sizeof a / sizeof *a; i++) line(&l, "{\"event\":\"row\",\"n\":%s}", a[i]);
+        line(&l, "{\"event\":\"done\",\"level\":\"watch\",\"detailed\":true,\"celsius\":38,\"wear_percent\":21,\"hours\":18452,\"bad_sectors\":3,\"media_errors\":0,\"unsafe_stops\":41,\"bytes_written\":64000000000000,"
+                 "\"bytes_read\":81000000000000,\"starts\":1204,\"cable_errors\":2,\"spare_percent\":100,\"life_left_percent\":79,\"reason\":\"3 bad sectors were replaced.\",\"kind\":\"ata\"}");
+    } else if (!strcmp(op, "table")) {
+        static const char *const area[] = { "gpt", "gpt_copy" };
+        for (int k = 0; k < 2; k++) {
+            unsigned long long at = k ? d->size - 512 : 512;
+            line(&l, "{\"event\":\"row\",\"area\":\"%s\",\"name\":\"Signature\",\"value\":\"EFI PART\",\"offset\":%llu,\"length\":8}", area[k], at);
+            line(&l, "{\"event\":\"row\",\"area\":\"%s\",\"name\":\"Checksum of the header\",\"value\":\"0x8f21c4aa, correct\",\"offset\":%llu,\"length\":4}", area[k], at + 16);
+            line(&l, "{\"event\":\"row\",\"area\":\"%s\",\"name\":\"First usable sector\",\"value\":\"34\",\"offset\":%llu,\"length\":8}", area[k], at + 40);
+            line(&l, "{\"event\":\"row\",\"area\":\"%s\",\"name\":\"Disk ID\",\"value\":\"%s\",\"offset\":%llu,\"length\":16}", area[k], d->guid, at + 56);
+        }
+        for (int i = 0; i < d->n_parts; i++)
+            line(&l, "{\"event\":\"row\",\"area\":\"entry\",\"n\":%d,\"type\":\"\",\"type_name\":\"Basic data\",\"guid\":\"%s\",\"first\":%llu,\"last\":%llu,\"flags\":\"0x0000000000000000\",\"name\":\"%s\"}", d->parts[i].number, d->parts[i].guid,
+                 (unsigned long long)(d->parts[i].start / 512), (unsigned long long)((d->parts[i].start + d->parts[i].length) / 512 - 1), d->parts[i].label);
+        line(&l, "{\"event\":\"done\",\"style\":\"gpt\",\"main\":\"ok\",\"copy\":\"ok\",\"differences\":[]}");
+    } else if (!strcmp(op, "boot")) {
+        static const char *const f[][2] = { { "OEM name", "NTFS" }, { "Bytes in a sector", "512" }, { "Sectors in a cluster", "8" }, { "First cluster of the MFT", "786432" }, { "Serial number", "8C2A-11F0-7731-0A4E" } };
+        for (int i = 0; i < 5; i++) line(&l, "{\"event\":\"row\",\"area\":\"boot\",\"name\":\"%s\",\"value\":\"%s\",\"offset\":%llu,\"length\":8}", f[i][0], f[i][1], (unsigned long long)((p ? p->start : 0) + 3 + (unsigned)i * 11));
+        line(&l, "{\"event\":\"done\",\"fs\":\"ntfs\",\"main\":\"ok\",\"copy\":\"same\"}");
+    } else if (!strcmp(op, "sectors")) {
+        char h[8200];
+        static const unsigned char head[] = { 0xEB, 0x52, 0x90, 'N', 'T', 'F', 'S', ' ', ' ', ' ', ' ', 0, 2, 8, 0, 0, 0, 0, 0, 0, 0, 0xF8, 0, 0, 0x3F, 0, 0xFF, 0 };
+        for (int i = 0; i < 4096; i++) snprintf(h + i * 2, 3, "%02x", i < (int)sizeof head ? head[i] : i < 200 ? rnd() & 255 : i == 510 ? 0x55 : i == 511 ? 0xAA : 0);
+        line(&l, "{\"event\":\"done\",\"offset\":0,\"hex\":\"%s\"}", h);
+    } else if (!strcmp(op, "map")) sample_map(&l);
+    else if (!strcmp(op, "scan")) { ms = 40; sample_scan(&l, d, args); }
+    else if (!strcmp(op, "who")) {
+        line(&l, "{\"event\":\"row\",\"offset\":298337652736,\"length\":4096,\"what\":\"file\",\"path\":\"/Photos/2019/Summer/IMG_2210.CR2\",\"size\":28400120}");
+        line(&l, "{\"event\":\"row\",\"offset\":298338701312,\"length\":8192,\"what\":\"file\",\"path\":\"/Backups/laptop-2023.zip\",\"size\":91400120000}");
+        line(&l, "{\"event\":\"row\",\"offset\":298339749888,\"length\":16384,\"what\":\"free\",\"path\":null,\"size\":null}");
+        line(&l, "{\"event\":\"done\",\"count\":3}");
+    } else if (!strcmp(op, "file")) {
+        line(&l, "{\"event\":\"row\",\"at\":0,\"offset\":298337652736,\"length\":20971520}");
+        line(&l, "{\"event\":\"row\",\"at\":20971520,\"offset\":401337652736,\"length\":7428600}");
+        line(&l, "{\"event\":\"done\",\"size\":28400120,\"pieces\":2}");
+    } else if (!strcmp(op, "users")) {
+        line(&l, "{\"event\":\"row\",\"name\":\"Code.exe\",\"files\":12,\"watchers\":0,\"mount\":\"D:\"}");
+        line(&l, "{\"event\":\"row\",\"name\":\"Everything.exe\",\"files\":0,\"watchers\":1,\"mount\":\"D:\"}");
+        line(&l, "{\"event\":\"done\",\"count\":2}");
+    } else if (!strcmp(op, "identify")) {
+        for (int i = 0; i < d->n_parts; i++) line(&l, "{\"event\":\"row\",\"part\":%d,\"start\":%llu,\"kind\":\"fs\",\"text\":\"%s\"}", d->parts[i].number, (unsigned long long)d->parts[i].start, d->parts[i].encrypted ? "BitLocker" : d->parts[i].fs[0] ? d->parts[i].fs : "Nothing that is known");
+        line(&l, "{\"event\":\"done\",\"count\":%d}", d->n_parts);
+    } else if (!strcmp(op, "events")) {
+        line(&l, "{\"event\":\"row\",\"time\":1787000000,\"level\":\"warning\",\"source\":\"disk\",\"code\":153,\"text\":\"The IO operation at logical block address 0x22b8c0 was retried.\"}");
+        line(&l, "{\"event\":\"row\",\"time\":1786800000,\"level\":\"info\",\"source\":\"Ntfs\",\"code\":98,\"text\":\"Volume D: is healthy. No action is needed.\"}");
+        line(&l, "{\"event\":\"done\",\"count\":2}");
+    } else if (!strcmp(op, "selftest")) {
+        line(&l, "{\"event\":\"row\",\"kind\":\"short\",\"result\":\"No errors\",\"ok\":true,\"hours\":18102,\"offset\":null}");
+        line(&l, "{\"event\":\"row\",\"kind\":\"long\",\"result\":\"A read failed\",\"ok\":false,\"hours\":12011,\"offset\":298337652736}");
+        line(&l, "{\"event\":\"done\",\"running\":%s,\"percent_done\":%s,\"minutes\":2}", disks_sample_has("slow") ? "true" : "false", disks_sample_has("slow") ? "40" : "null");
+    } else if (!strcmp(op, "check")) {
+        line(&l, "{\"event\":\"row\",\"text\":\"The type of the file system is NTFS.\"}");
+        line(&l, "{\"event\":\"row\",\"text\":\"Windows has scanned the file system and found no problems.\"}");
+        line(&l, "{\"event\":\"done\",\"result\":\"ok\",\"exit_code\":0}");
+    } else if (!strcmp(op, "speed_file")) {
+        ms = 300;
+        line(&l, "{\"event\":\"row\",\"kind\":\"write\",\"rate\":2910000000,\"iops\":2775,\"us_avg\":360.2}");
+        line(&l, "{\"event\":\"row\",\"kind\":\"read\",\"rate\":3480000000,\"iops\":3318,\"us_avg\":301.4}");
+        line(&l, "{\"event\":\"row\",\"kind\":\"random_write\",\"rate\":212000000,\"iops\":51757,\"us_avg\":19.3}");
+        line(&l, "{\"event\":\"row\",\"kind\":\"random_read\",\"rate\":68000000,\"iops\":16601,\"us_avg\":60.2}");
+        line(&l, "{\"event\":\"done\",\"file_removed\":true,\"written\":1342177280}");
+    } else if (!strcmp(op, "speed")) {
+        bool curve = args && strstr(args, "curve"), resp = args && strstr(args, "response"), seq = args && strstr(args, "sequential"), deep = args && strstr(args, "\"depth\":32");
+        ms = curve ? 20 : 300;
+        for (int i = 0; curve && i < 128; i++) line(&l, "{\"event\":\"row\",\"offset\":%llu,\"rate\":%d}", (unsigned long long)(d->size / 128 * (unsigned)i), 262000000 - i * i * 7900 - (int)(rnd() % 9000000));
+        line(&l, "{\"event\":\"done\",\"rate\":%s,\"iops\":%s,\"us_avg\":%s,\"us_50\":71.0,\"us_95\":104.0,\"us_99\":190.5,\"us_max\":4120.0,\"slowest\":[%s]}", curve ? "214000000" : seq ? "3520000000" : deep ? "1480000000" : "61000000",
+             seq ? "3357" : deep ? "361328" : "14892", seq ? "2280.0" : deep ? "88.4" : "67.1", resp ? "{\"offset\":41234432,\"us\":4120.0},{\"offset\":9912344576,\"us\":2210.0},{\"offset\":712344576,\"us\":1420.0}" : "");
+    } else line(&l, "{\"event\":\"error\",\"code\":\"unsupported\",\"message\":\"\"}");
+    DiskRead *r = disk_read_canned((const char *const *)l.v, l.n, ms, wake);
+    for (int i = 0; i < l.n; i++) free(l.v[i]);
+    free(l.v);
+    return r;
+}
+
+DiskHealthPoint *disks_sample_points(int *n) {
+    enum { DAYS = 200 };
+    DiskHealthPoint *p = calloc(DAYS + 1, sizeof *p);      /* and room for the read of now */
+    *n = p ? DAYS : 0;
+    for (int i = 0; p && i < DAYS; i++) {
+        p[i] = (DiskHealthPoint){ .time = db_now() - (int64_t)(DAYS - i) * 86400000, .level = i > 160 ? DISK_HEALTH_WATCH : DISK_HEALTH_GOOD, .celsius = 34 + (int)(rnd() % 5) + (i % 31 > 24 ? 7 : 0), .wear_percent = 16 + i * 5 / DAYS,
+                                  .life_left_percent = 84 - i * 5 / DAYS, .hours = 18452 - (DAYS - i) * 9, .starts = 1204 - (DAYS - i), .bad_sectors = i > 160 ? 3 : i > 120 ? 1 : 0, .media_errors = 0, .cable_errors = i > 90 ? 2 : 0,
+                                  .unsafe_stops = 41, .bytes_written = 64000000000000 - (int64_t)(DAYS - i) * 88000000000, .bytes_read = -1 };
+    }
+    return p;
 }
 
 DiskList *disks_sample_list(uint32_t *err) {

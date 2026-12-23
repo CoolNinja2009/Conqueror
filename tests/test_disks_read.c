@@ -108,6 +108,18 @@ TEST(canned) {
     json_free(o);
     CHECK(!disk_read_row(r) && json_get_num(disk_read_result(r), "n", 0) == 2);
     disk_read_free(r);
+    /* the read has its own copy of the lines */
+    char row[] = "{\"event\":\"row\",\"a\":7}", end[] = "{\"event\":\"done\",\"n\":3}";
+    const char *own[] = { row, end };
+    r = disk_read_canned(own, 2, 0, NULL);
+    memset(row, 'x', sizeof row - 1);
+    memset(end, 'x', sizeof end - 1);
+    own[0] = own[1] = NULL;
+    o = disk_read_row(r);
+    CHECK(o && json_get_num(o, "a", 0) == 7);
+    json_free(o);
+    disk_read_info(r, &i);
+    CHECK(i.state == DISK_READ_DONE && json_get_num(disk_read_result(r), "n", 0) == 3);
 }
 
 #ifdef _WIN32

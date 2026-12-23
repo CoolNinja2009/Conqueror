@@ -127,12 +127,12 @@ if have mkfs.vfat && have mcopy; then
         manifest=$out/fat$bits.manifest
         rm -f "$img" "$manifest"
         case $bits in
-        12) size=8M ;;
-        16) size=32M ;;
-        32) size=48M ;;
+        12) size=8M per=8 ;;
+        16) size=32M per=2 ;;
+        32) size=48M per=1 ;;
         esac
         truncate -s $size "$img"
-        mkfs.vfat -F $bits -s 1 "$img" >/dev/null
+        mkfs.vfat -F $bits -s $per "$img" >/dev/null
         export MTOOLS_SKIP_CHECK=1 LC_ALL=C.UTF-8
         mmd -i "$img" ::/Docs "::/Docs/Ordner ü 漢字"
         for name in small medium empty; do

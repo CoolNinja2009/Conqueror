@@ -129,6 +129,9 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Disks (`:disks [drive]`).** One bar for each disk with its partitions, free space, health and temperature. Sheets to format, rename, resize, delete and make
   partitions, set up or clone a disk, give a drive more space, and save or restore an image. Each shows a plan first, and a loss of data needs a word from the user.
   Rules, scripts and plugins cannot use these commands. "Manage disk" is in the right-click menu of a drive.
+  The page Health has the values, graphs over time and the life of an SSD. The page Tools only reads: facts, partition table, boot sector, sectors,
+  a map of files, the file in a sector, a surface scan, a speed test, self-tests, a check of the file system, system events and reports (text, HTML, JSON).
+  Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
 - **What you are (`:whoami`).** The status line shows a title for the user, for example "Vibecoder 71%", from 80 titles.
   A local neural network gives it from file names, programs and commit subjects. The sheet shows the reasons and all titles.
@@ -153,6 +156,7 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c`, Linux: `src/plat/linux/apps/open_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
 | `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename, and the session of the disk manager |
 | `partmove.exe`, `ssdclone.exe` | disk-manage 0.6.6 (Rust) with our patches, through `cmake/disks.cmake` | The disk engines. Only `ConquerorAdmin.exe` starts them |
+| `ConquerorDisk.exe` | `disk/src/` (Rust), through `cmake/disk_reader.cmake` | The disk reader: facts, health, scans, speed, tables and file systems. It never writes to a disk |
 | `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
 | `ConquerorContext.exe` | `context/src/` (Rust), through `cmake/context.cmake` (only with `CONQUEROR_DEV_TOOLS=ON`) | The context engine: `profile` reads AI agent session traces and reports tokens, cost and their causes. No network code |
 | `ravager.exe` | `..\Ravager` (Go), through `cmake/ravager.cmake` | The cleaner tool behind the Clean screen: scan, clean to the Recycle Bin, feedback |
@@ -313,14 +317,25 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `recover.c` | The Recycle Bin list, previous versions and the cloud state |
 | `ui_safety.c` | The Recycle Bin view, Previous versions, the "in use" and "Try as administrator" sheet, cloud marks |
 
-### Disks (the plan is `docs/plans/m23-disk-manager.md`)
+### Disks (the plans are `docs/plans/m23-disk-manager.md` and `docs/plans/m24-disk-suite.md`)
 
 | File | Job |
 |---|---|
 | `disks.c`, `disks.h` | The model of the Disks view: the bar, what a user can do (`disk_can`), the layout after a change, the request JSON (`tests/test_disks.c`) |
 | `disks_job.c` | One disk job on a worker (plan, apply, stop, health), and the journal of an interrupted job (`docs/notes/disks-protocol.md`, `tests/test_disks_job.c` with the fake engine `tests/disks_stub.c`) |
 | `ui_disks.c` | The Disks view (through `ui_tools_*`), the menu, the sheets of each change (Choose, Plan, Confirm, Run), the health sheet, the banner of an interrupted job. The words are in `docs/notes/m23-disks-wording.md` |
-| `ui_disks_sample.c`, `ui_disks_sample.h` | Made-up disks and a made-up job for captures (`CONQUEROR_DISKS_SAMPLE=normal`, only with `CONQUEROR_DEV_TOOLS`) |
+| `ui_disks_int.h` | What the files of the Disks view share |
+| `ui_disks_tools.c` | The page Tools: the table of the tools (`tools[]`), the sheet of a tool, the maps, the hex view, the document in a sheet, save and copy |
+| `ui_disks_health.c` | The page Health: values, graphs over time, the life of an SSD |
+| `ui_disks_watch.c` | The disks in the background: the history, and the messages about a new disk, a full drive and worse health |
+| `disks_sess.c`, `disks_sess.h` | One session with a disk program over pipes: lines, end, exit code |
+| `disks_read.c`, `disks_read.h` | Reads of disks (`disk_read_start`): one session with rights and one without, shared by all reads and changes (`docs/notes/disks-read-protocol.md`, `tests/test_disks_read.c`) |
+| `disks_doc.c`, `disks_doc.h` | `DiskDoc`: facts and tables from the answers, and their text, HTML and JSON (`tests/test_disks_doc.c`) |
+| `disks_hist.c`, `disks_hist.h` | The history of the disks in SQLite, what changed, what became worse, the life of an SSD (`tests/test_disks_hist.c`) |
+| `disk/src/` | `ConquerorDisk` (Rust): `serve.rs` and `job.rs` (the protocol), `dev.rs`, `ident.rs` and `sys/` (disks and images), `fs/`, `map.rs` and `boot.rs` (file systems), `table.rs`, `smart/`, `scan.rs`, `speed.rs`, `facts.rs`, `check.rs`, `events.rs`. Tests: `disk/tests/` |
+| `plat/win/disks_reader.c`, `cmake/disk_reader.cmake`, `cmake/disk_reader_hash.cmake` | In `ConquerorAdmin.exe`: the start of `ConquerorDisk.exe` with rights after a check of its SHA-256. The build of the reader |
+| `tools/linux/make_disk_images.sh` | Makes disk images with real file systems for `disk/tests/fs_real.rs` (`CONQUEROR_DISK_IMAGES`) |
+| `ui_disks_sample.c`, `ui_disks_sample.h` | Made-up disks, reads and a made-up job for captures (`CONQUEROR_DISKS_SAMPLE=normal`, only with `CONQUEROR_DEV_TOOLS`) |
 | `plat/win/disks.c` | The read of the disks, partitions and health on Windows without administrator rights (`tests/test_plat_disks.c`) |
 | `plat/plat_disks.h` | The reads of the disks and the sessions with the engine |
 | `plat/win/disks_session.c` | Conqueror's end of a session: starts `ConquerorAdmin.exe disks <pipe>` and moves the lines |
@@ -513,7 +528,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `cmake/linux.cmake`, `cmake/linux_plat.cmake`, `cmake/linux_flags.cmake`, `cmake/linux_tests.cmake` | The Linux programs, libraries, flags and tests |
 | `cmake/linux_archives.cmake`, `plat/posix/arc7_posix.h`, `tests/posix/test_arclinks.c` | `7z.so`, `ConquerorArc`, and links and permissions in archives (`arc/engine.c`) |
 | `cmake/linux_tools.cmake` | `ConquerorDoc` with PDFium, and `ravager` |
-| `cmake/linux_rust.cmake`, `tools/linux/rust_notices.py` | `ConquerorRemote` with cargo, its tests and the licenses of its crates |
+| `cmake/linux_rust.cmake`, `tools/linux/rust_notices.py` | `ConquerorRemote` and `ConquerorDisk` with cargo, its tests and the licenses of its crates |
 | `tests/posix/test_servers.c`, `tools/linux/servers/`, `tools/linux/test_desktop.sh` | Remote locations against real servers in containers; the keyring, the clipboard and mDNS (by hand) |
 | `plat/plat_compat.h`, `plat/posix/compat.c` | The Microsoft C functions and the wide printf for Linux |
 | `plat/posix/` | Code for all POSIX systems: files, text, sync, time, processes, PTY, copy and move, pipes, hashes, signatures |

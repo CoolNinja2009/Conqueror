@@ -1,6 +1,6 @@
 # Signs Conqueror's own programs in CPack's staging folder before NSIS packs them. CPack runs this script
 # (CPACK_PRE_BUILD_SCRIPTS) only when SPLORER_SIGN_SHA1 is set; see cmake/packaging.cmake.
-# partmove.exe and ssdclone.exe are not in the list: ConquerorAdmin.exe compares their SHA-256 with the value of the
+# partmove.exe, ssdclone.exe and ConquerorDisk.exe are not in the list: ConquerorAdmin.exe compares their SHA-256 with the value of the
 # build before it starts them, and a signature changes the file.
 file(GLOB dialog_dlls RELATIVE "${CPACK_TEMPORARY_INSTALL_DIRECTORY}" "${CPACK_TEMPORARY_INSTALL_DIRECTORY}/ConquerorDialog*.dll")
 foreach(name ${dialog_dlls} ConquerorAdmin.exe Conqueror.exe ConquerorArc.exe ConquerorInstant.exe ConquerorSeeds.exe ConquerorDoc.exe ConquerorVLC.exe ConquerorOpen.exe player/ConquerorPlayer.exe)

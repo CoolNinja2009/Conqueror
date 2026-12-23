@@ -4,6 +4,7 @@
 #define CONQUEROR_DISKS_DOC_H
 
 #include "disks.h"
+#include "disks_hist.h"
 #include "json.h"
 
 enum { DOC_CELLS = 8 };
@@ -40,6 +41,11 @@ void doc_health(DiskDoc *d, const DiskHealth *h);
 /* One `row` and the `done` of a read (docs/notes/disks-read-protocol.md). prev: the row before it, or NULL (a new area gets its heading). */
 void doc_answer_row(DiskDoc *d, const char *op, const DiskInfo *disk, const JsonNode *row, const JsonNode *prev);
 void doc_answer_end(DiskDoc *d, const char *op, const DiskInfo *disk, const JsonNode *done);
+
+/* The values of a `smart` answer for the history. False: it has none. */
+bool disk_point_of(const JsonNode *done, DiskHealthPoint *out);
+
+void disk_number_text(char *out, size_t cap, uint64_t v);      /* 2,310 */
 
 /* The capacity in the name of a model ("Samsung SSD 990 PRO 2TB"), else 0. */
 uint64_t disk_label_capacity(const char *model);

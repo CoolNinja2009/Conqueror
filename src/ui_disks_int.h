@@ -1,0 +1,84 @@
+/* ui_disks_int.h: what the files of the Disks view share: ui_disks.c (the view, the page Disks, the changes), ui_disks_health.c (the page
+ * Health), ui_disks_tools.c (the page Tools and the sheet of a tool) and ui_disks_watch.c (the messages). */
+#ifndef CONQUEROR_UI_DISKS_INT_H
+#define CONQUEROR_UI_DISKS_INT_H
+
+#include "app.h"
+#include "disks.h"
+#include "disks_doc.h"
+#include "disks_hist.h"
+#include "disks_read.h"
+
+#define ELL "\xE2\x80\xA6"
+#define DOT "  \xC2\xB7  "
+#define IC_SHIELD 0xEA18u
+#define IC_USB 0xE88Eu
+#ifdef _WIN32
+#define T_ASK_RIGHTS "Windows asks for administrator rights once. They apply until you close Disks."
+#else
+#define T_ASK_RIGHTS "The system asks for your password once. It applies until you close Disks."
+#endif
+
+#define SHEET(idv, lbl, w) bare_stack(.id = BARE_ID(idv "_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, \
+    .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110), .a11y = { .role = BARE_ROLE_DIALOG, .label = (lbl) }) \
+    bare_column(.id = BARE_ID(idv), .width = app.win.x < (w) + 24 ? app.win.x - 24 : (w), .padding = 22, .gap = 14, .radius = L.liquid ? 26.0f : 8.0f, \
+                .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge, \
+                .shadow = L.float_shadow, .animate = L.ui)
+
+typedef enum DkPage { DK_DISKS = 0, DK_HEALTH, DK_TOOLS, DK_PAGES } DkPage;
+
+/* ---- ui_disks.c ---- */
+
+BareColor dk_alpha(BareColor c, int a);
+void dk_text(const char *s, float size, BareColor c, bool strong);     /* one line */
+void dk_para(const char *s, BareColor c);                              /* with line breaks */
+void dk_label(const char *s);
+bool dk_chip(BareId id, const char *s, const char *name, bool on, bool enabled, float w);
+bool dk_choice(BareId id, uint32_t glyph, const char *name, const char *note, bool on, bool enabled);
+BareBox dk_field_box(void);
+void dk_join(char *line, size_t cap, const char *more);                /* with the middle dot */
+BareColor dk_level_color(DiskLevel l);
+bool dk_sample(void);
+const DiskList *dk_list(void);                                         /* NULL before the first read */
+const DiskInfo *dk_disk(void);                                         /* the selected disk, or NULL */
+const DiskPartInfo *dk_part(void);                                     /* the selected partition, or NULL */
+void dk_pick(int disk, uint64_t start);                                /* selects the disk and the segment at this place */
+bool dk_change_open(void);                                             /* the sheet of a change is open */
+void dk_page(DkPage page);
+/* A read for the view: from the disk, or made up for a capture. */
+DiskRead *dk_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin);
+bool dk_rights(void);                                                  /* a read with rights asks no question */
+
+/* ---- ui_disks_health.c ---- */
+
+void dk_health_page(float w);
+void dk_health_frame(bool shown);
+void dk_health_free(void);
+
+/* ---- ui_disks_tools.c ---- */
+
+void dk_tools_page(float w);
+bool dk_tool_cmd(int cmd, const char *arg);        /* opens the sheet of a UC_DISKS_* tool. False: it is not a tool, or it can't open */
+bool dk_is_tool(int cmd);
+void dk_tool_sheet(bool esc);
+bool dk_tool_open(void);
+void dk_tool_frame(void);
+void dk_tool_free(void);
+void dk_picker(bool parts, float w);
+/* Chips in as many rows as they need. of: the text of one, or NULL to leave it out. Returns the one that was clicked, or -1. */
+int dk_chips(const char *id, const char *name, float w, int n, const char *(*of)(int, char *, size_t), int on);
+                       /* the row that selects a disk, and one that selects a partition */
+/* The document as rows of a scroll box: call it inside the box. top, h: what the box shows. */
+void dk_doc(const DiskDoc *d, const char *id, float w, float top, float h);
+void dk_doc_forget(void);                          /* a document changed */
+bool dk_save_doc(const DiskDoc *d, const char *title, DocFormat f);
+const char *dk_fail_text(const char *code, const DiskInfo *d);
+
+/* ---- ui_disks_watch.c ---- */
+
+void dk_watch_list(const DiskList *l);             /* the view read the disks: the history and the messages */
+void dk_watch_health(const DiskInfo *d, const DiskHealthPoint *p);     /* values that the disk itself gave */
+void dk_watch_frame(void);
+void dk_watch_quit(void);
+
+#endif

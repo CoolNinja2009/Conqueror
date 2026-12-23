@@ -9,6 +9,22 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 24, stage 1: facts, health, scans, speed and reports (branch `claude/disk-suite-61e1d0`)
+- Changed: the program `ConquerorDisk` (`disk/`, Rust) reads disks and file systems and writes to no disk. `ConquerorAdmin.exe` starts it with
+  rights after a check of its SHA-256. The protocol is `docs/notes/disks-read-protocol.md`.
+- Changed: one session with rights for all reads and changes until Disks closes (`src/disks_read.c`), so Windows asks one time.
+- Changed: the Disks view has the pages Disks, Health and Tools. 19 tools, each with a command (`:disks facts`, `:disks scan` and others), copy and
+  reports as text, HTML and JSON. The history of the disks is in SQLite (migration 19). Messages about disks have a switch in Settings > Files.
+- Decision: the page Health took the place of the health sheet. Copy and Rescue get their pages when they have features.
+- Decision: the list of events shows only warnings and errors at first, because Windows writes "is healthy" for each volume at each start.
+- Fixed: a read from samples kept pointers to lines that the caller had freed. The app stopped with an access violation. The read has a copy now,
+  with a test.
+- Checked on this PC without rights: the facts, events and reports of 5 real disks, and the health of the NVMe disk.
+- Checked in the Linux VM: `disk/tests/fs_real.rs` read 566 files from images that the real tools made (NTFS, ext2, ext3, ext4, FAT12, FAT16, FAT32).
+- Open: no test with administrator rights on real disks (SMART of SATA and USB disks, self-tests, surface scan, raw speed, check). exFAT has only
+  images that the test makes. RAID controllers, Prolific USB adapters and the verify command of NVMe disks are not done.
+- Note for the owner: the system log has warnings (`disk`, event 153, "was retried") for the SanDisk Portable SSD.
+
 ## 2026-12-23, claude, Milestone 23: the merge of the disk manager into `master`
 - Changed: the branch `disk-manager` is in `master`. The owner approved the merge. It is not pushed. The entries below this one tell the work.
 - Checked: Windows, after the merge of the newest `master`: 91 of 91 tests passed. The Linux result is in the next line.

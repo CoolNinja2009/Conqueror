@@ -308,6 +308,10 @@ static void files(void) {
                    "Shows every file at once and copies the rest in the background, even after you close Conqueror.", instant, true))
             ui_instant_set_enabled(!instant);
         divider();
+        if (toggle(BARE_ID("set_disks"), "Messages about disks", "Tells you when a disk connects or goes, when a drive is almost full, and when a disk gets worse.",
+                   ui_disks_messages(), true))
+            ui_disks_set_messages(!ui_disks_messages());
+        divider();
         if (ui_seeds_available()) {   /* seeds (ui_seeds.c) */
             static const char *const again[] = { "Never", "After 1 day", "After 7 days", "After 30 days" };
             static const int days[] = { 0, 1, 7, 30 };
