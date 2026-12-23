@@ -4,6 +4,7 @@
 #define CONQUEROR_PLAT_HTTP_H
 
 #include "plat_base.h"
+#include "plat_sync.h"
 
 typedef struct PlatHttpResult {
     int status;            /* the HTTP status code (200, 404, ...); 0 when no server answered */
@@ -17,5 +18,20 @@ typedef struct PlatHttpResult {
  * Returns true for every answer, also 404: check out->status. */
 bool plat_http_get(const char *url, const char *user_agent, uint32_t timeout_ms, size_t max_bytes,
                    PlatHttpResult *out);
+
+/* The answer of a server before its first byte. */
+typedef struct PlatHttpHead {
+    int status;            /* 200 or 206 when bytes come */
+    uint64_t from;         /* the place of the first byte: from of the call, or 0 when the server gives the file from its start */
+    uint64_t length;       /* the bytes of the whole file, 0 when the server does not say it */
+    char etag[256];        /* a strong ETag, else "" */
+} PlatHttpHead;
+
+/* Gets a large file in pieces. from: the place to start. etag (can be NULL): when the file on the server has a different version now,
+ * the server gives it from its start. head is complete before the first call of take. take gives false to stop. cancel can be NULL.
+ * A page with an error (404 and others) gives true, its status in head, and no call of take. A link that starts with https never
+ * goes to http. False: no server answered, the connection ended too early, or take stopped (PLAT_ERR_CANCELLED). */
+bool plat_http_stream(const char *url, const char *user_agent, uint32_t timeout_ms, uint64_t from, const char *etag,
+                      bool (*take)(void *user, const void *bytes, uint32_t n), void *user, PlatAtomic *cancel, PlatHttpHead *head);
 
 #endif

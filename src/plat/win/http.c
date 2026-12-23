@@ -16,13 +16,18 @@ static wchar_t *wide(const char *s) {
     return w;
 }
 
-bool plat_http_get(const char *url, const char *user_agent, uint32_t timeout_ms, size_t max_bytes,
-                   PlatHttpResult *out) {
-    memset(out, 0, sizeof *out);
-    bool ok = false;
+typedef struct Http { HINTERNET session, connect, request; } Http;
+static void http_close(Http *h) {
+    if (h->request) WinHttpCloseHandle(h->request);
+    if (h->connect) WinHttpCloseHandle(h->connect);
+    if (h->session) WinHttpCloseHandle(h->session);
+}
+
+/* Sends a GET with more headers (can be NULL) and waits for the head of the answer. 0 or a Windows error. */
+static DWORD http_open(Http *h, const char *url, const char *user_agent, uint32_t timeout_ms, const wchar_t *headers, int *status) {
+    memset(h, 0, sizeof *h);
     DWORD err = ERROR_SUCCESS;
     HINTERNET session = NULL, connect = NULL, request = NULL;
-    char *body = NULL;
     wchar_t *wurl = wide(url), *wagent = wide(user_agent ? user_agent : "Conqueror");
     wchar_t host[256], *path = NULL;
     if (!wurl || !wagent) { err = ERROR_NOT_ENOUGH_MEMORY; goto done; }
@@ -53,24 +58,42 @@ bool plat_http_get(const char *url, const char *user_agent, uint32_t timeout_ms,
     if (!request) { err = GetLastError(); goto done; }
     DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
     WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof redirect);
-    if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+    if (!WinHttpSendRequest(request, headers ? headers : WINHTTP_NO_ADDITIONAL_HEADERS, headers ? (DWORD)-1 : 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(request, NULL)) {
         err = GetLastError();
         goto done;
     }
-    DWORD status = 0, ssize = sizeof status;
+    DWORD code = 0, ssize = sizeof code;
     if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
-                             &status, &ssize, WINHTTP_NO_HEADER_INDEX)) {
+                             &code, &ssize, WINHTTP_NO_HEADER_INDEX)) {
         err = GetLastError();
         goto done;
     }
+    *status = (int)code;
+done:
+    *h = (Http){ session, connect, request };
+    free(path);
+    free(wurl);
+    free(wagent);
+    return err;
+}
+
+bool plat_http_get(const char *url, const char *user_agent, uint32_t timeout_ms, size_t max_bytes,
+                   PlatHttpResult *out) {
+    memset(out, 0, sizeof *out);
+    bool ok = false;
+    char *body = NULL;
+    Http h;
+    int status = 0;
+    DWORD err = http_open(&h, url, user_agent, timeout_ms, NULL, &status);
+    if (err) goto done;
 
     size_t size = 0, cap = 16384;
     body = malloc(cap + 1);
     if (!body) { err = ERROR_NOT_ENOUGH_MEMORY; goto done; }
     for (;;) {
         DWORD avail = 0;
-        if (!WinHttpQueryDataAvailable(request, &avail)) { err = GetLastError(); goto done; }
+        if (!WinHttpQueryDataAvailable(h.request, &avail)) { err = GetLastError(); goto done; }
         if (!avail) break;
         if (size + avail > max_bytes) { err = ERROR_FILE_TOO_LARGE; goto done; }
         if (size + avail > cap) {
@@ -80,12 +103,12 @@ bool plat_http_get(const char *url, const char *user_agent, uint32_t timeout_ms,
             body = grown;
         }
         DWORD got = 0;
-        if (!WinHttpReadData(request, body + size, avail, &got)) { err = GetLastError(); goto done; }
+        if (!WinHttpReadData(h.request, body + size, avail, &got)) { err = GetLastError(); goto done; }
         if (!got) break;
         size += got;
     }
     body[size] = 0;
-    out->status = (int)status;
+    out->status = status;
     out->body = body;
     out->size = size;
     body = NULL;
@@ -93,12 +116,51 @@ bool plat_http_get(const char *url, const char *user_agent, uint32_t timeout_ms,
 
 done:
     free(body);
-    if (request) WinHttpCloseHandle(request);
-    if (connect) WinHttpCloseHandle(connect);
-    if (session) WinHttpCloseHandle(session);
-    free(path);
-    free(wurl);
-    free(wagent);
+    http_close(&h);
     if (!ok) SetLastError(err ? err : ERROR_GEN_FAILURE);
     return ok;
+}
+
+static bool header(HINTERNET request, DWORD which, wchar_t *out, DWORD cap) {
+    DWORD bytes = cap * sizeof *out;
+    out[0] = 0;
+    return WinHttpQueryHeaders(request, which, WINHTTP_HEADER_NAME_BY_INDEX, out, &bytes, WINHTTP_NO_HEADER_INDEX) != 0;
+}
+
+bool plat_http_stream(const char *url, const char *user_agent, uint32_t timeout_ms, uint64_t from, const char *etag,
+                      bool (*take)(void *user, const void *bytes, uint32_t n), void *user, PlatAtomic *cancel, PlatHttpHead *head) {
+    enum { PIECE = 256 << 10 };
+    memset(head, 0, sizeof *head);
+    wchar_t headers[512], text[300], *tag = etag && etag[0] ? wide(etag) : NULL;
+    int n = swprintf(headers, 512, L"Accept-Encoding: identity\r\n");
+    if (from) n += swprintf(headers + n, 512 - (size_t)n, L"Range: bytes=%llu-\r\n", (unsigned long long)from);
+    if (from && tag && wcslen(tag) < 300) swprintf(headers + n, 512 - (size_t)n, L"If-Range: %ls\r\n", tag);
+    free(tag);
+    Http h = { 0 };
+    char *buf = malloc(PIECE);
+    DWORD err = buf ? http_open(&h, url, user_agent, timeout_ms, headers, &head->status) : ERROR_NOT_ENOUGH_MEMORY;
+    if (!err && (head->status == 200 || head->status == 206)) {
+        if (header(h.request, WINHTTP_QUERY_CONTENT_LENGTH, text, 300)) head->length = _wcstoui64(text, NULL, 10);
+        const uint64_t left = head->length;
+        if (head->status == 206) {
+            /* bytes 100-199/200 */
+            const wchar_t *slash = header(h.request, WINHTTP_QUERY_CONTENT_RANGE, text, 300) ? wcschr(text, L'/') : NULL;
+            head->length = slash ? _wcstoui64(slash + 1, NULL, 10) : 0;
+            if (_wcsnicmp(text, L"bytes ", 6) || _wcstoui64(text + 6, NULL, 10) != from) err = ERROR_INVALID_DATA;
+            head->from = from;
+        }
+        if (header(h.request, WINHTTP_QUERY_ETAG, text, 256) && text[0] == L'"')
+            WideCharToMultiByte(CP_UTF8, 0, text, -1, head->etag, sizeof head->etag, NULL, NULL);
+        uint64_t got = 0;
+        for (DWORD k = 1; !err && k; got += k) {
+            if (cancel && plat_atomic_get(cancel)) { err = ERROR_CANCELLED; break; }
+            if (!WinHttpReadData(h.request, buf, PIECE, &k)) { err = GetLastError(); break; }
+            if (k && !take(user, buf, k)) { err = ERROR_CANCELLED; break; }
+        }
+        if (!err && left && got != left) err = ERROR_NETNAME_DELETED;       /* the connection ended before the last byte */
+    }
+    free(buf);
+    http_close(&h);
+    if (err) SetLastError(err);
+    return !err;
 }

@@ -21,13 +21,10 @@
  * - CopyFile (Explorer, robocopy) reads in the kernel. It fails with error 379 (ERROR_CLOUD_FILE_NOT_SUPPORTED) when a file is
  *   only partly on the disk, with and without VALIDATION_REQUIRED. The policy FULL does not have this fault: each read waits
  *   for the complete file. So only a root with a large video or sound file is PROGRESSIVE (PlatInstant.parts).
- * - CfDisconnectSyncRoot at the same time as an answer (CfExecute) stops the cloud files too. See root_disconnect.
+ * - CfDisconnectSyncRoot at the same time as an answer (CfExecute) stops the cloud files too. See cloud.c.
  * - All requests of one file have one transfer key. A refusal ends each of them, also the read of a different program. */
-#define NTDDI_VERSION 0x0A00000B   /* cfapi.h needs Windows 10 version 1709 or later */
-#include "win.h"
+#include "cloud.h"
 
-#include <winternl.h>   /* NTSTATUS, for cfapi.h */
-#include <cfapi.h>
 #include <shlwapi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,13 +33,9 @@
 #include "../plat_file.h"
 #include "../plat_instant.h"
 
-#ifndef CF_SIZE_OF_OP_PARAM
-#define CF_SIZE_OF_OP_PARAM(f) (FIELD_OFFSET(CF_OPERATION_PARAMETERS, f) + RTL_FIELD_SIZE(CF_OPERATION_PARAMETERS, f))
-#endif
-
 #define PROVIDER L"Conqueror"
 #define ID_MAGIC 0x31514E43u             /* "CNQ1" */
-#define PATH_CAP 32768
+#define PATH_CAP WIN_CLOUD_PATH
 #define CHUNK (1u << 20)
 #define FIRST_CHUNK (256u << 10)         /* the first bytes for a program that waits */
 #define SCAN_LIMIT (64ull << 20)         /* a video from this size on does not wait for a whole-file scan */
@@ -53,9 +46,7 @@
 #define LEAD (8ll << 20)                 /* a program that plays the file has this much before a scan is refused */
 #define PLAYS 8                          /* so many programs at a time have a read ahead */
 #define PLAYS_MS 1500                    /* a program that read the file in this time still plays it */
-#define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 #define KEPT_ATTRS (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE)
-#define NO_BYTES_ATTRS (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE)
 
 /* What each placeholder carries, so that a rename or a move inside the root changes nothing. */
 typedef struct ItemId { uint32_t magic, item; uint64_t root; } ItemId;
@@ -78,17 +69,13 @@ struct PlatInstant {
     HANDLE dir;                /* the root, so that its path is known after a rename */
     PlatLock path_lock;
     wchar_t *root;             /* "\\?\C:\x", without a separator at the end */
-    CF_CONNECTION_KEY key;
-    bool connected;
+    CloudLink link;
     bool streams;              /* the source can have named streams */
     bool parts;                /* it has a large video or sound file, which a program can use before all its bytes are there */
     volatile LONG *error;      /* for each item: the last error of host.read */
     volatile char *extras;     /* for each item: the named streams are copied */
     struct Play *play;         /* for each item: where a program reads it now */
     Ahead ahead[PLAYS];
-    volatile LONG inside;      /* so many callbacks run */
-    volatile LONG leaving;     /* the root disconnects (root_disconnect) */
-    volatile LONG64 fetched;   /* the time of the last fetch while it does */
     volatile LONG hungry;      /* so many requests for the next bytes of a program are not complete */
     volatile LONG quit;
     wchar_t **at;              /* for each item: its path below the root, when a program moved it (path_lock) */
@@ -103,22 +90,7 @@ typedef struct Play {
 } Play;
 enum { NOBODY, COPY, AHEAD };
 
-static PlatErr err_of(HRESULT hr) {
-    if (SUCCEEDED(hr)) return PLAT_ERR_SUCCESS;
-    return HRESULT_FACILITY(hr) == FACILITY_WIN32 ? (PlatErr)HRESULT_CODE(hr) : (PlatErr)hr;
-}
-
 /* ---- paths --------------------------------------------------------------------------------------------------------- */
-
-static wchar_t *long_form(const wchar_t *path) {
-    if (!wcsncmp(path, L"\\\\?\\", 4)) return _wcsdup(path);
-    size_t n = wcslen(path);
-    wchar_t *out = malloc((n + 9) * sizeof *out);
-    if (!out) return NULL;
-    if (path[0] == L'\\' && path[1] == L'\\') swprintf(out, n + 9, L"\\\\?\\UNC\\%ls", path + 2);
-    else swprintf(out, n + 9, L"\\\\?\\%ls", path);
-    return out;
-}
 
 /* The path of the root now: the user can rename the folder while the copy runs. */
 static void root_refresh(PlatInstant *p) {
@@ -155,47 +127,6 @@ static wchar_t *item_path(PlatInstant *p, uint32_t item) {
 
 /* ---- where a root can be ----------------------------------------------------------------------------------------------- */
 
-static bool in_sync_root(const wchar_t *path) {
-    BYTE info[sizeof(CF_SYNC_ROOT_BASIC_INFO) + 1024];
-    DWORD got = 0;
-    HRESULT hr = CfGetSyncRootInfoByPath(path, CF_SYNC_ROOT_INFO_BASIC, info, sizeof info, &got);
-    return SUCCEEDED(hr) || hr == HRESULT_FROM_WIN32(ERROR_MORE_DATA);
-}
-
-/* True when a cloud folder of another program (OneDrive and others) is at dir or below it. Such a program registers its
- * folders in the registry. */
-static bool cloud_below(const wchar_t *dir) {
-    static const wchar_t base[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SyncRootManager";
-    HKEY k;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, base, 0, KEY_READ, &k)) return false;
-    size_t n = wcslen(dir);
-    while (n && dir[n - 1] == L'\\') n--;
-    bool found = false;
-    wchar_t name[256];
-    for (DWORD i = 0; !found; i++) {
-        DWORD cap = 256;
-        LSTATUS e = RegEnumKeyExW(k, i, name, &cap, NULL, NULL, NULL, NULL);
-        if (e == ERROR_NO_MORE_ITEMS) break;
-        if (e) continue;
-        wchar_t sub[320];
-        swprintf(sub, 320, L"%ls\\UserSyncRoots", name);
-        HKEY u;
-        if (RegOpenKeyExW(k, sub, 0, KEY_READ, &u)) continue;
-        for (DWORD j = 0; !found; j++) {
-            wchar_t value[256], data[1024];
-            DWORD vn = 256, dn = sizeof data - sizeof(wchar_t), type = 0;
-            LSTATUS ve = RegEnumValueW(u, j, value, &vn, NULL, &type, (BYTE *)data, &dn);
-            if (ve == ERROR_NO_MORE_ITEMS) break;
-            if (ve || type != REG_SZ) continue;
-            data[dn / sizeof(wchar_t)] = 0;
-            found = !_wcsnicmp(data, dir, n) && (data[n] == 0 || data[n] == L'\\');
-        }
-        RegCloseKey(u);
-    }
-    RegCloseKey(k);
-    return found;
-}
-
 PlatErr plat_instant_can(const PlatChar *dir, bool new_root) {
     wchar_t volume[MAX_PATH + 1], fs[32] = L"";
     if (!dir || dir[0] == L'\\') return PLAT_ERR_NOT_SUPPORTED;        /* a share or a device path */
@@ -215,7 +146,7 @@ PlatErr plat_instant_can(const PlatChar *dir, bool new_root) {
         if (a & FILE_ATTRIBUTE_REPARSE_POINT) return PLAT_ERR_NOT_SUPPORTED;
         if (cloud_below(dir)) return PLAT_ERR_NOT_SUPPORTED;
     }
-    return in_sync_root(dir) ? PLAT_ERR_NOT_SUPPORTED : PLAT_ERR_SUCCESS;
+    return cloud_in_root(dir) ? PLAT_ERR_NOT_SUPPORTED : PLAT_ERR_SUCCESS;
 }
 
 bool plat_instant_files_only(void) { return false; }               /* a root cannot be in another root */
@@ -243,21 +174,6 @@ static bool plays_in_parts(const wchar_t *path) {
     return false;
 }
 
-static HRESULT transfer(const CF_CALLBACK_INFO *ci, const void *buf, LONGLONG off, LONGLONG n, bool failed) {
-    CF_OPERATION_INFO oi = { 0 };
-    CF_OPERATION_PARAMETERS op = { 0 };
-    oi.StructSize = sizeof oi;
-    oi.Type = CF_OPERATION_TYPE_TRANSFER_DATA;
-    oi.ConnectionKey = ci->ConnectionKey;
-    oi.TransferKey = ci->TransferKey;
-    op.ParamSize = CF_SIZE_OF_OP_PARAM(TransferData);
-    op.TransferData.CompletionStatus = failed ? (NTSTATUS)0xC000CF12L : 0;   /* STATUS_CLOUD_FILE_UNSUCCESSFUL */
-    op.TransferData.Buffer = failed ? NULL : buf;
-    op.TransferData.Offset.QuadPart = off;
-    op.TransferData.Length.QuadPart = n;
-    return CfExecute(&oi, &op);
-}
-
 static bool is_ours(const PlatInstant *p, const void *identity, DWORD n, uint32_t *item) {
     ItemId id;
     if (n != sizeof id) return false;
@@ -279,40 +195,12 @@ static bool send_bytes(PlatInstant *p, const CF_CALLBACK_INFO *ci, uint32_t item
     PlatErr e = p->host.read(p->host.user, item, (uint64_t)*off, buf, n, urgent);
     if (e) {
         InterlockedExchange(&p->error[item], (LONG)e);
-        transfer(ci, NULL, *off, end - *off, true);
+        cloud_transfer(ci, NULL, *off, end - *off, true);
         return false;
     }
-    if (FAILED(transfer(ci, buf, *off, n, false))) return false;      /* the program went away, or the disk is full */
+    if (FAILED(cloud_transfer(ci, buf, *off, n, false))) return false;      /* the program went away, or the disk is full */
     *off += n;
     return *off < end;
-}
-
-/* CfDisconnectSyncRoot and a CfExecute at the same time can wait for each other in the kernel, and then each cloud file of the
- * computer waits until a restart. So the disconnect starts when no callback runs, and later callbacks do nothing. But Windows
- * does not end a fetch without an answer: its program waits for about a minute. So first each fetch gets an error, until no
- * new one comes for a short time. */
-enum { STAYS, REFUSES, SILENT };         /* PlatInstant.leaving */
-static bool enter(PlatInstant *p) {
-    InterlockedIncrement(&p->inside);
-    if (InterlockedCompareExchange(&p->leaving, 0, 0) != SILENT) return true;
-    InterlockedDecrement(&p->inside);
-    return false;
-}
-static void leave(PlatInstant *p) { InterlockedDecrement(&p->inside); }
-static HRESULT root_disconnect(PlatInstant *p) {
-    const ULONGLONG start = GetTickCount64();
-    InterlockedExchange64(&p->fetched, (LONG64)start);
-    InterlockedExchange(&p->leaving, REFUSES);
-    for (ULONGLONG now = start; now - start < 1000; now = GetTickCount64()) {
-        if (!InterlockedCompareExchange(&p->inside, 0, 0) && (LONG64)now - InterlockedCompareExchange64(&p->fetched, 0, 0) > 50) break;
-        Sleep(5);
-    }
-    InterlockedExchange(&p->leaving, SILENT);
-    while (InterlockedCompareExchange(&p->inside, 0, 0) > 0) Sleep(1);
-    const HRESULT hr = CfDisconnectSyncRoot(p->key);
-    if (SUCCEEDED(hr)) p->connected = false;
-    else InterlockedExchange(&p->leaving, STAYS);
-    return hr;
 }
 
 static unsigned read_ahead(void *arg);
@@ -363,14 +251,14 @@ static void on_fetch_in(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMETERS
     const LONGLONG size = ci->FileSize.QuadPart, end = off + cp->FetchData.RequiredLength.QuadPart;
     uint32_t item = 0;
     char *buf = NULL;
-    if (p->leaving) {
-        InterlockedExchange64(&p->fetched, (LONG64)GetTickCount64());
-        transfer(ci, NULL, off, end - off, true);
+    if (p->link.leaving) {
+        InterlockedExchange64(&p->link.fetched, (LONG64)GetTickCount64());
+        cloud_transfer(ci, NULL, off, end - off, true);
         return;
     }
     if (is_ours(p, ci->FileIdentity, ci->FileIdentityLength, &item) && (uint64_t)size == p->items[item].size)
         buf = VirtualAlloc(NULL, CHUNK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    if (!buf) { transfer(ci, NULL, off, end - off, true); return; }
+    if (!buf) { cloud_transfer(ci, NULL, off, end - off, true); return; }
     Play *play = &p->play[item];
     InterlockedIncrement(&play->busy);
     InterlockedExchange64(&play->seen, (LONG64)GetTickCount64());
@@ -390,15 +278,15 @@ static void on_fetch_in(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMETERS
                 more = send_bytes(p, ci, item, buf, &next, end, CHUNK, true) || next >= end;
             }
         }
-        if (more) transfer(ci, NULL, off, end - off, true);
+        if (more) cloud_transfer(ci, NULL, off, end - off, true);
         more = false;
     } else if (program && p->parts && (uint64_t)size > SLICE) plays(p, item, ci, end);
     for (DWORD step = urgent ? FIRST_CHUNK : CHUNK; more; step = CHUNK) {
-        if (p->leaving) { transfer(ci, NULL, off, end - off, true); break; }
+        if (p->link.leaving) { cloud_transfer(ci, NULL, off, end - off, true); break; }
         /* the request of the copy for the complete file, and now a program opened it: the copy goes on in slices */
-        if (!program && end - off > SLICE && in_parts(p, item)) { transfer(ci, NULL, off, end - off, true); break; }
+        if (!program && end - off > SLICE && in_parts(p, item)) { cloud_transfer(ci, NULL, off, end - off, true); break; }
         /* a program waits for bytes of the same disk: the copy gets only a small part of the time */
-        for (int ms = 0; !urgent && p->hungry > 0 && !p->leaving && ms < 250; ms += 10) Sleep(10);
+        for (int ms = 0; !urgent && p->hungry > 0 && !p->link.leaving && ms < 250; ms += 10) Sleep(10);
         more = send_bytes(p, ci, item, buf, &off, end, step, urgent);
     }
     InterlockedExchange64(&play->seen, (LONG64)GetTickCount64());
@@ -637,9 +525,10 @@ static void ahead_end(PlatInstant *p);
 
 #define CALLBACK_OF(name)                                                                                  \
     static void CALLBACK name(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMETERS *cp) {              \
-        if (!enter(ci->CallbackContext)) return;                                                           \
+        CloudLink *link = &((PlatInstant *)ci->CallbackContext)->link;                                     \
+        if (!cloud_enter(link)) return;                                                                    \
         name##_in(ci, cp);                                                                                 \
-        leave(ci->CallbackContext);                                                                        \
+        cloud_leave(link);                                                                                 \
     }
 CALLBACK_OF(on_fetch)
 CALLBACK_OF(on_validate)
@@ -651,11 +540,7 @@ static HRESULT root_connect(PlatInstant *p) {
                                             { CF_CALLBACK_TYPE_NOTIFY_FILE_OPEN_COMPLETION, on_opened },
                                             { CF_CALLBACK_TYPE_NOTIFY_FILE_CLOSE_COMPLETION, on_closed },
                                             CF_CALLBACK_REGISTRATION_END };
-    InterlockedExchange(&p->leaving, STAYS);
-    HRESULT hr = CfConnectSyncRoot(p->root, cb, p, CF_CONNECT_FLAG_REQUIRE_PROCESS_INFO | CF_CONNECT_FLAG_REQUIRE_FULL_FILE_PATH,
-                                   &p->key);
-    p->connected = SUCCEEDED(hr);
-    return hr;
+    return cloud_connect(&p->link, p->root, cb, p);
 }
 
 static bool source_has_streams(PlatInstant *p) {
@@ -683,7 +568,7 @@ PlatInstant *plat_instant_open(const PlatChar *root, uint64_t id, const PlatInst
     p->count = count;
     p->id = id;
     p->dir = INVALID_HANDLE_VALUE;
-    p->root = long_form(root);
+    p->root = cloud_long_path(root);
     p->error = calloc((size_t)count + 1, sizeof *p->error);
     p->extras = calloc((size_t)count + 1, 1);
     p->play = calloc((size_t)count + 1, sizeof *p->play);
@@ -711,11 +596,10 @@ PlatInstant *plat_instant_open(const PlatChar *root, uint64_t id, const PlatInst
     if (SUCCEEDED(hr)) hr = root_connect(p);
     if (SUCCEEDED(hr) && start != PLAT_INSTANT_READY) hr = make_all(p, start == PLAT_INSTANT_PARTIAL);
     if (SUCCEEDED(hr)) return p;
-    PlatErr e = err_of(hr);
+    PlatErr e = cloud_err(hr);
     /* A new root goes back to what it was: the items that this call made have no bytes, and the end of the registration
      * deletes exactly these. A root that continues keeps its registration, so that nothing is lost. */
-    if (p->connected) root_disconnect(p);
-    p->connected = false;
+    if (p->link.connected) cloud_disconnect(&p->link);
     if (registered && start == PLAT_INSTANT_NEW) CfUnregisterSyncRoot(p->root);
     plat_instant_close(p);
     SetLastError(e);
@@ -802,8 +686,8 @@ static void hands_close(Hands *h) {
 static void end_requests(PlatInstant *p, const Hands *h) {
     CF_CALLBACK_INFO ci = { 0 };
     if (!GetFileSizeEx(h->look, &ci.FileSize) || FAILED(CfGetTransferKey(h->look, &ci.TransferKey))) return;
-    ci.ConnectionKey = p->key;
-    transfer(&ci, NULL, 0, ci.FileSize.QuadPart, true);
+    ci.ConnectionKey = p->link.key;
+    cloud_transfer(&ci, NULL, 0, ci.FileSize.QuadPart, true);
     CfReleaseTransferKey(h->look, &ci.TransferKey);
 }
 
@@ -942,7 +826,7 @@ static PlatErr fill_open(PlatInstant *p, uint32_t item, HANDLE h, const wchar_t 
     InterlockedExchange(&p->error[item], 0);
     HRESULT hr = fill_bytes(p, item, path);
     PlatErr e = (PlatErr)InterlockedExchange(&p->error[item], 0);
-    if (FAILED(hr)) return e ? e : err_of(hr);
+    if (FAILED(hr)) return e ? e : cloud_err(hr);
     if (!complete(h, p->items[item].size)) return e ? e : PLAT_ERR_IO_INCOMPLETE;
     /* an ordinary file from now on. A program that has it open can stop this; settle does it then */
     CfRevertPlaceholder(h, CF_REVERT_FLAG_NONE, NULL);
@@ -1129,7 +1013,7 @@ PlatErr plat_instant_renew(PlatInstant *p, uint32_t item, const PlatInstantItem 
         } else {
             /* the item goes back to the folder where it is now, with its first name */
             *wcsrchr(path, L'\\') = 0;
-            e = err_of(make_placeholders(p, path, &item, 1, false));
+            e = cloud_err(make_placeholders(p, path, &item, 1, false));
         }
     }
     free(path);
@@ -1139,16 +1023,16 @@ PlatErr plat_instant_renew(PlatInstant *p, uint32_t item, const PlatInstantItem 
 PlatErr plat_instant_settle(PlatInstant *p) {
     if (plat_instant_left(p, NULL, 0) != 0) return PLAT_ERR_BUSY;
     ahead_end(p);                                       /* all bytes are there */
-    if (p->connected) {
-        HRESULT hr = root_disconnect(p);
-        if (FAILED(hr)) return err_of(hr);
+    if (p->link.connected) {
+        HRESULT hr = cloud_disconnect(&p->link);
+        if (FAILED(hr)) return cloud_err(hr);
     }
     /* no program can take bytes away again, so the walk above is still correct */
     HRESULT hr = CfUnregisterSyncRoot(p->root);
     if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_CLOUD_FILE_NOT_UNDER_SYNC_ROOT) && hr != HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) &&
         hr != HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND)) {
         root_connect(p);
-        return err_of(hr);
+        return cloud_err(hr);
     }
     return PLAT_ERR_SUCCESS;
 }
@@ -1156,7 +1040,7 @@ PlatErr plat_instant_settle(PlatInstant *p) {
 void plat_instant_close(PlatInstant *p) {
     if (!p) return;
     ahead_end(p);
-    if (p->connected) root_disconnect(p);               /* no callback runs after this */
+    if (p->link.connected) cloud_disconnect(&p->link);               /* no callback runs after this */
     ahead_end(p);                                       /* a callback can have started a thread */
     for (int i = 0; i < PLAYS; i++) if (p->ahead[i].go) plat_event_free(p->ahead[i].go);
     if (p->dir != INVALID_HANDLE_VALUE) CloseHandle(p->dir);
@@ -1171,13 +1055,13 @@ void plat_instant_close(PlatInstant *p) {
 
 /* ---- the helper process ---------------------------------------------------------------------------------------------------------- */
 
-bool plat_instant_at_sign_in(const PlatChar *exe, const PlatChar *args, bool on) {
+bool plat_instant_at_sign_in(const PlatChar *label, const PlatChar *exe, const PlatChar *args, bool on) {
     static const wchar_t run[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     /* one value for each state folder: a portable Conqueror does not change the value of the installed one */
     uint32_t hash = 2166136261u;
     for (const wchar_t *c = args; *c; c++) hash = (hash ^ (uint32_t)towlower(*c)) * 16777619u;
     wchar_t name[64];
-    swprintf(name, 64, L"Conqueror instant copy %08x", hash);
+    swprintf(name, 64, L"%.50ls %08x", label, hash);
     if (!on) {
         LSTATUS e = RegDeleteKeyValueW(HKEY_CURRENT_USER, run, name);
         return !e || e == ERROR_FILE_NOT_FOUND;

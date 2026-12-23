@@ -83,3 +83,4 @@ foreach(name linux fileops)
 endforeach()
 
 include(cmake/instant.cmake)      # ConquerorInstant and its tests
+include(cmake/seeds.cmake)        # ConquerorSeeds and its tests

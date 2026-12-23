@@ -140,6 +140,7 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `ConquerorDoc.exe` | `src/doc_worker.c`, `src/doc_text.c`, `src/plat/win/apps/doc_pdf.c` | One document preview, or the text of documents for the content search, with miniz or PDFium |
 | `ConquerorArc.exe` | `src/arc/worker.c`, `src/arc/engine.c` | One archive job in its own process, with `7z.dll` |
 | `ConquerorInstant.exe` | `src/instant_helper.c`, `src/instant.c`, through `cmake/instant.cmake` | The copies of instant files. It lives on when Conqueror closes |
+| `ConquerorSeeds.exe` | `src/seed_helper.c`, through `cmake/seeds.cmake` | The bytes of the seeds. It runs from sign-in while there are seeds |
 | `ConquerorPlayer.exe` | `src/play/` | Conqueror's own video player (libmpv) and the visualiser |
 | `ConquerorVLC.exe` | `src/plat/win/apps/vlc_helper.c` | The VLC playback helper (LibVLC 3.0) |
 | `ConquerorDialog.dll` | `src/plat/win/apps/dialog_shim.c` | The Open and Save dialogs of other apps (64-bit and 32-bit) |
@@ -288,6 +289,11 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_transfer.c` | Cut, Copy, Paste, the conflict sheet and the transfer panel |
 | `instant.c`, `instant.h` | The engine of instant files: scan, job files, order of the work, resume and stop (`tests/test_instant.c`, `docs/plans/m22-instant-files.md`) |
 | `ui_instant.c` | Instant files in the app: the start from a paste, the panel rows, the end of a job, the guards for delete and eject |
+| `seeds.c`, `seeds.h` | Seeds (files without their bytes): the catalogue `seeds.db` with sources, jobs, log and settings (`tests/test_seeds.c`, `docs/plans/m26-seeds.md`) |
+| `seedsrc.c`, `seedsrc.h`, `cmake/zip.cmake` | The sources of a seed: read and compare a copy, an item of an archive or a link. miniz for ZIP streams |
+| `seedfind.c`, `seedfind.h` | Finds sources for files: near the file, on all drives, and the saved download address |
+| `seedserve.c`, `seedserve.h`, `seed_helper.c` | The helper `ConquerorSeeds`: jobs, bytes for programs, repairs, guards of the sources, "shrink again" |
+| `seedpack.c`, `seedpack.h` | The seed packet `.cqseeds`: write, read and check |
 | `tools/test_instant.py` | Kills the helper of instant files, removes drives, fills a disk and measures |
 | `clip.c`, `clipboard_files.c` | Files on the clipboard, and virtual files (for example e-mail attachments) |
 | `ui_dnd.c` | Drag and drop as in Explorer |
@@ -453,6 +459,8 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 | `clip`, `dnd` | The clipboard and OLE drag and drop |
 | `launch`, `proc`, `worker`, `pty` | Open items, processes and the registry, helper processes, ConPTY |
 | `instant` | Files that a folder shows before their bytes are there: Cloud Files API (`win/instant.c`), FUSE (`linux/instant.c`, `posix/file_at.c`, `tests/posix/test_instant_fs.c`) |
+| `seed` | Seeds: remove the bytes of a file, and give them again when a program opens it (`win/seed.c` Cloud Files, `linux/seed.c` FUSE, `tests/test_seed_sys.c`) |
+| `win/cloud.c`, `win/cloud.h` | The Cloud Files code that instant files and seeds share |
 | `link` | Shortcut files (.lnk) that Create shortcut, Paste shortcut and an Alt drop make |
 | `pipe_client`, `player_ipc`, `player_window` | Named pipes, the player pipe and the player windows |
 | `plat_doc_pdf.h`, `win/apps/doc_pdf.c` | PDFium in the document helper: the picture of page one, and the text of all pages |
