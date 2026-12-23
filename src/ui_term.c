@@ -728,7 +728,7 @@ void ui_term_pane(void) {
                 }
                 if (T.scroll > 0) {
                     char at[64];
-                    snprintf(at, sizeof at, "%d lines up", T.scroll);
+                    snprintf(at, sizeof at, T.scroll == 1 ? "%d line up" : "%d lines up", T.scroll);
                     bare_row(.position = BARE_ABSOLUTE, .anchor = BARE_TOP_RIGHT, .x = -10, .y = 8, .height = 20,
                              .pad = { 0, 8, 0, 8 }, .radius = 10, .align = BARE_CENTER, .color = BARE_RGBA(60, 60, 70, 220),
                              .passthrough = true) {

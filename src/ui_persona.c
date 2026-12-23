@@ -289,11 +289,14 @@ void ui_persona_sheet(void) {
             if (have()) {
                 result_view();
                 char files[32];
-                commas(files, sizeof files, (uint64_t)P.raw->sc[persona_scalar_find("files")]);
+                const uint64_t nfiles = (uint64_t)P.raw->sc[persona_scalar_find("files")];
+                const char *noun = nfiles == 1 ? "file" : "files";
+                commas(files, sizeof files, nfiles);
                 int64_t days = (db_now() - P.scanned_at) / (24ll * 3600 * 1000);
                 if (P.scan) progress_line(line, sizeof line);
-                else if (days <= 0) snprintf(line, sizeof line, "From the names of %s files, scanned today.", files);
-                else snprintf(line, sizeof line, "From the names of %s files, scanned %lld %s ago.", files, (long long)days, days == 1 ? "day" : "days");
+                else if (days <= 0) snprintf(line, sizeof line, "From the names of %s %s, scanned today.", files, noun);
+                else snprintf(line, sizeof line, "From the names of %s %s, scanned %lld %s ago.", files, noun, (long long)days,
+                              days == 1 ? "day" : "days");
                 text(line, 12, L.faint);
             } else if (P.scan) {
                 progress_line(line, sizeof line);

@@ -855,9 +855,11 @@ material. This milestone changes text and package contents only. Part B needs Pa
 - [~] `[claude]` **Part F, steps 2 and 3: captures and clean machine.** (2026-12-22: Home in Liquid and Normal and
   Settings in both were captured and are correct. Not done: Nexus, the other screens, and the install on a clean
   machine, which needs a machine without Conqueror.)
-- [ ] `[claude]` **Count lines with no singular form.** The text pass found lines that can show "1 items" or
+- [x] `[claude]` **Count lines with no singular form.** The text pass found lines that can show "1 items" or
   "1 files" (for example in `ui_arc.c`, `ui_clean.c`, `ui_quick.c`, `ui_progline.c`, `ui_panels.c`). Each needs a
   singular line and a small code change.
+  (2026-12-23: done in the Windows and Linux code. `ui_progline.c` had no such line. A count that can not be 1 keeps one
+  form. The disk, sidebar, settings and first-start files were not read, because other branches change them.)
 - [ ] `[claude]` **macOS text.** `src/plat/mac/*.m` has user text that the pass did not read. Do it on a Mac.
 
 Exit when the criteria of section 7 of the design pass.

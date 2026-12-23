@@ -233,7 +233,7 @@ static void when_text(long long ms, char *out, int cap) {
     if (ago < 60) snprintf(out, (size_t)cap, "Saved just now");
     else if (ago < 3600) snprintf(out, (size_t)cap, "Saved %lld min ago", ago / 60);
     else if (ago < 86400) snprintf(out, (size_t)cap, "Saved %lld h ago", ago / 3600);
-    else snprintf(out, (size_t)cap, "Saved %lld days ago", ago / 86400);
+    else snprintf(out, (size_t)cap, ago / 86400 == 1 ? "Saved %lld day ago" : "Saved %lld days ago", ago / 86400);
 }
 
 static void row(int i) {

@@ -95,7 +95,8 @@ void ui_git_branch(Tab *t, bool small) {
         else snprintf(ab, sizeof ab, "\xE2\x86\x93%d", st->behind);
     }
     if (st->upstream[0])
-        snprintf(help, sizeof help, "Branch %s: %d commits ahead of %s and %d behind. Click to refresh.",
+        snprintf(help, sizeof help, st->ahead == 1 ? "Branch %s: %d commit ahead of %s and %d behind. Click to refresh."
+                       : "Branch %s: %d commits ahead of %s and %d behind. Click to refresh.",
                  name, st->ahead, st->upstream, st->behind);
     else
         snprintf(help, sizeof help, "Branch %s has no upstream branch. Click to refresh.", name);
