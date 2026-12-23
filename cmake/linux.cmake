@@ -48,7 +48,7 @@ target_compile_options(ConquerorOpen PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorOpen PRIVATE conqueror_plat)
 add_dependencies(Conqueror ConquerorOpen)
 
-foreach(name addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg persona repos libname library games games_online disks disks_job profiles viewrule storehist storescan)
+foreach(name addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg persona repos libname library games games_online disks disks_job profiles sidebar viewrule storehist storescan)
     conqueror_test_source(test_${name} source)
     add_executable(test_${name} ${source})
     target_include_directories(test_${name} PRIVATE tests tests/posix)

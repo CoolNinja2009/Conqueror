@@ -1,8 +1,12 @@
-/* ui_side.c: the navigation pane. Home, Recent (a section that opens and closes, with the folders opened last from
- * history.c; open at the first start), pinned folders (pins.c: the known folders until the user changes
- * the list), This PC and its drives, Network.
+/* ui_side.c: the sidebar. Home, and then the groups: Recent (the folders opened last, from history.c), Pinned (pins.c:
+ * the known folders until the user changes the list), Smart folders, Devices (This PC and its drives), Tools (the views
+ * of Conqueror, such as Clean and Games), Network, the Recycle Bin and the groups of plugins.
+ *
+ * Each group has a header (head) that opens and closes it. The X of the header, or the right-click menu, hides the group,
+ * and Settings > Sidebar brings it back. sidebar.c keeps what is hidden and closed. A tool is one row that can be hidden
+ * alone. The rows of a closed group stay in the list of items, so the header can show that the open folder is in it.
  * A selection surface slides to the current location (glass in Liquid). */
-#include "app.h"
+#include "ui_side.h"
 #include "ui_commands.h"
 #include "ui_safety.h"
 #include "ui_plugins.h"
@@ -14,9 +18,14 @@
 #include "rpath.h"
 #include "side_tree.h"
 #include "ui_library.h"
+#include "ui_seeds.h"
+#include "ui_storage.h"
+#include "ui_term.h"
+#include "picker.h"
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct Item {
@@ -30,12 +39,13 @@ typedef struct Item {
     bool enabled;
     float used;                     /* drives: 0..1 full (-1: not a drive, or unknown) */
     bool pinned;
-    int expander;                   /* a section that opens and closes: 1 closed, 2 open (0: not one) */
     const char *help;               /* the full path, for a row that shows only the name */
     int pin;                        /* a pinned folder: its place + 1 (0: not one) */
     bool drag;                      /* the folder can be dragged (to the Pinned section) */
     bool bin;                       /* the Recycle Bin: a drop deletes */
     int view;                       /* not a folder: the command that opens its view (Home, Library), 0: none */
+    int hide;                       /* a row that can be hidden: its SidePart + 1 (0: not one) */
+    bool lit;                       /* a tool that is on together with the folder (the terminal, the disk map): a small dot */
     int tree;                       /* a folder of the tree: 1 closed, 2 open, 3 no subfolders (0: not in the tree) */
 } Item;
 
@@ -43,7 +53,7 @@ static BareRect pinned_head;        /* the Pinned section label, last frame */
 static BareRect tree_rect, tree_rect_now;   /* the row of the active folder in a tree, last frame and now */
 static wchar_t tree_path[ADDR_MAX], tree_path_now[ADDR_MAX];   /* the folder of that row */
 
-#define SIDE_MAX 80
+#define SIDE_MAX 96
 static BareRect item_rects[SIDE_MAX];
 
 /* ---- Recent: the folders opened last ---- */
@@ -58,7 +68,6 @@ static struct {
     int count;
     double at;
 } R;
-static int recent_open = -1;        /* -1: not read from the settings yet */
 
 /* The list changes when the history changes, and each 3 s (a folder that was deleted goes). Drive roots are left out
  * (Devices lists the drives), and so are remote locations. A folder on this PC must still exist; a network share is
@@ -97,25 +106,128 @@ static bool here(const Tab *t, const Item *it) {
     return t->path && it->path && plat_path_cmp(t->path, it->path) == 0;
 }
 
-/* A section label. Liquid: set in the display face, spaced out, with a hairline running to the edge. */
-static void section(const char *label) {
-    if (!L.liquid) {
-        bare_row(.width = BARE_GROW, .pad = { 10, 12, 4, 12 }) {
-            bare_text(label, .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = L.faint, .nowrap = true);
-        }
-        return;
-    }
-    if (L.glassy) {
-        bare_row(.width = BARE_GROW, .pad = { L.compact ? 8.0f : 14.0f, 12, L.compact ? 2.0f : 5.0f, L.compact ? 8.0f : 12.0f })
-            ui_section(NULL, label);
-        return;
-    }
-    bare_row(.width = BARE_GROW, .pad = { 14, 12, 6, 14 }, .gap = 10, .align = BARE_CENTER) {
-        bare_text(label, .font = app.display, .size = 10.5f, .color = L.faint, .nowrap = true,
-                  .transform = BARE_UPPERCASE, .letter_spacing = 1.6f, .shadow = L.text_shadow);
-        bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
-    }
+/* ---- the parts ---------------------------------------------------------------------------------------------------- */
+
+static const struct { SidePart part; int cmd; uint32_t icon; } tools[] = {
+    { SIDE_CLEAN, UC_CLEAN, 0xEA99 /* Broom */ },      { SIDE_DOWNLOADS, UC_DOWNLOAD_UI, IC_DOWNLOAD },
+    { SIDE_GAMES, UC_GAMES, 0xE7FC /* Game */ },       { SIDE_LIBRARY, UC_LIBRARY, 0xE8F1 /* Library */ },
+    { SIDE_CODER, UC_CODER, 0xE943 /* Code */ },       { SIDE_VEDIT, UC_EDIT, IC_CUT },
+    { SIDE_TERM, UC_TERM_PANE, IC_CMD },               { SIDE_STORAGE, UC_STORAGE, IC_DRIVE },
+    { SIDE_DISKMAP, UC_DISKMAP, IC_TILES },            { SIDE_DUPES, UC_DUPLICATES, IC_COPY },
+    { SIDE_RULES, UC_RULES_SHOW, IC_AUTOMATION },      { SIDE_SEEDS, UC_SEEDS, 0xE8BE /* Leaf */ },
+};
+
+uint32_t ui_side_icon(SidePart p) {
+    for (int i = 0; i < (int)countof(tools); i++) if (tools[i].part == p) return tools[i].icon;
+    return 0;
 }
+
+bool ui_side_can(SidePart p) {
+    if (p == SIDE_GAUGE || p == SIDE_FILTERS) return L.part[TP_DRIVES] == 1;
+    if (p == SIDE_SEEDS && !ui_seeds_available()) return false;
+    for (int i = 0; i < (int)countof(tools); i++) if (tools[i].part == p) return ui_cmd_here(tools[i].cmd);
+    return true;
+}
+
+typedef struct Hidden { SidePart part; char label[96]; } Hidden;
+
+static void unhide(void *ctx) {
+    Hidden *h = ctx;
+    if (h->label[0]) side_label_set(h->label, true);
+    else side_set(h->part, true);
+    app_toast("\"%s\" is back in the sidebar.", h->label[0] ? h->label : side_part(h->part)->name);
+    free(h);
+    app_wake();
+}
+
+void ui_side_hide(SidePart p, const char *label) {
+    const char *name = label ? label : side_part(p)->name;
+    Hidden *h = calloc(1, sizeof *h);
+    if (label) side_label_set(label, false);
+    else side_set(p, false);
+    app_toast("\"%s\" is hidden. Settings > Sidebar brings it back.", name);
+    if (!h) return;
+    h->part = p;
+    if (label) snprintf(h->label, sizeof h->label, "%s", label);
+    ui_undo_custom("the change of the sidebar", unhide, free, h);
+    app.toast_undo = true;
+}
+
+void ui_side_open_all(bool open) {
+    for (int g = 0; g < SIDE_GROUPS; g++) side_open_set(side_part((SidePart)g)->key, open);
+    for (int i = 0; ui_plugins_side_label(i); i++) side_open_set(ui_plugins_side_label(i), open);
+}
+
+/* Starts a tool. A tool that needs a folder asks for one when the tab shows Home or This PC. */
+static void tool_run(SidePart p, int cmd, Tab *t) {
+    bool folder = t && t->kind == LOC_DIR && t->path && !t->remote;
+    if ((p == SIDE_DISKMAP || p == SIDE_DUPES) && !folder) {
+        wchar_t path[ADDR_MAX];
+        if (!shell_pick_folder(NULL, path, ADDR_MAX)) return;
+        char *u = u8_dup_w(path);
+        const char *arg[1] = { u };
+        if (u) ui_cmd_run(cmd, t, arg, 1, NULL, 0);
+        free(u);
+        return;
+    }
+    if (p == SIDE_STORAGE) {            /* the large view: of the folder, or of the whole PC */
+        if (folder || (t && t->kind == LOC_THISPC)) {
+            const char *arg[1] = { "open" };
+            ui_cmd_run(cmd, t, arg, 1, NULL, 0);
+        } else ui_storage_open(STORE_PC, L"");
+        return;
+    }
+    ui_cmd(cmd, t);
+}
+
+/* ---- the headers --------------------------------------------------------------------------------------------------- */
+
+static uint32_t hash_name(const char *s) {
+    uint32_t h = 2166136261u;
+    for (; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+    return h;
+}
+
+/* The header of a group. It opens and closes the group, and the X that shows under the pointer hides it. label: a group of
+ * a plugin (NULL: the part p). inside: the open folder is a row of the group. Gives true when the group is open. */
+static bool head(SidePart p, const char *label, bool inside) {
+    const char *name = label ? label : side_part(p)->key, *text = label ? label : side_part(p)->name;
+    BareId id = bare_id_index(label ? "side_plug_head" : "side_head", hash_name(name));
+    bool open = side_open(name), ring = app.nav_side && ui_nav_ring(NAV_SIDE, id), wide = L.liquid && !L.glassy;
+    float over = !L.liquid ? 6.0f : L.compact ? 5.0f : 9.0f, h = L.compact ? 18.0f : 24.0f;
+    BareColor ink = !open && inside ? L.accent : L.faint;
+    /* the box around the header moves as the rows do when a group above opens or closes */
+    bare_column(.id = bare_id_index("side_head_box", (uint32_t)id), .width = BARE_GROW, .pad = { over, 0, L.compact ? 0.0f : 1.0f, 0 }, .animate = L.fast) {
+        bare_row(.id = id, .width = BARE_GROW, .height = h, .pad = { 0, L.compact ? 3.0f : 6.0f, 0, L.compact ? 6.0f : 12.0f },
+                 .gap = wide ? 8.0f : 4.0f, .align = BARE_CENTER, .radius = L.liquid ? L.r_control : 4.0f, .hover = { .color = L.hover },
+                 .border = ring ? 2.0f : 0, .border_color = L.accent, .animate = L.fast,
+                 .a11y = { .role = BARE_ROLE_BUTTON, .label = text, .help = open ? "Collapses the group." : "Expands the group.", .focused = ring }) {
+            BareState s = bare_this();
+            NavState ns = ui_nav_item(NAV_SIDE, id, s.rect);
+            bool hide = false;
+            if (wide) bare_text(text, .font = app.display, .size = 10.5f, .color = ink, .nowrap = true, .transform = BARE_UPPERCASE,
+                                .letter_spacing = 1.6f, .shadow = L.text_shadow);
+            else bare_text(text, .font = app.font, .size = L.liquid ? L.caption - 0.5f : 11, .weight = BARE_SEMIBOLD, .color = ink,
+                           .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
+            bare_box(.width = BARE_GROW, .height = 1, .color = wide ? L.hairline : BARE_CLEAR);
+            if (s.hovered) bare_stack(.id = bare_id_index("side_head_x", (uint32_t)id), .width = h - 4, .height = h - 4, .radius = L.liquid ? (h - 4) / 2 : 4.0f,
+                       .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_BUTTON, .label = "Hide from sidebar" },
+                       .hover = { .color = L.hover }, .press = { .scale = 0.85f }, .animate = L.fast) {
+                if (bare_this().clicked) hide = true;
+                ui_icon(IC_CLOSE, L.compact ? 7.0f : 8.0f, L.muted);
+            }
+            bare_stack(.width = 14, .height = h, .align = BARE_CENTER, .passthrough = true)
+                ui_icon(open ? IC_CHEVRON_D : IC_CHEVRON_R, L.compact ? 8.0f : 9.0f, ink);
+            if (s.right_clicked || ns.menu) ui_ctx_side(p, label);
+            else if (hide) ui_side_hide(p, label);
+            else if ((s.clicked || ns.activate) && !ui_dnd_swallow()) side_open_set(name, !open);
+        }
+    }
+    return open;
+}
+
+/* The header of a group of a plugin (ui_plugins.c draws the rows). False: the group is hidden or closed. */
+static bool plugin_head(const char *label) { return side_label_on(label) && head(SIDE_PARTS, label, false); }
 
 static BareId side_current;
 
@@ -187,7 +299,8 @@ static bool item(const Item *it, int index, bool selected) {
             ui_cmd_new_tab(it->view, !s.middle_clicked);
             clicked = false;
         }
-        if (it->view && it->enabled && (s.right_clicked || ns.menu)) ui_ctx_view(it->view);
+        if (it->hide && (s.right_clicked || ns.menu)) ui_ctx_side_row((SidePart)(it->hide - 1), it->view);
+        else if (it->view && it->enabled && (s.right_clicked || ns.menu)) ui_ctx_view(it->view);
         if (((s.right_clicked && !chev_hit) || ns.menu) && it->enabled && it->kind == LOC_DIR && it->path) {
             if (it->pinned) ui_ctx_pin(it->path);
             else ui_ctx_path(it->path, true);
@@ -217,7 +330,7 @@ static bool item(const Item *it, int index, bool selected) {
                 }
             }
         }
-        if (it->expander) ui_icon(it->expander == 2 ? IC_CHEVRON_D : IC_CHEVRON_R, 9, L.faint);
+        if (it->lit) bare_box(.width = 6, .height = 6, .radius = 3, .color = L.accent);
     }
     return clicked;
 }
@@ -306,7 +419,7 @@ static void nexus_storage(Tab *t, Drive *drives, int dn) {
         } else if (ui_icon_button(BARE_ID("nx_pc"), IC_PC, true, W_PC).clicked) ui_cmd(UC_GO_PC, t);
     }
     int here = shell_drive_of(drives, dn, t->path);
-    for (int i = 0; i < dn; i++) {
+    for (int i = 0; i < dn && side_on(SIDE_GAUGE); i++) {
         Drive *d = &drives[i];
         if (i != here || !d->ready || !d->total) continue;
         int used = (int)(100.0 * (1.0 - (double)d->free / d->total) + 0.5);
@@ -314,8 +427,9 @@ static void nexus_storage(Tab *t, Drive *drives, int dn) {
         fmt_size(free_size, sizeof free_size, d->free);
         snprintf(pct, sizeof pct, "%d%%", used);
         snprintf(available, sizeof available, "%s free", free_size);
-        bare_column(.width = BARE_GROW, .padding = 10, .gap = 5, .radius = 12, .color = L.card,
+        bare_column(.id = BARE_ID("nx_gauge"), .width = BARE_GROW, .padding = 10, .gap = 5, .radius = 12, .color = L.card,
                     .align = BARE_CENTER, .border = 1, .border_color = L.hairline) {
+            if (bare_this().right_clicked) ui_ctx_side_row(SIDE_GAUGE, 0);
             bare_stack(.width = 116, .height = 116, .align = BARE_CENTER, .image = orbit_ring(0, used)) {
                 bare_column(.align = BARE_CENTER, .gap = 2) {
                     bare_text(pct, .font = app.display, .size = 23, .color = L.text);
@@ -327,7 +441,7 @@ static void nexus_storage(Tab *t, Drive *drives, int dn) {
         }
         break;
     }
-    if (!t->arc && !tab_searching(t)) {
+    if (!t->arc && !tab_searching(t) && side_on(SIDE_FILTERS)) {
         static uint64_t revision = UINT64_MAX;
         static char names[4][TAG_NAME];
         static int count;
@@ -335,7 +449,10 @@ static void nexus_storage(Tab *t, Drive *drives, int dn) {
             revision = tags_revision();
             count = tags_all(names, NULL, 4);
         }
-        if (count) bare_row(.pad = { 10, 0, 4, 10 }) bare_text("Filter tags", .font = app.font, .size = 12, .color = L.muted);
+        if (count) bare_row(.id = BARE_ID("nx_filters"), .width = BARE_GROW, .pad = { 10, 0, 4, 10 }) {
+            if (bare_this().right_clicked) ui_ctx_side_row(SIDE_FILTERS, 0);
+            bare_text("Filter tags", .font = app.font, .size = 12, .color = L.muted);
+        }
         for (int i = 0; i < count; i++) {
             char term[96], label[96];
             snprintf(term, sizeof term, strchr(names[i], ' ') ? "tag:\"%s\"" : "tag:%s", names[i]);
@@ -350,6 +467,17 @@ static void nexus_storage(Tab *t, Drive *drives, int dn) {
         }
     }
     bare_box(.height = 8);
+}
+
+/* A row of the list, and what a click on it does. */
+static void row(const Item *it, int index, bool selected, Tab *t) {
+    if (!item(it, index, selected)) return;
+    app_end_edit();
+    SidePart p = (SidePart)(it->hide - 1);
+    if (it->bin) ui_cmd(UC_RECYCLE, t);
+    else if (it->hide) {
+        for (int i = 0; i < (int)countof(tools); i++) if (tools[i].part == p) tool_run(p, tools[i].cmd, t);
+    } else if (t) { ui_library_close(t); tab_go(t, it->kind, it->path, NULL); }
 }
 
 bool ui_sidebar_visible(void) {
@@ -397,55 +525,66 @@ void ui_sidebar(void) {
     side_tree_set_wake(app_wake);
     side_tree_frame();
 
-    if (recent_open < 0) recent_open = db_get_bool("side.recent_open", true);
-    if (recent_open) recent_update();
+    bool picking = picker_active();         /* a file dialog has no tools */
+    bool recent = side_on(SIDE_RECENT);
+    if (recent) recent_update();
 
-    Item items[SIDE_MAX];   /* Home, Recent and 8 folders, 32 pins, This PC, 26 drives, Network, Recycle Bin */
-    int n = 0;
+    Item items[SIDE_MAX];   /* Home, 8 recent folders, 32 pins, This PC, 26 drives, 12 tools, Recycle Bin */
+    int n = 0, from[SIDE_GROUPS] = { 0 }, to[SIDE_GROUPS] = { 0 };
     items[n++] = (Item){ BARE_ID("side_home"), LOC_HOME, NULL, "Home", IC_HOME, icons_object("home", 18), 0, true, -1, .view = UC_GO_HOME };
-    int lib_at = -1;        /* the media library (ui_library.c), in place of the folder of the tab */
-    if (ui_library_side_on()) {
-        lib_at = n;
-        items[n++] = (Item){ BARE_ID("side_library"), LOC_HOME, NULL, "Library", 0xE8F1, 0, 0, true, -1, .view = UC_LIBRARY };
-    }
-    int recent_at = n;
-    items[n++] = (Item){ BARE_ID("side_recent"), LOC_HOME, NULL, "Recent", IC_HISTORY, icons_object("clock", 18), 0, true,
-                         -1, .expander = recent_open ? 2 : 1 };
-    int recent_from = n;
-    for (int i = 0; recent_open && i < R.n; i++)
+    from[SIDE_RECENT] = n;
+    for (int i = 0; recent && i < R.n; i++)
         items[n++] = (Item){ BARE_IDI("side_recent_dir", (uint32_t)i), LOC_DIR, R.path[i], R.name[i], IC_FOLDER,
-                             icons_for_location(R.path[i], 18), 14, true, -1, .help = R.full[i],
+                             icons_for_location(R.path[i], 18), 0, true, -1, .help = R.full[i],
                              .drag = true };
-    int recent_to = n;
-    int pinned_from = n;
-    for (int i = 0; i < app.pin_count && n < 48; i++)
+    to[SIDE_RECENT] = n;
+    from[SIDE_PINNED] = n;
+    for (int i = 0; side_on(SIDE_PINNED) && i < app.pin_count && n < 48; i++)
         items[n++] = (Item){ BARE_IDI("side_place", (uint32_t)i), LOC_DIR, app.pins[i].path, app.pins[i].name,
                              app.pins[i].glyph, icons_for_pin(app.pins[i].path, app.pins[i].like, 18), 0, true, -1, true,
                              .pin = i + 1, .drag = true, .tree = tree_kind(app.pins[i].path) };
-    int pc_from = n;
-    items[n++] = (Item){ BARE_ID("side_pc"), LOC_THISPC, NULL, W_PC, IC_PC, icons_object("pc", 18), 0, true, -1, .view = UC_GO_PC };
-    for (int i = 0; i < dn && n < SIDE_MAX - 2; i++)
-        items[n++] = (Item){ BARE_IDI("side_drive", (uint32_t)i), LOC_DIR, drives[i].root, drives[i].label, IC_DRIVE,
-                             icons_for_drive(drives[i].root, (int)drives[i].type, 18), 0, drives[i].ready || drives[i].type == 4,
-                             drives[i].total ? 1.0f - (float)((double)drives[i].free / (double)drives[i].total) : -1.0f,
-                             .tree = drives[i].ready ? tree_kind(drives[i].root) : 0 };
-    int net_from = n;
-    items[n++] = (Item){ BARE_ID("side_net"), LOC_HOME, NULL, "Network", IC_NETWORK, icons_object("network", 18), 0, false, -1 };
-    int bin_at = n;   /* the Recycle Bin view (ui_safety.c), in place of the folder of the tab */
-    items[n++] = (Item){ BARE_ID("side_bin"), LOC_HOME, NULL, W_BIN, IC_DELETE, 0, 0, true, -1, .bin = true, .view = UC_RECYCLE };
-
+    to[SIDE_PINNED] = n;
+    from[SIDE_DEVICES] = n;
+    if (side_on(SIDE_DEVICES)) {
+        items[n++] = (Item){ BARE_ID("side_pc"), LOC_THISPC, NULL, W_PC, IC_PC, icons_object("pc", 18), 0, true, -1, .view = UC_GO_PC };
+        for (int i = 0; i < dn && n < SIDE_MAX - 1 - (int)countof(tools); i++)
+            items[n++] = (Item){ BARE_IDI("side_drive", (uint32_t)i), LOC_DIR, drives[i].root, drives[i].label, IC_DRIVE,
+                                 icons_for_drive(drives[i].root, (int)drives[i].type, 18), 0, drives[i].ready || drives[i].type == 4,
+                                 drives[i].total ? 1.0f - (float)((double)drives[i].free / (double)drives[i].total) : -1.0f,
+                                 .tree = drives[i].ready ? tree_kind(drives[i].root) : 0 };
+    }
+    to[SIDE_DEVICES] = n;
+    from[SIDE_TOOLS] = n;
     int sel = -1;
-    if (ui_safety_recycle_shown()) sel = bin_at;
-    else if (ui_library_shown()) sel = lib_at;
+    for (int i = 0; !picking && side_on(SIDE_TOOLS) && i < (int)countof(tools); i++) {
+        SidePart p = tools[i].part;
+        if (!side_on(p) || !ui_side_can(p)) continue;
+        /* the tool that is in place of the folder has the selection. The disk map is a view of the folder: the folder has it */
+        bool on = p == SIDE_CLEAN ? ui_clean_shown() : p == SIDE_DOWNLOADS ? ui_download_shown() : p == SIDE_GAMES ? ui_games_shown()
+                : p == SIDE_LIBRARY ? ui_library_shown() : p == SIDE_CODER ? ui_coder_shown() : p == SIDE_VEDIT ? ui_vedit_shown()
+                : p == SIDE_DUPES ? ui_tools_dupes_shown() : p == SIDE_SEEDS ? ui_seeds_shown() : false;
+        if (on) sel = n;
+        items[n++] = (Item){ BARE_IDI("side_tool", (uint32_t)p), LOC_HOME, NULL, side_part(p)->name, tools[i].icon, 0, 0, true, -1,
+                             .view = ui_cmd_has_view(tools[i].cmd) ? tools[i].cmd : 0, .hide = (int)p + 1,
+                             .lit = p == SIDE_TERM ? ui_term_shown() : p == SIDE_DISKMAP && ui_tools_map_shown() };
+    }
+    to[SIDE_TOOLS] = n;
+    int bin_at = -1;        /* the Recycle Bin view (ui_safety.c), in place of the folder of the tab */
+    if (side_on(SIDE_BIN)) {
+        bin_at = n;
+        items[n++] = (Item){ BARE_ID("side_bin"), LOC_HOME, NULL, W_BIN, IC_DELETE, 0, 0, true, -1, .bin = true, .view = UC_RECYCLE,
+                             .hide = SIDE_BIN + 1 };
+        if (ui_safety_recycle_shown()) sel = bin_at;
+    }
     for (int i = 0; i < n && sel < 0; i++)
-        if (i != net_from && i != bin_at && i != lib_at && i != recent_at && (i < recent_from || i >= recent_to) && here(t, &items[i]))
-            sel = i;
+        if (!items[i].hide && (i < from[SIDE_RECENT] || i >= to[SIDE_RECENT]) && here(t, &items[i])) sel = i;
     /* a folder that is also pinned or a drive is marked there; a recent row marks only a folder that is not */
-    for (int i = recent_from; i < recent_to && sel < 0; i++)
+    for (int i = from[SIDE_RECENT]; i < to[SIDE_RECENT] && sel < 0; i++)
         if (here(t, &items[i])) sel = i;
+    bool sel_recent = sel >= from[SIDE_RECENT] && sel < to[SIDE_RECENT];
 
     /* A row of a tree takes the selection surface when no pinned or drive row shows the folder */
-    bool tree_ok = t && t->kind == LOC_DIR && t->path && (sel < 0 || (sel >= recent_from && sel < recent_to));
+    bool tree_ok = t && t->kind == LOC_DIR && t->path && (sel < 0 || sel_recent);
     bool use_tree = tree_ok && tree_rect.w > 0 && plat_path_cmp(t->path, tree_path) == 0;
     tree_rect_now = (BareRect){ 0 };
     tree_path_now[0] = 0;
@@ -508,8 +647,8 @@ void ui_sidebar(void) {
                     .pad = { L.part[TP_BRAND] == 0 && L.liquid ? 0.0f : 6.0f, L.compact ? 5.0f : 8.0f, 10, L.compact ? 5.0f : 8.0f }, .gap = L.compact ? 0.0f : L.liquid ? 2.0f : 1.0f) {
             BareRect col = bare_this().rect;
             BareVec2 sc = bare_this().scroll;
-            int last = n < SIDE_MAX ? n - 1 : SIDE_MAX - 1;
-            more_below = item_rects[last].h > 0 && item_rects[last].y + item_rects[last].h > col.y + col.h + 1;
+            static BareRect end;        /* the end of the list in the last frame */
+            more_below = end.y > col.y + col.h + 11;
             ui_nav_reveal(NAV_SIDE, BARE_ID("side_scroll"));
             ui_dnd_clip(col);
             if ((L.part[TP_DRIVES] == 1) && show) nexus_storage(t, drives, dn);
@@ -530,37 +669,37 @@ void ui_sidebar(void) {
                 }
             }
             side_current = 0;
-            for (int i = 0; i < n; i++) {
-                if (i == pinned_from) {
+            row(&items[0], 0, sel == 0, t);
+            SidePart order[SIDE_GROUPS];
+            side_order(order);
+            for (int k = 0; k < SIDE_GROUPS; k++) {
+                SidePart p = order[k];
+                int g = (int)p;
+                bool inside = sel >= from[g] && sel < to[g], empty = from[g] == to[g], open = false;
+                if (!side_on(p) || (p == SIDE_RECENT && !R.n) || (p == SIDE_SMART && !smart_count()) || (p == SIDE_TOOLS && empty)) continue;
+                if (p == SIDE_PINNED) {
                     /* Always there, also with no pins: folders dropped on it are pinned at the top */
-                    bare_column(.id = BARE_ID("side_pinned_head"), .width = BARE_GROW) {
+                    bare_column(.id = BARE_ID("side_pinned_head"), .width = BARE_GROW, .animate = L.fast) {
                         ui_dnd_pin_zone(BARE_ID("side_pinned_head"), bare_this().rect, 0);
                         pinned_head = bare_this().rect;
-                        section("Pinned");
+                        open = head(p, NULL, inside);
                     }
+                } else open = head(p, NULL, inside);
+                if (open && p == SIDE_SMART) ui_tags_side();        /* saved searches (ui_tags.c) */
+                if (open && p == SIDE_NETWORK) ui_remote_side();
+                for (int i = from[g]; i < to[g]; i++) {
+                    if (!open) { item_rects[i] = (BareRect){ 0 }; continue; }
+                    row(&items[i], i, i == sel, t);
+                    if (items[i].tree) tree_rows(items[i].path, 1, t, tree_ok);
                 }
-                if (i == pc_from && smart_count()) {   /* saved searches (ui_tags.c) */
-                    section("Smart folders");
-                    ui_tags_side();
-                }
-                if (i == pc_from) section("Devices");
-                if (i == net_from) bare_box(.height = 6);
-                if (item(&items[i], i, i == sel)) {
-                    app_end_edit();
-                    if (i == bin_at) ui_cmd(UC_RECYCLE, t);
-                    else if (i == lib_at) ui_cmd(UC_LIBRARY, t);
-                    else if (i == recent_at) {   /* opens or closes the section; it goes nowhere */
-                        recent_open = !recent_open;
-                        db_set_bool("side.recent_open", recent_open);
-                        R.head = NULL;   /* read the list again when it opens */
-                    }
-                    else if (t) { ui_library_close(t); tab_go(t, items[i].kind, items[i].path, NULL); }
-                }
-                if (items[i].tree && (i < recent_from || i >= recent_to)) tree_rows(items[i].path, 1, t, tree_ok);
+            }
+            if (bin_at >= 0) {
+                bare_box(.height = L.compact ? 4.0f : 8.0f);
+                row(&items[bin_at], bin_at, sel == bin_at, t);
             }
             /* Where a drop on the Pinned section puts the folders: a line between the pins */
-            int at = ui_dnd_pin_hot();
-            if (at >= 0) {
+            int at = ui_dnd_pin_hot(), pinned_from = from[SIDE_PINNED];
+            if (at >= 0 && side_on(SIDE_PINNED)) {
                 float y;
                 BareRect r = pinned_head;
                 if (at < app.pin_count && item_rects[pinned_from + at].w > 0) {
@@ -577,8 +716,8 @@ void ui_sidebar(void) {
             }
             tree_rect = tree_rect_now;
             wmemcpy(tree_path, tree_path_now, wcslen(tree_path_now) + 1);
-            ui_remote_side();
-            ui_plugins_side(section);   /* the sections of plugins (ui_plugins.c) */
+            ui_plugins_side(plugin_head);   /* the groups of plugins (ui_plugins.c) */
+            end = bare_box(.width = 1, .height = 1).rect;
             ui_dnd_unclip();
         }
         /* Settings, at the foot of the pane: always in reach, never scrolled away. A hairline above it while the
