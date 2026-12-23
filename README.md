@@ -85,6 +85,11 @@ silent use and signatures.
 - A video editor (`:edit`) that uses `ffmpeg.exe` and `ffprobe.exe`. The build includes them.
 - A code editor (`:coder`) with syntax colours, find and replace in folders, a diff, a hex view and safe saves.
 
+### Storage graph
+
+- The used space over time for each folder, each drive and This PC, above the file list (Ctrl+Shift+U).
+- A large view with folders, types, changes, a calendar, a log of what came and when, a forecast, limits and a CSV export.
+
 ### Git
 
 These features need Git.

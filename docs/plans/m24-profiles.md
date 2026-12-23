@@ -54,6 +54,8 @@ than one profile, or none. The parts for the profiles are in `master` (`docs/pla
 | Recent files on Home (`home.recent`) | by look | by look | Everyday, Student or office |
 | Library in the sidebar (`side.library`) | on | off | Media fan |
 | Git timeline strip (`timeline.show`) | on | off | Programmer |
+| Git timeline first in a repository (`strip.git_first`) | on | off | Programmer |
+| Storage graph strip (`storage.show`) | on | on | Gamer |
 | Views that match the content (`views.content`) | off | off | Everyday, Media fan, Creator |
 | Size of thumbnails (`icon_size`) | large | large | Creator: extra large |
 | Pane at the side (`preview_pane`, `details_pane`) | none | none | Creator, Student or office: preview |

@@ -418,6 +418,20 @@ CREATE TABLE repositories (
 
 ---
 
+## The storage graph (`storage_*`)
+
+Migration 18 ("storage_graph") makes these tables. `src/storescan.c` owns them. The plan is `docs/plans/m25-storage-graph.md`.
+The key is `vol:<volume>`, `dir:<volume>:<file id>` or `pc`. The times are Unix seconds.
+
+- **storage_points** (`key`, `at`, `used`, `total`, `files`, `source`): the used space at a time. `source` is 0 for an estimate from
+  the file dates and 1 for a recorded value.
+- **storage_parts** (`key`, `at`, `name`, `bytes`, `delta`): the size of a subfolder each time that it changed. An empty `name` is
+  the files directly in the folder.
+- **storage_places** (`key`, `path`, `tracked`, `size_limit`, `scanned_at`, `seen_at`): the last path of a key, the daily record and the limit.
+- **storage_notes** (`key`, `at`, `text`): the notes of the user.
+
+---
+
 ## Scope note: other SQLite tables in `PRODUCT_SPEC.md`
 
 `PRODUCT_SPEC.md` also calls for a per-user fallback filename index (`search_roots` / `fallback_entries`) and cached recursive folder sizes (`folder_sizes`). Keeping those rebuildable tables in a separate `cache.db` (with its own `schema_migrations`) is recommended so users or low-disk cleanup can purge caches independently of `state.db`.
