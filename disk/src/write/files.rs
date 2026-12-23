@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::dev::{Facts, Mount, Sys, WriteDev};
+use super::session::{Found, Host};
 use crate::dev::{read_exact_at, Dev, FileDev};
 use crate::job::Fail;
 
@@ -96,6 +97,35 @@ impl Sys for Files {
     }
     fn random(&self, buf: &mut [u8]) -> Result<(), Fail> {
         super::system_random(buf)
+    }
+}
+
+/// The session of the tests: a request names each disk as `{"image": <path>, "sector": <n>}`.
+pub struct FilesHost;
+impl Host for FilesHost {
+    fn sys(&self, sector: u32) -> Arc<dyn Sys + Send + Sync> {
+        Arc::new(Files { sector })
+    }
+    fn disks(&self) -> Result<Vec<Found>, Fail> {
+        Ok(Vec::new())
+    }
+    fn images(&self) -> bool {
+        true
+    }
+    fn hold(&self, path: &str) -> Result<Box<dyn Any + Send>, Fail> {
+        Ok(Box::new(File::open(path)?))
+    }
+    fn stuck(&self, _: &str, _: Option<(u64, u64)>) -> Result<Vec<String>, Fail> {
+        Ok(Vec::new())
+    }
+    fn release(&self, _: &str, _: Option<(u64, u64)>) -> Result<(), Fail> {
+        Ok(())
+    }
+    fn lock(&self) -> Result<Box<dyn Any + Send>, Fail> {
+        Ok(Box::new(()))
+    }
+    fn grow(&self, _: &str, _: u64, _: u64) -> Result<(), Fail> {
+        Err(Fail::unsupported("A file has no partitions."))
     }
 }
 
