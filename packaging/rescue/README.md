@@ -74,7 +74,7 @@ the screen (`screen.png`). Without `/dev/kvm` one start takes about 10 minutes. 
 
 ## Limits
 
-- Conqueror has no start option for a command. `rootfs/usr/local/bin/rescue-keys` opens the command palette with a virtual keyboard and
+- Conqueror has no start option for a command. `rescue-keys.c` opens the command palette with a virtual keyboard and
   enters `disks`. When that fails, the user sees Home: press Ctrl+K, type `disks` and press Enter.
 - Only x86_64. There is no entry for the start menu of the PC (feature 232) and no network folder view of Windows shares (233).
 
