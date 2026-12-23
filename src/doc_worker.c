@@ -1,5 +1,7 @@
-/* A single document per process. Only pixels or plain text go back to the pane. */
+/* The preview: a single document per process. Only pixels or plain text go back to the pane.
+ * The text mode for the content search (a third argument "text") is in doc_text.c. */
 #include "doc_preview.h"
+#include "doc_text.h"
 #include "plat/plat.h"
 #include "plat/plat_worker.h"
 #include <stdlib.h>
@@ -122,10 +124,15 @@ static void office_preview(PlatFile *file, uint64_t size, PlatFile *out, bool pr
 int main(void) {
     int argc;
     wchar_t **args = plat_args(&argc);
-    if (!args || argc != 3) return 1;
+    bool text = args && argc == 4 && !wcscmp(args[3], L"text");
+    if (!args || (argc != 3 && !text)) return 1;
     PlatFile *in = plat_worker_pipe_open(wcstoull(args[1], NULL, 10));
     PlatFile *out = plat_worker_pipe_open(wcstoull(args[2], NULL, 10));
     plat_args_free(args);
+    if (text) {
+        if (in && out) doc_text_serve(in, out);
+        return 0;
+    }
     wchar_t path[32768];
     uint32_t len;
     if (!in || !out || !plat_file_read_all(in, &len, sizeof len) || !len || len >= 32768 ||

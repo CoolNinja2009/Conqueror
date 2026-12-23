@@ -165,6 +165,9 @@ add_library(splorer_core STATIC
     src/util.c
     src/cmd.c
     src/fs.c
+    src/rgline.c
+    src/docsearch.c
+    src/doccache.c
     src/query.c
     src/addr.c
     src/cliargs.c
@@ -325,7 +328,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|a
     FetchContent_MakeAvailable(docpdf doczip)
     file(WRITE "${doczip_BINARY_DIR}/miniz_export.h" "#define MINIZ_EXPORT
 ")
-    add_executable(ConquerorDoc src/doc_worker.c src/plat/win/apps/doc_pdf.c ${doczip_SOURCE_DIR}/miniz.c
+    add_executable(ConquerorDoc src/doc_worker.c src/doc_text.c src/plat/win/apps/doc_pdf.c ${doczip_SOURCE_DIR}/miniz.c
         ${doczip_SOURCE_DIR}/miniz_zip.c ${doczip_SOURCE_DIR}/miniz_tinfl.c)
     conqueror_version_info(ConquerorDoc "Conqueror document preview")
     target_compile_definitions(ConquerorDoc PRIVATE MINIZ_NO_STDIO MINIZ_NO_DEFLATE_APIS)
@@ -594,6 +597,10 @@ target_compile_definitions(test_theme PRIVATE "THEME_SCHEMA=\"${CMAKE_SOURCE_DIR
 target_compile_definitions(test_dialogs PRIVATE "DIALOG_VERSION=L\"${PROJECT_VERSION}\"")
 add_dependencies(test_dialogs ConquerorDialog)   # the test loads the DLL, and it is also the picker of the DLL
 add_dependencies(test_recover ConquerorAdmin)   # the test runs the elevated helper as a normal process
+
+if(TARGET ConquerorDoc)
+    include(cmake/docsearch.cmake)
+endif()
 
 # The remote locations process (remote/, Rust) and its tests.
 include(cmake/remote.cmake)

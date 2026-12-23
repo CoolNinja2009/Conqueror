@@ -39,6 +39,10 @@ fails the file, and the test skips files that are open with changes.
   `CONQUEROR_RG` names a different one. It checks snippets and line numbers, hidden and binary files, names with
   glob characters, UTF-16 text, online-only files, long lines, errors of regular expressions, a pattern that looks
   like a flag, and a stop of rg. Without `rg.exe` (`-DSPLORER_SHIP_RG=OFF`), these checks do not run.
+- `test_docsearch` makes documents of each format and searches them through `ConquerorDoc.exe` and `rg.exe`. It checks the
+  place of a match, damaged and protected files, two ZIP bombs, helpers that hang, crash or send false data, a stop, and the
+  text cache. To measure: `python tools/make_documents_fixture.py <new folder>`, then
+  `test_docsearch --bench <folder> "quarterly lighthouse budget"`.
 - With `CONQUEROR_TEST_VIDEO` set and ffmpeg available, `test_media` also checks an ffmpeg poster.
 - With `CONQUEROR_TEST_VIDEO` set and the players installed, `test_player` also plays in mpv and VLC (Conqueror
   Player and the VLC helper). It stops and closes them, and checks resume after a rename and a restart.

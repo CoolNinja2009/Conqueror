@@ -15,6 +15,7 @@
 #include "catalog.h"
 #include "clip.h"
 #include "db.h"
+#include "doccache.h"
 #include "icons.h"
 #include "posters.h"
 #include "query.h"
@@ -1173,6 +1174,7 @@ int main(void) {
 #endif
 
     ui_theme_quit();
+    doccache_close();
     db_close();                     /* writes whatever is still queued */
     shell_quit();
     clip_flush();

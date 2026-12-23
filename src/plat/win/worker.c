@@ -68,3 +68,16 @@ PlatProc *plat_worker_start(const PlatChar *exe, PlatChar *cmdline, PlatFile *ch
     }
     return p;
 }
+
+bool plat_worker_limit(uint64_t memory) {
+    HANDLE job = CreateJobObjectW(NULL, NULL);   /* inside the job of the host. The handle stays open */
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
+    memset(&li, 0, sizeof li);
+    li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+    li.BasicLimitInformation.ActiveProcessLimit = 1;
+    li.ProcessMemoryLimit = (SIZE_T)memory;
+    if (job && SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li) &&
+        AssignProcessToJobObject(job, GetCurrentProcess())) return true;
+    if (job) CloseHandle(job);
+    return false;
+}
