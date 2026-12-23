@@ -1,0 +1,1006 @@
+/* test_disks_admin.c: the elevated side of the disk manager (src/plat/win/disks_*.c) without a disk and without administrator rights.
+ *
+ * Part 1 is pure: requests, identities, command lines, the lines of the engine, the journal, MBR tables and SMART.
+ * Part 2 starts the real ConquerorAdmin.exe as a normal process, next to tests/disks_engine_stub.c in the place of partmove.exe and
+ * ssdclone.exe, with disks from a JSON file. It ends at once when this process is elevated: an elevated helper works with real disks. */
+#include "test.h"
+#include <winioctl.h>
+#include <objbase.h>
+
+#include <stdlib.h>
+
+#include "disks.h"
+#include "elevate.h"
+#include "plat/plat_safety.h"
+#include "plat/plat_sync.h"
+#include "plat/plat_time.h"
+#include "plat/win/disks_engine.h"
+
+#define MIB (1024ull * 1024ull)
+#define GIB (1024ull * MIB)
+#define G_DISK "11111111-2222-3333-4444-555555555555"
+#define G_PART1 "aaaaaaaa-0000-0000-0000-000000000001"
+#define G_PART2 "aaaaaaaa-0000-0000-0000-000000000002"
+#define G_DATA "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
+
+/* ---- requests ---------------------------------------------------------------------------------------------------- */
+
+#define DISK "\"disk\":{\"number\":907,\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":4294967296,\"guid\":\"" G_DISK "\",\"style\":\"gpt\"}"
+#define TARGET "{\"number\":908,\"serial\":\"SN2\",\"model\":\"Test Disk\",\"size\":8589934592,\"guid\":null,\"style\":\"blank\"}"
+#define PART "\"part\":{\"number\":2,\"start\":1048576,\"length\":1073741824,\"guid\":\"" G_PART1 "\"}"
+#define PLAN(op, rest) "{\"v\":1,\"id\":7,\"req\":\"plan\",\"op\":\"" op "\"," DISK rest "}"
+
+static bool req_ok(const char *line, WdReq *r) {
+    WdErr e = { 0 };
+    bool ok = wd_parse_request(line, r, &e);
+    if (!ok) printf("  %s: %s\n  %s\n", e.code, e.text, line);
+    return ok;
+}
+
+static const char *req_code(const char *line) {
+    static WdErr e;
+    WdReq r;
+    memset(&e, 0, sizeof e);
+    return wd_parse_request(line, &r, &e) ? "accepted" : e.code && e.text[0] ? e.code : "no code";
+}
+#define BAD(line) CHECK(!strcmp(req_code(line), "protocol"))
+
+TEST(requests_ok) {
+    WdReq r;
+    CHECK(req_ok(PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"My \\\"disk\\\"\",\"full\":true}"), &r));
+    CHECK(r.kind == WD_PLAN && r.id == 7 && r.op == DISK_OP_FORMAT && r.has_part && r.part.number == 2 && r.part.start == MIB && r.part.length == GIB);
+    CHECK(r.disk.number == 907 && r.disk.size == 4 * GIB && r.disk.style == DISK_GPT && !strcmp(r.disk.guid, G_DISK) && !strcmp(r.disk.model, "Test Disk"));
+    CHECK(!strcmp(r.fs, "NTFS") && !strcmp(r.label, "My \"disk\"") && r.full);
+    CHECK(req_ok(PLAN("label", "," PART ",\"args\":{\"label\":\"\"}"), &r) && r.op == DISK_OP_LABEL && !r.label[0]);
+    CHECK(req_ok(PLAN("letter", "," PART ",\"args\":{\"letter\":\"E\"}"), &r) && !strcmp(r.letter, "E"));
+    CHECK(req_ok(PLAN("letter", "," PART ",\"args\":{\"letter\":null}"), &r) && !strcmp(r.letter, "none"));
+    CHECK(req_ok(PLAN("create", ",\"args\":{\"offset\":2097152,\"size\":10485760,\"fs\":\"exFAT\",\"label\":\"x\",\"letter\":\"auto\"}"), &r));
+    CHECK(r.offset == 2 * MIB && r.size == 10 * MIB && !r.has_part && !strcmp(r.letter, "auto"));
+    CHECK(req_ok(PLAN("delete", "," PART ",\"args\":{}"), &r) && r.op == DISK_OP_DELETE);
+    CHECK(req_ok(PLAN("resize", "," PART ",\"args\":{}"), &r) && r.size == 0);
+    CHECK(req_ok(PLAN("resize", "," PART ",\"args\":{\"size\":536870912}"), &r) && r.size == 512 * MIB);
+    CHECK(req_ok(PLAN("setup", ",\"args\":{\"style\":\"mbr\",\"fs\":\"FAT32\",\"label\":\"USB\"}"), &r) && r.style == DISK_MBR);
+    CHECK(req_ok(PLAN("allocate", "," PART ",\"args\":{\"from\":3,\"size\":1048576}"), &r) && r.from == 3);
+    CHECK(req_ok(PLAN("clone", ",\"args\":{\"target\":" TARGET ",\"grow\":true}"), &r) && r.target.number == 908 && r.grow && r.target.style == DISK_BLANK && !r.target.guid[0]);
+    CHECK(req_ok(PLAN("backup", "," PART ",\"args\":{\"file\":\"D:\\\\back up\\\\a.pmimg\"}"), &r) && !strcmp(r.file, "D:\\back up\\a.pmimg"));
+    CHECK(req_ok(PLAN("restore", ",\"args\":{\"file\":\"D:\\\\a.pmimg\",\"offset\":1048576}"), &r) && !r.has_part && r.offset == MIB);
+    CHECK(req_ok(PLAN("restore", "," PART ",\"args\":{\"file\":\"D:\\\\a.pmimg\",\"offset\":1048576}"), &r) && r.has_part);
+    CHECK(req_ok(PLAN("resume", ",\"args\":{}"), &r) && r.op == DISK_OP_RESUME);
+    CHECK(req_ok("{\"v\":1,\"id\":8,\"req\":\"apply\",\"plan\":3}", &r) && r.kind == WD_APPLY && r.plan == 3 && r.id == 8);
+    CHECK(req_ok("{\"v\":1,\"id\":8,\"req\":\"resume\",\"plan\":3}", &r) && r.kind == WD_RESUME);
+    CHECK(req_ok("{\"v\":1,\"id\":8,\"req\":\"stop\"}", &r) && r.kind == WD_STOP);
+    CHECK(req_ok("{\"v\":1,\"id\":8,\"req\":\"status\"}", &r) && r.kind == WD_STATUS);
+    CHECK(req_ok("{\"v\":1,\"id\":8,\"req\":\"close\"}", &r) && r.kind == WD_CLOSE);
+    CHECK(req_ok("{\"v\":1,\"id\":8,\"req\":\"health\"," DISK "}", &r) && r.kind == WD_HEALTH && r.disk.number == 907);
+}
+
+TEST(requests_refused) {
+    BAD("");
+    BAD("hello");
+    BAD("[]");
+    BAD("{}");
+    BAD("{\"v\":2,\"id\":7,\"req\":\"stop\"}");
+    BAD("{\"v\":1,\"id\":0,\"req\":\"stop\"}");
+    BAD("{\"v\":1,\"id\":-1,\"req\":\"stop\"}");
+    BAD("{\"v\":1,\"id\":1.5,\"req\":\"stop\"}");
+    BAD("{\"v\":1,\"req\":\"stop\"}");
+    BAD("{\"v\":1,\"id\":7,\"req\":\"run\"}");
+    BAD("{\"v\":1,\"id\":7,\"req\":\"stop\",\"plan\":1}");
+    BAD("{\"v\":1,\"id\":7,\"req\":\"apply\"}");
+    BAD("{\"v\":1,\"id\":7,\"req\":\"apply\",\"plan\":1,\"args\":{\"force\":true}}");     /* an apply carries no other value */
+    BAD("{\"v\":1,\"id\":7,\"req\":\"apply\",\"plan\":\"1\"}");
+    BAD("{\"v\":1,\"id\":7,\"req\":\"apply\",\"plan\":1,\"plan\":2}");                   /* two readers can take different ones */
+    CHECK(!strcmp(req_code(PLAN("wipe", "," PART ",\"args\":{}")), "unsupported"));
+    BAD(PLAN("format", ",\"args\":{\"fs\":\"NTFS\",\"label\":\"\",\"full\":false}"));            /* no partition */
+    BAD(PLAN("setup", "," PART ",\"args\":{\"style\":\"gpt\",\"fs\":\"NTFS\",\"label\":\"\"}"));  /* a partition for a full disk */
+    BAD(PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"\"}"));
+    BAD(PLAN("format", "," PART ",\"args\":{\"fs\":\"ReFS\",\"label\":\"\",\"full\":false}"));
+    BAD(PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"\",\"full\":1}"));
+    BAD(PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"--apply\",\"full\":false}"));
+    BAD(PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"a\\u0000b\",\"full\":false}"));
+    BAD(PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"a\\nb\",\"full\":false}"));
+    BAD(PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"\",\"full\":false,\"force_system\":true}"));
+    BAD(PLAN("letter", "," PART ",\"args\":{\"letter\":\"e\"}"));
+    BAD(PLAN("letter", "," PART ",\"args\":{\"letter\":\"EF\"}"));
+    BAD(PLAN("letter", "," PART ",\"args\":{\"letter\":\"auto\"}"));
+    BAD(PLAN("letter", "," PART ",\"args\":{}"));
+    BAD(PLAN("create", ",\"args\":{\"offset\":-1,\"size\":10485760,\"fs\":\"NTFS\",\"label\":\"x\",\"letter\":\"auto\"}"));
+    BAD(PLAN("create", ",\"args\":{\"offset\":1e300,\"size\":10485760,\"fs\":\"NTFS\",\"label\":\"x\",\"letter\":\"auto\"}"));
+    BAD(PLAN("create", ",\"args\":{\"offset\":9007199254740993,\"size\":10485760,\"fs\":\"NTFS\",\"label\":\"x\",\"letter\":\"auto\"}"));
+    BAD(PLAN("resize", "," PART ",\"args\":{\"size\":0}"));
+    BAD(PLAN("resize", "," PART));
+    BAD(PLAN("allocate", "," PART ",\"args\":{\"from\":2,\"size\":1048576}"));                 /* from itself */
+    BAD(PLAN("allocate", "," PART ",\"args\":{\"from\":3,\"size\":0}"));
+    BAD(PLAN("clone", ",\"args\":{\"target\":{\"number\":907},\"grow\":false}"));
+    BAD(PLAN("clone", ",\"args\":{\"target\":{\"number\":907,\"serial\":\"\",\"model\":\"\",\"size\":1,\"guid\":null,\"style\":\"gpt\"},\"grow\":false}"));
+    BAD(PLAN("backup", "," PART ",\"args\":{\"file\":\"a.pmimg\"}"));
+    BAD(PLAN("backup", "," PART ",\"args\":{\"file\":\"\\\\\\\\server\\\\x\\\\a.pmimg\"}"));
+    BAD(PLAN("backup", "," PART ",\"args\":{\"file\":\"\\\\\\\\.\\\\PhysicalDrive0\"}"));
+    BAD(PLAN("backup", "," PART ",\"args\":{\"file\":\"D:\\\\a.txt:stream\"}"));
+    BAD(PLAN("backup", "," PART ",\"args\":{\"file\":\"D:\\\\x\\\\..\\\\a\"}"));
+    BAD(PLAN("restore", "," PART ",\"args\":{\"file\":\"D:\\\\a.pmimg\",\"offset\":2097152}"));    /* not the start of the partition */
+    BAD("{\"v\":1,\"id\":7,\"req\":\"health\",\"disk\":{\"number\":3}}");
+    BAD("{\"v\":1,\"id\":7,\"req\":\"health\",\"disk\":{\"number\":3,\"serial\":\"\",\"model\":\"\",\"size\":10,\"guid\":\"{x}\",\"style\":\"gpt\"}}");
+    BAD("{\"v\":1,\"id\":7,\"req\":\"health\",\"disk\":{\"number\":3,\"serial\":\"\",\"model\":\"\",\"size\":10,\"guid\":null,\"style\":\"ufs\"}}");
+}
+
+/* ---- identities -------------------------------------------------------------------------------------------------- */
+
+static GUID guid(const char *s) {
+    wchar_t w[48];
+    GUID g = { 0 };
+    swprintf(w, 48, L"{%hs}", s);
+    CLSIDFromString(w, &g);
+    return g;
+}
+
+static size_t descriptor(uint8_t *b, const char *model, const char *serial) {
+    STORAGE_DEVICE_DESCRIPTOR d = { 0 };
+    size_t head = sizeof d, m = head, s = m + strlen(model) + 1, end = s + strlen(serial) + 1;
+    d.Version = sizeof d;
+    d.Size = (DWORD)end;
+    d.BusType = BusTypeUsb;
+    d.ProductIdOffset = (DWORD)m;
+    d.SerialNumberOffset = serial[0] ? (DWORD)s : 0;
+    memcpy(b, &d, sizeof d);
+    strcpy((char *)b + m, model);
+    strcpy((char *)b + s, serial);
+    return end;
+}
+
+static uint8_t layout[sizeof(DRIVE_LAYOUT_INFORMATION_EX) + 16 * sizeof(PARTITION_INFORMATION_EX)];
+#define L ((DRIVE_LAYOUT_INFORMATION_EX *)layout)
+
+static size_t gpt(void) {
+    memset(layout, 0, sizeof layout);
+    L->PartitionStyle = PARTITION_STYLE_GPT;
+    L->PartitionCount = 2;
+    L->Gpt.DiskId = guid(G_DISK);
+    L->Gpt.StartingUsableOffset.QuadPart = 17408;
+    L->Gpt.UsableLength.QuadPart = (LONGLONG)(4 * GIB - 2 * 17408);
+    L->Gpt.MaxPartitionCount = 128;
+    for (int i = 0; i < 2; i++) {
+        PARTITION_INFORMATION_EX *p = &L->PartitionEntry[i];
+        p->PartitionStyle = PARTITION_STYLE_GPT;
+        p->PartitionNumber = (DWORD)i + 1;
+        p->StartingOffset.QuadPart = (LONGLONG)(i ? 2 * GIB : MIB);
+        p->PartitionLength.QuadPart = (LONGLONG)GIB;
+        p->Gpt.PartitionType = guid(G_DATA);
+        p->Gpt.PartitionId = guid(i ? G_PART2 : G_PART1);
+    }
+    return sizeof(DRIVE_LAYOUT_INFORMATION_EX) + sizeof(PARTITION_INFORMATION_EX);
+}
+
+static size_t mbr(void) {
+    memset(layout, 0, sizeof layout);
+    L->PartitionStyle = PARTITION_STYLE_MBR;
+    L->PartitionCount = 4;
+    L->Mbr.Signature = 0x1234ABCD;
+    PARTITION_INFORMATION_EX *p = &L->PartitionEntry[0];
+    p->PartitionNumber = 1;
+    p->StartingOffset.QuadPart = (LONGLONG)MIB;
+    p->PartitionLength.QuadPart = (LONGLONG)GIB;
+    p->Mbr.PartitionType = 7;
+    return offsetof(DRIVE_LAYOUT_INFORMATION_EX, PartitionEntry) + 4 * sizeof(PARTITION_INFORMATION_EX);
+}
+
+static bool make_id(WdId *id, size_t len) {
+    uint8_t d[256];
+    size_t n = descriptor(d, "Test Disk", " SN1 ");
+    return wd_id_from(907, 4 * GIB, 512, d, n, layout, len, id);
+}
+
+TEST(identity) {
+    static WdId a, b;
+    CHECK(make_id(&a, gpt()));
+    CHECK(a.style == DISK_GPT && a.n == 2 && !strcmp(a.serial, "SN1") && !strcmp(a.model, "Test Disk") && !strcmp(a.guid, G_DISK));
+    b = a;
+    CHECK(!wd_id_diff(&a, &b));
+    b.number = 908;                                  /* Windows can give a disk another number: it is not the identity */
+    CHECK(!wd_id_diff(&a, &b));
+#define DIFF(change, name) do { b = a; change; const char *d_ = wd_id_diff(&a, &b); CHECK(d_ && !strcmp(d_, name)); } while (0)
+    DIFF(strcpy(b.serial, "SN2"), "serial number");
+    DIFF(strcpy(b.model, "Other"), "model");
+    DIFF(b.size += 512, "size");
+    DIFF(b.sector = 4096, "sector size");
+    DIFF(strcpy(b.path, "\\\\?\\usb#2"), "place of the device");
+    DIFF(b.style = DISK_MBR, "partition style");
+    DIFF(b.guid[0] = '2', "disk GUID");
+    DIFF(b.signature = 1, "disk signature");
+    DIFF(b.n = 1, "number of partitions");
+    DIFF(b.e[1].start += 512, "partition table");
+    DIFF(b.e[1].length += 512, "partition table");
+    DIFF(b.e[1].number = 5, "partition table");
+    DIFF(b.e[1].id[0] ^= 1, "partition table");
+    DIFF(b.e[1].type[0] ^= 1, "partition table");
+
+    WdDiskRef r = { .number = 907, .size = 4 * GIB, .style = DISK_GPT, .serial = "SN1", .model = "Test Disk", .guid = G_DISK };
+    CHECK(!wd_id_diff_ref(&a, &r));
+    WdDiskRef q = r; q.number = 1; CHECK(wd_id_diff_ref(&a, &q));
+    q = r; q.serial[0] = 0; CHECK(wd_id_diff_ref(&a, &q));
+    q = r; q.model[0] = 'x'; CHECK(wd_id_diff_ref(&a, &q));
+    q = r; q.size--; CHECK(wd_id_diff_ref(&a, &q));
+    q = r; q.guid[0] = 0; CHECK(wd_id_diff_ref(&a, &q));
+    q = r; q.style = DISK_MBR; CHECK(wd_id_diff_ref(&a, &q));
+
+    WdPartRef p = { 2, 2 * GIB, GIB, G_PART2 };
+    CHECK(wd_id_part(&a, &p) == &a.e[1]);
+    WdPartRef o = p; o.number = 1; CHECK(!wd_id_part(&a, &o));
+    o = p; o.start += 512; CHECK(!wd_id_part(&a, &o));
+    o = p; o.length -= 512; CHECK(!wd_id_part(&a, &o));
+    o = p; strcpy(o.guid, G_PART1); CHECK(!wd_id_part(&a, &o));
+    o = p; o.guid[0] = 0; CHECK(!wd_id_part(&a, &o));
+
+    char text[1000];
+    CHECK(wd_expect(&a, text, sizeof text));
+    CHECK(!strcmp(text, "v2:4294967296:534e31:" G_DISK ":1,1048576,1073741824," G_PART1 ";2,2147483648,1073741824," G_PART2));
+    CHECK(!wd_expect(&a, text, 60));
+    CHECK(make_id(&a, mbr()) && a.style == DISK_MBR && a.signature == 0x1234ABCD && a.n == 1 && a.e[0].type[0] == 7);
+    CHECK(wd_expect(&a, text, sizeof text) && !strcmp(text, "v2:4294967296:534e31:-:1,1048576,1073741824,-"));
+    WdPartRef m = { 1, MIB, GIB, "" };
+    CHECK(wd_id_part(&a, &m) != NULL);
+    memset(layout, 0, sizeof layout);
+    L->PartitionStyle = PARTITION_STYLE_RAW;
+    CHECK(make_id(&a, sizeof(DRIVE_LAYOUT_INFORMATION_EX)) && a.style == DISK_BLANK && a.n == 0);
+    CHECK(wd_expect(&a, text, sizeof text) && !strcmp(text, "v2:4294967296:534e31:-:-"));
+    CHECK(!make_id(&a, 10));
+    gpt();
+    CHECK(!make_id(&a, 60));                         /* fewer bytes than its count of partitions */
+}
+
+/* ---- command lines ------------------------------------------------------------------------------------------------ */
+
+static char last_cmd[40000];
+static const char *command(const char *line, bool apply, const WdId *id, const WdId *target, bool system, bool alloc_journal, bool used) {
+    static const WdPaths paths = { L"C:\\Program Files\\Conqueror\\partmove.exe", L"C:\\PD\\disks\\partmove.journal", L"C:\\PD\\disks\\engine.log" };
+    WdReq r;
+    last_cmd[0] = 0;
+    if (!req_ok(line, &r)) return "";
+    wchar_t *w = wd_command(&r, &paths, apply, id, target, system, alloc_journal, used);
+    if (!w) return "";
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, last_cmd, sizeof last_cmd, NULL, NULL);
+    free(w);
+    return last_cmd;
+}
+
+#define EXE "\"C:\\Program Files\\Conqueror\\partmove.exe\" "
+#define EXPECT "v2:4294967296:534e31:" G_DISK ":1,1048576,1073741824," G_PART1 ";2,2147483648,1073741824," G_PART2
+#define APPLY " --apply --yes --stdin-stop --log C:\\PD\\disks\\engine.log --expect-device " EXPECT
+#define JOURNAL " --journal C:\\PD\\disks\\partmove.journal"
+
+TEST(command_lines) {
+    static WdId id, target;
+    CHECK(make_id(&id, gpt()));
+    target = id;
+    target.number = 908;
+    target.n = 0;
+    strcpy(target.serial, "SN2");
+    const char *format = PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"a b\\\\\",\"full\":false}");
+    CHECK(!strcmp(command(format, false, &id, NULL, false, false, false), EXE "format 907 2 --fs NTFS --label \"a b\\\\\" --json"));
+    CHECK(!strcmp(command(format, true, &id, NULL, false, false, false), EXE "format 907 2 --fs NTFS --label \"a b\\\\\" --json" APPLY));
+    CHECK(strstr(command(PLAN("format", "," PART ",\"args\":{\"fs\":\"exFAT\",\"label\":\"x\\\" --force-system\",\"full\":true}"), true, &id, NULL, false, false, false),
+                 "--label \"x\\\" --force-system\" --full --json"));                  /* it stays one argument */
+    CHECK(!strcmp(command(PLAN("create", ",\"args\":{\"offset\":2097152,\"size\":10485760,\"fs\":\"FAT32\",\"label\":\"\",\"letter\":\"none\"}"), true, &id, NULL, false, false, false),
+                  EXE "create 907 --size 10485760 --offset 2097152 --fs FAT32 --no-letter --json" APPLY));
+    CHECK(strstr(command(PLAN("create", ",\"args\":{\"offset\":2097152,\"size\":10485760,\"fs\":\"FAT32\",\"label\":\"\",\"letter\":\"K\"}"), false, &id, NULL, false, false, false), " --letter K --json"));
+    CHECK(!strcmp(command(PLAN("delete", "," PART ",\"args\":{}"), true, &id, NULL, false, false, false), EXE "delete 907 2 --json" APPLY));
+    CHECK(!strcmp(command(PLAN("resize", "," PART ",\"args\":{}"), false, &id, NULL, false, false, false), EXE "resize 907 2 --by 0 --json"));
+    CHECK(!command(PLAN("resize", "," PART ",\"args\":{}"), true, &id, NULL, false, false, false)[0]);      /* a range never applies */
+    CHECK(!strcmp(command(PLAN("resize", "," PART ",\"args\":{\"size\":536870912}"), true, &id, NULL, false, false, false), EXE "resize 907 2 --size 536870912 --json" APPLY));
+    const char *allocate = PLAN("allocate", "," PART ",\"args\":{\"from\":3,\"size\":1048576}");
+    CHECK(!strcmp(command(allocate, true, &id, NULL, false, false, false), EXE "allocate 907 --from 3 --to 2 --size 1048576 --json" JOURNAL APPLY));
+    CHECK(!strcmp(command(allocate, true, &id, NULL, true, false, false), EXE "allocate 907 --from 3 --to 2 --size 1048576 --json" JOURNAL " --allow-system-disk" APPLY));
+    CHECK(!strcmp(command(PLAN("backup", "," PART ",\"args\":{\"file\":\"D:\\\\a b.pmimg\"}"), true, &id, NULL, true, false, false), EXE "backup 907 2 --to \"D:\\a b.pmimg\" --json" APPLY));
+    CHECK(!strcmp(command(PLAN("restore", ",\"args\":{\"file\":\"D:\\\\a.pmimg\",\"offset\":1048576}"), true, &id, NULL, false, false, false), EXE "restore D:\\a.pmimg 907 --new --offset 1048576 --json" APPLY));
+    CHECK(!strcmp(command(PLAN("restore", "," PART ",\"args\":{\"file\":\"D:\\\\a.pmimg\",\"offset\":1048576}"), true, &id, NULL, false, false, false), EXE "restore D:\\a.pmimg 907 --part 2 --json" APPLY));
+    CHECK(!strcmp(command(PLAN("resume", ",\"args\":{}"), true, &id, NULL, false, true, false), EXE "resume --json" JOURNAL APPLY));
+    CHECK(strstr(command(PLAN("resume", ",\"args\":{}"), true, &id, NULL, true, true, false), "--allow-system-disk"));
+    CHECK(!strstr(command(PLAN("resume", ",\"args\":{}"), true, &id, NULL, true, false, false), "--allow-system-disk"));
+    const char *clone = PLAN("clone", ",\"args\":{\"target\":" TARGET ",\"grow\":true}");
+    CHECK(!strcmp(command(clone, false, &id, &target, false, false, true), EXE "clone 907 908 --grow-c --plan-used-target --json"));
+    CHECK(!strcmp(command(clone, true, &id, &target, false, false, true), EXE "clone 907 908 --grow-c --json --apply --yes --stdin-stop --log C:\\PD\\disks\\engine.log"
+                  " --expect-device v2:4294967296:534e32:" G_DISK ":- --expect-source " EXPECT));
+    CHECK(!command(clone, true, &id, NULL, false, false, false)[0]);
+    /* the engine never gets label, letter and setup */
+    CHECK(!command(PLAN("label", "," PART ",\"args\":{\"label\":\"x\"}"), true, &id, NULL, false, false, false)[0]);
+    CHECK(!command(PLAN("setup", ",\"args\":{\"style\":\"gpt\",\"fs\":\"NTFS\",\"label\":\"\"}"), true, &id, NULL, false, false, false)[0]);
+
+    /* a system disk gets the switch only for allocate, and no request gets --force-system */
+    static const char *const all[] = {
+        PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"\",\"full\":false}"), PLAN("delete", "," PART ",\"args\":{}"),
+        PLAN("create", ",\"args\":{\"offset\":2097152,\"size\":10485760,\"fs\":\"FAT32\",\"label\":\"\",\"letter\":\"K\"}"),
+        PLAN("resize", "," PART ",\"args\":{\"size\":536870912}"), PLAN("backup", "," PART ",\"args\":{\"file\":\"D:\\\\a\"}"),
+        PLAN("restore", ",\"args\":{\"file\":\"D:\\\\a\",\"offset\":1048576}"), PLAN("clone", ",\"args\":{\"target\":" TARGET ",\"grow\":false}") };
+    for (int i = 0; i < 7; i++)
+        for (int apply = 0; apply < 2; apply++) {
+            const char *c = command(all[i], apply != 0, &id, &target, true, true, true);
+            CHECK(c[0] && !strstr(c, "--allow-system-disk") && !strstr(c, "force"));
+            CHECK((strstr(c, "--expect-device v2:") != NULL) == (apply != 0) && (strstr(c, "--apply") != NULL) == (apply != 0));
+        }
+}
+
+/* ---- the lines of the engine -------------------------------------------------------------------------------------- */
+
+#define E_TARGET(serial, size, start) "{\"number\":907,\"model\":\"Test Disk\",\"serial\":\"" serial "\",\"bus\":\"USB\",\"size\":" size ",\"disk_guid\":\"" G_DISK "\"," \
+    "\"system\":false,\"removable\":true,\"style\":\"GPT\",\"parts\":[{\"number\":1,\"start\":" start ",\"length\":1073741824,\"kind\":\"data\",\"id\":\"" G_PART1 "\",\"mount\":\"E:\"}," \
+    "{\"number\":2,\"start\":2147483648,\"length\":1073741824,\"kind\":\"data\",\"id\":\"" G_PART2 "\",\"mount\":\"\"}]}"
+#define E_SAME E_TARGET("SN1", "4294967296", "1048576")
+#define PART1 "\"part\":{\"number\":1,\"start\":1048576,\"length\":1073741824,\"guid\":\"" G_PART1 "\"}"
+#define E_FORMAT(target) "{\"event\":\"plan\",\"op\":\"format\",\"disk\":907,\"partition\":1,\"part_id\":\"" G_PART1 "\",\"kind\":\"basic\",\"start\":1048576,\"length\":1073741824,\"fs\":\"NTFS\"," \
+    "\"label\":null,\"quick\":true,\"checks\":[{\"id\":\"bitlocker\",\"status\":\"ok\",\"name\":\"BitLocker\",\"detail\":\"off\",\"fix\":\"\"}," \
+    "{\"id\":\"open\",\"status\":\"warn\",\"name\":\"n\",\"detail\":\"d \\\"q\\\"\",\"fix\":\"close it\",\"action\":null}],\"apply\":false,\"target\":" target "}"
+
+static WdRun run_of(const char *request, const char *const *lines, bool dry) {
+    static WdReq r;
+    static WdId id;
+    static WdRun run;
+    make_id(&id, gpt());
+    memset(&run, 0, sizeof run);
+    CHECK(req_ok(request, &r));
+    run.op = r.op;
+    run.id = r.id;
+    run.dry = dry;
+    run.req = &r;
+    run.disk = run.target = &id;
+    for (int i = 0; lines[i]; i++) {
+        WdBuf b = { 0 };
+        wd_run_line(&run, lines[i], &b);
+        wd_buf_free(&b);
+    }
+    return run;
+}
+#define LINES(...) (const char *const[]) { __VA_ARGS__, NULL }
+
+TEST(engine_plans) {
+    const char *format = PLAN("format", "," PART1 ",\"args\":{\"fs\":\"NTFS\",\"label\":\"\",\"full\":false}");
+    WdRun r = run_of(format, LINES(E_FORMAT(E_SAME), "{\"event\":\"dry_run\"}"), true);
+    CHECK(r.has_plan && r.has_dry_run && !r.error.code && r.checks.count == 2 && !r.checks.failed && r.n_steps == 1);
+    CHECK(!strcmp(r.checks.json.s, "{\"id\":\"bitlocker\",\"status\":\"ok\",\"detail\":\"off\",\"fix\":null},"
+                                   "{\"id\":\"open\",\"status\":\"warn\",\"detail\":\"d \\\"q\\\"\",\"fix\":\"close it\"}"));
+    CHECK(!strcmp(r.steps.s, "{\"n\":1,\"kind\":\"format\",\"partition\":1,\"from\":1048576,\"to\":1048576,\"length\":1073741824}"));
+    wd_run_free(&r);
+    /* the plan of the engine for a disk or partition that is not the one of the request */
+#define OTHER(target, want) do { r = run_of(format, LINES(E_FORMAT(target)), true); CHECK(r.error.code && !strcmp(r.error.code, want)); wd_run_free(&r); } while (0)
+    OTHER(E_TARGET("SN9", "4294967296", "1048576"), "identity");
+    OTHER(E_TARGET("SN1", "4294967297", "1048576"), "identity");
+    OTHER(E_TARGET("SN1", "4294967296", "1048577"), "identity");
+    OTHER("null", "identity");
+    r = run_of(PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"\",\"full\":false}"), LINES(E_FORMAT(E_SAME)), true);
+    CHECK(r.error.code && !strcmp(r.error.code, "engine"));
+    wd_run_free(&r);
+    r = run_of(PLAN("delete", "," PART1 ",\"args\":{}"), LINES(E_FORMAT(E_SAME)), true);
+    CHECK(r.error.code != NULL);
+    wd_run_free(&r);
+    r = run_of(format, LINES(E_FORMAT(E_SAME), E_FORMAT(E_SAME)), true);
+    CHECK(r.error.code != NULL);
+    wd_run_free(&r);
+    r = run_of(format, LINES("{\"event\":\"error\",\"message\":\"pre-check failed: x\"}"), true);
+    CHECK(!r.has_plan && !strcmp(r.error.code, "check") && !strcmp(r.error.text, "pre-check failed: x"));
+    wd_run_free(&r);
+    /* a check that this version does not know, with a status that it does not know, stops the plan */
+    r = run_of(format, LINES("{\"event\":\"plan\",\"op\":\"format\",\"partition\":1,\"part_id\":\"" G_PART1 "\",\"start\":1048576,\"length\":1073741824,"
+                             "\"checks\":[{\"id\":\"new\",\"status\":\"maybe\",\"detail\":\"?\"}],\"target\":" E_SAME "}"), true);
+    CHECK(!r.error.code && r.checks.failed);
+    wd_run_free(&r);
+
+    r = run_of(PLAN("allocate", "," PART1 ",\"args\":{\"from\":2,\"size\":1048576}"),
+               LINES("{\"event\":\"plan\",\"disk\":907,\"from\":2,\"to\":1,\"size\":1048576,\"free\":0,\"steps\":["
+                     "{\"n\":1,\"kind\":\"shrink\",\"partition\":2,\"from_length\":1073741824,\"new_length\":1072693248},"
+                     "{\"n\":2,\"kind\":\"move\",\"partition\":2,\"type\":\"x\",\"kind_name\":\"basic\",\"from\":2147483648,\"to\":2148532224,\"length\":1072693248},"
+                     "{\"n\":3,\"kind\":\"extend\",\"partition\":1,\"from_length\":1073741824,\"new_length\":1074790400}],\"checks\":[],\"moves\":[2],\"max_size\":900000000,"
+                     "\"target\":" E_SAME ",\"apply\":false}", "{\"event\":\"dry_run\"}"), true);
+    CHECK(!r.error.code && r.n_steps == 3 && r.max == 900000000);
+    CHECK(strstr(r.steps.s, "\"kind\":\"shrink\",\"partition\":2,\"from\":1073741824,\"to\":1072693248,\"length\":1048576}"));
+    CHECK(strstr(r.steps.s, "\"kind\":\"move\",\"partition\":2,\"from\":2147483648,\"to\":2148532224,\"length\":1072693248}"));
+    wd_run_free(&r);
+    r = run_of(PLAN("allocate", "," PART1 ",\"args\":{\"from\":2,\"size\":2097152}"),
+               LINES("{\"event\":\"plan\",\"from\":2,\"to\":1,\"size\":1048576,\"steps\":[],\"checks\":[],\"target\":" E_SAME "}"), true);
+    CHECK(r.error.code != NULL);                     /* another size than the user confirmed */
+    wd_run_free(&r);
+#define E_RESIZE(len) "{\"event\":\"plan\",\"op\":\"resize\",\"partition\":1,\"part_id\":\"" G_PART1 "\",\"start\":1048576,\"length\":1073741824,\"new_length\":" len \
+    ",\"min_length\":104857600,\"max_length\":2146435072,\"checks\":[],\"target\":" E_SAME "}"
+    r = run_of(PLAN("resize", "," PART1 ",\"args\":{}"), LINES(E_RESIZE("1073741824")), true);
+    CHECK(!r.error.code && r.min == 104857600 && r.max == 2146435072 && r.n_steps == 0);
+    wd_run_free(&r);
+    r = run_of(PLAN("resize", "," PART1 ",\"args\":{\"size\":536870912}"), LINES(E_RESIZE("536870912")), true);
+    CHECK(!r.error.code && r.n_steps == 1);
+    wd_run_free(&r);
+    r = run_of(PLAN("resize", "," PART1 ",\"args\":{\"size\":536870912}"), LINES(E_RESIZE("536870400")), true);
+    CHECK(r.error.code != NULL);
+    wd_run_free(&r);
+    const char *create = PLAN("create", ",\"args\":{\"offset\":3221225472,\"size\":104857600,\"fs\":\"NTFS\",\"label\":\"\",\"letter\":\"auto\"}");
+#define E_CREATE(start, len) "{\"event\":\"plan\",\"op\":\"create\",\"partition\":3,\"start\":" start ",\"length\":" len ",\"checks\":[],\"target\":" E_SAME "}"
+    r = run_of(create, LINES(E_CREATE("3221225472", "104857600")), true); CHECK(!r.error.code); wd_run_free(&r);
+    r = run_of(create, LINES(E_CREATE("3220176896", "104857600")), true); CHECK(r.error.code != NULL); wd_run_free(&r);
+    r = run_of(create, LINES(E_CREATE("3221225472", "104858112")), true); CHECK(r.error.code != NULL); wd_run_free(&r);
+}
+
+static char sent[4000];
+static const char *line_of(WdRun *r, const char *line) {
+    WdBuf b = { 0 };
+    sent[0] = 0;
+    if (wd_run_line(r, line, &b)) snprintf(sent, sizeof sent, "%s", b.s);
+    wd_buf_free(&b);
+    JsonNode *o = sent[0] ? json_parse(sent, strlen(sent)) : NULL;
+    CHECK(!sent[0] || o);
+    json_free(o);
+    return sent;
+}
+static const char *end_of(WdRun *r, uint32_t code) {
+    WdBuf b = { 0 };
+    wd_run_end(r, code, &b);
+    snprintf(sent, sizeof sent, "%s", b.s ? b.s : "");
+    wd_buf_free(&b);
+    return sent;
+}
+
+TEST(engine_jobs) {
+    WdRun r = { .op = DISK_OP_ALLOCATE, .id = 5 };
+    CHECK(!line_of(&r, "{\"event\":\"plan\"}")[0]);
+    CHECK(!line_of(&r, "{\"event\":\"step\",\"n\":2,\"of\":3,\"kind\":\"move\",\"partition\":4,\"state\":\"start\"}")[0]);
+    CHECK(!strcmp(line_of(&r, "{\"event\":\"progress\",\"step\":2,\"done\":5,\"total\":10,\"overall_done\":25,\"overall_total\":40,\"rate\":7}"),
+                  "{\"event\":\"progress\",\"id\":5,\"phase\":\"copy\",\"step\":2,\"steps\":3,\"done\":25,\"total\":40,\"rate\":7}"));
+    CHECK(!strcmp(line_of(&r, "{\"event\":\"warning\",\"message\":\"a \\\\ b\"}"), "{\"event\":\"warning\",\"id\":5,\"message\":\"a \\\\ b\"}"));
+    CHECK(!line_of(&r, "{\"event\":\"vss\"}")[0]);
+    CHECK(!line_of(&r, "text of a program")[0]);
+    CHECK(!line_of(&r, "{\"event\":\"done\",\"seconds\":12}")[0]);        /* it waits for the end of the process */
+    CHECK(!strcmp(end_of(&r, 0), "{\"event\":\"done\",\"id\":5,\"seconds\":12}"));
+    CHECK(strstr(end_of(&r, 1), "\"event\":\"error\""));
+    r = (WdRun) { .op = DISK_OP_FORMAT, .id = 5 };
+    CHECK(strstr(line_of(&r, "{\"event\":\"progress\",\"phase\":\"format\",\"done\":50,\"total\":100}"), "\"phase\":\"format\",\"step\":1,\"steps\":1,\"done\":50,\"total\":100,\"rate\":0}"));
+    CHECK(strstr(end_of(&r, 0), "\"code\":\"engine\""));                  /* exit 0 without a result is no success */
+    r = (WdRun) { .op = DISK_OP_ALLOCATE, .id = 5 };
+    line_of(&r, "{\"event\":\"stopped\",\"resumable\":true}");
+    CHECK(!strcmp(end_of(&r, 98), "{\"event\":\"stopped\",\"id\":5,\"resumable\":true}"));
+    r = (WdRun) { .op = DISK_OP_ALLOCATE, .id = 5 };
+    line_of(&r, "{\"event\":\"error\",\"message\":\"target disk serial changed since the plan; re-run the dry run\"}");
+    CHECK(!strcmp(end_of(&r, 1), "{\"event\":\"error\",\"id\":5,\"code\":\"identity\",\"message\":\"target disk serial changed since the plan; re-run the dry run\"}"));
+    line_of(&r, "{\"event\":\"done\",\"seconds\":1}");
+    CHECK(strstr(end_of(&r, 0), "\"event\":\"error\""));                  /* an error is never a success */
+
+    CHECK(!strcmp(wd_code_of("journal C:\\x exists: an earlier operation is unfinished"), "busy"));
+    CHECK(!strcmp(wd_code_of("cannot lock \\\\.\\HarddiskVolume4 (files open? pagefile?): x (Win32 error 5)"), "locked"));
+    CHECK(!strcmp(wd_code_of("open disk failed (Win32 error 5)"), "denied"));
+    CHECK(!strcmp(wd_code_of("read failed (Win32 error 23)"), "io"));
+    CHECK(!strcmp(wd_code_of("something"), "engine"));
+}
+
+/* ---- journal, tables, health ---------------------------------------------------------------------------------------- */
+
+TEST(journals) {
+    WdJournal j;
+    const char *move = "disk=5\ndisk_guid=" G_DISK "\npart_id=" G_PART1 "\nold_start=1\nnew_start=2\nlength=1000\nchunk=1\nphase=copy\ndone=250\n";
+    CHECK(wd_journal_parse(move, &j) && j.kind == WD_JOURNAL_MOVE && j.disk == 5 && j.done == 250 && j.total == 1000 && !strcmp(j.guid, G_DISK));
+    const char *alloc = "kind=alloc\r\ndisk=5\r\ndisk_guid=" G_DISK "\r\nsize=1\r\ndone=1\r\nsteps=3\r\ns0=x\r\n";
+    CHECK(wd_journal_parse(alloc, &j) && j.kind == WD_JOURNAL_ALLOC && j.done == 1 && j.total == 3);
+    CHECK(wd_journal_parse("kind=merge\ndisk=5\ndisk_guid=" G_DISK "\ndone=1\n", &j) && j.kind == WD_JOURNAL_OTHER);
+    CHECK(!wd_journal_parse("", &j) && !wd_journal_parse("disk=5\n", &j) && !wd_journal_parse("disk=-5\ndisk_guid=" G_DISK "\ndone=0\nlength=1\n", &j));
+    char *t = wd_journal_renumber(move, 12);
+    CHECK(t && !strncmp(t, "disk=12\ndisk_guid=", 18) && !strcmp(t + 7, move + 6));
+    free(t);
+    t = wd_journal_renumber(alloc, 0);
+    CHECK(t && !strncmp(t, "kind=alloc\r\ndisk=0\r\ndisk_guid=", 30) && strlen(t) == strlen(alloc));
+    free(t);
+    CHECK(!wd_journal_renumber("x", 1));
+}
+
+TEST(mbr_tables) {
+    WdErr e = { 0 };
+    size_t n = mbr();
+    CHECK(wd_mbr_add(layout, n, 4 * GIB, 512, 2 * GIB, GIB, 0x0C, &e));
+    const PARTITION_INFORMATION_EX *p = &L->PartitionEntry[1];
+    CHECK(p->Mbr.PartitionType == 0x0C && p->StartingOffset.QuadPart == (LONGLONG)(2 * GIB) && p->PartitionLength.QuadPart == (LONGLONG)GIB && p->RewritePartition);
+    CHECK(p->Mbr.HiddenSectors == 2 * GIB / 512 && !p->Mbr.BootIndicator && !L->PartitionEntry[0].RewritePartition && L->Mbr.Signature == 0x1234ABCD);
+    CHECK(!wd_mbr_add(layout, n, 4 * GIB, 512, 2 * GIB + 512 * MIB, GIB, 7, &e) && !strcmp(e.code, "check"));     /* over the new one */
+    CHECK(!wd_mbr_add(layout, n, 4 * GIB, 512, 512, GIB, 7, &e));                /* over the table */
+    CHECK(!wd_mbr_add(layout, n, 4 * GIB, 512, 3 * GIB, 2 * GIB, 7, &e));        /* after the end */
+    CHECK(!wd_mbr_add(layout, n, 4 * GIB, 512, 3 * GIB + 100, 100 * MIB, 7, &e));
+    CHECK(!wd_mbr_add(layout, n, 4096 * GIB, 512, 2048 * GIB, GIB, 7, &e));      /* after 2 TB */
+    CHECK(wd_mbr_add(layout, n, 4 * GIB, 512, 3 * GIB, 100 * MIB, 7, &e) && wd_mbr_add(layout, n, 4 * GIB, 512, 3 * GIB + 100 * MIB, 100 * MIB, 7, &e));
+    CHECK(!wd_mbr_add(layout, n, 4 * GIB, 512, 3 * GIB + 200 * MIB, 100 * MIB, 7, &e) && strstr(e.text, "four"));
+
+    n = mbr();
+    WdPartRef r = { 1, MIB, GIB, "" }, o = r;
+    o.start += 512;
+    CHECK(!wd_mbr_remove(layout, n, &o, &e) && !strcmp(e.code, "identity") && L->PartitionEntry[0].Mbr.PartitionType == 7);
+    CHECK(wd_mbr_remove(layout, n, &r, &e) && !L->PartitionEntry[0].Mbr.PartitionType && L->PartitionEntry[0].RewritePartition && !L->PartitionEntry[1].RewritePartition);
+    /* an extended partition with a logical one */
+    n = mbr();
+    L->PartitionCount = 8;
+    n += 4 * sizeof(PARTITION_INFORMATION_EX);
+    PARTITION_INFORMATION_EX *x = &L->PartitionEntry[1];
+    x->Mbr.PartitionType = 0x0F;
+    x->StartingOffset.QuadPart = (LONGLONG)(2 * GIB);
+    x->PartitionLength.QuadPart = (LONGLONG)GIB;
+    x = &L->PartitionEntry[4];
+    x->PartitionNumber = 2;
+    x->Mbr.PartitionType = 7;
+    x->StartingOffset.QuadPart = (LONGLONG)(2 * GIB + MIB);
+    x->PartitionLength.QuadPart = (LONGLONG)(100 * MIB);
+    WdPartRef logical = { 2, 2 * GIB + MIB, 100 * MIB, "" };
+    CHECK(!wd_mbr_remove(layout, n, &logical, &e) && !strcmp(e.code, "unsupported"));
+    CHECK(!wd_mbr_add(layout, n, 4 * GIB, 512, 2 * GIB + 500 * MIB, 100 * MIB, 7, &e));    /* inside the extended partition */
+    CHECK(wd_mbr_add(layout, n, 4 * GIB, 512, 3 * GIB, 100 * MIB, 7, &e) && L->PartitionEntry[2].RewritePartition);
+    gpt();
+    CHECK(!wd_mbr_add(layout, sizeof layout, 4 * GIB, 512, 3 * GIB, 100 * MIB, 7, &e));   /* never on a GPT table */
+    CHECK(!wd_mbr_remove(layout, 20, &r, &e));
+}
+
+static void attribute(uint8_t *b, int slot, int id, int flags, int value, uint64_t raw) {
+    uint8_t *p = b + 2 + slot * 12;
+    p[0] = (uint8_t)id;
+    p[1] = (uint8_t)flags;
+    p[3] = p[4] = (uint8_t)value;
+    for (int i = 0; i < 6; i++) p[5 + i] = (uint8_t)(raw >> (8 * i));
+}
+static void sum(uint8_t *b) {
+    uint8_t s = 0;
+    b[511] = 0;
+    for (int i = 0; i < 511; i++) s = (uint8_t)(s + b[i]);
+    b[511] = (uint8_t)(0 - s);
+}
+
+TEST(smart) {
+    uint8_t d[512] = { 0 }, t[512] = { 0 };
+    DiskHealth h;
+    CHECK(!wd_smart_parse(d, NULL, 0, false, &h));                       /* no attribute */
+    attribute(d, 0, 5, 1, 100, 0);
+    attribute(d, 1, 9, 0, 90, 12345 | 77ull << 32);
+    attribute(d, 2, 194, 0, 64, 36 | 20ull << 16 | 50ull << 32);
+    attribute(d, 3, 197, 0, 100, 0);
+    attribute(d, 4, 192, 0, 100, 17);
+    attribute(d, 5, 241, 0, 100, 2000000000);
+    CHECK(!wd_smart_parse(d, NULL, 0, false, &h));                       /* the sum is wrong */
+    sum(d);
+    CHECK(wd_smart_parse(d, NULL, 0, false, &h));
+    CHECK(h.level == DISK_HEALTH_GOOD && h.detailed && h.hours == 12345 && h.celsius == 36 && h.bad_sectors == 0 && h.unsafe_stops == 17 && h.wear_percent == -1);
+    CHECK(h.bytes_written == 2000000000ll * 512 && h.media_errors == -1 && !h.reason[0]);
+    attribute(d, 0, 5, 1, 90, 8);
+    sum(d);
+    CHECK(wd_smart_parse(d, NULL, 0, false, &h) && h.level == DISK_HEALTH_WATCH && h.bad_sectors == 8 && strstr(h.reason, "8"));
+    attribute(d, 3, 197, 0, 100, 3);
+    sum(d);
+    CHECK(wd_smart_parse(d, NULL, 0, false, &h) && h.bad_sectors == 11 && strstr(h.reason, "can't read 3"));
+    t[2] = 5; t[3] = 95;                                                 /* the limit of attribute 5 is 95, and its value is 90 */
+    sum(t);
+    CHECK(wd_smart_parse(d, t, 0, false, &h) && h.level == DISK_HEALTH_FAILING);
+    t[3] = 10; sum(t);
+    CHECK(wd_smart_parse(d, t, 0, false, &h) && h.level == DISK_HEALTH_WATCH);
+    CHECK(wd_smart_parse(d, t, 1, false, &h) && h.level == DISK_HEALTH_FAILING && strstr(h.reason, "fail soon"));
+    memset(d, 0, sizeof d);
+    attribute(d, 0, 177, 0, 93, 100);
+    attribute(d, 1, 241, 0, 99, 5000);
+    sum(d);
+    CHECK(wd_smart_parse(d, NULL, -1, true, &h) && h.wear_percent == 7 && h.bytes_written == -1 && h.bad_sectors == -1 && h.level == DISK_HEALTH_GOOD);
+    CHECK(wd_smart_parse(d, NULL, -1, false, &h) && h.wear_percent == -1);
+    attribute(d, 0, 177, 0, 5, 3000);
+    sum(d);
+    CHECK(wd_smart_parse(d, NULL, -1, true, &h) && h.wear_percent == 95 && h.level == DISK_HEALTH_WATCH);
+
+    WdBuf b = { 0 };
+    wd_health_line(&b, 9, &h);
+    CHECK(wd_buf_ok(&b) && strstr(b.s, "\"event\":\"health\",\"id\":9,\"level\":\"watch\",\"detailed\":true") && strstr(b.s, "\"celsius\":null") && strstr(b.s, "\"wear_percent\":95"));
+    JsonNode *o = b.s ? json_parse(b.s, b.n) : NULL;
+    CHECK(o != NULL);
+    json_free(o);
+    wd_buf_free(&b);
+}
+
+TEST(helper_words) {
+    ElevJob j = { .op = ELEV_DISKS, .target = L"\\\\.\\pipe\\ConquerorDisks-1" }, back;
+    wchar_t *cmd = elev_build(&j);
+    CHECK(cmd != NULL);
+    if (cmd) CHECK_WSTR(cmd, L"disks \\\\.\\pipe\\ConquerorDisks-1");
+    free(cmd);
+    const wchar_t *ok[] = { L"disks", L"\\\\.\\pipe\\x" }, *more[] = { L"disks", L"\\\\.\\pipe\\x", L"--", L"C:\\x" }, *none[] = { L"disks" };
+    CHECK(elev_parse(2, ok, &back) && back.op == ELEV_DISKS && back.count == 0);
+    elev_free(&back);
+    CHECK(!elev_parse(4, more, &back) && !elev_parse(1, none, &back));
+}
+
+/* ---- part 2: the helper as a normal process -------------------------------------------------------------------------- */
+
+static wchar_t dir[MAX_PATH * 2];
+
+static void put(const wchar_t *name, const char *text) {
+    wchar_t p[MAX_PATH * 2];
+    swprintf(p, MAX_PATH * 2, L"h\\%ls", name);
+    fx_file(p, text);
+}
+
+static char *text_file(const wchar_t *name) {
+    static char b[4][65536];
+    static int k;
+    char *t = b[k++ & 3];
+    wchar_t p[MAX_PATH * 3];
+    swprintf(p, MAX_PATH * 3, L"%ls\\%ls", dir, name);
+    FILE *f = _wfopen(p, L"rb");
+    size_t n = f ? fread(t, 1, 65535, f) : 0;
+    if (f) fclose(f);
+    t[n] = 0;
+    return t;
+}
+
+static void remove_file(const wchar_t *name) {
+    wchar_t p[MAX_PATH * 3];
+    swprintf(p, MAX_PATH * 3, L"%ls\\%ls", dir, name);
+    DeleteFileW(p);
+}
+
+#define F_PARTS "{\"number\":1,\"start\":1048576,\"length\":1073741824,\"guid\":\"" G_PART1 "\",\"type\":\"" G_DATA "\",\"fs\":\"NTFS\",\"mount\":\"E:\"}," \
+                "{\"number\":2,\"start\":2147483648,\"length\":1073741824,\"guid\":\"" G_PART2 "\",\"type\":\"" G_DATA "\",\"fs\":\"NTFS\",\"mount\":\"\"}"
+#define F_GPT(serial, system) "{\"number\":907,\"serial\":\"" serial "\",\"model\":\"Test Disk\",\"size\":4294967296,\"sector\":512,\"guid\":\"" G_DISK "\",\"style\":\"gpt\",\"bus\":\"usb\"," \
+                      "\"system\":" system ",\"parts\":[" F_PARTS "]}"
+#define F_USED "{\"number\":908,\"serial\":\"SN2\",\"model\":\"Test Disk\",\"size\":8589934592,\"sector\":512,\"guid\":\"99999999-2222-3333-4444-555555555555\",\"style\":\"gpt\",\"bus\":\"usb\"," \
+               "\"parts\":[{\"number\":1,\"start\":1048576,\"length\":1073741824,\"guid\":\"aaaaaaaa-0000-0000-0000-000000000009\",\"type\":\"" G_DATA "\",\"fs\":\"NTFS\"}]}"
+#define F_BLANK "{\"number\":909,\"serial\":\"\",\"model\":\"No Name\",\"size\":4294967296,\"sector\":512,\"style\":\"blank\",\"bus\":\"usb\"}"
+#define F_MBR(type) "{\"number\":910,\"serial\":\"SN4\",\"model\":\"Old Disk\",\"size\":4294967296,\"sector\":512,\"style\":\"mbr\",\"bus\":\"usb\"," \
+              "\"parts\":[{\"number\":1,\"start\":1048576,\"length\":1073741824,\"type\":\"" type "\",\"fs\":\"NTFS\",\"mount\":\"F:\"}]}"
+#define F_ALL "{\"disks\":[" F_GPT("SN1", "false") "," F_USED "," F_BLANK "," F_MBR("0x07") "]}"
+#define D_BLANK "\"disk\":{\"number\":909,\"serial\":\"\",\"model\":\"No Name\",\"size\":4294967296,\"guid\":null,\"style\":\"blank\"}"
+#define D_MBR "\"disk\":{\"number\":910,\"serial\":\"SN4\",\"model\":\"Old Disk\",\"size\":4294967296,\"guid\":null,\"style\":\"mbr\"}"
+#define P_MBR "\"part\":{\"number\":1,\"start\":1048576,\"length\":1073741824,\"guid\":null}"
+#define T_USED "{\"number\":908,\"serial\":\"SN2\",\"model\":\"Test Disk\",\"size\":8589934592,\"guid\":\"99999999-2222-3333-4444-555555555555\",\"style\":\"gpt\"}"
+#define REQ(id, op, disk, rest) "{\"v\":1,\"id\":" id ",\"req\":\"plan\",\"op\":\"" op "\"," disk rest "}"
+#define FORMAT(id) REQ(id, "format", DISK, "," PART1 ",\"args\":{\"fs\":\"NTFS\",\"label\":\"New\",\"full\":false}")
+
+static PlatDiskSession *s;
+static char got[70000];
+
+/* The next line with this id (0: any). */
+static const char *next(int id) {
+    char want[32];
+    snprintf(want, sizeof want, "\"id\":%d,", id);
+    for (uint64_t until = plat_ticks_ms() + 20000; plat_ticks_ms() < until;) {
+        int r = plat_disks_receive(s, got, sizeof got, 100);
+        if (r < 0) return "ended";
+        if (r > 0 && (!id || strstr(got, want))) return got;
+    }
+    return "nothing";
+}
+static bool has(const char *line, const char *what) {
+    bool ok = strstr(line, what) != NULL;
+    if (!ok) printf("  got: %s\n  want: %s\n", line, what);
+    return ok;
+}
+static const char *ask(const char *line, int id) { return plat_disks_send(s, line) ? next(id) : "not sent"; }
+
+static void fresh(void) {
+    put(L"disks.json", F_ALL);
+    put(L"plan.txt", E_FORMAT(E_SAME) "\n{\"event\":\"dry_run\"}\n");
+    put(L"apply.txt", "{\"event\":\"progress\",\"phase\":\"format\",\"done\":50,\"total\":100}\n{\"event\":\"done\",\"seconds\":3}\n");
+    remove_file(L"calls.log");
+    remove_file(L"disks.json.log");
+    remove_file(L"partmove.journal");
+}
+
+static bool begin(void) {
+    fresh();
+    uint32_t err = 0;
+    s = plat_disks_session(NULL, &err);
+    CHECK(s != NULL);
+    if (!s) { printf("  error %u\n", err); return false; }
+    const char *ready = next(0);
+    CHECK(has(ready, "{\"event\":\"ready\",\"v\":1,") && has(ready, "\"clone\"") && has(ready, "\"setup\""));
+    return true;
+}
+
+static void end(void) {
+    if (s) plat_disks_send(s, "{\"v\":1,\"id\":9999,\"req\":\"close\"}");
+    plat_disks_close(s);
+    s = NULL;
+}
+
+TEST(session_format) {
+    if (!begin()) return;
+    CHECK(has(ask(FORMAT("1"), 1), "{\"event\":\"plan\",\"id\":1,\"plan\":1,\"op\":\"format\",\"loses_data\":true,\"can_apply\":true,"));
+    CHECK(!strstr(text_file(L"calls.log"), "--apply"));
+    CHECK(has(ask("{\"v\":1,\"id\":2,\"req\":\"apply\",\"plan\":1}", 2), "\"event\":\"progress\"") && has(next(2), "{\"event\":\"done\",\"id\":2,\"seconds\":3}"));
+    const char *calls = text_file(L"calls.log");
+    CHECK(has(calls, "partmove.exe [format] [907] [1] [--fs] [NTFS] [--label] [New] [--json]\n"));
+    CHECK(has(calls, "[--apply] [--yes] [--stdin-stop]") && has(calls, "[--expect-device] [" EXPECT "]") && has(calls, "env lang=en root=yes leak=no") && !strstr(calls, "leak=yes"));
+    /* a plan works one time */
+    CHECK(has(ask("{\"v\":1,\"id\":3,\"req\":\"apply\",\"plan\":1}", 3), "\"code\":\"protocol\""));
+    /* only the newest plan works */
+    remove_file(L"calls.log");
+    CHECK(has(ask(FORMAT("4"), 4), "\"plan\":2,") && has(ask(FORMAT("5"), 5), "\"plan\":3,"));
+    CHECK(has(ask("{\"v\":1,\"id\":6,\"req\":\"apply\",\"plan\":2}", 6), "\"code\":\"protocol\""));
+    /* a plan that fails takes the plan before it away */
+    CHECK(has(ask(FORMAT("7"), 7), "\"plan\":4,"));
+    CHECK(has(ask(REQ("8", "format", "\"disk\":{\"number\":907,\"serial\":\"OTHER\",\"model\":\"Test Disk\",\"size\":4294967296,\"guid\":\"" G_DISK "\",\"style\":\"gpt\"}",
+                      "," PART1 ",\"args\":{\"fs\":\"NTFS\",\"label\":\"New\",\"full\":false}"), 8), "\"code\":\"identity\""));
+    CHECK(has(ask("{\"v\":1,\"id\":9,\"req\":\"apply\",\"plan\":4}", 9), "\"code\":\"protocol\""));
+    CHECK(has(ask("{\"v\":1,\"id\":10,\"req\":\"resume\",\"plan\":4}", 10), "\"code\":\"protocol\""));
+    CHECK(!strstr(text_file(L"calls.log"), "--apply"));
+    end();
+}
+
+/* The disk with the number of the plan is another disk at the apply: no write, and the engine gets no apply. */
+TEST(session_swapped) {
+    if (!begin()) return;
+    static const char *const other[] = {
+        "{\"disks\":[" F_GPT("SN9", "false") "]}", "{\"disks\":[" F_BLANK "]}", "{\"disks\":[" F_GPT("SN1", "true") "]}",
+        "{\"disks\":[{\"number\":907,\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":4294967296,\"sector\":512,\"guid\":\"" G_DISK "\",\"style\":\"gpt\",\"bus\":\"usb\",\"parts\":["
+            "{\"number\":1,\"start\":1048576,\"length\":1073741824,\"guid\":\"" G_PART1 "\",\"type\":\"" G_DATA "\",\"fs\":\"NTFS\"}]}]}",
+        "{\"disks\":[" F_GPT("SN1", "false") ",{\"number\":911,\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":4294967296,\"guid\":\"" G_DISK "\",\"style\":\"gpt\"}]}" };
+    for (int i = 0; i < 5; i++) {
+        char line[128], want[32];
+        put(L"disks.json", F_ALL);
+        CHECK(has(ask(FORMAT("1"), 1), "\"can_apply\":true"));
+        put(L"disks.json", other[i]);
+        snprintf(line, sizeof line, "{\"v\":1,\"id\":%d,\"req\":\"apply\",\"plan\":%d}", 20 + i, i + 1);
+        snprintf(want, sizeof want, "\"code\":\"%s\"", i == 2 ? "check" : "identity");
+        CHECK(has(ask(line, 20 + i), want));
+    }
+    /* the same for a write that this process does itself */
+    put(L"disks.json", F_ALL);
+    CHECK(has(ask(REQ("30", "delete", D_MBR, "," P_MBR ",\"args\":{}"), 30), "\"can_apply\":true"));
+    put(L"disks.json", "{\"disks\":[" F_MBR("0x0b") "]}");
+    CHECK(has(ask("{\"v\":1,\"id\":31,\"req\":\"apply\",\"plan\":6}", 31), "\"code\":\"identity\""));
+    CHECK(!strstr(text_file(L"calls.log"), "--apply") && !text_file(L"disks.json.log")[0]);
+    end();
+}
+
+TEST(session_rules) {
+    if (!begin()) return;
+    put(L"disks.json", "{\"disks\":[" F_GPT("SN1", "true") "," F_USED "]}");
+    static const char *const no[] = {
+        FORMAT("1"), REQ("1", "delete", DISK, "," PART1 ",\"args\":{}"), REQ("1", "setup", DISK, ",\"args\":{\"style\":\"gpt\",\"fs\":\"NTFS\",\"label\":\"\"}"),
+        REQ("1", "letter", DISK, "," PART1 ",\"args\":{\"letter\":\"K\"}"), REQ("1", "resize", DISK, "," PART1 ",\"args\":{}"),
+        REQ("1", "create", DISK, ",\"args\":{\"offset\":3221225472,\"size\":104857600,\"fs\":\"NTFS\",\"label\":\"\",\"letter\":\"auto\"}"),
+        REQ("1", "clone", "\"disk\":" T_USED, ",\"args\":{\"target\":{\"number\":907,\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":4294967296,\"guid\":\"" G_DISK "\",\"style\":\"gpt\"},\"grow\":false}") };
+    for (int i = 0; i < 7; i++) CHECK(has(ask(no[i], 1), "\"event\":\"error\",\"id\":1,\"code\":\"check\""));
+    CHECK(!text_file(L"calls.log")[0]);              /* the engine did not even start */
+    /* a name is permitted there, and an allocate gets its switch */
+    CHECK(has(ask(REQ("2", "label", DISK, "," PART1 ",\"args\":{\"label\":\"Win\"}"), 2), "\"can_apply\":true"));
+    put(L"plan.txt", "{\"event\":\"plan\",\"from\":2,\"to\":1,\"size\":1048576,\"steps\":[],\"checks\":[],\"target\":" E_SAME "}\n{\"event\":\"dry_run\"}\n");
+    CHECK(has(ask(REQ("3", "allocate", DISK, "," PART1 ",\"args\":{\"from\":2,\"size\":1048576}"), 3), "\"can_apply\":true") && has(text_file(L"calls.log"), "[--allow-system-disk]"));
+
+    fresh();
+    /* values that the shared model refuses, unknown lines, and requests in the wrong order */
+    CHECK(has(ask(REQ("4", "create", DISK, ",\"args\":{\"offset\":1048576,\"size\":104857600,\"fs\":\"NTFS\",\"label\":\"\",\"letter\":\"auto\"}"), 4), "\"code\":\"check\""));
+    CHECK(has(ask(REQ("5", "format", DISK, "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"\",\"full\":false}"), 5), "\"code\":\"identity\""));
+    CHECK(has(ask("hello", 0), "\"code\":\"protocol\""));
+    CHECK(has(ask("{\"v\":1,\"id\":6,\"req\":\"apply\",\"plan\":2}", 6), "\"code\":\"protocol\""));      /* taken away by the plans that failed */
+    CHECK(has(ask("{\"v\":1,\"id\":7,\"req\":\"status\"}", 7), "{\"event\":\"status\",\"id\":7,\"job\":null}"));
+    CHECK(has(ask("{\"v\":1,\"id\":8,\"req\":\"health\"," DISK "}", 8), "\"event\":\"health\",\"id\":8,\"level\":\"good\""));
+    /* the engine refuses, ends early, or makes a plan for another disk */
+    put(L"plan.txt", E_FORMAT(E_SAME) "\n{\"event\":\"error\",\"message\":\"no way\"}\n@exit 1\n");
+    CHECK(has(ask(FORMAT("9"), 9), "\"can_apply\":false") && has(got, "{\"id\":\"engine\",\"status\":\"fail\",\"detail\":\"no way\""));
+    CHECK(has(ask("{\"v\":1,\"id\":10,\"req\":\"apply\",\"plan\":3}", 10), "\"code\":\"check\""));
+    put(L"plan.txt", E_FORMAT(E_SAME) "\n@exit 5\n");
+    CHECK(has(ask(FORMAT("11"), 11), "\"can_apply\":false"));
+    put(L"plan.txt", "@exit 5\n");
+    CHECK(has(ask(FORMAT("12"), 12), "\"code\":\"engine\""));
+    put(L"plan.txt", E_FORMAT(E_TARGET("SN7", "4294967296", "1048576")) "\n{\"event\":\"dry_run\"}\n");
+    CHECK(has(ask(FORMAT("13"), 13), "\"code\":\"identity\""));
+    CHECK(!strstr(text_file(L"calls.log"), "--apply"));
+    end();
+}
+
+TEST(session_native) {
+    if (!begin()) return;
+    CHECK(has(ask(REQ("1", "setup", D_BLANK, ",\"args\":{\"style\":\"gpt\",\"fs\":\"exFAT\",\"label\":\"Stick\"}"), 1), "\"loses_data\":true,\"can_apply\":true") && has(got, "\"kind\":\"erase\""));
+    CHECK(has(ask("{\"v\":1,\"id\":2,\"req\":\"apply\",\"plan\":1}", 2), "\"event\":\"done\""));
+    CHECK(has(text_file(L"disks.json.log"), "erase 909 gpt\nsetup 909 exFAT Stick\n"));
+    CHECK(has(ask(REQ("3", "label", DISK, "," PART1 ",\"args\":{\"label\":\"Name\"}"), 3), "\"loses_data\":false,\"can_apply\":true"));
+    CHECK(has(ask("{\"v\":1,\"id\":4,\"req\":\"apply\",\"plan\":2}", 4), "\"event\":\"done\"") && has(text_file(L"disks.json.log"), "label 907 1 Name\n"));
+    CHECK(has(ask(REQ("5", "letter", DISK, "," PART1 ",\"args\":{\"letter\":\"C\"}"), 5), "\"can_apply\":false") && has(got, "\"id\":\"letter\",\"status\":\"fail\""));
+    CHECK(has(ask(REQ("6", "letter", DISK, "," PART1 ",\"args\":{\"letter\":null}"), 6), "\"can_apply\":true"));
+    CHECK(has(ask("{\"v\":1,\"id\":7,\"req\":\"apply\",\"plan\":4}", 7), "\"event\":\"done\"") && has(text_file(L"disks.json.log"), "letter 907 1 none\n"));
+    /* MBR: all through this process */
+    CHECK(has(ask(REQ("8", "format", D_MBR, "," P_MBR ",\"args\":{\"fs\":\"FAT32\",\"label\":\"OLD\",\"full\":false}"), 8), "\"can_apply\":true"));
+    CHECK(has(ask("{\"v\":1,\"id\":9,\"req\":\"apply\",\"plan\":5}", 9), "\"event\":\"progress\"") && has(next(9), "\"event\":\"done\""));
+    CHECK(has(ask(REQ("10", "create", D_MBR, ",\"args\":{\"offset\":2147483648,\"size\":104857600,\"fs\":\"NTFS\",\"label\":\"B\",\"letter\":\"none\"}"), 10), "\"can_apply\":true"));
+    CHECK(has(ask("{\"v\":1,\"id\":11,\"req\":\"apply\",\"plan\":6}", 11), "\"event\":\"done\""));
+    CHECK(has(ask(REQ("12", "resize", D_MBR, "," P_MBR ",\"args\":{}"), 12), "\"can_apply\":false") && has(got, "\"min\":536870912,\"max\":2147483648}"));
+    CHECK(has(ask(REQ("13", "resize", D_MBR, "," P_MBR ",\"args\":{\"size\":209715200}"), 13), "\"can_apply\":false"));
+    CHECK(has(ask(REQ("14", "resize", D_MBR, "," P_MBR ",\"args\":{\"size\":629145600}"), 14), "\"can_apply\":true"));
+    CHECK(has(ask("{\"v\":1,\"id\":15,\"req\":\"apply\",\"plan\":9}", 15), "\"event\":\"done\""));
+    CHECK(has(ask(REQ("16", "delete", D_MBR, "," P_MBR ",\"args\":{}"), 16), "\"loses_data\":true,\"can_apply\":true"));
+    CHECK(has(ask("{\"v\":1,\"id\":17,\"req\":\"apply\",\"plan\":10}", 17), "\"event\":\"done\""));
+    const char *l = text_file(L"disks.json.log");
+    CHECK(has(l, "format 910 1 FAT32 OLD\ncreate 910 2147483648 104857600 NTFS B none\nresize 910 1 629145600\ndelete 910 1\n"));
+    CHECK(has(ask(REQ("18", "backup", D_MBR, "," P_MBR ",\"args\":{\"file\":\"D:\\\\x.pmimg\"}"), 18), "\"code\":\"unsupported\""));
+    CHECK(!text_file(L"calls.log")[0]);
+    end();
+}
+
+TEST(session_clone) {
+    if (!begin()) return;
+#define E_USED "{\"number\":908,\"serial\":\"SN2\",\"size\":8589934592,\"disk_guid\":\"99999999-2222-3333-4444-555555555555\",\"parts\":[{\"number\":1,\"start\":1048576,\"length\":1073741824," \
+               "\"id\":\"aaaaaaaa-0000-0000-0000-000000000009\"}]}"
+    put(L"plan.txt", "{\"event\":\"plan\",\"source\":" E_SAME ",\"target\":" E_USED ",\"partitions\":[{\"index\":1,\"length\":1073741824,\"offset\":1048576,\"target_offset\":1048576}]}\n{\"event\":\"dry_run\"}\n");
+    put(L"apply.txt", "{\"event\":\"progress\",\"partition\":1,\"done\":1,\"total\":2,\"overall_done\":3,\"overall_total\":4,\"rate\":5}\n@wait\n{\"event\":\"stopped\",\"resumable\":false}\n@exit 98\n");
+    CHECK(has(ask(REQ("1", "clone", DISK, ",\"args\":{\"target\":" T_USED ",\"grow\":false}"), 1), "\"loses_data\":true,\"can_apply\":true") &&
+          has(got, "\"id\":\"target\",\"status\":\"warn\"") && has(got, "\"kind\":\"copy\""));
+    CHECK(has(text_file(L"calls.log"), "ssdclone.exe [clone] [907] [908] [--plan-used-target] [--json]\n") && !text_file(L"disks.json.log")[0]);
+    CHECK(has(ask("{\"v\":1,\"id\":2,\"req\":\"apply\",\"plan\":1}", 2), "\"done\":3,\"total\":4,\"rate\":5}"));
+    CHECK(has(text_file(L"disks.json.log"), "erase 908 gpt\n"));
+    /* while it works: other requests are busy, and the status has it */
+    CHECK(has(ask(FORMAT("3"), 3), "\"code\":\"busy\"") && has(ask("{\"v\":1,\"id\":4,\"req\":\"status\"}", 4), "\"job\":{\"op\":\"clone\",\"disk\":907,"));
+    CHECK(plat_disks_send(s, "{\"v\":1,\"id\":999,\"req\":\"stop\"}"));       /* the id of another job: no effect */
+    CHECK(has(ask("{\"v\":1,\"id\":5,\"req\":\"status\"}", 5), "\"op\":\"clone\""));
+    CHECK(has(ask("{\"v\":1,\"id\":2,\"req\":\"stop\"}", 2), "{\"event\":\"stopped\",\"id\":2,\"resumable\":false}"));
+    CHECK(has(text_file(L"calls.log"), "[--expect-device] [v2:8589934592:534e32:") && has(text_file(L"calls.log"), "[--expect-source] [" EXPECT "]"));
+    /* the next request works at once */
+    put(L"plan.txt", E_FORMAT(E_SAME) "\n{\"event\":\"dry_run\"}\n");
+    CHECK(has(ask(FORMAT("6"), 6), "\"can_apply\":true"));
+    end();
+}
+
+#define JOURNAL_TEXT(disk, guid) "kind=alloc\ndisk=" disk "\ndisk_guid=" guid "\nsize=1048576\ntarget=" G_PART1 "\ndonor=" G_PART2 "\ndone=1\nsteps=2\ns0=a:b\ns1=c:d\n"
+
+TEST(session_resume) {
+    if (!begin()) return;
+    CHECK(has(ask(REQ("1", "resume", DISK, ",\"args\":{}"), 1), "\"code\":\"check\""));               /* no journal */
+    put(L"partmove.journal", JOURNAL_TEXT("5", G_DISK));                                            /* the disk was number 5 */
+    CHECK(has(ask(FORMAT("2"), 2), "\"code\":\"busy\""));
+    CHECK(has(ask("{\"v\":1,\"id\":3,\"req\":\"status\"}", 3), "\"job\":{\"op\":\"allocate\",\"disk\":5,\"part\":null,\"done\":1,\"total\":2,\"error\":\"interrupted\"}"));
+    CHECK(!strncmp(text_file(L"partmove.journal"), "kind=alloc\ndisk=5\n", 18));                     /* no change until the resume */
+    put(L"plan.txt", "{\"event\":\"plan\",\"disk\":907,\"from\":2,\"to\":1,\"size\":1048576,\"steps\":[{\"n\":1,\"kind\":\"shrink\",\"partition\":2,\"from_length\":2,\"new_length\":1}],"
+                     "\"checks\":[],\"target\":" E_SAME ",\"apply\":false,\"resume\":true,\"done_steps\":1}\n{\"event\":\"dry_run\"}\n");
+    put(L"apply.txt", "@delete-journal\n{\"event\":\"done\",\"seconds\":4}\n");
+    CHECK(has(ask(REQ("4", "resume", DISK, ",\"args\":{}"), 4), "\"op\":\"resume\",\"loses_data\":false,\"can_apply\":true"));
+    CHECK(!strcmp(text_file(L"partmove.journal"), JOURNAL_TEXT("907", G_DISK)));
+    CHECK(has(ask("{\"v\":1,\"id\":5,\"req\":\"apply\",\"plan\":1}", 5), "\"code\":\"protocol\""));     /* it needs the word resume */
+    CHECK(has(ask(REQ("6", "resume", DISK, ",\"args\":{}"), 6), "\"plan\":2"));
+    CHECK(has(ask("{\"v\":1,\"id\":7,\"req\":\"resume\",\"plan\":2}", 7), "{\"event\":\"done\",\"id\":7,\"seconds\":4}"));
+    CHECK(has(ask(FORMAT("8"), 8), "\"can_apply\":false"));                                          /* the engine planned something else */
+    /* a journal of another disk stops a second allocate, but not a format */
+    put(L"partmove.journal", JOURNAL_TEXT("5", "77777777-2222-3333-4444-555555555555"));
+    CHECK(has(ask(REQ("9", "allocate", DISK, "," PART1 ",\"args\":{\"from\":2,\"size\":1048576}"), 9), "\"code\":\"busy\""));
+    CHECK(has(ask(REQ("10", "resume", DISK, ",\"args\":{}"), 10), "\"code\":\"identity\""));
+    put(L"plan.txt", E_FORMAT(E_SAME) "\n{\"event\":\"dry_run\"}\n");
+    CHECK(has(ask(FORMAT("11"), 11), "\"can_apply\":true"));
+    put(L"partmove.journal", "rubbish");
+    CHECK(has(ask(FORMAT("12"), 12), "\"code\":\"busy\"") && has(ask("{\"v\":1,\"id\":13,\"req\":\"status\"}", 13), "unreadable"));
+    end();
+}
+
+/* A backup never replaces a file, also not one that came after the plan. */
+TEST(session_backup) {
+    if (!begin()) return;
+    char line[2000], file[MAX_PATH * 4], *o = file;
+    for (const wchar_t *p = dir; *p; p++) { if (*p == L'\\') *o++ = '\\'; *o++ = (char)*p; }
+    strcpy(o, "\\\\b.pmimg");
+    put(L"plan.txt", "{\"event\":\"plan\",\"op\":\"backup\",\"partition\":1,\"part_id\":\"" G_PART1 "\",\"start\":1048576,\"length\":1073741824,\"checks\":[],\"target\":" E_SAME "}\n{\"event\":\"dry_run\"}\n");
+    snprintf(line, sizeof line, REQ("%d", "backup", DISK, "," PART1 ",\"args\":{\"file\":\"%s\"}"), 1, file);
+    CHECK(has(ask(line, 1), "\"loses_data\":false,\"can_apply\":true"));
+    put(L"b.pmimg", "mine");
+    CHECK(has(ask("{\"v\":1,\"id\":2,\"req\":\"apply\",\"plan\":1}", 2), "\"code\":\"check\""));
+    snprintf(line, sizeof line, REQ("%d", "backup", DISK, "," PART1 ",\"args\":{\"file\":\"%s\"}"), 3, file);
+    CHECK(has(ask(line, 3), "\"can_apply\":false") && has(got, "\"id\":\"file\""));
+    CHECK(!strstr(text_file(L"calls.log"), "--apply") && !strcmp(text_file(L"b.pmimg"), "mine"));
+    end();
+}
+
+/* The end of the session: a dry run dies, a job gets its stop and is not killed. */
+TEST(session_ends) {
+    if (!begin()) return;
+    put(L"plan.txt", "@sleep 60000\n");
+    CHECK(plat_disks_send(s, FORMAT("1")));
+    plat_sleep(500);
+    uint64_t t = plat_ticks_ms();
+    put(L"plan2.txt", "");
+    CHECK(has(ask("{\"v\":1,\"id\":2,\"req\":\"status\"}", 2), "\"job\":null"));                      /* a status has no wait */
+    /* a newer plan ends the dry run of the older one */
+    put(L"plan.txt", E_FORMAT(E_SAME) "\n{\"event\":\"dry_run\"}\n");
+    CHECK(has(ask(FORMAT("3"), 3), "\"can_apply\":true") && plat_ticks_ms() - t < 15000);
+    put(L"apply.txt", "{\"event\":\"progress\",\"phase\":\"copy\",\"done\":1,\"total\":9}\n@wait\n@sleep 700\n@delete-journal\n{\"event\":\"stopped\",\"resumable\":true}\n@exit 98\n");
+    put(L"plan.txt", "{\"event\":\"plan\",\"from\":2,\"to\":1,\"size\":1048576,\"steps\":[],\"checks\":[],\"target\":" E_SAME "}\n{\"event\":\"dry_run\"}\n");
+    CHECK(has(ask(REQ("4", "allocate", DISK, "," PART1 ",\"args\":{\"from\":2,\"size\":1048576}"), 4), "\"plan\":2"));
+    CHECK(has(ask("{\"v\":1,\"id\":5,\"req\":\"apply\",\"plan\":2}", 5), "\"event\":\"progress\""));
+    put(L"partmove.journal", "x");                   /* the stub deletes it in the last step before its end */
+    /* a second session: the job of the first one has the lock */
+    PlatDiskSession *first = s;
+    uint32_t err = 0;
+    s = plat_disks_session(NULL, &err);
+    CHECK(s != NULL);
+    if (s) {
+        remove_file(L"partmove.journal");
+        next(0);
+        CHECK(has(ask(REQ("6", "label", DISK, "," PART1 ",\"args\":{\"label\":\"N\"}"), 6), "\"plan\":1"));
+        CHECK(has(ask("{\"v\":1,\"id\":7,\"req\":\"apply\",\"plan\":1}", 7), "\"code\":\"busy\""));
+        put(L"partmove.journal", "x");
+    }
+    end();
+    plat_disks_close(first);                         /* as when Conqueror goes away in the middle of a job */
+    bool gone = false;
+    for (int i = 0; i < 100 && !gone; i++) { plat_sleep(100); gone = !text_file(L"partmove.journal")[0]; }
+    CHECK(gone);
+}
+
+/* The job client of the Disks view with the real helper: both sides of the protocol. */
+TEST(client_and_helper) {
+    fresh();
+    DiskPartInfo parts[2] = { { .number = 1, .start = MIB, .length = GIB, .kind = DISK_PART_DATA, .guid = G_PART1, .fs = "NTFS", .mount = "E:" },
+                              { .number = 2, .start = 2 * GIB, .length = GIB, .kind = DISK_PART_DATA, .guid = G_PART2, .fs = "NTFS" } };
+    DiskInfo d = { .number = 907, .path = "\\\\.\\PhysicalDrive907", .model = "Test Disk", .serial = "SN1", .guid = G_DISK, .size = 4 * GIB, .sector = 512,
+                   .bus = DISK_BUS_USB, .style = DISK_GPT, .usable_start = 17408, .usable_end = 4 * GIB - 17408, .parts = parts, .n_parts = 2 };
+    DisksJob *j = disks_job_new(NULL);
+    DiskRequest r = { .op = DISK_OP_FORMAT, .disk = &d, .part = &parts[0], .fs = "NTFS", .label = "New" };
+#define UNTIL(cond) do { for (int i_ = 0; i_ < 200; i_++) { disk_view_free(&v); disks_job_view(j, &v); if ((cond) || v.state == DISK_JOB_FAILED) break; plat_sleep(50); } } while (0)
+    DiskJobView v = { 0 };
+    CHECK(disks_job_plan(j, &r, NULL));
+    UNTIL(v.state == DISK_JOB_PLANNED);
+    CHECK(v.state == DISK_JOB_PLANNED && v.can_apply && v.loses_data && v.n_checks == 2 && v.n_steps == 1);
+    CHECK(disks_job_apply(j));
+    UNTIL(v.state == DISK_JOB_DONE);
+    CHECK(v.state == DISK_JOB_DONE);
+    if (v.state == DISK_JOB_FAILED) printf("  %s: %s\n", v.code, v.message ? v.message : "");
+    r = (DiskRequest) { .op = DISK_OP_LABEL, .disk = &d, .part = &parts[1], .label = "Zwei" };
+    CHECK(disks_job_plan(j, &r, NULL));
+    UNTIL(v.state == DISK_JOB_PLANNED);
+    CHECK(v.state == DISK_JOB_PLANNED && disks_job_apply(j));
+    UNTIL(v.state == DISK_JOB_DONE);
+    CHECK(v.state == DISK_JOB_DONE && strstr(text_file(L"disks.json.log"), "label 907 2 Zwei"));
+    put(L"plan.txt", "{\"event\":\"plan\",\"from\":2,\"to\":1,\"size\":1048576,\"steps\":[],\"checks\":[],\"target\":" E_SAME "}\n{\"event\":\"dry_run\"}\n");
+    put(L"apply.txt", "{\"event\":\"progress\",\"phase\":\"copy\",\"done\":1,\"total\":9}\n@wait\n{\"event\":\"stopped\",\"resumable\":true}\n@exit 98\n");
+    r = (DiskRequest) { .op = DISK_OP_ALLOCATE, .disk = &d, .part = &parts[0], .from = 2, .size = MIB };
+    CHECK(disks_job_plan(j, &r, NULL));
+    UNTIL(v.state == DISK_JOB_PLANNED);
+    CHECK(disks_job_apply(j));
+    UNTIL(v.total == 9);
+    CHECK(disks_job_busy(j) && disks_job_stop(j));
+    UNTIL(v.state == DISK_JOB_STOPPED);
+    CHECK(v.state == DISK_JOB_STOPPED && v.resumable);
+    DiskHealth h = { 0 };
+    CHECK(disks_job_health(j, &d, NULL));
+    bool have = false;
+    for (int i = 0; i < 200 && !have; i++) { have = disks_job_health_result(j, &h); plat_sleep(20); }
+    CHECK(have && h.level == DISK_HEALTH_GOOD && h.celsius == 30);
+    disk_view_free(&v);
+    disks_job_free(j, 10000);
+}
+
+static bool prepare(void) {
+    wchar_t bin[MAX_PATH], from[MAX_PATH * 2], to[MAX_PATH * 3];
+    GetModuleFileNameW(NULL, bin, MAX_PATH);
+    wcsrchr(bin, L'\\')[0] = 0;
+    fx_dir(L"h");
+    fx_path(dir, L"h");
+    static const wchar_t *const files[][2] = { { L"ConquerorAdmin.exe", L"ConquerorAdmin.exe" }, { L"disks_engine_stub.exe", L"partmove.exe" }, { L"disks_engine_stub.exe", L"ssdclone.exe" } };
+    for (int i = 0; i < 3; i++) {
+        swprintf(from, MAX_PATH * 2, L"%ls\\%ls", bin, files[i][0]);
+        swprintf(to, MAX_PATH * 3, L"%ls\\%ls", dir, files[i][1]);
+        if (!CopyFileW(from, to, FALSE)) return false;
+    }
+    swprintf(to, MAX_PATH * 3, L"%ls\\ConquerorAdmin.exe", dir);
+    SetEnvironmentVariableW(L"CONQUEROR_DISKS_PLAIN", L"1");
+    SetEnvironmentVariableW(L"CONQUEROR_DISKS_ADMIN", to);
+    SetEnvironmentVariableW(L"CONQUEROR_DISKS_DIR", dir);
+    swprintf(to, MAX_PATH * 3, L"%ls\\disks.json", dir);
+    SetEnvironmentVariableW(L"CONQUEROR_DISKS_FIXTURE", to);
+    return true;
+}
+
+int main(void) {
+    fx_begin(L"disks-admin");
+    RUN(requests_ok);
+    RUN(requests_refused);
+    RUN(identity);
+    RUN(command_lines);
+    RUN(engine_plans);
+    RUN(engine_jobs);
+    RUN(journals);
+    RUN(mbr_tables);
+    RUN(smart);
+    RUN(helper_words);
+    if (plat_is_elevated()) printf("the helper is not tested: this process has administrator rights, so the helper would work with real disks\n");
+    else if (!prepare()) CHECK(!"the programs are not there");
+    else {
+        RUN(session_format);
+        RUN(session_swapped);
+        RUN(session_rules);
+        RUN(session_native);
+        RUN(session_clone);
+        RUN(session_resume);
+        RUN(session_backup);
+        RUN(session_ends);
+        RUN(client_and_helper);
+    }
+    plat_sleep(500);                                 /* the last helper closes its files */
+    fx_end();
+    return TEST_EXIT();
+}
