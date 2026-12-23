@@ -1,4 +1,5 @@
 /* test_pc_start.c: the start entries of UEFI, the requests that change them, and the request for new start files of Windows. */
+/* test-text: as it is */
 #include "test.h"
 
 #include <stdlib.h>

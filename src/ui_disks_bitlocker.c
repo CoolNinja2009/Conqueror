@@ -29,7 +29,7 @@ static struct {
     DiskRead *read;
     Work work;
     double at, next;
-    char title[200], letter;
+    char title[200], mount[260];
     char state[16], kind[12];                /* "off", "on", "encrypting", "decrypting", "locked"; "windows", "fixed", "removable" */
     int percent;
     bool known, stands, protects, restart, tpm, password;
@@ -82,6 +82,7 @@ static const char *fail_text(const char *code, const char *message) {
     if (!strcmp(code, "identity")) return "This isn't the disk that was in the list. Refresh the disks.";
     if (!strcmp(code, "busy")) return strstr(message, "job") ? "Another disk job is running. Wait until it finishes." : "Another task of this disk is running. Wait until it finishes.";
     if (!strcmp(code, "changed")) return "BitLocker changed on this drive in the meantime. Open this again.";
+    if (!strcmp(code, "check") && S.work == W_RESUME) return "This drive has no recovery key and no password, so a fault of the TPM would lock you out. Add a recovery key in the settings of Windows first.";
     if (!strcmp(code, "check") && S.work == W_LOCK) return "This drive has no password and no recovery key, so you couldn't unlock it again.";
     return S.work == W_READ ? "Windows doesn't tell the state of BitLocker." : "Windows didn't take the change.";
 }
@@ -102,6 +103,8 @@ static void take_state(const JsonNode *o) {
         snprintf(S.key[S.n_keys].key, sizeof S.key[0].key, "%s", key ? key : "");
     }
 }
+
+static void drop_keys(void) { wipe(S.key, sizeof S.key); S.n_keys = 0; }
 
 static void take(void) {
     DiskReadInfo i;
@@ -124,12 +127,19 @@ static void take(void) {
         if (w == W_UNLOCK) { wipe(S.secret, sizeof S.secret); app_toast("%s is unlocked.", S.title); }
         if (w == W_LOCK) app_toast("%s is locked.", S.title);
         if (w == W_ENCRYPT) { wipe(S.pass, sizeof S.pass); wipe(S.again, sizeof S.again); }
-        if (w == W_PREPARE) S.saved = false;
+        if (w == W_PREPARE) {
+            S.saved = false;
+            /* no key on the screen: then the user can't save it, and the drive must not encrypt */
+            if (S.n_keys != 1 || !S.key[0].key[0]) { drop_keys(); S.show = B_STATE; snprintf(S.error, sizeof S.error, "Windows gave no recovery key. Nothing changed."); }
+        }
         if (w != W_READ) S.at = bare_time();
     } else {
         snprintf(S.error, sizeof S.error, "%s", fail_text(i.code, i.message));
         snprintf(S.more, sizeof S.more, "%s", !strcmp(i.code, "password") || !strcmp(i.code, "cancelled") ? "" : i.message);
         S.next = bare_time() + 30;
+        /* The remove of the key failed, for example because the session ended. The key opens nothing on a drive that isn't encrypted, and the next
+         * start removes it. The sheet must not stay open for it. */
+        if (w == W_CANCEL && S.show == B_NEW_KEY) { drop_keys(); S.show = B_STATE; S.at = bare_time(); }
     }
     disk_read_free(S.read);
     S.read = NULL;
@@ -152,12 +162,15 @@ bool dk_bl_cmd(void) {
     if (!S.disk) return false;
     for (int i = 0; i < d->n_parts; i++) if (d->parts[i].start == p->start) S.part = i;
     disk_part_title(p, S.title, sizeof S.title);
-    S.letter = p->mount[0];
+    snprintf(S.mount, sizeof S.mount, "%s", p->mount);
     S.at = bare_time();
     S.show = p->locked ? B_LOCKED : dk_write_rights() ? B_STATE : B_ASK;
     if (S.show == B_STATE) start(W_READ);
     return true;
 }
+
+/* A recovery key is long, so the user can see its digits. A password never shows. */
+static bool is_key_text(const char *s) { return strlen(s) >= 40 && !s[strspn(s, "0123456789- ")]; }
 
 static void secret_field(const char *id, const char *name, char *buf, size_t cap, bool hide, bool first, bool *sent) {
     BareBox b = dk_field_box();
@@ -197,7 +210,8 @@ static void key_buttons(void) {
         char name[260];
         key_doc(&d);
         snprintf(name, sizeof name, "BitLocker recovery key of %.150s", S.title);
-        dk_save_doc_away(&d, name, DOC_TEXT, S.letter);
+        dk_save_doc_away(&d, name, DOC_TEXT, S.mount);
+        for (int i = 0; i < d.n; i++) for (int k = 0; k < d.line[i].n; k++) wipe(d.line[i].cell[k], strlen(d.line[i].cell[k]));
         doc_clear(&d);
     }
 }
@@ -230,7 +244,7 @@ void dk_bl_sheet(bool esc) {
         if (S.show == B_ASK) para("BitLocker encrypts a drive, so nobody can read its files without the password or the key. Windows shows its state only to an administrator.", L.text);
         else if (S.show == B_LOCKED) {
             para("This drive is locked. Enter its password, or its recovery key of 48 digits.", L.text);
-            secret_field("bl_secret", "Password or recovery key", S.secret, sizeof S.secret, S.secret[0] && strlen(S.secret) < 40, true, &sent);
+            secret_field("bl_secret", "Password or recovery key", S.secret, sizeof S.secret, S.secret[0] && !is_key_text(S.secret), true, &sent);
             for (int i = 0; i < S.n_keys; i++) { char t[120]; snprintf(t, sizeof t, "ID of the recovery key: %s", S.key[i].id); dk_label(t); }
             if (sent && S.secret[0] && !busy) go = W_UNLOCK;
         } else if (S.show == B_NEW_KEY) {
@@ -277,11 +291,11 @@ void dk_bl_sheet(bool esc) {
             bare_row(.width = BARE_GROW) if (busy) dk_label(S.work == W_READ ? "Reading" ELL : "Working" ELL);
             bool off = S.show == B_STATE && S.known && !strcmp(S.state, "off") && !S.restart, first = S.show == B_STATE && !off && strcmp(S.state, "on");
             if (S.show == B_NEW_KEY) { if (ui_button(BARE_ID("bl_no"), 0, "Cancel", !busy, false).clicked && armed) go = W_CANCEL; }
-            else if (S.show == B_KEYS || S.show == B_OFF_ASK) { if (ui_button(BARE_ID("bl_back"), 0, "Back", !busy, S.show == B_KEYS).clicked && armed) { for (int i = 0; i < 8; i++) wipe(S.key[i].key, sizeof S.key[i].key); S.show = B_STATE; S.at = bare_time(); } }
+            else if (S.show == B_KEYS || S.show == B_OFF_ASK) { if (ui_button(BARE_ID("bl_back"), 0, "Back", !busy, S.show == B_KEYS).clicked && armed) { for (int i = 0; i < 8; i++) wipe(S.key[i].key, sizeof S.key[i].key); S.error[0] = S.more[0] = 0; S.show = B_STATE; S.at = bare_time(); } }
             else if (ui_button(BARE_ID("bl_close"), 0, first || !strcmp(S.state, "on") ? "Close" : "Cancel", !busy, first).clicked) close = true;
             if (S.show == B_ASK && ui_button(BARE_ID("bl_read"), IC_SHIELD, "Show state", !busy, true).clicked && armed) go = W_READ;
             if (S.show == B_LOCKED && ui_button(BARE_ID("bl_unlock"), shield, "Unlock", !busy && S.secret[0], true).clicked && armed) go = W_UNLOCK;
-            if (S.show == B_NEW_KEY && ui_button(BARE_ID("bl_go"), shield, "Encrypt", !busy && S.saved, true).clicked && armed) go = W_ENCRYPT;
+            if (S.show == B_NEW_KEY && ui_button(BARE_ID("bl_go"), shield, "Encrypt", !busy && S.saved && S.key[0].key[0], true).clicked && armed) go = W_ENCRYPT;
             if (S.show == B_OFF_ASK && ui_button(BARE_ID("bl_dec"), shield, "Decrypt", !busy, true).clicked && armed) go = W_DECRYPT;
             if (S.show == B_STATE && S.restart && ui_button(BARE_ID("bl_undo"), shield, "Don't encrypt", !busy, false).clicked && armed) go = W_CANCEL;
             if (off && ui_button(BARE_ID("bl_on"), shield, "Continue", !busy && (windows || (S.pass[0] && S.again[0])), true).clicked && armed) {

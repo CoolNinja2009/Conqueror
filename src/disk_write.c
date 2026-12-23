@@ -996,7 +996,7 @@ const char *write_fail_text(const char *code, const char *message) {
     static const struct { const char *code, *text; } t[] = {
         { "cancelled", "You didn't give permission. Nothing changed." },
         { "identity", "This isn't the disk that you chose. Nothing changed. Check the cables, then try again." },
-        { "changed", "The disk changed after the check. Nothing changed. Check again." },
+        { "changed", "The disk or the file changed after the check, so Conqueror stopped. Check again." },
         { "denied", "The system didn't permit it. Nothing changed." },
         { "busy", "Another disk job is running. Try again when it ends." },
         { "read", "A part of the source can't be read. The target isn't complete. \"Go on when a part can't be read\" is in More options." },

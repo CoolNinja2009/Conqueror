@@ -97,6 +97,8 @@ pub struct Fence {
     dev: Box<dyn WriteDev>,
     /// (offset, length), sorted and without overlap.
     permits: Vec<(u64, u64)>,
+    /// A write went to the disk. It can have changed the disk also when it failed.
+    tried: std::sync::atomic::AtomicBool,
 }
 
 impl Fence {
@@ -110,7 +112,11 @@ impl Fence {
                 _ => permits.push((at, len)),
             }
         }
-        Fence { dev, permits }
+        Fence { dev, permits, tried: Default::default() }
+    }
+    /// True after the first write, also a failed one.
+    pub fn tried(&self) -> bool {
+        self.tried.load(std::sync::atomic::Ordering::Relaxed)
     }
     pub fn size(&self) -> u64 {
         self.dev.size()
@@ -136,6 +142,7 @@ impl Fence {
         if !i.checked_sub(1).is_some_and(|i| end <= self.permits[i].0 + self.permits[i].1) {
             return Err(Fail::new("engine", format!("A write at {offset} is outside of the plan. Nothing was written there.")));
         }
+        self.tried.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(self.dev.write_at(offset, buf))
     }
     /// A read that tells the error of the disk apart from a fault of the program.

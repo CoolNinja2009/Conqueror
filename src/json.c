@@ -188,10 +188,17 @@ JsonNode *json_parse(const char *text, size_t len) {
     return n;
 }
 
+/* A text can be a password or a recovery key, so no text stays in the free memory. */
+static void wipe(char *s, size_t n) {
+    volatile char *v = s;
+    while (v && n--) *v++ = 0;
+}
+
 void json_free(JsonNode *n) {
     while (n) {
         JsonNode *next = n->next;
         json_free(n->child);
+        wipe(n->string, n->length);
         free(n->string);
         free(n->key);
         free(n);

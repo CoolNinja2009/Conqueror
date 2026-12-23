@@ -259,11 +259,40 @@ fn power_losses() {
         let done = run(&f, disk("random", "none"));
         assert_ne!(done["result"], "complete", "loss {at}: {done}");
         let data = f.data("disk");
+        // an answer without a result for the disk says that nothing happened to it
+        if done["event"] != "done" {
+            assert_eq!(data, start, "loss {at}: {done}");
+        }
         // between the first write and its save, one of the two copies can stay: its partitions are then still complete
         if has_table(&data, 512) || table::read(&MemDev(data.clone(), 512)).style != table::Style::None {
             only(&start, &data, &[(0, MIB), (15 * MIB, MIB)]);
         }
     }
+}
+
+/// A write can change the disk and fail. The answer never says that nothing happened then.
+#[test]
+fn a_first_write_that_fails_in_part() {
+    let start = three(512);
+    let f = fake(start.clone(), 512);
+    run(&f, disk("zeros", "none"));
+    let calls = f.faults.lock().unwrap().calls;
+    let mut torn = 0;
+    for at in 1..=calls {
+        let f = fake(start.clone(), 512);
+        {
+            let d = f.disk("disk");
+            let mut d = d.lock().unwrap();
+            (d.fail_from, d.tears) = (Some(at), true);
+        }
+        let done = run(&f, disk("zeros", "none"));
+        if f.data("disk") != start {
+            torn += 1;
+            assert_eq!(done["event"], "done", "fault {at}: {done}");
+            assert!(at > 1 || done["targets"][0]["result"] == "not_complete", "{done}");
+        }
+    }
+    assert!(torn > 0);
 }
 
 #[test]

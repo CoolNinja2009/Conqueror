@@ -876,7 +876,7 @@ fn one(sys: &dyn Sys, d: &DiskReq, c: &Change, spot: &Spot, index: usize, contro
         change::Work::Purge(p) => purge::run(&mut w, d, &facts, p, &made),
         _ => Ok(()),
     };
-    let untouched = w.report.written == 0 && w.report.erased == 0 && w.report.more.is_null();
+    let untouched = !fence.tried() && w.report.written == 0 && w.report.erased == 0 && w.report.more.is_null();
     let (word, failed) = match result {
         Ok(()) if w.report.bad_count == 0 => ("complete", None),
         Ok(()) => ("not_complete", None),

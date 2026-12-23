@@ -46,6 +46,7 @@ typedef struct Job {
     int volumes;
     DiskReadInfo i;
     bool paused, stop, keep;   /* keep: the sheet shows its end too */
+    bool disk;                 /* the files come from a partition, not from an image */
     double started;
     DkImageDone done; void *ctx;       /* a backup job waits for the end */
 } Job;
@@ -477,13 +478,14 @@ static void job_end(Job *j) {
         case W_EXTRACT: {
             int bad = (int)(json_get_num(o, "failed", 0) + json_get_num(o, "skipped", 0));
             good = !bad;
-            snprintf(t, sizeof t, bad ? "%.0f files copied from the image. %d couldn't be copied." : "%.0f files copied from the image.", json_get_num(o, "files", 0), bad);
+            snprintf(t, sizeof t, "%.0f files copied from the %s.", json_get_num(o, "files", 0), j->disk ? "drive" : "image");
+            if (bad) { size_t k = strlen(t); snprintf(t + k, sizeof t - k, " %d couldn't be copied.", bad); }
             break;
         }
         case W_ATTACH: { const char *m = json_get_str(o, "mount"); if (m && *m) snprintf(t, sizeof t, "Attached as %s", m); else snprintf(t, sizeof t, "Attached. Its disk is in Disks."); break; }
         case W_DETACH: snprintf(t, sizeof t, "Detached"); break;
-    } else if (j->i.state == DISK_READ_STOPPED) snprintf(t, sizeof t, "Stopped. No file is left.");
-    else snprintf(t, sizeof t, "%s", image_fail_text(j->i.code, j->i.message));
+    } else if (j->i.state == DISK_READ_STOPPED) snprintf(t, sizeof t, j->work == W_EXTRACT ? "Stopped. The files copied so far stay in the folder." : "Stopped. No file is left.");
+    else snprintf(t, sizeof t, "%s", j->disk ? disk_fail_text(j->i.code, j->i.message) : image_fail_text(j->i.code, j->i.message));
     if (j->done) {
         if (j->i.state == DISK_READ_DONE) recent_put(j->file, true);
         task_end_say(j, good, j->i.state == DISK_READ_FAILED ? j->i.code : j->i.state == DISK_READ_STOPPED ? "stopped" : "", t, j->i.state == DISK_READ_DONE ? o : NULL);
@@ -591,6 +593,7 @@ static void extract(void) {
     free(d);
     if (S.disk && a) {
         Job *j = job_new(W_EXTRACT, S.path, S.path);
+        if (j) j->disk = true;
         if (j && !(j->read = dk_read("fs_extract", S.disk, &S.disk->parts[S.at], a, true))) { job_free(j); app_toast("Couldn't start. Try again."); }
         free(a);
     } else job_run(W_EXTRACT, "image_extract", a, leaf_of(S.path), S.path);

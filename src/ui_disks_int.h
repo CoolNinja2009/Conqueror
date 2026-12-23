@@ -255,7 +255,7 @@ int dk_chips(const char *id, const char *name, float w, int n, const char *(*of)
 void dk_doc(const DiskDoc *d, const char *id, float w, float top, float h);
 void dk_doc_forget(void);                          /* a document changed */
 bool dk_save_doc(const DiskDoc *d, const char *title, DocFormat f);
-bool dk_save_doc_away(const DiskDoc *d, const char *title, DocFormat f, char letter);      /* not on the drive with this letter */
+bool dk_save_doc_away(const DiskDoc *d, const char *title, DocFormat f, const char *not_on);      /* not_on: where the drive is open that must not have the file, "D:" or a folder */
 const char *dk_fail_text(const char *code, const DiskInfo *d);
 
 /* ---- ui_disks_watch.c ---- */

@@ -662,8 +662,9 @@ static bool room(WdBuf *b, size_t more) {
     if (b->n + more + 1 > b->cap) {
         size_t cap = b->cap ? b->cap * 2 : 1024;
         while (cap < b->n + more + 1) cap *= 2;
-        char *s = cap > 16 * MIB ? NULL : realloc(b->s, cap);
+        char *s = cap > 16 * MIB ? NULL : malloc(cap);           /* no realloc: it leaves the old bytes in the free memory */
         if (!s) { b->bad = true; return false; }
+        if (b->s) { memcpy(s, b->s, b->n + 1); SecureZeroMemory(b->s, b->n); free(b->s); }
         b->s = s;
         b->cap = cap;
     }
@@ -703,6 +704,7 @@ void wd_str(WdBuf *b, const char *text, size_t max) {
 }
 
 void wd_buf_free(WdBuf *b) {
+    if (b->s) SecureZeroMemory(b->s, b->n);                 /* an answer can have a recovery key */
     free(b->s);
     memset(b, 0, sizeof *b);
 }
