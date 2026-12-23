@@ -1,0 +1,50 @@
+/* disk_found.h: the files that a recovery found on a damaged disk, a lost partition or an image (docs/plans/m24-disk-suite.md, features 161 to 163,
+ * 169 and 170): the list, its filter, its order, the marks, and the requests to save them. No Bare and no system calls except the sort key.
+ * The rows come from the read `find_files` (docs/notes/disks-read-protocol.md). */
+#ifndef CONQUEROR_DISK_FOUND_H
+#define CONQUEROR_DISK_FOUND_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "json.h"
+
+typedef enum FoundState { FOUND_COMPLETE = 0, FOUND_PARTLY, FOUND_GONE, FOUND_UNKNOWN, FOUND_STATES } FoundState;
+typedef enum FoundKind { FOUND_PICTURES = 0, FOUND_VIDEOS, FOUND_SOUNDS, FOUND_DOCUMENTS, FOUND_ARCHIVES, FOUND_OTHER, FOUND_KINDS } FoundKind;
+typedef enum FoundSort { FOUND_BY_NAME = 0, FOUND_BY_FOLDER, FOUND_BY_SIZE, FOUND_BY_DATE, FOUND_BY_STATE } FoundSort;
+enum { FOUND_MAX = 2000000 };
+
+typedef struct FoundFile {
+    uint64_t size;
+    int64_t modified;              /* ms since 1970, INT64_MIN: not known */
+    uint32_t id, path, name;       /* places in the text */
+    uint8_t state, kind;
+    bool lost, on;                 /* lost: its folder is not known. on: marked */
+} FoundFile;
+
+typedef struct Found {
+    FoundFile *file; int n, cap;
+    char *text; size_t len, room;
+    bool full;                     /* more files than the list takes */
+    /* the filter and the order */
+    char query[200], wrong[160];   /* wrong: what the query has that Conqueror doesn't understand */
+    unsigned kinds, states;        /* bits. 0: all */
+    FoundSort sort; bool down;
+    int *view; int n_view;         /* the files that show, in order */
+    int marked; uint64_t marked_bytes;
+} Found;
+
+void found_free(Found *f);
+/* A row of the read. False: no row of files. The view does not change until found_view. */
+bool found_row(Found *f, const JsonNode *row);
+void found_view(Found *f, uint64_t now);           /* now: a file time, for `date:today` */
+const char *found_str(const Found *f, uint32_t at);
+void found_mark(Found *f, int i, bool on);         /* i: a place in file[] */
+void found_mark_view(Found *f, bool on);           /* all that show */
+bool found_view_marked(const Found *f);            /* all that show have the mark, and there is one */
+/* The args of `recover_files` for at most `most` marked files from file[*next] on. NULL: no more. head: the members before `items`, without braces. */
+char *found_ask(const Found *f, int *next, int most, const char *head);
+FoundKind found_kind(const char *name);
+
+#endif
