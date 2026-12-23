@@ -18,6 +18,8 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked: the finished file has 5,520 frames at 2560 x 1440 and decodes without errors. The soundtrack is at -14.1 LUFS. The cuts at 8 and 79 s agree with
   the sound to 8 ms. Contact sheets of the full video were examined. The player shot at 20 s is a real playback of a file that was not complete.
   All five test seeds came back complete. No app code changed.
+- Changed after the first render: the headline at 54 s is "Move space between drives". A move of space to the C: drive of a running Windows has no test yet.
+  The sidebar and the BitLocker icon of the sample disk are out of the picture, and the label "Experimental" stays in it.
 - Open: no person listened to the soundtrack yet. When the disk manager is in `master`, remove "coming later" from `scenes.js`.
   `ConquerorSeeds --bring-back-all` gives 0 while shrink jobs still wait, and these jobs then make new seeds. A separate session has this defect.
 
