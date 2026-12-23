@@ -1,0 +1,264 @@
+A resumed move writes the pieces shortly before its place again.
+
+A USB bridge can ignore a flush and lose its last writes with the power. Only pieces whose source no later write reached
+are copied again: at most half the move distance and at most 256 MiB. A piece is at most a quarter of the distance.
+
+diff --git a/src/engine.rs b/src/engine.rs
+index 1e3f4d4..4a10baa 100644
+--- a/src/engine.rs
++++ b/src/engine.rs
+@@ -7,6 +7,8 @@ use crate::guid::{self, Guid};
+ use std::fmt::Write as _;
+ 
+ pub const MAX_CHUNK: u64 = 16 << 20;
++/// A resumed move copies up to so many bytes before its place again (see `Journal::redo_from`).
++const REDO: u64 = 256 << 20;
+ /// Error returned when `crash_after` fires (lets the CLI exit as if killed, for testing).
+ pub const SIMULATED_CRASH: &str = "simulated crash";
+ 
+@@ -271,6 +273,34 @@ impl Journal {
+         }
+         out
+     }
++
++    /// The first piece that a resume writes again, when `start` pieces are done. A disk behind a
++    /// USB bridge can say that a flush is complete and lose its last writes with the power, so
++    /// the pieces shortly before the place of the journal can be missing at the destination.
++    ///
++    /// Only pieces whose source no write reached come into question. The pieces are in order, so
++    /// of all destinations after piece k the one of the piece in work (`start`) comes nearest to
++    /// the source of k: when that one is clear of it, all of them are. The way back is also at
++    /// most half the move distance. That leaves room for one more piece (a quarter of it), for a
++    /// journal that is one save behind.
++    fn redo_from(&self, pieces: &[(u64, u64)], start: usize) -> usize {
++        let Some(&(at, n)) = pieces.get(start).or(pieces.last()) else { return start };
++        let limit = (self.old_start.abs_diff(self.new_start) / 2).min(REDO);
++        let mut k = start;
++        while k > 0 {
++            let (o, l) = pieces[k - 1];
++            let clear = if self.new_start > self.old_start {
++                self.old_start + o + l <= self.new_start + at
++            } else {
++                self.new_start + at + n <= self.old_start + o
++            };
++            if !clear || o.abs_diff(at) > limit {
++                break;
++            }
++            k -= 1;
++        }
++        k
++    }
+ }
+ 
+ /// The last line of a journal. A file without it is not whole.
+@@ -415,11 +445,12 @@ pub fn plan(disk: u32, l: &Layout, sector: u64, pnum: u32, new_start: u64, max_c
+     }
+     let distance = new_start.abs_diff(p.start);
+     // Chunks never exceed the distance, so a chunk's destination never overlaps its own (or
+-    // any not-yet-copied) source; and they stay sector multiples for unbuffered I/O. Half
+-    // the distance is preferred to the full amount: a resume whose on-disk journal trailed
+-    // by one save then re-reads only source bytes still intact (the durable journal rename
+-    // is the real fix; this is the margin). Under two sectors there is no room for it.
+-    let cap = if distance >= 2 * sector { distance / 2 } else { distance };
++    // any not-yet-copied) source; and they stay sector multiples for unbuffered I/O. A
++    // quarter of the distance is preferred to the full amount: a resume writes the pieces of
++    // the last half distance again (`redo_from`), and when its journal trailed by one save it
++    // still reads only source bytes that are intact (the durable journal rename is the real
++    // fix; this is the margin). Under four sectors there is no room for it.
++    let cap = if distance >= 4 * sector { distance / 4 } else { distance.min(sector) };
+     let chunk = distance.min(max_chunk).min(cap) / sector * sector;
+     if chunk == 0 {
+         return Err("chunk size below one sector".into());
+@@ -612,13 +643,19 @@ fn copy<D: Dev, S: JournalStore>(
+     let mut buf = d.buffer(j.chunk as usize);
+     let mut back = d.buffer(j.chunk as usize);
+     let mut chunks = 0u64;
+-    for &(off, n) in &pieces[start_at..] {
++    for (i, &(off, n)) in pieces.iter().enumerate().skip(j.redo_from(&pieces, start_at)) {
+         let b = &mut buf.as_mut()[..n as usize];
+         d.read_at(j.old_start + off, b)?;
+         // the piece must be on the media, and correct, before the journal says so: a journal
+         // that runs ahead of the data skips this piece on resume, and its source may
+         // already be overwritten by then. After an error here the source is still whole
+         write_checked(d, j.new_start + off, b, back.as_mut())?;
++        if i < start_at {
++            // written again: the journal already counts it
++            progress(j.done, total);
++            crate::stop::check(true)?;
++            continue;
++        }
+         j.done += n;
+         store.save(j)?;
+         chunks += 1;
+@@ -987,6 +1024,40 @@ mod tests {
+         assert!(Journal::from_text(&h.to_text()).is_err());
+     }
+ 
++    #[test]
++    fn a_resume_writes_again_only_what_no_write_reached() {
++        let mut most = 0;
++        for distance in [1u64, 2, 3, 4, 7, 8, 16, 33] {
++            for (old, new) in [(100, 100 + distance), (100 + distance, 100)] {
++                for extents in [None, Some(vec![(0, 5), (9, 1), (12, 20), (37, 3)])] {
++                    for chunk in (1..=8).filter(|c| *c <= distance) {
++                        let mut j = journal(Phase::Copy);
++                        (j.old_start, j.new_start, j.length, j.chunk, j.extents) = (old, new, 40, chunk, extents.clone());
++                        let p = j.pieces();
++                        for start in 0..=p.len() {
++                            let from = j.redo_from(&p, start);
++                            assert!(from <= start);
++                            most = most.max(start - from);
++                            for k in from..start {
++                                let source = old + p[k].0..old + p[k].0 + p[k].1;
++                                // the pieces after it, with the one that a crash can have torn
++                                for w in &p[k + 1..p.len().min(start + 1)] {
++                                    assert!(new + w.0 >= source.end || new + w.0 + w.1 <= source.start, "{distance} {chunk} {start}: piece {k}");
++                                }
++                                // one more, when the chunk is as small as plan() makes it
++                                if 4 * chunk <= distance && start + 1 < p.len() {
++                                    let w = p[start + 1];
++                                    assert!(new + w.0 >= source.end || new + w.0 + w.1 <= source.start || extents.is_some(), "{distance} {chunk} {start}: margin of piece {k}");
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        }
++        assert!(most >= 2);
++    }
++
+     #[test]
+     fn a_journal_must_be_whole_and_possible() {
+         let j = journal(Phase::Copy);
+diff --git a/tests/alloc_pbt.rs b/tests/alloc_pbt.rs
+index ac38c26..1305e29 100644
+--- a/tests/alloc_pbt.rs
++++ b/tests/alloc_pbt.rs
+@@ -1050,9 +1050,12 @@ fn a_sector_that_dies_later_stops_the_job_between_two_moves() {
+     let w = World::new(&g);
+     w.attempt(None, Some(1)).unwrap_err();
+     let mut j = AllocJournal::from_text(w.journal.borrow().as_ref().unwrap()).unwrap();
++    let mut budget = 11;
+     while !matches!((&j.steps[j.done], &j.inner), (Step::Move { num: 3, .. }, None)) {
++        // one more operation each time: a resume first writes the last pieces again
+         w.attempt(Some(1), None).unwrap_err();
+-        w.attempt(Some(12), None).unwrap_err();
++        budget += 1;
++        w.attempt(Some(budget), None).unwrap_err();
+         j = AllocJournal::from_text(w.journal.borrow().as_ref().unwrap()).unwrap();
+     }
+     let rec = g.cand_starts()[0];
+diff --git a/tests/pbt.rs b/tests/pbt.rs
+index 4307c2e..4d3a264 100644
+--- a/tests/pbt.rs
++++ b/tests/pbt.rs
+@@ -202,6 +202,10 @@ struct MemDev {
+     flip: Cell<Option<u64>>,
+     /// [lo, hi) of the disk that never reads again
+     bad: Cell<Option<(u64, u64)>>,
++    /// a bridge that ignores a flush: the pieces that so many last sectors belong to can still
++    /// get lost, each with the bytes that were there before
++    lies: Cell<usize>,
++    recent: RefCell<Vec<(usize, Vec<u8>)>>,
+ }
+ 
+ impl MemDev {
+@@ -287,6 +291,13 @@ impl Dev for MemDev {
+             // torn write: on a crash each sector independently made it or not
+             if !crash || self.fault.coin() {
+                 let at = off as usize + i * ss as usize;
++                // (single sectors are the boot sectors)
++                if self.lies.get() > 0 && buf.len() > ss as usize {
++                    let mut r = self.recent.borrow_mut();
++                    r.push((at, d[at..at + ss as usize].to_vec()));
++                    let more = r.len().saturating_sub(self.lies.get());
++                    r.drain(..more);
++                }
+                 self.cache.borrow_mut().entry(at as u64).or_insert_with(|| d[at..at + ss as usize].to_vec());
+                 d[at..at + ss as usize].copy_from_slice(sector);
+             }
+@@ -449,6 +460,8 @@ impl World {
+                 denied: Cell::new(0),
+                 flip: Cell::new(None),
+                 bad: Cell::new(None),
++                lies: Cell::new(0),
++                recent: Default::default(),
+             },
+             journal: Rc::new(RefCell::new(None)),
+             orig_disk: disk,
+@@ -795,8 +808,12 @@ proptest! {
+                 Err(e) => {
+                     prop_assert_eq!(e, stop::RESUMABLE);
+                     let now = saved_done(&w).expect("a stop keeps the journal");
+-                    prop_assert!(now > before.unwrap_or(0), "a stopped run still moves on");
+-                    prop_assert!(w.dev.written.get() - written >= now - before.unwrap_or(0));
++                    // a resume writes the pieces before its place again first, and a stop works
++                    // there too: only a run that stopped after them moves on
++                    let (moved, before) = (w.dev.written.get() - written, before.unwrap_or(0));
++                    prop_assert!(now >= before && moved >= now - before);
++                    let again = g.geo.dist / 2 * g.geo.ss;
++                    prop_assert!(now > before || (before > 0 && moved <= again + g.geo.max_chunk * g.geo.ss), "a stopped run still moves on");
+                     prop_assert!(now < Journal::from_text(w.journal.borrow().as_ref().unwrap()).unwrap().copy_total());
+                 }
+             }
+@@ -843,12 +860,12 @@ proptest! {
+         let g = g.geo;
+         prop_assert!(j.chunk > 0);
+         prop_assert!(j.chunk <= g.dist * g.ss);
+-        if g.dist >= 2 {
+-            prop_assert!(2 * j.chunk <= g.dist * g.ss, "margin: chunk {} more than half the distance", j.chunk);
++        if g.dist >= 4 {
++            prop_assert!(4 * j.chunk <= g.dist * g.ss, "margin: chunk {} more than a quarter of the distance", j.chunk);
+         }
+         prop_assert!(j.chunk <= g.max_chunk * g.ss);
+         prop_assert_eq!(j.chunk % g.ss, 0);
+-        prop_assert_eq!(j.chunk, g.dist.min(g.max_chunk).min((g.dist / 2).max(1)) * g.ss);
++        prop_assert_eq!(j.chunk, g.dist.min(g.max_chunk).min((g.dist / 4).max(1)) * g.ss);
+     }
+ }
+ 
+@@ -1032,6 +1049,34 @@ fn two_crashes_at_each_place_never_expose_a_half_moved_volume() {
+     }
+ }
+ 
++#[test]
++fn a_disk_that_ignores_a_flush_loses_no_data_in_a_copy() {
++    // the last two pieces get lost, with the flush after them; the journal is on another disk
++    // and has them as done
++    for right in [true, false] {
++        for (budget, seed) in (0..90).flat_map(|b| (0..20).map(move |s| (b, s))) {
++            let mut g = simple_geo(right);
++            (g.len, g.dist, g.max_chunk) = (40, 16, 8);
++            let w = World::new(&g);
++            assert_eq!(w.plan().unwrap().chunk, 4 * g.ss);
++            w.dev.fault.rng.set(seed * 0x9E37_79B9 + 1);
++            w.dev.lies.set(8);
++            for budget in [Some(budget), Some(20), Some(35), None] {
++                let _ = w.attempt(budget);
++                let copying = w.journal.borrow().as_ref().is_some_and(|t| t.contains("phase=copy"));
++                let mut recent = std::mem::take(&mut *w.dev.recent.borrow_mut());
++                while let Some((at, old)) = recent.pop() {
++                    if copying && w.dev.fault.coin() {
++                        w.dev.data.borrow_mut()[at..at + old.len()].copy_from_slice(&old);
++                    }
++                }
++            }
++            assert!(w.done());
++            w.check();
++        }
++    }
++}
++
+ #[test]
+ fn simulated_crash_after_chunks() {
+     let w = World::new(&simple_geo(true));
+@@ -1216,7 +1261,7 @@ fn extents_listed_bytes_move_and_the_rest_stays() {
+     let moved: u64 = w.geo().copy_ranges().iter().map(|r| r.1).sum();
+     assert!(moved < w.geo().bytes());
+     // + the piece whose flush the crash hit: it is written again
+-    assert!(w.dev.written.get() <= moved + j.chunk + 2 * w.geo().ss, "wrote {}", w.dev.written.get());
++    assert!(w.dev.written.get() <= moved + j.chunk + w.geo().dist / 2 * w.geo().ss + 2 * w.geo().ss, "wrote {}", w.dev.written.get());
+ }
+ 
+ #[test]

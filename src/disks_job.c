@@ -86,9 +86,13 @@ static Sess *sess_stub(const wchar_t *exe, uint32_t *err) {
 }
 
 static Sess *sess_open(void *owner, uint32_t *err) {
+#ifdef CONQUEROR_DEV_TOOLS
     wchar_t stub[1024];
     int len = plat_env_get(PL("CONQUEROR_DISKS_STUB"), stub, countof(stub));
     if (len > 0 && len < countof(stub)) return sess_stub(stub, err);
+#else
+    (void)sess_stub;
+#endif
     Sess *s = calloc(1, sizeof *s);
     if (!s) return NULL;
     s->plat = plat_disks_session(owner, err);
@@ -188,7 +192,7 @@ struct DisksJob {
     DiskCheck *checks; int n_checks;
     DiskStep *steps; int n_steps;
     uint64_t min, max, done, total, rate;
-    char phase[24], code[24];
+    char phase[24], code[24], check[24];
     int step;
     char *message, *warnings;
 
@@ -244,7 +248,7 @@ static void clear_results(DisksJob *j) {
     j->loses_data = j->can_apply = j->resumable = false;
     j->min = j->max = j->done = j->total = j->rate = 0;
     j->step = 0;
-    j->phase[0] = j->code[0] = 0;
+    j->phase[0] = j->code[0] = j->check[0] = 0;
     set_text(&j->message, NULL);
     set_text(&j->warnings, NULL);
 }
@@ -262,8 +266,16 @@ static void fail(DisksJob *j, const char *code, const char *message) {
     free(j->want_plan);
     j->want_plan = NULL;
     snprintf(j->code, sizeof j->code, "%s", code && *code ? code : "engine");
+    j->check[0] = 0;
     set_text(&j->message, message);
     touch(j);
+}
+
+static const char *str_or(const JsonNode *o, const char *key, const char *other);
+/* The same for the event "error". */
+static void fail_event(DisksJob *j, const JsonNode *e) {
+    fail(j, str_or(e, "code", "engine"), str_or(e, "message", ""));
+    snprintf(j->check, sizeof j->check, "%s", str_or(e, "check", ""));
 }
 
 static void health_done(DisksJob *j, const DiskHealth *h, const char *reason) {
@@ -452,7 +464,7 @@ static void plan_event(DisksJob *j, const char *name, const JsonNode *e) {
         add_warning(j, str_or(e, "message", ""));
     } else if (!strcmp(name, "error")) {
         /* also after a plan: the plan is not valid then */
-        fail(j, str_or(e, "code", "engine"), str_or(e, "message", ""));
+        fail_event(j, e);
     } else if (j->state == DISK_JOB_PLANNING && !strcmp(name, "plan")) {
         if (!take_plan(j, e)) violation(j, "The plan of the engine isn't complete.");
     } else if (j->state == DISK_JOB_PLANNING && !strcmp(name, "progress")) {
@@ -488,7 +500,7 @@ static void job_event(DisksJob *j, const char *name, const JsonNode *e) {
         j->job_sent = j->want_stop = false;
         touch(j);
     } else if (!strcmp(name, "error")) {
-        fail(j, str_or(e, "code", "engine"), str_or(e, "message", ""));
+        fail_event(j, e);
     } else {
         violation(j, "The engine sent an event that doesn't fit the job.");
     }
@@ -515,7 +527,7 @@ static void on_line(DisksJob *j, const char *line) {
         }
     } else if (!get_u64(e, "id", &id) || !id) {
         if (!j->ready && !strcmp(name, "error")) {       /* the engine did not start */
-            if (plan_alive(j)) fail(j, str_or(e, "code", "engine"), str_or(e, "message", ""));
+            if (plan_alive(j)) fail_event(j, e);
             if (j->health_id) health_done(j, NULL, str_or(e, "message", ""));
             j->drop = true;
         } else {
@@ -913,6 +925,7 @@ void disks_job_view(DisksJob *j, DiskJobView *out) {
     out->total = j->total;
     out->rate = j->rate;
     snprintf(out->code, sizeof out->code, "%s", j->code);
+    snprintf(out->check, sizeof out->check, "%s", j->check);
     out->message = text_copy(j->message);
     out->warnings = text_copy(j->warnings);
     plat_unlock(&j->lock);
@@ -961,8 +974,12 @@ void disks_job_free(DisksJob *j, uint32_t wait_ms) {
 /* The journal of disk-manage (version 0.6.6) is text with one "key=value" on each line. engine.rs writes the journal of a move,
  * alloc.rs the journal of an allocate ("kind=alloc" first). Other kinds come from commands that Conqueror does not run. */
 static bool journal_path(wchar_t *out, int cap) {
-    int n = plat_env_get(PL("CONQUEROR_DISKS_JOURNAL"), out, cap);
+    int n = 0;
+#ifdef CONQUEROR_DEV_TOOLS
+    n = plat_env_get(PL("CONQUEROR_DISKS_JOURNAL"), out, cap);
     if (n > 0 && n < cap) return true;
+#endif
+    (void)n;
 #ifdef _WIN32
     wchar_t base[600];
     n = plat_env_get(PL("ProgramData"), base, countof(base));
@@ -1047,12 +1064,21 @@ static bool extents(const char *s, uint64_t length, uint64_t *total) {
 
 static bool phase_ok(const char *s) { return !strcmp(s, "hide") || !strcmp(s, "copy") || !strcmp(s, "finish"); }
 
+/* The last line of a whole journal is "end". */
+static bool whole(const char *text) {
+    size_t n = strlen(text);
+    return n > 5 && !strcmp(text + n - 5, "\nend\n");
+}
+
 static bool parse_move(const char *text, DiskLeft *out) {
     uint64_t old_start, new_start, length, chunk, done, total;
     char phase[16];
-    if (!guid_of(text, "part_id", NULL) || !guid_of(text, "orig_type", NULL) || !number_of(text, "old_start", &old_start) ||
+    if (!whole(text) || !guid_of(text, "part_id", NULL) || !guid_of(text, "orig_type", NULL) || !number_of(text, "old_start", &old_start) ||
         !number_of(text, "new_start", &new_start) || !number_of(text, "length", &length) || !number_of(text, "chunk", &chunk) ||
         !number_of(text, "done", &done) || !value(text, "phase", phase, sizeof phase) || !phase_ok(phase))
+        return false;
+    /* whole sectors, and no end past the largest number */
+    if (!length || (old_start | new_start | length | chunk | done) % 512 || length > INT64_MAX || old_start > INT64_MAX - length || new_start > INT64_MAX - length)
         return false;
     total = length;
     size_t cap = strlen(text) + 1;
@@ -1071,7 +1097,7 @@ static bool parse_move(const char *text, DiskLeft *out) {
 
 static bool parse_alloc(const char *text, DiskLeft *out) {
     uint64_t size, done, steps;
-    if (!number_of(text, "size", &size) || !guid_of(text, "target", NULL) || !guid_of(text, "donor", NULL) ||
+    if (!whole(text) || !number_of(text, "size", &size) || !guid_of(text, "target", NULL) || !guid_of(text, "donor", NULL) ||
         !number_of(text, "done", &done) || !number_of(text, "steps", &steps) || !steps || steps > 100000 || done > steps)
         return false;
     char *v = malloc(strlen(text) + 1);

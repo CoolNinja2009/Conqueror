@@ -1,0 +1,203 @@
+Start the tools of Windows by their full path in System32, and load DLLs only from there.
+
+The engine runs with administrator rights, and the first place that Windows looks for "powershell" or a DLL is the
+folder of the engine. A normal user can write there in a per-user installation. PowerShell 7 (pwsh) is not used.
+
+diff --git a/src/bin/ssdclone.rs b/src/bin/ssdclone.rs
+index cc36e54..7ddd1a4 100644
+--- a/src/bin/ssdclone.rs
++++ b/src/bin/ssdclone.rs
+@@ -34,6 +34,7 @@ const MIB: u64 = 1 << 20;
+ const RUN: u64 = 4 * MIB;
+ 
+ fn main() {
++    win::system_dlls_only();
+     let args: Vec<String> = std::env::args().skip(1).collect();
+     partmove::lang::init(win::ui_language());
+     let args = confirm::init(args).unwrap_or_else(|e| {
+diff --git a/src/identity_tests.rs b/src/identity_tests.rs
+index da7e4fc..cbc1458 100644
+--- a/src/identity_tests.rs
++++ b/src/identity_tests.rs
+@@ -400,3 +400,16 @@ fn a_dry_run_needs_no_expectation_and_writes_nothing() {
+     }
+     assert!(fake::writes().is_empty());
+ }
++
++#[test]
++fn windows_tools_start_by_their_full_path() {
++    for name in ["powershell", "diskpart", "chkdsk", "reagentc", "bcdedit", "reg", "dism", "schtasks"] {
++        let p = crate::win::system_tool(name);
++        assert!(p.is_absolute() && p.is_file(), "{}", p.display());
++        assert!(p.to_string_lossy().to_ascii_lowercase().contains(r"\system32\"), "{}", p.display());
++    }
++    for (file, text) in [("main.rs", include_str!("main.rs")), ("win.rs", include_str!("win.rs")), ("ssdclone.rs", include_str!("bin/ssdclone.rs"))] {
++        assert!(!text.contains("Command::new(\""), "{file} starts a program by a bare name");
++        assert!(file == "win.rs" || text.contains("system_dlls_only();"), "{file} does not limit its DLL search");
++    }
++}
+diff --git a/src/main.rs b/src/main.rs
+index 5f4df0e..a60fc54 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -99,6 +99,7 @@ struct Opts {
+ }
+ 
+ fn main() {
++    win::system_dlls_only();
+     let args: Vec<String> = std::env::args().skip(1).collect();
+     partmove::lang::init(win::ui_language());
+     // a fresh run log *under the schedule state root* gets the
+@@ -8750,7 +8751,7 @@ fn cmd_recover(args: &[String]) -> Result<(), String> {
+ /// for. Returns the verdict its exit code maps to and the tail of its output.
+ fn chkdsk(target: &str, repair: bool) -> Result<(check::Verdict, Vec<String>), String> {
+     use std::process::Command;
+-    let mut c = Command::new("chkdsk");
++    let mut c = Command::new(win::system_tool("chkdsk"));
+     c.arg(target);
+     if repair {
+         c.arg("/f").arg("/x");
+@@ -9564,7 +9565,7 @@ fn cmd_fsconvert(args: &[String]) -> Result<(), String> {
+     // codepage (a labelled volume with no answer fails the label check); /x
+     // answers the force-dismount question by doing it
+     let input = win::oem_bytes(&format!("{}\r\n", label.unwrap_or_default()));
+-    let mut c = Command::new("convert");
++    let mut c = Command::new(win::system_tool("convert"));
+     c.arg(&target).arg("/fs:ntfs").arg("/x");
+     let out = partmove::deadline::output_in(&mut c, &input, None).map_err(|e| format!("convert {target}: {e}"))?;
+     let text = win::oem_text(&out.stdout) + &win::oem_text(&out.stderr);
+diff --git a/src/win.rs b/src/win.rs
+index a85252e..ee0b7e9 100644
+--- a/src/win.rs
++++ b/src/win.rs
+@@ -1603,7 +1603,43 @@ impl Disk {
+     }
+ }
+ 
+-/// Run a PowerShell one-liner (pwsh first, Windows PowerShell fallback) and return
++/// The System32 folder, from Windows and not from an environment variable.
++fn system32() -> std::path::PathBuf {
++    #[link(name = "kernel32")]
++    unsafe extern "system" {
++        fn GetSystemDirectoryW(buf: *mut u16, size: u32) -> u32;
++    }
++    let mut b = [0u16; 512];
++    let n = unsafe { GetSystemDirectoryW(b.as_mut_ptr(), b.len() as u32) } as usize;
++    if n == 0 || n >= b.len() {
++        return std::path::PathBuf::from(r"C:\Windows\System32");
++    }
++    std::path::PathBuf::from(String::from_utf16_lossy(&b[..n]))
++}
++
++/// A tool of Windows by its full path. A bare name would first be looked for in the folder of
++/// this program, and a normal user can often write there.
++pub fn system_tool(name: &str) -> std::path::PathBuf {
++    match name {
++        "powershell" => system32().join(r"WindowsPowerShell\v1.0\powershell.exe"),
++        _ => system32().join(format!("{name}.exe")),
++    }
++}
++
++/// Load DLLs only from System32 (the linker flag /DEPENDENTLOADFLAG does it for the imports).
++pub fn system_dlls_only() {
++    #[link(name = "kernel32")]
++    unsafe extern "system" {
++        fn SetDefaultDllDirectories(flags: u32) -> i32;
++    }
++    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
++    if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) } == 0 {
++        eprintln!("error: {}", last_err("SetDefaultDllDirectories"));
++        std::process::exit(2);
++    }
++}
++
++/// Run a Windows PowerShell one-liner and return
+ /// trimmed stdout; stderr on failure. How the tools delegate NTFS-aware work
+ /// (Resize-Partition, supported-size queries) to Windows itself.
+ pub fn powershell(script: &str) -> Result<String, String> {
+@@ -1627,7 +1663,7 @@ pub fn diskpart(lines: &[String]) -> Result<String, String> {
+     use std::process::Command;
+     let script = std::env::temp_dir().join("partmove-diskpart.txt");
+     std::fs::write(&script, lines.join("\r\n") + "\r\n").map_err(|e| format!("{}: {e}", script.display()))?;
+-    match partmove::deadline::output(Command::new("diskpart").arg("/s").arg(&script), Some(DISKPART)) {
++    match partmove::deadline::output(Command::new(system_tool("diskpart")).arg("/s").arg(&script), Some(DISKPART)) {
+         Ok(o) if o.status.success() => Ok(format!("{}{}", oem_text(&o.stdout), oem_text(&o.stderr))),
+         Ok(o) => {
+             let tail = |s: &str| s.trim_end().lines().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+@@ -1649,16 +1685,13 @@ pub fn powershell_within(script: &str, limit: Option<std::time::Duration>) -> Re
+         return fake::powershell(script);
+     }
+     use std::process::Command;
+-    let mut last = String::new();
+-    for exe in ["pwsh", "powershell"] {
+-        match partmove::deadline::output(Command::new(exe).args(["-NoProfile", "-NonInteractive", "-Command", script]), limit) {
+-            Ok(o) if o.status.success() => return Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
+-            Ok(o) => return Err(format!("{exe}: {}", String::from_utf8_lossy(&o.stderr).trim())),
+-            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return Err(e.to_string()),
+-            Err(e) => last = format!("{exe}: {e}"),
+-        }
++    let exe = system_tool("powershell");
++    match partmove::deadline::output(Command::new(&exe).args(["-NoProfile", "-NonInteractive", "-Command", script]), limit) {
++        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
++        Ok(o) => Err(format!("powershell: {}", String::from_utf8_lossy(&o.stderr).trim())),
++        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Err(e.to_string()),
++        Err(e) => Err(format!("{}: {e}", exe.display())),
+     }
+-    Err(last)
+ }
+ 
+ /// bcdedit and reg answer in well under a second; a minute means they are stuck
+@@ -1920,7 +1953,7 @@ pub fn winre_location() -> Result<Option<(u32, u32)>, String> {
+ /// text otherwise.
+ fn reagentc(args: &[&str]) -> Result<String, String> {
+     use std::process::Command;
+-    match partmove::deadline::output(Command::new("reagentc").args(args), Some(REAGENTC)) {
++    match partmove::deadline::output(Command::new(system_tool("reagentc")).args(args), Some(REAGENTC)) {
+         Ok(o) if o.status.success() => Ok(format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))),
+         Ok(o) => Err(format!("reagentc {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim())),
+         Err(e) => Err(format!("reagentc: {e}")),
+@@ -2166,7 +2199,7 @@ pub fn assign_letter(dev: &str, letter: char) -> Result<(), String> {
+ /// bcdedit with args; stdout on success, the output as the error text otherwise.
+ fn bcdedit(args: &[&str]) -> Result<String, String> {
+     use std::process::Command;
+-    match partmove::deadline::output(Command::new("bcdedit").args(args), Some(QUICK_TOOL)) {
++    match partmove::deadline::output(Command::new(system_tool("bcdedit")).args(args), Some(QUICK_TOOL)) {
+         Ok(o) if o.status.success() => Ok(format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))),
+         Ok(o) => Err(format!("bcdedit {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim())),
+         Err(e) => Err(format!("bcdedit: {e}")),
+@@ -2524,7 +2557,7 @@ pub fn oscdimg(exe: &Path, args: &[String]) -> Result<(), String> {
+ /// `dism` with args (callers pass /English where useful); like bcdedit.
+ pub fn dism(args: &[&str]) -> Result<String, String> {
+     use std::process::Command;
+-    match Command::new("dism").args(args).output() {
++    match Command::new(system_tool("dism")).args(args).output() {
+         Ok(o) if o.status.success() => Ok(format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))),
+         // dism prints its errors on stdout
+         Ok(o) => Err(format!(
+@@ -2573,7 +2606,7 @@ pub fn is_winpe() -> bool {
+ /// `wpeutil reboot` — WinPE's clean restart (always from the ramdisk itself).
+ pub fn wpeutil_reboot() -> Result<(), String> {
+     use std::process::Command;
+-    match Command::new("wpeutil").arg("reboot").status() {
++    match Command::new(system_tool("wpeutil")).arg("reboot").status() {
+         Ok(s) if s.success() => Ok(()),
+         Ok(s) => Err(format!("wpeutil reboot: exit {s}")),
+         Err(e) => Err(format!("wpeutil: {e}")),
+@@ -2634,7 +2667,7 @@ pub fn pe_disable_fvevol(mnt: &Path) -> Result<Vec<String>, String> {
+     const KEY: &str = r"HKLM\partmove-pe";
+     let hive = mnt.join(r"Windows\System32\config\SYSTEM");
+     let reg = |args: &[&str]| -> Result<(), String> {
+-        match partmove::deadline::output(Command::new("reg").args(args), Some(QUICK_TOOL)) {
++        match partmove::deadline::output(Command::new(system_tool("reg")).args(args), Some(QUICK_TOOL)) {
+             Ok(o) if o.status.success() => Ok(()),
+             Ok(o) => Err(format!("reg {}: {}{}", args[0], String::from_utf8_lossy(&o.stdout).trim(), String::from_utf8_lossy(&o.stderr).trim())),
+             Err(e) => Err(format!("reg: {e}")),
+@@ -3242,7 +3275,7 @@ pub fn local_now() -> partmove::schedule::DTime {
+ /// NOT an error here — the caller reads it (a missing task is just code 1).
+ pub fn schtasks(args: &[&str]) -> Result<(i32, String), String> {
+     use std::process::Command;
+-    match partmove::deadline::output(Command::new("schtasks").args(args), Some(QUICK_TOOL)) {
++    match partmove::deadline::output(Command::new(system_tool("schtasks")).args(args), Some(QUICK_TOOL)) {
+         Ok(o) => Ok((o.status.code().unwrap_or(-1), format!("{}{}", oem_text(&o.stdout), oem_text(&o.stderr)))),
+         Err(e) => Err(format!("schtasks: {e}")),
+     }

@@ -29,15 +29,19 @@ PlatProc *plat_launch_helper(const PlatProcSpec *spec, bool *create_failed) {
     bool suspend = kill || (spec->flags & PLAT_PROC_SUSPENDED);   /* into the job before it runs */
     if (suspend) flags |= CREATE_SUSPENDED;
 
-    /* Only the std handles reach the child. */
+    /* Only the std handles and spec->keep reach the child. */
     HANDLE std[3] = { spec->std_in ? spec->std_in->h : NULL, spec->std_out ? spec->std_out->h : NULL,
                       spec->std_err ? spec->std_err->h : NULL };
-    HANDLE inherit[3];
+    HANDLE inherit[4];
     int count = 0;
     for (int i = 0; i < 3; i++) {
         if (!std[i] || (i == 2 && std[2] == std[1])) continue;   /* the list must not have a handle twice */
         SetHandleInformation(std[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
         inherit[count++] = std[i];
+    }
+    if (spec->keep) {
+        SetHandleInformation(spec->keep->h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        inherit[count++] = spec->keep->h;
     }
     LPPROC_THREAD_ATTRIBUTE_LIST attrs = NULL;
     SIZE_T asz = 0;

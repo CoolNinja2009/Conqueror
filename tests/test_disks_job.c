@@ -399,22 +399,26 @@ TEST(journals) {
     DeleteFileW(path);
     CHECK(!disks_left(&left));
 
-    CHECK(journal(MOVE_HEAD "chunk=1048576\nphase=copy\ndone=1048576\n"));
+    CHECK(journal(MOVE_HEAD "chunk=1048576\nphase=copy\ndone=1048576\nend\n"));
     CHECK(!left.unreadable && left.op == DISK_OP_RESUME && left.disk == 2 && !strcmp(left.disk_guid, G1));
     CHECK(left.done == 1048576 && left.total == 4194304);
-    CHECK(journal(MOVE_HEAD "chunk=1048576\nphase=copy\ndone=0\nextents=0+1048576,2097152+1048576\n"));
+    CHECK(journal(MOVE_HEAD "chunk=1048576\nphase=copy\ndone=0\nextents=0+1048576,2097152+1048576\nend\n"));
     CHECK(!left.unreadable && left.total == 2097152);
-    CHECK(journal(ALLOC_HEAD "done=2\nsteps=3\ns0=shrink:2:x\ns1=move:3:x\ns2=extend:1:x\n"));
+    CHECK(journal(ALLOC_HEAD "done=2\nsteps=3\ns0=shrink:2:x\ns1=move:3:x\ns2=extend:1:x\nend\n"));
     CHECK(!left.unreadable && left.op == DISK_OP_ALLOCATE && left.disk == 1 && left.done == 2 && left.total == 3);
-    CHECK(journal(ALLOC_HEAD "done=1\nsteps=2\ns0=shrink:2:x\ns1=move:3:x\ninner=copy:1048576:512\n"));
+    CHECK(journal(ALLOC_HEAD "done=1\nsteps=2\ns0=shrink:2:x\ns1=move:3:x\ninner=copy:1048576:512\nend\n"));
     CHECK(!left.unreadable && left.done == 1);
 
     static const char *const bad[] = {
-        "", "garbage", "{\"a\":1}\n", MOVE_HEAD "chunk=1048576\nphase=copy\n", MOVE_HEAD "chunk=0\nphase=copy\ndone=0\n",
-        MOVE_HEAD "chunk=1048576\nphase=other\ndone=0\n", MOVE_HEAD "chunk=1048576\nphase=hide\ndone=4096\n",
-        MOVE_HEAD "chunk=1048576\nphase=copy\ndone=9999999\n", MOVE_HEAD "chunk=1048576\nphase=copy\ndone=-1\n",
-        MOVE_HEAD "chunk=1048576\nphase=copy\ndone=0\nextents=5+5,1+1\n",
-        ALLOC_HEAD "done=4\nsteps=3\ns0=a:\ns1=b:\ns2=c:\n", ALLOC_HEAD "done=0\nsteps=3\ns0=a:\n",
+        "", "garbage", "{\"a\":1}\n", MOVE_HEAD "chunk=1048576\nphase=copy\nend\n", MOVE_HEAD "chunk=0\nphase=copy\ndone=0\nend\n",
+        MOVE_HEAD "chunk=1048576\nphase=other\ndone=0\nend\n", MOVE_HEAD "chunk=1048576\nphase=hide\ndone=4096\nend\n",
+        MOVE_HEAD "chunk=1048576\nphase=copy\ndone=9999999\nend\n", MOVE_HEAD "chunk=1048576\nphase=copy\ndone=-1\nend\n",
+        MOVE_HEAD "chunk=1048576\nphase=copy\ndone=0\nextents=5+5,1+1\nend\n",
+        ALLOC_HEAD "done=4\nsteps=3\ns0=a:\ns1=b:\ns2=c:\nend\n", ALLOC_HEAD "done=0\nsteps=3\ns0=a:\nend\n",
+        /* not whole, or a place that is not possible */
+        MOVE_HEAD "chunk=1048576\nphase=copy\ndone=0\n", MOVE_HEAD "chunk=1048576\nphase=copy\ndone=0\nen", MOVE_HEAD "chunk=1048576\nphase=copy\ndone=0\nend\nx",
+        ALLOC_HEAD "done=2\nsteps=3\ns0=shrink:2:x\ns1=move:3:x\ns2=extend:1:x\n", MOVE_HEAD "chunk=1048576\nphase=copy\ndone=100\nend\n",
+        "disk=2\ndisk_guid=" G1 "\npart_id=" G2 "\norig_type=" G2 "\nold_start=1048576\nnew_start=9223372036854774784\nlength=4194304\nchunk=512\nphase=copy\ndone=0\nend\n",
         "kind=split\ndisk=1\ndisk_guid=" G1 "\ndone=0\nsteps=1\ns0=x\n", "kind=ntfs-shrink\ndisk_guid=" G1 "\n",
     };
     for (int i = 0; i < (int)(sizeof bad / sizeof bad[0]); i++) {
@@ -433,6 +437,10 @@ TEST(journals) {
 }
 
 int main(void) {
+#ifndef CONQUEROR_DEV_TOOLS
+    printf("this build has no test program for the disk engine\n");      /* a job would start the real helper */
+    return 77;
+#endif
     fx_begin(L"disks_job");
     GetModuleFileNameW(NULL, stub, MAX_PATH * 2);
     wchar_t *slash = wcsrchr(stub, FX_SEP[0]);

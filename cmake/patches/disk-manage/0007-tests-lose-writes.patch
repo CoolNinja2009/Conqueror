@@ -1,0 +1,158 @@
+Tests: a disk in memory with a write cache.
+
+The writes after the last flush can get lost in a crash of the test, each sector on its own. A flush that is missing in
+the move or in the allocate makes the random crash tests fail.
+
+diff --git a/tests/alloc_pbt.rs b/tests/alloc_pbt.rs
+index 0f19df2..5d55aca 100644
+--- a/tests/alloc_pbt.rs
++++ b/tests/alloc_pbt.rs
+@@ -178,10 +178,25 @@ impl Fault {
+ struct MemDev {
+     ss: u64,
+     data: RefCell<Vec<u8>>,
++    /// The write cache of the disk: the sectors written since the last flush, with the bytes
++    /// that are on the media. Reads see the new bytes. A power cut keeps any of them or none.
++    cache: RefCell<std::collections::BTreeMap<u64, Vec<u8>>>,
+     layout: Rc<RefCell<Layout>>,
+     fault: Fault,
+ }
+ 
++impl MemDev {
++    /// The power goes: each sector that no flush made durable has its new or its old bytes.
++    fn power_cut(&self) {
++        let mut d = self.data.borrow_mut();
++        for (at, old) in std::mem::take(&mut *self.cache.borrow_mut()) {
++            if self.fault.coin() {
++                d[at as usize..at as usize + old.len()].copy_from_slice(&old);
++            }
++        }
++    }
++}
++
+ impl Dev for MemDev {
+     type Buf = Vec<u8>;
+ 
+@@ -235,6 +250,7 @@ impl Dev for MemDev {
+             // torn write: on a crash each sector independently made it or not
+             if !crash || self.fault.coin() {
+                 let at = off as usize + i * ss as usize;
++                self.cache.borrow_mut().entry(at as u64).or_insert_with(|| d[at..at + ss as usize].to_vec());
+                 d[at..at + ss as usize].copy_from_slice(sector);
+             }
+         }
+@@ -245,6 +261,14 @@ impl Dev for MemDev {
+         }
+     }
+ 
++    fn flush(&self) -> Result<(), String> {
++        if self.fault.tick() {
++            return Err(CRASH.into()); // the power cut decides for each sector
++        }
++        self.cache.borrow_mut().clear();
++        Ok(())
++    }
++
+     fn lock_volume(&self, _start: u64, _len: u64) -> Result<(), String> {
+         Ok(())
+     }
+@@ -398,7 +422,7 @@ impl World {
+         }
+         let fault = Fault { budget: Rc::new(Cell::new(None)), rng: Rc::new(Cell::new(g.seed ^ 0x9e37)) };
+         World {
+-            dev: MemDev { ss: Geo::SS, data: RefCell::new(disk.clone()), layout: Rc::new(RefCell::new(layout)), fault },
++            dev: MemDev { ss: Geo::SS, data: RefCell::new(disk.clone()), cache: Default::default(), layout: Rc::new(RefCell::new(layout)), fault },
+             journal: Rc::new(RefCell::new(None)),
+             winre_on: Rc::new(Cell::new(true)),
+             geo: g.clone(),
+@@ -467,6 +491,8 @@ impl World {
+             MemOps { layout: self.dev.layout.clone(), winre_on: self.winre_on.clone(), fault: self.dev.fault.clone() };
+         let r = alloc::run(&self.dev, &mut store, &mut ops, j, alloc::Crash { step: None, chunks }, &mut |_, _, _| {}, &mut |_, _, _| {});
+         self.dev.fault.budget.set(None);
++        // also after a stop or a complete run: what the tool reported must be on the media
++        self.dev.power_cut();
+         r
+     }
+ 
+diff --git a/tests/pbt.rs b/tests/pbt.rs
+index 01ec7f6..8b29093 100644
+--- a/tests/pbt.rs
++++ b/tests/pbt.rs
+@@ -184,6 +184,9 @@ impl Fault {
+ struct MemDev {
+     geo: Geo,
+     data: RefCell<Vec<u8>>,
++    /// The write cache of the disk: the sectors written since the last flush, with the bytes
++    /// that are on the media. Reads see the new bytes. A power cut keeps any of them or none.
++    cache: RefCell<std::collections::BTreeMap<u64, Vec<u8>>>,
+     layout: RefCell<Layout>,
+     fault: Fault,
+     written: Cell<u64>,
+@@ -197,6 +200,18 @@ struct MemDev {
+     denied: Cell<u64>,
+ }
+ 
++impl MemDev {
++    /// The power goes: each sector that no flush made durable has its new or its old bytes.
++    fn power_cut(&self) {
++        let mut d = self.data.borrow_mut();
++        for (at, old) in std::mem::take(&mut *self.cache.borrow_mut()) {
++            if self.fault.coin() {
++                d[at as usize..at as usize + old.len()].copy_from_slice(&old);
++            }
++        }
++    }
++}
++
+ impl Dev for MemDev {
+     type Buf = Vec<u8>;
+ 
+@@ -262,12 +277,21 @@ impl Dev for MemDev {
+             // torn write: on a crash each sector independently made it or not
+             if !crash || self.fault.coin() {
+                 let at = off as usize + i * ss as usize;
++                self.cache.borrow_mut().entry(at as u64).or_insert_with(|| d[at..at + ss as usize].to_vec());
+                 d[at..at + ss as usize].copy_from_slice(sector);
+             }
+         }
+         if crash { Err(CRASH.into()) } else { Ok(()) }
+     }
+ 
++    fn flush(&self) -> Result<(), String> {
++        if self.fault.tick() {
++            return Err(CRASH.into()); // the power cut decides for each sector
++        }
++        self.cache.borrow_mut().clear();
++        Ok(())
++    }
++
+     fn lock_volume(&self, start: u64, len: u64) -> Result<(), String> {
+         if let Some((lo, hi)) = self.mounted.get()
+             && start < hi
+@@ -393,6 +417,7 @@ impl World {
+             dev: MemDev {
+                 geo: g.clone(),
+                 data: RefCell::new(disk.clone()),
++                cache: Default::default(),
+                 layout: RefCell::new(Layout { disk_guid: id(0), usable_start: 0, usable_end: g.disk_size(), parts: parts.clone() }),
+                 fault,
+                 written: Cell::new(0),
+@@ -457,6 +482,8 @@ impl World {
+         let mut store = MemStore { text: self.journal.clone(), fault: self.dev.fault.clone() };
+         let r = engine::run(&self.dev, &mut store, j, None, &mut |_, _| {});
+         self.dev.fault.budget.set(None);
++        // also after a stop or a complete run: what the tool reported must be on the media
++        self.dev.power_cut();
+         r
+     }
+ 
+@@ -1068,7 +1095,8 @@ fn extents_listed_bytes_move_and_the_rest_stays() {
+     w.check();
+     let moved: u64 = w.geo().copy_ranges().iter().map(|r| r.1).sum();
+     assert!(moved < w.geo().bytes());
+-    assert!(w.dev.written.get() <= moved + 2 * w.geo().ss, "wrote {}", w.dev.written.get());
++    // + the piece whose flush the crash hit: it is written again
++    assert!(w.dev.written.get() <= moved + j.chunk + 2 * w.geo().ss, "wrote {}", w.dev.written.get());
+ }
+ 
+ #[test]

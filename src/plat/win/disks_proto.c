@@ -23,6 +23,7 @@ bool win_disks_parse_layout(const uint8_t *b, size_t len, DiskInfo *d, uint64_t 
 bool wd_fail(WdErr *e, const char *code, const char *fmt, ...) {
     if (e) {
         e->code = code;
+        e->check[0] = 0;
         va_list a;
         va_start(a, fmt);
         vsnprintf(e->text, sizeof e->text, fmt, a);
@@ -351,6 +352,18 @@ const char *wd_id_diff_ref(const WdId *id, const WdDiskRef *ref) {
     return NULL;
 }
 
+bool wd_id_known(const WdId *id) { return id->serial[0] || id->guid[0] || id->path[0]; }
+
+WdVolume wd_volume_where(uint32_t open_err, uint32_t extents_err, uint32_t number_err, uint32_t type, uint32_t number, int disk) {
+    enum { CD_ROM = 2, DISK = 7, DVD = 0x33 };        /* FILE_DEVICE_* */
+    if (open_err) return WD_VOLUME_UNKNOWN;
+    if (!extents_err) return WD_VOLUME_PLACED;
+    /* a CD drive has no places, and an empty card reader has no disk. Only the number of its device proves that it is another one. */
+    if (number_err) return WD_VOLUME_UNKNOWN;
+    if (type == CD_ROM || type == DVD) return WD_VOLUME_ELSEWHERE;
+    return type == DISK && number != (uint32_t)disk ? WD_VOLUME_ELSEWHERE : WD_VOLUME_UNKNOWN;
+}
+
 const WdEntry *wd_id_part(const WdId *id, const WdPartRef *p) {
     for (int i = 0; i < id->n; i++) {
         const WdEntry *w = &id->e[i];
@@ -616,6 +629,7 @@ void wd_error_line(WdBuf *b, int id, const WdErr *e) {
     if (id > 0) wd_put(b, ",\"id\":%d", id);
     wd_put(b, ",\"code\":\"%s\",\"message\":", e->code ? e->code : "engine");
     wd_str(b, e->text, sizeof e->text);
+    if (e->check[0]) wd_put(b, ",\"check\":\"%s\"", e->check);
     wd_put(b, "}");
 }
 
@@ -806,7 +820,12 @@ bool wd_run_line(WdRun *r, const char *line, WdBuf *out) {
         r->broken = true;                          /* a line of text: the end of the process decides */
     } else if (!strcmp(name, "error")) {
         const char *m = text_of(o, "message");
-        if (!r->error.code) wd_fail(&r->error, wd_code_of(m), "%s", m);
+        if (!r->error.code) {
+            wd_fail(&r->error, wd_code_of(m), "%s", m);
+            const char *check = text_of(o, "check");
+            if (strlen(check) < sizeof r->error.check && strspn(check, "abcdefghijklmnopqrstuvwxyz_0123456789") == strlen(check))
+                memcpy(r->error.check, check, strlen(check) + 1);
+        }
     } else if (!strcmp(name, "warning")) {
         wd_put(out, "{\"event\":\"warning\",\"id\":%d,\"message\":", r->id);
         wd_str(out, text_of(o, "message"), 2000);
@@ -882,6 +901,12 @@ static bool number(const char *text, const char *key, uint64_t *out) {
     return true;
 }
 
+/* The last line of a whole journal is "end". */
+static bool whole(const char *text) {
+    size_t n = strlen(text);
+    return n > 5 && !strcmp(text + n - 5, "\nend\n");
+}
+
 bool wd_journal_parse(const char *text, WdJournal *out) {
     memset(out, 0, sizeof *out);
     char kind[32];
@@ -892,11 +917,11 @@ bool wd_journal_parse(const char *text, WdJournal *out) {
     out->disk = (int)disk;
     if (!value(text, "kind", kind, sizeof kind)) {
         out->kind = WD_JOURNAL_MOVE;
-        return number(text, "length", &out->total);
+        return whole(text) && number(text, "length", &out->total);
     }
     if (!strcmp(kind, "alloc")) {
         out->kind = WD_JOURNAL_ALLOC;
-        return number(text, "steps", &out->total);
+        return whole(text) && number(text, "steps", &out->total);
     }
     return true;                                   /* an operation that Conqueror does not start */
 }

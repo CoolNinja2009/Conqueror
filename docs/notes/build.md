@@ -21,7 +21,8 @@ Windows paths stay UTF-16 (wide Win32 APIs) and change to UTF-8 only at the boun
 
 ## Developer tools
 
-`-DCONQUEROR_DEV_TOOLS=ON` (the default) builds the developer tools and the sample data for captures.
+`-DCONQUEROR_DEV_TOOLS=ON` (the default) builds the developer tools, the sample data for captures and the variables
+that put a test program in the place of the disk engine (`docs/notes/disks-protocol.md`).
 `tools\make_installer.ps1` sets it to `OFF`. The build folder keeps the value. To develop in the same folder,
 configure it again with `ON`.
 

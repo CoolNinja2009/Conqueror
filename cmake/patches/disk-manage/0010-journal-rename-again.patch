@@ -1,0 +1,124 @@
+Try the rename and the removal of a journal again for about 5 seconds.
+
+A virus scanner or an indexer can hold the file open for a moment (Win32 errors 5 and 32).
+
+diff --git a/src/identity_tests.rs b/src/identity_tests.rs
+index 8f64abc..7ce09fe 100644
+--- a/src/identity_tests.rs
++++ b/src/identity_tests.rs
+@@ -458,3 +458,41 @@ fn a_backup_never_replaces_a_file() {
+     let body = &body[..body.find("fn cmd_restore(").unwrap()];
+     assert!(body.contains("rename_new(") && !body.contains("rename_durable("));
+ }
++
++/// A virus scanner that opens the journal for a moment must not end a move in its middle.
++#[test]
++fn a_journal_that_is_open_for_a_moment_is_still_written() {
++    use std::os::windows::fs::OpenOptionsExt;
++    let _g = lock();
++    fake::reset(world());
++    let (new, j) = (scratch().join("held.journal.tmp"), scratch().join("held.journal"));
++    std::fs::write(&j, "old").unwrap();
++    std::fs::write(&new, "new").unwrap();
++    // reading is shared, a rename over it is not
++    let hold = |ms: u64, p: &std::path::Path| {
++        let f = std::fs::OpenOptions::new().read(true).share_mode(1).open(p).unwrap();
++        std::thread::spawn(move || {
++            std::thread::sleep(std::time::Duration::from_millis(ms));
++            drop(f);
++        })
++    };
++    let t = hold(700, &j);
++    crate::win::rename_durable(&new, &j).unwrap();
++    assert_eq!(std::fs::read(&j).unwrap(), b"new");
++    t.join().unwrap();
++    // the same for the end of the job
++    let t = hold(700, &j);
++    crate::remove_journal(&j).unwrap();
++    assert!(!j.exists());
++    t.join().unwrap();
++    // a program that keeps it: the job ends with the error of Windows after some seconds
++    std::fs::write(&j, "old").unwrap();
++    std::fs::write(&new, "new").unwrap();
++    let t = hold(8000, &j);
++    let from = std::time::Instant::now();
++    assert!(crate::win::rename_durable(&new, &j).unwrap_err().contains("(Win32 error"));
++    let took = from.elapsed().as_secs_f32();
++    assert!((4.0..8.0).contains(&took), "{took} s");
++    assert_eq!(std::fs::read(&j).unwrap(), b"old");
++    t.join().unwrap();
++}
+diff --git a/src/main.rs b/src/main.rs
+index 991b16b..1c53dba 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -97,6 +97,21 @@ fn show_examined(done: u64, total: u64) {
+     }
+ }
+ 
++/// Remove a journal of a finished job. As in the rename, another program can hold it for a moment.
++fn remove_journal(path: &Path) -> Result<(), String> {
++    let mut left = 100;
++    loop {
++        match std::fs::remove_file(path) {
++            Ok(()) => return Ok(()),
++            Err(e) if left > 0 && matches!(e.raw_os_error(), Some(5 | 32)) => {
++                left -= 1;
++                std::thread::sleep(std::time::Duration::from_millis(50));
++            }
++            Err(e) => return Err(format!("remove journal: {e}")),
++        }
++    }
++}
++
+ struct FileJournal<'a>(&'a Path);
+ 
+ impl JournalStore for FileJournal<'_> {
+@@ -105,7 +120,7 @@ impl JournalStore for FileJournal<'_> {
+     }
+ 
+     fn remove(&mut self) -> Result<(), String> {
+-        std::fs::remove_file(self.0).map_err(|e| format!("remove journal: {e}"))
++        remove_journal(self.0)
+     }
+ 
+     fn exists(&self) -> bool {
+@@ -125,7 +140,7 @@ impl AllocStore for FileAllocJournal<'_> {
+     }
+ 
+     fn remove(&mut self) -> Result<(), String> {
+-        std::fs::remove_file(self.0).map_err(|e| format!("remove journal: {e}"))
++        remove_journal(self.0)
+     }
+ 
+     fn exists(&self) -> bool {
+diff --git a/src/win.rs b/src/win.rs
+index 8318490..6c6c478 100644
+--- a/src/win.rs
++++ b/src/win.rs
+@@ -1304,12 +1304,23 @@ pub fn rename_new(from: &Path, to: &Path) -> Result<(), String> {
+     move_durable(from, to, 0)
+ }
+ 
++/// With 50 ms between them: about five seconds.
++const RENAME_TRIES: u32 = 100;
++
+ fn move_durable(from: &Path, to: &Path, how: u32) -> Result<(), String> {
+     use std::os::windows::ffi::OsStrExt;
+     let w = |p: &Path| p.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+     let (f, t) = (w(from), w(to));
+-    if unsafe { MoveFileExW(f.as_ptr(), t.as_ptr(), how | MOVEFILE_WRITE_THROUGH) } == 0 {
+-        return Err(last_err(&format!("rename {} to {}", from.display(), to.display())));
++    let mut left = RENAME_TRIES;
++    while unsafe { MoveFileExW(f.as_ptr(), t.as_ptr(), how | MOVEFILE_WRITE_THROUGH) } == 0 {
++        let e = last_err(&format!("rename {} to {}", from.display(), to.display()));
++        left -= 1;
++        // a virus scanner, an indexer or a window that shows the journal can hold one of the files
++        // for a moment: a job in the middle of a move must not end because of that
++        if left == 0 || !matches!(err_code(&e), Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)) {
++            return Err(e);
++        }
++        std::thread::sleep(std::time::Duration::from_millis(50));
+     }
+     // MOVEFILE_WRITE_THROUGH only waits for a copy+delete move; a same-volume
+     // rename leaves the directory entry in the cache. FAT (the ESP that holds a

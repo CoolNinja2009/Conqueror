@@ -9,8 +9,12 @@
  *     its own folder, by their full path, with an environment that it makes itself.
  *   - A plan is a dry run and changes nothing. It keeps the identity of the disk that this process read. An apply is for the newest
  *     plan, one time. It examines the disk and the rules again from the start and compares all with the plan before it continues.
+ *   - A normal process can write to the folder of a per-user installation. So the SHA-256 of the engine is compared right before each
+ *     start, and nobody can change the file until the engine ended (wd_engine_open).
+ *   - This process holds the disk open while the engine works: Windows then gives the number of the disk to no other disk.
  *   - One job at a time on this PC: a lock file in a folder where only administrators can write or hold it. A named mutex is not enough:
- *     each user can make a mutex with a known name first.
+ *     each user can make a mutex with a known name first. The engine keeps the lock too, so it is not free while the engine
+ *     works, also when this process ended.
  *   - A job never gets a kill. A stop closes the standard input of the engine, and this process waits for its end. */
 #include "win.h"
 #include <aclapi.h>
@@ -23,6 +27,7 @@
 
 #include "disks_engine.h"
 #include "../plat_file.h"
+#include "../plat_hash.h"
 #include "../plat_launch.h"
 #include "../plat_proc.h"
 #include "../plat_safety.h"
@@ -72,6 +77,7 @@ static struct {
     HANDLE dir_handles[2];
     WdErr store;                  /* why the folder of the journal cannot be used */
     bool have_partmove, have_ssdclone;
+    WdHashes hashes;
 } S;
 
 /* ---- output -------------------------------------------------------------------------------------------------------- */
@@ -173,8 +179,11 @@ static HANDLE admin_folder(const wchar_t *path, const wchar_t *sddl, WdErr *e) {
 static void store_open(void) {
     S.dir_handles[0] = S.dir_handles[1] = INVALID_HANDLE_VALUE;
     if (!plat_is_elevated()) {
+        DWORD n = 0;
+#ifdef CONQUEROR_DEV_TOOLS
         /* tests: a folder of the test. An elevated process never reads the variable. */
-        DWORD n = GetEnvironmentVariableW(L"CONQUEROR_DISKS_DIR", S.dir, 1000);
+        n = GetEnvironmentVariableW(L"CONQUEROR_DISKS_DIR", S.dir, 1000);
+#endif
         if (!n || n >= 1000) {
             S.dir[0] = 0;
             wd_fail(&S.store, "denied", "The helper has no administrator rights.");
@@ -339,9 +348,13 @@ static void engine_lines(PlatFile *f, WdRun *r) {
 
 /* Runs the engine and reads its lines until its end. A dry run ends when this process ends; a job never does: when this process goes away,
  * the end of the standard input stops it at a safe place. False: it did not start, r->error says why. */
-static bool engine_run(const wchar_t *exe, wchar_t *cmd, WdRun *r, uint32_t *code) {
+static bool engine_run(const wchar_t *exe, wchar_t *cmd, HANDLE lock, WdRun *r, uint32_t *code) {
     *code = 1;
     if (!cmd) return wd_fail(&r->error, "protocol", "A value of the request can't go to the engine.");
+    wchar_t path[1200];
+    HANDLE proved = wd_engine_open(exe, exe == S.ssdclone ? S.hashes.ssdclone : S.hashes.partmove, path, 1200, &r->error);
+    if (!proved) return false;
+    PlatFile keep = { .h = lock };
     PlatFile *out_r = NULL, *out_w = NULL, *in_r = NULL, *in_w = NULL;
     PlatFile *nul = plat_file_open(L"NUL", PLAT_OPEN_WRITE | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT);
     wchar_t *env = engine_env(), dir[MAX_PATH];
@@ -349,7 +362,7 @@ static bool engine_run(const wchar_t *exe, wchar_t *cmd, WdRun *r, uint32_t *cod
               plat_pipe(&in_r, &in_w, 0, true, false);
     PlatProc *p = NULL;
     if (ok) {
-        PlatProcSpec spec = { .exe = exe, .cmdline = cmd, .cwd = dir, .env = env,
+        PlatProcSpec spec = { .exe = path, .cmdline = cmd, .cwd = dir, .env = env, .keep = lock ? &keep : NULL,
                               .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_INHERIT | PLAT_PROC_UNICODE_ENV | (r->dry ? PLAT_PROC_KILL_ON_CLOSE : 0u),
                               .std_in = in_r, .std_out = out_w, .std_err = nul };
         bool create_failed = false;
@@ -363,6 +376,7 @@ static bool engine_run(const wchar_t *exe, wchar_t *cmd, WdRun *r, uint32_t *cod
     if (!p) {
         if (in_w) plat_file_close(in_w);
         if (out_r) plat_file_close(out_r);
+        CloseHandle(proved);
         return wd_fail(&r->error, "engine", "The disk engine didn't start (Win32 error %lu).", err);
     }
     plat_lock(&S.lock);
@@ -385,7 +399,16 @@ static bool engine_run(const wchar_t *exe, wchar_t *cmd, WdRun *r, uint32_t *cod
     plat_proc_free(p);
     plat_file_close(out_r);
     if (in_w) plat_file_close(in_w);
+    CloseHandle(proved);
     return true;
+}
+
+/* An open disk that is the disk of id. Its number stays with it until wd_close. */
+static WdDisk *hold_disk(const WdId *id, WdErr *e) {
+    WdDisk *d = wd_open(id->number, false, e);
+    if (d && wd_prove(d, id, e)) return d;
+    wd_close(d);
+    return NULL;
 }
 
 /* ---- the examination of a request ---------------------------------------------------------------------------------- */
@@ -459,9 +482,8 @@ static Facts *examine(const WdReq *r, WdErr *e) {
     if (r->op != DISK_OP_BACKUP)
         for (int i = 0; i < f->list->count; i++) {
             const DiskInfo *d = &f->list->disks[i], *mine = r->op == DISK_OP_CLONE ? f->target_disk : f->disk;
-            if (d != mine && mine->serial[0] && d->size == mine->size && !strcmp(d->serial, mine->serial) && !strcmp(d->guid, mine->guid) &&
-                !strcmp(d->model, mine->model)) {
-                wd_fail(e, "identity", "Two disks have the same serial number, size and GUID. Disconnect one of them.");
+            if (d != mine && d->size == mine->size && !strcmp(d->serial, mine->serial) && !strcmp(d->guid, mine->guid) && !strcmp(d->model, mine->model)) {
+                wd_fail(e, "identity", "Two disks have the same %sGUID, size and model. Disconnect one of them.", mine->serial[0] ? "serial number, " : "");
                 goto bad;
             }
         }
@@ -602,13 +624,28 @@ static bool native_plan(const WdReq *r, const Facts *f, WdRun *run, WdErr *e) {
 static bool engine_plan(const WdReq *r, Facts *f, WdRun *run, WdErr *e) {
     const wchar_t *exe = program_of(r, e);
     if (!exe) return false;
-    if (r->op == DISK_OP_RESUME && f->journal.disk != r->disk.number && !renumber_journal(r->disk.number, e)) return false;
+    if (r->op == DISK_OP_RESUME && f->journal.disk != r->disk.number) {
+        /* a job of another session can use this journal: change it only with the lock, and read it again first */
+        HANDLE lock = job_lock(e);
+        if (lock == INVALID_HANDLE_VALUE) return false;
+        char guid[sizeof f->journal.guid];
+        memcpy(guid, f->journal.guid, sizeof guid);
+        read_journal(f);
+        bool ok = f->has_journal && !strcmp(guid, f->journal.guid) ? renumber_journal(r->disk.number, e)
+                                                                   : wd_fail(e, "check", "The interrupted job changed.");
+        CloseHandle(lock);
+        if (!ok) return false;
+    }
+    WdDisk *held = hold_disk(&f->id, e), *held_target = held && r->op == DISK_OP_CLONE ? hold_disk(&f->target, e) : NULL;
+    if (!held || (r->op == DISK_OP_CLONE && !held_target)) { wd_close(held); return false; }
     WdPaths paths = { exe, S.journal, S.log };
     bool used = r->op == DISK_OP_CLONE && f->target.n > 0;
     wchar_t *cmd = wd_command(r, &paths, false, &f->id, &f->target, f->disk->system, f->journal.kind == WD_JOURNAL_ALLOC, used);
     uint32_t code = 1;
-    bool started = engine_run(exe, cmd, run, &code);
+    bool started = engine_run(exe, cmd, NULL, run, &code);
     free(cmd);
+    wd_close(held);
+    wd_close(held_target);
     if (!started) { *e = run->error; return false; }
     if (S.cancel_dry) return wd_fail(e, "busy", "A newer request ended this plan.");
     if (!run->has_plan || (run->error.code && (!strcmp(run->error.code, "identity") || !strcmp(run->error.code, "denied")))) {
@@ -731,8 +768,9 @@ static bool stopped_now(int id) {
 }
 
 /* The job itself. The last event goes out here, after the engine ended. */
-static void run_job(const WdReq *r, Facts *f, int id) {
+static void run_job(const WdReq *r, Facts *f, int id, HANDLE lock) {
     WdErr e = { 0 };
+    if (stopped_now(id)) return;                  /* a stop, or the end of the session, during the examination */
     uint64_t t0 = plat_ticks_ms();
     if (is_native(r)) {
         if (native_job(r, &f->id, id, &e)) {
@@ -744,22 +782,25 @@ static void run_job(const WdReq *r, Facts *f, int id) {
     }
     const wchar_t *exe = program_of(r, &e);
     if (!exe) { job_error(id, &e); return; }
-    WdDisk *target = NULL;                        /* open until the end of the clone: the number of the disk stays with it */
+    /* open until the end of the engine: the number of each disk stays with it */
+    WdDisk *target = NULL, *held = hold_disk(&f->id, &e);
+    if (!held) { job_error(id, &e); return; }
     if (r->op == DISK_OP_CLONE) {
         target = wd_open(r->target.number, true, &e);
         WdId *now = malloc(sizeof *now);
         bool ok = target && now && wd_erase(target, &f->target, DISK_GPT, now, &e);
         if (ok) f->target = *now;
         free(now);
-        if (!ok) { wd_close(target); job_error(id, &e); return; }
-        if (stopped_now(id)) { wd_close(target); return; }
+        if (!ok) { wd_close(held); wd_close(target); job_error(id, &e); return; }
     }
+    if (stopped_now(id)) { wd_close(held); wd_close(target); return; }
     WdPaths paths = { exe, S.journal, S.log };
     WdRun run = { .op = r->op, .id = id };
     wchar_t *cmd = wd_command(r, &paths, true, &f->id, &f->target, f->disk->system, f->journal.kind == WD_JOURNAL_ALLOC, false);
     uint32_t code = 1;
-    engine_run(exe, cmd, &run, &code);
+    engine_run(exe, cmd, lock, &run, &code);
     free(cmd);
+    wd_close(held);
     wd_close(target);
     WdBuf b = { 0 };
     wd_run_end(&run, code, &b);
@@ -788,7 +829,7 @@ static void do_apply(const WdReq *a) {
         else if (diff) wd_fail(&e, "identity", "The disk changed after the plan: the %s is different. Nothing was written.", diff);
         else {
             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-            run_job(&p->req, f, a->id);
+            run_job(&p->req, f, a->id, lock);
             SetThreadExecutionState(ES_CONTINUOUS);
         }
     }
@@ -937,7 +978,52 @@ static void send_ready(void) {
     emit(&b);
 }
 
-static bool find_engines(void) {
+void *wd_engine_open(const wchar_t *path, const uint8_t want[32], wchar_t *run, int cap, WdErr *e) {
+    const wchar_t *name = wcsrchr(path, L'\\') ? wcsrchr(path, L'\\') + 1 : path;
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        wd_fail(e, "engine", "%ls can't be opened (Win32 error %lu).", name, GetLastError());
+        return NULL;
+    }
+    static uint8_t b[1 << 16];                    /* only the worker comes here */
+    uint8_t is[32];
+    DWORD got = 0;
+    BY_HANDLE_FILE_INFORMATION info;
+    PlatHash *hash = plat_hash_new(PLAT_HASH_SHA256);
+    bool ok = hash && GetFileInformationByHandle(h, &info) && !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+    while (ok && (ok = ReadFile(h, b, sizeof b, &got, NULL) != 0) && got) ok = plat_hash_add(hash, b, got);
+    ok = ok && plat_hash_finish(hash, is, sizeof is) == 32;
+    plat_hash_free(hash);
+    if (!ok) wd_fail(e, "engine", "%ls can't be read.", name);
+    else if (memcmp(is, want, 32)) ok = wd_fail(e, "engine", "%ls isn't the file that belongs to this Conqueror, so it didn't start. Install Conqueror again.", name);
+    else {
+        /* a folder in the path can be a link that somebody changes now. The path behind the handle has no link, and Windows renames no
+         * folder of it while the file is open. */
+        DWORD n = GetFinalPathNameByHandleW(h, run, (DWORD)cap, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+        if (!n || n >= (DWORD)cap) ok = wd_fail(e, "engine", "The path of %ls isn't valid.", name);
+    }
+    if (ok) return h;
+    CloseHandle(h);
+    return NULL;
+}
+
+/* Tests: the stub in the place of the two programs. An elevated process never reads the variable. */
+static void test_hashes(void) {
+#ifdef CONQUEROR_DEV_TOOLS
+    wchar_t hex[80];
+    if (plat_is_elevated() || GetEnvironmentVariableW(L"CONQUEROR_DISKS_HASH", hex, 80) != 64) return;
+    for (int i = 0; i < 32; i++) {
+        unsigned v = 0;
+        if (swscanf(hex + 2 * i, L"%2x", &v) != 1) return;
+        S.hashes.partmove[i] = S.hashes.ssdclone[i] = (uint8_t)v;
+    }
+#endif
+}
+
+static bool find_engines(const WdHashes *hashes) {
+    static const uint8_t none[32] = { 0 };
+    S.hashes = *hashes;
+    test_hashes();
     wchar_t exe[1024];
     DWORD n = GetModuleFileNameW(NULL, exe, 1024);
     wchar_t *slash = n && n < 1000 ? wcsrchr(exe, L'\\') : NULL;
@@ -946,12 +1032,12 @@ static bool find_engines(void) {
     swprintf(S.partmove, 1100, L"%lspartmove.exe", exe);
     swprintf(S.ssdclone, 1100, L"%lsssdclone.exe", exe);
     DWORD a = GetFileAttributesW(S.partmove), b = GetFileAttributesW(S.ssdclone);
-    S.have_partmove = a != INVALID_FILE_ATTRIBUTES && !(a & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
-    S.have_ssdclone = b != INVALID_FILE_ATTRIBUTES && !(b & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+    S.have_partmove = memcmp(S.hashes.partmove, none, 32) && a != INVALID_FILE_ATTRIBUTES && !(a & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+    S.have_ssdclone = memcmp(S.hashes.ssdclone, none, 32) && b != INVALID_FILE_ATTRIBUTES && !(b & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
     return true;
 }
 
-uint32_t wd_session(const wchar_t *pipe) {
+uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes) {
     wchar_t name[256];
     if (wcslen(pipe) + 5 >= 256) return ERROR_INVALID_NAME;
     swprintf(name, 256, L"%ls-out", pipe);
@@ -964,7 +1050,7 @@ uint32_t wd_session(const wchar_t *pipe) {
     plat_lock_init(&S.lock);
     plat_cond_init(&S.cond);
     wd_fixture_init();
-    if (!find_engines()) return ERROR_PATH_NOT_FOUND;
+    if (!find_engines(hashes)) return ERROR_PATH_NOT_FOUND;
     store_open();
     PlatThread *t = plat_thread_start(worker, NULL);
     char *b = malloc(WD_LINE_CAP);

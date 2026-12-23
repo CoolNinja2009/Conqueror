@@ -20,7 +20,7 @@
 #define WD_ENTRIES 256          /* the most table entries of a disk that this code changes */
 
 /* An error of the protocol: its code, and one English sentence. code NULL: no error. */
-typedef struct WdErr { const char *code; char text[400]; } WdErr;
+typedef struct WdErr { const char *code; char text[400], check[24]; } WdErr;   /* check: the check that refused a job before its first change */
 bool wd_fail(WdErr *e, const char *code, const char *fmt, ...);       /* always false */
 
 /* ---- requests ---------------------------------------------------------------------------------------------------- */
@@ -64,7 +64,7 @@ typedef struct WdId {
     uint64_t size;
     uint32_t sector;
     char serial[128], model[128], guid[40];
-    char path[400];               /* the device interface: also the place where the disk is connected */
+    char path[400];               /* the device interface: also the place where the disk is connected. "": Windows did not tell it */
     DiskStyle style;              /* DISK_OTHER: this code must not write to it */
     uint32_t signature;           /* MBR */
     int n;
@@ -77,6 +77,8 @@ bool wd_id_from(int number, uint64_t size, uint32_t sector, const uint8_t *desc,
 /* NULL: the same. Else the English name of the first difference. The number is not a part of the identity. */
 const char *wd_id_diff(const WdId *a, const WdId *b);
 const char *wd_id_diff_ref(const WdId *id, const WdDiskRef *ref);
+/* False: the disk has no serial number, no GUID and no place, so nothing makes it different from another disk of its model. */
+bool wd_id_known(const WdId *id);
 const WdEntry *wd_id_part(const WdId *id, const WdPartRef *part);     /* the entry with all values of the request, or NULL */
 /* The value of --expect-device and --expect-source. False: too long for cap. */
 bool wd_expect(const WdId *id, char *out, size_t cap);
@@ -160,6 +162,14 @@ bool wd_fixture(void);
 
 DiskList *wd_list(uint32_t *err);
 
+/* Where a volume is. errors are Win32 errors, 0 for a call that worked. open_err: the open of the volume. extents_err: the query of its
+ * places. number_err, type, number: the query of its device, the answer for a drive without a disk in it. WD_VOLUME_UNKNOWN stops each
+ * job that must lock the volumes of a disk: an unknown volume can be on that disk. */
+typedef enum WdVolume { WD_VOLUME_PLACED = 0, WD_VOLUME_ELSEWHERE, WD_VOLUME_UNKNOWN } WdVolume;
+WdVolume wd_volume_where(uint32_t open_err, uint32_t extents_err, uint32_t number_err, uint32_t type, uint32_t number, int disk);
+/* The number of volumes on a disk, or -1 and *e when Windows does not tell the place of each volume. It changes nothing. */
+int wd_volume_count(int disk, WdErr *e);
+
 /* An open disk. While it is open, Windows gives its number to no other disk. */
 typedef struct WdDisk WdDisk;
 WdDisk *wd_open(int number, bool write, WdErr *e);
@@ -182,7 +192,18 @@ bool wd_resize(WdDisk *d, const WdId *want, const WdPartRef *p, uint64_t size, W
 bool wd_erase(WdDisk *d, const WdId *want, DiskStyle style, WdId *now, WdErr *e);
 bool wd_setup(WdDisk *d, const WdId *want, DiskStyle style, const char *fs, const char *label, WdProgress fn, void *user, WdErr *e);
 
+/* ---- the programs of the engine ------------------------------------------------------------------------------------ */
+
+/* The SHA-256 of the two programs, from the build (cmake/disks.cmake makes the file with wd_engine_hashes, and only ConquerorAdmin.exe
+ * has it). All 0: this build has no engine. */
+typedef struct WdHashes { uint8_t partmove[32], ssdclone[32]; } WdHashes;
+extern const WdHashes wd_engine_hashes;
+/* A normal process can write to the folder of a per-user installation, so the file is compared right before each start. The handle
+ * permits no write, no rename and no removal of the file: close it after the program ended. run: the path of the file behind the
+ * handle, without links. NULL (*e says why): do not start it. */
+void *wd_engine_open(const wchar_t *path, const uint8_t want[32], wchar_t *run, int cap, WdErr *e);
+
 /* The session of ConquerorAdmin.exe: pipe is the name without "-in" and "-out". The exit code. */
-uint32_t wd_session(const wchar_t *pipe);
+uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes);
 
 #endif

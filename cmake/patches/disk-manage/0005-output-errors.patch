@@ -1,0 +1,136 @@
+Ignore errors of the output.
+
+println! panics when nobody reads standard output any more. A panic in the middle of a write is worse than a lost line,
+so each crate root has its own print macros. The end of standard input still stops the job.
+
+diff --git a/src/bin/ssdclone.rs b/src/bin/ssdclone.rs
+index 7ddd1a4..8acc4e6 100644
+--- a/src/bin/ssdclone.rs
++++ b/src/bin/ssdclone.rs
+@@ -12,6 +12,10 @@
+ //! - --grow-c writes the partitions after C: at the end of a larger target instead (same
+ //!   GUIDs, sizes and order; `layout::grow_after`), so C: can be extended after the swap.
+ 
++#[path = "../out.rs"]
++#[macro_use]
++mod out;
++
+ #[path = "../win.rs"]
+ mod win;
+ #[path = "../vss.rs"]
+diff --git a/src/lib.rs b/src/lib.rs
+index 4ab2309..295356d 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,6 +1,10 @@
+ //! partmove core: everything that does not touch Win32, so it can be tested against an
+ //! in-memory disk (tests/pbt.rs) and mutation-tested.
+ 
++/// output that never ends the program
++#[macro_use]
++pub mod out;
++
+ /// `allocate`: the shrink/move/extend composite and its composite journal
+ pub mod alloc;
+ /// the pure rules behind `letter` / `label` / `set-type` / `set-attr` / `align-check`
+diff --git a/src/main.rs b/src/main.rs
+index a60fc54..4246854 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -13,6 +13,9 @@
+ //! - copy chunk size never exceeds the move distance, so re-copying the chunk that was in flight
+ //!   when interrupted is idempotent; progress is journaled after every chunk (`resume`)
+ 
++#[macro_use]
++mod out;
++
+ #[cfg(test)]
+ mod identity_tests;
+ #[cfg(test)]
+diff --git a/src/out.rs b/src/out.rs
+new file mode 100644
+index 0000000..4a22418
+--- /dev/null
++++ b/src/out.rs
+@@ -0,0 +1,37 @@
++//! Output that never ends the program.
++//!
++//! `println!` panics when standard output is a pipe and its reader is gone. A panic in the middle
++//! of a move or of a table write is worse than a lost line, so each crate root shadows the two
++//! macros with these. The end of standard input still stops the job at a safe place.
++
++use std::fmt::Arguments;
++use std::io::Write;
++
++/// One line, without an error when nobody reads it.
++pub fn line_to(w: &mut dyn Write, a: Arguments<'_>) {
++    let _ = w.write_fmt(a).and_then(|()| w.write_all(b"\n")).and_then(|()| w.flush());
++}
++
++/// Text without a line end.
++pub fn text_to(w: &mut dyn Write, a: Arguments<'_>) {
++    let _ = w.write_fmt(a).and_then(|()| w.flush());
++}
++
++#[allow(unused_macros)]
++macro_rules! println {
++    () => { $crate::out::line_to(&mut std::io::stdout().lock(), format_args!("")) };
++    ($($t:tt)*) => { $crate::out::line_to(&mut std::io::stdout().lock(), format_args!($($t)*)) };
++}
++#[allow(unused_macros)]
++macro_rules! print {
++    ($($t:tt)*) => { $crate::out::text_to(&mut std::io::stdout().lock(), format_args!($($t)*)) };
++}
++#[allow(unused_macros)]
++macro_rules! eprintln {
++    () => { $crate::out::line_to(&mut std::io::stderr().lock(), format_args!("")) };
++    ($($t:tt)*) => { $crate::out::line_to(&mut std::io::stderr().lock(), format_args!($($t)*)) };
++}
++#[allow(unused_macros)]
++macro_rules! eprint {
++    ($($t:tt)*) => { $crate::out::text_to(&mut std::io::stderr().lock(), format_args!($($t)*)) };
++}
+diff --git a/tests/out.rs b/tests/out.rs
+new file mode 100644
+index 0000000..58bc95d
+--- /dev/null
++++ b/tests/out.rs
+@@ -0,0 +1,38 @@
++//! A reader that is gone never ends the program (src/out.rs).
++
++struct Gone(u32);
++
++impl std::io::Write for Gone {
++    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
++        self.0 += 1;
++        Err(std::io::ErrorKind::BrokenPipe.into())
++    }
++    fn flush(&mut self) -> std::io::Result<()> {
++        Err(std::io::ErrorKind::BrokenPipe.into())
++    }
++}
++
++#[test]
++fn a_lost_reader_is_no_panic() {
++    let mut w = Gone(0);
++    partmove::out::line_to(&mut w, format_args!("{}", 1));
++    partmove::out::text_to(&mut w, format_args!("{}", 2));
++    assert_eq!(w.0, 2);
++    let mut b = Vec::new();
++    partmove::out::line_to(&mut b, format_args!("a{}", 1));
++    assert_eq!(b, b"a1\n");
++}
++
++/// The macros must stand before all modules of each crate root.
++#[test]
++fn each_crate_root_has_the_macros_first() {
++    for (name, text) in [
++        ("lib.rs", include_str!("../src/lib.rs")),
++        ("main.rs", include_str!("../src/main.rs")),
++        ("ssdclone.rs", include_str!("../src/bin/ssdclone.rs")),
++    ] {
++        let first = text.lines().position(|l| l.starts_with("mod ") || l.starts_with("pub mod ")).unwrap();
++        let line = text.lines().nth(first).unwrap();
++        assert!(line.ends_with("mod out;") && text.lines().nth(first - 1).unwrap().contains("macro_use"), "{name}: {line}");
++    }
++}
