@@ -92,7 +92,7 @@ shutil.copytree(B.parent / 'examples' / 'koi' / 'shaders', c / 'shaders', dirs_e
 
 d = R / 'Documents'
 d.mkdir(exist_ok=True)
-for n in ['rent agreement.pdf', 'taxes_final.pdf', 'taxes_final_v2.pdf', 'taxes_final_v2_REAL.pdf', 'resume.docx',
+for n in ['rent agreement.pdf', 'taxes 2023.pdf', 'taxes 2024.pdf', 'taxes 2025.pdf', 'resume.docx',
           'resume (1).docx', 'resume (1) (1).docx', 'invoice 014.pdf', 'invoice 015.pdf']:
     (d / n).write_bytes(os.urandom(random.randint(20000, 900000)))
 (d / 'groceries.txt').write_text('milk\neggs\ncoffee (the good one)\n')

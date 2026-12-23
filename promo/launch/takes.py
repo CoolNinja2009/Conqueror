@@ -1,9 +1,8 @@
 # The takes that capture.py records. Coordinates are logical pixels of a 1280 x 720 window.
 from capture import Take
 
-S = r'C:\Studio'
+S, CARD, TRIP = r'C:\Studio', r'C:\Card\DCIM', 'G:/Trip'
 LIGHT, DARK = 'liquid-light', 'liquid-dark'
-ROW = dict(Backups=196, Documents=234, Downloads=272, orbit=310, Photos=348, pond=386, Renders=424, Videos=538)
 
 
 def cmd(t, text, cps=60):
@@ -24,15 +23,20 @@ def all_takes():
     cmd(t.wait(.6), S + r'\Videos')
     cmd(t.wait(.8), ':view extralarge')
 
-    # 1. The first look. The pointer opens the wrong folder, goes back, and opens the correct one.
-    t = T('hero', 8, S)
-    t.at(1.2).move(520, ROW['Backups'], .5).move(430, ROW['Renders'], .5).click(twice=True)
-    t.wait(.55).key('alt+left').wait(.35).click(420, ROW['Photos'], .5, twice=True).wait(1.0)
-    t.move(700, 420, .5).wheel(620, 1.3)
+    # 1. The headline: 100 GB from a slow source are ready at once (instant files). The copy stops after the take.
+    # Conqueror would start the player with the environment of the recording, so the player here is a program that ends.
+    t = T('instant', 14, CARD, env=dict(CONQUEROR_INSTANT_LIMIT='90000'), clear=TRIP,
+          settings={'player.mpv': r'C:\Windows\System32\where.exe'})
+    cmd(t.at(.3), ':split', 200)
+    t.wait(.3).click(960, 400, .2)
+    cmd(t.wait(.2), TRIP, 200)
+    t.wait(.5).click(300, 400, .3).key('ctrl+a')
+    t.at(3.4).key('ctrl+k').wait(.35).type('copy other', 14).wait(.3).key('enter').wait(.2).click(850, 392, .5)
+    t.at(7.4).move(1000, 420, .5).wheel(1600, .8).wait(.3).click(832, 606, .5, twice=True)
 
     # 2. The address bar takes a command, and the Tree view opens.
     t = T('tree', 11, S)
-    t.at(1.0).click(560, 92, .5).wait(.25).type(':view tree', 11).wait(.35).key('enter')
+    t.at(1.0).click(480, 79, .5).wait(.25).type(':view tree', 11).wait(.35).key('enter')
     t.wait(1.0).move(380, 440, .7).move(620, 480, .7).move(1090, 536, .6).click(twice=True).wait(1.4).move(760, 480, .7)
 
     # 3. Clean finds node_modules.
@@ -47,14 +51,14 @@ def all_takes():
 
     # 5. Git.
     t = T('git', 13, S + r'\orbit', look=DARK)
-    t.at(1.4).move(560, 186, .6).move(1000, 183, 1.9).move(842, 184, .8).wait(.5)
-    t.click(1229, 169, .7).wait(1.6).key('left', 4, .28).wait(.6).key('ctrl+g').wait(1.2).move(500, 420, .6).wheel(1400, 1.6)
+    t.at(1.4).move(560, 165, .6).move(1000, 165, 1.9).move(842, 165, .8).wait(.5)
+    t.click(1224, 150, .7).wait(1.6).key('left', 4, .28).wait(.6).key('ctrl+g').wait(1.2).move(500, 420, .6).wheel(1400, 1.6)
 
     # 6. Short clips.
     t = T('zip', 6, S + r'\Downloads')
-    t.at(1.1).click(430, 196, .45, twice=True).wait(1.0).click(430, 234, .45, twice=True)
-    t = T('quick', 7, S + r'\Photos', look=DARK)
-    t.at(1.2).click(420, 300, .4).wait(.3).key('space').wait(.9).key('right', 5, .45)
+    t.at(1.1).click(430, 186, .45, twice=True).wait(1.0).click(430, 224, .45, twice=True)
+    t = T('quick', 9, S + r'\Photos', look=DARK)
+    t.at(1.2).click(420, 300, .4).wait(.3).key('space').wait(.9).key('right', 5, 1.1)
     t = T('code', 6, S + r'\pond', look=DARK)
     t.at(1.0)
     cmd(t, ':coder C:/Studio/pond/koi.c')
@@ -69,7 +73,7 @@ def all_takes():
     t.wait(.6).move(960, 300, .5)
     t = T('palette', 6, S)
     t.at(1.1).key('ctrl+k').wait(.35).type('git', 9).wait(.5).key('backspace', 3, .08).type('dark', 9).wait(.35).key('enter')
-    t = T('term', 6, S + r'\orbit', look=DARK)
+    t = T('term', 9, S + r'\orbit', look=DARK)
     t.at(1.0)
     cmd(t, ':term')
     t.wait(1.6).type('git log --oneline -8', 22).key('enter')
@@ -81,5 +85,5 @@ def all_takes():
 
     # 8. What you are.
     t = T('who', 6, S)
-    t.at(1.2).click(926, 122, .6).wait(1.2).move(560, 214, .6)
+    t.at(1.2).click(939, 111, .6).wait(1.2).move(560, 214, .6)
     return out

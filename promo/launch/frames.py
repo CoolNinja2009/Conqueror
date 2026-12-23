@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 SRC, WORK = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-NAMES = ['hero', 'tree', 'clean', 'undo', 'git', 'zip', 'quick', 'code', 'videos', 'palette', 'term', 'who', 'skin_light',
+NAMES = ['instant', 'player', 'tree', 'clean', 'undo', 'git', 'zip', 'quick', 'code', 'videos', 'palette', 'term', 'who', 'skin_light',
          'skin_nexus', 'skin_ember', 'skin_normal', 'skin_dark', 'skin_paper']
 only = sys.argv[3:]
 

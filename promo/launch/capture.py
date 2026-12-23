@@ -21,11 +21,13 @@ class Take:
     """Makes the event script. Times are in seconds. The pointer moves as a hand does: it starts slowly, arrives
     a little past the target and then comes back."""
 
-    def __init__(self, name, seconds, folder, look='liquid-light', size=(1280, 720), zoom=2, seed=1, settings=None):
+    def __init__(self, name, seconds, folder, look='liquid-light', size=(1280, 720), zoom=2, seed=1, settings=None,
+                 env=None, clear=None):
         # Opaque glass: the desktop of the person who records is not in the video.
         self.settings = {'glass': 'opaque', **(settings or {})}
         self.name, self.seconds, self.folder, self.look = name, seconds, folder, look
         self.size, self.zoom = size, zoom
+        self.env, self.clear = env or {}, clear   # clear: the target folder of a copy. The take leaves it empty
         self.ev, self.path, self.clicks, self.keys = [], [], [], []
         self.t, self.x, self.y = 0.0, size[0] * .62, size[1] * .7
         self.rnd = random.Random(seed)
@@ -129,7 +131,7 @@ def run(take, exe, out, state=None):
     env.update(CONQUEROR_STATE_DIR=str(tmp / 'state'), CONQUEROR_NET_DIR=str(tmp / 'net'), CONQUEROR_NET_SHEET='none',
                CONQUEROR_APPEARANCE=take.look, CONQUEROR_WINDOW='%dx%d' % take.size, CONQUEROR_ZOOM=str(take.zoom),
                BARE_RECORD=str(out / f'{take.name}.mp4'), BARE_RECORD_SECONDS=str(take.seconds),
-               BARE_RECORD_FPS=str(FPS), GIT_CONFIG_COUNT='0')
+               BARE_RECORD_FPS=str(FPS), GIT_CONFIG_COUNT='0', **take.env)
     (tmp / 'state').mkdir(exist_ok=True)
     ev = sorted(take.ev, key=lambda e: int(e.split(':', 1)[0]))
     script = '; '.join(ev)
@@ -148,6 +150,13 @@ def run(take, exe, out, state=None):
     (out / f'{take.name}.json').write_text(json.dumps(dict(
         fps=FPS, size=take.size, zoom=take.zoom, seconds=take.seconds, path=take.path, clicks=take.clicks,
         keys=take.keys)))
+    if take.clear:   # the copy goes on without the app, so stop it before its state folder goes away
+        helper = pathlib.Path(exe).with_name('ConquerorInstant.exe')
+        left = subprocess.run([str(helper), '--state', str(tmp / 'state'), '--stop-all']).returncode
+        if left:
+            raise SystemExit(f'{take.name}: {left} copies did not stop. Look at {tmp}')
+        for f in pathlib.Path(take.clear).glob('GX*.MP4'):
+            f.unlink()
     if take.name == 'setup':
         shutil.copytree(tmp / 'state', out / 'setup-state', dirs_exist_ok=True)
     shutil.rmtree(tmp, ignore_errors=True)
