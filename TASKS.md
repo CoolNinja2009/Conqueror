@@ -982,6 +982,16 @@ Owner request, 2026-12-23. The plan is `docs/plans/m25-storage-graph.md`.
 - [ ] `[claude]` **Checks on Linux.** Build `master` in the Arch VM, run the tests and look at captures.
 - [ ] `[claude]` **Checks with a real record.** Look at the solid line, "Removed" and the daily record after some days of use.
 
+### Milestone 26: Less work for File Explorer
+
+Owner request, 2026-12-23. The plan is `docs/plans/m26-explorer-relief.md`.
+
+- [x] `[claude]` **Separate folder windows.** The Windows option with its undo, and a watch that connects again after a restart of Explorer.
+- [ ] `[claude]` **CPU time on a quiet PC.** Measure Explorer for 10 minutes when no build or test runs.
+- [x] `[claude]` **Test without Explorer.** It saves about 330 MB of RAM, but Settings, Store apps and notifications do not work. See section 8 of the plan.
+- Game mode: the owner does not want it (2026-12-23). Do not build it.
+- [ ] `[claude]` **Change reports, memory keeper, drives.**
+
 ### Milestone 27: Seeds
 
 Owner request, 2026-12-23. The plan is `docs/plans/m27-seeds.md`, and the facts for users and developers are in `docs/notes/seeds.md`. The branch
