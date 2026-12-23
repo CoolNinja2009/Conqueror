@@ -464,10 +464,12 @@ static bool can(const DiskInfo *d, const DiskSeg *g, DiskOp op, char *why, size_
 }
 
 typedef struct ActDef { int cmd; int op; uint32_t glyph; const char *label, *menu; bool line; } ActDef;
-enum { OP_OPEN = -1, OP_HEALTH = -2, OP_FACTS = -3, OP_CLONE_PART = -4, OP_COMPARE = -5, OP_MORE = -6 };
+enum { OP_OPEN = -1, OP_HEALTH = -2, OP_FACTS = -3, OP_CLONE_PART = -4, OP_COMPARE = -5, OP_MORE = -6, OP_UNLOCK = -7, OP_FILES = -8 };
 /* In the order of the menu. */
 static const ActDef acts[] = {
     { UC_NONE, OP_OPEN, IC_OPEN, "Open", "Open", false },
+    { UC_DISKS_FILES, OP_FILES, IC_FOLDER, "Files", "Files", false },
+    { UC_DISKS_BITLOCKER, OP_UNLOCK, IC_LOCK, "Unlock", "Unlock" ELL, false },
     { UC_DISKS_NEW, DISK_OP_CREATE, IC_ADD, "New partition", "New partition" ELL, false },
     { UC_DISKS_FORMAT, DISK_OP_FORMAT, 0xEA99 /* Broom */, "Format", "Format" ELL, true },
     { UC_DISKS_RESIZE, DISK_OP_RESIZE, 0xE799 /* AspectRatio */, "Resize", "Resize" ELL, false },
@@ -522,7 +524,9 @@ static bool belongs(const ActDef *a, const DiskInfo *d, const DiskSeg *g, bool w
     if (a->op == DISK_OP_CLONE || a->op == OP_COMPARE) return d->style != DISK_BLANK;
     if (a->op == OP_CLONE_PART) return p && !whole;
     if (whole || !g || d->style == DISK_BLANK) return false;
-    if (a->op == OP_OPEN) return p && p->mount[0];
+    if (a->op == OP_FILES) return p && p->kind == DISK_PART_DATA && !p->mount[0] && !p->locked && !p->encrypted;
+    if (a->op == OP_UNLOCK) return p && p->locked && !dk_bl_why(dk_disk(), p);
+    if (a->op == OP_OPEN) return p && p->mount[0] && !p->locked;
     if (!p) return a->op == DISK_OP_CREATE || a->op == DISK_OP_RESTORE;
     if (a->op == DISK_OP_CREATE) return false;
     if (p->kind != DISK_PART_DATA) return a->op == DISK_OP_FORMAT || a->op == DISK_OP_DELETE;
@@ -532,6 +536,7 @@ static bool act_can(const ActDef *a, const DiskInfo *d, const DiskSeg *g, char *
     why[0] = 0;
     if (a->op == OP_OPEN) { if (g && g->part && g->part->locked) snprintf(why, cap, "This drive is locked. Unlock it first."); return !why[0]; }
     if (a->op == OP_HEALTH || a->op == OP_FACTS || a->op == OP_MORE) return true;
+    if (a->op == OP_UNLOCK || a->op == OP_FILES) return true;
     if (a->op == OP_COMPARE || a->op == OP_CLONE_PART) {
         if (S.open || dk_clone_runs() || dk_planned_runs()) snprintf(why, cap, "Another disk job is running. Wait until it finishes.");
         else if (planned(d)) snprintf(why, cap, "This disk has planned changes. Run them or clear the list first.");
@@ -2280,13 +2285,14 @@ void ui_disks_sheet(void) {
     if (dk_rescue_open()) { dk_rescue_sheet(esc); return; }
     if (dk_recover_shown()) { dk_recover_sheet(esc); return; }
     if (dk_care_open()) { dk_care_sheet(esc); return; }
+    if (dk_bl_open()) { dk_bl_sheet(esc); return; }
     if (dk_guide_open()) { dk_guide_sheet(esc); return; }
     if (dk_image_open()) { dk_image_sheet(esc); return; }
     if (dk_copy_open()) { dk_copy_sheet(esc); return; }
     if (dk_backup_open()) { dk_backup_sheet(esc); return; }
     if (U.menu) { if (ui_disks_shown()) menu_sheet(esc); else U.menu = false; }
 }
-bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_start_open() || dk_wipe_open() || dk_recover_asks() || dk_rescue_open() || dk_recover_shown() || dk_care_open() || dk_copy_open() || dk_backup_open() || dk_image_open() || dk_clone_open() || dk_guide_open() || dk_planned_open() || (S.open && (!S.hidden || S.ask)); }
+bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_start_open() || dk_wipe_open() || dk_recover_asks() || dk_rescue_open() || dk_recover_shown() || dk_care_open() || dk_bl_open() || dk_copy_open() || dk_backup_open() || dk_image_open() || dk_clone_open() || dk_guide_open() || dk_planned_open() || (S.open && (!S.hidden || S.ask)); }
 
 /* ---- the view ------------------------------------------------------------------------------------------------------------ */
 
@@ -2464,7 +2470,7 @@ static void details_bar(float w) {
                 BareId id = BARE_IDI("dk_act", (uint32_t)i);
                 BareState s = { 0 };
                 bare_stack(.a11y = { .role = BARE_ROLE_GROUP, .label = why[0] ? why : NULL })
-                    s = ui_button(id, q->glyph, q->label, ok, q->op == OP_OPEN || (q->op == DISK_OP_SETUP && ok) || (q->op == DISK_OP_CREATE && ok));
+                    s = ui_button(id, q->glyph, q->label, ok, q->op == OP_OPEN || q->op == OP_UNLOCK || (q->op == DISK_OP_SETUP && ok) || (q->op == DISK_OP_CREATE && ok));
                 if (!ok) ui_arc_tip(id, s, why);
                 if (s.clicked) run = q;
             }
@@ -2632,6 +2638,7 @@ static bool cmd_run(int cmd) {
     if (dk_recover_cmd(cmd, U.want_file[0] ? U.want_file : NULL)) return true;
     if (planned(disk_now()) && (cmd == UC_DISKS_CLONE_PART || cmd == UC_DISKS_COMPARE || cmd == UC_DISKS_CLONE || dk_edit_op(cmd) >= 0 || cmd == UC_DISKS_ERASE)) { app_toast("This disk has planned changes. Run them or clear the list first."); return true; }
     if (dk_clone_cmd(cmd, U.want_file[0] ? U.want_file : NULL)) return true;
+    if (cmd == UC_DISKS_FILES) return dk_part_files(dk_disk(), dk_part());
     if (dk_is_tool(cmd)) return dk_tool_cmd(cmd, U.want_file[0] ? U.want_file : NULL);
     if (dk_is_care(cmd)) return dk_care_cmd(cmd);
     if (cmd == UC_DISKS_PLANNED) { dk_page(DK_DISKS); return dk_planned_show(); }
@@ -2743,7 +2750,7 @@ void ui_disks_frame(void) {
     if (U.again && !R.thread && !job_runs() && !dk_clone_runs() && !dk_planned_writes()) read_start();
     if (!U.open) return;
     Tab *t = app_tab_by_uid(U.tab);
-    if (!t || t->nav != U.nav) { close_view(); if (S.open && S.step != STEP_RUN) sheet_close(); dk_tool_free(); dk_care_free(); return; }   /* the tab went, or it opened another folder */
+    if (!t || t->nav != U.nav) { close_view(); if (S.open && S.step != STEP_RUN) sheet_close(); dk_tool_free(); dk_care_free(); dk_bl_free(); return; }   /* the tab went, or it opened another folder */
     if (!ui_disks_shown()) return;
     if (!sample() && plat_disks_revision() != U.revision && bare_time() - U.read_at > 1.0) U.again = true;   /* a disk came, went or changed */
 }
@@ -2761,7 +2768,7 @@ void ui_disks_quit(void) {
     if (S.job) disks_job_free(S.job, 30000);   /* a job in work stops at a safe place first */
     S.job = NULL;
     sheet_close();
-    dk_tool_free(); dk_care_free(); dk_care_quit();
+    dk_tool_free(); dk_care_free(); dk_bl_free(); dk_care_quit();
     dk_health_free();
     dk_watch_quit();
     disks_session_end(5000);

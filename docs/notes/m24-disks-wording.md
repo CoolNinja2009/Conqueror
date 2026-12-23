@@ -329,7 +329,7 @@ Tile in "Test": `Start check`, `Can a PC start from this disk?` The rows: `New P
 - The buttons: `Back up files` · `Back up a disk` · `Open a backup` · `Import` · `Export`. Empty: `No backup jobs yet.` `A job saves your files or a disk again and again. You can go back to each day.`
 - A card: the name, from where to where, the last result with its time, and the schedule. `Due` · `Its drive isn't connected` · `Only when you start it`.
 - The sheet: `Back up`, `Save to`, `Name`, `When` (`By hand`, `Each day`, `Each week`, `Each month`), `Also when its drive connects, once a day at most`, `Old backups`, `More options`.
-- The rule for old backups in one sentence: `Keeps the last 5, and one for each of 14 days, 8 weeks and 12 months. The last good one always stays.`
+- The rule for old backups in one sentence: `Keeps the last 5, and one for each of 14 days, 8 weeks and 12 months. The last good one always stays.` When another PC saves to the same folder, its backups are not part of the rule: `Backups of other PCs stay.`
 - The password: `Conqueror asks for the password at each backup, and doesn't save it. Nobody can open the backup without it.`
 - A program after a backup needs a second mark: `I trust this program, and it can start by itself`.
 - The list of backups: `What changed`, `Damaged`, `{n} missing`. The files of one: `Other versions`, `Put back`, `Copy to…`.
@@ -344,3 +344,22 @@ Tile in "Test": `Start check`, `Can a PC start from this disk?` The rows: `New P
 - `Keep this image, also when a rule removes old backups`.
 - The formats of other programs: `VDI` · `E01` · `Partclone image` · `Clonezilla folder`. Conqueror only reads them, so Restore doesn't show. Convert the image first.
 - `Conqueror can't read these partitions of the folder: sda2, sda3`.
+
+## BitLocker
+
+Tile in "Care": `BitLocker`, `Encrypt, lock or unlock a drive`. A locked drive has the button `Unlock…` in place of `Open`. The words: "lock", "unlock", "turn on", "turn off", "encrypt", "decrypt". "Recovery key" is the key of 48 digits.
+
+- Without rights: `BitLocker encrypts a drive, so nobody can read its files without the password or the key. Windows shows its state only to an administrator.` `Show state`.
+- Locked: `This drive is locked. Enter its password, or its recovery key of 48 digits.` The error: `That isn't the password or the recovery key of this drive.`
+- Off: `Only the used space` (`Fast. For a new drive`) · `The full drive` (`For a drive that had files before`) · `Continue`.
+- The recovery key: `Save this recovery key first. If you forget the password or the PC breaks, this is the only way to your files. Nobody can make a new one, also not Microsoft.` The check box: `I saved the recovery key outside this drive`. Without it, `Encrypt` stays off.
+- On: `Recovery key` · `Pause until restart` · `Protect again` · `Turn off…` · `Lock`.
+- The drive of Windows: `Restart this PC. Windows first tests that the TPM can open the drive. Then it encrypts, and you can use the PC meanwhile.` `Don't encrypt`.
+- In work: `Encrypting: {n}%`. `You can close this and use the drive. Windows goes on, also after a restart.`
+
+## Files of a partition
+
+Tile in "Look": `Files`, `Also from Linux and Mac drives`. A partition without a letter has the button `Files` in place of `Open`. The line below the title: `{file system} · {size}, only to read`. The buttons: `Copy…` · `Close`.
+
+- `Conqueror can't read this file system. It reads NTFS, FAT, exFAT, ext4, XFS, Btrfs, HFS+ and APFS, but not encrypted drives and not drives over several disks.`
+- `Choose a folder on another disk.`

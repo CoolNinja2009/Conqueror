@@ -12,10 +12,12 @@
 
 #include "copy_jobs.h"
 #include "db.h"
+#include "disk_found.h"
 #include "disk_images.h"
 #include "ui_commands.h"
 #include "ui_disks_sample.h"
 #include "util.h"
+#include "words.h"
 #include "plat/plat_file.h"
 #include "plat/plat_disks.h"
 #include "plat/plat_sync.h"
@@ -66,6 +68,8 @@ static struct {
     char folder[2048];
     File *file; int n_file, total; bool listed;
     char result[300]; bool good;
+    DiskInfo *disk; int at;    /* the files of a partition of a disk, not of an image. at: its place in disk->parts */
+    char note[300];
     /* a new virtual disk, a new size, an ISO file */
     char name[200], dir[2048], size[24], from[2300];
     ImageFormat format;
@@ -127,6 +131,7 @@ static void files_free(void) {
 static void sheet_close(void) {
     disk_read_free(S.read);
     disk_read_free(S.guard);
+    disk_info_free(S.disk);
     files_free();
     image_ask_free(&S.a);
     memset(&S, 0, sizeof S);
@@ -158,6 +163,15 @@ static void image_show(const char *path) {
 static void list_ask(void) {
     char more[64];
     if (S.read || S.diff || !S.known || S.part >= S.info.n_parts) return;
+    if (S.disk) {
+        char *f = image_quote(S.folder), *a = f ? malloc(strlen(f) + 80) : NULL;
+        if (a) sprintf(a, "{\"folder\":%s,\"from\":%d,\"count\":%d}", f, S.n_file, PAGE);
+        S.read = a ? dk_read("fs_list", S.disk, &S.disk->parts[S.at], a, true) : NULL;
+        free(a);
+        free(f);
+        if (!S.read) snprintf(S.error, sizeof S.error, "Couldn't start. Try again.");
+        return;
+    }
     char *r = image_ref_json(S.path, S.password, NULL), *f = image_quote(S.folder);
     size_t n = (r ? strlen(r) : 0) + (f ? strlen(f) : 0) + 120;
     char *a = r && f ? malloc(n) : NULL;
@@ -222,6 +236,13 @@ static void guard_step(void) {
     S.guard = NULL;
 }
 
+static const char *disk_fail_text(const char *code, const char *message) {
+    if (!strcmp(code, "unsupported")) return "Conqueror can't read this file system. It reads NTFS, FAT, exFAT, ext4, XFS, Btrfs, HFS+ and APFS, but not encrypted drives and not drives over several disks.";
+    if (!strcmp(code, "cancelled")) return "Conqueror needs your permission to read a drive that " W_OS " can't open.";
+    if (!strcmp(code, "identity")) return "This isn't the disk that was in the list. Refresh the disks.";
+    return image_fail_text(code, message);
+}
+
 static void read_step(void) {
     DiskReadInfo i;
     disk_read_info(S.read, &i);
@@ -265,8 +286,13 @@ static void read_step(void) {
     }
     if (i.state < DISK_READ_DONE) return;
     if (S.diff) S.total = S.n_file;
-    else if (i.state == DISK_READ_DONE) S.total = (int)json_get_num(disk_read_result(S.read), "total", 0);
-    if (i.state != DISK_READ_DONE) snprintf(S.error, sizeof S.error, "%s", image_fail_text(i.code, i.message));
+    else if (i.state == DISK_READ_DONE) {
+        const char *n = json_get_str(disk_read_result(S.read), "note"), *fs = json_get_str(disk_read_result(S.read), "fs");
+        S.total = (int)json_get_num(disk_read_result(S.read), "total", 0);
+        snprintf(S.note, sizeof S.note, "%s", n ? n : "");
+        if (S.disk && fs) snprintf(S.info.part[0].fs, sizeof S.info.part[0].fs, "%s", fs);
+    }
+    if (i.state != DISK_READ_DONE) snprintf(S.error, sizeof S.error, "%s", S.disk ? disk_fail_text(i.code, i.message) : image_fail_text(i.code, i.message));
     S.listed = true;
     disk_read_free(S.read);
     S.read = NULL;
@@ -544,9 +570,13 @@ static void extract(void) {
     int some = 0;
     for (int i = 0; i < S.n_file; i++) if (S.file[i].on) { n += (strlen(S.file[i].name) + strlen(S.folder)) * 6 + 8; some++; }
     if (!some || !folder_pick(dir, sizeof dir)) return;
-    char *r = image_ref_json(S.path, S.password, NULL), *d = image_quote(dir), *a = r && d ? malloc(n + strlen(r) + strlen(d)) : NULL;
+    if (S.disk && disk_holds(S.disk, dir)) { snprintf(S.error, sizeof S.error, "Choose a folder on another disk."); return; }
+    char *r = S.disk ? malloc(1) : image_ref_json(S.path, S.password, NULL), *d = image_quote(dir);
+    if (S.disk && r) r[0] = 0;
+    char *a = r && d ? malloc(n + strlen(r) + strlen(d)) : NULL;
     if (a) {
-        size_t cap = n + strlen(r) + strlen(d), k = (size_t)snprintf(a, cap, "{\"image\":%s,\"part\":%d,\"conflict\":\"keep_both\",\"folder\":%s,\"items\":[", r, S.info.part[S.part].number, d);
+        size_t cap = n + strlen(r) + strlen(d), k = S.disk ? (size_t)snprintf(a, cap, "{\"conflict\":\"keep_both\",\"folder\":%s,\"items\":[", d)
+                                    : (size_t)snprintf(a, cap, "{\"image\":%s,\"part\":%d,\"conflict\":\"keep_both\",\"folder\":%s,\"items\":[", r, S.info.part[S.part].number, d);
         for (int i = 0, first = 1; i < S.n_file; i++) if (S.file[i].on) {
             char p[2600];
             snprintf(p, sizeof p, "%s%s%s", S.folder, S.folder[0] ? "/" : "", S.file[i].name);
@@ -559,7 +589,11 @@ static void extract(void) {
     if (r) memset(r, 0, strlen(r));
     free(r);
     free(d);
-    job_run(W_EXTRACT, "image_extract", a, leaf_of(S.path), S.path);
+    if (S.disk && a) {
+        Job *j = job_new(W_EXTRACT, S.path, S.path);
+        if (j && !(j->read = dk_read("fs_extract", S.disk, &S.disk->parts[S.at], a, true))) { job_free(j); app_toast("Couldn't start. Try again."); }
+        free(a);
+    } else job_run(W_EXTRACT, "image_extract", a, leaf_of(S.path), S.path);
     for (int i = 0; i < S.n_file; i++) S.file[i].on = false;
 }
 
@@ -802,6 +836,15 @@ static void image_body(float w, float most) {
         return;
     }
     if (!S.known) { if (!S.error[0]) text("Reading" ELL, L.font, L.muted, false); return; }
+    if (S.disk) {
+        char line[200], z[32];
+        disk_size_text(i->part[0].length, z, sizeof z);
+        snprintf(line, sizeof line, "%s%s%s, only to read", image_fs_name(i->part[0].fs), i->part[0].fs[0] ? DOT : "", z);
+        text(line, 12.5f, L.muted, false);
+        if (S.note[0]) para(S.note, L.muted);
+        files_body(most - 130);
+        return;
+    }
     info_bar(w);
     if (S.files) { files_body(most - 150); return; }
     char t[400], a[32], b[32];
@@ -840,7 +883,8 @@ static void image_buttons(void) {
             return;
         }
         for (int k = 0; k < S.n_file; k++) n += S.file[k].on;
-        snprintf(t, sizeof t, n ? "Extract %d" ELL : "Extract" ELL, n);
+        snprintf(t, sizeof t, n ? S.disk ? "Copy %d" ELL : "Extract %d" ELL : S.disk ? "Copy" ELL : "Extract" ELL, n);
+        if (S.disk) { if (ui_button(BARE_ID("im_extract"), IC_COPY, t, n && !busy, true).clicked) extract(); return; }
         if (ui_button(BARE_ID("im_back"), IC_BACK, "Image", true, false).clicked) { S.files = false; S.error[0] = 0; }
         if (ui_button(BARE_ID("im_extract"), IC_OPEN, t, n && !busy, true).clicked) extract();
         if (i->format < IMAGE_ISO && ui_button(BARE_ID("im_lost"), IC_SEARCH, "Deleted files" ELL, !dk_recover_runs(), false).clicked) {
@@ -1010,10 +1054,10 @@ void dk_image_sheet(bool esc) {
     float most = room - 170;
     if (!bare_key_down(BARE_KEY_ENTER)) S.up = true;          /* the Enter that opened the sheet is no answer */
     bool go = S.up && !bare_focused() && bare_key_pressed(BARE_KEY_ENTER);
-    const char *title = S.kind == K_IMAGE ? leaf_of(S.path) : S.kind == K_MAKE && S.a.file ? "Convert" : heads[S.kind];
+    const char *title = S.disk ? S.path : S.kind == K_IMAGE ? leaf_of(S.path) : S.kind == K_MAKE && S.a.file ? "Convert" : heads[S.kind];
     bool close = esc;
     SHEET("im_sheet", title, w) {
-        head(IC_ARCHIVE, title);
+        head(S.disk ? IC_DRIVE : IC_ARCHIVE, title);
         if (S.kind == K_MAKE) make_body(w - 60, most);
         else if (S.kind == K_IMAGE) image_body(w - 44, most);
         else small_body(w - 60);
@@ -1046,6 +1090,26 @@ static void dir_default(char *out, size_t cap) {
     if (!out[0] && !dk_sample() && db_get_text("images.folder", t, sizeof t)) snprintf(out, cap, "%s", t);
     if (dk_sample()) snprintf(out, cap, "D:\\Images");
 }
+/* The files of a partition that the system can't open, for example ext4 on Windows. Conqueror reads the disk itself and never writes to it. */
+bool dk_part_files(const DiskInfo *d, const DiskPartInfo *p) {
+    char title[260];
+    if (!d || !p) { app_toast("Select a partition first."); return false; }
+    if (p->locked) { app_toast("This drive is locked. Unlock it first."); return false; }
+    int at = (int)(p - d->parts);
+    disk_part_title(p, title, sizeof title);
+    sheet_close();
+    S.disk = disk_info_copy(d);
+    if (!S.disk) return false;
+    S.kind = K_IMAGE;
+    S.at = at;
+    snprintf(S.path, sizeof S.path, "%s", title);
+    S.known = S.files = true;
+    S.info.n_parts = 1;
+    S.info.part[0] = (ImagePart){ .number = p->number, .start = p->start, .length = p->length };
+    list_ask();
+    return true;
+}
+
 /* cmd: UC_DISKS_IMAGE, UC_DISKS_IMAGE_OPEN, UC_DISKS_VDISK, UC_DISKS_ISO. path: the image, or the folder of the ISO file. NULL: the user chooses. */
 void ui_image_cmd(int cmd, const wchar_t *path) {
     char *p = path ? u8(path) : NULL;

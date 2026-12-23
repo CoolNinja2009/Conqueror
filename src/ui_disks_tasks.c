@@ -717,7 +717,7 @@ static void edit_body(float w, float most) {
             char s[300];
             task_keep_text(t, s, sizeof s);
             size_t n = strlen(s);
-            snprintf(s + n, sizeof s - n, ". The last good one always stays.");
+            snprintf(s + n, sizeof s - n, ". The last good one always stays.%s", t->kind == TASK_FILES ? " Backups of other PCs stay." : "");
             note(s);
         }
         if (ui_button(BARE_ID("bk_more"), S.more ? IC_CHEVRON_U : IC_CHEVRON_D, S.more ? "Fewer options" : "More options", true, false).clicked) S.more = !S.more;

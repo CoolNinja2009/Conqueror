@@ -54,6 +54,7 @@ static const Tool tools[] = {
     { UC_DISKS_TABLE, "table", G_LOOK, 0xE8FD, "Partition table", "Its fields, and its copy", NEED_DISK, RIGHTS_YES, true },
     { UC_DISKS_BOOT, "boot", G_LOOK, 0xE8FD, "Boot sector", "The start of a partition", NEED_PART, RIGHTS_YES, true },
     { UC_DISKS_SECTORS, "sectors", G_LOOK, 0xE943, "Sector viewer", "The bytes of the disk", NEED_DISK, RIGHTS_YES, true },
+    { UC_DISKS_FILES, "fs_list", G_LOOK, IC_FOLDER, "Files", "Also from Linux and Mac drives", NEED_PART, RIGHTS_YES, true },
     { UC_DISKS_MAP, "map", G_LOOK, 0xE80A, "Map", "Where the files are", NEED_PART, RIGHTS_YES, true },
     { UC_DISKS_SECTOR, "who", G_LOOK, IC_SEARCH, "What is in a sector", "The file that uses it", NEED_DISK, RIGHTS_YES, false },
     { UC_DISKS_WHERE, "file", G_LOOK, IC_SEARCH, "Where is a file", "The sectors of a file", NEED_NONE, RIGHTS_NO, false },
@@ -295,10 +296,11 @@ static void doc_make(void) {   /* the summary first */
 
 static void now_text(char *out, int cap) { fmt_time(out, cap, ((uint64_t)db_now() + 11644473600000ull) * 10000ull); }
 
-static bool save_text(const char *data, const char *name, const char *ext) {
+static bool save_text(const char *data, const char *name, const char *ext, char not_on) {
     static wchar_t dir[ADDR_MAX], file[ADDR_MAX];
     char clean[200], leaf[260];
     if (!shell_pick_folder(NULL, dir, ADDR_MAX)) return false;
+    if (not_on && dir[1] == L':' && (dir[0] | 32) == (wchar_t)(not_on | 32)) { app_toast("Choose a folder on another drive."); return false; }
     snprintf(clean, sizeof clean, "%.150s", name);
     size_t cut = strlen(clean);
     while (cut && ((uint8_t)clean[cut - 1] & 0xC0) == 0x80) cut--;      /* no half of a character at the end */
@@ -318,11 +320,12 @@ static bool save_text(const char *data, const char *name, const char *ext) {
     return ok;
 }
 
-bool dk_save_doc(const DiskDoc *d, const char *title, DocFormat f) {
+bool dk_save_doc(const DiskDoc *d, const char *title, DocFormat f) { return dk_save_doc_away(d, title, f, 0); }
+bool dk_save_doc_away(const DiskDoc *d, const char *title, DocFormat f, char letter) {
     char when[96];
     now_text(when, sizeof when);
     char *t = doc_export(d, title, when, f);
-    bool ok = t && save_text(t, title, f == DOC_HTML ? ".html" : f == DOC_JSON ? ".json" : ".txt");
+    bool ok = t && save_text(t, title, f == DOC_HTML ? ".html" : f == DOC_JSON ? ".json" : ".txt", letter);
     if (!t) app_toast("Couldn't make the report. Close some apps, then try again.");
     free(t);
     return ok;
@@ -1378,7 +1381,7 @@ void dk_tool_sheet(bool esc) {
                         char *j = disk_layout_json(T.disk), n[300], d[200];
                         disk_title(T.disk, d, sizeof d);
                         snprintf(n, sizeof n, "Layout of %s", d);
-                        if (j) save_text(j, n, ".json");
+                        if (j) save_text(j, n, ".json", 0);
                         free(j);
                     }
                 } else {
@@ -1398,7 +1401,7 @@ void dk_tool_sheet(bool esc) {
                 char n[300], d[200];
                 disk_title(T.disk, d, sizeof d);
                 snprintf(n, sizeof n, "Partition table of %s", d);
-                save_text(T.saved, n, ".json");
+                save_text(T.saved, n, ".json", 0);
             }
             if (t->cmd == UC_DISKS_TABLE && T.ended && ui_button(BARE_ID("dt_back"), IC_HISTORY, "Restore" ELL, true, false).clicked) {
                 wchar_t **v = NULL;

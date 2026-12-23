@@ -184,6 +184,14 @@ void dk_guide_tiles(float w, int cols);
 
 /* ---- ui_disks_care.c: TRIM, the state, a folder, noise and power, the motor, defragmentation, the cache, compression, the Dev Drive ---- */
 
+bool dk_part_files(const DiskInfo *d, const DiskPartInfo *p);      /* ui_images.c: the files of a partition, read without the system */
+/* ui_disks_bitlocker.c */
+bool dk_bl_cmd(void);                              /* opens the sheet BitLocker of the selected drive. False: it can't open */
+bool dk_bl_open(void);
+void dk_bl_free(void);
+void dk_bl_sheet(bool esc);
+const char *dk_bl_why(const DiskInfo *d, const DiskPartInfo *p);      /* why the sheet can't open, or NULL */
+
 bool dk_is_care(int cmd);
 bool dk_care_cmd(int cmd);                         /* opens the sheet. False: it can't open */
 void dk_care_sheet(bool esc);
@@ -246,6 +254,7 @@ int dk_chips(const char *id, const char *name, float w, int n, const char *(*of)
 void dk_doc(const DiskDoc *d, const char *id, float w, float top, float h);
 void dk_doc_forget(void);                          /* a document changed */
 bool dk_save_doc(const DiskDoc *d, const char *title, DocFormat f);
+bool dk_save_doc_away(const DiskDoc *d, const char *title, DocFormat f, char letter);      /* not on the drive with this letter */
 const char *dk_fail_text(const char *code, const DiskInfo *d);
 
 /* ---- ui_disks_watch.c ---- */

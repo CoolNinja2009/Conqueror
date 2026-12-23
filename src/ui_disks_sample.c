@@ -217,7 +217,7 @@ static uint32_t sample_image(Lines *l, const char *op, const char *args) {
         if (iso) line(l, "{\"event\":\"row\",\"number\":1,\"start\":0,\"length\":1200000000,\"fs\":\"ISO 9660\",\"label\":\"ARCH_202612\",\"used\":1200000000}");
         line(l, "{\"event\":\"done\",\"format\":\"%s\",\"kind\":\"%s\",\"size\":%s,\"file_size\":%s,\"parts\":1,\"encrypted\":%s,\"time\":1797700000000,\"parent\":%s,\"meta\":%s}", iso ? "iso" : vhd ? "vhdx" : "cqimg", iso ? "fixed" : "dynamic",
              iso ? "1200000000" : "1000204886016", iso ? "1200000000" : vhd ? "64000000000" : "318000000000", iso || vhd ? "false" : "true", iso || vhd ? "null" : "\"Windows 2026-12-01.cqimg\",\"protected\":true,\"chain\":[{\"file\":\"Windows 2026-12.cqimg\"},{\"file\":\"Windows 2026-12-01.cqimg\"},{\"file\":\"Windows.cqimg\"}]", iso || vhd ? "null" : "{\"disk\":{\"model\":\"Samsung SSD 980 PRO\"}}");
-    } else if (!strcmp(op, "image_list")) {
+    } else if (!strcmp(op, "image_list") || !strcmp(op, "fs_list")) {
         static const char *const n[] = { "$Recycle.Bin", "PerfLogs", "Program Files", "Program Files (x86)", "ProgramData", "Users", "Windows", "bootmgr", "Letter to Sam.docx", "pagefile.sys" };
         for (int i = 0; i < 10; i++) line(l, "{\"event\":\"row\",\"name\":\"%s\",\"kind\":\"%s\",\"size\":%d,\"time\":1797000000000}", n[i], i < 7 ? "folder" : "file", i < 7 ? 0 : (int)(rnd() % 90000000));
         line(l, "{\"event\":\"done\",\"total\":10,\"fs\":\"ntfs\"}");
@@ -240,7 +240,7 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
     uint32_t ms = 1;
     if (!strncmp(op, "backup_", 7)) ms = sample_backup(&l, op, args);
     else if (!strncmp(op, "copy_", 5) || !strncmp(op, "hash_", 5)) ms = sample_copy(&l, op, args);
-    else if (!strncmp(op, "image_", 6) || !strncmp(op, "vdisk_", 6) || !strncmp(op, "iso_", 4)) ms = sample_image(&l, op, args);
+    else if (!strncmp(op, "image_", 6) || !strncmp(op, "fs_", 3) || !strncmp(op, "vdisk_", 6) || !strncmp(op, "iso_", 4)) ms = sample_image(&l, op, args);
     else if (!strcmp(op, "media_info")) {
         bool win = args && strstr(args, "Win"), pi = args && strstr(args, "rasp");
         ms = 400;
@@ -405,6 +405,14 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
         line(&l, "{\"event\":\"row\",\"at\":0,\"offset\":298337652736,\"length\":20971520}");
         line(&l, "{\"event\":\"row\",\"at\":20971520,\"offset\":401337652736,\"length\":7428600}");
         line(&l, "{\"event\":\"done\",\"size\":28400120,\"pieces\":2}");
+    } else if (!strcmp(op, "care") && args && strstr(args, "bitlocker")) {
+        ms = 40;
+        bool made = strstr(args, "prepare") || strstr(args, "\"key\""), windows = p && p->system, on = p && p->encrypted;
+        const char *state = strstr(args, "unlock") ? "on" : p && p->locked ? "locked" : strstr(args, "\"encrypt\"") ? "encrypting" : strstr(args, "decrypt") ? "decrypting" : on ? "on" : "off";
+        if (disks_sample_has("ioerror")) line(&l, "{\"event\":\"error\",\"code\":\"password\",\"message\":\"The unlock failed (0x80310027).\"}");
+        else line(&l, "{\"event\":\"done\",\"state\":\"%s\",\"percent\":37,\"stands\":false,\"protects\":%s,\"restart\":false,\"drive\":\"%s\",\"tpm\":%s,\"password\":%s,\"keys\":[%s%s%s]}", state, on && !strstr(args, "pause") ? "true" : "false",
+                  windows ? "windows" : "fixed", windows ? "true" : "false", on && !windows ? "true" : "false", on || made ? "{\"id\":\"{6B1F0A2C-93D4-4E57-8A10-2F6C5D3B7E91}\"" : "",
+                  made ? ",\"key\":\"104281-337546-092873-518639-440220-271964-385077-611292\"" : "", on || made ? "}" : "");
     } else if (!strcmp(op, "care")) {
         ms = 40;
         bool defrag = args && strstr(args, "\"do\":\"defrag\""), keeps = args && strstr(args, "\"do\":\"keeps\""), cache = args && strstr(args, "\"do\":\"cache\"");
@@ -528,6 +536,8 @@ DiskList *disks_sample_list(uint32_t *err) {
             part(d, DISK_PART_DATA, 16 * TB - 10 * MB, "Archive", i % 2 ? "NTFS" : "", "", i % 2 ? (uint64_t)i * TB : 0);
         }
     }
+    for (int i = 0; disks_sample_has("locked") && i < l->count; i++)
+        for (int k = 0; k < l->disks[i].n_parts; k++) if (!strcmp(l->disks[i].parts[k].mount, "F:")) { DiskPartInfo *q = &l->disks[i].parts[k]; q->locked = q->encrypted = true; q->has_space = false; snprintf(q->fs, sizeof q->fs, "BitLocker"); q->label[0] = 0; }
     return l;
 }
 

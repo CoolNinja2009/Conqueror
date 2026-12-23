@@ -136,10 +136,10 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   The page Backup (`:disks backups`) has jobs that save files or a disk each day, week or month, or when a drive connects, with rules for old backups, a password and a check.
   It shows each backup as folders, what changed, and all versions of a file, and gives files back. `:disks run <name>` and `Conqueror.exe --job <name>` start a job.
   The page Images (`:disks images`) saves a disk or a partition as one file (Conqueror image, VHDX, VHD or raw), also while Windows runs, shows its files and what changed, reads VDI, E01 and Clonezilla, copies
-  single files from it, checks and converts it. It makes virtual disks and ISO files. "Open image" is in the right-click menu of an image file.
+  single files from it, checks and converts it. `:disks files` shows and copies the files of a partition that the system can't open (ext4, XFS, Btrfs, HFS+, APFS), and never writes to it. It makes virtual disks and ISO files. "Open image" is in the right-click menu of an image file.
   Clone (`:disks clone`, `:disks clonepart`) copies a disk or a partition to one or more disks, with new sizes and a check. An image goes back to a disk with Restore. `:disks compare` compares two disks.
   The group Care in Tools has TRIM (with the weekly optimization of Windows), defragmentation of a hard disk, the write cache, the compression of a folder,
-  the space that Windows keeps (with hibernation) and Dev Drive (`:disks defrag|cache|compress|keeps|devdrive`, Windows).
+  the space that Windows keeps (with hibernation), Dev Drive and BitLocker (`:disks defrag|cache|compress|keeps|devdrive|bitlocker`, Windows).
   "Partition table" in Tools saves the table as a file and puts it back. Five guides (`:disks guide`) show the steps to a new SSD, for a failing disk, a full C:, practice on a virtual disk and the sale of a PC.
   Tools also changes the type, name, marks and serial number of a partition (`:disks part`, `:disks serial`), formats large drives with FAT32 (`:disks fat32`), gives one or more disks a new
   layout (`:disks layout`) or removes all partitions (`:disks clear`). Its group Care has TRIM, offline and read-only, a drive in a folder, noise and power, and the stop of the motor.
@@ -348,6 +348,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_disks_guide.c` | The guides on the page Tools (new SSD, failing disk, full C:, practice on a virtual disk, sale of the PC): `guides[]`, the sheet with its steps, `:disks guide` |
 | `ui_disks_edit.c` | The group Change on the page Tools: partition values, serial number, FAT32, a new layout, no partitions. It draws what the user chooses; the sheet and its steps are in `ui_clone.c` |
 | `ui_disks_care.c`, `plat/win/disks_care.c` | The group Care on the page Tools: TRIM, offline and read-only, a drive in a folder, noise and power, the motor, defragmentation, the write cache, the space that Windows keeps, compression of a folder, Dev Drive. The second file does the work with rights in `ConquerorAdmin.exe` (request `care`) On Linux, `disk/src/write/care.rs` does it |
+| `ui_disks_bitlocker.c`, `plat/win/disks_bitlocker.c` | The sheet BitLocker (unlock, lock, on, off, pause, recovery key), and its work with WMI in `ConquerorAdmin.exe` (request `care`, `do` "bitlocker") |
 | `ui_disks_fix.c` | "Repair damage" on the page Tools: what the user repairs from the copies on the same disk, a lost partition back into the table, and "Take back a repair". The sheet and its steps are in `ui_clone.c` |
 | `ui_disks_media.c` | The group "Erase and start" on the page Tools: an erase with its certificate, and a stick that starts a PC. It draws what the user chooses; the sheet and its steps are in `ui_clone.c` |
 | `disk_found.c`, `disk_found.h` | The model of the recovery: the list of found files (filter, order, marks), lost partitions, the request and the end of a rescue (`tests/test_disk_found.c`) |
@@ -366,7 +367,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `disk_tasks.c`, `disk_tasks.h` | The model of saved backup jobs: the checks, the schedule, the requests, the file `backups.json`, import and export (`tests/test_disk_tasks.c`) |
 | `ui_disks_tasks.c` | The page Backup: the jobs, their sheet, the runs by schedule, the list of backups with their files, versions and changes, and the restore |
 | `disk_images.c`, `disk_images.h` | The model of images and virtual disks: the request, the formats, the facts, the recent images (`docs/notes/disks-image-protocol.md`, `tests/test_disk_images.c`) |
-| `ui_images.c` | The page Images: a new image, the partitions and files of an image, check, convert, virtual disks and ISO files |
+| `ui_images.c` | The page Images, and the files of a partition (`dk_part_files`): a new image, the partitions and files of an image, check, convert, virtual disks and ISO files |
 | `disk_write.c`, `disk_write.h` | The model of a clone, a restore and a comparison: targets, the layout with new sizes, the request, the plan, the end (`tests/test_disk_write.c`) |
 | `ui_clone.c` | The sheet of a clone (disk or partition), a restore and a comparison: Choose, Snapshot, Plan, Confirm, Run, End, and its card. The clone of the running Windows disk is in `ui_disks.c` |
 | `plat/win/disks_shadow.c` | In `ConquerorAdmin.exe`: shadow copies, so a copy can read files that programs have open |

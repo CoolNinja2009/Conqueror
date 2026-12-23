@@ -115,7 +115,7 @@ drive gives back other bytes than it got, two times), `denied`, `unsupported` (a
 
 - `read`: "index" (default: each version, each folder list, and that each block and pack is there), "all" (also each byte of each pack), or a number from 1 to 100: a random part of the packs in percent.
 - `result`: "ok"; "repair": all files of all versions are good, but the store has damage that `backup_repair` puts in order; "damaged": `files` counts the lost items. With "index" or a part of the
-  packs, "ok" says only that nothing is missing. The text for the user must tell it, and `bytes_read` has the size of the part.
+  packs, "ok" says only that nothing is missing. A store that has lists of versions but not their files is "repair" too, because `backup_repair` makes the files again. The text for the user must tell it, and `bytes_read` has the size of the part.
 - `problem`: "file" and "folder" (an item of `version`), "version" (its file is damaged), "pack" and "list" (`path` is the pack), "weak" (wrong bytes at the first read, correct bytes at the second one), "more".
 - The check notes damaged blocks in the store. Then the next `backup_run` reads the files with these blocks again, and the versions are good again when a source still has the bytes.
   `marked` false: the drive is read-only, so the store has no note.
@@ -126,6 +126,8 @@ drive gives back other bytes than it got, two times), `denied`, `unsupported` (a
 - `keep`: {`last`, `days`, `weeks`, `months`, `years`}. Each number keeps that many versions: the last ones, and the newest one of each of the last days, weeks (from Monday), months and years that have a
   version. The local time of this PC decides. A day with a complete version keeps the newest complete one. An empty `keep` gives `protocol`.
 - `versions`: a list of IDs that go. Exactly one of `keep` and `versions` is necessary. `name`: the rule is for this name only.
+- A rule removes only versions that this PC made. Two PCs can save to one store with the same name, and each one has its own last good version. A version of another PC, or of this PC before it got a
+  new name, has the `why` "other". It goes only when `versions` names it.
 - `why` of a version that stays: "newest", "last", "day", "week", "month", "year", "good" (the last version of its name that is complete and has all its blocks), "other" (the request is not about it), "damaged". An
   ID in `versions` that has "good" stays too. An ID with "damaged" goes. Repair the backup before, because a repair can make this version good again.
 - When no version of a name has all its blocks, each one stays.

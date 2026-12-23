@@ -249,8 +249,8 @@ static uint64_t whole(const JsonNode *o, const char *k) {
     double v = json_get_num(o, k, 0);
     return v > 0 && v < 1.8e19 ? (uint64_t)v : 0;
 }
-static const char *fs_shown(const char *fs) {
-    static const char *const t[][2] = { { "ntfs", "NTFS" }, { "refs", "ReFS" }, { "fat12", "FAT12" }, { "fat16", "FAT16" }, { "fat32", "FAT32" }, { "exfat", "exFAT" }, { "iso9660", "ISO 9660" }, { "bitlocker", "BitLocker" } };
+const char *image_fs_name(const char *fs) {
+    static const char *const t[][2] = { { "ntfs", "NTFS" }, { "refs", "ReFS" }, { "fat12", "FAT12" }, { "fat16", "FAT16" }, { "fat32", "FAT32" }, { "exfat", "exFAT" }, { "iso9660", "ISO 9660" }, { "bitlocker", "BitLocker" }, { "xfs", "XFS" }, { "btrfs", "Btrfs" }, { "hfs+", "HFS+" }, { "apfs", "APFS" } };
     for (int i = 0; i < countof(t); i++) if (!strcmp(fs, t[i][0])) return t[i][1];
     return fs;
 }
@@ -263,7 +263,7 @@ bool image_info_part(ImageInfo *i, const JsonNode *row) {
     p->used = whole(row, "used");
     char fs[sizeof p->fs];
     take(fs, sizeof fs, row, "fs");
-    snprintf(p->fs, sizeof p->fs, "%s", fs_shown(fs));
+    snprintf(p->fs, sizeof p->fs, "%s", image_fs_name(fs));
     take(p->label, sizeof p->label, row, "label");
     return true;
 }

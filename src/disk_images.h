@@ -53,6 +53,7 @@ bool image_can_attach(ImageFormat f);
 bool image_can_grow(ImageFormat f);
 ImageFormat image_format_of(const char *word);                                   /* IMAGE_FORMATS: not known */
 const char *image_format_name(ImageFormat f);
+const char *image_fs_name(const char *word);                                     /* "ntfs": "NTFS" */
 
 typedef struct ImagePart { int number; uint64_t start, length, used; char fs[24], label[128]; } ImagePart;
 typedef struct ImageInfo {

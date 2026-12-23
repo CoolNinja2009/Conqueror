@@ -58,6 +58,7 @@ static const Care cares[] = {
     { UC_DISKS_DEVDRIVE, "devdrive", 0xE943, "Dev Drive", "A faster drive for code",
       "A drive with ReFS for code and builds. Windows checks its files for threats later, so builds can run faster.",
       "It needs a current Windows 11 and a partition of 50 GB or more. It formats the partition.", "Format as Dev Drive", "The Dev Drive is ready.", true, false, true },
+    { UC_DISKS_BITLOCKER, "bitlocker", IC_LOCK, "BitLocker", "Encrypt, lock or unlock a drive", "", "", "", "", true, true, true },      /* its sheet is in ui_disks_bitlocker.c */
 };
 
 static struct {
@@ -196,6 +197,7 @@ static bool possible(const Care *c, char *why, size_t cap) {
     if (!d) snprintf(why, cap, "Select a disk first.");
     else if (d->error) snprintf(why, cap, "Couldn't read this disk (" W_ERR_TEXT ").", W_ERR_ARG(d->error));
     else if (c->part && !p) snprintf(why, cap, "Select a partition first.");
+    else if (c->cmd == UC_DISKS_BITLOCKER) { w = dk_bl_why(d, p); snprintf(why, cap, "%s", w ? w : ""); }
     else if (c->part && p->locked) snprintf(why, cap, "This drive is locked. Unlock it first.");
     else if ((c->cmd == UC_DISKS_TRIM || c->cmd == UC_DISKS_DEFRAG) && !p->mount[0]) snprintf(why, cap, "Select a drive that you can open first.");
     else if (c->cmd == UC_DISKS_FOLDER && (!p->fs[0] || p->kind != DISK_PART_DATA)) snprintf(why, cap, "Select a drive that you can open first.");
@@ -301,6 +303,7 @@ bool dk_care_cmd(int cmd) {
     char why[260];
     if (!c) return false;
     if (c->win && !ON_WINDOWS) { app_toast("This isn't available on this system."); return false; }
+    if (cmd == UC_DISKS_BITLOCKER) return dk_bl_cmd();
     if (dk_care_writes()) return true;
     if (!possible(c, why, sizeof why)) { app_toast("%s", why); return false; }
     const DiskInfo *of = cmd == UC_DISKS_KEEPS ? system_disk() : dk_disk();
