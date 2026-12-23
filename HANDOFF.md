@@ -9,6 +9,22 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, Milestone 24, stage 3: clones, images, virtual disks (branch `claude/disk-suite-61e1d0`)
+
+- **Images** (page Images): one file of a disk or a partition (Conqueror image, VHDX, VHD, raw), also while Windows runs. View, single files, check, convert,
+  virtual disks and ISO files. Engine `disk/src/image/`.
+- **Clone, restore, compare** (`src/ui_clone.c`): a new program `ConquerorDiskWrite` (`disk/src/write/`) does all writes. Only `ConquerorAdmin.exe` starts it.
+  New sizes, a smaller NTFS on the target, up to 16 targets, new IDs (also in the start files), a check, and only the changed blocks at the next clone.
+- **Saved partition table**, four **guides**, a **log** of all disk jobs, `Turn off this PC at the end`, `Eject`.
+- **A failing disk** permits only reads, a copy and an image (rule 17).
+- **Safety review** by an agent that did not write the writer: 12 faults corrected. The worst: the map of used blocks of a volume that was not closed well was
+  trusted, an MBR restore could erase GRUB, and Windows and the table number logical partitions in different ways. Each has a test in `disk/tests/review_write.rs`.
+- **Tests:** files, disks in memory that fail or lose power, and in the Linux VM real file system tools. No real disk was written.
+- **Open, needs a real disk and the administrator prompt:** all device code of the writer (first: a clone to a USB stick with a table and to a blank one), locks,
+  shadow copies as a source, NTFS growth after a clone, a start of a cloned Windows, `chkdsk` of a smaller NTFS, attach of virtual disks, a real CD.
+- **Open, not made:** the clone of the running Windows disk still uses `ssdclone.exe`, a trial start in a virtual machine (90), drivers and network folders in the rescue
+  system (231, 233), and its entry in the start menu (232).
+
 ## 2026-12-24, claude, Milestone 24, stage 2: safe transfers with a check of each file (branch `claude/disk-suite-61e1d0`)
 - Changed: `ConquerorDisk copy` (`disk/src/copy/`) copies, moves, mirrors and makes copies of camera cards, to one or more targets with one read
   of the source. It works only through the file system. The protocol is `docs/notes/disks-copy-protocol.md`.

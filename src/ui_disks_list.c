@@ -106,10 +106,7 @@ bool dk_planned_add(const DiskRequest *r) {
     if (dk_planned_runs() || !disk_queue_add(&P.q, r)) return false;
     P.sel = P.q.n - 1;
     dk_planned_changed();
-    if (P.q.n == 1) app_toast("Added to the list. Nothing changed yet.");
-    else app_toast("Added to the list. It has %d changes.", P.q.n);
-    app.toast_cmd = UC_DISKS_PLANNED;
-    app.toast_cmd_label = "Show";
+    bare_announce("Added to the list. Nothing changed yet.", false);      /* the strip of the view shows it */
     return true;
 }
 

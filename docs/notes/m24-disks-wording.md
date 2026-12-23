@@ -175,6 +175,23 @@ At the end: `Turn off this PC at the end` · `This PC turns off in {n} seconds.`
 Buttons in the tool `Partition table`: `Save table…` · `Restore…`. Before the start: `The saved table takes the place of the partition table of {disk}. You can't open files on partitions that the saved table
 doesn't have.` The end: `The partition table is back.`
 
+## Planned changes
+
+In the sheet of a change: `Add to list`, next to `Continue`. When the disk has planned changes, only `Add to list` shows. The strip above the disks: `{n} changes are planned for {disk}.` with `Show the list`.
+
+| Place | Text |
+|---|---|
+| Title | Planned changes |
+| Pictures | Now · After {n} |
+| Rows | Delete {name} · Resize {name} to {size} · New partition "{name}", {size}, {file system} · Give {name} {size} from {name} |
+| Buttons of a row | Earlier · Later · Remove from the list |
+| Note | Conqueror checks each change again right before it starts. If one can't run, the rest stays in the list. |
+| Buttons | Clear the list · Close · Run all · Erase and run |
+| An order that isn't possible | Remove "{change}" first. It needs this change. · "{change}" isn't possible in that order. |
+| In work | {n} of {n} · Stop after this · Hide |
+| The end | All {n} changes are done. · The list stopped at "{change}". {why} {n} changes are done. The rest stays in the list. |
+| The disk changed | {disk} changed, so its planned changes are gone. |
+
 ## The guides
 
 Tiles: `Move Windows to a new SSD` · `Save a failing disk` · `Make space on C:` · `Sell or give away this PC`. The texts of the steps are in `src/ui_disks_guide.c`. The name of a step tells what to do, and its text tells why it

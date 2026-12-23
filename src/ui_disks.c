@@ -39,13 +39,11 @@
 #define T_ONLY_LEVEL "Windows reports only the status of this disk."
 #define T_PLAN_NOTE "Nothing changes yet. Windows can ask for permission."
 #define T_CANCELLED "Windows needs your permission to change a disk. Nothing changed."
-#define IMAGE_EXT ".pmimg"
 #else
 #define T_SYSTEM_DISK "System disk"
 #define T_ONLY_LEVEL "The system reports only the status of this disk."
 #define T_PLAN_NOTE "Nothing changes yet. The system can ask for your password."
 #define T_CANCELLED "The system needs your permission to change a disk. Nothing changed."
-#define IMAGE_EXT ".img"
 #endif
 
 #define disk_name(...) disk_title(__VA_ARGS__)
@@ -113,8 +111,7 @@ static struct {
     DiskInfo *disk, *target, *after;
     int part;                  /* index in disk->parts, -1 for the full disk or unallocated space */
     uint64_t start, length;    /* the segment */
-    char fs[24], label[128], letter[8], style[8], word[160], size_text[48], image[200], file[1024];
-    wchar_t folder[ADDR_MAX];
+    char fs[24], label[128], letter[8], style[8], word[160], size_text[48], file[1024];
     uint64_t size, lo, hi;
     bool full, grow, mount;
     int from;                  /* index in disk->parts: the partition that gives the space */
@@ -865,23 +862,11 @@ static bool sheet_open(DiskOp op) {
             if (i != S.part && gives(o) && o->free > most) { most = o->free; S.from = i; }
         }
     }
-    if (op == DISK_OP_BACKUP && p) {
-        snprintf(S.image, sizeof S.image, "%s" IMAGE_EXT, p->label[0] ? p->label : "Disk image");
-        for (char *c = S.image; *c; c++) if (strchr("\\/:*?\"<>|", *c)) *c = '-';
-    }
     size_bounds();
     set_step(STEP_CHOOSE);
     U.menu = false;
     app_end_edit();
     return true;
-}
-
-static void image_path(char *out, size_t cap) {
-    char dir[ADDR_MAX * 3], sep[2] = { (char)PLAT_SEPC, 0 };
-    if (!S.folder[0]) { out[0] = 0; return; }
-    u8_from_w(dir, sizeof dir, S.folder, -1);
-    size_t n = strlen(dir), e = strlen(IMAGE_EXT), m = strlen(S.image);
-    snprintf(out, cap, "%s%s%s%s", dir, n && dir[n - 1] == sep[0] ? "" : sep, S.image, m > e && !strcmp(S.image + m - e, IMAGE_EXT) ? "" : IMAGE_EXT);
 }
 
 static void request(DiskRequest *r) {
@@ -894,8 +879,7 @@ static void request(DiskRequest *r) {
     snprintf(r->label, sizeof r->label, "%s", S.label);
     snprintf(r->letter, sizeof r->letter, "%s", S.letter);
     snprintf(r->style, sizeof r->style, "%s", S.style);
-    if (S.op == DISK_OP_BACKUP) image_path(r->file, sizeof r->file);
-    else snprintf(r->file, sizeof r->file, "%s", S.file);
+    snprintf(r->file, sizeof r->file, "%s", S.file);
     r->offset = mib_up(S.start);
     r->size = S.size;
     r->from = part_of(S.from) ? part_of(S.from)->number : 0;
@@ -1027,7 +1011,6 @@ static void done_text(char *out, size_t cap) {
     case DISK_OP_SETUP: snprintf(out, cap, "%s is ready to use.", disk); break;
     case DISK_OP_ALLOCATE: snprintf(out, cap, "%s has more space.", part); break;
     case DISK_OP_CLONE: snprintf(out, cap, "The clone is ready."); break;
-    case DISK_OP_BACKUP: snprintf(out, cap, "The image is saved."); break;
     case DISK_OP_RESTORE: snprintf(out, cap, "The image is restored."); break;
     default: snprintf(out, cap, "The disk job is finished."); break;
     }
@@ -1418,30 +1401,6 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
         dk_check(BARE_ID("dk_grow"), "Use all the space of the new disk", &S.grow);
         break;
     }
-    case DISK_OP_BACKUP: {
-        char dir[ADDR_MAX * 3];
-        u8_for_view(dir, sizeof dir, S.folder);
-        label("Save to");
-        bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
-            bare_row(.width = BARE_GROW, .clip = true) text(S.folder[0] ? dir : "No place yet", L.font, S.folder[0] ? L.text : L.faint, false);
-            if (ui_button(BARE_ID("dk_place"), IC_FOLDER, S.folder[0] ? "Change" : "Choose a place", true, false).clicked && shell_pick_folder(NULL, S.folder, ADDR_MAX)) {
-                char mine[40];
-                S.error[0] = 0;
-                u8_from_w(dir, sizeof dir, S.folder, -1);
-                snprintf(mine, sizeof mine, "%s", p ? p->mount : "");
-                if (mine[0] && mine[1] == ':' && toupper((unsigned char)mine[0]) == toupper((unsigned char)dir[0]) && dir[1] == ':') {
-                    S.folder[0] = 0;
-                    snprintf(S.error, sizeof S.error, "Choose a place outside %s.", name);
-                }
-            }
-        }
-        BareBox box = field_box();
-        label("Name");
-        BareState f = bare_input(S.image, sizeof S.image, .id = BARE_ID("dk_image"), .style = &box, .width = BARE_GROW, .caret = L.accent, .label = "Name of the image");
-        if (f.changed) S.error[0] = 0;
-        enter = f.submitted;
-        break;
-    }
     case DISK_OP_RESTORE: {
         if (p) snprintf(line, sizeof line, "Puts the content of an image on %s and erases what is there now.", name);
         else snprintf(line, sizeof line, "Makes a partition from an image in the unallocated space.");
@@ -1486,8 +1445,6 @@ static void choose_next(bool later) {      /* later: into the list of planned ch
         }
     }
     if (S.op == DISK_OP_CLONE && !S.target) e = "Choose the disk to clone to.";
-    if (S.op == DISK_OP_BACKUP && !S.folder[0]) e = "Choose a place for the image.";
-    else if (S.op == DISK_OP_BACKUP && (!S.image[0] || strpbrk(S.image, "\\/:*?\"<>|"))) e = "Enter a name for the image.";
     if (S.op == DISK_OP_RESTORE && !S.file[0]) e = "Choose an image.";
     if (e) { snprintf(S.error, sizeof S.error, "%s", e); return; }
     if (later) {
@@ -1503,7 +1460,6 @@ static void choose_next(bool later) {      /* later: into the list of planned ch
 static bool choose_ready(void) {
     if (S.error[0]) return false;
     if (S.op == DISK_OP_CLONE) return S.target != NULL;
-    if (S.op == DISK_OP_BACKUP) return S.folder[0] != 0;
     if (S.op == DISK_OP_RESTORE) return S.file[0] != 0;
     if (S.op == DISK_OP_RESIZE) return part_of(S.part) && S.size != part_of(S.part)->length;
     if (S.op == DISK_OP_ALLOCATE) return S.size > 0;
@@ -1619,7 +1575,6 @@ static void plain_step(char *out, size_t cap) {
     case DISK_OP_DELETE: snprintf(out, cap, "Delete %s", name); break;
     case DISK_OP_RESIZE: snprintf(out, cap, "Make %s %s, to %s", name, part_of(S.part) && S.size < part_of(S.part)->length ? "smaller" : "larger", a); break;
     case DISK_OP_SETUP: snprintf(out, cap, "Make a new partition table and one partition with %s", S.fs); break;
-    case DISK_OP_BACKUP: snprintf(out, cap, "Copy the content of %s to \"%s\"", name, S.image); break;
     case DISK_OP_RESTORE: snprintf(out, cap, "Copy the content of the image to the partition"); break;
     case DISK_OP_CLONE: snprintf(out, cap, "Copy all partitions to the new disk"); break;
     case DISK_OP_ALLOCATE: snprintf(out, cap, "Move %s of empty space", a); break;
@@ -1674,7 +1629,6 @@ static const char *op_glyph_title(char *out, size_t cap, uint32_t *glyph) {
     case DISK_OP_SETUP: snprintf(out, cap, "Set up %s", disk); break;
     case DISK_OP_ALLOCATE: snprintf(out, cap, "Give %s more space", part); break;
     case DISK_OP_CLONE: snprintf(out, cap, "Clone %s", disk); break;
-    case DISK_OP_BACKUP: snprintf(out, cap, "Save an image of %s", part); break;
     case DISK_OP_RESTORE: snprintf(out, cap, "Restore an image"); break;
     default: snprintf(out, cap, "Continue the disk job"); *glyph = IC_REFRESH; break;
     }
@@ -1696,19 +1650,17 @@ static const char *start_word(void) {
     case DISK_OP_SETUP: return lose ? "Erase and set up" : "Set up";
     case DISK_OP_ALLOCATE: return "Move the space";
     case DISK_OP_CLONE: return "Erase and clone";
-    case DISK_OP_BACKUP: return "Save image";
     case DISK_OP_RESTORE: return lose ? "Erase and restore" : "Restore";
     default: return "Continue";
     }
 }
 static bool experimental(DiskOp op) {
-    return op == DISK_OP_ALLOCATE || op == DISK_OP_CLONE || op == DISK_OP_BACKUP || op == DISK_OP_RESTORE || op == DISK_OP_RESUME;
+    return op == DISK_OP_ALLOCATE || op == DISK_OP_CLONE || op == DISK_OP_RESTORE || op == DISK_OP_RESUME;
 }
 static bool can_stop(void) { return experimental(S.op); }   /* the other changes are one write */
 static const char *stop_text(void) {
     if (S.op == DISK_OP_ALLOCATE || S.op == DISK_OP_RESUME || S.v.resumable) return "Stop waits for a safe place. You can continue later.";
     if (S.op == DISK_OP_CLONE) return "If you stop, the new disk isn't complete.";
-    if (S.op == DISK_OP_BACKUP) return "If you stop, there is no image.";
     if (S.op == DISK_OP_RESTORE) return "If you stop, the partition isn't complete.";
     return "This takes a moment and can't stop halfway.";
 }
@@ -2296,7 +2248,7 @@ static void body(void) {
     else if (dk_planned()->n && U.page == DK_DISKS) {
         char s[300], n[160];
         disk_name(dk_planned()->v[0].before, n, sizeof n);
-        snprintf(s, sizeof s, dk_planned()->n == 1 ? "%d change is planned for %s. Nothing changed yet." : "%d changes are planned for %s. Nothing changed yet.", dk_planned()->n, n);
+        snprintf(s, sizeof s, dk_planned()->n == 1 ? "%d change is planned for %s." : "%d changes are planned for %s.", dk_planned()->n, n);
         notice(BARE_ID("dk_planned"), IC_LIST, L.accent, s, "Show the list", UC_DISKS_PLANNED);
     }
     if (U.page == DK_IMAGES) { dk_images_page(w); return; }
