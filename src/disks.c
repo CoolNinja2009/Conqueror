@@ -93,6 +93,22 @@ bool disk_folder_ok(const char *s) {
     return !eq_ci(s, "System Volume Information") && !eq_ci(s, "Recovery");
 }
 
+bool disk_root_folder(const char *mount, const char *path, char *name, int cap) {
+    if (!mount || !path || !mount[0] || mount[1] != ':' || (mount[2] && (mount[2] != 0x5C || mount[3]))) return false;      /* a partition in a folder has no root of its own here */
+    if (ascii_lower((unsigned char)path[0]) != ascii_lower((unsigned char)mount[0]) || path[1] != ':' || path[2] != 0x5C || !disk_folder_ok(path + 3)) return false;
+    size_t n = strlen(path + 3);
+    if (cap <= 0 || n >= (size_t)cap) return false;
+    memcpy(name, path + 3, n + 1);
+    return true;
+}
+
+/* ---- the kinds of the work ---- */
+
+bool disk_op_counts_steps(DiskOp op) {
+    return op == DISK_OP_ALLOCATE || op == DISK_OP_SPLIT || op == DISK_OP_MERGE || op == DISK_OP_CLUSTER || op == DISK_OP_CONVERT_FS;
+}
+bool disk_op_continues(DiskOp op) { return disk_op_counts_steps(op) || op == DISK_OP_MOVE || op == DISK_OP_RESUME; }
+
 /* ---- copies ----------------------------------------------------------------------------------------------------- */
 
 DiskInfo *disk_info_copy(const DiskInfo *d) {
@@ -410,14 +426,19 @@ DiskWhyNot disk_can(const DiskInfo *d, const DiskSeg *seg, DiskOp op) {
         if ((op == DISK_OP_MOVE || op == DISK_OP_SPLIT || op == DISK_OP_MERGE || op == DISK_OP_CLUSTER) && !ntfs) return DISK_NOT_FS;
         if (op == DISK_OP_CONVERT_FS && !ntfs && !fs_is_fat(p->fs)) return DISK_NOT_FS;
         if (op == DISK_OP_REPAIR && !fs_repairable(p->fs)) return DISK_NOT_FS;
+        /* the files would come to a partition or to a folder without BitLocker, and the engine moves no encrypted sectors */
+        if (p->encrypted && (op == DISK_OP_MOVE || op == DISK_OP_SPLIT || op == DISK_OP_CLUSTER || op == DISK_OP_CONVERT_FS)) return DISK_NOT_ENCRYPTED;
         if (op == DISK_OP_MOVE) {
             uint64_t lo, hi;
-            if (p->encrypted) return DISK_NOT_ENCRYPTED;
             room_of(d, p, &lo, &hi);
             if (p->start - (lo < p->start ? lo : p->start) < MIB && hi - (hi > p->start + p->length ? p->start + p->length : hi) < MIB) return DISK_NOT_ROOM;
         }
         if (op == DISK_OP_SPLIT && (table_full(d) || split_size(0) >= p->length || (p->has_space && p->free < split_size(0)))) return DISK_NOT_ROOM;
-        if (op == DISK_OP_MERGE && !merge_from(d, p)) return DISK_NOT_ROOM;
+        if (op == DISK_OP_MERGE) {
+            const DiskPartInfo *from = merge_from(d, p);
+            if (!from) return DISK_NOT_ROOM;
+            if (p->encrypted || from->encrypted) return DISK_NOT_ENCRYPTED;
+        }
     } else if (op == DISK_OP_CONVERT) {
         if (!convert_fits(d)) return DISK_NOT_ROOM;
     } else if (op == DISK_OP_CREATE || op == DISK_OP_RESTORE) {
@@ -1192,6 +1213,7 @@ char *disk_request_json(const DiskRequest *r, int id) {
         break;
     case DISK_OP_ALLOCATE:
         k_num(&b, "from", (uint64_t)r->from);
+        k_num(&b, "from_start", part_number(r->disk, r->from)->start);
         k_num(&b, "size", r->size);
         break;
     case DISK_OP_CLONE:
@@ -1221,6 +1243,7 @@ char *disk_request_json(const DiskRequest *r, int id) {
         break;
     case DISK_OP_MERGE:
         k_num(&b, "from", (uint64_t)r->from);
+        k_num(&b, "from_start", part_number(r->disk, r->from)->start);
         break;
     case DISK_OP_CLUSTER:
         k_num(&b, "size", r->cluster);

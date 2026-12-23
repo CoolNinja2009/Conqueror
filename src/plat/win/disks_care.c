@@ -99,16 +99,21 @@ static bool win_fail(WdErr *e, const char *what, DWORD err) {
 
 /* The program of Windows that does the weekly work too. It writes no file, so a stop can end it at once. */
 static bool trim(const DiskInfo *d, const DiskPartInfo *p, WdErr *e) {
-    wchar_t exe[MAX_PATH + 20], cmd[MAX_PATH + 60];
-    (void)d;
+    wchar_t sys[MAX_PATH], exe[MAX_PATH + 20], cmd[MAX_PATH + 60];
     if (strlen(p->mount) != 2 || p->mount[1] != ':') return wd_fail(e, "unsupported", "The partition has no drive letter.");
-    UINT n = GetSystemDirectoryW(exe, MAX_PATH);
+    if (wd_fixture_trim(d->number, p->mount)) return true;
+    UINT n = GetSystemDirectoryW(sys, MAX_PATH);
     if (!n || n >= MAX_PATH) return wd_fail(e, "engine", "Windows has no system folder.");
-    wcscat(exe, L"\\Defrag.exe");
+    swprintf(exe, MAX_PATH + 20, L"%ls\\Defrag.exe", sys);
     swprintf(cmd, MAX_PATH + 60, L"\"%s\" %c: /L", exe, p->mount[0]);
     STARTUPINFOW si = { sizeof si };
     PROCESS_INFORMATION pi;
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, NULL, NULL, &si, &pi)) return win_fail(e, "The start of the TRIM", GetLastError());
+    wchar_t *env = wd_engine_env();                  /* nothing of the environment of the user goes to a program with rights */
+    if (!env) return wd_fail(e, "engine", "Windows has no system folder.");
+    BOOL started = CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | CREATE_UNICODE_ENVIRONMENT, env, sys, &si, &pi);
+    DWORD err = GetLastError();
+    free(env);
+    if (!started) return win_fail(e, "The start of the TRIM", err);
     HANDLE w[2] = { pi.hProcess, C.stop };
     DWORD code = 1, r = WaitForMultipleObjects(2, w, FALSE, INFINITE);
     if (r != WAIT_OBJECT_0) { TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, 5000); }
@@ -225,7 +230,21 @@ static bool sleep_now(HANDLE h, bool usb, WdErr *e) {
     return true;
 }
 
-static bool work(WdCare *c, WdErr *e) {
+/* The rules, on what Windows says now. */
+static bool permitted(const WdCare *c, const DiskList *l, const DiskInfo *d, const DiskPartInfo *p, const WdId *id, WdErr *e) {
+    bool system = d->system, state = c->what == WD_CARE_STATE, on = c->what == WD_CARE_FOLDER && c->on == 1;
+    for (int i = 0; i < d->n_parts; i++) system = system || d->parts[i].system;
+    if (c->part.number && !p) return wd_fail(e, "identity", "The partition changed.");
+    if (c->what != WD_CARE_POWER && c->what != WD_CARE_SLEEP && (!wd_no_twin(l, d, e) || !wd_no_journal(id, e))) return false;
+    if (system && (state || c->what == WD_CARE_SLEEP || (c->what == WD_CARE_FOLDER && p->system))) return wd_fail(e, "check", "The disk has the running Windows.");
+    /* a disk of a pool or a dynamic disk: Windows can lose the volumes of the other disks too. The way back stays open */
+    if (state && d->style == DISK_OTHER && (c->offline == 1 || c->read_only == 1)) return wd_can(DISK_NOT_STYLE, e);
+    if (state && c->offline == 1 && wd_reader_uses(d->number)) return wd_fail(e, "busy", "A read of this disk is in work.");
+    if (on && p->kind != DISK_PART_DATA) return wd_can(DISK_NOT_KIND, e);
+    return !((on || c->what == WD_CARE_TRIM) && p->locked) || wd_can(DISK_NOT_LOCKED, e);
+}
+
+static bool work_locked(WdCare *c, WdErr *e) {
     uint32_t err = 0;
     const DiskInfo *d = NULL;
     const DiskPartInfo *p = NULL;
@@ -233,14 +252,10 @@ static bool work(WdCare *c, WdErr *e) {
     DiskList *l = wd_list(&err);
     if (!l) return wd_fail(e, "engine", "The disks can't be read (Win32 error %u).", err);
     bool ok = wd_same_disk(l, &c->disk, &d, &id, e);
-    bool usb = ok && d->bus == DISK_BUS_USB, system = ok && d->system, change = c->what == WD_CARE_STATE || c->what == WD_CARE_FOLDER;
-    for (int i = 0; ok && i < d->n_parts; i++) {
-        system = system || d->parts[i].system;
+    bool usb = ok && d->bus == DISK_BUS_USB;
+    for (int i = 0; ok && i < d->n_parts; i++)
         if (c->part.number && d->parts[i].number == c->part.number && d->parts[i].start == c->part.start && d->parts[i].length == c->part.length) p = &d->parts[i];
-    }
-    if (ok && c->part.number && !p) ok = wd_fail(e, "identity", "The partition changed.");
-    if (ok && change) ok = wd_no_twin(l, d, e) && wd_no_journal(&id, e);
-    if (ok && system && (c->what == WD_CARE_STATE || c->what == WD_CARE_SLEEP || (c->what == WD_CARE_FOLDER && p && p->system))) ok = wd_fail(e, "check", "The disk has the running Windows.");
+    if (ok) ok = permitted(c, l, d, p, &id, e);
     if (ok && c->what == WD_CARE_TRIM) ok = trim(d, p, e);
     else if (ok) {
         bool write = c->what != WD_CARE_FOLDER;
@@ -263,6 +278,17 @@ static bool work(WdCare *c, WdErr *e) {
         wd_close(h);
     }
     plat_disks_free(l);
+    return ok;
+}
+
+/* No care while a job is in work, also a job of another window: it can use this disk, or the folder for its files can be on it. A job does
+ * not start while the care works. */
+static bool work(WdCare *c, WdErr *e) {
+    if (c->what == WD_CARE_POWER && c->apm < 0 && c->aam < 0) return work_locked(c, e);      /* it only reads */
+    HANDLE lock = wd_job_lock(e);
+    if (lock == INVALID_HANDLE_VALUE) return false;
+    bool ok = work_locked(c, e);
+    CloseHandle(lock);
     return ok;
 }
 

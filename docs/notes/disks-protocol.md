@@ -28,13 +28,13 @@ one object in each line, 64 KiB or less). The view does not know which engine wo
 | `delete` | | yes |
 | `resize` | `size`. Without `size`: only the range | no |
 | `setup` | `style` ("gpt" or "mbr"), `fs`, `label`: a new table and one partition | yes |
-| `allocate` | `from` (partition number), `size`: gives `part` more space, with moves | no |
+| `allocate` | `from` (partition number), `from_start` (the first byte of that partition), `size`: gives `part` more space, with moves | no |
 | `clone` | `target` (a `disk` object), `grow` | yes, on the target |
 | `backup` | `file` | no |
 | `restore` | `file`, `offset` | yes, when `part` is present |
 | `move` | `offset`: the new start of `part`, in the free space directly next to it | no |
 | `split` | `folders` (1 to 16 names of folders in the root), `label`, `letter` ("auto", "none" or a letter): a new partition gets these folders | no |
-| `merge` | `from` (the number of the next partition): `part` gets its files and its place | no |
+| `merge` | `from` (the number of the next partition), `from_start` (its first byte): `part` gets its files and its place | no |
 | `cluster` | `size` (bytes), `stage` (an empty folder on another volume) | no |
 | `convert` | `style` ("gpt" or "mbr") of the full disk | no |
 | `convert_fs` | `fs` ("ntfs" or "fat32"). Only for "fat32": `stage`, and optional `accept_loss` | only with `accept_loss` |
@@ -62,10 +62,14 @@ they are not in its `ops`. `disk_can` in `src/disks.c` has all rules of the tabl
 
 - All of them refuse a failing disk, a locked partition, and a recovery, EFI or reserved partition.
 - `merge`, `cluster`, `convert` and `convert_fs` remove a file system or a table. So they need a disk with a serial number or a GUID (rule 2).
+- `split`, `cluster`, `convert_fs` and `merge` refuse a volume with BitLocker too, also when it is open: the files would come to a place without encryption.
+- `from` and `from_start` name the second partition of `merge` and `allocate`. Windows counts the partitions again when one goes away, so the number
+  alone can be another partition. When they do not agree with the disk, the answer is `identity`.
 - `folders` has names only. A name with a backslash, `..`, a `$` at the start or `System Volume Information` gives `protocol`.
 - The helper examines each folder before the plan and before the apply. The folder must be there, on the correct volume, and not a link.
 - `stage` must be empty. The engine marks it, moves the files into it, and removes it at the end.
-- `accept_loss` lets the engine leave out what FAT32 cannot hold, for example a file of 4 GB or more. Without it, such a file stops the plan.
+- `accept_loss` lets the engine leave out what FAT32 cannot hold: permissions, streams, links, encrypted files, and files and folders with a name or a path that FAT32
+  does not permit. Those files go away. Without it, each of them stops the plan. A file of 4 GB or more stops the plan always.
 - The `plan` of a job with files also has `files` and `bytes`. A step of the kind `files` moves files. The kind `move` moves a partition.
 - The other new kinds of a step are `create`, `resize`, `stage`, `restore` and `convert`. The number 0 is a partition that is not there yet.
 - `convert` to MBR removes the reserved partition of Microsoft, because MBR has none. The plan shows it as a step `delete`.

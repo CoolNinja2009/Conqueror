@@ -279,6 +279,7 @@ fn edit_refuses() {
         (json!({"number": 1, "attributes": {"set": ["hidden"]}}), "style"),
         (json!({"number": 1, "type": "0x05"}), "type"),
         (json!({"number": 1, "type": "0x00"}), "type"),
+        (json!({"number": 1, "type": "0xe7"}), "type"),
         (json!({"number": 5, "hidden": true}), "type"),
     ] {
         assert_eq!(one(&mbr(), e.clone()), [id], "{e}");

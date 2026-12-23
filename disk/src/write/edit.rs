@@ -114,7 +114,7 @@ pub fn parse(v: &Value) -> Result<Vec<Edit>, Fail> {
 pub fn forbidden(k: Kind) -> bool {
     match k {
         Kind::Guid(g) => g == [0; 16] || matches!(table::guid_name(&g), "MBR partition scheme" | "Storage Spaces" | "Windows dynamic disk data" | "Windows dynamic disk metadata"),
-        Kind::Mbr(t) => matches!(t, 0x00 | 0x05 | 0x0F | 0x85 | 0xEE | 0x42),
+        Kind::Mbr(t) => matches!(t, 0x00 | 0x05 | 0x0F | 0x85 | 0xEE | 0x42 | 0xE7),
     }
 }
 

@@ -30,6 +30,7 @@ typedef struct Plan {
     bool can_apply;
     bool image, one_part;         /* the source is a file (an image or a saved table); the rest of the target stays */
     bool change;                  /* it has no source at all */
+    bool volume;                  /* a change of the file system in a partition, not only of the table */
     struct { uint32_t number; uint64_t start; } places[PLACES]; int n_places;      /* the partitions that a change is for */
     bool compare;                 /* it writes nothing, so the target needs no lock */
     Seen source, target[TARGETS];
@@ -247,6 +248,8 @@ static bool examine(Plan *p, WdErr *e) {
             bool same = false;
             for (int j = 0; j < p->target[i].id.n; j++) same = same || (p->target[i].id.e[j].number == p->places[k].number && p->target[i].id.e[j].start == p->places[k].start);
             if (!same) ok = wd_fail(e, "identity", "The partition isn't at its place anymore.");
+            for (int j = 0; ok && p->volume && j < d->n_parts; j++)       /* an EFI, reserved or recovery partition keeps its file system */
+                if (d->parts[j].start == p->places[k].start && d->parts[j].kind != DISK_PART_DATA) ok = wd_can(DISK_NOT_KIND, e);
         }
         for (int k = 0; ok && k < i; k++) if (p->target_ref[k].number == p->target_ref[i].number) ok = wd_fail(e, "protocol", "Two targets are one disk.");
     }
@@ -364,6 +367,7 @@ static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
     p->one_part = part || (erase && what && !strcmp(what, "gaps"));      /* the disk keeps its other partitions */
     if (erase && !part && (json_get(a, "number") || json_get(a, "start"))) { wd_fail(e, "protocol", "Only the erase of a partition has a number."); return -1; }
     if (k > 6 && !full_path(json_get_str(a, "file"))) { wd_fail(e, "protocol", "The file needs a full path."); return -1; }
+    p->volume = part && k != 0;
     if (k == 0) {
         const JsonNode *l = json_get(a, "edits");
         for (const JsonNode *x = l && l->type == JSON_ARRAY ? l->child : NULL; x; x = x->next) if (!place(x, p, e)) return -1;

@@ -549,6 +549,11 @@ static Facts *examine(const WdReq *r, WdErr *e) {
             if (f->disk->parts[i].number == r->part.number && f->disk->parts[i].start == r->part.start) f->part = &f->disk->parts[i];
         if (!f->part) { wd_fail(e, "identity", "The partition isn't the partition of the request."); goto bad; }
     }
+    if (r->from) {
+        bool there = false;
+        for (int i = 0; i < f->id.n; i++) there = there || (f->id.e[i].number == (uint32_t)r->from && f->id.e[i].start == r->from_start);
+        if (!there) { wd_fail(e, "identity", "The second partition isn't the partition of the request."); goto bad; }
+    }
     if (r->op != DISK_OP_BACKUP && !wd_no_twin(f->list, r->op == DISK_OP_CLONE ? f->target_disk : f->disk, e)) goto bad;
 
     /* the rules of the shared model, on what this process read */

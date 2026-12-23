@@ -757,7 +757,7 @@ static void ask_sheet(void) {
     bool later = S.a.op != WRITE_COMPARE;
     SHEET("cl_ask", "A disk job is running", 480) {
         text("A disk job is running", 17, L.text, true);
-        para(later ? "If it stops, the target isn't complete. You can start it again later, and it writes only what is missing." : "You can stop it. It changes nothing.", L.text);
+        para(later && (edits() || one_part()) ? "If it stops, the disk isn't ready. You can start it again from the beginning." : later ? "If it stops, the target isn't complete. You can start it again later, and it writes only what is missing." : "You can stop it. It changes nothing.", L.text);
         bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
             bare_box(.width = BARE_GROW, .height = 1);
             if (ui_button(BARE_ID("cl_ask_stop"), 0, "Stop and close", true, false).clicked) { S.quit_after = true; S.ask = false; stop_go(); }

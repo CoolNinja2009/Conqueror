@@ -63,7 +63,7 @@ TEST(requests_ok) {
     CHECK(req_ok(PLAN("resize", "," PART ",\"args\":{}"), &r) && r.size == 0);
     CHECK(req_ok(PLAN("resize", "," PART ",\"args\":{\"size\":536870912}"), &r) && r.size == 512 * MIB);
     CHECK(req_ok(PLAN("setup", ",\"args\":{\"style\":\"mbr\",\"fs\":\"FAT32\",\"label\":\"USB\"}"), &r) && r.style == DISK_MBR);
-    CHECK(req_ok(PLAN("allocate", "," PART ",\"args\":{\"from\":3,\"size\":1048576}"), &r) && r.from == 3);
+    CHECK(req_ok(PLAN("allocate", "," PART ",\"args\":{\"from\":3,\"from_start\":3221225472,\"size\":1048576}"), &r) && r.from == 3 && r.from_start == 3221225472ull);
     CHECK(req_ok(PLAN("clone", ",\"args\":{\"target\":" TARGET ",\"grow\":true}"), &r) && r.target.number == 908 && r.grow && r.target.style == DISK_BLANK && !r.target.guid[0]);
     CHECK(req_ok(PLAN("backup", "," PART ",\"args\":{\"file\":\"D:\\\\back up\\\\a.pmimg\"}"), &r) && !strcmp(r.file, "D:\\back up\\a.pmimg"));
     CHECK(req_ok(PLAN("restore", ",\"args\":{\"file\":\"D:\\\\a.pmimg\",\"offset\":1048576}"), &r) && !r.has_part && r.offset == MIB);
@@ -112,8 +112,8 @@ TEST(requests_refused) {
     BAD(PLAN("create", ",\"args\":{\"offset\":9007199254740993,\"size\":10485760,\"fs\":\"NTFS\",\"label\":\"x\",\"letter\":\"auto\"}"));
     BAD(PLAN("resize", "," PART ",\"args\":{\"size\":0}"));
     BAD(PLAN("resize", "," PART));
-    BAD(PLAN("allocate", "," PART ",\"args\":{\"from\":2,\"size\":1048576}"));                 /* from itself */
-    BAD(PLAN("allocate", "," PART ",\"args\":{\"from\":3,\"size\":0}"));
+    BAD(PLAN("allocate", "," PART ",\"args\":{\"from\":2,\"from_start\":2147483648,\"size\":1048576}"));                 /* from itself */
+    BAD(PLAN("allocate", "," PART ",\"args\":{\"from\":3,\"from_start\":3221225472,\"size\":0}"));
     BAD(PLAN("clone", ",\"args\":{\"target\":{\"number\":907},\"grow\":false}"));
     BAD(PLAN("clone", ",\"args\":{\"target\":{\"number\":907,\"serial\":\"\",\"model\":\"\",\"size\":1,\"guid\":null,\"style\":\"gpt\"},\"grow\":false}"));
     BAD(PLAN("backup", "," PART ",\"args\":{\"file\":\"a.pmimg\"}"));
@@ -299,7 +299,7 @@ TEST(command_lines) {
     CHECK(!strcmp(command(PLAN("resize", "," PART ",\"args\":{}"), false, &id, NULL, false, false, false), EXE "resize 907 2 --by 0 --json"));
     CHECK(!command(PLAN("resize", "," PART ",\"args\":{}"), true, &id, NULL, false, false, false)[0]);      /* a range never applies */
     CHECK(!strcmp(command(PLAN("resize", "," PART ",\"args\":{\"size\":536870912}"), true, &id, NULL, false, false, false), EXE "resize 907 2 --size 536870912 --json" APPLY));
-    const char *allocate = PLAN("allocate", "," PART ",\"args\":{\"from\":3,\"size\":1048576}");
+    const char *allocate = PLAN("allocate", "," PART ",\"args\":{\"from\":3,\"from_start\":3221225472,\"size\":1048576}");
     CHECK(!strcmp(command(allocate, true, &id, NULL, false, false, false), EXE "allocate 907 --from 3 --to 2 --size 1048576 --json" JOURNAL APPLY));
     CHECK(!strcmp(command(allocate, true, &id, NULL, true, false, false), EXE "allocate 907 --from 3 --to 2 --size 1048576 --json" JOURNAL " --allow-system-disk" APPLY));
     CHECK(!strcmp(command(PLAN("backup", "," PART ",\"args\":{\"file\":\"D:\\\\a b.pmimg\"}"), true, &id, NULL, true, false, false), EXE "backup 907 2 --to \"D:\\a b.pmimg\" --json" APPLY));
@@ -395,7 +395,7 @@ TEST(engine_plans) {
     CHECK(!r.error.code && r.checks.failed);
     wd_run_free(&r);
 
-    r = run_of(PLAN("allocate", "," PART1 ",\"args\":{\"from\":2,\"size\":1048576}"),
+    r = run_of(PLAN("allocate", "," PART1 ",\"args\":{\"from\":2,\"from_start\":2147483648,\"size\":1048576}"),
                LINES("{\"event\":\"plan\",\"disk\":907,\"from\":2,\"to\":1,\"size\":1048576,\"free\":0,\"steps\":["
                      "{\"n\":1,\"kind\":\"shrink\",\"partition\":2,\"from_length\":1073741824,\"new_length\":1072693248},"
                      "{\"n\":2,\"kind\":\"move\",\"partition\":2,\"type\":\"x\",\"kind_name\":\"basic\",\"from\":2147483648,\"to\":2148532224,\"length\":1072693248},"
@@ -405,7 +405,7 @@ TEST(engine_plans) {
     CHECK(strstr(r.steps.s, "\"kind\":\"shrink\",\"partition\":2,\"from\":1073741824,\"to\":1072693248,\"length\":1048576}"));
     CHECK(strstr(r.steps.s, "\"kind\":\"move\",\"partition\":2,\"from\":2147483648,\"to\":2148532224,\"length\":1072693248}"));
     wd_run_free(&r);
-    r = run_of(PLAN("allocate", "," PART1 ",\"args\":{\"from\":2,\"size\":2097152}"),
+    r = run_of(PLAN("allocate", "," PART1 ",\"args\":{\"from\":2,\"from_start\":2147483648,\"size\":2097152}"),
                LINES("{\"event\":\"plan\",\"from\":2,\"to\":1,\"size\":1048576,\"steps\":[],\"checks\":[],\"target\":" E_SAME "}"), true);
     CHECK(r.error.code != NULL);                     /* another size than the user confirmed */
     wd_run_free(&r);
@@ -510,7 +510,7 @@ TEST(engine_jobs) {
 #define A_MOVE "," PART1 ",\"args\":{\"offset\":3148873728}"
 #define A_MOVE_1M "," PART1 ",\"args\":{\"offset\":2097152}"
 #define A_SPLIT "," PART1 ",\"args\":{\"folders\":[\"Photos\"],\"label\":\"P\",\"letter\":\"auto\"}"
-#define A_MERGE "," PART1 ",\"args\":{\"from\":2}"
+#define A_MERGE "," PART1 ",\"args\":{\"from\":2,\"from_start\":2147483648}"
 #define A_CLUSTER "," PART1 ",\"args\":{\"size\":65536,\"stage\":\"F:\\\\Stage\"}"
 #define A_CONVERT ",\"args\":{\"style\":\"mbr\"}"
 #define A_FAT "," PART1 ",\"args\":{\"fs\":\"fat32\",\"stage\":\"F:\\\\Stage\",\"accept_loss\":true}"
@@ -524,7 +524,7 @@ TEST(new_requests) {
     CHECK(req_ok(PLAN("move", A_MOVE), &r) && r.op == DISK_OP_MOVE && r.offset == 3148873728ull);
     CHECK(req_ok(PLAN("split", "," PART1 ",\"args\":{\"folders\":[\"A b\",\"\xc3\xa9\"],\"label\":\"\",\"letter\":\"K\"}"), &r) && r.n_folders == 2 && !strcmp(r.folders[0], "A b") &&
           !strcmp(r.folders[1], "\xc3\xa9") && !strcmp(r.letter, "K"));
-    CHECK(req_ok(PLAN("merge", A_MERGE), &r) && r.from == 2);
+    CHECK(req_ok(PLAN("merge", A_MERGE), &r) && r.from == 2 && r.from_start == 2147483648ull);
     CHECK(req_ok(PLAN("cluster", A_CLUSTER), &r) && r.cluster == 65536 && !strcmp(r.stage, "F:\\Stage"));
     CHECK(req_ok(PLAN("convert", A_CONVERT), &r) && !r.has_part && r.style == DISK_MBR);
     CHECK(req_ok(PLAN("convert_fs", A_FAT), &r) && r.accept_loss && !strcmp(r.fs, "fat32") && !strcmp(r.stage, "F:\\Stage"));
@@ -548,8 +548,10 @@ TEST(new_requests) {
     BAD(NAMES("[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\",\"j\",\"k\",\"l\",\"m\",\"n\",\"o\",\"p\",\"q\"]"));
     BAD(PLAN("split", "," PART1 ",\"args\":{\"folders\":[\"a\"],\"label\":\"--apply\",\"letter\":\"auto\"}"));
     BAD(PLAN("split", "," PART1 ",\"args\":{\"folders\":[\"a\"],\"label\":\"\",\"letter\":\"k\"}"));
-    BAD(PLAN("merge", "," PART1 ",\"args\":{\"from\":1}"));
-    BAD(PLAN("merge", "," PART1 ",\"args\":{\"from\":0}"));
+    BAD(PLAN("merge", "," PART1 ",\"args\":{\"from\":1,\"from_start\":2147483648}"));
+    BAD(PLAN("merge", "," PART1 ",\"args\":{\"from\":0,\"from_start\":2147483648}"));
+    BAD(PLAN("merge", "," PART1 ",\"args\":{\"from\":2}"));                       /* the number alone does not name a partition: Windows counts again after a delete */
+    BAD(PLAN("allocate", "," PART1 ",\"args\":{\"from\":2,\"size\":1048576}"));
     BAD(PLAN("cluster", "," PART1 ",\"args\":{\"size\":0,\"stage\":\"F:\\\\Stage\"}"));
     BAD(PLAN("cluster", "," PART1 ",\"args\":{\"size\":4096}"));
     BAD(PLAN("cluster", "," PART1 ",\"args\":{\"size\":4096,\"stage\":\"Stage\"}"));
@@ -1102,6 +1104,44 @@ TEST(session_care) {
     end();
 }
 
+#define F_ONE(more, part) "{\"disks\":[{" more "\"number\":907,\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":4294967296,\"sector\":512,\"guid\":\"" G_DISK "\",\"bus\":\"usb\",\"parts\":[" \
+    "{" part "\"number\":1,\"start\":1048576,\"length\":1073741824,\"guid\":\"" G_PART1 "\",\"type\":\"" G_DATA "\",\"fs\":\"NTFS\",\"mount\":\"E:\"}]}]}"
+#define FOLDER_AT(id, on) CARE(id, DISK, "," PART1, "\"do\":\"folder\",\"on\":" on ",\"folder\":\"D:\\\\a\"")
+
+/* What the care must not touch: a disk while a job is in work, a disk that belongs to a pool, and a partition that is not of the user. */
+TEST(session_care_rules) {
+    if (!begin()) return;
+    wchar_t p[MAX_PATH * 3];
+    swprintf(p, MAX_PATH * 3, L"%ls\\job.lock", dir);
+    HANDLE job = CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_ALWAYS, 0, NULL);        /* a job of another window */
+    CHECK(job != INVALID_HANDLE_VALUE);
+    CHECK(has(ask(CARE("1", DISK, "", "\"do\":\"state\",\"offline\":true"), 1), "\"code\":\"busy\""));
+    CHECK(has(ask(FOLDER_AT("2", "true"), 2), "\"code\":\"busy\"") && has(ask(CARE("3", DISK, "", "\"do\":\"sleep\""), 3), "\"code\":\"busy\""));
+    CHECK(has(ask(CARE("4", DISK, "", "\"do\":\"power\",\"apm\":1"), 4), "\"code\":\"busy\""));
+    CHECK(has(ask(CARE("5", DISK, "", "\"do\":\"power\""), 5), "\"code\":\"unsupported\""));      /* this one only reads */
+    CloseHandle(job);
+    CHECK(!text_file(L"disks.json.log")[0]);
+
+    put(L"disks.json", F_ONE("\"style\":\"other\",", ""));
+#define DISK_POOL "\"disk\":{\"number\":907,\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":4294967296,\"guid\":\"" G_DISK "\",\"style\":\"other\"}"
+    CHECK(has(ask(CARE("6", DISK_POOL, "", "\"do\":\"state\",\"offline\":true"), 6), "\"code\":\"unsupported\""));
+    CHECK(has(ask(CARE("7", DISK_POOL, "", "\"do\":\"state\",\"offline\":false,\"read_only\":true"), 7), "\"code\":\"unsupported\""));
+    CHECK(!text_file(L"disks.json.log")[0]);
+    CHECK(has(ask(CARE("8", DISK_POOL, "", "\"do\":\"state\",\"offline\":false,\"read_only\":false"), 8), "\"event\":\"done\""));      /* the way back stays open */
+
+    put(L"disks.json", F_ONE("\"style\":\"gpt\",", "\"kind\":\"efi\","));
+    remove_file(L"disks.json.log");
+    CHECK(has(ask(FOLDER_AT("9", "true"), 9), "\"code\":\"check\"") && !text_file(L"disks.json.log")[0]);
+    CHECK(has(ask(FOLDER_AT("10", "false"), 10), "\"event\":\"done\""));
+    put(L"disks.json", F_ONE("\"style\":\"gpt\",", "\"locked\":true,"));
+    CHECK(has(ask(FOLDER_AT("11", "true"), 11), "\"code\":\"locked\""));
+
+    /* the program of Windows gets nothing of the environment of the user. The test disk has no TRIM, so the helper only writes a note */
+    fresh();
+    CHECK(has(ask(CARE("12", DISK, "," PART1, "\"do\":\"trim\""), 12), "\"event\":\"done\"") && !strcmp(text_file(L"disks.json.log"), "trim 907 E\n"));
+    end();
+}
+
 #define JOURNAL_TEXT(disk, guid) "kind=alloc\ndisk=" disk "\ndisk_guid=" guid "\nsize=1048576\ntarget=" G_PART1 "\ndonor=" G_PART2 "\ndone=1\nsteps=2\ns0=a:b\ns1=c:d\nend\n"
 
 static HANDLE lock_try(void) {
@@ -1208,6 +1248,16 @@ TEST(session_writer_change) {
     put(L"disks.json", "{\"disks\":[" F_GPT("SN1", "true") "]}");
     CHECK(has(ask(CHANGE("30", "erase", W_REF, ",\"what\":\"disk\",\"method\":\"zeros\",\"passes\":1,\"verify\":\"none\""), 30), "\"code\":\"check\""));      /* the running Windows */
     CHECK(has(ask(CHANGE("10", "edit", W_REF, EDITS), 10), "\"code\":\"check\""));
+    /* the helper itself keeps the partitions that are not of the user, and the disks that must not get a write */
+    static const struct { const char *disk, *code; } kept[] = { { F_ONE("\"style\":\"gpt\",", "\"kind\":\"efi\","), "check" }, { F_ONE("\"style\":\"gpt\",", "\"kind\":\"recovery\","), "check" },
+        { F_ONE("\"style\":\"gpt\",", "\"locked\":true,"), "locked" }, { F_ONE("\"style\":\"gpt\",\"failing\":true,", ""), "check" }, { F_ONE("\"style\":\"gpt\",\"read_only\":true,", ""), "check" } };
+    for (int i = 0; i < 5; i++) {
+        char want[40];
+        snprintf(want, sizeof want, "\"code\":\"%s\"", kept[i].code);
+        put(L"disks.json", kept[i].disk);
+        CHECK(has(ask(CHANGE("20", "format_fat32", W_REF, ",\"number\":1,\"start\":1048576,\"label\":\"X\""), 20), want));
+        CHECK(has(ask(CHANGE("21", "serial", W_REF, ",\"number\":1,\"start\":1048576,\"serial\":\"new\""), 21), want));
+    }
     end();
 }
 
@@ -1367,7 +1417,7 @@ TEST(session_rules) {
     /* a name is permitted there, and an allocate gets its switch */
     CHECK(has(ask(REQ("2", "label", DISK, "," PART1 ",\"args\":{\"label\":\"Win\"}"), 2), "\"can_apply\":true"));
     put(L"plan.txt", "{\"event\":\"plan\",\"from\":2,\"to\":1,\"size\":1048576,\"steps\":[],\"checks\":[],\"target\":" E_SAME "}\n{\"event\":\"dry_run\"}\n");
-    CHECK(has(ask(REQ("3", "allocate", DISK, "," PART1 ",\"args\":{\"from\":2,\"size\":1048576}"), 3), "\"can_apply\":true") && has(text_file(L"calls.log"), "[--allow-system-disk]"));
+    CHECK(has(ask(REQ("3", "allocate", DISK, "," PART1 ",\"args\":{\"from\":2,\"from_start\":2147483648,\"size\":1048576}"), 3), "\"can_apply\":true") && has(text_file(L"calls.log"), "[--allow-system-disk]"));
 
     fresh();
     /* values that the shared model refuses, unknown lines, and requests in the wrong order */
@@ -1461,7 +1511,7 @@ TEST(session_resume) {
     CHECK(has(ask(FORMAT("8"), 8), "\"can_apply\":false"));                                          /* the engine planned something else */
     /* a journal of another disk stops a second allocate, but not a format */
     put(L"partmove.journal", JOURNAL_TEXT("5", "77777777-2222-3333-4444-555555555555"));
-    CHECK(has(ask(REQ("9", "allocate", DISK, "," PART1 ",\"args\":{\"from\":2,\"size\":1048576}"), 9), "\"code\":\"busy\""));
+    CHECK(has(ask(REQ("9", "allocate", DISK, "," PART1 ",\"args\":{\"from\":2,\"from_start\":2147483648,\"size\":1048576}"), 9), "\"code\":\"busy\""));
     CHECK(has(ask(REQ("10", "resume", DISK, ",\"args\":{}"), 10), "\"code\":\"identity\""));
     put(L"plan.txt", E_FORMAT(E_SAME) "\n{\"event\":\"dry_run\"}\n");
     CHECK(has(ask(FORMAT("11"), 11), "\"can_apply\":true"));
@@ -1501,7 +1551,7 @@ TEST(session_ends) {
     CHECK(has(ask(FORMAT("3"), 3), "\"can_apply\":true") && plat_ticks_ms() - t < 15000);
     put(L"apply.txt", "{\"event\":\"progress\",\"phase\":\"copy\",\"done\":1,\"total\":9}\n@wait\n@sleep 700\n@delete-journal\n{\"event\":\"stopped\",\"resumable\":true}\n@exit 98\n");
     put(L"plan.txt", "{\"event\":\"plan\",\"from\":2,\"to\":1,\"size\":1048576,\"steps\":[],\"checks\":[],\"target\":" E_SAME "}\n{\"event\":\"dry_run\"}\n");
-    CHECK(has(ask(REQ("4", "allocate", DISK, "," PART1 ",\"args\":{\"from\":2,\"size\":1048576}"), 4), "\"plan\":2"));
+    CHECK(has(ask(REQ("4", "allocate", DISK, "," PART1 ",\"args\":{\"from\":2,\"from_start\":2147483648,\"size\":1048576}"), 4), "\"plan\":2"));
     CHECK(has(ask("{\"v\":1,\"id\":5,\"req\":\"apply\",\"plan\":2}", 5), "\"event\":\"progress\""));
     put(L"partmove.journal", "x");                   /* the stub deletes it in the last step before its end */
     /* a second session: the job of the first one has the lock */
@@ -1731,7 +1781,7 @@ TEST(session_dead_helper) {
     if (!begin()) return;
     put(L"apply.txt", "{\"event\":\"progress\",\"phase\":\"copy\",\"done\":1,\"total\":9}\n@wait\n@sleep 2500\n{\"event\":\"progress\",\"phase\":\"copy\",\"done\":2,\"total\":9}\n@exit 98\n");
     put(L"plan.txt", "{\"event\":\"plan\",\"from\":2,\"to\":1,\"size\":1048576,\"steps\":[],\"checks\":[],\"target\":" E_SAME "}\n{\"event\":\"dry_run\"}\n");
-    CHECK(has(ask(REQ("1", "allocate", DISK, "," PART1 ",\"args\":{\"from\":2,\"size\":1048576}"), 1), "\"can_apply\":true"));
+    CHECK(has(ask(REQ("1", "allocate", DISK, "," PART1 ",\"args\":{\"from\":2,\"from_start\":2147483648,\"size\":1048576}"), 1), "\"can_apply\":true"));
     CHECK(has(ask("{\"v\":1,\"id\":2,\"req\":\"apply\",\"plan\":1}", 2), "\"event\":\"progress\""));
     CHECK(kill_helper());
     plat_sleep(300);
@@ -1954,6 +2004,19 @@ TEST(session_new_jobs) {
 #define E_BIG "{\"number\":907,\"model\":\"Test Disk\",\"serial\":\"SN1\",\"size\":4294967296,\"disk_guid\":\"" G_DISK "\"," \
     "\"parts\":[{\"number\":1," BIG "\"kind\":\"data\",\"id\":\"" G_PART1 "\",\"mount\":\"E:\"}]}"
 #define SPLIT_BIG(id, names, letter) REQ(id, "split", DISK, "," PART_BIG ",\"args\":{\"folders\":[" names "],\"label\":\"P\",\"letter\":\"" letter "\"}")
+/* Windows counts the partitions again when another program deletes one. Then the number of the request is another partition. */
+TEST(session_second_partition) {
+    if (!begin()) return;
+#define F_THREE(parts) "{\"disks\":[{\"number\":907,\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":4294967296,\"sector\":512,\"guid\":\"" G_DISK "\",\"style\":\"gpt\",\"bus\":\"usb\",\"parts\":[" \
+    "{\"number\":1,\"start\":1048576,\"length\":1073741824,\"guid\":\"" G_PART1 "\",\"type\":\"" G_DATA "\",\"fs\":\"NTFS\",\"mount\":\"E:\"}," parts "]}]}"
+#define F_THIRD(number) "{\"number\":" number ",\"start\":3221225472,\"length\":536870912,\"guid\":\"aaaaaaaa-0000-0000-0000-000000000003\",\"type\":\"" G_DATA "\",\"fs\":\"NTFS\"}"
+    put(L"disks.json", F_THREE(F_THIRD("2")));               /* the second one of the picture is gone, and the third one has its number */
+    CHECK(has(ask(REQ("1", "merge", DISK, A_MERGE), 1), "\"code\":\"identity\""));
+    CHECK(has(ask(REQ("2", "allocate", DISK, "," PART1 ",\"args\":{\"from\":2,\"from_start\":2147483648,\"size\":1048576}"), 2), "\"code\":\"identity\""));
+    CHECK(!text_file(L"calls.log")[0]);
+    end();
+}
+
 TEST(session_split) {
     if (!begin()) return;
     put(L"disks.json", F_BIG);
@@ -2101,7 +2164,7 @@ TEST(real_engine_arguments) {
         PLAN("create", ",\"args\":{\"offset\":2097152,\"size\":10485760,\"fs\":\"FAT32\",\"label\":\"\",\"letter\":\"auto\"}"),
         PLAN("delete", "," PART ",\"args\":{}"),
         PLAN("resize", "," PART ",\"args\":{\"size\":536870912}"),
-        PLAN("allocate", "," PART ",\"args\":{\"from\":3,\"size\":1048576}"),
+        PLAN("allocate", "," PART ",\"args\":{\"from\":3,\"from_start\":3221225472,\"size\":1048576}"),
         PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"x\",\"full\":true,\"cluster\":65536}"),
         PLAN("move", A_MOVE), PLAN("split", A_SPLIT), PLAN("merge", A_MERGE), PLAN("cluster", A_CLUSTER), PLAN("convert", A_CONVERT), PLAN("convert_fs", A_NTFS),
         PLAN("convert_fs", A_FAT), PLAN("repair", A_REPAIR),
@@ -2164,6 +2227,8 @@ int wmain(int argc, wchar_t **argv) {
         RUN(session_cluster_of_a_format);
         RUN(session_shadow);
         RUN(session_care);
+        RUN(session_care_rules);
+        RUN(session_second_partition);
         RUN(session_vdisk);
         RUN(session_writer);
         RUN(session_writer_change);

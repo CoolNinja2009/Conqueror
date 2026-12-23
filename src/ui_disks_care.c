@@ -66,6 +66,7 @@ static bool possible(const Care *c, char *why, size_t cap) {
     else if (c->cmd == UC_DISKS_TRIM && !p->mount[0]) snprintf(why, cap, "Select a drive that you can open first.");
     else if (c->cmd == UC_DISKS_FOLDER && (!p->fs[0] || p->kind != DISK_PART_DATA)) snprintf(why, cap, "Select a drive that you can open first.");
     else if (!c->system && d->system) snprintf(why, cap, "This isn't possible for the disk of " W_OS ".");
+    else if (c->cmd == UC_DISKS_STATE && d->style == DISK_OTHER && !d->offline && !d->read_only) snprintf(why, cap, "The system manages this disk, so Conqueror can't change it.");
     else if (changes && disk_queue_is(dk_planned(), d)) snprintf(why, cap, "This disk has planned changes. Run them or clear the list first.");
     else if (changes || c->cmd == UC_DISKS_PARK) return dk_can_write(d, why, cap);
     return !why[0];
@@ -113,6 +114,7 @@ static const char *fail_text(const char *code, const char *message) {
     if (!strcmp(code, "changed")) return "The folder doesn't show this drive any more.";
     if (!strcmp(code, "cancelled")) return "Nothing changed, because " W_OS " didn't get your permission.";
     if (!strcmp(code, "denied") && strstr(message, "use")) return "An app uses a file on this disk. Close it and try again.";
+    if (!strcmp(code, "busy") && strstr(message, "job")) return "Another disk job is running. Wait until it finishes.";
     if (!strcmp(code, "locked") || !strcmp(code, "busy")) return "An app uses a file on this disk. Close it and try again.";
     if (!strcmp(code, "unsupported")) return C.disk->bus == DISK_BUS_USB ? "This disk or its USB adapter doesn't support that." : "This disk doesn't support that.";
     if (!strcmp(code, "identity")) return "This isn't the disk that was in the list. Refresh the disks.";

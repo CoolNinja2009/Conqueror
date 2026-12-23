@@ -647,6 +647,23 @@ TEST(names_and_sizes_of_the_new_jobs) {
     CHECK(disk_cluster_ok("FAT32", 32 * GB, 512, 16384) && !disk_cluster_ok("FAT32", GB, 512, 65536) && !disk_cluster_ok("ext4", GB, 512, 4096));
 }
 
+TEST(jobs_that_continue) {
+    static const DiskOp files[] = { DISK_OP_SPLIT, DISK_OP_MERGE, DISK_OP_CLUSTER, DISK_OP_CONVERT_FS, DISK_OP_ALLOCATE };
+    static const DiskOp none[] = { DISK_OP_FORMAT, DISK_OP_DELETE, DISK_OP_CLONE, DISK_OP_BACKUP, DISK_OP_RESTORE, DISK_OP_REPAIR, DISK_OP_CONVERT };
+    for (int i = 0; i < 5; i++) CHECK(disk_op_continues(files[i]) && disk_op_counts_steps(files[i]));
+    for (int i = 0; i < 7; i++) CHECK(!disk_op_continues(none[i]) && !disk_op_counts_steps(none[i]));
+    CHECK(disk_op_continues(DISK_OP_MOVE) && !disk_op_counts_steps(DISK_OP_MOVE) && disk_op_continues(DISK_OP_RESUME) && !disk_op_counts_steps(DISK_OP_RESUME));
+}
+
+TEST(a_folder_of_the_drive) {
+    char n[64];
+    CHECK(disk_root_folder("D:", "D:\\Photos", n, sizeof n) && !strcmp(n, "Photos"));
+    CHECK(disk_root_folder("d:\\", "D:\\My \xc3\xa9", n, sizeof n) && !strcmp(n, "My \xc3\xa9"));
+    CHECK(!disk_root_folder("D:", "E:\\Photos", n, sizeof n) && !disk_root_folder("D:", "D:\\a\\b", n, sizeof n) && !disk_root_folder("D:", "D:\\", n, sizeof n) && !disk_root_folder("D:", "D:Photos", n, sizeof n));
+    CHECK(!disk_root_folder("C:\\Drives\\X", "C:\\Photos", n, sizeof n));      /* the partition is in a folder of C:. A folder of C: is not on it */
+    CHECK(!disk_root_folder("", "C:\\Photos", n, sizeof n) && !disk_root_folder("D:", "D:\\Photos", n, 4) && !disk_root_folder("D:", "", n, sizeof n));
+}
+
 TEST(who_can_use_the_new_jobs) {
     static const DiskOp on_part[] = { DISK_OP_MOVE, DISK_OP_SPLIT, DISK_OP_MERGE, DISK_OP_CLUSTER, DISK_OP_CONVERT_FS, DISK_OP_REPAIR };
     DiskInfo w = windows_disk();
@@ -676,7 +693,12 @@ TEST(who_can_use_the_new_jobs) {
     CHECK(disk_can(&g, &a, DISK_OP_SPLIT) == DISK_NOT_ROOM);
     g = data_disk();
     data_parts[0].encrypted = true;
-    CHECK(disk_can(&g, &a, DISK_OP_MOVE) == DISK_NOT_ENCRYPTED && disk_can(&g, &a, DISK_OP_SPLIT) == DISK_CAN);
+    CHECK(disk_can(&g, &a, DISK_OP_MOVE) == DISK_NOT_ENCRYPTED && disk_can(&g, &a, DISK_OP_SPLIT) == DISK_NOT_ENCRYPTED);      /* the folders would come to a partition without BitLocker */
+    CHECK(disk_can(&g, &a, DISK_OP_CLUSTER) == DISK_NOT_ENCRYPTED && disk_can(&g, &a, DISK_OP_CONVERT_FS) == DISK_NOT_ENCRYPTED && disk_can(&g, &a, DISK_OP_REPAIR) == DISK_CAN);
+    data_parts[0].encrypted = false;
+    data_parts[1].encrypted = true;
+    CHECK(disk_can(&g, &a, DISK_OP_MERGE) == DISK_NOT_ENCRYPTED);                /* the files of the second one too */
+    data_parts[1].encrypted = false;
     data_parts[0].encrypted = false;
     data_parts[0].locked = true;
     for (int i = 0; i < 6; i++) CHECK(disk_can(&g, &a, on_part[i]) == DISK_NOT_LOCKED);
@@ -766,7 +788,7 @@ TEST(the_requests_of_the_new_jobs) {
     r.n_folders = DISK_FOLDERS + 1; REFUSED(r);
 
     r = (DiskRequest) { .op = DISK_OP_MERGE, .disk = &d, .part = &data_parts[0], .from = 2 };
-    ARGS(r, "{\"from\":2}");
+    ARGS(r, "{\"from\":2,\"from_start\":118112649216}");
     r.from = 1; REFUSED(r);
     r.from = 3; REFUSED(r);
 
@@ -961,6 +983,8 @@ int main(void) {
     RUN(request_json);
 #ifdef _WIN32
     RUN(names_and_sizes_of_the_new_jobs);
+    RUN(jobs_that_continue);
+    RUN(a_folder_of_the_drive);
     RUN(who_can_use_the_new_jobs);
     RUN(the_requests_of_the_new_jobs);
     RUN(the_layout_after_the_new_jobs);
