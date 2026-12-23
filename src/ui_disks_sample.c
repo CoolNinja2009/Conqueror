@@ -245,7 +245,10 @@ void disks_sample_view(DiskJobView *v, double now) {
     } else if (J.op == DISK_OP_ALLOCATE) add_check(v, "winre", DISK_CHECK_WARN, "WinRE is on partition 4", "");
     if (J.op == DISK_OP_ALLOCATE || J.op == DISK_OP_RESUME) {
         add_step(v, "shrink", J.from.number, J.from.length, J.from.length - J.size, 0);
-        add_step(v, "move", J.from.number, J.from.start, J.from.start + J.size, J.from.used ? J.from.used : 96 * GB);
+        if (J.from.start > J.p.start)   /* the space comes from the right: that partition moves to the right */
+            add_step(v, "move", J.from.number, J.from.start, J.from.start + J.size, J.from.used ? J.from.used : 96 * GB);
+        else for (int i = J.from.number ? J.from.number + 1 : J.p.number; i <= J.p.number; i++)   /* from the left: those after it move */
+            add_step(v, "move", i, J.p.start, J.p.start - J.size, i == J.p.number && J.p.used ? J.p.used : GB);
         add_step(v, "extend", J.p.number, J.p.length, J.p.length + J.size, 0);
     }
     if (J.op == DISK_OP_CLONE) { add_step(v, "table", 0, 0, 0, 0); add_step(v, "copy", 0, 0, 0, 1200 * GB); add_step(v, "verify", 0, 0, 0, 0); }
