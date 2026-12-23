@@ -1,0 +1,64 @@
+# Protocol of the disk reader, version 1
+
+`ConquerorDisk` (`disk/`, Rust) reads disks for the Disks view: facts, tables, sectors, maps, scans, speed and health
+(docs/plans/m24-disk-suite.md, stage 1). It never writes to a disk. This note continues `disks-protocol.md`: the same line format, the same
+`disk` and `part` objects, the same error codes.
+
+## Who starts it
+
+| Case | Start |
+|---|---|
+| Windows, with administrator rights | `ConquerorAdmin.exe disks <pipe>` starts one `ConquerorDisk.exe serve` for its session, after a comparison of the SHA-256. It sends each `read` and `read_stop` line to it, and each answer back |
+| Linux, with the password | `pkexec ConquerorDisk serve` |
+| Without rights | Conqueror starts `ConquerorDisk serve` itself. Only the operations with "no" in the table below work there |
+| Tests | `ConquerorDisk serve --images`: a `disk` can be `{"image":"<path>","sector":512}`. A process with administrator rights refuses `--images` |
+
+`ConquerorDisk serve` reads requests from the standard input and writes events to the standard output. The end of the input stops all work
+and ends the program.
+
+## Requests
+
+`{"v":1,"id":7,"req":"read","op":"smart","disk":{...},"part":{...},"args":{...}}`
+
+- `read_stop` with the `id` of a running read stops it. The answer is the last event of that read.
+- Each read runs in its own thread. At most 8 run at the same time. The next one gets `busy`.
+- The program opens the disk for reading and compares its size, serial number and model with the request. A difference gives `identity`.
+- `part` has `number`, `start` and `length`. All offsets in answers are bytes from the start of the disk.
+- An unknown `op` or member of `args` gives `protocol`.
+
+## Answers
+
+| Event | Members |
+|---|---|
+| `row` | One result. The members depend on `op`. Many can come |
+| `progress` | `phase`, `done`, `total`, `rate` (bytes for each second, or 0) |
+| `done` | The result. The members depend on `op` |
+| `stopped` | The read ended early after a `read_stop` |
+| `error` | `code`, `message` |
+
+The last event is `done`, `stopped` or `error`. A line is at most 60,000 bytes: a long result comes in more rows. A value that is not known
+is `null`, and it is never 0 in its place.
+
+## Operations
+
+| `op` | Rights | `args` | `row` | `done` |
+|---|---|---|---|---|
+| `facts` | no, more with rights | | | `firmware`, `rpm` (0: no moving parts), `link`: {`now`, `max`, `slow`}, `trim`, `native_size` (with the hidden area), `dco_size`, `hpa`, `bridge` |
+| `identify` | yes | | `part`, `start`, `kind`, `text` (what the first sectors of each partition are: `luks`, `bitlocker`, `lvm`, `mdraid`, `zfs`, `random` ...) | `count` |
+| `table` | yes | | `area` ("mbr", "gpt", "gpt_copy"), `name`, `value`, `offset`, `length`; or `area` "entry" with `n`, `type`, `type_name`, `guid`, `first`, `last`, `flags`, `name` | `style`, `main` ("ok", "bad", "none"), `copy` (the same), `differences` (a list of texts) |
+| `boot` | yes | (needs `part`) | `area` ("boot"), `name`, `value`, `offset`, `length` | `fs`, `main`, `copy` ("same", "different", "bad", "none") |
+| `sectors` | yes | `offset`, `length` (whole sectors, at most 16 KiB) | | `offset`, `hex` |
+| `map` | yes | `cells` (at most 8192), needs `part` | `at` (first cell), `used`, `system`, `broken` (lists, 0 to 100 percent for each cell; `broken`: in files with more than one piece) | `fs`, `cluster`, `clusters`, `used`, `files`, `fragmented`, `pieces`, `largest_free`, `worst` (a list of `path`, `pieces`) |
+| `who` | yes | `ranges`: a list of `offset`, `length` (at most 256) | `offset`, `length`, `what` ("file", "system", "free", "table", "unallocated"), `path`, `size` | `count` |
+| `file` | no | `path` | `at` (in the file), `offset`, `length` | `size`, `pieces` |
+| `scan` | yes | `mode` ("read", "verify", "butterfly"), `offset`, `length`, `block` | `at`, `block`, `ms` (a list, -1: this block has an error) or `bad`: {`offset`, `length`} | `read`, `seconds`, `counts` (under 5, 20, 50, 150, 500 ms, more), `bad`, `bad_bytes` |
+| `speed` | yes | `kind` ("sequential", "random", "curve", "response"), `seconds`, `block`, `depth`, `points` | `curve`: `offset`, `rate` | `rate`, `iops`, `us_avg`, `us_50`, `us_95`, `us_99`, `us_max`, `slowest` (a list of `offset`, `us`) |
+| `speed_file` | no | `folder`, `size`, `seconds` | `kind` ("read", "write", "random_read", "random_write"), `rate`, `iops`, `us_avg` | `file_removed` |
+| `smart` | yes | | `n`, `name`, `value`, `worst`, `limit`, `raw`, `raw_text`, `state` ("ok", "watch", "bad") | the members of `DiskHealth`, `starts`, `bytes_read`, `cable_errors`, `spare_percent`, `life_left_percent`, `kind` ("ata", "nvme", "scsi"), `selftest`: {`running`, `percent_done`, `minutes_short`, `minutes_long`} |
+| `selftest` | yes | `action` ("start", "stop", "status"), `kind` ("short", "long") | `kind`, `result`, `ok`, `hours`, `offset` | `running`, `percent_done`, `minutes` |
+| `check` | yes | (needs `part`) | `text` | `result` ("ok", "errors", "unknown"), `exit_code` |
+| `events` | no | `days` | `time` (Unix seconds), `level` ("error", "warning", "info"), `source`, `code`, `text` | `count` |
+| `users` | yes | | `name`, `files`, `watchers`, `mount` | `count`. On Windows, `ConquerorAdmin` answers this one itself |
+
+`speed_file` is the only operation that writes. It writes one temporary file in the folder of the request through the file system, and
+removes it at the end, also after a stop.
