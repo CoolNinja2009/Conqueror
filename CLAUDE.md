@@ -133,6 +133,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   a map of files, the file in a sector, a surface scan, a speed test, self-tests, a check of the file system, system events and reports (text, HTML, JSON).
   The page Copy (`:disks copies`) copies, moves or mirrors files with a check of each file by its hash, to one or more targets, with pause and a continue
   after a restart. It also copies camera cards into a folder for each date, and makes and checks hash files. "Copy with a check" is in the right-click menu.
+  The page Images (`:disks images`) saves a disk or a partition as one file (Conqueror image, VHDX, VHD or raw), also while Windows runs, shows its files, copies
+  single files from it, checks and converts it. It makes virtual disks and ISO files. "Open image" is in the right-click menu of an image file.
   Tools > Disk jobs (`:disks log`) is the log of each change, step by step. Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
 - **What you are (`:whoami`).** The status line shows a title for the user, for example "Vibecoder 71%", from 80 titles.
@@ -334,6 +336,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `disks_read.c`, `disks_read.h` | Reads of disks (`disk_read_start`): one session with rights, one without, and one for the copies, shared by all reads and changes (`docs/notes/disks-read-protocol.md`, `tests/test_disks_read.c`) |
 | `copy_jobs.c`, `copy_jobs.h` | The model of a copy with a check: the request, the jobs, the plan, the end, the texts (`docs/notes/disks-copy-protocol.md`, `tests/test_copy_jobs.c`) |
 | `ui_copies.c` | The page Copy: the sheets, the copies in work (also in the transfer panel), the removes of a mirror, hash files |
+| `disk_images.c`, `disk_images.h` | The model of images and virtual disks: the request, the formats, the facts, the recent images (`docs/notes/disks-image-protocol.md`, `tests/test_disk_images.c`) |
+| `ui_images.c` | The page Images: a new image, the partitions and files of an image, check, convert, virtual disks and ISO files |
 | `plat/win/disks_shadow.c` | In `ConquerorAdmin.exe`: shadow copies, so a copy can read files that programs have open |
 | `disks_doc.c`, `disks_doc.h` | `DiskDoc`: facts and tables from the answers, and their text, HTML and JSON (`tests/test_disks_doc.c`) |
 | `disks_hist.c`, `disks_hist.h` | The history of the disks in SQLite, what changed, what became worse, the life of an SSD (`tests/test_disks_hist.c`) |

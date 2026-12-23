@@ -78,3 +78,9 @@ optionally `parts`: a list of partition numbers.
 - `progress`: `phase` ("read", "write", "check"), `done`, `total`, `rate`, `left_ms`. `read_say` with `pause` and `resume` works for `image_make`.
 - More codes: `exists`, `no_space`, `too_large`, `password` (needed or wrong), `damaged`, `in_use`.
 - `sector` and `size` of a target follow the source. VHD gives `unsupported` for a source with sectors of 4096 bytes.
+
+## Attach a virtual disk
+
+`vdisk_attach` has `path` (a VHD, VHDX or ISO file) and `attach` (true or false). `done` has `mount` (the drive or folder, "" when the system did not tell it).
+It works in `image` mode for what needs no more rights (an ISO file on Windows, each format that UDisks2 knows on Linux) and in `serve` mode with rights (VHD and VHDX on
+Windows). The file must be a full path to a usual file. The virtual disk stays attached after the program ends, until a detach or a restart.

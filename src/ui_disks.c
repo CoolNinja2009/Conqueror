@@ -604,6 +604,8 @@ static void small_bar(const Pic *p, uint32_t key) {
     free(v);
 }
 
+void dk_refresh(void) { read_start(); }
+
 /* ---- the sheet of a change: open, plan, start, end ----------------------------------------------------------------- */
 
 static bool j_plan(const DiskRequest *r) {
@@ -1976,10 +1978,11 @@ void ui_disks_sheet(void) {
     if (S.open && S.ask) { if (esc) S.ask = false; else ask_sheet(); return; }
     if (S.open && !S.hidden) { op_sheet(esc); return; }
     if (dk_tool_open()) { dk_tool_sheet(esc); return; }
+    if (dk_image_open()) { dk_image_sheet(esc); return; }
     if (dk_copy_open()) { dk_copy_sheet(esc); return; }
     if (U.menu) { if (ui_disks_shown()) menu_sheet(esc); else U.menu = false; }
 }
-bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_copy_open() || (S.open && (!S.hidden || S.ask)); }
+bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_copy_open() || dk_image_open() || (S.open && (!S.hidden || S.ask)); }
 
 /* ---- the view ------------------------------------------------------------------------------------------------------------ */
 
@@ -2004,7 +2007,7 @@ static void title_bar(void) {
         text("Disks", 16, L.text, true);
         if (app.win.x > 900) text(sum, 12.5f, L.muted, false);
         bare_row(.gap = 4, .pad = { 0, 0, 0, 8 }, .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Pages" }) {
-            static const char *const pages[DK_PAGES] = { "Disks", "Copy", "Health", "Tools" };
+            static const char *const pages[DK_PAGES] = { "Disks", "Copy", "Images", "Health", "Tools" };
             for (int i = 0; i < DK_PAGES; i++) if (chip(BARE_IDI("dk_page", (uint32_t)i), pages[i], pages[i], (int)U.page == i, true, 0)) dk_page((DkPage)i);
         }
         bare_box(.width = BARE_GROW);
@@ -2189,6 +2192,7 @@ static void body(void) {
             notice(BARE_ID("dk_left"), IC_WARN, L.warn, s, "Continue", UC_DISKS_CONTINUE);
         }
     }
+    if (U.page == DK_IMAGES) { dk_images_page(w); return; }
     if (U.page == DK_COPY) { dk_copy_page(w); return; }      /* it needs no list of disks */
     if (U.page != DK_DISKS && U.read && U.list && U.list->count) {
         if (U.page == DK_HEALTH) dk_health_page(w); else dk_tools_page(w);
@@ -2260,7 +2264,7 @@ bool ui_disks_keys(void) {
     if (!ui_disks_shown() || ui_disks_sheet_open()) return false;
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_view(); return true; }
     if (bare_key_pressed(BARE_KEY_F5)) { read_start(); return true; }
-    if (!U.row || U.page == DK_COPY) return false;
+    if (!U.row || U.page == DK_COPY || U.page == DK_IMAGES) return false;
     if (U.page != DK_DISKS) {   /* the disk of the page */
         if (bare_focused()) return false;
         if (bare_key_pressed(BARE_KEY_LEFT)) { go(U.d - 1, 0); return true; }
@@ -2301,6 +2305,8 @@ static bool cmd_run(int cmd) {
     if (cmd == UC_DISKS_HEALTH) { dk_page(DK_HEALTH); return true; }
     if (cmd == UC_DISKS_TOOLS) { dk_page(DK_TOOLS); return true; }
     if (cmd == UC_DISKS_COPIES) { dk_page(DK_COPY); return true; }
+    if (cmd == UC_DISKS_IMAGES) { dk_page(DK_IMAGES); return true; }
+    if (cmd == UC_DISKS_IMAGE) { ui_image_cmd(cmd, NULL); return true; }
     if (dk_is_tool(cmd)) return dk_tool_cmd(cmd, U.want_file[0] ? U.want_file : NULL);
     if (cmd == UC_DISKS_CONTINUE) return sheet_open(DISK_OP_RESUME);
     for (int i = 0; i < countof(acts); i++) if (acts[i].cmd == cmd) return sheet_open((DiskOp)acts[i].op);
@@ -2324,7 +2330,7 @@ static void want_apply(void) {
 /* Each command of the group `disks`. It opens the view or a sheet, and it never starts a change. drive: "D:", or NULL for the selection. */
 bool ui_disks_run(int cmd, Tab *t, const char *drive) {
     if (!t) return false;
-    if (S.open && S.hidden && cmd != UC_DISKS && cmd != UC_DISKS_HEALTH && cmd != UC_DISKS_TOOLS && cmd != UC_DISKS_COPIES && !dk_is_tool(cmd)) { S.hidden = false; return true; }
+    if (S.open && S.hidden && cmd != UC_DISKS && cmd != UC_DISKS_HEALTH && cmd != UC_DISKS_TOOLS && cmd != UC_DISKS_COPIES && cmd != UC_DISKS_IMAGES && !dk_is_tool(cmd)) { S.hidden = false; return true; }
     snprintf(U.want, sizeof U.want, "%s", drive ? drive : "");
     U.want_cmd = cmd == UC_DISKS ? 0 : cmd;
     if (!ui_disks_on(t)) {
@@ -2366,6 +2372,7 @@ void ui_disks_window_close(void) { S.ask = true; }
 void ui_disks_frame(void) {
     static bool started;
     ui_copies_frame();
+    ui_images_frame();
     U.frame++;
     read_take();
     job_frame();
@@ -2392,6 +2399,7 @@ void ui_disks_frame(void) {
 
 void ui_disks_quit(void) {
     ui_copies_quit();
+    ui_images_quit();
     if (S.job) disks_job_free(S.job, 30000);   /* a job in work stops at a safe place first */
     S.job = NULL;
     sheet_close();

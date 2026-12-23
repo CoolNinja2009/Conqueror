@@ -120,6 +120,24 @@ A **snapshot** is a shadow copy (Volume Shadow Copy Service). Do not write "shad
 
 Write "hash", not "checksum" or "digest", for the value of a file. The partition table keeps "checksum", because that is its name there.
 
+## The page Images
+
+| Place | Text |
+|---|---|
+| Buttons of the page | New image, Open image, New virtual disk, ISO from a folder |
+| No images | No images yet. / An image is one file with a full disk. You can restore it, or take single files from it. |
+| Formats | Conqueror image, VHDX, VHD, Raw image |
+| Compression | Fast, Normal, Smallest, No compression |
+| Size of each file | One file, 4 GB (FAT32), 4.6 GB (DVD), 24.9 GB (Blu-ray) |
+| Password | Without this password, nobody can open the image. Conqueror can't recover it. |
+| Buttons of an image | Files, Check, Attach, Detach, Convert…, Larger…, Compact, Restore… |
+| A good check | The image is complete, and all its data is right. |
+| A bad check | This image is damaged: 3 of 900 blocks are wrong. |
+| A stop | Stopped. No file is left. |
+
+Say "image" for a file with the content of a disk, and "virtual disk" for a VHD or VHDX that Windows or a virtual PC uses. Say "attach" and "detach", not "mount".
+Say "snapshot", not "shadow copy".
+
 ## The log of disk jobs
 
 Tile `Disk jobs`: `What Conqueror changed, step by step`. Rows: `Disk` · `Started` · `Step {n}` · `Result` · `Time`. A job without an end: `Not finished, or

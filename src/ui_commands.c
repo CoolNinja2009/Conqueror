@@ -619,6 +619,16 @@ static const CmdDef table[] = {
     { UC_DISKS_LOG, "disks", "log", "Log of disk jobs",
       "Shows each change that Conqueror made to a disk, with its steps and its end.", "", IC_HISTORY, 0, { { 0 } }, 0 },
 
+    /* images and virtual disks (ui_images.c) */
+    { UC_DISKS_IMAGES, "disks", "images", "Images and virtual disks",
+      "Shows the images of disks, the virtual disks and the ISO files that you used.", "", 0xE7B8, 0, { { 0 } }, 0 },
+    { UC_DISKS_IMAGE_OPEN, "disks", "open", "Open an image\xE2\x80\xA6",
+      "Shows what an image, a virtual disk or an ISO file has, and copies single files from it.", "", IC_OPEN, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_DISKS_VDISK, "disks", "virtual", "New virtual disk\xE2\x80\xA6",
+      "Makes an empty VHDX or VHD file for a virtual PC or for Windows.", "", IC_DRIVE, 0, { { 0 } }, 0 },
+    { UC_DISKS_ISO, "disks", "iso", "New ISO file\xE2\x80\xA6",
+      "Makes an ISO file from a folder, or from a CD or DVD.", "", IC_FOLDER, 0, { { "folder", CMD_ARG_PATH, true, false, NULL } }, 1 },
+
     /* copies with a check of each file (ui_copies.c) */
     { UC_DISKS_COPIES, "disks", "copies", "Copies with a check",
       "Shows the copies that run, that wait and that are finished.", "", IC_COPY, 0, { { 0 } }, 0 },
@@ -1300,7 +1310,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DISKS_SETUP: case UC_DISKS_SPACE: case UC_DISKS_CLONE: case UC_DISKS_IMAGE: case UC_DISKS_RESTORE: case UC_DISKS_HEALTH:
     case UC_DISKS_CONTINUE: case UC_DISKS_TOOLS: case UC_DISKS_FACTS: case UC_DISKS_TABLE: case UC_DISKS_BOOT: case UC_DISKS_SECTORS: case UC_DISKS_MAP:
     case UC_DISKS_SECTOR: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
-    case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_COPIES: {
+    case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: {
         char drive[ADDR_MAX * 3] = "";
         if (paths && n == 1) u8_from_w(drive, sizeof drive, paths[0], -1);
         else if (argc > 0) snprintf(drive, sizeof drive, "%s", argv[0]);
@@ -1317,6 +1327,14 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         if (it.n && rpath_is_remote(it.list[0])) { app_toast("Copy these files to this PC first."); ok = false; }
         else ui_copy_new((int)id, it.list, it.n);
         if (it.list != one) items_free(&it);
+        break;
+    }
+    case UC_DISKS_VDISK: ui_image_cmd(id, NULL); break;
+    case UC_DISKS_IMAGE_OPEN: case UC_DISKS_ISO: {
+        wchar_t wf[ADDR_MAX];
+        bool some = ((paths && n) || argc > 0) && one_folder(t, paths, n, argv, argc, wf);
+        if (some && rpath_is_remote(wf)) { app_toast("Copy these files to this PC first."); ok = false; break; }
+        ui_image_cmd(id, some ? wf : NULL);
         break;
     }
     case UC_DISKS_VERIFY: case UC_DISKS_HASHES: {

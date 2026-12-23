@@ -25,7 +25,7 @@
                 .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge, \
                 .shadow = L.float_shadow, .animate = L.ui)
 
-typedef enum DkPage { DK_DISKS = 0, DK_COPY, DK_HEALTH, DK_TOOLS, DK_PAGES } DkPage;
+typedef enum DkPage { DK_DISKS = 0, DK_COPY, DK_IMAGES, DK_HEALTH, DK_TOOLS, DK_PAGES } DkPage;
 
 /* ---- ui_disks.c ---- */
 
@@ -44,6 +44,7 @@ const DiskInfo *dk_disk(void);                                         /* the se
 const DiskPartInfo *dk_part(void);                                     /* the selected partition, or NULL */
 void dk_pick(int disk, uint64_t start);                                /* selects the disk and the segment at this place */
 bool dk_change_open(void);                                             /* the sheet of a change is open */
+void dk_refresh(void);                                                 /* reads the disks again */
 void dk_page(DkPage page);
 DkPage dk_page_now(void);
 void dk_check(BareId id, const char *s, bool *on);                     /* a check box with its text */
@@ -63,6 +64,13 @@ void dk_copy_page(float w);
 void dk_copy_sheet(bool esc);
 bool dk_copy_open(void);                           /* a sheet of a copy is open */
 void dk_copy_free(void);
+
+/* ---- ui_images.c ---- */
+
+void dk_images_page(float w);
+void dk_image_sheet(bool esc);
+bool dk_image_open(void);
+void dk_image_free(void);
 
 /* ---- ui_disks_tools.c ---- */
 

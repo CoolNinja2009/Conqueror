@@ -23,7 +23,7 @@ typedef struct Texts { Text *first, *last; int n; } Texts;
 typedef struct Row { struct Row *next; JsonNode *json; } Row;
 
 typedef struct Hub {
-    const bool admin, copy;
+    const bool admin, copy, image;
     PlatLock lock;
     PlatCond cond;
     PlatThread *thread;
@@ -62,7 +62,7 @@ struct DiskRead {
 };
 
 static char *request(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, int id, size_t most);
-static Hub hubs[3] = { { .admin = false }, { .admin = true }, { .copy = true } };
+static Hub hubs[4] = { { .admin = false }, { .admin = true }, { .copy = true }, { .image = true } };
 static PlatAtomic keep, seq, read_ids;
 
 /* ---- texts ------------------------------------------------------------------------------------------------------- */
@@ -166,6 +166,7 @@ static DiskSess *hub_open(Hub *h, void *owner, uint32_t *err) {
     (void)owner;
     wchar_t exe[1024];
     if (!program(exe, countof(exe))) { *err = PLAT_ERR_FILE_NOT_FOUND; return NULL; }
+    if (h->image) return disk_sess_program(exe, PL("image"), err);
     if (h->copy) {
         wchar_t dir[1024], args[1100];
         db_state_dir(dir, countof(dir));
@@ -405,7 +406,7 @@ static DiskRead *start(Hub *h, const char *op, const DiskInfo *d, const DiskPart
     r->h = h;
     r->wake = wake;
     r->id = FIRST_READ + (int)(plat_atomic_inc(&read_ids) % 1000000000u);
-    char *line = request(op, d, p, args, r->id, h->copy ? COPY_LINE : DISK_LINE_CAP);
+    char *line = request(op, d, p, args, r->id, h->copy || h->image ? COPY_LINE : DISK_LINE_CAP);
     plat_lock(&h->lock);
     r->i.state = h->open && h->ready ? DISK_READ_RUNNING : DISK_READ_ASKING;
     while (h->open && h->drop) plat_cond_wait(&h->cond, &h->lock, 50);
@@ -420,6 +421,7 @@ static DiskRead *start(Hub *h, const char *op, const DiskInfo *d, const DiskPart
 DiskRead *disk_read_start(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin, void *owner, void (*wake)(void)) {
     return start(&hubs[admin], op, d, p, args, owner, wake);
 }
+DiskRead *disk_image_start(const char *op, const char *args, void (*wake)(void)) { return start(&hubs[3], op, NULL, NULL, args, NULL, wake); }
 DiskRead *disk_copy_start(const char *op, const char *args, void (*wake)(void)) { return start(&hubs[2], op, NULL, NULL, args, NULL, wake); }
 
 void disk_read_say(DiskRead *r, const char *word, uint64_t value) {

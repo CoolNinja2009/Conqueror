@@ -175,10 +175,34 @@ static uint32_t sample_copy(Lines *l, const char *op, const char *args) {
     return 1;
 }
 
+/* The images (docs/notes/disks-image-protocol.md) */
+static uint32_t sample_image(Lines *l, const char *op, const char *args) {
+    bool iso = args && strstr(args, ".iso"), vhd = args && strstr(args, ".vhdx");
+    if (!strcmp(op, "image_info")) {
+        static const struct { const char *fs, *label; double start, length, used; } p[] = { { "FAT32", "", 1048576, 104857600, 30000000 }, { "NTFS", "Windows", 122683392, 780000000000.0, 470000000000.0 }, { "NTFS", "Data", 780122683392.0, 219000000000.0, 91000000000.0 } };
+        if (args && strstr(args, "Windows") && disks_sample_has("password") && !strstr(args, "\"password\"")) { line(l, "{\"event\":\"error\",\"code\":\"password\",\"message\":\"\"}"); return 1; }
+        for (int i = iso ? 3 : 0; i < 3; i++) line(l, "{\"event\":\"row\",\"number\":%d,\"start\":%.0f,\"length\":%.0f,\"fs\":\"%s\",\"label\":\"%s\",\"used\":%.0f}", i + 1, p[i].start, p[i].length, p[i].fs, p[i].label, p[i].used);
+        if (iso) line(l, "{\"event\":\"row\",\"number\":1,\"start\":0,\"length\":1200000000,\"fs\":\"ISO 9660\",\"label\":\"ARCH_202612\",\"used\":1200000000}");
+        line(l, "{\"event\":\"done\",\"format\":\"%s\",\"kind\":\"%s\",\"size\":%s,\"file_size\":%s,\"parts\":1,\"encrypted\":%s,\"time\":1797700000000,\"parent\":null,\"meta\":%s}", iso ? "iso" : vhd ? "vhdx" : "cqimg", iso ? "fixed" : "dynamic",
+             iso ? "1200000000" : "1000204886016", iso ? "1200000000" : vhd ? "64000000000" : "318000000000", iso || vhd ? "false" : "true", iso || vhd ? "null" : "{\"disk\":{\"model\":\"Samsung SSD 980 PRO\"}}");
+    } else if (!strcmp(op, "image_list")) {
+        static const char *const n[] = { "$Recycle.Bin", "PerfLogs", "Program Files", "Program Files (x86)", "ProgramData", "Users", "Windows", "bootmgr", "Letter to Sam.docx", "pagefile.sys" };
+        for (int i = 0; i < 10; i++) line(l, "{\"event\":\"row\",\"name\":\"%s\",\"kind\":\"%s\",\"size\":%d,\"time\":1797000000000}", n[i], i < 7 ? "folder" : "file", i < 7 ? 0 : (int)(rnd() % 90000000));
+        line(l, "{\"event\":\"done\",\"total\":10,\"fs\":\"ntfs\"}");
+    } else if (!strcmp(op, "image_verify")) line(l, "{\"event\":\"done\",\"result\":\"ok\",\"blocks\":953870,\"bad\":0}");
+    else {
+        for (int i = 0; i < 200; i++) line(l, "{\"event\":\"progress\",\"phase\":\"%s\",\"done\":%llu,\"total\":561000000000,\"rate\":%u,\"left_ms\":%d}", i > 150 ? "check" : "write", 190000000000ull + (unsigned long long)i * 1000000000, 940000000 + rnd() % 9000000, 390000 - i * 1000);
+        line(l, "{\"event\":\"done\",\"written\":true,\"checked\":true,\"size\":1000204886016,\"file_size\":318000000000,\"parts\":1,\"files\":12,\"bad\":0,\"mount\":\"K:\"}");
+        return 100;
+    }
+    return 1;
+}
+
 DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, void (*wake)(void)) {
     Lines l = { 0 };
     uint32_t ms = 1;
     if (!strncmp(op, "copy_", 5) || !strncmp(op, "hash_", 5)) ms = sample_copy(&l, op, args);
+    else if (!strncmp(op, "image_", 6) || !strncmp(op, "vdisk_", 6) || !strncmp(op, "iso_", 4)) ms = sample_image(&l, op, args);
     else if (!strcmp(op, "facts")) {
         line(&l, d->bus == DISK_BUS_USB
              ? "{\"event\":\"done\",\"firmware\":\"1.00\",\"rpm\":null,\"link\":{\"now\":\"USB 480 Mb/s\",\"max\":\"USB 5 Gb/s\",\"slow\":\"This disk can do USB 5 Gb/s. Use a faster port or cable.\"},\"trim\":false,\"native_size\":null,\"dco_size\":null,\"hpa\":null,\"bridge\":\"SAT\"}"

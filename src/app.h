@@ -1116,6 +1116,13 @@ bool ui_disks_busy(void);                       /* a change of a disk is in work
 void ui_disks_window_close(void);               /* asks "Stop and continue later" or "Keep working" */
 void ui_disks_quit(void);
 
+/* ui_images.c: images, virtual disks and ISO files (the page Images of the Disks view) */
+void ui_image_cmd(int cmd, const wchar_t *path);                   /* UC_DISKS_IMAGE, UC_DISKS_IMAGE_OPEN, UC_DISKS_VDISK or UC_DISKS_ISO */
+bool ui_is_image(const wchar_t *path);                             /* a name that can be an image, a virtual disk or an ISO file */
+bool ui_images_busy(void);
+void ui_images_frame(void);
+void ui_images_quit(void);
+
 /* ui_copies.c: copies with a check of each file, and hash files (the page Copy of the Disks view) */
 void ui_copy_new(int cmd, const wchar_t *const *paths, int n);     /* the sheet of a new copy: UC_DISKS_COPY, UC_DISKS_CARD or UC_DISKS_MIRROR */
 bool ui_copy_hashes(bool make, const wchar_t *path);               /* path: a folder to make a hash file for, or a hash file. NULL: the user chooses */
