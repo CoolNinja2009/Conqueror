@@ -469,6 +469,11 @@ impl<'a> Volume<'a> {
     }
 }
 
+/// True when the volume was closed well: then its $Bitmap has each cluster that is in use.
+pub fn closed_well(dev: &dyn Dev) -> bool {
+    Volume::open(dev).and_then(|v| v.clean()).is_ok()
+}
+
 /// The bytes of the volume, with its backup boot sector.
 pub fn volume_bytes(dev: &dyn Dev) -> Result<u64, Fail> {
     let boot = read_bytes(dev, 0, 512)?;

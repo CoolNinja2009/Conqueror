@@ -145,6 +145,8 @@ struct Target {
     path: String,
     index: usize,
     size: u64,
+    /// The sectors with a header of a GPT at the start of the job.
+    old_gpt: Vec<u64>,
     fence: Fence,
     failed: Mutex<Option<Fail>>,
 }
@@ -276,7 +278,8 @@ fn new_ids(sys: &dyn Sys, req: &Request, plan: &mut Plan) -> Result<Ids, Fail> {
 }
 
 /// The writes of the table of one target.
-fn stages(plan: &Plan, req: &Request, size: u64) -> Stages {
+/// `old_gpt`: the sectors of the target with a header of a GPT.
+fn stages(plan: &Plan, req: &Request, size: u64, old_gpt: &[u64]) -> Stages {
     let sector = u64::from(plan.sector);
     let size = size / sector * sector;
     match &plan.table {
@@ -289,9 +292,9 @@ fn stages(plan: &Plan, req: &Request, size: u64) -> Stages {
         }
         NewTable::Mbr { signature, boot_code, entries, ebrs, change } => {
             let mut before = ebrs.clone();
-            // an old GPT must not stay behind an MBR
+            // an old GPT must not stay behind an MBR. Other bytes there can be a loader (GRUB).
             if req.op == Op::TableWrite && !change {
-                for at in [sector, size - sector] {
+                for &at in old_gpt {
                     if !entries.iter().any(|e: &Entry| e.start <= at && at < e.start + e.length) {
                         before.push((at, vec![0; sector as usize]));
                     }
@@ -470,7 +473,7 @@ fn run_targets(sys: &dyn Sys, req: &Request, plan: &mut Plan, targets: &[Target]
             t.fence.flush()?;
             start_files.lock().unwrap()[t.index] = Some(done);
         }
-        let stages = stages(plan, req, t.size);
+        let stages = stages(plan, req, t.size, &t.old_gpt);
         for stage in &stages {
             for (at, data) in stage {
                 t.fence.write(*at, &aligned(data))?;
@@ -514,15 +517,29 @@ fn open_targets(sys: &dyn Sys, req: &Request, plan: &Plan) -> Result<Vec<Target>
         if dev.size() != d.expect.size || dev.sector() != d.expect.sector || tables::layout_hash(&Reading(&*dev))? != d.expect.layout {
             return Err(Fail::new("identity", "The target changed while the job started."));
         }
+        // two blank disks have the same table, so ask the system again: the open disk keeps its path from here
+        let facts = sys.facts(&t.path)?;
+        plan::known(&facts, &d.expect)?;
+        if facts.system || facts.twin {
+            return Err(Fail::new("identity", "The target changed while the job started."));
+        }
         let size = t.size / sector * sector;
+        let mut old_gpt = Vec::new();
+        for at in [sector, size - sector] {
+            let mut b = Aligned::new(sector as usize);
+            dev.read_at(at, &mut b)?;
+            if b.starts_with(b"EFI PART") {
+                old_gpt.push(at);
+            }
+        }
         let mut permits: Vec<(u64, u64)> = plan.jobs.iter().map(|j| (j.start, j.length)).collect();
         if !req.op.one_part() && req.op != Op::TableWrite {
             let n = WIPE.min(size);
             permits.extend([(0, n), (size - n, n)]);
         }
-        permits.extend(stages(plan, req, t.size).iter().flatten().map(|(at, data)| (*at, data.len() as u64)));
+        permits.extend(stages(plan, req, t.size, &old_gpt).iter().flatten().map(|(at, data)| (*at, data.len() as u64)));
         permits.retain(|p| p.0.checked_add(p.1).is_some_and(|e| e <= size));
-        list.push(Target { path: t.path.clone(), index, size: t.size, fence: Fence::new(dev, permits), failed: Mutex::new(None) });
+        list.push(Target { path: t.path.clone(), index, size: t.size, old_gpt, fence: Fence::new(dev, permits), failed: Mutex::new(None) });
     }
     Ok(list)
 }

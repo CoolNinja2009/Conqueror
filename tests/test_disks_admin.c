@@ -893,7 +893,7 @@ TEST(session_writer) {
     const char *log = text_file(L"writer.log");
     CHECK(has(log, "{\"v\":1,\"do\":\"identify\",\"path\":\"\\\\\\\\.\\\\PhysicalDrive907\"}\n"));
 #define W_BODY "\"op\":\"clone\",\"source\":{\"path\":\"\\\\\\\\.\\\\PhysicalDrive907\",\"expect\":{\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":4294967296,\"sector\":512,\"guid\":\"" G_DISK \
-        "\",\"style\":\"gpt\",\"layout\":\"" LAYOUT "\"}},\"targets\":[{\"path\":\"\\\\\\\\.\\\\PhysicalDrive908\",\"expect\":{\"serial\":\"SN2\",\"model\":\"Test Disk\",\"size\":8589934592,\"sector\":512,\"guid\":\"" G_USED \
+        "\",\"style\":\"gpt\",\"layout\":\"" LAYOUT "\"},\"numbers\":[{\"number\":1,\"start\":1048576},{\"number\":2,\"start\":2147483648}]},\"targets\":[{\"path\":\"\\\\\\\\.\\\\PhysicalDrive908\",\"expect\":{\"serial\":\"SN2\",\"model\":\"Test Disk\",\"size\":8589934592,\"sector\":512,\"guid\":\"" G_USED \
         "\",\"style\":\"gpt\",\"layout\":\"" LAYOUT "\"}}],\"options\":{\"mode\":\"used\",\"check\":true}}\n"
     CHECK(has(log, "{\"v\":1,\"do\":\"plan\"," W_BODY) && !strstr(log, "\"do\":\"apply\""));
     CHECK(has(ask(W_APPLY("2", "1"), 2), "{\"id\":2,\"event\":\"progress\",\"phase\":\"copy\",\"done\":1,\"total\":4}"));
@@ -1002,6 +1002,8 @@ TEST(session_writer_rules) {
     CHECK(has(ask(W_PLAN("8"), 8), "\"code\":\"engine\""));
     put(L"write_plan.txt", "@exit 4\n");
     CHECK(has(ask(W_PLAN("9"), 9), "\"code\":\"engine\""));
+    put(L"write_plan.txt", "{\"event\":\"error\",\"code\":\"changed\",\"message\":\"no\"}\n@exit 1\n");
+    CHECK(has(ask(W_PLAN("114"), 114), "\"code\":\"changed\""));
     put(L"write_plan.txt", "{\"event\":\"error\",\"code\":\"unsupported\",\"message\":\"no\"}\n@exit 1\n");
     CHECK(has(ask(W_PLAN("10"), 10), "\"code\":\"unsupported\""));
     writer_files();

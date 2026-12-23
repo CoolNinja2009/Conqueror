@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use super::content::{Content, Piece, Wanted};
 use super::dev::{Facts, Sys};
-use super::request::{DiskReq, Op, Part, Request, Source};
+use super::request::{DiskReq, Expect, Op, Part, Request, Source};
 use super::tables::{self, Entry};
 use crate::dev::{read_bytes, Dev, Window};
 use crate::fs::{u16le, u64le};
@@ -141,7 +141,7 @@ impl Plan {
 
 fn identity(d: &DiskReq) -> Value {
     let e = &d.expect;
-    json!([d.path, e.serial, e.model, e.size, e.sector, e.guid, e.style, e.layout, d.volumes])
+    json!([d.path, e.serial, e.model, e.size, e.sector, e.guid, e.style, e.layout, d.volumes, d.numbers])
 }
 
 /// The `guid` of an identity: the disk ID of a GPT, or the signature of an MBR.
@@ -160,10 +160,8 @@ fn differs(what: &str) -> Fail {
     Fail::new("identity", format!("This is not the disk of the request: the {what} is different."))
 }
 
-/// Compares what the caller saw with the disk that opens now. All members must agree.
-fn prove(sys: &dyn Sys, d: &DiskReq) -> Result<(Facts, Arc<dyn Dev>), Fail> {
-    let f = sys.facts(&d.path)?;
-    let e = &d.expect;
+/// Compares what the caller saw with what the system says about the disk.
+pub fn known(f: &Facts, e: &Expect) -> Result<(), Fail> {
     if f.size != e.size {
         return Err(differs("size"));
     }
@@ -176,6 +174,14 @@ fn prove(sys: &dyn Sys, d: &DiskReq) -> Result<(Facts, Arc<dyn Dev>), Fail> {
     if f.model != e.model {
         return Err(differs("model"));
     }
+    Ok(())
+}
+
+/// Compares what the caller saw with the disk that opens now. All members must agree.
+fn prove(sys: &dyn Sys, d: &DiskReq) -> Result<(Facts, Arc<dyn Dev>), Fail> {
+    let f = sys.facts(&d.path)?;
+    let e = &d.expect;
+    known(&f, e)?;
     let dev = sys.open(&d.path, f.sector)?;
     // a read error must not look like a disk without a table
     read_bytes(&*dev, 0, f.sector as usize)?;
@@ -269,6 +275,13 @@ impl Dev for Overlay {
     }
 }
 
+/// True when a snapshot has the volume of this partition. An unlocked BitLocker volume has another boot sector than its partition.
+fn same_volume(disk: &dyn Dev, volume: &dyn Dev) -> Result<bool, Fail> {
+    let (a, b) = (read_bytes(disk, 0, 512)?, read_bytes(volume, 0, 512)?);
+    let id = |x: &[u8]| super::ids::serial(x).map(|s| (x[3..11].to_vec(), s));
+    Ok(a == b || matches!(&a[3..11], b"-FVE-FS-" | b"MSWIN4.1") || id(&a).is_some() && id(&a) == id(&b))
+}
+
 /// The source as the plan needs it.
 struct Origin {
     dev: Arc<dyn Dev>,
@@ -333,19 +346,32 @@ impl Origin {
         e
     }
 
-    /// The content of one partition. Mounted file systems are locked first.
-    fn content(&self, sys: &dyn Sys, req: &Request, plan: &mut Plan, p: &Partition, length: u64) -> Result<Content, Fail> {
-        let window = Window::new(self.dev.clone(), p.start, p.length);
-        let mut dev: Arc<dyn Dev> = Arc::new(window);
+    /// The bytes of one partition: from its snapshot when the request has one (then the second value is true), or from the disk.
+    fn device(&self, sys: &dyn Sys, req: &Request, plan: &mut Plan, p: &Partition) -> Result<(Arc<dyn Dev>, bool), Fail> {
+        let disk = Window::new(self.dev.clone(), p.start, p.length);
         if let (Source::Disk(d), Some(f)) = (&req.source, &self.facts) {
             if let Some((_, path)) = d.volumes.iter().find(|v| v.0 == p.n) {
                 let volume = sys.open_volume(path, f.sector)?;
-                dev = Arc::new(Overlay { volume, disk: Window::new(self.dev.clone(), p.start, p.length) });
-            } else {
+                if !same_volume(&disk, &*volume)? && plan.can_apply() {
+                    plan.fail("volume", format!("The snapshot is not from partition {}.", p.n), "Make a new plan.");
+                }
+                return Ok((Arc::new(Overlay { volume, disk }), true));
+            }
+        }
+        Ok((Arc::new(disk), false))
+    }
+
+    /// The content of one partition. Mounted file systems are locked first.
+    fn content(&self, sys: &dyn Sys, req: &Request, plan: &mut Plan, p: &Partition, length: u64) -> Result<Content, Fail> {
+        let (dev, snapshot) = self.device(sys, req, plan, p)?;
+        let mut settled = snapshot;
+        if let (Source::Disk(d), Some(f)) = (&req.source, &self.facts) {
+            if !snapshot {
                 for m in f.mounted.iter().filter(|m| m.start < p.start + p.length && p.start < m.start.saturating_add(m.length)) {
                     match sys.lock_source(&d.path, m) {
                         Ok(lock) => {
                             plan.locks.push(lock);
+                            settled = true;
                             plan.check("mounted", "warn", format!("Conqueror locks {} during the copy. Programs can't use it then.", m.name), "");
                         }
                         Err(_) => plan.fail("mounted", format!("{} is in use, so a copy of it would not be consistent.", m.name), "Close the programs that use it, or unmount it."),
@@ -353,7 +379,7 @@ impl Origin {
                 }
             }
         }
-        let wanted = Wanted { length, used: req.used, clean: req.clean };
+        let wanted = Wanted { length, used: req.used, clean: req.clean, settled };
         match Content::of(dev.clone(), &wanted) {
             Ok(c) => {
                 if length > 0 && length < c.min {
@@ -480,7 +506,7 @@ fn whole_disk(sys: &dyn Sys, req: &Request, from: &Origin, plan: &mut Plan) -> R
     let mut items = Vec::new();
     for (part, _) in &chosen {
         // the smallest length first: the layout needs it
-        let min = if logical { part.length } else { Content::of(Arc::new(Window::new(from.dev.clone(), part.start, part.length)), &Wanted { length: 0, used: true, clean: false })?.min };
+        let min = if logical { part.length } else { Content::of(from.device(sys, req, plan, part)?.0, &Wanted { length: 0, used: true, clean: false, settled: false })?.min };
         items.push(Item { part: part.clone(), min, start: part.start, length: part.length });
     }
     if logical {
@@ -515,6 +541,9 @@ fn whole_disk(sys: &dyn Sys, req: &Request, from: &Origin, plan: &mut Plan) -> R
         if end > limit {
             plan.fail("size", "The partitions don't fit on the target.", "Use a larger disk or smaller partitions.");
         }
+    }
+    if gpt && (2 + tables::Gpt::list_sectors(count, size, sector)) * sector > MIB {
+        plan.fail("table", "The list of partitions in the source's GPT is too long for the space before the first partition.", "");
     }
     let mbr_limit = u64::from(u32::MAX) * sector;
     if !gpt && items.iter().any(|i| i.start.saturating_add(i.length) > mbr_limit) {
@@ -589,6 +618,17 @@ fn one_part(sys: &dyn Sys, req: &Request, from: &Origin, target: &Arc<dyn Dev>, 
     let parts = t.partitions(&**target);
     let existing = parts.iter().find(|p| p.start == want.start && p.length == want.length);
     let torn = !t.differences(&**target).is_empty() && torn(&t, want.start / sector, end / sector - 1);
+    if let Some(g) = t.gpt().filter(|_| existing.is_none() || torn) {
+        // the writer puts the lists at sector 2 and at the end of the disk. Some boards have their loader at sector 2.
+        let h = &g.header;
+        let list = tables::Gpt::list_sectors(h.entry_count, h.entry_size, sector);
+        let backup = (target.size() / sector - 1).saturating_sub(list);
+        let moved = t.main.as_ref().is_some_and(|m| m.ok() && m.header.entries_lba != 2);
+        if moved || h.first_usable < 2 + list || g.entries.iter().any(|e| e.first_lba < 2 + list || e.last_lba >= backup) {
+            plan.fail("table", "The list of the target's GPT is not at its usual place.", "Choose a partition that is there already, or another disk.");
+            return Ok(());
+        }
+    }
     let number = match existing {
         Some(p) => {
             plan.table = NewTable::Keep;
@@ -604,7 +644,7 @@ fn one_part(sys: &dyn Sys, req: &Request, from: &Origin, target: &Arc<dyn Dev>, 
         }
         None => new_entry(from, &part, target, &t, torn, want, end, plan),
     };
-    plan.min = Content::of(Arc::new(Window::new(from.dev.clone(), part.start, part.length)), &Wanted { length: 0, used: true, clean: false })?.min;
+    plan.min = Content::of(from.device(sys, req, plan, &part)?.0, &Wanted { length: 0, used: true, clean: false, settled: false })?.min;
     let content = from.content(sys, req, plan, &part, want.length)?;
     plan.jobs.push(Job { from: part.n, number, start: want.start, length: want.length, old_first: part.start / sector, content, partition: true });
     Ok(())
@@ -760,6 +800,10 @@ fn saved_table(from: &Origin, plan: &mut Plan) -> Result<(), Fail> {
     }
     plan.table = if from.table.style == Style::Gpt {
         let g = from.table.gpt();
+        let list = (2 + tables::Gpt::list_sectors(count, size, sector)) * sector;
+        if entries.iter().any(|e| e.start < list) {
+            plan.fail("table", "A partition of the saved table starts inside the place of the table.", "");
+        }
         NewTable::Gpt { count, size, disk_guid: g.map(|g| g.header.disk_guid).unwrap_or_default(), entries, boot_code: boot_code(from), change: None }
     } else {
         let m = from.table.mbr.clone().unwrap_or_default();
@@ -790,6 +834,31 @@ pub fn identify(sys: &dyn Sys, path: &str) -> Result<Value, Fail> {
     Ok(json!({"serials": f.serials, "model": f.model, "size": f.size, "sector": f.sector, "guid": guid, "style": style_name(&t), "layout": tables::layout_hash(&*dev)?}))
 }
 
+/// The request with the numbers of the table: the caller names each partition with its own number, and tells where it starts.
+fn by_table(req: &Request, from: &Origin) -> Result<Request, Fail> {
+    let mut out = req.clone();
+    let Source::Disk(d) = &mut out.source else { return Ok(out) };
+    if d.numbers.is_empty() {
+        return Ok(out);
+    }
+    let numbers = d.numbers.clone();
+    let real = |n: u32| {
+        let start = numbers.iter().find(|x| x.0 == n).map(|x| x.1);
+        let part = from.parts.iter().find(|p| Some(p.start) == start);
+        part.map(|p| p.n).ok_or_else(|| Fail::new("identity", format!("The disk has no partition at the place of partition {n}.")))
+    };
+    for v in &mut d.volumes {
+        v.0 = real(v.0)?;
+    }
+    for p in &mut out.parts {
+        p.from = real(p.from)?;
+    }
+    if let Some(g) = &mut out.grow {
+        *g = real(*g)?;
+    }
+    Ok(out)
+}
+
 pub fn make(sys: &dyn Sys, req: &Request) -> Result<Plan, Fail> {
     let mut plan = Plan { sector: 512, jobs: Vec::new(), table: NewTable::None, targets: Vec::new(), checks: Vec::new(), min: 0, locks: Vec::new(), source: Value::Null };
     if (req.op.one_part() || req.op == Op::Compare) && req.targets.len() > 1 {
@@ -802,6 +871,8 @@ pub fn make(sys: &dyn Sys, req: &Request) -> Result<Plan, Fail> {
     }
     let from = Origin::open(sys, req, &mut plan)?;
     plan.sector = from.dev.sector();
+    let translated = by_table(req, &from)?;
+    let req = &translated;
 
     let writes = req.op != Op::Compare;
     for (i, (d, f, _)) in targets.iter().enumerate() {
@@ -848,6 +919,12 @@ pub fn make(sys: &dyn Sys, req: &Request) -> Result<Plan, Fail> {
         Op::Compare => compare(sys, req, &from, &targets[0].2, &mut plan)?,
         Op::TableWrite => saved_table(&from, &mut plan)?,
         Op::Identify => return Err(Fail::protocol("identify has no plan.")),
+    }
+    // the answers have the numbers of the caller
+    if let Source::Disk(DiskReq { numbers, .. }) = &req.source {
+        for j in plan.jobs.iter_mut().filter(|j| j.partition && !numbers.is_empty()) {
+            j.from = numbers.iter().find(|n| n.1 == j.old_first * u64::from(plan.sector)).map_or(0, |n| n.0);
+        }
     }
     if writes && req.op != Op::TableWrite {
         if !req.new_ids && matches!(req.op, Op::Clone | Op::Restore) && from.table.style != Style::None {

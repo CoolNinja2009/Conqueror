@@ -112,10 +112,12 @@ fn volume_of_file(file: &str) -> Option<String> {
     ok.then(|| text(&name).trim_end_matches('\\').to_string())
 }
 
+/// A page file that Windows uses gives ERROR_SHARING_VIOLATION (32) here.
 fn exists(path: &str) -> bool {
     let w = wide(path);
     // SAFETY: `w` ends with 0.
-    unsafe { GetFileAttributesW(w.as_ptr()) != INVALID_FILE_ATTRIBUTES }
+    let found = unsafe { GetFileAttributesW(w.as_ptr()) } != INVALID_FILE_ATTRIBUTES;
+    found || io::Error::last_os_error().raw_os_error() == Some(32)
 }
 
 /// Windows, its page file or its hibernation file is on this volume.

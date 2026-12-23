@@ -55,11 +55,13 @@ pub struct Fake {
     pub random: Arc<Mutex<Rng>>,
     /// The ranges of each target with the volume of the image.
     pub holds: Arc<Mutex<Vec<(u64, u64)>>>,
+    /// Another disk comes to this path at the open for writing.
+    pub swap: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for Fake {
     fn default() -> Fake {
-        Fake { disks: Default::default(), faults: Default::default(), control: Default::default(), random: Arc::new(Mutex::new(Rng(99))), holds: Default::default() }
+        Fake { disks: Default::default(), faults: Default::default(), control: Default::default(), random: Arc::new(Mutex::new(Rng(99))), holds: Default::default(), swap: Default::default() }
     }
 }
 
@@ -238,6 +240,9 @@ impl Sys for Fake {
         Ok(Arc::new(Memory { disk: self.disk(path) }))
     }
     fn open_write(&self, path: &str, _: u32) -> Result<Box<dyn WriteDev>, Fail> {
+        if self.swap.lock().unwrap().as_deref() == Some(path) {
+            self.disk(path).lock().unwrap().facts.serials = vec!["another disk".into()];
+        }
         Ok(Box::new(Target { fake: self.clone(), disk: self.disk(path) }))
     }
     fn open_volume(&self, path: &str, sector: u32) -> Result<Arc<dyn Dev>, Fail> {
