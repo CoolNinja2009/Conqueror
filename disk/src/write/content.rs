@@ -65,8 +65,8 @@ fn fat_facts(boot: &[u8], kind: Kind) -> Fat {
     Fat { bps, spc, data, least }
 }
 
-/// FAT in a smaller partition: the new number of sectors in both boot sectors. The free count of FAT32 becomes "not known".
-fn fat_shrink(dev: &dyn Dev, facts: &Fat, kind: Kind, length: u64, patches: &mut BTreeMap<u64, Vec<u8>>) -> Result<(), Fail> {
+/// FAT in a smaller partition: the new number of sectors in both boot sectors, and the new free count of FAT32.
+fn fat_shrink(dev: &dyn Dev, facts: &Fat, kind: Kind, length: u64, used: u64, patches: &mut BTreeMap<u64, Vec<u8>>) -> Result<(), Fail> {
     let bps = facts.bps;
     let total = u32::try_from(length / bps).unwrap_or(u32::MAX);
     let mut boot = read_bytes(dev, 0, bps as usize)?;
@@ -75,6 +75,7 @@ fn fat_shrink(dev: &dyn Dev, facts: &Fat, kind: Kind, length: u64, patches: &mut
     boot[32..36].copy_from_slice(&(if small { 0 } else { total }).to_le_bytes());
     let (info, backup) = if kind == Kind::Fat32 { (u64::from(u16le(&boot, 48)), u64::from(u16le(&boot, 50))) } else { (0, 0) };
     let reserved = u64::from(u16le(&boot, 14));
+    let free = u32::try_from((u64::from(total).saturating_sub(facts.data) / facts.spc).saturating_sub(used)).unwrap_or(u32::MAX);
     patches.insert(0, boot.clone());
     if backup > 0 && backup < reserved {
         patches.insert(backup * bps, boot);
@@ -83,7 +84,8 @@ fn fat_shrink(dev: &dyn Dev, facts: &Fat, kind: Kind, length: u64, patches: &mut
         if at > 0 && at < reserved {
             let mut s = read_bytes(dev, at * bps, bps as usize)?;
             if u32le(&s, 0) == 0x4161_5252 {
-                s[488..496].fill(0xFF);
+                s[488..492].copy_from_slice(&free.to_le_bytes());
+                s[492..496].fill(0xFF);
                 patches.insert(at * bps, s);
             }
         }
@@ -151,7 +153,12 @@ impl Content {
             None => source,
         };
         let min = match (kind, &system) {
-            (Some(Kind::Ntfs), _) => ntfs_fit::smallest(&*dev).map_or(volume, |n| n.min(volume)),
+            (Some(Kind::Ntfs), _) => match ntfs_fit::smallest(&*dev) {
+                Ok(n) => n.min(volume),
+                // a smaller target must get the reason, not only the smallest length
+                Err(e) if wanted.length != 0 && wanted.length < volume => return Err(e),
+                Err(_) => volume,
+            },
             (Some(k @ (Kind::Fat12 | Kind::Fat16 | Kind::Fat32)), Some(s)) => {
                 let facts = fat_facts(&read_bytes(&*dev, 0, 512)?, k);
                 let mut last = 0;
@@ -200,7 +207,14 @@ impl Content {
                     backup = (at + sector <= length).then_some(at);
                 }
                 Some(k @ (Kind::Fat12 | Kind::Fat16 | Kind::Fat32)) if length < volume => {
-                    fat_shrink(&*dev, &fat_facts(&read_bytes(&*dev, 0, 512)?, k), k, length, &mut content.patches)?;
+                    let mut taken = 0;
+                    if let Some(s) = &system {
+                        s.used(&mut |_, n| {
+                            taken += n;
+                            Ok(())
+                        })?;
+                    }
+                    fat_shrink(&*dev, &fat_facts(&read_bytes(&*dev, 0, 512)?, k), k, length, taken, &mut content.patches)?;
                 }
                 _ => {}
             }

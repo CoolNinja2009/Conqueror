@@ -481,7 +481,7 @@ pub fn smallest(dev: &dyn Dev) -> Result<u64, Fail> {
     let (map, bad) = v.usage(v.clusters)?;
     let bad: u64 = bad.iter().map(|b| b.1).sum();
     let used = (0..v.clusters).filter(|c| map.get(*c)).count() as u64 - bad;
-    let clusters = used + (used / 50).max(256);
+    let clusters = used + (used / 50).max(((4 << 20) / v.cluster).max(16));
     Ok(((clusters * (v.cluster / v.bps) + 1) * v.bps).next_multiple_of(1 << 20))
 }
 
@@ -583,7 +583,7 @@ pub fn plan(dev: &dyn Dev, length: u64) -> Result<Fit, Fail> {
 
     // the records that change: the files that moved, $Bitmap and $BadClus
     let mirrored = 4.max(cs / v.record as u64).min(v.records);
-    for n in [6, 8].into_iter().chain(0..mirrored) {
+    for n in [6, 8].into_iter().chain(0..4) {
         changed.entry(n).or_default();
     }
     let mut records: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
