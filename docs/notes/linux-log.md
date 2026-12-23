@@ -432,6 +432,29 @@ The branch took the commits of `ui-redesign-liquid` (also in Bare) and of `insta
   before the correction and none in 72 runs after it.
 - `persona` and `check_text` now run on Linux too: 70 of 70 tests, and 68 of 68 with ASan and UBSan. Windows: 69 of 69.
 
+### The disk manager (23 December 2026)
+
+`src/plat/linux/disks.c` reads the list from one `GetManagedObjects` call of UDisks2. `disks_session.c` makes the plans and calls UDisks2.
+`disks_admin.c` is the job of `ConquerorAdmin` for `partclone`. Two tests examine them:
+
+- `test_linux_disks` uses a small UDisks2 of its own on a private bus. It needs `dbus-daemon`, and it touches no disk.
+- `tools/linux/test_disks.sh` uses the real UDisks2 on loop devices that it makes. It must be root.
+  `tools/linux/disks_guest.sh <build folder>` runs it without root on the PC: a qemu guest in a rootless podman container.
+  The first run downloads about 2 GB of Arch Linux packages, and a full run is about 25 minutes.
+
+The real programs showed these points, which the small UDisks2 did not:
+
+- `Block.Rescan` on a full disk makes the kernel remove all partitions and add them again. A list in that time is not complete, so
+  Conqueror asks for a rescan of the partition only, and it waits for a table that stays.
+- udev reads a new partition in steps. For a short time UDisks2 shows it without its GUID.
+- `ntfsresize` marks the volume for a check by Windows. The kernel then refuses the mount, and `partclone.ntfs` refuses the copy.
+  UDisks2 `Check` does not see this mark. Conqueror does not remove it, because the mark protects the files.
+- The new size of a FAT32 volume removes its label from the boot sector, and `fsck.fat` calls this an error. Conqueror writes the label again.
+- `partclone.chkimg` has no option `-q`.
+
+Decisions: a btrfs is not cloned, because Linux cannot keep two copies with the same ID apart. A disk that the running system uses is
+only for reading. Moves of partitions (`allocate`) are not there.
+
 ### The clock of the VM
 
 An idle CPU of this VM can wake late. A small program without code of Conqueror measured timers that were up to 192 ms late,
@@ -442,6 +465,8 @@ property of the VM.
 ## Gaps
 
 - `plat_path_from_id`: Linux has no call for this. The editor follows a renamed file by the names in the folder watch.
+- Disk manager: the health of a real SATA disk, the password question of a real desktop, a real USB stick and a disk with bad sectors were
+  not tried. The SATA disk of qemu has no SMART data for UDisks2.
 - Preview handlers, the shell menu, previous versions, cloud marks: Linux has no such service.
 - Screen readers: the test uses the library that Orca uses, not Orca itself. The rectangle of a single character in a text field is not there.
 - When a user removes the package with the setting on, the D-Bus file stays, and "Show in folder" of other programs finds no
