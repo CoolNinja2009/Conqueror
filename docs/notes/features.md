@@ -608,6 +608,8 @@ Play uses it. Without winget, the button opens the download page of the player.
 
 ### Posters and lengths
 
+- A JPEG photo shows upright in Thumbnails, the file cards, the preview pane and Quick look, for all eight EXIF
+  orientations. Bare turns the pixels on its decode threads (`src/orient.h` and `src/picture.c` in Bare).
 - A video tile shows the picture that the thumbnail providers of Windows make (as File Explorer does, from the
   thumbnail cache of Windows). Bare decodes a frame only when there is none.
 - Bare loads the newest pictures first on its workers. It does not read a picture that leaves the view before its
