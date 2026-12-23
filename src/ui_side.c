@@ -45,7 +45,7 @@ typedef struct Item {
     bool bin;                       /* the Recycle Bin: a drop deletes */
     int view;                       /* not a folder: the command that opens its view (Home, Library), 0: none */
     int hide;                       /* a row that can be hidden: its SidePart + 1 (0: not one) */
-    bool lit;                       /* a tool that is on beside the folder (the terminal): a small dot */
+    bool lit;                       /* a tool that is on together with the folder (the terminal, the disk map): a small dot */
     int tree;                       /* a folder of the tree: 1 closed, 2 open, 3 no subfolders (0: not in the tree) */
 } Item;
 
@@ -135,6 +135,7 @@ static void unhide(void *ctx) {
     Hidden *h = ctx;
     if (h->label[0]) side_label_set(h->label, true);
     else side_set(h->part, true);
+    app_toast("\"%s\" is back in the sidebar.", h->label[0] ? h->label : side_part(h->part)->name);
     free(h);
     app_wake();
 }
@@ -195,7 +196,8 @@ static bool head(SidePart p, const char *label, bool inside) {
     bool open = side_open(name), ring = app.nav_side && ui_nav_ring(NAV_SIDE, id), wide = L.liquid && !L.glassy;
     float over = !L.liquid ? 6.0f : L.compact ? 5.0f : 9.0f, h = L.compact ? 18.0f : 24.0f;
     BareColor ink = !open && inside ? L.accent : L.faint;
-    bare_column(.width = BARE_GROW, .pad = { over, 0, L.compact ? 0.0f : 1.0f, 0 }) {
+    /* the box around the header moves as the rows do when a group above opens or closes */
+    bare_column(.id = bare_id_index("side_head_box", (uint32_t)id), .width = BARE_GROW, .pad = { over, 0, L.compact ? 0.0f : 1.0f, 0 }, .animate = L.fast) {
         bare_row(.id = id, .width = BARE_GROW, .height = h, .pad = { 0, L.compact ? 3.0f : 6.0f, 0, L.compact ? 6.0f : 12.0f },
                  .gap = wide ? 8.0f : 4.0f, .align = BARE_CENTER, .radius = L.liquid ? L.r_control : 4.0f, .hover = { .color = L.hover },
                  .border = ring ? 2.0f : 0, .border_color = L.accent, .animate = L.fast,
@@ -564,7 +566,7 @@ void ui_sidebar(void) {
         if (on) sel = n;
         items[n++] = (Item){ BARE_IDI("side_tool", (uint32_t)p), LOC_HOME, NULL, side_part(p)->name, tools[i].icon, 0, 0, true, -1,
                              .view = ui_cmd_has_view(tools[i].cmd) ? tools[i].cmd : 0, .hide = (int)p + 1,
-                             .lit = p == SIDE_TERM && ui_term_shown() };
+                             .lit = p == SIDE_TERM ? ui_term_shown() : p == SIDE_DISKMAP && ui_tools_map_shown() };
     }
     to[SIDE_TOOLS] = n;
     int bin_at = -1;        /* the Recycle Bin view (ui_safety.c), in place of the folder of the tab */
@@ -677,7 +679,7 @@ void ui_sidebar(void) {
                 if (!side_on(p) || (p == SIDE_RECENT && !R.n) || (p == SIDE_SMART && !smart_count()) || (p == SIDE_TOOLS && empty)) continue;
                 if (p == SIDE_PINNED) {
                     /* Always there, also with no pins: folders dropped on it are pinned at the top */
-                    bare_column(.id = BARE_ID("side_pinned_head"), .width = BARE_GROW) {
+                    bare_column(.id = BARE_ID("side_pinned_head"), .width = BARE_GROW, .animate = L.fast) {
                         ui_dnd_pin_zone(BARE_ID("side_pinned_head"), bare_this().rect, 0);
                         pinned_head = bare_this().rect;
                         open = head(p, NULL, inside);
