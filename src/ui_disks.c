@@ -1558,7 +1558,9 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
 #ifdef _WIN32
         para("The drive isn't available meanwhile. Damaged files can end up in a folder with the name found.000.", L.muted);
 #else
-        para("The drive isn't available meanwhile. Damaged files can end up in a folder with the name lost+found.", L.muted);
+        /* the programs for FAT and exFAT have no such folder */
+        para(p && (!strncmp(p->fs, "ext", 3) || !strcmp(p->fs, "xfs")) ? "The drive isn't available meanwhile. Damaged files can end up in a folder with the name lost+found."
+                                                                       : "The drive isn't available meanwhile. Damaged files can get new names.", L.muted);
 #endif
         break;
     case DISK_OP_CLONE: {

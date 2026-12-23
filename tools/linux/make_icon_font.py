@@ -17,7 +17,7 @@ from fontTools.ttLib import TTFont
 
 UPEM, SCALE = 2048, 1.25
 ICONS = {
-    0xE700: "navigation", 0xE701: "wifi_1", 0xE70D: "chevron_down", 0xE70E: "chevron_up", 0xE70F: "edit", 0xE710: "add",
+    0xE700: "navigation", 0xE701: "wifi_1", 0xE708: "weather_moon", 0xE70D: "chevron_down", 0xE70E: "chevron_up", 0xE70F: "edit", 0xE710: "add",
     0xE711: "dismiss", 0xE712: "more_horizontal", 0xE713: "settings", 0xE714: "video", 0xE715: "mail", 0xE716: "people",
     0xE717: "call", 0xE718: "pin", 0xE719: "shopping_bag", 0xE71B: "link", 0xE71C: "filter", 0xE71D: "apps_list",
     0xE720: "mic", 0xE721: "search", 0xE722: "camera", 0xE723: "attach", 0xE724: "send", 0xE726: "cube",
@@ -36,7 +36,7 @@ ICONS = {
     0xE894: "eraser", 0xE895: "arrow_sync", 0xE896: "arrow_download", 0xE897: "question_circle", 0xE898: "arrow_upload",
     0xE8A0: "panel_right", 0xE8A5: "document_text", 0xE8A7: "open", 0xE8A9: "grid", 0xE8AB: "arrow_swap",
     0xE8AC: "rename", 0xE8B2: "movies_and_tv", 0xE8B3: "select_all_on", 0xE8B7: "folder", 0xE8B9: "image",
-    0xE8BB: "dismiss", 0xE8BD: "chat", 0xE8C6: "cut", 0xE8C8: "copy", 0xE8CB: "arrow_sort", 0xE8D2: "text_font",
+    0xE8BB: "dismiss", 0xE8BD: "chat", 0xE8C6: "cut", 0xE8C8: "copy", 0xE8CB: "arrow_sort", 0xE8D2: "text_font", 0xE8D7: "key",
     0xE8D4: "person_circle", 0xE8D6: "music_note_2", 0xE8DE: "folder_arrow_right", 0xE8E1: "thumb_like",
     0xE8E5: "folder_open", 0xE8EA: "phone", 0xE8EC: "tag", 0xE8EE: "arrow_repeat_all", 0xE8EF: "calculator",
     0xE8F1: "library", 0xE8F4: "folder_add", 0xE8FD: "text_bullet_list_ltr", 0xE909: "globe", 0xE90F: "wrench",

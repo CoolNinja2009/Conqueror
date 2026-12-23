@@ -663,7 +663,7 @@ static bool talk_open(Talk *t) {
     if (!t->s || plat_disks_receive(t->s, b, sizeof b, 5000) != 1) return false;
     JsonNode *j = json_parse(b, strlen(b));
     const JsonNode *ops = json_get(j, "ops");
-    bool ok = !strcmp(text_of(j, "event"), "ready") && json_get_num(j, "v", 0) == 1 && !json_get(j, "id") && ops && ops->type == JSON_ARRAY && ops->count == 10;
+    bool ok = !strcmp(text_of(j, "event"), "ready") && json_get_num(j, "v", 0) == 1 && !json_get(j, "id") && ops && ops->type == JSON_ARRAY && ops->count == 11;
     json_free(j);
     return ok;
 }

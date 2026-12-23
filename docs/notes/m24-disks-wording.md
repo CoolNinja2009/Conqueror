@@ -217,7 +217,7 @@ this page. The steps Plan, Confirm, Run and End are those of a clone, without "Y
 - **Split.** "Add folder…" takes folders in the root of the drive only: "Choose a folder directly on this drive, not inside another folder."
 - **Merge.** The next partition goes away: "[F:] gets the files and the space of [G:]."
 - **Cluster size** and **NTFS to FAT32** need an empty folder on another drive: "Folder for the files meanwhile".
-- **Repair.** Windows does it. "This can take a while and can't stop halfway." On Linux: "Linux looks for errors…", and the folder is lost+found.
+- **Repair.** Windows does it. "This can take a while and can't stop halfway." On Linux: "Linux looks for errors…". The folder is lost+found for ext and xfs; for FAT and exFAT: "Damaged files can get new names."
 - **Linux** has Repair and the five tiles of the disk writer. Its file systems have two more notes: f2fs "For memory cards and SSDs that stay with Linux.", swap "Linux moves
   memory there when it is full. It holds no files."
 - **GPT or MBR.** For the disk of Windows only to GPT, with the note about UEFI.
