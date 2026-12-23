@@ -862,9 +862,12 @@ static void menu(Menu which, float width) {
         menu_rect[which] = bare_this().rect;
         if (which == MENU_SORT && t) {
             menu_label("Sort by");
-            for (int c = 0; c < 4; c++) {
-                static const char *names[4] = { "Name", "Date modified", "Type", "Size" };
-                if (menu_item(BARE_IDI("sort_by", c), names[c], !t->last_watched && tab_sort(t) == (FsSort)c, open)) {
+            for (int c = 0; c < 7; c++) {
+                static const char *names[7] = { "Name", "Date modified", "Type", "Size", "Rating", "Dimensions", "Date taken" };
+                static const FsSort sorts[7] = { FS_SORT_NAME, FS_SORT_DATE, FS_SORT_TYPE, FS_SORT_SIZE,
+                                                 FS_SORT_RATING, FS_SORT_DIMS, FS_SORT_TAKEN };
+                if (c >= 4 && !tab_lists(t)) break;
+                if (menu_item(BARE_IDI("sort_by", c), names[c], !t->last_watched && tab_sort(t) == sorts[c], open)) {
                     const char *order[1] = { tab_desc(t) ? "descending" : "ascending" };   /* keeps the order */
                     ui_cmd_run(UC_SORT_NAME + c, t, order, 1, NULL, 0);
                 }
@@ -879,8 +882,8 @@ static void menu(Menu which, float width) {
             if (t->kind == LOC_DIR) {   /* Group by, as in Explorer's Sort menu */
                 menu_sep();
                 menu_label("Group by");
-                static const char *groups[5] = { "(None)", "Name", "Type", "Date modified", "Size" };
-                for (int g = 0; g < 5; g++)
+                static const char *groups[7] = { "(None)", "Name", "Type", "Date modified", "Size", "Rating", "Date taken" };
+                for (int g = 0; g < 7; g++)
                     if (menu_item(BARE_IDI("group_by", g), groups[g], t->group == (GroupBy)g, open)) ui_cmd(UC_GROUP_NONE + g, t);
             }
         } else if (which == MENU_VIEW && t) {

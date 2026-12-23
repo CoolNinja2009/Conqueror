@@ -17,6 +17,7 @@
 #include "db.h"
 #include "icons.h"
 #include "posters.h"
+#include "query.h"
 #include "doc_preview.h"
 #include "ui_tags.h"
 #include "ui_fm.h"
@@ -717,7 +718,7 @@ typedef struct Saved {
 static Saved saved;
 
 static const char *col_keys[COL_COUNT] = { "columns.name", "columns.modified", "columns.type", "columns.size", "columns.length",
-                                           "columns.tags", "columns.git" };
+                                           "columns.tags", "columns.git", "columns.rating", "columns.dimensions", "columns.taken" };
 
 static Saved now_chosen(void) {
     Saved s = { app.appear, app.follow_system_theme, app.dark, app.clear_glass, app.opaque_glass, app.show_hidden,
@@ -744,7 +745,7 @@ void settings_load(void) {
     ui_theme_load();
     app.show_hidden = db_get_bool("hidden_items", app.show_hidden);
     app.show_ext = db_get_bool("file_extensions", true);
-    app.col_hidden = (uint32_t)db_get_int("columns.hidden", 0);
+    app.col_hidden = cols_hidden_read(db_get_int("columns.hidden", 0), db_get_int("columns.extra", 0));
     app.icon_size = (int)db_get_int("icon_size", ICONS_LARGE);
     if (app.icon_size < ICONS_MEDIUM || app.icon_size > ICONS_EXTRA_LARGE) app.icon_size = ICONS_LARGE;
     app.check_boxes = db_get_bool("item_checkboxes", false);
@@ -997,7 +998,7 @@ int main(void) {
     app.restore_session = true;
     app.col_w[COL_NAME] = 320; app.col_w[COL_MODIFIED] = 170; app.col_w[COL_TYPE] = 150;
     app.col_w[COL_SIZE] = 100; app.col_w[COL_LENGTH] = 90; app.col_w[COL_TAGS] = 160;
-    app.col_w[COL_GIT] = 120;
+    app.col_w[COL_GIT] = 120; app.col_w[COL_RATING] = 110; app.col_w[COL_DIMS] = 120; app.col_w[COL_TAKEN] = 170;
     settings_load();
     mark("settings");
     /* Setup that needs no window, before it: it runs while the GPU device is made. */
@@ -1031,6 +1032,8 @@ int main(void) {
     mark("arc");
     media_load();
     media_set_wake(bare_wake);
+    photo_set_wake(bare_wake);
+    query_stars = photo_query_stars;   /* rating: in a search */
     posters_start(bare_wake);
     player_set_wake(bare_wake);
     mark("media");
@@ -1103,6 +1106,7 @@ int main(void) {
             else bare_wake_in(0.05f);
         }
         media_frame();
+        photo_frame();
         posters_frame();
         frame();
         ui_dnd_after_frame();
@@ -1160,6 +1164,7 @@ int main(void) {
     watch_free();
     tags_free();
     media_free();
+    photo_free();
     posters_stop();
 #ifdef CONQUEROR_DOC_PREVIEW
     doc_preview_clear();

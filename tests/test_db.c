@@ -45,11 +45,11 @@ TEST(first_open_and_reopen) {
     CHECK(db_problem()[0] == 0);
     CHECK(db_schema_version() == db_schema_latest());
     CHECK(GetFileAttributesW(state_file) != INVALID_FILE_ATTRIBUTES);
-    CHECK(scalar("SELECT count(*) FROM schema_migrations") == db_schema_latest());
+    CHECK(scalar("SELECT max(version) FROM schema_migrations") == db_schema_latest());
     db_close();
     CHECK(db_status() == DB_CLOSED);
     CHECK(db_open() == DB_OK);                 /* nothing left to apply */
-    CHECK(scalar("SELECT count(*) FROM schema_migrations") == db_schema_latest());
+    CHECK(scalar("SELECT max(version) FROM schema_migrations") == db_schema_latest());
     db_close();
 }
 

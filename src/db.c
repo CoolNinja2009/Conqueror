@@ -248,6 +248,21 @@ static const Migration migrations[] = {
       "  digest     TEXT    NOT NULL,"
       "  PRIMARY KEY (plugin, command)"
       ") WITHOUT ROWID;" },
+    { 17, "photo_cache"   /* 16: the table of repositories */,
+      /* Ratings, picture sizes and photo dates (photo.c): a disposable cache, emptied by Clear thumbnails. A row is used
+       * only while file_size and mtime_utc still match. 0: the file had no value. taken_utc: a file time. */
+      "CREATE TABLE photo_cache ("
+      "  volume    INTEGER NOT NULL,"
+      "  file_id   INTEGER NOT NULL,"
+      "  file_size INTEGER NOT NULL,"
+      "  mtime_utc INTEGER NOT NULL,"
+      "  stars     INTEGER NOT NULL DEFAULT 0,"
+      "  width     INTEGER NOT NULL DEFAULT 0,"
+      "  height    INTEGER NOT NULL DEFAULT 0,"
+      "  taken_utc INTEGER NOT NULL DEFAULT 0,"
+      "  read_at   INTEGER NOT NULL,"
+      "  PRIMARY KEY (volume, file_id)"
+      ") WITHOUT ROWID;" },
 };
 
 

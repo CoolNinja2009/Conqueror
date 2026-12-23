@@ -60,7 +60,7 @@ static int kept(int i) {
     case IT_SEARCHES: return history_count(HIST_SEARCH);
     case IT_CLOSED: return app.closed_count;
     case IT_PLAYBACK: return watch_count();
-    case IT_THUMBNAILS: return media_count();
+    case IT_THUMBNAILS: return media_count() + photo_count();
     default: return history_count(HIST_COMMAND);
     }
 }
@@ -71,7 +71,7 @@ static void clear(int i) {
     case IT_SEARCHES: history_clear(HIST_SEARCH); break;
     case IT_CLOSED: history_clear_closed(); break;
     case IT_PLAYBACK: watch_clear_all(); break;
-    case IT_THUMBNAILS: media_clear(); posters_clear(); break;
+    case IT_THUMBNAILS: media_clear(); photo_clear(); posters_clear(); break;
     default: history_clear(HIST_COMMAND); break;
     }
     app_toast("%s", items[i].done);

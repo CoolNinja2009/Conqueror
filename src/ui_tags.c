@@ -272,7 +272,7 @@ void ui_tags_filter_bar(Tab *t) {
 
 /* ---- column quick filters ---- */
 
-bool ui_tags_column_filters(int col) { return col == COL_MODIFIED || col == COL_TYPE || col == COL_SIZE || col == COL_TAGS; }
+bool ui_tags_column_filters(int col) { return col == COL_MODIFIED || col == COL_TYPE || col == COL_SIZE || col == COL_TAGS || col == COL_RATING; }
 
 /* The key of a term: "date" for "date:today"; "kind" for folder: and file:. len 0: no key. */
 static int term_key(const char *term, int n, char *key, int cap) {
@@ -314,7 +314,7 @@ bool ui_tags_filter_has(const Tab *t, const char *term) {
 }
 
 static const char *column_key(int col) {
-    return col == COL_MODIFIED ? "date" : col == COL_TYPE ? "ext" : col == COL_SIZE ? "size" : col == COL_TAGS ? "tag" : "";
+    return col == COL_MODIFIED ? "date" : col == COL_TYPE ? "ext" : col == COL_SIZE ? "size" : col == COL_TAGS ? "tag" : col == COL_RATING ? "rating" : "";
 }
 
 bool ui_tags_column_active(const Tab *t, int col) {
@@ -325,7 +325,7 @@ bool ui_tags_column_active(const Tab *t, int col) {
         char key[16];
         if (!term_key(t->qf + at[i], len[i], key, sizeof key)) continue;
         if (!strcmp(key, column_key(col)) || (col == COL_TYPE && !strcmp(key, "kind")) ||
-            (col == COL_TAGS && !strcmp(key, "label")))
+            (col == COL_TAGS && !strcmp(key, "label")) || (col == COL_RATING && !strcmp(key, "stars")))
             return true;
     }
     return false;
@@ -408,6 +408,13 @@ int ui_tags_column_choices(Tab *t, int col, UiTagChoice *out, int max) {
             snprintf(term, sizeof term, "ext:%s", ext[i].ext);
             n = add_choice(out, n, max, label, term, 0);
         }
+    } else if (col == COL_RATING) {
+        n = add_choice(out, n, max, "5 stars", "rating:5", 0);
+        n = add_choice(out, n, max, "4 stars or more", "rating:>=4", 0);
+        n = add_choice(out, n, max, "3 stars or more", "rating:>=3", 0);
+        n = add_choice(out, n, max, "2 stars or more", "rating:>=2", 0);
+        n = add_choice(out, n, max, "Any rating", "rating:>=1", 0);
+        n = add_choice(out, n, max, "No rating", "rating:none", 0);
     } else if (col == COL_TAGS) {
         n = add_choice(out, n, max, "Any label", "label:", 0);
         for (int l = 1; l < TAG_LABELS; l++) {

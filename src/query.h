@@ -13,6 +13,7 @@
  *   regex:^img_\d+  a regular expression over the name: . [] [^] \d \w \s * + ? ^ $ |
  *   tag:work        the item has the tag (tags.h); tag: with no name, any tag
  *   label:red       the item has the color label; label: with no color, any label
+ *   rating:>=4      the star rating of a photo or a song: 0 to 5 or none, as size:; rating: with no value, any rating
  *
  * Matching is on UTF-16, so the search worker never converts names it rejects. */
 #ifndef SPLORER_QUERY_H
@@ -35,7 +36,13 @@ typedef struct QueryItem {
     uint64_t mtime;         /* FILETIME (UTC) */
     const wchar_t *dir;     /* the full path of the folder of the item, for tag: and label: (NULL: no tags) */
     int dir_len;
+    int stars;              /* for rating:. 0: query_stars reads the file; 1 to 6: 0 to 5 stars; or QUERY_STARS_UNKNOWN */
 } QueryItem;
+#define QUERY_STARS_UNKNOWN (-1)   /* not read yet: a term with rating: does not match, also not with '-' */
+
+/* The stars of an item (0 to 5) from its file, or -1 for an item that can't have a rating. It can wait for the read, so
+ * it runs on the search worker only. NULL: no item has a rating. Set it one time, at the start. */
+extern int (*query_stars)(const QueryItem *it);
 
 /* Lower ranks first: the name is the query, starts with it, has it at a word start, or anywhere. */
 enum { QUERY_RANK_EXACT = 0, QUERY_RANK_PREFIX = 1, QUERY_RANK_WORD = 2, QUERY_RANK_OTHER = 3 };
@@ -44,6 +51,7 @@ enum { QUERY_RANK_EXACT = 0, QUERY_RANK_PREFIX = 1, QUERY_RANK_WORD = 2, QUERY_R
  * error, returns NULL and describes it in err. */
 Query *query_parse(const char *text, uint64_t now, char *err, int err_cap);
 void   query_free(Query *q);
+bool   query_needs_stars(const Query *q);   /* it has a rating: term */
 bool   query_empty(const Query *q);     /* nothing but spaces: matches everything */
 bool   query_match(const Query *q, const QueryItem *it, int *rank);
 bool   query_path_candidate(const Query *q, const QueryItem *it); /* match terms that need only the name and path */
