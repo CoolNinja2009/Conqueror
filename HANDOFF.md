@@ -9,6 +9,20 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Git timeline: no marks over Clean and the other full views
+- Cause: only `ui_timeline_strip` counts the frames of the timeline. `ui_main` returns before that call when another view has
+  the place of the folder. The count then stayed the same, and `ui_timeline_overlay` drew the marks again at the old position.
+- Changed: `ui_timeline_overlay` (`src/ui_timeline.c`) finds a frame without the strip (`TL.covered`). It then draws no marks,
+  no card and no menu, the strip takes no keys, and the large view closes. A running Git task keeps the large view for later.
+  `:timeline open` in such a view shows "Close this view first, then open the Git timeline."
+- This one condition also corrects the Recycle Bin, Compare, Duplicates, the Editor and Downloads. The Tree keeps its strip.
+- Checked: the Release build, and `gitlog`, `clean`, `cleanmap`, `clean_run`, `check_plat` and `check_text` pass. `gitlog`
+  failed once on its time limits while captures ran at the same time, and passed alone. Captures before and after in Liquid
+  and Normal: the list, Clean, the mouse at the place of the strip, Clean closed with Esc, and each view above. No clean was
+  started.
+- Open: Previous versions and the video editor use the same path, but have no capture. A large view with a running Git task
+  was not tested. In Liquid, Ctrl+L in Clean has no address field and leaves the edge of an empty list (an older bug).
+
 ## 2026-12-23, claude, Clean: a level marks all that it shows
 - Changed: the owner expected the button to give the size of the level ("All 65.4 GB" gave "Clean 17.8 GB"). Now each level
   marks all its items, also those of "Review first" (`CleanView.mark_review`, `clean_mark_level` in `src/clean.c`). A click on

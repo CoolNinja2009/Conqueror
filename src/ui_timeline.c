@@ -57,6 +57,8 @@ static const double range_span[R_COUNT] = { 7 * 86400.0, 30 * 86400.0, 91 * 8640
 static struct {
     bool loaded, on;                 /* the setting */
     uint64_t frame, shown_frame;     /* shown_frame == frame: the strip drew this frame */
+    uint64_t overlay_frame;          /* the frame of the last overlay (see ui_timeline_overlay) */
+    bool covered;                    /* another view has the place of the folder: Clean, Compare, the Editor, ... */
 
     /* the repository and its log */
     wchar_t root[1024];
@@ -1346,7 +1348,7 @@ static void peek_card(const GitLog *log) {
 
 /* ---- the menu ----------------------------------------------------------------------------------------------- */
 
-bool ui_timeline_menu_open(void) { return TL.menu != MENU_NONE_ || TL.big; }
+bool ui_timeline_menu_open(void) { return !TL.covered && (TL.menu != MENU_NONE_ || TL.big); }
 
 static bool menu_row(BareId id, const char *label, bool checked) {
     bool c = false;
@@ -1421,6 +1423,20 @@ static void big_view(GitLog *log);
 static void edit_tick(GitLog *log);
 
 void ui_timeline_overlay(void) {
+    /* Only ui_timeline_strip counts the frames. When ui_main shows another view in the place of the folder, it does not
+     * call the strip and the count stays the same. Then the marks, the card, the menu and the keys must go too. */
+    TL.covered = TL.frame == TL.overlay_frame;
+    TL.overlay_frame = TL.frame;
+    if (TL.covered) {
+        TL.shown_frame = 0;
+        TL.peek_on = TL.kactive = false;
+        TL.menu = MENU_NONE_;
+        if (TL.big || TL.bigp > 0) {
+            big_close(true);   /* a running Git task keeps the large view: its result shows when the folder is back */
+            if (TL.big) ui_gitdiff_stop_media();
+        }
+        return;
+    }
     if (TL.shown_frame != TL.frame || !TL.shown_frame) return;
     GitLog *log = cur_log();
     edit_tick(log);
@@ -2895,6 +2911,7 @@ bool ui_timeline_run(int id, Tab *t, const char *const *argv, int argc) {
     if (!strcmp(w, "open")) {
         if (!git_available()) { app_toast("Git isn't installed. Conqueror needs git" W_EXE " on the search path."); return false; }
         if (!in_repo) { app_toast("This folder isn't in a Git repository."); return false; }
+        if (TL.covered) { app_toast("Close this view first, then open the Git timeline."); return false; }
         if (!ui_timeline_on()) ui_timeline_set_on(true);
         GitLog *log = cur_log();
         ui_timeline_open(log && log->head >= 0 ? log->head : log && log->n ? log->n - 1 : -1);
