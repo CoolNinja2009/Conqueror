@@ -10,7 +10,9 @@
 #include "miniz.h"
 #include "plat/plat_hash.h"
 #include "plat/plat_http.h"
+#include "plat/plat_proc.h"
 #include "plat/plat_time.h"
+#include "seedserve.h"
 #include "util.h"
 
 #define PIECE (1u << 20)
@@ -462,6 +464,30 @@ bool seedsrc_identify(SeedSrc *s) {
     if (!plat_path_info(p, false, &i) || (i.attrs & (NO_BYTES | PLAT_ATTR_DIRECTORY)) || plat_seed_read(s->place, &other)) return false;
     s->file = i;
     return true;
+}
+
+static bool in_memory(const wchar_t *path) {
+    wchar_t root[1024];
+    return plat_drive_root(path, root, countof(root)) && plat_drive_type(root) == PLAT_DRIVE_RAMDISK;
+}
+static bool is_temporary(const wchar_t *path) {
+    wchar_t temp[SEEDS_PATH];
+    if (plat_temp_dir(temp, countof(temp)) > 0 && temp[0] && seeds_below(path, temp)) return true;
+#ifndef _WIN32
+    if (seeds_below(path, L"/tmp") || seeds_below(path, L"/var/tmp")) return true;
+#endif
+    return false;
+}
+bool seedsrc_lasts(const wchar_t *source, const wchar_t *seed) {
+    return (!is_temporary(source) || is_temporary(seed)) && (!in_memory(source) || in_memory(seed));
+}
+
+bool seedsrc_there(const SeedSrc *s) {
+    PlatFileInfo i;
+    wchar_t p[SEEDS_PATH];
+    if (s->kind == SEED_LINK) return true;
+    path_for_api(p, countof(p), s->place);
+    return plat_path_info(p, false, &i) && !(i.attrs & (PLAT_ATTR_DIRECTORY | NO_BYTES)) && i.size == s->file.size && i.written == s->file.written;
 }
 
 bool seedsrc_look(SeedSrc *s) {

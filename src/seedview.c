@@ -1,5 +1,6 @@
 /* seedview.c: the worker between the window and the catalogue of the seeds. See seedview.h. */
 #include "seedview.h"
+#include "seedsrc.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -174,6 +175,11 @@ bool seedview_uses(const SeedView *v, const wchar_t *const *paths, int n, SeedUs
         while (set.slot[at & set.mask]) at++;
         set.slot[at & set.mask] = i + 1;
     }
+    /* The catalogue can be older than the last delete, so each other source gets a look now. Many seeds can have the same archive. When
+     * a slow disk takes too long, the answer is the careful one: no other source. */
+    const wchar_t *seen = NULL;
+    bool there = false;
+    const uint64_t end = plat_ticks_ms() + 1500;
     for (int i = 0; i < v->n; i++) {
         const Seed *s = &v->seed[i];
         if (!on_disk(s)) continue;
@@ -182,9 +188,15 @@ bool seedview_uses(const SeedView *v, const wchar_t *const *paths, int n, SeedUs
         for (int k = 0; k < s->nsrc; k++) {
             const int in = s->src[k].kind != SEED_LINK ? set_covers(&set, s->src[k].place) : 0;
             if (in) { place = s->src[k].place; if (used) used[in - 1] = true; }
-            else if (s->src[k].state == SRC_OK) other = true;
         }
         if (!place || set_covers(&set, s->path)) continue;
+        for (int k = 0; k < s->nsrc && !other; k++) {
+            const SeedSrc *c = &s->src[k];
+            if (c->state != SRC_OK || (c->kind != SEED_LINK && set_covers(&set, c->place))) continue;
+            if (c->kind == SEED_LINK) other = true;
+            else if (seen && !wcscmp(seen, c->place)) other = there;
+            else if (plat_ticks_ms() < end) { seen = c->place; other = there = seedsrc_there(c); }
+        }
         out->seeds++;
         if (!other) out->bytes += s->id.size;
         if (!out->first || (!other && !out->lost)) { out->first = s; out->place = place; }

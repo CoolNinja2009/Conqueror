@@ -226,12 +226,20 @@ FunctionEnd
 ; and it stops when a seed can't come back. --count gives 254 when the number isn't known: then the safe way is the same.
 !macro STOP_SEEDS
   ${If} ${FileExists} "$INSTDIR\ConquerorSeeds.exe"
+    ClearErrors
     ExecWait '"$INSTDIR\ConquerorSeeds.exe" --state "$LOCALAPPDATA\${APP}" --count' $R9
-    ${If} $R9 > 0
+    ${If} ${Errors}   ; it didn't start. A crash gives a negative number
+      StrCpy $R9 254
+    ${EndIf}
+    ${If} $R9 != 0
       MessageBox MB_OKCANCEL|MB_ICONINFORMATION "Some of your files are seeds, and they can't open without ${APP}. Setup brings their contents back first, which takes disk space and can take a while." /SD IDOK IDOK +2
       Abort "${APP} wasn't removed."
       DetailPrint "Bringing your seeds back..."
+      ClearErrors
       ExecWait '"$INSTDIR\ConquerorSeeds.exe" --state "$LOCALAPPDATA\${APP}" --bring-back-all' $R9
+      ${If} ${Errors}
+        StrCpy $R9 254
+      ${EndIf}
       ${If} $R9 != 0
         MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "Some seeds couldn't come back. In ${APP}, open Seeds to see why.$\r$\n$\r$\nIf you remove ${APP} now, those files won't open until you install it again. Remove it anyway?" /SD IDNO IDYES +2
         Abort "${APP} wasn't removed."

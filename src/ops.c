@@ -11,6 +11,7 @@
 
 #include "plat/plat.h"
 #include "plat/plat_link.h"
+#include "plat/plat_seed.h"
 #include "plat/plat_fileop.h"
 
 /* ---- names ----------------------------------------------------------------------------------------------- */
@@ -626,6 +627,14 @@ typedef struct Meta {
 } Meta;
 
 /* 0, PLAT_ERR_FILE_NOT_FOUND, or another error. */
+/* A seed is a link on Linux. The copy gets its bytes, as in Windows. */
+static void seed_as_file(const wchar_t *path, uint32_t *attrs, uint64_t *size) {
+    PlatSeedId id;
+    if (!plat_seed_read(path, &id)) return;
+    *attrs &= ~(uint32_t)(PLAT_ATTR_REPARSE_POINT | PLAT_ATTR_DIRECTORY);
+    *size = id.size;
+}
+
 static uint32_t side_stat(const Side *s, Meta *m) {
     if (s->loc) {
         RemoteEntry e;
@@ -640,6 +649,7 @@ static uint32_t side_stat(const Side *s, Meta *m) {
     PlatStat st;
     path_for_api(api, countof(api), s->path);
     if (!plat_stat(api, &st)) return plat_last_error() == PLAT_ERR_PATH_NOT_FOUND ? PLAT_ERR_FILE_NOT_FOUND : plat_last_error();
+    if (st.attrs & PLAT_ATTR_REPARSE_POINT) seed_as_file(s->path, &st.attrs, &st.size);
     m->dir = (st.attrs & PLAT_ATTR_DIRECTORY) != 0;
     m->size = st.size;
     return 0;
@@ -839,6 +849,11 @@ static uint32_t copy_tree(OpsJob *j, const Side *src, const Side *dst, const Met
         PlatDirEntry e;
         while (plat_dir_next(d, &e)) {
             if (!wcscmp(e.name, L".") || !wcscmp(e.name, L"..")) continue;
+            if (e.attrs & PLAT_ATTR_REPARSE_POINT) {
+                wchar_t *link = malloc(PLAT_PATH_MAX * sizeof *link);
+                if (link && path_join(link, PLAT_PATH_MAX, src->path, e.name)) seed_as_file(link, &e.attrs, &e.size);
+                free(link);
+            }
             if (e.attrs & PLAT_ATTR_REPARSE_POINT) { skipped = true; continue; }   /* links and junctions stay here */
             if (n == cap) {
                 cap = cap ? cap * 2 : 64;

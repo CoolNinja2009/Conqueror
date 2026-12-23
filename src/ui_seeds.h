@@ -47,6 +47,11 @@ bool ui_seeds_play_from(const wchar_t *path, wchar_t *out, int cap);      /* the
 typedef enum UiSeedsWhat { UI_SEEDS_DELETE, UI_SEEDS_DELETE_PERMANENT, UI_SEEDS_REPLACE } UiSeedsWhat;
 bool ui_seeds_asks(const wchar_t *const *paths, int n, UiSeedsWhat what, void (*go)(void *ctx), void (*drop)(void *ctx), void *ctx);
 bool ui_seeds_needs(const wchar_t *const *paths, int n);                  /* the same question without a sheet, for a rule */
+bool ui_seeds_uses(const wchar_t *path);                                  /* path has a source of a seed in it, also when there is another one */
+/* For an action that has no place for a question (Undo, a restore): true: go on, and the helper has let the items go. False: a message
+ * tells the user what to do first. */
+bool ui_seeds_free_or_say(const wchar_t *const *paths, int n);
+void ui_seeds_changed(const wchar_t *const *paths, int n, bool for_good);  /* after a delete or a replace. for_good: not in the Recycle Bin */
 /* Before Conqueror moves, renames or ejects items: the helper closes the sources in them. */
 void ui_seeds_let_go(const wchar_t *const *paths, int n);
 void ui_seeds_moved(const wchar_t *from, const wchar_t *to);              /* after it */

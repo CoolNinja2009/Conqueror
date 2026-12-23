@@ -56,12 +56,17 @@ typedef struct Seed {
     SeedState state;
     wchar_t *path;
     PlatFileInfo file;                     /* the identity of the file */
-    uint64_t made, back, asked;            /* file times: it became a seed, it came back, a program asked the last time */
+    uint64_t made, back, asked;            /* file times: it became a seed, it came back, a program asked the last time. See seed_lost for back */
     uint32_t opens;                        /* so many times a program asked */
     char *program;                         /* the last one, UTF-8. Can be NULL */
     SeedSrc *src;
     int nsrc;
 } Seed;
+
+/* A seed that is not at its place, and nobody told where it is: a program deleted it or moved it (Linux: no event tells it). It still
+ * counts as a seed, so its sources stay protected, for SEEDS_LOST_DAYS. The time since then is in back. */
+#define SEEDS_LOST_DAYS 30
+static inline bool seed_lost(const Seed *s) { return s->state == SEED_ON && s->back != 0; }
 
 typedef enum SeedHealth { SEED_SAFE, SEED_ONE, SEED_RISK } SeedHealth;     /* two good sources or more, one, none */
 SeedHealth seed_health(const Seed *s);
@@ -78,7 +83,8 @@ typedef enum SeedJobKind {
     JOB_LET_GO,                            /* path: a source that the user deletes, moves or changes in any case */
     JOB_SEEN,                              /* path: a seed or a folder with seeds or sources is there now. to: its path before (can be NULL) */
     JOB_FORGET,                            /* seed: a record that is no seed any more */
-    JOB_LOOK,                              /* looks at all sources, without a read of their bytes */
+    JOB_LOOK,                              /* looks at all sources and seeds, without a read of their bytes. path: only at it and below it.
+                                            * to: the same path again, when the user deleted it for good */
 } SeedJobKind;
 
 typedef enum SeedJobState { JOB_WAITS, JOB_WORKS, JOB_DONE, JOB_FAILED, JOB_CANCELLED } SeedJobState;
@@ -130,6 +136,7 @@ uint8_t *seedsdb_blocks(SeedsDb *d, int64_t id, uint32_t *count);       /* the h
 bool  seedsdb_add(SeedsDb *d, Seed *s, const uint8_t *blocks, uint32_t count);
 bool  seedsdb_set_state(SeedsDb *d, int64_t id, SeedState st);
 bool  seedsdb_came_back(SeedsDb *d, int64_t id);                         /* true for the first of two calls for one return */
+bool  seedsdb_set_lost(SeedsDb *d, int64_t id, uint64_t since);         /* SEED_ON only. 0: the seed is found again */
 bool  seedsdb_set_file(SeedsDb *d, int64_t id, const wchar_t *path, const PlatFileInfo *file);   /* file can be NULL */
 bool  seedsdb_set_src(SeedsDb *d, const SeedSrc *s);
 bool  seedsdb_drop_src(SeedsDb *d, int64_t src);

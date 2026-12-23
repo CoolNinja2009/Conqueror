@@ -7,6 +7,7 @@
  *   test_seeds --list <state>     the open jobs and the failed jobs, then the seeds: state, health, path */
 #include "arc.h"
 #include "miniz.h"
+#include "ops.h"
 #include "plat/plat_paths.h"
 #include "plat/plat_fileop.h"
 #include "plat/plat_proc.h"
@@ -145,6 +146,7 @@ static int as_other(int argc, char **argv) {
         ok = f != NULL;
         if (f) plat_file_close(f);
     }
+    if (!ok) printf("  %ls: error %u\n", a[1], (unsigned)plat_last_error());
     plat_args_free(a);
     return ok ? 0 : 1;
 }
@@ -478,6 +480,158 @@ TEST(a_new_start_continues) {
     CHECK(other(L"--read", L"a" FX_SEP L"two.bin", NULL, 1) == 0);
 }
 
+/* The file seeds.db is not there any more, but its copy is: no start may take the empty state for the truth. */
+TEST(the_catalogue_is_lost) {
+    static const wchar_t *const part[] = { L"", L"-wal", L"-shm" };
+    start_files();
+    CHECK(shrink(ONE, copy_of(COPY)));
+    serve_stop();
+    seedsdb_close(D);
+    wchar_t p[LONG], q[LONG];
+    bool restored = false;
+    CHECK(seeds_dir(p, countof(p), state, L"seeds.db"));
+    for (int turn = 0; turn < 3; turn++) {
+        for (int i = 0; i < 3; i++) { swprintf(q, countof(q), L"%ls%ls", p, part[i]); if (turn < 2 || !i) plat_delete_file(q); }
+        if (turn == 2) {                                  /* an old log stays, and a stop in the middle of an earlier restore */
+            swprintf(q, countof(q), L"%ls-wal", p);
+            for (int k = 0; k < 2; k++) {
+                PlatFile *f = plat_file_open(q, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
+                if (f) { plat_file_write_all(f, "old bytes", 9); plat_file_close(f); }
+                swprintf(q, countof(q), L"%ls.new", p);
+            }
+        }
+        if (turn == 0) { CHECK(seedsdb_exists(state) && seeds_on_disk(state) == 1); continue; }      /* the question of the setup program */
+        D = seedsdb_open(state, turn == 1, &restored);
+        CHECK(D && restored && state_of(ONE) == SEED_ON);
+        seedsdb_close(D);
+    }
+    for (int i = 0; i < 3; i++) { swprintf(q, countof(q), L"%ls%ls", p, part[i]); plat_delete_file(q); }
+    D = NULL;
+    serve_start();                                        /* the helper is the first that sees it */
+    D = seedsdb_open(state, false, NULL);
+    CHECK(D != NULL);
+    CHECK(D && becomes(ONE, SEED_ON));
+    CHECK(D && run_job(JOB_LOOK, 0, NULL, NULL, NULL, 0));      /* the helper serves the folder now */
+    CHECK(other(L"--read", ONE, NULL, 1) == 0);
+    CHECK(D && becomes(ONE, SEED_BACK));
+}
+
+#ifndef _WIN32
+/* Nobody tells that a seed is deleted or moved. Without a proof its source stays protected. */
+TEST(a_seed_that_is_not_found) {
+    start_files();
+    make(L"a" FX_SEP L"two.bin", 1, SIZE);
+    CHECK(shrink(ONE, copy_of(COPY)) && shrink(L"a" FX_SEP L"two.bin", copy_of(COPY)));
+    fx_dir(L"a" FX_SEP L".hidden");
+    CHECK(other(L"--move", ONE, L"a" FX_SEP L".hidden" FX_SEP L"x.bin", 1) == 0);
+    CHECK(run_job(JOB_LOOK, 0, NULL, NULL, NULL, 0));
+    Seed *s = record(ONE);
+    CHECK(s && s->state == SEED_ON && seed_lost(s));
+    const int64_t id = s ? (int64_t)s->id.seed : 0;
+    seeds_free(s, s ? 1 : 0);
+    CHECK(!run_job(JOB_SHRINK, 0, COPY, NULL, (SeedSrc[]){ copy_of(L"a" FX_SEP L"two.bin") }, 1) && done.fault == FAULT_IS_SOURCE);
+    make(ONE, 2, SIZE);                                   /* a different file at its old place: the record stays */
+    serve_stop();
+    serve_start();
+    CHECK(run_job(JOB_LOOK, 0, L"b", NULL, NULL, 0));     /* the start is complete */
+    s = seedsdb_get(D, id);
+    CHECK(s && s->state == SEED_ON && seed_lost(s) && s->nsrc == 1);
+    seeds_free(s, s ? 1 : 0);
+    CHECK(other(L"--read", L"a" FX_SEP L".hidden" FX_SEP L"x.bin", NULL, 1) == 0);         /* the seed itself is good */
+    CHECK(run_job(JOB_SEEN, 0, L"a" FX_SEP L".hidden", NULL, NULL, 0));
+    /* deleted for good in Conqueror */
+    wchar_t p[LONG];
+    at(p, L"a" FX_SEP L"two.bin");
+    CHECK(plat_delete_file(p));
+    CHECK(run_job(JOB_LOOK, 0, L"a" FX_SEP L"two.bin", L"a" FX_SEP L"two.bin", NULL, 0) && state_of(L"a" FX_SEP L"two.bin") == SEED_GONE);
+    /* deleted by a program, a long time ago */
+    make(L"a" FX_SEP L"three.bin", 1, SIZE);
+    CHECK(shrink(L"a" FX_SEP L"three.bin", copy_of(COPY)));
+    at(p, L"a" FX_SEP L"three.bin");
+    CHECK(plat_delete_file(p) && run_job(JOB_LOOK, 0, NULL, NULL, NULL, 0) && state_of(L"a" FX_SEP L"three.bin") == SEED_ON);
+    CHECK(seedsdb_set_lost(D, id_of(L"a" FX_SEP L"three.bin"), plat_time_now() - 31ull * 86400 * PLAT_FILETIME_PER_SECOND));
+    CHECK(run_job(JOB_LOOK, 0, NULL, NULL, NULL, 0) && state_of(L"a" FX_SEP L"three.bin") == SEED_GONE);
+}
+#endif
+
+/* A copy, a packed copy and a seed that programs see under two names. */
+TEST(a_copy_has_the_bytes) {
+    start_files();
+    CHECK(shrink(ONE, copy_of(COPY)));
+    wchar_t one[LONG], b[LONG], p[LONG], pack[LONG];
+    at(one, ONE);
+    at(b, L"b");
+    const wchar_t *from[1] = { one }, *to[1] = { b };
+    OpsJob *o = ops_transfer(from, to, NULL, 1, false, OPS_KEEP_BOTH, NULL, NULL);
+    OpsResult r = { 0 };
+    while (o && !ops_finished(o, &r)) plat_sleep(10);
+    CHECK(o && r.done == 1);
+    ops_free(o);
+    PlatSeedId id;
+    at(p, L"b" FX_SEP L"one.bin");
+    CHECK(!plat_seed_read(p, &id) && on_disk(L"b" FX_SEP L"one.bin") >= SIZE && other(L"--read", L"b" FX_SEP L"one.bin", NULL, 1) == 0);
+    CHECK(becomes(ONE, SEED_BACK));
+    CHECK(run_job(JOB_AGAIN, id_of(ONE), NULL, NULL, NULL, 0));
+    IS_SEED(ONE);
+    wchar_t dir[LONG];
+    at(dir, L"a");
+    at(pack, L"b" FX_SEP L"folder.7z");
+    const ArcSource in = { .disk = dir, .name = L"a" };
+    ArcJob *j = arc_start(&(ArcRequest){ .op = ARC_OP_CREATE, .archive = pack, .kind = ARC_KIND_7Z, .level = 1, .sources = &in, .source_count = 1, .job_id = 8 }, NULL, NULL);
+    ArcResult res = { 0 };
+    while (j && !arc_finished(j, &res)) plat_sleep(10);
+    arc_free(j);
+    if (res.status != ARC_OK) printf("  no 7z here (%d)\n", (int)res.status);
+    else {
+        CHECK(becomes(ONE, SEED_BACK));                   /* 7-Zip read all of it */
+        make(L"a" FX_SEP L"three.bin", 1, SIZE);
+        CHECK(shrink(L"a" FX_SEP L"three.bin", in_archive(L"b" FX_SEP L"folder.7z", L"a/one.bin")) ||
+              shrink(L"a" FX_SEP L"three.bin", in_archive(L"b" FX_SEP L"folder.7z", L"a\\one.bin")));      /* so its content is correct */
+    }
+#ifndef _WIN32
+    /* a program copied the link itself: the file comes back at its first place, and a change through the second name has no place to go */
+    make(L"a" FX_SEP L"four.bin", 1, SIZE);
+    CHECK(shrink(L"a" FX_SEP L"four.bin", copy_of(COPY)));
+    char cmd[8192], u[2048], v[2048];
+    at(p, L"a" FX_SEP L"four.bin");
+    u8_from_w(u, sizeof u, p, -1);
+    at(p, L"a" FX_SEP L"second-name.bin");
+    u8_from_w(v, sizeof v, p, -1);
+    snprintf(cmd, sizeof cmd, "cp -a '%s' '%s'", u, v);
+    CHECK(system(cmd) == 0 && other(L"--read", L"a" FX_SEP L"four.bin", NULL, 1) == 0 && becomes(L"a" FX_SEP L"four.bin", SEED_BACK));
+    CHECK(other(L"--read", L"a" FX_SEP L"second-name.bin", NULL, 1) == 0);
+    CHECK(other(L"--change", L"a" FX_SEP L"second-name.bin", NULL, 1) == 1);
+    CHECK(other(L"--read", L"a" FX_SEP L"four.bin", NULL, 1) == 0);
+    CHECK(other(L"--read", L"a" FX_SEP L"second-name.bin", NULL, 1) == 0);
+    /* no second copy of the bytes stays in the folder of the shells */
+    snprintf(cmd, sizeof cmd, "sleep 0.5; test \"$(du -sk \"$(dirname '%s')/../state/seeds/shell\" | cut -f1)\" -lt 4096", u);
+    CHECK(system(cmd) == 0);
+#endif
+}
+
+TEST(sources_that_do_not_last) {
+    start_files();
+    /* many sources that the user changes at the same time: each one stays free */
+    wchar_t name[64];
+    CHECK(run_job(JOB_LET_GO, 0, COPY, NULL, NULL, 0));
+    for (int i = 0; i < 40; i++) {
+        swprintf(name, countof(name), L"b" FX_SEP L"none-%d.bin", i);
+        CHECK(run_job(JOB_LET_GO, 0, name, NULL, NULL, 0));
+    }
+    CHECK(!shrink(ONE, copy_of(COPY)) && done.fault == FAULT_NO_SOURCE);
+    make(L"b" FX_SEP L"free.bin", 1, SIZE);
+    CHECK(shrink(ONE, copy_of(L"b" FX_SEP L"free.bin")));
+#ifdef _WIN32
+    wchar_t temp[LONG];
+    plat_temp_dir(temp, countof(temp));
+    wcscat(temp, L"x.bin");
+    CHECK(!seedsrc_lasts(temp, L"C:\\Films\\x.bin") && seedsrc_lasts(temp, temp) && seedsrc_lasts(L"C:\\Copy\\x.bin", temp) && seedsrc_lasts(L"C:\\Copy\\x.bin", L"C:\\Films\\x.bin"));
+#else
+    CHECK(!seedsrc_lasts(L"/tmp/x.bin", L"/home/x.bin") && !seedsrc_lasts(L"/dev/shm/x.bin", L"/home/x.bin") && !seedsrc_lasts(L"/var/tmp/x.bin", L"/home/x.bin"));
+    CHECK(seedsrc_lasts(L"/home/copy/x.bin", L"/home/x.bin") && seedsrc_lasts(L"/home/copy/x.bin", L"/tmp/x.bin"));
+#endif
+}
+
 TEST(it_shrinks_again) {
     start_files();
     serve_stop();
@@ -557,10 +711,10 @@ TEST(packets) {
     memset(sum, 'a', 64);
     memset(blocks, 'b', 128);
     sum[64] = blocks[128] = 0;
-    for (int i = 0; i < countof(name) + 4; i++) {
+    for (int i = 0; i < countof(name) + 5; i++) {
         const char *n = i < countof(name) ? name[i] : "ok.bin", *url = i == countof(name) ? "http://example.com/x" : i == countof(name) + 1 ? "file:///etc/passwd" : "https://example.com/x";
         snprintf(text, sizeof text, "{\"conqueror_seeds\":1,\"files\":[{\"name\":\"%s\",\"size\":\"%s\",\"written\":\"1\",\"sha256\":\"%s\",\"blocks\":\"%s\",\"links\":[\"%s\"]}]}", n,
-                 i == countof(name) + 2 ? "99999999999999" : "8000000", sum, blocks, url);
+                 i == countof(name) + 2 ? "99999999999999" : i == countof(name) + 4 ? "18014398517870592" : "8000000", sum, blocks, url);
         write_text(L"bad.cqseeds", text);
         at(p, L"bad.cqseeds");
         const bool ok = seedpack_read(p, &pack);
@@ -746,12 +900,25 @@ TEST(the_window_follows) {
     CHECK(!seedview_covers(v, L"") && !seedview_covers(v, NULL));
     /* the questions before a delete */
     SeedUse u;
+    SeedView old = *v;                                    /* the catalogue says that both are good, but one is not there any more */
     bool used[2];
     const wchar_t *both[] = { copy, second }, *all[] = { a, b }, *folder[] = { b };
     CHECK(seedview_uses(v, both, 1, &u, used) && u.seeds == 1 && !u.lost && used[0]);
     CHECK(seedview_uses(v, both, 2, &u, used) && u.lost == 1 && u.bytes == SIZE && u.first && used[0] && used[1]);
     CHECK(seedview_uses(v, folder, 1, &u, NULL) && u.lost == 1);
     CHECK(!seedview_uses(v, all, 2, &u, NULL));                          /* the seed goes too */
+    SeedSrc *other_one = NULL;
+    for (int i = 0; i < old.seed[0].nsrc; i++) if (!wcscmp(old.seed[0].src[i].place, second)) other_one = &old.seed[0].src[i];
+    CHECK(other_one != NULL);
+    if (other_one) {
+        wchar_t *was = other_one->place;
+        other_one->place = none;
+        CHECK(other_one->state == SRC_OK && seedview_uses(&old, both, 1, &u, NULL) && u.lost == 1);
+        other_one->place = was;
+        other_one->file.written++;
+        CHECK(seedview_uses(&old, both, 1, &u, NULL) && u.lost == 1);
+        other_one->file.written--;
+    }
     CHECK(seedview_touches(v, copy) && seedview_touches(v, a) && !seedview_touches(v, none));
     /* no link: no packet */
     const int64_t id = (int64_t)v->seed[0].id.seed;
@@ -882,6 +1049,11 @@ int main(int argc, char **argv) {
         { "files_that_are_refused", files_that_are_refused }, { "a_program_never_gets_wrong_bytes", a_program_never_gets_wrong_bytes },
         { "a_source_is_gone", a_source_is_gone }, { "programs_copy_move_change_and_delete", programs_copy_move_change_and_delete },
         { "the_user_needs_a_source", the_user_needs_a_source }, { "a_new_start_continues", a_new_start_continues },
+        { "the_catalogue_is_lost", the_catalogue_is_lost }, { "a_copy_has_the_bytes", a_copy_has_the_bytes },
+        { "sources_that_do_not_last", sources_that_do_not_last },
+#ifndef _WIN32
+        { "a_seed_that_is_not_found", a_seed_that_is_not_found },
+#endif
         { "it_shrinks_again", it_shrinks_again }, { "a_job_stops", a_job_stops }, { "packets", packets }, { "it_finds_sources", it_finds_sources },
         { "small_files_come_back", small_files_come_back }, { "the_recycle_bin", the_recycle_bin }, { "the_window_follows", the_window_follows },
     };

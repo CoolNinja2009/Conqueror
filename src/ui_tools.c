@@ -65,7 +65,7 @@ typedef struct SyncUndo {
 } SyncUndo;
 
 enum { SH_NONE, SH_SYNC };
-enum { PH_IDLE, PH_RECYCLE, PH_COPY, PH_UNDO_RECYCLE };
+enum { PH_IDLE, PH_ASK, PH_RECYCLE, PH_COPY, PH_UNDO_RECYCLE };
 
 static struct {
     Tool tool;
@@ -536,9 +536,15 @@ static void su_free(SyncUndo *u) {
 
 static void su_drop(void *ctx) { su_free(ctx); }
 
-static void su_run(void *ctx) {
+static void su_go(void *ctx) {
     if (T.undo) { su_free(ctx); app_toast("An undo is running. Try again when it finishes."); return; }
     T.undo = ctx;   /* the frame starts it when nothing else runs */
+}
+static void su_run(void *ctx) {
+    SyncUndo *u = ctx;
+    if (ui_seeds_asks((const wchar_t *const *)u->copies, u->ncopies, UI_SEEDS_DELETE, su_go, su_drop, u)) return;
+    ui_seeds_let_go((const wchar_t *const *)u->copies, u->ncopies);
+    su_go(u);
 }
 
 static void after_sync(void) {
@@ -577,6 +583,20 @@ static void sync_copy(void) {
     T.phase = PH_COPY;
 }
 
+static void sync_drop(void *ctx) {
+    (void)ctx;
+    su_free(T.su);
+    T.su = NULL;
+    cmp_plan_free(&T.plan);
+    T.phase = PH_IDLE;
+}
+static void sync_recycle(void *ctx) {
+    (void)ctx;
+    T.job = ops_delete((const wchar_t *const *)T.plan.recycle, T.plan.n_recycle, true, plat_ui_owner(), wake_ui);
+    if (!T.job) { app_toast("Couldn't start the sync. Try again."); sync_drop(NULL); return; }
+    T.phase = PH_RECYCLE;
+}
+
 static void sync_start(void) {
     if (T.phase != PH_IDLE || !T.have) return;
     if (!cmp_plan(&T.cmp, T.left, T.right, &T.plan)) { app_toast("Couldn't plan the sync. Refresh both folders, then try again."); return; }
@@ -584,9 +604,10 @@ static void sync_start(void) {
     T.su = calloc(1, sizeof *T.su);
     if (!T.su) { cmp_plan_free(&T.plan); return; }
     if (!T.plan.n_recycle) { sync_copy(); return; }
-    T.job = ops_delete((const wchar_t *const *)T.plan.recycle, T.plan.n_recycle, true, plat_ui_owner(), wake_ui);
-    if (!T.job) { app_toast("Couldn't start the sync. Try again."); su_free(T.su); T.su = NULL; cmp_plan_free(&T.plan); return; }
-    T.phase = PH_RECYCLE;
+    T.phase = PH_ASK;                          /* the items can be sources of seeds */
+    if (ui_seeds_asks((const wchar_t *const *)T.plan.recycle, T.plan.n_recycle, UI_SEEDS_DELETE, sync_recycle, sync_drop, NULL)) return;
+    ui_seeds_let_go((const wchar_t *const *)T.plan.recycle, T.plan.n_recycle);
+    sync_recycle(NULL);
 }
 
 static void undo_start(void) {
@@ -652,6 +673,7 @@ static void step_sync(void) {
             else { free(u->from[u->nrec]); free(u->recycled[u->nrec]); }
         }
         bool aborted = r.aborted;
+        ui_seeds_changed((const wchar_t *const *)T.plan.recycle, T.plan.n_recycle, false);
         ops_free(T.job);
         T.job = NULL;
         if (aborted) { sync_finish(); return; }
@@ -1003,7 +1025,7 @@ static void compare_view(void) {
     } else if (syncing) {
         OpsProgress p = { 0 };
         if (T.job) ops_progress(T.job, &p);
-        progress_line(T.phase == PH_COPY ? "Copying\xE2\x80\xA6" : T.phase == PH_RECYCLE ? "Moving the old items to the " W_BIN "\xE2\x80\xA6"
+        progress_line(T.phase == PH_ASK ? "Waiting for your answer\xE2\x80\xA6" : T.phase == PH_COPY ? "Copying\xE2\x80\xA6" : T.phase == PH_RECYCLE ? "Moving the old items to the " W_BIN "\xE2\x80\xA6"
                                                                                   : "Undoing the sync\xE2\x80\xA6",
                       (float)p.fraction, T.phase != PH_UNDO_RECYCLE);
     } else if (T.have) {

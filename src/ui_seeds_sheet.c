@@ -383,7 +383,13 @@ bool ui_seeds_asks(const wchar_t *const *paths, int n, UiSeedsWhat what, void (*
     SeedUse u;
     const SeedView *v = sd_view();
     bool *used = n > 0 ? calloc((size_t)n, sizeof *used) : NULL;
-    if (!used || S.kind || !seedview_uses(v, paths, n, &u, used) || !u.lost) { free(used); return false; }   /* another source stays */
+    if (!used || !seedview_uses(v, paths, n, &u, used) || !u.lost) { free(used); return false; }   /* another source stays */
+    if (S.kind) {                                                          /* no place for the question: nothing goes */
+        free(used);
+        app_toast("Seeds need some of these items. Close the open sheet, then try again.");
+        if (drop) drop(ctx);
+        return true;
+    }
     S.used = calloc((size_t)n, sizeof *S.used);
     for (int i = 0; S.used && i < n; i++) if (used[i] && (S.used[S.nused] = w_dup(paths[i])) != NULL) S.nused++;
     free(used);

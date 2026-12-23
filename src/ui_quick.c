@@ -9,6 +9,7 @@
 #include "ui_quick.h"
 #include "doc_preview.h"
 #include "ui_plugins.h"
+#include "ui_seeds.h"
 #include "ui_commands.h"
 #include "quick.h"
 #include "arcview.h"
@@ -1057,6 +1058,7 @@ static void cu_progress(void *user, uint32_t total, uint32_t done) { (void)user;
 /* Undo: the new files go to the Recycle Bin, but only the files that did not change since the convert. */
 static void cu_run(void *ctx) {
     ConvUndo *u = (ConvUndo *)ctx;
+    if (!ui_seeds_free_or_say((const wchar_t *const *)u->paths, u->n)) { cu_free(u); return; }
     PlatFileOpItem *items = (PlatFileOpItem *)calloc((size_t)u->n, sizeof *items);
     int k = 0, failed = 0, changed = 0;
     for (int i = 0; items && i < u->n; i++) {
