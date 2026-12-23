@@ -1103,6 +1103,14 @@ TEST(session_no_serial) {
                            "," P_MBR ",\"args\":{\"label\":\"N\"}");
     put(L"disks.json", F_BARE(""));
     CHECK(has(ask(bare, 2), "\"code\":\"identity\""));
+    /* two new sticks of one type: nothing tells them apart */
+#define F_NEW(number) "{\"number\":" number ",\"serial\":\"\",\"model\":\"Stick\",\"size\":4294967296,\"style\":\"blank\",\"bus\":\"usb\"}"
+    const char *fresh = REQ("3", "setup", "\"disk\":{\"number\":913,\"serial\":\"\",\"model\":\"Stick\",\"size\":4294967296,\"guid\":null,\"style\":\"blank\"}",
+                            ",\"args\":{\"style\":\"gpt\",\"fs\":\"NTFS\",\"label\":\"N\"}");
+    put(L"disks.json", "{\"disks\":[" F_NEW("913") "]}");
+    CHECK(has(ask(fresh, 3), "\"can_apply\":true"));
+    put(L"disks.json", "{\"disks\":[" F_NEW("913") "," F_NEW("914") "]}");
+    CHECK(has(ask(fresh, 3), "\"code\":\"identity\"") && has(got, "Two disks have the same size and model, and no serial number or GUID."));
     end();
 }
 

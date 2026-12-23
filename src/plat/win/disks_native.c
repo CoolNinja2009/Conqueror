@@ -537,10 +537,11 @@ typedef void(WINAPI *FormatExFn)(PWSTR root, DWORD media, PWSTR fs, PWSTR label,
                                  BOOLEAN(WINAPI *callback)(DWORD, DWORD, void *));
 
 /* The callback gets no pointer of the caller. One format runs at a time: the helper has one job, and one lock on the PC. */
-static struct { WdProgress fn; void *user; bool ended, ok; const char *why; } fmt_state;
+static struct { WdProgress fn; void *user; bool ended, ok; DWORD last; const char *why; } fmt_state;
 
 static BOOLEAN WINAPI on_format(DWORD command, DWORD modifier, void *info) {
     (void)modifier;
+    if (command && command != 11) fmt_state.last = command;
     switch (command) {
     case 0:                                                  /* PROGRESS: percent */
         if (info && fmt_state.fn) {
@@ -549,7 +550,8 @@ static BOOLEAN WINAPI on_format(DWORD command, DWORD modifier, void *info) {
         }
         break;
     case 6: fmt_state.why = "The rights aren't enough."; break;
-    case 7: fmt_state.why = "The partition can't have this file system."; break;
+    case 3: fmt_state.why = "The partition can't have this file system."; break;
+    case 7: fmt_state.why = "The disk is write-protected."; break;
     case 8: fmt_state.why = "Files are open on the partition."; break;
     case 16: fmt_state.why = "The cluster size is too small."; break;
     case 11:                                                 /* DONE: BOOLEAN */
@@ -573,11 +575,14 @@ static bool format_volume(WdDisk *d, const wchar_t *name, uint64_t start, const 
     else if (!same_volume(name, d->number, start, e)) ok = false;
     if (ok) {
         wcscpy(root, name);
+        root[wcslen(root) - 1] = 0;                          /* the volume. With a backslash at its end, the name is its root folder */
         memset(&fmt_state, 0, sizeof fmt_state);
         fmt_state.fn = fn;
         fmt_state.user = user;
         format(root, d->removable ? 11 : 12, system, text, !full, 0, on_format);       /* FMIFS_REMOVABLE, FMIFS_HARDDISK */
-        if (!fmt_state.ended || !fmt_state.ok) ok = wd_fail(e, "engine", "The format failed. %s", fmt_state.why ? fmt_state.why : "");
+        if (!fmt_state.ended || !fmt_state.ok)
+            ok = fmt_state.why ? wd_fail(e, "engine", "The format failed. %s", fmt_state.why)
+                               : wd_fail(e, "engine", "The format failed (Windows gave the code %lu).", fmt_state.last);
     }
     if (m) FreeLibrary(m);
     if (!ok) return false;

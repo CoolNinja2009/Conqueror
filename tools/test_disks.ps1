@@ -321,8 +321,36 @@ function Get-FreeLetter {
 
 # ---- the cases ---------------------------------------------------------------------------------------------------------------------
 
+# Our setup failed, and the results say so. Windows itself now prepares this virtual disk, so the other operations still get their test.
+# Parts: @('name', MB, 'NTFS'). 0 MB: all of the disk.
+function Set-LayoutByWindows($t, [string]$style, $parts) {
+    if ($t.kind -ne 'vhd') { return $false }
+    Add-Note 'prepare' 'Windows prepared this virtual disk, not the helper.'
+    $d = Get-Target $t
+    if ([string]$d.PartitionStyle -ne 'RAW') { Clear-Disk -Path $d.Path -RemoveData -RemoveOEM -Confirm:$false -ErrorAction Stop; $d = Get-Target $t }
+    if ([string]$d.PartitionStyle -eq 'RAW') { Initialize-Disk -Path $d.Path -PartitionStyle $style.ToUpperInvariant() -ErrorAction Stop }
+    $d = Get-Target $t
+    foreach ($p in @(Get-PartsOf $d)) { Remove-Partition -InputObject $p -Confirm:$false -ErrorAction Stop }      # the reserved one of Windows
+    $at = $MiB
+    foreach ($q in $parts) {
+        $size = if ($q[1]) { $q[1] * $MiB } else { [uint64]([Math]::Floor($d.Size / $MiB) - 2) * $MiB }
+        $p = New-Partition -DiskPath (Get-Target $t).Path -Offset $at -Size $size -AssignDriveLetter -ErrorAction Stop
+        [void](Format-Volume -Path (Get-Vol $p).Path -FileSystem $(if ($q.Count -gt 2) { $q[2] } else { 'NTFS' }) -NewFileSystemLabel $q[0] -Force -Confirm:$false -ErrorAction Stop)
+        $at += $size
+    }
+    $true
+}
+function New-Setup([string]$what, $t, [string]$style, [string]$fs, [string]$label) {
+    if (Test-Op $what $t 'setup' $null ([ordered]@{ style = $style; fs = $fs; label = $label })) { return $true }
+    Set-LayoutByWindows $t $style @(, @($label, 0, $fs))
+}
+
 # A new GPT disk with these partitions: @('name', MB), or @('name', MB, 'exFAT'), ...
 function New-Layout($t, $parts) {
+    if (New-OwnLayout $t $parts) { return $true }
+    Set-LayoutByWindows $t 'gpt' $parts
+}
+function New-OwnLayout($t, $parts) {
     if (-not (Test-Op 'prepare: setup' $t 'setup' $null ([ordered]@{ style = 'gpt'; fs = 'NTFS'; label = 'All' }))) { return $false }
     if (-not (Test-Op 'prepare: delete' $t 'delete' @(Get-Data $t)[0] $null)) { return $false }
     $at = $MiB
@@ -336,7 +364,7 @@ function New-Layout($t, $parts) {
 # Each operation of the protocol for one style.
 function Test-Style($t, [string]$style) {
     $gpt = $style -eq 'gpt'
-    if (-not (Test-Op "setup $style" $t 'setup' $null ([ordered]@{ style = $style; fs = 'NTFS'; label = 'First' }))) { return }
+    if (-not (New-Setup "setup $style" $t $style 'NTFS' 'First')) { return }
     $p = @(Get-Data $t)
     $v = Get-Vol $p[0]
     Test-That 'setup gives one NTFS volume with its name and a letter' ($p.Count -eq 1 -and $v.FileSystem -eq 'NTFS' -and $v.FileSystemLabel -eq 'First' -and $v.DriveLetter) "$($v.FileSystem) $($v.FileSystemLabel)"
@@ -425,9 +453,9 @@ function Test-Blank($t) {
         $r = New-Plan 'setup' $bad $null ([ordered]@{ style = 'gpt'; fs = 'NTFS'; label = '' })
         Test-That "setup with another $($change.Keys) is refused" ($r.event -eq 'error' -and $r.code -in 'identity', 'protocol') $r.code
     }
-    [void](Test-Op 'setup exFAT' $t 'setup' $null ([ordered]@{ style = 'gpt'; fs = 'exFAT'; label = 'Stick' }))
+    [void](New-Setup 'setup exFAT' $t 'gpt' 'exFAT' 'Stick')
     Test-That 'exFAT is there' ((Get-Vol @(Get-Data $t)[0]).FileSystem -eq 'exFAT')
-    [void](Test-Op 'setup again, over partitions' $t 'setup' $null ([ordered]@{ style = 'mbr'; fs = 'NTFS'; label = 'Again' }))
+    [void](New-Setup 'setup again, over partitions' $t 'mbr' 'NTFS' 'Again')
     Test-That 'the disk has one NTFS partition in an MBR table' ((Get-Target $t).PartitionStyle -eq 'MBR' -and (Get-Vol @(Get-Data $t)[0]).FileSystem -eq 'NTFS')
     $script:id++
     Send-Request ([ordered]@{ v = 1; id = $script:id; req = 'health'; disk = (Get-DiskRef (Get-Target $t)) })
@@ -457,10 +485,17 @@ function Test-System {
 # A plan, then another disk with the same number. The other disk must get no write.
 function Test-Swap($list) {
     $blank, $data, $other = $list
-    foreach ($t in $data, $other) { [void](Test-Op 'prepare' $t 'setup' $null ([ordered]@{ style = 'gpt'; fs = 'NTFS'; label = 'Keep' })) }
-    $files = @{}
-    foreach ($t in $data, $other) { $files[$t.file] = New-Files (Get-Root $t @(Get-Data $t)[0]) 8 }
+    # three blank disks with one size, and nothing that tells them apart
+    $r = New-Plan 'setup' (Get-DiskRef (Get-Target $blank)) $null ([ordered]@{ style = 'gpt'; fs = 'NTFS'; label = '' })
+    Test-That 'setup of a disk with a twin is refused' ((Test-Code $r 'identity') -and $r.message -like 'Two disks*') (ConvertTo-Json $r -Compress -Depth 6)
     foreach ($t in $list) { Set-Attached $t $false }
+    $files = @{}
+    foreach ($t in $data, $other) {
+        Set-Attached $t $true
+        [void](New-Setup 'prepare' $t 'gpt' 'NTFS' 'Keep')
+        $files[$t.file] = New-Files (Get-Root $t @(Get-Data $t)[0]) 8
+        Set-Attached $t $false
+    }
     $cases = @(@($blank, $data, 'setup'), @($data, $other, 'format'), @($data, $other, 'setup'), @($other, $data, 'delete'), @($data, $blank, 'format'))
     foreach ($q in $cases) {
         $a, $b, $op = $q
@@ -939,7 +974,11 @@ $plan = [ordered]@{ gpt = @(2048); mbr = @(2048); blank = @(2048); system = @();
     kill = @(4096); detach = @(4096); refused = @(4096); cluster64 = @(4096); sector4k = @(4096) }
 # The letters of one PC are not enough for all disks at the same time. No round needs more than 12 of them.
 $rounds = @('gpt', 'mbr', 'blank', 'system', 'swap', 'backup'), @('allocate', 'clone', 'refused'), @('kill', 'detach', 'cluster64', 'sector4k')
-function New-VhdTarget([string]$case, [int]$i) { @{ kind = 'vhd'; file = "$Run\$case$i.vhdx"; size = [uint64]$plan[$case][$i] * $MiB } }
+# These disks have no serial number, and the helper refuses two blank disks with the same size. So each one has its own size, except in "swap".
+function New-VhdTarget([string]$case, [int]$i) {
+    $more = 4 * [Array]::IndexOf(@($plan.Keys), $case) + $(if ($case -eq 'swap') { 0 } else { $i })
+    @{ kind = 'vhd'; file = "$Run\$case$i.vhdx"; size = [uint64]($plan[$case][$i] + $more) * $MiB }
+}
 
 function Invoke-Case([string]$case, [scriptblock]$code) {
     $script:caseName = $case

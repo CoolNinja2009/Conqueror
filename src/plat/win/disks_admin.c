@@ -483,7 +483,8 @@ static Facts *examine(const WdReq *r, WdErr *e) {
         for (int i = 0; i < f->list->count; i++) {
             const DiskInfo *d = &f->list->disks[i], *mine = r->op == DISK_OP_CLONE ? f->target_disk : f->disk;
             if (d != mine && d->size == mine->size && !strcmp(d->serial, mine->serial) && !strcmp(d->guid, mine->guid) && !strcmp(d->model, mine->model)) {
-                wd_fail(e, "identity", "Two disks have the same %sGUID, size and model. Disconnect one of them.", mine->serial[0] ? "serial number, " : "");
+                wd_fail(e, "identity", "Two disks have the same %s%ssize and model%s. Disconnect one of them.", mine->serial[0] ? "serial number, " : "",
+                        mine->guid[0] ? "GUID, " : "", mine->serial[0] || mine->guid[0] ? "" : ", and no serial number or GUID");
                 goto bad;
             }
         }

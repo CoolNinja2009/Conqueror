@@ -304,6 +304,32 @@ foreach ($name in 'plan', 'rounds') {
 }
 $all = @($rounds | ForEach-Object { $_ })
 Confirm-That 'each case is in one round' (((@($plan.Keys) | Sort-Object) -join ' ') -eq (($all | Sort-Object) -join ' ') -and $rounds.Count -eq 3)
+foreach ($round in $rounds) {
+    $sizes = @(foreach ($c in $round) { if ($c -ne 'swap') { for ($i = 0; $i -lt $plan[$c].Count; $i++) { (New-VhdTarget $c $i).size } } else { (New-VhdTarget $c 0).size } })
+    Confirm-That "no two blank disks of a round have one size: $($round -join ' ')" (@($sizes | Select-Object -Unique).Count -eq $sizes.Count)
+}
+Confirm-That 'the disks of swap have one size' (@(0..2 | ForEach-Object { (New-VhdTarget 'swap' $_).size } | Select-Object -Unique).Count -eq 1)
+
+# ---- Windows prepares a disk after a failed setup: only a virtual one ----
+$Run = 'Z:\run'
+$script:win = New-Object Collections.ArrayList
+function Clear-Disk { param($Path, [switch]$RemoveData, [switch]$RemoveOEM, [switch]$Confirm, $ErrorAction) [void]$script:win.Add("clear $Path"); $script:disks[0].PartitionStyle = 'RAW' }
+function Initialize-Disk { param($Path, $PartitionStyle, $ErrorAction) [void]$script:win.Add("init $Path $PartitionStyle"); $script:disks[0].PartitionStyle = $PartitionStyle }
+function Remove-Partition { param($InputObject, [switch]$Confirm, $ErrorAction) [void]$script:win.Add('remove') }
+function New-Partition { param($DiskPath, $Offset, $Size, [switch]$AssignDriveLetter, $ErrorAction) [void]$script:win.Add("new $DiskPath $($Offset / $MiB) $($Size / $MiB)"); [pscustomobject]@{ fs = 'x'; DriveLetter = 'Q'; PartitionNumber = 1 } }
+function Format-Volume { param($Path, $FileSystem, $NewFileSystemLabel, [switch]$Force, [switch]$Confirm, $ErrorAction) [void]$script:win.Add("format $FileSystem $NewFileSystemLabel") }
+function Get-Vol { [pscustomobject]@{ Path = 'v' } }
+Reset-World
+Confirm-That 'a real disk gets nothing from Windows' (-not (Set-LayoutByWindows @{ kind = 'real' } 'gpt' @(, @('A', 0))) -and -not $script:win.Count)
+$script:disks = @(New-FakeDisk 7 'Z:\run\w.vhdx' 'GPT')
+$t = @{ kind = 'vhd'; file = 'Z:\run\w.vhdx'; size = 100 * $MiB }
+Confirm-That 'a virtual disk gets its partitions' (Set-LayoutByWindows $t 'gpt' @(@('A', 20), @('B', 30, 'exFAT')))
+Confirm-That "in the correct order: $($script:win -join ',')" (($script:win -join ',') -eq 'clear \\?\disk7,init \\?\disk7 GPT,new \\?\disk7 1 20,format NTFS A,new \\?\disk7 21 30,format exFAT B')
+$script:win.Clear()
+$script:disks[0].Location = 'Z:\other\w.vhdx'
+Test-Throw 'a disk of another file gets nothing from Windows' '*' { Set-LayoutByWindows $t 'gpt' @(, @('A', 0)) }
+Confirm-That 'and no command' (-not $script:win.Count)
+
 Reset-World
 $script:detached = New-Object Collections.ArrayList
 function Set-Attached($t, [bool]$on) { [void]$script:detached.Add($t.file); if ($t.file -eq 'Z:\run\b') { throw 'diskpart failed' } }
