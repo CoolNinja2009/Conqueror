@@ -302,6 +302,57 @@ TEST(continues_after_an_end_of_the_helper) {
     CHECK(!there(L"out\\renamed\\day 1\\raw\\x.exe") && !there(L"out\\trip"));
 }
 
+/* A program copies a file as Explorer and robocopy do (Windows: CopyFileW, with more than one read at a time). */
+#ifdef _WIN32
+__declspec(dllimport) int __stdcall CopyFileW(const wchar_t *from, const wchar_t *to, int new_only);
+#endif
+static bool other_copies(const wchar_t *rel, const wchar_t *to) {
+    wchar_t p[MAX_PATH * 2], q[MAX_PATH * 2], cmd[MAX_PATH * 6];
+    fx_path(p, rel);
+    fx_path(q, to);
+    int n = 0;
+#ifdef _WIN32
+    const wchar_t *exe = self;
+    win_arg_append(cmd, countof(cmd), &n, exe);
+    win_arg_append(cmd, countof(cmd), &n, L"--copy");
+#else
+    const wchar_t *exe = L"/bin/cp";
+    win_arg_append(cmd, countof(cmd), &n, exe);
+#endif
+    win_arg_append(cmd, countof(cmd), &n, p);
+    win_arg_append(cmd, countof(cmd), &n, q);
+    PlatProcSpec s = { .exe = exe, .cmdline = cmd, .flags = PLAT_PROC_NO_WINDOW };
+    return ok_at_end(plat_proc_start(&s));
+}
+
+TEST(a_program_copies_a_file_that_waits) {
+    enum { FILES = 12, SIZE = 4 * 1024 * 1024 + 5 };
+    wchar_t rel[96], to[96];
+    fx_dir(L"src");
+    fx_dir(L"src\\trip");
+    make(L"src\\trip\\a first.bin", 20, 160 * KB * KB);           /* the copy works on this one */
+    for (int i = 0; i < FILES; i++) {
+        swprintf(rel, 96, L"src\\trip\\b%02d.%ls", i, i % 2 ? L"mkv" : L"bin");
+        make(rel, 21 + i, SIZE);
+    }
+    fx_dir(L"out");
+    fx_dir(L"more");
+    const wchar_t *list[] = { L"src\\trip" };
+    uint64_t id = submit(list, 1, L"out");
+    Serve s;
+    serve_start(&s, 40 * KB);                                       /* CopyFileEx has more than one read open at this speed */
+    CHECK(until(id, INSTANT_COPYING, 10000).state == INSTANT_COPYING);
+    for (int i = FILES - 1; i >= 0; i--) {
+        swprintf(rel, 96, L"out\\trip\\b%02d.%ls", i, i % 2 ? L"mkv" : L"bin");
+        swprintf(to, 96, L"more\\%d.bin", i);
+        if (!waits(rel)) break;
+        CHECK(other_copies(rel, to));
+        CHECK(made(to, 21 + i, SIZE));
+    }
+    CHECK(ended_as(id, INSTANT_DONE));
+    serve_end(&s, false);
+}
+
 TEST(stop_keeps_only_complete_files) {
     tree();
     fx_dir(L"out");
@@ -576,9 +627,17 @@ TEST(the_setup_can_end_it) {
 
 int main(int argc, char **argv) {
     if (argc > 2 && (!strcmp(argv[1], "--submit") || !strcmp(argv[1], "--status"))) return script(argc);
-    if (argc == 5) {                          /* the other program */
+    if (argc >= 4) {                          /* the other program */
         int n;
         wchar_t **a = plat_args(&n);
+#ifdef _WIN32
+        if (!wcscmp(a[1], L"--copy")) {
+            const bool done = CopyFileW(a[2], a[3], 0) != 0;
+            if (!done) printf("  CopyFileW: error %u\n", plat_last_error());
+            plat_args_free(a);
+            return done ? 0 : 1;
+        }
+#endif
         uint32_t seed = (uint32_t)wcstoul(a[3], NULL, 10), size = (uint32_t)wcstoul(a[4], NULL, 10);
         if (!wcscmp(a[1], L"--read")) {
             bool same = same_bytes(a[2], seed, size);
@@ -612,6 +671,7 @@ int main(int argc, char **argv) {
                                          changes_of_the_source_and_the_target, the_source_gets_a_new_name, a_program_keeps_a_file_open,
                                          the_setup_can_end_it, a_player_reads_in_small_steps, a_player_does_not_wait_for_the_copy,
                                          two_programs_read_one_video, the_helper_ends_while_programs_read,
+                                         a_program_copies_a_file_that_waits,
 #ifndef _WIN32
                                          the_linux_cases,
 #endif
@@ -620,7 +680,8 @@ int main(int argc, char **argv) {
                                          "continues_after_an_end_of_the_helper", "stop_keeps_only_complete_files",
                                          "changes_of_the_source_and_the_target", "the_source_gets_a_new_name", "a_program_keeps_a_file_open",
                                          "the_setup_can_end_it", "a_player_reads_in_small_steps", "a_player_does_not_wait_for_the_copy",
-                                         "two_programs_read_one_video", "the_helper_ends_while_programs_read", "the_linux_cases" };
+                                         "two_programs_read_one_video", "the_helper_ends_while_programs_read",
+                                         "a_program_copies_a_file_that_waits", "the_linux_cases" };
     for (int i = 0; i < countof(all); i++) {
         if (argc == 2 && strcmp(argv[1], names[i])) continue;
         broken = false;
