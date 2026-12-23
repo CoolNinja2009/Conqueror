@@ -24,6 +24,7 @@
 #include "plat/plat.h"
 #include "plat/plat_fileop.h"
 #include "plat/plat_ui.h"
+#include "ui_library.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -254,6 +255,7 @@ static bool open_tool(Tab *t, Tool kind) {
     if (T.phase != PH_IDLE) { app_toast("Wait until the sync finishes."); return false; }
     close_tool();
     ui_clean_close();   /* the Clean screen would hide the tool */
+    ui_library_close();
     T.tool = kind;
     T.tab = t->uid;
     T.nav = t->nav;
@@ -266,12 +268,13 @@ static bool open_tool(Tab *t, Tool kind) {
 bool ui_tools_shown(void) {
     if (ui_safety_shown()) return true;   /* the Recycle Bin and Previous Versions views (ui_safety.c) */
     if (ui_clean_shown()) return true;    /* the Clean screen (ui_clean.c) */
+    if (ui_library_shown()) return true;  /* the media library (ui_library.c) */
     Tab *t = active_tab();
     return T.tool != TOOL_NONE && t && t->uid == T.tab && t->nav == T.nav;
 }
 
 bool ui_tools_map_shown(void) {
-    if (ui_safety_shown() || ui_clean_shown()) return false;
+    if (ui_safety_shown() || ui_clean_shown() || ui_library_shown()) return false;
     Tab *t = active_tab();
     return T.tool == TOOL_MAP && t && t->uid == T.tab && t->nav == T.nav;
 }
@@ -744,7 +747,7 @@ void ui_tools_frame(void) {
     step_sync();
     clean_map_frame();
     Tab *active = active_tab();
-    bool want_tree_view = !ui_safety_shown() && !ui_clean_shown() && active && active->kind == LOC_DIR &&
+    bool want_tree_view = !ui_safety_shown() && !ui_clean_shown() && !ui_library_shown() && active && active->kind == LOC_DIR &&
                           active->path && !active->arc && !active->remote && !tab_searching(active) &&
                           active->mode == VIEW_TREE && !active->tree_bypass;
     if (T.tool == TOOL_NONE) {
@@ -2029,6 +2032,7 @@ static void view_body(void) {
 void ui_tools_view(void) {
     if (ui_safety_shown()) { ui_safety_view(); return; }
     if (ui_clean_shown()) { ui_clean_view(); return; }
+    if (ui_library_shown()) { ui_library_view(); return; }
     const char *label = T.tool == TOOL_COMPARE ? "Compare folders" : T.tool == TOOL_DUPES ? "Duplicate files" : "Disk map";
     if (!L.liquid) {
         bare_column(.id = BARE_ID("tool_ws"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel,
@@ -2050,6 +2054,7 @@ bool ui_tools_keys(void) {
     if (ui_safety_keys()) return true;
     if (ui_safety_shown()) return false;
     if (ui_clean_shown()) return ui_clean_keys();
+    if (ui_library_shown()) return ui_library_keys();
     if (!ui_tools_shown() || T.sheet != SH_NONE) return false;
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_tool_user(); return true; }
     if (bare_key_pressed(BARE_KEY_F5) && !work_busy() && T.phase == PH_IDLE) {
@@ -2116,7 +2121,7 @@ bool ui_tools_keys(void) {
     return false;
 }
 
-bool ui_tools_sheet_open(void) { return T.sheet != SH_NONE || ui_safety_sheet_open() || ui_clean_sheet_open(); }
+bool ui_tools_sheet_open(void) { return T.sheet != SH_NONE || ui_safety_sheet_open() || ui_clean_sheet_open() || ui_library_sheet_open(); }
 
 #define SHEET(idv, lbl, w)                                                                                          \
     bare_stack(.id = BARE_ID(idv "_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,       \
@@ -2166,6 +2171,7 @@ static void sync_sheet(void) {
 void ui_tools_sheet(void) {
     ui_safety_sheet();
     ui_clean_sheet();
+    ui_library_sheet();
     if (T.sheet == SH_SYNC) {
         if (!ui_tools_shown() || T.tool != TOOL_COMPARE) T.sheet = SH_NONE;
         else sync_sheet();

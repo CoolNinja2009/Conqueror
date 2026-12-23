@@ -35,6 +35,7 @@
 #include "ui_rules.h"
 #include "util.h"
 #include "plat/plat_ui.h"
+#include "ui_library.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -919,6 +920,7 @@ bool ui_clean_open(Tab *t, const wchar_t *folder) {
     } else if (!scan_now(folder)) {
         return false;
     }
+    ui_library_close();   /* one screen in a tab */
     U.open = true;
     U.tab = t->uid;
     U.nav = t->nav;

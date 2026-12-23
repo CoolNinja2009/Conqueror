@@ -55,6 +55,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Media.** Video posters and lengths, watch history with Continue watching (also a block on Home), and mpv, VLC or Conqueror
   Player (`ConquerorPlayer.exe`, libmpv with an audio visualiser). Cover art for songs: from the file, a picture
   next to it, the internet, or "Add cover art" in the right-click menu.
+- **Library (`:library`).** Films, series by season and music by artist and album, from the folders that the user chooses. It is a row in the
+  sidebar (switch `side.library`). It reads names and tags on a worker, updates while it is open and never changes a file.
 - **Document previews (Alt+P, Windows x64).** Page one of a PDF, a presentation cover or an Office or OpenDocument excerpt.
   Enter and double-click use the default app.
 - **Quick look (Space).** Images, PDF and Office through preview handlers, fonts, audio, archives and text.
@@ -183,6 +185,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `side_tree.c` | The model of the sidebar folder tree: open nodes, subfolders read on a worker, natural sort |
 | `ui_home.c` | The Home dashboard (Liquid), with "Find space" on a full drive |
 | `ui_continue.c`, `ui_continue.h` | Continue watching on Home (switch `home.continue`), a check of the file before play (`ui_play_checked`), the picture of a video |
+| `ui_library.c`, `ui_library.h` | The Library view (`:library`, the row in the sidebar): Films, Series, Music, the pages of a series and an artist, the folder sheet |
 | `ui_files.c` | The file list: details, list, content, thumbnails, group headings, check boxes, folder states, This PC, Nexus folder tiles and file previews |
 | `ui_nav.c` | Keyboard movement in the sidebar, Home, This PC and the menus |
 | `ui_edges.c` | Panel edges that the user drags |

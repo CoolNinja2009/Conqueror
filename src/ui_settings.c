@@ -15,6 +15,7 @@
 #include "watch.h"
 #include "ui_commands.h"
 #include "ui_continue.h"
+#include "ui_library.h"
 #include "ui_tags.h"
 #include "ui_timeline.h"
 #include "ui_persona.h"
@@ -203,6 +204,10 @@ static void layout(void) {
     CARD() {
         if (toggle(BARE_ID("set_side"), "Sidebar", "Pinned folders, places and drives on the left.", app.sidebar, true))
             app.sidebar = !app.sidebar;
+        divider();
+        if (toggle(BARE_ID("set_side_library"), "Library in the sidebar", "The films, series and music in the folders you choose.",
+                   ui_library_side_on(), true))
+            ui_library_side_set(!ui_library_side_on());
         divider();
         if (toggle(BARE_ID("set_prev"), "Preview pane", "A preview of the selected file on the right (Alt+P).", app.preview, true))
             { app.preview = !app.preview; if (app.preview) app.details = false; }
