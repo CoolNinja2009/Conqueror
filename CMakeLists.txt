@@ -187,6 +187,7 @@ add_library(splorer_core STATIC
     src/rpath.c
     src/remoteview.c
     src/watch.c
+    src/recheck.c
     src/tags.c
     src/media.c
     src/posters.c
@@ -257,6 +258,7 @@ set(conqueror_ui_sources
     src/ui_remote.c
     src/ui_net.c
     src/ui_home.c
+    src/ui_continue.c
     src/ui_context.c
     src/ui_palette.c
     src/ui_commands.c

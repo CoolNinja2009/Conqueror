@@ -64,6 +64,18 @@ The thin bar under a video tile fills to `position / duration`; a completed vide
 | Empty state body | Videos you started and haven't finished appear here. |
 | Empty state button | Show all items |
 
+### Continue watching on Home
+
+| Where it appears | Text |
+| --- | --- |
+| Heading of the block | Continue watching |
+| Button when there is more than one row | Show all / Show less |
+| Below the name | `%d min left`, `%d h left`, `%d h %d min left` |
+| Name of the X button | Remove "%s" from Continue watching |
+| Toast after the removal | Removed "%s" from Continue watching. |
+| Toast when the file is not there | Couldn't find "%s". It may have moved, or its drive isn't connected. |
+| Settings > Layout, group Home | Continue watching: The videos you didn't finish. Private playback hides them. |
+
 ### Watching, clearing and private playback
 
 | Where it appears | Text |

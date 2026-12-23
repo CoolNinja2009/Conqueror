@@ -22,6 +22,7 @@ typedef struct Row {
     bool completed;
     char player[4];             /* "mpv", "vlc" or "" */
     int64_t seq, watched_at, created_at;
+    int64_t hidden;             /* the session at which the user removed it from Home; valid while it is seq */
 } Row;
 
 static struct {
@@ -404,11 +405,94 @@ void watch_clear(const WatchKey *k) {
     plat_unlock(&W.lock);
 }
 
+/* ---- Continue watching on Home ---- */
+
+#define HIDDEN_KEY "watch.hidden"      /* "id:session id:session ...": no session can have the same number again */
+#define HIDDEN_CAP 8192
+
+static bool is_hidden(const Row *r) { return r->hidden && r->hidden == r->seq; }
+
+/* Under the lock. */
+static void hidden_save(void) {
+    char *text = calloc(1, HIDDEN_CAP);
+    if (!text) return;
+    size_t n = 0;
+    for (int i = W.count - 1; i >= 0 && n + 48 < HIDDEN_CAP; i--)   /* the newest rows, when not all of them fit */
+        if (is_hidden(&W.rows[i]))
+            n += (size_t)snprintf(text + n, HIDDEN_CAP - n, "%s%lld:%lld", n ? " " : "", (long long)W.rows[i].id,
+                                  (long long)W.rows[i].hidden);
+    if (n) db_set_text(HIDDEN_KEY, text);
+    else db_unset(HIDDEN_KEY);
+    free(text);
+}
+
+static void hidden_load(void) {
+    char *text = calloc(1, HIDDEN_CAP);
+    if (text && db_get_text(HIDDEN_KEY, text, HIDDEN_CAP)) {
+        for (char *p = text; *p;) {
+            char *end;
+            long long id = strtoll(p, &end, 10), seq = *end == ':' ? strtoll(end + 1, &end, 10) : 0;
+            if (end == p) break;
+            for (int i = 0; seq && i < W.count; i++)
+                if (W.rows[i].id == id) W.rows[i].hidden = seq;
+            for (p = end; *p == ' ';) p++;
+        }
+    }
+    free(text);
+}
+
+bool watch_worth_resuming(const WatchInfo *w) {
+    if (w->completed || w->position_ms <= 0) return false;
+    float f = watch_fraction(w);   /* -1 when the length is not known */
+    return f < 0.95f && (w->position_ms >= 30000 || f >= 0.05f);
+}
+
+int watch_unfinished(WatchItem *out, int max) {
+    int n = 0;
+    plat_lock_shared(&W.lock);
+    for (int i = 0; i < W.count && max > 0; i++) {
+        const Row *r = &W.rows[i];
+        WatchInfo w;
+        info_of(r, &w);
+        if (!r->norm[0] || is_hidden(r) || !watch_worth_resuming(&w)) continue;
+        int at = n;   /* the place in the order of the times */
+        while (at > 0 && out[at - 1].info.watched_at < w.watched_at) at--;
+        if (at >= max) continue;
+        if (n < max) n++;
+        memmove(out + at + 1, out + at, sizeof *out * (size_t)(n - 1 - at));
+        WatchItem *it = &out[at];
+        memset(it, 0, sizeof *it);
+        it->id = r->id;
+        it->info = w;
+        w_from_u8(it->key.path, WATCH_PATH, r->norm, -1);
+        it->key.volume = r->volume;
+        it->key.file_id = r->file_id;
+        it->key.has_id = r->has_id;
+        it->key.size = r->size;
+        it->key.mtime = r->mtime;
+    }
+    plat_unlock_shared(&W.lock);
+    return n;
+}
+
+void watch_hide(int64_t id) {
+    plat_lock(&W.lock);
+    for (int i = 0; i < W.count; i++) {
+        if (W.rows[i].id != id) continue;
+        W.rows[i].hidden = W.rows[i].seq;
+        W.revision++;
+        hidden_save();
+        break;
+    }
+    plat_unlock(&W.lock);
+}
+
 void watch_clear_all(void) {
     plat_lock(&W.lock);
     for (int i = 0; i < W.count; i++) free(W.rows[i].norm);
     W.count = 0;
     W.floor = W.seq;
+    db_unset(HIDDEN_KEY);
     W.revision++;
     rebuild();
     Put *p = calloc(1, sizeof *p);
@@ -512,6 +596,7 @@ void watch_load(void) {
     db_call(load_job, NULL);   /* the writer thread fills the rows; nothing else touches them yet */
     plat_lock(&W.lock);
     rebuild();
+    hidden_load();
     plat_unlock(&W.lock);
 }
 
