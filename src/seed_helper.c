@@ -4,8 +4,8 @@
  *   ConquerorSeeds --state <state folder>                        works until no seed and no job is left
  *   ConquerorSeeds --state <state folder> --count                the exit code is the number of seeds (100: 100 or more, 254: not known)
  *   ConquerorSeeds --state <state folder> --quit                 ends the helper. No program can open a seed until it starts again
- *   ConquerorSeeds --state <state folder> --bring-back <path>    a file, or all seeds in a folder
- *   ConquerorSeeds --state <state folder> --bring-back-all       the exit code is 0 when no seed is left
+ *   ConquerorSeeds --state <state folder> --bring-back <path>    a file, or all seeds in a folder. It stops the shrinks there first
+ *   ConquerorSeeds --state <state folder> --bring-back-all       stops all shrinks first. The exit code is 0 when no seed is left
  *
  * Without --state it uses the state folder of the installed Conqueror. The setup program uses --count, --quit and --bring-back-all. */
 #include <stdlib.h>

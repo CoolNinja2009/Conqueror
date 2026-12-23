@@ -9,6 +9,23 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Seeds: "bring back all" stops the shrinks first
+- Fault: `ConquerorSeeds --bring-back-all` gave 0, and the shrinks that still waited then made new seeds. It read the seeds one time and waited
+  only for its own jobs. With no seed yet, it gave 0 at once, also when shrinks waited. An uninstall could leave seeds without a helper.
+- Changed: `seeds_bring_back` in `src/seedserve.c` first stops the jobs that make seeds (shrink, shrink again, make again, plant), waits for the
+  one that works, and then brings the seeds back. It looks again until no new seed is there. The result is the real number of seeds that are left.
+  New function `seedsdb_jobs_stop` in `src/seeds.c`: a job that waits ends at once, also without a helper.
+- Changed: with a path, only the jobs at the path and below it stop. A packet for a folder above continues, and the command waits for it.
+- Changed: "Bring back all seeds" in the window (`JOB_BACK_ALL`) stops the jobs that came before it. When the helper ends before the last
+  seed is back, this job now waits for the next helper. Before, it could be "done" too early.
+- Changed: the uninstall (`cmake/NSIS.template.in`) calls `--bring-back-all` also when `--count` gives 0, because a shrink can work at that time.
+- Checked: two new tests in `tests/test_seeds.c` failed before the change (5 and 15 checks) and pass after it, also five times each with a
+  full build as load. `tools/test_seeds.py` now shrinks and brings all back at the same time with the real program: 0 faults in two runs. The
+  Release build has no compiler warning. `ctest`: 82 of 84 pass, `clean_run` did not run (no Ravager next to this worktree), and `arc` failed one time in the parallel run.
+  Alone, `arc` passes each time. The changed uninstall macro compiles with NSIS.
+- Open: not tested on Linux (the same code, no Linux on this PC now), and no real uninstall during a shrink. `arc` (`tests/test_arc.c:353`, the
+  replace of an archive) can fail when the computer has much work.
+
 ## 2026-12-23, claude, Milestone 27: Seeds
 - Changed: a file with a second source (a copy, an item of an archive, a download link) becomes a seed. It keeps its name and size, and it takes
   no space. The content comes back when a program opens it. New program `ConquerorSeeds`, new files `src/seed*.c`, `src/ui_seeds*.c`,
