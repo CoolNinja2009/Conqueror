@@ -10,6 +10,7 @@
 
 #include "disks_doc.h"
 #include "util.h"
+#include "words.h"
 #include "plat/plat_time.h"
 
 #define UNIX_FT 116444736000000000ull      /* 1 January 1970 as a file time */
@@ -215,6 +216,11 @@ static void number(Buf *b, const char *k, int64_t v) {
     raw(b, k, t);
 }
 
+CopyClash copy_ask_clash(const CopyAsk *a) {
+    /* two cards have the same names for different pictures */
+    return a->mode == COPY_CARD && !a->clash_chosen ? CLASH_BOTH : a->clash;
+}
+
 char *copy_ask_json(const CopyAsk *a) {
     if (copy_ask_wrong(a, NULL, 0)) return NULL;
     Buf b = { 0 };
@@ -229,7 +235,8 @@ char *copy_ask_json(const CopyAsk *a) {
     member(&b, "mode", copy_mode_word[a->mode]);
     member(&b, "check", copy_check_word[a->mode == COPY_MOVE ? COPY_READ_BACK : a->check]);      /* a source goes only after the full check */
     member(&b, "algorithm", copy_hash_word[a->hash]);
-    member(&b, "conflict", copy_clash_word[a->clash]);
+    /* a mirror and "Only changes" have no choice here: without the member, ConquerorDisk replaces a changed file */
+    if (a->mode != COPY_MIRROR && a->mode != COPY_CHANGES) member(&b, "conflict", copy_clash_word[copy_ask_clash(a)]);
     if (a->hash_file && (a->check != COPY_NONE || a->mode == COPY_MOVE)) raw(&b, "hash_file", "true");
     if (a->fill && a->mode != COPY_MOVE) member(&b, "damaged", "fill");
     if (a->rights) raw(&b, "permissions", "true");
@@ -259,11 +266,63 @@ static int word_at(const char *s, const char *const *v, int n) {
 
 bool copy_id_ok(const char *id) { return id && strlen(id) == 16 && strspn(id, "0123456789abcdef") == 16; }
 
-static char **paths(const JsonNode *a, int *n) {
-    *n = 0;
-    char **v = calloc((size_t)(a ? a->count : 0) + 1, sizeof *v);
-    for (const JsonNode *x = v && a ? a->child : NULL; x; x = x->next) if (json_str(x) && (v[*n] = dup(json_str(x))) != NULL) ++*n;
-    return v;
+/* Adds the texts of `a` to the list. */
+static void paths(char ***v, int *n, const JsonNode *a) {
+    char **more = realloc(*v, (size_t)(*n + (a ? a->count : 0) + 1) * sizeof *more);
+    if (!more) return;
+    *v = more;
+    for (const JsonNode *x = a ? a->child : NULL; x; x = x->next) if (json_str(x) && (more[*n] = dup(json_str(x))) != NULL) ++*n;
+}
+/* Adds masks to a field of the form. */
+static void mask_field(char *out, size_t cap, const JsonNode *a) {
+    for (const JsonNode *x = a ? a->child : NULL; x; x = x->next) {
+        const char *s = json_str(x);
+        size_t n = strlen(out);
+        if (s && n + strlen(s) + 2 <= cap) snprintf(out + n, cap - n, "%s%s", n ? ";" : "", s);
+    }
+}
+static void size_field(char *out, size_t cap, const JsonNode *o, const char *k) {
+    static const struct { uint64_t k; const char *unit; } u[] = { { 1000000000000ull, "TB" }, { 1000000000, "GB" }, { 1000000, "MB" }, { 1000, "KB" } };
+    if (!json_get(o, k)) return;
+    double d = json_get_num(o, k, 0);
+    uint64_t v = d > 0 && d < 9e18 ? (uint64_t)d : 0;
+    for (int i = 0; i < countof(u); i++)
+        if (v >= u[i].k && !(v % u[i].k)) { snprintf(out, cap, "%" PRIu64 " %s", v / u[i].k, u[i].unit); return; }
+    snprintf(out, cap, "%" PRIu64 " b", v);
+}
+static void date_field(char *out, size_t cap, const JsonNode *o, const char *k, bool end) {
+    if (!json_get(o, k)) return;
+    /* the value is the start or the end of a day: noon of that day, so a change of the clock does not move the date */
+    int64_t ms = (int64_t)json_get_num(o, k, 0) + (end ? -43200000 : 43200000);
+    PlatDate d;
+    if (ms > 0 && plat_time_to_local(UNIX_FT + (uint64_t)ms * 10000, &d)) snprintf(out, cap, "%04d-%02d-%02d", d.year, d.month, d.day);
+}
+static bool flag(const JsonNode *o, const char *k) {
+    const JsonNode *v = json_get(o, k);
+    return v && v->type == JSON_TRUE;
+}
+/* The request of a job, as the choices of the form. */
+static void ask_from(CopyAsk *a, const JsonNode *r, CopyMode mode) {
+    copy_ask_init(a);
+    a->mode = mode;
+    int i = word_at(json_get_str(r, "check"), copy_check_word, COPY_CHECKS);
+    if (i >= 0) a->check = (CopyCheck)i;
+    i = word_at(json_get_str(r, "conflict"), copy_clash_word, CLASHES);
+    if (i >= 0) { a->clash = (CopyClash)i; a->clash_chosen = true; }
+    i = word_at(json_get_str(r, "algorithm"), copy_hash_word, HASHES);
+    if (i >= 0) a->hash = (CopyHash)i;
+    a->hash_file = flag(r, "hash_file");
+    a->rights = flag(r, "permissions");
+    a->eject = flag(r, "eject");
+    const char *s = json_get_str(r, "damaged");
+    a->fill = s && !strcmp(s, "fill");
+    mask_field(a->only, sizeof a->only, json_get(r, "include"));
+    mask_field(a->leave, sizeof a->leave, json_get(r, "exclude"));
+    size_field(a->least, sizeof a->least, r, "min_size");
+    size_field(a->most, sizeof a->most, r, "max_size");
+    date_field(a->after, sizeof a->after, r, "after", false);
+    date_field(a->before, sizeof a->before, r, "before", true);
+    if ((s = json_get_str(r, "card_folders")) != NULL) snprintf(a->folders, sizeof a->folders, "%s", s);
 }
 static void job_free(CopyJob *j) {
     for (int i = 0; i < j->sources; i++) free(j->source[i]);
@@ -271,11 +330,27 @@ static void job_free(CopyJob *j) {
     free(j->source);
     free(j->target);
     free(j->to);
+    copy_ask_free(&j->ask);
+}
+
+/* A row with the next part of a long list of the job. */
+static bool list_row(CopyJobs *l, const char *id, const char *name, const JsonNode *values) {
+    for (int i = l->n - 1; id && i >= 0; i--) {
+        CopyJob *j = &l->v[i];
+        if (strcmp(j->id, id)) continue;
+        if (!strcmp(name, "sources")) paths(&j->source, &j->sources, values);
+        else if (!strcmp(name, "include")) mask_field(j->ask.only, sizeof j->ask.only, values);
+        else if (!strcmp(name, "exclude")) mask_field(j->ask.leave, sizeof j->ask.leave, values);
+        else return false;
+        return true;
+    }
+    return false;
 }
 
 bool copy_job_row(CopyJobs *l, const JsonNode *row) {
     static const char *const states[CJ_STATES] = { "planned", "waiting", "running", "paused", "interrupted", "stopped", "done" };
-    const char *id = json_get_str(row, "job"), *s = json_get_str(row, "title");
+    const char *id = json_get_str(row, "job"), *s = json_get_str(row, "title"), *list_name = json_get_str(row, "list");
+    if (list_name) return list_row(l, id, list_name, json_get(row, "values"));
     int st = word_at(json_get_str(row, "state"), states, CJ_STATES), m = word_at(json_get_str(row, "mode"), copy_mode_word, COPY_MODES);
     if (!copy_id_ok(id) || st < 0 || m < 0) return false;
     CopyJob *v = realloc(l->v, (size_t)(l->n + 1) * sizeof *v);
@@ -287,8 +362,9 @@ bool copy_job_row(CopyJobs *l, const JsonNode *row) {
     snprintf(j->title, sizeof j->title, "%.190s", s && *s ? s : "Copy");
     j->state = (CopyState)st;
     j->mode = (CopyMode)m;
-    j->source = paths(json_get(row, "sources"), &j->sources);
-    j->target = paths(json_get(row, "targets"), &j->targets);
+    ask_from(&j->ask, json_get(row, "request"), j->mode);
+    paths(&j->source, &j->sources, json_get(row, "sources"));
+    paths(&j->target, &j->targets, json_get(row, "targets"));
     Buf t = { 0 };
     for (int i = 0; i < j->targets; i++) {
         if (t.n) puts_(&t, ", ");
@@ -331,6 +407,7 @@ bool copy_plan_read(CopyPlan *p, const JsonNode *o) {
     p->same = whole(o, "same");
     p->clashes = whole(o, "conflicts");
     p->deletes = whole(o, "deletes");
+    p->delete_folders = whole(o, "delete_folders");
     p->delete_bytes = whole(o, "delete_bytes");
     p->errors = whole(o, "errors");
     const JsonNode *a = json_get(o, "targets");
@@ -359,9 +436,11 @@ void copy_end_read(CopyEnd *e, const JsonNode *o) {
     e->checked = whole(o, "checked");
     e->bytes = whole(o, "bytes");
     e->skipped = whole(o, "skipped");
+    e->same = whole(o, "same");
     e->failed = whole(o, "failed");
     e->in_use = whole(o, "in_use");
     e->deletes = whole(o, "deletes");
+    e->kept = whole(o, "kept");
     e->seconds = json_get_num(o, "seconds", 0);
 }
 
@@ -376,6 +455,11 @@ static void files(char *out, size_t cap, uint64_t n) {
     disk_number_text(g, sizeof g, n);
     snprintf(out, cap, n == 1 ? "%s file" : "%s files", g);
 }
+static void items(char *out, size_t cap, uint64_t n) {     /* files and folders */
+    char g[32];
+    disk_number_text(g, sizeof g, n);
+    snprintf(out, cap, n == 1 ? "%s item" : "%s items", g);
+}
 
 void copy_plan_text(const CopyPlan *p, CopyMode m, char *out, size_t cap) {
     char n[48], z[32], t[200];
@@ -383,13 +467,17 @@ void copy_plan_text(const CopyPlan *p, CopyMode m, char *out, size_t cap) {
     files(n, sizeof n, p->files);
     fmt_size(z, sizeof z, p->bytes);
     if (p->files) { snprintf(t, sizeof t, m == COPY_MOVE ? "%s to move (%s)." : "%s to copy (%s).", n, z); add(out, cap, t); }
-    else add(out, cap, p->deletes ? "No files to copy." : "Everything is already there.");
+    else add(out, cap, p->deletes || p->delete_folders ? "No files to copy." : "Everything is already there.");
     if (p->same && p->files) { files(n, sizeof n, p->same); snprintf(t, sizeof t, p->same == 1 ? "%s is already there." : "%s are already there.", n); add(out, cap, t); }
     if (p->clashes) { files(n, sizeof n, p->clashes); snprintf(t, sizeof t, p->clashes == 1 ? "%s has the same name as another file there." : "%s have the same name as other files there.", n); add(out, cap, t); }
     if (p->deletes) {
         files(n, sizeof n, p->deletes);
         fmt_size(z, sizeof z, p->delete_bytes);
         snprintf(t, sizeof t, p->deletes == 1 ? "%s (%s) isn't in the source any more." : "%s (%s) aren't in the source any more.", n, z);
+        add(out, cap, t);
+    } else if (p->delete_folders) {
+        disk_number_text(n, sizeof n, p->delete_folders);
+        snprintf(t, sizeof t, p->delete_folders == 1 ? "%s empty folder isn't in the source any more." : "%s empty folders aren't in the source any more.", n);
         add(out, cap, t);
     }
 }
@@ -407,7 +495,7 @@ void copy_job_text(const CopyJob *j, char *out, size_t cap) {
     default: snprintf(out, cap, "%s of %s.", a, b); break;
     }
     if (j->failed) {
-        files(b, sizeof b, j->failed);
+        items(b, sizeof b, j->failed);
         snprintf(t, sizeof t, "%s failed.", b);
         add(out, cap, t);
     }
@@ -422,8 +510,21 @@ void copy_end_text(const CopyEnd *e, CopyMode m, CopyCheck c, char *out, size_t 
         snprintf(t, sizeof t, m == COPY_MOVE ? "%s moved and checked." : all ? "%s copied and checked." : "%s copied.", n);
         add(out, cap, t);
         if (!all && c == COPY_READ_BACK && m != COPY_MOVE) { files(n, sizeof n, e->checked); snprintf(t, sizeof t, "%s checked.", n); add(out, cap, t); }
-    } else if (!e->failed) add(out, cap, "Everything was already there.");
-    if (e->failed) { files(n, sizeof n, e->failed); snprintf(t, sizeof t, "%s failed.", n); add(out, cap, t); }
+    } else if (!e->failed) add(out, cap, !e->skipped ? "No files to copy." : e->skipped == e->same ? "Everything was already there." : "No files copied.");
+    if (e->skipped) { files(n, sizeof n, e->skipped); snprintf(t, sizeof t, "%s skipped.", n); add(out, cap, t); }
+    if (e->failed) { items(n, sizeof n, e->failed); snprintf(t, sizeof t, "%s failed.", n); add(out, cap, t); }
+}
+
+void copy_bin_text(uint64_t binned, uint64_t removed, uint64_t stayed, char *out, size_t cap) {
+    char n[48], t[200];
+    out[0] = 0;
+    if (binned) { items(n, sizeof n, binned); snprintf(t, sizeof t, "%s moved to the " W_BIN ".", n); add(out, cap, t); }
+    if (removed) {
+        items(n, sizeof n, removed);
+        snprintf(t, sizeof t, "%s deleted permanently, because the drive has no " W_BIN ".", n);
+        add(out, cap, t);
+    }
+    if (stayed) { items(n, sizeof n, stayed); snprintf(t, sizeof t, "%s stayed in the mirror.", n); add(out, cap, t); }
 }
 
 void copy_left_text(uint64_t ms, char *out, size_t cap) {
@@ -443,6 +544,7 @@ const char *copy_code_text(const char *code) {
         { "full", "The target is full." },
         { "changed", "This file changed during the copy." },
         { "name", "The target doesn't allow this name." },
+        { "taken", "The target has a file in the place of a folder, or a folder in the place of a file." },
         { "too_large", "This file is too large for the target. FAT32 allows 4 GB at most." },
         { "gone", "This file isn't there any more." },
     };
