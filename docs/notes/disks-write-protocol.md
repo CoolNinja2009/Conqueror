@@ -9,6 +9,11 @@ comparison of its SHA-256, as for `partmove.exe`. The rules of `disks-protocol.m
 `ConquerorDiskWrite` takes no option. It reads one JSON line of at most 4 MiB from its input: the request. More lines on the input are `stop`, `pause` and
 `resume`. The end of the input is a stop. It writes events as JSON lines, as in `disks-protocol.md`: `plan`, `progress`, `warning`, `done`, `stopped`, `error`.
 
+`{"v":1,"do":"identify","path":...}` opens one disk for reading only and answers one event `done` with `serials` (a list), `model`, `size`,
+`sector`, `guid` (null for a blank disk), `style` and `layout`: exactly the values that `expect` compares. No other member is permitted.
+`ConquerorAdmin` compares them with what it read itself, and then uses them in `expect`. `expect.serial` is one of `serials`, or "" when the
+list is empty.
+
 `{"v":1,"do":"plan"|"apply","op":...,"source":{...},"targets":[{...}],"parts":[...],"options":{...},"plan":"<hash>"}`
 
 - `do`: `plan` opens nothing for writing. It gives the event `plan` with `steps`, `checks`, `loses_data`, `parts` (the layout that a run makes), `min` (the smallest target)
@@ -17,9 +22,15 @@ comparison of its SHA-256, as for `partmove.exe`. The rules of `disks-protocol.m
 - `source`: {`path`, `expect`} for a disk, or {`image`} with an image object of `disks-image-protocol.md`. `volumes` is optional: a list of {`number`, `path`}. The content
   of the partition `number` then comes from `path`: a shadow copy, or a file system that the caller locked.
 - `targets`: a list of {`path`, `expect`}. `expect` has `serial`, `model`, `size`, `sector`, `guid`, `style`, and `layout`: the SHA-256 of the table areas of the disk
-  as the caller read them. All members must agree with the open handle.
+  as the caller read them. All members must agree with the open handle. `style` is "blank", "mbr" or "gpt". `guid` is the disk ID of a GPT, the
+  signature of an MBR (8 hex digits), or null. All members are necessary.
+- `layout` is the SHA-256 of these ranges, sorted by offset and without doubles: sector 0, sector 1, the last sector, sector 0 and each EBR of
+  an MBR, both headers and both lists of entries of a GPT. For each range: the offset and the length (8 bytes each, little-endian), then the bytes.
 - `parts`: a list of {`from` (partition number of the source), `start`, `length`}, in bytes of the target. Without `parts` the layout is the one of the
-  source, with an alignment of 1 MiB. `grow`: the number of the partition that gets the rest.
+  source, with an alignment of 1 MiB. `grow`: the number of the partition that gets the rest. `parts` and `grow` do not go together.
+- With more than one target, the smallest target decides the layout, and all targets get the same one. `clone_part`, `restore_part` and `compare`
+  take one target. `clone_part` and `restore_part` take exactly one member of `parts`.
+- `compare` takes `source` as a disk or an image. A partition of the source is compared with the partition of the target that has its number.
 
 | `op` | Work | `options` |
 |---|---|---|
@@ -27,31 +38,56 @@ comparison of its SHA-256, as for `partmove.exe`. The rules of `disks-protocol.m
 | `clone_part` | One partition into a partition or into free space of the target. The rest of the target stays as it is | the same |
 | `restore` | An image of a disk to a disk | the same |
 | `restore_part` | One partition of an image into a partition or into free space | the same |
-| `table_write` | A saved table (`table_save` of the reader) to a disk | `check` |
-| `compare` | Reads the source and the targets, writes nothing | `mode` |
+| `table_write` | A saved table to a disk: `source` is {`table`} (below) | `check` |
+| `compare` | Reads the source and the target, writes nothing | `mode` |
+
+`check` is true when the request does not say otherwise. `mode` is "used" when the request does not say it. `clean` belongs to `mode` "used".
+
+A saved table: {`v`: 1, `sector`, `size` (of the disk that it came from), `areas`: [{`offset`, `data` (hex)}]}. The areas are those of `layout`
+(`write::tables::save` makes it). On a disk of another size, the GPT gets its backup at the new end.
+
+## Events
+
+- `plan`: `op`, `plan`, `can_apply`, `loses_data`, `steps` (`n`, `kind`: "wipe", "copy", "check", "table" or "compare", `partition`, `to`,
+  `length`), `parts` (`from`, `number`, `start`, `length`, `min`), `min`, `checks` (`id`, `status`, `detail`, `fix`). The line stays below 200 KB:
+  a source with more than 256 partitions is refused (check `table`).
+- `done` of an apply: `seconds`, `written` (bytes), `checked`, `bad` ([{`partition`, `offset`, `length`}], offsets on the source disk), `targets`:
+  [{`path`, `written`, `checked`, `parts`}]. `parts`: `from`, `number`, `start`, `length`, `fs` (or null) and `fs_size`: the size that the file
+  system has now. The caller lets it grow to `length`. A target that failed has no `parts`; it has `failed`: {`code`, `message`}.
+- `done` of a `compare`: `same`, `different` (bytes), `ranges` ([{`offset`, `length`}] on the target, at most 1000).
+- `progress`: `phase` ("copy", "check"), `done`, `total`, `rate`, and `target` (the index) in a check.
+- `error`: `code`, `message`, and `check` when a check refused. Codes of this program also: `changed` (the plan is not the same), `read` (a bad
+  block of the source), `verify` (the target gives other data than the source).
+
+The IDs of the checks: `same_disk`, `system_disk`, `twice`, `unique`, `read_only`, `sector`, `table`, `mounted`, `size`, `fs_size`, `fit`,
+`alignment`, `overlap`, `logical` (all can fail), and `same_ids`, `boot` (warnings).
 
 ## Rules
 
 1. The order of a run with a full disk as the target: (a) all checks with the open handles; (b) the lock and the dismount of each volume of the target;
-   (c) the first and the last MiB of the target become zeros, and the system forgets the old layout; (d) the content of the partitions; (e) flush;
-   (f) the check: a read of the target past the cache, block by block, against the hashes from the read of the source; (g) the changed boot sectors and the
-   table, the main header last; (h) flush, a read of the table, and the system reads the layout again. A stop before (g) leaves a disk without
-   a table, never a disk that looks complete.
+   (c) the first and the last MiB of the target and the head of each target partition become zeros, and the system forgets the old layout;
+   (d) the content of the partitions without their held ranges; (e) flush; (f) the check: a read of the target past the cache, block by block,
+   against the hashes from the read of the source; (g) the held ranges (the first 128 KiB of each partition, with the new IDs, and the backup boot
+   sector of NTFS), then the table: both lists and both headers of a GPT, a flush, and sector 0 last; (h) a read of the held ranges and of the
+   table, and the system reads the layout again. A stop before (g) leaves a disk without a table and partitions without a file system, never a
+   disk that looks complete. From (g) on, a stop has no effect.
 2. `clone_part` and `restore_part` write only inside the range of the target partition, and one table entry when the partition is new. The writer has
    a fence: a list of the ranges that the plan permits. A write outside of it is a fault of the program: it does not go to the disk, and the job ends with `engine`.
 3. The program refuses: a target that is the source, the disk of the running system or a disk with its page file; two targets with the same path; a target with an
    identity that is not unique; a disk with a table that it does not understand as the source of `used`; a target sector size that is not the one of the source.
 4. A source is open for reading only. A source partition with a mounted file system needs `volumes` or a lock. Without both, the plan has a check with `fail`.
+   The writer takes the lock itself, with a handle without write access (the plan too, and it ends it at once). Linux has no such lock.
 5. `used` copies the blocks that the file system uses, and all blocks of a partition with an unknown file system. The other blocks of the target stay as they are, or
    become zeros with `clean`.
 6. `delta`: read the block of the target too, and write only when it is different. This is how a stopped clone continues: the source can have changed
    meanwhile, and the result is correct also then. No journal is necessary.
 7. A partition that becomes larger: the file system grows after the clone, with the functions of the system (the caller does this). A partition that becomes smaller: `min`
-   is the limit. For NTFS, the writer moves the clusters behind the new end during the copy, only in the target (`ntfs_fit.rs`). For FAT and exFAT, the last used
-   cluster is the limit. For ext2, ext3 and ext4, `resize2fs` of the caller. Other file systems keep their size.
-8. `new_ids`: a new disk GUID (or MBR signature), new partition GUIDs, and new serial numbers of NTFS, FAT and exFAT volumes. When `start_files` is true, the
-   writer also puts the new values into the BCD store of the clone. Without it, a system disk keeps its values, and the check `same_ids` warns that both
-   disks cannot be connected at the same time.
+   is the limit. For NTFS, the writer moves the clusters behind the new end during the copy, only in the target (`ntfs_fit.rs`). For FAT, the last used
+   cluster and the smallest number of clusters of its type are the limit: the writer changes the number of sectors. exFAT, ext2, ext3 and ext4 and
+   other file systems cannot become smaller than the file system is. A caller that wants a smaller ext file system uses `resize2fs` before the clone.
+8. `new_ids`: a new disk GUID (or MBR signature), new partition GUIDs, and new serial numbers of NTFS, FAT and exFAT volumes. `start_files` (new values in the BCD store of the
+   clone) does not work yet: true gives `unsupported`. Without `new_ids`, the check `same_ids` warns that both disks cannot be connected at the
+   same time. With it, the check `boot` warns that a system disk may not start.
 9. A bad block of the source: `read` ends the job, or with `skip_bad` the block of the target becomes zeros and it is in the list `bad`. The result is then
    not "checked" for this range.
 10. More than one target: one read of the source, one writer for each target. A target that fails leaves the others in work.
@@ -59,5 +95,6 @@ comparison of its SHA-256, as for `partmove.exe`. The rules of `disks-protocol.m
 
 ## Tests without a disk
 
-A build with `CONQUEROR_DEV_TOOLS` accepts a path to a usual file as a disk, with `sector` from the request, only when the program has no administrator
-rights. The tests use a layer over the file that counts, delays, fails or loses writes.
+A build with the cargo feature `devtools` (CMake: only with `CONQUEROR_DEV_TOOLS`) accepts a path to a usual file as a disk, with `sector` from
+the request, only when the program has no administrator rights. The model of such a disk is "file" and its serial number is the file name. The
+tests of the engine use disks in memory that fail, lie or lose writes (`disk/tests/write_common/`).

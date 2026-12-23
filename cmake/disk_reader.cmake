@@ -48,7 +48,7 @@ add_test(NAME disk_reader_hash COMMAND "${CMAKE_COMMAND}" "-DFROM=${reader_out}"
 
 # The tests of the reader: readers of file systems, tables, health, scans. They open no disk.
 add_test(NAME disk_reader
-         COMMAND ${reader_cargo} test --release --locked --quiet
+         COMMAND ${reader_cargo} test --release --locked --quiet --features devtools
                  --manifest-path "${CONQUEROR_DISK_DIR}/Cargo.toml" --target-dir "${CONQUEROR_DISK_TARGET_DIR}")
 set_tests_properties(disk_reader PROPERTIES TIMEOUT 900)
 
