@@ -18,6 +18,7 @@ fn files_below(env: &Env, rel: &str) -> Vec<(String, String)> {
     out.sort();
     out
 }
+#[cfg(windows)]
 fn no_hooks_without_streams() -> Hooks {
     Hooks { volume: Some(std::sync::Arc::new(|_, v| v.streams = false)), ..Default::default() }
 }
@@ -252,6 +253,7 @@ fn forget_keeps_a_job_while_its_source_is_away() {
 }
 
 /// The volume and the folder have short names of 8.3 form here.
+#[cfg(windows)]
 fn short_names(env: &Env) -> bool {
     env.write("probe/A long name.txt", b"x");
     env.exists("probe/ALONGN~1.TXT")

@@ -190,6 +190,13 @@ pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
+/// The mark of the volume of a source: a folder has its own, a file and a link have the one of their folder. None: the system
+/// does not tell it. `seen` keeps the answers, because a selection has many files of one folder.
+pub fn source_volume(path: &Path, folder: bool, seen: &mut std::collections::HashMap<PathBuf, Option<(u64, bool)>>) -> Option<(u64, bool)> {
+    let at = if folder { path } else { path.parent().unwrap_or(path) };
+    *seen.entry(at.to_path_buf()).or_insert_with(|| sys::volume(at).ok().map(|v| (v.serial, v.stable_ids)))
+}
+
 /// The place for a file that must go to `path`. When the name is the short name of another file, the file gets the next free
 /// name. A numbered file with this size and time counts as free: an earlier run can have made it.
 pub fn own_name(path: PathBuf, size: u64, mtime: i64, step: i64) -> Result<PathBuf, Fail> {

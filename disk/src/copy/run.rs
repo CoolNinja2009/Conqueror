@@ -752,16 +752,17 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
 
     // each source must still be what the plan saw: the same drive, and the same file or folder
     let seen = meta["sources"].as_array().cloned().unwrap_or_default();
+    let mut volumes = HashMap::new();
     let other: Vec<bool> = sources
         .iter()
         .map(|s| {
             let Some(mark) = seen.iter().find(|m| m["path"].as_str().and_then(sys::long).as_ref() == Some(s)) else { return false };
             // a source that is not there fails at its read
             let Ok(info) = sys::stat(s) else { return false };
-            let at = if info.kind == Kind::Folder { s.as_path() } else { s.parent().unwrap_or(s) };
-            let Ok(volume) = sys::volume(at) else { return true };
+            let volume = source_volume(s, info.kind == Kind::Folder, &mut volumes);
             let id = (mark["id"][0].as_u64().unwrap_or(0), mark["id"][1].as_u64().unwrap_or(0));
-            mark["serial"].as_u64() != Some(volume.serial) || volume.stable_ids && sys::known_id(id) && sys::known_id(info.id) && id.1 != info.id.1
+            let stable = volume.is_none_or(|v| v.1);
+            mark["serial"].as_u64() != volume.map(|v| v.0) || stable && sys::known_id(id) && sys::known_id(info.id) && id.1 != info.id.1
         })
         .collect();
 

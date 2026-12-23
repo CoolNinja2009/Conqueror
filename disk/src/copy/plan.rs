@@ -649,11 +649,11 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
         }
         // what each source was: a run and a continue work only with the same one
         let mut from = Vec::new();
+        let mut volumes = HashMap::new();
         for &r in &roots {
             let e = &p.entries[r];
             let Some(info) = e.info else { continue };
-            let at = if info.kind == Kind::Folder { e.path.as_path() } else { e.path.parent().unwrap_or(&e.path) };
-            let serial = sys::volume(at).map(|v| v.serial).map_err(|e| fail_of(&e, "read"))?;
+            let serial = source_volume(&e.path, info.kind == Kind::Folder, &mut volumes).map(|v| v.0);
             from.push(json!({"path": sys::show(&e.path), "serial": serial, "id": [info.id.0, info.id.1]}));
         }
         let totals = json!({"files": files, "folders": folders, "bytes": bytes, "deletes": dels + del_folders});
