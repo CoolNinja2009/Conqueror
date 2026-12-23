@@ -1,7 +1,7 @@
 //! One read: its request, its stop and its output.
 use serde_json::{json, Map, Value};
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -63,12 +63,27 @@ pub struct PartRef {
 
 pub type Out = Arc<Mutex<Box<dyn Write + Send>>>;
 
+/// The words of `read_say` for one request.
+#[derive(Debug)]
+pub struct Control {
+    pub paused: AtomicBool,
+    pub first: AtomicBool,
+    /// Bytes for each second from the word `limit`. `u64::MAX`: no word came.
+    pub limit: AtomicU64,
+}
+impl Default for Control {
+    fn default() -> Control {
+        Control { paused: AtomicBool::new(false), first: AtomicBool::new(false), limit: AtomicU64::new(u64::MAX) }
+    }
+}
+
 pub struct Job {
     pub id: i64,
     pub disk: Option<DiskRef>,
     pub part: Option<PartRef>,
     pub args: Map<String, Value>,
     pub stop: Arc<AtomicBool>,
+    pub control: Arc<Control>,
     out: Out,
     said: Mutex<Instant>,
 }
@@ -76,7 +91,7 @@ pub struct Job {
 impl Job {
     pub fn new(id: i64, disk: Option<DiskRef>, part: Option<PartRef>, args: Map<String, Value>, stop: Arc<AtomicBool>, out: Out) -> Job {
         let long_ago = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
-        Job { id, disk, part, args, stop, out, said: Mutex::new(long_ago) }
+        Job { id, disk, part, args, stop, control: Arc::default(), out, said: Mutex::new(long_ago) }
     }
 
     /// Ends the read when the client asked for it. Call it in each loop.

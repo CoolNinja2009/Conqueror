@@ -1,10 +1,13 @@
 # Protocol of the safe copy, version 1
 
 `ConquerorDisk copy --jobs <folder>` copies files with a check of each file (docs/plans/m24-disk-suite.md, group C). It works only through the
-file system, and it never opens a disk. It has the rights of Conqueror, and `ConquerorAdmin.exe` never starts it. The line format, `ready`, `read`,
-`read_stop`, the events and the error codes are those of `disks-read-protocol.md`. `--jobs` is the folder that keeps the jobs
+file system, and it never opens a disk. It has the rights of Conqueror, and `ConquerorAdmin.exe` never starts it. The line format, `ready`,
+`read`, `read_stop`, the events and the error codes are those of `disks-read-protocol.md`. `--jobs` is the folder that keeps the jobs
 (`<state folder>/copies`). One process at a time uses it: a lock file `lock` in the folder is open without sharing. A second process answers
 each request with `busy`.
+
+A request line can be 4 MiB, because a selection of thousands of files is one `sources` list. At most 32 requests run at the same time, and the
+next one gets `busy`. An argument that an operation does not know gives `protocol`.
 
 ## Rules for the safety of files
 
@@ -37,9 +40,9 @@ States of a job: `planned`, `running`, `paused`, `interrupted` (the process ende
 
 | `op` | `args` | `row` | `done` |
 |---|---|---|---|
-| `copy_plan` | the request, below | problems: `problem`, `level` ("error", "warning"), `path`, `text` | `job`, `files`, `folders`, `bytes`, `same`, `conflicts`, `deletes`, `delete_bytes`, `errors`, `targets`: a list of {`path`, `free`, `needs`, `fs`, `disk`, `removable`} |
+| `copy_plan` | the request, below | problems: `problem`, `level` ("error", "warning"), `path`, `text` | `job` (null: the plan can't start), `files`, `folders`, `bytes`, `same`, `conflicts`, `deletes`, `delete_bytes`, `errors`, `targets`: a list of {`path`, `free`, `needs`, `fs`, `disk`, `removable`} |
 | `copy_run` | `job`, `limit` (bytes for each second, 0: none), `retry` (only the items that failed), `shadow` (a list of {`volume`, `path`}) | each failure: `n`, `path`, `target`, `code`, `text`; and at the end of a target: `target`, `failed` | `copied`, `checked`, `bytes`, `skipped`, `failed`, `in_use` (failures because a program uses the file), `deletes`, `seconds` |
-| `copy_jobs` | | `job`, `title`, `mode`, `state`, `sources`, `targets`, `files`, `bytes`, `done_files`, `done_bytes`, `failed`, `deletes`, `made`, `ended` (Unix ms) | `count` |
+| `copy_jobs` | | `job`, `title`, `mode`, `state`, `sources`, `targets`, `files`, `bytes`, `done_files`, `done_bytes`, `failed`, `in_use` (the failed files with the code `in_use`), `deletes`, `made`, `ended` (Unix ms), `eject`, `check`, `hash_file` | `count` |
 | `copy_items` | `job`, `from`, `count` (at most 1000), `show` ("all", "failed", "conflict", "same", "delete") | `n`, `kind` ("file", "folder", "link", "delete"), `path`, `to`, `size`, `time`, `action` ("copy", "replace", "keep_both", "skip", "same", "delete", "link"), `state` ("", "copied", "checked", "failed", "deleted"), `code`, `hash` | `total` |
 | `copy_deleted` | `job`, `items`: a list of {`n`, `ok`, `text`} | | `count`. Conqueror tells which files of a mirror went to the Recycle Bin |
 | `copy_report` | `job`, `format` ("html", "csv", "text"), `file` | | `file`. It never replaces a file |
@@ -47,11 +50,25 @@ States of a job: `planned`, `running`, `paused`, `interrupted` (the process ende
 | `hash_make` | `folder`, `file`, `algorithm` | `path`, `code`, `text` for each failure | `files`, `bytes`, `failed` |
 | `hash_check` | `file`, `folder` (default: the folder of the file) | `path`, `state` ("different", "missing", "failed", "new"), `text` | `same`, `different`, `missing`, `failed`, `new`, `bytes` |
 
+- `copy_jobs`: a job that runs in this process has the state "running", "waiting" or "paused".
+- `copy_items` gives one row for each item, also with more than one target. `state` is "failed" when one target failed, and "checked" when each
+  target that gets the file has a checked copy. `action` and `to` are those of the first target that gets the file. `time` is Unix ms.
 - `progress` of a run: `phase` ("waiting", "copy", "check", "paused"), `done`, `total` (bytes; the check counts as bytes too), `rate`, and also `files`,
   `file` (the path that is in work), `left_ms` (0: not known), `limited`: the target that is the slowest one, or null.
 - `{"v":1,"id":7,"req":"read_say","word":"pause"}` talks to a running `copy_run`. Words: `pause`, `resume`, `first` (put a waiting job at the front),
   `limit` with a member `value`.
 - `read_stop` stops a run after the block in work. The job is `stopped`, and a later `copy_run` continues it.
+
+## Problems of a plan
+
+- A problem that stops the whole plan is an `error` row, and `done.job` is null. Nothing stays in the jobs folder. These are: an overlap of source
+  and target, a target that is not there and can't be made, not enough space on one of the targets, and no readable source. For not enough space
+  the user removes the target or picks fewer files.
+- A problem of single files is an `error` row too: too large for the target, a name that the target does not permit, a file that can't be read.
+  These files get the `action` "skip" with their `code`, `errors` counts them, and `job` is there: the others can go. A run counts them as failed.
+- A name that is not valid Unicode (a lone surrogate on Windows, other bytes on Linux) can't go through JSON without a change. Such an item fails
+  with the code `name`, and the path in the row shows U+FFFD.
+- At most 200 problem rows come. Then one row with `problem` "more" tells the count of the others.
 
 ## The request of a plan
 
@@ -64,7 +81,7 @@ States of a job: `planned`, `running`, `paused`, `interrupted` (the process ende
 | `check` | `none`, `write` (hash of the source only), `read_back` | `read_back` |
 | `algorithm` | `sha256`, `sha1`, `md5`, `xxh64` | `sha256` |
 | `hash_file` | true: write `<title>.<algorithm>` in each target | false |
-| `conflict` | `skip`, `replace`, `newer`, `different`, `keep_both` | `skip` |
+| `conflict` | `skip`, `replace`, `newer`, `different`, `keep_both` | `skip`; `replace` for `changes` and `mirror` |
 | `damaged` | `skip` (no target file), `fill` (the parts that can't be read are zeros, and the name gets " (damaged)") | `skip` |
 | `permissions` | true: owner and access rights too | false |
 | `include`, `exclude` | lists of masks (`*.jpg`, `cache/`) | |
@@ -72,6 +89,16 @@ States of a job: `planned`, `running`, `paused`, `interrupted` (the process ende
 | `card_folders` | a pattern with `{yyyy}`, `{mm}`, `{dd}`, `{camera}` | `{yyyy}-{mm}-{dd}` |
 | `eject` | kept for Conqueror | false |
 
+- A file of the target with the same size and time as the source is `same`, and nothing writes it. Only `replace` in the modes `copy` and `move`
+  writes it again. A move keeps the source of a `same` item, because no check compared the two.
+- `keep_both` gives the new file the first free name "name (2)". A name with the same size and time is `same`, so a second run makes no third file.
+- Two sources that would write one name of a target: the second one gets " (2)". Folders with one name come together.
+- A conflict rule never replaces a folder or a link, and never replaces a file with a folder or a link. Only `keep_both` gives such an item another name.
+- Masks of `include` and `exclude` compare without case on every system. A mask that ends with `/` is for folders and leaves out the whole tree.
+  A mask with a `/` inside is for the path relative to the source, and others are for the name. `include` applies to files only (links too).
+  With `include`, sizes or dates, a folder without one wanted file does not come.
+- A mirror lists no delete when one of the sources is missing, or below a folder that can't be read. A folder of the target that holds something
+  that the filters leave out is not listed as one item: each of its other files is listed by itself.
 - A source folder `D:\Photos` goes to `<target>\Photos`. A mirror looks for deletes only below that folder. The root of a drive goes to `<target>\Drive D`.
 - `card`: the date is the date of the picture or video in the file (EXIF, TIFF, MP4 and MOV), or else the time of the file. The folders of the card
   (DCIM) go away. Two different files with one name: the second one gets " (2)". The same file, a second time, is `same`.
@@ -87,6 +114,15 @@ States of a job: `planned`, `running`, `paused`, `interrupted` (the process ende
 5. Rename. Then write the log line.
 
 - Sparse files stay sparse where the target can do it. Files that are hard links of one file inside the job stay hard links.
+- A move on one volume to one target is a rename of each file. It changes no byte, so the file is `checked` without a hash (with `hash_file`
+  the hash is made before the rename). Other moves copy, check, and then remove the source.
+- Before a move removes a source, it gives the source the name `.cq-<job>-<n>.moved` and examines each target again. When a target is the source
+  itself under another path (a share of the same folder, for example), the name comes back. A continued job reads each target again and compares
+  the hash before it removes a source.
+- A move keeps the source when the target can't keep its alternate data streams or extended attributes. The mark of a download
+  (`Zone.Identifier`) alone does not keep it.
+- A file that was filled after a read error has a name of its own, replaces nothing, and counts as failed. A move keeps the source. A continue
+  without `retry` does not read it again.
 - A link and a junction are copied as links. A link that the system does not permit is a failure with its reason.
 - Continue: a part file of the job is compared with the source from its start. The copy goes on at the first difference, so no part has
   to be believed.

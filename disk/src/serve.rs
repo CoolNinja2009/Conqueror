@@ -1,4 +1,4 @@
-//! The loop of `ConquerorDisk serve`: one JSON request in each line, one thread for each read.
+//! The loop of `ConquerorDisk serve` and `ConquerorDisk copy`: one JSON request in each line, one thread for each read.
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
@@ -6,16 +6,32 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::job::{send, DiskRef, Fail, Job, Out, PartRef};
+use crate::job::{send, Control, DiskRef, Fail, Job, Out, PartRef};
 
 const LINE: u64 = 65536;
 const MOST: usize = 8;
 
-type Run = fn(&Job) -> Result<Value, Fail>;
+/// The function of one operation.
+pub type Run = Box<dyn FnOnce(&Job) -> Result<Value, Fail> + Send>;
+
+/// Gives the function of an operation by its name.
+pub type Find = Box<dyn Fn(&str) -> Option<Run>>;
+
+/// What a program of this loop can do.
+pub struct Program {
+    /// The operation with this name, or None.
+    pub find: Find,
+    /// The longest request line.
+    pub line: u64,
+    /// The most requests in work at the same time.
+    pub most: usize,
+    /// `read_say` talks to a request in work.
+    pub say: bool,
+}
 
 /// Each operation of the protocol.
 fn operation(name: &str) -> Option<Run> {
-    Some(match name {
+    let run: fn(&Job) -> Result<Value, Fail> = match name {
         "facts" => crate::facts::run,
         "identify" => crate::ident::run,
         "table" => crate::table::run,
@@ -32,7 +48,8 @@ fn operation(name: &str) -> Option<Run> {
         "check" => crate::check::run,
         "events" => crate::events::run,
         _ => return None,
-    })
+    };
+    Some(Box::new(run))
 }
 
 pub fn run(images: bool) -> ExitCode {
@@ -42,17 +59,23 @@ pub fn run(images: bool) -> ExitCode {
 
 /// Reads requests until the end of the input. All reads stop before it returns.
 pub fn serve(input: impl Read, out: Out, images: bool) {
+    run_loop(input, out, images, &Program { find: Box::new(operation), line: LINE, most: MOST, say: false });
+}
+
+/// The loop for the operations of `program`.
+pub fn run_loop(input: impl Read, out: Out, images: bool, program: &Program) {
     send(&out, &json!({"event": "ready", "v": 1, "engine": concat!("ConquerorDisk ", env!("CARGO_PKG_VERSION"))}));
-    let running: Arc<Mutex<HashMap<i64, Arc<AtomicBool>>>> = Arc::default();
+    type Running = HashMap<i64, (Arc<AtomicBool>, Arc<Control>)>;
+    let running: Arc<Mutex<Running>> = Arc::default();
     let mut threads: Vec<std::thread::JoinHandle<()>> = Vec::new();
     let mut input = BufReader::new(input);
     loop {
         let mut line = Vec::new();
-        match input.by_ref().take(LINE).read_until(b'\n', &mut line) {
+        match input.by_ref().take(program.line).read_until(b'\n', &mut line) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
-        if line.last() != Some(&b'\n') && line.len() as u64 == LINE {
+        if line.last() != Some(&b'\n') && line.len() as u64 == program.line {
             error(&out, 0, &Fail::protocol("The request is too long."));
             break;
         }
@@ -63,25 +86,39 @@ pub fn serve(input: impl Read, out: Out, images: bool) {
             continue;
         }
         threads.retain(|t| !t.is_finished());
-        let (id, request) = match parse(&line, images) {
+        let (id, request) = match parse(&line, images, program) {
             Ok(r) => r,
             Err((id, e)) => {
                 error(&out, id, &e);
                 continue;
             }
         };
-        let Some((run, disk, part, args)) = request else {
-            if let Some(stop) = running.lock().unwrap().get(&id) {
-                stop.store(true, Ordering::Relaxed);
+        let (run, disk, part, args) = match request {
+            Request::Run(r) => r,
+            Request::Stop => {
+                if let Some((stop, _)) = running.lock().unwrap().get(&id) {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                continue;
             }
-            continue;
+            Request::Say(word, value) => {
+                if let Some((_, c)) = running.lock().unwrap().get(&id) {
+                    match word.as_str() {
+                        "pause" => c.paused.store(true, Ordering::Relaxed),
+                        "resume" => c.paused.store(false, Ordering::Relaxed),
+                        "first" => c.first.store(true, Ordering::Relaxed),
+                        _ => c.limit.store(value, Ordering::Relaxed),
+                    }
+                }
+                continue;
+            }
         };
         let stop = Arc::new(AtomicBool::new(false));
         {
-            let mut r = running.lock().unwrap();
+            let r = running.lock().unwrap();
             let refuse = if r.contains_key(&id) {
                 Some(Fail::protocol("A read with this id is in work."))
-            } else if r.len() >= MOST {
+            } else if r.len() >= program.most {
                 Some(Fail::new("busy", "Too many reads are in work."))
             } else {
                 None
@@ -91,9 +128,9 @@ pub fn serve(input: impl Read, out: Out, images: bool) {
                 error(&out, id, &e);
                 continue;
             }
-            r.insert(id, stop.clone());
         }
-        let job = Job::new(id, disk, part, args, stop, out.clone());
+        let job = Job::new(id, disk, part, args, stop.clone(), out.clone());
+        running.lock().unwrap().insert(id, (stop, job.control.clone()));
         let (running, out) = (running.clone(), out.clone());
         threads.push(std::thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&job)))
@@ -106,7 +143,7 @@ pub fn serve(input: impl Read, out: Out, images: bool) {
             }
         }));
     }
-    for stop in running.lock().unwrap().values() {
+    for (stop, _) in running.lock().unwrap().values() {
         stop.store(true, Ordering::Relaxed);
     }
     for t in threads {
@@ -122,10 +159,16 @@ fn error(out: &Out, id: i64, e: &Fail) {
     send(out, &json!({"event": "error", "id": id, "code": e.code, "message": text}));
 }
 
-type Request = (Run, Option<DiskRef>, Option<PartRef>, Map<String, Value>);
+type Work = (Run, Option<DiskRef>, Option<PartRef>, Map<String, Value>);
 
-/// None: a `read_stop`.
-fn parse(line: &[u8], images: bool) -> Result<(i64, Option<Request>), (i64, Fail)> {
+enum Request {
+    Run(Work),
+    Stop,
+    /// A word of `read_say` and its value.
+    Say(String, u64),
+}
+
+fn parse(line: &[u8], images: bool, program: &Program) -> Result<(i64, Request), (i64, Fail)> {
     let bad = |id: i64, t: &str| (id, Fail::protocol(t));
     let v: Value = serde_json::from_slice(line).map_err(|_| bad(0, "The request is not JSON."))?;
     let o = v.as_object().ok_or_else(|| bad(0, "The request is not an object."))?;
@@ -133,15 +176,25 @@ fn parse(line: &[u8], images: bool) -> Result<(i64, Option<Request>), (i64, Fail
     if o.get("v").and_then(Value::as_i64) != Some(1) {
         return Err(bad(id, "The version is not 1."));
     }
-    if let Some(k) = o.keys().find(|k| !["v", "id", "req", "op", "disk", "part", "args"].contains(&k.as_str())) {
+    let say = program.say && o.get("req").and_then(Value::as_str) == Some("read_say");
+    let extra: &[&str] = if say { &["word", "value"] } else { &[] };
+    if let Some(k) = o.keys().find(|k| !["v", "id", "req", "op", "disk", "part", "args"].contains(&k.as_str()) && !extra.contains(&k.as_str())) {
         return Err((id, Fail::protocol(format!("Unknown member: {k}."))));
     }
     match o.get("req").and_then(Value::as_str) {
-        Some("read_stop") => return Ok((id, None)),
+        Some("read_stop") => return Ok((id, Request::Stop)),
         Some("read") => {}
+        Some("read_say") if say => {
+            let word = o.get("word").and_then(Value::as_str).filter(|w| ["pause", "resume", "first", "limit"].contains(w)).ok_or_else(|| bad(id, "Unknown word."))?;
+            let value = o.get("value").and_then(Value::as_u64);
+            if word == "limit" && value.is_none() {
+                return Err(bad(id, "The limit is not a whole number."));
+            }
+            return Ok((id, Request::Say(word.into(), value.unwrap_or(0))));
+        }
         _ => return Err(bad(id, "Unknown request.")),
     }
-    let run = o.get("op").and_then(Value::as_str).and_then(operation).ok_or_else(|| bad(id, "Unknown operation."))?;
+    let run = o.get("op").and_then(Value::as_str).and_then(|n| (program.find)(n)).ok_or_else(|| bad(id, "Unknown operation."))?;
     let disk = match o.get("disk") {
         None | Some(Value::Null) => None,
         Some(Value::Object(d)) => Some(disk_ref(d, images).ok_or_else(|| bad(id, "The disk of the request is not valid."))?),
@@ -162,7 +215,7 @@ fn parse(line: &[u8], images: bool) -> Result<(i64, Option<Request>), (i64, Fail
         Some(Value::Object(a)) => a.clone(),
         _ => return Err(bad(id, "The arguments are not an object.")),
     };
-    Ok((id, Some((run, disk, part, args))))
+    Ok((id, Request::Run((run, disk, part, args))))
 }
 
 fn disk_ref(d: &Map<String, Value>, images: bool) -> Option<DiskRef> {

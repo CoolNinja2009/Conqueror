@@ -21,3 +21,12 @@ fn differs(size: (u64, u64), serial: bool, model: bool) -> Result<(), crate::job
     };
     Err(crate::job::Fail::new("identity", format!("This is not the disk of the request: the {what} is different.")))
 }
+
+/// The calls of the copy engine.
+pub mod copy_types;
+#[cfg(windows)]
+#[path = "win_copy.rs"]
+pub mod copy;
+#[cfg(target_os = "linux")]
+#[path = "linux_copy.rs"]
+pub mod copy;
