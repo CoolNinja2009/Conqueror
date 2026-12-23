@@ -68,3 +68,21 @@ have no `id`. The `stop` request has the `id` of its job.
 3. The disk of the running system is locked for each `op` except `label`, `backup`, `allocate` and the source of `clone`.
 4. When the session ends during a job, stop at a safe place. Never kill the engine during a step with one write.
 5. No request contains a command line or the path of a program.
+6. When two disks have the same serial number, size, model and GUID, refuse each `op` that writes to one of them (`identity`).
+
+## Windows
+
+`src/plat/win/disks_admin.c` is the engine side in `ConquerorAdmin.exe`.
+
+- `ops` in `ready` has only what works: without `partmove.exe` there is no `allocate`, `backup` and `restore`, without `ssdclone.exe` no `clone`.
+- One job works at a time on the PC. An `apply` during the job of another window gets `busy`.
+- The `error` of `status` is null for a job in work, `interrupted` for a job that can continue, or `unreadable` for a damaged journal.
+- A new `plan` ends the dry run of the plan before it. That one gets `busy`.
+- A `stop` during an operation with one write (for example a format) has no effect. The last event is then `done`.
+- `clone` erases the target first, also when it has partitions. A stop after that leaves an empty target, and `resumable` is false.
+- A `resume` on a disk with a new number changes only the number in the journal. The GUID of the disk must be the one of the journal.
+- MBR and blank disks, names and letters do not use the engine. All other work is a run of `partmove.exe` or `ssdclone.exe`.
+
+Tests without rights: `CONQUEROR_DISKS_PLAIN=1` starts the helper without a prompt, `CONQUEROR_DISKS_ADMIN` names the helper,
+`CONQUEROR_DISKS_DIR` has the journal and `CONQUEROR_DISKS_FIXTURE` is a JSON file with disks. An elevated helper ignores the last two.
+Real writes: `tools/test_disks.ps1`.

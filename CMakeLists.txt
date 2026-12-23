@@ -629,6 +629,17 @@ if(WIN32)
     target_link_libraries(test_plat_disks PRIVATE cfgmgr32 wbemuuid ole32 oleaut32 uuid propsys shell32 advapi32)
     add_test(NAME plat_disks COMMAND test_plat_disks)
 endif()
+# The elevated side of the disk manager. tests/disks_engine_stub.c is a program in the place of partmove.exe and ssdclone.exe.
+if(WIN32)
+    add_executable(disks_engine_stub tests/disks_engine_stub.c)
+    target_compile_options(disks_engine_stub PRIVATE ${SPLORER_WARNINGS})
+    add_executable(test_disks_admin tests/test_disks_admin.c)
+    target_compile_options(test_disks_admin PRIVATE ${SPLORER_WARNINGS})
+    target_link_libraries(test_disks_admin PRIVATE splorer_core)
+    add_dependencies(test_disks_admin disks_engine_stub ConquerorAdmin)
+    add_test(NAME disks_admin COMMAND test_disks_admin)
+    set_tests_properties(disks_admin PROPERTIES TIMEOUT 300)
+endif()
 add_executable(dialog_host tests/dialog_host.c)   # the native app of tools/test_dialogs.ps1
 target_link_libraries(dialog_host PRIVATE ole32 shell32 comdlg32 uuid)
 target_compile_definitions(dialog_host PRIVATE UNICODE _UNICODE)
@@ -662,6 +673,9 @@ add_dependencies(test_clean_run clean_stub ConquerorAdmin)
 if(TARGET Ravager)
     add_dependencies(test_clean_run Ravager)
 endif()
+
+# The disk engines partmove.exe and ssdclone.exe (Rust, disk-manage with our patches) for the disk manager.
+include(cmake/disks.cmake)
 
 # tests/disks_stub.c is a program in the place of the disk engine for test_disks_job: it writes to no disk. While
 # src/plat/ has no plat_disks_session, the test has its own (tests/disks_fake.c).
