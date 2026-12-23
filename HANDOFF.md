@@ -9,6 +9,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 23: the merge of the disk manager into `master`
+- Changed: the branch `disk-manager` is in `master`. The owner approved the merge. It is not pushed. The entries below this one tell the work.
+- Checked: Windows, after the merge of the newest `master`: 91 of 91 tests passed. The Linux result is in the next line.
+- Checked: Linux VM: the build is correct and 83 of 85 tests passed. `edfixture` has no fixture there, and `clean_run` does not run there (as before).
+- Open: a real hard disk, a clone from a USB stick, a pulled cable and a power loss have no test. The label "Experimental" stays. See TASKS.md.
+- Open: "coming later" in scene 9 of `promo/launch/scenes.js` can go. The video needs a new render after that.
+- Next: Milestone 24, `docs/plans/m24-disk-suite.md`.
+
 ## 2026-12-23, claude, Milestone 23: the Windows disk manager, its reviews and the first test with rights (branch `disk-manager`)
 - Changed: the Disks view (`src/ui_disks.c`), the session with `ConquerorAdmin.exe` (`src/plat/win/disks*.c`), the engines `partmove.exe` and
   `ssdclone.exe` with 23 patches (`cmake/patches/disk-manage/`), and `tools/test_disks.ps1`. Two safety reviews gave corrections and tests.
