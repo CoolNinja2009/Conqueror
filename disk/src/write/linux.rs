@@ -6,7 +6,7 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::dev::{Facts, Mount, Sys, WriteDev};
 use crate::dev::{read_exact_at, Aligned, Dev};
@@ -101,6 +101,10 @@ struct Disk {
     file: File,
     size: u64,
     sector: u32,
+    /// The name in /sys/block when other partitions of the disk can stay mounted.
+    shared: Option<String>,
+    /// The partitions of a shared disk that `lock` holds.
+    held: Mutex<Vec<File>>,
 }
 impl WriteDev for Disk {
     fn size(&self) -> u64 {
@@ -134,17 +138,33 @@ impl WriteDev for Disk {
         }
         Ok(())
     }
-    fn lock(&self, _: &[(u64, u64)]) -> Result<(), Fail> {
+    fn lock(&self, ranges: &[(u64, u64)]) -> Result<(), Fail> {
         // O_EXCL holds the disk: the open fails when a file system on it is mounted
+        let Some(name) = &self.shared else { return Ok(()) };
+        for (part, start, length) in partitions(name) {
+            if !ranges.iter().any(|r| r.0 < start.saturating_add(length) && start < r.0.saturating_add(r.1)) {
+                continue;
+            }
+            let file = flags(&format!("/dev/{part}"), false, libc::O_EXCL | libc::O_NOFOLLOW).map_err(|e| Fail::new("locked", format!("/dev/{part} is in use: {e}")))?;
+            self.held.lock().unwrap().push(file);
+        }
         Ok(())
     }
     fn forget(&self) -> Result<(), Fail> {
         self.reread()
     }
     fn reread(&self) -> Result<(), Fail> {
+        for f in self.held.lock().unwrap().drain(..) {
+            // the partition has its own cache, with the old bytes
+            // SAFETY: the call has no argument.
+            unsafe { libc::ioctl(f.as_raw_fd(), BLKFLSBUF as _) };
+        }
         // SAFETY: the call has no argument.
         if unsafe { libc::ioctl(self.file.as_raw_fd(), BLKRRPART as _) } != 0 {
-            return Err(Fail::new("io", format!("Linux didn't read the table again: {}", io::Error::last_os_error())));
+            let e = io::Error::last_os_error();
+            // places and sizes are the same as before. udev reads the new names and types when the disk closes
+            let busy = self.shared.is_some() && e.raw_os_error() == Some(libc::EBUSY);
+            return Err(Fail::new(if busy { "busy" } else { "io" }, format!("Linux didn't read the table again: {e}")));
         }
         Ok(())
     }
@@ -192,6 +212,7 @@ impl Sys for Linux {
         let parts = partitions(name);
         let mine: BTreeSet<&str> = parts.iter().map(|p| p.0.as_str()).chain([name]).collect();
         let mut used = BTreeSet::new();
+        let mut system = Vec::new();
         let root = fs::metadata("/")?.dev();
         let root = fs::canonicalize(format!("/sys/dev/block/{}:{}", libc::major(root), libc::minor(root))).ok();
         let root = root.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
@@ -200,10 +221,14 @@ impl Sys for Linux {
             let mut all = BTreeSet::new();
             under(&class, &mut all);
             for hit in all.iter().filter(|d| mine.contains(d.as_str())) {
-                facts.system |= of_the_system(&point);
+                if of_the_system(&point) {
+                    system.push(parts.iter().find(|p| &p.0 == hit).map_or((0, facts.size), |p| (p.1, p.2)));
+                }
                 used.insert(hit.clone());
             }
         }
+        facts.system = !system.is_empty();
+        facts.system_parts = Some(system);
         // a partition that another device holds is in use too
         for (part, ..) in &parts {
             if fs::read_dir(format!("/sys/class/block/{part}/holders")).is_ok_and(|mut h| h.next().is_some()) {
@@ -238,7 +263,14 @@ impl Sys for Linux {
             _ => e.into(),
         })?;
         let size = ioctl_size(&file)?;
-        Ok(Box::new(Disk { file, size, sector }))
+        Ok(Box::new(Disk { file, size, sector, shared: None, held: Mutex::new(Vec::new()) }))
+    }
+
+    fn open_shared(&self, path: &str, sector: u32) -> Result<Box<dyn WriteDev>, Fail> {
+        let name = disk_name(path)?.to_string();
+        let file = flags(path, true, libc::O_DIRECT | libc::O_NOFOLLOW)?;
+        let size = ioctl_size(&file)?;
+        Ok(Box::new(Disk { file, size, sector, shared: Some(name), held: Mutex::new(Vec::new()) }))
     }
 
     fn open_volume(&self, path: &str, sector: u32) -> Result<Arc<dyn Dev>, Fail> {

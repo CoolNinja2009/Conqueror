@@ -139,7 +139,7 @@ impl Plan {
     }
 }
 
-fn identity(d: &DiskReq) -> Value {
+pub(super) fn identity(d: &DiskReq) -> Value {
     let e = &d.expect;
     json!([d.path, e.serial, e.model, e.size, e.sector, e.guid, e.style, e.layout, d.volumes])
 }
@@ -161,7 +161,7 @@ fn differs(what: &str) -> Fail {
 }
 
 /// Compares what the caller saw with the disk that opens now. All members must agree.
-fn prove(sys: &dyn Sys, d: &DiskReq) -> Result<(Facts, Arc<dyn Dev>), Fail> {
+pub(super) fn prove(sys: &dyn Sys, d: &DiskReq) -> Result<(Facts, Arc<dyn Dev>), Fail> {
     let f = sys.facts(&d.path)?;
     let e = &d.expect;
     if f.size != e.size {
@@ -193,7 +193,7 @@ fn prove(sys: &dyn Sys, d: &DiskReq) -> Result<(Facts, Arc<dyn Dev>), Fail> {
 }
 
 /// Why the writer does not understand this table well enough to copy it.
-fn not_understood(dev: &dyn Dev, t: &table::Table) -> Option<String> {
+pub(super) fn not_understood(dev: &dyn Dev, t: &table::Table) -> Option<String> {
     let sector = u64::from(dev.sector());
     let sectors = dev.size() / sector;
     let mut ranges: Vec<(u64, u64)> = Vec::new();
@@ -847,7 +847,7 @@ pub fn make(sys: &dyn Sys, req: &Request) -> Result<Plan, Fail> {
         Op::ClonePart | Op::RestorePart => one_part(sys, req, &from, &targets[0].2, &mut plan)?,
         Op::Compare => compare(sys, req, &from, &targets[0].2, &mut plan)?,
         Op::TableWrite => saved_table(&from, &mut plan)?,
-        Op::Identify => return Err(Fail::protocol("identify has no plan.")),
+        Op::Identify | Op::Change => return Err(Fail::protocol("This operation has no plan here.")),
     }
     if writes && req.op != Op::TableWrite {
         if !req.new_ids && matches!(req.op, Op::Clone | Op::Restore) && from.table.style != Style::None {

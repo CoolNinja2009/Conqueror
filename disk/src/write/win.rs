@@ -266,12 +266,17 @@ impl Sys for Windows {
         if !i.serial.is_empty() {
             facts.serials.push(i.serial.clone());
         }
+        let mut used = Vec::new();
         for v in &all {
             for e in v.extents.iter().filter(|e| e.0 == n) {
                 facts.mounted.push(Mount { start: e.1, length: e.2, name: v.name.clone() });
-                facts.system |= of_the_system(v, &drive);
+                if of_the_system(v, &drive) {
+                    used.push((e.1, e.2));
+                }
             }
         }
+        facts.system = !used.is_empty();
+        facts.system_parts = Some(used);
         facts.read_only = ioctl(&h, IOCTL_DISK_IS_WRITABLE, &[], &mut []).is_err_and(|e| e.raw_os_error() == Some(19));
         facts.twin = (0..MOST_DISKS)
             .filter(|other| *other != n)

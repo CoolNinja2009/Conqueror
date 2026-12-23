@@ -15,6 +15,8 @@ pub enum Op {
     Compare,
     /// `do` "identify": the values of `expect` for one disk. Only the path of the request is set.
     Identify,
+    /// An operation without a source: `Request::change` tells which one.
+    Change,
 }
 impl Op {
     pub fn name(self) -> &'static str {
@@ -26,6 +28,7 @@ impl Op {
             Op::TableWrite => "table_write",
             Op::Compare => "compare",
             Op::Identify => "identify",
+            Op::Change => "change",
         }
     }
     /// The job puts one partition somewhere and keeps the rest of the target.
@@ -85,6 +88,7 @@ pub struct Request {
     pub delta: bool,
     pub skip_bad: bool,
     pub plan: String,
+    pub change: Option<super::change::Change>,
 }
 
 impl Request {
@@ -97,30 +101,30 @@ impl Request {
     }
 }
 
-fn object<'a>(v: &'a Value, what: &str, known: &[&str]) -> Result<&'a Map<String, Value>, Fail> {
+pub(super) fn object<'a>(v: &'a Value, what: &str, known: &[&str]) -> Result<&'a Map<String, Value>, Fail> {
     let o = v.as_object().ok_or_else(|| Fail::protocol(format!("{what} is not an object.")))?;
     match o.keys().find(|k| !known.contains(&k.as_str())) {
         Some(k) => Err(Fail::protocol(format!("Unknown member of {what}: {k}."))),
         None => Ok(o),
     }
 }
-fn text(v: &Value, what: &str) -> Result<String, Fail> {
+pub(super) fn text(v: &Value, what: &str) -> Result<String, Fail> {
     v.as_str().filter(|s| !s.contains('\0')).map(str::to_string).ok_or_else(|| Fail::protocol(format!("{what} is not a text.")))
 }
-fn number(v: &Value, what: &str) -> Result<u64, Fail> {
+pub(super) fn number(v: &Value, what: &str) -> Result<u64, Fail> {
     v.as_u64().ok_or_else(|| Fail::protocol(format!("{what} is not a whole number.")))
 }
-fn flag(o: &Map<String, Value>, key: &str, default: bool) -> Result<bool, Fail> {
+pub(super) fn flag(o: &Map<String, Value>, key: &str, default: bool) -> Result<bool, Fail> {
     match o.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(v) => v.as_bool().ok_or_else(|| Fail::protocol(format!("{key} is not true or false."))),
     }
 }
-fn list<'a>(v: &'a Value, what: &str, most: usize) -> Result<&'a [Value], Fail> {
+pub(super) fn list<'a>(v: &'a Value, what: &str, most: usize) -> Result<&'a [Value], Fail> {
     v.as_array().filter(|a| a.len() <= most).map(Vec::as_slice).ok_or_else(|| Fail::protocol(format!("{what} is not a list.")))
 }
 
-fn disk(v: &Value, source: bool) -> Result<DiskReq, Fail> {
+pub(super) fn disk(v: &Value, source: bool) -> Result<DiskReq, Fail> {
     let known: &[&str] = if source { &["path", "expect", "volumes"] } else { &["path", "expect"] };
     let o = object(v, "disk", known)?;
     let e = object(&v["expect"], "expect", &["serial", "model", "size", "sector", "guid", "style", "layout"])?;
@@ -167,7 +171,11 @@ pub fn parse(line: &str) -> Result<Request, Fail> {
             delta: false,
             skip_bad: false,
             plan: String::new(),
+            change: None,
         });
+    }
+    if let Some(r) = super::change::parse(&v)? {
+        return Ok(r);
     }
     let o = object(&v, "the request", &["v", "do", "op", "source", "targets", "parts", "grow", "options", "plan"])?;
     if v["v"] != 1 {
@@ -231,6 +239,7 @@ pub fn parse(line: &str) -> Result<Request, Fail> {
         delta: flag(options, "delta", false)?,
         skip_bad: flag(options, "skip_bad", false)?,
         plan: o.get("plan").map_or(Ok(String::new()), |p| text(p, "plan"))?,
+        change: None,
     };
     let wrong = if request.targets.is_empty() {
         Some("The request has no target.")
