@@ -352,6 +352,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `disk_write.c`, `disk_write.h` | The model of a clone, a restore and a comparison: targets, the layout with new sizes, the request, the plan, the end (`tests/test_disk_write.c`) |
 | `ui_clone.c` | The sheet of a clone (disk or partition), a restore and a comparison: Choose, Snapshot, Plan, Confirm, Run, End, and its card. The clone of the running Windows disk is in `ui_disks.c` |
 | `plat/win/disks_shadow.c` | In `ConquerorAdmin.exe`: shadow copies, so a copy can read files that programs have open |
+| `plat/plat_care.h`, `plat/win/care.c`, `plat/win/pack.c`, `plat/linux/care.c` | Care without rights: the kind of a disk, the weekly optimization, the space that Windows keeps, and the compression of a folder with the WOF driver and a check of each file (`tests/test_compress.c`) |
 | `disks_doc.c`, `disks_doc.h` | `DiskDoc`: facts and tables from the answers, and their text, HTML and JSON (`tests/test_disks_doc.c`) |
 | `disks_hist.c`, `disks_hist.h` | The history of the disks in SQLite, what changed, what became worse, the life of an SSD (`tests/test_disks_hist.c`) |
 | `disk/src/` | `ConquerorDisk` (Rust): `serve.rs` and `job.rs` (the protocol), `dev.rs`, `ident.rs` and `sys/` (disks and images), `fs/`, `map.rs` and `boot.rs` (file systems), `table.rs`, `smart/`, `scan.rs`, `speed.rs`, `facts.rs`, `check.rs`, `events.rs`. `copy/` is the copy engine (`ConquerorDisk copy`), which works only through the file system. Tests: `disk/tests/` |

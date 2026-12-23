@@ -53,7 +53,8 @@ static void fx_remove_tree(const wchar_t *dir) {
             if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
             wchar_t p[MAX_PATH * 2];
             _snwprintf(p, MAX_PATH * 2, L"%ls" FX_SEP L"%ls", dir, fd.cFileName);
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) fx_remove_tree(p);
+            if ((fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) RemoveDirectoryW(p);   /* a junction: never its target */
+            else if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) fx_remove_tree(p);
             else { SetFileAttributesW(p, FILE_ATTRIBUTE_NORMAL); DeleteFileW(p); }
         } while (FindNextFileW(f, &fd));
         FindClose(f);
