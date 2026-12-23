@@ -404,6 +404,12 @@ function Test-Style($t, [string]$style) {
     Test-That 'it has its file system and name, and no letter' ($v.FileSystem -eq 'exFAT' -and $v.FileSystemLabel -eq 'Second' -and -not $v.DriveLetter)
     [void](Test-Op 'label' $t 'label' $two[0] @{ label = 'Name 2' })
     Test-That 'the name is new' ((Get-Vol $two[0]).FileSystemLabel -eq 'Name 2')
+    if ($style -eq 'gpt') {                                      # an MBR disk without a serial number gets no format
+        [void](Test-Op 'format without a letter' $t 'format' $two[0] ([ordered]@{ fs = 'exFAT'; label = 'Name 3'; full = $false }))
+        $two = @(Get-Data $t | Where-Object { $_.Offset -eq $at })
+        $v = Get-Vol $two[0]
+        Test-That 'it has the new name, and still no letter' ($v.FileSystem -eq 'exFAT' -and $v.FileSystemLabel -eq 'Name 3' -and -not $v.DriveLetter)
+    }
     $letter = Get-FreeLetter
     if (-not (Test-Op 'letter' $t 'letter' $two[0] @{ letter = $letter })) { return }
     # without this letter on our partition, "${letter}:\" can be a disk of the user
