@@ -68,7 +68,8 @@ they are not in its `ops`. `disk_can` in `src/disks.c` has all rules of the tabl
 - `folders` has names only. A name with a backslash, `..`, a `$` at the start or `System Volume Information` gives `protocol`.
 - The helper examines each folder before the plan and before the apply. The folder must be there, on the correct volume, and not a link.
 - `stage` must be empty. The engine marks it, moves the files into it, and removes it at the end.
-- `accept_loss` lets the engine leave out what FAT32 cannot hold, for example a file of 4 GB or more. Without it, such a file stops the plan.
+- `accept_loss` lets the engine leave out what FAT32 cannot hold: permissions, streams, links, encrypted files, and files and folders with a name or a path that FAT32
+  does not permit. Those files go away. Without it, each of them stops the plan. A file of 4 GB or more stops the plan always.
 - The `plan` of a job with files also has `files` and `bytes`. A step of the kind `files` moves files. The kind `move` moves a partition.
 - The other new kinds of a step are `create`, `resize`, `stage`, `restore` and `convert`. The number 0 is a partition that is not there yet.
 - `convert` to MBR removes the reserved partition of Microsoft, because MBR has none. The plan shows it as a step `delete`.

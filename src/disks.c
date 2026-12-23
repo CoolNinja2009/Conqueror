@@ -93,6 +93,22 @@ bool disk_folder_ok(const char *s) {
     return !eq_ci(s, "System Volume Information") && !eq_ci(s, "Recovery");
 }
 
+bool disk_root_folder(const char *mount, const char *path, char *name, int cap) {
+    if (!mount || !path || !mount[0] || mount[1] != ':' || (mount[2] && (mount[2] != 0x5C || mount[3]))) return false;      /* a partition in a folder has no root of its own here */
+    if (ascii_lower((unsigned char)path[0]) != ascii_lower((unsigned char)mount[0]) || path[1] != ':' || path[2] != 0x5C || !disk_folder_ok(path + 3)) return false;
+    size_t n = strlen(path + 3);
+    if (cap <= 0 || n >= (size_t)cap) return false;
+    memcpy(name, path + 3, n + 1);
+    return true;
+}
+
+/* ---- the kinds of the work ---- */
+
+bool disk_op_counts_steps(DiskOp op) {
+    return op == DISK_OP_ALLOCATE || op == DISK_OP_SPLIT || op == DISK_OP_MERGE || op == DISK_OP_CLUSTER || op == DISK_OP_CONVERT_FS;
+}
+bool disk_op_continues(DiskOp op) { return disk_op_counts_steps(op) || op == DISK_OP_MOVE || op == DISK_OP_RESUME; }
+
 /* ---- copies ----------------------------------------------------------------------------------------------------- */
 
 DiskInfo *disk_info_copy(const DiskInfo *d) {

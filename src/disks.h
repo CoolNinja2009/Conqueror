@@ -83,6 +83,9 @@ char *disk_ref_json(const DiskInfo *d);                       /* the `disk` obje
 bool disk_label_ok(const char *fs, const char *label);         /* the length and the characters that this file system permits */
 bool disk_fs_fits(const char *fs, uint64_t size);              /* for example FAT32: 32 MB to 2 TB */
 bool disk_cluster_ok(const char *fs, uint64_t size, uint32_t sector, uint32_t cluster);   /* cluster 0: always */
+bool disk_op_continues(DiskOp op);                             /* a stop leaves a journal, and the job goes on later */
+bool disk_op_counts_steps(DiskOp op);                          /* its journal counts steps, not bytes */
+bool disk_root_folder(const char *mount, const char *path, char *name, int cap);     /* path is a folder in the root of the drive "D:" that a split can move */
 bool disk_folder_ok(const char *name);                         /* a folder that a split can move: a name in the root, not one of Windows */
 int disk_filesystems(const char **out, int max);               /* that this system can make; the usual one first */
 void disk_size_text(uint64_t bytes, char *out, int cap);       /* "1.8 TB", as in the file list */

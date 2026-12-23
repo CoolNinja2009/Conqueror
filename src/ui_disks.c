@@ -358,12 +358,12 @@ static const DiskInfo *left_disk(void) {
     for (int i = 0; U.list && i < U.list->count; i++) if (is_left(&U.list->disks[i])) return &U.list->disks[i];
     return NULL;
 }
-/* "3 of 8 steps" or "96 GB of 420 GB": a job of More space counts steps, and a move counts bytes. */
+/* "3 of 8 steps" or "96 GB of 420 GB": a move counts bytes, the other jobs count steps. */
 static void left_amount(char *out, size_t cap) {
     char a[32], b[32];
     out[0] = 0;
     if (U.left.unreadable || !U.left.total) return;
-    if (U.left.op == DISK_OP_ALLOCATE) { snprintf(out, cap, "%d of %d steps", (int)U.left.done, (int)U.left.total); return; }
+    if (disk_op_counts_steps(U.left.op)) { snprintf(out, cap, "%d of %d steps", (int)U.left.done, (int)U.left.total); return; }
     size_text(U.left.done, a, sizeof a);
     size_text(U.left.total, b, sizeof b);
     snprintf(out, cap, "%s of %s", a, b);
@@ -1014,7 +1014,12 @@ static void roots_done(bool changed) {
 
 static void step_text(const DiskStep *s, char *out, size_t cap);
 static void plain_step(char *out, size_t cap);
-static void loss_text(char *out, size_t cap) { dk_loss_text(loss_disk(), S.op == DISK_OP_CLONE || S.op == DISK_OP_SETUP ? NULL : part_of(S.part), out, cap); }
+static void loss_text(char *out, size_t cap) {
+    char name[400] = "";
+    if (S.op != DISK_OP_CONVERT_FS) { dk_loss_text(loss_disk(), S.op == DISK_OP_CLONE || S.op == DISK_OP_SETUP ? NULL : part_of(S.part), out, cap); return; }
+    if (part_of(S.part)) part_name(part_of(S.part), name, sizeof name);
+    snprintf(out, cap, "What FAT32 can't keep on %s will be deleted: links, encrypted files, and files and folders with a name that FAT32 doesn't permit. There is no undo.", name);
+}
 
 static const char *op_glyph_title(char *out, size_t cap, uint32_t *glyph);
 
@@ -1418,9 +1423,9 @@ static void folder_add(const DiskPartInfo *p) {
     if (sample()) snprintf(path, sizeof path, "%c:%c%s", p->mount[0], PLAT_SEPC, S.n_folders ? "Old projects" : "Photos");
     else if (!shell_pick_folder(NULL, w, ADDR_MAX)) return;
     else u8_from_w(path, sizeof path, w, -1);
-    const char *own = path + 3;
+    char own[sizeof S.folders[0]];
     S.error[0] = 0;
-    if (!p || (path[0] | 32) != (p->mount[0] | 32) || path[1] != ':' || strlen(path) < 4 || strchr(own, PLAT_SEPC) || !disk_folder_ok(own)) {
+    if (!p || !disk_root_folder(p->mount, path, own, sizeof own)) {
         snprintf(S.error, sizeof S.error, "Choose a folder directly on this drive, not inside another folder.");
         return;
     }
@@ -1536,8 +1541,9 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
         para(line, L.text);
         if (!strcmp(S.fs, "FAT32")) {
             stage_field();
-            dk_check(BARE_ID("dk_lose"), "Leave out what FAT32 can't keep: permissions, links and hidden streams", &S.accept_loss);
-            para("Files above 4 GB don't fit on FAT32.", L.muted);
+            dk_check(BARE_ID("dk_lose"), "Leave out what FAT32 can't keep", &S.accept_loss);
+            para("This deletes links, encrypted files, and files and folders with a name that FAT32 doesn't permit. It also removes permissions and hidden streams.", L.muted);
+            para("A file of 4 GB or more stops the change.", L.muted);
         } else label("Windows does this. It can't go back without another drive.");
         break;
     case DISK_OP_REPAIR:
@@ -1875,8 +1881,9 @@ static bool experimental(DiskOp op) {
 static bool by_windows(void) { return S.op == DISK_OP_REPAIR || S.op == DISK_OP_CONVERT || (S.op == DISK_OP_CONVERT_FS && !strcmp(S.fs, "NTFS")); }
 static bool can_stop(void) { return experimental(S.op) && !by_windows(); }   /* the other changes are one write, or a program of Windows does them */
 static const char *stop_text(void) {
-    if (S.op == DISK_OP_ALLOCATE || S.op == DISK_OP_RESUME || S.v.resumable) return "Stop waits for a safe place. You can continue later.";
-    if (S.op == DISK_OP_CLUSTER || S.op == DISK_OP_CONVERT_FS) return can_stop() ? "Keep the folder with the files until the end. You can continue later." : "This can take a while and can't stop halfway.";
+    bool stage = S.op == DISK_OP_CLUSTER || S.op == DISK_OP_CONVERT_FS;
+    if (S.v.resumable || (disk_op_continues(S.op) && !stage)) return "Stop waits for a safe place. You can continue later.";
+    if (stage) return can_stop() ? "Keep the folder with the files until the end. You can continue later." : "This can take a while and can't stop halfway.";
     if (S.op == DISK_OP_REPAIR) return "This can take a while and can't stop halfway.";
     if (S.op == DISK_OP_CLONE) return "If you stop, the new disk isn't complete.";
     if (S.op == DISK_OP_RESTORE) return "If you stop, the partition isn't complete.";
@@ -2058,7 +2065,7 @@ void dk_tank(float f, const char *title, const char *line, const char *left) {
 
 /* The question when the window closes during a job. */
 static void ask_sheet(void) {
-    bool resume = S.v.resumable || S.op == DISK_OP_ALLOCATE || S.op == DISK_OP_RESUME, stop = can_stop();
+    bool stop = can_stop(), resume = S.v.resumable || (stop && disk_op_continues(S.op));
     SHEET("dk_ask", "A disk job is running", 480) {
         text("A disk job is running", 17, L.text, true);
         para(resume ? "Conqueror can stop it at a safe place and continue later." : stop ? stop_text() : "It can't stop halfway. Conqueror closes when it finishes.", L.text);
