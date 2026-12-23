@@ -387,6 +387,16 @@ CREATE TABLE smart_folders (
 - **smart_folders.folder**: the folder that the search starts in. `''` is all the search folders, as on Home.
 - **smart_folders.query**: the search text, with the terms of `src/query.h` (for example `tag:work ext:pdf`).
 
+### `photo_cache` (migration 17)
+
+The rating, the dimensions and the date of photos, videos and songs (`src/photo.c`). It is a disposable cache: Clear thumbnails
+empties it, and the oldest rows go when there are more than 60,000. Migration 16 belongs to the table of repositories.
+
+- **volume, file_id**: the key. A file that gets a new ID is read again.
+- **file_size, mtime_utc**: a row is correct only while both are the same as those of the file.
+- **stars, width, height, taken_utc**: 0 when the file has no value. The width and the height are after the EXIF orientation.
+- **read_at**: the time of the read. A new start loads the rows from it.
+
 ---
 
 ## Scope note: other SQLite tables in `PRODUCT_SPEC.md`

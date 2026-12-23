@@ -895,6 +895,16 @@ sessions. The Open and Save dialogs of other apps are not in it (owner). Before 
 - [ ] `[claude]` **Linux on real hardware.** A real desktop (GNOME, KDE), a real graphics card with VAAPI, two PCs in one network,
   a phone, KDE Wallet and Orca. No test of the run covers these.
 
+### Milestone 23: Photo and media columns
+
+Owner request, 2026-12-23, for people who make photos and videos. The plan is `docs/plans/m23-photo-columns.md`.
+
+- [x] `[claude]` **Columns and rating.** Rating, Dimensions and Date taken in Details with Sort and Group by, stars in the
+  right-click menu and on thumbnails, `:rate`, and `rating:` in search and in the folder filter.
+- [ ] `[claude]` **Checks with real files.** RAW photos of real cameras (CR2, CR3, NEF, ARW, DNG), HEIC, a file that is only in the
+  cloud, and the Linux build.
+- [ ] `[claude]` **Thumbnails of photos on their side.** The thumbnail and the preview pane do not use the EXIF orientation.
+
 ### Milestone 22: Instant files
 
 Owner request, 2026-12-22: a copy whose files are ready to use at once, on Windows and other systems. The plan is

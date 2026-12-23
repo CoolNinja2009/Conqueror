@@ -244,6 +244,7 @@ its own.
 | `date:today`, `yesterday`, `week`, `month`, `year`, `2026-12-04`, ranges | Date |
 | `folder:`, `file:` | Kind of item |
 | `tag:work`, `label:red` | Tags and colour labels |
+| `rating:5`, `rating:>=3`, `rating:1..2`, `rating:none`, `rating:` | The star rating of a photo or a song (`rating:` is any rating) |
 | `regex:^img_\d+` | Regular expression |
 
 Regular expressions support `.`, `[]`, `\d`, `\w`, `\s`, `*`, `+`, `?`, anchors and `|`. They do not support
