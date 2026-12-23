@@ -9,6 +9,24 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Liquid: the address field in Clean and the other full views
+- Cause: in Liquid, only `ui_header` draws the address field, gives it the focus and ends the edit. `ui_main` returned before
+  that call when a full view had the place of the folder. The edit then stayed on without a field, and the empty list of
+  suggestions stayed on the screen. In the Editor, Alt+D or F4 and then text changed the document.
+- Decision: Ctrl+L, Alt+D and F4 show the address field above each full view, and the view stays below it. This is the same
+  for Clean, the Recycle Bin, Previous versions, Compare, Duplicates, the Editor, the Video editor and Downloads. Downloads
+  does not close at the start of an edit now, also in Normal. In a document, Ctrl+L still selects the line (a key of the text editor).
+- Changed: `ui_address_strip` (`src/ui_chrome.c`) and `full_view` and `folder_panel` (`src/ui_panels.c`). `ui_main` finds the
+  view again after the field, because Enter can close the view or show another one.
+- Also: Clean, the Recycle Bin, Previous versions, Compare, Duplicates and the Tree now hide the view that covers them when a
+  command opens them. Before, `:view tree` in the Editor or the Recycle Bin ran, but its result stayed behind that view
+  (also in Normal).
+- Checked: the Release build without warnings. `check_plat`, `check_text`, `clean`, `cleanmap`, `clean_run` and `treecache` pass.
+  Captures before and after in Liquid of all eight views: the field, and `:view tree` with Enter. Also Esc, a click outside, a
+  folder path, Nexus, Compact, light, and the main cases in Normal. No clean was started.
+- Open: no capture of the Video editor with a video, of a split view, or on Linux. A command that changes only the folder
+  behind a full view (for example a sort) does not hide that view.
+
 ## 2026-12-23, claude, Git timeline: no marks over Clean and the other full views
 - Cause: only `ui_timeline_strip` counts the frames of the timeline. `ui_main` returns before that call when another view has
   the place of the folder. The count then stayed the same, and `ui_timeline_overlay` drew the marks again at the old position.

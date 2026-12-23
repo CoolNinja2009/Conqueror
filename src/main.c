@@ -340,7 +340,6 @@ void app_reopen_tab(void) {
 }
 
 void app_begin_edit(void) {
-    if (ui_download_shown()) ui_download_show(false);   /* the Downloads tab has no address bar: the folder shows */
     Tab *t = active_tab();
     app.addr_workdir[0] = 0;
     if (t && tab_searching(t)) {

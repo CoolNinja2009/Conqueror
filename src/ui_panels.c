@@ -439,18 +439,9 @@ static void panes(void) {
     }
 }
 
-void ui_main(void) {
-    if (close_second) {
-        close_second = false;
-        app_split(false);
-    }
-    Tab *t = active_tab();
+/* The folder with its header, or the Tree. */
+static void folder_panel(Tab *t) {
     if (!t) return;
-    frame_no++;
-    if (ui_coder_shown()) { ui_coder_workspace(); return; }   /* the Editor tab, in place of the folder */
-    if (ui_vedit_shown()) { ui_vedit_workspace(); return; }   /* the Video editor tab, in place of the folder */
-    if (ui_download_shown()) { ui_download_workspace(); return; }   /* the Downloads tab, in place of the folder */
-    if (ui_tools_shown() && !ui_tools_map_shown()) { ui_tools_view(); return; }   /* a tool of the tab (compare, duplicates) */
     bool in_tree = ui_tools_map_shown();
     bool split = app.split && app.pane2 && !in_tree;
     if (!L.liquid) {
@@ -502,6 +493,34 @@ void ui_main(void) {
             panel.h -= 26;
         }
         dock(t, panel);
+    }
+}
+
+/* The view that has the place of the folder and its header, or NULL. The Tree keeps the header. */
+static void (*full_view(void))(void) {
+    if (ui_coder_shown()) return ui_coder_workspace;         /* the Editor tab */
+    if (ui_vedit_shown()) return ui_vedit_workspace;         /* the Video editor tab */
+    if (ui_download_shown()) return ui_download_workspace;   /* the Downloads tab */
+    if (ui_tools_shown() && !ui_tools_map_shown()) return ui_tools_view;   /* a tool of the tab (Clean, compare, duplicates) */
+    return NULL;
+}
+
+void ui_main(void) {
+    if (close_second) {
+        close_second = false;
+        app_split(false);
+    }
+    Tab *t = active_tab();
+    if (!t) return;
+    frame_no++;
+    void (*view)(void) = full_view();
+    if (!view) { folder_panel(t); return; }
+    if (!L.liquid) { view(); return; }   /* Normal has the address field in its tool bar */
+    bare_column(.id = BARE_ID("full_view"), .width = BARE_GROW, .height = BARE_GROW, .gap = L.compact ? 2.0f : 6.0f) {
+        ui_address_strip();   /* only while the address is edited; Enter can close the view or show another one */
+        view = full_view();
+        if (view) view();
+        else folder_panel(active_tab());
     }
 }
 

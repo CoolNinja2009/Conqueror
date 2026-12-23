@@ -199,6 +199,10 @@ static void close_view(void) {
     S.tab = 0;
 }
 
+void ui_safety_close(void) {
+    if (S.view != V_NONE) close_view();
+}
+
 bool ui_safety_shown(void) {
     Tab *t = active_tab();
     return S.view != V_NONE && t && t->uid == S.tab;
@@ -217,6 +221,7 @@ static void load(void) {
 
 static void open_view(Tab *t, View v, const wchar_t *path) {
     close_view();
+    app_show_files();   /* the Editor, the Video editor or Downloads would hide the view */
     S.view = v;
     S.tab = t->uid;
     S.nav = t->nav;

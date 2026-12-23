@@ -356,6 +356,13 @@ static void run_map_mode(bool force_rescan) {
 
 static void run_map(void) { run_map_mode(true); }
 
+/* A tool that the user opens comes to the front: each other full view would hide it. */
+static void to_front(void) {
+    app_show_files();
+    ui_safety_close();
+    ui_clean_close();
+}
+
 bool ui_tools_compare(Tab *t, const wchar_t *left, const wchar_t *right) {
     if (!plat_path_cmp(left, right)) { app_toast("Select two different folders."); return false; }
     uint32_t la = plat_attrs(left), ra = plat_attrs(right);
@@ -364,6 +371,7 @@ bool ui_tools_compare(Tab *t, const wchar_t *left, const wchar_t *right) {
         return false;
     }
     if (!open_tool(t, TOOL_COMPARE)) return false;
+    to_front();
     set_str(&T.left, left);
     set_str(&T.right, right);
     T.mode = CMP_UPDATE_RIGHT;
@@ -373,6 +381,7 @@ bool ui_tools_compare(Tab *t, const wchar_t *left, const wchar_t *right) {
 
 bool ui_tools_dupes(Tab *t, const wchar_t *root) {
     if (!open_tool(t, TOOL_DUPES)) return false;
+    to_front();
     set_str(&T.root, root);
     run_dupes();
     return true;
@@ -398,7 +407,9 @@ static bool open_map_internal(Tab *t, const wchar_t *root, bool from_view) {
 
 bool ui_tools_map(Tab *t, const wchar_t *root) {
     bool from_view = t && t->mode == VIEW_TREE && !t->tree_bypass && t->path && root && !plat_path_cmp(t->path, root);
-    return open_map_internal(t, root, from_view);
+    if (!open_map_internal(t, root, from_view)) return false;
+    to_front();
+    return true;
 }
 
 /* ---- compare results ----------------------------------------------------------------------------------------- */
