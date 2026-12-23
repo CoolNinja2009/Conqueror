@@ -1401,11 +1401,16 @@ TEST(revision) {
     fresh();
     plat_disks_revision();
     plat_sleep(300);
-    uint32_t a = plat_disks_revision();
-    signal_job(BD "sdb", 0.5, true);               /* a job is not a change of the disks */
-    lx_dbus.connection_flush(S_bus);
-    plat_sleep(300);
-    CHECK(plat_disks_revision() == a);
+    uint32_t a = 0;
+    bool same = false;
+    for (int i = 0; i < 10 && !same; i++) {        /* a job is not a change of the disks, but a mount of another test at this moment is one */
+        a = plat_disks_revision();
+        signal_job(BD "sdb", 0.5, true);
+        lx_dbus.connection_flush(S_bus);
+        plat_sleep(300);
+        same = plat_disks_revision() == a;
+    }
+    CHECK(same);
     const char *path = BD "sdz";
     LxIter it, l;
     LxMsg *m = new_signal(UD_PATH, "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved");
