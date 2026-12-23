@@ -155,6 +155,7 @@ endif()
 if(WIN32)
     target_link_libraries(conqueror_plat PUBLIC shlwapi shell32 ole32 oleaut32 uuid advapi32 bcrypt windowscodecs gdi32
         user32 comctl32 uxtheme dwmapi propsys cldapi)
+    target_link_libraries(conqueror_plat PUBLIC cfgmgr32 wbemuuid)   # the reads of the disk manager (win/disks.c)
 else()
     include(cmake/linux_plat.cmake)       # the libraries of the platform layer
 endif()
@@ -617,6 +618,14 @@ foreach(name instant addr cliargs fs names search roots ops transfer rename arcp
     target_link_libraries(test_${name} PRIVATE splorer_core)
     add_test(NAME ${name} COMMAND test_${name})
 endforeach()
+# The reads of the disk manager. The test includes src/plat/win/disks.c, so it needs no other code of Conqueror.
+if(WIN32)
+    add_executable(test_plat_disks tests/test_plat_disks.c)
+    target_compile_options(test_plat_disks PRIVATE ${SPLORER_WARNINGS})
+    target_include_directories(test_plat_disks PRIVATE src/plat)
+    target_link_libraries(test_plat_disks PRIVATE cfgmgr32 wbemuuid ole32 oleaut32 uuid propsys shell32 advapi32)
+    add_test(NAME plat_disks COMMAND test_plat_disks)
+endif()
 add_executable(dialog_host tests/dialog_host.c)   # the native app of tools/test_dialogs.ps1
 target_link_libraries(dialog_host PRIVATE ole32 shell32 comdlg32 uuid)
 target_compile_definitions(dialog_host PRIVATE UNICODE _UNICODE)
