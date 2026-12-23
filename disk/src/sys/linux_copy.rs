@@ -414,6 +414,10 @@ pub fn always_moves(fs: &str) -> bool {
     matches!(fs, "btrfs" | "zfs" | "bcachefs" | "f2fs" | "nilfs2" | "overlay" | "jffs2" | "ubifs") || fs.starts_with("fuse.")
 }
 
+/// Linux files have no data streams.
+pub fn stream_path(p: &Path, _: &OsStr) -> PathBuf {
+    p.to_path_buf()
+}
 pub fn no_compression(_: &Path) -> io::Result<()> {
     Ok(())
 }

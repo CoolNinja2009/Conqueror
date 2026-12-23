@@ -319,11 +319,12 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
     let id = crate::image::hex(&raw);
     let ticket = Ticket::new(copier, &format!("wipe-{id}"))?;
     let mut meter = Meter::new(job, 0);
-    meter.phase = "fill";
+    meter.phase = "waiting";
     let mut out = json!({"root": sys::show(&root), "method": method, "system": system});
     if !ticket.wait(vec![volume.disk.clone()], job, &mut meter) {
         return Err(Fail::stopped());
     }
+    meter.phase = "fill";
     let folder = real.join(folder_name(&id));
     let mut room = Room { folder: folder.clone(), volume: &volume, fake: copier.hooks.room.map(|r| r.0), used: 0, written: 0, limit, files: 0, small: 0 };
     // `free` of the system needs a folder that exists

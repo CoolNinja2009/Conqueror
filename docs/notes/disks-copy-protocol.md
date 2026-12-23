@@ -63,6 +63,45 @@ States of a job: `planned`, `running`, `paused`, `interrupted` (the process ende
   `limit` with a member `value`.
 - `read_stop` stops a run after the block in work. The job is `stopped`, and a later `copy_run` continues it.
 
+## Overwrite of files and free space
+
+These operations change files on purpose. The rules 1 to 5 above are for copies. They make no job for `copy_jobs`. `read_stop` stops them, and `read_say` with `pause`
+and `resume` works. The code is in `wipe_files.rs` and `wipe_free.rs`, and the tests are in `disk/tests/wipe.rs`.
+
+| `op` | `args` | `row` | `done` |
+|---|---|---|---|
+| `wipe_plan` | `paths` (a list), `method` ("zeros", "random"), `passes` (1 to 7), `links` ("skip", "all"), `delete_anyway` | `path`, `problem`, and `text` or (refused) `why` | `plan`, `can_run`, `files`, `folders`, `links`, `bytes`, `delete_only`, `skipped`, `refused`, `hard_links`, `not_in_place`, `errors`, `method`, `passes` |
+| `wipe_files` | the same, and `plan` | `path`, `problem` (a code), `text`, `partial` | `result`, `files`, `folders`, `links`, `delete_only`, `skipped`, `folders_left`, `errors`, `written`, `method`, `passes`, `seconds` |
+| `wipe_free` | `root`, `method`, `limit` (the most bytes, for tests) | | `result`, `root`, `method`, `system`, `written`, `files`, `small`, `free` (before), `left`, `limited`, `removed`, `folder`, `failed`, `seconds` |
+
+Defaults: `method` "zeros", `passes` 1, `links` "skip", `delete_anyway` false. `result` is "complete", "stopped" or "not_complete".
+
+`wipe_plan` and `wipe_files`:
+
+1. The plan only reads. `wipe_files` makes the plan again, and another value gives `changed`. It also examines the ID, the size and the time of each file after the open.
+2. `problem` "refused" stops all of the work, and `wipe_files` gives the error `refused`. `why` is "root" (the root of a drive or of another volume) or "system": the Windows folder, Program
+   Files and all in them, a user profile, the application data folders, the jobs folder, the folder of the program, and each folder that contains one of these. Linux has its own list. A path through
+   a junction or a short name is compared as the real path.
+3. A link or a junction in the list or in a folder goes. Its target stays.
+4. "hard_link": the file has names outside of the list. With "skip" the file stays. With "all" the data goes, and the other names stay as empty files.
+5. "not_in_place": the new data would go to another place of the disk. This is for compressed (also `compact /exe`), sparse, encrypted (EFS), deduplicated and cloud files, seeds, and all files on
+   ReFS, btrfs, ZFS, bcachefs and F2FS. The file stays, or it is only deleted with `delete_anyway` (`delete_only`).
+6. For each file: the passes with a flush after each one, also over its data streams and to the end of the last cluster, then the size 0, a flush, a random name, and the delete.
+7. After a write error or a stop the file stays. `partial` tells that a part of its data is overwritten.
+8. A row is for one problem, at most 1000 for each kind. The counts are complete. `progress` has the phases "scan", "waiting", "wipe" and "paused".
+
+The program can't reach old copies of the data: shadow copies, File History, the NTFS journal, and moved blocks of an SSD. The text for the user must tell it.
+
+`wipe_free`:
+
+1. It writes files into the folder `Conqueror wipe of free space <id>` in `root`, and removes them at the end, also after a stop or a failure. When it can't, `removed` is false and `folder` has the path.
+2. A record `wipe-<id>.json` in the jobs folder exists before the folder. After a crash, the first operation of the next start removes the folder. It removes only files with its own names, and only on the
+   volume with the same serial number. The record stays while the drive is away.
+3. The last 100 MB stay free until the end. Then smaller pieces fill the rest. On NTFS small files also fill free records of the MFT, at most 200,000.
+4. The volume of the running system and the volume of the jobs folder (`system`: true) always keep 1 GB free, and get no small files. With less free space the error is `full`.
+5. When zeros take no space, because the volume compresses them, the program changes to random data. A network share or a file system in memory gives `remote`.
+6. `progress` has the phases "waiting", "fill", "last", "small", "remove" and "paused".
+
 ## The source and the list of a mirror
 
 - The plan keeps a mark of each source: its volume and the ID of the file or folder. A run and a continue work only with the same source.

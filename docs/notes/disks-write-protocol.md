@@ -88,6 +88,97 @@ These operations change a disk without a copy. The code is in `change.rs` (the c
   If they do not fit, the EFI, MSR, recovery and BIOS boot partitions keep their sizes and the others become smaller in proportion. If that is not possible, all become smaller.
 - `cluster`: 0 lets the program choose. Other values are powers of two from 512 to 65536. `full` writes zeros over all of the partition and reads them.
 
+## Erase and purge
+
+The code is in `erase.rs`, `purge.rs` and `keys.rs`. Both operations have no source, and `loses_data` is true. An unknown member gives `protocol`.
+
+```
+{"v":1,"do":"plan","op":"erase","targets":[{...},{...}],"what":"disk","method":"random","passes":1,"verify":"sample"}
+{"v":1,"do":"plan","op":"erase","targets":[{...}],"what":"partition","number":2,"start":1048576,"method":"zeros"}
+{"v":1,"do":"plan","op":"purge","targets":[{...}],"method":"auto"}
+{"v":1,"do":"plan","op":"purge","targets":[{...}],"method":"bitlocker_key","number":2,"start":1048576}
+```
+
+| Member of `erase` | Values |
+|---|---|
+| `what` | "disk" (1 to 8 targets), "partition" (one target) or "gaps" (all unallocated space of one target). Necessary |
+| `method` | "zeros", "random" or "test". Necessary. "test" writes the address of each sector into it, reads it, and then writes zeros |
+| `passes` | 1 to 7, default 1. "test" takes only 1 |
+| `verify` | "none", "sample" or "full" (default). It is for the last pass |
+| `number`, `start` | The partition and its first byte. Necessary for "partition", and an error for the others |
+
+| Member of `purge` | Values |
+|---|---|
+| `method` | "auto", "nvme_format_user", "nvme_format_crypto", "nvme_sanitize_block", "nvme_sanitize_crypto", "nvme_sanitize_overwrite", "ata_secure", "ata_enhanced", "bitlocker_key" or "luks_key". Necessary |
+| `passes` | 1. The two keys take 1 to 7 |
+| `number`, `start` | Necessary for the two keys, and an error for the others. Both are 0 for a volume on a disk without a table |
+
+A command of the disk takes 1 to 8 targets, and a key takes one. "auto" takes the first command that the disk has and that nothing blocks now: NVMe sanitize crypto,
+sanitize block, format crypto, format user; ATA enhanced, then normal. The hash of the plan contains the command that it chose. When no command works, the check
+`method` fails and its detail has the reasons. On Windows each command of a disk fails with the check `method`, because Windows does not send them outside of
+Windows PE. The two keys work on Windows and on Linux.
+
+The event `plan` of both has these members too: `what` (`purge`: "disk" or "key"), `method`, `passes`, `verify` and `targets`. `purge` also has `asked`: the method of the request.
+`method` is null when no command works. The kinds of `steps` are "wipe", "test", "erase", "check", "command" and "key".
+
+- `targets` of `erase`: {`target`, `method`, `bytes`, `check_bytes`, `ranges` (a count), `level`: "clear"}.
+- `targets` of `purge` with a command: {`target`, `method`, `level`, `seconds` (the time that the disk tells, or null)}. With a key: {`target`, `method`, `bytes`, `level`: "key", `volume` (a text)}.
+
+Checks that can fail: `system_disk`, `twice`, `unique`, `read_only`, `mounted`, `pool`, `table`, `number`, `size`, `method`, `namespaces` (the command would erase more than one
+namespace). Warnings:
+
+| ID | Meaning |
+|---|---|
+| `ssd` | An overwrite does not reach all of the flash memory |
+| `verify` | The request has no check |
+| `boot_area` | "gaps" leaves data before the first MiB of an MBR disk, because it can be a boot loader |
+| `extended` | "gaps" leaves the space inside an extended partition |
+| `stop` | The command cannot stop after its start |
+| `power` | What a loss of power does. During an ATA erase it leaves the password `ConquerorErase` on the disk |
+| `key` | Only the key goes. The encrypted data stays, and a saved copy of the header can open it |
+| `plain` | The volume can have data that was never encrypted |
+
+`progress`: `phase`, `target`, `pass`, `passes`, `done`, `total`, `rate`, `bad` (the count of bad ranges). Phases: "wipe" (the table), "test_write", "test_read", "erase", "check",
+"before" (samples before a purge), "command" and "key". In "command", `seconds` is the time since the start. `total` is then 1000 (a part of the told time), 65536 (the value of the sanitize
+log) or 0 (not known).
+
+`done`: `op`, `result`, `program`, `start`, `end` (UTC), `seconds`, `written`, `checked`, `bad` (always empty) and `targets`. `result` is "stopped" when one target stopped, else "not_complete" when
+one is not complete, else "complete". The exit code is 0 for all three. A stop before the first write gives the event `stopped`. When all targets failed before
+a write, the event is `error`. Each target:
+
+| Member | Meaning |
+|---|---|
+| `path`, `serial`, `serials`, `model`, `size`, `sector` | The identity |
+| `method`, `passes`, `verify` | The work. `method` is the chosen command, not "auto" |
+| `result` | "complete", "stopped" or "not_complete" |
+| `level` | "clear" (overwrite, `ata_secure`, and `ata_enhanced` on an SSD or an unknown type), "purge" (a command that completed and passed its check), "key" (only the key). Null when the result is not "complete" |
+| `note` | "ssd", "maybe_ssd" (the system does not tell the type) or null |
+| `bytes`, `erased` | The size of the work, and the bytes that have the new data |
+| `bytes_written`, `bytes_read`, `samples` | All writes, all reads of the check, and the count of samples |
+| `written`, `checked` | true only with the result "complete". `checked` also needs a check |
+| `phase`, `pass`, `phase_done`, `phase_total` | How far the target came |
+| `bad`, `bad_count`, `bad_bytes` | At most 200 ranges {`kind`: "write", "read" or "data", `offset`, `length`}, and the totals of all |
+| `start`, `end` | UTC |
+| `reread` | false when the system did not read the table again |
+| `speed` | "test" only: {`write`: {`average`, `slowest`}, `read`: {the same}} in bytes for each second |
+| `failed` | {`code`, `message`}, only after an error. Codes: `verify`, `bad_disk`, `io`, `changed`, `method`, `password`, `engine` |
+| `command`, `completed`, `samples_data` | A command of a purge: its name, if it completed, and the count of samples that had data before |
+| `continues` | Only after a stop, true: the disk continues its sanitize after the stop |
+| `password` | The password (a text), only when the disk still has it after the erase. A person must remove it with a tool such as `hdparm` |
+
+The order and the rules:
+
+1. All checks with the open handles, then the lock of the volumes, as for the other operations.
+2. The heads of the old volumes, the table and its backup become zeros first and are read back. A stop never leaves a table that points to empty partitions. An erase of a partition keeps its entry.
+3. The passes. "random" is a ChaCha20 stream, and the check makes it again from its seed. The first and the last 64 KiB of the range get zeros, so no random data looks like a table.
+4. The check of the last pass past the cache. "sample" reads the first and the last 64 MiB and two places in each of 1000 equal parts (NIST SP 800-88).
+5. A bad place goes into the list and the work continues. The target stops after 100 bad ranges in a row or when the device is gone. Other targets continue.
+6. "partition" and "gaps" compare the table every two seconds. Another table ends the work with `changed`.
+7. A purge reads samples before and after the command. When a sample still has the old data, the result is "not_complete" with `verify`. A disk without data in its samples gets random marks first.
+8. The ATA erase removes its password at the end, also after a failure. A disk that already has a password is refused.
+
+An overwrite does not reach remapped sectors, the spare area of an SSD, or an HPA. No command was tested on a real disk: the tests use simulated disks.
+
 ## Events
 
 - `plan`: `op`, `plan`, `can_apply`, `loses_data`, `steps` (`n`, `kind`: "wipe", "copy", "check", "table" or "compare", `partition`, `to`,

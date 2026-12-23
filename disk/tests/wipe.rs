@@ -5,7 +5,6 @@
 //! real system go only to `wipe_plan`, which reads.
 mod copy_common;
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -50,11 +49,6 @@ fn wipe(e: &Env, args: Value) -> Answer {
     let p = e.call("wipe_plan", args.clone());
     assert_eq!(p.done["can_run"], true, "{:?} {:?}", p.done, p.events);
     run(e, with(args, json!({"plan": p.done["plan"]})))
-}
-/// The problems by the last name of their path.
-fn problems(a: &Answer) -> BTreeMap<String, String> {
-    let name = |v: &Value| Path::new(v.as_str().unwrap()).file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-    a.rows().iter().map(|r| (name(&r["path"]), r["problem"].as_str().unwrap().to_string())).collect()
 }
 /// (path, offset) of each write.
 type Seen = Arc<Mutex<Vec<(PathBuf, u64)>>>;
@@ -276,7 +270,13 @@ fn a_file_system_that_never_writes_in_place() {
 #[cfg(windows)]
 mod windows {
     use super::*;
+    use std::collections::BTreeMap;
 
+    /// The problems by the last name of their path.
+    fn problems(a: &Answer) -> BTreeMap<String, String> {
+        let name = |v: &Value| Path::new(v.as_str().unwrap()).file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        a.rows().iter().map(|r| (name(&r["path"]), r["problem"].as_str().unwrap().to_string())).collect()
+    }
     fn tool(name: &str, args: &[&str]) -> bool {
         std::process::Command::new(name).args(args).output().is_ok_and(|o| o.status.success())
     }

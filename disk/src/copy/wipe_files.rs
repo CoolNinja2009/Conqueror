@@ -434,6 +434,7 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
     let mut raw = [0; 8];
     crate::image::random(&mut raw)?;
     let ticket = Ticket::new(copier, &format!("wipe-{}", crate::image::hex(&raw)))?;
+    meter.phase = "waiting";
     if !ticket.wait(disks, job, &mut meter) {
         return Err(Fail::stopped());
     }
