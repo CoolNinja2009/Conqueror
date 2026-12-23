@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 
 use crate::job::Fail;
 
-const MOST_TARGETS: usize = 8;
+pub(super) const MOST_TARGETS: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
@@ -17,6 +17,8 @@ pub enum Op {
     Identify,
     /// An operation without a source: `Request::change` tells which one.
     Change,
+    /// Start media: `Source::Media` tells which one.
+    Media,
 }
 impl Op {
     pub fn name(self) -> &'static str {
@@ -29,6 +31,7 @@ impl Op {
             Op::Compare => "compare",
             Op::Identify => "identify",
             Op::Change => "change",
+            Op::Media => "media",
         }
     }
     /// The job puts one partition somewhere and keeps the rest of the target.
@@ -64,6 +67,7 @@ pub enum Source {
     Disk(DiskReq),
     Image(Value),
     Table(Value),
+    Media(std::sync::Arc<super::media::Wanted>),
 }
 
 /// A partition of `parts`: from which partition of the source, and its place on the target.
@@ -185,6 +189,9 @@ pub fn parse(line: &str) -> Result<Request, Fail> {
         });
     }
     if let Some(r) = super::change::parse(&v)? {
+        return Ok(r);
+    }
+    if let Some(r) = super::media::parse(&v)? {
         return Ok(r);
     }
     let o = object(&v, "the request", &["v", "do", "op", "source", "targets", "parts", "grow", "options", "plan"])?;

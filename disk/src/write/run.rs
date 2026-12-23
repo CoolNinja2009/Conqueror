@@ -51,6 +51,10 @@ impl<'a> Progress<'a> {
         let now = Instant::now();
         Progress { out, phase, total, target, start: now, said: now.checked_sub(Duration::from_secs(1)).unwrap_or(now) }
     }
+    /// The job found more bytes to do.
+    pub(super) fn more(&mut self, n: u64) {
+        self.total += n;
+    }
     pub(super) fn at(&mut self, done: u64) {
         if self.said.elapsed() < Duration::from_millis(200) && done < self.total {
             return;

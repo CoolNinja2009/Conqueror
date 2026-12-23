@@ -165,6 +165,8 @@ pub struct Info {
     /// The bytes of the image. None: a packed file does not tell it.
     pub size: Option<u64>,
     pub boot: Boot,
+    /// The start of a stick that gets the files of the disc. None: this is not a disc image, or it is packed.
+    pub by_files: Option<Boot>,
     /// The image starts when it is written as it is.
     pub hybrid: bool,
     pub needs_split: bool,
@@ -290,9 +292,6 @@ fn disc_info(dev: &Arc<dyn Dev>, disc: &Arc<Disc>, info: &mut Info) {
     if info.arch.is_empty() {
         info.arch = efi.first().and_then(|e| efi_arch(&e.path[10..])).unwrap_or_default().into();
     }
-    if info.hybrid {
-        return;
-    }
     // the way by files: FAT32 and UEFI
     let mut boot = Boot { uefi: !efi.is_empty(), ..Default::default() };
     for e in &efi {
@@ -308,7 +307,10 @@ fn disc_info(dev: &Arc<dyn Dev>, disc: &Arc<Disc>, info: &mut Info) {
         .into(),
     );
     boot.reasons.push(if info.torito.1 { "A stick with these files doesn't start a PC with BIOS. The disc itself does." } else { "The disc has no start code for a PC with BIOS." }.into());
-    info.boot = boot;
+    if !info.hybrid {
+        info.boot = boot.clone();
+    }
+    info.by_files = Some(boot);
 }
 
 /// What a file is. `tick` lets a caller stop it.
@@ -422,6 +424,7 @@ pub fn run_info(job: &Job) -> Result<Value, Fail> {
         "sum": sum.as_ref().map(|s| &s.0),
         "sum_file": sum.as_ref().map(|s| &s.1),
         "reasons": i.boot.reasons,
+        "by_files": i.by_files.as_ref().map(Boot::json),
     }))
 }
 

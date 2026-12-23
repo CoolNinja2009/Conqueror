@@ -103,7 +103,7 @@ impl Shape {
         self.total * self.sector
     }
     /// The first byte of the clusters.
-    fn data(&self) -> u64 {
+    pub fn data(&self) -> u64 {
         (self.reserved + 2 * self.fat) * self.sector
     }
 
@@ -145,32 +145,32 @@ impl Shape {
         b
     }
 
-    /// Everything that is not zero, without the boot sector: its copy, the two FSInfo sectors, the FATs and the label.
-    pub fn body(&self, boot: &[u8], label: Option<[u8; 11]>) -> Vec<Put> {
+    /// The copy of the boot sector and the two FSInfo sectors. `free`: the free clusters, `next`: where the search for them starts.
+    pub fn reserved(&self, boot: &[u8], free: u64, next: u64) -> Vec<Put> {
         let empty = || vec![0u8; self.sector as usize];
         let mut info = empty();
         put(&mut info, 0, &0x4161_5252u32.to_le_bytes());
         put(&mut info, 484, &0x6141_7272u32.to_le_bytes());
-        // the root folder has one cluster
-        put(&mut info, 488, &(self.clusters as u32 - 1).to_le_bytes());
-        put(&mut info, 492, &3u32.to_le_bytes());
+        put(&mut info, 488, &(free as u32).to_le_bytes());
+        put(&mut info, 492, &(next as u32).to_le_bytes());
         put(&mut info, 508, &0xAA55_0000u32.to_le_bytes());
         let mut third = empty();
         put(&mut third, 508, &0xAA55_0000u32.to_le_bytes());
+        let at = |sector: u64, data: Vec<u8>| Put::new(sector * self.sector, data);
+        vec![at(1, info.clone()), at(2, third.clone()), at(BACKUP, boot.to_vec()), at(BACKUP + 1, info), at(BACKUP + 2, third)]
+    }
+
+    /// Everything that is not zero, without the boot sector: its copy, the two FSInfo sectors, the FATs and the label.
+    pub fn body(&self, boot: &[u8], label: Option<[u8; 11]>) -> Vec<Put> {
+        let empty = || vec![0u8; self.sector as usize];
         let mut table = empty();
         for (i, v) in [0x0FFF_FFF8u32, 0x0FFF_FFFF, 0x0FFF_FFFF].into_iter().enumerate() {
             put(&mut table, i * 4, &v.to_le_bytes());
         }
         let at = |sector: u64, data: Vec<u8>| Put::new(sector * self.sector, data);
-        let mut puts = vec![
-            at(1, info.clone()),
-            at(2, third.clone()),
-            at(BACKUP, boot.to_vec()),
-            at(BACKUP + 1, info),
-            at(BACKUP + 2, third),
-            at(self.reserved, table.clone()),
-            at(self.reserved + self.fat, table),
-        ];
+        // the root folder has one cluster
+        let mut puts = self.reserved(boot, self.clusters - 1, 3);
+        puts.extend([at(self.reserved, table.clone()), at(self.reserved + self.fat, table)]);
         if let Some(l) = label {
             let mut root = empty();
             put(&mut root, 0, &l);
