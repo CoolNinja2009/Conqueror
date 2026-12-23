@@ -723,7 +723,7 @@ static void review_text(const Plugin *p) {
     for (int i = 0; i < p->nfiles; i++) {
         const PluginFile *f = &p->files[i];
         size_t len = f->len < REVIEW_SHOW ? f->len : REVIEW_SHOW;
-        k += (size_t)snprintf(joined + k, all + 1 - k, "\x01%s (%zu bytes)\n", f->name, f->len);
+        k += (size_t)snprintf(joined + k, all + 1 - k, f->len == 1 ? "\x01%s (%zu byte)\n" : "\x01%s (%zu bytes)\n", f->name, f->len);
         memcpy(joined + k, f->text, len);
         k += len;
         if (len < f->len) k += (size_t)snprintf(joined + k, all + 1 - k, "\n\x02The first 64 KB show here. Open the folder to read all of the file.");

@@ -755,7 +755,8 @@ static void job_wait(void) {
 static void job_result(void) {
     int done = (int)J.done, failed = (int)J.failed, other = (int)J.other, cloud = (int)J.cloud;
     if (J.undo) {
-        if (failed) app_toast("Couldn't restore the old metadata of %d of %d files.", failed, failed + done);
+        if (failed) app_toast(failed + done == 1 ? "Couldn't restore the old metadata of %d of %d file."
+                                                 : "Couldn't restore the old metadata of %d of %d files.", failed, failed + done);
         else app_toast(done == 1 ? "The metadata change was undone." : "The metadata change of %d files was undone.", done);
         return;
     }
@@ -777,13 +778,15 @@ static void job_result(void) {
         else if (left[0] && done == 1) app_toast("Changed the rating of 1 file. %s", left);
         else if (left[0]) app_toast("Changed the rating of %d files. %s", done, left);
         else if (J.n == 1) app_toast(stars ? "Rated \"%s\" %s. Ctrl+Z undoes it." : "Removed the rating of \"%s\". Ctrl+Z undoes it.", name, st);
+        else if (done == 1) app_toast(stars ? "Rated %d file %s. Ctrl+Z undoes it." : "Removed the rating of %d file. Ctrl+Z undoes it.", done, st);
         else app_toast(stars ? "Rated %d files %s. Ctrl+Z undoes it." : "Removed the rating of %d files. Ctrl+Z undoes it.", done, st);
         return;
     }
     other += cloud;
     if (done && !failed && !other)
         app_toast(done == 1 ? "Changed the %s. Ctrl+Z undoes it." : "Changed the %s of %d files. Ctrl+Z undoes it.", field, done);
-    else if (done) app_toast("Changed the %s of %d files. %d couldn't be changed.", field, done, failed + other);
+    else if (done) app_toast(done == 1 ? "Changed the %s of %d file. %d couldn't be changed."
+                                       : "Changed the %s of %d files. %d couldn't be changed.", field, done, failed + other);
     else app_toast(other ? "No selected item has the field \"%s\"." : "Couldn't change the %s. Another app might have the files open.", field);
 }
 
@@ -1076,7 +1079,14 @@ static void cu_run(void *ctx) {
     free(items);
     Tab *t = active_tab();
     if (t && t->kind == LOC_DIR) tab_reload(t, true);
-    if (changed || failed) app_toast("Moved %d new pictures to the " W_BIN ". %d stayed because they changed or are in use.", k - failed, changed + failed);
+    if (changed || failed) {
+        char moved[96], stayed[96];
+        snprintf(moved, sizeof moved, k - failed == 1 ? "Moved %d new picture to the " W_BIN "." : "Moved %d new pictures to the " W_BIN ".",
+                 k - failed);
+        snprintf(stayed, sizeof stayed, changed + failed == 1 ? "%d stayed because it changed or is in use."
+                                                              : "%d stayed because they changed or are in use.", changed + failed);
+        app_toast("%s %s", moved, stayed);
+    }
     else app_toast(k == 1 ? "Moved the new picture to the " W_BIN "." : "Moved the %d new pictures to the " W_BIN ".", k);
     cu_free(u);
 }
@@ -1175,10 +1185,14 @@ static void conv_finish(void) {
     Tab *t = app_tab_by_uid(C.tab);
     if (t && t->kind == LOC_DIR) tab_reload(t, true);
     bool stopped = plat_atomic_get(&C.cancel) != 0;
-    if (C.failed)
-        app_toast("Made %d new pictures. %d pictures couldn't be read or saved.", C.nmade, C.failed);
-    else if (stopped)
-        app_toast("Stopped. Made %d new pictures. Ctrl+Z moves them to the " W_BIN ".", C.nmade);
+    if (C.failed) {
+        char made[48], bad[64];
+        snprintf(made, sizeof made, C.nmade == 1 ? "Made %d new picture." : "Made %d new pictures.", C.nmade);
+        snprintf(bad, sizeof bad, C.failed == 1 ? "%d picture couldn't be read or saved." : "%d pictures couldn't be read or saved.", C.failed);
+        app_toast("%s %s", made, bad);
+    } else if (stopped)
+        app_toast(C.nmade == 1 ? "Stopped. Made %d new picture. Ctrl+Z moves it to the " W_BIN "."
+                               : "Stopped. Made %d new pictures. Ctrl+Z moves them to the " W_BIN ".", C.nmade);
     else
         app_toast(C.nmade == 1 ? "Made 1 new picture next to the old one. Ctrl+Z moves it to the " W_BIN "."
                                : "Made %d new pictures next to the old ones. Ctrl+Z moves them to the " W_BIN ".", C.nmade);

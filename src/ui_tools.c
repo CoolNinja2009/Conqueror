@@ -572,9 +572,11 @@ static void sync_finish(void) {
     if (u && (u->ncopies || u->nrec)) ui_undo_custom("the sync", su_run, su_drop, u);
     else su_free(u);
     if (copied < wanted)
-        app_toast("Sync copied %d of %d items and moved %d to the " W_BIN ". Items in the way stayed. Ctrl+Z undoes the sync.",
+        app_toast(wanted == 1 ? "Sync copied %d of %d item and moved %d to the " W_BIN ". Items in the way stayed. Ctrl+Z undoes the sync."
+                              : "Sync copied %d of %d items and moved %d to the " W_BIN ". Items in the way stayed. Ctrl+Z undoes the sync.",
                   copied, wanted, recycled);
-    else app_toast("Sync done: %d items copied, %d to the " W_BIN ". Ctrl+Z undoes it.", copied, recycled);
+    else app_toast(copied == 1 ? "Sync done: %d item copied, %d to the " W_BIN ". Ctrl+Z undoes it."
+                               : "Sync done: %d items copied, %d to the " W_BIN ". Ctrl+Z undoes it.", copied, recycled);
     after_sync();
 }
 
@@ -641,9 +643,17 @@ static void undo_finish(void) {
     su_free(u);
     T.undo = NULL;
     T.phase = PH_IDLE;
-    if (!left) app_toast("Undid the sync. Moved %d copies to the " W_BIN " and restored %d items.", removed, back);
-    else app_toast("Restored %d items from the sync. Couldn't restore %d, because their names are taken or they're gone.",
-                   back, left);
+    char first[96], second[128];
+    if (!left) {
+        snprintf(first, sizeof first, removed == 1 ? "%d copy" : "%d copies", removed);
+        snprintf(second, sizeof second, back == 1 ? "%d item" : "%d items", back);
+        app_toast("Undid the sync. Moved %s to the " W_BIN " and restored %s.", first, second);
+    } else {
+        snprintf(first, sizeof first, back == 1 ? "Restored %d item from the sync." : "Restored %d items from the sync.", back);
+        snprintf(second, sizeof second, left == 1 ? "Couldn't restore %d, because its name is taken or it's gone."
+                                                  : "Couldn't restore %d, because their names are taken or they're gone.", left);
+        app_toast("%s %s", first, second);
+    }
     after_sync();
 }
 
@@ -1024,7 +1034,8 @@ static void compare_view(void) {
     }
     if (busy) {
         char line[96];
-        snprintf(line, sizeof line, "Comparing\xE2\x80\xA6 %llu items", (unsigned long long)T.w->n1);
+        snprintf(line, sizeof line, T.w->n1 == 1 ? "Comparing\xE2\x80\xA6 %llu item" : "Comparing\xE2\x80\xA6 %llu items",
+                 (unsigned long long)T.w->n1);
         progress_line(line, -1, true);
     } else if (syncing) {
         OpsProgress p = { 0 };
@@ -1151,10 +1162,12 @@ static void dupes_view(void) {
         float f = T.w->n2 ? (float)((double)T.w->n1 / (double)T.w->n2) : -1.0f;
         progress_line(line, s == DUP_HEAD ? f : -1.0f, true);
     } else if (T.have) {
-        char w[32], line[256];
+        char w[32], line[256], searched[48];
         fmt_size(w, sizeof w, T.dup.waste);
-        snprintf(line, sizeof line, "%d groups, %d files. Deleting all but one of each frees %s. %llu files searched.%s",
-                 T.dup.ngroups, T.dup.nfiles, w, (unsigned long long)T.dup.scanned,
+        snprintf(searched, sizeof searched, T.dup.scanned == 1 ? "%llu file searched" : "%llu files searched",
+                 (unsigned long long)T.dup.scanned);
+        snprintf(line, sizeof line, "%d %s, %d files. Deleting all but one of each frees %s. %s.%s",
+                 T.dup.ngroups, T.dup.ngroups == 1 ? "group" : "groups", T.dup.nfiles, w, searched,
                  T.dup.skipped ? " Some files or folders couldn't be read." : "");
         bare_row(.width = BARE_GROW, .pad = { 2, 14, 6, 14 }) { small(line, L.muted); }
     }
@@ -1770,8 +1783,9 @@ static void map_view(void) {
         if (T.tc_state == TREE_LOADING_CACHE)
             snprintf(line, sizeof line, "Loading cached tree\xE2\x80\xA6");
         else
-            snprintf(line, sizeof line, "Scanning\xE2\x80\xA6 %llu files  \xC2\xB7  %llu folders  \xC2\xB7  %s",
-                     (unsigned long long)T.tc_prog_files, (unsigned long long)T.tc_prog_dirs, size);
+            snprintf(line, sizeof line, "Scanning\xE2\x80\xA6 %llu %s  \xC2\xB7  %llu %s  \xC2\xB7  %s",
+                     (unsigned long long)T.tc_prog_files, T.tc_prog_files == 1 ? "file" : "files",
+                     (unsigned long long)T.tc_prog_dirs, T.tc_prog_dirs == 1 ? "folder" : "folders", size);
         progress_line(line, -1, T.tc_state != TREE_LOADING_CACHE);
         bare_box(.height = BARE_GROW);
         if (L.liquid) bare_box(.height = 66);
@@ -1832,12 +1846,15 @@ static void map_view(void) {
         if (T.filter) {
             char match[48];
             fmt_size(match, sizeof match, T.match_bytes);
-            snprintf(line, sizeof line, "%s  \xC2\xB7  %s in %d files", groups[T.filter], match, T.matches);
+            snprintf(line, sizeof line, T.matches == 1 ? "%s  \xC2\xB7  %s in %d file" : "%s  \xC2\xB7  %s in %d files",
+                     groups[T.filter], match, T.matches);
         } else if (root->parent != TREE_NONE) {
             double pct = T.snap->nodes[0].size ? (100.0 * (double)root->size / (double)T.snap->nodes[0].size) : 0.0;
-            snprintf(line, sizeof line, "%u items  \xC2\xB7  %.1f%% of scan", root->kid_count, pct);
-        } else snprintf(line, sizeof line, "%llu files  \xC2\xB7  %llu folders",
-                        (unsigned long long)T.snap->total_files, (unsigned long long)T.snap->total_dirs);
+            snprintf(line, sizeof line, root->kid_count == 1 ? "%u item  \xC2\xB7  %.1f%% of scan" : "%u items  \xC2\xB7  %.1f%% of scan",
+                     root->kid_count, pct);
+        } else snprintf(line, sizeof line, "%llu %s  \xC2\xB7  %llu %s",
+                        (unsigned long long)T.snap->total_files, T.snap->total_files == 1 ? "file" : "files",
+                        (unsigned long long)T.snap->total_dirs, T.snap->total_dirs == 1 ? "folder" : "folders");
         small(line, L.muted);
         if (T.tc_verifying) {
             small("Cached  \xC2\xB7  Verifying\xE2\x80\xA6", L.accent);
@@ -2218,10 +2235,17 @@ static void sync_sheet(void) {
         char a[32], b[32], line[300];
         fmt_size(a, sizeof a, tt.bytes_right);
         fmt_size(b, sizeof b, tt.bytes_left);
-        if (tt.to_right) { snprintf(line, sizeof line, "Copy %d items (%s) to the right.", tt.to_right, a); para(line, L.text); }
-        if (tt.to_left) { snprintf(line, sizeof line, "Copy %d items (%s) to the left.", tt.to_left, b); para(line, L.text); }
+        if (tt.to_right) {
+            snprintf(line, sizeof line, tt.to_right == 1 ? "Copy %d item (%s) to the right." : "Copy %d items (%s) to the right.", tt.to_right, a);
+            para(line, L.text);
+        }
+        if (tt.to_left) {
+            snprintf(line, sizeof line, tt.to_left == 1 ? "Copy %d item (%s) to the left." : "Copy %d items (%s) to the left.", tt.to_left, b);
+            para(line, L.text);
+        }
         if (tt.del_right || tt.del_left) {
-            snprintf(line, sizeof line, "Delete %d items on the right and %d on the left.", tt.del_right, tt.del_left);
+            snprintf(line, sizeof line, tt.del_right == 1 ? "Delete %d item on the right and %d on the left."
+                                                          : "Delete %d items on the right and %d on the left.", tt.del_right, tt.del_left);
             para(line, L.text);
         }
         para("Replaced and deleted items go to the " W_BIN " first, so you can undo the whole sync.", L.muted);

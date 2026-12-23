@@ -320,6 +320,7 @@ static void shrink_sheet(void) {
             fmt_size(size, sizeof size, S.gain);
             if (!F.n) snprintf(line, sizeof line, "There are no files here.");
             else if (!S.usable) snprintf(line, sizeof line, F.n == 1 ? "This file has no source yet." : "None of these files has a source yet.");
+            else if (F.n == 1) snprintf(line, sizeof line, "This file has a source.");
             else snprintf(line, sizeof line, S.usable == 1 ? "%d of %d files has a source." : "%d of %d files have a source.", S.usable, F.n);
             sd_text(line, L.font, L.text, true);
             bare_column(.id = BARE_ID("sd_wants"), .width = BARE_GROW, .height = (float)rows * row_h + 8 < list_h ? (float)rows * row_h + 8 : list_h, .scroll = BARE_SCROLL_Y,
