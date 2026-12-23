@@ -73,7 +73,13 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - **The second run on the stick** stopped after 2 seconds, before a write. Windows shows a disk with one volume and no partition table as MBR with one
   partition at byte 0. Our Windows code called it "Managed by the system", so Conqueror refused its setup. The Linux code already had the correct rule.
   Such a disk is MBR now. It permits setup, format, name and letter. The plan refuses create, delete and resize (check `part`).
-- Open: a third run on the stick (cases gpt, mbr, backup, allocate). After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
+- **The third run on the stick** stopped at each setup: the first write of zeros failed with error 21, before a change of the table. So the reason in
+  point 4 above was not correct. Without a table, Windows gives a removable disk one volume for the full disk. Here this volume (`HarddiskVolume371`) had no
+  `\\?\Volume{...}\` name, so our list did not have it, and it was offline (`IOCTL_VOLUME_IS_OFFLINE`). `volmgr.sys` answers
+  `STATUS_DEVICE_OFF_LINE` for such a volume, and that is error 21. Not proved: that a write through the disk gets its error from there.
+  `wd_wake_volumes` tells the mount manager about such volumes and brings them online before a setup (also of the target of a clone) and before a format. When the write still
+  fails with error 21, the setup writes the new table first, then the zeros. The script logs the volumes of the disk after each operation.
+- Open: a fourth run on the stick (cases gpt, mbr, backup, allocate). After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
 - Open: `ConquerorAdmin.exe` can be replaced in a per-user installation (plan, section 11).
 
 ## 2026-12-23, claude, Crash on Home after a folder with groups (branch `disk-manager`)

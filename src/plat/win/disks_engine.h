@@ -194,6 +194,7 @@ bool wd_resize_range(WdDisk *d, const WdId *want, const WdPartRef *p, uint64_t *
 bool wd_resize(WdDisk *d, const WdId *want, const WdPartRef *p, uint64_t size, WdErr *e);
 /* A new empty table in the place of all that the disk has. now: the new identity. */
 bool wd_erase(WdDisk *d, const WdId *want, DiskStyle style, WdId *now, WdErr *e);
+void wd_wake_volumes(int disk);                                       /* volumes of the disk that are offline come online. No write */
 bool wd_setup(WdDisk *d, const WdId *want, DiskStyle style, const char *fs, const char *label, WdProgress fn, void *user, WdErr *e);
 
 /* ---- the programs of the engine ------------------------------------------------------------------------------------ */

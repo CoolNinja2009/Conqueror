@@ -120,6 +120,25 @@ public static class CqDisk {
             return new[] { Text(o, got, 24), (vendor + " " + product).Trim() };
         }
     }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint QueryDosDeviceW(string n, char[] o, uint c);
+    /* the volume devices of a disk, also those without a volume name, with their state. No rights, no write. */
+    public static string Volumes(int number) {
+        char[] all = new char[65536];
+        uint len = QueryDosDeviceW(null, all, 65536);
+        StringBuilder s = new StringBuilder();
+        foreach (string name in new string(all, 0, (int)len).Split('\0')) {
+            if (!name.StartsWith("HarddiskVolume") || name.StartsWith("HarddiskVolumeS")) continue;
+            using (var h = CreateFileW("\\\\.\\" + name, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+                byte[] o = new byte[1024];
+                int got;
+                if (h.IsInvalid || !DeviceIoControl(h, 0x560000, null, 0, o, o.Length, out got, IntPtr.Zero) || BitConverter.ToInt32(o, 8) != number) continue;
+                bool offline = DeviceIoControl(h, 0x560010, null, 0, null, 0, out got, IntPtr.Zero);
+                s.Append(name + " at " + BitConverter.ToInt64(o, 16) + (offline ? " offline; " : " online; "));
+            }
+        }
+        return s.ToString();
+    }
 }
 '@
 
@@ -278,6 +297,7 @@ function Test-Op([string]$what, $t, [string]$op, $part, $values, $target) {
     $e = Invoke-Op $t $op $part $values $null $target
     $ok = $e.event -eq 'done'
     Test-That $what $ok $(if ($ok) { "$($e.seconds) s" } else { ConvertTo-Json $e -Compress -Depth 6 })
+    if ($t.kind -eq 'real') { Write-Line "volumes: $(try { [CqDisk]::Volumes((Get-Target $t).Number) } catch { $_ })" }
     $ok
 }
 
