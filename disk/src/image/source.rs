@@ -107,9 +107,9 @@ pub fn open_volume(path: &str, sector: u32) -> Result<Arc<dyn Dev>, Fail> {
         DeviceIoControl(file.as_raw_handle(), FSCTL_ALLOW_EXTENDED_DASD_IO, std::ptr::null(), 0, std::ptr::null_mut(), 0, &mut got, std::ptr::null_mut());
         DeviceIoControl(file.as_raw_handle(), IOCTL_DISK_GET_LENGTH_INFO, std::ptr::null(), 0, (&raw mut size).cast(), 8, &mut got, std::ptr::null_mut())
     };
-    // a CD drive has no such call: the caller takes the size from the disc
     if ok == 0 {
-        size = u64::MAX;
+        // a file of a test has its length; a CD drive has none, and the caller takes the size from the disc
+        size = file.metadata().ok().filter(|m| m.is_file()).map_or(u64::MAX, |m| m.len());
     }
     Ok(Arc::new(VolumeDev { file, size, sector }))
 }
