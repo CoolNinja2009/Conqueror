@@ -901,7 +901,7 @@ Owner request, 2026-12-23. The plan is `docs/plans/m24-profiles.md`.
 
 - [x] `[claude]` **Profiles.** The panel of the first start, the table and the rule for more than one profile, Settings > Profiles, `:profile`,
   the order of Home with the blocks Tools and Recent, and views that match the content.
-- [x] `[claude]` **Linux.** The build, `test_profiles`, and captures of the panel, of Settings > Profiles and of `:profile use` in the Arch VM.
+- [x] `[claude]` **Linux.** The build, `test_profiles`, and captures of the panel and of Settings > Profiles in the Arch VM.
 - [ ] `[claude]` **Checks.** The panel with a screen reader and with reduced motion on.
 
 ### Milestone 23: Photo and media columns
@@ -1033,4 +1033,5 @@ Owner request, 2026-12-23. The plan is `docs/plans/m28-ui-upgrade.md`. It needs 
 - [x] `[claude]` **Changed lines.** Marks in the code editor and the preview against the last commit.
 - [x] `[claude]` **High contrast.** The headers have the text colour. Before, they had the colour of disabled text.
 - [ ] `[claude]` **Disks in the group Tools.** The disk manager came into `master` after this branch started, so Tools has no row for `:disks`.
+- [ ] `[claude]` **Linux packages.** Make them with `packaging/linux/all.sh`, test them with `tools/linux/test_distros.sh`, and run all tests again.
 - [ ] `[claude]` **Checks.** The new headers with a screen reader.
