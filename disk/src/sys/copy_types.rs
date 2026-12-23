@@ -54,6 +54,8 @@ pub struct Volume {
     pub streams: bool,
     pub hard_links: bool,
     pub sparse: bool,
+    /// The number of a file stays the same after the drive came back.
+    pub stable_ids: bool,
 }
 
 impl Volume {
@@ -82,9 +84,14 @@ pub struct Extra {
     pub size: u64,
 }
 
-/// The two IDs name one file. Some network shares give 0 for each file: such an ID tells nothing.
+/// The ID names one file. Some network shares and file systems give 0 or all ones for each file: such an ID tells nothing.
+pub fn known_id(id: (u64, u64)) -> bool {
+    id.1 != 0 && id.1 != u64::MAX
+}
+
+/// The two IDs name one file.
 pub fn same_id(a: (u64, u64), b: (u64, u64)) -> bool {
-    a.1 != 0 && a == b
+    known_id(a) && a == b
 }
 
 pub fn other(text: &str) -> io::Error {

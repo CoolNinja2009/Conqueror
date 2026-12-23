@@ -37,6 +37,8 @@ struct Run<'a> {
     log: Writer,
     /// The source files that are in the list of the request, for the checks of a move and of links.
     sources: Vec<PathBuf>,
+    /// For each of them: something else is at its place now.
+    other: Vec<bool>,
     shadow: Vec<(String, String)>,
     /// What this run itself copied and checked: no second read before a move removes the source.
     fresh: HashSet<(u32, usize)>,
@@ -102,7 +104,11 @@ impl Run<'_> {
     /// The source of an item. No folder between the source of the request and the item may have turned into a link.
     fn source_of(&self, item: &Item) -> Result<PathBuf, Fail> {
         let path = sys::long(&item.path).ok_or_else(|| fail("name"))?;
-        let root = self.sources.iter().find(|s| path.starts_with(s)).ok_or_else(|| Fail::new("changed", "This is not in the sources of the job."))?;
+        let at = self.sources.iter().position(|s| path.starts_with(s)).ok_or_else(|| Fail::new("changed", "This is not in the sources of the job."))?;
+        if self.other[at] {
+            return Err(Fail::new("gone", "This is not the source of the plan."));
+        }
+        let root = &self.sources[at];
         for up in path.ancestors().skip(1) {
             if !up.starts_with(root) {
                 break;
@@ -151,6 +157,14 @@ impl Run<'_> {
             if d.action == Action::Skip {
                 continue;
             }
+            // a mirror removes what the source does not have, so it must be able to read each folder of it
+            if self.req.mode == Mode::Mirror {
+                let read = self.source_of(item).and_then(|s| std::fs::read_dir(s).map(drop).map_err(|e| fail_of(&e, "read")));
+                if let Err(f) = read {
+                    self.fail_item(item, t, &f)?;
+                    continue;
+                }
+            }
             if let Some(f) = self.targets[t].dead.clone() {
                 self.fail_item(item, t, &f)?;
                 continue;
@@ -169,7 +183,8 @@ impl Run<'_> {
             let data = sys::read_link(source).map_err(|e| fail_of(&e, "read"))?;
             let info = sys::stat(source).map_err(|e| fail_of(&e, "read"))?;
             let to = safe_path(&self.targets[t].root, &item.dest[t].to, true)?;
-            let done = Done { checked: true, mtime: info.mtime, ..Default::default() };
+            let to = own_name(to, 0, info.mtime, self.targets[t].volume.step)?;
+            let done = Done { checked: true, mtime: info.mtime, to: renamed(&item.dest[t].to, &to), ..Default::default() };
             match sys::stat(&to) {
                 Ok(i) if i.kind == Kind::Link && sys::read_link(&to).ok().as_ref() == Some(&data) => return Ok(done),
                 Ok(_) => return Err(Fail::new("changed", "A file with this name came after the plan.")),
@@ -198,6 +213,7 @@ impl Run<'_> {
         let replace = d.action == Action::Replace;
         let step = |target: &Target| -> Result<PathBuf, Fail> {
             let to = safe_path(&target.root, &d.to, true)?;
+            let to = own_name(to, info.size, info.mtime, target.volume.step)?;
             match sys::stat(&to) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(to),
                 Ok(i) if replace && i.kind == Kind::File && d.old == Some((i.size, i.mtime)) && !sys::same_id(i.id, info.id) => Ok(to),
@@ -218,27 +234,42 @@ impl Run<'_> {
                 Err(Stop::Read(e)) => return self.fail_item(item, 0, &fail_of(&e, "read")).map(|()| None),
             }
         }
-        if replace {
-            sys::writable(&to);
-        }
+        let attrs = if replace { sys::writable(&to) } else { None };
         match sys::rename(source, &to, replace) {
             Ok(()) => {
                 sys::sync_folder(to.parent().unwrap_or(&to));
                 sys::sync_folder(source.parent().unwrap_or(source));
-                let done = Done { checked: true, hash, size: info.size, mtime: info.mtime, ..Default::default() };
+                let done = Done { checked: true, hash, size: info.size, mtime: info.mtime, to: renamed(&d.to, &to), ..Default::default() };
                 self.bytes += info.size;
                 self.done_item(item, 0, &done).map(|()| None)
             }
-            Err(e) => self.fail_item(item, 0, &fail_of(&e, "write")).map(|()| None),
+            Err(e) => {
+                // the file that stays gets its read-only attribute back
+                #[cfg(windows)]
+                if let Some(a) = attrs {
+                    let _ = sys::set_attrs(&to, a);
+                }
+                let _ = attrs;
+                self.fail_item(item, 0, &fail_of(&e, "write")).map(|()| None)
+            }
         }
     }
 
     fn file(&mut self, item: &Item, meter: &mut Meter, retry: bool) -> Result<Option<Abort>, Fail> {
+        let moving = self.req.mode == Mode::Move;
+        if moving {
+            // a run that ended in the middle of a removal left the source with another name
+            if let Ok(source) = self.source_of(item) {
+                let aside = beside(&source, &self.id, item.n, "moved");
+                if sys::stat(&source).is_err() && sys::stat(&aside).is_ok() {
+                    let _ = sys::rename(&aside, &source, false);
+                }
+            }
+        }
         if retry && !(0..self.targets.len()).any(|t| self.log.log.of(item.n, t).is_some_and(|s| s.state == "failed")) {
             return Ok(None);
         }
         self.examine_targets();
-        let moving = self.req.mode == Mode::Move;
         let mut pending = Vec::new();
         for t in 0..self.targets.len() {
             let d = &item.dest[t];
@@ -265,14 +296,18 @@ impl Run<'_> {
                 return Ok(None);
             }
         };
-        if moving {
-            // a run that ended in the middle of a removal left the source with another name
-            let aside = beside(&source, &self.id, item.n, "moved");
-            if sys::stat(&source).is_err() && sys::stat(&aside).is_ok() {
-                let _ = sys::rename(&aside, &source, false);
-            }
-        }
         if pending.is_empty() {
+            // a mirror removes what the source does not have: a source that is away must show
+            if self.req.mode == Mode::Mirror {
+                if let Err(e) = sys::stat(&source) {
+                    for t in 0..self.targets.len() {
+                        if item.dest[t].code.is_none() {
+                            self.fail_item(item, t, &fail_of(&e, "read"))?;
+                        }
+                    }
+                    return Ok(None);
+                }
+            }
             return self.remove_source(item, &source, meter);
         }
         let info = match sys::stat(&source) {
@@ -290,6 +325,13 @@ impl Run<'_> {
                 return Ok(None);
             }
         };
+        // the pictures of a card and the files of a move are the ones of the plan, or the user looks again
+        if matches!(self.req.mode, Mode::Card | Mode::Move) && (info.size != item.size && item.what == What::File || info.mtime != item.mtime) {
+            for t in pending {
+                self.fail_item(item, t, &Fail::new("changed", "This changed after the plan."))?;
+            }
+            return Ok(None);
+        }
         if moving && self.targets.len() == 1 && on_volume(&info, &self.targets[0].volume) && info.kind != Kind::Folder {
             return self.rename_move(item, &source, &info, meter);
         }
@@ -314,7 +356,7 @@ impl Run<'_> {
         let read = self.read_path(&item.path).unwrap_or_else(|| source.clone());
         // a move removes the other names one by one, so a later name can have a count of 1
         let known = self.links.get(&info.id).copied();
-        let group = (info.id.1 != 0 && (info.links > 1 || known.is_some())).then_some(info.id);
+        let group = (sys::known_id(info.id) && (info.links > 1 || known.is_some())).then_some(info.id);
         let first = group.and(known);
         let first_state: Vec<Option<State>> = (0..self.targets.len()).map(|t| first.filter(|f| self.log.log.done(*f, t)).and_then(|f| self.log.log.of(f, t).cloned())).collect();
         let mut wants = Vec::new();
@@ -496,6 +538,57 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// The end of a mirror: examines each item of the list of deletes again, because the plan can be old. Only an item that
+    /// no source has, and that is still the one of the plan, is confirmed. `sound`: the run had no failure.
+    fn confirm(&mut self, items: &[Item], sound: bool) -> Result<(u64, u64), Fail> {
+        self.examine_targets();
+        let all_sources = (0..self.sources.len()).all(|i| !self.other[i] && sys::stat(&self.sources[i]).is_ok());
+        let roots: Vec<&Item> = items.iter().filter(|i| i.what == What::Folder && self.sources.iter().any(|s| sys::show(s) == i.path)).collect();
+        // the names that this job itself wrote or kept
+        let mut ours: Vec<HashSet<String>> = vec![HashSet::new(); self.targets.len()];
+        for i in items.iter().filter(|i| i.what != What::Delete) {
+            for (t, d) in i.dest.iter().enumerate() {
+                let folds = self.targets[t].volume.folds;
+                ours[t].insert(folded(&d.to, folds));
+                if let Some(s) = self.log.log.of(i.n, t).filter(|s| !s.to.is_empty()) {
+                    ours[t].insert(folded(&s.to, folds));
+                }
+            }
+        }
+        let (mut confirmed, mut kept) = (0, 0);
+        for item in items.iter().filter(|i| i.what == What::Delete) {
+            self.job.alive()?;
+            let t = item.target;
+            let go = sound && all_sources && self.targets.get(t).is_some_and(|x| x.dead.is_none()) && {
+                let target = &self.targets[t];
+                let folds = target.volume.folds;
+                let to = &item.dest[0].to;
+                let mut under = roots.iter().filter_map(|r| {
+                    let rest = folded(to, folds).strip_prefix(&format!("{}/", folded(&r.dest[t].to, folds)))?.split('/').count();
+                    let names: Vec<&str> = to.split('/').collect();
+                    Some((sys::long(&r.path)?, names[names.len() - rest..].to_vec()))
+                });
+                let mut any = false;
+                let gone = under.all(|(root, names)| {
+                    any = true;
+                    source_has(&root, &names, folds) == Some(false)
+                });
+                let same = safe_path(&target.root, to, false).ok().and_then(|p| sys::stat(&p).ok()).is_some_and(|i| {
+                    if item.folder { i.kind == Kind::Folder } else { i.kind != Kind::Folder && i.size == item.size && i.mtime == item.mtime }
+                });
+                gone && any && same && !ours[t].contains(&folded(to, folds))
+            };
+            let state = if go { "confirmed" } else { "kept" };
+            if go {
+                confirmed += 1;
+            } else {
+                kept += 1;
+            }
+            self.log.line(json!({"n": item.n, "t": t, "state": state})).map_err(broken)?;
+        }
+        Ok((confirmed, kept))
+    }
+
     /// `<title>.<algorithm>` in each target, with the files of the job.
     fn hash_files(&mut self, items: &[Item], meter: &mut Meter) -> Result<Option<Abort>, Fail> {
         let algo = self.req.algorithm;
@@ -515,7 +608,7 @@ impl Run<'_> {
                         _ => continue,
                     }
                 } else if d.action == Action::Same {
-                    let Some(source) = sys::long(&item.path) else { continue };
+                    let Ok(source) = self.source_of(item) else { continue };
                     let mut tick = |_: u64| meter.check();
                     match of_source(&source, algo, &mut tick) {
                         Ok(h) => h,
@@ -538,6 +631,24 @@ impl Run<'_> {
         }
         Ok(None)
     }
+}
+
+/// The source folder `root` has the path `names`. None: a folder on the way can't be read, so it is not known.
+fn source_has(root: &Path, names: &[&str], folds: bool) -> Option<bool> {
+    let Some((name, rest)) = names.split_first() else { return Some(true) };
+    let want = folded(name, folds);
+    let list = match std::fs::read_dir(root) {
+        Ok(l) => l,
+        Err(e) if e.kind() == io::ErrorKind::NotFound || e.kind() == io::ErrorKind::NotADirectory => return Some(false),
+        Err(_) => return None,
+    };
+    for e in list {
+        let e = e.ok()?;
+        if folded(&e.file_name().to_string_lossy(), folds) == want && source_has(&e.path(), rest, folds)? {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 /// A new file. A hash file from before keeps its name.
@@ -571,7 +682,7 @@ fn write_hash_file(root: &Path, title: &str, algo: &str, job: &str, text: &str) 
 }
 
 fn plan_fail(code: &str) -> Fail {
-    let code: &'static str = ["in_use", "denied", "damaged", "different", "full", "changed", "name", "too_large", "gone"].into_iter().find(|c| *c == code).unwrap_or("io");
+    let code: &'static str = ["in_use", "denied", "damaged", "different", "full", "changed", "name", "taken", "too_large", "gone"].into_iter().find(|c| *c == code).unwrap_or("io");
     Fail::new(code, text_of(code, "write", &io::Error::other("it is not possible")))
 }
 
@@ -639,9 +750,24 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
         targets.push(Target { shown: sys::show(&root), root, volume, dead, failed: HashSet::new() });
     }
 
+    // each source must still be what the plan saw: the same drive, and the same file or folder
+    let seen = meta["sources"].as_array().cloned().unwrap_or_default();
+    let other: Vec<bool> = sources
+        .iter()
+        .map(|s| {
+            let Some(mark) = seen.iter().find(|m| m["path"].as_str().and_then(sys::long).as_ref() == Some(s)) else { return false };
+            // a source that is not there fails at its read
+            let Ok(info) = sys::stat(s) else { return false };
+            let at = if info.kind == Kind::Folder { s.as_path() } else { s.parent().unwrap_or(s) };
+            let Ok(volume) = sys::volume(at) else { return true };
+            let id = (mark["id"][0].as_u64().unwrap_or(0), mark["id"][1].as_u64().unwrap_or(0));
+            mark["serial"].as_u64() != Some(volume.serial) || volume.stable_ids && sys::known_id(id) && sys::known_id(info.id) && id.1 != info.id.1
+        })
+        .collect();
+
     let log = Writer::open(&dir).map_err(broken)?;
     let read_back = req.check == Check::ReadBack;
-    let mut run = Run { copier, job, id: id.clone(), req, targets, log, sources, shadow, fresh: HashSet::new(), links: HashMap::new(), stays: HashMap::new(), bytes: 0 };
+    let mut run = Run { copier, job, id: id.clone(), req, targets, log, sources, other, shadow, fresh: HashSet::new(), links: HashMap::new(), stays: HashMap::new(), bytes: 0 };
     let mut meter = Meter::new(job, limit);
     let weight = |i: &Item| if i.what == What::File && i.dest.iter().any(|d| d.action.writes()) { i.size.saturating_mul(1 + u64::from(read_back)) } else { 0 };
     meter.total = items.iter().map(weight).sum();
@@ -713,19 +839,17 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
         return Err(Fail::stopped());
     }
 
-    let (mut copied, mut checked, mut skipped, mut failed, mut in_use, mut deletes) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let (mut copied, mut checked, mut skipped, mut same, mut failed, mut in_use) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     for item in &items {
         if item.what == What::Delete {
-            deletes += 1;
-            continue;
-        }
-        if item.what == What::Folder {
             continue;
         }
         let states: Vec<Option<&State>> = (0..run.targets.len()).map(|t| run.log.log.of(item.n, t)).collect();
         if states.iter().flatten().any(|s| s.state == "failed") {
             failed += 1;
             in_use += u64::from(states.iter().flatten().any(|s| s.code == "in_use"));
+        } else if item.what == What::Folder {
+            continue;
         } else if item.dest.iter().any(|d| d.action.writes()) {
             let want = item.dest.iter().zip(&states).filter(|(d, _)| d.action.writes());
             if want.clone().all(|(_, s)| s.is_some_and(|s| s.state == "checked" || s.state == "copied")) {
@@ -734,12 +858,15 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
             }
         } else {
             skipped += 1;
+            same += u64::from(item.dest.iter().all(|d| d.action == Action::Same));
         }
         if let Some(code) = run.stays.get(&item.n) {
             failed += 1;
             in_use += u64::from(*code == "in_use");
         }
     }
-    Ok(json!({"copied": copied, "checked": checked, "bytes": run.bytes, "skipped": skipped, "failed": failed, "in_use": in_use,
-        "deletes": deletes, "seconds": started.elapsed().as_secs()}))
+    let (deletes, kept) = run.confirm(&items, failed == 0)?;
+    run.log.flush().map_err(broken)?;
+    Ok(json!({"copied": copied, "checked": checked, "bytes": run.bytes, "skipped": skipped, "same": same, "failed": failed, "in_use": in_use,
+        "deletes": deletes, "kept": kept, "seconds": started.elapsed().as_secs()}))
 }

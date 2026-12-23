@@ -101,6 +101,8 @@ impl Planner<'_> {
             other => {
                 let code = other.err().map_or("name", |e| code_of(&e));
                 self.entries[folder].code = Some(code);
+                // what is in it is not known, so a mirror can't know what is only in the target
+                self.partial = true;
                 let shown = sys::show(&path);
                 self.problem(code, "error", &shown, "The system can't read this folder.");
                 return Ok(());
@@ -119,6 +121,7 @@ impl Planner<'_> {
             let info = match sys::stat(&path) {
                 Ok(i) => i,
                 Err(e) => {
+                    self.partial = true;
                     self.add(Some(folder), What::File, path, name.into(), None, Some(code_of(&e)));
                     continue;
                 }
@@ -128,7 +131,7 @@ impl Planner<'_> {
                     if self.req.excluded(&below, true) {
                         continue;
                     }
-                    if info.id.1 != 0 && !self.seen.insert(info.id) {
+                    if sys::known_id(info.id) && !self.seen.insert(info.id) {
                         let shown = sys::show(&path);
                         self.problem("loop", "warning", &shown, "This folder is in the copy already.");
                         continue;
@@ -170,7 +173,7 @@ fn chain(path: &Path) -> Vec<(u64, u64)> {
             },
         }
     };
-    real.ancestors().filter_map(|a| sys::stat(a).ok().map(|i| i.id)).filter(|i| i.1 != 0).collect()
+    real.ancestors().filter_map(|a| sys::stat(a).ok().map(|i| i.id)).filter(|i| sys::known_id(*i)).collect()
 }
 fn id_of(path: &Path) -> Option<(u64, u64)> {
     std::fs::canonicalize(path).ok().and_then(|p| sys::stat(&p).ok()).map(|i| i.id)
@@ -232,6 +235,8 @@ fn overlaps(p: &mut Planner, roots: &[usize], targets: &[Target]) {
 enum Verdict {
     Take(Action, Option<(u64, i64)>),
     OtherName,
+    /// Another kind of item has the name, so this one can't come.
+    Taken,
 }
 
 fn same_file(src: &Info, t: &Info, step: i64) -> bool {
@@ -248,7 +253,8 @@ fn verdict(req: &Request, what: What, src: &Info, src_path: &Path, to: &Path, ex
                 return if keep { Verdict::OtherName } else { skip };
             }
             let updates = matches!(req.mode, Mode::Changes | Mode::Mirror);
-            if same_file(src, existing, v.step) && (req.conflict != C::Replace || updates) {
+            // a camera gives other pictures the same name, and size and time can agree: the bytes decide
+            if same_file(src, existing, v.step) && (req.conflict != C::Replace || updates) && (req.mode != Mode::Card || same_content(src_path, to)) {
                 return Verdict::Take(Action::Same, None);
             }
             let replace = Verdict::Take(Action::Replace, Some((existing.size, existing.mtime)));
@@ -263,7 +269,8 @@ fn verdict(req: &Request, what: What, src: &Info, src_path: &Path, to: &Path, ex
         What::Link if existing.kind == Kind::Link && sys::read_link(src_path).ok().is_some_and(|a| sys::read_link(to).ok() == Some(a)) => Verdict::Take(Action::Same, None),
         // a folder never gives way to a file, and nothing writes through a link
         _ if keep => Verdict::OtherName,
-        _ => skip,
+        What::Link if existing.kind == Kind::Link && req.conflict == C::Skip => skip,
+        _ => Verdict::Taken,
     }
 }
 
@@ -323,6 +330,7 @@ fn place(p: &mut Planner, targets: &[Target]) -> Result<Vec<Item>, Fail> {
                 continue;
             }
             let mut picked = None;
+            let mut aliased = false;
             for k in 1..10_000u32 {
                 let n = if k == 1 { name.clone() } else { numbered(&name, k) };
                 let to = join_rel(&up.to, &n);
@@ -349,13 +357,19 @@ fn place(p: &mut Planner, targets: &[Target]) -> Result<Vec<Item>, Fail> {
                 // a folder above that is new has nothing in it
                 let existing = if up.action == Action::Copy && card_folder.is_none() { Err(std::io::ErrorKind::NotFound.into()) } else { sys::stat(&at) };
                 match existing {
+                    // the short name of another file: this item takes the next free name
+                    Ok(_) if !sys::named(&at) => {
+                        aliased = true;
+                        continue;
+                    }
                     Ok(x) if what == What::Folder && x.kind == Kind::Folder => picked = Some(Dest { action: Action::Same, to, old: None, code: None }),
                     Ok(x) => match verdict(req, what, &src, &path, &at, &x, v) {
                         Verdict::Take(a, old) => picked = Some(Dest { action: a, to, old, code: None }),
                         Verdict::OtherName => continue,
+                        Verdict::Taken => picked = Some(skip(to, Some("taken".into()))),
                     },
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        let action = if k > 1 && req.conflict == Conflict::KeepBoth && what != What::Folder { Action::KeepBoth } else { action };
+                        let action = if k > 1 && (aliased || req.conflict == Conflict::KeepBoth) && what != What::Folder { Action::KeepBoth } else { action };
                         picked = Some(Dest { action, to, old: None, code: None });
                     }
                     Err(e) => picked = Some(skip(to, Some(code_of(&e).into()))),
@@ -380,37 +394,48 @@ fn place(p: &mut Planner, targets: &[Target]) -> Result<Vec<Item>, Fail> {
                 claims[t].entry(folded(&d.to, targets[t].volume.folds)).or_insert(items.len());
             }
         }
-        items.push(Item { n, what, path: sys::show(&path), size: info.map_or(0, |i| if what == What::File { i.size } else { 0 }), mtime: info.map_or(0, |i| i.mtime), dest, target: 0 });
+        items.push(Item { n, what, path: sys::show(&path), size: info.map_or(0, |i| if what == What::File { i.size } else { 0 }), mtime: info.map_or(0, |i| i.mtime), dest, target: 0, folder: false });
     }
     Ok(items)
 }
 
-/// The size of a folder or file for the list of deletes.
-fn weight(path: &Path, depth: usize) -> u64 {
-    match sys::stat(path) {
-        Ok(i) if i.kind == Kind::Folder && depth < DEEP => {
-            std::fs::read_dir(path).map_or(0, |d| d.flatten().map(|e| weight(&e.path(), depth + 1)).sum())
-        }
-        Ok(i) => i.size,
-        Err(_) => 0,
-    }
+/// One item of the list of deletes.
+fn delete(t: usize, to: String, info: &Info, folder: bool) -> Item {
+    let size = if folder { 0 } else { info.size };
+    let dest = vec![Dest { action: Action::Delete, to: to.clone(), old: None, code: None }];
+    Item { n: 0, what: What::Delete, path: to, size, mtime: info.mtime, dest, target: t, folder }
 }
-
-/// Something below the folder is not for this job.
-fn holds_left_out(req: &Request, folder: &Path, below: &str, depth: usize) -> bool {
-    if req.exclude.is_empty() && !req.file_filters() {
-        return false;
+/// A folder that is only in the target: each file below it, then the folders, the deepest one first. So nothing goes that the
+/// list does not show. False: something stays in the folder, so the folder is not on the list.
+fn only_there(p: &Planner, t: usize, folder: &Path, to: &str, below: &str, out: &mut Vec<Item>, depth: usize) -> Result<bool, Fail> {
+    p.job.alive()?;
+    if depth >= DEEP {
+        return Ok(false);
     }
-    let Ok(list) = std::fs::read_dir(folder) else { return true };
-    list.into_iter().any(|e| {
-        let Ok(e) = e else { return true };
-        let sub = join_rel(below, &e.file_name().to_string_lossy());
-        match sys::stat(&e.path()) {
-            Ok(i) if i.kind == Kind::Folder => depth >= DEEP || req.excluded(&sub, true) || holds_left_out(req, &e.path(), &sub, depth + 1),
-            Ok(i) => req.excluded(&sub, false) || !req.wanted(&sub, Some(i.size), i.mtime),
-            Err(_) => true,
+    let Ok(list) = std::fs::read_dir(folder) else { return Ok(false) };
+    let mut names: Vec<std::io::Result<(OsString, PathBuf)>> = list.map(|e| e.map(|e| (e.file_name(), e.path()))).collect();
+    let mut all = names.iter().all(Result::is_ok);
+    names.retain(Result::is_ok);
+    let mut names: Vec<(OsString, PathBuf)> = names.into_iter().flatten().collect();
+    names.sort();
+    for (os, path) in names {
+        let (Some(name), Ok(info)) = (os.to_str(), sys::stat(&path)) else {
+            all = false;
+            continue;
+        };
+        let (to, sub) = (join_rel(to, name), join_rel(below, name));
+        let folder = info.kind == Kind::Folder;
+        if is_part(name) || p.req.excluded(&sub, folder) || (!folder && !p.req.wanted(&sub, Some(info.size), info.mtime)) {
+            all = false;
+        } else if !folder {
+            out.push(delete(t, to, &info, false));
+        } else if only_there(p, t, &path, &to, &sub, out, depth + 1)? {
+            out.push(delete(t, to, &info, true));
+        } else {
+            all = false;
         }
-    })
+    }
+    Ok(all)
 }
 
 /// The items of a mirror that are only in the target. `sources`: the source folders that go into `target/rel`.
@@ -441,16 +466,13 @@ fn deletes(p: &mut Planner, (t, target): (usize, &Target), rel: &str, sources: &
                 if is_part(name) || p.req.excluded(&sub, folder) {
                     continue;
                 }
-                // a folder can hold files that the filters leave out: then each of the other files is on the list by itself
-                if folder && depth < DEEP && holds_left_out(p.req, &path, &sub, depth + 1) {
-                    deletes(p, (t, target), &to, &[], &sub, out, depth + 1)?;
-                    continue;
+                if folder {
+                    if only_there(p, t, &path, &to, &sub, out, depth + 1)? {
+                        out.push(delete(t, to, &info, true));
+                    }
+                } else if p.req.wanted(&sub, Some(info.size), info.mtime) {
+                    out.push(delete(t, to, &info, false));
                 }
-                if !folder && !p.req.wanted(&sub, Some(info.size), info.mtime) {
-                    continue;
-                }
-                let dest = vec![Dest { action: Action::Delete, to: to.clone(), old: None, code: None }];
-                out.push(Item { n: 0, what: What::Delete, path: to, size: weight(&path, 0), mtime: info.mtime, dest, target: t });
             }
             Some(s) if info.kind == Kind::Folder && depth < DEEP && !p.req.excluded(&sub, true) => {
                 let folders: Vec<PathBuf> = s.iter().filter(|s| sys::stat(s).is_ok_and(|i| i.kind == Kind::Folder)).cloned().collect();
@@ -595,8 +617,13 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
     }
 
     let (mut files, mut folders, mut bytes, mut same, mut conflicts, mut dels, mut del_bytes) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut del_folders = 0u64;
     for i in &items {
         match i.what {
+            What::Delete if i.folder => {
+                del_folders += 1;
+                continue;
+            }
             What::Delete => {
                 dels += 1;
                 del_bytes += i.size;
@@ -620,11 +647,20 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
         for t in &targets {
             marks.push(json!({"path": sys::show(&t.root), "serial": t.volume.serial}));
         }
-        let totals = json!({"files": files, "folders": folders, "bytes": bytes, "deletes": dels});
-        Some(copier.create(&job.args, &marks, &totals, &items)?)
+        // what each source was: a run and a continue work only with the same one
+        let mut from = Vec::new();
+        for &r in &roots {
+            let e = &p.entries[r];
+            let Some(info) = e.info else { continue };
+            let at = if info.kind == Kind::Folder { e.path.as_path() } else { e.path.parent().unwrap_or(&e.path) };
+            let serial = sys::volume(at).map(|v| v.serial).map_err(|e| fail_of(&e, "read"))?;
+            from.push(json!({"path": sys::show(&e.path), "serial": serial, "id": [info.id.0, info.id.1]}));
+        }
+        let totals = json!({"files": files, "folders": folders, "bytes": bytes, "deletes": dels + del_folders});
+        Some(copier.create(&job.args, &marks, &from, &totals, &items)?)
     };
     Ok(clip(json!({"job": id, "files": files, "folders": folders, "bytes": bytes, "same": same, "conflicts": conflicts, "deletes": dels,
-        "delete_bytes": del_bytes, "errors": p.errors, "targets": lines})))
+        "delete_bytes": del_bytes, "delete_folders": del_folders, "errors": p.errors, "targets": lines})))
 }
 
 /// The file is on the volume. Linux: the number of the file is the one of the volume.

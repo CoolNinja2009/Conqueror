@@ -81,12 +81,14 @@ pub struct Item {
     /// One for each target. A delete has one, for the target `target`.
     pub dest: Vec<Dest>,
     pub target: usize,
+    /// A delete of a folder: it goes only when it is empty.
+    pub folder: bool,
 }
 
 impl Item {
     pub fn to_json(&self) -> Value {
         let dest: Vec<Value> = self.dest.iter().map(|d| json!({"a": d.action.name(), "to": d.to, "old": d.old.map(|o| json!([o.0, o.1])), "code": d.code})).collect();
-        json!({"n": self.n, "kind": self.what.name(), "path": self.path, "size": self.size, "mtime": self.mtime, "dest": dest, "target": self.target})
+        json!({"n": self.n, "kind": self.what.name(), "path": self.path, "size": self.size, "mtime": self.mtime, "dest": dest, "target": self.target, "dir": self.folder})
     }
     pub fn from_json(v: &Value) -> Option<Item> {
         let what = match v["kind"].as_str()? {
@@ -112,6 +114,7 @@ impl Item {
             mtime: v["mtime"].as_i64()?,
             dest: dest.collect::<Option<Vec<_>>>()?,
             target: v["target"].as_u64().unwrap_or(0) as usize,
+            folder: v["dir"] == true,
         })
     }
 }
@@ -119,7 +122,7 @@ impl Item {
 /// The last state of an item at a target.
 #[derive(Debug, Clone, Default)]
 pub struct State {
-    /// "copied", "checked", "failed" or "deleted".
+    /// "copied", "checked", "failed", "deleted", and for a delete of a mirror "confirmed" or "kept".
     pub state: String,
     pub hash: String,
     pub code: String,
