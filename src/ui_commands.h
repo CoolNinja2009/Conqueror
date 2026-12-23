@@ -102,6 +102,7 @@ typedef enum UiCmd {
     /* the repositories of Home (ui_repos.c) */
     UC_REPOS, UC_REPOS_REMOVE,
     UC_LIBRARY, UC_LIBRARY_FOLDERS, UC_LIBRARY_SCAN,   /* the media library (ui_library.c) */
+    UC_PROFILE, UC_PROFILE_USE, UC_PROFILE_ADD, UC_PROFILE_REMOVE, UC_PROFILE_NONE, UC_PROFILE_SETUP,   /* ui_profiles.c */
 #ifdef __APPLE__
     UC_MAC_UPDATE,
 #endif

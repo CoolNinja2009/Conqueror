@@ -5,7 +5,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 export LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE
 rm -rf /tmp/xs-*; mkdir -p -m 700 /tmp/xs-run /tmp/xs-conf /tmp/xs-state /tmp/xs-cache /tmp/xs-cq/net /tmp/xs-pic
 export XDG_RUNTIME_DIR=/tmp/xs-run XDG_CONFIG_HOME=/tmp/xs-conf XDG_STATE_HOME=/tmp/xs-state XDG_CACHE_HOME=/tmp/xs-cache
-export CONQUEROR_STATE_DIR=/tmp/xs-cq CONQUEROR_NET_DIR=/tmp/xs-cq/net CONQUEROR_PORTABLE=1 CONQUEROR_NET_SHEET=none
+export CONQUEROR_STATE_DIR=/tmp/xs-cq CONQUEROR_NET_DIR=/tmp/xs-cq/net CONQUEROR_PORTABLE=1 CONQUEROR_NET_SHEET=none CONQUEROR_PROFILE_PANEL=none
 export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1
 printf "[Windows]\nPlacement=Smart\n" > /tmp/xs-conf/kwinrc
 gcc -o /tmp/xs-input "$here/kwin_input.c" -lwayland-client || exit 1

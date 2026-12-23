@@ -857,6 +857,7 @@ static void enter(Tab *t) {
         t->remote_home = t->remote && path_is_root(t->path) &&
                          !(before && before->path && rpath_root_len(before->path) == rpath_root_len(t->path) &&
                            wcsncmp(before->path, t->path, (size_t)rpath_root_len(t->path)) == 0);
+        views_content_start(t);
         t->list = open_listing(t);
         if (!t->arc && !t->remote) {   /* an archive is checked for changes by arcview, a remote folder on Refresh */
             t->watch = fs_watch_start(t->path, app_wake);
@@ -1270,6 +1271,7 @@ void tab_update(Tab *t) {
 
     choose_shown(t);
     t->snap = fs_snap(t->shown);
+    if (t->view_fit == VIEW_FIT_WAIT) views_content_update(t);
     if (tab_searching(t)) t->progress = fs_search_progress(t->shown);
     if (t->search && t->shown == t->search && t->progress.error[0] && !t->search_err[0])
         snprintf(t->search_err, sizeof t->search_err, "%s", t->progress.error);   /* rg refused the pattern */
@@ -1349,7 +1351,7 @@ void tab_update(Tab *t) {
         }
     }
     /* only on screen: a background tab's list isn't laid out, so the scroll would be lost (a restored session) */
-    if (t->pending_scroll >= 0 && t->snap.status != FS_LOADING && t->snap.sorted && !waiting && t == active_tab()) {
+    if (t->pending_scroll >= 0 && t->view_fit != VIEW_FIT_WAIT && t->snap.status != FS_LOADING && t->snap.sorted && !waiting && t == active_tab()) {
 
         bare_scroll_to(tab_list_id(t), -1, t->pending_scroll, true);
         t->pending_scroll = -1;
