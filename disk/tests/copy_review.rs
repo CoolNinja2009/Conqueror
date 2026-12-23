@@ -1,5 +1,6 @@
 //! Faults that a review found. Each test asks for the correct result.
 mod copy_common;
+#[cfg(windows)]
 use conqueror_disk::copy::Hooks;
 use conqueror_disk::sys::copy as sys;
 use copy_common::*;
