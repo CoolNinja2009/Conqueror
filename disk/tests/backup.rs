@@ -890,6 +890,26 @@ fn a_prune_keeps_the_last_good_version() {
     assert_eq!(b.call("backup_prune", json!({"versions": ["00000001-00000000"]})).error.unwrap(), "gone");
 }
 
+/// Nobody knows what a version with a damaged file needs. Only the user removes it.
+#[test]
+fn a_damaged_version_in_a_prune() {
+    let b = Backup::new("prune-damaged", small());
+    b.env.write("s/a", &data(1, 100_000));
+    let one = b.run();
+    b.env.write("s/a", &data(2, 100_000));
+    let two = b.run();
+    change(&b.env.path(&format!("store/versions/{one}.cqv")), |x| x[300] ^= 1);
+    let before = b.files("packs");
+    assert_eq!(b.call("backup_prune", json!({"keep": {"last": 1}})).error.unwrap(), "damaged");
+    assert_eq!(b.files("packs"), before);
+    let p = b.good("backup_prune", json!({"versions": [one]}));
+    assert_eq!((&p.done["kept"], &p.done["deleted"]), (&json!(1), &json!(1)));
+    assert!(p.done["freed"].as_u64().unwrap() > 90_000);
+    assert_eq!(b.good("backup_repair", json!({})).done["versions_restored"], 0);
+    assert_eq!(b.check(json!("all")).done["result"], "ok");
+    assert_eq!(b.restored(&two, "o")["/a"].2, data(2, 100_000));
+}
+
 /// The rules look at each name alone.
 #[test]
 fn names_of_backups() {
