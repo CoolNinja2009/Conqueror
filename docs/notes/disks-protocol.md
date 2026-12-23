@@ -57,6 +57,9 @@ have no `id`. The `stop` request has the `id` of its job.
 
 - The `phase` `examine` is the read of all that a move will read and write. It comes before the first change.
 - A check has `id`, `status` (`ok`, `warn` or `fail`), `detail` and `fix`. `can_apply` is false when one check has `fail`.
+- Linux adds the check `chkdsk` (`warn`) to a new size of NTFS: `ntfsresize` marks the volume, and Linux possibly cannot mount it before
+  Windows examined it. A second new size before that gives `error` with the code `check`.
+- On Linux, `error` comes after the cleanup of a job (for example, after a partition is mounted again).
 - The last event of a `plan` is `plan` or `error`. The last event of a job is `done`, `stopped` or `error`.
 - `code`: `identity` (the disk is not the disk of the request), `busy`, `locked`, `check`, `denied`, `unsupported`, `engine`, `io`, `protocol`.
 

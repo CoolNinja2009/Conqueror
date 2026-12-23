@@ -21,6 +21,18 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - A third one, `:split` that closes a split view, is corrected in a98c5a2 (branch `claude/determined-franklin-c7b9fe`), not here.
 - Open: the two branches both change `src/main.c`, `CMakeLists.txt`, `cmake/linux.cmake` and this file. Expect conflicts at the merge.
 
+## 2026-12-23, claude, Milestone 23: the Linux engine of the disk manager
+- Changed: `src/plat/linux/disks.c`, `disks_session.c`, `disks_admin.c`, `disks_lx.h` (new), `dbus.c` (system bus, signals, all values),
+  `apps/admin_helper.c` (the job `disks`), the tests, the packages (`udisks2` and `partclone` are optional) and the notes.
+- UDisks2 does format, label, mount, create, delete, resize and setup. `partclone` as root does clone, backup and restore.
+- `error` comes after the cleanup of a job. New check id `chkdsk`: NTFS after a new size. `plat_disks.h` has no change.
+- Checked in the Arch VM: `test_linux_disks` (a small UDisks2), `test_disks` and `test_disks_job` pass. `tools/linux/disks_guest.sh` ran
+  the real UDisks2 and partclone on loop devices: 355 checks, no failure, and SMART of SATA skipped. After that, only ext4 ran again (55
+  checks, no failure) with the new test of a restore into free space.
+- `ctest`: 79 tests, and `games` and `edfixture` fail. Both failed before this work too. Other files still have compiler warnings on Linux.
+- Open: `allocate` gives `unsupported`. The trial of the move engine passed on files, with limits (see `docs/notes/linux-log.md`).
+- Open: SMART of a real SATA disk, the password question on a desktop, a real USB stick, and the Disks view with this engine.
+
 ## 2026-12-23, claude, Milestone 23: plan of the disk manager
 - Changed: `docs/plans/m23-disk-manager.md` (new) and its tasks in TASKS.md. No code.
 - Decision: our own view on all systems. Windows uses disk-manage 0.6.6 with two patches, and Windows itself for MBR and blank disks.

@@ -252,10 +252,10 @@ TEST(what_a_user_can_do) {
     DiskSeg rs = seg_of(&recovery);
     CHECK(disk_can(&r, &rs, DISK_OP_DELETE) == DISK_NOT_KIND && disk_can(&r, &rs, DISK_OP_FORMAT) == DISK_NOT_KIND);
 
+#ifdef _WIN32
     DiskPartInfo only = part_at(1, MB, 500 * MB, DISK_PART_DATA, "NTFS");
     DiskInfo one = disk_of(DISK_GPT, 1 * GB, &only, 1);
     DiskSeg os = seg_of(&only);
-#ifdef _WIN32
     CHECK(disk_can(&one, &os, DISK_OP_ALLOCATE) == DISK_NOT_ROOM);    /* no partition gives the space */
 #endif
 }
@@ -337,7 +337,8 @@ TEST(labels_file_systems_and_words) {
 static const DiskPartInfo *find(const DiskInfo *d, int number) {
     for (int i = 0; i < d->n_parts; i++)
         if (d->parts[i].number == number) return &d->parts[i];
-    return NULL;
+    static const DiskPartInfo none = { 0 };                /* a missing partition fails the check, and the test goes on */
+    return &none;
 }
 
 static bool sound(const DiskInfo *d) {

@@ -296,7 +296,6 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_disks_sample.c`, `ui_disks_sample.h` | Made-up disks and a made-up job for captures (`CONQUEROR_DISKS_SAMPLE=normal`, only with `CONQUEROR_DEV_TOOLS`) |
 | `plat/win/disks.c` | The read of the disks, partitions and health on Windows without administrator rights (`tests/test_plat_disks.c`) |
 | `plat/plat_disks.h` | The reads of the disks and the sessions with the engine |
-| `plat/win/disks.c` | The reads of the disks on Windows, without rights (`tests/test_plat_disks.c`) |
 | `plat/win/disks_session.c` | Conqueror's end of a session: starts `ConquerorAdmin.exe disks <pipe>` and moves the lines |
 | `plat/win/disks_admin.c`, `disks_engine.h` | In `ConquerorAdmin.exe`: the session, the plans, the one apply, the lock, the journal folder, the engine processes (`tests/test_disks_admin.c` with `tests/disks_engine_stub.c`) |
 | `plat/win/disks_proto.c` | Pure: requests, the identity of a disk, the command lines and events of the engine, the journal, MBR tables |
@@ -305,6 +304,10 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `cmake/disks.cmake`, `cmake/patches/disk-manage/` | The build of the disk engines, and our patches (the first line of each patch tells its subject). `cmake/disks_hashes.cmake` puts the SHA-256 of the engines into `ConquerorAdmin.exe` |
 | `tools/check_disks_variables.cmake` | The ctest of a build without developer tools: no variable for a test engine is in the programs |
 | `tools/test_disks.ps1` | Real writes on virtual disks, or on one named USB disk (`-RealDisk` reads all of it, then erases it). It needs an administrator. `tests/test_disks_script.ps1` tests its safety rules with a false Windows |
+| `plat/linux/disks.c`, `disks_lx.h` | Linux: the list from one UDisks2 call or from `/sys/block`, the devices of the running system, health, and the watch for changes |
+| `plat/linux/disks_session.c` | Linux: the engine: plans with checks, the identity check before each write, the UDisks2 calls, and the start of `ConquerorAdmin disks` |
+| `plat/linux/disks_admin.c` | Linux: clone, backup and restore as root with `partclone`, after a check of the open device |
+| `tests/posix/test_linux_disks.c`, `tools/linux/test_disks.sh`, `disks_guest.sh`, `test_disks_admin.py` | A small UDisks2 on a private bus; the real UDisks2 with loop devices; the same in a qemu guest without root on the PC; wrong jobs for `ConquerorAdmin disks` |
 
 ### Archives and sizes
 
@@ -493,7 +496,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `tools/linux/test_drag.sh`, `x11_session.sh`, `kwin_session.sh`, `kwin_input.c`, `kwin_shot.py` | A drag test, and the X11 and Wayland sessions without a screen for tests |
 | `plat/linux/apps/open_helper.c`, `tools/linux/test_open.sh` | `ConquerorOpen` for Linux: folders and "Show in folder" of other programs (D-Bus `org.freedesktop.FileManager1`), and its test |
 | `plat/linux/fm.c` | The setting for folders on Linux (`mimeapps.list`, the D-Bus file), and the sockets that find a window for "Show in folder" |
-| `plat/linux/look.c`, `dbus.c`, `tools/linux/test_look.sh` | The look of the desktop (dark, accent, contrast, motion) from the portal or `gsettings`, libdbus at run time, and a test |
+| `plat/linux/look.c`, `dbus.c`, `tools/linux/test_look.sh` | The look of the desktop (dark, accent, contrast, motion) from the portal or `gsettings`, libdbus at run time (both buses, a reader for all values), and a test |
 | `plat/linux/recent.c` | The files that programs opened lately (`recently-used.xbel`), for Home |
 | `plat/linux/apps/admin_helper.c` | `ConquerorAdmin` for Linux, which `pkexec` starts |
 | `tests/posix/`, `tools/linux/test_source.py` | The Win32 calls of the test fixtures, `test_linux.c`, `test_fileops.c` (killed copies, full disk), and the path separators in tests |
