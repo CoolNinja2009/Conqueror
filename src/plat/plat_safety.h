@@ -95,7 +95,7 @@ bool plat_is_elevated(void);
 /* ---- cloud files --------------------------------------------------------------------------------------------- */
 
 /* True when path is in the folder of a cloud provider (Windows: a sync root of the cloud files API, OneDrive and
- * others). */
+ * others). The folders of instant files and of seeds are not such a folder. */
 bool plat_cloud_root(const PlatChar *path);
 
 /* Sets the pin state of a cloud file or folder (with all its items). keep: "Always keep on this device" (the

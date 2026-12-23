@@ -50,9 +50,12 @@ bool ui_seeds_needs(const wchar_t *const *paths, int n);                  /* the
 /* Before Conqueror moves, renames or ejects items: the helper closes the sources in them. */
 void ui_seeds_let_go(const wchar_t *const *paths, int n);
 void ui_seeds_moved(const wchar_t *from, const wchar_t *to);              /* after it */
-/* Before and after a permanent delete: Undo makes the seeds again. ctx from the first call goes to the second. */
-void *ui_seeds_before_delete(const wchar_t *const *paths, int n);
-bool ui_seeds_after_delete(void *ctx, const char *what);                  /* true: there is an Undo record */
+/* Before and after a delete: Undo makes the seeds again. ctx from the first call goes to the second. bin: a delete to the Recycle Bin.
+ * Windows puts a folder with seeds in it there, but it deletes a seed that is an item of the list for good, without a word. ctx has
+ * only such seeds then (NULL: none). recycled: where the other items are now (NULL: a permanent delete). */
+void *ui_seeds_before_delete(const wchar_t *const *paths, int n, bool bin);
+bool ui_seeds_after_delete(void *ctx, const wchar_t *const *paths, const wchar_t *const *recycled, int n, const char *what);      /* true: there is an Undo record */
+bool ui_seeds_not_in_bin(const wchar_t *const *paths, int n);             /* one of the items is such a seed */
 
 /* The transfer panel. */
 bool ui_seeds_panel_wanted(void);

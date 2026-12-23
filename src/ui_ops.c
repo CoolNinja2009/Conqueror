@@ -692,7 +692,7 @@ static void named_done(uint32_t e, bool made, Tab *t, const wchar_t *dir, const 
 static void start_delete(void) {
     ui_seeds_let_go((const wchar_t *const *)S.paths, S.count);
     free(J.seeds);
-    J.seeds = S.permanent ? ui_seeds_before_delete((const wchar_t *const *)S.paths, S.count) : NULL;
+    J.seeds = ui_seeds_before_delete((const wchar_t *const *)S.paths, S.count, !S.permanent);
     J.job = ops_delete((const wchar_t *const *)S.paths, S.count, !S.permanent, plat_ui_owner(), app_wake);
     if (!J.job) {
         app_toast("Couldn't start deleting. Nothing was changed.");
@@ -759,6 +759,8 @@ void ui_ops_update(void) {
     quick_update();
     OpsResult r;
     if (!J.job || !ops_finished(J.job, &r)) return;
+    const bool seeds = J.seeds && r.done > 0 && !r.failed && !r.aborted;   /* Undo makes them again */
+    const bool not_binned = seeds && !J.permanent;
     bool can_undo = false;
     if (!J.permanent && r.done > 0) {
         /* Undo puts the items back from the Recycle Bin. An item that the shell deleted for good (too large for the
@@ -768,10 +770,14 @@ void ui_ops_update(void) {
             const wchar_t *now = NULL;
             if (ops_item(J.job, i, &now, NULL, NULL) == OPS_ITEM_DONE) recycled[i] = now;
         }
-        if (recycled) can_undo = ui_undo_recycle((const wchar_t *const *)J.paths, recycled, J.count, J.first);
+        if (recycled) {
+            const wchar_t *const *from = (const wchar_t *const *)J.paths;
+            can_undo = seeds ? ui_seeds_after_delete(J.seeds, from, recycled, J.count, J.first) : ui_undo_recycle(from, recycled, J.count, J.first);
+            if (seeds) J.seeds = NULL;
+        }
         free(recycled);
     }
-    if (J.seeds && r.done > 0 && !r.failed && !r.aborted) can_undo = ui_seeds_after_delete(J.seeds, J.first);   /* Undo makes them again */
+    if (J.seeds && seeds && J.permanent) can_undo = ui_seeds_after_delete(J.seeds, NULL, NULL, 0, J.first);
     else free(J.seeds);
     J.seeds = NULL;
     bool sheet = false;   /* items that a program uses or that need an administrator: the sheet of ui_safety.c */
@@ -791,6 +797,8 @@ void ui_ops_update(void) {
     if (sheet && r.done == 0) {
         /* the sheet tells what failed */
     } else if (r.done == 0 && (r.aborted || r.failed == 0)) app_toast("Canceled. No items were changed.");
+    else if (not_binned && r.count == 1) app_toast("Deleted \"%s\". Seeds don't go to the " W_BIN ".", J.first);
+    else if (not_binned) app_toast("Deleted %d items. Seeds don't go to the " W_BIN ".", r.done);
     else if (r.failed == 0 && r.count == 1)
         app_toast(J.permanent ? "Permanently deleted \"%s\"" : "Moved \"%s\" to the " W_BIN, J.first);
     else if (r.failed == 0)
@@ -904,6 +912,14 @@ static void delete_sheet(void) {
         if (one) snprintf(line, sizeof line, S.is_dir ? "Move \"%s\" and its contents to the " W_BIN "?"
                                                       : "Move \"%s\" to the " W_BIN "?", S.listed[0]);
         else snprintf(line, sizeof line, "Move the selected items to the " W_BIN "?");
+        const bool seeds = ui_seeds_not_in_bin((const wchar_t *const *)S.paths, S.count);
+        if (seeds && one) {
+            snprintf(title, sizeof title, "Delete this seed?");
+            snprintf(line, sizeof line, "\"%s\" is a seed, and seeds don't go to the " W_BIN ". You can undo this.", S.listed[0]);
+        } else if (seeds) {
+            snprintf(title, sizeof title, "Delete %d items?", S.count);
+            snprintf(line, sizeof line, "Seeds don't go to the " W_BIN ". You can undo this.");
+        }
         sheet_title(IC_DELETE, title, L.accent);
         body(line, L.muted);
     } else {
@@ -929,7 +945,7 @@ static void delete_sheet(void) {
     bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
         bool cancel = ui_button(BARE_ID("sheet_cancel"), 0, "Cancel", true, false).clicked;
         /* Enter confirms a move to the Recycle Bin; a permanent delete takes a click */
-        bool go = ui_button(BARE_ID("sheet_ok"), 0, S.permanent ? "Delete permanently" : "Move", true, true).clicked;
+        bool go = ui_button(BARE_ID("sheet_ok"), 0, S.permanent ? "Delete permanently" : ui_seeds_not_in_bin((const wchar_t *const *)S.paths, S.count) ? "Delete" : "Move", true, true).clicked;
         if (!S.permanent && bare_key_pressed(BARE_KEY_ENTER)) go = true;
         if (cancel) close_sheet();   /* no return inside a layout block: it would leave the block open */
         else if (go) start_delete();

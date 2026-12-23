@@ -8,7 +8,9 @@
 #include "arc.h"
 #include "miniz.h"
 #include "plat/plat_paths.h"
+#include "plat/plat_fileop.h"
 #include "plat/plat_proc.h"
+#include "plat/plat_safety.h"
 #include "plat/plat_time.h"
 #include "seedfind.h"
 #include "seedpack.h"
@@ -206,6 +208,9 @@ TEST(a_file_becomes_a_seed_and_comes_back) {
     CHECK(done.gained == SIZE);
     IS_SEED(ONE);
     CHECK(seeds_on_disk(state) == 1);
+    wchar_t here[LONG];
+    at(here, L"a");
+    CHECK(!plat_cloud_root(here));                          /* no cloud marks for the files next to a seed */
     CHECK(other(L"--read", ONE, NULL, 1) == 0);
     CHECK(becomes(ONE, SEED_BACK));
     CHECK(on_disk(ONE) >= SIZE);
@@ -676,6 +681,48 @@ static bool at_risk(const SeedView *v) { return v->count[SEED_RISK] == 1; }
 #endif
 static wchar_t *moved_to(const wchar_t *rel) { static wchar_t p[LONG]; at(p, rel); return p; }
 
+/* The delete of the app: where the item is now in the Recycle Bin, NULL when it is not there (free() it). */
+static wchar_t *binned;
+static PlatResult bin_before(void *user, const wchar_t *path) { (void)user; (void)path; return 0; }
+static PlatResult bin_after(void *user, const wchar_t *path, PlatResult hr, PlatFileOpMade *made) {
+    if (hr >= 0 && made && !wcscmp(path_leaf(path), path_leaf(user))) { free(binned); binned = plat_fileop_made_path(made); }
+    return 0;
+}
+static void bin_queued(void *user, int i, PlatResult hr) { (void)user; (void)i; CHECK(hr >= 0); }
+static void bin_progress(void *user, uint32_t total, uint32_t now) { (void)user; (void)total; (void)now; }
+static wchar_t *recycle(const wchar_t *rel) {
+    wchar_t p[LONG];
+    bool aborted = false;
+    PlatAtomic cancel = 0;
+    at(p, rel);
+    PlatFileOpItem it = { .path = p };
+    PlatFileOpSink sink = { .user = p, .cancel = &cancel, .queued = bin_queued, .before = bin_before, .after = bin_after, .progress = bin_progress };
+    free(binned);
+    binned = NULL;
+    plat_thread_os_begin(PLAT_APARTMENT_UI);
+    CHECK(plat_fileop_run(PLAT_FILEOP_DELETE, true, false, NULL, &it, 1, &sink, &aborted) >= 0);
+    plat_thread_os_end();
+    CHECK(plat_attrs(p) == PLAT_ATTR_INVALID);
+    return binned;
+}
+TEST(the_recycle_bin) {
+    wchar_t p[LONG];
+    start_files();
+    CHECK(shrink(ONE, copy_of(COPY)));
+    const int64_t id = id_of(ONE);
+    const wchar_t *now = recycle(ONE);
+    printf("  the seed is at %ls, state %d\n", now ? now : L"(no place)", state_of(ONE));
+    at(p, ONE);
+    if (now) CHECK(!plat_recycle_restore(now, p));
+    else CHECK(run_job(JOB_MAKE, id, NULL, NULL, NULL, 0));
+    IS_SEED(ONE);
+    now = recycle(L"a");
+    printf("  the folder is at %ls, state %d\n", now ? now : L"(no place)", state_of(ONE));
+    at(p, L"a");
+    if (now) CHECK(!plat_recycle_restore(now, p));
+    printf("  the seed in it: %llu bytes on the disk, state %d\n", (unsigned long long)on_disk(ONE), state_of(ONE));
+    CHECK(other(L"--read", ONE, NULL, 1) == 0);
+}
 TEST(the_window_follows) {
     start_files();
     make(L"b" FX_SEP L"second.bin", 1, SIZE);
@@ -836,7 +883,7 @@ int main(int argc, char **argv) {
         { "a_source_is_gone", a_source_is_gone }, { "programs_copy_move_change_and_delete", programs_copy_move_change_and_delete },
         { "the_user_needs_a_source", the_user_needs_a_source }, { "a_new_start_continues", a_new_start_continues },
         { "it_shrinks_again", it_shrinks_again }, { "a_job_stops", a_job_stops }, { "packets", packets }, { "it_finds_sources", it_finds_sources },
-        { "small_files_come_back", small_files_come_back }, { "the_window_follows", the_window_follows },
+        { "small_files_come_back", small_files_come_back }, { "the_recycle_bin", the_recycle_bin }, { "the_window_follows", the_window_follows },
     };
     for (int i = 0; i < countof(all); i++) {
         if (argc == 2 && strcmp(argv[1], all[i].name)) continue;

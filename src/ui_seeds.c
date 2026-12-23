@@ -193,6 +193,7 @@ static void jobs_for(const Ids *l, SeedJobKind kind, const char *title) {
 }
 static void undo_shrink(void *ctx) { jobs_for(ctx, JOB_BACK, "the seeds"); free(ctx); }
 static void undo_delete(void *ctx) { jobs_for(ctx, JOB_MAKE, "the seeds"); free(ctx); }
+static void undo_delete_too(void *ctx, const wchar_t *const *back, int n) { (void)back; (void)n; jobs_for(ctx, JOB_MAKE, "the seeds"); }
 
 void sd_follow(int64_t group, SeedJobKind kind, const char *title, bool keep_ids, void (*go)(void *ctx), void (*drop)(void *ctx), void *ctx) {
     if (!group || U.nfollow >= FOLLOWS) {
@@ -417,21 +418,32 @@ void ui_seeds_moved(const wchar_t *from, const wchar_t *to) {
     seedview_add(&(SeedJob){ .kind = JOB_SEEN, .path = (wchar_t *)to, .to = (wchar_t *)from }, 1);
 }
 
-/* The seeds at the paths and below them. free() it */
-static Ids *seeds_in(const wchar_t *const *paths, int n) {
+/* The seeds at the paths and, not with alone, below them. free() it */
+static Ids *seeds_in(const wchar_t *const *paths, int n, bool alone) {
     Ids *l = U.v ? calloc(1, sizeof *l + (size_t)(U.v->n + 1) * sizeof l->id[0]) : NULL;
     for (int i = 0; l && i < U.v->n; i++) {
         const Seed *s = &U.v->seed[i];
         if (!on_disk(s)) continue;
-        for (int k = 0; k < n; k++) if (seeds_below(s->path, paths[k])) { l->id[l->n++] = (int64_t)s->id.seed; break; }
+        for (int k = 0; k < n; k++) if (alone ? !plat_path_cmp(s->path, paths[k]) : seeds_below(s->path, paths[k])) { l->id[l->n++] = (int64_t)s->id.seed; break; }
     }
     if (l && !l->n) { free(l); return NULL; }
     return l;
 }
 
-void *ui_seeds_before_delete(const wchar_t *const *paths, int n) { return ui_seeds_has(paths, n) ? seeds_in(paths, n) : NULL; }
-bool ui_seeds_after_delete(void *ctx, const char *what) {
+void *ui_seeds_before_delete(const wchar_t *const *paths, int n, bool bin) {
+#ifndef _WIN32
+    if (bin) return NULL;                                                /* the trash of this system takes seeds */
+#endif
+    return ui_seeds_has(paths, n) ? seeds_in(paths, n, bin) : NULL;
+}
+bool ui_seeds_not_in_bin(const wchar_t *const *paths, int n) {
+    void *ctx = ui_seeds_before_delete(paths, n, true);
+    free(ctx);
+    return ctx != NULL;
+}
+bool ui_seeds_after_delete(void *ctx, const wchar_t *const *paths, const wchar_t *const *recycled, int n, const char *what) {
     if (!ctx) return false;
+    for (int i = 0; recycled && i < n; i++) if (recycled[i]) return ui_undo_recycle_then(paths, recycled, n, what, undo_delete_too, free, ctx) > 0;
     ui_undo_custom(what, undo_delete, free, ctx);
     return true;
 }
@@ -451,7 +463,7 @@ static bool can_or_say(void) {
 
 bool ui_seeds_back(const wchar_t *const *paths, int n) {
     if (!can_or_say()) return false;
-    Ids *l = seeds_in(paths, n);
+    Ids *l = seeds_in(paths, n, false);
     if (!l) { app_toast("There are no seeds here."); return false; }
     char title[NAME_MAX_U8] = "";
     const Seed *s = seed_by_id(l->id[0]);
@@ -490,7 +502,7 @@ static bool pack_ids(const Ids *l, const wchar_t *folder, const wchar_t *base, c
 bool ui_seeds_pack(const wchar_t *const *paths, int n, const wchar_t *folder) {
     wchar_t dir[ADDR_MAX];
     if (!can_or_say()) return false;
-    Ids *l = n > 0 ? seeds_in(paths, n) : NULL;
+    Ids *l = n > 0 ? seeds_in(paths, n, false) : NULL;
     if (!l) { app_toast("Shrink the files first. A packet holds seeds that have a link."); return false; }
     if (!path_parent(paths[0], dir, ADDR_MAX)) wcsncpy(dir, paths[0], ADDR_MAX - 1);
     const uint32_t a = plat_attrs(paths[0]);
