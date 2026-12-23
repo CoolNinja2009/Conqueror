@@ -964,13 +964,15 @@ Owner request, 2026-12-23. The plan is `docs/plans/m23-games.md`.
 ### Milestone 23: Disk manager
 
 Owner request, 2026-12-23: our own UI, with disk-manage below it on Windows and a strong engine on each other system. The plan is
-`docs/plans/m23-disk-manager.md`. Read its safety rules (section 6) before each step. Never use a real disk in a test.
+`docs/plans/m23-disk-manager.md`. Read its safety rules (section 6) before each step. Never use a real disk in a test
+without a permission of the owner for that disk. The code of the Windows engine, of the daily work and of the large jobs is complete. Its
+test with administrator rights on virtual disks is open.
 
-- [ ] `[claude]` **Disk map and health.** Steps 1 and 2: `:disks`, the bars, health. No administrator rights and no write code.
+- [x] `[claude]` **Disk map and health.** Steps 1 and 2: `:disks`, the bars, health. No administrator rights and no write code.
 - [ ] `[claude]` **The Windows engine.** Step 3: the fixed version of disk-manage, two patches, the elevated session, the stub tests.
 - [ ] `[claude]` **Daily work.** Step 4: format, rename, letter, create, delete, resize, and the setup of blank and MBR disks.
 - [ ] `[claude]` **Large jobs.** Steps 5 and 6: more space for a partition, clone, image and restore, with the label "Experimental".
-- [ ] `[claude]` **Linux.** Steps 7 and 8: UDisks2, `partclone`, and a trial of the move engine.
+- [x] `[claude]` **Linux.** Steps 7 and 8: UDisks2, `partclone`, and a trial of the move engine (tested on virtual disks only).
 - [ ] `[claude]` **macOS.** Step 9: `diskutil`. It waits for the end of the hold of the port.
 - [ ] `[claude]` **Checks on real hardware.** A spare SSD and a USB stick from the owner (section 10).
 
@@ -980,6 +982,8 @@ Owner request, 2026-12-23: all features of the large disk managers and cloners. 
 numbered features in nine stages. The work starts when Milestone 23 is in master.
 
 - [x] Compare the feature list with the current products, and correct the plan
+- [ ] Administrator rights for speed (owner request, 2026-12-23): one question for the full session, never when the view opens, and the
+  slower way without rights (section 1 of the plan). Stage 1 uses it first.
 - [ ] Stage 1: facts, health, scans, speed and reports (reads only)
 - [ ] Stage 2: safe transfers with a check of each file
 - [ ] Stage 3: clones, images, virtual disks and the first rescue stick
