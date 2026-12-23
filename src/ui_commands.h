@@ -64,6 +64,8 @@ typedef enum UiCmd {
     /* the tools of a tab (ui_tools.c) */
     UC_COMPARE, UC_DUPLICATES, UC_DISKMAP, UC_CLEAN, UC_CLEAN_SAFE, UC_CLEAN_AUTO,
     UC_CLEAN_SURFACE, UC_CLEAN_MID, UC_CLEAN_DEEP, UC_CLEAN_EXTREME, UC_CLEAN_ALL, UC_GAMES, UC_GAMES_ADD,
+    /* seeds (ui_seeds.c) */
+    UC_SEEDS, UC_SHRINK, UC_SEEDS_BACK, UC_SEEDS_BACK_ALL, UC_SEEDS_CHECK, UC_SEEDS_PACK, UC_SEEDS_PLANT,
     /* tags, labels, the folder filter and smart folders (ui_tags.c) */
     UC_TAG, UC_UNTAG, UC_LABEL, UC_FILTER, UC_FILTER_CLEAR, UC_SMART_SAVE, UC_SMART_OPEN, UC_SMART_REMOVE,
     /* the default file manager (ui_fm.c) */

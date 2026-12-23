@@ -152,6 +152,9 @@ PlatFile *plat_file_open(const PlatChar *path, uint32_t flags) {
         }
     }
     do fd = open(name, o, (flags & PLAT_NEW_TEMPORARY) ? 0600 : 0666); while (fd < 0 && errno == EINTR);
+    /* another process has a lease on the file (a file that becomes a seed): it ends the lease while this open waits */
+    if (fd < 0 && errno == EAGAIN && (o & O_NONBLOCK) && !stat(name, &(struct stat){ 0 }))
+        do fd = open(name, o & ~O_NONBLOCK, 0666); while (fd < 0 && errno == EINTR);
     int e = fd < 0 ? errno : 0;
     struct stat st;
     if (fd >= 0 && fstat(fd, &st) == 0) {

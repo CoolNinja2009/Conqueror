@@ -100,6 +100,11 @@ int px_rename_new(const char *from, const char *to);
 int px_copy_file(const char *from, const char *to, bool replace, PlatAtomic *cancel, void (*on_bytes)(void *user, uint64_t n),
                  void *user);
 
+#ifdef __linux__
+/* name in the folder at is the link of a seed (linux/seed.c). A copy of it must have the bytes. */
+bool lx_seed_link(int at, const char *name);
+#endif
+
 /* The folder for sockets and FIFOs: $XDG_RUNTIME_DIR/conqueror, mode 0700. When there is no runtime folder, a private
  * folder in /tmp that belongs to the user. False on failure. */
 bool px_runtime_dir(char *out, size_t cap);

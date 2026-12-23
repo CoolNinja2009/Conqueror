@@ -10,6 +10,7 @@
  * The UI thread never waits for them. A restore of a version runs through the transfer engine (ops.h): first the
  * item goes to the Recycle Bin, then the version is copied into its place, and Ctrl+Z undoes both. */
 #include "ui_safety.h"
+#include "ui_seeds.h"
 #include "elevate.h"
 #include "ops.h"
 #include "recover.h"
@@ -483,6 +484,7 @@ static void bin_undo_free(void *ctx) {
 static void bin_undo_run(void *ctx) {
     BinUndo *u = ctx;
     if (S.phase != PH_IDLE || !u) { app_toast("Wait for the last restore to finish."); bin_undo_free(u); return; }
+    if (!ui_seeds_free_or_say((const wchar_t *const *)u->paths, u->n)) { bin_undo_free(u); return; }
     S.job = ops_delete((const wchar_t *const *)u->paths, u->n, true, plat_ui_owner(), app_wake);
     if (!S.job) { app_toast("Nothing could be undone."); bin_undo_free(u); return; }
     S.bu = u;
@@ -616,6 +618,7 @@ static void rv_undo_run(void *ctx) {
     RvUndo *u = ctx;
     if (S.phase != PH_IDLE || !u) { app_toast("Wait for the last restore to finish."); rv_undo_free(u); return; }
     const wchar_t *one[1] = { u->path };
+    if (!ui_seeds_free_or_say(one, 1)) { rv_undo_free(u); return; }
     S.job = ops_delete(one, 1, true, plat_ui_owner(), app_wake);
     if (!S.job) { app_toast("Nothing could be undone."); rv_undo_free(u); return; }
     rv_clear();
@@ -645,6 +648,7 @@ static void restore_version(const VerItem *v) {
     if (!S.rv_path || !S.rv_version) { rv_clear(); return; }
     if (plat_attrs(S.item) == PLAT_ATTR_INVALID) { rv_copy(); return; }   /* the item is gone: only the copy */
     const wchar_t *one[1] = { S.item };
+    if (!ui_seeds_free_or_say(one, 1)) { rv_clear(); return; }
     S.job = ops_delete(one, 1, true, plat_ui_owner(), app_wake);
     if (!S.job) { app_toast("Couldn't start the restore. Nothing was changed."); rv_clear(); return; }
     S.phase = PH_RV_RECYCLE;
@@ -1397,7 +1401,7 @@ void ui_safety_sheet(void) {
 
 bool ui_safety_cloud_here(const Tab *t) {
     if (!t || t->kind != LOC_DIR || !t->path || t->arc || t->remote) return false;
-    if (ui_instant_covers(t->path)) return false;   /* our own copy, not a cloud */
+    if (ui_instant_covers(t->path) || ui_seeds_covers(t->path)) return false;   /* our own copy or our seeds, not a cloud */
     if (!S.cloud_dir || plat_path_cmp(S.cloud_dir, t->path)) {
         free(S.cloud_dir);
         S.cloud_dir = w_dup(t->path);
@@ -1409,7 +1413,7 @@ bool ui_safety_cloud_here(const Tab *t) {
 void ui_safety_cloud_mark(const Tab *t, const FsEntry *e) {
     const uint32_t direct = PLAT_ATTR_PINNED | PLAT_ATTR_UNPINNED | PLAT_ATTR_RECALL_ON_DATA_ACCESS |
                             PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_OFFLINE;
-    if (!t || t->arc || t->remote) return;
+    if (!t || t->arc || t->remote || ui_seeds_mark(t, e)) return;
     if (ui_instant_covers(t->path)) {   /* a file of a copy that waits for its bytes (ui_instant.c) */
         if (!(e->attrs & (PLAT_ATTR_RECALL_ON_DATA_ACCESS | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_OFFLINE))) return;
         bare_stack(.width = 14, .height = 14, .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Still copying" }) {

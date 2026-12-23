@@ -374,6 +374,10 @@ The words of these messages are in [file-ops-wording.md](file-ops-wording.md).
   left. This applies to a copy without a conflict of 32 MB or 500 files from a removable or network drive, or of 2 GB or
   20,000 files from a fixed drive, to an NTFS drive. Settings > Files turns it off. See
   [m22-instant-files.md](../plans/m22-instant-files.md).
+- **Seeds.** Shrink to seed (right-click menu, `:shrink`) removes the content of a file from the disk when the same content is in a
+  copy, in an archive or on the internet. Name, size and dates stay. The content comes back when a program opens the file, and
+  Conqueror compares each part with a checksum first. The view (`:seeds`) shows the sources and how safe each seed is.
+  [seeds.md](seeds.md) has the details and the limits.
 - In a folder, Paste can also save clipboard text as a UTF-8 file, or a screenshot as a PNG, with a name that you
   can edit.
 - **Add to new folder** moves the selection into a folder that you name. Search results from several parents ask

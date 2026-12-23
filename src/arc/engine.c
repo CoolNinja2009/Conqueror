@@ -18,6 +18,7 @@
 #include "../plat/plat.h"
 #include "../plat/plat_apps.h"
 #include "../plat/plat_link.h"
+#include "../plat/plat_seed.h"
 #include "../plat/plat_shell.h"
 #include "../util.h"
 #include "arc7.h"
@@ -1416,6 +1417,13 @@ static ArcStatus walk_in(Job *j, List *l, const wchar_t *disk, const wchar_t *na
     if (!plat_stat(lp, &d)) { j->res->error = plat_last_error(); return ARC_IO; }
     wchar_t target[LINK_MAX_BYTES];
     bool link = (d.attrs & PLAT_ATTR_REPARSE_POINT) != 0;
+    PlatSeedId seed;
+    if (link && plat_seed_read(lp, &seed)) {                 /* a seed on Linux: the archive gets its bytes */
+        link = false;
+        d.attrs &= ~(uint32_t)(PLAT_ATTR_REPARSE_POINT | PLAT_ATTR_DIRECTORY);
+        d.size = seed.size;
+        d.written = seed.written;
+    }
     if (link && (!links_on || !plat_shell_link_target(lp, target, LINK_MAX_BYTES))) {
         report(j, (uint32_t)l->n, name, ARC_ITEM_REFUSED, ARC_WHY_LINK, 0);
         return ARC_OK;
